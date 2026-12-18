@@ -343,6 +343,22 @@ func SameFile(fi1, fi2 FileInfo) bool {
 	return os.SameFile(fi1, fi2)
 }
 
+// SameInode reports whether path currently resolves to the same underlying file as f.
+func SameInode(path string, f *File) bool {
+	if f == nil || path == "" {
+		return false
+	}
+	pathInfo, pathErr := Stat(path)
+	if pathErr != nil {
+		return false
+	}
+	fdInfo, fdErr := f.Stat()
+	if fdErr != nil {
+		return false
+	}
+	return SameFile(pathInfo, fdInfo)
+}
+
 func ReadFile(path string) ([]byte, error) {
 	if path == "" {
 		return os.ReadFile("")

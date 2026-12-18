@@ -29,6 +29,12 @@ type StandaloneStopper func(ctx context.Context, pid int, grace time.Duration) e
 // CommandExecutor represents the interface for launching subprocesses.
 type CommandExecutor func(ctx context.Context, name string, args ...string) *exec.Cmd
 
+type managedProcess struct {
+	cmd    *exec.Cmd
+	gen    uint64
+	exited chan struct{}
+}
+
 // Supervisor runs the reconciliation loop, managing process lifecycles and crash recovery.
 type Supervisor struct {
 	reconcileMu             sync.Mutex
@@ -37,7 +43,8 @@ type Supervisor struct {
 	registry                *Registry
 	pgMgr                   *ProcessGroupManager
 	statuses                map[string]*DaemonStatus
-	processes               map[string]*exec.Cmd
+	processes               map[string]*managedProcess
+	nextGen                 uint64
 	cmdExecutor             CommandExecutor
 	customCmdExecutor       bool
 	stopStandalonePID       StandaloneStopper
@@ -58,7 +65,7 @@ func NewSupervisor(projectRoot string, registry *Registry, pgMgr *ProcessGroupMa
 		registry:    registry,
 		pgMgr:       pgMgr,
 		statuses:    make(map[string]*DaemonStatus),
-		processes:   make(map[string]*exec.Cmd),
+		processes:   make(map[string]*managedProcess),
 		cmdExecutor: func(ctx context.Context, name string, args ...string) *exec.Cmd {
 			return exec.CommandContext(ctx, name, args...)
 		},
@@ -66,7 +73,6 @@ func NewSupervisor(projectRoot string, registry *Registry, pgMgr *ProcessGroupMa
 		adoptGracePeriod:    defaultAdoptGracePeriod,
 		statusWriteInterval: DefaultStatusFileWriteInterval,
 		stopCh:              make(chan struct{}),
-		doneCh:              make(chan struct{}),
 	}
 	sup.lifetimeCtx, sup.lifetimeCancel = context.WithCancel(context.Background())
 	sup.initStatuses()
@@ -126,35 +132,98 @@ func (s *Supervisor) initStatuses() {
 	}
 }
 
+func isChannelClosed(ch <-chan struct{}) bool {
+	if ch == nil {
+		return false
+	}
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
+func closeChannelOnce(ch chan struct{}) {
+	if ch == nil {
+		return
+	}
+	select {
+	case <-ch:
+	default:
+		close(ch)
+	}
+}
+
 // Start begins background reconciliation at the specified poll interval.
 func (s *Supervisor) Start(ctx context.Context, pollInterval time.Duration) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if pollInterval <= 0 {
 		pollInterval = 100 * time.Millisecond
 	}
 
 	s.mu.Lock()
+	for s.doneCh != nil {
+		prevStop := s.stopCh
+		prevDone := s.doneCh
+		if s.lifetimeCancel != nil {
+			s.lifetimeCancel()
+		}
+		closeChannelOnce(prevStop)
+		s.mu.Unlock()
+		select {
+		case <-prevDone:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		s.mu.Lock()
+		if s.doneCh == prevDone {
+			s.doneCh = nil
+		}
+	}
+
 	if s.lifetimeCancel != nil {
 		s.lifetimeCancel()
 	}
 	s.lifetimeCtx, s.lifetimeCancel = context.WithCancel(ctx)
 	loopCtx := s.lifetimeCtx
+	stopCh := make(chan struct{})
+	doneCh := make(chan struct{})
+	s.stopCh = stopCh
+	s.doneCh = doneCh
 	s.mu.Unlock()
+
+	clearDone := func() {
+		s.mu.Lock()
+		if s.doneCh == doneCh {
+			s.doneCh = nil
+		}
+		s.mu.Unlock()
+		close(doneCh)
+	}
 
 	// Initial reconciliation
 	if err := s.Reconcile(loopCtx); err != nil {
+		clearDone()
 		return err
+	}
+	if isChannelClosed(stopCh) {
+		clearDone()
+		return nil
 	}
 	s.writeStatusSnapshot(true)
 
 	goroutinelabels.NewGoroutine("overseer_supervisor_loop", "overseer periodic reconciliation and process reaping").
 		StartSimple(func() {
-			defer close(s.doneCh)
+			defer clearDone()
 			ticker := time.NewTicker(pollInterval)
 			defer ticker.Stop()
 
 			for {
 				select {
-				case <-s.stopCh:
+				case <-stopCh:
 					return
 				case <-loopCtx.Done():
 					return
@@ -173,52 +242,59 @@ func (s *Supervisor) Start(ctx context.Context, pollInterval time.Duration) erro
 
 // Stop terminates the supervisor and all managed daemons.
 func (s *Supervisor) Stop(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	s.mu.Lock()
 	if s.lifetimeCancel != nil {
 		s.lifetimeCancel()
 	}
-	select {
-	case <-s.stopCh:
-		s.mu.Unlock()
-		return nil
-	default:
-		close(s.stopCh)
-	}
+	closeChannelOnce(s.stopCh)
+	doneCh := s.doneCh
 	s.mu.Unlock()
 
-	select {
-	case <-s.doneCh:
-	case <-ctx.Done():
-		return ctx.Err()
+	if doneCh != nil {
+		select {
+		case <-doneCh:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 
 	// Snapshot running processes to terminate without holding lock during wait
 	s.mu.Lock()
-	pidsToKill := make([]int, 0, len(s.processes))
-	for name, cmd := range s.processes {
-		if cmd != nil && cmd.Process != nil {
-			pidsToKill = append(pidsToKill, cmd.Process.Pid)
-		}
-		if status, ok := s.statuses[name]; ok {
-			status.ActualState = ActualStateStopped
-			status.PID = 0
-			status.PGID = 0
-		}
-	}
-	s.processes = make(map[string]*exec.Cmd)
+	procsToKill := s.detachProcessesLocked(nil, false)
 	s.mu.Unlock()
 
-	// Terminate process groups outside the supervisor lock
-	for _, pid := range pidsToKill {
-		if err := s.pgMgr.TerminateGroup(ctx, pid, 300*time.Millisecond); err != nil {
-			logging.LogSwallowedError(err)
-		}
+	if err := s.terminateProcessesAndWait(ctx, procsToKill, 300*time.Millisecond); err != nil {
+		return err
 	}
 
 	if err := RemoveOverseerStatusFile(s.projectRoot); err != nil {
 		logging.LogSwallowedError(err)
 	}
 
+	return nil
+}
+
+func (s *Supervisor) terminateProcessesAndWait(ctx context.Context, procs []*managedProcess, grace time.Duration) error {
+	for _, proc := range procs {
+		if proc != nil && proc.cmd != nil && proc.cmd.Process != nil && proc.cmd.Process.Pid > 0 {
+			if err := s.pgMgr.TerminateGroup(ctx, proc.cmd.Process.Pid, grace); err != nil {
+				logging.LogSwallowedError(err)
+			}
+		}
+	}
+	for _, proc := range procs {
+		if proc != nil && proc.exited != nil {
+			select {
+			case <-proc.exited:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	}
 	return nil
 }
 
@@ -274,21 +350,29 @@ func (s *Supervisor) writeStatusSnapshot(force bool) {
 func (s *Supervisor) Reconcile(ctx context.Context) error {
 	s.reconcileMu.Lock()
 	defer s.reconcileMu.Unlock()
+	return s.reconcileLocked(ctx)
+}
+
+func (s *Supervisor) reconcileLocked(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
 	adoptedNames, adoptErrors := s.adoptStandaloneCandidates(ctx)
 
 	// Reconcile desired vs actual state under supervisor lock.
 	s.mu.Lock()
-	select {
-	case <-s.stopCh:
+	if isChannelClosed(s.stopCh) {
 		s.mu.Unlock()
 		return nil
+	}
+	select {
 	case <-ctx.Done():
 		s.mu.Unlock()
 		return ctx.Err()
 	default:
 	}
-	var pidsToStop []int
+	var procsToStop []*managedProcess
 	specs := s.registry.List()
 	now := time.Now()
 
@@ -329,9 +413,8 @@ func (s *Supervisor) Reconcile(ctx context.Context) error {
 
 		case DesiredStateDisabled:
 			if status.ActualState == ActualStateRunning {
-				cmd, ok := s.processes[spec.Name]
-				if ok && cmd != nil && cmd.Process != nil {
-					pidsToStop = append(pidsToStop, cmd.Process.Pid)
+				if proc, ok := s.processes[spec.Name]; ok && proc != nil {
+					procsToStop = append(procsToStop, proc)
 				}
 				delete(s.processes, spec.Name)
 				status.ActualState = ActualStateStopped
@@ -346,13 +429,7 @@ func (s *Supervisor) Reconcile(ctx context.Context) error {
 	}
 	s.mu.Unlock()
 
-	for _, pid := range pidsToStop {
-		if err := s.pgMgr.TerminateGroup(ctx, pid, 200*time.Millisecond); err != nil {
-			logging.LogSwallowedError(err)
-		}
-	}
-
-	return nil
+	return s.terminateProcessesAndWait(ctx, procsToStop, 200*time.Millisecond)
 }
 
 // adoptStandaloneCandidates identifies enabled daemons not currently supervised
@@ -362,9 +439,9 @@ func (s *Supervisor) adoptStandaloneCandidates(ctx context.Context) (map[string]
 	s.mu.Lock()
 	initialSpecs := s.registry.List()
 	trackedPIDs := make(map[int]struct{}, len(s.processes))
-	for _, cmd := range s.processes {
-		if cmd != nil && cmd.Process != nil && cmd.Process.Pid > 0 {
-			trackedPIDs[cmd.Process.Pid] = struct{}{}
+	for _, proc := range s.processes {
+		if proc != nil && proc.cmd != nil && proc.cmd.Process != nil && proc.cmd.Process.Pid > 0 {
+			trackedPIDs[proc.cmd.Process.Pid] = struct{}{}
 		}
 	}
 	adoptionCandidates := make([]*DaemonSpec, 0, len(initialSpecs))
@@ -459,9 +536,9 @@ func (s *Supervisor) adoptStandaloneDaemon(ctx context.Context, spec *DaemonSpec
 	return true, nil
 }
 
-func (s *Supervisor) launchDaemonLocked(ctx context.Context, spec *DaemonSpec, status *DaemonStatus) error {
+func (s *Supervisor) resolveDaemonCommandLocked(spec *DaemonSpec) (string, []string, error) {
 	if len(spec.Command) == 0 {
-		return errfmt.Errorf("daemon %s has empty command", spec.Name)
+		return "", nil, errfmt.Errorf("daemon %s has empty command", spec.Name)
 	}
 
 	exe := spec.Command[0]
@@ -490,9 +567,12 @@ func (s *Supervisor) launchDaemonLocked(ctx context.Context, spec *DaemonSpec, s
 	}
 
 	if !s.customCmdExecutor && isGoTestBinary(exe) && spec.Env["TEST_OVERSEER_HELPER"] == "" {
-		return errfmt.Errorf("refusing to spawn Go test binary %q for daemon %s (fork-bomb guard)", exe, spec.Name)
+		return "", nil, errfmt.Errorf("refusing to spawn Go test binary %q for daemon %s (fork-bomb guard)", exe, spec.Name)
 	}
+	return exe, args, nil
+}
 
+func (s *Supervisor) buildDaemonCmdLocked(exe string, args []string, spec *DaemonSpec) (*exec.Cmd, *boundedTailBuffer) {
 	spawnCtx := s.lifetimeCtx
 	if spawnCtx == nil {
 		spawnCtx = context.Background()
@@ -509,10 +589,8 @@ func (s *Supervisor) launchDaemonLocked(ctx context.Context, spec *DaemonSpec, s
 		"ZQK_PROJECT_ROOT="+s.projectRoot,
 		"ZQK_IS_DAEMON=1",
 	)
-	if len(spec.Env) > 0 {
-		for k, v := range spec.Env {
-			cmd.Env = append(cmd.Env, k+"="+v)
-		}
+	for k, v := range spec.Env {
+		cmd.Env = append(cmd.Env, k+"="+v)
 	}
 
 	// Capture bounded stderr tail so startup/crash failures surface actionable
@@ -525,6 +603,15 @@ func (s *Supervisor) launchDaemonLocked(ctx context.Context, spec *DaemonSpec, s
 
 	// Assign child to its own dedicated process group
 	s.pgMgr.PrepareCommand(cmd, true)
+	return cmd, stderrBuf
+}
+
+func (s *Supervisor) launchDaemonLocked(ctx context.Context, spec *DaemonSpec, status *DaemonStatus) error {
+	exe, args, err := s.resolveDaemonCommandLocked(spec)
+	if err != nil {
+		return err
+	}
+	cmd, stderrBuf := s.buildDaemonCmdLocked(exe, args, spec)
 
 	if err := cmd.Start(); err != nil {
 		return errfmt.Newf("spawn daemon %s", spec.Name).Wrap(err)
@@ -532,7 +619,14 @@ func (s *Supervisor) launchDaemonLocked(ctx context.Context, spec *DaemonSpec, s
 
 	pid := cmd.Process.Pid
 	s.pgMgr.RegisterChild(cmd)
-	s.processes[spec.Name] = cmd
+	s.nextGen++
+	proc := &managedProcess{
+		cmd:    cmd,
+		gen:    s.nextGen,
+		exited: make(chan struct{}),
+	}
+	s.processes[spec.Name] = proc
+	cycleStopCh := s.stopCh
 
 	fp := FingerprintExecutable(exe, BuildVersion())
 	status.ActualState = ActualStateRunning
@@ -551,7 +645,7 @@ func (s *Supervisor) launchDaemonLocked(ctx context.Context, spec *DaemonSpec, s
 	// Launch async monitor for unexpected exit
 	goroutinelabels.NewGoroutine(fmt.Sprintf("overseer_exit_mon_%s", spec.Name), fmt.Sprintf("monitor process exit for daemon %s", spec.Name)).
 		StartSimple(func() {
-			s.monitorProcessExit(spec.Name, cmd, spec, stderrBuf)
+			s.monitorProcessExit(spec.Name, proc, spec, stderrBuf, cycleStopCh)
 		})
 
 	return nil
@@ -588,29 +682,45 @@ func resolveDaemonRoleBinary(projectRoot string, spec *DaemonSpec, fallbackExe s
 	return fallbackExe
 }
 
-func (s *Supervisor) monitorProcessExit(name string, cmd *exec.Cmd, spec *DaemonSpec, stderrBuf *boundedTailBuffer) {
-	waitErr := cmd.Wait()
+func (s *Supervisor) monitorProcessExit(name string, proc *managedProcess, spec *DaemonSpec, stderrBuf *boundedTailBuffer, cycleStopCh chan struct{}) {
+	if proc == nil || proc.cmd == nil {
+		if proc != nil && proc.exited != nil {
+			closeChannelOnce(proc.exited)
+		}
+		return
+	}
+	defer closeChannelOnce(proc.exited)
+
+	waitErr := proc.cmd.Wait()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if proc.cmd.Process != nil {
+		s.pgMgr.UnregisterChild(proc.cmd.Process.Pid)
+	}
+
+	// Generation & cmd pointer identity fence: if this process was already superseded,
+	// stopped, restarted, or removed, this stale callback must not clobber live state.
+	current, tracked := s.processes[name]
+	if !tracked || current != proc || current.cmd != proc.cmd || current.gen != proc.gen {
+		return
+	}
+
 	// If the supervisor is shutting down, transition to stopped without backoff/restart
-	select {
-	case <-s.stopCh:
+	if isChannelClosed(cycleStopCh) || isChannelClosed(s.stopCh) {
+		delete(s.processes, name)
 		if status, exists := s.statuses[name]; exists {
 			status.ActualState = ActualStateStopped
 			status.PID = 0
 			status.PGID = 0
+			status.Supervised = false
 		}
 		return
-	default:
 	}
 
 	// Clean up process tracking
 	delete(s.processes, name)
-	if cmd.Process != nil {
-		s.pgMgr.UnregisterChild(cmd.Process.Pid)
-	}
 
 	status, exists := s.statuses[name]
 	if !exists {
@@ -620,6 +730,7 @@ func (s *Supervisor) monitorProcessExit(name string, cmd *exec.Cmd, spec *Daemon
 	status.ExitedAt = time.Now()
 	status.PID = 0
 	status.PGID = 0
+	status.Supervised = false
 
 	// If disabled or stopping, do not restart
 	if status.DesiredState == DesiredStateDisabled {
@@ -669,59 +780,73 @@ func (s *Supervisor) Disable(ctx context.Context, name string) error {
 	return s.Reconcile(ctx)
 }
 
-// Restart stops and restarts a daemon.
-func (s *Supervisor) Restart(ctx context.Context, name string) error {
-	s.mu.Lock()
-	var pidToStop int
-	cmd, ok := s.processes[name]
-	if ok && cmd != nil && cmd.Process != nil {
-		pidToStop = cmd.Process.Pid
+func (s *Supervisor) detachProcessesLocked(names []string, removeStatus bool) []*managedProcess {
+	if len(names) == 0 {
+		procs := make([]*managedProcess, 0, len(s.processes))
+		for name, proc := range s.processes {
+			if proc != nil {
+				procs = append(procs, proc)
+			}
+			s.resetOrDeleteStatusLocked(name, removeStatus)
+		}
+		s.processes = make(map[string]*managedProcess)
+		return procs
 	}
-	delete(s.processes, name)
+
+	procs := make([]*managedProcess, 0, len(names))
+	for _, name := range names {
+		if proc, ok := s.processes[name]; ok && proc != nil {
+			procs = append(procs, proc)
+		}
+		delete(s.processes, name)
+		s.resetOrDeleteStatusLocked(name, removeStatus)
+	}
+	return procs
+}
+
+func (s *Supervisor) resetOrDeleteStatusLocked(name string, removeStatus bool) {
+	if removeStatus {
+		delete(s.statuses, name)
+		return
+	}
 	if status, exists := s.statuses[name]; exists {
 		status.ActualState = ActualStateStopped
 		status.PID = 0
 		status.PGID = 0
+		status.Supervised = false
 		status.BackoffUntil = time.Time{}
 	}
-	s.mu.Unlock()
+}
 
-	if pidToStop > 0 {
-		if err := s.pgMgr.TerminateGroup(ctx, pidToStop, 500*time.Millisecond); err != nil {
-			logging.LogSwallowedError(err)
-		}
+func (s *Supervisor) restartTargets(ctx context.Context, names []string) error {
+	if ctx == nil {
+		ctx = context.Background()
 	}
 
-	return s.Reconcile(ctx)
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
+
+	s.mu.Lock()
+	procsToStop := s.detachProcessesLocked(names, false)
+	s.mu.Unlock()
+
+	if err := s.terminateProcessesAndWait(ctx, procsToStop, 500*time.Millisecond); err != nil {
+		return err
+	}
+
+	return s.reconcileLocked(ctx)
+}
+
+// Restart stops and restarts a daemon, waiting for prior process termination
+// before reconciling a fresh instance.
+func (s *Supervisor) Restart(ctx context.Context, name string) error {
+	return s.restartTargets(ctx, []string{name})
 }
 
 // RestartAll stops all currently supervised daemons and triggers reconciliation
 // so every enabled daemon restarts on the current binary.
 func (s *Supervisor) RestartAll(ctx context.Context) error {
-	s.mu.Lock()
-	pidsToStop := make([]int, 0, len(s.processes))
-	for name, cmd := range s.processes {
-		if cmd != nil && cmd.Process != nil {
-			pidsToStop = append(pidsToStop, cmd.Process.Pid)
-		}
-		if status, exists := s.statuses[name]; exists {
-			status.ActualState = ActualStateStopped
-			status.PID = 0
-			status.PGID = 0
-			status.Supervised = false
-			status.BackoffUntil = time.Time{}
-		}
-	}
-	s.processes = make(map[string]*exec.Cmd)
-	s.mu.Unlock()
-
-	for _, pid := range pidsToStop {
-		if err := s.pgMgr.TerminateGroup(ctx, pid, 500*time.Millisecond); err != nil {
-			logging.LogSwallowedError(err)
-		}
-	}
-
-	return s.Reconcile(ctx)
+	return s.restartTargets(ctx, nil)
 }
 
 // GetStatus returns the status of a single daemon, enriched with unsupervised
@@ -776,19 +901,16 @@ func (s *Supervisor) AddDaemon(ctx context.Context, spec *DaemonSpec) error {
 
 // RemoveDaemon stops a daemon and removes it from the registry.
 func (s *Supervisor) RemoveDaemon(ctx context.Context, name string) error {
-	s.mu.Lock()
-	var pidToStop int
-	if cmd, ok := s.processes[name]; ok && cmd != nil && cmd.Process != nil {
-		pidToStop = cmd.Process.Pid
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	delete(s.processes, name)
-	delete(s.statuses, name)
+
+	s.mu.Lock()
+	procsToStop := s.detachProcessesLocked([]string{name}, true)
 	s.mu.Unlock()
 
-	if pidToStop > 0 {
-		if err := s.pgMgr.TerminateGroup(ctx, pidToStop, 200*time.Millisecond); err != nil {
-			logging.LogSwallowedError(err)
-		}
+	if err := s.terminateProcessesAndWait(ctx, procsToStop, 200*time.Millisecond); err != nil {
+		logging.LogSwallowedError(err)
 	}
 
 	return s.registry.Delete(name)

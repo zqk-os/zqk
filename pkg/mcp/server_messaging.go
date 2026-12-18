@@ -308,31 +308,32 @@ func (s *Server) canSendNotifications() bool {
 
 // getQueueConfig returns the queue configuration from config or defaults
 func (s *Server) getQueueConfig() QueueConfig {
-	if s.config == nil {
+	cfg := s.GetConfig()
+	if cfg == nil {
 		return DefaultQueueConfig()
 	}
 
 	config := DefaultQueueConfig()
 
 	// Load from config file if provided
-	if s.config.MCPServer.MessageQueue.MaxQueueSize > 0 {
-		config.MaxQueueSize = s.config.MCPServer.MessageQueue.MaxQueueSize
+	if cfg.MCPServer.MessageQueue.MaxQueueSize > 0 {
+		config.MaxQueueSize = cfg.MCPServer.MessageQueue.MaxQueueSize
 	}
-	config.DropWhenFull = s.config.MCPServer.MessageQueue.DropWhenFull
+	config.DropWhenFull = cfg.MCPServer.MessageQueue.DropWhenFull
 	// If not set in config, use default (true)
-	if !s.config.MCPServer.MessageQueue.DropWhenFull && s.config.MCPServer.MessageQueue.MaxQueueSize == 0 {
+	if !cfg.MCPServer.MessageQueue.DropWhenFull && cfg.MCPServer.MessageQueue.MaxQueueSize == 0 {
 		// Only use default if nothing was configured
 		config.DropWhenFull = true
 	}
 
-	if s.config.MCPServer.MessageQueue.FlushInterval != emptyValue {
-		if interval, err := time.ParseDuration(s.config.MCPServer.MessageQueue.FlushInterval); err == nil {
+	if cfg.MCPServer.MessageQueue.FlushInterval != emptyValue {
+		if interval, err := time.ParseDuration(cfg.MCPServer.MessageQueue.FlushInterval); err == nil {
 			config.FlushInterval = interval
 		}
 	}
 
-	if s.config.MCPServer.MessageQueue.WriteTimeout != emptyValue {
-		if timeout, err := time.ParseDuration(s.config.MCPServer.MessageQueue.WriteTimeout); err == nil {
+	if cfg.MCPServer.MessageQueue.WriteTimeout != emptyValue {
+		if timeout, err := time.ParseDuration(cfg.MCPServer.MessageQueue.WriteTimeout); err == nil {
 			config.WriteTimeout = timeout
 		}
 	}

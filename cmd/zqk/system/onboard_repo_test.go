@@ -119,6 +119,14 @@ func setupOnboardRepoTestRepo(t *testing.T) string {
 	t.Helper()
 	root := setupCycle12ProjectEnv(t)
 
+	// Register RemoveAll(.zqk) first so LIFO runs it AFTER WaitWAL/CAS teardown.
+	// git init below makes ScrubProjectRootForTempCleanup treat this root as a worktree
+	// and skip whole-tree scrub; leftover .zqk/wal then fails t.TempDir RemoveAll.
+	t.Cleanup(func() {
+		_ = fileutil.RemoveAll(filepath.Join(root, paths.ProjectDataDir))
+	})
+	testkit.RegisterTempProjectTeardown(t, root, nil)
+
 	tracked := filepath.Join(root, "main.go")
 	require.NoError(t, fileutil.WriteFile(tracked, []byte("package main\n\nfunc main() {}\n"), paths.FilePerm644))
 

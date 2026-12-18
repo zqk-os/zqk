@@ -21,7 +21,7 @@ import (
 func (iq *indexQueue) wakeWorkerIfNeeded() {
 	iq.sendMu.RLock()
 	defer iq.sendMu.RUnlock()
-	if iq.closed {
+	if iq.isClosedOrClosing() {
 		return
 	}
 	iq.wakeWorkerLocked()
@@ -51,7 +51,8 @@ func (iq *indexQueue) wakeWorkerLocked() {
 func (iq *indexQueue) startWorker() {
 	defer func() {
 		iq.workerRunning.Store(0)
-		if len(iq.queue) > 0 && iq.ctx.Err() == nil {
+		// Restart only when the channel is still open and the queue context is live.
+		if len(iq.queue) > 0 && !iq.isClosedOrClosing() && (iq.ctx == nil || iq.ctx.Err() == nil) {
 			iq.wakeWorkerIfNeeded()
 		}
 		// Note: wg.Done() is called by goroutinelabels.WithWaitGroup() on goroutine exit

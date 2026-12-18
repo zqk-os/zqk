@@ -12,6 +12,8 @@ func setRunWrapperProcessGroup(cmd sysProcAttrSetter) {
 	cmd.SetSysProcAttr(&syscall.SysProcAttr{Setpgid: true})
 }
 
-func killPID(pid int, sig syscall.Signal) error {
+// killPID signals a PID/PGID. Package-level var so F-CONC-011 tests can observe SIGKILL without
+// touching real processes; production always uses syscall.Kill.
+var killPID = func(pid int, sig syscall.Signal) error {
 	return syscall.Kill(pid, sig)
 }
