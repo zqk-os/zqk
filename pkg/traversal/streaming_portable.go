@@ -3,7 +3,8 @@ package traversal
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // portableFrameWire is the SPEC-ZPARQL-RESULT-STREAMING on-the-wire envelope shape
@@ -76,8 +77,8 @@ func streamFrameToPortable(frame StreamFrame) (portableFrameWire, error) {
 		if frame.Trailer == nil {
 			return portableFrameWire{}, fmt.Errorf("%w: nil trailer payload", ErrStreamInvalidFrame)
 		}
-		if strings.TrimSpace(frame.Trailer.EndToken) == "" {
-			return portableFrameWire{}, fmt.Errorf("%w: trailer end_token required", ErrStreamInvalidFrame)
+		if err := strutil.ErrorOnBlank(frame.Trailer.EndToken, "%w: trailer end_token required", ErrStreamInvalidFrame); err != nil {
+			return portableFrameWire{}, err
 		}
 		return portableFrameWire{
 			FrameType:    FrameTypeTrailer,
@@ -117,8 +118,8 @@ func portableToStreamFrame(wire portableFrameWire) (StreamFrame, error) {
 			},
 		}, nil
 	case FrameTypeTrailer:
-		if strings.TrimSpace(wire.EndToken) == "" {
-			return StreamFrame{}, fmt.Errorf("%w: trailer end_token required", ErrStreamInvalidFrame)
+		if err := strutil.ErrorOnBlank(wire.EndToken, "%w: trailer end_token required", ErrStreamInvalidFrame); err != nil {
+			return StreamFrame{}, err
 		}
 		return StreamFrame{
 			Type: FrameTypeTrailer,
