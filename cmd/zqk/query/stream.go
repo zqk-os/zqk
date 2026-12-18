@@ -26,7 +26,7 @@ func StreamQueryResult(
 }
 
 // StreamQueryResultAnalyze writes portable stream envelopes with ExplainAnalyzeReport
-// fields (physical_plan, rows_returned, elapsed_ms) embedded in the header.
+// fields (physical_plan, rows_returned, elapsed_ms, operators) embedded in the header.
 func StreamQueryResultAnalyze(
 	ctx context.Context,
 	w io.Writer,
@@ -71,10 +71,27 @@ func streamQueryResult(
 		elapsed := report.ElapsedMs
 		header.RowsReturned = &rows
 		header.ElapsedMs = &elapsed
+		header.Operators = headerOperatorsFromReport(report.Operators)
 	} else if len(plan) > 0 && plan[0] != nil {
 		header.Plan = plan[0]
 	}
 	return traversal.StreamRecordsToWriter(ctx, w, header, result.Rows, chunkSize, bufferCapacity)
+}
+
+func headerOperatorsFromReport(ops []OperatorActual) []traversal.HeaderOperatorActual {
+	if len(ops) == 0 {
+		return nil
+	}
+	out := make([]traversal.HeaderOperatorActual, 0, len(ops))
+	for _, op := range ops {
+		out = append(out, traversal.HeaderOperatorActual{
+			OpType:    op.OpType,
+			ID:        op.ID,
+			Rows:      op.Rows,
+			ElapsedMs: op.ElapsedMs,
+		})
+	}
+	return out
 }
 
 // VerifyPortableStream fail-closed validates a portable NDJSON envelope stream.
