@@ -204,6 +204,13 @@ func TestCoreObjectCommandBuilders(t *testing.T) {
 	if statusFlag.Value.Type() != "stringArray" {
 		t.Errorf("expected --%s flag type 'stringArray', got %q", FlagObjectListStatus, statusFlag.Value.Type())
 	}
+	planFlag := listCmd.Flags().Lookup(FlagObjectListPlan)
+	if planFlag == nil {
+		t.Fatalf("expected --%s flag to be registered on object list command", FlagObjectListPlan)
+	}
+	if planFlag.Value.Type() != "string" {
+		t.Errorf("expected --%s flag type 'string', got %q", FlagObjectListPlan, planFlag.Value.Type())
+	}
 	sortDescFlag := listCmd.Flags().Lookup(FlagObjectListSortDesc)
 	if sortDescFlag == nil {
 		t.Fatalf("expected --%s flag to be registered on object list command", FlagObjectListSortDesc)

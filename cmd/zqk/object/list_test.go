@@ -58,6 +58,13 @@ func TestNewListCmd_Structure(t *testing.T) {
 	if sf.Value.Type() != "stringArray" {
 		t.Errorf("expected --status flag type 'stringArray', got %q", sf.Value.Type())
 	}
+	pf := cmd.Flags().Lookup("plan")
+	if pf == nil {
+		t.Fatal("expected --plan flag to be registered on list command")
+	}
+	if pf.Value.Type() != "string" {
+		t.Errorf("expected --plan flag type 'string', got %q", pf.Value.Type())
+	}
 }
 
 func TestInProcess_List_SingleKind_Matrix(t *testing.T) {
@@ -662,5 +669,96 @@ func TestInProcess_List_SortDescFlag(t *testing.T) {
 			t.Fatalf("expected --sort-asc=false --sort-desc to succeed, got: %v", err)
 		}
 		assertDescOrder(t, out)
+	})
+}
+
+func seedListPlanFixture(t *testing.T, provider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, planID, title string) {
+	t.Helper()
+	storage.CreateCASVisible(t, provider, stdctx.Background(), secCtx, map[string]any{
+		objects.FieldKeyID:          planID,
+		objects.FieldKeyKind:        objects.KindPriorityPlan,
+		objects.FieldKeyTitle:       title,
+		objects.FieldKeyStatus:      objects.ObjectStatusActive,
+		objects.FieldKeyActiveOrder: 1,
+	}, objects.ObjectStatusActive)
+}
+
+func TestInProcess_List_PlanFlag(t *testing.T) {
+	tempDir, provider, secCtx, cleanup := setupInProcessTestContext(t)
+	defer cleanup()
+
+	ctx := stdctx.Background()
+	planA := "PRI-LIST-PLAN-A"
+	planB := "PRI-LIST-PLAN-B"
+	seedListPlanFixture(t, provider, secCtx, planA, "List Plan A")
+	seedListPlanFixture(t, provider, secCtx, planB, "List Plan B")
+
+	bliA1 := plannedBLI("BLI-PLAN-A1", "Plan A Item 1", map[string]any{
+		objects.FieldKeyPriorityPlanRef: planA,
+	})
+	bliA2 := plannedBLI("BLI-PLAN-A2", "Plan A Item 2", map[string]any{
+		objects.FieldKeyPriorityPlanRef: planA,
+	})
+	bliB1 := plannedBLI("BLI-PLAN-B1", "Plan B Item 1", map[string]any{
+		objects.FieldKeyPriorityPlanRef: planB,
+	})
+	storage.CreateCASVisible(t, provider, ctx, secCtx, bliA1, objectStatusPlanned)
+	storage.CreateCASVisible(t, provider, ctx, secCtx, bliA2, objectStatusPlanned)
+	storage.CreateCASVisible(t, provider, ctx, secCtx, bliB1, objectStatusPlanned)
+
+	t.Run("filters_by_priority_plan_ref", func(t *testing.T) {
+		out, err := executeObjectCommand(t, tempDir, provider, "list", "backlog_item", "--plan", planA)
+		if err != nil {
+			t.Fatalf("--plan filter failed: %v", err)
+		}
+		if !strings.Contains(out, "BLI-PLAN-A1") || !strings.Contains(out, "BLI-PLAN-A2") {
+			t.Errorf("expected plan A items in output, got:\n%s", out)
+		}
+		if strings.Contains(out, "BLI-PLAN-B1") {
+			t.Errorf("did not expect plan B item in --plan %s output:\n%s", planA, out)
+		}
+	})
+
+	t.Run("json_table_parity", func(t *testing.T) {
+		outJSON, err := executeObjectCommand(t, tempDir, provider, "list", "backlog_item", "--plan", planA, "--format", "json", "--fields", "id")
+		if err != nil {
+			t.Fatalf("--plan json failed: %v", err)
+		}
+		outTable, err := executeObjectCommand(t, tempDir, provider, "list", "backlog_item", "--plan", planA, "--format", "table", "--fields", "id")
+		if err != nil {
+			t.Fatalf("--plan table failed: %v", err)
+		}
+		for _, id := range []string{"BLI-PLAN-A1", "BLI-PLAN-A2"} {
+			if !strings.Contains(outJSON, id) {
+				t.Errorf("json missing %s:\n%s", id, outJSON)
+			}
+			if !strings.Contains(outTable, id) {
+				t.Errorf("table missing %s:\n%s", id, outTable)
+			}
+		}
+		if strings.Contains(outJSON, "BLI-PLAN-B1") || strings.Contains(outTable, "BLI-PLAN-B1") {
+			t.Errorf("unexpected plan B item in json/table parity output\njson:\n%s\ntable:\n%s", outJSON, outTable)
+		}
+	})
+
+	t.Run("unknown_plan_fails_closed", func(t *testing.T) {
+		_, err := executeObjectCommand(t, tempDir, provider, "list", "backlog_item", "--plan", "PRI-DOES-NOT-EXIST-999")
+		if err == nil {
+			t.Fatal("expected error for unknown --plan ID, got nil")
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "unknown --plan") && !strings.Contains(msg, "not found") {
+			t.Errorf("expected clear unknown-plan error, got: %v", err)
+		}
+	})
+
+	t.Run("malformed_plan_fails_closed", func(t *testing.T) {
+		_, err := executeObjectCommand(t, tempDir, provider, "list", "backlog_item", "--plan", "BLI-NOT-A-PLAN")
+		if err == nil {
+			t.Fatal("expected error for malformed --plan ID, got nil")
+		}
+		if !strings.Contains(err.Error(), "invalid --plan") {
+			t.Errorf("expected invalid --plan error, got: %v", err)
+		}
 	})
 }
