@@ -466,14 +466,23 @@ func testListFromStore_FilteringAndDeduplication(t *testing.T) {
 		t.Fatalf("sp.Create obj4: %v", err)
 	}
 
-	// Query with wildcard "*"
+	// Query with wildcard "*" — every scheme is included so schema-grouped
+	// list/filter can disambiguate homonyms; same-scheme code duplicates collapse.
 	wildcardItems, err := ListFromStore(ctx, nil, sp, "*")
 	if err != nil {
 		t.Fatalf("unexpected error with wildcard: %v", err)
 	}
-	// Should have ALFA and BETA, deduplicated and sorted
-	if len(wildcardItems) != 2 || wildcardItems[0].Code != "ALFA" || wildcardItems[1].Code != "BETA" {
-		t.Errorf("unexpected wildcard results: %+v", wildcardItems)
+	if len(wildcardItems) != 3 {
+		t.Fatalf("unexpected wildcard results (want 3 unique scheme+code rows): %+v", wildcardItems)
+	}
+	if wildcardItems[0].Code != "ALFA" || wildcardItems[0].SchemeRef != "VOC-CUSTOM" {
+		t.Errorf("expected first wildcard row ALFA@VOC-CUSTOM, got %+v", wildcardItems[0])
+	}
+	if wildcardItems[1].Code != "BETA" || wildcardItems[1].SchemeRef != "VOC-OTHER" {
+		t.Errorf("expected second wildcard row BETA@VOC-OTHER, got %+v", wildcardItems[1])
+	}
+	if wildcardItems[2].Code != "UNRELATED" || wildcardItems[2].SchemeRef != "VOC-UNRELATED" {
+		t.Errorf("expected third wildcard row UNRELATED@VOC-UNRELATED, got %+v", wildcardItems[2])
 	}
 
 	// Query with custom scheme "VOC-CUSTOM"
