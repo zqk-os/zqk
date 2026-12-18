@@ -783,6 +783,7 @@ func applyWhatsNextTelemetrySignals(out *whatsNextOut, projectRoot string) {
 	applySearchComplianceSignal(out, projectRoot)
 	applyLLMSpendSummary(out, projectRoot)
 	applyStreamAdvisories(out, projectRoot)
+	out.ObserverTips = whatsnext.AppendGlossaryDiscoveryTip(out.ObserverTips)
 }
 
 func applyStreamAdvisories(out *whatsNextOut, projectRoot string) {

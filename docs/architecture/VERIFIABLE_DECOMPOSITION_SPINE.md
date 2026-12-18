@@ -4,7 +4,7 @@
 
 
 **Status:** Binding when `POL-WORKFLOW-VDS` is active  
-**Glossary (durable titles):** `Verifiable Decomposition Spine (VDS)` · acronym `VDS` · CLI `CLI Command: workflow vds`  
+**Glossary (durable titles):** `Verifiable Decomposition Spine (VDS)` · acronym `VDS` · CLI `workflow vds`  
 **Glossary ids:** project-local `GLS-*` — pin in `verifiable_decomposition_customization.yaml` `glossary:` or resolve at runtime by title (do not hardcode CAS ids in Go).  
 **Policy:** `POL-WORKFLOW-VDS` (durable)  
 **Spine profile:** [`docs/quality/verifiable_decomposition_spine_profile.yaml`](../quality/verifiable_decomposition_spine_profile.yaml)  

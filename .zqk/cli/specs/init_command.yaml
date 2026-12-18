@@ -63,6 +63,10 @@ flags:
       type: bool
       default: false
       description: Legacy project mode (preserve existing files)
+    - name: lite
+      type: bool
+      default: false
+      description: Zero-bloat zgrep-first setup (trigram index, compliance telemetry, IDE rules) without seeding .zqk/process CAS
     - name: merge
       type: bool
       default: false
@@ -74,6 +78,10 @@ flags:
     - name: project-name
       type: string
       description: Project name (defaults to directory name)
+    - name: rules-only
+      type: bool
+      default: false
+      description: Generate only multi-host IDE rules without creating full kernel directory structure
     - name: simple
       type: bool
       default: false
@@ -86,10 +94,18 @@ flags:
       type: bool
       default: false
       description: Wipe existing data before restoring snapshot (requires --force)
+    - name: with-hooks
+      type: bool
+      default: false
+      description: With --lite, install non-destructive PreToolUse zgrep compliance hook (.agents/hooks.json) for Day-1 Pilot ROI telemetry
     - name: with-maintenance-jobs
       type: bool
       default: false
       description: After init, ensure retention and audit-aggregation scheduler jobs exist (same as running 'zqk system ensure-retention-jobs'). Puts the project in optimal maintenance configuration.
+    - name: with-mcp
+      type: bool
+      default: false
+      description: With --lite, also wire ZQK MCP server configuration for detected IDEs (Cursor, Claude Code, Windsurf, Cline)
     - name: with-onboarding-roadmap
       type: bool
       default: false
@@ -98,5 +114,7 @@ help:
     examples:
         - comment: Run init
           command: '%s init'
+        - comment: Zero-bloat zgrep-first lite profile (enables zgrep, refactor, and metrics without full process graph)
+          command: '%s init --lite'
 run_e: runInit
 common_flags: true

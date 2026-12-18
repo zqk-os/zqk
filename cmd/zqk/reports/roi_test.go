@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -297,5 +299,200 @@ func TestReportsROI_ASTAuditorZeroHighMediumViolations(t *testing.T) {
 				t.Errorf("ASTAuditor violation in %s:%d [%s/%s]: %s", f, v.Pos.Line, v.Severity, v.Type, v.Message)
 			}
 		}
+	}
+}
+
+func TestReportsROI_BuilderFlagsAndSpec(t *testing.T) {
+	t.Parallel()
+
+	builderCmd := bldr_cli_cmd_v1.NewReportsRoiCommandBuilder()
+	require.NotNil(t, builderCmd)
+
+	benchFlag := builderCmd.Flags().Lookup(flagROIBenchmark)
+	require.NotNil(t, benchFlag, "builder must register --benchmark")
+	assert.Equal(t, "bool", benchFlag.Value.Type())
+	assert.Equal(t, "false", benchFlag.DefValue)
+
+	reposFlag := builderCmd.Flags().Lookup(flagROIRepos)
+	require.NotNil(t, reposFlag, "builder must register --repos")
+	assert.Equal(t, "stringSlice", reposFlag.Value.Type())
+
+	roiCmd := NewROICmd()
+	require.NotNil(t, roiCmd.Flags().Lookup(flagROIBenchmark))
+	require.NotNil(t, roiCmd.Flags().Lookup(flagROIRepos))
+	require.NotNil(t, roiCmd.Flags().Lookup(flagROISince))
+}
+
+func TestReportsROI_BenchmarkAndMultiRepoFleet(t *testing.T) {
+	// Lite workspaces intentionally have NO .zqk/process directory.
+	repoAlpha := filepath.Join(t.TempDir(), "alpha-lite")
+	repoBeta := filepath.Join(t.TempDir(), "beta-lite")
+	repoGamma := filepath.Join(t.TempDir(), "gamma-empty")
+	for _, dir := range []string{repoAlpha, repoBeta, repoGamma} {
+		require.NoError(t, fileutil.MkdirAll(dir, paths.DirPerm755))
+	}
+
+	seedROISearchCompliance(t, repoAlpha) // 2 invocations (1 zgrep=6000, 1 raw grep=4000) -> 10000 saved
+	require.NoError(t, interceptor.RecordComplianceEvent(repoBeta, interceptor.ComplianceEvent{
+		Timestamp:            time.Now().UTC().Format(time.RFC3339),
+		Kind:                 interceptor.ComplianceKindZgrep,
+		Tool:                 interceptor.ComplianceToolZqkGrep,
+		Compliant:            true,
+		CommandLine:          "zqk grep --ast Engine",
+		EstimatedTokensSaved: 20000,
+	}))
+
+	reposArg := strings.Join([]string{repoAlpha, repoBeta, repoGamma, repoAlpha}, ",")
+	t.Run("json_multi_repo_dedup_and_aggregation", func(t *testing.T) {
+		report := roiJSONReport(t, repoAlpha, "--benchmark", "--repos", reposArg, "--since", "7d")
+		assert.Equal(t, roiStatusActive, report.TelemetryStatus)
+		require.NotNil(t, report.Benchmark)
+		assert.True(t, report.Benchmark.BenchmarkMode)
+		assert.Equal(t, 3, report.Benchmark.ReposTotal)
+		assert.Equal(t, 2, report.Benchmark.ReposWithTelemetry)
+		assert.Equal(t, 3, report.Benchmark.TotalSearchInvocations)
+		assert.Equal(t, 2, report.Benchmark.ZgrepCompliantCount)
+		assert.Equal(t, 1, report.Benchmark.RawSearchNonCompliantCount)
+		assert.InDelta(t, 66.666, report.Benchmark.ComplianceRatioPct, 0.1)
+		assert.Equal(t, 30000, report.Benchmark.EstimatedTokensSaved)
+		assert.InDelta(t, 0.09, report.Benchmark.EstimatedCostSavedUSD, 0.0001)
+		assert.Equal(t, 30000, report.TokenSavings.EstimatedTokensSaved)
+		require.Len(t, report.Benchmark.Repos, 3)
+		assert.Equal(t, "alpha-lite", report.Benchmark.Repos[0].RepoName)
+		assert.Equal(t, roiStatusActive, report.Benchmark.Repos[0].TelemetryStatus)
+		assert.Equal(t, "beta-lite", report.Benchmark.Repos[1].RepoName)
+		assert.Equal(t, 20000, report.Benchmark.Repos[1].TokenSavings.EstimatedTokensSaved)
+		assert.Equal(t, "gamma-empty", report.Benchmark.Repos[2].RepoName)
+		assert.Equal(t, roiStatusNoTelemetry, report.Benchmark.Repos[2].TelemetryStatus)
+		require.NotEmpty(t, report.Benchmark.TopIntercepted)
+		assert.Equal(t, "grep", report.Benchmark.TopIntercepted[0].Tool)
+		assert.Equal(t, 1, report.Benchmark.TopIntercepted[0].Count)
+	})
+
+	t.Run("markdown_and_table_deterministic", func(t *testing.T) {
+		md1, err := executeROICmd(t, repoAlpha, "--benchmark", "--repos", repoAlpha+","+repoBeta, "--format", "markdown")
+		require.NoError(t, err)
+		md2, err := executeROICmd(t, repoAlpha, "--benchmark", "--repos", repoAlpha+","+repoBeta, "--format", "markdown")
+		require.NoError(t, err)
+		assert.Contains(t, md1, "### Fleet Token-Savings Scorecard")
+		assert.Contains(t, md1, "| alpha-lite | `active` | 2 | 1 | 1 | 50.0% | 10000 |")
+		assert.Contains(t, md1, "| beta-lite | `active` | 1 | 1 | 0 | 100.0% | 20000 |")
+		// Strip Generated At line before comparing determinism across clock ticks.
+		assert.Equal(t, stripGeneratedAtLine(md1), stripGeneratedAtLine(md2))
+
+		tbl, err := executeROICmd(t, repoAlpha, "--repos", repoAlpha+","+repoBeta, "--format", "table")
+		require.NoError(t, err)
+		assert.Contains(t, tbl, "Fleet Token-Savings Scorecard")
+		assert.Contains(t, tbl, "Fleet Tokens Saved:           30000")
+		assert.Contains(t, tbl, "alpha-lite")
+		assert.Contains(t, tbl, "beta-lite")
+	})
+
+	t.Run("single_repo_benchmark", func(t *testing.T) {
+		root := newROIRoot(t)
+		seedROISearchCompliance(t, root)
+		report := roiJSONReport(t, root, "--benchmark")
+		require.NotNil(t, report.Benchmark)
+		assert.True(t, report.Benchmark.BenchmarkMode)
+		assert.Equal(t, 1, report.Benchmark.ReposTotal)
+		assert.Equal(t, 1, report.Benchmark.ReposWithTelemetry)
+		assert.Equal(t, 10000, report.Benchmark.EstimatedTokensSaved)
+	})
+}
+
+func stripGeneratedAtLine(s string) string {
+	lines := strings.Split(s, "\n")
+	filtered := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if strings.Contains(line, "Generated At (UTC)") {
+			continue
+		}
+		filtered = append(filtered, line)
+	}
+	return strings.Join(filtered, "\n")
+}
+
+func TestReportsROI_ReposNegativeBoundaries(t *testing.T) {
+	root := newROIRoot(t)
+
+	t.Run("rejects_symlink_repo_dir", func(t *testing.T) {
+		targetDir := filepath.Join(t.TempDir(), "real-repo")
+		require.NoError(t, fileutil.MkdirAll(targetDir, paths.DirPerm755))
+		linkDir := filepath.Join(t.TempDir(), "link-repo")
+		require.NoError(t, os.Symlink(targetDir, linkDir))
+
+		_, err := executeROICmd(t, root, "--repos", linkDir)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "symlinks are not allowed")
+	})
+
+	t.Run("ignores_symlink_compliance_log_inside_repo", func(t *testing.T) {
+		repoDir := filepath.Join(t.TempDir(), "symlink-log-repo")
+		require.NoError(t, fileutil.MkdirAll(filepath.Dir(interceptor.ComplianceLogPath(repoDir)), paths.DirPerm755))
+		outside := filepath.Join(t.TempDir(), "outside.jsonl")
+		require.NoError(t, fileutil.WriteFile(outside, []byte(`{"timestamp":"2026-12-18T00:00:00Z","compliant":true,"estimated_tokens_saved":99999}`+"\n"), paths.FilePerm644))
+		require.NoError(t, os.Symlink(outside, interceptor.ComplianceLogPath(repoDir)))
+
+		report := roiJSONReport(t, root, "--repos", repoDir)
+		require.NotNil(t, report.Benchmark)
+		assert.Equal(t, 0, report.Benchmark.EstimatedTokensSaved)
+		assert.Equal(t, 0, report.Benchmark.ReposWithTelemetry)
+	})
+
+	for name, badRepo := range map[string]string{
+		"traversal_relative": "../escape",
+		"traversal_nested":   "/tmp/a/../b",
+		"glob_star":          "/tmp/repos/*",
+		"glob_question":      "/tmp/repo?",
+		"glob_bracket":       "/tmp/repo[1]",
+	} {
+		t.Run("rejects_"+name, func(t *testing.T) {
+			_, err := executeROICmd(t, root, "--repos", badRepo)
+			require.Error(t, err)
+		})
+	}
+
+	t.Run("rejects_empty_repo_entry", func(t *testing.T) {
+		_, err := executeROICmd(t, root, "--repos", " ")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "empty path")
+	})
+
+	t.Run("rejects_non_directory_file", func(t *testing.T) {
+		filePath := filepath.Join(t.TempDir(), "not-a-dir.txt")
+		require.NoError(t, fileutil.WriteFile(filePath, []byte("hi"), paths.FilePerm644))
+		_, err := executeROICmd(t, root, "--repos", filePath)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "must be a directory")
+	})
+
+	// Build synthetic secrets at runtime so static payload scanners never see a full token literal.
+	ghToken := "ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz123456"
+	apiKey := "sk-proj-" + "abcdefghijklmnopqrstuvwxyz1234"
+	urlSecret := "supersecret" + "pass99"
+	secretCases := map[string]struct {
+		path   string
+		secret string
+	}{
+		"github_pat": {
+			path:   "/tmp/repo-" + ghToken,
+			secret: ghToken,
+		},
+		"api_key_kv": {
+			path:   "/tmp/repo/token=" + apiKey,
+			secret: apiKey,
+		},
+		"url_userinfo": {
+			path:   "https://alice:" + urlSecret + "@github.com/org/repo",
+			secret: urlSecret,
+		},
+	}
+	for name, tc := range secretCases {
+		t.Run("rejects_and_scrubs_secret_"+name, func(t *testing.T) {
+			_, err := executeROICmd(t, root, "--repos", tc.path)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "secret-bearing path rejected")
+			assert.NotContains(t, err.Error(), tc.secret)
+		})
 	}
 }

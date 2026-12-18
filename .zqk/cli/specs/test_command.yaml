@@ -15,6 +15,8 @@ help:
       command: "%s test run TST-001 --criteria CRIT-001,CRIT-002"
     - comment: "Run all active test cases across the project"
       command: "%s test run --all"
+    - comment: "Dry-run impacted packages for a git diff"
+      command: "%s test impacted --diff origin/main --dry-run"
   exclude_flags:
     - "format"
     - "output"
@@ -29,6 +31,8 @@ subcommands:
     spec_ref: test/run_command.yaml
   - name: discover
     spec_ref: test/discover_command.yaml
+  - name: impacted
+    spec_ref: test/impacted_command.yaml
   - name: dashboard
     spec_ref: test/dashboard_command.yaml
   - name: bind
@@ -39,3 +43,4 @@ subcommands:
     spec_ref: test/identify_parallel_command.yaml
   - name: stream
     spec_ref: test/stream_command.yaml
+

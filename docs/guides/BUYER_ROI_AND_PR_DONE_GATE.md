@@ -39,6 +39,27 @@ zqk reports roi --format yaml --since 7d
 
 Invalid or non-positive `--since` values (such as `-7d`, `0h`, or malformed timestamps) fail closed with a non-zero exit code.
 
+## Multi-Repo Fleet ROI Benchmarking (`--benchmark`, `--repos`)
+
+```bash
+zqk reports roi --repos ./svc-api,./svc-billing --since 30d
+zqk reports roi --benchmark --repos ./svc-api,./svc-billing --since 30d --format markdown
+zqk reports roi --benchmark --repos ./svc-api,./svc-billing --since 30d --format json
+```
+
+- **`--repos`**: Aggregates Verified Closures, Defect Prevention, and Token Savings across repository roots.
+- **`--benchmark`**: Per-repo breakdown plus fleet totals/averages for executive and pilot reviews.
+
+### Fail-Closed `--repos` Boundaries
+
+Before reading telemetry, every `--repos` path is validated fail-closed:
+
+- **Symlinks** (roots or path components) are refused.
+- **Path-traversal / globs** (`..`, unexpanded wildcards) are refused.
+- **Secret-bearing paths** (`.env`, `.ssh`, keystores) are refused without leaking contents.
+
+Search-only rollups for `--lite` repos: [`zqk grep --roi --repos`](./ZGREP_POLYGLOT_AND_PILOT_ROI_GUIDE.md#4-measuring-day-0-vs-day-25-pilot-roi-zqk-grep---roi).
+
 ## Sample Output Formats
 
 ### Markdown Output (`--format markdown`)
@@ -53,12 +74,7 @@ Invalid or non-positive `--since` values (such as `-7d`, `0h`, or malformed time
 
 | Category | Metric | Value |
 |---|---|---|
-| Verified Closures | Completed Backlog Items | 10 / 12 (in window: 6) |
 | Verified Closures | AST/Criteria-Verified Closures | 10 (100.0%) |
-| Verified Closures | Completed Priority Plans | 2 / 3 |
-| Verified Closures | Validated Criteria | 30 / 36 |
-| Defect Prevention | Technical Debt Resolved | 4 / 5 |
-| Defect Prevention | Active Policies / Rules | 8 / 14 |
 | Defect Prevention | CLI Invocations / Failures Caught | 420 / 19 |
 | Token Savings | zgrep Compliance Ratio | 96.0% (144/150) |
 | Token Savings | Estimated Tokens Saved | 864000 |
@@ -125,5 +141,6 @@ All enabled gates run to completion so reviewers see the complete failure matrix
 
 ## Related Guides
 
+- [Polyglot `zgrep` AST Search, Agent Compliance & Pilot ROI Guide](./ZGREP_POLYGLOT_AND_PILOT_ROI_GUIDE.md)
 - [Kernel Object Administration](./KERNEL_OBJECT_ADMINISTRATION.md)
 - [Verification Matrix Specification](../quality/VERIFICATION_MATRIX_SPECIFICATION.md)

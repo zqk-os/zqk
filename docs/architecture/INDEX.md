@@ -39,6 +39,7 @@ Documents governing the Cobra CLI command surface, taxonomy standards, builders,
 - **[Diagnostics Auto Remedy](./ergonomics/DIAGNOSTICS_AUTO_REMEDY.md)**: Ergonomic flows for diagnosing and fixing issues.
 - **[Worktree Kernel Resolution](./ergonomics/WORKTREE_KERNEL_RESOLUTION.md)**: Resolving kernel locations within git worktrees.
 - **[ZQK Do Autonomous Execution](./ergonomics/ZQK_DO_AUTONOMOUS_EXECUTION.md)**: Guidelines for the `zqk do` capability.
+- **[Content-Addressed Diff-Only Test Verification](./ADR_CONTENT_ADDRESSED_DIFF_ONLY_TEST_VERIFICATION.md)**: `zqk test impacted --diff` selection, receipt cache, and fail-open boundaries (see [CLI Test Subsystem Guide](../guides/CLI_TEST_SUBSYSTEM_GUIDE.md)).
 
 ---
 

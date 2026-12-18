@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zqk-os/zqk/pkg/config"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/testkit"
@@ -34,16 +35,30 @@ func TestInitLite_ZeroBloatFootprintAndQuickstart(t *testing.T) {
 		t.Fatalf("zqk init --lite failed: %v", err)
 	}
 
-	// Verify minimal .zqk/{cache,logs,state} directories exist.
+	// Verify minimal .zqk/{cache,logs,state,metrics} directories exist.
 	for _, rel := range []string{
 		filepath.Join(paths.ProjectDataDir, paths.CacheDir),
 		filepath.Join(paths.ProjectDataDir, paths.LogsDir),
 		filepath.Join(paths.ProjectDataDir, paths.StateDir),
+		filepath.Join(paths.ProjectDataDir, paths.MetricsDir),
 	} {
 		full := filepath.Join(root, rel)
 		if !fileutil.Exists(full) {
 			t.Errorf("expected lite directory %s to exist", full)
 		}
+	}
+
+	// Verify lite profile config/zqk.yaml is written and resolves zgrep/refactor/metrics without process graph.
+	cfgPath := filepath.Join(root, paths.ConfigDir, paths.ZqkConfigFileName)
+	if !fileutil.Exists(cfgPath) {
+		t.Fatalf("expected lite config %s to exist", cfgPath)
+	}
+	if !config.IsLiteProfileForRoot(root) {
+		t.Errorf("expected config.IsLiteProfileForRoot(%q) to be true", root)
+	}
+	caps := config.CapabilitiesForRoot(root)
+	if caps.Profile != config.SystemProfileLite || !caps.Zgrep || !caps.Refactor || !caps.Metrics || caps.ProcessGraph {
+		t.Errorf("unexpected lite capabilities: %+v", caps)
 	}
 
 	// Verify zero-bloat guarantee: .zqk/process MUST NOT be seeded.
@@ -54,8 +69,12 @@ func TestInitLite_ZeroBloatFootprintAndQuickstart(t *testing.T) {
 
 	// Verify quickstart output mentions ROI scorecard and expand-to-kernel bridge.
 	out := buf.String()
+	if !strings.Contains(out, "Initialized ZQK Lite (zgrep-first) workspace") {
+		t.Errorf("expected lite init output to contain header, got:\n%s", out)
+	}
 	for _, want := range []string{
 		"Initialized ZQK Lite (zgrep-first) workspace",
+		"Wrote lite profile config",
 		"zqk grep --ast --kind struct",
 		"zqk grep --roi",
 		"zqk init --merge",
@@ -63,6 +82,43 @@ func TestInitLite_ZeroBloatFootprintAndQuickstart(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("expected lite init output to contain %q, got:\n%s", want, out)
 		}
+	}
+
+	// Non-destructive re-run preserves existing config/zqk.yaml without --force.
+	customCfg := []byte("system:\n  profile: \"lite\"\nfeatures:\n  refactor: false\n")
+	if err := fileutil.WriteFile(cfgPath, customCfg, paths.FilePerm644); err != nil {
+		t.Fatalf("failed writing custom config: %v", err)
+	}
+	cmdKeep := NewInitCmd()
+	var bufKeep bytes.Buffer
+	cmdKeep.SetOut(&bufKeep)
+	cmdKeep.SetErr(&bufKeep)
+	cmdKeep.SetArgs([]string{"--lite"})
+	if err := cmdKeep.Execute(); err != nil {
+		t.Fatalf("second zqk init --lite failed: %v", err)
+	}
+	gotKeep, err := fileutil.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("failed reading config after second lite init: %v", err)
+	}
+	if string(gotKeep) != string(customCfg) {
+		t.Errorf("expected existing config/zqk.yaml to be preserved without --force, got:\n%s", string(gotKeep))
+	}
+	if !strings.Contains(bufKeep.String(), "Kept existing config") {
+		t.Errorf("expected kept-existing config message, got:\n%s", bufKeep.String())
+	}
+
+	// With --force, config/zqk.yaml is restored to default lite profile.
+	cmdForce := NewInitCmd()
+	var bufForce bytes.Buffer
+	cmdForce.SetOut(&bufForce)
+	cmdForce.SetErr(&bufForce)
+	cmdForce.SetArgs([]string{"--lite", "--force"})
+	if err := cmdForce.Execute(); err != nil {
+		t.Fatalf("forced zqk init --lite failed: %v", err)
+	}
+	if !config.CapabilitiesForRoot(root).Refactor {
+		t.Errorf("expected --force to restore default lite refactor=true capability")
 	}
 }
 
@@ -273,4 +329,12 @@ func TestInitLite_ExpandWithMergeNonDestructive(t *testing.T) {
 		}
 	}
 	requireBootstrapPresent(t, root)
+
+	// Verify config/zqk.yaml was upgraded from lite profile to full kernel profile.
+	if config.IsLiteProfileForRoot(root) {
+		t.Errorf("expected config.IsLiteProfileForRoot(%q) to be false after --merge", root)
+	}
+	if !config.CapabilitiesForRoot(root).ProcessGraph {
+		t.Errorf("expected ProcessGraph capability to be enabled after --merge")
+	}
 }

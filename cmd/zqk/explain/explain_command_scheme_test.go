@@ -78,6 +78,51 @@ func TestExplainCmd_CoverageElevation_EmptySchemeFallback(t *testing.T) {
 	assert.Contains(t, err.Error(), "VOC-NONEXISTENT-EMPTY")
 }
 
+// TestExplainCmd_UnknownSchemeFailsClosedListingValidVOCSchemas pins CRIT-89095bc9:
+// unknown --scheme must fail closed and surface the valid vocabulary scheme IDs.
+func TestExplainCmd_UnknownSchemeFailsClosedListingValidVOCSchemas(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	knownScheme := map[string]any{
+		"id":             "VOC-KERNEL-ARCHITECTURE",
+		"kind":           "vocabulary_scheme",
+		"title":          "Kernel Architecture & Object Kinds Taxonomy",
+		"status":         "active",
+		"context_scope":  "operational",
+		"purpose":        "mixed",
+		"summary":        "Architectural object kinds for fail-closed listing.",
+		"namespace_id":   "zqk:kernel",
+		"schema_version": "2.0.0",
+	}
+	require.NoError(t, proj.FileStorage.Create(t.Context(), secCtx, knownScheme))
+
+	cmd := NewExplainCmd()
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
+	var outBuf bytes.Buffer
+	baseCtx := pkgctx.WithCommandOutputWriter(context.Background(), &outBuf)
+	baseCtx = pkgctx.WithSecurityContext(baseCtx, secCtx)
+	cmd.SetContext(cli.WithStorageProvider(baseCtx, proj.FileStorage))
+
+	initCtx := pkgctx.NewCliInitializationContext(cli.ResolveProjectRoot, ".")
+	cctx, err := cli.GetContextFromCommand(cmd, initCtx)
+	require.NoError(t, err)
+	cctx.ProjectRoot = proj.Root
+	cli.SetContext(cmd, cctx)
+
+	cmd.SetArgs([]string{"--scheme", "VOC-NOT-A-REAL-SCHEME"})
+
+	err = cmd.Execute()
+	require.Error(t, err)
+	msg := err.Error()
+	assert.Contains(t, msg, `unknown vocabulary scheme "VOC-NOT-A-REAL-SCHEME"`)
+	assert.Contains(t, msg, "valid schemes:")
+	assert.Contains(t, msg, "VOC-KERNEL-ARCHITECTURE")
+	assert.Contains(t, msg, acronyms.KernelAcronymsSchemeID)
+	assert.Empty(t, outBuf.String(), "fail-closed error must not emit partial stdout")
+}
+
 // TestExplainCmd_CoverageElevation_EmptySchemeFlag tests scheme flag provided as explicit empty string
 func TestExplainCmd_CoverageElevation_EmptySchemeFlag(t *testing.T) {
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
