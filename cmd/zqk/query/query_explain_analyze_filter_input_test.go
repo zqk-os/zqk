@@ -10,7 +10,7 @@ import (
 )
 
 // Residual Filter actuals must project measured input rows
-// (BLI-1797625633875967500-91ef0ade).
+// (BLI-1797625633875967500-91ef0ade / PRI-1797625646712658000-b4dbc160).
 
 func TestCollectOperatorActuals_FilterProjectsMeasuredInputRows(t *testing.T) {
 	t.Parallel()
