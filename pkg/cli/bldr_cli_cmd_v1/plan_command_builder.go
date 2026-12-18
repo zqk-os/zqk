@@ -15,6 +15,7 @@ func NewPlanCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("Manage priority plan git integration branches and execution lifecycle primitives.")
 	help.WithDescriptionLines("Use 'zqk plan branch <PRI-ID>' to fetch origin/main and provision a clean")
 	help.WithDescriptionLines("integration/<PRI-ID> branch for parallel worktree execution.")
+	help.WithDescriptionLines("Use 'zqk plan prune --dry-run' to list merged agent worktrees that are safe to remove.")
 	builder.WithHelpBuilder(help)
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
