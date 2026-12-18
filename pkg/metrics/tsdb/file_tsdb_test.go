@@ -77,6 +77,7 @@ func TestMemoryTSDB_ContextCanceled(t *testing.T) {
 	}
 }
 
+// Acceptance evidence for BLI-1797491816588857000-588731c7: F-OBS-010 non-destructive FileTSDB.Read.
 func TestFileTSDB_NonDestructiveRepeatedReadsAndSubsequentWrites(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "tsdb-nondestructive")
 	db, err := OpenFileTSDB(root)

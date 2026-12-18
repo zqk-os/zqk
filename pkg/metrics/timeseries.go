@@ -310,6 +310,7 @@ func scanChunkFrames(path string, fn func(dt int64, value int64) error) (lastVal
 	return prevValue, validOffset, partialTail, nil
 }
 
+// recoverChunkBaseline reconstructs the last absolute value for delta encoding (F-OBS-010).
 func recoverChunkBaseline(path string) (int64, error) {
 	prevValue, validOffset, partialTail, err := scanChunkFrames(path, nil)
 	if err != nil {

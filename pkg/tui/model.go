@@ -1431,6 +1431,7 @@ func (m *UIModel) TriggerQARescan() {
 }
 
 // RefreshHealth loads the zero-cost validation cache snapshot, tray shortcuts, and resource hygiene.
+// Honest/unknown reporting only — no synthetic HEALTHY defaults (F-OBS-009).
 func (m *UIModel) RefreshHealth() {
 	if m.ProjectRoot == "" {
 		return
