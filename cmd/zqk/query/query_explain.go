@@ -14,18 +14,18 @@ import (
 // OperatorActual projects one physical-plan operator for explain-analyze.
 // Rows and ElapsedMs are pointers so missing attribution omits fields (no zero fabrication).
 type OperatorActual struct {
-	OpType    string   `json:"op_type"`
-	ID        string   `json:"id"`
-	Rows      *int     `json:"rows,omitempty"`
-	ElapsedMs *float64 `json:"elapsed_ms,omitempty"`
+	OpType    string   `json:"op_type" yaml:"op_type"`
+	ID        string   `json:"id" yaml:"id"`
+	Rows      *int     `json:"rows,omitempty" yaml:"rows,omitempty"`
+	ElapsedMs *float64 `json:"elapsed_ms,omitempty" yaml:"elapsed_ms,omitempty"`
 }
 
 // ExplainAnalyzeReport projects a PhysicalPlan with runtime execution stats.
 type ExplainAnalyzeReport struct {
-	Plan         *traversal.PhysicalPlan `json:"plan"`
-	RowsReturned int                     `json:"rows_returned"`
-	ElapsedMs    float64                 `json:"elapsed_ms"`
-	Operators    []OperatorActual        `json:"operators,omitempty"`
+	Plan         *traversal.PhysicalPlan `json:"plan" yaml:"plan"`
+	RowsReturned int                     `json:"rows_returned" yaml:"rows_returned"`
+	ElapsedMs    float64                 `json:"elapsed_ms" yaml:"elapsed_ms"`
+	Operators    []OperatorActual        `json:"operators,omitempty" yaml:"operators,omitempty"`
 }
 
 // newExplainAnalyzeReport builds a report with per-operator entries.

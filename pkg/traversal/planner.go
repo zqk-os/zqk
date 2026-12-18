@@ -153,52 +153,52 @@ const (
 
 // PhysicalOperator represents an individual executable step in a query plan.
 type PhysicalOperator struct {
-	Type         OperatorType        `json:"type"`
-	TargetKind   string              `json:"target_kind,omitempty"`
-	Predicate    string              `json:"predicate,omitempty"`
-	Filters      map[string]any      `json:"filters,omitempty"`
-	CostEstimate int                 `json:"cost_estimate"`
-	Children     []*PhysicalOperator `json:"children,omitempty"`
+	Type         OperatorType        `json:"type" yaml:"type"`
+	TargetKind   string              `json:"target_kind,omitempty" yaml:"target_kind,omitempty"`
+	Predicate    string              `json:"predicate,omitempty" yaml:"predicate,omitempty"`
+	Filters      map[string]any      `json:"filters,omitempty" yaml:"filters,omitempty"`
+	CostEstimate int                 `json:"cost_estimate" yaml:"cost_estimate"`
+	Children     []*PhysicalOperator `json:"children,omitempty" yaml:"children,omitempty"`
 }
 
 // PhysicalPlan represents an optimized execution plan.
 type PhysicalPlan struct {
-	Root          *PhysicalOperator `json:"root"`
-	TotalCost     int               `json:"total_cost"`
-	IndexSeekUsed bool              `json:"index_seek_used"`
-	PushdownDone  bool              `json:"pushdown_done"`
+	Root          *PhysicalOperator `json:"root" yaml:"root"`
+	TotalCost     int               `json:"total_cost" yaml:"total_cost"`
+	IndexSeekUsed bool              `json:"index_seek_used" yaml:"index_seek_used"`
+	PushdownDone  bool              `json:"pushdown_done" yaml:"pushdown_done"`
 	// Runtime seed metrics recorded by QueryExecutor (not serialized).
-	SeedInspections int     `json:"-"`
-	SeedCandidates  int     `json:"-"`
-	SeedElapsedMs   float64 `json:"-"`
-	SeedMetricsSet  bool    `json:"-"`
-	SeedElapsedSet  bool    `json:"-"`
+	SeedInspections int     `json:"-" yaml:"-"`
+	SeedCandidates  int     `json:"-" yaml:"-"`
+	SeedElapsedMs   float64 `json:"-" yaml:"-"`
+	SeedMetricsSet  bool    `json:"-" yaml:"-"`
+	SeedElapsedSet  bool    `json:"-" yaml:"-"`
 	// Runtime WHERE filter binding counts recorded by QueryExecutor (not serialized).
-	FilterInput      int     `json:"-"`
-	FilterOutput     int     `json:"-"`
-	FilterElapsedMs  float64 `json:"-"`
-	FilterMetricsSet bool    `json:"-"`
+	FilterInput      int     `json:"-" yaml:"-"`
+	FilterOutput     int     `json:"-" yaml:"-"`
+	FilterElapsedMs  float64 `json:"-" yaml:"-"`
+	FilterMetricsSet bool    `json:"-" yaml:"-"`
 	// Runtime RETURN projection output counts recorded by QueryExecutor (not serialized).
-	ProjectOutput     int     `json:"-"`
-	ProjectElapsedMs  float64 `json:"-"`
-	ProjectMetricsSet bool    `json:"-"`
+	ProjectOutput     int     `json:"-" yaml:"-"`
+	ProjectElapsedMs  float64 `json:"-" yaml:"-"`
+	ProjectMetricsSet bool    `json:"-" yaml:"-"`
 	// Runtime EdgeExpand relationship-walk counts recorded by QueryExecutor (not serialized).
-	ExpandInput      int     `json:"-"`
-	ExpandOutput     int     `json:"-"`
-	ExpandElapsedMs  float64 `json:"-"`
-	ExpandMetricsSet bool    `json:"-"`
+	ExpandInput      int     `json:"-" yaml:"-"`
+	ExpandOutput     int     `json:"-" yaml:"-"`
+	ExpandElapsedMs  float64 `json:"-" yaml:"-"`
+	ExpandMetricsSet bool    `json:"-" yaml:"-"`
 	// Runtime ORDER BY sort counts recorded by QueryExecutor (not serialized).
-	SortOutput     int     `json:"-"`
-	SortElapsedMs  float64 `json:"-"`
-	SortMetricsSet bool    `json:"-"`
+	SortOutput     int     `json:"-" yaml:"-"`
+	SortElapsedMs  float64 `json:"-" yaml:"-"`
+	SortMetricsSet bool    `json:"-" yaml:"-"`
 	// Runtime LIMIT/OFFSET slice counts recorded by QueryExecutor (not serialized).
-	LimitOutput     int     `json:"-"`
-	LimitElapsedMs  float64 `json:"-"`
-	LimitMetricsSet bool    `json:"-"`
+	LimitOutput     int     `json:"-" yaml:"-"`
+	LimitElapsedMs  float64 `json:"-" yaml:"-"`
+	LimitMetricsSet bool    `json:"-" yaml:"-"`
 	// Runtime RETURN DISTINCT counts recorded by QueryExecutor (not serialized).
-	DistinctOutput     int     `json:"-"`
-	DistinctElapsedMs  float64 `json:"-"`
-	DistinctMetricsSet bool    `json:"-"`
+	DistinctOutput     int     `json:"-" yaml:"-"`
+	DistinctElapsedMs  float64 `json:"-" yaml:"-"`
+	DistinctMetricsSet bool    `json:"-" yaml:"-"`
 }
 
 // QuerySpec specifies graph query parameters for planning.
