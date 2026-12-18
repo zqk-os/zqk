@@ -175,7 +175,7 @@ func (sc *DiamondScorecard) MatrixRow() []string {
 	if sc == nil {
 		return nil
 	}
-	row := make([]string, 0, len(CoreAxes)+1)
+	var row []string
 	for _, axis := range CoreAxes {
 		row = append(row, fmt.Sprintf("%d", sc.Axes[axis].Grade))
 	}
