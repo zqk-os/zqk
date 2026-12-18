@@ -301,10 +301,11 @@ func (s *Supervisor) Stop(ctx context.Context) error {
 }
 
 func (s *Supervisor) terminateProcessesAndWait(ctx context.Context, procs []*managedProcess, grace time.Duration) error {
-	// F-CONC-004: run TerminateGroup in parallel with waiting on proc.exited.
+	// F-CONC-004: run TerminateGroup concurrently with waiting on proc.exited.
 	// Restart holds reconcileMu for the whole terminate+wait window; blocking inside
-	// TerminateGroup's grace poll while the exit monitor has already signaled exited
-	// stalls the supervisor loop. Waiters must observe exited as soon as cmd.Wait returns.
+	// TerminateGroup's grace poll after the exit monitor has already signaled exited
+	// nests waiters behind signal delivery and stalls the supervisor loop.
+	var terminations sync.WaitGroup
 	for _, proc := range procs {
 		if proc == nil {
 			continue
@@ -317,11 +318,15 @@ func (s *Supervisor) terminateProcessesAndWait(ctx context.Context, procs []*man
 			continue
 		}
 		pgid := pid
-		go func(pgid int) {
+		terminations.Add(1)
+		goroutinelabels.NewGoroutine(
+			fmt.Sprintf("overseer_terminate_pgid_%d", pgid),
+			"terminate supervised process group during Restart/Stop wait",
+		).WithCleanup(terminations.Done).StartSimple(func() {
 			if err := s.pgMgr.TerminateGroup(ctx, pgid, grace); err != nil {
 				logging.LogSwallowedError(err)
 			}
-		}(pgid)
+		})
 	}
 	for _, proc := range procs {
 		if proc == nil || proc.exited == nil {
@@ -330,9 +335,11 @@ func (s *Supervisor) terminateProcessesAndWait(ctx context.Context, procs []*man
 		select {
 		case <-proc.exited:
 		case <-ctx.Done():
+			terminations.Wait()
 			return ctx.Err()
 		}
 	}
+	terminations.Wait()
 	return nil
 }
 
