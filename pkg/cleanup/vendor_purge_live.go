@@ -173,47 +173,41 @@ func assertLiveGates(ctx context.Context, processGroups []int, roots []string, q
 	return nil
 }
 
-// statExistingPath cleans path and stats it. ok=false means the path is absent
-// (not an error). Other stat failures are returned.
-func statExistingPath(path string) (fs.FileInfo, string, bool, error) {
-	clean := filepath.Clean(path)
+// withExistingPath runs fn when target exists; missing paths return (false, nil).
+func withExistingPath(target string, fn func(st fs.FileInfo, clean string) (bool, error)) (bool, error) {
+	clean := filepath.Clean(target)
 	st, err := fileutil.Stat(clean)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
-			return nil, clean, false, nil
+			return false, nil
 		}
-		return nil, clean, false, err
+		return false, err
 	}
-	return st, clean, true, nil
+	return fn(st, clean)
 }
 
 func purgeDisposableTarget(ctx context.Context, target string, catalog *VendorPathCatalog, quiet time.Duration) (bool, error) {
-	st, clean, ok, err := statExistingPath(target)
-	if err != nil {
-		return false, err
-	}
-	if !ok {
-		return false, nil
-	}
-	if class, classified := catalog.Classify(clean); classified {
-		switch class {
-		case PathClassNeverUnlink, PathClassScrubInPlace:
+	return withExistingPath(target, func(st fs.FileInfo, clean string) (bool, error) {
+		if class, classified := catalog.Classify(clean); classified {
+			switch class {
+			case PathClassNeverUnlink, PathClassScrubInPlace:
+				return false, errfmt.Errorf(errProtectedDirPurgeFmt, clean)
+			}
+		}
+		if st.IsDir() {
+			if err := AtomicPurgeChildrenFailClosed(ctx, clean, catalog, nil, quiet); err != nil {
+				return false, err
+			}
+			return true, nil
+		}
+		if IsNeverUnlinkBasename(filepath.Base(clean)) {
 			return false, errfmt.Errorf(errProtectedDirPurgeFmt, clean)
 		}
-	}
-	if st.IsDir() {
-		if err := AtomicPurgeChildrenFailClosed(ctx, clean, catalog, nil, quiet); err != nil {
+		if err := removeDisposableFile(clean); err != nil {
 			return false, err
 		}
 		return true, nil
-	}
-	if IsNeverUnlinkBasename(filepath.Base(clean)) {
-		return false, errfmt.Errorf(errProtectedDirPurgeFmt, clean)
-	}
-	if err := removeDisposableFile(clean); err != nil {
-		return false, err
-	}
-	return true, nil
+	})
 }
 
 func removeDisposableFile(path string) error {
@@ -233,50 +227,44 @@ func removeDisposableFile(path string) error {
 }
 
 func applyScrubTarget(ctx context.Context, target string) (bool, error) {
-	st, clean, ok, err := statExistingPath(target)
-	if err != nil {
-		return false, err
-	}
-	if !ok {
-		return false, nil
-	}
-
-	fn := scrubPathFn
-	if fn == nil {
-		// No scrubber injected: Gate 4 is vacuous (skip) so disposable purge can still proceed.
-		// Hosts that register a SQLite driver should call SetScrubPath wrapping ScrubSQLiteIfUnlocked.
-		return false, nil
-	}
-
-	if !st.IsDir() {
-		if err := fn(ctx, clean); err != nil {
-			return false, err
+	return withExistingPath(target, func(st fs.FileInfo, clean string) (bool, error) {
+		fn := scrubPathFn
+		if fn == nil {
+			// No scrubber injected: Gate 4 is vacuous (skip) so disposable purge can still proceed.
+			// Hosts that register a SQLite driver should call SetScrubPath wrapping ScrubSQLiteIfUnlocked.
+			return false, nil
 		}
-		return true, nil
-	}
 
-	applied := false
-	walkErr := filepath.WalkDir(clean, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			if fileutil.IsNotExist(walkErr) {
+		if !st.IsDir() {
+			if err := fn(ctx, clean); err != nil {
+				return false, err
+			}
+			return true, nil
+		}
+
+		applied := false
+		walkErr := filepath.WalkDir(clean, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				if fileutil.IsNotExist(walkErr) {
+					return nil
+				}
+				return walkErr
+			}
+			if d.IsDir() {
 				return nil
 			}
-			return walkErr
-		}
-		if d.IsDir() {
+			if !strings.HasSuffix(strings.ToLower(d.Name()), vscdbSuffix) && d.Name() != pathStateVSCDB {
+				return nil
+			}
+			if err := fn(ctx, path); err != nil {
+				return err
+			}
+			applied = true
 			return nil
+		})
+		if walkErr != nil {
+			return false, walkErr
 		}
-		if !strings.HasSuffix(strings.ToLower(d.Name()), vscdbSuffix) && d.Name() != pathStateVSCDB {
-			return nil
-		}
-		if err := fn(ctx, path); err != nil {
-			return err
-		}
-		applied = true
-		return nil
+		return applied, nil
 	})
-	if walkErr != nil {
-		return false, walkErr
-	}
-	return applied, nil
 }
