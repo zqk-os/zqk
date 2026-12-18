@@ -114,7 +114,8 @@ func TestTimeSeries_CommandMetricsChunks(t *testing.T) {
 	}
 }
 
-// Acceptance evidence for BLI-1797491816588857000-588731c7: F-OBS-010 delta prevValue recovery across reopen/append.
+// Acceptance evidence for BLI-1797491816588857000-588731c7 / BLI-1797584612150166000-18208ad6:
+// F-OBS-010 delta prevValue recovery across reopen/append.
 func TestTimeSeries_ReopenAndAppendPreservesDeltaBaseline(t *testing.T) {
 	dir := t.TempDir()
 	cfg := TimeSeriesConfig{

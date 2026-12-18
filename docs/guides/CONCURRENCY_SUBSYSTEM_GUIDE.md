@@ -259,6 +259,16 @@ Current test suites elevated the package statement coverage to **> 95.0%**, cove
 2. **Function Length Constraint (< 100 Lines)**: Helper routines, benchmark harnesses, and test functions must not exceed 100 lines to preserve modular readability.
 3. **Targeted Package Execution**: Concurrency tests must target `./pkg/concurrency` exclusively with a strict `-timeout 30s` flag to prevent background test suite stalls.
 
+### Path-Locked Recovery Surfaces
+Beyond in-memory `TimeoutMutex` usage, durable recovery paths apply the same mutual-exclusion discipline with process-wide maps plus `flock`:
+
+| Surface | Serialization | Honesty / integrity rule |
+| :--- | :--- | :--- |
+| File TSDB root | Shared root state + `.tsdb.root.lock` | Preserve cumulative delta `prevValue` across handles; refuse interleaved varint frames |
+| Egress DLQ JSONL | Per-path mutex + `.lock` flock | Atomic rewrite on replay; merge concurrent dead-letters without drop |
+| Rollback point store | Per-path `RWMutex` + flock | Mid-batch apply compensates in reverse; retain uses durable temp rename |
+| TUI health refresh | Probe hooks under `RWMutex` | Missing FD/storage/overseer data renders unknown — never synthetic pass gauges |
+
 ---
 
 ## 5. Operational API Recipes

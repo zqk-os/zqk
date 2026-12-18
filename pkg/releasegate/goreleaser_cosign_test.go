@@ -80,6 +80,7 @@ func TestGoreleaserCosignCertificateAndInstallerVerification(t *testing.T) {
 		}
 	})
 
+	// Acceptance evidence for BLI-1797584612150166000-18208ad6: F-SUP-004 OIDC/cosign release path.
 	t.Run("release_workflow_enables_oidc_and_cosign", func(t *testing.T) {
 		t.Parallel()
 		data, err := fileutil.ReadFile(filepath.Join(root, ".github", "workflows", "release.yml"))

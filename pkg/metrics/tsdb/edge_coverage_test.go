@@ -56,8 +56,10 @@ func TestFileTSDBEdgePathsAndClose(t *testing.T) {
 
 	// Write when root is a file exercises writerFor error propagation.
 	badDB := &FileTSDB{
-		root:    blockerFile,
-		writers: make(map[string]*metrics.TimeSeriesWriter),
+		root: blockerFile,
+		state: &fileTSDBRootState{
+			writers: make(map[string]*metrics.TimeSeriesWriter),
+		},
 	}
 	if err := badDB.Write(ctx, "cpu.load", DataPoint{Timestamp: now, Value: 1.0}); err == nil {
 		t.Fatalf("expected Write to fail when root is a regular file")
