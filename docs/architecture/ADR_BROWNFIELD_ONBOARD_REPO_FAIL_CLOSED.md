@@ -39,5 +39,6 @@ Optional GitHub/Linear flags validate token presence and sync readiness; full in
 ## Related
 
 - [Brownfield Onboard-Repo & Credential Safety Guide](../guides/BROWNFIELD_ONBOARD_REPO_AND_CREDENTIAL_SAFETY_GUIDE.md)
+- [ADR: Package README Catalog Drift Detection](./ADR_PACKAGE_README_CATALOG_DRIFT_DETECTION.md)
 - [ADR: Defensive Boundary Hardening & Fail-Closed Invariants](./ADR_DEFENSIVE_BOUNDARY_HARDENING_AND_FAIL_CLOSED_INVARIANTS.md)
 - [ADR: Authenticated Credentials Hardening](./ADR_AUTHENTICATED_CREDENTIALS_HARDENING.md)
