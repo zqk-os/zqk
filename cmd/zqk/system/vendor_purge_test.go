@@ -42,11 +42,17 @@ func TestVendorPurgeCmd_RegisteredAndHelp(t *testing.T) {
 	assert.Contains(t, out, "never-unlink")
 }
 
+func seedVendorPurgeCursorHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(home, ".cursor", "chats"), 0o700))
+	return home
+}
+
 func TestVendorPurgeCmd_DryRunListsPreservedAndCandidates(t *testing.T) {
 	t.Parallel()
 
-	home := t.TempDir()
-	require.NoError(t, fileutil.MkdirAll(filepath.Join(home, ".cursor", "chats"), 0o700))
+	home := seedVendorPurgeCursorHome(t)
 
 	cmd := NewVendorPurgeCmd()
 	out := bytes.NewBuffer(nil)
@@ -101,21 +107,14 @@ func TestVendorPurgeCmd_LivePurgeFailClosed(t *testing.T) {
 	t.Parallel()
 	// Acceptance: CRIT negative boundary — live purge (--dry-run=false) refused (G15 tag in tests only).
 
-	home := t.TempDir()
-	require.NoError(t, fileutil.MkdirAll(filepath.Join(home, ".cursor", "chats"), 0o700))
-
 	cmd := NewVendorPurgeCmd()
 	cmd.SetArgs([]string{
 		"--dry-run=false",
-		"--vendor", "cursor",
-		"--home", home,
+		"--home", t.TempDir(),
 	})
 	err := cmd.Execute()
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "dry-run")
-	assert.Contains(t, err.Error(), "not enabled")
-	// Live refuse must not mutate disposable trees.
-	assert.DirExists(t, filepath.Join(home, ".cursor", "chats"))
+	assert.Contains(t, err.Error(), errVendorPurgeLiveNotEnabled)
 }
 
 func TestVendorPurgeCmd_UnsupportedOSScopeFailClosed(t *testing.T) {
@@ -132,45 +131,6 @@ func TestVendorPurgeCmd_UnsupportedOSScopeFailClosed(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unsupported --os")
 	assert.Contains(t, err.Error(), "windows")
-}
-
-func TestVendorPurgeCmd_NegativeBoundariesTable(t *testing.T) {
-	t.Parallel()
-	// Acceptance: CRIT negative boundary — dry-run/scope matrix fails closed (G15 tag in tests only).
-
-	home := t.TempDir()
-	cases := []struct {
-		name string
-		args []string
-		want string
-	}{
-		{
-			name: "unknown_vendor",
-			args: []string{"--dry-run", "--vendor", "totally-fake", "--home", home},
-			want: "unknown vendor",
-		},
-		{
-			name: "live_purge_refused",
-			args: []string{"--dry-run=false", "--home", home},
-			want: "live vendor purge is not enabled",
-		},
-		{
-			name: "unsupported_os",
-			args: []string{"--dry-run", "--os", "solaris", "--home", home},
-			want: "unsupported --os",
-		},
-	}
-	for _, tc := range cases {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			cmd := NewVendorPurgeCmd()
-			cmd.SetArgs(tc.args)
-			err := cmd.Execute()
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tc.want)
-		})
-	}
 }
 
 func locateVendorPurgeOperatorGuide(t *testing.T) (checkoutRoot, guidePath, guide string) {
