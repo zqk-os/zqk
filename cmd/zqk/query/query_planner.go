@@ -61,6 +61,11 @@ func ExecuteIndexedQuery(ctx context.Context, idx *traversal.GraphIndex, ast *tr
 			plan.LimitElapsedMs = executor.LastLimitElapsedMs()
 			plan.LimitMetricsSet = true
 		}
+		if executor.DistinctMetricsSet() {
+			plan.DistinctOutput = executor.LastDistinctOutput()
+			plan.DistinctElapsedMs = executor.LastDistinctElapsedMs()
+			plan.DistinctMetricsSet = true
+		}
 	}
 	return result, plan, nil
 }

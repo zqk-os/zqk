@@ -148,6 +148,7 @@ const (
 	OpProject    OperatorType = "Project"
 	OpSort       OperatorType = "Sort"
 	OpLimit      OperatorType = "Limit"
+	OpDistinct   OperatorType = "Distinct"
 )
 
 // PhysicalOperator represents an individual executable step in a query plan.
@@ -194,6 +195,10 @@ type PhysicalPlan struct {
 	LimitOutput     int     `json:"-"`
 	LimitElapsedMs  float64 `json:"-"`
 	LimitMetricsSet bool    `json:"-"`
+	// Runtime RETURN DISTINCT counts recorded by QueryExecutor (not serialized).
+	DistinctOutput     int     `json:"-"`
+	DistinctElapsedMs  float64 `json:"-"`
+	DistinctMetricsSet bool    `json:"-"`
 }
 
 // QuerySpec specifies graph query parameters for planning.
@@ -288,20 +293,20 @@ func (p *QueryPlanner) PlanAST(ast *QueryAST) (*PhysicalPlan, error) {
 	spec, ok := querySpecFromPathPattern(pattern)
 	if !ok {
 		// Wildcard / unbound seed: KindScan without kind pushdown (full index walk).
-		return wrapLimit(wrapSort(wrapProjection(wrapResidualFilter(&PhysicalPlan{
+		return wrapLimit(wrapSort(wrapDistinct(wrapProjection(wrapResidualFilter(&PhysicalPlan{
 			Root: &PhysicalOperator{
 				Type:         OpKindScan,
 				CostEstimate: 100,
 			},
 			TotalCost:    100,
 			PushdownDone: false,
-		}, ast.Where), ast.Returns), ast.OrderBy), ast.Limit, ast.Offset), nil
+		}, ast.Where), ast.Returns), ast.Returns), ast.OrderBy), ast.Limit, ast.Offset), nil
 	}
 	plan, err := p.Plan(spec)
 	if err != nil {
 		return nil, err
 	}
-	return wrapLimit(wrapSort(wrapProjection(wrapResidualFilter(plan, ast.Where), ast.Returns), ast.OrderBy), ast.Limit, ast.Offset), nil
+	return wrapLimit(wrapSort(wrapDistinct(wrapProjection(wrapResidualFilter(plan, ast.Where), ast.Returns), ast.Returns), ast.OrderBy), ast.Limit, ast.Offset), nil
 }
 
 const (
@@ -310,7 +315,20 @@ const (
 	predicateReturn      = "RETURN"
 	predicateWhereResid  = "WHERE residual"
 	predicateLimitOffset = "LIMIT/OFFSET"
+	predicateDistinct    = "DISTINCT"
 )
+
+func returnsDistinct(returns []ProjectionItem) bool {
+	return len(returns) > 0 && returns[0].Distinct
+}
+
+// wrapDistinct places a Distinct above Project when RETURN DISTINCT is present.
+func wrapDistinct(plan *PhysicalPlan, returns []ProjectionItem) *PhysicalPlan {
+	if plan == nil || plan.Root == nil || !returnsDistinct(returns) {
+		return plan
+	}
+	return wrapUnary(plan, OpDistinct, predicateDistinct)
+}
 
 // wrapUnary places op above the current plan root and adds wrapCostEstimate.
 func wrapUnary(plan *PhysicalPlan, op OperatorType, predicate string) *PhysicalPlan {
@@ -357,13 +375,13 @@ func wrapResidualFilter(plan *PhysicalPlan, where Expr) *PhysicalPlan {
 	return wrapUnary(plan, OpFilter, predicateWhereResid)
 }
 
-// PlanScanRoot returns the physical operator under Limit/Sort/Project/Filter wrappers.
+// PlanScanRoot returns the physical operator under Limit/Sort/Distinct/Project/Filter wrappers.
 func PlanScanRoot(plan *PhysicalPlan) *PhysicalOperator {
 	if plan == nil || plan.Root == nil {
 		return nil
 	}
 	op := plan.Root
-	for op != nil && (op.Type == OpLimit || op.Type == OpSort || op.Type == OpProject || op.Type == OpFilter) && len(op.Children) > 0 && op.Children[0] != nil {
+	for op != nil && (op.Type == OpLimit || op.Type == OpSort || op.Type == OpDistinct || op.Type == OpProject || op.Type == OpFilter) && len(op.Children) > 0 && op.Children[0] != nil {
 		op = op.Children[0]
 	}
 	return op
