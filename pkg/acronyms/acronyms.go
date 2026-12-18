@@ -20,6 +20,127 @@ import (
 // KernelAcronymsSchemeID is the canonical ID of the acronym vocabulary scheme.
 const KernelAcronymsSchemeID = "VOC-KERNEL-ACRONYMS"
 
+// CLICommandTitlePrefix is the legacy redundant title prefix formerly prepended
+// to VOC-KERNEL-CLI glossary_term titles during sync-glossary-from-specs.
+const CLICommandTitlePrefix = "CLI Command: "
+
+// CanonicalVocabularySchemeIDs are the four parent VOC schemas agents and CLI
+// surfaces must treat as always-valid fail-closed listing and population anchors.
+var CanonicalVocabularySchemeIDs = []string{
+	"VOC-KERNEL-ARCHITECTURE",
+	"VOC-KERNEL-CLI",
+	"VOC-KERNEL-PROCESS",
+	KernelAcronymsSchemeID,
+}
+
+// ListSchemeIDsFromStore returns sorted vocabulary_scheme IDs from storage,
+// falling back to CanonicalVocabularySchemeIDs when the store is empty or unavailable.
+func ListSchemeIDsFromStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store storage.ObjectStorageProvider) []string {
+	seen := make(map[string]struct{}, len(CanonicalVocabularySchemeIDs))
+	out := make([]string, 0, len(CanonicalVocabularySchemeIDs))
+
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+
+	for _, id := range CanonicalVocabularySchemeIDs {
+		add(id)
+	}
+
+	if store == nil {
+		sort.Strings(out)
+		return out
+	}
+	if secCtx == nil {
+		secCtx = pkgctx.NewSystemSecurityContext()
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	res, err := store.List(ctx, secCtx, nil, storage.ListFilter{Kind: objects.KindVocabularyScheme})
+	if err == nil && res != nil {
+		for _, obj := range res.Objects {
+			id, _ := obj[objects.FieldKeyID].(string)
+			add(id)
+		}
+	}
+
+	sort.Strings(out)
+	return out
+}
+
+// CLIGlossaryTitle returns the canonical glossary title for a CLI command name.
+// Titles are the command name alone — never a redundant "CLI Command:" prefix.
+func CLIGlossaryTitle(commandName string) string {
+	return StripCLICommandTitlePrefix(strings.TrimSpace(commandName))
+}
+
+// StripCLICommandTitlePrefix removes a leading "CLI Command:" prefix when present.
+func StripCLICommandTitlePrefix(title string) string {
+	trimmed := strings.TrimSpace(title)
+	if strings.HasPrefix(trimmed, CLICommandTitlePrefix) {
+		return strings.TrimSpace(strings.TrimPrefix(trimmed, CLICommandTitlePrefix))
+	}
+	// Tolerate legacy titles without the trailing space after the colon.
+	const barePrefix = "CLI Command:"
+	if strings.HasPrefix(trimmed, barePrefix) {
+		return strings.TrimSpace(strings.TrimPrefix(trimmed, barePrefix))
+	}
+	return trimmed
+}
+
+// StripCLICommandTitlePrefixesInStore rewrites glossary_term titles that still
+// carry the redundant CLI Command: prefix. Returns the number of titles updated.
+func StripCLICommandTitlePrefixesInStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store storage.ObjectStorageProvider) (int, error) {
+	if store == nil {
+		return 0, fmt.Errorf("storage provider is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if secCtx == nil {
+		secCtx = pkgctx.NewSystemSecurityContext()
+	}
+
+	res, err := store.List(ctx, secCtx, nil, storage.ListFilter{Kind: objects.KindGlossaryTerm, Limit: 0})
+	if err != nil {
+		return 0, fmt.Errorf("list glossary_term for CLI title strip: %w", err)
+	}
+
+	rewritten := 0
+	for _, obj := range res.Objects {
+		title, _ := obj[objects.FieldKeyTitle].(string)
+		stripped := StripCLICommandTitlePrefix(title)
+		if stripped == strings.TrimSpace(title) {
+			continue
+		}
+		id, _ := obj[objects.FieldKeyID].(string)
+		if strings.TrimSpace(id) == "" {
+			continue
+		}
+		updates := map[string]any{
+			objects.FieldKeyTitle: stripped,
+		}
+		if err := store.Update(ctx, secCtx, id, updates); err != nil {
+			return rewritten, fmt.Errorf("strip CLI title prefix on %s: %w", id, err)
+		}
+		rewritten++
+	}
+	return rewritten, nil
+}
+
 // Acronym represents a typed projection of a glossary_term object
 // belonging to the "VOC-KERNEL-ACRONYMS" vocabulary scheme.
 type Acronym struct {
@@ -66,6 +187,8 @@ func (a Acronym) ToGlossaryTerm() map[string]any {
 }
 
 // FromGlossaryTerm creates an Acronym projection from a glossary_term object map.
+// All vocabulary schemes are supported so list/filter can group and disambiguate
+// homonyms (e.g. CEF) across VOC-* schemas.
 func FromGlossaryTerm(obj map[string]any) (Acronym, bool) {
 	if obj == nil || obj[objects.FieldKeyKind] != "glossary_term" {
 		return Acronym{}, false
@@ -74,15 +197,12 @@ func FromGlossaryTerm(obj map[string]any) (Acronym, bool) {
 	id, _ := obj[objects.FieldKeyID].(string)
 	cat, _ := obj["category"].(string)
 
-	if scheme != KernelAcronymsSchemeID && !strings.HasPrefix(id, "GLS-ACRONYM-") && cat != "acronym" {
-		return Acronym{}, false
-	}
-
 	code, _ := obj["acronym"].(string)
 	fullName, _ := obj["full_name"].(string)
 	def, _ := obj["definition"].(string)
 	ctxScope, _ := obj["context_scope"].(string)
 	var relatedRefs []string
+	var hintScheme string
 
 	if hintsStr, ok := obj["machine_hints"].(string); ok && hintsStr != "" {
 		var hints map[string]any
@@ -99,6 +219,14 @@ func FromGlossaryTerm(obj map[string]any) (Acronym, bool) {
 			}
 			if c, ok := hints["acronym"].(string); ok && c != "" {
 				code = c
+			}
+			if code == "" {
+				if cmdName, ok := hints["command_name"].(string); ok && cmdName != "" {
+					code = cmdName
+				}
+			}
+			if sr, ok := hints["scheme_ref"].(string); ok && sr != "" {
+				hintScheme = sr
 			}
 		}
 	}
@@ -120,6 +248,13 @@ func FromGlossaryTerm(obj map[string]any) (Acronym, bool) {
 	}
 	if code == "" {
 		title, _ := obj[objects.FieldKeyTitle].(string)
+		// Strip common vocabulary prefixes before deriving a short code.
+		for _, prefix := range []string{"CLI Command:", "Object kind:", "Process:"} {
+			if strings.HasPrefix(title, prefix) {
+				title = strings.TrimSpace(strings.TrimPrefix(title, prefix))
+				break
+			}
+		}
 		if idx := strings.Index(title, " "); idx != -1 {
 			code = title[:idx]
 		} else {
@@ -130,10 +265,20 @@ func FromGlossaryTerm(obj map[string]any) (Acronym, bool) {
 		return Acronym{}, false
 	}
 
+	if scheme == "" {
+		scheme = hintScheme
+	}
+	if scheme == "" && strings.HasPrefix(id, "GLS-ACRONYM-") {
+		scheme = KernelAcronymsSchemeID
+	}
+	if scheme == "" {
+		scheme = KernelAcronymsSchemeID
+	}
+
 	return Acronym{
 		Code:        strings.ToUpper(strings.TrimSpace(code)),
 		FullName:    fullName,
-		SchemeRef:   KernelAcronymsSchemeID,
+		SchemeRef:   scheme,
 		Category:    cat,
 		Definition:  def,
 		Context:     ctxScope,
@@ -416,6 +561,7 @@ func ListFromStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store st
 	if targetScheme == "" {
 		targetScheme = KernelAcronymsSchemeID
 	}
+	wildcard := targetScheme == "*" || strings.EqualFold(targetScheme, "all")
 
 	var items []Acronym
 	seen := make(map[string]bool)
@@ -424,26 +570,36 @@ func ListFromStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store st
 		sRef, _ := obj[objects.FieldKeySchemeRef].(string)
 		id, _ := obj[objects.FieldKeyID].(string)
 
-		// Filter by scheme unless wildcard requested
-		if targetScheme != "*" && targetScheme != "all" {
-			if sRef != targetScheme && !strings.HasPrefix(id, "GLS-ACRONYM-") {
-				continue
+		// Filter by scheme unless wildcard requested. Preserve legacy acronym IDs
+		// that omit scheme_ref when querying VOC-KERNEL-ACRONYMS.
+		if !wildcard {
+			if sRef != targetScheme {
+				legacyAcronym := targetScheme == KernelAcronymsSchemeID &&
+					sRef == "" && strings.HasPrefix(id, "GLS-ACRONYM-")
+				if !legacyAcronym {
+					continue
+				}
 			}
 		}
 
 		if a, ok := FromGlossaryTerm(obj); ok {
-			if !seen[a.Code] {
-				seen[a.Code] = true
+			// Homonyms across schemes must remain distinct (CEF in ACRONYMS vs ARCHITECTURE).
+			seenKey := a.SchemeRef + "\x00" + a.Code
+			if !seen[seenKey] {
+				seen[seenKey] = true
 				items = append(items, a)
 			}
 		}
 	}
 
-	if len(items) == 0 && (targetScheme == KernelAcronymsSchemeID || targetScheme == "*" || targetScheme == "all") {
+	if len(items) == 0 && (targetScheme == KernelAcronymsSchemeID || wildcard) {
 		return ListAll(), nil
 	}
 
 	sort.Slice(items, func(i, j int) bool {
+		if items[i].SchemeRef != items[j].SchemeRef {
+			return items[i].SchemeRef < items[j].SchemeRef
+		}
 		return items[i].Code < items[j].Code
 	})
 
@@ -451,14 +607,31 @@ func ListFromStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store st
 }
 
 // LookupInStore dynamically looks up an acronym/term in kernel storage.
+// When multiple scheme-scoped hits exist, the first deterministic match is returned;
+// use LookupAllInStore for CEF-style homonym disambiguation.
 func LookupInStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store storage.ObjectStorageProvider, query string, schemeRef string) (Acronym, bool, error) {
-	upper := strings.ToUpper(strings.TrimSpace(query))
-	if upper == "" {
+	hits, err := LookupAllInStore(ctx, secCtx, store, query, schemeRef)
+	if err != nil {
+		return Acronym{}, false, err
+	}
+	if len(hits) == 0 {
 		return Acronym{}, false, nil
 	}
+	return hits[0], true, nil
+}
+
+// LookupAllInStore returns every scheme-scoped glossary match for query.
+// Pass schemeRef "all" / "*" to search across vocabulary schemes (homonym discovery).
+func LookupAllInStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store storage.ObjectStorageProvider, query string, schemeRef string) ([]Acronym, error) {
+	upper := strings.ToUpper(strings.TrimSpace(query))
+	if upper == "" {
+		return nil, nil
+	}
 	if store == nil {
-		a, found := Lookup(query)
-		return a, found, nil
+		if a, found := Lookup(query); found {
+			return []Acronym{a}, nil
+		}
+		return nil, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -467,30 +640,59 @@ func LookupInStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store st
 		secCtx = pkgctx.NewSystemSecurityContext()
 	}
 
-	// 1. Direct ID lookup if prefixed
+	targetScheme := schemeRef
+	if targetScheme == "" {
+		targetScheme = KernelAcronymsSchemeID
+	}
+	wildcard := targetScheme == "*" || strings.EqualFold(targetScheme, "all")
+
+	var hits []Acronym
+	seen := make(map[string]bool)
+
+	appendHit := func(a Acronym) {
+		key := a.SchemeRef + "\x00" + a.Code
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		hits = append(hits, a)
+	}
+
+	// 1. Direct ID lookup for canonical acronym objects
 	directID := upper
 	if !strings.HasPrefix(directID, "GLS-") {
 		directID = fmt.Sprintf("GLS-ACRONYM-%s", upper)
 	}
 	if obj, err := store.Read(ctx, secCtx, directID); err == nil && obj != nil {
 		if a, ok := FromGlossaryTerm(obj); ok {
-			return a, true, nil
+			if wildcard || a.SchemeRef == targetScheme || a.SchemeRef == "" {
+				appendHit(a)
+			}
 		}
 	}
 
-	// 2. Query terms in scheme
-	all, err := ListFromStore(ctx, secCtx, store, schemeRef)
-	if err != nil {
-		return Acronym{}, false, err
+	// 2. Query terms in scheme (or all schemes for homonym disambiguation)
+	listScheme := targetScheme
+	if wildcard {
+		listScheme = "all"
 	}
-
+	all, err := ListFromStore(ctx, secCtx, store, listScheme)
+	if err != nil {
+		return hits, err
+	}
 	for _, a := range all {
 		if strings.EqualFold(a.Code, upper) || strings.EqualFold(a.FullName, query) {
-			return a, true, nil
+			appendHit(a)
 		}
 	}
 
-	return Acronym{}, false, nil
+	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].SchemeRef != hits[j].SchemeRef {
+			return hits[i].SchemeRef < hits[j].SchemeRef
+		}
+		return hits[i].Code < hits[j].Code
+	})
+	return hits, nil
 }
 
 // FindClosestInStore suggests similar terms from live kernel storage.
@@ -616,6 +818,38 @@ func FormatTable(items []Acronym) string {
 	b.WriteString(strings.Repeat("-", 100) + "\n")
 	for _, item := range items {
 		b.WriteString(fmt.Sprintf("%-8s %-32s %-16s %s\n", item.Code, item.FullName, item.Category, item.Definition))
+	}
+	return b.String()
+}
+
+// FormatTableGroupedByScheme renders terms under vocabulary-scheme section headers
+// so homonyms (e.g. CEF) remain disambiguated by schema.
+func FormatTableGroupedByScheme(items []Acronym) string {
+	if len(items) == 0 {
+		return FormatTable(items)
+	}
+
+	grouped := make(map[string][]Acronym)
+	var schemeOrder []string
+	for _, item := range items {
+		scheme := item.SchemeRef
+		if scheme == "" {
+			scheme = KernelAcronymsSchemeID
+		}
+		if _, ok := grouped[scheme]; !ok {
+			schemeOrder = append(schemeOrder, scheme)
+		}
+		grouped[scheme] = append(grouped[scheme], item)
+	}
+	sort.Strings(schemeOrder)
+
+	var b strings.Builder
+	for i, scheme := range schemeOrder {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(fmt.Sprintf("## %s\n", scheme))
+		b.WriteString(FormatTable(grouped[scheme]))
 	}
 	return b.String()
 }

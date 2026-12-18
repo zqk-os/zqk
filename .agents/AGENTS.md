@@ -15,7 +15,7 @@
 
 ## Session Initialization & Self-Discovery
 - **Proactive Kicking-Off:** When starting a new session, or when given ambiguous direction, do NOT ask the user for what to do. Independently run `zqk workflow whats-next --format json --agent-id <seat>` (or `./bin/zqk workflow whats-next --format json --agent-id <seat>`) to self-discover mission, priority plan, constraints, and directed inbox wakes (`--agent-id` is required to surface inbox wakes).
-- **Glossary Introspection:** Resolve canonical kernel terms and contracts on demand via `zqk explain <TERM>` (e.g. `zqk explain CAP_LOOP_CONTRACT`, `zqk explain COUNCIL_OF_PERSONAS`, `zqk explain STRATEGIC_PLANNING`).
+- **Glossary Introspection (schema-grouped):** Resolve canonical kernel terms via `zqk explain <TERM>` or alias `zqk glossary` (e.g. `zqk explain CAP_LOOP_CONTRACT`, `zqk explain CEF`). Bare `zqk explain` / `zqk glossary` lists terms grouped by vocabulary schema; filter with `--scheme VOC-KERNEL-ACRONYMS|ARCHITECTURE|CLI|PROCESS` so homonyms disambiguate by group.
 - **Mission Initialization (Inquiry Probe):** If the kernel reveals that mission, vision, or goals are undefined, run an inquiry probe with the human. Keep agentic knowledge rooted in the kernel.
 
 ## First contact

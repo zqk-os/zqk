@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/zqk-os/zqk/pkg/acronyms"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -15,6 +17,37 @@ import (
 	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+func TestScanCommandSpecCandidates_TitleOmitsCLICommandPrefix(t *testing.T) {
+	root := t.TempDir()
+	cmdSpecs := filepath.Join(root, "cmd_specs")
+	if err := fileutil.EnsureDir(cmdSpecs); err != nil {
+		t.Fatal(err)
+	}
+	specPath := filepath.Join(cmdSpecs, "agent_command.yaml")
+	raw := []byte("name: agent\nshort: Orchestrate agents\n")
+	if err := fileutil.WriteSecureFile(specPath, raw); err != nil {
+		t.Fatal(err)
+	}
+
+	cands, err := scanCommandSpecCandidates(root, cmdSpecs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cands) != 1 {
+		t.Fatalf("candidates len = %d want 1", len(cands))
+	}
+	got := cands[0]
+	if got.Title != "agent" {
+		t.Fatalf("title = %q want %q (no CLI Command: prefix)", got.Title, "agent")
+	}
+	if strings.HasPrefix(got.Title, "CLI Command:") {
+		t.Fatalf("title still carries redundant prefix: %q", got.Title)
+	}
+	if got.Category != "cli" {
+		t.Fatalf("category = %q want cli", got.Category)
+	}
+}
 
 func TestScanSpecCandidates_BuildsObjectKindCandidates(t *testing.T) {
 	root := t.TempDir()
@@ -247,7 +280,9 @@ func TestSyncGlossaryFromSpecs_ApplyPrePopulatedStoreReportsPriorExistingGLS(t *
 		"--configs-dir", cfgsDir,
 	}
 
-	// First apply on clean store: 0 existing, 2 created.
+	seedAcronyms := len(acronyms.CanonicalSeedTerms())
+
+	// First apply on clean store: 0 existing, 2 created (+ acronym seed synced into VOC-KERNEL-ACRONYMS).
 	firstRep, err := executeSyncGlossaryCmd(t, proj.Root, append(baseArgs, "--apply", "--dry-run=false")...)
 	if err != nil {
 		t.Fatalf("first apply failed: %v", err)
@@ -256,8 +291,12 @@ func TestSyncGlossaryFromSpecs_ApplyPrePopulatedStoreReportsPriorExistingGLS(t *
 		t.Fatalf("first apply report = {ExistingGLS:%d CreatedCount:%d len(Created):%d}, want {0, 2, 2}",
 			firstRep.ExistingGLS, firstRep.CreatedCount, len(firstRep.Created))
 	}
+	if firstRep.AcronymsSynced != seedAcronyms {
+		t.Fatalf("first apply AcronymsSynced = %d, want %d", firstRep.AcronymsSynced, seedAcronyms)
+	}
+	afterFirst := 2 + seedAcronyms
 
-	// Add a 3rd spec and verify dry-run reports 2 existing, 1 missing, 0 created.
+	// Add a 3rd spec and verify dry-run reports prior existing (specs + acronyms), 1 missing, 0 created.
 	if err := fileutil.WriteSecureFile(filepath.Join(specsDir, "gamma.yaml"), []byte("ontology: gamma\ndescription: Gamma kind\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -265,11 +304,11 @@ func TestSyncGlossaryFromSpecs_ApplyPrePopulatedStoreReportsPriorExistingGLS(t *
 	if err != nil {
 		t.Fatalf("dry-run failed: %v", err)
 	}
-	if !dryRep.DryRun || dryRep.ExistingGLS != 2 || dryRep.DetectedCandidates != 3 || dryRep.MissingCandidates != 1 || dryRep.CreatedCount != 0 {
-		t.Fatalf("dry-run report = %+v, want DryRun=true ExistingGLS=2 Detected=3 Missing=1 Created=0", dryRep)
+	if !dryRep.DryRun || dryRep.ExistingGLS != afterFirst || dryRep.DetectedCandidates != 3 || dryRep.MissingCandidates != 1 || dryRep.CreatedCount != 0 {
+		t.Fatalf("dry-run report = %+v, want DryRun=true ExistingGLS=%d Detected=3 Missing=1 Created=0", dryRep, afterFirst)
 	}
 
-	// Second apply on pre-populated store: must report 2 pre-apply existing (not 3), and 1 newly created.
+	// Second apply on pre-populated store: must report prior existing (not post-create), and 1 newly created.
 	secondRep, err := executeSyncGlossaryCmd(t, proj.Root, append(baseArgs, "--apply", "--dry-run=false")...)
 	if err != nil {
 		t.Fatalf("second apply failed: %v", err)
@@ -277,8 +316,8 @@ func TestSyncGlossaryFromSpecs_ApplyPrePopulatedStoreReportsPriorExistingGLS(t *
 	if secondRep.DryRun {
 		t.Fatalf("second apply DryRun = true, want false")
 	}
-	if secondRep.ExistingGLS != 2 {
-		t.Fatalf("second apply ExistingGLS = %d, want 2 (pre-apply count)", secondRep.ExistingGLS)
+	if secondRep.ExistingGLS != afterFirst {
+		t.Fatalf("second apply ExistingGLS = %d, want %d (pre-apply count)", secondRep.ExistingGLS, afterFirst)
 	}
 	if secondRep.DetectedCandidates != 3 {
 		t.Fatalf("second apply DetectedCandidates = %d, want 3", secondRep.DetectedCandidates)
@@ -293,13 +332,15 @@ func TestSyncGlossaryFromSpecs_ApplyPrePopulatedStoreReportsPriorExistingGLS(t *
 		t.Fatalf("second apply Created[0].Title = %q, want %q", secondRep.Created[0].Title, "Object kind: gamma")
 	}
 
-	// Third apply (idempotent): 3 existing, 0 created.
+	afterSecond := afterFirst + 1
+
+	// Third apply (idempotent): prior existing, 0 created.
 	thirdRep, err := executeSyncGlossaryCmd(t, proj.Root, append(baseArgs, "--apply", "--dry-run=false")...)
 	if err != nil {
 		t.Fatalf("third apply failed: %v", err)
 	}
-	if thirdRep.ExistingGLS != 3 || thirdRep.CreatedCount != 0 || len(thirdRep.Created) != 0 {
-		t.Fatalf("third apply report = {ExistingGLS:%d CreatedCount:%d len(Created):%d}, want {3, 0, 0}",
-			thirdRep.ExistingGLS, thirdRep.CreatedCount, len(thirdRep.Created))
+	if thirdRep.ExistingGLS != afterSecond || thirdRep.CreatedCount != 0 || len(thirdRep.Created) != 0 {
+		t.Fatalf("third apply report = {ExistingGLS:%d CreatedCount:%d len(Created):%d}, want {%d, 0, 0}",
+			thirdRep.ExistingGLS, thirdRep.CreatedCount, len(thirdRep.Created), afterSecond)
 	}
 }

@@ -869,6 +869,7 @@ func Execute(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot 
 	if advisories := EvaluateStreamAdvisories(projectRoot); len(advisories) > 0 {
 		out.StreamAdvisories = advisories
 	}
+	out.ObserverTips = AppendGlossaryDiscoveryTip(out.ObserverTips)
 	if out.AgentInstruction == "" {
 		// Peek only — AdvanceCAPStage runs after stage delivery evidence.
 		out.AgentInstruction = SelectCAPInstruction(projectRoot, out.BacklogCountsByStatus)
