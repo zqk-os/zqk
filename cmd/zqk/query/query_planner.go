@@ -26,5 +26,10 @@ func ExecuteIndexedQuery(ctx context.Context, idx *traversal.GraphIndex, ast *tr
 	if err != nil {
 		return nil, plan, err
 	}
+	if plan != nil {
+		plan.SeedInspections = executor.LastSeedInspections()
+		plan.SeedCandidates = executor.LastSeedCandidates()
+		plan.SeedMetricsSet = true
+	}
 	return result, plan, nil
 }

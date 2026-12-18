@@ -58,7 +58,9 @@ func TestExplainAnalyzeOperatorActuals_RootStatsPresentWithSeedAttributionOnly(t
 		if isSeed || isNonSeedRoot {
 			require.True(t, hasOpRows, "%s must carry measured rows", opType)
 			require.True(t, hasOpElapsed, "%s must carry measured elapsed_ms", opType)
-			require.Equal(t, report["rows_returned"], op["rows"])
+			if isNonSeedRoot {
+				require.Equal(t, report["rows_returned"], op["rows"])
+			}
 			require.Equal(t, report["elapsed_ms"], op["elapsed_ms"])
 			if isSeed {
 				seedAttributed++

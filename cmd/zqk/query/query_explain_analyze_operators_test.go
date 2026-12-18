@@ -35,7 +35,8 @@ func TestExplainAnalyzeReport_SeedOperatorGetsMeasuredActuals(t *testing.T) {
 	require.NotEmpty(t, report.Operators[0].ID)
 	require.NotNil(t, report.Operators[0].Rows, "seed KindScan must receive measured rows")
 	require.NotNil(t, report.Operators[0].ElapsedMs, "seed KindScan must receive measured elapsed_ms")
-	require.Equal(t, report.RowsReturned, *report.Operators[0].Rows)
+	require.GreaterOrEqual(t, *report.Operators[0].Rows, report.RowsReturned,
+		"seed inspections cover at least the returned rows (may exceed after filters/projection)")
 	require.Equal(t, report.ElapsedMs, *report.Operators[0].ElapsedMs)
 
 	var raw map[string]any
