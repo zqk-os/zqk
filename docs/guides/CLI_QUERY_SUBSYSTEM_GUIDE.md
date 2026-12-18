@@ -206,6 +206,19 @@ zparql> .explain json
 
 `.help` lists `.explain [fmt]` alongside other meta-commands. Optional format argument accepts `json` (default for table mode), `yaml`, or `plan`. Calling `.explain` before any successful query fails closed with a clear diagnostic and does not emit partial plan JSON.
 
+## REPL `.explain-analyze` Interactive Runtime Stats
+
+Inside `zqk query -i` / `zqk query repl`, after a successful ZPARQL statement, type `.explain-analyze` to project an `ExplainAnalyzeReport` for the last query (PhysicalPlan plus `rows_returned` and `elapsed_ms`) without leaving the console:
+
+```bash
+zqk query -i
+zparql> MATCH (b:backlog_item {id: "BLI-DEMO-001"}) RETURN b.id;
+zparql> .explain-analyze
+zparql> .explain-analyze json
+```
+
+`.help` lists `.explain-analyze [fmt]` alongside `.explain`. Optional format argument accepts `json` / `table`, `yaml`, or `plan`. Calling `.explain-analyze` before any successful query fails closed with a clear diagnostic and does not emit partial stats JSON. Parse or execution failures clear the retained plan so a subsequent `.explain-analyze` also fails closed.
+
 
 ## Architectural Lifecycle Stages
 

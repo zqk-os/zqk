@@ -156,7 +156,7 @@ zqk query --explain "MATCH (b:backlog_item {id: \"BLI-DEMO-001\"}) RETURN b.id;"
 zqk query -f queries/open_dependencies.zparql
 ```
 
-Use `--explain` (batch) or REPL `.explain` (interactive) when agents need to verify IndexSeek vs KindScan selection, `index_seek_used`, `pushdown_done`, and seed `filters` without scraping source. See [CLI Query Subsystem Guide — `--explain` Physical Plan Projection](./CLI_QUERY_SUBSYSTEM_GUIDE.md#-explain-physical-plan-projection).
+Use `--explain` (batch) or REPL `.explain` (interactive) when agents need to verify IndexSeek vs KindScan selection, `index_seek_used`, `pushdown_done`, and seed `filters` without scraping source. Use `--explain-analyze` (batch) or REPL `.explain-analyze` (interactive) when agents also need `rows_returned` / `elapsed_ms` runtime stats for the same plan. See [CLI Query Subsystem Guide — `--explain` Physical Plan Projection](./CLI_QUERY_SUBSYSTEM_GUIDE.md#-explain-physical-plan-projection) and [REPL `.explain-analyze` Interactive Runtime Stats](./CLI_QUERY_SUBSYSTEM_GUIDE.md#repl-explain-analyze-interactive-runtime-stats).
 
 #### `zqk mutate`
 ```bash
