@@ -20,6 +20,60 @@ import (
 // KernelAcronymsSchemeID is the canonical ID of the acronym vocabulary scheme.
 const KernelAcronymsSchemeID = "VOC-KERNEL-ACRONYMS"
 
+// CanonicalVocabularySchemeIDs are the four parent VOC schemas agents and CLI
+// surfaces must treat as always-valid fail-closed listing anchors.
+var CanonicalVocabularySchemeIDs = []string{
+	"VOC-KERNEL-ARCHITECTURE",
+	"VOC-KERNEL-CLI",
+	"VOC-KERNEL-PROCESS",
+	KernelAcronymsSchemeID,
+}
+
+// ListSchemeIDsFromStore returns sorted vocabulary_scheme IDs from storage,
+// falling back to CanonicalVocabularySchemeIDs when the store is empty or unavailable.
+func ListSchemeIDsFromStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store storage.ObjectStorageProvider) []string {
+	seen := make(map[string]struct{}, len(CanonicalVocabularySchemeIDs))
+	out := make([]string, 0, len(CanonicalVocabularySchemeIDs))
+
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+
+	for _, id := range CanonicalVocabularySchemeIDs {
+		add(id)
+	}
+
+	if store == nil {
+		sort.Strings(out)
+		return out
+	}
+	if secCtx == nil {
+		secCtx = pkgctx.NewSystemSecurityContext()
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	res, err := store.List(ctx, secCtx, nil, storage.ListFilter{Kind: objects.KindVocabularyScheme})
+	if err == nil && res != nil {
+		for _, obj := range res.Objects {
+			id, _ := obj[objects.FieldKeyID].(string)
+			add(id)
+		}
+	}
+
+	sort.Strings(out)
+	return out
+}
+
 // Acronym represents a typed projection of a glossary_term object
 // belonging to the "VOC-KERNEL-ACRONYMS" vocabulary scheme.
 type Acronym struct {

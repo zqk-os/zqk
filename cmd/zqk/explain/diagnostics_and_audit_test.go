@@ -52,7 +52,7 @@ func TestExplainCmd_FailClosedDiagnosticsWithCLIUsage(t *testing.T) {
 			name:      "unknown vocabulary scheme",
 			args:      []string{"--scheme", "VOC-DOES-NOT-EXIST"},
 			wantError: `unknown vocabulary scheme "VOC-DOES-NOT-EXIST"`,
-			wantHint:  paths.CLIUsage("explain"),
+			wantHint:  "valid schemes:",
 		},
 		{
 			name:      "empty whitespace query",

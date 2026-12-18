@@ -66,8 +66,9 @@ func verifyCustomScheme(
 		}
 	}
 	if !schemeFound {
-		return fmt.Errorf("unknown vocabulary scheme %q (not found in kernel; default is %s). Run '%s' to list default acronyms",
-			schemeFlag, acronyms.KernelAcronymsSchemeID, paths.CLIUsage("explain"))
+		valid := acronyms.ListSchemeIDsFromStore(ctx, secCtx, store)
+		return fmt.Errorf("unknown vocabulary scheme %q (not found in kernel; valid schemes: %s; default is %s). Run '%s' to list default acronyms",
+			schemeFlag, strings.Join(valid, ", "), acronyms.KernelAcronymsSchemeID, paths.CLIUsage("explain"))
 	}
 	return nil
 }
