@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -67,31 +68,37 @@ type listedWorktree struct {
 // NewPruneCmd creates the `zqk plan prune` subcommand.
 func NewPruneCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewPlanPruneCommandBuilder()
-	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
-		baseRef, _ := cmd.Flags().GetString("base")
-		dryRun, _ := cmd.Flags().GetBool("dry-run")
-		repoDir := paths.ResolveProjectRoot(".")
-		if repoDir == "" {
-			cwd, err := fileutil.Getwd()
-			if err != nil {
-				return errfmt.Newf("resolve working directory").Wrap(err)
-			}
-			repoDir = cwd
-		}
-		res, err := PrunePlanWorktrees(cmd.Context(), PlanPruneOptions{
-			RepoDir: repoDir,
-			BaseRef: baseRef,
-			DryRun:  dryRun,
-		})
-		if err != nil {
-			return err
-		}
-		if format := cli.GetFormat(cmd); format != "" {
-			return cli.FormatOutput(cmd, res)
-		}
-		return cli.WriteOutput(cmd, []byte(formatPlanPruneText(res)))
-	}
+	cmd.RunE = runPlanPrune
 	return cmd
+}
+
+func runPlanPrune(cmd *cobra.Command, _ []string) error {
+	var flags clipkg.FlagBag
+	baseRef := flags.String(cmd, "base")
+	dryRun := flags.Bool(cmd, "dry-run")
+	if err := flags.Err(); err != nil {
+		return errfmt.Newf("read plan prune flags").Wrap(err)
+	}
+	repoDir := paths.ResolveProjectRoot(".")
+	if repoDir == "" {
+		cwd, err := fileutil.Getwd()
+		if err != nil {
+			return errfmt.Newf("resolve working directory").Wrap(err)
+		}
+		repoDir = cwd
+	}
+	res, err := PrunePlanWorktrees(cmd.Context(), PlanPruneOptions{
+		RepoDir: repoDir,
+		BaseRef: baseRef,
+		DryRun:  dryRun,
+	})
+	if err != nil {
+		return err
+	}
+	if format := cli.GetFormat(cmd); format != "" {
+		return cli.FormatOutput(cmd, res)
+	}
+	return cli.WriteOutput(cmd, []byte(formatPlanPruneText(res)))
 }
 
 // PrunePlanWorktrees lists linked agent worktrees and removes those whose HEAD
@@ -173,7 +180,10 @@ func PrunePlanWorktrees(ctx context.Context, opts PlanPruneOptions) (*PlanPruneR
 	if !opts.DryRun && len(res.Pruned) > 0 {
 		pruneCmd := "git worktree prune"
 		res.Commands = append(res.Commands, pruneCmd)
-		_, _ = runGit(ctx, repoDir, gitconstants.SubcmdWorktree, gitconstants.ActionPrune)
+		if out, pruneErr := runGit(ctx, repoDir, gitconstants.SubcmdWorktree, gitconstants.ActionPrune); pruneErr != nil {
+			// Administrative metadata cleanup is best-effort after successful removes.
+			res.Commands = append(res.Commands, fmt.Sprintf("# worktree prune warning: %v (%s)", pruneErr, strings.TrimSpace(out)))
+		}
 	}
 
 	return res, nil
