@@ -155,8 +155,6 @@ The projection is the QueryPlanner `PhysicalPlan` (JSON keys shown):
 
 Id-bound seeds typically show `index_seek_used: true` with an `IndexSeek` leaf (often under `EdgeExpand`). Kind-only seeds show `KindScan` and `index_seek_used: false`. Empty result sets still emit plan metadata when planning succeeds.
 
-`--format yaml` / `yml` uses the same public keys as JSON (`index_seek_used`, `pushdown_done`, `total_cost`, `cost_estimate`) and omits PhysicalPlan runtime counters. YAML MUST NOT serialize seed inspections, candidate counts, or filter/project/expand/sort/limit/distinct metrics.
-
 ### Fail-closed boundaries
 
 1. **Parse / kind validation errors** fail before plan projection (same diagnostics as normal `zqk query`).
@@ -203,7 +201,7 @@ Each `operators[]` entry identifies a `PhysicalPlan` node and may carry runtime 
 | `rows` | Rows attributed to that operator (present only when attributable) |
 | `elapsed_ms` | Operator wall time in ms (present only when attributable) |
 
-Measured attribution today attaches:
+Measured attribution attaches:
 
 - **SeedOperator** (`IndexSeek` / `KindScan`): `rows` from executor seed inspections (`LastSeedInspections`), or `LastSeedCandidates` when the scan tree is `EdgeExpand`; `elapsed_ms` from measured KindScan/IndexSeek seed selection time when recorded. Missing seed metrics omit SeedOperator rows; missing seed timing omits SeedOperator `elapsed_ms` rather than copying the root wall clock (no fabrication).
 - **Residual `Filter`** (planner wraps `WHERE` above the scan/expand tree): `rows` / `elapsed_ms` from executor `filterBindings` input/output counts when recorded. Missing filter metrics omit Filter actuals, including a Filter under Project (no fabrication).
@@ -217,7 +215,9 @@ Other operators (including non-root `Filter`/`Project` children without recorded
 
 Attribution is fail-closed: `op_type` / `id` may appear without stats, but rows/elapsed are never fabricated or estimated when measurement is missing. Root `rows_returned` / `elapsed_ms` remain present even when `operators` is omitted or partial. Zero-match queries still return plan + root stats with `rows_returned: 0`. Cannot combine with `--explain`, `--interactive`, `--visualize`, or `--format visual`. Compose with `--format stream` / `envelope` for portable headers (see below).
 
-`--explain-analyze --format yaml` / `yml` uses the same public keys as JSON (`plan`, `rows_returned`, `elapsed_ms`, `operators`, `op_type`) and omits PhysicalPlan runtime counters. YAML MUST NOT leak `seedinspections` or other executor metrics that JSON already hides.
+## `--explain` / `--explain-analyze` YAML Projection
+
+`--format yaml` / `yml` uses the same public keys as JSON (`index_seek_used`, `op_type`, `rows_returned`, `elapsed_ms`) and omits PhysicalPlan runtime counters.
 
 ## `--explain-analyze` + Portable Stream Headers
 
