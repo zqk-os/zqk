@@ -24,6 +24,10 @@ flags:
     type: bool
     default: "false"
     description: Emit the QueryPlanner physical plan (operators, IndexSeekUsed, PushdownDone, Filters) as JSON
+  - name: explain-analyze
+    type: bool
+    default: "false"
+    description: Emit PhysicalPlan plus runtime stats (rows_returned, elapsed_ms) after indexed execution
 help:
   examples:
     - comment: "Find all planned backlog items"
@@ -36,6 +40,8 @@ help:
       command: "%s query --format stream \"MATCH (b:backlog_item) RETURN b.id, b.title;\""
     - comment: "Project the indexed physical plan for a ZPARQL query"
       command: "%s query --explain \"MATCH (b:backlog_item {id: 'BLI-1'}) WHERE b.status == 'planned' RETURN b.id;\""
+    - comment: "Project physical plan with runtime stats"
+      command: "%s query --explain-analyze \"MATCH (b:backlog_item) RETURN b.id;\""
 common_flags: false
 requires_storage: false
 requires_session: false

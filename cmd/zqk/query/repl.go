@@ -50,6 +50,8 @@ func RunInteractiveREPL(cmd *cobra.Command, proc *cli.Processor, defaultVisualiz
 		currentFormat = "visual"
 	}
 	var lastPlan *traversal.PhysicalPlan
+	var lastRows int
+	var lastElapsedMs float64
 
 	for {
 		if queryBuffer.Len() == 0 {
@@ -168,6 +170,20 @@ func RunInteractiveREPL(cmd *cobra.Command, proc *cli.Processor, defaultVisualiz
 				}
 				continue
 
+			case ".explain-analyze":
+				if lastPlan == nil {
+					fmt.Fprintln(errOut, "No physical plan available. Run a successful ZPARQL query first, then .explain-analyze.")
+					continue
+				}
+				explainFmt := currentFormat
+				if len(cmdParts) > 1 {
+					explainFmt = strings.ToLower(cmdParts[1])
+				}
+				if err := writeExplainAnalyze(out, lastPlan, lastRows, lastElapsedMs, explainFmt); err != nil {
+					fmt.Fprintf(errOut, "❌ Explain Analyze Error: %v\n\n", err)
+				}
+				continue
+
 			case ".run":
 				// Fall through to execute whatever is in buffer
 				if queryBuffer.Len() == 0 {
@@ -198,12 +214,16 @@ func RunInteractiveREPL(cmd *cobra.Command, proc *cli.Processor, defaultVisualiz
 				ast, err := traversal.ParseZPARQL(rawQuery)
 				if err != nil {
 					lastPlan = nil
+					lastRows = 0
+					lastElapsedMs = 0
 					fmt.Fprintf(errOut, "❌ ZPARQL Syntax Error: %v\n\n", err)
 					queryBuffer.Reset()
 					continue
 				}
 				if err := validateQueryKinds(extractExplicitKinds(ast)); err != nil {
 					lastPlan = nil
+					lastRows = 0
+					lastElapsedMs = 0
 					fmt.Fprintf(errOut, "❌ Execution Error: %v\n\n", err)
 					queryBuffer.Reset()
 					continue
@@ -214,11 +234,18 @@ func RunInteractiveREPL(cmd *cobra.Command, proc *cli.Processor, defaultVisualiz
 
 				if err != nil {
 					lastPlan = nil
+					lastRows = 0
+					lastElapsedMs = 0
 					fmt.Fprintf(errOut, "❌ Execution Error: %v\n\n", err)
 					queryBuffer.Reset()
 					continue
 				}
 				lastPlan = plan
+				lastRows = 0
+				if result != nil {
+					lastRows = len(result.Rows)
+				}
+				lastElapsedMs = float64(execDuration.Microseconds()) / 1000.0
 
 				renderQueryResult(out, result, ast, currentFormat, cleanQuery, execDuration)
 			}
@@ -252,6 +279,7 @@ func printREPLHelp(w io.Writer) {
 	fmt.Fprintln(w, "  .format [fmt]        Set output format (table, json, visual, stream)")
 	fmt.Fprintln(w, "  .refresh             Re-index knowledge kernel storage graph")
 	fmt.Fprintln(w, "  .explain [fmt]       Project last QueryPlanner PhysicalPlan (json/yaml/table)")
+	fmt.Fprintln(w, "  .explain-analyze [fmt]  Project last plan + rows_returned/elapsed_ms (json/yaml/table)")
 	fmt.Fprintln(w, "  .clear               Clear current multi-line query buffer")
 	fmt.Fprintln(w, "  .exit, .quit, .q     Exit interactive REPL")
 	fmt.Fprintln(w, "\nExample ZPARQL Queries:")

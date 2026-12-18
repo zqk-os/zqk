@@ -25,6 +25,7 @@ The `zqk query` command suite supports batch declarative execution, pipeline std
 | `zqk query --format stream "..."` | Portable Envelope Stream | Emits NDJSON header/chunk/trailer frames with bounded-buffer backpressure and `EOS_FINALIZED` integrity (see `docs/specs/SPEC-ZPARQL-RESULT-STREAMING.md`). |
 | `zqk query --visualize "..."` / `zqk query viz` | Graph Path View | Formats query results as visual ASCII edge path trees illustrating multi-hop node relationships. |
 | `zqk query --explain "..."` | Plan Projection | Emits the QueryPlanner `PhysicalPlan` (operators, `IndexSeekUsed`, `PushdownDone`, Filters) without treating rows as the primary product. |
+| `zqk query --explain-analyze "..."` | Plan + Runtime Stats | Emits `PhysicalPlan` plus `rows_returned` and `elapsed_ms` after indexed execution. |
 | `zqk query -i` / `zqk query repl` | Interactive REPL | Starts a stateful, interactive query console with command history, schema inspection, and auto-refresh. |
 
 ### Command Flags & Options
@@ -36,6 +37,7 @@ The query subsystem exposes the following flags:
 | `--file` | `-f` | `""` | Path to file containing ZPARQL query (or `-` for stdin). |
 | `--format` | | `table` | Output format: `table`, `json`, `yaml`, `visual`, `stream` (plan projection uses `--explain`; see below). |
 | `--explain` | | `false` | Project the indexed physical plan (`PhysicalPlan`) for the parsed AST; fail-closed if planning fails. |
+| `--explain-analyze` | | `false` | Project `PhysicalPlan` plus runtime stats (`rows_returned`, `elapsed_ms`) after indexed execution; incompatible with `--explain`. |
 | `--interactive` | `-i` | `false` | Start interactive ZPARQL REPL console. |
 | `--visualize` | | `false` | Format query results as graph edge path visualization. |
 | `--output` | `-o` | `""` | Write output to specified file path. |
@@ -172,6 +174,25 @@ zqk query --explain --format stream 'MATCH (b:backlog_item {id: "BLI-DEMO-001"})
 
 The first NDJSON frame remains `frame_type=header` and may include `physical_plan` (operators, `index_seek_used`, `pushdown_done`, Filters). Chunk/trailer frames are unchanged; EOS integrity still requires `EOS_FINALIZED`. Planning failures fail closed with no stream frames.
 
+
+## `--explain-analyze` Runtime Plan Stats
+
+Correlate planner choices with observed cost:
+
+```bash
+zqk query --explain-analyze 'MATCH (b:backlog_item) RETURN b.id'
+```
+
+Output is an `ExplainAnalyzeReport` JSON object:
+
+| Field | Meaning |
+|---|---|
+| `plan` | Same QueryPlanner `PhysicalPlan` as `--explain` |
+| `rows_returned` | Number of result rows after indexed execution |
+| `elapsed_ms` | Wall time for `ExecuteIndexedQuery` in milliseconds |
+
+Zero-match queries still return plan + stats with `rows_returned: 0`. Cannot combine with `--explain`, `--interactive`, `--visualize`, or stream formats.
+
 ## REPL `.explain` Interactive Plan Projection
 
 Inside `zqk query -i` / `zqk query repl`, run a successful ZPARQL statement then type `.explain` to project the last QueryPlanner `PhysicalPlan` without leaving the console:
@@ -184,6 +205,19 @@ zparql> .explain json
 ```
 
 `.help` lists `.explain [fmt]` alongside other meta-commands. Optional format argument accepts `json` (default for table mode), `yaml`, or `plan`. Calling `.explain` before any successful query fails closed with a clear diagnostic and does not emit partial plan JSON.
+
+## REPL `.explain-analyze` Interactive Runtime Stats
+
+Inside `zqk query -i` / `zqk query repl`, after a successful ZPARQL statement, type `.explain-analyze` to project an `ExplainAnalyzeReport` for the last query (PhysicalPlan plus `rows_returned` and `elapsed_ms`) without leaving the console:
+
+```bash
+zqk query -i
+zparql> MATCH (b:backlog_item {id: "BLI-DEMO-001"}) RETURN b.id;
+zparql> .explain-analyze
+zparql> .explain-analyze json
+```
+
+`.help` lists `.explain-analyze [fmt]` alongside `.explain`. Optional format argument accepts `json` / `table`, `yaml`, or `plan`. Calling `.explain-analyze` before any successful query fails closed with a clear diagnostic and does not emit partial stats JSON. Parse or execution failures clear the retained plan so a subsequent `.explain-analyze` also fails closed.
 
 
 ## Architectural Lifecycle Stages
