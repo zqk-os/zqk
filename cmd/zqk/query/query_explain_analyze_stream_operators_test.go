@@ -45,8 +45,8 @@ func TestQueryCmd_ExplainAnalyzeStreamHeaderEmbedsOperators(t *testing.T) {
 	require.NotEmpty(t, first["id"])
 	_, hasRows := first["rows"]
 	_, hasElapsed := first["elapsed_ms"]
-	require.False(t, hasRows, "unattributable operators must omit rows")
-	require.False(t, hasElapsed, "unattributable operators must omit elapsed_ms")
+	require.True(t, hasRows, "seed operator in stream header must carry measured rows")
+	require.True(t, hasElapsed, "seed operator in stream header must carry measured elapsed_ms")
 
 	require.NoError(t, query.VerifyPortableStream(bytes.NewReader(buf.Bytes())))
 }

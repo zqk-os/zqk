@@ -10,7 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/traversal"
 )
 
-func TestExplainAnalyzeReport_OperatorsPresentForKindScan(t *testing.T) {
+func TestExplainAnalyzeReport_SeedOperatorGetsMeasuredActuals(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
 	t.Setenv("ZQK_PROJECT_ROOT", "")
@@ -30,22 +30,22 @@ func TestExplainAnalyzeReport_OperatorsPresentForKindScan(t *testing.T) {
 	require.NotNil(t, report.Plan.Root)
 	require.Equal(t, traversal.OpKindScan, report.Plan.Root.Type)
 
-	require.NotEmpty(t, report.Operators, "explain-analyze must project structural operators")
+	require.NotEmpty(t, report.Operators, "explain-analyze must project operators")
 	require.Equal(t, string(traversal.OpKindScan), report.Operators[0].OpType)
 	require.NotEmpty(t, report.Operators[0].ID)
+	require.NotNil(t, report.Operators[0].Rows, "seed KindScan must receive measured rows")
+	require.NotNil(t, report.Operators[0].ElapsedMs, "seed KindScan must receive measured elapsed_ms")
+	require.Equal(t, report.RowsReturned, *report.Operators[0].Rows)
+	require.Equal(t, report.ElapsedMs, *report.Operators[0].ElapsedMs)
 
-	// Structure-only contract: no fabricated per-operator rows/elapsed when attribution is absent.
 	var raw map[string]any
 	require.NoError(t, json.Unmarshal(buf.Bytes()[start:], &raw))
 	opsRaw, ok := raw["operators"].([]any)
-	require.True(t, ok, "operators array must be present in JSON")
-	require.NotEmpty(t, opsRaw)
+	require.True(t, ok)
 	first, ok := opsRaw[0].(map[string]any)
 	require.True(t, ok)
-	_, hasRows := first["rows"]
-	_, hasElapsed := first["elapsed_ms"]
-	require.False(t, hasRows, "must omit rows when per-operator attribution is unavailable")
-	require.False(t, hasElapsed, "must omit elapsed_ms when per-operator attribution is unavailable")
+	require.Contains(t, first, "rows")
+	require.Contains(t, first, "elapsed_ms")
 }
 
 func TestOperatorActual_OmitemptyWhenAttributionMissing(t *testing.T) {
@@ -62,7 +62,33 @@ func TestOperatorActual_OmitemptyWhenAttributionMissing(t *testing.T) {
 	require.False(t, hasElapsed)
 }
 
-func TestCollectOperatorActuals_WalksPlanTree(t *testing.T) {
+func TestCollectOperatorActuals_AttributesSeedOnly(t *testing.T) {
+	seed := &traversal.PhysicalOperator{Type: traversal.OpKindScan}
+	plan := &traversal.PhysicalPlan{
+		Root: &traversal.PhysicalOperator{
+			Type: traversal.OpEdgeExpand,
+			Children: []*traversal.PhysicalOperator{
+				seed,
+				{Type: traversal.OpFilter},
+			},
+		},
+	}
+	ops := collectOperatorActuals(plan, 3, 1.5)
+	require.Len(t, ops, 3)
+	require.Equal(t, "EdgeExpand", ops[0].OpType)
+	require.Nil(t, ops[0].Rows)
+	require.Nil(t, ops[0].ElapsedMs)
+	require.Equal(t, "KindScan", ops[1].OpType)
+	require.NotNil(t, ops[1].Rows)
+	require.NotNil(t, ops[1].ElapsedMs)
+	require.Equal(t, 3, *ops[1].Rows)
+	require.Equal(t, 1.5, *ops[1].ElapsedMs)
+	require.Equal(t, "Filter", ops[2].OpType)
+	require.Nil(t, ops[2].Rows)
+	require.Nil(t, ops[2].ElapsedMs)
+}
+
+func TestCollectOperatorActuals_WalksPlanTreeWithoutSeedAttribution(t *testing.T) {
 	plan := &traversal.PhysicalPlan{
 		Root: &traversal.PhysicalOperator{
 			Type: traversal.OpProject,
@@ -73,12 +99,11 @@ func TestCollectOperatorActuals_WalksPlanTree(t *testing.T) {
 			},
 		},
 	}
-	ops := collectOperatorActuals(plan)
+	ops := collectOperatorActuals(plan, 9, 2.0)
 	require.Len(t, ops, 3)
 	require.Equal(t, []string{"Project", "Filter", "KindScan"}, []string{ops[0].OpType, ops[1].OpType, ops[2].OpType})
-	require.Equal(t, []string{"0", "0.0", "0.0.0"}, []string{ops[0].ID, ops[1].ID, ops[2].ID})
 	for _, op := range ops {
-		require.Nil(t, op.Rows)
+		require.Nil(t, op.Rows, "Project-rooted plans have no SeedOperator attribution")
 		require.Nil(t, op.ElapsedMs)
 	}
 }

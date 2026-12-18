@@ -15,7 +15,7 @@ import (
 // Boundary & fail-closed coverage for per-operator explain-analyze actuals
 // (CRIT-1797602970021948000-1c57a954 / BLI-1797602970021948000-639af4f5).
 
-func TestExplainAnalyzeOperatorActuals_RootStatsPresentWhenOperatorActualsOmitted(t *testing.T) {
+func TestExplainAnalyzeOperatorActuals_RootStatsPresentWithSeedAttributionOnly(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
 	t.Setenv("ZQK_PROJECT_ROOT", "")
@@ -31,8 +31,8 @@ func TestExplainAnalyzeOperatorActuals_RootStatsPresentWhenOperatorActualsOmitte
 	var report map[string]any
 	require.NoError(t, json.Unmarshal([]byte(raw), &report))
 
-	// Root aggregates remain the stranger-facing contract even when operator
-	// rows/elapsed cannot be attributed.
+	// Root aggregates remain the stranger-facing contract; SeedOperator gets the
+	// same measured numbers; non-seed operators omit (no fabrication).
 	_, hasRows := report["rows_returned"]
 	_, hasElapsed := report["elapsed_ms"]
 	require.True(t, hasRows, "root rows_returned must remain present")
@@ -43,18 +43,31 @@ func TestExplainAnalyzeOperatorActuals_RootStatsPresentWhenOperatorActualsOmitte
 	opsRaw, ok := report["operators"].([]any)
 	require.True(t, ok, "structural operators must be projected")
 	require.NotEmpty(t, opsRaw)
+
+	seedAttributed := 0
 	for i, entry := range opsRaw {
 		op, ok := entry.(map[string]any)
 		require.True(t, ok, "operators[%d] must be an object", i)
-		_, hasOpRows := op["rows"]
-		_, hasOpElapsed := op["elapsed_ms"]
-		require.False(t, hasOpRows,
-			"operators[%d] must omit rows when attribution is unavailable (no fabricated actuals)", i)
-		require.False(t, hasOpElapsed,
-			"operators[%d] must omit elapsed_ms when attribution is unavailable (no fabricated actuals)", i)
 		require.NotEmpty(t, op["op_type"])
 		require.NotEmpty(t, op["id"])
+		_, hasOpRows := op["rows"]
+		_, hasOpElapsed := op["elapsed_ms"]
+		opType, _ := op["op_type"].(string)
+		isSeed := opType == string(traversal.OpKindScan) || opType == string(traversal.OpIndexSeek)
+		if isSeed {
+			require.True(t, hasOpRows, "seed %s must carry measured rows", opType)
+			require.True(t, hasOpElapsed, "seed %s must carry measured elapsed_ms", opType)
+			require.Equal(t, report["rows_returned"], op["rows"])
+			require.Equal(t, report["elapsed_ms"], op["elapsed_ms"])
+			seedAttributed++
+			continue
+		}
+		require.False(t, hasOpRows,
+			"operators[%d] (%s) must omit rows when not the SeedOperator", i, opType)
+		require.False(t, hasOpElapsed,
+			"operators[%d] (%s) must omit elapsed_ms when not the SeedOperator", i, opType)
 	}
+	require.Equal(t, 1, seedAttributed, "exactly one SeedOperator must receive measured actuals")
 }
 
 func TestExplainAnalyzeOperatorActuals_NilOperatorsOmitemptyKeepsRootStats(t *testing.T) {
