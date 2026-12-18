@@ -30,9 +30,20 @@ type StandaloneStopper func(ctx context.Context, pid int, grace time.Duration) e
 type CommandExecutor func(ctx context.Context, name string, args ...string) *exec.Cmd
 
 type managedProcess struct {
-	cmd    *exec.Cmd
-	gen    uint64
-	exited chan struct{}
+	cmd         *exec.Cmd
+	pid         int
+	gen         uint64
+	exited      chan struct{}
+	closeExited sync.Once
+}
+
+func (p *managedProcess) signalExited() {
+	if p == nil || p.exited == nil {
+		return
+	}
+	p.closeExited.Do(func() {
+		close(p.exited)
+	})
 }
 
 // Supervisor runs the reconciliation loop, managing process lifecycles and crash recovery.
@@ -56,6 +67,9 @@ type Supervisor struct {
 	doneCh                  chan struct{}
 	lifetimeCtx             context.Context
 	lifetimeCancel          context.CancelFunc
+	// exitMonitorHold, when set (tests only), runs after cmd.Wait returns and after
+	// proc.exited is signaled, before s.mu is acquired for status mutation.
+	exitMonitorHold func()
 }
 
 // NewSupervisor instantiates a daemon supervisor.
@@ -102,6 +116,14 @@ func (s *Supervisor) SetAdoptGracePeriod(d time.Duration) {
 	if d > 0 {
 		s.adoptGracePeriod = d
 	}
+}
+
+// SetExitMonitorHold installs a test-only hook invoked after an exit monitor's
+// cmd.Wait returns and proc.exited is signaled, before supervisor lock acquisition.
+func (s *Supervisor) SetExitMonitorHold(fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.exitMonitorHold = fn
 }
 
 func isGoTestBinary(exe string) bool {
@@ -280,8 +302,15 @@ func (s *Supervisor) Stop(ctx context.Context) error {
 
 func (s *Supervisor) terminateProcessesAndWait(ctx context.Context, procs []*managedProcess, grace time.Duration) error {
 	for _, proc := range procs {
-		if proc != nil && proc.cmd != nil && proc.cmd.Process != nil && proc.cmd.Process.Pid > 0 {
-			if err := s.pgMgr.TerminateGroup(ctx, proc.cmd.Process.Pid, grace); err != nil {
+		if proc == nil {
+			continue
+		}
+		pid := proc.pid
+		if pid <= 0 && proc.cmd != nil && proc.cmd.Process != nil {
+			pid = proc.cmd.Process.Pid
+		}
+		if pid > 0 {
+			if err := s.pgMgr.TerminateGroup(ctx, pid, grace); err != nil {
 				logging.LogSwallowedError(err)
 			}
 		}
@@ -622,6 +651,7 @@ func (s *Supervisor) launchDaemonLocked(ctx context.Context, spec *DaemonSpec, s
 	s.nextGen++
 	proc := &managedProcess{
 		cmd:    cmd,
+		pid:    pid,
 		gen:    s.nextGen,
 		exited: make(chan struct{}),
 	}
@@ -684,20 +714,35 @@ func resolveDaemonRoleBinary(projectRoot string, spec *DaemonSpec, fallbackExe s
 
 func (s *Supervisor) monitorProcessExit(name string, proc *managedProcess, spec *DaemonSpec, stderrBuf *boundedTailBuffer, cycleStopCh chan struct{}) {
 	if proc == nil || proc.cmd == nil {
-		if proc != nil && proc.exited != nil {
-			closeChannelOnce(proc.exited)
+		if proc != nil {
+			proc.signalExited()
 		}
 		return
 	}
-	defer closeChannelOnce(proc.exited)
 
 	waitErr := proc.cmd.Wait()
+
+	// F-CONC-004: unblock Restart/Stop waiters as soon as Wait returns. Status
+	// mutation still runs under s.mu, but must not gate proc.exited (Restart holds
+	// reconcileMu while waiting, so delaying the signal stalls the whole loop).
+	proc.signalExited()
+
+	s.mu.Lock()
+	hold := s.exitMonitorHold
+	s.mu.Unlock()
+	if hold != nil {
+		hold()
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if proc.cmd.Process != nil {
-		s.pgMgr.UnregisterChild(proc.cmd.Process.Pid)
+	pid := proc.pid
+	if pid <= 0 && proc.cmd.Process != nil {
+		pid = proc.cmd.Process.Pid
+	}
+	if pid > 0 {
+		s.pgMgr.UnregisterChild(pid)
 	}
 
 	// Generation & cmd pointer identity fence: if this process was already superseded,
