@@ -47,6 +47,7 @@ Welcome to the canonical documentation for **ZQK Core**, the Cellular Knowledge 
 | **[ZPARQL Graph Traversal Grammar](./specs/SPEC-ZPARQL-GRAPH-TRAVERSAL-GRAMMAR.md)** | Declarative graph query language for pattern matching and relationship traversal. |
 | **[ZPARQL Query Planner](./specs/SPEC-ZPARQL-QUERY-PLANNER.md)** | Index-accelerated query planner, cycle-safe traversal engine, and AST optimizer. |
 | **[ZPARQL Streaming & Result Envelopes](./specs/SPEC-ZPARQL-RESULT-STREAMING.md)** | Portable result envelopes, reactive streaming, and backpressure protocols. |
+| **[ZPARQL Portable Envelopes Architecture](./architecture/ZPARQL_RESULT_STREAMING_PORTABLE_ENVELOPES.md)** | Package boundaries, $O(1)$ backpressure, and fail-closed `EOS_FINALIZED` integrity. |
 | **[ZQL Declarative Mutation Grammar](./specs/SPEC-ZQL-DECLARATIVE-MUTATION-GRAMMAR.md)** | Declarative ACID mutation language grammar, variable resolution, and AST. |
 | **[ZQL Preflight Validation](./specs/SPEC-ZQL-PREFLIGHT-VALIDATION.md)** | In-memory preflight validation, constraint checking, and diagnostic receipts. |
 | **[ZQL ACID Transaction Execution](./specs/SPEC-ZQL-TRANSACTION-EXECUTION.md)** | Staged transaction isolation, atomic commits, rollback journals, and CAS writes. |
@@ -73,6 +74,7 @@ Welcome to the canonical documentation for **ZQK Core**, the Cellular Knowledge 
 | **[Polyglot zgrep AST, Compliance & Pilot ROI Guide](./guides/ZGREP_POLYGLOT_AND_PILOT_ROI_GUIDE.md)** | Zero-bloat `zqk init --lite` → `--merge`, polyglot AST search, Day-25 ROI (`--repos`, `--since`), plus fleet `reports roi --benchmark`. |
 | **[Open-Weight Inference & Local-First IDE Ecosystem Guide](./guides/OPEN_WEIGHT_AND_IDE_ECOSYSTEM_GUIDE.md)** | Canonical OpenAI-compatible open-weight presets (`Ollama`, `Together AI`, `Fireworks AI`, `Baseten`, `Groq`), Study 2 portable handoff packets, and multi-host IDE onboarding (`Cursor`, `Claude Code`, `Cline`, `Roo Code`, `Zed`, `Windsurf`, `Gemini CLI`). |
 | **[ZQL & ZPARQL Agent Guide](./guides/ZQL_ZPARQL_AGENT_GUIDE.md)** | Field guide for AI agents executing queries, mutating graph state, and handling errors. |
+| **[ZPARQL Result Streaming Operator Guide](./guides/ZPARQL_RESULT_STREAMING_OPERATOR_GUIDE.md)** | Header/chunk/trailer consumption, EOS verification, and truncation fail-closed codes. |
 
 ---
 

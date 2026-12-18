@@ -218,6 +218,14 @@ When `--visualize` or `.visualize on` is enabled, query results are formatted in
 
 ---
 
+## Portable Result Streaming (Envelopes)
+
+Large result sets stream as portable **header → chunk\* → trailer** envelopes with bounded-buffer backpressure and fail-closed `EOS_FINALIZED` integrity. Normative framing lives in [`SPEC-ZPARQL-RESULT-STREAMING.md`](../specs/SPEC-ZPARQL-RESULT-STREAMING.md); architecture and package boundaries are in [`ZPARQL_RESULT_STREAMING_PORTABLE_ENVELOPES.md`](../architecture/ZPARQL_RESULT_STREAMING_PORTABLE_ENVELOPES.md); operator consumption steps are in [`ZPARQL_RESULT_STREAMING_OPERATOR_GUIDE.md`](./ZPARQL_RESULT_STREAMING_OPERATOR_GUIDE.md).
+
+Until envelope projection lands on `zqk query`, supported `--format` values remain `table`, `json`, `yaml`, and `visual` (unsupported formats fail closed). Do not invent interim streaming flags in automation.
+
+---
+
 ## Error Boundaries & Exit Codes
 
 The Query Subsystem adheres to fail-closed error handling semantics:

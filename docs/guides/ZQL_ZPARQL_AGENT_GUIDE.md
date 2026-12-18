@@ -201,3 +201,15 @@ Performance was verified using Go benchmarks on Apple Silicon (M1 Max):
 1. **Sub-millisecond Traversals**: Standard query workloads on graphs up to 1,000 nodes complete in ~1 ms with bounded memory overhead.
 2. **High-Frequency Mutations**: Atomic mutations complete in ~7 µs, capable of supporting swarms issuing hundreds of transactions per second.
 3. **No Database Dependencies**: The engine operates purely in-memory and against CAS storage, eliminating the need for Neo4j/MemGraph daemon processes.
+
+---
+
+## 6. Large Result Sets & Streaming Envelopes
+
+For high-cardinality queries, prefer portable result envelopes (header/chunk/trailer with `EOS_FINALIZED`) over assuming a monolithic JSON array is complete. See:
+
+- [`SPEC-ZPARQL-RESULT-STREAMING.md`](../specs/SPEC-ZPARQL-RESULT-STREAMING.md)
+- [`ZPARQL_RESULT_STREAMING_PORTABLE_ENVELOPES.md`](../architecture/ZPARQL_RESULT_STREAMING_PORTABLE_ENVELOPES.md)
+- [`ZPARQL_RESULT_STREAMING_OPERATOR_GUIDE.md`](./ZPARQL_RESULT_STREAMING_OPERATOR_GUIDE.md)
+
+Truncated streams without a valid trailer MUST surface `ERR_ZPARQL_STREAM_TRUNCATED` (or checksum mismatch) and must not be treated as successful query completion.

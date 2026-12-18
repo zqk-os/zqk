@@ -42,6 +42,7 @@ The architecture is built on four core pillars:
 - **[Continuous CAP Loop Lifecycle Governor & Zero-Idle Progression ADR](./ADR_CAP_LOOP_LIFECYCLE_GOVERNOR_AND_ZERO_IDLE_PROGRESSION.md)**: Autonomous CAP loop progression, strict anti-polling discipline, and fail-closed post-merge self-continuation.
 - **[Uniform Structured YAML (`-f yaml`) CLI Output Parity ADR](./ADR_STRUCTURED_YAML_CLI_PARITY.md)**: Standardizes `-f json` and `-f yaml` structured output parity across all `zqk` CLI subsystems with identical Go struct schemas, clean stdout, help-golden synchronization, and `-race` verification.
 - **[CEF v0.2.0 Diamond Scale Scorecard ADR](./ADR_CEF_V020_DIAMOND_SCALE_SCORECARD.md)**: Publication contract for the post-hardening CEF v0.2.0 Diamond Scale scorecard and baseline delta report.
+- **[ZPARQL Portable Result Envelopes & EOS Integrity](./ZPARQL_RESULT_STREAMING_PORTABLE_ENVELOPES.md)**: Header/chunk/trailer streaming envelopes, $O(1)$ backpressure buffers, and fail-closed end-of-stream integrity for `zqk query`.
 
 ---
 

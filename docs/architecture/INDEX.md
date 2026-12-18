@@ -42,6 +42,7 @@ Documents governing the Cobra CLI command surface, taxonomy standards, builders,
 - **[Worktree Kernel Resolution](./ergonomics/WORKTREE_KERNEL_RESOLUTION.md)**: Resolving kernel locations within git worktrees.
 - **[ZQK Do Autonomous Execution](./ergonomics/ZQK_DO_AUTONOMOUS_EXECUTION.md)**: Guidelines for the `zqk do` capability.
 - **[Content-Addressed Diff-Only Test Verification](./ADR_CONTENT_ADDRESSED_DIFF_ONLY_TEST_VERIFICATION.md)**: `zqk test impacted --diff` selection, receipt cache, and fail-open boundaries (see [CLI Test Subsystem Guide](../guides/CLI_TEST_SUBSYSTEM_GUIDE.md)).
+- **[ZPARQL Portable Result Envelopes & EOS Integrity](./ZPARQL_RESULT_STREAMING_PORTABLE_ENVELOPES.md)**: Header/chunk/trailer streaming, bounded-buffer backpressure, and fail-closed `EOS_FINALIZED` verification (see [SPEC](../specs/SPEC-ZPARQL-RESULT-STREAMING.md) and [operator guide](../guides/ZPARQL_RESULT_STREAMING_OPERATOR_GUIDE.md)).
 
 ---
 
