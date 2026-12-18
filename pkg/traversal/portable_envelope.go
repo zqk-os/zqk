@@ -66,12 +66,16 @@ func StreamFrameToPortable(frame StreamFrame) (PortableFrame, error) {
 		if frame.Header == nil {
 			return nil, fmt.Errorf("%w: nil header frame", ErrStreamInvalidFrame)
 		}
-		return PortableFrame{
+		pf := PortableFrame{
 			"frame_type": string(FrameTypeHeader),
 			"query_hash": frame.Header.QueryHash,
 			"columns":    frame.Header.Columns,
 			"types":      frame.Header.Types,
-		}, nil
+		}
+		if frame.Header.Plan != nil {
+			pf["physical_plan"] = frame.Header.Plan
+		}
+		return pf, nil
 	case FrameTypeChunk:
 		if frame.Chunk == nil {
 			return nil, fmt.Errorf("%w: nil chunk frame", ErrStreamInvalidFrame)
@@ -110,14 +114,23 @@ func PortableFrameToStream(pf PortableFrame) (StreamFrame, error) {
 		cols := stringSliceFromAny(pf["columns"])
 		types := stringMapFromAny(pf["types"])
 		qh, _ := pf["query_hash"].(string)
-		return StreamFrame{
-			Type: FrameTypeHeader,
-			Header: &HeaderFrame{
-				QueryHash: qh,
-				Columns:   cols,
-				Types:     types,
-			},
-		}, nil
+		hdr := &HeaderFrame{
+			QueryHash: qh,
+			Columns:   cols,
+			Types:     types,
+		}
+		if rawPlan, ok := pf["physical_plan"]; ok && rawPlan != nil {
+			b, err := json.Marshal(rawPlan)
+			if err != nil {
+				return StreamFrame{}, fmt.Errorf("%w: physical_plan marshal: %v", ErrStreamInvalidFrame, err)
+			}
+			var plan PhysicalPlan
+			if err := json.Unmarshal(b, &plan); err != nil {
+				return StreamFrame{}, fmt.Errorf("%w: physical_plan decode: %v", ErrStreamInvalidFrame, err)
+			}
+			hdr.Plan = &plan
+		}
+		return StreamFrame{Type: FrameTypeHeader, Header: hdr}, nil
 	case FrameTypeChunk:
 		seq := intFromAny(pf["sequence"])
 		records := recordsFromAny(pf["records"])

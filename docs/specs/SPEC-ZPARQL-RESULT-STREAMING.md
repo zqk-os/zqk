@@ -103,3 +103,7 @@ A stream is considered valid **if and only if**:
 ### 4.2 Negative Truncation Guard
 - If a stream disconnects, closes prematurely, or omits the `EOS_FINALIZED` trailer, the consumer must fail closed and emit `ERR_ZPARQL_STREAM_TRUNCATED`.
 - If record count or checksum does not match, the consumer must reject the partial result set and emit `ERR_ZPARQL_STREAM_CHECKSUM_MISMATCH`.
+
+### Optional `physical_plan` (explain composition)
+
+When `zqk query --explain --format stream` is used, the header object MAY include `physical_plan` embedding the QueryPlanner PhysicalPlan. Absence of the field means plan projection was not requested.

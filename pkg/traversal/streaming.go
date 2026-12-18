@@ -36,6 +36,7 @@ type HeaderFrame struct {
 	QueryHash string            `json:"query_hash"`
 	Columns   []string          `json:"columns"`
 	Types     map[string]string `json:"types"`
+	Plan      *PhysicalPlan     `json:"physical_plan,omitempty"`
 }
 
 // ChunkFrame carries a batch of matched entities.
