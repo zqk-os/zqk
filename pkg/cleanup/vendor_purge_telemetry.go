@@ -10,7 +10,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
-// PurgeMode identifies dry-run vs live vendor-purge audit telemetry.
+// PurgeMode identifies dry-run vs live vendor-purge audit telemetry
+// (preserved vs purged path accounting for operator JSON reports).
 type PurgeMode string
 
 const (

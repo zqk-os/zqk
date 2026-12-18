@@ -34,98 +34,66 @@ const (
 	errSimulatedQuiesceProbe  = "simulated quiescence probe failure"
 )
 
-func TestLivePurge_RefusesGate2OpenAgentFDs(t *testing.T) {
-	// Serial: mutates openAgentFDsFn / pathQuiescerFn.
+type liveRefuseProbeHooks struct {
+	openFDs   func(context.Context, string) (bool, error)
+	quiescer  func(context.Context, string, time.Duration) (bool, error)
+	ageTree   bool
+}
+
+func runLiveRefuseExpectError(t *testing.T, hooks liveRefuseProbeHooks, requireMsg, markerA, markerB string) {
+	t.Helper()
 	home, disposable, mcpPath, authPath := seedLiveRefuseCursorFixture(t)
-	ageLiveRefuseTree(t, home)
-
-	withOpenAgentFDsProbe(t, func(context.Context, string) (bool, error) {
-		return true, nil
-	})
-	withPathQuiescer(t, func(context.Context, string, time.Duration) (bool, error) {
-		return true, nil
-	})
-
+	if hooks.ageTree {
+		ageLiveRefuseTree(t, home)
+	}
+	withOpenAgentFDsProbe(t, hooks.openFDs)
+	withPathQuiescer(t, hooks.quiescer)
 	_, err := LivePurge(context.Background(), LivePurgeOptions{
 		Home:        home,
 		GOOS:        "linux",
 		Vendors:     []string{"cursor"},
 		QuietWindow: time.Second,
 	})
-	require.Error(t, err, msgLiveMustRefuseGate2)
-	require.True(t, strings.Contains(err.Error(), liveRefuseGate2Marker) ||
-		strings.Contains(err.Error(), liveRefuseOpenFDsMarker), "got %v", err)
+	require.Error(t, err, requireMsg)
+	require.True(t, strings.Contains(err.Error(), markerA) ||
+		strings.Contains(err.Error(), markerB), "got %v", err)
 	assertLiveRefuseFixturesIntact(t, disposable, mcpPath, authPath)
+}
+
+func TestLivePurge_RefusesGate2OpenAgentFDs(t *testing.T) {
+	// Serial: mutates openAgentFDsFn / pathQuiescerFn.
+	runLiveRefuseExpectError(t, liveRefuseProbeHooks{
+		openFDs:  func(context.Context, string) (bool, error) { return true, nil },
+		quiescer: func(context.Context, string, time.Duration) (bool, error) { return true, nil },
+		ageTree:  true,
+	}, msgLiveMustRefuseGate2, liveRefuseGate2Marker, liveRefuseOpenFDsMarker)
 }
 
 func TestLivePurge_RefusesGate2AgentFDProbeError(t *testing.T) {
 	// Serial: mutates openAgentFDsFn / pathQuiescerFn.
-	home, disposable, mcpPath, authPath := seedLiveRefuseCursorFixture(t)
-	ageLiveRefuseTree(t, home)
-
-	withOpenAgentFDsProbe(t, func(context.Context, string) (bool, error) {
-		return false, errors.New(errSimulatedFDProbe)
-	})
-	withPathQuiescer(t, func(context.Context, string, time.Duration) (bool, error) {
-		return true, nil
-	})
-
-	_, err := LivePurge(context.Background(), LivePurgeOptions{
-		Home:        home,
-		GOOS:        "linux",
-		Vendors:     []string{"cursor"},
-		QuietWindow: time.Second,
-	})
-	require.Error(t, err, msgLiveMustRefuseGate2Err)
-	require.True(t, strings.Contains(err.Error(), liveRefuseGate2Marker) ||
-		strings.Contains(err.Error(), errSimulatedFDProbe), "got %v", err)
-	assertLiveRefuseFixturesIntact(t, disposable, mcpPath, authPath)
+	runLiveRefuseExpectError(t, liveRefuseProbeHooks{
+		openFDs:  func(context.Context, string) (bool, error) { return false, errors.New(errSimulatedFDProbe) },
+		quiescer: func(context.Context, string, time.Duration) (bool, error) { return true, nil },
+		ageTree:  true,
+	}, msgLiveMustRefuseGate2Err, liveRefuseGate2Marker, errSimulatedFDProbe)
 }
 
 func TestLivePurge_RefusesGate3PathNotQuiescent(t *testing.T) {
 	// Serial: mutates openAgentFDsFn / pathQuiescerFn.
-	home, disposable, mcpPath, authPath := seedLiveRefuseCursorFixture(t)
-
-	withOpenAgentFDsProbe(t, func(context.Context, string) (bool, error) {
-		return false, nil
-	})
-	withPathQuiescer(t, func(context.Context, string, time.Duration) (bool, error) {
-		return false, nil
-	})
-
-	_, err := LivePurge(context.Background(), LivePurgeOptions{
-		Home:        home,
-		GOOS:        "linux",
-		Vendors:     []string{"cursor"},
-		QuietWindow: time.Second,
-	})
-	require.Error(t, err, msgLiveMustRefuseGate3)
-	require.True(t, strings.Contains(err.Error(), liveRefuseGate3Marker) ||
-		strings.Contains(err.Error(), liveRefuseQuiescentMarker), "got %v", err)
-	assertLiveRefuseFixturesIntact(t, disposable, mcpPath, authPath)
+	runLiveRefuseExpectError(t, liveRefuseProbeHooks{
+		openFDs:  func(context.Context, string) (bool, error) { return false, nil },
+		quiescer: func(context.Context, string, time.Duration) (bool, error) { return false, nil },
+	}, msgLiveMustRefuseGate3, liveRefuseGate3Marker, liveRefuseQuiescentMarker)
 }
 
 func TestLivePurge_RefusesGate3PathQuiescerError(t *testing.T) {
 	// Serial: mutates openAgentFDsFn / pathQuiescerFn.
-	home, disposable, mcpPath, authPath := seedLiveRefuseCursorFixture(t)
-
-	withOpenAgentFDsProbe(t, func(context.Context, string) (bool, error) {
-		return false, nil
-	})
-	withPathQuiescer(t, func(context.Context, string, time.Duration) (bool, error) {
-		return false, errors.New(errSimulatedQuiesceProbe)
-	})
-
-	_, err := LivePurge(context.Background(), LivePurgeOptions{
-		Home:        home,
-		GOOS:        "linux",
-		Vendors:     []string{"cursor"},
-		QuietWindow: time.Second,
-	})
-	require.Error(t, err, msgLiveMustRefuseGate3Err)
-	require.True(t, strings.Contains(err.Error(), liveRefuseGate3Marker) ||
-		strings.Contains(err.Error(), errSimulatedQuiesceProbe), "got %v", err)
-	assertLiveRefuseFixturesIntact(t, disposable, mcpPath, authPath)
+	runLiveRefuseExpectError(t, liveRefuseProbeHooks{
+		openFDs:  func(context.Context, string) (bool, error) { return false, nil },
+		quiescer: func(context.Context, string, time.Duration) (bool, error) {
+			return false, errors.New(errSimulatedQuiesceProbe)
+		},
+	}, msgLiveMustRefuseGate3Err, liveRefuseGate3Marker, errSimulatedQuiesceProbe)
 }
 
 func TestLivePurge_RefusesGate4InjectedScrubBusy(t *testing.T) {
