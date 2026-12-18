@@ -65,6 +65,13 @@ func TestNewListCmd_Structure(t *testing.T) {
 	if pf.Value.Type() != "string" {
 		t.Errorf("expected --plan flag type 'string', got %q", pf.Value.Type())
 	}
+	ef := cmd.Flags().Lookup("epic")
+	if ef == nil {
+		t.Fatal("expected --epic flag to be registered on list command")
+	}
+	if ef.Value.Type() != "string" {
+		t.Errorf("expected --epic flag type 'string', got %q", ef.Value.Type())
+	}
 }
 
 func TestInProcess_List_SingleKind_Matrix(t *testing.T) {

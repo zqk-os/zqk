@@ -14,5 +14,6 @@ const (
 	FlagObjectListAllNamespaces = "all-namespaces"
 	FlagObjectListStatus        = "status"
 	FlagObjectListPlan          = "plan"
+	FlagObjectListEpic          = "epic"
 	FlagObjectListSortDesc      = "sort-desc"
 )

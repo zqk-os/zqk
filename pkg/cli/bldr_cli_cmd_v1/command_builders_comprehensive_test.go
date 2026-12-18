@@ -211,6 +211,13 @@ func TestCoreObjectCommandBuilders(t *testing.T) {
 	if planFlag.Value.Type() != "string" {
 		t.Errorf("expected --%s flag type 'string', got %q", FlagObjectListPlan, planFlag.Value.Type())
 	}
+	epicFlag := listCmd.Flags().Lookup(FlagObjectListEpic)
+	if epicFlag == nil {
+		t.Fatalf("expected --%s flag to be registered on object list command", FlagObjectListEpic)
+	}
+	if epicFlag.Value.Type() != "string" {
+		t.Errorf("expected --%s flag type 'string', got %q", FlagObjectListEpic, epicFlag.Value.Type())
+	}
 	sortDescFlag := listCmd.Flags().Lookup(FlagObjectListSortDesc)
 	if sortDescFlag == nil {
 		t.Fatalf("expected --%s flag to be registered on object list command", FlagObjectListSortDesc)
