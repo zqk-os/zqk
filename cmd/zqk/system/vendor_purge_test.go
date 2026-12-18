@@ -12,10 +12,12 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zqk-os/zqk/pkg/cleanup"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -38,6 +40,8 @@ func TestVendorPurgeCmd_RegisteredAndHelp(t *testing.T) {
 	require.NoError(t, cmd.Execute())
 	out := buf.String()
 	assert.Contains(t, out, "dry-run")
+	assert.Contains(t, out, "execute")
+	assert.Contains(t, out, "confirm")
 	assert.Contains(t, out, "vendor")
 	assert.Contains(t, out, "never-unlink")
 }
@@ -81,9 +85,79 @@ func TestVendorPurgeCmd_DryRunListsPreservedAndCandidates(t *testing.T) {
 	candidates, ok := payload["candidates"].([]any)
 	require.True(t, ok)
 	require.NotEmpty(t, candidates)
+	scrubCandidates, ok := payload["scrub_candidates"].([]any)
+	require.True(t, ok)
+	require.NotEmpty(t, scrubCandidates)
+
+	assertAuditTelemetryShape(t, payload)
+	assert.Equal(t, float64(len(preserved)), payload["preserved_count"])
+	assert.Equal(t, float64(len(candidates)), payload["candidates_count"])
+	assert.Equal(t, float64(len(scrubCandidates)), payload["scrub_candidates_count"])
+	assert.Equal(t, float64(0), payload["purged_count"])
+	purged, ok := payload["purged"].([]any)
+	require.True(t, ok)
+	assert.Empty(t, purged)
+	skipped, ok := payload["skipped"].([]any)
+	require.True(t, ok)
+	assert.Equal(t, len(preserved), len(skipped))
+	gates, ok := payload["gate_results"].([]any)
+	require.True(t, ok)
+	assert.Empty(t, gates)
 
 	// Seeded disposable tree must still exist (no mutation).
 	assert.DirExists(t, filepath.Join(home, ".cursor", "chats"))
+}
+
+func assertAuditTelemetryShape(t *testing.T, payload map[string]any) {
+	t.Helper()
+	for _, key := range []string{
+		"mode",
+		"preserved",
+		"candidates",
+		"scrub_candidates",
+		"purged",
+		"skipped",
+		"gate_results",
+		"preserved_count",
+		"candidates_count",
+		"scrub_candidates_count",
+		"purged_count",
+		"skipped_count",
+	} {
+		_, ok := payload[key]
+		assert.Truef(t, ok, "audit telemetry missing field %q", key)
+	}
+}
+
+func TestVendorPurgeAuditPayload_LiveStubFields(t *testing.T) {
+	t.Parallel()
+
+	plan, err := cleanup.DryRunPlan(cleanup.DryRunOptions{
+		Home:    t.TempDir(),
+		GOOS:    "darwin",
+		Vendors: []string{"cursor"},
+	})
+	require.NoError(t, err)
+
+	live := cleanup.BuildLivePurgeReport(plan, cleanup.LivePurgeOutcomes{
+		GateResults: []cleanup.GateResult{
+			{Gate: 1, Name: cleanup.GateNameProcessGroup, Passed: true},
+			{Gate: 2, Name: cleanup.GateNameOpenAgentFD, Passed: true},
+			{Gate: 3, Name: cleanup.GateNameWALStability, Passed: true},
+			{Gate: 4, Name: cleanup.GateNameLockProbe, Passed: true},
+		},
+		Purged:  []string{plan.Candidates[0]},
+		Mutated: true,
+	})
+	payload := vendorPurgeAuditPayload(live.CLIAuditMap())
+	assert.Equal(t, "ok", payload["status"])
+	assertAuditTelemetryShape(t, payload)
+	assert.Equal(t, "live", payload["mode"])
+	assert.Equal(t, false, payload["dry_run"])
+	assert.Equal(t, true, payload["mutated"])
+	assert.Equal(t, true, payload["gates_passed"])
+	assert.Equal(t, 1, payload["purged_count"])
+	assert.Equal(t, vendorPurgeNeverUnlinkWarning, payload["never_unlink_warning"])
 }
 
 func TestVendorPurgeCmd_UnknownVendorFailClosed(t *testing.T) {
@@ -103,9 +177,9 @@ func TestVendorPurgeCmd_UnknownVendorFailClosed(t *testing.T) {
 	assert.Contains(t, err.Error(), "not-a-real-vendor")
 }
 
-func TestVendorPurgeCmd_LivePurgeFailClosed(t *testing.T) {
+func TestVendorPurgeCmd_LivePurgeRequiresConfirm(t *testing.T) {
 	t.Parallel()
-	// Acceptance: CRIT negative boundary — live purge (--dry-run=false) refused (G15 tag in tests only).
+	// Acceptance: CRIT negative boundary — live purge without --confirm fails closed (G15 tag in tests only).
 
 	cmd := NewVendorPurgeCmd()
 	cmd.SetArgs([]string{
@@ -114,7 +188,56 @@ func TestVendorPurgeCmd_LivePurgeFailClosed(t *testing.T) {
 	})
 	err := cmd.Execute()
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), errVendorPurgeLiveNotEnabled)
+	assert.Contains(t, err.Error(), errVendorPurgeConfirmRequired)
+
+	cmd = NewVendorPurgeCmd()
+	cmd.SetArgs([]string{
+		"--execute",
+		"--home", t.TempDir(),
+	})
+	err = cmd.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), errVendorPurgeConfirmRequired)
+}
+
+func TestVendorPurgeCmd_LiveExecuteMutatesAfterConfirm(t *testing.T) {
+	// Serial: overrides cleanup quiescence / FD / scrub hooks for deterministic live mutate.
+	home := seedVendorPurgeCursorHome(t)
+	chatsDB := filepath.Join(home, ".cursor", "chats", "ws", "sess", "store.db")
+	require.NoError(t, fileutil.MkdirAll(filepath.Dir(chatsDB), 0o700))
+	require.NoError(t, fileutil.WriteFile(chatsDB, []byte("chat"), 0o600))
+	mcpPath := filepath.Join(home, ".cursor", "mcp.json")
+	require.NoError(t, fileutil.WriteFile(mcpPath, []byte(`{"mcpServers":{}}`), 0o600))
+
+	cleanup.SetOpenAgentFDsProbe(func(context.Context, string) (bool, error) { return false, nil })
+	t.Cleanup(func() { cleanup.SetOpenAgentFDsProbe(nil) })
+	cleanup.SetPathQuiescer(func(context.Context, string, time.Duration) (bool, error) { return true, nil })
+	t.Cleanup(func() { cleanup.SetPathQuiescer(nil) })
+	cleanup.SetScrubPath(func(context.Context, string) error { return nil })
+	t.Cleanup(func() { cleanup.SetScrubPath(nil) })
+
+	cmd := NewVendorPurgeCmd()
+	out := bytes.NewBuffer(nil)
+	cmd.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), out))
+	cmd.SetOut(out)
+	cmd.SetErr(out)
+	cmd.SetArgs([]string{
+		"--execute",
+		"--confirm",
+		"--vendor", "cursor",
+		"--os", "darwin",
+		"--home", home,
+		"-f", "json",
+	})
+	require.NoError(t, cmd.Execute())
+
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal(out.Bytes(), &payload))
+	assert.Equal(t, "ok", payload["status"])
+	assert.Equal(t, false, payload["dry_run"])
+	assert.Equal(t, "live", payload["mode"])
+	assert.NoFileExists(t, chatsDB)
+	assert.FileExists(t, mcpPath)
 }
 
 func TestVendorPurgeCmd_UnsupportedOSScopeFailClosed(t *testing.T) {
@@ -180,6 +303,11 @@ func TestVendorPurgeOperatorGuide_POLDOC001(t *testing.T) {
 		"preserved",
 		"candidates",
 		"--no-session-persistence",
+		"## Audit telemetry",
+		"gate_results",
+		"purged",
+		"skipped",
+		"mode",
 	} {
 		assert.Truef(t, strings.Contains(guide, token), "operator guide must mention %q", token)
 	}
@@ -190,6 +318,11 @@ func TestVendorPurgeOperatorGuide_POLDOC001(t *testing.T) {
 	require.NoError(t, err, "docs/INDEX.md must exist")
 	assert.Contains(t, string(indexBytes), "VENDOR_DATA_PURGE_OPERATOR_GUIDE.md",
 		"docs/INDEX.md must list the vendor-data purge operator guide")
+
+	guidesReadme, err := fileutil.ReadFile(filepath.Join(checkoutRoot, "docs", "guides", "README.md"))
+	require.NoError(t, err, "docs/guides/README.md must exist")
+	assert.Contains(t, string(guidesReadme), "VENDOR_DATA_PURGE_OPERATOR_GUIDE.md",
+		"docs/guides/README.md must list the vendor-data purge operator guide")
 }
 
 // TestVendorPurgeOperatorGuide_PathCatalog documents disposable vs never-unlink paths

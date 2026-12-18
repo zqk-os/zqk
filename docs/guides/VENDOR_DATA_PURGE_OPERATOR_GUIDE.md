@@ -20,8 +20,8 @@ zqk system vendor-purge --dry-run --vendor cursor --os darwin
 zqk system vendor-purge --dry-run --vendor claude -f json
 ```
 
-Unknown `--vendor` values fail closed. Live purge (`--dry-run=false`) is refused
-until mutation gates land behind this planner.
+Unknown `--vendor` values fail closed. Live mutate requires `--execute` (or
+`--dry-run=false`) plus `--confirm`, and runs only after Gates 1-4 succeed.
 
 ## Report fields
 
@@ -33,6 +33,26 @@ Dry-run JSON (and table) reports classify paths into:
 
 Counts (`preserved_count`, `candidates_count`, `scrub_candidates_count`) mirror
 those lists. Treat `never_unlink_warning` as mandatory operator guidance.
+
+## Audit telemetry
+
+Both dry-run and live modes emit a stable preserved-vs-purged audit schema so
+operators can diff plans against outcomes:
+
+| Field | Dry-run | Live |
+| :--- | :--- | :--- |
+| `mode` | `dry_run` | `live` |
+| `preserved` / `candidates` / `scrub_candidates` | planned paths | same plan snapshot |
+| `skipped` | echoes `preserved` (never-unlink) | preserved plus any disposable/scrub targets left untouched |
+| `purged` | empty list | disposable paths actually removed |
+| `scrubbed` | omitted / N/A | shared stores scrubbed in place |
+| `gate_results` | empty list (gates not run) | Gate 1–4 pass/fail with optional `detail` |
+| `*_count` | lengths of the lists above | same, plus `purged_count` / `skipped_count` / `scrubbed_count` |
+| `gates_passed` / `mutated` | N/A | true only when all gates passed and mutation ran |
+
+Live mutate remains opt-in and refuse-closed until the executor lands; dry-run
+stays the default. When live is enabled, any failed gate MUST leave `purged`
+empty and `mutated=false`.
 
 ## Never unlink
 

@@ -35,16 +35,26 @@ type ClassifiedPath struct {
 
 // DryRunReport lists preserved (never-unlink) vs candidate (disposable wipe) paths.
 // ScrubCandidates are shared SQLite/JSON targets that may be scrubbed in place but never unlinked.
-// Dry-run never mutates the filesystem.
+// Dry-run never mutates the filesystem. Audit telemetry fields (mode, counts, purged,
+// skipped, gate_results) mirror the live report schema so CLI JSON stays stable.
 type DryRunReport struct {
-	DryRun          bool             `json:"dry_run" yaml:"dry_run"`
-	Vendors         []string         `json:"vendors" yaml:"vendors"`
-	GOOS            string           `json:"goos" yaml:"goos"`
-	Home            string           `json:"home" yaml:"home"`
-	Preserved       []string         `json:"preserved" yaml:"preserved"`
-	Candidates      []string         `json:"candidates" yaml:"candidates"`
-	ScrubCandidates []string         `json:"scrub_candidates" yaml:"scrub_candidates"`
-	Classifications []ClassifiedPath `json:"classifications" yaml:"classifications"`
+	Mode                 PurgeMode        `json:"mode" yaml:"mode"`
+	DryRun               bool             `json:"dry_run" yaml:"dry_run"`
+	Vendors              []string         `json:"vendors" yaml:"vendors"`
+	GOOS                 string           `json:"goos" yaml:"goos"`
+	Home                 string           `json:"home" yaml:"home"`
+	Preserved            []string         `json:"preserved" yaml:"preserved"`
+	Candidates           []string         `json:"candidates" yaml:"candidates"`
+	ScrubCandidates      []string         `json:"scrub_candidates" yaml:"scrub_candidates"`
+	Purged               []string         `json:"purged" yaml:"purged"`
+	Skipped              []string         `json:"skipped" yaml:"skipped"`
+	GateResults          []GateResult     `json:"gate_results" yaml:"gate_results"`
+	PreservedCount       int              `json:"preserved_count" yaml:"preserved_count"`
+	CandidatesCount      int              `json:"candidates_count" yaml:"candidates_count"`
+	ScrubCandidatesCount int              `json:"scrub_candidates_count" yaml:"scrub_candidates_count"`
+	PurgedCount          int              `json:"purged_count" yaml:"purged_count"`
+	SkippedCount         int              `json:"skipped_count" yaml:"skipped_count"`
+	Classifications      []ClassifiedPath `json:"classifications" yaml:"classifications"`
 }
 
 // KnownVendors returns the ordered set of supported vendor identifiers.
@@ -130,15 +140,28 @@ func DryRunPlan(opts DryRunOptions) (*DryRunReport, error) {
 		return classified[i].Path < classified[j].Path
 	})
 
+	preserved = dedupeSorted(preserved)
+	candidates = dedupeSorted(candidates)
+	scrubCandidates = dedupeSorted(scrubCandidates)
+
 	return &DryRunReport{
-		DryRun:          true,
-		Vendors:         vendorNames,
-		GOOS:            goos,
-		Home:            home,
-		Preserved:       dedupeSorted(preserved),
-		Candidates:      dedupeSorted(candidates),
-		ScrubCandidates: dedupeSorted(scrubCandidates),
-		Classifications: classified,
+		Mode:                 PurgeModeDryRun,
+		DryRun:               true,
+		Vendors:              vendorNames,
+		GOOS:                 goos,
+		Home:                 home,
+		Preserved:            preserved,
+		Candidates:           candidates,
+		ScrubCandidates:      scrubCandidates,
+		Purged:               []string{},
+		Skipped:              append([]string{}, preserved...),
+		GateResults:          []GateResult{},
+		PreservedCount:       len(preserved),
+		CandidatesCount:      len(candidates),
+		ScrubCandidatesCount: len(scrubCandidates),
+		PurgedCount:          0,
+		SkippedCount:         len(preserved),
+		Classifications:      classified,
 	}, nil
 }
 
