@@ -41,29 +41,24 @@ Invalid or non-positive `--since` values (such as `-7d`, `0h`, or malformed time
 
 ## Multi-Repo Fleet ROI Benchmarking (`--benchmark`, `--repos`)
 
-Platform and engineering leadership teams running ZQK across multiple services can aggregate and compare ROI metrics across a repository fleet:
-
 ```bash
-# Multi-repo executive ROI rollup
 zqk reports roi --repos ./svc-api,./svc-billing --since 30d
-
-# Comparative fleet benchmark (per-repo breakdown + fleet totals) in Markdown or JSON
 zqk reports roi --benchmark --repos ./svc-api,./svc-billing --since 30d --format markdown
 zqk reports roi --benchmark --repos ./svc-api,./svc-billing --since 30d --format json
 ```
 
-- **`--repos <paths>`**: Aggregates Verified Closures, Defect & Gate Prevention, and Token-Budget Savings across the specified repository roots.
-- **`--benchmark`**: Emits comparative per-repository metrics alongside fleet-wide totals and averages (closure verification rates, `zgrep` compliance ratios, and estimated tokens saved) for executive reviews and pilot-to-production evaluations.
+- **`--repos`**: Aggregates Verified Closures, Defect Prevention, and Token Savings across repository roots.
+- **`--benchmark`**: Per-repo breakdown plus fleet totals/averages for executive and pilot reviews.
 
-### Fail-Closed `--repos` Path & Security Boundaries
+### Fail-Closed `--repos` Boundaries
 
-To prevent unintended filesystem traversal or credential exposure in CI and shared runners, `--repos` validates every target path fail-closed before reading telemetry:
+Before reading telemetry, every `--repos` path is validated fail-closed:
 
-- **Symlinks rejected:** Symlinked repository roots or symlink path components are refused.
-- **Path-traversal globs rejected:** Relative `..` traversal sequences and unexpanded/wildcard glob patterns are refused.
-- **Secret-bearing paths rejected:** Paths pointing to or containing secret/credential stores (such as `.env`, `.ssh`, or keystore/credential paths) are rejected safely without leaking secret contents.
+- **Symlinks** (roots or path components) are refused.
+- **Path-traversal / globs** (`..`, unexpanded wildcards) are refused.
+- **Secret-bearing paths** (`.env`, `.ssh`, keystores) are refused without leaking contents.
 
-For search-only token-savings rollups across `--lite` or uninitialized repositories, see [`zqk grep --roi --repos`](./ZGREP_POLYGLOT_AND_PILOT_ROI_GUIDE.md#4-measuring-day-0-vs-day-25-pilot-roi-zqk-grep---roi).
+Search-only rollups for `--lite` repos: [`zqk grep --roi --repos`](./ZGREP_POLYGLOT_AND_PILOT_ROI_GUIDE.md#4-measuring-day-0-vs-day-25-pilot-roi-zqk-grep---roi).
 
 ## Sample Output Formats
 
@@ -79,12 +74,7 @@ For search-only token-savings rollups across `--lite` or uninitialized repositor
 
 | Category | Metric | Value |
 |---|---|---|
-| Verified Closures | Completed Backlog Items | 10 / 12 (in window: 6) |
 | Verified Closures | AST/Criteria-Verified Closures | 10 (100.0%) |
-| Verified Closures | Completed Priority Plans | 2 / 3 |
-| Verified Closures | Validated Criteria | 30 / 36 |
-| Defect Prevention | Technical Debt Resolved | 4 / 5 |
-| Defect Prevention | Active Policies / Rules | 8 / 14 |
 | Defect Prevention | CLI Invocations / Failures Caught | 420 / 19 |
 | Token Savings | zgrep Compliance Ratio | 96.0% (144/150) |
 | Token Savings | Estimated Tokens Saved | 864000 |

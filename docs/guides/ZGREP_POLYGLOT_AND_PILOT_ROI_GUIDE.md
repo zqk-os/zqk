@@ -38,11 +38,11 @@ zqk init --merge
 
 `zqk init --merge` preserves existing `--lite` rules, hooks, and telemetry while seeding the `.zqk/process/` CAS ontology.
 
-| Stage | Command | Footprint | What You Get |
-|---|---|---|---|
-| **0. Standalone** | `zqk grep --bench "func "` | Zero repo files (XDG cache only) | Indexed trigram + 13-language AST search, clean `git status` |
-| **1. Lite Profile** | `zqk init --lite [--with-mcp] [--with-hooks]` | `.zqk/{cache,logs,state}`, IDE rules, optional `.agents/hooks.json` | Persistent trigram index, multi-host IDE rules, MCP wiring, PreToolUse `zgrep` ROI telemetry (non-destructive; `--force` to overwrite) |
-| **2. Full Kernel** | `zqk init --merge` | Adds `.zqk/process/` CAS & `config/` | Goals, Requirements, Criteria, VDS Done-Gates, and multi-agent swarms |
+| Stage | Command | What You Get |
+|---|---|---|
+| **0. Standalone** | `zqk grep --bench "func "` | XDG cache only; clean `git status` |
+| **1. Lite** | `zqk init --lite [--with-mcp] [--with-hooks]` | `.zqk/{cache,logs,state}`, IDE rules, optional MCP/hooks + ROI telemetry |
+| **2. Full** | `zqk init --merge` | Adds `.zqk/process/` CAS, Goals/REQ/CRIT, VDS, swarms |
 
 ---
 
@@ -101,22 +101,11 @@ zqk grep --roi --min-compliance 80
 zqk grep --roi --repos ./svc-api,./svc-billing --since 7d -f markdown --min-compliance 80
 ```
 
-> **Search ROI vs. Full Executive Fleet Benchmarking:** `zqk grep --roi --repos ...` aggregates search compliance and token-budget savings across repositories. For full executive ROI benchmarking—combining **Verified Closures**, **Defect & Gate Prevention**, and **Token-Budget Savings**—use `zqk reports roi --benchmark --repos ...` (see [Buyer ROI Telemetry & Drop-In PR Done-Gate Adoption Guide](./BUYER_ROI_AND_PR_DONE_GATE.md)).
+> **Search ROI vs. fleet executive ROI:** `zqk grep --roi --repos ...` rolls up search compliance/token savings. For Verified Closures + Defect Prevention + Token Savings across a fleet, use `zqk reports roi --benchmark --repos ...` ([Buyer ROI Guide](./BUYER_ROI_AND_PR_DONE_GATE.md)).
 
 For drop-in GitHub Actions PR enforcement with automatic `GITHUB_STEP_SUMMARY` scorecards, copy [`docs/guides/examples/zgrep-compliance-gate.yml`](./examples/zgrep-compliance-gate.yml) into `.github/workflows/`.
 
-Example output:
-
-```text
-zgrep Pilot ROI Scorecard (/path/to/repo)
-------------------------------------------------------------
-Total Search Invocations:      142
-zgrep Compliant Invocations:   128
-Raw Shell Search Intercepted:  14
-zgrep Compliance Ratio:        90.1%
-Estimated Tokens Saved:        816000
-Telemetry Log:                 /path/to/repo/.zqk/logs/zgrep_compliance.jsonl
-```
+Example: compliance ratio, estimated tokens saved, and path to `.zqk/logs/zgrep_compliance.jsonl`.
 
 ---
 
