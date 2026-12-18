@@ -164,6 +164,10 @@ type PhysicalPlan struct {
 	TotalCost     int               `json:"total_cost"`
 	IndexSeekUsed bool              `json:"index_seek_used"`
 	PushdownDone  bool              `json:"pushdown_done"`
+	// Runtime seed metrics recorded by QueryExecutor (not serialized).
+	SeedInspections int  `json:"-"`
+	SeedCandidates  int  `json:"-"`
+	SeedMetricsSet  bool `json:"-"`
 }
 
 // QuerySpec specifies graph query parameters for planning.

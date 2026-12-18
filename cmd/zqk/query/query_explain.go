@@ -29,9 +29,9 @@ type ExplainAnalyzeReport struct {
 }
 
 // newExplainAnalyzeReport builds a report with per-operator entries.
-// Measured root rows/elapsed are attributed to the SeedOperator
-// (IndexSeek/KindScan) when present, and also to instrumentable non-seed root
-// operators (EdgeExpand/Filter) whose observed output is the root aggregate.
+// Measured root rows/elapsed are attributed to instrumentable non-seed roots
+// (EdgeExpand/Filter). SeedOperator rows prefer executor seed inspection /
+// candidate metrics when recorded; otherwise fall back to root rows.
 // Other operators omit numeric actuals (no fabrication when unavailable).
 func newExplainAnalyzeReport(plan *traversal.PhysicalPlan, rows int, elapsedMs float64) *ExplainAnalyzeReport {
 	return &ExplainAnalyzeReport{
@@ -56,6 +56,18 @@ func instrumentableNonSeedRoot(op *traversal.PhysicalOperator) bool {
 	}
 }
 
+// seedOperatorRows picks measured seed rows from executor metrics when set,
+// preferring candidates for EdgeExpand-rooted plans; falls back to root rows.
+func seedOperatorRows(plan *traversal.PhysicalPlan, rootRows int) int {
+	if plan == nil || !plan.SeedMetricsSet {
+		return rootRows
+	}
+	if plan.Root != nil && plan.Root.Type == traversal.OpEdgeExpand {
+		return plan.SeedCandidates
+	}
+	return plan.SeedInspections
+}
+
 // collectOperatorActuals walks the physical plan in preorder and emits operator
 // entries (type + stable path id). Measured rows/elapsed attach to the
 // SeedOperator and to an instrumentable non-seed root (EdgeExpand/Filter).
@@ -74,10 +86,13 @@ func collectOperatorActuals(plan *traversal.PhysicalPlan, rows int, elapsedMs fl
 			OpType: string(op.Type),
 			ID:     id,
 		}
-		attributable := (seed != nil && op == seed) ||
-			(op == plan.Root && instrumentableNonSeedRoot(op))
-		if attributable {
+		isSeed := seed != nil && op == seed
+		isNonSeedRoot := op == plan.Root && instrumentableNonSeedRoot(op)
+		if isSeed || isNonSeedRoot {
 			r := rows
+			if isSeed {
+				r = seedOperatorRows(plan, rows)
+			}
 			e := elapsedMs
 			actual.Rows = &r
 			actual.ElapsedMs = &e

@@ -50,7 +50,6 @@ func TestMeasuredOps_StreamHeaderNonSeedOmitsActuals(t *testing.T) {
 		if isSeed {
 			require.True(t, hasRows)
 			require.True(t, hasElapsed)
-			require.Equal(t, header["rows_returned"], op["rows"])
 			require.Equal(t, header["elapsed_ms"], op["elapsed_ms"])
 			seedCount++
 			continue
