@@ -45,19 +45,6 @@ type LivePurgeOptions struct {
 	ProcessGroups []int         // Gate 1; all listed process groups must be drained
 }
 
-// LivePurgeReport is preserved-vs-purged audit telemetry from a live mutate.
-type LivePurgeReport struct {
-	DryRun          bool     `json:"dry_run" yaml:"dry_run"`
-	Vendors         []string `json:"vendors" yaml:"vendors"`
-	GOOS            string   `json:"goos" yaml:"goos"`
-	Home            string   `json:"home" yaml:"home"`
-	Preserved       []string `json:"preserved" yaml:"preserved"`
-	Candidates      []string `json:"candidates" yaml:"candidates"`
-	ScrubCandidates []string `json:"scrub_candidates" yaml:"scrub_candidates"`
-	Purged          []string `json:"purged" yaml:"purged"`
-	Scrubbed        []string `json:"scrubbed" yaml:"scrubbed"`
-}
-
 // ExecutePlan is an alias for LivePurge (CLI --execute wiring).
 func ExecutePlan(ctx context.Context, opts LivePurgeOptions) (*LivePurgeReport, error) {
 	return LivePurge(ctx, opts)
@@ -65,6 +52,7 @@ func ExecutePlan(ctx context.Context, opts LivePurgeOptions) (*LivePurgeReport, 
 
 // LivePurge runs Gates 1-4 then mutates disposable/scrub catalog targets only.
 // Never-unlink paths are never deleted. Dry-run planning remains available via DryRunPlan.
+// On success, returns the shared LivePurgeReport audit telemetry surface.
 func LivePurge(ctx context.Context, opts LivePurgeOptions) (*LivePurgeReport, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -93,17 +81,8 @@ func LivePurge(ctx context.Context, opts LivePurgeOptions) (*LivePurgeReport, er
 	}
 
 	catalog := NewVendorPathCatalog(plan.Home, plan.GOOS)
-	report := &LivePurgeReport{
-		DryRun:          false,
-		Vendors:         append([]string{}, plan.Vendors...),
-		GOOS:            plan.GOOS,
-		Home:            plan.Home,
-		Preserved:       append([]string{}, plan.Preserved...),
-		Candidates:      append([]string{}, plan.Candidates...),
-		ScrubCandidates: append([]string{}, plan.ScrubCandidates...),
-		Purged:          make([]string, 0),
-		Scrubbed:        make([]string, 0),
-	}
+	purged := make([]string, 0)
+	scrubbed := make([]string, 0)
 
 	// Gate 4 apply before disposable mutation so busy SQLite fails closed with no FS wipe.
 	for _, scrubTarget := range plan.ScrubCandidates {
@@ -112,21 +91,31 @@ func LivePurge(ctx context.Context, opts LivePurgeOptions) (*LivePurgeReport, er
 			return nil, errfmt.Errorf(errLiveGate4Fmt, scrubTarget, scrubErr)
 		}
 		if applied {
-			report.Scrubbed = append(report.Scrubbed, scrubTarget)
+			scrubbed = append(scrubbed, scrubTarget)
 		}
 	}
 
 	for _, candidate := range plan.Candidates {
-		purged, purgeErr := purgeDisposableTarget(ctx, candidate, catalog, quiet)
+		didPurge, purgeErr := purgeDisposableTarget(ctx, candidate, catalog, quiet)
 		if purgeErr != nil {
 			return nil, purgeErr
 		}
-		if purged {
-			report.Purged = append(report.Purged, candidate)
+		if didPurge {
+			purged = append(purged, candidate)
 		}
 	}
 
-	return report, nil
+	return BuildLivePurgeReport(plan, LivePurgeOutcomes{
+		GateResults: []GateResult{
+			{Gate: 1, Name: GateNameProcessGroup, Passed: true},
+			{Gate: 2, Name: GateNameOpenAgentFD, Passed: true},
+			{Gate: 3, Name: GateNameWALStability, Passed: true},
+			{Gate: 4, Name: GateNameLockProbe, Passed: true},
+		},
+		Purged:   purged,
+		Scrubbed: scrubbed,
+		Mutated:  len(purged) > 0 || len(scrubbed) > 0,
+	}), nil
 }
 
 func liveGateRoots(plan *DryRunReport) []string {

@@ -11,15 +11,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
-	"github.com/zqk-os/zqk/pkg/objects"
 )
 
 const (
 	vendorPurgeStatusOK              = "ok"
-	vendorPurgeModeDryRun            = "dry_run"
-	vendorPurgeModeLive              = "live"
 	errVendorPurgeConfirmRequired    = "live vendor purge requires --confirm (with --execute or --dry-run=false)"
 	errVendorPurgeUnsupportedOSScope = "unsupported --os %q (allowed: darwin, linux, or empty for host GOOS)"
+	vendorPurgeNeverUnlinkWarning    = "Do not unlink OAuth, MCP, credential, or settings paths listed under preserved."
+	vendorPurgeClaudeHeadlessHint    = "Prefer --no-session-persistence when spawning headless Claude workers."
 )
 
 // NewVendorPurgeCmd creates the system vendor-purge command.
@@ -73,24 +72,7 @@ func runVendorPurge(cmd *cobra.Command, args []string) error {
 			if planErr != nil {
 				return errfmt.Newf("vendor-purge dry-run").Wrap(planErr)
 			}
-			payload := map[string]any{
-				"status":                 vendorPurgeStatusOK,
-				"mode":                   vendorPurgeModeDryRun,
-				"dry_run":                report.DryRun,
-				"vendors":                report.Vendors,
-				"goos":                   report.GOOS,
-				"home":                   report.Home,
-				"preserved":              report.Preserved,
-				"candidates":             report.Candidates,
-				"scrub_candidates":       report.ScrubCandidates,
-				objects.FieldKeyEntries:  report.Classifications,
-				"preserved_count":        len(report.Preserved),
-				"candidates_count":       len(report.Candidates),
-				"scrub_candidates_count": len(report.ScrubCandidates),
-				"never_unlink_warning":   "Do not unlink OAuth, MCP, credential, or settings paths listed under preserved.",
-				"claude_headless_hint":   "Prefer --no-session-persistence when spawning headless Claude workers.",
-			}
-			return cli.FormatOutput(cmd, payload)
+			return cli.FormatOutput(cmd, vendorPurgeAuditPayload(report.CLIAuditMap()))
 		}
 
 		if !confirm {
@@ -105,26 +87,19 @@ func runVendorPurge(cmd *cobra.Command, args []string) error {
 		if liveErr != nil {
 			return errfmt.Newf("vendor-purge live").Wrap(liveErr)
 		}
-		payload := map[string]any{
-			"status":                 vendorPurgeStatusOK,
-			"mode":                   vendorPurgeModeLive,
-			"dry_run":                liveReport.DryRun,
-			"vendors":                liveReport.Vendors,
-			"goos":                   liveReport.GOOS,
-			"home":                   liveReport.Home,
-			"preserved":              liveReport.Preserved,
-			"candidates":             liveReport.Candidates,
-			"scrub_candidates":       liveReport.ScrubCandidates,
-			"purged":                 liveReport.Purged,
-			"scrubbed":               liveReport.Scrubbed,
-			"preserved_count":        len(liveReport.Preserved),
-			"candidates_count":       len(liveReport.Candidates),
-			"scrub_candidates_count": len(liveReport.ScrubCandidates),
-			"purged_count":           len(liveReport.Purged),
-			"scrubbed_count":         len(liveReport.Scrubbed),
-			"never_unlink_warning":   "Do not unlink OAuth, MCP, credential, or settings paths listed under preserved.",
-			"claude_headless_hint":   "Prefer --no-session-persistence when spawning headless Claude workers.",
-		}
-		return cli.FormatOutput(cmd, payload)
+		return cli.FormatOutput(cmd, vendorPurgeAuditPayload(liveReport.CLIAuditMap()))
 	})(cmd, args)
+}
+
+// vendorPurgeAuditPayload merges shared preserved-vs-purged audit telemetry with
+// operator guidance fields for both dry-run and live modes.
+func vendorPurgeAuditPayload(audit map[string]any) map[string]any {
+	payload := map[string]any{}
+	for k, v := range audit {
+		payload[k] = v
+	}
+	payload["status"] = vendorPurgeStatusOK
+	payload["never_unlink_warning"] = vendorPurgeNeverUnlinkWarning
+	payload["claude_headless_hint"] = vendorPurgeClaudeHeadlessHint
+	return payload
 }
