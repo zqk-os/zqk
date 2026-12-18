@@ -109,7 +109,8 @@ func TestValidateExplainFlagCombo(t *testing.T) {
 
 	err = validateExplainFlagCombo(false, true, false, false, "visual")
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "--format visual")
+	require.Contains(t, err.Error(), "--format stream")
+	require.NoError(t, validateExplainFlagCombo(true, false, false, "stream"))
 
 	err = validateExplainFlagCombo(true, false, false, false, "visual")
 	require.Error(t, err)
