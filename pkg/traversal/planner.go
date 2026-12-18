@@ -219,6 +219,71 @@ func (p *QueryPlanner) Plan(query QuerySpec) (*PhysicalPlan, error) {
 	return plan, nil
 }
 
+// PlanAST compiles a ZPARQL QueryAST into an indexed physical plan.
+// Id-bound seed patterns select IndexSeek; kind patterns select KindScan.
+func (p *QueryPlanner) PlanAST(ast *QueryAST) (*PhysicalPlan, error) {
+	if ast == nil || len(ast.Patterns) == 0 {
+		return nil, errors.New("query AST must contain at least one path pattern")
+	}
+	spec, ok := querySpecFromPathPattern(ast.Patterns[0])
+	if !ok {
+		// Wildcard / unbound seed: KindScan without kind pushdown (full index walk).
+		return &PhysicalPlan{
+			Root: &PhysicalOperator{
+				Type:         OpKindScan,
+				CostEstimate: 100,
+			},
+			TotalCost:    100,
+			PushdownDone: false,
+		}, nil
+	}
+	return p.Plan(spec)
+}
+
+func querySpecFromPathPattern(pattern PathPattern) (QuerySpec, bool) {
+	if len(pattern.Nodes) == 0 {
+		return QuerySpec{}, false
+	}
+	seed := pattern.Nodes[0]
+	filters := make(map[string]any, len(seed.Filters))
+	for k, v := range seed.Filters {
+		filters[k] = v
+	}
+
+	var startID string
+	if idVal, ok := filters["id"]; ok {
+		if s, ok := idVal.(string); ok && s != "" {
+			startID = s
+			delete(filters, "id")
+		}
+	}
+
+	var relation string
+	var maxDepth int
+	if len(pattern.Edges) > 0 {
+		relation = pattern.Edges[0].EdgeType
+		maxDepth = pattern.Edges[0].MaxDepth
+	}
+
+	if startID != "" {
+		return QuerySpec{
+			StartID:      startID,
+			Relation:     relation,
+			MaxDepth:     maxDepth,
+			FieldFilters: filters,
+		}, true
+	}
+	if seed.Kind != "" {
+		return QuerySpec{
+			TargetKind:   seed.Kind,
+			Relation:     relation,
+			MaxDepth:     maxDepth,
+			FieldFilters: filters,
+		}, true
+	}
+	return QuerySpec{}, false
+}
+
 // TraversalResult contains matched nodes and telemetry evidence.
 type TraversalResult struct {
 	VisitedNodes    []string         `json:"visited_nodes"`

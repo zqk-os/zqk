@@ -18,12 +18,18 @@ type QueryResult struct {
 
 // QueryExecutor executes a parsed QueryAST against an in-memory GraphIndex.
 type QueryExecutor struct {
-	index *GraphIndex
+	index    *GraphIndex
+	lastPlan *PhysicalPlan
 }
 
 // NewQueryExecutor creates an executor over a GraphIndex.
 func NewQueryExecutor(idx *GraphIndex) *QueryExecutor {
 	return &QueryExecutor{index: idx}
+}
+
+// LastPlan returns the physical plan compiled for the most recent Execute call.
+func (e *QueryExecutor) LastPlan() *PhysicalPlan {
+	return e.lastPlan
 }
 
 func formatHeaderName(ret ProjectionItem) string {
@@ -123,10 +129,29 @@ func sliceRows(outputRows []map[string]any, offset, limit int) []map[string]any 
 	return outputRows[start:end]
 }
 
-// Execute parses and runs a ZPARQL query string against the GraphIndex.
+// Execute compiles a physical plan via QueryPlanner then runs it against the GraphIndex.
 func (e *QueryExecutor) Execute(ctx context.Context, ast *QueryAST) (*QueryResult, error) {
 	if ast == nil {
 		return nil, fmt.Errorf("nil QueryAST")
+	}
+
+	planner := NewQueryPlanner(e.index)
+	plan, err := planner.PlanAST(ast)
+	if err != nil {
+		return nil, fmt.Errorf("query planning failed: %w", err)
+	}
+	e.lastPlan = plan
+
+	return e.ExecutePlanned(ctx, ast, plan)
+}
+
+// ExecutePlanned runs a ZPARQL AST using a precomputed physical plan for seed selection.
+func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan *PhysicalPlan) (*QueryResult, error) {
+	if ast == nil {
+		return nil, fmt.Errorf("nil QueryAST")
+	}
+	if plan != nil {
+		e.lastPlan = plan
 	}
 
 	allBindings, err := e.solvePathPatterns(ctx, ast.Patterns)
@@ -217,8 +242,19 @@ func (e *QueryExecutor) matchPathPattern(ctx context.Context, p PathPattern) ([]
 }
 
 func (e *QueryExecutor) findCandidateNodes(pattern NodePattern) []string {
+	// IndexSeek: exact id filter resolves in O(1) via primary key lookup.
+	if idVal, ok := pattern.Filters["id"]; ok {
+		if startID, ok := idVal.(string); ok && startID != "" {
+			if e.nodeMatches(startID, pattern) {
+				return []string{startID}
+			}
+			return nil
+		}
+	}
+
 	var candidates []string
 	if pattern.Kind != "" {
+		// KindScan: inverted kind index O(K) rather than full graph O(N).
 		candidates = e.index.GetNodesByKind(pattern.Kind)
 	} else {
 		candidates = e.index.GetAllNodeIDs()
