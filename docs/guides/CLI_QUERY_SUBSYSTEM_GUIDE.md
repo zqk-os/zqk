@@ -162,6 +162,16 @@ Id-bound seeds typically show `index_seek_used: true` with an `IndexSeek` leaf (
 Normative binding: [ADR: Indexed QueryPlanner CLI Contract](../architecture/ADR_ZPARQL_INDEXED_QUERY_PLANNER_CLI_CONTRACT.md), `SPEC-ZPARQL-QUERY-PLANNER`, `SPEC-ZPARQL-INDEXED-QUERY-PLANNER`.
 
 
+## `--explain` + Portable Stream Headers
+
+Compose plan projection with portable envelopes so agents receive `PhysicalPlan` before chunks in one pipeline:
+
+```bash
+zqk query --explain --format stream 'MATCH (b:backlog_item {id: "BLI-DEMO-001"}) RETURN b.id'
+```
+
+The first NDJSON frame remains `frame_type=header` and may include `physical_plan` (operators, `index_seek_used`, `pushdown_done`, Filters). Chunk/trailer frames are unchanged; EOS integrity still requires `EOS_FINALIZED`. Planning failures fail closed with no stream frames.
+
 ## REPL `.explain` Interactive Plan Projection
 
 Inside `zqk query -i` / `zqk query repl`, run a successful ZPARQL statement then type `.explain` to project the last QueryPlanner `PhysicalPlan` without leaving the console:
