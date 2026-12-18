@@ -19,6 +19,7 @@ const (
 // Uses busy_timeout=0 + BEGIN IMMEDIATE so a locked Electron/daemon DB fails
 // immediately; callers must defer rather than rm shared state.vscdb files.
 // Busy failures wrap ErrSQLiteBusy (Gate 4 lock probe shared with ProbeSQLiteUnlocked).
+// Prefer ProbeSQLiteUnlocked when only readiness is needed without applying deletes.
 // Spec: docs/specs/vendor-data-purge.md Gate 4B.
 func ScrubSQLiteIfUnlocked(ctx context.Context, db *sql.DB, deleteStmts []string) error {
 	if db == nil {
