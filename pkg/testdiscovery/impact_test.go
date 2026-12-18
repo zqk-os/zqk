@@ -66,16 +66,23 @@ func TestResolveImpactedTestPackages_DirectSeedWithTests(t *testing.T) {
 }
 
 // Transitive reverse-import closure: change core → mid + edge (both have tests).
-func TestResolveImpactedTestPackages_GoTransitiveImporters(t *testing.T) {
-	root := t.TempDir()
+func writeGoTransitiveImpactFixture(t *testing.T, root string, withUnrelated bool) {
+	t.Helper()
 	writeImpactFixture(t, root, "go.mod", "module example.com/app\n\ngo 1.22\n")
 	writeImpactFixture(t, root, "pkg/core/core.go", "package core\n\nfunc Core() int { return 2 }\n")
 	writeImpactFixture(t, root, "pkg/mid/mid.go", "package mid\n\nimport \"example.com/app/pkg/core\"\n\nfunc Mid() int { return core.Core() }\n")
 	writeImpactFixture(t, root, "pkg/mid/mid_test.go", "package mid\n\nimport \"testing\"\n\nfunc TestMid(t *testing.T) {}\n")
 	writeImpactFixture(t, root, "pkg/edge/edge.go", "package edge\n\nimport \"example.com/app/pkg/mid\"\n\nfunc Edge() int { return mid.Mid() }\n")
 	writeImpactFixture(t, root, "pkg/edge/edge_test.go", "package edge\n\nimport \"testing\"\n\nfunc TestEdge(t *testing.T) {}\n")
-	writeImpactFixture(t, root, "pkg/unrelated/u.go", "package unrelated\n\nfunc U() {}\n")
-	writeImpactFixture(t, root, "pkg/unrelated/u_test.go", "package unrelated\n\nimport \"testing\"\n\nfunc TestU(t *testing.T) {}\n")
+	if withUnrelated {
+		writeImpactFixture(t, root, "pkg/unrelated/u.go", "package unrelated\n\nfunc U() {}\n")
+		writeImpactFixture(t, root, "pkg/unrelated/u_test.go", "package unrelated\n\nimport \"testing\"\n\nfunc TestU(t *testing.T) {}\n")
+	}
+}
+
+func TestResolveImpactedTestPackages_GoTransitiveImporters(t *testing.T) {
+	root := t.TempDir()
+	writeGoTransitiveImpactFixture(t, root, true)
 
 	res, err := testdiscovery.ResolveImpactedTestPackages(context.Background(), testdiscovery.ImpactOptions{
 		ProjectRoot:  root,
@@ -205,4 +212,59 @@ func TestPackageDAG_CycleSafeReverseTraversal(t *testing.T) {
 	}
 	importers := dag.TransitiveImporters([]string{"pkg/ping"})
 	mustContainAll(t, importers, "pkg/pong", "pkg/ping")
+}
+
+func TestDAGImpactResolver_TransitiveGoPatterns(t *testing.T) {
+	root := t.TempDir()
+	writeGoTransitiveImpactFixture(t, root, false)
+
+	got, err := testdiscovery.DefaultImpactResolver.Resolve(context.Background(), testdiscovery.ImpactRequest{
+		ProjectRoot:  root,
+		ChangedFiles: []string{"pkg/core/core.go"},
+	})
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	mustContainAll(t, got.Packages, "./pkg/mid", "./pkg/edge")
+	mustNotContain(t, got.Packages, "./pkg/core")
+	if got.FailOpen {
+		t.Fatalf("unexpected fail-open: %#v", got)
+	}
+}
+
+func TestFailOpenImpactResolver_EmptyDiffFailOpen(t *testing.T) {
+	root := t.TempDir()
+	got, err := testdiscovery.FailOpenImpactResolver{}.Resolve(context.Background(), testdiscovery.ImpactRequest{
+		ProjectRoot:  root,
+		DiffRef:      "HEAD~1",
+		ChangedFiles: nil,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !got.FailOpen || len(got.Packages) != 1 || got.Packages[0] != testdiscovery.DefaultFailOpenPackage {
+		t.Fatalf("expected fail-open ./..., got %#v", got)
+	}
+}
+
+func TestFailOpenImpactResolver_DirectPackageMapping(t *testing.T) {
+	root := t.TempDir()
+	got, err := testdiscovery.FailOpenImpactResolver{}.Resolve(context.Background(), testdiscovery.ImpactRequest{
+		ProjectRoot: root,
+		DiffRef:     "HEAD~1",
+		ChangedFiles: []string{
+			"pkg/foo/foo.go",
+			"pkg/bar/bar.go",
+			"README.md",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if got.FailOpen {
+		t.Fatalf("unexpected fail-open: %#v", got)
+	}
+	if len(got.Packages) != 2 || got.Packages[0] != "./pkg/bar" || got.Packages[1] != "./pkg/foo" {
+		t.Fatalf("packages=%#v", got.Packages)
+	}
 }
