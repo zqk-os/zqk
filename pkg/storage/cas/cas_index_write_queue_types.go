@@ -178,7 +178,7 @@ type indexQueue struct {
 	processedTotal   atomic.Int64 // Atomic counter for lifetime processed items
 	mu               sync.RWMutex // Protects cas field updates
 	sendMu           sync.RWMutex // Synchronizes enqueue sends with Shutdown channel close
-	closed           bool         // Protected by sendMu
+	closed           atomic.Bool  // Atomic so canReuseQueue/isClosedOrClosing stay race-free vs Shutdown (F-CONC-012)
 	closing          atomic.Bool  // Set before Shutdown acquires sendMu.Lock to unblock full-channel sends
 	closingCh        chan struct{}
 	closingInitOnce  sync.Once
@@ -211,8 +211,9 @@ func (iq *indexQueue) beginClosing() {
 
 // isClosedOrClosing reports whether Shutdown has begun or finished closing the
 // send channel. Used by Enqueue to reject sends that would race with close(queue).
+// Safe without sendMu: both flags are atomic (F-CONC-012).
 func (iq *indexQueue) isClosedOrClosing() bool {
-	return iq.closed || iq.closing.Load()
+	return iq.closed.Load() || iq.closing.Load()
 }
 
 // isShuttingDown reports whether this per-kind queue should be treated as drained

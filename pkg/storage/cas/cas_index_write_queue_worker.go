@@ -28,7 +28,7 @@ func (iq *indexQueue) wakeWorkerIfNeeded() {
 }
 
 // wakeWorkerLocked starts the worker if it's not already running.
-// Caller must hold iq.sendMu.RLock() and have verified !iq.closed.
+// Caller must hold iq.sendMu.RLock() and have verified !iq.isClosedOrClosing().
 func (iq *indexQueue) wakeWorkerLocked() {
 	// Try to set workerRunning from 0 to 1 (atomic compare-and-swap)
 	if iq.workerRunning.CompareAndSwap(0, 1) {
