@@ -201,10 +201,10 @@ Each `operators[]` entry identifies a `PhysicalPlan` node and may carry runtime 
 | `rows` | Rows attributed to that operator (present only when attributable) |
 | `elapsed_ms` | Operator wall time in ms (present only when attributable) |
 
-Measured attribution today attaches root `rows_returned` / `elapsed_ms` to:
+Measured attribution today attaches:
 
-- the plan's **SeedOperator** (`IndexSeek` or `KindScan` leaf that seeds execution), and
-- an **instrumentable non-seed root** when the root is `EdgeExpand` or `Filter` (observed output equals the root aggregate).
+- **SeedOperator** (`IndexSeek` / `KindScan`): `rows` from executor seed inspections (`LastSeedInspections`), or `LastSeedCandidates` when the plan root is `EdgeExpand`; `elapsed_ms` from the root wall clock. When seed metrics were not recorded, SeedOperator falls back to root `rows_returned`.
+- **Instrumentable non-seed root** (`EdgeExpand` / `Filter`): root `rows_returned` / `elapsed_ms` (observed output aggregate).
 
 Other operators (including non-root `Filter`/`Project` children) keep `op_type` / `id` only until intermediate counters exist. When neither a SeedOperator nor an instrumentable non-seed root is present (for example Project-rooted plans), every operator omits numeric actuals.
 
@@ -224,7 +224,7 @@ The first NDJSON frame remains `frame_type=header` and embeds ExplainAnalyzeRepo
 |---|---|
 | `physical_plan` | QueryPlanner `PhysicalPlan` |
 | `rows_returned` / `elapsed_ms` | Root runtime aggregates |
-| `operators` | Same `operators[]` as batch `--explain-analyze` (`op_type`, `id`; measured `rows`/`elapsed_ms` on SeedOperator and instrumentable EdgeExpand/Filter roots when attributable) |
+| `operators` | Same `operators[]` as batch `--explain-analyze` (`op_type`, `id`; SeedOperator rows from seed inspections/candidates; EdgeExpand/Filter roots use root aggregates) |
 
 Plain `--format stream` and `--explain --format stream` omit `operators`. Chunk/trailer frames are unchanged; EOS integrity still requires `EOS_FINALIZED`. Parse, plan, or execution failures fail closed with no header and no orphan chunks.
 
