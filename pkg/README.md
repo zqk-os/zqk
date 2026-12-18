@@ -15,7 +15,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | Package | Import Path | Files | Tests | Subpackages | README | Description |
 |---------|-------------|-------|-------|-------------|--------|-------------|
 | [accumulator](./accumulator/) | `github.com/zqk-os/zqk/pkg/accumulator` | 4+3 | 3 | - | ❌ - | Aggregation and time-windowed rollups for execution metrics, status events, and telemetry. |
-| [acronyms](./acronyms/) | `github.com/zqk-os/zqk/pkg/acronyms` | 1+3 | 3 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
+| [acronyms](./acronyms/) | `github.com/zqk-os/zqk/pkg/acronyms` | 1+5 | 5 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [adapters](./adapters/) | `github.com/zqk-os/zqk/pkg/adapters` | 4+2 | 2 | antigravity, cursor, +9 more | ❌ - | The vendor-neutral factory for host/IDE message delivery. Kernel code depends on [MessageDelivery] and [Resolve] only. Concrete... |
 | [agent](./agent/) | `github.com/zqk-os/zqk/pkg/agent` | 1+2 | 2 | - | ❌ - | Cryptographic utilities, key management, and security identity primitives for agents. |
 | [agentclaim](./agentclaim/) | `github.com/zqk-os/zqk/pkg/agentclaim` | 7+12 | 12 | - | ❌ - | Agent work claiming, cadence check-ins, lease acquisition, and write gating. |
@@ -49,7 +49,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [cliapp](./cliapp/) | `github.com/zqk-os/zqk/pkg/cliapp` | 32+38 | 38 | context, errorsuggest, flagutil | ✅ [README](./cliapp/README.md) | Import path: github.com/zqk-os/zqk/pkg/cliapp. |
 | [clihooks](./clihooks/) | `github.com/zqk-os/zqk/pkg/clihooks` | 2+3 | 3 | - | ❌ - | CLI execution hooks, pre/post-command intercepts, and telemetry emission. |
 | [closureevidence](./closureevidence/) | `github.com/zqk-os/zqk/pkg/closureevidence` | 1+3 | 3 | - | ❌ - | Evidence collection and cryptographic verification for backlog item closure. |
-| [community](./community/) | `github.com/zqk-os/zqk/pkg/community` | 83+138 | 138 | - | ❌ - | Open-source community distribution, telemetry anonymization, docs portal, and packaging. |
+| [community](./community/) | `github.com/zqk-os/zqk/pkg/community` | 83+139 | 139 | - | ❌ - | Open-source community distribution, telemetry anonymization, docs portal, and packaging. |
 | [concurrency](./concurrency/) | `github.com/zqk-os/zqk/pkg/concurrency` | 11+13 | 13 | - | ✅ [README](./concurrency/README.md) | This package provides standardized concurrency primitives and patterns to ensure consistent, safe, and observable concurrent op... |
 | [config](./config/) | `github.com/zqk-os/zqk/pkg/config` | 11+14 | 14 | - | ❌ - | Kernel configuration loading, YAML parsing, environment overrides, and schema validation. |
 | [configsync](./configsync/) | `github.com/zqk-os/zqk/pkg/configsync` | 10+1 | 1 | - | ❌ - | Configsync component and domain abstractions for ZQK Core. |
