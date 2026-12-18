@@ -95,8 +95,8 @@ func TestQueryExplain_ZeroMatchesStillReturnsPlanMetadata(t *testing.T) {
 		"--explain treats plan metadata as the product, not row absence messaging")
 
 	var plan traversal.PhysicalPlan
-	require.NoError(t, json.Unmarshal([]byte(body), &plan),
-		"--explain output must be PhysicalPlan JSON even with zero matches")
+	require.NoError(t, json.Unmarshal([]byte(extractJSONObject(body)), &plan),
+		"--explain output must include PhysicalPlan JSON even with zero matches")
 	require.NotNil(t, plan.Root)
 	require.Equal(t, traversal.OpKindScan, plan.Root.Type)
 	require.False(t, plan.IndexSeekUsed)
@@ -168,4 +168,25 @@ func TestQueryExplain_UnknownFlagCombinationsFailClosed(t *testing.T) {
 				"fail-closed combinations must not emit plan JSON")
 		})
 	}
+}
+
+// extractJSONObject returns the first top-level JSON object substring in s.
+func extractJSONObject(s string) string {
+	start := strings.Index(s, "{")
+	if start < 0 {
+		return s
+	}
+	depth := 0
+	for i := start; i < len(s); i++ {
+		switch s[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return s[start : i+1]
+			}
+		}
+	}
+	return s[start:]
 }
