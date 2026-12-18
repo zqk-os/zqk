@@ -116,8 +116,7 @@ func runQuery(cmd *cobra.Command, args []string) error {
 		_ = PopulateIndexFromStorage(ctx, proc, idx, targetKinds...)
 	}
 
-	executor := traversal.NewQueryExecutor(idx)
-	result, err := executor.Execute(ctx, ast)
+	result, _, err := ExecuteIndexedQuery(ctx, idx, ast)
 	if err != nil {
 		return fmt.Errorf("query execution failed: %w", err)
 	}

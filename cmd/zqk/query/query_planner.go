@@ -1,0 +1,30 @@
+package query
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/zqk-os/zqk/pkg/traversal"
+)
+
+// ExecuteIndexedQuery compiles the ZPARQL AST through QueryPlanner (IndexSeek/KindScan)
+// then executes the physical plan against the graph index.
+func ExecuteIndexedQuery(ctx context.Context, idx *traversal.GraphIndex, ast *traversal.QueryAST) (*traversal.QueryResult, *traversal.PhysicalPlan, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if idx == nil {
+		idx = traversal.NewGraphIndex()
+	}
+	planner := traversal.NewQueryPlanner(idx)
+	plan, err := planner.PlanAST(ast)
+	if err != nil {
+		return nil, nil, fmt.Errorf("query planning failed: %w", err)
+	}
+	executor := traversal.NewQueryExecutor(idx)
+	result, err := executor.ExecutePlanned(ctx, ast, plan)
+	if err != nil {
+		return nil, plan, err
+	}
+	return result, plan, nil
+}
