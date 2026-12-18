@@ -38,7 +38,7 @@ The Vocabulary Pack establishes a shared, deterministic ontology across human en
                                    ▼
 ┌────────────────────────────────────────────────────────────────────────┐
 │                    GLOSSARY TERM (GLS-*)                               │
-│  • title: "CLI Command: do"                                            │
+│  • title: "do"                                                         │
 │  • definition: "Single-command workflow loop executing an intent..."   │
 │  • agent_prompts: "Execute when running single-command autonomy..."    │
 │  • machine_hints: {"command":"do","spec":".zqk/cli/specs/do.yaml"}     │
@@ -66,7 +66,7 @@ A `glossary_term` (`GLS-*`) provides an unambiguous, context-scoped definition. 
 schema_version: 2.0.0
 id: GLS-1789901316841743000-e34e7e8b
 kind: glossary_term
-title: "CLI Command: agent"
+title: "agent"
 category: cli
 context_scope: operational
 status: active
@@ -178,7 +178,7 @@ When an agent encounters a command, subsystem, or architectural pattern:
 
 ```bash
 # 1. Look up the glossary term by title or keyword
-zqk object list glossary_term --filter "title:CLI Command: do" --format yaml
+zqk object list glossary_term --filter "title:do" --format yaml
 
 # 2. Query all glossary terms in a specific operational scope
 zqk object list glossary_term --filter "context_scope=operational" --fields title,definition,agent_prompts
@@ -244,7 +244,7 @@ doc_entry_refs:
 ### Recipe 1: Querying Knowledge for a CLI Command
 ```bash
 # Query how the kernel defines the 'mutate' command and its model guidance
-zqk object list glossary_term --filter "title:CLI Command: mutate" \
+zqk object list glossary_term --filter "title:mutate" \
   --fields id,title,definition,agent_prompts,machine_hints --format yaml
 ```
 
