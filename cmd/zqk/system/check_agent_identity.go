@@ -36,20 +36,31 @@ func resolveProvisionedAgentSeatAccount(ctx context.Context, projectRoot, agentI
 	wantedSlug := sanitizeSeatSlug(agentID)
 	if wantedSlug != emptyValue {
 		for _, seat := range state.Seats {
-			if sanitizeSeatSlug(seat.SeatName) == wantedSlug && strings.TrimSpace(seat.AccountID) != emptyValue {
-				return strings.TrimSpace(seat.AccountID)
+			accID := strings.TrimSpace(seat.AccountID)
+			if accID == emptyValue {
+				continue
 			}
+			if sanitizeSeatSlug(seat.SeatName) != wantedSlug {
+				continue
+			}
+			// Exact seat match: only honor verified non-admin bindings.
+			if accountHasWriteStar(ctx, accID, sp) == emptyValue {
+				return accID
+			}
+			return emptyValue
 		}
-		return emptyValue
+		// Align with zqksession.resolveAgentWorkerAccountID: when the live seat id is not
+		// yet registered in agent_seats.json, fall through to any verified non-admin seat
+		// so post-onboard hosts do not keep tripping AGENT-SEAT-WRITE-STAR-WARNING.
 	}
-	// Host-session agent without explicit ZQK_AGENT_ID: honor provisioned non-admin seat state
-	// only when all persisted seats are verified non-admin.
+	// Host-session / unmatched seat: honor provisioned non-admin seat state.
 	for _, seat := range state.Seats {
-		if strings.TrimSpace(seat.AccountID) == emptyValue {
+		accID := strings.TrimSpace(seat.AccountID)
+		if accID == emptyValue {
 			continue
 		}
-		if accountHasWriteStar(ctx, seat.AccountID, sp) == emptyValue {
-			return strings.TrimSpace(seat.AccountID)
+		if accountHasWriteStar(ctx, accID, sp) == emptyValue {
+			return accID
 		}
 	}
 	return emptyValue
@@ -133,9 +144,19 @@ func checkAgentHostWriteStarAccounts(ctx context.Context, projectRoot string, sp
 					continue
 				}
 				accID := objects.GetString(sess, objects.FieldKeyAccountID)
-				if reason := accountHasWriteStar(ctx, accID, sp); reason != emptyValue {
-					flaggedAccounts[accID] = reason
+				reason := accountHasWriteStar(ctx, accID, sp)
+				if reason == emptyValue {
+					continue
 				}
+				// After scoped seating, stale agent_worker rows may still carry ACC-SYSTEM
+				// while agent_seats.json already binds that seat (or a fallback) to a
+				// non-admin account. Treat provisioned seating as converged for check
+				// purposes; onboard reconcile retires the residue.
+				seatAgentID := objects.GetString(sess, objects.FieldKeyAgentID)
+				if provisioned := resolveProvisionedAgentSeatAccount(ctx, projectRoot, seatAgentID, sp); provisioned != emptyValue {
+					continue
+				}
+				flaggedAccounts[accID] = reason
 			}
 		}
 	}
