@@ -19,7 +19,7 @@ flags:
     shorthand: "f"
     type: string
     default: "table"
-    description: Output format (table, json, yaml)
+    description: Output format (table, json, yaml, stream)
 help:
   examples:
     - comment: "Find all planned backlog items"
@@ -28,6 +28,8 @@ help:
       command: "%s query \"MATCH (b:backlog_item)-[:requirement_refs]->(r:requirement)-[:criteria_refs]->(c:criteria) RETURN b.id AS bli, r.id AS req, c.title AS criterion;\""
     - comment: "Query from file formatted as JSON"
       command: "%s query --file query.zparql -f json"
+    - comment: "Stream portable result envelopes with backpressure"
+      command: "%s query --format stream \"MATCH (b:backlog_item) RETURN b.id, b.title;\""
 common_flags: false
 requires_storage: false
 requires_session: false
