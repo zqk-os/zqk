@@ -59,9 +59,12 @@ func TestPushdown_PlanAST_WHEREEqualityPushedIntoKindScan(t *testing.T) {
 	plan, err := planner.PlanAST(ast)
 	require.NoError(t, err)
 	require.True(t, plan.PushdownDone, "WHERE seed equality must push into KindScan")
-	require.Equal(t, traversal.OpEdgeExpand, plan.Root.Type)
+	require.Equal(t, traversal.OpFilter, plan.Root.Type, "residual WHERE still wraps Filter")
 	require.NotEmpty(t, plan.Root.Children)
-	seed := plan.Root.Children[0]
+	scan := plan.Root.Children[0]
+	require.Equal(t, traversal.OpEdgeExpand, scan.Type)
+	require.NotEmpty(t, scan.Children)
+	seed := scan.Children[0]
 	require.Equal(t, traversal.OpKindScan, seed.Type)
 	require.Equal(t, "active", seed.Filters["status"])
 }

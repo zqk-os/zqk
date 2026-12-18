@@ -107,9 +107,9 @@ func TestCollectOperatorActuals_AttributesFilterRoot(t *testing.T) {
 	require.Equal(t, 7, *ops[0].Rows)
 	require.Equal(t, 0.25, *ops[0].ElapsedMs)
 	require.Equal(t, "IndexSeek", ops[1].OpType)
-	// Filter-rooted plans have no SeedOperator (seed must be root or EdgeExpand child).
-	require.Nil(t, ops[1].Rows)
-	require.Nil(t, ops[1].ElapsedMs)
+	require.NotNil(t, ops[1].Rows, "SeedOperator walks through residual Filter")
+	require.NotNil(t, ops[1].ElapsedMs)
+	require.Equal(t, 7, *ops[1].Rows)
 }
 
 func TestCollectOperatorActuals_WalksPlanTreeWithoutSeedAttribution(t *testing.T) {

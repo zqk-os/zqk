@@ -168,6 +168,11 @@ type PhysicalPlan struct {
 	SeedInspections int  `json:"-"`
 	SeedCandidates  int  `json:"-"`
 	SeedMetricsSet  bool `json:"-"`
+	// Runtime WHERE filter binding counts recorded by QueryExecutor (not serialized).
+	FilterInput      int     `json:"-"`
+	FilterOutput     int     `json:"-"`
+	FilterElapsedMs  float64 `json:"-"`
+	FilterMetricsSet bool    `json:"-"`
 }
 
 // QuerySpec specifies graph query parameters for planning.
@@ -262,16 +267,48 @@ func (p *QueryPlanner) PlanAST(ast *QueryAST) (*PhysicalPlan, error) {
 	spec, ok := querySpecFromPathPattern(pattern)
 	if !ok {
 		// Wildcard / unbound seed: KindScan without kind pushdown (full index walk).
-		return &PhysicalPlan{
+		return wrapResidualFilter(&PhysicalPlan{
 			Root: &PhysicalOperator{
 				Type:         OpKindScan,
 				CostEstimate: 100,
 			},
 			TotalCost:    100,
 			PushdownDone: false,
-		}, nil
+		}, ast.Where), nil
 	}
-	return p.Plan(spec)
+	plan, err := p.Plan(spec)
+	if err != nil {
+		return nil, err
+	}
+	return wrapResidualFilter(plan, ast.Where), nil
+}
+
+// wrapResidualFilter places a Filter above the scan/expand tree when residual
+// WHERE evaluation still runs after predicate pushdown.
+func wrapResidualFilter(plan *PhysicalPlan, where Expr) *PhysicalPlan {
+	if plan == nil || plan.Root == nil || where == nil {
+		return plan
+	}
+	plan.Root = &PhysicalOperator{
+		Type:         OpFilter,
+		Predicate:    "WHERE residual",
+		CostEstimate: 1,
+		Children:     []*PhysicalOperator{plan.Root},
+	}
+	plan.TotalCost += 1
+	return plan
+}
+
+// PlanScanRoot returns the physical operator under a residual Filter wrapper.
+func PlanScanRoot(plan *PhysicalPlan) *PhysicalOperator {
+	if plan == nil || plan.Root == nil {
+		return nil
+	}
+	op := plan.Root
+	if op.Type == OpFilter && len(op.Children) > 0 && op.Children[0] != nil {
+		return op.Children[0]
+	}
+	return op
 }
 
 func withPushedSeedFilters(pattern PathPattern, where Expr) PathPattern {
@@ -446,7 +483,10 @@ func SeedOperator(plan *PhysicalPlan) *PhysicalOperator {
 	if plan == nil || plan.Root == nil {
 		return nil
 	}
-	op := plan.Root
+	op := PlanScanRoot(plan)
+	if op == nil {
+		return nil
+	}
 	if op.Type == OpEdgeExpand && len(op.Children) > 0 {
 		op = op.Children[0]
 	}

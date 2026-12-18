@@ -30,6 +30,12 @@ func ExecuteIndexedQuery(ctx context.Context, idx *traversal.GraphIndex, ast *tr
 		plan.SeedInspections = executor.LastSeedInspections()
 		plan.SeedCandidates = executor.LastSeedCandidates()
 		plan.SeedMetricsSet = true
+		if executor.FilterMetricsSet() {
+			plan.FilterInput = executor.LastFilterInput()
+			plan.FilterOutput = executor.LastFilterOutput()
+			plan.FilterElapsedMs = executor.LastFilterElapsedMs()
+			plan.FilterMetricsSet = true
+		}
 	}
 	return result, plan, nil
 }

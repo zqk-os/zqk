@@ -69,8 +69,10 @@ func TestQueryCmd_ExplainIndexSeekAndPushdown(t *testing.T) {
 	require.True(t, plan.IndexSeekUsed, "id-bound seed must select IndexSeek")
 	require.True(t, plan.PushdownDone, "WHERE filters must be recorded as pushdown")
 	require.NotNil(t, plan.Root)
-	require.Equal(t, traversal.OpIndexSeek, plan.Root.Type)
-	require.NotEmpty(t, plan.Root.Filters)
+	require.Equal(t, traversal.OpFilter, plan.Root.Type)
+	require.NotEmpty(t, plan.Root.Children)
+	require.Equal(t, traversal.OpIndexSeek, plan.Root.Children[0].Type)
+	require.NotEmpty(t, plan.Root.Children[0].Filters)
 }
 
 func TestQueryCmd_ExplainFlagRegisteredInHelp(t *testing.T) {
