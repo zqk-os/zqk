@@ -101,7 +101,7 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 			}
 		}
 		// Dry-run and apply both report scoped ACC-AGENT-<SEAT> accounts under ROL-AGENT-SEAT
-		// with no write:* (CRIT-1797560005454115000-2b670530). Apply mutates above; dry-run only plans.
+		// with no write:*. Apply mutates above; dry-run only plans.
 		if !detectOnly && !skipSeat {
 			seatNames := parseOnboardSeatsFlag(seatsRaw)
 			report := PlanPerSeatAgentAccounts(cmd.Context(), root, proc.Storage(), seatNames)
