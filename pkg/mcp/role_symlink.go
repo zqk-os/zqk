@@ -17,9 +17,11 @@ const (
 )
 
 // MCPRoleProcessName returns the process/display basename for an MCP role
-// (e.g. "zqk-mcp-proxy").
+// (e.g. "zqk-mcp-proxy"). When the process is already running via a role
+// symlink (argv0 = brand-mcp-<role>), strip that suffix first so we never
+// emit brand-mcp-<role>-mcp-<role>.
 func MCPRoleProcessName(role string) string {
-	return brand.ExecutableName() + "-mcp-" + role
+	return stripBrandSuffixes(brand.ExecutableName()) + "-mcp-" + role
 }
 
 // MCPRoleBinPath returns bin/<brand>-mcp-<role> under projectRoot.

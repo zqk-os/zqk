@@ -98,3 +98,31 @@ func TestStripBrandSuffixesRoleNames(t *testing.T) {
 		}
 	}
 }
+
+// TestMCPRoleProcessName_StripsExistingRoleSuffix reproduces role-symlink
+// double-suffixing: when argv0 is already brand-mcp-<role>, MCPRoleProcessName
+// must still return brand-mcp-<role> (never brand-mcp-<role>-mcp-<role>).
+func TestMCPRoleProcessName_StripsExistingRoleSuffix(t *testing.T) {
+	origExe := brand.ExecutableName()
+	t.Cleanup(func() { brand.SetExecutableName(origExe) })
+
+	cases := []struct {
+		exe  string
+		role string
+		want string
+	}{
+		{exe: "zqk", role: MCPRoleIDEAdapter, want: "zqk-mcp-ide-adapter"},
+		{exe: "zqk-mcp-ide-adapter", role: MCPRoleIDEAdapter, want: "zqk-mcp-ide-adapter"},
+		{exe: "zqk-mcp-proxy", role: MCPRoleProxy, want: "zqk-mcp-proxy"},
+		{exe: "zqk-mcp-daemon", role: MCPRoleDaemon, want: "zqk-mcp-daemon"},
+		{exe: "zqk-mcp-proxy", role: MCPRoleIDEAdapter, want: "zqk-mcp-ide-adapter"},
+		{exe: "acme-mcp-ide-adapter", role: MCPRoleIDEAdapter, want: "acme-mcp-ide-adapter"},
+	}
+	for _, tc := range cases {
+		brand.SetExecutableName(tc.exe)
+		got := MCPRoleProcessName(tc.role)
+		if got != tc.want {
+			t.Fatalf("exe=%q role=%q -> %q want %q", tc.exe, tc.role, got, tc.want)
+		}
+	}
+}
