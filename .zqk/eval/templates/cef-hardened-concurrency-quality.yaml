@@ -1,0 +1,64 @@
+schema_version: 1
+kind: eval_template
+template_id: EVAL-CEF-HARDENED-CONCURRENCY-QUALITY-V0.2
+title: CEF Cycle 2–3 Hardened Concurrency, Quality & Systemcheck Packages
+description: |
+  Focused CEF eval template for Cycle 2 concurrency/supervision and Cycle 3
+  recovery/boundary hygiene packages (pkg/quality, pkg/systemcheck) plus shared
+  hardened surfaces. Diamond Scale axes retained; ROB/REL/RCV/MNT weights raised
+  for post-hardening re-audit.
+target:
+  kind: file_glob
+  patterns:
+    - "pkg/quality/**/*.go"
+    - "pkg/systemcheck/**/*.go"
+    - "pkg/mcp/**/*.go"
+    - "pkg/vds/**/*.go"
+  exclude:
+    - "**/*_test.go"
+
+fast_path:
+  enabled: true
+  max_complexity: 25
+  rules:
+    - no_raw_os_calls
+
+dimensions:
+  RDB:
+    weight: 0.05
+    threshold: 3.0
+    rubric: docs/quality/codebase_evaluation/DIAMOND_SCALE.md
+  MNT:
+    weight: 0.15
+    threshold: 3.5
+    rubric: docs/quality/codebase_evaluation/rubrics/L-CODE-QUALITY.md
+  TST:
+    weight: 0.10
+    threshold: 3.0
+    rubric: docs/quality/codebase_evaluation/rubrics/L-TESTING.md
+  REL:
+    weight: 0.20
+    threshold: 3.5
+    rubric: docs/quality/codebase_evaluation/rubrics/L-RELIABILITY.md
+  OBS:
+    weight: 0.05
+    threshold: 3.0
+    rubric: docs/quality/codebase_evaluation/rubrics/L-OBSERVABILITY.md
+  RCV:
+    weight: 0.15
+    threshold: 3.5
+    rubric: docs/quality/codebase_evaluation/DIAMOND_SCALE.md
+  SEC:
+    weight: 0.10
+    threshold: 3.5
+    rubric: docs/quality/codebase_evaluation/rubrics/L-SECURITY.md
+  ROB:
+    weight: 0.20
+    threshold: 3.5
+    rubric: docs/quality/codebase_evaluation/rubrics/L-CONCURRENCY.md
+
+remediation:
+  auto_mint: true
+  persona: PER-COMMUNITY-SOFTWARE-ENGINEER
+  priority: P1
+  link_convergence_session: true
