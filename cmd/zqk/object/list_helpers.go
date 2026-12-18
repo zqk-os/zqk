@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/objects/koi"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
@@ -54,6 +55,11 @@ func parseListFlags(cmd *cobra.Command, proc *cli.Processor) (*ListFlags, Namesp
 
 	// Object-specific: Apply --plan shorthand (priority_plan_ref) with fail-closed existence check
 	if err := applyPlanFilterFlag(cmd, proc, flags.Filters); err != nil {
+		return nil, NamespaceQueryScope{}, err
+	}
+
+	// Object-specific: Apply --epic shorthand (priority_plan_refs → priority_plan_ref $in) with fail-closed existence check
+	if err := applyEpicFilterFlag(cmd, proc, flags.Filters); err != nil {
 		return nil, NamespaceQueryScope{}, err
 	}
 
@@ -141,6 +147,172 @@ func applyPlanFilterFlag(cmd *cobra.Command, proc *cli.Processor, filters map[st
 	}
 	filters[objects.FieldKeyPriorityPlanRef] = planID
 	return nil
+}
+
+const epicFilterIDPrefix = "EPC-"
+
+// applyEpicFilterFlag translates --epic into filters["priority_plan_ref"] = {$in: epic.priority_plan_refs}
+// after fail-closed validation: value must be an EPC-* ID and the epic must exist.
+// Empty priority_plan_refs yields an empty $in set (empty result, not an error).
+// Call remapEpicFilterForKind when listing priority_plan so the filter matches by id instead.
+func applyEpicFilterFlag(cmd *cobra.Command, proc *cli.Processor, filters map[string]any) error {
+	if cmd == nil || proc == nil || filters == nil || cmd.Flags().Lookup(bldr_cli_cmd_v1.FlagObjectListEpic) == nil {
+		return nil
+	}
+	raw, err := cmd.Flags().GetString(bldr_cli_cmd_v1.FlagObjectListEpic)
+	if err != nil {
+		return err
+	}
+	epicID := strings.TrimSpace(raw)
+	if epicID == emptyValue {
+		return nil
+	}
+	if !strings.HasPrefix(epicID, epicFilterIDPrefix) {
+		return errfmt.Errorf("invalid --epic value %q: expected an epic ID (%s*)", epicID, epicFilterIDPrefix)
+	}
+	epic, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), epicID)
+	if err != nil {
+		if storage.IsObjectNotFound(err) {
+			return errfmt.Errorf("unknown --epic %s: epic not found", epicID)
+		}
+		return errfmt.Errorf("failed to validate --epic %s: %w", epicID, err)
+	}
+	if objects.GetString(epic, objects.FieldKeyKind) != objects.KindEpic {
+		return errfmt.Errorf("unknown --epic %s: epic not found", epicID)
+	}
+	planRefs := normalizeEpicPriorityPlanRefs(koi.GetStringSlice(epic, objects.FieldKeyPriorityPlanRefs))
+	applyEpicPlanRefFilter(filters, planRefs)
+	return nil
+}
+
+// applyEpicPlanRefFilter encodes epic priority_plan_refs into list filters.
+// Kernel *_ref matching supports scalar equality (and $or of scalars); $in on
+// priority_plan_ref does not membership-match singular refs, so we avoid it here.
+func applyEpicPlanRefFilter(filters map[string]any, planRefs []string) {
+	switch len(planRefs) {
+	case 0:
+		// Empty $in matches nothing (fail-open on unknown would be wrong; empty refs → empty set).
+		filters[objects.FieldKeyPriorityPlanRef] = map[string]any{string(storage.OpIn): []string{}}
+	case 1:
+		filters[objects.FieldKeyPriorityPlanRef] = planRefs[0]
+	default:
+		conditions := make([]map[string]any, 0, len(planRefs))
+		for _, ref := range planRefs {
+			conditions = append(conditions, map[string]any{objects.FieldKeyPriorityPlanRef: ref})
+		}
+		filters["$or"] = conditions
+	}
+}
+
+// normalizeEpicPriorityPlanRefs trims, drops empties, and deduplicates while preserving order.
+func normalizeEpicPriorityPlanRefs(raw []string) []string {
+	if len(raw) == 0 {
+		return []string{}
+	}
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, ref := range raw {
+		trimmed := strings.TrimSpace(ref)
+		if trimmed == emptyValue {
+			continue
+		}
+		if _, ok := seen[trimmed]; ok {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	return out
+}
+
+// remapEpicFilterForKind rewrites an epic-derived priority_plan_ref filter to id
+// when listing priority_plan objects (which do not carry scalar priority_plan_ref).
+// Only runs when --epic is set so --plan / manual priority_plan_ref filters stay untouched.
+func remapEpicFilterForKind(cmd *cobra.Command, kind string, filters map[string]any) {
+	if cmd == nil || filters == nil || kind != objects.KindPriorityPlan {
+		return
+	}
+	if cmd.Flags().Lookup(bldr_cli_cmd_v1.FlagObjectListEpic) == nil {
+		return
+	}
+	raw, err := cmd.Flags().GetString(bldr_cli_cmd_v1.FlagObjectListEpic)
+	if err != nil || strings.TrimSpace(raw) == emptyValue {
+		return
+	}
+	planRefs, ok := extractEpicPlanRefsFromFilters(filters)
+	if !ok {
+		return
+	}
+	delete(filters, objects.FieldKeyPriorityPlanRef)
+	delete(filters, "$or")
+	switch len(planRefs) {
+	case 0:
+		filters[objects.FieldKeyID] = map[string]any{string(storage.OpIn): []string{}}
+	case 1:
+		filters[objects.FieldKeyID] = planRefs[0]
+	default:
+		filters[objects.FieldKeyID] = map[string]any{string(storage.OpIn): planRefs}
+	}
+}
+
+// extractEpicPlanRefsFromFilters recovers plan IDs from epic-encoded filters.
+// ok is false when no epic-shaped priority_plan_ref / $or encoding is present.
+func extractEpicPlanRefsFromFilters(filters map[string]any) ([]string, bool) {
+	if raw, ok := filters[objects.FieldKeyPriorityPlanRef]; ok {
+		switch v := raw.(type) {
+		case string:
+			if strings.TrimSpace(v) == emptyValue {
+				return []string{}, true
+			}
+			return []string{v}, true
+		case map[string]any:
+			if inVal, ok := v[string(storage.OpIn)]; ok {
+				return normalizeEpicPriorityPlanRefs(stringSliceFromAny(inVal)), true
+			}
+		}
+	}
+	if orRaw, ok := filters["$or"]; ok {
+		var refs []string
+		switch orList := orRaw.(type) {
+		case []map[string]any:
+			for _, sub := range orList {
+				if s, ok := sub[objects.FieldKeyPriorityPlanRef].(string); ok {
+					refs = append(refs, s)
+				}
+			}
+		case []any:
+			for _, item := range orList {
+				sub, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				if s, ok := sub[objects.FieldKeyPriorityPlanRef].(string); ok {
+					refs = append(refs, s)
+				}
+			}
+		}
+		if len(refs) > 0 {
+			return normalizeEpicPriorityPlanRefs(refs), true
+		}
+	}
+	return nil, false
+}
+
+func stringSliceFromAny(v any) []string {
+	switch s := v.(type) {
+	case []string:
+		return s
+	case []any:
+		out := make([]string, 0, len(s))
+		for _, item := range s {
+			if str, ok := item.(string); ok {
+				out = append(out, str)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 // applySortDescFlag translates --sort-desc into flags.SortAsc = false,
