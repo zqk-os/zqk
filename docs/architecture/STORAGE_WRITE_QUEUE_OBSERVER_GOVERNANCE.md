@@ -42,3 +42,12 @@ The storage write queue subsystem implements the Observer pattern at the instanc
 1. **Instance-Scoped Listeners**: `ListingIndexWriteQueue` maintains an internal slice of registered listeners protected by a read-write mutex.
 2. **Zero Global Mutation**: Presentation and coordinator layers wire observers onto the queue instance directly rather than mutating package-level function pointers.
 3. **Concurrency Safety**: Workers dispatch events asynchronously to instance-registered listeners without holding internal queue locks, ensuring non-blocking event flow and zero cross-queue leakage.
+
+## Honest Telemetry & Recovery Coupling
+
+Write-queue observers publish lifecycle signals that operators and TUIs consume. Those consumers must stay fail-closed and race-safe alongside the queue:
+
+1. **Cumulative TSDB deltas**: Disk-backed metric writers share a per-root registry and exclusive root flock so multi-handle or multi-process appends cannot interleave varint frames or desynchronize delta baselines.
+2. **TUI health honesty**: Health panels report `UNKNOWN` / `N/A` when FD, storage, or overseer probes are unavailable — never fabricated healthy gauges.
+3. **Atomic DLQ & rollback**: Egress dead-letter replay and rollback-point retain/apply paths serialize with path locks plus durable rewrite so mid-batch failures compensate without silent truncation.
+4. **Observer non-blocking**: Batch event dispatch must not hold queue worker locks while emitting; telemetry sinks may block independently without stalling CAS drains.

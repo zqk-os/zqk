@@ -242,6 +242,7 @@ func stringValue(v any) string {
 	return s
 }
 
+// Acceptance evidence for BLI-1797584612150166000-18208ad6: F-REL-006 mid-batch rollback compensation.
 func TestApply_MidBatchFailureCompensatesInReverseOrder(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
