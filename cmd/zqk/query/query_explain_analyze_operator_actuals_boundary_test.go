@@ -54,18 +54,21 @@ func TestExplainAnalyzeOperatorActuals_RootStatsPresentWithSeedAttributionOnly(t
 		_, hasOpElapsed := op["elapsed_ms"]
 		opType, _ := op["op_type"].(string)
 		isSeed := opType == string(traversal.OpKindScan) || opType == string(traversal.OpIndexSeek)
-		if isSeed {
-			require.True(t, hasOpRows, "seed %s must carry measured rows", opType)
-			require.True(t, hasOpElapsed, "seed %s must carry measured elapsed_ms", opType)
+		isNonSeedRoot := i == 0 && (opType == string(traversal.OpEdgeExpand) || opType == string(traversal.OpFilter))
+		if isSeed || isNonSeedRoot {
+			require.True(t, hasOpRows, "%s must carry measured rows", opType)
+			require.True(t, hasOpElapsed, "%s must carry measured elapsed_ms", opType)
 			require.Equal(t, report["rows_returned"], op["rows"])
 			require.Equal(t, report["elapsed_ms"], op["elapsed_ms"])
-			seedAttributed++
+			if isSeed {
+				seedAttributed++
+			}
 			continue
 		}
 		require.False(t, hasOpRows,
-			"operators[%d] (%s) must omit rows when not the SeedOperator", i, opType)
+			"operators[%d] (%s) must omit rows when not attributable", i, opType)
 		require.False(t, hasOpElapsed,
-			"operators[%d] (%s) must omit elapsed_ms when not the SeedOperator", i, opType)
+			"operators[%d] (%s) must omit elapsed_ms when not attributable", i, opType)
 	}
 	require.Equal(t, 1, seedAttributed, "exactly one SeedOperator must receive measured actuals")
 }

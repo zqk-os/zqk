@@ -29,9 +29,10 @@ type ExplainAnalyzeReport struct {
 }
 
 // newExplainAnalyzeReport builds a report with per-operator entries.
-// The SeedOperator (IndexSeek/KindScan) is attributed measured root rows and
-// wall-clock elapsed when present; other operators omit numeric actuals
-// (no fabrication when attribution is unavailable).
+// Measured root rows/elapsed are attributed to the SeedOperator
+// (IndexSeek/KindScan) when present, and also to instrumentable non-seed root
+// operators (EdgeExpand/Filter) whose observed output is the root aggregate.
+// Other operators omit numeric actuals (no fabrication when unavailable).
 func newExplainAnalyzeReport(plan *traversal.PhysicalPlan, rows int, elapsedMs float64) *ExplainAnalyzeReport {
 	return &ExplainAnalyzeReport{
 		Plan:         plan,
@@ -41,9 +42,23 @@ func newExplainAnalyzeReport(plan *traversal.PhysicalPlan, rows int, elapsedMs f
 	}
 }
 
+// instrumentableNonSeedRoot reports whether the plan root is an EdgeExpand or
+// Filter whose measured output is the root rows/elapsed aggregate.
+func instrumentableNonSeedRoot(op *traversal.PhysicalOperator) bool {
+	if op == nil {
+		return false
+	}
+	switch op.Type {
+	case traversal.OpEdgeExpand, traversal.OpFilter:
+		return true
+	default:
+		return false
+	}
+}
+
 // collectOperatorActuals walks the physical plan in preorder and emits operator
-// entries (type + stable path id). Measured rows/elapsed are attached only to
-// the SeedOperator leaf when attribution is possible.
+// entries (type + stable path id). Measured rows/elapsed attach to the
+// SeedOperator and to an instrumentable non-seed root (EdgeExpand/Filter).
 func collectOperatorActuals(plan *traversal.PhysicalPlan, rows int, elapsedMs float64) []OperatorActual {
 	if plan == nil || plan.Root == nil {
 		return nil
@@ -59,7 +74,9 @@ func collectOperatorActuals(plan *traversal.PhysicalPlan, rows int, elapsedMs fl
 			OpType: string(op.Type),
 			ID:     id,
 		}
-		if seed != nil && op == seed {
+		attributable := (seed != nil && op == seed) ||
+			(op == plan.Root && instrumentableNonSeedRoot(op))
+		if attributable {
 			r := rows
 			e := elapsedMs
 			actual.Rows = &r
