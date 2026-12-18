@@ -23,6 +23,25 @@ const (
 	errNilCatalogAtomicPurge = "cleanup: vendor path catalog is nil"
 )
 
+// builtinNeverUnlinkBasenames are credential/MCP/OAuth basenames that AtomicPurgeChildren
+// must never unlink, even when the caller omits them from preserve.
+// Spec / REQ: docs/specs/vendor-data-purge.md — never-unlink credential surfaces.
+var builtinNeverUnlinkBasenames = map[string]struct{}{
+	pathMCPJSON:         {},
+	pathAuthJSON:        {},
+	pathCLIConfigJSON:   {},
+	pathMCPConfigJSON:   {},
+	pathCredentialsJSON: {},
+	pathStateVSCDB:      {},
+	relClaudeJSON:       {},
+}
+
+// IsNeverUnlinkBasename reports whether name is a hard-protected credential/MCP basename.
+func IsNeverUnlinkBasename(name string) bool {
+	_, ok := builtinNeverUnlinkBasenames[name]
+	return ok
+}
+
 // pathQuiescerFn overrides Gate 3 for tests. Production uses WaitPathQuiescent.
 var pathQuiescerFn func(ctx context.Context, root string, quiet time.Duration) (bool, error)
 
@@ -91,8 +110,9 @@ func AtomicPurgeChildrenFailClosed(ctx context.Context, dir string, catalog *Ven
 }
 
 // AtomicPurgeChildren renames disposable directory children onto a same-volume
-// staging path, then RemoveAlls the stage. Names in preserve and any
-// .zqk-trash-* entry are never unlinked. Spec: docs/specs/vendor-data-purge.md Gate 4A.
+// staging path, then RemoveAlls the stage. Names in preserve, builtin
+// credential/MCP never-unlink basenames, and any .zqk-trash-* entry are never
+// unlinked. Spec: docs/specs/vendor-data-purge.md Gate 4A.
 //
 // When quiet > 0, Gate 3 WaitPathQuiescent must pass before mutation.
 // Prefer AtomicPurgeChildrenFailClosed when a VendorPathCatalog is available so
@@ -127,7 +147,7 @@ func AtomicPurgeChildren(ctx context.Context, dir string, preserve map[string]bo
 
 	for _, e := range entries {
 		name := e.Name()
-		if preserve[name] || strings.HasPrefix(name, trashDirPrefix) {
+		if preserve[name] || IsNeverUnlinkBasename(name) || strings.HasPrefix(name, trashDirPrefix) {
 			continue
 		}
 		src := filepath.Join(dir, name)

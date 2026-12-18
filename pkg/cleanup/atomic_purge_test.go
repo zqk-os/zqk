@@ -51,6 +51,39 @@ func TestAtomicPurgeChildren_PreservesNeverUnlinkAndRemovesDisposable(t *testing
 	}
 }
 
+// CRIT-1797575417026334000-c2847a1b: credential/MCP never-unlink basenames must
+// survive even when the caller omits them from preserve (adversarial / empty map).
+func TestAtomicPurgeChildren_CredentialsNeverUnlinkedWithoutPreserve(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	protected := []string{
+		pathMCPJSON,
+		pathAuthJSON,
+		pathCLIConfigJSON,
+		pathMCPConfigJSON,
+		pathCredentialsJSON,
+		pathStateVSCDB,
+		relClaudeJSON,
+	}
+	for _, name := range protected {
+		mustWrite(t, filepath.Join(dir, name), []byte("keep-credentials"))
+	}
+	mustWrite(t, filepath.Join(dir, "ephemeral-session.db"), []byte("wipe"))
+	mustMkdir(t, filepath.Join(dir, "chats"))
+
+	// Adversarial: nil preserve — builtin denylist must still protect credentials/MCP.
+	if err := AtomicPurgeChildren(context.Background(), dir, nil, 0); err != nil {
+		t.Fatalf("AtomicPurgeChildren: %v", err)
+	}
+
+	for _, name := range protected {
+		assertExists(t, filepath.Join(dir, name))
+	}
+	assertMissing(t, filepath.Join(dir, "ephemeral-session.db"))
+	assertMissing(t, filepath.Join(dir, "chats"))
+}
+
 func TestAtomicPurgeChildren_SkipsExistingTrashPrefix(t *testing.T) {
 	t.Parallel()
 

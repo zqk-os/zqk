@@ -69,6 +69,32 @@ func TestScrubSQLiteIfUnlocked_DefersWhenBusy(t *testing.T) {
 	}
 }
 
+// CRIT-1797575417026334000-c2847a1b: busy_timeout pragma failure also defers
+// (Gate 4B must not proceed to deletes when the non-blocking lock path fails).
+func TestScrubSQLiteIfUnlocked_DefersWhenBusyTimeoutPragmaFails(t *testing.T) {
+	t.Parallel()
+
+	state := &scrubFakeState{busyOnPragma: true}
+	db := openScrubTestDB(t, state)
+	defer db.Close()
+
+	err := ScrubSQLiteIfUnlocked(context.Background(), db, []string{
+		"DELETE FROM ItemTable WHERE key = 'composer.composerData'",
+	})
+	if err == nil {
+		t.Fatal("expected busy defer when busy_timeout pragma fails")
+	}
+	if !IsSQLiteBusy(err) {
+		t.Fatalf("expected IsSQLiteBusy, got %v", err)
+	}
+	if len(state.snapshotExecuted()) != 0 {
+		t.Fatalf("deletes must not run when pragma busy, got %#v", state.snapshotExecuted())
+	}
+	if state.beganImmediate.Load() {
+		t.Fatal("must not BEGIN IMMEDIATE after busy pragma failure")
+	}
+}
+
 func TestScrubSQLiteIfUnlocked_RollsBackOnDeleteError(t *testing.T) {
 	t.Parallel()
 
@@ -91,8 +117,9 @@ func TestScrubSQLiteIfUnlocked_RollsBackOnDeleteError(t *testing.T) {
 }
 
 type scrubFakeState struct {
-	busy       bool
-	failDelete bool
+	busy         bool
+	busyOnPragma bool
+	failDelete   bool
 
 	busyTimeout    atomic.Int32
 	beganImmediate atomic.Bool
@@ -178,6 +205,9 @@ func (c *scrubFakeConn) exec(query string) (driver.Result, error) {
 
 	switch {
 	case strings.HasPrefix(upper, "PRAGMA BUSY_TIMEOUT"):
+		if c.state.busyOnPragma {
+			return nil, errors.New("database is locked")
+		}
 		c.state.busyTimeout.Store(0)
 		return driver.RowsAffected(0), nil
 	case strings.Contains(upper, "BEGIN IMMEDIATE"):
