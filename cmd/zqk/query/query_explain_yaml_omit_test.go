@@ -79,7 +79,8 @@ func TestWriteExplainAnalyze_JSONStillOmitsRuntimeMetrics(t *testing.T) {
 }
 
 func TestWriteExplainPlan_YAMLOmitsRuntimeMetricsAfterExecution(t *testing.T) {
-	plan, _ := executeYAMLPlan(t, `MATCH (b:backlog_item) RETURN b.id;`)
+	plan, rows := executeYAMLPlan(t, `MATCH (b:backlog_item) RETURN b.id;`)
+	require.GreaterOrEqual(t, rows, 0)
 	var buf bytes.Buffer
 	require.NoError(t, writeExplainPlan(&buf, plan, "yaml"))
 	doc := yamlMap(t, buf.Bytes())
