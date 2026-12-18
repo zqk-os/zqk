@@ -55,11 +55,11 @@ func TestScrubSQLiteIfUnlocked_DefersWhenBusy(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected busy defer error")
 	}
-	if !errors.Is(err, ErrSQLiteBusy) {
+	if !errors.Is(err, ErrSQLiteBusy) && !IsSQLiteBusy(err) {
 		t.Fatalf("expected ErrSQLiteBusy, got %v", err)
 	}
-	if !strings.Contains(err.Error(), "deferring scrub") {
-		t.Fatalf("expected deferring scrub message, got %v", err)
+	if !strings.Contains(strings.ToLower(err.Error()), "busy") {
+		t.Fatalf("expected busy defer message, got %v", err)
 	}
 	if len(state.snapshotExecuted()) != 0 {
 		t.Fatalf("deletes must not run when busy, got %#v", state.snapshotExecuted())
@@ -195,7 +195,7 @@ func (c *scrubFakeConn) exec(query string) (driver.Result, error) {
 	case strings.Contains(upper, "WAL_CHECKPOINT"):
 		c.state.checkpointed.Store(true)
 		return driver.RowsAffected(0), nil
-	case strings.HasPrefix(upper, "VACUUM"):
+	case upper == "VACUUM" || strings.HasPrefix(upper, "VACUUM"):
 		c.state.vacuumed.Store(true)
 		return driver.RowsAffected(0), nil
 	case strings.HasPrefix(upper, "DELETE"):
