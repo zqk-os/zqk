@@ -39,13 +39,27 @@ Canonical specs (normative):
 
 Operator guides: [CLI Query Subsystem Guide](../guides/CLI_QUERY_SUBSYSTEM_GUIDE.md), [Graph Traversal & Query Execution Guide](../guides/GRAPH_TRAVERSAL_AND_QUERY_EXECUTION_GUIDE.md).
 
+## Property Predicate Pushdown Contract
+
+Equality **property** filters on seeded node patterns **MUST** apply at **IndexSeek** / **KindScan** candidate discovery—not only after `EdgeExpand` bindings exist.
+
+| Rule | Normative behavior |
+|------|--------------------|
+| Inline equality filters | `(n:kind {field: value})` and planner `FieldFilters` evaluate during seed/scan matching so non-matching nodes never enter expand bindings |
+| `PushdownDone` | `PhysicalPlan.pushdown_done` is **true** when one or more property predicates were attached to the seed seek/scan; **false** when no pushable property filters were present |
+| Residual `WHERE` | Non-pushable expressions (cross-variable `OR`, `EXISTS`, predicates that need post-bind evaluation) **MAY** still run as a residual filter after expansion |
+| Sole post-filter ban | Post-only binding filters **MUST NOT** be the sole enforcement path for property **equality** on seeded kinds |
+
+This keeps rejected seeds out of hop expansion while allowing complex residuals to remain correct without pretending every `WHERE` clause is index-pushable.
+
 ## Non-goals
 
 - Redefining portable stream envelopes (`SPEC-ZPARQL-RESULT-STREAMING`).
 - Replacing ZPARQL grammar (`SPEC-ZPARQL-GRAPH-TRAVERSAL-GRAMMAR`).
 - Guaranteeing $O(K)$ for fully unbound wildcard scans with no kind or id anchors (those remain kind- or graph-scoped scans by necessity).
+- Claiming every residual `WHERE` expression is pushable into IndexSeek/KindScan seeds.
 
 ## Consequences
 
 - Docs, CLI help narratives, and docman conformance tests MUST describe planner-backed IndexSeek/KindScan/pushdown execution, not a planner-free executor-only story.
-- Functional and boundary suites in `pkg/traversal` / `cmd/zqk/query` prove physical-plan selection and fail-closed depth/cycle behavior; this ADR is the architectural binding for those surfaces.
+- Functional and boundary suites in `pkg/traversal` / `cmd/zqk/query` prove physical-plan selection, early property-equality rejection, `PushdownDone` signaling, and fail-closed depth/cycle behavior; this ADR is the architectural binding for those surfaces.
