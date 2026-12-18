@@ -11,7 +11,7 @@ import (
 const (
 	GlossaryCanonicalTitle = "Verifiable Decomposition Spine (VDS)"
 	GlossaryAcronymTitle   = "VDS"
-	GlossaryCLITitle       = "CLI Command: workflow vds"
+	GlossaryCLITitle       = "workflow vds"
 	KindGlossaryTerm       = "glossary_term"
 )
 

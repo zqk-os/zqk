@@ -20,6 +20,82 @@ import (
 // KernelAcronymsSchemeID is the canonical ID of the acronym vocabulary scheme.
 const KernelAcronymsSchemeID = "VOC-KERNEL-ACRONYMS"
 
+// CLICommandTitlePrefix is the legacy redundant title prefix formerly prepended
+// to VOC-KERNEL-CLI glossary_term titles during sync-glossary-from-specs.
+const CLICommandTitlePrefix = "CLI Command: "
+
+// CanonicalVocabularySchemeIDs are the four parent VOC schemas agents and CLI
+// surfaces must treat as always-valid listing and population anchors.
+var CanonicalVocabularySchemeIDs = []string{
+	"VOC-KERNEL-ARCHITECTURE",
+	"VOC-KERNEL-CLI",
+	"VOC-KERNEL-PROCESS",
+	KernelAcronymsSchemeID,
+}
+
+// CLIGlossaryTitle returns the canonical glossary title for a CLI command name.
+// Titles are the command name alone — never a redundant "CLI Command:" prefix.
+func CLIGlossaryTitle(commandName string) string {
+	return StripCLICommandTitlePrefix(strings.TrimSpace(commandName))
+}
+
+// StripCLICommandTitlePrefix removes a leading "CLI Command:" prefix when present.
+func StripCLICommandTitlePrefix(title string) string {
+	trimmed := strings.TrimSpace(title)
+	if strings.HasPrefix(trimmed, CLICommandTitlePrefix) {
+		return strings.TrimSpace(strings.TrimPrefix(trimmed, CLICommandTitlePrefix))
+	}
+	// Tolerate legacy titles without the trailing space after the colon.
+	const barePrefix = "CLI Command:"
+	if strings.HasPrefix(trimmed, barePrefix) {
+		return strings.TrimSpace(strings.TrimPrefix(trimmed, barePrefix))
+	}
+	return trimmed
+}
+
+// StripCLICommandTitlePrefixesInStore rewrites glossary_term titles that still
+// carry the redundant CLI Command: prefix. Returns the number of titles updated.
+func StripCLICommandTitlePrefixesInStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store storage.ObjectStorageProvider) (int, error) {
+	if store == nil {
+		return 0, fmt.Errorf("storage provider is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if secCtx == nil {
+		secCtx = pkgctx.NewSystemSecurityContext()
+	}
+
+	res, err := store.List(ctx, secCtx, nil, storage.ListFilter{Kind: objects.KindGlossaryTerm, Limit: 0})
+	if err != nil {
+		return 0, fmt.Errorf("list glossary_term for CLI title strip: %w", err)
+	}
+
+	rewritten := 0
+	for _, obj := range res.Objects {
+		title, _ := obj[objects.FieldKeyTitle].(string)
+		stripped := StripCLICommandTitlePrefix(title)
+		if stripped == strings.TrimSpace(title) {
+			continue
+		}
+		id, _ := obj[objects.FieldKeyID].(string)
+		if strings.TrimSpace(id) == "" {
+			continue
+		}
+		updates := map[string]any{
+			objects.FieldKeyTitle: stripped,
+		}
+		if err := store.Update(ctx, secCtx, id, updates); err != nil {
+			return rewritten, fmt.Errorf("strip CLI title prefix on %s: %w", id, err)
+		}
+		rewritten++
+	}
+	return rewritten, nil
+}
+
 // Acronym represents a typed projection of a glossary_term object
 // belonging to the "VOC-KERNEL-ACRONYMS" vocabulary scheme.
 type Acronym struct {

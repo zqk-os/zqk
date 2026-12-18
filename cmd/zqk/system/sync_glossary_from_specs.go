@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/acronyms"
 	bldr_cli_cmd_v1 "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -54,6 +55,8 @@ type syncGlossaryFromSpecsReport struct {
 	MissingCandidates  int                 `json:"missing_candidates" yaml:"missing_candidates"`
 	CreatedCount       int                 `json:"created_count" yaml:"created_count"`
 	SkippedDupIngest   int                 `json:"skipped_duplicate_ingest" yaml:"skipped_duplicate_ingest"`
+	AcronymsSynced     int                 `json:"acronyms_synced,omitempty" yaml:"acronyms_synced,omitempty"`
+	CLITitlesRewritten int                 `json:"cli_titles_rewritten,omitempty" yaml:"cli_titles_rewritten,omitempty"`
 	Missing            []glossaryCandidate `json:"missing" yaml:"missing"`
 	Created            []glossaryCandidate `json:"created,omitempty" yaml:"created,omitempty"`
 }
@@ -130,11 +133,23 @@ func runSyncGlossaryFromSpecs(cmd *cobra.Command, _ []string) error {
 
 		created := 0
 		skippedDup := 0
+		acronymsSynced := 0
+		cliTitlesRewritten := 0
 		createdList := make([]glossaryCandidate, 0)
 		if apply && !dryRun {
 			if err := ensureParentVocabularySchemes(cmd.Context(), proc.Storage()); err != nil {
 				return err
 			}
+			synced, syncErr := acronyms.SyncToKernel(cmd.Context(), pkgctx.NewSystemSecurityContext(), proc.Storage())
+			if syncErr != nil {
+				return errfmt.Newf("sync acronym vocabulary scheme").Wrap(syncErr)
+			}
+			acronymsSynced = synced
+			rewritten, stripErr := acronyms.StripCLICommandTitlePrefixesInStore(cmd.Context(), pkgctx.NewSystemSecurityContext(), proc.Storage())
+			if stripErr != nil {
+				return errfmt.Newf("strip CLI Command title prefixes").Wrap(stripErr)
+			}
+			cliTitlesRewritten = rewritten
 			for _, c := range missing {
 				skipped, err := createGlossaryCandidate(cmd, proc.Storage(), c, titles, sourceKeys)
 				if err != nil {
@@ -147,7 +162,7 @@ func runSyncGlossaryFromSpecs(cmd *cobra.Command, _ []string) error {
 				created++
 				createdList = append(createdList, c)
 			}
-			if created > 0 {
+			if created > 0 || acronymsSynced > 0 || cliTitlesRewritten > 0 {
 				flushCtx, cancelFlush := storage.DurabilityFlushContext()
 				defer cancelFlush()
 				if err := storage.EnsureCLIObjectMutationVisibleForProvider(flushCtx, proc.Storage(), proc.ProjectRoot(), []string{objects.KindGlossaryTerm, objects.KindVocabularyScheme}); err != nil {
@@ -175,6 +190,8 @@ func runSyncGlossaryFromSpecs(cmd *cobra.Command, _ []string) error {
 			MissingCandidates:  missingCount,
 			CreatedCount:       created,
 			SkippedDupIngest:   skippedDup,
+			AcronymsSynced:     acronymsSynced,
+			CLITitlesRewritten: cliTitlesRewritten,
 			Missing:            reportMissing,
 			Created:            createdList,
 		}
@@ -410,6 +427,12 @@ func outputSyncGlossaryReport(cmd *cobra.Command, rep syncGlossaryFromSpecsRepor
 		if rep.SkippedDupIngest > 0 {
 			fmt.Fprintf(&b, "skipped_duplicate_ingest: %d\n", rep.SkippedDupIngest)
 		}
+		if rep.AcronymsSynced > 0 {
+			fmt.Fprintf(&b, "acronyms_synced: %d\n", rep.AcronymsSynced)
+		}
+		if rep.CLITitlesRewritten > 0 {
+			fmt.Fprintf(&b, "cli_titles_rewritten: %d\n", rep.CLITitlesRewritten)
+		}
 		if len(rep.Created) > 0 {
 			b.WriteString("\nCreated glossary terms:\n")
 			for _, c := range rep.Created {
@@ -571,7 +594,7 @@ func scanCommandSpecCandidates(root, dir string) ([]glossaryCandidate, error) {
 				}
 			}
 		}
-		title := "CLI Command: " + name
+		title := acronyms.CLIGlossaryTitle(name)
 		desc := strings.TrimSpace(strFromAny(m[objects.FieldKeyShort]))
 		def := fmt.Sprintf("CLI command `%s` defined in `%s`.", name, relPath(root, path))
 		if desc != emptyValue {
