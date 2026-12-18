@@ -59,7 +59,7 @@ Welcome to the canonical documentation for **ZQK Core**, the Cellular Knowledge 
 | Reference / Guide | Description |
 | :--- | :--- |
 | **[Knowledge Kernel Object Model & Usage Guide](./guides/KERNEL_OBJECT_USAGE_GUIDE.md)** | Comprehensive taxonomy across all 14 ontological domains and packs (70+ kinds), standard envelopes, VDS cascade, and copy-pasteable CLI recipes. |
-| **[CLI Object List `--plan` Filter Guide](./guides/CLI_OBJECT_LIST_PLAN_FILTER_GUIDE.md)** | Plan-scoped `zqk object list --plan <PRI-*>` filtering, fail-closed unknown-plan errors, and JSON/table parity. |
+| **[CLI Object List `--plan` / `--epic` Filter Guide](./guides/CLI_OBJECT_LIST_PLAN_FILTER_GUIDE.md)** | Plan- and epic-scoped `zqk object list --plan <PRI-*>` / `--epic <EPC-*>` filtering, fail-closed unknown IDs, and JSON/table parity. |
 | **[Plan Worktree Prune & Diff-Scoped Pre-Push Vetting Guide](./guides/PLAN_PRUNE_AND_DIFF_SCOPED_VETTING_GUIDE.md)** | `zqk plan prune` merged/clean worktree cleanup with dirty/unmerged guards, and diff-scoped pre-push probes via `zqk test impacted --diff`. |
 | **[Knowledge Management, Vocabularies & Semantic Recall](./guides/KNOWLEDGE_MANAGEMENT_AND_SEMANTIC_RECALL_GUIDE.md)** | Operational glossaries, lens taxonomies, composable libraries, `docman` CAS verification, and on-demand recall protocols. |
 | **[CLI Reference Manual](./manual/CLI_REFERENCE.md)** | Comprehensive CLI command flags, environment variables, and exit codes. |
