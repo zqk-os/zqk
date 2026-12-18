@@ -102,7 +102,7 @@ flowchart TD
     AST --> TargetKinds
 ```
 
-### Indexed QueryPlanner Contract (`IndexSeek` / `KindScan` / Pushdown)
+## Indexed QueryPlanner Contract (`IndexSeek` / `KindScan` / Pushdown)
 
 | Physical operator | When selected | Complexity / guard |
 |---|---|---|
@@ -114,7 +114,7 @@ flowchart TD
 
 Matched work remains **$O(K)$** (inspections proportional to matched subgraph cardinality $K$, not total graph size $N$) whenever an id or kind index anchors the plan.
 
-### Architectural Lifecycle Stages
+## Architectural Lifecycle Stages
 
 1. **Query Ingestion & Validation**:
    Inputs from arguments, files, or stdin are ingested. Input errors (missing argument, missing file, stream read failure) fail closed immediately with descriptive diagnostic messages.
