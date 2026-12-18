@@ -1,0 +1,105 @@
+package query
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/traversal"
+)
+
+func TestQueryCmd_ExplainPhysicalPlan(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv("ZQK_TEST_ROOT", tmpDir)
+
+	cmd := NewQueryCmd()
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+	cmd.SetArgs([]string{
+		`MATCH (b:backlog_item) RETURN b.id;`,
+		"--explain",
+	})
+
+	err := cmd.ExecuteContext(context.Background())
+	require.NoError(t, err)
+
+	out := buf.String()
+	require.Contains(t, out, `"index_seek_used"`)
+	require.Contains(t, out, `"pushdown_done"`)
+	require.Contains(t, out, `"root"`)
+	require.Contains(t, out, "KindScan")
+
+	var plan traversal.PhysicalPlan
+	require.NoError(t, json.Unmarshal([]byte(extractJSONObject(out)), &plan))
+	require.NotNil(t, plan.Root)
+	require.Equal(t, traversal.OpKindScan, plan.Root.Type)
+	require.Equal(t, "backlog_item", plan.Root.TargetKind)
+	require.False(t, plan.IndexSeekUsed)
+}
+
+func TestQueryCmd_ExplainIndexSeekAndPushdown(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv("ZQK_TEST_ROOT", tmpDir)
+
+	cmd := NewQueryCmd()
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+	cmd.SetArgs([]string{
+		`MATCH (b:backlog_item {id: "BLI-EXPLAIN-001"}) WHERE b.status == "planned" RETURN b.id;`,
+		"--explain",
+	})
+
+	err := cmd.ExecuteContext(context.Background())
+	require.NoError(t, err)
+
+	out := buf.String()
+	var plan traversal.PhysicalPlan
+	require.NoError(t, json.Unmarshal([]byte(extractJSONObject(out)), &plan))
+	require.True(t, plan.IndexSeekUsed, "id-bound seed must select IndexSeek")
+	require.True(t, plan.PushdownDone, "WHERE filters must be recorded as pushdown")
+	require.NotNil(t, plan.Root)
+	require.Equal(t, traversal.OpIndexSeek, plan.Root.Type)
+	require.NotEmpty(t, plan.Root.Filters)
+}
+
+func TestQueryCmd_ExplainFlagRegisteredInHelp(t *testing.T) {
+	cmd := NewQueryCmd()
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetArgs([]string{"--help"})
+	require.NoError(t, cmd.Execute())
+	help := buf.String()
+	require.Contains(t, help, "--explain")
+	require.Contains(t, help, "physical plan")
+}
+
+// extractJSONObject returns the first top-level JSON object substring in s.
+func extractJSONObject(s string) string {
+	start := strings.Index(s, "{")
+	if start < 0 {
+		return s
+	}
+	depth := 0
+	for i := start; i < len(s); i++ {
+		switch s[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return s[start : i+1]
+			}
+		}
+	}
+	return s[start:]
+}
