@@ -173,31 +173,44 @@ func assertLiveGates(ctx context.Context, processGroups []int, roots []string, q
 	return nil
 }
 
-func purgeDisposableTarget(ctx context.Context, target string, catalog *VendorPathCatalog, quiet time.Duration) (bool, error) {
-	target = filepath.Clean(target)
-	st, err := fileutil.Stat(target)
+// statExistingPath cleans path and stats it. ok=false means the path is absent
+// (not an error). Other stat failures are returned.
+func statExistingPath(path string) (fs.FileInfo, string, bool, error) {
+	clean := filepath.Clean(path)
+	st, err := fileutil.Stat(clean)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
-			return false, nil
+			return nil, clean, false, nil
 		}
+		return nil, clean, false, err
+	}
+	return st, clean, true, nil
+}
+
+func purgeDisposableTarget(ctx context.Context, target string, catalog *VendorPathCatalog, quiet time.Duration) (bool, error) {
+	st, clean, ok, err := statExistingPath(target)
+	if err != nil {
 		return false, err
 	}
-	if class, ok := catalog.Classify(target); ok {
+	if !ok {
+		return false, nil
+	}
+	if class, classified := catalog.Classify(clean); classified {
 		switch class {
 		case PathClassNeverUnlink, PathClassScrubInPlace:
-			return false, errfmt.Errorf(errProtectedDirPurgeFmt, target)
+			return false, errfmt.Errorf(errProtectedDirPurgeFmt, clean)
 		}
 	}
 	if st.IsDir() {
-		if err := AtomicPurgeChildrenFailClosed(ctx, target, catalog, nil, quiet); err != nil {
+		if err := AtomicPurgeChildrenFailClosed(ctx, clean, catalog, nil, quiet); err != nil {
 			return false, err
 		}
 		return true, nil
 	}
-	if IsNeverUnlinkBasename(filepath.Base(target)) {
-		return false, errfmt.Errorf(errProtectedDirPurgeFmt, target)
+	if IsNeverUnlinkBasename(filepath.Base(clean)) {
+		return false, errfmt.Errorf(errProtectedDirPurgeFmt, clean)
 	}
-	if err := removeDisposableFile(target); err != nil {
+	if err := removeDisposableFile(clean); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -211,20 +224,21 @@ func removeDisposableFile(path string) error {
 	}
 	dst := filepath.Join(staging, filepath.Base(path))
 	if err := fileutil.Rename(path, dst); err != nil {
-		_ = fileutil.RemoveAll(staging)
+		if remErr := fileutil.RemoveAll(staging); remErr != nil {
+			return errfmt.Errorf(errRenameStageCleanupFmt, path, err, remErr)
+		}
 		return err
 	}
 	return fileutil.RemoveAll(staging)
 }
 
 func applyScrubTarget(ctx context.Context, target string) (bool, error) {
-	target = filepath.Clean(target)
-	st, err := fileutil.Stat(target)
+	st, clean, ok, err := statExistingPath(target)
 	if err != nil {
-		if fileutil.IsNotExist(err) {
-			return false, nil
-		}
 		return false, err
+	}
+	if !ok {
+		return false, nil
 	}
 
 	fn := scrubPathFn
@@ -235,14 +249,14 @@ func applyScrubTarget(ctx context.Context, target string) (bool, error) {
 	}
 
 	if !st.IsDir() {
-		if err := fn(ctx, target); err != nil {
+		if err := fn(ctx, clean); err != nil {
 			return false, err
 		}
 		return true, nil
 	}
 
 	applied := false
-	walkErr := filepath.WalkDir(target, func(path string, d fs.DirEntry, walkErr error) error {
+	walkErr := filepath.WalkDir(clean, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if fileutil.IsNotExist(walkErr) {
 				return nil
