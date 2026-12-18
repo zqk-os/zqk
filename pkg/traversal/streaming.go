@@ -246,7 +246,7 @@ func (c *StreamConsumer) Consume(ctx context.Context, stream <-chan StreamFrame)
 				trailerReceived = true
 
 			default:
-				return nil, fmt.Errorf("unknown frame type: %s", frame.Type)
+				return nil, fmt.Errorf("%w: unknown frame type %q", ErrStreamTruncated, frame.Type)
 			}
 		}
 	}
