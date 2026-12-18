@@ -46,9 +46,9 @@ func (s *Server) determineContentType(result any, formatHint string) (string, st
 	// Determine format from hint, config, or result
 	format := formatHint
 	if format == emptyValue {
-		// Try to get from config default
-		if s.config != nil && s.config.MCPServer.Security.DefaultFormat != emptyValue {
-			format = s.config.MCPServer.Security.DefaultFormat
+		// Try to get from config default (locked getter — F-CONC-002)
+		if cfg := s.GetConfig(); cfg != nil && cfg.MCPServer.Security.DefaultFormat != emptyValue {
+			format = cfg.MCPServer.Security.DefaultFormat
 		} else {
 			// Default to json for structured data
 			format = "json"
@@ -69,11 +69,12 @@ func (s *Server) determineContentType(result any, formatHint string) (string, st
 		mimeType = "application/json; charset=utf-8"
 	}
 
-	// Check if format is allowed for this client
-	if len(s.allowedFormats) > 0 {
+	// Check if format is allowed for this client (locked getter — F-CONC-002)
+	allowedFormats := s.GetAllowedFormats()
+	if len(allowedFormats) > 0 {
 		// Check if the format is in allowed list
 		formatAllowed := false
-		for _, allowed := range s.allowedFormats {
+		for _, allowed := range allowedFormats {
 			if strings.EqualFold(allowed, format) {
 				formatAllowed = true
 				break
@@ -81,13 +82,11 @@ func (s *Server) determineContentType(result any, formatHint string) (string, st
 		}
 		if !formatAllowed {
 			// Format not allowed - use first allowed format or default
-			if len(s.allowedFormats) > 0 {
-				allowedFormat := strings.ToLower(strings.TrimSpace(s.allowedFormats[0]))
-				if def, ok := outputtypes.Get(allowedFormat); ok {
-					mimeType = def.MIMEType
-				} else if mappedMime, ok := FormatToMIMEType[allowedFormat]; ok {
-					mimeType = mappedMime
-				}
+			allowedFormat := strings.ToLower(strings.TrimSpace(allowedFormats[0]))
+			if def, ok := outputtypes.Get(allowedFormat); ok {
+				mimeType = def.MIMEType
+			} else if mappedMime, ok := FormatToMIMEType[allowedFormat]; ok {
+				mimeType = mappedMime
 			}
 		}
 	}

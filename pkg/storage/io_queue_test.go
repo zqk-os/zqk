@@ -784,3 +784,65 @@ func TestIOQueueManager_FullQueueAndShutdown_FailsClosed(t *testing.T) {
 		t.Fatalf("expected shutdown error after InitiateShutdown, got %v", err)
 	}
 }
+
+// TestIOQueueManager_ConcurrentEnqueueMetricsAndSetConfig_RaceFree extends F-CONC-001 coverage:
+// Enqueue, GetPendingCount, IsDrained, and SetConfig must remain race-free while workers are live.
+func TestIOQueueManager_ConcurrentEnqueueMetricsAndSetConfig_RaceFree(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(pkgctx.NewSystemContext())
+	defer cancel()
+
+	mgr := &IOQueueManager{
+		queues: make([]*ioQueue, 0),
+		config: DefaultIOQueueConfig(),
+		ctx:    ctx,
+		cancel: cancel,
+	}
+	_ = mgr.addQueue(ctx)
+
+	tmpDir := t.TempDir()
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	const workers = 8
+	const iters = 20
+
+	for w := range workers {
+		workerID := w
+		goroutinelabels.NewGoroutine("io_queue_metrics_race", "enqueue/metrics/config").
+			WithWaitGroup(&wg).
+			StartSimple(func() {
+				<-start
+				for i := range iters {
+					switch workerID % 3 {
+					case 0:
+						cfg := DefaultIOQueueConfig()
+						cfg.MaxQueues = 3
+						cfg.MaxQueueDepth = 16
+						mgr.SetConfig(cfg)
+					case 1:
+						resCh := make(chan IOResult, 1)
+						_ = mgr.Enqueue(&IOOperation{
+							Type:     IOOperationWrite,
+							FilePath: filepath.Join(tmpDir, fmt.Sprintf("m%d_%d.yaml", workerID, i)),
+							Data:     []byte("id: metrics\n"),
+							Perm:     paths.FilePerm600,
+							Result:   resCh,
+						})
+					default:
+						_ = mgr.GetPendingCount()
+						_ = mgr.IsDrained()
+					}
+				}
+			})
+	}
+
+	close(start)
+	wg.Wait()
+
+	drainCtx, drainCancel := context.WithTimeout(pkgctx.NewSystemContext(), 5*time.Second)
+	defer drainCancel()
+	if err := mgr.Drain(drainCtx); err != nil {
+		t.Fatalf("Drain failed: %v", err)
+	}
+}
