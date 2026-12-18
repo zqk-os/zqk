@@ -118,7 +118,7 @@ func TestEnsurePerSeatAgentAccountsAndWriteStarCheck_2767(t *testing.T) {
 		t.Fatalf("read role %s: %v", defaultAgentSeatRoleID, err)
 	}
 	perms := extractStringSlice(roleObj[objects.FieldKeyPermissions])
-	if slices.Contains(perms, "write:*") || slices.Contains(perms, "*") {
+	if slices.Contains(perms, permWriteStar) || slices.Contains(perms, permWildcard) {
 		t.Fatalf("scoped agent role must not grant write:*, got %v", perms)
 	}
 
@@ -161,7 +161,7 @@ func TestEnsurePerSeatAgentAccounts_IdempotentConvergenceAndClearsWarning(t *tes
 	if err := sp.Create(ctx, secCtx, map[string]any{
 		objects.FieldKeyID:          defaultAgentSeatRoleID,
 		objects.FieldKeyKind:        objects.KindRole,
-		objects.FieldKeyPermissions: []string{"read:*", "write:*"},
+		objects.FieldKeyPermissions: []string{permReadStar, permWriteStar},
 	}); err != nil {
 		t.Fatal(err)
 	}
