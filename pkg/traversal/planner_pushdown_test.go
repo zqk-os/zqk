@@ -42,8 +42,10 @@ func TestPushdown_PlanAST_InlinePropertyFiltersOnKindScan(t *testing.T) {
 	plan, err := planner.PlanAST(ast)
 	require.NoError(t, err)
 	require.True(t, plan.PushdownDone)
-	require.Equal(t, traversal.OpKindScan, plan.Root.Type)
-	require.Equal(t, "planned", plan.Root.Filters["status"])
+	require.Equal(t, traversal.OpProject, plan.Root.Type)
+	scan := traversal.PlanScanRoot(plan)
+	require.Equal(t, traversal.OpKindScan, scan.Type)
+	require.Equal(t, "planned", scan.Filters["status"])
 }
 
 func TestPushdown_PlanAST_WHEREEqualityPushedIntoKindScan(t *testing.T) {
@@ -59,9 +61,10 @@ func TestPushdown_PlanAST_WHEREEqualityPushedIntoKindScan(t *testing.T) {
 	plan, err := planner.PlanAST(ast)
 	require.NoError(t, err)
 	require.True(t, plan.PushdownDone, "WHERE seed equality must push into KindScan")
-	require.Equal(t, traversal.OpFilter, plan.Root.Type, "residual WHERE still wraps Filter")
+	require.Equal(t, traversal.OpProject, plan.Root.Type)
 	require.NotEmpty(t, plan.Root.Children)
-	scan := plan.Root.Children[0]
+	require.Equal(t, traversal.OpFilter, plan.Root.Children[0].Type, "residual WHERE still wraps Filter")
+	scan := traversal.PlanScanRoot(plan)
 	require.Equal(t, traversal.OpEdgeExpand, scan.Type)
 	require.NotEmpty(t, scan.Children)
 	seed := scan.Children[0]
@@ -142,7 +145,8 @@ func TestPushdown_Boundary_NoFiltersLeavesPushdownFalse(t *testing.T) {
 	plan, err := planner.PlanAST(ast)
 	require.NoError(t, err)
 	require.False(t, plan.PushdownDone)
-	require.Empty(t, plan.Root.Filters)
+	require.Equal(t, traversal.OpProject, plan.Root.Type)
+	require.Empty(t, traversal.PlanScanRoot(plan).Filters)
 }
 
 func TestPushdown_Boundary_ORWhereNotPushedAsConjunctiveSeed(t *testing.T) {

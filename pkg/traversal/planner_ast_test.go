@@ -28,9 +28,11 @@ func TestPlanAST_IndexSeekForIDBoundSeed(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, plan)
 	require.True(t, plan.IndexSeekUsed, "id-bound seed must select IndexSeek")
-	require.Equal(t, traversal.OpEdgeExpand, plan.Root.Type)
-	require.NotEmpty(t, plan.Root.Children)
-	require.Equal(t, traversal.OpIndexSeek, plan.Root.Children[0].Type)
+	require.Equal(t, traversal.OpProject, plan.Root.Type)
+	scan := traversal.PlanScanRoot(plan)
+	require.Equal(t, traversal.OpEdgeExpand, scan.Type)
+	require.NotEmpty(t, scan.Children)
+	require.Equal(t, traversal.OpIndexSeek, scan.Children[0].Type)
 }
 
 func TestPlanAST_KindScanForKindPattern(t *testing.T) {
@@ -45,8 +47,10 @@ func TestPlanAST_KindScanForKindPattern(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, plan)
 	require.False(t, plan.IndexSeekUsed)
-	require.Equal(t, traversal.OpKindScan, plan.Root.Type)
-	require.Equal(t, "backlog_item", plan.Root.TargetKind)
+	require.Equal(t, traversal.OpProject, plan.Root.Type)
+	scan := traversal.PlanScanRoot(plan)
+	require.Equal(t, traversal.OpKindScan, scan.Type)
+	require.Equal(t, "backlog_item", scan.TargetKind)
 }
 
 func TestExecute_UsesPlannerPhysicalPlan(t *testing.T) {
@@ -70,7 +74,8 @@ func TestExecute_UsesPlannerPhysicalPlan(t *testing.T) {
 	plan := exec.LastPlan()
 	require.NotNil(t, plan, "Execute must compile a physical plan via QueryPlanner")
 	require.True(t, plan.IndexSeekUsed, "id-bound Execute must record IndexSeek")
-	require.Equal(t, traversal.OpIndexSeek, plan.Root.Type)
+	require.Equal(t, traversal.OpProject, plan.Root.Type)
+	require.Equal(t, traversal.OpIndexSeek, traversal.PlanScanRoot(plan).Type)
 }
 
 func TestExecute_KindScanPlanForKindOnlyQuery(t *testing.T) {
@@ -90,6 +95,8 @@ func TestExecute_KindScanPlanForKindOnlyQuery(t *testing.T) {
 	plan := exec.LastPlan()
 	require.NotNil(t, plan)
 	require.False(t, plan.IndexSeekUsed)
-	require.Equal(t, traversal.OpKindScan, plan.Root.Type)
-	require.Equal(t, "backlog_item", plan.Root.TargetKind)
+	require.Equal(t, traversal.OpProject, plan.Root.Type)
+	scan := traversal.PlanScanRoot(plan)
+	require.Equal(t, traversal.OpKindScan, scan.Type)
+	require.Equal(t, "backlog_item", scan.TargetKind)
 }

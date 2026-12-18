@@ -65,8 +65,10 @@ func TestPushdownBoundary_KindScanCarriesEqualityFiltersAndDoesNotDropValidMatch
 	gotPlan := exec.LastPlan()
 	require.NotNil(t, gotPlan)
 	require.True(t, gotPlan.PushdownDone)
-	require.Equal(t, traversal.OpKindScan, gotPlan.Root.Type)
-	require.Equal(t, map[string]any{"status": "active"}, gotPlan.Root.Filters)
+	require.Equal(t, traversal.OpProject, gotPlan.Root.Type)
+	scan := traversal.PlanScanRoot(gotPlan)
+	require.Equal(t, traversal.OpKindScan, scan.Type)
+	require.Equal(t, map[string]any{"status": "active"}, scan.Filters)
 }
 
 func TestPushdownBoundary_IndexSeekStillWorksWithExtraPropertyFilters(t *testing.T) {
@@ -107,8 +109,9 @@ func TestPushdownBoundary_IndexSeekStillWorksWithExtraPropertyFilters(t *testing
 	require.NotNil(t, gotPlan)
 	require.True(t, gotPlan.IndexSeekUsed)
 	require.True(t, gotPlan.PushdownDone)
-	require.Equal(t, traversal.OpIndexSeek, gotPlan.Root.Type)
-	require.Equal(t, "planned", gotPlan.Root.Filters["status"])
+	require.Equal(t, traversal.OpProject, gotPlan.Root.Type)
+	require.Equal(t, traversal.OpIndexSeek, traversal.PlanScanRoot(gotPlan).Type)
+	require.Equal(t, "planned", traversal.PlanScanRoot(gotPlan).Filters["status"])
 
 	miss, err := traversal.ParseZPARQL(
 		`MATCH (b:backlog_item {id: "BLI-OK", status: "done"}) RETURN b.id AS id;`,
@@ -163,10 +166,11 @@ func TestPushdownBoundary_NonEqualityPredicatesNotPushedFailClosed(t *testing.T)
 	require.NoError(t, err)
 	require.False(t, plan.PushdownDone,
 		"non-equality WHERE must not mark PushdownDone; residual filterBindings remains the enforcement path")
-	require.Equal(t, traversal.OpFilter, plan.Root.Type)
+	require.Equal(t, traversal.OpProject, plan.Root.Type)
 	require.NotEmpty(t, plan.Root.Children)
-	require.Equal(t, traversal.OpKindScan, plan.Root.Children[0].Type)
-	require.Empty(t, plan.Root.Children[0].Filters)
+	require.Equal(t, traversal.OpFilter, plan.Root.Children[0].Type)
+	require.Equal(t, traversal.OpKindScan, traversal.PlanScanRoot(plan).Type)
+	require.Empty(t, traversal.PlanScanRoot(plan).Filters)
 
 	exec := traversal.NewQueryExecutor(idx)
 	res, err := exec.Execute(context.Background(), ast)
@@ -222,7 +226,8 @@ func TestPushdownBoundary_MalformedPredicatesFailClosedSafely(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.False(t, plan.PushdownDone)
-	require.Empty(t, plan.Root.Filters)
+	require.Equal(t, traversal.OpProject, plan.Root.Type)
+	require.Empty(t, traversal.PlanScanRoot(plan).Filters)
 }
 
 func TestPushdownBoundary_EqualityWHEREPushesIntoKindScanSeed(t *testing.T) {
@@ -239,10 +244,11 @@ func TestPushdownBoundary_EqualityWHEREPushesIntoKindScanSeed(t *testing.T) {
 	plan, err := planner.PlanAST(ast)
 	require.NoError(t, err)
 	require.True(t, plan.PushdownDone)
-	require.Equal(t, traversal.OpFilter, plan.Root.Type)
+	require.Equal(t, traversal.OpProject, plan.Root.Type)
 	require.NotEmpty(t, plan.Root.Children)
-	require.Equal(t, traversal.OpKindScan, plan.Root.Children[0].Type)
-	require.Equal(t, map[string]any{"status": "active"}, plan.Root.Children[0].Filters)
+	require.Equal(t, traversal.OpFilter, plan.Root.Children[0].Type)
+	require.Equal(t, traversal.OpKindScan, traversal.PlanScanRoot(plan).Type)
+	require.Equal(t, map[string]any{"status": "active"}, traversal.PlanScanRoot(plan).Filters)
 
 	exec := traversal.NewQueryExecutor(idx)
 	res, err := exec.Execute(context.Background(), ast)

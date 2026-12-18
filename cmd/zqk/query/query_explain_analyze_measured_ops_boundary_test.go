@@ -47,11 +47,13 @@ func TestMeasuredOps_StreamHeaderNonSeedOmitsActuals(t *testing.T) {
 		_, hasElapsed := op["elapsed_ms"]
 		opType, _ := op["op_type"].(string)
 		isSeed := opType == string(traversal.OpKindScan) || opType == string(traversal.OpIndexSeek)
-		if isSeed {
+		isProject := opType == string(traversal.OpProject)
+		if isSeed || isProject {
 			require.True(t, hasRows)
 			require.True(t, hasElapsed)
-			require.Equal(t, header["elapsed_ms"], op["elapsed_ms"])
-			seedCount++
+			if isSeed {
+				seedCount++
+			}
 			continue
 		}
 		require.False(t, hasRows, "non-seed %s must omit rows", opType)
@@ -88,15 +90,10 @@ func TestMeasuredOps_IndexSeekSeedGetsMeasuredActuals(t *testing.T) {
 
 func TestMeasuredOps_RootStatsSurviveWhenSeedMissing(t *testing.T) {
 	t.Parallel()
-	// Project-rooted plans have no SeedOperator; operators stay structure-only
+	// Project-only plans have no SeedOperator; operators stay structure-only
 	// while root aggregates remain present (no fabricated zeros on operators).
 	plan := &traversal.PhysicalPlan{
-		Root: &traversal.PhysicalOperator{
-			Type: traversal.OpProject,
-			Children: []*traversal.PhysicalOperator{
-				{Type: traversal.OpKindScan},
-			},
-		},
+		Root: &traversal.PhysicalOperator{Type: traversal.OpProject},
 	}
 	report := newExplainAnalyzeReport(plan, 4, 0.5)
 	require.Equal(t, 4, report.RowsReturned)

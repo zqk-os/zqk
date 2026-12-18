@@ -98,9 +98,10 @@ func TestQueryExplain_ZeroMatchesStillReturnsPlanMetadata(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(extractJSONObject(body)), &plan),
 		"--explain output must include PhysicalPlan JSON even with zero matches")
 	require.NotNil(t, plan.Root)
-	require.Equal(t, traversal.OpFilter, plan.Root.Type)
+	require.Equal(t, traversal.OpProject, plan.Root.Type)
 	require.NotEmpty(t, plan.Root.Children)
-	require.Equal(t, traversal.OpKindScan, plan.Root.Children[0].Type)
+	require.Equal(t, traversal.OpFilter, plan.Root.Children[0].Type)
+	require.Equal(t, traversal.OpKindScan, traversal.PlanScanRoot(&plan).Type)
 	require.False(t, plan.IndexSeekUsed)
 	// JSON key presence is the stranger-facing contract.
 	require.Contains(t, body, `"index_seek_used"`)

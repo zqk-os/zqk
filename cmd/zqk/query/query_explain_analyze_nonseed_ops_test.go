@@ -30,13 +30,15 @@ func TestExplainAnalyzeReport_EdgeExpandRootGetsMeasuredActuals(t *testing.T) {
 	var report ExplainAnalyzeReport
 	require.NoError(t, json.Unmarshal(buf.Bytes()[start:], &report))
 	require.NotNil(t, report.Plan)
-	require.Equal(t, traversal.OpEdgeExpand, report.Plan.Root.Type)
+	require.Equal(t, traversal.OpProject, report.Plan.Root.Type)
+	require.Equal(t, traversal.OpEdgeExpand, traversal.PlanScanRoot(report.Plan).Type)
 	require.NotEmpty(t, report.Operators)
-	require.Equal(t, "EdgeExpand", report.Operators[0].OpType)
-	require.NotNil(t, report.Operators[0].Rows, "EdgeExpand root must receive measured rows")
-	require.NotNil(t, report.Operators[0].ElapsedMs)
-	require.Equal(t, report.RowsReturned, *report.Operators[0].Rows)
-	require.Equal(t, report.ElapsedMs, *report.Operators[0].ElapsedMs)
+	require.Equal(t, "Project", report.Operators[0].OpType)
+	require.Equal(t, "EdgeExpand", report.Operators[1].OpType)
+	require.NotNil(t, report.Operators[1].Rows, "EdgeExpand scan must receive measured rows")
+	require.NotNil(t, report.Operators[1].ElapsedMs)
+	require.Equal(t, report.RowsReturned, *report.Operators[1].Rows)
+	require.Equal(t, report.ElapsedMs, *report.Operators[1].ElapsedMs)
 
 	seedAttributed := false
 	for _, op := range report.Operators[1:] {
@@ -44,6 +46,10 @@ func TestExplainAnalyzeReport_EdgeExpandRootGetsMeasuredActuals(t *testing.T) {
 			require.NotNil(t, op.Rows)
 			require.NotNil(t, op.ElapsedMs)
 			seedAttributed = true
+			continue
+		}
+		if op.OpType == string(traversal.OpEdgeExpand) || op.OpType == string(traversal.OpProject) {
+			require.NotNil(t, op.Rows)
 			continue
 		}
 		require.Nil(t, op.Rows, "non-instrumentable child %s omits rows", op.OpType)
