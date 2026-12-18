@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/objects"
 )
@@ -22,6 +23,10 @@ type QueryExecutor struct {
 	lastPlan            *PhysicalPlan
 	lastSeedInspections int
 	lastSeedCandidates  int
+	lastFilterInput     int
+	lastFilterOutput    int
+	lastFilterElapsedMs float64
+	lastFilterSet       bool
 }
 
 // NewQueryExecutor creates an executor over a GraphIndex.
@@ -44,6 +49,26 @@ func (e *QueryExecutor) LastSeedInspections() int {
 // entered EdgeExpand during the most recent path match.
 func (e *QueryExecutor) LastSeedCandidates() int {
 	return e.lastSeedCandidates
+}
+
+// LastFilterInput returns bindings entering residual WHERE evaluation.
+func (e *QueryExecutor) LastFilterInput() int {
+	return e.lastFilterInput
+}
+
+// LastFilterOutput returns bindings surviving residual WHERE evaluation.
+func (e *QueryExecutor) LastFilterOutput() int {
+	return e.lastFilterOutput
+}
+
+// LastFilterElapsedMs returns wall time spent in residual WHERE evaluation.
+func (e *QueryExecutor) LastFilterElapsedMs() float64 {
+	return e.lastFilterElapsedMs
+}
+
+// FilterMetricsSet reports whether residual WHERE filter counts were recorded.
+func (e *QueryExecutor) FilterMetricsSet() bool {
+	return e.lastFilterSet
 }
 
 func formatHeaderName(ret ProjectionItem) string {
@@ -173,9 +198,20 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		return nil, err
 	}
 
+	e.lastFilterSet = false
+	e.lastFilterInput = 0
+	e.lastFilterOutput = 0
+	e.lastFilterElapsedMs = 0
+	filterStart := time.Now()
 	filteredBindings, err := e.filterBindings(ctx, allBindings, ast.Where)
 	if err != nil {
 		return nil, err
+	}
+	if ast.Where != nil {
+		e.lastFilterInput = len(allBindings)
+		e.lastFilterOutput = len(filteredBindings)
+		e.lastFilterElapsedMs = float64(time.Since(filterStart).Microseconds()) / 1000.0
+		e.lastFilterSet = true
 	}
 
 	headers := buildHeaders(ast.Returns)
