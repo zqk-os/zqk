@@ -11,6 +11,44 @@ import (
 	"github.com/zqk-os/zqk/pkg/traversal"
 )
 
+// ExplainAnalyzeReport projects a PhysicalPlan with runtime execution stats.
+type ExplainAnalyzeReport struct {
+	Plan         *traversal.PhysicalPlan `json:"plan"`
+	RowsReturned int                     `json:"rows_returned"`
+	ElapsedMs    float64                 `json:"elapsed_ms"`
+}
+
+// writeExplainAnalyze emits plan + runtime stats (JSON by default; yaml when requested).
+func writeExplainAnalyze(out io.Writer, plan *traversal.PhysicalPlan, rows int, elapsedMs float64, format string) error {
+	if plan == nil {
+		return fmt.Errorf("query planning failed: physical plan is nil")
+	}
+	report := ExplainAnalyzeReport{Plan: plan, RowsReturned: rows, ElapsedMs: elapsedMs}
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "", "table", "json", "plan":
+		opType := ""
+		if plan.Root != nil {
+			opType = string(plan.Root.Type)
+		}
+		if strings.ToLower(strings.TrimSpace(format)) == "" || strings.ToLower(strings.TrimSpace(format)) == "table" {
+			fmt.Fprintf(out, "PhysicalPlanAnalyze: root=%s rows_returned=%d elapsed_ms=%.3f index_seek_used=%t pushdown_done=%t\n",
+				opType, rows, elapsedMs, plan.IndexSeekUsed, plan.PushdownDone)
+		}
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(report)
+	case "yaml", "yml":
+		data, err := yaml.Marshal(report)
+		if err != nil {
+			return err
+		}
+		_, err = out.Write(data)
+		return err
+	default:
+		return fmt.Errorf("unsupported --explain-analyze format %q: supported formats are table, json, yaml", format)
+	}
+}
+
 // writeExplainPlan projects a PhysicalPlan for --explain (JSON by default; yaml when requested).
 func writeExplainPlan(out io.Writer, plan *traversal.PhysicalPlan, format string) error {
 	if plan == nil {
@@ -42,17 +80,34 @@ func writeExplainPlan(out io.Writer, plan *traversal.PhysicalPlan, format string
 	}
 }
 
-func validateExplainFlagCombo(explain, interactive, visualize bool, format string) error {
-	if !explain {
+func validateExplainFlagCombo(explain, analyze, interactive, visualize bool, format string) error {
+	if explain && analyze {
+		return fmt.Errorf("incompatible flags: --explain cannot be combined with --explain-analyze")
+	}
+	if !explain && !analyze {
 		return nil
 	}
+	flagName := "--explain"
+	if analyze {
+		flagName = "--explain-analyze"
+	}
 	if interactive {
-		return fmt.Errorf("incompatible flags: --explain cannot be combined with --interactive")
+		return fmt.Errorf("incompatible flags: %s cannot be combined with --interactive", flagName)
 	}
 	if visualize {
-		return fmt.Errorf("incompatible flags: --explain cannot be combined with --visualize")
+		return fmt.Errorf("incompatible flags: %s cannot be combined with --visualize", flagName)
 	}
 	norm := strings.ToLower(strings.TrimSpace(format))
+	if analyze {
+		switch norm {
+		case "", "table", "json", "yaml", "yml", "plan":
+			return nil
+		case "stream", "envelope", "visual":
+			return fmt.Errorf("incompatible flags: --explain-analyze cannot be combined with --format %s", norm)
+		default:
+			return fmt.Errorf("unsupported --explain-analyze format %q: supported formats are table, json, yaml", format)
+		}
+	}
 	switch norm {
 	case "", "table", "json", "yaml", "yml", "plan", "stream", "envelope":
 		return nil
