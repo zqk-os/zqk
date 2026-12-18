@@ -30,11 +30,12 @@ type ExplainAnalyzeReport struct {
 
 // newExplainAnalyzeReport builds a report with per-operator entries.
 // SeedOperator rows use executor seed inspection / candidate metrics when
-// recorded; otherwise omit. Filter rows use residual WHERE binding counts
-// when recorded; otherwise omit. Project rows use projection output counts
-// when recorded; otherwise omit. EdgeExpand rows use expansion output counts
-// when recorded; otherwise omit. Other operators omit numeric actuals
-// (no fabrication when unavailable).
+// recorded; otherwise omit. SeedOperator elapsed_ms uses measured seed
+// selection time when recorded; otherwise omit. Filter rows use residual
+// WHERE binding counts when recorded; otherwise omit. Project rows use
+// projection output counts when recorded; otherwise omit. EdgeExpand rows
+// use expansion output counts when recorded; otherwise omit. Other operators
+// omit numeric actuals (no fabrication when unavailable).
 func newExplainAnalyzeReport(plan *traversal.PhysicalPlan, rows int, elapsedMs float64) *ExplainAnalyzeReport {
 	return &ExplainAnalyzeReport{
 		Plan:         plan,
@@ -119,8 +120,12 @@ func collectOperatorActuals(plan *traversal.PhysicalPlan, rows int, elapsedMs fl
 		if seedAttributable || projectAttributable || filterAttributable || expandAttributable {
 			r := rows
 			e := elapsedMs
+			seedElapsedAttributable := seedAttributable && plan.SeedElapsedSet
 			if seedAttributable {
 				r = seedOperatorRows(plan, rows)
+			}
+			if seedElapsedAttributable {
+				e = plan.SeedElapsedMs
 			}
 			if filterAttributable {
 				r = plan.FilterOutput
@@ -135,7 +140,9 @@ func collectOperatorActuals(plan *traversal.PhysicalPlan, rows int, elapsedMs fl
 				e = plan.ExpandElapsedMs
 			}
 			actual.Rows = &r
-			actual.ElapsedMs = &e
+			if !seedAttributable || seedElapsedAttributable {
+				actual.ElapsedMs = &e
+			}
 		}
 		out = append(out, actual)
 		for i, child := range op.Children {
