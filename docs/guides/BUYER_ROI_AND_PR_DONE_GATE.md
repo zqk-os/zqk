@@ -39,6 +39,32 @@ zqk reports roi --format yaml --since 7d
 
 Invalid or non-positive `--since` values (such as `-7d`, `0h`, or malformed timestamps) fail closed with a non-zero exit code.
 
+## Multi-Repo Fleet ROI Benchmarking (`--benchmark`, `--repos`)
+
+Platform and engineering leadership teams running ZQK across multiple services can aggregate and compare ROI metrics across a repository fleet:
+
+```bash
+# Multi-repo executive ROI rollup
+zqk reports roi --repos ./svc-api,./svc-billing --since 30d
+
+# Comparative fleet benchmark (per-repo breakdown + fleet totals) in Markdown or JSON
+zqk reports roi --benchmark --repos ./svc-api,./svc-billing --since 30d --format markdown
+zqk reports roi --benchmark --repos ./svc-api,./svc-billing --since 30d --format json
+```
+
+- **`--repos <paths>`**: Aggregates Verified Closures, Defect & Gate Prevention, and Token-Budget Savings across the specified repository roots.
+- **`--benchmark`**: Emits comparative per-repository metrics alongside fleet-wide totals and averages (closure verification rates, `zgrep` compliance ratios, and estimated tokens saved) for executive reviews and pilot-to-production evaluations.
+
+### Fail-Closed `--repos` Path & Security Boundaries
+
+To prevent unintended filesystem traversal or credential exposure in CI and shared runners, `--repos` validates every target path fail-closed before reading telemetry:
+
+- **Symlinks rejected:** Symlinked repository roots or symlink path components are refused.
+- **Path-traversal globs rejected:** Relative `..` traversal sequences and unexpanded/wildcard glob patterns are refused.
+- **Secret-bearing paths rejected:** Paths pointing to or containing secret/credential stores (such as `.env`, `.ssh`, or keystore/credential paths) are rejected safely without leaking secret contents.
+
+For search-only token-savings rollups across `--lite` or uninitialized repositories, see [`zqk grep --roi --repos`](./ZGREP_POLYGLOT_AND_PILOT_ROI_GUIDE.md#4-measuring-day-0-vs-day-25-pilot-roi-zqk-grep---roi).
+
 ## Sample Output Formats
 
 ### Markdown Output (`--format markdown`)
@@ -125,5 +151,6 @@ All enabled gates run to completion so reviewers see the complete failure matrix
 
 ## Related Guides
 
+- [Polyglot `zgrep` AST Search, Agent Compliance & Pilot ROI Guide](./ZGREP_POLYGLOT_AND_PILOT_ROI_GUIDE.md)
 - [Kernel Object Administration](./KERNEL_OBJECT_ADMINISTRATION.md)
 - [Verification Matrix Specification](../quality/VERIFICATION_MATRIX_SPECIFICATION.md)

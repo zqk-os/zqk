@@ -36,6 +36,14 @@ When your team is ready to expand into Git-versioned Requirements, Criteria, Ver
 zqk init --merge
 ```
 
+`zqk init --merge` preserves existing `--lite` rules, hooks, and telemetry while seeding the `.zqk/process/` CAS ontology.
+
+| Stage | Command | Footprint | What You Get |
+|---|---|---|---|
+| **0. Standalone** | `zqk grep --bench "func "` | Zero repo files (XDG cache only) | Indexed trigram + 13-language AST search, clean `git status` |
+| **1. Lite Profile** | `zqk init --lite [--with-mcp] [--with-hooks]` | `.zqk/{cache,logs,state}`, IDE rules, optional `.agents/hooks.json` | Persistent trigram index, multi-host IDE rules, MCP wiring, PreToolUse `zgrep` ROI telemetry (non-destructive; `--force` to overwrite) |
+| **2. Full Kernel** | `zqk init --merge` | Adds `.zqk/process/` CAS & `config/` | Goals, Requirements, Criteria, VDS Done-Gates, and multi-agent swarms |
+
 ---
 
 ## 2. Polyglot `zgrep` AST Structural Queries
@@ -93,6 +101,8 @@ zqk grep --roi --min-compliance 80
 zqk grep --roi --repos ./svc-api,./svc-billing --since 7d -f markdown --min-compliance 80
 ```
 
+> **Search ROI vs. Full Executive Fleet Benchmarking:** `zqk grep --roi --repos ...` aggregates search compliance and token-budget savings across repositories. For full executive ROI benchmarking—combining **Verified Closures**, **Defect & Gate Prevention**, and **Token-Budget Savings**—use `zqk reports roi --benchmark --repos ...` (see [Buyer ROI Telemetry & Drop-In PR Done-Gate Adoption Guide](./BUYER_ROI_AND_PR_DONE_GATE.md)).
+
 For drop-in GitHub Actions PR enforcement with automatic `GITHUB_STEP_SUMMARY` scorecards, copy [`docs/guides/examples/zgrep-compliance-gate.yml`](./examples/zgrep-compliance-gate.yml) into `.github/workflows/`.
 
 Example output:
@@ -140,6 +150,7 @@ These graph and coverage views help agents and engineers scope blast radius befo
 ## 6. Related References
 
 - [Community First-Run Walkthrough](../onboarding/COMMUNITY_FIRST_RUN.md)
+- [Buyer ROI Telemetry & Drop-In PR Done-Gate Adoption Guide](./BUYER_ROI_AND_PR_DONE_GATE.md)
 - [Verification Data Spec & Evidence Guide](./VERIFICATION_DATA_SPEC_AND_EVIDENCE_GUIDE.md)
 - [Kernel Object Administration Guide](./KERNEL_OBJECT_ADMINISTRATION.md)
 

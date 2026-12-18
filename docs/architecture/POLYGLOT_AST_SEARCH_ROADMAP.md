@@ -111,6 +111,17 @@ Tree-sitter grammars produce distinct AST node names across languages (`class_de
 
 ---
 
-## 5. Summary
+## 5. Progressive-Disclosure Adoption (`zqk init --lite`) & Fleet ROI Benchmarking
+
+To support zero-friction adoption on brownfield repositories and executive ROI visibility across multi-repo fleets:
+
+- **`zqk init --lite [--with-mcp] [--with-hooks]`**: Initializes a zero-bloat `zgrep`-first workspace (`.zqk/{cache,logs,state}`, multi-host IDE rules, persistent trigram index, optional project-scoped MCP wiring, and optional PreToolUse `zgrep` compliance hooks) without seeding `.zqk/process/` CAS objects. Teams can expand in place to the full Knowledge Kernel anytime via `zqk init --merge`.
+- **`zqk reports roi --benchmark --repos <paths>`**: Aggregates and benchmarks executive ROI telemetry (Verified Closures, Defect & Gate Prevention, and Token-Budget Savings) across multiple repository roots, enforcing fail-closed path validation (rejecting symlinks, `..`/glob path traversal, and secret-bearing repo paths).
+
+See [Polyglot `zgrep` AST Search, Agent Compliance & Pilot ROI Guide](../guides/ZGREP_POLYGLOT_AND_PILOT_ROI_GUIDE.md) and [Buyer ROI Telemetry & Drop-In PR Done-Gate Adoption Guide](../guides/BUYER_ROI_AND_PR_DONE_GATE.md).
+
+---
+
+## 6. Summary
 
 By bridging trigram pre-filtering with embedded Tree-sitter grammars and unified cross-language schemas, ZQK provides AI coding agents with the highest-precision, lowest-latency, and most token-economical code search engine in the agentic ecosystem.

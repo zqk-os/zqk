@@ -4,11 +4,12 @@
 
 ## Read this, in order
 
-1. **[Community first-run](./COMMUNITY_FIRST_RUN.md)** — build, init, agent-onboard, MCP, `object list`, `whats-next`.
+1. **[Community first-run](./COMMUNITY_FIRST_RUN.md)** — build, init (`--lite` or full), agent-onboard, MCP, `object list`, `whats-next`.
 2. **[Quickstart / MCP](./QUICKSTART.md)** — printed by `./bin/zqk quickstart`. The object-first tutorial is `./bin/zqk system start-here`.
 3. **[First-run object tutorial](./FIRST_RUN_OBJECT_TUTORIAL.md)** — create / get / update a small `question`.
 4. **[Brownfield repo onboard](./BROWNFIELD_REPO_ONBOARD.md)** — existing repos: `onboard-repo` seats + AST prime with fail-closed credential safety.
-5. **[Edge / headless](./EDGE_HEADLESS_FIRST_RUN.md)** — appliances and `--headless` (optional).
+5. **[Zero-bloat `zgrep`-first & Pilot ROI](../guides/ZGREP_POLYGLOT_AND_PILOT_ROI_GUIDE.md)** — `zqk init --lite` progressive disclosure and `zqk reports roi --benchmark --repos` fleet ROI ([Buyer ROI Guide](../guides/BUYER_ROI_AND_PR_DONE_GATE.md)).
+6. **[Edge / headless](./EDGE_HEADLESS_FIRST_RUN.md)** — appliances and `--headless` (optional).
 
 ## Architecture & Advanced Protocols
 
