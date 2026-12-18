@@ -52,7 +52,7 @@ The Council evaluates current state, surfaces marketplace viability and user-ado
 
 ### Operational Introspection
 - **Inbox-Aware Orientation:** Always pass `--agent-id <seat>` when running `zqk workflow whats-next --format json --agent-id <seat>`; `--agent-id` is required to surface directed inbox wakes and pending steers.
-- **Glossary Introspection:** Resolve canonical kernel terminology on demand with `zqk explain <TERM>` (for example, `zqk explain CAP_LOOP_CONTRACT`, `zqk explain COUNCIL_OF_PERSONAS`, `zqk explain STRATEGIC_PLANNING`).
+- **Glossary Introspection (schema-grouped):** Resolve canonical kernel terminology with `zqk explain <TERM>` or alias `zqk glossary`. Bare list groups by vocabulary schema; filter with `--scheme VOC-KERNEL-ACRONYMS|ARCHITECTURE|CLI|PROCESS` (for example, `zqk explain CAP_LOOP_CONTRACT`, `zqk explain CEF`).
 
 ---
 

@@ -3,7 +3,22 @@ package acronyms
 import (
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestListSchemeIDsFromStore_NilStoreReturnsCanonical(t *testing.T) {
+	ids := ListSchemeIDsFromStore(t.Context(), nil, nil)
+	require.NotEmpty(t, ids)
+	assert.Contains(t, ids, KernelAcronymsSchemeID)
+	assert.Contains(t, ids, "VOC-KERNEL-ARCHITECTURE")
+	assert.Contains(t, ids, "VOC-KERNEL-CLI")
+	assert.Contains(t, ids, "VOC-KERNEL-PROCESS")
+	for i := 1; i < len(ids); i++ {
+		assert.LessOrEqual(t, ids[i-1], ids[i], "scheme IDs must be sorted")
+	}
+}
 
 // TestStaticFloor_RequiredAcronymCoverage verifies all 16 required kernel acronyms exist and have complete metadata.
 func TestStaticFloor_RequiredAcronymCoverage(t *testing.T) {
