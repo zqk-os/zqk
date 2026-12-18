@@ -205,10 +205,10 @@ Measured attribution today attaches:
 
 - **SeedOperator** (`IndexSeek` / `KindScan`): `rows` from executor seed inspections (`LastSeedInspections`), or `LastSeedCandidates` when the scan tree is `EdgeExpand`; `elapsed_ms` from the root wall clock. When seed metrics were not recorded, SeedOperator falls back to root `rows_returned`.
 - **Residual `Filter`** (planner wraps `WHERE` above the scan/expand tree): `rows` / `elapsed_ms` from executor `filterBindings` input/output counts when recorded. Without those metrics, a Filter under Project falls back to root `rows_returned`.
-- **`EdgeExpand`** scan root (or the EdgeExpand child of a residual Filter/Project): root `rows_returned` / `elapsed_ms`.
+- **`EdgeExpand`** scan root (or the EdgeExpand child of a residual Filter/Project): `rows` / `elapsed_ms` from executor relationship-walk output counts when recorded. LIMIT and Project output do not rewrite EdgeExpand rows. Missing expansion metrics omit EdgeExpand actuals (no fabrication).
 - **`Project`** root (planner wraps `RETURN` above Filter/scan): `rows` / `elapsed_ms` from executor projection output after DISTINCT and LIMIT/OFFSET when recorded. Missing projection metrics omit Project actuals (no fabrication).
 
-Other operators (including non-root `Filter`/`Project` children without recorded counters) keep `op_type` / `id` only. When projection metrics are absent, the Project root omits numeric actuals while seed and residual Filter attribution remain unchanged.
+Other operators (including non-root `Filter`/`Project` children without recorded counters) keep `op_type` / `id` only. When expansion or projection metrics are absent, those operators omit numeric actuals while seed and residual Filter attribution remain unchanged.
 
 Attribution is fail-closed: `op_type` / `id` may appear without stats, but rows/elapsed are never fabricated or estimated when measurement is missing. Root `rows_returned` / `elapsed_ms` remain present even when `operators` is omitted or partial. Zero-match queries still return plan + root stats with `rows_returned: 0`. Cannot combine with `--explain`, `--interactive`, `--visualize`, or `--format visual`. Compose with `--format stream` / `envelope` for portable headers (see below).
 
@@ -226,7 +226,7 @@ The first NDJSON frame remains `frame_type=header` and embeds ExplainAnalyzeRepo
 |---|---|
 | `physical_plan` | QueryPlanner `PhysicalPlan` |
 | `rows_returned` / `elapsed_ms` | Root runtime aggregates |
-| `operators` | Same `operators[]` as batch `--explain-analyze` (`op_type`, `id`; SeedOperator rows from seed inspections/candidates; residual Filter rows from WHERE binding counts; Project rows from projection/LIMIT output; EdgeExpand uses root aggregates) |
+| `operators` | Same `operators[]` as batch `--explain-analyze` (`op_type`, `id`; SeedOperator rows from seed inspections/candidates; residual Filter rows from WHERE binding counts; Project rows from projection/LIMIT output; EdgeExpand rows from relationship-walk output counts) |
 
 Plain `--format stream` and `--explain --format stream` omit `operators`. Chunk/trailer frames are unchanged; EOS integrity still requires `EOS_FINALIZED`. Parse, plan, or execution failures fail closed with no header and no orphan chunks.
 
