@@ -11,14 +11,19 @@ import (
 
 // Batch --explain must plan without executing (BLI-1797625527583979500-c2fa93b3).
 
-func TestPlanIndexedQuery_OmitsRuntimeMetricsWithoutExecution(t *testing.T) {
+func planOnlyIndexedPlan(t *testing.T, nodeID string) (*traversal.GraphIndex, *traversal.QueryAST, *traversal.PhysicalPlan) {
+	t.Helper()
 	idx := traversal.NewGraphIndex()
-	idx.AddNode("BLI-P1", "backlog_item", map[string]any{"id": "BLI-P1", "status": "active"})
+	idx.AddNode(nodeID, "backlog_item", map[string]any{"id": nodeID, "status": "active"})
 	ast, err := traversal.ParseZPARQL(`MATCH (b:backlog_item) RETURN b.id;`)
 	require.NoError(t, err)
-
 	plan, err := PlanIndexedQuery(idx, ast)
 	require.NoError(t, err)
+	return idx, ast, plan
+}
+
+func TestPlanIndexedQuery_OmitsRuntimeMetricsWithoutExecution(t *testing.T) {
+	idx, ast, plan := planOnlyIndexedPlan(t, "BLI-P1")
 	require.NotNil(t, plan)
 	require.Equal(t, traversal.OpProject, plan.Root.Type)
 	require.False(t, plan.SeedMetricsSet, "plan-only projection must not record seed execution metrics")
@@ -31,12 +36,7 @@ func TestPlanIndexedQuery_OmitsRuntimeMetricsWithoutExecution(t *testing.T) {
 }
 
 func TestWriteExplainPlan_PlanOnlyJSONOmitsAnalyzeStats(t *testing.T) {
-	idx := traversal.NewGraphIndex()
-	idx.AddNode("BLI-P2", "backlog_item", map[string]any{"id": "BLI-P2"})
-	ast, err := traversal.ParseZPARQL(`MATCH (b:backlog_item) RETURN b.id;`)
-	require.NoError(t, err)
-	plan, err := PlanIndexedQuery(idx, ast)
-	require.NoError(t, err)
+	_, _, plan := planOnlyIndexedPlan(t, "BLI-P2")
 
 	var buf bytes.Buffer
 	require.NoError(t, writeExplainPlan(&buf, plan, "json"))
