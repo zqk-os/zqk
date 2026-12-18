@@ -211,7 +211,15 @@ Compose runtime plan stats with portable envelopes so agents receive `ExplainAna
 zqk query --explain-analyze --format stream 'MATCH (b:backlog_item) RETURN b.id'
 ```
 
-The first NDJSON frame remains `frame_type=header` and embeds ExplainAnalyzeReport fields (`plan` / PhysicalPlan, `rows_returned`, `elapsed_ms`, and optional attributable `operators` actuals) before chunk frames. Chunk/trailer frames are unchanged; EOS integrity still requires `EOS_FINALIZED`. Plan or execution failures fail closed with no header and no orphan chunks.
+The first NDJSON frame remains `frame_type=header` and embeds ExplainAnalyzeReport fields before chunk frames:
+
+| Header field | Meaning |
+|---|---|
+| `physical_plan` | QueryPlanner `PhysicalPlan` |
+| `rows_returned` / `elapsed_ms` | Root runtime aggregates |
+| `operators` | Same `operators[]` as batch `--explain-analyze` (`op_type`, `id`; `rows`/`elapsed_ms` only when attributable) |
+
+Plain `--format stream` and `--explain --format stream` omit `operators`. Chunk/trailer frames are unchanged; EOS integrity still requires `EOS_FINALIZED`. Parse, plan, or execution failures fail closed with no header and no orphan chunks.
 
 ## REPL `.explain` Interactive Plan Projection
 
