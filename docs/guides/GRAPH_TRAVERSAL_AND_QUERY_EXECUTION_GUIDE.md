@@ -6,11 +6,13 @@ The `pkg/traversal` subsystem delivers the declarative graph query compilation, 
 
 As the ZQK Knowledge Graph scales across diverse ontological planes (goals, requirements, test cases, backlog items, runtime components, and policies), human operators and autonomous AI agents require an expressive, low-overhead query language to navigate complex multi-hop relationships without writing imperative traversal loops.
 
-The query engine implements **ZPARQL** (ZQK Pattern Action Relational Query Language)—a declarative, Cypher-inspired graph pattern matching DSL tailored for knowledge graphs. The subsystem is engineered around three foundational pillars:
+The query engine implements **ZPARQL** (ZQK Pattern Action Relational Query Language)—a declarative, Cypher-inspired graph pattern matching DSL tailored for knowledge graphs. Normative contracts live in `SPEC-ZPARQL-QUERY-PLANNER` and `SPEC-ZPARQL-INDEXED-QUERY-PLANNER`; the CLI binding is [ADR: Indexed QueryPlanner CLI Contract](../architecture/ADR_ZPARQL_INDEXED_QUERY_PLANNER_CLI_CONTRACT.md). The subsystem is engineered around three foundational pillars:
 
-1. **Cycle-Safe Graph Traversal:** In-memory, bounded depth-first search (DFS) equipped with local branch path trackers and global visited sets, preventing infinite recursion on cyclic and self-referencing relationship graphs.
-2. **Cost-Based Query Optimization:** Physical execution planning that differentiates between $O(1)$ indexed key lookups (`IndexSeek`) and kind scans (`KindScan`), pushing boolean filters directly into candidate discovery.
+1. **Cycle-Safe Graph Traversal:** In-memory, bounded depth-first search (DFS) equipped with local branch path trackers and global visited sets, preventing infinite recursion on cyclic and self-referencing relationship graphs (fail-closed depth / cycle guards).
+2. **Cost-Based Query Optimization:** Physical execution planning that differentiates between $O(1)$ indexed key lookups (`IndexSeek`) and kind scans (`KindScan`), with predicate **pushdown** into candidate discovery so matched work stays **$O(K)$**.
 3. **Bounded Reactive Streaming:** Streaming chunk producer-consumer pipelines that stream tabular projections across bounded channels with checksum validation and end-of-stream guarantees.
+
+**CLI invariant:** `zqk query` MUST execute via indexed **QueryPlanner** physical plans (`IndexSeek` / `KindScan` / `EdgeExpand` + pushdown) before projection—never a planner-free full-graph scan when an id or kind index is available.
 
 ```mermaid
 flowchart TD
@@ -127,6 +129,27 @@ flowchart TD
 1. **Indexed Key Seeks ($O(1)$):** When `StartID` is provided, the planner anchors traversal at a single node ID using direct hash-table retrieval, avoiding full node enumeration.
 2. **Predicate Pushdown:** Field filters declared in `FieldFilters` or inline node pattern filters are evaluated during candidate discovery (`findCandidateNodes`), pruning unviable branches before edge expansion occurs.
 3. **Edge Expand Optimization:** Forward (`forwardEdges[sourceID][relation]`) and backward (`backwardEdges[targetID][relation]`) adjacency lookups run in constant time ($O(1)$), allowing rapid degree evaluation.
+
+---
+
+## Property Predicate Pushdown Semantics
+
+This section binds the planner flag and executor seed path for property equality pushdown (see also the [CLI Query Subsystem Guide](./CLI_QUERY_SUBSYSTEM_GUIDE.md) and the [Indexed QueryPlanner ADR](../architecture/ADR_ZPARQL_INDEXED_QUERY_PLANNER_CLI_CONTRACT.md)).
+
+| Concern | Contract |
+|---------|----------|
+| Seed equality | Property equality on the first node pattern **MUST** be enforced in IndexSeek/KindScan candidate selection (`findCandidateNodes` / `nodeMatches`) |
+| Early rejection | Nodes that fail equality **MUST NOT** enter `EdgeExpand` path bindings |
+| `PushdownDone` | `PhysicalPlan.PushdownDone` / `pushdown_done` is **true** iff the plan recorded property filters on the seed seek/scan (`FieldFilters` non-empty for the traversal planner); otherwise **false** |
+| Residual `WHERE` | `filterBindings` **MAY** still evaluate non-pushable `WHERE` trees after path solving; residuals are allowed and expected for non-equality / multi-var expressions |
+| Anti-pattern | Relying solely on post-expand `filterBindings` for seed property equality violates the pushdown contract |
+
+```text
+MATCH (b:backlog_item {status: "planned"})-[:criteria]->(c)
+WHERE c.priority = "high" OR EXISTS ((b)-[:depends_on]->())
+```
+
+Here `{status: "planned"}` **MUST** push into KindScan seeds (`PushdownDone=true` when recorded). The `WHERE` clause may remain residual if parts are not seed-local equality.
 
 ---
 
@@ -258,4 +281,5 @@ The `pkg/traversal` package adheres to strict quality metrics enforced in automa
 - **Statement Coverage Floor:** Minimum 85.0% statement test coverage across all package routines.
 - **Zero Swallowed Errors:** All error channels and return values are explicitly asserted; unhandled error assignments (`_ = ...`) are prohibited.
 - **AST Verification:** Every grammar specification change must conform to `SPEC-ZPARQL-GRAPH-TRAVERSAL-GRAMMAR` validated via `zparql_spec_test.go`.
+- **Planner Spec Conformance:** `SPEC-ZPARQL-QUERY-PLANNER` and `SPEC-ZPARQL-INDEXED-QUERY-PLANNER` remain the source of truth for IndexSeek/KindScan selection, predicate pushdown, $O(K)$ inspection bounds, and cycle/depth negatives.
 - **Cycle Safety Proofs:** Unit test suites verify terminating behavior on 3-node cycles, self-loops, and deep hierarchy trees.

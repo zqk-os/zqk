@@ -192,8 +192,7 @@ func RunInteractiveREPL(cmd *cobra.Command, proc *cli.Processor, defaultVisualiz
 					continue
 				}
 
-				executor := traversal.NewQueryExecutor(idx)
-				result, err := executor.Execute(cmd.Context(), ast)
+				result, _, err := ExecuteIndexedQuery(cmd.Context(), idx, ast)
 				execDuration := time.Since(execStart)
 
 				if err != nil {

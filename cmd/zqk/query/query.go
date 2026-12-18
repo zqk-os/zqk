@@ -50,6 +50,11 @@ func runQuery(cmd *cobra.Command, args []string) error {
 	format, _ := cmd.Flags().GetString("format")
 	interactive, _ := cmd.Flags().GetBool("interactive")
 	visualize, _ := cmd.Flags().GetBool("visualize")
+	explain, _ := cmd.Flags().GetBool("explain")
+
+	if err := validateExplainFlagCombo(explain, interactive, visualize, format); err != nil {
+		return err
+	}
 
 	if interactive || (len(args) > 0 && args[0] == "repl") {
 		proc, err := cli.NewProcessor(cmd)
@@ -116,13 +121,16 @@ func runQuery(cmd *cobra.Command, args []string) error {
 		_ = PopulateIndexFromStorage(ctx, proc, idx, targetKinds...)
 	}
 
-	executor := traversal.NewQueryExecutor(idx)
-	result, err := executor.Execute(ctx, ast)
+	result, plan, err := ExecuteIndexedQuery(ctx, idx, ast)
 	if err != nil {
 		return fmt.Errorf("query execution failed: %w", err)
 	}
 
 	out := cmd.OutOrStdout()
+	if explain {
+		return writeExplainPlan(out, plan, format)
+	}
+
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "", "table":
 		// handled below
