@@ -25,10 +25,7 @@ func TestSeedElapsed_MissingTimingOmitsElapsedWithoutCopyingRoot(t *testing.T) {
 	require.NotNil(t, ops[0].Rows)
 	require.Equal(t, 5, *ops[0].Rows)
 	require.Nil(t, ops[0].ElapsedMs, "missing seed timing must omit SeedOperator elapsed_ms")
-	data, err := json.Marshal(ops[0])
-	require.NoError(t, err)
-	var raw map[string]any
-	require.NoError(t, json.Unmarshal(data, &raw))
+	raw := marshalOperatorActual(t, ops[0])
 	_, hasElapsed := raw["elapsed_ms"]
 	require.False(t, hasElapsed)
 }
@@ -45,10 +42,7 @@ func TestSeedElapsed_RecordedZeroSerializes(t *testing.T) {
 	ops := collectOperatorActuals(plan, 0, 1.25)
 	require.NotNil(t, ops[0].ElapsedMs)
 	require.Equal(t, 0.0, *ops[0].ElapsedMs)
-	data, err := json.Marshal(ops[0])
-	require.NoError(t, err)
-	var raw map[string]any
-	require.NoError(t, json.Unmarshal(data, &raw))
+	raw := marshalOperatorActual(t, ops[0])
 	elapsed, hasElapsed := raw["elapsed_ms"]
 	require.True(t, hasElapsed, "recorded zero seed time must serialize elapsed_ms:0")
 	require.Equal(t, 0.0, elapsed)
@@ -89,4 +83,13 @@ func TestSeedElapsed_FilterElapsedStaysIndependentWhenSeedTimingPresent(t *testi
 	require.Equal(t, "KindScan", ops[1].OpType)
 	require.Equal(t, 0.07, *ops[1].ElapsedMs)
 	require.NotEqual(t, *ops[0].ElapsedMs, *ops[1].ElapsedMs)
+}
+
+func marshalOperatorActual(t *testing.T, op OperatorActual) map[string]any {
+	t.Helper()
+	data, err := json.Marshal(op)
+	require.NoError(t, err)
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal(data, &raw))
+	return raw
 }
