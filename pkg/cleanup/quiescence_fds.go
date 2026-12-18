@@ -88,7 +88,11 @@ func hasOpenAgentFDsDarwin(ctx context.Context, cleanRoot, _ string) (bool, erro
 		return false, nil
 	}
 
-	lsofOut, _ := exec.CommandContext(ctx, "lsof", "-n", "-P", "-a", "-p", pidsCSV, "-F", "n").Output()
+	lsofOut, lsofErr := exec.CommandContext(ctx, "lsof", "-n", "-P", "-a", "-p", pidsCSV, "-F", "n").Output()
+	if lsofErr != nil && len(bytes.TrimSpace(lsofOut)) == 0 {
+		// lsof exits non-zero when the PID list yields no open files.
+		return false, nil
+	}
 	for _, line := range strings.Split(string(lsofOut), "\n") {
 		if !strings.HasPrefix(line, "n") {
 			continue

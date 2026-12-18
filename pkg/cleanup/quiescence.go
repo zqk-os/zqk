@@ -180,7 +180,7 @@ func WaitPathQuiescent(ctx context.Context, root string, quietWindow time.Durati
 // ProbeSQLiteUnlocked implements Gate 4 lock-probe readiness using
 // PRAGMA busy_timeout=0 and BEGIN IMMEDIATE. Callers must supply a DB opened
 // with a SQLite driver; a busy result is wrapped as ErrSQLiteBusy.
-func ProbeSQLiteUnlocked(ctx context.Context, db *sql.DB) error {
+func ProbeSQLiteUnlocked(ctx context.Context, db *sql.DB) (probeErr error) {
 	if db == nil {
 		return errfmt.Errorf("%s", errNilSQLiteDB)
 	}
@@ -191,7 +191,11 @@ func ProbeSQLiteUnlocked(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return errfmt.Errorf("%w: %v", ErrSQLiteBusy, err)
 	}
-	defer func() { _ = conn.Close() }()
+	defer func() {
+		if cerr := conn.Close(); cerr != nil && probeErr == nil {
+			probeErr = cerr
+		}
+	}()
 
 	if _, err := conn.ExecContext(ctx, pragmaBusyTimeout); err != nil {
 		return errfmt.Errorf("%w: %v", ErrSQLiteBusy, err)
