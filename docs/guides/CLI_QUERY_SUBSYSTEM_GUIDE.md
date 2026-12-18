@@ -201,7 +201,12 @@ Each `operators[]` entry identifies a `PhysicalPlan` node and may carry runtime 
 | `rows` | Rows attributed to that operator (present only when attributable) |
 | `elapsed_ms` | Operator wall time in ms (present only when attributable) |
 
-Measured attribution today attaches root `rows_returned` / `elapsed_ms` to the plan's **SeedOperator** (`IndexSeek` or `KindScan` leaf that seeds execution). Other operators keep `op_type` / `id` only. When no SeedOperator is present (for example Project-rooted plans), every operator omits numeric actuals.
+Measured attribution today attaches root `rows_returned` / `elapsed_ms` to:
+
+- the plan's **SeedOperator** (`IndexSeek` or `KindScan` leaf that seeds execution), and
+- an **instrumentable non-seed root** when the root is `EdgeExpand` or `Filter` (observed output equals the root aggregate).
+
+Other operators (including non-root `Filter`/`Project` children) keep `op_type` / `id` only until intermediate counters exist. When neither a SeedOperator nor an instrumentable non-seed root is present (for example Project-rooted plans), every operator omits numeric actuals.
 
 Attribution is fail-closed: `op_type` / `id` may appear without stats, but rows/elapsed are never fabricated or estimated when measurement is missing. Root `rows_returned` / `elapsed_ms` remain present even when `operators` is omitted or partial. Zero-match queries still return plan + root stats with `rows_returned: 0`. Cannot combine with `--explain`, `--interactive`, `--visualize`, or `--format visual`. Compose with `--format stream` / `envelope` for portable headers (see below).
 
@@ -219,7 +224,7 @@ The first NDJSON frame remains `frame_type=header` and embeds ExplainAnalyzeRepo
 |---|---|
 | `physical_plan` | QueryPlanner `PhysicalPlan` |
 | `rows_returned` / `elapsed_ms` | Root runtime aggregates |
-| `operators` | Same `operators[]` as batch `--explain-analyze` (`op_type`, `id`; measured `rows`/`elapsed_ms` on SeedOperator when attributable) |
+| `operators` | Same `operators[]` as batch `--explain-analyze` (`op_type`, `id`; measured `rows`/`elapsed_ms` on SeedOperator and instrumentable EdgeExpand/Filter roots when attributable) |
 
 Plain `--format stream` and `--explain --format stream` omit `operators`. Chunk/trailer frames are unchanged; EOS integrity still requires `EOS_FINALIZED`. Parse, plan, or execution failures fail closed with no header and no orphan chunks.
 
