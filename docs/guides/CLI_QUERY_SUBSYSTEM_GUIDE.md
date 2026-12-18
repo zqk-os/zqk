@@ -24,6 +24,7 @@ The `zqk query` command suite supports batch declarative execution, pipeline std
 | `zqk query --format json "..."` | JSON Projection | Serializes query result rows, headers, and metadata as structured JSON for programmatic consumption. |
 | `zqk query --format stream "..."` | Portable Envelope Stream | Emits NDJSON header/chunk/trailer frames with bounded-buffer backpressure and `EOS_FINALIZED` integrity (see `docs/specs/SPEC-ZPARQL-RESULT-STREAMING.md`). |
 | `zqk query --visualize "..."` / `zqk query viz` | Graph Path View | Formats query results as visual ASCII edge path trees illustrating multi-hop node relationships. |
+| `zqk query --explain "..."` | Plan Projection | Emits the QueryPlanner `PhysicalPlan` (operators, `IndexSeekUsed`, `PushdownDone`, Filters) without treating rows as the primary product. |
 | `zqk query -i` / `zqk query repl` | Interactive REPL | Starts a stateful, interactive query console with command history, schema inspection, and auto-refresh. |
 
 ### Command Flags & Options
@@ -33,7 +34,8 @@ The query subsystem exposes the following flags:
 | Flag | Short | Default | Description |
 |---|---|---|---|
 | `--file` | `-f` | `""` | Path to file containing ZPARQL query (or `-` for stdin). |
-| `--format` | | `table` | Output format: `table`, `json`, `yaml`, `visual`, `stream`. |
+| `--format` | | `table` | Output format: `table`, `json`, `yaml`, `visual`, `stream` (plan projection uses `--explain`; see below). |
+| `--explain` | | `false` | Project the indexed physical plan (`PhysicalPlan`) for the parsed AST; fail-closed if planning fails. |
 | `--interactive` | `-i` | `false` | Start interactive ZPARQL REPL console. |
 | `--visualize` | | `false` | Format query results as graph edge path visualization. |
 | `--output` | `-o` | `""` | Write output to specified file path. |
@@ -124,6 +126,40 @@ ZPARQL **MUST** push equality property filters into KindScan/IndexSeek seeds so 
 4. **Operator expectation:** Prefer inline equality on the seed kind/id pattern when early pruning matters; keep complex boolean logic in `WHERE` knowing residuals may run later.
 
 Normative binding: [ADR: Indexed QueryPlanner CLI Contract](../architecture/ADR_ZPARQL_INDEXED_QUERY_PLANNER_CLI_CONTRACT.md) and `SPEC-ZPARQL-INDEXED-QUERY-PLANNER`.
+
+## `--explain` Physical Plan Projection
+
+Operators and agents inspect indexed physical plans with `--explain` so IndexSeek / KindScan / pushdown choices are visible without reading Go sources:
+
+```bash
+zqk query --explain 'MATCH (b:backlog_item {id: "BLI-DEMO-001"}) RETURN b.id, b.title'
+zqk query --explain -f json 'MATCH (g:goal) WHERE g.status == "active" RETURN g.id'
+```
+
+`zqk query --help` lists `--explain` alongside other query flags (help-golden parity).
+
+### Fields operators see
+
+The projection is the QueryPlanner `PhysicalPlan` (JSON keys shown):
+
+| Field | Meaning |
+|---|---|
+| `root` / operators | Tree of physical ops: **`IndexSeek`**, **`KindScan`**, **`EdgeExpand`**, plus optional Filter/Project nodes |
+| `root.target_kind` | Kind bound on a KindScan (or expand target) |
+| `root.filters` / child `filters` | Equality predicates pushed into the seed seek/scan |
+| `index_seek_used` (`IndexSeekUsed`) | **true** when the seed resolved via concrete id IndexSeek |
+| `pushdown_done` (`PushdownDone`) | **true** when one or more property predicates were attached to that seed |
+| `total_cost` | Planner cost estimate for the selected tree |
+
+Id-bound seeds typically show `index_seek_used: true` with an `IndexSeek` leaf (often under `EdgeExpand`). Kind-only seeds show `KindScan` and `index_seek_used: false`. Empty result sets still emit plan metadata when planning succeeds.
+
+### Fail-closed boundaries
+
+1. **Parse / kind validation errors** fail before plan projection (same diagnostics as normal `zqk query`).
+2. **Planning failures** fail closed: no partial plan payload, non-zero exit (no silent fallback to an executor-only story).
+3. Prefer `--explain` when debugging unexpected full-kind scans or missing pushdown; use ordinary `--format` when you need rows.
+
+Normative binding: [ADR: Indexed QueryPlanner CLI Contract](../architecture/ADR_ZPARQL_INDEXED_QUERY_PLANNER_CLI_CONTRACT.md), `SPEC-ZPARQL-QUERY-PLANNER`, `SPEC-ZPARQL-INDEXED-QUERY-PLANNER`.
 
 ## Architectural Lifecycle Stages
 
@@ -270,11 +306,12 @@ The Query Subsystem adheres to fail-closed error handling semantics:
 | Error Condition | CLI Exit Code | Handling Behavior |
 |---|---|---|
 | Query Syntax Error | `1` | Reports parse failure with exact line and column numbers. |
+| Query Planning Failure (`--explain` or execute) | `1` | Fails closed; does not emit a partial physical plan. |
 | Missing Query Argument | `1` | Fails closed with syntax hints and usage instructions. |
 | Non-Existent Input File | `1` | Reports file not found error before storage traversal. |
 | Stdin Read Error | `1` | Fails closed if stream terminates unexpectedly. |
 | Canceled Context | `1` | Cleanly aborts execution without corrupting graph index. |
-| Clean Execution (0 or N rows) | `0` | Returns tabular, JSON, or visual output cleanly. |
+| Clean Execution (0 or N rows) | `0` | Returns tabular, JSON, visual, or `--explain` plan output cleanly. |
 
 ---
 
