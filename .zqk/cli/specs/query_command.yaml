@@ -20,6 +20,10 @@ flags:
     type: string
     default: "table"
     description: Output format (table, json, yaml, stream)
+  - name: explain
+    type: bool
+    default: "false"
+    description: Emit the QueryPlanner physical plan (operators, IndexSeekUsed, PushdownDone, Filters) as JSON
 help:
   examples:
     - comment: "Find all planned backlog items"
@@ -30,6 +34,8 @@ help:
       command: "%s query --file query.zparql -f json"
     - comment: "Stream portable result envelopes with backpressure"
       command: "%s query --format stream \"MATCH (b:backlog_item) RETURN b.id, b.title;\""
+    - comment: "Project the indexed physical plan for a ZPARQL query"
+      command: "%s query --explain \"MATCH (b:backlog_item {id: 'BLI-1'}) WHERE b.status == 'planned' RETURN b.id;\""
 common_flags: false
 requires_storage: false
 requires_session: false
