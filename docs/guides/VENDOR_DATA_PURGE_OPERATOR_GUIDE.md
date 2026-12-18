@@ -74,6 +74,24 @@ classification; this table is the operator checklist. Full map:
 - never-unlink: `.credentials.json`, `~/.claude.json` file itself,
   `settings.json`, `CLAUDE.md`, `skills/`, `agents/`, `plugins/`
 
+## Quiescence protocol
+
+Do not wipe solely after parent CLI `cmd.Wait()`. Mutation requires all four
+gates (details in the spec):
+
+1. **Gate 1 (process-group drain):** workers spawned with `Setpgid`; confirm
+   process-group gone (`ESRCH` on `-pgid`).
+2. **Gate 2 (targeted agent FD scan):** no `agy` / `language_server` /
+   `Antigravity` / `cursor-agent` / `Cursor` / `claude` PID holds an open FD
+   under the target tree (inspect agent PIDs only — avoid slow `lsof +D`).
+3. **Gate 3 (WAL-aware stability):** zero byte delta across ~500ms and latest
+   `mtime` including `-wal`, `-shm`, `.lock`, `.jsonl` older than the quiet
+   window (≥3s). Checking only `store.db` mtime misclassifies live WAL writers.
+4. **Gate 4 (lock probe):** `_busy_timeout=0` + `BEGIN IMMEDIATE` before shared
+   SQLite scrub, or same-volume atomic rename readiness for disposable trees.
+
+Hot WAL/sidecar trees and open agent FDs fail closed — abort and retry later.
+
 ## Headless Claude workers
 
 Prefer `--no-session-persistence` when spawning headless Claude workers so
