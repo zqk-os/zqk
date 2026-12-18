@@ -75,6 +75,7 @@ func TestSystemHelpDeclutter_VisibilityAndBackwardsCompatibility(t *testing.T) {
 		"generate-agent-configs",
 		"clean-branches",
 		"disk-usage",
+		"vendor-purge",
 	}
 	for _, name := range hiddenInternal {
 		found, _, err := sysCmd.Find([]string{name})

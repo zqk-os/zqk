@@ -27,6 +27,7 @@ The `zqk system` parent command (with persistent flag `--allow-degraded` to allo
 | `zqk system quickstart` | Onboarding | Guided first-run environment and kernel onboarding check (alias: `quick-start`) | `-f, --format text\|json\|yaml` |
 | `zqk system start-here` | Onboarding | Interactive walkthrough of object-first operational philosophy | None |
 | `zqk system resource-hygiene` | Storage & OS Hygiene | Reaps stale locks, orphaned temps/processes, scorecards, aged logs, and metric chunks | `--dry-run`, `--reap-locks`, `--reap-temp`, `--reap-processes`, `--reap-scorecards`, `--reap-metrics`, `--enforce-retention`, `-f text\|json\|yaml` |
+| `zqk system vendor-purge` | Vendor Session Hygiene | Dry-run planner for Antigravity/Cursor/Claude disposable paths; lists preserved vs candidates; fail-closed on unknown vendor | `--dry-run`, `--vendor`, `--os`, `--home`, `-f json\|yaml` |
 | `zqk system vet-config` | Configuration Vetting | Asserts project configuration, brand settings, and storage roots | None |
 | `zqk system check-policy` | Policy Compliance | Verifies repository policy compliance against kernel policies | `-f json\|yaml` |
 | `zqk system validate` | Schema Validation | Validates one or more kernel objects against their schemas | `<id...>` |
