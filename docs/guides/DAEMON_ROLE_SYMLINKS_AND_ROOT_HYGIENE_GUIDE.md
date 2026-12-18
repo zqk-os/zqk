@@ -72,9 +72,15 @@ Do not replace a role symlink with a second compiled binary copy; keep one regul
 
 ## 5. Root Artifact Hygiene Sweep
 
-Coverage profiles, package test binaries, and ad-hoc archives often land in the **project root** during local verification (`coverage.out`, `pkg.test`, `bundle.tar.gz`). Maintenance and doctor paths sweep those stale **untracked** root artifacts so they do not accumulate across agent worktrees.
+Coverage profiles, package test binaries, and ad-hoc archives often land in the **project root** during local verification (`coverage.out`, `pkg.test`, `bundle.tar.gz`). `maintenance.SweepRootArtifacts` removes those stale **untracked** root files during `zqk system resource-hygiene` (enabled by default) and `zqk system doctor --fix`.
 
-### Sweep targets (project root only)
+```bash
+zqk system resource-hygiene --dry-run -f yaml   # preview root artifact removals
+zqk system resource-hygiene                     # reap locks/temps + root artifacts
+zqk system doctor --fix                        # includes the same sweep path
+```
+
+### Sweep targets (project root only, non-recursive)
 
 - `*.out` — coverage and tool dump files
 - `*.test` — Go package test binaries left after `go test -c`
@@ -82,11 +88,12 @@ Coverage profiles, package test binaries, and ad-hoc archives often land in the 
 
 ### Negative boundaries (must never delete)
 
-- Git-**tracked** files of any extension
-- Active `bin/` product binaries and role **symlinks**
-- Paths outside the project root
+- Git-**tracked** root files (skipped when the index says tracked)
+- Anything under `bin/` (product binaries and role symlinks)
+- Symlinks / non-regular root nodes
+- Fail-closed no-op when git tracking cannot be resolved
 
-Always prefer a dry-run / doctor inspection pass before destructive cleanup when operating on a dirty worktree. Related `.zqk` lock/temp retention remains under `zqk system resource-hygiene` (see [Resource Hygiene Guide](./RESOURCE_HYGIENE_AND_LEAK_DETECTION_GUIDE.md)).
+Deep invariant notes: [Root Artifact Maintenance Sweep](../architecture/ROOT_ARTIFACT_MAINTENANCE_SWEEP.md). Companion `.zqk` lock/temp retention: [Resource Hygiene Guide](./RESOURCE_HYGIENE_AND_LEAK_DETECTION_GUIDE.md).
 
 ---
 
@@ -97,6 +104,7 @@ Always prefer a dry-run / doctor inspection pass before destructive cleanup when
 | `pkg/brand` | Role differentiator names and suffix stripping |
 | `pkg/scheduler/hostservice` | Service role symlink ensure + daemon binary resolution |
 | `pkg/mcp` | MCP role symlink ensure + process basename invariant |
-| `zqk system resource-hygiene` | `.zqk` lock/temp/log retention (companion hygiene) |
+| `pkg/maintenance` | `SweepRootArtifacts` root `*.out`/`*.test`/`*.tar.gz` cleanup |
+| `zqk system resource-hygiene` | Lock/temp retention + default root artifact sweep |
 | [Branding Guide](./BRANDING_SUBSYSTEM_GUIDE.md) | Channel/role normalization deep dive |
 | [CLI Daemon Guide](./CLI_DAEMON_SUBSYSTEM_GUIDE.md) | Overseer supervision taxonomy |
