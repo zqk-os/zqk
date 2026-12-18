@@ -10,7 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
-func seedListEpicFixture(t *testing.T, provider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, epicID, title string, planRefs []string) {
+func seedListEpicBoundaryFixture(t *testing.T, provider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, epicID, title string, planRefs []string) {
 	t.Helper()
 	obj := map[string]any{
 		objects.FieldKeyID:     epicID,
@@ -32,7 +32,7 @@ func TestInProcess_List_EpicFlag_Boundaries(t *testing.T) {
 
 	ctx := stdctx.Background()
 	emptyEpic := "EPC-LIST-BOUND-EMPTY"
-	seedListEpicFixture(t, provider, secCtx, emptyEpic, "Boundary Empty Epic", nil)
+	seedListEpicBoundaryFixture(t, provider, secCtx, emptyEpic, "Boundary Empty Epic", nil)
 
 	orphanPlan := "PRI-LIST-EPIC-ORPHAN"
 	seedListPlanFixture(t, provider, secCtx, orphanPlan, "Orphan Plan Not On Epic")
