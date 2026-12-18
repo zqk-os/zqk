@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/process"
 	strutil "github.com/zqk-os/zqk/pkg/stringutil"
@@ -40,6 +43,7 @@ type DaemonLock struct {
 	ProjectRoot string
 	LockPath    string
 	PID         int
+	mu          sync.Mutex
 	file        *fileutil.File
 }
 
@@ -176,35 +180,121 @@ func AcquireDaemonLock(projectRoot string, daemonName string) (*DaemonLock, erro
 	}, nil
 }
 
-// openAndFlockForProject opens lockPath and acquires a non-blocking exclusive flock.
-// If an existing lock is held by a foreign project (e.g. hardlinked or copied lock),
-// it unlinks the foreign lock file and re-acquires cleanly on a new inode.
-func openAndFlockForProject(lockPath, cleanRoot, cleanName string) (*fileutil.File, error) {
-	f, err := fileutil.OpenFile(lockPath, fileutil.O_CREATE|fileutil.O_RDWR, paths.FilePerm644)
-	if err != nil {
-		return nil, fmt.Errorf("failed to open daemon lock file %s: %w", lockPath, err)
+func closeLockFile(f *fileutil.File) {
+	if f == nil {
+		return
 	}
-
-	flockErr := syscallutil.FileFlock(f, syscallutil.LockEx|syscallutil.LockNB)
-	if flockErr == nil {
-		return f, nil
-	}
-
-	meta := parseLockMetadata(f)
 	if closeErr := f.Close(); closeErr != nil {
-		// file close error during lock inspection
+		logging.LogSwallowedError(closeErr)
+	}
+}
+
+func unlockAndCloseLockFile(f *fileutil.File) {
+	if f == nil {
+		return
+	}
+	if unlockErr := syscallutil.FileFlock(f, syscallutil.LockUn); unlockErr != nil {
+		logging.LogSwallowedError(unlockErr)
+	}
+	closeLockFile(f)
+}
+
+// openAndFlockForProject opens lockPath and acquires a non-blocking exclusive flock,
+// verifying inode identity so a concurrent Release() unlink never causes split-inode
+// two-owners races. If an existing lock is held by a foreign project (e.g. hardlinked
+// or copied lock), a coordinator lock serializes unlinking the foreign inode before
+// re-acquiring on a fresh local inode.
+func openAndFlockForProject(lockPath, cleanRoot, cleanName string) (*fileutil.File, error) {
+	const maxInodeRetries = 64
+	coordPath := lockPath + ".reclaim"
+
+	for range maxInodeRetries {
+		f, err := fileutil.OpenFile(lockPath, fileutil.O_CREATE|fileutil.O_RDWR, paths.FilePerm644)
+		if err != nil {
+			return nil, fmt.Errorf("failed to open daemon lock file %s: %w", lockPath, err)
+		}
+
+		flockErr := syscallutil.FileFlock(f, syscallutil.LockEx|syscallutil.LockNB)
+		if flockErr == nil {
+			if fileutil.SameInode(lockPath, f) {
+				return f, nil
+			}
+			// Lock file was unlinked by a concurrent Release/reclaim before/as we locked it;
+			// release this orphaned inode and retry on the live path.
+			unlockAndCloseLockFile(f)
+			runtime.Gosched()
+			continue
+		}
+
+		// If the inode was already unlinked by a releasing holder, retry on the fresh path.
+		if !fileutil.SameInode(lockPath, f) {
+			closeLockFile(f)
+			runtime.Gosched()
+			continue
+		}
+
+		meta := parseLockMetadata(f)
+		closeLockFile(f)
+
+		if !IsForeignLock(meta.ProjectRoot, cleanRoot) {
+			return nil, &ErrDaemonAlreadyRunning{
+				DaemonName:  cleanName,
+				ProjectRoot: cleanRoot,
+				PID:         meta.PID,
+				LockPath:    lockPath,
+			}
+		}
+
+		// Lock belongs to a foreign project root: serialize replacement under a short-lived
+		// coordinator lock so concurrent contenders never unlink each other's fresh local inode.
+		coord, ok := syscallutil.AcquireCoordinatorLock(coordPath, paths.FilePerm600)
+		if !ok {
+			// Another contender is actively replacing the foreign lock; yield and observe it.
+			runtime.Gosched()
+			continue
+		}
+		f2, replaceErr := replaceForeignLockCoordinated(lockPath, cleanRoot, cleanName)
+		syscallutil.ReleaseCoordinatorLock(coordPath, coord)
+		if replaceErr != nil {
+			return nil, replaceErr
+		}
+		if f2 != nil {
+			return f2, nil
+		}
+		runtime.Gosched()
 	}
 
-	if !IsForeignLock(meta.ProjectRoot, cleanRoot) {
+	return nil, fmt.Errorf("failed to acquire stable inode for daemon lock %s after %d attempts", lockPath, maxInodeRetries)
+}
+
+func replaceForeignLockCoordinated(lockPath, cleanRoot, cleanName string) (*fileutil.File, error) {
+	cur, err := fileutil.OpenFile(lockPath, fileutil.O_CREATE|fileutil.O_RDWR, paths.FilePerm644)
+	if err != nil {
+		return nil, fmt.Errorf("failed to inspect foreign daemon lock file %s: %w", lockPath, err)
+	}
+	if flockErr := syscallutil.FileFlock(cur, syscallutil.LockEx|syscallutil.LockNB); flockErr == nil {
+		if fileutil.SameInode(lockPath, cur) {
+			return cur, nil
+		}
+		unlockAndCloseLockFile(cur)
+		return nil, nil
+	}
+
+	curMeta := parseLockMetadata(cur)
+	stillSame := fileutil.SameInode(lockPath, cur)
+	closeLockFile(cur)
+	if !stillSame {
+		return nil, nil
+	}
+	if !IsForeignLock(curMeta.ProjectRoot, cleanRoot) {
 		return nil, &ErrDaemonAlreadyRunning{
 			DaemonName:  cleanName,
 			ProjectRoot: cleanRoot,
-			PID:         meta.PID,
+			PID:         curMeta.PID,
 			LockPath:    lockPath,
 		}
 	}
 
-	// Lock belongs to a foreign project root: unlink and acquire a fresh local lock file.
 	if remErr := fileutil.Remove(lockPath); remErr != nil && !fileutil.IsNotExist(remErr) {
 		return nil, fmt.Errorf("failed to replace foreign daemon lock file %s: %w", lockPath, remErr)
 	}
@@ -214,15 +304,17 @@ func openAndFlockForProject(lockPath, cleanRoot, cleanName string) (*fileutil.Fi
 	}
 	if flockErr2 := syscallutil.FileFlock(f2, syscallutil.LockEx|syscallutil.LockNB); flockErr2 != nil {
 		existingMeta := parseLockMetadata(f2)
-		if closeErr := f2.Close(); closeErr != nil {
-			// file close error during error exit
-		}
+		closeLockFile(f2)
 		return nil, &ErrDaemonAlreadyRunning{
 			DaemonName:  cleanName,
 			ProjectRoot: cleanRoot,
 			PID:         existingMeta.PID,
 			LockPath:    lockPath,
 		}
+	}
+	if !fileutil.SameInode(lockPath, f2) {
+		unlockAndCloseLockFile(f2)
+		return nil, nil
 	}
 	return f2, nil
 }
@@ -247,19 +339,29 @@ func writeLockMetadata(f *fileutil.File, pid int, daemonName, projectRoot string
 }
 
 // Release unlocks and cleans up the daemon lock file.
+// It removes LockPath BEFORE releasing flock (and only if LockPath still resolves
+// to the held inode) so a concurrent acquirer cannot lock the old inode and then
+// have its live lock file unlinked underneath it.
 func (l *DaemonLock) Release() error {
-	if l == nil || l.file == nil {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.file == nil {
 		return nil
 	}
 	var firstErr error
+	if fileutil.SameInode(l.LockPath, l.file) {
+		if remErr := fileutil.Remove(l.LockPath); remErr != nil && !fileutil.IsNotExist(remErr) {
+			firstErr = remErr
+		}
+	}
 	if unlockErr := syscallutil.FileFlock(l.file, syscallutil.LockUn); unlockErr != nil && firstErr == nil {
 		firstErr = unlockErr
 	}
 	if closeErr := l.file.Close(); closeErr != nil && firstErr == nil {
 		firstErr = closeErr
-	}
-	if remErr := fileutil.Remove(l.LockPath); remErr != nil && !fileutil.IsNotExist(remErr) && firstErr == nil {
-		firstErr = remErr
 	}
 	l.file = nil
 	return firstErr
@@ -304,35 +406,37 @@ func IsDaemonRunning(projectRoot string, daemonName string) (bool, int, error) {
 		return false, 0, nil
 	}
 	lockPath := LockFilePath(projectRoot, daemonName)
-	if _, err := fileutil.Stat(lockPath); err != nil {
-		return false, 0, nil
-	}
+	const maxProbeRetries = 4
+	for range maxProbeRetries {
+		if _, err := fileutil.Stat(lockPath); err != nil {
+			return false, 0, nil
+		}
 
-	f, err := fileutil.OpenFile(lockPath, fileutil.O_RDWR, 0)
-	if err != nil {
-		f, err = fileutil.OpenFile(lockPath, fileutil.O_RDONLY, 0)
+		f, err := fileutil.OpenFile(lockPath, fileutil.O_RDWR, 0)
 		if err != nil {
-			return false, 0, nil
+			f, err = fileutil.OpenFile(lockPath, fileutil.O_RDONLY, 0)
+			if err != nil {
+				return false, 0, nil
+			}
 		}
-	}
-	defer func() {
-		if closeErr := f.Close(); closeErr != nil {
-			// file close error on read-only status probe
-		}
-	}()
 
-	if err := syscallutil.FileFlock(f, syscallutil.LockEx|syscallutil.LockNB); err != nil {
-		// Advisory lock is held by a live process: verify it belongs to this project root.
-		meta := parseLockMetadata(f)
-		if IsForeignLock(meta.ProjectRoot, projectRoot) {
-			return false, 0, nil
+		if err := syscallutil.FileFlock(f, syscallutil.LockEx|syscallutil.LockNB); err != nil {
+			// Advisory lock is held by a live process: verify it is still the live inode and belongs to this project root.
+			same := fileutil.SameInode(lockPath, f)
+			meta := parseLockMetadata(f)
+			closeLockFile(f)
+			if !same {
+				continue
+			}
+			if IsForeignLock(meta.ProjectRoot, projectRoot) {
+				return false, 0, nil
+			}
+			return true, meta.PID, nil
 		}
-		return true, meta.PID, nil
-	}
 
-	// Lock was acquired -> no active daemon holding it
-	if unlockErr := syscallutil.FileFlock(f, syscallutil.LockUn); unlockErr != nil {
-		// unlock failure on cleanup
+		// Lock was acquired -> no active daemon holding it
+		unlockAndCloseLockFile(f)
+		return false, 0, nil
 	}
 	return false, 0, nil
 }

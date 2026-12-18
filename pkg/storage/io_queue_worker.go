@@ -15,14 +15,30 @@ import (
 func (q *ioQueue) startWorker() {
 	defer func() {
 		q.workerRunning.Store(0)
+		if len(q.operations) > 0 && q.ctx.Err() == nil {
+			q.wakeWorkerIfNeeded()
+		}
 		// Note: wg.Done() is called by goroutinelabels.WithWaitGroup() on goroutine exit
 	}()
 
-	batch := make([]*IOOperation, 0, q.batchSize)
-	batchTicker := time.NewTicker(q.batchTimeout)
+	batchSize := q.batchSize
+	if batchSize <= 0 {
+		batchSize = DefaultIOQueueConfig().BatchSize
+	}
+	batchTimeout := q.batchTimeout
+	if batchTimeout <= 0 {
+		batchTimeout = DefaultIOQueueConfig().BatchTimeout
+	}
+	idleTimeout := q.idleTimeout
+	if idleTimeout <= 0 {
+		idleTimeout = DefaultIOQueueConfig().IdleTimeout
+	}
+
+	batch := make([]*IOOperation, 0, batchSize)
+	batchTicker := time.NewTicker(batchTimeout)
 	defer batchTicker.Stop()
 
-	idleTicker := time.NewTicker(q.idleTimeout)
+	idleTicker := time.NewTicker(idleTimeout)
 	defer idleTicker.Stop()
 
 	lastWorkTime := time.Now()
@@ -30,36 +46,38 @@ func (q *ioQueue) startWorker() {
 	for {
 		select {
 		case <-q.ctx.Done():
-			// Process any remaining operations before shutdown
-			if len(batch) > 0 {
-				q.processBatch(batch)
-			}
+			// Drain any remaining operations from q.operations before setting workerRunning=0
+			q.drainAndProcessRemaining(batch, batchSize)
 			return
 
-		case op := <-q.operations:
+		case op, ok := <-q.operations:
+			if !ok {
+				if len(batch) > 0 {
+					q.processBatch(batch)
+				}
+				return
+			}
 			// New work arrived - reset idle timer
 			q.queueDepth.Add(-1)
 			lastWorkTime = time.Now()
 			idleTicker.Stop()
-			idleTicker.Reset(q.idleTimeout)
+			idleTicker.Reset(idleTimeout)
 
 			batch = append(batch, op)
-			if len(batch) >= q.batchSize {
+			if len(batch) >= batchSize {
 				// Batch is full - process immediately
 				q.processBatch(batch)
 				batch = batch[:0]
 				batchTicker.Stop()
-				batchTicker.Reset(q.batchTimeout)
+				batchTicker.Reset(batchTimeout)
 			}
 
 		case <-batchTicker.C:
 			// Batch timeout reached - process current batch
 			// CRITICAL: Check context FIRST - it may have been cancelled while we were waiting
 			if q.ctx.Err() != nil {
-				// Context cancelled - process any pending batch and exit
-				if len(batch) > 0 {
-					q.processBatch(batch)
-				}
+				// Context cancelled - drain any pending operations and exit
+				q.drainAndProcessRemaining(batch, batchSize)
 				return
 			}
 			if len(batch) > 0 {
@@ -72,28 +90,53 @@ func (q *ioQueue) startWorker() {
 			// Idle timeout reached - check if we should shut down
 			// CRITICAL: Check context FIRST - it may have been cancelled while we were waiting
 			if q.ctx.Err() != nil {
-				// Context cancelled - process any pending batch and exit
-				if len(batch) > 0 {
-					q.processBatch(batch)
-				}
+				// Context cancelled - drain any pending operations and exit
+				q.drainAndProcessRemaining(batch, batchSize)
 				return
 			}
 			queueSize := len(q.operations)
 			if queueSize == 0 && len(batch) == 0 {
 				idleDuration := time.Since(lastWorkTime)
-				if idleDuration >= q.idleTimeout {
+				if idleDuration >= idleTimeout {
 					// Been idle long enough - shut down worker (on-demand pattern)
 					return
 				}
 				// Not idle long enough yet - reset timer
 				idleTicker.Stop()
-				idleTicker.Reset(q.idleTimeout - idleDuration)
+				idleTicker.Reset(idleTimeout - idleDuration)
 			} else {
 				// There's work - reset idle timer
 				lastWorkTime = time.Now()
 				idleTicker.Stop()
-				idleTicker.Reset(q.idleTimeout)
+				idleTicker.Reset(idleTimeout)
 			}
+		}
+	}
+}
+
+// drainAndProcessRemaining drains all remaining operations from q.operations and
+// processes them in batches before the worker exits on shutdown.
+func (q *ioQueue) drainAndProcessRemaining(batch []*IOOperation, batchSize int) {
+	for {
+		select {
+		case op, ok := <-q.operations:
+			if !ok {
+				if len(batch) > 0 {
+					q.processBatch(batch)
+				}
+				return
+			}
+			q.queueDepth.Add(-1)
+			batch = append(batch, op)
+			if batchSize > 0 && len(batch) >= batchSize {
+				q.processBatch(batch)
+				batch = batch[:0]
+			}
+		default:
+			if len(batch) > 0 {
+				q.processBatch(batch)
+			}
+			return
 		}
 	}
 }

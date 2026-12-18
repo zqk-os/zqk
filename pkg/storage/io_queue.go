@@ -14,7 +14,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage/locknames"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
-	"github.com/zqk-os/zqk/pkg/when"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -105,6 +104,7 @@ type IOQueueManager struct {
 	// tests ignore shutdown to avoid cross-test interference; specific
 	// tests that verify shutdown behavior can enable this flag.
 	testOverride bool
+	isGlobal     bool
 }
 
 var (
@@ -152,10 +152,11 @@ func GetGlobalIOQueueManager(ctx context.Context) *IOQueueManager {
 	globalIOQueueOnce.Do(func() {
 		daemonCtx, cancel := context.WithCancel(context.Background())
 		globalIOQueueManager = &IOQueueManager{
-			queues: make([]*ioQueue, 0),
-			config: DefaultIOQueueConfig(),
-			ctx:    daemonCtx,
-			cancel: cancel,
+			queues:   make([]*ioQueue, 0),
+			config:   DefaultIOQueueConfig(),
+			ctx:      daemonCtx,
+			cancel:   cancel,
+			isGlobal: true,
 		}
 		// Initialize with minimum queues using daemon lifecycle context
 		for i := 0; i < globalIOQueueManager.config.MinQueues; i++ {
@@ -172,10 +173,22 @@ func GetGlobalIOQueueManager(ctx context.Context) *IOQueueManager {
 
 // SetConfig updates the I/O queue manager configuration
 func (m *IOQueueManager) SetConfig(config *IOQueueConfig) {
+	if config == nil {
+		config = DefaultIOQueueConfig()
+	}
 	_ = concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueSetConfig, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		m.config = config
 		return nil
 	})
+}
+
+// effectiveConfigLocked returns the active configuration or defaults if unset.
+// Caller must hold m.mu (read or write).
+func (m *IOQueueManager) effectiveConfigLocked() *IOQueueConfig {
+	if m.config == nil {
+		return DefaultIOQueueConfig()
+	}
+	return m.config
 }
 
 // SetProjectRoot sets the project root for coordination events
@@ -235,8 +248,19 @@ func (m *IOQueueManager) GetStorage() any {
 	return m.storage.Load()
 }
 
-// addQueue creates a new I/O queue and starts its worker
+// addQueue creates a new I/O queue and starts its worker under m.mu write lock.
 func (m *IOQueueManager) addQueue(ctx context.Context) *ioQueue {
+	var queue *ioQueue
+	_ = concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueManagerScaleAdd, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		queue = m.addQueueLocked(ctx)
+		return nil
+	})
+	return queue
+}
+
+// addQueueLocked creates a new I/O queue and starts its worker.
+// Caller must hold m.mu write lock.
+func (m *IOQueueManager) addQueueLocked(ctx context.Context) *ioQueue {
 	parent := m.ctx
 	if parent == nil {
 		parent = ctx
@@ -244,19 +268,38 @@ func (m *IOQueueManager) addQueue(ctx context.Context) *ioQueue {
 	if parent == nil {
 		parent = context.Background()
 	}
+	cfg := m.effectiveConfigLocked()
+	defaults := DefaultIOQueueConfig()
+	maxQueueDepth := cfg.MaxQueueDepth
+	if maxQueueDepth <= 0 {
+		maxQueueDepth = defaults.MaxQueueDepth
+	}
+	batchSize := cfg.BatchSize
+	if batchSize <= 0 {
+		batchSize = defaults.BatchSize
+	}
+	batchTimeout := cfg.BatchTimeout
+	if batchTimeout <= 0 {
+		batchTimeout = defaults.BatchTimeout
+	}
+	idleTimeout := cfg.IdleTimeout
+	if idleTimeout <= 0 {
+		idleTimeout = defaults.IdleTimeout
+	}
+
 	// Derive cancellation context from manager's daemon lifecycle context
 	queueCtx, cancel := context.WithCancel(parent) //nolint:gosec // G118: cancel stored on ioQueue
 	queueID := fmt.Sprintf(ConstMiscIoQueueDD, len(m.queues), time.Now().UnixNano())
 	queue := &ioQueue{
-		operations: make(chan *IOOperation, m.config.MaxQueueDepth),
+		operations: make(chan *IOOperation, maxQueueDepth),
 		// workerRunning and queueDepth start at 0 (default for atomic types)
 		ctx:          queueCtx,
 		cancel:       cancel,
 		wgManager:    NewWaitGroupManager(),
 		queueID:      queueID,
-		batchSize:    m.config.BatchSize,
-		batchTimeout: m.config.BatchTimeout,
-		idleTimeout:  m.config.IdleTimeout,
+		batchSize:    batchSize,
+		batchTimeout: batchTimeout,
+		idleTimeout:  idleTimeout,
 		manager:      m, // Store reference to manager for storage access
 	}
 
@@ -280,76 +323,100 @@ func (m *IOQueueManager) Enqueue(op *IOOperation) error {
 		}
 	}
 
-	// Check if we need to scale up
-	m.checkAndScale()
-
-	// Select queue based on strategy
-	var queue *ioQueue
-	when.When(func() bool { return m.config.Strategy == QueueStrategyGrouped && op.GroupID != emptyValue }).Then(func() {
-		queue = m.selectQueueGrouped(op.GroupID)
-	}).OrElse(func() {
-		queue = m.selectQueueRoundRobin()
-	}).Run()
-
-	// Enqueue operation
-	select {
-	case queue.operations <- op:
-		queue.queueDepth.Add(1)
-		// Wake worker if needed (on-demand pattern)
-		queue.wakeWorkerIfNeeded()
-		return nil
-	default:
-		// Queue is full - try to create new queue if possible
-		if len(m.queues) < m.config.MaxQueues {
-			newQueue := m.addQueue(m.ctx)
-			select {
-			case newQueue.operations <- op:
-				newQueue.queueDepth.Add(1)
-				return nil
-			default:
-				return errfmt.Errorf("I/O queue is full and cannot create new queue")
-			}
+	var enqueueErr error
+	if err := concurrency.RunInLockWithLogger(&m.mu, locknames.LockNameIoQueueGetQueue, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		if (zqkenv.TestRoot().Get() == emptyValue || m.testOverride || !m.isGlobal) && m.ctx != nil && m.ctx.Err() != nil {
+			enqueueErr = errfmt.Errorf("shutdown in progress, cannot enqueue I/O operation")
+			return nil
 		}
-		return errfmt.Errorf("I/O queue is full")
+
+		cfg := m.effectiveConfigLocked()
+		m.checkAndScaleLocked(cfg)
+
+		// Select queue based on strategy
+		var queue *ioQueue
+		if cfg.Strategy == QueueStrategyGrouped && op.GroupID != emptyValue {
+			queue = m.selectQueueGroupedLocked(op.GroupID)
+		} else {
+			queue = m.selectQueueRoundRobinLocked()
+		}
+		if queue == nil {
+			enqueueErr = errfmt.Errorf("I/O queue is full")
+			return nil
+		}
+
+		// Enqueue operation (non-blocking)
+		select {
+		case queue.operations <- op:
+			queue.queueDepth.Add(1)
+			// Wake worker if needed (on-demand pattern)
+			queue.wakeWorkerIfNeeded()
+			return nil
+		default:
+			// Queue is full - try to create new queue if possible
+			if len(m.queues) < cfg.MaxQueues {
+				newQueue := m.addQueueLocked(m.ctx)
+				select {
+				case newQueue.operations <- op:
+					newQueue.queueDepth.Add(1)
+					newQueue.wakeWorkerIfNeeded()
+					return nil
+				default:
+					enqueueErr = errfmt.Errorf("I/O queue is full and cannot create new queue")
+					return nil
+				}
+			}
+			enqueueErr = errfmt.Errorf("I/O queue is full")
+			return nil
+		}
+	}); err != nil {
+		return err
 	}
+	return enqueueErr
 }
 
 // selectQueueRoundRobin selects a queue using round-robin strategy
 func (m *IOQueueManager) selectQueueRoundRobin() *ioQueue {
 	var queue *ioQueue
-	_ = concurrency.RunInRLockOrLog(&m.mu, locknames.LockNameIoQueueManagerSelectRoundRobin, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		if len(m.queues) == 0 {
-			queue = m.addQueue(m.ctx)
-			return nil
-		}
-		queueCount := len(m.queues)
-		if queueCount == 0 {
-			queue = nil
-			return nil
-		}
-		idx := int(m.queueIndex.Add(1))
-		index := idx % queueCount
-		if index < 0 {
-			index += queueCount
-		}
-		queue = m.queues[index]
+	_ = concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueManagerSelectRoundRobin, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		queue = m.selectQueueRoundRobinLocked()
 		return nil
 	})
 	return queue
 }
 
+// selectQueueRoundRobinLocked selects a queue using round-robin strategy.
+// Caller must hold m.mu write lock.
+func (m *IOQueueManager) selectQueueRoundRobinLocked() *ioQueue {
+	if len(m.queues) == 0 {
+		return m.addQueueLocked(m.ctx)
+	}
+	queueCount := len(m.queues)
+	idx := int(m.queueIndex.Add(1))
+	index := idx % queueCount
+	if index < 0 {
+		index += queueCount
+	}
+	return m.queues[index]
+}
+
 // selectQueueGrouped selects a queue based on group ID (consistent hashing)
 func (m *IOQueueManager) selectQueueGrouped(groupID string) *ioQueue {
-	var queueCount int
-	err := concurrency.RunInRLockWithLogger(&m.mu, locknames.LockNameIoQueueGetQueue, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		queueCount = len(m.queues)
+	var queue *ioQueue
+	if err := concurrency.RunInLockWithLogger(&m.mu, locknames.LockNameIoQueueGetQueue, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		queue = m.selectQueueGroupedLocked(groupID)
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		return nil
 	}
-	if queueCount == 0 {
-		return m.addQueue(m.ctx)
+	return queue
+}
+
+// selectQueueGroupedLocked selects a queue based on group ID (consistent hashing).
+// Caller must hold m.mu write lock.
+func (m *IOQueueManager) selectQueueGroupedLocked(groupID string) *ioQueue {
+	if len(m.queues) == 0 {
+		return m.addQueueLocked(m.ctx)
 	}
 	// Simple hash-based selection (bytes avoid gosec G115 on rune→uint32)
 	hash := uint32(0)
@@ -362,30 +429,23 @@ func (m *IOQueueManager) selectQueueGrouped(groupID string) *ioQueue {
 
 // checkAndScale checks queue depths and creates new queues if needed
 func (m *IOQueueManager) checkAndScale() {
-	var needsScale bool
-	var maxQueues int
-	_ = concurrency.RunInRLockOrLog(&m.mu, locknames.LockNameIoQueueManagerCheckScale, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		if len(m.queues) >= m.config.MaxQueues {
-			return nil
-		}
-		maxQueues = m.config.MaxQueues
-		for _, queue := range m.queues {
-			depth := queue.queueDepth.Load()
-			if depth > int64(m.config.MaxQueueDepth) {
-				needsScale = true
-				break
-			}
-		}
+	_ = concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueManagerCheckScale, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		m.checkAndScaleLocked(m.effectiveConfigLocked())
 		return nil
 	})
+}
 
-	if needsScale {
-		_ = concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueManagerScaleAdd, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-			if len(m.queues) < maxQueues {
-				m.addQueue(m.ctx)
-			}
-			return nil
-		})
+// checkAndScaleLocked checks queue depths and creates a new queue if needed.
+// Caller must hold m.mu write lock.
+func (m *IOQueueManager) checkAndScaleLocked(cfg *IOQueueConfig) {
+	if len(m.queues) >= cfg.MaxQueues {
+		return
+	}
+	for _, queue := range m.queues {
+		if queue.queueDepth.Load() > int64(cfg.MaxQueueDepth) {
+			m.addQueueLocked(m.ctx)
+			return
+		}
 	}
 }
 

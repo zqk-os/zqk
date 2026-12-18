@@ -15,7 +15,9 @@ func setRunWrapperProcessGroup(cmd sysProcAttrSetter) {
 	_ = cmd
 }
 
-func killPID(pid int, sig syscall.Signal) error {
+// killPID signals a process on Windows. Package-level var mirrors the unix hook so F-CONC-011
+// tests can swap the implementation under -race without build-tag forks in test files.
+var killPID = func(pid int, sig syscall.Signal) error {
 	_ = sig
 	p, err := os.FindProcess(pid)
 	if err != nil {
