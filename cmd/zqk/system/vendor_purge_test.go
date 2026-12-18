@@ -108,20 +108,16 @@ func TestVendorPurgeCmd_LivePurgeFailClosed(t *testing.T) {
 	assert.Contains(t, err.Error(), "dry-run")
 }
 
-// TestVendorPurgeOperatorGuide_POLDOC001 seals operator docs: guide on disk, INDEX entry,
-// never-unlink + dry-run + vendor scope language, and zero public kernel-ID leaks.
-func TestVendorPurgeOperatorGuide_POLDOC001(t *testing.T) {
-	t.Parallel()
-
+func locateVendorPurgeOperatorGuide(t *testing.T) (checkoutRoot, guidePath, guide string) {
+	t.Helper()
 	_, thisFile, _, ok := runtime.Caller(0)
 	require.True(t, ok, "runtime.Caller")
-	// Walk up from this test file to the checkout that contains docs/ (worktree-safe).
 	dir := filepath.Dir(thisFile)
-	var checkoutRoot string
 	for {
-		guideCandidate := filepath.Join(dir, "docs", "guides", "VENDOR_DATA_PURGE_OPERATOR_GUIDE.md")
-		if st, err := fileutil.Stat(guideCandidate); err == nil && !st.IsDir() {
+		candidate := filepath.Join(dir, "docs", "guides", "VENDOR_DATA_PURGE_OPERATOR_GUIDE.md")
+		if st, err := fileutil.Stat(candidate); err == nil && !st.IsDir() {
 			checkoutRoot = dir
+			guidePath = candidate
 			break
 		}
 		parent := filepath.Dir(dir)
@@ -131,11 +127,25 @@ func TestVendorPurgeOperatorGuide_POLDOC001(t *testing.T) {
 		dir = parent
 	}
 	require.NotEmpty(t, checkoutRoot, "must locate checkout containing vendor-data purge operator guide")
-
-	guidePath := filepath.Join(checkoutRoot, "docs", "guides", "VENDOR_DATA_PURGE_OPERATOR_GUIDE.md")
 	guideBytes, err := fileutil.ReadFile(guidePath)
 	require.NoError(t, err, "operator guide must exist at %s", guidePath)
-	guide := string(guideBytes)
+	guide = string(guideBytes)
+	return checkoutRoot, guidePath, guide
+}
+
+func assertNoPublicKernelIDLeaks(t *testing.T, guide string) {
+	t.Helper()
+	for _, leak := range []string{"BLI-", "REQ-", "PRI-", "TST-", "CRIT-", "GOAL-", "MIL-", "ACC-"} {
+		assert.NotContains(t, guide, leak, "operator guide must not leak kernel ID prefix %s", leak)
+	}
+}
+
+// TestVendorPurgeOperatorGuide_POLDOC001 seals operator docs: guide on disk, INDEX entry,
+// never-unlink + dry-run + vendor scope language, and zero public kernel-ID leaks.
+func TestVendorPurgeOperatorGuide_POLDOC001(t *testing.T) {
+	t.Parallel()
+
+	checkoutRoot, _, guide := locateVendorPurgeOperatorGuide(t)
 
 	for _, token := range []string{
 		"vendor-purge",
@@ -149,13 +159,38 @@ func TestVendorPurgeOperatorGuide_POLDOC001(t *testing.T) {
 		assert.Truef(t, strings.Contains(guide, token), "operator guide must mention %q", token)
 	}
 
-	// Public guides must not leak project-specific kernel object IDs (POL-DOC-001).
-	for _, leak := range []string{"BLI-", "REQ-", "PRI-", "TST-", "CRIT-", "GOAL-", "MIL-", "ACC-"} {
-		assert.NotContains(t, guide, leak, "operator guide must not leak kernel ID prefix %s", leak)
-	}
+	assertNoPublicKernelIDLeaks(t, guide)
 
 	indexBytes, err := fileutil.ReadFile(filepath.Join(checkoutRoot, "docs", "INDEX.md"))
 	require.NoError(t, err, "docs/INDEX.md must exist")
 	assert.Contains(t, string(indexBytes), "VENDOR_DATA_PURGE_OPERATOR_GUIDE.md",
 		"docs/INDEX.md must list the vendor-data purge operator guide")
+}
+
+// TestVendorPurgeOperatorGuide_PathCatalog documents disposable vs never-unlink paths
+// per vendor from the vendor-data-purge filesystem map (G15 acceptance).
+func TestVendorPurgeOperatorGuide_PathCatalog(t *testing.T) {
+	t.Parallel()
+
+	_, _, guide := locateVendorPurgeOperatorGuide(t)
+
+	for _, token := range []string{
+		"## Path catalog",
+		"disposable",
+		"never-unlink",
+		"scrub-in-place",
+		"Antigravity",
+		"~/.gemini/antigravity",
+		"mcp_config.json",
+		"Cursor",
+		"~/.cursor/chats",
+		"~/.cursor/mcp.json",
+		"state.vscdb",
+		"Claude",
+		"~/.claude/projects",
+		".credentials.json",
+	} {
+		assert.Truef(t, strings.Contains(guide, token), "path catalog section must mention %q", token)
+	}
+	assertNoPublicKernelIDLeaks(t, guide)
 }

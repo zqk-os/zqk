@@ -41,6 +41,39 @@ Treat anything listed under `preserved` as protected. Shared SQLite/JSON
 targets under `scrub_candidates` may be scrubbed in place later; do not `rm`
 those database files wholesale.
 
+## Path catalog
+
+OS-aware disposable vs protected roots (darwin/linux). Dry-run emits the live
+classification; this table is the operator checklist. Full map:
+[vendor-data-purge.md](../specs/vendor-data-purge.md).
+
+### Antigravity
+
+- disposable: `~/.gemini/antigravity*/brain/`, `conversations/`, `implicit/`,
+  `context_state/`, `knowledge/`, `antigravity-backup/`, CLI/log trees
+- scrub-in-place: Electron `state.vscdb` (chat index keys only — never unlink)
+- never-unlink: `mcp_config.json`, `onboarding.json`, `installation_id`,
+  `~/.gemini/config/projects/*.json`, Antigravity `state.vscdb`
+
+### Cursor
+
+- disposable: `~/.cursor/chats/`, `~/.cursor/acp-sessions/`,
+  `~/.cursor/projects/*/agent-transcripts/`
+- scrub-in-place: workspace/global `state.vscdb` composer/chat keys;
+  optional `ai-code-tracking.db` hash rows
+- never-unlink: `~/.cursor/mcp.json`, `cli-config.json`, `auth.json`,
+  globalStorage `state.vscdb` (auth lives here)
+
+### Claude
+
+- disposable: `~/.claude/projects/{encoded-cwd}/*.jsonl` and session trees,
+  `memory/`, `file-history/`, `todos/`, `tasks/`, `plans/`, `session-env/`,
+  `shell-snapshots/`, `paste-cache/`, `debug/`, `history.jsonl`
+- scrub-in-place: `~/.claude.json` `projects[path].history` (reset array;
+  remove `.claude.json.backup.*`)
+- never-unlink: `.credentials.json`, `~/.claude.json` file itself,
+  `settings.json`, `CLAUDE.md`, `skills/`, `agents/`, `plugins/`
+
 ## Headless Claude workers
 
 Prefer `--no-session-persistence` when spawning headless Claude workers so
