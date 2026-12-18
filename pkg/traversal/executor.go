@@ -187,8 +187,12 @@ func (e *QueryExecutor) matchPathPattern(ctx context.Context, p PathPattern) ([]
 		return nil, nil
 	}
 
-	// Find candidate nodes for first node pattern
+	// Find candidate nodes for first node pattern; merge plan seed Filters so
+	// KindScan/IndexSeek reject non-matching nodes before EdgeExpand bindings.
 	firstNodePattern := p.Nodes[0]
+	if seed := SeedOperator(e.lastPlan); seed != nil && len(seed.Filters) > 0 {
+		firstNodePattern.Filters = mergeFilters(firstNodePattern.Filters, seed.Filters)
+	}
 	candidates := e.findCandidateNodes(firstNodePattern)
 
 	var currentPaths [][]string

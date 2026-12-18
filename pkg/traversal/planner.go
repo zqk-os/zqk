@@ -153,6 +153,8 @@ type PhysicalOperator struct {
 	Predicate    string              `json:"predicate,omitempty"`
 	CostEstimate int                 `json:"cost_estimate"`
 	Children     []*PhysicalOperator `json:"children,omitempty"`
+	// Filters holds equality property predicates pushed into KindScan/IndexSeek seeds.
+	Filters map[string]any `json:"filters,omitempty"`
 }
 
 // PhysicalPlan represents an optimized execution plan.
@@ -184,9 +186,10 @@ func NewQueryPlanner(idx *GraphIndex) *QueryPlanner {
 
 // Plan generates a physical execution plan applying index seek and predicate pushdown.
 func (p *QueryPlanner) Plan(query QuerySpec) (*PhysicalPlan, error) {
+	pushed := cloneFilters(query.FieldFilters)
 	plan := &PhysicalPlan{
 		TotalCost:    1,
-		PushdownDone: len(query.FieldFilters) > 0,
+		PushdownDone: len(pushed) > 0,
 	}
 
 	if query.StartID != "" {
@@ -196,6 +199,7 @@ func (p *QueryPlanner) Plan(query QuerySpec) (*PhysicalPlan, error) {
 			Type:         OpIndexSeek,
 			Predicate:    fmt.Sprintf("id == %q", query.StartID),
 			CostEstimate: 1,
+			Filters:      pushed,
 		}
 		if query.Relation != "" {
 			expandOp := &PhysicalOperator{
@@ -210,11 +214,12 @@ func (p *QueryPlanner) Plan(query QuerySpec) (*PhysicalPlan, error) {
 			plan.Root = seekOp
 		}
 	} else if query.TargetKind != "" {
-		// Kind Scan optimization
+		// Kind Scan optimization — property equality Filters apply during seed scan.
 		scanOp := &PhysicalOperator{
 			Type:         OpKindScan,
 			TargetKind:   query.TargetKind,
 			CostEstimate: 5,
+			Filters:      pushed,
 		}
 		plan.Root = scanOp
 		plan.TotalCost = 5
@@ -227,6 +232,7 @@ func (p *QueryPlanner) Plan(query QuerySpec) (*PhysicalPlan, error) {
 
 // PlanAST compiles a ZPARQL QueryAST into an indexed physical plan.
 // Id-bound seed patterns select IndexSeek; kind patterns select KindScan.
+// Equality WHERE predicates on the seed variable are pushed into seed Filters.
 func (p *QueryPlanner) PlanAST(ast *QueryAST) (*PhysicalPlan, error) {
 	if ast == nil || len(ast.Patterns) == 0 {
 		return nil, errors.New("query AST must contain at least one path pattern")
@@ -242,6 +248,10 @@ func (p *QueryPlanner) PlanAST(ast *QueryAST) (*PhysicalPlan, error) {
 			TotalCost:    100,
 			PushdownDone: false,
 		}, nil
+	}
+	seedVar := ast.Patterns[0].Nodes[0].Variable
+	if pushed := ExtractEqualityPushdown(ast.Where, seedVar); len(pushed) > 0 {
+		spec.FieldFilters = mergeFilters(spec.FieldFilters, pushed)
 	}
 	return p.Plan(spec)
 }
