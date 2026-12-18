@@ -218,7 +218,7 @@ Attribution is fail-closed: `op_type` / `id` may appear without stats, but rows/
 
 ## `--explain` / `--explain-analyze` YAML Projection
 
-`--format yaml` / `yml` uses the same public keys as JSON (`index_seek_used`, `op_type`, `rows_returned`, `elapsed_ms`) and omits PhysicalPlan runtime counters.
+`--format yaml` / `yml` uses the same public keys as JSON (`index_seek_used`, `op_type`, `rows`, `rows_in`, `rows_returned`, `elapsed_ms`) and omits PhysicalPlan runtime counters.
 
 ## `--explain-analyze` + Portable Stream Headers
 
