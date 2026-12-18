@@ -337,6 +337,52 @@ func TestEnsurePerSeatAgentAccounts_IdempotentConvergenceAndClearsWarning(t *tes
 	}
 }
 
+// CRIT-1797560007167595000-a9d05145 residual paths: after scoped seating, unmatched agent
+// seat IDs and stale ACC-SYSTEM agent_worker sessions must not keep raising
+// AGENT-SEAT-WRITE-STAR-WARNING. Explicit ACC-SYSTEM override remains a true positive.
+func TestAgentSeatWriteStarCheck_ResidualPathsClearAfterSeating_CRIT_a9d05145(t *testing.T) {
+	tmp := t.TempDir()
+	sp := newMemIdentityStorage()
+	ctx := context.Background()
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	if _, _, err := EnsurePerSeatAgentAccounts(ctx, tmp, sp, []string{"coder", "reviewer"}, nil); err != nil {
+		t.Fatalf("EnsurePerSeatAgentAccounts: %v", err)
+	}
+
+	// Stale ACC-SYSTEM agent_worker for a provisioned seat (simulates pre-reconcile residue).
+	if err := sp.Create(ctx, secCtx, map[string]any{
+		objects.FieldKeyID:          "ZQK-SESS-STALE-CODER",
+		objects.FieldKeyKind:        objects.KindZqkSession,
+		objects.FieldKeyStatus:      "active",
+		objects.FieldKeySessionType: "agent_worker",
+		objects.FieldKeyAgentID:     "coder",
+		objects.FieldKeyAccountID:   pkgctx.SystemAccountID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unmatched live seat id (eng-seat-2) with provisioned seats present: must resolve via
+	// the same non-admin fallback used when binding new agent_worker sessions.
+	setAgentIdentityTestEnv(t, "eng-seat-2", "")
+	if warnings := checkAgentHostWriteStarAccounts(ctx, tmp, sp); len(warnings) != 0 {
+		t.Fatalf("expected 0 AGENT-SEAT-WRITE-STAR-WARNING after seating for unmatched seat + stale session, got %+v", warnings)
+	}
+
+	// Host-session agent (no ZQK_AGENT_ID) must also stay clear once seats are scoped.
+	setAgentIdentityTestEnv(t, "", "")
+	t.Setenv(zqkenv.HostSessionID().Name(), "host-session-residual")
+	if warnings := checkAgentHostWriteStarAccounts(ctx, tmp, sp); len(warnings) != 0 {
+		t.Fatalf("expected 0 warnings for host-session after seating, got %+v", warnings)
+	}
+
+	// Explicit ACC-SYSTEM override remains a correct residual warning.
+	t.Setenv(zqkenv.AccountID().Name(), pkgctx.SystemAccountID)
+	if explicit := checkAgentHostWriteStarAccounts(ctx, tmp, sp); len(explicit) == 0 {
+		t.Fatal("expected explicit ACC-SYSTEM override to still trigger AGENT-SEAT-WRITE-STAR-WARNING")
+	}
+}
+
 func TestGitQueryByCommit_AllCarriers_2767(t *testing.T) {
 	tmp := t.TempDir()
 	if err := fileutil.MkdirAll(filepath.Join(tmp, paths.ProjectDataDir, paths.StateDir), paths.DirPerm755); err != nil {
