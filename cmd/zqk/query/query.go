@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -51,8 +52,9 @@ func runQuery(cmd *cobra.Command, args []string) error {
 	interactive, _ := cmd.Flags().GetBool("interactive")
 	visualize, _ := cmd.Flags().GetBool("visualize")
 	explain, _ := cmd.Flags().GetBool("explain")
+	analyze, _ := cmd.Flags().GetBool("explain-analyze")
 
-	if err := validateExplainFlagCombo(explain, interactive, visualize, format); err != nil {
+	if err := validateExplainFlagCombo(explain, analyze, interactive, visualize, format); err != nil {
 		return err
 	}
 
@@ -121,13 +123,22 @@ func runQuery(cmd *cobra.Command, args []string) error {
 		_ = PopulateIndexFromStorage(ctx, proc, idx, targetKinds...)
 	}
 
+	execStart := time.Now()
 	result, plan, err := ExecuteIndexedQuery(ctx, idx, ast)
+	elapsedMs := float64(time.Since(execStart).Microseconds()) / 1000.0
 	if err != nil {
 		return fmt.Errorf("query execution failed: %w", err)
 	}
 
 	out := cmd.OutOrStdout()
 	normFormat := strings.ToLower(strings.TrimSpace(format))
+	if analyze {
+		rows := 0
+		if result != nil {
+			rows = len(result.Rows)
+		}
+		return writeExplainAnalyze(out, plan, rows, elapsedMs, format)
+	}
 	if explain && (normFormat == "stream" || normFormat == "envelope") {
 		return StreamQueryResult(ctx, out, queryStr, result, traversal.DefaultStreamChunkSize, traversal.DefaultStreamBufferCapacity, plan)
 	}
