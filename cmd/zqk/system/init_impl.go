@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	clicontext "github.com/zqk-os/zqk/pkg/cliapp/context"
+	"github.com/zqk-os/zqk/pkg/config"
 	"github.com/zqk-os/zqk/pkg/configsync"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
@@ -736,11 +737,11 @@ func runLegacyInit(projectRoot, projectName, template string, force, noStarter b
 		logging.Fluent(logger).Info("Created config file").
 			Path(filepath.Join(paths.ConfigDir, paths.ZqkConfigFileName)).
 			Log()
-	} else if force {
+	} else if force || config.IsLiteProfileForRoot(projectRoot) {
 		if err := writeProjectConfigFiles(projectDataDir, projectName, template, true); err != nil {
 			return errfmt.Newf("failed to update config file").Wrap(err)
 		}
-		logging.Fluent(logger).Info("Updated config file (--force)").
+		logging.Fluent(logger).Info("Updated config file").
 			Path(filepath.Join(paths.ConfigDir, paths.ZqkConfigFileName)).
 			Log()
 	} else {

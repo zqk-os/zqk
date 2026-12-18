@@ -27,7 +27,14 @@ type ZqkConfig struct {
 		DemoMode                *bool   `yaml:"demo_mode"`
 		SpecializationTier      *string `yaml:"specialization_tier"`
 		SkipDeleteAudit         *bool   `yaml:"skip_delete_audit"`
+		Profile                 *string `yaml:"profile"`
 	} `yaml:"system"`
+	Features struct {
+		Zgrep        *bool `yaml:"zgrep"`
+		Refactor     *bool `yaml:"refactor"`
+		Metrics      *bool `yaml:"metrics"`
+		ProcessGraph *bool `yaml:"process_graph"`
+	} `yaml:"features"`
 	Scheduler struct {
 		AdmissionTimeout                 *string `yaml:"admission_timeout"`
 		DispatchResourceWaitMax          *string `yaml:"dispatch_resource_wait_max"`
