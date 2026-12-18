@@ -15,24 +15,37 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-// Satisfies CRIT-1797588592340233000-f25f0dc3 / REQ-1797588592340233002-086d70fc:
-// zqk query --format stream emits portable header/chunk/trailer envelopes with EOS_FINALIZED.
-func TestQueryCmd_StreamFormat_PortableEnvelopes(t *testing.T) {
+func withStreamQueryHarness(t *testing.T) {
+	t.Helper()
 	tmpDir := t.TempDir()
-	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Cleanup(func() {
+		require.NoError(t, storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)))
+	})
 	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
+}
 
+func executeStreamQuery(t *testing.T, args ...string) string {
+	t.Helper()
 	cmd := query.NewQueryCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
-	cmd.SetArgs([]string{
+	cmd.SetArgs(args)
+	require.NoError(t, cmd.Execute())
+	return buf.String()
+}
+
+// Satisfies CRIT-1797588592340233000-f25f0dc3 / REQ-1797588592340233002-086d70fc:
+// zqk query --format stream emits portable header/chunk/trailer envelopes with EOS_FINALIZED.
+func TestQueryCmd_StreamFormat_PortableEnvelopes(t *testing.T) {
+	withStreamQueryHarness(t)
+
+	out := executeStreamQuery(t,
 		"MATCH (b:backlog_item) RETURN b.id, b.title LIMIT 5;",
 		"--format", "stream",
-	})
-	require.NoError(t, cmd.Execute())
+	)
 
-	frames := decodePortableNDJSON(t, buf.String())
+	frames := decodePortableNDJSON(t, out)
 	require.GreaterOrEqual(t, len(frames), 2, "expect at least header + trailer")
 
 	require.Equal(t, "header", frames[0]["frame_type"])
@@ -49,21 +62,14 @@ func TestQueryCmd_StreamFormat_PortableEnvelopes(t *testing.T) {
 }
 
 func TestQueryCmd_StreamFormat_FromFile(t *testing.T) {
-	tmpDir := t.TempDir()
-	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
-	t.Setenv("ZQK_PROJECT_ROOT", "")
-	t.Setenv("ZQK_TEST_ROOT", tmpDir)
+	withStreamQueryHarness(t)
 
-	queryFile := filepath.Join(tmpDir, "stream.zparql")
+	queryFile := filepath.Join(t.TempDir(), "stream.zparql")
 	require.NoError(t, fileutil.WriteFile(queryFile, []byte("MATCH (b:backlog_item) RETURN b.id;"), 0644))
 
-	cmd := query.NewQueryCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	cmd.SetArgs([]string{"--file", queryFile, "-f", "stream"})
-	require.NoError(t, cmd.Execute())
+	out := executeStreamQuery(t, "--file", queryFile, "-f", "stream")
 
-	frames := decodePortableNDJSON(t, buf.String())
+	frames := decodePortableNDJSON(t, out)
 	require.Equal(t, "header", frames[0]["frame_type"])
 	require.Equal(t, "trailer", frames[len(frames)-1]["frame_type"])
 	require.Equal(t, traversal.EOSTokenFinalized, frames[len(frames)-1]["end_token"])

@@ -237,7 +237,10 @@ func intFromAny(v any) int {
 	case float64:
 		return int(typed)
 	case json.Number:
-		i, _ := typed.Int64()
+		i, err := typed.Int64()
+		if err != nil {
+			return 0
+		}
 		return int(i)
 	default:
 		return 0
