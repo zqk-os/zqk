@@ -49,6 +49,7 @@ func RunInteractiveREPL(cmd *cobra.Command, proc *cli.Processor, defaultVisualiz
 	if defaultVisualize {
 		currentFormat = "visual"
 	}
+	var lastPlan *traversal.PhysicalPlan
 
 	for {
 		if queryBuffer.Len() == 0 {
@@ -153,6 +154,20 @@ func RunInteractiveREPL(cmd *cobra.Command, proc *cli.Processor, defaultVisualiz
 				fmt.Fprintf(out, "✓ Re-indexed %d node(s) (%v).\n", len(idx.GetAllNodeIDs()), time.Since(refStart).Round(time.Millisecond))
 				continue
 
+			case ".explain":
+				if lastPlan == nil {
+					fmt.Fprintln(errOut, "No physical plan available. Run a successful ZPARQL query first, then .explain.")
+					continue
+				}
+				explainFmt := currentFormat
+				if len(cmdParts) > 1 {
+					explainFmt = strings.ToLower(cmdParts[1])
+				}
+				if err := writeExplainPlan(out, lastPlan, explainFmt); err != nil {
+					fmt.Fprintf(errOut, "❌ Explain Error: %v\n\n", err)
+				}
+				continue
+
 			case ".run":
 				// Fall through to execute whatever is in buffer
 				if queryBuffer.Len() == 0 {
@@ -182,24 +197,28 @@ func RunInteractiveREPL(cmd *cobra.Command, proc *cli.Processor, defaultVisualiz
 				execStart := time.Now()
 				ast, err := traversal.ParseZPARQL(rawQuery)
 				if err != nil {
+					lastPlan = nil
 					fmt.Fprintf(errOut, "❌ ZPARQL Syntax Error: %v\n\n", err)
 					queryBuffer.Reset()
 					continue
 				}
 				if err := validateQueryKinds(extractExplicitKinds(ast)); err != nil {
+					lastPlan = nil
 					fmt.Fprintf(errOut, "❌ Execution Error: %v\n\n", err)
 					queryBuffer.Reset()
 					continue
 				}
 
-				result, _, err := ExecuteIndexedQuery(cmd.Context(), idx, ast)
+				result, plan, err := ExecuteIndexedQuery(cmd.Context(), idx, ast)
 				execDuration := time.Since(execStart)
 
 				if err != nil {
+					lastPlan = nil
 					fmt.Fprintf(errOut, "❌ Execution Error: %v\n\n", err)
 					queryBuffer.Reset()
 					continue
 				}
+				lastPlan = plan
 
 				renderQueryResult(out, result, ast, currentFormat, cleanQuery, execDuration)
 			}
@@ -232,6 +251,7 @@ func printREPLHelp(w io.Writer) {
 	fmt.Fprintln(w, "  .visualize [on|off]  Toggle graph path visualizer mode")
 	fmt.Fprintln(w, "  .format [fmt]        Set output format (table, json, visual, stream)")
 	fmt.Fprintln(w, "  .refresh             Re-index knowledge kernel storage graph")
+	fmt.Fprintln(w, "  .explain [fmt]       Project last QueryPlanner PhysicalPlan (json/yaml/table)")
 	fmt.Fprintln(w, "  .clear               Clear current multi-line query buffer")
 	fmt.Fprintln(w, "  .exit, .quit, .q     Exit interactive REPL")
 	fmt.Fprintln(w, "\nExample ZPARQL Queries:")
