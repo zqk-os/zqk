@@ -35,6 +35,7 @@ func TestQueryCmd_ExplainPhysicalPlan(t *testing.T) {
 	require.Contains(t, out, `"pushdown_done"`)
 	require.Contains(t, out, `"root"`)
 	require.Contains(t, out, "KindScan")
+	require.Contains(t, out, "PhysicalPlan:")
 
 	var plan traversal.PhysicalPlan
 	require.NoError(t, json.Unmarshal([]byte(extractJSONObject(out)), &plan))
@@ -81,6 +82,41 @@ func TestQueryCmd_ExplainFlagRegisteredInHelp(t *testing.T) {
 	help := buf.String()
 	require.Contains(t, help, "--explain")
 	require.Contains(t, help, "physical plan")
+}
+
+func TestValidateExplainFlagCombo(t *testing.T) {
+	require.NoError(t, validateExplainFlagCombo(false, true, true, "stream"))
+	require.NoError(t, validateExplainFlagCombo(true, false, false, ""))
+	require.NoError(t, validateExplainFlagCombo(true, false, false, "json"))
+	require.NoError(t, validateExplainFlagCombo(true, false, false, "yaml"))
+	require.NoError(t, validateExplainFlagCombo(true, false, false, "plan"))
+
+	err := validateExplainFlagCombo(true, true, false, "")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "--interactive")
+
+	err = validateExplainFlagCombo(true, false, true, "")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "--visualize")
+
+	err = validateExplainFlagCombo(true, false, false, "stream")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "--format stream")
+
+	err = validateExplainFlagCombo(true, false, false, "visual")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "--format visual")
+}
+
+func TestQueryCmd_ExplainRejectsInteractive(t *testing.T) {
+	cmd := NewQueryCmd()
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+	cmd.SetArgs([]string{"--explain", "--interactive"})
+	err := cmd.Execute()
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "--interactive")
 }
 
 // extractJSONObject returns the first top-level JSON object substring in s.

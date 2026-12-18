@@ -16,7 +16,16 @@ func writeExplainPlan(out io.Writer, plan *traversal.PhysicalPlan, format string
 	if plan == nil {
 		return fmt.Errorf("query planning failed: physical plan is nil")
 	}
-	switch strings.ToLower(strings.TrimSpace(format)) {
+	norm := strings.ToLower(strings.TrimSpace(format))
+	if norm == "" || norm == "table" {
+		opType := ""
+		if plan.Root != nil {
+			opType = string(plan.Root.Type)
+		}
+		fmt.Fprintf(out, "PhysicalPlan: root=%s index_seek_used=%t pushdown_done=%t total_cost=%d\n",
+			opType, plan.IndexSeekUsed, plan.PushdownDone, plan.TotalCost)
+	}
+	switch norm {
 	case "", "table", "json", "plan":
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
