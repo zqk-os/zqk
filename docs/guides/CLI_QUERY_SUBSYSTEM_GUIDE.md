@@ -203,7 +203,7 @@ Each `operators[]` entry identifies a `PhysicalPlan` node and may carry runtime 
 
 Measured attribution today attaches:
 
-- **SeedOperator** (`IndexSeek` / `KindScan`): `rows` from executor seed inspections (`LastSeedInspections`), or `LastSeedCandidates` when the scan tree is `EdgeExpand`; `elapsed_ms` from the root wall clock when seed metrics were recorded. Missing seed metrics omit SeedOperator actuals (no fabrication).
+- **SeedOperator** (`IndexSeek` / `KindScan`): `rows` from executor seed inspections (`LastSeedInspections`), or `LastSeedCandidates` when the scan tree is `EdgeExpand`; `elapsed_ms` from measured KindScan/IndexSeek seed selection time when recorded. Missing seed metrics omit SeedOperator rows; missing seed timing omits SeedOperator `elapsed_ms` rather than copying the root wall clock (no fabrication).
 - **Residual `Filter`** (planner wraps `WHERE` above the scan/expand tree): `rows` / `elapsed_ms` from executor `filterBindings` input/output counts when recorded. Missing filter metrics omit Filter actuals, including a Filter under Project (no fabrication).
 - **`EdgeExpand`** scan root (or the EdgeExpand child of a residual Filter/Project): `rows` / `elapsed_ms` from executor relationship-walk output counts when recorded. LIMIT and Project output do not rewrite EdgeExpand rows. Missing expansion metrics omit EdgeExpand actuals (no fabrication).
 - **`Project`** root (planner wraps `RETURN` above Filter/scan): `rows` / `elapsed_ms` from executor projection output after DISTINCT and LIMIT/OFFSET when recorded. Missing projection metrics omit Project actuals (no fabrication).
@@ -226,7 +226,7 @@ The first NDJSON frame remains `frame_type=header` and embeds ExplainAnalyzeRepo
 |---|---|
 | `physical_plan` | QueryPlanner `PhysicalPlan` |
 | `rows_returned` / `elapsed_ms` | Root runtime aggregates |
-| `operators` | Same `operators[]` as batch `--explain-analyze` (`op_type`, `id`; SeedOperator rows from seed inspections/candidates; residual Filter rows from WHERE binding counts; Project rows from projection/LIMIT output; EdgeExpand rows from relationship-walk output counts) |
+| `operators` | Same `operators[]` as batch `--explain-analyze` (`op_type`, `id`; SeedOperator rows from seed inspections/candidates and `elapsed_ms` from seed selection; residual Filter rows from WHERE binding counts; Project rows from projection/LIMIT output; EdgeExpand rows from relationship-walk output counts) |
 
 Plain `--format stream` and `--explain --format stream` omit `operators`. Chunk/trailer frames are unchanged; EOS integrity still requires `EOS_FINALIZED`. Parse, plan, or execution failures fail closed with no header and no orphan chunks.
 
