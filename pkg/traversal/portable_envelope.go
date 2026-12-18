@@ -75,6 +75,12 @@ func StreamFrameToPortable(frame StreamFrame) (PortableFrame, error) {
 		if frame.Header.Plan != nil {
 			pf["physical_plan"] = frame.Header.Plan
 		}
+		if frame.Header.RowsReturned != nil {
+			pf["rows_returned"] = *frame.Header.RowsReturned
+		}
+		if frame.Header.ElapsedMs != nil {
+			pf["elapsed_ms"] = *frame.Header.ElapsedMs
+		}
 		return pf, nil
 	case FrameTypeChunk:
 		if frame.Chunk == nil {
@@ -129,6 +135,14 @@ func PortableFrameToStream(pf PortableFrame) (StreamFrame, error) {
 				return StreamFrame{}, fmt.Errorf("%w: physical_plan decode: %v", ErrStreamInvalidFrame, err)
 			}
 			hdr.Plan = &plan
+		}
+		if rawRows, ok := pf["rows_returned"]; ok && rawRows != nil {
+			rows := intFromAny(rawRows)
+			hdr.RowsReturned = &rows
+		}
+		if rawElapsed, ok := pf["elapsed_ms"]; ok && rawElapsed != nil {
+			elapsed := float64FromAny(rawElapsed)
+			hdr.ElapsedMs = &elapsed
 		}
 		return StreamFrame{Type: FrameTypeHeader, Header: hdr}, nil
 	case FrameTypeChunk:
@@ -255,6 +269,27 @@ func intFromAny(v any) int {
 			return 0
 		}
 		return int(i)
+	default:
+		return 0
+	}
+}
+
+func float64FromAny(v any) float64 {
+	switch typed := v.(type) {
+	case float64:
+		return typed
+	case float32:
+		return float64(typed)
+	case int:
+		return float64(typed)
+	case int64:
+		return float64(typed)
+	case json.Number:
+		f, err := typed.Float64()
+		if err != nil {
+			return 0
+		}
+		return f
 	default:
 		return 0
 	}

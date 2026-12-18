@@ -137,6 +137,10 @@ func runQuery(cmd *cobra.Command, args []string) error {
 		if result != nil {
 			rows = len(result.Rows)
 		}
+		if normFormat == "stream" || normFormat == "envelope" {
+			report := &ExplainAnalyzeReport{Plan: plan, RowsReturned: rows, ElapsedMs: elapsedMs}
+			return StreamQueryResultAnalyze(ctx, out, queryStr, result, traversal.DefaultStreamChunkSize, traversal.DefaultStreamBufferCapacity, report)
+		}
 		return writeExplainAnalyze(out, plan, rows, elapsedMs, format)
 	}
 	if explain && (normFormat == "stream" || normFormat == "envelope") {
