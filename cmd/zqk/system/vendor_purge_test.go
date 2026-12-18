@@ -82,6 +82,7 @@ func TestVendorPurgeCmd_DryRunListsPreservedAndCandidates(t *testing.T) {
 
 func TestVendorPurgeCmd_UnknownVendorFailClosed(t *testing.T) {
 	t.Parallel()
+	// Acceptance: CRIT negative boundary — unknown --vendor fails closed (G15 tag in tests only).
 
 	cmd := NewVendorPurgeCmd()
 	cmd.SetArgs([]string{
@@ -93,19 +94,83 @@ func TestVendorPurgeCmd_UnknownVendorFailClosed(t *testing.T) {
 	err := cmd.Execute()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown vendor")
+	assert.Contains(t, err.Error(), "not-a-real-vendor")
 }
 
 func TestVendorPurgeCmd_LivePurgeFailClosed(t *testing.T) {
 	t.Parallel()
+	// Acceptance: CRIT negative boundary — live purge (--dry-run=false) refused (G15 tag in tests only).
+
+	home := t.TempDir()
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(home, ".cursor", "chats"), 0o700))
 
 	cmd := NewVendorPurgeCmd()
 	cmd.SetArgs([]string{
 		"--dry-run=false",
-		"--home", t.TempDir(),
+		"--vendor", "cursor",
+		"--home", home,
 	})
 	err := cmd.Execute()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "dry-run")
+	assert.Contains(t, err.Error(), "not enabled")
+	// Live refuse must not mutate disposable trees.
+	assert.DirExists(t, filepath.Join(home, ".cursor", "chats"))
+}
+
+func TestVendorPurgeCmd_UnsupportedOSScopeFailClosed(t *testing.T) {
+	t.Parallel()
+	// Acceptance: CRIT negative boundary — unsupported --os fails closed (G15 tag in tests only).
+
+	cmd := NewVendorPurgeCmd()
+	cmd.SetArgs([]string{
+		"--dry-run",
+		"--os", "windows",
+		"--home", t.TempDir(),
+	})
+	err := cmd.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unsupported --os")
+	assert.Contains(t, err.Error(), "windows")
+}
+
+func TestVendorPurgeCmd_NegativeBoundariesTable(t *testing.T) {
+	t.Parallel()
+	// Acceptance: CRIT negative boundary — dry-run/scope matrix fails closed (G15 tag in tests only).
+
+	home := t.TempDir()
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{
+			name: "unknown_vendor",
+			args: []string{"--dry-run", "--vendor", "totally-fake", "--home", home},
+			want: "unknown vendor",
+		},
+		{
+			name: "live_purge_refused",
+			args: []string{"--dry-run=false", "--home", home},
+			want: "live vendor purge is not enabled",
+		},
+		{
+			name: "unsupported_os",
+			args: []string{"--dry-run", "--os", "solaris", "--home", home},
+			want: "unsupported --os",
+		},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := NewVendorPurgeCmd()
+			cmd.SetArgs(tc.args)
+			err := cmd.Execute()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
 }
 
 func locateVendorPurgeOperatorGuide(t *testing.T) (checkoutRoot, guidePath, guide string) {
@@ -228,6 +293,7 @@ func TestVendorPurgeOperatorGuide_AtomicPurgeRecipes(t *testing.T) {
 
 	_, _, guide := locateVendorPurgeOperatorGuide(t)
 
+	normalized := strings.Join(strings.Fields(guide), " ")
 	for _, token := range []string{
 		"## Atomic purge recipes",
 		"os.Rename",
@@ -242,7 +308,11 @@ func TestVendorPurgeOperatorGuide_AtomicPurgeRecipes(t *testing.T) {
 		".history",
 		"VACUUM",
 	} {
-		assert.Truef(t, strings.Contains(guide, token), "atomic purge section must mention %q", token)
+		haystack := guide
+		if strings.Contains(token, " ") {
+			haystack = normalized
+		}
+		assert.Truef(t, strings.Contains(haystack, token), "atomic purge section must mention %q", token)
 	}
 	assertNoPublicKernelIDLeaks(t, guide)
 }
