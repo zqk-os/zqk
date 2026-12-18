@@ -92,6 +92,8 @@ func TestValidateExplainFlagCombo(t *testing.T) {
 	require.NoError(t, validateExplainFlagCombo(true, false, false, false, "plan"))
 	require.NoError(t, validateExplainFlagCombo(true, false, false, false, "stream"))
 	require.NoError(t, validateExplainFlagCombo(false, true, false, false, "json"))
+	require.NoError(t, validateExplainFlagCombo(false, true, false, false, "stream"))
+	require.NoError(t, validateExplainFlagCombo(false, true, false, false, "envelope"))
 
 	err := validateExplainFlagCombo(true, true, false, false, "")
 	require.Error(t, err)
@@ -105,9 +107,9 @@ func TestValidateExplainFlagCombo(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "--visualize")
 
-	err = validateExplainFlagCombo(false, true, false, false, "stream")
+	err = validateExplainFlagCombo(false, true, false, false, "visual")
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "--format stream")
+	require.Contains(t, err.Error(), "--format visual")
 
 	err = validateExplainFlagCombo(true, false, false, false, "visual")
 	require.Error(t, err)
