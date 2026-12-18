@@ -62,7 +62,7 @@ func TestOperatorActual_OmitemptyWhenAttributionMissing(t *testing.T) {
 	require.False(t, hasElapsed)
 }
 
-func TestCollectOperatorActuals_AttributesSeedOnly(t *testing.T) {
+func TestCollectOperatorActuals_AttributesSeedAndEdgeExpandRoot(t *testing.T) {
 	seed := &traversal.PhysicalOperator{Type: traversal.OpKindScan}
 	plan := &traversal.PhysicalPlan{
 		Root: &traversal.PhysicalOperator{
@@ -76,16 +76,39 @@ func TestCollectOperatorActuals_AttributesSeedOnly(t *testing.T) {
 	ops := collectOperatorActuals(plan, 3, 1.5)
 	require.Len(t, ops, 3)
 	require.Equal(t, "EdgeExpand", ops[0].OpType)
-	require.Nil(t, ops[0].Rows)
-	require.Nil(t, ops[0].ElapsedMs)
+	require.NotNil(t, ops[0].Rows, "EdgeExpand root must receive measured rows")
+	require.NotNil(t, ops[0].ElapsedMs, "EdgeExpand root must receive measured elapsed_ms")
+	require.Equal(t, 3, *ops[0].Rows)
+	require.Equal(t, 1.5, *ops[0].ElapsedMs)
 	require.Equal(t, "KindScan", ops[1].OpType)
 	require.NotNil(t, ops[1].Rows)
 	require.NotNil(t, ops[1].ElapsedMs)
 	require.Equal(t, 3, *ops[1].Rows)
 	require.Equal(t, 1.5, *ops[1].ElapsedMs)
 	require.Equal(t, "Filter", ops[2].OpType)
-	require.Nil(t, ops[2].Rows)
+	require.Nil(t, ops[2].Rows, "non-root Filter remains structure-only without intermediate counters")
 	require.Nil(t, ops[2].ElapsedMs)
+}
+
+func TestCollectOperatorActuals_AttributesFilterRoot(t *testing.T) {
+	seed := &traversal.PhysicalOperator{Type: traversal.OpIndexSeek}
+	plan := &traversal.PhysicalPlan{
+		Root: &traversal.PhysicalOperator{
+			Type:     traversal.OpFilter,
+			Children: []*traversal.PhysicalOperator{seed},
+		},
+	}
+	ops := collectOperatorActuals(plan, 7, 0.25)
+	require.Len(t, ops, 2)
+	require.Equal(t, "Filter", ops[0].OpType)
+	require.NotNil(t, ops[0].Rows)
+	require.NotNil(t, ops[0].ElapsedMs)
+	require.Equal(t, 7, *ops[0].Rows)
+	require.Equal(t, 0.25, *ops[0].ElapsedMs)
+	require.Equal(t, "IndexSeek", ops[1].OpType)
+	// Filter-rooted plans have no SeedOperator (seed must be root or EdgeExpand child).
+	require.Nil(t, ops[1].Rows)
+	require.Nil(t, ops[1].ElapsedMs)
 }
 
 func TestCollectOperatorActuals_WalksPlanTreeWithoutSeedAttribution(t *testing.T) {
