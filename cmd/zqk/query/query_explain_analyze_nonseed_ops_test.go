@@ -35,10 +35,8 @@ func TestExplainAnalyzeReport_EdgeExpandRootGetsMeasuredActuals(t *testing.T) {
 	require.NotEmpty(t, report.Operators)
 	require.Equal(t, "Project", report.Operators[0].OpType)
 	require.Equal(t, "EdgeExpand", report.Operators[1].OpType)
-	require.NotNil(t, report.Operators[1].Rows, "EdgeExpand scan must receive measured rows")
+	require.NotNil(t, report.Operators[1].Rows, "EdgeExpand scan must receive measured expansion rows")
 	require.NotNil(t, report.Operators[1].ElapsedMs)
-	require.Equal(t, report.RowsReturned, *report.Operators[1].Rows)
-	require.Equal(t, report.ElapsedMs, *report.Operators[1].ElapsedMs)
 
 	seedAttributed := false
 	for _, op := range report.Operators[1:] {

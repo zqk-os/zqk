@@ -41,6 +41,12 @@ func ExecuteIndexedQuery(ctx context.Context, idx *traversal.GraphIndex, ast *tr
 			plan.ProjectElapsedMs = executor.LastProjectElapsedMs()
 			plan.ProjectMetricsSet = true
 		}
+		if executor.ExpandMetricsSet() {
+			plan.ExpandInput = executor.LastExpandInput()
+			plan.ExpandOutput = executor.LastExpandOutput()
+			plan.ExpandElapsedMs = executor.LastExpandElapsedMs()
+			plan.ExpandMetricsSet = true
+		}
 	}
 	return result, plan, nil
 }

@@ -30,6 +30,10 @@ type QueryExecutor struct {
 	lastProjectOutput    int
 	lastProjectElapsedMs float64
 	lastProjectSet       bool
+	lastExpandInput      int
+	lastExpandOutput     int
+	lastExpandElapsedMs  float64
+	lastExpandSet        bool
 }
 
 // NewQueryExecutor creates an executor over a GraphIndex.
@@ -87,6 +91,26 @@ func (e *QueryExecutor) LastProjectElapsedMs() float64 {
 // ProjectMetricsSet reports whether projection output counts were recorded.
 func (e *QueryExecutor) ProjectMetricsSet() bool {
 	return e.lastProjectSet
+}
+
+// LastExpandInput returns seed paths entering EdgeExpand.
+func (e *QueryExecutor) LastExpandInput() int {
+	return e.lastExpandInput
+}
+
+// LastExpandOutput returns paths surviving relationship expansion.
+func (e *QueryExecutor) LastExpandOutput() int {
+	return e.lastExpandOutput
+}
+
+// LastExpandElapsedMs returns wall time spent in EdgeExpand.
+func (e *QueryExecutor) LastExpandElapsedMs() float64 {
+	return e.lastExpandElapsedMs
+}
+
+// ExpandMetricsSet reports whether EdgeExpand output counts were recorded.
+func (e *QueryExecutor) ExpandMetricsSet() bool {
+	return e.lastExpandSet
 }
 
 func formatHeaderName(ret ProjectionItem) string {
@@ -211,6 +235,11 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		e.lastPlan = plan
 	}
 
+	e.lastExpandSet = false
+	e.lastExpandInput = 0
+	e.lastExpandOutput = 0
+	e.lastExpandElapsedMs = 0
+
 	allBindings, err := e.solvePathPatterns(ctx, ast.Patterns)
 	if err != nil {
 		return nil, err
@@ -277,6 +306,8 @@ func (e *QueryExecutor) matchPathPattern(ctx context.Context, p PathPattern) ([]
 		currentPaths = append(currentPaths, []string{c})
 	}
 
+	expandStart := time.Now()
+	expandInput := len(currentPaths)
 	// Traverse edges sequentially
 	for i := 0; i < len(p.Edges); i++ {
 		edge := p.Edges[i]
@@ -305,6 +336,12 @@ func (e *QueryExecutor) matchPathPattern(ctx context.Context, p PathPattern) ([]
 		if len(currentPaths) == 0 {
 			break
 		}
+	}
+	if len(p.Edges) > 0 {
+		e.lastExpandInput += expandInput
+		e.lastExpandOutput += len(currentPaths)
+		e.lastExpandElapsedMs += float64(time.Since(expandStart).Microseconds()) / 1000.0
+		e.lastExpandSet = true
 	}
 
 	// Convert paths to bindings map

@@ -177,6 +177,11 @@ type PhysicalPlan struct {
 	ProjectOutput     int     `json:"-"`
 	ProjectElapsedMs  float64 `json:"-"`
 	ProjectMetricsSet bool    `json:"-"`
+	// Runtime EdgeExpand relationship-walk counts recorded by QueryExecutor (not serialized).
+	ExpandInput      int     `json:"-"`
+	ExpandOutput     int     `json:"-"`
+	ExpandElapsedMs  float64 `json:"-"`
+	ExpandMetricsSet bool    `json:"-"`
 }
 
 // QuerySpec specifies graph query parameters for planning.

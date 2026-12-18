@@ -80,6 +80,9 @@ func TestCollectOperatorActuals_AttributesSeedAndEdgeExpandRoot(t *testing.T) {
 				{Type: traversal.OpFilter},
 			},
 		},
+		ExpandOutput:     3,
+		ExpandElapsedMs:  1.5,
+		ExpandMetricsSet: true,
 	}
 	ops := collectOperatorActuals(plan, 3, 1.5)
 	require.Len(t, ops, 3)

@@ -70,6 +70,9 @@ func TestMeasuredOps_IndexSeekSeedGetsMeasuredActuals(t *testing.T) {
 			Type:     traversal.OpEdgeExpand,
 			Children: []*traversal.PhysicalOperator{seed, {Type: traversal.OpFilter}},
 		},
+		ExpandOutput:     12,
+		ExpandElapsedMs:  3.25,
+		ExpandMetricsSet: true,
 	}
 	ops := collectOperatorActuals(plan, 12, 3.25)
 	require.Len(t, ops, 3)

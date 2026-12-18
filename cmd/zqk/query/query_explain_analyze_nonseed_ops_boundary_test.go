@@ -33,7 +33,7 @@ func TestNonSeedOps_ProjectRootStillOmitsAllOperatorActuals(t *testing.T) {
 	require.Nil(t, report.Operators[0].Rows, "Project omits rows without recorded projection metrics")
 	require.Nil(t, report.Operators[0].ElapsedMs)
 	require.Equal(t, "EdgeExpand", report.Operators[1].OpType)
-	require.NotNil(t, report.Operators[1].Rows, "EdgeExpand under Project keeps scan actuals")
+	require.Nil(t, report.Operators[1].Rows, "EdgeExpand omits without recorded expansion metrics")
 	require.Equal(t, "KindScan", report.Operators[2].OpType)
 	require.NotNil(t, report.Operators[2].Rows, "SeedOperator unwraps Project")
 }
@@ -53,7 +53,7 @@ func TestNonSeedOps_ChildFilterOmitsWithoutFabrication(t *testing.T) {
 	}
 	ops := collectOperatorActuals(plan, 2, 0.75)
 	require.Equal(t, "EdgeExpand", ops[0].OpType)
-	require.NotNil(t, ops[0].Rows)
+	require.Nil(t, ops[0].Rows, "EdgeExpand omits without recorded expansion metrics")
 	require.Equal(t, "KindScan", ops[1].OpType)
 	require.NotNil(t, ops[1].Rows)
 	require.Equal(t, "Filter", ops[2].OpType)
