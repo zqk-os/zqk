@@ -16,6 +16,11 @@ import (
 // trashDirPrefix is the same-volume staging directory prefix for atomic purge.
 const trashDirPrefix = ".zqk-trash-"
 
+const (
+	errDirNotQuiescentFmt    = "directory %s not quiescent (err=%v)"
+	errRenameStageCleanupFmt = "cleanup: rename %s: %v (stage cleanup: %v)"
+)
+
 // pathQuiescerFn overrides Gate 3 for tests. Production uses WaitPathQuiescent.
 var pathQuiescerFn func(ctx context.Context, root string, quiet time.Duration) (bool, error)
 
@@ -41,7 +46,7 @@ func AtomicPurgeChildren(ctx context.Context, dir string, preserve map[string]bo
 		}
 		ok, err := probe(ctx, dir, quiet)
 		if err != nil || !ok {
-			return errfmt.Errorf("directory %s not quiescent (err=%v)", dir, err)
+			return errfmt.Errorf(errDirNotQuiescentFmt, dir, err)
 		}
 	}
 
@@ -66,7 +71,10 @@ func AtomicPurgeChildren(ctx context.Context, dir string, preserve map[string]bo
 		src := filepath.Join(dir, name)
 		dst := filepath.Join(stagingRoot, name)
 		if renameErr := fileutil.Rename(src, dst); renameErr != nil {
-			_ = renameErr
+			if cleanupErr := fileutil.RemoveAll(stagingRoot); cleanupErr != nil {
+				return errfmt.Errorf(errRenameStageCleanupFmt, src, renameErr, cleanupErr)
+			}
+			return renameErr
 		}
 	}
 	return fileutil.RemoveAll(stagingRoot)
