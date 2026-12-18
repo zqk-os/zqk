@@ -67,7 +67,7 @@ zqk query --format stream 'MATCH (g:goal) RETURN g.id, g.title'
 | Format | Role |
 | :--- | :--- |
 | `table` / `json` / `yaml` / `visual` | Interactive or small-cardinality projections (no EOS trailer) |
-| `stream` (alias `envelope`) | NDJSON header → chunk* → trailer envelopes per SPEC |
+| `stream` | NDJSON header → chunk* → trailer envelopes per SPEC |
 
 `cmd/zqk/query` is the thin projection adapter; `pkg/traversal` owns frame production and $C_{\text{cap}}$ backpressure. Unsupported formats continue to fail closed. Consumers of `--format stream` MUST apply the EOS integrity checks in §4; table/JSON/YAML MUST NOT be treated as EOS-verified streams.
 

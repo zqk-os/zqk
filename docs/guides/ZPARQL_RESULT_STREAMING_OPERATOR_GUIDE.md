@@ -16,7 +16,7 @@ Backpressure is automatic: a bounded producer buffer of capacity $C_{\text{cap}}
 
 ## CLI: `--format stream` and interactive formats
 
-Use **`--format stream`** (alias **`envelope`**) for portable envelopes (header → chunk* → trailer with `EOS_FINALIZED`):
+Use **`--format stream`** for portable envelopes (header → chunk* → trailer with `EOS_FINALIZED`):
 
 ```bash
 zqk query --format stream 'MATCH (g:goal) RETURN g.id, g.title'
