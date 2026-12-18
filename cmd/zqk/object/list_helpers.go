@@ -57,6 +57,11 @@ func parseListFlags(cmd *cobra.Command, proc *cli.Processor) (*ListFlags, Namesp
 		return nil, NamespaceQueryScope{}, err
 	}
 
+	// Object-specific: Apply --epic shorthand (epic.priority_plan_refs → priority_plan_ref) fail-closed
+	if err := applyEpicFilterFlag(cmd, proc, flags.Filters); err != nil {
+		return nil, NamespaceQueryScope{}, err
+	}
+
 	// Object-specific: Apply quiet profile filters (exclude terminal statuses)
 	applyQuietProfileFilters(cmd, flags.Filters)
 
@@ -114,6 +119,7 @@ func applyStatusFilterFlag(cmd *cobra.Command, filters map[string]any) error {
 }
 
 const planFilterIDPrefix = "PRI-"
+const epicFilterIDPrefix = "EPC-"
 
 // applyPlanFilterFlag translates --plan into filters["priority_plan_ref"] after
 // fail-closed validation: value must be a PRI-* ID and the priority plan must exist.
@@ -140,6 +146,47 @@ func applyPlanFilterFlag(cmd *cobra.Command, proc *cli.Processor, filters map[st
 		return errfmt.Errorf("failed to validate --plan %s: %w", planID, err)
 	}
 	filters[objects.FieldKeyPriorityPlanRef] = planID
+	return nil
+}
+
+// applyEpicFilterFlag translates --epic into filters["priority_plan_ref"] using the
+// epic's priority_plan_refs after fail-closed validation: value must be an EPC-* ID
+// and the epic must exist. An epic with no plan refs yields an empty $in filter
+// (zero matches, success).
+func applyEpicFilterFlag(cmd *cobra.Command, proc *cli.Processor, filters map[string]any) error {
+	if cmd == nil || proc == nil || filters == nil || cmd.Flags().Lookup(bldr_cli_cmd_v1.FlagObjectListEpic) == nil {
+		return nil
+	}
+	raw, err := cmd.Flags().GetString(bldr_cli_cmd_v1.FlagObjectListEpic)
+	if err != nil {
+		return err
+	}
+	epicID := strings.TrimSpace(raw)
+	if epicID == emptyValue {
+		return nil
+	}
+	if !strings.HasPrefix(epicID, epicFilterIDPrefix) {
+		return errfmt.Errorf("invalid --epic value %q: expected an epic ID (%s*)", epicID, epicFilterIDPrefix)
+	}
+	epicObj, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), epicID)
+	if err != nil {
+		if storage.IsObjectNotFound(err) {
+			return errfmt.Errorf("unknown --epic %s: epic not found", epicID)
+		}
+		return errfmt.Errorf("failed to validate --epic %s: %w", epicID, err)
+	}
+	if kind, _ := epicObj[objects.FieldKeyKind].(string); kind != objects.KindEpic {
+		return errfmt.Errorf("unknown --epic %s: epic not found", epicID)
+	}
+	planRefs := extractStringSliceField(epicObj, objects.FieldKeyPriorityPlanRefs)
+	switch len(planRefs) {
+	case 0:
+		filters[objects.FieldKeyPriorityPlanRef] = map[string]any{string(storage.OpIn): []string{}}
+	case 1:
+		filters[objects.FieldKeyPriorityPlanRef] = planRefs[0]
+	default:
+		filters[objects.FieldKeyPriorityPlanRef] = map[string]any{string(storage.OpIn): planRefs}
+	}
 	return nil
 }
 
