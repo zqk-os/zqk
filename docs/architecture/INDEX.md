@@ -74,6 +74,8 @@ Documents governing multi-agent coordination, bounded domain packages, and exten
 - **[Adaptive Agent Disambiguation](./ADAPTIVE_AGENT_DISAMBIGUATION.md)**: Persona resolution, skill linkage, and intent disambiguation for agent execution seats.
 - **[Orchestration Runtime Taxonomy](./ORCHESTRATION_RUNTIME_TAXONOMY.md)**: Classification of swarm coordinators, seat workers, and task queues.
 - **[Package Consolidation Governance](./PACKAGE_CONSOLIDATION_GOVERNANCE.md)**: Package boundary hygiene, circular import prevention, and internal vs public API separation.
+- **[ADR: Package README Catalog Drift Detection](./ADR_PACKAGE_README_CATALOG_DRIFT_DETECTION.md)**: Docs-suite `doc/package_readme_catalog_drift`, deterministic `pkg/packagereadme` regeneration, and `zqk system sync-package-readme-index`.
+- **[ADR: Brownfield Onboard-Repo Fail-Closed Guards](./ADR_BROWNFIELD_ONBOARD_REPO_FAIL_CLOSED.md)**: Starterless `onboard-repo` with credential clobber refusal, symlink README refusal, and mutation-free `--dry-run`.
 - **[SpecBuilder CodeGen & Enum Consolidation](./SPECBUILDER_CODEGEN_CONSOLIDATION.md)**: SpecBuilder code generation, AST pruning, and domain enum aggregation.
 - **[Synthetic Constant Eradication Governance](./SYNTHETIC_CONSTANT_ERADICATION_GOVERNANCE.md)**: Elimination of stringly-typed magic constants in favor of canonical spec-derived constants.
 - **[Vendor-Agnostic Anti-Idle Continuation Hook Architecture](./VENDOR_AGNOSTIC_ANTI_IDLE_CONTINUATION_HOOK.md)**: Standardized lifecycle continuation hook adapters, non-interrupting steering feeds, and fail-closed anti-idleness in autonomous CAP loops.
