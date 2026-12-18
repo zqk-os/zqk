@@ -329,3 +329,7 @@ The Object Inspector and Policy Studio architecture is structured into eight cor
 ### 7.8 User Documentation & Interactive Tutorials
 - **Operator Guides**: Reference manual in `docs/manual/OBJECT_INSPECTOR_AND_POLICY_STUDIO.md`.
 - **Interactive Walkthroughs**: Step-by-step tutorial in `docs/tutorials/INTERACTIVE_OBJECT_INSPECTION_TUTORIAL.md`.
+
+## Implementation Status (Cycle 1 seal)
+
+Cycle 1 CLI inspect + agent JSON projections and Policy Rule Studio are implemented under `cmd/zqk/object/inspect*.go` (`zqk object inspect`, `--policy-studio`, `-f json`).
