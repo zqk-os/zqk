@@ -31,14 +31,25 @@ const (
 	FrameTypeTrailer FrameType = "trailer"
 )
 
+// HeaderOperatorActual is the portable HeaderFrame projection of one
+// explain-analyze operator. Rows/ElapsedMs stay pointers so unattributable
+// operators omit numeric fields (never fabricate zeros).
+type HeaderOperatorActual struct {
+	OpType    string   `json:"op_type"`
+	ID        string   `json:"id"`
+	Rows      *int     `json:"rows,omitempty"`
+	ElapsedMs *float64 `json:"elapsed_ms,omitempty"`
+}
+
 // HeaderFrame defines the projection metadata and column types.
 type HeaderFrame struct {
-	QueryHash    string            `json:"query_hash"`
-	Columns      []string          `json:"columns"`
-	Types        map[string]string `json:"types"`
-	Plan         *PhysicalPlan     `json:"physical_plan,omitempty"`
-	RowsReturned *int              `json:"rows_returned,omitempty"`
-	ElapsedMs    *float64          `json:"elapsed_ms,omitempty"`
+	QueryHash    string                 `json:"query_hash"`
+	Columns      []string               `json:"columns"`
+	Types        map[string]string      `json:"types"`
+	Plan         *PhysicalPlan          `json:"physical_plan,omitempty"`
+	RowsReturned *int                   `json:"rows_returned,omitempty"`
+	ElapsedMs    *float64               `json:"elapsed_ms,omitempty"`
+	Operators    []HeaderOperatorActual `json:"operators,omitempty"`
 }
 
 // ChunkFrame carries a batch of matched entities.
