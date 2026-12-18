@@ -194,3 +194,29 @@ func TestVendorPurgeOperatorGuide_PathCatalog(t *testing.T) {
 	}
 	assertNoPublicKernelIDLeaks(t, guide)
 }
+
+// TestVendorPurgeOperatorGuide_QuiescenceProtocol documents the 4-gate process
+// quiescence checklist operators must satisfy before mutation (G15 acceptance).
+func TestVendorPurgeOperatorGuide_QuiescenceProtocol(t *testing.T) {
+	t.Parallel()
+
+	_, _, guide := locateVendorPurgeOperatorGuide(t)
+
+	for _, token := range []string{
+		"## Quiescence protocol",
+		"Gate 1",
+		"process-group",
+		"Gate 2",
+		"open FD",
+		"cursor-agent",
+		"Gate 3",
+		"WAL",
+		"-shm",
+		"Gate 4",
+		"BEGIN IMMEDIATE",
+		"cmd.Wait()",
+	} {
+		assert.Truef(t, strings.Contains(guide, token), "quiescence section must mention %q", token)
+	}
+	assertNoPublicKernelIDLeaks(t, guide)
+}
