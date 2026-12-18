@@ -51,7 +51,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [closureevidence](./closureevidence/) | `github.com/zqk-os/zqk/pkg/closureevidence` | 1+3 | 3 | - | ❌ - | Evidence collection and cryptographic verification for backlog item closure. |
 | [community](./community/) | `github.com/zqk-os/zqk/pkg/community` | 83+138 | 138 | - | ❌ - | Open-source community distribution, telemetry anonymization, docs portal, and packaging. |
 | [concurrency](./concurrency/) | `github.com/zqk-os/zqk/pkg/concurrency` | 11+13 | 13 | - | ✅ [README](./concurrency/README.md) | This package provides standardized concurrency primitives and patterns to ensure consistent, safe, and observable concurrent op... |
-| [config](./config/) | `github.com/zqk-os/zqk/pkg/config` | 11+14 | 14 | - | ❌ - | Kernel configuration loading, YAML parsing, environment overrides, and schema validation. |
+| [config](./config/) | `github.com/zqk-os/zqk/pkg/config` | 12+15 | 15 | - | ❌ - | Kernel configuration loading, YAML parsing, environment overrides, and schema validation. |
 | [configsync](./configsync/) | `github.com/zqk-os/zqk/pkg/configsync` | 10+1 | 1 | - | ❌ - | Configsync component and domain abstractions for ZQK Core. |
 | [consensus](./consensus/) | `github.com/zqk-os/zqk/pkg/consensus` | 6+6 | 6 | - | ❌ - | Consensus component and domain abstractions for ZQK Core. |
 | [context](./context/) | `github.com/zqk-os/zqk/pkg/context` | 16+12 | 12 | - | ❌ - | Context management, security principal propagation, and request-scoped state. |

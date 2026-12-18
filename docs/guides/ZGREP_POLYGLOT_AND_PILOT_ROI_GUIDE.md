@@ -36,6 +36,14 @@ When your team is ready to expand into Git-versioned Requirements, Criteria, Ver
 zqk init --merge
 ```
 
+`zqk init --merge` preserves existing `--lite` rules, hooks, and telemetry while seeding the `.zqk/process/` CAS ontology.
+
+| Stage | Command | What You Get |
+|---|---|---|
+| **0. Standalone** | `zqk grep --bench "func "` | XDG cache only; clean `git status` |
+| **1. Lite** | `zqk init --lite [--with-mcp] [--with-hooks]` | `.zqk/{cache,logs,state}`, IDE rules, optional MCP/hooks + ROI telemetry |
+| **2. Full** | `zqk init --merge` | Adds `.zqk/process/` CAS, Goals/REQ/CRIT, VDS, swarms |
+
 ---
 
 ## 2. Polyglot `zgrep` AST Structural Queries
@@ -93,20 +101,11 @@ zqk grep --roi --min-compliance 80
 zqk grep --roi --repos ./svc-api,./svc-billing --since 7d -f markdown --min-compliance 80
 ```
 
+> **Search ROI vs. fleet executive ROI:** `zqk grep --roi --repos ...` rolls up search compliance/token savings. For Verified Closures + Defect Prevention + Token Savings across a fleet, use `zqk reports roi --benchmark --repos ...` ([Buyer ROI Guide](./BUYER_ROI_AND_PR_DONE_GATE.md)).
+
 For drop-in GitHub Actions PR enforcement with automatic `GITHUB_STEP_SUMMARY` scorecards, copy [`docs/guides/examples/zgrep-compliance-gate.yml`](./examples/zgrep-compliance-gate.yml) into `.github/workflows/`.
 
-Example output:
-
-```text
-zgrep Pilot ROI Scorecard (/path/to/repo)
-------------------------------------------------------------
-Total Search Invocations:      142
-zgrep Compliant Invocations:   128
-Raw Shell Search Intercepted:  14
-zgrep Compliance Ratio:        90.1%
-Estimated Tokens Saved:        816000
-Telemetry Log:                 /path/to/repo/.zqk/logs/zgrep_compliance.jsonl
-```
+Example: compliance ratio, estimated tokens saved, and path to `.zqk/logs/zgrep_compliance.jsonl`.
 
 ---
 
@@ -140,6 +139,7 @@ These graph and coverage views help agents and engineers scope blast radius befo
 ## 6. Related References
 
 - [Community First-Run Walkthrough](../onboarding/COMMUNITY_FIRST_RUN.md)
+- [Buyer ROI Telemetry & Drop-In PR Done-Gate Adoption Guide](./BUYER_ROI_AND_PR_DONE_GATE.md)
 - [Verification Data Spec & Evidence Guide](./VERIFICATION_DATA_SPEC_AND_EVIDENCE_GUIDE.md)
 - [Kernel Object Administration Guide](./KERNEL_OBJECT_ADMINISTRATION.md)
 

@@ -48,6 +48,14 @@ zqk system onboard-repo                          # apply
 ```
 See [`BROWNFIELD_REPO_ONBOARD.md`](./BROWNFIELD_REPO_ONBOARD.md).
 
+For a **zero-bloat `zgrep`-first adoption path** (trigram index, multi-host IDE rules, optional MCP & PreToolUse ROI hooks, and zero `.zqk/process` CAS objects):
+```sh
+zqk init --lite --with-mcp --with-hooks          # minimal .zqk/{cache,logs,state}
+zqk grep --roi                                   # Day-1 token-savings scorecard
+zqk init --merge                                 # expand in place to full Knowledge Kernel anytime
+```
+See [Polyglot `zgrep` AST Search, Agent Compliance & Pilot ROI Guide](../guides/ZGREP_POLYGLOT_AND_PILOT_ROI_GUIDE.md).
+
 For greenfield initialization in a fresh directory:
 ```sh
 mkdir my-project && cd my-project

@@ -26,6 +26,17 @@ zqk system agent-onboard                   # Detect IDE/agent host, prime rules,
 zqk workflow whats-next                    # Discover active work & shovel-ready tasks
 ```
 
+**Zero-Bloat `zgrep`-First Adoption (`zqk init --lite`):**
+Land with fast indexed search and Day-1 Pilot ROI telemetry without seeding `.zqk/process/` CAS objects, then expand to the full Knowledge Kernel whenever you are ready:
+```bash
+cd your-existing-repo
+zqk init --lite                            # Minimal .zqk/{cache,logs,state}, IDE rules, trigram index (no .zqk/process CAS)
+zqk init --lite --with-mcp --with-hooks    # Also wire project-scoped MCP configs + PreToolUse zgrep compliance hook
+zqk grep --roi                             # View Day-1 Pilot ROI compliance scorecard
+zqk init --merge                           # Expand in place to full Knowledge Kernel anytime (preserves lite artifacts)
+```
+See [Polyglot `zgrep` AST Search, Agent Compliance & Pilot ROI Guide](../guides/ZGREP_POLYGLOT_AND_PILOT_ROI_GUIDE.md) and [Buyer ROI Telemetry & PR Done-Gate Guide](../guides/BUYER_ROI_AND_PR_DONE_GATE.md) (including `zqk reports roi --benchmark --repos` for multi-repo fleet benchmarking).
+
 **New Project (Greenfield):**
 ```bash
 mkdir my-project && cd my-project
