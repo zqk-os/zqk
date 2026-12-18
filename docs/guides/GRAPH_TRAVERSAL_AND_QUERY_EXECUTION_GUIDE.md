@@ -132,6 +132,27 @@ flowchart TD
 
 ---
 
+## Property Predicate Pushdown Semantics
+
+This section binds the planner flag and executor seed path for property equality pushdown (see also the [CLI Query Subsystem Guide](./CLI_QUERY_SUBSYSTEM_GUIDE.md) and the [Indexed QueryPlanner ADR](../architecture/ADR_ZPARQL_INDEXED_QUERY_PLANNER_CLI_CONTRACT.md)).
+
+| Concern | Contract |
+|---------|----------|
+| Seed equality | Property equality on the first node pattern **MUST** be enforced in IndexSeek/KindScan candidate selection (`findCandidateNodes` / `nodeMatches`) |
+| Early rejection | Nodes that fail equality **MUST NOT** enter `EdgeExpand` path bindings |
+| `PushdownDone` | `PhysicalPlan.PushdownDone` / `pushdown_done` is **true** iff the plan recorded property filters on the seed seek/scan (`FieldFilters` non-empty for the traversal planner); otherwise **false** |
+| Residual `WHERE` | `filterBindings` **MAY** still evaluate non-pushable `WHERE` trees after path solving; residuals are allowed and expected for non-equality / multi-var expressions |
+| Anti-pattern | Relying solely on post-expand `filterBindings` for seed property equality violates the pushdown contract |
+
+```text
+MATCH (b:backlog_item {status: "planned"})-[:criteria]->(c)
+WHERE c.priority = "high" OR EXISTS ((b)-[:depends_on]->())
+```
+
+Here `{status: "planned"}` **MUST** push into KindScan seeds (`PushdownDone=true` when recorded). The `WHERE` clause may remain residual if parts are not seed-local equality.
+
+---
+
 ## 5. Traversal Mechanics & Cycle Safety Invariants
 
 Knowledge graphs frequently feature mutual dependencies, bidirectional links, and circular references. Without explicit safeguards, recursive DFS or BFS traversals can cause stack overflow crashes or infinite loops.

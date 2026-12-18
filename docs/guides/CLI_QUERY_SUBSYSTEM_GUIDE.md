@@ -109,10 +109,21 @@ flowchart TD
 | **IndexSeek** | Node pattern binds a concrete `id` | $O(1)$–$O(\log N)$ seed; avoids full kind enumeration |
 | **KindScan** | Kind present without id seed | Scans only that kind’s inverted index |
 | **EdgeExpand** | Relationship hops from candidates | Degree-bounded adjacency chase |
-| **Predicate pushdown** | Inline filters / `WHERE` residuals | Filters applied as close to seed/scan as possible |
+| **Predicate pushdown** | Inline equality / pushable property filters | Applied at seed seek/scan before expand |
 | **Cycle + depth guards** | Every multi-hop expansion | Visited tracking; fail-closed `ERR_ZPARQL_CYCLIC_RECURSION_LIMIT` when depth exceeds $D_{\max}$ |
 
-Matched work remains **$O(K)$** (inspections proportional to matched subgraph cardinality $K$, not total graph size $N$) whenever an id or kind index anchors the plan.
+Matched work remains **$O(K)$** (inspections proportional to matched subgraph cardinality $K$, not total graph size $N$) whenever an id or kind index anchors the plan. See [Property Predicate Pushdown](#property-predicate-pushdown-kindscan--indexseek) for `PushdownDone` and residual `WHERE` rules.
+
+## Property Predicate Pushdown (KindScan / IndexSeek)
+
+ZPARQL **MUST** push equality property filters into KindScan/IndexSeek seeds so rejected nodes never enter `EdgeExpand` bindings. Post-only residual filtering alone is not sufficient for seed equality predicates.
+
+1. **Must-push equality:** Inline `{field: value}` filters on the seeded node (and planner `FieldFilters` derived from them) evaluate during IndexSeek/KindScan candidate discovery.
+2. **`PushdownDone`:** When the physical plan attached one or more property predicates to that seed seek/scan, `pushdown_done` is **true**; otherwise **false** (no pushable property filters on the seed).
+3. **Residual `WHERE`:** Non-pushable expressions may still apply after expansion (for example cross-variable `OR`, `EXISTS`, or predicates that need bound variables). Residuals complement pushdown; they do not replace it for seed equality.
+4. **Operator expectation:** Prefer inline equality on the seed kind/id pattern when early pruning matters; keep complex boolean logic in `WHERE` knowing residuals may run later.
+
+Normative binding: [ADR: Indexed QueryPlanner CLI Contract](../architecture/ADR_ZPARQL_INDEXED_QUERY_PLANNER_CLI_CONTRACT.md) and `SPEC-ZPARQL-INDEXED-QUERY-PLANNER`.
 
 ## Architectural Lifecycle Stages
 
