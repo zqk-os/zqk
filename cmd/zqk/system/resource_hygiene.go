@@ -122,6 +122,7 @@ func runResourceHygiene(cmd *cobra.Command, args []string) error {
 		cmd.Printf("Logs pruned:       %d\n", report.LogsPruned)
 		cmd.Printf("Scorecards reaped: %d\n", report.ScorecardsReaped)
 		cmd.Printf("Metrics reaped:    %d\n", report.MetricsReaped)
+		cmd.Printf("Root artifacts:    %d\n", report.RootArtifactsReaped)
 		cmd.Printf("Bytes reclaimed:   %s (%d bytes)\n", diskusage.FormatBytes(report.BytesReclaimed), report.BytesReclaimed)
 		if len(report.ReapedPaths) > 0 {
 			cmd.Printf("\nReaped Artifacts:\n")
