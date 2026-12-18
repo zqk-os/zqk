@@ -16,12 +16,20 @@ import (
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+const (
+	wtMergedCleanName = "wt-merged-clean"
+	wtUnmergedName    = "wt-unmerged"
+	wtMergedDirtyName = "wt-merged-dirty"
+	branchMergedClean = "task/merged-clean"
+	branchUnmerged    = "task/unmerged"
+	branchMergedDirty = "task/merged-dirty"
+)
+
 func TestNewPruneCmd_RegisteredOnPlan(t *testing.T) {
 	t.Parallel()
 	root := NewPlanCmd()
-	prune := root.Commands()
 	var found bool
-	for _, c := range prune {
+	for _, c := range root.Commands() {
 		if c.Name() == "prune" {
 			found = true
 			assert.NotNil(t, c.Flags().Lookup("dry-run"), "prune must expose --dry-run")
@@ -34,22 +42,10 @@ func TestNewPruneCmd_RegisteredOnPlan(t *testing.T) {
 
 func TestPrunePlanWorktrees_DryRunListsOnlyMergedClean(t *testing.T) {
 	t.Parallel()
-	repoDir := setupPruneFixtureRepo(t)
-
-	mergedClean := filepath.Join(t.TempDir(), "wt-merged-clean")
-	mustGit(t, repoDir, "worktree", "add", "-b", "task/merged-clean", mergedClean, "main")
-	// Already merged into main (branched from tip with no unique commits).
-
-	unmerged := filepath.Join(t.TempDir(), "wt-unmerged")
-	mustGit(t, repoDir, "worktree", "add", "-b", "task/unmerged", unmerged, "main")
-	mustGit(t, unmerged, "commit", "--allow-empty", "-m", "unique unmerged work")
-
-	mergedDirty := filepath.Join(t.TempDir(), "wt-merged-dirty")
-	mustGit(t, repoDir, "worktree", "add", "-b", "task/merged-dirty", mergedDirty, "main")
-	require.NoError(t, fileutil.WriteFile(filepath.Join(mergedDirty, "dirty.txt"), []byte("dirt\n"), paths.FilePerm644))
+	fx := setupPruneWorktreeFixture(t)
 
 	res, err := PrunePlanWorktrees(context.Background(), PlanPruneOptions{
-		RepoDir: repoDir,
+		RepoDir: fx.RepoDir,
 		BaseRef: "main",
 		DryRun:  true,
 	})
@@ -58,60 +54,43 @@ func TestPrunePlanWorktrees_DryRunListsOnlyMergedClean(t *testing.T) {
 	assert.True(t, res.DryRun)
 
 	require.Len(t, res.WouldPrune, 1, "dry-run must list only the merged+clean worktree")
-	assert.Equal(t, mustEval(t, mergedClean), res.WouldPrune[0].Path)
-	assert.Equal(t, "task/merged-clean", res.WouldPrune[0].Branch)
+	assert.Equal(t, fx.MergedCleanEval, res.WouldPrune[0].Path)
+	assert.Equal(t, branchMergedClean, res.WouldPrune[0].Branch)
 
 	skipReasons := skippedByPath(res.Skipped)
-	assert.Contains(t, skipReasons[mustEval(t, unmerged)], "unmerged")
-	assert.Contains(t, skipReasons[mustEval(t, mergedDirty)], "dirty")
+	assert.Contains(t, skipReasons[fx.UnmergedEval], "unmerged")
+	assert.Contains(t, skipReasons[fx.MergedDirtyEval], "dirty")
 
-	// Dry-run must not remove any worktree.
-	assert.DirExists(t, mergedClean)
-	assert.DirExists(t, unmerged)
-	assert.DirExists(t, mergedDirty)
+	assert.DirExists(t, fx.MergedClean)
+	assert.DirExists(t, fx.Unmerged)
+	assert.DirExists(t, fx.MergedDirty)
 }
 
 func TestPrunePlanWorktrees_NeverPrunesDirtyOrUnmerged(t *testing.T) {
 	t.Parallel()
-	repoDir := setupPruneFixtureRepo(t)
-
-	mergedClean := filepath.Join(t.TempDir(), "wt-merged-clean")
-	mustGit(t, repoDir, "worktree", "add", "-b", "task/merged-clean", mergedClean, "main")
-	mergedCleanEval := mustEval(t, mergedClean)
-
-	unmerged := filepath.Join(t.TempDir(), "wt-unmerged")
-	mustGit(t, repoDir, "worktree", "add", "-b", "task/unmerged", unmerged, "main")
-	mustGit(t, unmerged, "commit", "--allow-empty", "-m", "unique unmerged work")
-	unmergedEval := mustEval(t, unmerged)
-
-	mergedDirty := filepath.Join(t.TempDir(), "wt-merged-dirty")
-	mustGit(t, repoDir, "worktree", "add", "-b", "task/merged-dirty", mergedDirty, "main")
-	require.NoError(t, fileutil.WriteFile(filepath.Join(mergedDirty, "dirty.txt"), []byte("dirt\n"), paths.FilePerm644))
-	mergedDirtyEval := mustEval(t, mergedDirty)
+	fx := setupPruneWorktreeFixture(t)
 
 	res, err := PrunePlanWorktrees(context.Background(), PlanPruneOptions{
-		RepoDir: repoDir,
+		RepoDir: fx.RepoDir,
 		BaseRef: "main",
 		DryRun:  false,
 	})
 	require.NoError(t, err)
 	require.Len(t, res.Pruned, 1)
-	assert.Equal(t, mergedCleanEval, res.Pruned[0].Path)
-	assert.NoDirExists(t, mergedClean)
+	assert.Equal(t, fx.MergedCleanEval, res.Pruned[0].Path)
+	assert.NoDirExists(t, fx.MergedClean)
 
-	assert.DirExists(t, unmerged, "unmerged worktree must never be pruned")
-	assert.DirExists(t, mergedDirty, "dirty worktree must never be pruned")
+	assert.DirExists(t, fx.Unmerged, "unmerged worktree must never be pruned")
+	assert.DirExists(t, fx.MergedDirty, "dirty worktree must never be pruned")
 
 	skipReasons := skippedByPath(res.Skipped)
-	assert.Contains(t, skipReasons[unmergedEval], "unmerged")
-	assert.Contains(t, skipReasons[mergedDirtyEval], "dirty")
+	assert.Contains(t, skipReasons[fx.UnmergedEval], "unmerged")
+	assert.Contains(t, skipReasons[fx.MergedDirtyEval], "dirty")
 }
 
 func TestPruneCmd_DryRunJSON(t *testing.T) {
-	repoDir := setupPruneFixtureRepo(t)
-	mergedClean := filepath.Join(t.TempDir(), "wt-merged-clean")
-	mustGit(t, repoDir, "worktree", "add", "-b", "task/merged-clean", mergedClean, "main")
-	t.Chdir(repoDir)
+	fx := setupPruneWorktreeFixture(t)
+	t.Chdir(fx.RepoDir)
 
 	cmd := NewPruneCmd()
 	var out bytes.Buffer
@@ -125,13 +104,44 @@ func TestPruneCmd_DryRunJSON(t *testing.T) {
 	require.NoError(t, json.Unmarshal(out.Bytes(), &res), "stdout=%s", out.String())
 	assert.True(t, res.DryRun)
 	require.NotEmpty(t, res.WouldPrune)
-	assert.True(t, strings.HasSuffix(res.WouldPrune[0].Path, "wt-merged-clean"))
+	assert.True(t, strings.HasSuffix(res.WouldPrune[0].Path, wtMergedCleanName))
 }
 
-func setupPruneFixtureRepo(t *testing.T) string {
+type pruneWorktreeFixture struct {
+	RepoDir         string
+	MergedClean     string
+	MergedCleanEval string
+	Unmerged        string
+	UnmergedEval    string
+	MergedDirty     string
+	MergedDirtyEval string
+}
+
+func setupPruneWorktreeFixture(t *testing.T) pruneWorktreeFixture {
 	t.Helper()
-	repoDir, _ := setupLocalOnlyRepo(t, "main")
-	return repoDir
+	repoDir, headSHA := setupLocalOnlyRepo(t, "main")
+	require.NotEmpty(t, headSHA)
+
+	mergedClean := filepath.Join(t.TempDir(), wtMergedCleanName)
+	mustGit(t, repoDir, "worktree", "add", "-b", branchMergedClean, mergedClean, "main")
+
+	unmerged := filepath.Join(t.TempDir(), wtUnmergedName)
+	mustGit(t, repoDir, "worktree", "add", "-b", branchUnmerged, unmerged, "main")
+	mustGit(t, unmerged, "commit", "--allow-empty", "-m", "unique unmerged work")
+
+	mergedDirty := filepath.Join(t.TempDir(), wtMergedDirtyName)
+	mustGit(t, repoDir, "worktree", "add", "-b", branchMergedDirty, mergedDirty, "main")
+	require.NoError(t, fileutil.WriteFile(filepath.Join(mergedDirty, "dirty.txt"), []byte("dirt\n"), paths.FilePerm644))
+
+	return pruneWorktreeFixture{
+		RepoDir:         repoDir,
+		MergedClean:     mergedClean,
+		MergedCleanEval: mustEval(t, mergedClean),
+		Unmerged:        unmerged,
+		UnmergedEval:    mustEval(t, unmerged),
+		MergedDirty:     mergedDirty,
+		MergedDirtyEval: mustEval(t, mergedDirty),
+	}
 }
 
 func mustEval(t *testing.T, p string) string {
