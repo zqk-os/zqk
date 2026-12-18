@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -169,7 +170,147 @@ func TestGoreleaserCosignCertificateAndInstallerVerification(t *testing.T) {
 		assert.Contains(t, logged, "verify-blob")
 		assert.Contains(t, logged, "--certificate\n"+checksumsFile+".pem")
 		assert.Contains(t, logged, "--signature\n"+checksumsFile+".sig")
-		assert.Contains(t, logged, "--certificate-identity-regexp\n^https://github.com/zqk-os/zqk/\\.github/workflows/release\\.yml@refs/tags/v")
+		wantIdentityRegexp := `^https://github.com/zqk-os/zqk/\.github/workflows/release\.yml@refs/(tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$|heads/main$)`
+		assert.Contains(t, logged, "--certificate-identity-regexp\n"+wantIdentityRegexp)
 		assert.Contains(t, logged, "--certificate-oidc-issuer\nhttps://token.actions.githubusercontent.com")
+
+		re := regexp.MustCompile(wantIdentityRegexp)
+		assert.True(t, re.MatchString("https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/tags/v0.15.0"))
+		assert.True(t, re.MatchString("https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/tags/v0.15.0-rc.1"))
+		assert.True(t, re.MatchString("https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/heads/main"))
+		assert.False(t, re.MatchString("https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/heads/main-evil"))
+		assert.False(t, re.MatchString("https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/heads/feature"))
+		assert.False(t, re.MatchString("https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/tags/latest"))
+		assert.False(t, re.MatchString("https://github.com/zqk-os/zqk/.github/workflows/ci.yml@refs/heads/main"))
 	})
+}
+
+type actionsLockDependency struct {
+	Ref     string   `yaml:"ref"`
+	Commit  string   `yaml:"commit"`
+	OwnerID int64    `yaml:"owner_id"`
+	RepoID  int64    `yaml:"repo_id"`
+	Uses    []string `yaml:"uses"`
+}
+
+type actionsLockFile struct {
+	Version      string                           `yaml:"version"`
+	Workflows    map[string][]string              `yaml:"workflows"`
+	Dependencies map[string]actionsLockDependency `yaml:"dependencies"`
+}
+
+func normalizeWorkflowActionRef(ref string) (string, bool) {
+	if strings.HasPrefix(ref, "./") || strings.HasPrefix(ref, "docker://") {
+		return "", false
+	}
+	atIdx := strings.Index(ref, "@")
+	if atIdx < 0 {
+		return ref, true
+	}
+	pathPart := ref[:atIdx]
+	verPart := ref[atIdx+1:]
+	segments := strings.Split(pathPart, "/")
+	if len(segments) < 2 {
+		return ref, true
+	}
+	return segments[0] + "/" + segments[1] + "@" + verPart, true
+}
+
+func TestActionsLockAndWorkflowSHAPinning(t *testing.T) {
+	t.Parallel()
+	root := findModuleRoot(t)
+	workflowsDir := filepath.Join(root, ".github", "workflows")
+
+	lockBytes, err := fileutil.ReadFile(filepath.Join(workflowsDir, "actions.lock"))
+	require.NoError(t, err, "actions.lock must exist")
+
+	var lock actionsLockFile
+	require.NoError(t, yaml.Unmarshal(lockBytes, &lock), "actions.lock must parse as valid YAML")
+	assert.NotEmpty(t, lock.Version, "actions.lock version must be declared")
+	require.NotEmpty(t, lock.Workflows, "actions.lock must enumerate workflows")
+	require.NotEmpty(t, lock.Dependencies, "actions.lock must enumerate pinned dependencies")
+
+	commitPattern := regexp.MustCompile(`^sha(?:1-[0-9a-f]{40}|256-[0-9a-f]{64})$`)
+	usesPattern := regexp.MustCompile(`^\s*(?:-\s*)?uses:\s*['"]?([^\s'"#]+)['"]?`)
+
+	entries, err := fileutil.ReadDir(workflowsDir)
+	require.NoError(t, err)
+
+	discoveredWorkflows := make(map[string]struct{})
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		ext := filepath.Ext(entry.Name())
+		if ext != ".yml" && ext != ".yaml" {
+			continue
+		}
+		wfKey := ".github/workflows/" + entry.Name()
+		discoveredWorkflows[wfKey] = struct{}{}
+
+		lockedList, ok := lock.Workflows[wfKey]
+		require.True(t, ok, "workflow %s must be present in actions.lock", wfKey)
+
+		lockedSet := make(map[string]struct{}, len(lockedList))
+		for _, item := range lockedList {
+			lockedSet[item] = struct{}{}
+		}
+
+		wfBytes, readErr := fileutil.ReadFile(filepath.Join(workflowsDir, entry.Name()))
+		require.NoError(t, readErr)
+
+		actualSet := make(map[string]struct{})
+		for _, line := range strings.Split(string(wfBytes), "\n") {
+			match := usesPattern.FindStringSubmatch(line)
+			if len(match) < 2 {
+				continue
+			}
+			norm, external := normalizeWorkflowActionRef(match[1])
+			if !external {
+				continue
+			}
+			actualSet[norm] = struct{}{}
+		}
+
+		assert.Equal(t, lockedSet, actualSet, "workflow %s uses must match actions.lock", wfKey)
+
+		visited := make(map[string]struct{})
+		var pending []string
+		for action := range actualSet {
+			pending = append(pending, action)
+		}
+		for len(pending) > 0 {
+			action := pending[0]
+			pending = pending[1:]
+			if _, seen := visited[action]; seen {
+				continue
+			}
+			visited[action] = struct{}{}
+
+			dep, exists := lock.Dependencies[action]
+			require.True(t, exists, "%s: action %q missing from actions.lock dependencies", wfKey, action)
+			assert.Regexp(t, commitPattern, dep.Commit, "%s: action %q must be pinned to a full commit SHA", wfKey, action)
+			assert.NotEmpty(t, dep.Ref, "%s: action %q ref must be non-empty", wfKey, action)
+			refLower := strings.ToLower(dep.Ref)
+			assert.NotContains(t, []string{"main", "master", "head"}, refLower, "%s: action %q must not track mutable branch ref %q", wfKey, action, dep.Ref)
+			assert.Positive(t, dep.OwnerID, "%s: action %q owner_id must be positive", wfKey, action)
+			assert.Positive(t, dep.RepoID, "%s: action %q repo_id must be positive", wfKey, action)
+
+			for _, transitive := range dep.Uses {
+				pending = append(pending, transitive)
+			}
+		}
+	}
+
+	for wfKey := range lock.Workflows {
+		_, exists := discoveredWorkflows[wfKey]
+		assert.True(t, exists, "stale workflow %s listed in actions.lock", wfKey)
+	}
+
+	verifyBytes, err := fileutil.ReadFile(filepath.Join(workflowsDir, "actions-lock-verify.yml"))
+	require.NoError(t, err)
+	verifyContent := string(verifyBytes)
+	assert.Contains(t, verifyContent, "actions.lock")
+	assert.Contains(t, verifyContent, `sha(?:1-[0-9a-f]{40}|256-[0-9a-f]{64})`)
+	assert.Contains(t, verifyContent, `".github/workflows/**"`)
 }

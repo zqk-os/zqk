@@ -26,6 +26,7 @@ func TestUIModel_TriggerScheduledJob_CloseCancelsPendingTimersAndSnapshotsRoot(t
 	// Once closed, delayed scheduling must be refused.
 	m.ProjectRoot = tmpDir
 	assert.False(t, m.TriggerScheduledJob("SCH-after-close", 1))
+	m.WaitPendingActions()
 }
 
 func TestUIModel_TriggerScheduledJob_DelayedCallbackFiresSafelyUnderRace(t *testing.T) {
@@ -48,6 +49,7 @@ func TestUIModel_TriggerScheduledJob_DelayedCallbackFiresSafelyUnderRace(t *test
 func TestUIModel_NilReceiverSafety(t *testing.T) {
 	var nilModel *UIModel
 	assert.NotPanics(t, func() {
+		nilModel.WaitPendingActions()
 		nilModel.Close()
 		nilModel.SetDynamicMessage("ignored")
 	})

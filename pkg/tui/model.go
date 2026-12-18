@@ -10,15 +10,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zqk-os/zqk/cmd/zqk/state"
-	"github.com/zqk-os/zqk/cmd/zqk/swarm"
-	"github.com/zqk-os/zqk/cmd/zqk/test"
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/objects/koi"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/resourcehygiene"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/tde"
@@ -111,13 +109,37 @@ type HealthSummary struct {
 	Tier3Count       int       `json:"tier3_count"`
 	AutoFixableCount int       `json:"auto_fixable_count"`
 	StaleLocksCount  int       `json:"stale_locks_count"`
+	StaleLocksKnown  bool      `json:"stale_locks_known,omitempty"`
 	StorageFiles     int       `json:"storage_files"`
 	StorageSizeStr   string    `json:"storage_size_str"`
 	OpenFileDesc     int       `json:"open_file_desc"`
 	MaxFileDesc      int       `json:"max_file_desc"`
 	OverseerRunning  bool      `json:"overseer_running"`
+	OverseerState    string    `json:"overseer_state,omitempty"`
 	DaemonsRunning   int       `json:"daemons_running"`
 	DaemonsTotal     int       `json:"daemons_total"`
+}
+
+var (
+	fdHooksMu           sync.RWMutex
+	probeProcessFDUsage = resourcehygiene.GetProcessFDUsage
+)
+
+// SetFDUsageProbeForTest overrides process FD probing in RefreshHealth for deterministic tests.
+func SetFDUsageProbeForTest(fn func() (int, int, error)) func() {
+	fdHooksMu.Lock()
+	prev := probeProcessFDUsage
+	if fn != nil {
+		probeProcessFDUsage = fn
+	} else {
+		probeProcessFDUsage = resourcehygiene.GetProcessFDUsage
+	}
+	fdHooksMu.Unlock()
+	return func() {
+		fdHooksMu.Lock()
+		probeProcessFDUsage = prev
+		fdHooksMu.Unlock()
+	}
 }
 
 // SchedulerJobRow captures a job's operational state for display.
@@ -298,16 +320,17 @@ type UIModel struct {
 	Height       int
 	Storage      storage.ObjectStorageProvider
 	SecCtx       *pkgctx.SecurityContext
+	Ports        DataPorts
 
 	// Interactive Selection Cursor & Drill-Down Inspection Modal
 	SelectedIndex int
 	DetailModal   *ItemDetailModel
 
 	// Tab 1: State stream (change journal, instructions, lifecycle)
-	Mutations []state.JournalMutation
+	Mutations []JournalMutation
 
 	// Tab 2: High-volume audit events stream
-	AuditEvents []state.JournalMutation
+	AuditEvents []JournalMutation
 
 	// Tab 3: Swarm status
 	SwarmData map[string]any
@@ -330,16 +353,16 @@ type UIModel struct {
 	LockMetrics     []FileLockMetricRow
 	QualityMetrics  []QualityMetricRow
 	Hygiene         ResourceHygieneRow
-	TSDB            *state.TSDBTelemetry
+	TSDB            *TSDBTelemetry
 
 	// Tab 6: Background Scheduler
 	SchedulerJobs []SchedulerJobRow
 
 	// Tab 7: QA & Lineage Traceability
 	QASummary       QASummaryRow
-	TestCases       []*test.TestCaseModel
-	UnboundCriteria []*test.UnboundCriterionModel
-	RecentQAEvents  []test.LifecycleEventSummary
+	TestCases       []*TestCaseModel
+	UnboundCriteria []*UnboundCriterionModel
+	RecentQAEvents  []LifecycleEventSummary
 
 	// Tab 8: System Integrity Radar & Action Center
 	HealthSummary    HealthSummary
@@ -368,11 +391,17 @@ type UIModel struct {
 	// Lifecycle and synchronization for delayed scheduled-job timers
 	timerMu       sync.Mutex
 	pendingTimers []*time.Timer
+	pendingWG     sync.WaitGroup
 	closed        bool
 }
 
-// NewUIModel constructs an initialized UIModel.
+// NewUIModel constructs an initialized UIModel without external CLI ports.
 func NewUIModel(projectRoot string, initialTab string) *UIModel {
+	return NewUIModelWithPorts(projectRoot, initialTab, DataPorts{})
+}
+
+// NewUIModelWithPorts constructs an initialized UIModel with injected external data ports.
+func NewUIModelWithPorts(projectRoot string, initialTab string, ports DataPorts) *UIModel {
 	tab := TabState
 	switch strings.ToLower(initialTab) {
 	case "audit", "audits", "events":
@@ -408,6 +437,7 @@ func NewUIModel(projectRoot string, initialTab string) *UIModel {
 		ActiveTab:     tab,
 		AutoScroll:    true,
 		EditorProfile: profile,
+		Ports:         ports,
 		ObjectCounts:  make(map[string]int),
 		LastUpdated:   time.Now(),
 	}
@@ -487,10 +517,10 @@ func (m *UIModel) RefreshActiveTab(ctx context.Context, sp storage.ObjectStorage
 
 // RefreshMutations re-reads recent state events from the non-audit streams.
 func (m *UIModel) RefreshMutations() {
-	if m.ProjectRoot == "" {
+	if m.ProjectRoot == "" || m.Ports.State == nil {
 		return
 	}
-	muts := state.ReadRecentStreamMutations(m.ProjectRoot, 200, "change_journal_entry", "agent_instruction", "process_lifecycle")
+	muts := m.Ports.State.ReadRecentStreamMutations(m.ProjectRoot, 200, "change_journal_entry", "agent_instruction", "process_lifecycle")
 	for i, j := 0, len(muts)-1; i < j; i, j = i+1, j-1 {
 		muts[i], muts[j] = muts[j], muts[i]
 	}
@@ -720,10 +750,10 @@ func (m *UIModel) RefreshDynamicMessage() {
 
 // RefreshAuditEvents re-reads high-volume operational audit events.
 func (m *UIModel) RefreshAuditEvents() {
-	if m.ProjectRoot == "" {
+	if m.ProjectRoot == "" || m.Ports.State == nil {
 		return
 	}
-	auds := state.ReadRecentStreamMutations(m.ProjectRoot, 200, "audit_event")
+	auds := m.Ports.State.ReadRecentStreamMutations(m.ProjectRoot, 200, "audit_event")
 	for i, j := 0, len(auds)-1; i < j; i, j = i+1, j-1 {
 		auds[i], auds[j] = auds[j], auds[i]
 	}
@@ -733,10 +763,10 @@ func (m *UIModel) RefreshAuditEvents() {
 
 // RefreshSwarm queries the storage provider for swarm metrics.
 func (m *UIModel) RefreshSwarm(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) {
-	if sp == nil {
+	if sp == nil || m.Ports.Swarm == nil {
 		return
 	}
-	data, err := swarm.BuildSwarmStatus(ctx, sp, sec)
+	data, err := m.Ports.Swarm.BuildSwarmStatus(ctx, sp, sec)
 	if err == nil && data != nil {
 		if sw, ok := data["swarm"].(map[string]any); ok {
 			m.SwarmData = sw
@@ -1062,8 +1092,8 @@ func (m *UIModel) RefreshPM(ctx context.Context, sp storage.ObjectStorageProvide
 
 // RefreshMetrics queries telemetry and metrics objects.
 func (m *UIModel) RefreshMetrics(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) {
-	if m.ProjectRoot != "" {
-		m.TSDB = state.ReadTSDBTelemetry(m.ProjectRoot, 24*time.Hour, 10)
+	if m.ProjectRoot != "" && m.Ports.State != nil {
+		m.TSDB = m.Ports.State.ReadTSDBTelemetry(m.ProjectRoot, 24*time.Hour, 10)
 	}
 
 	if sp == nil {
@@ -1299,46 +1329,22 @@ func formatTimeVal(v any) string {
 }
 
 // RefreshQA loads test dashboard metrics, test cases, and lineage status.
-// It prioritizes zero-cost reads from the materialized test_dashboard_lite.json file,
-// and falls back to storage scanning when sp is provided or self-heals from ProjectRoot.
+// It delegates loading/self-healing to the injected QADashboardPort when available.
 func (m *UIModel) RefreshQA(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) {
-	if m.ProjectRoot == "" {
+	if m.ProjectRoot == "" || m.Ports.QA == nil {
 		return
 	}
 
-	dState := test.NewDashboardStateWithProjectRoot(m.ProjectRoot)
-	loaded, err := dState.LoadFromLiteFile(m.ProjectRoot)
-	hasBrokenData := false
-	if loaded && err == nil && len(dState.TestCases) > 0 {
-		for _, tc := range dState.TestCases {
-			if tc.Title == "" && tc.Lineage == nil {
-				hasBrokenData = true
-				break
-			}
-		}
-	}
-	if !loaded || err != nil || len(dState.TestCases) == 0 || hasBrokenData {
-		if (sp == nil || sec == nil) && m.ProjectRoot != "" {
-			if factory, fErr := storage.NewStorageFactory(ctx, m.ProjectRoot); fErr == nil {
-				sp = factory.GetStorage()
-				sec = pkgctx.NewSystemSecurityContext()
-			}
-		}
-		if sp != nil {
-			_ = dState.ScanFromStorage(ctx, sp)
-			if len(dState.TestCases) > 0 {
-				_ = dState.SaveToLiteFile(m.ProjectRoot)
-			}
-		}
-	}
-
-	payload := dState.BuildPayload()
-	if payload == nil {
+	payload, err := m.Ports.QA.LoadQADashboard(ctx, m.ProjectRoot, sp)
+	if err != nil || payload == nil {
 		return
 	}
+	m.applyQAPayload(ctx, sp, sec, payload)
+}
 
+func (m *UIModel) applyQAPayload(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext, payload *QADashboardPayload) {
 	// Order test cases according to TestCaseOrder
-	var tcs []*test.TestCaseModel
+	var tcs []*TestCaseModel
 	for _, id := range payload.TestCaseOrder {
 		if tc, ok := payload.TestCases[id]; ok {
 			tcs = append(tcs, tc)
@@ -1411,26 +1417,16 @@ func (m *UIModel) RefreshQA(ctx context.Context, sp storage.ObjectStorageProvide
 
 // TriggerQARescan forces a full re-scan of the QA test matrix and criteria from storage into the Lite file and UIModel.
 func (m *UIModel) TriggerQARescan() {
-	if m.ProjectRoot == "" {
+	if m.ProjectRoot == "" || m.Ports.QA == nil {
 		m.DynamicMessage = "🧪 QA re-scan skipped (no project root configured)"
 		return
 	}
 	ctx := context.Background()
 	sp := m.Storage
 	sec := m.SecCtx
-	if (sp == nil || sec == nil) && m.ProjectRoot != "" {
-		if factory, fErr := storage.NewStorageFactory(ctx, m.ProjectRoot); fErr == nil {
-			sp = factory.GetStorage()
-			sec = pkgctx.NewSystemSecurityContext()
-		}
+	if payload, err := m.Ports.QA.RescanQADashboard(ctx, m.ProjectRoot, sp); err == nil && payload != nil {
+		m.applyQAPayload(ctx, sp, sec, payload)
 	}
-	dState := test.NewDashboardStateWithProjectRoot(m.ProjectRoot)
-	if sp != nil {
-		if err := dState.ScanFromStorage(ctx, sp); err == nil && len(dState.TestCases) > 0 {
-			_ = dState.SaveToLiteFile(m.ProjectRoot)
-		}
-	}
-	m.RefreshQA(ctx, sp, sec)
 	m.DynamicMessage = fmt.Sprintf("🧪 QA test matrix rescanned (%d test suites, %d criteria)", m.QASummary.TotalTestCases, m.QASummary.TotalCriteria)
 }
 
@@ -1650,103 +1646,103 @@ func (m *UIModel) RefreshHealth() {
 	m.HealthViolations = violations
 
 	// Freshness calculation
-	freshness := "FRESH"
-	if !updatedTime.IsZero() {
+	cacheValid := !updatedTime.IsZero()
+	freshness := "N/A"
+	if cacheValid {
 		age := time.Since(updatedTime)
 		if age > 15*time.Minute {
 			freshness = fmt.Sprintf("STALE (%dm ago)", int(age.Minutes()))
 		} else {
 			freshness = fmt.Sprintf("FRESH (%dm ago)", int(age.Minutes()))
 		}
-	} else {
-		freshness = "NO SNAPSHOT"
 	}
 
-	status := "HEALTHY"
+	status := "UNKNOWN"
 	if t1 > 0 {
 		status = "BLOCKED"
 	} else if t2 > 0 {
 		status = "ATTENTION"
 	} else if t3 > 0 {
 		status = "NOTICE"
+	} else if cacheValid {
+		status = "HEALTHY"
 	}
 
-	staleLocks := 0
-	openFDs := 10
-	maxFDs := 245760
+	staleLocks := -1
+	staleLocksKnown := false
+	openFDs := -1
+	maxFDs := -1
 	storFiles := m.Hygiene.ProcessObjectCount
-	storSizeStr := "142MiB"
+	storSizeStr := "N/A"
 
 	if m.TSDB != nil && m.TSDB.HygieneStats.MaxFileDescriptors > 0 {
 		h := m.TSDB.HygieneStats
 		staleLocks = h.StaleLocksCount
+		staleLocksKnown = true
 		openFDs = h.OpenFileDescriptors
 		maxFDs = h.MaxFileDescriptors
 		storFiles = h.TotalStorageFiles
-		storSizeStr = h.StorageSizeStr
+		if strings.TrimSpace(h.StorageSizeStr) != "" {
+			storSizeStr = h.StorageSizeStr
+		}
+	} else {
+		if m.TSDB != nil && strings.TrimSpace(m.TSDB.HygieneStats.StorageSizeStr) != "" {
+			storFiles = m.TSDB.HygieneStats.TotalStorageFiles
+			storSizeStr = m.TSDB.HygieneStats.StorageSizeStr
+		}
+		fdHooksMu.RLock()
+		fdProbe := probeProcessFDUsage
+		fdHooksMu.RUnlock()
+		if curOpen, curMax, fdErr := fdProbe(); fdErr == nil && curOpen >= 0 && curMax > 0 {
+			openFDs = curOpen
+			maxFDs = curMax
+		}
 	}
 
 	// 3. Query Daemon Process Group Overseer & Managed Daemons (< 5ms)
 	var daemonRows []DaemonHealthRow
 	overseerRunning := false
+	overseerState := "STANDBY"
 	daemonsRunning := 0
 	daemonsTotal := 0
 
-	sockPath := overseer.SocketPath(m.ProjectRoot)
-	ipcClient := overseer.NewIPCClient(sockPath)
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	resp, err := ipcClient.Send(ctx, overseer.IPCRequest{Action: "status"})
+	probe := overseer.ProbeOverseerStatus(ctx, m.ProjectRoot, "")
 	cancel()
 
-	if err == nil && resp != nil && resp.Success {
+	switch probe.State {
+	case overseer.OverseerStateRunning:
 		overseerRunning = true
-		daemonsTotal = len(resp.Daemons)
-		for _, d := range resp.Daemons {
-			statusStr := "STOPPED"
-			uptimeStr := "--"
-			if d.ActualState == overseer.ActualStateRunning {
-				statusStr = "HEALTHY"
-				daemonsRunning++
-				if !d.StartedAt.IsZero() {
-					uptimeStr = time.Since(d.StartedAt).Round(time.Second).String()
+		overseerState = "ACTIVE"
+		if probe.IPCError != "" && len(probe.Daemons) == 0 {
+			daemonRows, daemonsTotal = loadRegistryDaemonRows(m.ProjectRoot, "unknown", "UNKNOWN", "N/A")
+		} else {
+			daemonsTotal = len(probe.Daemons)
+			for _, d := range probe.Daemons {
+				statusStr, uptimeStr := formatDaemonStatus(d)
+				if d.ActualState == overseer.ActualStateRunning {
+					daemonsRunning++
 				}
-			} else if d.ActualState == overseer.ActualStateBackoff {
-				statusStr = "BACKOFF"
-			} else if d.ActualState == overseer.ActualStateCrashed {
-				statusStr = "CRASHED"
-			}
-
-			daemonRows = append(daemonRows, DaemonHealthRow{
-				Name:         d.Name,
-				DesiredState: string(d.DesiredState),
-				ActualState:  string(d.ActualState),
-				PID:          d.PID,
-				PGID:         d.PGID,
-				RestartCount: d.RestartCount,
-				Uptime:       uptimeStr,
-				Status:       statusStr,
-			})
-		}
-	} else {
-		// Fallback to registry on disk if overseer is offline / standby
-		regPath := overseer.DefaultRegistryPath(m.ProjectRoot)
-		reg := overseer.NewRegistry(regPath)
-		if reg.Load() == nil {
-			daemons := reg.List()
-			daemonsTotal = len(daemons)
-			for _, spec := range daemons {
 				daemonRows = append(daemonRows, DaemonHealthRow{
-					Name:         spec.Name,
-					DesiredState: string(spec.DesiredState),
-					ActualState:  string(overseer.ActualStateStopped),
-					PID:          0,
-					PGID:         0,
-					RestartCount: 0,
-					Uptime:       "--",
-					Status:       "STOPPED",
+					Name:         d.Name,
+					DesiredState: string(d.DesiredState),
+					ActualState:  string(d.ActualState),
+					PID:          d.PID,
+					PGID:         d.PGID,
+					RestartCount: d.RestartCount,
+					Uptime:       uptimeStr,
+					Status:       statusStr,
 				})
 			}
 		}
+	case overseer.OverseerStateUnverifiable:
+		overseerRunning = false
+		overseerState = "UNKNOWN"
+		daemonRows, daemonsTotal = loadRegistryDaemonRows(m.ProjectRoot, "unknown", "UNKNOWN", "N/A")
+	default:
+		overseerRunning = false
+		overseerState = "STANDBY"
+		daemonRows, daemonsTotal = loadRegistryDaemonRows(m.ProjectRoot, string(overseer.ActualStateStopped), "STOPPED", "--")
 	}
 
 	sort.Slice(daemonRows, func(i, j int) bool {
@@ -1764,14 +1760,58 @@ func (m *UIModel) RefreshHealth() {
 		Tier3Count:       t3,
 		AutoFixableCount: autoFixCount,
 		StaleLocksCount:  staleLocks,
+		StaleLocksKnown:  staleLocksKnown,
 		StorageFiles:     storFiles,
 		StorageSizeStr:   storSizeStr,
 		OpenFileDesc:     openFDs,
 		MaxFileDesc:      maxFDs,
 		OverseerRunning:  overseerRunning,
+		OverseerState:    overseerState,
 		DaemonsRunning:   daemonsRunning,
 		DaemonsTotal:     daemonsTotal,
 	}
+}
+
+func formatDaemonStatus(d overseer.DaemonStatus) (string, string) {
+	switch d.ActualState {
+	case overseer.ActualStateRunning:
+		uptimeStr := "N/A"
+		if !d.StartedAt.IsZero() {
+			uptimeStr = time.Since(d.StartedAt).Round(time.Second).String()
+		}
+		return "HEALTHY", uptimeStr
+	case overseer.ActualStateBackoff:
+		return "BACKOFF", "--"
+	case overseer.ActualStateCrashed:
+		return "CRASHED", "--"
+	case overseer.ActualStateStopped:
+		return "STOPPED", "--"
+	default:
+		return "UNKNOWN", "N/A"
+	}
+}
+
+func loadRegistryDaemonRows(projectRoot, actualState, status, uptime string) ([]DaemonHealthRow, int) {
+	regPath := overseer.DefaultRegistryPath(projectRoot)
+	reg := overseer.NewRegistry(regPath)
+	if reg.Load() != nil {
+		return nil, 0
+	}
+	daemons := reg.List()
+	rows := make([]DaemonHealthRow, 0, len(daemons))
+	for _, spec := range daemons {
+		rows = append(rows, DaemonHealthRow{
+			Name:         spec.Name,
+			DesiredState: string(spec.DesiredState),
+			ActualState:  actualState,
+			PID:          0,
+			PGID:         0,
+			RestartCount: 0,
+			Uptime:       uptime,
+			Status:       status,
+		})
+	}
+	return rows, len(daemons)
 }
 
 // TriggerActionCenter executes an action by enqueuing its native scheduler job into the JobTriggerQueue.
@@ -1814,18 +1854,32 @@ func (m *UIModel) withTimerLock(fn func()) {
 	fn()
 }
 
-// Close cancels any pending delayed trigger timers and marks the model closed
-// so background timer callbacks cannot touch model state after shutdown.
+// WaitPendingActions blocks until all in-flight asynchronous timer/action callbacks
+// tracked by the UIModel have finished executing.
+func (m *UIModel) WaitPendingActions() {
+	if m == nil {
+		return
+	}
+	m.pendingWG.Wait()
+}
+
+// Close cancels any pending delayed trigger timers, marks the model closed so
+// background timer callbacks cannot touch model state after shutdown, and waits
+// for any already-running callbacks to drain.
 func (m *UIModel) Close() {
+	if m == nil {
+		return
+	}
 	m.withTimerLock(func() {
 		m.closed = true
 		for _, t := range m.pendingTimers {
-			if t != nil {
-				t.Stop()
+			if t != nil && t.Stop() {
+				m.pendingWG.Done()
 			}
 		}
 		m.pendingTimers = nil
 	})
+	m.pendingWG.Wait()
 }
 
 // GetDynamicMessage returns the current dynamic ambient banner safely.
@@ -1867,8 +1921,10 @@ func (m *UIModel) TriggerScheduledJob(jobID string, delaySeconds int) bool {
 		return false
 	}
 	m.DynamicMessage = fmt.Sprintf("⏳ Scheduled [%s] to trigger in %d seconds...", jobID, delaySeconds)
+	m.pendingWG.Add(1)
 	var timer *time.Timer
 	timer = time.AfterFunc(time.Duration(delaySeconds)*time.Second, func() {
+		defer m.pendingWG.Done()
 		m.timerMu.Lock()
 		if m.closed {
 			m.timerMu.Unlock()
@@ -1915,11 +1971,11 @@ func (m *UIModel) matchesQuery(targets ...string) bool {
 }
 
 // GetVisibleMutations returns mutations matching active search query.
-func (m *UIModel) GetVisibleMutations() []state.JournalMutation {
+func (m *UIModel) GetVisibleMutations() []JournalMutation {
 	if m.SearchQuery == "" {
 		return m.Mutations
 	}
-	var res []state.JournalMutation
+	var res []JournalMutation
 	for _, mut := range m.Mutations {
 		if m.matchesQuery(mut.ID, mut.ObjectRef, mut.ChangeType, mut.Actor, mut.DiffSummary) {
 			res = append(res, mut)
@@ -1929,11 +1985,11 @@ func (m *UIModel) GetVisibleMutations() []state.JournalMutation {
 }
 
 // GetVisibleAuditEvents returns audit events matching active search query.
-func (m *UIModel) GetVisibleAuditEvents() []state.JournalMutation {
+func (m *UIModel) GetVisibleAuditEvents() []JournalMutation {
 	if m.SearchQuery == "" {
 		return m.AuditEvents
 	}
-	var res []state.JournalMutation
+	var res []JournalMutation
 	for _, a := range m.AuditEvents {
 		if m.matchesQuery(a.ID, a.ObjectRef, a.ChangeType, a.Actor, a.CreatedBy, a.DiffSummary) {
 			res = append(res, a)
@@ -1999,11 +2055,11 @@ func (m *UIModel) GetVisibleSchedulerJobs() []SchedulerJobRow {
 }
 
 // GetVisibleTestCases returns test cases matching active search query.
-func (m *UIModel) GetVisibleTestCases() []*test.TestCaseModel {
+func (m *UIModel) GetVisibleTestCases() []*TestCaseModel {
 	if m.SearchQuery == "" {
 		return m.TestCases
 	}
-	var res []*test.TestCaseModel
+	var res []*TestCaseModel
 	for _, tc := range m.TestCases {
 		if tc != nil && m.matchesQuery(tc.ID, tc.Title, tc.Status, tc.PathOrID, tc.Scope, tc.Category) {
 			res = append(res, tc)

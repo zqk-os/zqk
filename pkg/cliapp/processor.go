@@ -650,10 +650,10 @@ func (p *Processor) InvalidateCache(ctx *pkgctx.CacheInvalidationContext) (int, 
 	}
 
 	// Log the operation if verbose
-	if p.IsVerbose() && ctx.Reason != emptyValue {
-		p.logger.WithFields(
+	if p.IsVerbose() && ctx.Reason != emptyValue && p.logger != nil {
+		p.logger.WithContext(p.operationCtx).WithFields(
 			logging.Int(processorLogFieldCount, count),
-			logging.String(processorLogFieldReason, ctx.Reason),
+			logging.String(processorLogFieldReason, logging.SanitizeLogValue(ctx.Reason)),
 			logging.String(processorLogFieldState, string(result.State)),
 			logging.String(processorLogFieldDuration, result.Duration.String()),
 		).LogDebug(processorLogMsgCacheInvalidationCompleted)
@@ -696,8 +696,8 @@ func (p *Processor) CheckCacheFreshness(ctx *pkgctx.CacheFreshnessContext) (int,
 	// Check if cache freshness is enabled in the CLI context
 	// Default to true if not explicitly set
 	if !p.cliCtx.CacheFreshnessEnabled {
-		if p.IsVerbose() {
-			p.logger.LogDebug("Cache freshness check skipped (disabled in context)")
+		if p.IsVerbose() && p.logger != nil {
+			p.logger.WithContext(p.operationCtx).LogDebug("Cache freshness check skipped (disabled in context)")
 		}
 		return 0, nil
 	}
@@ -734,11 +734,11 @@ func (p *Processor) CheckCacheFreshness(ctx *pkgctx.CacheFreshnessContext) (int,
 	}
 
 	// Log the operation if verbose
-	if p.IsVerbose() && ctx.Reason != emptyValue {
-		p.logger.WithFields(
+	if p.IsVerbose() && ctx.Reason != emptyValue && p.logger != nil {
+		p.logger.WithContext(p.operationCtx).WithFields(
 			logging.Int(processorLogFieldCleanedCount, count),
-			logging.String(processorLogFieldReason, ctx.Reason),
-			logging.String(processorLogFieldTriggerOperation, ctx.TriggerOperation),
+			logging.String(processorLogFieldReason, logging.SanitizeLogValue(ctx.Reason)),
+			logging.String(processorLogFieldTriggerOperation, logging.SanitizeLogValue(ctx.TriggerOperation)),
 			logging.String(processorLogFieldState, string(result.State)),
 			logging.String(processorLogFieldDuration, result.Duration.String()),
 		).LogDebug(processorLogMsgCacheFreshnessCompleted)

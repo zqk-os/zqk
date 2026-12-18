@@ -102,26 +102,29 @@ func (db *FileTSDB) Read(ctx context.Context, metric string, start, end time.Tim
 	if err := validateMetricName(metric); err != nil {
 		return nil, err
 	}
-	// Flush active writer so reads see latest appends.
-	db.mu.Lock()
-	if w, ok := db.writers[metric]; ok {
-		_ = w.Close()
-		delete(db.writers, metric)
+	if !start.IsZero() && !end.IsZero() && end.Before(start) {
+		return nil, errfmt.Errorf("metric not found")
 	}
-	db.mu.Unlock()
+
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	// Flush active writer non-destructively so reads see latest appends
+	// without closing or resetting the writer's delta-encoding state.
+	if w, ok := db.writers[metric]; ok {
+		if err := w.Flush(); err != nil {
+			return nil, err
+		}
+	}
 
 	cfg := metrics.TimeSeriesConfig{
 		ChunkDuration: fileTSDBChunkDuration,
 		Dir:           db.root,
 		Series:        metric,
 	}
-	r := metrics.NewTimeSeriesReader(cfg)
 	var out []DataPoint
-	err := r.Range(start.UTC(), end.UTC(), func(p metrics.TimeSeriesPoint) error {
-		if ctx != nil {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
+	err := metrics.QueryRangePoints(ctx, cfg, normalizeReadBound(start), normalizeReadBound(end), func(p metrics.TimeSeriesPoint) error {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		out = append(out, DataPoint{
 			Timestamp: p.Ts,
@@ -136,6 +139,13 @@ func (db *FileTSDB) Read(ctx context.Context, metric string, start, end time.Tim
 		return nil, errfmt.Errorf("metric not found")
 	}
 	return out, nil
+}
+
+func normalizeReadBound(t time.Time) time.Time {
+	if t.IsZero() {
+		return time.Time{}
+	}
+	return t.UTC()
 }
 
 // Close flushes and closes all open series writers.

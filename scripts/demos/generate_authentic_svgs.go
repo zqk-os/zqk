@@ -12,11 +12,10 @@ import (
 
 	"github.com/fatih/color"
 	"github.com/mattn/go-runewidth"
-	"github.com/zqk-os/zqk/cmd/zqk/state"
-	"github.com/zqk-os/zqk/cmd/zqk/test"
 	"github.com/zqk-os/zqk/pkg/paths"
 	ui "github.com/zqk-os/zqk/pkg/tui"
 	"github.com/zqk-os/zqk/pkg/tui/tds"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 type Span struct {
@@ -277,7 +276,7 @@ func RenderScreenToSVG(filename, title string, screenText string, widthCols int)
 		return fmt.Errorf("XML validation failed for %s: %w", filename, err)
 	}
 
-	return os.WriteFile(filename, []byte(svgContent), paths.FilePerm644)
+	return fileutil.WriteFile(filename, []byte(svgContent), paths.FilePerm644)
 }
 
 func renderSVGHeader(sb *strings.Builder, width, height int) {
@@ -619,7 +618,7 @@ func RenderWebStudioSVG(filename string) error {
 		return fmt.Errorf("XML validation failed for Web Studio: %w", err)
 	}
 
-	return os.WriteFile(filename, []byte(svgContent), paths.FilePerm644)
+	return fileutil.WriteFile(filename, []byte(svgContent), paths.FilePerm644)
 }
 
 func RenderWebStudioGanttSVG(filename string) error {
@@ -1024,7 +1023,7 @@ func RenderWebStudioGanttSVG(filename string) error {
 		return fmt.Errorf("XML validation failed for Web Studio Gantt: %w", err)
 	}
 
-	return os.WriteFile(filename, []byte(svgContent), paths.FilePerm644)
+	return fileutil.WriteFile(filename, []byte(svgContent), paths.FilePerm644)
 }
 
 func main() {
@@ -1033,7 +1032,7 @@ func main() {
 	if len(os.Args) > 1 {
 		outDir = os.Args[1]
 	}
-	_ = os.MkdirAll(outDir, paths.DirPerm755)
+	_ = fileutil.MkdirAll(outDir, paths.DirPerm755)
 
 	termWidth := 120
 
@@ -1067,7 +1066,7 @@ func main() {
 		m.Width = termWidth
 		m.Height = 0
 		m.AutoScroll = true
-		m.Mutations = []state.JournalMutation{
+		m.Mutations = []ui.JournalMutation{
 			{CreatedAt: time.Now().Add(-180 * time.Second).Unix(), ChangeType: "PROMOTE", ObjectRef: "BLI-COMMUNITY-FIRST-RUN", DiffSummary: "Promoted draft to CAS master (hash: e3b0c442)"},
 			{CreatedAt: time.Now().Add(-120 * time.Second).Unix(), ChangeType: "UPDATE", ObjectRef: "REQ-DATA-PLANE-004", DiffSummary: "Linked requirement_ref to CRIT-019"},
 			{CreatedAt: time.Now().Add(-90 * time.Second).Unix(), ChangeType: "CREATE", ObjectRef: "QUE-199-FIRST-RUN", DiffSummary: "Minted new object on PlaneDraft"},
@@ -1089,7 +1088,7 @@ func main() {
 		m.Width = termWidth
 		m.Height = 0
 		m.AutoScroll = true
-		m.AuditEvents = []state.JournalMutation{
+		m.AuditEvents = []ui.JournalMutation{
 			{CreatedAt: time.Now().Add(-240 * time.Second).Unix(), Actor: "PER-DEFAULT-LEAD", ChangeType: "claim_work", ObjectRef: "BLI-STARTER-001", DiffSummary: "Claimed item for execution loop"},
 			{CreatedAt: time.Now().Add(-180 * time.Second).Unix(), Actor: "PER-DEFAULT-OPERATOR", ChangeType: "ref_add", ObjectRef: "BLI-STARTER-001", DiffSummary: "Linked target REQ-STARTER-COMMUNITY-001"},
 			{CreatedAt: time.Now().Add(-120 * time.Second).Unix(), Actor: "PER-DEFAULT-OPERATOR", ChangeType: "promote", ObjectRef: "BLI-STARTER-001", DiffSummary: "Transition planned -> in_progress"},
@@ -1228,10 +1227,10 @@ func main() {
 		m := ui.NewUIModel(".", "qa")
 		m.Width = termWidth
 		m.Height = 0
-		m.TestCases = []*test.TestCaseModel{
-			{ID: "TST-STORAGE-PUREGO-001", Title: "Verify Pure-Go Indexing Engine Performance", Status: "complete", TotalCriteria: 1, CompletedCriteria: 1, Lineage: &test.LineageChain{IsIntact: true}},
-			{ID: "TST-ZQL-ACID-TRANSACT-01", Title: "Verify Multi-Object Atomic Rollbacks", Status: "complete", TotalCriteria: 3, CompletedCriteria: 3, Lineage: &test.LineageChain{IsIntact: true}},
-			{ID: "TST-COMMUNITY-FIRST-RUN", Title: "Community first-run end-to-end verification", Status: "active", TotalCriteria: 1, CompletedCriteria: 1, Lineage: &test.LineageChain{IsIntact: true}},
+		m.TestCases = []*ui.TestCaseModel{
+			{ID: "TST-STORAGE-PUREGO-001", Title: "Verify Pure-Go Indexing Engine Performance", Status: "complete", TotalCriteria: 1, CompletedCriteria: 1, Lineage: &ui.LineageChain{IsIntact: true}},
+			{ID: "TST-ZQL-ACID-TRANSACT-01", Title: "Verify Multi-Object Atomic Rollbacks", Status: "complete", TotalCriteria: 3, CompletedCriteria: 3, Lineage: &ui.LineageChain{IsIntact: true}},
+			{ID: "TST-COMMUNITY-FIRST-RUN", Title: "Community first-run end-to-end verification", Status: "active", TotalCriteria: 1, CompletedCriteria: 1, Lineage: &ui.LineageChain{IsIntact: true}},
 		}
 		m.SelectedIndex = 0
 		out := ui.Render(m)

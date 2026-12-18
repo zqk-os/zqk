@@ -48,11 +48,11 @@ func (f *TextProgressFormatter) FormatProgress(operationID string, progress int,
 
 	// Add object ID if present
 	if objectID, ok := fields["object_id"].(string); ok && objectID != emptyValue {
-		parts = append(parts, objectID)
+		parts = append(parts, SanitizeLogValue(objectID))
 	}
 
 	// Add message and progress percentage
-	parts = append(parts, message, fmt.Sprintf("%d%%", progress))
+	parts = append(parts, SanitizeLogValue(message), fmt.Sprintf("%d%%", progress))
 
 	line := strings.Join(parts, " ")
 	return []byte(line), nil
@@ -63,11 +63,11 @@ func (f *TextProgressFormatter) FormatStatus(operationID, oldStatus, newStatus s
 
 	// Add object ID if present
 	if objectID, ok := fields["object_id"].(string); ok && objectID != emptyValue {
-		parts = append(parts, fmt.Sprintf("[%s]", objectID))
+		parts = append(parts, fmt.Sprintf("[%s]", SanitizeLogValue(objectID)))
 	}
 
 	// Add status transition
-	parts = append(parts, fmt.Sprintf("Status: %s → %s", oldStatus, newStatus))
+	parts = append(parts, fmt.Sprintf("Status: %s → %s", SanitizeLogValue(oldStatus), SanitizeLogValue(newStatus)))
 
 	line := strings.Join(parts, " ")
 	return []byte(line + "\n"), nil
@@ -75,15 +75,16 @@ func (f *TextProgressFormatter) FormatStatus(operationID, oldStatus, newStatus s
 
 func (f *TextProgressFormatter) FormatStreamEvent(eventType string, data any, fields map[string]any) ([]byte, error) {
 	// For text formatter, stream events are formatted as simple messages
-	parts := []string{fmt.Sprintf("[%s]", eventType)}
+	parts := []string{fmt.Sprintf("[%s]", SanitizeLogValue(eventType))}
 
 	// Add object ID if present
 	if objectID, ok := fields["object_id"].(string); ok && objectID != emptyValue {
-		parts = append(parts, objectID)
+		parts = append(parts, SanitizeLogValue(objectID))
 	}
 
 	// Add data summary
-	parts = append(parts, fmt.Sprintf("%v", data))
+	sanitizedData := sanitizeLogFieldValue("data", data)
+	parts = append(parts, SanitizeLogValue(fmt.Sprintf("%v", sanitizedData)))
 
 	line := strings.Join(parts, " ")
 	return []byte(line + "\n"), nil
@@ -122,8 +123,9 @@ func mergeJSONFields(dst map[string]any, src map[string]any, reserved map[string
 		return
 	}
 	for k, v := range src {
-		if _, skip := reserved[k]; !skip {
-			dst[k] = v
+		cleanKey := SanitizeLogValue(k)
+		if _, skip := reserved[cleanKey]; !skip {
+			dst[cleanKey] = sanitizeForJSON(sanitizeLogFieldValue(k, v))
 		}
 	}
 }
@@ -144,9 +146,9 @@ func (f *JSONProgressFormatter) SupportsOverwrite() bool {
 func (f *JSONProgressFormatter) FormatProgress(operationID string, progress int, message string, fields map[string]any) ([]byte, error) {
 	data := map[string]any{
 		objectFieldKeyType:        "progress",
-		objectFieldKeyOperationID: operationID,
+		objectFieldKeyOperationID: SanitizeLogValue(operationID),
 		"progress":                progress,
-		"message":                 message,
+		"message":                 SanitizeLogValue(message),
 		"timestamp":               zqktime.NowRFC3339UTC(),
 	}
 
@@ -163,9 +165,9 @@ func (f *JSONProgressFormatter) FormatProgress(operationID string, progress int,
 func (f *JSONProgressFormatter) FormatStatus(operationID, oldStatus, newStatus string, fields map[string]any) ([]byte, error) {
 	data := map[string]any{
 		objectFieldKeyType:        "status",
-		objectFieldKeyOperationID: operationID,
-		"old_status":              oldStatus,
-		"new_status":              newStatus,
+		objectFieldKeyOperationID: SanitizeLogValue(operationID),
+		"old_status":              SanitizeLogValue(oldStatus),
+		"new_status":              SanitizeLogValue(newStatus),
 		"timestamp":               zqktime.NowRFC3339UTC(),
 	}
 
@@ -182,8 +184,8 @@ func (f *JSONProgressFormatter) FormatStatus(operationID, oldStatus, newStatus s
 func (f *JSONProgressFormatter) FormatStreamEvent(eventType string, data any, fields map[string]any) ([]byte, error) {
 	eventData := map[string]any{
 		objectFieldKeyType:      "stream_event",
-		objectFieldKeyEventType: eventType,
-		"data":                  data,
+		objectFieldKeyEventType: SanitizeLogValue(eventType),
+		"data":                  sanitizeForJSON(sanitizeLogFieldValue("data", data)),
 		"timestamp":             zqktime.NowRFC3339UTC(),
 	}
 
@@ -211,8 +213,8 @@ func (f *CompactProgressFormatter) SupportsOverwrite() bool {
 
 func (f *CompactProgressFormatter) FormatProgress(operationID string, progress int, message string, fields map[string]any) ([]byte, error) {
 	// Compact format: [op-123] 50% Processing
-	parts := []string{fmt.Sprintf("[%s]", operationID)}
-	parts = append(parts, fmt.Sprintf("%d%%", progress), message)
+	parts := []string{fmt.Sprintf("[%s]", SanitizeLogValue(operationID))}
+	parts = append(parts, fmt.Sprintf("%d%%", progress), SanitizeLogValue(message))
 
 	line := strings.Join(parts, " ")
 	return []byte(line), nil
@@ -220,12 +222,13 @@ func (f *CompactProgressFormatter) FormatProgress(operationID string, progress i
 
 func (f *CompactProgressFormatter) FormatStatus(operationID, oldStatus, newStatus string, fields map[string]any) ([]byte, error) {
 	// Compact format: [op-123] pending→in_progress
-	line := fmt.Sprintf("[%s] %s→%s", operationID, oldStatus, newStatus)
+	line := fmt.Sprintf("[%s] %s→%s", SanitizeLogValue(operationID), SanitizeLogValue(oldStatus), SanitizeLogValue(newStatus))
 	return []byte(line + "\n"), nil
 }
 
 func (f *CompactProgressFormatter) FormatStreamEvent(eventType string, data any, fields map[string]any) ([]byte, error) {
 	// Compact format: [event_type] data
-	line := fmt.Sprintf("[%s] %v", eventType, data)
+	sanitizedData := sanitizeLogFieldValue("data", data)
+	line := fmt.Sprintf("[%s] %v", SanitizeLogValue(eventType), SanitizeLogValue(fmt.Sprintf("%v", sanitizedData)))
 	return []byte(line + "\n"), nil
 }

@@ -23,22 +23,34 @@ func NewJSONFormatter(ctx context.Context) Formatter {
 	}
 }
 
+const (
+	errLogEntryNil             = "log entry is nil"
+	reservedFieldKeyTimestamp  = "timestamp"
+	reservedFieldKeyLevel      = "level"
+	reservedFieldKeyMessage    = "message"
+	compactTimeFormatLayout    = "15:04:05.000"
+	jsonMarshalProblemFieldFmt = "%s (%T)"
+)
+
 func (f *JSONFormatter) Format(entry *LogEntry) ([]byte, error) {
+	if entry == nil {
+		return nil, errfmt.Errorf(errLogEntryNil)
+	}
 	data := map[string]any{
-		"timestamp": zqktime.FormatRFC3339UTC(entry.Timestamp),
-		"level":     entry.Level.String(),
-		"message":   entry.Message,
+		reservedFieldKeyTimestamp: zqktime.FormatRFC3339UTC(entry.Timestamp),
+		reservedFieldKeyLevel:     entry.Level.String(),
+		reservedFieldKeyMessage:   SanitizeLogValue(entry.Message),
 	}
 
-	// Merge fields - sanitize values that can't be JSON marshaled
+	// Merge fields - sanitize secrets, CR-LF, and values that can't be JSON marshaled
 	for k, v := range entry.Fields {
-		// Sanitize values that can't be marshaled (channels, functions, etc.)
-		data[k] = sanitizeForJSON(v)
+		sanitizedKey := SanitizeLogValue(k)
+		data[sanitizedKey] = sanitizeForJSON(sanitizeLogFieldValue(k, v))
 	}
 
 	// Add error if present
 	if entry.Error != nil {
-		data["error"] = entry.Error.Error()
+		data[logFieldKeyError] = SanitizeLogValue(entry.Error.Error())
 	}
 
 	// Attempt to marshal as compact JSON (no newlines, no indentation)
@@ -51,9 +63,9 @@ func (f *JSONFormatter) Format(entry *LogEntry) ([]byte, error) {
 		for k, v := range data {
 			testData := map[string]any{k: v}
 			if _, fieldErr := json.Marshal(testData); fieldErr != nil {
-				problematicFields = append(problematicFields, fmt.Sprintf("%s (%T)", k, v))
-				// Replace problematic field with its string representation
-				data[k] = fmt.Sprintf("%v", v)
+				problematicFields = append(problematicFields, fmt.Sprintf(jsonMarshalProblemFieldFmt, k, v))
+				// Replace problematic field with its sanitized string representation
+				data[k] = SanitizeLogValue(fmt.Sprintf("%v", v))
 			}
 		}
 
@@ -107,9 +119,36 @@ func sanitizeForJSON(v any) any {
 // flattenSingleLineFieldValue replaces embedded newlines in string field values so a single log line stays one line.
 func flattenSingleLineFieldValue(v any) any {
 	if s, ok := v.(string); ok && (strings.Contains(s, "\n") || strings.Contains(s, "\r")) {
-		return strings.ReplaceAll(strings.ReplaceAll(s, "\r", " "), "\n", " ")
+		return strings.ReplaceAll(strings.ReplaceAll(s, "\r", crReplacement), "\n", lfReplacement)
 	}
 	return v
+}
+
+func appendSanitizedLineFields(line string, entry *LogEntry) string {
+	sanitizedMap := make(map[string]any, len(entry.Fields))
+	for k, v := range entry.Fields {
+		if k == reservedFieldKeyTimestamp || k == reservedFieldKeyLevel || k == reservedFieldKeyMessage {
+			continue
+		}
+		sanitizedMap[SanitizeLogValue(k)] = sanitizeLogFieldValue(k, v)
+	}
+	if entry.Error != nil {
+		if _, exists := sanitizedMap[logFieldKeyError]; !exists {
+			sanitizedMap[logFieldKeyError] = SanitizeLogValue(entry.Error.Error())
+		}
+	}
+
+	fieldKeys := make([]string, 0, len(sanitizedMap))
+	for k := range sanitizedMap {
+		fieldKeys = append(fieldKeys, k)
+	}
+	sort.Strings(fieldKeys)
+	for _, k := range fieldKeys {
+		v := flattenSingleLineFieldValue(sanitizedMap[k])
+		rendered := SanitizeLogValue(fmt.Sprintf("%v", v))
+		line += fmt.Sprintf(" %s=%s", k, rendered)
+	}
+	return line + "\n"
 }
 
 // TextFormatter formats logs as human-readable text
@@ -124,28 +163,16 @@ func NewTextFormatter(ctx context.Context) Formatter {
 }
 
 func (f *TextFormatter) Format(entry *LogEntry) ([]byte, error) {
+	if entry == nil {
+		return nil, errfmt.Errorf(errLogEntryNil)
+	}
 	// Format: TIMESTAMP [LEVEL] MESSAGE [key=value ...]
 	line := fmt.Sprintf("%s [%s] %s",
 		zqktime.FormatRFC3339UTC(entry.Timestamp),
 		entry.Level.String(),
-		entry.Message,
+		SanitizeLogValue(entry.Message),
 	)
-
-	// Add fields in sorted order for consistent output
-	fieldKeys := make([]string, 0, len(entry.Fields))
-	for k := range entry.Fields {
-		if k != "timestamp" && k != "level" && k != "message" {
-			fieldKeys = append(fieldKeys, k)
-		}
-	}
-	sort.Strings(fieldKeys)
-	for _, k := range fieldKeys {
-		v := flattenSingleLineFieldValue(entry.Fields[k])
-		line += fmt.Sprintf(" %s=%v", k, v)
-	}
-
-	line += "\n"
-	return []byte(line), nil
+	return []byte(appendSanitizedLineFields(line, entry)), nil
 }
 
 // CompactFormatter formats logs compactly (for debug)
@@ -160,21 +187,14 @@ func NewCompactFormatter(ctx context.Context) Formatter {
 }
 
 func (f *CompactFormatter) Format(entry *LogEntry) ([]byte, error) {
+	if entry == nil {
+		return nil, errfmt.Errorf(errLogEntryNil)
+	}
 	// Compact format with stack trace capability
 	line := fmt.Sprintf("%s [%s] %s",
-		entry.Timestamp.Format("15:04:05.000"),
+		entry.Timestamp.Format(compactTimeFormatLayout),
 		entry.Level.String()[:1], // Single char: D, I, W, E, F
-		entry.Message,
+		SanitizeLogValue(entry.Message),
 	)
-
-	// Add fields
-	for k, v := range entry.Fields {
-		if k != "timestamp" && k != "level" && k != "message" {
-			v = flattenSingleLineFieldValue(v)
-			line += fmt.Sprintf(" %s=%v", k, v)
-		}
-	}
-
-	line += "\n"
-	return []byte(line), nil
+	return []byte(appendSanitizedLineFields(line, entry)), nil
 }

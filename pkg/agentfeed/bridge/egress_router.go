@@ -1,10 +1,8 @@
 package bridge
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,7 +10,6 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
-	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 const (
@@ -82,8 +79,6 @@ type EgressRouter struct {
 	maxBackoff     time.Duration
 	dlqPath        string
 	now            func() time.Time
-
-	dlqMu sync.Mutex
 
 	sent                  atomic.Int64
 	retried               atomic.Int64
@@ -191,30 +186,7 @@ func (r *EgressRouter) ReadDLQ() ([]DeadLetterEntry, error) {
 	if r == nil || r.dlqPath == "" {
 		return []DeadLetterEntry{}, nil
 	}
-	r.dlqMu.Lock()
-	defer r.dlqMu.Unlock()
-
-	if !fileutil.Exists(r.dlqPath) {
-		return []DeadLetterEntry{}, nil
-	}
-	raw, err := fileutil.ReadFile(r.dlqPath)
-	if err != nil {
-		return nil, errfmt.Newf("read dead-letter queue").Wrap(err)
-	}
-	lines := strings.Split(string(raw), "\n")
-	entries := make([]DeadLetterEntry, 0, len(lines))
-	for i, rawLine := range lines {
-		line := strings.TrimSpace(rawLine)
-		if line == "" {
-			continue
-		}
-		var entry DeadLetterEntry
-		if uerr := json.Unmarshal([]byte(line), &entry); uerr != nil {
-			return nil, errfmt.Newf("decode dead-letter entry line %d", i+1).Wrap(uerr)
-		}
-		entries = append(entries, entry)
-	}
-	return entries, nil
+	return ReadDLQ(r.dlqPath)
 }
 
 // Dispatch delivers msg to its target channel with bounded exponential retry.
@@ -458,41 +430,19 @@ func (r *EgressRouter) persistDeadLetter(entry DeadLetterEntry) error {
 	if r.dlqPath == "" {
 		return nil
 	}
+	cleanPath, err := normalizeDLQPath(r.dlqPath)
+	if err != nil {
+		return err
+	}
 	line, err := json.Marshal(entry)
 	if err != nil {
-		return errfmt.Newf("marshal dead-letter entry").Wrap(err)
+		return errfmt.Newf(errDLQMarshalEntry).Wrap(err)
 	}
 	line = append(line, '\n')
 
-	r.dlqMu.Lock()
-	defer r.dlqMu.Unlock()
-
-	if err := fileutil.EnsureDir(filepath.Dir(r.dlqPath)); err != nil {
-		return errfmt.Newf("ensure dead-letter directory").Wrap(err)
-	}
-
-	var existing []byte
-	if fileutil.Exists(r.dlqPath) {
-		data, readErr := fileutil.ReadFile(r.dlqPath)
-		if readErr != nil {
-			return errfmt.Newf("read existing dead-letter queue").Wrap(readErr)
-		}
-		existing = data
-		if len(existing) > 0 && existing[len(existing)-1] != '\n' {
-			existing = append(existing, '\n')
-		}
-	}
-
-	var buf bytes.Buffer
-	if len(existing) > 0 {
-		_, _ = buf.Write(existing)
-	}
-	_, _ = buf.Write(line)
-
-	if err := fileutil.WriteDurableSecureFile(r.dlqPath, buf.Bytes()); err != nil {
-		return errfmt.Newf("atomic write dead-letter queue").Wrap(err)
-	}
-	return nil
+	return withDLQFileLock(cleanPath, true, func() error {
+		return appendDLQEntryLocked(cleanPath, line)
+	})
 }
 
 func cloneEgressMessage(msg EgressMessage) EgressMessage {

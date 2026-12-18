@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
 	clictx "github.com/zqk-os/zqk/pkg/cliapp/context"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/testkit"
 )
@@ -430,5 +433,92 @@ func TestWithProcessor_Execution(t *testing.T) {
 	}
 	if !invoked {
 		t.Errorf("expected wrapped function to be invoked")
+	}
+}
+
+func TestProcessor_VerboseLoggingPreservesWithFieldsAndSanitizes(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind: "cliapp.processor.logging",
+	})
+	var logBuf bytes.Buffer
+	destName := "test_processor_verbose_json"
+	router := logging.GetGlobalRouter()
+	router.AddDestination(destName, &logBuf, logging.DebugLevel, logging.NewJSONFormatter(pkgctx.NewSystemContext()))
+	defer router.RemoveDestination(destName)
+
+	cmd := &cobra.Command{Use: "test-proc-log"}
+	cmd.SetContext(pkgctx.WithLoggingContext(pkgctx.NewSystemContext(), pkgctx.NewSystemLoggingContext()))
+	cliCtx := ContextForProjectRoot(proj.Root)
+	cliCtx.Verbose = true
+	cliCtx.CacheFreshnessEnabled = true
+	SetContext(cmd, cliCtx)
+
+	proc, err := NewProcessor(cmd)
+	if err != nil {
+		t.Fatalf("NewProcessor failed: %v", err)
+	}
+	defer func() {
+		if closeErr := proc.Close(); closeErr != nil {
+			t.Fatalf("proc.Close failed: %v", closeErr)
+		}
+	}()
+
+	RegisterCacheInvalidationHandler(func(ids []string, projectRoot string) int {
+		return len(ids)
+	})
+	RegisterCacheFreshnessHandler(func(projectRoot, reason, triggerOperation string, affectedKinds []string) int {
+		return 2
+	})
+
+	secretToken := "synthetic-proc-secret-999"
+	dirtyReason := "update\r\nFAKE [info] forged=1 Bearer " + secretToken
+	dirtyTrigger := "create\nAuthorization: Bearer " + secretToken
+
+	if _, err := proc.InvalidateCache(pkgctx.NewCacheInvalidationContext([]string{"GOAL-1"}, proj.Root, dirtyReason)); err != nil {
+		t.Fatalf("InvalidateCache failed: %v", err)
+	}
+	if _, err := proc.CheckCacheFreshness(pkgctx.NewCacheFreshnessContext(proj.Root, dirtyReason, dirtyTrigger)); err != nil {
+		t.Fatalf("CheckCacheFreshness failed: %v", err)
+	}
+
+	raw := logBuf.String()
+	if strings.Contains(raw, secretToken) {
+		t.Fatalf("secret leaked in processor logs: %s", raw)
+	}
+	if !strings.Contains(raw, processorLogMsgCacheInvalidationCompleted) {
+		t.Fatalf("expected %q in logs, got: %s", processorLogMsgCacheInvalidationCompleted, raw)
+	}
+	if !strings.Contains(raw, processorLogMsgCacheFreshnessCompleted) {
+		t.Fatalf("expected %q in logs, got: %s", processorLogMsgCacheFreshnessCompleted, raw)
+	}
+
+	var sawInvalidationFields, sawFreshnessFields bool
+	for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("unmarshal log line %q: %v", line, err)
+		}
+		switch entry["message"] {
+		case processorLogMsgCacheInvalidationCompleted:
+			if entry[processorLogFieldCount] != nil && entry[processorLogFieldReason] != nil && entry[processorLogFieldState] != nil && entry[processorLogFieldDuration] != nil {
+				sawInvalidationFields = true
+			}
+			if reasonStr, ok := entry[processorLogFieldReason].(string); !ok || strings.ContainsAny(reasonStr, "\r\n") {
+				t.Fatalf("unsanitized reason in invalidation log: %v", entry[processorLogFieldReason])
+			}
+		case processorLogMsgCacheFreshnessCompleted:
+			if entry[processorLogFieldCleanedCount] != nil && entry[processorLogFieldReason] != nil && entry[processorLogFieldTriggerOperation] != nil && entry[processorLogFieldState] != nil && entry[processorLogFieldDuration] != nil {
+				sawFreshnessFields = true
+			}
+			if trigStr, ok := entry[processorLogFieldTriggerOperation].(string); !ok || strings.ContainsAny(trigStr, "\r\n") {
+				t.Fatalf("unsanitized trigger_operation in freshness log: %v", entry[processorLogFieldTriggerOperation])
+			}
+		}
+	}
+	if !sawInvalidationFields || !sawFreshnessFields {
+		t.Fatalf("expected WithFields preserved for both processor events (invalidation=%v, freshness=%v); raw=%s", sawInvalidationFields, sawFreshnessFields, raw)
 	}
 }
