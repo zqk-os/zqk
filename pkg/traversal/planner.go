@@ -173,6 +173,10 @@ type PhysicalPlan struct {
 	FilterOutput     int     `json:"-"`
 	FilterElapsedMs  float64 `json:"-"`
 	FilterMetricsSet bool    `json:"-"`
+	// Runtime RETURN projection output counts recorded by QueryExecutor (not serialized).
+	ProjectOutput     int     `json:"-"`
+	ProjectElapsedMs  float64 `json:"-"`
+	ProjectMetricsSet bool    `json:"-"`
 }
 
 // QuerySpec specifies graph query parameters for planning.
@@ -267,20 +271,35 @@ func (p *QueryPlanner) PlanAST(ast *QueryAST) (*PhysicalPlan, error) {
 	spec, ok := querySpecFromPathPattern(pattern)
 	if !ok {
 		// Wildcard / unbound seed: KindScan without kind pushdown (full index walk).
-		return wrapResidualFilter(&PhysicalPlan{
+		return wrapProjection(wrapResidualFilter(&PhysicalPlan{
 			Root: &PhysicalOperator{
 				Type:         OpKindScan,
 				CostEstimate: 100,
 			},
 			TotalCost:    100,
 			PushdownDone: false,
-		}, ast.Where), nil
+		}, ast.Where), ast.Returns), nil
 	}
 	plan, err := p.Plan(spec)
 	if err != nil {
 		return nil, err
 	}
-	return wrapResidualFilter(plan, ast.Where), nil
+	return wrapProjection(wrapResidualFilter(plan, ast.Where), ast.Returns), nil
+}
+
+// wrapProjection places a Project above residual Filter/scan when RETURN is present.
+func wrapProjection(plan *PhysicalPlan, returns []ProjectionItem) *PhysicalPlan {
+	if plan == nil || plan.Root == nil || len(returns) == 0 {
+		return plan
+	}
+	plan.Root = &PhysicalOperator{
+		Type:         OpProject,
+		Predicate:    "RETURN",
+		CostEstimate: 1,
+		Children:     []*PhysicalOperator{plan.Root},
+	}
+	plan.TotalCost += 1
+	return plan
 }
 
 // wrapResidualFilter places a Filter above the scan/expand tree when residual
@@ -299,14 +318,14 @@ func wrapResidualFilter(plan *PhysicalPlan, where Expr) *PhysicalPlan {
 	return plan
 }
 
-// PlanScanRoot returns the physical operator under a residual Filter wrapper.
+// PlanScanRoot returns the physical operator under Project/Filter wrappers.
 func PlanScanRoot(plan *PhysicalPlan) *PhysicalOperator {
 	if plan == nil || plan.Root == nil {
 		return nil
 	}
 	op := plan.Root
-	if op.Type == OpFilter && len(op.Children) > 0 && op.Children[0] != nil {
-		return op.Children[0]
+	for op != nil && (op.Type == OpProject || op.Type == OpFilter) && len(op.Children) > 0 && op.Children[0] != nil {
+		op = op.Children[0]
 	}
 	return op
 }

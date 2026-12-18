@@ -19,8 +19,9 @@ func TestPlanAST_WrapsResidualWhereAsFilter(t *testing.T) {
 	require.NoError(t, err)
 	plan, err := traversal.NewQueryPlanner(idx).PlanAST(ast)
 	require.NoError(t, err)
-	require.Equal(t, traversal.OpFilter, plan.Root.Type)
-	require.Equal(t, traversal.OpKindScan, plan.Root.Children[0].Type)
+	require.Equal(t, traversal.OpProject, plan.Root.Type)
+	require.Equal(t, traversal.OpFilter, plan.Root.Children[0].Type)
+	require.Equal(t, traversal.OpKindScan, traversal.PlanScanRoot(plan).Type)
 	require.Equal(t, traversal.OpKindScan, traversal.SeedOperator(plan).Type)
 }
 
@@ -38,10 +39,11 @@ func TestExecuteIndexedQuery_RecordsFilterBindingMetrics(t *testing.T) {
 	require.Equal(t, len(res.Rows), plan.FilterOutput)
 
 	ops := collectOperatorActuals(plan, len(res.Rows), 1.0)
-	require.Equal(t, "Filter", ops[0].OpType)
-	require.NotNil(t, ops[0].Rows)
-	require.Equal(t, plan.FilterOutput, *ops[0].Rows)
-	require.NotNil(t, ops[0].ElapsedMs)
+	require.Equal(t, "Project", ops[0].OpType)
+	require.Equal(t, "Filter", ops[1].OpType)
+	require.NotNil(t, ops[1].Rows)
+	require.Equal(t, plan.FilterOutput, *ops[1].Rows)
+	require.NotNil(t, ops[1].ElapsedMs)
 }
 
 func TestExplainAnalyzeReport_WhereQueryAttributesFilterRows(t *testing.T) {
@@ -63,10 +65,11 @@ func TestExplainAnalyzeReport_WhereQueryAttributesFilterRows(t *testing.T) {
 	require.GreaterOrEqual(t, start, 0)
 	var report ExplainAnalyzeReport
 	require.NoError(t, json.Unmarshal(buf.Bytes()[start:], &report))
-	require.Equal(t, traversal.OpFilter, report.Plan.Root.Type)
-	require.Equal(t, "Filter", report.Operators[0].OpType)
-	require.NotNil(t, report.Operators[0].Rows, "Filter must carry measured residual binding rows")
-	require.NotNil(t, report.Operators[0].ElapsedMs)
+	require.Equal(t, traversal.OpProject, report.Plan.Root.Type)
+	require.Equal(t, "Project", report.Operators[0].OpType)
+	require.Equal(t, "Filter", report.Operators[1].OpType)
+	require.NotNil(t, report.Operators[1].Rows, "Filter must carry measured residual binding rows")
+	require.NotNil(t, report.Operators[1].ElapsedMs)
 
 	var seedRows *int
 	for _, op := range report.Operators {

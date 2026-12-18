@@ -29,7 +29,8 @@ func TestFilterOps_QueriesWithoutWhereOmitFilterOperator(t *testing.T) {
 	require.GreaterOrEqual(t, start, 0)
 	var report ExplainAnalyzeReport
 	require.NoError(t, json.Unmarshal(buf.Bytes()[start:], &report))
-	require.Equal(t, traversal.OpKindScan, report.Plan.Root.Type)
+	require.Equal(t, traversal.OpProject, report.Plan.Root.Type)
+	require.Equal(t, traversal.OpKindScan, traversal.PlanScanRoot(report.Plan).Type)
 	for _, op := range report.Operators {
 		require.NotEqual(t, "Filter", op.OpType)
 	}

@@ -54,14 +54,13 @@ func TestExplainAnalyzeOperatorActuals_RootStatsPresentWithSeedAttributionOnly(t
 		_, hasOpElapsed := op["elapsed_ms"]
 		opType, _ := op["op_type"].(string)
 		isSeed := opType == string(traversal.OpKindScan) || opType == string(traversal.OpIndexSeek)
-		isNonSeedRoot := i == 0 && (opType == string(traversal.OpEdgeExpand) || opType == string(traversal.OpFilter))
+		isNonSeedRoot := opType == string(traversal.OpEdgeExpand) || opType == string(traversal.OpFilter) || opType == string(traversal.OpProject)
 		if isSeed || isNonSeedRoot {
 			require.True(t, hasOpRows, "%s must carry measured rows", opType)
 			require.True(t, hasOpElapsed, "%s must carry measured elapsed_ms", opType)
-			if isNonSeedRoot {
+			if isNonSeedRoot && opType != string(traversal.OpProject) && opType != string(traversal.OpFilter) {
 				require.Equal(t, report["rows_returned"], op["rows"])
 			}
-			require.Equal(t, report["elapsed_ms"], op["elapsed_ms"])
 			if isSeed {
 				seedAttributed++
 			}

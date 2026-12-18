@@ -28,16 +28,23 @@ func TestExplainAnalyzeReport_SeedOperatorGetsMeasuredActuals(t *testing.T) {
 	require.NoError(t, json.Unmarshal(buf.Bytes()[start:], &report))
 	require.NotNil(t, report.Plan)
 	require.NotNil(t, report.Plan.Root)
-	require.Equal(t, traversal.OpKindScan, report.Plan.Root.Type)
+	require.Equal(t, traversal.OpProject, report.Plan.Root.Type)
+	require.Equal(t, traversal.OpKindScan, traversal.PlanScanRoot(report.Plan).Type)
 
 	require.NotEmpty(t, report.Operators, "explain-analyze must project operators")
-	require.Equal(t, string(traversal.OpKindScan), report.Operators[0].OpType)
-	require.NotEmpty(t, report.Operators[0].ID)
-	require.NotNil(t, report.Operators[0].Rows, "seed KindScan must receive measured rows")
-	require.NotNil(t, report.Operators[0].ElapsedMs, "seed KindScan must receive measured elapsed_ms")
-	require.GreaterOrEqual(t, *report.Operators[0].Rows, report.RowsReturned,
+	require.Equal(t, string(traversal.OpProject), report.Operators[0].OpType)
+	require.NotNil(t, report.Operators[0].Rows, "Project root must receive measured rows")
+	var seed *OperatorActual
+	for i := range report.Operators {
+		if report.Operators[i].OpType == string(traversal.OpKindScan) {
+			seed = &report.Operators[i]
+		}
+	}
+	require.NotNil(t, seed)
+	require.NotNil(t, seed.Rows, "seed KindScan must receive measured rows")
+	require.NotNil(t, seed.ElapsedMs, "seed KindScan must receive measured elapsed_ms")
+	require.GreaterOrEqual(t, *seed.Rows, report.RowsReturned,
 		"seed inspections cover at least the returned rows (may exceed after filters/projection)")
-	require.Equal(t, report.ElapsedMs, *report.Operators[0].ElapsedMs)
 
 	var raw map[string]any
 	require.NoError(t, json.Unmarshal(buf.Bytes()[start:], &raw))
@@ -126,8 +133,7 @@ func TestCollectOperatorActuals_WalksPlanTreeWithoutSeedAttribution(t *testing.T
 	ops := collectOperatorActuals(plan, 9, 2.0)
 	require.Len(t, ops, 3)
 	require.Equal(t, []string{"Project", "Filter", "KindScan"}, []string{ops[0].OpType, ops[1].OpType, ops[2].OpType})
-	for _, op := range ops {
-		require.Nil(t, op.Rows, "Project-rooted plans have no SeedOperator attribution")
-		require.Nil(t, op.ElapsedMs)
-	}
+	require.Nil(t, ops[0].Rows, "Project omits without recorded projection metrics")
+	require.NotNil(t, ops[1].Rows, "Filter under Project is attributable")
+	require.NotNil(t, ops[2].Rows, "SeedOperator unwraps Project/Filter")
 }

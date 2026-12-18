@@ -19,14 +19,17 @@ type QueryResult struct {
 
 // QueryExecutor executes a parsed QueryAST against an in-memory GraphIndex.
 type QueryExecutor struct {
-	index               *GraphIndex
-	lastPlan            *PhysicalPlan
-	lastSeedInspections int
-	lastSeedCandidates  int
-	lastFilterInput     int
-	lastFilterOutput    int
-	lastFilterElapsedMs float64
-	lastFilterSet       bool
+	index                *GraphIndex
+	lastPlan             *PhysicalPlan
+	lastSeedInspections  int
+	lastSeedCandidates   int
+	lastFilterInput      int
+	lastFilterOutput     int
+	lastFilterElapsedMs  float64
+	lastFilterSet        bool
+	lastProjectOutput    int
+	lastProjectElapsedMs float64
+	lastProjectSet       bool
 }
 
 // NewQueryExecutor creates an executor over a GraphIndex.
@@ -69,6 +72,21 @@ func (e *QueryExecutor) LastFilterElapsedMs() float64 {
 // FilterMetricsSet reports whether residual WHERE filter counts were recorded.
 func (e *QueryExecutor) FilterMetricsSet() bool {
 	return e.lastFilterSet
+}
+
+// LastProjectOutput returns rows after RETURN projection, DISTINCT, and LIMIT/OFFSET.
+func (e *QueryExecutor) LastProjectOutput() int {
+	return e.lastProjectOutput
+}
+
+// LastProjectElapsedMs returns wall time spent in RETURN projection.
+func (e *QueryExecutor) LastProjectElapsedMs() float64 {
+	return e.lastProjectElapsedMs
+}
+
+// ProjectMetricsSet reports whether projection output counts were recorded.
+func (e *QueryExecutor) ProjectMetricsSet() bool {
+	return e.lastProjectSet
 }
 
 func formatHeaderName(ret ProjectionItem) string {
@@ -214,6 +232,10 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		e.lastFilterSet = true
 	}
 
+	e.lastProjectSet = false
+	e.lastProjectOutput = 0
+	e.lastProjectElapsedMs = 0
+	projectStart := time.Now()
 	headers := buildHeaders(ast.Returns)
 	outputRows := e.projectRows(filteredBindings, ast.Returns, headers)
 
@@ -225,9 +247,16 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		e.sortRows(outputRows, ast.OrderBy, headers)
 	}
 
+	sliced := sliceRows(outputRows, ast.Offset, ast.Limit)
+	if len(ast.Returns) > 0 {
+		e.lastProjectOutput = len(sliced)
+		e.lastProjectElapsedMs = float64(time.Since(projectStart).Microseconds()) / 1000.0
+		e.lastProjectSet = true
+	}
+
 	return &QueryResult{
 		Headers: headers,
-		Rows:    sliceRows(outputRows, ast.Offset, ast.Limit),
+		Rows:    sliced,
 		Total:   len(outputRows),
 	}, nil
 }

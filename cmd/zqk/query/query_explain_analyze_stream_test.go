@@ -41,7 +41,8 @@ func TestQueryCmd_ExplainAnalyzeWithStreamEmbedsReportInHeader(t *testing.T) {
 	var plan traversal.PhysicalPlan
 	require.NoError(t, json.Unmarshal(planBytes, &plan))
 	require.NotNil(t, plan.Root)
-	require.Equal(t, traversal.OpKindScan, plan.Root.Type)
+	require.Equal(t, traversal.OpProject, plan.Root.Type)
+	require.Equal(t, traversal.OpKindScan, traversal.PlanScanRoot(&plan).Type)
 
 	_, hasRows := header["rows_returned"]
 	require.True(t, hasRows, "header must include rows_returned")

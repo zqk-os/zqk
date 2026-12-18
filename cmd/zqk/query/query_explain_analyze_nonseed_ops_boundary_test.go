@@ -15,6 +15,7 @@ import (
 
 func TestNonSeedOps_ProjectRootStillOmitsAllOperatorActuals(t *testing.T) {
 	t.Parallel()
+	// Without recorded projection metrics, Project omits; scan/seed actuals remain.
 	plan := &traversal.PhysicalPlan{
 		Root: &traversal.PhysicalOperator{
 			Type: traversal.OpProject,
@@ -28,10 +29,13 @@ func TestNonSeedOps_ProjectRootStillOmitsAllOperatorActuals(t *testing.T) {
 	report := newExplainAnalyzeReport(plan, 5, 1.0)
 	require.Equal(t, 5, report.RowsReturned)
 	require.Equal(t, 1.0, report.ElapsedMs)
-	for _, op := range report.Operators {
-		require.Nil(t, op.Rows, "%s must omit rows without SeedOperator/instrumentable root", op.OpType)
-		require.Nil(t, op.ElapsedMs)
-	}
+	require.Equal(t, "Project", report.Operators[0].OpType)
+	require.Nil(t, report.Operators[0].Rows, "Project omits rows without recorded projection metrics")
+	require.Nil(t, report.Operators[0].ElapsedMs)
+	require.Equal(t, "EdgeExpand", report.Operators[1].OpType)
+	require.NotNil(t, report.Operators[1].Rows, "EdgeExpand under Project keeps scan actuals")
+	require.Equal(t, "KindScan", report.Operators[2].OpType)
+	require.NotNil(t, report.Operators[2].Rows, "SeedOperator unwraps Project")
 }
 
 func TestNonSeedOps_ChildFilterOmitsWithoutFabrication(t *testing.T) {
@@ -83,8 +87,11 @@ func TestNonSeedOps_StreamHeaderEdgeExpandCarriesActuals(t *testing.T) {
 	require.True(t, ok)
 	require.NotEmpty(t, opsRaw)
 	first := opsRaw[0].(map[string]any)
-	require.Equal(t, "EdgeExpand", first["op_type"])
-	require.Contains(t, first, "rows")
-	require.Contains(t, first, "elapsed_ms")
-	require.Equal(t, header["rows_returned"], first["rows"])
+	require.Equal(t, "Project", first["op_type"])
+	require.GreaterOrEqual(t, len(opsRaw), 2)
+	expand := opsRaw[1].(map[string]any)
+	require.Equal(t, "EdgeExpand", expand["op_type"])
+	require.Contains(t, expand, "rows")
+	require.Contains(t, expand, "elapsed_ms")
+	require.Equal(t, header["rows_returned"], expand["rows"])
 }
