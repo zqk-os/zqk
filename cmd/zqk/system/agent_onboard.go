@@ -100,6 +100,14 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 				_ = WarmTestDashboard(context.Background(), root, sp)
 			}
 		}
+		// Dry-run and apply both report scoped ACC-AGENT-<SEAT> accounts under ROL-AGENT-SEAT
+		// with no write:* (CRIT-1797560005454115000-2b670530). Apply mutates above; dry-run only plans.
+		if !detectOnly && !skipSeat {
+			seatNames := parseOnboardSeatsFlag(seatsRaw)
+			report := PlanPerSeatAgentAccounts(cmd.Context(), root, proc.Storage(), seatNames)
+			report.DryRun = dryRun
+			attachPerSeatAccountsStage(res, report)
+		}
 		format := cli.GetFormat(cmd)
 		if format == cli.FormatJSON || format == cli.FormatYAML || format == cli.FormatJSONL {
 			if err := cli.FormatOutput(cmd, res); err != nil {
@@ -283,6 +291,43 @@ func formatAgentOnboardSummary(res *agentonboard.Result) string {
 			buf.WriteString(fmt.Sprintf("  • Seeded %d default personas (System Architect, Code Craftsman, QA Verification)\n", created))
 		} else {
 			buf.WriteString("  • Default personas and agent seating active\n")
+		}
+	}
+
+	// 3b. Scoped per-seat accounts (CRIT static floor: dry-run reports ACC-AGENT-* / no write:*)
+	if seatAccStage, ok := res.Stages[stagePerSeatAccounts]; ok {
+		seatAccDryRun := false
+		if dr, ok := seatAccStage.Detail["dry_run"].(bool); ok {
+			seatAccDryRun = dr
+		}
+		if seatAccDryRun {
+			buf.WriteString("\n✓ Scoped Per-Seat Agent Accounts Preview (--dry-run):\n")
+		} else {
+			buf.WriteString("\n✓ Scoped Per-Seat Agent Accounts:\n")
+		}
+		roleID, _ := seatAccStage.Detail["role_id"].(string)
+		if roleID == emptyValue {
+			roleID = defaultAgentSeatRoleID
+		}
+		buf.WriteString(fmt.Sprintf("  • Role %s (no write:* grant)\n", roleID))
+		if accounts, ok := seatAccStage.Detail["accounts"].([]map[string]string); ok {
+			for _, acc := range accounts {
+				accountID := acc["account_id"]
+				seatName := acc["seat_name"]
+				if seatAccDryRun {
+					buf.WriteString(fmt.Sprintf("  • Would provision %s for seat %s under %s\n", accountID, seatName, roleID))
+				} else {
+					buf.WriteString(fmt.Sprintf("  • Provisioned %s for seat %s under %s\n", accountID, seatName, roleID))
+				}
+			}
+		} else if accountIDs, ok := seatAccStage.Detail["account_ids"].([]string); ok {
+			for _, accountID := range accountIDs {
+				if seatAccDryRun {
+					buf.WriteString(fmt.Sprintf("  • Would provision %s under %s\n", accountID, roleID))
+				} else {
+					buf.WriteString(fmt.Sprintf("  • Provisioned %s under %s\n", accountID, roleID))
+				}
+			}
 		}
 	}
 
