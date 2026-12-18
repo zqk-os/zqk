@@ -14,6 +14,7 @@ Welcome to the canonical documentation for **ZQK Core**, the Cellular Knowledge 
 | **[First-Run Object Tutorial](./onboarding/FIRST_RUN_OBJECT_TUTORIAL.md)** | Step-by-step tutorial: creating, querying, and updating kernel objects (`question`, `task`, `plan`). |
 | **[Edge & Headless Mode](./onboarding/EDGE_HEADLESS_FIRST_RUN.md)** | Headless daemon startup, edge node runtime, and CLI-only autonomous operation. |
 | **[Brownfield Repo Onboard](./onboarding/BROWNFIELD_REPO_ONBOARD.md)** | Turnkey `onboard-repo` for existing repos: seats, AST prime, fail-closed credential safety. |
+| **[Package README Catalog Drift](./guides/PACKAGE_README_CATALOG_DRIFT_AND_SYNC_GUIDE.md)** | Sync stale `pkg/` / `internal/` catalogs; clear `zqk-vet -suite docs` package README drift. |
 | **[Getting Started Pointer](./getting-started.md)** | High-level index and roadmap pointer for new contributors. |
 
 ---

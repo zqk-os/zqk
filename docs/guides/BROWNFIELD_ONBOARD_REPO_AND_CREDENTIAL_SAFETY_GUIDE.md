@@ -70,5 +70,6 @@ zqk system onboard-repo --github-repo owner/repo
 
 - Operator walkthrough: [Brownfield Repo Onboarding](../onboarding/BROWNFIELD_REPO_ONBOARD.md)
 - Decision record: [ADR — Brownfield Onboard-Repo Fail-Closed Guards](../architecture/ADR_BROWNFIELD_ONBOARD_REPO_FAIL_CLOSED.md)
+- Package catalog drift (shared write guards): [Package README Catalog Drift & Sync Guide](./PACKAGE_README_CATALOG_DRIFT_AND_SYNC_GUIDE.md)
 - Cache priming detail: [CLI Prime Subsystem Guide](./CLI_PRIME_SUBSYSTEM_GUIDE.md)
 - Host/vendor seating: [Agent Onboard Subsystem Guide](./AGENT_ONBOARD_SUBSYSTEM_GUIDE.md)
