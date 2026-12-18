@@ -42,7 +42,6 @@ func TestVendorPathCatalog_ClassifiesAllVendorsOnDarwinAndLinux(t *testing.T) {
 					case PathClassNeverUnlink:
 						sawNever = true
 					case PathClassScrubInPlace:
-						// optional per-vendor; Cursor/Antigravity require it
 					default:
 						t.Fatalf("vendor %s: unknown class %q", vendor, e.Class)
 					}
@@ -55,29 +54,29 @@ func TestVendorPathCatalog_ClassifiesAllVendorsOnDarwinAndLinux(t *testing.T) {
 				}
 			}
 
-			assertNeverUnlink(t, cat, filepath.Join(home, ".cursor", "mcp.json"))
-			assertNeverUnlink(t, cat, filepath.Join(home, ".cursor", "auth.json"))
-			assertNeverUnlink(t, cat, filepath.Join(home, ".claude", ".credentials.json"))
-			assertNeverUnlink(t, cat, filepath.Join(home, ".claude.json"))
-			assertNeverUnlink(t, cat, filepath.Join(home, ".gemini", "antigravity", "mcp_config.json"))
-			assertNeverUnlink(t, cat, filepath.Join(home, ".gemini", "antigravity-ide", "onboarding.json"))
+			assertClass(t, cat, filepath.Join(home, ".cursor", "mcp.json"), PathClassNeverUnlink)
+			assertClass(t, cat, filepath.Join(home, ".cursor", "auth.json"), PathClassNeverUnlink)
+			assertClass(t, cat, filepath.Join(home, ".claude", ".credentials.json"), PathClassNeverUnlink)
+			assertClass(t, cat, filepath.Join(home, ".claude.json"), PathClassNeverUnlink)
+			assertClass(t, cat, filepath.Join(home, ".gemini", "antigravity", "mcp_config.json"), PathClassNeverUnlink)
+			assertClass(t, cat, filepath.Join(home, ".gemini", "antigravity-ide", "onboarding.json"), PathClassNeverUnlink)
 
-			assertDisposable(t, cat, filepath.Join(home, ".cursor", "chats"))
-			assertDisposable(t, cat, filepath.Join(home, ".cursor", "acp-sessions"))
-			assertDisposable(t, cat, filepath.Join(home, ".claude", "file-history"))
-			assertDisposable(t, cat, filepath.Join(home, ".gemini", "antigravity", "conversations"))
+			assertClass(t, cat, filepath.Join(home, ".cursor", "chats"), PathClassDisposable)
+			assertClass(t, cat, filepath.Join(home, ".cursor", "acp-sessions"), PathClassDisposable)
+			assertClass(t, cat, filepath.Join(home, ".claude", "file-history"), PathClassDisposable)
+			assertClass(t, cat, filepath.Join(home, ".gemini", "antigravity", "conversations"), PathClassDisposable)
 
 			switch goos {
 			case "darwin":
-				assertNeverUnlink(t, cat, filepath.Join(home, "Library", "Application Support", "Cursor", "User", "globalStorage", "state.vscdb"))
-				assertScrubInPlace(t, cat, filepath.Join(home, "Library", "Application Support", "Antigravity", "User", "globalStorage", "state.vscdb"))
-				assertScrubInPlace(t, cat, filepath.Join(home, "Library", "Application Support", "Cursor", "User", "workspaceStorage"))
-				assertDisposable(t, cat, filepath.Join(home, "Library", "Logs", "Antigravity", "language_server.log"))
+				assertClass(t, cat, filepath.Join(home, "Library", "Application Support", "Cursor", "User", "globalStorage", "state.vscdb"), PathClassNeverUnlink)
+				assertClass(t, cat, filepath.Join(home, "Library", "Application Support", "Antigravity", "User", "globalStorage", "state.vscdb"), PathClassScrubInPlace)
+				assertClass(t, cat, filepath.Join(home, "Library", "Application Support", "Cursor", "User", "workspaceStorage"), PathClassScrubInPlace)
+				assertClass(t, cat, filepath.Join(home, "Library", "Logs", "Antigravity", "language_server.log"), PathClassDisposable)
 			case "linux":
-				assertNeverUnlink(t, cat, filepath.Join(home, ".config", "Cursor", "User", "globalStorage", "state.vscdb"))
-				assertScrubInPlace(t, cat, filepath.Join(home, ".config", "Antigravity", "User", "globalStorage", "state.vscdb"))
-				assertScrubInPlace(t, cat, filepath.Join(home, ".config", "Cursor", "User", "workspaceStorage"))
-				assertDisposable(t, cat, filepath.Join(home, ".config", "Antigravity", "logs", "language_server.log"))
+				assertClass(t, cat, filepath.Join(home, ".config", "Cursor", "User", "globalStorage", "state.vscdb"), PathClassNeverUnlink)
+				assertClass(t, cat, filepath.Join(home, ".config", "Antigravity", "User", "globalStorage", "state.vscdb"), PathClassScrubInPlace)
+				assertClass(t, cat, filepath.Join(home, ".config", "Cursor", "User", "workspaceStorage"), PathClassScrubInPlace)
+				assertClass(t, cat, filepath.Join(home, ".config", "Antigravity", "logs", "language_server.log"), PathClassDisposable)
 			}
 		})
 	}
@@ -88,11 +87,8 @@ func TestVendorPathCatalog_ClassifyPrefersNeverUnlinkOverDisposableParent(t *tes
 
 	home := "/home/agent"
 	cat := NewVendorPathCatalog(home, "linux")
-	protected := filepath.Join(home, ".gemini", "antigravity", "mcp_config.json")
-	assertNeverUnlink(t, cat, protected)
-
-	// Nested disposable conversation under same tree remains disposable.
-	assertDisposable(t, cat, filepath.Join(home, ".gemini", "antigravity", "conversations", "thread.db"))
+	assertClass(t, cat, filepath.Join(home, ".gemini", "antigravity", "mcp_config.json"), PathClassNeverUnlink)
+	assertClass(t, cat, filepath.Join(home, ".gemini", "antigravity", "conversations", "thread.db"), PathClassDisposable)
 }
 
 func TestVendorPathCatalog_UnsupportedGOOS(t *testing.T) {
@@ -104,35 +100,13 @@ func TestVendorPathCatalog_UnsupportedGOOS(t *testing.T) {
 	}
 }
 
-func assertNeverUnlink(t *testing.T, cat *VendorPathCatalog, path string) {
+func assertClass(t *testing.T, cat *VendorPathCatalog, path string, want PathClass) {
 	t.Helper()
 	class, ok := cat.Classify(path)
 	if !ok {
 		t.Fatalf("Classify(%q): not found", path)
 	}
-	if class != PathClassNeverUnlink {
-		t.Fatalf("Classify(%q): got %s want %s", path, class, PathClassNeverUnlink)
-	}
-}
-
-func assertDisposable(t *testing.T, cat *VendorPathCatalog, path string) {
-	t.Helper()
-	class, ok := cat.Classify(path)
-	if !ok {
-		t.Fatalf("Classify(%q): not found", path)
-	}
-	if class != PathClassDisposable {
-		t.Fatalf("Classify(%q): got %s want %s", path, class, PathClassDisposable)
-	}
-}
-
-func assertScrubInPlace(t *testing.T, cat *VendorPathCatalog, path string) {
-	t.Helper()
-	class, ok := cat.Classify(path)
-	if !ok {
-		t.Fatalf("Classify(%q): not found", path)
-	}
-	if class != PathClassScrubInPlace {
-		t.Fatalf("Classify(%q): got %s want %s", path, class, PathClassScrubInPlace)
+	if class != want {
+		t.Fatalf("Classify(%q): got %s want %s", path, class, want)
 	}
 }
