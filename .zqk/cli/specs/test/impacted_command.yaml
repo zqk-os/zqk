@@ -1,0 +1,41 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "impacted"
+short: "Run tests impacted by a git diff with content-addressed pass receipts"
+description: |
+  Resolves changed files since --diff <ref>, selects transitive reverse-import test packages,
+  and executes only packages without a matching content-addressed pass receipt.
+  Use --dry-run to print the plan without executing tests. Use --force to ignore cached receipts.
+
+flags:
+  - name: "diff"
+    type: "string"
+    required: true
+    description: "Git ref to diff against (e.g. origin/main, HEAD~1)"
+  - name: "dry-run"
+    type: "bool"
+    default: false
+    description: "Print impacted packages and receipt skips without running tests"
+  - name: "force"
+    type: "bool"
+    default: false
+    description: "Ignore content-addressed pass receipts and re-run all impacted packages"
+  - name: "format"
+    shorthand: "f"
+    type: "string"
+    default: "table"
+    description: "Output format (table, json, yaml)"
+  - name: "verbose"
+    shorthand: "v"
+    type: "bool"
+    default: false
+    description: "Include changed files, seed packages, and package content hashes"
+
+help:
+  examples:
+    - comment: "Dry-run impacted tests since origin/main"
+      command: "%s test impacted --diff origin/main --dry-run"
+    - comment: "Run impacted tests since HEAD~1, honoring pass receipts"
+      command: "%s test impacted --diff HEAD~1"
+    - comment: "Force re-run of all impacted packages ignoring receipts"
+      command: "%s test impacted --diff origin/main --force"

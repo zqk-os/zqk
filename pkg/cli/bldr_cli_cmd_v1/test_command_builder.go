@@ -18,6 +18,7 @@ func NewTestCommandBuilder() *cobra.Command {
 	help.AddExample("Run all verification suites for a test case", "%s test run TST-001")
 	help.AddExample("Filter execution to specific criteria", "%s test run TST-001 --criteria CRIT-001,CRIT-002")
 	help.AddExample("Run all active test cases across the project", "%s test run --all")
+	help.AddExample("Dry-run impacted packages for a git diff", "%s test impacted --diff origin/main --dry-run")
 	help.ExcludeFlag("format")
 	help.ExcludeFlag("output")
 	help.ExcludeFlag("verbose")

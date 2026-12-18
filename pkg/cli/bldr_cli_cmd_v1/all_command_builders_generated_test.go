@@ -630,6 +630,7 @@ var allCommandBuilders = []struct {
 	{"NewTestDiscoverCommandBuilder", NewTestDiscoverCommandBuilder},
 	{"NewTestFailuresCommandBuilder", NewTestFailuresCommandBuilder},
 	{"NewTestIdentifyParallelCommandBuilder", NewTestIdentifyParallelCommandBuilder},
+	{"NewTestImpactedCommandBuilder", NewTestImpactedCommandBuilder},
 	{"NewTestRunCommandBuilder", NewTestRunCommandBuilder},
 	{"NewTestStreamCommandBuilder", NewTestStreamCommandBuilder},
 	{"NewTrayCommandBuilder", NewTrayCommandBuilder},
