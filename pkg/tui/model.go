@@ -10,9 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zqk-os/zqk/cmd/zqk/state"
-	"github.com/zqk-os/zqk/cmd/zqk/swarm"
-	"github.com/zqk-os/zqk/cmd/zqk/test"
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
@@ -298,16 +295,17 @@ type UIModel struct {
 	Height       int
 	Storage      storage.ObjectStorageProvider
 	SecCtx       *pkgctx.SecurityContext
+	Ports        DataPorts
 
 	// Interactive Selection Cursor & Drill-Down Inspection Modal
 	SelectedIndex int
 	DetailModal   *ItemDetailModel
 
 	// Tab 1: State stream (change journal, instructions, lifecycle)
-	Mutations []state.JournalMutation
+	Mutations []JournalMutation
 
 	// Tab 2: High-volume audit events stream
-	AuditEvents []state.JournalMutation
+	AuditEvents []JournalMutation
 
 	// Tab 3: Swarm status
 	SwarmData map[string]any
@@ -330,16 +328,16 @@ type UIModel struct {
 	LockMetrics     []FileLockMetricRow
 	QualityMetrics  []QualityMetricRow
 	Hygiene         ResourceHygieneRow
-	TSDB            *state.TSDBTelemetry
+	TSDB            *TSDBTelemetry
 
 	// Tab 6: Background Scheduler
 	SchedulerJobs []SchedulerJobRow
 
 	// Tab 7: QA & Lineage Traceability
 	QASummary       QASummaryRow
-	TestCases       []*test.TestCaseModel
-	UnboundCriteria []*test.UnboundCriterionModel
-	RecentQAEvents  []test.LifecycleEventSummary
+	TestCases       []*TestCaseModel
+	UnboundCriteria []*UnboundCriterionModel
+	RecentQAEvents  []LifecycleEventSummary
 
 	// Tab 8: System Integrity Radar & Action Center
 	HealthSummary    HealthSummary
@@ -371,8 +369,13 @@ type UIModel struct {
 	closed        bool
 }
 
-// NewUIModel constructs an initialized UIModel.
+// NewUIModel constructs an initialized UIModel without external CLI ports.
 func NewUIModel(projectRoot string, initialTab string) *UIModel {
+	return NewUIModelWithPorts(projectRoot, initialTab, DataPorts{})
+}
+
+// NewUIModelWithPorts constructs an initialized UIModel with injected external data ports.
+func NewUIModelWithPorts(projectRoot string, initialTab string, ports DataPorts) *UIModel {
 	tab := TabState
 	switch strings.ToLower(initialTab) {
 	case "audit", "audits", "events":
@@ -408,6 +411,7 @@ func NewUIModel(projectRoot string, initialTab string) *UIModel {
 		ActiveTab:     tab,
 		AutoScroll:    true,
 		EditorProfile: profile,
+		Ports:         ports,
 		ObjectCounts:  make(map[string]int),
 		LastUpdated:   time.Now(),
 	}
@@ -487,10 +491,10 @@ func (m *UIModel) RefreshActiveTab(ctx context.Context, sp storage.ObjectStorage
 
 // RefreshMutations re-reads recent state events from the non-audit streams.
 func (m *UIModel) RefreshMutations() {
-	if m.ProjectRoot == "" {
+	if m.ProjectRoot == "" || m.Ports.State == nil {
 		return
 	}
-	muts := state.ReadRecentStreamMutations(m.ProjectRoot, 200, "change_journal_entry", "agent_instruction", "process_lifecycle")
+	muts := m.Ports.State.ReadRecentStreamMutations(m.ProjectRoot, 200, "change_journal_entry", "agent_instruction", "process_lifecycle")
 	for i, j := 0, len(muts)-1; i < j; i, j = i+1, j-1 {
 		muts[i], muts[j] = muts[j], muts[i]
 	}
@@ -720,10 +724,10 @@ func (m *UIModel) RefreshDynamicMessage() {
 
 // RefreshAuditEvents re-reads high-volume operational audit events.
 func (m *UIModel) RefreshAuditEvents() {
-	if m.ProjectRoot == "" {
+	if m.ProjectRoot == "" || m.Ports.State == nil {
 		return
 	}
-	auds := state.ReadRecentStreamMutations(m.ProjectRoot, 200, "audit_event")
+	auds := m.Ports.State.ReadRecentStreamMutations(m.ProjectRoot, 200, "audit_event")
 	for i, j := 0, len(auds)-1; i < j; i, j = i+1, j-1 {
 		auds[i], auds[j] = auds[j], auds[i]
 	}
@@ -733,10 +737,10 @@ func (m *UIModel) RefreshAuditEvents() {
 
 // RefreshSwarm queries the storage provider for swarm metrics.
 func (m *UIModel) RefreshSwarm(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) {
-	if sp == nil {
+	if sp == nil || m.Ports.Swarm == nil {
 		return
 	}
-	data, err := swarm.BuildSwarmStatus(ctx, sp, sec)
+	data, err := m.Ports.Swarm.BuildSwarmStatus(ctx, sp, sec)
 	if err == nil && data != nil {
 		if sw, ok := data["swarm"].(map[string]any); ok {
 			m.SwarmData = sw
@@ -1062,8 +1066,8 @@ func (m *UIModel) RefreshPM(ctx context.Context, sp storage.ObjectStorageProvide
 
 // RefreshMetrics queries telemetry and metrics objects.
 func (m *UIModel) RefreshMetrics(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) {
-	if m.ProjectRoot != "" {
-		m.TSDB = state.ReadTSDBTelemetry(m.ProjectRoot, 24*time.Hour, 10)
+	if m.ProjectRoot != "" && m.Ports.State != nil {
+		m.TSDB = m.Ports.State.ReadTSDBTelemetry(m.ProjectRoot, 24*time.Hour, 10)
 	}
 
 	if sp == nil {
@@ -1299,46 +1303,22 @@ func formatTimeVal(v any) string {
 }
 
 // RefreshQA loads test dashboard metrics, test cases, and lineage status.
-// It prioritizes zero-cost reads from the materialized test_dashboard_lite.json file,
-// and falls back to storage scanning when sp is provided or self-heals from ProjectRoot.
+// It delegates loading/self-healing to the injected QADashboardPort when available.
 func (m *UIModel) RefreshQA(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) {
-	if m.ProjectRoot == "" {
+	if m.ProjectRoot == "" || m.Ports.QA == nil {
 		return
 	}
 
-	dState := test.NewDashboardStateWithProjectRoot(m.ProjectRoot)
-	loaded, err := dState.LoadFromLiteFile(m.ProjectRoot)
-	hasBrokenData := false
-	if loaded && err == nil && len(dState.TestCases) > 0 {
-		for _, tc := range dState.TestCases {
-			if tc.Title == "" && tc.Lineage == nil {
-				hasBrokenData = true
-				break
-			}
-		}
-	}
-	if !loaded || err != nil || len(dState.TestCases) == 0 || hasBrokenData {
-		if (sp == nil || sec == nil) && m.ProjectRoot != "" {
-			if factory, fErr := storage.NewStorageFactory(ctx, m.ProjectRoot); fErr == nil {
-				sp = factory.GetStorage()
-				sec = pkgctx.NewSystemSecurityContext()
-			}
-		}
-		if sp != nil {
-			_ = dState.ScanFromStorage(ctx, sp)
-			if len(dState.TestCases) > 0 {
-				_ = dState.SaveToLiteFile(m.ProjectRoot)
-			}
-		}
-	}
-
-	payload := dState.BuildPayload()
-	if payload == nil {
+	payload, err := m.Ports.QA.LoadQADashboard(ctx, m.ProjectRoot, sp)
+	if err != nil || payload == nil {
 		return
 	}
+	m.applyQAPayload(ctx, sp, sec, payload)
+}
 
+func (m *UIModel) applyQAPayload(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext, payload *QADashboardPayload) {
 	// Order test cases according to TestCaseOrder
-	var tcs []*test.TestCaseModel
+	var tcs []*TestCaseModel
 	for _, id := range payload.TestCaseOrder {
 		if tc, ok := payload.TestCases[id]; ok {
 			tcs = append(tcs, tc)
@@ -1411,26 +1391,16 @@ func (m *UIModel) RefreshQA(ctx context.Context, sp storage.ObjectStorageProvide
 
 // TriggerQARescan forces a full re-scan of the QA test matrix and criteria from storage into the Lite file and UIModel.
 func (m *UIModel) TriggerQARescan() {
-	if m.ProjectRoot == "" {
+	if m.ProjectRoot == "" || m.Ports.QA == nil {
 		m.DynamicMessage = "🧪 QA re-scan skipped (no project root configured)"
 		return
 	}
 	ctx := context.Background()
 	sp := m.Storage
 	sec := m.SecCtx
-	if (sp == nil || sec == nil) && m.ProjectRoot != "" {
-		if factory, fErr := storage.NewStorageFactory(ctx, m.ProjectRoot); fErr == nil {
-			sp = factory.GetStorage()
-			sec = pkgctx.NewSystemSecurityContext()
-		}
+	if payload, err := m.Ports.QA.RescanQADashboard(ctx, m.ProjectRoot, sp); err == nil && payload != nil {
+		m.applyQAPayload(ctx, sp, sec, payload)
 	}
-	dState := test.NewDashboardStateWithProjectRoot(m.ProjectRoot)
-	if sp != nil {
-		if err := dState.ScanFromStorage(ctx, sp); err == nil && len(dState.TestCases) > 0 {
-			_ = dState.SaveToLiteFile(m.ProjectRoot)
-		}
-	}
-	m.RefreshQA(ctx, sp, sec)
 	m.DynamicMessage = fmt.Sprintf("🧪 QA test matrix rescanned (%d test suites, %d criteria)", m.QASummary.TotalTestCases, m.QASummary.TotalCriteria)
 }
 
@@ -1915,11 +1885,11 @@ func (m *UIModel) matchesQuery(targets ...string) bool {
 }
 
 // GetVisibleMutations returns mutations matching active search query.
-func (m *UIModel) GetVisibleMutations() []state.JournalMutation {
+func (m *UIModel) GetVisibleMutations() []JournalMutation {
 	if m.SearchQuery == "" {
 		return m.Mutations
 	}
-	var res []state.JournalMutation
+	var res []JournalMutation
 	for _, mut := range m.Mutations {
 		if m.matchesQuery(mut.ID, mut.ObjectRef, mut.ChangeType, mut.Actor, mut.DiffSummary) {
 			res = append(res, mut)
@@ -1929,11 +1899,11 @@ func (m *UIModel) GetVisibleMutations() []state.JournalMutation {
 }
 
 // GetVisibleAuditEvents returns audit events matching active search query.
-func (m *UIModel) GetVisibleAuditEvents() []state.JournalMutation {
+func (m *UIModel) GetVisibleAuditEvents() []JournalMutation {
 	if m.SearchQuery == "" {
 		return m.AuditEvents
 	}
-	var res []state.JournalMutation
+	var res []JournalMutation
 	for _, a := range m.AuditEvents {
 		if m.matchesQuery(a.ID, a.ObjectRef, a.ChangeType, a.Actor, a.CreatedBy, a.DiffSummary) {
 			res = append(res, a)
@@ -1999,11 +1969,11 @@ func (m *UIModel) GetVisibleSchedulerJobs() []SchedulerJobRow {
 }
 
 // GetVisibleTestCases returns test cases matching active search query.
-func (m *UIModel) GetVisibleTestCases() []*test.TestCaseModel {
+func (m *UIModel) GetVisibleTestCases() []*TestCaseModel {
 	if m.SearchQuery == "" {
 		return m.TestCases
 	}
-	var res []*test.TestCaseModel
+	var res []*TestCaseModel
 	for _, tc := range m.TestCases {
 		if tc != nil && m.matchesQuery(tc.ID, tc.Title, tc.Status, tc.PathOrID, tc.Scope, tc.Category) {
 			res = append(res, tc)

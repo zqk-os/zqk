@@ -6,7 +6,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/zqk-os/zqk/cmd/zqk/state"
 )
 
 func TestRenderAuditTab_UTF8ActorLineSafeTruncation(t *testing.T) {
@@ -14,7 +13,7 @@ func TestRenderAuditTab_UTF8ActorLineSafeTruncation(t *testing.T) {
 
 	m := &UIModel{
 		Width: 72,
-		AuditEvents: []state.JournalMutation{
+		AuditEvents: []JournalMutation{
 			{CreatedBy: strings.Repeat("語", 40)},
 			{CreatedBy: strings.Repeat("漢", 40)},
 		},

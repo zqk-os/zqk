@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/fatih/color"
-	"github.com/zqk-os/zqk/cmd/zqk/state"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/tui/tds"
@@ -353,7 +352,7 @@ func renderStateTab(b *strings.Builder, m *UIModel) {
 	}
 
 	total := len(mutations)
-	var visible []state.JournalMutation
+	var visible []JournalMutation
 
 	if total == 0 {
 		msg := "[No state mutations recorded in stream buffer yet]"
@@ -387,13 +386,17 @@ func renderStateTab(b *strings.Builder, m *UIModel) {
 			visible = mutations[start:end]
 		}
 
+		formatBadge := FormatEventBadge
+		if m.Ports.State != nil {
+			formatBadge = m.Ports.State.FormatEventBadge
+		}
 		for i, mut := range visible {
 			tStr := "--:--:--"
 			if mut.CreatedAt > 0 {
 				tStr = time.Unix(mut.CreatedAt, 0).Format("15:04:05")
 			}
 
-			badge := state.FormatEventBadge(mut.ChangeType)
+			badge := formatBadge(mut.ChangeType)
 			ref := strings.ReplaceAll(strings.ReplaceAll(mut.ObjectRef, "\r", ""), "\n", " ")
 			summary := strings.ReplaceAll(strings.ReplaceAll(mut.DiffSummary, "\r", ""), "\n", " ")
 			if summary == "" {
@@ -481,7 +484,7 @@ func renderAuditTab(b *strings.Builder, m *UIModel) {
 	}
 
 	total := len(auditEvents)
-	var visible []state.JournalMutation
+	var visible []JournalMutation
 
 	if total == 0 {
 		msg := "[No audit events recorded in audit stream yet]"

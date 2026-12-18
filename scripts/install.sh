@@ -233,7 +233,7 @@ _verify_checksums_signature() {
       cosign verify-blob \
         --certificate "$cert_path" \
         --signature "$sig_path" \
-        --certificate-identity-regexp "^https://github.com/${repo}/\\.github/workflows/release\\.yml@refs/tags/v" \
+        --certificate-identity-regexp "^https://github.com/${repo}/\\.github/workflows/release\\.yml@refs/(tags/v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$|heads/main$)" \
         --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
         "$checksums_path" >/dev/null 2>&1 || verify_failed=1
     else

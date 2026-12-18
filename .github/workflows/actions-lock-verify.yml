@@ -45,10 +45,11 @@ jobs:
 
           # Parse .github/workflows/actions.lock (machine-generated YAML) using stdlib only.
           locked_workflows: dict[str, set[str]] = {}
-          locked_deps: dict[str, dict[str, str]] = {}
+          locked_deps: dict[str, dict[str, object]] = {}
           section = None
           current_wf = None
           current_dep = None
+          in_dep_uses = False
 
           for raw_line in lock_path.read_text(encoding="utf-8").splitlines():
               stripped = raw_line.strip()
@@ -57,13 +58,16 @@ jobs:
               if raw_line == "workflows:":
                   section = "workflows"
                   current_wf = None
+                  in_dep_uses = False
                   continue
               if raw_line == "dependencies:":
                   section = "dependencies"
                   current_dep = None
+                  in_dep_uses = False
                   continue
               if not raw_line.startswith(" "):
                   section = None
+                  in_dep_uses = False
                   continue
 
               if section == "workflows":
@@ -85,12 +89,23 @@ jobs:
                   m_dep = re.match(r"^    '([^']+)':\s*$", raw_line)
                   if m_dep:
                       current_dep = m_dep.group(1)
-                      locked_deps[current_dep] = {}
+                      locked_deps[current_dep] = {"uses": []}
+                      in_dep_uses = False
                       continue
-                  m_kv = re.match(r"^        ([a-z_]+):\s*(.+?)\s*$", raw_line)
-                  if m_kv and current_dep is not None:
-                      locked_deps[current_dep][m_kv.group(1)] = m_kv.group(2).strip("'\"")
-                      continue
+                  if current_dep is not None:
+                      if raw_line == "        uses:":
+                          in_dep_uses = True
+                          continue
+                      if in_dep_uses:
+                          m_tuse = re.match(r"^            -\s+'([^']+)'\s*$", raw_line)
+                          if m_tuse:
+                              locked_deps[current_dep]["uses"].append(m_tuse.group(1))
+                              continue
+                          in_dep_uses = False
+                      m_kv = re.match(r"^        ([a-z_]+):\s*(.+?)\s*$", raw_line)
+                      if m_kv:
+                          locked_deps[current_dep][m_kv.group(1)] = m_kv.group(2).strip("'\"")
+                          continue
 
           uses_re = re.compile(r"^\s*(?:-\s*)?uses:\s*['\"]?([^\s'\"#]+)['\"]?")
 
@@ -137,14 +152,30 @@ jobs:
               if extra:
                   errors.append(f"{wf_key}: stale actions in {lock_path} not used in workflow: {', '.join(extra)}")
 
-              for action in sorted(actual_uses):
+              visited: set[str] = set()
+              pending = sorted(actual_uses)
+              while pending:
+                  action = pending.pop(0)
+                  if action in visited:
+                      continue
+                  visited.add(action)
                   dep = locked_deps.get(action)
                   if not dep:
                       errors.append(f"{wf_key}: action '{action}' missing from dependencies section of {lock_path}")
                       continue
-                  commit = dep.get("commit", "")
+                  commit = str(dep.get("commit", ""))
                   if not re.match(r"^sha(?:1-[0-9a-f]{40}|256-[0-9a-f]{64})$", commit):
                       errors.append(f"{wf_key}: action '{action}' has invalid pinned commit '{commit}'")
+                  ref = str(dep.get("ref", ""))
+                  if not ref or ref.lower() in {"main", "master", "head"}:
+                      errors.append(f"{wf_key}: action '{action}' has unpinned or mutable ref '{ref}'")
+                  for id_field in ("owner_id", "repo_id"):
+                      val = str(dep.get(id_field, ""))
+                      if not val.isdigit() or int(val) <= 0:
+                          errors.append(f"{wf_key}: action '{action}' has invalid {id_field} '{val}'")
+                  for transitive in dep.get("uses", []):
+                      if isinstance(transitive, str) and transitive not in visited:
+                          pending.append(transitive)
 
           stale_workflows = sorted(set(locked_workflows.keys()) - discovered_keys)
           for stale in stale_workflows:
