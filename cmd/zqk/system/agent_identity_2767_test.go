@@ -21,6 +21,35 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqksession"
 )
 
+// scopedSeatSecurityContext builds a SecurityContext for a provisioned ACC-AGENT-* seat
+// using the live ROL-AGENT-SEAT permissions from storage (CRIT-1797560008792536000-8e76ff77).
+func scopedSeatSecurityContext(t *testing.T, ctx context.Context, sp storage.ObjectStorageProvider, accountID string) *pkgctx.SecurityContext {
+	t.Helper()
+	secCtx := pkgctx.NewSystemSecurityContext()
+	accObj, err := sp.Read(ctx, secCtx, accountID)
+	if err != nil {
+		t.Fatalf("read scoped seat account %s: %v", accountID, err)
+	}
+	roles := extractStringSlice(accObj[objects.FieldKeyRoles])
+	if !slices.Contains(roles, defaultAgentSeatRoleID) {
+		t.Fatalf("account %s roles = %v, want %s", accountID, roles, defaultAgentSeatRoleID)
+	}
+	if slices.Contains(roles, "admin") {
+		t.Fatalf("scoped seat account %s must not carry admin role: %v", accountID, roles)
+	}
+	roleObj, err := sp.Read(ctx, secCtx, defaultAgentSeatRoleID)
+	if err != nil {
+		t.Fatalf("read role %s: %v", defaultAgentSeatRoleID, err)
+	}
+	perms := extractStringSlice(roleObj[objects.FieldKeyPermissions])
+	for _, forbidden := range []string{"write:*", "delete:*", "*", "delete:object", pkgctx.PermissionDeleteAll, pkgctx.PermissionDeleteCore} {
+		if slices.Contains(perms, forbidden) {
+			t.Fatalf("ROL-AGENT-SEAT must not grant %q, got %v", forbidden, perms)
+		}
+	}
+	return pkgctx.NewSecurityContext(accountID, roles, perms)
+}
+
 type memIdentityStorage struct {
 	storage.ObjectStorageProvider
 	objs map[string]map[string]any
@@ -93,6 +122,87 @@ func setAgentIdentityTestEnv(t *testing.T, agentID, accountID string) {
 	t.Setenv(zqkenv.AccountID().Name(), accountID)
 	t.Setenv(zqkenv.HostSessionID().Name(), "")
 	t.Setenv(zqkenv.ParentSessionID().Name(), "")
+}
+
+// TestScopedSeatAdminWritesDeniedFailClosed_CRIT8e76ff77 proves ROL-AGENT-SEAT /
+// ACC-AGENT-* seats are denied admin-only writes (delete:object and system-account
+// ops) while ACC-SYSTEM retains elevated admin access (CRIT-1797560008792536000-8e76ff77).
+func TestScopedSeatAdminWritesDeniedFailClosed_CRIT8e76ff77(t *testing.T) {
+	tmp := t.TempDir()
+	sp := newMemIdentityStorage()
+	ctx := context.Background()
+
+	createdAccs, _, err := EnsurePerSeatAgentAccounts(ctx, tmp, sp, []string{"coder", "reviewer"}, nil)
+	if err != nil {
+		t.Fatalf("EnsurePerSeatAgentAccounts: %v", err)
+	}
+	if len(createdAccs) == 0 {
+		t.Fatal("expected at least one provisioned ACC-AGENT-* account")
+	}
+
+	systemCtx := pkgctx.NewSystemSecurityContext()
+	if !pkgctx.IsSystemAccount(systemCtx.AccountID) {
+		t.Fatalf("ACC-SYSTEM path weakened: NewSystemSecurityContext AccountID=%q", systemCtx.AccountID)
+	}
+
+	// ACC-SYSTEM admin path must remain elevated (do not weaken).
+	if err := storage.CheckPermission(systemCtx, storage.OpDelete, "object"); err != nil {
+		t.Fatalf("ACC-SYSTEM must retain delete:object: %v", err)
+	}
+	if err := storage.CheckPermission(systemCtx, storage.OpDelete, objects.KindAccount); err != nil {
+		t.Fatalf("ACC-SYSTEM must retain delete:account: %v", err)
+	}
+	if err := storage.CheckPermission(systemCtx, "write", objects.KindAccount); err != nil {
+		t.Fatalf("ACC-SYSTEM must retain write:account: %v", err)
+	}
+	if !pkgctx.MayHardDeleteCoreWithoutReason(systemCtx) {
+		t.Fatal("ACC-SYSTEM must retain MayHardDeleteCoreWithoutReason elevation")
+	}
+
+	adminDeniedOps := []struct {
+		name string
+		op   string
+		kind string
+	}{
+		{name: "delete:object", op: storage.OpDelete, kind: "object"},
+		{name: "delete:account (system-account admin)", op: storage.OpDelete, kind: objects.KindAccount},
+		{name: "write:account (system-account admin)", op: "write", kind: objects.KindAccount},
+		{name: "delete:role (system-account admin)", op: storage.OpDelete, kind: objects.KindRole},
+		{name: "write:role (system-account admin)", op: "write", kind: objects.KindRole},
+	}
+
+	for _, accID := range createdAccs {
+		if !strings.HasPrefix(accID, "ACC-AGENT-") {
+			t.Fatalf("provisioned account %q must use ACC-AGENT-* prefix", accID)
+		}
+		seatCtx := scopedSeatSecurityContext(t, ctx, sp, accID)
+
+		for _, tc := range adminDeniedOps {
+			if err := storage.CheckPermission(seatCtx, tc.op, tc.kind); err == nil {
+				t.Fatalf("%s seat %s must be denied %s fail-closed", defaultAgentSeatRoleID, accID, tc.name)
+			} else if err != storage.ErrPermissionDenied {
+				t.Fatalf("%s seat %s %s: want ErrPermissionDenied, got %v", defaultAgentSeatRoleID, accID, tc.name, err)
+			}
+		}
+
+		if pkgctx.MayHardDeleteCoreWithoutReason(seatCtx) {
+			t.Fatalf("%s seat %s must not receive core hard-delete elevation", defaultAgentSeatRoleID, accID)
+		}
+		if pkgctx.MaySweepObjectDraftPlane(seatCtx) {
+			t.Fatalf("%s seat %s must not receive draft-plane sweep elevation", defaultAgentSeatRoleID, accID)
+		}
+		if pkgctx.IsSystemAccount(seatCtx.AccountID) {
+			t.Fatalf("scoped seat %s must not resolve as system account", accID)
+		}
+
+		// Scoped seat retains its intended non-admin writes (least privilege, not zero privilege).
+		if err := storage.CheckPermission(seatCtx, "write", objects.KindBacklogItem); err != nil {
+			t.Fatalf("scoped seat %s should retain write:backlog_item, got %v", accID, err)
+		}
+		if err := storage.CheckPermission(seatCtx, "read", objects.KindBacklogItem); err != nil {
+			t.Fatalf("scoped seat %s should retain read:*, got %v", accID, err)
+		}
+	}
 }
 
 func TestEnsurePerSeatAgentAccountsAndWriteStarCheck_2767(t *testing.T) {
