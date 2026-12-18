@@ -50,25 +50,41 @@ func planHasEdgeExpandScan(plan *traversal.PhysicalPlan) bool {
 	return scan != nil && scan.Type == traversal.OpEdgeExpand
 }
 
-// instrumentableNonSeed reports whether op is an EdgeExpand, Filter, or Project
-// whose measured output is attributable from expand/filter/project metrics.
+// attributionRoot returns the operator under a Sort wrapper so Project/Filter
+// remain instrumentable when ORDER BY wraps the plan.
+func attributionRoot(plan *traversal.PhysicalPlan) *traversal.PhysicalOperator {
+	if plan == nil || plan.Root == nil {
+		return nil
+	}
+	if plan.Root.Type == traversal.OpSort && len(plan.Root.Children) > 0 {
+		return plan.Root.Children[0]
+	}
+	return plan.Root
+}
+
+// instrumentableNonSeed reports whether op is an EdgeExpand, Filter, Project, or
+// Sort whose measured output is attributable from recorded metrics.
 func instrumentableNonSeed(plan *traversal.PhysicalPlan, op *traversal.PhysicalOperator) bool {
 	if plan == nil || op == nil {
 		return false
 	}
-	if op.Type == traversal.OpProject && op == plan.Root {
+	if op.Type == traversal.OpSort && op == plan.Root {
+		return true
+	}
+	root := attributionRoot(plan)
+	if op.Type == traversal.OpProject && op == root {
 		return true
 	}
 	if op.Type == traversal.OpFilter {
-		if op == plan.Root {
+		if op == root {
 			return true
 		}
-		if plan.Root.Type == traversal.OpProject && len(plan.Root.Children) > 0 && plan.Root.Children[0] == op {
+		if root != nil && root.Type == traversal.OpProject && len(root.Children) > 0 && root.Children[0] == op {
 			return true
 		}
 	}
 	if op.Type == traversal.OpEdgeExpand {
-		if op == plan.Root {
+		if op == plan.Root || op == root {
 			return true
 		}
 		scan := traversal.PlanScanRoot(plan)
@@ -113,11 +129,13 @@ func collectOperatorActuals(plan *traversal.PhysicalPlan, rows int, elapsedMs fl
 		isProject := op.Type == traversal.OpProject && instrumentableNonSeed(plan, op)
 		isFilter := op.Type == traversal.OpFilter && instrumentableNonSeed(plan, op)
 		isEdgeExpand := op.Type == traversal.OpEdgeExpand && instrumentableNonSeed(plan, op)
+		isSort := op.Type == traversal.OpSort && instrumentableNonSeed(plan, op)
 		seedAttributable := isSeed && plan.SeedMetricsSet
 		filterAttributable := isFilter && plan.FilterMetricsSet
 		projectAttributable := isProject && plan.ProjectMetricsSet
 		expandAttributable := isEdgeExpand && plan.ExpandMetricsSet
-		if seedAttributable || projectAttributable || filterAttributable || expandAttributable {
+		sortAttributable := isSort && plan.SortMetricsSet
+		if seedAttributable || projectAttributable || filterAttributable || expandAttributable || sortAttributable {
 			r := rows
 			e := elapsedMs
 			seedElapsedAttributable := seedAttributable && plan.SeedElapsedSet
@@ -138,6 +156,10 @@ func collectOperatorActuals(plan *traversal.PhysicalPlan, rows int, elapsedMs fl
 			if expandAttributable {
 				r = plan.ExpandOutput
 				e = plan.ExpandElapsedMs
+			}
+			if sortAttributable {
+				r = plan.SortOutput
+				e = plan.SortElapsedMs
 			}
 			actual.Rows = &r
 			if !seedAttributable || seedElapsedAttributable {
