@@ -25,6 +25,7 @@ func BootPayload() string {
 - Run `+"`./bin/%s workflow whats-next`"+` (or `+"`%s workflow whats-next`"+`) to inspect the active priority plan, requirements, and system health.
 - On a greenfield project (or `+"`PRI-STARTER-COMMUNITY-001`"+`), collaborate with the operator to capture Vision/Mission -> Goals -> Priority Plans -> Requirements/Criteria -> Backlog Items.
 - Prefer `+"`%s system agent-onboard`"+` to detect your agent host, seed default seating, and refresh regenerable directives from the kernel.
+- **Glossary (schema-grouped):** Look up kernel terms with `+"`%s explain <TERM>`"+` or `+"`%s glossary`"+`. Bare list groups by VOC schema; filter with `+"`--scheme VOC-KERNEL-ACRONYMS|ARCHITECTURE|CLI|PROCESS`"+`.
 
 ## Kernel Object Authoring
 - Prefer `+"`%s new <kind> --title \"...\"`"+` (e.g. `+"`%s new goal`"+`, `+"`%s new req`"+`, `+"`%s new bli`"+`, `+"`%s new policy`"+`) to mint drafts onto the draft plane, or add `+"`--cas`"+` to materialize directly into CAS storage.
@@ -35,7 +36,7 @@ func BootPayload() string {
 - **Decision Rubric (When to Use vs. When NOT to Use):**
   - **MUST use `+"`./bin/%s grep`"+` (or `+"`%s grep`"+`):** Multi-file code search, symbol/definition/reference lookup, exploring unfamiliar packages, or gathering bounded context (`+"`--max-tokens 2000 -f compact`"+`, `+"`--ast --kind struct|func`"+`, `+"`--ast --recv <Type>`"+`). `+"`%s grep`"+` provides indexed trigram search and strict token budgeting so raw shell `+"`grep`"+`/`+"`rg`"+`/`+"`find`"+` never floods your context window.
   - **Do NOT use `+"`zgrep`"+`:** Reading a single known file or exact line range directly, inspecting binary/media files, or searching ephemeral temp paths outside the repository root. Avoid invoking bare `+"`zgrep`"+` on macOS, where `+"`/usr/bin/zgrep`"+` is gzip-grep unless the project `+"`bin/`"+` directory precedes `+"`/usr/bin`"+` on `+"`PATH`"+`.
-`, brand.ProductName(), exe, exe, exe, exe, exe, exe, exe, exe, exe, exe, exe, exe, exe, exe)
+`, brand.ProductName(), exe, exe, exe, exe, exe, exe, exe, exe, exe, exe, exe, exe, exe, exe, exe, exe)
 }
 
 // SyncReportRelPath is the workspace→kernel sync artifact (lite file under .zqk/agent-runtime).

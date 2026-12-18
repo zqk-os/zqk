@@ -156,7 +156,7 @@ Autonomous delivery follows the canonical 8-stage **CAP Loop Contract** ([CAP_LO
 
 - **Stage 1 Council of Personas Strategic Planning Meeting (`zqk explain COUNCIL_OF_PERSONAS`):** Before minting or prioritizing the 3-plan runway (or when runway depth `<= 1`), the TPM convenes `PER-COMMUNITY-TPM`, `PER-COMMUNITY-SYSTEM-ARCHITECT`, `PER-COMMUNITY-SOFTWARE-ENGINEER`, `PER-COMMUNITY-QA-AUDITOR`, and `PER-DEFAULT-OPERATOR` to evaluate current state, surface marketplace viability & user-adoption gaps, and align on target state.
 - **Inbox-Aware Orientation:** Pass `--agent-id <seat>` on `zqk workflow whats-next --format json --agent-id <seat>` so directed inbox wakes and pending steers are surfaced.
-- **Glossary Introspection:** Use `zqk explain <TERM>` (e.g. `zqk explain CAP_LOOP_CONTRACT`, `zqk explain COUNCIL_OF_PERSONAS`, `zqk explain STRATEGIC_PLANNING`) to inspect authoritative kernel definitions.
+- **Glossary Introspection (schema-grouped):** Use `zqk explain <TERM>` or alias `zqk glossary` (e.g. `zqk explain CAP_LOOP_CONTRACT`, `zqk explain CEF`). Bare `zqk explain` / `zqk glossary` lists terms grouped by vocabulary schema; filter with `--scheme VOC-KERNEL-ACRONYMS|ARCHITECTURE|CLI|PROCESS` to disambiguate homonyms.
 
 ---
 
