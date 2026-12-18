@@ -1,0 +1,37 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "prune"
+short: "Prune merged agent worktrees with dirty/unmerged guards"
+description: |
+  Lists linked agent worktrees and removes those whose HEAD is fully merged
+  into the base ref (auto-detected trunk when --base is omitted) and whose
+  working tree is clean.
+
+  Dirty worktrees and worktrees with unmerged commits are never pruned.
+  Pass --dry-run to preview candidates without mutating the repository.
+
+flags:
+  - name: "dry-run"
+    type: "bool"
+    default: false
+    description: "List merged clean agent worktrees that would be pruned without removing them"
+  - name: "base"
+    type: "string"
+    default: ""
+    description: "Base git ref used for merge ancestry checks (auto-detects trunk when omitted)"
+
+args:
+  type: "no_args"
+
+help:
+  examples:
+    - comment: "Preview merged agent worktrees that are safe to prune"
+      command: "%s plan prune --dry-run"
+    - comment: "Prune merged clean agent worktrees against origin/main"
+      command: "%s plan prune --base origin/main"
+    - comment: "Emit a structured JSON prune report"
+      command: "%s plan prune --dry-run -f json"
+  exclude_flags:
+    - "columns"
+
+common_flags: true
