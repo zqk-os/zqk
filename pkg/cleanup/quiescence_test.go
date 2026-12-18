@@ -343,33 +343,6 @@ func TestProbeSQLiteUnlocked_BusyDefers(t *testing.T) {
 	err = ProbeSQLiteUnlocked(context.Background(), db)
 	require.Error(t, err)
 	require.True(t, errors.Is(err, ErrSQLiteBusy))
-	require.True(t, IsSQLiteBusy(err), "CRIT busy defer must surface via IsSQLiteBusy")
-}
-
-// CRIT-1797575417026334000-c2847a1b: Probe and Scrub share the busy sentinel so
-// callers can uniformly defer mutations when Gate 4 cannot take a write lock.
-func TestProbeAndScrub_BusyDeferShareErrSQLiteBusy(t *testing.T) {
-	t.Parallel()
-	ensureStubDrivers()
-
-	probeDB, err := sql.Open(stubDriverBusyName, "busy-probe-share")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, probeDB.Close()) })
-
-	probeErr := ProbeSQLiteUnlocked(context.Background(), probeDB)
-	require.Error(t, probeErr)
-	require.True(t, IsSQLiteBusy(probeErr))
-
-	state := &scrubFakeState{busy: true}
-	scrubDB := openScrubTestDB(t, state)
-	t.Cleanup(func() { _ = scrubDB.Close() })
-
-	scrubErr := ScrubSQLiteIfUnlocked(context.Background(), scrubDB, []string{
-		"DELETE FROM ItemTable WHERE key = 'composer.composerData'",
-	})
-	require.Error(t, scrubErr)
-	require.True(t, IsSQLiteBusy(scrubErr))
-	require.Empty(t, state.snapshotExecuted())
 }
 
 func TestProbeSQLiteUnlocked_Ready(t *testing.T) {

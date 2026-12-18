@@ -12,87 +12,99 @@ import (
 	"testing"
 )
 
+const (
+	sqlDeleteComposerData = "DELETE FROM ItemTable WHERE key = 'composer.composerData'"
+	sqlDeleteBubbleIDs    = "DELETE FROM cursorDiskKV WHERE key LIKE 'bubbleId:%'"
+	sqlDeleteBadRow       = "DELETE FROM ItemTable WHERE key = 'bad'"
+
+	scrubFakeDriverName = "cleanup_scrub_fake"
+	errUnknownScrubDB   = "unknown scrub fake db"
+	errUseBeginExec     = "use BEGIN IMMEDIATE via Exec"
+	errDBLocked         = "database is locked"
+	errUnsupportedQuery = "unsupported query: "
+	errQueryUnsupported = "query not supported"
+	prefixPragmaBusy    = "PRAGMA BUSY_TIMEOUT"
+	tokenBeginImmediate = "BEGIN IMMEDIATE"
+	tokenWalCheckpoint  = "WAL_CHECKPOINT"
+
+	msgScrubErrFmt              = "ScrubSQLiteIfUnlocked: %v"
+	msgExpectedBeginImmediate   = "expected BEGIN IMMEDIATE"
+	msgBusyTimeoutFmt           = "busy_timeout: got %d want 0"
+	msgExpectedCommit           = "expected COMMIT"
+	msgExpectedDeletesFmt       = "expected delete stmts recorded, got %#v"
+	msgExpectedBusyDefer        = "expected busy defer error"
+	msgExpectedErrSQLiteBusyFmt = "expected ErrSQLiteBusy, got %v"
+	msgExpectedBusyMessageFmt   = "expected busy defer message, got %v"
+	msgDeletesMustNotRunFmt     = "deletes must not run when busy, got %#v"
+	msgMustNotCommitWhenBusy    = "must not commit when busy"
+	msgMustNotBeginAfterPragma  = "must not BEGIN IMMEDIATE after busy pragma failure"
+	msgExpectedDeleteFailure    = "expected delete failure"
+	msgExpectedRollback         = "expected ROLLBACK after delete failure"
+	msgMustNotCommitAfterDelete = "must not commit after delete failure"
+	msgSqlOpenFmt               = "sql.Open: %v"
+)
+
 func TestScrubSQLiteIfUnlocked_AppliesDeletesWhenUnlocked(t *testing.T) {
 	t.Parallel()
 
 	state := &scrubFakeState{}
 	db := openScrubTestDB(t, state)
-	defer db.Close()
 
 	err := ScrubSQLiteIfUnlocked(context.Background(), db, []string{
-		"DELETE FROM ItemTable WHERE key = 'composer.composerData'",
-		"DELETE FROM cursorDiskKV WHERE key LIKE 'bubbleId:%'",
+		sqlDeleteComposerData,
+		sqlDeleteBubbleIDs,
 	})
 	if err != nil {
-		t.Fatalf("ScrubSQLiteIfUnlocked: %v", err)
+		t.Fatalf(msgScrubErrFmt, err)
 	}
 
 	if !state.beganImmediate.Load() {
-		t.Fatal("expected BEGIN IMMEDIATE")
+		t.Fatal(msgExpectedBeginImmediate)
 	}
 	if state.busyTimeout.Load() != 0 {
-		t.Fatalf("busy_timeout: got %d want 0", state.busyTimeout.Load())
+		t.Fatalf(msgBusyTimeoutFmt, state.busyTimeout.Load())
 	}
 	if !state.committed.Load() {
-		t.Fatal("expected COMMIT")
+		t.Fatal(msgExpectedCommit)
 	}
 	executed := state.snapshotExecuted()
 	if len(executed) < 2 {
-		t.Fatalf("expected delete stmts recorded, got %#v", executed)
+		t.Fatalf(msgExpectedDeletesFmt, executed)
 	}
 }
 
 func TestScrubSQLiteIfUnlocked_DefersWhenBusy(t *testing.T) {
 	t.Parallel()
-
-	state := &scrubFakeState{busy: true}
-	db := openScrubTestDB(t, state)
-	defer db.Close()
-
-	err := ScrubSQLiteIfUnlocked(context.Background(), db, []string{
-		"DELETE FROM ItemTable WHERE key = 'composer.composerData'",
-	})
-	if err == nil {
-		t.Fatal("expected busy defer error")
-	}
-	if !errors.Is(err, ErrSQLiteBusy) && !IsSQLiteBusy(err) {
-		t.Fatalf("expected ErrSQLiteBusy, got %v", err)
-	}
-	if !strings.Contains(strings.ToLower(err.Error()), "busy") {
-		t.Fatalf("expected busy defer message, got %v", err)
-	}
-	if len(state.snapshotExecuted()) != 0 {
-		t.Fatalf("deletes must not run when busy, got %#v", state.snapshotExecuted())
-	}
-	if state.committed.Load() {
-		t.Fatal("must not commit when busy")
-	}
+	assertScrubBusyDefer(t, &scrubFakeState{busy: true}, false)
 }
 
-// CRIT-1797575417026334000-c2847a1b: busy_timeout pragma failure also defers
-// (Gate 4B must not proceed to deletes when the non-blocking lock path fails).
+// CRIT-1797575417026334000-c2847a1b: busy_timeout pragma failure also defers.
 func TestScrubSQLiteIfUnlocked_DefersWhenBusyTimeoutPragmaFails(t *testing.T) {
 	t.Parallel()
+	assertScrubBusyDefer(t, &scrubFakeState{busyOnPragma: true}, true)
+}
 
-	state := &scrubFakeState{busyOnPragma: true}
-	db := openScrubTestDB(t, state)
-	defer db.Close()
+// CRIT-1797575417026334000-c2847a1b: Probe and Scrub share ErrSQLiteBusy.
+func TestProbeAndScrub_BusyDeferShareErrSQLiteBusy(t *testing.T) {
+	t.Parallel()
+	ensureStubDrivers()
 
-	err := ScrubSQLiteIfUnlocked(context.Background(), db, []string{
-		"DELETE FROM ItemTable WHERE key = 'composer.composerData'",
+	probeDB, err := sql.Open(stubDriverBusyName, "busy")
+	if err != nil {
+		t.Fatalf(msgSqlOpenFmt, err)
+	}
+	t.Cleanup(func() {
+		if cerr := probeDB.Close(); cerr != nil {
+			t.Errorf("probeDB.Close: %v", cerr)
+		}
 	})
-	if err == nil {
-		t.Fatal("expected busy defer when busy_timeout pragma fails")
+
+	probeErr := ProbeSQLiteUnlocked(context.Background(), probeDB)
+	if probeErr == nil || !IsSQLiteBusy(probeErr) {
+		t.Fatalf(msgExpectedErrSQLiteBusyFmt, probeErr)
 	}
-	if !IsSQLiteBusy(err) {
-		t.Fatalf("expected IsSQLiteBusy, got %v", err)
-	}
-	if len(state.snapshotExecuted()) != 0 {
-		t.Fatalf("deletes must not run when pragma busy, got %#v", state.snapshotExecuted())
-	}
-	if state.beganImmediate.Load() {
-		t.Fatal("must not BEGIN IMMEDIATE after busy pragma failure")
-	}
+
+	assertScrubBusyDefer(t, &scrubFakeState{busy: true}, false)
 }
 
 func TestScrubSQLiteIfUnlocked_RollsBackOnDeleteError(t *testing.T) {
@@ -100,19 +112,40 @@ func TestScrubSQLiteIfUnlocked_RollsBackOnDeleteError(t *testing.T) {
 
 	state := &scrubFakeState{failDelete: true}
 	db := openScrubTestDB(t, state)
-	defer db.Close()
 
-	err := ScrubSQLiteIfUnlocked(context.Background(), db, []string{
-		"DELETE FROM ItemTable WHERE key = 'bad'",
-	})
+	err := ScrubSQLiteIfUnlocked(context.Background(), db, []string{sqlDeleteBadRow})
 	if err == nil {
-		t.Fatal("expected delete failure")
+		t.Fatal(msgExpectedDeleteFailure)
 	}
 	if !state.rolledBack.Load() {
-		t.Fatal("expected ROLLBACK after delete failure")
+		t.Fatal(msgExpectedRollback)
 	}
 	if state.committed.Load() {
-		t.Fatal("must not commit after delete failure")
+		t.Fatal(msgMustNotCommitAfterDelete)
+	}
+}
+
+func assertScrubBusyDefer(t *testing.T, state *scrubFakeState, expectNoBegin bool) {
+	t.Helper()
+	db := openScrubTestDB(t, state)
+	err := ScrubSQLiteIfUnlocked(context.Background(), db, []string{sqlDeleteComposerData})
+	if err == nil {
+		t.Fatal(msgExpectedBusyDefer)
+	}
+	if !IsSQLiteBusy(err) {
+		t.Fatalf(msgExpectedErrSQLiteBusyFmt, err)
+	}
+	if !strings.Contains(strings.ToLower(err.Error()), "busy") {
+		t.Fatalf(msgExpectedBusyMessageFmt, err)
+	}
+	if len(state.snapshotExecuted()) != 0 {
+		t.Fatalf(msgDeletesMustNotRunFmt, state.snapshotExecuted())
+	}
+	if state.committed.Load() {
+		t.Fatal(msgMustNotCommitWhenBusy)
+	}
+	if expectNoBegin && state.beganImmediate.Load() {
+		t.Fatal(msgMustNotBeginAfterPragma)
 	}
 }
 
@@ -151,17 +184,22 @@ var scrubDriverOnce sync.Once
 func openScrubTestDB(t *testing.T, state *scrubFakeState) *sql.DB {
 	t.Helper()
 	scrubDriverOnce.Do(func() {
-		sql.Register("cleanup_scrub_fake", &scrubFakeDriver{})
+		sql.Register(scrubFakeDriverName, &scrubFakeDriver{})
 	})
 	name := "scrub_" + strings.ReplaceAll(t.Name(), "/", "_")
 	scrubStore.Store(name, state)
 	t.Cleanup(func() { scrubStore.Delete(name) })
 
-	db, err := sql.Open("cleanup_scrub_fake", name)
+	db, err := sql.Open(scrubFakeDriverName, name)
 	if err != nil {
-		t.Fatalf("sql.Open: %v", err)
+		t.Fatalf(msgSqlOpenFmt, err)
 	}
 	db.SetMaxOpenConns(1)
+	t.Cleanup(func() {
+		if cerr := db.Close(); cerr != nil {
+			t.Errorf("scrubDB.Close: %v", cerr)
+		}
+	})
 	return db
 }
 
@@ -172,7 +210,7 @@ type scrubFakeDriver struct{}
 func (d *scrubFakeDriver) Open(name string) (driver.Conn, error) {
 	v, ok := scrubStore.Load(name)
 	if !ok {
-		return nil, errors.New("unknown scrub fake db")
+		return nil, errors.New(errUnknownScrubDB)
 	}
 	return &scrubFakeConn{state: v.(*scrubFakeState)}, nil
 }
@@ -188,7 +226,7 @@ func (c *scrubFakeConn) Prepare(query string) (driver.Stmt, error) {
 func (c *scrubFakeConn) Close() error { return nil }
 
 func (c *scrubFakeConn) Begin() (driver.Tx, error) {
-	return nil, errors.New("use BEGIN IMMEDIATE via Exec")
+	return nil, errors.New(errUseBeginExec)
 }
 
 func (c *scrubFakeConn) Exec(query string, _ []driver.Value) (driver.Result, error) {
@@ -204,15 +242,15 @@ func (c *scrubFakeConn) exec(query string) (driver.Result, error) {
 	upper := strings.ToUpper(q)
 
 	switch {
-	case strings.HasPrefix(upper, "PRAGMA BUSY_TIMEOUT"):
+	case strings.HasPrefix(upper, prefixPragmaBusy):
 		if c.state.busyOnPragma {
-			return nil, errors.New("database is locked")
+			return nil, errors.New(errDBLocked)
 		}
 		c.state.busyTimeout.Store(0)
 		return driver.RowsAffected(0), nil
-	case strings.Contains(upper, "BEGIN IMMEDIATE"):
+	case strings.Contains(upper, tokenBeginImmediate):
 		if c.state.busy {
-			return nil, errors.New("database is locked")
+			return nil, errors.New(errDBLocked)
 		}
 		c.state.beganImmediate.Store(true)
 		return driver.RowsAffected(0), nil
@@ -222,7 +260,7 @@ func (c *scrubFakeConn) exec(query string) (driver.Result, error) {
 	case strings.HasPrefix(upper, "COMMIT"):
 		c.state.committed.Store(true)
 		return driver.RowsAffected(0), nil
-	case strings.Contains(upper, "WAL_CHECKPOINT"):
+	case strings.Contains(upper, tokenWalCheckpoint):
 		c.state.checkpointed.Store(true)
 		return driver.RowsAffected(0), nil
 	case upper == "VACUUM" || strings.HasPrefix(upper, "VACUUM"):
@@ -235,7 +273,7 @@ func (c *scrubFakeConn) exec(query string) (driver.Result, error) {
 		c.state.record(q)
 		return driver.RowsAffected(1), nil
 	default:
-		return nil, errors.New("unsupported query: " + q)
+		return nil, errors.New(errUnsupportedQuery + q)
 	}
 }
 
@@ -254,7 +292,7 @@ func (s *scrubFakeStmt) Exec(args []driver.Value) (driver.Result, error) {
 
 func (s *scrubFakeStmt) Query(args []driver.Value) (driver.Rows, error) {
 	_ = args
-	return nil, errors.New("query not supported")
+	return nil, errors.New(errQueryUnsupported)
 }
 
 var (

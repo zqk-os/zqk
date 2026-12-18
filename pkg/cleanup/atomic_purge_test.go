@@ -12,43 +12,58 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+const (
+	msgAtomicPurgeFmt         = "AtomicPurgeChildren: %v"
+	msgStagingTrashLeftFmt    = "staging trash left behind: %s"
+	msgExpectedExistsFmt      = "expected %s to exist: %v"
+	msgExpectedRemovedFmt     = "expected %s to be removed"
+	msgExpectedNilMissingFmt  = "expected nil for missing dir, got %v"
+	msgExpectedQuiescenceFail = "expected quiescence failure"
+	payloadKeepCredentials    = "keep-credentials"
+	payloadDisposable         = "disposable"
+	payloadChat               = "chat"
+	payloadKeep               = "keep"
+	payloadWipe               = "wipe"
+	payloadHot                = "x"
+	fileEphemeralSessionDB    = "ephemeral-session.db"
+	fileEphemeralLog          = "ephemeral.log"
+	fileSessionADB            = "session-a.db"
+	fileStoreDB               = "store.db"
+	fileKeptTxt               = "kept.txt"
+	fileHotBin                = "hot.bin"
+	purgeTestSubdirWS1        = "ws1"
+	jsonMCPServersEmpty       = `{"mcpServers":{}}`
+	jsonTokenX                = `{"token":"x"}`
+	jsonEmptyObject           = `{}`
+	purgeMissingChildName     = "does-not-exist"
+	trashPreexistingSuffix    = "preexisting"
+)
+
 func TestAtomicPurgeChildren_PreservesNeverUnlinkAndRemovesDisposable(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	mustWrite(t, filepath.Join(dir, "mcp.json"), []byte(`{"mcpServers":{}}`))
-	mustWrite(t, filepath.Join(dir, "auth.json"), []byte(`{"token":"x"}`))
-	mustWrite(t, filepath.Join(dir, "cli-config.json"), []byte(`{}`))
-	mustWrite(t, filepath.Join(dir, "session-a.db"), []byte("disposable"))
-	mustMkdir(t, filepath.Join(dir, "chats", "ws1"))
-	mustWrite(t, filepath.Join(dir, "chats", "ws1", "store.db"), []byte("chat"))
+	mustWrite(t, filepath.Join(dir, pathMCPJSON), []byte(jsonMCPServersEmpty))
+	mustWrite(t, filepath.Join(dir, pathAuthJSON), []byte(jsonTokenX))
+	mustWrite(t, filepath.Join(dir, pathCLIConfigJSON), []byte(jsonEmptyObject))
+	mustWrite(t, filepath.Join(dir, fileSessionADB), []byte(payloadDisposable))
+	mustMkdir(t, filepath.Join(dir, subdirChats, purgeTestSubdirWS1))
+	mustWrite(t, filepath.Join(dir, subdirChats, purgeTestSubdirWS1, fileStoreDB), []byte(payloadChat))
 
 	preserve := map[string]bool{
-		"mcp.json":        true,
-		"auth.json":       true,
-		"cli-config.json": true,
+		pathMCPJSON:       true,
+		pathAuthJSON:      true,
+		pathCLIConfigJSON: true,
 	}
 
-	ctx := context.Background()
-	if err := AtomicPurgeChildren(ctx, dir, preserve, 0); err != nil {
-		t.Fatalf("AtomicPurgeChildren: %v", err)
-	}
+	mustAtomicPurge(t, dir, preserve)
 
-	assertExists(t, filepath.Join(dir, "mcp.json"))
-	assertExists(t, filepath.Join(dir, "auth.json"))
-	assertExists(t, filepath.Join(dir, "cli-config.json"))
-	assertMissing(t, filepath.Join(dir, "session-a.db"))
-	assertMissing(t, filepath.Join(dir, "chats"))
-
-	entries, err := fileutil.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("ReadDir: %v", err)
-	}
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), trashDirPrefix) {
-			t.Fatalf("staging trash left behind: %s", e.Name())
-		}
-	}
+	assertExists(t, filepath.Join(dir, pathMCPJSON))
+	assertExists(t, filepath.Join(dir, pathAuthJSON))
+	assertExists(t, filepath.Join(dir, pathCLIConfigJSON))
+	assertMissing(t, filepath.Join(dir, fileSessionADB))
+	assertMissing(t, filepath.Join(dir, subdirChats))
+	assertNoTrashLeft(t, dir)
 }
 
 // CRIT-1797575417026334000-c2847a1b: credential/MCP never-unlink basenames must
@@ -67,47 +82,41 @@ func TestAtomicPurgeChildren_CredentialsNeverUnlinkedWithoutPreserve(t *testing.
 		relClaudeJSON,
 	}
 	for _, name := range protected {
-		mustWrite(t, filepath.Join(dir, name), []byte("keep-credentials"))
+		mustWrite(t, filepath.Join(dir, name), []byte(payloadKeepCredentials))
 	}
-	mustWrite(t, filepath.Join(dir, "ephemeral-session.db"), []byte("wipe"))
-	mustMkdir(t, filepath.Join(dir, "chats"))
+	mustWrite(t, filepath.Join(dir, fileEphemeralSessionDB), []byte(payloadWipe))
+	mustMkdir(t, filepath.Join(dir, subdirChats))
 
-	// Adversarial: nil preserve — builtin denylist must still protect credentials/MCP.
-	if err := AtomicPurgeChildren(context.Background(), dir, nil, 0); err != nil {
-		t.Fatalf("AtomicPurgeChildren: %v", err)
-	}
+	mustAtomicPurge(t, dir, nil)
 
 	for _, name := range protected {
 		assertExists(t, filepath.Join(dir, name))
 	}
-	assertMissing(t, filepath.Join(dir, "ephemeral-session.db"))
-	assertMissing(t, filepath.Join(dir, "chats"))
+	assertMissing(t, filepath.Join(dir, fileEphemeralSessionDB))
+	assertMissing(t, filepath.Join(dir, subdirChats))
 }
 
 func TestAtomicPurgeChildren_SkipsExistingTrashPrefix(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	trashName := trashDirPrefix + "preexisting"
+	trashName := trashDirPrefix + trashPreexistingSuffix
 	mustMkdir(t, filepath.Join(dir, trashName))
-	mustWrite(t, filepath.Join(dir, trashName, "kept.txt"), []byte("keep"))
-	mustWrite(t, filepath.Join(dir, "ephemeral.log"), []byte("wipe"))
+	mustWrite(t, filepath.Join(dir, trashName, fileKeptTxt), []byte(payloadKeep))
+	mustWrite(t, filepath.Join(dir, fileEphemeralLog), []byte(payloadWipe))
 
-	ctx := context.Background()
-	if err := AtomicPurgeChildren(ctx, dir, nil, 0); err != nil {
-		t.Fatalf("AtomicPurgeChildren: %v", err)
-	}
+	mustAtomicPurge(t, dir, nil)
 
-	assertExists(t, filepath.Join(dir, trashName, "kept.txt"))
-	assertMissing(t, filepath.Join(dir, "ephemeral.log"))
+	assertExists(t, filepath.Join(dir, trashName, fileKeptTxt))
+	assertMissing(t, filepath.Join(dir, fileEphemeralLog))
 }
 
 func TestAtomicPurgeChildren_MissingDirIsNoop(t *testing.T) {
 	t.Parallel()
 
-	missing := filepath.Join(t.TempDir(), "does-not-exist")
+	missing := filepath.Join(t.TempDir(), purgeMissingChildName)
 	if err := AtomicPurgeChildren(context.Background(), missing, nil, 0); err != nil {
-		t.Fatalf("expected nil for missing dir, got %v", err)
+		t.Fatalf(msgExpectedNilMissingFmt, err)
 	}
 }
 
@@ -115,7 +124,7 @@ func TestAtomicPurgeChildren_QuiescenceProbeRejectsHotTree(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	mustWrite(t, filepath.Join(dir, "hot.bin"), []byte("x"))
+	mustWrite(t, filepath.Join(dir, fileHotBin), []byte(payloadHot))
 
 	prev := pathQuiescerFn
 	t.Cleanup(func() { pathQuiescerFn = prev })
@@ -125,9 +134,29 @@ func TestAtomicPurgeChildren_QuiescenceProbeRejectsHotTree(t *testing.T) {
 
 	err := AtomicPurgeChildren(context.Background(), dir, nil, time.Second)
 	if err == nil {
-		t.Fatal("expected quiescence failure")
+		t.Fatal(msgExpectedQuiescenceFail)
 	}
-	assertExists(t, filepath.Join(dir, "hot.bin"))
+	assertExists(t, filepath.Join(dir, fileHotBin))
+}
+
+func mustAtomicPurge(t *testing.T, dir string, preserve map[string]bool) {
+	t.Helper()
+	if err := AtomicPurgeChildren(context.Background(), dir, preserve, 0); err != nil {
+		t.Fatalf(msgAtomicPurgeFmt, err)
+	}
+}
+
+func assertNoTrashLeft(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := fileutil.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), trashDirPrefix) {
+			t.Fatalf(msgStagingTrashLeftFmt, e.Name())
+		}
+	}
 }
 
 func mustWrite(t *testing.T, path string, data []byte) {
@@ -150,14 +179,14 @@ func mustMkdir(t *testing.T, path string) {
 func assertExists(t *testing.T, path string) {
 	t.Helper()
 	if _, err := fileutil.Stat(path); err != nil {
-		t.Fatalf("expected %s to exist: %v", path, err)
+		t.Fatalf(msgExpectedExistsFmt, path, err)
 	}
 }
 
 func assertMissing(t *testing.T, path string) {
 	t.Helper()
 	if _, err := fileutil.Stat(path); err == nil {
-		t.Fatalf("expected %s to be removed", path)
+		t.Fatalf(msgExpectedRemovedFmt, path)
 	} else if !fileutil.IsNotExist(err) {
 		t.Fatalf("stat %s: %v", path, err)
 	}
