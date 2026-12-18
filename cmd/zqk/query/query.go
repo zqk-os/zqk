@@ -140,8 +140,10 @@ func runQuery(cmd *cobra.Command, args []string) error {
 	case "visual":
 		fmt.Fprint(out, FormatVisualizer(result, ast))
 		return nil
+	case "stream", "envelope":
+		return StreamQueryResult(ctx, out, queryStr, result, traversal.DefaultStreamChunkSize, traversal.DefaultStreamBufferCapacity)
 	default:
-		return fmt.Errorf("unsupported format %q: supported formats are table, json, yaml, visual", format)
+		return fmt.Errorf("unsupported format %q: supported formats are table, json, yaml, visual, stream", format)
 	}
 
 	if visualize {
