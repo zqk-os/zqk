@@ -619,6 +619,7 @@ var allCommandBuilders = []struct {
 	{"NewSystemValidateStewardCommandBuilder", NewSystemValidateStewardCommandBuilder},
 	{"NewSystemValidateTreeCommandBuilder", NewSystemValidateTreeCommandBuilder},
 	{"NewSystemValidateWorkflowCommandBuilder", NewSystemValidateWorkflowCommandBuilder},
+	{"NewSystemVendorPurgeCommandBuilder", NewSystemVendorPurgeCommandBuilder},
 	{"NewSystemVerifyCompletionCommandBuilder", NewSystemVerifyCompletionCommandBuilder},
 	{"NewSystemVetConfigCommandBuilder", NewSystemVetConfigCommandBuilder},
 	{"NewSystemViewCommandBuilder", NewSystemViewCommandBuilder},

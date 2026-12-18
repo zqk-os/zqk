@@ -122,6 +122,7 @@ func NewSystemCmd() *cobra.Command {
 	systemCmd.AddCommand(NewStreamGCCmd())
 	systemCmd.AddCommand(NewDiskUsageCmd())
 	systemCmd.AddCommand(NewResourceHygieneCmd())
+	systemCmd.AddCommand(NewVendorPurgeCmd())
 
 	// Specialized operations
 	systemCmd.AddCommand(NewInitCmd())

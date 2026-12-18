@@ -1,0 +1,47 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "vendor-purge"
+short: "Dry-run vendor coding-agent data purge with scope filters"
+description: |
+  Plan a controlled purge of disposable coding-agent session data for Antigravity,
+  Cursor, and Claude Code. Default mode is --dry-run: lists never-unlink
+  (preserved) paths versus disposable wipe candidates and scrub-in-place targets
+  without mutating the filesystem. Unknown --vendor values fail closed.
+
+  Never unlink OAuth/MCP/credential files. Prefer --no-session-persistence when
+  spawning headless Claude workers. Spec: docs/specs/vendor-data-purge.md.
+
+args:
+  type: "no_args"
+
+flags:
+  - name: "dry-run"
+    type: "bool"
+    default: true
+    description: "List preserved vs candidate paths without mutating"
+  - name: "vendor"
+    type: "string_slice"
+    description: "Vendor scope filter (antigravity, cursor, claude); repeatable; default all known"
+  - name: "os"
+    type: "string"
+    default: ""
+    description: "GOOS override for path catalog (darwin or linux); default host GOOS"
+  - name: "home"
+    type: "string"
+    default: ""
+    description: "Home directory root for path expansion (tests/operators); default user home"
+
+help:
+  examples:
+    - comment: "Dry-run all vendors"
+      command: "%s system vendor-purge --dry-run"
+    - comment: "Cursor only on darwin catalog"
+      command: "%s system vendor-purge --dry-run --vendor cursor --os darwin"
+    - comment: "JSON report for automation"
+      command: "%s system vendor-purge --dry-run --vendor claude -f json"
+  exclude_flags:
+    - "columns"
+    - "ignore-scheduler-down"
+
+run_e: "runVendorPurge"
+common_flags: true
