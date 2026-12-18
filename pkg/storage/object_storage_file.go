@@ -16,7 +16,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
-	"github.com/zqk-os/zqk/pkg/primaryorch"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	"github.com/zqk-os/zqk/pkg/storage/locknames"
 	"github.com/zqk-os/zqk/pkg/validation"
@@ -85,16 +84,9 @@ var (
 // The handler receives operation (OpCreate|OpUpdate|OpDelete), kind, id, and object data (nil for delete if unavailable).
 
 func executeLifecycleHook(ctx context.Context, kind, fromState, toState string, objectData map[string]any) error {
-	// Attentiveness: wake host/project primary orchestrator when a plan-scoped
-	// backlog_item enters error (best-effort; never blocks the transition).
-	if fromState != toState {
-		if projectRoot := pkgctx.GetLifecycleProjectRoot(ctx); projectRoot != "" {
-			primaryorch.MaybeWakeOnPlanBacklogError(ctx, projectRoot, kind, fromState, toState, objectData)
-		}
-	}
-
-	// Single injection path (BLI-CEF-R2-ARCH-GLOBALS-DI): composition roots
-	// (cmd/zqk/app OnStorageCreated) install SetLifecycleHookHandler. No scheduler-getter fallback.
+	// Single injection path (BLI-CEF-R2-ARCH-GLOBALS-DI / F-ARCH-002): composition roots
+	// (cmd/zqk/app) install SetLifecycleHookHandler (including primaryorch wake-on-error
+	// attentiveness). No upward pkg/storage -> pkg/primaryorch import or scheduler fallback.
 	if lifecycleHookHandler == nil {
 		return nil
 	}

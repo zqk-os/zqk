@@ -47,6 +47,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/nodesovereignty"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/primaryorch"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	_ "github.com/zqk-os/zqk/pkg/specbuilder/bldr_v2"
 	"github.com/zqk-os/zqk/pkg/specbuilder/builders"
@@ -320,6 +321,12 @@ func init() {
 	// Lifecycle hook: append to lifecycle event WAL (for listener), dependency propagation, priority-plan complete updater, and scheduler jobs.
 	storage.SetLifecycleHookHandler(func(ctx context.Context, kind, fromState, toState string, objectData map[string]any) error {
 		projectRoot := pkgctx.GetLifecycleProjectRoot(ctx)
+
+		// Attentiveness: wake host/project primary orchestrator when a plan-scoped
+		// backlog_item enters error (best-effort; never blocks the transition).
+		if fromState != toState && projectRoot != EmptyValue {
+			primaryorch.MaybeWakeOnPlanBacklogError(ctx, projectRoot, kind, fromState, toState, objectData)
+		}
 
 		// Append status transition so lifecycle listener can accumulate and trigger gated transitions
 		if id, _ := objectData[objects.FieldKeyID].(string); id != EmptyValue {

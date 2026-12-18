@@ -13,8 +13,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/zqk-os/zqk/cmd/zqk/state"
-	"github.com/zqk-os/zqk/cmd/zqk/test"
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
@@ -92,7 +90,7 @@ func TestCycle133_QueryAndFiltering(t *testing.T) {
 	assert.True(t, m.matchesQuery("some target word", "other"))
 	assert.False(t, m.matchesQuery("none", "unmatched"))
 
-	m.Mutations = []state.JournalMutation{
+	m.Mutations = []JournalMutation{
 		{ID: "MUT-1", ObjectRef: "target-obj", ChangeType: "update"},
 		{ID: "MUT-2", ObjectRef: "other-obj", ChangeType: "create"},
 	}
@@ -101,7 +99,7 @@ func TestCycle133_QueryAndFiltering(t *testing.T) {
 	assert.Len(t, m.GetVisibleMutations(), 2)
 
 	m.SearchQuery = "aud"
-	m.AuditEvents = []state.JournalMutation{
+	m.AuditEvents = []JournalMutation{
 		{ID: "AUD-1", ObjectRef: "audit-obj", Actor: "auditor"},
 		{ID: "EVT-2", ObjectRef: "other-obj", Actor: "user"},
 	}
@@ -138,7 +136,7 @@ func TestCycle133_GetVisibleEntities_Filtered(t *testing.T) {
 	}
 	assert.Len(t, m.GetVisibleSchedulerJobs(), 1)
 
-	m.TestCases = []*test.TestCaseModel{
+	m.TestCases = []*TestCaseModel{
 		{ID: "TC-1", Title: "alpha test"},
 		{ID: "TC-2", Title: "beta test"},
 	}
@@ -165,13 +163,13 @@ func TestCycle133_GetVisibleEntities_Filtered(t *testing.T) {
 
 func TestCycle133_RowCountAllTabs(t *testing.T) {
 	m := NewUIModel("", "state")
-	m.Mutations = []state.JournalMutation{{ID: "1"}}
-	m.AuditEvents = []state.JournalMutation{{ID: "2"}}
+	m.Mutations = []JournalMutation{{ID: "1"}}
+	m.AuditEvents = []JournalMutation{{ID: "2"}}
 	m.InboxItems = []InboxItemRow{{ID: "3"}}
 	m.RecentBacklog = []PMBacklogRow{{ID: "4"}}
 	m.CommandMetrics = []CommandMetricRow{{ID: "5"}}
 	m.SchedulerJobs = []SchedulerJobRow{{ID: "6"}}
-	m.TestCases = []*test.TestCaseModel{{ID: "7"}}
+	m.TestCases = []*TestCaseModel{{ID: "7"}}
 	m.HealthViolations = []HealthViolationRow{{ObjectID: "8"}}
 
 	m.ActiveTab = TabState
@@ -202,7 +200,7 @@ func TestCycle133_DetailModal_StateAuditSwarm(t *testing.T) {
 
 	m.SelectedIndex = 0
 	m.ActiveTab = TabState
-	m.Mutations = []state.JournalMutation{
+	m.Mutations = []JournalMutation{
 		{ID: "M-1", ChangeType: "create", ObjectRef: "obj:1", DiffSummary: "summary", CreatedAt: time.Now().Unix()},
 	}
 	m.OpenSelectedItemDetail()
@@ -210,7 +208,7 @@ func TestCycle133_DetailModal_StateAuditSwarm(t *testing.T) {
 	assert.Equal(t, "state_mutation", m.DetailModal.Kind)
 
 	m.ActiveTab = TabAudit
-	m.AuditEvents = []state.JournalMutation{
+	m.AuditEvents = []JournalMutation{
 		{ID: "A-1", Operation: "read", ObjectRef: "obj:2", CreatedBy: "admin", DiffSummary: "diff", CreatedAt: 0},
 	}
 	m.OpenSelectedItemDetail()
@@ -272,17 +270,17 @@ func TestCycle133_DetailModal_MetricsSchedQAHealth(t *testing.T) {
 	assert.Equal(t, objects.KindSchedulerJob, m.DetailModal.Kind)
 
 	m.ActiveTab = TabQA
-	m.TestCases = []*test.TestCaseModel{
+	m.TestCases = []*TestCaseModel{
 		{
 			ID: "TC-1", Title: "Test Case", Status: "passed", Scope: "unit", Category: "pkg", PathOrID: "pkg/test.go",
 			CompletedCriteria: 1, TotalCriteria: 1,
-			Lineage: &test.LineageChain{
+			Lineage: &LineageChain{
 				IsIntact:     true,
-				RootObject:   &test.LineageNode{Kind: "goal", ID: "G-1", Title: "Goal"},
-				Requirements: []*test.LineageNode{{Kind: "req", ID: "R-1", Title: "Req"}},
-				BacklogItems: []*test.LineageNode{{Kind: "bli", ID: "B-1", Title: "BLI"}},
+				RootObject:   &LineageNode{Kind: "goal", ID: "G-1", Title: "Goal"},
+				Requirements: []*LineageNode{{Kind: "req", ID: "R-1", Title: "Req"}},
+				BacklogItems: []*LineageNode{{Kind: "bli", ID: "B-1", Title: "BLI"}},
 			},
-			Criteria: []*test.CriterionState{{ID: "CR-1", Description: "Crit", Status: "passed", LastSatisfied: time.Now()}},
+			Criteria: []*CriterionState{{ID: "CR-1", Description: "Crit", Status: "passed", LastSatisfied: time.Now()}},
 		},
 	}
 	m.OpenSelectedItemDetail()
@@ -573,8 +571,8 @@ func TestCycle133_Views_MetricsCard_WithTSDB(t *testing.T) {
 	m := NewUIModel("", "metrics")
 	m.Width = 120
 	m.Height = 40
-	m.TSDB = &state.TSDBTelemetry{
-		HygieneStats: state.TSDBHygieneStats{
+	m.TSDB = &TSDBTelemetry{
+		HygieneStats: TSDBHygieneStats{
 			OpenFileDescriptors: 25,
 			MaxFileDescriptors:  1024,
 			FDUsagePercent:      2.44,
@@ -584,24 +582,24 @@ func TestCycle133_Views_MetricsCard_WithTSDB(t *testing.T) {
 			StaleLocksCount:     0,
 			DraftObjectsCount:   0,
 		},
-		KindVolumes: []state.TSDBKindVolume{
+		KindVolumes: []TSDBKindVolume{
 			{Kind: "goal", CurrentCount: 5},
 			{Kind: "req", CurrentCount: 15},
 			{Kind: "bli", CurrentCount: 30},
 			{Kind: "plan", CurrentCount: 3},
 			{Kind: "crit", CurrentCount: 45},
 		},
-		StreamRates: []state.TSDBStreamRate{
+		StreamRates: []TSDBStreamRate{
 			{StreamName: "change_journal_entry", TotalFiles: 200},
 			{StreamName: "audit_event", TotalFiles: 500},
 			{StreamName: "agent_instruction", TotalFiles: 40},
 			{StreamName: "process_lifecycle", TotalFiles: 10},
 		},
-		TopCommands: []state.TSDBCommandMetric{
+		TopCommands: []TSDBCommandMetric{
 			{Command: "zqk ui", Invocations: 10, AvgLatencyMs: 12.5, Failures: 0},
 			{Command: "zqk system check", Invocations: 5, AvgLatencyMs: 150.0, Failures: 1},
 		},
-		JobSummaries: []state.TSDBJobSummary{
+		JobSummaries: []TSDBJobSummary{
 			{JobID: "SCH-1", Executions: 20, Successes: 19, Failures: 1, AvgDurationMs: 45.0, MinDurationMs: 10.0, MaxDurationMs: 100.0, Sparkline: "▲ SPIKE", LastRunAt: time.Now()},
 			{JobID: "SCH-2", Executions: 50, Successes: 50, Failures: 0, AvgDurationMs: 5.0, MinDurationMs: 1.0, MaxDurationMs: 12.0, Sparkline: "▼ DROP", LastRunAt: time.Now()},
 			{JobID: "SCH-3", Executions: 10, Successes: 10, Failures: 0, AvgDurationMs: 2.0, MinDurationMs: 1.0, MaxDurationMs: 3.0, Sparkline: "STABLE", LastRunAt: time.Time{}},
@@ -636,17 +634,17 @@ func TestCycle133_Views_QATab_AllStates(t *testing.T) {
 		TotalBLICount:     0,
 		VerifiedBLICount:  0,
 	}
-	m.UnboundCriteria = []*test.UnboundCriterionModel{
+	m.UnboundCriteria = []*UnboundCriterionModel{
 		{ID: "CR-UNBOUND-1", Title: "Unbound criteria item", Status: "open"},
 	}
-	m.RecentQAEvents = []test.LifecycleEventSummary{
+	m.RecentQAEvents = []LifecycleEventSummary{
 		{Timestamp: time.Now(), Message: "Criteria CR-1 satisfied"},
 	}
 
 	outEmpty := Render(m)
 	assert.Contains(t, outEmpty, "0% (No Test Suites)")
 
-	m.TestCases = []*test.TestCaseModel{
+	m.TestCases = []*TestCaseModel{
 		{ID: "TC-0", Title: "Placeholder", Status: "passed"},
 	}
 	outWithUnbound := Render(m)
@@ -662,8 +660,8 @@ func TestCycle133_Views_QATab_AllStates(t *testing.T) {
 		TotalBLICount:     3,
 		VerifiedBLICount:  3,
 	}
-	m.TestCases = []*test.TestCaseModel{
-		{ID: "TC-1", Title: "Passed suite", Status: "passed", CompletedCriteria: 3, TotalCriteria: 3, Lineage: &test.LineageChain{IsIntact: true}},
+	m.TestCases = []*TestCaseModel{
+		{ID: "TC-1", Title: "Passed suite", Status: "passed", CompletedCriteria: 3, TotalCriteria: 3, Lineage: &LineageChain{IsIntact: true}},
 		{ID: "TC-2", Title: "Failed suite", Status: "failed", CompletedCriteria: 0, TotalCriteria: 2, Lineage: nil},
 	}
 	outPopulated := Render(m)
@@ -715,7 +713,7 @@ func TestCycle133_Views_DynamicMessageAndSearchBanners(t *testing.T) {
 
 	m.IsSearching = false
 	m.SearchQuery = "activefilter"
-	m.Mutations = []state.JournalMutation{{ID: "1", ObjectRef: "activefilter"}}
+	m.Mutations = []JournalMutation{{ID: "1", ObjectRef: "activefilter"}}
 	outFilter := Render(m)
 	assert.Contains(t, outFilter, "activefilter")
 }
@@ -776,7 +774,7 @@ func TestCycle133_Views_StateAndAuditTabs_EmptyAndPaused(t *testing.T) {
 	assert.Contains(t, outAuditEmpty, "PAUSED: +5")
 	assert.Contains(t, outAuditEmpty, "audit_event")
 
-	m.AuditEvents = []state.JournalMutation{
+	m.AuditEvents = []JournalMutation{
 		{ID: "A-1", ObjectRef: "obj-ref-1", CreatedBy: "long_actor_name_for_truncation_testing", Operation: "WRITE", DiffSummary: "payload"},
 	}
 	m.AutoScroll = true
@@ -844,7 +842,7 @@ func TestCycle133_HandleInput_SearchMode(t *testing.T) {
 func TestCycle133_HandleInput_NavigationAndTriggers(t *testing.T) {
 	tmpDir := t.TempDir()
 	m := NewUIModel(tmpDir, "state")
-	m.Mutations = []state.JournalMutation{{ID: "1"}, {ID: "2"}, {ID: "3"}}
+	m.Mutations = []JournalMutation{{ID: "1"}, {ID: "2"}, {ID: "3"}}
 
 	assert.False(t, handleInput(m, []byte{'/'}))
 	assert.True(t, m.IsSearching)

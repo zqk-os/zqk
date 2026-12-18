@@ -9,6 +9,9 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/zqk-os/zqk/cmd/zqk/state"
+	"github.com/zqk-os/zqk/cmd/zqk/swarm"
+	testcmd "github.com/zqk-os/zqk/cmd/zqk/test"
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
@@ -79,12 +82,18 @@ func NewUICmd() *cobra.Command {
 			sec := pkgctx.NewSystemSecurityContext()
 			sp := proc.Storage()
 
+			ports := tui.DataPorts{
+				State: state.NewTUIPort(),
+				Swarm: swarm.NewTUIPort(),
+				QA:    testcmd.NewTUIPort(),
+			}
+
 			format := cli.GetFormat(cmd)
 			if format == cli.FormatTable && proc != nil && proc.Format() != "" && proc.Format() != cli.FormatTable {
 				format = proc.Format()
 			}
 			if format == cli.FormatJSON || format == cli.FormatJSONL || format == cli.FormatYAML {
-				m := tui.NewUIModel(projectRoot, tab)
+				m := tui.NewUIModelWithPorts(projectRoot, tab, ports)
 				m.RefreshMutations()
 				m.RefreshAuditEvents()
 				m.RefreshObjects()
@@ -99,7 +108,7 @@ func NewUICmd() *cobra.Command {
 				return cli.FormatOutput(cmd, m)
 			}
 
-			return tui.RunTUI(proc.OperationContext(), projectRoot, tab, sp, sec)
+			return tui.RunTUIWithPorts(proc.OperationContext(), projectRoot, tab, sp, sec, ports)
 		})(cmd, args)
 	}
 

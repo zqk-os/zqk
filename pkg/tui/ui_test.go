@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -9,11 +10,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/zqk-os/zqk/cmd/zqk/state"
-	"github.com/zqk-os/zqk/cmd/zqk/test"
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/tde"
 	"github.com/zqk-os/zqk/pkg/tui/tds"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -145,7 +145,7 @@ func TestRender_AllSixTabs(t *testing.T) {
 	m.Height = 35
 
 	// Tab 1 Data: State stream
-	m.Mutations = []state.JournalMutation{
+	m.Mutations = []JournalMutation{
 		{
 			ID:          "CJE-101",
 			ChangeType:  "object_update",
@@ -156,7 +156,7 @@ func TestRender_AllSixTabs(t *testing.T) {
 	}
 
 	// Tab 2 Data: Audit events stream
-	m.AuditEvents = []state.JournalMutation{
+	m.AuditEvents = []JournalMutation{
 		{
 			ID:          "AUD-201",
 			ChangeType:  "COMMAND_EXECUTION",
@@ -302,7 +302,7 @@ func TestRender_AllSixTabs(t *testing.T) {
 		UnboundCriteria:   0,
 		DoDCompliant:      true,
 	}
-	m.TestCases = []*test.TestCaseModel{
+	m.TestCases = []*TestCaseModel{
 		{
 			ID:                 "TC-CORE-001",
 			Title:              "CAS Content Deduplication Integrity",
@@ -310,8 +310,8 @@ func TestRender_AllSixTabs(t *testing.T) {
 			CompletedCriteria:  2,
 			TotalCriteria:      2,
 			RemainingOpenCount: 0,
-			Lineage: &test.LineageChain{
-				RootObject: &test.LineageNode{ID: "GOAL-01", Kind: "goal", Status: "active", Title: "Zero Data Corruption"},
+			Lineage: &LineageChain{
+				RootObject: &LineageNode{ID: "GOAL-01", Kind: "goal", Status: "active", Title: "Zero Data Corruption"},
 				IsIntact:   true,
 			},
 		},
@@ -333,7 +333,7 @@ func TestRender_DrillDownModal(t *testing.T) {
 	m.Height = 30
 	m.ActiveTab = TabQA
 
-	m.TestCases = []*test.TestCaseModel{
+	m.TestCases = []*TestCaseModel{
 		{
 			ID:                 "TC-UI-007",
 			Title:              "Mission Control TUI Interactive Drill-Down",
@@ -344,8 +344,8 @@ func TestRender_DrillDownModal(t *testing.T) {
 			CompletedCriteria:  1,
 			TotalCriteria:      1,
 			RemainingOpenCount: 0,
-			Lineage: &test.LineageChain{
-				RootObject: &test.LineageNode{ID: "GOAL-01", Kind: "goal", Status: "active", Title: "World-Class TUI Experience"},
+			Lineage: &LineageChain{
+				RootObject: &LineageNode{ID: "GOAL-01", Kind: "goal", Status: "active", Title: "World-Class TUI Experience"},
 				IsIntact:   true,
 			},
 		},
@@ -651,7 +651,7 @@ func TestUIQuirk4_RowCursorVisibleAcrossAllTabs(t *testing.T) {
 
 	// Tab 7: QA
 	m.ActiveTab = TabQA
-	m.TestCases = []*test.TestCaseModel{
+	m.TestCases = []*TestCaseModel{
 		{ID: "TC-001", Title: "Unit Test", Status: "complete", TotalCriteria: 1, CompletedCriteria: 1},
 	}
 	m.SelectedIndex = 0
@@ -819,14 +819,14 @@ func TestUI_QAViewTruthfulDoDAndBLICoverage(t *testing.T) {
 		TotalBLICount:     39,
 		DoDCompliant:      true,
 	}
-	m.TestCases = []*test.TestCaseModel{
+	m.TestCases = []*TestCaseModel{
 		{
 			ID:                "TST-001",
 			Title:             "Kernel State Test",
 			Status:            "complete",
 			CompletedCriteria: 3,
 			TotalCriteria:     3,
-			Lineage:           &test.LineageChain{IsIntact: true},
+			Lineage:           &LineageChain{IsIntact: true},
 		},
 	}
 
@@ -1138,16 +1138,22 @@ func TestUI_EditorProfiles_NewbProJedi(t *testing.T) {
 	assert.Contains(t, renderedJediSearch, "error")
 }
 
+type stubQAPortForModal struct {
+	payload *QADashboardPayload
+}
+
+func (s *stubQAPortForModal) LoadQADashboard(_ context.Context, _ string, _ storage.ObjectStorageProvider) (*QADashboardPayload, error) {
+	return s.payload, nil
+}
+
+func (s *stubQAPortForModal) RescanQADashboard(_ context.Context, _ string, _ storage.ObjectStorageProvider) (*QADashboardPayload, error) {
+	return s.payload, nil
+}
+
 func TestUI_TabQA_HotkeysAndModalInteraction(t *testing.T) {
 	tempDir := t.TempDir()
 
-	m := NewUIModel(tempDir, "qa")
-	t.Cleanup(m.Close)
-	assert.Equal(t, TabQA, m.ActiveTab)
-
-	// Seed test dashboard state with a test case
-	dState := test.NewDashboardStateWithProjectRoot(tempDir)
-	tc := &test.TestCaseModel{
+	tc := &TestCaseModel{
 		ID:                "TST-SAMPLE-001",
 		Title:             "Sample Test Suite",
 		Status:            "passed",
@@ -1155,12 +1161,21 @@ func TestUI_TabQA_HotkeysAndModalInteraction(t *testing.T) {
 		Category:          "test",
 		CompletedCriteria: 2,
 		TotalCriteria:     2,
-		Lineage:           &test.LineageChain{IsIntact: true},
+		Lineage:           &LineageChain{IsIntact: true},
 	}
-	dState.TestCases["TST-SAMPLE-001"] = tc
-	dState.TestCaseOrder = []string{"TST-SAMPLE-001"}
-	err := dState.SaveToLiteFile(tempDir)
-	require.NoError(t, err)
+	qaPort := &stubQAPortForModal{
+		payload: &QADashboardPayload{
+			TotalTestCases:    1,
+			SatisfiedCriteria: 2,
+			TotalCriteria:     2,
+			IntactChains:      1,
+			TestCaseOrder:     []string{"TST-SAMPLE-001"},
+			TestCases:         map[string]*TestCaseModel{"TST-SAMPLE-001": tc},
+		},
+	}
+
+	m := NewUIModelWithPorts(tempDir, "qa", DataPorts{QA: qaPort})
+	assert.Equal(t, TabQA, m.ActiveTab)
 
 	m.RefreshQA(nil, nil, nil)
 	assert.Equal(t, 1, len(m.TestCases))
@@ -1276,9 +1291,9 @@ func TestUI_Windowing_QA_Scheduler_Health(t *testing.T) {
 
 	// Test QA windowing
 	m.ActiveTab = TabQA
-	var tcs []*test.TestCaseModel
+	var tcs []*TestCaseModel
 	for i := 0; i < 20; i++ {
-		tcs = append(tcs, &test.TestCaseModel{
+		tcs = append(tcs, &TestCaseModel{
 			ID:     fmt.Sprintf("TC-%03d", i),
 			Title:  fmt.Sprintf("Test Suite %d", i),
 			Status: "passed",
@@ -1319,7 +1334,7 @@ func TestUI_Render_NoScrollbackBleed(t *testing.T) {
 	m.ActiveTab = TabState
 
 	// Inject mutation with embedded newlines in DiffSummary and ObjectRef
-	m.Mutations = []state.JournalMutation{
+	m.Mutations = []JournalMutation{
 		{
 			ID:          "MUT-001",
 			ChangeType:  "insert",

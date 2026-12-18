@@ -32,14 +32,19 @@ func SetupRawTerminal(stdinFd int) (func(), error) {
 	return restore, nil
 }
 
-// RunTUI starts the interactive full-screen mission control session.
+// RunTUI starts the interactive full-screen mission control session without external CLI ports.
 func RunTUI(ctx context.Context, projectRoot string, initialTab string, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) error {
+	return RunTUIWithPorts(ctx, projectRoot, initialTab, sp, sec, DataPorts{})
+}
+
+// RunTUIWithPorts starts the interactive full-screen mission control session with injected data ports.
+func RunTUIWithPorts(ctx context.Context, projectRoot string, initialTab string, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext, ports DataPorts) error {
 	stdinFd := int(os.Stdin.Fd())
 	stdoutFd := int(os.Stdout.Fd())
 
 	// Non-interactive fallback: render a single-shot frame
 	if !term.IsTerminal(stdinFd) || !term.IsTerminal(stdoutFd) {
-		m := NewUIModel(projectRoot, initialTab)
+		m := NewUIModelWithPorts(projectRoot, initialTab, ports)
 		defer m.Close()
 		m.Storage = sp
 		m.SecCtx = sec
@@ -64,7 +69,7 @@ func RunTUI(ctx context.Context, projectRoot string, initialTab string, sp stora
 	}
 	defer restore()
 
-	m := NewUIModel(projectRoot, initialTab)
+	m := NewUIModelWithPorts(projectRoot, initialTab, ports)
 	defer m.Close()
 	m.Storage = sp
 	m.SecCtx = sec
