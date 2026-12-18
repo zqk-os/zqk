@@ -23,12 +23,23 @@ zqk system vendor-purge --dry-run --vendor claude -f json
 Unknown `--vendor` values fail closed. Live purge (`--dry-run=false`) is refused
 until mutation gates land behind this planner.
 
+## Report fields
+
+Dry-run JSON (and table) reports classify paths into:
+
+- `preserved` — never unlink (OAuth, MCP, credentials, settings)
+- `candidates` — disposable session trees safe to wipe when quiescent
+- `scrub_candidates` — shared SQLite/JSON stores that may be scrubbed in place later
+
+Counts (`preserved_count`, `candidates_count`, `scrub_candidates_count`) mirror
+those lists. Treat `never_unlink_warning` as mandatory operator guidance.
+
 ## Never unlink
 
-Never delete OAuth, MCP, credential, or settings files. Treat anything listed
-under `preserved` as protected. Shared SQLite/JSON targets under
-`scrub_candidates` may be scrubbed in place later; do not `rm` those database
-files wholesale.
+Never-unlink rule: never delete OAuth, MCP, credential, or settings files.
+Treat anything listed under `preserved` as protected. Shared SQLite/JSON
+targets under `scrub_candidates` may be scrubbed in place later; do not `rm`
+those database files wholesale.
 
 ## Headless Claude workers
 
