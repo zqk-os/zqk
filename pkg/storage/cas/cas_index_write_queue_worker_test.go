@@ -104,6 +104,66 @@ func TestListingIndexWriteQueue_ConcurrentEnqueueAndShutdownNoPanic(t *testing.T
 	_ = q.Shutdown()
 }
 
+// TestListingIndexWriteQueue_ClosedFlagRaceWithCanReuse verifies F-CONC-012 residual:
+// Shutdown writes iq.closed under sendMu while canReuseQueue/getOrCreateQueue may read
+// isClosedOrClosing without that lock. Under -race this must stay clean.
+func TestListingIndexWriteQueue_ClosedFlagRaceWithCanReuse(t *testing.T) {
+	t.Parallel()
+
+	tmpRoot := t.TempDir()
+	q := NewListingIndexWriteQueueForTest()
+	q.SetProjectRoot(tmpRoot)
+	idx := &filecas.IDIndex{
+		Version:  "1",
+		Kind:     "goal",
+		Mappings: map[string]string{},
+		FilePath: filepath.Join(tmpRoot, ".zqk", "process", "goals", "goal_index.yaml"),
+	}
+	cas := filecas.NewContentAddressableStorageWithIndex(idx)
+
+	// Seed a live per-kind queue so Shutdown has a closed-flag write target.
+	if _, err := q.EnqueueInternal("goal", "GOAL-SEED", "h", "", "", cas, nil, false, false); err != nil {
+		t.Fatalf("seed enqueue: %v", err)
+	}
+
+	var seeded *indexQueue
+	if err := concurrency.RunInRLockWithLogger(&q.mu, locknames.LockNameListingIndexGetQueue, nil, func() error {
+		seeded = q.queues["goal"]
+		return nil
+	}); err != nil {
+		t.Fatalf("lookup seeded queue: %v", err)
+	}
+	if seeded == nil {
+		t.Fatal("expected seeded goal queue")
+	}
+
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	const readers = 16
+	for range readers {
+		goroutinelabels.NewGoroutine("cas_test_closed_reuse_reader", "hammer canReuseQueue during Shutdown closed write").
+			WithWaitGroup(&wg).
+			StartSimple(func() {
+				<-start
+				for range 500 {
+					_ = q.canReuseQueue(seeded)
+					_ = seeded.isClosedOrClosing()
+					_ = q.getOrCreateQueue("goal", cas)
+				}
+			})
+	}
+	goroutinelabels.NewGoroutine("cas_test_closed_reuse_shutdown", "Shutdown writes closed under sendMu").
+		WithWaitGroup(&wg).
+		StartSimple(func() {
+			<-start
+			_ = q.Shutdown()
+		})
+
+	close(start)
+	wg.Wait()
+	_ = q.Shutdown()
+}
+
 // TestListingIndexWriteQueue_FullChannelDuringShutdown_NoDeadlock verifies F-CONC-012:
 // blocked EnqueueInternalWithContext senders (both with and without caller ctx) on a full channel
 // must not deadlock Shutdown() on sendMu.Lock().

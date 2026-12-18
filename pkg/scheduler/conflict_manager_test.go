@@ -2,8 +2,46 @@ package scheduler
 
 import (
 	"sort"
+	"sync"
 	"testing"
+
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
+
+// TestConflictManager_RunningFlagRaceFree verifies F-CONC-010 residual: ConflictManager
+// must not read ScheduledJob.Running without RunningMu while executeJob writers toggle it.
+// Map membership under cm.mu is the race-free source of truth for in-flight registration.
+func TestConflictManager_RunningFlagRaceFree(t *testing.T) {
+	t.Parallel()
+	cm := NewConflictManager("")
+	job := &ScheduledJob{ID: "SCH-race-running", JobType: JobTypeAuditEventAggregation, ConcurrentAllowed: false}
+	probe := &ScheduledJob{ID: "SCH-race-probe", JobType: JobTypeAuditEventAggregation, ConcurrentAllowed: false}
+
+	cm.RegisterRunning(job)
+
+	var wg sync.WaitGroup
+	for range 8 {
+		goroutinelabels.NewGoroutine("test_conflict_mgr_reader", "CanRun/HasRunningJob under RunningMu race").
+			WithWaitGroup(&wg).
+			StartSimple(func() {
+				for i := 0; i < 2000; i++ {
+					_ = cm.CanRun(probe)
+					_ = cm.HasRunningJob(job.ID)
+				}
+			})
+	}
+	goroutinelabels.NewGoroutine("test_conflict_mgr_writer", "toggle Running under RunningMu").
+		WithWaitGroup(&wg).
+		StartSimple(func() {
+			for i := 0; i < 2000; i++ {
+				job.RunningMu.Lock()
+				job.Running = i%2 == 0
+				job.RunningMu.Unlock()
+			}
+		})
+	wg.Wait()
+	cm.UnregisterRunning(job)
+}
 
 func TestNewConflictManager_RegisterRunning(t *testing.T) {
 	t.Parallel()
