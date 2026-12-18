@@ -37,8 +37,9 @@ func (q *ListingIndexWriteQueue) Shutdown() error {
 		// Unblock any sender waiting on a full channel BEFORE acquiring sendMu.Lock.
 		queue.beginClosing()
 		queue.sendMu.Lock()
-		if !queue.closed {
-			queue.closed = true
+		// Swap under sendMu so close(queue) stays synchronized with enqueue sends;
+		// closed itself is atomic for unsynchronized isClosedOrClosing readers (F-CONC-012).
+		if !queue.closed.Swap(true) {
 			close(queue.queue)
 		}
 		queue.sendMu.Unlock()

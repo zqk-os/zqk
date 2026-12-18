@@ -272,6 +272,7 @@ func TestInspectBridgeStatus(t *testing.T) {
 	}
 }
 
+// Acceptance evidence for BLI-1797584612150166000-18208ad6: F-REL-005 atomic DLQ replay rewrite.
 func TestReplayDLQ_DryRunAndAtomicRewrite(t *testing.T) {
 	tmp := t.TempDir()
 	dlqPath := filepath.Join(tmp, "egress_dlq.jsonl")

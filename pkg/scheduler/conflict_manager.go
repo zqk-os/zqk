@@ -48,9 +48,12 @@ func (cm *ConflictManager) CanRun(job *ScheduledJob) bool {
 			// run_wrapper is different: concurrency is per scheduler_job ID only (same ID blocked above).
 			// Different maintenance scripts (distinct job IDs) may run concurrently; package concurrency
 			// still limits hot go-test paths where applicable.
+			//
+			// Map membership under cm.mu is the source of truth — do not read ScheduledJob.Running
+			// here (that field is guarded by RunningMu and races with executeJob; F-CONC-010).
 			if job.JobType != JobTypeRunWrapper {
 				for _, runningJob := range cm.runningJobs {
-					if runningJob.JobType != job.JobType || !runningJob.Running {
+					if runningJob.JobType != job.JobType {
 						continue
 					}
 					if runningJob.ConcurrentAllowed {
@@ -82,7 +85,8 @@ func (cm *ConflictManager) HasRunningJob(jobID string) bool {
 		&cm.mu, LockNameSchedulerConflictManagerHasRunningJob, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			j, ok := cm.runningJobs[jobID]
-			busy = ok && j != nil && j.Running
+			// Presence in runningJobs is authoritative under cm.mu (F-CONC-010).
+			busy = ok && j != nil
 			return nil
 		},
 	); err != nil {

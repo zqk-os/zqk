@@ -3,14 +3,18 @@ package tsdb
 import (
 	"context"
 	"math"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/metrics"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/utils/syscallutil"
 )
 
 // TRACK: FileTSDB wires chunked timeseries prototype for embedded telemetry.
@@ -18,15 +22,110 @@ import (
 const (
 	fileTSDBChunkDuration = time.Hour
 	fileTSDBValueScale    = 1000.0 // persist float64 as milli-units int64
+	fileTSDBRootLockName  = ".tsdb.root.lock"
+	windowsGOOS           = "windows"
+
+	errFileTSDBRootFlockFmt   = "tsdb: flock root lock %q"
+	errFileTSDBRootUnflockFmt = "tsdb: unlock root lock %q"
+	errFileTSDBRootLockOpen   = "tsdb: open root lock %q"
+	errFileTSDBRootLockClose  = "tsdb: close root lock %q"
 )
 
 // FileTSDB stores metrics under root using pkg/metrics chunked timeseries encoding.
+// Multiple OpenFileTSDB handles for the same root share one process-wide writer
+// registry and root lock so cumulative delta baselines stay coherent (F-OBS-010).
 type FileTSDB struct {
-	root   string
-	mu     sync.Mutex
-	closed bool
-	// writers keyed by metric name; closed on Close.
+	root  string
+	state *fileTSDBRootState
+}
+
+type fileTSDBRootState struct {
+	mu      sync.Mutex
+	refs    int
+	closed  bool
 	writers map[string]*metrics.TimeSeriesWriter
+}
+
+var fileTSDBRoots sync.Map // abs root path -> *fileTSDBRootState
+
+func fileTSDBRootKey(root string) string {
+	clean := filepath.Clean(strings.TrimSpace(root))
+	abs, err := filepath.Abs(clean)
+	if err != nil {
+		return clean
+	}
+	return abs
+}
+
+func acquireFileTSDBRootState(root string) *fileTSDBRootState {
+	key := fileTSDBRootKey(root)
+	if existing, ok := fileTSDBRoots.Load(key); ok {
+		st := existing.(*fileTSDBRootState)
+		st.mu.Lock()
+		if !st.closed {
+			st.refs++
+			st.mu.Unlock()
+			return st
+		}
+		st.mu.Unlock()
+	}
+	st := &fileTSDBRootState{
+		refs:    1,
+		writers: make(map[string]*metrics.TimeSeriesWriter),
+	}
+	actual, loaded := fileTSDBRoots.LoadOrStore(key, st)
+	if !loaded {
+		return st
+	}
+	shared := actual.(*fileTSDBRootState)
+	shared.mu.Lock()
+	if shared.closed {
+		shared.closed = false
+		shared.writers = make(map[string]*metrics.TimeSeriesWriter)
+		shared.refs = 1
+		shared.mu.Unlock()
+		return shared
+	}
+	shared.refs++
+	shared.mu.Unlock()
+	return shared
+}
+
+func withFileTSDBRootFlock(root string, fn func() error) (retErr error) {
+	if err := fileutil.EnsureDir(root); err != nil {
+		return errfmt.Newf("tsdb: ensure root").Wrap(err)
+	}
+	lockPath := filepath.Join(root, fileTSDBRootLockName)
+	lockFile, err := fileutil.OpenFile(lockPath, fileutil.O_CREATE|fileutil.O_RDWR, paths.FilePerm600)
+	if err != nil {
+		return errfmt.Newf(errFileTSDBRootLockOpen, lockPath).Wrap(err)
+	}
+	defer func() {
+		if closeErr := lockFile.Close(); closeErr != nil && retErr == nil {
+			retErr = errfmt.Newf(errFileTSDBRootLockClose, lockPath).Wrap(closeErr)
+		}
+	}()
+
+	if runtime.GOOS != windowsGOOS {
+		if flockErr := syscallutil.FileFlock(lockFile, syscallutil.LockEx); flockErr != nil {
+			return errfmt.Newf(errFileTSDBRootFlockFmt, lockPath).Wrap(flockErr)
+		}
+		defer func() {
+			if unlockErr := syscallutil.FileFlock(lockFile, syscallutil.LockUn); unlockErr != nil && retErr == nil {
+				retErr = errfmt.Newf(errFileTSDBRootUnflockFmt, lockPath).Wrap(unlockErr)
+			}
+		}()
+	}
+	return fn()
+}
+
+func (db *FileTSDB) withRootLocked(fn func() error) error {
+	if db == nil || db.state == nil {
+		return errfmt.Errorf("tsdb: file db is nil")
+	}
+	db.state.mu.Lock()
+	defer db.state.mu.Unlock()
+	return withFileTSDBRootFlock(db.root, fn)
 }
 
 func validateMetricName(metric string) error {
@@ -49,8 +148,8 @@ func OpenFileTSDB(root string) (*FileTSDB, error) {
 		return nil, errfmt.Newf("tsdb: ensure root").Wrap(err)
 	}
 	return &FileTSDB{
-		root:    root,
-		writers: make(map[string]*metrics.TimeSeriesWriter),
+		root:  root,
+		state: acquireFileTSDBRootState(root),
 	}, nil
 }
 
@@ -76,16 +175,16 @@ func (db *FileTSDB) Write(ctx context.Context, metric string, point DataPoint) e
 	}
 	scaled := int64(math.Round(point.Value * fileTSDBValueScale))
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	if db.closed {
-		return errfmt.Errorf("tsdb: database is closed")
-	}
-	w, err := db.writerForLocked(metric)
-	if err != nil {
-		return err
-	}
-	return w.Append(metrics.TimeSeriesPoint{Ts: point.Timestamp.UTC(), Value: scaled})
+	return db.withRootLocked(func() error {
+		if db.state.closed {
+			return errfmt.Errorf("tsdb: database is closed")
+		}
+		w, err := db.writerForLocked(metric)
+		if err != nil {
+			return err
+		}
+		return w.Append(metrics.TimeSeriesPoint{Ts: point.Timestamp.UTC(), Value: scaled})
+	})
 }
 
 // Read returns points in [start, end] for metric (milli-units converted back to float64).
@@ -107,37 +206,42 @@ func (db *FileTSDB) Read(ctx context.Context, metric string, start, end time.Tim
 		return nil, errfmt.Errorf("metric not found")
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	// Flush active writer non-destructively so reads see latest appends
-	// without closing or resetting the writer's delta-encoding state.
-	if w, ok := db.writers[metric]; ok {
-		if err := w.Flush(); err != nil {
-			return nil, err
-		}
-	}
-
-	cfg := metrics.TimeSeriesConfig{
-		ChunkDuration: fileTSDBChunkDuration,
-		Dir:           db.root,
-		Series:        metric,
-	}
 	var out []DataPoint
-	err := metrics.QueryRangePoints(ctx, cfg, normalizeReadBound(start), normalizeReadBound(end), func(p metrics.TimeSeriesPoint) error {
-		if err := ctx.Err(); err != nil {
-			return err
+	err := db.withRootLocked(func() error {
+		// Flush active writer non-destructively so reads see latest appends
+		// without closing or resetting the writer's delta-encoding state.
+		if w, ok := db.state.writers[metric]; ok {
+			if flushErr := w.Flush(); flushErr != nil {
+				return flushErr
+			}
 		}
-		out = append(out, DataPoint{
-			Timestamp: p.Ts,
-			Value:     float64(p.Value) / fileTSDBValueScale,
+
+		cfg := metrics.TimeSeriesConfig{
+			ChunkDuration: fileTSDBChunkDuration,
+			Dir:           db.root,
+			Series:        metric,
+		}
+		out = nil
+		qErr := metrics.QueryRangePoints(ctx, cfg, normalizeReadBound(start), normalizeReadBound(end), func(p metrics.TimeSeriesPoint) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			out = append(out, DataPoint{
+				Timestamp: p.Ts,
+				Value:     float64(p.Value) / fileTSDBValueScale,
+			})
+			return nil
 		})
+		if qErr != nil {
+			return qErr
+		}
+		if len(out) == 0 {
+			return errfmt.Errorf("metric not found")
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
-	}
-	if len(out) == 0 {
-		return nil, errfmt.Errorf("metric not found")
 	}
 	return out, nil
 }
@@ -149,29 +253,37 @@ func normalizeReadBound(t time.Time) time.Time {
 	return t.UTC()
 }
 
-// Close flushes and closes all open series writers.
+// Close flushes and closes shared series writers when this is the last handle for root.
 func (db *FileTSDB) Close() error {
-	if db == nil {
+	if db == nil || db.state == nil {
 		return nil
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	db.closed = true
 	var first error
-	for name, w := range db.writers {
-		if err := w.Close(); err != nil && first == nil {
-			first = err
+	_ = db.withRootLocked(func() error {
+		if db.state.refs > 0 {
+			db.state.refs--
 		}
-		delete(db.writers, name)
-	}
+		if db.state.refs > 0 {
+			return nil
+		}
+		db.state.closed = true
+		for name, w := range db.state.writers {
+			if err := w.Close(); err != nil && first == nil {
+				first = err
+			}
+			delete(db.state.writers, name)
+		}
+		fileTSDBRoots.Delete(fileTSDBRootKey(db.root))
+		return nil
+	})
 	return first
 }
 
 func (db *FileTSDB) writerForLocked(metric string) (*metrics.TimeSeriesWriter, error) {
-	if db.writers == nil {
-		db.writers = make(map[string]*metrics.TimeSeriesWriter)
+	if db.state.writers == nil {
+		db.state.writers = make(map[string]*metrics.TimeSeriesWriter)
 	}
-	if w, ok := db.writers[metric]; ok {
+	if w, ok := db.state.writers[metric]; ok {
 		return w, nil
 	}
 	cfg := metrics.TimeSeriesConfig{
@@ -183,6 +295,6 @@ func (db *FileTSDB) writerForLocked(metric string) (*metrics.TimeSeriesWriter, e
 	if err != nil {
 		return nil, err
 	}
-	db.writers[metric] = w
+	db.state.writers[metric] = w
 	return w, nil
 }

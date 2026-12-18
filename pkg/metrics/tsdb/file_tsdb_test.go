@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,7 +78,8 @@ func TestMemoryTSDB_ContextCanceled(t *testing.T) {
 	}
 }
 
-// Acceptance evidence for BLI-1797491816588857000-588731c7: F-OBS-010 non-destructive FileTSDB.Read.
+// Acceptance evidence for BLI-1797491816588857000-588731c7 / BLI-1797584612150166000-18208ad6:
+// F-OBS-010 non-destructive FileTSDB.Read.
 func TestFileTSDB_NonDestructiveRepeatedReadsAndSubsequentWrites(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "tsdb-nondestructive")
 	db, err := OpenFileTSDB(root)
@@ -118,9 +120,9 @@ func TestFileTSDB_NonDestructiveRepeatedReadsAndSubsequentWrites(t *testing.T) {
 	}
 
 	// Verify active writer was preserved (not closed/deleted on Read).
-	db.mu.Lock()
-	activeWriter := db.writers["cpu_usage"]
-	db.mu.Unlock()
+	db.state.mu.Lock()
+	activeWriter := db.state.writers["cpu_usage"]
+	db.state.mu.Unlock()
 	if activeWriter == nil {
 		t.Fatal("expected active writer for cpu_usage to remain open after non-destructive Read")
 	}
@@ -129,7 +131,17 @@ func TestFileTSDB_NonDestructiveRepeatedReadsAndSubsequentWrites(t *testing.T) {
 	if err != nil || len(entriesBefore) == 0 {
 		t.Fatalf("expected chunk files in %s, err=%v", root, err)
 	}
-	infoBefore, err := entriesBefore[0].Info()
+	chunkName := ""
+	for _, ent := range entriesBefore {
+		if strings.HasSuffix(ent.Name(), ".chunk") {
+			chunkName = ent.Name()
+			break
+		}
+	}
+	if chunkName == "" {
+		t.Fatalf("expected a .chunk file in %s, got %+v", root, entriesBefore)
+	}
+	infoBefore, err := fileutil.Stat(filepath.Join(root, chunkName))
 	if err != nil {
 		t.Fatalf("stat chunk before: %v", err)
 	}
@@ -168,7 +180,7 @@ func TestFileTSDB_NonDestructiveRepeatedReadsAndSubsequentWrites(t *testing.T) {
 		}
 	}
 
-	infoAfter, err := fileutil.Stat(filepath.Join(root, entriesBefore[0].Name()))
+	infoAfter, err := fileutil.Stat(filepath.Join(root, chunkName))
 	if err != nil {
 		t.Fatalf("stat chunk after: %v", err)
 	}

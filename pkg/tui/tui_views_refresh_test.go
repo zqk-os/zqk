@@ -891,7 +891,8 @@ func TestCycle133_HandleInput_TabSpecificActions(t *testing.T) {
 	assert.False(t, handleInput(m, []byte{'r'}))
 }
 
-// Acceptance evidence for BLI-1797491816588857000-588731c7: F-OBS-009 honest RefreshHealth unknowns.
+// Acceptance evidence for BLI-1797491816588857000-588731c7 / BLI-1797584612150166000-18208ad6:
+// F-OBS-009 honest RefreshHealth unknowns.
 func TestRefreshHealth_HonestUnknownWhenTelemetryMissing(t *testing.T) {
 	tmpDir := t.TempDir()
 	m := NewUIModel(tmpDir, "health")

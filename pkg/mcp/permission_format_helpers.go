@@ -12,8 +12,8 @@ import (
 // Loads from config if available, otherwise uses system defaults
 func (s *Server) getPermissionOperations() []string {
 	defaultOps := []string{"read", "write", "delete", "execute"}
-	if s.config != nil && len(s.config.MCPServer.Security.PermissionOperations) > 0 {
-		return s.config.MCPServer.Security.PermissionOperations
+	if cfg := s.GetConfig(); cfg != nil && len(cfg.MCPServer.Security.PermissionOperations) > 0 {
+		return cfg.MCPServer.Security.PermissionOperations
 	}
 	return defaultOps
 }
