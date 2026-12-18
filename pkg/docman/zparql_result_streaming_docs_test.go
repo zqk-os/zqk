@@ -82,9 +82,17 @@ func TestZPARQLResultStreamingDocsPublished(t *testing.T) {
 		{archRel, archBody, "SPEC-ZPARQL-RESULT-STREAMING"},
 		{archRel, archBody, "EOS_FINALIZED"},
 		{archRel, archBody, "ERR_ZPARQL_STREAM_TRUNCATED"},
+		{archRel, archBody, "header"},
+		{archRel, archBody, "chunk"},
+		{archRel, archBody, "trailer"},
+		{archRel, archBody, "C_{\\text{cap}}"},
+		{archRel, archBody, "--format stream"},
 		{opRel, opBody, "EOS_FINALIZED"},
 		{opRel, opBody, "ERR_ZPARQL_STREAM_TRUNCATED"},
+		{opRel, opBody, "--format stream"},
+		{opRel, opBody, "header"},
 		{specRel, specBody, "EOS_FINALIZED"},
+		{specRel, specBody, "C_{\\text{cap}}"},
 	} {
 		if !strings.Contains(pair.body, pair.want) {
 			t.Fatalf("%s must reference %q", pair.path, pair.want)

@@ -12,11 +12,17 @@ A portable envelope is three sequential frames on the result channel:
 2. **Chunks** — fixed-size `records` batches with contiguous `sequence` numbers.
 3. **Trailer** — `total_records`, `checksum`, and `end_token: "EOS_FINALIZED"`.
 
-Backpressure is automatic: a bounded producer buffer pauses traversal when the consumer slows, keeping stream memory $O(1)$ relative to total hits.
+Backpressure is automatic: a bounded producer buffer of capacity $C_{\text{cap}}$ pauses traversal when the consumer slows, keeping stream memory $O(C_{\text{cap}} \times B) = O(1)$ relative to total hits ($B$ = chunk batch size).
 
-## Current CLI vs streaming contract
+## CLI: `--format stream` and interactive formats
 
-Existing interactive formats remain:
+Use **`--format stream`** (alias **`envelope`**) for portable envelopes (header → chunk* → trailer with `EOS_FINALIZED`):
+
+```bash
+zqk query --format stream 'MATCH (g:goal) RETURN g.id, g.title'
+```
+
+Interactive / small-cardinality formats remain:
 
 ```bash
 zqk query --format table  'MATCH (g:goal) RETURN g.id, g.title LIMIT 20'
@@ -25,7 +31,7 @@ zqk query --format yaml   'MATCH (g:goal) RETURN g.id, g.title LIMIT 20'
 zqk query --format visual 'MATCH (g:goal)-[:items]->(b) RETURN g.id, b.id'
 ```
 
-Unsupported `--format` values fail closed. Envelope streaming is the SPEC contract delivered by core/boundary work on `cmd/zqk/query` and `pkg/traversal`; do not invent ad-hoc flags in scripts until that projection is present in your build.
+Unsupported `--format` values fail closed. Prefer `stream` whenever result cardinality is large or truncation must be detectable; do not invent alternate streaming flags outside this contract.
 
 ## Consumer verification (fail closed)
 
@@ -55,7 +61,7 @@ end-of-input without trailer → ERR_ZPARQL_STREAM_TRUNCATED
 | Workload | Prefer |
 | :--- | :--- |
 | Interactive REPL, small LIMIT | `table` / `json` / `yaml` |
-| Large cardinality / agent pipelines | Portable envelopes (SPEC) |
+| Large cardinality / agent pipelines | `zqk query --format stream` |
 | Path debugging | `visual` |
 
 ## Related guides

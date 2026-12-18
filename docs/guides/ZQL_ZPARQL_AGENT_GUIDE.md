@@ -206,7 +206,7 @@ Performance was verified using Go benchmarks on Apple Silicon (M1 Max):
 
 ## 6. Large Result Sets & Streaming Envelopes
 
-For high-cardinality queries, prefer portable result envelopes (header/chunk/trailer with `EOS_FINALIZED`) over assuming a monolithic JSON array is complete. See:
+For high-cardinality queries, prefer portable result envelopes via `zqk query --format stream` (header/chunk/trailer with `EOS_FINALIZED`) over assuming a monolithic JSON array is complete. See:
 
 - [`SPEC-ZPARQL-RESULT-STREAMING.md`](../specs/SPEC-ZPARQL-RESULT-STREAMING.md)
 - [`ZPARQL_RESULT_STREAMING_PORTABLE_ENVELOPES.md`](../architecture/ZPARQL_RESULT_STREAMING_PORTABLE_ENVELOPES.md)

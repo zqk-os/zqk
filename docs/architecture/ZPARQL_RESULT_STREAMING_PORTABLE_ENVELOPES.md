@@ -56,11 +56,22 @@ Otherwise consumers MUST fail closed:
 
 Partial result sets MUST NOT be treated as success.
 
-### 5. Current CLI surface vs streaming landing
+### 5. CLI projection: `zqk query --format stream`
 
-Today `zqk query --format` accepts **`table`**, **`json`**, **`yaml`**, and **`visual`** only; unsupported formats fail closed. Portable envelope emission and consumer-side EOS checks land with the core and boundary implementation work on `cmd/zqk/query` and `pkg/traversal` (conformance tests under `cmd/zqk/query`). This guide does **not** invent interim CLI flags; operators should treat the SPEC frames as the contract that implementation delivers.
+Portable envelopes project through the existing `--format` flag as **`stream`**:
 
-Until streaming format projection lands, agents continue using table/JSON/YAML for small result sets and MUST NOT assume monolithic JSON implies EOS integrity.
+```bash
+zqk query --format stream 'MATCH (g:goal) RETURN g.id, g.title'
+```
+
+| Format | Role |
+| :--- | :--- |
+| `table` / `json` / `yaml` / `visual` | Interactive or small-cardinality projections (no EOS trailer) |
+| `stream` (alias `envelope`) | NDJSON header → chunk* → trailer envelopes per SPEC |
+
+`cmd/zqk/query` is the thin projection adapter; `pkg/traversal` owns frame production and $C_{\text{cap}}$ backpressure. Unsupported formats continue to fail closed. Consumers of `--format stream` MUST apply the EOS integrity checks in §4; table/JSON/YAML MUST NOT be treated as EOS-verified streams.
+
+Conformance tests for frame order, backpressure bounds, and truncation live under `cmd/zqk/query` alongside the projection surface.
 
 ## Operator consumption checklist
 
