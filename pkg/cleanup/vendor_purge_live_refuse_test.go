@@ -35,9 +35,9 @@ const (
 )
 
 type liveRefuseProbeHooks struct {
-	openFDs   func(context.Context, string) (bool, error)
-	quiescer  func(context.Context, string, time.Duration) (bool, error)
-	ageTree   bool
+	openFDs  func(context.Context, string) (bool, error)
+	quiescer func(context.Context, string, time.Duration) (bool, error)
+	ageTree  bool
 }
 
 func runLiveRefuseExpectError(t *testing.T, hooks liveRefuseProbeHooks, requireMsg, markerA, markerB string) {
@@ -89,7 +89,7 @@ func TestLivePurge_RefusesGate3PathNotQuiescent(t *testing.T) {
 func TestLivePurge_RefusesGate3PathQuiescerError(t *testing.T) {
 	// Serial: mutates openAgentFDsFn / pathQuiescerFn.
 	runLiveRefuseExpectError(t, liveRefuseProbeHooks{
-		openFDs:  func(context.Context, string) (bool, error) { return false, nil },
+		openFDs: func(context.Context, string) (bool, error) { return false, nil },
 		quiescer: func(context.Context, string, time.Duration) (bool, error) {
 			return false, errors.New(errSimulatedQuiesceProbe)
 		},
