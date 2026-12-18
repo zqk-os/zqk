@@ -36,6 +36,7 @@ flowchart TD
 cmd/zqk/plan/
 ├── plan.go               # Top-level 'zqk plan' command group registration
 ├── branch.go             # 'zqk plan branch' ref/worktree/checkout provisioning
+├── prune.go              # 'zqk plan prune' merged agent worktree cleanup
 ├── branch_test.go        # Branch creation, guard, and worktree unit tests
 └── branch_format_test.go # Structured table/json/yaml output parity tests
 ```
@@ -78,7 +79,21 @@ zqk plan branch PRI-001 --dry-run -f yaml
 
 ---
 
+### 3.2 `zqk plan prune`
+
+Removes isolated agent worktrees whose `HEAD` is merged into `--base` and whose
+tree is clean. Dirty and unmerged worktrees are never pruned. Prefer
+`--dry-run` first; see [Plan Prune & Diff-Scoped Vetting Guide](./PLAN_PRUNE_AND_DIFF_SCOPED_VETTING_GUIDE.md).
+
+```bash
+zqk plan prune --dry-run
+zqk plan prune --base origin/main -f json
+```
+
+---
+
 ## 4. Related Guides & Subsystems
 
+- **Plan prune & diff-scoped pre-push**: See [PLAN_PRUNE_AND_DIFF_SCOPED_VETTING_GUIDE.md](PLAN_PRUNE_AND_DIFF_SCOPED_VETTING_GUIDE.md).
 - **Kernel Object Administration**: See [KERNEL_OBJECT_ADMINISTRATION.md](KERNEL_OBJECT_ADMINISTRATION.md) for `priority_plan` lifecycle rules and scope locking.
 - **Daemon Supervision (`zqk daemon`)**: See [CLI_DAEMON_SUBSYSTEM_GUIDE.md](CLI_DAEMON_SUBSYSTEM_GUIDE.md) for why primary working trees remain pinned to trunk while daemons run.

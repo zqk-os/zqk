@@ -11,5 +11,6 @@ import (
 func NewPlanCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewPlanCommandBuilder()
 	cmd.AddCommand(NewBranchCmd())
+	cmd.AddCommand(NewPruneCmd())
 	return cmd
 }
