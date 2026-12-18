@@ -23,6 +23,8 @@ type QueryExecutor struct {
 	lastPlan             *PhysicalPlan
 	lastSeedInspections  int
 	lastSeedCandidates   int
+	lastSeedElapsedMs    float64
+	lastSeedElapsedSet   bool
 	lastFilterInput      int
 	lastFilterOutput     int
 	lastFilterElapsedMs  float64
@@ -56,6 +58,16 @@ func (e *QueryExecutor) LastSeedInspections() int {
 // entered EdgeExpand during the most recent path match.
 func (e *QueryExecutor) LastSeedCandidates() int {
 	return e.lastSeedCandidates
+}
+
+// LastSeedElapsedMs returns wall time spent in KindScan/IndexSeek seed selection.
+func (e *QueryExecutor) LastSeedElapsedMs() float64 {
+	return e.lastSeedElapsedMs
+}
+
+// SeedElapsedSet reports whether seed selection timing was recorded.
+func (e *QueryExecutor) SeedElapsedSet() bool {
+	return e.lastSeedElapsedSet
 }
 
 // LastFilterInput returns bindings entering residual WHERE evaluation.
@@ -239,6 +251,8 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 	e.lastExpandInput = 0
 	e.lastExpandOutput = 0
 	e.lastExpandElapsedMs = 0
+	e.lastSeedElapsedMs = 0
+	e.lastSeedElapsedSet = false
 
 	allBindings, err := e.solvePathPatterns(ctx, ast.Patterns)
 	if err != nil {
@@ -360,7 +374,14 @@ func (e *QueryExecutor) matchPathPattern(ctx context.Context, p PathPattern) ([]
 }
 
 func (e *QueryExecutor) findCandidateNodes(pattern NodePattern) []string {
+	seedStart := time.Now()
 	e.lastSeedInspections = 0
+	e.lastSeedElapsedMs = 0
+	e.lastSeedElapsedSet = false
+	defer func() {
+		e.lastSeedElapsedMs = float64(time.Since(seedStart).Microseconds()) / 1000.0
+		e.lastSeedElapsedSet = true
+	}()
 
 	// IndexSeek: exact id filter resolves in O(1) via primary key lookup.
 	if idVal, ok := pattern.Filters["id"]; ok {
