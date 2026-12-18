@@ -25,4 +25,5 @@ make
 ./bin/zqk system agent-onboard --format json
 ./bin/zqk object list
 ./bin/zqk workflow whats-next --format json
+./bin/zqk explain            # schema-grouped glossary (alias: zqk glossary; --scheme VOC-KERNEL-*)
 ```
