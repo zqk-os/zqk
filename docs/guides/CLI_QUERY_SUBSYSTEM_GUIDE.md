@@ -191,7 +191,17 @@ Output is an `ExplainAnalyzeReport` JSON object:
 | `rows_returned` | Number of result rows after indexed execution |
 | `elapsed_ms` | Wall time for `ExecuteIndexedQuery` in milliseconds |
 
-Zero-match queries still return plan + stats with `rows_returned: 0`. Cannot combine with `--explain`, `--interactive`, `--visualize`, or stream formats.
+Zero-match queries still return plan + stats with `rows_returned: 0`. Cannot combine with `--explain`, `--interactive`, `--visualize`, or `--format visual`. Compose with `--format stream` / `envelope` for portable headers (see below).
+
+## `--explain-analyze` + Portable Stream Headers
+
+Compose runtime plan stats with portable envelopes so agents receive `ExplainAnalyzeReport` fields before result chunks in one pipeline:
+
+```bash
+zqk query --explain-analyze --format stream 'MATCH (b:backlog_item) RETURN b.id'
+```
+
+The first NDJSON frame remains `frame_type=header` and embeds ExplainAnalyzeReport fields (`plan` / PhysicalPlan, `rows_returned`, `elapsed_ms`) before chunk frames. Chunk/trailer frames are unchanged; EOS integrity still requires `EOS_FINALIZED`. Plan or execution failures fail closed with no header and no orphan chunks.
 
 ## REPL `.explain` Interactive Plan Projection
 
