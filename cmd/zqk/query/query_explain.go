@@ -28,33 +28,44 @@ type ExplainAnalyzeReport struct {
 	Operators    []OperatorActual        `json:"operators,omitempty"`
 }
 
-// newExplainAnalyzeReport builds a report with structural per-operator entries.
-// Per-operator rows/elapsed are omitted unless attribution is available (structure-only today).
+// newExplainAnalyzeReport builds a report with per-operator entries.
+// The SeedOperator (IndexSeek/KindScan) is attributed measured root rows and
+// wall-clock elapsed when present; other operators omit numeric actuals
+// (no fabrication when attribution is unavailable).
 func newExplainAnalyzeReport(plan *traversal.PhysicalPlan, rows int, elapsedMs float64) *ExplainAnalyzeReport {
 	return &ExplainAnalyzeReport{
 		Plan:         plan,
 		RowsReturned: rows,
 		ElapsedMs:    elapsedMs,
-		Operators:    collectOperatorActuals(plan),
+		Operators:    collectOperatorActuals(plan, rows, elapsedMs),
 	}
 }
 
-// collectOperatorActuals walks the physical plan in preorder and emits structure-only
-// operator entries (type + stable path id). Does not invent rows/elapsed numbers.
-func collectOperatorActuals(plan *traversal.PhysicalPlan) []OperatorActual {
+// collectOperatorActuals walks the physical plan in preorder and emits operator
+// entries (type + stable path id). Measured rows/elapsed are attached only to
+// the SeedOperator leaf when attribution is possible.
+func collectOperatorActuals(plan *traversal.PhysicalPlan, rows int, elapsedMs float64) []OperatorActual {
 	if plan == nil || plan.Root == nil {
 		return nil
 	}
+	seed := traversal.SeedOperator(plan)
 	out := make([]OperatorActual, 0, 8)
 	var walk func(op *traversal.PhysicalOperator, id string)
 	walk = func(op *traversal.PhysicalOperator, id string) {
 		if op == nil {
 			return
 		}
-		out = append(out, OperatorActual{
+		actual := OperatorActual{
 			OpType: string(op.Type),
 			ID:     id,
-		})
+		}
+		if seed != nil && op == seed {
+			r := rows
+			e := elapsedMs
+			actual.Rows = &r
+			actual.ElapsedMs = &e
+		}
+		out = append(out, actual)
 		for i, child := range op.Children {
 			childID := fmt.Sprintf("%s.%d", id, i)
 			walk(child, childID)
