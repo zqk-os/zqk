@@ -52,6 +52,11 @@ func parseListFlags(cmd *cobra.Command, proc *cli.Processor) (*ListFlags, Namesp
 		return nil, NamespaceQueryScope{}, err
 	}
 
+	// Object-specific: Apply --plan shorthand (priority_plan_ref) with fail-closed existence check
+	if err := applyPlanFilterFlag(cmd, proc, flags.Filters); err != nil {
+		return nil, NamespaceQueryScope{}, err
+	}
+
 	// Object-specific: Apply quiet profile filters (exclude terminal statuses)
 	applyQuietProfileFilters(cmd, flags.Filters)
 
@@ -105,6 +110,36 @@ func applyStatusFilterFlag(cmd *cobra.Command, filters map[string]any) error {
 	default:
 		filters[objects.FieldKeyStatus] = map[string]any{string(storage.OpIn): statuses}
 	}
+	return nil
+}
+
+const planFilterIDPrefix = "PRI-"
+
+// applyPlanFilterFlag translates --plan into filters["priority_plan_ref"] after
+// fail-closed validation: value must be a PRI-* ID and the priority plan must exist.
+func applyPlanFilterFlag(cmd *cobra.Command, proc *cli.Processor, filters map[string]any) error {
+	if cmd == nil || proc == nil || filters == nil || cmd.Flags().Lookup(bldr_cli_cmd_v1.FlagObjectListPlan) == nil {
+		return nil
+	}
+	raw, err := cmd.Flags().GetString(bldr_cli_cmd_v1.FlagObjectListPlan)
+	if err != nil {
+		return err
+	}
+	planID := strings.TrimSpace(raw)
+	if planID == emptyValue {
+		return nil
+	}
+	if !strings.HasPrefix(planID, planFilterIDPrefix) {
+		return errfmt.Errorf("invalid --plan value %q: expected a priority plan ID (%s*)", planID, planFilterIDPrefix)
+	}
+	_, err = proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), planID)
+	if err != nil {
+		if storage.IsObjectNotFound(err) {
+			return errfmt.Errorf("unknown --plan %s: priority plan not found", planID)
+		}
+		return errfmt.Errorf("failed to validate --plan %s: %w", planID, err)
+	}
+	filters[objects.FieldKeyPriorityPlanRef] = planID
 	return nil
 }
 

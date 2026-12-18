@@ -25,6 +25,8 @@ Examples:
   zqk list backlog_item --filter status=exploring
   # List by status shorthand (single or comma-separated)
   zqk list backlog_item --status originated,in_progress
+  # List backlog items for a priority plan
+  zqk list backlog_item --plan PRI-EXAMPLE-001
   # List a specific namespace
   zqk list team --namespace tenant:acme
   # List across namespaces
@@ -68,6 +70,7 @@ Flags:
       --limit int                     Pagination limit
       --namespace string              Restrict results to this namespace_id (when omitted, default kernel isolation applies)
       --offset int                    Pagination offset
+      --plan string                   Filter by priority_plan_ref (PRI-*); fail-closed if the plan ID is missing or unknown
       --sort-asc[=true|false]         Sort ascending (default: true) (default true)
       --sort-by string                Field to sort by
       --sort-desc[=true|false]        Sort descending (shorthand for --sort-asc=false)
