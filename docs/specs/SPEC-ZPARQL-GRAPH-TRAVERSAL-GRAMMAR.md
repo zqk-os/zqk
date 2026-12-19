@@ -90,9 +90,9 @@ is_null_expr
     = property_ref , "IS" , [ "NOT" ] , "NULL" ;
 
 comparison_op
-    = "=" | "!=" | "<" | "<=" | ">" | ">=" | "CONTAINS" | "IN" | "STARTS" , "WITH" | "ENDS" , "WITH" ;
+    = "=" | "!=" | "<" | "<=" | ">" | ">=" | "CONTAINS" | "IN" | "STARTS" , "WITH" | "ENDS" , "WITH" | "=~" ;
 
-(* CONTAINS, STARTS WITH, and ENDS WITH require string operands. *)
+(* CONTAINS, STARTS WITH, ENDS WITH, and =~ require string operands. =~ is a full-string match. *)
 
 exists_expr
     = "EXISTS" , "(" , path_pattern , ")" ;

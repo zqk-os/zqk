@@ -270,7 +270,7 @@ zparql> .explain-analyze json
 1. **Query Ingestion & Validation**:
    Inputs from arguments, files, or stdin are ingested. Input errors (missing argument, missing file, stream read failure) fail closed immediately with descriptive diagnostic messages.
 2. **Lexical Scanning & AST Generation**:
-   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, optional `OPTIONAL MATCH` hops, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, an optional `WITH` projection, projected return items, optional `LIMIT` / `OFFSET` / `SKIP` clauses, optional `UNION` arms, `UNWIND` of list literals, `MATCH` then `UNWIND`, `CONTAINS` substring predicates, `STARTS WITH` prefix predicates, `ENDS WITH` suffix predicates, `IS NULL` missing-or-null predicates, and `IS NOT NULL` present non-null predicates.
+   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, optional `OPTIONAL MATCH` hops, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, an optional `WITH` projection, projected return items, optional `LIMIT` / `OFFSET` / `SKIP` clauses, optional `UNION` arms, `UNWIND` of list literals, `MATCH` then `UNWIND`, `CONTAINS` substring predicates, `STARTS WITH` prefix predicates, `ENDS WITH` suffix predicates, `IS NULL` missing-or-null predicates, `IS NOT NULL` present non-null predicates, and `=~` regex predicates.
 3. **Selective Entity Indexing (`extractTargetKinds`)**:
    `extractTargetKinds` inspects the AST to identify referenced entity kinds (e.g. `goal`, `priority_plan`, `backlog_item`, `criteria`). If explicit kinds are matched, only those directories in `.zqk/process/` are scanned and loaded into `GraphIndex`, conserving I/O bandwidth and token budget. If wildcards are matched, core ontology kinds are indexed.
 4. **Relational Edge Derivation**:
@@ -390,6 +390,13 @@ RETURN g.id;
 ```sql
 MATCH (g:goal)
 WHERE g.id IS NOT NULL
+RETURN g.id;
+```
+
+`=~` in `WHERE` **MUST** keep rows whose string property matches the regular expression as a full-string match. Non-string operands, non-string properties, and invalid patterns fail closed.
+```sql
+MATCH (g:goal)
+WHERE g.id =~ "GOAL-STARTER.*"
 RETURN g.id;
 ```
 
