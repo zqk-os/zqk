@@ -78,7 +78,7 @@ boolean_expr
     = predicate , { ( "AND" | "OR" | "XOR" ) , predicate } ;
 
 predicate
-    = [ "NOT" ] , ( comparison_expr | is_null_expr | paren_boolean_expr | exists_expr ) ;
+    = [ "NOT" ] , ( comparison_expr | is_null_expr | is_empty_expr | paren_boolean_expr | exists_expr ) ;
 
 paren_boolean_expr
     = "(" , boolean_expr , ")" ;
@@ -88,6 +88,9 @@ comparison_expr
 
 is_null_expr
     = property_ref , "IS" , [ "NOT" ] , "NULL" ;
+
+is_empty_expr
+    = property_ref , "IS" , "EMPTY" ;
 
 comparison_op
     = "=" | "!=" | "<" | "<=" | ">" | ">=" | "CONTAINS" | "IN" | "STARTS" , "WITH" | "ENDS" , "WITH" | "=~" ;

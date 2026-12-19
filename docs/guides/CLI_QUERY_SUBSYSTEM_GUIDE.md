@@ -270,7 +270,7 @@ zparql> .explain-analyze json
 1. **Query Ingestion & Validation**:
    Inputs from arguments, files, or stdin are ingested. Input errors (missing argument, missing file, stream read failure) fail closed immediately with descriptive diagnostic messages.
 2. **Lexical Scanning & AST Generation**:
-   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, optional `OPTIONAL MATCH` hops, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, an optional `WITH` projection, projected return items, optional `LIMIT` / `OFFSET` / `SKIP` clauses, optional `UNION` arms, `UNWIND` of list literals, `MATCH` then `UNWIND`, `CONTAINS` substring predicates, `STARTS WITH` prefix predicates, `ENDS WITH` suffix predicates, `IS NULL` missing-or-null predicates, `IS NOT NULL` present non-null predicates, `=~` regex predicates, and `XOR` exclusive-or predicates.
+   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, optional `OPTIONAL MATCH` hops, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, an optional `WITH` projection, projected return items, optional `LIMIT` / `OFFSET` / `SKIP` clauses, optional `UNION` arms, `UNWIND` of list literals, `MATCH` then `UNWIND`, `CONTAINS` substring predicates, `STARTS WITH` prefix predicates, `ENDS WITH` suffix predicates, `IS NULL` missing-or-null predicates, `IS NOT NULL` present non-null predicates, `=~` regex predicates, `XOR` exclusive-or predicates, and `IS EMPTY` missing-null-or-empty predicates.
 3. **Selective Entity Indexing (`extractTargetKinds`)**:
    `extractTargetKinds` inspects the AST to identify referenced entity kinds (e.g. `goal`, `priority_plan`, `backlog_item`, `criteria`). If explicit kinds are matched, only those directories in `.zqk/process/` are scanned and loaded into `GraphIndex`, conserving I/O bandwidth and token budget. If wildcards are matched, core ontology kinds are indexed.
 4. **Relational Edge Derivation**:
@@ -404,6 +404,13 @@ RETURN g.id;
 ```sql
 MATCH (g:goal)
 WHERE g.status = "complete" XOR g.status = "archived"
+RETURN g.id;
+```
+
+`IS EMPTY` in `WHERE` **MUST** keep rows whose property is missing, null, or empty. Malformed `IS EMPTY` fails closed. `IS NOT EMPTY` is out of scope.
+```sql
+MATCH (g:goal)
+WHERE g.note IS EMPTY
 RETURN g.id;
 ```
 
