@@ -570,14 +570,15 @@ func (e *QueryExecutor) traverseEdge(startID string, edge EdgePattern) []string 
 		}
 
 		var neighbors []string
+		rel := hopRelation(edge.EdgeType)
 		switch edge.Direction {
 		case DirectionOutgoing:
-			neighbors = e.index.GetOutEdges(curr.id, edge.EdgeType)
+			neighbors = e.index.GetOutEdges(curr.id, rel)
 		case DirectionIncoming:
-			neighbors = e.index.GetInEdges(curr.id, edge.EdgeType)
+			neighbors = e.index.GetInEdges(curr.id, rel)
 		case DirectionUndirected:
-			out := e.index.GetOutEdges(curr.id, edge.EdgeType)
-			in := e.index.GetInEdges(curr.id, edge.EdgeType)
+			out := e.index.GetOutEdges(curr.id, rel)
+			in := e.index.GetInEdges(curr.id, rel)
 			combined := make(map[string]bool)
 			for _, n := range out {
 				combined[n] = true
