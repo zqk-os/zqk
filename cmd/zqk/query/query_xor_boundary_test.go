@@ -1,0 +1,22 @@
+package query
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/zqk-os/zqk/pkg/traversal"
+)
+
+// CLI/parser boundaries for XOR predicates
+// (BLI-1797700665877401000-58509cf1 / PRI-1797700671895504000-d6ad2fe9).
+
+func TestParseZPARQL_XorCLIBoundaries(t *testing.T) {
+	t.Run("trailing xor rejected", func(t *testing.T) {
+		_, err := traversal.ParseZPARQL(`MATCH (n) WHERE n.status = "complete" XOR RETURN n.id;`)
+		require.Error(t, err)
+	})
+	t.Run("missing right predicate rejected", func(t *testing.T) {
+		_, err := traversal.ParseZPARQL(`MATCH (n) WHERE n.id = "GOAL" XOR RETURN n.id;`)
+		require.Error(t, err)
+	})
+}
