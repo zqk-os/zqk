@@ -1229,12 +1229,17 @@ func (p *Parser) isNullPredicateStart() bool {
 
 func (p *Parser) parseIsNullExpr(prop PropertyRef) (Expr, error) {
 	p.advance()
+	op := OpIsNull
+	if p.current().Type == TokenNot {
+		p.advance()
+		op = OpIsNotNull
+	}
 	if _, err := p.expect(TokenNull, "NULL after IS"); err != nil {
 		return nil, err
 	}
 	return ComparisonExpr{
 		Property: prop,
-		Op:       OpIsNull,
+		Op:       op,
 		Value:    nil,
 	}, nil
 }

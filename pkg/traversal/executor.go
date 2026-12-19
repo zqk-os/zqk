@@ -933,6 +933,8 @@ func compareValues(actual any, op ComparisonOp, expected any) (bool, error) {
 		return compareStringAffix(actual, expected, OpEndsWith, strings.HasSuffix)
 	case OpIsNull:
 		return actual == nil, nil
+	case OpIsNotNull:
+		return actual != nil, nil
 	case OpIn:
 		// Expected should be a slice
 		switch expList := expected.(type) {
