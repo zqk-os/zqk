@@ -1165,6 +1165,12 @@ func (p *Parser) parsePredicate() (Expr, error) {
 	if err != nil {
 		return nil, err
 	}
+	if op == OpStartsWith {
+		if _, ok := val.(string); !ok {
+			return nil, fmt.Errorf("%s: line %d, column %d: %s requires a string prefix, got %T",
+				ErrCodeZPARQLSyntaxError, opTok.Line, opTok.Column, OpStartsWith, val)
+		}
+	}
 
 	return ComparisonExpr{
 		Property: prop,
