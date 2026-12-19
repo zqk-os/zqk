@@ -81,6 +81,9 @@ func StreamFrameToPortable(frame StreamFrame) (PortableFrame, error) {
 		if frame.Header.ElapsedMs != nil {
 			pf["elapsed_ms"] = *frame.Header.ElapsedMs
 		}
+		if len(frame.Header.Operators) > 0 {
+			pf["operators"] = frame.Header.Operators
+		}
 		return pf, nil
 	case FrameTypeChunk:
 		if frame.Chunk == nil {
@@ -143,6 +146,17 @@ func PortableFrameToStream(pf PortableFrame) (StreamFrame, error) {
 		if rawElapsed, ok := pf["elapsed_ms"]; ok && rawElapsed != nil {
 			elapsed := float64FromAny(rawElapsed)
 			hdr.ElapsedMs = &elapsed
+		}
+		if rawOps, ok := pf["operators"]; ok && rawOps != nil {
+			b, err := json.Marshal(rawOps)
+			if err != nil {
+				return StreamFrame{}, fmt.Errorf("%w: operators marshal: %v", ErrStreamInvalidFrame, err)
+			}
+			var ops []HeaderOperatorActual
+			if err := json.Unmarshal(b, &ops); err != nil {
+				return StreamFrame{}, fmt.Errorf("%w: operators decode: %v", ErrStreamInvalidFrame, err)
+			}
+			hdr.Operators = ops
 		}
 		return StreamFrame{Type: FrameTypeHeader, Header: hdr}, nil
 	case FrameTypeChunk:
