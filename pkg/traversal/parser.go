@@ -61,6 +61,7 @@ const (
 	TokenLte       // <=
 	TokenGt        // >
 	TokenGte       // >=
+	TokenRegex     // =~
 
 	// Keywords
 	TokenMatch
@@ -242,6 +243,10 @@ func (l *Lexer) NextToken() (Token, error) {
 
 	if ch == '=' {
 		l.advance()
+		if l.current() == '~' {
+			l.advance()
+			return Token{Type: TokenRegex, Value: "=~", Line: startLine, Column: startCol}, nil
+		}
 		if l.current() == '=' {
 			l.advance()
 		}
@@ -1266,6 +1271,8 @@ func (p *Parser) parseComparisonOp(opTok Token) (ComparisonOp, error) {
 		op = OpContains
 	case TokenIn:
 		op = OpIn
+	case TokenRegex:
+		op = OpRegex
 	default:
 		return "", fmt.Errorf("%s: line %d, column %d: expected comparison operator, got %q",
 			ErrCodeZPARQLSyntaxError, opTok.Line, opTok.Column, opTok.Value)
@@ -1301,7 +1308,7 @@ func (p *Parser) parseWithPredicate(keyword string, op ComparisonOp) (Comparison
 }
 
 func requiresStringOperand(op ComparisonOp) bool {
-	return op == OpContains || op == OpStartsWith || op == OpEndsWith
+	return op == OpContains || op == OpStartsWith || op == OpEndsWith || op == OpRegex
 }
 
 func (p *Parser) parsePropertyRef() (PropertyRef, error) {

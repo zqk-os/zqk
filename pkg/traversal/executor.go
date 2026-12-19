@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -931,6 +932,8 @@ func compareValues(actual any, op ComparisonOp, expected any) (bool, error) {
 		return compareStringAffix(actual, expected, OpStartsWith, strings.HasPrefix)
 	case OpEndsWith:
 		return compareStringAffix(actual, expected, OpEndsWith, strings.HasSuffix)
+	case OpRegex:
+		return compareRegex(actual, expected)
 	case OpIsNull:
 		return actual == nil, nil
 	case OpIsNotNull:
@@ -969,6 +972,19 @@ func compareStringAffix(actual, expected any, op ComparisonOp, match func(string
 		return false, fmt.Errorf("%s requires string operands", op)
 	}
 	return match(actualStr, expectedStr), nil
+}
+
+func compareRegex(actual, expected any) (bool, error) {
+	actualStr, actualOK := actual.(string)
+	expectedStr, expectedOK := expected.(string)
+	if !actualOK || !expectedOK {
+		return false, fmt.Errorf("%s requires string operands", OpRegex)
+	}
+	re, err := regexp.Compile("^(?:" + expectedStr + ")$")
+	if err != nil {
+		return false, fmt.Errorf("%s invalid pattern: %w", OpRegex, err)
+	}
+	return re.MatchString(actualStr), nil
 }
 
 func valuesEqual(a, b any) bool {

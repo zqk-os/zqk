@@ -47,6 +47,7 @@ const (
 	OpEndsWith   ComparisonOp = "ENDS WITH"
 	OpIsNull     ComparisonOp = "IS NULL"
 	OpIsNotNull  ComparisonOp = "IS NOT NULL"
+	OpRegex      ComparisonOp = "=~"
 )
 
 // PropertyRef references variable.field.
