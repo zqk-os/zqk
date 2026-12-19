@@ -515,6 +515,11 @@ func (p *Parser) parseUnwindQuery() (*QueryAST, error) {
 		return nil, fmt.Errorf("%s: line %d, column %d: UNWIND requires a list literal",
 			ErrCodeZPARQLSyntaxError, cur.Line, cur.Column)
 	}
+	if len(list) == 0 {
+		cur := p.current()
+		return nil, fmt.Errorf("%s: line %d, column %d: UNWIND requires a non-empty list literal",
+			ErrCodeZPARQLSyntaxError, cur.Line, cur.Column)
+	}
 	if _, err := p.expect(TokenAs, "AS after UNWIND list"); err != nil {
 		return nil, err
 	}
