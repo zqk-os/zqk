@@ -146,6 +146,8 @@ const (
 	OpEdgeExpand OperatorType = "EdgeExpand"
 	OpFilter     OperatorType = "Filter"
 	OpProject    OperatorType = "Project"
+	OpSort       OperatorType = "Sort"
+	OpLimit      OperatorType = "Limit"
 )
 
 // PhysicalOperator represents an individual executable step in a query plan.
@@ -165,9 +167,11 @@ type PhysicalPlan struct {
 	IndexSeekUsed bool              `json:"index_seek_used"`
 	PushdownDone  bool              `json:"pushdown_done"`
 	// Runtime seed metrics recorded by QueryExecutor (not serialized).
-	SeedInspections int  `json:"-"`
-	SeedCandidates  int  `json:"-"`
-	SeedMetricsSet  bool `json:"-"`
+	SeedInspections int     `json:"-"`
+	SeedCandidates  int     `json:"-"`
+	SeedElapsedMs   float64 `json:"-"`
+	SeedMetricsSet  bool    `json:"-"`
+	SeedElapsedSet  bool    `json:"-"`
 	// Runtime WHERE filter binding counts recorded by QueryExecutor (not serialized).
 	FilterInput      int     `json:"-"`
 	FilterOutput     int     `json:"-"`
@@ -182,6 +186,14 @@ type PhysicalPlan struct {
 	ExpandOutput     int     `json:"-"`
 	ExpandElapsedMs  float64 `json:"-"`
 	ExpandMetricsSet bool    `json:"-"`
+	// Runtime ORDER BY sort counts recorded by QueryExecutor (not serialized).
+	SortOutput     int     `json:"-"`
+	SortElapsedMs  float64 `json:"-"`
+	SortMetricsSet bool    `json:"-"`
+	// Runtime LIMIT/OFFSET slice counts recorded by QueryExecutor (not serialized).
+	LimitOutput     int     `json:"-"`
+	LimitElapsedMs  float64 `json:"-"`
+	LimitMetricsSet bool    `json:"-"`
 }
 
 // QuerySpec specifies graph query parameters for planning.
@@ -276,20 +288,56 @@ func (p *QueryPlanner) PlanAST(ast *QueryAST) (*PhysicalPlan, error) {
 	spec, ok := querySpecFromPathPattern(pattern)
 	if !ok {
 		// Wildcard / unbound seed: KindScan without kind pushdown (full index walk).
-		return wrapProjection(wrapResidualFilter(&PhysicalPlan{
+		return wrapLimit(wrapSort(wrapProjection(wrapResidualFilter(&PhysicalPlan{
 			Root: &PhysicalOperator{
 				Type:         OpKindScan,
 				CostEstimate: 100,
 			},
 			TotalCost:    100,
 			PushdownDone: false,
-		}, ast.Where), ast.Returns), nil
+		}, ast.Where), ast.Returns), ast.OrderBy), ast.Limit, ast.Offset), nil
 	}
 	plan, err := p.Plan(spec)
 	if err != nil {
 		return nil, err
 	}
-	return wrapProjection(wrapResidualFilter(plan, ast.Where), ast.Returns), nil
+	return wrapLimit(wrapSort(wrapProjection(wrapResidualFilter(plan, ast.Where), ast.Returns), ast.OrderBy), ast.Limit, ast.Offset), nil
+}
+
+const (
+	wrapCostEstimate     = 1
+	predicateOrderBy     = "ORDER BY"
+	predicateReturn      = "RETURN"
+	predicateWhereResid  = "WHERE residual"
+	predicateLimitOffset = "LIMIT/OFFSET"
+)
+
+// wrapUnary places op above the current plan root and adds wrapCostEstimate.
+func wrapUnary(plan *PhysicalPlan, op OperatorType, predicate string) *PhysicalPlan {
+	plan.Root = &PhysicalOperator{
+		Type:         op,
+		Predicate:    predicate,
+		CostEstimate: wrapCostEstimate,
+		Children:     []*PhysicalOperator{plan.Root},
+	}
+	plan.TotalCost += wrapCostEstimate
+	return plan
+}
+
+// wrapLimit places a Limit above Sort/Project/Filter/scan when LIMIT or OFFSET is present.
+func wrapLimit(plan *PhysicalPlan, limit, offset int) *PhysicalPlan {
+	if plan == nil || plan.Root == nil || (limit <= 0 && offset <= 0) {
+		return plan
+	}
+	return wrapUnary(plan, OpLimit, predicateLimitOffset)
+}
+
+// wrapSort places a Sort above Project/Filter/scan when ORDER BY is present.
+func wrapSort(plan *PhysicalPlan, orderBy []OrderByItem) *PhysicalPlan {
+	if plan == nil || plan.Root == nil || len(orderBy) == 0 {
+		return plan
+	}
+	return wrapUnary(plan, OpSort, predicateOrderBy)
 }
 
 // wrapProjection places a Project above residual Filter/scan when RETURN is present.
@@ -297,14 +345,7 @@ func wrapProjection(plan *PhysicalPlan, returns []ProjectionItem) *PhysicalPlan 
 	if plan == nil || plan.Root == nil || len(returns) == 0 {
 		return plan
 	}
-	plan.Root = &PhysicalOperator{
-		Type:         OpProject,
-		Predicate:    "RETURN",
-		CostEstimate: 1,
-		Children:     []*PhysicalOperator{plan.Root},
-	}
-	plan.TotalCost += 1
-	return plan
+	return wrapUnary(plan, OpProject, predicateReturn)
 }
 
 // wrapResidualFilter places a Filter above the scan/expand tree when residual
@@ -313,23 +354,16 @@ func wrapResidualFilter(plan *PhysicalPlan, where Expr) *PhysicalPlan {
 	if plan == nil || plan.Root == nil || where == nil {
 		return plan
 	}
-	plan.Root = &PhysicalOperator{
-		Type:         OpFilter,
-		Predicate:    "WHERE residual",
-		CostEstimate: 1,
-		Children:     []*PhysicalOperator{plan.Root},
-	}
-	plan.TotalCost += 1
-	return plan
+	return wrapUnary(plan, OpFilter, predicateWhereResid)
 }
 
-// PlanScanRoot returns the physical operator under Project/Filter wrappers.
+// PlanScanRoot returns the physical operator under Limit/Sort/Project/Filter wrappers.
 func PlanScanRoot(plan *PhysicalPlan) *PhysicalOperator {
 	if plan == nil || plan.Root == nil {
 		return nil
 	}
 	op := plan.Root
-	for op != nil && (op.Type == OpProject || op.Type == OpFilter) && len(op.Children) > 0 && op.Children[0] != nil {
+	for op != nil && (op.Type == OpLimit || op.Type == OpSort || op.Type == OpProject || op.Type == OpFilter) && len(op.Children) > 0 && op.Children[0] != nil {
 		op = op.Children[0]
 	}
 	return op
