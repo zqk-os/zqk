@@ -87,7 +87,7 @@ comparison_expr
     = property_ref , comparison_op , literal ;
 
 is_null_expr
-    = property_ref , "IS" , "NULL" ;
+    = property_ref , "IS" , [ "NOT" ] , "NULL" ;
 
 comparison_op
     = "=" | "!=" | "<" | "<=" | ">" | ">=" | "CONTAINS" | "IN" | "STARTS" , "WITH" | "ENDS" , "WITH" ;

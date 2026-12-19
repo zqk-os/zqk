@@ -270,7 +270,7 @@ zparql> .explain-analyze json
 1. **Query Ingestion & Validation**:
    Inputs from arguments, files, or stdin are ingested. Input errors (missing argument, missing file, stream read failure) fail closed immediately with descriptive diagnostic messages.
 2. **Lexical Scanning & AST Generation**:
-   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, optional `OPTIONAL MATCH` hops, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, an optional `WITH` projection, projected return items, optional `LIMIT` / `OFFSET` / `SKIP` clauses, optional `UNION` arms, `UNWIND` of list literals, `MATCH` then `UNWIND`, `CONTAINS` substring predicates, `STARTS WITH` prefix predicates, `ENDS WITH` suffix predicates, and `IS NULL` missing-or-null predicates.
+   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, optional `OPTIONAL MATCH` hops, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, an optional `WITH` projection, projected return items, optional `LIMIT` / `OFFSET` / `SKIP` clauses, optional `UNION` arms, `UNWIND` of list literals, `MATCH` then `UNWIND`, `CONTAINS` substring predicates, `STARTS WITH` prefix predicates, `ENDS WITH` suffix predicates, `IS NULL` missing-or-null predicates, and `IS NOT NULL` present non-null predicates.
 3. **Selective Entity Indexing (`extractTargetKinds`)**:
    `extractTargetKinds` inspects the AST to identify referenced entity kinds (e.g. `goal`, `priority_plan`, `backlog_item`, `criteria`). If explicit kinds are matched, only those directories in `.zqk/process/` are scanned and loaded into `GraphIndex`, conserving I/O bandwidth and token budget. If wildcards are matched, core ontology kinds are indexed.
 4. **Relational Edge Derivation**:
@@ -379,10 +379,17 @@ WHERE g.id CONTAINS "STARTER"
 RETURN g.id;
 ```
 
-`IS NULL` in `WHERE` **MUST** keep rows whose property is missing or null. Malformed `IS NULL` fails closed. `IS NOT NULL` is out of scope.
+`IS NULL` in `WHERE` **MUST** keep rows whose property is missing or null. Malformed `IS NULL` fails closed.
 ```sql
 MATCH (g:goal)
 WHERE g.note IS NULL
+RETURN g.id;
+```
+
+`IS NOT NULL` in `WHERE` **MUST** keep rows whose property is present and non-null. Malformed `IS NOT NULL` fails closed.
+```sql
+MATCH (g:goal)
+WHERE g.id IS NOT NULL
 RETURN g.id;
 ```
 
