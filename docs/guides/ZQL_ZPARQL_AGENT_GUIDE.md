@@ -22,6 +22,8 @@ Conforming to `SPEC-ZPARQL-GRAPH-TRAVERSAL-GRAMMAR`. Execution MUST compile each
 ```zparql
 MATCH path_pattern [, path_pattern ...]
 [WHERE boolean_expression]
+[OPTIONAL MATCH path_pattern [, path_pattern ...]]
+[WHERE boolean_expression]
 [WITH projection [, projection ...]]
 RETURN [DISTINCT] projection [, projection ...]
 [ORDER BY property [ASC | DESC]]
