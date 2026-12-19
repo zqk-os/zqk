@@ -326,17 +326,17 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 	e.lastFilterInput = 0
 	e.lastFilterOutput = 0
 	e.lastFilterElapsedMs = 0
-	filterStart := time.Now()
-	filteredBindings, err := e.filterBindings(ctx, allBindings, ast.Where)
+	optionalBindings, err := e.applyOptionalPatterns(ctx, allBindings, ast.OptionalPatterns)
 	if err != nil {
 		return nil, err
 	}
-	filteredBindings, err = e.applyOptionalPatterns(ctx, filteredBindings, ast.OptionalPatterns)
+	filterStart := time.Now()
+	filteredBindings, err := e.filterBindings(ctx, optionalBindings, ast.Where)
 	if err != nil {
 		return nil, err
 	}
 	if ast.Where != nil {
-		e.lastFilterInput = len(allBindings)
+		e.lastFilterInput = len(optionalBindings)
 		e.lastFilterOutput = len(filteredBindings)
 		e.lastFilterElapsedMs = float64(time.Since(filterStart).Microseconds()) / 1000.0
 		e.lastFilterSet = true
