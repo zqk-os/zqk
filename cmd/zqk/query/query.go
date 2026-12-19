@@ -215,18 +215,25 @@ func runQuery(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+func collectPatternKinds(patterns []traversal.PathPattern, kindsSet map[string]struct{}) bool {
+	for _, p := range patterns {
+		for _, node := range p.Nodes {
+			if node.Kind == "" {
+				return false
+			}
+			kindsSet[node.Kind] = struct{}{}
+		}
+	}
+	return true
+}
+
 func extractTargetKinds(ast *traversal.QueryAST) []string {
 	if ast == nil || len(ast.Patterns) == 0 {
 		return nil
 	}
 	kindsSet := make(map[string]struct{})
-	for _, p := range ast.Patterns {
-		for _, node := range p.Nodes {
-			if node.Kind == "" {
-				return nil // Wildcard match requires scanning all kinds
-			}
-			kindsSet[node.Kind] = struct{}{}
-		}
+	if !collectPatternKinds(ast.Patterns, kindsSet) || !collectPatternKinds(ast.OptionalPatterns, kindsSet) {
+		return nil // Wildcard match requires scanning all kinds
 	}
 	var res []string
 	for k := range kindsSet {
@@ -252,12 +259,8 @@ var defaultQueryKinds = []string{
 	kindnames.TechnicalDebt,
 }
 
-func extractExplicitKinds(ast *traversal.QueryAST) []string {
-	if ast == nil || len(ast.Patterns) == 0 {
-		return nil
-	}
-	kindsSet := make(map[string]struct{})
-	for _, p := range ast.Patterns {
+func collectExplicitPatternKinds(patterns []traversal.PathPattern, kindsSet map[string]struct{}) {
+	for _, p := range patterns {
 		for _, node := range p.Nodes {
 			if node.Kind == "" {
 				continue
@@ -265,6 +268,15 @@ func extractExplicitKinds(ast *traversal.QueryAST) []string {
 			kindsSet[node.Kind] = struct{}{}
 		}
 	}
+}
+
+func extractExplicitKinds(ast *traversal.QueryAST) []string {
+	if ast == nil || len(ast.Patterns) == 0 {
+		return nil
+	}
+	kindsSet := make(map[string]struct{})
+	collectExplicitPatternKinds(ast.Patterns, kindsSet)
+	collectExplicitPatternKinds(ast.OptionalPatterns, kindsSet)
 	if len(kindsSet) == 0 {
 		return nil
 	}
