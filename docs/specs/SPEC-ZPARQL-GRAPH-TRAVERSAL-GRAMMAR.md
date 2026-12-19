@@ -75,7 +75,7 @@ where_clause
     = "WHERE" , boolean_expr ;
 
 boolean_expr
-    = predicate , { ( "AND" | "OR" ) , predicate } ;
+    = predicate , { ( "AND" | "OR" | "XOR" ) , predicate } ;
 
 predicate
     = [ "NOT" ] , ( comparison_expr | is_null_expr | paren_boolean_expr | exists_expr ) ;

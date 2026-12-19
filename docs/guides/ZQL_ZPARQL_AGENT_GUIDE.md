@@ -61,7 +61,7 @@ Supports binary comparisons and boolean logic:
 - Regex matching: `=~` (full-string match; string operands only; invalid patterns and non-string operands fail closed)
 - Null checks: `IS NULL`, `IS NOT NULL`
 - Set inclusion: `IN ["val1", "val2"]`
-- Logical composition: `AND`, `OR`, `NOT`, `(...)`
+- Logical composition: `AND`, `OR`, `XOR`, `NOT`, `(...)`
 
 ### 2.4 Projections & Aggregates
 
