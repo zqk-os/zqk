@@ -165,9 +165,11 @@ type PhysicalPlan struct {
 	IndexSeekUsed bool              `json:"index_seek_used"`
 	PushdownDone  bool              `json:"pushdown_done"`
 	// Runtime seed metrics recorded by QueryExecutor (not serialized).
-	SeedInspections int  `json:"-"`
-	SeedCandidates  int  `json:"-"`
-	SeedMetricsSet  bool `json:"-"`
+	SeedInspections int     `json:"-"`
+	SeedCandidates  int     `json:"-"`
+	SeedElapsedMs   float64 `json:"-"`
+	SeedMetricsSet  bool    `json:"-"`
+	SeedElapsedSet  bool    `json:"-"`
 	// Runtime WHERE filter binding counts recorded by QueryExecutor (not serialized).
 	FilterInput      int     `json:"-"`
 	FilterOutput     int     `json:"-"`
