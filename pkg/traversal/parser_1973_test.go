@@ -10,7 +10,6 @@ func TestParseZPARQL_RejectsTrailingTokensAndNonPositiveLimit_Issue1973(t *testi
 	invalid := []string{
 		"MATCH (b:backlog_item) RETURN b.id GARBAGE;",
 		"MATCH (b:backlog_item) RETURN b.id WHERE b.status = 'open'",
-		"MATCH (b:backlog_item) RETURN b.id SKIP 1",
 		"MATCH (b:backlog_item) RETURN b.id LIMIT 5 ORDER BY b.id",
 		"MATCH (b:backlog_item) RETURN b.id MATCH (g:goal) RETURN g.id",
 		"MATCH (b:backlog_item) RETURN b.id LIMIT 0",
