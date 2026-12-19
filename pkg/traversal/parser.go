@@ -551,23 +551,19 @@ func (p *Parser) Parse() (*QueryAST, error) {
 		}
 	}
 
-	// Optional LIMIT and OFFSET
-	if p.current().Type == TokenLimit {
-		p.advance()
-		numTok, err := p.expect(TokenNumber, "integer limit")
-		if err != nil {
-			return nil, err
-		}
-		lim, convErr := strconv.Atoi(numTok.Value)
-		if convErr != nil || lim <= 0 {
-			return nil, fmt.Errorf("%s: line %d, column %d: LIMIT must be a positive integer (>= 1), found %q",
-				ErrCodeZPARQLSyntaxError, numTok.Line, numTok.Column, numTok.Value)
-		}
-		ast.Limit = lim
+	// Optional LIMIT and OFFSET in either order
+	if err := p.parseOptionalLimit(ast); err != nil {
+		return nil, err
 	}
 
 	if err := p.parseOptionalOffset(ast); err != nil {
 		return nil, err
+	}
+
+	if ast.Limit == 0 {
+		if err := p.parseOptionalLimit(ast); err != nil {
+			return nil, err
+		}
 	}
 
 	// Optional trailing semicolon
@@ -591,6 +587,24 @@ func (p *Parser) Parse() (*QueryAST, error) {
 	}
 
 	return ast, nil
+}
+
+func (p *Parser) parseOptionalLimit(ast *QueryAST) error {
+	if p.current().Type != TokenLimit {
+		return nil
+	}
+	p.advance()
+	numTok, err := p.expect(TokenNumber, "integer limit")
+	if err != nil {
+		return err
+	}
+	lim, convErr := strconv.Atoi(numTok.Value)
+	if convErr != nil || lim <= 0 {
+		return fmt.Errorf("%s: line %d, column %d: LIMIT must be a positive integer (>= 1), found %q",
+			ErrCodeZPARQLSyntaxError, numTok.Line, numTok.Column, numTok.Value)
+	}
+	ast.Limit = lim
+	return nil
 }
 
 func (p *Parser) parseOptionalOffset(ast *QueryAST) error {
