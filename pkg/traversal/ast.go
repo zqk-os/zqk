@@ -110,6 +110,7 @@ type QueryAST struct {
 	Type     string           `json:"type"`
 	Patterns []PathPattern    `json:"patterns"`
 	Where    Expr             `json:"where,omitempty"`
+	With     []ProjectionItem `json:"with,omitempty"`
 	Returns  []ProjectionItem `json:"returns"`
 	OrderBy  []OrderByItem    `json:"order_by,omitempty"`
 	Limit    int              `json:"limit,omitempty"`

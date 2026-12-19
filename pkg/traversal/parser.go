@@ -54,6 +54,7 @@ const (
 	TokenMatch
 	TokenWhere
 	TokenReturn
+	TokenWith
 	TokenDistinct
 	TokenOrderBy
 	TokenAsc
@@ -355,6 +356,8 @@ func (l *Lexer) scanIdent() (Token, error) {
 		tokenType = TokenWhere
 	case "RETURN":
 		tokenType = TokenReturn
+	case "WITH":
+		tokenType = TokenWith
 	case "DISTINCT":
 		tokenType = TokenDistinct
 	case "ORDER":
@@ -500,6 +503,10 @@ func (p *Parser) Parse() (*QueryAST, error) {
 		ast.Where = whereExpr
 	}
 
+	if err := p.parseOptionalWith(ast); err != nil {
+		return nil, err
+	}
+
 	// Mandatory RETURN clause
 	if p.current().Type != TokenReturn {
 		return nil, fmt.Errorf("%s: line %d, column %d: expected RETURN clause, found %q",
@@ -577,16 +584,73 @@ func (p *Parser) Parse() (*QueryAST, error) {
 			ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)
 	}
 
-	// Validate projections are bound
-	for _, ret := range ast.Returns {
-		checkVar := ret.Variable
-		if checkVar != "" && !p.boundVars[checkVar] {
-			return nil, fmt.Errorf("%s: variable %q in RETURN was never bound in MATCH",
-				ErrCodeZPARQLUndefinedProjection, checkVar)
-		}
+	if err := p.validateBoundProjections(ast); err != nil {
+		return nil, err
 	}
 
 	return ast, nil
+}
+
+func (p *Parser) parseOptionalWith(ast *QueryAST) error {
+	if p.current().Type != TokenWith {
+		return nil
+	}
+	p.advance()
+	items, err := p.parseProjectionList()
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if item.Variable != "" && !p.boundVars[item.Variable] {
+			return fmt.Errorf("%s: variable %q in WITH was never bound in MATCH",
+				ErrCodeZPARQLUndefinedProjection, item.Variable)
+		}
+	}
+	ast.With = items
+	p.boundVars = reboundWithVars(items)
+	return nil
+}
+
+func reboundWithVars(items []ProjectionItem) map[string]bool {
+	bound := make(map[string]bool, len(items))
+	for _, item := range items {
+		name := item.Variable
+		if item.Alias != "" {
+			name = item.Alias
+		}
+		if name != "" {
+			bound[name] = true
+		}
+	}
+	return bound
+}
+
+func (p *Parser) parseProjectionList() ([]ProjectionItem, error) {
+	items := make([]ProjectionItem, 0)
+	for {
+		proj, err := p.parseProjectionItem()
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, proj)
+		if p.current().Type == TokenComma {
+			p.advance()
+			continue
+		}
+		break
+	}
+	return items, nil
+}
+
+func (p *Parser) validateBoundProjections(ast *QueryAST) error {
+	for _, ret := range ast.Returns {
+		checkVar := ret.Variable
+		if checkVar != "" && !p.boundVars[checkVar] {
+			return fmt.Errorf("%s: variable %q in RETURN was never bound in MATCH",
+				ErrCodeZPARQLUndefinedProjection, checkVar)
+		}
+	}
+	return nil
 }
 
 func (p *Parser) parseOptionalLimit(ast *QueryAST) error {
