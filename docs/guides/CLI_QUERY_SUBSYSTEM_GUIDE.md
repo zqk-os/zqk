@@ -270,7 +270,7 @@ zparql> .explain-analyze json
 1. **Query Ingestion & Validation**:
    Inputs from arguments, files, or stdin are ingested. Input errors (missing argument, missing file, stream read failure) fail closed immediately with descriptive diagnostic messages.
 2. **Lexical Scanning & AST Generation**:
-   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, projected return items, and optional `LIMIT` / `OFFSET` clauses.
+   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, projected return items, and optional `LIMIT` / `OFFSET` / `SKIP` clauses.
 3. **Selective Entity Indexing (`extractTargetKinds`)**:
    `extractTargetKinds` inspects the AST to identify referenced entity kinds (e.g. `goal`, `priority_plan`, `backlog_item`, `criteria`). If explicit kinds are matched, only those directories in `.zqk/process/` are scanned and loaded into `GraphIndex`, conserving I/O bandwidth and token budget. If wildcards are matched, core ontology kinds are indexed.
 4. **Relational Edge Derivation**:
@@ -281,7 +281,7 @@ zparql> .explain-analyze json
 5. **QueryPlanner Physical Planning (mandatory)**:
    The AST is compiled by `QueryPlanner` into a `PhysicalPlan` selecting `IndexSeek` or `KindScan`, applying predicate pushdown, and wiring `EdgeExpand` hops under cycle/depth guards (`SPEC-ZPARQL-QUERY-PLANNER`, `SPEC-ZPARQL-INDEXED-QUERY-PLANNER`).
 6. **Plan Execution & Projection**:
-   The executor/traversal engine runs the physical plan, projects attributes, sorts by `ORDER BY`, and slices `LIMIT` / `OFFSET`.
+   The executor/traversal engine runs the physical plan, projects attributes, sorts by `ORDER BY`, and slices `LIMIT` / `OFFSET` (`SKIP` aliases `OFFSET`).
 7. **Presentation & Formatting**:
    Results are rendered in the requested format (`table`, `json`, `visual`).
 
@@ -332,13 +332,13 @@ WHERE b.status == 'planned'
 RETURN count(*);
 ```
 
-### 6. LIMIT and OFFSET
-`LIMIT` is optional. `OFFSET` **MUST** parse with or without `LIMIT` and skip that many leading rows after `ORDER BY`. Negative `OFFSET` fails closed.
+### 6. LIMIT, OFFSET, and SKIP
+`LIMIT` is optional. `OFFSET` **MUST** parse with or without `LIMIT` and skip that many leading rows after `ORDER BY`. `SKIP` **MUST** parse as an `OFFSET` alias, including `LIMIT n SKIP m`. Negative `OFFSET` or `SKIP` fails closed.
 ```sql
 MATCH (b:backlog_item)
 RETURN b.id
 ORDER BY b.id
-OFFSET 10;
+SKIP 10;
 ```
 
 ---
