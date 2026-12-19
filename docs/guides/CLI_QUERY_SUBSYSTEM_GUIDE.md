@@ -270,7 +270,7 @@ zparql> .explain-analyze json
 1. **Query Ingestion & Validation**:
    Inputs from arguments, files, or stdin are ingested. Input errors (missing argument, missing file, stream read failure) fail closed immediately with descriptive diagnostic messages.
 2. **Lexical Scanning & AST Generation**:
-   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, optional `OPTIONAL MATCH` hops, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, an optional `WITH` projection, projected return items, optional `LIMIT` / `OFFSET` / `SKIP` clauses, optional `UNION` arms, `UNWIND` of list literals, `MATCH` then `UNWIND`, `CONTAINS` substring predicates, `STARTS WITH` prefix predicates, `ENDS WITH` suffix predicates, `IS NULL` missing-or-null predicates, `IS NOT NULL` present non-null predicates, `=~` regex predicates, `XOR` exclusive-or predicates, and `IS EMPTY` missing-null-or-empty predicates.
+   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, optional `OPTIONAL MATCH` hops, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, an optional `WITH` projection, projected return items, optional `LIMIT` / `OFFSET` / `SKIP` clauses, optional `UNION` arms, `UNWIND` of list literals, `MATCH` then `UNWIND`, `UNWIND` then `MATCH`, `CONTAINS` substring predicates, `STARTS WITH` prefix predicates, `ENDS WITH` suffix predicates, `IS NULL` missing-or-null predicates, `IS NOT NULL` present non-null predicates, `=~` regex predicates, `XOR` exclusive-or predicates, and `IS EMPTY` missing-null-or-empty predicates.
 3. **Selective Entity Indexing (`extractTargetKinds`)**:
    `extractTargetKinds` inspects the AST to identify referenced entity kinds (e.g. `goal`, `priority_plan`, `backlog_item`, `criteria`). If explicit kinds are matched, only those directories in `.zqk/process/` are scanned and loaded into `GraphIndex`, conserving I/O bandwidth and token budget. If wildcards are matched, core ontology kinds are indexed.
 4. **Relational Edge Derivation**:
@@ -347,7 +347,7 @@ MATCH (r:requirement)
 RETURN r.id AS id;
 ```
 
-`UNWIND` of a list literal **MUST** bind each element to a variable for `RETURN`. Empty or non-list `UNWIND` inputs fail closed. `MATCH` followed by `UNWIND` **MUST** bind each list element onto the MATCH rows. `UNWIND` of collected MATCH lists is out of scope.
+`UNWIND` of a list literal **MUST** bind each element to a variable for `RETURN`. Empty or non-list `UNWIND` inputs fail closed. `MATCH` followed by `UNWIND` **MUST** bind each list element onto the MATCH rows. `UNWIND` followed by `MATCH` **MUST** bind each list element onto the MATCH rows. `UNWIND` of collected MATCH lists is out of scope.
 ```sql
 UNWIND ["alpha", "beta"] AS x
 RETURN x;
@@ -356,6 +356,11 @@ RETURN x;
 MATCH (g:goal)
 UNWIND ["alpha", "beta"] AS x
 RETURN g.id, x;
+```
+```sql
+UNWIND ["alpha", "beta"] AS x
+MATCH (g:goal)
+RETURN x, g.id;
 ```
 
 `STARTS WITH` in `WHERE` **MUST** keep rows whose string property prefix matches. Non-string or malformed `STARTS WITH` fails closed.

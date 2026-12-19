@@ -37,7 +37,7 @@ unwind_clause
     = "UNWIND" , list_literal , "AS" , variable_name ;
 
 unwind_query
-    = "UNWIND" , list_literal , "AS" , variable_name , return_clause , [ order_by_clause ] , [ pagination_clause ] ;
+    = "UNWIND" , list_literal , "AS" , variable_name , ( return_clause | match_clause , [ where_clause ] , { optional_match_clause } , [ where_clause ] , [ with_clause ] , return_clause ) , [ order_by_clause ] , [ pagination_clause ] ;
 
 (* --- Pattern Matching Clause --- *)
 match_clause
