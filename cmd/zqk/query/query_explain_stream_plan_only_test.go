@@ -80,18 +80,28 @@ func TestStreamExplainPlanOnly_OmitsChunksWhenIndexWouldMatch(t *testing.T) {
 	require.False(t, hasElapsed, "plan-only stream explain omits analyze elapsed_ms")
 }
 
-func TestQueryCmd_ExplainStreamPlanOnlyOmitsResultChunks(t *testing.T) {
+func withIsolatedQueryCLI(t *testing.T) {
+	t.Helper()
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { require.NoError(t, storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil))) })
 	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
+}
 
+func executeIsolatedQueryCLI(t *testing.T, args ...string) *bytes.Buffer {
+	t.Helper()
+	withIsolatedQueryCLI(t)
 	cmd := NewQueryCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	cmd.SetArgs([]string{"--explain", "--format", "stream", streamExplainPlanOnlyQuery})
+	buf := &bytes.Buffer{}
+	cmd.SetOut(buf)
+	cmd.SetArgs(args)
 	require.NoError(t, cmd.Execute())
+	return buf
+}
 
+func assertPlanOnlyStreamExplain(t *testing.T, format string) {
+	t.Helper()
+	buf := executeIsolatedQueryCLI(t, "--explain", "--format", format, streamExplainPlanOnlyQuery)
 	frames := decodeStreamExplainFrames(t, buf.String())
 	require.GreaterOrEqual(t, len(frames), 2)
 	require.Equal(t, "header", frames[0]["frame_type"])
@@ -100,22 +110,13 @@ func TestQueryCmd_ExplainStreamPlanOnlyOmitsResultChunks(t *testing.T) {
 	require.NotContains(t, buf.String(), `"frame_type":"chunk"`)
 	_, hasPlan := frames[0]["physical_plan"]
 	require.True(t, hasPlan)
-	require.NoError(t, VerifyPortableStream(&buf))
+	require.NoError(t, VerifyPortableStream(buf))
+}
+
+func TestQueryCmd_ExplainStreamPlanOnlyOmitsResultChunks(t *testing.T) {
+	assertPlanOnlyStreamExplain(t, "stream")
 }
 
 func TestQueryCmd_ExplainEnvelopePlanOnlyOmitsResultChunks(t *testing.T) {
-	tmpDir := t.TempDir()
-	t.Cleanup(func() { require.NoError(t, storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil))) })
-	t.Setenv("ZQK_PROJECT_ROOT", "")
-	t.Setenv("ZQK_TEST_ROOT", tmpDir)
-
-	cmd := NewQueryCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	cmd.SetArgs([]string{"--explain", "--format", "envelope", streamExplainPlanOnlyQuery})
-	require.NoError(t, cmd.Execute())
-
-	require.NotContains(t, buf.String(), `"frame_type":"chunk"`)
-	require.Contains(t, buf.String(), `"physical_plan"`)
-	require.NoError(t, VerifyPortableStream(&buf))
+	assertPlanOnlyStreamExplain(t, "envelope")
 }
