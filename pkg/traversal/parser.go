@@ -52,6 +52,7 @@ const (
 
 	// Keywords
 	TokenMatch
+	TokenOptional
 	TokenWhere
 	TokenReturn
 	TokenWith
@@ -352,6 +353,8 @@ func (l *Lexer) scanIdent() (Token, error) {
 	switch upper {
 	case "MATCH":
 		tokenType = TokenMatch
+	case "OPTIONAL":
+		tokenType = TokenOptional
 	case "WHERE":
 		tokenType = TokenWhere
 	case "RETURN":
@@ -503,6 +506,10 @@ func (p *Parser) Parse() (*QueryAST, error) {
 		ast.Where = whereExpr
 	}
 
+	if err := p.parseOptionalMatchClauses(ast); err != nil {
+		return nil, err
+	}
+
 	if err := p.parseOptionalWith(ast); err != nil {
 		return nil, err
 	}
@@ -589,6 +596,28 @@ func (p *Parser) Parse() (*QueryAST, error) {
 	}
 
 	return ast, nil
+}
+
+func (p *Parser) parseOptionalMatchClauses(ast *QueryAST) error {
+	for p.current().Type == TokenOptional {
+		p.advance()
+		if _, err := p.expect(TokenMatch, "MATCH after OPTIONAL"); err != nil {
+			return err
+		}
+		for {
+			pattern, err := p.parsePathPattern()
+			if err != nil {
+				return err
+			}
+			ast.OptionalPatterns = append(ast.OptionalPatterns, pattern)
+			if p.current().Type == TokenComma {
+				p.advance()
+				continue
+			}
+			break
+		}
+	}
+	return nil
 }
 
 func (p *Parser) parseOptionalWith(ast *QueryAST) error {
