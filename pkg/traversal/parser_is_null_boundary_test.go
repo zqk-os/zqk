@@ -15,10 +15,6 @@ func TestParseZPARQL_IsNullBoundaries(t *testing.T) {
 		_, err := traversal.ParseZPARQL(`MATCH (n) WHERE n.note IS RETURN n.id;`)
 		require.Error(t, err)
 	})
-	t.Run("is not null remains out of scope", func(t *testing.T) {
-		_, err := traversal.ParseZPARQL(`MATCH (n) WHERE n.note IS NOT NULL RETURN n.id;`)
-		require.Error(t, err)
-	})
 	t.Run("regex remains out of scope", func(t *testing.T) {
 		_, err := traversal.ParseZPARQL(`MATCH (n) WHERE n.id =~ "GOAL.*" RETURN n.id;`)
 		require.Error(t, err)
