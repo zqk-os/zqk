@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/traversal"
 )
 
@@ -38,11 +37,7 @@ func TestWriteStreamExplainPlan_NilASTStillEmitsPlanHeaderAndEOS(t *testing.T) {
 }
 
 func TestQueryCmd_ExplainStreamPlanOnly_ParseFailureEmitsNoFrames(t *testing.T) {
-	tmpDir := t.TempDir()
-	t.Cleanup(func() { require.NoError(t, storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil))) })
-	t.Setenv("ZQK_PROJECT_ROOT", "")
-	t.Setenv("ZQK_TEST_ROOT", tmpDir)
-
+	withIsolatedQueryCLI(t)
 	cmd := NewQueryCmd()
 	var out, errBuf bytes.Buffer
 	cmd.SetOut(&out)
@@ -55,39 +50,21 @@ func TestQueryCmd_ExplainStreamPlanOnly_ParseFailureEmitsNoFrames(t *testing.T) 
 }
 
 func TestQueryCmd_ExplainStreamPlanOnly_ZeroMatchesOmitsChunks(t *testing.T) {
-	tmpDir := t.TempDir()
-	t.Cleanup(func() { require.NoError(t, storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil))) })
-	t.Setenv("ZQK_PROJECT_ROOT", "")
-	t.Setenv("ZQK_TEST_ROOT", tmpDir)
-
-	cmd := NewQueryCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	cmd.SetArgs([]string{
+	buf := executeIsolatedQueryCLI(t,
 		"--explain", "--format", "stream",
 		`MATCH (b:backlog_item) WHERE b.status == "nonexistent_xyz" RETURN b.id;`,
-	})
-	require.NoError(t, cmd.Execute())
+	)
 	frames := decodeStreamExplainFrames(t, buf.String())
 	require.Len(t, frames, 2)
 	require.EqualValues(t, 0, frames[1]["total_records"])
 	require.NotContains(t, buf.String(), `"frame_type":"chunk"`)
 	require.Contains(t, buf.String(), `"physical_plan"`)
 	require.Contains(t, buf.String(), "EOS_FINALIZED")
-	require.NoError(t, VerifyPortableStream(&buf))
+	require.NoError(t, VerifyPortableStream(buf))
 }
 
 func TestQueryCmd_StreamWithoutExplainStillOmitsPhysicalPlan(t *testing.T) {
-	tmpDir := t.TempDir()
-	t.Cleanup(func() { require.NoError(t, storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil))) })
-	t.Setenv("ZQK_PROJECT_ROOT", "")
-	t.Setenv("ZQK_TEST_ROOT", tmpDir)
-
-	cmd := NewQueryCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	cmd.SetArgs([]string{"--format", "stream", streamExplainPlanOnlyQuery})
-	require.NoError(t, cmd.Execute())
+	buf := executeIsolatedQueryCLI(t, "--format", "stream", streamExplainPlanOnlyQuery)
 	frames := decodeStreamExplainFrames(t, buf.String())
 	require.Equal(t, "header", frames[0]["frame_type"])
 	_, hasPlan := frames[0]["physical_plan"]
@@ -95,16 +72,7 @@ func TestQueryCmd_StreamWithoutExplainStillOmitsPhysicalPlan(t *testing.T) {
 }
 
 func TestQueryCmd_ExplainAnalyzeStreamStillExecutes(t *testing.T) {
-	tmpDir := t.TempDir()
-	t.Cleanup(func() { require.NoError(t, storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil))) })
-	t.Setenv("ZQK_PROJECT_ROOT", "")
-	t.Setenv("ZQK_TEST_ROOT", tmpDir)
-
-	cmd := NewQueryCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	cmd.SetArgs([]string{"--explain-analyze", "--format", "stream", streamExplainPlanOnlyQuery})
-	require.NoError(t, cmd.Execute())
+	buf := executeIsolatedQueryCLI(t, "--explain-analyze", "--format", "stream", streamExplainPlanOnlyQuery)
 	frames := decodeStreamExplainFrames(t, buf.String())
 	require.Equal(t, "header", frames[0]["frame_type"])
 	_, hasRows := frames[0]["rows_returned"]
