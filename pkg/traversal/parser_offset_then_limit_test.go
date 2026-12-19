@@ -20,18 +20,17 @@ func offsetThenLimitIndex() *traversal.GraphIndex {
 	return idx
 }
 
-func TestParseZPARQL_OffsetThenLimit(t *testing.T) {
-	ast, err := traversal.ParseZPARQL(`MATCH (g:goal) RETURN g.id ORDER BY g.id OFFSET 1 LIMIT 2;`)
+func assertParseLimitOffset(t *testing.T, query string, wantLimit, wantOffset int) {
+	t.Helper()
+	ast, err := traversal.ParseZPARQL(query)
 	require.NoError(t, err)
-	require.Equal(t, 2, ast.Limit)
-	require.Equal(t, 1, ast.Offset)
+	require.Equal(t, wantLimit, ast.Limit)
+	require.Equal(t, wantOffset, ast.Offset)
 }
 
-func TestParseZPARQL_SkipThenLimit(t *testing.T) {
-	ast, err := traversal.ParseZPARQL(`MATCH (g:goal) RETURN g.id ORDER BY g.id SKIP 1 LIMIT 2;`)
-	require.NoError(t, err)
-	require.Equal(t, 2, ast.Limit)
-	require.Equal(t, 1, ast.Offset)
+func TestParseZPARQL_OffsetThenLimit(t *testing.T) {
+	assertParseLimitOffset(t, `MATCH (g:goal) RETURN g.id ORDER BY g.id OFFSET 1 LIMIT 2;`, 2, 1)
+	assertParseLimitOffset(t, `MATCH (g:goal) RETURN g.id ORDER BY g.id SKIP 1 LIMIT 2;`, 2, 1)
 }
 
 func TestExecute_OffsetThenLimitSkipsThenCaps(t *testing.T) {
