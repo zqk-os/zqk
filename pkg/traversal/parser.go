@@ -21,6 +21,7 @@ const (
 const (
 	keywordStarts = "STARTS"
 	keywordEnds   = "ENDS"
+	keywordIs     = "IS"
 	keywordWith   = "WITH"
 	keywordCase   = "CASE"
 	keywordWhen   = "WHEN"
@@ -1193,6 +1194,10 @@ func (p *Parser) parsePredicate() (Expr, error) {
 		return nil, err
 	}
 
+	if p.isNullPredicateStart() {
+		return p.parseIsNullExpr(prop)
+	}
+
 	opTok := p.current()
 	op, err := p.parseComparisonOp(opTok)
 	if err != nil {
@@ -1214,6 +1219,23 @@ func (p *Parser) parsePredicate() (Expr, error) {
 		Property: prop,
 		Op:       op,
 		Value:    val,
+	}, nil
+}
+
+func (p *Parser) isNullPredicateStart() bool {
+	tok := p.current()
+	return tok.Type == TokenIdent && strings.EqualFold(tok.Value, keywordIs)
+}
+
+func (p *Parser) parseIsNullExpr(prop PropertyRef) (Expr, error) {
+	p.advance()
+	if _, err := p.expect(TokenNull, "NULL after IS"); err != nil {
+		return nil, err
+	}
+	return ComparisonExpr{
+		Property: prop,
+		Op:       OpIsNull,
+		Value:    nil,
 	}, nil
 }
 

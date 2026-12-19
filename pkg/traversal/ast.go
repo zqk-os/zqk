@@ -45,6 +45,7 @@ const (
 	OpIn         ComparisonOp = "IN"
 	OpStartsWith ComparisonOp = "STARTS WITH"
 	OpEndsWith   ComparisonOp = "ENDS WITH"
+	OpIsNull     ComparisonOp = "IS NULL"
 )
 
 // PropertyRef references variable.field.
