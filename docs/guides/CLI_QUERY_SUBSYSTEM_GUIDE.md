@@ -332,6 +332,15 @@ WHERE b.status == 'planned'
 RETURN count(*);
 ```
 
+### 6. LIMIT and OFFSET
+`LIMIT` is optional. `OFFSET` **MUST** parse with or without `LIMIT` and skip that many leading rows after `ORDER BY`. Negative `OFFSET` fails closed.
+```sql
+MATCH (b:backlog_item)
+RETURN b.id
+ORDER BY b.id
+OFFSET 10;
+```
+
 ---
 
 ## Interactive REPL Console
