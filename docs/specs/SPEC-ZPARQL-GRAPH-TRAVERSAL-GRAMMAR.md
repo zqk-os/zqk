@@ -28,11 +28,14 @@ Currently, answering these queries requires procedural BFS/DFS sweeps in Go code
 (* ========================================================================== *)
 
 query
-    = match_clause , [ where_clause ] , [ with_clause ] , return_clause , [ order_by_clause ] , [ pagination_clause ] , ";" ;
+    = match_clause , [ where_clause ] , { optional_match_clause } , [ where_clause ] , [ with_clause ] , return_clause , [ order_by_clause ] , [ pagination_clause ] , ";" ;
 
 (* --- Pattern Matching Clause --- *)
 match_clause
     = "MATCH" , path_pattern , { "," , path_pattern } ;
+
+optional_match_clause
+    = "OPTIONAL" , "MATCH" , path_pattern , { "," , path_pattern } ;
 
 path_pattern
     = node_pattern , { edge_pattern , node_pattern } ;
