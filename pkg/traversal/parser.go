@@ -584,6 +584,20 @@ func (p *Parser) parseUnwindQuery() (*QueryAST, error) {
 		Returns:  make([]ProjectionItem, 0),
 	}
 
+	if p.current().Type == TokenMatch {
+		matchAST, err := p.parseMatchQuery()
+		if err != nil {
+			return nil, err
+		}
+		if matchAST.Unwind != nil {
+			cur := p.current()
+			return nil, fmt.Errorf("%s: line %d, column %d: UNWIND then MATCH then UNWIND is out of scope",
+				ErrCodeZPARQLSyntaxError, cur.Line, cur.Column)
+		}
+		matchAST.Unwind = clause
+		return matchAST, nil
+	}
+
 	if p.current().Type != TokenReturn {
 		return nil, fmt.Errorf("%s: line %d, column %d: expected RETURN clause, found %q",
 			ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)
@@ -602,6 +616,7 @@ func (p *Parser) parseOptionalUnion(ast *QueryAST) error {
 			return fmt.Errorf("%s: line %d, column %d: UNION ALL is out of scope",
 				ErrCodeZPARQLSyntaxError, cur.Line, cur.Column)
 		}
+		p.boundVars = make(map[string]bool)
 		arm, err := p.parseMatchQuery()
 		if err != nil {
 			return err
@@ -612,7 +627,11 @@ func (p *Parser) parseOptionalUnion(ast *QueryAST) error {
 }
 
 func (p *Parser) parseMatchQuery() (*QueryAST, error) {
+	preserved := p.boundVars
 	p.boundVars = make(map[string]bool)
+	for name, bound := range preserved {
+		p.boundVars[name] = bound
+	}
 	if p.current().Type != TokenMatch {
 		return nil, fmt.Errorf("%s: line %d, column %d: query must start with MATCH, found %q",
 			ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)
