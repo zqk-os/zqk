@@ -54,12 +54,14 @@ const (
 	TokenMatch
 	TokenWhere
 	TokenReturn
+	TokenWith
 	TokenDistinct
 	TokenOrderBy
 	TokenAsc
 	TokenDesc
 	TokenLimit
 	TokenOffset
+	TokenSkip
 	TokenAnd
 	TokenOr
 	TokenNot
@@ -354,6 +356,8 @@ func (l *Lexer) scanIdent() (Token, error) {
 		tokenType = TokenWhere
 	case "RETURN":
 		tokenType = TokenReturn
+	case "WITH":
+		tokenType = TokenWith
 	case "DISTINCT":
 		tokenType = TokenDistinct
 	case "ORDER":
@@ -367,6 +371,8 @@ func (l *Lexer) scanIdent() (Token, error) {
 		tokenType = TokenLimit
 	case "OFFSET":
 		tokenType = TokenOffset
+	case "SKIP":
+		tokenType = TokenSkip
 	case "AND":
 		tokenType = TokenAnd
 	case "OR":
@@ -497,6 +503,10 @@ func (p *Parser) Parse() (*QueryAST, error) {
 		ast.Where = whereExpr
 	}
 
+	if err := p.parseOptionalWith(ast); err != nil {
+		return nil, err
+	}
+
 	// Mandatory RETURN clause
 	if p.current().Type != TokenReturn {
 		return nil, fmt.Errorf("%s: line %d, column %d: expected RETURN clause, found %q",
@@ -548,32 +558,18 @@ func (p *Parser) Parse() (*QueryAST, error) {
 		}
 	}
 
-	// Optional LIMIT and OFFSET
-	if p.current().Type == TokenLimit {
-		p.advance()
-		numTok, err := p.expect(TokenNumber, "integer limit")
-		if err != nil {
-			return nil, err
-		}
-		lim, convErr := strconv.Atoi(numTok.Value)
-		if convErr != nil || lim <= 0 {
-			return nil, fmt.Errorf("%s: line %d, column %d: LIMIT must be a positive integer (>= 1), found %q",
-				ErrCodeZPARQLSyntaxError, numTok.Line, numTok.Column, numTok.Value)
-		}
-		ast.Limit = lim
+	// Optional LIMIT and OFFSET in either order
+	if err := p.parseOptionalLimit(ast); err != nil {
+		return nil, err
+	}
 
-		if p.current().Type == TokenOffset {
-			p.advance()
-			offTok, err := p.expect(TokenNumber, "integer offset")
-			if err != nil {
-				return nil, err
-			}
-			off, convErr := strconv.Atoi(offTok.Value)
-			if convErr != nil || off < 0 {
-				return nil, fmt.Errorf("%s: line %d, column %d: OFFSET must be a non-negative integer (>= 0), found %q",
-					ErrCodeZPARQLSyntaxError, offTok.Line, offTok.Column, offTok.Value)
-			}
-			ast.Offset = off
+	if err := p.parseOptionalOffset(ast); err != nil {
+		return nil, err
+	}
+
+	if ast.Limit == 0 {
+		if err := p.parseOptionalLimit(ast); err != nil {
+			return nil, err
 		}
 	}
 
@@ -582,22 +578,120 @@ func (p *Parser) Parse() (*QueryAST, error) {
 		p.advance()
 	}
 
-	// Reject any unexpected trailing tokens (e.g. GARBAGE, misplaced WHERE/ORDER BY/MATCH, SKIP)
+	// Reject any unexpected trailing tokens (e.g. GARBAGE, misplaced WHERE/ORDER BY/MATCH)
 	if p.current().Type != TokenEOF {
 		return nil, fmt.Errorf("%s: line %d, column %d: unexpected trailing token %q",
 			ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)
 	}
 
-	// Validate projections are bound
-	for _, ret := range ast.Returns {
-		checkVar := ret.Variable
-		if checkVar != "" && !p.boundVars[checkVar] {
-			return nil, fmt.Errorf("%s: variable %q in RETURN was never bound in MATCH",
-				ErrCodeZPARQLUndefinedProjection, checkVar)
-		}
+	if err := p.validateBoundProjections(ast); err != nil {
+		return nil, err
 	}
 
 	return ast, nil
+}
+
+func (p *Parser) parseOptionalWith(ast *QueryAST) error {
+	if p.current().Type != TokenWith {
+		return nil
+	}
+	p.advance()
+	items, err := p.parseProjectionList()
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if item.Variable != "" && !p.boundVars[item.Variable] {
+			return fmt.Errorf("%s: variable %q in WITH was never bound in MATCH",
+				ErrCodeZPARQLUndefinedProjection, item.Variable)
+		}
+	}
+	ast.With = items
+	p.boundVars = reboundWithVars(items)
+	return nil
+}
+
+func reboundWithVars(items []ProjectionItem) map[string]bool {
+	bound := make(map[string]bool, len(items))
+	for _, item := range items {
+		name := item.Variable
+		if item.Alias != "" {
+			name = item.Alias
+		}
+		if name != "" {
+			bound[name] = true
+		}
+	}
+	return bound
+}
+
+func (p *Parser) parseProjectionList() ([]ProjectionItem, error) {
+	items := make([]ProjectionItem, 0)
+	for {
+		proj, err := p.parseProjectionItem()
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, proj)
+		if p.current().Type == TokenComma {
+			p.advance()
+			continue
+		}
+		break
+	}
+	return items, nil
+}
+
+func (p *Parser) validateBoundProjections(ast *QueryAST) error {
+	for _, ret := range ast.Returns {
+		checkVar := ret.Variable
+		if checkVar != "" && !p.boundVars[checkVar] {
+			return fmt.Errorf("%s: variable %q in RETURN was never bound in MATCH",
+				ErrCodeZPARQLUndefinedProjection, checkVar)
+		}
+	}
+	return nil
+}
+
+func (p *Parser) parseOptionalLimit(ast *QueryAST) error {
+	if p.current().Type != TokenLimit {
+		return nil
+	}
+	p.advance()
+	numTok, err := p.expect(TokenNumber, "integer limit")
+	if err != nil {
+		return err
+	}
+	lim, convErr := strconv.Atoi(numTok.Value)
+	if convErr != nil || lim <= 0 {
+		return fmt.Errorf("%s: line %d, column %d: LIMIT must be a positive integer (>= 1), found %q",
+			ErrCodeZPARQLSyntaxError, numTok.Line, numTok.Column, numTok.Value)
+	}
+	ast.Limit = lim
+	return nil
+}
+
+func (p *Parser) parseOptionalOffset(ast *QueryAST) error {
+	clause := p.current()
+	if clause.Type != TokenOffset && clause.Type != TokenSkip {
+		return nil
+	}
+	p.advance()
+	offTok, err := p.expect(TokenNumber, "integer offset")
+	if err != nil {
+		return err
+	}
+	off, convErr := strconv.Atoi(offTok.Value)
+	if convErr != nil || off < 0 {
+		keyword := "OFFSET"
+		if clause.Type == TokenSkip {
+			keyword = "SKIP"
+		}
+		return fmt.Errorf("%s: line %d, column %d: %s must be a non-negative integer (>= 0), found %q",
+			ErrCodeZPARQLSyntaxError, offTok.Line, offTok.Column, keyword, offTok.Value)
+	}
+	ast.Offset = off
+	return nil
 }
 
 func (p *Parser) parsePathPattern() (PathPattern, error) {

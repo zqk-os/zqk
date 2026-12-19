@@ -28,7 +28,7 @@ Currently, answering these queries requires procedural BFS/DFS sweeps in Go code
 (* ========================================================================== *)
 
 query
-    = match_clause , [ where_clause ] , return_clause , [ order_by_clause ] , [ limit_clause ] , ";" ;
+    = match_clause , [ where_clause ] , [ with_clause ] , return_clause , [ order_by_clause ] , [ pagination_clause ] , ";" ;
 
 (* --- Pattern Matching Clause --- *)
 match_clause
@@ -81,6 +81,9 @@ exists_expr
     = "EXISTS" , "(" , path_pattern , ")" ;
 
 (* --- Projections & Output --- *)
+with_clause
+    = "WITH" , projection_item , { "," , projection_item } ;
+
 return_clause
     = "RETURN" , [ "DISTINCT" ] , projection_item , { "," , projection_item } ;
 
@@ -94,7 +97,14 @@ order_by_clause
     = "ORDER" , "BY" , property_ref , [ "ASC" | "DESC" ] ;
 
 limit_clause
-    = "LIMIT" , integer , [ "OFFSET" , integer ] ;
+    = "LIMIT" , integer ;
+
+offset_clause
+    = ( "OFFSET" | "SKIP" ) , integer ;
+
+pagination_clause
+    = ( limit_clause , [ offset_clause ] )
+    | ( offset_clause , [ limit_clause ] ) ;
 
 (* --- Properties & Literals --- *)
 property_filters
