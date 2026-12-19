@@ -78,13 +78,16 @@ boolean_expr
     = predicate , { ( "AND" | "OR" ) , predicate } ;
 
 predicate
-    = [ "NOT" ] , ( comparison_expr | paren_boolean_expr | exists_expr ) ;
+    = [ "NOT" ] , ( comparison_expr | is_null_expr | paren_boolean_expr | exists_expr ) ;
 
 paren_boolean_expr
     = "(" , boolean_expr , ")" ;
 
 comparison_expr
     = property_ref , comparison_op , literal ;
+
+is_null_expr
+    = property_ref , "IS" , "NULL" ;
 
 comparison_op
     = "=" | "!=" | "<" | "<=" | ">" | ">=" | "CONTAINS" | "IN" | "STARTS" , "WITH" | "ENDS" , "WITH" ;
