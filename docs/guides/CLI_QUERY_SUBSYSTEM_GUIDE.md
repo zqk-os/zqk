@@ -270,7 +270,7 @@ zparql> .explain-analyze json
 1. **Query Ingestion & Validation**:
    Inputs from arguments, files, or stdin are ingested. Input errors (missing argument, missing file, stream read failure) fail closed immediately with descriptive diagnostic messages.
 2. **Lexical Scanning & AST Generation**:
-   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, projected return items, and optional `LIMIT` / `OFFSET` / `SKIP` clauses.
+   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, an optional `WITH` projection, projected return items, and optional `LIMIT` / `OFFSET` / `SKIP` clauses.
 3. **Selective Entity Indexing (`extractTargetKinds`)**:
    `extractTargetKinds` inspects the AST to identify referenced entity kinds (e.g. `goal`, `priority_plan`, `backlog_item`, `criteria`). If explicit kinds are matched, only those directories in `.zqk/process/` are scanned and loaded into `GraphIndex`, conserving I/O bandwidth and token budget. If wildcards are matched, core ontology kinds are indexed.
 4. **Relational Edge Derivation**:
@@ -322,6 +322,13 @@ Filter on scalar properties, status flags, or string matches:
 MATCH (g:goal)
 WHERE g.status == 'active'
 RETURN g.id, g.title;
+```
+
+A single `WITH` projection after `MATCH`/`WHERE` **MUST** bind aliases for the following `RETURN`. Unbound `WITH` variables fail closed. `WITH`+`WHERE` chaining and multi-`WITH` pipelines are out of scope.
+```sql
+MATCH (g:goal)
+WITH g.id AS id
+RETURN id;
 ```
 
 ### 5. Aggregations & Ordering
