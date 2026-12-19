@@ -10,7 +10,7 @@ require (
 	github.com/google/go-cmp v0.7.0
 	github.com/jedib0t/go-pretty/v6 v6.9.5
 	github.com/joho/godotenv v1.5.1
-	github.com/mattn/go-runewidth v0.0.32
+	github.com/mattn/go-runewidth v0.0.33
 	github.com/mitchellh/go-ps v1.0.0
 	github.com/neo4j/neo4j-go-driver/v5 v5.28.7
 	github.com/robfig/cron/v3 v3.0.1
