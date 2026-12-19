@@ -19,8 +19,8 @@ func TestParseZPARQL_StartsWithBoundaries(t *testing.T) {
 		_, err := traversal.ParseZPARQL(`MATCH (n) WHERE n.id STARTS WITH 1 RETURN n.id;`)
 		require.Error(t, err)
 	})
-	t.Run("is empty remains out of scope", func(t *testing.T) {
-		_, err := traversal.ParseZPARQL(`MATCH (n) WHERE n.note IS EMPTY RETURN n.id;`)
+	t.Run("is not empty remains out of scope", func(t *testing.T) {
+		_, err := traversal.ParseZPARQL(`MATCH (n) WHERE n.note IS NOT EMPTY RETURN n.id;`)
 		require.Error(t, err)
 	})
 }

@@ -15,8 +15,8 @@ func TestParseZPARQL_XorBoundaries(t *testing.T) {
 		_, err := traversal.ParseZPARQL(`MATCH (n) WHERE n.status = "complete" XOR RETURN n.id;`)
 		require.Error(t, err)
 	})
-	t.Run("is empty remains out of scope", func(t *testing.T) {
-		_, err := traversal.ParseZPARQL(`MATCH (n) WHERE n.note IS EMPTY RETURN n.id;`)
+	t.Run("is not empty remains out of scope", func(t *testing.T) {
+		_, err := traversal.ParseZPARQL(`MATCH (n) WHERE n.note IS NOT EMPTY RETURN n.id;`)
 		require.Error(t, err)
 	})
 }
