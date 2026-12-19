@@ -34,6 +34,11 @@ UNWIND list_literal AS variable
 RETURN [DISTINCT] projection [, projection ...]
 [ORDER BY property [ASC | DESC]]
 [ ( LIMIT n [ OFFSET m | SKIP m ] ) | ( ( OFFSET m | SKIP m ) [ LIMIT n ] ) ];
+
+MATCH path_pattern [, path_pattern ...]
+[WHERE boolean_expression]
+UNWIND list_literal AS variable
+RETURN [DISTINCT] projection [, projection ...];
 ```
 
 ### 2.2 Path Patterns & Edge Traversals
