@@ -11,26 +11,24 @@ import (
 // Regex must fail closed on invalid patterns and non-string property values
 // (BLI-1797700639212623000-0966dc48 / PRI-1797700645684726000-700dd396).
 
+func executeRegexExpectError(t *testing.T, idx *traversal.GraphIndex, query string) {
+	t.Helper()
+	ast, err := traversal.ParseZPARQL(query)
+	require.NoError(t, err)
+	_, err = traversal.NewQueryExecutor(idx).Execute(context.Background(), ast)
+	require.Error(t, err)
+}
+
 func TestExecute_RegexInvalidPatternFailsClosed(t *testing.T) {
 	idx := traversal.NewGraphIndex()
 	idx.AddNode("GOAL-REGEX-B", "goal", map[string]any{"id": "GOAL-REGEX-B"})
-
-	ast, err := traversal.ParseZPARQL(`MATCH (n:goal) WHERE n.id =~ "[" RETURN n.id;`)
-	require.NoError(t, err)
-
-	_, err = traversal.NewQueryExecutor(idx).Execute(context.Background(), ast)
-	require.Error(t, err)
+	executeRegexExpectError(t, idx, `MATCH (n:goal) WHERE n.id =~ "[" RETURN n.id;`)
 }
 
 func TestExecute_RegexNonStringPropertyFailsClosed(t *testing.T) {
 	idx := traversal.NewGraphIndex()
 	idx.AddNode("GOAL-REGEX-N", "goal", map[string]any{"id": "GOAL-REGEX-N", "score": 12})
-
-	ast, err := traversal.ParseZPARQL(`MATCH (n:goal) WHERE n.score =~ "1" RETURN n.id;`)
-	require.NoError(t, err)
-
-	_, err = traversal.NewQueryExecutor(idx).Execute(context.Background(), ast)
-	require.Error(t, err)
+	executeRegexExpectError(t, idx, `MATCH (n:goal) WHERE n.score =~ "1" RETURN n.id;`)
 }
 
 func TestExecute_RegexDropsNonMatchingProperty(t *testing.T) {
