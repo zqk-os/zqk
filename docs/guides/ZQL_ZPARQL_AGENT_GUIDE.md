@@ -27,7 +27,8 @@ MATCH path_pattern [, path_pattern ...]
 [WITH projection [, projection ...]]
 RETURN [DISTINCT] projection [, projection ...]
 [ORDER BY property [ASC | DESC]]
-[ ( LIMIT n [ OFFSET m | SKIP m ] ) | ( ( OFFSET m | SKIP m ) [ LIMIT n ] ) ];
+[ ( LIMIT n [ OFFSET m | SKIP m ] ) | ( ( OFFSET m | SKIP m ) [ LIMIT n ] ) ]
+[UNION MATCH path_pattern ... RETURN ...];
 ```
 
 ### 2.2 Path Patterns & Edge Traversals

@@ -270,7 +270,7 @@ zparql> .explain-analyze json
 1. **Query Ingestion & Validation**:
    Inputs from arguments, files, or stdin are ingested. Input errors (missing argument, missing file, stream read failure) fail closed immediately with descriptive diagnostic messages.
 2. **Lexical Scanning & AST Generation**:
-   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, optional `OPTIONAL MATCH` hops, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, an optional `WITH` projection, projected return items, and optional `LIMIT` / `OFFSET` / `SKIP` clauses.
+   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, optional `OPTIONAL MATCH` hops, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, an optional `WITH` projection, projected return items, optional `LIMIT` / `OFFSET` / `SKIP` clauses, and optional `UNION` arms.
 3. **Selective Entity Indexing (`extractTargetKinds`)**:
    `extractTargetKinds` inspects the AST to identify referenced entity kinds (e.g. `goal`, `priority_plan`, `backlog_item`, `criteria`). If explicit kinds are matched, only those directories in `.zqk/process/` are scanned and loaded into `GraphIndex`, conserving I/O bandwidth and token budget. If wildcards are matched, core ontology kinds are indexed.
 4. **Relational Edge Derivation**:
@@ -336,6 +336,15 @@ RETURN id;
 MATCH (g:goal)
 OPTIONAL MATCH (g)-[:goal_refs]->(r:requirement)
 RETURN g.id, r.id;
+```
+
+`UNION` **MUST** concatenate compatible `MATCH`/`RETURN` arms and drop duplicate rows. Mismatched projection headers fail closed. `UNION ALL` is out of scope.
+```sql
+MATCH (g:goal)
+RETURN g.id AS id
+UNION
+MATCH (r:requirement)
+RETURN r.id AS id;
 ```
 
 ### 5. Aggregations & Ordering
