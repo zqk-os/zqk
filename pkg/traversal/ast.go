@@ -89,14 +89,22 @@ type ExistsExpr struct {
 
 func (ExistsExpr) isExpr() {}
 
+// CaseExpr evaluates CASE WHEN predicate THEN else ELSE.
+type CaseExpr struct {
+	When Expr `json:"when"`
+	Then any  `json:"then"`
+	Else any  `json:"else,omitempty"`
+}
+
 // ProjectionItem represents an element in the RETURN clause.
 type ProjectionItem struct {
-	Expression string `json:"expression"`
-	Alias      string `json:"alias,omitempty"`
-	Distinct   bool   `json:"distinct,omitempty"`
-	Aggregate  string `json:"aggregate,omitempty"` // COUNT, COLLECT, MIN, MAX
-	Variable   string `json:"variable,omitempty"`
-	Property   string `json:"property,omitempty"`
+	Expression string    `json:"expression"`
+	Alias      string    `json:"alias,omitempty"`
+	Distinct   bool      `json:"distinct,omitempty"`
+	Aggregate  string    `json:"aggregate,omitempty"` // COUNT, COLLECT, MIN, MAX
+	Variable   string    `json:"variable,omitempty"`
+	Property   string    `json:"property,omitempty"`
+	Case       *CaseExpr `json:"case,omitempty"`
 }
 
 // OrderByItem represents an ordering specification.

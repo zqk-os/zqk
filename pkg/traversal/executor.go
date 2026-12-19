@@ -1029,12 +1029,29 @@ func lookupWithProjection(with []ProjectionItem, name string) (ProjectionItem, b
 }
 
 func (e *QueryExecutor) resolveReturnValue(b map[string]string, ret ProjectionItem, with []ProjectionItem) any {
+	if ret.Case != nil {
+		return e.resolveCaseValue(b, ret.Case)
+	}
 	if ret.Property == "" && ret.Aggregate == "" {
 		if item, ok := lookupWithProjection(with, ret.Variable); ok {
 			return e.resolveProjectionValue(b, item)
 		}
 	}
 	return e.resolveProjectionValue(b, ret)
+}
+
+func (e *QueryExecutor) resolveCaseValue(b map[string]string, c *CaseExpr) any {
+	if c == nil {
+		return nil
+	}
+	matched, err := e.evaluateExpr(b, c.When)
+	if err != nil {
+		return nil
+	}
+	if matched {
+		return c.Then
+	}
+	return c.Else
 }
 
 func (e *QueryExecutor) resolveProjectionValue(b map[string]string, ret ProjectionItem) any {

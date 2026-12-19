@@ -21,6 +21,11 @@ const (
 const (
 	keywordStarts = "STARTS"
 	keywordWith   = "WITH"
+	keywordCase   = "CASE"
+	keywordWhen   = "WHEN"
+	keywordThen   = "THEN"
+	keywordElse   = "ELSE"
+	keywordEnd    = "END"
 )
 
 // TokenType represents lexical token types for ZPARQL.
@@ -81,6 +86,11 @@ const (
 	TokenMin
 	TokenMax
 	TokenAs
+	TokenCase
+	TokenWhen
+	TokenThen
+	TokenElse
+	TokenEnd
 )
 
 // Token represents a lexical token with source position.
@@ -409,6 +419,16 @@ func (l *Lexer) scanIdent() (Token, error) {
 		tokenType = TokenMax
 	case "AS":
 		tokenType = TokenAs
+	case keywordCase:
+		tokenType = TokenCase
+	case keywordWhen:
+		tokenType = TokenWhen
+	case keywordThen:
+		tokenType = TokenThen
+	case keywordElse:
+		tokenType = TokenElse
+	case keywordEnd:
+		tokenType = TokenEnd
 	case "TRUE", "FALSE":
 		tokenType = TokenBool
 	case "NULL":
@@ -785,11 +805,42 @@ func (p *Parser) parseProjectionList() ([]ProjectionItem, error) {
 
 func (p *Parser) validateBoundProjections(ast *QueryAST) error {
 	for _, ret := range ast.Returns {
+		if ret.Case != nil {
+			if err := p.validateCaseBound(ret.Case); err != nil {
+				return err
+			}
+			continue
+		}
 		checkVar := ret.Variable
 		if checkVar != "" && !p.boundVars[checkVar] {
 			return fmt.Errorf("%s: variable %q in RETURN was never bound in MATCH",
 				ErrCodeZPARQLUndefinedProjection, checkVar)
 		}
+	}
+	return nil
+}
+
+func (p *Parser) validateCaseBound(c *CaseExpr) error {
+	if c == nil || c.When == nil {
+		return nil
+	}
+	return p.validateExprBound(c.When)
+}
+
+func (p *Parser) validateExprBound(expr Expr) error {
+	switch x := expr.(type) {
+	case ComparisonExpr:
+		if x.Property.Variable != "" && !p.boundVars[x.Property.Variable] {
+			return fmt.Errorf("%s: variable %q in RETURN was never bound in MATCH",
+				ErrCodeZPARQLUndefinedProjection, x.Property.Variable)
+		}
+	case LogicalExpr:
+		if err := p.validateExprBound(x.Left); err != nil {
+			return err
+		}
+		return p.validateExprBound(x.Right)
+	case NotExpr:
+		return p.validateExprBound(x.Inner)
 	}
 	return nil
 }
@@ -1251,6 +1302,24 @@ func (p *Parser) parseLiteralValue() (any, error) {
 func (p *Parser) parseProjectionItem() (ProjectionItem, error) {
 	item := ProjectionItem{}
 
+	if p.current().Type == TokenCase {
+		caseExpr, err := p.parseCaseExpr()
+		if err != nil {
+			return item, err
+		}
+		item.Case = caseExpr
+		item.Expression = keywordCase
+		if p.current().Type == TokenAs {
+			p.advance()
+			aliasTok, err := p.expect(TokenIdent, "alias name after AS")
+			if err != nil {
+				return item, err
+			}
+			item.Alias = aliasTok.Value
+		}
+		return item, nil
+	}
+
 	// Check if aggregate function
 	cur := p.current()
 	if cur.Type == TokenCount || cur.Type == TokenCollect || cur.Type == TokenMin || cur.Type == TokenMax {
@@ -1311,6 +1380,38 @@ func (p *Parser) parseProjectionItem() (ProjectionItem, error) {
 	}
 
 	return item, nil
+}
+
+func (p *Parser) parseCaseExpr() (*CaseExpr, error) {
+	if _, err := p.expect(TokenCase, keywordCase); err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(TokenWhen, keywordWhen+" after "+keywordCase); err != nil {
+		return nil, err
+	}
+	when, err := p.parseBooleanExpr()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(TokenThen, keywordThen+" after "+keywordWhen); err != nil {
+		return nil, err
+	}
+	thenVal, err := p.parseLiteralValue()
+	if err != nil {
+		return nil, err
+	}
+	var elseVal any
+	if p.current().Type == TokenElse {
+		p.advance()
+		elseVal, err = p.parseLiteralValue()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if _, err := p.expect(TokenEnd, keywordEnd+" to close "+keywordCase); err != nil {
+		return nil, err
+	}
+	return &CaseExpr{When: when, Then: thenVal, Else: elseVal}, nil
 }
 
 func (p *Parser) parseOrderByItem() (OrderByItem, error) {
