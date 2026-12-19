@@ -35,6 +35,15 @@ func NewQueryCmd() *cobra.Command {
 
 const maxQueryInputBytes = 2 * 1024 * 1024
 
+const (
+	queryFormatStream   = "stream"
+	queryFormatEnvelope = "envelope"
+)
+
+func isPortableStreamFormat(normFormat string) bool {
+	return normFormat == queryFormatStream || normFormat == queryFormatEnvelope
+}
+
 func readBoundedQueryInput(r io.Reader, source string) (string, error) {
 	b, err := io.ReadAll(io.LimitReader(r, maxQueryInputBytes+1))
 	if err != nil {
@@ -125,10 +134,13 @@ func runQuery(cmd *cobra.Command, args []string) error {
 
 	out := cmd.OutOrStdout()
 	normFormat := strings.ToLower(strings.TrimSpace(format))
-	if explain && normFormat != "stream" && normFormat != "envelope" {
+	if explain {
 		plan, planErr := PlanIndexedQuery(idx, ast)
 		if planErr != nil {
 			return planErr
+		}
+		if isPortableStreamFormat(normFormat) {
+			return writeStreamExplainPlan(ctx, out, queryStr, ast, plan)
 		}
 		return writeExplainPlan(out, plan, format)
 	}
@@ -145,14 +157,11 @@ func runQuery(cmd *cobra.Command, args []string) error {
 		if result != nil {
 			rows = len(result.Rows)
 		}
-		if normFormat == "stream" || normFormat == "envelope" {
+		if isPortableStreamFormat(normFormat) {
 			report := newExplainAnalyzeReport(plan, rows, elapsedMs)
 			return StreamQueryResultAnalyze(ctx, out, queryStr, result, traversal.DefaultStreamChunkSize, traversal.DefaultStreamBufferCapacity, report)
 		}
 		return writeExplainAnalyze(out, plan, rows, elapsedMs, format)
-	}
-	if explain && (normFormat == "stream" || normFormat == "envelope") {
-		return StreamQueryResult(ctx, out, queryStr, result, traversal.DefaultStreamChunkSize, traversal.DefaultStreamBufferCapacity, plan)
 	}
 
 	switch normFormat {
@@ -172,7 +181,7 @@ func runQuery(cmd *cobra.Command, args []string) error {
 	case "visual":
 		fmt.Fprint(out, FormatVisualizer(result, ast))
 		return nil
-	case "stream", "envelope":
+	case queryFormatStream, queryFormatEnvelope:
 		return StreamQueryResult(ctx, out, queryStr, result, traversal.DefaultStreamChunkSize, traversal.DefaultStreamBufferCapacity)
 	default:
 		return fmt.Errorf("unsupported format %q: supported formats are table, json, yaml, visual, stream", format)
