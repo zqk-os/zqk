@@ -112,7 +112,7 @@ flowchart TD
 |---|---|---|
 | **IndexSeek** | Node pattern binds a concrete `id` | $O(1)$–$O(\log N)$ seed; avoids full kind enumeration |
 | **KindScan** | Kind present without id seed | Scans only that kind’s inverted index |
-| **EdgeExpand** | Relationship hops from candidates | Degree-bounded adjacency chase |
+| **EdgeExpand** | Relationship hops from candidates, including untyped/wildcard MATCH edges | Degree-bounded adjacency chase |
 | **Predicate pushdown** | Inline equality / pushable property filters | Applied at seed seek/scan before expand |
 | **Cycle + depth guards** | Every multi-hop expansion | Visited tracking; fail-closed `ERR_ZPARQL_CYCLIC_RECURSION_LIMIT` when depth exceeds $D_{\max}$ |
 
@@ -308,6 +308,13 @@ RETURN p.title, b.id, c.id, c.title;
 - Outgoing Edge: `(source)-[:relation]->(target)`
 - Incoming Edge: `(target)<-[:relation]-(source)`
 - Undirected / Bi-directional: `(a)-[:relation]-(b)`
+
+Untyped and wildcard hops (`-[x]->`, `-[]->`, `<-[]-`, `-[*1..1]->`) **MUST** compile `EdgeExpand` and union every adjacency label. A missing edge type is not KindScan-only. Typed `-[:rel]->` still expands that label alone. Kind-only MATCH without a relationship hop stays `KindScan`. Malformed edge patterns fail closed.
+
+```sql
+MATCH (r:requirement)-[]->(g:goal)
+RETURN r.id, g.id;
+```
 
 ### 4. WHERE Filter Predicates
 Filter on scalar properties, status flags, or string matches:
