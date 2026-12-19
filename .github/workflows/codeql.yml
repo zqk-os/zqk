@@ -265,7 +265,7 @@ jobs:
 
       - name: Upload cached SARIF
         if: github.event_name == 'pull_request' && inputs.force_run != true && steps.codeql-cache.outputs.cache-hit == 'true'
-        uses: github/codeql-action/upload-sarif@v4.39.6
+        uses: github/codeql-action/upload-sarif@v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/codeql-sarif
           category: "/language:${{ matrix.language }}"
@@ -324,7 +324,7 @@ jobs:
 
       - name: Initialize CodeQL
         if: steps.codeql-cache.outputs.cache-hit != 'true'
-        uses: github/codeql-action/init@v4.39.6
+        uses: github/codeql-action/init@v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
@@ -333,7 +333,7 @@ jobs:
 
       - name: Analyze
         if: steps.codeql-cache.outputs.cache-hit != 'true'
-        uses: github/codeql-action/analyze@v4.39.6
+        uses: github/codeql-action/analyze@v4.39.7
         with:
           category: "/language:${{ matrix.language }}"
           output: ${{ runner.temp }}/codeql-sarif
