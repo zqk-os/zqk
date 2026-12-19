@@ -27,7 +27,9 @@ func TestExecuteIndexedQuery_RecordsExpandOutputMetrics(t *testing.T) {
 	require.True(t, plan.ExpandMetricsSet)
 	require.Equal(t, 2, plan.ExpandOutput, "expansion output must count walked paths before LIMIT")
 	require.Equal(t, 1, len(res.Rows))
-	require.Equal(t, 1, plan.ProjectOutput)
+	require.Equal(t, 2, plan.ProjectOutput, "Project rows stay pre-slice when Limit is present")
+	require.True(t, plan.LimitMetricsSet)
+	require.Equal(t, 1, plan.LimitOutput)
 
 	ops := collectOperatorActuals(plan, len(res.Rows), 1.0)
 	var expand *OperatorActual
