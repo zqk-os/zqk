@@ -232,7 +232,7 @@ func extractTargetKinds(ast *traversal.QueryAST) []string {
 		return nil
 	}
 	kindsSet := make(map[string]struct{})
-	if !collectPatternKinds(ast.Patterns, kindsSet) || !collectPatternKinds(ast.OptionalPatterns, kindsSet) {
+	if !collectQueryKinds(ast, kindsSet) {
 		return nil // Wildcard match requires scanning all kinds
 	}
 	var res []string
@@ -241,6 +241,21 @@ func extractTargetKinds(ast *traversal.QueryAST) []string {
 	}
 	slices.Sort(res)
 	return res
+}
+
+func collectQueryKinds(ast *traversal.QueryAST, kindsSet map[string]struct{}) bool {
+	if ast == nil {
+		return true
+	}
+	if !collectPatternKinds(ast.Patterns, kindsSet) || !collectPatternKinds(ast.OptionalPatterns, kindsSet) {
+		return false
+	}
+	for _, arm := range ast.Union {
+		if !collectQueryKinds(arm, kindsSet) {
+			return false
+		}
+	}
+	return true
 }
 
 var defaultQueryKinds = []string{
@@ -270,13 +285,23 @@ func collectExplicitPatternKinds(patterns []traversal.PathPattern, kindsSet map[
 	}
 }
 
+func collectExplicitQueryKinds(ast *traversal.QueryAST, kindsSet map[string]struct{}) {
+	if ast == nil {
+		return
+	}
+	collectExplicitPatternKinds(ast.Patterns, kindsSet)
+	collectExplicitPatternKinds(ast.OptionalPatterns, kindsSet)
+	for _, arm := range ast.Union {
+		collectExplicitQueryKinds(arm, kindsSet)
+	}
+}
+
 func extractExplicitKinds(ast *traversal.QueryAST) []string {
 	if ast == nil || len(ast.Patterns) == 0 {
 		return nil
 	}
 	kindsSet := make(map[string]struct{})
-	collectExplicitPatternKinds(ast.Patterns, kindsSet)
-	collectExplicitPatternKinds(ast.OptionalPatterns, kindsSet)
+	collectExplicitQueryKinds(ast, kindsSet)
 	if len(kindsSet) == 0 {
 		return nil
 	}
