@@ -39,6 +39,11 @@ MATCH path_pattern [, path_pattern ...]
 [WHERE boolean_expression]
 UNWIND list_literal AS variable
 RETURN [DISTINCT] projection [, projection ...];
+
+UNWIND list_literal AS variable
+MATCH path_pattern [, path_pattern ...]
+[WHERE boolean_expression]
+RETURN [DISTINCT] projection [, projection ...];
 ```
 
 ### 2.2 Path Patterns & Edge Traversals
