@@ -62,4 +62,5 @@ This keeps rejected seeds out of hop expansion while allowing complex residuals 
 ## Consequences
 
 - Docs, CLI help narratives, and docman conformance tests MUST describe planner-backed IndexSeek/KindScan/pushdown execution, not a planner-free executor-only story.
+- `--explain` on batch, stream, and envelope formats MUST plan without executing; `--explain-analyze` still executes.
 - Functional and boundary suites in `pkg/traversal` / `cmd/zqk/query` prove physical-plan selection, early property-equality rejection, `PushdownDone` signaling, and fail-closed depth/cycle behavior; this ADR is the architectural binding for those surfaces.
