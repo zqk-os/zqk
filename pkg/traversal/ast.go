@@ -106,12 +106,14 @@ type OrderByItem struct {
 
 // QueryAST represents the complete parsed ZPARQL query conforming to SPEC-ZPARQL-GRAPH-TRAVERSAL-GRAMMAR.
 type QueryAST struct {
-	Version  string           `json:"version"`
-	Type     string           `json:"type"`
-	Patterns []PathPattern    `json:"patterns"`
-	Where    Expr             `json:"where,omitempty"`
-	Returns  []ProjectionItem `json:"returns"`
-	OrderBy  []OrderByItem    `json:"order_by,omitempty"`
-	Limit    int              `json:"limit,omitempty"`
-	Offset   int              `json:"offset,omitempty"`
+	Version          string           `json:"version"`
+	Type             string           `json:"type"`
+	Patterns         []PathPattern    `json:"patterns"`
+	OptionalPatterns []PathPattern    `json:"optional_patterns,omitempty"`
+	Where            Expr             `json:"where,omitempty"`
+	With             []ProjectionItem `json:"with,omitempty"`
+	Returns          []ProjectionItem `json:"returns"`
+	OrderBy          []OrderByItem    `json:"order_by,omitempty"`
+	Limit            int              `json:"limit,omitempty"`
+	Offset           int              `json:"offset,omitempty"`
 }

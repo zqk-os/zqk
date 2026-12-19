@@ -106,4 +106,4 @@ A stream is considered valid **if and only if**:
 
 ### Optional `physical_plan` (explain composition)
 
-When `zqk query --explain --format stream` is used, the header object MAY include `physical_plan` embedding the QueryPlanner PhysicalPlan. Absence of the field means plan projection was not requested.
+When `zqk query --explain --format stream` is used, the header object MAY include `physical_plan` embedding the QueryPlanner PhysicalPlan. The CLI plans without executing and emits the header plus an `EOS_FINALIZED` trailer with no result chunks. Absence of the field means plan projection was not requested.
