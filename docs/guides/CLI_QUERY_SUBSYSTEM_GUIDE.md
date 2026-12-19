@@ -347,6 +347,12 @@ MATCH (r:requirement)
 RETURN r.id AS id;
 ```
 
+`UNWIND` of a list literal **MUST** bind each element to a variable for `RETURN`. Empty or non-list `UNWIND` inputs fail closed. `MATCH` followed by `UNWIND` is out of scope.
+```sql
+UNWIND ["alpha", "beta"] AS x
+RETURN x;
+```
+
 ### 5. Aggregations & Ordering
 Aggregate counts and sort output deterministically:
 ```sql

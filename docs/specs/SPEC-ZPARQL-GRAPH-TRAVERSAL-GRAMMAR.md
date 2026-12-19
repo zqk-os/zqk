@@ -28,10 +28,13 @@ Currently, answering these queries requires procedural BFS/DFS sweeps in Go code
 (* ========================================================================== *)
 
 query
-    = query_arm , { "UNION" , query_arm } , ";" ;
+    = ( query_arm | unwind_query ) , { "UNION" , query_arm } , ";" ;
 
 query_arm
     = match_clause , [ where_clause ] , { optional_match_clause } , [ where_clause ] , [ with_clause ] , return_clause , [ order_by_clause ] , [ pagination_clause ] ;
+
+unwind_query
+    = "UNWIND" , list_literal , "AS" , variable_name , return_clause , [ order_by_clause ] , [ pagination_clause ] ;
 
 (* --- Pattern Matching Clause --- *)
 match_clause
@@ -139,6 +142,9 @@ integer
 
 literal
     = string_literal | number_literal | boolean_literal | null_literal ;
+
+list_literal
+    = "[" , [ literal , { "," , literal } ] , "]" ;
 
 string_literal
     = '"' , { character - ( '"' | "\" ) | escape_sequence } , '"'
