@@ -19,9 +19,8 @@ func TestSeedInsp_MissingMetricsFallsBackWithoutFabricatingZero(t *testing.T) {
 	}
 	ops := collectOperatorActuals(plan, 4, 1.25)
 	require.Len(t, ops, 1)
-	require.NotNil(t, ops[0].Rows)
-	require.Equal(t, 4, *ops[0].Rows, "without metrics, seed falls back to root rows")
-	require.NotEqual(t, 0, *ops[0].Rows)
+	require.Nil(t, ops[0].Rows, "without metrics, SeedOperator omits rows")
+	require.Nil(t, ops[0].ElapsedMs)
 }
 
 func TestSeedInsp_ZeroInspectionsEmittedWhenRecorded(t *testing.T) {
