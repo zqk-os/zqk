@@ -131,7 +131,7 @@ Normative binding: [ADR: Indexed QueryPlanner CLI Contract](../architecture/ADR_
 
 ## `--explain` Physical Plan Projection
 
-Operators and agents inspect indexed physical plans with `--explain` so IndexSeek / KindScan / pushdown choices are visible without reading Go sources. Batch `--explain` plans and projects `PhysicalPlan` without calling the executor; `--explain-analyze` still executes to record runtime stats:
+Operators and agents inspect indexed physical plans with `--explain` so IndexSeek / KindScan / pushdown choices are visible without reading Go sources. `--explain` (batch, `--format stream`, or `--format envelope`) plans and projects `PhysicalPlan` without calling the executor; `--explain-analyze` still executes to record runtime stats:
 
 ```bash
 zqk query --explain 'MATCH (b:backlog_item {id: "BLI-DEMO-001"}) RETURN b.id, b.title'
@@ -166,13 +166,13 @@ Normative binding: [ADR: Indexed QueryPlanner CLI Contract](../architecture/ADR_
 
 ## `--explain` + Portable Stream Headers
 
-Compose plan projection with portable envelopes so agents receive `PhysicalPlan` before chunks in one pipeline:
+Compose plan projection with portable envelopes so agents receive `PhysicalPlan` without executing the query:
 
 ```bash
 zqk query --explain --format stream 'MATCH (b:backlog_item {id: "BLI-DEMO-001"}) RETURN b.id'
 ```
 
-The first NDJSON frame remains `frame_type=header` and may include `physical_plan` (operators, `index_seek_used`, `pushdown_done`, Filters). Chunk/trailer frames are unchanged; EOS integrity still requires `EOS_FINALIZED`. Planning failures fail closed with no stream frames.
+The first NDJSON frame remains `frame_type=header` and includes `physical_plan` (operators, `index_seek_used`, `pushdown_done`, Filters). Stream and envelope `--explain` plan without calling the executor: the pipeline emits the header plus an `EOS_FINALIZED` trailer with `total_records: 0` and no result chunks. Planning failures fail closed with no stream frames. Use `--explain-analyze --format stream` when agents need executed rows plus runtime stats.
 
 
 ## `--explain-analyze` Runtime Plan Stats
@@ -236,7 +236,7 @@ The first NDJSON frame remains `frame_type=header` and embeds ExplainAnalyzeRepo
 | `rows_returned` / `elapsed_ms` | Root runtime aggregates |
 | `operators` | Same `operators[]` as batch `--explain-analyze` (`op_type`, `id`; SeedOperator rows from seed inspections/candidates and `elapsed_ms` from seed selection; residual Filter `rows`/`rows_in` from WHERE binding output/input counts; Project rows from projection output; Distinct rows from RETURN DISTINCT output when recorded; EdgeExpand rows from relationship-walk output counts; Sort rows from ORDER BY output when recorded; Limit rows from LIMIT/OFFSET slice output when recorded) |
 
-Plain `--format stream` and `--explain --format stream` omit `operators`. Chunk/trailer frames are unchanged; EOS integrity still requires `EOS_FINALIZED`. Parse, plan, or execution failures fail closed with no header and no orphan chunks.
+Plain `--format stream` omits `operators` and still emits result chunks. `--explain --format stream` also omits `operators` and omits result chunks because it plans without executing. `--explain-analyze --format stream` embeds operators when present and still emits result chunks. EOS integrity still requires `EOS_FINALIZED`. Parse, plan, or execution failures fail closed with no header and no orphan chunks.
 
 ## REPL `.explain` Interactive Plan Projection
 
