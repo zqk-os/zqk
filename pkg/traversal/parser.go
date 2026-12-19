@@ -22,6 +22,7 @@ const (
 	keywordStarts = "STARTS"
 	keywordEnds   = "ENDS"
 	keywordIs     = "IS"
+	keywordEmpty  = "EMPTY"
 	keywordWith   = "WITH"
 	keywordCase   = "CASE"
 	keywordWhen   = "WHEN"
@@ -1237,19 +1238,29 @@ func (p *Parser) isNullPredicateStart() bool {
 
 func (p *Parser) parseIsNullExpr(prop PropertyRef) (Expr, error) {
 	p.advance()
-	op := OpIsNull
+	negated := false
 	if p.current().Type == TokenNot {
 		p.advance()
-		op = OpIsNotNull
+		negated = true
 	}
-	if _, err := p.expect(TokenNull, "NULL after IS"); err != nil {
-		return nil, err
+	if p.current().Type == TokenNull {
+		p.advance()
+		op := OpIsNull
+		if negated {
+			op = OpIsNotNull
+		}
+		return ComparisonExpr{Property: prop, Op: op, Value: nil}, nil
 	}
-	return ComparisonExpr{
-		Property: prop,
-		Op:       op,
-		Value:    nil,
-	}, nil
+	if p.current().Type == TokenIdent && strings.EqualFold(p.current().Value, keywordEmpty) {
+		if negated {
+			return nil, fmt.Errorf("%s: line %d, column %d: expected NULL after IS NOT, found %q",
+				ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)
+		}
+		p.advance()
+		return ComparisonExpr{Property: prop, Op: OpIsEmpty, Value: nil}, nil
+	}
+	return nil, fmt.Errorf("%s: line %d, column %d: expected NULL or EMPTY after IS, found %q",
+		ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)
 }
 
 func (p *Parser) parseComparisonOp(opTok Token) (ComparisonOp, error) {

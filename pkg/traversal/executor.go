@@ -948,6 +948,8 @@ func compareValues(actual any, op ComparisonOp, expected any) (bool, error) {
 		return actual == nil, nil
 	case OpIsNotNull:
 		return actual != nil, nil
+	case OpIsEmpty:
+		return isEmptyValue(actual), nil
 	case OpIn:
 		// Expected should be a slice
 		switch expList := expected.(type) {
@@ -982,6 +984,24 @@ func compareStringAffix(actual, expected any, op ComparisonOp, match func(string
 		return false, fmt.Errorf("%s requires string operands", op)
 	}
 	return match(actualStr, expectedStr), nil
+}
+
+func isEmptyValue(actual any) bool {
+	if actual == nil {
+		return true
+	}
+	switch v := actual.(type) {
+	case string:
+		return v == ""
+	case []any:
+		return len(v) == 0
+	case []string:
+		return len(v) == 0
+	case map[string]any:
+		return len(v) == 0
+	default:
+		return false
+	}
 }
 
 func compareRegex(actual, expected any) (bool, error) {
