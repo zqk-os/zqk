@@ -80,6 +80,7 @@ const (
 	TokenUnwind
 	TokenAnd
 	TokenOr
+	TokenXor
 	TokenNot
 	TokenContains
 	TokenIn
@@ -408,6 +409,8 @@ func (l *Lexer) scanIdent() (Token, error) {
 		tokenType = TokenAnd
 	case "OR":
 		tokenType = TokenOr
+	case "XOR":
+		tokenType = TokenXor
 	case "NOT":
 		tokenType = TokenNot
 	case "CONTAINS":
@@ -1136,7 +1139,7 @@ func (p *Parser) parseBooleanExpr() (Expr, error) {
 		return nil, err
 	}
 
-	for p.current().Type == TokenAnd || p.current().Type == TokenOr {
+	for p.current().Type == TokenAnd || p.current().Type == TokenOr || p.current().Type == TokenXor {
 		op := strings.ToUpper(p.current().Value)
 		p.advance()
 		right, err := p.parsePredicate()

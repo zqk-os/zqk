@@ -898,6 +898,16 @@ func (e *QueryExecutor) evaluateExpr(bindings map[string]string, expr Expr) (boo
 				return true, nil
 			}
 			return e.evaluateExpr(bindings, x.Right)
+		} else if strings.EqualFold(x.Op, "XOR") {
+			leftMatch, err := e.evaluateExpr(bindings, x.Left)
+			if err != nil {
+				return false, err
+			}
+			rightMatch, err := e.evaluateExpr(bindings, x.Right)
+			if err != nil {
+				return false, err
+			}
+			return leftMatch != rightMatch, nil
 		}
 		return false, fmt.Errorf("unknown logical operator %s", x.Op)
 
