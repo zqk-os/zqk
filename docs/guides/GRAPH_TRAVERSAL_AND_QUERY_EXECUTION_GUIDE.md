@@ -64,7 +64,7 @@ graph TD
 - **Graph Index (`planner.go`):** Read-write locked thread-safe adjacency index maintaining forward and backward edge maps by relationship name, as well as an index of entity kinds.
 - **Query Planner (`planner.go`):** Generates physical execution operators (`PhysicalOperator`, `PhysicalPlan`) calculating estimated costs, selecting index seeks when start IDs are present, and pushing down predicate filters.
 - **Traversal Engine (`planner.go`):** Executes depth-bounded, cycle-safe DFS traversal across the graph index with strict recursion caps.
-- **Query Executor (`executor.go`):** Coordinates multi-pattern path solving, applies `OPTIONAL MATCH` left-preserving hops, evaluates WHERE predicate filters after optional expansion, concatenates distinct `UNION` arm rows, expands `UNWIND` list literals into one row per element, keeps `STARTS WITH` string-prefix matches, performs in-memory hash joins, runs aggregate projections (`COUNT`, `COLLECT`), handles sorting (`ORDER BY`), and enforces `LIMIT`/`OFFSET` slicing.
+- **Query Executor (`executor.go`):** Coordinates multi-pattern path solving, applies `OPTIONAL MATCH` left-preserving hops, evaluates WHERE predicate filters after optional expansion, concatenates distinct `UNION` arm rows, expands `UNWIND` list literals into one row per element, keeps `STARTS WITH` string-prefix matches, evaluates `CASE WHEN` projections, performs in-memory hash joins, runs aggregate projections (`COUNT`, `COLLECT`), handles sorting (`ORDER BY`), and enforces `LIMIT`/`OFFSET` slicing.
 - **Streaming Pipeline (`streaming.go`):** Encapsulates result sets into sequenced chunks (`ChunkFrame`), prefaces them with projection headers (`HeaderFrame`), and terminates with an integrity-checked trailer (`TrailerFrame`).
 
 ---
@@ -102,7 +102,7 @@ LIMIT 25 OFFSET 0
    - Supports structural existential subqueries: `EXISTS ((a)-[:rel]->(b))`.
 
 4. **Projection & Aggregation (RETURN):**
-   - Supports raw variables `RETURN a`, field dereferences `RETURN a.title`, and aliases `RETURN a.title AS name`.
+   - Supports raw variables `RETURN a`, field dereferences `RETURN a.title`, aliases `RETURN a.title AS name`, and `CASE WHEN ... THEN ... ELSE ... END`.
    - Supports `RETURN DISTINCT` for deduplicating result rows.
    - Aggregate functions: `COUNT(*)`, `COUNT(var.field)`, `COLLECT(var.field)`, `MIN(var.field)`, `MAX(var.field)`.
 

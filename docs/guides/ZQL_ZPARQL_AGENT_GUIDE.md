@@ -59,6 +59,7 @@ Supports binary comparisons and boolean logic:
 ### 2.4 Projections & Aggregates
 
 - Scalar properties: `RETURN b.id AS bli_id, b.title AS title`
+- Conditional projection: `CASE WHEN ... THEN ... ELSE ... END`
 - Aggregations: `COUNT(*)`, `COUNT(b.id)`, `COLLECT(b.id)`
 - Deduplication: `RETURN DISTINCT b.priority_tier`
 
