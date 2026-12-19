@@ -496,18 +496,22 @@ func (p *Parser) Parse() (*QueryAST, error) {
 		break
 	}
 
-	// Optional WHERE clause
-	if p.current().Type == TokenWhere {
-		p.advance()
-		whereExpr, err := p.parseBooleanExpr()
-		if err != nil {
-			return nil, err
-		}
-		ast.Where = whereExpr
+	if err := p.parseOptionalWhere(ast); err != nil {
+		return nil, err
 	}
 
 	if err := p.parseOptionalMatchClauses(ast); err != nil {
 		return nil, err
+	}
+
+	if ast.Where == nil {
+		if err := p.parseOptionalWhere(ast); err != nil {
+			return nil, err
+		}
+	} else if p.current().Type == TokenWhere {
+		cur := p.current()
+		return nil, fmt.Errorf("%s: line %d, column %d: duplicate WHERE clause",
+			ErrCodeZPARQLSyntaxError, cur.Line, cur.Column)
 	}
 
 	if err := p.parseOptionalWith(ast); err != nil {
@@ -596,6 +600,19 @@ func (p *Parser) Parse() (*QueryAST, error) {
 	}
 
 	return ast, nil
+}
+
+func (p *Parser) parseOptionalWhere(ast *QueryAST) error {
+	if p.current().Type != TokenWhere {
+		return nil
+	}
+	p.advance()
+	whereExpr, err := p.parseBooleanExpr()
+	if err != nil {
+		return err
+	}
+	ast.Where = whereExpr
+	return nil
 }
 
 func (p *Parser) parseOptionalMatchClauses(ast *QueryAST) error {
