@@ -30,20 +30,21 @@ func TestParseZPARQL_MatchThenUnwindBoundaries(t *testing.T) {
 	})
 }
 
-func TestExecute_MatchThenUnwindEmptyMatchYieldsNoRows(t *testing.T) {
-	idx := traversal.NewGraphIndex()
-	ast, err := traversal.ParseZPARQL(`MATCH (g:goal) UNWIND ["alpha"] AS x RETURN x;`)
+func executeMatchThenUnwind(t *testing.T, idx *traversal.GraphIndex, query string) []map[string]any {
+	t.Helper()
+	ast, err := traversal.ParseZPARQL(query)
 	require.NoError(t, err)
 	res, err := traversal.NewQueryExecutor(idx).Execute(context.Background(), ast)
 	require.NoError(t, err)
-	require.Empty(t, res.Rows)
+	return res.Rows
+}
+
+func TestExecute_MatchThenUnwindEmptyMatchYieldsNoRows(t *testing.T) {
+	rows := executeMatchThenUnwind(t, traversal.NewGraphIndex(), `MATCH (g:goal) UNWIND ["alpha"] AS x RETURN x;`)
+	require.Empty(t, rows)
 }
 
 func TestExecute_MatchThenUnwindLimitKeepsPrefix(t *testing.T) {
-	idx := matchUnwindIndex()
-	ast, err := traversal.ParseZPARQL(`MATCH (g:goal) UNWIND ["alpha", "beta"] AS x RETURN g.id, x LIMIT 3;`)
-	require.NoError(t, err)
-	res, err := traversal.NewQueryExecutor(idx).Execute(context.Background(), ast)
-	require.NoError(t, err)
-	require.Len(t, res.Rows, 3)
+	rows := executeMatchThenUnwind(t, matchUnwindIndex(), `MATCH (g:goal) UNWIND ["alpha", "beta"] AS x RETURN g.id, x LIMIT 3;`)
+	require.Len(t, rows, 3)
 }
