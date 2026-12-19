@@ -930,12 +930,9 @@ func compareValues(actual any, op ComparisonOp, expected any) (bool, error) {
 		expectedStr := fmt.Sprintf("%v", expected)
 		return strings.Contains(actualStr, expectedStr), nil
 	case OpStartsWith:
-		actualStr, actualOK := actual.(string)
-		expectedStr, expectedOK := expected.(string)
-		if !actualOK || !expectedOK {
-			return false, fmt.Errorf("%s requires string operands", OpStartsWith)
-		}
-		return strings.HasPrefix(actualStr, expectedStr), nil
+		return compareStringAffix(actual, expected, OpStartsWith, strings.HasPrefix)
+	case OpEndsWith:
+		return compareStringAffix(actual, expected, OpEndsWith, strings.HasSuffix)
 	case OpIn:
 		// Expected should be a slice
 		switch expList := expected.(type) {
@@ -961,6 +958,15 @@ func compareValues(actual any, op ComparisonOp, expected any) (bool, error) {
 		return compareNumeric(actual, op, expected)
 	}
 	return false, nil
+}
+
+func compareStringAffix(actual, expected any, op ComparisonOp, match func(string, string) bool) (bool, error) {
+	actualStr, actualOK := actual.(string)
+	expectedStr, expectedOK := expected.(string)
+	if !actualOK || !expectedOK {
+		return false, fmt.Errorf("%s requires string operands", op)
+	}
+	return match(actualStr, expectedStr), nil
 }
 
 func valuesEqual(a, b any) bool {

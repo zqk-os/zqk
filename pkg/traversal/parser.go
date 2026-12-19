@@ -20,6 +20,7 @@ const (
 
 const (
 	keywordStarts = "STARTS"
+	keywordEnds   = "ENDS"
 	keywordWith   = "WITH"
 	keywordCase   = "CASE"
 	keywordWhen   = "WHEN"
@@ -1193,49 +1194,19 @@ func (p *Parser) parsePredicate() (Expr, error) {
 	}
 
 	opTok := p.current()
-	var op ComparisonOp
-	if opTok.Type == TokenIdent && strings.EqualFold(opTok.Value, keywordStarts) {
-		p.advance()
-		withTok := p.current()
-		if withTok.Type != TokenWith {
-			return nil, fmt.Errorf("%s: line %d, column %d: expected %s after %s, got %q",
-				ErrCodeZPARQLSyntaxError, withTok.Line, withTok.Column, keywordWith, keywordStarts, withTok.Value)
-		}
-		op = OpStartsWith
-		p.advance()
-	} else {
-		switch opTok.Type {
-		case TokenEq:
-			op = OpEq
-		case TokenNotEq:
-			op = OpNotEq
-		case TokenLt:
-			op = OpLt
-		case TokenLte:
-			op = OpLte
-		case TokenGt:
-			op = OpGt
-		case TokenGte:
-			op = OpGte
-		case TokenContains:
-			op = OpContains
-		case TokenIn:
-			op = OpIn
-		default:
-			return nil, fmt.Errorf("%s: line %d, column %d: expected comparison operator, got %q",
-				ErrCodeZPARQLSyntaxError, opTok.Line, opTok.Column, opTok.Value)
-		}
-		p.advance()
+	op, err := p.parseComparisonOp(opTok)
+	if err != nil {
+		return nil, err
 	}
 
 	val, err := p.parseLiteralValue()
 	if err != nil {
 		return nil, err
 	}
-	if op == OpStartsWith {
+	if requiresStringOperand(op) {
 		if _, ok := val.(string); !ok {
-			return nil, fmt.Errorf("%s: line %d, column %d: %s requires a string prefix, got %T",
-				ErrCodeZPARQLSyntaxError, opTok.Line, opTok.Column, OpStartsWith, val)
+			return nil, fmt.Errorf("%s: line %d, column %d: %s requires a string operand, got %T",
+				ErrCodeZPARQLSyntaxError, opTok.Line, opTok.Column, op, val)
 		}
 	}
 
@@ -1244,6 +1215,66 @@ func (p *Parser) parsePredicate() (Expr, error) {
 		Op:       op,
 		Value:    val,
 	}, nil
+}
+
+func (p *Parser) parseComparisonOp(opTok Token) (ComparisonOp, error) {
+	if withOp, handled, err := p.parseOptionalWithPredicate(opTok); handled || err != nil {
+		return withOp, err
+	}
+	var op ComparisonOp
+	switch opTok.Type {
+	case TokenEq:
+		op = OpEq
+	case TokenNotEq:
+		op = OpNotEq
+	case TokenLt:
+		op = OpLt
+	case TokenLte:
+		op = OpLte
+	case TokenGt:
+		op = OpGt
+	case TokenGte:
+		op = OpGte
+	case TokenContains:
+		op = OpContains
+	case TokenIn:
+		op = OpIn
+	default:
+		return "", fmt.Errorf("%s: line %d, column %d: expected comparison operator, got %q",
+			ErrCodeZPARQLSyntaxError, opTok.Line, opTok.Column, opTok.Value)
+	}
+	p.advance()
+	return op, nil
+}
+
+func (p *Parser) parseOptionalWithPredicate(opTok Token) (ComparisonOp, bool, error) {
+	if opTok.Type != TokenIdent {
+		return "", false, nil
+	}
+	if strings.EqualFold(opTok.Value, keywordStarts) {
+		op, err := p.parseWithPredicate(keywordStarts, OpStartsWith)
+		return op, true, err
+	}
+	if strings.EqualFold(opTok.Value, keywordEnds) {
+		op, err := p.parseWithPredicate(keywordEnds, OpEndsWith)
+		return op, true, err
+	}
+	return "", false, nil
+}
+
+func (p *Parser) parseWithPredicate(keyword string, op ComparisonOp) (ComparisonOp, error) {
+	p.advance()
+	withTok := p.current()
+	if withTok.Type != TokenWith {
+		return "", fmt.Errorf("%s: line %d, column %d: expected %s after %s, got %q",
+			ErrCodeZPARQLSyntaxError, withTok.Line, withTok.Column, keywordWith, keyword, withTok.Value)
+	}
+	p.advance()
+	return op, nil
+}
+
+func requiresStringOperand(op ComparisonOp) bool {
+	return op == OpStartsWith || op == OpEndsWith
 }
 
 func (p *Parser) parsePropertyRef() (PropertyRef, error) {
