@@ -84,7 +84,7 @@ comparison_expr
     = property_ref , comparison_op , literal ;
 
 comparison_op
-    = "=" | "!=" | "<" | "<=" | ">" | ">=" | "CONTAINS" | "IN" ;
+    = "=" | "!=" | "<" | "<=" | ">" | ">=" | "CONTAINS" | "IN" | "STARTS" , "WITH" ;
 
 exists_expr
     = "EXISTS" , "(" , path_pattern , ")" ;
