@@ -97,7 +97,7 @@ LIMIT 25 OFFSET 0
    - **Variable Depth Quantifier:** `*min..max` (e.g. `*1..3`), fixed depth `*depth`, or open lower bound `*..max`.
 
 3. **Filter Expressions (WHERE):**
-   - Supports binary comparisons: `=`, `!=`, `<`, `<=`, `>`, `>=`, `CONTAINS`, `IN [literal_list]`, `STARTS WITH`, `ENDS WITH`.
+   - Supports binary comparisons: `=`, `!=`, `<`, `<=`, `>`, `>=`, `CONTAINS`, `IN [literal_list]`, `STARTS WITH`, `ENDS WITH`. `CONTAINS`, `STARTS WITH`, and `ENDS WITH` require string operands and fail closed otherwise.
    - Supports null checks: `IS NULL` keeps rows whose property is missing or null.
    - Supports composite boolean logic: `AND`, `OR`, parenthesized grouping, and unary `NOT`.
    - Supports structural existential subqueries: `EXISTS ((a)-[:rel]->(b))`.

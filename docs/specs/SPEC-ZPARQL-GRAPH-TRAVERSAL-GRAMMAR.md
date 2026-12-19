@@ -92,6 +92,8 @@ is_null_expr
 comparison_op
     = "=" | "!=" | "<" | "<=" | ">" | ">=" | "CONTAINS" | "IN" | "STARTS" , "WITH" | "ENDS" , "WITH" ;
 
+(* CONTAINS, STARTS WITH, and ENDS WITH require string operands. *)
+
 exists_expr
     = "EXISTS" , "(" , path_pattern , ")" ;
 

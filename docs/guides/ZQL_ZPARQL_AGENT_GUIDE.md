@@ -57,7 +57,7 @@ RETURN [DISTINCT] projection [, projection ...];
 Supports binary comparisons and boolean logic:
 - Equality & Inequality: `=`, `!=`
 - Numeric comparisons: `<`, `<=`, `>`, `>=`
-- String matching: `CONTAINS`, `STARTS WITH`, `ENDS WITH`
+- String matching: `CONTAINS`, `STARTS WITH`, `ENDS WITH` (string operands only; non-string operands fail closed)
 - Null checks: `IS NULL`
 - Set inclusion: `IN ["val1", "val2"]`
 - Logical composition: `AND`, `OR`, `NOT`, `(...)`
