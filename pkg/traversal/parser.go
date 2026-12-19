@@ -63,6 +63,7 @@ const (
 	TokenLimit
 	TokenOffset
 	TokenSkip
+	TokenUnion
 	TokenAnd
 	TokenOr
 	TokenNot
@@ -376,6 +377,8 @@ func (l *Lexer) scanIdent() (Token, error) {
 		tokenType = TokenOffset
 	case "SKIP":
 		tokenType = TokenSkip
+	case "UNION":
+		tokenType = TokenUnion
 	case "AND":
 		tokenType = TokenAnd
 	case "OR":
@@ -468,6 +471,47 @@ func (p *Parser) expect(tt TokenType, expectedDesc string) (Token, error) {
 
 // Parse parses the entire ZPARQL query.
 func (p *Parser) Parse() (*QueryAST, error) {
+	ast, err := p.parseMatchQuery()
+	if err != nil {
+		return nil, err
+	}
+	if err := p.parseOptionalUnion(ast); err != nil {
+		return nil, err
+	}
+
+	// Optional trailing semicolon
+	if p.current().Type == TokenSemicolon {
+		p.advance()
+	}
+
+	// Reject any unexpected trailing tokens (e.g. GARBAGE, misplaced WHERE/ORDER BY/MATCH)
+	if p.current().Type != TokenEOF {
+		return nil, fmt.Errorf("%s: line %d, column %d: unexpected trailing token %q",
+			ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)
+	}
+
+	return ast, nil
+}
+
+func (p *Parser) parseOptionalUnion(ast *QueryAST) error {
+	for p.current().Type == TokenUnion {
+		p.advance()
+		if strings.EqualFold(p.current().Value, "ALL") {
+			cur := p.current()
+			return fmt.Errorf("%s: line %d, column %d: UNION ALL is out of scope",
+				ErrCodeZPARQLSyntaxError, cur.Line, cur.Column)
+		}
+		arm, err := p.parseMatchQuery()
+		if err != nil {
+			return err
+		}
+		ast.Union = append(ast.Union, arm)
+	}
+	return nil
+}
+
+func (p *Parser) parseMatchQuery() (*QueryAST, error) {
+	p.boundVars = make(map[string]bool)
 	if p.current().Type != TokenMatch {
 		return nil, fmt.Errorf("%s: line %d, column %d: query must start with MATCH, found %q",
 			ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)
@@ -582,17 +626,6 @@ func (p *Parser) Parse() (*QueryAST, error) {
 		if err := p.parseOptionalLimit(ast); err != nil {
 			return nil, err
 		}
-	}
-
-	// Optional trailing semicolon
-	if p.current().Type == TokenSemicolon {
-		p.advance()
-	}
-
-	// Reject any unexpected trailing tokens (e.g. GARBAGE, misplaced WHERE/ORDER BY/MATCH)
-	if p.current().Type != TokenEOF {
-		return nil, fmt.Errorf("%s: line %d, column %d: unexpected trailing token %q",
-			ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)
 	}
 
 	if err := p.validateBoundProjections(ast); err != nil {

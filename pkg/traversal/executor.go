@@ -301,6 +301,10 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		e.lastPlan = plan
 	}
 
+	if len(ast.Union) > 0 {
+		return e.executeUnion(ctx, ast, plan)
+	}
+
 	e.lastExpandSet = false
 	e.lastExpandInput = 0
 	e.lastExpandOutput = 0
@@ -396,6 +400,37 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		Headers: headers,
 		Rows:    sliced,
 		Total:   len(outputRows),
+	}, nil
+}
+
+func (e *QueryExecutor) executeUnion(ctx context.Context, ast *QueryAST, plan *PhysicalPlan) (*QueryResult, error) {
+	head := *ast
+	head.Union = nil
+	left, err := e.ExecutePlanned(ctx, &head, plan)
+	if err != nil {
+		return nil, err
+	}
+	rows := append([]map[string]any{}, left.Rows...)
+	for _, arm := range ast.Union {
+		right, err := e.Execute(ctx, arm)
+		if err != nil {
+			return nil, err
+		}
+		if len(left.Headers) != len(right.Headers) {
+			return nil, fmt.Errorf("UNION arms must return the same headers")
+		}
+		for i, header := range left.Headers {
+			if right.Headers[i] != header {
+				return nil, fmt.Errorf("UNION arms must return the same headers")
+			}
+		}
+		rows = append(rows, right.Rows...)
+	}
+	unique := deduplicateRows(rows, left.Headers)
+	return &QueryResult{
+		Headers: left.Headers,
+		Rows:    unique,
+		Total:   len(unique),
 	}, nil
 }
 
