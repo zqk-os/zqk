@@ -920,6 +920,10 @@ func compareValues(actual any, op ComparisonOp, expected any) (bool, error) {
 		actualStr := fmt.Sprintf("%v", actual)
 		expectedStr := fmt.Sprintf("%v", expected)
 		return strings.Contains(actualStr, expectedStr), nil
+	case OpStartsWith:
+		actualStr := fmt.Sprintf("%v", actual)
+		expectedStr := fmt.Sprintf("%v", expected)
+		return strings.HasPrefix(actualStr, expectedStr), nil
 	case OpIn:
 		// Expected should be a slice
 		switch expList := expected.(type) {

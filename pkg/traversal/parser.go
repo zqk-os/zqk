@@ -18,6 +18,11 @@ const (
 	ErrCodeZPARQLUndefinedProjection  = "ERR_ZPARQL_UNDEFINED_PROJECTION"
 )
 
+const (
+	keywordStarts = "STARTS"
+	keywordWith   = "WITH"
+)
+
 // TokenType represents lexical token types for ZPARQL.
 type TokenType int
 
@@ -361,7 +366,7 @@ func (l *Lexer) scanIdent() (Token, error) {
 		tokenType = TokenWhere
 	case "RETURN":
 		tokenType = TokenReturn
-	case "WITH":
+	case keywordWith:
 		tokenType = TokenWith
 	case "DISTINCT":
 		tokenType = TokenDistinct
@@ -1122,28 +1127,39 @@ func (p *Parser) parsePredicate() (Expr, error) {
 
 	opTok := p.current()
 	var op ComparisonOp
-	switch opTok.Type {
-	case TokenEq:
-		op = OpEq
-	case TokenNotEq:
-		op = OpNotEq
-	case TokenLt:
-		op = OpLt
-	case TokenLte:
-		op = OpLte
-	case TokenGt:
-		op = OpGt
-	case TokenGte:
-		op = OpGte
-	case TokenContains:
-		op = OpContains
-	case TokenIn:
-		op = OpIn
-	default:
-		return nil, fmt.Errorf("%s: line %d, column %d: expected comparison operator, got %q",
-			ErrCodeZPARQLSyntaxError, opTok.Line, opTok.Column, opTok.Value)
+	if opTok.Type == TokenIdent && strings.EqualFold(opTok.Value, keywordStarts) {
+		p.advance()
+		withTok := p.current()
+		if withTok.Type != TokenWith {
+			return nil, fmt.Errorf("%s: line %d, column %d: expected %s after %s, got %q",
+				ErrCodeZPARQLSyntaxError, withTok.Line, withTok.Column, keywordWith, keywordStarts, withTok.Value)
+		}
+		op = OpStartsWith
+		p.advance()
+	} else {
+		switch opTok.Type {
+		case TokenEq:
+			op = OpEq
+		case TokenNotEq:
+			op = OpNotEq
+		case TokenLt:
+			op = OpLt
+		case TokenLte:
+			op = OpLte
+		case TokenGt:
+			op = OpGt
+		case TokenGte:
+			op = OpGte
+		case TokenContains:
+			op = OpContains
+		case TokenIn:
+			op = OpIn
+		default:
+			return nil, fmt.Errorf("%s: line %d, column %d: expected comparison operator, got %q",
+				ErrCodeZPARQLSyntaxError, opTok.Line, opTok.Column, opTok.Value)
+		}
+		p.advance()
 	}
-	p.advance()
 
 	val, err := p.parseLiteralValue()
 	if err != nil {

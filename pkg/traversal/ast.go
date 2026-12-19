@@ -35,14 +35,15 @@ type PathPattern struct {
 type ComparisonOp string
 
 const (
-	OpEq       ComparisonOp = "="
-	OpNotEq    ComparisonOp = "!="
-	OpLt       ComparisonOp = "<"
-	OpLte      ComparisonOp = "<="
-	OpGt       ComparisonOp = ">"
-	OpGte      ComparisonOp = ">="
-	OpContains ComparisonOp = "CONTAINS"
-	OpIn       ComparisonOp = "IN"
+	OpEq         ComparisonOp = "="
+	OpNotEq      ComparisonOp = "!="
+	OpLt         ComparisonOp = "<"
+	OpLte        ComparisonOp = "<="
+	OpGt         ComparisonOp = ">"
+	OpGte        ComparisonOp = ">="
+	OpContains   ComparisonOp = "CONTAINS"
+	OpIn         ComparisonOp = "IN"
+	OpStartsWith ComparisonOp = "STARTS WITH"
 )
 
 // PropertyRef references variable.field.
