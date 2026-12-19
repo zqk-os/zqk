@@ -372,6 +372,13 @@ WHERE g.id ENDS WITH "001"
 RETURN g.id;
 ```
 
+`IS NULL` in `WHERE` **MUST** keep rows whose property is missing or null. Malformed `IS NULL` fails closed. `IS NOT NULL` is out of scope.
+```sql
+MATCH (g:goal)
+WHERE g.note IS NULL
+RETURN g.id;
+```
+
 `CASE WHEN` in `RETURN` **MUST** project the matching `THEN` value, otherwise `ELSE`. Malformed `CASE` fails closed. Nested `CASE` is out of scope.
 ```sql
 MATCH (n)
