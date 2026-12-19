@@ -19,8 +19,8 @@ func TestParseZPARQL_EndsWithBoundaries(t *testing.T) {
 		_, err := traversal.ParseZPARQL(`MATCH (n) WHERE n.id ENDS WITH 1 RETURN n.id;`)
 		require.Error(t, err)
 	})
-	t.Run("regex remains out of scope", func(t *testing.T) {
-		_, err := traversal.ParseZPARQL(`MATCH (n) WHERE n.id =~ "GOAL.*" RETURN n.id;`)
+	t.Run("xor remains out of scope", func(t *testing.T) {
+		_, err := traversal.ParseZPARQL(`MATCH (n) WHERE n.status = "complete" XOR n.status = "archived" RETURN n.id;`)
 		require.Error(t, err)
 	})
 }
