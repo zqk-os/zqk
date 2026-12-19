@@ -3,6 +3,7 @@ package traversal
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -45,6 +46,7 @@ type QueryExecutor struct {
 	lastDistinctOutput    int
 	lastDistinctElapsedMs float64
 	lastDistinctSet       bool
+	unwindVariable        string
 }
 
 // NewQueryExecutor creates an executor over a GraphIndex.
@@ -307,6 +309,10 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 	if ast.Unwind != nil && len(ast.Patterns) == 0 {
 		return e.executeUnwind(ast), nil
 	}
+	e.unwindVariable = ""
+	if ast.Unwind != nil {
+		e.unwindVariable = ast.Unwind.Variable
+	}
 
 	e.lastExpandSet = false
 	e.lastExpandInput = 0
@@ -347,6 +353,9 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		e.lastFilterOutput = len(filteredBindings)
 		e.lastFilterElapsedMs = float64(time.Since(filterStart).Microseconds()) / 1000.0
 		e.lastFilterSet = true
+	}
+	if ast.Unwind != nil {
+		filteredBindings = unwindMatchBindings(filteredBindings, ast.Unwind)
 	}
 
 	e.lastProjectSet = false
@@ -1054,7 +1063,41 @@ func (e *QueryExecutor) resolveCaseValue(b map[string]string, c *CaseExpr) any {
 	return c.Else
 }
 
+func unwindMatchBindings(bindings []map[string]string, unwind *UnwindClause) []map[string]string {
+	if unwind == nil || len(unwind.List) == 0 {
+		return bindings
+	}
+	out := make([]map[string]string, 0)
+	for _, binding := range bindings {
+		for _, item := range unwind.List {
+			cloned := maps.Clone(binding)
+			if cloned == nil {
+				cloned = make(map[string]string)
+			}
+			cloned[unwind.Variable] = unwindLiteralString(item)
+			out = append(out, cloned)
+		}
+	}
+	return out
+}
+
+func unwindLiteralString(item any) string {
+	if item == nil {
+		return ""
+	}
+	if s, ok := item.(string); ok {
+		return s
+	}
+	return fmt.Sprint(item)
+}
+
 func (e *QueryExecutor) resolveProjectionValue(b map[string]string, ret ProjectionItem) any {
+	if e.unwindVariable != "" && ret.Variable == e.unwindVariable && ret.Property == "" {
+		if value, ok := b[ret.Variable]; ok {
+			return value
+		}
+		return nil
+	}
 	nodeID, ok := b[ret.Variable]
 	if !ok {
 		return nil

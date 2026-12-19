@@ -527,8 +527,7 @@ func (p *Parser) Parse() (*QueryAST, error) {
 	return ast, nil
 }
 
-func (p *Parser) parseUnwindQuery() (*QueryAST, error) {
-	p.boundVars = make(map[string]bool)
+func (p *Parser) parseUnwindClause() (*UnwindClause, error) {
 	p.advance() // consume UNWIND
 	listVal, err := p.parseLiteralValue()
 	if err != nil {
@@ -553,14 +552,23 @@ func (p *Parser) parseUnwindQuery() (*QueryAST, error) {
 		return nil, err
 	}
 	p.boundVars[varTok.Value] = true
+	return &UnwindClause{
+		List:     list,
+		Variable: varTok.Value,
+	}, nil
+}
+
+func (p *Parser) parseUnwindQuery() (*QueryAST, error) {
+	p.boundVars = make(map[string]bool)
+	clause, err := p.parseUnwindClause()
+	if err != nil {
+		return nil, err
+	}
 
 	ast := &QueryAST{
-		Version: "1.0.0",
-		Type:    "ZPARQLQuery",
-		Unwind: &UnwindClause{
-			List:     list,
-			Variable: varTok.Value,
-		},
+		Version:  "1.0.0",
+		Type:     "ZPARQLQuery",
+		Unwind:   clause,
 		Patterns: make([]PathPattern, 0),
 		Returns:  make([]ProjectionItem, 0),
 	}
@@ -642,6 +650,14 @@ func (p *Parser) parseMatchQuery() (*QueryAST, error) {
 
 	if err := p.parseOptionalWith(ast); err != nil {
 		return nil, err
+	}
+
+	if p.current().Type == TokenUnwind {
+		clause, err := p.parseUnwindClause()
+		if err != nil {
+			return nil, err
+		}
+		ast.Unwind = clause
 	}
 
 	if err := p.parseReturnClause(ast); err != nil {
