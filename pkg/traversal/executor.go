@@ -304,6 +304,9 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 	if len(ast.Union) > 0 {
 		return e.executeUnion(ctx, ast, plan)
 	}
+	if ast.Unwind != nil && len(ast.Patterns) == 0 {
+		return e.executeUnwind(ast), nil
+	}
 
 	e.lastExpandSet = false
 	e.lastExpandInput = 0
@@ -401,6 +404,34 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		Rows:    sliced,
 		Total:   len(outputRows),
 	}, nil
+}
+
+func (e *QueryExecutor) executeUnwind(ast *QueryAST) *QueryResult {
+	headers := buildHeaders(ast.Returns)
+	rows := make([]map[string]any, 0, len(ast.Unwind.List))
+	for _, item := range ast.Unwind.List {
+		row := make(map[string]any, len(ast.Returns))
+		for i, ret := range ast.Returns {
+			if ret.Variable == ast.Unwind.Variable && ret.Property == "" {
+				row[headers[i]] = item
+				continue
+			}
+			row[headers[i]] = nil
+		}
+		rows = append(rows, row)
+	}
+	if len(ast.Returns) > 0 && ast.Returns[0].Distinct {
+		rows = deduplicateRows(rows, headers)
+	}
+	if len(ast.OrderBy) > 0 {
+		e.sortRows(rows, ast.OrderBy, headers)
+	}
+	sliced := sliceRows(rows, ast.Offset, ast.Limit)
+	return &QueryResult{
+		Headers: headers,
+		Rows:    sliced,
+		Total:   len(rows),
+	}
 }
 
 func (e *QueryExecutor) executeUnion(ctx context.Context, ast *QueryAST, plan *PhysicalPlan) (*QueryResult, error) {

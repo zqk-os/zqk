@@ -104,10 +104,17 @@ type OrderByItem struct {
 	Direction string `json:"direction"` // "ASC" or "DESC"
 }
 
+// UnwindClause binds each list element to a variable.
+type UnwindClause struct {
+	List     []any  `json:"list"`
+	Variable string `json:"variable"`
+}
+
 // QueryAST represents the complete parsed ZPARQL query conforming to SPEC-ZPARQL-GRAPH-TRAVERSAL-GRAMMAR.
 type QueryAST struct {
 	Version          string           `json:"version"`
 	Type             string           `json:"type"`
+	Unwind           *UnwindClause    `json:"unwind,omitempty"`
 	Patterns         []PathPattern    `json:"patterns"`
 	OptionalPatterns []PathPattern    `json:"optional_patterns,omitempty"`
 	Where            Expr             `json:"where,omitempty"`

@@ -64,6 +64,7 @@ const (
 	TokenOffset
 	TokenSkip
 	TokenUnion
+	TokenUnwind
 	TokenAnd
 	TokenOr
 	TokenNot
@@ -379,6 +380,8 @@ func (l *Lexer) scanIdent() (Token, error) {
 		tokenType = TokenSkip
 	case "UNION":
 		tokenType = TokenUnion
+	case "UNWIND":
+		tokenType = TokenUnwind
 	case "AND":
 		tokenType = TokenAnd
 	case "OR":
@@ -471,7 +474,13 @@ func (p *Parser) expect(tt TokenType, expectedDesc string) (Token, error) {
 
 // Parse parses the entire ZPARQL query.
 func (p *Parser) Parse() (*QueryAST, error) {
-	ast, err := p.parseMatchQuery()
+	var ast *QueryAST
+	var err error
+	if p.current().Type == TokenUnwind {
+		ast, err = p.parseUnwindQuery()
+	} else {
+		ast, err = p.parseMatchQuery()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -490,6 +499,49 @@ func (p *Parser) Parse() (*QueryAST, error) {
 			ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)
 	}
 
+	return ast, nil
+}
+
+func (p *Parser) parseUnwindQuery() (*QueryAST, error) {
+	p.boundVars = make(map[string]bool)
+	p.advance() // consume UNWIND
+	listVal, err := p.parseLiteralValue()
+	if err != nil {
+		return nil, err
+	}
+	list, ok := listVal.([]any)
+	if !ok {
+		cur := p.current()
+		return nil, fmt.Errorf("%s: line %d, column %d: UNWIND requires a list literal",
+			ErrCodeZPARQLSyntaxError, cur.Line, cur.Column)
+	}
+	if _, err := p.expect(TokenAs, "AS after UNWIND list"); err != nil {
+		return nil, err
+	}
+	varTok, err := p.expect(TokenIdent, "variable name after AS")
+	if err != nil {
+		return nil, err
+	}
+	p.boundVars[varTok.Value] = true
+
+	ast := &QueryAST{
+		Version: "1.0.0",
+		Type:    "ZPARQLQuery",
+		Unwind: &UnwindClause{
+			List:     list,
+			Variable: varTok.Value,
+		},
+		Patterns: make([]PathPattern, 0),
+		Returns:  make([]ProjectionItem, 0),
+	}
+
+	if p.current().Type != TokenReturn {
+		return nil, fmt.Errorf("%s: line %d, column %d: expected RETURN clause, found %q",
+			ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)
+	}
+	if err := p.parseReturnClause(ast); err != nil {
+		return nil, err
+	}
 	return ast, nil
 }
 
@@ -562,12 +614,19 @@ func (p *Parser) parseMatchQuery() (*QueryAST, error) {
 		return nil, err
 	}
 
-	// Mandatory RETURN clause
+	if err := p.parseReturnClause(ast); err != nil {
+		return nil, err
+	}
+
+	return ast, nil
+}
+
+func (p *Parser) parseReturnClause(ast *QueryAST) error {
 	if p.current().Type != TokenReturn {
-		return nil, fmt.Errorf("%s: line %d, column %d: expected RETURN clause, found %q",
+		return fmt.Errorf("%s: line %d, column %d: expected RETURN clause, found %q",
 			ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)
 	}
-	p.advance() // consume RETURN
+	p.advance()
 
 	distinctAll := false
 	if p.current().Type == TokenDistinct {
@@ -575,11 +634,10 @@ func (p *Parser) parseMatchQuery() (*QueryAST, error) {
 		p.advance()
 	}
 
-	// Parse projection items
 	for {
 		proj, err := p.parseProjectionItem()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if distinctAll {
 			proj.Distinct = true
@@ -593,7 +651,6 @@ func (p *Parser) parseMatchQuery() (*QueryAST, error) {
 		break
 	}
 
-	// Optional ORDER BY clause
 	if p.current().Type == TokenOrderBy {
 		p.advance()
 		if strings.ToUpper(p.current().Value) == "BY" {
@@ -602,7 +659,7 @@ func (p *Parser) parseMatchQuery() (*QueryAST, error) {
 		for {
 			orderItem, err := p.parseOrderByItem()
 			if err != nil {
-				return nil, err
+				return err
 			}
 			ast.OrderBy = append(ast.OrderBy, orderItem)
 			if p.current().Type == TokenComma {
@@ -613,26 +670,21 @@ func (p *Parser) parseMatchQuery() (*QueryAST, error) {
 		}
 	}
 
-	// Optional LIMIT and OFFSET in either order
 	if err := p.parseOptionalLimit(ast); err != nil {
-		return nil, err
+		return err
 	}
 
 	if err := p.parseOptionalOffset(ast); err != nil {
-		return nil, err
+		return err
 	}
 
 	if ast.Limit == 0 {
 		if err := p.parseOptionalLimit(ast); err != nil {
-			return nil, err
+			return err
 		}
 	}
 
-	if err := p.validateBoundProjections(ast); err != nil {
-		return nil, err
-	}
-
-	return ast, nil
+	return p.validateBoundProjections(ast)
 }
 
 func (p *Parser) parseOptionalWhere(ast *QueryAST) error {
