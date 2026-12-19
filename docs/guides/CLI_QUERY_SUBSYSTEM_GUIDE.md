@@ -333,12 +333,13 @@ RETURN count(*);
 ```
 
 ### 6. LIMIT, OFFSET, and SKIP
-`LIMIT` is optional. `OFFSET` **MUST** parse with or without `LIMIT` and skip that many leading rows after `ORDER BY`. `SKIP` **MUST** parse as an `OFFSET` alias, including `LIMIT n SKIP m`. Negative `OFFSET` or `SKIP` fails closed.
+`LIMIT` is optional. `OFFSET` **MUST** parse with or without `LIMIT` and skip that many leading rows after `ORDER BY`. `SKIP` **MUST** parse as an `OFFSET` alias. `OFFSET n LIMIT m` and `SKIP n LIMIT m` **MUST** parse, skip `n` rows, then keep `m` rows. `LIMIT` then `OFFSET`/`SKIP` still works. Negative `OFFSET` or `SKIP` fails closed.
 ```sql
 MATCH (b:backlog_item)
 RETURN b.id
 ORDER BY b.id
-SKIP 10;
+OFFSET 1
+LIMIT 2;
 ```
 
 ---
