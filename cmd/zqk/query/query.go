@@ -123,6 +123,16 @@ func runQuery(cmd *cobra.Command, args []string) error {
 		_ = PopulateIndexFromStorage(ctx, proc, idx, targetKinds...)
 	}
 
+	out := cmd.OutOrStdout()
+	normFormat := strings.ToLower(strings.TrimSpace(format))
+	if explain && normFormat != "stream" && normFormat != "envelope" {
+		plan, planErr := PlanIndexedQuery(idx, ast)
+		if planErr != nil {
+			return planErr
+		}
+		return writeExplainPlan(out, plan, format)
+	}
+
 	execStart := time.Now()
 	result, plan, err := ExecuteIndexedQuery(ctx, idx, ast)
 	elapsedMs := float64(time.Since(execStart).Microseconds()) / 1000.0
@@ -130,8 +140,6 @@ func runQuery(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("query execution failed: %w", err)
 	}
 
-	out := cmd.OutOrStdout()
-	normFormat := strings.ToLower(strings.TrimSpace(format))
 	if analyze {
 		rows := 0
 		if result != nil {
@@ -145,9 +153,6 @@ func runQuery(cmd *cobra.Command, args []string) error {
 	}
 	if explain && (normFormat == "stream" || normFormat == "envelope") {
 		return StreamQueryResult(ctx, out, queryStr, result, traversal.DefaultStreamChunkSize, traversal.DefaultStreamBufferCapacity, plan)
-	}
-	if explain {
-		return writeExplainPlan(out, plan, format)
 	}
 
 	switch normFormat {

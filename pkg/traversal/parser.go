@@ -561,20 +561,10 @@ func (p *Parser) Parse() (*QueryAST, error) {
 				ErrCodeZPARQLSyntaxError, numTok.Line, numTok.Column, numTok.Value)
 		}
 		ast.Limit = lim
+	}
 
-		if p.current().Type == TokenOffset {
-			p.advance()
-			offTok, err := p.expect(TokenNumber, "integer offset")
-			if err != nil {
-				return nil, err
-			}
-			off, convErr := strconv.Atoi(offTok.Value)
-			if convErr != nil || off < 0 {
-				return nil, fmt.Errorf("%s: line %d, column %d: OFFSET must be a non-negative integer (>= 0), found %q",
-					ErrCodeZPARQLSyntaxError, offTok.Line, offTok.Column, offTok.Value)
-			}
-			ast.Offset = off
-		}
+	if err := p.parseOptionalOffset(ast); err != nil {
+		return nil, err
 	}
 
 	// Optional trailing semicolon
@@ -598,6 +588,24 @@ func (p *Parser) Parse() (*QueryAST, error) {
 	}
 
 	return ast, nil
+}
+
+func (p *Parser) parseOptionalOffset(ast *QueryAST) error {
+	if p.current().Type != TokenOffset {
+		return nil
+	}
+	p.advance()
+	offTok, err := p.expect(TokenNumber, "integer offset")
+	if err != nil {
+		return err
+	}
+	off, convErr := strconv.Atoi(offTok.Value)
+	if convErr != nil || off < 0 {
+		return fmt.Errorf("%s: line %d, column %d: OFFSET must be a non-negative integer (>= 0), found %q",
+			ErrCodeZPARQLSyntaxError, offTok.Line, offTok.Column, offTok.Value)
+	}
+	ast.Offset = off
+	return nil
 }
 
 func (p *Parser) parsePathPattern() (PathPattern, error) {
