@@ -24,7 +24,7 @@ The `zqk query` command suite supports batch declarative execution, pipeline std
 | `zqk query --format json "..."` | JSON Projection | Serializes query result rows, headers, and metadata as structured JSON for programmatic consumption. |
 | `zqk query --format stream "..."` | Portable Envelope Stream | Emits NDJSON header/chunk/trailer frames with bounded-buffer backpressure and `EOS_FINALIZED` integrity (see `docs/specs/SPEC-ZPARQL-RESULT-STREAMING.md`). |
 | `zqk query --visualize "..."` / `zqk query viz` | Graph Path View | Formats query results as visual ASCII edge path trees illustrating multi-hop node relationships. |
-| `zqk query --explain "..."` | Plan Projection | Emits the QueryPlanner `PhysicalPlan` (operators, `IndexSeekUsed`, `PushdownDone`, Filters) without treating rows as the primary product. |
+| `zqk query --explain "..."` | Plan Projection | Emits the QueryPlanner `PhysicalPlan` (operators, `IndexSeekUsed`, `PushdownDone`, Filters) without executing the query. Stream `--explain` still emits result chunks after the plan header. |
 | `zqk query --explain-analyze "..."` | Plan + Runtime Stats | Emits `PhysicalPlan` plus `rows_returned` and `elapsed_ms` after indexed execution. |
 | `zqk query -i` / `zqk query repl` | Interactive REPL | Starts a stateful, interactive query console with command history, schema inspection, and auto-refresh. |
 
@@ -36,7 +36,7 @@ The query subsystem exposes the following flags:
 |---|---|---|---|
 | `--file` | `-f` | `""` | Path to file containing ZPARQL query (or `-` for stdin). |
 | `--format` | | `table` | Output format: `table`, `json`, `yaml`, `visual`, `stream` (plan projection uses `--explain`; see below). |
-| `--explain` | | `false` | Project the indexed physical plan (`PhysicalPlan`) for the parsed AST; fail-closed if planning fails. |
+| `--explain` | | `false` | Project the indexed physical plan (`PhysicalPlan`) for the parsed AST without executing; fail-closed if planning fails. `--format stream` still executes so chunk frames remain available. |
 | `--explain-analyze` | | `false` | Project `PhysicalPlan` plus runtime stats (`rows_returned`, `elapsed_ms`) after indexed execution; incompatible with `--explain`. |
 | `--interactive` | `-i` | `false` | Start interactive ZPARQL REPL console. |
 | `--visualize` | | `false` | Format query results as graph edge path visualization. |
@@ -112,7 +112,7 @@ flowchart TD
 |---|---|---|
 | **IndexSeek** | Node pattern binds a concrete `id` | $O(1)$–$O(\log N)$ seed; avoids full kind enumeration |
 | **KindScan** | Kind present without id seed | Scans only that kind’s inverted index |
-| **EdgeExpand** | Relationship hops from candidates | Degree-bounded adjacency chase |
+| **EdgeExpand** | Relationship hops from candidates, including untyped/wildcard MATCH edges | Degree-bounded adjacency chase |
 | **Predicate pushdown** | Inline equality / pushable property filters | Applied at seed seek/scan before expand |
 | **Cycle + depth guards** | Every multi-hop expansion | Visited tracking; fail-closed `ERR_ZPARQL_CYCLIC_RECURSION_LIMIT` when depth exceeds $D_{\max}$ |
 
@@ -131,7 +131,7 @@ Normative binding: [ADR: Indexed QueryPlanner CLI Contract](../architecture/ADR_
 
 ## `--explain` Physical Plan Projection
 
-Operators and agents inspect indexed physical plans with `--explain` so IndexSeek / KindScan / pushdown choices are visible without reading Go sources:
+Operators and agents inspect indexed physical plans with `--explain` so IndexSeek / KindScan / pushdown choices are visible without reading Go sources. Batch `--explain` plans and projects `PhysicalPlan` without calling the executor; `--explain-analyze` still executes to record runtime stats:
 
 ```bash
 zqk query --explain 'MATCH (b:backlog_item {id: "BLI-DEMO-001"}) RETURN b.id, b.title'
@@ -196,21 +196,29 @@ Each `operators[]` entry identifies a `PhysicalPlan` node and may carry runtime 
 
 | Operator field | Meaning |
 |---|---|
-| `op_type` | Operator kind (`IndexSeek`, `KindScan`, `EdgeExpand`, `Filter`, `Project`) |
+| `op_type` | Operator kind (`IndexSeek`, `KindScan`, `EdgeExpand`, `Filter`, `Project`, `Distinct`, `Sort`, `Limit`) |
 | `id` | Stable operator identity within the plan tree |
 | `rows` | Rows attributed to that operator (present only when attributable) |
+| `rows_in` | Residual Filter input rows (`FilterInput`) when filter metrics are recorded |
 | `elapsed_ms` | Operator wall time in ms (present only when attributable) |
 
-Measured attribution today attaches:
+Measured attribution attaches:
 
-- **SeedOperator** (`IndexSeek` / `KindScan`): `rows` from executor seed inspections (`LastSeedInspections`), or `LastSeedCandidates` when the scan tree is `EdgeExpand`; `elapsed_ms` from the root wall clock. When seed metrics were not recorded, SeedOperator falls back to root `rows_returned`.
-- **Residual `Filter`** (planner wraps `WHERE` above the scan/expand tree): `rows` / `elapsed_ms` from executor `filterBindings` input/output counts when recorded. Without those metrics, a Filter under Project falls back to root `rows_returned`.
+- **SeedOperator** (`IndexSeek` / `KindScan`): `rows` from executor seed inspections (`LastSeedInspections`), or `LastSeedCandidates` when the scan tree is `EdgeExpand`; `elapsed_ms` from measured KindScan/IndexSeek seed selection time when recorded. Missing seed metrics omit SeedOperator rows; missing seed timing omits SeedOperator `elapsed_ms` rather than copying the root wall clock (no fabrication).
+- **Residual `Filter`**: `rows` is `FilterOutput`, `rows_in` is `FilterInput`, `elapsed_ms` is filter time when recorded. Missing metrics omit Filter actuals (no fabrication).
 - **`EdgeExpand`** scan root (or the EdgeExpand child of a residual Filter/Project): `rows` / `elapsed_ms` from executor relationship-walk output counts when recorded. LIMIT and Project output do not rewrite EdgeExpand rows. Missing expansion metrics omit EdgeExpand actuals (no fabrication).
-- **`Project`** root (planner wraps `RETURN` above Filter/scan): `rows` / `elapsed_ms` from executor projection output after DISTINCT and LIMIT/OFFSET when recorded. Missing projection metrics omit Project actuals (no fabrication).
+- **`Project`** (planner wraps `RETURN` above Filter/scan; Distinct may wrap Project when `RETURN DISTINCT` is present; Sort may wrap Distinct/Project when `ORDER BY` is present; Limit may wrap Sort/Distinct/Project when `LIMIT`/`OFFSET` is present): `rows` / `elapsed_ms` from executor projection output before DISTINCT when recorded. Project rows stay pre-DISTINCT and pre-slice. Project `elapsed_ms` excludes measured DISTINCT, `ORDER BY`, and `LIMIT`/`OFFSET` time. Missing projection metrics omit Project actuals (no fabrication).
+- **`Distinct`** (planner wraps `RETURN DISTINCT` above Project; Sort/Limit may wrap Distinct): `rows` / `elapsed_ms` from executor `deduplicateRows` output counts and timing when recorded. Missing distinct metrics omit Distinct actuals (no fabrication).
+- **`Sort`** (planner wraps `ORDER BY` above Distinct/Project; Limit may wrap Sort): `rows` / `elapsed_ms` from executor `sortRows` output counts and timing when recorded. Missing sort metrics omit Sort actuals (no fabrication).
+- **`Limit`** root (planner wraps `LIMIT`/`OFFSET` above Sort/Distinct/Project): `rows` / `elapsed_ms` from executor `sliceRows` output counts and timing when recorded. Missing limit metrics omit Limit actuals (no fabrication).
 
-Other operators (including non-root `Filter`/`Project` children without recorded counters) keep `op_type` / `id` only. When expansion or projection metrics are absent, those operators omit numeric actuals while seed and residual Filter attribution remain unchanged.
+Other operators keep `op_type` / `id` only. When metrics are absent, those operators omit numeric actuals.
 
 Attribution is fail-closed: `op_type` / `id` may appear without stats, but rows/elapsed are never fabricated or estimated when measurement is missing. Root `rows_returned` / `elapsed_ms` remain present even when `operators` is omitted or partial. Zero-match queries still return plan + root stats with `rows_returned: 0`. Cannot combine with `--explain`, `--interactive`, `--visualize`, or `--format visual`. Compose with `--format stream` / `envelope` for portable headers (see below).
+
+## `--explain` / `--explain-analyze` YAML Projection
+
+`--format yaml` / `yml` uses the same public keys as JSON (`index_seek_used`, `op_type`, `rows`, `rows_in`, `rows_returned`, `elapsed_ms`) and omits PhysicalPlan runtime counters.
 
 ## `--explain-analyze` + Portable Stream Headers
 
@@ -226,7 +234,7 @@ The first NDJSON frame remains `frame_type=header` and embeds ExplainAnalyzeRepo
 |---|---|
 | `physical_plan` | QueryPlanner `PhysicalPlan` |
 | `rows_returned` / `elapsed_ms` | Root runtime aggregates |
-| `operators` | Same `operators[]` as batch `--explain-analyze` (`op_type`, `id`; SeedOperator rows from seed inspections/candidates; residual Filter rows from WHERE binding counts; Project rows from projection/LIMIT output; EdgeExpand rows from relationship-walk output counts) |
+| `operators` | Same `operators[]` as batch `--explain-analyze` (`op_type`, `id`; SeedOperator rows from seed inspections/candidates and `elapsed_ms` from seed selection; residual Filter `rows`/`rows_in` from WHERE binding output/input counts; Project rows from projection output; Distinct rows from RETURN DISTINCT output when recorded; EdgeExpand rows from relationship-walk output counts; Sort rows from ORDER BY output when recorded; Limit rows from LIMIT/OFFSET slice output when recorded) |
 
 Plain `--format stream` and `--explain --format stream` omit `operators`. Chunk/trailer frames are unchanged; EOS integrity still requires `EOS_FINALIZED`. Parse, plan, or execution failures fail closed with no header and no orphan chunks.
 
@@ -300,6 +308,13 @@ RETURN p.title, b.id, c.id, c.title;
 - Outgoing Edge: `(source)-[:relation]->(target)`
 - Incoming Edge: `(target)<-[:relation]-(source)`
 - Undirected / Bi-directional: `(a)-[:relation]-(b)`
+
+Untyped and wildcard hops (`-[x]->`, `-[]->`, `<-[]-`, `-[*1..1]->`) **MUST** compile `EdgeExpand` and union every adjacency label. A missing edge type is not KindScan-only. Typed `-[:rel]->` still expands that label alone. Kind-only MATCH without a relationship hop stays `KindScan`. Malformed edge patterns fail closed.
+
+```sql
+MATCH (r:requirement)-[]->(g:goal)
+RETURN r.id, g.id;
+```
 
 ### 4. WHERE Filter Predicates
 Filter on scalar properties, status flags, or string matches:
