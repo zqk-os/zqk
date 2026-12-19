@@ -926,9 +926,7 @@ func compareValues(actual any, op ComparisonOp, expected any) (bool, error) {
 	case OpNotEq:
 		return !valuesEqual(actual, expected), nil
 	case OpContains:
-		actualStr := fmt.Sprintf("%v", actual)
-		expectedStr := fmt.Sprintf("%v", expected)
-		return strings.Contains(actualStr, expectedStr), nil
+		return compareStringAffix(actual, expected, OpContains, strings.Contains)
 	case OpStartsWith:
 		return compareStringAffix(actual, expected, OpStartsWith, strings.HasPrefix)
 	case OpEndsWith:

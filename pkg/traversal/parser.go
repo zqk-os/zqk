@@ -1296,7 +1296,7 @@ func (p *Parser) parseWithPredicate(keyword string, op ComparisonOp) (Comparison
 }
 
 func requiresStringOperand(op ComparisonOp) bool {
-	return op == OpStartsWith || op == OpEndsWith
+	return op == OpContains || op == OpStartsWith || op == OpEndsWith
 }
 
 func (p *Parser) parsePropertyRef() (PropertyRef, error) {
