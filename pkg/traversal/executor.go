@@ -241,7 +241,7 @@ func (e *QueryExecutor) filterBindings(ctx context.Context, bindings []map[strin
 	return filtered, nil
 }
 
-func (e *QueryExecutor) projectRows(filtered []map[string]string, returns []ProjectionItem, headers []string) []map[string]any {
+func (e *QueryExecutor) projectRows(filtered []map[string]string, returns []ProjectionItem, headers []string, with []ProjectionItem) []map[string]any {
 	hasAggregates := false
 	for _, ret := range returns {
 		if ret.Aggregate != "" {
@@ -256,7 +256,7 @@ func (e *QueryExecutor) projectRows(filtered []map[string]string, returns []Proj
 	for _, b := range filtered {
 		row := make(map[string]any, len(returns))
 		for i, ret := range returns {
-			row[headers[i]] = e.resolveProjectionValue(b, ret)
+			row[headers[i]] = e.resolveReturnValue(b, ret, with)
 		}
 		outputRows = append(outputRows, row)
 	}
@@ -343,7 +343,7 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 	e.lastProjectElapsedMs = 0
 	projectStart := time.Now()
 	headers := buildHeaders(ast.Returns)
-	outputRows := e.projectRows(filteredBindings, ast.Returns, headers)
+	outputRows := e.projectRows(filteredBindings, ast.Returns, headers, ast.With)
 	projectedRows := len(outputRows)
 
 	if len(ast.Returns) > 0 && ast.Returns[0].Distinct {
@@ -833,6 +833,28 @@ func toFloat(v any) (float64, bool) {
 		return f, err == nil
 	}
 	return 0, false
+}
+
+func lookupWithProjection(with []ProjectionItem, name string) (ProjectionItem, bool) {
+	for _, item := range with {
+		bound := item.Variable
+		if item.Alias != "" {
+			bound = item.Alias
+		}
+		if bound == name {
+			return item, true
+		}
+	}
+	return ProjectionItem{}, false
+}
+
+func (e *QueryExecutor) resolveReturnValue(b map[string]string, ret ProjectionItem, with []ProjectionItem) any {
+	if ret.Property == "" && ret.Aggregate == "" {
+		if item, ok := lookupWithProjection(with, ret.Variable); ok {
+			return e.resolveProjectionValue(b, item)
+		}
+	}
+	return e.resolveProjectionValue(b, ret)
 }
 
 func (e *QueryExecutor) resolveProjectionValue(b map[string]string, ret ProjectionItem) any {
