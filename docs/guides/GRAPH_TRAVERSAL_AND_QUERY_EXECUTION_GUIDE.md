@@ -58,13 +58,13 @@ graph TD
 
 ### Component Roles
 
-- **Lexer (`parser.go`):** Tokenizes ZPARQL syntax, handling single-line (`//`, `--`) and multi-line (`/* */`) comments, arrow tokens (`<-`, `->`, `-`), comparison operators (`=`, `!=`, `<`, `<=`, `>`, `>=`, `CONTAINS`, `IN`), numeric literals, and escape sequences in string literals.
-- **Parser (`parser.go`):** Compiles the token stream into a structured `QueryAST`. Validates clause ordering (`MATCH ... WHERE ... RETURN ... ORDER BY ... LIMIT ... OFFSET`), verifies that projected variables are bound, and enforces valid depth bounds.
+- **Lexer (`parser.go`):** Tokenizes ZPARQL syntax, handling single-line (`//`, `--`) and multi-line (`/* */`) comments, arrow tokens (`<-`, `->`, `-`), comparison operators (`=`, `!=`, `<`, `<=`, `>`, `>=`, `CONTAINS`, `IN`, `STARTS WITH`), numeric literals, and escape sequences in string literals.
+- **Parser (`parser.go`):** Compiles the token stream into a structured `QueryAST`. Validates clause ordering (`MATCH`, optional `WHERE`, optional `OPTIONAL MATCH`, optional `WHERE` if unused, optional `WITH`, then `RETURN ... ORDER BY`, then `LIMIT`/`OFFSET`/`SKIP` in either order, then optional `UNION` arms). A query may also start with `UNWIND` of a non-empty list literal `AS` a variable, then `RETURN`. Verifies that projected variables are bound, and enforces valid depth bounds.
 - **AST Nodes (`ast.go`):** Defines immutable expression trees including `ComparisonExpr`, `LogicalExpr` (AND/OR), `NotExpr`, and `ExistsExpr` for existential sub-queries.
 - **Graph Index (`planner.go`):** Read-write locked thread-safe adjacency index maintaining forward and backward edge maps by relationship name, as well as an index of entity kinds.
 - **Query Planner (`planner.go`):** Generates physical execution operators (`PhysicalOperator`, `PhysicalPlan`) calculating estimated costs, selecting index seeks when start IDs are present, and pushing down predicate filters.
 - **Traversal Engine (`planner.go`):** Executes depth-bounded, cycle-safe DFS traversal across the graph index with strict recursion caps.
-- **Query Executor (`executor.go`):** Coordinates multi-pattern path solving, applies WHERE predicate filters, performs in-memory hash joins, runs aggregate projections (`COUNT`, `COLLECT`), handles sorting (`ORDER BY`), and enforces `LIMIT`/`OFFSET` slicing.
+- **Query Executor (`executor.go`):** Coordinates multi-pattern path solving, applies `OPTIONAL MATCH` left-preserving hops, evaluates WHERE predicate filters after optional expansion, concatenates distinct `UNION` arm rows, expands `UNWIND` list literals into one row per element, keeps `STARTS WITH` string-prefix matches, performs in-memory hash joins, runs aggregate projections (`COUNT`, `COLLECT`), handles sorting (`ORDER BY`), and enforces `LIMIT`/`OFFSET` slicing.
 - **Streaming Pipeline (`streaming.go`):** Encapsulates result sets into sequenced chunks (`ChunkFrame`), prefaces them with projection headers (`HeaderFrame`), and terminates with an integrity-checked trailer (`TrailerFrame`).
 
 ---
@@ -97,7 +97,7 @@ LIMIT 25 OFFSET 0
    - **Variable Depth Quantifier:** `*min..max` (e.g. `*1..3`), fixed depth `*depth`, or open lower bound `*..max`.
 
 3. **Filter Expressions (WHERE):**
-   - Supports binary comparisons: `=`, `!=`, `<`, `<=`, `>`, `>=`, `CONTAINS`, `IN [literal_list]`.
+   - Supports binary comparisons: `=`, `!=`, `<`, `<=`, `>`, `>=`, `CONTAINS`, `IN [literal_list]`, `STARTS WITH`.
    - Supports composite boolean logic: `AND`, `OR`, parenthesized grouping, and unary `NOT`.
    - Supports structural existential subqueries: `EXISTS ((a)-[:rel]->(b))`.
 

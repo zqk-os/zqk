@@ -10,6 +10,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/traversal"
 )
 
+const planOnlyPropertyHeaderSep = "."
+
 // StreamQueryResult writes portable header/chunk/trailer NDJSON envelopes for a query result.
 // Uses bounded-buffer backpressure from pkg/traversal.StreamProducer (C_cap × B = O(1) memory).
 // Optional plan embeds physical_plan in the header (for --explain --format stream).
@@ -76,6 +78,55 @@ func streamQueryResult(
 		header.Plan = plan[0]
 	}
 	return traversal.StreamRecordsToWriter(ctx, w, header, result.Rows, chunkSize, bufferCapacity)
+}
+
+// writeStreamExplainPlan emits a portable header/trailer stream with physical_plan
+// and no result chunks. Callers must plan without executing.
+func writeStreamExplainPlan(
+	ctx context.Context,
+	w io.Writer,
+	queryText string,
+	ast *traversal.QueryAST,
+	plan *traversal.PhysicalPlan,
+) error {
+	if plan == nil {
+		return fmt.Errorf("query planning failed: physical plan is nil")
+	}
+	return StreamQueryResult(
+		ctx,
+		w,
+		queryText,
+		planOnlyStreamResult(ast),
+		traversal.DefaultStreamChunkSize,
+		traversal.DefaultStreamBufferCapacity,
+		plan,
+	)
+}
+
+func planOnlyStreamResult(ast *traversal.QueryAST) *traversal.QueryResult {
+	result := &traversal.QueryResult{}
+	if ast == nil {
+		return result
+	}
+	headers := make([]string, 0, len(ast.Returns))
+	for _, ret := range ast.Returns {
+		headers = append(headers, planOnlyHeaderName(ret))
+	}
+	result.Headers = headers
+	return result
+}
+
+func planOnlyHeaderName(ret traversal.ProjectionItem) string {
+	if ret.Alias != "" {
+		return ret.Alias
+	}
+	if ret.Property != "" {
+		return ret.Variable + planOnlyPropertyHeaderSep + ret.Property
+	}
+	if ret.Variable != "" {
+		return ret.Variable
+	}
+	return ret.Expression
 }
 
 func headerOperatorsFromReport(ops []OperatorActual) []traversal.HeaderOperatorActual {

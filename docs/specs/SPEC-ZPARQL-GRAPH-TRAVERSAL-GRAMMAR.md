@@ -28,11 +28,20 @@ Currently, answering these queries requires procedural BFS/DFS sweeps in Go code
 (* ========================================================================== *)
 
 query
-    = match_clause , [ where_clause ] , return_clause , [ order_by_clause ] , [ limit_clause ] , ";" ;
+    = ( query_arm | unwind_query ) , { "UNION" , query_arm } , ";" ;
+
+query_arm
+    = match_clause , [ where_clause ] , { optional_match_clause } , [ where_clause ] , [ with_clause ] , return_clause , [ order_by_clause ] , [ pagination_clause ] ;
+
+unwind_query
+    = "UNWIND" , list_literal , "AS" , variable_name , return_clause , [ order_by_clause ] , [ pagination_clause ] ;
 
 (* --- Pattern Matching Clause --- *)
 match_clause
     = "MATCH" , path_pattern , { "," , path_pattern } ;
+
+optional_match_clause
+    = "OPTIONAL" , "MATCH" , path_pattern , { "," , path_pattern } ;
 
 path_pattern
     = node_pattern , { edge_pattern , node_pattern } ;
@@ -75,12 +84,15 @@ comparison_expr
     = property_ref , comparison_op , literal ;
 
 comparison_op
-    = "=" | "!=" | "<" | "<=" | ">" | ">=" | "CONTAINS" | "IN" ;
+    = "=" | "!=" | "<" | "<=" | ">" | ">=" | "CONTAINS" | "IN" | "STARTS" , "WITH" ;
 
 exists_expr
     = "EXISTS" , "(" , path_pattern , ")" ;
 
 (* --- Projections & Output --- *)
+with_clause
+    = "WITH" , projection_item , { "," , projection_item } ;
+
 return_clause
     = "RETURN" , [ "DISTINCT" ] , projection_item , { "," , projection_item } ;
 
@@ -94,7 +106,14 @@ order_by_clause
     = "ORDER" , "BY" , property_ref , [ "ASC" | "DESC" ] ;
 
 limit_clause
-    = "LIMIT" , integer , [ "OFFSET" , integer ] ;
+    = "LIMIT" , integer ;
+
+offset_clause
+    = ( "OFFSET" | "SKIP" ) , integer ;
+
+pagination_clause
+    = ( limit_clause , [ offset_clause ] )
+    | ( offset_clause , [ limit_clause ] ) ;
 
 (* --- Properties & Literals --- *)
 property_filters
@@ -123,6 +142,9 @@ integer
 
 literal
     = string_literal | number_literal | boolean_literal | null_literal ;
+
+list_literal
+    = "[" , [ literal , { "," , literal } ] , "]" ;
 
 string_literal
     = '"' , { character - ( '"' | "\" ) | escape_sequence } , '"'
