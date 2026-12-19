@@ -116,4 +116,5 @@ type QueryAST struct {
 	OrderBy          []OrderByItem    `json:"order_by,omitempty"`
 	Limit            int              `json:"limit,omitempty"`
 	Offset           int              `json:"offset,omitempty"`
+	Union            []*QueryAST      `json:"union,omitempty"`
 }
