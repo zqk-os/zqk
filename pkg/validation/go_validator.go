@@ -1517,7 +1517,10 @@ func isStandardMetadataField(key string) bool {
 		objects.FieldKeyNamespaceID,
 		"version_context",
 		"cas_address",
-		"hash":
+		"hash",
+		// Storage writes the provenance block on every created object, including
+		// kinds whose specification does not declare it, such as kind_synonym.
+		objects.FieldKeyProvenance:
 		return true
 	default:
 		return false
