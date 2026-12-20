@@ -1,7 +1,7 @@
 # ZPARQL WHERE Comparisons with Bound Variables and Properties
 
-**Requirement:** `REQ-1797735975896793000-6785ccfd`
-**Plan:** `PRI-1797735995144865000-4d037872`
+**Requirement:** ZPARQL `WHERE` comparisons accept bound variables and properties on the right-hand side.
+**Plan:** ZPARQL WHERE variable comparison support.
 
 ## Purpose
 
