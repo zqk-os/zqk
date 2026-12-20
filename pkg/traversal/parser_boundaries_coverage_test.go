@@ -74,7 +74,8 @@ func TestParseQuery_NegativeSyntaxBoundaries(t *testing.T) {
 		{"aggregate missing lparen", `MATCH (n:Goal) RETURN COUNT *`},
 		{"aggregate missing rparen", `MATCH (n:Goal) RETURN COUNT(*`},
 		{"aggregate bad property ref", `MATCH (n:Goal) RETURN COLLECT(n.)`},
-		{"invalid projection token", `MATCH (n:Goal) RETURN 123`},
+		{"invalid projection token", `MATCH (n:Goal) RETURN 1.2.3`},
+		{"list literal projection", `MATCH (n:Goal) RETURN ["a"]`},
 		{"missing alias after AS", `MATCH (n:Goal) RETURN n.id AS 123`},
 	}
 

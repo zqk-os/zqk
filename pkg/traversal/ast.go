@@ -108,6 +108,8 @@ type ProjectionItem struct {
 	Variable   string    `json:"variable,omitempty"`
 	Property   string    `json:"property,omitempty"`
 	Case       *CaseExpr `json:"case,omitempty"`
+	Literal    any       `json:"literal,omitempty"`
+	IsLiteral  bool      `json:"is_literal,omitempty"`
 }
 
 // OrderByItem represents an ordering specification.

@@ -61,6 +61,7 @@ Supports binary comparisons and boolean logic:
 
 - Scalar properties: `RETURN b.id AS bli_id, b.title AS title`
 - Conditional projection: `CASE WHEN ... THEN ... ELSE ... END`
+- Literal projection: `RETURN "literal", 42, true, null` projects string, number, boolean, and null literals; malformed literal projections fail closed
 - Aggregations: `COUNT(*)`, `COUNT(b.id)`, `COLLECT(b.id)`
 - Deduplication: `RETURN DISTINCT b.priority_tier`
 
