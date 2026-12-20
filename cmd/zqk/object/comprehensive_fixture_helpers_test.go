@@ -610,6 +610,17 @@ func setBaseMetricTimeAndType(obj map[string]any, index int) {
 func testCreateForKind(t *testing.T, testEnv *TestEnvironment, kind, testID string, kindFields *objects.KindFields) bool {
 	obj := createTestObject(kind, testID, kindFields, 0)
 
+	// CLI create rejects a status that is not the lifecycle origin. The criteria
+	// fixture uses not_started, so omit status and let creation assign the origin.
+	if kind == "criteria" {
+		delete(obj, objects.FieldKeyStatus)
+	}
+	// Keystore updates are limited to the entry owner. The CLI subprocess runs as
+	// the isolated test harness account, so the fixture must belong to that account.
+	if kind == objects.KindKeystoreEntry {
+		obj[objects.FieldKeyAccountID] = "ACC-TEST-HARNESS"
+	}
+
 	// For change_journal_entry, set object_ref to the referenced backlog_item (format: "kind:id")
 	// (The referenced object should have been created in testKindCRUD before this test runs)
 	if kind == objects.KindChangeJournalEntry {
@@ -937,7 +948,10 @@ func testUpdateForKind(t *testing.T, testEnv *TestEnvironment, ctx context.Conte
 
 func testDeleteForKind(t *testing.T, testEnv *TestEnvironment, _ string, testID string) {
 	// Use unified test environment to create CLI command
-	cmd := testEnv.CreateCLICommand(cliNounObject, cliVerbDelete, testID, "--unlink-references")
+	// Core kinds refuse hard deletion unless the caller declares a reason. These
+	// objects exist only in the isolated test root, so the cleanup declares that intent.
+	cmd := testEnv.CreateCLICommand(cliNounObject, cliVerbDelete, testID, "--unlink-references",
+		"--reason-code", "comprehensive CRUD test cleanup of an isolated temporary object")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		if strings.Contains(string(output), "no composed pipeline_definition") {
@@ -1990,6 +2004,9 @@ func hasField(kindFields *objects.KindFields, fieldName string) bool {
 func generateComprehensiveTestID(kind string, index int) string {
 	if kind == "change_journal_entry" {
 		return fmt.Sprintf("CHA-%03d", index+50000)
+	}
+	if kind == "api_spec" {
+		return fmt.Sprintf("API-%03d", index)
 	}
 	if kind == objects.KindLifecycle {
 		// Spec pattern ^LIFECYCLE-[A-Z]+(-[A-Z]+)*-\d{3,}$ requires a name segment before the numeric suffix.

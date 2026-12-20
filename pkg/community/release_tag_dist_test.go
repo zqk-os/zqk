@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
-	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -17,7 +16,7 @@ func TestReleaseTagDistribution_FunctionalAcceptance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
 	}
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "package-community.sh")
 	if !fileutil.Exists(scriptPath) {
 		t.Fatalf("package-community.sh not found at %s", scriptPath)
@@ -81,7 +80,7 @@ func TestReleaseTagDistribution_FunctionalAcceptance(t *testing.T) {
 // invalid tag format rejection, and fail-closed behavior on missing or corrupted arguments
 // (CRIT-1789704096616272000-3972951f).
 func TestReleaseTagDistribution_BoundaryAndErrorHandling(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "package-community.sh")
 	if !fileutil.Exists(scriptPath) {
 		t.Fatalf("package-community.sh not found at %s", scriptPath)
@@ -118,7 +117,7 @@ func TestReleaseTagDistribution_IntegrationAndConformance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
 	}
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	testScript := filepath.Join(root, "scripts", "test_package_community.sh")
 	if !fileutil.Exists(testScript) {
 		t.Skipf("scripts/test_package_community.sh not found at %s (studio-only artifact)", testScript)

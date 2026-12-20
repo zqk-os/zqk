@@ -140,7 +140,7 @@ func generateReferenceID(refKind string) string {
 		return fmt.Sprintf("REF-%d", testReferenceIDSerial)
 	}
 	if refKind == objects.KindAccount {
-		return ConstMiscAccountTestuser // Use valid username that matches validation pattern
+		return "ACC-SYSTEM" // Production owner validation rejects prototype/test account IDs
 	}
 	idValidator := validation.GetIDValidator()
 	if err := idValidator.LoadPatterns(); err == nil {

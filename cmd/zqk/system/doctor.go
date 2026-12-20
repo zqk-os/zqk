@@ -14,12 +14,13 @@ import (
 	"github.com/spf13/cobra"
 
 	bldr_cli_cmd_v1 "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/mcp"
+	"github.com/zqk-os/zqk/pkg/nodesovereignty"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/resourcehygiene"
 	pkgskill "github.com/zqk-os/zqk/pkg/skill"
@@ -517,6 +518,42 @@ func buildDaemonDoctorVerdict(probe overseer.OverseerProbeResult, staleNames, no
 	}
 }
 
+// systemDoctorMCPHost selects the project-local MCP configuration that system doctor
+// should validate. The MCP doctor defaults to the host inferred from the calling
+// process environment, so a Cursor session would otherwise require .cursor/mcp.json
+// even when the project only has the portable .mcp.json accepted above.
+// When the inferred host's configuration is absent, validate the project-local
+// configuration that is present.
+func systemDoctorMCPHost(projectRoot, mcpJSON, cursorMCP string) string {
+	detected := nodesovereignty.DetectActiveHost(projectRoot)
+	switch detected {
+	case nodesovereignty.HostCursor:
+		if fileutil.IsRegularFile(cursorMCP) {
+			return nodesovereignty.HostCursor
+		}
+		if fileutil.IsRegularFile(mcpJSON) {
+			return nodesovereignty.HostClaudeCode
+		}
+		return nodesovereignty.HostCursor
+	case nodesovereignty.HostClaudeCode, nodesovereignty.HostAntigravity:
+		if fileutil.IsRegularFile(mcpJSON) {
+			return detected
+		}
+		if fileutil.IsRegularFile(cursorMCP) {
+			return nodesovereignty.HostCursor
+		}
+		return detected
+	default:
+		if fileutil.IsRegularFile(mcpJSON) {
+			return nodesovereignty.HostClaudeCode
+		}
+		if fileutil.IsRegularFile(cursorMCP) {
+			return nodesovereignty.HostCursor
+		}
+		return ""
+	}
+}
+
 func checkDoctorMCP(ctx context.Context, projectRoot string) DoctorCheck {
 	mcpJSON := filepath.Join(projectRoot, ".mcp.json")
 	cursorMCP := filepath.Join(projectRoot, ".cursor", "mcp.json")
@@ -531,6 +568,7 @@ func checkDoctorMCP(ctx context.Context, projectRoot string) DoctorCheck {
 
 	report, err := mcp.RunDoctor(ctx, mcp.DoctorOptions{
 		ProjectRoot:  projectRoot,
+		Host:         systemDoctorMCPHost(projectRoot, mcpJSON, cursorMCP),
 		Probes:       0,
 		ProbesSet:    true,
 		ProbeTimeout: doctorMCPProbeTimeout,

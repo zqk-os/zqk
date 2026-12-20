@@ -16,7 +16,7 @@ import (
 // Go module is cleanly decoupled, properly named github.com/zqk-os/zqk, and contains no
 // internal studio package import references (CRIT-1789701163664955000-db4e6665).
 func TestModulePathSync_FunctionalAcceptance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	goModPath := filepath.Join(root, "go.mod")
 	if !fileutil.Exists(goModPath) {
 		t.Fatalf("go.mod not found at %s", goModPath)
@@ -96,7 +96,7 @@ func main() {
 // TestModulePathSync_IntegrationAndConformance verifies that candidate Go source files
 // in open-core packages compile standalone without internal replace directives or broken packages (CRIT-1789701163664957000-90b14e8a).
 func TestModulePathSync_IntegrationAndConformance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 
 	// Verify go.mod does not contain replace directives that leak internal disk paths
 	goModPath := filepath.Join(root, "go.mod")

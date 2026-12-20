@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -14,7 +13,7 @@ import (
 // exist and contain required community governance sections.
 // (CRIT-1789631749278959000-78db8290 / BLI-1789631749278959000-94153e33)
 func TestCommunityTemplates_FunctionalAcceptance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 
 	requiredFiles := map[string][]string{
 		filepath.Join(root, "CONTRIBUTING.md"): {
@@ -74,7 +73,7 @@ func TestCommunityTemplates_FunctionalAcceptance(t *testing.T) {
 // templates, YAML frontmatter integrity in issue templates, and boundary condition handling.
 // (CRIT-1789631749278960000-309ebf9a / BLI-1789631749278959000-94153e33)
 func TestCommunityTemplates_BoundaryAndErrorHandling(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	issueDir := filepath.Join(root, ".github", "ISSUE_TEMPLATE")
 
 	templates := []string{"bug_report.md", "feature_request.md", "rfc.md"}
@@ -106,7 +105,7 @@ func TestCommunityTemplates_BoundaryAndErrorHandling(t *testing.T) {
 // pull request guidelines align with open core governance policies without studio baggage.
 // (CRIT-1789631749278961000-6bd931f3 / BLI-1789631749278959000-94153e33)
 func TestCommunityTemplates_IntegrationAndConformance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	contribPath := filepath.Join(root, "CONTRIBUTING.md")
 
 	data, err := fileutil.ReadFile(contribPath)

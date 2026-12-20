@@ -70,9 +70,10 @@ func TestQuickstartSmoke_FunctionalAcceptance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping tarball generation in short mode")
 	}
+	preserveGoBuildCaches(t)
 	testutil.IsolateHome(t)
 
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	pkgScript := filepath.Join(root, "scripts", "package-community.sh")
 	if !fileutil.Exists(pkgScript) {
 		t.Fatalf("package-community.sh not found at %s", pkgScript)
@@ -159,7 +160,7 @@ func TestQuickstartSmoke_FunctionalAcceptance(t *testing.T) {
 // lacks permissions, runs in non-existent directory, or runs quickstart help/walkthrough (CRIT-1789616219409902000-2ccc4d24).
 func TestQuickstartSmoke_BoundaryAndErrorHandling(t *testing.T) {
 	testutil.IsolateHome(t)
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	binPath := filepath.Join(root, "bin", "zqk-stable")
 	if !fileutil.Exists(binPath) {
 		t.Skipf("bin/zqk-stable not found at %s", binPath)
@@ -187,7 +188,7 @@ func TestQuickstartSmoke_BoundaryAndErrorHandling(t *testing.T) {
 // TestQuickstartSmoke_IntegrationAndConformance verifies documentation and release packaging
 // conformance for first-contact stranger experience (CRIT-1789616219409903000-fffea071).
 func TestQuickstartSmoke_IntegrationAndConformance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 
 	// 1. Verify COMMUNITY_FIRST_RUN.md exists and contains accurate walkthrough instructions
 	guidePath := filepath.Join(root, "docs", "onboarding", "COMMUNITY_FIRST_RUN.md")

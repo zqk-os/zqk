@@ -140,7 +140,7 @@ func TestTagDistribution_BoundaryAndErrorHandling(t *testing.T) {
 // 1. scripts/package-community.sh is present and executable in the repository root.
 // 2. Distribution channels logic cleanly round-trips against live repo paths.
 func TestTagDistribution_IntegrationAndConformance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	pkgScript := filepath.Join(root, "scripts", "package-community.sh")
 	info, err := fileutil.Stat(pkgScript)
 	if err != nil {

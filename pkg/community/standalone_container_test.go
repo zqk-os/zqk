@@ -14,7 +14,7 @@ import (
 // conforms to container hardening and turnkey local inference specifications
 // (CRIT-1794350068516428000-7f6b31d3).
 func TestStandaloneContainer_StaticFloorInvariant(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 
 	dockerfilePath := filepath.Join(root, "Dockerfile.standalone")
 	if !fileutil.Exists(dockerfilePath) {
@@ -68,7 +68,7 @@ func TestStandaloneContainer_StaticFloorInvariant(t *testing.T) {
 // scripts/entrypoint-standalone.sh with simulated model presence and command forwarding
 // (CRIT-1794350068516429000-afa2806e).
 func TestStandaloneSupervisor_OperationalProof(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	entrypointScript := filepath.Join(root, "scripts", "open-core", "entrypoint-standalone.sh")
 
 	tmpDir := t.TempDir()
@@ -99,7 +99,7 @@ func TestStandaloneSupervisor_OperationalProof(t *testing.T) {
 // failure modes such as target binary errors and invalid model configurations
 // (CRIT-1794350068516430000-aa597408).
 func TestStandaloneContainer_NegativeBoundaries(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	entrypointScript := filepath.Join(root, "scripts", "open-core", "entrypoint-standalone.sh")
 
 	tmpDir := t.TempDir()

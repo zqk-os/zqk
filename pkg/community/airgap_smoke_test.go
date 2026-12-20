@@ -20,7 +20,7 @@ func TestAirgapOfflineSmoke_FunctionalAcceptance(t *testing.T) {
 		t.Skip("skipping in -short mode")
 	}
 	testutil.IsolateHome(t)
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	binPath := filepath.Join(root, "bin", "zqk-stable")
 	if !fileutil.Exists(binPath) {
 		binPath = filepath.Join(root, "bin", "zqk")
@@ -74,7 +74,7 @@ func TestAirgapOfflineSmoke_FunctionalAcceptance(t *testing.T) {
 // gracefully handles offline constraints and handles non-interactive execution without blocking (CRIT-1789702985024730000-f998135a).
 func TestAirgapOfflineSmoke_BoundaryAndErrorHandling(t *testing.T) {
 	testutil.IsolateHome(t)
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	binPath := filepath.Join(root, "bin", "zqk-stable")
 	if !fileutil.Exists(binPath) {
 		binPath = filepath.Join(root, "bin", "zqk")
@@ -112,7 +112,7 @@ func TestAirgapOfflineSmoke_BoundaryAndErrorHandling(t *testing.T) {
 // (CRIT-1789702985024731000-7e2d37df).
 func TestAirgapOfflineSmoke_IntegrationAndConformance(t *testing.T) {
 	testutil.IsolateHome(t)
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "test-community-quickstart-e2e.sh")
 	if !fileutil.Exists(scriptPath) {
 		t.Skipf("test-community-quickstart-e2e.sh not found at %s", scriptPath)

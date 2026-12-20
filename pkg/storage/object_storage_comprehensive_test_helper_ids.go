@@ -133,6 +133,11 @@ func generateComprehensiveTestID(kind string, index int) string {
 		return generateComprehensiveTestIDFallback(kind, index)
 	}
 
+	// api_spec IDs use the API- prefix declared by its spec.
+	if kind == "api_spec" {
+		return fmt.Sprintf("API-%03d", index)
+	}
+
 	// Special handling for policy IDs: POL-CATEGORY-### format
 	if kind == objects.KindPolicy {
 		// Policy requires a category (POL-CODE-001, POL-SEC-001, etc.)

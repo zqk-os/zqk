@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
-	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -17,7 +16,7 @@ func TestAirgapReproBuild_FunctionalAcceptance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
 	}
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "package-community.sh")
 	if !fileutil.Exists(scriptPath) {
 		t.Fatalf("package-community.sh not found at %s", scriptPath)
@@ -51,7 +50,7 @@ func TestAirgapReproBuild_BoundaryAndErrorHandling(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
 	}
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "package-community.sh")
 	if !fileutil.Exists(scriptPath) {
 		t.Fatalf("package-community.sh not found at %s", scriptPath)
@@ -105,7 +104,7 @@ func TestAirgapReproBuild_IntegrationAndConformance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
 	}
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	testScript := filepath.Join(root, "scripts", "test_package_community.sh")
 	if !fileutil.Exists(testScript) {
 		t.Skipf("scripts/test_package_community.sh missing at %s (studio-only artifact)", testScript)

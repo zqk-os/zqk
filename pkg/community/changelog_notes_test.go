@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
-	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -16,7 +15,7 @@ func TestChangeLogReleaseNotes_FunctionalAcceptance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
 	}
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "package-community.sh")
 	if !fileutil.Exists(scriptPath) {
 		t.Fatalf("package-community.sh missing at %s", scriptPath)
@@ -71,7 +70,7 @@ func TestChangeLogReleaseNotes_FunctionalAcceptance(t *testing.T) {
 // TestChangeLogReleaseNotes_BoundaryAndErrorHandling verifies that packaging fails-closed
 // if required environment or arguments are invalid (CRIT-1789706079947906000-f2512688).
 func TestChangeLogReleaseNotes_BoundaryAndErrorHandling(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "package-community.sh")
 	if !fileutil.Exists(scriptPath) {
 		t.Fatalf("package-community.sh missing at %s", scriptPath)
@@ -92,7 +91,7 @@ func TestChangeLogReleaseNotes_IntegrationAndConformance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
 	}
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	testScript := filepath.Join(root, "scripts", "test_package_community.sh")
 	if !fileutil.Exists(testScript) {
 		t.Skipf("scripts/test_package_community.sh missing at %s (studio-only artifact)", testScript)

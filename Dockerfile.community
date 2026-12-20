@@ -13,7 +13,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /build/bin/zqk ./cmd/zqk
 
 # Stage 2: Minimal runtime image
-FROM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab runner
+FROM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab AS runner
 
 LABEL org.opencontainers.image.title="ZQK Knowledge Kernel" \
       org.opencontainers.image.description="ZQK Knowledge Kernel — local-first, schema-governed knowledge graph, CLI, and autonomous agent orchestration runtime." \

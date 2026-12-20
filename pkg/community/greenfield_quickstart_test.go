@@ -68,7 +68,7 @@ func TestGreenfieldQuickstart_FunctionalAcceptance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
 	}
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	binPath := resolveQuickstartBinary(root)
 	if !fileutil.Exists(binPath) {
 		t.Fatalf("zqk executable not found at %s", binPath)
@@ -160,7 +160,7 @@ func TestGreenfieldQuickstart_FunctionalAcceptance(t *testing.T) {
 // TestGreenfieldQuickstart_BoundaryAndErrorHandling verifies boundary conditions, negative testing,
 // and graceful recovery when running in invalid environments (CRIT-1789627308995092000-35afd14e).
 func TestGreenfieldQuickstart_BoundaryAndErrorHandling(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	binPath := resolveQuickstartBinary(root)
 	if !fileutil.Exists(binPath) {
 		t.Skip("zqk binary not yet built; skipping quickstart CLI test")
@@ -191,7 +191,7 @@ func TestGreenfieldQuickstart_BoundaryAndErrorHandling(t *testing.T) {
 // TestGreenfieldQuickstart_IntegrationAndConformance verifies end-to-end quickstart execution
 // and documentation references (CRIT-1789627308995093000-39fa3a52).
 func TestGreenfieldQuickstart_IntegrationAndConformance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "test-community-quickstart-e2e.sh")
 	if !fileutil.Exists(scriptPath) {
 		t.Skip("test-community-quickstart-e2e.sh not present in open-core community distribution")

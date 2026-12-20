@@ -397,10 +397,13 @@ func TestMeshLeaseSupervision_QuotasAndRevocation(t *testing.T) {
 		t.Fatalf("Expected subprocess to start")
 	}
 
-	// 2. Exhaust quota
-	skillLease[objects.FieldKeyStatus] = objects.ObjectStatusActive
-	skillLease[objects.FieldKeyConsumedUnits] = float64(5)
-	if err := providerStorage.Update(ctx, secCtx, leaseID, skillLease); err != nil {
+	// 2. Exhaust quota. Update only the quota fields: resubmitting the original
+	// fixture map would also resubmit system provenance fields such as updated_at,
+	// which storage rejects when their stored value has changed.
+	if err := providerStorage.Update(ctx, secCtx, leaseID, map[string]any{
+		objects.FieldKeyStatus:        objects.ObjectStatusActive,
+		objects.FieldKeyConsumedUnits: float64(5),
+	}); err != nil {
 		t.Fatalf("Failed to update skill lease: %v", err)
 	}
 	if err := storage.EnsureCLIObjectMutationVisibleForProvider(ctx, providerStorage, providerRoot, []string{objects.KindZqkSession}); err != nil {

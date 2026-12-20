@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
-	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -16,7 +15,7 @@ func TestReleaseGate_FunctionalAcceptance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
 	}
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	pkgScript := filepath.Join(root, "scripts", "package-community.sh")
 	if !fileutil.Exists(pkgScript) {
 		t.Fatalf("package-community.sh not found at %s", pkgScript)
@@ -48,7 +47,7 @@ func TestReleaseGate_FunctionalAcceptance(t *testing.T) {
 
 // TestReleaseGate_BoundaryAndErrorHandling verifies zero ghost references and invalid target rejection (CRIT-1789615346258146000-4b5a8c21).
 func TestReleaseGate_BoundaryAndErrorHandling(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 
 	// Verify package-community.sh rejects invalid or missing version arguments
 	cmd := execwrap.Command("bash", filepath.Join(root, "scripts", "package-community.sh"))
@@ -73,7 +72,7 @@ func TestReleaseGate_IntegrationAndConformance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
 	}
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 
 	// Verify dist-community packaging artifacts can be created and checksums verified
 	pkgScript := filepath.Join(root, "scripts", "package-community.sh")

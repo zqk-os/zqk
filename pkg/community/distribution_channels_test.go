@@ -17,7 +17,7 @@ func TestDistributionChannels_FunctionalAcceptance(t *testing.T) {
 		t.Skip("skipping multi-platform package test in short mode")
 	}
 
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	pkgScript := filepath.Join(root, "scripts", "package-community.sh")
 	if !fileutil.Exists(pkgScript) {
 		t.Fatalf("package-community.sh not found at %s", pkgScript)
@@ -138,7 +138,7 @@ func TestDistributionChannels_BoundaryAndErrorHandling(t *testing.T) {
 // TestDistributionChannels_IntegrationAndConformance verifies Homebrew formula syntax,
 // repo-level formula integrity, and release asset contract conformance (CRIT-1789615270860119000-d8fa7d23).
 func TestDistributionChannels_IntegrationAndConformance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 
 	// Verify repo-level Formula/zqk.rb exists and has valid class definition
 	repoFormula := filepath.Join(root, "Formula", "zqk.rb")

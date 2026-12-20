@@ -17,6 +17,8 @@ func TestDynamicKindMapper_GetDirectoryFromKind(t *testing.T) {
 		{"goal", "goals"},
 		{"component", "components"},
 		{"priority_plan", "priority_plans"},
+		// The configuration maps qa_success to a directory with the same name.
+		{"qa_success", "qa_success"},
 	}
 
 	for _, tc := range testCases {
