@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/guard"
@@ -53,7 +54,7 @@ func newGrantsShowCmd() *cobra.Command {
 
 func executeGrantsShowCmd(cmd *cobra.Command, args []string) error {
 	return withBrokerProjectRoot(cmd, func(projectRoot string) error {
-		trustedKeyPaths, err := cmd.Flags().GetStringArray("trusted-key")
+		trustedKeyPaths, err := clipkg.GetStringList(cmd, "trusted-key")
 		if err != nil {
 			return err
 		}
