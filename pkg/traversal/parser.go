@@ -1351,6 +1351,10 @@ func (p *Parser) parseProjectionItem() (ProjectionItem, error) {
 		if err != nil {
 			return item, err
 		}
+	} else if isScalarLiteralToken(cur.Type) {
+		if err := p.parseLiteralProjection(&item); err != nil {
+			return item, err
+		}
 	} else if p.peek().Type == TokenDot {
 		// Property reference
 		prop, err := p.parsePropertyRef()
@@ -1380,6 +1384,62 @@ func (p *Parser) parseProjectionItem() (ProjectionItem, error) {
 	}
 
 	return item, nil
+}
+
+func isScalarLiteralToken(tt TokenType) bool {
+	return tt == TokenString || tt == TokenNumber || tt == TokenBool || tt == TokenNull
+}
+
+func literalProjectionExpression(tok Token) string {
+	if tok.Type == TokenString {
+		return strconv.Quote(tok.Value)
+	}
+	return tok.Value
+}
+
+func validProjectionNumber(value string) bool {
+	i := 0
+	if i < len(value) && value[i] == '-' {
+		i++
+	}
+	digits := 0
+	for i < len(value) && value[i] >= '0' && value[i] <= '9' {
+		i++
+		digits++
+	}
+	if digits == 0 {
+		return false
+	}
+	if i == len(value) {
+		return true
+	}
+	if value[i] != '.' {
+		return false
+	}
+	i++
+	fraction := 0
+	for i < len(value) && value[i] >= '0' && value[i] <= '9' {
+		i++
+		fraction++
+	}
+	return fraction > 0 && i == len(value)
+}
+
+func (p *Parser) parseLiteralProjection(item *ProjectionItem) error {
+	tok := p.current()
+	if tok.Type == TokenNumber && !validProjectionNumber(tok.Value) {
+		return fmt.Errorf("%s: line %d, column %d: malformed literal projection %q",
+			ErrCodeZPARQLSyntaxError, tok.Line, tok.Column, tok.Value)
+	}
+	value, err := p.parseLiteralValue()
+	if err != nil {
+		return fmt.Errorf("%s: line %d, column %d: malformed literal projection %q: %w",
+			ErrCodeZPARQLSyntaxError, tok.Line, tok.Column, tok.Value, err)
+	}
+	item.IsLiteral = true
+	item.Literal = value
+	item.Expression = literalProjectionExpression(tok)
+	return nil
 }
 
 func (p *Parser) parseCaseExpr() (*CaseExpr, error) {

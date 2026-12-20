@@ -412,6 +412,10 @@ func (e *QueryExecutor) executeUnwind(ast *QueryAST) *QueryResult {
 	for _, item := range ast.Unwind.List {
 		row := make(map[string]any, len(ast.Returns))
 		for i, ret := range ast.Returns {
+			if ret.IsLiteral {
+				row[headers[i]] = ret.Literal
+				continue
+			}
 			if ret.Variable == ast.Unwind.Variable && ret.Property == "" {
 				row[headers[i]] = item
 				continue
@@ -1029,6 +1033,9 @@ func lookupWithProjection(with []ProjectionItem, name string) (ProjectionItem, b
 }
 
 func (e *QueryExecutor) resolveReturnValue(b map[string]string, ret ProjectionItem, with []ProjectionItem) any {
+	if ret.IsLiteral {
+		return ret.Literal
+	}
 	if ret.Case != nil {
 		return e.resolveCaseValue(b, ret.Case)
 	}
@@ -1055,6 +1062,9 @@ func (e *QueryExecutor) resolveCaseValue(b map[string]string, c *CaseExpr) any {
 }
 
 func (e *QueryExecutor) resolveProjectionValue(b map[string]string, ret ProjectionItem) any {
+	if ret.IsLiteral {
+		return ret.Literal
+	}
 	nodeID, ok := b[ret.Variable]
 	if !ok {
 		return nil
@@ -1097,7 +1107,9 @@ func (e *QueryExecutor) projectAggregates(bindings []map[string]string, returns 
 			}
 			row[hdr] = collected
 		default:
-			if len(bindings) > 0 {
+			if ret.IsLiteral {
+				row[hdr] = ret.Literal
+			} else if len(bindings) > 0 {
 				row[hdr] = e.resolveProjectionValue(bindings[0], ret)
 			} else {
 				row[hdr] = nil
