@@ -108,10 +108,16 @@ return_clause
     = "RETURN" , [ "DISTINCT" ] , projection_item , { "," , projection_item } ;
 
 projection_item
-    = ( property_ref | aggregate_expr | variable_name | case_expr ) , [ "AS" , identifier ] ;
+    = ( property_ref | aggregate_expr | variable_name | case_expr | coalesce_expr ) , [ "AS" , identifier ] ;
 
 case_expr
     = "CASE" , "WHEN" , boolean_expr , "THEN" , literal , [ "ELSE" , literal ] , "END" ;
+
+coalesce_expr
+    = "COALESCE" , "(" , coalesce_arg , { "," , coalesce_arg } , ")" ;
+
+coalesce_arg
+    = property_ref | variable_name | literal ;
 
 aggregate_expr
     = ( "COUNT" | "COLLECT" | "MIN" | "MAX" ) , "(" , ( property_ref | variable_name | "*" ) , ")" ;

@@ -73,6 +73,7 @@ Supports binary comparisons and boolean logic:
 
 - Scalar properties: `RETURN b.id AS bli_id, b.title AS title`
 - Conditional projection: `CASE WHEN ... THEN ... ELSE ... END`
+- First non-null projection: `coalesce(g.note, "none")`
 - Aggregations: `COUNT(*)`, `COUNT(b.id)`, `COLLECT(b.id)`
 - Deduplication: `RETURN DISTINCT b.priority_tier`
 
