@@ -187,7 +187,16 @@ func updateReverseReferenceIndexOnDeleteForProject(projectRoot, objectID string)
 		return
 	}
 	indices, shouldPersist := reverseReferenceIndicesForMutation(projectRoot)
+	loadRoot := projectRoot
+	if loadRoot == emptyValue {
+		loadRoot = reverseReferenceBoundProjectRoot()
+	}
 	for _, index := range indices {
+		// Load the persisted index before removing the object. Loading afterward
+		// merges the on-disk entries back in and restores the deleted object.
+		if loadRoot != emptyValue {
+			ensureReverseReferenceIndexLoadedForIndex(index, loadRoot)
+		}
 		index.RemoveObject(objectID)
 	}
 	if shouldPersist {
