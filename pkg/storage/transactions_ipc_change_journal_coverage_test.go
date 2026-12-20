@@ -353,14 +353,20 @@ func TestStorageExtended_StorageFileMethods_and_ChangeJournal(t *testing.T) {
 		EnsureTestIdentityCacheHandler()
 
 		// SetChangeNotificationHandler
-		called := false
+		called := make(chan struct{}, 1)
 		SetChangeNotificationHandler(func(c context.Context, op, k, id string, data map[string]any) error {
-			called = true
+			select {
+			case called <- struct{}{}:
+			default:
+			}
 			return nil
 		})
 		executeChangeNotification(ctx, "create", "backlog_item", "TEST-HOOK-1", map[string]any{"id": "TEST-HOOK-1"})
-		time.Sleep(50 * time.Millisecond)
-		assert.True(t, called)
+		select {
+		case <-called:
+		case <-time.After(5 * time.Second):
+			t.Fatal("change notification handler was not called")
+		}
 		SetChangeNotificationHandler(nil)
 
 		// EnsureBucketStrategyRegistryReady

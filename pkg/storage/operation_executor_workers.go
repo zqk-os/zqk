@@ -23,6 +23,9 @@ func (e *OperationExecutor) wakeWorkerIfNeeded() {
 	}
 	var err_swallow_100 = concurrency.RunInLockWithLogger(&e.workerMu, locknames.LockNameOperationExecutorWakeWorker, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 
+		if e.stopping.Load() || e.ctx.Err() != nil {
+			return nil
+		}
 		currentWorkers = int(e.activeWorkers.Load())
 		if currentWorkers >= e.maxWorkers {
 			return nil

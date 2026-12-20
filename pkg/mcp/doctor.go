@@ -283,7 +283,7 @@ func validateClaudeCodeHostArtifacts(projectRoot string) ([]DoctorCheck, bool) {
 		checks = append(checks, DoctorCheck{
 			Name:   "claude_hooks",
 			Status: missingStatus,
-			Detail: fmt.Sprintf("missing %s (run '%s system agent-onboard')", filepath.ToSlash(filepath.Join(".claude", "settings.json")), brand.ExecutableName()),
+			Detail: fmt.Sprintf("missing %s (run '%s system agent-onboard --apply')", filepath.ToSlash(filepath.Join(".claude", "settings.json")), brand.ExecutableName()),
 		})
 		if strict {
 			ok = false
@@ -321,7 +321,7 @@ func validateClaudeCodeHostArtifacts(projectRoot string) ([]DoctorCheck, bool) {
 		checks = append(checks, DoctorCheck{
 			Name:   "claude_skills",
 			Status: missingStatus,
-			Detail: fmt.Sprintf("missing or empty .claude/skills (run '%s system agent-onboard')", brand.ExecutableName()),
+			Detail: fmt.Sprintf("missing or empty .claude/skills (run '%s system agent-onboard --apply')", brand.ExecutableName()),
 		})
 		if strict {
 			ok = false
@@ -340,7 +340,7 @@ func validateClaudeCodeHostArtifacts(projectRoot string) ([]DoctorCheck, bool) {
 		checks = append(checks, DoctorCheck{
 			Name:   "claude_agents",
 			Status: missingStatus,
-			Detail: fmt.Sprintf("missing or empty .claude/agents (run '%s system agent-onboard')", brand.ExecutableName()),
+			Detail: fmt.Sprintf("missing or empty .claude/agents (run '%s system agent-onboard --apply')", brand.ExecutableName()),
 		})
 		if strict {
 			ok = false

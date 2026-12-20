@@ -594,7 +594,9 @@ func TestCycle108_Gossip_Comprehensive(t *testing.T) {
 
 	// Gossip Member Pool & Suspicion Clearing
 	pool := NewGossipMemberPool(time.Now)
-	pool.AddMember(NodeMetadata{ID: "node-1", State: NodeAlive, Incarnation: 1})
+	if err := pool.AddMember(NodeMetadata{ID: "node-1", State: NodeAlive, Incarnation: 1}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	assert.Equal(t, 1, pool.MemberCount())
 
 	// Clear suspicion when alive does nothing

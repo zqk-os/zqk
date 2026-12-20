@@ -62,14 +62,14 @@ func ReplayFromCursor[T any](
 		return stats, err
 	}
 	size := info.Size()
-	// Stamp skip: at EOF there are no new bytes. Stat is cheaper than Open (CRIT-CEF-WAL-CURSOR-EOF).
-	if size == cursor.Offset {
-		return stats, nil
-	}
-
 	f, err := fileutil.Open(walPath)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
+			return stats, nil
+		}
+		// An idle cursor at EOF has no new records to read. Preserve the
+		// stat-only idle path when the file cannot be opened.
+		if cursor.Offset > 0 && cursor.Offset == size {
 			return stats, nil
 		}
 		return stats, err
@@ -78,6 +78,11 @@ func ReplayFromCursor[T any](
 
 	start := cursor.Offset
 	if start < 0 || start > size {
+		start = 0
+	}
+	if start > 0 && (!offsetAtLineBoundary(f, start) || !precedingLineMatchesSeq(f, start, cursor.Seq)) {
+		// Compaction can rewrite the WAL in place while the file stays at least
+		// as large as the saved offset. Restart from the beginning and filter by seq.
 		start = 0
 	}
 	if start > 0 {
@@ -92,6 +97,41 @@ func ReplayFromCursor[T any](
 	return replayLines[T](f, start, maxLineSize, cursor.Seq, parse, extractSeq, fn)
 }
 
+// offsetAtLineBoundary reports whether the byte immediately before start is a newline.
+func offsetAtLineBoundary(f *fileutil.File, start int64) bool {
+	var prev [1]byte
+	if _, err := f.ReadAt(prev[:], start-1); err != nil {
+		return false
+	}
+	return prev[0] == '\n'
+}
+
+// precedingLineMatchesSeq reports whether the line ending at start carries cursor.Seq.
+// A mismatch means the file was rewritten or compacted since the cursor was saved.
+func precedingLineMatchesSeq(f *fileutil.File, start, seq int64) bool {
+	if seq <= 0 {
+		return true
+	}
+	const window = 64 * 1024
+	from := start - window
+	if from < 0 {
+		from = 0
+	}
+	buf := make([]byte, start-from)
+	n, err := f.ReadAt(buf, from)
+	if err != nil && n == 0 {
+		return false
+	}
+	buf = bytes.TrimRight(buf[:n], "\r\n")
+	if i := bytes.LastIndexByte(buf, '\n'); i >= 0 {
+		buf = buf[i+1:]
+	}
+	lineSeq := ExtractSeqFromJSONLine(buf)
+	if lineSeq <= 0 {
+		return true
+	}
+	return lineSeq == seq
+}
 func replayLines[T any](
 	f *fileutil.File,
 	startOffset int64,

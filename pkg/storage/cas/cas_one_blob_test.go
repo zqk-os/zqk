@@ -96,7 +96,11 @@ func TestCAS_UpdateSweepsPlantedPredecessorWithoutQueueWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := storage.NewContentAddressableStorage(kindDir, objects.KindBacklogItem, casQueue)
 
 	objectID := "BLI-planted-leak-001"

@@ -443,7 +443,7 @@ func ResolvePromptTemplate(ctx context.Context, sp storage.ObjectStorageProvider
 		ctx = context.Background()
 	}
 	if secCtx == nil {
-		secCtx = pkgctx.NewSecurityContext(authcred.DefaultSwarmWorkerAccount, []string{"swarm_worker"}, []string{"*"})
+		secCtx = pkgctx.NewSecurityContext(authcred.DefaultSwarmWorkerAccount, []string{"swarm_worker"}, authcred.DefaultSwarmWorkerPermissions())
 	}
 	obj, err := sp.Read(ctx, secCtx, templateID)
 	if err != nil || obj == nil {

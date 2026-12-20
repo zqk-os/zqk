@@ -45,7 +45,11 @@ func TestListingIndexWriteQueue_OperationCallback(t *testing.T) {
 	hash := "hash-callback-1"
 
 	casQueue := NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(tmpDir, kind, casQueue)
 	queue := GetGlobalListingIndexWriteQueue()
 
@@ -86,7 +90,11 @@ func TestListingIndexWriteQueue_OperationCallback(t *testing.T) {
 
 func TestListingIndexWriteQueue_StatsCounters(t *testing.T) {
 	q := NewListingIndexWriteQueueForTest()
-	defer q.Shutdown()
+	defer func() {
+		if err := q.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	stats := q.GetQueueStats()
 	if stats["queue_count"] == nil {
 		t.Fatalf("Expected queue_count key in stats map")
@@ -113,7 +121,11 @@ func TestListingIndexWriteQueue_StatsCounters(t *testing.T) {
 
 func TestListingIndexWriteQueue_StatsCounters_Delta(t *testing.T) {
 	q := NewListingIndexWriteQueueForTest()
-	defer q.Shutdown()
+	defer func() {
+		if err := q.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	kind := "test_kind_delta"
 	_ = q.EnqueueUpdate(kind, "obj1", "hash1", nil)
@@ -142,7 +154,11 @@ func TestListingIndexWriteQueue_StatsCounters_Delta(t *testing.T) {
 
 func TestListingIndexWriteQueue_StatsCounters_ProcessedDelta(t *testing.T) {
 	q := NewListingIndexWriteQueueForTest()
-	defer q.Shutdown()
+	defer func() {
+		if err := q.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	kind := "test_kind_processed"
 	done, err := q.EnqueueUpdateWithCallback(kind, "obj2", "hash2", nil)

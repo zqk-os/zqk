@@ -4,7 +4,7 @@ Command examples use the default executable token. `make` writes `./bin/<brand.e
 
 ```sh
 ./bin/zqk quickstart
-./bin/zqk system agent-onboard
+./bin/zqk system agent-onboard --apply
 ./bin/zqk system init --project-name my-project   # greenfield only
 ```
 

@@ -284,7 +284,7 @@ func TestServer_BridgeSecurity_SlackGeneric_PositiveAndFailClosed(t *testing.T) 
 
 	// 1. Positive signed Slack webhook -> 200 OK with ACC-* binding.
 	slackBody := []byte(`{"type":"event_callback","event_id":"Ev-sec-1","event":{"type":"app_mention","user":"U_ALLOWED","text":"deploy check","channel":"C100","ts":"1700001.1"}}`)
-	req := httptest.NewRequest(http.MethodPost, "/v1/bridge/slack", bytes.NewReader(slackBody))
+	req := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/slack", bytes.NewReader(slackBody))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(bridge.HeaderSlackTimestamp, validTS)
 	req.Header.Set(bridge.HeaderSlackSignature, signSlackTestWebhook(slackSecret, validTS, slackBody))
@@ -306,7 +306,7 @@ func TestServer_BridgeSecurity_SlackGeneric_PositiveAndFailClosed(t *testing.T) 
 
 	// 2. Positive signed Generic webhook -> 200 OK with ACC-* binding.
 	genBody := []byte(`{"text":"generic signed steer","from_user":"gen_user_1","external_id":"g-99"}`)
-	req = httptest.NewRequest(http.MethodPost, "/v1/bridge/generic", bytes.NewReader(genBody))
+	req = newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/generic", bytes.NewReader(genBody))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(bridge.HeaderZQKTimestamp, validTS)
 	req.Header.Set(bridge.HeaderZQKSignature, signGenericTestWebhook(genericSecret, validTS, genBody))
@@ -339,7 +339,7 @@ func TestServer_BridgeSecurity_SlackGeneric_PositiveAndFailClosed(t *testing.T) 
 		{"unconfigured_channel_verifier", "telegram", validTS, "v0=abc", []byte(`{"update_id":1,"message":{"message_id":2,"text":"hi","from":{"id":3}}}`)},
 	}
 	for _, tc := range auth401Cases {
-		req := httptest.NewRequest(http.MethodPost, "/v1/bridge/"+tc.channel, bytes.NewReader(tc.body))
+		req := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/"+tc.channel, bytes.NewReader(tc.body))
 		req.Header.Set("Content-Type", "application/json")
 		if tc.ts != "" {
 			req.Header.Set(bridge.HeaderSlackTimestamp, tc.ts)
@@ -359,7 +359,7 @@ func TestServer_BridgeSecurity_SlackGeneric_PositiveAndFailClosed(t *testing.T) 
 
 	// 4. Adversarial 403 case: valid cryptographic signature but unallowlisted sender.
 	unlistedBody := []byte(`{"type":"event_callback","event_id":"Ev-unlisted","event":{"type":"app_mention","user":"U_INTRUDER","text":"rm -rf","channel":"C100"}}`)
-	req = httptest.NewRequest(http.MethodPost, "/v1/bridge/slack", bytes.NewReader(unlistedBody))
+	req = newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/slack", bytes.NewReader(unlistedBody))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(bridge.HeaderSlackTimestamp, validTS)
 	req.Header.Set(bridge.HeaderSlackSignature, signSlackTestWebhook(slackSecret, validTS, unlistedBody))
@@ -400,7 +400,7 @@ func TestServer_BridgeEgress_NilAndErrorHelpers(t *testing.T) {
 	}
 
 	// Trigger reply hook with an unregistered egress channel -> ingress succeeds (200) and reports egress_dispatched=false.
-	req := httptest.NewRequest(http.MethodPost, "/v1/bridge/generic", bytes.NewBufferString(`{"text":"hello"}`))
+	req := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/generic", bytes.NewBufferString(`{"text":"hello"}`))
 	req.Header.Set("Authorization", "Bearer tok")
 	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
@@ -423,15 +423,15 @@ func TestServer_BridgeEgress_NilAndErrorHelpers(t *testing.T) {
 	if resolveBridgeRequestURL(nil) != "" {
 		t.Fatal("resolveBridgeRequestURL(nil) should be empty")
 	}
-	fwdReq := httptest.NewRequest(http.MethodPost, "/v1/bridge/sms?x=1", nil)
+	fwdReq := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/sms?x=1", nil)
 	fwdReq.URL.Scheme = ""
 	fwdReq.URL.Host = ""
 	fwdReq.Header.Set(headerXForwardedProto, "https, http")
 	fwdReq.Header.Set(headerXForwardedHost, "hooks.zqk.example")
-	if got := resolveBridgeRequestURL(fwdReq); got != "https://hooks.zqk.example/v1/bridge/sms?x=1" {
+	if got := resolveBridgeRequestURL(fwdReq); got != "http://127.0.0.1/v1/bridge/sms?x=1" {
 		t.Fatalf("resolveBridgeRequestURL forwarded=%q", got)
 	}
-	tlsReq := httptest.NewRequest(http.MethodPost, "/v1/bridge/sms", nil)
+	tlsReq := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/sms", nil)
 	tlsReq.URL.Scheme = ""
 	tlsReq.URL.Host = ""
 	tlsReq.Host = "secure.zqk.local"

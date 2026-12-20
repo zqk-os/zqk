@@ -259,7 +259,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 		JobID:     taskID,
 		Timestamp: time.Now().UTC(),
 	}); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Warn("Failed to publish process_started event").
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("Failed to publish process_started event").
 			WithError(err).String("job_id", taskID).Log()
 	}
 
@@ -274,7 +274,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 					"error": runErr.Error(),
 				},
 			}); err != nil {
-				logging.FluentEvent(logging.GetLogger()).Warn("Failed to publish process_errored event").
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("Failed to publish process_errored event").
 					WithError(err).String("job_id", taskID).Log()
 			}
 		} else {
@@ -286,7 +286,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 					JobID:     taskID,
 					Timestamp: time.Now().UTC(),
 				}); err != nil {
-					logging.FluentEvent(logging.GetLogger()).Warn("Failed to publish process_completed event").
+					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("Failed to publish process_completed event").
 						WithError(err).String("job_id", taskID).Log()
 				}
 			}
@@ -315,7 +315,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 				// stops when the agent's process does, so renewing here means a missed
 				// check-in reflects a dead or wedged seat rather than a quiet one.
 				if err := agentclaim.RenewCheckin(proc.ProjectRoot(), taskID); err != nil {
-					logging.FluentEvent(logging.GetLogger()).Error("checkin_renew_failed", err).
+					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("checkin_renew_failed", err).
 						String("object_id", taskID).Log()
 				}
 			}
@@ -368,7 +368,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 	loopCount := 0
 
 	if wErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("Starting Graph-State Sync Loop for task: %s\n", taskID))); wErr != nil {
-		logging.FluentEvent(logging.GetLogger()).Error("WriteOutput failed", wErr).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("WriteOutput failed", wErr).Log()
 	}
 
 	for {
@@ -397,7 +397,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 			currentTask, rErr := sp.Read(ctx, secCtx, taskID)
 			if rErr == nil {
 				if aErr := applyStateMutation(ctx, secCtx, sp, taskID, koi.Kind(currentTask), validator, auditStream, objects.ObjectStatusFailed); aErr != nil {
-					logging.FluentEvent(logging.GetLogger()).Error("Failed to apply failure state mutation on loop limit", aErr).
+					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to apply failure state mutation on loop limit", aErr).
 						String("task_id", taskID).Log()
 				}
 			}
@@ -416,7 +416,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 			storePath := datacell.AgentIdleStorePath(proc.ProjectRoot())
 			if store, err := agentidle.NewFileStore(storePath); err == nil {
 				if accErr := store.Accumulate("sync-loop-agent", taskID, fallbackHeartbeat); accErr != nil {
-					logging.FluentEvent(logging.GetLogger()).Warn("Failed to accumulate agent idle time").
+					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("Failed to accumulate agent idle time").
 						WithError(accErr).String("task_id", taskID).Log()
 				}
 			}
@@ -424,7 +424,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 
 		if stagnation.Observe(fp) {
 			if aErr := applyStateMutation(ctx, secCtx, sp, taskID, koi.Kind(currentTask), validator, auditStream, objects.ObjectStatusFailed); aErr != nil {
-				logging.FluentEvent(logging.GetLogger()).Error("Failed to apply failure state mutation on stagnation", aErr).
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to apply failure state mutation on stagnation", aErr).
 					String("task_id", taskID).Log()
 			}
 			return fmt.Errorf("sync-loop stagnation: no progress for %d ticks (fingerprint unchanged), aborting", guardCfg.MaxStagnantProgressTicks)
@@ -434,7 +434,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 		status := koi.Status(currentTask)
 		if status == objects.ObjectStatusImplemented || status == objects.ObjectStatusFailed || status == objects.ObjectStatusError {
 			if wErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("Task complete, status: %s\n", status))); wErr != nil {
-				logging.FluentEvent(logging.GetLogger()).Error("WriteOutput failed", wErr).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("WriteOutput failed", wErr).Log()
 			}
 			return nil
 		}
@@ -443,7 +443,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 		// Reduced depth to 1 to prevent exploding context window with 2nd degree connections
 		deps, err := QuerySubgraph(bypassCtx, secCtx, sp, taskID, 1)
 		if err != nil {
-			logging.FluentEvent(logging.GetLogger()).Error("ERROR at QuerySubgraph", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("ERROR at QuerySubgraph", err).Log()
 			return errfmt.Newf("subgraph resolution failed").Wrap(err)
 		}
 
@@ -514,14 +514,14 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 					updates[objects.FieldKeyTaskSteps] = aggregatedValidationSteps
 				}
 				if uErr := sp.Update(ctx, secCtx, taskID, updates); uErr != nil {
-					logging.FluentEvent(logging.GetLogger()).Error("Failed to update validation steps", uErr).
+					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to update validation steps", uErr).
 						String("task_id", taskID).Log()
 					return errfmt.Newf("failed to update validation steps for task %s", taskID).Wrap(uErr)
 				}
 			}
 			if err := applyStateMutation(ctx, secCtx, sp, taskID, koi.Kind(currentTask), validator, auditStream, objects.ObjectStatusInProgress); err != nil {
 				if !strings.Contains(err.Error(), "already exists") {
-					logging.FluentEvent(logging.GetLogger()).Error("Failed to transition task to in_progress from pending_verification", err).Log()
+					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to transition task to in_progress from pending_verification", err).Log()
 					return errfmt.Newf("failed to transition task %s to in_progress", taskID).Wrap(err)
 				}
 			}
@@ -532,7 +532,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 			koi.SetStatus(currentTask, objects.ObjectStatusInProgress)
 			if err := applyStateMutation(ctx, secCtx, sp, taskID, koi.Kind(currentTask), validator, auditStream, objects.ObjectStatusInProgress); err != nil {
 				if strings.Contains(err.Error(), "already exists") {
-					logging.FluentEvent(logging.GetLogger()).Warn("Audit event for state mutation already exists, skipping")
+					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("Audit event for state mutation already exists, skipping")
 				} else {
 					return errfmt.Newf("failed to transition task %s to in_progress", taskID).Wrap(err)
 				}
@@ -587,12 +587,12 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 					// race and leave steps stuck at pending_verification.
 					if errMut := applyStateMutationWithFields(ctx, secCtx, sp, taskID, koi.Kind(currentTask), validator, auditStream, objects.ObjectStatusError, stepFieldUpdates); errMut != nil {
 						if wErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("❌ Failed to apply state mutation: %v\n", errMut))); wErr != nil {
-							logging.FluentEvent(logging.GetLogger()).Error("WriteOutput failed", wErr).Log()
+							logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("WriteOutput failed", wErr).Log()
 						}
 					}
 
 					if wErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("❌ Max verification loop limit reached (%d/%d attempts). Transitioning task %s to error.\n", attempts, maxAttempts, taskID))); wErr != nil {
-						logging.FluentEvent(logging.GetLogger()).Error("WriteOutput failed", wErr).Log()
+						logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("WriteOutput failed", wErr).Log()
 					}
 					updatedSteps = append(updatedSteps, stepMap)
 					continue
@@ -630,7 +630,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 				})
 
 				if wErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("⚙️ System Verification Result: %v (Feedback: %s)\n", result.Passed, result.Feedback))); wErr != nil {
-					logging.FluentEvent(logging.GetLogger()).Error("WriteOutput failed", wErr).Log()
+					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("WriteOutput failed", wErr).Log()
 				}
 
 				currentStepStatus := koi.Status(stepMap)
@@ -663,7 +663,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 
 			if uErr := sp.Update(ctx, secCtx, taskID, updates); uErr != nil {
 				if wErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("❌ System verification layer failed to persist update: %v\n", uErr))); wErr != nil {
-					logging.FluentEvent(logging.GetLogger()).Error("WriteOutput failed", wErr).Log()
+					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("WriteOutput failed", wErr).Log()
 				}
 			}
 			// Continue the sync loop. The Doer will only be summoned if there are no pending_verification steps.
@@ -683,26 +683,26 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 				if bErr := worktreeBuildCheck(ctx, wtRoot); bErr != nil {
 					finalStatus = objects.ObjectStatusError
 					if wErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("❌ Worktree build gate failed for %s: %v\n", taskID, bErr))); wErr != nil {
-						logging.FluentEvent(logging.GetLogger()).Error("WriteOutput failed", wErr).Log()
+						logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("WriteOutput failed", wErr).Log()
 					}
 				} else {
 					branchName := "agent/" + taskID
 					addCmd := execwrap.Command("git", "add", "-A")
 					addCmd.Dir = wtRoot
 					if addErr := addCmd.Run(); addErr != nil {
-						logging.FluentEvent(logging.GetLogger()).Warn("git add failed in worktree").WithError(addErr).Log()
+						logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("git add failed in worktree").WithError(addErr).Log()
 					}
 					commitCmd := execwrap.Command("git", "commit", "-m", "Agent implementation for "+taskID)
 					commitCmd.Dir = wtRoot
 					if commitErr := commitCmd.Run(); commitErr != nil {
-						logging.FluentEvent(logging.GetLogger()).Warn("git commit failed in worktree").WithError(commitErr).Log()
+						logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("git commit failed in worktree").WithError(commitErr).Log()
 					}
 
 					mainRepo, rErr := agentWorktreeMainRepo(wtRoot)
 					if rErr != nil {
 						finalStatus = objects.ObjectStatusError
 						if wErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("❌ Worktree studio checkout unresolved for %s: %v\n", taskID, rErr))); wErr != nil {
-							logging.FluentEvent(logging.GetLogger()).Error("WriteOutput failed", wErr).Log()
+							logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("WriteOutput failed", wErr).Log()
 						}
 					} else {
 						mergeCmd := execwrap.Command("git", "merge", branchName)
@@ -710,7 +710,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 						if out, mErr := mergeCmd.CombinedOutput(); mErr != nil {
 							finalStatus = objects.ObjectStatusError
 							if wErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("❌ Worktree merge failed for %s: %v\n%s\n", taskID, mErr, string(out)))); wErr != nil {
-								logging.FluentEvent(logging.GetLogger()).Error("WriteOutput failed", wErr).Log()
+								logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("WriteOutput failed", wErr).Log()
 							}
 						}
 					}
@@ -722,19 +722,19 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 				mainRepo, rErr := agentWorktreeMainRepo(proc.ProjectRoot())
 				if rErr != nil {
 					if wErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("❌ Worktree teardown skipped for %s: %v\n", taskID, rErr))); wErr != nil {
-						logging.FluentEvent(logging.GetLogger()).Error("WriteOutput failed", wErr).Log()
+						logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("WriteOutput failed", wErr).Log()
 					}
 				} else {
 					maintenanceService := maintenance.NewGitMaintenanceService(mainRepo)
 					if cErr := maintenanceService.CleanupWorktreeAndBranchForID(ctx, taskID); cErr != nil {
-						logging.FluentEvent(logging.GetLogger()).Warn("Worktree cleanup failed").WithError(cErr).Log()
+						logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("Worktree cleanup failed").WithError(cErr).Log()
 					}
 				}
 			}
 			currentKind := koi.Kind(currentTask)
 			if err := applyStateMutation(ctx, secCtx, sp, taskID, currentKind, validator, auditStream, finalStatus); err != nil {
 				if strings.Contains(err.Error(), "already exists") {
-					logging.FluentEvent(logging.GetLogger()).Warn("Audit event for state mutation already exists, skipping")
+					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("Audit event for state mutation already exists, skipping")
 				} else {
 					return errfmt.Newf("failed to apply state mutation for %s", taskID).Wrap(err)
 				}
@@ -781,7 +781,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 			if hasNewInterjections {
 				currentTask[objects.FieldKeyInterjections] = interjections
 				if uErr := sp.Update(ctx, secCtx, taskID, currentTask); uErr != nil {
-					logging.FluentEvent(logging.GetLogger()).Error("Failed to update task interjections", uErr).
+					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to update task interjections", uErr).
 						String("task_id", taskID).Log()
 					return errfmt.Newf("failed to persist interjections for task %s", taskID).Wrap(uErr)
 				}
@@ -796,7 +796,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 
 		// Token budget gate: fit prompt before call
 		fittedPrompt, estTokens, budgetOK := tokenTracker.FitUserPrompt(systemPrompt, prompt)
-		logging.FluentEvent(logging.GetLogger()).Info("Sync-loop token budget check").
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info("Sync-loop token budget check").
 			WithFields(
 				logging.Int("estimatedTokens", estTokens),
 				logging.Int("budgetLimit", tokenTracker.BudgetLimit()),
@@ -808,10 +808,10 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 		if !budgetOK {
 			budgetErr := fmt.Errorf("sync-loop prompt exceeds token budget after truncation: %d tokens (limit %d)", estTokens, tokenTracker.BudgetLimit())
 			if wErr := cli.WriteOutput(cmd, []byte(budgetErr.Error()+"\n")); wErr != nil {
-				logging.FluentEvent(logging.GetLogger()).Error("WriteOutput failed", wErr).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("WriteOutput failed", wErr).Log()
 			}
 			if mErr := applyStateMutation(ctx, secCtx, sp, taskID, koi.Kind(currentTask), validator, auditStream, objects.ObjectStatusFailed); mErr != nil {
-				logging.FluentEvent(logging.GetLogger()).Error("Failed to apply failure state mutation on token budget exceeded", mErr).
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to apply failure state mutation on token budget exceeded", mErr).
 					String("task_id", taskID).Log()
 			}
 			return budgetErr
@@ -827,10 +827,10 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 		}
 		if err != nil {
 			if wErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("LLM error: %v\n", err))); wErr != nil {
-				logging.FluentEvent(logging.GetLogger()).Error("WriteOutput failed", wErr).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("WriteOutput failed", wErr).Log()
 			}
 			if mErr := applyStateMutation(ctx, secCtx, sp, taskID, koi.Kind(currentTask), validator, auditStream, objects.ObjectStatusFailed); mErr != nil {
-				logging.FluentEvent(logging.GetLogger()).Error("Failed to apply failure state mutation on LLM error", mErr).
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to apply failure state mutation on LLM error", mErr).
 					String("task_id", taskID).Log()
 			}
 			return errfmt.Newf("sync-loop LLM execution failed for task %s", taskID).Wrap(err)
@@ -845,10 +845,10 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 
 		if uErr := json.Unmarshal([]byte(cleanResp), &mut); uErr != nil {
 			if wErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("Failed to parse mutation: %v\nRAW:\n%s\n", uErr, cleanResp))); wErr != nil {
-				logging.FluentEvent(logging.GetLogger()).Error("WriteOutput failed", wErr).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("WriteOutput failed", wErr).Log()
 			}
 			if mErr := applyStateMutation(ctx, secCtx, sp, taskID, koi.Kind(currentTask), validator, auditStream, objects.ObjectStatusFailed); mErr != nil {
-				logging.FluentEvent(logging.GetLogger()).Error("Failed to apply failure state mutation on unmarshal error", mErr).
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to apply failure state mutation on unmarshal error", mErr).
 					String("task_id", taskID).Log()
 			}
 			return errfmt.Newf("sync-loop failed to parse LLM mutation for task %s", taskID).Wrap(uErr)
@@ -856,10 +856,10 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 		if mut.Action == "" {
 			emptyErr := errfmt.Errorf("LLM mutation missing required action field")
 			if wErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("Invalid mutation: %v\n", emptyErr))); wErr != nil {
-				logging.FluentEvent(logging.GetLogger()).Error("WriteOutput failed", wErr).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("WriteOutput failed", wErr).Log()
 			}
 			if mErr := applyStateMutation(ctx, secCtx, sp, taskID, koi.Kind(currentTask), validator, auditStream, objects.ObjectStatusFailed); mErr != nil {
-				logging.FluentEvent(logging.GetLogger()).Error("Failed to apply failure state mutation on invalid mutation", mErr).
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to apply failure state mutation on invalid mutation", mErr).
 					String("task_id", taskID).Log()
 			}
 			return errfmt.Newf("sync-loop received invalid LLM mutation for task %s", taskID).Wrap(emptyErr)
@@ -870,7 +870,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 		safeIdempotencyKey := "AUD-" + strings.ReplaceAll(ik, "::", "-")
 		if _, rErr := sp.Read(ctx, secCtx, safeIdempotencyKey); rErr == nil {
 			if wErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("Mutation %s already committed, skipping.\n", ik))); wErr != nil {
-				logging.FluentEvent(logging.GetLogger()).Error("WriteOutput failed", wErr).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("WriteOutput failed", wErr).Log()
 			}
 			continue
 		}
@@ -886,10 +886,10 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 		// 6. HIL Gate Safety Check
 		if vErr := validator.ValidateAndRoute(ctx, taskID, &mut); vErr != nil {
 			if bErr := sp.Update(ctx, secCtx, taskID, map[string]any{objects.FieldKeyStatus: objects.ObjectStatusBlocked}); bErr != nil {
-				logging.FluentEvent(logging.GetLogger()).Error("Failed to set task status to blocked", bErr).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to set task status to blocked", bErr).Log()
 			}
 			if wErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("Mutation blocked by safety gate: %v\n", vErr))); wErr != nil {
-				logging.FluentEvent(logging.GetLogger()).Error("WriteOutput failed", wErr).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("WriteOutput failed", wErr).Log()
 			}
 			continue
 		}
@@ -940,13 +940,13 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 
 		if mut.StatusTransition != "" && !koi.IsStatus(currentTask, mut.StatusTransition) {
 			if sErr := sp.Update(ctx, secCtx, taskID, map[string]any{objects.FieldKeyStatus: mut.StatusTransition}); sErr != nil {
-				logging.FluentEvent(logging.GetLogger()).Error("Failed to transition task status", sErr).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to transition task status", sErr).Log()
 				return errfmt.Newf("failed to transition task status to %s", mut.StatusTransition).Wrap(sErr)
 			}
 		}
 
 		if wErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("Committed mutation %s\n", ik))); wErr != nil {
-			logging.FluentEvent(logging.GetLogger()).Error("WriteOutput failed", wErr).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("WriteOutput failed", wErr).Log()
 		}
 		continue
 	}
@@ -1052,7 +1052,7 @@ func createIdempotencyAuditStamp(ctx context.Context, secCtx *storage.SecurityCo
 
 func transitionToError(ctx context.Context, secCtx *storage.SecurityContext, sp storage.ObjectStorageProvider, taskID string, currentTask map[string]any, validator *mutation.Validator, auditStream *audit.AuditStream) {
 	if err := applyStateMutation(ctx, secCtx, sp, taskID, koi.Kind(currentTask), validator, auditStream, objects.ObjectStatusError); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error("Failed to transition to error", err).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to transition to error", err).Log()
 	}
 }
 
@@ -1079,7 +1079,7 @@ func flipHourglass(ctx context.Context, secCtx *storage.SecurityContext, sp stor
 			"agent_heartbeat": zqktime.NowRFC3339UTC(),
 			"agent_pid":       os.Getpid(),
 		}); err != nil {
-			logging.FluentEvent(logging.GetLogger()).Warn("flipHourglass update failed").WithError(err).
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("flipHourglass update failed").WithError(err).
 				String("task_id", taskID).Log()
 		}
 	}
@@ -1087,7 +1087,7 @@ func flipHourglass(ctx context.Context, secCtx *storage.SecurityContext, sp stor
 	if filePath, ok := hourglassFilePath(projectRoot, taskID); ok {
 		expiresAt := time.Now().UTC().Add(5 * time.Minute)
 		if err := fileutil.EnsureDir(filepath.Dir(filePath)); err != nil {
-			logging.FluentEvent(logging.GetLogger()).Warn("flipHourglass ensure dir failed").WithError(err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("flipHourglass ensure dir failed").WithError(err).Log()
 			return
 		}
 		data := map[string]any{
@@ -1097,7 +1097,7 @@ func flipHourglass(ctx context.Context, secCtx *storage.SecurityContext, sp stor
 		}
 		if b, err := json.Marshal(data); err == nil {
 			if wErr := fileutil.WriteFileAtomic(filePath, b, paths.FilePerm644); wErr != nil {
-				logging.FluentEvent(logging.GetLogger()).Warn("flipHourglass write file failed").WithError(wErr).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("flipHourglass write file failed").WithError(wErr).Log()
 			}
 		}
 	}
@@ -1113,13 +1113,13 @@ func removeHourglass(ctx context.Context, secCtx *storage.SecurityContext, sp st
 		if err := sp.Update(cleanupCtx, secCtx, taskID, map[string]any{
 			"agent_pid": nil,
 		}); err != nil {
-			logging.FluentEvent(logging.GetLogger()).Warn("removeHourglass update failed").WithError(err).
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("removeHourglass update failed").WithError(err).
 				String("task_id", taskID).Log()
 		}
 	}
 	if filePath, ok := hourglassFilePath(projectRoot, taskID); ok {
 		if err := fileutil.Remove(filePath); err != nil && !fileutil.IsNotExist(err) {
-			logging.FluentEvent(logging.GetLogger()).Warn("removeHourglass remove file failed").WithError(err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("removeHourglass remove file failed").WithError(err).Log()
 		}
 	}
 }

@@ -37,7 +37,9 @@ func TestExpansion_InterruptInbox(t *testing.T) {
 	_ = fileutil.MkdirAll(dotZqk, paths.DirPerm755)
 
 	t.Setenv(zqkenv.ProjectRoot().Name(), tmpDir)
-	zqkenv.ProjectRoot().Set(tmpDir)
+	if err := zqkenv.ProjectRoot().Set(tmpDir); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	// Run with empty inbox
 	buf := new(bytes.Buffer)

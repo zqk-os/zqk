@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,11 +34,11 @@ func rotatedTraceFiles(t *testing.T, dir string, base string) []string {
 func activeAndRotatedContent(t *testing.T, dir string, base string) string {
 	t.Helper()
 	var all strings.Builder
-	if data, rerr := os.ReadFile(filepath.Clean(base)); rerr == nil { // #nosec G304
+	if data, rerr := fileutil.ReadFile(filepath.Clean(base)); rerr == nil { // #nosec G304
 		all.Write(data)
 	}
 	for _, p := range rotatedTraceFiles(t, dir, base) {
-		data, rerr := os.ReadFile(filepath.Clean(p)) // #nosec G304
+		data, rerr := fileutil.ReadFile(filepath.Clean(p)) // #nosec G304
 		if rerr != nil {
 			t.Fatalf("read rotated file %s: %v", p, rerr)
 		}
@@ -107,7 +108,7 @@ func TestRollingTraceWriter_WritePersistsContent(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	data, rerr := os.ReadFile(filepath.Clean(base)) // #nosec G304
+	data, rerr := fileutil.ReadFile(filepath.Clean(base)) // #nosec G304
 	if rerr != nil {
 		t.Fatalf("read active trace file: %v", rerr)
 	}

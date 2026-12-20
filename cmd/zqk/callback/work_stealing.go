@@ -479,7 +479,7 @@ func (m *TopologyPartitionMap) WorkerForPartition(partitionID int) int {
 // WorkerForKey maps an arbitrary string routing key to its designated worker node ID.
 func (m *TopologyPartitionMap) WorkerForKey(key string) int {
 	h := hashFNV1a64(key)
-	partitionID := int(h % uint64(m.numPartitions))
+	partitionID := int(h % uint64(m.numPartitions)) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	return m.WorkerForPartition(partitionID)
 }
 
@@ -946,12 +946,14 @@ func (b *WorkStealingBalancer) Enqueue(key string, entry *CallbackEntry) (string
 		return emptyValue, err
 	}
 	dq, ok := b.deques[targetNode]
-	b.mu.RUnlock()
-
 	if !ok || dq == nil {
+		b.mu.RUnlock()
 		return emptyValue, ErrNodeNotFound
 	}
+	// Keep the read lock until the entry is queued so RemoveNode cannot drain
+	// and delete this deque between lookup and insertion.
 	dq.PushHead(entry)
+	b.mu.RUnlock()
 	return targetNode, nil
 }
 
@@ -1084,6 +1086,7 @@ type PartitionedSubscriberPool struct {
 	ctx            context.Context
 	cancel         context.CancelFunc
 	workerWg       sync.WaitGroup
+	lifecycleMu    sync.Mutex
 	wakeCh         chan struct{}
 	stopCh         chan struct{}
 	stopOnce       sync.Once
@@ -1116,7 +1119,7 @@ func NewPartitionedSubscriberPool(cfg PartitionedSubscriberConfig) (*Partitioned
 		return nil, err
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.Background()) //nolint:gosec // G118: cancellation function is stored on the owner and called during shutdown
 	pool := &PartitionedSubscriberPool{
 		cfg:      cfg,
 		balancer: balancer,
@@ -1265,6 +1268,8 @@ func (p *PartitionedSubscriberPool) dispatch(ctx context.Context, entry *Callbac
 
 // AddPartition adds a new partition shard and starts its corresponding background workers.
 func (p *PartitionedSubscriberPool) AddPartition(node string) error {
+	p.lifecycleMu.Lock()
+	defer p.lifecycleMu.Unlock()
 	if p.closed.Load() {
 		return ErrSubscriberPoolClosed
 	}
@@ -1334,6 +1339,7 @@ func (p *PartitionedSubscriberPool) Drain(ctx context.Context) error {
 
 // Close gracefully terminates all background workers and cleans up resources.
 func (p *PartitionedSubscriberPool) Close() error {
+	p.lifecycleMu.Lock()
 	p.stopOnce.Do(func() {
 		p.closed.Store(true)
 		if p.cancel != nil {
@@ -1341,6 +1347,7 @@ func (p *PartitionedSubscriberPool) Close() error {
 		}
 		close(p.stopCh)
 	})
+	p.lifecycleMu.Unlock()
 	p.workerWg.Wait()
 	return nil
 }

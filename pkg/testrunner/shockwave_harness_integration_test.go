@@ -2,6 +2,7 @@ package testrunner_test
 
 import (
 	"context"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"path/filepath"
 	"testing"
@@ -294,7 +295,7 @@ func TestShockwaveHarness_EndToEnd_HelloWorld(t *testing.T) {
 	// PHASE 1: Task 1 (Agent generates "Hello" in sample.txt)
 	// =========================================================================
 	t.Log("=== Phase 1: Task 1 - Writing Hello to sample.txt ===")
-	if err := os.WriteFile(sampleFile, []byte("Hello\n"), paths.FilePerm600); err != nil {
+	if err := fileutil.WriteFile(sampleFile, []byte("Hello\n"), paths.FilePerm600); err != nil {
 		t.Fatalf("failed to write sample.txt: %v", err)
 	}
 
@@ -370,7 +371,7 @@ func TestShockwaveHarness_EndToEnd_HelloWorld(t *testing.T) {
 	// =========================================================================
 	t.Log("=== Phase 2: Task 2 - Appending World to sample.txt ===")
 	//nolint:gosec
-	f, err := os.OpenFile(sampleFile, os.O_APPEND|os.O_WRONLY, paths.FilePerm600)
+	f, err := fileutil.OpenFile(sampleFile, os.O_APPEND|os.O_WRONLY, paths.FilePerm600)
 	if err != nil {
 		t.Fatalf("failed to open sample.txt for appending: %v", err)
 	}

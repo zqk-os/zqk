@@ -10,6 +10,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/guard"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // PrivilegedBroker is the vendor-neutral capability authorization and execution broker.
@@ -343,7 +344,9 @@ func (b *PrivilegedBroker) recordAuditBestEffort(entry AuditEntry) {
 	if b == nil || b.auditLog == nil {
 		return
 	}
-	_, _ = b.auditLog.Record(entry)
+	if _, err := b.auditLog.Record(entry); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile("system")).Error("broker audit write failed", err).Log()
+	}
 }
 
 func normalizeBrokerRequest(req BrokerRequest) (BrokerRequest, error) {

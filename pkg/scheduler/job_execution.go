@@ -372,6 +372,36 @@ func shouldInvokeConfiguredJobCallback(ctx context.Context, job *ScheduledJob) b
 }
 
 // executeJob executes a scheduled job with conflict management and timeout
+// mirrorRunningStateToLiveJob copies execution state from a snapshot onto the
+// job currently stored in s.jobs, so cancellation and drain logic see it.
+func (s *Scheduler) mirrorRunningStateToLiveJob(job *ScheduledJob, running bool, execCtx context.Context, cancel context.CancelFunc) {
+	if s == nil || job == nil {
+		return
+	}
+	var live *ScheduledJob
+	_ = concurrency.RunInRLockWithLogger(
+		&s.jobsMu, LockNameSchedulerJobInCache, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			live = s.jobs[job.ID]
+			return nil
+		},
+	)
+	if live == nil || live == job {
+		return
+	}
+	_ = concurrency.RunInLockWithLogger(
+		&live.RunningMu, LockNameSchedulerJobMarkRunning, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			live.Running = running
+			if execCtx != nil {
+				live.executionCtx = execCtx
+				live.executionCancel = cancel
+			}
+			return nil
+		},
+	)
+}
+
 func (s *Scheduler) executeJob(ctx context.Context, job *ScheduledJob, handler JobHandler) {
 	// Flush and close buffered job log writer when this run ends (no-op if none was created).
 	defer CloseJobLogWriter(s.getProjectRoot(), job.ID)
@@ -494,8 +524,11 @@ func (s *Scheduler) executeJob(ctx context.Context, job *ScheduledJob, handler J
 		}
 	}
 
-	// Check for conflicts
-	canRun := s.conflictMgr.CanRun(job)
+	// Check for conflicts and reserve the job atomically.
+	canRun := s.conflictMgr.TryRegisterRunning(job)
+	if canRun {
+		defer s.conflictMgr.UnregisterRunning(job)
+	}
 	if s.metrics != nil {
 		s.metrics.RecordConflictCheck(job.ID, canRun)
 	}
@@ -670,6 +703,7 @@ func (s *Scheduler) executeJob(ctx context.Context, job *ScheduledJob, handler J
 	); err != nil {
 		SchedulerJobExecutionLog(s.logger).Warn("Failed to mark job as running under lock").WithError(err).Log()
 	}
+	s.mirrorRunningStateToLiveJob(job, true, nil, nil)
 
 	// Register with conflict manager
 	s.conflictMgr.RegisterRunning(job)
@@ -705,6 +739,7 @@ func (s *Scheduler) executeJob(ctx context.Context, job *ScheduledJob, handler J
 			return nil
 		},
 	)
+	s.mirrorRunningStateToLiveJob(job, true, execCtx, cancel)
 
 	// Coordination kernel (CRIT-9040): register execution with lease + publish "started".
 	var executionID string

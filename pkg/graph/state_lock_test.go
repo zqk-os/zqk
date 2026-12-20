@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"sync"
 	"testing"
 	"time"
@@ -60,7 +61,7 @@ func TestStateLocking(t *testing.T) {
 
 	for i := 0; i < 5; i++ {
 		wg.Add(1)
-		go func() {
+		goroutinelabels.NewGoroutine("state_lock_test", "exercise concurrent state lock access").StartSimple(func() {
 			defer wg.Done()
 			for j := 0; j < 10; j++ {
 				// Retry loop for the lock
@@ -81,7 +82,7 @@ func TestStateLocking(t *testing.T) {
 
 				_ = release()
 			}
-		}()
+		})
 	}
 
 	wg.Wait()
@@ -124,7 +125,11 @@ func TestFencedStateLocking(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LockWithFence second: %v", err)
 	}
-	defer release2()
+	defer func() {
+		if err := release2(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if token2 <= token1 {
 		t.Fatalf("expected monotonic token token2 (%d) > token1 (%d)", token2, token1)

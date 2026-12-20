@@ -19,7 +19,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/authcred"
 	"github.com/zqk-os/zqk/pkg/paths"
-	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -33,9 +33,9 @@ func setupMinimalInitializedAuthWorkspace(t *testing.T) (string, string) {
 
 	// Minimal RBAC specs required by authcred.RequireRBACSpecs.
 	specDir := paths.ObjectSpecsDir(root)
-	require.NoError(t, os.MkdirAll(specDir, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(specDir, "account.yaml"), []byte("kind: account\nfields: {}\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(specDir, "role.yaml"), []byte("kind: role\nfields: {}\n"), 0o600))
+	require.NoError(t, fileutil.MkdirAll(specDir, 0o750))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(specDir, "account.yaml"), []byte("kind: account\nfields: {}\n"), 0o600))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(specDir, "role.yaml"), []byte("kind: role\nfields: {}\n"), 0o600))
 	return home, root
 }
 
@@ -70,7 +70,7 @@ func runRebindCommandJSON(t *testing.T, projectRoot, outFileName string, args ..
 	cmd.SetArgs(append(append([]string{}, args...), "-f", "json", "-o", outFile))
 	require.NoError(t, cmd.Execute())
 
-	raw, err := os.ReadFile(outFile)
+	raw, err := fileutil.ReadFile(outFile)
 	require.NoError(t, err)
 	var report authRebindReport
 	require.NoError(t, json.Unmarshal(raw, &report))

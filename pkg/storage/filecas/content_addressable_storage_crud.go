@@ -191,8 +191,17 @@ func (cas *ContentAddressableStorage) createLocked(objectID string, data []byte,
 				Kind(cas.kind).
 				ObjectID(objectID).
 				Log()
-			cas.sweepAfterDurableBlob(objectID, hash)
-			return errfmt.Errorf(ConstMiscCasIndexUpdateDidNotCompleteWithinVQueue, casIndexUpdateWaitTimeout)
+			if cas.index == nil {
+				return errfmt.Errorf(ConstMiscCasIndexUpdateDidNotCompleteWithinVQueue, casIndexUpdateWaitTimeout)
+			}
+			setArgs := []string{bucketKey}
+			if createdAt != emptyValue {
+				setArgs = append(setArgs, createdAt)
+			}
+			if err := cas.index.SetMapping(objectID, hash, setArgs...); err != nil {
+				return errfmt.Errorf(ConstMiscCasIndexUpdateDidNotCompleteWithinVQueue, casIndexUpdateWaitTimeout)
+			}
+			cas.SetIndexMappingInMemory(objectID, hash, bucketKey)
 		}
 		if indexErr != nil {
 			return errfmt.Newf(ConstMiscFailedToPersistIndexUpdateForNewObject).Wrap(indexErr)
@@ -245,6 +254,8 @@ func (cas *ContentAddressableStorage) readOnce(objectID string) ([]byte, error) 
 		return nil, err
 	}
 
+	cached, cacheHit := lookupCASBlob(hash)
+
 	// First try the base kindDir (for non-bucketed or flat storage)
 	hashFile := filepath.Join(cas.kindDir, hash+".yaml")
 	data, err := fileutil.ReadFileGated(hashFile)
@@ -254,6 +265,10 @@ func (cas *ContentAddressableStorage) readOnce(objectID string) ([]byte, error) 
 			EvictCASBlob(hash)
 			metrics.RecordRead(time.Since(start), err == nil)
 			return nil, err
+		}
+		if cacheHit {
+			metrics.RecordRead(time.Since(start), true)
+			return cached, nil
 		}
 		var obj map[string]any
 		if err := yaml.Unmarshal(data, &obj); err != nil {
@@ -320,6 +335,10 @@ func (cas *ContentAddressableStorage) readOnce(objectID string) ([]byte, error) 
 					EvictCASBlob(hash)
 					metrics.RecordRead(time.Since(start), err == nil)
 					return nil, err
+				}
+				if cacheHit {
+					metrics.RecordRead(time.Since(start), true)
+					return cached, nil
 				}
 				var obj map[string]any
 				if err := yaml.Unmarshal(data, &obj); err != nil {

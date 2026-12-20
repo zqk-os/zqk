@@ -283,7 +283,7 @@ func TestExtraCoverage_FileLockWithLock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileLock: %v", err)
 	}
-	defer fl.Close()
+	defer func() { _ = fl.Close() }()
 
 	ran := false
 	err = fl.WithLock(func() error {

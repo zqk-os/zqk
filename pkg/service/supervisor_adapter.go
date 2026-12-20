@@ -115,7 +115,7 @@ func (s *SupervisorAdapter) startLocked(id string) error {
 	}
 
 	cmdCtx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(cmdCtx, spec.Executable, spec.Arguments...)
+	cmd := exec.CommandContext(cmdCtx, spec.Executable, spec.Arguments...) //nolint:gosec // G204: subprocess arguments come from configured service or verification commands and run without a shell
 
 	if spec.WorkingDir != "" {
 		cmd.Dir = spec.WorkingDir

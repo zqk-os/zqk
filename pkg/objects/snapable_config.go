@@ -1,7 +1,14 @@
 package objects
 
 import (
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"regexp"
+	"strings"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 )
@@ -255,15 +262,28 @@ func evaluateCondition(condition map[string]any, fieldDef map[string]any) bool {
 }
 
 // applyHashHandler applies hash transformation
-func applyHashHandler(_ any, params map[string]any) (any, error) {
+func applyHashHandler(value any, params map[string]any) (any, error) {
 	algorithm := "sha256"
-	if alg, ok := params[FieldKeyAlgorithm].(string); ok {
-		algorithm = alg
+	if alg, ok := params[FieldKeyAlgorithm].(string); ok && strings.TrimSpace(alg) != "" {
+		algorithm = strings.ToLower(strings.TrimSpace(alg))
 	}
-
-	// For now, return placeholder - full implementation would hash the value
-	// TODO: Implement actual hashing
-	return fmt.Sprintf("[%s_hash]", algorithm), nil
+	payload, err := json.Marshal(value)
+	if err != nil {
+		return nil, errfmt.Errorf("hash handler could not encode value: %w", err)
+	}
+	if s, ok := value.(string); ok {
+		payload = []byte(s)
+	}
+	switch algorithm {
+	case "sha256":
+		sum := sha256.Sum256(payload)
+		return hex.EncodeToString(sum[:]), nil
+	case "sha512":
+		sum := sha512.Sum512(payload)
+		return hex.EncodeToString(sum[:]), nil
+	default:
+		return nil, errfmt.Errorf("unsupported hash algorithm %q", algorithm)
+	}
 }
 
 // applyRedactHandler applies redaction transformation
@@ -273,32 +293,96 @@ func applyRedactHandler(value any, params map[string]any) (any, error) {
 		replacement = repl
 	}
 
-	if _, ok := value.(string); ok {
-		// Simple redaction - replace with replacement string
-		// TODO: Implement pattern-based redaction
-		return replacement, nil
+	text, ok := value.(string)
+	if !ok {
+		return value, nil
 	}
-
-	return value, nil
+	if pattern, ok := params["pattern"].(string); ok && pattern != "" {
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			return nil, errfmt.Errorf("redact handler pattern %q is invalid: %w", pattern, err)
+		}
+		return re.ReplaceAllString(text, replacement), nil
+	}
+	return replacement, nil
 }
 
 // applyReferenceHandler applies reference transformation (ID remapping)
 func applyReferenceHandler(value any, params map[string]any) (any, error) {
-	// For now, return as-is - full implementation would remap IDs
-	// TODO: Implement ID remapping based on params
+	mapping, ok := params["mapping"].(map[string]any)
+	if !ok {
+		if typed, typedOK := params["mapping"].(map[string]string); typedOK {
+			mapping = make(map[string]any, len(typed))
+			for k, v := range typed {
+				mapping[k] = v
+			}
+			ok = true
+		}
+	}
+	if !ok {
+		return nil, errfmt.Errorf("reference handler requires a mapping parameter")
+	}
+	key := fmt.Sprint(value)
+	if mapped, found := mapping[key]; found {
+		return mapped, nil
+	}
+	if prefix, ok := params["prefix"].(string); ok {
+		return prefix + key, nil
+	}
 	return value, nil
 }
 
 // applyTimestampHandler applies timestamp normalization
 func applyTimestampHandler(value any, params map[string]any) (any, error) {
-	// For now, return as-is - full implementation would normalize format
-	// TODO: Implement timestamp normalization
-	return value, nil
+	layout := time.RFC3339
+	if out, ok := params["format"].(string); ok && out != "" {
+		layout = out
+	}
+	var parsed time.Time
+	switch v := value.(type) {
+	case time.Time:
+		parsed = v
+	case string:
+		var err error
+		for _, candidate := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02 15:04:05", "2006-01-02"} {
+			parsed, err = time.Parse(candidate, v)
+			if err == nil {
+				break
+			}
+		}
+		if err != nil {
+			return nil, errfmt.Errorf("timestamp handler could not parse %q: %w", v, err)
+		}
+	default:
+		return nil, errfmt.Errorf("timestamp handler cannot normalize value of type %T", value)
+	}
+	return parsed.UTC().Format(layout), nil
 }
 
 // applyTransformHandler applies custom transformation
 func applyTransformHandler(value any, params map[string]any) (any, error) {
-	// For now, return as-is - full implementation would call custom function
-	// TODO: Implement custom transformation function lookup and execution
-	return value, nil
+	name, _ := params["transform"].(string)
+	if name == "" {
+		name, _ = params["function"].(string)
+	}
+	text, isString := value.(string)
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "lower", "lowercase":
+		if !isString {
+			return nil, errfmt.Errorf("transform %q requires a string value", name)
+		}
+		return strings.ToLower(text), nil
+	case "upper", "uppercase":
+		if !isString {
+			return nil, errfmt.Errorf("transform %q requires a string value", name)
+		}
+		return strings.ToUpper(text), nil
+	case "trim":
+		if !isString {
+			return nil, errfmt.Errorf("transform %q requires a string value", name)
+		}
+		return strings.TrimSpace(text), nil
+	default:
+		return nil, errfmt.Errorf("unsupported snapshot transform %q", name)
+	}
 }

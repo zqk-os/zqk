@@ -338,7 +338,7 @@ func (dcl *decisionContextLogger) getOrCreateDestination(name string, destConfig
 	if existsAfterCreate {
 		// Another goroutine created it - close our writer if it's a file
 		if dest != nil && dest.closer != nil {
-			dest.closer.Close() //nolint:gosec
+			LogSwallowedError(dest.closer.Close()) //nolint:gosec // duplicate writer created by another goroutine is discarded
 		}
 		return cachedAfterCreate
 	}

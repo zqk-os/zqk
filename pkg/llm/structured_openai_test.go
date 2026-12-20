@@ -79,7 +79,11 @@ func TestOpenAIClient_GenerateStructuredCompletion_MissingAPIKey(t *testing.T) {
 func TestOpenAIClient_GenerateStructuredCompletion_Success(t *testing.T) {
 	// Ensure ZQK_API_KEY="test_api_key_12345678" is injected for tests
 	_ = zqkenv.APIKey().Set("test_api_key_12345678")
-	defer zqkenv.APIKey().Unset()
+	defer func() {
+		if err := zqkenv.APIKey().Unset(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	// Create a mock server
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

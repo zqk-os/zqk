@@ -101,11 +101,8 @@ jobs:
               CODE_CHANGED="true"
               break
             fi
-            if [[ "$file" =~ ^\.github/workflows/.* ]] \
-              || [[ "$file" =~ ^docs/.* ]] \
+            if [[ "$file" =~ ^docs/.* ]] \
               || [[ "$file" =~ \.md$ ]] \
-              || [[ "$file" =~ ^\.gitignore$ ]] \
-              || [[ "$file" =~ ^LICENSE$ ]] \
               || [[ "$file" =~ ^CODEOWNERS$ ]] \
               || [[ "$file" =~ ^\.github/ISSUE_TEMPLATE/.* ]] \
               || [[ "$file" =~ ^\.github/PULL_REQUEST_TEMPLATE.* ]]; then
@@ -671,7 +668,8 @@ jobs:
             -shards "shard-coverage/coverage-*.out" \
             -out coverage.out \
             -out-dir . \
-            -threshold 85
+            -threshold 85 \
+            -fail-below-threshold
 
       - name: Generate Consolidated Coverage Summary
         if: always() && needs.changes.outputs.code == 'true' && steps.shards.outputs.run_rollup == 'true'
@@ -1055,14 +1053,14 @@ jobs:
         if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
         run: |
           set -o pipefail
-          # Scoped to Cycle 1 race-clean hot packages; pkg/storage and pkg/scheduler
-          # carry pre-existing Cycle 2 concurrency hardening debt
-          # (pkg/storage IOQueueManager/ChangeNotification race;
-          # pkg/scheduler TriggerQueue race & deadlock).
+          # Required race-detector sweep, including storage, scheduler, and callback packages.
           go test -race -count=1 -timeout=25m \
             ./pkg/observer/... \
             ./pkg/daemon/... \
             ./pkg/agentfeed/... \
+            ./pkg/storage/... \
+            ./pkg/scheduler/... \
+            ./cmd/zqk/callback/... \
             ./pkg/broker/... \
             ./pkg/coordination/... \
             ./pkg/mcp/... \

@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"testing"
 	"time"
@@ -21,12 +22,12 @@ func TestExtended_RunWrapperExecution_DeepCoverage(t *testing.T) {
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 	sp, err := storagepkg.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	defer func() {
 		_ = sp.Shutdown(context.Background())
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 	}()
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
@@ -102,12 +103,12 @@ func TestExtended_CapDispatch_DeepCoverage(t *testing.T) {
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 	sp, err := storagepkg.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	defer func() {
 		_ = sp.Shutdown(context.Background())
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 	}()
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))

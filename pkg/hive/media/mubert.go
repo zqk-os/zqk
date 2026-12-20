@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"net/http"
 	"time"
 
@@ -60,7 +61,7 @@ func NewMubertGenerator(ctx context.Context) (*MubertGenerator, error) {
 		licenseTok: licenseTok,
 		baseURL:    baseURL,
 		client:     apiClient,
-		logger:     logging.GetLogger(),
+		logger:     logging.NewEventLogger(pkgctx.NewSystemContext()),
 	}
 
 	authCtx, cancel := context.WithTimeout(ctx, 30*time.Second)

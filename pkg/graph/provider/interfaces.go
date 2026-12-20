@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -443,7 +444,9 @@ func ConnectViaPool(ctx context.Context, config ConnectionConfig, createPool fun
 	}
 	conn, err := pool.GetConnection(ctx)
 	if err != nil {
-		pool.Close()
+		if closeErr := pool.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
 		return nil, nil, err
 	}
 	return conn, pool, nil

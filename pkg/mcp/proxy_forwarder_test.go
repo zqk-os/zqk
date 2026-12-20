@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"io"
 	"net"
 	"sync"
@@ -51,7 +52,7 @@ func TestProxyForwarder_Basic(t *testing.T) {
 		return net.Dial("tcp", l.Addr().String())
 	}
 
-	proxy := NewProxyForwarder(clientIn, clientOut, dialer, logging.GetLogger())
+	proxy := NewProxyForwarder(clientIn, clientOut, dialer, logging.NewEventLogger(pkgctx.NewSystemContext()))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -118,7 +119,7 @@ func TestProxyForwarder_ReconnectForwardsToolsCall(t *testing.T) {
 		return net.Dial("tcp", getAddr())
 	}
 
-	proxy := NewProxyForwarder(clientIn, clientOut, dialer, logging.GetLogger())
+	proxy := NewProxyForwarder(clientIn, clientOut, dialer, logging.NewEventLogger(pkgctx.NewSystemContext()))
 	proxy.SetReconnectDelay(10 * time.Millisecond)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -203,7 +204,7 @@ func TestProxyForwarder_Reconnect(t *testing.T) {
 		return net.Dial("tcp", getAddr())
 	}
 
-	proxy := NewProxyForwarder(clientIn, clientOut, dialer, logging.GetLogger())
+	proxy := NewProxyForwarder(clientIn, clientOut, dialer, logging.NewEventLogger(pkgctx.NewSystemContext()))
 	proxy.SetReconnectDelay(10 * time.Millisecond)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -284,7 +285,7 @@ func TestProxyForwarder_LifetimeCounters(t *testing.T) {
 		return c1, nil
 	}
 
-	pf = NewProxyForwarder(clientIn, clientOut, dialer, logging.GetLogger())
+	pf = NewProxyForwarder(clientIn, clientOut, dialer, logging.NewEventLogger(pkgctx.NewSystemContext()))
 	f, r, e = pf.GetProxyForwarderStats()
 	if f != 0 || r != 0 || e != 0 {
 		t.Errorf("new ProxyForwarder should return 0 stats, got f=%d r=%d e=%d", f, r, e)

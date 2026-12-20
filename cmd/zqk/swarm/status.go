@@ -65,7 +65,7 @@ func BuildSwarmStatus(ctx context.Context, sp storage.ObjectStorageProvider, sec
 		objects.FieldKeyStatus: objects.ObjectStatusActive,
 	})
 	if err != nil {
-		logging.FluentEvent(logging.GetLogger()).Debug("swarm status: priority_plan count").WithError(err).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Debug("swarm status: priority_plan count").WithError(err).Log()
 		activePlans = -1
 	}
 
@@ -141,7 +141,7 @@ func summarizeSwarmUsage(sp storage.ObjectStorageProvider) pkgswarm.UsageSummary
 	}
 	records, err := pkgswarm.ReadUsageLedger(fs.GetProjectRoot(), pkgswarm.UsageFilter{})
 	if err != nil {
-		logging.FluentEvent(logging.GetLogger()).Debug("swarm status: read LLM usage ledger").WithError(err).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Debug("swarm status: read LLM usage ledger").WithError(err).Log()
 		return pkgswarm.SummarizeUsageWithLimit(nil, 0)
 	}
 	return pkgswarm.SummarizeUsageWithLimit(records, 0)

@@ -13,6 +13,10 @@ args:
   type: "no_args"
 
 flags:
+  - name: "apply"
+    type: "bool"
+    default: false
+    description: "Write onboarding changes. Without --apply, the command only previews the plan"
   - name: "dry-run"
     type: "bool"
     default: false
@@ -52,8 +56,10 @@ flags:
 
 help:
   examples:
-    - comment: "Full sync for the current workspace"
+    - comment: "Preview the onboarding plan for the current workspace"
       command: "%s system agent-onboard"
+    - comment: "Apply the onboarding plan for the current workspace"
+      command: "%s system agent-onboard --apply"
     - comment: "Headless / appliance (Vector B)"
       command: "%s system agent-onboard --headless --format json"
     - comment: "Detect only (JSON)"

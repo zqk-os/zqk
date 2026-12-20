@@ -245,7 +245,7 @@ func TestExtended_IdleCleanup_DeepCoverage(t *testing.T) {
 	}
 
 	oldPid := filepath.Join(runDir, "old.pid")
-	if err := os.WriteFile(oldPid, []byte("12345"), 0644); err != nil {
+	if err := fileutil.WriteFile(oldPid, []byte("12345"), 0644); err != nil {
 		t.Fatalf("failed to write old pid: %v", err)
 	}
 	// Set modtime to 48 hours ago
@@ -253,12 +253,12 @@ func TestExtended_IdleCleanup_DeepCoverage(t *testing.T) {
 	_ = os.Chtimes(oldPid, oldTime, oldTime)
 
 	newPid := filepath.Join(runDir, "new.pid")
-	if err := os.WriteFile(newPid, []byte("67890"), 0644); err != nil {
+	if err := fileutil.WriteFile(newPid, []byte("67890"), 0644); err != nil {
 		t.Fatalf("failed to write new pid: %v", err)
 	}
 
 	nonPid := filepath.Join(runDir, "not_a_pid.txt")
-	if err := os.WriteFile(nonPid, []byte("ignore"), 0644); err != nil {
+	if err := fileutil.WriteFile(nonPid, []byte("ignore"), 0644); err != nil {
 		t.Fatalf("failed to write non-pid: %v", err)
 	}
 

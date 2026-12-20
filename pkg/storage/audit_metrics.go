@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -89,7 +90,7 @@ func (c *AuditMetricsCollector) emitEvent(event map[string]any) {
 	goroutinelabels.NewGoroutine(OpNameAuditMetricsEventEmitter, DescAuditMetricsEventEmitter).
 		StartSimple(func() {
 			if err := c.eventEmitter(event); err != nil {
-				logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf("%s: %v\n", ErrMsgEmitAuditMetric, err), nil).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf("%s: %v\n", ErrMsgEmitAuditMetric, err), nil).Log()
 			}
 		})
 }
@@ -182,7 +183,7 @@ func (c *AuditMetricsCollector) RecordAuditEventValidation(success bool) {
 	if recorder != nil && recorder.IsEnabled() {
 		builder := buildAuditEventValidationMetric(success)
 		if err := recorder.Record(MetricNameAuditEventValidation, builder); err != nil {
-			logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf("%s: %v\n", ErrMsgRecordAuditMetric, err), nil).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf("%s: %v\n", ErrMsgRecordAuditMetric, err), nil).Log()
 		}
 	}
 }
@@ -200,7 +201,7 @@ func (c *AuditMetricsCollector) RecordAuditEventDuplicate() {
 		builder := observability.NewBuilder(MetricNameAuditEventDuplicate).
 			WithTags(TagAudit, TagEvent, TagDuplicate)
 		if err := recorder.Record(MetricNameAuditEventDuplicate, builder); err != nil {
-			logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf("%s: %v\n", ErrMsgRecordAuditMetric, err), nil).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf("%s: %v\n", ErrMsgRecordAuditMetric, err), nil).Log()
 		}
 	}
 }
@@ -218,7 +219,7 @@ func (c *AuditMetricsCollector) RecordAuditEventMerged() {
 		builder := observability.NewBuilder(MetricNameAuditEventMerged).
 			WithTags(TagAudit, TagEvent, TagMerged)
 		if err := recorder.Record(MetricNameAuditEventMerged, builder); err != nil {
-			logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf("%s: %v\n", ErrMsgRecordAuditMetric, err), nil).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf("%s: %v\n", ErrMsgRecordAuditMetric, err), nil).Log()
 		}
 	}
 }

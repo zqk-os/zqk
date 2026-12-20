@@ -423,8 +423,9 @@ type SWIMFailureDetector struct {
 	loopCancel       context.CancelFunc
 	wg               sync.WaitGroup
 
-	probeIndex int
-	mu         sync.Mutex
+	probeIndex  int
+	mu          sync.Mutex
+	lifecycleMu sync.Mutex
 }
 
 // NewSWIMFailureDetector initializes a failure detector with provided configuration.
@@ -505,6 +506,8 @@ func (d *SWIMFailureDetector) IsRunning() bool {
 
 // Start launches the background failure detection and suspect timeout loop.
 func (d *SWIMFailureDetector) Start(ctx context.Context) error {
+	d.lifecycleMu.Lock()
+	defer d.lifecycleMu.Unlock()
 	if !d.running.CompareAndSwap(false, true) {
 		return nil
 	}
@@ -543,13 +546,16 @@ func (d *SWIMFailureDetector) tick() {
 
 // Stop terminates the background failure detector loop and waits for all goroutines to finish.
 func (d *SWIMFailureDetector) Stop() error {
+	d.lifecycleMu.Lock()
 	if !d.running.CompareAndSwap(true, false) {
+		d.lifecycleMu.Unlock()
 		return nil
 	}
 
 	if d.loopCancel != nil {
 		d.loopCancel()
 	}
+	d.lifecycleMu.Unlock()
 	d.wg.Wait()
 	return nil
 }

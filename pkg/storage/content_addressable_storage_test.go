@@ -35,7 +35,11 @@ func TestContentAddressableStorage_Create(t *testing.T) {
 
 	// 2. Create the object using content-addressable storage
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, kind, casQueue)
 	err := cas.Create(objectID, testData)
 	if err != nil {
@@ -89,7 +93,11 @@ func TestContentAddressableStorage_Read(t *testing.T) {
 	// Create object first
 	testData := []byte("id: AAM-002\nkind: audit_aggregation_metric\nevent_count: 20\n")
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, kind, casQueue)
 	err := cas.Create(objectID, testData)
 	if err != nil {
@@ -119,7 +127,11 @@ func TestContentAddressableStorage_ReadCorruptedHash(t *testing.T) {
 	// Create valid object
 	testData := []byte("id: AAM-CORRUPT\nkind: audit_aggregation_metric\nevent_count: 30\n")
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, kind, casQueue)
 	err := cas.Create(objectID, testData)
 	if err != nil {
@@ -164,7 +176,11 @@ func TestContentAddressableStorage_ReadHashMismatch(t *testing.T) {
 	// Create valid object
 	testData := []byte("id: AAM-HASHMISMATCH\nkind: audit_aggregation_metric\nevent_count: 40\n")
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, kind, casQueue)
 	err := cas.Create(objectID, testData)
 	if err != nil {
@@ -206,7 +222,11 @@ func TestContentAddressableStorage_Update(t *testing.T) {
 	// Create initial object
 	initialData := []byte("id: AAM-003\nkind: audit_aggregation_metric\nevent_count: 30\n")
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, kind, casQueue)
 	err := cas.Create(objectID, initialData)
 	if err != nil {
@@ -260,7 +280,11 @@ func TestContentAddressableStorage_Delete(t *testing.T) {
 	// Create object
 	testData := []byte("id: AAM-004\nkind: audit_aggregation_metric\nevent_count: 50\n")
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, kind, casQueue)
 	err := cas.Create(objectID, testData)
 	if err != nil {
@@ -300,7 +324,11 @@ func TestContentAddressableStorage_HashAsFilename(t *testing.T) {
 	expectedHash := CalculateSHA256Hash(testData)
 
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, kind, casQueue)
 	err := cas.Create(objectID, testData)
 	if err != nil {
@@ -342,7 +370,11 @@ func TestContentAddressableStorage_ConcurrentWrites(t *testing.T) {
 	objectID := "AAM-006"
 
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, kind, casQueue)
 
 	// Create initial object
@@ -389,7 +421,11 @@ func TestContentAddressableStorage_Deduplication(t *testing.T) {
 	kind := "audit_aggregation_metric"
 
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, kind, casQueue)
 
 	// Same content for two different IDs

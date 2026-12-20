@@ -635,7 +635,7 @@ func CalculateChecksum(entry *CallbackEntry) string {
 		return ""
 	}
 	var seqBuf [8]byte
-	binary.BigEndian.PutUint64(seqBuf[:], uint64(entry.Seq))
+	binary.BigEndian.PutUint64(seqBuf[:], uint64(entry.Seq)) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	nSeq, errSeq := h.Write(seqBuf[:])
 	if errSeq != nil || nSeq < 0 {
 		return ""

@@ -245,7 +245,10 @@ func (q *OperationQueue) Dequeue() *Operation {
 
 			// Find highest priority operation that's not running
 			for i, op := range q.operations {
-				if op.Status == StatusPending || op.Status == StatusRetrying {
+				op.mu.RLock()
+				status := op.Status
+				op.mu.RUnlock()
+				if status == StatusPending || status == StatusRetrying {
 					// Remove from queue
 					q.operations = append(q.operations[:i], q.operations[i+1:]...)
 					result = op
@@ -265,7 +268,10 @@ func (q *OperationQueue) Peek() *Operation {
 		&q.mu, locknames.LockNameOperationQueuePeek, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			for _, op := range q.operations {
-				if op.Status == StatusPending || op.Status == StatusRetrying {
+				op.mu.RLock()
+				status := op.Status
+				op.mu.RUnlock()
+				if status == StatusPending || status == StatusRetrying {
 					result = op
 					return nil
 				}
@@ -387,6 +393,13 @@ func (q *OperationQueue) Len() int {
 // generateOperationID generates a unique operation ID
 func generateOperationID() string {
 	return fmt.Sprintf("op-%d", time.Now().UnixNano())
+}
+
+// GetStatus returns the operation status under the operation read lock.
+func (op *Operation) GetStatus() OperationStatus {
+	op.mu.RLock()
+	defer op.mu.RUnlock()
+	return op.Status
 }
 
 // SetError sets the error for an operation

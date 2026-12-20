@@ -39,6 +39,7 @@ var (
 	reBasicAuthFlag   = regexp.MustCompile(`(?i)((?:^|\s)(?:-u|--user)(?:\s+|=))(?:"[^"]*"|'[^']*'|[^\s"';]+)`)
 	reInlineSecret    = regexp.MustCompile(`(?i)\b(auth|[a-z0-9_.-]*(?:token|secret|password|passwd|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|webhook[_-]?url|webhook[_-]?secret|signing[_-]?secret|private[_-]?key|credential))(\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"',;]+)`)
 	reProviderAPIKey  = regexp.MustCompile(`\bsk-(?:proj-|ant-[a-z0-9-]+-)?[A-Za-z0-9_-]{20,}\b`)
+	reZQKNativeSecret = regexp.MustCompile(`\b(?:zqk_ak_[A-Za-z0-9_-]+|zqkcred\.v1\.[A-Za-z0-9._~+/=-]+|(?:ZS|ZQK)-[A-Za-z0-9]{8,}(?:-[A-Za-z0-9]+)*)\b`)
 )
 
 // RedactText scrubs canonical secretpatterns.Definitions matches plus Bearer/Basic/Auth
@@ -63,6 +64,7 @@ func RedactText(s string) string {
 	out = reBasicAuthFlag.ReplaceAllString(out, "${1}"+RedactedValue)
 	out = reInlineSecret.ReplaceAllString(out, "${1}${2}"+RedactedValue)
 	out = reProviderAPIKey.ReplaceAllString(out, RedactedValue)
+	out = reZQKNativeSecret.ReplaceAllString(out, RedactedValue)
 	return out
 }
 

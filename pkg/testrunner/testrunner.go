@@ -93,7 +93,7 @@ func ResolveInvocations(testCase map[string]any, projectRoot string) ([]Criterio
 	for _, cid := range critRefs {
 		invocations = append(invocations, CriterionInvocation{
 			CriterionID: cid,
-			Command:     fmt.Sprintf("echo 'Verifying %s'", cid),
+			Command:     fmt.Sprintf("echo 'unbound test case for %s: path_or_id and verification_suites are missing' >&2; exit 1", cid),
 			Dir:         projectRoot,
 		})
 	}
@@ -128,7 +128,7 @@ func pathOrIDInvocation(pathOrID, critID, projectRoot string) CriterionInvocatio
 func buildDefaultCommand(pathOrID, critID, projectRoot string) string {
 	cleanPath := strings.TrimSpace(pathOrID)
 	if cleanPath == "" {
-		return fmt.Sprintf("echo 'Checking %s'", critID)
+		return fmt.Sprintf("echo 'unbound test case for %s: path_or_id is empty' >&2; exit 1", critID)
 	}
 
 	testFilter := ""
@@ -145,9 +145,6 @@ func buildDefaultCommand(pathOrID, critID, projectRoot string) string {
 		if !strings.HasPrefix(pkgDir, "./") && !filepath.IsAbs(pkgDir) {
 			pkgDir = "./" + pkgDir
 		}
-		if testFilter != "" {
-			return fmt.Sprintf("go test -v %s -run '^%s$'", pkgDir, testFilter)
-		}
 		fullPath := cleanPath
 		if !filepath.IsAbs(fullPath) && projectRoot != "" {
 			fullPath = filepath.Join(projectRoot, cleanPath)
@@ -157,6 +154,12 @@ func buildDefaultCommand(pathOrID, critID, projectRoot string) string {
 			if _, statBaseErr := fileutil.Stat(base); statBaseErr == nil {
 				fullPath = base
 			}
+		}
+		if _, statErr := fileutil.Stat(filepath.Clean(fullPath)); statErr != nil {
+			return fmt.Sprintf("echo 'missing test file for %s' >&2; exit 1", critID)
+		}
+		if testFilter != "" {
+			return fmt.Sprintf("go test -v %s -run '^%s$'", pkgDir, testFilter)
 		}
 		if data, err := fileutil.ReadFile(filepath.Clean(fullPath)); err == nil { //nolint:gosec // test file discovery within verified paths
 			var funcs []string

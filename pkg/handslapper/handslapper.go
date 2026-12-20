@@ -3,6 +3,7 @@ package handslapper
 import (
 	"context"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"path/filepath"
 	"strings"
 
@@ -115,7 +116,7 @@ func (s *Service) MonitorCommand(ctx context.Context, agentID string, cmd string
 
 // LogDrift records the violation into the telemetry/logging system.
 func (s *Service) LogDrift(event DriftEvent) {
-	logger := logging.GetLogger()
+	logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 	logging.FluentEvent(logger).
 		Error("agent_drift_detected", fmt.Errorf("%s", string(event.Type))).
 		Command(event.Command).

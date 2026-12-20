@@ -88,7 +88,10 @@ func (e *OperationExecutor) Start() error {
 
 // Stop stops the operation executor
 func (e *OperationExecutor) Stop() {
+	e.workerMu.Lock()
+	e.stopping.Store(true)
 	e.cancel()
+	e.workerMu.Unlock()
 	// Use WaitGroupManager for centralized tracking
 	e.wgManager.Wait(ConstMiscOperationExecutorWorkers)
 }

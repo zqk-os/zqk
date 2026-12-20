@@ -3,7 +3,7 @@ package agentprompt
 import (
 	"context"
 	"encoding/json"
-	"os"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,13 +18,13 @@ import (
 func TestCycle165_ExtractObserverContext(t *testing.T) {
 	tempDir := t.TempDir()
 	subDir := filepath.Join(tempDir, "pkg", "sample")
-	if err := os.MkdirAll(subDir, 0755); err != nil {
+	if err := fileutil.MkdirAll(subDir, 0755); err != nil {
 		t.Fatalf("failed to create sample dir: %v", err)
 	}
 
 	sampleGo := filepath.Join(subDir, "sample.go")
 	code := []byte("package sample\n\ntype SampleService struct{}\nfunc (s *SampleService) Serve() error { return nil }\n")
-	if err := os.WriteFile(sampleGo, code, 0644); err != nil {
+	if err := fileutil.WriteFile(sampleGo, code, 0644); err != nil {
 		t.Fatalf("failed to write sample go file: %v", err)
 	}
 
@@ -295,18 +295,18 @@ func TestCycle165_SyncASKTwinsAndMarkdownPaths(t *testing.T) {
 	rootDir := t.TempDir()
 
 	skillsDir := filepath.Join(rootDir, ".zqk", "skills")
-	if err := os.MkdirAll(skillsDir, 0755); err != nil {
+	if err := fileutil.MkdirAll(skillsDir, 0755); err != nil {
 		t.Fatalf("failed to create skills dir: %v", err)
 	}
 
 	// Create test files: SKILL.md (should be ignored), .hidden (should be ignored), valid.skill
-	if err := os.WriteFile(filepath.Join(skillsDir, "SKILL.md"), []byte("root skill"), 0644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(skillsDir, "SKILL.md"), []byte("root skill"), 0644); err != nil {
 		t.Fatalf("failed to write SKILL.md: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(skillsDir, ".hidden"), []byte("hidden"), 0644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(skillsDir, ".hidden"), []byte("hidden"), 0644); err != nil {
 		t.Fatalf("failed to write .hidden: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(skillsDir, "craftsman.skill"), []byte("craftsman body"), 0644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(skillsDir, "craftsman.skill"), []byte("craftsman body"), 0644); err != nil {
 		t.Fatalf("failed to write craftsman.skill: %v", err)
 	}
 
@@ -353,7 +353,7 @@ func TestCycle165_SyncASKTwinsAndMarkdownPaths(t *testing.T) {
 
 	// Directory resolution to SKILL.md
 	skillSubDir := filepath.Join(rootDir, "custom-skill")
-	if err := os.MkdirAll(skillSubDir, 0755); err != nil {
+	if err := fileutil.MkdirAll(skillSubDir, 0755); err != nil {
 		t.Fatalf("failed to make skillSubDir: %v", err)
 	}
 	expectedSkillMd := filepath.Join(skillSubDir, "SKILL.md")

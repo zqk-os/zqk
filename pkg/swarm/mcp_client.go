@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -433,7 +434,7 @@ func (e *MCPExecutor) ExecuteToolCall(ctx context.Context, call llm.ToolCall) (s
 	}
 
 	if normalizedName != call.Name {
-		logger := logging.GetLogger()
+		logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 		logging.FluentEvent(logger).Warn("Fuzzy matched tool name").
 			WithFields(
 				logging.String("original", call.Name),

@@ -468,7 +468,7 @@ func ExecuteCLICommandViaMCPWithContext(ctx context.Context, args map[string]any
 
 	// Build isolated environment for subprocess (no parent PID when no server)
 	projectRoot := initCtx.GetProjectRoot()
-	env := buildCommandEnvironment(secCtx, projectRoot, 0, nil)
+	env := appendTraceEnvironment(ctx, buildCommandEnvironment(secCtx, projectRoot, 0, nil))
 
 	// Execute command (no process group when called without server - e.g. tests)
 	stdout, stderr, execErr := executeCommand(ctx, execPath, cmdArgs, env, projectRoot, nil, "")
@@ -753,7 +753,7 @@ func executeCLICommandWithContextForServer(ctx context.Context, args map[string]
 		}
 
 		// Build isolated environment for subprocess; set ZQK_PARENT_PID so child exits when we die (all platforms)
-		env := buildCommandEnvironment(secCtx, projectRoot, os.Getpid(), server)
+		env := appendTraceEnvironment(ctx, buildCommandEnvironment(secCtx, projectRoot, os.Getpid(), server))
 
 		// Execute command with isolated environment; register subprocess so shutdown kills it (no orphans)
 		pgm := server.GetProcessGroupManager()

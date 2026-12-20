@@ -30,12 +30,30 @@ import (
 const swarmSchedulerClaimant = "swarm-scheduler"
 
 var swarmWorkerPool *goroutinelabels.Pool
-var swarmWorkerPoolOnce sync.Once
+var swarmWorkerPoolMu sync.Mutex
+
+func newSwarmWorkerPool() *goroutinelabels.Pool {
+	return goroutinelabels.NewPool(goroutinelabels.DefaultBudget(), "swarm_pool", "Bounded worker pool for swarm tasks to prevent DDOS", 10, 10)
+}
 
 func getSwarmWorkerPool() *goroutinelabels.Pool {
-	swarmWorkerPoolOnce.Do(func() {
-		swarmWorkerPool = goroutinelabels.NewPool(goroutinelabels.DefaultBudget(), "swarm_pool", "Bounded worker pool for swarm tasks to prevent DDOS", 10, 10)
-	})
+	swarmWorkerPoolMu.Lock()
+	defer swarmWorkerPoolMu.Unlock()
+	if swarmWorkerPool == nil {
+		swarmWorkerPool = newSwarmWorkerPool()
+	}
+	return swarmWorkerPool
+}
+
+// startSwarmWorkerPool starts the shared pool, replacing it when a previous
+// scheduler run stopped it. A stopped pool ignores later Start calls.
+func startSwarmWorkerPool(ctx context.Context) *goroutinelabels.Pool {
+	swarmWorkerPoolMu.Lock()
+	defer swarmWorkerPoolMu.Unlock()
+	if swarmWorkerPool == nil || swarmWorkerPool.IsStopped() {
+		swarmWorkerPool = newSwarmWorkerPool()
+	}
+	swarmWorkerPool.Start(ctx)
 	return swarmWorkerPool
 }
 
@@ -50,7 +68,7 @@ func resolveSwarmMCPPath(projectRoot string) string {
 }
 
 func (s *Scheduler) watchSwarmTasks(ctx context.Context) {
-	getSwarmWorkerPool().Start(ctx)
+	pool := startSwarmWorkerPool(ctx)
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 
@@ -60,7 +78,7 @@ func (s *Scheduler) watchSwarmTasks(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			getSwarmWorkerPool().Stop()
+			pool.Stop()
 			return
 		case <-ticker.C:
 			s.pollAndSpawnSwarmTasks(ctx)
@@ -128,7 +146,7 @@ func (s *Scheduler) pollAndSpawnSwarmTasks(ctx context.Context) {
 
 		// Spawn worker via bounded pool to prevent DDOS
 		err = getSwarmWorkerPool().Submit(ctx, func(workerCtx context.Context) error {
-			secCtx := pkgctx.NewSecurityContext(authcred.DefaultSwarmWorkerAccount, []string{"swarm_worker"}, []string{"*"})
+			secCtx := pkgctx.NewSecurityContext(authcred.DefaultSwarmWorkerAccount, []string{"swarm_worker"}, authcred.DefaultSwarmWorkerPermissions())
 			workerCtx = pkgctx.WithSecurityContext(workerCtx, secCtx)
 			workerCtx, cancel := context.WithCancel(workerCtx)
 			defer cancel()

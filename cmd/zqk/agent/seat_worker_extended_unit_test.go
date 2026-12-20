@@ -85,9 +85,15 @@ func TestHandleNonCommsWithAgentX_MaxAttemptsExceeded(t *testing.T) {
 	require.NoError(t, provider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, task))
 
 	attemptKey := agentfeed.SeatAttemptKey(eventID, taskID)
-	agentfeed.RecordSeatEventAttempt(tempDir, "agent-1", attemptKey)
-	agentfeed.RecordSeatEventAttempt(tempDir, "agent-1", attemptKey)
-	agentfeed.RecordSeatEventAttempt(tempDir, "agent-1", attemptKey)
+	if _, err := agentfeed.RecordSeatEventAttempt(tempDir, "agent-1", attemptKey); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if _, err := agentfeed.RecordSeatEventAttempt(tempDir, "agent-1", attemptKey); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if _, err := agentfeed.RecordSeatEventAttempt(tempDir, "agent-1", attemptKey); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	item := agentfeed.CorrespondenceItem{
 		EventID: eventID,

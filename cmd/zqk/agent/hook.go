@@ -227,7 +227,7 @@ func parseClaudeCodeHookInput(in io.Reader, hookLabel string) (claudeCodeHookInp
 	}
 	var hookIn claudeCodeHookInput
 	if err := json.Unmarshal(inputBytes, &hookIn); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Warn(hookLabel + " hook failed to parse input JSON").WithError(err).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn(hookLabel + " hook failed to parse input JSON").WithError(err).Log()
 		return claudeCodeHookInput{}, false
 	}
 	return hookIn, true
@@ -265,7 +265,7 @@ func runPreSubagentHookWithOpts(ctx context.Context, sec *pkgctx.SecurityContext
 
 	var hookIn antigravityHookInput
 	if err := json.Unmarshal(inputBytes, &hookIn); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Warn("pre-subagent hook failed to parse input JSON").WithError(err).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("pre-subagent hook failed to parse input JSON").WithError(err).Log()
 		return emitHookDecision(out, "allow", nil)
 	}
 

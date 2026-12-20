@@ -1875,7 +1875,7 @@ func runWithPager(ctx context.Context, renderFn func(w ioWriter) error) error {
 		return ctx.Err()
 	}
 
-	pagerCmd := exec.CommandContext(pagerCtx, pagerExe, pagerArgs...)
+	pagerCmd := exec.CommandContext(pagerCtx, pagerExe, pagerArgs...) //nolint:gosec // G702: exec.Command runs the user-selected program directly without a shell
 	pagerCmd.Stdout = os.Stdout
 	pagerCmd.Stderr = os.Stderr
 

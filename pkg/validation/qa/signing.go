@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"math/big"
 	"path/filepath"
 	"strings"
@@ -107,7 +108,7 @@ func NewAuditorSigner(keyPath string) (*AuditorSigner, error) {
 		if data, err := fileutil.ReadFile(keyPath); err == nil {
 			block, rest := pem.Decode(data)
 			if len(rest) > 0 {
-				logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf("Warning: trailing data in QA key file %s\n", keyPath), nil).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf("Warning: trailing data in QA key file %s\n", keyPath), nil).Log()
 			}
 			if block != nil && block.Type == "EC PRIVATE KEY" {
 				priv, err := x509.ParseECPrivateKey(block.Bytes)
@@ -126,15 +127,15 @@ func NewAuditorSigner(keyPath string) (*AuditorSigner, error) {
 	// Save new key if path provided
 	if keyPath != "" {
 		if err := fileutil.MkdirAll(filepath.Dir(keyPath), paths.DirPerm700); err != nil {
-			logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf("failed to create directory for QA key: %v\n", err), nil).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf("failed to create directory for QA key: %v\n", err), nil).Log()
 		}
 		der, err := x509.MarshalECPrivateKey(priv)
 		if err != nil {
-			logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf("failed to marshal EC private key: %v\n", err), nil).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf("failed to marshal EC private key: %v\n", err), nil).Log()
 		} else {
 			block := &pem.Block{Type: "EC PRIVATE KEY", Bytes: der}
 			if err := fileutil.WriteSecureFile(keyPath, pem.EncodeToMemory(block)); err != nil {
-				logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf("failed to write QA key file: %v\n", err), nil).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf("failed to write QA key file: %v\n", err), nil).Log()
 			}
 		}
 	}

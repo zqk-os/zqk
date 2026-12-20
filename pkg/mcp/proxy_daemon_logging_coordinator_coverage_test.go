@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"io"
 	"net"
 	"os"
@@ -511,16 +512,16 @@ func TestDeep2_ResourceMIMEAdapters_Comprehensive(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	mdFile := filepath.Join(tmpDir, "test.md")
-	_ = os.WriteFile(mdFile, []byte("# Markdown Title\nThis is a markdown description.\n"), paths.FilePerm644)
+	_ = fileutil.WriteFile(mdFile, []byte("# Markdown Title\nThis is a markdown description.\n"), paths.FilePerm644)
 
 	txtFile := filepath.Join(tmpDir, "test.txt")
-	_ = os.WriteFile(txtFile, []byte("Simple plain text file\n"), paths.FilePerm644)
+	_ = fileutil.WriteFile(txtFile, []byte("Simple plain text file\n"), paths.FilePerm644)
 
 	jsonFile := filepath.Join(tmpDir, "test.json")
-	_ = os.WriteFile(jsonFile, []byte(`{"title":"JSON Title","description":"JSON Description"}`), paths.FilePerm644)
+	_ = fileutil.WriteFile(jsonFile, []byte(`{"title":"JSON Title","description":"JSON Description"}`), paths.FilePerm644)
 
 	yamlFile := filepath.Join(tmpDir, "test.yaml")
-	_ = os.WriteFile(yamlFile, []byte("title: YAML Title\ndescription: YAML Description\n"), paths.FilePerm644)
+	_ = fileutil.WriteFile(yamlFile, []byte("title: YAML Title\ndescription: YAML Description\n"), paths.FilePerm644)
 
 	_ = reg.ExtractTitle(mdFile, "text/markdown")
 	_ = reg.ExtractDescription(mdFile, "text/markdown")

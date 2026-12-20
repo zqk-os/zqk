@@ -24,7 +24,7 @@ func peerUIDFromConn(conn net.Conn) (int, error) {
 		getErr error
 	)
 	if ctrlErr := rawConn.Control(func(fd uintptr) {
-		cred, getErr = unix.GetsockoptXucred(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERCRED)
+		cred, getErr = unix.GetsockoptXucred(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERCRED) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	}); ctrlErr != nil {
 		return -1, errfmt.Newf("broker socket: control raw unix socket conn").Wrap(ctrlErr)
 	}

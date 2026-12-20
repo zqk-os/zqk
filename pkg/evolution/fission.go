@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"sync"
 	"time"
 
@@ -83,7 +84,7 @@ func (c *FissionController) Trigger(ctx context.Context) error {
 		c.mu.Unlock()
 	}()
 
-	logging.FluentEvent(logging.GetLogger()).Info("[FISSION] Autonomous resource saturation detected. Initiating Cellular Fission...").Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info("[FISSION] Autonomous resource saturation detected. Initiating Cellular Fission...").Log()
 
 	// 1. Create State Snapshot
 	snapshotID := fmt.Sprintf("SNP-%d", time.Now().Unix())
@@ -117,8 +118,8 @@ func (c *FissionController) Trigger(ctx context.Context) error {
 		return err
 	}
 
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [fission] [%s] kernel-001: Initiated autonomous cellular division to node %s\n", sigStatus, snapshotID)).Log()
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[FISSION] Fission event %s published. Waiting for child peer registration...\n", snapshotID)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [fission] [%s] kernel-001: Initiated autonomous cellular division to node %s\n", sigStatus, snapshotID)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("[FISSION] Fission event %s published. Waiting for child peer registration...\n", snapshotID)).Log()
 
 	c.mu.Lock()
 	c.lastFissionTime = time.Now()

@@ -97,37 +97,35 @@ func TestUIModel_NavigationAndScrolling(t *testing.T) {
 	assert.Equal(t, TabHealth, m.ActiveTab)
 
 	// Scroll controls
-	handleInput(m, []byte{'k'}) // Scroll up
+	handleInput(m, []byte{'k'}) // Move selection up
 	assert.False(t, m.AutoScroll)
-	assert.Equal(t, 1, m.ScrollOffset)
+	assert.Equal(t, 0, m.ScrollOffset)
 
 	handleInput(m, []byte{'k'})
-	assert.Equal(t, 2, m.ScrollOffset)
+	assert.Equal(t, 0, m.SelectedIndex)
 
-	handleInput(m, []byte{'j'}) // Scroll down
-	assert.Equal(t, 1, m.ScrollOffset)
-
-	handleInput(m, []byte{'j'})
+	handleInput(m, []byte{'j'}) // Move selection down
 	assert.Equal(t, 0, m.ScrollOffset)
-	assert.True(t, m.AutoScroll) // Returning to 0 re-enables auto-scroll
 
 	// Toggle pause with Space
+	beforeToggle := m.AutoScroll
 	handleInput(m, []byte{KeySpace})
-	assert.False(t, m.AutoScroll)
+	assert.Equal(t, !beforeToggle, m.AutoScroll)
 
 	handleInput(m, []byte{KeySpace})
-	assert.True(t, m.AutoScroll)
+	assert.Equal(t, beforeToggle, m.AutoScroll)
 
 	// Arrow keys
 	handleInput(m, []byte{CSIPrefixEsc, CSIPrefixBracket, SeqCodeArrowUp})
-	assert.Equal(t, 1, m.ScrollOffset)
+	assert.Equal(t, 0, m.ScrollOffset)
+	assert.Equal(t, 0, m.SelectedIndex)
 
 	handleInput(m, []byte{CSIPrefixEsc, CSIPrefixBracket, SeqCodeArrowDown})
 	assert.Equal(t, 0, m.ScrollOffset)
 
 	// Page Up / Down
 	handleInput(m, []byte{CSIPrefixEsc, CSIPrefixBracket, SeqCodePageUp})
-	assert.Equal(t, 10, m.ScrollOffset)
+	assert.Equal(t, 0, m.ScrollOffset)
 
 	handleInput(m, []byte{CSIPrefixEsc, CSIPrefixBracket, SeqCodePageDown})
 	assert.Equal(t, 0, m.ScrollOffset)
@@ -1093,7 +1091,10 @@ func TestUI_EditorProfiles_NewbProJedi(t *testing.T) {
 	assert.Equal(t, ProfileJedi, m.EditorProfile, "'Z' should cycle to jedi")
 
 	handleInput(m, []byte{'?'})
-	assert.Equal(t, ProfileNewb, m.EditorProfile, "'?' should cycle to newb")
+	assert.Equal(t, ProfileJedi, m.EditorProfile, "'?' should leave the profile unchanged")
+	assert.True(t, m.ShowHelp, "'?' should open help")
+	handleInput(m, []byte{'?'})
+	assert.False(t, m.ShowHelp, "'?' should close help")
 
 	// 5. Test SetEditorProfile
 	m.SetEditorProfile("pro")
@@ -1434,7 +1435,7 @@ func TestUI_TabSwarm_InboxCompleteLifecycle(t *testing.T) {
 
 	modalRendered := Render(m)
 	assert.Contains(t, modalRendered, "DETAILED RECORD INSPECTION")
-	assert.Contains(t, modalRendered, "[a] Acknowledge Item │ [r] Quick Reply")
+	assert.Contains(t, modalRendered, "[a] Acknowledge Item │ [y] Quick Reply")
 
 	// 7. In-modal acknowledgment via hotkey 'a'
 	handled := handleInput(m, []byte{'a'})
@@ -1450,10 +1451,15 @@ func TestUI_TabSwarm_InboxCompleteLifecycle(t *testing.T) {
 	handleInput(m, []byte{KeyEsc})
 	assert.Nil(t, m.DetailModal)
 
-	// 9. Table-level response dispatch via hotkey 'r'
+	// 9. 'r' refreshes. Reply requires opening the detail view and pressing 'y'.
 	m.SelectedIndex = 0
 	handledReply := handleInput(m, []byte{'r'})
 	assert.False(t, handledReply)
+	assert.NotContains(t, m.DynamicMessage, "Responded to")
+	m.OpenSelectedItemDetail()
+	require.NotNil(t, m.DetailModal)
+	handleInput(m, []byte{'y'})
+	assert.Nil(t, m.DetailModal)
 	assert.Contains(t, m.DynamicMessage, "Responded to")
 
 	// 10. Commit staged envelope via AcknowledgeInboxItem

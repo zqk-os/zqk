@@ -214,7 +214,7 @@ func (idx *IDIndex) saveMappingsNoLock(mappings, bucketKeys, createdAts map[stri
 func (idx *IDIndex) GetHash(id string) (string, error) {
 	var hash string
 	var found bool
-	err := concurrency.RunInLockOrLog(&idx.Mu, locknames.LockNameListingIndexGetHash, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	err := concurrency.RunInRLockOrLog(&idx.Mu, locknames.LockNameListingIndexGetHash, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		if idx.Mappings != nil {
 			hash, found = idx.Mappings[id]
 		}

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"io"
 	"os"
 	"path/filepath"
@@ -101,7 +102,7 @@ func TestDeep15_ServerLifecycleBuilder_LoadMCPSpecs(t *testing.T) {
 	// Case 4: Storage error -> MCPSpecStorageUnavailable, falls back to file system (.zqk/mcp/specs/)
 	tmpDir4 := t.TempDir()
 	specsDir4 := filepath.Join(tmpDir4, paths.ProjectDataDir, "mcp", "specs")
-	if err := os.MkdirAll(specsDir4, paths.DirPerm755); err != nil {
+	if err := fileutil.MkdirAll(specsDir4, paths.DirPerm755); err != nil {
 		t.Fatalf("failed to create specs dir: %v", err)
 	}
 	validYamlContent := `name: file_spec_deep15
@@ -111,7 +112,7 @@ tools:
     description: Tool from yaml
     command: echo
 `
-	if err := os.WriteFile(filepath.Join(specsDir4, "spec1.yaml"), []byte(validYamlContent), paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(specsDir4, "spec1.yaml"), []byte(validYamlContent), paths.FilePerm644); err != nil {
 		t.Fatalf("failed to write yaml: %v", err)
 	}
 

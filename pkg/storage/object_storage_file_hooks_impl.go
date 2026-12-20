@@ -10,16 +10,16 @@ import (
 )
 
 func SetLifecycleHookHandler(handler func(context.Context, string, string, string, map[string]any) error) {
-	lifecycleHookHandler = handler
+	storeStorageHookHandler(&lifecycleHookHandler, handler)
 }
 
 func SetChangeNotificationHandler(handler func(context.Context, string, string, string, map[string]any) error) {
-	changeNotificationHandler = handler
+	storeStorageHookHandler(&changeNotificationHandler, handler)
 }
 
 // GetChangeNotificationHandler returns the registered change notification handler.
 func GetChangeNotificationHandler() func(context.Context, string, string, string, map[string]any) error {
-	return changeNotificationHandler
+	return loadStorageHookHandler(&changeNotificationHandler)
 }
 
 // executeChangeNotification invokes the change notification handler for create/update/delete (BLI-643)
@@ -39,7 +39,8 @@ func executeChangeNotificationWithPath(ctx context.Context, operation, kind, id,
 func executeChangeNotificationWithHashes(ctx context.Context, operation, kind, id, path, oldHash string, objectData map[string]any) {
 	broadcastInvalidationShockwaveWithOldHash(ctx, operation, kind, id, path, oldHash, objectData)
 
-	if changeNotificationHandler == nil {
+	handler := loadStorageHookHandler(&changeNotificationHandler)
+	if handler == nil {
 		return
 	}
 	// Run asynchronously so storage path is not blocked (same pattern as lifecycle trigger)
@@ -49,7 +50,7 @@ func executeChangeNotificationWithHashes(ctx context.Context, operation, kind, i
 		changeBuilder = changeBuilder.WithBudget(bud)
 	}
 	changeBuilder.StartSimple(func() {
-		if err := changeNotificationHandler(ctx, operation, kind, id, objectData); err != nil {
+		if err := handler(ctx, operation, kind, id, objectData); err != nil {
 			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 			StorageLog(logger).Debug(LogEventStorageObjectFileChangeNotifyHandlerErrDebug).
 				String("operation", operation).

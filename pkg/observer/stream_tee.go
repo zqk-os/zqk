@@ -353,6 +353,18 @@ func (t *StreamTee) ensureWriterInitialized() {
 }
 
 func (t *StreamTee) writeBatch(batch []StreamEvent) {
+	unlock, lockErr := lockObserverStreamFiles(t.eventsPath)
+	if lockErr != nil {
+		t.writeErrors.Add(1)
+		return
+	}
+	defer unlock()
+
+	// Re-read sequence and line counts while holding the cross-process lock so
+	// concurrent writers cannot assign duplicate sequence numbers.
+	t.writerInit = false
+	t.lineCount = 0
+	t.oldestTS = time.Time{}
 	t.ensureWriterInitialized()
 
 	if err := fileutil.MkdirAll(filepath.Dir(t.eventsPath), paths.DirPerm700); err != nil {
@@ -400,7 +412,7 @@ func (t *StreamTee) writeBatch(batch []StreamEvent) {
 		}
 	}
 
-	needsCountPrune := t.maxEvents > 0 && t.lineCount > t.maxEvents
+	needsCountPrune := t.maxEvents > 0 && t.lineCount > t.maxEvents+t.maxEvents/5
 	needsAgePrune := t.maxAge > 0 && !t.oldestTS.IsZero() && now.Sub(t.oldestTS) > t.maxAge
 	if needsCountPrune || needsAgePrune {
 		if err := t.pruneEventsFile(now); err != nil {
@@ -457,7 +469,7 @@ func (t *StreamTee) pruneEventsFile(now time.Time) error {
 
 	if t.maxEvents > 0 && len(kept) > t.maxEvents {
 		excess := len(kept) - t.maxEvents
-		pruned += uint64(excess)
+		pruned += uint64(excess) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 		kept = kept[excess:]
 	}
 

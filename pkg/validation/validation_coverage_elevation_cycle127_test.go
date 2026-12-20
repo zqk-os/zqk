@@ -518,7 +518,11 @@ func TestCycle127_AsyncValidator_MetricsAndShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	av := NewAsyncValidator(ctx, tempDir, 2, time.Minute)
-	defer av.Stop()
+	defer func() {
+		if err := av.Stop(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	assert.Equal(t, "async_validator", av.GetName())
 	assert.True(t, av.IsCritical())
 	assert.Equal(t, int64(0), av.GetPendingCount())
@@ -1186,7 +1190,11 @@ func TestCycle127_AsyncValidatorStopPipeline_Stages(t *testing.T) {
 	defer cancel()
 
 	av := NewAsyncValidator(ctx, tempDir, 1, time.Minute)
-	defer av.Stop()
+	defer func() {
+		if err := av.Stop(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	err := runAsyncValidatorStopPipeline(10*time.Millisecond, 10*time.Millisecond, av)
 	require.NoError(t, err)
@@ -1458,15 +1466,19 @@ func TestCycle127_OutputWriter_PipelineAndBatching(t *testing.T) {
 	writer.Start()
 
 	// Enqueue packets with handler and without handler
-	queue.Enqueue(OutputPacket{
+	if err := queue.Enqueue(OutputPacket{
 		ChannelID: "default",
 		Data:      "item1\n",
 		FlushHint: true,
-	})
-	queue.Enqueue(OutputPacket{
+	}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if err := queue.Enqueue(OutputPacket{
 		ChannelID: "unregistered",
 		Data:      "item2\n",
-	})
+	}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	time.Sleep(20 * time.Millisecond)
 	err := writer.Stop()
@@ -1480,7 +1492,11 @@ func TestCycle127_AsyncValidator_DrainAndHex(t *testing.T) {
 	defer cancel()
 
 	av := NewAsyncValidator(ctx, tempDir, 1, time.Minute)
-	defer av.Stop()
+	defer func() {
+		if err := av.Stop(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	// Test IsHexString
 	assert.True(t, IsHexString("1234567890abcdefABCDEF"))

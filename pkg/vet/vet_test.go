@@ -2,7 +2,7 @@ package vet
 
 import (
 	"bytes"
-	"os"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"testing"
 )
@@ -33,10 +33,10 @@ func TestCheckTreePolice(t *testing.T) {
 		},
 	}
 
-	if err := os.MkdirAll(filepath.Join(tempDir, "docs", "commercial"), 0755); err != nil {
+	if err := fileutil.MkdirAll(filepath.Join(tempDir, "docs", "commercial"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(tempDir, "ack.txt"), []byte("test"), 0644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(tempDir, "ack.txt"), []byte("test"), 0644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -59,10 +59,10 @@ func TestCheckPayload(t *testing.T) {
 		},
 	}
 
-	if err := os.WriteFile(filepath.Join(tempDir, "README.md"), []byte("hello"), 0644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(tempDir, "README.md"), []byte("hello"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(tempDir, "FORBIDDEN.md"), []byte("bad"), 0644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(tempDir, "FORBIDDEN.md"), []byte("bad"), 0644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -88,15 +88,15 @@ func TestCheckPathsAndPerms(t *testing.T) {
 	badGo := `package test
 import "os"
 func Bad() {
-	_ = os.WriteFile("foo.txt", []byte("hi"), 0644)
-	_ = os.Open(".zqk/test")
+	_ = fileutil.WriteFile("foo.txt", []byte("hi"), 0644)
+	_ = fileutil.Open(".zqk/test")
 }
 `
 	badDir := filepath.Join(tempDir, "pkg", "bad")
-	if err := os.MkdirAll(badDir, 0755); err != nil {
+	if err := fileutil.MkdirAll(badDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(badDir, "bad.go"), []byte(badGo), 0644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(badDir, "bad.go"), []byte(badGo), 0644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -130,10 +130,10 @@ type Config struct {
 var myConfig = Config{Dir: ".zqk/bar"}
 `
 	badDir := filepath.Join(tempDir, "pkg", "badlit")
-	if err := os.MkdirAll(badDir, 0755); err != nil {
+	if err := fileutil.MkdirAll(badDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(badDir, "bad.go"), []byte(badGo), 0644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(badDir, "bad.go"), []byte(badGo), 0644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -166,10 +166,10 @@ var (
 )
 `
 	badDir := filepath.Join(tempDir, "pkg", "workstation")
-	if err := os.MkdirAll(badDir, 0755); err != nil {
+	if err := fileutil.MkdirAll(badDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(badDir, "workstation.go"), []byte(badGo), 0644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(badDir, "workstation.go"), []byte(badGo), 0644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -196,7 +196,7 @@ func BadCLI() string {
 }
 `
 	filePath := filepath.Join(tempDir, "cli_test_file.go")
-	if err := os.WriteFile(filePath, []byte(badGo), 0644); err != nil {
+	if err := fileutil.WriteFile(filePath, []byte(badGo), 0644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -221,7 +221,7 @@ func TestRunner(t *testing.T) {
 			RequiredArtifacts: []string{"README.md"},
 		},
 	}
-	if err := os.WriteFile(filepath.Join(tempDir, "README.md"), []byte("ok"), 0644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(tempDir, "README.md"), []byte("ok"), 0644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -247,23 +247,23 @@ func TestCheckTreePolice_DocHygiene(t *testing.T) {
 
 	// 1. Stub file < 50 bytes
 	stubDir := filepath.Join(tempDir, "docs", "guide")
-	_ = os.MkdirAll(stubDir, 0755)
-	_ = os.WriteFile(filepath.Join(stubDir, "stub.md"), []byte("short"), 0644)
+	_ = fileutil.MkdirAll(stubDir, 0755)
+	_ = fileutil.WriteFile(filepath.Join(stubDir, "stub.md"), []byte("short"), 0644)
 
 	// 2. Forbidden placeholder string (test content)
 	pkgDir := filepath.Join(tempDir, "pkg", "sample")
-	_ = os.MkdirAll(pkgDir, 0755)
-	_ = os.WriteFile(filepath.Join(pkgDir, "README.md"), []byte("# Sample Package\n\nThis is test content that must fail."), 0644)
+	_ = fileutil.MkdirAll(pkgDir, 0755)
+	_ = fileutil.WriteFile(filepath.Join(pkgDir, "README.md"), []byte("# Sample Package\n\nThis is test content that must fail."), 0644)
 
 	// 3. Unstructured docs dir inside pkg/
 	pkgDocsDir := filepath.Join(tempDir, "pkg", "sample", "docs")
-	_ = os.MkdirAll(pkgDocsDir, 0755)
-	_ = os.WriteFile(filepath.Join(pkgDocsDir, "readme.md"), []byte("test content"), 0644)
+	_ = fileutil.MkdirAll(pkgDocsDir, 0755)
+	_ = fileutil.WriteFile(filepath.Join(pkgDocsDir, "readme.md"), []byte("test content"), 0644)
 
 	// 4. Unexpanded template marker
 	intDir := filepath.Join(tempDir, "internal", "foo")
-	_ = os.MkdirAll(intDir, 0755)
-	_ = os.WriteFile(filepath.Join(intDir, "README.md"), []byte("# Foo Internal\n\nTODO_OVERWRITE with real content.\nThis line adds bytes."), 0644)
+	_ = fileutil.MkdirAll(intDir, 0755)
+	_ = fileutil.WriteFile(filepath.Join(intDir, "README.md"), []byte("# Foo Internal\n\nTODO_OVERWRITE with real content.\nThis line adds bytes."), 0644)
 
 	findings, err := CheckTreePolice(tempDir, cfg)
 	if err != nil {

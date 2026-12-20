@@ -27,6 +27,8 @@ const (
 	bootstrapFilePerm            fileutil.FileMode = paths.FilePerm600
 	// maxFileSize limits extracted file size to avoid decompression-bomb DoS (gosec G110)
 	maxFileSize = 50 << 20 // 50 MiB per file
+	// maxDecompressedBootstrapBytes caps the cumulative decompressed archive stream.
+	maxDecompressedBootstrapBytes = 512 << 20
 )
 
 var (
@@ -77,7 +79,7 @@ func ExtractGzipTar(data []byte, projectRoot string, logger logging.Logger, forc
 	scriptsDir := filepath.Join(projectRoot, scriptsSubdir)
 	cleanupConfigDir := filepath.Join(projectRoot, cleanupConfigSubdir)
 
-	tr := tar.NewReader(zr)
+	tr := tar.NewReader(newCappedDecompressionReader(zr, maxDecompressedBootstrapBytes))
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {

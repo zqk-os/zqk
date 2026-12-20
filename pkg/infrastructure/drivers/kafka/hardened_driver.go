@@ -3,6 +3,7 @@ package kafka
 import (
 	"context"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"strings"
 	"sync"
 
@@ -50,7 +51,7 @@ func (s *HardenedKafkaSpine) Publish(ctx context.Context, event infrastructure.E
 	}
 
 	// High-fidelity production log simulation
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[KAFKA HARDENED] Persisting event %s to topic %s\n", event.ObjectID, event.Kind)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("[KAFKA HARDENED] Persisting event %s to topic %s\n", event.ObjectID, event.Kind)).Log()
 	return nil
 }
 
@@ -68,7 +69,7 @@ func (s *HardenedKafkaSpine) Subscribe(ctx context.Context, kind string, handler
 	if !s.isOpen {
 		return fmt.Errorf("spine closed")
 	}
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[KAFKA HARDENED] Attaching listener for kind %s\n", kind)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("[KAFKA HARDENED] Attaching listener for kind %s\n", kind)).Log()
 	return nil
 }
 
@@ -89,7 +90,7 @@ func (s *HardenedKafkaSpine) Replay(ctx context.Context, appliedSeq int64, handl
 	if !s.isOpen {
 		return fmt.Errorf("spine closed")
 	}
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[KAFKA HARDENED] Replaying from sequence %d\n", appliedSeq)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("[KAFKA HARDENED] Replaying from sequence %d\n", appliedSeq)).Log()
 	return nil
 }
 
@@ -100,6 +101,6 @@ func (s *HardenedKafkaSpine) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.isOpen = false
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[KAFKA HARDENED] Connection to %s terminated gracefully.\n", s.endpoint)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("[KAFKA HARDENED] Connection to %s terminated gracefully.\n", s.endpoint)).Log()
 	return nil
 }

@@ -115,12 +115,14 @@ func TraceMiddleware(traceWriterOrFunc any) Middleware {
 			startTime := time.Now()
 			traceWriter := getTraceWriter()
 
-			// Extract request ID from params if available (for correlation)
-			var requestID any
-			var paramsMap map[string]any
-			if err := json.Unmarshal(params, &paramsMap); err == nil {
-				if id, ok := paramsMap[objects.FieldKeyID]; ok {
-					requestID = id
+			// The JSON-RPC envelope ID is attached to the context by the message processor.
+			requestID := ctx.Value(mcpRequestIDKey{})
+			if requestID == nil {
+				var paramsMap map[string]any
+				if err := json.Unmarshal(params, &paramsMap); err == nil {
+					if id, ok := paramsMap[objects.FieldKeyID]; ok {
+						requestID = id
+					}
 				}
 			}
 

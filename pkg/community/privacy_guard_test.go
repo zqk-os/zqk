@@ -143,8 +143,14 @@ func TestPrivacyGuard_BoundaryAndErrorHandling(t *testing.T) {
 	}
 
 	// 6. Environment variable evaluation via zqkenv
-	zqkenv.TelemetryOptIn().Set("1")
-	defer zqkenv.TelemetryOptIn().Unset()
+	if err := zqkenv.TelemetryOptIn().Set("1"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	defer func() {
+		if err := zqkenv.TelemetryOptIn().Unset(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	if !guard.EvaluateEnvironment() {
 		t.Errorf("expected EvaluateEnvironment to return true when TelemetryOptIn=1")
 	}
@@ -152,7 +158,9 @@ func TestPrivacyGuard_BoundaryAndErrorHandling(t *testing.T) {
 		t.Errorf("expected IsOptedIn to be true")
 	}
 
-	zqkenv.TelemetryOptIn().Set("0")
+	if err := zqkenv.TelemetryOptIn().Set("0"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	if guard.EvaluateEnvironment() {
 		t.Errorf("expected EvaluateEnvironment to return false when TelemetryOptIn=0")
 	}

@@ -3,6 +3,7 @@ package specialization
 import (
 	"context"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 
 	"github.com/zqk-os/zqk/pkg/logging"
 
@@ -49,7 +50,7 @@ func (h *NeuronHandler) handleConvergenceUpdate(ctx context.Context, event infra
 
 	if status == "active" && delta == "trending_away" {
 		// 2. Perform inference
-		logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[NEURON] Drift detected in session %s. Running inference...\n", event.ObjectID)).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("[NEURON] Drift detected in session %s. Running inference...\n", event.ObjectID)).Log()
 
 		res := semantic.ConvergenceResult{
 			SessionID:       event.ObjectID,

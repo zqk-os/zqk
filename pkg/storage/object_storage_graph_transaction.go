@@ -18,7 +18,7 @@ func (g *GraphObjectStorage) BeginTransaction(ctx context.Context) (ObjectTransa
 	graphTx, err := g.conn.BeginTransaction(ctx)
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.BeginTransaction", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.BeginTransaction", err).Log()
 		}
 		return nil, errfmt.Newf(ConstStreamFailedToBeginTransaction).Wrap(err)
 	}

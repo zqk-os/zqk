@@ -215,10 +215,13 @@ func CalculateChecksum(cs *CompressedSnapshot) (string, error) {
 		return "", errfmt.Errorf("compressed snapshot is nil")
 	}
 	var data any = cs.Data
-	if cs.Data != nil {
-		data = sanitizeNonFiniteFloats(cs.Data)
-	}
 	dataJSON, err := json.Marshal(data)
+	if err != nil && cs.Data != nil {
+		// Non-finite floats cannot be encoded as JSON. Replace them only when
+		// the original value cannot be marshaled, preserving checksum bytes.
+		data = sanitizeNonFiniteFloats(cs.Data)
+		dataJSON, err = json.Marshal(data)
+	}
 	if err != nil {
 		return "", errfmt.Newf(ConstMiscFailedToMarshalDataForChecksum).Wrap(err)
 	}

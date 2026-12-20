@@ -339,10 +339,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          gh release upload "${RELEASE_TAG}" dist-docs.tar.gz --clobber || echo "Release asset upload will proceed after release creation"
+          gh release upload "${RELEASE_TAG}" dist-docs.tar.gz --clobber
 
       - name: Deploy Canonical Documentation Portal to docs.zqk.dev
         env:
           DOCS_PAT: ${{ secrets.RELEASE_PUBLISH_TOKEN || secrets.DOCS_DEPLOY_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
-          ./scripts/open-core/docs-portal/deploy-docs-portal.sh || echo "Docs portal push will proceed when RELEASE_PUBLISH_TOKEN or DOCS_DEPLOY_TOKEN is available"
+          ./scripts/open-core/docs-portal/deploy-docs-portal.sh

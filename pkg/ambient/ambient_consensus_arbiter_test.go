@@ -129,7 +129,9 @@ func TestAmbientCycle32_BranchHygieneDaemonElevation(t *testing.T) {
 
 	// Exercise tick
 	ctx := context.Background()
-	daemon.Tick(ctx)
+	if _, err := daemon.Tick(ctx); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	st := daemon.Status()
 	assert.NotEmpty(t, st)
 }
@@ -210,7 +212,9 @@ func TestAmbientCycle32_FaultIsolatorElevation(t *testing.T) {
 	rate := tracker.ErrorRate()
 	assert.GreaterOrEqual(t, rate, 0.0)
 
-	tracker.EvictStale(time.Now().UTC())
+	if err := tracker.EvictStale(time.Now().UTC()); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 }
 
 func TestAmbientCycle32_ConsensusArbiterExpiredCountAndLookup(t *testing.T) {

@@ -69,7 +69,7 @@ func NewStorageFactory(ctx context.Context, projectRoot string) (*StorageFactory
 	sockPath := paths.RPCPoolSocketPath(projectRoot)
 	socketAlive := false
 	if _, statErr := fileutil.Stat(sockPath); statErr == nil {
-		if conn, err := net.Dial("unix", sockPath); err == nil {
+		if conn, err := net.Dial("unix", sockPath); err == nil { //nolint:gosec // G704: connection targets a local Unix domain socket
 			_ = conn.Close()
 			socketAlive = true
 		}

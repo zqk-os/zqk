@@ -79,8 +79,16 @@ func setupAuditBufferTest(t *testing.T, rules []AggregationRule) (string, *FileO
 func TestAuditEventBuffer_ShouldAggregate(t *testing.T) {
 	rules := DefaultAggregationRules()
 	buffer := NewAuditEventBuffer("", nil, rules)
-	defer buffer.Shutdown()
-	defer buffer.Shutdown()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	tests := []struct {
 		name     string
@@ -178,8 +186,16 @@ func TestAuditEventBuffer_AddEvent(t *testing.T) {
 	secCtx := pkgctx.NewSystemSecurityContext()
 	secCtx.AccountID = "test-user"
 	buffer := NewAuditEventBuffer(tmpDir, secCtx, rules)
-	defer buffer.Shutdown()
-	defer buffer.Shutdown()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	// Add events below threshold
 	for i := 0; i < 5; i++ {
@@ -481,8 +497,16 @@ func TestAuditEventBuffer_Flush(t *testing.T) {
 func TestAuditEventBuffer_GenerateAggregationKey(t *testing.T) {
 	rules := DefaultAggregationRules()
 	buffer := NewAuditEventBuffer("", nil, rules)
-	defer buffer.Shutdown()
-	defer buffer.Shutdown()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	tests := []struct {
 		name     string
@@ -530,8 +554,16 @@ func TestAuditEventBuffer_GenerateAggregationKey(t *testing.T) {
 func TestAuditEventBuffer_Disabled(t *testing.T) {
 	rules := DefaultAggregationRules()
 	buffer := NewAuditEventBuffer("", nil, rules)
-	defer buffer.Shutdown()
-	defer buffer.Shutdown()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	buffer.SetEnabled(false)
 
 	event := map[string]any{

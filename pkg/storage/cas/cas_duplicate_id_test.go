@@ -36,7 +36,11 @@ func TestCAS_DuplicateID_SameContent(t *testing.T) {
 
 	// Create CAS instance
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, "test_audit_aggregation_metric", casQueue)
 
 	// Create first object
@@ -129,7 +133,11 @@ func TestCAS_DuplicateID_DifferentContent(t *testing.T) {
 
 	// Create CAS instance
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, "test_audit_aggregation_metric", casQueue)
 
 	// Create first object
@@ -312,7 +320,11 @@ func TestCAS_RapidSuccessiveWrites_LeavesExactlyOneBlob_BLI_CEF_R19_CAS_INTERMED
 	}
 
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, objects.KindBacklogItem, casQueue)
 
 	objectID := "BLI-leak-test-001"

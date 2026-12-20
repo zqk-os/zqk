@@ -5,7 +5,7 @@
 
 ```bash
 ./bin/zqk system init --project-name my-project
-./bin/zqk system agent-onboard --headless --format json
+./bin/zqk system agent-onboard --headless --format json --apply
 ./bin/zqk object list
 ./bin/zqk workflow whats-next --format json
 ```

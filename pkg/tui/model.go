@@ -325,6 +325,7 @@ type UIModel struct {
 	// Interactive Selection Cursor & Drill-Down Inspection Modal
 	SelectedIndex int
 	DetailModal   *ItemDetailModel
+	ShowHelp      bool
 
 	// Tab 1: State stream (change journal, instructions, lifecycle)
 	Mutations []JournalMutation
@@ -1598,7 +1599,7 @@ func (m *UIModel) RefreshHealth() {
 			for kind, bucket := range cacheFile.ByKind {
 				for _, entry := range bucket.Entries {
 					for _, iss := range entry.Issues {
-						sev := "INFO"
+						var sev string
 						switch iss.Tier {
 						case 1:
 							sev = "BLOCKER"

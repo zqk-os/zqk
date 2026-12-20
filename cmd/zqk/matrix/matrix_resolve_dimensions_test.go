@@ -388,7 +388,9 @@ func TestCoverageElevation_VerifyBranches(t *testing.T) {
 
 	// 1. Single file evaluation error (non-existent file)
 	cmdVerifyFile := NewMatrixVerifyCmd()
-	cmdVerifyFile.Flags().Set("file", "pkg/nonexistent.go")
+	if err := cmdVerifyFile.Flags().Set("file", "pkg/nonexistent.go"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	cmdVerifyFile.SetContext(pkgctx.WithLifecycleProjectRoot(context.Background(), projRoot))
 	err := runMatrixVerify(cmdVerifyFile, nil)
 	assert.Error(t, err)

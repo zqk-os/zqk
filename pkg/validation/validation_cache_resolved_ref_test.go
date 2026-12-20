@@ -26,7 +26,11 @@ func TestValidationCache_ResolvedReferenceBypassesStaleCachedError(t *testing.T)
 	_ = fileutil.Chtimes(filePath, fileTime, fileTime)
 
 	av := NewAsyncValidator(pkgctx.NewSystemContext(), tempDir, 2, time.Hour)
-	defer av.Stop()
+	defer func() {
+		if err := av.Stop(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	// 1. Simulate an earlier check caching a Tier-1 traceability/reference error
 	staleState := &ValidationState{
@@ -103,7 +107,11 @@ func TestValidationCache_ReferenceCategoriesInvalidate(t *testing.T) {
 	_ = fileutil.Chtimes(filePath, fileTime, fileTime)
 
 	av := NewAsyncValidator(pkgctx.NewSystemContext(), tempDir, 2, time.Hour)
-	defer av.Stop()
+	defer func() {
+		if err := av.Stop(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	testCategories := []string{
 		"reference",
@@ -165,7 +173,11 @@ func TestValidationCache_ContentHashOrModtimeChangeInvalidates(t *testing.T) {
 	}
 
 	av := NewAsyncValidator(pkgctx.NewSystemContext(), tempDir, 2, time.Hour)
-	defer av.Stop()
+	defer func() {
+		if err := av.Stop(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	info, err := fileutil.Stat(filePath)
 	if err != nil {

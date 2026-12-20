@@ -3,6 +3,7 @@ package kafka
 import (
 	"context"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/infrastructure"
@@ -43,7 +44,7 @@ func (s *KafkaSpine) Publish(ctx context.Context, event infrastructure.Event) er
 		}
 	}
 	// In a real implementation, this would use sarama or segmentio/kafka-go
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[KAFKA PROXY] Publishing event %s (%s) to %s\n", event.ObjectID, event.Op, s.endpoint)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("[KAFKA PROXY] Publishing event %s (%s) to %s\n", event.ObjectID, event.Op, s.endpoint)).Log()
 	return nil
 }
 
@@ -56,7 +57,7 @@ func (s *KafkaSpine) Subscribe(ctx context.Context, kind string, handler infrast
 			return err
 		}
 	}
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[KAFKA PROXY] Subscribing to kind %s on %s\n", kind, s.endpoint)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("[KAFKA PROXY] Subscribing to kind %s on %s\n", kind, s.endpoint)).Log()
 	return nil
 }
 
@@ -79,7 +80,7 @@ func (s *KafkaSpine) Close() error {
 	if s == nil {
 		return nil
 	}
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[KAFKA PROXY] Closing connection to %s\n", s.endpoint)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("[KAFKA PROXY] Closing connection to %s\n", s.endpoint)).Log()
 	return nil
 }
 

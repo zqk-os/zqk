@@ -1,6 +1,7 @@
 package system
 
 import (
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +21,7 @@ import (
 func NewShutdownCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemShutdownCommandBuilder(), &cobra.Command{
 		Run: func(cmd *cobra.Command, args []string) {
-			logger := logging.GetLogger()
+			logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 			logging.FluentEvent(logger).Info("Initiating system daemon shutdown...").Log()
 
 			// Pluggable host service manager check

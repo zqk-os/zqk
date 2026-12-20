@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"math"
 	"time"
 
@@ -61,7 +62,7 @@ func (m *ReputationManager) UpdateScore(ctx context.Context, entityID string, in
 		valid, err := crypto.GlobalVerifier.Verify(data, signature, publicKey)
 		if err != nil || !valid {
 			msg := fmt.Sprintf("ABORT: Dropping unsigned/forged reputation update for %s", entityID)
-			logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [security_violation] system: %s\n", msg)).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [security_violation] system: %s\n", msg)).Log()
 			return fmt.Errorf("invalid reputation update signature")
 		}
 	}
@@ -130,7 +131,7 @@ func (m *ReputationManager) UpdateScore(ctx context.Context, entityID string, in
 		}
 	}
 
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [reputation] [%s] system: [Crystalline Fortress] Updated reputation for %s to %v (Δi:%v, Δu:%v, Δf:%v)\n", sigStatus, entityID, newScore["reputation_score"], integrityDelta, utilityDelta, fitnessDelta)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [reputation] [%s] system: [Crystalline Fortress] Updated reputation for %s to %v (Δi:%v, Δu:%v, Δf:%v)\n", sigStatus, entityID, newScore["reputation_score"], integrityDelta, utilityDelta, fitnessDelta)).Log()
 
 	if m.spine != nil {
 		_ = m.spine.Publish(ctx, infrastructure.Event{

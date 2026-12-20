@@ -370,7 +370,11 @@ func TestHolonTelemetry_CorruptAmbientStateFilesOnDisk(t *testing.T) {
 	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
 		unreadableFile := filepath.Join(tempDir, "unreadable-state.json")
 		if err := fileutil.WriteFile(unreadableFile, []byte(`{"health_status":"healthy"}`), 0o000); err == nil {
-			defer fileutil.Chmod(unreadableFile, 0o600)
+			defer func() {
+				if err := fileutil.Chmod(unreadableFile, 0o600); err != nil {
+					t.Errorf("unexpected error: %v", err)
+				}
+			}()
 			if _, err := LoadTelemetryStateFile(unreadableFile); err == nil || !errors.Is(err, ErrCorruptAmbientState) {
 				t.Fatalf("expected ErrCorruptAmbientState for unreadable file, got %v", err)
 			}

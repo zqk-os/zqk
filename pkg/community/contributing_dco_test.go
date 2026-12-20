@@ -1,7 +1,6 @@
 package community
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -22,7 +21,7 @@ func TestContributingDCO_FunctionalAcceptance(t *testing.T) {
 		t.Fatalf("CONTRIBUTING.md missing at %s", contributingPath)
 	}
 
-	contentBytes, err := os.ReadFile(contributingPath)
+	contentBytes, err := fileutil.ReadFile(contributingPath)
 	if err != nil {
 		t.Fatalf("failed to read CONTRIBUTING.md: %v", err)
 	}

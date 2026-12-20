@@ -20,7 +20,7 @@
 ```bash
 make
 ./bin/zqk --version
-./bin/zqk system agent-onboard --format json
+./bin/zqk system agent-onboard --format json --apply
 ./bin/zqk object list
 ./bin/zqk workflow whats-next --format json
 ```

@@ -38,7 +38,11 @@ func TestDocmanRegister_StructuredJSONAndYAMLOutput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("getwd failed: %v", err)
 	}
-	defer fileutil.Chdir(origDir)
+	defer func() {
+		if err := fileutil.Chdir(origDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("chdir failed: %v", err)
 	}

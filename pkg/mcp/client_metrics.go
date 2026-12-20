@@ -338,7 +338,7 @@ func (s *ClientMetricsStore) RecordEvent(sequenceID, clientID, eventType string,
 					// Record each buffered event with the clientID
 					if err := s.recordEventWithClientID(sequenceID, clientID, bufferedEvent.EventType, bufferedEvent.Fields, bufferedEvent.Timestamp); err != nil {
 						// Log error but continue flushing other events
-						logging.FluentEvent(logging.GetLogger()).Error("Failed to record buffered event", err).Log()
+						logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to record buffered event", err).Log()
 					}
 				}
 				// Clear buffer after flushing
@@ -464,7 +464,7 @@ func (s *ClientMetricsStore) UpdateClientID(sequenceID, clientID string) error {
 					if err := s.recordEventWithClientID(sequenceID, clientID, bufferedEvent.EventType, bufferedEvent.Fields, bufferedEvent.Timestamp); err != nil {
 						// Log error but continue flushing other events
 						// In a real implementation, you'd want to use a logger here
-						logging.FluentEvent(logging.GetLogger()).Error("Failed to record buffered event", err).Log()
+						logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to record buffered event", err).Log()
 					}
 				}
 				// Clear buffer after flushing
@@ -732,7 +732,7 @@ func (s *ClientMetricsStore) StartPeriodicCompression(ctx context.Context, inter
 					// Periodic compression tick
 					if err := s.CompressMetrics(retentionPeriod); err != nil {
 						// Log error but don't stop compression
-						logging.FluentEvent(logging.GetLogger()).Error("Failed to compress metrics", err).Log()
+						logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to compress metrics", err).Log()
 					}
 				}
 			}

@@ -1,6 +1,7 @@
 package paths
 
 import (
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"path/filepath"
 	"testing"
@@ -51,7 +52,7 @@ func TestLayoutUnder_Dir_stopsOnFirstError(t *testing.T) {
 	// a file where a directory should be.
 	tmp := t.TempDir()
 	bad := filepath.Join(tmp, "notadir")
-	if err := os.WriteFile(bad, []byte("x"), FilePerm644); err != nil {
+	if err := fileutil.WriteFile(bad, []byte("x"), FilePerm644); err != nil {
 		t.Fatal(err)
 	}
 	err := LayoutUnder(bad).Dir("child", DirPerm755).Err()

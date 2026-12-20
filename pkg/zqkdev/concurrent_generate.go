@@ -3,6 +3,7 @@ package zqkdev
 import (
 	"context"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"runtime"
 	"sort"
 	"sync"
@@ -67,7 +68,7 @@ func ConcurrentGenerate(ctx context.Context, items []GenerateItem, fn GenerateFu
 		ctx = context.Background()
 	}
 
-	logger := logging.GetLogger()
+	logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 	maxWorkers := runtime.GOMAXPROCS(0)
 	if maxWorkers < 1 {
 		maxWorkers = 1

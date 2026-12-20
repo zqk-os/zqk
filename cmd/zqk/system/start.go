@@ -18,7 +18,7 @@ import (
 func NewStartCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemStartCommandBuilder(), &cobra.Command{
 		Run: func(cmd *cobra.Command, args []string) {
-			logger := logging.GetLogger()
+			logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 			logging.FluentEvent(logger).Info("Initiating system daemon start...").Log()
 
 			// Pluggable host service manager check

@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -41,12 +42,12 @@ func TestExtended_CallbackListener_Comprehensive(t *testing.T) {
 	}
 	sp, err := storagepkg.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 		t.Fatalf("storage failed: %v", err)
 	}
 	defer func() {
 		_ = sp.Shutdown(context.Background())
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 	}()
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
@@ -141,12 +142,12 @@ func TestExtended_AuditAggregationSession_EdgeBranches(t *testing.T) {
 	}
 	sp, err := storagepkg.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 		t.Fatalf("storage failed: %v", err)
 	}
 	defer func() {
 		_ = sp.Shutdown(context.Background())
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 	}()
 
 	handler := NewAuditAggregationHandler(sp).(*AuditAggregationHandler)

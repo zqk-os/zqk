@@ -1,73 +1,74 @@
-package brand
+package brand_test
 
 import (
-	"os"
+	"github.com/zqk-os/zqk/pkg/brand"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"testing"
 )
 
 func TestBrand_ExtraCoverage(t *testing.T) {
-	// 1. EnvPrefix and EnvVar
-	pfx := EnvPrefix()
+	// 1. brand.EnvPrefix and brand.EnvVar
+	pfx := brand.EnvPrefix()
 	if pfx == "" {
-		t.Errorf("expected non-empty EnvPrefix")
+		t.Errorf("expected non-empty brand.EnvPrefix")
 	}
-	ev := EnvVar("TEST_KEY")
+	ev := brand.EnvVar("TEST_KEY")
 	if ev != pfx+"_TEST_KEY" {
-		t.Errorf("unexpected EnvVar: %s", ev)
+		t.Errorf("unexpected brand.EnvVar: %s", ev)
 	}
 
-	// 2. ProductName and SetProductName
-	origProd := ProductName()
-	t.Cleanup(func() { SetProductName(origProd) })
-	SetProductName("AcmeCorp")
-	if ProductName() != "AcmeCorp" {
-		t.Errorf("expected AcmeCorp, got %s", ProductName())
+	// 2. brand.ProductName and brand.SetProductName
+	origProd := brand.ProductName()
+	t.Cleanup(func() { brand.SetProductName(origProd) })
+	brand.SetProductName("AcmeCorp")
+	if brand.ProductName() != "AcmeCorp" {
+		t.Errorf("expected AcmeCorp, got %s", brand.ProductName())
 	}
-	SetProductName("") // should be ignored
-	if ProductName() != "AcmeCorp" {
-		t.Errorf("expected AcmeCorp after empty SetProductName, got %s", ProductName())
-	}
-
-	// 3. NamespacePrefix and SetNamespacePrefix
-	origNS := NamespacePrefix()
-	t.Cleanup(func() { SetNamespacePrefix(origNS) })
-	SetNamespacePrefix("acme")
-	if NamespacePrefix() != "acme" {
-		t.Errorf("expected acme, got %s", NamespacePrefix())
-	}
-	SetNamespacePrefix("") // should be ignored
-	if NamespacePrefix() != "acme" {
-		t.Errorf("expected acme after empty SetNamespacePrefix, got %s", NamespacePrefix())
+	brand.SetProductName("") // should be ignored
+	if brand.ProductName() != "AcmeCorp" {
+		t.Errorf("expected AcmeCorp after empty brand.SetProductName, got %s", brand.ProductName())
 	}
 
-	// 4. ProductNamespacePrefix suffix checks
-	if p := ProductNamespacePrefix("brand-admin"); p != "brand" {
+	// 3. brand.NamespacePrefix and brand.SetNamespacePrefix
+	origNS := brand.NamespacePrefix()
+	t.Cleanup(func() { brand.SetNamespacePrefix(origNS) })
+	brand.SetNamespacePrefix("acme")
+	if brand.NamespacePrefix() != "acme" {
+		t.Errorf("expected acme, got %s", brand.NamespacePrefix())
+	}
+	brand.SetNamespacePrefix("") // should be ignored
+	if brand.NamespacePrefix() != "acme" {
+		t.Errorf("expected acme after empty brand.SetNamespacePrefix, got %s", brand.NamespacePrefix())
+	}
+
+	// 4. brand.ProductNamespacePrefix suffix checks
+	if p := brand.ProductNamespacePrefix("brand-admin"); p != "brand" {
 		t.Errorf("expected brand, got %s", p)
 	}
-	if p := ProductNamespacePrefix("brand-admin-admin"); p != "brand" {
+	if p := brand.ProductNamespacePrefix("brand-admin-admin"); p != "brand" {
 		t.Errorf("expected brand, got %s", p)
 	}
-	if p := ProductNamespacePrefix(""); p != defaultNamespacePrefixValue {
+	if p := brand.ProductNamespacePrefix(""); p != "zqk" {
 		t.Errorf("expected default namespace for empty prefix, got %s", p)
 	}
 
-	// 5. ApplyCanonicalExecutable
+	// 5. brand.ApplyCanonicalExecutable
 	content := "Run zqk command now"
-	if res := ApplyCanonicalExecutable(content, ""); res != content {
+	if res := brand.ApplyCanonicalExecutable(content, ""); res != content {
 		t.Errorf("expected unchanged content for empty exe, got %s", res)
 	}
-	if res := ApplyCanonicalExecutable(content, CanonicalExecutableToken); res != content {
+	if res := brand.ApplyCanonicalExecutable(content, brand.CanonicalExecutableToken); res != content {
 		t.Errorf("expected unchanged content for canonical token, got %s", res)
 	}
-	if res := ApplyCanonicalExecutable(content, "mytool"); res != "Run mytool command now" {
+	if res := brand.ApplyCanonicalExecutable(content, "mytool"); res != "Run mytool command now" {
 		t.Errorf("expected mytool replacement, got %s", res)
 	}
 
-	// 6. LoadFromProject
+	// 6. brand.LoadFromProject
 	tempDir := t.TempDir()
 	cfgDir := filepath.Join(tempDir, "config")
-	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+	if err := fileutil.MkdirAll(cfgDir, 0o755); err != nil {
 		t.Fatalf("mkdir failed: %v", err)
 	}
 
@@ -77,7 +78,7 @@ brand:
   product_name: "Acme"
   namespace_prefix: "acme"
 `)
-	if err := os.WriteFile(filepath.Join(cfgDir, "zqk.yaml"), yamlContent, 0o644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(cfgDir, "zqk.yaml"), yamlContent, 0o644); err != nil {
 		t.Fatalf("write zqk.yaml: %v", err)
 	}
 
@@ -85,11 +86,11 @@ brand:
 brand:
   executable_name: "acme-local"
 `)
-	if err := os.WriteFile(filepath.Join(cfgDir, "zqk-local.yaml"), localYaml, 0o644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(cfgDir, "zqk-local.yaml"), localYaml, 0o644); err != nil {
 		t.Fatalf("write zqk-local.yaml: %v", err)
 	}
 
-	cfg := LoadFromProject(tempDir)
+	cfg := brand.LoadFromProject(tempDir)
 	if cfg.ExecutableName != "acme-local" || cfg.ProductName != "Acme" || cfg.NamespacePrefix != "acme" {
 		t.Errorf("unexpected loaded brand config: %+v", cfg)
 	}

@@ -27,6 +27,27 @@ var (
 
 // Render formats the entire TUI screen into an ANSI string.
 func Render(m *UIModel) string {
+	if m.ShowHelp {
+		return strings.Join([]string{
+			"Key bindings",
+			"  ?          toggle this help",
+			"  z / Z      cycle editor profile (newb, pro, jedi)",
+			"  r / R      refresh",
+			"  j / k      move selection and scroll down / up",
+			"  Tab        next tab",
+			"  Shift+Tab  previous tab",
+			"  1-8        select tab",
+			"  Enter      open selected item",
+			"  a          acknowledge selected inbox item on the swarm tab",
+			"  y          reply to an inbox item from its detail view",
+			"  Esc        quit",
+			"  /          search",
+			"  q          quit",
+			"",
+			"Press ? to close help.",
+		}, "\n") + "\n"
+	}
+
 	// If a modal drill-down inspection is active, render the modal overlay
 	if m.DetailModal != nil {
 		return renderDetailModal(m)
@@ -104,8 +125,8 @@ func Render(m *UIModel) string {
 		var resultLines []string
 		if len(bodyLines) > middleBudget {
 			start := 0
-			if m.ScrollOffset > 0 && (m.ActiveTab == TabState || m.ActiveTab == TabAudit) {
-				start = m.ScrollOffset
+			if m.SelectedIndex >= middleBudget {
+				start = m.SelectedIndex - middleBudget + 1
 				if start > len(bodyLines)-middleBudget {
 					start = len(bodyLines) - middleBudget
 				}
@@ -370,19 +391,16 @@ func renderStateTab(b *strings.Builder, m *UIModel) {
 			}
 			visible = mutations[start:]
 		} else {
-			end := total - m.ScrollOffset
-			if end < 0 {
-				end = 0
-			}
-			if end > total {
-				end = total
-			}
-			start = end - availRows
+			start = m.SelectedIndex - availRows + 1
 			if start < 0 {
 				start = 0
 			}
-			if start > end {
-				start = end
+			if start > total {
+				start = total
+			}
+			end := start + availRows
+			if end > total {
+				end = total
 			}
 			visible = mutations[start:end]
 		}
@@ -502,19 +520,16 @@ func renderAuditTab(b *strings.Builder, m *UIModel) {
 			}
 			visible = auditEvents[start:]
 		} else {
-			end := total - m.ScrollOffset
-			if end < 0 {
-				end = 0
-			}
-			if end > total {
-				end = total
-			}
-			start = end - availRows
+			start = m.SelectedIndex - availRows + 1
 			if start < 0 {
 				start = 0
 			}
-			if start > end {
-				start = end
+			if start > total {
+				start = total
+			}
+			end := start + availRows
+			if end > total {
+				end = total
 			}
 			visible = auditEvents[start:end]
 		}
@@ -1236,6 +1251,7 @@ func renderSchedulerTab(b *strings.Builder, m *UIModel) {
 func renderFooter(b *strings.Builder, m *UIModel) {
 	// 1. Jedi (Zen) Mode: collapse footer completely to maximize terminal data space
 	if m.EditorProfile == ProfileJedi {
+		b.WriteString(dim("jedi profile: press z to change profile, ? for help") + "\n")
 		return
 	}
 
@@ -1640,7 +1656,7 @@ func renderDetailModal(m *UIModel) string {
 	} else if modal.Kind == objects.KindSchedulerJob {
 		lines = append(lines, dim("  [t] Run Immediately │ [d] Run in 10s │ [Esc]/[q] Close Modal"))
 	} else if modal.Kind == "correspondence" || modal.Kind == "tde_envelope" || modal.Kind == "inbox_item" {
-		lines = append(lines, dim("  [a] Acknowledge Item │ [r] Quick Reply │ [Esc]/[q] Close Modal"))
+		lines = append(lines, dim("  [a] Acknowledge Item │ [y] Quick Reply │ [Esc]/[q] Close Modal"))
 	} else {
 		lines = append(lines, dim("  Press [Esc] or [Backspace] or [q] to close modal and return to table view"))
 	}

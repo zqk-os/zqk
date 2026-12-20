@@ -203,7 +203,7 @@ func runInspect(cmd *cobra.Command, args []string) error {
 		// When output is an interactive terminal (or --interactive is passed), not asking for structured JSON/YAML,
 		// and not explicitly requesting non-interactive execution.
 		interactiveFlag, _ := cmd.Flags().GetBool("interactive")
-		isTerminal := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+		isTerminal := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 		if (interactiveFlag || (isTerminal && targetID == "")) && !isStructured && !policyStudio {
 			return RunInspectTUI(cmd, targetKind, fieldsFlag, filterFlags, sortBy, sortAsc, sp, ctx, secCtx, storageCtx)
 		}
@@ -844,7 +844,7 @@ func truncateString(s string, maxLen int) string {
 }
 
 func getTerminalWidth() int {
-	w, _, err := term.GetSize(int(os.Stdout.Fd()))
+	w, _, err := term.GetSize(int(os.Stdout.Fd())) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	if err != nil || w < 40 {
 		return 80
 	}

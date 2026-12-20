@@ -575,7 +575,7 @@ func TestCycle261_AnalyzeValidationAndErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = os.Chmod(subDir, 0000)
-	defer os.Chmod(subDir, 0755)
+	defer func() { _ = os.Chmod(subDir, 0755) }()
 
 	// In some operating systems / users chmod 0000 causes Walk to return an error
 	_, _ = Analyze(Options{

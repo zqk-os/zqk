@@ -876,7 +876,9 @@ func TestElevation_Cycle92_SeatWorker_LeadPlanDispatch_And_Orch(t *testing.T) {
 	attemptKey := agentfeed.SeatAttemptKey("EVT-EXHAUSTED-001", "ATK-EXHAUSTED-01")
 	// Increment attempt count to seatWorkerMaxEventAttempts (3)
 	for i := 0; i < seatWorkerMaxEventAttempts; i++ {
-		agentfeed.RecordSeatEventAttempt(tempDir, "seat-worker-test", attemptKey)
+		if _, err := agentfeed.RecordSeatEventAttempt(tempDir, "seat-worker-test", attemptKey); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
 	}
 	exhaustErr := handleNonCommsWithAgentX(ctx, nil, provider, sec, tempDir, "seat-worker-test", "PER-INPROCESS-ENGINEER", "SES-EXHAUSTED", attemptItem, "Execute ATK-EXHAUSTED-01")
 	assert.NoError(t, exhaustErr)

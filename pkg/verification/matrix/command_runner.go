@@ -100,7 +100,7 @@ func (r *CommandCheckRunner) Run(ctx context.Context, repoRoot string, entry *Fi
 func runCommandCaptured(ctx context.Context, dir string, args []string) (string, error) {
 	stdout := new(bytes.Buffer)
 	stderr := new(bytes.Buffer)
-	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...) //nolint:gosec // G204: subprocess arguments come from configured service or verification commands and run without a shell
 	cmd.Dir = dir
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr

@@ -139,6 +139,9 @@ func New(cfg Config, opts ...ServerOption) (*Server, error) {
 	isLoopback := mcp.IsLoopbackAddr(cfg.ListenAddr)
 	hasTLS := strings.TrimSpace(cfg.TLSCertFile) != "" && strings.TrimSpace(cfg.TLSKeyFile) != ""
 	hasToken := strings.TrimSpace(cfg.Token) != ""
+	if !hasToken {
+		return nil, errfmt.Errorf("httpapi: bearer token required; refusing to start an unauthenticated feed server")
+	}
 	if !isLoopback && (!hasTLS || !hasToken) {
 		return nil, errfmt.Errorf("refusing to bind unauthenticated plain HTTP feed server to non-loopback address %q; both TLS and token authentication are required for network exposure (CRIT-CEF-R2-SEC-FEED-AUTH / F-SEC-005)", cfg.ListenAddr)
 	}
@@ -273,8 +276,8 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 				writeErr(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
-		} else if !mcp.IsLoopbackAddr(s.cfg.ListenAddr) {
-			writeErr(w, http.StatusUnauthorized, "unauthorized: token required for non-loopback interface")
+		} else {
+			writeErr(w, http.StatusUnauthorized, "unauthorized: bearer token required")
 			return
 		}
 		next(w, r)
@@ -290,7 +293,7 @@ func (s *Server) validateCSRFAndHeaders(r *http.Request) error {
 	}
 	if mcp.IsLoopbackAddr(s.cfg.ListenAddr) {
 		host := strings.TrimSpace(r.Host)
-		if host != "" && !strings.EqualFold(host, "example.com") && !mcp.IsLoopbackAddr(host) {
+		if host != "" && !mcp.IsLoopbackAddr(host) {
 			return errfmt.Errorf("forbidden: non-loopback Host header rejected (%q)", host)
 		}
 	}

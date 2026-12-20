@@ -44,7 +44,11 @@ func TestCAS_WriteFileWithSync_CallsPublishSyncHooks(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(tmpDir, "scheduler_job", casQueue)
 
 	data := []byte("kind: scheduler_job\nid: SCH-hook\n")
@@ -69,7 +73,11 @@ func TestCAS_WriteFileWithSync_FileSyncErrorFailsClosed(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(tmpDir, "scheduler_job", casQueue)
 
 	data := []byte("kind: scheduler_job\nid: SCH-sync-fail\n")
@@ -94,7 +102,11 @@ func TestCAS_WriteFileWithSync_DirSyncErrorFailsClosed(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(tmpDir, "scheduler_job", casQueue)
 
 	data := []byte("kind: scheduler_job\nid: SCH-dir-sync-fail\n")

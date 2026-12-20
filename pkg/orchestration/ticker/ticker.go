@@ -3,6 +3,7 @@ package ticker
 import (
 	"context"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"path/filepath"
 	"sort"
 	"sync"
@@ -80,27 +81,27 @@ func (t *ActivityTicker) Display(nextUpdate time.Duration) {
 	root := paths.ResolveProjectRoot(".")
 	logPath := filepath.Join(root, paths.ProjectDataDir, paths.LogsDir, orchestration.LogKeyHiveActivity)
 	if err := fileutil.MkdirAll(filepath.Dir(logPath), paths.DirPerm755); err != nil {
-		logging.GetLogger().LogError(fmt.Sprintf(orchestration.ErrMsgWriteTickerLog, err), err)
+		logging.NewEventLogger(pkgctx.NewSystemContext()).LogError(fmt.Sprintf(orchestration.ErrMsgWriteTickerLog, err), err)
 		return
 	}
 
 	f, err := fileutil.OpenFile(logPath, fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm600)
 	if err != nil {
-		logging.GetLogger().LogError(fmt.Sprintf(orchestration.ErrMsgWriteTickerLog, err), err)
+		logging.NewEventLogger(pkgctx.NewSystemContext()).LogError(fmt.Sprintf(orchestration.ErrMsgWriteTickerLog, err), err)
 		return
 	}
 	defer f.Close()
 
 	if _, err := fmt.Fprintf(f, orchestration.LogFmtHiveAgentsActive, len(status)); err != nil {
-		logging.GetLogger().LogError(fmt.Sprintf(orchestration.ErrMsgWriteTickerLog, err), err)
+		logging.NewEventLogger(pkgctx.NewSystemContext()).LogError(fmt.Sprintf(orchestration.ErrMsgWriteTickerLog, err), err)
 	}
 	for _, agent := range status {
 		if _, err := fmt.Fprintf(f, "   - %s: %s\n", agent.Persona, agent.Workstream); err != nil {
-			logging.GetLogger().LogError(fmt.Sprintf(orchestration.ErrMsgWriteAgentActivity, err), err)
+			logging.NewEventLogger(pkgctx.NewSystemContext()).LogError(fmt.Sprintf(orchestration.ErrMsgWriteAgentActivity, err), err)
 		}
 	}
 	if _, err := fmt.Fprintf(f, orchestration.LogFmtNextUpdate, nextUpdate.String()); err != nil {
-		logging.GetLogger().LogError(fmt.Sprintf(orchestration.ErrMsgWriteNextUpdate, err), err)
+		logging.NewEventLogger(pkgctx.NewSystemContext()).LogError(fmt.Sprintf(orchestration.ErrMsgWriteNextUpdate, err), err)
 	}
 }
 

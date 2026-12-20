@@ -34,7 +34,7 @@ func TestHelperProcessPathOrID(t *testing.T) {
 	}
 	logPath := os.Getenv(helperLogEnv)
 	line := strings.Join(args, " ") + "\n"
-	f, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	f, err := fileutil.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {
 		os.Exit(2)
 	}

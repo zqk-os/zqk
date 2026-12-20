@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"io"
 	"os"
 	"path/filepath"
@@ -98,7 +99,7 @@ func TestExtended_LifecycleCoordinationAndPID_DeepCoverage(t *testing.T) {
 
 	// 5. readFileWithTimeout
 	testFile := filepath.Join(tmpDir, "read_timeout.txt")
-	_ = os.WriteFile(testFile, []byte("content"), 0644)
+	_ = fileutil.WriteFile(testFile, []byte("content"), 0644)
 	data, err := readFileWithTimeout(testFile, 1*time.Second)
 	if err != nil || string(data) != "content" {
 		t.Errorf("unexpected readFileWithTimeout: %q, err=%v", string(data), err)
@@ -226,7 +227,9 @@ func TestExtended_RunWrapperRetry_MeshCoordination(t *testing.T) {
 		CommandArgs: []string{"test", "./..."},
 	}
 	sw := newStreamingOutputWriter(io.Discard, 1024)
-	sw.Write([]byte("--- FAIL: TestSample (0.01s)\nFAIL\n"))
+	if _, err := sw.Write([]byte("--- FAIL: TestSample (0.01s)\nFAIL\n")); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	fails, metrics = handler.runWrapperCollectTestFailuresFromOutput(testJob, false, sw, sw, "")
 	if len(fails) == 0 {
 		t.Errorf("expected at least 1 failed test")

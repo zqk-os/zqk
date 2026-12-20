@@ -5,8 +5,10 @@ prime regenerable vendor directives (+ .zqk/agent_packs) → write
 ontology into the community seed.
 
 Examples:
-  # Full sync for the current workspace
+  # Preview the onboarding plan for the current workspace
   zqk system agent-onboard
+  # Apply the onboarding plan for the current workspace
+  zqk system agent-onboard --apply
   # Headless / appliance (Vector B)
   zqk system agent-onboard --headless --format json
   # Detect only (JSON)
@@ -19,6 +21,7 @@ Usage:
 
 Flags:
       --all-vendors[=true|false]   Write directive files for every known vendor (not only detected)
+      --apply[=true|false]         Write onboarding changes. Without --apply, the command only previews the plan
       --detect-only[=true|false]   Only scan workspace markers; skip seat/prime/smoke writes
       --dry-run[=true|false]       Plan stages without seating or writing files
       --force[=true|false]         Overwrite existing vendor directive files (default skips to avoid clobbering)

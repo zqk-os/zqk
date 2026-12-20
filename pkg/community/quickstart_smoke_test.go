@@ -125,7 +125,7 @@ func TestQuickstartSmoke_FunctionalAcceptance(t *testing.T) {
 	}
 
 	// 2. Run 'system agent-onboard'
-	onboardCmd := execwrap.Command(binPath, "system", "agent-onboard", "--format", "json")
+	onboardCmd := execwrap.Command(binPath, "system", "agent-onboard", "--apply", "--format", "json")
 	onboardCmd.Dir = strangerWorkspace
 	onboardOut, onboardErr := onboardCmd.CombinedOutput()
 	if onboardErr != nil {

@@ -387,7 +387,7 @@ type namedOutputHandler struct {
 
 // NewOutputWriter creates a new output writer
 func NewOutputWriter(ctx context.Context, queue *OutputQueue, logger logging.Logger) *OutputWriter {
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(ctx) //nolint:gosec // G118: cancellation function is stored on the owner and called during shutdown
 	return &OutputWriter{
 		queue:    queue,
 		handlers: make(map[string]OutputHandler),

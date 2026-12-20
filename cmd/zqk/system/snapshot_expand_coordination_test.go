@@ -79,7 +79,11 @@ func TestSnapshotExpand_WithCoordinator(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(testRoot); err != nil {
 		t.Fatalf("Failed to change to test root: %v", err)
@@ -157,7 +161,11 @@ func TestSnapshotExpand_ErrorHandling(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(testRoot); err != nil {
 		t.Fatalf("Failed to change to test root: %v", err)
@@ -212,7 +220,11 @@ func TestSnapshotExpand_VerifyOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(testRoot); err != nil {
 		t.Fatalf("Failed to change to test root: %v", err)

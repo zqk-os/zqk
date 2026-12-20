@@ -1,6 +1,7 @@
 package cli
 
 import (
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"path/filepath"
 	"testing"
 
@@ -11,7 +12,7 @@ import (
 )
 
 func TestDataLoader_LoadUpdates(t *testing.T) {
-	dl := NewDataLoader(logging.GetLogger())
+	dl := NewDataLoader(logging.NewEventLogger(pkgctx.NewSystemContext()))
 
 	// Empty inputs return nil, nil
 	d1, err1 := dl.LoadUpdatesFromFile("")

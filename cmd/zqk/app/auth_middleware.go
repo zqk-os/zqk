@@ -294,7 +294,7 @@ func resolveSecurityContext(projectRoot string, rawAccountID string) (*pkgctx.Se
 		return secCtx, nil
 	}
 	if accountID == authcred.DefaultSwarmWorkerAccount {
-		secCtx := pkgctx.NewSecurityContext(authcred.DefaultSwarmWorkerAccount, []string{"swarm_worker"}, []string{"*"})
+		secCtx := pkgctx.NewSecurityContext(authcred.DefaultSwarmWorkerAccount, []string{"swarm_worker"}, authcred.DefaultSwarmWorkerPermissions())
 		secCtx.PersonaID = firstNonEmpty(explicitPersona, "PER-SWARM-WORKER")
 		return secCtx, nil
 	}

@@ -18,7 +18,11 @@ func TestContentAddressableStorage_Create_ReadImmediate(t *testing.T) {
 	kindDir := t.TempDir()
 	kind := "backlog_item"
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, kind, casQueue)
 
 	objectID := "BLI-0001"

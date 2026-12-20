@@ -96,6 +96,42 @@ func (cm *ConflictManager) HasRunningJob(jobID string) bool {
 	return busy
 }
 
+// TryRegisterRunning checks conflicts and reserves the job under one write lock.
+// It returns false when the job conflicts with a job that is already reserved or running.
+func (cm *ConflictManager) TryRegisterRunning(job *ScheduledJob) bool {
+	if cm == nil || job == nil {
+		return false
+	}
+	reserved := false
+	if err := concurrency.RunInLockWithLogger(
+		&cm.mu, LockNameSchedulerConflictManagerRegister, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			if _, alreadyRunning := cm.runningJobs[job.ID]; alreadyRunning {
+				return nil
+			}
+			if !job.ConcurrentAllowed && job.JobType != JobTypeRunWrapper {
+				for _, runningJob := range cm.runningJobs {
+					if runningJob.JobType != job.JobType || runningJob.ConcurrentAllowed {
+						continue
+					}
+					return nil
+				}
+			}
+			cm.runningJobs[job.ID] = job
+			reserved = true
+			return nil
+		},
+	); err != nil {
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		SLog(logger).Error("ConflictManager: TryRegisterRunning lock failed", err).Log()
+		return false
+	}
+	if reserved {
+		cm.persistRunningSnapshot()
+	}
+	return reserved
+}
+
 // RegisterRunning registers a job as running
 func (cm *ConflictManager) RegisterRunning(job *ScheduledJob) {
 	if err := concurrency.RunInLockWithLogger(

@@ -212,7 +212,6 @@ func NewRootCommand() *cobra.Command {
 }
 
 func init() {
-	debug.SetMemoryLimit(300 * 1024 * 1024)
 	// Build help for root command
 	helpBuilder := clitool.NewHelpBuilder().
 		WithShort("ZQK - Zen Quantum Kernel for AI + human hybrid teams").
@@ -565,10 +564,7 @@ func Execute() {
 		goroutinelabels.NewGoroutine("app", "exit watchdog").StartSimple(func() {
 			exitTimer := time.NewTimer(8 * time.Second)
 			defer exitTimer.Stop()
-			select {
-			case <-ctx.Done():
-			case <-exitTimer.C:
-			}
+			<-exitTimer.C
 			os.Exit(exitCode)
 		})
 		// Layer 2: mark stdout/stderr non-blocking.  The main command output has already
@@ -589,7 +585,7 @@ func Execute() {
 		// Reverse-ref writes are debounced. A CLI that exits first leaves the on-disk
 		// index pointing at deleted objects, so whats-next reports silent object loss
 		// while a later system check can still look clean.
-		storage.FlushReverseReferenceIndexPersist()
+		storage.FlushPendingReverseReferenceIndexPersist()
 		drainCtx, drainCancel := context.WithTimeout(context.Background(), 5*time.Second) // Background: shutdown drain // Background: request-or-shutdown derived
 		if drainErr := storage.GetGlobalShutdownCoordinator().DrainAll(drainCtx); drainErr != nil {
 			logging.Fluent(logging.NewLogger(os.Stderr, logging.WarnLevel, logging.NewTextFormatter(drainCtx))).
@@ -696,7 +692,6 @@ func isInformationalCommandError(err error) bool {
 }
 
 func init() {
-	debug.SetMemoryLimit(300 * 1024 * 1024)
 	// Initialize brand/executable name early so help text and examples constructed during init
 	// can use the configured executable name.
 	//

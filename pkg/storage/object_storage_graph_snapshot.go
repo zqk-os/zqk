@@ -101,7 +101,7 @@ func (g *GraphObjectStorage) ImportSnapshot(ctx context.Context, secCtx *pkgctx.
 			})
 			if err != nil {
 				if isGraphRetryable(err) {
-					logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.ImportSnapshot UpdateNode", err).Log()
+					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.ImportSnapshot UpdateNode", err).Log()
 				}
 				return errfmt.Newf("failed to import node %s", id).Wrap(err)
 			}

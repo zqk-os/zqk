@@ -3,6 +3,7 @@ package observer
 import (
 	"context"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -162,7 +163,7 @@ func spawnExtractWorkers(
 				p := atomic.AddInt32(&processed, 1)
 				process.TouchMeaningfulActivity()
 				if p%50 == 0 || p == total {
-					logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("Extracting AST: %d/%d files", p, total)).Log()
+					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("Extracting AST: %d/%d files", p, total)).Log()
 				}
 				return nil
 			})

@@ -45,7 +45,11 @@ This is a test document for integration testing of docman-sync command.
 	if err != nil {
 		t.Fatalf("failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(oldDir)
+	defer func() {
+		if err := fileutil.Chdir(oldDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(projectRoot); err != nil {
 		t.Fatalf("failed to change to project root: %v", err)
@@ -111,7 +115,11 @@ This is a test document for dry-run testing.
 	if err != nil {
 		t.Fatalf("failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(oldDir)
+	defer func() {
+		if err := fileutil.Chdir(oldDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(projectRoot); err != nil {
 		t.Fatalf("failed to change to project root: %v", err)
@@ -177,7 +185,11 @@ This is a test document for check-only testing.
 	if err != nil {
 		t.Fatalf("failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(oldDir)
+	defer func() {
+		if err := fileutil.Chdir(oldDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(projectRoot); err != nil {
 		t.Fatalf("failed to change to project root: %v", err)

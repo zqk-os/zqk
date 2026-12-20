@@ -150,7 +150,7 @@ func getIOQueueStateChangeEventCallback() IOQueueStateChangeEventCallback {
 // cancelled upon command completion.
 func GetGlobalIOQueueManager(ctx context.Context) *IOQueueManager {
 	globalIOQueueOnce.Do(func() {
-		daemonCtx, cancel := context.WithCancel(context.Background())
+		daemonCtx, cancel := context.WithCancel(context.Background()) //nolint:gosec // G118: cancellation function is stored on the owner and called during shutdown
 		globalIOQueueManager = &IOQueueManager{
 			queues:   make([]*ioQueue, 0),
 			config:   DefaultIOQueueConfig(),

@@ -24,7 +24,7 @@ Use `./bin/zqk` from the project directory. **Do not** `export ZQK_PROJECT_ROOT`
 
 ```bash
 ./bin/zqk system init --project-name my-project   # skip if .zqk/ already exists
-./bin/zqk system agent-onboard --format json
+./bin/zqk system agent-onboard --format json --apply
 ./bin/zqk quickstart
 ./bin/zqk mcp install
 ./bin/zqk object list

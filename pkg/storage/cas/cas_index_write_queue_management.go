@@ -42,7 +42,7 @@ func (q *ListingIndexWriteQueue) updateQueueDependencies(queue *indexQueue, cas 
 		}
 		return nil
 	}); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToUpdateCasIndexQueueForKindStrValN, queue.kind, err), nil).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToUpdateCasIndexQueueForKindStrValN, queue.kind, err), nil).Log()
 	}
 	// Lock-free updates using atomic.Value
 	if projectRoot := q.GetProjectRoot(); projectRoot != emptyValue {
@@ -64,7 +64,7 @@ func (q *ListingIndexWriteQueue) getOrCreateQueue(kind string, cas *filecas.Cont
 		exists = ok
 		return nil
 	}); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToGetCasIndexQueueForKindStrValN, kind, err), nil).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToGetCasIndexQueueForKindStrValN, kind, err), nil).Log()
 	}
 
 	if exists && q.canReuseQueue(queue) {

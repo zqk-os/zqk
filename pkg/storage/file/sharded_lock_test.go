@@ -69,7 +69,7 @@ func TestShardedFileLock_BLI_STORAGE_SHARDED_LOCK_001(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected shard lock acquisition for BLI-STORAGE-SHARDED-LOCK-001: %v", err)
 	}
-	defer handle.Release()
+	defer func() { _ = handle.Release() }()
 
 	if !handle.IsLocked() {
 		t.Fatalf("expected handle to be actively locked")

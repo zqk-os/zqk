@@ -28,7 +28,7 @@ func TestServer_CSRFOriginHostContentTypeAndIdentityGuards_Issue1965(t *testing.
 	h := srv.Handler()
 
 	// 1. Cross-site Origin rejected with 403
-	req := httptest.NewRequest(http.MethodPost, pathFeedSteer, bytes.NewBufferString(`{"message":"x"}`))
+	req := newLoopbackRequest(http.MethodPost, pathFeedSteer, bytes.NewBufferString(`{"message":"x"}`))
 	req.Header.Set("Origin", "http://evil.example")
 	req.Header.Set("Content-Type", "text/plain")
 	req.Header.Set("Authorization", "Bearer test-token")
@@ -39,7 +39,7 @@ func TestServer_CSRFOriginHostContentTypeAndIdentityGuards_Issue1965(t *testing.
 	}
 
 	// 2. DNS-rebinding non-loopback Host rejected with 403
-	req = httptest.NewRequest(http.MethodPost, pathFeedSteer, bytes.NewBufferString(`{"message":"x"}`))
+	req = newLoopbackRequest(http.MethodPost, pathFeedSteer, bytes.NewBufferString(`{"message":"x"}`))
 	req.Host = "evil.example:8787"
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer test-token")
@@ -50,7 +50,7 @@ func TestServer_CSRFOriginHostContentTypeAndIdentityGuards_Issue1965(t *testing.
 	}
 
 	// 3. text/plain Content-Type rejected with 415
-	req = httptest.NewRequest(http.MethodPost, pathFeedSteer, bytes.NewBufferString(`{"message":"x"}`))
+	req = newLoopbackRequest(http.MethodPost, pathFeedSteer, bytes.NewBufferString(`{"message":"x"}`))
 	req.Header.Set("Content-Type", "text/plain")
 	req.Header.Set("Authorization", "Bearer test-token")
 	rr = httptest.NewRecorder()
@@ -60,7 +60,7 @@ func TestServer_CSRFOriginHostContentTypeAndIdentityGuards_Issue1965(t *testing.
 	}
 
 	// 4. Reserved kernel/operator caller identity rejected with 400
-	req = httptest.NewRequest(http.MethodPost, pathFeedSteer, bytes.NewBufferString(`{"message":"spoof","agent_id":"kernel"}`))
+	req = newLoopbackRequest(http.MethodPost, pathFeedSteer, bytes.NewBufferString(`{"message":"spoof","agent_id":"kernel"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer test-token")
 	rr = httptest.NewRecorder()
@@ -70,7 +70,7 @@ func TestServer_CSRFOriginHostContentTypeAndIdentityGuards_Issue1965(t *testing.
 	}
 
 	// 5. Mismatched feed_id rejected with 409 before appending
-	req = httptest.NewRequest(http.MethodPost, pathFeedSteer, bytes.NewBufferString(`{"message":"wrong feed","feed_id":"nonexistent"}`))
+	req = newLoopbackRequest(http.MethodPost, pathFeedSteer, bytes.NewBufferString(`{"message":"wrong feed","feed_id":"nonexistent"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer test-token")
 	rr = httptest.NewRecorder()

@@ -411,7 +411,7 @@ func RemoveOrphanCASHashFileSync(filePath string, keeperHash ...string) error {
 		if fileutil.IsNotExist(err) {
 			// Original already gone; maybe already renamed on a prior run
 			if rmErr := fileutil.RemoveFile(tmpPath); rmErr != nil && !fileutil.IsNotExist(rmErr) {
-				logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToRemoveTmpOrphanFileStrValN, tmpPath, rmErr), nil).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToRemoveTmpOrphanFileStrValN, tmpPath, rmErr), nil).Log()
 			}
 			return nil
 		}
@@ -427,10 +427,10 @@ func RemoveOrphanCASHashFileSync(filePath string, keeperHash ...string) error {
 	dir := filepath.Dir(filePath)
 	if dirFD, err := fileutil.Open(dir); err == nil {
 		if syncErr := dirFD.Sync(); syncErr != nil {
-			logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToSyncDirStrAfterOrphanRemovalValN, dir, syncErr), nil).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToSyncDirStrAfterOrphanRemovalValN, dir, syncErr), nil).Log()
 		}
 		if closeErr := dirFD.Close(); closeErr != nil {
-			logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToCloseDirStrAfterOrphanRemovalValN, dir, closeErr), nil).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToCloseDirStrAfterOrphanRemovalValN, dir, closeErr), nil).Log()
 		}
 	}
 	return nil

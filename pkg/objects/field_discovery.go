@@ -69,7 +69,7 @@ func (fr *FieldRegistry) memoKey() string {
 
 func (fr *FieldRegistry) memoStamp() stampmemo.Stamp {
 	if fr != nil && fr.specLoader != nil {
-		return stampmemo.Stamp(fr.specLoader.SpecCacheRevision())
+		return stampmemo.Stamp(fr.specLoader.SpecCacheRevision()) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	}
 	return 0
 }

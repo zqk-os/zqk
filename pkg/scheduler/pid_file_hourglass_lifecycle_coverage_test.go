@@ -23,7 +23,7 @@ func TestExtended_PIDFile_DeepLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create temp dir: %v", err)
 	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
+	defer func() { _ = fileutil.RemoveAll(tmpDir) }()
 
 	// 1. Initially no PID file
 	pid, err := readPIDFile(tmpDir)
@@ -130,12 +130,12 @@ func TestExtended_Hourglass_DeepCoverage(t *testing.T) {
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 	sp, err := storagepkg.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	defer func() {
 		_ = sp.Shutdown(context.Background())
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 	}()
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))

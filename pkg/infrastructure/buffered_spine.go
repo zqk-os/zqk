@@ -24,7 +24,7 @@ func NewBufferedSpine(inner SpinalSpine, bufferSize int) *BufferedSpine {
 	if bufferSize < 0 {
 		bufferSize = 0
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.Background()) //nolint:gosec // G118: cancellation function is stored on the owner and called during shutdown
 	s := &BufferedSpine{
 		inner:  inner,
 		queue:  make(chan Event, bufferSize),

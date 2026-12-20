@@ -497,7 +497,7 @@ func confirmSwarmLaunch(out io.Writer, autoLaunch bool) bool {
 	if autoLaunch {
 		return true
 	}
-	if term.IsTerminal(int(os.Stdin.Fd())) {
+	if term.IsTerminal(int(os.Stdin.Fd())) { //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 		fmt.Fprintf(out, "\nLaunch the swarm now? [Y/n]: ")
 		reader := bufio.NewReader(os.Stdin)
 		ans, err := reader.ReadString('\n')

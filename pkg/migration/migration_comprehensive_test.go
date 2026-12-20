@@ -861,7 +861,9 @@ func TestExecutor_ExecuteStep_AllTypes(t *testing.T) {
 
 func TestLifecycleMigration_MigrateFile_ForceAndErrors(t *testing.T) {
 	tmpDir := t.TempDir()
-	paths.EnsureProcessAndObjectSpecsLayout(tmpDir)
+	if err := paths.EnsureProcessAndObjectSpecsLayout(tmpDir); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	fs, err := storage.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
 		t.Fatalf("failed to create storage: %v", err)

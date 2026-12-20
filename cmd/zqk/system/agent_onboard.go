@@ -36,6 +36,10 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 			return errfmt.Errorf("project root not found")
 		}
 		dryRun, _ := cmd.Flags().GetBool("dry-run")
+		apply, _ := cmd.Flags().GetBool("apply")
+		if !apply {
+			dryRun = true
+		}
 		detectOnly, _ := cmd.Flags().GetBool("detect-only")
 		skipSeat, _ := cmd.Flags().GetBool("skip-seat")
 		skipPrime, _ := cmd.Flags().GetBool("skip-prime")

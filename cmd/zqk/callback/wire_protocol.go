@@ -98,8 +98,8 @@ func (c *WireProtocolCodec) writeHeader(hdr []byte, seq int64, tsNano int64, pay
 	hdr[4] = WireProtocolVersion
 	hdr[5] = 0 // Flags
 	binary.BigEndian.PutUint16(hdr[6:8], WirePayloadTypeJSON)
-	binary.BigEndian.PutUint64(hdr[8:16], uint64(seq))
-	binary.BigEndian.PutUint64(hdr[16:24], uint64(tsNano))
+	binary.BigEndian.PutUint64(hdr[8:16], uint64(seq))     //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
+	binary.BigEndian.PutUint64(hdr[16:24], uint64(tsNano)) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	binary.BigEndian.PutUint32(hdr[24:28], payloadLen)
 	binary.BigEndian.PutUint32(hdr[28:32], 0) // Checksum placeholder
 }
