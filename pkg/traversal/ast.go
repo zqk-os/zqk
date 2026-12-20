@@ -35,14 +35,15 @@ type PathPattern struct {
 type ComparisonOp string
 
 const (
-	OpEq       ComparisonOp = "="
-	OpNotEq    ComparisonOp = "!="
-	OpLt       ComparisonOp = "<"
-	OpLte      ComparisonOp = "<="
-	OpGt       ComparisonOp = ">"
-	OpGte      ComparisonOp = ">="
-	OpContains ComparisonOp = "CONTAINS"
-	OpIn       ComparisonOp = "IN"
+	OpEq         ComparisonOp = "="
+	OpNotEq      ComparisonOp = "!="
+	OpLt         ComparisonOp = "<"
+	OpLte        ComparisonOp = "<="
+	OpGt         ComparisonOp = ">"
+	OpGte        ComparisonOp = ">="
+	OpContains   ComparisonOp = "CONTAINS"
+	OpIn         ComparisonOp = "IN"
+	OpStartsWith ComparisonOp = "STARTS WITH"
 )
 
 // PropertyRef references variable.field.
@@ -88,14 +89,22 @@ type ExistsExpr struct {
 
 func (ExistsExpr) isExpr() {}
 
+// CaseExpr evaluates CASE WHEN predicate THEN else ELSE.
+type CaseExpr struct {
+	When Expr `json:"when"`
+	Then any  `json:"then"`
+	Else any  `json:"else,omitempty"`
+}
+
 // ProjectionItem represents an element in the RETURN clause.
 type ProjectionItem struct {
-	Expression string `json:"expression"`
-	Alias      string `json:"alias,omitempty"`
-	Distinct   bool   `json:"distinct,omitempty"`
-	Aggregate  string `json:"aggregate,omitempty"` // COUNT, COLLECT, MIN, MAX
-	Variable   string `json:"variable,omitempty"`
-	Property   string `json:"property,omitempty"`
+	Expression string    `json:"expression"`
+	Alias      string    `json:"alias,omitempty"`
+	Distinct   bool      `json:"distinct,omitempty"`
+	Aggregate  string    `json:"aggregate,omitempty"` // COUNT, COLLECT, MIN, MAX
+	Variable   string    `json:"variable,omitempty"`
+	Property   string    `json:"property,omitempty"`
+	Case       *CaseExpr `json:"case,omitempty"`
 }
 
 // OrderByItem represents an ordering specification.
@@ -104,10 +113,17 @@ type OrderByItem struct {
 	Direction string `json:"direction"` // "ASC" or "DESC"
 }
 
+// UnwindClause binds each list element to a variable.
+type UnwindClause struct {
+	List     []any  `json:"list"`
+	Variable string `json:"variable"`
+}
+
 // QueryAST represents the complete parsed ZPARQL query conforming to SPEC-ZPARQL-GRAPH-TRAVERSAL-GRAMMAR.
 type QueryAST struct {
 	Version          string           `json:"version"`
 	Type             string           `json:"type"`
+	Unwind           *UnwindClause    `json:"unwind,omitempty"`
 	Patterns         []PathPattern    `json:"patterns"`
 	OptionalPatterns []PathPattern    `json:"optional_patterns,omitempty"`
 	Where            Expr             `json:"where,omitempty"`

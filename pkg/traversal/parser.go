@@ -18,6 +18,16 @@ const (
 	ErrCodeZPARQLUndefinedProjection  = "ERR_ZPARQL_UNDEFINED_PROJECTION"
 )
 
+const (
+	keywordStarts = "STARTS"
+	keywordWith   = "WITH"
+	keywordCase   = "CASE"
+	keywordWhen   = "WHEN"
+	keywordThen   = "THEN"
+	keywordElse   = "ELSE"
+	keywordEnd    = "END"
+)
+
 // TokenType represents lexical token types for ZPARQL.
 type TokenType int
 
@@ -64,6 +74,7 @@ const (
 	TokenOffset
 	TokenSkip
 	TokenUnion
+	TokenUnwind
 	TokenAnd
 	TokenOr
 	TokenNot
@@ -75,6 +86,11 @@ const (
 	TokenMin
 	TokenMax
 	TokenAs
+	TokenCase
+	TokenWhen
+	TokenThen
+	TokenElse
+	TokenEnd
 )
 
 // Token represents a lexical token with source position.
@@ -360,7 +376,7 @@ func (l *Lexer) scanIdent() (Token, error) {
 		tokenType = TokenWhere
 	case "RETURN":
 		tokenType = TokenReturn
-	case "WITH":
+	case keywordWith:
 		tokenType = TokenWith
 	case "DISTINCT":
 		tokenType = TokenDistinct
@@ -379,6 +395,8 @@ func (l *Lexer) scanIdent() (Token, error) {
 		tokenType = TokenSkip
 	case "UNION":
 		tokenType = TokenUnion
+	case "UNWIND":
+		tokenType = TokenUnwind
 	case "AND":
 		tokenType = TokenAnd
 	case "OR":
@@ -401,6 +419,16 @@ func (l *Lexer) scanIdent() (Token, error) {
 		tokenType = TokenMax
 	case "AS":
 		tokenType = TokenAs
+	case keywordCase:
+		tokenType = TokenCase
+	case keywordWhen:
+		tokenType = TokenWhen
+	case keywordThen:
+		tokenType = TokenThen
+	case keywordElse:
+		tokenType = TokenElse
+	case keywordEnd:
+		tokenType = TokenEnd
 	case "TRUE", "FALSE":
 		tokenType = TokenBool
 	case "NULL":
@@ -471,7 +499,13 @@ func (p *Parser) expect(tt TokenType, expectedDesc string) (Token, error) {
 
 // Parse parses the entire ZPARQL query.
 func (p *Parser) Parse() (*QueryAST, error) {
-	ast, err := p.parseMatchQuery()
+	var ast *QueryAST
+	var err error
+	if p.current().Type == TokenUnwind {
+		ast, err = p.parseUnwindQuery()
+	} else {
+		ast, err = p.parseMatchQuery()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -490,6 +524,54 @@ func (p *Parser) Parse() (*QueryAST, error) {
 			ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)
 	}
 
+	return ast, nil
+}
+
+func (p *Parser) parseUnwindQuery() (*QueryAST, error) {
+	p.boundVars = make(map[string]bool)
+	p.advance() // consume UNWIND
+	listVal, err := p.parseLiteralValue()
+	if err != nil {
+		return nil, err
+	}
+	list, ok := listVal.([]any)
+	if !ok {
+		cur := p.current()
+		return nil, fmt.Errorf("%s: line %d, column %d: UNWIND requires a list literal",
+			ErrCodeZPARQLSyntaxError, cur.Line, cur.Column)
+	}
+	if len(list) == 0 {
+		cur := p.current()
+		return nil, fmt.Errorf("%s: line %d, column %d: UNWIND requires a non-empty list literal",
+			ErrCodeZPARQLSyntaxError, cur.Line, cur.Column)
+	}
+	if _, err := p.expect(TokenAs, "AS after UNWIND list"); err != nil {
+		return nil, err
+	}
+	varTok, err := p.expect(TokenIdent, "variable name after AS")
+	if err != nil {
+		return nil, err
+	}
+	p.boundVars[varTok.Value] = true
+
+	ast := &QueryAST{
+		Version: "1.0.0",
+		Type:    "ZPARQLQuery",
+		Unwind: &UnwindClause{
+			List:     list,
+			Variable: varTok.Value,
+		},
+		Patterns: make([]PathPattern, 0),
+		Returns:  make([]ProjectionItem, 0),
+	}
+
+	if p.current().Type != TokenReturn {
+		return nil, fmt.Errorf("%s: line %d, column %d: expected RETURN clause, found %q",
+			ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)
+	}
+	if err := p.parseReturnClause(ast); err != nil {
+		return nil, err
+	}
 	return ast, nil
 }
 
@@ -562,12 +644,19 @@ func (p *Parser) parseMatchQuery() (*QueryAST, error) {
 		return nil, err
 	}
 
-	// Mandatory RETURN clause
+	if err := p.parseReturnClause(ast); err != nil {
+		return nil, err
+	}
+
+	return ast, nil
+}
+
+func (p *Parser) parseReturnClause(ast *QueryAST) error {
 	if p.current().Type != TokenReturn {
-		return nil, fmt.Errorf("%s: line %d, column %d: expected RETURN clause, found %q",
+		return fmt.Errorf("%s: line %d, column %d: expected RETURN clause, found %q",
 			ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)
 	}
-	p.advance() // consume RETURN
+	p.advance()
 
 	distinctAll := false
 	if p.current().Type == TokenDistinct {
@@ -575,11 +664,10 @@ func (p *Parser) parseMatchQuery() (*QueryAST, error) {
 		p.advance()
 	}
 
-	// Parse projection items
 	for {
 		proj, err := p.parseProjectionItem()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if distinctAll {
 			proj.Distinct = true
@@ -593,7 +681,6 @@ func (p *Parser) parseMatchQuery() (*QueryAST, error) {
 		break
 	}
 
-	// Optional ORDER BY clause
 	if p.current().Type == TokenOrderBy {
 		p.advance()
 		if strings.ToUpper(p.current().Value) == "BY" {
@@ -602,7 +689,7 @@ func (p *Parser) parseMatchQuery() (*QueryAST, error) {
 		for {
 			orderItem, err := p.parseOrderByItem()
 			if err != nil {
-				return nil, err
+				return err
 			}
 			ast.OrderBy = append(ast.OrderBy, orderItem)
 			if p.current().Type == TokenComma {
@@ -613,26 +700,21 @@ func (p *Parser) parseMatchQuery() (*QueryAST, error) {
 		}
 	}
 
-	// Optional LIMIT and OFFSET in either order
 	if err := p.parseOptionalLimit(ast); err != nil {
-		return nil, err
+		return err
 	}
 
 	if err := p.parseOptionalOffset(ast); err != nil {
-		return nil, err
+		return err
 	}
 
 	if ast.Limit == 0 {
 		if err := p.parseOptionalLimit(ast); err != nil {
-			return nil, err
+			return err
 		}
 	}
 
-	if err := p.validateBoundProjections(ast); err != nil {
-		return nil, err
-	}
-
-	return ast, nil
+	return p.validateBoundProjections(ast)
 }
 
 func (p *Parser) parseOptionalWhere(ast *QueryAST) error {
@@ -723,11 +805,42 @@ func (p *Parser) parseProjectionList() ([]ProjectionItem, error) {
 
 func (p *Parser) validateBoundProjections(ast *QueryAST) error {
 	for _, ret := range ast.Returns {
+		if ret.Case != nil {
+			if err := p.validateCaseBound(ret.Case); err != nil {
+				return err
+			}
+			continue
+		}
 		checkVar := ret.Variable
 		if checkVar != "" && !p.boundVars[checkVar] {
 			return fmt.Errorf("%s: variable %q in RETURN was never bound in MATCH",
 				ErrCodeZPARQLUndefinedProjection, checkVar)
 		}
+	}
+	return nil
+}
+
+func (p *Parser) validateCaseBound(c *CaseExpr) error {
+	if c == nil || c.When == nil {
+		return nil
+	}
+	return p.validateExprBound(c.When)
+}
+
+func (p *Parser) validateExprBound(expr Expr) error {
+	switch x := expr.(type) {
+	case ComparisonExpr:
+		if x.Property.Variable != "" && !p.boundVars[x.Property.Variable] {
+			return fmt.Errorf("%s: variable %q in RETURN was never bound in MATCH",
+				ErrCodeZPARQLUndefinedProjection, x.Property.Variable)
+		}
+	case LogicalExpr:
+		if err := p.validateExprBound(x.Left); err != nil {
+			return err
+		}
+		return p.validateExprBound(x.Right)
+	case NotExpr:
+		return p.validateExprBound(x.Inner)
 	}
 	return nil
 }
@@ -1065,32 +1178,49 @@ func (p *Parser) parsePredicate() (Expr, error) {
 
 	opTok := p.current()
 	var op ComparisonOp
-	switch opTok.Type {
-	case TokenEq:
-		op = OpEq
-	case TokenNotEq:
-		op = OpNotEq
-	case TokenLt:
-		op = OpLt
-	case TokenLte:
-		op = OpLte
-	case TokenGt:
-		op = OpGt
-	case TokenGte:
-		op = OpGte
-	case TokenContains:
-		op = OpContains
-	case TokenIn:
-		op = OpIn
-	default:
-		return nil, fmt.Errorf("%s: line %d, column %d: expected comparison operator, got %q",
-			ErrCodeZPARQLSyntaxError, opTok.Line, opTok.Column, opTok.Value)
+	if opTok.Type == TokenIdent && strings.EqualFold(opTok.Value, keywordStarts) {
+		p.advance()
+		withTok := p.current()
+		if withTok.Type != TokenWith {
+			return nil, fmt.Errorf("%s: line %d, column %d: expected %s after %s, got %q",
+				ErrCodeZPARQLSyntaxError, withTok.Line, withTok.Column, keywordWith, keywordStarts, withTok.Value)
+		}
+		op = OpStartsWith
+		p.advance()
+	} else {
+		switch opTok.Type {
+		case TokenEq:
+			op = OpEq
+		case TokenNotEq:
+			op = OpNotEq
+		case TokenLt:
+			op = OpLt
+		case TokenLte:
+			op = OpLte
+		case TokenGt:
+			op = OpGt
+		case TokenGte:
+			op = OpGte
+		case TokenContains:
+			op = OpContains
+		case TokenIn:
+			op = OpIn
+		default:
+			return nil, fmt.Errorf("%s: line %d, column %d: expected comparison operator, got %q",
+				ErrCodeZPARQLSyntaxError, opTok.Line, opTok.Column, opTok.Value)
+		}
+		p.advance()
 	}
-	p.advance()
 
 	val, err := p.parseLiteralValue()
 	if err != nil {
 		return nil, err
+	}
+	if op == OpStartsWith {
+		if _, ok := val.(string); !ok {
+			return nil, fmt.Errorf("%s: line %d, column %d: %s requires a string prefix, got %T",
+				ErrCodeZPARQLSyntaxError, opTok.Line, opTok.Column, OpStartsWith, val)
+		}
 	}
 
 	return ComparisonExpr{
@@ -1172,6 +1302,24 @@ func (p *Parser) parseLiteralValue() (any, error) {
 func (p *Parser) parseProjectionItem() (ProjectionItem, error) {
 	item := ProjectionItem{}
 
+	if p.current().Type == TokenCase {
+		caseExpr, err := p.parseCaseExpr()
+		if err != nil {
+			return item, err
+		}
+		item.Case = caseExpr
+		item.Expression = keywordCase
+		if p.current().Type == TokenAs {
+			p.advance()
+			aliasTok, err := p.expect(TokenIdent, "alias name after AS")
+			if err != nil {
+				return item, err
+			}
+			item.Alias = aliasTok.Value
+		}
+		return item, nil
+	}
+
 	// Check if aggregate function
 	cur := p.current()
 	if cur.Type == TokenCount || cur.Type == TokenCollect || cur.Type == TokenMin || cur.Type == TokenMax {
@@ -1232,6 +1380,38 @@ func (p *Parser) parseProjectionItem() (ProjectionItem, error) {
 	}
 
 	return item, nil
+}
+
+func (p *Parser) parseCaseExpr() (*CaseExpr, error) {
+	if _, err := p.expect(TokenCase, keywordCase); err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(TokenWhen, keywordWhen+" after "+keywordCase); err != nil {
+		return nil, err
+	}
+	when, err := p.parseBooleanExpr()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(TokenThen, keywordThen+" after "+keywordWhen); err != nil {
+		return nil, err
+	}
+	thenVal, err := p.parseLiteralValue()
+	if err != nil {
+		return nil, err
+	}
+	var elseVal any
+	if p.current().Type == TokenElse {
+		p.advance()
+		elseVal, err = p.parseLiteralValue()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if _, err := p.expect(TokenEnd, keywordEnd+" to close "+keywordCase); err != nil {
+		return nil, err
+	}
+	return &CaseExpr{When: when, Then: thenVal, Else: elseVal}, nil
 }
 
 func (p *Parser) parseOrderByItem() (OrderByItem, error) {
