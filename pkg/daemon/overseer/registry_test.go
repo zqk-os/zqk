@@ -488,3 +488,31 @@ func TestRegistry_ConcurrentSave_UniqueTempFiles(t *testing.T) {
 		assert.Equal(t, "registry.json", entry.Name(), "unexpected leftover temp file %s", entry.Name())
 	}
 }
+
+func TestRegistryLoad_DropsBareAccountAPIKeyFromStoredDaemonEnv(t *testing.T) {
+	tempDir := t.TempDir()
+	regPath := filepath.Join(tempDir, "registry.json")
+	stored := `{
+  "daemons": {
+    "privileged-writer": {
+      "name": "privileged-writer",
+      "description": "writer",
+      "command": ["object", "daemon"],
+      "desired_state": "enabled",
+      "restart_policy": "always",
+      "max_restarts": 10,
+      "env": {
+        "ZQK_IS_DAEMON": "1",
+        "ZQK_API_KEY": "ACC-SYSTEM"
+      }
+    }
+  }
+}`
+	require.NoError(t, fileutil.WriteFile(regPath, []byte(stored), 0o600))
+	reg := overseer.NewRegistry(regPath)
+	require.NoError(t, reg.Load())
+	spec, ok := reg.Get("privileged-writer")
+	require.True(t, ok)
+	_, hasKey := spec.Env["ZQK_API_KEY"]
+	assert.False(t, hasKey, "stored bare ACC-* API keys must be dropped so daemon auth can use signed credentials")
+}

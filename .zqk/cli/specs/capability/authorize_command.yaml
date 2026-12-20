@@ -20,3 +20,6 @@ help:
     - comment: "Forbidden demo capability (typed denial)"
       command: "%s capability authorize --name demo:forbidden --agent-id stranger"
 common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

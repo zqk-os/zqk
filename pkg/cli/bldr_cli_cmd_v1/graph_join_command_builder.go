@@ -13,8 +13,10 @@ func NewGraphJoinCommandBuilder() *cobra.Command {
 	builder.WithShort("Join a node or agent into an existing federation or mesh network")
 	help := clipkg.DynamicHelpBuilder("Join a node or agent into an existing federation or mesh network")
 	help.WithDescriptionLines("Connect and register the local node or agent workspace into an existing")
-	help.WithDescriptionLines("federated swarm or distributed mesh network.")
+	help.WithDescriptionLines("federated swarm or distributed mesh network using the target peer's MCP URL.")
+	help.AddExample("Join a peer kernel by URL", "%s join http://peer-1.mesh/mcp --alias peer-1")
 	builder.WithHelpBuilder(help)
+	builder.WithArgs(cobra.ExactArgs(1))
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
 	return cmd

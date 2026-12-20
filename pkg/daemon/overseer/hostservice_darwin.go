@@ -145,61 +145,10 @@ func InstallOverseerLaunchAgent(projectRoot, binaryPath string) (*LaunchAgentSta
 		}
 	}
 
-	home, _ := fileutil.UserHomeDir()
-	envPath := zqkenv.OSPath().Get()
-	if envPath == "" {
-		envPath = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-	}
-
 	logsDir := filepath.Join(absRoot, paths.ProjectDataDir, paths.LogsDir)
 	_ = fileutil.MkdirAll(logsDir, paths.DirPerm755)
 
-	stdoutLog := filepath.Join(logsDir, "overseer.launchd.out")
-	stderrLog := filepath.Join(logsDir, "overseer.launchd.err")
-
-	plistBody := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>%s</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>%s</string>
-    <string>daemon</string>
-    <string>run</string>
-    <string>--timeout</string>
-    <string>0</string>
-  </array>
-  <key>WorkingDirectory</key>
-  <string>%s</string>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>HOME</key>
-    <string>%s</string>
-    <key>PATH</key>
-    <string>%s</string>
-    <key>ZQK_PROJECT_ROOT</key>
-    <string>%s</string>
-    <key>ZQK_IS_DAEMON</key>
-    <string>1</string>
-    <key>ZQK_API_KEY</key>
-    <string>ACC-SYSTEM</string>
-  </dict>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>KeepAlive</key>
-  <dict>
-    <key>SuccessfulExit</key>
-    <false/>
-  </dict>
-  <key>StandardOutPath</key>
-  <string>%s</string>
-  <key>StandardErrorPath</key>
-  <string>%s</string>
-</dict>
-</plist>
-`, label, bin, absRoot, home, envPath, absRoot, stdoutLog, stderrLog)
+	plistBody := overseerLaunchdPlistBody(absRoot, bin)
 
 	plistPath := filepath.Join(dir, label+".plist")
 	if err := fileutil.WriteFile(plistPath, []byte(plistBody), paths.FilePerm600); err != nil {
@@ -289,4 +238,61 @@ func StatusOverseerLaunchAgentForRoot(projectRoot string) (*LaunchAgentStatus, e
 	}
 
 	return st, nil
+}
+
+// overseerLaunchdPlistBody renders the project-scoped overseer LaunchAgent.
+// Daemons authenticate via signed credentials; ZQK_API_KEY is omitted so a bare
+// ACC-* value cannot fail closed every scheduler job.
+func overseerLaunchdPlistBody(absRoot, bin string) string {
+	label := OverseerUnitLabel(absRoot)
+	home, _ := fileutil.UserHomeDir()
+	envPath := zqkenv.OSPath().Get()
+	if envPath == "" {
+		envPath = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	}
+	logsDir := filepath.Join(absRoot, paths.ProjectDataDir, paths.LogsDir)
+	stdoutLog := filepath.Join(logsDir, "overseer.launchd.out")
+	stderrLog := filepath.Join(logsDir, "overseer.launchd.err")
+
+	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>%s</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>%s</string>
+    <string>daemon</string>
+    <string>run</string>
+    <string>--timeout</string>
+    <string>0</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>%s</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>%s</string>
+    <key>PATH</key>
+    <string>%s</string>
+    <key>ZQK_PROJECT_ROOT</key>
+    <string>%s</string>
+    <key>ZQK_IS_DAEMON</key>
+    <string>1</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>%s</string>
+  <key>StandardErrorPath</key>
+  <string>%s</string>
+</dict>
+</plist>
+`, label, bin, absRoot, home, envPath, absRoot, stdoutLog, stderrLog)
 }

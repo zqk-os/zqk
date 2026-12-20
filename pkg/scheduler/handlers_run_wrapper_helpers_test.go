@@ -341,3 +341,29 @@ func TestRunWrapperExecute_InjectsZqkBinIntoSubprocessEnv(t *testing.T) {
 		t.Fatalf("subprocess saw ZQK_BIN=%q, want %q", string(gotBytes), wantExe)
 	}
 }
+
+func TestDropBareAccountAPIKey(t *testing.T) {
+	t.Parallel()
+	apiKey := zqkenv.APIKey().Name()
+	env := []string{
+		"PATH=/usr/bin",
+		apiKey + "=ACC-SYSTEM",
+		"ZQK_IS_DAEMON=1",
+	}
+	got := dropBareAccountAPIKey(env)
+	for _, entry := range got {
+		if strings.HasPrefix(entry, apiKey+"=") {
+			t.Fatalf("bare account API key must be dropped, got %q", entry)
+		}
+	}
+	keptIssued := dropBareAccountAPIKey([]string{apiKey + "=zqk_ak_example", "PATH=/usr/bin"})
+	foundIssued := false
+	for _, entry := range keptIssued {
+		if entry == apiKey+"=zqk_ak_example" {
+			foundIssued = true
+		}
+	}
+	if !foundIssued {
+		t.Fatal("issued API keys must be preserved")
+	}
+}

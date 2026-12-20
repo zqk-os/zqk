@@ -10,7 +10,7 @@ import (
 
 // NewObjectRequirementsCommandBuilder creates a new object_requirements command
 func NewObjectRequirementsCommandBuilder() *cobra.Command {
-	builder := clipkg.NewCommandBuilder("requirements")
+	builder := clipkg.NewCommandBuilder("requirements <id>")
 	builder.WithShort("Inspect all unmet lifecycle, schema, and readiness guards for a target status")
 	help := clipkg.DynamicHelpBuilder("Inspect all unmet lifecycle, schema, and readiness guards for a target status")
 	help.WithDescriptionLines("Evaluates all unmet preconditions, schema required fields, composed integrity guards,")
@@ -30,6 +30,5 @@ func NewObjectRequirementsCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("to", "", "", "Target lifecycle status (e.g. planned, active, in_progress, validated, complete) or pseudo-status shovel-ready")
 	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
 	cmd := builder.Build()
-	cmd.Use = "requirements <id>"
 	return cmd
 }

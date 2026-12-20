@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
-	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/testkit"
@@ -152,14 +152,11 @@ func TestExtended_CapOrchestrator_DeepCoverage(t *testing.T) {
 	// 1. prepareCmd
 	cmd := testkit.ManagedCommand(t, ctx, "echo", "hello")
 	cmd = handler.prepareCmd(cmd)
-	foundSysAccount := false
+	apiKeyPrefix := "ZQK_API_KEY="
 	for _, env := range cmd.Env {
-		if env == "ZQK_API_KEY="+objects.DefaultSystemAccountID {
-			foundSysAccount = true
+		if strings.HasPrefix(env, apiKeyPrefix) {
+			t.Errorf("prepareCmd must not inject %s; bare account IDs are rejected fail-closed, got %q", apiKeyPrefix, env)
 		}
-	}
-	if !foundSysAccount {
-		t.Errorf("expected default system account in cmd env")
 	}
 
 	// 2. buildAgentProvider and buildHumanProvider with escalation config

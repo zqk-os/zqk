@@ -10,9 +10,10 @@ import (
 // NewSystemGitQueryCommandBuilder creates a new system_git_query command
 func NewSystemGitQueryCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("query [work-item-id]")
-	builder.WithShort("Query code changes for a work item")
-	help := clipkg.DynamicHelpBuilder("Query code changes for a work item")
-	help.WithDescriptionLines("Query code changes (commits and files) linked to a work item.")
+	builder.WithShort("Query code changes for a work item or identity record for a commit")
+	help := clipkg.DynamicHelpBuilder("Query code changes for a work item or identity record for a commit")
+	help.WithDescriptionLines("Query code changes (commits and files) linked to a work item, or look up")
+	help.WithDescriptionLines("the agent identity record and linked kernel objects for a commit SHA.")
 	help.WithDescriptionLines("")
 	help.WithDescriptionLines("  Find commits for backlog item")
 	help.WithDescriptionLines("  zqk system git query BLI-625")
@@ -20,7 +21,10 @@ func NewSystemGitQueryCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("  zqk system git query GOAL-6369")
 	help.WithDescriptionLines("  Find commits for milestone")
 	help.WithDescriptionLines("  zqk system git query MIL-036")
+	help.WithDescriptionLines("  Query identity record and linked objects for a commit")
+	help.WithDescriptionLines("  zqk system git query --commit HEAD -f json")
 	builder.WithHelpBuilder(help)
+	builder.AddStringFlag("commit", "", "", "Commit SHA to look up identity record and linked kernel objects")
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
 	return cmd

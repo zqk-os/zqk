@@ -77,6 +77,9 @@ func NewIdPrefixesConfigBuilder() *IdPrefixesConfigBuilder {
 				"agent_task": []any{
 					"ATK-",
 				},
+				"approval_request": []any{
+					"APR-",
+				},
 				"audit_aggregation_metric": []any{
 					"AAM-",
 					"CJA-",
@@ -203,6 +206,9 @@ func NewIdPrefixesConfigBuilder() *IdPrefixesConfigBuilder {
 				"integrity_manifest": []any{
 					"INT-",
 				},
+				"io_cache": []any{
+					"IOC-",
+				},
 				"keystore_entry": []any{
 					"KEY-",
 				},
@@ -277,6 +283,9 @@ func NewIdPrefixesConfigBuilder() *IdPrefixesConfigBuilder {
 				},
 				"pipeline_execution": []any{
 					"PLX-",
+				},
+				"pipeline_stage": []any{
+					"PLS-",
 				},
 				"policy": []any{
 					"POL-CODE-",
@@ -504,6 +513,7 @@ func NewIdPrefixesConfigBuilder() *IdPrefixesConfigBuilder {
 					"p-plan",
 					"plan",
 					"pp",
+					"pri",
 				},
 				"release": []any{
 					"rel",
@@ -523,6 +533,9 @@ func NewIdPrefixesConfigBuilder() *IdPrefixesConfigBuilder {
 					"router",
 					"shockwave",
 				},
+				"team_configuration": []any{
+					"tcfg",
+				},
 				"template": []any{
 					"tpl",
 					"tmpl",
@@ -531,6 +544,7 @@ func NewIdPrefixesConfigBuilder() *IdPrefixesConfigBuilder {
 					"test",
 					"tc",
 					"testcase",
+					"tst",
 				},
 				"validation_rule": []any{
 					"vrule",

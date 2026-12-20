@@ -31,8 +31,6 @@
 		<string>__ZQK_PROJECT_ROOT__</string>
 		<key>ZQK_IS_DAEMON</key>
 		<string>1</string>
-		<key>ZQK_API_KEY</key>
-		<string>ACC-SYSTEM</string>
 		<key>HOME</key>
 		<string>__HOME__</string>
 		<key>PATH</key>

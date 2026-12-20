@@ -22,6 +22,18 @@
       "type": "string",
       "description": "Long description (can be multi-line YAML string)"
     },
+    "builder_name": {
+      "type": "string",
+      "description": "Override for the generated builder file stem and constructor name when the default stem belongs to another command"
+    },
+    "hidden": {
+      "type": "boolean",
+      "description": "When true, the generated command is hidden from help listings"
+    },
+    "builder_run_e": {
+      "type": "string",
+      "description": "Function in the generated builder package assigned to cmd.RunE"
+    },
     "operation_type": {
       "type": "string",
       "enum": ["create", "read", "update", "delete", "list", "count", "query"],
@@ -36,6 +48,10 @@
         },
         "count": {
           "type": "integer"
+        },
+        "exact": {
+          "type": "integer",
+          "description": "Alias for count when type is exact"
         },
         "min": {
           "type": "integer"
@@ -62,9 +78,14 @@
             "type": "string",
             "maxLength": 1
           },
+          "short": {
+            "type": "string",
+            "maxLength": 1,
+            "description": "Alias for shorthand"
+          },
           "type": {
             "type": "string",
-            "enum": ["string", "bool", "int", "float", "float64", "string_array", "stringSlice", "duration"]
+            "enum": ["string", "bool", "int", "int64", "float", "float64", "string_array", "stringArray", "string_slice", "stringSlice", "duration"]
           },
           "default": {
             "description": "Default value (type depends on flag type)"

@@ -11,7 +11,6 @@ import (
 	"syscall"
 	"time"
 
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/gotestparse"
@@ -698,8 +697,9 @@ func (h *RunWrapperHandler) runWrapperRetryAttempts(ctx context.Context, job *Sc
 		// Pin ZQK_BIN to the scheduler's own executable unless explicitly overridden in job env
 		// so seeded scripts using ZQK="${ZQK_BIN:-zqk}" do not fall back to a stale zqk on PATH.
 		env = ensureEnvHasZqkBin(env, job.EnvironmentVariables, h.projectRoot)
-		// Enforce system authentication for scheduler jobs
-		env = setEnvKeyValue(env, zqkenv.APIKey().Name(), pkgctx.SystemAccountID)
+		// Bare ACC-* values in ZQK_API_KEY are rejected fail-closed. Drop them so
+		// jobs authenticate via signed credentials or an issued key/session token.
+		env = dropBareAccountAPIKey(env)
 		cmd.SetEnv(env)
 
 		// Stream stdout/stderr to files and a small ring buffer (avoids holding full output in memory)

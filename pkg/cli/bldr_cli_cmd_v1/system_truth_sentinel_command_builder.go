@@ -16,7 +16,7 @@ func NewSystemTruthSentinelCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("--once --ids audits listed objects then exits (no WAL daemon).")
 	builder.WithHelpBuilder(help)
 	builder.AddBoolFlag("once", "", false, "Audit --ids then exit (do not watch the WAL)")
-	builder.AddStringArrayFlag("ids", "", "Object ids to audit when --once is set")
+	builder.AddStringSliceFlag("ids", "", "Object ids to audit when --once is set")
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
 	return cmd

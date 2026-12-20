@@ -22,7 +22,7 @@ func NewSystemCheckPolicyCommandBuilder() *cobra.Command {
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.MinimumNArgs(0))
 	builder.AddBoolFlag("all", "", false, "Run all registered policy gates")
-	builder.AddStringArrayFlag("files", "", "List of files to check (defaults to scanning scope or whole repo)")
+	builder.AddStringSliceFlag("files", "", "List of files to check (defaults to scanning scope or whole repo)")
 	builder.AddStringFlag("scope", "", "all", "Scope of files to check: 'all', 'staged', or 'working'")
 	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
 	cmd := builder.Build()
