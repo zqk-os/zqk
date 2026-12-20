@@ -35,7 +35,7 @@ func TestParseZPARQL_UnwindThenMatchBoundaries(t *testing.T) {
 	t.Run("collected match list remains out of scope", func(t *testing.T) {
 		parseUnwindMatchExpectError(t, `UNWIND g.id AS x MATCH (n:goal) RETURN x;`)
 	})
-	t.Run("is not empty remains out of scope", func(t *testing.T) {
-		parseUnwindMatchExpectError(t, `MATCH (n) WHERE n.note IS NOT EMPTY RETURN n.id;`)
+	t.Run("where variable comparison remains out of scope", func(t *testing.T) {
+		parseUnwindMatchExpectError(t, `UNWIND ["GOAL-1"] AS x MATCH (n:goal) WHERE n.id = x RETURN n.id;`)
 	})
 }

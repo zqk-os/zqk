@@ -1281,12 +1281,12 @@ func (p *Parser) parseIsNullExpr(prop PropertyRef) (Expr, error) {
 		return ComparisonExpr{Property: prop, Op: op, Value: nil}, nil
 	}
 	if p.current().Type == TokenIdent && strings.EqualFold(p.current().Value, keywordEmpty) {
-		if negated {
-			return nil, fmt.Errorf("%s: line %d, column %d: expected NULL after IS NOT, found %q",
-				ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)
-		}
 		p.advance()
-		return ComparisonExpr{Property: prop, Op: OpIsEmpty, Value: nil}, nil
+		op := OpIsEmpty
+		if negated {
+			op = OpIsNotEmpty
+		}
+		return ComparisonExpr{Property: prop, Op: op, Value: nil}, nil
 	}
 	return nil, fmt.Errorf("%s: line %d, column %d: expected NULL or EMPTY after IS, found %q",
 		ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)

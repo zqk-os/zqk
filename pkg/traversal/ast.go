@@ -49,6 +49,7 @@ const (
 	OpIsNotNull  ComparisonOp = "IS NOT NULL"
 	OpRegex      ComparisonOp = "=~"
 	OpIsEmpty    ComparisonOp = "IS EMPTY"
+	OpIsNotEmpty ComparisonOp = "IS NOT EMPTY"
 )
 
 // PropertyRef references variable.field.

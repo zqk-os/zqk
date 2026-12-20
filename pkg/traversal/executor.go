@@ -950,6 +950,8 @@ func compareValues(actual any, op ComparisonOp, expected any) (bool, error) {
 		return actual != nil, nil
 	case OpIsEmpty:
 		return isEmptyValue(actual), nil
+	case OpIsNotEmpty:
+		return !isEmptyValue(actual), nil
 	case OpIn:
 		// Expected should be a slice
 		switch expList := expected.(type) {
