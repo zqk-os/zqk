@@ -270,7 +270,7 @@ zparql> .explain-analyze json
 1. **Query Ingestion & Validation**:
    Inputs from arguments, files, or stdin are ingested. Input errors (missing argument, missing file, stream read failure) fail closed immediately with descriptive diagnostic messages.
 2. **Lexical Scanning & AST Generation**:
-   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, projected return items, and optional `LIMIT` / `OFFSET` clauses.
+   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, optional `OPTIONAL MATCH` hops, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, an optional `WITH` projection, projected return items, optional `LIMIT` / `OFFSET` / `SKIP` clauses, optional `UNION` arms, `UNWIND` of list literals, and `STARTS WITH` prefix predicates.
 3. **Selective Entity Indexing (`extractTargetKinds`)**:
    `extractTargetKinds` inspects the AST to identify referenced entity kinds (e.g. `goal`, `priority_plan`, `backlog_item`, `criteria`). If explicit kinds are matched, only those directories in `.zqk/process/` are scanned and loaded into `GraphIndex`, conserving I/O bandwidth and token budget. If wildcards are matched, core ontology kinds are indexed.
 4. **Relational Edge Derivation**:
@@ -281,7 +281,7 @@ zparql> .explain-analyze json
 5. **QueryPlanner Physical Planning (mandatory)**:
    The AST is compiled by `QueryPlanner` into a `PhysicalPlan` selecting `IndexSeek` or `KindScan`, applying predicate pushdown, and wiring `EdgeExpand` hops under cycle/depth guards (`SPEC-ZPARQL-QUERY-PLANNER`, `SPEC-ZPARQL-INDEXED-QUERY-PLANNER`).
 6. **Plan Execution & Projection**:
-   The executor/traversal engine runs the physical plan, projects attributes, sorts by `ORDER BY`, and slices `LIMIT` / `OFFSET`.
+   The executor/traversal engine runs the physical plan, projects attributes, sorts by `ORDER BY`, and slices `LIMIT` / `OFFSET` (`SKIP` aliases `OFFSET`).
 7. **Presentation & Formatting**:
    Results are rendered in the requested format (`table`, `json`, `visual`).
 
@@ -324,6 +324,48 @@ WHERE g.status == 'active'
 RETURN g.id, g.title;
 ```
 
+A single `WITH` projection after `MATCH`/`WHERE` **MUST** bind aliases for the following `RETURN`. Unbound `WITH` variables fail closed. `WITH`+`WHERE` chaining and multi-`WITH` pipelines are out of scope.
+```sql
+MATCH (g:goal)
+WITH g.id AS id
+RETURN id;
+```
+
+`OPTIONAL MATCH` after `MATCH` **MUST** keep left rows when the optional hop is missing and project unmatched optional variables as nil. A single `WHERE` may appear before or after `OPTIONAL MATCH` and is evaluated after optional expansion.
+```sql
+MATCH (g:goal)
+OPTIONAL MATCH (g)-[:goal_refs]->(r:requirement)
+RETURN g.id, r.id;
+```
+
+`UNION` **MUST** concatenate compatible `MATCH`/`RETURN` arms and drop duplicate rows. Mismatched projection headers fail closed. `UNION ALL` is out of scope.
+```sql
+MATCH (g:goal)
+RETURN g.id AS id
+UNION
+MATCH (r:requirement)
+RETURN r.id AS id;
+```
+
+`UNWIND` of a list literal **MUST** bind each element to a variable for `RETURN`. Empty or non-list `UNWIND` inputs fail closed. `MATCH` followed by `UNWIND` is out of scope.
+```sql
+UNWIND ["alpha", "beta"] AS x
+RETURN x;
+```
+
+`STARTS WITH` in `WHERE` **MUST** keep rows whose string property prefix matches. Non-string or malformed `STARTS WITH` fails closed. `ENDS WITH` is out of scope.
+```sql
+MATCH (g:goal)
+WHERE g.id STARTS WITH "GOAL"
+RETURN g.id;
+```
+
+`CASE WHEN` in `RETURN` **MUST** project the matching `THEN` value, otherwise `ELSE`. Malformed `CASE` fails closed. Nested `CASE` is out of scope.
+```sql
+MATCH (n)
+RETURN CASE WHEN n.id STARTS WITH "GOAL" THEN "goal" ELSE "other" END AS kind;
+```
+
 ### 5. Aggregations & Ordering
 Aggregate counts and sort output deterministically:
 ```sql
@@ -332,13 +374,14 @@ WHERE b.status == 'planned'
 RETURN count(*);
 ```
 
-### 6. LIMIT and OFFSET
-`LIMIT` is optional. `OFFSET` **MUST** parse with or without `LIMIT` and skip that many leading rows after `ORDER BY`. Negative `OFFSET` fails closed.
+### 6. LIMIT, OFFSET, and SKIP
+`LIMIT` is optional. `OFFSET` **MUST** parse with or without `LIMIT` and skip that many leading rows after `ORDER BY`. `SKIP` **MUST** parse as an `OFFSET` alias. `OFFSET n LIMIT m` and `SKIP n LIMIT m` **MUST** parse, skip `n` rows, then keep `m` rows. `LIMIT` then `OFFSET`/`SKIP` still works. Negative `OFFSET` or `SKIP` fails closed.
 ```sql
 MATCH (b:backlog_item)
 RETURN b.id
 ORDER BY b.id
-OFFSET 10;
+OFFSET 1
+LIMIT 2;
 ```
 
 ---
