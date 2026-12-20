@@ -13,6 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -452,11 +453,13 @@ func (p *PureGoIndexer) IndexProjectDir(ctx context.Context, projectRoot string)
 
 			data, err := fileutil.ReadFile(path)
 			if err != nil {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 
 			var obj map[string]any
 			if err := yaml.Unmarshal(data, &obj); err != nil || len(obj) == 0 {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 
@@ -613,18 +616,6 @@ func removeStringFromSlice(slice []string, val string) []string {
 	out := slice[:0]
 	for _, s := range slice {
 		if s != val {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
-func uniqueStrings(slice []string) []string {
-	seen := make(map[string]bool, len(slice))
-	out := make([]string, 0, len(slice))
-	for _, s := range slice {
-		if !seen[s] {
-			seen[s] = true
 			out = append(out, s)
 		}
 	}

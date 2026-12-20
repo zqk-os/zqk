@@ -57,7 +57,7 @@ func TestStorageContext_ProviderLifecycleAndCache(t *testing.T) {
 	mockP := proj.FileStorage
 
 	// WithStorageProvider guards
-	if WithStorageProvider(nil, "p") != nil {
+	if WithStorageProvider(nilContext, "p") != nil {
 		t.Errorf("expected nil for nil ctx")
 	}
 	bg := context.Background()
@@ -70,7 +70,7 @@ func TestStorageContext_ProviderLifecycleAndCache(t *testing.T) {
 	if GetStorageProvider(ctxWithP) != mockP {
 		t.Errorf("expected mockP from GetStorageProvider")
 	}
-	if GetStorageProvider(nil) != nil {
+	if GetStorageProvider(nilContext) != nil {
 		t.Errorf("expected nil from nil ctx")
 	}
 

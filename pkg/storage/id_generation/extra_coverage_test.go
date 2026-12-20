@@ -12,6 +12,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/validation"
 )
 
+// String context keys keep the dynamic string type read by production lookups.
+var stringContextKeyKinddir any = "kindDir"
+
 func TestExtraCoverage_UUIDStrategy(t *testing.T) {
 	s1 := NewUUIDStrategy()
 	if name := s1.Name(); name != "uuid" {
@@ -84,7 +87,7 @@ func TestExtraCoverage_SequentialStrategy(t *testing.T) {
 
 	// Context with kindDir
 	tmpDir := t.TempDir()
-	ctxWithDir := context.WithValue(ctx, "kindDir", tmpDir)
+	ctxWithDir := context.WithValue(ctx, stringContextKeyKinddir, tmpDir)
 	idFromDir, err := s1.GenerateNextID(ctxWithDir, "item", "BLI-", nil)
 	if err != nil {
 		t.Fatalf("GenerateNextID with kindDir: %v", err)

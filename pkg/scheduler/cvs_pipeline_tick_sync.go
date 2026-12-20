@@ -29,6 +29,7 @@ func SyncCVSPipelineTickJobOnLifecycle(ctx context.Context, storage storagepkg.O
 
 	job, err := storage.Read(ctx, secCtx, CVSPipelineTickJobID)
 	if err != nil || job == nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	if FieldAsString(job[objects.FieldKeyJobType]) != JobTypeConvergenceSessionTick {
@@ -121,6 +122,7 @@ func SyncCVSPipelineTickJobOnLifecycle(ctx context.Context, storage storagepkg.O
 		prevStatus := FieldAsString(prev[objects.FieldKeyStatus])
 		terminal, terr := ll.IsTerminalStatusForKind(objects.KindConvergenceSession, prevStatus)
 		if terr != nil || !terminal {
+			logging.LogSwallowedError(terr)
 			return nil
 		}
 		if err := updatePipelineTickConvergenceSessionID(ctx, storage, secCtx, env, sessionID); err != nil {

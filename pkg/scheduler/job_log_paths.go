@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -286,6 +287,7 @@ func migrateLegacyPath(legacyPath, newPath string) error {
 		return nil
 	}
 	if _, err := fileutil.Stat(legacyPath); err != nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	if _, err := fileutil.Stat(newPath); err == nil {

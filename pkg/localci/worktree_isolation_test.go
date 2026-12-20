@@ -17,6 +17,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestCheckout_ContextCancellationAndMissingRoot(t *testing.T) {
 	t.Parallel()
 
@@ -903,7 +906,7 @@ func TestRunGit_And_GitTrim_Failures(t *testing.T) {
 	t.Parallel()
 
 	// 1. runGit handles nil context and empty dir
-	out, err := runGit(nil, "", "version")
+	out, err := runGit(nilContext, "", "version")
 	if err != nil {
 		t.Fatalf("runGit nil ctx: %v", err)
 	}

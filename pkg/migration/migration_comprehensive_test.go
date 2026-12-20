@@ -18,6 +18,9 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestUUIDMigration_HelperMatrix(t *testing.T) {
 	tmpDir := t.TempDir()
 	logger := logging.GetLoggerFromProfile("test")
@@ -436,7 +439,7 @@ func TestMigrationCoordination_LoggingAndEvents(t *testing.T) {
 			t.Errorf("createContextWithLoggingProfile returned nil for %q", p)
 		}
 	}
-	if ctxNil := createContextWithLoggingProfile(nil, ""); ctxNil == nil {
+	if ctxNil := createContextWithLoggingProfile(nilContext, ""); ctxNil == nil {
 		t.Error("expected non-nil context for nil parent")
 	}
 

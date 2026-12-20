@@ -50,9 +50,9 @@ func TestPlanBranch_ValidationAndFormattingHelpers(t *testing.T) {
 	assert.Empty(t, r)
 	assert.Empty(t, b)
 
-	r, b, ok = splitRemoteRef("/main")
+	_, _, ok = splitRemoteRef("/main")
 	assert.False(t, ok)
-	r, b, ok = splitRemoteRef("origin/")
+	_, _, ok = splitRemoteRef("origin/")
 	assert.False(t, ok)
 	r, b, ok = splitRemoteRef("origin/main")
 	assert.True(t, ok)

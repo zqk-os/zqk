@@ -10,6 +10,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -153,6 +154,7 @@ func CanReconcileWALMismatch(projectRoot, kind, objectID, filePath string) (WALR
 		cas := storage.NewContentAddressableStorage(casDir, kind)
 		indexedHash, idxErr := cas.GetHashForID(objectID)
 		if idxErr != nil || strings.TrimSpace(indexedHash) == emptyValue {
+			logging.LogSwallowedError(idxErr)
 			return WALReconcileEligibility{
 				Reason:           "object is not mapped in the active CAS index",
 				ResolvedFilePath: resolvedPath,
@@ -169,6 +171,7 @@ func CanReconcileWALMismatch(projectRoot, kind, objectID, filePath string) (WALR
 	// Parse YAML strictly and verify identity fields to reject corrupted objects.
 	var doc map[string]any
 	if err := yaml.Unmarshal(content, &doc); err != nil || len(doc) == 0 {
+		logging.LogSwallowedError(err)
 		return WALReconcileEligibility{
 			Reason:           "CAS file is not valid YAML",
 			ResolvedFilePath: resolvedPath,

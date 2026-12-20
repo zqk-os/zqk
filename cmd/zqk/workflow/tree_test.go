@@ -114,9 +114,10 @@ func TestTreeResolver_Resolve(t *testing.T) {
 
 	var goalNode, orphanNode *TreeNode
 	for _, child := range rootNode.Children {
-		if child.ID == "GOAL-1" {
+		switch child.ID {
+		case "GOAL-1":
 			goalNode = child
-		} else if child.ID == "BLI-orphan" {
+		case "BLI-orphan":
 			orphanNode = child
 		}
 	}

@@ -18,7 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/authcred"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
@@ -287,6 +287,7 @@ func ensureValidSwarmAccount(opCtx stdcontext.Context, secCtx *pkgctx.SecurityCo
 			objects.FieldKeyCreatedBy: accountID,
 		}); createErr != nil {
 			// default account creation was attempted
+			logging.LogSwallowedError(createErr)
 		}
 	}
 	return accountID
@@ -447,6 +448,7 @@ func activateSwarmPriorityPlan(opCtx stdcontext.Context, secCtx *pkgctx.Security
 	if projectRoot != "" {
 		if saveErr := revIndex.SaveCache(projectRoot); saveErr != nil {
 			// reverse index cache save error
+			logging.LogSwallowedError(saveErr)
 		}
 	}
 
@@ -472,6 +474,7 @@ func refreshSwarmMaterializedView(opCtx stdcontext.Context, secCtx *pkgctx.Secur
 		if scanErr := mv.ScanFromStorageWithSecurity(opCtx, sp, secCtx); scanErr == nil {
 			if saveErr := mv.SaveToLiteFile(); saveErr != nil {
 				// lite file save error
+				logging.LogSwallowedError(saveErr)
 			}
 		}
 	}
@@ -490,6 +493,7 @@ func emitSwarmFeedEvent(projectRoot string, pkg *pack.SwarmPackage, planID, sele
 		SelfACK:     true,
 	}); feedErr != nil {
 		// feed event emission error
+		logging.LogSwallowedError(feedErr)
 	}
 }
 
@@ -536,11 +540,13 @@ func launchSwarmBackground(projectRoot, planID, cleanName string) (int, string, 
 	if err := orchCmd.Start(); err != nil {
 		if closeErr := logFile.Close(); closeErr != nil {
 			// close error during failure
+			logging.LogSwallowedError(closeErr)
 		}
 		return 0, "", errfmt.Newf("failed to launch swarm orchestrator").Wrap(err)
 	}
 	if closeErr := logFile.Close(); closeErr != nil {
 		// close error during normal completion
+		logging.LogSwallowedError(closeErr)
 	}
 	return orchCmd.Process.Pid, logRelPath, nil
 }

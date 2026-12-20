@@ -214,7 +214,7 @@ func MapGitHubIssueToKernel(gh GitHubIssue) *BacklogItemSyncData {
 
 // MapLinearIssueToKernel maps a LinearIssue into a canonical kernel BacklogItemSyncData.
 func MapLinearIssueToKernel(lin LinearIssue) *BacklogItemSyncData {
-	status := StatusPlanned
+	var status string
 	switch strings.ToLower(lin.State) {
 	case "done", "completed":
 		status = StatusComplete

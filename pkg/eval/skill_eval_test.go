@@ -229,15 +229,16 @@ func TestBlindGrader_AcrossAllThreeArms(t *testing.T) {
 	for _, arm := range eval.AllEvalArms() {
 		bundle, err := eval.BuildArmBundle(arm, scenario, skillText, personaCtx)
 		require.NoError(t, err)
-		if arm == eval.EvalArmBaseline {
+		switch arm {
+		case eval.EvalArmBaseline:
 			assert.False(t, bundle.IncludesSkill)
 			assert.False(t, bundle.IncludesSeated)
 			assert.Empty(t, bundle.SkillTextHash)
-		} else if arm == eval.EvalArmSkillText {
+		case eval.EvalArmSkillText:
 			assert.True(t, bundle.IncludesSkill)
 			assert.False(t, bundle.IncludesSeated)
 			assert.Equal(t, eval.HashSkillText(skillText), bundle.SkillTextHash)
-		} else {
+		default:
 			assert.True(t, bundle.IncludesSkill)
 			assert.True(t, bundle.IncludesSeated)
 			assert.Contains(t, bundle.Prompt, "PER-COMMUNITY-SOFTWARE-ENGINEER")

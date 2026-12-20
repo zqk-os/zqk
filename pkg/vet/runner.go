@@ -77,10 +77,11 @@ func (r *Runner) Run(opts RunOptions) (*Report, error) {
 
 		suitePassed := true
 		for _, f := range findings {
-			if f.Severity == SeverityError {
+			switch f.Severity {
+			case SeverityError:
 				suitePassed = false
 				report.TotalErrors++
-			} else if f.Severity == SeverityWarn {
+			case SeverityWarn:
 				report.TotalWarns++
 			}
 		}

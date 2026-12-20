@@ -149,7 +149,7 @@ func (f *FileObjectStorage) mergeFileObjectUpdate(p *fileObjectUpdatePrep) error
 	// unless explicitly overridden via break-glass or built-in admin update.
 	if hasNonEmptyMetadataValue(previousStateForJournal, objects.FieldKeyCreatedAt) {
 		_, explicitOverride := updates[objects.FieldKeyCreatedAt]
-		if !(explicitOverride && ((isBuiltIn && hasAdminRole) || pkgctx.IsLifecycleBreakGlass(ctx))) {
+		if !explicitOverride || ((!isBuiltIn || !hasAdminRole) && !pkgctx.IsLifecycleBreakGlass(ctx)) {
 			existing[objects.FieldKeyCreatedAt] = previousStateForJournal[objects.FieldKeyCreatedAt]
 		}
 	}

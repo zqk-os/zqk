@@ -13,7 +13,7 @@ import (
 
 var (
 	// ErrMissingDeliverables is returned when a deliverable-bearing object has no artifacts declared.
-	ErrMissingDeliverables = errors.New(ReasonMissingArtifacts)
+	ErrMissingDeliverables = errors.New(missingDeliverablesMessage())
 )
 
 // ExtractArtifactList parses an arbitrary value (string, []string, []any, map) into a cleaned slice of strings.
@@ -166,4 +166,9 @@ func IsCompletedStatus(status string) bool {
 // HasStringEvidence reports whether the value contains at least one non-empty string reference.
 func HasStringEvidence(value any) bool {
 	return len(ExtractArtifactList(value)) > 0
+}
+
+func missingDeliverablesMessage() string {
+	message := ReasonMissingArtifacts
+	return message
 }

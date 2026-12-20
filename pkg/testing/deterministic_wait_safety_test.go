@@ -10,6 +10,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestWaitForConditionNilAndNonPositiveIntervalGuards(t *testing.T) {
 	t.Parallel()
 
@@ -18,7 +21,7 @@ func TestWaitForConditionNilAndNonPositiveIntervalGuards(t *testing.T) {
 	}
 
 	calls := 0
-	ok := WaitForConditionWithTimeout(nil, func() bool {
+	ok := WaitForConditionWithTimeout(nilContext, func() bool {
 		calls++
 		return calls >= 2
 	}, 200*time.Millisecond, 0)

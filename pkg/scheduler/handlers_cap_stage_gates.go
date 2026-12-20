@@ -908,6 +908,7 @@ func (h *CapOrchestratorHandler) readStateFile(name string) (any, error) {
 		}
 		var parsed any
 		if err := json.Unmarshal(dataBytes, &parsed); err != nil {
+			logging.LogSwallowedError(err)
 			return string(dataBytes), nil
 		}
 		return parsed, nil

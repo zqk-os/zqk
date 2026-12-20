@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -68,7 +69,7 @@ func IsDraftSweepCommand(cmdName string) bool {
 // accounts) may proceed.
 func CheckDraftSweepEntitlement(secCtx *pkgctx.SecurityContext) error {
 	if secCtx == nil {
-		return fmt.Errorf(errNilSecCtx)
+		return errors.New(errNilSecCtx)
 	}
 	if isOwningAccount(secCtx.AccountID) ||
 		hasDraftSweepPermission(secCtx) ||

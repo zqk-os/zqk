@@ -268,7 +268,7 @@ func TestCycle12_HealthData_TableAndOutputs(t *testing.T) {
 	require.NoError(t, err)
 
 	// Test loadVolumeRatesForHealthData helper
-	assert.Nil(t, loadVolumeRatesForHealthData(nil, ""))
+	assert.Nil(t, loadVolumeRatesForHealthData(nilContext, ""))
 	_ = loadVolumeRatesForHealthData(context.Background(), tempDir)
 
 	// Test CLI command execution in valid project environment
@@ -376,7 +376,7 @@ func TestCycle12_AggregateAudit_WindowsAndExecution(t *testing.T) {
 	if err := cmd7d.Flags().Set("window", "7d"); err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
-	s, e, err = parseTimeWindowWithNow(cmd7d, now)
+	s, _, err = parseTimeWindowWithNow(cmd7d, now)
 	require.NoError(t, err)
 	assert.Equal(t, now.Add(-7*24*time.Hour), s)
 
@@ -385,7 +385,7 @@ func TestCycle12_AggregateAudit_WindowsAndExecution(t *testing.T) {
 	if err := cmd1w.Flags().Set("window", "1w"); err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
-	s, e, err = parseTimeWindowWithNow(cmd1w, now)
+	s, _, err = parseTimeWindowWithNow(cmd1w, now)
 	require.NoError(t, err)
 	assert.Equal(t, now.Add(-7*24*time.Hour), s)
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -82,6 +83,7 @@ func HasExistingPeerAck(projectRoot, ackingAgentID, inReplyTo string) (string, b
 	path := datacell.EffectiveAgentChatChannelEventsJSONLPath(projectRoot, cfg)
 	events, err := readJSONLEvents(path)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return "", false, nil
 	}
 	for _, ev := range events {

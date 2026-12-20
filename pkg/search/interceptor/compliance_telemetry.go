@@ -131,12 +131,9 @@ func DetectRawFindNonCompliance(commandLine, projectRoot string) (bool, string) 
 			return true, buildFindSteeringNudge(".")
 		}
 		target := "."
-		for _, tok := range args {
-			if strings.HasPrefix(tok, "-") || tok == "!" || tok == "(" {
-				break
-			}
+		tok := args[0]
+		if !strings.HasPrefix(tok, "-") && tok != "!" && tok != "(" {
 			target = tok
-			break
 		}
 		if isOutsideRepoTarget(target, projectRoot) {
 			return false, ""

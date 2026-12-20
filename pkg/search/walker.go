@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -241,6 +242,7 @@ func collectFilesWithMeta(root string, opts SearchOptions) ([]collectedFile, err
 	var files []collectedFile
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil // Skip unreadable paths without terminating walk
 		}
 
@@ -304,6 +306,7 @@ func collectFilesWithMeta(root string, opts SearchOptions) ([]collectedFile, err
 
 		entryInfo, statErr := d.Info()
 		if statErr != nil {
+			logging.LogSwallowedError(statErr)
 			return nil
 		}
 		// Skip oversized files (>2MB) to prevent memory exhaustion and I/O stalls

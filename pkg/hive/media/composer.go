@@ -300,7 +300,9 @@ func RenderCommercial(ctx context.Context, planPath, outDir string) error {
 	}
 	for _, vf := range videoFiles {
 		abs, _ := filepath.Abs(vf)
-		_, _ = listFile.WriteString(fmt.Sprintf("file '%s'\n", abs))
+		if _, writeErr := fmt.Fprintf(listFile, "file '%s'\n", abs); writeErr != nil {
+			logging.LogSwallowedError(writeErr)
+		}
 	}
 	_ = listFile.Close()
 

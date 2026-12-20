@@ -118,16 +118,16 @@ Execute following steps in order to avoid read-looping and ensure mutation evide
 		if title == "" {
 			title = fmt.Sprintf("Step %d", idx+1)
 		}
-		sb.WriteString(fmt.Sprintf("%d. **%s**", idx+1, title))
+		fmt.Fprintf(&sb, "%d. **%s**", idx+1, title)
 		if status != "" {
-			sb.WriteString(fmt.Sprintf(" [%s]", status))
+			fmt.Fprintf(&sb, " [%s]", status)
 		}
 		sb.WriteString("\n")
 		if desc != "" {
-			sb.WriteString(fmt.Sprintf("   - %s\n", desc))
+			fmt.Fprintf(&sb, "   - %s\n", desc)
 		}
 		if cmd != "" {
-			sb.WriteString(fmt.Sprintf("   - Verification Command: `%s`\n", cmd))
+			fmt.Fprintf(&sb, "   - Verification Command: `%s`\n", cmd)
 		}
 	}
 	return strings.TrimSpace(sb.String())

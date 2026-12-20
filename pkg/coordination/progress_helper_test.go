@@ -122,9 +122,10 @@ func TestProgressHelper_EmitStatusChange_NoOpSuppressionAndDebugDowngrade(t *tes
 
 	var noOpEvent, realEvent *EventContext
 	for _, ev := range events {
-		if ev.Status == "in_progress" {
+		switch ev.Status {
+		case "in_progress":
 			noOpEvent = ev
-		} else if ev.Status == OperationStatusComplete {
+		case OperationStatusComplete:
 			realEvent = ev
 		}
 	}

@@ -57,8 +57,8 @@ func TestMigrateAndConvertLegacyBacklogItem_Boundaries(t *testing.T) {
 	if item.Provenance.AgentID != "ACC-UPDATER" {
 		t.Fatalf("expected AgentID fallback to UpdatedBy, got %q", item.Provenance.AgentID)
 	}
-	if item.Lifecycle.Status != "planned" {
-		t.Fatalf("expected default status planned, got %q", item.Lifecycle.Status)
+	if item.Status != "planned" {
+		t.Fatalf("expected default status planned, got %q", item.Status)
 	}
 	if !item.CreatedAt.Equal(ts) || !item.UpdatedAt.Equal(ts) {
 		t.Fatalf("expected preserved timestamps, got created=%v updated=%v", item.CreatedAt, item.UpdatedAt)

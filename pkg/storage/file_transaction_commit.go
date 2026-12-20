@@ -109,6 +109,7 @@ func (tx *Transaction) Commit(ctx context.Context, secCtx *pkgctx.SecurityContex
 	// Phase 3: Release locks (transaction committed successfully) (NO TRANSACTION LOCK HELD)
 	if err := tx.adapter.coordinator.ReleaseLocks(ctx); err != nil {
 		// Log but don't fail - operations are already committed
+		logging.LogSwallowedError(err)
 	}
 
 	// Mark as committed (re-acquire transaction lock)

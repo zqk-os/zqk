@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/authcred"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -436,25 +436,6 @@ func TestOrchestrationExecutorDirtIgnoresDraftPlane(t *testing.T) {
 	}
 	if got := orchestrationExecutorDirt("?? " + drafts + "/\n M result.txt"); !strings.Contains(got, "result.txt") || strings.Contains(got, paths.ObjectDraftsDir) {
 		t.Fatalf("kept dirt = %q, want result.txt only", got)
-	}
-}
-
-func findRepoRoot(t *testing.T) string {
-	cwd, err := fileutil.Getwd()
-	if err != nil {
-		t.Fatalf("failed to get working directory: %v", err)
-	}
-
-	repoRoot := cwd
-	for {
-		if _, err := fileutil.Stat(filepath.Join(repoRoot, "go.mod")); err == nil {
-			return repoRoot
-		}
-		parent := filepath.Dir(repoRoot)
-		if parent == repoRoot {
-			t.Fatal("could not locate repo root containing go.mod")
-		}
-		repoRoot = parent
 	}
 }
 

@@ -244,6 +244,7 @@ func (e *Engine[T]) GetOrRecoverPayload(ctx context.Context, sp storage.ObjectSt
 			Payload:        e.acc.DefaultPayload(),
 		}
 		e.TriggerAsyncRebuild(sp)
+		logging.LogSwallowedError(err)
 		return skeleton, nil
 	}
 

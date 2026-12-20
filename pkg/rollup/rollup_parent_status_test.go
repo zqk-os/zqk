@@ -21,9 +21,8 @@ import (
 // mockCustomStatusChecker allows testing edge conditions in isStatusComplete,
 // isStatusInProgress, and isStatusHalted without global state side-effects.
 type mockCustomStatusChecker struct {
-	doneFn   func(kind, status string) bool
-	roleFn   func(kind, status string) string
-	compatFn func(kind, status string) bool
+	doneFn func(kind, status string) bool
+	roleFn func(kind, status string) string
 }
 
 func (m mockCustomStatusChecker) IsWorkDone(kind, status string) bool {
@@ -67,14 +66,13 @@ func (m mockCustomStatusChecker) IsSatisfied(kind, status string) bool {
 // advStorageStub implements storage.ObjectStorageProvider for deep resolver branch testing.
 type advStorageStub struct {
 	storage.NoopObjectStorage
-	mu            sync.Mutex
-	listResults   map[string][]map[string]any
-	listErrors    map[string]error
-	bulkResults   []map[string]any
-	bulkError     error
-	listCalls     int
-	bulkCalls     int
-	dependentList []string
+	mu          sync.Mutex
+	listResults map[string][]map[string]any
+	listErrors  map[string]error
+	bulkResults []map[string]any
+	bulkError   error
+	listCalls   int
+	bulkCalls   int
 }
 
 func newAdvStorageStub() *advStorageStub {
@@ -706,7 +704,6 @@ type nodeDefinition struct {
 	kind     string
 	parentID string
 	status   string
-	weight   float64
 	effort   string
 }
 

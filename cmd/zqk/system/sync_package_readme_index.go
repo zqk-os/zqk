@@ -7,7 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/packagereadme"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -73,7 +73,7 @@ func runSyncPackageReadmeIndex(cmd *cobra.Command, _ []string) error {
 	if dryRun && len(res.WouldUpdate) > 0 {
 		out.NextSteps = []string{
 			fmt.Sprintf("Re-run without --dry-run to rewrite: %s", paths.CLIUsage("system", "sync-package-readme-index")),
-			fmt.Sprintf("Verify with: zqk-vet -suite docs"),
+			"Verify with: zqk-vet -suite docs",
 		}
 	}
 
@@ -90,7 +90,7 @@ func formatSyncPackageReadmeIndexHuman(res *SyncPackageReadmeIndexResult) string
 	if res.DryRun {
 		mode = "dry-run"
 	}
-	b.WriteString(fmt.Sprintf("Package README catalog sync (%s) target=%s\n", mode, res.Target))
+	fmt.Fprintf(&b, "Package README catalog sync (%s) target=%s\n", mode, res.Target)
 	if len(res.WouldUpdate) > 0 {
 		b.WriteString("Would update:\n")
 		for _, p := range res.WouldUpdate {

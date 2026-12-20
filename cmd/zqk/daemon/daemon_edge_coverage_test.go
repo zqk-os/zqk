@@ -12,6 +12,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 type errTopInspector struct {
 	err error
 }
@@ -29,8 +32,8 @@ func TestTopHelpers_NilAndErrorBranches(t *testing.T) {
 	assert.Nil(t, evaluateTopThresholds(nil, topOptions{maxRSSMB: 10, maxTestProcs: 1}))
 
 	// 2. waitTopInterval with nil context and zero/negative interval returns nil immediately
-	assert.NoError(t, waitTopInterval(nil, 0))
-	assert.NoError(t, waitTopInterval(nil, -time.Millisecond))
+	assert.NoError(t, waitTopInterval(nilContext, 0))
+	assert.NoError(t, waitTopInterval(nilContext, -time.Millisecond))
 
 	// 3. waitTopInterval with already-canceled context returns context.Canceled
 	canceledCtx, cancel := context.WithCancel(context.Background())

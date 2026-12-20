@@ -7,11 +7,10 @@ linters:
     - govet
     - forbidigo
     - errcheck
-  disable:
     - nilerr
-    - staticcheck
     - ineffassign
     - unused
+    - staticcheck
   settings:
     errcheck:
       check-type-assertions: false

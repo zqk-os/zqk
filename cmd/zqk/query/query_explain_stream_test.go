@@ -42,7 +42,7 @@ func TestQueryCmd_ExplainWithStreamEmbedsPhysicalPlanInHeader(t *testing.T) {
 	require.NotNil(t, plan.Root)
 	require.Equal(t, traversal.OpProject, plan.Root.Type)
 	require.Equal(t, traversal.OpKindScan, traversal.PlanScanRoot(&plan).Type)
-	require.Contains(t, string(buf.Bytes()), `"end_token"`)
+	require.Contains(t, buf.String(), `"end_token"`)
 }
 
 func TestQueryCmd_ExplainStreamRoundTripPortable(t *testing.T) {

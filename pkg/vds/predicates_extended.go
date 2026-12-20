@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/predicate"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -121,6 +122,7 @@ func predASTSemanticMatch(pred, arg string, opt EvalOptions) PredicateResult {
 	fset := token.NewFileSet()
 	err := filepath.WalkDir(fullPath, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d == nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if d.IsDir() {
@@ -135,6 +137,7 @@ func predASTSemanticMatch(pred, arg string, opt EvalOptions) PredicateResult {
 
 		node, parseErr := parser.ParseFile(fset, p, nil, parser.ParseComments)
 		if parseErr != nil {
+			logging.LogSwallowedError(parseErr)
 			return nil
 		}
 

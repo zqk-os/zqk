@@ -147,13 +147,14 @@ func (f *FileObjectStorage) checkForBlockingIssuesBeforeWrite(ctx context.Contex
 	result := <-resultChan
 
 	// Check if processing failed
-	if result.FinalError != nil {
+	if finalErr := result.FinalError; finalErr != nil {
 		// If check fails, log warning but don't block (best effort)
 		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 		StorageLog(logger).Warn(LogEventStorageObjectValidationBlockingCheckFailedWarn).
 			Kind(kind).
 			WithError(result.FinalError).
 			Log()
+		logging.LogSwallowedError(finalErr)
 		return nil // Don't block on check failures
 	}
 

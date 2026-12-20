@@ -76,6 +76,7 @@ func migrateLegacyEventLog(legacyPath, newPath string) error {
 	}
 	if info, err := fileutil.Stat(legacyPath); err != nil {
 		_ = info // Acknowledged
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	if info, err := fileutil.Stat(newPath); err == nil {
@@ -160,6 +161,7 @@ func (cc *CoordinationChannel) buildWatchEventsPipeline(logger logging.Logger) *
 
 			var ev Event
 			if err := json.Unmarshal(line, &ev); err != nil {
+				logging.LogSwallowedError(err)
 				return nil, nil
 			}
 			return ev, nil

@@ -281,6 +281,7 @@ func (p *MemGraphConnectionPool) Close() error {
 		case conn := <-p.connections:
 			if err := conn.CloseInternal(); err != nil {
 				// Log error but continue closing others
+				logging.LogSwallowedError(err)
 			}
 		default:
 			// Channel empty, proceed to close

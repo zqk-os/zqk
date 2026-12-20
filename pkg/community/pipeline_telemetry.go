@@ -224,9 +224,10 @@ func (e *PipelineTelemetryEngine) GetConvergenceMatrix() *ConvergenceTrackingMat
 		sm := matrix.StepBreakdown[m.StepName]
 		sm.StepName = m.StepName
 		sm.TotalExecutions++
-		if m.Outcome == OutcomeSuccess {
+		switch m.Outcome {
+		case OutcomeSuccess:
 			sm.SuccessCount++
-		} else if m.Outcome == OutcomeFailed {
+		case OutcomeFailed:
 			sm.FailureCount++
 		}
 		sm.TotalDuration += m.Duration

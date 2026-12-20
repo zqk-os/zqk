@@ -206,16 +206,6 @@ func TestValidateOwnerRefPrototypeRejectionEdgeCases(t *testing.T) {
 	}
 }
 
-// hasPrototypeRefError checks if any error is related to prototype ACC rejection
-func hasPrototypeRefError(errors []ValidationError) bool {
-	for _, e := range errors {
-		if e.Rule == "prototype_restricted_acc" {
-			return true
-		}
-	}
-	return false
-}
-
 // TestValidatePrototypeAccountRef directly tests the core function
 func TestValidatePrototypeAccountRef(t *testing.T) {
 	t.Parallel()

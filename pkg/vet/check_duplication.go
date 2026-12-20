@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -136,6 +137,7 @@ func auditFileDuplication(fset *token.FileSet, projectRoot, rel string, exemptio
 
 	node, err := parser.ParseFile(fset, rel, src, 0)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 
@@ -369,7 +371,7 @@ func collectSequenceDuplicationFindings(allFuncSeqs []FuncSequence, minStmts int
 					totalLines += f2.Stmts[k].Lines
 				}
 
-				if seqLen < minSeqStmts && !(seqLen >= 2 && totalLines >= 5) {
+				if seqLen < minSeqStmts && (seqLen < 2 || totalLines < 5) {
 					continue
 				}
 

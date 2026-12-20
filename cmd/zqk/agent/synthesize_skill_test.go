@@ -20,7 +20,7 @@ func TestNewSynthesizeSkillCmd_Structure(t *testing.T) {
 
 func TestSynthesizeSkillCommitContext(t *testing.T) {
 	// Nil context
-	ctxNil := synthesizeSkillCommitContext(nil)
+	ctxNil := synthesizeSkillCommitContext(nilContext)
 	require.NotNil(t, ctxNil)
 	assert.True(t, pkgctx.GetPromoteOnCreate(ctxNil))
 

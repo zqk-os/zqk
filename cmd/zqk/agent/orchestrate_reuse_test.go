@@ -373,7 +373,7 @@ func TestMergeObjectsByID(t *testing.T) {
 
 func TestRecoverFiltersAreStorageListFilters(t *testing.T) {
 	t.Parallel()
-	var _ []storage.ListFilter = recoverAgentTaskListFilters("PRI-X")
+	var _ = []storage.ListFilter(recoverAgentTaskListFilters("PRI-X"))
 }
 
 func TestOrchestrationTask_IdempotentDeduplication(t *testing.T) {

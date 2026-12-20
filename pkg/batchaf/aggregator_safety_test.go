@@ -11,6 +11,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestBatchAggregator_NilContextAddAndBackoffOverflow(t *testing.T) {
 	opts := DefaultOptions[int]()
 	opts.MaxBatchSize = 2
@@ -24,7 +27,7 @@ func TestBatchAggregator_NilContextAddAndBackoffOverflow(t *testing.T) {
 	defer func() { _ = ba.Close() }()
 
 	// Nil ctx must not panic on ctx.Done().
-	require.NoError(t, ba.Add(nil, 1))
+	require.NoError(t, ba.Add(nilContext, 1))
 	require.NoError(t, ba.Flush())
 
 	// Shift overflow guard for huge attempt counts.

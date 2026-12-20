@@ -227,7 +227,7 @@ func (p *PolicyEnforcement) GeneratePromptSectionRefs() string {
 		if title == "" {
 			title = "Unnamed Policy"
 		}
-		sb.WriteString(fmt.Sprintf("- `%s` — %s\n", id, title))
+		fmt.Fprintf(&sb, "- `%s` — %s\n", id, title)
 	}
 	if p.OmittedCount > 0 {
 		sb.WriteString(paths.RewriteCanonicalCLIInvocations(fmt.Sprintf(
@@ -258,9 +258,9 @@ func (p *PolicyEnforcement) GeneratePromptSectionBodies() string {
 			title = "Unnamed Policy"
 		}
 
-		sb.WriteString(fmt.Sprintf("### %s (%s)\n", title, id))
+		fmt.Fprintf(&sb, "### %s (%s)\n", title, id)
 		if desc != "" {
-			sb.WriteString(fmt.Sprintf("%s\n\n", desc))
+			fmt.Fprintf(&sb, "%s\n\n", desc)
 		}
 	}
 

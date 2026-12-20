@@ -120,8 +120,9 @@ func RefreshPathCacheForProject(ctx context.Context, projectRoot string, provide
 			if aliases == nil {
 				aliases = make(map[string]string)
 			}
-			if ctx.Err() != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
 				// Cancellation should be a no-op (legacy behavior: do not swap in a new cache snapshot).
+				logging.LogSwallowedError(ctxErr)
 				return nil, nil
 			}
 			if provider == nil {

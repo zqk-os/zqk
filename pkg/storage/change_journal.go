@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -171,7 +172,7 @@ func createChangeJournalEntry(parentCtx context.Context, projectRoot, id, kind, 
 	changedPaths := flattenUpdatePaths(updates)
 
 	// Build title from change type and object reference
-	title := fmt.Sprintf("%s: %s", strings.Title(changeType), objectRef)
+	title := fmt.Sprintf("%s: %s", titleCaseWords(changeType), objectRef)
 
 	// Build options for change journal entry creation
 	options := &ChangeJournalEntryOptions{
@@ -302,4 +303,37 @@ func buildDiffSummary(updates, previousState map[string]any) string {
 	}
 
 	return strings.Join(changes, "; ")
+}
+
+// titleCaseWords reproduces the word capitalization of the deprecated strings.Title.
+func titleCaseWords(s string) string {
+	prev := ' '
+	return strings.Map(func(r rune) rune {
+		if titleCaseSeparator(prev) {
+			prev = r
+			return unicode.ToTitle(r)
+		}
+		prev = r
+		return r
+	}, s)
+}
+
+func titleCaseSeparator(r rune) bool {
+	if r <= 0x7F {
+		switch {
+		case '0' <= r && r <= '9':
+			return false
+		case 'a' <= r && r <= 'z':
+			return false
+		case 'A' <= r && r <= 'Z':
+			return false
+		case r == '_':
+			return false
+		}
+		return true
+	}
+	if unicode.IsLetter(r) || unicode.IsDigit(r) {
+		return false
+	}
+	return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r)
 }

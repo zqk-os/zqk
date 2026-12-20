@@ -11,7 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/authcred"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/config"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -416,13 +416,6 @@ validation:
 `, cliCmd, cliCmd, projectName, template, paths.ProcessDir)
 }
 
-func createConfigFile(configPath, projectName, template string, force bool) error {
-	if _, err := fileutil.Stat(configPath); err == nil && !force {
-		return errfmt.Errorf("config file already exists: %s (use --force to overwrite)", configPath)
-	}
-	return fileutil.WriteFile(configPath, []byte(buildProjectConfigContent(projectName, template)), paths.FilePerm644) //nolint:gosec // Config - 0600 acceptable
-}
-
 var defaultRequiredGitignorePatterns = []string{
 	paths.ProjectDataDir + "/cache/",
 	paths.ProjectDataDir + "/state/",
@@ -491,16 +484,6 @@ func updateGitignore(gitignorePath string) error {
 	}
 
 	return fileutil.WriteFile(gitignorePath, []byte(gitignoreContent), paths.FilePerm644) //nolint:gosec // Gitignore files - 0600 is acceptable
-}
-
-func containsInGitignore(s, substr string) bool {
-	// Simple check if substring exists in string
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if s[i:i+len(substr)] == substr {
-			return true
-		}
-	}
-	return false
 }
 
 func endsWithNewline(s string) bool {

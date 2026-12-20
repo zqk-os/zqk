@@ -155,6 +155,10 @@ func ensureReverseReferenceIndexLoadedForIndex(index *ReverseReferenceIndex, pro
 		// Missing or incomplete cache: do not mark ready-empty (fail-closed).
 		// Reverse-reference lookups must not treat absent index as "0 dependents".
 		// Full rebuild is BuildFromScan (system check --refresh-cache) or CUD indexing.
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		StorageLog(logger).Debug(LogEventStorageReverseRefIndexLoadedDebug).
+			String("op", "load_cache_missing").
+			Log()
 		return
 	}
 }

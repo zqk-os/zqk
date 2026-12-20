@@ -136,20 +136,6 @@ func (q *ListingIndexWriteQueue) FlushKindContext(ctx context.Context, kind stri
 	return errfmt.Errorf(ConstStreamTimeoutWaitingForQueueToFlushForKindStrPendingInt, kind, queueLen)
 }
 
-func (q *ListingIndexWriteQueue) sleepCtx(ctx context.Context, d time.Duration) error {
-	if d <= 0 {
-		return nil
-	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return nil
-	case <-ctx.Done():
-		return errfmt.Errorf(ConstStreamWaitingForListingIndexQueueErr, context.Cause(ctx))
-	}
-}
-
 // FlushAll waits for all pending updates across all kinds to be processed.
 // Each kind gets the full timeout (total wait can be timeout * len(kinds)).
 // For a bounded total wait use FlushAllWithDeadline.

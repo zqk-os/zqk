@@ -3,11 +3,12 @@
 package workpack
 
 import (
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"reflect"
 	"sort"
 	"testing"
+
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // Message and fixture constants for the redundancy audit tests.
@@ -81,7 +82,7 @@ func TestAuditSpecFlagsRedundantBaseFields(t *testing.T) {
 		t.Fatalf(msgRedundantWant, report.Redundant, want)
 	}
 	if report.Clean() {
-		t.Fatalf(msgRedundantCleanFail)
+		t.Fatal(msgRedundantCleanFail)
 	}
 }
 

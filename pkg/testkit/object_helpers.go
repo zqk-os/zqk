@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/migration/parser"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -87,6 +88,7 @@ func WriteTestObjectStandalone(t testing.TB, projectRoot, content string) string
 	// We need to load it first so we don't overwrite existing hashes
 	if err := registry.Load(); err != nil {
 		// ignore load errors if file doesn't exist
+		logging.LogSwallowedError(err)
 	}
 
 	registry.SetHash(obj.ID, hash)

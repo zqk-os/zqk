@@ -610,7 +610,7 @@ func TestInProcess_List_SortDescFlag(t *testing.T) {
 		if idxZeta < 0 || idxMiddle < 0 || idxAlpha < 0 {
 			t.Fatalf("expected all 3 items in output, got:\n%s", out)
 		}
-		if !(idxZeta < idxMiddle && idxMiddle < idxAlpha) {
+		if idxZeta >= idxMiddle || idxMiddle >= idxAlpha {
 			t.Errorf("expected descending order (Zeta < Middle < Alpha), got positions zeta=%d middle=%d alpha=%d\noutput:\n%s", idxZeta, idxMiddle, idxAlpha, out)
 		}
 	}
@@ -626,7 +626,7 @@ func TestInProcess_List_SortDescFlag(t *testing.T) {
 		if idxAlpha < 0 || idxMiddle < 0 || idxZeta < 0 {
 			t.Fatalf("expected all 3 items in output, got:\n%s", out)
 		}
-		if !(idxAlpha < idxMiddle && idxMiddle < idxZeta) {
+		if idxAlpha >= idxMiddle || idxMiddle >= idxZeta {
 			t.Errorf("expected ascending order (Alpha < Middle < Zeta), got positions alpha=%d middle=%d zeta=%d\noutput:\n%s", idxAlpha, idxMiddle, idxZeta, out)
 		}
 	})

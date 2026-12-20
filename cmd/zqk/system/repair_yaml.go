@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -272,13 +272,4 @@ func stripGitConflictMarkerLines(data []byte) []byte {
 		kept = append(kept, line)
 	}
 	return []byte(strings.Join(kept, "\n"))
-}
-
-// copyFileForRepair copies a file from src to dst (used for backup/restore)
-func copyFileForRepair(src, dst string) error {
-	data, err := fileutil.ReadFile(src)
-	if err != nil {
-		return err
-	}
-	return fileutil.WriteFile(dst, data, paths.FilePerm644) //nolint:gosec // Repaired files - 0600 is acceptable for user-readable files
 }

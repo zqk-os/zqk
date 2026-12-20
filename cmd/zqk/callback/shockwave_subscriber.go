@@ -54,10 +54,7 @@ var (
 	ErrSubscriberClosed = errfmt.Errorf("shockwave subscriber is closed")
 )
 
-var (
-	_ CallbackSubscriber = (*ShockwaveSubscriber)(nil)
-	_ Subscriber         = (*ShockwaveSubscriber)(nil)
-)
+var ()
 
 // ShockwaveSubscriberOption defines functional options for configuring a ShockwaveSubscriber.
 type ShockwaveSubscriberOption func(*ShockwaveSubscriber)
@@ -109,7 +106,6 @@ type ShockwaveSubscriber struct {
 	cancel   context.CancelFunc
 	workerWg sync.WaitGroup
 	closed   atomic.Bool
-	mu       sync.RWMutex
 }
 
 // NewShockwaveSubscriber creates a subscriber linked to an invalidation bus with optional settings.

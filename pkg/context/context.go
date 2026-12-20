@@ -308,14 +308,15 @@ func (s *SecurityContext) GetLLMAPIKey(provider string) string {
 	if s != nil && s.LLMKeys != nil && s.LLMKeys[provLower] != "" {
 		return s.LLMKeys[provLower]
 	}
-	if provLower == "gemini" {
+	switch provLower {
+	case "gemini":
 		if k := zqkenv.GeminiAPIKey().Get(); k != "" {
 			return k
 		}
 		if k := zqkenv.Get("GEMINI_API_KEY").OrDefault(""); k != "" {
 			return k
 		}
-	} else if provLower == "qwen" {
+	case "qwen":
 		if k := zqkenv.QwenAPIKey().Get(); k != "" {
 			return k
 		}
@@ -339,11 +340,12 @@ func (s *SecurityContext) GetLLMBaseURL(provider string) string {
 	if s != nil && s.LLMBaseURLs != nil && s.LLMBaseURLs[provLower] != "" {
 		return s.LLMBaseURLs[provLower]
 	}
-	if provLower == "gemini" {
+	switch provLower {
+	case "gemini":
 		if u := zqkenv.Get("GEMINI_BASE_URL").OrDefault(""); u != "" {
 			return u
 		}
-	} else if provLower == "qwen" {
+	case "qwen":
 		if u := zqkenv.QwenBaseURL().Get(); u != "" {
 			return u
 		}

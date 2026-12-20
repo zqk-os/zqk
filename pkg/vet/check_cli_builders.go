@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -136,6 +137,7 @@ func CheckCLIBuilders(projectRoot string, cfg *GatesConfig, rootCmd any) ([]Find
 	// 3. Check cmd/zqk/ command constructors for specced or un-baselined commands
 	cmdDir := filepath.Join(projectRoot, "cmd", "zqk")
 	if fi, err := fileutil.Stat(cmdDir); err != nil || !fi.IsDir() {
+		logging.LogSwallowedError(err)
 		return findings, nil
 	}
 

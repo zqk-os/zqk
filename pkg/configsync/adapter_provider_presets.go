@@ -9,6 +9,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/llm"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -110,6 +111,7 @@ func (v *ProviderPresetsValidator) Validate(ctx context.Context, projectRoot str
 
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil || len(doc.Content) == 0 {
+		logging.LogSwallowedError(err)
 		return findings, nil
 	}
 	llmNode := findYAMLMappingValue(doc.Content[0], "llm")

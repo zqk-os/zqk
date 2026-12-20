@@ -116,10 +116,7 @@ func authorizeSweepApply(secCtx interface{}, opts ObjectDraftPlaneSweepOptions) 
 // appendSkippedSweepItems records why each non-matching entry was left alone.
 func appendSkippedSweepItems(out *ObjectDraftPlaneSweepResult, skipped []ObjectDraftPlaneCandidate) {
 	for _, s := range skipped {
-		out.Items = append(out.Items, ObjectDraftPlaneSweepItem{
-			ID: s.ID, Kind: s.Kind, Status: s.Status, Path: s.Path,
-			Action: s.Action, Reason: s.Reason,
-		})
+		out.Items = append(out.Items, ObjectDraftPlaneSweepItem(s))
 	}
 }
 

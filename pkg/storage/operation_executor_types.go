@@ -81,7 +81,6 @@ type OperationExecutor struct {
 	retryConfig             *RetryConfig
 	cacheManager            *CacheManager
 	pendingInvalidations    map[string]*PendingInvalidation
-	invalidationMu          sync.RWMutex
 	operationsExecutedTotal atomic.Int64
 	operationsFailedTotal   atomic.Int64
 

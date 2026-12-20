@@ -13,7 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 	clitool "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -382,12 +382,9 @@ func TestInProcess_Agent_Orchestrate_DirectHelpers(t *testing.T) {
 	if _, err := listOrchestrationTasksForPlan(ctx, nil, secCtx, planID); err == nil {
 		t.Error("expected error for nil storage")
 	}
-	tasks, err := listOrchestrationTasksForPlan(ctx, provider, secCtx, planID)
+	_, err := listOrchestrationTasksForPlan(ctx, provider, secCtx, planID)
 	if err != nil {
 		t.Fatalf("listOrchestrationTasksForPlan failed: %v", err)
-	}
-	if len(tasks) < 0 {
-		t.Error("unexpected negative tasks length")
 	}
 
 	// verifyBLITDDReady

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -46,6 +47,7 @@ func SnapshotRepoState(repoRoot string) (*GuardStateSnapshot, error) {
 		}
 		err := filepath.Walk(dir, func(p string, info fileutil.FileInfo, err error) error {
 			if err != nil || info == nil {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 			if !info.IsDir() {
@@ -79,6 +81,7 @@ func (s *GuardStateSnapshot) VerifyNoMutations() error {
 		var violated string
 		err := filepath.Walk(dir, func(p string, info fileutil.FileInfo, err error) error {
 			if err != nil || info == nil || violated != "" {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 			if !info.IsDir() {

@@ -41,7 +41,7 @@ func TestRunner_NilGuardsAndDeterministicPrintReport(t *testing.T) {
 	idxHygiene := strings.Index(out, "Suite hygiene")
 	idxPayload := strings.Index(out, "Suite payload")
 	idxTree := strings.Index(out, "Suite tree_police")
-	if !(idxDocs < idxHygiene && idxHygiene < idxPayload && idxPayload < idxTree) {
+	if idxDocs >= idxHygiene || idxHygiene >= idxPayload || idxPayload >= idxTree {
 		t.Fatalf("expected suites sorted alphabetically (docs < hygiene < payload < tree_police), got:\n%s", out)
 	}
 }

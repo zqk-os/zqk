@@ -3,11 +3,12 @@ package zqkdev
 import (
 	"context"
 	"fmt"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"runtime"
 	"sort"
 	"sync"
 	"sync/atomic"
+
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 
 	"github.com/zqk-os/zqk/pkg/logging"
 	"golang.org/x/sync/errgroup"
@@ -92,6 +93,7 @@ func ConcurrentGenerate(ctx context.Context, items []GenerateItem, fn GenerateFu
 				mu.Lock()
 				errorDetails = append(errorDetails, GenerateErrorDetail{Path: item.YAMLPath, Err: err})
 				mu.Unlock()
+				logging.LogSwallowedError(err)
 				return nil // Don't abort others
 			}
 

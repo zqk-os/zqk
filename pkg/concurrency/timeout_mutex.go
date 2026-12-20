@@ -208,10 +208,6 @@ type tryLocker interface {
 	TryLock() bool
 }
 
-type tryRLocker interface {
-	TryRLock() bool
-}
-
 // AcquireLockWithContext attempts to acquire mu within the lifetime of ctx.
 // If mu supports TryLock (e.g. *sync.Mutex or *sync.RWMutex), it polls with an adaptive backoff
 // without ever blocking indefinitely on mu.Lock().

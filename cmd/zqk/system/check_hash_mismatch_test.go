@@ -8,6 +8,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
@@ -55,6 +56,7 @@ updated_by: ACC-SYSTEM
 	hashRegistry.SetSkipShutdownCoordinatorCheck(true)
 	if err := hashRegistry.Load(); err != nil {
 		// Registry doesn't exist yet, that's fine
+		logging.LogSwallowedError(err)
 	}
 
 	// Calculate and register original hash

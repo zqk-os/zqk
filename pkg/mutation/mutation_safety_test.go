@@ -5,6 +5,9 @@ import (
 	"testing"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestMutation_DeepCopyNilGuardsAndNilApplier(t *testing.T) {
 	// Nil ZQLExecutor guards
 	var nilExec *ZQLExecutor
@@ -17,7 +20,7 @@ func TestMutation_DeepCopyNilGuardsAndNilApplier(t *testing.T) {
 
 	// Nil ctx in Execute must not panic
 	exec := NewZQLExecutor(nil)
-	if _, err := exec.Execute(nil, &ZQLProgram{
+	if _, err := exec.Execute(nilContext, &ZQLProgram{
 		Statements: []Statement{{NodeType: StmtRollbackTransaction}},
 	}); err != nil {
 		t.Fatalf("Execute with nil ctx on rollback program: %v", err)

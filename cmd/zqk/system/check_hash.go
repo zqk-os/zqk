@@ -40,6 +40,7 @@ func (p *directoryRegistryPool) GetOrCreate(ctx stdcontext.Context, kind, dir st
 	if err := reg.Load(); err != nil {
 		// Log but continue - hash registry may not exist yet
 		// (This is expected for new directories)
+		logging.LogSwallowedError(err)
 	}
 
 	// Cache the registry instance (Load() now checks mtime to avoid unnecessary reloads)
@@ -247,6 +248,7 @@ func getHashRegistryForFile(stdCtx stdcontext.Context, filePath, kind, projectRo
 	if err := registry.Load(); err != nil {
 		// Hash registry doesn't exist yet - will be created on first save
 		// This is not an error, just means it's a new registry
+		logging.LogSwallowedError(err)
 	}
 
 	// Cache it for future use (lock only held briefly for cache update)

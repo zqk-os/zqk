@@ -192,14 +192,14 @@ func FormatDisambiguationPrompt(ctx DisambiguationContext) string {
 	}
 
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf(PromptHeaderDisambiguation, ctx.Attempt))
+	fmt.Fprintf(&b, PromptHeaderDisambiguation, ctx.Attempt)
 	b.WriteString("\n\n")
 
 	if len(ctx.NegativeConstraints) > 0 {
 		b.WriteString(PromptSectionNegativeRules)
 		b.WriteString("\n")
 		for _, nc := range ctx.NegativeConstraints {
-			b.WriteString(fmt.Sprintf(DefaultNegativeConstraintFmt, nc.ActionPattern, nc.Reason))
+			fmt.Fprintf(&b, DefaultNegativeConstraintFmt, nc.ActionPattern, nc.Reason)
 			b.WriteString("\n")
 		}
 		b.WriteString("\n")
@@ -209,7 +209,7 @@ func FormatDisambiguationPrompt(ctx DisambiguationContext) string {
 		b.WriteString(PromptSectionDeltas)
 		b.WriteString("\n")
 		for _, d := range ctx.Deltas {
-			b.WriteString(fmt.Sprintf(DefaultDeltaSummaryFmt, d.FromAttempt, d.ToAttempt, d.DifferentialSummary))
+			fmt.Fprintf(&b, DefaultDeltaSummaryFmt, d.FromAttempt, d.ToAttempt, d.DifferentialSummary)
 			b.WriteString("\n")
 		}
 		b.WriteString("\n")

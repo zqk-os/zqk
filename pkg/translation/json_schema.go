@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
@@ -42,6 +43,7 @@ func (t *jsonSchemaTranslator) Translate(raw []byte, opts *TranslateOptions) (*T
 	var root jsonSchemaRoot
 	if err := json.Unmarshal(raw, &root); err != nil {
 		result.Objects = []TranslatedObject{}
+		logging.LogSwallowedError(err)
 		return result, nil
 	}
 	if len(root.Definitions) == 0 {

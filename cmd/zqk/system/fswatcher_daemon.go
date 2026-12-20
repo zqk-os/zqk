@@ -6,11 +6,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/ambient"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 )
-
-// fswatcherDaemonCmd represents the fswatcher-daemon command
-var fswatcherDaemonCmd *cobra.Command
 
 // NewFSWatcherDaemonCmd creates the fswatcher-daemon command
 func NewFSWatcherDaemonCmd() *cobra.Command {
@@ -24,7 +21,6 @@ func NewFSWatcherDaemonCmd() *cobra.Command {
 	cmd := builder.Build()
 	cli.BindAsyncProgress(cmd, runFSWatcherDaemon)
 
-	fswatcherDaemonCmd = cmd
 	return cmd
 }
 

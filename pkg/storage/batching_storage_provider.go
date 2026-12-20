@@ -150,7 +150,7 @@ func (b *BatchingObjectStorage) flushCreates(queue []batchCreateOp) {
 		objs[i] = op.obj
 	}
 
-	result, err := b.ObjectStorageProvider.BulkCreate(queue[0].ctx, queue[0].secCtx, objs)
+	result, err := b.BulkCreate(queue[0].ctx, queue[0].secCtx, objs)
 	if err != nil {
 		for _, op := range queue {
 			op.errCh <- err

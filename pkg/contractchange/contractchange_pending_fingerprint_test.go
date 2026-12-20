@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -352,8 +353,7 @@ func TestApplyPending_ComprehensiveScenarios(t *testing.T) {
 	obFilePath := outboxPath(markErrRoot)
 	// We want ListPending to succeed, then MarkConsumed to fail.
 	// We can remove the file and create a directory in its place.
-	var customProvider *mockStorageProvider
-	customProvider = &mockStorageProvider{
+	var customProvider = &mockStorageProvider{
 		listFn: func(ctx context.Context, sec *pkgctx.SecurityContext, sCtx *pkgctx.StorageContext, filter storage.ListFilter) (*storage.QueryResult, error) {
 			return &storage.QueryResult{}, nil
 		},
@@ -388,14 +388,15 @@ func TestConcurrentOutboxOperations_RaceFree(t *testing.T) {
 
 	for w := 0; w < workers; w++ {
 		wg.Add(1)
-		go func(workerID int) {
+		workerID := w
+		goroutinelabels.NewGoroutine("contractchange_pending_fingerprint", "emit and list pending contract changes concurrently").StartSimple(func() {
 			defer wg.Done()
 			for i := 0; i < iters; i++ {
 				k := kinds[(workerID+i)%len(kinds)]
 				_ = EmitForKind(root, k, "concurrent_test")
 				_, _ = ListPending(root)
 			}
-		}(w)
+		})
 	}
 
 	wg.Wait()

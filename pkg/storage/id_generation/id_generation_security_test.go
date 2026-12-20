@@ -7,6 +7,9 @@ import (
 	"testing"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestAllocateSequenceRangeRejectsTraversalAndBlankDir(t *testing.T) {
 	dir := t.TempDir()
 
@@ -116,7 +119,7 @@ func TestListStrategiesDeterministicSort(t *testing.T) {
 }
 
 func TestNewIDQueueNilCtxDoesNotPanic(t *testing.T) {
-	q := NewIDQueue(nil, t.TempDir(), "backlog_item", "BLI", 3, 1, 50)
+	q := NewIDQueue(nilContext, t.TempDir(), "backlog_item", "BLI", 3, 1, 50)
 	if q == nil {
 		t.Fatal("expected non-nil IDQueue")
 	}

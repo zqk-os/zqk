@@ -26,23 +26,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
-// setupCycle31OperationalEnv initializes an isolated project root and storage provider.
-func setupCycle31OperationalEnv(t *testing.T) (string, storagepkg.ObjectStorageProvider) {
-	t.Helper()
-	tempDir := t.TempDir()
-	t.Setenv(zqkenv.ProjectRoot().Name(), tempDir)
-	t.Setenv(zqkenv.TestRoot().Name(), tempDir)
-
-	sp, err := storagepkg.NewFileObjectStorageForTest(tempDir)
-	require.NoError(t, err)
-
-	t.Cleanup(func() {
-		shutdownErr := sp.Shutdown(context.Background())
-		require.NoError(t, shutdownErr)
-	})
-	return tempDir, sp
-}
-
 // TestSchedulerCycle31_Operational_WorkerPool_ConcurrentDispatchAndBudget tests concurrent pool execution.
 func TestSchedulerCycle31_Operational_WorkerPool_ConcurrentDispatchAndBudget(t *testing.T) {
 	budget := goroutinelabels.NewBudget(goroutinelabels.BudgetConfig{MaxTotal: 20})

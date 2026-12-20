@@ -937,9 +937,10 @@ func collectGlobalConfigSnapshotTargets(homeDir string) map[string]string {
 		return targets
 	}
 	cleanHome := filepath.Clean(homeDir)
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		targets["Claude Desktop"] = filepath.Join(cleanHome, "Library", "Application Support", "Claude", "claude_desktop_config.json")
-	} else if runtime.GOOS == "windows" {
+	case "windows":
 		if appData := zqkenv.OSAppData().Get(); appData != "" {
 			targets["Claude Desktop"] = filepath.Join(appData, "Claude", "claude_desktop_config.json")
 		}

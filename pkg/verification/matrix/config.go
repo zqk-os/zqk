@@ -99,7 +99,7 @@ func LoadConfig(path string) (*MatrixConfig, error) {
 		if cfg.Classes == nil {
 			cfg.Classes = cfg.Profile.Classes
 		}
-	} else if cfg.Classes != nil && len(cfg.Classes) > 0 {
+	} else if len(cfg.Classes) > 0 {
 		cfg.Profile = &Profile{
 			Name:    cfg.Name,
 			Classes: cfg.Classes,

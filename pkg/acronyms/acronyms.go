@@ -10,6 +10,7 @@ import (
 	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mutation"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -703,6 +704,7 @@ func FindClosestInStore(ctx context.Context, secCtx *pkgctx.SecurityContext, sto
 	}
 	all, err := ListFromStore(ctx, secCtx, store, schemeRef)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return FindClosest(query), nil
 	}
 
@@ -814,10 +816,10 @@ func levenshtein(a, b string) int {
 // FormatTable formats a slice of acronyms into a clean ASCII table.
 func FormatTable(items []Acronym) string {
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("%-8s %-32s %-16s %s\n", "CODE", "FULL NAME", "CATEGORY", "DEFINITION"))
+	fmt.Fprintf(&b, "%-8s %-32s %-16s %s\n", "CODE", "FULL NAME", "CATEGORY", "DEFINITION")
 	b.WriteString(strings.Repeat("-", 100) + "\n")
 	for _, item := range items {
-		b.WriteString(fmt.Sprintf("%-8s %-32s %-16s %s\n", item.Code, item.FullName, item.Category, item.Definition))
+		fmt.Fprintf(&b, "%-8s %-32s %-16s %s\n", item.Code, item.FullName, item.Category, item.Definition)
 	}
 	return b.String()
 }
@@ -848,7 +850,7 @@ func FormatTableGroupedByScheme(items []Acronym) string {
 		if i > 0 {
 			b.WriteString("\n")
 		}
-		b.WriteString(fmt.Sprintf("## %s\n", scheme))
+		fmt.Fprintf(&b, "## %s\n", scheme)
 		b.WriteString(FormatTable(grouped[scheme]))
 	}
 	return b.String()

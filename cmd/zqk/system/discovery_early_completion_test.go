@@ -23,8 +23,6 @@ func TestDiscoveryEarlyCompletion_StableCount(t *testing.T) {
 	logger := logging.GetLoggerFromProfile("test")
 	storageProvider, _ := storage.NewFileObjectStorageForTest(tmpDir)
 	testkit.RegisterStorageTestCleanup(t, tmpDir, storageProvider)
-	if storageProvider != nil {
-	}
 
 	// Create a minimal test scenario where files are discovered quickly then stop
 	// We'll simulate this by controlling when files are sent to the channel

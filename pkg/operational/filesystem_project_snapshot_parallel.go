@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
@@ -225,6 +226,7 @@ func runFilesystemProjectSnapshotParallel(ctx context.Context, rootAbs string, s
 
 					li, err := fileutil.Lstat(path)
 					if err != nil {
+						logging.LogSwallowedError(err)
 						return nil
 					}
 					if li.Mode()&fileutil.ModeSymlink != 0 || !li.Mode().IsRegular() {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/datacell"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objectidcache"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -51,9 +52,8 @@ func GatherProcessIntegrity(projectRoot string, streamBackedDirs []string) Proce
 
 	// Ensure object ID cache is loaded for unmanaged check
 	objCache := objectidcache.GetGlobalObjectIDCache()
-	if !objectidcache.TryLoadObjectIDCacheOnly(projectRoot) {
-		// Cache not present; best-effort unmanaged scan
-	}
+	// Cache not present; best-effort unmanaged scan
+	objectidcache.TryLoadObjectIDCacheOnly(projectRoot)
 
 	// Stream-backed dirs hold files managed by stream storage, not the object-id cache.
 	streamBackedSet := make(map[string]bool, len(streamBackedDirs))
@@ -64,6 +64,7 @@ func GatherProcessIntegrity(projectRoot string, streamBackedDirs []string) Proce
 	var unmanaged []string
 	if walkErr := filepath.Walk(processDir, func(path string, info fileutil.FileInfo, err error) error {
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if info.IsDir() {
@@ -96,6 +97,7 @@ func GatherProcessIntegrity(projectRoot string, streamBackedDirs []string) Proce
 		return nil
 	}); walkErr != nil {
 		// Best effort scan; return whatever was gathered
+		logging.LogSwallowedError(walkErr)
 	}
 	if len(unmanaged) > 0 {
 		sort.Strings(unmanaged)
@@ -141,6 +143,7 @@ func GatherObjectCountByKindForReport(ctx context.Context, projectRoot string, s
 	ensureCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	if ensureErr := storage.EnsureHighVolumeEventCacheReady(ensureCtx, projectRoot, storageProvider, false); ensureErr != nil {
 		// Logged or handled by callers
+		logging.LogSwallowedError(ensureErr)
 	}
 	cancel()
 

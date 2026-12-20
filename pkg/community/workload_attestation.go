@@ -519,8 +519,8 @@ func canonicalReceiptBytes(r *AttestationReceipt) []byte {
 
 func computeTaskToken(secret []byte, ch *AttestationChallenge) string {
 	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(fmt.Sprintf("%s|%s|%d|%s|%s",
-		ch.HostID, ch.TaskID, ch.Sequence, ch.Nonce, ch.PrevChainHash)))
+	fmt.Fprintf(mac, "%s|%s|%d|%s|%s",
+		ch.HostID, ch.TaskID, ch.Sequence, ch.Nonce, ch.PrevChainHash)
 	return hex.EncodeToString(mac.Sum(nil))
 }
 

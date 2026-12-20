@@ -2,13 +2,14 @@ package scheduler
 
 import (
 	"context"
-	"github.com/zqk-os/zqk/pkg/zqkenv"
 	"io"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 
 	"github.com/robfig/cron/v3"
 	"github.com/zqk-os/zqk/pkg/ambience"
@@ -327,7 +328,6 @@ type Scheduler struct {
 	cron            *cron.Cron
 	jobs            map[string]*ScheduledJob
 	jobsMu          sync.RWMutex
-	executionMu     sync.Mutex // Added for scheduler thread safety
 	running         bool
 	stopped         bool
 	runningMu       sync.RWMutex

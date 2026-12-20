@@ -150,11 +150,10 @@ func (s *DocServer) handleIndex(w http.ResponseWriter, r *http.Request) {
 	sb.WriteString("<p>Locally embedded documentation and architecture specifications.</p><ul>")
 
 	for _, d := range docs {
-		sb.WriteString(fmt.Sprintf("<li><a href=\"%s\">%s</a> <small>(%d bytes)</small></li>",
+		fmt.Fprintf(&sb, "<li><a href=\"%s\">%s</a> <small>(%d bytes)</small></li>",
 			html.EscapeString(d.RelativeURL),
 			html.EscapeString(d.Title),
-			d.Size,
-		))
+			d.Size)
 	}
 	sb.WriteString("</ul></body></html>")
 	_, _ = w.Write([]byte(sb.String()))

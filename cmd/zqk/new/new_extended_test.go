@@ -74,7 +74,7 @@ func TestReadTitleAndBody_Paths(t *testing.T) {
 	}
 
 	// 2. Title override
-	body, title, err = readTitleAndBody("", "# Old Title\n\nBody", "New Title Override")
+	_, title, err = readTitleAndBody("", "# Old Title\n\nBody", "New Title Override")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

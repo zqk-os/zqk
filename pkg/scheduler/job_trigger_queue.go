@@ -326,6 +326,7 @@ func (q *JobTriggerQueue) EnqueueTriggerRequestStructs(toAppend []JobTriggerRequ
 // Returns empty slice with nil error when the queue file does not exist (no triggers enqueued yet).
 func (q *JobTriggerQueue) PeekTriggerRequests() ([]JobTriggerRequest, error) {
 	if fi, err := fileutil.Stat(q.queueFile); err != nil || fi.Size() <= 4 {
+		logging.LogSwallowedError(err)
 		return []JobTriggerRequest{}, nil
 	}
 	requests, err := q.readQueue()
@@ -344,6 +345,7 @@ func (q *JobTriggerQueue) DequeueTriggerRequests(limit int) ([]JobTriggerRequest
 	// Fast path: if the queue file does not exist or contains no requests (size <= 4, e.g. "[]" or empty),
 	// skip acquiring the file lock and pipeline overhead completely.
 	if fi, err := fileutil.Stat(q.queueFile); err != nil || fi.Size() <= 4 {
+		logging.LogSwallowedError(err)
 		return []JobTriggerRequest{}, nil
 	}
 

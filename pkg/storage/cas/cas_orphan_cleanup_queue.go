@@ -90,7 +90,6 @@ type CASOrphanCleanupQueue struct {
 	workerRunning  int32        // Atomic flag to track if worker is currently running
 	enqueuedTotal  atomic.Int64 // Atomic counter for total enqueued cleanup operations
 	processedTotal atomic.Int64 // Atomic counter for total processed cleanup operations
-	mu             sync.RWMutex // Protects complex state (if needed in future)
 	ctx            context.Context
 	cancel         context.CancelFunc
 	wgManager      WaitGroupManager // Centralized WaitGroup management
@@ -379,20 +378,6 @@ func anotherLiveCASHashHasObjectID(dir, oid, exceptPath string) bool {
 		}
 	}
 	return false
-}
-
-// removeRetiredCASHashFileOnIDChange deletes the old CAS blob after an ID rename.
-// refuseOrphanCASHashDelete would keep it: the new blob peeks as newID, so the old
-// file looks like the sole survivor for oldID.
-// TRACK: follow-up in kernel backlog
-func removeRetiredCASHashFileOnIDChange(filePath string) error {
-	if filePath == emptyValue {
-		return nil
-	}
-	if err := fileutil.RemoveFile(filePath); err != nil && !fileutil.IsNotExist(err) {
-		return err
-	}
-	return nil
 }
 
 // RemoveOrphanCASHashFileSync removes a superseded CAS hash file using the same rename-then-delete

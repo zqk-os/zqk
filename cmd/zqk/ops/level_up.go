@@ -9,7 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/eval"
 	"github.com/zqk-os/zqk/pkg/llm"
@@ -128,9 +128,6 @@ func runLevelUp(cmd *cobra.Command, args []string) error {
 	fmt.Fprintf(cmd.OutOrStdout(), "Provider: %s | Endpoint: %s | Model: %s\n\n", displayProvider, cfg.BaseURL, displayModel)
 
 	client := llm.NewClient(ctx, cfg)
-	if client == nil {
-		return fmt.Errorf("LLM client not initialized")
-	}
 	if rc, ok := client.(*llm.ResilientClient); ok {
 		rc.SetAllowMockFallback(false)
 	}

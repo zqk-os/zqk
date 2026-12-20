@@ -18,6 +18,11 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
+// String context keys keep the dynamic string type read by production lookups.
+var stringContextKeyProfile any = "profile"
+var stringContextKeyCliContext any = "cli_context"
+var stringContextKeyOp any = "op"
+
 type testCLIContext struct {
 	Profile string
 }
@@ -198,35 +203,35 @@ func TestCycle311_ContextLoggerAndMCPMode(t *testing.T) {
 	baseCtx := context.Background()
 
 	// 1. ctx with direct string "profile"
-	pCtx1 := context.WithValue(baseCtx, "profile", "debug")
+	pCtx1 := context.WithValue(baseCtx, stringContextKeyProfile, "debug")
 	l1 := GetLoggerFromContext(pCtx1)
 	if l1 == nil {
 		t.Fatal("expected logger for string profile")
 	}
 
 	// 2. ctx with non-string "profile"
-	pCtx2 := context.WithValue(baseCtx, "profile", 12345)
+	pCtx2 := context.WithValue(baseCtx, stringContextKeyProfile, 12345)
 	l2 := GetLoggerFromContext(pCtx2)
 	if l2 == nil {
 		t.Fatal("expected fallback logger for non-string profile")
 	}
 
 	// 3. ctx with cli_context pointer
-	pCtx3 := context.WithValue(baseCtx, "cli_context", &testCLIContext{Profile: "ai-agent"})
+	pCtx3 := context.WithValue(baseCtx, stringContextKeyCliContext, &testCLIContext{Profile: "ai-agent"})
 	l3 := GetLoggerFromContext(pCtx3)
 	if l3 == nil {
 		t.Fatal("expected logger for ptr cli_context")
 	}
 
 	// 4. ctx with cli_context struct value
-	pCtx4 := context.WithValue(baseCtx, "cli_context", testCLIContext{Profile: "system"})
+	pCtx4 := context.WithValue(baseCtx, stringContextKeyCliContext, testCLIContext{Profile: "system"})
 	l4 := GetLoggerFromContext(pCtx4)
 	if l4 == nil {
 		t.Fatal("expected logger for struct cli_context")
 	}
 
 	// 5. ctx with invalid cli_context
-	pCtx5 := context.WithValue(baseCtx, "cli_context", "not_a_struct")
+	pCtx5 := context.WithValue(baseCtx, stringContextKeyCliContext, "not_a_struct")
 	l5 := GetLoggerFromContext(pCtx5)
 	if l5 == nil {
 		t.Fatal("expected fallback logger for invalid cli_context")
@@ -277,7 +282,7 @@ func TestCycle311_ContextLoggerAndMCPMode(t *testing.T) {
 	}
 
 	dctxWithOp := &pkgctx.LoggingDecisionContext{
-		OperationCtx: context.WithValue(context.Background(), "op", "sync"),
+		OperationCtx: context.WithValue(context.Background(), stringContextKeyOp, "sync"),
 		LoggingCtx:   pkgctx.NewLoggingContext(pkgctx.ProfileAIAgent),
 		Component:    "test_component",
 		Operation:    "test_op",
@@ -520,12 +525,12 @@ func TestCycle311_EventLoggerComprehensive(t *testing.T) {
 	el := NewEventLogger(ctx)
 
 	// extractProfileFromContext directly
-	ctxDirect := context.WithValue(ctx, "profile", "ai-agent")
+	ctxDirect := context.WithValue(ctx, stringContextKeyProfile, "ai-agent")
 	if extractProfileFromContext(ctxDirect) != "ai-agent" {
 		t.Errorf("expected ai-agent profile")
 	}
 
-	ctxStruct := context.WithValue(ctx, "cli_context", &testCLIContext{Profile: "debug"})
+	ctxStruct := context.WithValue(ctx, stringContextKeyCliContext, &testCLIContext{Profile: "debug"})
 	if extractProfileFromContext(ctxStruct) != "debug" {
 		t.Errorf("expected debug profile")
 	}
@@ -792,7 +797,7 @@ func TestCycle311_RollingAndBufferedWriterEdgeCases(t *testing.T) {
 	}
 
 	for i := 0; i < 10; i++ {
-		_, writeErr := microRW.Write([]byte(fmt.Sprintf("rotation_entry_payload_exceeding_max_size_%d\n", i)))
+		_, writeErr := fmt.Fprintf(microRW, "rotation_entry_payload_exceeding_max_size_%d\n", i)
 		if writeErr != nil {
 			t.Fatalf("failed write during rotation: %v", writeErr)
 		}

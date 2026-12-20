@@ -30,7 +30,6 @@ type RemediationReceipt struct {
 // RemediationDispatcher handles automated dispatching of technical debt items to the kernel.
 type RemediationDispatcher struct {
 	client interface{}
-	mu     sync.RWMutex
 }
 
 // NewRemediationDispatcher initializes a new RemediationDispatcher.

@@ -68,6 +68,7 @@ func LoadNamespacesConfig(configPath string) (*NamespacesConfig, error) {
 		return parseNamespacesConfigFile(configPath), nil
 	})
 	if err != nil || cfg == nil {
+		logging.LogSwallowedError(err)
 		return getDefaultNamespacesConfig(), nil
 	}
 	return cloneNamespacesConfig(cfg), nil

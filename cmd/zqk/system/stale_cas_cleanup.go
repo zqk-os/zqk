@@ -1,6 +1,7 @@
 package system
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 
@@ -11,6 +12,9 @@ import (
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
 )
+
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
 
 // StaleCASCleanupResult holds the result of running Stale CAS cleanup for check results.
 type StaleCASCleanupResult struct {
@@ -41,7 +45,7 @@ func RunStaleCASCleanupForResults(projectRoot string, results []CheckResult, log
 	// Also scan for any on-disk duplicate CAS blobs directly so auto-fix covers
 	// dual blobs regardless of whether results already had appendCASDuplicateIDCheckResults run.
 	if projectRoot != emptyValue {
-		casDupInv := caspkg.InventoryCASDuplicateIDs(nil, projectRoot)
+		casDupInv := caspkg.InventoryCASDuplicateIDs(nilContext, projectRoot)
 		for _, hit := range casDupInv.Hits {
 			if hit.Kind != emptyValue {
 				kindsSet[hit.Kind] = true

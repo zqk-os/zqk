@@ -425,6 +425,7 @@ func (iq *indexQueue) processBatch(batch []*indexUpdateRequest) error {
 		processCreated := createdAtsCopy
 		if loadErr := cas.GetIndex().LoadLocked(); loadErr != nil {
 			// No disk yet / unreadable: keep process view.
+			logging.LogSwallowedError(loadErr)
 			return nil
 		}
 		reloaded = true
@@ -464,9 +465,6 @@ func (iq *indexQueue) processBatch(batch []*indexUpdateRequest) error {
 					continue
 				}
 				if req.bucketKey != emptyValue {
-					if mergedBuckets == nil {
-						mergedBuckets = make(map[string]string)
-					}
 					mergedBuckets[req.objectID] = req.bucketKey
 				}
 			}
@@ -489,9 +487,6 @@ func (iq *indexQueue) processBatch(batch []*indexUpdateRequest) error {
 					continue
 				}
 				if req.createdAt != emptyValue {
-					if mergedCreated == nil {
-						mergedCreated = make(map[string]string)
-					}
 					mergedCreated[req.objectID] = req.createdAt
 				}
 			}

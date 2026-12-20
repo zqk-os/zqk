@@ -60,12 +60,6 @@ func harnessEventWait(ch <-chan storage.MutationEvent) <-chan storage.MutationEv
 	return ch
 }
 
-func (h *shockwaveTestHarness) eventCount() int {
-	h.receivedMutMu.Lock()
-	defer h.receivedMutMu.Unlock()
-	return len(h.receivedEvents)
-}
-
 func (h *shockwaveTestHarness) close() {
 	if h.sub != nil {
 		h.sub.Close()
@@ -323,6 +317,7 @@ func TestShockwaveSubscriber_ConcurrentLoadAndZeroLeaks(t *testing.T) {
 				}
 				if notifyErr := sub.Notify(context.Background(), entry); notifyErr != nil {
 					// Ignore potential closed notifications during test teardown
+					logging.LogSwallowedError(notifyErr)
 				}
 			}
 		})

@@ -1194,7 +1194,7 @@ func deduplicateRows(rows []map[string]any, headers []string) []map[string]any {
 	for _, r := range rows {
 		var keyBuilder strings.Builder
 		for _, h := range headers {
-			keyBuilder.WriteString(fmt.Sprintf("%v::", r[h]))
+			fmt.Fprintf(&keyBuilder, "%v::", r[h])
 		}
 		k := keyBuilder.String()
 		if !seen[k] {

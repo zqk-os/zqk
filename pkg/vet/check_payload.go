@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -150,6 +151,7 @@ func checkSensitiveTrackedFiles(root string, patterns []string) ([]string, error
 	cmd := execwrap.Command("git", args...)
 	out, err := cmd.Output()
 	if err != nil || len(out) == 0 {
+		logging.LogSwallowedError(err)
 		return nil, nil
 	}
 	var files []string

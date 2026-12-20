@@ -10,7 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/config"
 
 	"github.com/spf13/cobra"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -403,10 +403,9 @@ func getNonBucketedHashRegistry(asyncCtx *AsyncValidationContext, objectKind, ki
 			Log()
 		// Continue with uncached registry
 		cached = storage.NewHashRegistry(pkgctx.NewSystemContext(), objectKind, kindDir)
-	} else if found && cached != nil {
-		// Registry was found or created in cache
-		// Continue to load it below
 	}
+	// Registry was found or created in cache
+	// Continue to load it below
 
 	// Ensure we have a registry (fallback if timeout occurred)
 	if cached == nil {

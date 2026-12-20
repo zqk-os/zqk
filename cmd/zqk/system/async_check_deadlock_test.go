@@ -11,10 +11,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/pipeline"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -212,6 +213,7 @@ func TestAsyncValidation_HashRegistryCacheConcurrentAccess(t *testing.T) {
 			registry := storage.NewHashRegistry(cmd.Context(), objectKind, fileDir)
 			if loadErr := registry.Load(); loadErr != nil {
 				// Registry may not exist, that's OK
+				logging.LogSwallowedError(loadErr)
 			}
 			hashRegistryCache.mu.Unlock()
 

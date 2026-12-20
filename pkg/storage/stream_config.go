@@ -112,10 +112,6 @@ func loadHighVolumeKindMapsFrom(configPath string) (stream map[string]bool, all 
 	return stream, all
 }
 
-func loadHighVolumeKindMaps() (stream map[string]bool, all map[string]bool) {
-	return loadHighVolumeKindMapsFrom(findHighVolumeKindsConfig())
-}
-
 func memoizedHighVolumeKindMaps(path string) hvKindMaps {
 	cached, _ := hvKindMemo.Load(path, stampmemo.Of(path), func() (hvKindMaps, error) {
 		stream, all := loadHighVolumeKindMapsFrom(path)

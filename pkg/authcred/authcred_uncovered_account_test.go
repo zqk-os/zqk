@@ -640,9 +640,9 @@ func TestPrototypeRejection_UncoveredBranches(t *testing.T) {
 	t.Setenv(zqkenv.PrototypeAccountRefs().Name(), "ACC-ENV-PROTO-1,ACC-ENV-PROTO-2")
 	// Re-run registration to incorporate env vars
 	RegisterPrototypeAccountRefs("ACC-ENV-PROTO-3")
-	if !IsPrototypeAccount("ACC-ENV-PROTO-1") && !isRegisteredPrototypeRef("acc-env-proto-1") {
-		// Just ensure it loaded without crashing
-	}
+	// Just ensure it loaded without crashing
+	IsPrototypeAccount("ACC-ENV-PROTO-1")
+	isRegisteredPrototypeRef("acc-env-proto-1")
 
 	// ValidateOwnerRefProduction
 	if err := ValidateOwnerRefProduction(""); err != nil {

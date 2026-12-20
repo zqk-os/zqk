@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -30,6 +31,7 @@ func (g *FieldKeysGate) Run(ctx context.Context, opts RunOptions) (*Result, erro
 		fieldKeysFile := filepath.Join(root, "pkg", "objects", "field_keys.go")
 		content, err := fileutil.ReadFile(fieldKeysFile)
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return &Result{
 				GateName: g.Name(),
 				Passed:   true,

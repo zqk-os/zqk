@@ -17,6 +17,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func cycle144TestLogger() logging.Logger {
 	return logging.NewLogger(io.Discard, logging.InfoLevel, logging.NewJSONFormatter(pkgctx.NewSystemContext()))
 }
@@ -94,7 +97,7 @@ func TestCycle144_MutationPipeline_GatesAndValidation(t *testing.T) {
 func TestCycle144_Pipeline_ContextAndRunWithContext(t *testing.T) {
 	t.Parallel()
 
-	pctxDefault := NewContext(nil)
+	pctxDefault := NewContext(nilContext)
 	require.NotNil(t, pctxDefault)
 	assert.NotNil(t, pctxDefault.Ctx)
 	assert.NotNil(t, pctxDefault.Outcome)

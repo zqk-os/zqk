@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -99,6 +100,7 @@ func (mp *MetricPipeline) InitializeSamplerConfig(projectRoot string) error {
 	configPath, err := FindSamplerConfigFile(projectRoot)
 	if err != nil {
 		// Config file not found - use defaults (sampler registry will create samplers on-demand)
+		logging.LogSwallowedError(err)
 		return nil // Not an error - defaults are acceptable
 	}
 

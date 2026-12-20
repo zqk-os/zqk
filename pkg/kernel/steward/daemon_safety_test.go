@@ -8,6 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestDaemon_NilGuardsAndBoundedHistory(t *testing.T) {
 	var nilDaemon *Daemon
 	_, err := nilDaemon.ExecuteSweep(context.Background())
@@ -15,7 +18,7 @@ func TestDaemon_NilGuardsAndBoundedHistory(t *testing.T) {
 
 	// Zero-value Daemon with nil monitor and nil ctx must not panic.
 	zeroDaemon := &Daemon{}
-	res, err := zeroDaemon.ExecuteSweep(nil)
+	res, err := zeroDaemon.ExecuteSweep(nilContext)
 	require.NoError(t, err)
 	require.NotNil(t, res)
 	assert.Equal(t, MinimumShovelReadyRunway, res.Runway.TargetBuffer)

@@ -917,10 +917,6 @@ func formatCAPNextStepIDs(ids []string, limit int) string {
 	return fmt.Sprintf("%s (+%d more)", strings.Join(ids[:limit], ", "), len(ids)-limit)
 }
 
-func buildCAPHeartbeatWakeMessage(planID, nextStep string) string {
-	return buildCAPHeartbeatWakeMessageForStage(planID, emptyValue, emptyValue, nextStep)
-}
-
 func buildCAPHeartbeatWakeMessageForStage(planID, stage, holdReason, nextStep string) string {
 	var parts []string
 	parts = append(parts, "CAP heartbeat wake:")

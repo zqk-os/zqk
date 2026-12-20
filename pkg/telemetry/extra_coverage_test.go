@@ -12,6 +12,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 type extraHook struct {
 	starts, ends, metrics int
 }
@@ -33,7 +36,7 @@ func TestExtraTelemetryHooksTrackerAndAnonymizer(t *testing.T) {
 	m := NewManager()
 	h := &extraHook{}
 	m.RegisterHook(h)
-	_, done := m.StartSpan(nil, "op", map[string]string{"k": "v"})
+	_, done := m.StartSpan(nilContext, "op", map[string]string{"k": "v"})
 	done(fmt.Errorf("span err"))
 	m.RecordMetric(ctx, "n", 1, nil)
 	gm := GlobalManager()

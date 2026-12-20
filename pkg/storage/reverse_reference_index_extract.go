@@ -195,11 +195,6 @@ func updateReverseReferenceIndexOnDeleteForProject(projectRoot, objectID string)
 	}
 }
 
-// updateReverseReferenceIndexOnIDChange updates the reverse reference index when an object's ID changes
-func updateReverseReferenceIndexOnIDChange(oldID, newID string, obj map[string]any) {
-	updateReverseReferenceIndexOnIDChangeForProject(emptyValue, oldID, newID, obj)
-}
-
 func updateReverseReferenceIndexOnIDChangeForProject(projectRoot, oldID, newID string, obj map[string]any) {
 	if oldID == emptyValue || newID == emptyValue || oldID == newID {
 		return

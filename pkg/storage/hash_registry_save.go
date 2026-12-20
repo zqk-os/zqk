@@ -364,7 +364,7 @@ func (hr *HashRegistry) processSave(hashes map[string]string) error {
 	parentDir := filepath.Dir(hr.filePath)
 	now := time.Now()
 	if err := fileutil.Chtimes(parentDir, now, now); err != nil {
-
+		logging.LogSwallowedError(err)
 	}
 	if dir, err := fileutil.Open(parentDir); err == nil {
 		_ = dir.Close()

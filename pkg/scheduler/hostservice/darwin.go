@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -229,6 +230,7 @@ func (a DarwinAdapter) Status(e Entry) (string, error) {
 	}
 	out, err := launchctlOutput("print", "gui/"+uid()+"/"+e.UnitLabel)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return "stopped", nil
 	}
 	s := string(out)

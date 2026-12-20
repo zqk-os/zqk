@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -81,6 +82,7 @@ func hasOpenAgentFDsDarwin(ctx context.Context, cleanRoot, _ string) (bool, erro
 	}
 	pgrepOut, err := exec.CommandContext(ctx, "pgrep", "-f", agentProcPattern).Output()
 	if err != nil || len(bytes.TrimSpace(pgrepOut)) == 0 {
+		logging.LogSwallowedError(err)
 		return false, nil
 	}
 	pidsCSV := strings.Join(strings.Fields(string(pgrepOut)), ",")

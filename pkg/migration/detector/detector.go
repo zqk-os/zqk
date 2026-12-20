@@ -144,6 +144,7 @@ func (d *BinaryDetector) GetPath() (string, error) {
 func (d *BinaryDetector) GetCapabilities() (*Capabilities, error) {
 	path, err := d.GetPath()
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return &Capabilities{
 			Available: false,
 		}, nil

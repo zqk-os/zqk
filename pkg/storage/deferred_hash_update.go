@@ -210,6 +210,7 @@ func (dhm *DeferredHashManager) updateHashAndCache(ctx context.Context, objectID
 		hashRegistry := NewHashRegistry(pkgctx.NewSystemContext(), kind, filepath.Dir(filePath))
 		if err := hashRegistry.Load(); err != nil {
 			// Hash registry doesn't exist yet - will be created on save
+			logging.LogSwallowedError(err)
 		}
 
 		filename := filepath.Base(filePath)

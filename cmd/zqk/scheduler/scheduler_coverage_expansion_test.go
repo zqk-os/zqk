@@ -25,7 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/agentdelivery"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -4695,14 +4695,14 @@ func TestCoerceFloat64_AllTypes(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, 42.5, v)
 
-	v, ok = coerceFloat64(json.Number("invalid"))
+	_, ok = coerceFloat64(json.Number("invalid"))
 	assert.False(t, ok)
 
 	v, ok = coerceFloat64("  99.9  ")
 	assert.True(t, ok)
 	assert.Equal(t, 99.9, v)
 
-	v, ok = coerceFloat64("not-a-number")
+	_, ok = coerceFloat64("not-a-number")
 	assert.False(t, ok)
 
 	v, ok = coerceFloat64([]string{"unsupported"})
@@ -4917,7 +4917,7 @@ func TestResolveSchedulerRootAndLimit_Cases(t *testing.T) {
 
 	// Limit > 0
 	_ = cmd.Flags().Set("limit", "25")
-	root, limit, err = resolveSchedulerRootAndLimit(cmd, 50)
+	_, limit, err = resolveSchedulerRootAndLimit(cmd, 50)
 	assert.NoError(t, err)
 	assert.Equal(t, 25, limit)
 }

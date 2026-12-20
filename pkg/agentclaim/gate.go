@@ -374,9 +374,6 @@ func (d GateDecision) Electrocute(ctx context.Context) error {
 }
 
 func electrocuteMessage(claimant, reason string) string {
-	if claimant == "" {
-		claimant = "UNKNOWN_ENTITY"
-	}
 	return reason
 }
 

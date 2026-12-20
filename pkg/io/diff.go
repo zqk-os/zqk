@@ -66,15 +66,15 @@ func DiffClean(previous, current string, labelOld, labelNew string) string {
 	}
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("--- %s\n", labelOld))
-	sb.WriteString(fmt.Sprintf("+++ %s\n", labelNew))
+	fmt.Fprintf(&sb, "--- %s\n", labelOld)
+	fmt.Fprintf(&sb, "+++ %s\n", labelNew)
 
 	hasChanges := false
 	for _, op := range ops {
 		if op.typ != ' ' {
 			hasChanges = true
 		}
-		sb.WriteString(fmt.Sprintf("%c %s\n", op.typ, op.line))
+		fmt.Fprintf(&sb, "%c %s\n", op.typ, op.line)
 	}
 
 	if !hasChanges {

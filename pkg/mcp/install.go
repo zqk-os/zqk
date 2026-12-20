@@ -416,6 +416,7 @@ func readExistingMCPConfig(ideName, configPath string) (map[string]any, mcpConfi
 	data, err := fileutil.ReadFile(configPath)
 	if err != nil {
 		config.MCPServers = make(map[string]mcpServerConfig)
+		logging.LogSwallowedError(err)
 		return rawConfig, config, nil
 	}
 

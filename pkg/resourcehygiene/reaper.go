@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/maintenance"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/process"
@@ -107,6 +108,7 @@ func ReapOrphanedTempFiles(projectRoot string, threshold time.Duration, dryRun b
 		}
 		info, errStat := d.Info()
 		if errStat != nil {
+			logging.LogSwallowedError(errStat)
 			return nil
 		}
 		if info.ModTime().Before(target.cutoff) {
@@ -141,6 +143,7 @@ func ReapStaleLocks(projectRoot string, threshold time.Duration, dryRun bool) (i
 
 	err := filepath.WalkDir(target.zqkDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if !IsLockFileName(d.Name()) {
@@ -164,6 +167,7 @@ func ReapStaleLocks(projectRoot string, threshold time.Duration, dryRun bool) (i
 		}
 		info, errStat := d.Info()
 		if errStat != nil {
+			logging.LogSwallowedError(errStat)
 			return nil
 		}
 		cutoff := target.cutoff
@@ -196,6 +200,7 @@ func ReapStaleLocks(projectRoot string, threshold time.Duration, dryRun bool) (i
 		fileHandle, errOpen := fileutil.OpenFile(path, fileutil.O_RDWR, paths.FilePerm600)
 		if errOpen != nil {
 			// If file cannot be opened (e.g. permission/disappeared), skip
+			logging.LogSwallowedError(errOpen)
 			return nil
 		}
 
@@ -270,6 +275,7 @@ func EnforceLogRetention(projectRoot string, maxAge time.Duration, maxSizeBytes 
 		}
 		_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 			if d.IsDir() {
@@ -286,6 +292,7 @@ func EnforceLogRetention(projectRoot string, maxAge time.Duration, maxSizeBytes 
 
 			info, errStat := d.Info()
 			if errStat != nil {
+				logging.LogSwallowedError(errStat)
 				return nil
 			}
 

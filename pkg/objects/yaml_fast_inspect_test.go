@@ -191,7 +191,7 @@ func TestExtractPropertiesFromFile(t *testing.T) {
 	var builder strings.Builder
 	builder.WriteString("header: start\n")
 	for i := 0; i < 200; i++ {
-		builder.WriteString(fmt.Sprintf("comment_line_%03d: padding_large_file_content_to_exceed_buffer_limits\n", i))
+		fmt.Fprintf(&builder, "comment_line_%03d: padding_large_file_content_to_exceed_buffer_limits\n", i)
 	}
 	builder.WriteString("id: BLI-400\nkind: backlog_item\n")
 	largeContent := builder.String()

@@ -50,6 +50,7 @@ func (m *MeshObjectStorage) List(ctx context.Context, secCtx *pkgctx.SecurityCon
 	peerFilter := ListFilter{Kind: objects.KindRemoteKernel, Limit: 0}
 	peers, err := m.local.List(ctx, secCtx, storageCtx, peerFilter)
 	if err != nil || len(peers.Objects) == 0 {
+		logging.LogSwallowedError(err)
 		return localResult, nil // No peers, return local only
 	}
 

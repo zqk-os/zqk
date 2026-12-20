@@ -10,7 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -460,27 +460,27 @@ func formatOnboardRepoSummary(res *OnboardRepoResult) string {
 	var buf strings.Builder
 	buf.WriteString("⚡ ZQK Brownfield Onboard-Repo\n")
 	buf.WriteString("==============================\n\n")
-	buf.WriteString(fmt.Sprintf("Status: %s (starterless=%v dry_run=%v)\n\n", res.Status, res.Starterless, res.DryRun))
+	fmt.Fprintf(&buf, "Status: %s (starterless=%v dry_run=%v)\n\n", res.Status, res.Starterless, res.DryRun)
 
 	if stage, ok := res.Stages[onboardRepoStageAST]; ok {
-		buf.WriteString(fmt.Sprintf("• AST prime: %s\n", stage.Status))
+		fmt.Fprintf(&buf, "• AST prime: %s\n", stage.Status)
 	}
 	if stage, ok := res.Stages[onboardRepoStageSeats]; ok {
-		buf.WriteString(fmt.Sprintf("• Scoped seats: %s\n", stage.Status))
+		fmt.Fprintf(&buf, "• Scoped seats: %s\n", stage.Status)
 	}
 	if stage, ok := res.Stages[onboardRepoStageTracker]; ok {
-		buf.WriteString(fmt.Sprintf("• Tracker sync: %s\n", stage.Status))
+		fmt.Fprintf(&buf, "• Tracker sync: %s\n", stage.Status)
 	}
 	if len(res.Warnings) > 0 {
 		buf.WriteString("\nWarnings:\n")
 		for _, w := range res.Warnings {
-			buf.WriteString(fmt.Sprintf("  • %s\n", w))
+			fmt.Fprintf(&buf, "  • %s\n", w)
 		}
 	}
 	if len(res.NextSteps) > 0 {
 		buf.WriteString("\nNext:\n")
 		for _, s := range res.NextSteps {
-			buf.WriteString(fmt.Sprintf("  • %s\n", s))
+			fmt.Fprintf(&buf, "  • %s\n", s)
 		}
 	}
 	return buf.String()

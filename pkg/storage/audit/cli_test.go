@@ -7,6 +7,9 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestHasCLIMarker(t *testing.T) {
 	if HasCLIMarker(context.Background()) {
 		t.Fatal("background should not be CLI")
@@ -28,7 +31,7 @@ func TestIsCLIOperationBypassPolicy(t *testing.T) {
 }
 
 func TestHasDeferEvents(t *testing.T) {
-	if HasDeferEvents(nil) || HasDeferEvents(context.Background()) {
+	if HasDeferEvents(nilContext) || HasDeferEvents(context.Background()) {
 		t.Fatal("empty ctx should not defer")
 	}
 	ctx := WithDeferEvents(context.Background())

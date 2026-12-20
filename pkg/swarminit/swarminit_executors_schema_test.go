@@ -87,8 +87,9 @@ func TestCycle217_ConversationProbe_Scenarios(t *testing.T) {
 	}
 
 	lookPath := LookPathAgentAPI()
-	if len(lookPath) >= 0 {
-		// Evaluated LookPathAgentAPI safely
+	// Evaluated LookPathAgentAPI safely
+	if lookPath == "" {
+		t.Log("LookPathAgentAPI returned an empty path")
 	}
 }
 

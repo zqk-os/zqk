@@ -11,6 +11,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -88,6 +89,7 @@ func (h *JWTAuthHook) Authenticate(ctx context.Context, r *http.Request) (authen
 		return []byte(h.secretKey), nil
 	}, jwt.WithValidMethods([]string{"HS256", "HS384", "HS512"}))
 	if err != nil || !token.Valid {
+		logging.LogSwallowedError(err)
 		return false, "", nil, nil
 	}
 
@@ -137,6 +139,7 @@ func (h *X509AuthHook) Authenticate(ctx context.Context, r *http.Request) (authe
 
 	caPEM, err := fileutil.ReadFile(h.caCertPath)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return false, "", nil, nil
 	}
 	pool := x509.NewCertPool()
@@ -150,6 +153,7 @@ func (h *X509AuthHook) Authenticate(ctx context.Context, r *http.Request) (authe
 		CurrentTime: time.Now(),
 	})
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return false, "", nil, nil
 	}
 

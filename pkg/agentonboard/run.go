@@ -198,6 +198,7 @@ func Run(opts Options) (*Result, error) {
 				"Fix seating errors, then re-run: " + exe + " system agent-onboard --apply",
 				"Or repair: " + exe + " system seed-default-agent-seating",
 			}
+			logging.LogSwallowedError(err)
 			return res, nil
 		}
 		seatingCreated = created
@@ -248,6 +249,7 @@ func Run(opts Options) (*Result, error) {
 			res.Stages[StagePrimeWorkspace] = StageResult{Status: StageFailed, Error: err.Error()}
 			res.Status = ResultBlocked
 			res.NextSteps = []string{"Fix .zqk/agent_packs write errors, then re-run agent-onboard"}
+			logging.LogSwallowedError(err)
 			return res, nil
 		}
 		res.PackPaths = packPaths
@@ -261,6 +263,7 @@ func Run(opts Options) (*Result, error) {
 			res.Stages[StagePrimeWorkspace] = StageResult{Status: StageFailed, Error: matErr.Error()}
 			res.Status = ResultBlocked
 			res.NextSteps = []string{"Fix .zqk/skills materialization errors, then re-run agent-onboard"}
+			logging.LogSwallowedError(matErr)
 			return res, nil
 		}
 
@@ -277,6 +280,7 @@ func Run(opts Options) (*Result, error) {
 			res.Stages[StagePrimeWorkspace] = StageResult{Status: StageFailed, Error: err.Error()}
 			res.Status = ResultBlocked
 			res.NextSteps = []string{"Fix skill sync errors, then re-run agent-onboard"}
+			logging.LogSwallowedError(err)
 			return res, nil
 		}
 		if matRes != nil {
@@ -392,6 +396,7 @@ func Run(opts Options) (*Result, error) {
 		res.Stages[StagePrimeKernel] = StageResult{Status: StageFailed, Error: err.Error()}
 		res.Status = ResultBlocked
 		res.NextSteps = []string{"Fix .zqk/agent-runtime write permissions, then re-run"}
+		logging.LogSwallowedError(err)
 		return res, nil
 	}
 	res.SyncReport = rel

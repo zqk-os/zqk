@@ -12,6 +12,9 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestScanDanglingRefs_NilStoreAndCanceledContext(t *testing.T) {
 	assert.Nil(t, ScanDanglingRefs(context.Background(), nil, nil, 0))
 
@@ -48,13 +51,13 @@ func TestScanDanglingRefs_DeterministicFieldOrderAndNilContext(t *testing.T) {
 	}
 
 	for i := 0; i < 20; i++ {
-		hits := ScanDanglingRefs(nil, nil, store, 0)
+		hits := ScanDanglingRefs(nilContext, nil, store, 0)
 		require.Len(t, hits, 3)
 		assert.Equal(t, "a_ref", hits[0].Field)
 		assert.Equal(t, "m_refs", hits[1].Field)
 		assert.Equal(t, "z_ref", hits[2].Field)
 
-		limited := ScanDanglingRefs(nil, nil, store, 1)
+		limited := ScanDanglingRefs(nilContext, nil, store, 1)
 		require.Len(t, limited, 1)
 		assert.Equal(t, "a_ref", limited[0].Field)
 	}
@@ -77,7 +80,7 @@ func TestReadObjectComplianceHistoryTail_NonPositiveN(t *testing.T) {
 
 func TestBuildKernelIntegrityReport_NilContextAndStoreNoPanic(t *testing.T) {
 	tmp := t.TempDir()
-	report, err := BuildKernelIntegrityReport(nil, tmp, nil, nil)
+	report, err := BuildKernelIntegrityReport(nilContext, tmp, nil, nil)
 	require.NoError(t, err)
 	assert.True(t, report.DanglingOK)
 	assert.Equal(t, 0, report.DanglingRefCount)

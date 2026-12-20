@@ -89,7 +89,7 @@ func TestDocmanRegister_ShippedOnly(t *testing.T) {
 	for _, exp := range docman.ShippedInitDocSubtrees {
 		var found bool
 		for regPath := range registered {
-			if filepath.HasPrefix(regPath, exp) {
+			if strings.HasPrefix(regPath, exp) {
 				found = true
 				break
 			}

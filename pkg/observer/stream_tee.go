@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/featureflags"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/security/secretpatterns"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
@@ -621,12 +622,14 @@ func isStreamObserverConfigured(projectRoot string) bool {
 		enabled, _ := featureFlagStreamObserverMemo.Load(ffPath, stamp, func() (bool, error) {
 			data, err := fileutil.ReadFile(ffPath)
 			if err != nil {
+				logging.LogSwallowedError(err)
 				return false, nil
 			}
 			var doc struct {
 				Flags []*featureflags.FeatureFlag `json:"flags"`
 			}
 			if err := json.Unmarshal(data, &doc); err != nil {
+				logging.LogSwallowedError(err)
 				return false, nil
 			}
 			for _, f := range doc.Flags {

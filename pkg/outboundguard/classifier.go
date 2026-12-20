@@ -52,7 +52,6 @@ type parsedSegment struct {
 	heredocs      []heredocBlock
 	herestrings   []herestringBlock
 	hasPipedStdin bool
-	raw           string
 }
 
 // ClassifiedCommand describes a single unwrapped command segment after destination classification.
@@ -861,11 +860,11 @@ func isEnvAssignment(tok string) bool {
 	name := tok[:eq]
 	for idx, ch := range name {
 		if idx == 0 {
-			if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_') {
+			if (ch < 'a' || ch > 'z') && (ch < 'A' || ch > 'Z') && ch != '_' {
 				return false
 			}
 		} else {
-			if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_') {
+			if (ch < 'a' || ch > 'z') && (ch < 'A' || ch > 'Z') && (ch < '0' || ch > '9') && ch != '_' {
 				return false
 			}
 		}

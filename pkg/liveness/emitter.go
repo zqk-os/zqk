@@ -9,6 +9,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/strutil"
 )
@@ -17,7 +18,6 @@ import (
 type Emitter struct {
 	socketPath string
 	mu         sync.Mutex
-	conn       net.Conn
 }
 
 // NewEmitter creates a pulse emitter targeting the specified Unix domain socket path.
@@ -61,6 +61,7 @@ func (e *Emitter) Emit(p *PulsePacket) error {
 	defer func() {
 		if closeErr := conn.Close(); closeErr != nil {
 			// Best-effort close on ephemeral datagram socket.
+			logging.LogSwallowedError(closeErr)
 		}
 	}()
 

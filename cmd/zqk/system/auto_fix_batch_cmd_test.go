@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -208,9 +208,6 @@ func TestNewAutoFixBatchProcessor_SharedProvider_StoredOnStruct(t *testing.T) {
 		t.Error("expected storageProvider to be nil when not provided")
 	}
 
-	// With a shared provider (use a non-nil sentinel interface value via type assertion guard).
-	// We use a mock that satisfies ObjectStorageProvider only for the struct field check.
-	type mockProvider struct{ n int }
 	// We can't assign mockProvider directly (it doesn't implement the interface), so just
 	// verify the nil case fully and that the field is exported-ish via the struct literal path.
 	// The real coverage comes from integration: ProcessBatch uses abp.storageProvider when set.

@@ -685,7 +685,6 @@ func (s *GitMaintenanceService) CleanupWorktreeAndBranchForID(ctx context.Contex
 	for _, line := range strings.Split(out, "\n") {
 		if strings.TrimSpace(line) == "" {
 			currentWT = ""
-			currentWTBranch = ""
 			continue
 		}
 		if strings.HasPrefix(line, "worktree ") {

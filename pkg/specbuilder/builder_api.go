@@ -46,7 +46,7 @@ func (b *apiBuilder) Build() (APIClient, error) {
 	}
 
 	// Wrap the transport to inject telemetry, auth, and resiliency.
-	var transport http.RoundTripper = http.DefaultTransport
+	var transport = http.DefaultTransport
 
 	if b.enableResiliency {
 		transport = newResiliencyTransport(transport, b.spec.RetryPolicy)

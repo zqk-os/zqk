@@ -111,13 +111,9 @@ func ValidateDocumentationPolicy(projectRoot string) ([]DocumentationPolicyViola
 
 		// Rule 3: Check if markdown file is registered as doc_entry
 		// This is checked separately via docman-sync, but we can warn about it here
-		if inAllowedLocation && !strings.Contains(relPath, "_internal") {
-			// Check if file should be registered (not in _internal or other system dirs)
-			if !strings.Contains(relPath, "doc_entries") {
-				// This is informational - actual registration check is done by docman-sync
-				// We'll just note it for now
-			}
-		}
+		// Check if file should be registered (not in _internal or other system dirs)
+		// This is informational - actual registration check is done by docman-sync
+		// We'll just note it for now
 
 		return nil
 	})
@@ -141,6 +137,7 @@ func ValidateDocumentationPolicyForFile(projectRoot, filePath string) ([]Documen
 
 	relPath, err := filepath.Rel(projectRoot, filePath)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return violations, nil
 	}
 
@@ -236,6 +233,7 @@ func ValidateDocumentationPolicyForFile(projectRoot, filePath string) ([]Documen
 func checkReadmeIsIndexOnly(filePath string) error {
 	data, err := fileutil.ReadFile(filePath)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return nil // Can't read, skip check
 	}
 
@@ -324,6 +322,7 @@ func FindUnregisteredDocumentation(projectRoot string, existingDocEntries map[st
 func walkMarkdownFiles(projectRoot string, exclusions []string, visit func(path, relPath string) error) error {
 	return filepath.Walk(projectRoot, func(path string, info fileutil.FileInfo, err error) error {
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 
@@ -341,6 +340,7 @@ func walkMarkdownFiles(projectRoot string, exclusions []string, visit func(path,
 
 		relPath, err := filepath.Rel(projectRoot, path)
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 

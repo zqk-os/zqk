@@ -231,7 +231,6 @@ func (r *ExtendedValidationRegistry) Validate(ctx context.Context, obj map[strin
 					Rule:    "context_canceled",
 				})
 				errsMu.Unlock()
-				break
 			default:
 			}
 

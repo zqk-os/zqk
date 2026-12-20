@@ -613,7 +613,6 @@ type connectionLifecycleManager struct {
 	state         int32
 	activeConns   int64
 	totalHandled  int64
-	maxConcurrent int64
 	drainedSignal chan struct{}
 	drainOnce     sync.Once
 }

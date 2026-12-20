@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/coordination"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -94,6 +95,7 @@ func EmitAsyncRouterEventViaCoordinator(
 
 	if emitErr := coordinator.Emit(ctx, eventCtx); emitErr != nil {
 		// Handled or logged by callers
+		logging.LogSwallowedError(emitErr)
 	}
 }
 
@@ -147,6 +149,7 @@ func EmitAsyncValidatorEventViaCoordinator(
 
 	if emitErr := coordinator.Emit(ctx, eventCtx); emitErr != nil {
 		// Handled or logged by callers
+		logging.LogSwallowedError(emitErr)
 	}
 }
 

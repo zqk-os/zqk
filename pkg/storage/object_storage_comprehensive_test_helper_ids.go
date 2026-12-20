@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/validation"
 )
@@ -211,11 +212,12 @@ func generateComprehensiveTestIDFallback(kind string, index int) string {
 
 		// Load default patterns from validator
 		validator := validation.GetIDValidator()
-		if err := validator.LoadPatterns(); err == nil {
-			// Get all known kinds from the validator's loaded patterns
-			// The validator loads defaults, so we can query it for any kind
-			// We'll cache prefixes as we encounter them
+		if err := validator.LoadPatterns(); err != nil {
+			logging.LogSwallowedError(err)
 		}
+		// Get all known kinds from the validator's loaded patterns
+		// The validator loads defaults, so we can query it for any kind
+		// We'll cache prefixes as we encounter them
 	})
 
 	// Try to get prefix from cache first

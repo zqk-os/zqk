@@ -159,7 +159,7 @@ func (s *FileMetricsStore) Load() error {
 	}
 
 	// Check if existing file is from a previous day
-	if fileData.Metrics != nil && len(fileData.Metrics) > 0 && fileDate != "" && fileDate != today {
+	if len(fileData.Metrics) > 0 && fileDate != "" && fileDate != today {
 		// Day rollover: archive old metrics into day-rolled chunks
 		_ = s.archiveRolledMetrics(fileData.Metrics, fileDate)
 

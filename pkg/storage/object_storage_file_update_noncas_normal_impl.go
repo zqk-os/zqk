@@ -104,7 +104,9 @@ func (f *FileObjectStorage) updateNonCASPathNormal(ctx context.Context, secCtx *
 			// Update hash registry
 			hashRegistry := f.newHashRegistry(ctx, kind, filepath.Dir(oldFilePath))
 			if err := hashRegistry.Load(); err != nil {
-				// Log warning but don't fail update
+				// Hash registry doesn't exist yet - will be created on first save
+				// This is not an error, just means it's a new registry
+				logging.LogSwallowedError(err)
 			}
 			// Calculate hash of file content
 			fileData, err := fileutil.ReadFile(oldFilePath)
@@ -209,6 +211,7 @@ func (f *FileObjectStorage) updateNonCASPathNormal(ctx context.Context, secCtx *
 		hashRegistry := f.newHashRegistry(ctx, kind, filepath.Dir(oldFilePath))
 		if err := hashRegistry.Load(); err != nil {
 			// Log warning but don't fail update
+			logging.LogSwallowedError(err)
 		}
 		// Calculate hash of file content
 		fileData, err := fileutil.ReadFile(oldFilePath)
@@ -319,8 +322,8 @@ func (f *FileObjectStorage) updateNonCASPathNormal(ctx context.Context, secCtx *
 	// Update hash registry
 	hashRegistry := f.newHashRegistry(ctx, kind, filepath.Dir(oldFilePath))
 	if err := hashRegistry.Load(); err != nil {
-		// Hash registry doesn't exist yet - will be created on first save
-		// This is not an error, just means it's a new registry
+		// Log warning but don't fail update
+		logging.LogSwallowedError(err)
 	}
 	// Calculate hash of file content
 	// Use file content directly since object was already written successfully

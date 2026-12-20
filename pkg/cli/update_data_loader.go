@@ -97,7 +97,8 @@ func BuildUpdatesFromFieldFlags(cmd *cobra.Command, logger UpdateDataLoaderLogge
 func LoadUpdatesFromFile(cmd *cobra.Command, logger UpdateDataLoaderLogger) (map[string]any, error) {
 	var flags FlagBag
 	filePath := flags.String(cmd, updateFileFlagName)
-	if flags.Err() != nil || filePath == emptyValue {
+	if flagErr := flags.Err(); flagErr != nil || filePath == emptyValue {
+		logging.LogSwallowedError(flagErr)
 		return nil, nil
 	}
 
@@ -131,7 +132,8 @@ func LoadUpdatesFromFile(cmd *cobra.Command, logger UpdateDataLoaderLogger) (map
 func LoadUpdatesFromData(cmd *cobra.Command, logger UpdateDataLoaderLogger) (map[string]any, error) {
 	var flags FlagBag
 	dataStr := flags.String(cmd, updateDataFlagName)
-	if flags.Err() != nil || dataStr == emptyValue {
+	if flagErr := flags.Err(); flagErr != nil || dataStr == emptyValue {
+		logging.LogSwallowedError(flagErr)
 		return nil, nil
 	}
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -119,6 +120,7 @@ func TestProductionGoReferencedScripts_exist(t *testing.T) {
 
 	err := filepath.WalkDir(root, func(path string, d fileutil.DirEntry, err error) error {
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if d.IsDir() {
@@ -133,6 +135,7 @@ func TestProductionGoReferencedScripts_exist(t *testing.T) {
 		}
 		raw, readErr := fileutil.ReadFile(path)
 		if readErr != nil {
+			logging.LogSwallowedError(readErr)
 			return nil
 		}
 		// Quoted only: an unquoted mention in a comment is prose, not an invocation.

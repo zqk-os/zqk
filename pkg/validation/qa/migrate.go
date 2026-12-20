@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -183,6 +184,7 @@ func ensureOutsideProjectRoot(projectRoot, destPath string) error {
 	absDest = resolveSymlinksBestEffort(absDest)
 	rel, err := filepath.Rel(absRoot, absDest)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	if rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {

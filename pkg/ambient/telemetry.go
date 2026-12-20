@@ -635,7 +635,7 @@ func (r *AmbientTelemetryReport) SummaryTable() string {
 			names = append(names, name)
 		}
 		sort.Strings(names)
-		sb.WriteString(fmt.Sprintf("  %-25s %-12s %-25s %s\n", "NAME", "STATUS", "LAST HEARTBEAT", "MESSAGE"))
+		fmt.Fprintf(&sb, "  %-25s %-12s %-25s %s\n", "NAME", "STATUS", "LAST HEARTBEAT", "MESSAGE")
 		for _, name := range names {
 			comp := r.Components[name]
 			hbStr := "-"
@@ -646,7 +646,7 @@ func (r *AmbientTelemetryReport) SummaryTable() string {
 			if msg == "" {
 				msg = "-"
 			}
-			sb.WriteString(fmt.Sprintf("  %-25s %-12s %-25s %s\n", comp.Name, comp.Status, hbStr, msg))
+			fmt.Fprintf(&sb, "  %-25s %-12s %-25s %s\n", comp.Name, comp.Status, hbStr, msg)
 		}
 	}
 	if len(r.Warnings) > 0 {

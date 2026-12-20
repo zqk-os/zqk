@@ -257,6 +257,11 @@ func (c *MockConnection) Reset() {
 
 // Close is deprecated but implemented for interface compatibility.
 func (c *MockConnection) Close() error {
+	return c.CloseConnection()
+}
+
+// CloseConnection closes the mock connection.
+func (c *MockConnection) CloseConnection() error {
 	return nil
 }
 

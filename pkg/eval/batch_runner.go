@@ -85,7 +85,6 @@ type BatchMetrics struct {
 	TotalCachedTokens     int64
 	TotalScenariosRun     int64
 	TotalFailures         int64
-	mu                    sync.RWMutex
 }
 
 // RecordTokens atomically increments token usage and returns current cumulative total.

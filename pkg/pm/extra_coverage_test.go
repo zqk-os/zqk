@@ -72,10 +72,6 @@ func TestInvariantGates_FullCoverage(t *testing.T) {
 		t.Errorf("expected error on non-provGetter")
 	}
 
-	// Missing fields
-	type mockProv struct {
-		prov dna.Provenance
-	}
 	// Missing hash
 	m := &mockAuditable{prov: dna.Provenance{}}
 	if err := pGate.Evaluate(ctx, m); err == nil {

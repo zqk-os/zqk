@@ -16,7 +16,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/acronyms"
 	bldr_cli_cmd_v1 "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -452,11 +452,6 @@ func outputSyncGlossaryReport(cmd *cobra.Command, rep syncGlossaryFromSpecsRepor
 		}
 		return cli.WriteOutput(cmd, []byte(b.String()))
 	}
-}
-
-func listExistingGlossaryTitles(sp storage.ObjectStorageProvider, cmd *cobra.Command) (map[string]struct{}, error) {
-	titles, _, err := loadGlossaryIngestDedupeIndex(sp, cmd)
-	return titles, err
 }
 
 // loadGlossaryIngestDedupeIndex returns (titles, sourcePathKeys) from a single List pass. sourcePathKeys

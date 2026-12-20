@@ -238,7 +238,8 @@ func (c *ActivityCache) LoadCache(projectRoot string) error {
 // SaveCache saves the cache to disk asynchronously via a single writer goroutine.
 // Non-blocking: sends save request to channel; writer does I/O sequentially to avoid thread explosion.
 func (c *ActivityCache) SaveCache(projectRoot string) error {
-	if c.writerCtx.Err() != nil {
+	if err := c.writerCtx.Err(); err != nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 

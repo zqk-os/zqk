@@ -27,7 +27,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	clitool "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	clicontext "github.com/zqk-os/zqk/pkg/cliapp/context"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/coordination"
@@ -913,10 +913,11 @@ func applyFallbackFormatAndProfile(cmd *cobra.Command, inner *cli.Context) {
 	if ctxFlag := cli.GetFlagFromChain(cmd, "context"); ctxFlag != nil {
 		if profile := ctxFlag.Value.String(); profile != EmptyValue {
 			inner.Profile = profile
-			if profile == profileMCP {
+			switch profile {
+			case profileMCP:
 				inner.Context.Format = string(cli.FormatJSON)
 				inner.Format = cli.FormatJSON
-			} else if profile == profileAIAgent {
+			case profileAIAgent:
 				inner.Context.Format = string(cli.FormatJSONL)
 				inner.Format = cli.FormatJSONL
 			}
@@ -1225,7 +1226,8 @@ func rootPersistentPreRunE(cmd *cobra.Command, args []string) error {
 }
 
 func emitReferenceShockwaves(projectRoot, kind, id string, objectData map[string]any) {
-	if kind == objects.KindTestCase {
+	switch kind {
+	case objects.KindTestCase:
 		for _, critID := range lifecycle.StringRefsFromAny(objectData[objects.FieldKeyCriteriaRefs]) {
 			lifecycle.AppendReferenceLinked(projectRoot, objects.KindTestCase, id, objects.KindCriteria, critID, objects.FieldKeyCriteriaRefs)
 		}
@@ -1235,11 +1237,11 @@ func emitReferenceShockwaves(projectRoot, kind, id string, objectData map[string
 		for _, bliID := range lifecycle.StringRefsFromAny(objectData[objects.FieldKeyBacklogItemRefs]) {
 			lifecycle.AppendReferenceLinked(projectRoot, objects.KindTestCase, id, objects.KindBacklogItem, bliID, objects.FieldKeyBacklogItemRefs)
 		}
-	} else if kind == objects.KindCriteria {
+	case objects.KindCriteria:
 		for _, tcID := range lifecycle.StringRefsFromAny(objectData[objects.FieldKeyTestCaseRefs]) {
 			lifecycle.AppendReferenceLinked(projectRoot, objects.KindCriteria, id, objects.KindTestCase, tcID, objects.FieldKeyTestCaseRefs)
 		}
-	} else if kind == objects.KindBacklogItem {
+	case objects.KindBacklogItem:
 		for _, critID := range lifecycle.StringRefsFromAny(objectData[objects.FieldKeyCriteriaRefs]) {
 			lifecycle.AppendReferenceLinked(projectRoot, objects.KindBacklogItem, id, objects.KindCriteria, critID, objects.FieldKeyCriteriaRefs)
 		}

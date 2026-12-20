@@ -9,6 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
@@ -159,10 +160,12 @@ func loadStreamDeltaConfig(projectRoot string) streamDeltaFieldsByKind {
 		}
 		data, err := fileutil.ReadFile(path)
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil, nil
 		}
 		var raw map[string][]string
 		if err := yaml.Unmarshal(data, &raw); err != nil {
+			logging.LogSwallowedError(err)
 			return nil, nil
 		}
 		return raw, nil

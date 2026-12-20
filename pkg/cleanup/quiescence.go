@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -125,6 +126,7 @@ func snapshotTree(root string) (treeSnapshot, error) {
 		}
 		info, infoErr := d.Info()
 		if infoErr != nil {
+			logging.LogSwallowedError(infoErr)
 			return nil
 		}
 		if info.ModTime().After(snap.latestMod) {

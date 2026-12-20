@@ -31,8 +31,7 @@ func (b *AuditEventBuffer) AddEvent(event map[string]any) error {
 	// from the flush path (e.g. WriteSystemObjectAndRegisterHash -> AddEvent).
 	// If we can't get the lock immediately, we return an error so the caller
 	// can fall back to immediate write (avoiding both deadlock and data loss).
-	var locked bool
-	locked = audit.TryAcquire(b.mu.TryLock, audit.AddEventLockAttempts, audit.AddEventLockPause)
+	var locked = audit.TryAcquire(b.mu.TryLock, audit.AddEventLockAttempts, audit.AddEventLockPause)
 	if !locked {
 		return errfmt.Errorf(ConstAuditAuditBufferIsBusyPossibleReentrantCallFromFlushPath)
 	}

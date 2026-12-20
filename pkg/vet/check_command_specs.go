@@ -13,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -26,6 +27,7 @@ func CheckCommandSpecs(projectRoot string, cfg *GatesConfig, rootCmd any) ([]Fin
 
 	specsDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.CLISpecsDir)
 	if fi, err := fileutil.Stat(specsDir); err != nil || !fi.IsDir() {
+		logging.LogSwallowedError(err)
 		return findings, nil
 	}
 

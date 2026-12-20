@@ -15,7 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -225,10 +225,8 @@ func (sm *ServiceManager) Start(ctx context.Context, serviceName string, auth *S
 	// First: if hostManager has a registered adapter that is a mock or handles the service
 	if sm.hostManager != nil {
 		adapter := sm.hostManager.Adapter()
-		if adapter != nil {
-			if _, isMock := adapter.(*service.MockAdapter); isMock {
-				return sm.hostManager.Start(ctx, serviceName)
-			}
+		if _, isMock := adapter.(*service.MockAdapter); isMock {
+			return sm.hostManager.Start(ctx, serviceName)
 		}
 	}
 
@@ -293,10 +291,8 @@ func (sm *ServiceManager) Start(ctx context.Context, serviceName string, auth *S
 func (sm *ServiceManager) Stop(ctx context.Context, serviceName string) error {
 	if sm.hostManager != nil {
 		adapter := sm.hostManager.Adapter()
-		if adapter != nil {
-			if _, isMock := adapter.(*service.MockAdapter); isMock {
-				return sm.hostManager.Stop(ctx, serviceName)
-			}
+		if _, isMock := adapter.(*service.MockAdapter); isMock {
+			return sm.hostManager.Stop(ctx, serviceName)
 		}
 	}
 
@@ -339,14 +335,12 @@ func (sm *ServiceManager) Stop(ctx context.Context, serviceName string) error {
 func (sm *ServiceManager) Status(ctx context.Context, serviceName string) (bool, error) {
 	if sm.hostManager != nil {
 		adapter := sm.hostManager.Adapter()
-		if adapter != nil {
-			if _, isMock := adapter.(*service.MockAdapter); isMock {
-				st, err := sm.hostManager.Status(ctx, serviceName)
-				if err != nil {
-					return false, err
-				}
-				return st.State == service.StateRunning, nil
+		if _, isMock := adapter.(*service.MockAdapter); isMock {
+			st, err := sm.hostManager.Status(ctx, serviceName)
+			if err != nil {
+				return false, err
 			}
+			return st.State == service.StateRunning, nil
 		}
 	}
 

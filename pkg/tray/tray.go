@@ -183,7 +183,7 @@ func FormatExplainLine(binaryName string, argv []string) string {
 	for _, a := range argv {
 		b.WriteByte(' ')
 		if strings.ContainsAny(a, " \t\n\"'") {
-			b.WriteString(fmt.Sprintf("%q", a))
+			fmt.Fprintf(&b, "%q", a)
 		} else {
 			b.WriteString(a)
 		}

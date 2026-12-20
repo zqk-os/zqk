@@ -233,6 +233,7 @@ func (f *FileObjectStorage) writeObjectToCAS(ctx context.Context, id, kind, file
 			// Set restrictive permissions for keystore files
 			if err := fileutil.Chmod(hashFilePath, config.KeystoreFilePerm); err != nil {
 				// Log but don't fail - best effort
+				logging.LogSwallowedError(err)
 			}
 		}
 	}
@@ -410,6 +411,7 @@ func (f *FileObjectStorage) applyCreateFromBuffer(ctx context.Context, id, kind 
 			// In write-behind apply: if CAS already maps this id, the object was already materialized
 			// to CAS (or promoted). The write-behind draft create is superseded by CAS reality;
 			// mark as complete rather than stalling write-behind replay.
+			logging.LogSwallowedError(err)
 			return nil
 		}
 	}

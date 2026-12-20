@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -164,10 +165,12 @@ func (e *Engine) resolveTargetFiles(tmpl *EvalTemplate, targetOverride string) (
 		includeAllFiles := hasProseOrFileRules(tmpl)
 		if walkErr := filepath.WalkDir(fullPath, func(path string, d fileutil.DirEntry, err error) error {
 			if err != nil || d == nil || d.IsDir() {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 			rel, relErr := filepath.Rel(e.projectRoot, path)
 			if relErr != nil {
+				logging.LogSwallowedError(relErr)
 				return nil
 			}
 			if includeAllFiles || (strings.HasSuffix(rel, ".go") && !strings.HasSuffix(rel, "_test.go")) {
@@ -281,11 +284,6 @@ func (e *Engine) inspectFile(relPath string, tmpl *EvalTemplate) []Violation {
 
 func (e *Engine) mintRemediation(ctx context.Context, tmpl *EvalTemplate, result *EvalResult) (string, error) {
 	// Construct remediation technical_debt identifier and title
-	persona := tmpl.Remediation.Persona
-	if persona == "" {
-		persona = "PER-COMMUNITY-SOFTWARE-ENGINEER"
-	}
-
 	desc := fmt.Sprintf("Evaluation failed for template %s on target %s with composite score %0.2f. Violations:\n",
 		tmpl.TemplateID, result.Target, result.CompositeScore)
 	for _, v := range result.Violations {

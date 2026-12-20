@@ -9,7 +9,6 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
-	"fmt"
 	"path"
 	"path/filepath"
 	"strings"
@@ -110,10 +109,11 @@ func GenerateExternalKeyPair(privKeyPath string) (*ecdsa.PrivateKey, string, err
 
 // PublicKeyHex encodes an ECDSA P-256 public key as 128 lowercase hex characters (X||Y).
 func PublicKeyHex(pub *ecdsa.PublicKey) string {
-	if pub == nil || pub.X == nil || pub.Y == nil {
+	encoded, ok := ecdsaPublicKeyCoordinatesHex(pub)
+	if !ok {
 		return emptyValue
 	}
-	return fmt.Sprintf("%064x%064x", pub.X, pub.Y)
+	return encoded
 }
 
 // LoadPrivateKeyStrict loads an existing ECDSA P-256 private key from keyPath without
@@ -530,4 +530,17 @@ func shortHex(h string) string {
 		return h
 	}
 	return h[:12]
+}
+
+// ecdsaPublicKeyCoordinatesHex encodes an ECDSA public key as lowercase hex of X followed by Y.
+// The encoding uses the uncompressed SEC 1 representation, whose coordinates are padded to the curve size.
+func ecdsaPublicKeyCoordinatesHex(pub *ecdsa.PublicKey) (string, bool) {
+	if pub == nil {
+		return "", false
+	}
+	encoded, err := pub.Bytes()
+	if err != nil || len(encoded) < 1 || encoded[0] != 0x04 || (len(encoded)-1)%2 != 0 {
+		return "", false
+	}
+	return hex.EncodeToString(encoded[1:]), true
 }

@@ -207,7 +207,7 @@ func TestThroughputAggregator_ConcurrentSafety(t *testing.T) {
 		goroutinelabels.NewGoroutine("test.throughput_aggregator.concurrent_safety", "concurrent worker sampling test").
 			StartSimple(func() {
 				defer wg.Done()
-				worker := "worker"
+				var worker string
 				if workerID%2 == 0 {
 					worker = "even"
 				} else {

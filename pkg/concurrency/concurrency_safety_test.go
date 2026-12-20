@@ -1,6 +1,7 @@
 package concurrency
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"testing"
@@ -8,6 +9,9 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
+
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
 
 func TestWaitGroupManager_ConcurrentGetGroupAndCleanupNoRace(t *testing.T) {
 	mgr := NewWaitGroupManager()
@@ -29,16 +33,16 @@ func TestWaitGroupManager_ConcurrentGetGroupAndCleanupNoRace(t *testing.T) {
 	wg.Wait()
 
 	// WaitWithContext with nil ctx should not panic.
-	if err := mgr.WaitWithContext(nil, "hot"); err != nil {
+	if err := mgr.WaitWithContext(nilContext, "hot"); err != nil {
 		t.Fatalf("WaitWithContext(nil, hot) returned error: %v", err)
 	}
 }
 
 func TestHelpers_NilGuards(t *testing.T) {
-	if PollUntil(nil, time.Millisecond, nil) {
+	if PollUntil(nilContext, time.Millisecond, nil) {
 		t.Fatalf("expected PollUntil with nil condition to return false")
 	}
-	if !PollUntil(nil, time.Millisecond, func() bool { return true }) {
+	if !PollUntil(nilContext, time.Millisecond, func() bool { return true }) {
 		t.Fatalf("expected PollUntil with nil ctx and true condition to return true")
 	}
 
@@ -47,16 +51,16 @@ func TestHelpers_NilGuards(t *testing.T) {
 
 	var mu sync.Mutex
 	cond := sync.NewCond(&mu)
-	if err := WaitCondContext(nil, nil, &mu, func() bool { return true }); err == nil {
+	if err := WaitCondContext(nilContext, nil, &mu, func() bool { return true }); err == nil {
 		t.Fatalf("expected error for nil cond")
 	}
-	if err := WaitCondContext(nil, cond, nil, func() bool { return true }); err == nil {
+	if err := WaitCondContext(nilContext, cond, nil, func() bool { return true }); err == nil {
 		t.Fatalf("expected error for nil mu")
 	}
-	if err := WaitCondContext(nil, cond, &mu, nil); err == nil {
+	if err := WaitCondContext(nilContext, cond, &mu, nil); err == nil {
 		t.Fatalf("expected error for nil ready")
 	}
-	if err := WaitCondContext(nil, cond, &mu, func() bool { return true }); err != nil {
+	if err := WaitCondContext(nilContext, cond, &mu, func() bool { return true }); err != nil {
 		t.Fatalf("expected nil error for nil ctx when ready is true, got %v", err)
 	}
 }

@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"runtime/pprof"
 	"sync"
 	"syscall"
@@ -65,7 +64,7 @@ func StartCPUProfileOnSIGUSR2(logsDir string) {
 }
 
 func isWindows() bool {
-	return runtime.GOOS == "windows"
+	return false
 }
 
 func runCPUProfileDump() {

@@ -159,9 +159,10 @@ func TestHostServiceCycle32_Functional_LinuxAdapterLifecycle(t *testing.T) {
 func TestHostServiceCycle32_Functional_NewAdapterPlatformDispatch(t *testing.T) {
 	adapter := NewAdapter()
 	require.NotNil(t, adapter)
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		assert.IsType(t, DarwinAdapter{}, adapter)
-	} else if runtime.GOOS == "linux" {
+	case "linux":
 		assert.IsType(t, LinuxAdapter{}, adapter)
 	}
 }

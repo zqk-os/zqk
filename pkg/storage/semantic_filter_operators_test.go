@@ -57,11 +57,10 @@ func TestSemanticDateOperators(t *testing.T) {
 			if !ensureObjectDeleted(ctx, storage, secCtx, objID) {
 				t.Fatalf("Failed to confirm deletion of object %s within timeout", objID)
 			}
-		} else {
-			// Object doesn't exist (ErrObjectNotFound or "not found" in error message)
-			// This is fine - we can proceed to create
-			// Note: CAS may return "file not found" errors which we treat as object not existing
 		}
+		// Object doesn't exist (ErrObjectNotFound or "not found" in error message)
+		// This is fine - we can proceed to create
+		// Note: CAS may return "file not found" errors which we treat as object not existing
 		// Object doesn't exist or was successfully deleted - create it
 		if err := storage.Create(ctx, secCtx, obj); err != nil {
 			t.Fatalf("Failed to create object %s: %v", objID, err)
@@ -274,11 +273,10 @@ func TestSemanticDateOperators_EdgeCases(t *testing.T) {
 			if !ensureObjectDeleted(ctx, storage, secCtx, objID) {
 				t.Fatalf("Failed to confirm deletion of object %s within timeout", objID)
 			}
-		} else {
-			// Object doesn't exist (ErrObjectNotFound or "not found" in error message)
-			// This is fine - we can proceed to create
-			// Note: CAS may return "file not found" errors which we treat as object not existing
 		}
+		// Object doesn't exist (ErrObjectNotFound or "not found" in error message)
+		// This is fine - we can proceed to create
+		// Note: CAS may return "file not found" errors which we treat as object not existing
 		// Object doesn't exist or was successfully deleted - create it
 		if err := storage.Create(ctx, secCtx, obj); err != nil {
 			t.Fatalf("Failed to create object %s: %v", objID, err)
@@ -483,11 +481,10 @@ func TestSemanticDateOperators_NonDateFields(t *testing.T) {
 			if !ensureObjectDeleted(ctx, storage, secCtx, objID) {
 				t.Fatalf("Failed to confirm deletion of object %s within timeout", objID)
 			}
-		} else {
-			// Object doesn't exist (ErrObjectNotFound or "not found" in error message)
-			// This is fine - we can proceed to create
-			// Note: CAS may return "file not found" errors which we treat as object not existing
 		}
+		// Object doesn't exist (ErrObjectNotFound or "not found" in error message)
+		// This is fine - we can proceed to create
+		// Note: CAS may return "file not found" errors which we treat as object not existing
 		// Object doesn't exist or was successfully deleted - create it
 		if err := storage.Create(ctx, secCtx, obj); err != nil {
 			t.Fatalf("Failed to create object %s: %v", objID, err)

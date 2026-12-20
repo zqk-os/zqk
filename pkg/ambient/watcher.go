@@ -15,6 +15,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objectidcache"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -341,12 +342,14 @@ func (fw *FSWatcher) Start(ctx context.Context) error {
 		if !info.IsDir() {
 			if addErr := fw.watcher.Add(target); addErr != nil {
 				// non-fatal watcher add error
+				logging.LogSwallowedError(addErr)
 			}
 			continue
 		}
 		// Walk the target directory and add all directories to watcher, ignoring configured ignores
 		err = filepath.Walk(target, func(path string, info fileutil.FileInfo, err error) error {
 			if err != nil {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 			if info.IsDir() {
@@ -399,6 +402,7 @@ func (fw *FSWatcher) handleFSEvent(ctx context.Context, event fsnotify.Event) {
 		if !fw.isIgnoredDirName(base) && !fw.isIgnoredFSPath(event.Name) {
 			if addErr := fw.watcher.Add(event.Name); addErr != nil {
 				// non-fatal watcher add error
+				logging.LogSwallowedError(addErr)
 			}
 		}
 		return
@@ -417,6 +421,7 @@ func (fw *FSWatcher) handleFSEvent(ctx context.Context, event fsnotify.Event) {
 		Timestamp: time.Now(),
 	}); pubErr != nil {
 		// non-fatal publish error
+		logging.LogSwallowedError(pubErr)
 	}
 }
 
@@ -441,6 +446,9 @@ func BindProcessYAMLInvalidator(hub EventHub, onActivity func()) {
 		defer func() {
 			if r := recover(); r != nil {
 				// contained rogue onActivity or invalidator panic
+				if recoveredErr, ok := r.(error); ok {
+					logging.LogSwallowedError(recoveredErr)
+				}
 			}
 		}()
 		if onActivity != nil {
@@ -448,6 +456,9 @@ func BindProcessYAMLInvalidator(hub EventHub, onActivity func()) {
 				defer func() {
 					if r := recover(); r != nil {
 						// contained activity panic
+						if recoveredErr, ok := r.(error); ok {
+							logging.LogSwallowedError(recoveredErr)
+						}
 					}
 				}()
 				onActivity()
@@ -478,11 +489,13 @@ func BindProcessYAMLInvalidator(hub EventHub, onActivity func()) {
 				filename := parts[len(parts)-1]
 				id := strings.TrimSuffix(filename, ".yaml")
 
-				if op == "REMOVE" {
+				switch op {
+				case "REMOVE":
 					objectidcache.InvalidateObjectIDCache(id)
-				} else if op == "WRITE" || op == "CREATE" {
+				case "WRITE", "CREATE":
 					if updateErr := objectidcache.UpdateObjectIDCache(id, kind, target); updateErr != nil {
 						// Non-fatal cache update failure
+						logging.LogSwallowedError(updateErr)
 					}
 				}
 				break
@@ -620,6 +633,7 @@ func RunWatcherDaemonWithConfig(ctx context.Context, cfg WatcherDaemonConfig) er
 			if created {
 				if stopErr := engine.Stop(); stopErr != nil && !errors.Is(stopErr, ErrEngineStopped) {
 					// graceful engine stop cleanup
+					logging.LogSwallowedError(stopErr)
 				}
 			}
 		}()
@@ -647,6 +661,7 @@ func RunWatcherDaemonWithConfig(ctx context.Context, cfg WatcherDaemonConfig) er
 	defer func() {
 		if stopErr := watcher.Stop(); stopErr != nil {
 			// graceful watcher stop cleanup
+			logging.LogSwallowedError(stopErr)
 		}
 	}()
 
@@ -747,9 +762,11 @@ func startTelemetryPersister(ctx context.Context, projectRoot string, engine *Am
 
 	if ensureErr := fileutil.EnsureDir(filepath.Dir(targetPath)); ensureErr != nil {
 		// non-fatal target directory creation error
+		logging.LogSwallowedError(ensureErr)
 	}
 	if ensureErr := fileutil.EnsureDir(filepath.Dir(legacyPath)); ensureErr != nil {
 		// non-fatal legacy directory creation error
+		logging.LogSwallowedError(ensureErr)
 	}
 
 	persistSnapshots := func(running bool) {
@@ -760,6 +777,7 @@ func startTelemetryPersister(ctx context.Context, projectRoot string, engine *Am
 		}
 		if saveErr := SaveTelemetryReport(targetPath, latestReport); saveErr != nil {
 			// non-fatal save error
+			logging.LogSwallowedError(saveErr)
 		}
 
 		legacyReport := runningReport.Clone()
@@ -768,6 +786,7 @@ func startTelemetryPersister(ctx context.Context, projectRoot string, engine *Am
 		}
 		if saveErr := SaveTelemetryReport(legacyPath, legacyReport); saveErr != nil {
 			// non-fatal save error
+			logging.LogSwallowedError(saveErr)
 		}
 	}
 

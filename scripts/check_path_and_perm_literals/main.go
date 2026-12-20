@@ -38,6 +38,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -702,6 +703,7 @@ func isTrivialString(s string) bool {
 func detectPathsImport(repoRoot string) (string, error) {
 	data, err := fileutil.ReadFile(filepath.Join(repoRoot, "go.mod"))
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return "github.com/zqk-os/zqk/pkg/paths", nil
 	}
 	for _, line := range strings.Split(string(data), "\n") {

@@ -280,6 +280,7 @@ func (cis *CommitIntegrationService) addCommitToWorkItem(ctx context.Context, _,
 	workItem, err := cis.storage.Read(ctx, cis.secCtx, id)
 	if err != nil {
 		// Work item doesn't exist, skip
+		logging.LogSwallowedError(err)
 		return nil
 	}
 

@@ -284,16 +284,6 @@ func ProjectRootFromCASIndexPath(indexPath string) string {
 	return filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(indexPath))))
 }
 
-// projectRootFromCASKindDir resolves project root from a kind directory
-// ({root}/.zqk/process/<kind_dir>). Equivalent to ProjectRootFromCASIndexPath for
-// indexes stored directly in kindDir.
-func projectRootFromCASKindDir(kindDir string) string {
-	if kindDir == "" {
-		return "."
-	}
-	return filepath.Dir(filepath.Dir(filepath.Dir(kindDir)))
-}
-
 // ConfirmPendingAfterDurableMapping evicts pending when the durable CAS index has
 // persisted the same id→hash (ADR-CAS-PENDING-VISIBILITY-LAYER §3).
 // Must read the on-disk index: EvictPendingIfHash alone only checks the pending

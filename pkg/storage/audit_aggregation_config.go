@@ -7,6 +7,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
@@ -76,6 +77,7 @@ func readAggregationConfig(configPath string) (*AuditAggregationConfig, error) {
 
 	if err := yaml.Unmarshal(data, &config); err != nil {
 		// If config file exists but can't be parsed, use defaults
+		logging.LogSwallowedError(err)
 		return DefaultAggregationConfig(), nil
 	}
 

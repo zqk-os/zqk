@@ -263,10 +263,8 @@ func (f *FileObjectStorage) validateReferences(obj map[string]any, kind string) 
 			// TODO: Full cross-namespace validation requires loading namespace objects from registry
 			// to check integration rules. For now, we allow all cross-namespace references.
 			// Enhanced validation can be added when namespace objects are loaded from storage.
-			if parsed != nil && parsed.NamespaceID != emptyValue {
-				// Namespaced reference detected - could add validation here
-				// For now, allow all cross-namespace references (backward compatibility)
-			}
+			// Namespaced reference detected - could add validation here
+			// For now, allow all cross-namespace references (backward compatibility)
 
 			// Check if referenced object exists
 			// First, check ObjectIDCache (for objects created earlier in the same batch)
@@ -330,11 +328,9 @@ func (f *FileObjectStorage) validateReferences(obj map[string]any, kind string) 
 				// If cache checker is available, we're in batch creation mode
 				// Object may be created later in the batch (hierarchical order), so allow the reference
 				// Return error but validation tier config will determine if it blocks
-				if cacheCheckerValue != nil {
-					// Cache checker available = batch creation mode
-					// Object will be created later, so allow reference (validation tier will decide if it blocks)
-					// This enables batch creation where objects reference each other in hierarchical order
-				}
+				// Cache checker available = batch creation mode
+				// Object will be created later, so allow reference (validation tier will decide if it blocks)
+				// This enables batch creation where objects reference each other in hierarchical order
 				// Provide diagnostic information to help debug the issue
 				var diagnosticMsg strings.Builder
 				fmt.Fprintf(&diagnosticMsg, ConstStreamReferencedObjectStrKindStrInFieldStrDoesNotExist, refID, refKind, fieldName, refFilePath)
@@ -380,11 +376,12 @@ func (f *FileObjectStorage) validateReferences(obj map[string]any, kind string) 
 					refStatus, _ := refData[objects.FieldKeyStatus].(string)
 					refStatus = strings.ToLower(strings.TrimSpace(refStatus))
 					isSubjFinished := subjStatus == objects.ObjectStatusArchived || subjStatus == objects.ObjectStatusComplete || subjStatus == "completed"
-					if refKind == objects.KindCriteria {
+					switch refKind {
+					case objects.KindCriteria:
 						if (refStatus == objects.ObjectStatusArchived && !isSubjFinished) || refStatus == "rejected" {
 							return errfmt.Errorf("cannot link %s to criteria %s: criterion is in %s status", kind, actualRefID, refStatus)
 						}
-					} else if refKind == objects.KindTestCase {
+					case objects.KindTestCase:
 						if (refStatus == objects.ObjectStatusArchived && !isSubjFinished) || refStatus == "error" {
 							return errfmt.Errorf("cannot link %s to test_case %s: test_case is in %s status", kind, actualRefID, refStatus)
 						}

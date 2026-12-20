@@ -15,6 +15,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage/locknames"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 // canReuseQueue reports whether an existing per-kind queue should be reused.
 // If a shared queue (SkipShutdownCoordinatorCheck == false) has a drained/cancelled
 // per-kind queue while global process shutdown has NOT been initiated (e.g., an earlier
@@ -187,7 +190,7 @@ func (q *ListingIndexWriteQueue) EnqueueUpdateContext(ctx context.Context, kind,
 // EnqueueInternal is the common implementation for enqueueing requests with optional completion channel and OperationCallback.
 // createdAt is RFC3339 for high-volume kinds (enables OldestIDs); empty = not set.
 func (q *ListingIndexWriteQueue) EnqueueInternal(kind, objectID, hash, bucketKey, createdAt string, cas *filecas.ContentAddressableStorage, opCallback concurrency.OperationCallback, wantDone bool, isRemove bool) (<-chan error, error) {
-	return q.EnqueueInternalWithContext(nil, kind, objectID, hash, bucketKey, createdAt, cas, opCallback, wantDone, isRemove)
+	return q.EnqueueInternalWithContext(nilContext, kind, objectID, hash, bucketKey, createdAt, cas, opCallback, wantDone, isRemove)
 }
 
 // EnqueueInternalWithContext enqueues an index update while distinguishing caller context

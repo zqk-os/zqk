@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -223,6 +224,7 @@ func AnalyzeDirectory(rootDir string, defaultModel string) (*EvaluationReport, e
 
 	err := filepath.Walk(rootDir, func(path string, info fileutil.FileInfo, err error) error {
 		if err != nil || info == nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if !info.Mode().IsRegular() {
@@ -234,6 +236,7 @@ func AnalyzeDirectory(rootDir string, defaultModel string) (*EvaluationReport, e
 		steps, pErr := ParseTranscriptFile(path)
 		if pErr != nil || !hasRecognizedTranscriptSteps(steps) {
 			unrecognizedJSONL++
+			logging.LogSwallowedError(pErr)
 			return nil
 		}
 		conversationsCount++

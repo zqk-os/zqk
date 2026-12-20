@@ -15,7 +15,7 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/metrics"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
@@ -31,6 +31,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/validation"
 )
+
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
 
 // specLoaderAdapter adapts objects.SpecLoader to mcp.SpecLoader interface
 type specLoaderAdapter struct {
@@ -403,7 +406,7 @@ func clearCobraCommandContexts(cmd *cobra.Command) {
 	if cmd == nil {
 		return
 	}
-	cmd.SetContext(nil)
+	cmd.SetContext(nilContext)
 	for _, child := range cmd.Commands() {
 		clearCobraCommandContexts(child)
 	}

@@ -260,6 +260,7 @@ func (f *FileObjectStorage) prepareObjectPath(id, kind string) (string, error) {
 	if keystoreDir != emptyValue && objects.GetDirectoryFromKind(kind) == keystoreDir {
 		if err := fileutil.Chmod(filepath.Dir(filePath), config.KeystoreDirPerm); err != nil {
 			// Log but don't fail - best effort
+			logging.LogSwallowedError(err)
 		}
 	}
 	return filePath, nil
@@ -323,6 +324,7 @@ func (f *FileObjectStorage) errIfDraftCreateWouldDualPlane(id, kind string) erro
 	}
 	cas, err := f.getContentAddressableStorage(kind)
 	if err != nil || cas == nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	if _, hashErr := cas.GetHashForID(id); hashErr == nil {

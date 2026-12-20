@@ -97,6 +97,10 @@ func (m *mockGraphConnection) Close() error {
 	return nil
 }
 
+func (m *mockGraphConnection) CloseConnection() error {
+	return nil
+}
+
 func (m *mockGraphConnection) ExecuteBatch(ctx context.Context, operations []provider.Operation) (*provider.BatchResult, error) {
 	return &provider.BatchResult{
 		SuccessCount: len(operations),

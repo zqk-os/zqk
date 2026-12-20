@@ -57,7 +57,7 @@ fields:
 		var prefixLines strings.Builder
 		prefixLines.WriteString("id_prefixes:\n")
 		for _, p := range prefixes {
-			prefixLines.WriteString(fmt.Sprintf("  - %q\n", p))
+			fmt.Fprintf(&prefixLines, "  - %q\n", p)
 		}
 		specContent += prefixLines.String()
 	}

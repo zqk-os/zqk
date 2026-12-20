@@ -2,7 +2,7 @@ package scheduler
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -47,7 +47,7 @@ func getFileInode(path string) (uint64, error) {
 	}
 	stat, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
-		return 0, fmt.Errorf(errTestSyscallStatExtract)
+		return 0, errors.New(errTestSyscallStatExtract)
 	}
 	return stat.Ino, nil
 }

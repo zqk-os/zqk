@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"sync"
 	"time"
+
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 
 	"github.com/zqk-os/zqk/pkg/logging"
 
@@ -51,6 +52,7 @@ func (c *FissionController) Monitor(ctx context.Context) error {
 	// Autonomous Governance: Trigger fission if saturation > 85% and system integrity (PCS) > 80
 	vitality, err := c.store.Read(ctx, nil, "system_vitality")
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return nil // Waiting for vitality signals
 	}
 

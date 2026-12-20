@@ -521,7 +521,7 @@ func TestHooks_ManagerContextNilAndFanout(t *testing.T) {
 	inMem := NewInMemoryHook(10)
 	mgr.RegisterHook(inMem)
 
-	ctx, done := mgr.StartSpan(nil, "nil_ctx_op", map[string]string{"env": "test"})
+	ctx, done := mgr.StartSpan(nilContext, "nil_ctx_op", map[string]string{"env": "test"})
 	if ctx == nil {
 		t.Fatal("expected non-nil context from StartSpan")
 	}

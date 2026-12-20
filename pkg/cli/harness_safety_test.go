@@ -45,7 +45,7 @@ func TestHarnessEmptyColumnsAndNilGuards(t *testing.T) {
 
 	// Empty item map with no configured columns must not panic on strings.Repeat("-", -1).
 	src := stubListSource{items: []map[string]any{{}}}
-	if err := Run(nil, cmd, src, nil, &buf); err != nil {
+	if err := Run(nilContext, cmd, src, nil, &buf); err != nil {
 		t.Fatalf("Run with empty item map failed: %v", err)
 	}
 }

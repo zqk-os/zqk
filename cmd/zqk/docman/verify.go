@@ -8,7 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/docman"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -99,43 +99,43 @@ func runVerify(cmd *cobra.Command, env *docmanEnv) error {
 	}
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("Scanned %d doc_entry object(s):\n", res.TotalChecked))
-	sb.WriteString(fmt.Sprintf("  - Passed: %d\n", res.Passed))
-	sb.WriteString(fmt.Sprintf("  - Drifted: %d\n", res.Drifted))
-	sb.WriteString(fmt.Sprintf("  - Unsealed: %d\n", res.Unsealed))
-	sb.WriteString(fmt.Sprintf("  - Missing target: %d\n", res.Missing))
+	fmt.Fprintf(&sb, "Scanned %d doc_entry object(s):\n", res.TotalChecked)
+	fmt.Fprintf(&sb, "  - Passed: %d\n", res.Passed)
+	fmt.Fprintf(&sb, "  - Drifted: %d\n", res.Drifted)
+	fmt.Fprintf(&sb, "  - Unsealed: %d\n", res.Unsealed)
+	fmt.Fprintf(&sb, "  - Missing target: %d\n", res.Missing)
 	if res.SkippedArchived > 0 {
-		sb.WriteString(fmt.Sprintf("  - Skipped (archived): %d\n", res.SkippedArchived))
+		fmt.Fprintf(&sb, "  - Skipped (archived): %d\n", res.SkippedArchived)
 	}
 	if autoSeal {
-		sb.WriteString(fmt.Sprintf("  - Auto-sealed: %d\n", res.AutoSealed))
+		fmt.Fprintf(&sb, "  - Auto-sealed: %d\n", res.AutoSealed)
 	}
 	if archiveMissing {
 		if dryRun {
-			sb.WriteString(fmt.Sprintf("  - Would archive (missing, dry-run): %d\n", len(res.DryRunArchiveIDs)))
+			fmt.Fprintf(&sb, "  - Would archive (missing, dry-run): %d\n", len(res.DryRunArchiveIDs))
 		} else {
-			sb.WriteString(fmt.Sprintf("  - Archived (missing): %d\n", res.ArchivedMissing))
+			fmt.Fprintf(&sb, "  - Archived (missing): %d\n", res.ArchivedMissing)
 		}
 	}
 
 	if len(res.DryRunArchiveIDs) > 0 {
 		sb.WriteString("\nDry-run archive candidates (no changes made):\n")
 		for _, id := range res.DryRunArchiveIDs {
-			sb.WriteString(fmt.Sprintf("  - %s\n", id))
+			fmt.Fprintf(&sb, "  - %s\n", id)
 		}
 	}
 
 	if len(res.ArchivedMissingIDs) > 0 {
 		sb.WriteString("\nArchived missing doc_entry object(s):\n")
 		for _, id := range res.ArchivedMissingIDs {
-			sb.WriteString(fmt.Sprintf("  - %s\n", id))
+			fmt.Fprintf(&sb, "  - %s\n", id)
 		}
 	}
 
 	if len(res.Violations) > 0 {
 		sb.WriteString("\nViolations:\n")
 		for _, v := range res.Violations {
-			sb.WriteString(fmt.Sprintf("  [%s] %s (%s): %s\n", v.Severity, v.ObjectID, v.Path, v.Message))
+			fmt.Fprintf(&sb, "  [%s] %s (%s): %s\n", v.Severity, v.ObjectID, v.Path, v.Message)
 		}
 	}
 

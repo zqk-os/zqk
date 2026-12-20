@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 
 	"gopkg.in/yaml.v3"
 
@@ -1144,6 +1145,7 @@ func (r *JobStateRegistry) cleanupCompletedInDirBestEffort(jobDir string) error 
 	}
 	entries, err := fileutil.ReadDir(jobDir)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	cutoff := time.Now().UTC().Add(-r.retention)

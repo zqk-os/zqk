@@ -197,9 +197,7 @@ func adjustEmojiPadding(rendered string) string {
 			for i := 1; i < len(cells)-1; i++ {
 				count := strings.Count(cells[i], "\u26a0")
 				for c := 0; c < count; c++ {
-					if strings.HasSuffix(cells[i], " ") {
-						cells[i] = strings.TrimSuffix(cells[i], " ")
-					}
+					cells[i] = strings.TrimSuffix(cells[i], " ")
 				}
 			}
 			lines[idx] = strings.Join(cells, "│")

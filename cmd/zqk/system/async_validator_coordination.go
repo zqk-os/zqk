@@ -30,34 +30,6 @@ func emitAsyncValidatorEventViaCoordinator(
 	)
 }
 
-// emitValidationMetricsViaCoordinator emits validation performance metrics via coordinator
-func emitValidationMetricsViaCoordinator(
-	ctx context.Context,
-	projectRoot string,
-	storageProvider storage.ObjectStorageProvider,
-	operationID string,
-	queueSize int,
-	completed int,
-	failed int,
-	throughput float64,
-	activeGoroutines int,
-	profile string,
-) {
-	fields := map[string]any{
-		"queue_size":           queueSize,
-		"completed":            completed,
-		objects.FieldKeyFailed: failed,
-		"throughput_per_sec":   throughput,
-		"active_goroutines":    activeGoroutines,
-	}
-
-	emitAsyncValidatorEventViaCoordinator(
-		ctx, projectRoot, storageProvider, operationID,
-		"metrics", "", fmt.Sprintf("Queue: %d, Completed: %d, Failed: %d, Throughput: %.2f/sec", queueSize, completed, failed, throughput),
-		fields, "low", profile,
-	)
-}
-
 // emitSemaphoreFullWarningViaCoordinator emits a warning when semaphore is full
 func emitSemaphoreFullWarningViaCoordinator(
 	ctx context.Context,
@@ -128,30 +100,5 @@ func emitFileReadErrorViaCoordinator(
 		"file_read_error", objectID,
 		fmt.Sprintf("Failed to read file: %s", filePath),
 		fields, "medium", profile,
-	)
-}
-
-// emitWorkerStuckWarningViaCoordinator emits a warning when workers appear stuck
-func emitWorkerStuckWarningViaCoordinator(
-	ctx context.Context,
-	projectRoot string,
-	storageProvider storage.ObjectStorageProvider,
-	operationID string,
-	workerID int,
-	state string,
-	stuckDuration time.Duration,
-	profile string,
-) {
-	fields := map[string]any{
-		"worker_id":      workerID,
-		"worker_state":   state,
-		"stuck_duration": stuckDuration.String(),
-	}
-
-	emitAsyncValidatorEventViaCoordinator(
-		ctx, projectRoot, storageProvider, operationID,
-		"worker_stuck", "",
-		fmt.Sprintf("Worker %d stuck in state '%s' for %v", workerID, state, stuckDuration),
-		fields, "high", profile,
 	)
 }

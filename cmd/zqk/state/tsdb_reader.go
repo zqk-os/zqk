@@ -240,7 +240,7 @@ func ReadTSDBTelemetry(projectRoot string, since time.Duration, recentLimit int)
 			}
 
 			// Accumulate recent points
-			sum := fmt.Sprintf("%s", meas)
+			sum := meas
 			if jID, ok := tags["job_id"]; ok {
 				durStr := ""
 				if d, ok := fields["duration_seconds"].(float64); ok {

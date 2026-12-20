@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -136,6 +137,7 @@ func collectStatusLiteralSites(t *testing.T, root string, consts map[string]stri
 
 	err := filepath.WalkDir(root, func(path string, d fileutil.DirEntry, err error) error {
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if d.IsDir() {
@@ -150,6 +152,7 @@ func collectStatusLiteralSites(t *testing.T, root string, consts map[string]stri
 		}
 		f, perr := parser.ParseFile(fset, path, nil, 0)
 		if perr != nil {
+			logging.LogSwallowedError(perr)
 			return nil
 		}
 		rel, _ := filepath.Rel(root, path)
@@ -205,6 +208,7 @@ func yamlTopLevelValues(t *testing.T, dir, key string) map[string]bool {
 	prefix := key + ":"
 	err := filepath.WalkDir(dir, func(path string, d fileutil.DirEntry, err error) error {
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if d.IsDir() || !strings.HasSuffix(d.Name(), ".yaml") {
@@ -212,6 +216,7 @@ func yamlTopLevelValues(t *testing.T, dir, key string) map[string]bool {
 		}
 		raw, err := fileutil.ReadFile(path)
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		for line := range strings.SplitSeq(string(raw), "\n") {

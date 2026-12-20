@@ -53,15 +53,15 @@ func (f *AutonomousFeedback) GeneratePromptSection() string {
 
 		actions, _ := item[objects.FieldKeySuggestedActions].([]any)
 
-		sb.WriteString(fmt.Sprintf("### %s (%s)\n", title, id))
+		fmt.Fprintf(&sb, "### %s (%s)\n", title, id)
 		if report != "" {
-			sb.WriteString(fmt.Sprintf("- **Context**: Derived from %s\n", report))
+			fmt.Fprintf(&sb, "- **Context**: Derived from %s\n", report)
 		}
 
 		if len(actions) > 0 {
 			sb.WriteString("- **Suggested Actions**:\n")
 			for _, action := range actions {
-				sb.WriteString(fmt.Sprintf("  - %v\n", action))
+				fmt.Fprintf(&sb, "  - %v\n", action)
 			}
 		}
 		sb.WriteString("\n")

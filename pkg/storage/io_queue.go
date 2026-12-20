@@ -325,9 +325,12 @@ func (m *IOQueueManager) Enqueue(op *IOOperation) error {
 
 	var enqueueErr error
 	if err := concurrency.RunInLockWithLogger(&m.mu, locknames.LockNameIoQueueGetQueue, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		if (zqkenv.TestRoot().Get() == emptyValue || m.testOverride || !m.isGlobal) && m.ctx != nil && m.ctx.Err() != nil {
-			enqueueErr = errfmt.Errorf("shutdown in progress, cannot enqueue I/O operation")
-			return nil
+		if (zqkenv.TestRoot().Get() == emptyValue || m.testOverride || !m.isGlobal) && m.ctx != nil {
+			if ctxErr := m.ctx.Err(); ctxErr != nil {
+				enqueueErr = errfmt.Errorf("shutdown in progress, cannot enqueue I/O operation")
+				logging.LogSwallowedError(ctxErr)
+				return nil
+			}
 		}
 
 		cfg := m.effectiveConfigLocked()

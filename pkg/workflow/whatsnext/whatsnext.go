@@ -786,7 +786,6 @@ func compressWhatsNextMeasure(m map[string]any) map[string]any {
 }
 
 const emptyValue = ""
-const statusInProcess = "in_progress"
 
 type QueryRequest struct {
 	PriorityPlanID string

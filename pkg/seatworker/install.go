@@ -162,9 +162,10 @@ func persistSeatPersona(root, seat, persona string) error {
 	rec.PersonaRef = persona
 	if strings.TrimSpace(rec.Duty) == "" {
 		wake := agentfeed.NormalizeWakeMembrane(rec.Wake)
-		if wake == agentfeed.WakeMembraneMCP {
+		switch wake {
+		case agentfeed.WakeMembraneMCP:
 			rec.Duty = agentfeed.SeatKindCoordinator
-		} else if wake == agentfeed.WakeMembraneAgentAPI || wake == agentfeed.WakeMembraneStamp {
+		case agentfeed.WakeMembraneAgentAPI, agentfeed.WakeMembraneStamp:
 			rec.Duty = agentfeed.SeatKindWorker
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/healthcheck"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/metrics"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -66,6 +67,7 @@ func evaluateVolumeMonitor(projectRoot string, cfg volumeMonitorConfig) (*health
 		return nil
 	})
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return &healthcheck.Result{
 			Status:  statusDegraded,
 			Summary: fmt.Sprintf("failed to read %s metrics", cfg.name),

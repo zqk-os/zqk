@@ -330,11 +330,9 @@ func applySpecFix(fixCtx *AutoFixContext, originalObj map[string]any, updatedObj
 	for k, v := range updatedObj {
 		updatesToPersist[k] = v
 	}
-	if originalObj != nil {
-		for k := range originalObj {
-			if _, exists := updatedObj[k]; !exists {
-				updatesToPersist[k] = storage.FieldUnset
-			}
+	for k := range originalObj {
+		if _, exists := updatedObj[k]; !exists {
+			updatesToPersist[k] = storage.FieldUnset
 		}
 	}
 	updateErr := storageProvider.Update(updateCtx, secCtx, fixCtx.Obj.ID, updatesToPersist)

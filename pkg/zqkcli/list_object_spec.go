@@ -5,13 +5,14 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/appledouble"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -82,6 +83,7 @@ func ScanObjectSpecsFromFiles(projectRoot string) (*storage.QueryResult, error) 
 	var specObjects []map[string]any
 	err := filepath.Walk(specsDir, func(path string, info fileutil.FileInfo, walkErr error) error {
 		if walkErr != nil || info.IsDir() {
+			logging.LogSwallowedError(walkErr)
 			return nil
 		}
 		if appledouble.SkipPathInTreeWalk(path) {
@@ -96,6 +98,7 @@ func ScanObjectSpecsFromFiles(projectRoot string) (*storage.QueryResult, error) 
 
 		specDef, loadErr := loadYAMLDoc(path)
 		if loadErr != nil {
+			logging.LogSwallowedError(loadErr)
 			return nil
 		}
 

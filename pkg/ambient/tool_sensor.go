@@ -206,17 +206,16 @@ func (m *ToolUtilizationMetrics) SummaryTable() string {
 			tools = append(tools, t)
 		}
 		sort.Strings(tools)
-		sb.WriteString(fmt.Sprintf("  %-20s %-8s %-10s %-12s %-12s %-12s\n", "TOOL", "CALLS", "SUCCESS", "AVG LATENCY", "TOKENS USED", "TOKENS SAVED"))
+		fmt.Fprintf(&sb, "  %-20s %-8s %-10s %-12s %-12s %-12s\n", "TOOL", "CALLS", "SUCCESS", "AVG LATENCY", "TOKENS USED", "TOKENS SAVED")
 		for _, name := range tools {
 			st := m.ByTool[name]
-			sb.WriteString(fmt.Sprintf("  %-20s %-8d %-10s %-12s %-12d %-12d\n",
+			fmt.Fprintf(&sb, "  %-20s %-8d %-10s %-12s %-12d %-12d\n",
 				st.ToolName,
 				st.TotalInvocations,
 				fmt.Sprintf("%d/%d", st.SuccessCount, st.TotalInvocations),
 				st.AverageDuration.Round(time.Microsecond),
 				st.TotalTokensUsed,
-				st.TotalTokensSaved,
-			))
+				st.TotalTokensSaved)
 		}
 	}
 	sb.WriteString("================================================================================\n")

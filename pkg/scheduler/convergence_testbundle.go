@@ -376,10 +376,11 @@ func BuildTestBundleConvergenceSnapshot(projectRoot string, lines []map[string]a
 				if fp == "" {
 					continue
 				}
-				if et == "started" {
+				switch et {
+				case "started":
 					runningFPs[fp] = true
 					delete(latestProgressOutcome, fp)
-				} else if et == "passed" || et == "pass" || et == "completed" || et == "failed" || et == "fail" || et == "test_fail" {
+				case "passed", "pass", "completed", "failed", "fail", "test_fail":
 					delete(runningFPs, fp)
 					if et == "passed" || et == "pass" || et == "completed" {
 						latestProgressOutcome[fp] = "pass"

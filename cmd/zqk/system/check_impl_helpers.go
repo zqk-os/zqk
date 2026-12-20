@@ -8,10 +8,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -181,9 +180,6 @@ func DiscoverObjectKindsWithContext(ctx context.Context, processDir string) []st
 	}
 }
 
-func directoryToKind(dirName string) string {
-	return objects.GetKindFromDirectory(dirName)
-}
 func getKindDirectory(projectRoot, kind string) string {
 	dirName := objects.GetDirectoryFromKind(kind)
 	if dirName == emptyValue {
@@ -238,16 +234,6 @@ func findObjectByID(projectRoot, id string) (filePath, kind string) {
 		}
 	}
 	return "", ""
-}
-func validateIDFormat(id, kind string) bool {
-	idValidator := validation.GetIDValidator()
-	//nolint:errcheck // Load if not already loaded - error is non-critical
-	_ = idValidator.LoadPatterns() // Load if not already loaded
-	valid, err := idValidator.ValidateID(id, kind)
-	if err != nil {
-		return false
-	}
-	return valid
 }
 func filterResultsByTier(results []CheckResult, tier int) []CheckResult {
 	var filtered []CheckResult
@@ -416,13 +402,6 @@ func wrapText(text string, width int, indent string) string {
 	}
 
 	return strings.Join(lines, "\n")
-}
-func isHashMismatchFixMode(cmd *cobra.Command) bool {
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	autoFix, _ := cmd.Flags().GetBool("auto-fix")
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	force, _ := cmd.Flags().GetBool("force")
-	return autoFix || force
 }
 func isInternalKind(kind string) bool {
 	// Check known internal kinds first (fast path)

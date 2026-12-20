@@ -5,11 +5,12 @@ import (
 	"maps"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/brand"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -231,7 +232,7 @@ func (g *CLIExampleGenerator) generateDefaultValue(fieldName string, fieldDef ma
 		}
 		// Default string examples based on field name
 		if strings.Contains(fieldName, "title") || strings.Contains(fieldName, "name") {
-			return "Example " + strings.Title(fieldName), nil
+			return "Example " + titleCaseWords(fieldName), nil
 		}
 		if strings.Contains(fieldName, "description") {
 			return "Example description for " + fieldName, nil
@@ -581,4 +582,37 @@ func (g *CLIExampleGenerator) generateBootstrapScriptFromTemplate(templateName, 
 	}
 
 	return lines, nil
+}
+
+// titleCaseWords reproduces the word capitalization of the deprecated strings.Title.
+func titleCaseWords(s string) string {
+	prev := ' '
+	return strings.Map(func(r rune) rune {
+		if titleCaseSeparator(prev) {
+			prev = r
+			return unicode.ToTitle(r)
+		}
+		prev = r
+		return r
+	}, s)
+}
+
+func titleCaseSeparator(r rune) bool {
+	if r <= 0x7F {
+		switch {
+		case '0' <= r && r <= '9':
+			return false
+		case 'a' <= r && r <= 'z':
+			return false
+		case 'A' <= r && r <= 'Z':
+			return false
+		case r == '_':
+			return false
+		}
+		return true
+	}
+	if unicode.IsLetter(r) || unicode.IsDigit(r) {
+		return false
+	}
+	return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r)
 }

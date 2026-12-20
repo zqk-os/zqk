@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/migration/parser"
@@ -16,26 +16,6 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-func reloadHashRegistriesForKinds(stdCtx stdcontext.Context, ctx *cli.Context, kinds []string) {
-	projectRoot := ctx.ProjectRoot
-	projectRoot = ProjectRootOrResolve(projectRoot)
-
-	for _, kind := range kinds {
-		kindDir := getKindDirectory(projectRoot, kind)
-		if kindDir == emptyValue {
-			continue
-		}
-
-		// Create new registry instance and load it
-		// This will pick up any newly created files and their hashes
-		registry := storage.NewHashRegistry(stdCtx, kind, kindDir)
-		if err := registry.Load(); err == nil {
-			// Registry loaded successfully - hashes for newly created files should now be available
-			// Note: We can't update the hashRegistryCache here because it's not passed to this function
-			// But the next time a hash registry is requested for this kind, it will be reloaded
-		}
-	}
-}
 func updateHashInRegistry(stdCtx stdcontext.Context, ctx *cli.Context, obj *parser.ParsedObject, filePath, kind string) error {
 	// Use file's directory (not kind directory) to handle bucketed objects correctly
 	// This ensures we use the correct registry location for both bucketed and non-bucketed objects
@@ -45,6 +25,7 @@ func updateHashInRegistry(stdCtx stdcontext.Context, ctx *cli.Context, obj *pars
 	registry := storage.NewHashRegistry(stdCtx, kind, fileDir)
 	if err := registry.Load(); err != nil {
 		// Create new registry if it doesn't exist
+		logging.LogSwallowedError(err)
 	}
 
 	return updateHashInRegistryWithInstance(stdCtx, ctx, obj, filePath, kind, registry)

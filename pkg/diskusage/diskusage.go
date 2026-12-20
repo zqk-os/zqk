@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // Options control a Scan.
@@ -94,6 +96,7 @@ func Scan(root string, opts Options) (*Result, error) {
 		info, infoErr := d.Info()
 		if infoErr != nil {
 			skipped++
+			logging.LogSwallowedError(infoErr)
 			return nil
 		}
 		filesVisited++

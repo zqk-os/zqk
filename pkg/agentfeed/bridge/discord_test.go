@@ -19,6 +19,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func generateDiscordTestKeypair(t *testing.T) (string, ed25519.PrivateKey) {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -594,7 +597,7 @@ func TestDiscordEgressAdapter_ErrorHandlingAndSecretRedaction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewDiscordEgressAdapter 500 failed: %v", err)
 	}
-	err = srv500Adapter.Send(nil, EgressMessage{Summary: "only summary"})
+	err = srv500Adapter.Send(nilContext, EgressMessage{Summary: "only summary"})
 	if err == nil || !strings.Contains(err.Error(), "HTTP 500") {
 		t.Fatalf("expected HTTP 500 error, got: %v", err)
 	}

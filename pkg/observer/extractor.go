@@ -3,7 +3,6 @@ package observer
 import (
 	"context"
 	"fmt"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -142,7 +143,6 @@ func spawnExtractWorkers(
 		i, path := i, path
 		select {
 		case <-execCtx.Done():
-			break
 		default:
 		}
 
