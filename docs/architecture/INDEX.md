@@ -44,6 +44,7 @@ Documents governing the Cobra CLI command surface, taxonomy standards, builders,
 - **[Content-Addressed Diff-Only Test Verification](./ADR_CONTENT_ADDRESSED_DIFF_ONLY_TEST_VERIFICATION.md)**: `zqk test impacted --diff` selection, receipt cache, and fail-open boundaries (see [CLI Test Subsystem Guide](../guides/CLI_TEST_SUBSYSTEM_GUIDE.md)).
 - **[ZPARQL Portable Result Envelopes & EOS Integrity](./ZPARQL_RESULT_STREAMING_PORTABLE_ENVELOPES.md)**: Header/chunk/trailer streaming, bounded-buffer backpressure, and fail-closed `EOS_FINALIZED` verification (see [SPEC](../specs/SPEC-ZPARQL-RESULT-STREAMING.md) and [operator guide](../guides/ZPARQL_RESULT_STREAMING_OPERATOR_GUIDE.md)).
 - **[Indexed QueryPlanner Physical Plans for `zqk query`](./ADR_ZPARQL_INDEXED_QUERY_PLANNER_CLI_CONTRACT.md)**: CLI MUST compile ZPARQL through IndexSeek/KindScan/pushdown plans with $O(K)$ and cycle/depth guards (see [SPEC-ZPARQL-QUERY-PLANNER](../specs/SPEC-ZPARQL-QUERY-PLANNER.md), [SPEC-ZPARQL-INDEXED-QUERY-PLANNER](../specs/SPEC-ZPARQL-INDEXED-QUERY-PLANNER.md), [CLI Query Guide](../guides/CLI_QUERY_SUBSYSTEM_GUIDE.md)).
+- **[ZPARQL WHERE Comparisons with Bound Variables and Properties](./ZPARQL_WHERE_VARIABLE_COMPARISON.md)**: `WHERE` comparisons accept a bound variable or property on the right-hand side, and unbound right-hand variables fail closed (see [grammar specification](../specs/SPEC-ZPARQL-GRAPH-TRAVERSAL-GRAMMAR.md)).
 
 ---
 

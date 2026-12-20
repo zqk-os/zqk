@@ -81,7 +81,7 @@ paren_boolean_expr
     = "(" , boolean_expr , ")" ;
 
 comparison_expr
-    = property_ref , comparison_op , literal ;
+    = property_ref , comparison_op , ( literal | property_ref | variable_name ) ;
 
 comparison_op
     = "=" | "!=" | "<" | "<=" | ">" | ">=" | "CONTAINS" | "IN" | "STARTS" , "WITH" ;

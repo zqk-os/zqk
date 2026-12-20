@@ -55,6 +55,7 @@ Supports binary comparisons and boolean logic:
 - String matching: `CONTAINS`, `STARTS WITH`
 - Set inclusion: `IN ["val1", "val2"]`
 - Logical composition: `AND`, `OR`, `NOT`, `(...)`
+- Right-hand operands: a literal, a bound variable, or a property reference, for example `WHERE b.id = b.priority_plan_ref` or `WHERE b.priority_plan_ref = g`. A bare bound variable compares as the identifier of its node. A right-hand variable that no pattern binds fails with `ERR_ZPARQL_UNDEFINED_PROJECTION`. See [WHERE variable comparison](../architecture/ZPARQL_WHERE_VARIABLE_COMPARISON.md).
 
 ### 2.4 Projections & Aggregates
 

@@ -443,6 +443,9 @@ type Parser struct {
 	tokens    []Token
 	pos       int
 	boundVars map[string]bool
+	// whereRefs allows a WHERE comparison to use a bound variable or property
+	// on the right-hand side. Comparisons inside projections keep literal operands.
+	whereRefs bool
 }
 
 // NewParser creates a new Parser.
@@ -511,6 +514,14 @@ func (p *Parser) Parse() (*QueryAST, error) {
 	}
 	if err := p.parseOptionalUnion(ast); err != nil {
 		return nil, err
+	}
+	if err := validateWhereReferences(ast); err != nil {
+		return nil, err
+	}
+	for _, arm := range ast.Union {
+		if err := validateWhereReferences(arm); err != nil {
+			return nil, err
+		}
 	}
 
 	// Optional trailing semicolon
@@ -722,7 +733,9 @@ func (p *Parser) parseOptionalWhere(ast *QueryAST) error {
 		return nil
 	}
 	p.advance()
+	p.whereRefs = true
 	whereExpr, err := p.parseBooleanExpr()
+	p.whereRefs = false
 	if err != nil {
 		return err
 	}
@@ -1212,6 +1225,18 @@ func (p *Parser) parsePredicate() (Expr, error) {
 		p.advance()
 	}
 
+	return p.parseComparisonRightHand(prop, op, opTok)
+}
+
+func (p *Parser) parseComparisonRightHand(prop PropertyRef, op ComparisonOp, opTok Token) (Expr, error) {
+	if p.whereRefs && op != OpIn && p.current().Type == TokenIdent {
+		ref, err := p.parseRightHandReference()
+		if err != nil {
+			return nil, err
+		}
+		return ComparisonExpr{Property: prop, Op: op, RightRef: &ref}, nil
+	}
+
 	val, err := p.parseLiteralValue()
 	if err != nil {
 		return nil, err
@@ -1222,12 +1247,23 @@ func (p *Parser) parsePredicate() (Expr, error) {
 				ErrCodeZPARQLSyntaxError, opTok.Line, opTok.Column, OpStartsWith, val)
 		}
 	}
+	return ComparisonExpr{Property: prop, Op: op, Value: val}, nil
+}
 
-	return ComparisonExpr{
-		Property: prop,
-		Op:       op,
-		Value:    val,
-	}, nil
+func (p *Parser) parseRightHandReference() (PropertyRef, error) {
+	varTok := p.current()
+	p.advance()
+	ref := PropertyRef{Variable: varTok.Value}
+	if p.current().Type != TokenDot {
+		return ref, nil
+	}
+	p.advance()
+	fieldTok, err := p.expect(TokenIdent, "field name after '.'")
+	if err != nil {
+		return PropertyRef{}, err
+	}
+	ref.Field = fieldTok.Value
+	return ref, nil
 }
 
 func (p *Parser) parsePropertyRef() (PropertyRef, error) {
