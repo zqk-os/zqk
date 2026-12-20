@@ -22,6 +22,15 @@ Conforming to `SPEC-ZPARQL-GRAPH-TRAVERSAL-GRAMMAR`. Execution MUST compile each
 ```zparql
 MATCH path_pattern [, path_pattern ...]
 [WHERE boolean_expression]
+[OPTIONAL MATCH path_pattern [, path_pattern ...]]
+[WHERE boolean_expression]
+[WITH projection [, projection ...]]
+RETURN [DISTINCT] projection [, projection ...]
+[ORDER BY property [ASC | DESC]]
+[ ( LIMIT n [ OFFSET m | SKIP m ] ) | ( ( OFFSET m | SKIP m ) [ LIMIT n ] ) ]
+[UNION MATCH path_pattern ... RETURN ...];
+
+UNWIND list_literal AS variable
 RETURN [DISTINCT] projection [, projection ...]
 [ORDER BY property [ASC | DESC]]
 [ ( LIMIT n [ OFFSET m | SKIP m ] ) | ( ( OFFSET m | SKIP m ) [ LIMIT n ] ) ];
@@ -43,13 +52,14 @@ RETURN [DISTINCT] projection [, projection ...]
 Supports binary comparisons and boolean logic:
 - Equality & Inequality: `=`, `!=`
 - Numeric comparisons: `<`, `<=`, `>`, `>=`
-- String matching: `CONTAINS`
+- String matching: `CONTAINS`, `STARTS WITH`
 - Set inclusion: `IN ["val1", "val2"]`
 - Logical composition: `AND`, `OR`, `NOT`, `(...)`
 
 ### 2.4 Projections & Aggregates
 
 - Scalar properties: `RETURN b.id AS bli_id, b.title AS title`
+- Conditional projection: `CASE WHEN ... THEN ... ELSE ... END`
 - Aggregations: `COUNT(*)`, `COUNT(b.id)`, `COLLECT(b.id)`
 - Deduplication: `RETURN DISTINCT b.priority_tier`
 

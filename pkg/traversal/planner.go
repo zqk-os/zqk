@@ -319,7 +319,19 @@ func (p *QueryPlanner) Plan(query QuerySpec) (*PhysicalPlan, error) {
 // Inline seed property filters and conjunctive WHERE equalities on the seed
 // variable are pushed into the KindScan/IndexSeek Filters field.
 func (p *QueryPlanner) PlanAST(ast *QueryAST) (*PhysicalPlan, error) {
-	if ast == nil || len(ast.Patterns) == 0 {
+	if ast == nil {
+		return nil, errors.New("query AST must contain at least one path pattern")
+	}
+	if ast.Unwind != nil && len(ast.Patterns) == 0 {
+		return wrapLimit(wrapSort(wrapDistinct(wrapProjection(&PhysicalPlan{
+			TotalCost: 1,
+			Root: &PhysicalOperator{
+				Type:         OpKindScan,
+				CostEstimate: 1,
+			},
+		}, ast.Returns), ast.Returns), ast.OrderBy), ast.Limit, ast.Offset), nil
+	}
+	if len(ast.Patterns) == 0 {
 		return nil, errors.New("query AST must contain at least one path pattern")
 	}
 	pattern := withPushedSeedFilters(ast.Patterns[0], ast.Where)
