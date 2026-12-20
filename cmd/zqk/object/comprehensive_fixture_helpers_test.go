@@ -1662,6 +1662,7 @@ func setKindSpecificFieldsForCLI(obj map[string]any, kind string, index int) {
 	case objects.KindCriteria:
 		obj[objects.FieldKeyCategory] = "functional"
 		obj[objects.FieldKeyStatus] = objectStatusNotStarted
+		obj[objects.FieldKeyDescription] = "Criteria description used by the comprehensive object fixture."
 	case objects.KindAuditEvent:
 		// Audit event requires event_type and operation
 		// event_type must be one of the valid enum values
@@ -1806,7 +1807,31 @@ func setKindSpecificFieldsForCLIExtended(obj map[string]any, kind string, index 
 		obj[objects.FieldKeyObjectKind] = pplanKindBacklogItem
 	case objects.KindBrand:
 		obj[objects.FieldKeyBrandName] = fmt.Sprintf("TestBrand%d", index+1)
+		obj[objects.FieldKeyBrandVariant] = "primary"
 		obj[objects.FieldKeySubstitutionPatterns] = []string{filepath.Join(paths.ProcessDir, "substitution-placeholder.yaml")}
+	case "api_spec":
+		obj[objects.FieldKeyTargetSystem] = "ffmpeg"
+		obj[objects.FieldKeyPayloadSchema] = map[string]any{"type": "object"}
+	case "audit_event_aggregation", "epic":
+		obj[objects.FieldKeyDescription] = fmt.Sprintf("Description for comprehensive %s fixture %d.", kind, index+1)
+	case "pipeline_stage":
+		obj[objects.FieldKeyDescription] = fmt.Sprintf("Description for comprehensive %s fixture %d.", kind, index+1)
+		obj[objects.FieldKeyPipelineRef] = "PIP-001"
+		obj[objects.FieldKeyExecutionMode] = "sequential"
+	case "mcp_built_in_tool":
+		obj[objects.FieldKeyDescription] = fmt.Sprintf("Description for comprehensive %s fixture %d.", kind, index+1)
+		obj[objects.FieldKeyName] = fmt.Sprintf("test_mcp_tool_%d", index+1)
+	case "mcp_spec":
+		obj[objects.FieldKeyName] = fmt.Sprintf("test_mcp_spec_%d", index+1)
+		obj[objects.FieldKeySource] = "local"
+		obj[objects.FieldKeySpec] = "name: test_mcp_spec"
+		obj[objects.FieldKeyVersion] = "1.0.0"
+	case "qa_success":
+		obj[objects.FieldKeyItemID] = "BLI-999"
+		obj[objects.FieldKeySignature] = "00"
+		obj[objects.FieldKeyPublicKey] = "00"
+	case "verification_matrix":
+		obj[objects.FieldKeyMatrixRole] = "custom"
 	case objects.KindCertificate:
 		obj[objects.FieldKeyHolderRef] = comprehensiveReferenceAccountID
 		obj[objects.FieldKeyScope] = "onboarding"
@@ -1869,6 +1894,7 @@ func setKindSpecificFieldsForCLIExtended(obj map[string]any, kind string, index 
 	case objects.KindLibrary:
 		// library_name must match ^[a-z][a-z0-9_-]*$
 		obj[objects.FieldKeyLibraryName] = fmt.Sprintf("test_lib_%d", index+1)
+		obj[objects.FieldKeyLibraryType] = "architectural_patterns"
 	case objects.KindLifecycle:
 		obj[objects.FieldKeyObjectType] = pplanKindBacklogItem
 		obj[objects.FieldKeySourceType] = "internal"
