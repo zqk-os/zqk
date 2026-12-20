@@ -92,31 +92,61 @@ func (g *GraphIndex) GetNodesByKind(kind string) []string {
 }
 
 // GetOutEdges returns target node IDs for source and relation in O(1) time.
+// WildcardRelation unions every outgoing label.
 func (g *GraphIndex) GetOutEdges(sourceID, relation string) []string {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	if rels, ok := g.forwardEdges[sourceID]; ok {
-		if targets, ok := rels[relation]; ok {
-			res := make([]string, len(targets))
-			copy(res, targets)
-			return res
-		}
-	}
-	return nil
+	return lookupIndexedRelation(g.forwardEdges[sourceID], relation)
 }
 
 // GetInEdges returns source node IDs for target and relation in O(1) time.
+// WildcardRelation unions every incoming label.
 func (g *GraphIndex) GetInEdges(targetID, relation string) []string {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	if rels, ok := g.backwardEdges[targetID]; ok {
-		if sources, ok := rels[relation]; ok {
-			res := make([]string, len(sources))
-			copy(res, sources)
-			return res
+	return lookupIndexedRelation(g.backwardEdges[targetID], relation)
+}
+
+func lookupIndexedRelation(rels map[string][]string, relation string) []string {
+	if rels == nil {
+		return nil
+	}
+	if relation == WildcardRelation {
+		return unionRelationTargets(rels)
+	}
+	targets, ok := rels[relation]
+	if !ok {
+		return nil
+	}
+	copied := make([]string, len(targets))
+	copy(copied, targets)
+	return copied
+}
+
+func unionRelationTargets(rels map[string][]string) []string {
+	seen := make(map[string]bool)
+	out := make([]string, 0)
+	for _, targets := range rels {
+		for _, id := range targets {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, id)
 		}
 	}
-	return nil
+	if len(out) == 0 {
+		return nil
+	}
+	sort.Strings(out)
+	return out
+}
+
+func hopRelation(edgeType string) string {
+	if edgeType == "" {
+		return WildcardRelation
+	}
+	return edgeType
 }
 
 // GetAllNodeIDs returns all node IDs in the index.
@@ -147,48 +177,61 @@ const (
 	OpFilter     OperatorType = "Filter"
 	OpProject    OperatorType = "Project"
 	OpSort       OperatorType = "Sort"
+	OpLimit      OperatorType = "Limit"
+	OpDistinct   OperatorType = "Distinct"
 )
+
+// WildcardRelation matches every adjacency label for untyped or star path hops.
+const WildcardRelation = "*"
 
 // PhysicalOperator represents an individual executable step in a query plan.
 type PhysicalOperator struct {
-	Type         OperatorType        `json:"type"`
-	TargetKind   string              `json:"target_kind,omitempty"`
-	Predicate    string              `json:"predicate,omitempty"`
-	Filters      map[string]any      `json:"filters,omitempty"`
-	CostEstimate int                 `json:"cost_estimate"`
-	Children     []*PhysicalOperator `json:"children,omitempty"`
+	Type         OperatorType        `json:"type" yaml:"type"`
+	TargetKind   string              `json:"target_kind,omitempty" yaml:"target_kind,omitempty"`
+	Predicate    string              `json:"predicate,omitempty" yaml:"predicate,omitempty"`
+	Filters      map[string]any      `json:"filters,omitempty" yaml:"filters,omitempty"`
+	CostEstimate int                 `json:"cost_estimate" yaml:"cost_estimate"`
+	Children     []*PhysicalOperator `json:"children,omitempty" yaml:"children,omitempty"`
 }
 
 // PhysicalPlan represents an optimized execution plan.
 type PhysicalPlan struct {
-	Root          *PhysicalOperator `json:"root"`
-	TotalCost     int               `json:"total_cost"`
-	IndexSeekUsed bool              `json:"index_seek_used"`
-	PushdownDone  bool              `json:"pushdown_done"`
+	Root          *PhysicalOperator `json:"root" yaml:"root"`
+	TotalCost     int               `json:"total_cost" yaml:"total_cost"`
+	IndexSeekUsed bool              `json:"index_seek_used" yaml:"index_seek_used"`
+	PushdownDone  bool              `json:"pushdown_done" yaml:"pushdown_done"`
 	// Runtime seed metrics recorded by QueryExecutor (not serialized).
-	SeedInspections int     `json:"-"`
-	SeedCandidates  int     `json:"-"`
-	SeedElapsedMs   float64 `json:"-"`
-	SeedMetricsSet  bool    `json:"-"`
-	SeedElapsedSet  bool    `json:"-"`
+	SeedInspections int     `json:"-" yaml:"-"`
+	SeedCandidates  int     `json:"-" yaml:"-"`
+	SeedElapsedMs   float64 `json:"-" yaml:"-"`
+	SeedMetricsSet  bool    `json:"-" yaml:"-"`
+	SeedElapsedSet  bool    `json:"-" yaml:"-"`
 	// Runtime WHERE filter binding counts recorded by QueryExecutor (not serialized).
-	FilterInput      int     `json:"-"`
-	FilterOutput     int     `json:"-"`
-	FilterElapsedMs  float64 `json:"-"`
-	FilterMetricsSet bool    `json:"-"`
+	FilterInput      int     `json:"-" yaml:"-"`
+	FilterOutput     int     `json:"-" yaml:"-"`
+	FilterElapsedMs  float64 `json:"-" yaml:"-"`
+	FilterMetricsSet bool    `json:"-" yaml:"-"`
 	// Runtime RETURN projection output counts recorded by QueryExecutor (not serialized).
-	ProjectOutput     int     `json:"-"`
-	ProjectElapsedMs  float64 `json:"-"`
-	ProjectMetricsSet bool    `json:"-"`
+	ProjectOutput     int     `json:"-" yaml:"-"`
+	ProjectElapsedMs  float64 `json:"-" yaml:"-"`
+	ProjectMetricsSet bool    `json:"-" yaml:"-"`
 	// Runtime EdgeExpand relationship-walk counts recorded by QueryExecutor (not serialized).
-	ExpandInput      int     `json:"-"`
-	ExpandOutput     int     `json:"-"`
-	ExpandElapsedMs  float64 `json:"-"`
-	ExpandMetricsSet bool    `json:"-"`
+	ExpandInput      int     `json:"-" yaml:"-"`
+	ExpandOutput     int     `json:"-" yaml:"-"`
+	ExpandElapsedMs  float64 `json:"-" yaml:"-"`
+	ExpandMetricsSet bool    `json:"-" yaml:"-"`
 	// Runtime ORDER BY sort counts recorded by QueryExecutor (not serialized).
-	SortOutput     int     `json:"-"`
-	SortElapsedMs  float64 `json:"-"`
-	SortMetricsSet bool    `json:"-"`
+	SortOutput     int     `json:"-" yaml:"-"`
+	SortElapsedMs  float64 `json:"-" yaml:"-"`
+	SortMetricsSet bool    `json:"-" yaml:"-"`
+	// Runtime LIMIT/OFFSET slice counts recorded by QueryExecutor (not serialized).
+	LimitOutput     int     `json:"-" yaml:"-"`
+	LimitElapsedMs  float64 `json:"-" yaml:"-"`
+	LimitMetricsSet bool    `json:"-" yaml:"-"`
+	// Runtime RETURN DISTINCT counts recorded by QueryExecutor (not serialized).
+	DistinctOutput     int     `json:"-" yaml:"-"`
+	DistinctElapsedMs  float64 `json:"-" yaml:"-"`
+	DistinctMetricsSet bool    `json:"-" yaml:"-"`
 }
 
 // QuerySpec specifies graph query parameters for planning.
@@ -276,27 +319,80 @@ func (p *QueryPlanner) Plan(query QuerySpec) (*PhysicalPlan, error) {
 // Inline seed property filters and conjunctive WHERE equalities on the seed
 // variable are pushed into the KindScan/IndexSeek Filters field.
 func (p *QueryPlanner) PlanAST(ast *QueryAST) (*PhysicalPlan, error) {
-	if ast == nil || len(ast.Patterns) == 0 {
+	if ast == nil {
+		return nil, errors.New("query AST must contain at least one path pattern")
+	}
+	if ast.Unwind != nil && len(ast.Patterns) == 0 {
+		return wrapLimit(wrapSort(wrapDistinct(wrapProjection(&PhysicalPlan{
+			TotalCost: 1,
+			Root: &PhysicalOperator{
+				Type:         OpKindScan,
+				CostEstimate: 1,
+			},
+		}, ast.Returns), ast.Returns), ast.OrderBy), ast.Limit, ast.Offset), nil
+	}
+	if len(ast.Patterns) == 0 {
 		return nil, errors.New("query AST must contain at least one path pattern")
 	}
 	pattern := withPushedSeedFilters(ast.Patterns[0], ast.Where)
 	spec, ok := querySpecFromPathPattern(pattern)
 	if !ok {
 		// Wildcard / unbound seed: KindScan without kind pushdown (full index walk).
-		return wrapSort(wrapProjection(wrapResidualFilter(&PhysicalPlan{
+		return wrapLimit(wrapSort(wrapDistinct(wrapProjection(wrapResidualFilter(&PhysicalPlan{
 			Root: &PhysicalOperator{
 				Type:         OpKindScan,
 				CostEstimate: 100,
 			},
 			TotalCost:    100,
 			PushdownDone: false,
-		}, ast.Where), ast.Returns), ast.OrderBy), nil
+		}, ast.Where), ast.Returns), ast.Returns), ast.OrderBy), ast.Limit, ast.Offset), nil
 	}
 	plan, err := p.Plan(spec)
 	if err != nil {
 		return nil, err
 	}
-	return wrapSort(wrapProjection(wrapResidualFilter(plan, ast.Where), ast.Returns), ast.OrderBy), nil
+	return wrapLimit(wrapSort(wrapDistinct(wrapProjection(wrapResidualFilter(plan, ast.Where), ast.Returns), ast.Returns), ast.OrderBy), ast.Limit, ast.Offset), nil
+}
+
+const (
+	wrapCostEstimate     = 1
+	predicateOrderBy     = "ORDER BY"
+	predicateReturn      = "RETURN"
+	predicateWhereResid  = "WHERE residual"
+	predicateLimitOffset = "LIMIT/OFFSET"
+	predicateDistinct    = "DISTINCT"
+)
+
+func returnsDistinct(returns []ProjectionItem) bool {
+	return len(returns) > 0 && returns[0].Distinct
+}
+
+// wrapDistinct places a Distinct above Project when RETURN DISTINCT is present.
+func wrapDistinct(plan *PhysicalPlan, returns []ProjectionItem) *PhysicalPlan {
+	if plan == nil || plan.Root == nil || !returnsDistinct(returns) {
+		return plan
+	}
+	return wrapUnary(plan, OpDistinct, predicateDistinct)
+}
+
+// wrapUnary places op above the current plan root and adds wrapCostEstimate.
+func wrapUnary(plan *PhysicalPlan, op OperatorType, predicate string) *PhysicalPlan {
+	plan.Root = &PhysicalOperator{
+		Type:         op,
+		Predicate:    predicate,
+		CostEstimate: wrapCostEstimate,
+		Children:     []*PhysicalOperator{plan.Root},
+	}
+	plan.TotalCost += wrapCostEstimate
+	return plan
+}
+
+// wrapLimit places a Limit above Sort/Project/Filter/scan when LIMIT or OFFSET is present.
+func wrapLimit(plan *PhysicalPlan, limit, offset int) *PhysicalPlan {
+	if plan == nil || plan.Root == nil || (limit <= 0 && offset <= 0) {
+		return plan
+	}
+	return wrapUnary(plan, OpLimit, predicateLimitOffset)
 }
 
 // wrapSort places a Sort above Project/Filter/scan when ORDER BY is present.
@@ -304,14 +400,7 @@ func wrapSort(plan *PhysicalPlan, orderBy []OrderByItem) *PhysicalPlan {
 	if plan == nil || plan.Root == nil || len(orderBy) == 0 {
 		return plan
 	}
-	plan.Root = &PhysicalOperator{
-		Type:         OpSort,
-		Predicate:    "ORDER BY",
-		CostEstimate: 1,
-		Children:     []*PhysicalOperator{plan.Root},
-	}
-	plan.TotalCost += 1
-	return plan
+	return wrapUnary(plan, OpSort, predicateOrderBy)
 }
 
 // wrapProjection places a Project above residual Filter/scan when RETURN is present.
@@ -319,14 +408,7 @@ func wrapProjection(plan *PhysicalPlan, returns []ProjectionItem) *PhysicalPlan 
 	if plan == nil || plan.Root == nil || len(returns) == 0 {
 		return plan
 	}
-	plan.Root = &PhysicalOperator{
-		Type:         OpProject,
-		Predicate:    "RETURN",
-		CostEstimate: 1,
-		Children:     []*PhysicalOperator{plan.Root},
-	}
-	plan.TotalCost += 1
-	return plan
+	return wrapUnary(plan, OpProject, predicateReturn)
 }
 
 // wrapResidualFilter places a Filter above the scan/expand tree when residual
@@ -335,23 +417,16 @@ func wrapResidualFilter(plan *PhysicalPlan, where Expr) *PhysicalPlan {
 	if plan == nil || plan.Root == nil || where == nil {
 		return plan
 	}
-	plan.Root = &PhysicalOperator{
-		Type:         OpFilter,
-		Predicate:    "WHERE residual",
-		CostEstimate: 1,
-		Children:     []*PhysicalOperator{plan.Root},
-	}
-	plan.TotalCost += 1
-	return plan
+	return wrapUnary(plan, OpFilter, predicateWhereResid)
 }
 
-// PlanScanRoot returns the physical operator under Sort/Project/Filter wrappers.
+// PlanScanRoot returns the physical operator under Limit/Sort/Distinct/Project/Filter wrappers.
 func PlanScanRoot(plan *PhysicalPlan) *PhysicalOperator {
 	if plan == nil || plan.Root == nil {
 		return nil
 	}
 	op := plan.Root
-	for op != nil && (op.Type == OpSort || op.Type == OpProject || op.Type == OpFilter) && len(op.Children) > 0 && op.Children[0] != nil {
+	for op != nil && (op.Type == OpLimit || op.Type == OpSort || op.Type == OpDistinct || op.Type == OpProject || op.Type == OpFilter) && len(op.Children) > 0 && op.Children[0] != nil {
 		op = op.Children[0]
 	}
 	return op
@@ -399,7 +474,7 @@ func querySpecFromPathPattern(pattern PathPattern) (QuerySpec, bool) {
 	var relation string
 	var maxDepth int
 	if len(pattern.Edges) > 0 {
-		relation = pattern.Edges[0].EdgeType
+		relation = hopRelation(pattern.Edges[0].EdgeType)
 		maxDepth = pattern.Edges[0].MaxDepth
 	}
 
