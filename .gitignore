@@ -143,6 +143,9 @@ test-scenarios/
 # Scenario builder generated files (bootstrapping artifacts)
 cmd/zqk/utility/docs/
 cmd/zqk/utility/pkg/
+# Utility tests run the scenario builder with an empty target directory, which
+# writes built-in specs and lifecycles to _internal/ relative to the package directory.
+cmd/zqk/utility/_internal/
 
 # Process data (will be managed by CLI)
 .zqk/process/**/*.hashes
