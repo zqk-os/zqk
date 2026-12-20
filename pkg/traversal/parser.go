@@ -886,29 +886,6 @@ func (p *Parser) parseOptionalOffset(ast *QueryAST) error {
 	return nil
 }
 
-func (p *Parser) parseOptionalOffset(ast *QueryAST) error {
-	clause := p.current()
-	if clause.Type != TokenOffset && clause.Type != TokenSkip {
-		return nil
-	}
-	p.advance()
-	offTok, err := p.expect(TokenNumber, "integer offset")
-	if err != nil {
-		return err
-	}
-	off, convErr := strconv.Atoi(offTok.Value)
-	if convErr != nil || off < 0 {
-		keyword := "OFFSET"
-		if clause.Type == TokenSkip {
-			keyword = "SKIP"
-		}
-		return fmt.Errorf("%s: line %d, column %d: %s must be a non-negative integer (>= 0), found %q",
-			ErrCodeZPARQLSyntaxError, offTok.Line, offTok.Column, keyword, offTok.Value)
-	}
-	ast.Offset = off
-	return nil
-}
-
 func (p *Parser) parsePathPattern() (PathPattern, error) {
 	pattern := PathPattern{
 		Nodes: make([]NodePattern, 0),
