@@ -22,6 +22,12 @@ type CriterionInvocation struct {
 	Args             []string `json:"args,omitempty"`
 	Env              []string `json:"env,omitempty"`
 	Dir              string   `json:"dir,omitempty"`
+	// DirectExecution runs Args without a shell.
+	DirectExecution bool `json:"direct_execution,omitempty"`
+	// RunnerArgs is the command and its fixed arguments, before criterion IDs.
+	RunnerArgs []string `json:"runner_args,omitempty"`
+	// ResolutionError records why path_or_id could not be executed.
+	ResolutionError string `json:"resolution_error,omitempty"`
 }
 
 // CriterionRunResult represents the outcome of executing a test for one criterion.
