@@ -57,11 +57,14 @@ type Expr interface {
 	isExpr()
 }
 
-// ComparisonExpr evaluates property op literal.
+// ComparisonExpr evaluates property op literal, or property op right-hand reference.
 type ComparisonExpr struct {
 	Property PropertyRef  `json:"property"`
 	Op       ComparisonOp `json:"op"`
 	Value    any          `json:"value"`
+	// RightRef is set when the right-hand side is a bound variable or a property
+	// reference. An empty Field means the operand is the bare variable.
+	RightRef *PropertyRef `json:"right_ref,omitempty"`
 }
 
 func (ComparisonExpr) isExpr() {}

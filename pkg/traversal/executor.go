@@ -859,55 +859,123 @@ func joinBindings(a, b []map[string]string) []map[string]string {
 }
 
 func (e *QueryExecutor) evaluateExpr(bindings map[string]string, expr Expr) (bool, error) {
+	result, err := e.evaluateExprTruth(bindings, expr)
+	if err != nil {
+		return false, err
+	}
+	return result == truthTrue, nil
+}
+
+// truthValue is the three-valued result of a predicate. An unavailable binding
+// makes a comparison involving a right-hand reference unknown, so negation
+// cannot turn that missing binding into a matching row.
+type truthValue int
+
+const (
+	truthFalse truthValue = iota
+	truthTrue
+	truthUnknown
+)
+
+func truthFromBool(value bool) truthValue {
+	if value {
+		return truthTrue
+	}
+	return truthFalse
+}
+
+func (e *QueryExecutor) evaluateExprTruth(bindings map[string]string, expr Expr) (truthValue, error) {
 	switch x := expr.(type) {
 	case ComparisonExpr:
 		nodeID, ok := bindings[x.Property.Variable]
-		if !ok {
-			return false, nil
+		if !ok || (x.RightRef != nil && nodeID == "") {
+			if x.RightRef != nil {
+				return truthUnknown, nil
+			}
+			return truthFalse, nil
 		}
 		node, ok := e.index.GetNode(nodeID)
 		if !ok {
-			return false, nil
+			if x.RightRef != nil {
+				return truthUnknown, nil
+			}
+			return truthFalse, nil
 		}
 		actualVal := node[x.Property.Field]
-		return compareValues(actualVal, x.Op, x.Value)
+		if x.RightRef != nil {
+			expected, bound := e.resolveRightHandReference(bindings, *x.RightRef)
+			if !bound {
+				return truthUnknown, nil
+			}
+			matched, err := compareValues(actualVal, x.Op, expected)
+			return truthFromBool(matched), err
+		}
+		matched, err := compareValues(actualVal, x.Op, x.Value)
+		return truthFromBool(matched), err
 
 	case LogicalExpr:
 		if strings.EqualFold(x.Op, "AND") {
-			leftMatch, err := e.evaluateExpr(bindings, x.Left)
-			if err != nil || !leftMatch {
-				return false, err
+			leftMatch, err := e.evaluateExprTruth(bindings, x.Left)
+			if err != nil || leftMatch == truthFalse {
+				return truthFalse, err
 			}
-			return e.evaluateExpr(bindings, x.Right)
-		} else if strings.EqualFold(x.Op, "OR") {
-			leftMatch, err := e.evaluateExpr(bindings, x.Left)
+			rightMatch, err := e.evaluateExprTruth(bindings, x.Right)
 			if err != nil {
-				return false, err
+				return truthFalse, err
 			}
-			if leftMatch {
-				return true, nil
+			if rightMatch == truthFalse {
+				return truthFalse, nil
 			}
-			return e.evaluateExpr(bindings, x.Right)
+			if leftMatch == truthUnknown || rightMatch == truthUnknown {
+				return truthUnknown, nil
+			}
+			return truthTrue, nil
+		} else if strings.EqualFold(x.Op, "OR") {
+			leftMatch, err := e.evaluateExprTruth(bindings, x.Left)
+			if err != nil {
+				return truthFalse, err
+			}
+			if leftMatch == truthTrue {
+				return truthTrue, nil
+			}
+			rightMatch, err := e.evaluateExprTruth(bindings, x.Right)
+			if err != nil {
+				return truthFalse, err
+			}
+			if rightMatch == truthTrue {
+				return truthTrue, nil
+			}
+			if leftMatch == truthUnknown || rightMatch == truthUnknown {
+				return truthUnknown, nil
+			}
+			return truthFalse, nil
 		}
-		return false, fmt.Errorf("unknown logical operator %s", x.Op)
+		return truthFalse, fmt.Errorf("unknown logical operator %s", x.Op)
 
 	case NotExpr:
-		innerMatch, err := e.evaluateExpr(bindings, x.Inner)
+		innerMatch, err := e.evaluateExprTruth(bindings, x.Inner)
 		if err != nil {
-			return false, err
+			return truthFalse, err
 		}
-		return !innerMatch, nil
+		switch innerMatch {
+		case truthUnknown:
+			return truthUnknown, nil
+		case truthTrue:
+			return truthFalse, nil
+		default:
+			return truthTrue, nil
+		}
 
 	case ExistsExpr:
 		subBindings, err := e.matchPathPattern(context.Background(), x.Pattern)
 		if err != nil {
-			return false, err
+			return truthFalse, err
 		}
 		joined := joinBindings([]map[string]string{bindings}, subBindings)
-		return len(joined) > 0, nil
+		return truthFromBool(len(joined) > 0), nil
 	}
 
-	return false, fmt.Errorf("unsupported expression type %T", expr)
+	return truthFalse, fmt.Errorf("unsupported expression type %T", expr)
 }
 
 func compareValues(actual any, op ComparisonOp, expected any) (bool, error) {

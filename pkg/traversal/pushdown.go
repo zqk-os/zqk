@@ -24,7 +24,7 @@ func ExtractEqualityPushdown(where Expr, seedVar string) map[string]any {
 func collectEqualityPushdown(expr Expr, seedVar string, out map[string]any) {
 	switch x := expr.(type) {
 	case ComparisonExpr:
-		if x.Op != OpEq {
+		if x.Op != OpEq || x.RightRef != nil {
 			return
 		}
 		if x.Property.Variable != seedVar || x.Property.Field == "" {
