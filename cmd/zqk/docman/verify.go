@@ -28,11 +28,11 @@ func NewVerifyCmd() *cobra.Command {
 
 func runVerify(cmd *cobra.Command, env *docmanEnv) error {
 
-	rawIDs, err := cmd.Flags().GetStringArray("ids")
+	rawIDs, err := clipkg.GetStringList(cmd, "ids")
 	if err != nil {
 		return errfmt.Newf("failed to get ids flag").Wrap(err)
 	}
-	rawPaths, err := cmd.Flags().GetStringArray(flagDocmanVerifyPath)
+	rawPaths, err := clipkg.GetStringList(cmd, flagDocmanVerifyPath)
 	if err != nil {
 		return errfmt.Newf("failed to get path flag").Wrap(err)
 	}

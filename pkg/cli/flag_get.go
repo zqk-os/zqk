@@ -102,22 +102,38 @@ func (b *FlagBag) IntOrDefault(cmd *cobra.Command, name string, def int) int {
 	return v
 }
 
-// StringArray reads a stringArray flag.
+// GetStringList reads a multi-value flag registered as either stringArray or
+// stringSlice. pflag rejects GetStringArray on a stringSlice flag and
+// GetStringSlice on a stringArray flag, so the getter follows the registered type.
+// Values keep the splitting behavior of that registration: stringSlice splits
+// comma-separated input, and stringArray keeps each occurrence intact.
+func GetStringList(cmd *cobra.Command, name string) ([]string, error) {
+	if cmd == nil {
+		return nil, errfmt.Errorf("cobra.Command is nil")
+	}
+	flag := cmd.Flags().Lookup(name)
+	if flag != nil && flag.Value != nil && flag.Value.Type() == "stringSlice" {
+		return cmd.Flags().GetStringSlice(name)
+	}
+	return cmd.Flags().GetStringArray(name)
+}
+
+// StringArray reads a stringArray or stringSlice flag.
 func (b *FlagBag) StringArray(cmd *cobra.Command, name string) []string {
 	if !b.ready(cmd) {
 		return nil
 	}
-	v, err := cmd.Flags().GetStringArray(name)
+	v, err := GetStringList(cmd, name)
 	b.fail(name, err)
 	return v
 }
 
-// StringSlice reads a stringSlice flag.
+// StringSlice reads a stringSlice or stringArray flag.
 func (b *FlagBag) StringSlice(cmd *cobra.Command, name string) []string {
 	if !b.ready(cmd) {
 		return nil
 	}
-	v, err := cmd.Flags().GetStringSlice(name)
+	v, err := GetStringList(cmd, name)
 	b.fail(name, err)
 	return v
 }
