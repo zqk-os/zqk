@@ -92,31 +92,61 @@ func (g *GraphIndex) GetNodesByKind(kind string) []string {
 }
 
 // GetOutEdges returns target node IDs for source and relation in O(1) time.
+// WildcardRelation unions every outgoing label.
 func (g *GraphIndex) GetOutEdges(sourceID, relation string) []string {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	if rels, ok := g.forwardEdges[sourceID]; ok {
-		if targets, ok := rels[relation]; ok {
-			res := make([]string, len(targets))
-			copy(res, targets)
-			return res
-		}
-	}
-	return nil
+	return lookupIndexedRelation(g.forwardEdges[sourceID], relation)
 }
 
 // GetInEdges returns source node IDs for target and relation in O(1) time.
+// WildcardRelation unions every incoming label.
 func (g *GraphIndex) GetInEdges(targetID, relation string) []string {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	if rels, ok := g.backwardEdges[targetID]; ok {
-		if sources, ok := rels[relation]; ok {
-			res := make([]string, len(sources))
-			copy(res, sources)
-			return res
+	return lookupIndexedRelation(g.backwardEdges[targetID], relation)
+}
+
+func lookupIndexedRelation(rels map[string][]string, relation string) []string {
+	if rels == nil {
+		return nil
+	}
+	if relation == WildcardRelation {
+		return unionRelationTargets(rels)
+	}
+	targets, ok := rels[relation]
+	if !ok {
+		return nil
+	}
+	copied := make([]string, len(targets))
+	copy(copied, targets)
+	return copied
+}
+
+func unionRelationTargets(rels map[string][]string) []string {
+	seen := make(map[string]bool)
+	out := make([]string, 0)
+	for _, targets := range rels {
+		for _, id := range targets {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, id)
 		}
 	}
-	return nil
+	if len(out) == 0 {
+		return nil
+	}
+	sort.Strings(out)
+	return out
+}
+
+func hopRelation(edgeType string) string {
+	if edgeType == "" {
+		return WildcardRelation
+	}
+	return edgeType
 }
 
 // GetAllNodeIDs returns all node IDs in the index.
@@ -150,6 +180,9 @@ const (
 	OpLimit      OperatorType = "Limit"
 	OpDistinct   OperatorType = "Distinct"
 )
+
+// WildcardRelation matches every adjacency label for untyped or star path hops.
+const WildcardRelation = "*"
 
 // PhysicalOperator represents an individual executable step in a query plan.
 type PhysicalOperator struct {
@@ -286,7 +319,19 @@ func (p *QueryPlanner) Plan(query QuerySpec) (*PhysicalPlan, error) {
 // Inline seed property filters and conjunctive WHERE equalities on the seed
 // variable are pushed into the KindScan/IndexSeek Filters field.
 func (p *QueryPlanner) PlanAST(ast *QueryAST) (*PhysicalPlan, error) {
-	if ast == nil || len(ast.Patterns) == 0 {
+	if ast == nil {
+		return nil, errors.New("query AST must contain at least one path pattern")
+	}
+	if ast.Unwind != nil && len(ast.Patterns) == 0 {
+		return wrapLimit(wrapSort(wrapDistinct(wrapProjection(&PhysicalPlan{
+			TotalCost: 1,
+			Root: &PhysicalOperator{
+				Type:         OpKindScan,
+				CostEstimate: 1,
+			},
+		}, ast.Returns), ast.Returns), ast.OrderBy), ast.Limit, ast.Offset), nil
+	}
+	if len(ast.Patterns) == 0 {
 		return nil, errors.New("query AST must contain at least one path pattern")
 	}
 	pattern := withPushedSeedFilters(ast.Patterns[0], ast.Where)
@@ -429,7 +474,7 @@ func querySpecFromPathPattern(pattern PathPattern) (QuerySpec, bool) {
 	var relation string
 	var maxDepth int
 	if len(pattern.Edges) > 0 {
-		relation = pattern.Edges[0].EdgeType
+		relation = hopRelation(pattern.Edges[0].EdgeType)
 		maxDepth = pattern.Edges[0].MaxDepth
 	}
 

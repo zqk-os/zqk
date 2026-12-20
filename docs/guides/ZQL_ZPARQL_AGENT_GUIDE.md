@@ -22,9 +22,18 @@ Conforming to `SPEC-ZPARQL-GRAPH-TRAVERSAL-GRAMMAR`. Execution MUST compile each
 ```zparql
 MATCH path_pattern [, path_pattern ...]
 [WHERE boolean_expression]
+[OPTIONAL MATCH path_pattern [, path_pattern ...]]
+[WHERE boolean_expression]
+[WITH projection [, projection ...]]
 RETURN [DISTINCT] projection [, projection ...]
 [ORDER BY property [ASC | DESC]]
-[LIMIT n [OFFSET m]];
+[ ( LIMIT n [ OFFSET m | SKIP m ] ) | ( ( OFFSET m | SKIP m ) [ LIMIT n ] ) ]
+[UNION MATCH path_pattern ... RETURN ...];
+
+UNWIND list_literal AS variable
+RETURN [DISTINCT] projection [, projection ...]
+[ORDER BY property [ASC | DESC]]
+[ ( LIMIT n [ OFFSET m | SKIP m ] ) | ( ( OFFSET m | SKIP m ) [ LIMIT n ] ) ];
 ```
 
 ### 2.2 Path Patterns & Edge Traversals
@@ -43,13 +52,14 @@ RETURN [DISTINCT] projection [, projection ...]
 Supports binary comparisons and boolean logic:
 - Equality & Inequality: `=`, `!=`
 - Numeric comparisons: `<`, `<=`, `>`, `>=`
-- String matching: `CONTAINS`
+- String matching: `CONTAINS`, `STARTS WITH`
 - Set inclusion: `IN ["val1", "val2"]`
 - Logical composition: `AND`, `OR`, `NOT`, `(...)`
 
 ### 2.4 Projections & Aggregates
 
 - Scalar properties: `RETURN b.id AS bli_id, b.title AS title`
+- Conditional projection: `CASE WHEN ... THEN ... ELSE ... END`
 - Aggregations: `COUNT(*)`, `COUNT(b.id)`, `COLLECT(b.id)`
 - Deduplication: `RETURN DISTINCT b.priority_tier`
 
@@ -156,7 +166,7 @@ zqk query --explain "MATCH (b:backlog_item {id: \"BLI-DEMO-001\"}) RETURN b.id;"
 zqk query -f queries/open_dependencies.zparql
 ```
 
-Use `--explain` (batch) or REPL `.explain` (interactive) when agents need to verify IndexSeek vs KindScan selection, `index_seek_used`, `pushdown_done`, and seed `filters` without scraping source. Use `--explain-analyze` (batch) or REPL `.explain-analyze` (interactive) when agents also need `rows_returned` / `elapsed_ms` runtime stats for the same plan, plus optional per-operator `operators[]` actuals (`op_type`/`id`; `rows`/`elapsed_ms` only when attributable, never fabricated). Compose `--explain-analyze --format stream` when agents need those ExplainAnalyzeReport fields in the portable HeaderFrame ahead of NDJSON chunks. See [CLI Query Subsystem Guide — `--explain` Physical Plan Projection](./CLI_QUERY_SUBSYSTEM_GUIDE.md#-explain-physical-plan-projection), [`--explain-analyze` Runtime Plan Stats](./CLI_QUERY_SUBSYSTEM_GUIDE.md#-explain-analyze-runtime-plan-stats), [`--explain-analyze` + Portable Stream Headers](./CLI_QUERY_SUBSYSTEM_GUIDE.md#-explain-analyze--portable-stream-headers), and [REPL `.explain-analyze` Interactive Runtime Stats](./CLI_QUERY_SUBSYSTEM_GUIDE.md#repl-explain-analyze-interactive-runtime-stats).
+Use `--explain` (batch) or REPL `.explain` (interactive) when agents need to verify IndexSeek vs KindScan selection, `index_seek_used`, `pushdown_done`, and seed `filters` without scraping source. Use `--explain-analyze` (batch) or REPL `.explain-analyze` (interactive) when agents also need `rows_returned` / `elapsed_ms` runtime stats for the same plan, plus optional per-operator `operators[]` actuals (`op_type`/`id`; `rows`/`elapsed_ms` only when attributable, never fabricated). Compose `--explain --format stream` when agents need the PhysicalPlan header without result chunks. Compose `--explain-analyze --format stream` when agents need those ExplainAnalyzeReport fields in the portable HeaderFrame ahead of NDJSON chunks. See [CLI Query Subsystem Guide — `--explain` Physical Plan Projection](./CLI_QUERY_SUBSYSTEM_GUIDE.md#-explain-physical-plan-projection), [`--explain-analyze` Runtime Plan Stats](./CLI_QUERY_SUBSYSTEM_GUIDE.md#-explain-analyze-runtime-plan-stats), [`--explain-analyze` + Portable Stream Headers](./CLI_QUERY_SUBSYSTEM_GUIDE.md#-explain-analyze--portable-stream-headers), and [REPL `.explain-analyze` Interactive Runtime Stats](./CLI_QUERY_SUBSYSTEM_GUIDE.md#repl-explain-analyze-interactive-runtime-stats).
 
 #### `zqk mutate`
 ```bash
@@ -211,7 +221,7 @@ Performance was verified using Go benchmarks on Apple Silicon (M1 Max):
 
 ## 6. Large Result Sets & Streaming Envelopes
 
-For high-cardinality queries, prefer portable result envelopes via `zqk query --format stream` (header/chunk/trailer with `EOS_FINALIZED`) over assuming a monolithic JSON array is complete. See:
+For high-cardinality queries, prefer portable result envelopes via `zqk query --format stream` (header/chunk/trailer with `EOS_FINALIZED`) over assuming a monolithic JSON array is complete. `--explain --format stream` plans without executing and emits a plan header with no result chunks. See:
 
 - [`SPEC-ZPARQL-RESULT-STREAMING.md`](../specs/SPEC-ZPARQL-RESULT-STREAMING.md)
 - [`ZPARQL_RESULT_STREAMING_PORTABLE_ENVELOPES.md`](../architecture/ZPARQL_RESULT_STREAMING_PORTABLE_ENVELOPES.md)
