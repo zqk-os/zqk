@@ -3046,7 +3046,9 @@ func TestCoverageElevation_SandboxASTAndExecution(t *testing.T) {
 	_ = server.writeGuardedWorkspaceFile("bad.go", badGoCode)
 	readRes, _ := server.handleAgentReadCodeTool(ctx, map[string]any{"path": "bad.go"})
 	// Even if AST violations format changes, readRes executed
-	_ = readRes
+	if readRes == nil {
+		t.Log("AST audit read returned no result")
+	}
 	writeRes, _ := server.handleAgentWriteCodeTool(ctx, map[string]any{"path": "bad.go", "content": badGoCode})
 	_ = writeRes
 

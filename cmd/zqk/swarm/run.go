@@ -286,6 +286,7 @@ func ensureValidSwarmAccount(opCtx stdcontext.Context, secCtx *pkgctx.SecurityCo
 			objects.FieldKeyCreatedAt: now,
 			objects.FieldKeyCreatedBy: accountID,
 		}); createErr != nil {
+			// default account creation was attempted
 			logging.LogSwallowedError(createErr)
 		}
 	}
@@ -491,6 +492,7 @@ func emitSwarmFeedEvent(projectRoot string, pkg *pack.SwarmPackage, planID, sele
 		EventType:   agentfeed.FeedEventTypeMeshStatus,
 		SelfACK:     true,
 	}); feedErr != nil {
+		// feed event emission error
 		logging.LogSwallowedError(feedErr)
 	}
 }
@@ -537,13 +539,13 @@ func launchSwarmBackground(projectRoot, planID, cleanName string) (int, string, 
 
 	if err := orchCmd.Start(); err != nil {
 		if closeErr := logFile.Close(); closeErr != nil {
-			// close error during normal completion
+			// close error during failure
 			logging.LogSwallowedError(closeErr)
 		}
 		return 0, "", errfmt.Newf("failed to launch swarm orchestrator").Wrap(err)
 	}
 	if closeErr := logFile.Close(); closeErr != nil {
-		// close error during failure
+		// close error during normal completion
 		logging.LogSwallowedError(closeErr)
 	}
 	return orchCmd.Process.Pid, logRelPath, nil

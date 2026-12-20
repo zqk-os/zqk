@@ -13,6 +13,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // QuarantineStatus defines the discrete lifecycle states of an event in the quarantine system.
@@ -573,7 +574,7 @@ func (m *DistributedDLQManager) StartAutoRedrive(ctx context.Context, interval t
 				_, batchErr := m.RedriveBatch(ctx, filter, subscriber)
 				if batchErr != nil {
 					// Internal worker tick iteration handled
-					_ = batchErr
+					logging.LogSwallowedError(batchErr)
 				}
 			}
 		}

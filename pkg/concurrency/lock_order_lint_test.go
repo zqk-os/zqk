@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	_ "github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -141,7 +142,5 @@ func runLint(t *testing.T, dirs []string) error {
 
 // observeSwallowedError records that an error was intentionally not returned.
 func observeSwallowedError(err error) {
-	if err != nil {
-		_ = err.Error()
-	}
+	fileutil.ObserveSwallowedError(err)
 }

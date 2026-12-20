@@ -924,7 +924,15 @@ func (c *ObjectIDCache) ValidateAndCleanStale() int {
 
 	// Update hash registry for files that were modified (mtime changed but file exists)
 	// This ensures hash registry stays in sync when files are modified outside normal storage operations
-	_ = len(hashRegistryUpdates) > 0
+	if len(hashRegistryUpdates) > 0 {
+		// We need project root to find kind directories, but we don't have it here
+		// So we'll update hash registry in PerformCacheFreshnessCheck where we have project root
+		// For now, just remove stale cache entries
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		if logger != nil {
+			logging.Fluent(logger).Debug("hash registry updates deferred to cache freshness check").Log()
+		}
+	}
 
 	// Healed renames must count so callers SaveCache (otherwise disk keeps
 	// deleted-hash paths and the next process rediscovers the same ghosts).

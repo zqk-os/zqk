@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -253,13 +254,19 @@ func (g *WebhookGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, ErrExpiredTimestamp):
 			w.WriteHeader(http.StatusForbidden)
-			_, _ = fmt.Fprintf(w, `{"error":%q}`, err.Error())
+			if _, writeErr := fmt.Fprintf(w, `{"error":%q}`, err.Error()); writeErr != nil {
+				logging.LogSwallowedError(writeErr)
+			}
 		case errors.Is(err, ErrMissingSignature) || errors.Is(err, ErrMissingTimestamp) || errors.Is(err, ErrInvalidSignature):
 			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = fmt.Fprintf(w, `{"error":%q}`, err.Error())
+			if _, writeErr := fmt.Fprintf(w, `{"error":%q}`, err.Error()); writeErr != nil {
+				logging.LogSwallowedError(writeErr)
+			}
 		default:
 			w.WriteHeader(http.StatusBadRequest)
-			_, _ = fmt.Fprintf(w, `{"error":%q}`, err.Error())
+			if _, writeErr := fmt.Fprintf(w, `{"error":%q}`, err.Error()); writeErr != nil {
+				logging.LogSwallowedError(writeErr)
+			}
 		}
 		return
 	}

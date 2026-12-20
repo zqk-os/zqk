@@ -12,6 +12,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/telemetry"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -361,7 +362,9 @@ func (c *Client) ListTools(ctx context.Context) (*ToolsListResult, error) {
 
 func (c *Client) logToSandbox(format string, args ...any) {
 	if f, err := fileutil.OpenFile(".sandbox/mcp-client.log", fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm644); err == nil {
-		_, _ = fmt.Fprintf(f, format, args...)
+		if _, writeErr := fmt.Fprintf(f, format, args...); writeErr != nil {
+			logging.LogSwallowedError(writeErr)
+		}
 		_ = f.Close()
 	}
 }

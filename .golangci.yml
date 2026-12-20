@@ -10,7 +10,6 @@ linters:
     - nilerr
     - ineffassign
     - unused
-  disable:
     - staticcheck
   settings:
     errcheck:

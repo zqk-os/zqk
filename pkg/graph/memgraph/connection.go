@@ -806,6 +806,11 @@ func (c *memgraphConnection) HealthCheck(ctx context.Context) error {
 //
 // Deprecated: Use ConnectionPool.ReturnConnection() instead
 func (c *memgraphConnection) Close() error {
+	return c.CloseConnection()
+}
+
+// CloseConnection closes the connection and rolls back any open transaction.
+func (c *memgraphConnection) CloseConnection() error {
 	// Rollback any open transaction
 	if c.HasOpenTransaction() {
 		if tx := c.GetOpenTransaction(); tx != nil {

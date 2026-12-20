@@ -96,6 +96,7 @@ func GatherProcessIntegrity(projectRoot string, streamBackedDirs []string) Proce
 		}
 		return nil
 	}); walkErr != nil {
+		// Best effort scan; return whatever was gathered
 		logging.LogSwallowedError(walkErr)
 	}
 	if len(unmanaged) > 0 {

@@ -140,7 +140,7 @@ func ensureReverseReferenceIndexLoadedForIndex(index *ReverseReferenceIndex, pro
 	if index == nil || projectRoot == emptyValue || index.IsReady() {
 		return
 	}
-	_, err := index.LoadCache(projectRoot)
+	ok, err := index.LoadCache(projectRoot)
 	if err != nil {
 		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 		StorageLog(logger).Warn(LogEventStorageReverseRefIndexLoadedDebug).
@@ -149,6 +149,16 @@ func ensureReverseReferenceIndexLoadedForIndex(index *ReverseReferenceIndex, pro
 			Log()
 		// I/O error must not mark ready-empty
 		// (delete would treat "no dependents" as authoritative).
+		return
+	}
+	if !ok {
+		// Missing or incomplete cache: do not mark ready-empty (fail-closed).
+		// Reverse-reference lookups must not treat absent index as "0 dependents".
+		// Full rebuild is BuildFromScan (system check --refresh-cache) or CUD indexing.
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		StorageLog(logger).Debug(LogEventStorageReverseRefIndexLoadedDebug).
+			String("op", "load_cache_missing").
+			Log()
 		return
 	}
 }

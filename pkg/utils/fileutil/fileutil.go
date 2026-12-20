@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 const (
@@ -345,9 +346,28 @@ func EnsureSymlink(linkPath, targetPath string) (string, error) {
 	return absLink, nil
 }
 
-// observeSwallowedError records that an error was intentionally not returned.
-func observeSwallowedError(err error) {
-	if err != nil {
-		_ = err.Error()
+var swallowedErrorObserver atomic.Pointer[func(error)]
+
+// RegisterSwallowedErrorObserver installs the function that records errors which
+// callers intentionally do not return. pkg/logging registers LogSwallowedError
+// because this package cannot import pkg/logging without an import cycle.
+func RegisterSwallowedErrorObserver(observer func(error)) {
+	if observer == nil {
+		return
 	}
+	swallowedErrorObserver.Store(&observer)
+}
+
+// ObserveSwallowedError records an error that is intentionally not returned.
+func ObserveSwallowedError(err error) {
+	if err == nil {
+		return
+	}
+	if observer := swallowedErrorObserver.Load(); observer != nil {
+		(*observer)(err)
+	}
+}
+
+func observeSwallowedError(err error) {
+	ObserveSwallowedError(err)
 }

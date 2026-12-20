@@ -420,6 +420,7 @@ func (fw *FSWatcher) handleFSEvent(ctx context.Context, event fsnotify.Event) {
 		},
 		Timestamp: time.Now(),
 	}); pubErr != nil {
+		// non-fatal publish error
 		logging.LogSwallowedError(pubErr)
 	}
 }
@@ -444,7 +445,7 @@ func BindProcessYAMLInvalidator(hub EventHub, onActivity func()) {
 	hub.Subscribe(EventTypeFilesystem, func(c context.Context, event Event) error {
 		defer func() {
 			if r := recover(); r != nil {
-				// contained activity panic
+				// contained rogue onActivity or invalidator panic
 				if recoveredErr, ok := r.(error); ok {
 					logging.LogSwallowedError(recoveredErr)
 				}
@@ -454,7 +455,7 @@ func BindProcessYAMLInvalidator(hub EventHub, onActivity func()) {
 			func() {
 				defer func() {
 					if r := recover(); r != nil {
-						// contained rogue onActivity or invalidator panic
+						// contained activity panic
 						if recoveredErr, ok := r.(error); ok {
 							logging.LogSwallowedError(recoveredErr)
 						}

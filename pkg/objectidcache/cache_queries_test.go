@@ -9,5 +9,7 @@ func TestCacheQueries_Smoke(t *testing.T) {
 	cache := &ObjectIDCache{}
 	entries := cache.GetAll()
 	// Empty map is expected for zero-value cache
-	_ = entries
+	if len(entries) != 0 {
+		t.Fatalf("expected empty map for zero-value cache, got %d entries", len(entries))
+	}
 }

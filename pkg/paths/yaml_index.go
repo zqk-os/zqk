@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // isHexHashStem reports whether s is a 64-character hexadecimal string (e.g. CAS content hash).
@@ -69,7 +71,5 @@ func ResolveYAMLVariant(dir, name string) string {
 
 // observeSwallowedError records that an error was intentionally not returned.
 func observeSwallowedError(err error) {
-	if err != nil {
-		_ = err.Error()
-	}
+	fileutil.ObserveSwallowedError(err)
 }

@@ -34,7 +34,7 @@ func TestParallelImplementation(t *testing.T) {
 	}
 
 	// Generate using OLD generator (existing implementation)
-	oldGenerator := mcptesting.NewScenarioGenerator(oldDir)
+	oldGenerator := mcptesting.NewLegacyScenarioGenerator(oldDir)
 	if err := oldGenerator.GenerateFromSpecs([]mcptesting.ScenarioSpec{spec}); err != nil {
 		t.Fatalf("Old generator failed: %v", err)
 	}

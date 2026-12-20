@@ -22,6 +22,9 @@ func TestMockIsolationFactory_InterfaceSatisfaction(t *testing.T) {
 
 	var _ = IsolationFactory(factory)
 	var _ = GlobalHookConfigurator(configurator)
+	if factory != IsolationFactory(mock) || configurator != GlobalHookConfigurator(mock) {
+		t.Fatalf("expected factory and configurator to hold the mock isolation factory")
+	}
 }
 
 func TestMockIsolationFactory_DefaultsAndFallbacks(t *testing.T) {

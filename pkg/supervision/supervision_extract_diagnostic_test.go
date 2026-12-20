@@ -464,7 +464,12 @@ func TestExemplarRegistry_ConcurrentRegistrationAndResolution(t *testing.T) {
 				defer wg.Done()
 				for j := 0; j < iterations; j++ {
 					cat := fmt.Sprintf("category_%d", j%5)
-					_ = reg.Resolve(cat, "category_unknown")
+					res := reg.Resolve(cat, "category_unknown")
+					for _, exemplar := range res {
+						if exemplar.Title == "" {
+							t.Errorf("resolved exemplar has an empty title")
+						}
+					}
 					time.Sleep(100 * time.Microsecond)
 				}
 			})

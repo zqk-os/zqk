@@ -108,7 +108,5 @@ func verifySymlinkContainment(root, p string) error {
 
 // observeSwallowedError records that an error was intentionally not returned.
 func observeSwallowedError(err error) {
-	if err != nil {
-		_ = err.Error()
-	}
+	fileutil.ObserveSwallowedError(err)
 }

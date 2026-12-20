@@ -182,6 +182,11 @@ type GraphConnection interface {
 	// Deprecated: Use ConnectionPool.ReturnConnection() instead
 	Close() error
 
+	// CloseConnection closes the connection and rolls back an open transaction
+	// when the implementation does so. Use it when the connection must be closed
+	// rather than returned to ConnectionPool for reuse.
+	CloseConnection() error
+
 	// Batch operations
 	// Batch operations are auto-committed unless within an explicit transaction
 	ExecuteBatch(ctx context.Context, operations []Operation) (*BatchResult, error)

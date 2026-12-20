@@ -821,7 +821,7 @@ func TestPool_ExecuteLifecycleAndCancel(t *testing.T) {
 	p := NewMemGraphProvider(&MemGraphConfig{})
 	conn, err := p.Connect(ctx, provider.ConnectionConfig{Host: "localhost", Port: 7687})
 	if err == nil && conn != nil {
-		_ = conn.Close()
+		_ = conn.CloseConnection()
 	}
 }
 

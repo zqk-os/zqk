@@ -9,8 +9,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/validation"
 )
 
-var _ = crud.FileStorageReadFacade((*FileObjectStorage)(nil))
-var _ = crud.CRUDFacade((*FileObjectStorage)(nil))
+var _ crud.FileStorageReadFacade = (*FileObjectStorage)(nil)
+var _ crud.CRUDFacade = (*FileObjectStorage)(nil)
 
 func (f *FileObjectStorage) Read(ctx context.Context, secCtx *pkgctx.SecurityContext, id string) (map[string]any, error) {
 	return crud.ReadFileObject(f, ctx, secCtx, id)

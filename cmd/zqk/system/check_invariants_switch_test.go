@@ -24,7 +24,9 @@ func TestLifecyclePreconditionPatterns_SingularMilestoneRef(t *testing.T) {
 }
 
 func TestCheckInstanceValidation_MalformedTitleYAMLPrefix(t *testing.T) {
-	ctx := cli.ContextForProjectAndProfile("", "test")
+	projectRoot := t.TempDir()
+	t.Setenv("ZQK_TEST_ROOT", projectRoot)
+	ctx := cli.ContextForProjectAndProfile(projectRoot, "test")
 	validatorRegistry := validation.GetGlobalRegistry()
 	validator := validatorRegistry.Get("")
 	if validator == nil {

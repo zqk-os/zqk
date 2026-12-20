@@ -398,10 +398,8 @@ func TestLockingPattern_StressTest(t *testing.T) {
 
 	// Some should succeed (before shutdown), some should fail (after shutdown)
 	// But no deadlocks should occur
-	if successCount.Load() == 0 && server.isShuttingDown() {
-		// This is OK - shutdown started before any reads completed
-		_ = successCount.Load()
-	}
+	// This is OK - shutdown started before any reads completed
 	// This is OK - shutdown didn't start yet
 	// Any other combination is also OK - the important thing is no deadlock
+	t.Logf("successful reads before completion: %d", successCount.Load())
 }

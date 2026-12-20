@@ -19,6 +19,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/datacellregistry"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
@@ -453,7 +454,13 @@ func loadAgentFeedBindingsSummary(ctx context.Context, projectRoot string) *agen
 	var err error
 	if storagpkg.IsTestOrTempProjectRoot(projectRoot) {
 		sp, err = storagpkg.NewFileObjectStorageForTest(projectRoot)
-		defer func() { _ = sp.Shutdown(context.Background()) }() // Background: request-or-shutdown derived
+		if err == nil {
+			defer func() {
+				if shutdownErr := sp.Shutdown(context.Background()); shutdownErr != nil { // Background: request-or-shutdown derived
+					logging.LogSwallowedError(shutdownErr)
+				}
+			}()
+		}
 	} else {
 		var factory *storagpkg.StorageFactory
 		factory, err = storagpkg.NewStorageFactory(ctx, projectRoot)

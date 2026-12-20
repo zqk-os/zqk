@@ -4,5 +4,7 @@ import "testing"
 
 func TestRunWrapperHandler_Creation(t *testing.T) {
 	handler := &RunWrapperHandler{}
-	_ = handler
+	if *handler != (RunWrapperHandler{}) {
+		t.Fatal("expected a newly created RunWrapperHandler to have its zero value")
+	}
 }

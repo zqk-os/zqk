@@ -316,7 +316,10 @@ func TestCycle154_ProjectRootAndWorktreeResolvers(t *testing.T) {
 		t.Fatalf("expected empty for external root escape, got %s", res)
 	}
 
-	_ = IsValidProjectRoot(tmpDir)
+	// tmpDir contains .zqk, so it is a valid project root even though it is under the temporary directory.
+	if !IsValidProjectRoot(tmpDir) {
+		t.Fatal("expected temporary directory containing .zqk to be a valid project root")
+	}
 	if IsValidProjectRoot("/nonexistent/directory/path") {
 		t.Fatal("expected false for nonexistent path")
 	}

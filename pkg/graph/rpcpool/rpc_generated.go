@@ -562,6 +562,11 @@ func (c *RPCConnection) HealthCheck(ctx context.Context) error {
 }
 
 func (c *RPCConnection) Close() error {
+	return c.CloseConnection()
+}
+
+// CloseConnection closes the remote connection identified by this RPC connection.
+func (c *RPCConnection) CloseConnection() error {
 	var reply ConnCloseReply
 	return invokeRPC(c.client, "GraphRPC.ConnClose", ConnCloseArgs{TargetID: c.connID}, &reply, &reply.ErrStr)
 }
@@ -953,7 +958,7 @@ func (s *GraphRPC) ConnHealthCheck(args *ConnHealthCheckArgs, reply *ConnHealthC
 
 func (s *GraphRPC) ConnClose(args *ConnCloseArgs, reply *ConnCloseReply) error {
 	return s.execConn(args.TargetID, &reply.ErrStr, func(c provider.GraphConnection) error {
-		return c.Close()
+		return c.CloseConnection()
 	})
 }
 

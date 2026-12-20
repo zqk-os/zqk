@@ -115,7 +115,11 @@ func TestEngine_MutateSkill(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get connection for verification: %v", err)
 	}
-	defer verifyConn.Close()
+	defer func() {
+		if closeErr := verifyConn.CloseConnection(); closeErr != nil {
+			t.Errorf("Failed to close verification connection: %v", closeErr)
+		}
+	}()
 
 	node, err := verifyConn.GetNode(ctx, "MutatedSkill", []string{"Skill"})
 	if err != nil {

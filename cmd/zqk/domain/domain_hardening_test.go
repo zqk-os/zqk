@@ -17,7 +17,10 @@ func TestExtractDomainEntries_HandlesTypedAndAnySlicesWithoutAliasing(t *testing
 	origAny := []any{map[string]any{"id": "d1"}}
 	gotAny := extractDomainEntries(origAny)
 	require.Len(t, gotAny, 1)
-	_ = append(gotAny, map[string]any{"id": "d2"})
+	gotAny = append(gotAny, map[string]any{"id": "d2"})
+	if len(gotAny) != 2 {
+		t.Fatalf("expected appended entry, got %d entries", len(gotAny))
+	}
 	assert.Len(t, origAny, 1, "original slice must not be mutated")
 
 	typed := []map[string]any{{"id": "d1"}, {"id": "d2"}}

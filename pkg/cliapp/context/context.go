@@ -370,7 +370,14 @@ func (cm *ContextManager) LoadContext(initCtx *pkgctx.CliInitializationContext) 
 
 	// Build the final context using chain-based breadth-first processing
 	chainResult, validationErrors := chainBuilder.Build()
-	_ = len(validationErrors) > 0
+	if len(validationErrors) > 0 {
+		// Validation errors are non-fatal - context loading continues with best-effort merge
+		// Errors are returned in the validationErrors slice for caller inspection if needed
+		// In most cases, partial context is better than no context
+		for _, validationErr := range validationErrors {
+			logging.LogSwallowedError(errfmt.Errorf("context validation %s: %s", validationErr.Field, validationErr.Message))
+		}
+	}
 
 	// Extract the underlying Context from the adapter
 	adapter, ok := chainResult.(*ContextChainAdapter)

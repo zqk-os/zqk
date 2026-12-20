@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/hivemind/providers"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/llm"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
 
@@ -68,7 +69,11 @@ func runSemanticBridgeDaemon(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf(ConstErrFailedToGetMemgraphConn, err)
 	}
-	defer graphConn.Close()
+	defer func() {
+		if closeErr := graphConn.CloseConnection(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
 
 	// 2. Setup Memory Store
 	memoryStore := providers.NewMemGraphMemoryStore(graphConn)

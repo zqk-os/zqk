@@ -16,9 +16,10 @@ const (
 )
 
 var (
-	cachedRepoRoot string
-	cachedIsInTest bool
-	envOnce        sync.Once
+	cachedRepoRoot     string
+	cachedMainRepoRoot string
+	cachedIsInTest     bool
+	envOnce            sync.Once
 )
 
 func projectDataDirName() string {
@@ -56,9 +57,61 @@ func findWorkspaceRoot(startPath string) string {
 func fileutilEnv() (repoRoot string, inTest bool) {
 	envOnce.Do(func() {
 		cachedRepoRoot = findWorkspaceRoot(".")
+		cachedMainRepoRoot = findLinkedWorktreeMainRoot(cachedRepoRoot)
 		cachedIsInTest = zqkenv.IsInTest()
 	})
 	return cachedRepoRoot, cachedIsInTest
+}
+
+// findLinkedWorktreeMainRoot returns the main repository root when worktreeRoot
+// is a linked git worktree. Tests in a linked worktree can resolve the workspace
+// root to the main repository, so writes to that repository's process state must
+// be guarded as well. It returns an empty string when worktreeRoot is not linked.
+func findLinkedWorktreeMainRoot(worktreeRoot string) string {
+	if worktreeRoot == "" {
+		return ""
+	}
+	gitEntry := filepath.Join(worktreeRoot, ".git")
+	info, err := Stat(gitEntry)
+	if err != nil || info.IsDir() {
+		return ""
+	}
+	data, err := ReadFile(gitEntry)
+	if err != nil {
+		return ""
+	}
+	content := strings.TrimSpace(string(data))
+	const prefix = "gitdir:"
+	if !strings.HasPrefix(strings.ToLower(content), prefix) {
+		return ""
+	}
+	gitDirPath := strings.TrimSpace(content[len(prefix):])
+	if !filepath.IsAbs(gitDirPath) {
+		gitDirPath = filepath.Clean(filepath.Join(worktreeRoot, gitDirPath))
+	}
+
+	mainRepo := ""
+	if commonData, readErr := ReadFile(filepath.Join(gitDirPath, "commondir")); readErr == nil {
+		mainGitDir := filepath.Clean(filepath.Join(gitDirPath, strings.TrimSpace(string(commonData))))
+		if filepath.Base(mainGitDir) == ".git" {
+			mainRepo = filepath.Dir(mainGitDir)
+		}
+	}
+	if mainRepo == "" {
+		parentGit := filepath.Dir(filepath.Dir(gitDirPath))
+		if filepath.Base(parentGit) == ".git" {
+			mainRepo = filepath.Dir(parentGit)
+		}
+	}
+	if mainRepo == "" || mainRepo == worktreeRoot {
+		return ""
+	}
+	if _, err := Stat(filepath.Join(mainRepo, projectDataDirName())); err != nil {
+		if _, err := Stat(filepath.Join(mainRepo, defaultProjectDataDir)); err != nil {
+			return ""
+		}
+	}
+	return mainRepo
 }
 
 // WorkspaceRootForTestIsolation returns the cached checkout root used by the
@@ -90,7 +143,13 @@ func RepoWriteGuardError(path string) error {
 	if !inTest {
 		return nil
 	}
-	return ValidateNoRepoStateMutation(path, repo, zqkenv.TestRoot().Get())
+	if err := ValidateNoRepoStateMutation(path, repo, zqkenv.TestRoot().Get()); err != nil {
+		return err
+	}
+	if cachedMainRepoRoot != "" && cachedMainRepoRoot != repo {
+		return ValidateNoRepoStateMutation(path, cachedMainRepoRoot, zqkenv.TestRoot().Get())
+	}
+	return nil
 }
 
 // IsUnderProtectedRepoRoot reports whether targetPath falls inside protected
@@ -103,7 +162,10 @@ func IsUnderProtectedRepoRoot(targetPath string) bool {
 	if !inTest {
 		return false
 	}
-	return ValidateNoRepoStateMutation(targetPath, repo, "") != nil
+	if ValidateNoRepoStateMutation(targetPath, repo, "") != nil {
+		return true
+	}
+	return cachedMainRepoRoot != "" && cachedMainRepoRoot != repo && ValidateNoRepoStateMutation(targetPath, cachedMainRepoRoot, "") != nil
 }
 
 // ValidateNoRepoStateMutation ensures that targetPath does not write into protected

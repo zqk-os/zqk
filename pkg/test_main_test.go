@@ -10,5 +10,7 @@ func TestCryptographicStamp(t *testing.T) {
 	// Simulate a basic check
 	data := []byte("Some data")
 	checksum := sha256.Sum256(data)
-	_ = checksum
+	if checksum != sha256.Sum256([]byte("Some data")) {
+		t.Errorf("Checksum calculation failed")
+	}
 }

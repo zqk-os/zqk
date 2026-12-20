@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -134,12 +135,20 @@ func (e *AmbientEngine) superviseTick(ctx context.Context) {
 	}
 
 	if e.intentStream != nil {
-		alert, emitted := e.intentStream.CheckAndEmitAlert()
-		observeEmittedAlert(alert, emitted)
+		if alert, emitted := e.intentStream.CheckAndEmitAlert(); emitted {
+			// Alert emitted
+			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+			if logger != nil {
+				logging.Fluent(logger).Info(alert.Message).Log()
+			}
+		}
 	}
 
 	if e.backpressureRegulator != nil {
-		_ = e.backpressureRegulator.CurrentThroughput() < 0
+		if throughput := e.backpressureRegulator.CurrentThroughput(); throughput < 0 {
+			// Negative throughput sanity invariant
+			logging.LogSwallowedError(errfmt.Errorf("negative throughput sanity invariant: %v", throughput))
+		}
 	}
 
 	if e.consensusArbiter != nil {
@@ -488,11 +497,4 @@ func (e *AmbientEngine) TelemetryReport() *AmbientTelemetryReport {
 	}
 
 	return report
-}
-
-// observeEmittedAlert consumes the result of CheckAndEmitAlert after the alert has been emitted.
-func observeEmittedAlert(alert SwarmRunwayAlert, emitted bool) {
-	if emitted && alert.Message != "" {
-		return
-	}
 }

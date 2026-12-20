@@ -3,6 +3,7 @@ package context
 import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // ContextBuilder helps assemble contexts in different ways
@@ -101,7 +102,12 @@ func (cb *ContextBuilder) Build() (*Context, error) {
 		}
 
 		chainResult, validationErrors := chainBuilder.Build()
-		_ = len(validationErrors) > 0
+		if len(validationErrors) > 0 {
+			// Log validation errors but continue (non-fatal)
+			for _, validationErr := range validationErrors {
+				logging.LogSwallowedError(errfmt.Errorf("context validation %s: %s", validationErr.Field, validationErr.Message))
+			}
+		}
 
 		// Extract Context from adapter
 		if adapter, ok := chainResult.(*ContextChainAdapter); ok && adapter != nil {

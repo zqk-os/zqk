@@ -154,6 +154,11 @@ func (w *singleConnectionWrapper) HealthCheck(ctx context.Context) error {
 }
 
 func (w *singleConnectionWrapper) Close() error {
+	return w.CloseConnection()
+}
+
+// CloseConnection returns the connection to its pool and closes the pool.
+func (w *singleConnectionWrapper) CloseConnection() error {
 	// Return connection to pool, then close pool
 	//nolint:errcheck // Connection cleanup - error acceptable
 	_ = w.pool.ReturnConnection(w.conn)

@@ -334,6 +334,7 @@ func fixHashForFile(stdCtx context.Context, file string, data []byte, kind, objI
 			NewValue:       hash,
 			RecoveryMethod: "force",
 		}); auditErr != nil {
+			// best effort audit logging
 			logging.LogSwallowedError(auditErr)
 		}
 	}
