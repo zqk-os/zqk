@@ -14,18 +14,19 @@ import (
 // OperatorActual projects one physical-plan operator for explain-analyze.
 // Rows and ElapsedMs are pointers so missing attribution omits fields (no zero fabrication).
 type OperatorActual struct {
-	OpType    string   `json:"op_type"`
-	ID        string   `json:"id"`
-	Rows      *int     `json:"rows,omitempty"`
-	ElapsedMs *float64 `json:"elapsed_ms,omitempty"`
+	OpType    string   `json:"op_type" yaml:"op_type"`
+	ID        string   `json:"id" yaml:"id"`
+	Rows      *int     `json:"rows,omitempty" yaml:"rows,omitempty"`
+	RowsIn    *int     `json:"rows_in,omitempty" yaml:"rows_in,omitempty"`
+	ElapsedMs *float64 `json:"elapsed_ms,omitempty" yaml:"elapsed_ms,omitempty"`
 }
 
 // ExplainAnalyzeReport projects a PhysicalPlan with runtime execution stats.
 type ExplainAnalyzeReport struct {
-	Plan         *traversal.PhysicalPlan `json:"plan"`
-	RowsReturned int                     `json:"rows_returned"`
-	ElapsedMs    float64                 `json:"elapsed_ms"`
-	Operators    []OperatorActual        `json:"operators,omitempty"`
+	Plan         *traversal.PhysicalPlan `json:"plan" yaml:"plan"`
+	RowsReturned int                     `json:"rows_returned" yaml:"rows_returned"`
+	ElapsedMs    float64                 `json:"elapsed_ms" yaml:"elapsed_ms"`
+	Operators    []OperatorActual        `json:"operators,omitempty" yaml:"operators,omitempty"`
 }
 
 // newExplainAnalyzeReport builds a report with per-operator entries.
@@ -147,8 +148,9 @@ func seedOperatorRows(plan *traversal.PhysicalPlan, rootRows int) int {
 
 // collectOperatorActuals walks the physical plan in preorder and emits operator
 // entries (type + stable path id). Measured rows/elapsed attach to the
-// SeedOperator, residual Filter (binding counts), Project roots when projection
-// output counts were recorded, and EdgeExpand when expansion output was recorded.
+// SeedOperator, residual Filter (binding output rows plus measured input rows),
+// Project roots when projection output counts were recorded, and EdgeExpand
+// when expansion output was recorded.
 func collectOperatorActuals(plan *traversal.PhysicalPlan, rows int, elapsedMs float64) []OperatorActual {
 	if plan == nil || plan.Root == nil {
 		return nil
@@ -191,6 +193,8 @@ func collectOperatorActuals(plan *traversal.PhysicalPlan, rows int, elapsedMs fl
 			if filterAttributable {
 				r = plan.FilterOutput
 				e = plan.FilterElapsedMs
+				in := plan.FilterInput
+				actual.RowsIn = &in
 			}
 			if projectAttributable {
 				r = plan.ProjectOutput
