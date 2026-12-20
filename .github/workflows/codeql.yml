@@ -44,13 +44,13 @@ jobs:
       matrix: ${{ steps.emit.outputs.matrix }}
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
 
       - name: Restore file-type cache
         id: types
-        uses: actions/cache@v6.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: codeql-file-types.json
           key: codeql-file-types-${{ github.sha }}
@@ -190,7 +190,7 @@ jobs:
         include: ${{ fromJson(needs.classify.outputs.matrix) }}
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
 
@@ -258,14 +258,14 @@ jobs:
       - name: Restore SARIF cache
         id: codeql-cache
         if: github.event_name == 'pull_request' && inputs.force_run != true
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/codeql-sarif
           key: codeql-sarif-v1-${{ matrix.language }}-${{ steps.lang-hash.outputs.hash }}
 
       - name: Upload cached SARIF
         if: github.event_name == 'pull_request' && inputs.force_run != true && steps.codeql-cache.outputs.cache-hit == 'true'
-        uses: github/codeql-action/upload-sarif@v4.39.7
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/codeql-sarif
           category: "/language:${{ matrix.language }}"
@@ -289,7 +289,7 @@ jobs:
 
       - name: Set up Go
         if: matrix.language == 'go' && steps.codeql-cache.outputs.cache-hit != 'true'
-        uses: actions/setup-go@v7.1.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -324,7 +324,7 @@ jobs:
 
       - name: Initialize CodeQL
         if: steps.codeql-cache.outputs.cache-hit != 'true'
-        uses: github/codeql-action/init@v4.39.7
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
@@ -333,7 +333,7 @@ jobs:
 
       - name: Analyze
         if: steps.codeql-cache.outputs.cache-hit != 'true'
-        uses: github/codeql-action/analyze@v4.39.7
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: "/language:${{ matrix.language }}"
           output: ${{ runner.temp }}/codeql-sarif
@@ -341,7 +341,7 @@ jobs:
 
       - name: Save SARIF cache
         if: success() && steps.codeql-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/codeql-sarif
           key: codeql-sarif-v1-${{ matrix.language }}-${{ steps.lang-hash.outputs.hash }}

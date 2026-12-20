@@ -231,8 +231,11 @@ docs/process/
 
 .zqk/agent-runtime/*
 !.zqk/agent-runtime/*.example
-!.zqk/agent-runtime/agent_chat_channel.json
-!.zqk/agent-runtime/agent_idle_store.json
+
+# Python bytecode caches
+__pycache__/
+*.pyc
+*.pyo
 .zqk/agent_packs/
 .zqk/ides/
 # Cursor stdio MCP spawn env (API key + session); never commit.

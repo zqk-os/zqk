@@ -11,7 +11,7 @@
 - Periodic jobs (`SCH-retention-tolerance`, `SCH-val`, `SCH-objcount-report`) not updating `last_run_at`.
 
 ## Root Cause Analysis
-1. Zombie or stale PID file at `.zqk/state/scheduler.pid` pointing to dead process.
+1. Zombie or stale PID file at `.zqk/scheduler/scheduler.pid` pointing to dead process.
 2. Missing or malformed config in `.zqk/specs/configs/scheduler_maintenance_config.yaml`.
 3. Unhandled panic in a background job runner that escaped the recovery wrapper.
 4. Missing host execution permissions on scheduler job scripts (exit code 126/127).
@@ -25,20 +25,20 @@ Inspect the live status:
 ```
 If reported running but unresponsive, inspect the PID file:
 ```bash
-cat .zqk/state/scheduler.pid
-ps -p $(cat .zqk/state/scheduler.pid 2>/dev/null)
+cat .zqk/scheduler/scheduler.pid
+ps -p $(cat .zqk/scheduler/scheduler.pid 2>/dev/null)
 ```
 
 ### Step 2: Clear Stale PID File
 If the process does not exist but the PID file remains:
 ```bash
-rm -f .zqk/state/scheduler.pid
+rm -f .zqk/scheduler/scheduler.pid
 ```
 
 ### Step 3: Check Scheduler Logs
 Examine the last 50 lines of daemon output:
 ```bash
-tail -n 50 .zqk/state/logs/scheduler.log
+tail -n 50 .zqk/logs/scheduler/*/*.log
 ```
 Check for panics, syntax errors in scripts, or missing dependencies.
 

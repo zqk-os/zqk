@@ -14,5 +14,5 @@ needs:
   - Advisory-only recommendations written to `.zqk/state/stream_recommendations.json` (never executes mutating commands)
   - Struggle-to-policy promotion and suppression tracking (`--accept`, `--promote`) across `zqk workflow whats-next` boundaries
 agent_skill_refs:
-  - ASK-DEFAULT-ZQK-EXPERT
+  - ASK-COMMUNITY-ZQK-EXPERT
   - ASK-COMMUNITY-OBJECT-STEWARD

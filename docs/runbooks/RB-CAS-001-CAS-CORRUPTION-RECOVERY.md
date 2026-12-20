@@ -9,7 +9,7 @@
 - Error log: `CAS hash mismatch for <OBJECT_ID> (kind: <KIND>): hash mismatch: expected <SHA1>, got <SHA2>`
 - Error code: `ZQK_STORAGE_INTEGRITY_ERR`
 - CLI fails with: `failed to read object: CAS hash mismatch`
-- Quarantine directory `.zqk/state/datacells/<kind>/quarantine/` filling up or exceeding capacity alarms.
+- Quarantine directory `.zqk/system-health/quarantine/<kind>/` filling up or exceeding capacity alarms.
 
 ## Root Cause Analysis
 1. In-place modification of files inside `.zqk/process/<kind>/` or `.zqk/state/datacells/<kind>/cas/` bypassing kernel serialization.
@@ -31,8 +31,8 @@ shasum -a 256 .zqk/process/<kind>/<hash>.yaml
 ### Step 2: Quarantine Corrupted Content
 Move corrupted objects out of active index into quarantine:
 ```bash
-mkdir -p .zqk/quarantine/$(date +%Y%m%d)
-mv .zqk/process/<kind>/<mismatched_hash>.yaml .zqk/quarantine/$(date +%Y%m%d)/
+mkdir -p .zqk/system-health/quarantine/$(date +%Y%m%d)
+mv .zqk/process/<kind>/<mismatched_hash>.yaml .zqk/system-health/quarantine/$(date +%Y%m%d)/
 ```
 
 ### Step 3: Reconstruct Object or Reindex

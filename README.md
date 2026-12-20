@@ -19,9 +19,9 @@ Drop ZQK into an **existing repository** in under 60 seconds with **zero edits t
 
 ```sh
 # 1) Install (public binary → go install → source; no token required)
-curl -sSL https://zqk.dev/install.sh | sh
-# Project-local install into ./bin/zqk: curl -sSL https://zqk.dev/install.sh | ZQK_INSTALL_DIR=./bin sh
-# Fail-closed Cosign check: ZQK_REQUIRE_COSIGN=1 curl -sSL https://zqk.dev/install.sh | sh
+curl -fsSL https://zqk.dev/install.sh | sh
+# Project-local install into ./bin/zqk: curl -fsSL https://zqk.dev/install.sh | ZQK_INSTALL_DIR=./bin sh
+# Fail-closed Cosign check: ZQK_REQUIRE_COSIGN=1 curl -fsSL https://zqk.dev/install.sh | sh
 # Homebrew: brew tap zqk-os/tap && brew install zqk
 
 # 2a) Existing repo (brownfield, <60s — zero tracked file edits)
@@ -47,7 +47,7 @@ shasum -a 256 -c zqk_<version>_checksums.txt --ignore-missing
 cosign verify-blob \
   --certificate zqk_<version>_checksums.txt.pem \
   --signature zqk_<version>_checksums.txt.sig \
-  --certificate-identity-regexp "^https://github.com/zqk-os/zqk/\.github/workflows/release\.yml@refs/tags/v" \
+  --certificate-identity-regexp "^https://github.com/zqk-os/zqk/\.github/workflows/release\.yml@refs/(tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$|heads/main$)" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
   zqk_<version>_checksums.txt
 ```

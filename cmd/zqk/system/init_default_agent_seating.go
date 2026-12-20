@@ -243,7 +243,7 @@ After init, use %s / %s with zqk feed steer and emit-status --persona-ref.
 Do not invent role enums; agent-id is the unique swarm seat.`, objects.ConstPersonaDefaultOperator, objects.ConstPersonaDefaultAgent)),
 		},
 		{
-			objects.FieldKeyID:                  "ASK-DEFAULT-ZQK-EXPERT",
+			objects.FieldKeyID:                  "ASK-COMMUNITY-ZQK-EXPERT",
 			objects.FieldKeyTitle:               "ZQK Expert Operating Protocol (Community Default)",
 			objects.FieldKeyStatus:              objects.ObjectStatusApproved,
 			objects.FieldKeyProvider:            "zqk",

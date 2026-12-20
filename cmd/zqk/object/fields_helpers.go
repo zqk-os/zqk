@@ -3,6 +3,7 @@ package object
 import (
 	"bytes"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -166,7 +167,7 @@ func outputFieldsListTable(cmd *cobra.Command, fields []objects.FieldInfo) error
 			buf.WriteString(" (required)")
 		}
 		if field.Description != emptyValue {
-			fmt.Fprintf(&buf, "\n    %s", field.Description)
+			fmt.Fprintf(&buf, "\n    %s", unescapeFieldDescription(field.Description))
 		}
 		if len(field.EnumValues) > 0 {
 			fmt.Fprintf(&buf, "\n    Valid values: %s", strings.Join(field.EnumValues, ", "))
@@ -175,6 +176,14 @@ func outputFieldsListTable(cmd *cobra.Command, fields []objects.FieldInfo) error
 	}
 
 	return cli.WriteOutput(cmd, buf.Bytes())
+}
+
+var escapedFieldQuote = regexp.MustCompile(`\\+"`)
+
+// unescapeFieldDescription removes backslashes that object specs retain before
+// quotation marks, so field descriptions render the quoted text itself.
+func unescapeFieldDescription(description string) string {
+	return escapedFieldQuote.ReplaceAllString(description, `"`)
 }
 
 // convertFieldsToMaps converts FieldInfo slices to maps for JSON/YAML output
@@ -195,7 +204,7 @@ func convertFieldsToMaps(fields []objects.FieldInfo) []map[string]any {
 			m["required"] = true
 		}
 		if field.Description != emptyValue {
-			m[objects.FieldKeyDescription] = field.Description
+			m[objects.FieldKeyDescription] = unescapeFieldDescription(field.Description)
 		}
 		if len(field.EnumValues) > 0 {
 			m["enum_values"] = field.EnumValues

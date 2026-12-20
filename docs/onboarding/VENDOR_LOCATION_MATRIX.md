@@ -11,7 +11,7 @@ When you run `zqk system agent-onboard`, ZQK keeps durable process state and can
 | `.zqk/process/` | CAS-backed kernel objects (`persona`, `agent_skill`, `goal`, `priority_plan`, `requirement`, `criteria`, `backlog_item`, etc.) | CLI-only (`zqk new`, `zqk object update|promote`). Never hand-edit YAML. |
 | `.zqk/skills/<slug>/SKILL.md` | Canonical sealed skill files materialized from kernel `agent_skill` objects (all 9 community defaults + any custom kernel skills). | Materialized with `seal_hash` (passes `zqk system seal-skill` / `VerifySeal`). Existing user-modified or custom skills are preserved untouched unless `--force` is passed. |
 | `.zqk/agent_packs/<vendor_id>/BOOT.md` | Regenerable per-vendor boot directives stamped with a SHA-256 freshness marker. | Auto-refreshed on `agent-onboard` unless hand-edited. |
-| `.zqk/agent-runtime/workspace_sync.json` | Workspace-to-kernel onboarding sync report and workspace fingerprint. | Updated on each non-dry-run `agent-onboard`. |
+| `.zqk/agent-runtime/agent_workspace_sync.json` | Workspace-to-kernel onboarding sync report and workspace fingerprint. | Updated on each non-dry-run `agent-onboard`. |
 
 ---
 
@@ -31,7 +31,9 @@ When you run `zqk system agent-onboard`, ZQK keeps durable process state and can
 |----------------------|-------------------|-------------------|----------------------------------------------------------|-----------------------|------------------------|
 | **Claude Code** (`claude_code`) | `.claude`, `CLAUDE.md`, `.mcp.json`, or `CLAUDECODE` / `CLAUDE_CODE_ENTRYPOINT` env | `CLAUDE.md` | `.claude/skills/<slug>` | `.claude/settings.json` (non-destructive merge of `SessionStart`, `PreToolUse`, `Stop` hooks) | Subagents: `.claude/agents/<slug>.md` (from approved `persona` objects)<br>MCP: `.mcp.json` (project-local) |
 | **Agent / Antigravity** (`agent`) | `.agent`, `ANTIGRAVITY.md` | `ANTIGRAVITY.md`, `.agents/AGENTS.md` | `.agents/skills/<slug>` (primary), `.agent/skills/<slug>` (backward compatibility) | `.agents/hooks.json`, `.agent/hooks.json` | MCP: stdio (`zqk mcp serve`) |
-| **Cursor / IDE** (`ide`) | `.ide`, `.iderules`, `.ide/mcp.json` (plus `.cursor` for skill projection) | `.iderules`, `.agents/AGENTS.md` | `.cursor/skills/<slug>` (standalone Cursor only; skipped when `.claude/skills/` is projected because Cursor natively reads `.claude/skills/`) | — | MCP: `.cursor/mcp.json`, `.ide/mcp.json` (project-local) |
+| **AGENTS.md / .agents** (`agents_md`) | `AGENTS.md`, `.agents/AGENTS.md` | `.agents/AGENTS.md` | — | — | — |
+| **Cursor** (`cursor`) | `.cursor`, `.cursorrules`, `.cursor/hooks.json` | `.cursorrules` | `.cursor/skills/<slug>` | — | MCP: `.cursor/mcp.json` |
+| **IDE** (`ide`) | `.ide`, `.iderules`, `.ide/mcp.json` (plus `.cursor` for skill projection) | `.iderules`, `.agents/AGENTS.md` | `.cursor/skills/<slug>` (standalone Cursor only; skipped when `.claude/skills/` is projected because Cursor natively reads `.claude/skills/`) | — | MCP: `.cursor/mcp.json`, `.ide/mcp.json` (project-local) |
 | **Cline** (`cline`) | `.clinerules`, `.cline` | `.clinerules` | — | — | MCP: `cline_mcp_settings.json` |
 | **Roo Code** (`roo_code`) | `.roorules`, `.roo` | `.roorules` | — | — | MCP: stdio (`zqk mcp serve`) |
 | **Zed** (`zed`) | `.zed`, `.rules` | `.rules` | — | — | MCP: stdio (`zqk mcp serve`) |

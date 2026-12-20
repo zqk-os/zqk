@@ -1,0 +1,74 @@
+$schema: "../../schemas/command_spec.schema.json"
+
+name: "create <kind>"
+short: "Create a new object"
+description: |
+  Create a new object of the specified kind.
+
+operation_type: "create"
+
+flags:
+  - name: "keep-file"
+    type: "bool"
+    default: false
+    description: "Keep temporary scratch file after creation (files matching tmp-*.yaml are removed by default)"
+  - name: "relaxed"
+    type: "bool"
+    default: false
+    description: "Relax integrity constraints during creation (allow references to objects that will be created later in batch operations) [Default: false]"
+  - name: "force"
+    type: "bool"
+    default: false
+    description: "Force overwrite existing object (update instead of fail if object already exists)"
+  - name: "interactive"
+    shorthand: "i"
+    type: "bool"
+    default: false
+    description: "Launch interactive wizard to create object"
+  - name: "promote"
+    type: "bool"
+    default: false
+    description: "Promote object immediately to first shovel-ready lifecycle status (bypasses draft plane)"
+  - name: "override"
+    type: "bool"
+    default: false
+    description: "Break-glass override to allow manual status assignment on create"
+  - name: "reason-code"
+    type: "string"
+    default: ""
+    description: "Reason code required when using --override"
+
+help:
+  description:
+    - "Create a new object of the specified kind."
+    - ""
+    - "The object data can be provided via:"
+    - "  - --file: Path to a YAML file containing the object"
+    - "  - --data: Inline YAML data"
+    - "  - stdin: YAML data piped from another command"
+    - ""
+    - "Note: Temporary scratch files (matching tmp-*.yaml) are cleaned up automatically after creation."
+    - "User source files are left untouched. Use --keep-file to preserve scratch files."
+  examples:
+    - comment: "Create from file"
+      command: "%s object create backlog_item --file item.yaml"
+    - comment: "Create from scratch template and keep it"
+      command: "%s object create backlog_item --file tmp-item.yaml --keep-file"
+    - comment: "Create from inline data"
+      command: "%s object create backlog_item --data 'title: \"New Item\"'"
+    - comment: "Create from stdin"
+      command: "cat item.yaml | %s object create backlog_item"
+    - comment: "Generate template, edit, and create"
+      command: "%s object template requirement --output tmp-req.yaml && $EDITOR tmp-req.yaml && %s object create requirement --file tmp-req.yaml"
+    - comment: "See available fields"
+      command: "%s object backlog_item fields"
+  exclude_flags:
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true
+data_input: true
+dry_run: true

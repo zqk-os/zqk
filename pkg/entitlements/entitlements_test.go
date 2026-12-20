@@ -70,7 +70,7 @@ func TestRegisterChecker(t *testing.T) {
 	}
 }
 
-func TestCheckEvolveEntitlement_AutoUpgrade(t *testing.T) {
+func TestCheckEvolveEntitlement_RejectsUnverifiedKey(t *testing.T) {
 	// Reset global state
 	defer func() {
 		globalChecker = &CommunityChecker{}
@@ -85,10 +85,13 @@ func TestCheckEvolveEntitlement_AutoUpgrade(t *testing.T) {
 		t.Error("expected error without license key for limit 4")
 	}
 
-	// With key, should auto-upgrade and pass
+	// An unverified key must stay on the community tier.
 	t.Setenv(brand.DefaultEnvPrefix+"_LICENSE_KEY", "mock-enterprise-key")
 	LoadLicense()
-	if err := CheckEvolveEntitlement(ctx, 4); err != nil {
-		t.Errorf("expected no error with license key, got: %v", err)
+	if err := CheckEvolveEntitlement(ctx, 4); err == nil {
+		t.Error("expected unverified license key to remain limited to the community tier")
+	}
+	if _, ok := CurrentCheckerForTest().(*CommunityChecker); !ok {
+		t.Errorf("expected CommunityChecker for an unverified key, got %T", CurrentCheckerForTest())
 	}
 }

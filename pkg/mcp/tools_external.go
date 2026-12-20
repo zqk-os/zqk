@@ -4,16 +4,43 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage/signedurl"
 	"github.com/zqk-os/zqk/pkg/utils/chunking"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
+
+const maxExternalChunkSize = 4 * 1024 * 1024
+
+func resolveExternalToolPath(path string) (string, error) {
+	root := fileSandboxRoot(paths.ResolveProjectRoot("."))
+	resolved, err := resolveSandboxPath(root, path)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(root, resolved)
+	if err != nil {
+		absRoot, absErr := filepath.Abs(root)
+		if absErr != nil {
+			return "", err
+		}
+		rel, err = filepath.Rel(absRoot, resolved)
+		if err != nil {
+			return "", err
+		}
+	}
+	if err := checkMCPReadPathDenylist(filepath.ToSlash(rel)); err != nil {
+		return "", err
+	}
+	return resolved, nil
+}
 
 // RegisterExternalTools registers tools for handling external data securely
 func RegisterExternalTools(server *Server) {
@@ -76,6 +103,12 @@ func HandleGetSignedUrl(ctx context.Context, args map[string]any) (any, error) {
 		return nil, fmt.Errorf("ttl_seconds is required")
 	}
 
+	resolvedPath, err := resolveExternalToolPath(path)
+	if err != nil {
+		return nil, err
+	}
+	path = resolvedPath
+
 	secret := zqkenv.MCPExternalSecretKey().Get()
 	if secret == "" {
 		return nil, fmt.Errorf("%s environment variable is not set", zqkenv.MCPExternalSecretKey().Name())
@@ -105,7 +138,16 @@ func HandleFetchChunk(ctx context.Context, args map[string]any) (any, error) {
 	if !ok || chunkSizeRaw <= 0 {
 		return nil, fmt.Errorf("invalid chunk_size")
 	}
+	if chunkSizeRaw > maxExternalChunkSize {
+		return nil, fmt.Errorf("chunk_size exceeds maximum of %d bytes", maxExternalChunkSize)
+	}
 	chunkSize := int(chunkSizeRaw)
+
+	resolvedPath, err := resolveExternalToolPath(path)
+	if err != nil {
+		return nil, err
+	}
+	path = resolvedPath
 
 	chunkIndexRaw, ok := args["chunk_index"].(float64)
 	if !ok || chunkIndexRaw < 0 {
