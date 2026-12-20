@@ -120,15 +120,15 @@ func renderExplainList(
 func formatExplainItem(item acronyms.Acronym) string {
 	var sb strings.Builder
 	if item.SchemeRef != "" {
-		sb.WriteString(fmt.Sprintf("SCHEME     : %s\n", item.SchemeRef))
+		fmt.Fprintf(&sb, "SCHEME     : %s\n", item.SchemeRef)
 	}
-	sb.WriteString(fmt.Sprintf("ACRONYM    : %s\n", item.Code))
-	sb.WriteString(fmt.Sprintf("FULL NAME  : %s\n", item.FullName))
-	sb.WriteString(fmt.Sprintf("CATEGORY   : %s\n", item.Category))
-	sb.WriteString(fmt.Sprintf("DEFINITION : %s\n", item.Definition))
-	sb.WriteString(fmt.Sprintf("CONTEXT    : %s\n", item.Context))
+	fmt.Fprintf(&sb, "ACRONYM    : %s\n", item.Code)
+	fmt.Fprintf(&sb, "FULL NAME  : %s\n", item.FullName)
+	fmt.Fprintf(&sb, "CATEGORY   : %s\n", item.Category)
+	fmt.Fprintf(&sb, "DEFINITION : %s\n", item.Definition)
+	fmt.Fprintf(&sb, "CONTEXT    : %s\n", item.Context)
 	if len(item.RelatedRefs) > 0 {
-		sb.WriteString(fmt.Sprintf("RELATED    : %s\n", strings.Join(item.RelatedRefs, ", ")))
+		fmt.Fprintf(&sb, "RELATED    : %s\n", strings.Join(item.RelatedRefs, ", "))
 	}
 	return sb.String()
 }
@@ -176,7 +176,7 @@ func renderExplainItem(
 
 	var sb strings.Builder
 	if len(hits) > 1 {
-		sb.WriteString(fmt.Sprintf("Homonym %q appears in %d vocabulary schemes:\n\n", hits[0].Code, len(hits)))
+		fmt.Fprintf(&sb, "Homonym %q appears in %d vocabulary schemes:\n\n", hits[0].Code, len(hits))
 	}
 	for i, item := range hits {
 		if i > 0 {
@@ -235,7 +235,7 @@ func runExplain(cmd *cobra.Command, args []string) error {
 	}
 
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		store := proc.GetStorageProvider()
+		store := proc.Storage()
 		ctx := proc.OperationContext()
 		secCtx := proc.SecurityContext()
 

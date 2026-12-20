@@ -17,6 +17,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestStorageExtended_YAMLFormatter(t *testing.T) {
 	t.Run("FormatMultiLineYAML", func(t *testing.T) {
 		input := map[string]any{
@@ -332,7 +335,7 @@ func TestStorageExtended_WaitGroup(t *testing.T) {
 	mgr := NewWaitGroupManager()
 	require.NotNil(t, mgr)
 
-	obs := NewLoggingWaitGroupObserver(nil)
+	obs := NewLoggingWaitGroupObserver(nilContext)
 	mgr.SetObserver(obs)
 
 	// CreateGroup and CreateGroupForGoroutine

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -39,7 +40,7 @@ func TestProviderLifecycle_OperationalDynamicProof(t *testing.T) {
 			<-allowFinish
 			return nil
 		}); err != nil {
-			// In-flight error handled
+			logging.LogSwallowedError(err)
 		}
 	})
 
@@ -101,7 +102,7 @@ func TestProviderLifecycle_NegativeBoundaryAndErrorRecovery(t *testing.T) {
 			time.Sleep(500 * time.Millisecond)
 			return nil
 		}); err != nil {
-			// Hanging error handled
+			logging.LogSwallowedError(err)
 		}
 	})
 

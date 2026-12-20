@@ -51,7 +51,7 @@ func TestQueryCmd_ExplainAnalyzeWithStreamEmbedsReportInHeader(t *testing.T) {
 	require.GreaterOrEqual(t, header["rows_returned"].(float64), 0.0)
 	require.GreaterOrEqual(t, header["elapsed_ms"].(float64), 0.0)
 
-	require.Contains(t, string(buf.Bytes()), `"end_token"`)
+	require.Contains(t, buf.String(), `"end_token"`)
 	require.NoError(t, query.VerifyPortableStream(&buf))
 }
 

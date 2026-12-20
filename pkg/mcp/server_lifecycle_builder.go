@@ -173,9 +173,7 @@ func (b *ServerLifecycleBuilder) InitializeTraceLogging() *ServerLifecycleBuilde
 
 	if b.trace {
 		b.traceWriter, b.traceCloser = openTraceWriter(b.config, b.server.GetProjectRoot())
-		if b.traceCloser != nil {
-			// Closer will be handled by Cleanup
-		}
+		// Closer will be handled by Cleanup
 		// Thread-safe update of trace writer
 		if err := concurrency.RunInLockWithLogger(
 			&b.server.traceWriterMu, LockNameMcpServerLifecycleSetTraceWriter, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),

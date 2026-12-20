@@ -6,6 +6,9 @@ import (
 	"testing"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext stdcontext.Context
+
 func TestNewGuestSecurityContext_FailClosed(t *testing.T) {
 	t.Parallel()
 
@@ -31,13 +34,13 @@ func TestValidationMutationContextFlags(t *testing.T) {
 	t.Parallel()
 
 	// Nil-context safety
-	if IsRelaxedValidation(nil) {
+	if IsRelaxedValidation(nilContext) {
 		t.Fatal("expected IsRelaxedValidation(nil) == false")
 	}
-	if IsUnsetFieldOperation(nil) {
+	if IsUnsetFieldOperation(nilContext) {
 		t.Fatal("expected IsUnsetFieldOperation(nil) == false")
 	}
-	if got := GetModifiedFields(nil); got != nil {
+	if got := GetModifiedFields(nilContext); got != nil {
 		t.Fatalf("expected GetModifiedFields(nil) == nil, got %v", got)
 	}
 
@@ -54,7 +57,7 @@ func TestValidationMutationContextFlags(t *testing.T) {
 	}
 
 	// Round-trip with nil parent (auto-upgrades to Background) and non-nil parent
-	ctx := WithRelaxedValidation(nil, true)
+	ctx := WithRelaxedValidation(nilContext, true)
 	if !IsRelaxedValidation(ctx) {
 		t.Fatal("expected IsRelaxedValidation == true")
 	}
@@ -63,7 +66,7 @@ func TestValidationMutationContextFlags(t *testing.T) {
 		t.Fatal("expected IsRelaxedValidation == false after override")
 	}
 
-	ctx = WithUnsetFieldOperation(nil, true)
+	ctx = WithUnsetFieldOperation(nilContext, true)
 	if !IsUnsetFieldOperation(ctx) {
 		t.Fatal("expected IsUnsetFieldOperation == true")
 	}
@@ -73,7 +76,7 @@ func TestValidationMutationContextFlags(t *testing.T) {
 	}
 
 	wantFields := []string{"status", "title"}
-	ctx = WithModifiedFields(nil, wantFields)
+	ctx = WithModifiedFields(nilContext, wantFields)
 	if got := GetModifiedFields(ctx); !reflect.DeepEqual(got, wantFields) {
 		t.Fatalf("expected modified fields %v, got %v", wantFields, got)
 	}

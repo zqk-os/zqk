@@ -122,9 +122,7 @@ func LoadCorrespondence(projectRoot string, seat Seat, limit int) (Correspondenc
 			if parent != nil && !PeerAckSatisfiesParent(parent, aid) {
 				continue
 			}
-			if parent == nil {
-				// Legacy / missing parent: accept non-kernel ack (prior behavior).
-			}
+			// Legacy / missing parent: accept non-kernel ack (prior behavior).
 			peerAcked[ir] = struct{}{}
 			if seatMatchesAgent(seat, aid) || seatMatchesPersona(seat, objects.StringField(ev, objects.FieldKeyPersonaRef)) {
 				myPeerAcked[ir] = struct{}{}

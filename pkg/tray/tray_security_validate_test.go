@@ -5,9 +5,11 @@
 package tray
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -210,13 +212,16 @@ func TestSecurity_Crypto_BoundaryBranches(t *testing.T) {
 	}
 
 	// 130-char hex with "04" prefix
-	rawHex := fmt.Sprintf("%064x%064x", privKey.PublicKey.X, privKey.PublicKey.Y)
+	originalBytesForHex, _ := privKey.PublicKey.Bytes()
+	rawHex := hex.EncodeToString(originalBytesForHex[1:])
 	prefixedHex := "04" + rawHex
 	parsedKey, err := ParsePublicKeyHex(prefixedHex)
 	if err != nil {
 		t.Fatalf("ParsePublicKeyHex with 04 prefix failed: %v", err)
 	}
-	if parsedKey.X.Cmp(privKey.PublicKey.X) != 0 || parsedKey.Y.Cmp(privKey.PublicKey.Y) != 0 {
+	parsedBytes, parsedErr := parsedKey.Bytes()
+	originalBytes, originalErr := privKey.PublicKey.Bytes()
+	if parsedErr != nil || originalErr != nil || !bytes.Equal(parsedBytes, originalBytes) {
 		t.Fatal("parsed key coordinates do not match original")
 	}
 

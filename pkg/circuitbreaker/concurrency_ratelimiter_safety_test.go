@@ -6,6 +6,9 @@ import (
 	"time"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestMapConcurrencyLimiter_UnderflowCancelledAndNilGuards(t *testing.T) {
 	var nilLimiter *MapConcurrencyLimiter
 	if err := nilLimiter.Acquire(context.Background(), "pkg/a"); err == nil {
@@ -20,7 +23,7 @@ func TestMapConcurrencyLimiter_UnderflowCancelledAndNilGuards(t *testing.T) {
 	}
 
 	limiter := NewConcurrencyLimiter(nil, 50*time.Millisecond).(*MapConcurrencyLimiter)
-	if err := limiter.Acquire(nil, "pkg/a"); err == nil {
+	if err := limiter.Acquire(nilContext, "pkg/a"); err == nil {
 		t.Fatal("expected error for nil ctx in Acquire")
 	}
 

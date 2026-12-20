@@ -9,6 +9,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -46,6 +47,7 @@ func LoadSchedulerSkipWindow(schedulerDir string, now time.Time) (*SchedulerSkip
 	}
 	var sw SchedulerSkipWindow
 	if err := yaml.Unmarshal(b, &sw); err != nil {
+		logging.LogSwallowedError(err)
 		return nil, nil
 	}
 	if sw.Until.IsZero() || !now.Before(sw.Until) {

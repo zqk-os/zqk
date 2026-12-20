@@ -175,6 +175,7 @@ func EmitCheckProgressEventViaCoordinator(
 
 	if emitErr := coordinator.Emit(ctx, eventCtx); emitErr != nil {
 		// Logged or handled by caller
+		logging.LogSwallowedError(emitErr)
 	}
 }
 

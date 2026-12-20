@@ -5,6 +5,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -40,12 +41,14 @@ func LoadScannerConfig(configPath string) (*ScannerConfig, error) {
 	data, err := fileutil.ReadFile(configPath)
 	if err != nil {
 		// Return default config if file can't be read
+		logging.LogSwallowedError(err)
 		return getDefaultScannerConfig(), nil
 	}
 
 	var config ScannerConfig
 	if err := yaml.Unmarshal(data, &config); err != nil {
 		// Return default config if file can't be parsed
+		logging.LogSwallowedError(err)
 		return getDefaultScannerConfig(), nil
 	}
 
@@ -68,6 +71,7 @@ func GetGlobalScannerConfig() *ScannerConfig {
 		}
 		loaded, loadErr := LoadScannerConfig(configPath)
 		if loadErr != nil || loaded == nil {
+			logging.LogSwallowedError(loadErr)
 			return getDefaultScannerConfig(), nil
 		}
 		return loaded, nil

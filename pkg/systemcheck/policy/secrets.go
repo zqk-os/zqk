@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/security/secretpatterns"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -85,6 +86,7 @@ func (g *SecretsGate) Run(ctx context.Context, opts RunOptions) (*Result, error)
 		} else {
 			err := filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
 				if walkErr != nil {
+					logging.LogSwallowedError(walkErr)
 					return nil
 				}
 

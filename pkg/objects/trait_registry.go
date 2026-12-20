@@ -10,6 +10,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -597,6 +598,7 @@ func yamlTreeStamp(dir string) stampmemo.Stamp {
 	cands := []string{dir}
 	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d == nil || d.IsDir() {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if strings.HasSuffix(d.Name(), ".yaml") {

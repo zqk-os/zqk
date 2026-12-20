@@ -9,7 +9,7 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
 
@@ -77,37 +77,37 @@ func runSpecGet(cmd *cobra.Command, args []string) error {
 
 		// Table format
 		var buf strings.Builder
-		buf.WriteString(fmt.Sprintf("Specification: %s\n", spec.Ontology))
+		fmt.Fprintf(&buf, "Specification: %s\n", spec.Ontology)
 		buf.WriteString(strings.Repeat("=", len(spec.Ontology)+15) + "\n\n")
-		buf.WriteString(fmt.Sprintf("  Schema Version:    %s\n", spec.SchemaVersion))
-		buf.WriteString(fmt.Sprintf("  Ontology:          %s\n", spec.Ontology))
+		fmt.Fprintf(&buf, "  Schema Version:    %s\n", spec.SchemaVersion)
+		fmt.Fprintf(&buf, "  Ontology:          %s\n", spec.Ontology)
 		if spec.Extends != "" {
-			buf.WriteString(fmt.Sprintf("  Extends:           %s\n", spec.Extends))
+			fmt.Fprintf(&buf, "  Extends:           %s\n", spec.Extends)
 		}
 		if len(spec.Composes) > 0 {
-			buf.WriteString(fmt.Sprintf("  Composes:          %s\n", strings.Join(spec.Composes, ", ")))
+			fmt.Fprintf(&buf, "  Composes:          %s\n", strings.Join(spec.Composes, ", "))
 		}
 		if spec.Visibility != "" {
-			buf.WriteString(fmt.Sprintf("  Visibility:        %s\n", spec.Visibility))
+			fmt.Fprintf(&buf, "  Visibility:        %s\n", spec.Visibility)
 		}
 		if spec.StorageProfile != "" {
-			buf.WriteString(fmt.Sprintf("  Storage Profile:   %s\n", spec.StorageProfile))
+			fmt.Fprintf(&buf, "  Storage Profile:   %s\n", spec.StorageProfile)
 		}
 		if len(spec.IDPrefixes) > 0 {
-			buf.WriteString(fmt.Sprintf("  ID Prefixes:       %s\n", strings.Join(spec.IDPrefixes, ", ")))
+			fmt.Fprintf(&buf, "  ID Prefixes:       %s\n", strings.Join(spec.IDPrefixes, ", "))
 		}
 		if spec.Description != "" {
-			buf.WriteString(fmt.Sprintf("\nDescription:\n  %s\n", spec.Description))
+			fmt.Fprintf(&buf, "\nDescription:\n  %s\n", spec.Description)
 		}
 		if len(traits) > 0 {
-			buf.WriteString(fmt.Sprintf("\nTraits (%d):\n", len(traits)))
+			fmt.Fprintf(&buf, "\nTraits (%d):\n", len(traits))
 			for _, t := range traits {
-				buf.WriteString(fmt.Sprintf("  - %s\n", t))
+				fmt.Fprintf(&buf, "  - %s\n", t)
 			}
 		}
-		buf.WriteString(fmt.Sprintf("\nFields (%d):\n", len(fieldNames)))
-		buf.WriteString(fmt.Sprintf("  Required: %s\n", strings.Join(requiredFields, ", ")))
-		buf.WriteString(fmt.Sprintf("  All:      %s\n", strings.Join(fieldNames, ", ")))
+		fmt.Fprintf(&buf, "\nFields (%d):\n", len(fieldNames))
+		fmt.Fprintf(&buf, "  Required: %s\n", strings.Join(requiredFields, ", "))
+		fmt.Fprintf(&buf, "  All:      %s\n", strings.Join(fieldNames, ", "))
 		buf.WriteString(paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("\nTip: Run 'zqk spec fields %s' for field-level attributes and validation rules.\n", spec.Ontology)))
 
 		return cli.WriteOutput(cmd, []byte(buf.String()))

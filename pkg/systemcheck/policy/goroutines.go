@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -52,6 +53,7 @@ func (g *GoroutinesGate) Run(ctx context.Context, opts RunOptions) (*Result, err
 				}
 				_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, walkErr error) error {
 					if walkErr != nil || d.IsDir() {
+						logging.LogSwallowedError(walkErr)
 						return nil
 					}
 					if strings.HasSuffix(path, ".go") {
@@ -164,10 +166,6 @@ func (g *GoroutinesGate) Run(ctx context.Context, opts RunOptions) (*Result, err
 }
 
 func getStagedGoFiles(root string) []string {
-	cmd := os.Getenv("GIT_EXEC_PATH")
-	if cmd == "" {
-		cmd = "git"
-	}
 	out, err := fileutil.ReadFile(filepath.Join(root, ".git", "index"))
 	if err != nil && out == nil {
 		return nil

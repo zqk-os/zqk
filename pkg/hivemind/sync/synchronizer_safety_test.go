@@ -13,6 +13,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestHiveMindSynchronizer_NilGuardsNonPositiveIntervalAndRace(t *testing.T) {
 	t.Parallel()
 
@@ -33,7 +36,7 @@ func TestHiveMindSynchronizer_NilGuardsNonPositiveIntervalAndRace(t *testing.T) 
 	var wg stdsync.WaitGroup
 	for i := 0; i < 4; i++ {
 		goroutinelabels.NewGoroutine("hivemind_sync_race", "concurrent synchronizer start/stop").WithWaitGroup(&wg).StartSimple(func() {
-			s.Start(nil, 0)
+			s.Start(nilContext, 0)
 			s.Stop()
 		})
 	}

@@ -8,7 +8,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentprompt"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
 
@@ -40,8 +40,8 @@ Example:
 			sp := proc.Storage()
 
 			var buf strings.Builder
-			buf.WriteString(fmt.Sprintf("Searching Vectorization Engine for: '%s'\n", query))
-			buf.WriteString(fmt.Sprintf("Token Budget: %d\n", budget))
+			fmt.Fprintf(&buf, "Searching Vectorization Engine for: '%s'\n", query)
+			fmt.Fprintf(&buf, "Token Budget: %d\n", budget)
 			buf.WriteString("--------------------------------------------------\n")
 
 			// Use the agentprompt builder for 'onboarding'
@@ -60,7 +60,7 @@ Example:
 				buf.WriteString("\n\nEMBEDDED RETRIEVAL COMMANDS:\n")
 				buf.WriteString("--------------------------------------------------\n")
 				for _, id := range ids {
-					buf.WriteString(fmt.Sprintf("%s\n", paths.CLIUsage("object", "get", id)))
+					fmt.Fprintf(&buf, "%s\n", paths.CLIUsage("object", "get", id))
 				}
 			}
 

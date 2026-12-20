@@ -21,6 +21,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
+// String context keys keep the dynamic string type read by production lookups.
+var stringContextKeyOtherKey any = "other-key"
+
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 // mockCycle246Storage provides controlled responses for coverage testing.
 type mockCycle246Storage struct {
 	storage.NoopObjectStorage
@@ -112,11 +118,11 @@ func TestCycle246_ContextCoverage(t *testing.T) {
 
 	t.Run("NilContextHandling", func(t *testing.T) {
 		t.Parallel()
-		if id := GetIDFromContext(nil); id != EmptyValue {
+		if id := GetIDFromContext(nilContext); id != EmptyValue {
 			t.Fatalf("GetIDFromContext(nil) = %q, want empty", id)
 		}
 
-		ctx := WithID(nil, "ZQK-CTX-1")
+		ctx := WithID(nilContext, "ZQK-CTX-1")
 		if ctx == nil {
 			t.Fatal("WithID(nil, ...) returned nil context")
 		}
@@ -135,7 +141,7 @@ func TestCycle246_ContextCoverage(t *testing.T) {
 
 	t.Run("ContextWithoutSessionKey", func(t *testing.T) {
 		t.Parallel()
-		ctx := context.WithValue(context.Background(), "other-key", "val")
+		ctx := context.WithValue(context.Background(), stringContextKeyOtherKey, "val")
 		if got := GetIDFromContext(ctx); got != EmptyValue {
 			t.Fatalf("GetIDFromContext() without session key = %q, want empty", got)
 		}

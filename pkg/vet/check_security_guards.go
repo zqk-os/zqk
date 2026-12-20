@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -46,6 +47,7 @@ func checkPythonChmodPerms(root string) ([]Finding, error) {
 	var findings []Finding
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if d.IsDir() {
@@ -60,11 +62,13 @@ func checkPythonChmodPerms(root string) ([]Finding, error) {
 		}
 		rel, relErr := filepath.Rel(root, path)
 		if relErr != nil {
+			logging.LogSwallowedError(relErr)
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
 		raw, readErr := fileutil.ReadFile(path)
 		if readErr != nil {
+			logging.LogSwallowedError(readErr)
 			return nil
 		}
 		lines := strings.Split(string(raw), "\n")

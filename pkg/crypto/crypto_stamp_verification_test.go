@@ -129,14 +129,14 @@ func assertStampClaimsValid(t *testing.T, claims *StampClaims, commit, agentID s
 	if claims.IssuedAt == nil {
 		t.Fatalf("issuedAt claim is nil")
 	}
-	if claims.IssuedAt.Time.Before(before) || claims.IssuedAt.Time.After(after) {
+	if claims.IssuedAt.Before(before) || claims.IssuedAt.After(after) {
 		t.Errorf("issuedAt %v outside expected range [%v, %v]", claims.IssuedAt.Time, before, after)
 	}
 	if claims.ExpiresAt == nil {
 		t.Fatalf("expiresAt claim is nil")
 	}
-	expectedExpiry := claims.IssuedAt.Time.Add(24 * time.Hour)
-	diff := claims.ExpiresAt.Time.Sub(expectedExpiry)
+	expectedExpiry := claims.IssuedAt.Add(24 * time.Hour)
+	diff := claims.ExpiresAt.Sub(expectedExpiry)
 	if diff < -time.Second || diff > time.Second {
 		t.Errorf("expiresAt unexpected: got %v, expected near %v", claims.ExpiresAt.Time, expectedExpiry)
 	}

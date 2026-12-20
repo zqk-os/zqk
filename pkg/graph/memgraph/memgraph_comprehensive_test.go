@@ -3,15 +3,16 @@ package memgraph
 import (
 	"context"
 	"encoding/json"
-	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/graph/provider"
-	"github.com/zqk-os/zqk/pkg/httpheaders"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/graph/provider"
+	"github.com/zqk-os/zqk/pkg/httpheaders"
 )
 
 func TestQueryHelpers_FormattingAndSanitization(t *testing.T) {

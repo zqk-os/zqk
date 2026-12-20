@@ -481,7 +481,7 @@ func (p *PolyglotProvider) extractDeclarationBlock(srcRaw []byte, startLine int)
 	for i, l := range lines {
 		sanitized[i] = sanitizer.SanitizeLine([]byte(l))
 	}
-	endIdx := startIdx
+	var endIdx int
 	if p.spec.isBraceBlock {
 		endIdx = findBraceBlockEnd(sanitized, startIdx)
 	} else {

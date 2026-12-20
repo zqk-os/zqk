@@ -223,7 +223,7 @@ func TestCAS_DuplicateIDInventory_Comprehensive(t *testing.T) {
 	if DefaultCASDuplicateQuarantineDir("") != "" {
 		t.Error("expected empty quarantine dir for empty root")
 	}
-	invEmpty := InventoryCASDuplicateIDs(nil, "")
+	invEmpty := InventoryCASDuplicateIDs(nilContext, "")
 	if invEmpty.DuplicateCount != 0 {
 		t.Errorf("expected 0 for empty root, got %d", invEmpty.DuplicateCount)
 	}
@@ -238,7 +238,7 @@ func TestCAS_DuplicateIDInventory_Comprehensive(t *testing.T) {
 	}
 
 	// Validation errors for QuarantineCASDuplicateLosers
-	_, errs := QuarantineCASDuplicateLosers(nil, "", "", "", false)
+	_, errs := QuarantineCASDuplicateLosers(nilContext, "", "", "", false)
 	if len(errs) == 0 {
 		t.Error("expected error for empty args in QuarantineCASDuplicateLosers")
 	}

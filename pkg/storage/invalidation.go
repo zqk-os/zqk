@@ -220,9 +220,10 @@ func broadcastInvalidationShockwaveWithOldHash(ctx context.Context, op, kind, id
 	}
 
 	var newHash string
-	if mutationOp == MutationOpPut {
+	switch mutationOp {
+	case MutationOpPut:
 		newHash = hash
-	} else if mutationOp == MutationOpDelete {
+	case MutationOpDelete:
 		if oldHash == "" {
 			oldHash = hash
 		}

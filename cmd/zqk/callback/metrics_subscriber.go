@@ -328,11 +328,12 @@ func (m *MetricsSubscriber) writePrometheusLatency(b *strings.Builder, s *Metric
 	var cumulative int64
 	for i := 0; i < LatencyBucketCount; i++ {
 		cumulative += s.LatencyBuckets[i]
-		if i == 0 {
+		switch i {
+		case 0:
 			fmt.Fprintf(b, "zqk_callback_dispatch_latency_nanoseconds_bucket{subscriber=%q,le=\"0\"} %d\n", s.Name, cumulative)
-		} else if i == LatencyBucketCount-1 {
+		case LatencyBucketCount - 1:
 			fmt.Fprintf(b, "zqk_callback_dispatch_latency_nanoseconds_bucket{subscriber=%q,le=\"+Inf\"} %d\n", s.Name, cumulative)
-		} else {
+		default:
 			le := int64(1) << i
 			fmt.Fprintf(b, "zqk_callback_dispatch_latency_nanoseconds_bucket{subscriber=%q,le=\"%d\"} %d\n", s.Name, le, cumulative)
 		}

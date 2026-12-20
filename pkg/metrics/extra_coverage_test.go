@@ -15,6 +15,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/validation"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestResourceAvailability_Get(t *testing.T) {
 	res := GetResourceAvailability()
 	require.NotNil(t, res)
@@ -308,7 +311,7 @@ func TestMetricPipeline_DiscoverAndSampling(t *testing.T) {
 	mp.RegisterAggregator(mock)
 
 	// CollectMetrics with base == nil
-	res, err := mp.CollectMetrics(nil, &AggregationConfig{
+	res, err := mp.CollectMetrics(nilContext, &AggregationConfig{
 		MetricType: MetricTypeScalar,
 		ObjectKind: "backlog_item",
 		FieldName:  "estimated_effort",

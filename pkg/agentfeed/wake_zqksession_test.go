@@ -23,15 +23,6 @@ func (f *testFakeWakeAdapter) Wake(_ context.Context, req PeerWakeRequest) (Peer
 	return PeerWakeAdapterResult{Live: true, Transport: "test"}, nil
 }
 
-func (f *testFakeWakeAdapter) last() PeerWakeRequest {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.calls) == 0 {
-		return PeerWakeRequest{}
-	}
-	return f.calls[len(f.calls)-1]
-}
-
 // TestSelfWakeExcluded verifies that waking oneself is skipped/excluded.
 func TestSelfWakeExcluded(t *testing.T) {
 	fake := &testFakeWakeAdapter{}

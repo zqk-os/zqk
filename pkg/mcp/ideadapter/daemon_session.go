@@ -19,6 +19,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 // daemonSession is a private JSON-RPC session to the MCP daemon.
 // Request IDs are owned entirely by this session; IDE never sees them.
 type daemonSession struct {
@@ -281,7 +284,7 @@ func (s *daemonSession) ensureSubscribe() {
 // with the daemon id still present (caller rewrites id for IDE).
 // Parent IDE/cmd context is ignored for the wait; control is RequestTimeout + Close().
 func (s *daemonSession) Call(_ context.Context, method string, params any) (json.RawMessage, error) {
-	if err := s.EnsureConnected(nil); err != nil {
+	if err := s.EnsureConnected(nilContext); err != nil {
 		return nil, err
 	}
 	ctx, cancel := s.rpcCtx()
@@ -477,7 +480,7 @@ func (s *daemonSession) HeartbeatLoop(ctx context.Context) {
 			return
 		case <-ticker.C:
 			if !s.alive.Load() {
-				_ = s.EnsureConnected(nil)
+				_ = s.EnsureConnected(nilContext)
 				continue
 			}
 			if s.pendingCount() > 0 {

@@ -37,6 +37,7 @@ func (vr *ViolationResolver) ResolveViolation(result *CheckResult, issue Issue) 
 
 	spec, err := vr.specLoader.LoadSpecWithInheritance(result.ObjectKind + ".yaml")
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return resolution, nil
 	}
 

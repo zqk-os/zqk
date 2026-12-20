@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/printer"
@@ -774,7 +775,7 @@ func toRawProse(data any) string {
 			if k == "title" || k == "subtitle" {
 				continue
 			}
-			sb.WriteString(fmt.Sprintf("[%s]\n%s\n\n", k, toRawProse(val)))
+			fmt.Fprintf(&sb, "[%s]\n%s\n\n", k, toRawProse(val))
 		}
 		return strings.TrimSpace(sb.String()) + "\n"
 	default:
@@ -831,7 +832,7 @@ func toMarkdownProse(data any) string {
 			if k == "title" || k == "subtitle" {
 				continue
 			}
-			sb.WriteString(fmt.Sprintf("## %s\n\n%s\n\n", strings.Title(k), toMarkdownProse(val)))
+			fmt.Fprintf(&sb, "## %s\n\n%s\n\n", titleCaseWords(k), toMarkdownProse(val))
 		}
 		return sb.String()
 	default:
@@ -980,4 +981,37 @@ func formatInlineProse(s string) string {
 // init automatically initializes default format handlers on package load
 func init() {
 	InitializeDefaultHandlers()
+}
+
+// titleCaseWords reproduces the word capitalization of the deprecated strings.Title.
+func titleCaseWords(s string) string {
+	prev := ' '
+	return strings.Map(func(r rune) rune {
+		if titleCaseSeparator(prev) {
+			prev = r
+			return unicode.ToTitle(r)
+		}
+		prev = r
+		return r
+	}, s)
+}
+
+func titleCaseSeparator(r rune) bool {
+	if r <= 0x7F {
+		switch {
+		case '0' <= r && r <= '9':
+			return false
+		case 'a' <= r && r <= 'z':
+			return false
+		case 'A' <= r && r <= 'Z':
+			return false
+		case r == '_':
+			return false
+		}
+		return true
+	}
+	if unicode.IsLetter(r) || unicode.IsDigit(r) {
+		return false
+	}
+	return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r)
 }

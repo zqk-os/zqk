@@ -114,7 +114,7 @@ func TestGetHashForID_NegativeCacheAndCooldown(t *testing.T) {
 	cas := NewContentAddressableStorage(kindDir, "goal")
 
 	// First query for non-existent ID
-	start := time.Now()
+	var start time.Time
 	_, err := cas.GetHashForID("NONEXISTENT-1")
 	if err == nil {
 		t.Fatal("expected not found error")

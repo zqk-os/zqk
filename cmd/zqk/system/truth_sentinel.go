@@ -8,9 +8,10 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/validation/qa"
@@ -77,6 +78,7 @@ func runTruthSentinel(cmd *cobra.Command, args []string) error {
 			defer cancelFlush()
 			if flushErr := storage.EnsureCLIObjectMutationVisibleForProvider(flushCtx, proc.Storage(), projectRoot, []string{qa.KindQASuccess}); flushErr != nil {
 				// Log visibility error but don't fail once audit
+				logging.LogSwallowedError(flushErr)
 			}
 			verify := func(id string) error { return gate.VerifyQASuccess(ctx, id) }
 			report := formatOnceVerdicts(ids, verify, emitter.LastDisparity)

@@ -19,7 +19,7 @@ func TestRevertSeatWritesBlocksTraversalAndAbsolutePaths(t *testing.T) {
 	outside := filepath.Join(parent, "outside.txt")
 	mustWriteFile(t, outside, "do not delete\n")
 
-	err := revertSeatWrites(nil, root, []string{
+	err := revertSeatWrites(nilContext, root, []string{
 		"../outside.txt",
 		outside,
 		`..\outside.txt`,

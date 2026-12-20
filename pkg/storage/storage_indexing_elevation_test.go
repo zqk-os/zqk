@@ -92,14 +92,10 @@ func TestStorageIndexing_FileCASBlobReadWriteVerify_BoundaryAndFailureModes(t *t
 						}
 					}
 					if i%5 == 0 {
-						if _, found := cache.Peek(key); !found {
-							// fine if evicted
-						}
+						_, _ = cache.Peek(key)
 					}
 					if i%20 == 0 {
-						if evicted := cache.Evict(key); !evicted {
-							// fine if already absent
-						}
+						_ = cache.Evict(key)
 					}
 				}
 			})

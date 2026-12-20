@@ -741,7 +741,6 @@ func dispatchFilesAndWait(ctx context.Context, files []string, fileCh chan strin
 		}
 		select {
 		case <-ctx.Done():
-			break
 		case fileCh <- f:
 		}
 	}

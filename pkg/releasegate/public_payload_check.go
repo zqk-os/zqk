@@ -261,11 +261,12 @@ func verifyTarGzContents(archivePath string, opts PayloadVerificationOptions) (r
 			return fmt.Errorf("insecure path traversal detected in archive entry: %s", hdr.Name)
 		}
 
-		if hdr.Typeflag == tar.TypeSymlink {
+		switch hdr.Typeflag {
+		case tar.TypeSymlink:
 			if isInsecureLinkTarget(hdr.Linkname) {
 				return fmt.Errorf("insecure symlink target in archive: %s -> %s", hdr.Name, hdr.Linkname)
 			}
-		} else if hdr.Typeflag == tar.TypeLink {
+		case tar.TypeLink:
 			if isInsecureLinkTarget(hdr.Linkname) {
 				return fmt.Errorf("insecure hardlink target in archive: %s -> %s", hdr.Name, hdr.Linkname)
 			}

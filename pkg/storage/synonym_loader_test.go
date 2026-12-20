@@ -2,123 +2,15 @@ package storage_test
 
 import (
 	"context"
-	"io"
 	"path/filepath"
-	"strings"
 	"testing"
-
-	"github.com/zqk-os/zqk/pkg/testkit/managedcmd"
 
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/objects"
-	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
-
-	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
-
-func moduleRootFromGoEnv(t *testing.T) string {
-	t.Helper()
-	out, err := managedcmd.ManagedCommand(t, t.Context(), "go", "env", "GOMOD").Output()
-	if err != nil {
-		t.Fatalf("go env GOMOD: %v", err)
-	}
-	modPath := strings.TrimSpace(string(out))
-	if modPath == "" || modPath == "/dev/null" {
-		t.Skip("no module root (GOMOD empty or not in module context)")
-	}
-	return filepath.Dir(modPath)
-}
-
-type testSettingsShape struct {
-	Version string         `yaml:"version"`
-	Paths   map[string]any `yaml:"paths"`
-}
-
-func writeMinimalTestSettingsFile(testRoot string) error {
-	configDir := filepath.Join(testRoot, paths.ConfigDir)
-	if err := fileutil.EnsureDir(configDir); err != nil {
-		return err
-	}
-	path := filepath.Join(configDir, paths.ZqkTestConfigFileName)
-	body := testSettingsShape{
-		Version: paths.DefaultBrandSettingsVersion,
-		Paths:   map[string]any{},
-	}
-	data, err := yaml.Marshal(body)
-	if err != nil {
-		return err
-	}
-	return fileutil.WriteSecureFile(path, data) //nolint:gosec // test file
-}
-
-// copyDirForTest copies a directory tree from src to dst (same behavior as pkg/testing.CopyDir; kept here to avoid pkg/testing).
-func copyDirForTest(src, dst string) error {
-	return filepath.WalkDir(src, func(path string, d fileutil.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		relPath, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
-		}
-		targetPath := filepath.Join(dst, relPath)
-		if d.IsDir() {
-			return fileutil.EnsureDir(targetPath)
-		}
-		srcFile, err := fileutil.Open(path)
-		if err != nil {
-			return err
-		}
-		defer srcFile.Close()
-		if err := fileutil.EnsureDir(filepath.Dir(targetPath)); err != nil {
-			return err
-		}
-		dstFile, err := fileutil.Create(targetPath)
-		if err != nil {
-			return err
-		}
-		defer dstFile.Close()
-		if _, err := io.Copy(dstFile, srcFile); err != nil {
-			return err
-		}
-		if fi, statErr := fileutil.Stat(path); statErr == nil {
-			if chmodErr := fileutil.Chmod(targetPath, fi.Mode()); chmodErr != nil {
-				return chmodErr
-			}
-		}
-		return nil
-	})
-}
-
-func setupSynonymLoaderTestRootLikeSetupTestEnvironment(t *testing.T) string {
-	t.Helper()
-	testRoot := t.TempDir()
-	absRoot, err := filepath.Abs(testRoot)
-	if err != nil {
-		t.Fatalf("failed to resolve test root: %v", err)
-	}
-	if err := paths.LayoutUnder(absRoot).
-		Dir(paths.ProjectDataDir, paths.DirPerm755).
-		Dir(paths.ProcessDir, paths.DirPerm755).
-		Dir(paths.ProcessInternalObjectSpecsDir, paths.DirPerm755).
-		Dir(paths.ProcessInternalTraitsDir, paths.DirPerm755).
-		Err(); err != nil {
-		t.Fatalf("failed to create test project layout: %v", err)
-	}
-	if err := writeMinimalTestSettingsFile(absRoot); err != nil {
-		t.Fatalf("failed to write test settings: %v", err)
-	}
-	modRoot := moduleRootFromGoEnv(t)
-	src := datacell.CellCASPrimaryDir(modRoot, "kind_synonyms")
-	dst := datacell.CellCASPrimaryDir(absRoot, "kind_synonyms")
-	if err := copyDirForTest(src, dst); err != nil {
-		t.Fatalf("copy kind_synonyms from module root: %v", err)
-	}
-	return absRoot
-}
 
 func TestStorageSynonymLoader_LoadFromFiles(t *testing.T) {
 	tmpDir := t.TempDir()

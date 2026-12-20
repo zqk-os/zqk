@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"io"
 	"net/http"
 	"strings"
+
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -91,9 +92,10 @@ func (c *GeminiClient) GenerateStructuredCompletionWithOptions(ctx context.Conte
 		}
 
 		role := "user"
-		if m.Role == "assistant" {
+		switch m.Role {
+		case "assistant":
 			role = "model"
-		} else if m.Role == "tool" || m.Role == "function" {
+		case "tool", "function":
 			role = "user" // Gemini expects function responses from 'user' or 'function'
 		}
 

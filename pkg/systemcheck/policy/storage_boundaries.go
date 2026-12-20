@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -58,6 +59,7 @@ func (g *StorageBoundariesGate) Run(ctx context.Context, opts RunOptions) (*Resu
 
 	err = filepath.WalkDir(storageDir, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			logging.LogSwallowedError(walkErr)
 			return nil
 		}
 		if d.IsDir() {
@@ -77,6 +79,7 @@ func (g *StorageBoundariesGate) Run(ctx context.Context, opts RunOptions) (*Resu
 
 		imports, parseErr := getImports(path)
 		if parseErr != nil {
+			logging.LogSwallowedError(parseErr)
 			return nil
 		}
 

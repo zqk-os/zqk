@@ -13,7 +13,6 @@ import (
 // MockServer simulates the locking pattern without the full MCP server
 type MockServer struct {
 	clientsMu    sync.RWMutex
-	shutdownMu   sync.Mutex
 	shutdownFlag atomic.Int32 // Atomic boolean: 0 = running, 1 = shutting down
 	clients      map[string]*MockClient
 }
@@ -401,8 +400,8 @@ func TestLockingPattern_StressTest(t *testing.T) {
 	// But no deadlocks should occur
 	if successCount.Load() == 0 && server.isShuttingDown() {
 		// This is OK - shutdown started before any reads completed
-	} else if successCount.Load() > 0 && !server.isShuttingDown() {
-		// This is OK - shutdown didn't start yet
+		_ = successCount.Load()
 	}
+	// This is OK - shutdown didn't start yet
 	// Any other combination is also OK - the important thing is no deadlock
 }

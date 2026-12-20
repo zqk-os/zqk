@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -253,9 +252,4 @@ func logJobTypeViewParity(logger logging.Logger, enumValues []string, handlerPre
 	SchedulerDaemonLog(logger).Warn(LogEventSchedulerJobTypeViewCacheMissingHandlers).
 		String("missing_job_types", strings.Join(missing, ",")).
 		Log()
-}
-
-// System context helper (kept here to avoid importing context from callers).
-func systemContext() context.Context {
-	return pkgctx.NewSystemContext()
 }

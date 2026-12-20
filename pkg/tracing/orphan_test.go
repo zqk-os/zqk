@@ -91,7 +91,6 @@ func TestNoLeftoversAfterBinding(t *testing.T) {
 		t.Fatalf("expected 1 bound, got %d", len(bound))
 	}
 	// BLI-601 is completed; it should not be in the output at all.
-	if len(parked) != 0 {
-		// no parked items expected for this case — completed BLIs are ignored.
-	}
+	// no parked items expected for this case — completed BLIs are ignored.
+	_ = parked
 }

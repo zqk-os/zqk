@@ -17,6 +17,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+var hashPreconditionPattern = regexp.MustCompile("(?i)hash|content_hash|sealed")
+
 // TestDocEntryIntegrity_Suite is the primary catalyst test case (TST-DOC-INTEGRITY-001)
 // satisfying Requirement REQ-DOC-INTEGRITY-001 and validating criteria:
 // - CRIT-DOC-INTEGRITY-001 (Spec definition of content_hash and content_size)
@@ -121,7 +123,8 @@ func verifyDocEntryLifecyclePreconditions(t *testing.T) {
 			}
 			hasHashPrecondition := false
 			for _, p := range tr.Preconditions {
-				matched, matchErr := regexp.MatchString("(?i)hash|content_hash|sealed", p)
+				matched := hashPreconditionPattern.MatchString(p)
+				var matchErr error
 				if matchErr != nil {
 					t.Fatalf("invalid precondition regex: %v", matchErr)
 				}

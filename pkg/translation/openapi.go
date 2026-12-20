@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 	"gopkg.in/yaml.v3"
@@ -57,11 +58,13 @@ func (t *openapiTranslator) Translate(raw []byte, opts *TranslateOptions) (*Tran
 	if strings.HasPrefix(trimmed, JSONPrefixObject) {
 		if err := json.Unmarshal(raw, &root); err != nil {
 			result.Objects = []TranslatedObject{}
+			logging.LogSwallowedError(err)
 			return result, nil
 		}
 	} else {
 		if err := yaml.Unmarshal(raw, &root); err != nil {
 			result.Objects = []TranslatedObject{}
+			logging.LogSwallowedError(err)
 			return result, nil
 		}
 	}

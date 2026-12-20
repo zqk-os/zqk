@@ -248,17 +248,6 @@ func resolveROIProjectRoot(cmd *cobra.Command) string {
 	return cli.ResolveProjectRoot(".")
 }
 
-func collectROISummary(
-	ctx context.Context,
-	projectRoot string,
-	lister roiObjectLister,
-	sinceRaw string,
-	sinceTime time.Time,
-	now time.Time,
-) (ROISummaryReport, error) {
-	return collectROISummaryWithFleet(ctx, projectRoot, lister, sinceRaw, sinceTime, now, false, nil)
-}
-
 func collectROISummaryWithFleet(
 	ctx context.Context,
 	projectRoot string,

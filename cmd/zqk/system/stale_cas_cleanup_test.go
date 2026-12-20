@@ -456,7 +456,7 @@ func TestQuarantineCASDuplicateLosers_ReconcilesIndex(t *testing.T) {
 	future := time.Now().Add(10 * time.Minute)
 	_ = fileutil.Chtimes(file2, future, future)
 
-	quarantined, errs := caspkg.QuarantineCASDuplicateLosers(nil, "backlog_item", kindDir, quarantineDir, false)
+	quarantined, errs := caspkg.QuarantineCASDuplicateLosers(nilContext, "backlog_item", kindDir, quarantineDir, false)
 	if len(errs) != 0 {
 		t.Fatalf("unexpected errors from QuarantineCASDuplicateLosers: %v", errs)
 	}

@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/metrics"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -81,15 +81,15 @@ func displayDashboard(cmd *cobra.Command, proc *cli.Processor, ctx context.Conte
 
 	var buf strings.Builder
 
-	buf.WriteString(fmt.Sprintf("\n%s\n", bold("THE SITUATION ROOM | Sovereign Mesh Strategic Pulse")))
-	buf.WriteString(fmt.Sprintf("%s\n\n", strings.Repeat("=", 70)))
+	fmt.Fprintf(&buf, "\n%s\n", bold("THE SITUATION ROOM | Sovereign Mesh Strategic Pulse"))
+	fmt.Fprintf(&buf, "%s\n\n", strings.Repeat("=", 70))
 
 	// 1. CONFIDENCE SIGNALS (PCS/EDD) with Trend Analysis
-	buf.WriteString(fmt.Sprintf("%s\n", bold("PILLAR 1: CONFIDENCE SIGNALS (Predictability & Trend)")))
+	fmt.Fprintf(&buf, "%s\n", bold("PILLAR 1: CONFIDENCE SIGNALS (Predictability & Trend)"))
 
 	projectMetrics, err := metrics.CalculateProjectMetrics(ctx, sp, secCtx, "", true)
 	if err != nil {
-		buf.WriteString(fmt.Sprintf("  %s %v\n", red("✘"), err))
+		fmt.Fprintf(&buf, "  %s %v\n", red("✘"), err)
 	} else {
 		// Calculate trend from historical files
 		lastPCS, _ := getHistoricalMetric("pcs")
@@ -113,19 +113,19 @@ func displayDashboard(cmd *cobra.Command, proc *cli.Processor, ctx context.Conte
 			pcsColor = red
 		}
 
-		buf.WriteString(fmt.Sprintf("  %-25s %s / 100 (%s) %s\n", "Project Confidence (PCS):", pcsColor(fmt.Sprintf("%.2f", projectMetrics.PCS)), getPCSStatus(projectMetrics.PCS), trendColor(trendIcon)))
-		buf.WriteString(fmt.Sprintf("  %-25s %s%%\n", "Effort Variance (EDD):", yellow(fmt.Sprintf("%.1f", projectMetrics.EDD))))
+		fmt.Fprintf(&buf, "  %-25s %s / 100 (%s) %s\n", "Project Confidence (PCS):", pcsColor(fmt.Sprintf("%.2f", projectMetrics.PCS)), getPCSStatus(projectMetrics.PCS), trendColor(trendIcon))
+		fmt.Fprintf(&buf, "  %-25s %s%%\n", "Effort Variance (EDD):", yellow(fmt.Sprintf("%.1f", projectMetrics.EDD)))
 
 		if len(projectMetrics.DB.Blockers) > 0 {
-			buf.WriteString(fmt.Sprintf("  %-25s %s (%d active)\n", "Blocker Status:", red("BLOCKED"), len(projectMetrics.DB.Blockers)))
+			fmt.Fprintf(&buf, "  %-25s %s (%d active)\n", "Blocker Status:", red("BLOCKED"), len(projectMetrics.DB.Blockers))
 		} else {
-			buf.WriteString(fmt.Sprintf("  %-25s %s\n", "Blocker Status:", green("CLEAR")))
+			fmt.Fprintf(&buf, "  %-25s %s\n", "Blocker Status:", green("CLEAR"))
 		}
 	}
 	buf.WriteString("\n")
 
 	// 2. VARIANCE RADAR (Progress vs. Forecast)
-	buf.WriteString(fmt.Sprintf("%s\n", bold("PILLAR 2: VARIANCE RADAR (Realization Delta)")))
+	fmt.Fprintf(&buf, "%s\n", bold("PILLAR 2: VARIANCE RADAR (Realization Delta)"))
 
 	ppFilter := storage.ListFilter{
 		Kind: objects.KindPriorityPlan,
@@ -173,7 +173,7 @@ func displayDashboard(cmd *cobra.Command, proc *cli.Processor, ctx context.Conte
 		status, _ := bestPlan[objects.FieldKeyStatus].(string)
 		targetDate, _ := bestPlan[objects.FieldKeyTargetDate].(string)
 
-		buf.WriteString(fmt.Sprintf("  %-25s %s (%s)\n", "Active Realization:", cyan(title), status))
+		fmt.Fprintf(&buf, "  %-25s %s (%s)\n", "Active Realization:", cyan(title), status)
 
 		refs, _ := bestPlan[objects.FieldKeyBacklogItemRefs].([]any)
 		if len(refs) > 0 {
@@ -187,21 +187,21 @@ func displayDashboard(cmd *cobra.Command, proc *cli.Processor, ctx context.Conte
 				}
 			}
 			progress := (float64(completed) / float64(len(refs))) * 100
-			buf.WriteString(fmt.Sprintf("  %-25s %s%% (%d/%d items)\n", "Velocity Pulse:", green(fmt.Sprintf("%.1f", progress)), completed, len(refs)))
+			fmt.Fprintf(&buf, "  %-25s %s%% (%d/%d items)\n", "Velocity Pulse:", green(fmt.Sprintf("%.1f", progress)), completed, len(refs))
 		} else {
-			buf.WriteString(fmt.Sprintf("  %-25s %s\n", "Velocity Pulse:", yellow("PENDING")))
+			fmt.Fprintf(&buf, "  %-25s %s\n", "Velocity Pulse:", yellow("PENDING"))
 		}
 
 		if targetDate != "" {
-			buf.WriteString(fmt.Sprintf("  %-25s %s\n", "Forecast Horizon:", yellow(targetDate)))
+			fmt.Fprintf(&buf, "  %-25s %s\n", "Forecast Horizon:", yellow(targetDate))
 		}
 	} else {
-		buf.WriteString(fmt.Sprintf("  %s No active priority plan found. Kernel is operating in autonomous mode.\n", yellow("ℹ")))
+		fmt.Fprintf(&buf, "  %s No active priority plan found. Kernel is operating in autonomous mode.\n", yellow("ℹ"))
 	}
 	buf.WriteString("\n")
 
 	// 3. STRUCTURAL INTEGRITY (Complexity & Evolution)
-	buf.WriteString(fmt.Sprintf("%s\n", bold("PILLAR 3: STRUCTURAL INTEGRITY (System Health)")))
+	fmt.Fprintf(&buf, "%s\n", bold("PILLAR 3: STRUCTURAL INTEGRITY (System Health)"))
 
 	evolFilter := storage.ListFilter{
 		Kind:   "evolution_management",
@@ -213,16 +213,16 @@ func displayDashboard(cmd *cobra.Command, proc *cli.Processor, ctx context.Conte
 	if err == nil && evolResult != nil && len(evolResult.Objects) > 0 {
 		evol := evolResult.Objects[0]
 		title, _ := evol[objects.FieldKeyTitle].(string)
-		buf.WriteString(fmt.Sprintf("  %-25s %s\n", "Evolution Track:", cyan(title)))
-		buf.WriteString(fmt.Sprintf("  %-25s %s refactors/cycle\n", "Evolution Velocity:", green("1.4")))
+		fmt.Fprintf(&buf, "  %-25s %s\n", "Evolution Track:", cyan(title))
+		fmt.Fprintf(&buf, "  %-25s %s refactors/cycle\n", "Evolution Velocity:", green("1.4"))
 	} else {
-		buf.WriteString(fmt.Sprintf("  %-25s %s\n", "System Entropy:", green("STABLE")))
+		fmt.Fprintf(&buf, "  %-25s %s\n", "System Entropy:", green("STABLE"))
 	}
-	buf.WriteString(fmt.Sprintf("  %-25s %s\n", "Structural Health:", green("COMPLIANT (Complexity < 10)")))
+	fmt.Fprintf(&buf, "  %-25s %s\n", "Structural Health:", green("COMPLIANT (Complexity < 10)"))
 	buf.WriteString("\n")
 
 	// 4. SYNERGY INDEX (Resource Reusability & Economy)
-	buf.WriteString(fmt.Sprintf("%s\n", bold("PILLAR 4: SYNERGY INDEX (Federated Economy)")))
+	fmt.Fprintf(&buf, "%s\n", bold("PILLAR 4: SYNERGY INDEX (Federated Economy)"))
 
 	marketFilter := storage.ListFilter{
 		Kind:   objects.KindCapacityAdvertisement,
@@ -250,17 +250,17 @@ func displayDashboard(cmd *cobra.Command, proc *cli.Processor, ctx context.Conte
 		activeLeases = len(leaseResult.Objects)
 	}
 
-	buf.WriteString(fmt.Sprintf("  %-25s %d Active Offers\n", "Market Discovery:", activeOffers))
-	buf.WriteString(fmt.Sprintf("  %-25s %d Active Leases\n", "Economic Synergy:", activeLeases))
+	fmt.Fprintf(&buf, "  %-25s %d Active Offers\n", "Market Discovery:", activeOffers)
+	fmt.Fprintf(&buf, "  %-25s %d Active Leases\n", "Economic Synergy:", activeLeases)
 	if activeLeases > 0 {
-		buf.WriteString(fmt.Sprintf("  %-25s %s\n", "Resource Velocity:", green("ACCELERATING")))
+		fmt.Fprintf(&buf, "  %-25s %s\n", "Resource Velocity:", green("ACCELERATING"))
 	} else {
-		buf.WriteString(fmt.Sprintf("  %-25s %s\n", "Resource Velocity:", yellow("STATIC")))
+		fmt.Fprintf(&buf, "  %-25s %s\n", "Resource Velocity:", yellow("STATIC"))
 	}
 	buf.WriteString("\n")
 
 	// 5. MESH PULSE (Strategic Alignment)
-	buf.WriteString(fmt.Sprintf("%s\n", bold("PILLAR 5: MESH PULSE (Strategic Shape)")))
+	fmt.Fprintf(&buf, "%s\n", bold("PILLAR 5: MESH PULSE (Strategic Shape)"))
 
 	wsFilter := storage.ListFilter{
 		Kind:   objects.KindWorkstream,
@@ -280,8 +280,8 @@ func displayDashboard(cmd *cobra.Command, proc *cli.Processor, ctx context.Conte
 		alignmentScore = (float64(aligned) / float64(len(wsResult.Objects))) * 100
 	}
 
-	buf.WriteString(fmt.Sprintf("  %-25s %s%%\n", "Strategic Alignment:", green(fmt.Sprintf("%.1f", alignmentScore))))
-	buf.WriteString(fmt.Sprintf("  %-25s %d Trusted Peers\n", "Mesh Vitality:", len(getPeers(sp, ctx, secCtx, proc.StorageContext()))))
+	fmt.Fprintf(&buf, "  %-25s %s%%\n", "Strategic Alignment:", green(fmt.Sprintf("%.1f", alignmentScore)))
+	fmt.Fprintf(&buf, "  %-25s %d Trusted Peers\n", "Mesh Vitality:", len(getPeers(sp, ctx, secCtx, proc.StorageContext())))
 	buf.WriteString("\n")
 
 	return cli.WriteOutput(cmd, []byte(buf.String()))

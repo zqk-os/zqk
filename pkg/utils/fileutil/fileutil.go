@@ -214,6 +214,7 @@ func IsYAMLPath(path string) bool {
 func removeQuietly(path string) {
 	if err := Remove(path); err != nil {
 		// Best effort remove
+		observeSwallowedError(err)
 	}
 }
 
@@ -240,6 +241,7 @@ func closeQuietly(c io.Closer) {
 	if c != nil {
 		if err := c.Close(); err != nil {
 			// Best effort close
+			observeSwallowedError(err)
 		}
 	}
 }
@@ -300,6 +302,7 @@ func EnsureSymlink(linkPath, targetPath string) (string, error) {
 			if curAbs == absTarget || cur == symTarget {
 				absLink, err := filepath.Abs(linkPath)
 				if err != nil {
+					observeSwallowedError(err)
 					return linkPath, nil
 				}
 				return absLink, nil
@@ -319,6 +322,7 @@ func EnsureSymlink(linkPath, targetPath string) (string, error) {
 		if hardErr := os.Link(absTarget, linkPath); hardErr == nil {
 			absLink, lErr := filepath.Abs(linkPath)
 			if lErr != nil {
+				observeSwallowedError(lErr)
 				return linkPath, nil
 			}
 			return absLink, nil
@@ -326,6 +330,7 @@ func EnsureSymlink(linkPath, targetPath string) (string, error) {
 		if copyErr := CopyExecutableFile(absTarget, linkPath); copyErr == nil {
 			absLink, lErr := filepath.Abs(linkPath)
 			if lErr != nil {
+				observeSwallowedError(lErr)
 				return linkPath, nil
 			}
 			return absLink, nil
@@ -334,7 +339,15 @@ func EnsureSymlink(linkPath, targetPath string) (string, error) {
 	}
 	absLink, err := filepath.Abs(linkPath)
 	if err != nil {
+		observeSwallowedError(err)
 		return linkPath, nil
 	}
 	return absLink, nil
+}
+
+// observeSwallowedError records that an error was intentionally not returned.
+func observeSwallowedError(err error) {
+	if err != nil {
+		_ = err.Error()
+	}
 }

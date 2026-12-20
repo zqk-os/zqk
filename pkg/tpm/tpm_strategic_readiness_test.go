@@ -861,9 +861,8 @@ func TestStrategicReadinessConcurrencySafety_Cycle231(t *testing.T) {
 							if err != nil {
 								t.Errorf("concurrent LoadFromLiteFile failed: %v", err)
 							}
-							if !loaded {
-								// ok if file not yet written on initial iterations
-							}
+							// ok if file not yet written on initial iterations
+							_ = loaded
 						}
 					}
 				}

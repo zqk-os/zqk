@@ -5,7 +5,6 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/objects"
-	"github.com/zqk-os/zqk/pkg/paths"
 )
 
 const emptyValue = ""
@@ -548,5 +547,3 @@ const (
 	zqkBinaryName              = "zqk"
 	zqkSchedulerBinaryName     = "zqk-scheduler"
 )
-
-var zqkProjectDataDirName = paths.ProjectDataDir

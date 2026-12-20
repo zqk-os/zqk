@@ -2,6 +2,7 @@ package system
 
 import (
 	"github.com/zqk-os/zqk/pkg/datacell"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
 	"context"
@@ -11,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/testkit"
 )
@@ -63,6 +64,7 @@ func TestCheckCommand_JSONLOutput(t *testing.T) {
 	if err != nil && !strings.Contains(err.Error(), "no objects") && !strings.Contains(err.Error(), "not found") {
 		// Only fail if it's not a "no data" error
 		// For format testing, we care more about whether the file was created correctly
+		logging.LogSwallowedError(err)
 	}
 
 	// Check if output file exists

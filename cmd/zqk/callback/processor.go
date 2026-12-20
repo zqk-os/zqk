@@ -36,7 +36,6 @@ type Processor struct {
 
 var (
 	globalProcessor     *Processor
-	globalProcessorMu   sync.Mutex
 	globalProcessorInit sync.Once
 )
 

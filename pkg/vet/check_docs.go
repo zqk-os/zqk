@@ -9,6 +9,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/acronyms"
 	"github.com/zqk-os/zqk/pkg/appledouble"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/packagereadme"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -113,6 +114,7 @@ func walkDocsForScrutiny(root, docsDir string, budgets docScrutinyBudgets, exemp
 	var findings []Finding
 	err := filepath.Walk(docsDir, func(path string, info fileutil.FileInfo, walkErr error) error {
 		if walkErr != nil || info == nil || !info.Mode().IsRegular() || appledouble.SkipPathInTreeWalk(path) {
+			logging.LogSwallowedError(walkErr)
 			return nil
 		}
 		if !strings.HasSuffix(strings.ToLower(info.Name()), ".md") {
@@ -120,6 +122,7 @@ func walkDocsForScrutiny(root, docsDir string, budgets docScrutinyBudgets, exemp
 		}
 		relPath, relErr := filepath.Rel(root, path)
 		if relErr != nil {
+			logging.LogSwallowedError(relErr)
 			return nil
 		}
 		relPathSlash := filepath.ToSlash(relPath)
@@ -128,6 +131,7 @@ func walkDocsForScrutiny(root, docsDir string, budgets docScrutinyBudgets, exemp
 		}
 		contentBytes, readErr := fileutil.ReadFile(path)
 		if readErr != nil {
+			logging.LogSwallowedError(readErr)
 			return nil
 		}
 		findings = append(findings, scrutinizeDocMarkdown(relPathSlash, string(contentBytes), budgets, canonicalAcronyms)...)

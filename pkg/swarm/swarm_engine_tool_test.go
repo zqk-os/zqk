@@ -28,6 +28,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 // mockMCPTransport implements mcp.Transport for deterministic in-memory testing.
 type mockMCPTransport struct {
 	mu       sync.Mutex
@@ -1228,7 +1231,7 @@ func TestSwarmPrompts_TemplateResolutionAndStorage(t *testing.T) {
 
 	// 1. ResolvePromptTemplate fallbacks
 	fallback := "Default fallback template body: {{.WorkerID}}"
-	if res := ResolvePromptTemplate(nil, nil, nil, "any", fallback); res != fallback {
+	if res := ResolvePromptTemplate(nilContext, nil, nil, "any", fallback); res != fallback {
 		t.Errorf("expected fallback for nil storage provider, got %q", res)
 	}
 	if res := ResolvePromptTemplate(context.Background(), &mockPromptStorageProvider{}, nil, "", fallback); res != fallback {

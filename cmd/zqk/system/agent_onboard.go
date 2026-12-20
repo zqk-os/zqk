@@ -11,7 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/agentonboard"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
@@ -195,7 +195,7 @@ func formatAgentOnboardSummary(res *agentonboard.Result) string {
 	if detectStage, ok := res.Stages[agentonboard.StageDetect]; ok {
 		if detected, ok := detectStage.Detail["detected"].([]agentonboard.DetectedVendor); ok && len(detected) > 0 {
 			for _, v := range detected {
-				buf.WriteString(fmt.Sprintf("  • %s (markers: %s)\n", v.DisplayName, strings.Join(v.Markers, ", ")))
+				fmt.Fprintf(&buf, "  • %s (markers: %s)\n", v.DisplayName, strings.Join(v.Markers, ", "))
 			}
 		} else {
 			buf.WriteString("  • Generic / Headless environment (.agents/AGENTS.md active)\n")
@@ -225,62 +225,62 @@ func formatAgentOnboardSummary(res *agentonboard.Result) string {
 			for _, a := range actions {
 				switch a["action"] {
 				case "would_create":
-					buf.WriteString(fmt.Sprintf("  • Would create %s\n", a["path"]))
+					fmt.Fprintf(&buf, "  • Would create %s\n", a["path"])
 				case "would_overwrite":
-					buf.WriteString(fmt.Sprintf("  • Would overwrite %s\n", a["path"]))
+					fmt.Fprintf(&buf, "  • Would overwrite %s\n", a["path"])
 				case "unchanged":
-					buf.WriteString(fmt.Sprintf("  • Unchanged %s\n", a["path"]))
+					fmt.Fprintf(&buf, "  • Unchanged %s\n", a["path"])
 				}
 			}
 		} else if files, ok := primeStage.Detail["files"].([]string); ok && len(files) > 0 {
 			for _, f := range files {
 				if overwrittenSet[f] {
-					buf.WriteString(fmt.Sprintf("  • Overwrote %s (backup saved to %s.bak)\n", f, f))
+					fmt.Fprintf(&buf, "  • Overwrote %s (backup saved to %s.bak)\n", f, f)
 				} else if isDryRun {
-					buf.WriteString(fmt.Sprintf("  • Would sync %s\n", f))
+					fmt.Fprintf(&buf, "  • Would sync %s\n", f)
 				} else {
-					buf.WriteString(fmt.Sprintf("  • Synced %s\n", f))
+					fmt.Fprintf(&buf, "  • Synced %s\n", f)
 				}
 			}
 		}
 		if pruned, ok := primeStage.Detail["skills_pruned"].([]string); ok && len(pruned) > 0 {
 			for _, p := range pruned {
 				if isDryRun {
-					buf.WriteString(fmt.Sprintf("  • Would prune skill directory %s\n", p))
+					fmt.Fprintf(&buf, "  • Would prune skill directory %s\n", p)
 				} else {
-					buf.WriteString(fmt.Sprintf("  • Pruned skill directory %s (backup saved under %s/backups/agent-onboard/%s)\n", p, paths.ProjectDataDir, p))
+					fmt.Fprintf(&buf, "  • Pruned skill directory %s (backup saved under %s/backups/agent-onboard/%s)\n", p, paths.ProjectDataDir, p)
 				}
 			}
 		}
 		if skipped, ok := primeStage.Detail["skipped"].([]string); ok && len(skipped) > 0 && !isDryRun {
-			buf.WriteString(fmt.Sprintf("  • Existing vendor configs preserved (%s)\n", strings.Join(skipped, ", ")))
+			fmt.Fprintf(&buf, "  • Existing vendor configs preserved (%s)\n", strings.Join(skipped, ", "))
 		}
 	} else {
 		buf.WriteString("  • Directives synced into .agents/AGENTS.md\n")
 	}
 	if res.SpecsSync != nil && len(res.SpecsSync.Updated) > 0 {
-		buf.WriteString(fmt.Sprintf("  • Refreshed %d built-in spec file(s) from binary (%s)\n", len(res.SpecsSync.Updated), paths.ProcessInternalDir))
+		fmt.Fprintf(&buf, "  • Refreshed %d built-in spec file(s) from binary (%s)\n", len(res.SpecsSync.Updated), paths.ProcessInternalDir)
 	}
 	if res.BuiltinsSync != nil {
 		if len(res.BuiltinsSync.PoliciesBackfilled) > 0 {
-			buf.WriteString(fmt.Sprintf("  • Backfilled %d missing built-in policy object(s)\n", len(res.BuiltinsSync.PoliciesBackfilled)))
+			fmt.Fprintf(&buf, "  • Backfilled %d missing built-in policy object(s)\n", len(res.BuiltinsSync.PoliciesBackfilled))
 		}
 		if len(res.BuiltinsSync.PromptsBackfilled) > 0 {
-			buf.WriteString(fmt.Sprintf("  • Backfilled %d missing built-in prompt template(s)\n", len(res.BuiltinsSync.PromptsBackfilled)))
+			fmt.Fprintf(&buf, "  • Backfilled %d missing built-in prompt template(s)\n", len(res.BuiltinsSync.PromptsBackfilled))
 		}
 		if len(res.BuiltinsSync.JobsUpdated) > 0 {
-			buf.WriteString(fmt.Sprintf("  • Refreshed %d stale built-in scheduler job(s)\n", len(res.BuiltinsSync.JobsUpdated)))
+			fmt.Fprintf(&buf, "  • Refreshed %d stale built-in scheduler job(s)\n", len(res.BuiltinsSync.JobsUpdated))
 		}
 		missingTotal := len(res.BuiltinsSync.PoliciesMissing) + len(res.BuiltinsSync.PromptsMissing) + len(res.BuiltinsSync.JobsOutdated)
 		if missingTotal > 0 {
-			buf.WriteString(fmt.Sprintf("  • Dry-run detected %d missing/stale built-in kernel object(s) (run '%s' or re-run without --dry-run)\n",
-				missingTotal, paths.CLIUsage("sync", "all")))
+			fmt.Fprintf(&buf, "  • Dry-run detected %d missing/stale built-in kernel object(s) (run '%s' or re-run without --dry-run)\n",
+				missingTotal, paths.CLIUsage("sync", "all"))
 		}
 	}
 	if len(res.Warnings) > 0 {
 		buf.WriteString("\n⚠️  Directive Freshness Warnings:\n")
 		for _, w := range res.Warnings {
-			buf.WriteString(fmt.Sprintf("  • %s\n", w))
+			fmt.Fprintf(&buf, "  • %s\n", w)
 		}
 	}
 
@@ -292,7 +292,7 @@ func formatAgentOnboardSummary(res *agentonboard.Result) string {
 			created = c
 		}
 		if created > 0 {
-			buf.WriteString(fmt.Sprintf("  • Seeded %d default personas (System Architect, Code Craftsman, QA Verification)\n", created))
+			fmt.Fprintf(&buf, "  • Seeded %d default personas (System Architect, Code Craftsman, QA Verification)\n", created)
 		} else {
 			buf.WriteString("  • Default personas and agent seating active\n")
 		}
@@ -313,23 +313,23 @@ func formatAgentOnboardSummary(res *agentonboard.Result) string {
 		if roleID == emptyValue {
 			roleID = defaultAgentSeatRoleID
 		}
-		buf.WriteString(fmt.Sprintf("  • Role %s (no write:* grant)\n", roleID))
+		fmt.Fprintf(&buf, "  • Role %s (no write:* grant)\n", roleID)
 		if accounts, ok := seatAccStage.Detail["accounts"].([]map[string]string); ok {
 			for _, acc := range accounts {
 				accountID := acc["account_id"]
 				seatName := acc["seat_name"]
 				if seatAccDryRun {
-					buf.WriteString(fmt.Sprintf("  • Would provision %s for seat %s under %s\n", accountID, seatName, roleID))
+					fmt.Fprintf(&buf, "  • Would provision %s for seat %s under %s\n", accountID, seatName, roleID)
 				} else {
-					buf.WriteString(fmt.Sprintf("  • Provisioned %s for seat %s under %s\n", accountID, seatName, roleID))
+					fmt.Fprintf(&buf, "  • Provisioned %s for seat %s under %s\n", accountID, seatName, roleID)
 				}
 			}
 		} else if accountIDs, ok := seatAccStage.Detail["account_ids"].([]string); ok {
 			for _, accountID := range accountIDs {
 				if seatAccDryRun {
-					buf.WriteString(fmt.Sprintf("  • Would provision %s under %s\n", accountID, roleID))
+					fmt.Fprintf(&buf, "  • Would provision %s under %s\n", accountID, roleID)
 				} else {
-					buf.WriteString(fmt.Sprintf("  • Provisioned %s under %s\n", accountID, roleID))
+					fmt.Fprintf(&buf, "  • Provisioned %s under %s\n", accountID, roleID)
 				}
 			}
 		}
@@ -360,32 +360,32 @@ func formatAgentOnboardSummary(res *agentonboard.Result) string {
 			if hasPush {
 				buf.WriteString("  • Git pre-push hook: active\n")
 			} else {
-				buf.WriteString(fmt.Sprintf("  ⚠️  Git pre-push hook: NOT configured in .git/hooks/pre-push (run '%s')\n", paths.CLIInvocation("system sync-git-hooks")))
+				fmt.Fprintf(&buf, "  ⚠️  Git pre-push hook: NOT configured in .git/hooks/pre-push (run '%s')\n", paths.CLIInvocation("system sync-git-hooks"))
 			}
 		}
 	} else {
 		buf.WriteString("  • Git hooks: repository not detected (.git missing)\n")
 	}
-	buf.WriteString(fmt.Sprintf("  • Overseer daemon registry: configured (start unified supervision with '%s')\n", paths.CLIUsage("daemon", "run")))
+	fmt.Fprintf(&buf, "  • Overseer daemon registry: configured (start unified supervision with '%s')\n", paths.CLIUsage("daemon", "run"))
 
 	// 5. Connect Your AI Agent
 	cmdName := paths.CLICommandName
 	buf.WriteString("\n🔌 Connect Your AI Agent (Seating Guide):\n")
 	buf.WriteString("  • Cursor:             Pre-configured! Reads .agents/AGENTS.md and .cursor/mcp.json.\n")
-	buf.WriteString(fmt.Sprintf("  • Claude Desktop:     Run '%s mcp install' then restart Claude.\n", cmdName))
-	buf.WriteString(fmt.Sprintf("  • Claude Code (CLI):  .mcp.json is already configured. Start 'claude' in the project and approve the '%s' server.\n", cmdName))
+	fmt.Fprintf(&buf, "  • Claude Desktop:     Run '%s mcp install' then restart Claude.\n", cmdName)
+	fmt.Fprintf(&buf, "  • Claude Code (CLI):  .mcp.json is already configured. Start 'claude' in the project and approve the '%s' server.\n", cmdName)
 	buf.WriteString("  • Windsurf (Cascade): Pre-configured! Reads .windsurfrules and mcp_config.json.\n")
 	buf.WriteString("  • Cline / Roo Code:   Pre-configured! Reads .clinerules and cline_mcp_settings.json.\n")
 	buf.WriteString("  • Gemini/Antigravity: Native workspace integration via .agents/AGENTS.md.\n")
-	buf.WriteString(fmt.Sprintf("  • Hermes / OpenClaw:  Direct CLI ('%s workflow whats-next') or TCP ('%s mcp proxy --tcp 127.0.0.1:7777').\n", cmdName, cmdName))
+	fmt.Fprintf(&buf, "  • Hermes / OpenClaw:  Direct CLI ('%s workflow whats-next') or TCP ('%s mcp proxy --tcp 127.0.0.1:7777').\n", cmdName, cmdName)
 
 	buf.WriteString("\n⚡ Recommended Agent Tooling:\n")
-	buf.WriteString(fmt.Sprintf("  • Fast In-Process Code Search: Run '%s grep <pattern>' (trigram-indexed + AST search; token-budgeted compact via -f compact --max-tokens 2000, or -f json for structured parsing)\n", cmdName))
+	fmt.Fprintf(&buf, "  • Fast In-Process Code Search: Run '%s grep <pattern>' (trigram-indexed + AST search; token-budgeted compact via -f compact --max-tokens 2000, or -f json for structured parsing)\n", cmdName)
 
 	buf.WriteString("\n💬 Prompt your AI agent to begin:\n")
-	buf.WriteString(fmt.Sprintf("   \"You are paired with the ZQK Knowledge Kernel. Run '%s do' to claim and execute work.\"\n\n", cmdName))
-	buf.WriteString(fmt.Sprintf("Or run directly in terminal: %s do\n", cmdName))
-	buf.WriteString(fmt.Sprintf("Launch Visual Web Studio:    %s ui -w\n", cmdName))
+	fmt.Fprintf(&buf, "   \"You are paired with the ZQK Knowledge Kernel. Run '%s do' to claim and execute work.\"\n\n", cmdName)
+	fmt.Fprintf(&buf, "Or run directly in terminal: %s do\n", cmdName)
+	fmt.Fprintf(&buf, "Launch Visual Web Studio:    %s ui -w\n", cmdName)
 	buf.WriteString("\nDetailed Guide: docs/onboarding/AI_AGENT_ONBOARDING.md\n")
 
 	return buf.String()

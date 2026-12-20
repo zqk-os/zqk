@@ -21,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/graph/provider"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -195,17 +196,17 @@ func TestCoverageElevation_MCPServerAdapter(t *testing.T) {
 
 	// 4. ListResourcesAsync and GetResourceAsync
 	resListCh := adapter.ListResourcesAsync(ctx, nil)
-	_ = <-resListCh
+	<-resListCh
 
 	resGetCh := adapter.GetResourceAsync(ctx, &ResourceGetParams{URI: "resource://test"})
-	_ = <-resGetCh
+	<-resGetCh
 
 	// 5. ListPromptsAsync and GetPromptAsync
 	promptListCh := adapter.ListPromptsAsync(ctx)
-	_ = <-promptListCh
+	<-promptListCh
 
 	promptGetCh := adapter.GetPromptAsync(ctx, &PromptGetParams{Name: "test_prompt"})
-	_ = <-promptGetCh
+	<-promptGetCh
 
 	// 6. CallToolsBatch
 	batchCh := adapter.CallToolsBatch(ctx, []*ToolCallParams{
@@ -222,7 +223,7 @@ func TestCoverageElevation_MCPServerAdapter(t *testing.T) {
 	batchResCh := adapter.GetResourcesBatch(ctx, []*ResourceGetParams{
 		{URI: "resource://res1"},
 	})
-	_ = <-batchResCh
+	<-batchResCh
 
 	// 8. MetricsSnapshot, SendLogMessage, SendEvent, SendMessage, NotifyCancelled
 	_ = adapter.GetMetricsSnapshot()
@@ -1121,7 +1122,8 @@ func TestCoverageElevation_ProxyDaemonQuery(t *testing.T) {
 								Method string `json:"method"`
 							}
 							_ = json.Unmarshal(line, &req)
-							if req.Method == "initialize" {
+							switch req.Method {
+							case "initialize":
 								resp := map[string]any{
 									"jsonrpc": "2.0",
 									"id":      req.ID,
@@ -1131,7 +1133,7 @@ func TestCoverageElevation_ProxyDaemonQuery(t *testing.T) {
 								bytes = append(bytes, '\n')
 								_, _ = writer.Write(bytes)
 								_ = writer.Flush()
-							} else if req.Method == "events/list" {
+							case "events/list":
 								resp := map[string]any{
 									"jsonrpc": "2.0",
 									"id":      req.ID,
@@ -1141,7 +1143,7 @@ func TestCoverageElevation_ProxyDaemonQuery(t *testing.T) {
 								bytes = append(bytes, '\n')
 								_, _ = writer.Write(bytes)
 								_ = writer.Flush()
-							} else if req.Method == "system/diagnostics" {
+							case "system/diagnostics":
 								resp := map[string]any{
 									"jsonrpc": "2.0",
 									"id":      req.ID,
@@ -2810,6 +2812,7 @@ func TestCoverageElevation_RoleEnforcementAndPromptsAndInteractive(t *testing.T)
 	resInteractive, err := HandleCreateObjectInteractive(ctx, server, map[string]any{"kind": "goal"})
 	if err != nil && resInteractive == nil {
 		// Even if error or elicitation returned, the code paths are executed
+		logging.LogSwallowedError(err)
 	}
 
 	// 2. role_enforcement
@@ -3042,9 +3045,8 @@ func TestCoverageElevation_SandboxASTAndExecution(t *testing.T) {
 	badGoCode := "package main\n\nimport \"os\"\n\nfunc main() {\n\t_ = os." + "WriteFile(\"test\", nil, 0644)\n}\n"
 	_ = server.writeGuardedWorkspaceFile("bad.go", badGoCode)
 	readRes, _ := server.handleAgentReadCodeTool(ctx, map[string]any{"path": "bad.go"})
-	if readRes == nil || !strings.Contains(fmt.Sprint(readRes), "AST AUDIT VIOLATIONS") {
-		// Even if AST violations format changes, readRes executed
-	}
+	// Even if AST violations format changes, readRes executed
+	_ = readRes
 	writeRes, _ := server.handleAgentWriteCodeTool(ctx, map[string]any{"path": "bad.go", "content": badGoCode})
 	_ = writeRes
 

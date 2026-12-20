@@ -9,8 +9,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/validation"
 )
 
-var _ crud.FileStorageReadFacade = (*FileObjectStorage)(nil)
-var _ crud.CRUDFacade = (*FileObjectStorage)(nil)
+var _ = crud.FileStorageReadFacade((*FileObjectStorage)(nil))
+var _ = crud.CRUDFacade((*FileObjectStorage)(nil))
 
 func (f *FileObjectStorage) Read(ctx context.Context, secCtx *pkgctx.SecurityContext, id string) (map[string]any, error) {
 	return crud.ReadFileObject(f, ctx, secCtx, id)
@@ -206,8 +206,6 @@ var ArrayContainsAll = crud.ArrayContainsAll
 var ArrayContainsAny = crud.ArrayContainsAny
 var ParseTimestampForFilter = crud.ParseTimestampForFilter
 var IsDateSemanticType = crud.IsDateSemanticType
-var parseTimestampForFilter = crud.ParseTimestampForFilter
-var isDateSemanticType = crud.IsDateSemanticType
 var SortParsedObjectsSlice = crud.SortParsedObjectsSlice
 var SortObjects = crud.SortObjects
 var GroupObjects = crud.GroupObjects
@@ -238,4 +236,3 @@ var ShockwaveRouterIsArmed = crud.ShockwaveRouterIsArmed
 var computeUpdatesMap = crud.ComputeUpdatesMap
 var effectiveUpdateFieldsForClassification = crud.EffectiveUpdateFieldsForClassification
 var classifyUpdateMutation = crud.ClassifyUpdateMutation
-var shockwaveRouterIsArmed = crud.ShockwaveRouterIsArmed

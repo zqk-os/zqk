@@ -325,6 +325,7 @@ func UpdateReportsIndex(reportDir, jsonPath string, report *operational.Congruen
 	if data, readErr := fileutil.ReadFile(indexPath); readErr == nil {
 		if unmarshalErr := json.Unmarshal(data, &index); unmarshalErr != nil {
 			// Best-effort index recovery
+			logging.LogSwallowedError(unmarshalErr)
 		}
 	}
 	index.Latest = &entry

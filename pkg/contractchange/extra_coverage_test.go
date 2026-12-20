@@ -13,6 +13,9 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestFingerprintAndHasDispatchEdges(t *testing.T) {
 	t.Parallel()
 	if _, err := FingerprintLifecyclePreconditions("", ""); err == nil {
@@ -40,7 +43,7 @@ func TestApplyPending_GuardsAndOtherKind(t *testing.T) {
 		t.Fatalf("%+v %v", res, err)
 	}
 	root := t.TempDir()
-	res, err = ApplyPending(nil, root, storage.NewNoopObjectStorage())
+	res, err = ApplyPending(nilContext, root, storage.NewNoopObjectStorage())
 	if err != nil || res.EventsConsumed != 0 {
 		t.Fatalf("no pending %+v %v", res, err)
 	}

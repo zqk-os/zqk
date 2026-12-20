@@ -17,9 +17,9 @@ func TestPackageStutterElimination(t *testing.T) {
 	require.NotNil(t, legacyRouter)
 
 	// 2. StorageProvider
-	var _ pipeline.StorageProvider = (pipeline.PipelineStorageProvider)(nil)
+	var _ = pipeline.StorageProvider((pipeline.PipelineStorageProvider)(nil))
 
 	// 3. Plugin
-	var _ pipeline.Plugin = (pipeline.PipelinePlugin)(nil)
+	var _ = pipeline.Plugin((pipeline.PipelinePlugin)(nil))
 	var _ pipeline.Plugin = (*pipeline.ContextHydrationPlugin)(nil)
 }

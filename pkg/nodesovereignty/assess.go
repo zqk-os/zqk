@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -411,6 +412,7 @@ func RefuseCrossRootMutate(sessionProjectRoot string) error {
 	}
 	envAbs, err := filepath.Abs(env)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	sess, err := filepath.Abs(sessionProjectRoot)

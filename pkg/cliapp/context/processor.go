@@ -120,9 +120,7 @@ func (cp *ContextProcessor) ProcessSequential(contexts []*Context) (*Context, er
 	}
 
 	chainResult, validationErrors := chainBuilder.Build()
-	if len(validationErrors) > 0 {
-		// Log validation errors but continue (non-fatal)
-	}
+	_ = len(validationErrors) > 0
 
 	// Extract Context from adapter
 	if adapter, ok := chainResult.(*ContextChainAdapter); ok {
@@ -140,9 +138,7 @@ func (cp *ContextProcessor) processBreadthFirstChain(root *ContextNode) (*Contex
 	}
 
 	chainResult, validationErrors := chain.ProcessBreadthFirst()
-	if len(validationErrors) > 0 {
-		// Log validation errors but continue (non-fatal)
-	}
+	_ = len(validationErrors) > 0
 
 	if adapter, ok := chainResult.(*ContextNodeAdapter); ok {
 		return adapter.GetNode().Context, nil

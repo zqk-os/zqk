@@ -169,10 +169,11 @@ func TestAdapter_OSAvailabilityGuardrails(t *testing.T) {
 	ld := service.NewLaunchdAdapter()
 	sd := service.NewSystemdAdapter(true)
 
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		assert.True(t, ld.IsAvailable())
 		assert.False(t, sd.IsAvailable())
-	} else if runtime.GOOS == "linux" {
+	case "linux":
 		assert.False(t, ld.IsAvailable())
 	}
 }

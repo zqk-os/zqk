@@ -278,7 +278,7 @@ const contextGatheringBudget = 10
 func groupTurns(history []ToolCallRecord) [][]ToolCallRecord {
 	var turns [][]ToolCallRecord
 	var currentTurn []ToolCallRecord
-	var lastTurn int = -1
+	var lastTurn = -1
 	for _, rec := range history {
 		if rec.Turn != lastTurn {
 			if len(currentTurn) > 0 {

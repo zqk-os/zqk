@@ -14,6 +14,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -207,6 +208,7 @@ func (e *Engine) collectCandidateFiles(cleanRoot, canonicalRoot string, opts Dis
 		targetDir := filepath.Join(cleanRoot, sub)
 		err := filepath.Walk(targetDir, func(path string, info os.FileInfo, err error) error {
 			if err != nil {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 
@@ -231,6 +233,7 @@ func (e *Engine) collectCandidateFiles(cleanRoot, canonicalRoot string, opts Dis
 
 			relPath, err := filepath.Rel(cleanRoot, path)
 			if err != nil {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 

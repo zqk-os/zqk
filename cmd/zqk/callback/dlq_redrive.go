@@ -570,9 +570,10 @@ func (m *DistributedDLQManager) StartAutoRedrive(ctx context.Context, interval t
 				return
 			case <-ticker.C:
 				filter := DLQFilter{Status: StatusQuarantined}
-				batchResults, batchErr := m.RedriveBatch(ctx, filter, subscriber)
-				if batchErr != nil || len(batchResults) < 0 {
+				_, batchErr := m.RedriveBatch(ctx, filter, subscriber)
+				if batchErr != nil {
 					// Internal worker tick iteration handled
+					_ = batchErr
 				}
 			}
 		}

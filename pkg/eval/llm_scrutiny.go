@@ -400,6 +400,7 @@ func DiscoverLogsDetailed(baseDir string, since time.Duration, includeUserLogs b
 		found := 0
 		walkFn := func(path string, info os.FileInfo, err error) error {
 			if err != nil {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 			if info.IsDir() {
@@ -491,12 +492,8 @@ func aggregateModelMetrics(interactions []LLMInteraction) map[string]*ModelRanki
 		if item.Outcome == OutcomeSyntaxErr {
 			rec.SyntaxErrors++
 		}
-		for _, errStr := range item.Errors {
-			rec.TopFailureModes = append(rec.TopFailureModes, errStr)
-		}
-		for _, vStr := range item.Violations {
-			rec.TopFailureModes = append(rec.TopFailureModes, vStr)
-		}
+		rec.TopFailureModes = append(rec.TopFailureModes, item.Errors...)
+		rec.TopFailureModes = append(rec.TopFailureModes, item.Violations...)
 	}
 	return modelMap
 }
@@ -617,14 +614,14 @@ func FormatTable(rep ScrutinyReport) string {
 	}
 	b.WriteString("\n")
 
-	b.WriteString(fmt.Sprintf("%-5s %-25s %-12s %-8s %-10s %-12s %-8s\n",
-		"RANK", "MODEL", "PROVIDER", "TOTAL", "SUCCESS", "SYNTAX-OK", "SCORE"))
+	fmt.Fprintf(&b, "%-5s %-25s %-12s %-8s %-10s %-12s %-8s\n",
+		"RANK", "MODEL", "PROVIDER", "TOTAL", "SUCCESS", "SYNTAX-OK", "SCORE")
 	b.WriteString(strings.Repeat("-", 88) + "\n")
 
 	for _, r := range rep.Rankings {
-		b.WriteString(fmt.Sprintf("#%-4d %-25s %-12s %-8d %-9.1f%% %-11.1f%% %-7.1f\n",
+		fmt.Fprintf(&b, "#%-4d %-25s %-12s %-8d %-9.1f%% %-11.1f%% %-7.1f\n",
 			r.Rank, truncateStr(r.Model, 24), r.Provider, r.TotalInteractions,
-			r.SuccessRate*100, r.SyntacticValidRate*100, r.CompositeScore))
+			r.SuccessRate*100, r.SyntacticValidRate*100, r.CompositeScore)
 	}
 	b.WriteString(strings.Repeat("-", 88) + "\n\n")
 

@@ -45,6 +45,7 @@ func (c *HighVolumeEventCache) LoadCache(projectRoot string) (bool, error) {
 		Buckets  highVolumeEventCacheV2Buckets         `json:"buckets"`
 	}
 	if err := json.Unmarshal(data, &cacheData); err != nil {
+		logging.LogSwallowedError(err)
 		return false, nil
 	}
 

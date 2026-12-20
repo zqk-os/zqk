@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/appledouble"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -450,6 +450,7 @@ func newConsoleColors() ConsoleColors {
 func walkYAMLFiles(dir string, fn func(path string, info fileutil.FileInfo) error) error {
 	return filepath.Walk(dir, func(path string, info fileutil.FileInfo, err error) error {
 		if err != nil || info == nil || info.IsDir() || appledouble.SkipPathInTreeWalk(path) {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if fileutil.IsYAMLPath(strings.ToLower(path)) {

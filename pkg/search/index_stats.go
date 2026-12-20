@@ -12,6 +12,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -137,6 +138,7 @@ func ComputePolyglotIndexStats(ctx context.Context, root string, opts PolyglotIn
 
 		data, readErr := fileutil.ReadFile(path)
 		if readErr != nil || IsBinary(data) {
+			logging.LogSwallowedError(readErr)
 			return nil
 		}
 
@@ -190,6 +192,7 @@ func ComputePolyglotIndexStats(ctx context.Context, root string, opts PolyglotIn
 				return ctxErr
 			}
 			if entryErr != nil {
+				logging.LogSwallowedError(entryErr)
 				return nil
 			}
 			if d.IsDir() {

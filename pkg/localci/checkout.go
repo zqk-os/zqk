@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqktime"
@@ -257,6 +258,7 @@ func pruneOldTars(archives string, keep int) error {
 	}
 	entries, err := fileutil.ReadDir(archives)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	type item struct {

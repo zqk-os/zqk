@@ -191,7 +191,7 @@ func walkStaticCommands(command *cobra.Command, parentPath string, commands map[
 	path := command.Name()
 	if parentPath != "" {
 		path = parentPath + " " + command.Name()
-	} else if command.HasParent() == false {
+	} else if !command.HasParent() {
 		path = ""
 	}
 	if path != "" {

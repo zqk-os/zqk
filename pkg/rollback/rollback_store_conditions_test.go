@@ -74,7 +74,7 @@ func TestCycle202_SnapshotObjectStates_NilContextAndErrors(t *testing.T) {
 	}
 
 	// 1. ctx == nil branch
-	states, err := SnapshotObjectStates(nil, mock, []ObjectRef{{Kind: "backlog_item", ID: "item-1"}})
+	states, err := SnapshotObjectStates(nilContext, mock, []ObjectRef{{Kind: "backlog_item", ID: "item-1"}})
 	if err != nil {
 		t.Fatalf("unexpected error with nil context: %v", err)
 	}
@@ -691,7 +691,7 @@ func TestCycle202_Apply_ComprehensivePathways(t *testing.T) {
 			return nil
 		},
 	}
-	err = Apply(nil, tmpDir, "rb-apply-target", successMock)
+	err = Apply(nilContext, tmpDir, "rb-apply-target", successMock)
 	if err != nil {
 		t.Fatalf("Apply with nil context failed: %v", err)
 	}
@@ -762,7 +762,7 @@ func TestCycle202_ApplyReconstruct_ComprehensivePathways(t *testing.T) {
 			return nil, nil
 		},
 	}
-	err = ApplyReconstruct(nil, tmpDir, targetTime, []ObjectRef{{Kind: "goal", ID: "G-missing"}}, notFoundMock, nil)
+	err = ApplyReconstruct(nilContext, tmpDir, targetTime, []ObjectRef{{Kind: "goal", ID: "G-missing"}}, notFoundMock, nil)
 	if err == nil {
 		t.Fatal("expected error when Read returns nil, got nil")
 	}
@@ -830,7 +830,7 @@ func testApplyReconstructSuccess(t *testing.T, tmpDir string, targetTime time.Ti
 		{Kind: "requirement", ID: "R-1"},
 	}
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	err := ApplyReconstruct(nil, tmpDir, targetTime, refs, successMock, logger)
+	err := ApplyReconstruct(nilContext, tmpDir, targetTime, refs, successMock, logger)
 	if err != nil {
 		t.Fatalf("ApplyReconstruct success flow failed: %v", err)
 	}

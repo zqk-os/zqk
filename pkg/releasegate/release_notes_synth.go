@@ -337,12 +337,8 @@ func SynthesizeReleaseNotes(opts ReleaseNotesSynthOptions) (*ReleaseNotesDraft, 
 		}
 		entry := ParseReleaseNotesCommit(c)
 		byCategory[entry.Category] = append(byCategory[entry.Category], entry)
-		for _, pr := range entry.PRNumbers {
-			allPRTexts = append(allPRTexts, pr)
-		}
-		for _, bli := range entry.BLIIDs {
-			allBLITexts = append(allBLITexts, bli)
-		}
+		allPRTexts = append(allPRTexts, entry.PRNumbers...)
+		allBLITexts = append(allBLITexts, entry.BLIIDs...)
 	}
 
 	sections := make([]ReleaseNotesSection, 0, len(orderedCategories))

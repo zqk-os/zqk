@@ -5,6 +5,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
@@ -68,6 +69,7 @@ func LoadValidationTierConfig(configPath string) (*ValidationTierConfig, error) 
 		return parseValidationTierConfigFile(configPath), nil
 	})
 	if err != nil || cfg == nil {
+		logging.LogSwallowedError(err)
 		return DefaultValidationTierConfig(), nil
 	}
 	return cloneValidationTierConfig(cfg), nil

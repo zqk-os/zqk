@@ -1,6 +1,7 @@
 package congruence
 
 import (
+	"context"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -10,8 +11,11 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestRunnerAndGather_NilAndBoundaryGuards(t *testing.T) {
-	if _, err := RunCongruence(nil, t.TempDir(), nil, nil, Options{}); err == nil {
+	if _, err := RunCongruence(nilContext, t.TempDir(), nil, nil, Options{}); err == nil {
 		t.Fatal("expected error for nil ctx in RunCongruence")
 	}
 	if _, err := RunCongruence(t.Context(), "   ", nil, nil, Options{}); err == nil {
@@ -19,9 +23,9 @@ func TestRunnerAndGather_NilAndBoundaryGuards(t *testing.T) {
 	}
 
 	// Nil report and nil ctx must not panic.
-	EmitCongruenceAlertEvent(nil, t.TempDir(), nil, nil, nil)
+	EmitCongruenceAlertEvent(nilContext, t.TempDir(), nil, nil, nil)
 
-	if counts := GatherObjectCountByKindForReport(nil, "   ", nil, false); counts != nil {
+	if counts := GatherObjectCountByKindForReport(nilContext, "   ", nil, false); counts != nil {
 		t.Fatalf("expected nil counts for blank projectRoot, got %v", counts)
 	}
 

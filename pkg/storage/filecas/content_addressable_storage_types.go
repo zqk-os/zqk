@@ -906,6 +906,7 @@ func (cas *ContentAddressableStorage) populateIndexFromDirScan() error {
 		return nil
 	}
 	if _, err := fileutil.Stat(cas.kindDir); err != nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 

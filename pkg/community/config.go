@@ -28,10 +28,8 @@ type ConfigOverlayEngine struct {
 // NewConfigOverlayEngine initializes an engine with optional default settings.
 func NewConfigOverlayEngine(defaultSettings map[string]interface{}) *ConfigOverlayEngine {
 	base := make(map[string]interface{})
-	if defaultSettings != nil {
-		for k, v := range defaultSettings {
-			base[k] = v
-		}
+	for k, v := range defaultSettings {
+		base[k] = v
 	}
 	return &ConfigOverlayEngine{
 		base:     base,

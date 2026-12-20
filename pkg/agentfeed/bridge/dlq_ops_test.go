@@ -334,7 +334,7 @@ func TestReplayDLQ_DryRunAndAtomicRewrite(t *testing.T) {
 	}
 
 	// 2. Live replay for slack only: EVT-OK succeeds, EVT-FAIL stays with incremented attempts & redacted error, EVT-TEAMS untouched.
-	res, err := ReplayDLQ(nil, DLQReplayOptions{
+	res, err := ReplayDLQ(nilContext, DLQReplayOptions{
 		DLQPath:  dlqPath,
 		Channel:  ChannelSlack,
 		DryRun:   false,

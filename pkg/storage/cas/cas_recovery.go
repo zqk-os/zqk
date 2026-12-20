@@ -123,6 +123,7 @@ func RecoverCASObject(
 	if err != nil {
 		// Object not in index - nothing to recover
 		result.Message = ConstStreamObjectNotInCasIndex
+		logging.LogSwallowedError(err)
 		return result, nil
 	}
 

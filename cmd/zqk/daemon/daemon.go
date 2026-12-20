@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/cmd/zqk/ambient"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -148,14 +148,6 @@ func filterDaemonStatuses(statuses []overseer.DaemonStatus, opts statusFilterOpt
 	return filtered
 }
 
-func buildStatusPayload(projectRoot string, overseerRunning bool, statuses []overseer.DaemonStatus, currentBin overseer.BinaryFingerprint, opts statusFilterOptions) map[string]any {
-	state := overseer.OverseerStateStopped
-	if overseerRunning {
-		state = overseer.OverseerStateRunning
-	}
-	return buildStatusPayloadFromProbe(projectRoot, overseer.OverseerProbeResult{State: state}, statuses, currentBin, opts)
-}
-
 func buildStatusPayloadFromProbe(projectRoot string, probe overseer.OverseerProbeResult, statuses []overseer.DaemonStatus, currentBin overseer.BinaryFingerprint, opts statusFilterOptions) map[string]any {
 	unverifiable := probe.State == overseer.OverseerStateUnverifiable
 	for i := range statuses {
@@ -271,14 +263,6 @@ func resolveDaemonStatuses(cmd *cobra.Command, args []string) (string, overseer.
 	}
 
 	return projectRoot, probe, statuses, nil
-}
-
-func evaluateStrictDaemonHealth(overseerRunning bool, statuses []overseer.DaemonStatus) error {
-	state := overseer.OverseerStateStopped
-	if overseerRunning {
-		state = overseer.OverseerStateRunning
-	}
-	return evaluateStrictDaemonHealthFromProbe(overseer.OverseerProbeResult{State: state}, statuses)
 }
 
 func evaluateStrictDaemonHealthFromProbe(probe overseer.OverseerProbeResult, statuses []overseer.DaemonStatus) error {

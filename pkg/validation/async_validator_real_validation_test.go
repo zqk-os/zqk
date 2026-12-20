@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/datacell"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
@@ -54,6 +55,7 @@ func TestAsyncValidator_RealValidation_ReproducesHang(t *testing.T) {
 			_, readErr := fileutil.ReadFile(registryFile)
 			if readErr != nil {
 				// Ignore read errors for test
+				logging.LogSwallowedError(readErr)
 			}
 		}
 

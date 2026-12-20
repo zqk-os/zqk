@@ -310,7 +310,7 @@ func (saf *SpecBasedAutoFixer) attemptFixes(
 			continue
 		}
 
-		fixedValue, msg, skip := strategy.tryFix()
+		fixedValue, msg, _ := strategy.tryFix()
 		if fixedValue != nil {
 			strPtr, strPtrOk := fixedValue.(*string)
 			if strPtrOk && strPtr == nil {
@@ -322,8 +322,6 @@ func (saf *SpecBasedAutoFixer) attemptFixes(
 				objMap[fieldName] = fixedValue
 			}).Run()
 			return true, msg
-		} else if skip {
-			continue
 		}
 	}
 

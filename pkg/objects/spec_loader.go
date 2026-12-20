@@ -71,12 +71,6 @@ func SpecResolvedFieldsMissing(spec *Spec) bool {
 	return spec == nil || spec.ResolvedFields == nil
 }
 
-// cachedSpec stores a spec with its file modification time for staleness detection
-type cachedSpec struct {
-	spec  *Spec
-	mtime time.Time // File modification time when cached
-}
-
 // VersionedBuilderRegistryInterface allows SpecLoader to use versioned builders without import cycles
 // This interface should be implemented by pkg/specbuilder/builders.VersionedBuilderRegistry
 type VersionedBuilderRegistryInterface interface {
@@ -96,12 +90,6 @@ type SpecBuilderInterface interface {
 // builderRegistryHolder wraps the versioned registry for atomic.Pointer (atomic stores need a concrete type).
 type builderRegistryHolder struct {
 	reg VersionedBuilderRegistryInterface
-}
-
-// fileContentEntry holds raw file bytes and mtime for staleness detection
-type fileContentEntry struct {
-	data  []byte
-	mtime time.Time
 }
 
 // specShard represents a shard of the spec cache
@@ -734,10 +722,8 @@ func (sl *SpecLoader) LoadSpecByVersion(ontology, instanceVersion string) (*Spec
 		latestVersion, latestErr := registry.GetLatestVersion(ontology)
 		if latestErr == nil && latestVersion != builderVersion {
 			builder, err = registry.GetBuilder(ontology, latestVersion)
-			if err == nil {
-				// Successfully loaded using latest version
-				// Builder version and instance schema_version can differ (builder v1_0_0 can generate schema_version 2.0.0)
-			}
+			// Successfully loaded using latest version
+			// Builder version and instance schema_version can differ (builder v1_0_0 can generate schema_version 2.0.0)
 		}
 		if err != nil {
 			// Fallback: if builder is not compiled into the registry, load spec from YAML file

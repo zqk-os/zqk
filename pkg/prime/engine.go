@@ -15,6 +15,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/search"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -441,6 +442,7 @@ func hasTrackedFileModifications(before, after string) bool {
 func verifyNoOrphanedStateOutsideZqk(root string) error {
 	entries, err := fileutil.ReadDir(root)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	for _, entry := range entries {

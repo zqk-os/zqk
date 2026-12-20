@@ -11,6 +11,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 // mockHolon implements Holon for unit verification.
 type mockHolon struct {
 	mu          sync.Mutex
@@ -83,7 +86,7 @@ func (m *mockHolon) Status() HolonStatus {
 
 func setupSupervisorWithHolon(t *testing.T, id string) (*HolonSupervisor, *mockHolon) {
 	t.Helper()
-	sup := NewHolonSupervisor(nil)
+	sup := NewHolonSupervisor(nilContext)
 	h := newMockHolon(id, "intent-pipeline")
 	if err := sup.Register(h); err != nil {
 		t.Fatalf("unexpected registration failure: %v", err)
@@ -158,7 +161,7 @@ func TestHolonSupervisor_NegativeRegistration(t *testing.T) {
 }
 
 func TestHolonSupervisor_PanicRecovery(t *testing.T) {
-	sup := NewHolonSupervisor(nil)
+	sup := NewHolonSupervisor(nilContext)
 	panicky := newMockHolon("panicky-holon", "amygdala")
 	panicky.startFn = func(ctx context.Context) error {
 		panic("simulated fatal holon panic")
@@ -182,7 +185,7 @@ func TestHolonSupervisor_PanicRecovery(t *testing.T) {
 }
 
 func TestHolonSupervisor_ConcurrentAccess(t *testing.T) {
-	sup := NewHolonSupervisor(nil)
+	sup := NewHolonSupervisor(nilContext)
 	var wg sync.WaitGroup
 	var registered atomic.Int64
 
@@ -247,7 +250,7 @@ func TestHolonSupervisor_StartAlreadyRunningAndStoppedSupervisor(t *testing.T) {
 }
 
 func TestHolonSupervisor_StopFailurePropagation(t *testing.T) {
-	sup := NewHolonSupervisor(nil)
+	sup := NewHolonSupervisor(nilContext)
 	failing := newMockHolon("failing-holon", "cerebellum")
 	failing.stopFn = func() error {
 		return errors.New("underlying holon failed to unmount")

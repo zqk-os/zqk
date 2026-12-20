@@ -170,7 +170,7 @@ func (o *ObserverContext) GeneratePromptSectionCensus() string {
 
 	for _, file := range files {
 		fileEntities := grouped[file]
-		sb.WriteString(fmt.Sprintf("### File: `%s`\n", file))
+		fmt.Fprintf(&sb, "### File: `%s`\n", file)
 		for _, entity := range fileEntities {
 			complexityStr := ""
 			if entity.Complexity > 0 {
@@ -179,7 +179,7 @@ func (o *ObserverContext) GeneratePromptSectionCensus() string {
 					complexityStr += " ⚠️ HIGH COMPLEXITY"
 				}
 			}
-			sb.WriteString(fmt.Sprintf("- **%s** (`%s`): `%s` %s\n", entity.Name, entity.Kind, entity.Signature, complexityStr))
+			fmt.Fprintf(&sb, "- **%s** (`%s`): `%s` %s\n", entity.Name, entity.Kind, entity.Signature, complexityStr)
 		}
 		sb.WriteString("\n")
 	}

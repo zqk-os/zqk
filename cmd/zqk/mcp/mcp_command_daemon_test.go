@@ -513,6 +513,7 @@ func TestCycle118_SuperviseCmd_StopWithAlivePIDs(t *testing.T) {
 			killErr := child.Process.Kill()
 			if killErr != nil {
 				// Process was already killed by supervise stop
+				logging.LogSwallowedError(killErr)
 			}
 		}
 	}()

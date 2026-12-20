@@ -12,7 +12,7 @@ import (
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/config"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -141,10 +141,6 @@ func outputGroupedTable(out io.Writer, cmd *cobra.Command, result *storage.Query
 	writeHiddenOutsideScopeFooter(out, result.Meta)
 }
 
-// defaultMaxTableRows caps table output to avoid very slow terminal rendering (e.g. 772 rows ~300s).
-// Override with ZQK_TABLE_MAX_ROWS (0 = no cap). Full data via --format json.
-const defaultMaxTableRows = 100
-
 func getMaxTableRows() int {
 	return config.StorageTableMaxRows().OrDefault(100)
 }
@@ -208,9 +204,9 @@ func outputGroupHeader(out io.Writer, result *storage.QueryResult, groupKey stri
 
 	header := color.New(color.FgCyan, color.Bold).Sprintf("Group: %s", groupKey)
 	when.When(func() bool { return totalInGroup > shownCount }).Then(func() {
-		fmt.Fprint(out, fmt.Sprintf("%s %s\n", header, color.New(color.FgHiBlack).Sprintf("(%d shown of %d total)", shownCount, totalInGroup)))
+		fmt.Fprintf(out, "%s %s\n", header, color.New(color.FgHiBlack).Sprintf("(%d shown of %d total)", shownCount, totalInGroup))
 	}).OrElse(func() {
-		fmt.Fprint(out, fmt.Sprintf("%s %s\n", header, color.New(color.FgHiBlack).Sprintf("(%d items)", shownCount)))
+		fmt.Fprintf(out, "%s %s\n", header, color.New(color.FgHiBlack).Sprintf("(%d items)", shownCount))
 	}).Run()
 }
 

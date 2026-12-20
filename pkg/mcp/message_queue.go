@@ -235,10 +235,7 @@ func (q *MessageQueue) writerLoop() {
 				// Double flushing is redundant and could potentially cause timing issues
 				// The flush in transport.WriteMessage ensures each message is sent atomically
 				// Only flush if using periodic flush interval (for batching)
-				if q.config.FlushInterval > 0 {
-					// Periodic flush will be handled by flushTickerC case
-					// No need to flush here
-				}
+				_ = q.config.FlushInterval > 0
 
 				// Update metrics
 				q.updateMetrics()

@@ -307,7 +307,7 @@ func TestDSIAMigrationUtility_Comprehensive(t *testing.T) {
 	badHashHex := "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 	badHashFile := filepath.Join(backlogDir, badHashHex+".yaml")
 	_ = fileutil.WriteFile(badHashFile, []byte(":\n  invalid"), paths.FilePerm644)
-	migrated, errs = util.MigrateKindToDSIA(ctx, secCtx, "backlog_item", false)
+	_, errs = util.MigrateKindToDSIA(ctx, secCtx, "backlog_item", false)
 	if len(errs) == 0 {
 		t.Errorf("expected error from malformed hash file in MigrateKindToDSIA")
 	}
@@ -371,9 +371,8 @@ func TestVerifyHashAndPromoteObjectSpec(t *testing.T) {
 	}
 
 	// Test isNotFoundErr
-	if !isNotFoundErr(os.ErrNotExist) {
-		// depends on error string
-	}
+	// depends on error string
+	isNotFoundErr(os.ErrNotExist)
 	if isNotFoundErr(nil) {
 		t.Errorf("isNotFoundErr(nil) should be false")
 	}

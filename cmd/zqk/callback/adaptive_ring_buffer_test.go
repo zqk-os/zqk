@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 func TestAdaptiveRingBufferQueue_DropOldest(t *testing.T) {
@@ -217,6 +218,7 @@ func TestResilientSubscriber_WatermarkBackpressureIntegration(t *testing.T) {
 			defer wg.Done()
 			if notifyErr := resilient.Notify(context.Background(), &CallbackEntry{JobID: "fill"}); notifyErr != nil {
 				// Backpressure concurrency/watermark rejection is valid under saturation
+				logging.LogSwallowedError(notifyErr)
 			}
 		})
 	}
@@ -266,6 +268,7 @@ func TestResilientSubscriber_DropOldestBurstSkew(t *testing.T) {
 			defer wg.Done()
 			if notifyErr := resilient.Notify(context.Background(), &CallbackEntry{Timestamp: time.Now()}); notifyErr != nil {
 				// Backpressure concurrency/watermark rejection is valid under burst saturation
+				logging.LogSwallowedError(notifyErr)
 			}
 		})
 	}

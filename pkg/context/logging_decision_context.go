@@ -121,10 +121,8 @@ func (ldc *LoggingDecisionContext) ShouldLog(level int, component, operation str
 	}
 
 	// Check security context for sensitive operations
-	if ldc.SecurityCtx != nil {
-		// Check if this is a sensitive operation that requires specific permissions
-		// This is a placeholder - actual implementation would check permissions
-	}
+	// Check if this is a sensitive operation that requires specific permissions
+	// This is a placeholder - actual implementation would check permissions
 
 	return true
 }

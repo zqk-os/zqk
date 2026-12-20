@@ -17,6 +17,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/nildecode"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -1515,6 +1516,7 @@ func createTestObject(kind, id string, kindFields *objects.KindFields, index int
 		setKindSpecificFieldsForCLI(obj, kind, index)
 		if err := normalizeObjectValues(obj, kindFields); err != nil {
 			// Log error but don't fail - normalization is best effort
+			logging.LogSwallowedError(err)
 		}
 		return obj
 	}
@@ -1527,6 +1529,7 @@ func createTestObject(kind, id string, kindFields *objects.KindFields, index int
 	if err := normalizeObjectValues(instance, kindFields); err != nil {
 		// Log error but don't fail - normalization is best effort
 		// The validation will catch type mismatches if normalization fails
+		logging.LogSwallowedError(err)
 	}
 
 	return instance

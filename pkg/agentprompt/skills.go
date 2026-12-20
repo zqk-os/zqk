@@ -464,12 +464,12 @@ func (s *SkillEnforcement) GeneratePromptSectionRefs() string {
 		id, _ := skillObj[objects.FieldKeyID].(string)
 		summary, _ := skillObj[objects.FieldKeyInstructionsSummary].(string)
 		packPath := resolveSkillPackDisplayPath(skillObj)
-		sb.WriteString(fmt.Sprintf("- `%s` — %s\n", id, title))
+		fmt.Fprintf(&sb, "- `%s` — %s\n", id, title)
 		if packPath != "" {
-			sb.WriteString(fmt.Sprintf("  - path: `%s`\n", packPath))
+			fmt.Fprintf(&sb, "  - path: `%s`\n", packPath)
 		}
 		if summary != "" {
-			sb.WriteString(fmt.Sprintf("  - summary: %s\n", summary))
+			fmt.Fprintf(&sb, "  - summary: %s\n", summary)
 		}
 	}
 	sb.WriteString("\n")
@@ -499,12 +499,12 @@ func (s *SkillEnforcement) GeneratePromptSectionWithLinkedBodies(maxLinkedRunes 
 		packPath := resolveSkillPackDisplayPath(skillObj)
 
 		if s.LinkedSkillIDs[id] {
-			sb.WriteString(fmt.Sprintf("### %s (`%s`) [Linked Skill]\n", title, id))
+			fmt.Fprintf(&sb, "### %s (`%s`) [Linked Skill]\n", title, id)
 			if packPath != "" {
-				sb.WriteString(fmt.Sprintf("- **Pack Path**: `%s`\n", packPath))
+				fmt.Fprintf(&sb, "- **Pack Path**: `%s`\n", packPath)
 			}
 			if summary != "" {
-				sb.WriteString(fmt.Sprintf("- **Summary**: %s\n", summary))
+				fmt.Fprintf(&sb, "- **Summary**: %s\n", summary)
 			}
 			if trimmed := strings.TrimSpace(instr); trimmed != "" {
 				sb.WriteString("\n")
@@ -516,12 +516,12 @@ func (s *SkillEnforcement) GeneratePromptSectionWithLinkedBodies(maxLinkedRunes 
 			continue
 		}
 
-		sb.WriteString(fmt.Sprintf("- `%s` — %s\n", id, title))
+		fmt.Fprintf(&sb, "- `%s` — %s\n", id, title)
 		if packPath != "" {
-			sb.WriteString(fmt.Sprintf("  - path: `%s`\n", packPath))
+			fmt.Fprintf(&sb, "  - path: `%s`\n", packPath)
 		}
 		if summary != "" {
-			sb.WriteString(fmt.Sprintf("  - summary: %s\n", summary))
+			fmt.Fprintf(&sb, "  - summary: %s\n", summary)
 		}
 	}
 	sb.WriteString("\n")
@@ -603,15 +603,15 @@ func (s *SkillEnforcement) GeneratePromptSectionOpts(maxInstrRunes int) string {
 		instr, _ := skill[objects.FieldKeyInstructions].(string)
 		path, _ := skill[objects.FieldKeyFilePath].(string)
 
-		sb.WriteString(fmt.Sprintf("### %s (%s)\n", title, id))
+		fmt.Fprintf(&sb, "### %s (%s)\n", title, id)
 		if path != "" {
-			sb.WriteString(fmt.Sprintf("- **Location**: `%s`\n", path))
+			fmt.Fprintf(&sb, "- **Location**: `%s`\n", path)
 		}
 		if summary != "" {
-			sb.WriteString(fmt.Sprintf("- **Summary**: %s\n", summary))
+			fmt.Fprintf(&sb, "- **Summary**: %s\n", summary)
 		}
 		if desc != "" {
-			sb.WriteString(fmt.Sprintf("- **Focus**: %s\n", desc))
+			fmt.Fprintf(&sb, "- **Focus**: %s\n", desc)
 		}
 		if instr != "" {
 			sb.WriteString("\n#### Mandates\n\n")

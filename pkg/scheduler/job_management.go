@@ -575,11 +575,12 @@ func (s *Scheduler) unscheduleAllJobs() map[string]*ScheduledJob {
 // When deferredImmediate is non-nil, immediate jobs that would call submitTriggeredJob are
 // appended there instead so the caller can flush after releasing jobsMu (F-CONC-010).
 func (s *Scheduler) tryScheduleJob(result map[string]any, h hydratedJob, reload bool, deferredImmediate *[]triggeredJobWork) (*ScheduledJob, error) {
-	if h.err != nil {
+	if hydrateErr := h.err; hydrateErr != nil {
 		jobID, _ := result[objects.FieldKeyID].(string)
 		SchedulerJobManagementLog(s.logger).Warn(LogEventSchedulerJobMgmtFailedToHydrateJob).
 			WithFields(jobLogFieldsByIDAndErr(jobID, h.err)...).
 			Log()
+		logging.LogSwallowedError(hydrateErr)
 		return nil, nil
 	}
 	job := h.job

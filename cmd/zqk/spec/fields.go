@@ -9,7 +9,7 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 )
 
 // NewSpecFieldsCmd creates the "spec fields" subcommand.
@@ -109,7 +109,7 @@ func runSpecFields(cmd *cobra.Command, args []string) error {
 
 		// Table format
 		var buf strings.Builder
-		buf.WriteString(fmt.Sprintf("Fields for %s (%d fields)\n", spec.Ontology, len(items)))
+		fmt.Fprintf(&buf, "Fields for %s (%d fields)\n", spec.Ontology, len(items))
 		buf.WriteString(strings.Repeat("=", len(spec.Ontology)+25) + "\n\n")
 
 		colName := "FIELD"
@@ -140,15 +140,14 @@ func runSpecFields(cmd *cobra.Command, args []string) error {
 		}
 
 		formatStr := fmt.Sprintf("%%-%ds  %%-%ds  %%-3s  %%-%ds  %%-%ds  %%s\n", maxName, maxType, maxSem, maxPerm)
-		buf.WriteString(fmt.Sprintf(formatStr, colName, colType, colReq, colSem, colPerm, colPurpose))
-		buf.WriteString(fmt.Sprintf(formatStr,
+		fmt.Fprintf(&buf, formatStr, colName, colType, colReq, colSem, colPerm, colPurpose)
+		fmt.Fprintf(&buf, formatStr,
 			strings.Repeat("-", maxName),
 			strings.Repeat("-", maxType),
 			"---",
 			strings.Repeat("-", maxSem),
 			strings.Repeat("-", maxPerm),
-			strings.Repeat("-", 30),
-		))
+			strings.Repeat("-", 30))
 
 		for _, it := range items {
 			reqStr := "no"
@@ -159,7 +158,7 @@ func runSpecFields(cmd *cobra.Command, args []string) error {
 			if runes := []rune(pSummary); len(runes) > 60 {
 				pSummary = string(runes[:57]) + "..."
 			}
-			buf.WriteString(fmt.Sprintf(formatStr, it.Name, it.Type, reqStr, it.SemanticType, it.Permissions, pSummary))
+			fmt.Fprintf(&buf, formatStr, it.Name, it.Type, reqStr, it.SemanticType, it.Permissions, pSummary)
 		}
 
 		return cli.WriteOutput(cmd, []byte(buf.String()))

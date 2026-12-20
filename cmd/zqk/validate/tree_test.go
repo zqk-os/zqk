@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -160,9 +160,10 @@ func TestTreeResolver_Resolve(t *testing.T) {
 
 	var goalNode, orphanNode *TreeNode
 	for _, child := range rootNode.Children {
-		if child.ID == "GOAL-1" {
+		switch child.ID {
+		case "GOAL-1":
 			goalNode = child
-		} else if child.ID == "BLI-orphan" {
+		case "BLI-orphan":
 			orphanNode = child
 		}
 	}

@@ -297,9 +297,7 @@ func TestActionsLockAndWorkflowSHAPinning(t *testing.T) {
 			assert.Positive(t, dep.OwnerID, "%s: action %q owner_id must be positive", wfKey, action)
 			assert.Positive(t, dep.RepoID, "%s: action %q repo_id must be positive", wfKey, action)
 
-			for _, transitive := range dep.Uses {
-				pending = append(pending, transitive)
-			}
+			pending = append(pending, dep.Uses...)
 		}
 	}
 

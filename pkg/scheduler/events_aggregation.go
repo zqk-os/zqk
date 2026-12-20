@@ -173,13 +173,14 @@ func AggregateEventsFromTSDB(provider any) (*SchedulerMetricsSummary, int, error
 		st := jobStats[jobID]
 		ts := pt.Timestamp.Format(time.RFC3339)
 
-		if status == "success" {
+		switch status {
+		case "success":
 			st.Completed++
 			if d, ok := pt.Fields[objects.FieldKeyDurationSeconds].(float64); ok {
 				st.TotalDurationSec += d
 			}
 			st.LastCompletedISO = ts
-		} else if status == "failed" {
+		case "failed":
 			st.Failed++
 			st.LastFailedISO = ts
 		}

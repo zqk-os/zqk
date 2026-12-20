@@ -266,6 +266,7 @@ func (v *IDValidator) loadPatternsFromSpecsUnlocked(specsDir string) (map[string
 
 	err := filepath.Walk(specsDir, func(path string, info fileutil.FileInfo, walkErr error) error {
 		if walkErr != nil || info == nil {
+			logging.LogSwallowedError(walkErr)
 			return nil
 		}
 		if info.IsDir() || (!strings.HasSuffix(info.Name(), ".yaml") && !strings.HasSuffix(info.Name(), ".yml")) {

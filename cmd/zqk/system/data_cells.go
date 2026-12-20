@@ -14,7 +14,7 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/datacellregistry"
@@ -453,9 +453,7 @@ func loadAgentFeedBindingsSummary(ctx context.Context, projectRoot string) *agen
 	var err error
 	if storagpkg.IsTestOrTempProjectRoot(projectRoot) {
 		sp, err = storagpkg.NewFileObjectStorageForTest(projectRoot)
-		if sp != nil {
-			defer func() { _ = sp.Shutdown(context.Background()) }() // Background: request-or-shutdown derived
-		}
+		defer func() { _ = sp.Shutdown(context.Background()) }() // Background: request-or-shutdown derived
 	} else {
 		var factory *storagpkg.StorageFactory
 		factory, err = storagpkg.NewStorageFactory(ctx, projectRoot)

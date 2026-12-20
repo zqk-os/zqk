@@ -15,7 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentprompt"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/interactionpolicy"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -32,8 +32,6 @@ import (
 )
 
 const whatsNextSchema = "zqk_whats_next_v1"
-
-const measureSubprocessTimeout = 120 * time.Second
 
 // whatsNextOut is the zqk_whats_next_v1 composite document.
 type whatsNextOut struct {
@@ -510,9 +508,9 @@ func runWhatsNextSyncSweep(cmd *cobra.Command, args []string, proc *cli.Processo
 					desc := koi.GetString(step, objects.FieldKeyDescription)
 					status := koi.Status(step)
 					cmd := koi.GetString(step, objects.FieldKeyCommand)
-					stepsStr.WriteString(fmt.Sprintf("- **%s** [%s]: %s\n", title, status, desc))
+					fmt.Fprintf(&stepsStr, "- **%s** [%s]: %s\n", title, status, desc)
 					if cmd != "" {
-						stepsStr.WriteString(fmt.Sprintf("  Command: `%s`\n", cmd))
+						fmt.Fprintf(&stepsStr, "  Command: `%s`\n", cmd)
 					}
 				}
 			}
@@ -1287,7 +1285,7 @@ func formatWhatsNextTable(out whatsNextOut) string {
 			fmt.Fprintf(&b, "  %s: %d\n", st, n)
 		}
 	}
-	b.WriteString(fmt.Sprintf("Convergence sessions (active/paused): %d\n", len(out.ConvergenceSessionsActive)))
+	fmt.Fprintf(&b, "Convergence sessions (active/paused): %d\n", len(out.ConvergenceSessionsActive))
 	for _, row := range out.ConvergenceSessionsActive {
 		fmt.Fprintf(&b, "  - %s :: %s [%s] %s\n", row.ID, row.Title, row.Status, row.CurrentPhase)
 	}
@@ -1304,19 +1302,18 @@ func formatWhatsNextTable(out whatsNextOut) string {
 	if len(out.ObserverTips) > 0 {
 		b.WriteString("\nObserver Recommendations:\n")
 		for _, tip := range out.ObserverTips {
-			b.WriteString(fmt.Sprintf("  * %s\n", tip))
+			fmt.Fprintf(&b, "  * %s\n", tip)
 		}
 	}
 	if out.SearchCompliance != nil {
 		s := out.SearchCompliance.Summary
-		b.WriteString(fmt.Sprintf("\nSearch Compliance (%s): %.1f%% (%d/%d zgrep, %d raw, ~%d tokens saved)\n",
+		fmt.Fprintf(&b, "\nSearch Compliance (%s): %.1f%% (%d/%d zgrep, %d raw, ~%d tokens saved)\n",
 			out.SearchCompliance.Window,
 			s.ComplianceRatioPct,
 			s.ZgrepCompliantCount,
 			s.TotalSearchInvocations,
 			s.RawSearchNonCompliantCount,
-			s.EstimatedTokensSaved,
-		))
+			s.EstimatedTokensSaved)
 	}
 	if out.LLMSpend != nil {
 		b.WriteString(formatWhatsNextLLMSpendLine(out.LLMSpend))
@@ -1324,7 +1321,7 @@ func formatWhatsNextTable(out whatsNextOut) string {
 	if len(out.StreamAdvisories) > 0 {
 		b.WriteString("\nStream Advisories:\n")
 		for _, adv := range out.StreamAdvisories {
-			b.WriteString(fmt.Sprintf("  * [%s] (%dx) %s — %s\n", adv.PatternID, adv.Occurrences, adv.RecommendedCommand, adv.Why))
+			fmt.Fprintf(&b, "  * [%s] (%dx) %s — %s\n", adv.PatternID, adv.Occurrences, adv.RecommendedCommand, adv.Why)
 		}
 	}
 	if out.KernelAmbience != nil && out.KernelAmbience.StewardFocus != "" {
@@ -1336,13 +1333,13 @@ func formatWhatsNextTable(out whatsNextOut) string {
 		b.WriteString("\nPrecondition & Hygiene Auto-Remedy:\n")
 		for _, o := range out.RemedyReport.Outcomes {
 			if o.Applied {
-				b.WriteString(fmt.Sprintf("  ✓ %s: %s\n", o.Plan.Title, o.Detail))
+				fmt.Fprintf(&b, "  ✓ %s: %s\n", o.Plan.Title, o.Detail)
 			}
 		}
 	} else if len(out.RemedyRecipes) > 0 {
 		b.WriteString("\nDeterministic Remedy Recipes:\n")
 		for _, r := range out.RemedyRecipes {
-			b.WriteString(fmt.Sprintf("  • %s\n", r))
+			fmt.Fprintf(&b, "  • %s\n", r)
 		}
 	}
 	if out.FillItem != nil && out.FillItem.CommandHint != "" {

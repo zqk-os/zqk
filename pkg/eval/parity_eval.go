@@ -973,6 +973,7 @@ func LoadParityGateRecord(projectRoot, objectID string) (*ParityGateRecord, erro
 	}
 	targetPath := ParityGateRecordPath(projectRoot, objectID)
 	if _, err := fileutil.Stat(targetPath); err != nil {
+		logging.LogSwallowedError(err)
 		return nil, nil
 	}
 	data, err := fileutil.ReadFile(targetPath)

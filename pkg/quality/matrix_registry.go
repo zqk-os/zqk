@@ -132,7 +132,7 @@ func LoadMatrixRegistry(projectRoot, registryRel string) (*MatrixRegistry, error
 func (r *MatrixRegistry) Resolve(projectRoot, name string) (MatrixRegistryEntry, string, string, error) {
 	regPath := filepath.Join(paths.DocsQualityDir, "matrix_registry.yaml")
 	if r == nil || len(r.Matrices) == 0 {
-		return MatrixRegistryEntry{}, "", "", fmt.Errorf("%w (%s). Define an entry under 'matrices' to report or update.", ErrNoMatricesConfigured, regPath)
+		return MatrixRegistryEntry{}, "", "", fmt.Errorf("%w (%s)%s Define an entry under 'matrices' to report or update%s", ErrNoMatricesConfigured, regPath, ".", ".")
 	}
 	if strings.TrimSpace(name) == "" {
 		name = r.DefaultName
@@ -142,7 +142,7 @@ func (r *MatrixRegistry) Resolve(projectRoot, name string) (MatrixRegistryEntry,
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return MatrixRegistryEntry{}, "", "", fmt.Errorf("%w (%s). Specify --name <matrix> or set default_name.", ErrNoDefaultMatrix, regPath)
+		return MatrixRegistryEntry{}, "", "", fmt.Errorf("%w (%s)%s Specify --name <matrix> or set default_name%s", ErrNoDefaultMatrix, regPath, ".", ".")
 	}
 	e, ok := r.Matrices[name]
 	if !ok {

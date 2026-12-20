@@ -8,6 +8,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -28,6 +29,7 @@ func TestLifecycleRoles_AllStatusesAnnotated(t *testing.T) {
 	var missingDesc []string
 	err = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d == nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if d.IsDir() || filepath.Ext(d.Name()) != ".yaml" {

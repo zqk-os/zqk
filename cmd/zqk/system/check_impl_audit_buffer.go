@@ -14,7 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/appledouble"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -649,21 +649,6 @@ func createCacheAuditEvent(eventType, targetID, targetKind, targetPath, operatio
 			WithError(err).
 			Log()
 	}
-}
-
-// createCacheAuditEventWithBuilder creates a cache audit event using the coordination system
-// This routes cache audit events through the central event coordinator
-func createCacheAuditEventWithBuilder(projectRoot string, secCtx *pkgctx.SecurityContext, options *storage.AuditEventOptions, profile string) {
-	fileStorage, cleanup, err := acquireAuditStorage(projectRoot, "cache audit event")
-	defer cleanup()
-	if err != nil {
-		return // Best effort - skip rather than create non-CAS audit event
-	}
-
-	// Emit via coordinator (async, non-blocking)
-	stdctx := pkgctx.NewSystemContext()
-	emitCacheAuditEventViaCoordinator(stdctx, projectRoot, fileStorage, secCtx, options, profile)
-	// Coordinator emits asynchronously, always succeeds
 }
 
 // writeAuditEventWithCAS writes an audit event. When stream storage is enabled for audit_event,

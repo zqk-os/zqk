@@ -97,17 +97,18 @@ func setupTestingFactoryCompleteTestEnvironment(t *testing.T) (testRoot string, 
 	bootstrapTestRootFromProjectRoot(t, tmpDir, modRoot)
 
 	factory := NewTestingFactory()
-	if buf := factory.GetAuditBuffer(); buf != nil {
-		if b, ok := buf.(interface {
-			SetEnabled(enabled bool)
-			Flush() error
-		}); ok {
-			b.SetEnabled(false)
-			if err := b.Flush(); err != nil {
-				t.Logf("flush audit buffer before test: %v", err)
-			}
+	buf := factory.GetAuditBuffer()
+
+	if b, ok := buf.(interface {
+		SetEnabled(enabled bool)
+		Flush() error
+	}); ok {
+		b.SetEnabled(false)
+		if err := b.Flush(); err != nil {
+			t.Logf("flush audit buffer before test: %v", err)
 		}
 	}
+
 	sAny, err := factory.CreateFileStorage(tmpDir)
 	if err != nil {
 		t.Fatalf("CreateFileStorage: %v", err)
@@ -142,17 +143,18 @@ func setupStorageInitBudgetTestEnvironmentForTest(t *testing.T) string {
 		t.Logf("Warning: GenerateAllSpecs: %v", err)
 	}
 	factory := NewTestingFactory()
-	if buf := factory.GetAuditBuffer(); buf != nil {
-		if b, ok := buf.(interface {
-			SetEnabled(enabled bool)
-			Flush() error
-		}); ok {
-			b.SetEnabled(false)
-			if err := b.Flush(); err != nil {
-				t.Logf("flush audit buffer: %v", err)
-			}
+	buf := factory.GetAuditBuffer()
+
+	if b, ok := buf.(interface {
+		SetEnabled(enabled bool)
+		Flush() error
+	}); ok {
+		b.SetEnabled(false)
+		if err := b.Flush(); err != nil {
+			t.Logf("flush audit buffer: %v", err)
 		}
 	}
+
 	// Match pkg/testing.TestEnvironmentOptions with only Copy/Generate/Skip/Disable set: NoopStorageMetrics defaults to false.
 	factory.ConfigureTestGlobals(t, &storagetesting.GlobalHookOptions{NoopStorageMetrics: false})
 	return testRoot

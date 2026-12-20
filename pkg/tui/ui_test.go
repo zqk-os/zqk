@@ -19,6 +19,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestAnsiConstants(t *testing.T) {
 	assert.Equal(t, "\033[?1049h", AnsiAltBufferEnter)
 	assert.Equal(t, "\033[?1049l", AnsiAltBufferExit)
@@ -1178,7 +1181,7 @@ func TestUI_TabQA_HotkeysAndModalInteraction(t *testing.T) {
 	m := NewUIModelWithPorts(tempDir, "qa", DataPorts{QA: qaPort})
 	assert.Equal(t, TabQA, m.ActiveTab)
 
-	m.RefreshQA(nil, nil, nil)
+	m.RefreshQA(nilContext, nil, nil)
 	assert.Equal(t, 1, len(m.TestCases))
 	assert.Equal(t, "TST-SAMPLE-001", m.TestCases[0].ID)
 

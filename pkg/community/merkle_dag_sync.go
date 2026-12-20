@@ -60,7 +60,7 @@ func ComputeMerkleNodeHash(nodeID, regionID string, seq uint64, contentHash stri
 	sort.Strings(sortedParents)
 
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("%s|%s|%d|%s", regionID, nodeID, seq, contentHash))
+	fmt.Fprintf(&b, "%s|%s|%d|%s", regionID, nodeID, seq, contentHash)
 	for _, p := range sortedParents {
 		b.WriteByte('|')
 		b.WriteString(p)

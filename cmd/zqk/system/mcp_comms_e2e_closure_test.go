@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -56,6 +57,7 @@ func TestMCPCommsE2EClosure(t *testing.T) {
 		out, err := cmd.CombinedOutput()
 		if err != nil && !strings.Contains(err.Error(), "killed") {
 			// Ignore timeout error if it just takes too long, but check the output
+			logging.LogSwallowedError(err)
 		}
 
 		output := string(out)

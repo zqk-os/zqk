@@ -714,7 +714,7 @@ func computeIntentPlanDigest(goal string, steps map[string]*IntentASTNode, stage
 	}
 
 	for _, st := range stages {
-		b.WriteString(fmt.Sprintf("stage:%d:%s\n", st.Index, strings.Join(st.StepIDs, ",")))
+		fmt.Fprintf(&b, "stage:%d:%s\n", st.Index, strings.Join(st.StepIDs, ","))
 	}
 
 	sum := sha256.Sum256([]byte(b.String()))

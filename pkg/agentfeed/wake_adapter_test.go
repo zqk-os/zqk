@@ -56,7 +56,7 @@ func TestNativePeerWakeAdapter(t *testing.T) {
 	native := NewNativePeerWakeAdapter()
 
 	// 1. Worker notify
-	res, err := native.Wake(nil, PeerWakeRequest{
+	res, err := native.Wake(nilContext, PeerWakeRequest{
 		SeatKind:     SeatKindWorker,
 		DeliveryMode: "notify",
 	})
@@ -68,7 +68,7 @@ func TestNativePeerWakeAdapter(t *testing.T) {
 	}
 
 	// 2. Worker paste
-	res, err = native.Wake(nil, PeerWakeRequest{
+	res, err = native.Wake(nilContext, PeerWakeRequest{
 		SeatKind:     SeatKindWorker,
 		DeliveryMode: "paste",
 	})
@@ -80,7 +80,7 @@ func TestNativePeerWakeAdapter(t *testing.T) {
 	}
 
 	// 3. Coordinator notify (stamp-only)
-	res, err = native.Wake(nil, PeerWakeRequest{
+	res, err = native.Wake(nilContext, PeerWakeRequest{
 		SeatKind:     SeatKindCoordinator,
 		DeliveryMode: "notify",
 	})
@@ -92,7 +92,7 @@ func TestNativePeerWakeAdapter(t *testing.T) {
 	}
 
 	// 4. Coordinator paste (live)
-	res, err = native.Wake(nil, PeerWakeRequest{
+	res, err = native.Wake(nilContext, PeerWakeRequest{
 		SeatKind:     SeatKindCoordinator,
 		DeliveryMode: "paste",
 	})
@@ -109,7 +109,7 @@ func TestShellPeerWakeAdapter_FallbackToNative(t *testing.T) {
 	native := NewNativePeerWakeAdapter()
 	shellWithFallback := NewShellPeerWakeAdapterWithFallback(native)
 
-	res, err := shellWithFallback.Wake(nil, PeerWakeRequest{
+	res, err := shellWithFallback.Wake(nilContext, PeerWakeRequest{
 		ProjectRoot:  t.TempDir(),
 		SeatKind:     SeatKindWorker,
 		DeliveryMode: "notify",
@@ -126,7 +126,7 @@ func TestShellPeerWakeAdapter_DefaultHasNativeFallback(t *testing.T) {
 	t.Parallel()
 	adapter := NewShellPeerWakeAdapter()
 
-	res, err := adapter.Wake(nil, PeerWakeRequest{
+	res, err := adapter.Wake(nilContext, PeerWakeRequest{
 		ProjectRoot:  t.TempDir(),
 		SeatKind:     SeatKindWorker,
 		DeliveryMode: "notify",

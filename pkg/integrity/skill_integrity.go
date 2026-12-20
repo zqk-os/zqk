@@ -61,7 +61,7 @@ func VerifySkillHash(id string, hash []byte) error {
 
 // BuildIntegrityProof computes per-skill sha256 digests and returns a slice of ProofEntry.
 func BuildIntegrityProof(skills []*Skill) []ProofEntry {
-	if skills == nil || len(skills) == 0 {
+	if len(skills) == 0 {
 		return []ProofEntry{}
 	}
 	proof := make([]ProofEntry, 0, len(skills))

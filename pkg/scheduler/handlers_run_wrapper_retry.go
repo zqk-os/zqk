@@ -1046,16 +1046,17 @@ func (h *RunWrapperHandler) emitBundleProgress(ctx context.Context, job *Schedul
 	}
 
 	// Override/inject the current transition
-	if eventType == "started" {
+	switch eventType {
+	case "started":
 		runningIDs[job.ID] = true
 		delete(latestOutcome, job.ID)
-	} else if eventType == "pass" || eventType == "passed" || eventType == "ok" {
+	case "pass", "passed", "ok":
 		delete(runningIDs, job.ID)
 		latestOutcome[job.ID] = "pass"
-	} else if eventType == "skipped" {
+	case "skipped":
 		delete(runningIDs, job.ID)
 		latestOutcome[job.ID] = "skipped"
-	} else {
+	default:
 		delete(runningIDs, job.ID)
 		latestOutcome[job.ID] = "fail"
 	}
@@ -1066,11 +1067,12 @@ func (h *RunWrapperHandler) emitBundleProgress(ctx context.Context, job *Schedul
 			outcome := latestOutcome[j.ID]
 			if outcome != "" {
 				completedCount++
-				if outcome == "pass" || outcome == "ok" {
+				switch outcome {
+				case "pass", "ok":
 					passCount++
-				} else if outcome == "skipped" {
+				case "skipped":
 					// skipped is completed but not pass or fail
-				} else {
+				default:
 					failCount++
 				}
 			}
@@ -1080,11 +1082,12 @@ func (h *RunWrapperHandler) emitBundleProgress(ctx context.Context, job *Schedul
 		for jID, outcome := range latestOutcome {
 			if strings.HasPrefix(jID, "SCH-run-bundle-") {
 				completedCount++
-				if outcome == "pass" || outcome == "ok" {
+				switch outcome {
+				case "pass", "ok":
 					passCount++
-				} else if outcome == "skipped" {
+				case "skipped":
 					// skipped is completed but not pass or fail
-				} else {
+				default:
 					failCount++
 				}
 			}

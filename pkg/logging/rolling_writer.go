@@ -182,7 +182,7 @@ type timeBasedRollingWriter struct {
 
 func (w *timeBasedRollingWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
-	if w.currentFile != nil && w.currentSize > 0 && time.Now().Sub(w.openedAt) >= w.interval {
+	if w.currentFile != nil && w.currentSize > 0 && time.Since(w.openedAt) >= w.interval {
 		if err := w.rotateLocked(); err != nil {
 			w.mu.Unlock()
 			return 0, errfmt.Newf("failed to rotate log file by time").Wrap(err)
@@ -385,11 +385,13 @@ func (rtw *SizeBasedRollingWriter) rotateLocked() error {
 	// Rename current file to rotated name
 	if err := fileutil.Rename(rtw.basePath, rotatedPath); err != nil {
 		// If rename fails, try to continue with new file
+		LogSwallowedError(err)
 	}
 
 	// Clean up old rotated files
 	if err := rtw.cleanupOldFilesLocked(); err != nil {
 		// Log error but don't fail rotation
+		LogSwallowedError(err)
 	}
 
 	// Open new file

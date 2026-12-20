@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/ioutil"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -25,7 +24,7 @@ func TestDaemonizationWithExec(t *testing.T) {
 	}
 
 	// Create a temporary directory for test artifacts
-	testDir, err := ioutil.TempDir("", "zqk-daemon-test-")
+	testDir, err := os.MkdirTemp("", "zqk-daemon-test-")
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
@@ -72,7 +71,7 @@ func main() {
 }
 `
 	childSrcPath := filepath.Join(testDir, "child_daemon.go")
-	if err := ioutil.WriteFile(childSrcPath, []byte(childSource), 0o600); err != nil {
+	if err := fileutil.WriteFile(childSrcPath, []byte(childSource), 0o600); err != nil {
 		t.Fatalf("Failed to write child source: %v", err)
 	}
 
@@ -127,7 +126,7 @@ Output:
 	var readErr error
 	for i := 0; i < 20; i++ {
 		time.Sleep(200 * time.Millisecond)
-		pidPGIDContent, readErr = ioutil.ReadFile(pidFile) //nolint:gosec
+		pidPGIDContent, readErr = fileutil.ReadFile(pidFile) //nolint:gosec
 		if readErr == nil {
 			break
 		}
@@ -170,7 +169,7 @@ Output:
 	}
 
 	// Verify log file content (optional, but good for confidence)
-	logContent, err := ioutil.ReadFile(logFile) //nolint:gosec
+	logContent, err := fileutil.ReadFile(logFile) //nolint:gosec
 	if err != nil {
 		t.Errorf("Failed to read child log file: %v", err)
 	}

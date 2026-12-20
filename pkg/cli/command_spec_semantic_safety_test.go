@@ -35,7 +35,7 @@ func TestSemanticTraverser_NilSafety(t *testing.T) {
 }
 
 func TestCommandTraversal_ChainedForNoParamCollision(t *testing.T) {
-	ct := NewCommandTraversal(nil, nil, nil).For("goal").For("requirement")
+	ct := NewCommandTraversal(nilContext, nil, nil).For("goal").For("requirement")
 	q := ct.buildQuery()
 	if q.Params["targetKind0"] != "goal" || q.Params["targetKind1"] != "requirement" {
 		t.Fatalf("expected distinct targetKind0/targetKind1 params, got %#v", q.Params)

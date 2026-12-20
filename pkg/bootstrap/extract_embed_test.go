@@ -61,6 +61,7 @@ func TestExtractEmbeddedToTempProject(t *testing.T) {
 	var leaked []string
 	_ = filepath.Walk(projectRoot, func(path string, info fileutil.FileInfo, err error) error {
 		if err != nil || info == nil || info.IsDir() {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		base := info.Name()

@@ -511,23 +511,6 @@ func (fce *FixCommandExecutor) executeCommand(task *FixCommandTask) error {
 	return nil
 }
 
-// Helper methods to get callbacks (with locking)
-func (fce *FixCommandExecutor) getProgressCallback() ProgressCallback {
-	var callback ProgressCallback
-	_ = concurrency.WithRLockTimeout(
-		&fce.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(fce.logger),
-		LockNameFixExecutorGetProgressCallback,
-		func() error {
-			callback = fce.progressCallback
-			return nil
-		},
-	)
-	return callback
-}
-
 func (fce *FixCommandExecutor) getErrorCallback() ErrorCallback {
 	var callback ErrorCallback
 	_ = concurrency.WithRLockTimeout(

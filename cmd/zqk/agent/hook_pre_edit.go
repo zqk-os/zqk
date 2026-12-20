@@ -454,16 +454,6 @@ func canonicalizeHookPath(p string) string {
 	}
 }
 
-func emitClaudeCodePreEditDeny(out io.Writer) error {
-	exe := brand.ExecutableName()
-	return emitClaudeCodePreEditDenyWithReason(out, fmt.Sprintf(
-		"Direct edits under %s/ are prohibited; use '%s object update' or '%s new <kind>' instead.",
-		paths.ProcessDir,
-		exe,
-		exe,
-	))
-}
-
 func emitClaudeCodePreEditDenyWithReason(out io.Writer, reason string) error {
 	payload := claudeCodePreEditDenyOutput{
 		HookSpecificOutput: claudeCodePreEditDenySpecific{

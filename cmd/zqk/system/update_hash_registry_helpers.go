@@ -159,6 +159,7 @@ func updateHashRegistryForKind(updateCtx *HashRegistryUpdateContext, kind string
 	registry := storage.NewHashRegistry(systemCtx, kind, kindDir)
 	if err := registry.Load(); err != nil {
 		// Registry doesn't exist yet, create it
+		logging.LogSwallowedError(err)
 	}
 
 	for _, filePath := range filePaths {

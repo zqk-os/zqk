@@ -23,9 +23,6 @@ type WaitGroupManager struct {
 	observer WaitGroupObserver // Optional observer for tracking
 }
 
-// waitGroupEntry tracks a WaitGroup and its metadata
-type waitGroupEntry = concurrency.WaitGroupEntry
-
 // WaitGroupObserver can be implemented to track WaitGroup lifecycle events
 type WaitGroupObserver = concurrency.WaitGroupObserver
 

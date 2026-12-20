@@ -8,19 +8,15 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	clicontext "github.com/zqk-os/zqk/pkg/cliapp/context"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
-
-// vetConfigCmd represents the vet-config command
-var vetConfigCmd *cobra.Command
 
 // NewVetConfigCmd creates the vet-config command using the generated builder
 func NewVetConfigCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemVetConfigCommandBuilder(), &cobra.Command{Use: "vet-config"})
 	cli.BindAsyncProgress(cmd, runVetConfig)
-	vetConfigCmd = cmd
 	return cmd
 }
 

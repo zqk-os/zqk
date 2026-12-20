@@ -8,7 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -96,8 +96,8 @@ func NewListCmd() *cobra.Command {
 		}
 
 		var sb strings.Builder
-		sb.WriteString(fmt.Sprintf("%-40s %-12s %-12s %-40s %s\n",
-			"ID", "STATUS", "PERSONA", "SESSION", "INSTRUCTION"))
+		fmt.Fprintf(&sb, "%-40s %-12s %-12s %-40s %s\n",
+			"ID", "STATUS", "PERSONA", "SESSION", "INSTRUCTION")
 		sb.WriteString(strings.Repeat("─", 120) + "\n")
 
 		for _, item := range items {
@@ -112,11 +112,11 @@ func NewListCmd() *cobra.Command {
 				instruction = string(runes[:37]) + "..."
 			}
 
-			sb.WriteString(fmt.Sprintf("%-40s %-12s %-12s %-40s %s\n",
-				id, status, persona, sessionID, instruction))
+			fmt.Fprintf(&sb, "%-40s %-12s %-12s %-40s %s\n",
+				id, status, persona, sessionID, instruction)
 		}
 
-		sb.WriteString(fmt.Sprintf("\n%d item(s)\n", len(items)))
+		fmt.Fprintf(&sb, "\n%d item(s)\n", len(items))
 
 		logging.Fluent(logger).Info(fmt.Sprintf("Listed %d inbox items", len(items))).Log()
 

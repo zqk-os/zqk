@@ -99,7 +99,7 @@ func (b *BacklogItem) TransitionTo(ctx context.Context, targetStatus string) err
 		return errfmt.Errorf("backlog item cannot be nil")
 	}
 	normalized := strings.ToLower(strings.TrimSpace(targetStatus))
-	if err := b.Lifecycle.Transition(ctx, b, normalized); err != nil {
+	if err := b.Transition(ctx, b, normalized); err != nil {
 		return err
 	}
 	b.Status = normalized

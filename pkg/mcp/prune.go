@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/adapters/ide"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -140,6 +141,7 @@ func pruneConfigFile(label, cfgPath, projectRoot string, dryRun bool) (*PruneFil
 	var rawDoc map[string]json.RawMessage
 	if err := json.Unmarshal(data, &rawDoc); err != nil {
 		// Leave malformed/foreign JSON files untouched.
+		logging.LogSwallowedError(err)
 		return &PruneFileResult{Label: label, Path: cfgPath}, nil, nil
 	}
 
@@ -150,6 +152,7 @@ func pruneConfigFile(label, cfgPath, projectRoot string, dryRun bool) (*PruneFil
 
 	var rawServers map[string]json.RawMessage
 	if err := json.Unmarshal(rawServersBytes, &rawServers); err != nil {
+		logging.LogSwallowedError(err)
 		return &PruneFileResult{Label: label, Path: cfgPath}, nil, nil
 	}
 

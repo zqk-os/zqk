@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -115,6 +116,7 @@ func (m *InMemoryEventMesh) Publish(ctx context.Context, event AmbientEvent) err
 			var payloadMap map[string]any
 			if err := json.Unmarshal(event.Payload, &payloadMap); err != nil {
 				// Fallback to storing raw bytes or string
+				logging.LogSwallowedError(err)
 			}
 
 			metadata := map[string]any{

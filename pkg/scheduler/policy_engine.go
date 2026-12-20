@@ -57,8 +57,7 @@ type PolicyEngine struct {
 
 	mu sync.RWMutex
 
-	negotiator NegotiatorInterface
-	qaGate     qa.Gate
+	qaGate qa.Gate
 
 	storage storagepkg.ObjectStorageProvider
 
@@ -136,6 +135,7 @@ func (pe *PolicyEngine) EvaluateWithContext(ctx context.Context, jobID string, j
 			return &ExecutionDecision{Action: decisionSkip, Reason: "QA Gate Fail: QA Gate is not configured"}, nil
 		}
 		if err := pe.qaGate.VerifyComplete(ctx, jobID); err != nil {
+			logging.LogSwallowedError(err)
 			return &ExecutionDecision{Action: decisionSkip, Reason: "QA Gate Fail: " + err.Error()}, nil
 		}
 	}

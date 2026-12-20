@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/security/secretpatterns"
 	"github.com/zqk-os/zqk/pkg/strutil"
@@ -120,6 +121,7 @@ func AuditPayload(root string, opts AuditOptions) (*AuditReport, error) {
 			count := 0
 			_ = filepath.WalkDir(scriptsDir, func(p string, d fs.DirEntry, walkErr error) error {
 				if walkErr != nil || d.IsDir() {
+					logging.LogSwallowedError(walkErr)
 					return nil
 				}
 				ext := filepath.Ext(p)
@@ -186,6 +188,7 @@ func AuditPayload(root string, opts AuditOptions) (*AuditReport, error) {
 		// Skip binary files and vendor
 		data, err := fileutil.ReadFile(path)
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if isBinary(data) {

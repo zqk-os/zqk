@@ -85,6 +85,7 @@ func (s *RemoveStaleIndexStrategy) FixHashMismatch(ctx context.Context, objectID
 			ObjectID(objectID).
 			Kind(kind).
 			Log()
+		logging.LogSwallowedError(err)
 		return false, nil
 	}
 

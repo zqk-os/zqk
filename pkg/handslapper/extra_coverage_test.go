@@ -9,11 +9,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestExtraCoverage_Electrocute(t *testing.T) {
 	t.Parallel()
 
 	// 1. Nil context defaults to UNKNOWN_ENTITY
-	errNilCtx := Electrocute(nil, "TEST_VIOLATION", "testing nil context")
+	errNilCtx := Electrocute(nilContext, "TEST_VIOLATION", "testing nil context")
 	if errNilCtx == nil || !strings.Contains(errNilCtx.Error(), "UNKNOWN_ENTITY") {
 		t.Errorf("expected UNKNOWN_ENTITY in error message, got: %v", errNilCtx)
 	}

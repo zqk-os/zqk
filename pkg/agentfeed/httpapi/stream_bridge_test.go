@@ -357,7 +357,7 @@ func TestServer_FeedStream_LiveTailSinceLimitKeepaliveAndCancel(t *testing.T) {
 
 	var sawEv1, sawEv2, sawLive, sawKeepalive bool
 	deadline := time.After(3 * time.Second)
-	for !(sawEv2 && sawLive && sawKeepalive) {
+	for !sawEv2 || !sawLive || !sawKeepalive {
 		select {
 		case line := <-linesCh:
 			if strings.Contains(line, ev1.EventID) {

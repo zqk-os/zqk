@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -69,6 +70,7 @@ func CheckTreePolice(root string, cfg *GatesConfig) ([]Finding, error) {
 		if fi, err := fileutil.Stat(dirPath); err == nil && fi.IsDir() {
 			_ = filepath.WalkDir(dirPath, func(path string, d fs.DirEntry, err error) error {
 				if err != nil || !d.IsDir() {
+					logging.LogSwallowedError(err)
 					return nil
 				}
 				if _, ok := docNameSet[d.Name()]; ok {
@@ -92,6 +94,7 @@ func CheckTreePolice(root string, cfg *GatesConfig) ([]Finding, error) {
 		if fi, err := fileutil.Stat(scriptsDir); err == nil && fi.IsDir() {
 			_ = filepath.WalkDir(scriptsDir, func(path string, d fs.DirEntry, err error) error {
 				if err != nil || d.IsDir() {
+					logging.LogSwallowedError(err)
 					return nil
 				}
 				name := d.Name()
@@ -155,6 +158,7 @@ func CheckTreePolice(root string, cfg *GatesConfig) ([]Finding, error) {
 		if fi, err := fileutil.Stat(srPath); err == nil && fi.IsDir() {
 			_ = filepath.WalkDir(srPath, func(path string, d fs.DirEntry, err error) error {
 				if err != nil {
+					logging.LogSwallowedError(err)
 					return nil
 				}
 				rel, _ := filepath.Rel(root, path)
@@ -183,6 +187,7 @@ func CheckTreePolice(root string, cfg *GatesConfig) ([]Finding, error) {
 
 				info, err := d.Info()
 				if err != nil {
+					logging.LogSwallowedError(err)
 					return nil
 				}
 				if d.Type()&os.ModeSymlink != 0 {
@@ -206,6 +211,7 @@ func CheckTreePolice(root string, cfg *GatesConfig) ([]Finding, error) {
 				// Scan file content for placeholder strings
 				contentBytes, err := fileutil.ReadFile(path)
 				if err != nil {
+					logging.LogSwallowedError(err)
 					return nil
 				}
 				contentLower := strings.ToLower(string(contentBytes))

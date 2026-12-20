@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
 )
@@ -29,16 +30,19 @@ func CheckReferenceIntegrity(root string, cfg *GatesConfig) ([]Finding, error) {
 
 		if walkErr := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".yaml") {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 
 			content, readErr := fileutil.ReadFile(path)
 			if readErr != nil {
+				logging.LogSwallowedError(readErr)
 				return nil
 			}
 
 			var raw map[string]any
 			if unmarshalErr := yaml.Unmarshal(content, &raw); unmarshalErr != nil || raw == nil {
+				logging.LogSwallowedError(unmarshalErr)
 				return nil
 			}
 

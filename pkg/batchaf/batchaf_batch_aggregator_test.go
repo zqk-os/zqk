@@ -666,13 +666,13 @@ func TestProcessOrphanedRequirements_ComprehensiveBranches(t *testing.T) {
 	t.Parallel()
 
 	// Nil context with empty slice
-	if err := ProcessOrphanedRequirements(nil, nil); err != nil {
+	if err := ProcessOrphanedRequirements(nilContext, nil); err != nil {
 		t.Fatalf("expected nil for nil ctx and empty reqs, got: %v", err)
 	}
 
 	// Nil context with valid slice
 	reqs := []string{"REQ-CYC-1", "REQ-CYC-2"}
-	if err := ProcessOrphanedRequirements(nil, reqs); err != nil {
+	if err := ProcessOrphanedRequirements(nilContext, reqs); err != nil {
 		t.Fatalf("expected nil for valid reqs with nil ctx, got: %v", err)
 	}
 

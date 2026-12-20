@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -81,6 +82,7 @@ func (e *GoASTExtractor) Extract(filePath string, data []byte, opts SearchOption
 	fileNode, err := parser.ParseFile(fset, filePath, data, parser.ParseComments)
 	if err != nil {
 		// Non-fatal parse errors (e.g. template go files or partial syntax)
+		logging.LogSwallowedError(err)
 		return nil, nil
 	}
 

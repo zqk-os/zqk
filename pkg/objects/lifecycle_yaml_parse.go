@@ -34,6 +34,7 @@ func walkYAMLDir(dir string, inspect func(path string, data []byte) error) ([]Li
 	walkErr := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			issues = append(issues, LifecycleYAMLIssue{Path: path, Err: err})
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if d == nil || d.IsDir() || filepath.Ext(d.Name()) != ".yaml" {
@@ -42,6 +43,7 @@ func walkYAMLDir(dir string, inspect func(path string, data []byte) error) ([]Li
 		data, err := fileutil.ReadFile(path)
 		if err != nil {
 			issues = append(issues, LifecycleYAMLIssue{Path: path, Err: err})
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if inspectErr := inspect(path, data); inspectErr != nil {

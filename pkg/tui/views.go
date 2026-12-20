@@ -713,16 +713,16 @@ func renderPMTab(b *strings.Builder, m *UIModel) {
 		mis = "Continuous Autonomous Development"
 	}
 	bs := m.BacklogSummary
-	b.WriteString(fmt.Sprintf("%s │ %s: %s\n",
+	fmt.Fprintf(b, "%s │ %s: %s\n",
 		whiteBold("📋 PM & Process Administration"),
-		cyanBold("Mission"), cyanBold(mis)))
-	b.WriteString(fmt.Sprintf("%s │ %s: %d  %s: %d  %s: %d  %s: %d  (%s claimed)\n",
+		cyanBold("Mission"), cyanBold(mis))
+	fmt.Fprintf(b, "%s │ %s: %d  %s: %d  %s: %d  %s: %d  (%s claimed)\n",
 		whiteBold(fmt.Sprintf("BLI Pipeline (%d)", bs.Total)),
 		cyanBold("Planned"), bs.Planned,
 		yellowBold("InProg"), bs.InProgress,
 		redBold("Blocked"), bs.Blocked,
 		greenBold("Done"), bs.Done,
-		greenBold(fmt.Sprintf("%d", bs.Claimed))))
+		greenBold(fmt.Sprintf("%d", bs.Claimed)))
 
 	effectiveHeight := m.Height + m.ProfileSpacingBonus()
 
@@ -815,9 +815,10 @@ func renderPMTab(b *strings.Builder, m *UIModel) {
 			actualBlkIdx := start + i
 			blk := blks[actualBlkIdx]
 			sev := redBold(blk.Severity)
-			if blk.Severity == "low" || blk.Severity == "info" {
+			switch blk.Severity {
+			case "low", "info":
 				sev = dim(blk.Severity)
-			} else if blk.Severity == "medium" {
+			case "medium":
 				sev = yellowBold(blk.Severity)
 			}
 			actualIdx := blkOffset + actualBlkIdx
@@ -871,13 +872,14 @@ func renderPMTab(b *strings.Builder, m *UIModel) {
 			actualBliIdx := bliStart + i
 			item := backlog[actualBliIdx]
 			stBadge := item.Status
-			if item.Status == "done" || item.Status == "completed" || item.Status == "complete" {
+			switch item.Status {
+			case "done", "completed", "complete":
 				stBadge = greenBold(item.Status)
-			} else if item.Status == "in_progress" || item.Status == "active" || item.Status == "executing" {
+			case "in_progress", "active", "executing":
 				stBadge = yellowBold(item.Status)
-			} else if item.Status == "blocked" {
+			case "blocked":
 				stBadge = redBold(item.Status)
-			} else if item.Status == "originated" || item.Status == "planned" || item.Status == "ready" {
+			case "originated", "planned", "ready":
 				stBadge = cyanBold(item.Status)
 			}
 
@@ -1226,9 +1228,10 @@ func renderSchedulerTab(b *strings.Builder, m *UIModel) {
 
 	for i, job := range visible {
 		stBadge := greenBold(job.Status)
-		if job.Status == "failed" || job.Status == "error" {
+		switch job.Status {
+		case "failed", "error":
 			stBadge = redBold(job.Status)
-		} else if job.Status == "paused" {
+		case "paused":
 			stBadge = yellowBold(job.Status)
 		}
 
@@ -1262,11 +1265,12 @@ func renderFooter(b *strings.Builder, m *UIModel) {
 	b.WriteString(dim(strings.Repeat("─", w)) + "\n")
 
 	triggerActionHint := "[Keys] Action"
-	if m.ActiveTab == TabScheduler {
+	switch m.ActiveTab {
+	case TabScheduler:
 		triggerActionHint = "[t/d] Trigger Job"
-	} else if m.ActiveTab == TabQA {
+	case TabQA:
 		triggerActionHint = "[t] Re-scan Matrix"
-	} else if m.ActiveTab == TabSwarm {
+	case TabSwarm:
 		triggerActionHint = "[a] Ack [r] Reply"
 	}
 
@@ -1515,9 +1519,10 @@ func renderQATab(b *strings.Builder, m *UIModel) {
 	for i, tc := range visible {
 		// Status Badge
 		stBadge := yellowBold(tc.Status)
-		if tc.Status == "complete" || tc.Status == "passed" || tc.Status == "active" {
+		switch tc.Status {
+		case "complete", "passed", "active":
 			stBadge = greenBold(tc.Status)
-		} else if tc.Status == "error" || tc.Status == "failed" {
+		case "error", "failed":
 			stBadge = redBold(tc.Status)
 		}
 
@@ -1554,8 +1559,8 @@ func renderQATab(b *strings.Builder, m *UIModel) {
 		}
 		for i := 0; i < critLimit; i++ {
 			unc := m.UnboundCriteria[i]
-			b.WriteString(fmt.Sprintf("  • %s  %s  %s\n",
-				cyanBold(unc.ID), yellowBold("["+unc.Status+"]"), unc.Title))
+			fmt.Fprintf(b, "  • %s  %s  %s\n",
+				cyanBold(unc.ID), yellowBold("["+unc.Status+"]"), unc.Title)
 		}
 		b.WriteString("\n")
 	}
@@ -1570,7 +1575,7 @@ func renderQATab(b *strings.Builder, m *UIModel) {
 		for i := 0; i < tickerLimit; i++ {
 			ev := m.RecentQAEvents[i]
 			tsStr := ev.Timestamp.Format("15:04:05")
-			b.WriteString(fmt.Sprintf("  ⚡ [%s] %s\n", dim(tsStr), greenBold(ev.Message)))
+			fmt.Fprintf(b, "  ⚡ [%s] %s\n", dim(tsStr), greenBold(ev.Message))
 		}
 		b.WriteString("\n")
 	}
@@ -1651,13 +1656,14 @@ func renderDetailModal(m *UIModel) string {
 	}
 
 	lines = append(lines, dim("  "+strings.Repeat("─", w-8)))
-	if modal.Kind == objects.KindTestCase {
+	switch modal.Kind {
+	case objects.KindTestCase:
 		lines = append(lines, dim("  [t] Re-scan QA Matrix │ [Esc]/[q] Close Modal"))
-	} else if modal.Kind == objects.KindSchedulerJob {
+	case objects.KindSchedulerJob:
 		lines = append(lines, dim("  [t] Run Immediately │ [d] Run in 10s │ [Esc]/[q] Close Modal"))
-	} else if modal.Kind == "correspondence" || modal.Kind == "tde_envelope" || modal.Kind == "inbox_item" {
+	case "correspondence", "tde_envelope", "inbox_item":
 		lines = append(lines, dim("  [a] Acknowledge Item │ [y] Quick Reply │ [Esc]/[q] Close Modal"))
-	} else {
+	default:
 		lines = append(lines, dim("  Press [Esc] or [Backspace] or [q] to close modal and return to table view"))
 	}
 	lines = append(lines, "")

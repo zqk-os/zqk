@@ -28,7 +28,7 @@ func ApplyAdvancedCompositing(ctx context.Context, videoFiles []string, audioDes
 	}
 	for _, vf := range videoFiles {
 		abs, _ := filepath.Abs(vf)
-		_, _ = listFile.WriteString(fmt.Sprintf("file '%s'\n", abs))
+		_, _ = fmt.Fprintf(listFile, "file '%s'\n", abs)
 	}
 	_ = listFile.Close()
 

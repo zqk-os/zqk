@@ -3,7 +3,6 @@ package crud_test
 import (
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
 	"time"
 
@@ -668,7 +667,5 @@ func TestCRUD_FileValidation(t *testing.T) {
 		"timestamp": time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC),
 	}
 	crud.NormalizeObjectValues(objToNormalize, "task")
-	if reflect.TypeOf(objToNormalize["duration"]).Kind() != reflect.Float64 && reflect.TypeOf(objToNormalize["duration"]).Kind() != reflect.Int {
-		// FieldRegistry might or might not have duration registered for task, but test verifies call succeeds
-	}
+	// FieldRegistry might or might not have duration registered for task, but test verifies call succeeds
 }

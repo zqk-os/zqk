@@ -9,14 +9,15 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
+
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -202,7 +203,7 @@ func TestResolveAuditorPublicKeyVariants(t *testing.T) {
 	require.NoError(t, fileutil.WriteFile(pubPath, pemData, paths.FilePerm644))
 	hexKey2, err := resolveAuditorPublicKey(tempDir)
 	require.NoError(t, err)
-	expectedHex := fmt.Sprintf("%064x%064x", privKey.PublicKey.X, privKey.PublicKey.Y)
+	expectedHex := fmt.Sprintf("%064x%064x", privKey.X, privKey.Y)
 	assert.Equal(t, expectedHex, hexKey2)
 	_ = fileutil.Remove(pubPath)
 

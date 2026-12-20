@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
 )
@@ -155,6 +156,7 @@ func setCapSchedulerJobEnabledIfPresent(
 
 	existing, err := sp.Read(ctx, sec, jobID)
 	if err != nil || existing == nil {
+		logging.LogSwallowedError(err)
 		return CAPHeartbeatJobInfo{}, nil
 	}
 

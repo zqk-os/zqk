@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -156,12 +157,14 @@ func HashPackageContents(projectRoot, packageID string) (string, error) {
 
 	info, err := fileutil.Stat(pkgAbs)
 	if err != nil || info == nil || !info.IsDir() {
+		logging.LogSwallowedError(err)
 		return hex.EncodeToString(h.Sum(nil)), nil
 	}
 
 	var relFiles []string
 	walkErr := filepath.Walk(pkgAbs, func(path string, fi fileutil.FileInfo, walkErr error) error {
 		if walkErr != nil {
+			logging.LogSwallowedError(walkErr)
 			return nil
 		}
 		if fi == nil {
@@ -176,6 +179,7 @@ func HashPackageContents(projectRoot, packageID string) (string, error) {
 		}
 		rel, relErr := filepath.Rel(root, path)
 		if relErr != nil {
+			logging.LogSwallowedError(relErr)
 			return nil
 		}
 		relFiles = append(relFiles, filepath.ToSlash(rel))

@@ -190,7 +190,7 @@ func TestRollbackGetLoggerFromProfile(t *testing.T) {
 
 	cmdAgent := rollbackcmd.NewRollbackCmd()
 	cliCtx := cli.ContextForProjectRoot(".")
-	cliCtx.Context.Profile = "ai-agent"
+	cliCtx.Profile = "ai-agent"
 	cli.SetContext(cmdAgent, cliCtx)
 	loggerAgent := rollbackcmd.GetLoggerFromProfile(cmdAgent)
 	assert.NotNil(t, loggerAgent)

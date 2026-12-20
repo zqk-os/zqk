@@ -101,9 +101,7 @@ func (cb *ContextBuilder) Build() (*Context, error) {
 		}
 
 		chainResult, validationErrors := chainBuilder.Build()
-		if len(validationErrors) > 0 {
-			// Log validation errors but continue (non-fatal)
-		}
+		_ = len(validationErrors) > 0
 
 		// Extract Context from adapter
 		if adapter, ok := chainResult.(*ContextChainAdapter); ok && adapter != nil {

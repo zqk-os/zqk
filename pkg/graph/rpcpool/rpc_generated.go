@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/graph/provider"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // --- API ---
@@ -712,6 +713,7 @@ func (s *GraphRPC) GetConnection(args *GetConnectionArgs, reply *GetConnectionRe
 	conn, err := s.pool.GetConnection(context.Background())
 	if err != nil {
 		reply.ErrStr = err.Error()
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	reply.ConnID = s.storeConn(conn)

@@ -19,10 +19,10 @@ func TestTPMRateLimiterSafetyGuards(t *testing.T) {
 	}
 
 	rl := NewTPMRateLimiter(60)
-	if err := rl.Wait(nil, 0); err != nil {
+	if err := rl.Wait(nilContext, 0); err != nil {
 		t.Fatalf("Wait(nil, 0) unexpected error: %v", err)
 	}
-	if err := rl.Wait(nil, -5); err != nil {
+	if err := rl.Wait(nilContext, -5); err != nil {
 		t.Fatalf("Wait(nil, -5) unexpected error: %v", err)
 	}
 	if rl.tokens > 60 {

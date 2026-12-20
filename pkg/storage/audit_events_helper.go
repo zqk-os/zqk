@@ -54,9 +54,6 @@ const (
 	logKeyErrorDetail = "error_detail"
 	logKeyProjectRoot = "project_root"
 
-	// Target kind for merge-skip (scheduler_job).
-	targetKindSchedulerJob = objects.KindSchedulerJob
-
 	// Event type fallback when spec allowlist is loaded (stable, general-purpose).
 	eventTypeFallbackSystemConfig = audit.EventTypeSystemConfigChange
 )

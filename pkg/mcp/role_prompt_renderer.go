@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 )
@@ -71,7 +72,7 @@ func (r *RolePromptRenderer) renderTemplate(template string, guidance *RoleGuida
 	// Standard variable substitutions
 	substitutions := map[string]string{
 		"{{role}}":            roleID,
-		"{{role_title}}":      strings.Title(roleID),
+		"{{role_title}}":      titleCaseWords(roleID),
 		"{{description}}":     guidance.Description,
 		"{{influence_level}}": guidance.InfluenceLevel,
 		"{{system_name}}":     "ZQK", // Can be made configurable
@@ -186,4 +187,37 @@ func GetStandardPromptNames() []string {
 		"my_role",
 		"current_role",
 	}
+}
+
+// titleCaseWords reproduces the word capitalization of the deprecated strings.Title.
+func titleCaseWords(s string) string {
+	prev := ' '
+	return strings.Map(func(r rune) rune {
+		if titleCaseSeparator(prev) {
+			prev = r
+			return unicode.ToTitle(r)
+		}
+		prev = r
+		return r
+	}, s)
+}
+
+func titleCaseSeparator(r rune) bool {
+	if r <= 0x7F {
+		switch {
+		case '0' <= r && r <= '9':
+			return false
+		case 'a' <= r && r <= 'z':
+			return false
+		case 'A' <= r && r <= 'Z':
+			return false
+		case r == '_':
+			return false
+		}
+		return true
+	}
+	if unicode.IsLetter(r) || unicode.IsDigit(r) {
+		return false
+	}
+	return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r)
 }

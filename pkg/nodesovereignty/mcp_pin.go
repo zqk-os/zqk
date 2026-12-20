@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -165,6 +166,7 @@ func RefuseGlobalMCPPinRewrite(projectRoot, configPath string, adapter ...IDEPin
 	}
 	existAbs, err := filepath.Abs(existing)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	existAbs = filepath.Clean(existAbs)

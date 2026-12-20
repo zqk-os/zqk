@@ -13,7 +13,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/adapters/antigravity"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -152,7 +152,7 @@ func runChatResponder(cmd *cobra.Command, args []string, proc *cli.Processor) er
 
 	scanner := bufio.NewScanner(file)
 	var newMessages []map[string]any
-	var maxStep int64 = lastStep
+	var maxStep = lastStep
 
 	var lastMsgTime time.Time
 	for scanner.Scan() {
@@ -205,9 +205,6 @@ func runChatResponder(cmd *cobra.Command, args []string, proc *cli.Processor) er
 	}
 
 	llmClient := llm.NewClient(ctx, llm.DefaultConfig(ctx))
-	if llmClient == nil {
-		return fmt.Errorf("failed to init LLM client")
-	}
 
 	// Build transcript context
 	transcriptCtx := getTranscriptContext(transcriptPath)
@@ -228,7 +225,7 @@ func runChatResponder(cmd *cobra.Command, args []string, proc *cli.Processor) er
 			if typ == "USER_INPUT" {
 				senderName = "human_user"
 			}
-			sb.WriteString(fmt.Sprintf("%s: %q\n", senderName, content))
+			fmt.Fprintf(&sb, "%s: %q\n", senderName, content)
 		}
 		newChatText = sb.String()
 		_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Found %d new messages. Generating response...\n", len(newMessages))))

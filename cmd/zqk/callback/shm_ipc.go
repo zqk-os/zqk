@@ -58,10 +58,7 @@ var (
 	ErrTruncatedFile      = errfmt.Errorf("shm file is truncated")
 )
 
-var (
-	_ CallbackSubscriber = (*VectorizedBatchDispatcher)(nil)
-	_ Subscriber         = (*VectorizedBatchDispatcher)(nil)
-)
+var ()
 
 // SHMHeader represents the fixed 64-byte segment file header.
 type SHMHeader struct {
@@ -103,14 +100,7 @@ type SharedMemorySegment struct {
 	slotSize   uint32
 	totalBytes int
 	data       []byte
-	file       *os.File
-	filePath   string
-	isMmapped  bool
-	readSeq    atomic.Int64
-	writeSeq   atomic.Int64
-	watermark  atomic.Int64
 	corrupted  atomic.Bool
-	closed     atomic.Bool
 }
 
 // NewSharedMemorySegment allocates an in-memory aligned shared memory segment.

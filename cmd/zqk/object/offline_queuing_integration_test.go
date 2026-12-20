@@ -105,7 +105,7 @@ goal_refs:
 			for _, entry := range entries {
 				if !entry.IsDir() && filepath.Ext(entry.Name()) == ".yaml" {
 					content, _ := fileutil.ReadFile(filepath.Join(backlogDir, entry.Name()))
-					info.WriteString(fmt.Sprintf("=== Backlog item file: %s ===\n%s\n", entry.Name(), string(content)))
+					fmt.Fprintf(&info, "=== Backlog item file: %s ===\n%s\n", entry.Name(), string(content))
 				}
 			}
 		}
@@ -114,7 +114,7 @@ goal_refs:
 			for _, entry := range entries {
 				if !entry.IsDir() {
 					content, _ := fileutil.ReadFile(filepath.Join(logsDir, entry.Name()))
-					info.WriteString(fmt.Sprintf("=== Log file: %s ===\n%s\n", entry.Name(), string(content)))
+					fmt.Fprintf(&info, "=== Log file: %s ===\n%s\n", entry.Name(), string(content))
 				}
 			}
 		}

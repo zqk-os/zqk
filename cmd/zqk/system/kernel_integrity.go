@@ -7,7 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/systemcheck/integrity"
@@ -42,18 +42,13 @@ func newKernelIntegrityBackfillWorkEnvelopeCmd() *cobra.Command {
 	return cmd
 }
 
-// Aliases to pkg/systemcheck/integrity for backwards compatibility
-type kernelIntegrityReportPayload = integrity.KernelIntegrityReportPayload
 type danglingRefHit = integrity.DanglingRefHit
 
 var (
-	legacyCustomRulesGate = integrity.LegacyCustomRulesGate
-	membraneCoverageGate  = integrity.MembraneCoverageGate
-	criticalKindList      = integrity.CriticalKindList
-	isRefFieldName        = integrity.IsRefFieldName
-	refIDsFromValue       = integrity.RefIDsFromValue
-	scanDanglingRefs      = integrity.ScanDanglingRefs
-	buildUnlinkUpdates    = integrity.BuildUnlinkUpdates
+	isRefFieldName     = integrity.IsRefFieldName
+	refIDsFromValue    = integrity.RefIDsFromValue
+	scanDanglingRefs   = integrity.ScanDanglingRefs
+	buildUnlinkUpdates = integrity.BuildUnlinkUpdates
 )
 
 func runKernelIntegrityReport(cmd *cobra.Command, args []string) error {

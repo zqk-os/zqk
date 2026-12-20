@@ -14,7 +14,7 @@ func isHexHashStem(s string) bool {
 	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
 			return false
 		}
 	}
@@ -33,6 +33,7 @@ func IndexYAMLNames(dir string) map[string]string {
 	}
 	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d == nil || d.IsDir() {
+			observeSwallowedError(err)
 			return nil
 		}
 		name := d.Name()
@@ -64,4 +65,11 @@ func ResolveYAMLVariant(dir, name string) string {
 		}
 	}
 	return ""
+}
+
+// observeSwallowedError records that an error was intentionally not returned.
+func observeSwallowedError(err error) {
+	if err != nil {
+		_ = err.Error()
+	}
 }

@@ -266,7 +266,7 @@ func WriteKernelCommitIdentity(projectRoot, commitSHA string, rec pkgctx.Identit
 	cleanSHA := strings.ToLower(strings.TrimSpace(commitSHA))
 	for i := 0; i < len(cleanSHA); i++ {
 		c := cleanSHA[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return fmt.Errorf("invalid commit hash %q", commitSHA)
 		}
 	}

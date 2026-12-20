@@ -8,9 +8,12 @@ import (
 	"time"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestRetryAndBasePool_SafetyGuards(t *testing.T) {
 	// Nil fn and nil ctx must not panic.
-	if err := Retry(nil, nil, nil); err == nil {
+	if err := Retry(nilContext, nil, nil); err == nil {
 		t.Fatal("expected error for nil retry function")
 	}
 
@@ -22,7 +25,7 @@ func TestRetryAndBasePool_SafetyGuards(t *testing.T) {
 		MaxDelay:      5 * time.Millisecond,
 		BackoffFactor: math.NaN(), // NaN backoff must clamp safely instead of wrapping negative
 	}
-	err := Retry(nil, cfg, func() error {
+	err := Retry(nilContext, cfg, func() error {
 		attempts++
 		if attempts < 2 {
 			return fmt.Errorf("wrapped: %w", &GraphError{Code: ErrorCodeTimeout, Message: "transient"})
@@ -37,7 +40,7 @@ func TestRetryAndBasePool_SafetyGuards(t *testing.T) {
 	}
 
 	// WithTimeout(nil, ...) must not panic.
-	c, cancel := WithTimeout(nil, time.Second)
+	c, cancel := WithTimeout(nilContext, time.Second)
 	defer cancel()
 	if _, ok := c.Deadline(); !ok {
 		t.Fatal("expected deadline on WithTimeout(nil, 1s)")
@@ -48,7 +51,7 @@ func TestRetryAndBasePool_SafetyGuards(t *testing.T) {
 	if pool == nil {
 		t.Fatal("expected non-nil BasePool")
 	}
-	if _, err := pool.GetConnection(nil, nil); err == nil {
+	if _, err := pool.GetConnection(nilContext, nil); err == nil {
 		t.Fatal("expected error for nil createFn")
 	}
 

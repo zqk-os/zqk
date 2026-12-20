@@ -333,23 +333,23 @@ func BuildTaskPromptWithStats(ctx context.Context, sp storage.ObjectStorageProvi
 	// Core task specifics are always included
 	var coreSb strings.Builder
 	coreSb.WriteString("# Orchestration Context\n")
-	coreSb.WriteString(fmt.Sprintf("%s %s\n", ContextHashPrefix, contextHash))
-	coreSb.WriteString(fmt.Sprintf("Scope: %s\n", scope))
+	fmt.Fprintf(&coreSb, "%s %s\n", ContextHashPrefix, contextHash)
+	fmt.Fprintf(&coreSb, "Scope: %s\n", scope)
 	if opts.PlanTitle != "" {
 		if opts.PlanID != "" {
-			coreSb.WriteString(fmt.Sprintf("Plan: %s (%s)\n", opts.PlanTitle, opts.PlanID))
+			fmt.Fprintf(&coreSb, "Plan: %s (%s)\n", opts.PlanTitle, opts.PlanID)
 		} else {
-			coreSb.WriteString(fmt.Sprintf("Plan: %s\n", opts.PlanTitle))
+			fmt.Fprintf(&coreSb, "Plan: %s\n", opts.PlanTitle)
 		}
 	}
 	if opts.SessionID != "" {
-		coreSb.WriteString(fmt.Sprintf("Session: %s\n", opts.SessionID))
+		fmt.Fprintf(&coreSb, "Session: %s\n", opts.SessionID)
 	}
 	if opts.TargetAgent != "" {
 		if capVal := strings.TrimSpace(opts.Capability); capVal != "" {
-			coreSb.WriteString(fmt.Sprintf("Target Agent/Pod: %s (Capability: %s)\n", opts.TargetAgent, capVal))
+			fmt.Fprintf(&coreSb, "Target Agent/Pod: %s (Capability: %s)\n", opts.TargetAgent, capVal)
 		} else {
-			coreSb.WriteString(fmt.Sprintf("Target Agent/Pod: %s\n", opts.TargetAgent))
+			fmt.Fprintf(&coreSb, "Target Agent/Pod: %s\n", opts.TargetAgent)
 		}
 	}
 	if routingLine := FormatModelRoutingLine(opts.RecommendedTier, opts.RecommendedModel, opts.RoutingSource, resolvedHost, opts.HostModel); routingLine != "" {
@@ -363,13 +363,13 @@ func BuildTaskPromptWithStats(ctx context.Context, sp storage.ObjectStorageProvi
 			if role != "" || desc != "" || sysPrompt != "" {
 				coreSb.WriteString("## Assigned Persona & Directives\n")
 				if role != "" {
-					coreSb.WriteString(fmt.Sprintf("- Role: %s (%s)\n", role, personaID))
+					fmt.Fprintf(&coreSb, "- Role: %s (%s)\n", role, personaID)
 				}
 				if desc != "" {
-					coreSb.WriteString(fmt.Sprintf("- Profile: %s\n", strings.TrimSpace(desc)))
+					fmt.Fprintf(&coreSb, "- Profile: %s\n", strings.TrimSpace(desc))
 				}
 				if sysPrompt != "" {
-					coreSb.WriteString(fmt.Sprintf("- Directives: %s\n", strings.TrimSpace(sysPrompt)))
+					fmt.Fprintf(&coreSb, "- Directives: %s\n", strings.TrimSpace(sysPrompt))
 				}
 			}
 		}
@@ -493,9 +493,9 @@ func BuildTaskPromptWithStats(ctx context.Context, sp storage.ObjectStorageProvi
 	tddID, tddTitle := ResolvePolicyByIntent(ctx, sp, secCtx, "testing", "Test-Driven Development", "TDD")
 	if opts.IncludeTDD && !opts.WorkClass.IsNonCode() {
 		if tddID != "" {
-			footerSb.WriteString(fmt.Sprintf("- TDD: `%s` (%s)\n", tddID, tddTitle))
+			fmt.Fprintf(&footerSb, "- TDD: `%s` (%s)\n", tddID, tddTitle)
 		} else {
-			footerSb.WriteString(fmt.Sprintf("- TDD: `%s`\n", StandingPolicyTDD))
+			fmt.Fprintf(&footerSb, "- TDD: `%s`\n", StandingPolicyTDD)
 		}
 	}
 	if resolvedHost == HostClaudeCode {
@@ -519,9 +519,9 @@ func BuildTaskPromptWithStats(ctx context.Context, sp storage.ObjectStorageProvi
 			flyID, flyTitle = ResolvePolicyByIntent(ctx, sp, secCtx, "agent_guidance", "Autonomous", "Swarm Concurrency", "Flywheel")
 		}
 		if flyID != "" {
-			footerSb.WriteString(fmt.Sprintf("- Flywheel (Anti-Idleness Protocol): `%s` (%s) — summary/merge is a milestone transition, never a stopping condition; advance autonomously without yielding to idle.\n\n", flyID, flyTitle))
+			fmt.Fprintf(&footerSb, "- Flywheel (Anti-Idleness Protocol): `%s` (%s) — summary/merge is a milestone transition, never a stopping condition; advance autonomously without yielding to idle.\n\n", flyID, flyTitle)
 		} else {
-			footerSb.WriteString(fmt.Sprintf("- Flywheel (Anti-Idleness Protocol): `%s` — summary/merge is a milestone transition, never a stopping condition; advance autonomously without yielding to idle.\n\n", StandingPolicyFlywheel))
+			fmt.Fprintf(&footerSb, "- Flywheel (Anti-Idleness Protocol): `%s` — summary/merge is a milestone transition, never a stopping condition; advance autonomously without yielding to idle.\n\n", StandingPolicyFlywheel)
 		}
 	}
 	if opts.ValidationDSL != "" {
@@ -532,7 +532,7 @@ func BuildTaskPromptWithStats(ctx context.Context, sp storage.ObjectStorageProvi
 
 	footerSb.WriteString("## Delegated Task\n")
 	if title := strings.TrimSpace(opts.TaskTitle); title != "" && !strings.Contains(opts.TaskContext, title) {
-		footerSb.WriteString(fmt.Sprintf("- Process task: %s\n", title))
+		fmt.Fprintf(&footerSb, "- Process task: %s\n", title)
 	}
 	if opts.TaskContext != "" {
 		footerSb.WriteString("\n### Context\n")
@@ -814,16 +814,16 @@ func buildHealthSection(h KernelHealthSignals) string {
 	var sb strings.Builder
 	sb.WriteString("## Kernel Health Signals\n")
 	if h.FailingTestCount > 0 {
-		sb.WriteString(fmt.Sprintf("- Failing tests: %d\n", h.FailingTestCount))
+		fmt.Fprintf(&sb, "- Failing tests: %d\n", h.FailingTestCount)
 	}
 	if h.PolicyViolations > 0 {
-		sb.WriteString(fmt.Sprintf("- Policy violations (POL-CODE-007): %d\n", h.PolicyViolations))
+		fmt.Fprintf(&sb, "- Policy violations (POL-CODE-007): %d\n", h.PolicyViolations)
 	}
 	if h.SchedulerErrorRate > 0 {
-		sb.WriteString(fmt.Sprintf("- Scheduler error rate: %.1f%%\n", h.SchedulerErrorRate*100))
+		fmt.Fprintf(&sb, "- Scheduler error rate: %.1f%%\n", h.SchedulerErrorRate*100)
 	}
 	for _, d := range h.DriftIndicators {
-		sb.WriteString(fmt.Sprintf("- Drift indicator: %s\n", d))
+		fmt.Fprintf(&sb, "- Drift indicator: %s\n", d)
 	}
 	sb.WriteString("\n")
 	return sb.String()

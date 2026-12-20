@@ -3,10 +3,11 @@ package newcmd
 import (
 	"context"
 	"fmt"
-	"github.com/zqk-os/zqk/pkg/quick"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/quick"
 
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
@@ -18,7 +19,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/authcred"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -1185,10 +1186,7 @@ func shouldAutoTracePipelineConfigured(cmd *cobra.Command, kind string, inTest b
 		return false
 	}
 	skip, _ := cmd.Flags().GetBool("skip-trace-pipeline")
-	if skip {
-		return false
-	}
-	return true
+	return !skip
 }
 
 type commandSpecFile struct {

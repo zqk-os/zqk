@@ -79,15 +79,6 @@ func (cs *mcpConnectionState) setClientID(clientID string) {
 	cs.clientID = clientID
 }
 
-func (cs *mcpConnectionState) getSessionID() string {
-	if cs == nil {
-		return emptyValue
-	}
-	cs.mu.RLock()
-	defer cs.mu.RUnlock()
-	return cs.sessionID
-}
-
 func (cs *mcpConnectionState) setSessionID(sessionID string) {
 	if cs == nil {
 		return

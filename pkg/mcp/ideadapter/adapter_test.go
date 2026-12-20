@@ -192,10 +192,8 @@ func TestAdapter_InitializeNoElicitationAndToolsList(t *testing.T) {
 	waitTick := time.NewTicker(20 * time.Millisecond)
 	defer waitTick.Stop()
 waitLoop:
-	for {
-		if sawSub.Load() {
-			break
-		}
+	for !sawSub.Load() {
+
 		select {
 		case <-deadline:
 			break waitLoop
@@ -541,9 +539,7 @@ func serveSlowToolsCallDaemonConn(c net.Conn, delay time.Duration, toolsCallSeen
 			default:
 			}
 			// Simulated handler latency (goroutine policy: no time.Sleep for waits).
-			select {
-			case <-time.After(delay):
-			}
+			time.Sleep(delay)
 			writeJSON(bw, map[string]any{
 				rpcKeyJSONRPC:      mcp.JSONRPCVersion,
 				objects.FieldKeyID: req.ID,

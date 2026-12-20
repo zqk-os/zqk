@@ -15,6 +15,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -115,6 +116,7 @@ func TestServerLoopResilience(t *testing.T) {
 		if err != nil {
 			// If error is returned (e.g., marshal error), that's fine
 			// But queue enqueue should succeed even with failing writer
+			logging.LogSwallowedError(err)
 		}
 
 		// Server should still be operational
@@ -653,6 +655,7 @@ func TestErrorRecovery(t *testing.T) {
 		err := server.SendMessageToClient("test", "test", "normal")
 		if err != nil && !strings.Contains(err.Error(), "marshal") {
 			// Marshal errors are acceptable
+			logging.LogSwallowedError(err)
 		}
 
 		// Server should still be operational
@@ -715,22 +718,6 @@ func TestErrorRecovery(t *testing.T) {
 }
 
 // Helper types for testing
-
-type panicReader struct{}
-
-func (r *panicReader) Read(p []byte) (n int, err error) {
-	panic("intentional panic for testing")
-}
-
-type panicTransport struct{}
-
-func (t *panicTransport) ReadMessage(reader *bufio.Reader) ([]byte, *MessageFormat, error) {
-	panic("intentional panic for testing")
-}
-
-func (t *panicTransport) WriteMessage(writer *bufio.Writer, data []byte, format *MessageFormat) error {
-	panic("intentional panic for testing")
-}
 
 type failingWriter struct {
 	writeCount int

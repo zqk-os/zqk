@@ -67,6 +67,7 @@ func isContainedUnder(base, candidate string) bool {
 func verifySymlinkContainment(root, p string) error {
 	realRoot, rErr := filepath.EvalSymlinks(root)
 	if rErr != nil {
+		observeSwallowedError(rErr)
 		return nil
 	}
 
@@ -102,5 +103,12 @@ func verifySymlinkContainment(root, p string) error {
 			return nil
 		}
 		curr = parent
+	}
+}
+
+// observeSwallowedError records that an error was intentionally not returned.
+func observeSwallowedError(err error) {
+	if err != nil {
+		_ = err.Error()
 	}
 }

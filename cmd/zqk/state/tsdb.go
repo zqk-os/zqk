@@ -9,7 +9,7 @@ import (
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 )
 
 var (
@@ -128,9 +128,10 @@ func FormatTSDBTelemetryText(telem *TSDBTelemetry, sinceStr string) string {
 	if telem.HygieneStats.MaxFileDescriptors > 0 {
 		buf.WriteString(tsdbWhiteBold("System Vitals & Resource Hygiene:\n"))
 		fdStatus := tsdbGreenBold("[✓ HEALTHY]")
-		if telem.HygieneStats.Status == "ATTENTION" {
+		switch telem.HygieneStats.Status {
+		case "ATTENTION":
 			fdStatus = tsdbYellowBold("[⚠️ ATTENTION]")
-		} else if telem.HygieneStats.Status == "CRITICAL" {
+		case "CRITICAL":
 			fdStatus = tsdbRedBold("[✗ CRITICAL]")
 		}
 		fmt.Fprintf(&buf, "  File Descriptors: %d / %d (%.2f%%) %s\n",
@@ -181,8 +182,8 @@ func FormatTSDBTelemetryText(telem *TSDBTelemetry, sinceStr string) string {
 		invColW := 8
 		latColW := 12
 		errColW := 8
-		buf.WriteString(fmt.Sprintf("  %-*s │ %-*s │ %-*s │ %-*s\n",
-			cmdColW, "COMMAND", invColW, "RUNS", latColW, "AVG LATENCY", errColW, "ERRORS"))
+		fmt.Fprintf(&buf, "  %-*s │ %-*s │ %-*s │ %-*s\n",
+			cmdColW, "COMMAND", invColW, "RUNS", latColW, "AVG LATENCY", errColW, "ERRORS")
 		buf.WriteString("  " + tsdbDim(strings.Repeat("─", cmdColW+invColW+latColW+errColW+9)) + "\n")
 		for _, c := range telem.TopCommands {
 			cName := truncateRunes(c.Command, cmdColW)
@@ -190,8 +191,8 @@ func FormatTSDBTelemetryText(telem *TSDBTelemetry, sinceStr string) string {
 			if c.Failures > 0 {
 				errStr = tsdbRedBold(errStr)
 			}
-			buf.WriteString(fmt.Sprintf("  %-*s │ %-*d │ %-*s │ %-*s\n",
-				cmdColW, cName, invColW, c.Invocations, latColW, formatDurationMs(c.AvgLatencyMs), errColW, errStr))
+			fmt.Fprintf(&buf, "  %-*s │ %-*d │ %-*s │ %-*s\n",
+				cmdColW, cName, invColW, c.Invocations, latColW, formatDurationMs(c.AvgLatencyMs), errColW, errStr)
 		}
 		buf.WriteString(tsdbDim(strings.Repeat("─", 90)) + "\n")
 	}
@@ -208,8 +209,8 @@ func FormatTSDBTelemetryText(telem *TSDBTelemetry, sinceStr string) string {
 		minMaxW := 18
 		lastW := 10
 
-		buf.WriteString(fmt.Sprintf("%-*s │ %-*s │ %-*s │ %-*s │ %-*s │ %-*s │ %-*s │ %s\n",
-			idW, "JOB IDENTIFIER", runsW, "RUNS", succW, "SUCCESS", failW, "FAIL", avgW, "AVG LATENCY", minMaxW, "MIN / MAX", lastW, "LAST RUN", "LATENCY TREND"))
+		fmt.Fprintf(&buf, "%-*s │ %-*s │ %-*s │ %-*s │ %-*s │ %-*s │ %-*s │ %s\n",
+			idW, "JOB IDENTIFIER", runsW, "RUNS", succW, "SUCCESS", failW, "FAIL", avgW, "AVG LATENCY", minMaxW, "MIN / MAX", lastW, "LAST RUN", "LATENCY TREND")
 		buf.WriteString(tsdbDim(strings.Repeat("─", 106)) + "\n")
 
 		for _, j := range telem.JobSummaries {
@@ -228,8 +229,8 @@ func FormatTSDBTelemetryText(telem *TSDBTelemetry, sinceStr string) string {
 
 			displayID := truncateRunes(j.JobID, idW)
 
-			buf.WriteString(fmt.Sprintf("%-*s │ %-*d │ %-*d │ %-*s │ %-*s │ %-*s │ %-*s │ %s\n",
-				idW, displayID, runsW, j.Executions, succW, j.Successes, failW, failBadge, avgW, avgDurStr, minMaxW, minMaxStr, lastW, lastRunStr, j.Sparkline))
+			fmt.Fprintf(&buf, "%-*s │ %-*d │ %-*d │ %-*s │ %-*s │ %-*s │ %-*s │ %s\n",
+				idW, displayID, runsW, j.Executions, succW, j.Successes, failW, failBadge, avgW, avgDurStr, minMaxW, minMaxStr, lastW, lastRunStr, j.Sparkline)
 		}
 		buf.WriteString("\n")
 	}
@@ -239,7 +240,7 @@ func FormatTSDBTelemetryText(telem *TSDBTelemetry, sinceStr string) string {
 		buf.WriteString(tsdbDim(strings.Repeat("─", 80)) + "\n")
 		for _, pt := range telem.RecentPoints {
 			tStr := pt.Timestamp.Format("15:04:05")
-			buf.WriteString(fmt.Sprintf("[%s] %s\n", tsdbDim(tStr), pt.Summary))
+			fmt.Fprintf(&buf, "[%s] %s\n", tsdbDim(tStr), pt.Summary)
 		}
 		buf.WriteString("\n")
 	}

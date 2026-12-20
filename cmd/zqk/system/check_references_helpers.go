@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/authcred"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/migration/parser"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -357,12 +357,6 @@ func buildGhostRefDiagnostic(refID, refKind, fieldName, cacheKey string) string 
 	fmt.Fprintf(&msg, "\n    - Then refresh: %s system check --refresh-cache", paths.CLICommandName)
 	msg.WriteString("\n  Architecture: docs/architecture/KERNEL_COHERENCE_AND_REF_GRAPH.md")
 	return msg.String()
-}
-
-// buildCacheMissDiagnostic is retained for tests/callers that still match the legacy phrase.
-// Prefer buildGhostRefDiagnostic on the production miss path after Exists false.
-func buildCacheMissDiagnostic(refID, refKind, fieldName, cacheKey string) string {
-	return buildGhostRefDiagnostic(refID, refKind, fieldName, cacheKey)
 }
 
 // buildFileSystemMissDiagnostic builds a diagnostic message for file system misses

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/liveness"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -57,6 +58,7 @@ func startTestLivenessEngineWithSetup(t *testing.T, setup func(*AmbientEngine)) 
 	t.Cleanup(func() {
 		if stopErr := eng.Stop(); stopErr != nil {
 			// Engine may already be stopped in rebind test
+			logging.LogSwallowedError(stopErr)
 		}
 	})
 	return eng, sockPath, cancel
@@ -285,6 +287,7 @@ func testLivenessMalformedDiscard(t *testing.T) {
 	}
 	if _, overErr := conn.Write(oversized); overErr != nil {
 		// Kernel may reject oversized datagram
+		logging.LogSwallowedError(overErr)
 	}
 
 	time.Sleep(50 * time.Millisecond)

@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 	"time"
@@ -8,6 +9,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
 
 func TestNormalizeCloneURL_RejectsPathTraversalSlugs(t *testing.T) {
 	badTargets := []string{
@@ -47,7 +51,7 @@ func TestResolve_BlocksTraversalForceRemoveAndAllowsNilCtx(t *testing.T) {
 	}
 
 	mock := &mockCloner{writeSpec: true}
-	_, err := Resolve(nil, "https://example.com/../victim", ResolveOptions{
+	_, err := Resolve(nilContext, "https://example.com/../victim", ResolveOptions{
 		CacheDir: cacheDir,
 		Cloner:   mock,
 		Force:    true,
@@ -61,7 +65,7 @@ func TestResolve_BlocksTraversalForceRemoveAndAllowsNilCtx(t *testing.T) {
 	}
 
 	// Valid target with nil ctx must succeed without panicking.
-	manifest, err := Resolve(nil, "github.com/example/safe-swarm", ResolveOptions{
+	manifest, err := Resolve(nilContext, "github.com/example/safe-swarm", ResolveOptions{
 		CacheDir: cacheDir,
 		Cloner:   mock,
 		Timeout:  2 * time.Second,

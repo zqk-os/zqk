@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	locknames "github.com/zqk-os/zqk/pkg/storage/locknames"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqktime"
@@ -37,6 +38,7 @@ func (r *ReverseReferenceIndex) LoadCache(projectRoot string) (bool, error) {
 	}
 	if err := json.Unmarshal(data, &cacheData); err != nil {
 		// Cache file is corrupted - will be rebuilt
+		logging.LogSwallowedError(err)
 		return false, nil
 	}
 

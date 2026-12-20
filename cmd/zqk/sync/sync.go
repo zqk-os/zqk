@@ -11,7 +11,7 @@ import (
 	syncpkg "github.com/zqk-os/zqk/pkg/adapters/sync"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	bldr "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 )
 
@@ -113,7 +113,7 @@ func newSyncStatusCmd() *cobra.Command {
 			}
 		}
 
-		fmt.Fprintf(cmd.OutOrStdout(), MsgSyncStatusHeader)
+		fmt.Fprint(cmd.OutOrStdout(), MsgSyncStatusHeader)
 		fmt.Fprintf(cmd.OutOrStdout(), MsgSyncStatusGitHubFmt, ghCount)
 		fmt.Fprintf(cmd.OutOrStdout(), MsgSyncStatusLinearFmt, linearCount)
 		fmt.Fprintf(cmd.OutOrStdout(), MsgSyncStatusTotalFmt, ghCount+linearCount)
@@ -140,7 +140,7 @@ func resolveKernelSyncStore(proc *cli.Processor) (*syncpkg.KernelSyncStore, erro
 func printSyncDryRun(cmd *cobra.Command, targetFmt, target, direction string) {
 	fmt.Fprintf(cmd.OutOrStdout(), targetFmt, target)
 	fmt.Fprintf(cmd.OutOrStdout(), MsgDryRunDirectionFmt, direction)
-	fmt.Fprintf(cmd.OutOrStdout(), MsgDryRunVerified)
+	fmt.Fprint(cmd.OutOrStdout(), MsgDryRunVerified)
 }
 
 type syncExecutionParams struct {

@@ -361,7 +361,7 @@ func TestStorageExtended_AuditStreamMigrate(t *testing.T) {
 		require.NoError(t, fileutil.WriteFile(filepath.Join(legacyDir, "other.txt"), []byte("skip"), paths.FilePerm644))
 
 		// Run migration
-		moved, updated, err = MigrateAuditStreamToCanonicalLocation(tempDir)
+		moved, _, err = MigrateAuditStreamToCanonicalLocation(tempDir)
 		require.NoError(t, err)
 		assert.Equal(t, 1, moved)
 

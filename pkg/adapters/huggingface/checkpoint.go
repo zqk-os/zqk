@@ -352,13 +352,13 @@ func inspectHubCheckpoint(ctx context.Context, rawTarget, repoID string, opts In
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("Hugging Face Hub repository %q was not found (HTTP 404)", repoID)
+		return nil, fmt.Errorf("%s repository %q was not found (HTTP 404)", "Hugging Face Hub", repoID)
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, fmt.Errorf("Hugging Face Hub repository %q requires authentication (HTTP %d); export HF_TOKEN", repoID, resp.StatusCode)
+		return nil, fmt.Errorf("%s repository %q requires authentication (HTTP %d); export HF_TOKEN", "Hugging Face Hub", repoID, resp.StatusCode)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Hugging Face Hub API returned HTTP %d for %s", resp.StatusCode, repoID)
+		return nil, fmt.Errorf("%s API returned HTTP %d for %s", "Hugging Face Hub", resp.StatusCode, repoID)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxHubAPIResponseBytes))

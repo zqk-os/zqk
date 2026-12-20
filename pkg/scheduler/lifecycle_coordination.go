@@ -1172,7 +1172,11 @@ func (s *Scheduler) TriggerJob(ctx context.Context, jobID string) error {
 	}
 
 	// Fallback when scheduler not started (e.g. tests): run in a single goroutine
-	fallbackBuilder := goroutinelabels.NewGoroutine("scheduler_job_executor", fmt.Sprintf("executing job %s triggered by event", job.ID))
+	fallbackJobID := ""
+	if job != nil {
+		fallbackJobID = job.ID
+	}
+	fallbackBuilder := goroutinelabels.NewGoroutine("scheduler_job_executor", fmt.Sprintf("executing job %s triggered by event", fallbackJobID))
 	if goroutinelabels.DefaultBudget() != nil {
 		fallbackBuilder = fallbackBuilder.WithBudget(goroutinelabels.DefaultBudget())
 	}

@@ -267,10 +267,7 @@ func TestRelayServer_ConcurrentAllowAndBuffer(t *testing.T) {
 				}
 				s.BufferPayload(cID, []byte("data"))
 				if op%5 == 0 {
-					payloads := s.GetBufferedPayloads(cID)
-					if len(payloads) < 0 {
-						panic("invalid negative payload slice")
-					}
+					_ = s.GetBufferedPayloads(cID)
 				}
 			}
 		})

@@ -9,7 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 	pkgcli "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -99,9 +99,8 @@ func writeLayeredSummary(buf *strings.Builder, results []CheckResult, cmd *cobra
 	colors := newConsoleColors()
 	bold, cyan, green, yellow, dim := colors.Bold, colors.Cyan, colors.Green, colors.Yellow, colors.Dim
 
-	buf.WriteString(fmt.Sprintf("\n%s\n\n",
-		bold(cyan("=== System Check: High-Level Layered Summary ===")),
-	))
+	fmt.Fprintf(buf, "\n%s\n\n",
+		bold(cyan("=== System Check: High-Level Layered Summary ===")))
 
 	// Layer 0: CAS & Integrity Blockers
 	{
@@ -272,16 +271,16 @@ func writeLayeredSummary(buf *strings.Builder, results []CheckResult, cmd *cobra
 				hasCommit = true
 			}
 			if !hasPush || !hasCommit {
-				buf.WriteString(fmt.Sprintf("%s %s\n",
+				fmt.Fprintf(buf, "%s %s\n",
 					yellow("⚠️  [Git Hooks Attention]"),
-					"Repository git hooks are not configured or executable in .git/hooks/:"))
+					"Repository git hooks are not configured or executable in .git/hooks/:")
 				if !hasCommit {
-					buf.WriteString(fmt.Sprintf("   • %s missing or not executable\n", filepath.Join(".git", "hooks", "pre-commit")))
+					fmt.Fprintf(buf, "   • %s missing or not executable\n", filepath.Join(".git", "hooks", "pre-commit"))
 				}
 				if !hasPush {
-					buf.WriteString(fmt.Sprintf("   • %s missing or not executable\n", filepath.Join(".git", "hooks", "pre-push")))
+					fmt.Fprintf(buf, "   • %s missing or not executable\n", filepath.Join(".git", "hooks", "pre-push"))
 				}
-				buf.WriteString(fmt.Sprintf("   👉 Run '%s' to install and activate git hooks.\n\n", paths.CLIInvocation("system sync-git-hooks")))
+				fmt.Fprintf(buf, "   👉 Run '%s' to install and activate git hooks.\n\n", paths.CLIInvocation("system sync-git-hooks"))
 			}
 		}
 	}
@@ -346,11 +345,12 @@ func groupAndFormatIssueRows(results []CheckResult, details bool, filter func(is
 	for _, key := range keys {
 		info := groups[key]
 		severitySymbol := "🟡"
-		if info.Tier == 1 {
+		switch info.Tier {
+		case 1:
 			severitySymbol = "❌"
-		} else if info.Tier == 3 {
+		case 3:
 			severitySymbol = "🔹"
-		} else if info.Tier == 4 {
+		case 4:
 			severitySymbol = "💡"
 		}
 

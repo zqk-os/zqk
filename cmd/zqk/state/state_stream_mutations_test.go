@@ -368,7 +368,7 @@ func seedMultiCommandMetrics(t *testing.T, testRoot string) {
 		if i == 8 {
 			sep = ""
 		}
-		b.WriteString(fmt.Sprintf(`"cmd%d":{"command":"zqk state cmd%d","normalized_cmd":"zqk state cmd%d","invocation_count":%d,"success_count":%d,"failure_count":1,"avg_duration":50000000,"last_seen":"2026-10-20T12:00:00Z"}%s`, i, i, i, i*10, i*10-1, sep))
+		fmt.Fprintf(&b, `"cmd%d":{"command":"zqk state cmd%d","normalized_cmd":"zqk state cmd%d","invocation_count":%d,"success_count":%d,"failure_count":1,"avg_duration":50000000,"last_seen":"2026-10-20T12:00:00Z"}%s`, i, i, i, i*10, i*10-1, sep)
 	}
 	b.WriteString(`}}`)
 	if err := fileutil.WriteFile(filepath.Join(metricsDir, "command_metrics.json"), []byte(b.String()), paths.FilePerm644); err != nil {

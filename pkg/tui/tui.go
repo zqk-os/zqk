@@ -399,12 +399,13 @@ func handleInput(m *UIModel, key []byte) bool {
 				m.RefreshScheduler(ctx, m.Storage, m.SecCtx)
 			}
 		case 't', 'T': // Trigger scheduled job immediately (Tab 6) or QA rescan (Tab 7)
-			if m.ActiveTab == TabScheduler {
+			switch m.ActiveTab {
+			case TabScheduler:
 				jobs := m.GetVisibleSchedulerJobs()
 				if m.SelectedIndex < len(jobs) {
 					m.TriggerScheduledJob(jobs[m.SelectedIndex].ID, 0)
 				}
-			} else if m.ActiveTab == TabQA {
+			case TabQA:
 				m.TriggerQARescan()
 			}
 		case 'c', 'C', 'a', 'A', 'w', 'W', 'd', 'D', 'p', 'P', 'm', 'M', 's', 'S', 'b', 'B': // Action Center (Tab 8) / Delayed Trigger (Tab 6) / Swarm Ack (Tab 3)

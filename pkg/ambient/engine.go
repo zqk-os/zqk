@@ -12,6 +12,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/liveness"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
 
@@ -300,6 +301,7 @@ func handleIschemiaReflex(rec *liveness.HolonRecord, reflex *ReflexLoop) {
 	}
 	if trigErr := reflex.TriggerAction(context.Background(), act); trigErr != nil {
 		// Log or record action trigger error
+		logging.LogSwallowedError(trigErr)
 	}
 }
 

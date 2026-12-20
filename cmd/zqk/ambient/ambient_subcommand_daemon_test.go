@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zqk-os/zqk/pkg/ambient"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -168,9 +168,11 @@ func TestCycle131_DaemonPID_SingletonAndProcessTable(t *testing.T) {
 		if shCmd.Process != nil {
 			if killErr := shCmd.Process.Kill(); killErr != nil {
 				// already terminated
+				logging.LogSwallowedError(killErr)
 			}
 			if waitErr := shCmd.Wait(); waitErr != nil {
 				// already waited
+				logging.LogSwallowedError(waitErr)
 			}
 		}
 	})
@@ -214,9 +216,11 @@ func TestCycle131_StopDaemon_GracefulAndForced(t *testing.T) {
 		if shCmd.Process != nil {
 			if killErr := shCmd.Process.Kill(); killErr != nil {
 				// already terminated
+				logging.LogSwallowedError(killErr)
 			}
 			if waitErr := shCmd.Wait(); waitErr != nil {
 				// already waited
+				logging.LogSwallowedError(waitErr)
 			}
 		}
 	})

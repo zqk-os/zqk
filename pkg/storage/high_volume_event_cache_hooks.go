@@ -51,7 +51,7 @@ func scheduleHighVolumeEventCachePersist(projectRoot string) {
 		hvePersistWg.Add(1)
 		defer hvePersistWg.Done()
 
-		_ = <-timerReady
+		<-timerReady
 		hvePersistMu.Lock()
 		timerActive := (hvePersistTimer != nil)
 		hvePersistTimer = nil

@@ -105,8 +105,7 @@ func Fetch(
 	}
 
 	// Look up previous cached version if diff is requested or for history tracking
-	var previousRecord *IoCacheRecord
-	previousRecord = findPreviousFetch(ctx, store, opts.ProjectRoot, safeURL)
+	var previousRecord = findPreviousFetch(ctx, store, opts.ProjectRoot, safeURL)
 
 	if previousRecord != nil {
 		result.PreviousHash = previousRecord.CleanHash

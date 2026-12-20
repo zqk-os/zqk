@@ -53,9 +53,8 @@ func TestExtraScanExcludesHashAndConfigFallbacks(t *testing.T) {
 	if sc.extractObjectID("FOO.yml") != "FOO" {
 		t.Fatal("extract yml")
 	}
-	if sc.shouldExclude(".hidden.yaml") != true {
-		// pattern ".*" may or may not match depending on config
-	}
+	// pattern ".*" may or may not match depending on config
+	sc.shouldExclude(".hidden.yaml")
 
 	if _, err := LoadScannerConfig(""); err != nil {
 		t.Fatal(err)

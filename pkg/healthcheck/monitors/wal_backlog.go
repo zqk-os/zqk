@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/zqk-os/zqk/pkg/healthcheck"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -37,6 +38,7 @@ func (m *walBacklogMonitor) Run(ctx context.Context, projectRoot string) (*healt
 
 	appliedSeq, err := storage.ReadAppliedSeq(projectRoot)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return &healthcheck.Result{
 			Status:  statusDegraded,
 			Summary: "failed to read applied WAL seq",
@@ -52,6 +54,7 @@ func (m *walBacklogMonitor) Run(ctx context.Context, projectRoot string) (*healt
 			return nil
 		})
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return &healthcheck.Result{
 				Status:  statusDegraded,
 				Summary: "failed to scan WAL for last seq",

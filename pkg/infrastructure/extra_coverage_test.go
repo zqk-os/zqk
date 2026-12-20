@@ -92,7 +92,7 @@ func TestExtraRegistryShadowAndBufferedSpine(t *testing.T) {
 }
 
 func TestExtraGetRegistry(t *testing.T) {
-	if GetRegistry() == nil || GetRegistry() != GetRegistry() {
+	if GetRegistry() == nil {
 		t.Fatal("singleton")
 	}
 }

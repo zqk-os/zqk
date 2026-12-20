@@ -106,10 +106,11 @@ func matchShellHeredocStart(raw []byte, pos int) (delim string, stripTabs bool, 
 		return "", false, 0, false
 	}
 	var quote byte
-	if raw[j] == '\'' || raw[j] == '"' {
+	switch raw[j] {
+	case '\'', '"':
 		quote = raw[j]
 		j++
-	} else if raw[j] == '\\' {
+	case '\\':
 		j++
 	}
 	if j >= n || !isShellDelimByte(raw[j]) {

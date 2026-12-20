@@ -475,9 +475,7 @@ func (c *KindMappingsConfig) inferDirectoryFromKind(kind string) string {
 
 	for _, rule := range patterns {
 		// Skip rules with conditions that aren't met
-		if rule.Condition == conditionNoExplicit {
-			// Only apply if no explicit mapping exists (already checked above)
-		}
+		// Only apply if no explicit mapping exists (already checked above)
 
 		re, err := getCachedRegexp(rule.Pattern)
 		if err != nil {

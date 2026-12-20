@@ -5,9 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"sync"
 	"time"
+
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 
 	"github.com/zqk-os/zqk/pkg/logging"
 
@@ -170,6 +171,7 @@ func (e *FederatedQueryEngine) HandleQueryRequest(ctx context.Context, event inf
 	if err != nil || !valid {
 		msg := fmt.Sprintf("ABORT: Signature violation for request %s from kernel %s", req.ID, req.SourceID)
 		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [security_violation] [%s] query-engine: %s\n", e.signPulse(msg), msg)).Log()
+		logging.LogSwallowedError(err)
 		return nil
 	}
 
@@ -247,6 +249,7 @@ func (e *FederatedQueryEngine) handleIncomingResponse(_ context.Context, event i
 	if err != nil || !valid {
 		msg := fmt.Sprintf("ABORT: Signature violation for response %s", event.ObjectID)
 		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [security_violation] [%s] query-engine: %s\n", e.signPulse(msg), msg)).Log()
+		logging.LogSwallowedError(err)
 		return nil
 	}
 

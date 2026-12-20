@@ -106,7 +106,7 @@ func FormatChecksumFile(manifest *AttestationManifest) (string, error) {
 	}
 	var sb strings.Builder
 	for _, rec := range manifest.Records {
-		sb.WriteString(fmt.Sprintf("%s  %s\n", rec.Hash, rec.Filename))
+		fmt.Fprintf(&sb, "%s  %s\n", rec.Hash, rec.Filename)
 	}
 	return sb.String(), nil
 }

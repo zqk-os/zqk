@@ -7,6 +7,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/kindnames"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -104,6 +105,7 @@ func LoadLoaderTimeoutConfig(configPath string) (map[string]LoaderTimeoutConfig,
 		return parseLoaderTimeoutConfigFile(configPath), nil
 	})
 	if err != nil || m == nil {
+		logging.LogSwallowedError(err)
 		return DefaultLoaderTimeoutConfigMap(), nil
 	}
 	return maps.Clone(m), nil

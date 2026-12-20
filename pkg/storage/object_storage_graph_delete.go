@@ -177,16 +177,13 @@ func (g *GraphObjectStorage) cascadeDelete(ctx context.Context, secCtx *pkgctx.S
 	}
 
 	var toDeleteIDs []string
-	var toDeleteKinds []string
 	seen := make(map[string]bool)
 
 	for _, row := range result.Rows {
 		idVal := objects.GetString(row, "id")
-		kindVal := objects.GetString(row, "kind")
 		if idVal != "" && !seen[idVal] {
 			seen[idVal] = true
 			toDeleteIDs = append(toDeleteIDs, idVal)
-			toDeleteKinds = append(toDeleteKinds, kindVal)
 		}
 	}
 

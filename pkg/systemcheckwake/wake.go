@@ -292,7 +292,7 @@ func Notify(opts NotifyOpts) Result {
 
 		mcpIPC := false
 		mcpProbed := false
-		mcpSubs := -1
+		var mcpSubs int
 		if opts.Logger == nil {
 			opts.Logger = logging.GetLoggerFromProfile("system")
 		}

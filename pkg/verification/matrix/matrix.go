@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -458,6 +459,7 @@ func (e *Engine) EvaluateAll(ctx context.Context, force bool) (*Summary, error) 
 
 		entry, cacheHit, evalErr := e.EvaluateFile(ctx, rel, force)
 		if evalErr != nil {
+			logging.LogSwallowedError(evalErr)
 			return nil // Skip unreadable files or proceed
 		}
 

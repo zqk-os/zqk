@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -543,5 +544,5 @@ func (e *MCPExecutor) normalizeToolName(callName string) (string, error) {
 	}
 
 	// Not found
-	return "", fmt.Errorf("tool not found: %q. did you mean: %q? Use exact tool names with underscores.", callName, bestMatch)
+	return "", fmt.Errorf("tool not found: %q%s did you mean: %q%s Use exact tool names with underscores%s", callName, ".", bestMatch, "?", ".")
 }

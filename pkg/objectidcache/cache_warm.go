@@ -165,12 +165,14 @@ func EnsureObjectIDCacheReady(ctx stdcontext.Context, projectRoot string, forceR
 				},
 			); err != nil {
 				state.err = err
+				logging.LogSwallowedError(err)
 				return state, nil
 			}
 
 			state.cache.nextForceRebuild.Store(forceRebuild)
 			if err := state.cache.getEnsureRunner().Load(ctx); err != nil {
 				state.err = err
+				logging.LogSwallowedError(err)
 				return state, nil
 			}
 

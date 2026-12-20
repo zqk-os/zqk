@@ -8,6 +8,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/objectrecord"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestAliasRegistryNilAndBlankGuards(t *testing.T) {
 	var nilReg *AliasRegistry
 	nilReg.RegisterDefaults()
@@ -59,12 +62,12 @@ func TestCommandExecutionTrackerNilAndContextSafety(t *testing.T) {
 	if got := ExtractFlagsFromCommand(nil); len(got) != 0 {
 		t.Fatalf("ExtractFlagsFromCommand(nil) = %v, want empty", got)
 	}
-	if GetTrackerFromContext(nil) != nil {
+	if GetTrackerFromContext(nilContext) != nil {
 		t.Fatalf("GetTrackerFromContext(nil) should return nil")
 	}
 
 	// WithTracker(nil, nil) must not panic and must not store a typed-nil Recorder.
-	ctx := WithTracker(nil, nil)
+	ctx := WithTracker(nilContext, nil)
 	if GetTrackerFromContext(ctx) != nil {
 		t.Fatalf("GetTrackerFromContext after WithTracker(nil, nil) should be nil")
 	}

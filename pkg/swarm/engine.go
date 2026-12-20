@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 
 	"github.com/zqk-os/zqk/pkg/config"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -677,7 +678,7 @@ func (e *Engine) Run(ctx context.Context, systemPrompt, userPrompt string) (stri
 
 			toolExists := false
 			var closestMatch string
-			var minDist int = 9999
+			var minDist = 9999
 
 			for _, t := range tools {
 				if t.Name == call.Name {

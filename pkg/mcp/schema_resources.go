@@ -112,6 +112,7 @@ func RegisterSchemaResources(server *Server) {
 	if err := RegisterAllObjectSchemaResources(server); err != nil {
 		// Log error but don't fail - schema registration is non-critical
 		// Individual schemas can still be generated on-demand
+		logging.LogSwallowedError(err)
 	}
 }
 

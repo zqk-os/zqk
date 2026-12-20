@@ -8,7 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/graph/memgraph"
 	"github.com/zqk-os/zqk/pkg/graph/provider"
 	"github.com/zqk-os/zqk/pkg/hivemind/indexer"
@@ -28,13 +28,10 @@ const (
 	ConstDefaultLocalhost              = "localhost"
 )
 
-var semanticBridgeDaemonCmd *cobra.Command
-
 // NewSemanticBridgeDaemonCmd creates the semantic-bridge-daemon command
 func NewSemanticBridgeDaemonCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemSemanticBridgeDaemonCommandBuilder(), &cobra.Command{Use: "semantic-bridge-daemon"})
 	cli.BindAsyncProgress(cmd, runSemanticBridgeDaemon)
-	semanticBridgeDaemonCmd = cmd
 	return cmd
 }
 

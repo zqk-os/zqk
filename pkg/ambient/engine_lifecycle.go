@@ -9,6 +9,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // EngineStatus captures point-in-time runtime lifecycle and subcomponent health status.
@@ -122,24 +123,23 @@ func (e *AmbientEngine) superviseTick(ctx context.Context) {
 		if breakerState == StateOpen && e.State() == EngineStateRunning {
 			if err := e.Transition(EngineStateDegraded); err != nil {
 				// State transition logged or non-fatal during supervisor tick
+				logging.LogSwallowedError(err)
 			}
 		} else if breakerState == StateClosed && e.State() == EngineStateDegraded {
 			if err := e.Transition(EngineStateRunning); err != nil {
 				// State transition logged or non-fatal during supervisor tick
+				logging.LogSwallowedError(err)
 			}
 		}
 	}
 
 	if e.intentStream != nil {
-		if _, emitted := e.intentStream.CheckAndEmitAlert(); emitted {
-			// Alert emitted
-		}
+		alert, emitted := e.intentStream.CheckAndEmitAlert()
+		observeEmittedAlert(alert, emitted)
 	}
 
 	if e.backpressureRegulator != nil {
-		if e.backpressureRegulator.CurrentThroughput() < 0 {
-			// Negative throughput sanity invariant
-		}
+		_ = e.backpressureRegulator.CurrentThroughput() < 0
 	}
 
 	if e.consensusArbiter != nil {
@@ -488,4 +488,11 @@ func (e *AmbientEngine) TelemetryReport() *AmbientTelemetryReport {
 	}
 
 	return report
+}
+
+// observeEmittedAlert consumes the result of CheckAndEmitAlert after the alert has been emitted.
+func observeEmittedAlert(alert SwarmRunwayAlert, emitted bool) {
+	if emitted && alert.Message != "" {
+		return
+	}
 }

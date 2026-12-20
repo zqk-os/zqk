@@ -154,9 +154,7 @@ func streamDeletedPath(projectRoot, kind string) string {
 // Call from writeObjectToStream so retention/List in another process can resolve the ID.
 func AppendStreamLocationToRegistry(projectRoot, kind, id, loc string) error {
 	err := appendStreamLocationToRegistryInternal(projectRoot, kind, id, loc)
-	if err != nil {
-		// fmt.Printf("DEBUG AppendStreamLocationToRegistry FAILED: %v\n", err)
-	}
+	// fmt.Printf("DEBUG AppendStreamLocationToRegistry FAILED: %v\n", err)
 	return err
 }
 

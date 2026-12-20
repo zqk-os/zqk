@@ -15,6 +15,9 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 type mockHelpApplicator struct {
 	applied bool
 }
@@ -180,8 +183,8 @@ func TestHelpers_ProfileValidationAndStream(t *testing.T) {
 	// GetProfile & IsQuiet
 	cmd := &cobra.Command{Use: "test"}
 	cliCtx := ContextForProjectRoot(".")
-	cliCtx.Context.Profile = "ai-agent"
-	cliCtx.Context.Quiet = true
+	cliCtx.Profile = "ai-agent"
+	cliCtx.Quiet = true
 	SetContext(cmd, cliCtx)
 	if prof := GetProfile(cmd); prof != "ai-agent" {
 		t.Errorf("expected 'ai-agent', got %q", prof)
@@ -207,7 +210,7 @@ func TestHelpers_ProfileValidationAndStream(t *testing.T) {
 	}
 
 	// CreateContextWithLoggingProfile
-	ctx := CreateContextWithLoggingProfile(nil, "mcp")
+	ctx := CreateContextWithLoggingProfile(nilContext, "mcp")
 	if ctx == nil {
 		t.Errorf("expected non-nil context for mcp logging profile")
 	}

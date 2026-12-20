@@ -44,6 +44,7 @@ func (r *LogRotator) Rotate(ctx context.Context, retention time.Duration) error 
 			return ctx.Err()
 		}
 		if err != nil || info == nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if !info.Mode().IsRegular() || appledouble.SkipPathInTreeWalk(path) {

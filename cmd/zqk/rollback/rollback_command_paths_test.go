@@ -2,6 +2,7 @@ package rollback
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -20,6 +21,9 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
+
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
 
 func executeElevationCmd(cmd *cobra.Command, args ...string) (string, error) {
 	var buf bytes.Buffer
@@ -41,7 +45,7 @@ func TestRollbackElevation_ResolveRollbackStorageAndContext_NilContext(t *testin
 	t.Setenv(zqkenv.TestRoot().Name(), proj.Root)
 
 	cmd := newApplyCmd()
-	cmd.SetContext(nil)
+	cmd.SetContext(nilContext)
 
 	root, provider, ctx, err := resolveRollbackStorageAndContext(cmd)
 	require.NoError(t, err)
@@ -386,13 +390,13 @@ func TestRollbackElevation_RootCommandAndLoggerProfiles(t *testing.T) {
 
 	cmdCustomProfile := NewRollbackCmd()
 	customCtx := cliapp.ContextForProjectRoot(".")
-	customCtx.Context.Profile = "human"
+	customCtx.Profile = "human"
 	cliapp.SetContext(cmdCustomProfile, customCtx)
 	humanLogger := GetLoggerFromProfile(cmdCustomProfile)
 	assert.NotNil(t, humanLogger)
 
 	customCtxAgent := cliapp.ContextForProjectRoot(".")
-	customCtxAgent.Context.Profile = "ai-agent"
+	customCtxAgent.Profile = "ai-agent"
 	cmdAgentProfile := NewRollbackCmd()
 	cliapp.SetContext(cmdAgentProfile, customCtxAgent)
 	agentLogger := GetLoggerFromProfile(cmdAgentProfile)

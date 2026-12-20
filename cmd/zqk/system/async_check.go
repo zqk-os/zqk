@@ -15,7 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -54,15 +54,6 @@ func decrementActiveGoroutines() int64 {
 // getActiveGoroutines returns the current count of active goroutines (re-exported from validation package)
 func getActiveGoroutines() int64 {
 	return validation.GetActiveGoroutines()
-}
-
-// runCheckAsync runs system check with async validation
-func runCheckAsync(cmd *cobra.Command, args []string) error {
-	ctx, err := resolveSystemCliContextWithFallback(cmd)
-	if err != nil {
-		return err
-	}
-	return runCheckAsyncWithContext(cmd, ctx, args)
 }
 
 // getLoggerForSystemCheck creates a logger for system check operations
@@ -234,10 +225,9 @@ func setupResultCallback(asyncValidator *validation.AsyncValidator, cmd *cobra.C
 					logger := getLoggerForSystemCheck(cmd, ctx.Profile)
 					logging.Fluent(logger).Debug("Failed to stream result").WithError(streamErr).Log()
 				}
-			} else {
-				// Non-streaming format - collect results (handled by showValidationProgressWithMetrics)
-				// For now, just skip writing here
 			}
+			// Non-streaming format - collect results (handled by showValidationProgressWithMetrics)
+			// For now, just skip writing here
 		})
 	}
 
@@ -997,11 +987,6 @@ func discoverFromCache(ctx stdcontext.Context, projectRoot, operationID string, 
 		return <-allFilesChan
 	}
 	return streamChan, collectFinalResults
-}
-
-// scanObjectFiles scans a directory for object files (delegates to asynccheck)
-func scanObjectFiles(dir, kind string) ([]scannedFile, error) {
-	return asynccheck.ScanObjectFiles(dir, kind)
 }
 
 // scanObjectFilesWithContext scans a directory for object files with context cancellation and timeout.

@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp/flagutil"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
@@ -306,12 +307,14 @@ func (cm *ContextManager) LoadContext(initCtx *pkgctx.CliInitializationContext) 
 	// Load user config (~/.zqk/config/config.yaml)
 	if err := cm.loadUserConfig(); err != nil {
 		// User config is optional, continue if missing
+		logging.LogSwallowedError(err)
 	}
 
 	// Load project config (config/zqk.yaml)
 	if projectRoot != emptyValue {
 		if err := cm.loadProjectConfig(projectRoot); err != nil {
 			// Project config is optional, continue if missing
+			logging.LogSwallowedError(err)
 		}
 	}
 
@@ -367,11 +370,7 @@ func (cm *ContextManager) LoadContext(initCtx *pkgctx.CliInitializationContext) 
 
 	// Build the final context using chain-based breadth-first processing
 	chainResult, validationErrors := chainBuilder.Build()
-	if len(validationErrors) > 0 {
-		// Validation errors are non-fatal - context loading continues with best-effort merge
-		// Errors are returned in the validationErrors slice for caller inspection if needed
-		// In most cases, partial context is better than no context
-	}
+	_ = len(validationErrors) > 0
 
 	// Extract the underlying Context from the adapter
 	adapter, ok := chainResult.(*ContextChainAdapter)

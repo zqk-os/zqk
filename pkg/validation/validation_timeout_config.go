@@ -5,6 +5,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -58,6 +59,7 @@ func LoadValidationTimeoutConfig(configPath string) (*ValidationTimeoutConfig, e
 		return parseValidationTimeoutConfigFile(configPath), nil
 	})
 	if err != nil || cfg == nil {
+		logging.LogSwallowedError(err)
 		return DefaultValidationTimeoutConfig(), nil
 	}
 	return cloneValidationTimeoutConfig(cfg), nil

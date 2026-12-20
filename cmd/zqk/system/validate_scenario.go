@@ -10,7 +10,7 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -78,18 +78,18 @@ func runValidateScenario(cmd *cobra.Command, filePath string) error {
 	}
 
 	var outBuilder strings.Builder
-	outBuilder.WriteString(fmt.Sprintf("Scenario: %s\n", result.ScenarioName))
-	outBuilder.WriteString(fmt.Sprintf("Success: %v\n", result.Success))
-	outBuilder.WriteString(fmt.Sprintf("Duration: %v\n\n", result.TotalTime))
+	fmt.Fprintf(&outBuilder, "Scenario: %s\n", result.ScenarioName)
+	fmt.Fprintf(&outBuilder, "Success: %v\n", result.Success)
+	fmt.Fprintf(&outBuilder, "Duration: %v\n\n", result.TotalTime)
 
 	for _, sr := range result.StepResults {
 		status := "PASS"
 		if !sr.Success {
 			status = "FAIL"
 		}
-		outBuilder.WriteString(fmt.Sprintf("[%s] Step: %s (%v)\n", status, sr.StepName, sr.Duration))
+		fmt.Fprintf(&outBuilder, "[%s] Step: %s (%v)\n", status, sr.StepName, sr.Duration)
 		if !sr.Success {
-			outBuilder.WriteString(fmt.Sprintf("  Error: %s\n", sr.Error))
+			fmt.Fprintf(&outBuilder, "  Error: %s\n", sr.Error)
 		}
 	}
 

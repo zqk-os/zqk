@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 
 	"github.com/spf13/cobra"
 
@@ -36,7 +36,6 @@ func TestIntegrityCheck_MultipleViolations(t *testing.T) {
 	t.Cleanup(func() {
 		if savedDataDir != emptyValue {
 			t.Setenv(zqkenv.TestDataDir().Name(), savedDataDir)
-		} else {
 		}
 	})
 
@@ -244,7 +243,6 @@ func TestIntegrityCheck_MixedViolationTypes(t *testing.T) {
 	t.Cleanup(func() {
 		if savedDataDir != emptyValue {
 			t.Setenv(zqkenv.TestDataDir().Name(), savedDataDir)
-		} else {
 		}
 	})
 

@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -51,9 +51,9 @@ func newJournalCmd() *cobra.Command {
 			}
 
 			var buf strings.Builder
-			buf.WriteString(fmt.Sprintf("\n📜 Recent Change Journal Mutations (Total: %d)\n", len(mutations)))
+			fmt.Fprintf(&buf, "\n📜 Recent Change Journal Mutations (Total: %d)\n", len(mutations))
 			buf.WriteString("──────────────────────────────────────────────────────────────────────────────────────────\n")
-			buf.WriteString(fmt.Sprintf("%-12s %-8s %-36s %s\n", "ID", "TYPE", "OBJECT REF", "DIFF / SUMMARY"))
+			fmt.Fprintf(&buf, "%-12s %-8s %-36s %s\n", "ID", "TYPE", "OBJECT REF", "DIFF / SUMMARY")
 			buf.WriteString("──────────────────────────────────────────────────────────────────────────────────────────\n")
 
 			for _, m := range mutations {
@@ -73,7 +73,7 @@ func newJournalCmd() *cobra.Command {
 				if len([]rune(ref)) > 35 {
 					ref = truncateRunes(ref, 35)
 				}
-				buf.WriteString(fmt.Sprintf("%-12s %-8s %-36s %s (%s)\n", m.ID, m.ChangeType, ref, diff, timeStr))
+				fmt.Fprintf(&buf, "%-12s %-8s %-36s %s (%s)\n", m.ID, m.ChangeType, ref, diff, timeStr)
 			}
 			buf.WriteString("──────────────────────────────────────────────────────────────────────────────────────────\n\n")
 
@@ -154,16 +154,16 @@ func runStateJournalVerify(cmd *cobra.Command, projectRoot string) error {
 
 	var buf strings.Builder
 	if res.Valid {
-		buf.WriteString(fmt.Sprintf("Journal chain verification PASSED (%d entries across %d file(s)).\n", res.EntriesVerified, res.FilesChecked))
+		fmt.Fprintf(&buf, "Journal chain verification PASSED (%d entries across %d file(s)).\n", res.EntriesVerified, res.FilesChecked)
 		return cli.WriteOutput(cmd, []byte(buf.String()))
 	}
 
-	buf.WriteString(fmt.Sprintf("Journal chain verification FAILED (%d violation(s) across %d file(s)):\n", len(res.Violations), res.FilesChecked))
+	fmt.Fprintf(&buf, "Journal chain verification FAILED (%d violation(s) across %d file(s)):\n", len(res.Violations), res.FilesChecked)
 	for _, v := range res.Violations {
 		if v.Line > 0 {
-			buf.WriteString(fmt.Sprintf("  - [%s] %s:%d (%s): %s\n", v.StreamKind, v.File, v.Line, v.EntryID, v.Reason))
+			fmt.Fprintf(&buf, "  - [%s] %s:%d (%s): %s\n", v.StreamKind, v.File, v.Line, v.EntryID, v.Reason)
 		} else {
-			buf.WriteString(fmt.Sprintf("  - [%s] %s: %s\n", v.StreamKind, v.File, v.Reason))
+			fmt.Fprintf(&buf, "  - [%s] %s: %s\n", v.StreamKind, v.File, v.Reason)
 		}
 	}
 	if wErr := cli.WriteOutput(cmd, []byte(buf.String())); wErr != nil {

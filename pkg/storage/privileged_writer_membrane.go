@@ -221,16 +221,6 @@ func errPrivilegedWriterUnavailable(err error) error {
 	return errfmt.Newf("membrane is fail-closed: PrivilegedWriter daemon unavailable").Wrap(err)
 }
 
-// writeObjectViaPrivilegedWriter writes through the PW membrane (fail-closed on dial failure).
-func writeObjectViaPrivilegedWriter(ctx context.Context, id, kind string, data []byte) error {
-	w, err := dialPrivilegedWriter()
-	if err != nil {
-		return errPrivilegedWriterUnavailable(err)
-	}
-	defer w.Close()
-	return w.WriteObject(ctx, id, kind, data, false)
-}
-
 func executeThroughMembrane(localFn func() error, daemonFn func(w *IPCWriter) error, projectRoots ...string) error {
 	if privilegedWriterLocalWriteAllowed(projectRoots...) {
 		return localFn()
@@ -287,12 +277,6 @@ func (f *FileObjectStorage) renameCASThroughMembrane(ctx context.Context, id, ne
 	}, root)
 }
 
-func renameCASThroughMembrane(ctx context.Context, id, newID, kind string, localFn func() error) error {
-	return executeThroughMembrane(localFn, func(w *IPCWriter) error {
-		return w.RenameObject(ctx, id, newID, kind)
-	})
-}
-
 // deleteCASThroughMembrane is the delete counterpart of writeCASThroughMembrane.
 func (f *FileObjectStorage) deleteCASThroughMembrane(ctx context.Context, id, kind string, localFn func() error) error {
 	root := ""
@@ -302,10 +286,4 @@ func (f *FileObjectStorage) deleteCASThroughMembrane(ctx context.Context, id, ki
 	return executeThroughMembrane(localFn, func(w *IPCWriter) error {
 		return w.DeleteObject(ctx, id, kind)
 	}, root)
-}
-
-func deleteCASThroughMembrane(ctx context.Context, id, kind string, localFn func() error) error {
-	return executeThroughMembrane(localFn, func(w *IPCWriter) error {
-		return w.DeleteObject(ctx, id, kind)
-	})
 }

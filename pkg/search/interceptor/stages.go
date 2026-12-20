@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/pipeline"
 )
 
@@ -50,6 +51,7 @@ func stageFunnelFilter(_ *pipeline.Context, payload any) (any, error) {
 		state.Result.Reason = ReasonNotTargetSearchTool
 		state.Result.Classification = ClassificationBypass
 		state.Halt = true
+		logging.LogSwallowedError(err)
 		return state, nil
 	}
 

@@ -14,7 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/fitness"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -341,7 +341,7 @@ func processReferenceIssue(fixCtx *AutoFixContext, issue Issue) string {
 	filePath := findObjectFile(projectRoot, refID, refKind)
 	if filePath != emptyValue {
 		// Object exists on disk but not in cache — reindex into object-id cache.
-		if !issue.AutoFixable && !(fixCtx.AutoFix || fixCtx.Force) {
+		if !issue.AutoFixable && (!fixCtx.AutoFix && !fixCtx.Force) {
 			return ""
 		}
 		if refKind == emptyValue {
@@ -462,7 +462,7 @@ func processDocumentationPolicyIssue(fixCtx *AutoFixContext, issue Issue) string
 
 // processEmptyReferenceFieldIssue unsets empty *_ref / *_refs left after prior coerce/unlink.
 func processEmptyReferenceFieldIssue(fixCtx *AutoFixContext, issue Issue) string {
-	if !(fixCtx.AutoFix || fixCtx.Force) || fixCtx.Obj == nil || fixCtx.Obj.Properties == nil {
+	if (!fixCtx.AutoFix && !fixCtx.Force) || fixCtx.Obj == nil || fixCtx.Obj.Properties == nil {
 		return ""
 	}
 	field := strings.TrimSpace(strings.Split(issue.Message, ":")[0])
@@ -499,7 +499,7 @@ func processEmptyReferenceFieldIssue(fixCtx *AutoFixContext, issue Issue) string
 // shockwave demote muddying — invalid statuses
 // must not linger as fake terminals (e.g. agent_task status=complete).
 func processInvalidLifecycleStatusIssue(fixCtx *AutoFixContext, issue Issue) string {
-	if !(fixCtx.AutoFix || fixCtx.Force) {
+	if !fixCtx.AutoFix && !fixCtx.Force {
 		return ""
 	}
 	if !strings.Contains(issue.Message, "Invalid lifecycle status") && issue.Category != objects.KindLifecycle {
@@ -567,7 +567,7 @@ var (
 // For cross-field duplicates, it removes the reference from the less specific / redundant field.
 // For within-field duplicates, it deduplicates the list preserving the first occurrence.
 func processDuplicateReferenceIssue(fixCtx *AutoFixContext, issue Issue) string {
-	if !(fixCtx.AutoFix || fixCtx.Force) || fixCtx.Obj == nil || fixCtx.Obj.Properties == nil {
+	if (!fixCtx.AutoFix && !fixCtx.Force) || fixCtx.Obj == nil || fixCtx.Obj.Properties == nil {
 		return ""
 	}
 

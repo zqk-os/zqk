@@ -10,10 +10,11 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"fmt"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"math/big"
 	"path/filepath"
 	"strings"
+
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -158,11 +159,15 @@ func (s *AuditorSigner) Sign(data []byte) (string, error) {
 
 // PublicKey returns the hex-encoded public key.
 func (s *AuditorSigner) PublicKey() string {
-	if s == nil || s.privateKey == nil || s.privateKey.PublicKey.X == nil || s.privateKey.PublicKey.Y == nil {
+	if s == nil || s.privateKey == nil {
 		return ""
 	}
 	pub := s.privateKey.PublicKey
-	return fmt.Sprintf("%064x%064x", pub.X, pub.Y)
+	encoded, ok := ecdsaPublicKeyCoordinatesHex(&pub)
+	if !ok {
+		return ""
+	}
+	return encoded
 }
 
 // PrivateKey returns the underlying ECDSA private key.
@@ -195,10 +200,11 @@ func GetAuditorPublicKeyHex(keyPath string) (string, error) {
 			if ecPub.Curve != elliptic.P256() {
 				return "", fmt.Errorf("auditor public key must use P-256 curve")
 			}
-			if ecPub.X == nil || ecPub.Y == nil {
+			encoded, ok := ecdsaPublicKeyCoordinatesHex(ecPub)
+			if !ok {
 				return "", fmt.Errorf("auditor public key has nil coordinates")
 			}
-			return fmt.Sprintf("%064x%064x", ecPub.X, ecPub.Y), nil
+			return encoded, nil
 		}
 		return "", fmt.Errorf("auditor public key is not ECDSA")
 	}
@@ -211,7 +217,11 @@ func GetAuditorPublicKeyHex(keyPath string) (string, error) {
 			return "", fmt.Errorf("auditor private key must use P-256 curve")
 		}
 		pub := priv.PublicKey
-		return fmt.Sprintf("%064x%064x", pub.X, pub.Y), nil
+		encoded, ok := ecdsaPublicKeyCoordinatesHex(&pub)
+		if !ok {
+			return "", fmt.Errorf("auditor public key has nil coordinates")
+		}
+		return encoded, nil
 	}
 	return "", fmt.Errorf("unsupported PEM block type: %s", block.Type)
 }
@@ -276,4 +286,17 @@ func VerifyQAReportSignature(report QAReport, trustedPubHex string) error {
 		return fmt.Errorf("cryptographic signature verification failed for %s", report.ItemID)
 	}
 	return nil
+}
+
+// ecdsaPublicKeyCoordinatesHex encodes an ECDSA public key as lowercase hex of X followed by Y.
+// The encoding uses the uncompressed SEC 1 representation, whose coordinates are padded to the curve size.
+func ecdsaPublicKeyCoordinatesHex(pub *ecdsa.PublicKey) (string, bool) {
+	if pub == nil {
+		return "", false
+	}
+	encoded, err := pub.Bytes()
+	if err != nil || len(encoded) < 1 || encoded[0] != 0x04 || (len(encoded)-1)%2 != 0 {
+		return "", false
+	}
+	return hex.EncodeToString(encoded[1:]), true
 }

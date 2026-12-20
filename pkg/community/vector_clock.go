@@ -39,11 +39,9 @@ func NewVectorClock() *VectorClock {
 // NewVectorClockFromMap initializes a VectorClock with the given map.
 func NewVectorClockFromMap(m map[string]uint64) *VectorClock {
 	vc := NewVectorClock()
-	if m != nil {
-		for k, v := range m {
-			if strutil.IsNonBlank(k) {
-				vc.values[k] = v
-			}
+	for k, v := range m {
+		if strutil.IsNonBlank(k) {
+			vc.values[k] = v
 		}
 	}
 	return vc

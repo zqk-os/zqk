@@ -19,7 +19,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/accumulator"
 	bldr "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
@@ -1366,17 +1366,18 @@ func (s *DashboardState) Render(w ioWriter, isWatch bool, viewMode string) error
 	}
 
 	modeBadge := "ACTIVE WORKING SET"
-	if viewMode == "regression" {
+	switch viewMode {
+	case "regression":
 		modeBadge = "REGRESSION SUITE"
-	} else if viewMode == "all" {
+	case "all":
 		modeBadge = "FULL MATRIX"
 	}
 	if isWatch {
 		modeBadge += " | LIVE STREAM"
 	}
 
-	buf.WriteString(fmt.Sprintf("\n%s\n", bold(fmt.Sprintf("⚡ ZQK TEST MATRIX & CRITERIA RADAR | [%s]", modeBadge))))
-	buf.WriteString(fmt.Sprintf("%s\n", strings.Repeat("═", 78)))
+	fmt.Fprintf(&buf, "\n%s\n", bold(fmt.Sprintf("⚡ ZQK TEST MATRIX & CRITERIA RADAR | [%s]", modeBadge)))
+	fmt.Fprintf(&buf, "%s\n", strings.Repeat("═", 78))
 
 	// Aggregate Metrics
 	totalTCs := len(s.TestCaseOrder)
@@ -1404,28 +1405,28 @@ func (s *DashboardState) Render(w ioWriter, isWatch bool, viewMode string) error
 		}
 	}
 
-	buf.WriteString(fmt.Sprintf("  Test Cases : %s total | %s in-flight working set | %s regression pool\n",
+	fmt.Fprintf(&buf, "  Test Cases : %s total | %s in-flight working set | %s regression pool\n",
 		bold(fmt.Sprintf("%d", totalTCs)),
 		yellow(fmt.Sprintf("%d", activeTCs)),
 		green(fmt.Sprintf("%d", completeTCs)),
-	))
-	buf.WriteString(fmt.Sprintf("  Criteria   : %s/%s satisfied (%s)\n",
+	)
+	fmt.Fprintf(&buf, "  Criteria   : %s/%s satisfied (%s)\n",
 		green(fmt.Sprintf("%d", completeCriteria)),
 		bold(fmt.Sprintf("%d", totalCriteria)),
 		bold(fmt.Sprintf("%.1f%%", critPct)),
-	))
+	)
 	lineageColor := green
 	if intactLineageCount < totalTCs {
 		lineageColor = yellow
 	}
-	buf.WriteString(fmt.Sprintf("  Lineage    : %s\n",
+	fmt.Fprintf(&buf, "  Lineage    : %s\n",
 		lineageColor(fmt.Sprintf("%d/%d intact chains (full lineage to root object)", intactLineageCount, totalTCs)),
-	))
-	buf.WriteString(fmt.Sprintf("  Updated    : %s\n", dim(s.LastUpdated.Format("15:04:05.000 MST"))))
-	buf.WriteString(fmt.Sprintf("%s\n\n", strings.Repeat("─", 78)))
+	)
+	fmt.Fprintf(&buf, "  Updated    : %s\n", dim(s.LastUpdated.Format("15:04:05.000 MST")))
+	fmt.Fprintf(&buf, "%s\n\n", strings.Repeat("─", 78))
 
 	// Legend
-	buf.WriteString(fmt.Sprintf("  LEGEND: 🟢 Satisfied/Complete  🟡 In-Progress/Verifying  ⚪ Pending/Draft  🔴 Failed  📁 Archived\n\n"))
+	fmt.Fprintf(&buf, "  LEGEND: 🟢 Satisfied/Complete  🟡 In-Progress/Verifying  ⚪ Pending/Draft  🔴 Failed  📁 Archived\n\n")
 
 	renderTestCase := func(tcID string) {
 		tc := s.TestCases[tcID]
@@ -1441,14 +1442,14 @@ func (s *DashboardState) Render(w ioWriter, isWatch bool, viewMode string) error
 		}
 		badge := fmt.Sprintf("[%s]", strings.ToUpper(tc.Status))
 
-		buf.WriteString(fmt.Sprintf("▶ %s  %s  %s\n",
+		fmt.Fprintf(&buf, "▶ %s  %s  %s\n",
 			bold(cyan(tc.ID)),
 			statusColor(badge),
 			bold(tc.Title),
-		))
+		)
 
 		// Full lineage chain up to Root Object
-		buf.WriteString(fmt.Sprintf("    Lineage  : %s\n", formatLineageStrip(tc.Lineage, tc.ID, tc.Status)))
+		fmt.Fprintf(&buf, "    Lineage  : %s\n", formatLineageStrip(tc.Lineage, tc.ID, tc.Status))
 
 		// Target and scope
 		if tc.PathOrID != "" {
@@ -1456,7 +1457,7 @@ func (s *DashboardState) Render(w ioWriter, isWatch bool, viewMode string) error
 			if tc.Scope != "" {
 				targetStr += fmt.Sprintf(" (%s)", tc.Scope)
 			}
-			buf.WriteString(fmt.Sprintf("    Target   : %s\n", dim(targetStr)))
+			fmt.Fprintf(&buf, "    Target   : %s\n", dim(targetStr))
 		}
 
 		// Criteria Icon Strip
@@ -1490,7 +1491,7 @@ func (s *DashboardState) Render(w ioWriter, isWatch bool, viewMode string) error
 			}
 			buf.WriteString("\n")
 		} else {
-			buf.WriteString(fmt.Sprintf("    Criteria : %s\n", dim("(none linked)")))
+			fmt.Fprintf(&buf, "    Criteria : %s\n", dim("(none linked)"))
 		}
 
 		// Progress bar
@@ -1499,67 +1500,67 @@ func (s *DashboardState) Render(w ioWriter, isWatch bool, viewMode string) error
 			pct = (float64(tc.CompletedCriteria) / float64(tc.TotalCriteria)) * 100
 		}
 		progressBar := renderProgressBar(pct, 20)
-		buf.WriteString(fmt.Sprintf("    Progress : %s %3.0f%% (%d/%d satisfied, %d open)\n\n",
+		fmt.Fprintf(&buf, "    Progress : %s %3.0f%% (%d/%d satisfied, %d open)\n\n",
 			progressBar, pct, tc.CompletedCriteria, tc.TotalCriteria, tc.RemainingOpenCount,
-		))
+		)
 	}
 
 	switch viewMode {
 	case "regression":
-		buf.WriteString(fmt.Sprintf("%s\n", bold(fmt.Sprintf("🛡️  REGRESSION TESTING SUITE (%d VERIFIED & INTACT CHAINS)", len(regressionTCsList)))))
-		buf.WriteString(fmt.Sprintf("%s\n", strings.Repeat("─", 78)))
+		fmt.Fprintf(&buf, "%s\n", bold(fmt.Sprintf("🛡️  REGRESSION TESTING SUITE (%d VERIFIED & INTACT CHAINS)", len(regressionTCsList))))
+		fmt.Fprintf(&buf, "%s\n", strings.Repeat("─", 78))
 		if len(regressionTCsList) == 0 {
-			buf.WriteString(fmt.Sprintf("  %s No completed regression test cases found.\n\n", dim("ℹ")))
+			fmt.Fprintf(&buf, "  %s No completed regression test cases found.\n\n", dim("ℹ"))
 		} else {
 			for _, tcID := range regressionTCsList {
 				renderTestCase(tcID)
 			}
 		}
 		if len(activeTCsList) > 0 {
-			buf.WriteString(fmt.Sprintf("  %s %s\n\n",
+			fmt.Fprintf(&buf, "  %s %s\n\n",
 				yellow("🔥 ACTIVE WORKING SET:"),
 				bold(paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("%d in-flight / unverified chains remaining [switch view with: zqk test dashboard --view active]", len(activeTCsList)))),
-			))
+			)
 		}
 
 	case "all":
 		if len(activeTCsList) > 0 {
-			buf.WriteString(fmt.Sprintf("%s\n", bold(fmt.Sprintf("🔥 ACTIVE WORKING SET (%d IN-FLIGHT / UNVERIFIED)", len(activeTCsList)))))
-			buf.WriteString(fmt.Sprintf("%s\n", strings.Repeat("─", 78)))
+			fmt.Fprintf(&buf, "%s\n", bold(fmt.Sprintf("🔥 ACTIVE WORKING SET (%d IN-FLIGHT / UNVERIFIED)", len(activeTCsList))))
+			fmt.Fprintf(&buf, "%s\n", strings.Repeat("─", 78))
 			for _, tcID := range activeTCsList {
 				renderTestCase(tcID)
 			}
 		}
 		if len(regressionTCsList) > 0 {
-			buf.WriteString(fmt.Sprintf("%s\n", bold(fmt.Sprintf("🛡️  REGRESSION SUITE (%d VERIFIED & INTACT CHAINS)", len(regressionTCsList)))))
-			buf.WriteString(fmt.Sprintf("%s\n", strings.Repeat("─", 78)))
+			fmt.Fprintf(&buf, "%s\n", bold(fmt.Sprintf("🛡️  REGRESSION SUITE (%d VERIFIED & INTACT CHAINS)", len(regressionTCsList))))
+			fmt.Fprintf(&buf, "%s\n", strings.Repeat("─", 78))
 			for _, tcID := range regressionTCsList {
 				renderTestCase(tcID)
 			}
 		}
 
 	default: // "active"
-		buf.WriteString(fmt.Sprintf("%s\n", bold(fmt.Sprintf("🔥 ACTIVE WORKING SET (%d IN-FLIGHT / UNVERIFIED CHAINS)", len(activeTCsList)))))
-		buf.WriteString(fmt.Sprintf("%s\n", strings.Repeat("─", 78)))
+		fmt.Fprintf(&buf, "%s\n", bold(fmt.Sprintf("🔥 ACTIVE WORKING SET (%d IN-FLIGHT / UNVERIFIED CHAINS)", len(activeTCsList))))
+		fmt.Fprintf(&buf, "%s\n", strings.Repeat("─", 78))
 		if len(activeTCsList) == 0 {
-			buf.WriteString(fmt.Sprintf("  %s All test case chains verified! Working set is clean.\n\n", green("✓")))
+			fmt.Fprintf(&buf, "  %s All test case chains verified! Working set is clean.\n\n", green("✓"))
 		} else {
 			for _, tcID := range activeTCsList {
 				renderTestCase(tcID)
 			}
 		}
 		if len(regressionTCsList) > 0 {
-			buf.WriteString(fmt.Sprintf("  %s %s\n\n",
+			fmt.Fprintf(&buf, "  %s %s\n\n",
 				green("🛡️  REGRESSION TESTING POOL:"),
 				bold(paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("%d verified chains green & passing [pruned from active view — inspect with: zqk test dashboard --view regression or --all]", len(regressionTCsList)))),
-			))
+			)
 		}
 	}
 
 	// Unbound / Standalone Test Criteria Section
 	if len(s.UnboundTestCriteria) > 0 {
-		buf.WriteString(fmt.Sprintf("%s\n", bold(fmt.Sprintf("🧪 UNBOUND & STANDALONE TEST CRITERIA (%d items)", len(s.UnboundTestCriteria)))))
-		buf.WriteString(fmt.Sprintf("%s\n", strings.Repeat("─", 78)))
+		fmt.Fprintf(&buf, "%s\n", bold(fmt.Sprintf("🧪 UNBOUND & STANDALONE TEST CRITERIA (%d items)", len(s.UnboundTestCriteria))))
+		fmt.Fprintf(&buf, "%s\n", strings.Repeat("─", 78))
 		for _, unc := range s.UnboundTestCriteria {
 			uColor := white
 			switch unc.Status {
@@ -1569,30 +1570,30 @@ func (s *DashboardState) Render(w ioWriter, isWatch bool, viewMode string) error
 				uColor = yellow
 			}
 			uBadge := fmt.Sprintf("[%s]", strings.ToUpper(unc.Status))
-			buf.WriteString(fmt.Sprintf("  ▶ %s  %s  %s\n",
+			fmt.Fprintf(&buf, "  ▶ %s  %s  %s\n",
 				bold(cyan(unc.ID)),
 				uColor(uBadge),
 				bold(unc.Title),
-			))
-			buf.WriteString(fmt.Sprintf("    Lineage  : %s\n", formatLineageStrip(unc.Lineage, unc.ID, unc.Status)))
+			)
+			fmt.Fprintf(&buf, "    Lineage  : %s\n", formatLineageStrip(unc.Lineage, unc.ID, unc.Status))
 			detail := fmt.Sprintf("category: %s", unc.Category)
 			if unc.ValidationMethod != "" {
 				detail += fmt.Sprintf(" | method: %s", unc.ValidationMethod)
 			}
-			buf.WriteString(fmt.Sprintf("    Details  : %s\n", dim(detail)))
-			buf.WriteString(fmt.Sprintf("    Notice   : %s\n\n", yellow("⚠️ Test criterion has no test_case object bound!")))
+			fmt.Fprintf(&buf, "    Details  : %s\n", dim(detail))
+			fmt.Fprintf(&buf, "    Notice   : %s\n\n", yellow("⚠️ Test criterion has no test_case object bound!"))
 		}
 	}
 
 	// Live WAL Event Ticker
-	buf.WriteString(fmt.Sprintf("%s\n", bold("📡 RECENT CRITERIA SATISFACTION & SHOCKWAVE EVENTS")))
-	buf.WriteString(fmt.Sprintf("%s\n", strings.Repeat("─", 78)))
+	fmt.Fprintf(&buf, "%s\n", bold("📡 RECENT CRITERIA SATISFACTION & SHOCKWAVE EVENTS"))
+	fmt.Fprintf(&buf, "%s\n", strings.Repeat("─", 78))
 	if len(s.RecentEvents) == 0 {
-		buf.WriteString(fmt.Sprintf("  %s\n", dim("Waiting for incoming criteria_satisfied events on lifecycle WAL...")))
+		fmt.Fprintf(&buf, "  %s\n", dim("Waiting for incoming criteria_satisfied events on lifecycle WAL..."))
 	} else {
 		for _, rev := range s.RecentEvents {
 			tsStr := rev.Timestamp.Format("15:04:05")
-			buf.WriteString(fmt.Sprintf("  ⚡ [%s] %s\n", dim(tsStr), green(rev.Message)))
+			fmt.Fprintf(&buf, "  ⚡ [%s] %s\n", dim(tsStr), green(rev.Message))
 		}
 	}
 	buf.WriteString("\n")

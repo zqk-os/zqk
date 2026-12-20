@@ -504,7 +504,7 @@ func TestCycle142_RemainingOpenCount_More(t *testing.T) {
 
 	evUnset := DependencyRefEvent{TargetID: "PLAN-UNSET"}
 	mockStore.add(map[string]any{objects.FieldKeyID: "PLAN-UNSET"})
-	rem, handled, err = consumeOpenChild(ctx, mockStore, secCtx, evUnset)
+	_, handled, err = consumeOpenChild(ctx, mockStore, secCtx, evUnset)
 	require.NoError(t, err)
 	require.False(t, handled)
 
@@ -517,7 +517,7 @@ func TestCycle142_Criterion_More(t *testing.T) {
 	require.False(t, ok)
 	require.Nil(t, refs)
 
-	refs, ok = criteriaRefsFromObject(map[string]any{objects.FieldKeyCriteriaRefs: nil})
+	_, ok = criteriaRefsFromObject(map[string]any{objects.FieldKeyCriteriaRefs: nil})
 	require.False(t, ok)
 
 	refs, ok = criteriaRefsFromObject(map[string]any{

@@ -87,9 +87,7 @@ func TestCycle217_ConversationProbe_Scenarios(t *testing.T) {
 	}
 
 	lookPath := LookPathAgentAPI()
-	if len(lookPath) >= 0 {
-		// Evaluated LookPathAgentAPI safely
-	}
+	_ = len(lookPath) >= 0
 }
 
 func TestCycle217_Registry_EdgeCases(t *testing.T) {

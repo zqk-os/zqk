@@ -167,6 +167,7 @@ func AcquireDaemonLock(projectRoot string, daemonName string) (*DaemonLock, erro
 	if err := writeLockMetadata(f, currentPID, cleanName, cleanRoot); err != nil {
 		if closeErr := f.Close(); closeErr != nil {
 			// ignore close error during cleanup
+			logging.LogSwallowedError(closeErr)
 		}
 		return nil, err
 	}
@@ -377,7 +378,8 @@ func RunGuarded(projectRoot string, daemonName string, fn func() error) error {
 	}
 	defer func() {
 		if relErr := lock.Release(); relErr != nil {
-			// lock release failure during deferred cleanup
+			// lock release failure
+			logging.LogSwallowedError(relErr)
 		}
 	}()
 	return fn()
@@ -392,7 +394,8 @@ func Guard(projectRoot string, daemonName string) (func(), error) {
 	}
 	return func() {
 		if relErr := lock.Release(); relErr != nil {
-			// lock release failure
+			// lock release failure during deferred cleanup
+			logging.LogSwallowedError(relErr)
 		}
 	}, nil
 }
@@ -409,6 +412,7 @@ func IsDaemonRunning(projectRoot string, daemonName string) (bool, int, error) {
 	const maxProbeRetries = 4
 	for range maxProbeRetries {
 		if _, err := fileutil.Stat(lockPath); err != nil {
+			logging.LogSwallowedError(err)
 			return false, 0, nil
 		}
 
@@ -416,6 +420,7 @@ func IsDaemonRunning(projectRoot string, daemonName string) (bool, int, error) {
 		if err != nil {
 			f, err = fileutil.OpenFile(lockPath, fileutil.O_RDONLY, 0)
 			if err != nil {
+				logging.LogSwallowedError(err)
 				return false, 0, nil
 			}
 		}

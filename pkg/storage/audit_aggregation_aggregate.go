@@ -112,7 +112,8 @@ func (s *AuditAggregationService) AggregateAuditEvents(
 			return st, nil
 		}).
 		AddStage(pipeline.StageCommit, func(pctx *pipeline.Context, payload any) (any, error) {
-			if st.err != nil || st.result != nil {
+			if stateErr := st.err; stateErr != nil || st.result != nil {
+				logging.LogSwallowedError(stateErr)
 				return st, nil
 			}
 
@@ -156,9 +157,12 @@ func (s *AuditAggregationService) AggregateAuditEvents(
 				return st, nil
 			}
 
-			if ctx != nil && ctx.Err() != nil {
-				st.err = ctx.Err()
-				return st, nil
+			if ctx != nil {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					st.err = ctxErr
+					logging.LogSwallowedError(ctxErr)
+					return st, nil
+				}
 			}
 
 			metricID, err := s.createAggregationMetric(ctx, secCtx, aggregationMetric)
@@ -168,15 +172,19 @@ func (s *AuditAggregationService) AggregateAuditEvents(
 			}
 			st.metricID = metricID
 
-			if ctx != nil && ctx.Err() != nil {
-				st.err = ctx.Err()
-				return st, nil
+			if ctx != nil {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					st.err = ctxErr
+					logging.LogSwallowedError(ctxErr)
+					return st, nil
+				}
 			}
 
 			updatedCount, err := s.markEventsAsAggregated(ctx, secCtx, st.eventIDs)
 			if err != nil {
 				// Log error but don't fail - metric was created successfully.
 				// Could implement retry logic here.
+				logging.LogSwallowedError(err)
 			}
 			st.updatedCount = updatedCount
 

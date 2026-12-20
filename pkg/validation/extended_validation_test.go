@@ -211,11 +211,10 @@ func TestUniversalQualityValidationHandler(t *testing.T) {
 
 // customMockHandler is a helper for concurrency testing
 type customMockHandler struct {
-	kind     string
-	delay    time.Duration
-	errs     []ValidationError
-	called   atomic.Int32
-	activeMu sync.Mutex
+	kind   string
+	delay  time.Duration
+	errs   []ValidationError
+	called atomic.Int32
 }
 
 func (m *customMockHandler) Kind() string {
