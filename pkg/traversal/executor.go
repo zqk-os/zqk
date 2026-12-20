@@ -301,6 +301,13 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		e.lastPlan = plan
 	}
 
+	if len(ast.Union) > 0 {
+		return e.executeUnion(ctx, ast, plan)
+	}
+	if ast.Unwind != nil && len(ast.Patterns) == 0 {
+		return e.executeUnwind(ast), nil
+	}
+
 	e.lastExpandSet = false
 	e.lastExpandInput = 0
 	e.lastExpandOutput = 0
@@ -326,13 +333,17 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 	e.lastFilterInput = 0
 	e.lastFilterOutput = 0
 	e.lastFilterElapsedMs = 0
+	optionalBindings, err := e.applyOptionalPatterns(ctx, allBindings, ast.OptionalPatterns)
+	if err != nil {
+		return nil, err
+	}
 	filterStart := time.Now()
-	filteredBindings, err := e.filterBindings(ctx, allBindings, ast.Where)
+	filteredBindings, err := e.filterBindings(ctx, optionalBindings, ast.Where)
 	if err != nil {
 		return nil, err
 	}
 	if ast.Where != nil {
-		e.lastFilterInput = len(allBindings)
+		e.lastFilterInput = len(optionalBindings)
 		e.lastFilterOutput = len(filteredBindings)
 		e.lastFilterElapsedMs = float64(time.Since(filterStart).Microseconds()) / 1000.0
 		e.lastFilterSet = true
@@ -393,6 +404,168 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		Rows:    sliced,
 		Total:   len(outputRows),
 	}, nil
+}
+
+func (e *QueryExecutor) executeUnwind(ast *QueryAST) *QueryResult {
+	headers := buildHeaders(ast.Returns)
+	rows := make([]map[string]any, 0, len(ast.Unwind.List))
+	for _, item := range ast.Unwind.List {
+		row := make(map[string]any, len(ast.Returns))
+		for i, ret := range ast.Returns {
+			if ret.Variable == ast.Unwind.Variable && ret.Property == "" {
+				row[headers[i]] = item
+				continue
+			}
+			row[headers[i]] = nil
+		}
+		rows = append(rows, row)
+	}
+	if len(ast.Returns) > 0 && ast.Returns[0].Distinct {
+		rows = deduplicateRows(rows, headers)
+	}
+	if len(ast.OrderBy) > 0 {
+		e.sortRows(rows, ast.OrderBy, headers)
+	}
+	sliced := sliceRows(rows, ast.Offset, ast.Limit)
+	return &QueryResult{
+		Headers: headers,
+		Rows:    sliced,
+		Total:   len(rows),
+	}
+}
+
+func (e *QueryExecutor) executeUnion(ctx context.Context, ast *QueryAST, plan *PhysicalPlan) (*QueryResult, error) {
+	head := *ast
+	head.Union = nil
+	left, err := e.ExecutePlanned(ctx, &head, plan)
+	if err != nil {
+		return nil, err
+	}
+	rows := append([]map[string]any{}, left.Rows...)
+	for _, arm := range ast.Union {
+		right, err := e.Execute(ctx, arm)
+		if err != nil {
+			return nil, err
+		}
+		if len(left.Headers) != len(right.Headers) {
+			return nil, fmt.Errorf("UNION arms must return the same headers")
+		}
+		for i, header := range left.Headers {
+			if right.Headers[i] != header {
+				return nil, fmt.Errorf("UNION arms must return the same headers")
+			}
+		}
+		rows = append(rows, right.Rows...)
+	}
+	unique := deduplicateRows(rows, left.Headers)
+	return &QueryResult{
+		Headers: left.Headers,
+		Rows:    unique,
+		Total:   len(unique),
+	}, nil
+}
+
+func cloneBinding(src map[string]string) map[string]string {
+	dst := make(map[string]string, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+func mergeBinding(left, right map[string]string) map[string]string {
+	merged := cloneBinding(left)
+	for k, v := range right {
+		merged[k] = v
+	}
+	return merged
+}
+
+func (e *QueryExecutor) applyOptionalPatterns(ctx context.Context, bindings []map[string]string, patterns []PathPattern) ([]map[string]string, error) {
+	out := bindings
+	for _, pattern := range patterns {
+		next := make([]map[string]string, 0, len(out))
+		for _, left := range out {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			default:
+			}
+			matches, err := e.matchOptionalFromBinding(ctx, left, pattern)
+			if err != nil {
+				return nil, err
+			}
+			if len(matches) == 0 {
+				next = append(next, cloneBinding(left))
+				continue
+			}
+			for _, match := range matches {
+				next = append(next, mergeBinding(left, match))
+			}
+		}
+		out = next
+	}
+	return out, nil
+}
+
+func (e *QueryExecutor) matchOptionalFromBinding(ctx context.Context, left map[string]string, p PathPattern) ([]map[string]string, error) {
+	if len(p.Nodes) == 0 {
+		return nil, nil
+	}
+	start := p.Nodes[0]
+	var candidates []string
+	if start.Variable != "" {
+		if bound, ok := left[start.Variable]; ok {
+			if e.nodeMatches(bound, start) {
+				candidates = []string{bound}
+			}
+		} else {
+			candidates = e.findCandidateNodes(start)
+		}
+	} else {
+		candidates = e.findCandidateNodes(start)
+	}
+
+	var currentPaths [][]string
+	for _, c := range candidates {
+		currentPaths = append(currentPaths, []string{c})
+	}
+	for i := 0; i < len(p.Edges); i++ {
+		edge := p.Edges[i]
+		targetPattern := p.Nodes[i+1]
+		var nextPaths [][]string
+		for _, path := range currentPaths {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			default:
+			}
+			currID := path[len(path)-1]
+			reachable := e.traverseEdge(currID, edge)
+			for _, targetID := range reachable {
+				if e.nodeMatches(targetID, targetPattern) {
+					newPath := append(append([]string(nil), path...), targetID)
+					nextPaths = append(nextPaths, newPath)
+				}
+			}
+		}
+		currentPaths = nextPaths
+		if len(currentPaths) == 0 {
+			break
+		}
+	}
+
+	var bindings []map[string]string
+	for _, path := range currentPaths {
+		b := make(map[string]string)
+		for i, n := range p.Nodes {
+			if n.Variable != "" {
+				b[n.Variable] = path[i]
+			}
+		}
+		bindings = append(bindings, b)
+	}
+	return bindings, nil
 }
 
 func (e *QueryExecutor) matchPathPattern(ctx context.Context, p PathPattern) ([]map[string]string, error) {
@@ -747,6 +920,13 @@ func compareValues(actual any, op ComparisonOp, expected any) (bool, error) {
 		actualStr := fmt.Sprintf("%v", actual)
 		expectedStr := fmt.Sprintf("%v", expected)
 		return strings.Contains(actualStr, expectedStr), nil
+	case OpStartsWith:
+		actualStr, actualOK := actual.(string)
+		expectedStr, expectedOK := expected.(string)
+		if !actualOK || !expectedOK {
+			return false, fmt.Errorf("%s requires string operands", OpStartsWith)
+		}
+		return strings.HasPrefix(actualStr, expectedStr), nil
 	case OpIn:
 		// Expected should be a slice
 		switch expList := expected.(type) {
@@ -849,12 +1029,29 @@ func lookupWithProjection(with []ProjectionItem, name string) (ProjectionItem, b
 }
 
 func (e *QueryExecutor) resolveReturnValue(b map[string]string, ret ProjectionItem, with []ProjectionItem) any {
+	if ret.Case != nil {
+		return e.resolveCaseValue(b, ret.Case)
+	}
 	if ret.Property == "" && ret.Aggregate == "" {
 		if item, ok := lookupWithProjection(with, ret.Variable); ok {
 			return e.resolveProjectionValue(b, item)
 		}
 	}
 	return e.resolveProjectionValue(b, ret)
+}
+
+func (e *QueryExecutor) resolveCaseValue(b map[string]string, c *CaseExpr) any {
+	if c == nil {
+		return nil
+	}
+	matched, err := e.evaluateExpr(b, c.When)
+	if err != nil {
+		return nil
+	}
+	if matched {
+		return c.Then
+	}
+	return c.Else
 }
 
 func (e *QueryExecutor) resolveProjectionValue(b map[string]string, ret ProjectionItem) any {

@@ -270,7 +270,7 @@ zparql> .explain-analyze json
 1. **Query Ingestion & Validation**:
    Inputs from arguments, files, or stdin are ingested. Input errors (missing argument, missing file, stream read failure) fail closed immediately with descriptive diagnostic messages.
 2. **Lexical Scanning & AST Generation**:
-   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, an optional `WITH` projection, projected return items, and optional `LIMIT` / `OFFSET` / `SKIP` clauses.
+   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, optional `OPTIONAL MATCH` hops, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, an optional `WITH` projection, projected return items, optional `LIMIT` / `OFFSET` / `SKIP` clauses, optional `UNION` arms, `UNWIND` of list literals, and `STARTS WITH` prefix predicates.
 3. **Selective Entity Indexing (`extractTargetKinds`)**:
    `extractTargetKinds` inspects the AST to identify referenced entity kinds (e.g. `goal`, `priority_plan`, `backlog_item`, `criteria`). If explicit kinds are matched, only those directories in `.zqk/process/` are scanned and loaded into `GraphIndex`, conserving I/O bandwidth and token budget. If wildcards are matched, core ontology kinds are indexed.
 4. **Relational Edge Derivation**:
@@ -329,6 +329,41 @@ A single `WITH` projection after `MATCH`/`WHERE` **MUST** bind aliases for the f
 MATCH (g:goal)
 WITH g.id AS id
 RETURN id;
+```
+
+`OPTIONAL MATCH` after `MATCH` **MUST** keep left rows when the optional hop is missing and project unmatched optional variables as nil. A single `WHERE` may appear before or after `OPTIONAL MATCH` and is evaluated after optional expansion.
+```sql
+MATCH (g:goal)
+OPTIONAL MATCH (g)-[:goal_refs]->(r:requirement)
+RETURN g.id, r.id;
+```
+
+`UNION` **MUST** concatenate compatible `MATCH`/`RETURN` arms and drop duplicate rows. Mismatched projection headers fail closed. `UNION ALL` is out of scope.
+```sql
+MATCH (g:goal)
+RETURN g.id AS id
+UNION
+MATCH (r:requirement)
+RETURN r.id AS id;
+```
+
+`UNWIND` of a list literal **MUST** bind each element to a variable for `RETURN`. Empty or non-list `UNWIND` inputs fail closed. `MATCH` followed by `UNWIND` is out of scope.
+```sql
+UNWIND ["alpha", "beta"] AS x
+RETURN x;
+```
+
+`STARTS WITH` in `WHERE` **MUST** keep rows whose string property prefix matches. Non-string or malformed `STARTS WITH` fails closed. `ENDS WITH` is out of scope.
+```sql
+MATCH (g:goal)
+WHERE g.id STARTS WITH "GOAL"
+RETURN g.id;
+```
+
+`CASE WHEN` in `RETURN` **MUST** project the matching `THEN` value, otherwise `ELSE`. Malformed `CASE` fails closed. Nested `CASE` is out of scope.
+```sql
+MATCH (n)
+RETURN CASE WHEN n.id STARTS WITH "GOAL" THEN "goal" ELSE "other" END AS kind;
 ```
 
 ### 5. Aggregations & Ordering

@@ -28,11 +28,20 @@ Currently, answering these queries requires procedural BFS/DFS sweeps in Go code
 (* ========================================================================== *)
 
 query
-    = match_clause , [ where_clause ] , [ with_clause ] , return_clause , [ order_by_clause ] , [ pagination_clause ] , ";" ;
+    = ( query_arm | unwind_query ) , { "UNION" , query_arm } , ";" ;
+
+query_arm
+    = match_clause , [ where_clause ] , { optional_match_clause } , [ where_clause ] , [ with_clause ] , return_clause , [ order_by_clause ] , [ pagination_clause ] ;
+
+unwind_query
+    = "UNWIND" , list_literal , "AS" , variable_name , return_clause , [ order_by_clause ] , [ pagination_clause ] ;
 
 (* --- Pattern Matching Clause --- *)
 match_clause
     = "MATCH" , path_pattern , { "," , path_pattern } ;
+
+optional_match_clause
+    = "OPTIONAL" , "MATCH" , path_pattern , { "," , path_pattern } ;
 
 path_pattern
     = node_pattern , { edge_pattern , node_pattern } ;
@@ -75,7 +84,7 @@ comparison_expr
     = property_ref , comparison_op , literal ;
 
 comparison_op
-    = "=" | "!=" | "<" | "<=" | ">" | ">=" | "CONTAINS" | "IN" ;
+    = "=" | "!=" | "<" | "<=" | ">" | ">=" | "CONTAINS" | "IN" | "STARTS" , "WITH" ;
 
 exists_expr
     = "EXISTS" , "(" , path_pattern , ")" ;
@@ -88,7 +97,10 @@ return_clause
     = "RETURN" , [ "DISTINCT" ] , projection_item , { "," , projection_item } ;
 
 projection_item
-    = ( property_ref | aggregate_expr | variable_name ) , [ "AS" , identifier ] ;
+    = ( property_ref | aggregate_expr | variable_name | case_expr ) , [ "AS" , identifier ] ;
+
+case_expr
+    = "CASE" , "WHEN" , boolean_expr , "THEN" , literal , [ "ELSE" , literal ] , "END" ;
 
 aggregate_expr
     = ( "COUNT" | "COLLECT" | "MIN" | "MAX" ) , "(" , ( property_ref | variable_name | "*" ) , ")" ;
@@ -133,6 +145,9 @@ integer
 
 literal
     = string_literal | number_literal | boolean_literal | null_literal ;
+
+list_literal
+    = "[" , [ literal , { "," , literal } ] , "]" ;
 
 string_literal
     = '"' , { character - ( '"' | "\" ) | escape_sequence } , '"'
