@@ -886,47 +886,6 @@ func (p *Parser) parseOptionalOffset(ast *QueryAST) error {
 	return nil
 }
 
-func (p *Parser) parseOptionalLimit(ast *QueryAST) error {
-	if p.current().Type != TokenLimit {
-		return nil
-	}
-	p.advance()
-	numTok, err := p.expect(TokenNumber, "integer limit")
-	if err != nil {
-		return err
-	}
-	lim, convErr := strconv.Atoi(numTok.Value)
-	if convErr != nil || lim <= 0 {
-		return fmt.Errorf("%s: line %d, column %d: LIMIT must be a positive integer (>= 1), found %q",
-			ErrCodeZPARQLSyntaxError, numTok.Line, numTok.Column, numTok.Value)
-	}
-	ast.Limit = lim
-	return nil
-}
-
-func (p *Parser) parseOptionalOffset(ast *QueryAST) error {
-	clause := p.current()
-	if clause.Type != TokenOffset && clause.Type != TokenSkip {
-		return nil
-	}
-	p.advance()
-	offTok, err := p.expect(TokenNumber, "integer offset")
-	if err != nil {
-		return err
-	}
-	off, convErr := strconv.Atoi(offTok.Value)
-	if convErr != nil || off < 0 {
-		keyword := "OFFSET"
-		if clause.Type == TokenSkip {
-			keyword = "SKIP"
-		}
-		return fmt.Errorf("%s: line %d, column %d: %s must be a non-negative integer (>= 0), found %q",
-			ErrCodeZPARQLSyntaxError, offTok.Line, offTok.Column, keyword, offTok.Value)
-	}
-	ast.Offset = off
-	return nil
-}
-
 func (p *Parser) parsePathPattern() (PathPattern, error) {
 	pattern := PathPattern{
 		Nodes: make([]NodePattern, 0),
