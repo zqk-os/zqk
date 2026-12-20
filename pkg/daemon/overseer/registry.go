@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
+	"github.com/zqk-os/zqk/pkg/authcred"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 // DesiredState represents whether an operator/system wants the daemon running.
@@ -130,7 +132,6 @@ func DefaultDaemonSpecs() []*DaemonSpec {
 			BackoffMax:    30 * time.Second,
 			Env: map[string]string{
 				"ZQK_IS_DAEMON": "1",
-				"ZQK_API_KEY":   "ACC-SYSTEM",
 			},
 		},
 		{
@@ -260,6 +261,10 @@ func (r *Registry) Load() error {
 		}
 	}
 
+	if dropBareAccountAPIKeysFromDaemonSpecs(r.Daemons) {
+		changed = true
+	}
+
 	// Dynamically seed seat workers declared in peer_seats.json
 	projectRoot := projectRootFromRegistryPath(r.filePath)
 	if projectRoot != "" {
@@ -381,4 +386,27 @@ func (r *Registry) Delete(name string) error {
 	}
 	delete(r.Daemons, name)
 	return r.saveLocked()
+}
+
+// dropBareAccountAPIKeysFromDaemonSpecs removes stored ZQK_API_KEY values that
+// are bare ACC-* account IDs. Registry.Load seeds missing daemons only, so a
+// previously persisted writer env would otherwise keep injecting a rejected key.
+func dropBareAccountAPIKeysFromDaemonSpecs(daemons map[string]*DaemonSpec) bool {
+	changed := false
+	apiKeyName := zqkenv.APIKey().Name()
+	for _, spec := range daemons {
+		if spec == nil || spec.Env == nil {
+			continue
+		}
+		value, ok := spec.Env[apiKeyName]
+		if !ok || !authcred.IsBareAccountToken(value) {
+			continue
+		}
+		delete(spec.Env, apiKeyName)
+		if len(spec.Env) == 0 {
+			spec.Env = nil
+		}
+		changed = true
+	}
+	return changed
 }

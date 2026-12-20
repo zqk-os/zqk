@@ -23,7 +23,7 @@ func NewBrokerServeCommandBuilder() *cobra.Command {
 	builder.WithArgs(cobra.NoArgs)
 	builder.AddStringFlag("socket", "", "", "Override the local Unix domain socket path to bind")
 	builder.AddStringFlag("runtime", "", "docker", "Container runtime driver (docker, podman, or nerdctl)")
-	builder.AddStringArrayFlag("trusted-key", "", "Path to a trusted Ed25519 public key file (repeatable)")
+	builder.AddStringSliceFlag("trusted-key", "", "Path to a trusted Ed25519 public key file (repeatable)")
 	builder.AddBoolFlag("json", "", false, "Output readiness announcement in JSON format")
 	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
 	cmd := builder.Build()

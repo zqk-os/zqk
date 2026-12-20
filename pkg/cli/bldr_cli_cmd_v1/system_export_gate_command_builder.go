@@ -20,7 +20,7 @@ func NewSystemExportGateCommandBuilder() *cobra.Command {
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.MinimumNArgs(0))
 	builder.AddStringFlag("target", "", ".", "Target directory path to audit")
-	builder.AddStringArrayFlag("prohibited-pattern", "", "Additional prohibited path patterns to check")
+	builder.AddStringSliceFlag("prohibited-pattern", "", "Additional prohibited path patterns to check")
 	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
 	cmd := builder.Build()
 	cli.RequireStorage(cmd, false)

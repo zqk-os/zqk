@@ -15,9 +15,10 @@ func NewAgentCapCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("Manages the persistent kernel CAP gate (.zqk/state/cap_gate.json) and legacy marker (.zqk/state/cap_loop_active).")
 	help.WithDescriptionLines("Use start/stop/status to enable autonomous progression, yield to an engaged human operator, or inspect gate status.")
 	help.AddExample("Enable the CAP gate for Claude Code", "%s agent cap start --vendor claude_code")
-	help.AddExample("Stop the CAP gate and yield to operator", `%s agent cap stop --operator-engaged --reason "manual review"`)
+	help.AddExample("Stop the CAP gate and yield to operator", "%s agent cap stop --operator-engaged --reason \"manual review\"")
 	help.AddExample("Inspect current CAP gate status as JSON", "%s agent cap status --format json")
 	builder.WithHelpBuilder(help)
+	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
 	return cmd
 }

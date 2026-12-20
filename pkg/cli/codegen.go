@@ -5,6 +5,7 @@ import (
 	"go/format"
 	"math"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -55,6 +56,9 @@ func GenerateCommandBuilderFromYAML(yamlPath, outputDir string) error {
 	_, isCRUD := tempSpec["operation_type"]
 
 	commandName := ResolveCommandBuilderName(tempSpec, yamlPath)
+	if override, ok := tempSpec["builder_name"].(string); ok && strings.TrimSpace(override) != "" {
+		commandName = strings.ReplaceAll(strings.TrimSpace(override), "-", "_")
+	}
 	if commandName == "" {
 		return errfmt.Errorf("refusing to generate command builder with empty or numeric-CAS name from %s (use DNA under %s with name/use, or a non-numeric CSPEC id)", yamlPath, paths.CLICommandSpecsDir)
 	}
@@ -177,7 +181,15 @@ func generateCommandBuilderCode(spec *CommandSpec, commandName, packageName stri
 		fmt.Fprintf(&buf, "\tbuilder.WithArgs(%s)\n", generateArgsCode(spec.Args))
 	}
 
+	var int64Flags []FlagSpec
 	for _, f := range spec.Flags {
+		if f.Shorthand == "" && len(f.Short) == 1 {
+			f.Shorthand = f.Short
+		}
+		if f.Type == "int64" {
+			int64Flags = append(int64Flags, f)
+			continue
+		}
 		fmt.Fprintf(&buf, "\tbuilder.%s\n", generateFlagCode(f))
 	}
 
@@ -203,6 +215,16 @@ func generateCommandBuilderCode(spec *CommandSpec, commandName, packageName stri
 	}
 
 	fmt.Fprintf(&buf, "\tcmd := builder.Build()\n")
+
+	for _, f := range int64Flags {
+		fmt.Fprintf(&buf, "\tcmd.Flags().Int64(%q, %d, %q)\n", f.Name, int64Default(f.Default), f.Description)
+	}
+	if spec.Hidden {
+		buf.WriteString("\tcmd.Hidden = true\n")
+	}
+	if spec.BuilderRunE != "" && isGoIdentifier(spec.BuilderRunE) {
+		fmt.Fprintf(&buf, "\tcmd.RunE = %s\n", spec.BuilderRunE)
+	}
 
 	if spec.RequiresStorage != nil {
 		fmt.Fprintf(&buf, "\tcli.RequireStorage(cmd, %t)\n", *spec.RequiresStorage)
@@ -347,6 +369,8 @@ func generateArgsCode(args *ArgsSpec) string {
 		count := 0
 		if args.Count != nil {
 			count = *args.Count
+		} else if args.Exact != nil {
+			count = *args.Exact
 		}
 		return fmt.Sprintf("cobra.ExactArgs(%d)", count)
 	case "minimum":
@@ -385,10 +409,18 @@ func generateArgsCode(args *ArgsSpec) string {
 
 func generateFlagCode(flag FlagSpec) string {
 	def := flag.Default
+	if flag.Shorthand == "" && len(flag.Short) == 1 {
+		flag.Shorthand = flag.Short
+	}
 
 	switch flag.Type {
 	case "bool":
 		bVal, _ := def.(bool)
+		if s, ok := def.(string); ok {
+			if parsed, err := strconv.ParseBool(strings.TrimSpace(s)); err == nil {
+				bVal = parsed
+			}
+		}
 		return fmt.Sprintf("AddBoolFlag(%q, %q, %t, %q)", flag.Name, flag.Shorthand, bVal, flag.Description)
 	case "int":
 		var iVal int
@@ -400,6 +432,10 @@ func generateFlagCode(flag FlagSpec) string {
 		case float64:
 			if !math.IsNaN(v) && !math.IsInf(v, 0) {
 				iVal = int(v)
+			}
+		case string:
+			if parsed, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+				iVal = parsed
 			}
 		}
 		return fmt.Sprintf("AddIntFlag(%q, %q, %d, %q)", flag.Name, flag.Shorthand, iVal, flag.Description)
@@ -414,6 +450,10 @@ func generateFlagCode(flag FlagSpec) string {
 			fVal = float64(v)
 		case int64:
 			fVal = float64(v)
+		case string:
+			if parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && !math.IsNaN(parsed) && !math.IsInf(parsed, 0) {
+				fVal = parsed
+			}
 		}
 		return fmt.Sprintf("AddFloatFlag(%q, %q, %g, %q)", flag.Name, flag.Shorthand, fVal, flag.Description)
 	case "duration":
@@ -422,8 +462,10 @@ func generateFlagCode(flag FlagSpec) string {
 			defStr = fmt.Sprint(def)
 		}
 		return fmt.Sprintf("AddDurationFlag(%q, %q, %q, %q)", flag.Name, flag.Shorthand, defStr, flag.Description)
-	case "string_array", "stringArray", "stringSlice", "string_slice":
+	case "string_array", "stringArray":
 		return fmt.Sprintf("AddStringArrayFlag(%q, %q, %q)", flag.Name, flag.Shorthand, flag.Description)
+	case "stringSlice", "string_slice":
+		return fmt.Sprintf("AddStringSliceFlag(%q, %q, %q)", flag.Name, flag.Shorthand, flag.Description)
 	default:
 		defStr := ""
 		if def != nil {
@@ -431,6 +473,37 @@ func generateFlagCode(flag FlagSpec) string {
 		}
 		return fmt.Sprintf("AddStringFlag(%q, %q, %q, %q)", flag.Name, flag.Shorthand, defStr, flag.Description)
 	}
+}
+
+func int64Default(def any) int64 {
+	switch v := def.(type) {
+	case int:
+		return int64(v)
+	case int64:
+		return v
+	case float64:
+		if !math.IsNaN(v) && !math.IsInf(v, 0) {
+			return int64(v)
+		}
+	case string:
+		if parsed, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
+			return parsed
+		}
+	}
+	return 0
+}
+
+func isGoIdentifier(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i, r := range name {
+		if r == '_' || unicode.IsLetter(r) || (i > 0 && unicode.IsDigit(r)) {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func toCamelCase(s string) string {

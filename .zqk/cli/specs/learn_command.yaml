@@ -1,5 +1,6 @@
 $schema: _schemas/command_spec.schema.json
 name: learn
+hidden: true
 short: Interactive curriculum mode to learn the zqk system and concepts
 description: |
   Provides an interactive curriculum mode to learn the ZQK system, architecture,

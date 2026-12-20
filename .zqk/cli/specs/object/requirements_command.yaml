@@ -1,6 +1,6 @@
 $schema: "../../schemas/command_spec.schema.json"
 
-name: "requirements"
+name: "requirements <id>"
 short: "Inspect all unmet lifecycle, schema, and readiness guards for a target status"
 description: |
   Evaluates all unmet preconditions, schema required fields, composed integrity guards,

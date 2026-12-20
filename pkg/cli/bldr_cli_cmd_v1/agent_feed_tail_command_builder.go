@@ -26,7 +26,7 @@ func NewAgentFeedTailCommandBuilder() *cobra.Command {
 	builder.WithArgs(cobra.NoArgs)
 	builder.AddIntFlag("limit", "", 20, "Max events to return (1..500); the most recent matches are kept")
 	builder.AddDurationFlag("since", "", "24h", "Lookback window measured from now (e.g. 15m, 24h; max 720h); events older than this are skipped")
-	builder.AddStringArrayFlag("event-type", "", "Only include these event types (comma-separated or repeated), e.g. steering,chat,mesh_status")
+	builder.AddStringSliceFlag("event-type", "", "Only include these event types (comma-separated or repeated), e.g. steering,chat,mesh_status")
 	builder.AddStringFlag("agent-id", "", "", "Only include events sent by this agent seat id")
 	builder.AddStringFlag("to-agent-id", "", "", "Only include events addressed to this agent seat id")
 	builder.WithCommonFlagsExcluding(cli.AddCommonFlagsExcluding, []string{"columns", "ignore-scheduler-down"})

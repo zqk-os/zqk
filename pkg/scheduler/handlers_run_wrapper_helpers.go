@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/authcred"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -188,6 +189,21 @@ func setEnvKeyValue(env []string, key, value string) []string {
 	}
 	if !replaced {
 		out = append(out, prefix+value)
+	}
+	return out
+}
+
+// dropBareAccountAPIKey removes ZQK_API_KEY entries whose value is a bare
+// ACC-* account ID. Those values are rejected fail-closed; child jobs must
+// authenticate with an issued API key, session token, or signed credentials.
+func dropBareAccountAPIKey(env []string) []string {
+	prefix := zqkenv.APIKey().Name() + "="
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) && authcred.IsBareAccountToken(strings.TrimPrefix(entry, prefix)) {
+			continue
+		}
+		out = append(out, entry)
 	}
 	return out
 }

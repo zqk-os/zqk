@@ -11,12 +11,10 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/process"
 	"github.com/zqk-os/zqk/pkg/service"
-	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 func NewShutdownCmd() *cobra.Command {
@@ -47,7 +45,6 @@ func NewShutdownCmd() *cobra.Command {
 				String("root", absRoot).
 				Log()
 			execCmd := execwrap.Command(exe, "scheduler", "service", "stop", "--root", absRoot)
-			execCmd.Env = append(os.Environ(), zqkenv.APIKey().Name()+"="+pkgctx.SystemAccountID)
 			out, err := execCmd.CombinedOutput()
 			if err != nil {
 				logging.FluentEvent(logger).Warn("Scheduler daemon service may not be running or failed to stop").
@@ -61,7 +58,6 @@ func NewShutdownCmd() *cobra.Command {
 			// Stop standalone scheduler daemon
 			stopCmd := execwrap.Command(exe, "scheduler", "stop", "--force")
 			stopCmd.Dir = absRoot
-			stopCmd.Env = append(os.Environ(), zqkenv.APIKey().Name()+"="+pkgctx.SystemAccountID)
 			_ = stopCmd.Run()
 
 			// Stop ambient filesystem daemon

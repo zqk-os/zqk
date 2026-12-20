@@ -38,6 +38,14 @@ flags:
     type: "bool"
     default: false
     description: "Register a peer-ack await callback (rings From agent when peer feed-acks this event_id)"
+  - name: "non-interrupting"
+    type: "bool"
+    default: false
+    description: "Deliver non-interrupting steering guidance to active agents without process disruption"
+  - name: "reprime"
+    type: "bool"
+    default: false
+    description: "Tag steering guidance for in-flight agent context re-priming"
 
 args:
   type: "no_args"

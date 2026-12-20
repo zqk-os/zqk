@@ -25,7 +25,7 @@ func NewBrokerGrantsShowCommandBuilder() *cobra.Command {
 	help.AddExample("Inspect a grant in YAML format", "%s broker grants show CGR-1730000000-abcd1234 --format yaml")
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.ExactArgs(1))
-	builder.AddStringArrayFlag("trusted-key", "", "Path to a trusted Ed25519 public key file (repeatable)")
+	builder.AddStringSliceFlag("trusted-key", "", "Path to a trusted Ed25519 public key file (repeatable)")
 	builder.AddBoolFlag("json", "", false, "Output grant inspection report in JSON format")
 	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
 	cmd := builder.Build()

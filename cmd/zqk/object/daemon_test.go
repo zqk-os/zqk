@@ -31,6 +31,19 @@ func TestNewDaemonCmd(t *testing.T) {
 	}
 }
 
+// TestDaemon_DoesNotSetBareAccountAPIKey keeps the privileged writer off F-SEC-003:
+// ZQK_API_KEY must be an issued key or session token, never a bare ACC-* id.
+func TestDaemon_DoesNotSetBareAccountAPIKey(t *testing.T) {
+	content, err := fileutil.ReadFile("daemon.go")
+	if err != nil {
+		t.Fatalf("ReadFile daemon.go: %v", err)
+	}
+	src := string(content)
+	if strings.Contains(src, "APIKey().Set(pkgctx.SystemAccountID)") {
+		t.Fatal("privileged writer daemon must not set ZQK_API_KEY to a bare system account ID")
+	}
+}
+
 // TestDaemon_AccumulatorSupervision verifies CRIT-1789599243366372000-5d3fefd1:
 // object daemon integrates and supervises registered accumulator WAL subscribers.
 func TestDaemon_AccumulatorSupervision(t *testing.T) {
