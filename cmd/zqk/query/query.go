@@ -35,6 +35,15 @@ func NewQueryCmd() *cobra.Command {
 
 const maxQueryInputBytes = 2 * 1024 * 1024
 
+const (
+	queryFormatStream   = "stream"
+	queryFormatEnvelope = "envelope"
+)
+
+func isPortableStreamFormat(normFormat string) bool {
+	return normFormat == queryFormatStream || normFormat == queryFormatEnvelope
+}
+
 func readBoundedQueryInput(r io.Reader, source string) (string, error) {
 	b, err := io.ReadAll(io.LimitReader(r, maxQueryInputBytes+1))
 	if err != nil {
@@ -125,10 +134,13 @@ func runQuery(cmd *cobra.Command, args []string) error {
 
 	out := cmd.OutOrStdout()
 	normFormat := strings.ToLower(strings.TrimSpace(format))
-	if explain && normFormat != "stream" && normFormat != "envelope" {
+	if explain {
 		plan, planErr := PlanIndexedQuery(idx, ast)
 		if planErr != nil {
 			return planErr
+		}
+		if isPortableStreamFormat(normFormat) {
+			return writeStreamExplainPlan(ctx, out, queryStr, ast, plan)
 		}
 		return writeExplainPlan(out, plan, format)
 	}
@@ -145,14 +157,11 @@ func runQuery(cmd *cobra.Command, args []string) error {
 		if result != nil {
 			rows = len(result.Rows)
 		}
-		if normFormat == "stream" || normFormat == "envelope" {
+		if isPortableStreamFormat(normFormat) {
 			report := newExplainAnalyzeReport(plan, rows, elapsedMs)
 			return StreamQueryResultAnalyze(ctx, out, queryStr, result, traversal.DefaultStreamChunkSize, traversal.DefaultStreamBufferCapacity, report)
 		}
 		return writeExplainAnalyze(out, plan, rows, elapsedMs, format)
-	}
-	if explain && (normFormat == "stream" || normFormat == "envelope") {
-		return StreamQueryResult(ctx, out, queryStr, result, traversal.DefaultStreamChunkSize, traversal.DefaultStreamBufferCapacity, plan)
 	}
 
 	switch normFormat {
@@ -172,7 +181,7 @@ func runQuery(cmd *cobra.Command, args []string) error {
 	case "visual":
 		fmt.Fprint(out, FormatVisualizer(result, ast))
 		return nil
-	case "stream", "envelope":
+	case queryFormatStream, queryFormatEnvelope:
 		return StreamQueryResult(ctx, out, queryStr, result, traversal.DefaultStreamChunkSize, traversal.DefaultStreamBufferCapacity)
 	default:
 		return fmt.Errorf("unsupported format %q: supported formats are table, json, yaml, visual, stream", format)
@@ -206,18 +215,25 @@ func runQuery(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+func collectPatternKinds(patterns []traversal.PathPattern, kindsSet map[string]struct{}) bool {
+	for _, p := range patterns {
+		for _, node := range p.Nodes {
+			if node.Kind == "" {
+				return false
+			}
+			kindsSet[node.Kind] = struct{}{}
+		}
+	}
+	return true
+}
+
 func extractTargetKinds(ast *traversal.QueryAST) []string {
 	if ast == nil || len(ast.Patterns) == 0 {
 		return nil
 	}
 	kindsSet := make(map[string]struct{})
-	for _, p := range ast.Patterns {
-		for _, node := range p.Nodes {
-			if node.Kind == "" {
-				return nil // Wildcard match requires scanning all kinds
-			}
-			kindsSet[node.Kind] = struct{}{}
-		}
+	if !collectQueryKinds(ast, kindsSet) {
+		return nil // Wildcard match requires scanning all kinds
 	}
 	var res []string
 	for k := range kindsSet {
@@ -225,6 +241,21 @@ func extractTargetKinds(ast *traversal.QueryAST) []string {
 	}
 	slices.Sort(res)
 	return res
+}
+
+func collectQueryKinds(ast *traversal.QueryAST, kindsSet map[string]struct{}) bool {
+	if ast == nil {
+		return true
+	}
+	if !collectPatternKinds(ast.Patterns, kindsSet) || !collectPatternKinds(ast.OptionalPatterns, kindsSet) {
+		return false
+	}
+	for _, arm := range ast.Union {
+		if !collectQueryKinds(arm, kindsSet) {
+			return false
+		}
+	}
+	return true
 }
 
 var defaultQueryKinds = []string{
@@ -243,12 +274,8 @@ var defaultQueryKinds = []string{
 	kindnames.TechnicalDebt,
 }
 
-func extractExplicitKinds(ast *traversal.QueryAST) []string {
-	if ast == nil || len(ast.Patterns) == 0 {
-		return nil
-	}
-	kindsSet := make(map[string]struct{})
-	for _, p := range ast.Patterns {
+func collectExplicitPatternKinds(patterns []traversal.PathPattern, kindsSet map[string]struct{}) {
+	for _, p := range patterns {
 		for _, node := range p.Nodes {
 			if node.Kind == "" {
 				continue
@@ -256,6 +283,25 @@ func extractExplicitKinds(ast *traversal.QueryAST) []string {
 			kindsSet[node.Kind] = struct{}{}
 		}
 	}
+}
+
+func collectExplicitQueryKinds(ast *traversal.QueryAST, kindsSet map[string]struct{}) {
+	if ast == nil {
+		return
+	}
+	collectExplicitPatternKinds(ast.Patterns, kindsSet)
+	collectExplicitPatternKinds(ast.OptionalPatterns, kindsSet)
+	for _, arm := range ast.Union {
+		collectExplicitQueryKinds(arm, kindsSet)
+	}
+}
+
+func extractExplicitKinds(ast *traversal.QueryAST) []string {
+	if ast == nil || len(ast.Patterns) == 0 {
+		return nil
+	}
+	kindsSet := make(map[string]struct{})
+	collectExplicitQueryKinds(ast, kindsSet)
 	if len(kindsSet) == 0 {
 		return nil
 	}
