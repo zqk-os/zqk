@@ -65,7 +65,7 @@ Supports binary comparisons and boolean logic:
 - String matching: `CONTAINS`, `STARTS WITH`, `ENDS WITH` (string operands only; non-string operands fail closed)
 - Regex matching: `=~` (full-string match; string operands only; invalid patterns and non-string operands fail closed)
 - Null checks: `IS NULL`, `IS NOT NULL`
-- Empty checks: `IS EMPTY` (missing, null, or empty; `IS NOT EMPTY` is out of scope)
+- Empty checks: `IS EMPTY` (missing, null, or empty), `IS NOT EMPTY` (present and non-empty)
 - Set inclusion: `IN ["val1", "val2"]`
 - Logical composition: `AND`, `OR`, `XOR`, `NOT`, `(...)`
 

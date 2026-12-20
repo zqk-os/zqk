@@ -90,7 +90,7 @@ is_null_expr
     = property_ref , "IS" , [ "NOT" ] , "NULL" ;
 
 is_empty_expr
-    = property_ref , "IS" , "EMPTY" ;
+    = property_ref , "IS" , [ "NOT" ] , "EMPTY" ;
 
 comparison_op
     = "=" | "!=" | "<" | "<=" | ">" | ">=" | "CONTAINS" | "IN" | "STARTS" , "WITH" | "ENDS" , "WITH" | "=~" ;
