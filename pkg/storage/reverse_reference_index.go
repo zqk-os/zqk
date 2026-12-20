@@ -322,50 +322,39 @@ func (r *ReverseReferenceIndex) RemoveObject(objectID string) {
 			return nil
 		}
 
+		// Objects that reference the deleted object are recorded as its dependents.
+		// Drop the deleted object from those objects' forward references.
+		incoming := append([]string(nil), r.index[objectID]...)
+
 		if r.forwardIndex != nil {
 			refs := r.forwardIndex[objectID]
 			for _, referencedID := range refs {
-				deps := r.index[referencedID]
-				newDeps := make([]string, 0, len(deps))
-				for _, dep := range deps {
-					if dep != objectID {
-						newDeps = append(newDeps, dep)
-					}
-				}
-				if len(newDeps) == 0 {
-					delete(r.index, referencedID)
-				} else {
-					r.index[referencedID] = newDeps
-				}
+				r.removeDependentLocked(referencedID, objectID)
 			}
 			delete(r.forwardIndex, objectID)
-			return nil
+			for _, dependentID := range incoming {
+				r.removeForwardReferenceLocked(dependentID, objectID)
+			}
+		} else {
+			// Fallback: full scan only if forward index structure was not initialized
+			for referencedID, deps := range r.index {
+				found := false
+				for _, dep := range deps {
+					if dep == objectID {
+						found = true
+						break
+					}
+				}
+				if !found {
+					continue
+				}
+				r.removeDependentLocked(referencedID, objectID)
+			}
 		}
 
-		// Fallback: full scan only if forward index structure was not initialized
-		for referencedID, deps := range r.index {
-			found := false
-			for _, dep := range deps {
-				if dep == objectID {
-					found = true
-					break
-				}
-			}
-			if !found {
-				continue
-			}
-			newDeps := make([]string, 0, len(deps)-1)
-			for _, dep := range deps {
-				if dep != objectID {
-					newDeps = append(newDeps, dep)
-				}
-			}
-			if len(newDeps) == 0 {
-				delete(r.index, referencedID)
-			} else {
-				r.index[referencedID] = newDeps
-			}
-		}
+		// The deleted object's own reverse-reference entry lists objects that
+		// referenced it. Those references point at an object that no longer exists.
+		delete(r.index, objectID)
 		return nil
 	})
 	if err != nil {
@@ -396,6 +385,49 @@ func (r *ReverseReferenceIndex) UpdateReferences(objectID string, oldRefs, newRe
 	})
 	if err != nil {
 		logging.LogSwallowedError(err)
+	}
+}
+
+// removeDependentLocked removes objectID from the dependent list of referencedID.
+// Must be called with the write lock held.
+func (r *ReverseReferenceIndex) removeDependentLocked(referencedID, objectID string) {
+	deps, exists := r.index[referencedID]
+	if !exists {
+		return
+	}
+	newDeps := make([]string, 0, len(deps))
+	for _, dep := range deps {
+		if dep != objectID {
+			newDeps = append(newDeps, dep)
+		}
+	}
+	if len(newDeps) == 0 {
+		delete(r.index, referencedID)
+	} else {
+		r.index[referencedID] = newDeps
+	}
+}
+
+// removeForwardReferenceLocked removes referencedID from the forward references of objectID.
+// Must be called with the write lock held.
+func (r *ReverseReferenceIndex) removeForwardReferenceLocked(objectID, referencedID string) {
+	if r.forwardIndex == nil {
+		return
+	}
+	refs, exists := r.forwardIndex[objectID]
+	if !exists {
+		return
+	}
+	newRefs := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		if ref != referencedID {
+			newRefs = append(newRefs, ref)
+		}
+	}
+	if len(newRefs) == 0 {
+		delete(r.forwardIndex, objectID)
+	} else {
+		r.forwardIndex[objectID] = newRefs
 	}
 }
 
@@ -492,6 +524,7 @@ func (r *ReverseReferenceIndex) BuildFromScan(projectRoot, processDir string, ki
 	scanForward := make(map[string][]string)
 	reverseSeen := make(map[string]map[string]struct{})
 	forwardSeen := make(map[string]map[string]struct{})
+	scannedIDs := make([]string, 0)
 	for _, kind := range kinds {
 		dirName := objects.GetDirectoryFromKind(kind)
 		if dirName == emptyValue {
@@ -528,6 +561,7 @@ func (r *ReverseReferenceIndex) BuildFromScan(projectRoot, processDir string, ki
 			if id == emptyValue {
 				continue
 			}
+			scannedIDs = append(scannedIDs, id)
 			if !shouldIndexInReverseReferenceIndex(id, obj) {
 				continue
 			}
@@ -552,6 +586,12 @@ func (r *ReverseReferenceIndex) BuildFromScan(projectRoot, processDir string, ki
 			}
 		}
 	}
+	liveIDs := collectLiveReverseReferenceObjectIDs(projectRoot, processDir)
+	for _, id := range scannedIDs {
+		liveIDs[id] = struct{}{}
+	}
+	pruneReverseReferenceEntriesForMissingObjects(scanReverse, scanForward, liveIDs)
+
 	if err := r.withWriteLock(locknames.LockNameReverseReferenceIndexClear, func() error {
 		r.index = scanReverse
 		r.forwardIndex = scanForward

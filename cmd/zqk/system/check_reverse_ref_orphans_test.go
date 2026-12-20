@@ -207,8 +207,16 @@ func TestRefreshCache_RebuildsReverseReferenceIndexAndClearsOrphans(t *testing.T
 	if err := json.Unmarshal(rebuiltBytes, &rebuilt); err != nil {
 		t.Fatalf("Unmarshal rebuilt reverse-reference-index.json: %v", err)
 	}
-	deps := rebuilt.Index["VIS-001"]
-	if len(deps) != 1 || deps[0] != "GOAL-LIVE-001" {
-		t.Fatalf("expected rebuilt VIS-001 dependents to be [GOAL-LIVE-001], got %v", deps)
+	// VIS-001 has no live object in this fixture, so the rebuild drops the
+	// reverse-reference entry that points at the missing object.
+	if deps, ok := rebuilt.Index["VIS-001"]; ok {
+		t.Fatalf("expected rebuild to drop reverse-reference key VIS-001 for a missing object, got dependents %v", deps)
+	}
+	for referencedID, deps := range rebuilt.Index {
+		for _, dep := range deps {
+			if dep == "GOAL-STALE-ORPHAN" {
+				t.Fatalf("expected rebuild to drop stale dependent GOAL-STALE-ORPHAN from %s, got %v", referencedID, deps)
+			}
+		}
 	}
 }
