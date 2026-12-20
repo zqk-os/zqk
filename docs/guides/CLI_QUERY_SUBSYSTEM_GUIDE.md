@@ -131,7 +131,7 @@ Normative binding: [ADR: Indexed QueryPlanner CLI Contract](../architecture/ADR_
 
 ## `--explain` Physical Plan Projection
 
-Operators and agents inspect indexed physical plans with `--explain` so IndexSeek / KindScan / pushdown choices are visible without reading Go sources. Batch `--explain` plans and projects `PhysicalPlan` without calling the executor; `--explain-analyze` still executes to record runtime stats:
+Operators and agents inspect indexed physical plans with `--explain` so IndexSeek / KindScan / pushdown choices are visible without reading Go sources. `--explain` (batch, `--format stream`, or `--format envelope`) plans and projects `PhysicalPlan` without calling the executor; `--explain-analyze` still executes to record runtime stats:
 
 ```bash
 zqk query --explain 'MATCH (b:backlog_item {id: "BLI-DEMO-001"}) RETURN b.id, b.title'
@@ -166,13 +166,13 @@ Normative binding: [ADR: Indexed QueryPlanner CLI Contract](../architecture/ADR_
 
 ## `--explain` + Portable Stream Headers
 
-Compose plan projection with portable envelopes so agents receive `PhysicalPlan` before chunks in one pipeline:
+Compose plan projection with portable envelopes so agents receive `PhysicalPlan` without executing the query:
 
 ```bash
 zqk query --explain --format stream 'MATCH (b:backlog_item {id: "BLI-DEMO-001"}) RETURN b.id'
 ```
 
-The first NDJSON frame remains `frame_type=header` and may include `physical_plan` (operators, `index_seek_used`, `pushdown_done`, Filters). Chunk/trailer frames are unchanged; EOS integrity still requires `EOS_FINALIZED`. Planning failures fail closed with no stream frames.
+The first NDJSON frame remains `frame_type=header` and includes `physical_plan` (operators, `index_seek_used`, `pushdown_done`, Filters). Stream and envelope `--explain` plan without calling the executor: the pipeline emits the header plus an `EOS_FINALIZED` trailer with `total_records: 0` and no result chunks. Planning failures fail closed with no stream frames. Use `--explain-analyze --format stream` when agents need executed rows plus runtime stats.
 
 
 ## `--explain-analyze` Runtime Plan Stats
@@ -236,7 +236,7 @@ The first NDJSON frame remains `frame_type=header` and embeds ExplainAnalyzeRepo
 | `rows_returned` / `elapsed_ms` | Root runtime aggregates |
 | `operators` | Same `operators[]` as batch `--explain-analyze` (`op_type`, `id`; SeedOperator rows from seed inspections/candidates and `elapsed_ms` from seed selection; residual Filter `rows`/`rows_in` from WHERE binding output/input counts; Project rows from projection output; Distinct rows from RETURN DISTINCT output when recorded; EdgeExpand rows from relationship-walk output counts; Sort rows from ORDER BY output when recorded; Limit rows from LIMIT/OFFSET slice output when recorded) |
 
-Plain `--format stream` and `--explain --format stream` omit `operators`. Chunk/trailer frames are unchanged; EOS integrity still requires `EOS_FINALIZED`. Parse, plan, or execution failures fail closed with no header and no orphan chunks.
+Plain `--format stream` omits `operators` and still emits result chunks. `--explain --format stream` also omits `operators` and omits result chunks because it plans without executing. `--explain-analyze --format stream` embeds operators when present and still emits result chunks. EOS integrity still requires `EOS_FINALIZED`. Parse, plan, or execution failures fail closed with no header and no orphan chunks.
 
 ## REPL `.explain` Interactive Plan Projection
 
@@ -270,7 +270,7 @@ zparql> .explain-analyze json
 1. **Query Ingestion & Validation**:
    Inputs from arguments, files, or stdin are ingested. Input errors (missing argument, missing file, stream read failure) fail closed immediately with descriptive diagnostic messages.
 2. **Lexical Scanning & AST Generation**:
-   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, projected return items, and optional `LIMIT` / `OFFSET` clauses.
+   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, optional `OPTIONAL MATCH` hops, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, an optional `WITH` projection, projected return items, optional `LIMIT` / `OFFSET` / `SKIP` clauses, optional `UNION` arms, `UNWIND` of list literals, and `STARTS WITH` prefix predicates.
 3. **Selective Entity Indexing (`extractTargetKinds`)**:
    `extractTargetKinds` inspects the AST to identify referenced entity kinds (e.g. `goal`, `priority_plan`, `backlog_item`, `criteria`). If explicit kinds are matched, only those directories in `.zqk/process/` are scanned and loaded into `GraphIndex`, conserving I/O bandwidth and token budget. If wildcards are matched, core ontology kinds are indexed.
 4. **Relational Edge Derivation**:
@@ -281,7 +281,7 @@ zparql> .explain-analyze json
 5. **QueryPlanner Physical Planning (mandatory)**:
    The AST is compiled by `QueryPlanner` into a `PhysicalPlan` selecting `IndexSeek` or `KindScan`, applying predicate pushdown, and wiring `EdgeExpand` hops under cycle/depth guards (`SPEC-ZPARQL-QUERY-PLANNER`, `SPEC-ZPARQL-INDEXED-QUERY-PLANNER`).
 6. **Plan Execution & Projection**:
-   The executor/traversal engine runs the physical plan, projects attributes, sorts by `ORDER BY`, and slices `LIMIT` / `OFFSET`.
+   The executor/traversal engine runs the physical plan, projects attributes, sorts by `ORDER BY`, and slices `LIMIT` / `OFFSET` (`SKIP` aliases `OFFSET`).
 7. **Presentation & Formatting**:
    Results are rendered in the requested format (`table`, `json`, `visual`).
 
@@ -324,12 +324,64 @@ WHERE g.status == 'active'
 RETURN g.id, g.title;
 ```
 
+A single `WITH` projection after `MATCH`/`WHERE` **MUST** bind aliases for the following `RETURN`. Unbound `WITH` variables fail closed. `WITH`+`WHERE` chaining and multi-`WITH` pipelines are out of scope.
+```sql
+MATCH (g:goal)
+WITH g.id AS id
+RETURN id;
+```
+
+`OPTIONAL MATCH` after `MATCH` **MUST** keep left rows when the optional hop is missing and project unmatched optional variables as nil. A single `WHERE` may appear before or after `OPTIONAL MATCH` and is evaluated after optional expansion.
+```sql
+MATCH (g:goal)
+OPTIONAL MATCH (g)-[:goal_refs]->(r:requirement)
+RETURN g.id, r.id;
+```
+
+`UNION` **MUST** concatenate compatible `MATCH`/`RETURN` arms and drop duplicate rows. Mismatched projection headers fail closed. `UNION ALL` is out of scope.
+```sql
+MATCH (g:goal)
+RETURN g.id AS id
+UNION
+MATCH (r:requirement)
+RETURN r.id AS id;
+```
+
+`UNWIND` of a list literal **MUST** bind each element to a variable for `RETURN`. Empty or non-list `UNWIND` inputs fail closed. `MATCH` followed by `UNWIND` is out of scope.
+```sql
+UNWIND ["alpha", "beta"] AS x
+RETURN x;
+```
+
+`STARTS WITH` in `WHERE` **MUST** keep rows whose string property prefix matches. Non-string or malformed `STARTS WITH` fails closed. `ENDS WITH` is out of scope.
+```sql
+MATCH (g:goal)
+WHERE g.id STARTS WITH "GOAL"
+RETURN g.id;
+```
+
+`CASE WHEN` in `RETURN` **MUST** project the matching `THEN` value, otherwise `ELSE`. Malformed `CASE` fails closed. Nested `CASE` is out of scope.
+```sql
+MATCH (n)
+RETURN CASE WHEN n.id STARTS WITH "GOAL" THEN "goal" ELSE "other" END AS kind;
+```
+
 ### 5. Aggregations & Ordering
 Aggregate counts and sort output deterministically:
 ```sql
 MATCH (b:backlog_item)
 WHERE b.status == 'planned'
 RETURN count(*);
+```
+
+### 6. LIMIT, OFFSET, and SKIP
+`LIMIT` is optional. `OFFSET` **MUST** parse with or without `LIMIT` and skip that many leading rows after `ORDER BY`. `SKIP` **MUST** parse as an `OFFSET` alias. `OFFSET n LIMIT m` and `SKIP n LIMIT m` **MUST** parse, skip `n` rows, then keep `m` rows. `LIMIT` then `OFFSET`/`SKIP` still works. Negative `OFFSET` or `SKIP` fails closed.
+```sql
+MATCH (b:backlog_item)
+RETURN b.id
+ORDER BY b.id
+OFFSET 1
+LIMIT 2;
 ```
 
 ---
