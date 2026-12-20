@@ -90,7 +90,8 @@ sequenceDiagram
     Note over Loader: Initialized during package init()
     Loader->>Loader: Check Environment (ZQK_LICENSE_KEY)
     alt ZQK_LICENSE_KEY is present
-        Loader->>Checker: Install EnterpriseChecker (Unbounded)
+        Loader->>Loader: Verify Ed25519 signature and expiration
+        Loader->>Checker: Install EnterpriseChecker only when verification succeeds
     else No Environment Key
         Loader->>Loader: Read ~/.zqk-state/license.jwt
         opt File not found in state directory
@@ -120,7 +121,7 @@ sequenceDiagram
 
 ### Resolution Logic Steps
 
-1. **Environment Override:** If `ZQK_LICENSE_KEY` is present and non-empty in the runtime environment, the loader immediately upgrades the global checker to `EnterpriseChecker`.
+1. **Environment License:** If `ZQK_LICENSE_KEY` is present and non-empty in the runtime environment, the loader verifies its Ed25519 signature and expiration with the embedded public key. It upgrades the global checker to `EnterpriseChecker` only when verification succeeds. An invalid or expired environment token leaves the checker on `CommunityChecker` and does not fall back to a license file.
 2. **Filesystem Discovery:** When no environment key is supplied, the loader queries the primary state path (`$HOME/.zqk-state/license.jwt`). If missing, it inspects the backward-compatible fallback location (`$HOME/.zqk/license.jwt`).
 3. **Cryptographic Validation:** If a license file is discovered, the embedded Ed25519 public key (`DefaultPublicKeyHex`) verifies the token's cryptographic signature and validates expiration timestamps.
 4. **Claim Extraction:** Upon successful signature verification, granted feature strings (e.g., `mesh`, `elevated_object`, `unbounded_evolve`) are extracted into `EnterpriseChecker.Features`.
@@ -141,7 +142,7 @@ The ZQK platform combines role-based authorization (who is allowed to perform an
 | **Autonomous Refactoring Batch Limit** | Maximum 3 candidates per cycle | Unbounded | `CheckEvolveLimit(ctx, limit)` |
 | **Autonomous Mesh Networking** | Denied | Permitted | `CheckMeshEntitlement(ctx)` |
 | **Elevated Object Access (`--internal`)** | Denied (Requires Enterprise) | Permitted | `CheckBundle(ctx, "elevated_object")` |
-| **Custom Enterprise Bundles** | Denied | Permitted based on Claims | `CheckBundle(ctx, bundleName)` |
+| **Custom Enterprise Bundles** | Denied | Permitted for a verified Enterprise license | `CheckBundle(ctx, bundleName)` |
 | **License Check Phone-Home** | Zero (100% Offline) | Zero (100% Offline) | Cryptographic Ed25519 Signature |
 
 ### 4.2 Account Role & Privilege Matrix

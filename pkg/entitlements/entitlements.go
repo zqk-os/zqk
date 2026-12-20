@@ -110,7 +110,7 @@ var DefaultPublicKeyHex = "f670b62c49174106c5787f90f1d7be0a71e166b3bfe316fd828bb
 func LoadLicense() {
 	// 1. Check for license in environment variable
 	if licenseStr := strings.TrimSpace(os.Getenv(brand.DefaultEnvPrefix + "_LICENSE_KEY")); licenseStr != "" {
-		setGlobalChecker(&EnterpriseChecker{})
+		applyVerifiedLicense(licenseStr)
 		return
 	}
 
@@ -136,6 +136,12 @@ func LoadLicense() {
 		return
 	}
 
+	applyVerifiedLicense(tokenStr)
+}
+
+// applyVerifiedLicense upgrades to EnterpriseChecker only when the license
+// signature verifies. Invalid or malformed tokens stay on CommunityChecker.
+func applyVerifiedLicense(tokenStr string) {
 	pubKeyBytes, err := hex.DecodeString(DefaultPublicKeyHex)
 	if err != nil {
 		return

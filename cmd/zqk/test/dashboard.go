@@ -525,6 +525,16 @@ func (s *DashboardState) ValidateTPMDefinitionOfDone(out, errOut ioWriter) error
 	return nil
 }
 
+func (s *DashboardState) renderStructured(cmd *cobra.Command, viewMode string) error {
+	s.mu.RLock()
+	payload := s.buildPayloadLocked()
+	s.mu.RUnlock()
+	return cli.FormatOutput(cmd, map[string]any{
+		"view":      viewMode,
+		"dashboard": payload,
+	})
+}
+
 // NewDashboardCmd creates the `zqk test dashboard` command.
 func NewDashboardCmd() *cobra.Command {
 	cmd := bldr.NewTestDashboardCommandBuilder()
@@ -620,6 +630,10 @@ func NewDashboardCmd() *cobra.Command {
 			// Validate Definition of Done if requested
 			if checkDoD {
 				return state.ValidateTPMDefinitionOfDone(cmd.OutOrStdout(), cmd.ErrOrStderr())
+			}
+
+			if format := cli.GetFormat(cmd); format == cli.FormatJSON || format == cli.FormatYAML || format == cli.FormatJSONL || format == cli.FormatJSONRPC {
+				return state.renderStructured(cmd, viewMode)
 			}
 
 			// Render once

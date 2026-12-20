@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -21,6 +22,14 @@ const (
 	SpecializedFieldsHeader  = "Specialized Fields (specific to this kind):"
 	FieldsTableTitleTemplate = "Fields for '%s':"
 )
+
+var escapedFieldQuote = regexp.MustCompile(`\\+"`)
+
+// unescapeFieldDescription removes backslashes that object specs retain before
+// quotation marks, so field descriptions render the quoted text itself.
+func unescapeFieldDescription(description string) string {
+	return escapedFieldQuote.ReplaceAllString(description, `"`)
+}
 
 // fieldInfoToMaps converts FieldInfo slice to []map[string]any for JSON/YAML.
 func fieldInfoToMaps(fields []objects.FieldInfo) []map[string]any {
@@ -38,7 +47,7 @@ func fieldInfoToMaps(fields []objects.FieldInfo) []map[string]any {
 			m["required"] = true
 		}
 		if f.Description != emptyValue {
-			m[objects.FieldKeyDescription] = f.Description
+			m[objects.FieldKeyDescription] = unescapeFieldDescription(f.Description)
 		}
 		if len(f.EnumValues) > 0 {
 			m["enum_values"] = f.EnumValues
@@ -86,7 +95,7 @@ func writeFieldLines(buf *bytes.Buffer, fields []objects.FieldInfo) {
 			buf.WriteString(" (required)")
 		}
 		if f.Description != emptyValue {
-			fmt.Fprintf(buf, "\n    %s", f.Description)
+			fmt.Fprintf(buf, "\n    %s", unescapeFieldDescription(f.Description))
 		}
 		if len(f.EnumValues) > 0 {
 			fmt.Fprintf(buf, "\n    Valid values: %s", strings.Join(f.EnumValues, ", "))

@@ -121,7 +121,7 @@ The underlying governance, security, and runtime primitives of the Knowledge Ker
 ## 3.2 Work & Technical Program Management Pack (`packs/work/`)
 The foundational spine for roadmap planning, requirement engineering, and task execution:
 - **`vision`** (`VIS-*`): Long-term strategic aspirations and market horizons.
-- **`mission`** (`MSN-*`): Operational charter operationalizing a vision.
+- **`mission`** (`MIS-*`): Operational charter operationalizing a vision.
 - **`goal`** (`GOAL-*`): Measurable milestone target supporting a mission.
 - **`milestone`** (`MIL-*`): Formal phase boundaries anchoring deliverables, releases, and done-gates.
 - **`roadmap`** (`RDM-*`): Multi-quarter grouping of goals, milestones, and releases.
@@ -141,7 +141,7 @@ The foundational spine for roadmap planning, requirement engineering, and task e
 - **`epic`** (`EPC-*`): High-level feature epic aggregating multiple backlog items.
 - **`important_date`** (`DAT-*`): Deadlines, freeze windows, or release dates.
 - **`risk_blocker`** (`RSK-*`): Explicit impediments or dependency risks obstructing progress.
-- **`technical_debt`** (`DEB-*`): Tracked architectural debt requiring remediation.
+- **`technical_debt`** (`TDE-*`): Tracked architectural debt requiring remediation.
 
 ## 3.3 Release & Deployment Pack (`packs/release/`)
 Formal release packaging, artifact manifests, and rollout governance:
@@ -171,16 +171,16 @@ Documentation and composable architecture specifications:
 ## 3.8 Autonomous Agent Pack (`packs/agent/`)
 Agent coordination, workspace seating, and runtime capabilities:
 - **`persona`** (`PER-*`): Registered agent profile (e.g. `PER-DEFAULT-OPERATOR`, `PER-DEFAULT-ARCHITECT`).
-- **`agent_task`** (`TSK-*`): Subordinate execution task delegated to a subagent.
+- **`agent_task`** (`ATK-*`): Subordinate execution task delegated to a subagent.
 - **`agent_feed`** (`FED-*`): Append-only correspondence log for agent-to-agent and human-to-agent steering.
-- **`agent_skill`** (`SKI-*`): Verified executable capability or workflow routine available to agents.
+- **`agent_skill`** (`ASK-*`): Verified executable capability or workflow routine available to agents.
 - **`agent_instruction`** (`INS-*`): Standing operating procedure or ambient directive.
 - **`agent_architecture`** (`ARC-*`): Architectural topology and seating hierarchy for agent swarms.
 - **`agent_onboarding_preparation`** (`AOP-*`): Machine-ready agent workspace configurations and seating directives.
 - **`mcp_spec`** (`MCP-*`): Specification for Model Context Protocol servers.
 - **`mcp_session`** (`MCS-*`): Active runtime session with an MCP host.
 - **`mcp_built_in_tool`** (`MBT-*`): Built-in MCP tool manifests exposed to clients.
-- **`prompt_template`** (`PRT-*`): Parameterized LLM prompt templates.
+- **`prompt_template`** (`PROMPT-*`): Parameterized LLM prompt templates.
 - **`provider_profile`** (`PRV-*`): LLM model and backend provider configuration.
 - **`context_refresh_schedule`** (`CRS-*`): Periodic context window refresh triggers preventing context rot.
 
@@ -246,40 +246,16 @@ CLI commands, APIs, and UI console interfaces:
 In ZQK, every unit of executable work must form an unbroken chain from strategic intent down to automated test verification and production release:
 
 ```
-[ vision: VIS-* ]
-        │ defines
-        ▼
-[ mission: MSN-* ]
-        │ operationalizes
-        ▼
-[ goal: GOAL-* ]
-        │ decomposes into
-        ▼
-[ milestone: MIL-* ]
-        │ drives
-        ▼
-[ priority_plan: PRI-* ]
-        │ groups
-        ▼
-[ workstream: WKS-* ]
-        │ executes
-        ▼
+Timeless plane
+[ vision: VIS-* ] ──defines──▶ [ mission: MIS-* ] ──operationalizes──▶ [ goal: GOAL-* ]
+[ goal: GOAL-* ] ──decomposes into──▶ [ requirement: REQ-* ] ──decomposed into──▶ [ criteria: CRIT-* ]
+[ criteria: CRIT-* ] ──verified by──▶ [ test_case: TST-* ]
 [ requirement: REQ-* ] ──(doc_entry_refs)──▶ [ doc_entry: DOC-* ] (POL-DOC-001)
-        │ decomposed into
-        ▼
-[ criteria: CRIT-* ]
-        │ verified by
-        ▼
-[ test_case: TST-* ]
-        │ executed in
-        ▼
-[ backlog_item: BLI-* ]
-        │ produces
-        ▼
-[ qa_success: QAS-* ]
-        │ seals
-        ▼
-[ release: REL-* ]
+
+Time-bounded plane
+[ milestone: MIL-* ] ──drives──▶ [ priority_plan: PRI-* ] ──groups──▶ [ workstream: WKS-* ]
+[ priority_plan: PRI-* ] ──scopes──▶ [ backlog_item: BLI-* ] ──satisfies──▶ [ criteria: CRIT-* ]
+[ backlog_item: BLI-* ] ──produces──▶ [ qa_success: QAS-* ] ──seals──▶ [ release: REL-* ]
 ```
 
 > [!IMPORTANT]
@@ -310,14 +286,14 @@ zqk new backlog_item --out /tmp/bli_draft.yaml
 Create a new object directly through the CLI storage provider:
 ```bash
 # Mint a new requirement with documentation references
-zqk object create requirement \
-  --title "Implement Unified Telemetry Stream" \
-  --fields priority:p1,goal_refs:GOAL-001,doc_entry_refs:DOC-012
+zqk new requirement \
+  --title "Implement Unified Telemetry Stream"
 
 # Mint an actionable backlog item (BLI)
 zqk object create backlog_item \
-  --title "Add stream serialization handlers" \
-  --fields priority_tier:P1,priority_plan_ref:PRI-PUBLIC-LAUNCH-100
+  --field 'title=Add stream serialization handlers' \
+  --field priority_tier=P1 \
+  --field priority_plan_ref=PRI-PUBLIC-LAUNCH-100
 ```
 
 ## Recipe 3: Reading & Inspecting Objects (`object get` / `object inspect`)
@@ -372,10 +348,10 @@ zqk object ref remove BLI-001 REQ-001
 Never modify `status` directly via scalar edits. Use authoritative lifecycle state verbs:
 ```bash
 # Promote an object to its next valid lifecycle state
-zqk object promote BLI-001
+zqk object promote BLI-001 --to <status>
 
 # Promote multiple items concurrently
-zqk object promote BLI-001,BLI-002,BLI-003
+zqk object promote BLI-001,BLI-002,BLI-003 --to <status>
 
 # Demote an item if verification uncovers defects
 zqk object demote BLI-001
@@ -393,7 +369,7 @@ zqk mutate "UPDATE backlog_item SET status = 'in_progress', claimed_by = 'PER-DE
 ## Recipe 8: Complex Graph Traversal (ZPARQL)
 Query the knowledge graph for multi-hop lineage:
 ```bash
-zqk query "MATCH (p:priority_plan)-[:groups]->(r:requirement)-[:decomposed_into]->(c:criteria) WHERE p.id = 'PRI-PUBLIC-LAUNCH-100' RETURN r.title, c.title, c.status"
+zqk query "MATCH (p:priority_plan)-[:scopes]->(b:backlog_item)-[:satisfies]->(c:criteria) WHERE p.id = 'PRI-PUBLIC-LAUNCH-100' RETURN b.title, c.title, c.status"
 ```
 
 ## Recipe 9: Schema & Policy Validation (`object validate` / `system check`)

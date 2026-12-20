@@ -69,6 +69,10 @@ func runDashboard(cmd *cobra.Command, args []string) error {
 }
 
 func displayDashboard(cmd *cobra.Command, proc *cli.Processor, ctx context.Context) error {
+	if format := cli.GetFormat(cmd); format == cli.FormatJSON || format == cli.FormatYAML || format == cli.FormatJSONL || format == cli.FormatJSONRPC {
+		return cli.FormatOutput(cmd, collectSystemDashboard(proc, ctx))
+	}
+
 	sp := proc.Storage()
 	secCtx := proc.SecurityContext()
 
@@ -281,6 +285,169 @@ func displayDashboard(cmd *cobra.Command, proc *cli.Processor, ctx context.Conte
 	buf.WriteString("\n")
 
 	return cli.WriteOutput(cmd, []byte(buf.String()))
+}
+
+func collectSystemDashboard(proc *cli.Processor, ctx context.Context) map[string]any {
+	sp := proc.Storage()
+	secCtx := proc.SecurityContext()
+	out := map[string]any{
+		"title": "THE SITUATION ROOM | Sovereign Mesh Strategic Pulse",
+	}
+
+	confidence := map[string]any{}
+	projectMetrics, err := metrics.CalculateProjectMetrics(ctx, sp, secCtx, "", true)
+	if err != nil {
+		confidence["error"] = err.Error()
+	} else {
+		confidence["pcs"] = projectMetrics.PCS
+		confidence["pcs_status"] = getPCSStatus(projectMetrics.PCS)
+		confidence["edd"] = projectMetrics.EDD
+		blockers := 0
+		if projectMetrics.DB != nil {
+			blockers = len(projectMetrics.DB.Blockers)
+		}
+		confidence["active_blockers"] = blockers
+		if blockers > 0 {
+			confidence["blocker_status"] = "BLOCKED"
+		} else {
+			confidence["blocker_status"] = "CLEAR"
+		}
+	}
+	out["confidence_signals"] = confidence
+
+	variance := map[string]any{"active_priority_plan": nil}
+	ppResult, err := sp.List(ctx, secCtx, proc.StorageContext(), storage.ListFilter{
+		Kind: objects.KindPriorityPlan,
+		Filters: map[string]any{
+			objects.FieldKeyStatus: map[string]any{
+				"$nin": []string{"archived", "complete"},
+			},
+		},
+		Limit: 50,
+	})
+	var candidatePlans []map[string]any
+	if err == nil && ppResult != nil {
+		for _, obj := range ppResult.Objects {
+			status, _ := obj[objects.FieldKeyStatus].(string)
+			if status != "archived" && status != "complete" {
+				candidatePlans = append(candidatePlans, obj)
+			}
+		}
+	}
+	if len(candidatePlans) > 0 {
+		sort.Slice(candidatePlans, func(i, j int) bool {
+			statusI, _ := candidatePlans[i][objects.FieldKeyStatus].(string)
+			statusJ, _ := candidatePlans[j][objects.FieldKeyStatus].(string)
+			if statusI != statusJ {
+				if statusI == "active" {
+					return true
+				}
+				if statusJ == "active" {
+					return false
+				}
+			}
+			dateI, _ := candidatePlans[i][objects.FieldKeyPlanDate].(string)
+			dateJ, _ := candidatePlans[j][objects.FieldKeyPlanDate].(string)
+			return dateI > dateJ
+		})
+		bestPlan := candidatePlans[0]
+		title, _ := bestPlan[objects.FieldKeyTitle].(string)
+		status, _ := bestPlan[objects.FieldKeyStatus].(string)
+		targetDate, _ := bestPlan[objects.FieldKeyTargetDate].(string)
+		plan := map[string]any{
+			"id":     bestPlan[objects.FieldKeyID],
+			"title":  title,
+			"status": status,
+		}
+		if targetDate != "" {
+			plan["target_date"] = targetDate
+		}
+		refs, _ := bestPlan[objects.FieldKeyBacklogItemRefs].([]any)
+		if len(refs) > 0 {
+			completed := 0
+			for _, ref := range refs {
+				if obj, readErr := sp.Read(ctx, secCtx, fmt.Sprintf("%v", ref)); readErr == nil {
+					if s, ok := obj[objects.FieldKeyStatus].(string); ok && s == "complete" {
+						completed++
+					}
+				}
+			}
+			plan["backlog_items"] = len(refs)
+			plan["completed_backlog_items"] = completed
+			plan["progress_percent"] = (float64(completed) / float64(len(refs))) * 100
+		}
+		variance["active_priority_plan"] = plan
+	}
+	out["variance_radar"] = variance
+
+	integrity := map[string]any{
+		"structural_health": "COMPLIANT (Complexity < 10)",
+	}
+	evolResult, err := sp.List(ctx, secCtx, proc.StorageContext(), storage.ListFilter{
+		Kind:   "evolution_management",
+		Limit:  1,
+		Fields: []string{objects.FieldKeyID, objects.FieldKeyTitle},
+	})
+	if err == nil && evolResult != nil && len(evolResult.Objects) > 0 {
+		title, _ := evolResult.Objects[0][objects.FieldKeyTitle].(string)
+		integrity["evolution_track"] = title
+		integrity["evolution_velocity"] = "1.4"
+	} else {
+		integrity["system_entropy"] = "STABLE"
+	}
+	out["structural_integrity"] = integrity
+
+	activeOffers := 0
+	marketResult, err := sp.List(ctx, secCtx, proc.StorageContext(), storage.ListFilter{
+		Kind:   objects.KindCapacityAdvertisement,
+		Limit:  0,
+		Fields: []string{objects.FieldKeyID},
+	})
+	if err == nil && marketResult != nil {
+		activeOffers = len(marketResult.Objects)
+	}
+	activeLeases := 0
+	leaseResult, err := sp.List(ctx, secCtx, proc.StorageContext(), storage.ListFilter{
+		Kind:  objects.KindZqkSession,
+		Limit: 0,
+		Filters: map[string]any{
+			objects.FieldKeySessionMode: "federated_lease",
+		},
+		Fields: []string{objects.FieldKeyID},
+	})
+	if err == nil && leaseResult != nil {
+		activeLeases = len(leaseResult.Objects)
+	}
+	velocity := "STATIC"
+	if activeLeases > 0 {
+		velocity = "ACCELERATING"
+	}
+	out["synergy_index"] = map[string]any{
+		"active_offers":     activeOffers,
+		"active_leases":     activeLeases,
+		"resource_velocity": velocity,
+	}
+
+	alignmentScore := 0.0
+	wsResult, err := sp.List(ctx, secCtx, proc.StorageContext(), storage.ListFilter{
+		Kind:   objects.KindWorkstream,
+		Limit:  0,
+		Fields: []string{objects.FieldKeyID, objects.FieldKeyStatus},
+	})
+	if err == nil && wsResult != nil && len(wsResult.Objects) > 0 {
+		aligned := 0
+		for _, ws := range wsResult.Objects {
+			if ws[objects.FieldKeyStatus] == "active" || ws[objects.FieldKeyStatus] == "complete" {
+				aligned++
+			}
+		}
+		alignmentScore = (float64(aligned) / float64(len(wsResult.Objects))) * 100
+	}
+	out["mesh_pulse"] = map[string]any{
+		"strategic_alignment_percent": alignmentScore,
+		"trusted_peers":               len(getPeers(sp, ctx, secCtx, proc.StorageContext())),
+	}
+	return out
 }
 
 func getPCSStatus(pcs float64) string {

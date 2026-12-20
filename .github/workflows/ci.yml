@@ -32,7 +32,7 @@ jobs:
     steps:
       - name: Checkout Code
         if: github.event_name == 'pull_request'
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -135,7 +135,7 @@ jobs:
 
       - name: Checkout Code
         if: needs.changes.outputs.code == 'true'
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Hash lint-and-format inputs
         id: stage-hash
@@ -149,7 +149,7 @@ jobs:
       - name: Restore stage pass-receipt cache
         id: stage-cache
         if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request' && inputs.force_run != true
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ci-pass-receipts/lint-and-format.ok
           key: ci-stage-lint-and-format-${{ steps.stage-hash.outputs.hash }}
@@ -179,7 +179,7 @@ jobs:
 
       - name: Set up Go
         if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
-        uses: actions/setup-go@v7.1.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -288,16 +288,16 @@ jobs:
 
       - name: Run golangci-lint (.golangci.yml)
         if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
-        uses: golangci/golangci-lint-action@v9.3.0
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.11.4
-          verify: false
+          verify: true
           args: --config=.golangci.yml --timeout=15m
 
       - name: Run Dependency Vulnerability Check (govulncheck)
         if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
+          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
           govulncheck ./...
 
       - name: Write stage pass-receipt
@@ -309,7 +309,7 @@ jobs:
       - name: Save stage pass-receipt cache
         if: success() && needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ci-pass-receipts/lint-and-format.ok
           key: ci-stage-lint-and-format-${{ steps.stage-hash.outputs.hash }}
@@ -460,7 +460,7 @@ jobs:
 
       - name: Checkout Code
         if: needs.changes.outputs.code == 'true'
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Free Disk Space on Runner
         if: needs.changes.outputs.code == 'true'
@@ -478,7 +478,7 @@ jobs:
 
       - name: Set up Go
         if: needs.changes.outputs.code == 'true'
-        uses: actions/setup-go@v7.1.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -555,7 +555,7 @@ jobs:
 
       - name: Upload Shard Coverage Artifact
         if: always() && needs.changes.outputs.code == 'true' && steps.impact.outputs.impacted == 'true'
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: shard-coverage-${{ matrix.suite }}
           path: |
@@ -585,18 +585,18 @@ jobs:
 
       - name: Checkout Code
         if: needs.changes.outputs.code == 'true'
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
         if: needs.changes.outputs.code == 'true'
-        uses: actions/setup-go@v7.1.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Download Shard Coverage Artifacts
         if: needs.changes.outputs.code == 'true'
-        uses: actions/download-artifact@v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: shard-coverage-*
           path: shard-coverage
@@ -682,7 +682,7 @@ jobs:
 
       - name: Upload Verified Coverage Artifacts
         if: needs.changes.outputs.code == 'true' && steps.shards.outputs.run_rollup == 'true'
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-report
           path: |
@@ -709,7 +709,7 @@ jobs:
 
       - name: Checkout Code
         if: needs.changes.outputs.code == 'true'
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Hash build inputs
         id: stage-hash
@@ -723,7 +723,7 @@ jobs:
       - name: Restore build pass-receipt cache
         id: build-cache
         if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request' && inputs.force_run != true
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ci-pass-receipts/build.ok
           key: ci-stage-build-${{ steps.stage-hash.outputs.hash }}
@@ -731,7 +731,7 @@ jobs:
       - name: Restore integration-tests pass-receipt cache
         id: integration-cache
         if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request' && inputs.force_run != true && steps.build-cache.outputs.cache-hit == 'true'
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ci-pass-receipts/integration-tests.ok
           key: ci-stage-integration-tests-${{ steps.stage-hash.outputs.hash }}
@@ -762,7 +762,7 @@ jobs:
 
       - name: Set up Go
         if: needs.changes.outputs.code == 'true' && steps.stage-cache-gate.outputs.hit != 'true'
-        uses: actions/setup-go@v7.1.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -785,7 +785,7 @@ jobs:
 
       - name: Upload Binary Artifact
         if: needs.changes.outputs.code == 'true' && steps.stage-cache-gate.outputs.hit != 'true'
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: zqk-binary
           path: bin/
@@ -800,7 +800,7 @@ jobs:
       - name: Save stage pass-receipt cache
         if: success() && needs.changes.outputs.code == 'true' && steps.stage-cache-gate.outputs.hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ci-pass-receipts/build.ok
           key: ci-stage-build-${{ steps.stage-hash.outputs.hash }}
@@ -840,7 +840,7 @@ jobs:
 
       - name: Checkout Code
         if: needs.changes.outputs.code == 'true'
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Hash integration-tests inputs
         id: stage-hash
@@ -854,7 +854,7 @@ jobs:
       - name: Restore stage pass-receipt cache
         id: stage-cache
         if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request' && inputs.force_run != true
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ci-pass-receipts/integration-tests.ok
           key: ci-stage-integration-tests-${{ steps.stage-hash.outputs.hash }}
@@ -879,14 +879,14 @@ jobs:
 
       - name: Set up Go
         if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
-        uses: actions/setup-go@v7.1.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Download Binary Artifact
         if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true' && needs.build.outputs.cache_hit != 'true'
-        uses: actions/download-artifact@v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: zqk-binary
           path: bin/
@@ -968,7 +968,7 @@ jobs:
 
       - name: Checkout Code
         if: success() && needs.changes.outputs.code == 'true'
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Hash integration-tests inputs
         id: stage-hash
@@ -982,7 +982,7 @@ jobs:
       - name: Restore stage pass-receipt cache
         id: stage-cache
         if: success() && needs.changes.outputs.code == 'true' && github.event_name == 'pull_request' && inputs.force_run != true
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ci-pass-receipts/integration-tests.ok
           key: ci-stage-integration-tests-${{ steps.stage-hash.outputs.hash }}
@@ -996,7 +996,7 @@ jobs:
       - name: Save stage pass-receipt cache
         if: success() && needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ci-pass-receipts/integration-tests.ok
           key: ci-stage-integration-tests-${{ steps.stage-hash.outputs.hash }}
@@ -1016,7 +1016,7 @@ jobs:
 
       - name: Checkout Code
         if: needs.changes.outputs.code == 'true'
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Hash race-hot-packages inputs
         id: stage-hash
@@ -1030,7 +1030,7 @@ jobs:
       - name: Restore stage pass-receipt cache
         id: stage-cache
         if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request' && inputs.force_run != true
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ci-pass-receipts/race-hot-packages.ok
           key: ci-stage-race-hot-packages-${{ steps.stage-hash.outputs.hash }}
@@ -1046,7 +1046,7 @@ jobs:
 
       - name: Set up Go
         if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
-        uses: actions/setup-go@v7.1.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -1080,7 +1080,7 @@ jobs:
       - name: Save stage pass-receipt cache
         if: success() && needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ci-pass-receipts/race-hot-packages.ok
           key: ci-stage-race-hot-packages-${{ steps.stage-hash.outputs.hash }}
@@ -1101,7 +1101,7 @@ jobs:
 
       - name: Upload race log
         if: always() && needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: race-hot-packages
           path: race.log

@@ -211,8 +211,11 @@ func expandValue(value any, fieldPath string, dict *SnapshotDictionary, refTime 
 
 // CalculateChecksum calculates SHA256 checksum of compressed snapshot data
 func CalculateChecksum(cs *CompressedSnapshot) (string, error) {
+	if cs == nil {
+		return "", errfmt.Errorf("compressed snapshot is nil")
+	}
 	var data any = cs.Data
-	if cs != nil && cs.Data != nil {
+	if cs.Data != nil {
 		data = sanitizeNonFiniteFloats(cs.Data)
 	}
 	dataJSON, err := json.Marshal(data)

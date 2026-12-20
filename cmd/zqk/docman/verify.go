@@ -28,7 +28,7 @@ func NewVerifyCmd() *cobra.Command {
 
 func runVerify(cmd *cobra.Command, env *docmanEnv) error {
 
-	rawIDs, err := cmd.Flags().GetStringArray("ids")
+	rawIDs, err := cmd.Flags().GetStringSlice("ids")
 	if err != nil {
 		return errfmt.Newf("failed to get ids flag").Wrap(err)
 	}

@@ -30,7 +30,7 @@ flowchart TD
         GraphCAS["CAS Graph Storage & Seating"]
         KernelSkills[".zqk/skills/ (Source of Truth)"]
         AgentPacks[".zqk/agent_packs/ (Boot Payloads)"]
-        RuntimeStore[".zqk/agent-runtime/sync-report.json"]
+        RuntimeStore[".zqk/agent-runtime/agent_workspace_sync.json"]
     end
 
     Editor -->|"Invoke: zqk system agent-onboard"| Runner
@@ -59,7 +59,7 @@ flowchart TD
 4. **Kernel as Single Source of Truth for Skills**:
    The authoritative origin for all reusable agent skills is `.zqk/skills/`. Workspace skill directories (such as `.agent/skills` and `.cursor/skills`) are projected views created via relative symlinks. Orphaned symlinks whose origin was removed from `.zqk/skills/` are cleaned automatically.
 5. **Idempotent Execution & Fingerprinted Synchronization**:
-   Repeated invocations of `zqk system agent-onboard` are completely idempotent. Each run calculates a SHA-256 workspace fingerprint combining project path, vector mode, and detected vendor set, recorded within `.zqk/agent-runtime/sync-report.json`.
+   Repeated invocations of `zqk system agent-onboard` are completely idempotent. Each run calculates a SHA-256 workspace fingerprint combining project path, vector mode, and detected vendor set, recorded within `.zqk/agent-runtime/agent_workspace_sync.json`.
 
 ---
 
@@ -118,7 +118,7 @@ sequenceDiagram
         Skill-->>Run: SkillSyncResult
     end
 
-    Run->>Repo: WriteSyncReport(.zqk/agent-runtime/sync-report.json)
+    Run->>Repo: WriteSyncReport(.zqk/agent-runtime/agent_workspace_sync.json)
     Run->>Run: smoke(projectRoot, dryRun, skipPrime, primed, skipped)
     Run-->>Op: *Result (Stages, Fingerprint, NextSteps)
 ```
@@ -134,7 +134,7 @@ sequenceDiagram
 4. **Workspace Priming Stage (`prime_workspace`)**:
    Emits `.agents/AGENTS.md` and vendor-specific rules files. When agent-hook vendors are detected, it configures `.agents/hooks.json` to prevent idle halts and enforce subagent context injection.
 5. **Kernel Sync & Skill Stage (`prime_kernel`)**:
-   Synchronizes skills from `.zqk/skills/` into editor directories (`.agent/skills`, `.cursor/skills`, `.claude/skills`). Persists the complete `sync-report.json` under `.zqk/agent-runtime/`.
+   Synchronizes skills from `.zqk/skills/` into editor directories (`.agent/skills`, `.cursor/skills`, `.claude/skills`). Persists the complete `agent_workspace_sync.json` under `.zqk/agent-runtime/`.
 6. **Smoke Verification Stage (`smoke`)**:
    Verifies that generated directives are accessible and intact on disk. Generates targeted `NextSteps` guidance based on detected execution vector (Vector A vs. Vector B).
 
@@ -147,9 +147,14 @@ The subsystem provides built-in adapter definitions for major agent platforms:
 | Vendor ID | Display Name | Detection Markers | Target Configuration Files |
 | :--- | :--- | :--- | :--- |
 | `agents_md` | AGENTS.md / Universal | `AGENTS.md`, `.agents/AGENTS.md` | `.agents/AGENTS.md` |
-| `ide` | Generic IDE / Cursor | `.ide`, `.iderules`, `.ide/mcp.json` | `.iderules` |
+| `ide` | IDE | `.ide`, `.iderules`, `.ide/mcp.json` | `.iderules` |
+| `cursor` | Cursor | `.cursor`, `.cursorrules`, `.cursor/hooks.json` | `.cursorrules` |
 | `claude_code` | Claude Code | `.claude`, `CLAUDE.md` | `CLAUDE.md` |
 | `cline` | Cline | `.clinerules`, `.cline` | `.clinerules` |
+| `roo_code` | Roo Code | `.roorules`, `.roo` | `.roorules` |
+| `zed` | Zed | `.zed`, `.rules` | `.rules` |
+| `continue` | Continue | `.continue`, `.continuerules` | `.continuerules` |
+| `aider` | Aider | `.aider.conf.yml`, `CONVENTIONS.md` | `CONVENTIONS.md` |
 | `windsurf` | Windsurf | `.windsurfrules`, `.windsurf` | `.windsurfrules` |
 | `gemini` | Gemini CLI | `.gemini`, `GEMINI.md` | `GEMINI.md` |
 | `agent` | Antigravity / Agent | `.agent`, `ANTIGRAVITY.md` | `ANTIGRAVITY.md` |
@@ -180,7 +185,7 @@ my-project/
 │   │   └── ide/
 │   │       └── BOOT.md
 │   ├── agent-runtime/
-│   │   └── sync-report.json # JSON record of sync status and fingerprint
+│   │   └── agent_workspace_sync.json # JSON record of sync status and fingerprint
 │   └── skills/              # Authoritative kernel skills storage
 │       ├── arch-design/
 │       │   └── SKILL.md

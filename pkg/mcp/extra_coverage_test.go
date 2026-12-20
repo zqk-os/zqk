@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -1151,8 +1152,36 @@ func TestToolsExternal_Comprehensive(t *testing.T) {
 
 	// With secret
 	t.Setenv(zqkenv.MCPExternalSecretKey().Name(), "super-secret-signing-key-for-tests-12345")
-	res, err := HandleGetSignedUrl(ctx, map[string]any{
+	worktreeRoot, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("resolve working directory: %v", err)
+	}
+	t.Setenv(zqkenv.AgentWorktreeRoot().Name(), worktreeRoot)
+	sandboxDir, err := os.MkdirTemp(worktreeRoot, "external-tool-test-")
+	defer func() {
+		if entries, readErr := os.ReadDir(worktreeRoot); readErr == nil {
+			for _, entry := range entries {
+				if strings.HasPrefix(entry.Name(), "external-tool-test-") {
+					_ = os.RemoveAll(filepath.Join(worktreeRoot, entry.Name()))
+				}
+			}
+		}
+	}()
+	if err != nil {
+		t.Fatalf("create sandbox directory: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sandboxDir) })
+	signedPath := filepath.Join(sandboxDir, "data.bin")
+
+	if _, err := HandleGetSignedUrl(ctx, map[string]any{
 		objects.FieldKeyPath: "/tmp/data.bin",
+		"ttl_seconds":        300.0,
+	}); err == nil {
+		t.Error("expected signed URL request outside the sandbox to be denied")
+	}
+
+	res, err := HandleGetSignedUrl(ctx, map[string]any{
+		objects.FieldKeyPath: signedPath,
 		"ttl_seconds":        300.0,
 	})
 	if err != nil {
@@ -1174,7 +1203,7 @@ func TestToolsExternal_Comprehensive(t *testing.T) {
 	}
 
 	// HandleFetchChunk
-	tmpFile := filepath.Join(t.TempDir(), "chunk_test.bin")
+	tmpFile := filepath.Join(sandboxDir, "chunk_test.bin")
 	_ = fileutil.WriteSecureFile(tmpFile, []byte("0123456789ABCDEF"))
 
 	chunkRes, err := HandleFetchChunk(ctx, map[string]any{
@@ -1188,6 +1217,28 @@ func TestToolsExternal_Comprehensive(t *testing.T) {
 	cMap, ok := chunkRes.(map[string]any)
 	if !ok || cMap["data"] == nil {
 		t.Errorf("expected chunk data in result: %v", chunkRes)
+	}
+
+	if _, err := HandleFetchChunk(ctx, map[string]any{
+		objects.FieldKeyPath: filepath.Join(t.TempDir(), "outside.bin"),
+		"chunk_size":         4.0,
+		"chunk_index":        0.0,
+	}); err == nil {
+		t.Error("expected chunk read outside the sandbox to be denied")
+	}
+	if _, err := HandleFetchChunk(ctx, map[string]any{
+		objects.FieldKeyPath: tmpFile,
+		"chunk_size":         float64(maxExternalChunkSize + 1),
+		"chunk_index":        0.0,
+	}); err == nil {
+		t.Error("expected oversized chunk_size to be rejected")
+	}
+	if _, err := HandleFetchChunk(ctx, map[string]any{
+		objects.FieldKeyPath: ".zqk/keystore/auditor.priv",
+		"chunk_size":         4.0,
+		"chunk_index":        0.0,
+	}); err == nil || !strings.Contains(err.Error(), "sensitive credential") {
+		t.Errorf("expected keystore read to be denied, got %v", err)
 	}
 
 	// Invalid chunk args

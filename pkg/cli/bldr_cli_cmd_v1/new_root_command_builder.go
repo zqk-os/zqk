@@ -13,7 +13,7 @@ func NewNewRootCommandBuilder() *cobra.Command {
 	help := clipkg.DynamicHelpBuilder("Write draft YAML templates for object create and scenario bundles")
 	help.WithDescriptionLines("Materialize editable drafts derived from object specs (cliexamples) or a minimal scenario bundle.")
 	help.WithDescriptionLines(paths.RewriteCanonicalCLIInvocations("For a new kind definition file (object_specs YAML), use: zqk new object-spec <ontology> [--extends base_object]"))
-	help.WithDescriptionLines("Edit instance drafts, then persist with:")
+	help.WithDescriptionLines("Kind commands mint the object onto the draft plane. To persist an edited draft file:")
 	help.WithDescriptionLines(paths.RewriteCanonicalCLIInvocations("  zqk object create <kind>   (after a default-path draft, --file is optional)"))
 	help.WithDescriptionLines(paths.RewriteCanonicalCLIInvocations("  zqk internal create <kind>   (privileged kinds; same last-draft pointer)"))
 	help.WithDescriptionLines("  zqk system validate-scenario --file <draft>")

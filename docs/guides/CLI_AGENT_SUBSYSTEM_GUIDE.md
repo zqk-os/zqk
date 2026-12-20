@@ -25,14 +25,14 @@ The `zqk agent` command hierarchy spans orchestration, task lifecycle management
 | Command | Invocation | Operational Role & Lifecycle Behavior |
 |---|---|---|
 | `orchestrate` | `zqk agent orchestrate --plan-id <plan_id>` | High-level swarm orchestrator dispatching parallel subagent workers against a Priority Plan. |
-| `claim` | `zqk agent claim --bli <bli_id>` | Acquires an exclusive atomic lease on a backlog item or agent task, transitioning state to `in_progress`. |
+| `claim` | `zqk agent claim <task_id> --for <backlog-id>` | Acquires an exclusive atomic lease on a backlog item or agent task, transitioning state to `in_progress`. |
 | `prepare-context` | `zqk agent prepare-context --task <task_id>` | Synthesizes a lean, token-budgeted instruction envelope with relevant AST symbols, schema contracts, and DoD criteria. |
 | `validate` | `zqk agent validate` | Validates codebase changes and optionally verifies cryptographic provenance stamps before completion. |
 | `release` | `zqk agent release <task_id>` | Relinquishes an active `agent_task` execution claim gracefully so another worker can resume. |
 | `status` | `zqk agent status` | Inspects agent seating topology, active leases, heartbeat liveness, and swarm throughput metrics. |
 | `hook` | `zqk agent hook pre-subagent` | Intercepts subagent invocations to enforce context bounds, safety policies, and lease invariants. |
-| `recover` | `zqk agent recover --plan <plan_id>` | Scans for orphaned leases, stale locks, or dead workers, reclaiming abandoned tasks for the swarm. |
-| `seat-worker` | `zqk agent seat-worker --seat-id <seat_id>` | Launches a long-running seat worker loop that listens for claimed tasks, binds worktrees, and executes steps. |
+| `recover` | `zqk agent recover <plan-id>` | Scans for orphaned leases, stale locks, or dead workers, reclaiming abandoned tasks for the swarm. |
+| `seat-worker` | `zqk agent seat-worker --agent-id <seat_id>` | Launches a long-running seat worker loop that listens for claimed tasks, binds worktrees, and executes steps. |
 | `evaluate-run` | `zqk agent evaluate-run` | Evaluates a completed prompt run for token efficiency, latency, and step compliance. |
 | `synthesize-skill` | `zqk agent synthesize-skill` | Extracts reusable procedural skills from successful execution traces into executable runbooks. |
 | `sync-loop` | `zqk agent sync-loop` | Reactive state synchronization loop maintaining convergence between git working trees and kernel state. |
@@ -115,10 +115,10 @@ sequenceDiagram
     Kernel-->>Orchestrator: Available BLIs & Criteria
     Orchestrator->>Feed: Announce task readiness & assign seats
     
-    Worker->>Kernel: zqk agent claim --bli BLI-CORE-001
+    Worker->>Kernel: zqk agent claim BLI-CORE-001
     Kernel-->>Worker: Lease granted (claimed_by: worker-01)
     
-    Worker->>Kernel: zqk agent prepare-context --bli BLI-CORE-001
+    Worker->>Kernel: zqk agent prepare-context BLI-CORE-001
     Kernel-->>Worker: Token-budgeted prompt & AST references
     
     Worker->>Worker: Execute code changes & TDD unit tests
@@ -180,7 +180,7 @@ Four additional operational subcommands support cost governance, autonomous loop
 
 ## Stream Observer Advisor & Struggle-to-Policy Loop
 
-When opt-in stream observation is enabled (`stream_observer.enabled: false` by default), host hook telemetry is secret-scrubbed and appended to `.zqk/streams/observer/events.jsonl` (`0600` permissions, bounded retention). The read-only advisory persona `PER-SYSTEM-STREAM-INTERPRETER` (`zqk-stream-interpreter`, exported with read-only tools `Read, Grep, Glob, Bash`) analyzes newly appended events via `zqk observer interpret`:
+When opt-in stream observation is enabled (`system.stream_observer: false` by default), host hook telemetry is secret-scrubbed and appended to `.zqk/streams/observer/events.jsonl` (`0600` permissions, bounded retention). The read-only advisory persona `PER-SYSTEM-STREAM-INTERPRETER` (`zqk-stream-interpreter`, exported with read-only tools `Read, Grep, Glob, Bash`) analyzes newly appended events via `zqk observer interpret`:
 
 - **Incremental Cursor & Cost Cap:** Tracks `last_seq` and byte offset in `.zqk/state/stream_interpreter_cursor.json` and scans at most `max_events_per_run` (`100` default) new events per pass—never re-scanning history.
 - **Advisory Boundary in `zqk workflow whats-next`:** Active uncovered `StreamRecommendation` items (`bare_promote_loop`, `repeated_timeout_retry`, `lifecycle_guard_blind_retry`, `repeated_command_failure`) are written to `.zqk/state/stream_recommendations.json` (`0600`) and surfaced as `stream_advisories` in `zqk workflow whats-next`.
