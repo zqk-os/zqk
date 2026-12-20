@@ -2,6 +2,7 @@ package observer
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -195,7 +196,7 @@ type StreamInterpretResult struct {
 
 // StreamObserverEventsPath returns the opt-in JSONL stream path (.zqk/streams/observer/events.jsonl).
 func StreamObserverEventsPath(projectRoot string) string {
-	return filepath.Join(projectRoot, paths.ProjectDataDir, paths.StreamsSubdir, streamObserverSubdir, streamObserverEventsFile)
+	return paths.ObserverStreamEventsPath(projectRoot)
 }
 
 // StreamInterpreterCursorPath returns the cursor state file path (.zqk/state/stream_interpreter_cursor.json).
@@ -222,6 +223,19 @@ func DefaultStreamDetectors() []StreamDetector {
 // evaluates active (non-policy-covered) detectors within max_events_per_run, and persists
 // advisory-only recommendations with 0600 permissions.
 func InterpretStream(ctx context.Context, projectRoot string, opts StreamInterpreterOptions) (*StreamInterpretResult, error) {
+	eventsPath := strings.TrimSpace(opts.EventsPath)
+	if eventsPath == "" {
+		eventsPath = StreamObserverEventsPath(projectRoot)
+	}
+	unlock, lockErr := lockObserverStreamFiles(observerProjectStreamPath(projectRoot), eventsPath)
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	defer unlock()
+	return interpretStreamLocked(ctx, projectRoot, opts)
+}
+
+func interpretStreamLocked(ctx context.Context, projectRoot string, opts StreamInterpreterOptions) (*StreamInterpretResult, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -416,6 +430,15 @@ func InterpretStream(ctx context.Context, projectRoot string, opts StreamInterpr
 // MarkRecommendationAccepted increments acceptance telemetry for patternID and promotes it to
 // policy coverage once accepted_count reaches promoteThreshold (defaults to DefaultPolicyPromotionThreshold).
 func MarkRecommendationAccepted(projectRoot, patternID string, promoteThreshold int) (*StreamRecommendation, bool, error) {
+	unlock, lockErr := lockObserverStreamFiles(observerProjectStreamPath(projectRoot))
+	if lockErr != nil {
+		return nil, false, lockErr
+	}
+	defer unlock()
+	return markRecommendationAcceptedLocked(projectRoot, patternID, promoteThreshold)
+}
+
+func markRecommendationAcceptedLocked(projectRoot, patternID string, promoteThreshold int) (*StreamRecommendation, bool, error) {
 	if err := strutil.ErrorOnBlank(projectRoot, "stream interpreter: projectRoot cannot be blank"); err != nil {
 		return nil, false, err
 	}
@@ -504,6 +527,15 @@ func MarkRecommendationAccepted(projectRoot, patternID string, promoteThreshold 
 // PromotePatternToPolicy marks patternID as covered by a durable policy/guard so future
 // interpreter runs suppress scanning for that pattern and reduce advisor workload.
 func PromotePatternToPolicy(projectRoot, patternID, policyID, rationale string) (*PromotedPolicy, error) {
+	unlock, lockErr := lockObserverStreamFiles(observerProjectStreamPath(projectRoot))
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	defer unlock()
+	return promotePatternToPolicyLocked(projectRoot, patternID, policyID, rationale)
+}
+
+func promotePatternToPolicyLocked(projectRoot, patternID, policyID, rationale string) (*PromotedPolicy, error) {
 	if err := strutil.ErrorOnBlank(projectRoot, "stream interpreter: projectRoot cannot be blank"); err != nil {
 		return nil, err
 	}
@@ -697,6 +729,38 @@ type incrementalReadResult struct {
 	BudgetCapped bool
 }
 
+// streamOffsetMatchesCursor checks that lastOffset is on a line boundary and that
+// the line ending there is the record identified by lastSeq. Compaction rewrites
+// the stream and can leave a stale offset inside a different record.
+func streamOffsetMatchesCursor(f *fileutil.File, lastOffset, lastSeq int64) bool {
+	var prev [1]byte
+	if _, err := f.ReadAt(prev[:], lastOffset-1); err != nil || prev[0] != '\n' {
+		return false
+	}
+	if lastSeq <= 0 {
+		return true
+	}
+	const window = 64 * 1024
+	from := lastOffset - window
+	if from < 0 {
+		from = 0
+	}
+	buf := make([]byte, lastOffset-from)
+	n, err := f.ReadAt(buf, from)
+	if err != nil && n == 0 {
+		return false
+	}
+	buf = bytes.TrimRight(buf[:n], "\r\n")
+	if i := bytes.LastIndexByte(buf, '\n'); i >= 0 {
+		buf = buf[i+1:]
+	}
+	var ev StreamEventRecord
+	if err := json.Unmarshal(bytes.TrimSpace(buf), &ev); err != nil || ev.Seq <= 0 {
+		return true
+	}
+	return ev.Seq == lastSeq
+}
+
 func readIncrementalStreamEvents(
 	ctx context.Context,
 	eventsPath string,
@@ -714,7 +778,7 @@ func readIncrementalStreamEvents(
 	}()
 
 	startOffset := int64(0)
-	if lastOffset > 0 && fileSize >= lastOffset {
+	if lastOffset > 0 && fileSize >= lastOffset && streamOffsetMatchesCursor(f, lastOffset, lastSeq) {
 		startOffset = lastOffset
 	}
 	if startOffset > 0 {

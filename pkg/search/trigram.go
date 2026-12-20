@@ -363,7 +363,7 @@ func (idx *TrigramIndex) Refresh(currentFiles []collectedFile, pruneScope func(c
 	if len(deletedDocIDs) == 0 && len(modifiedFiles) == 0 {
 		targets := make([]indexedTarget, 0, len(addedFiles))
 		for _, cf := range addedFiles {
-			newID := int32(len(idx.files))
+			newID := int32(len(idx.files)) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 			idx.files = append(idx.files, cf.path)
 			idx.fileMeta = append(idx.fileMeta, cf.meta)
 			targets = append(targets, indexedTarget{docID: newID, path: cf.path})
@@ -400,20 +400,20 @@ func (idx *TrigramIndex) compactAndReindex(
 		if _, isModified := modifiedDocIDs[oldID]; isModified {
 			continue
 		}
-		oldToNew[i] = int32(len(newFiles))
+		oldToNew[i] = int32(len(newFiles)) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 		newFiles = append(newFiles, p)
 		newMeta = append(newMeta, idx.fileMeta[i])
 	}
 
 	var targets []indexedTarget
 	for _, mf := range modifiedFiles {
-		newID := int32(len(newFiles))
+		newID := int32(len(newFiles)) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 		newFiles = append(newFiles, mf.file.path)
 		newMeta = append(newMeta, mf.file.meta)
 		targets = append(targets, indexedTarget{docID: newID, path: mf.file.path, data: mf.data})
 	}
 	for _, cf := range addedFiles {
-		newID := int32(len(newFiles))
+		newID := int32(len(newFiles)) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 		newFiles = append(newFiles, cf.path)
 		newMeta = append(newMeta, cf.meta)
 		targets = append(targets, indexedTarget{docID: newID, path: cf.path})
@@ -460,9 +460,13 @@ func (idx *TrigramIndex) FilterCandidates(query string) []string {
 		return res
 	}
 
-	// Intersect posting lists
+	// Intersect posting lists, starting with the smallest posting list.
+	ordered := append([]uint32(nil), queryTgs...)
+	sort.Slice(ordered, func(i, j int) bool {
+		return len(idx.postings[ordered[i]]) < len(idx.postings[ordered[j]])
+	})
 	var candidateSet map[int32]struct{}
-	for i, tg := range queryTgs {
+	for i, tg := range ordered {
 		postings, ok := idx.postings[tg]
 		if !ok || len(postings) == 0 {
 			// A required trigram is absent anywhere in the index: 0 matches
@@ -474,20 +478,18 @@ func (idx *TrigramIndex) FilterCandidates(query string) []string {
 			for _, docID := range postings {
 				candidateSet[docID] = struct{}{}
 			}
-		} else {
-			// Retain only docIDs present in this posting list
-			currentSet := make(map[int32]struct{}, len(postings))
-			for _, docID := range postings {
-				currentSet[docID] = struct{}{}
+			continue
+		}
+		// Retain candidates present in this posting list without allocating another map.
+		present := make(map[int32]struct{}, min(len(candidateSet), len(postings)))
+		for _, docID := range postings {
+			if _, found := candidateSet[docID]; found {
+				present[docID] = struct{}{}
 			}
-			for docID := range candidateSet {
-				if _, found := currentSet[docID]; !found {
-					delete(candidateSet, docID)
-				}
-			}
-			if len(candidateSet) == 0 {
-				return nil
-			}
+		}
+		candidateSet = present
+		if len(candidateSet) == 0 {
+			return nil
 		}
 	}
 

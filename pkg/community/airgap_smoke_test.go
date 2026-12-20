@@ -46,7 +46,7 @@ func TestAirgapOfflineSmoke_FunctionalAcceptance(t *testing.T) {
 	}
 
 	// 2. system agent-onboard
-	onboardCmd := execwrap.Command(binPath, "system", "agent-onboard", "--format", "json")
+	onboardCmd := execwrap.Command(binPath, "system", "agent-onboard", "--apply", "--format", "json")
 	onboardCmd.Dir = greenfieldDir
 	onboardCmd.Env = append(onboardCmd.Environ(), "ZQK_AIRGAP=1", "NO_PROXY=*")
 	onboardOut, onboardErr := onboardCmd.CombinedOutput()

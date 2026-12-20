@@ -31,8 +31,14 @@ func TestCaptureDiagnostics_Success(t *testing.T) {
 	}
 
 	// Capture again with threshold set to 1 to exercise the skip threshold path
-	zqkenv.DiagnosticsThreadStackSkipMinGoroutines().Set("1")
-	defer zqkenv.DiagnosticsThreadStackSkipMinGoroutines().Unset()
+	if err := zqkenv.DiagnosticsThreadStackSkipMinGoroutines().Set("1"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	defer func() {
+		if err := zqkenv.DiagnosticsThreadStackSkipMinGoroutines().Unset(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := CaptureDiagnostics(dir, "test_prefix"); err != nil {
 		t.Fatalf("CaptureDiagnostics with skip threshold failed: %v", err)

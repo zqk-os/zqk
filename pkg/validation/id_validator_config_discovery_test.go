@@ -43,7 +43,11 @@ kind_to_prefixes:
 	if err != nil {
 		t.Fatalf("Failed to get current working directory: %v", err)
 	}
-	defer fileutil.Chdir(oldWd)
+	defer func() {
+		if err := fileutil.Chdir(oldWd); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	// Test 1: From project root
 	if err := fileutil.Chdir(projectRoot); err != nil {

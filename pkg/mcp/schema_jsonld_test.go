@@ -6,7 +6,11 @@ import (
 
 func TestJSONLDOntologyNamespace(t *testing.T) {
 	orig := GetJSONLDOntologyNamespace()
-	defer SetJSONLDOntologyNamespace(orig)
+	defer func() {
+		if err := SetJSONLDOntologyNamespace(orig); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	custom := "https://zqk.org/ns/v1/"
 	if err := SetJSONLDOntologyNamespace(custom); err != nil {

@@ -190,7 +190,7 @@ func (g *GraphObjectStorage) validateSingleReference(ctx context.Context, refID,
 	_, err = g.conn.GetNode(ctx, actualRefID, []string{refLabel, "Entity"})
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.validateSingleReference GetNode", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.validateSingleReference GetNode", err).Log()
 		}
 		return errfmt.Errorf(ConstStreamReferencedObjectStrKindStrLabelStrInFieldStrDoes, refID, refKind, refLabel, fieldName, err, refID)
 	}

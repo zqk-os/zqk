@@ -209,7 +209,9 @@ func TestDeep6_ProxyDaemon_Queries(t *testing.T) {
 					}
 
 					b, _ := json.Marshal(resp)
-					writer.Write(append(b, '\n'))
+					if _, err := writer.Write(append(b, '\n')); err != nil {
+						t.Errorf("unexpected error: %v", err)
+					}
 					writer.Flush()
 				}
 			})

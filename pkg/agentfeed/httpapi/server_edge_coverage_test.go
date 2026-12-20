@@ -30,20 +30,20 @@ func TestWithAuth_NonLoopbackRequiresToken(t *testing.T) {
 	handler := srv.withAuth(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	req := httptest.NewRequest(http.MethodGet, "/v1/feed/pending", nil)
+	req := newLoopbackRequest(http.MethodGet, "http://127.0.0.1/v1/feed/pending", nil)
 	rec := httptest.NewRecorder()
 	handler(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 for non-loopback without token, got %d (%s)", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "non-loopback") {
-		t.Fatalf("expected non-loopback error message, got %q", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), "bearer token required") {
+		t.Fatalf("expected bearer token error message, got %q", rec.Body.String())
 	}
 }
 
 func TestListenAndServe_InvalidAddrAndInvalidTLS(t *testing.T) {
 	// Invalid port triggers net.Listen error path.
-	srvBadAddr, err := New(Config{
+	srvBadAddr, err := New(Config{Token: "test-token",
 		ProjectRoot:  t.TempDir(),
 		ListenAddr:   "127.0.0.1:999999",
 		SkipMCPProbe: true,
@@ -56,7 +56,7 @@ func TestListenAndServe_InvalidAddrAndInvalidTLS(t *testing.T) {
 	}
 
 	// Non-existent TLS cert/key exercises ServeTLS error path.
-	srvBadTLS, err := New(Config{
+	srvBadTLS, err := New(Config{Token: "test-token",
 		ProjectRoot:  t.TempDir(),
 		ListenAddr:   "127.0.0.1:0",
 		TLSCertFile:  "/nonexistent/cert.pem",
@@ -72,7 +72,7 @@ func TestListenAndServe_InvalidAddrAndInvalidTLS(t *testing.T) {
 }
 
 func TestHandlers_ValidationAndMethodGuards(t *testing.T) {
-	srv, err := New(Config{
+	srv, err := New(Config{Token: "test-token",
 		ProjectRoot:  t.TempDir(),
 		ListenAddr:   "127.0.0.1:0",
 		SkipMCPProbe: true,
@@ -111,7 +111,11 @@ func TestHandlers_ValidationAndMethodGuards(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+			req := newLoopbackRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+			req.Header.Set("Authorization", "Bearer "+srv.cfg.Token)
+			if tc.method == http.MethodPost && req.Header.Get("Content-Type") == "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
 			rec := httptest.NewRecorder()
 			srv.Handler().ServeHTTP(rec, req)
 			if rec.Code != tc.want {

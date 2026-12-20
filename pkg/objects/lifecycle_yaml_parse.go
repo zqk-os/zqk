@@ -33,6 +33,7 @@ func walkYAMLDir(dir string, inspect func(path string, data []byte) error) ([]Li
 	var issues []LifecycleYAMLIssue
 	walkErr := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
+			issues = append(issues, LifecycleYAMLIssue{Path: path, Err: err})
 			return nil
 		}
 		if d == nil || d.IsDir() || filepath.Ext(d.Name()) != ".yaml" {

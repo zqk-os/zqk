@@ -3,7 +3,7 @@
 package workpack
 
 import (
-	"os"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -138,7 +138,7 @@ fields:
     type: timestamp
 `
 	redPath := filepath.Join(dir, msgGoalYAML)
-	if err := os.WriteFile(redPath, []byte(redundant), 0o600); err != nil {
+	if err := fileutil.WriteFile(redPath, []byte(redundant), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	report, err := AuditSpecFile(redPath)
@@ -155,7 +155,7 @@ fields:
     type: string
 `
 	cleanPath := filepath.Join(dir, msgGoalCleanYAML)
-	if err := os.WriteFile(cleanPath, []byte(clean), 0o600); err != nil {
+	if err := fileutil.WriteFile(cleanPath, []byte(clean), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cleanReport, err := AuditSpecFile(cleanPath)

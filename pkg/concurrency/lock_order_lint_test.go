@@ -62,7 +62,7 @@ func runLint(t *testing.T, dirs []string) error {
 	var errOut strings.Builder
 
 	for _, dir := range dirs {
-		filepath.Walk(dir, func(path string, info os.FileInfo, err error) error { //nolint:gosec
+		if err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error { //nolint:gosec
 			if err != nil {
 				return err
 			}
@@ -126,7 +126,9 @@ func runLint(t *testing.T, dirs []string) error {
 				})
 			}
 			return nil
-		})
+		}); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
 	}
 
 	if inversionsFound {

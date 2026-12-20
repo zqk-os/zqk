@@ -26,7 +26,7 @@ func (w *IPCWriter) Close() error {
 
 // NewIPCWriter connects to the privileged helper daemon.
 func NewIPCWriter(socketPath string, projectRoots ...string) (*IPCWriter, error) {
-	conn, err := net.DialTimeout("unix", socketPath, 5*time.Second)
+	conn, err := net.DialTimeout("unix", socketPath, 5*time.Second) //nolint:gosec // G704: connection targets a local Unix domain socket
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to privileged writer helper at %s: %w", socketPath, err)
 	}

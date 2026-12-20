@@ -604,13 +604,13 @@ func (idx *IDIndex) LoadLocked() error {
 		return nil
 	}
 	if err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error("loadLocked failed", err).String("filePath", idx.FilePath).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("loadLocked failed", err).String("filePath", idx.FilePath).Log()
 		return errfmt.Errorf(errReadCASIndexFmt, err)
 	}
 
 	var loaded IDIndex
 	if err := json.Unmarshal(data, &loaded); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error("loadLocked Unmarshal failed", err).String("filePath", idx.FilePath).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("loadLocked Unmarshal failed", err).String("filePath", idx.FilePath).Log()
 		return errfmt.Errorf(errParseCASIndexFmt, err)
 	}
 

@@ -264,8 +264,14 @@ func TestCycle154_BrandAliasesAndSettings(t *testing.T) {
 		t.Fatalf("write testCfg: %v", err)
 	}
 	prevTestRoot := zqkenv.TestRoot().Get()
-	zqkenv.TestRoot().Set(tmpDir)
-	defer zqkenv.TestRoot().Set(prevTestRoot)
+	if err := zqkenv.TestRoot().Set(tmpDir); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	defer func() {
+		if err := zqkenv.TestRoot().Set(prevTestRoot); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if sp := SettingsPathForRoot(tmpDir); sp != testCfg {
 		t.Fatalf("expected SettingsPathForRoot %s, got %s", testCfg, sp)
@@ -368,8 +374,14 @@ func TestCycle154_AgentWorktreeLifecycle(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	prevWtRoot := zqkenv.AgentWorktreeRoot().Get()
-	zqkenv.AgentWorktreeRoot().Set(tmpDir)
-	defer zqkenv.AgentWorktreeRoot().Set(prevWtRoot)
+	if err := zqkenv.AgentWorktreeRoot().Set(tmpDir); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	defer func() {
+		if err := zqkenv.AgentWorktreeRoot().Set(prevWtRoot); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	customWt := filepath.Join(tmpDir, "worker-task")
 	if !IsAgentWorktreePath(customWt) {
@@ -472,8 +484,14 @@ func TestCycle154_ProductCLICandidatesAndMCPServe(t *testing.T) {
 	}
 
 	prevBin := zqkenv.Bin().Get()
-	zqkenv.Bin().Set(dummyFile)
-	defer zqkenv.Bin().Set(prevBin)
+	if err := zqkenv.Bin().Set(dummyFile); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	defer func() {
+		if err := zqkenv.Bin().Set(prevBin); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	resolved := resolveProductCLI(tmpDir)
 	if resolved != dummyFile {
@@ -718,8 +736,14 @@ func TestCycle154_WorktreeSeatedProjectRootResolution(t *testing.T) {
 	seatedRoot := t.TempDir()
 	wtContainer := t.TempDir()
 	prevWtRoot := zqkenv.AgentWorktreeRoot().Get()
-	zqkenv.AgentWorktreeRoot().Set(wtContainer)
-	defer zqkenv.AgentWorktreeRoot().Set(prevWtRoot)
+	if err := zqkenv.AgentWorktreeRoot().Set(wtContainer); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	defer func() {
+		if err := zqkenv.AgentWorktreeRoot().Set(prevWtRoot); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	wtPath := filepath.Join(wtContainer, "task-isolated")
 	if err := BootstrapWorktreeConfig(wtPath, seatedRoot); err != nil {
@@ -727,8 +751,14 @@ func TestCycle154_WorktreeSeatedProjectRootResolution(t *testing.T) {
 	}
 
 	prevPR := zqkenv.ProjectRoot().Get()
-	zqkenv.ProjectRoot().Set(wtPath)
-	defer zqkenv.ProjectRoot().Set(prevPR)
+	if err := zqkenv.ProjectRoot().Set(wtPath); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	defer func() {
+		if err := zqkenv.ProjectRoot().Set(prevPR); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	res := ResolveProjectRoot(wtPath)
 	if res != seatedRoot {

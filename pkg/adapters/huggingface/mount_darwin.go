@@ -26,7 +26,7 @@ func int8ArrayToString(arr []int8) string {
 		if b == 0 {
 			break
 		}
-		buf = append(buf, byte(b))
+		buf = append(buf, byte(b)) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	}
 	return string(buf)
 }

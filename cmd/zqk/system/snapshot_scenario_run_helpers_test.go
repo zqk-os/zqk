@@ -219,7 +219,9 @@ func TestParseSnapshotScenarioFlags(t *testing.T) {
 	cmd.Flags().StringSlice("adaptors", nil, "")
 	cmd.Flags().String("query-preset", "", "")
 	cmd.Flags().Bool("compress", false, "")
-	cmd.Flags().GetString("compressed-output")
+	if _, err := cmd.Flags().GetString("compressed-output"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	cmd.Flags().String("compressed-output", "", "")
 	cmd.Flags().Bool("dry-run", false, "")
 	cmd.Flags().Bool("verbose", false, "")

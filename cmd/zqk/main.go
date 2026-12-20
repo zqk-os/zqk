@@ -1,6 +1,7 @@
 package main
 
 import (
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,7 +30,7 @@ const (
 // multi-threaded processes (observed in scheduler daemon crashes).
 func init() {
 	// Load environment variables from .env file (if present) from project root.
-	logger := logging.GetLogger()
+	logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 	projectRoot := paths.ResolveProjectRoot(".")
 	envPath := filepath.Join(projectRoot, ".env")
 	if _, err := fileutil.Stat(envPath); err == nil {
@@ -63,7 +64,7 @@ func init() {
 func main() {
 	registerIncludedWorkPack()
 	if err := packrecord.Load(paths.ResolveProjectRoot(".")); err != nil {
-		logging.FluentEvent(logging.GetLogger()).
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).
 			Error(msgPackRecordLoadFailed, err).
 			Log()
 	}

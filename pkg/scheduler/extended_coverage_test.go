@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -228,10 +229,10 @@ func TestExtended_LogRotator(t *testing.T) {
 	oldFile := filepath.Join(tmpDir, "old.log")
 	newFile := filepath.Join(tmpDir, "new.log")
 
-	if err := os.WriteFile(oldFile, []byte("old content"), 0644); err != nil {
+	if err := fileutil.WriteFile(oldFile, []byte("old content"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(newFile, []byte("new content"), 0644); err != nil {
+	if err := fileutil.WriteFile(newFile, []byte("new content"), 0644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -283,7 +284,7 @@ func TestExtended_JobCategoryLogs(t *testing.T) {
 	appendCategoryLogEntry(tmpDir, job, "failed", 1*time.Second, errors.New("sample error"))
 
 	logPath := filepath.Join(tmpDir, paths.ProjectDataDir, paths.LogsDir, paths.SchedulerJobLogsSubdir, "by-category", "maintenance.events.jsonl")
-	data, err := os.ReadFile(logPath)
+	data, err := fileutil.ReadFile(logPath)
 	if err != nil {
 		t.Fatalf("expected category log file: %v", err)
 	}
@@ -685,7 +686,7 @@ func TestExtended_DataCellEnvelopeTickMetrics(t *testing.T) {
 	}
 
 	metricFile := filepath.Join(tmpDir, paths.ProjectDataDir, paths.MetricsDir, dataCellEnvelopeTickJSONL)
-	data, err := os.ReadFile(metricFile)
+	data, err := fileutil.ReadFile(metricFile)
 	if err != nil {
 		t.Fatalf("read metric file failed: %v", err)
 	}
@@ -1009,7 +1010,7 @@ func TestExtended_JobExecution(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		lines = append(lines, []byte(fmt.Sprintf("line %d\n", i))...)
 	}
-	if err := os.WriteFile(logFile, lines, 0644); err != nil {
+	if err := fileutil.WriteFile(logFile, lines, 0644); err != nil {
 		t.Fatal(err)
 	}
 	trimJobLogFileIfNeeded(logFile, 5)
@@ -1479,28 +1480,28 @@ func TestExtended_MeshLeaseSupervision(t *testing.T) {
 func TestExtended_AutofixBatchCleanupCore(t *testing.T) {
 	tmpDir := t.TempDir()
 	autofixDir := filepath.Join(tmpDir, paths.ProjectDataDir, "autofix")
-	if err := os.MkdirAll(autofixDir, 0755); err != nil {
+	if err := fileutil.MkdirAll(autofixDir, 0755); err != nil {
 		t.Fatal(err)
 	}
 
 	// 1. Old unprocessed AUTOFIX file
 	oldFile := filepath.Join(autofixDir, "AUTOFIX-old.json")
-	_ = os.WriteFile(oldFile, []byte(`{"issues": []}`), 0644)
+	_ = fileutil.WriteFile(oldFile, []byte(`{"issues": []}`), 0644)
 	past := time.Now().Add(-5 * time.Hour)
 	_ = os.Chtimes(oldFile, past, past)
 
 	// 2. Corrupt PROCESSED file
 	badFile := filepath.Join(autofixDir, "PROCESSED-bad.json")
-	_ = os.WriteFile(badFile, []byte(`corrupt-json`), 0644)
+	_ = fileutil.WriteFile(badFile, []byte(`corrupt-json`), 0644)
 
 	// 3. FIXED file missing batch_id
 	noBatchFile := filepath.Join(autofixDir, "FIXED-nobatch.json")
-	_ = os.WriteFile(noBatchFile, []byte(`{"progress": {}}`), 0644)
+	_ = fileutil.WriteFile(noBatchFile, []byte(`{"progress": {}}`), 0644)
 
 	// 4. Valid FIXED file
 	validFile := filepath.Join(autofixDir, "FIXED-valid.json")
 	validJSON := `{"batch_id": "b1", "progress": {"processed": 10, "fixed": 8, "failed": 1, "skipped": 1}}`
-	_ = os.WriteFile(validFile, []byte(validJSON), 0644)
+	_ = fileutil.WriteFile(validFile, []byte(validJSON), 0644)
 
 	sp := storage.NewNoopObjectStorage()
 	h := NewAutofixBatchCleanupHandler(sp, tmpDir)
@@ -1736,7 +1737,7 @@ func TestExtended_PIDFileAndKeepAlive(t *testing.T) {
 		t.Fatal("expected error reading nonexistent file")
 	}
 
-	_ = os.WriteFile(pidFile, []byte("12345\n"), 0644)
+	_ = fileutil.WriteFile(pidFile, []byte("12345\n"), 0644)
 	data, err := readFileWithTimeout(pidFile, 1*time.Second)
 	if err != nil || strings.TrimSpace(string(data)) != "12345" {
 		t.Fatalf("unexpected data: %s, err: %v", string(data), err)

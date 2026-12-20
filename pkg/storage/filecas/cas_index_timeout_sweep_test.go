@@ -2,6 +2,7 @@ package filecas
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,12 +63,22 @@ func TestUpdate_IndexWaitTimeout_SweepsSupersededBlob(t *testing.T) {
 	cas.SetPostSyncCallback(func(string, string, string, string) error { return nil })
 	objectID := "BLI-timeout-sweep-001"
 	data1 := []byte("id: " + objectID + "\nkind: " + objects.KindBacklogItem + "\ntitle: First\nstatus: planned\n")
-	if err := cas.Create(objectID, data1); err == nil {
-		t.Fatal("Create should time out when the index queue never completes")
+	if err := cas.Create(objectID, data1); err != nil {
+		t.Fatalf("Create should persist the index mapping synchronously after the queue timeout: %v", err)
+	}
+	if got, err := cas.Read(objectID); err != nil || string(got) == "" {
+		t.Fatalf("created object should remain readable after index timeout fallback: %v", err)
 	}
 	data2 := []byte("id: " + objectID + "\nkind: " + objects.KindBacklogItem + "\ntitle: Second restamp\nstatus: planned\n")
-	if err := cas.Update(objectID, data2); err == nil {
-		t.Fatal("Update should time out when the index queue never completes")
+	if err := cas.Update(objectID, data2); err != nil {
+		t.Fatalf("Update should persist the index mapping synchronously after the queue timeout: %v", err)
+	}
+	got, err := cas.Read(objectID)
+	if err != nil {
+		t.Fatalf("updated object should remain readable: %v", err)
+	}
+	if !strings.Contains(string(got), "Second restamp") {
+		t.Fatalf("updated content was not preserved: %s", got)
 	}
 	files, err := filepath.Glob(filepath.Join(kindDir, "*.yaml"))
 	if err != nil {

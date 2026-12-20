@@ -77,13 +77,19 @@ func cloneBoundAccount(acc BoundAccount) BoundAccount {
 	return acc
 }
 
+// DefaultSwarmWorkerPermissions returns the least-privilege permission set for the
+// default swarm worker: read access plus writes limited to code, agent tasks, and audit events.
+func DefaultSwarmWorkerPermissions() []string {
+	return []string{"read:*", PermissionWriteCode, PermissionWriteAgentTask, "write:audit_event"}
+}
+
 // DefaultSwarmWorkerBoundAccount returns the default synthetic bound account for DefaultSwarmWorkerAccount.
 func DefaultSwarmWorkerBoundAccount() BoundAccount {
 	return BoundAccount{
 		ID:          DefaultSwarmWorkerAccount,
 		Roles:       []string{"swarm_worker"},
 		PersonaRef:  "PER-SWARM-WORKER",
-		Permissions: []string{"*"},
+		Permissions: DefaultSwarmWorkerPermissions(),
 	}
 }
 

@@ -30,7 +30,7 @@ func (a *failingEgressAdapter) Send(_ context.Context, _ bridge.EgressMessage) e
 }
 
 func newTelemetryTestRequest(method, target, token string) *http.Request {
-	req := httptest.NewRequest(method, target, nil)
+	req := newLoopbackRequest(method, target, nil)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -501,7 +501,7 @@ func TestBridgeTelemetry_IngressRoutingNoRegression(t *testing.T) {
 	// POST /v1/bridge/slack still routes to handleBridgeIngress without Bearer token.
 	slackBody := []byte(`{"type":"event_callback","event_id":"Ev-Route-1","event":{"type":"app_mention","user":"U-ROUTE","text":"status check","channel":"C-OPS","ts":"1700000000.1"}}`)
 	ts := strconv.FormatInt(now.Unix(), 10)
-	req := httptest.NewRequest(http.MethodPost, "/v1/bridge/slack", bytes.NewReader(slackBody))
+	req := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/slack", bytes.NewReader(slackBody))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(bridge.HeaderSlackTimestamp, ts)
 	req.Header.Set(bridge.HeaderSlackSignature, signSlackTestWebhook(slackSecret, ts, slackBody))
@@ -523,7 +523,7 @@ func TestBridgeTelemetry_OpenAPIDocumentsEndpoints(t *testing.T) {
 	t.Parallel()
 
 	root := setupFeedTestRoot(t, "AGF-bridge-openapi")
-	srv, err := New(Config{
+	srv, err := New(Config{Token: "test-token",
 		ProjectRoot:  root,
 		SkipMCPProbe: true,
 	})
@@ -532,7 +532,7 @@ func TestBridgeTelemetry_OpenAPIDocumentsEndpoints(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, pathOpenAPI, nil))
+	srv.Handler().ServeHTTP(rec, newLoopbackRequest(http.MethodGet, pathOpenAPI, nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /v1/openapi.json: expected 200, got %d", rec.Code)
 	}

@@ -167,7 +167,11 @@ func TestInit_Greenfield(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)
@@ -234,7 +238,11 @@ func TestInit_Greenfield_NoEnvVars(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)
@@ -286,7 +294,11 @@ func TestInit_Legacy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)
@@ -359,7 +371,11 @@ func TestInit_Snapshot_Wipe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)
@@ -397,7 +413,11 @@ func TestInit_RespectsZQK_TEST_ROOT(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	// Run init - should use ZQK_TEST_ROOT, not current directory
 	cmd := NewInitCmd()
@@ -437,7 +457,11 @@ func TestInit_ForceOverwrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)
@@ -478,7 +502,11 @@ func TestInit_SecondRunActionableGuidance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)
 	}
@@ -519,7 +547,11 @@ func TestInit_SimpleMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)
 	}
@@ -562,7 +594,11 @@ func TestInit_AdvancedMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)
 	}
@@ -619,7 +655,11 @@ func TestInit_GreenfieldAnchorsToCWD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Getwd: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(childDir); err != nil {
 		t.Fatalf("Chdir child: %v", err)
@@ -773,7 +813,11 @@ func TestInit_RegistersShippedDocs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)
@@ -865,7 +909,11 @@ func TestInit_RegistersShippedDocs_Legacy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)

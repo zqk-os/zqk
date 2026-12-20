@@ -41,7 +41,7 @@ func runStewardLoop(cmd *cobra.Command) error {
 	if sp == nil {
 		return fmt.Errorf("storage provider unavailable")
 	}
-	log := logging.FluentEvent(logging.GetLogger())
+	log := logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext()))
 
 	_ = cli.WriteOutput(cmd, []byte("🛡️ Roadmap Steward agent loop started. Monitoring 'grooming' and 'planned' objects...\n"))
 

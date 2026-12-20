@@ -2,6 +2,7 @@ package osslaunch
 
 import (
 	"context"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,7 +53,7 @@ func TestPublicRepoSanitation(t *testing.T) {
 	t.Run("BoundaryAndErrorHandling_RejectsScratchFileAdditions", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		dirtyFile := filepath.Join(tmpDir, "studio_test.orig")
-		if err := os.WriteFile(dirtyFile, []byte("temporary studio artifact"), paths.FilePerm600); err != nil {
+		if err := fileutil.WriteFile(dirtyFile, []byte("temporary studio artifact"), paths.FilePerm600); err != nil {
 			t.Fatalf("failed to write dirty file: %v", err)
 		}
 
@@ -65,7 +66,7 @@ func TestPublicRepoSanitation(t *testing.T) {
 
 	t.Run("IntegrationAndConformance_GitignoreCoversStudioArtifacts", func(t *testing.T) {
 		gitignorePath := filepath.Join(projectRoot, ".gitignore")
-		content, err := os.ReadFile(gitignorePath)
+		content, err := fileutil.ReadFile(gitignorePath)
 		if err != nil {
 			t.Fatalf("failed to read .gitignore: %v", err)
 		}
@@ -112,7 +113,7 @@ func TestPublicPushLeakPrevention(t *testing.T) {
 		leakedFile := filepath.Join(tmpDir, "secret_leak.txt")
 		prefix := strings.Join([]string{"gh", "p_"}, "")
 		syntheticSecret := prefix + "1234567890abcdefghijklmnopqrstuvwxyz"
-		if err := os.WriteFile(leakedFile, []byte("token = "+syntheticSecret+"\n"), paths.FilePerm600); err != nil {
+		if err := fileutil.WriteFile(leakedFile, []byte("token = "+syntheticSecret+"\n"), paths.FilePerm600); err != nil {
 			t.Fatalf("failed to write synthetic secret: %v", err)
 		}
 
@@ -159,7 +160,7 @@ func TestStandaloneCleanBuild(t *testing.T) {
 
 	t.Run("FunctionalAcceptance_GoModHasNoLocalReplaces", func(t *testing.T) {
 		goModPath := filepath.Join(projectRoot, "go.mod")
-		content, err := os.ReadFile(goModPath)
+		content, err := fileutil.ReadFile(goModPath)
 		if err != nil {
 			t.Fatalf("failed to read go.mod: %v", err)
 		}

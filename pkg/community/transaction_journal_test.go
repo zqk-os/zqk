@@ -11,21 +11,25 @@ func TestTransactionJournal_CommitSuccess(t *testing.T) {
 	tx := coord.Begin("provider-storage")
 
 	var executionOrder []string
-	tx.AddStep("step-1", "create object", func(ctx context.Context) error {
+	if err := tx.AddStep("step-1", "create object", func(ctx context.Context) error {
 		executionOrder = append(executionOrder, "step-1")
 		return nil
 	}, func(ctx context.Context) error {
 		executionOrder = append(executionOrder, "step-1-compensate")
 		return nil
-	})
+	}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
-	tx.AddStep("step-2", "update index", func(ctx context.Context) error {
+	if err := tx.AddStep("step-2", "update index", func(ctx context.Context) error {
 		executionOrder = append(executionOrder, "step-2")
 		return nil
 	}, func(ctx context.Context) error {
 		executionOrder = append(executionOrder, "step-2-compensate")
 		return nil
-	})
+	}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	err := tx.ExecuteAndCommit(context.Background())
 	if err != nil {
@@ -51,19 +55,23 @@ func TestTransactionJournal_AutoRollbackOnFailure(t *testing.T) {
 	tx := coord.Begin("provider-sync")
 
 	var compensationOrder []string
-	tx.AddStep("step-1", "stage file", func(ctx context.Context) error {
+	if err := tx.AddStep("step-1", "stage file", func(ctx context.Context) error {
 		return nil
 	}, func(ctx context.Context) error {
 		compensationOrder = append(compensationOrder, "step-1-rollback")
 		return nil
-	})
+	}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
-	tx.AddStep("step-2", "allocate resource", func(ctx context.Context) error {
+	if err := tx.AddStep("step-2", "allocate resource", func(ctx context.Context) error {
 		return errors.New("insufficient quota")
 	}, func(ctx context.Context) error {
 		compensationOrder = append(compensationOrder, "step-2-rollback")
 		return nil
-	})
+	}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	err := tx.ExecuteAndCommit(context.Background())
 	if err == nil {
@@ -90,12 +98,14 @@ func TestTransactionJournal_ManualRollback(t *testing.T) {
 	tx := coord.Begin("provider-network")
 
 	var compensated bool
-	tx.AddStep("step-1", "open socket", func(ctx context.Context) error {
+	if err := tx.AddStep("step-1", "open socket", func(ctx context.Context) error {
 		return nil
 	}, func(ctx context.Context) error {
 		compensated = true
 		return nil
-	})
+	}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	// Add step and execute manually without commit
 	if err := tx.steps[0].Execute(context.Background()); err != nil {

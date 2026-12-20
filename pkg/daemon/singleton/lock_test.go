@@ -30,7 +30,11 @@ func TestAcquireDaemonLock_SingleInstancePerProjectRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected first acquire to succeed, got: %v", err)
 	}
-	defer lock1.Release()
+	defer func() {
+		if err := lock1.Release(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	// Verify IsDaemonRunning reports true
 	running, pid, err := IsDaemonRunning(tmpDir, "ambient")
@@ -48,7 +52,9 @@ func TestAcquireDaemonLock_SingleInstancePerProjectRoot(t *testing.T) {
 	lock2, err := AcquireDaemonLock(tmpDir, "ambient")
 	if err == nil {
 		if lock2 != nil {
-			lock2.Release()
+			if err := lock2.Release(); err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
 		}
 		t.Fatalf("expected duplicate daemon acquire to fail, but succeeded")
 	}
@@ -69,7 +75,11 @@ func TestAcquireDaemonLock_SingleInstancePerProjectRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected distinct daemon to acquire lock, got: %v", err)
 	}
-	defer lockOther.Release()
+	defer func() {
+		if err := lockOther.Release(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	// Release first lock, then acquire again succeeds
 	if err := lock1.Release(); err != nil {
@@ -80,7 +90,11 @@ func TestAcquireDaemonLock_SingleInstancePerProjectRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected reacquire after release to succeed, got: %v", err)
 	}
-	defer lock1Reacquired.Release()
+	defer func() {
+		if err := lock1Reacquired.Release(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 }
 
 func TestAcquireDaemonLock_RejectsNestedProjectRoot(t *testing.T) {

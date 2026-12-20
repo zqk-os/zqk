@@ -2,6 +2,7 @@ package media
 
 import (
 	"context"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -168,7 +169,7 @@ func TestMubertGenerator_AuthGenerateAndPollErrors(t *testing.T) {
 		accessToken: "at",
 		baseURL:     srv.URL,
 		client:      apiClient,
-		logger:      logging.GetLogger(),
+		logger:      logging.NewEventLogger(pkgctx.NewSystemContext()),
 	}
 
 	if err := m.authenticate(context.Background()); err == nil {

@@ -2,6 +2,7 @@ package swarm
 
 import (
 	"context"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 
@@ -56,7 +57,7 @@ func NewDispatcher(queue TaskQueue, runners []Runner) *Dispatcher {
 // Start begins processing tasks from the queue using the shockwave neuron.
 func (d *Dispatcher) Start(ctx context.Context) <-chan TaskResult {
 	results := make(chan TaskResult)
-	logger := logging.GetLogger()
+	logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 
 	logging.FluentEvent(logger).Info("Swarm task dispatcher started via Shockwave Neuron").Log()
 

@@ -196,7 +196,7 @@ func TestContainerDistribution_IntegrationAndConformance(t *testing.T) {
 	}
 
 	chartPath := filepath.Join(tmpDir, "zqk-community-2.0.0.tgz")
-	cf, err := os.Open(chartPath)
+	cf, err := fileutil.Open(chartPath)
 	if err != nil {
 		t.Fatalf("failed to open packaged chart: %v", err)
 	}

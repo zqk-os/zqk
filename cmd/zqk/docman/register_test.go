@@ -46,7 +46,11 @@ func TestDocmanRegister_ShippedOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("getwd failed: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("chdir failed: %v", err)
 	}

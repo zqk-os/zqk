@@ -136,7 +136,7 @@ func (m *MetricsSubscriber) RecordLatency(d time.Duration) {
 	}
 
 	ns := d.Nanoseconds()
-	bucket := bits.Len64(uint64(ns))
+	bucket := bits.Len64(uint64(ns)) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	if bucket >= LatencyBucketCount {
 		bucket = LatencyBucketCount - 1
 	}

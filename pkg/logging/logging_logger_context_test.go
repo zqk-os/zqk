@@ -258,9 +258,9 @@ func TestCycle311_ContextLoggerAndMCPMode(t *testing.T) {
 
 	// Profile creation under simulated MCP mode
 	origMCP := zqkenv.MCPAccountID().Get()
-	defer zqkenv.MCPAccountID().Set(origMCP)
+	defer func() { _ = zqkenv.MCPAccountID().Set(origMCP) }()
 
-	zqkenv.MCPAccountID().Set("mcp-worker-test-account")
+	_ = zqkenv.MCPAccountID().Set("mcp-worker-test-account")
 
 	for _, prof := range profiles {
 		lc := createLoggingContextFromProfile(prof)
@@ -308,7 +308,7 @@ func TestCycle311_DecisionContextLoggerBranches(t *testing.T) {
 	}
 
 	router := NewLogRouter()
-	defer router.Close()
+	defer func() { _ = router.Close() }()
 
 	dcl := &decisionContextLogger{
 		router:      router,
@@ -430,7 +430,7 @@ func TestCycle311_DecisionContextLoggerDestinationEdgeCases(t *testing.T) {
 // TestCycle311_RouterEdgeCasesAndFatal covers router Fatal panic, formatting errors, and fallback writers.
 func TestCycle311_RouterEdgeCasesAndFatal(t *testing.T) {
 	router := NewLogRouter()
-	defer router.Close()
+	defer func() { _ = router.Close() }()
 
 	var outBuf bytes.Buffer
 	router.AddDestination("buf_dest", &outBuf, DebugLevel, NewTextFormatter(pkgctx.NewSystemContext()))
@@ -458,7 +458,7 @@ func TestCycle311_RouterEdgeCasesAndFatal(t *testing.T) {
 
 	// Router with failing formatter to trigger fallback writer branch
 	failingRouter := NewLogRouter()
-	defer failingRouter.Close()
+	defer func() { _ = failingRouter.Close() }()
 	failingRouter.AddDestination("failing_buf", &bytes.Buffer{}, DebugLevel, &testFailingFormatter{})
 	failingLogger := failingRouter.GetLogger()
 	failingLogger.Info("message that triggers format error fallback")
@@ -716,9 +716,15 @@ func TestCycle311_ProgressLoggerFailuresAndMCP(t *testing.T) {
 
 	// MCP mode redirect in progressLogger.write
 	origMCP := zqkenv.MCPAccountID().Get()
-	defer zqkenv.MCPAccountID().Set(origMCP)
+	defer func() {
+		if err := zqkenv.MCPAccountID().Set(origMCP); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
-	zqkenv.MCPAccountID().Set("mcp-account-progress-test")
+	if err := zqkenv.MCPAccountID().Set("mcp-account-progress-test"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	plMCP := NewProgressLogger(baseLogger, NewTextProgressFormatter())
 	plMCP.Progress("mcp_op", 100, "done")
 }
@@ -849,10 +855,10 @@ func TestCycle311_ConcurrencyAndHygiene(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create concurrent writer: %v", err)
 	}
-	defer writer.Close()
+	defer func() { _ = writer.Close() }()
 
 	buffered := NewBufferedWriter(writer, DefaultBufferedWriterConfig())
-	defer buffered.Close()
+	defer func() { _ = buffered.Close() }()
 
 	var wg sync.WaitGroup
 	workers := 8
@@ -901,9 +907,15 @@ func TestCycle311_CommandOutputWriter(t *testing.T) {
 
 	// 3. MCP subprocess mode
 	origMCP := zqkenv.MCPAccountID().Get()
-	defer zqkenv.MCPAccountID().Set(origMCP)
+	defer func() {
+		if err := zqkenv.MCPAccountID().Set(origMCP); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
-	zqkenv.MCPAccountID().Set("mcp-account-output-test")
+	if err := zqkenv.MCPAccountID().Set("mcp-account-output-test"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	w3 := GetCommandOutputWriter(baseCtx)
 	if w3 == nil {
 		t.Errorf("expected non-nil MCP subprocess writer")

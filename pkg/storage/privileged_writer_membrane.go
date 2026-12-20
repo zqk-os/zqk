@@ -93,7 +93,7 @@ func privilegedWriterSocketExists(projectRoots ...string) bool {
 	// In Mode A / standalone, a dead socket left on disk after daemon termination or crash
 	// must not permanently block local operations.
 	if info.Mode()&os.ModeSocket != 0 || strings.HasSuffix(path, socketFileExtension) {
-		conn, dialErr := net.DialTimeout("unix", path, 50*time.Millisecond)
+		conn, dialErr := net.DialTimeout("unix", path, 50*time.Millisecond) //nolint:gosec // G704: connection targets a local Unix domain socket
 		if dialErr != nil {
 			// Socket file exists on disk but no daemon is listening.
 			// If it's a project-scoped socket and not an explicit env override, clean it up.

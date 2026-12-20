@@ -175,9 +175,13 @@ func (q *MessageQueue) Enqueue(data []byte, format *MessageFormat, priority stri
 			q.updateMetrics()
 			return false
 		}
-		// Block until space is available
-		q.queue <- msg
-		return true
+		// Block until space is available or the queue stops.
+		select {
+		case q.queue <- msg:
+			return true
+		case <-q.ctx.Done():
+			return false
+		}
 	}
 }
 

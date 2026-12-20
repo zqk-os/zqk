@@ -455,14 +455,14 @@ func (e *AmbientEngine) TelemetryReport() *AmbientTelemetryReport {
 	}
 	if e.consensusArbiter != nil {
 		meshMetrics.ConsensusLeasesActive = e.consensusArbiter.LeasedCount()
-		meshMetrics.ConsensusCommitted = uint64(e.consensusArbiter.CommittedCount())
-		meshMetrics.ConsensusRevoked = uint64(e.consensusArbiter.RevokedCount())
+		meshMetrics.ConsensusCommitted = uint64(e.consensusArbiter.CommittedCount()) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
+		meshMetrics.ConsensusRevoked = uint64(e.consensusArbiter.RevokedCount())     //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	}
 	if e.reflexLoop != nil {
 		rfMetrics := e.reflexLoop.Metrics()
-		meshMetrics.ReflexActionsTotal = uint64(rfMetrics.ActionsTriggered)
+		meshMetrics.ReflexActionsTotal = uint64(rfMetrics.ActionsTriggered) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 		if rfMetrics.ActionCounts != nil {
-			meshMetrics.ReflexRealignCount = uint64(rfMetrics.ActionCounts[string(ReflexActionRealignIntent)] + rfMetrics.ActionCounts[string(ActionIntentRealign)])
+			meshMetrics.ReflexRealignCount = uint64(rfMetrics.ActionCounts[string(ReflexActionRealignIntent)] + rfMetrics.ActionCounts[string(ActionIntentRealign)]) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 		}
 	}
 

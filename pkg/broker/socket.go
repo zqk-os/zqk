@@ -219,7 +219,7 @@ func NewSocketServer(broker *PrivilegedBroker, cfg SocketServerConfig) (*SocketS
 		verifier = DefaultPeerUIDVerifier
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.Background()) //nolint:gosec // G118: cancellation function is stored on the owner and called during shutdown
 	srv := &SocketServer{
 		broker:       broker,
 		socketPath:   sockPath,

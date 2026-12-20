@@ -31,7 +31,7 @@ Do **not** `export ZQK_PROJECT_ROOT` in your shell profile. It silently attaches
 
 **3. Seat your AI agent**
 ```sh
-./bin/zqk system agent-onboard --format json
+./bin/zqk system agent-onboard --format json --apply
 ./bin/zqk system start-here
 ```
 

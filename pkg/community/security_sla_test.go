@@ -1,7 +1,6 @@
 package community
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,7 +19,7 @@ func TestSecuritySLA_FunctionalAcceptance(t *testing.T) {
 		t.Fatalf("SECURITY.md missing at %s", secPath)
 	}
 
-	contentBytes, err := os.ReadFile(secPath)
+	contentBytes, err := fileutil.ReadFile(secPath)
 	if err != nil {
 		t.Fatalf("failed reading SECURITY.md: %v", err)
 	}
@@ -48,7 +47,7 @@ func TestSecuritySLA_FunctionalAcceptance(t *testing.T) {
 func TestSecuritySLA_BoundaryAndErrorHandling(t *testing.T) {
 	root := paths.ResolveProjectRoot(".")
 	secPath := filepath.Join(root, "SECURITY.md")
-	contentBytes, err := os.ReadFile(secPath)
+	contentBytes, err := fileutil.ReadFile(secPath)
 	if err != nil {
 		t.Fatalf("failed reading SECURITY.md: %v", err)
 	}
@@ -72,7 +71,7 @@ func TestSecuritySLA_BoundaryAndErrorHandling(t *testing.T) {
 func TestSecuritySLA_IntegrationAndConformance(t *testing.T) {
 	root := paths.ResolveProjectRoot(".")
 	secPath := filepath.Join(root, "SECURITY.md")
-	contentBytes, err := os.ReadFile(secPath)
+	contentBytes, err := fileutil.ReadFile(secPath)
 	if err != nil {
 		t.Fatalf("failed reading SECURITY.md: %v", err)
 	}

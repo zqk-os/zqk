@@ -16,7 +16,11 @@ func TestLoadConfig(t *testing.T) {
 	}
 
 	_ = zqkenv.EnableAmbientWatcher().Set("1")
-	defer zqkenv.EnableAmbientWatcher().Unset()
+	defer func() {
+		if err := zqkenv.EnableAmbientWatcher().Unset(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	cfg = LoadConfig()
 	if !cfg.Enabled {

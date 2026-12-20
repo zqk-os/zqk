@@ -3,6 +3,7 @@ package observer
 import (
 	"context"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -402,7 +403,7 @@ func PopulateBatch(ctx context.Context, conn interface {
 				chunkErrors[chunkIdx] = errs
 
 				p := atomic.AddInt32(&processed, int32(len(chunk))) //nolint:gosec
-				logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("Populating Graph: %d/%d operations", p, totalOps)).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("Populating Graph: %d/%d operations", p, totalOps)).Log()
 				return nil
 			})
 	}
@@ -419,13 +420,13 @@ func PopulateBatch(ctx context.Context, conn interface {
 	case <-waitDone:
 	case <-populateTimer.C:
 		atomic.StoreInt32(&fallbackNeeded, 1)
-		logging.FluentEvent(logging.GetLogger()).Warn("Graph batch population timed out").Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("Graph batch population timed out").Log()
 	case <-ctx.Done():
 		atomic.StoreInt32(&fallbackNeeded, 1)
 	}
 
 	if atomic.LoadInt32(&fallbackNeeded) == 1 {
-		logging.FluentEvent(logging.GetLogger()).Warn("Populate batch failed, falling back...").Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("Populate batch failed, falling back...").Log()
 		return Populate(ctx, conn, result, extractID)
 	}
 
@@ -434,7 +435,7 @@ func PopulateBatch(ctx context.Context, conn interface {
 		out.Errors = append(out.Errors, errs...)
 	}
 
-	logging.FluentEvent(logging.GetLogger()).Info("Graph population complete.").Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info("Graph population complete.").Log()
 	out.NodesCreated = len(packageNodes) + len(fileNodes) + len(result.Entities)
 	out.EdgesCreated = edgesCreated
 	return out, nil

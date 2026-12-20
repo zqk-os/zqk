@@ -56,7 +56,7 @@ func openEmbeddedBootstrapTar() (*tar.Reader, func(), error) {
 	if err != nil {
 		return nil, nil, errfmt.Newf("open gzip reader").Wrap(err)
 	}
-	return tar.NewReader(zr), func() { _ = zr.Close() }, nil
+	return tar.NewReader(newCappedDecompressionReader(zr, maxDecompressedBootstrapBytes)), func() { _ = zr.Close() }, nil
 }
 
 func walkEmbeddedBootstrapTar(fn func(hdr *tar.Header, tr *tar.Reader) (stop bool, err error)) error {

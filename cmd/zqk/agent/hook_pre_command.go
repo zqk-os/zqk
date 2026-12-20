@@ -430,7 +430,7 @@ func runPreCommandHookWithOptions(ctx context.Context, sec *pkgctx.SecurityConte
 
 	var raw map[string]any
 	if err := json.Unmarshal(inputBytes, &raw); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Warn("pre-command hook failed to parse input JSON").WithError(err).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("pre-command hook failed to parse input JSON").WithError(err).Log()
 		return emit("allow", "", nil)
 	}
 

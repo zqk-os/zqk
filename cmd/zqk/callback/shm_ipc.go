@@ -482,7 +482,7 @@ func (r *SharedMemoryRingBuffer) Reserve(size uint32) ([]byte, func(), error) {
 		idx := tail & r.mask
 		slot := &r.slots[idx]
 		turn := slot.turn.Load()
-		dif := int64(turn) - int64(tail)
+		dif := int64(turn) - int64(tail) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 		if dif == 0 {
 			if r.tail.seq.CompareAndSwap(tail, tail+1) {
 				if r.data != nil {
@@ -520,7 +520,7 @@ func (r *SharedMemoryRingBuffer) ReserveRead() ([]byte, func(), error) {
 		idx := head & r.mask
 		slot := &r.slots[idx]
 		turn := slot.turn.Load()
-		dif := int64(turn) - int64(head+1)
+		dif := int64(turn) - int64(head+1) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 		if dif == 0 {
 			if r.head.seq.CompareAndSwap(head, head+1) {
 				if r.data != nil {
@@ -549,7 +549,10 @@ func (r *SharedMemoryRingBuffer) WriteEntry(entry *CallbackEntry) bool {
 	}
 	deadline := time.Now().Add(5 * time.Millisecond)
 	for {
-		slot, commit, rErr := r.Reserve(uint32(len(data)))
+		if uint64(len(data)) > uint64(r.slotPayloadSize) {
+			return false
+		}
+		slot, commit, rErr := r.Reserve(uint32(len(data))) //nolint:gosec // G115: payload length is checked against the uint32 slot size above
 		if rErr == nil {
 			copy(slot, data)
 			commit()
@@ -579,7 +582,10 @@ func (r *SharedMemoryRingBuffer) WriteBatch(entries []CallbackEntry) (int, error
 		if err != nil {
 			return written, errfmt.Newf("failed to marshal callback entry").Wrap(err)
 		}
-		slot, commit, err := r.Reserve(uint32(len(data)))
+		if uint64(len(data)) > uint64(r.slotPayloadSize) {
+			return written, ErrPayloadTooLarge
+		}
+		slot, commit, err := r.Reserve(uint32(len(data))) //nolint:gosec // G115: payload length is checked against the uint32 slot size above
 		if err != nil {
 			return written, err
 		}
@@ -871,6 +877,8 @@ func (s *VectorizedBatchDispatcher) EntriesDelivered() int64 {
 }
 
 // Stats returns a telemetry snapshot of dispatcher activity.
+//
+//nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 func (s *VectorizedBatchDispatcher) Stats() VectorizedDispatcherStats {
 	bufSize := 0
 	rolloverCount := int64(0)

@@ -172,7 +172,10 @@ func (b *AuditEventBuffer) emitFlushEvent(
 	err error,
 ) {
 	callback := getAuditBufferFlushEventCallback()
-	if callback == nil || b.projectRoot == emptyValue || b.fileStorage == nil {
+	b.mu.RLock()
+	missingTarget := b.projectRoot == emptyValue || b.fileStorage == nil
+	b.mu.RUnlock()
+	if callback == nil || missingTarget {
 		// Coordinator not available - skip
 		return
 	}

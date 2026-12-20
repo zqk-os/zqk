@@ -24,7 +24,7 @@ func TestFileLock_BasicLockUnlock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create file lock: %v", err)
 	}
-	defer fileLock.Close()
+	defer func() { _ = fileLock.Close() }()
 
 	// Acquire lock
 	if err := fileLock.Lock(); err != nil {
@@ -55,7 +55,7 @@ func TestFileLock_TryLock_Success(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create file lock: %v", err)
 	}
-	defer fileLock.Close()
+	defer func() { _ = fileLock.Close() }()
 
 	// Try to acquire lock (should succeed)
 	acquired, err := fileLock.TryLock()
@@ -81,7 +81,7 @@ func TestFileLock_TryLock_AlreadyLocked(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create file lock: %v", err)
 	}
-	defer fileLock1.Close()
+	defer func() { _ = fileLock1.Close() }()
 
 	if err := fileLock1.Lock(); err != nil {
 		t.Fatalf("Failed to acquire first lock: %v", err)
@@ -92,7 +92,7 @@ func TestFileLock_TryLock_AlreadyLocked(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create second file lock: %v", err)
 	}
-	defer fileLock2.Close()
+	defer func() { _ = fileLock2.Close() }()
 
 	acquired, err := fileLock2.TryLock()
 	if err != nil {
@@ -116,7 +116,7 @@ func TestFileLock_LockWithTimeout_Success(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create file lock: %v", err)
 	}
-	defer fileLock.Close()
+	defer func() { _ = fileLock.Close() }()
 
 	// Acquire lock with timeout (should succeed immediately)
 	if err := fileLock.LockWithTimeout(1 * time.Second); err != nil {
@@ -138,7 +138,7 @@ func TestFileLock_LockWithTimeout_Timeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create file lock: %v", err)
 	}
-	defer fileLock1.Close()
+	defer func() { _ = fileLock1.Close() }()
 
 	if err := fileLock1.Lock(); err != nil {
 		t.Fatalf("Failed to acquire first lock: %v", err)
@@ -149,7 +149,7 @@ func TestFileLock_LockWithTimeout_Timeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create second file lock: %v", err)
 	}
-	defer fileLock2.Close()
+	defer func() { _ = fileLock2.Close() }()
 
 	start := time.Now()
 	err = fileLock2.LockWithTimeout(100 * time.Millisecond)
@@ -364,7 +364,7 @@ func TestFileLock_Close_ReleasesLock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create second file lock: %v", err)
 	}
-	defer fileLock2.Close()
+	defer func() { _ = fileLock2.Close() }()
 
 	acquired, err := fileLock2.TryLock()
 	if err != nil {
@@ -410,7 +410,7 @@ func TestFileLock_OwnershipMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create lock: %v", err)
 	}
-	defer fl.Close()
+	defer func() { _ = fl.Close() }()
 
 	if err := fl.Lock(); err != nil {
 		t.Fatalf("Failed to acquire lock: %v", err)
@@ -460,7 +460,7 @@ func TestFileLock_StaleLockRecovery_DeadPID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileLock failed: %v", err)
 	}
-	defer fl.Close()
+	defer func() { _ = fl.Close() }()
 
 	// TryLock should detect dead PID, reclaim the stale lock, and succeed
 	acquired, err := fl.TryLock()
@@ -526,7 +526,7 @@ func TestFileLock_ReclaimIfStale_RespectsDeadPIDGraceWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileLock holder failed: %v", err)
 	}
-	defer holder.Close()
+	defer func() { _ = holder.Close() }()
 
 	if err := holder.Lock(); err != nil {
 		t.Fatalf("holder.Lock failed: %v", err)
@@ -549,7 +549,7 @@ func TestFileLock_ReclaimIfStale_RespectsDeadPIDGraceWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileLock contender failed: %v", err)
 	}
-	defer contender.Close()
+	defer func() { _ = contender.Close() }()
 
 	acquired, err := contender.TryLock()
 	if err != nil {

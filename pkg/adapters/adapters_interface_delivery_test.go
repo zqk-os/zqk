@@ -20,6 +20,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/adapters/sync"
 	"github.com/zqk-os/zqk/pkg/llm"
 	"github.com/zqk-os/zqk/pkg/swarm"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // mockCompletionGate verifies CompletionGate interface adherence.
@@ -186,10 +187,10 @@ func TestResolve_DeliveryMechanicsAndChannels(t *testing.T) {
 	tmp := t.TempDir()
 	convDir := filepath.Join(tmp, "brain", "my-conv")
 	transcriptPath := filepath.Join(convDir, ".system_generated", "logs", "transcript.jsonl")
-	if err := os.MkdirAll(filepath.Dir(transcriptPath), 0o755); err != nil {
+	if err := fileutil.MkdirAll(filepath.Dir(transcriptPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(transcriptPath, []byte("{}"), 0o600); err != nil {
+	if err := fileutil.WriteFile(transcriptPath, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -322,10 +323,10 @@ func TestStreamingAndNegativeBoundaries(t *testing.T) {
 
 	tmp := t.TempDir()
 	goMod := filepath.Join(tmp, "go.mod")
-	_ = os.WriteFile(goMod, []byte("module example.com/testmod\n\ngo 1.24\n"), 0o600)
+	_ = fileutil.WriteFile(goMod, []byte("module example.com/testmod\n\ngo 1.24\n"), 0o600)
 	mainGo := filepath.Join(tmp, "cmd", "zqk", "main.go")
-	_ = os.MkdirAll(filepath.Dir(mainGo), 0o755)
-	_ = os.WriteFile(mainGo, []byte("package main\nfunc main() {}\n"), 0o600)
+	_ = fileutil.MkdirAll(filepath.Dir(mainGo), 0o755)
+	_ = fileutil.WriteFile(mainGo, []byte("package main\nfunc main() {}\n"), 0o600)
 
 	build := &golang.WorktreeBuildCheck{}
 	err := build.Verify(ctx, tmp)

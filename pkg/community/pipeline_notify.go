@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // Pipeline notification constants.
@@ -234,7 +235,12 @@ func (d *PipelineNotificationDispatcher) Dispatch(ctx context.Context, payload P
 			return nil
 		}
 
-		lastErr = fmt.Errorf("webhook responded with HTTP %d", resp.StatusCode)
+		statusErr := fmt.Errorf("webhook responded with HTTP %d", resp.StatusCode)
+		if lastErr != nil {
+			lastErr = fmt.Errorf("%w (body cleanup: %v)", statusErr, lastErr)
+		} else {
+			lastErr = statusErr
+		}
 	}
 
 	return fmt.Errorf("dispatch failed after %d retries: %w", d.cfg.MaxRetries, lastErr)
@@ -247,7 +253,7 @@ func (d *PipelineNotificationDispatcher) DispatchAsync(ctx context.Context, payl
 		StartSimple(func() {
 			defer d.wg.Done()
 			if dispatchErr := d.Dispatch(ctx, payload); dispatchErr != nil {
-				// Record dispatch error if needed
+				logging.LogSwallowedError(fmt.Errorf("asynchronous pipeline notification dispatch failed: %w", dispatchErr))
 			}
 		})
 }

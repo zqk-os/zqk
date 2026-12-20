@@ -162,7 +162,7 @@ func TestServer_BridgeCommands_VerifiedDispatchThreadBoundEgressAndFailClosed(t 
 		if mErr != nil {
 			t.Fatalf("marshal slack payload: %v", mErr)
 		}
-		req := httptest.NewRequest(http.MethodPost, "/v1/bridge/slack", bytes.NewReader(raw))
+		req := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/slack", bytes.NewReader(raw))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set(bridge.HeaderSlackTimestamp, validTS)
 		req.Header.Set(bridge.HeaderSlackSignature, signSlackTestWebhook(slackSecret, validTS, raw))
@@ -264,7 +264,7 @@ func TestServer_BridgeCommands_VerifiedDispatchThreadBoundEgressAndFailClosed(t 
 	}
 
 	// 5. GET /v1/bridge/commands/audit is auth-gated (401 without Bearer token).
-	unauthReq := httptest.NewRequest(http.MethodGet, pathBridgeCommandsAudit, nil)
+	unauthReq := newLoopbackRequest(http.MethodGet, pathBridgeCommandsAudit, nil)
 	unauthRR := httptest.NewRecorder()
 	h.ServeHTTP(unauthRR, unauthReq)
 	if unauthRR.Code != http.StatusUnauthorized {
@@ -272,7 +272,7 @@ func TestServer_BridgeCommands_VerifiedDispatchThreadBoundEgressAndFailClosed(t 
 	}
 
 	// Authenticated GET /v1/bridge/commands/audit?limit=10 returns all 3 command audit entries.
-	auditReq := httptest.NewRequest(http.MethodGet, pathBridgeCommandsAudit+"?limit=10", nil)
+	auditReq := newLoopbackRequest(http.MethodGet, pathBridgeCommandsAudit+"?limit=10", nil)
 	auditReq.Header.Set("Authorization", "Bearer "+bearerToken)
 	auditRR := httptest.NewRecorder()
 	h.ServeHTTP(auditRR, auditReq)
@@ -317,7 +317,7 @@ func TestServer_BridgeCommandsAudit_EdgeCasesAndSecretRedaction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New srvNil: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodGet, pathBridgeCommandsAudit, nil)
+	req := newLoopbackRequest(http.MethodGet, pathBridgeCommandsAudit, nil)
 	req.Header.Set("Authorization", "Bearer "+bearerToken)
 	rr := httptest.NewRecorder()
 	srvNil.Handler().ServeHTTP(rr, req)
@@ -333,7 +333,7 @@ func TestServer_BridgeCommandsAudit_EdgeCasesAndSecretRedaction(t *testing.T) {
 	}
 
 	// 2. Method not allowed (POST) & invalid limit (0 / non-int) fail closed.
-	postReq := httptest.NewRequest(http.MethodPost, pathBridgeCommandsAudit, bytes.NewBufferString(`{}`))
+	postReq := newLoopbackRequest(http.MethodPost, pathBridgeCommandsAudit, bytes.NewBufferString(`{}`))
 	postReq.Header.Set("Authorization", "Bearer "+bearerToken)
 	postReq.Header.Set("Content-Type", "application/json")
 	postRR := httptest.NewRecorder()
@@ -343,7 +343,7 @@ func TestServer_BridgeCommandsAudit_EdgeCasesAndSecretRedaction(t *testing.T) {
 	}
 
 	for _, badLimit := range []string{"0", "-5", "abc"} {
-		badReq := httptest.NewRequest(http.MethodGet, pathBridgeCommandsAudit+"?limit="+badLimit, nil)
+		badReq := newLoopbackRequest(http.MethodGet, pathBridgeCommandsAudit+"?limit="+badLimit, nil)
 		badReq.Header.Set("Authorization", "Bearer "+bearerToken)
 		badRR := httptest.NewRecorder()
 		srvNil.Handler().ServeHTTP(badRR, badReq)
@@ -384,7 +384,7 @@ func TestServer_BridgeCommandsAudit_EdgeCasesAndSecretRedaction(t *testing.T) {
 		t.Fatalf("New srv: %v", err)
 	}
 
-	cmdReq := httptest.NewRequest(http.MethodPost, "/v1/bridge/generic", bytes.NewBufferString(`{"text":"/status","from_user":"ops1","thread_id":"T-1"}`))
+	cmdReq := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/generic", bytes.NewBufferString(`{"text":"/status","from_user":"ops1","thread_id":"T-1"}`))
 	cmdReq.Header.Set("Authorization", "Bearer "+bearerToken)
 	cmdReq.Header.Set("Content-Type", "application/json")
 	cmdRR := httptest.NewRecorder()
@@ -404,7 +404,7 @@ func TestServer_BridgeCommandsAudit_EdgeCasesAndSecretRedaction(t *testing.T) {
 	}
 
 	// Audit endpoint clamps limit > 100 and redacts secrets.
-	auditReq := httptest.NewRequest(http.MethodGet, pathBridgeCommandsAudit+"?limit=500", nil)
+	auditReq := newLoopbackRequest(http.MethodGet, pathBridgeCommandsAudit+"?limit=500", nil)
 	auditReq.Header.Set("Authorization", "Bearer "+bearerToken)
 	auditRR := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(auditRR, auditReq)

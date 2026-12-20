@@ -20,7 +20,11 @@ func TestContentAddressableStorage_Simple(t *testing.T) {
 
 	t.Logf("Creating CAS with kindDir=%s, kind=%s", kindDir, kind)
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, kind, casQueue)
 
 	testData := []byte("id: AAM-001\nkind: audit_aggregation_metric\nevent_count: 10\n")

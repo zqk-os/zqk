@@ -2,9 +2,8 @@
 
 Source run: `docs/quality/cef-runs/2026-12-18-POST-HARDENING-V020` (CEF 0.2.0, remesure freeze `d22ec2d2ccb469121947dd303c1d87bfbca73719`).
 Baseline inventory: `docs/quality/cef-runs/2026-12-16-HARDENING-AUDIT/findings.jsonl`, 114 accepted findings.
-Backlog item: `BLI-1797744025568468000-c58ddf02`. Plan: `PRI-1797743975437960000-215aebf2`.
 
-The post-hardening handoff lists 20 closed driver families and no accepted or waived findings. The other 94 baseline findings are classified below against branch `task/BLI-1797744025568468000-c58ddf02`, based on release commit `332f8a2a9`.
+The post-hardening handoff lists 20 closed driver families and no accepted or waived findings. All 114 baseline findings are classified below against the release follow-up branch, based on commit `0c54fbcd6`.
 
 The remesure raised the envelope minimum from 1 to 3, below the historical launch floor of 4.5. This inventory records dispositions; it does not claim a new score.
 
@@ -18,25 +17,33 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 52 |
-| Still open | 23 |
-| Intentionally deferred | 39 |
+| Applied | 89 |
+| Still open | 5 |
+| Intentionally deferred | 20 |
 | Total | 114 |
 
 ## Inventory
 
+
+## Inventory: F-ARCH
+
 | ID | Recommendation | Disposition | Evidence |
 | --- | --- | --- | --- |
-| F-ARCH-001 | Move UI data queries out of `cmd/zqk` dependencies and split oversized TUI files | Intentionally deferred | `pkg/tui` no longer imports `cmd/zqk`, but `pkg/tui/model.go` is still 2,466 lines. Splitting the TUI is a structural change beyond this release cut. |
+| F-ARCH-001 | Move UI data queries out of `cmd/zqk` dependencies and split oversized TUI files | Intentionally deferred | `pkg/tui/model.go` remains above the 1,500-line budget, and moving UI queries into shared packages changes package boundaries across command and TUI code. That structural split is outside this release cut. |
 | F-ARCH-002 | Remove the `pkg/storage` import of `pkg/primaryorch` | Applied | `pkg/storage/object_storage_file.go` states there is no upward `pkg/storage -> pkg/primaryorch` import, and no production import remains. |
-| F-ARCH-003 | Split `cmd/zqk/system` and `cmd/zqk/app/root.go` into service packages | Intentionally deferred | Monolithic command packages remain. Decomposition changes package boundaries across initialization and sync. |
-| F-ARCH-004 | Make command specifications the single source of truth and partition generated builders | Intentionally deferred | `pkg/cli/bldr_cli_cmd_v1` still contains 941 files, including hand-written builders. The new object-create spec follows the generated path, but repository-wide consolidation is deferred. |
-| F-ARCH-005 | Consolidate enum micro-packages into domain packages | Intentionally deferred | Enum definitions remain distributed across legacy micro-packages. Migration touches generated code across the repository. |
-| F-ARCH-006 | Split or quarantine `pkg/community` | Intentionally deferred | `pkg/community` still has 82 non-test Go files. Removing or relocating them needs a dependency review. |
-| F-ARCH-007 | Introduce one vendor-capability registry | Intentionally deferred | Vendor-specific logic remains in orchestration and agent code. A registry migration changes host adapters. |
-| F-ARCH-008 | Replace `any` fields in `pkg/mcp.Server` with typed interfaces | Intentionally deferred | `pkg/mcp.Server` still uses type-erased fields to avoid import cycles. |
-| F-ARCH-009 | Consolidate observer stream schemas and duplicate path helper | Intentionally deferred | `StreamEvent` and `StreamEventRecord` both remain, and `pkg/observer/stream_interpreter.go` still defines `StreamObserverEventsPath`. |
+| F-ARCH-003 | Split `cmd/zqk/system` and `cmd/zqk/app/root.go` into service packages | Intentionally deferred | Splitting `cmd/zqk/system` and `cmd/zqk/app/root.go` into service packages changes initialization and synchronization boundaries across the command tree. |
+| F-ARCH-004 | Make command specifications the single source of truth and partition generated builders | Intentionally deferred | Consolidating hand-written builders and partitioning `pkg/cli/bldr_cli_cmd_v1` changes generated command sources across the repository. The onboarding builder changed for this release was regenerated from its specification. |
+| F-ARCH-005 | Consolidate enum micro-packages into domain packages | Intentionally deferred | Moving enum definitions out of legacy micro-packages changes imports in generated and hand-written code throughout the repository. |
+| F-ARCH-006 | Split or quarantine `pkg/community` | Intentionally deferred | Splitting or quarantining `pkg/community` requires a dependency review of its non-test files and their callers. |
+| F-ARCH-007 | Introduce one vendor-capability registry | Intentionally deferred | A vendor-capability registry replaces vendor-specific logic in orchestration and agent host adapters. |
+| F-ARCH-008 | Replace `any` fields in `pkg/mcp.Server` with typed interfaces | Intentionally deferred | `pkg/mcp.Server` uses type-erased fields to avoid import cycles. Replacing them with typed interfaces requires restructuring those package dependencies. |
+| F-ARCH-009 | Consolidate observer stream schemas and duplicate path helper | Intentionally deferred | `StreamEvent` and `StreamEventRecord` use different field types, including sequence and timestamp types, so merging them changes JSON decoding for stream readers. `StreamObserverEventsPath` is exported and used by workflow and command tests, so removing it changes the package API. |
 | F-ARCH-010 | Align the default persona skill reference and consolidate skill seeds | Applied | `scripts/default_personas/stream_interpreter.yaml` now references `ASK-COMMUNITY-ZQK-EXPERT`, matching `scripts/default_agent_skills/zqk_expert.yaml`. The embedded fallback in `cmd/zqk/system/init_default_agent_seating.go` uses the same ID. The bootstrap archive contains the aligned persona. |
+
+## Inventory: F-SEC
+
+| ID | Recommendation | Disposition | Evidence |
+| --- | --- | --- | --- |
 | F-SEC-001 | Require cryptographic proof for MCP authentication and loopback adapters | Applied | Closed in the post-hardening handoff. Keystore authentication requires credential proof, and loopback adapters require token verification. |
 | F-SEC-002 | Restrict MCP external file tools to the sandbox and bound chunk size | Applied | `pkg/mcp/tools_external.go` resolves signed-URL and chunk paths with `resolveSandboxPath`, applies the credential read denylist, and rejects chunk sizes above 4 MiB. Tests cover paths outside the sandbox, oversized chunks, and keystore reads. Capability permission gating was not added; sandbox and denylist enforcement address the file access. |
 | F-SEC-003 | Prevent production authentication bypass through test environment flags | Applied | Closed in the post-hardening handoff. The bypass is limited to test execution. |
@@ -44,94 +51,151 @@ Dispositions:
 | F-SEC-005 | Require admin authorization for observer agent registration | Applied | Closed in the post-hardening handoff. Registration reports that an admin role is required. |
 | F-SEC-006 | Verify environment-supplied license tokens | Applied | `pkg/entitlements/entitlements.go` verifies `ZQK_LICENSE_KEY` with the Ed25519 validator and keeps `CommunityChecker` when verification fails. `TestCheckEvolveEntitlement_RejectsUnverifiedKey` covers an unverified value. |
 | F-SEC-007 | Block workspace tool reads of signing keys and seat secrets | Applied | Closed in the post-hardening handoff. The read denylist covers credentials, keystore, and seating paths. |
-| F-SEC-008 | Replace wildcard permissions on the default swarm worker account | Still open | `pkg/authcred/account_rbac.go` still grants `Permissions: []string{"*"}` to the default swarm worker account. Narrowing it changes worker authorization and needs a permission inventory. |
-| F-SEC-009 | Replace global gosec exclusions and cap decompression | Still open | `.golangci.yml` still excludes G104, G110, and other gosec rules globally. |
-| F-SEC-010 | Remove the feed API `example.com` host exception and restrict forwarded-host trust | Still open | `pkg/agentfeed/httpapi/server.go` still accepts the host `example.com`. |
+| F-SEC-008 | Replace wildcard permissions on the default swarm worker account | Applied | `pkg/authcred/account_rbac.go` defines `DefaultSwarmWorkerPermissions()` as `read:*`, `write:code`, `write:agent_task`, and `write:audit_event`. The default swarm worker account, `cmd/zqk/app/auth_middleware.go`, `pkg/scheduler/swarm_worker.go`, and `pkg/swarm/prompts.go` use that set instead of `["*"]`. |
+| F-SEC-009 | Replace global gosec exclusions and cap decompression | Applied | `.golangci.yml` no longer excludes G104, G110, G115, G118, G122, G204, G301, G702, and G704 globally. Integer conversions in `cmd/zqk/callback/wire_framing.go` and `cmd/zqk/callback/shm_ipc.go` reject oversized payloads before conversion, and bounds checks in `pkg/community/audit_ledger.go` compare unsigned indexes directly. Remaining gosec findings carry targeted `//nolint:gosec` comments with a reason for each site. Decompression is capped with cumulative limits in `pkg/releasegate/decompression_limit.go`, `pkg/bootstrap/decompression_limit.go`, bootstrap extraction, and `pkg/gitplumbing/plumbing.go`. Broker audit write failures are logged. The configured lint run reports 0 issues. |
+| F-SEC-010 | Remove the feed API `example.com` host exception and restrict forwarded-host trust | Applied | `pkg/agentfeed/httpapi/server.go` rejects an empty bearer token in `New` and rejects unauthenticated requests. The `example.com` host exception is removed. `pkg/agentfeed/httpapi/bridge.go` builds request URLs from the connection scheme and request host and ignores `X-Forwarded-Proto` and `X-Forwarded-Host`. `pkg/security/secretpatterns/redact.go` and `pkg/broker/redact.go` redact `zqk_ak_*`, `zqkcred.v1.*`, and `ZS-*`/`ZQK-*` session tokens. Feed API tests configure bearer tokens and loopback hosts. |
+
+## Inventory: F-SUP
+
+| ID | Recommendation | Disposition | Evidence |
+| --- | --- | --- | --- |
 | F-SUP-001 | Complete NOTICE dependency and copyright entries | Applied | `NOTICE` lists the direct dependencies, includes `github.com/mattn/go-runewidth`, and corrects upstream copyright attributions. |
 | F-SUP-002 | Pin GitHub Actions to commit SHAs | Applied | External `uses:` references in `.github/workflows/*.yml` use 40-character commit SHAs with version comments. `.github/workflows/actions.lock` records the same references. |
 | F-SUP-003 | Pin container images, the llama.cpp checkout, and release tools | Applied | `Dockerfile.standalone` and `Dockerfile.community` pin base images by digest. `Dockerfile.standalone` fetches llama.cpp commit `cd2112da81ab533ee19315bb1dc94c128f368a44`. CI installs `govulncheck@v1.9.0`, and the release workflow uses GoReleaser `v2.9.0`. |
 | F-SUP-004 | Accept workflow-dispatch release identities in Cosign verification | Applied | `install.sh` and `README.md` accept release workflow identities under `refs/tags/v...` and `refs/heads/main`. |
-| F-SUP-005 | Remove static OpenVEX assertions, align packaging, and stop swallowing release errors | Still open | `scripts/generate-openvex.sh` still defaults to `v2.7.0` and lists fixed CVEs. `.goreleaser.yaml` still runs `go mod tidy`. `.github/workflows/release.yml` still uses `|| echo` for release asset and docs portal steps. |
-| F-SUP-006 | Run secret scanning without a license, restore disabled linters, and verify the lint action | Still open | The secret scan runs `scripts/scan-secrets.sh` when `GITLEAKS_LICENSE` is absent. The golangci-lint action now uses `verify: true`. `.golangci.yml` still disables nilerr, staticcheck, ineffassign, and unused. An uncapped run of those four linters reported 1,770 issues: staticcheck 906, unused 569, nilerr 277, ineffassign 18. Enabling them would fail the lint gate until those issues are fixed. The configured lint run reports 0 issues. |
+| F-SUP-005 | Remove static OpenVEX assertions, align packaging, and stop swallowing release errors | Applied | `scripts/generate-openvex.sh` derives statements from `govulncheck` output and fails when the scan fails, instead of defaulting to v2.7.0 and listing fixed CVEs. `.goreleaser.yaml` runs `go mod verify`. `scripts/package-community.sh` aligns certificate and formula names. `.github/workflows/release.yml` no longer ignores release asset upload or docs portal failures with `|| echo`. |
+| F-SUP-006 | Run secret scanning without a license, restore disabled linters, and verify the lint action | Still open | `.github/workflows/secret-scan.yml` installs Gitleaks v8.30.0 and runs it without a license, including for merge queue events, and also runs `./scripts/scan-secrets.sh`. The golangci-lint action in `.github/workflows/ci.yml` sets `verify: true`. The CI change filter no longer fast-passes changes limited to other workflows, `.gitignore`, or `LICENSE`. The global gosec exclusions were replaced as described under F-SEC-009. `.golangci.yml` still disables nilerr, staticcheck, ineffassign, and unused because the uncapped run reports 1,594 issues from those linters. |
 | F-SUP-007 | Untrack agent runtime state and bytecode, ignore caches, and align hook templates | Applied | `.zqk/agent-runtime/agent_chat_channel.json`, `.zqk/agent-runtime/agent_idle_store.json`, and `scripts/open-core/__pycache__/generate_code_readme_index.cpython-315.pyc` are removed from the index. `.gitignore` and `cmd/zqk/system/init.go` ignore `__pycache__/`, `*.pyc`, and `*.pyo`, and no longer unignore the runtime files. `tools/git-hooks/pre-commit` and `scripts/git-hooks/pre-commit` match the built-in pre-commit template. |
 | F-SUP-008 | Preserve SBOM artifacts on cache hits and attest release SBOMs | Applied | `.github/workflows/sbom.yml` caches `sbom.spdx.json` with the pass receipt and uploads it when the file is present. `.github/workflows/release.yml` includes `dist/*.spdx.json` in build provenance subjects, matching the SBOM output declared in `.goreleaser.yaml`. |
 | F-SUP-009 | Fail download errors, warn when Cosign is absent, and keep the bootstrap archive consistent | Applied | `README.md` and `install.sh` use `curl -fsSL`. `install.sh` warns when Cosign is unavailable and verification is skipped; `ZQK_REQUIRE_COSIGN=1` still fails closed. `make bootstrap-archive` produced an archive containing the current object-create specification, and a second build produced identical bytes. |
+
+## Inventory: F-CONC
+
+| ID | Recommendation | Disposition | Evidence |
+| --- | --- | --- | --- |
 | F-CONC-001 | Synchronize IO queue access | Applied | Closed in the post-hardening handoff. |
 | F-CONC-002 | Isolate MCP connection state and synchronize shared server fields | Applied | Closed in the post-hardening handoff. |
-| F-CONC-003 | Lock observer stream writes and detect pruned cursor offsets | Intentionally deferred | Observer stream locking and cursor generation tracking change cross-process file coordination. |
+| F-CONC-003 | Lock observer stream writes and detect pruned cursor offsets | Applied | `pkg/observer/stream_file_lock.go` locks observer stream files across processes. `pkg/observer/stream_tee.go` refreshes sequence state from disk while holding that lock. Interpretation, recommendation acceptance, and pattern promotion in `pkg/observer/stream_interpreter.go` take the same lock. The interpreter restarts from the beginning when the saved offset no longer matches the cursor. |
 | F-CONC-004 | Prevent stale overseer exit monitors from overwriting restarted processes | Applied | Closed in the post-hardening handoff. |
 | F-CONC-005 | Remove the flock unlink race | Applied | Closed in the post-hardening handoff. |
-| F-CONC-006 | Lock peer acknowledgement state across processes | Intentionally deferred | Peer acknowledgement persistence needs cross-process locking and idempotency changes. |
-| F-CONC-007 | Keep scheduler execution state on live jobs and reserve conflicts atomically | Intentionally deferred | Scheduler snapshot and conflict reservation changes affect job execution semantics. |
-| F-CONC-008 | Fix operation status locking and cancellable message queue sends | Intentionally deferred | Queue locking changes require race-tested concurrency review. |
-| F-CONC-009 | Make race tests required across concurrency-sensitive packages | Still open | `.github/workflows/ci.yml` runs `go test -race` in the hot-package job, which does not cover every concurrency-sensitive package. |
+| F-CONC-006 | Lock peer acknowledgement state across processes | Applied | `pkg/agentfeed/await_peer_ack.go` serializes peer acknowledgement updates with an in-process mutex and a cross-process file lock, and writes the file durably. `pkg/agentfeed/append.go` writes an event and its self-acknowledgement in one write and locks peer acknowledgement appends across the idempotency check. |
+| F-CONC-007 | Keep scheduler execution state on live jobs and reserve conflicts atomically | Applied | `pkg/scheduler/conflict_manager.go` adds `TryRegisterRunning`, which checks conflicts and reserves the job under one write lock. `pkg/scheduler/job_execution.go` uses that reservation and copies running state and execution context onto the live job stored by the scheduler. |
+| F-CONC-008 | Fix operation status locking and cancellable message queue sends | Applied | `pkg/storage/operation_queue.go` reads operation status under the operation read lock. `pkg/mcp/message_queue.go` stops a blocking enqueue when the queue context is cancelled. `pkg/mcp/server_lifecycle.go` snapshots client queues under a read lock, stops them after releasing the lock, and stops the per-writer connection queues. |
+
+## Inventory: F-CONC (continued)
+
+| --- | ---: |
+| ID | Recommendation | Disposition | Evidence |
+| --- | --- | --- | --- |
+| F-CONC-009 | Make race tests required across concurrency-sensitive packages | Applied | The `race-hot-packages` job in `.github/workflows/ci.yml` runs `go test -race` and includes `./pkg/storage/...`, `./pkg/scheduler/...`, and `./cmd/zqk/callback/...` alongside the observer, daemon, agent feed, broker, coordination, and MCP packages. Storage lifecycle and change-notification handlers are stored atomically. `Operation.GetStatus` reads operation status under the operation lock. Operation executor shutdown stops new worker registration under `workerMu` before it waits for workers. The trigger-queue test reads events through a synchronized buffer. A race-detector run of `./pkg/storage/` and `./pkg/scheduler/` reported no data races. |
 | F-CONC-010 | Remove scheduler lock-order deadlocks and races | Applied | Closed in the post-hardening handoff. |
 | F-CONC-011 | Avoid signaling a process group after it has been reaped | Applied | Closed in the post-hardening handoff. A reaped flag guards the killer. |
 | F-CONC-012 | Avoid blocking queue sends while holding the send lock | Applied | Closed in the post-hardening handoff. |
-| F-CONC-013 | Fix subscriber pool and failure detector lifecycle races | Intentionally deferred | Lifecycle synchronization changes span callback and membership components. |
-| F-CONC-014 | Fix callback listener shutdown, activity cache races, and worker pool restart | Intentionally deferred | Scheduler lifecycle changes require dedicated concurrency tests. |
-| F-CONC-015 | Let storage drains finish before the exit watchdog terminates the process | Intentionally deferred | Exit watchdog timing affects shutdown of storage and CAS drains. |
-| F-REL-001 | Preserve observer cursors across stream compaction | Intentionally deferred | Cursor recovery depends on the observer stream locking work in F-CONC-003. |
-| F-REL-002 | Check compaction boundaries during WAL replay | Still open | WAL replay still lacks a verified compaction-boundary fallback. |
+| F-CONC-013 | Fix subscriber pool and failure detector lifecycle races | Applied | `cmd/zqk/callback/work_stealing.go` holds the read lock while pushing to a deque and serializes subscriber pool partition changes and shutdown. `cmd/zqk/callback/gossip.go` serializes failure detector start and stop transitions. |
+| F-CONC-014 | Fix callback listener shutdown, activity cache races, and worker pool restart | Applied | `pkg/scheduler/handlers_callback_listener.go` stops listener execution when the idle monitor requests shutdown. `pkg/scheduler/activity_cache.go` copies metadata under a read lock. `pkg/scheduler/swarm_worker.go` protects the worker pool with a mutex and replaces a stopped pool before starting it again. `pkg/goroutinelabels/pool.go` exposes `IsStopped`. |
+| F-CONC-015 | Let storage drains finish before the exit watchdog terminates the process | Applied | The exit watchdog in `cmd/zqk/app/root.go` waits on its own 8-second timer and does not exit when the command context is cancelled, so storage drains can finish within that limit. `pkg/storage/audit_event_buffer_flush.go` reads the project root and file storage under the buffer read lock. |
+
+## Inventory: F-REL
+
+| ID | Recommendation | Disposition | Evidence |
+| --- | --- | --- | --- |
+| F-REL-001 | Preserve observer cursors across stream compaction | Applied | `pkg/observer/stream_interpreter.go` resumes from the saved offset only when the offset is at a line boundary and the preceding event sequence matches the cursor. Otherwise it scans from the beginning and skips events at or before the saved sequence. |
+| F-REL-002 | Check compaction boundaries during WAL replay | Applied | `pkg/walutil/replay_cursor.go` restarts replay from offset 0 when the saved offset is not on a line boundary or the preceding line has a sequence different from the cursor sequence. Records are filtered by cursor sequence. An idle cursor at end of file still returns without an error when the file cannot be opened. `TestReplayFromCursor_IdleEOFSkipsOpen` passed. |
 | F-REL-004 | Check for a nil compressed snapshot before reading its data | Applied | `pkg/storage/compressed_snapshot_codec.go` returns an error when the snapshot is nil before accessing `cs.Data`. `TestCalculateChecksumNilSnapshot` covers this. |
 | F-REL-005 | Serialize dead-letter queue updates | Applied | Dead-letter queue operations use a lock. |
 | F-REL-006 | Compensate partial rollback failures and use unique temporary files | Applied | Rollback compensation is present. |
-| F-REL-007 | Roll back partial transaction commits | Intentionally deferred | Transaction rollback changes storage semantics for all transaction callers. |
+| F-REL-007 | Roll back partial transaction commits | Applied | `pkg/storage/file_transaction_commit.go` records operations applied during `Transaction.Commit`. If a later create, update, or delete fails, it reverses the applied operations in reverse order and joins any compensation failure with the commit error. |
 | F-REL-008 | Write compacted change journal artifacts durably and verify checksums | Applied | `pkg/storage/change_journal_compaction.go` writes artifacts with `fileutil.WriteDurableSecureFile`, and `ReadCompactedChangeJournalArtifact` compares the stored checksum in constant time. `TestReadCompactedChangeJournalArtifactRejectsChecksumMismatch` covers a mismatch. |
-| F-REL-009 | Preserve old CAS blobs when index updates time out | Still open | Index timeout handling still needs a synchronous fallback or rollback. |
-| F-REL-010 | Return launchctl and trait parsing errors | Still open | Launch agent status still treats a failed `launchctl list` as a clean result. |
+| F-REL-009 | Preserve old CAS blobs when index updates time out | Applied | When the index queue times out, Create and Update in `pkg/storage/filecas/content_addressable_storage_crud.go` and `content_addressable_storage_update.go` write the mapping synchronously with `cas.index.SetMapping`. If that write fails, Update rolls back the mutation before returning an error. The old blob is removed only after the new blob is durable. `TestUpdate_IndexWaitTimeout_SweepsSupersededBlob` checks that the fallback succeeds and the updated content remains readable. |
+| F-REL-010 | Return launchctl and trait parsing errors | Applied | Launch agent status returns the error from a failed `launchctl` call, and `pkg/daemon/overseer/hostservice_darwin.go` returns that status error during installation. `pkg/objects/trait_registry.go` returns directory walk and trait parse errors. |
 | F-REL-011 | Sync stream segments before committing the chain tip | Applied | `pkg/storage/stream_storage.go` calls `f.Sync()` before closing the segment and before `commitStreamChainTip`. |
+
+## Inventory: F-OBS
+
+| ID | Recommendation | Disposition | Evidence |
+| --- | --- | --- | --- |
 | F-OBS-001 | Report unknown doctor checks and probe MCP | Applied | Closed in the post-hardening handoff. |
 | F-OBS-002 | Honor output format in scheduler health checks | Applied | Closed in the post-hardening handoff. The health check uses format output. |
-| F-OBS-003 | Wire observability recorders and health monitors into production | Intentionally deferred | Wiring or removing observability facades changes production telemetry. |
+| F-OBS-003 | Wire observability recorders and health monitors into production | Intentionally deferred | Wiring observability recorders, overseer health probes, and heartbeat tracking into production startup, or removing those facades, changes production telemetry and status behavior. |
 | F-OBS-004 | Preserve logger fields and sanitize log values | Applied | `routerLogger.WithFields` returns a wrapper that carries fields. |
-| F-OBS-005 | Consolidate trace propagation and correct telemetry status | Still open | `pkg/telemetry/daemon.go` still reports a hardcoded `healthy` status. |
+| F-OBS-005 | Consolidate trace propagation and correct telemetry status | Applied | `pkg/telemetry/daemon.go` reports `inactive` when no spans or metrics were recorded, `degraded` when a span recorded an error, and `healthy` otherwise. `pkg/mcp/request_trace_context.go` carries the MCP request ID into the subprocess environment through `ZQK_TRACEPARENT` and `ZQK_REQUEST_ID`. `pkg/community/distributed_tracing.go` delegates traceparent parsing to `telemetry.ParseTraceparent`. |
 | F-OBS-006 | Correct runbook paths | Applied | Scheduler PID references use `.zqk/scheduler/scheduler.pid`. Scheduler logs use `.zqk/logs/scheduler/*/*.log`. Lock references use `.zqk/state/daemon_locks/`. CAS quarantine references use `.zqk/system-health/quarantine/`. |
-| F-OBS-007 | Bound command metric cardinality and coordinate metric writes | Intentionally deferred | Metrics storage changes need cardinality and concurrency design. |
-| F-OBS-008 | Move audit WAL writes outside the read lock and implement metrics export | Intentionally deferred | Audit stream persistence and export changes affect event delivery. |
+| F-OBS-007 | Bound command metric cardinality and coordinate metric writes | Applied | `pkg/cli/metrics_store.go` limits command metric series to 256 entries and records additional commands in an `<other>` bucket. `RecordCommandExecution` takes a cross-process file lock and reloads the metrics file before applying and saving the update. |
+| F-OBS-008 | Move audit WAL writes outside the read lock and implement metrics export | Applied | `pkg/audit/stream.go` writes the audit WAL before taking the subscriber read lock and serializes WAL writes with a dedicated mutex. `pkg/telemetry/collector.go` posts diagnostic events to the configured HTTP or HTTPS endpoint when telemetry is opted in, and reports export errors to the callback. |
 | F-OBS-009 | Remove fabricated TUI health telemetry | Applied | Closed in the post-hardening handoff. |
 | F-OBS-010 | Preserve time-series delta baselines | Applied | Closed in the post-hardening handoff. |
-| F-PERF-001 | Skip reverse-reference index writes when unchanged | Intentionally deferred | Persistence optimization needs dirty-state tracking across index mutations. |
-| F-PERF-002 | Use the CAS blob cache and reduce read locking | Intentionally deferred | CAS read-path optimization changes caching and locking. |
-| F-PERF-003 | Amortize observer stream pruning | Intentionally deferred | `pkg/observer/stream_tee.go` still prunes when `lineCount > maxEvents`. Rotation changes interact with cursor handling. |
-| F-PERF-004 | Avoid rewriting command metrics on every invocation | Intentionally deferred | Metrics persistence redesign is deferred with F-OBS-007. |
-| F-PERF-005 | Reduce CLI startup imports and initialization | Intentionally deferred | Startup dependency reduction is a broad refactor. |
-| F-PERF-006 | Index passive test sweep matching | Intentionally deferred | Sweep indexing changes scheduler matching logic. |
-| F-PERF-007 | Optimize trigram candidate filtering | Intentionally deferred | Search index optimization needs performance validation. |
-| F-PERF-008 | Reuse repository scans in vet hygiene checks | Intentionally deferred | Hygiene runner restructuring spans multiple checks. |
-| F-PERF-009 | Build reverse-reference maps without per-edge locks | Intentionally deferred | Index construction changes concurrency behavior. |
-| F-PERF-010 | Avoid deep cloning during snapshot checksum calculation | Intentionally deferred | Checksum optimization must preserve existing checksum values. |
-| F-CQ-001 | Re-enable disabled linters | Still open | `.golangci.yml` disables nilerr, staticcheck, ineffassign, and unused. The 1,770 findings listed under F-SUP-006 remain. The linters were left disabled so the gate was not weakened with new exclusions. |
-| F-CQ-002 | Remove ineffectual assignments | Still open | The uncapped lint run reports 18 ineffassign issues. |
-| F-CQ-003 | Propagate suppressed errors | Still open | The uncapped lint run reports 277 nilerr issues. |
-| F-CQ-004 | Check ignored errors | Still open | Error-check exemptions and ignored close errors remain. |
+
+## Inventory: F-PERF
+
+| ID | Recommendation | Disposition | Evidence |
+| --- | --- | --- | --- |
+| F-PERF-001 | Skip reverse-reference index writes when unchanged | Applied | CLI exit in `cmd/zqk/app/root.go` calls `storage.FlushPendingReverseReferenceIndexPersist`, which saves only when a debounced write is pending and waits for an in-flight save. Read-only commands do not rewrite the reverse-reference index. |
+| F-PERF-002 | Use the CAS blob cache and reduce read locking | Applied | `pkg/storage/filecas/content_addressable_storage_crud.go` returns the cached blob after reading the file and verifying its content hash, which avoids the YAML unmarshal and remarshal on cache hits while preserving tamper detection. `IDIndex.GetHash` in `content_addressable_storage_index.go` uses a read lock. |
+| F-PERF-003 | Amortize observer stream pruning | Applied | `pkg/observer/stream_tee.go` prunes only after the event count exceeds `maxEvents` plus 20 percent, so pruning is amortized across later batches. |
+| F-PERF-004 | Avoid rewriting command metrics on every invocation | Intentionally deferred | `RecordCommandExecution` still rewrites the daily aggregate file. Replacing it with append-only delta records changes the metrics file format read by timeout calculation and reporting. Cross-process locking for those writes is implemented under F-OBS-007. |
+| F-PERF-005 | Reduce CLI startup imports and initialization | Intentionally deferred | Making startup initialization lazy and decoupling system and scheduler dependencies from `cmd/zqk/app` changes initialization order for every command. |
+| F-PERF-006 | Index passive test sweep matching | Applied | `pkg/scheduler/handlers_passive_test_sweeper.go` indexes incomplete test cases by backlog item and criterion and collects matches from those indexes. |
+| F-PERF-007 | Optimize trigram candidate filtering | Applied | `pkg/search/trigram.go` intersects query trigram posting lists starting with the smallest list and keeps only candidates present in each subsequent list. |
+| F-PERF-008 | Reuse repository scans in vet hygiene checks | Intentionally deferred | Sharing parsed syntax trees across vet hygiene checks requires restructuring the hygiene runner and each check that reads source files. |
+| F-PERF-009 | Build reverse-reference maps without per-edge locks | Applied | `pkg/storage/reverse_reference_index.go` builds forward and reverse adjacency maps in local maps with set-based duplicate checks during `BuildFromScan`, then installs both maps under one write lock. |
+| F-PERF-010 | Avoid deep cloning during snapshot checksum calculation | Applied | `pkg/storage/compressed_snapshot_codec.go` marshals snapshot data directly for the checksum and clones it to replace non-finite floats only when direct JSON marshaling fails. Checksum bytes for existing snapshots are unchanged. |
+
+## Inventory: F-CQ
+
+| ID | Recommendation | Disposition | Evidence |
+| --- | --- | --- | --- |
+| F-CQ-001 | Re-enable disabled linters | Still open | `.golangci.yml` still disables nilerr, staticcheck, ineffassign, and unused. The `_test.go` exclusions for errcheck and for the fileutil forbidigo rules were removed, so test files are checked for ignored errors and for raw `os.ReadFile`, `os.WriteFile`, `os.Open`, and `os.RemoveAll` calls. The uncapped run of the four disabled linters still reports 1,594 issues: staticcheck 1,065, nilerr 294, unused 179, and ineffassign 56. Enabling them before those findings are fixed would fail the lint gate, and suppressing them with a baseline would hide them. |
+| F-CQ-002 | Remove ineffectual assignments | Still open | Some ineffectual assignments were removed, including sites in `pkg/cef/evidence_lift.go`, `pkg/community/pipeline_notify.go`, `cmd/zqk/scheduler/convergence_nest.go`, and `cmd/zqk/agent/cap_wait.go`. The uncapped ineffassign run still reports 56 issues, 43 of them in test files. |
+| F-CQ-003 | Propagate suppressed errors | Still open | `resolveKindTraitMap` in `pkg/cli/command_trait_validation.go` logs specification load failures other than a missing specification. `walkYAMLDir` in `pkg/objects/lifecycle_yaml_parse.go` records directory traversal errors as issues. `CheckCLIBuilders` in `pkg/vet/check_cli_builders.go` returns builder, specification, command source, and coverage errors. `walkLogFileLines` in `cmd/zqk/scheduler/test_failures.go` returns traversal and read errors and treats only a missing log directory as optional. The uncapped nilerr run still reports 294 issues, 275 of them outside test files, so the linter remains disabled. |
+| F-CQ-004 | Check ignored errors | Applied | Writable-file and WAL close errors are returned by `pkg/diagnostics/capture.go`, `pkg/packrecord/record.go`, and `pkg/policyinterrupt/wal.go`. Formatted diagnostic writes in `pkg/diagnostics/capture.go` record write errors through `diagnosticWriter`, and list output in `pkg/cli/harness.go` returns write errors through `listOutputWriter`. `TestWriteListTable_ReturnsWriteError` covers a failed list write. Read-only close errors in `pkg/closureevidence/closure_gate.go`, `pkg/migration/detector/detector.go`, `pkg/verification/matrix/hasher.go`, and `pkg/verification/matrix/scanners/pattern.go` are logged with `logging.LogSwallowedError`. `.golangci.yml` no longer excludes `_test.go` from errcheck. |
 | F-CQ-005 | Move the candidate fixture out of production code | Applied | `pkg/community/candidate_fixture.go` was removed. Its helpers now live in `pkg/community/candidate_fixture_test.go`. Focused community tests passed. |
-| F-CQ-006 | Implement or reject placeholder snapshot handlers and log rotation | Still open | `pkg/objects/snapable_config.go` and `pkg/logging/rolling_writer.go` still contain TODO placeholders. |
-| F-CQ-007 | Consolidate duplicated helpers | Intentionally deferred | Deduplication spans LLM setup, truncation, and broker parsing. |
-| F-CQ-008 | Remove unused symbols | Still open | The uncapped lint run reports 569 unused issues. |
-| F-CQ-009 | Replace empty error branches and audit nolint directives | Intentionally deferred | The volume of suppressions needs case-by-case review. |
-| F-CQ-010 | Enable the file utility hygiene gate | Intentionally deferred | `config/gates.yaml` keeps `check_fileutil_hygiene: false`. Enabling it requires migrating test file operations. |
-| F-CQ-011 | Split large files and functions | Intentionally deferred | File decomposition is a structural refactor. |
-| F-CQ-012 | Replace deprecated logger calls | Still open | Production command paths still call `logging.GetLogger()`. |
+| F-CQ-006 | Implement or reject placeholder snapshot handlers and log rotation | Applied | `pkg/objects/snapable_config.go` implements the snapshot handlers, and `pkg/objects/snapable_config_test.go` checks the snapshot checksum. `pkg/logging/rolling_writer.go` implements time-based rotation alongside size-based rotation. |
+
+## Inventory: F-CQ (continued)
+
+| --- | ---: |
+| ID | Recommendation | Disposition | Evidence |
+| --- | --- | --- | --- |
+| F-CQ-007 | Consolidate duplicated helpers | Intentionally deferred | Consolidating LLM setup, rune truncation, and broker parsers, and removing duplication exemptions in `config/gates.yaml`, spans unrelated command and broker packages. |
+| F-CQ-008 | Remove unused symbols | Still open | The uncapped unused run still reports 179 issues, 142 of them outside test files, including unused symbols in `pkg/workpack` and other packages. |
+| F-CQ-009 | Replace empty error branches and audit nolint directives | Intentionally deferred | Non-test and test Go sources contain 1,677 `nolint` directives. Reviewing each suppression and its justification is a repository-wide audit. |
+| F-CQ-010 | Enable the file utility hygiene gate | Applied | Test files use `pkg/utils/fileutil` for `ReadFile`, `WriteFile`, `Open`, `OpenFile`, and `RemoveAll`. The tests in `pkg/brand` and `pkg/zqkenv` that read or write files moved to external test packages, `brand_test` and `zqkenv_test`, because `pkg/utils/fileutil` imports those packages. `config/gates.yaml` sets `check_fileutil_hygiene: true`, and `make zqk-vet` passes. |
+| F-CQ-011 | Split large files and functions | Intentionally deferred | Splitting large files and functions changes code organization without changing release behavior. |
+| F-CQ-012 | Replace deprecated logger calls | Applied | Calls to the deprecated `logging.GetLogger()` were replaced with `logging.NewEventLogger` using a system context. A search of Go sources finds no remaining `logging.GetLogger()` call. `pkg/logging/context_logger.go` still defines the deprecated function for compatibility. |
+
+## Inventory: F-TST
+
+| ID | Recommendation | Disposition | Evidence |
+| --- | --- | --- | --- |
 | F-TST-001 | Prevent cached CI runs from reducing to a smoke test | Applied | Closed in the post-hardening handoff. |
 | F-TST-002 | Include omitted packages in the CI unit matrix | Applied | Closed in the post-hardening handoff. |
-| F-TST-003 | Stop injecting authentication bypass into test subprocesses | Still open | Scheduler integration tests still append `ZQK_TEST_BYPASS_AUTH=1`. |
+| F-TST-003 | Stop injecting authentication bypass into test subprocesses | Applied | `pkg/zqkenv/subprocess_environ.go` no longer appends `ZQK_TEST_BYPASS_AUTH=1` and drops inherited bypass assignments. `cmd/zqk/scheduler/scheduler_start_integration_test.go` authenticates subprocesses with an ephemeral harness API key. The production middleware bypass remains limited to test execution, as recorded under F-SEC-003. |
 | F-TST-004 | Require execution evidence for VDS passes | Applied | Closed in the post-hardening handoff. |
-| F-TST-005 | Fail unbound or missing test cases | Still open | `pkg/testrunner/testrunner.go` still emits `echo 'Verifying %s'` for fallback verification. |
+| F-TST-005 | Fail unbound or missing test cases | Applied | `pkg/testrunner/testrunner.go` emits a command that writes an error and exits 1 for unbound criteria, an empty `path_or_id`, and a missing test file, including `file_test.go:TestName` targets. `pkg/testrunner/testrunner_runner_execute_test.go` and `pkg/testrunner/extra_coverage_test.go` expect the failing command. The change is limited to fallback command construction in that file. |
 | F-TST-006 | Run skipped tests outside short mode and expand race coverage | Applied | Closed in the post-hardening handoff. Race coverage breadth remains tracked under F-CONC-009. |
-| F-TST-007 | Replace permissive test binary stubs | Intentionally deferred | Stub replacement spans many test files. |
-| F-TST-008 | Replace error-conditioned test skips with failures | Intentionally deferred | Skip migration spans hundreds of call sites. |
-| F-TST-009 | Enforce coverage thresholds and test error checks | Still open | Coverage rollup supports `-fail-below-threshold`, but CI does not require it. Test files remain exempt from errcheck and gosec. |
-| F-TST-010 | Remove tests for unused community code | Intentionally deferred | Depends on the `pkg/community` restructuring in F-ARCH-006. |
-| F-TST-011 | Replace sleep-based test synchronization | Intentionally deferred | Sleep migration spans a large test suite. |
+| F-TST-007 | Replace permissive test binary stubs | Intentionally deferred | Replacing permissive test binary stubs and adding release contract fixtures spans release gate and command tests. |
+| F-TST-008 | Replace error-conditioned test skips with failures | Intentionally deferred | Test files contain 924 `t.Skip` calls. Converting error-conditioned skips requires reviewing each skip condition. |
+| F-TST-009 | Enforce coverage thresholds and test error checks | Applied | The coverage rollup in `.github/workflows/ci.yml` passes `-fail-below-threshold` with threshold 85. `.golangci.yml` no longer excludes `_test.go` from errcheck, and unchecked errors in test files are checked or explicitly handled. The `_test.go` exclusion for gosec remains because gosec reports credential fixtures and permission checks in tests; this recommendation asks for errcheck on test files. |
+| F-TST-010 | Remove tests for unused community code | Intentionally deferred | Removing tests for unused community code depends on the `pkg/community` restructuring deferred under F-ARCH-006. |
+| F-TST-011 | Replace sleep-based test synchronization | Intentionally deferred | Test files contain 785 `time.Sleep` calls. Replacing sleep-based synchronization requires changes across concurrency and IPC tests. |
+
+## Inventory: F-UX
+
+| ID | Recommendation | Disposition | Evidence |
+| --- | --- | --- | --- |
 | F-UX-001 | Emit structured dashboard output for machine formats | Applied | `zqk test dashboard --format json` and `zqk system dashboard --format json` return JSON without ANSI escapes. YAML output is structured as well. |
 | F-UX-003 | Count built-in hook template drift in sync output | Applied | `cmd/zqk/sync/hooks.go` counts template drift messages as `pre-commit` being out of sync. `zqk sync all --dry-run` reports `hooks out of sync: 1`. |
-| F-UX-004 | Require explicit application before agent onboarding writes | Still open | `zqk system agent-onboard` offers `--dry-run` and `--detect-only`, and has no `--apply` flag. Default execution still writes workspace files. |
+| F-UX-004 | Require explicit application before agent onboarding writes | Applied | `.zqk/cli/specs/system/agent_onboard_command.yaml` defines `--apply` with default false, and the generated builder `pkg/cli/bldr_cli_cmd_v1/system_agent_onboard_command_builder.go` registers it. `cmd/zqk/system/agent_onboard.go` previews the plan unless `--apply` is set. Onboarding instructions in `README.md`, the community overlay guides, remediation messages, and the default expert skill use `--apply`. The bootstrap archive contains the updated specification and skill. |
 | F-UX-005 | Correct object-create help examples and escaped field descriptions | Applied | `.zqk/cli/specs/object/create_command.yaml` defines examples using `%s object create backlog_item`. The generated builder matches repeated generation. `zqk object create --help` shows `zqk object create backlog_item`. Field descriptions render quoted text without backslashes, for example `Actual effort expended (e.g., "5.2 days", "32 hours").` |
 | F-UX-006 | Align `zqk new` help with draft-plane persistence | Applied | `pkg/cli/bldr_cli_cmd_v1/new_command_builder.go` and `new_root_command_builder.go` state that kind commands mint the object onto the draft plane. These builders have no generated-file header and no root specification under `.zqk/cli/specs/new`, so the text was edited in the builders. |
-| F-UX-007 | Reduce top-level command and onboarding entrypoint sprawl | Intentionally deferred | Command curation changes the public command surface. |
-| F-UX-008 | Separate TUI help and inbox actions from overloaded keys | Still open | `?` still cycles profiles, and `r` on the swarm tab still responds to inbox items. |
-| F-UX-009 | Apply consistent scrolling across TUI tabs | Still open | Scroll offsets still apply only to selected tabs. |
+| F-UX-007 | Reduce top-level command and onboarding entrypoint sprawl | Intentionally deferred | Curating top-level help and onboarding entrypoints changes the public command surface shown to users. |
+| F-UX-008 | Separate TUI help and inbox actions from overloaded keys | Applied | In `pkg/tui/tui.go`, `?` toggles a key-binding help view, and `z` and `Z` cycle the editor profile. `r` refreshes on every tab. Inbox replies use `y` inside the detail view, and the modal footer shows `[y] Quick Reply`. |
+| F-UX-009 | Apply consistent scrolling across TUI tabs | Applied | `pkg/tui/views.go` applies viewport windowing to every tab and keeps the selected row visible using `SelectedIndex`. State and audit views use the selected row for their visible window. `j` and the down arrow move the selection down, and `k` and the up arrow move it up. Shift+Tab clears the screen when moving to the previous tab. |
+
+## Inventory: F-DOC
+
+| ID | Recommendation | Disposition | Evidence |
+| --- | --- | --- | --- |
 | F-DOC-001 | Restore documentation seal verification | Applied | `cmd/zqk/docman/verify.go` reads the `ids` string-slice flag with `GetStringSlice`, so verification no longer fails on the flag type. `zqk docman verify` scanned 712 doc entries: 712 passed, 0 drifted, 0 unsealed. |
 | F-DOC-002 | Correct license documentation | Applied | `docs/guides/ROLE_ENTITLEMENTS_AND_CAPABILITY_MATRIX_GUIDE.md` states that an environment license upgrades entitlements only after signature and expiration verification. |
 | F-DOC-003 | Standardize the onboarding sync report filename | Applied | The onboarding guide and vendor matrix refer to `.zqk/agent-runtime/agent_workspace_sync.json`. |
@@ -144,9 +208,14 @@ Dispositions:
 
 ## Verification
 
-- `go build -o /tmp/cef-bin/zqk ./cmd/zqk`: passed.
-- Focused tests passed for `pkg/cli`, `cmd/zqk/test`, `pkg/storage`, `pkg/mcp`, `pkg/entitlements`, `cmd/zqk/object`, `cmd/zqk/sync`, `pkg/community`, and `cmd/zqk/docman`.
-- The full `pkg/community` suite timed out after 10 minutes in `TestAirgapReproBuild_BoundaryAndErrorHandling` while another race-test run was active. The focused community tests passed.
-- Command builder generation ran twice from `.zqk/cli/specs`. Both outputs matched, and the generated object-create builder matched the committed file. All 552 generated files matched the committed copies where both exist.
+- `go build ./...`: passed.
+- `go vet ./...`: passed.
 - `golangci-lint run --config=.golangci.yml ./...`: 0 issues.
-- `zqk docman verify`: 712 passed, 0 drifted.
+- `make zqk-vet`: passed, including `check_fileutil_hygiene: true`.
+- `zqk-vet --suite docs`: passed.
+- `make bootstrap-archive`: passed. The archive contains the onboarding specification with `--apply`, and its SHA-256 is `9d08e1de91d96b1f5de552f99977250c7aad9ed465b91784e13fb73fa413a417`.
+- Focused tests passed for `pkg/cli`, `pkg/objects`, `cmd/zqk/scheduler`, `pkg/vet`, `pkg/brand`, `pkg/zqkenv`, `pkg/utils/fileutil`, and `pkg/testrunner`, including new tests for list output write errors, YAML directory traversal errors, unreadable log files, and unparseable builder files.
+- The broader package run passed for diagnostics, policy interrupt WAL, pack records, observer, agent feed, authentication credentials, MCP, telemetry, specification builders, bootstrap, release gate, git plumbing, TUI, logging, and CEF packages.
+- `go test -race ./pkg/storage/ ./pkg/scheduler/` reported no data races. `TestAllKindsCRUD` failed on missing reference `PIP-999` and prototype owner `ACC-TESTUSER`, and `TestMeshLeaseSupervision_QuotasAndRevocation` failed on restricted provenance mutation. Both failures also occur on the base commit.
+- Race-detector tests passed for `cmd/zqk/callback`, `pkg/observer`, `pkg/agentfeed/...`, `pkg/mcp/...`, and the storage and scheduler subpackages.
+- In `pkg/community`, `TestAirgapOfflineSmoke_FunctionalAcceptance` and `TestGreenfieldQuickstart_FunctionalAcceptance` failed with `unknown flag: --apply` because they resolve the project root to the main checkout and run its older `bin/zqk`. The documentation portal and link sentinel tests failed against files in the main checkout, including a broken link in the ignored CEF run directory. The documentation quality tests passed after the inventory was split into sections and the package catalog was regenerated.

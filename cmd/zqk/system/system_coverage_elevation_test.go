@@ -284,8 +284,12 @@ func TestSystemWhoami_ExecutionWithContext(t *testing.T) {
 	testkit.RegisterTempProjectTeardown(t, tmpDir, nil)
 	t.Setenv("ZQK_PROJECT_ROOT", tmpDir)
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
-	zqkenv.ProjectRoot().Set(tmpDir)
-	zqkenv.TestRoot().Set(tmpDir)
+	if err := zqkenv.ProjectRoot().Set(tmpDir); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if err := zqkenv.TestRoot().Set(tmpDir); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	cmd := NewWhoamiCmd()
 	cmd.SetContext(context.Background())
@@ -304,7 +308,9 @@ func TestSystemDiskUsage_Execution(t *testing.T) {
 
 	t.Setenv("ZQK_PROJECT_ROOT", tmpDir)
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
-	zqkenv.ProjectRoot().Set(tmpDir)
+	if err := zqkenv.ProjectRoot().Set(tmpDir); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	cmd := NewDiskUsageCmd()
 	_, err := executeSystemSubcmd(t, cmd)

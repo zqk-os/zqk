@@ -244,9 +244,12 @@ func TestDocmanVerify_SpecificIDsAndMissingTarget(t *testing.T) {
 
 func TestDocmanContext_FlagResolution(t *testing.T) {
 	cmd := NewRegisterCmd()
-	cmd.Flags().Set("context", "debug")
-	cmd.Flags().Set("shipped-only", "true")
-	cmd.Flags().Set("subtrees", "docs/architecture,docs/onboarding")
+	if err := cmd.Flags().Set("shipped-only", "true"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if err := cmd.Flags().Set("subtrees", "docs/architecture,docs/onboarding"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	subtrees, shipped, err := resolveSubtreesAndShipped(cmd)
 	if err != nil {

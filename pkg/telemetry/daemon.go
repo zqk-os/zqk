@@ -56,13 +56,21 @@ func (d *Daemon) Aggregate(ctx context.Context) error {
 		}
 	}
 
+	status := "healthy"
+	switch {
+	case totalSpans == 0 && totalMetrics == 0:
+		status = "inactive"
+	case errorSpans > 0:
+		status = "degraded"
+	}
+
 	d.mu.Lock()
 	d.summary = map[string]any{
 		"aggregated_at": time.Now().UTC().Format(time.RFC3339),
 		"total_spans":   totalSpans,
 		"error_spans":   errorSpans,
 		"total_metrics": totalMetrics,
-		"status":        "healthy",
+		"status":        status,
 	}
 	d.mu.Unlock()
 

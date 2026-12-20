@@ -21,7 +21,11 @@ func TestAgentOnboard_SeedsVDSProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)
@@ -34,7 +38,7 @@ func TestAgentOnboard_SeedsVDSProfile(t *testing.T) {
 	}
 
 	cmd := NewAgentOnboardCmd()
-	cmd.SetArgs([]string{"--headless", "--skip-seat", "--format", "json"})
+	cmd.SetArgs([]string{"--apply", "--headless", "--skip-seat", "--format", "json"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("agent-onboard failed: %v", err)
 	}

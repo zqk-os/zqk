@@ -185,7 +185,7 @@ func (g *GraphObjectStorage) executeListQuery(ctx context.Context, query string,
 	queryResult, err := g.conn.ExecuteQuery(ctx, cypherQuery)
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.executeListQuery", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.executeListQuery", err).Log()
 		}
 		return nil, errfmt.Newf(ConstStreamFailedToExecuteQuery).Wrap(err)
 	}
@@ -382,7 +382,7 @@ func (g *GraphObjectStorage) Query(ctx context.Context, secCtx *pkgctx.SecurityC
 
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.Query ExecuteQuery", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.Query ExecuteQuery", err).Log()
 		}
 		return nil, errfmt.Newf(ConstStreamFailedToExecuteQuery).Wrap(err)
 	}

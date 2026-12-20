@@ -465,14 +465,14 @@ func TestCycle229_TestRunner_ResolveAndBuildCommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveInvocations empty failed: %v", err)
 	}
-	if len(invsEmpty) != 1 || invsEmpty[0].Command != "echo 'Verifying CRIT-DEFAULT'" {
-		t.Fatalf("expected default echo command, got %+v", invsEmpty)
+	if len(invsEmpty) != 1 || !strings.Contains(invsEmpty[0].Command, "unbound test case for CRIT-DEFAULT") || !strings.Contains(invsEmpty[0].Command, "exit 1") {
+		t.Fatalf("expected unbound test case to fail, got %+v", invsEmpty)
 	}
 
 	// 4. buildDefaultCommand edge cases
 	cmdEmpty := buildDefaultCommand("", "CRIT-1", tempDir)
-	if cmdEmpty != "echo 'Checking CRIT-1'" {
-		t.Errorf("expected checking echo for empty path, got %s", cmdEmpty)
+	if !strings.Contains(cmdEmpty, "unbound test case for CRIT-1") || !strings.Contains(cmdEmpty, "exit 1") {
+		t.Errorf("expected failing command for empty path, got %s", cmdEmpty)
 	}
 
 	// .go file (not _test.go)
@@ -542,8 +542,14 @@ func TestCycle229_TestRunner_ExecuteSubprocess(t *testing.T) {
 // TestCycle229_TestRunner_ExecuteSubprocess_InvalidShell exercises subprocess startup failure.
 func TestCycle229_TestRunner_ExecuteSubprocess_InvalidShell(t *testing.T) {
 	orig := zqkenv.OSShell().Get()
-	zqkenv.OSShell().Set("/nonexistent/bin/invalid_shell_c229")
-	defer zqkenv.OSShell().Set(orig)
+	if err := zqkenv.OSShell().Set("/nonexistent/bin/invalid_shell_c229"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	defer func() {
+		if err := zqkenv.OSShell().Set(orig); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	res := ExecuteSubprocess(context.Background(), CriterionInvocation{
 		CriterionID: "CRIT-FAIL-SHELL",

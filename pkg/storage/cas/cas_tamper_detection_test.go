@@ -27,7 +27,11 @@ func TestCAS_TamperDetection_HashMismatch(t *testing.T) {
 
 	// Create CAS instance
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, "test_audit_aggregation_metric", casQueue)
 
 	// Create an object
@@ -98,7 +102,11 @@ func TestCAS_TamperDetection_IndexTampering(t *testing.T) {
 
 	// Create CAS instance
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, "test_audit_aggregation_metric", casQueue)
 
 	// Create an object
@@ -169,7 +177,11 @@ func TestCAS_TamperDetection_FileDeletion(t *testing.T) {
 
 	// Create CAS instance
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, "test_audit_aggregation_metric", casQueue)
 
 	// Create an object
@@ -225,7 +237,11 @@ func TestCAS_TamperDetection_YAMLCorruption(t *testing.T) {
 
 	// Create CAS instance
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, "test_audit_aggregation_metric", casQueue)
 
 	// Create an object

@@ -90,7 +90,13 @@ func GetGlobalActivityCache() ActivityCacheInterface {
 
 // GetMetadata returns the cache metadata
 func (c *ActivityCache) GetMetadata() *ActivityCacheMetadata {
-	return c.metadata
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.metadata == nil {
+		return nil
+	}
+	copied := *c.metadata
+	return &copied
 }
 
 // Stop stops the activity cache writer goroutine (cleanup on scheduler shutdown).

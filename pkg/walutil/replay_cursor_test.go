@@ -128,7 +128,7 @@ func TestReplayFromCursor_IdleEOFSkipsOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(path, paths.FilePerm600) })
-	if f, err := os.Open(path); err == nil {
+	if f, err := fileutil.Open(path); err == nil {
 		_ = f.Close()
 		t.Skip("process can still open chmod-0 file (e.g. root); cannot prove Open was skipped")
 	}

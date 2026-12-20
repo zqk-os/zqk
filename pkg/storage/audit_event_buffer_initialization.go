@@ -44,7 +44,7 @@ func GetGlobalAuditEventBuffer() *AuditEventBuffer {
 		buf = globalBuffer
 		return nil
 	}); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ErrMsgLockGetGlobal, err), nil).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ErrMsgLockGetGlobal, err), nil).Log()
 	}
 	return buf
 }
@@ -58,7 +58,7 @@ func FlushGlobalAuditBufferForProjectRoot(projectRoot string) {
 		return
 	}
 	if err := buf.Flush(); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ErrMsgFlushFailRoot, projectRoot, err), nil).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ErrMsgFlushFailRoot, projectRoot, err), nil).Log()
 	}
 }
 
@@ -74,7 +74,7 @@ func TearDownGlobalAuditBufferForTestProjectRoot(projectRoot, resetRoot string, 
 		return nil
 	}
 	if err := buf.Flush(); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ErrMsgFlushFailRoot, projectRoot, err), nil).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ErrMsgFlushFailRoot, projectRoot, err), nil).Log()
 	}
 	if err := fileutil.MkdirAll(resetRoot, paths.DirPerm755); err != nil {
 		return err
@@ -176,7 +176,7 @@ func (b *AuditEventBuffer) SetEnabled(enabled bool) {
 		b.enabled = enabled
 		return nil
 	}); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ErrMsgLockSetEnabled, err), nil).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ErrMsgLockSetEnabled, err), nil).Log()
 	}
 }
 
@@ -187,7 +187,7 @@ func (b *AuditEventBuffer) IsEnabled() bool {
 		enabled = b.enabled
 		return nil
 	}); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ErrMsgLockIsEnabled, err), nil).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ErrMsgLockIsEnabled, err), nil).Log()
 	}
 	return enabled
 }
@@ -220,7 +220,7 @@ func (b *AuditEventBuffer) SetFlushErrorCallback(callback FlushErrorCallback) {
 		b.flushErrorCallback = callback
 		return nil
 	}); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ErrMsgLockSetFlushErr, err), nil).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ErrMsgLockSetFlushErr, err), nil).Log()
 	}
 }
 
@@ -231,7 +231,7 @@ func (b *AuditEventBuffer) SetFlushProgressChannel(ch chan FlushProgress) {
 		b.flushProgressChan = ch
 		return nil
 	}); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ErrMsgLockSetFlushCh, err), nil).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ErrMsgLockSetFlushCh, err), nil).Log()
 	}
 }
 
@@ -254,7 +254,7 @@ func (b *AuditEventBuffer) GetProjectRoot() string {
 		root = b.projectRoot
 		return nil
 	}); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ErrMsgLockGetProjRoot, err), nil).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ErrMsgLockGetProjRoot, err), nil).Log()
 	}
 	return root
 }

@@ -1,7 +1,7 @@
 package paths
 
 import (
-	"os"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"testing"
 )
@@ -9,11 +9,11 @@ import (
 func TestModuleRootFromPath_findsGoMod(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, goModFileName), []byte("module example.test\n"), FilePerm644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(root, goModFileName), []byte("module example.test\n"), FilePerm644); err != nil {
 		t.Fatal(err)
 	}
 	nested := filepath.Join(root, "pkg", "specbuilder", "profile_builders")
-	if err := os.MkdirAll(nested, DirPerm755); err != nil {
+	if err := fileutil.MkdirAll(nested, DirPerm755); err != nil {
 		t.Fatal(err)
 	}
 	got, err := ModuleRootFromPath(nested)
@@ -53,7 +53,7 @@ func TestModuleImportPath(t *testing.T) {
 
 go 1.22
 `
-	if err := os.WriteFile(filepath.Join(root, goModFileName), []byte(goMod), FilePerm644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(root, goModFileName), []byte(goMod), FilePerm644); err != nil {
 		t.Fatal(err)
 	}
 	got, err := ModuleImportPath(root)

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/safepath"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/verification/matrix"
@@ -184,7 +185,11 @@ func (s *PatternScanner) Run(ctx context.Context, repoRoot string, entry *matrix
 			Feedback:    fmt.Sprintf("Failed to open file: %v", err),
 		}, err
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
 
 	var findings []matrix.Finding
 	scanner := bufio.NewScanner(file)

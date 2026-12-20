@@ -1,7 +1,7 @@
 package community
 
 import (
-	"os"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"strings"
 	"testing"
 )
@@ -9,7 +9,7 @@ import (
 // TestContributingGuide_FunctionalAcceptance verifies that CONTRIBUTING.md exists,
 // covers knowledge kernel primacy, TDD requirements, and clean pre-commit verification gates (CRIT-1789705709989743000-87aa81ca).
 func TestContributingGuide_FunctionalAcceptance(t *testing.T) {
-	data, err := os.ReadFile("../../CONTRIBUTING.md")
+	data, err := fileutil.ReadFile("../../CONTRIBUTING.md")
 	if err != nil {
 		t.Fatalf("failed to read CONTRIBUTING.md: %v", err)
 	}
@@ -32,7 +32,7 @@ func TestContributingGuide_FunctionalAcceptance(t *testing.T) {
 // TestContributingGuide_BoundaryAndErrorHandling verifies non-empty guidelines and prerequisite details
 // (CRIT-1789705709989744000-d9f3e049).
 func TestContributingGuide_BoundaryAndErrorHandling(t *testing.T) {
-	data, err := os.ReadFile("../../CONTRIBUTING.md")
+	data, err := fileutil.ReadFile("../../CONTRIBUTING.md")
 	if err != nil {
 		t.Fatalf("failed to read CONTRIBUTING.md: %v", err)
 	}
@@ -49,7 +49,7 @@ func TestContributingGuide_BoundaryAndErrorHandling(t *testing.T) {
 // TestContributingGuide_IntegrationAndConformance verifies PR template reference and developer DCO / pull request process
 // (CRIT-1789705709989745000-3f87bc71).
 func TestContributingGuide_IntegrationAndConformance(t *testing.T) {
-	data, err := os.ReadFile("../../CONTRIBUTING.md")
+	data, err := fileutil.ReadFile("../../CONTRIBUTING.md")
 	if err != nil {
 		t.Fatalf("failed to read CONTRIBUTING.md: %v", err)
 	}

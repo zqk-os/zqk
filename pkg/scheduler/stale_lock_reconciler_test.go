@@ -251,7 +251,11 @@ func TestCleanStaleLocksByAge_PreservesActivelyHeldLocks(t *testing.T) {
 		t.Fatalf("NewFileLock: %v", err)
 	}
 	defer fl.Close()
-	defer fl.Unlock()
+	defer func() {
+		if err := fl.Unlock(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fl.Lock(); err != nil {
 		t.Fatalf("Lock: %v", err)

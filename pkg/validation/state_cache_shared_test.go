@@ -126,7 +126,9 @@ func TestValidationStateCache_Methods(t *testing.T) {
 
 	// Clear
 	c.Set(s1)
-	c.Clear()
+	if err := c.Clear(); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	if _, ok := c.Get("BLI-A"); ok {
 		t.Errorf("expected empty cache after Clear")
 	}

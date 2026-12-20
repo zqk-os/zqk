@@ -74,14 +74,14 @@ func TestParentProcessName(t *testing.T) {
 
 func TestIsParentZqk(t *testing.T) {
 	// Test env override
-	zqkenv.IsParentZqk().Set("1")
-	defer zqkenv.IsParentZqk().Unset()
+	_ = zqkenv.IsParentZqk().Set("1")
+	defer func() { _ = zqkenv.IsParentZqk().Unset() }()
 
 	if !IsParentZqk() {
 		t.Fatal("expected IsParentZqk to be true when env var is 1")
 	}
 
-	zqkenv.IsParentZqk().Unset()
+	_ = zqkenv.IsParentZqk().Unset()
 	_ = IsParentZqk()
 }
 

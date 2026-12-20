@@ -237,7 +237,7 @@ func (s *InvariantConcurrencySupervisor) Go(parent context.Context, holonID, nam
 	s.mu.Lock()
 	rt := s.rt[holonID]
 	if rt == nil {
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(context.Background()) //nolint:gosec // G118: cancellation function is stored on the owner and called during shutdown
 		rt = &holonRuntime{ctx: ctx, cancel: cancel}
 		s.rt[holonID] = rt
 	}

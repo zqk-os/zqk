@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"io"
 	"net/http"
 	"strings"
@@ -229,7 +230,7 @@ func (c *GeminiClient) GenerateStructuredCompletionWithOptions(ctx context.Conte
 
 	if response.Content == "" && len(response.ToolCalls) == 0 {
 		rawResp, _ := json.Marshal(result)
-		logging.FluentEvent(logging.GetLogger()).Error("Gemini returned empty content and empty tool calls!", errfmt.Errorf("Raw response: %s", string(rawResp))).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Gemini returned empty content and empty tool calls!", errfmt.Errorf("Raw response: %s", string(rawResp))).Log()
 	}
 
 	return response, nil

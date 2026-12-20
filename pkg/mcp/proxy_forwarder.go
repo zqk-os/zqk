@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"io"
 	"net"
 	"sync"
@@ -47,7 +48,7 @@ func (p *ProxyForwarder) GetProxyForwarderStats() (forwarded, reconnects, errors
 // NewProxyForwarder creates a new ProxyForwarder.
 func NewProxyForwarder(clientIn io.Reader, clientOut io.Writer, dialer BackendDialer, logger *logging.EventLogger) *ProxyForwarder {
 	if logger == nil {
-		logger = logging.GetLogger()
+		logger = logging.NewEventLogger(pkgctx.NewSystemContext())
 	}
 	return &ProxyForwarder{
 		clientIn:       bufio.NewReader(clientIn),

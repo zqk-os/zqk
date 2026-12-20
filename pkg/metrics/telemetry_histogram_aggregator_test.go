@@ -823,7 +823,11 @@ func TestSampler_DeepCoverage(t *testing.T) {
 
 	s, err := NewSampler(cfg, mock, agg)
 	require.NoError(t, err)
-	defer s.Stop()
+	defer func() {
+		if err := s.Stop(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	metricsrecording.EnterAllowRecording()
 	defer metricsrecording.LeaveAllowRecording()
@@ -861,7 +865,11 @@ func TestSamplerRegistry_CapacityAndAliasing(t *testing.T) {
 	// Test Unregister with ref count > 1
 	realSampler, err := NewSampler(DefaultSamplerConfig(), mock, NewScalarMetricAggregator(mock))
 	require.NoError(t, err)
-	defer realSampler.Stop()
+	defer func() {
+		if err := realSampler.Stop(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	key1 := reg.getSamplerKey("alias1", "f", "t")
 	key2 := reg.getSamplerKey("alias2", "f", "t")

@@ -5,8 +5,10 @@ import (
 	"io"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -115,16 +117,80 @@ func (f *RollingWriterFactory) createSizeBasedWriter(filePath string, policy Rol
 
 // createTimeBasedWriter creates a time-based rolling writer
 func (f *RollingWriterFactory) createTimeBasedWriter(filePath string, policy RollingPolicy) (RollingWriter, error) {
-	// Time-based rolling not yet implemented - fall back to size-based
-	// TODO: Implement time-based rotation
-	return f.createSizeBasedWriter(filePath, policy)
+	interval, err := rotationInterval(policy)
+	if err != nil {
+		return nil, err
+	}
+	base, err := f.createSizeBasedWriter(filePath, RollingPolicy{
+		MaxSize:  1 << 62,
+		MaxFiles: policy.MaxFiles,
+	})
+	if err != nil {
+		return nil, err
+	}
+	sizeWriter, ok := base.(*SizeBasedRollingWriter)
+	if !ok {
+		return nil, errfmt.Errorf("time-based rotation requires a size-based writer")
+	}
+	return &timeBasedRollingWriter{SizeBasedRollingWriter: sizeWriter, interval: interval, openedAt: time.Now()}, nil
 }
 
 // createSizeAndTimeWriter creates a combined size and time-based rolling writer
 func (f *RollingWriterFactory) createSizeAndTimeWriter(filePath string, policy RollingPolicy) (RollingWriter, error) {
-	// Combined strategy not yet implemented - fall back to size-based
-	// TODO: Implement combined size and time-based rotation
-	return f.createSizeBasedWriter(filePath, policy)
+	interval, err := rotationInterval(policy)
+	if err != nil {
+		return nil, err
+	}
+	base, err := f.createSizeBasedWriter(filePath, policy)
+	if err != nil {
+		return nil, err
+	}
+	sizeWriter, ok := base.(*SizeBasedRollingWriter)
+	if !ok {
+		return nil, errfmt.Errorf("combined rotation requires a size-based writer")
+	}
+	return &timeBasedRollingWriter{SizeBasedRollingWriter: sizeWriter, interval: interval, openedAt: time.Now()}, nil
+}
+
+func rotationInterval(policy RollingPolicy) (time.Duration, error) {
+	spec := strings.TrimSpace(policy.RotateEvery)
+	if spec == "" {
+		spec = strings.TrimSpace(policy.MaxAge)
+	}
+	if spec == "" {
+		return 24 * time.Hour, nil
+	}
+	if strings.HasSuffix(spec, "d") {
+		days, err := strconv.Atoi(strings.TrimSuffix(spec, "d"))
+		if err != nil || days <= 0 {
+			return 0, errfmt.Errorf("invalid rotation interval %q", spec)
+		}
+		return time.Duration(days) * 24 * time.Hour, nil
+	}
+	d, err := time.ParseDuration(spec)
+	if err != nil || d <= 0 {
+		return 0, errfmt.Errorf("invalid rotation interval %q", spec)
+	}
+	return d, nil
+}
+
+type timeBasedRollingWriter struct {
+	*SizeBasedRollingWriter
+	interval time.Duration
+	openedAt time.Time
+}
+
+func (w *timeBasedRollingWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	if w.currentFile != nil && w.currentSize > 0 && time.Now().Sub(w.openedAt) >= w.interval {
+		if err := w.rotateLocked(); err != nil {
+			w.mu.Unlock()
+			return 0, errfmt.Newf("failed to rotate log file by time").Wrap(err)
+		}
+		w.openedAt = time.Now()
+	}
+	w.mu.Unlock()
+	return w.SizeBasedRollingWriter.Write(p)
 }
 
 // simpleFileWriter is a simple file writer without rolling

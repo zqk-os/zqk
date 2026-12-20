@@ -42,8 +42,12 @@ func setupCycle120ProjectEnv(t *testing.T) string {
 
 	t.Setenv(zqkenv.ProjectRoot().Name(), tempRoot)
 	t.Setenv(zqkenv.TestRoot().Name(), tempRoot)
-	zqkenv.ProjectRoot().Set(tempRoot)
-	zqkenv.TestRoot().Set(tempRoot)
+	if err := zqkenv.ProjectRoot().Set(tempRoot); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if err := zqkenv.TestRoot().Set(tempRoot); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	return tempRoot
 }

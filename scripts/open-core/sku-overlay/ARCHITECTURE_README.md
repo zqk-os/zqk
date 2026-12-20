@@ -13,6 +13,6 @@ To prevent code bifurcation and eliminate the maintenance overhead of bidirectio
 ## Getting Started
 
 1. [`../onboarding/COMMUNITY_FIRST_RUN.md`](../onboarding/COMMUNITY_FIRST_RUN.md)
-2. `./bin/zqk system agent-onboard --format json`
+2. `./bin/zqk system agent-onboard --format json --apply`
 3. `./bin/zqk workflow whats-next --format json`
 

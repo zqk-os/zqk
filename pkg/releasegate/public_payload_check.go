@@ -244,7 +244,7 @@ func verifyTarGzContents(archivePath string, opts PayloadVerificationOptions) (r
 		}
 	}()
 
-	tr := tar.NewReader(gzr)
+	tr := tar.NewReader(&cappedArchiveReader{r: gzr, remaining: maxDecompressedArchiveBytes})
 	hasLicense := false
 	hasBinary := false
 

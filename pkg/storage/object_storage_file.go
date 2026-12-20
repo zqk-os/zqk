@@ -44,12 +44,12 @@ var (
 	// Lifecycle hook handler - set by CLI layer to trigger scheduler jobs on lifecycle transitions
 	// This function is called when object status changes
 	// Signature: func(ctx context.Context, kind, fromState, toState string, objectData map[string]any) error
-	lifecycleHookHandler func(context.Context, string, string, string, map[string]any) error
+	lifecycleHookHandler atomic.Pointer[storageHookHandler]
 
 	// Change notification handler (BLI-643) - called on create/update/delete so subscribers can react
 	// Signature: func(ctx context.Context, operation, kind, id string, objectData map[string]any) error
 	// operation is OpCreate, OpUpdate, or OpDelete; objectData is the object (nil for delete if not needed)
-	changeNotificationHandler func(context.Context, string, string, string, map[string]any) error
+	changeNotificationHandler atomic.Pointer[storageHookHandler]
 
 	// Test mode mutex for serializing critical sections in concurrent update tests
 	// This helps make optimistic locking tests more reliable by ensuring
@@ -83,14 +83,32 @@ var (
 // SetChangeNotificationHandler sets the function to be called on object create/update/delete (BLI-643).
 // The handler receives operation (OpCreate|OpUpdate|OpDelete), kind, id, and object data (nil for delete if unavailable).
 
+type storageHookHandler func(context.Context, string, string, string, map[string]any) error
+
+func loadStorageHookHandler(slot *atomic.Pointer[storageHookHandler]) storageHookHandler {
+	if handler := slot.Load(); handler != nil {
+		return *handler
+	}
+	return nil
+}
+
+func storeStorageHookHandler(slot *atomic.Pointer[storageHookHandler], handler storageHookHandler) {
+	if handler == nil {
+		slot.Store(nil)
+		return
+	}
+	slot.Store(&handler)
+}
+
 func executeLifecycleHook(ctx context.Context, kind, fromState, toState string, objectData map[string]any) error {
 	// Single injection path (BLI-CEF-R2-ARCH-GLOBALS-DI / F-ARCH-002): composition roots
 	// (cmd/zqk/app) install SetLifecycleHookHandler (including primaryorch wake-on-error
 	// attentiveness). No upward pkg/storage -> pkg/primaryorch import or scheduler fallback.
-	if lifecycleHookHandler == nil {
+	handler := loadStorageHookHandler(&lifecycleHookHandler)
+	if handler == nil {
 		return nil
 	}
-	return lifecycleHookHandler(ctx, kind, fromState, toState, objectData)
+	return handler(ctx, kind, fromState, toState, objectData)
 }
 
 // executeCacheOperationWithID executes cache operations with optional ID update

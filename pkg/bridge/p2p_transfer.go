@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -94,7 +95,7 @@ func (p *P2PTransferProtocol) Transfer(ctx context.Context, sourceID string, tar
 		},
 	}
 
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[P2P] Initiating transfer of cell %s from %s to %s...\n", event.ObjectID, sourceID, targetID)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("[P2P] Initiating transfer of cell %s from %s to %s...\n", event.ObjectID, sourceID, targetID)).Log()
 
 	sigStatus := "unsigned"
 	if tde.Signature != "" {
@@ -104,7 +105,7 @@ func (p *P2PTransferProtocol) Transfer(ctx context.Context, sourceID string, tar
 		}
 		sigStatus = "signed:" + prefix
 	}
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [transfer] [%s] %s: Sending expertise cell %s to %s\n", sigStatus, sourceID, event.ObjectID, targetID)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [transfer] [%s] %s: Sending expertise cell %s to %s\n", sigStatus, sourceID, event.ObjectID, targetID)).Log()
 
 	return p.spine.Publish(ctx, event)
 }
@@ -165,10 +166,10 @@ func (p *P2PTransferProtocol) HandleTransfer(ctx context.Context, event infrastr
 		return fmt.Errorf("ABORT: Cell root hash does not match TDE authorized root hash")
 	}
 
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[P2P] Received transfer request for cell %s (Root: %s) within verified TDE %s.\n", event.ObjectID, rootHash, env.ID)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("[P2P] Received transfer request for cell %s (Root: %s) within verified TDE %s.\n", event.ObjectID, rootHash, env.ID)).Log()
 
 	// Simulation of success:
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[P2P] Cell %s verified. Integrating into local ontologies.\n", event.ObjectID)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("[P2P] Cell %s verified. Integrating into local ontologies.\n", event.ObjectID)).Log()
 
 	return nil
 }

@@ -195,7 +195,7 @@ func (g *GraphObjectStorage) executeAggregationQuery(ctx context.Context, query 
 	})
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.executeAggregationQuery", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.executeAggregationQuery", err).Log()
 		}
 		return nil, errfmt.Newf(ConstStreamFailedToExecuteAggregationQuery).Wrap(err)
 	}

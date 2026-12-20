@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"testing"
 	"time"
@@ -16,12 +17,12 @@ func TestExtended_JobTriggerQueue_DeepCoverage(t *testing.T) {
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 	sp, err := storagepkg.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	defer func() {
 		_ = sp.Shutdown(t.Context())
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 	}()
 
 	qIface := NewJobTriggerQueue(tmpDir)

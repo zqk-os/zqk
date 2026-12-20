@@ -71,7 +71,11 @@ func ensureMeshSpecsGenerated(t *testing.T, root string) {
 // pinned strictly to the consumer's isolated project root.
 func TestMeshLeaseSupervision_Integration(t *testing.T) {
 	_ = zqkenv.StreamStorageEnabled().Set("false")
-	defer zqkenv.StreamStorageEnabled().Unset()
+	defer func() {
+		if err := zqkenv.StreamStorageEnabled().Unset(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cleanupMeshLeaseSubprocesses(t)
 
 	if testing.Short() {
@@ -279,7 +283,11 @@ func TestMeshLeaseSupervision_Integration(t *testing.T) {
 
 func TestMeshLeaseSupervision_QuotasAndRevocation(t *testing.T) {
 	_ = zqkenv.StreamStorageEnabled().Set("false")
-	defer zqkenv.StreamStorageEnabled().Unset()
+	defer func() {
+		if err := zqkenv.StreamStorageEnabled().Unset(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cleanupMeshLeaseSubprocesses(t)
 
 	if testing.Short() {

@@ -1162,7 +1162,7 @@ func TestToolsExternal_Comprehensive(t *testing.T) {
 		if entries, readErr := os.ReadDir(worktreeRoot); readErr == nil {
 			for _, entry := range entries {
 				if strings.HasPrefix(entry.Name(), "external-tool-test-") {
-					_ = os.RemoveAll(filepath.Join(worktreeRoot, entry.Name()))
+					_ = fileutil.RemoveAll(filepath.Join(worktreeRoot, entry.Name()))
 				}
 			}
 		}
@@ -1170,7 +1170,7 @@ func TestToolsExternal_Comprehensive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create sandbox directory: %v", err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(sandboxDir) })
+	t.Cleanup(func() { _ = fileutil.RemoveAll(sandboxDir) })
 	signedPath := filepath.Join(sandboxDir, "data.bin")
 
 	if _, err := HandleGetSignedUrl(ctx, map[string]any{

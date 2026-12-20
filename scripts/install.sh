@@ -2,16 +2,16 @@
 # ZQK Installer — supports public release download, go install, and build-from-source.
 #
 # Default public / stranger path (NO GITHUB_TOKEN required):
-#   curl -sSL https://zqk.dev/install.sh | sh
-#   # Direct GitHub mirror: curl -sSL https://raw.githubusercontent.com/zqk-os/zqk/main/scripts/install.sh | sh
+#   curl -fsSL https://zqk.dev/install.sh | sh
+#   # Direct GitHub mirror: curl -fsSL https://raw.githubusercontent.com/zqk-os/zqk/main/scripts/install.sh | sh
 #   # auto: public binary → go install → source (falls through without a token)
 #
 # Force unauthenticated behavior (ignore gh CLI login / never use private assets):
-#   ZQK_INSTALL_UNAUTH=1 curl -sSL https://zqk.dev/install.sh | sh
+#   ZQK_INSTALL_UNAUTH=1 curl -fsSL https://zqk.dev/install.sh | sh
 #
 # Private / pre-release install (requires GITHUB_TOKEN or authenticated gh):
 #   export GITHUB_TOKEN="ghp_..."
-#   curl -sSL https://zqk.dev/install.sh | sh -s -- v0.8.1
+#   curl -fsSL https://zqk.dev/install.sh | sh -s -- v0.8.1
 #
 # Build from source (Go 1.21+ required — no token, no binary release needed):
 #   ZQK_INSTALL_METHOD=source ./scripts/install.sh
@@ -145,22 +145,22 @@ fi
 resolve_latest() {
   local tag=""
   if [ -n "$GITHUB_TOKEN" ]; then
-    tag=$(curl -sSL -H "Authorization: Bearer $GITHUB_TOKEN" \
+    tag=$(curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
       -H "Accept: application/vnd.github.v3+json" \
       "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null \
       | grep '"tag_name"' | cut -d'"' -f4 | head -1)
     if [ -z "$tag" ]; then
-      tag=$(curl -sSL -H "Authorization: Bearer $GITHUB_TOKEN" \
+      tag=$(curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
         -H "Accept: application/vnd.github.v3+json" \
         "https://api.github.com/repos/${REPO}/releases" 2>/dev/null \
         | grep '"tag_name"' | cut -d'"' -f4 | head -1)
     fi
   else
-    tag=$(curl -sSL -H "Accept: application/vnd.github.v3+json" \
+    tag=$(curl -fsSL -H "Accept: application/vnd.github.v3+json" \
       "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null \
       | grep '"tag_name"' | cut -d'"' -f4 | head -1)
     if [ -z "$tag" ]; then
-      tag=$(curl -sSL -H "Accept: application/vnd.github.v3+json" \
+      tag=$(curl -fsSL -H "Accept: application/vnd.github.v3+json" \
         "https://api.github.com/repos/${REPO}/releases" 2>/dev/null \
         | grep '"tag_name"' | cut -d'"' -f4 | head -1)
     fi
@@ -252,6 +252,8 @@ _verify_checksums_signature() {
   elif [ "${ZQK_REQUIRE_COSIGN:-0}" = "1" ]; then
     echo "Error: cosign command not found but ZQK_REQUIRE_COSIGN=1" >&2
     exit 1
+  else
+    echo "⚠️ Warning: cosign command not found; checksum signature verification was skipped. Set ZQK_REQUIRE_COSIGN=1 to fail closed." >&2
   fi
 }
 
@@ -276,7 +278,7 @@ install_binary() {
   local downloaded=0
   for arch_cand in "${archive}" "${comm_archive}"; do
     local cand_path="${TMPDIR}/${arch_cand}"
-    if curl -sSLf "${base_url}/${arch_cand}" -o "${cand_path}" 2>/dev/null; then
+    if curl -fsSLf "${base_url}/${arch_cand}" -o "${cand_path}" 2>/dev/null; then
       archive_path="${cand_path}"
       downloaded=1
       break
@@ -287,9 +289,9 @@ install_binary() {
   if [ "$downloaded" -eq 1 ]; then
     local sums_downloaded=0
     for sums_cand in "checksums.txt" "zqk_${ver_num}_checksums.txt" "zqk-community_${ver_num}_checksums.txt"; do
-      if curl -sSLf "${base_url}/${sums_cand}" -o "${checksums_path}" 2>/dev/null; then
-        curl -sSLf "${base_url}/${sums_cand}.sig" -o "${checksums_path}.sig" 2>/dev/null || true
-        curl -sSLf "${base_url}/${sums_cand}.pem" -o "${checksums_path}.pem" 2>/dev/null || true
+      if curl -fsSLf "${base_url}/${sums_cand}" -o "${checksums_path}" 2>/dev/null; then
+        curl -fsSLf "${base_url}/${sums_cand}.sig" -o "${checksums_path}.sig" 2>/dev/null || true
+        curl -fsSLf "${base_url}/${sums_cand}.pem" -o "${checksums_path}.pem" 2>/dev/null || true
         sums_downloaded=1
         break
       fi
@@ -370,7 +372,7 @@ _download_private() {
     local token
     token="$(printf '%s' "$GITHUB_TOKEN" | tr -d '\r\n')"
     local release_json
-    release_json=$(curl -sSL -H "Authorization: Bearer $token" \
+    release_json=$(curl -fsSL -H "Authorization: Bearer $token" \
       -H "Accept: application/vnd.github.v3+json" \
       "https://api.github.com/repos/${REPO}/releases/tags/${ver}" 2>/dev/null)
 
@@ -406,7 +408,7 @@ except Exception:
     fi
 
     if [ -n "$asset_url" ]; then
-      if curl -sSL -H "Authorization: Bearer $token" \
+      if curl -fsSL -H "Authorization: Bearer $token" \
         -H "Accept: application/octet-stream" "$asset_url" -o "$out"; then
         return 0
       fi

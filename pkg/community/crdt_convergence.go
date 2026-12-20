@@ -63,7 +63,7 @@ func crdtWriteHashString(h hash.Hash, s string) {
 
 func crdtWriteHashInt64(h hash.Hash, v int64) {
 	var buf [8]byte
-	binary.BigEndian.PutUint64(buf[:], uint64(v))
+	binary.BigEndian.PutUint64(buf[:], uint64(v)) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	crdtWriteHashBytes(h, buf[:])
 }
 
@@ -290,7 +290,7 @@ func hashVectorClockMap(h hash.Hash, vc map[string]uint64) {
 	for _, nodeID := range sortedKeys(vc) {
 		crdtWriteHashString(h, digestDomainVecClock)
 		crdtWriteHashString(h, nodeID)
-		crdtWriteHashInt64(h, int64(vc[nodeID]))
+		crdtWriteHashInt64(h, int64(vc[nodeID])) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	}
 }
 

@@ -99,8 +99,14 @@ func (cas *ContentAddressableStorage) updateNewObjectLocked(objectID string, dat
 			Kind(cas.kind).
 			ObjectID(objectID).
 			Log()
-		cas.sweepAfterDurableBlob(objectID, newHash)
-		return errfmt.Errorf(ConstMiscCasIndexUpdateDidNotCompleteWithinVQueue, casIndexUpdateWaitTimeout)
+		if cas.index == nil {
+			return errfmt.Errorf(ConstMiscCasIndexUpdateDidNotCompleteWithinVQueue, casIndexUpdateWaitTimeout)
+		}
+		setArgs := []string{targetBucketKey}
+		if err := cas.index.SetMapping(objectID, newHash, setArgs...); err != nil {
+			return errfmt.Errorf(ConstMiscCasIndexUpdateDidNotCompleteWithinVQueue, casIndexUpdateWaitTimeout)
+		}
+		cas.SetIndexMappingInMemory(objectID, newHash, targetBucketKey)
 	}
 	if indexErr != nil {
 		return errfmt.Newf(ConstMiscFailedToPersistIndexUpdateForNewObject).Wrap(indexErr)
@@ -191,8 +197,15 @@ func (cas *ContentAddressableStorage) updateExistingObjectLocked(objectID string
 				String("timeout", casIndexUpdateWaitTimeout.String()).
 				Log()
 
-			cas.sweepAfterDurableBlob(objectID, newHash)
-			return errfmt.Errorf(ConstMiscCasIndexUpdateDidNotCompleteWithinVQueue, casIndexUpdateWaitTimeout)
+			if cas.index == nil {
+				rollbackMutation()
+				return errfmt.Errorf(ConstMiscCasIndexUpdateDidNotCompleteWithinVQueue, casIndexUpdateWaitTimeout)
+			}
+			if err := cas.index.SetMapping(objectID, newHash, indexBucketKey); err != nil {
+				rollbackMutation()
+				return errfmt.Errorf(ConstMiscCasIndexUpdateDidNotCompleteWithinVQueue, casIndexUpdateWaitTimeout)
+			}
+			cas.SetIndexMappingInMemory(objectID, newHash, indexBucketKey)
 		}
 		if indexUpdateErr != nil {
 			rollbackMutation()

@@ -3,7 +3,8 @@ package contextevents
 import (
 	"encoding/json"
 	"fmt"
-	"os"
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -347,7 +348,7 @@ func TestAppend_ConcurrentSafety(t *testing.T) {
 
 	for w := 0; w < numWorkers; w++ {
 		workerID := w
-		go func() {
+		goroutinelabels.NewGoroutine("contextevents_append_record_test", "append context event records concurrently").StartSimple(func() {
 			defer wg.Done()
 			for i := 0; i < iterationsPerWorker; i++ {
 				rec := &Record{
@@ -366,14 +367,14 @@ func TestAppend_ConcurrentSafety(t *testing.T) {
 					t.Errorf("worker %d iteration %d Append failed: %v", workerID, i, err)
 				}
 			}
-		}()
+		})
 	}
 
 	wg.Wait()
 
 	// Verify all records were written as valid JSON lines
 	path := ContextEventsJSONLPath(root)
-	data, err := os.ReadFile(path)
+	data, err := fileutil.ReadFile(path)
 	if err != nil {
 		t.Fatalf("failed reading written file: %v", err)
 	}

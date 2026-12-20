@@ -801,6 +801,8 @@ func TestCycle133_HandleInput_ModalOverlayActions(t *testing.T) {
 
 	m.DetailModal = &ItemDetailModel{Kind: "correspondence", ID: "INB-2"}
 	assert.False(t, handleInput(m, []byte{'r'}))
+	assert.NotNil(t, m.DetailModal, "refresh key must not reply from the detail view")
+	assert.False(t, handleInput(m, []byte{'y'}))
 	assert.Nil(t, m.DetailModal)
 
 	m.DetailModal = &ItemDetailModel{Kind: "other", ID: "O-1"}

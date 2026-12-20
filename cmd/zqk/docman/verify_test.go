@@ -36,7 +36,11 @@ func TestDocmanVerify_CLI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("getwd failed: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("chdir failed: %v", err)
 	}
@@ -117,7 +121,11 @@ func TestDocmanVerify_ArchivedFilter_CLI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("getwd failed: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("chdir failed: %v", err)
 	}
@@ -221,7 +229,11 @@ func TestDocmanVerify_ArchiveMissing_CLI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("getwd failed: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("chdir failed: %v", err)
 	}
@@ -310,7 +322,11 @@ func TestDocmanVerify_PathFilterAndStructuredFormats_CLI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("getwd failed: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("chdir failed: %v", err)
 	}

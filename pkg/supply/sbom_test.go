@@ -1,7 +1,6 @@
 package supply
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -39,7 +38,7 @@ func TestSBOM(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "generate-openvex.sh execution failed: %s", string(out))
 
-	vexBytes, err := os.ReadFile(vexFile)
+	vexBytes, err := fileutil.ReadFile(vexFile)
 	require.NoError(t, err)
 
 	v := NewVerifier()

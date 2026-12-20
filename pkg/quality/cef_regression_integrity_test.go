@@ -206,7 +206,7 @@ func TestCEFCycle3_HistoricalRemediationProof(t *testing.T) {
 	if _, err := os.Stat(findingsPath); os.IsNotExist(err) {
 		t.Skip("skipping historical remediation proof: findings.jsonl not present (project-specific)")
 	}
-	file, err := os.Open(findingsPath)
+	file, err := fileutil.Open(findingsPath)
 	if err != nil {
 		t.Fatalf("open findings.jsonl: %v", err)
 	}

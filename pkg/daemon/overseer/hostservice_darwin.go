@@ -164,7 +164,10 @@ func InstallOverseerLaunchAgent(projectRoot, binaryPath string) (*LaunchAgentSta
 		}
 	}
 
-	st, _ := StatusOverseerLaunchAgentForRoot(absRoot)
+	st, statusErr := StatusOverseerLaunchAgentForRoot(absRoot)
+	if statusErr != nil {
+		return st, statusErr
+	}
 	if st != nil {
 		st.CleanedUnits = cleaned
 		return st, nil
@@ -222,7 +225,7 @@ func StatusOverseerLaunchAgentForRoot(projectRoot string) (*LaunchAgentStatus, e
 
 	out, err := execwrap.Command("launchctl", "list").Output()
 	if err != nil {
-		return st, nil
+		return st, errfmt.Errorf("launchctl list failed while checking launch agent %s: %w", label, err)
 	}
 
 	for _, line := range strings.Split(string(out), "\n") {

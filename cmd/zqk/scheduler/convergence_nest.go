@@ -82,12 +82,11 @@ func RunConvergenceNestLink(cmd *cobra.Command, _ []string) error {
 	}
 	ctx := proc.OperationContext()
 	sec := proc.SecurityContext()
-	refs := convergerollup.AppendRelatedObjectRef(nil, childID)
 	parent, err := proc.Storage().Read(ctx, sec, parentID)
 	if err != nil {
 		return errfmt.Errorf("read parent %s: %w", parentID, err)
 	}
-	refs = convergerollup.AppendRelatedObjectRef(convergerollup.RelatedObjectRefsFromMap(parent), childID)
+	refs := convergerollup.AppendRelatedObjectRef(convergerollup.RelatedObjectRefsFromMap(parent), childID)
 	if err := proc.Storage().Update(ctx, sec, parentID, map[string]any{
 		objects.FieldKeyRelatedObjectRefs: refs,
 	}); err != nil {

@@ -488,6 +488,10 @@ func (r *ReverseReferenceIndex) BuildFromScan(projectRoot, processDir string, ki
 		r.mu.Unlock()
 	}
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	scanReverse := make(map[string][]string)
+	scanForward := make(map[string][]string)
+	reverseSeen := make(map[string]map[string]struct{})
+	forwardSeen := make(map[string]map[string]struct{})
 	for _, kind := range kinds {
 		dirName := objects.GetDirectoryFromKind(kind)
 		if dirName == emptyValue {
@@ -524,8 +528,36 @@ func (r *ReverseReferenceIndex) BuildFromScan(projectRoot, processDir string, ki
 			if id == emptyValue {
 				continue
 			}
-			r.indexObjectFromScan(id, obj)
+			if !shouldIndexInReverseReferenceIndex(id, obj) {
+				continue
+			}
+			for _, refID := range extractReferenceIDsFromObject(obj) {
+				if refID == emptyValue {
+					continue
+				}
+				if reverseSeen[refID] == nil {
+					reverseSeen[refID] = make(map[string]struct{})
+				}
+				if _, exists := reverseSeen[refID][id]; !exists {
+					reverseSeen[refID][id] = struct{}{}
+					scanReverse[refID] = append(scanReverse[refID], id)
+				}
+				if forwardSeen[id] == nil {
+					forwardSeen[id] = make(map[string]struct{})
+				}
+				if _, exists := forwardSeen[id][refID]; !exists {
+					forwardSeen[id][refID] = struct{}{}
+					scanForward[id] = append(scanForward[id], refID)
+				}
+			}
 		}
+	}
+	if err := r.withWriteLock(locknames.LockNameReverseReferenceIndexClear, func() error {
+		r.index = scanReverse
+		r.forwardIndex = scanForward
+		return nil
+	}); err != nil {
+		return err
 	}
 	r.isReady.Store(true)
 

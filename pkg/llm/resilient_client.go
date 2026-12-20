@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"math/big"
 	"net/http"
 	"strings"
@@ -627,7 +628,7 @@ func executeWithRetry[T any](
 		canFallback = false
 	}
 	if canFallback {
-		logger := logging.GetLogger()
+		logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 		var lastFallbackErr error
 		for idx, fb := range chain {
 			kind := "fallback"

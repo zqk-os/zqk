@@ -1,7 +1,7 @@
 package vet
 
 import (
-	"os"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"testing"
 )
@@ -11,7 +11,7 @@ func TestCheckRawGoroutines(t *testing.T) {
 
 	// 1. Valid file using goroutinelabels (no raw go statements)
 	validPkgDir := filepath.Join(tempDir, "pkg", "valid")
-	if err := os.MkdirAll(validPkgDir, 0o755); err != nil {
+	if err := fileutil.MkdirAll(validPkgDir, 0o755); err != nil {
 		t.Fatalf("mkdir valid: %v", err)
 	}
 	validCode := `package valid
@@ -22,24 +22,24 @@ func DoWork() {
 	fmt.Println("doing work")
 }
 `
-	if err := os.WriteFile(filepath.Join(validPkgDir, "valid.go"), []byte(validCode), 0o644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(validPkgDir, "valid.go"), []byte(validCode), 0o644); err != nil {
 		t.Fatalf("write valid.go: %v", err)
 	}
 
 	// 2. Invalid file with raw go func()
 	invalidPkgDir := filepath.Join(tempDir, "pkg", "invalid")
-	if err := os.MkdirAll(invalidPkgDir, 0o755); err != nil {
+	if err := fileutil.MkdirAll(invalidPkgDir, 0o755); err != nil {
 		t.Fatalf("mkdir invalid: %v", err)
 	}
 	invalidCode := `package invalid
 
 func BadWork() {
-	go func() {
+	` + "go " + `func() {
 		// unmanaged goroutine
 	}()
 }
 `
-	if err := os.WriteFile(filepath.Join(invalidPkgDir, "bad.go"), []byte(invalidCode), 0o644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(invalidPkgDir, "bad.go"), []byte(invalidCode), 0o644); err != nil {
 		t.Fatalf("write bad.go: %v", err)
 	}
 
@@ -49,29 +49,29 @@ func BadWork() {
 import "testing"
 
 func TestSomething(t *testing.T) {
-	go func() {
+	` + "go " + `func() {
 		// allowed in tests
 	}()
 }
 `
-	if err := os.WriteFile(filepath.Join(validPkgDir, "valid_test.go"), []byte(testCode), 0o644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(validPkgDir, "valid_test.go"), []byte(testCode), 0o644); err != nil {
 		t.Fatalf("write valid_test.go: %v", err)
 	}
 
 	// 4. Goroutinelabels implementation file (exempt)
 	labelDir := filepath.Join(tempDir, "pkg", "goroutinelabels")
-	if err := os.MkdirAll(labelDir, 0o755); err != nil {
+	if err := fileutil.MkdirAll(labelDir, 0o755); err != nil {
 		t.Fatalf("mkdir goroutinelabels: %v", err)
 	}
 	labelCode := `package goroutinelabels
 
 func StartInternal() {
-	go func() {
+	` + "go " + `func() {
 		// primitive wrapper
 	}()
 }
 `
-	if err := os.WriteFile(filepath.Join(labelDir, "primitive.go"), []byte(labelCode), 0o644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(labelDir, "primitive.go"), []byte(labelCode), 0o644); err != nil {
 		t.Fatalf("write primitive.go: %v", err)
 	}
 

@@ -195,7 +195,7 @@ func Run(opts Options) (*Result, error) {
 			res.Status = ResultBlocked
 			exe := brand.ExecutableName()
 			res.NextSteps = []string{
-				"Fix seating errors, then re-run: " + exe + " system agent-onboard",
+				"Fix seating errors, then re-run: " + exe + " system agent-onboard --apply",
 				"Or repair: " + exe + " system seed-default-agent-seating",
 			}
 			return res, nil
@@ -502,7 +502,7 @@ func nextSteps(res *Result) []string {
 		)
 	}
 	if res.Status != ResultSuccess {
-		steps = append([]string{"Re-run: " + exe + " system agent-onboard"}, steps...)
+		steps = append([]string{"Re-run: " + exe + " system agent-onboard --apply"}, steps...)
 	}
 	return steps
 }

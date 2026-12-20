@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/zqktime"
@@ -15,7 +16,7 @@ func NewOmniTicker() *OmniTicker {
 }
 
 func (t *OmniTicker) Render(activeAgents []string) {
-	logger := logging.GetLogger()
+	logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 	if logger == nil {
 		return
 	}

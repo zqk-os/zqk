@@ -90,7 +90,9 @@ func TestServiceCmd_HelpersAndTransitions(t *testing.T) {
 	t.Setenv(zqkenv.TestBypassAuth().Name(), "1")
 	testCmd := &cobra.Command{}
 	testCmd.Flags().String("root", "", "root")
-	testCmd.Flags().Set("root", proj.Root)
+	if err := testCmd.Flags().Set("root", proj.Root); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	parsedRoot, err := parseServiceRoot(testCmd)
 	require.NoError(t, err)
 	assert.Equal(t, proj.Root, parsedRoot)

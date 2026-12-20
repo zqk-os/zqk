@@ -1,6 +1,7 @@
 package objects
 
 import (
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,7 +32,7 @@ func TestKernelRefSpecsDeclareReferenceGroup(t *testing.T) {
 		if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".yaml") {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Clean(filepath.Join(specsDir, ent.Name()))) // #nosec G304
+		raw, err := fileutil.ReadFile(filepath.Clean(filepath.Join(specsDir, ent.Name()))) // #nosec G304
 		if err != nil {
 			t.Fatal(err)
 		}

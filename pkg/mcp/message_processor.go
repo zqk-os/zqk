@@ -369,6 +369,9 @@ func (mp *MessageProcessor) handleRequest(ctx context.Context, req *JSONRPCReque
 		ctx = ExtractActorContext(ctx, req.Params)
 	}
 	ctx = mp.attachConnectionContext(ctx)
+	if req.ID != nil {
+		ctx = context.WithValue(ctx, mcpRequestIDKey{}, req.ID)
+	}
 
 	// Execute handler with panic recovery
 	var result any

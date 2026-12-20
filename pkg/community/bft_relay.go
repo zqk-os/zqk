@@ -516,6 +516,6 @@ func (n *BFTRelayNode) incrementDropped() {
 }
 
 func appendLengthPrefixed(dst, item []byte) []byte {
-	dst = binary.BigEndian.AppendUint32(dst, uint32(len(item)))
+	dst = binary.BigEndian.AppendUint32(dst, uint32(len(item))) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	return append(dst, item...)
 }

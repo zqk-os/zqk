@@ -57,6 +57,9 @@ func SubprocessEnvironWithTestRoot(testRoot string) []string {
 			continue
 		}
 		pfx := brand.EnvPrefix()
+		if strings.HasPrefix(e, DefaultBrandKey("TEST_BYPASS_AUTH")+"=") || strings.HasPrefix(e, AdminBrandKey("TEST_BYPASS_AUTH")+"=") {
+			continue
+		}
 		if HasDefaultAssignment(e, "SESSION") || HasDefaultAssignment(e, "SESSION_ID") || HasDefaultAssignment(e, "TEST_SESSION") ||
 			(pfx != brand.DefaultEnvPrefix && (strings.HasPrefix(e, pfx+"_SESSION=") || strings.HasPrefix(e, pfx+"_SESSION_ID=") || strings.HasPrefix(e, pfx+"_TEST_SESSION="))) {
 			continue
@@ -67,7 +70,6 @@ func SubprocessEnvironWithTestRoot(testRoot string) []string {
 	out = append(out, AdminAssignment("TEST_ROOT", testRoot))
 	out = append(out, DefaultAssignment("TEST_ALLOW_CAS_FALLTHROUGH", "1"))
 	out = append(out, AdminAssignment("TEST_ALLOW_CAS_FALLTHROUGH", "1"))
-	out = append(out, DefaultAssignment("TEST_BYPASS_AUTH", "1"))
 	unreachableSocket := UnreachableTestSocketPath()
 	out = append(out, DefaultAssignment("PRIVILEGED_WRITER_SOCKET", unreachableSocket))
 	out = append(out, AdminAssignment("PRIVILEGED_WRITER_SOCKET", unreachableSocket))

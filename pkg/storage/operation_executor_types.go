@@ -86,7 +86,8 @@ type OperationExecutor struct {
 	operationsFailedTotal   atomic.Int64
 
 	// On-demand pattern state
-	workerMu sync.Mutex // Protects worker state transitions
+	workerMu sync.Mutex  // Protects worker state transitions
+	stopping atomic.Bool // Set under workerMu before shutdown waits for workers
 }
 
 // ConflictResolver resolves conflicts between operations

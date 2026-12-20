@@ -115,7 +115,7 @@ func TestGreenfieldQuickstart_FunctionalAcceptance(t *testing.T) {
 	}
 
 	// 2. system agent-onboard
-	onboardCmd := execwrap.Command(binPath, "system", "agent-onboard", "--format", "json")
+	onboardCmd := execwrap.Command(binPath, "system", "agent-onboard", "--apply", "--format", "json")
 	onboardCmd.Dir = greenfieldDir
 	onboardCmd.Env = isoEnv
 	onboardOut, onboardErr := onboardCmd.CombinedOutput()

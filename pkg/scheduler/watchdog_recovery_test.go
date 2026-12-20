@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -76,11 +77,11 @@ func TestWatchdogInterceptor_LockDrainOnStall(t *testing.T) {
 
 	// Create a dummy stale lock file in tempDir
 	lockDir := filepath.Join(tempDir, paths.ProjectDataDir, "locks")
-	if err := os.MkdirAll(lockDir, paths.DirPerm750); err != nil {
+	if err := fileutil.MkdirAll(lockDir, paths.DirPerm750); err != nil {
 		t.Fatalf("failed to create lockdir: %v", err)
 	}
 	staleLockFile := filepath.Join(lockDir, "test_orphan.lock")
-	if err := os.WriteFile(staleLockFile, []byte("stale"), paths.FilePerm600); err != nil {
+	if err := fileutil.WriteFile(staleLockFile, []byte("stale"), paths.FilePerm600); err != nil {
 		t.Fatalf("failed to create stale lock file: %v", err)
 	}
 	// Backdate the lock file to be older than threshold

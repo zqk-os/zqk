@@ -44,7 +44,7 @@ func TestServer_BridgeIngress_PositiveAndAdversarial(t *testing.T) {
 	h := srv.Handler()
 
 	// 1. 401 Unauthorized without Bearer token
-	req := httptest.NewRequest(http.MethodPost, "/v1/bridge/slack", bytes.NewBufferString(`{"text":"hello"}`))
+	req := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/slack", bytes.NewBufferString(`{"text":"hello"}`))
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
 	if rr.Code != http.StatusUnauthorized {
@@ -52,7 +52,7 @@ func TestServer_BridgeIngress_PositiveAndAdversarial(t *testing.T) {
 	}
 
 	// 2. 405 Method Not Allowed on GET
-	req = httptest.NewRequest(http.MethodGet, "/v1/bridge/slack", nil)
+	req = newLoopbackRequest(http.MethodGet, "http://127.0.0.1/v1/bridge/slack", nil)
 	req.Header.Set("Authorization", "Bearer bridge-secret")
 	rr = httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
@@ -68,7 +68,7 @@ func TestServer_BridgeIngress_PositiveAndAdversarial(t *testing.T) {
 		"/v1/bridge/unknown_channel",
 	}
 	for _, p := range badPaths {
-		req = httptest.NewRequest(http.MethodPost, p, bytes.NewBufferString(`{"text":"hi"}`))
+		req = newLoopbackRequest(http.MethodPost, p, bytes.NewBufferString(`{"text":"hi"}`))
 		req.Header.Set("Authorization", "Bearer bridge-secret")
 		req.Header.Set("Content-Type", "application/json")
 		rr = httptest.NewRecorder()
@@ -90,7 +90,7 @@ func TestServer_BridgeIngress_PositiveAndAdversarial(t *testing.T) {
 		{"reserved_agent_id", "generic", `{"text":"spoof","agent_id":"kernel"}`},
 	}
 	for _, tc := range badBodies {
-		req = httptest.NewRequest(http.MethodPost, "/v1/bridge/"+tc.channel, bytes.NewBufferString(tc.body))
+		req = newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/"+tc.channel, bytes.NewBufferString(tc.body))
 		req.Header.Set("Authorization", "Bearer bridge-secret")
 		req.Header.Set("Content-Type", "application/json")
 		rr = httptest.NewRecorder()
@@ -103,7 +103,7 @@ func TestServer_BridgeIngress_PositiveAndAdversarial(t *testing.T) {
 	// 5. 413 Request Entity Too Large on > 1 MiB payload
 	oversized := append([]byte(`{"text":"`), bytes.Repeat([]byte("a"), maxBodyBytes+10)...)
 	oversized = append(oversized, []byte(`"}`)...)
-	req = httptest.NewRequest(http.MethodPost, "/v1/bridge/generic", bytes.NewReader(oversized))
+	req = newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/generic", bytes.NewReader(oversized))
 	req.Header.Set("Authorization", "Bearer bridge-secret")
 	req.Header.Set("Content-Type", "application/json")
 	rr = httptest.NewRecorder()
@@ -113,7 +113,7 @@ func TestServer_BridgeIngress_PositiveAndAdversarial(t *testing.T) {
 	}
 
 	// 6. 415 Unsupported Media Type on text/plain
-	req = httptest.NewRequest(http.MethodPost, "/v1/bridge/slack", bytes.NewBufferString(`{"text":"hi"}`))
+	req = newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/slack", bytes.NewBufferString(`{"text":"hi"}`))
 	req.Header.Set("Authorization", "Bearer bridge-secret")
 	req.Header.Set("Content-Type", "text/plain")
 	rr = httptest.NewRecorder()
@@ -124,7 +124,7 @@ func TestServer_BridgeIngress_PositiveAndAdversarial(t *testing.T) {
 
 	// 7. Positive Slack webhook ingress
 	slackBody := `{"type":"event_callback","event_id":"Ev01","event":{"type":"app_mention","user":"U123","text":"deploy v0.15.0","channel":"C999","ts":"1700000001.000100","thread_ts":"1700000000.000050"}}`
-	req = httptest.NewRequest(http.MethodPost, "/v1/bridge/slack", bytes.NewBufferString(slackBody))
+	req = newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/slack", bytes.NewBufferString(slackBody))
 	req.Header.Set("Authorization", "Bearer bridge-secret")
 	req.Header.Set("Content-Type", "application/json")
 	rr = httptest.NewRecorder()
@@ -157,7 +157,7 @@ func TestServer_BridgeIngress_PositiveAndAdversarial(t *testing.T) {
 
 	// 8. Positive Telegram webhook ingress
 	tgBody := `{"update_id":42,"message":{"message_id":77,"text":"status check","from":{"id":9,"username":"ops_lead"},"chat":{"id":500}}}`
-	req = httptest.NewRequest(http.MethodPost, "/v1/bridge/telegram", bytes.NewBufferString(tgBody))
+	req = newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/telegram", bytes.NewBufferString(tgBody))
 	req.Header.Set("Authorization", "Bearer bridge-secret")
 	req.Header.Set("Content-Type", "application/json")
 	rr = httptest.NewRecorder()
@@ -167,7 +167,7 @@ func TestServer_BridgeIngress_PositiveAndAdversarial(t *testing.T) {
 	}
 
 	// 9. Body read error returns 400
-	req = httptest.NewRequest(http.MethodPost, "/v1/bridge/generic", errReader{})
+	req = newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/generic", errReader{})
 	req.Header.Set("Authorization", "Bearer bridge-secret")
 	req.Header.Set("Content-Type", "application/json")
 	rr = httptest.NewRecorder()
@@ -190,7 +190,7 @@ func TestServer_BridgeIngress_PositiveAndAdversarial(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New disabledSrv: %v", err)
 	}
-	req = httptest.NewRequest(http.MethodPost, "/v1/bridge/generic", bytes.NewBufferString(`{"text":"should fail"}`))
+	req = newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/generic", bytes.NewBufferString(`{"text":"should fail"}`))
 	req.Header.Set("Authorization", "Bearer bridge-secret")
 	req.Header.Set("Content-Type", "application/json")
 	rr = httptest.NewRecorder()
@@ -214,7 +214,7 @@ func TestServer_FeedStream_AuthValidationAndFlusherGuard(t *testing.T) {
 	h := srv.Handler()
 
 	// 401 without auth
-	req := httptest.NewRequest(http.MethodGet, pathFeedStream, nil)
+	req := newLoopbackRequest(http.MethodGet, pathFeedStream, nil)
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
 	if rr.Code != http.StatusUnauthorized {
@@ -222,7 +222,7 @@ func TestServer_FeedStream_AuthValidationAndFlusherGuard(t *testing.T) {
 	}
 
 	// 405 on POST
-	req = httptest.NewRequest(http.MethodPost, pathFeedStream, bytes.NewBufferString(`{}`))
+	req = newLoopbackRequest(http.MethodPost, pathFeedStream, bytes.NewBufferString(`{}`))
 	req.Header.Set("Authorization", "Bearer stream-secret")
 	req.Header.Set("Content-Type", "application/json")
 	rr = httptest.NewRecorder()
@@ -233,7 +233,7 @@ func TestServer_FeedStream_AuthValidationAndFlusherGuard(t *testing.T) {
 
 	// 400 on bad since / bad limit
 	for _, qs := range []string{"?since=../bad", "?limit=-1", "?limit=notanint"} {
-		req = httptest.NewRequest(http.MethodGet, pathFeedStream+qs, nil)
+		req = newLoopbackRequest(http.MethodGet, pathFeedStream+qs, nil)
 		req.Header.Set("Authorization", "Bearer stream-secret")
 		rr = httptest.NewRecorder()
 		h.ServeHTTP(rr, req)
@@ -243,7 +243,7 @@ func TestServer_FeedStream_AuthValidationAndFlusherGuard(t *testing.T) {
 	}
 
 	// 500 when ResponseWriter does not implement http.Flusher
-	req = httptest.NewRequest(http.MethodGet, pathFeedStream, nil)
+	req = newLoopbackRequest(http.MethodGet, pathFeedStream, nil)
 	req.Header.Set("Authorization", "Bearer stream-secret")
 	nf := &nonFlusherWriter{header: make(http.Header)}
 	h.ServeHTTP(nf, req)
@@ -392,12 +392,12 @@ func TestServer_FeedStream_LiveTailSinceLimitKeepaliveAndCancel(t *testing.T) {
 func TestServer_OpenAPI_IncludesStreamAndBridge(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	srv, err := New(Config{ProjectRoot: root})
+	srv, err := New(Config{Token: "test-token", ProjectRoot: root})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	rr := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, pathOpenAPI, nil))
+	srv.Handler().ServeHTTP(rr, newLoopbackRequest(http.MethodGet, pathOpenAPI, nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("openapi: %d", rr.Code)
 	}
@@ -509,7 +509,7 @@ func TestStreamHelpers_EdgeCases(t *testing.T) {
 	}
 
 	// Default intervals and missing initial file
-	defaultSrv, err := New(Config{ProjectRoot: t.TempDir()})
+	defaultSrv, err := New(Config{Token: "test-token", ProjectRoot: t.TempDir()})
 	if err != nil {
 		t.Fatalf("New defaultSrv: %v", err)
 	}
@@ -531,7 +531,7 @@ func TestStreamHelpers_EdgeCases(t *testing.T) {
 	}
 	cctx, ccancel := context.WithCancel(context.Background())
 	ccancel()
-	req := httptest.NewRequest(http.MethodGet, pathFeedStream+"?limit=9999", nil).WithContext(cctx)
+	req := newLoopbackRequest(http.MethodGet, pathFeedStream+"?limit=9999", nil).WithContext(cctx)
 	req.Header.Set("Authorization", "Bearer tok")
 	req.Header.Set("Last-Event-ID", "AFE-last")
 	rr := httptest.NewRecorder()

@@ -11,6 +11,7 @@ Example CLI integration:
 package main
 
 import (
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -80,7 +81,7 @@ Code signing is REQUIRED for security.`, err)
 			return errfmt.Newf("failed to get capabilities").Wrap(err)
 		}
 
-		logging.FluentEvent(logging.GetLogger()).Info("Using migration tool").Path(caps.BinaryPath).Version(caps.Version).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info("Using migration tool").Path(caps.BinaryPath).Version(caps.Version).Log()
 
 		// Execute migration binary as subprocess
 		migrateCmd := execwrap.Command(caps.BinaryPath, args...)
@@ -102,12 +103,12 @@ func ExampleVerifyBeforeUse() {
 		})
 
 	if !d.IsAvailable() {
-		logging.FluentEvent(logging.GetLogger()).Error("Migration binary not available or verification failed", nil).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Migration binary not available or verification failed", nil).Log()
 		return
 	}
 
 	caps, _ := d.GetCapabilities()
-	logging.FluentEvent(logging.GetLogger()).Info("Binary verified").Path(caps.BinaryPath).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info("Binary verified").Path(caps.BinaryPath).Log()
 }
 
 // Example: Update manifest after installation
@@ -116,11 +117,11 @@ func ExampleUpdateManifest() {
 	version := "1.0.0"
 
 	if err := detector.UpdateManifestAfterInstall(binaryPath, version, ""); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error("Failed to update manifest", err).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to update manifest", err).Log()
 		return
 	}
 
-	logging.FluentEvent(logging.GetLogger()).Info("Manifest updated successfully").Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info("Manifest updated successfully").Log()
 }
 
 // Example: Verify against manifest
@@ -128,15 +129,15 @@ func ExampleVerifyAgainstManifest() {
 	binaryPath := "/usr/local/bin/zqk-migrate"
 	manifest, err := detector.LoadBinaryManifest("")
 	if err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error("Failed to load manifest", err).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to load manifest", err).Log()
 		return
 	}
 
 	if err := detector.VerifyBinaryAgainstManifest(binaryPath, manifest); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error("Manifest verification failed", err).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Manifest verification failed", err).Log()
 		return
 	}
 
-	logging.FluentEvent(logging.GetLogger()).Info("Binary verified against manifest").Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info("Binary verified against manifest").Log()
 }
 */

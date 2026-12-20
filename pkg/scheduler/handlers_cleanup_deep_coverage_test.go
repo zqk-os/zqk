@@ -24,12 +24,12 @@ func TestExtended_HandlersCleanup_DeepCoverage(t *testing.T) {
 	}
 	sp, err := storagepkg.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 		t.Fatalf("storage failed: %v", err)
 	}
 	defer func() {
 		_ = sp.Shutdown(context.Background())
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 	}()
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
@@ -58,26 +58,26 @@ func TestExtended_HandlersCleanup_DeepCoverage(t *testing.T) {
 
 	// 3. Old unprocessed AUTOFIX-*.json file (cutoff test)
 	oldAutofixFile := filepath.Join(autofixDir, "AUTOFIX-old-123.json")
-	_ = os.WriteFile(oldAutofixFile, []byte(`{"batch_id":"old-1"}`), 0644)
+	_ = fileutil.WriteFile(oldAutofixFile, []byte(`{"batch_id":"old-1"}`), 0644)
 	// Change modtime to 2 hours ago
 	twoHoursAgo := time.Now().Add(-2 * time.Hour)
 	_ = os.Chtimes(oldAutofixFile, twoHoursAgo, twoHoursAgo)
 
 	// 4. Fresh unprocessed AUTOFIX-*.json file (not older than cutoff -> preserved)
 	freshAutofixFile := filepath.Join(autofixDir, "AUTOFIX-fresh-123.json")
-	_ = os.WriteFile(freshAutofixFile, []byte(`{"batch_id":"fresh-1"}`), 0644)
+	_ = fileutil.WriteFile(freshAutofixFile, []byte(`{"batch_id":"fresh-1"}`), 0644)
 
 	// 5. Irrelevant file prefix (e.g. OTHER-*.json -> skipped)
 	otherFile := filepath.Join(autofixDir, "OTHER-file.json")
-	_ = os.WriteFile(otherFile, []byte(`{}`), 0644)
+	_ = fileutil.WriteFile(otherFile, []byte(`{}`), 0644)
 
 	// 6. Corrupt JSON file with FIXED_ prefix -> unmarshal error -> file still deleted
 	corruptFile := filepath.Join(autofixDir, "FIXED_corrupt.json")
-	_ = os.WriteFile(corruptFile, []byte(`not valid json`), 0644)
+	_ = fileutil.WriteFile(corruptFile, []byte(`not valid json`), 0644)
 
 	// 7. FIXED_ file missing batch_id -> warns -> file still deleted
 	missingBatchFile := filepath.Join(autofixDir, "FIXED_nobatch.json")
-	_ = os.WriteFile(missingBatchFile, []byte(`{"foo":"bar"}`), 0644)
+	_ = fileutil.WriteFile(missingBatchFile, []byte(`{"foo":"bar"}`), 0644)
 
 	// 8. PROCESSED_ file with valid batch_id and progress data -> metric created -> file deleted
 	processedFile := filepath.Join(autofixDir, "PROCESSED_batch_valid.json")
@@ -95,7 +95,7 @@ func TestExtended_HandlersCleanup_DeepCoverage(t *testing.T) {
 		},
 	}
 	rawBytes, _ := json.Marshal(validBatchContent)
-	_ = os.WriteFile(processedFile, rawBytes, 0644)
+	_ = fileutil.WriteFile(processedFile, rawBytes, 0644)
 
 	// Execute with custom AUTOFIX_BATCH_MAX_AGE_HOURS=1
 	job.EnvironmentVariables = map[string]string{
@@ -137,7 +137,7 @@ func TestExtended_HandlersCleanup_DeepCoverage(t *testing.T) {
 		},
 	}
 	rawBytes2, _ := json.Marshal(alreadyCapturedContent)
-	_ = os.WriteFile(alreadyCapturedFile, rawBytes2, 0644)
+	_ = fileutil.WriteFile(alreadyCapturedFile, rawBytes2, 0644)
 
 	if err := handler.Execute(context.Background(), job); err != nil {
 		t.Fatalf("execution failed on already-captured batch: %v", err)

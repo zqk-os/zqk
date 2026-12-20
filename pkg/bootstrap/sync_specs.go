@@ -60,7 +60,7 @@ func SyncBuiltinSpecsFromGzipTar(data []byte, projectRoot string, opts SyncSpecs
 	internalDir, cliSpecsDir := bootstrapSpecDirs(projectRoot)
 
 	result := &SyncSpecsResult{}
-	tr := tar.NewReader(zr)
+	tr := tar.NewReader(newCappedDecompressionReader(zr, maxDecompressedBootstrapBytes))
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {

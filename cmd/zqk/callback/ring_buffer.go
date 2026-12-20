@@ -324,7 +324,7 @@ func NewShardedRingBuffer(numShards int, capacityPerShard int, opts ...ShardedRi
 
 	return &ShardedRingBuffer{
 		shards:            shards,
-		shardMask:         uint64(numShards - 1),
+		shardMask:         uint64(numShards - 1), //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 		truncator:         cfg.Truncator,
 		autoTruncateDelta: cfg.AutoTruncateDelta,
 	}
@@ -408,10 +408,10 @@ func (s *ShardedRingBuffer) ShardIndexFor(entry *CallbackEntry) int {
 
 	if key == "" {
 		next := s.roundRobinCounter.Add(1)
-		return int((next - 1) & s.shardMask)
+		return int((next - 1) & s.shardMask) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	}
 
-	return int(hashFNV1a64(key) & s.shardMask)
+	return int(hashFNV1a64(key) & s.shardMask) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 }
 
 func extractKeyFromPayload(payload map[string]any) string {

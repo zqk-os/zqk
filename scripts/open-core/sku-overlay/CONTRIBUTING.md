@@ -7,7 +7,7 @@ This checkout is the **community SKU**. Command examples use the default executa
 ```bash
 make
 ./bin/zqk --version
-./bin/zqk system agent-onboard --format json
+./bin/zqk system agent-onboard --format json --apply
 ./bin/zqk workflow whats-next --format json
 ```
 

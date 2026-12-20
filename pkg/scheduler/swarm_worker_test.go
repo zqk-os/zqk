@@ -159,8 +159,6 @@ func TestPollAndSpawnSwarmTasks(t *testing.T) {
 	}
 	defer func() { TestSwarmWorkerHook = nil }()
 	swarmWorkerPool = nil
-	swarmWorkerPoolOnce = sync.Once{}
-
 	originalLLMClient := SwarmNewLLMClient
 	SwarmNewLLMClient = func(ctx context.Context, c *llm.Config) llm.Client {
 		return nil
@@ -290,8 +288,6 @@ func TestSwarmWorkerRunLoop(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	swarmWorkerPool = nil
-	swarmWorkerPoolOnce = sync.Once{}
-
 	task := map[string]any{
 		objects.FieldKeyKind:   objects.KindAgentTask,
 		objects.FieldKeyID:     "ATK-LOOPTEST",

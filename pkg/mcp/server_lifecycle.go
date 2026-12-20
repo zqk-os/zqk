@@ -134,26 +134,30 @@ func (s *Server) shutdownSequence(reason string) {
 	// CRITICAL: Use TryLock() to avoid deadlock - if a goroutine holds RLock (e.g. SendMessageToClient),
 	// we must not block on Lock() or shutdown never completes. TryLock with short retries then proceed.
 	var clientIDs []string
+	var clientQueues []*MessageQueue
 	const tryLockTimeout = 50 * time.Millisecond
 	const tryLockInterval = 2 * time.Millisecond
 	deadline := time.Now().Add(tryLockTimeout)
 	gotLock := false
 	for time.Now().Before(deadline) {
-		if s.clientsMu.TryLock() {
+		if s.clientsMu.TryRLock() {
 			gotLock = true
 			for clientID, client := range s.clients {
-				if client.Queue != nil {
+				if client != nil && client.Queue != nil {
 					clientIDs = append(clientIDs, clientID)
-					client.Queue.Stop()
+					clientQueues = append(clientQueues, client.Queue)
 				}
 			}
-			s.clientsMu.Unlock()
+			s.clientsMu.RUnlock()
 			break
 		}
 		time.Sleep(tryLockInterval)
 	}
 	if !gotLock {
-		s.traceLogf("[MCP_DEBUG] Shutdown could not acquire clientsMu (skipped stopping queues): reason=%s", reason)
+		s.traceLogf("[MCP_DEBUG] Shutdown could not snapshot clientsMu; per-writer queues are stopped below: reason=%s", reason)
+	}
+	for _, q := range clientQueues {
+		q.Stop()
 	}
 
 	// 2b. Stop all per-writer connection queues so no writerLoop can race with final flush.

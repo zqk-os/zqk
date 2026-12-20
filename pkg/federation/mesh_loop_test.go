@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"os"
 	"sync"
 	"testing"
@@ -26,9 +27,10 @@ func (s *inMemSpine) Publish(ctx context.Context, event infrastructure.Event) er
 
 	for _, h := range handlers {
 		// Run in goroutine to simulate async nature
-		go func(handler infrastructure.Handler, ev infrastructure.Event) { //nolint:gosec
+		handler, ev := h, event
+		goroutinelabels.NewGoroutine("federation_mesh_loop_test", "deliver in-memory spine event asynchronously").StartSimple(func() {
 			_ = handler(context.Background(), ev)
-		}(h, event)
+		})
 	}
 	return nil
 }
@@ -72,7 +74,7 @@ func TestFederatedMeshLoop(t *testing.T) {
 	// 1. Shared Infrastructure
 	baseSpine := &inMemSpine{}
 	bufferedSpine := infrastructure.NewBufferedSpine(baseSpine, 100)
-	defer bufferedSpine.Close()
+	defer func() { _ = bufferedSpine.Close() }()
 
 	// 2. Kernel-001 (Source)
 	signer1, _ := crypto.GenerateKeypair()
@@ -123,7 +125,7 @@ func TestFederatedMeshLoop(t *testing.T) {
 		t.Errorf("expected response from kernel-002 (%s), got %s", signer2.PublicKey(), resp.PublicKey)
 	}
 
-	fmt.Fprintf(os.Stdout, "✅ Received valid federated response: %s\n", msg)
+	_, _ = fmt.Fprintf(os.Stdout, "✅ Received valid federated response: %s\n", msg)
 }
 
 func validResponseSignature(resp *QueryResponse) bool {

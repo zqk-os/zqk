@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	filelock "github.com/zqk-os/zqk/pkg/storage/file"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -261,9 +262,7 @@ func AppendEvent(in AppendEventInput) (AppendEventResult, error) {
 	if err != nil {
 		return AppendEventResult{}, errfmt.Errorf("failed to marshal event: %w", err)
 	}
-	if _, err := f.Write(append(b, '\n')); err != nil {
-		return AppendEventResult{}, errfmt.Errorf("failed to write event: %w", err)
-	}
+	payload := append(b, '\n')
 
 	var ack map[string]any
 	if in.SelfACK {
@@ -282,11 +281,14 @@ func AppendEvent(in AppendEventInput) (AppendEventResult, error) {
 			JSONFieldInReplyTo:        eventID,
 			objects.FieldKeyEventType: FeedEventTypeKernelAck,
 		}
-		if ab, err := json.Marshal(ack); err == nil {
-			if _, wErr := f.Write(append(ab, '\n')); wErr != nil {
-				return AppendEventResult{}, errfmt.Errorf("failed to write ack: %w", wErr)
-			}
+		ab, err := json.Marshal(ack)
+		if err != nil {
+			return AppendEventResult{}, errfmt.Errorf("failed to marshal ack: %w", err)
 		}
+		payload = append(payload, append(ab, '\n')...)
+	}
+	if _, err := f.Write(payload); err != nil {
+		return AppendEventResult{}, errfmt.Errorf("failed to write event: %w", err)
 	}
 
 	if in.EventEmitter != nil {
@@ -340,6 +342,12 @@ func AppendPeerAckWithSession(projectRoot, agentID, personaRef, sessionID, inRep
 	if err := AuthorizePeerAck(projectRoot, agentID, inReplyTo); err != nil {
 		return AppendEventResult{}, err
 	}
+	lockPath := filepath.Join(projectRoot, paths.ProjectDataDir, "state", "peer_ack_append.lock")
+	handle, lockErr := filelock.NewAutoCleanupStrategy().AcquireLock(lockPath, 30*time.Second)
+	if lockErr != nil {
+		return AppendEventResult{}, errfmt.Errorf("lock peer_ack append: %w", lockErr)
+	}
+	defer func() { _ = handle.Release() }()
 	// Idempotency (#1965): repeated peer_ack by the same seat for the same parent
 	// returns the existing event_id without appending duplicate rows.
 	if existingID, exists, _ := HasExistingPeerAck(projectRoot, agentID, inReplyTo); exists {
