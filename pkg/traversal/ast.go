@@ -101,15 +101,29 @@ type CaseExpr struct {
 	Else any  `json:"else,omitempty"`
 }
 
+// CoalesceArg is one coalesce argument: a property, variable, or literal.
+type CoalesceArg struct {
+	Variable  string `json:"variable,omitempty"`
+	Property  string `json:"property,omitempty"`
+	Literal   any    `json:"literal,omitempty"`
+	IsLiteral bool   `json:"is_literal,omitempty"`
+}
+
+// CoalesceExpr returns the first non-null argument.
+type CoalesceExpr struct {
+	Args []CoalesceArg `json:"args"`
+}
+
 // ProjectionItem represents an element in the RETURN clause.
 type ProjectionItem struct {
-	Expression string    `json:"expression"`
-	Alias      string    `json:"alias,omitempty"`
-	Distinct   bool      `json:"distinct,omitempty"`
-	Aggregate  string    `json:"aggregate,omitempty"` // COUNT, COLLECT, MIN, MAX
-	Variable   string    `json:"variable,omitempty"`
-	Property   string    `json:"property,omitempty"`
-	Case       *CaseExpr `json:"case,omitempty"`
+	Expression string        `json:"expression"`
+	Alias      string        `json:"alias,omitempty"`
+	Distinct   bool          `json:"distinct,omitempty"`
+	Aggregate  string        `json:"aggregate,omitempty"` // COUNT, COLLECT, MIN, MAX
+	Variable   string        `json:"variable,omitempty"`
+	Property   string        `json:"property,omitempty"`
+	Case       *CaseExpr     `json:"case,omitempty"`
+	Coalesce   *CoalesceExpr `json:"coalesce,omitempty"`
 }
 
 // OrderByItem represents an ordering specification.

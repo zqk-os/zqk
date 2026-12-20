@@ -1095,12 +1095,33 @@ func (e *QueryExecutor) resolveReturnValue(b map[string]string, ret ProjectionIt
 	if ret.Case != nil {
 		return e.resolveCaseValue(b, ret.Case)
 	}
+	if ret.Coalesce != nil {
+		return e.resolveCoalesceValue(b, ret.Coalesce)
+	}
 	if ret.Property == "" && ret.Aggregate == "" {
 		if item, ok := lookupWithProjection(with, ret.Variable); ok {
 			return e.resolveProjectionValue(b, item)
 		}
 	}
 	return e.resolveProjectionValue(b, ret)
+}
+
+func (e *QueryExecutor) resolveCoalesceValue(b map[string]string, c *CoalesceExpr) any {
+	if c == nil {
+		return nil
+	}
+	for _, arg := range c.Args {
+		var val any
+		if arg.IsLiteral {
+			val = arg.Literal
+		} else {
+			val = e.resolveProjectionValue(b, ProjectionItem{Variable: arg.Variable, Property: arg.Property})
+		}
+		if val != nil {
+			return val
+		}
+	}
+	return nil
 }
 
 func (e *QueryExecutor) resolveCaseValue(b map[string]string, c *CaseExpr) any {
