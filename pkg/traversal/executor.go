@@ -19,21 +19,32 @@ type QueryResult struct {
 
 // QueryExecutor executes a parsed QueryAST against an in-memory GraphIndex.
 type QueryExecutor struct {
-	index                *GraphIndex
-	lastPlan             *PhysicalPlan
-	lastSeedInspections  int
-	lastSeedCandidates   int
-	lastFilterInput      int
-	lastFilterOutput     int
-	lastFilterElapsedMs  float64
-	lastFilterSet        bool
-	lastProjectOutput    int
-	lastProjectElapsedMs float64
-	lastProjectSet       bool
-	lastExpandInput      int
-	lastExpandOutput     int
-	lastExpandElapsedMs  float64
-	lastExpandSet        bool
+	index                 *GraphIndex
+	lastPlan              *PhysicalPlan
+	lastSeedInspections   int
+	lastSeedCandidates    int
+	lastSeedElapsedMs     float64
+	lastSeedElapsedSet    bool
+	lastFilterInput       int
+	lastFilterOutput      int
+	lastFilterElapsedMs   float64
+	lastFilterSet         bool
+	lastProjectOutput     int
+	lastProjectElapsedMs  float64
+	lastProjectSet        bool
+	lastExpandInput       int
+	lastExpandOutput      int
+	lastExpandElapsedMs   float64
+	lastExpandSet         bool
+	lastSortOutput        int
+	lastSortElapsedMs     float64
+	lastSortSet           bool
+	lastLimitOutput       int
+	lastLimitElapsedMs    float64
+	lastLimitSet          bool
+	lastDistinctOutput    int
+	lastDistinctElapsedMs float64
+	lastDistinctSet       bool
 }
 
 // NewQueryExecutor creates an executor over a GraphIndex.
@@ -58,6 +69,16 @@ func (e *QueryExecutor) LastSeedCandidates() int {
 	return e.lastSeedCandidates
 }
 
+// LastSeedElapsedMs returns wall time spent in KindScan/IndexSeek seed selection.
+func (e *QueryExecutor) LastSeedElapsedMs() float64 {
+	return e.lastSeedElapsedMs
+}
+
+// SeedElapsedSet reports whether seed selection timing was recorded.
+func (e *QueryExecutor) SeedElapsedSet() bool {
+	return e.lastSeedElapsedSet
+}
+
 // LastFilterInput returns bindings entering residual WHERE evaluation.
 func (e *QueryExecutor) LastFilterInput() int {
 	return e.lastFilterInput
@@ -78,7 +99,7 @@ func (e *QueryExecutor) FilterMetricsSet() bool {
 	return e.lastFilterSet
 }
 
-// LastProjectOutput returns rows after RETURN projection, DISTINCT, and LIMIT/OFFSET.
+// LastProjectOutput returns rows after RETURN projection, before DISTINCT and LIMIT/OFFSET.
 func (e *QueryExecutor) LastProjectOutput() int {
 	return e.lastProjectOutput
 }
@@ -111,6 +132,51 @@ func (e *QueryExecutor) LastExpandElapsedMs() float64 {
 // ExpandMetricsSet reports whether EdgeExpand output counts were recorded.
 func (e *QueryExecutor) ExpandMetricsSet() bool {
 	return e.lastExpandSet
+}
+
+// LastSortOutput returns rows after ORDER BY sorting.
+func (e *QueryExecutor) LastSortOutput() int {
+	return e.lastSortOutput
+}
+
+// LastSortElapsedMs returns wall time spent in ORDER BY sorting.
+func (e *QueryExecutor) LastSortElapsedMs() float64 {
+	return e.lastSortElapsedMs
+}
+
+// SortMetricsSet reports whether ORDER BY sort counts were recorded.
+func (e *QueryExecutor) SortMetricsSet() bool {
+	return e.lastSortSet
+}
+
+// LastLimitOutput returns rows after LIMIT/OFFSET slicing.
+func (e *QueryExecutor) LastLimitOutput() int {
+	return e.lastLimitOutput
+}
+
+// LastLimitElapsedMs returns wall time spent in LIMIT/OFFSET slicing.
+func (e *QueryExecutor) LastLimitElapsedMs() float64 {
+	return e.lastLimitElapsedMs
+}
+
+// LimitMetricsSet reports whether LIMIT/OFFSET slice counts were recorded.
+func (e *QueryExecutor) LimitMetricsSet() bool {
+	return e.lastLimitSet
+}
+
+// LastDistinctOutput returns rows after RETURN DISTINCT deduplication.
+func (e *QueryExecutor) LastDistinctOutput() int {
+	return e.lastDistinctOutput
+}
+
+// LastDistinctElapsedMs returns wall time spent in RETURN DISTINCT.
+func (e *QueryExecutor) LastDistinctElapsedMs() float64 {
+	return e.lastDistinctElapsedMs
+}
+
+// DistinctMetricsSet reports whether DISTINCT counts were recorded.
+func (e *QueryExecutor) DistinctMetricsSet() bool {
+	return e.lastDistinctSet
 }
 
 func formatHeaderName(ret ProjectionItem) string {
@@ -175,7 +241,7 @@ func (e *QueryExecutor) filterBindings(ctx context.Context, bindings []map[strin
 	return filtered, nil
 }
 
-func (e *QueryExecutor) projectRows(filtered []map[string]string, returns []ProjectionItem, headers []string) []map[string]any {
+func (e *QueryExecutor) projectRows(filtered []map[string]string, returns []ProjectionItem, headers []string, with []ProjectionItem) []map[string]any {
 	hasAggregates := false
 	for _, ret := range returns {
 		if ret.Aggregate != "" {
@@ -190,7 +256,7 @@ func (e *QueryExecutor) projectRows(filtered []map[string]string, returns []Proj
 	for _, b := range filtered {
 		row := make(map[string]any, len(returns))
 		for i, ret := range returns {
-			row[headers[i]] = e.resolveProjectionValue(b, ret)
+			row[headers[i]] = e.resolveReturnValue(b, ret, with)
 		}
 		outputRows = append(outputRows, row)
 	}
@@ -235,10 +301,28 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		e.lastPlan = plan
 	}
 
+	if len(ast.Union) > 0 {
+		return e.executeUnion(ctx, ast, plan)
+	}
+	if ast.Unwind != nil && len(ast.Patterns) == 0 {
+		return e.executeUnwind(ast), nil
+	}
+
 	e.lastExpandSet = false
 	e.lastExpandInput = 0
 	e.lastExpandOutput = 0
 	e.lastExpandElapsedMs = 0
+	e.lastSortSet = false
+	e.lastSortOutput = 0
+	e.lastSortElapsedMs = 0
+	e.lastLimitSet = false
+	e.lastLimitOutput = 0
+	e.lastLimitElapsedMs = 0
+	e.lastDistinctSet = false
+	e.lastDistinctOutput = 0
+	e.lastDistinctElapsedMs = 0
+	e.lastSeedElapsedMs = 0
+	e.lastSeedElapsedSet = false
 
 	allBindings, err := e.solvePathPatterns(ctx, ast.Patterns)
 	if err != nil {
@@ -249,13 +333,17 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 	e.lastFilterInput = 0
 	e.lastFilterOutput = 0
 	e.lastFilterElapsedMs = 0
+	optionalBindings, err := e.applyOptionalPatterns(ctx, allBindings, ast.OptionalPatterns)
+	if err != nil {
+		return nil, err
+	}
 	filterStart := time.Now()
-	filteredBindings, err := e.filterBindings(ctx, allBindings, ast.Where)
+	filteredBindings, err := e.filterBindings(ctx, optionalBindings, ast.Where)
 	if err != nil {
 		return nil, err
 	}
 	if ast.Where != nil {
-		e.lastFilterInput = len(allBindings)
+		e.lastFilterInput = len(optionalBindings)
 		e.lastFilterOutput = len(filteredBindings)
 		e.lastFilterElapsedMs = float64(time.Since(filterStart).Microseconds()) / 1000.0
 		e.lastFilterSet = true
@@ -266,20 +354,48 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 	e.lastProjectElapsedMs = 0
 	projectStart := time.Now()
 	headers := buildHeaders(ast.Returns)
-	outputRows := e.projectRows(filteredBindings, ast.Returns, headers)
+	outputRows := e.projectRows(filteredBindings, ast.Returns, headers, ast.With)
+	projectedRows := len(outputRows)
 
 	if len(ast.Returns) > 0 && ast.Returns[0].Distinct {
+		distinctStart := time.Now()
 		outputRows = deduplicateRows(outputRows, headers)
+		e.lastDistinctOutput = len(outputRows)
+		e.lastDistinctElapsedMs = float64(time.Since(distinctStart).Microseconds()) / 1000.0
+		e.lastDistinctSet = true
 	}
 
 	if len(ast.OrderBy) > 0 {
+		sortStart := time.Now()
 		e.sortRows(outputRows, ast.OrderBy, headers)
+		e.lastSortOutput = len(outputRows)
+		e.lastSortElapsedMs = float64(time.Since(sortStart).Microseconds()) / 1000.0
+		e.lastSortSet = true
 	}
 
+	limitStart := time.Now()
 	sliced := sliceRows(outputRows, ast.Offset, ast.Limit)
+	if ast.Limit > 0 || ast.Offset > 0 {
+		e.lastLimitOutput = len(sliced)
+		e.lastLimitElapsedMs = float64(time.Since(limitStart).Microseconds()) / 1000.0
+		e.lastLimitSet = true
+	}
 	if len(ast.Returns) > 0 {
-		e.lastProjectOutput = len(sliced)
-		e.lastProjectElapsedMs = float64(time.Since(projectStart).Microseconds()) / 1000.0
+		e.lastProjectOutput = projectedRows
+		elapsed := float64(time.Since(projectStart).Microseconds()) / 1000.0
+		if e.lastDistinctSet {
+			elapsed -= e.lastDistinctElapsedMs
+		}
+		if e.lastSortSet {
+			elapsed -= e.lastSortElapsedMs
+		}
+		if e.lastLimitSet {
+			elapsed -= e.lastLimitElapsedMs
+		}
+		if elapsed < 0 {
+			elapsed = 0
+		}
+		e.lastProjectElapsedMs = elapsed
 		e.lastProjectSet = true
 	}
 
@@ -288,6 +404,168 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		Rows:    sliced,
 		Total:   len(outputRows),
 	}, nil
+}
+
+func (e *QueryExecutor) executeUnwind(ast *QueryAST) *QueryResult {
+	headers := buildHeaders(ast.Returns)
+	rows := make([]map[string]any, 0, len(ast.Unwind.List))
+	for _, item := range ast.Unwind.List {
+		row := make(map[string]any, len(ast.Returns))
+		for i, ret := range ast.Returns {
+			if ret.Variable == ast.Unwind.Variable && ret.Property == "" {
+				row[headers[i]] = item
+				continue
+			}
+			row[headers[i]] = nil
+		}
+		rows = append(rows, row)
+	}
+	if len(ast.Returns) > 0 && ast.Returns[0].Distinct {
+		rows = deduplicateRows(rows, headers)
+	}
+	if len(ast.OrderBy) > 0 {
+		e.sortRows(rows, ast.OrderBy, headers)
+	}
+	sliced := sliceRows(rows, ast.Offset, ast.Limit)
+	return &QueryResult{
+		Headers: headers,
+		Rows:    sliced,
+		Total:   len(rows),
+	}
+}
+
+func (e *QueryExecutor) executeUnion(ctx context.Context, ast *QueryAST, plan *PhysicalPlan) (*QueryResult, error) {
+	head := *ast
+	head.Union = nil
+	left, err := e.ExecutePlanned(ctx, &head, plan)
+	if err != nil {
+		return nil, err
+	}
+	rows := append([]map[string]any{}, left.Rows...)
+	for _, arm := range ast.Union {
+		right, err := e.Execute(ctx, arm)
+		if err != nil {
+			return nil, err
+		}
+		if len(left.Headers) != len(right.Headers) {
+			return nil, fmt.Errorf("UNION arms must return the same headers")
+		}
+		for i, header := range left.Headers {
+			if right.Headers[i] != header {
+				return nil, fmt.Errorf("UNION arms must return the same headers")
+			}
+		}
+		rows = append(rows, right.Rows...)
+	}
+	unique := deduplicateRows(rows, left.Headers)
+	return &QueryResult{
+		Headers: left.Headers,
+		Rows:    unique,
+		Total:   len(unique),
+	}, nil
+}
+
+func cloneBinding(src map[string]string) map[string]string {
+	dst := make(map[string]string, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+func mergeBinding(left, right map[string]string) map[string]string {
+	merged := cloneBinding(left)
+	for k, v := range right {
+		merged[k] = v
+	}
+	return merged
+}
+
+func (e *QueryExecutor) applyOptionalPatterns(ctx context.Context, bindings []map[string]string, patterns []PathPattern) ([]map[string]string, error) {
+	out := bindings
+	for _, pattern := range patterns {
+		next := make([]map[string]string, 0, len(out))
+		for _, left := range out {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			default:
+			}
+			matches, err := e.matchOptionalFromBinding(ctx, left, pattern)
+			if err != nil {
+				return nil, err
+			}
+			if len(matches) == 0 {
+				next = append(next, cloneBinding(left))
+				continue
+			}
+			for _, match := range matches {
+				next = append(next, mergeBinding(left, match))
+			}
+		}
+		out = next
+	}
+	return out, nil
+}
+
+func (e *QueryExecutor) matchOptionalFromBinding(ctx context.Context, left map[string]string, p PathPattern) ([]map[string]string, error) {
+	if len(p.Nodes) == 0 {
+		return nil, nil
+	}
+	start := p.Nodes[0]
+	var candidates []string
+	if start.Variable != "" {
+		if bound, ok := left[start.Variable]; ok {
+			if e.nodeMatches(bound, start) {
+				candidates = []string{bound}
+			}
+		} else {
+			candidates = e.findCandidateNodes(start)
+		}
+	} else {
+		candidates = e.findCandidateNodes(start)
+	}
+
+	var currentPaths [][]string
+	for _, c := range candidates {
+		currentPaths = append(currentPaths, []string{c})
+	}
+	for i := 0; i < len(p.Edges); i++ {
+		edge := p.Edges[i]
+		targetPattern := p.Nodes[i+1]
+		var nextPaths [][]string
+		for _, path := range currentPaths {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			default:
+			}
+			currID := path[len(path)-1]
+			reachable := e.traverseEdge(currID, edge)
+			for _, targetID := range reachable {
+				if e.nodeMatches(targetID, targetPattern) {
+					newPath := append(append([]string(nil), path...), targetID)
+					nextPaths = append(nextPaths, newPath)
+				}
+			}
+		}
+		currentPaths = nextPaths
+		if len(currentPaths) == 0 {
+			break
+		}
+	}
+
+	var bindings []map[string]string
+	for _, path := range currentPaths {
+		b := make(map[string]string)
+		for i, n := range p.Nodes {
+			if n.Variable != "" {
+				b[n.Variable] = path[i]
+			}
+		}
+		bindings = append(bindings, b)
+	}
+	return bindings, nil
 }
 
 func (e *QueryExecutor) matchPathPattern(ctx context.Context, p PathPattern) ([]map[string]string, error) {
@@ -360,7 +638,14 @@ func (e *QueryExecutor) matchPathPattern(ctx context.Context, p PathPattern) ([]
 }
 
 func (e *QueryExecutor) findCandidateNodes(pattern NodePattern) []string {
+	seedStart := time.Now()
 	e.lastSeedInspections = 0
+	e.lastSeedElapsedMs = 0
+	e.lastSeedElapsedSet = false
+	defer func() {
+		e.lastSeedElapsedMs = float64(time.Since(seedStart).Microseconds()) / 1000.0
+		e.lastSeedElapsedSet = true
+	}()
 
 	// IndexSeek: exact id filter resolves in O(1) via primary key lookup.
 	if idVal, ok := pattern.Filters["id"]; ok {
@@ -458,14 +743,15 @@ func (e *QueryExecutor) traverseEdge(startID string, edge EdgePattern) []string 
 		}
 
 		var neighbors []string
+		rel := hopRelation(edge.EdgeType)
 		switch edge.Direction {
 		case DirectionOutgoing:
-			neighbors = e.index.GetOutEdges(curr.id, edge.EdgeType)
+			neighbors = e.index.GetOutEdges(curr.id, rel)
 		case DirectionIncoming:
-			neighbors = e.index.GetInEdges(curr.id, edge.EdgeType)
+			neighbors = e.index.GetInEdges(curr.id, rel)
 		case DirectionUndirected:
-			out := e.index.GetOutEdges(curr.id, edge.EdgeType)
-			in := e.index.GetInEdges(curr.id, edge.EdgeType)
+			out := e.index.GetOutEdges(curr.id, rel)
+			in := e.index.GetInEdges(curr.id, rel)
 			combined := make(map[string]bool)
 			for _, n := range out {
 				combined[n] = true
@@ -634,6 +920,13 @@ func compareValues(actual any, op ComparisonOp, expected any) (bool, error) {
 		actualStr := fmt.Sprintf("%v", actual)
 		expectedStr := fmt.Sprintf("%v", expected)
 		return strings.Contains(actualStr, expectedStr), nil
+	case OpStartsWith:
+		actualStr, actualOK := actual.(string)
+		expectedStr, expectedOK := expected.(string)
+		if !actualOK || !expectedOK {
+			return false, fmt.Errorf("%s requires string operands", OpStartsWith)
+		}
+		return strings.HasPrefix(actualStr, expectedStr), nil
 	case OpIn:
 		// Expected should be a slice
 		switch expList := expected.(type) {
@@ -720,6 +1013,45 @@ func toFloat(v any) (float64, bool) {
 		return f, err == nil
 	}
 	return 0, false
+}
+
+func lookupWithProjection(with []ProjectionItem, name string) (ProjectionItem, bool) {
+	for _, item := range with {
+		bound := item.Variable
+		if item.Alias != "" {
+			bound = item.Alias
+		}
+		if bound == name {
+			return item, true
+		}
+	}
+	return ProjectionItem{}, false
+}
+
+func (e *QueryExecutor) resolveReturnValue(b map[string]string, ret ProjectionItem, with []ProjectionItem) any {
+	if ret.Case != nil {
+		return e.resolveCaseValue(b, ret.Case)
+	}
+	if ret.Property == "" && ret.Aggregate == "" {
+		if item, ok := lookupWithProjection(with, ret.Variable); ok {
+			return e.resolveProjectionValue(b, item)
+		}
+	}
+	return e.resolveProjectionValue(b, ret)
+}
+
+func (e *QueryExecutor) resolveCaseValue(b map[string]string, c *CaseExpr) any {
+	if c == nil {
+		return nil
+	}
+	matched, err := e.evaluateExpr(b, c.When)
+	if err != nil {
+		return nil
+	}
+	if matched {
+		return c.Then
+	}
+	return c.Else
 }
 
 func (e *QueryExecutor) resolveProjectionValue(b map[string]string, ret ProjectionItem) any {
