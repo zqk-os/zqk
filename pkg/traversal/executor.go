@@ -301,6 +301,13 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		e.lastPlan = plan
 	}
 
+	if len(ast.Union) > 0 {
+		return e.executeUnion(ctx, ast, plan)
+	}
+	if ast.Unwind != nil && len(ast.Patterns) == 0 {
+		return e.executeUnwind(ast), nil
+	}
+
 	e.lastExpandSet = false
 	e.lastExpandInput = 0
 	e.lastExpandOutput = 0
@@ -396,6 +403,65 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		Headers: headers,
 		Rows:    sliced,
 		Total:   len(outputRows),
+	}, nil
+}
+
+func (e *QueryExecutor) executeUnwind(ast *QueryAST) *QueryResult {
+	headers := buildHeaders(ast.Returns)
+	rows := make([]map[string]any, 0, len(ast.Unwind.List))
+	for _, item := range ast.Unwind.List {
+		row := make(map[string]any, len(ast.Returns))
+		for i, ret := range ast.Returns {
+			if ret.Variable == ast.Unwind.Variable && ret.Property == "" {
+				row[headers[i]] = item
+				continue
+			}
+			row[headers[i]] = nil
+		}
+		rows = append(rows, row)
+	}
+	if len(ast.Returns) > 0 && ast.Returns[0].Distinct {
+		rows = deduplicateRows(rows, headers)
+	}
+	if len(ast.OrderBy) > 0 {
+		e.sortRows(rows, ast.OrderBy, headers)
+	}
+	sliced := sliceRows(rows, ast.Offset, ast.Limit)
+	return &QueryResult{
+		Headers: headers,
+		Rows:    sliced,
+		Total:   len(rows),
+	}
+}
+
+func (e *QueryExecutor) executeUnion(ctx context.Context, ast *QueryAST, plan *PhysicalPlan) (*QueryResult, error) {
+	head := *ast
+	head.Union = nil
+	left, err := e.ExecutePlanned(ctx, &head, plan)
+	if err != nil {
+		return nil, err
+	}
+	rows := append([]map[string]any{}, left.Rows...)
+	for _, arm := range ast.Union {
+		right, err := e.Execute(ctx, arm)
+		if err != nil {
+			return nil, err
+		}
+		if len(left.Headers) != len(right.Headers) {
+			return nil, fmt.Errorf("UNION arms must return the same headers")
+		}
+		for i, header := range left.Headers {
+			if right.Headers[i] != header {
+				return nil, fmt.Errorf("UNION arms must return the same headers")
+			}
+		}
+		rows = append(rows, right.Rows...)
+	}
+	unique := deduplicateRows(rows, left.Headers)
+	return &QueryResult{
+		Headers: left.Headers,
+		Rows:    unique,
+		Total:   len(unique),
 	}, nil
 }
 
@@ -854,6 +920,13 @@ func compareValues(actual any, op ComparisonOp, expected any) (bool, error) {
 		actualStr := fmt.Sprintf("%v", actual)
 		expectedStr := fmt.Sprintf("%v", expected)
 		return strings.Contains(actualStr, expectedStr), nil
+	case OpStartsWith:
+		actualStr, actualOK := actual.(string)
+		expectedStr, expectedOK := expected.(string)
+		if !actualOK || !expectedOK {
+			return false, fmt.Errorf("%s requires string operands", OpStartsWith)
+		}
+		return strings.HasPrefix(actualStr, expectedStr), nil
 	case OpIn:
 		// Expected should be a slice
 		switch expList := expected.(type) {
@@ -956,12 +1029,29 @@ func lookupWithProjection(with []ProjectionItem, name string) (ProjectionItem, b
 }
 
 func (e *QueryExecutor) resolveReturnValue(b map[string]string, ret ProjectionItem, with []ProjectionItem) any {
+	if ret.Case != nil {
+		return e.resolveCaseValue(b, ret.Case)
+	}
 	if ret.Property == "" && ret.Aggregate == "" {
 		if item, ok := lookupWithProjection(with, ret.Variable); ok {
 			return e.resolveProjectionValue(b, item)
 		}
 	}
 	return e.resolveProjectionValue(b, ret)
+}
+
+func (e *QueryExecutor) resolveCaseValue(b map[string]string, c *CaseExpr) any {
+	if c == nil {
+		return nil
+	}
+	matched, err := e.evaluateExpr(b, c.When)
+	if err != nil {
+		return nil
+	}
+	if matched {
+		return c.Then
+	}
+	return c.Else
 }
 
 func (e *QueryExecutor) resolveProjectionValue(b map[string]string, ret ProjectionItem) any {
