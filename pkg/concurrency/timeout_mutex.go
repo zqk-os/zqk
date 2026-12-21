@@ -35,6 +35,7 @@ const (
 	lockOverhead300ms                = 300 * time.Millisecond
 	lockMinTimeout                   = 10 * time.Millisecond
 	lockMaxTimeoutDefault            = 30 * time.Second
+	callbackQueueLockTimeout         = 10 * time.Second
 	lockMaxTimeoutSpecBase           = 60 * time.Second
 	lockMaxTimeoutSpecHighContention = 90 * time.Second
 	lockMaxTimeoutSpecExtreme        = 120 * time.Second
@@ -134,9 +135,16 @@ func calculateLockTimeout(metrics LockMetrics, workSize int, operation string) t
 		"callback_processor_shutdown":              lockOverhead300ms,
 		"callback_queue_stop_processing":           lockOverhead300ms,
 		"callback_processor_enqueue":               lockOverhead50ms,
-		"callback_processor_process_direct":        2 * time.Second,
-		"concurrent_test":                          500 * time.Millisecond,
-		lockOperationDefault:                       lockOverhead50ms,
+		// Callback queue operations contend heavily when many producers enqueue at once.
+		// The default 61ms budget drops entries under race-detector and CI scheduling delay.
+		"callback_queue_enqueue":            callbackQueueLockTimeout,
+		"callback_queue_dequeue":            callbackQueueLockTimeout,
+		"callback_queue_size":               callbackQueueLockTimeout,
+		"callback_queue_start_processing":   callbackQueueLockTimeout,
+		"callback_queue_recreate_stopch":    callbackQueueLockTimeout,
+		"callback_processor_process_direct": 2 * time.Second,
+		"concurrent_test":                   500 * time.Millisecond,
+		lockOperationDefault:                lockOverhead50ms,
 	}
 
 	opOverhead, ok := overhead[operation]

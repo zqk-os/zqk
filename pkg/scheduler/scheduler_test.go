@@ -122,6 +122,9 @@ func setupTestScheduler(t *testing.T) (sched *Scheduler, testRoot string, cleanu
 		teardownOnce.Do(func() {
 			if sched != nil {
 				sched.Stop()
+				// Stop returns without shutting down when the test security context
+				// lacks manage:scheduler, so join lifecycle background work here too.
+				sched.waitForLifecycleBackground()
 			}
 			CloseAllJobLogWriters(env.TestRoot)
 			_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 2*time.Second) //nolint:errcheck // best-effort test cleanup
