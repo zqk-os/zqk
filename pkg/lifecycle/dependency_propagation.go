@@ -275,10 +275,9 @@ func goalLinkedRequirementsComplete(
 	}
 
 	secCtx := pkgctx.NewSystemSecurityContext()
-	seen := make(map[string]struct{})
-	var reqIDs []string
+	collector := strutil.NewUniqueTrimmedCollector(0)
 	addReq := func(id string) {
-		reqIDs, _ = strutil.AppendUniqueTrimmed(reqIDs, seen, id)
+		collector.Add(id)
 	}
 
 	for _, id := range StringRefsFromAny(goalObj[objects.FieldKeyRequirementRefs]) {
@@ -306,6 +305,7 @@ func goalLinkedRequirementsComplete(
 		addReq(ev.TriggerID)
 	}
 
+	reqIDs := collector.Values()
 	if len(reqIDs) == 0 {
 		return false
 	}
