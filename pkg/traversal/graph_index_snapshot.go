@@ -141,11 +141,9 @@ func (g *GraphIndex) CopyKinds(kinds []string) *GraphIndex {
 // at the node from other nodes stay in place, because they belong to those
 // source nodes.
 func (g *GraphIndex) ReplaceNode(id, kind string, fields map[string]any) {
-	if g == nil || id == "" {
+	if !g.beginNodeRemoval(id) {
 		return
 	}
-	g.removeOutgoingEdges(id)
-	g.mu.Lock()
 	for k, ids := range g.kindIndex {
 		g.kindIndex[k] = removeID(ids, id)
 	}
@@ -156,11 +154,9 @@ func (g *GraphIndex) ReplaceNode(id, kind string, fields map[string]any) {
 // DropNode removes a node and the edges that start at it, keeping edges that
 // other nodes direct toward it.
 func (g *GraphIndex) DropNode(id string) {
-	if g == nil || id == "" {
+	if !g.beginNodeRemoval(id) {
 		return
 	}
-	g.removeOutgoingEdges(id)
-	g.mu.Lock()
 	defer g.mu.Unlock()
 	delete(g.nodes, id)
 	for k, ids := range g.kindIndex {
@@ -187,6 +183,18 @@ func (g *GraphIndex) DropKind(kind string) {
 	g.mu.Lock()
 	delete(g.kindIndex, kind)
 	g.mu.Unlock()
+}
+
+// beginNodeRemoval removes the edges that start at id and locks the index.
+// It returns false when there is no node to change. When it returns true, the
+// caller holds g.mu and must unlock it.
+func (g *GraphIndex) beginNodeRemoval(id string) bool {
+	if g == nil || id == "" {
+		return false
+	}
+	g.removeOutgoingEdges(id)
+	g.mu.Lock()
+	return true
 }
 
 func (g *GraphIndex) removeOutgoingEdges(id string) {

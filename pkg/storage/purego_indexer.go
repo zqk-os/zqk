@@ -623,6 +623,11 @@ func removeStringFromSlice(slice []string, val string) []string {
 }
 
 func init() {
+	RegisterGobIndexTypes()
+}
+
+// RegisterGobIndexTypes registers the interface value types stored by gob indexes.
+func RegisterGobIndexTypes() {
 	gob.Register(map[string]any{})
 	gob.Register([]any{})
 	gob.Register([]string{})

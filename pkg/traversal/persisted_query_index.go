@@ -27,9 +27,7 @@ const (
 )
 
 func init() {
-	gob.Register(map[string]any{})
-	gob.Register([]any{})
-	gob.Register([]string{})
+	storage.RegisterGobIndexTypes()
 	gob.Register([]int{})
 	gob.Register(map[any]any{})
 	gob.Register(time.Time{})
