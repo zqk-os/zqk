@@ -19,7 +19,9 @@ func TestSnapRemedyTelemetryCycle(t *testing.T) {
 
 	// 1. Create a baseline object (e.g., a component)
 	compID := "COMP-telemetry-test-01"
-	createArgs := []string{"object", "create", kindnames.Component, "--data", "{\"id\": \"" + compID + "\", \"title\": \"Test Component\", \"status\": \"created\", \"component_type\": \"service\", \"spec_context_broker\": \"none\", \"spec_interpreter\": \"none\", \"domain\": \"api\"}"}
+	// CLI create rejects a status that is not the lifecycle origin. Component
+	// origin is conceptual, so omit status and let creation assign the origin.
+	createArgs := []string{"object", "create", kindnames.Component, "--data", "{\"id\": \"" + compID + "\", \"title\": \"Test Component\", \"component_type\": \"service\", \"spec_context_broker\": \"none\", \"spec_interpreter\": \"none\", \"domain\": \"api\"}"}
 
 	out, err := runCLIWithTimeout(t, cliBinary, projectRoot, 30*time.Second, createArgs...)
 	if err != nil {
