@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -17,8 +16,9 @@ import (
 )
 
 type changeJournalTracker struct {
-	wg      sync.WaitGroup
-	pending atomic.Int64
+	mu      sync.Mutex
+	cond    *sync.Cond
+	pending int64
 }
 
 var (
@@ -42,8 +42,38 @@ func getChangeJournalTracker(projectRoot string) *changeJournalTracker {
 		return t
 	}
 	t = &changeJournalTracker{}
+	t.cond = sync.NewCond(&t.mu)
 	changeJournalTrackers[projectRoot] = t
 	return t
+}
+
+func (t *changeJournalTracker) begin() {
+	t.mu.Lock()
+	t.pending++
+	t.mu.Unlock()
+}
+
+func (t *changeJournalTracker) done() {
+	t.mu.Lock()
+	t.pending--
+	if t.pending == 0 {
+		t.cond.Broadcast()
+	}
+	t.mu.Unlock()
+}
+
+func (t *changeJournalTracker) wait() {
+	t.mu.Lock()
+	for t.pending > 0 {
+		t.cond.Wait()
+	}
+	t.mu.Unlock()
+}
+
+func (t *changeJournalTracker) pendingCount() int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.pending
 }
 
 // ChangeJournalShutdownHandler coordinates graceful drain of change journal writes during shutdown.
@@ -70,7 +100,7 @@ func (h *ChangeJournalShutdownHandler) GetPendingCount() int64 {
 	defer changeJournalTrackersMu.RUnlock()
 	var total int64
 	for _, t := range changeJournalTrackers {
-		total += t.pending.Load()
+		total += t.pendingCount()
 	}
 	return total
 }
@@ -99,7 +129,7 @@ func DrainChangeJournalForRoot(ctx context.Context, projectRoot string) error {
 	done := make(chan struct{})
 	goroutinelabels.NewGoroutine("storage-change-journal-drain", "wait for change journal writes").
 		StartSimple(func() {
-			t.wg.Wait()
+			t.wait()
 			close(done)
 		})
 	select {
@@ -198,8 +228,7 @@ func createChangeJournalEntry(parentCtx context.Context, projectRoot, id, kind, 
 	}
 
 	tracker := getChangeJournalTracker(projectRoot)
-	tracker.pending.Add(1)
-	tracker.wg.Add(1)
+	tracker.begin()
 
 	// Use the same cached storage provider as the rest of the process (daemon, CLI).
 	// Creating a new FileObjectStorage per entry could use a spec loader that doesn't have
@@ -213,8 +242,7 @@ func createChangeJournalEntry(parentCtx context.Context, projectRoot, id, kind, 
 	goroutinelabels.NewGoroutine("storage-change-journal", "async createChangeJournalEntry").
 		StartSimple(func() {
 			defer func() {
-				tracker.pending.Add(-1)
-				tracker.wg.Done()
+				tracker.done()
 			}()
 			ctx, cancel := context.WithTimeout(bgCtx, 10*time.Second)
 			defer cancel()

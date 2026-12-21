@@ -45,8 +45,7 @@ func TestChangeJournal_DrainRootAndGlobal(t *testing.T) {
 
 	// Cancelled context returns error when tracker is blocked
 	tracker := getChangeJournalTracker(tmpDir)
-	tracker.wg.Add(1)
-	tracker.pending.Add(1)
+	tracker.begin()
 
 	cancelledCtx, cancelNow := context.WithCancel(context.Background())
 	cancelNow()
@@ -55,8 +54,7 @@ func TestChangeJournal_DrainRootAndGlobal(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 
 	// Clean up tracker so we do not leave pending count
-	tracker.pending.Add(-1)
-	tracker.wg.Done()
+	tracker.done()
 }
 
 func TestChangeJournal_DrainChangeJournal_AllRoots(t *testing.T) {
