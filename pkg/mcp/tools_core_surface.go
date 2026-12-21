@@ -501,7 +501,12 @@ func populateQueryIndexFromServer(ctx context.Context, server *Server, ast *trav
 	kinds := extractQueryTargetKinds(ast)
 	allKinds := defaultQueryIndexKinds()
 	if len(kinds) == 0 {
-		kinds = allKinds
+		kinds = defaultQueryIndexKinds()
+		registry := objects.GetGlobalFieldRegistry()
+		_ = registry.LoadFields()
+		if allKinds, err := registry.GetAllKinds(); err == nil && len(allKinds) > 0 {
+			kinds = allKinds
+		}
 	}
 	return loadMCPQueryIndex(ctx, server, ast, kinds, allKinds)
 }

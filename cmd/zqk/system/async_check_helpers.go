@@ -766,6 +766,9 @@ func discoverAndEnqueueObjectsImpl(checkCtx *AsyncCheckContext) error {
 		}
 	}
 
+	supplementalKinds := supplementalSystemCheckKinds(checkCtx)
+	kinds = includeSupplementalDiscoveryKinds(kinds, supplementalKinds)
+
 	// Surface discovery phase via structured logging/coordination instead of
 	// writing directly to stderr by default. This keeps us aligned with the
 	// logging and notification framework while still giving early visibility.
@@ -920,6 +923,9 @@ func discoverAndEnqueueObjectsImpl(checkCtx *AsyncCheckContext) error {
 		}
 		filesStream, collectFinalResults = discoverObjectsParallel(checkCtx.Cmd.Context(), checkCtx.ProjectRoot, operationID, kinds, checkCtx.TargetIDs, checkCtx.Logger, storageProvider, profile)
 	}
+
+	supplementalFiles := discoverSupplementalSystemCheckObjects(checkCtx.Cmd.Context(), checkCtx, storageProvider, supplementalKinds)
+	filesStream = appendSupplementalDiscovery(checkCtx.Cmd.Context(), filesStream, supplementalFiles)
 
 	// Start enqueuing files as they're discovered (concurrent with discovery)
 	// This allows validation to start immediately instead of waiting for all discovery to complete

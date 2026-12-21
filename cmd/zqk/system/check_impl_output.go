@@ -783,6 +783,13 @@ func preliminaryCASIssue(r CheckResult) (Issue, bool) {
 	if r.Status == "" || r.ObjectKind == "" || isStaticConfigKind(r.ObjectKind) {
 		return Issue{}, false
 	}
+	// The agent instruction lifecycle defines proposed with preliminary: false,
+	// and proposed is reached from originated, after the CAS membrane. The
+	// status-name fallback otherwise classifies every proposed status as
+	// preliminary.
+	if r.ObjectKind == objects.KindAgentInstruction && strings.EqualFold(strings.TrimSpace(r.Status), objects.ObjectStatusProposed) {
+		return Issue{}, false
+	}
 	isPreliminary, _ := objects.GetGlobalLifecycleLoader().IsPreliminaryStatusForKind(r.ObjectKind, r.Status)
 	if !isPreliminary {
 		return Issue{}, false
