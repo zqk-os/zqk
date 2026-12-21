@@ -45,6 +45,7 @@ mkdir -p "$CANDIDATE_DIR"
 
 # Paths to strictly INCLUDE
 INCLUDES=(
+  "cmd/zqk"
   "cmd/zqk-community"
   "cmd/zqk-shim"
   "cmd/zqk/docman"
@@ -60,6 +61,8 @@ INCLUDES=(
   "cmd/zqk/utility"
   "cmd/zqk/workflow"
   "pkg"
+  "packs"
+  "config"
   "internal"
   "ext"
   "docs/architecture"
@@ -70,6 +73,7 @@ INCLUDES=(
   "docs/reference"
   "docs/explanation"
   "docs/INDEX.md"
+  "docs/strategy/open-core/CONTEXT_PAGING_DESIGN.md"
   "docs/getting-started.md"
   "docs/cli-reference.md"
   "CONTRIBUTING.md"
@@ -89,11 +93,9 @@ INCLUDES=(
   ".gitignore"
   "NOTICE"
   "SECURITY.md"
-  "Makefile"
   "go.mod"
   "go.sum"
   "LICENSE"
-  "README.md"
 )
 
 for path in "${INCLUDES[@]}"; do

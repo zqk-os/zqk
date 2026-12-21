@@ -25,31 +25,25 @@ if [ -d "$DEST/docs" ]; then
   find "$DEST/docs" -depth -type d \( -name "archive" -o -name "_archive" \) -exec rm -rf {} + 2>/dev/null || true
 fi
 
-rm -rf "$DEST/pkg/mesh"
-rm -rf "$DEST/pkg/agent"
-
-if [ -d "$DEST/pkg/cli" ]; then
-  find "$DEST/pkg/cli" \( \
-    -name '*mesh*_command_builder.go' -o \
-    -name '*keystore*_command_builder.go' -o \
-    -name '*evolve*_command_builder.go' -o \
-    -name '*agent_lockdown*_command_builder.go' -o \
-    -name 'ambient_*_command_builder.go' -o \
-    -name 'agent_*_command_builder.go' -o \
-    -name '*paste*applescript*_command_builder.go' \
-    \) -type f -delete 2>/dev/null || true
-fi
+# Match prune-community-source-boundary.sh: pkg/agent and pkg/mesh are imported
+# by the current public candidate, and generated command builders stay
+# synchronized with the command specs shipped in this public candidate.
+# The system command sources those builders support stay as well.
+# cmd/zqk/main.go and cmd/zqk/app stay because the community Makefile builds
+# ./cmd/zqk and the public release payload requires cmd/zqk/main.go.
 
 rm -rf "$DEST/cmd/zqk-community/pkg_cmd/healthchk"
 
-rm -f "$DEST/cmd/zqk/system/agent_lockdown.go" \
-      "$DEST/cmd/zqk/system/ambient_daemon.go" \
-      "$DEST/cmd/zqk/system/sync_agents.go" \
-      "$DEST/cmd/zqk/system/evolve.go" \
-      "$DEST/cmd/zqk/system/materialize_agent_chat_channel.go"
+if [ -f "$DEST/cmd/zqk/scheduler/register_studio_scheduler_commands.go" ]; then
+  cat >"$DEST/cmd/zqk/scheduler/register_studio_scheduler_commands.go" <<'EOF'
+package scheduler
 
-# Studio main is MUST_NOT on community trees (police-community-tree.sh).
-rm -rf "$DEST/cmd/zqk/main.go" "$DEST/cmd/zqk/app"
+import "github.com/spf13/cobra"
+
+// registerStudioSchedulerCommands is a no-op in the open-core community edition.
+func registerStudioSchedulerCommands(_ *cobra.Command) {}
+EOF
+fi
 
 if [ -f "$DEST/cmd/zqk/system/register_studio_commands.go" ]; then
   cat << 'EOF' > "$DEST/cmd/zqk/system/register_studio_commands.go"

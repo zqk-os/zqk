@@ -4,6 +4,7 @@
 # and sync-public-candidate.sh. Do not list .zqk/process.
 # Filename has no .txt suffix: repo gitignore matches *-[a-z]*.txt.
 
+cmd/zqk
 cmd/zqk-community
 cmd/zqk-shim
 cmd/zqk/docman
@@ -19,6 +20,8 @@ cmd/zqk/tray
 cmd/zqk/utility
 cmd/zqk/workflow
 pkg
+packs
+config
 internal
 ext
 docs/architecture
@@ -29,6 +32,7 @@ docs/howto
 docs/reference
 docs/explanation
 docs/INDEX.md
+docs/strategy/open-core/CONTEXT_PAGING_DESIGN.md
 docs/getting-started.md
 docs/cli-reference.md
 CONTRIBUTING.md

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/config"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -81,30 +81,29 @@ type starterCheckJSONOutput struct {
 	} `json:"results_by_kind"`
 }
 
-func captureCommandStdout(t *testing.T, fn func()) []byte {
+// captureCommandOutput runs fn after routing the command's output to a buffer.
+// Command output is read from the command context, so the process-wide
+// os.Stdout stays unchanged and background loggers can read it without a race.
+func captureCommandOutput(t *testing.T, cmd *cobra.Command, fn func()) []byte {
 	t.Helper()
-	f, err := os.CreateTemp(t.TempDir(), "stdout-*")
-	require.NoError(t, err)
-	origStdout := os.Stdout
-	os.Stdout = f
-	defer func() {
-		os.Stdout = origStdout
-	}()
-
+	var buf bytes.Buffer
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cmd.SetContext(pkgctx.WithCommandOutputWriter(ctx, &buf))
+	cmd.SetOut(&buf)
 	fn()
-	require.NoError(t, f.Close())
-	data, err := fileutil.ReadFile(f.Name())
-	require.NoError(t, err)
-	return data
+	return buf.Bytes()
 }
 
 func assertSystemCheckZeroSpineIssuesAndWarnings(t *testing.T) {
 	t.Helper()
-	rawJSON := captureCommandStdout(t, func() {
-		chk := NewCheckCmd()
-		chk.SilenceUsage = true
-		chk.SilenceErrors = true
-		chk.SetArgs([]string{"-f", "json"})
+	chk := NewCheckCmd()
+	chk.SilenceUsage = true
+	chk.SilenceErrors = true
+	chk.SetArgs([]string{"-f", "json"})
+	rawJSON := captureCommandOutput(t, chk, func() {
 		if chkRunErr := chk.Execute(); chkRunErr != nil {
 			// Bundled ASK/PROMPT templates may have pre-existing Tier 1 issues; inspect parsed JSON directly below.
 			t.Logf("system check returned error (inspecting parsed JSON for spine/warnings): %v", chkRunErr)
@@ -196,9 +195,9 @@ func TestStarterRemove_DryRunAndAtomicExecution(t *testing.T) {
 		"id: VIS-USER-001\nkind: vision\nschema_version: 2.0.0\nnamespace_id: zqk:kernel\ntitle: User Product Vision\nnarrative: \"User product engineering narrative for starter removal verification.\"\ndescription: \"User product vision description for starter removal verification.\"\nstatus: active\ngoal_refs:\n  - GOAL-USER-001\n  - GOAL-STARTER-COMMUNITY-001\ncreated_by: ACC-SYSTEM\nupdated_by: ACC-SYSTEM\ncreated_at: \""+now+"\"\nupdated_at: \""+now+"\"\n",
 	)
 
-	dryBytes := captureCommandStdout(t, func() {
-		dryCmd := NewStarterRemoveCmd()
-		dryCmd.SetArgs([]string{"--dry-run", "-f", "json"})
+	dryCmd := NewStarterRemoveCmd()
+	dryCmd.SetArgs([]string{"--dry-run", "-f", "json"})
+	dryBytes := captureCommandOutput(t, dryCmd, func() {
 		require.NoError(t, dryCmd.Execute())
 	})
 	var dryReport StarterRemoveReport
@@ -209,9 +208,9 @@ func TestStarterRemove_DryRunAndAtomicExecution(t *testing.T) {
 	assert.NotEmpty(t, dryReport.Unlinked)
 	assert.Len(t, countPresentStarterSpineObjects(root), len(CanonicalStarterSpineObjects()))
 
-	rmBytes := captureCommandStdout(t, func() {
-		rmCmd := NewStarterRemoveCmd()
-		rmCmd.SetArgs([]string{"-f", "json"})
+	rmCmd := NewStarterRemoveCmd()
+	rmCmd.SetArgs([]string{"-f", "json"})
+	rmBytes := captureCommandOutput(t, rmCmd, func() {
 		require.NoError(t, rmCmd.Execute())
 	})
 	var rmReport StarterRemoveReport

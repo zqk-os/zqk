@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/featureflags"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -436,6 +437,9 @@ func TestPolicyInterrupts_ListAndAck(t *testing.T) {
 	require.NoError(t, os.Chdir(tmpDir))
 
 	cmd := NewPolicyInterruptsCmd()
+	// Bind the command to the temporary project. Otherwise root resolution can
+	// fall back to ZQK_TEST_ROOT, which points at the linked main checkout.
+	cli.SetContext(cmd, cli.ContextForProjectRoot(tmpDir))
 
 	// List in empty project directly calling runPolicyInterruptsList
 	err = runPolicyInterruptsList(cmd, nil)
