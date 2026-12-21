@@ -141,7 +141,8 @@ func TestReleaseCoveragePortableFrameErrors(t *testing.T) {
 	frames <- StreamFrame{Type: FrameTypeTrailer, Trailer: &TrailerFrame{TotalRecords: 1, EndToken: "END"}}
 	close(frames)
 	var out bytes.Buffer
-	if err := StreamFramesToWriter(nil, &out, frames); err != nil {
+	var nilCtx context.Context
+	if err := StreamFramesToWriter(nilCtx, &out, frames); err != nil {
 		t.Fatalf("write stream: %v", err)
 	}
 	if lines := strings.Count(strings.TrimSpace(out.String()), "\n") + 1; lines != 2 {
