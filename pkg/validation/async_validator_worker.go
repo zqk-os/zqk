@@ -76,7 +76,44 @@ func readValidationInput(path string) ([]byte, error) {
 	if err := dec.Decode(&raw); err != nil {
 		return nil, err
 	}
-	return []byte(raw), nil
+	return decodeStreamValidationTimestamps(raw), nil
+}
+
+// streamValidationTimestampFields are stored as Unix seconds in stream segments.
+// Storage reads decode them to RFC3339 strings, and validation must see the same
+// logical value or it reports a datatype mismatch for valid stream records.
+var streamValidationTimestampFields = []string{
+	"created_at", "updated_at",
+	"window_start", "window_end", "first_seen", "last_seen",
+	"aggregation_window_start", "aggregation_window_end",
+}
+
+func decodeStreamValidationTimestamps(raw []byte) []byte {
+	var record map[string]any
+	if err := json.Unmarshal(raw, &record); err != nil || record == nil {
+		return raw
+	}
+	changed := false
+	for _, key := range streamValidationTimestampFields {
+		value, ok := record[key]
+		if !ok {
+			continue
+		}
+		seconds, ok := value.(float64)
+		if !ok {
+			continue
+		}
+		record[key] = time.Unix(int64(seconds), 0).UTC().Format(time.RFC3339)
+		changed = true
+	}
+	if !changed {
+		return raw
+	}
+	decoded, err := json.Marshal(record)
+	if err != nil {
+		return raw
+	}
+	return decoded
 }
 
 // worker is the validation worker goroutine

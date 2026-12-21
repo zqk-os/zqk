@@ -45,6 +45,7 @@ type QueryExecutor struct {
 	lastDistinctOutput    int
 	lastDistinctElapsedMs float64
 	lastDistinctSet       bool
+	explicitAccess        explicitEphemeralAccess
 }
 
 // NewQueryExecutor creates an executor over a GraphIndex.
@@ -300,6 +301,7 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 	if plan != nil {
 		e.lastPlan = plan
 	}
+	e.explicitAccess = collectExplicitEphemeralAccess(ast)
 
 	if len(ast.Union) > 0 {
 		return e.executeUnion(ctx, ast, plan)
@@ -698,6 +700,8 @@ func (e *QueryExecutor) nodeMatches(nodeID string, pattern NodePattern) bool {
 		if !strings.EqualFold(k, pattern.Kind) {
 			return false
 		}
+	} else if e.excludesEphemeralNode(nodeID, node, pattern) {
+		return false
 	}
 	for k, expected := range pattern.Filters {
 		actual, ok := node[k]

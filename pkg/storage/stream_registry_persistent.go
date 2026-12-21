@@ -248,6 +248,12 @@ func InvalidateStreamRegistryCacheForKind(projectRoot, kind string) {
 	invalidateStreamRegistryCache(projectRoot, kind)
 }
 
+// StreamLocationFromPersistentRegistry returns the registered stream location
+// "<segmentPath>::<offset>" for a stream-backed object, or "" when absent.
+func StreamLocationFromPersistentRegistry(projectRoot, kind, id string) string {
+	return getStreamLocationFromPersistentRegistry(projectRoot, kind, id)
+}
+
 // getStreamLocationFromPersistentRegistry returns the segmentPath::offset for id if it exists in the
 // persistent registry and is not in the deleted set. Returns "" on miss or error.
 func getStreamLocationFromPersistentRegistry(projectRoot, kind, id string) string {

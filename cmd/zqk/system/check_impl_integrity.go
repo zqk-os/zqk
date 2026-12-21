@@ -1,7 +1,10 @@
 package system
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"time"
@@ -122,6 +125,25 @@ func checkIntegrityWithRegistryAndContent(ctx *cli.Context, obj *parser.ParsedOb
 			return issues, autoFixed
 		}
 	}
+	// Stream records are not CAS entries. Their integrity is the stream entry
+	// hash, and lifecycle consistency is still checked against the journal.
+	normalizedPath := "/" + strings.TrimPrefix(filepath.ToSlash(filePath), "/")
+	streamSegment := strings.Contains(filePath, "::") && strings.Contains(normalizedPath, "/"+paths.ProjectDataDir+"/streams/")
+	if streamSegment || storage.IsStreamCurrentPath(emptyValue, filePath) {
+		if streamSegment {
+			issues = append(issues, checkStreamRecordIntegrity(kind, filePath, readStreamRecordContent(filePath, content))...)
+		}
+		if ctx != nil {
+			objectID := emptyValue
+			if obj != nil {
+				objectID = obj.ID
+			}
+			_, kindDir := resolveKindDirectoryFromContext(ctx, kind)
+			issues = append(issues, checkLifecycleWALConsistencyWithProvider(ProjectRootOrResolve(ctx.ProjectRoot), obj, kind, objectID, kindDir, filePath, content, nil, storageProvider)...)
+		}
+		return issues, autoFixed
+	}
+
 	// Calculate hash from pre-read content
 	hashStr := storage.CalculateSHA256Hash(content)
 
@@ -300,6 +322,70 @@ func checkIntegrityWithRegistryAndContent(ctx *cli.Context, obj *parser.ParsedOb
 	return issues, autoFixed
 }
 
+// readStreamRecordContent returns the stored stream record at the location
+// "<segmentPath>::<offset>". Integrity checking otherwise rereads the location
+// as a filename, which fails, and the content it already holds may have decoded
+// stream timestamps. The entry hash covers the stored bytes.
+func readStreamRecordContent(filePath string, fallback []byte) []byte {
+	segmentPath, offset, ok := storage.StreamPathAndOffset(filePath)
+	if !ok {
+		return fallback
+	}
+	f, err := fileutil.Open(segmentPath)
+	if err != nil {
+		return fallback
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return fallback
+	}
+	var raw json.RawMessage
+	if err := json.NewDecoder(f).Decode(&raw); err != nil {
+		return fallback
+	}
+	return raw
+}
+
+// checkStreamRecordIntegrity verifies that a stream record still matches the
+// entry_hash stored with it. A changed record is reported as tampering.
+func checkStreamRecordIntegrity(kind, filePath string, content []byte) []Issue {
+	decoder := json.NewDecoder(bytes.NewReader(content))
+	decoder.UseNumber()
+	var record map[string]any
+	if err := decoder.Decode(&record); err != nil || record == nil {
+		return []Issue{{
+			Tier:     1,
+			Category: categoryIntegrity,
+			Message:  fmt.Sprintf("Stream record for %s at %s is not a valid JSON object", kind, filePath),
+		}}
+	}
+	objectID, _ := record[objects.FieldKeyID].(string)
+	stored, _ := record[storage.StreamFieldEntryHash].(string)
+	if strings.TrimSpace(stored) == emptyValue {
+		return []Issue{{
+			Tier:     1,
+			Category: categoryIntegrity,
+			Message:  fmt.Sprintf("Stream record %s (%s) is missing entry_hash", objectID, kind),
+		}}
+	}
+	computed, err := storage.ComputeStreamEntryHash(record)
+	if err != nil {
+		return []Issue{{
+			Tier:     1,
+			Category: categoryIntegrity,
+			Message:  fmt.Sprintf("Stream record %s (%s): failed to compute entry_hash: %v", objectID, kind, err),
+		}}
+	}
+	if computed != strings.TrimSpace(stored) {
+		return []Issue{{
+			Tier:     1,
+			Category: categoryIntegrity,
+			Message:  fmt.Sprintf("Stream entry_hash mismatch for %s (%s): stored %s does not match computed %s (entry tampered)", objectID, kind, stored, computed),
+		}}
+	}
+	return nil
+}
+
 // checkLifecycleWALConsistency verifies that an active CAS object's status matches the latest
 // status_transition recorded for (kind, objectID) in .zqk/wal/lifecycle_events.wal.
 func checkLifecycleWALConsistency(projectRoot string, obj *parser.ParsedObject, kind, objectID, kindDir, filePath string, content []byte, cas *storage.ContentAddressableStorage) []Issue {
@@ -322,6 +408,19 @@ func checkLifecycleWALConsistencyWithProvider(projectRoot string, obj *parser.Pa
 	}
 
 	casStatus := extractCASObjectStatus(obj, content)
+	runtimeStatus := emptyValue
+	if storage.RuntimeDeltaEnabledForKind(projectRoot, kind) && !storage.StreamStorageEnabledForKind(kind) {
+		if current := storage.ReadRuntimeDeltaCurrentState(projectRoot, kind, objectID); current != nil {
+			if status, ok := current[objects.FieldKeyStatus].(string); ok {
+				runtimeStatus = strings.TrimSpace(status)
+			}
+		}
+	}
+	// Runtime-delta current state is merged into reads, lists, and queries, so
+	// it is the current lifecycle status when present.
+	if runtimeStatus != emptyValue {
+		casStatus = runtimeStatus
+	}
 	if casStatus == emptyValue || strings.EqualFold(casStatus, walState.Status) {
 		return nil
 	}
@@ -356,6 +455,11 @@ func checkLifecycleWALConsistencyWithProvider(projectRoot string, obj *parser.Pa
 		}
 	}
 
+	// Keep the runtime-delta status as the current status after the fresh CAS
+	// read, because that read returns the base blob without the runtime overlay.
+	if runtimeStatus != emptyValue {
+		freshCASStatus = runtimeStatus
+	}
 	if freshCASStatus == emptyValue || strings.EqualFold(freshCASStatus, freshWALState.Status) {
 		healStaleWALCacheEntry(projectRoot, kind, objectID, filePath, freshPath, cas)
 		return nil
