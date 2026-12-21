@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/spf13/cobra"
 )
 
@@ -36,11 +38,11 @@ func (r *Registry) Validators() []Validator {
 	if r == nil {
 		return nil
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := make([]Validator, len(r.validators))
-	copy(out, r.validators)
-	return out
+	return concurrency.WithRLocked(&r.mu, func() []Validator {
+		out := make([]Validator, len(r.validators))
+		copy(out, r.validators)
+		return out
+	})
 }
 
 // RunAll executes every registered validator against projectRoot and returns

@@ -433,33 +433,8 @@ func (r *ReverseReferenceIndex) removeForwardReferenceLocked(objectID, reference
 
 // removeReferenceLocked removes a reference (must be called with lock held)
 func (r *ReverseReferenceIndex) removeReferenceLocked(objectID, referencedID string) {
-	deps := r.index[referencedID]
-	newDeps := make([]string, 0, len(deps))
-	for _, dep := range deps {
-		if dep != objectID {
-			newDeps = append(newDeps, dep)
-		}
-	}
-	if len(newDeps) == 0 {
-		delete(r.index, referencedID)
-	} else {
-		r.index[referencedID] = newDeps
-	}
-
-	if r.forwardIndex != nil {
-		refs := r.forwardIndex[objectID]
-		newRefs := make([]string, 0, len(refs))
-		for _, ref := range refs {
-			if ref != referencedID {
-				newRefs = append(newRefs, ref)
-			}
-		}
-		if len(newRefs) == 0 {
-			delete(r.forwardIndex, objectID)
-		} else {
-			r.forwardIndex[objectID] = newRefs
-		}
-	}
+	r.removeDependentLocked(referencedID, objectID)
+	r.removeForwardReferenceLocked(objectID, referencedID)
 }
 
 // addReferenceLocked adds a reference (must be called with lock held)

@@ -140,76 +140,73 @@ func newRequestCmd() *cobra.Command {
 			return err
 		}
 
-		projectRoot, err := resolveProjectRoot(cmd)
-		if err != nil {
-			return err
-		}
+		return withGrantProjectRoot(cmd, func(projectRoot string) error {
+			reqID, err := generateCapabilityRequestID()
+			if err != nil {
+				return err
+			}
 
-		reqID, err := generateCapabilityRequestID()
-		if err != nil {
-			return err
-		}
+			actor := resolveGrantActor()
+			now := time.Now().UTC()
+			expiresFormatted := emptyValue
+			if in.expiresIn > 0 {
+				expiresFormatted = in.expiresIn.String()
+			}
 
-		actor := resolveGrantActor()
-		now := time.Now().UTC()
-		expiresFormatted := emptyValue
-		if in.expiresIn > 0 {
-			expiresFormatted = in.expiresIn.String()
-		}
+			record := &CapabilityGrantRequestRecord{
+				ID:             reqID,
+				Capability:     in.capability,
+				Principal:      in.account,
+				PersonaRef:     in.persona,
+				Role:           in.role,
+				Lifetime:       in.lifetime,
+				ExpiresIn:      expiresFormatted,
+				Constraints:    in.constraints,
+				Reason:         in.reason,
+				RequestedBy:    actor,
+				RequestedAt:    now,
+				ApproveCommand: buildApproveCommandHint(in.capability, in.account, in.persona, in.role, in.lifetime, expiresFormatted, in.constraintSlice, in.reason),
+			}
 
-		record := &CapabilityGrantRequestRecord{
-			ID:             reqID,
-			Capability:     in.capability,
-			Principal:      in.account,
-			PersonaRef:     in.persona,
-			Role:           in.role,
-			Lifetime:       in.lifetime,
-			ExpiresIn:      expiresFormatted,
-			Constraints:    in.constraints,
-			Reason:         in.reason,
-			RequestedBy:    actor,
-			RequestedAt:    now,
-			ApproveCommand: buildApproveCommandHint(in.capability, in.account, in.persona, in.role, in.lifetime, expiresFormatted, in.constraintSlice, in.reason),
-		}
+			if err := saveCapabilityGrantRequest(projectRoot, record); err != nil {
+				return err
+			}
 
-		if err := saveCapabilityGrantRequest(projectRoot, record); err != nil {
-			return err
-		}
+			if _, jErr := guard.AppendJournalEntry(projectRoot, journalEventCapabilityRequest, actor, map[string]any{
+				"request_id":  record.ID,
+				"capability":  record.Capability,
+				"principal":   record.Principal,
+				"persona_ref": record.PersonaRef,
+				"role":        record.Role,
+				"lifetime":    string(record.Lifetime),
+				"expires_in":  record.ExpiresIn,
+				"reason":      record.Reason,
+			}); jErr != nil {
+				return errfmt.Newf("journal capability grant request").Wrap(jErr)
+			}
 
-		if _, jErr := guard.AppendJournalEntry(projectRoot, journalEventCapabilityRequest, actor, map[string]any{
-			"request_id":  record.ID,
-			"capability":  record.Capability,
-			"principal":   record.Principal,
-			"persona_ref": record.PersonaRef,
-			"role":        record.Role,
-			"lifetime":    string(record.Lifetime),
-			"expires_in":  record.ExpiresIn,
-			"reason":      record.Reason,
-		}); jErr != nil {
-			return errfmt.Newf("journal capability grant request").Wrap(jErr)
-		}
-
-		if in.jsonOut {
-			return printJSON(cmd, record)
-		}
-		cmd.Printf("Capability grant request recorded: %s\n", record.ID)
-		cmd.Printf("  Capability: %s\n", record.Capability)
-		if record.Principal != emptyValue {
-			cmd.Printf("  Account:    %s\n", record.Principal)
-		}
-		if record.PersonaRef != emptyValue {
-			cmd.Printf("  Persona:    %s\n", record.PersonaRef)
-		}
-		if record.Role != emptyValue {
-			cmd.Printf("  Role:       %s\n", record.Role)
-		}
-		cmd.Printf("  Lifetime:   %s\n", record.Lifetime)
-		if record.ExpiresIn != emptyValue {
-			cmd.Printf("  Expires In: %s\n", record.ExpiresIn)
-		}
-		cmd.Printf("  Reason:     %s\n", record.Reason)
-		cmd.Printf("  Approve:    %s\n", record.ApproveCommand)
-		return nil
+			if in.jsonOut {
+				return printJSON(cmd, record)
+			}
+			cmd.Printf("Capability grant request recorded: %s\n", record.ID)
+			cmd.Printf("  Capability: %s\n", record.Capability)
+			if record.Principal != emptyValue {
+				cmd.Printf("  Account:    %s\n", record.Principal)
+			}
+			if record.PersonaRef != emptyValue {
+				cmd.Printf("  Persona:    %s\n", record.PersonaRef)
+			}
+			if record.Role != emptyValue {
+				cmd.Printf("  Role:       %s\n", record.Role)
+			}
+			cmd.Printf("  Lifetime:   %s\n", record.Lifetime)
+			if record.ExpiresIn != emptyValue {
+				cmd.Printf("  Expires In: %s\n", record.ExpiresIn)
+			}
+			cmd.Printf("  Reason:     %s\n", record.Reason)
+			cmd.Printf("  Approve:    %s\n", record.ApproveCommand)
+			return nil
+		})
 	}
 	return cmd
 }

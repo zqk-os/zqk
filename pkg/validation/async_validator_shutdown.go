@@ -6,6 +6,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // InitiateShutdown implements QueueShutdownHandler
@@ -89,12 +90,7 @@ func IsHexString(s string) bool {
 	if len(s) == 0 {
 		return false
 	}
-	for _, c := range s {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
-			return false
-		}
-	}
-	return true
+	return strutil.IsHexDigits(s)
 }
 
 func isHexString(s string) bool {

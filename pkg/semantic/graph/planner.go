@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/zqk-os/zqk/pkg/concurrency"
 )
 
 var (
@@ -254,16 +256,16 @@ func (s *IndexedGraphStorage) AddNode(id string, kind string, properties map[str
 	if s == nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	concurrency.DoLocked(&s.mu, func() {
 
-	data := maps.Clone(properties)
-	if data == nil {
-		data = make(map[string]any)
-	}
-	data["id"] = id
-	data["kind"] = kind
-	s.nodes[id] = data
+		data := maps.Clone(properties)
+		if data == nil {
+			data = make(map[string]any)
+		}
+		data["id"] = id
+		data["kind"] = kind
+		s.nodes[id] = data
+	})
 }
 
 // AddEdge adds a directed edge to forward and reverse indexes.
@@ -271,16 +273,16 @@ func (s *IndexedGraphStorage) AddEdge(sourceID, relation, targetID string) {
 	if s == nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	concurrency.DoLocked(&s.mu, func() {
 
-	edge := Edge{
-		SourceID: sourceID,
-		Relation: relation,
-		TargetID: targetID,
-	}
-	s.outEdges[sourceID] = append(s.outEdges[sourceID], edge)
-	s.inEdges[targetID] = append(s.inEdges[targetID], edge)
+		edge := Edge{
+			SourceID: sourceID,
+			Relation: relation,
+			TargetID: targetID,
+		}
+		s.outEdges[sourceID] = append(s.outEdges[sourceID], edge)
+		s.inEdges[targetID] = append(s.inEdges[targetID], edge)
+	})
 }
 
 // GetNode retrieves a cloned copy of a node by ID using the primary index.
@@ -327,9 +329,9 @@ func (s *IndexedGraphStorage) TotalNodes() int {
 	if s == nil {
 		return 0
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return len(s.nodes)
+	return concurrency.WithRLocked(&s.mu, func() int {
+		return len(s.nodes)
+	})
 }
 
 // ResetMetrics resets inspection counters.

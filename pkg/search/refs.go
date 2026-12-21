@@ -227,14 +227,7 @@ func sortRefMatches(matches []Match) {
 		if aDef != bDef {
 			return aDef
 		}
-		pa, pb := normalizeMatchPath(a.File), normalizeMatchPath(b.File)
-		if pa != pb {
-			return pa < pb
-		}
-		if a.Line != b.Line {
-			return a.Line < b.Line
-		}
-		return a.Column < b.Column
+		return compareMatchLocation(a, b) < 0
 	})
 }
 

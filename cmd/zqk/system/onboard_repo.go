@@ -13,6 +13,7 @@ import (
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/packagereadme"
 	"github.com/zqk-os/zqk/pkg/paths"
 	primepkg "github.com/zqk-os/zqk/pkg/prime"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -375,30 +376,7 @@ func plannedOnboardRepoWriteTargets(projectRoot string) []string {
 
 // validateOnboardRepoWriteTargets enforces fail-closed credential and symlink README guards.
 func validateOnboardRepoWriteTargets(projectRoot string, writeTargets []string) error {
-	credPath := filepath.Clean(paths.CredentialsPath(projectRoot))
-	for _, target := range writeTargets {
-		clean := filepath.Clean(target)
-		if clean == credPath {
-			return errfmt.Errorf("refusing to clobber project credentials at %s", credPath)
-		}
-		if isREADMERelated(clean) && isSymlinkPath(clean) {
-			return errfmt.Errorf("refusing write to symlinked README target %s", clean)
-		}
-	}
-	return nil
-}
-
-func isREADMERelated(path string) bool {
-	base := strings.ToLower(filepath.Base(path))
-	return base == "readme.md" || base == "readme" || strings.HasPrefix(base, "readme.")
-}
-
-func isSymlinkPath(path string) bool {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return false
-	}
-	return info.Mode()&os.ModeSymlink != 0
+	return packagereadme.ValidateWriteTargets(projectRoot, writeTargets)
 }
 
 func runOnboardRepoTrackerSync(_ context.Context, opts onboardRepoOptions) (*onboardRepoTrackerSummary, string, error) {

@@ -11,7 +11,8 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -35,10 +36,7 @@ func NewBindCmd() *cobra.Command {
 }
 
 func runBind(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
 
 	var flags clipkg.FlagBag
 	reqFlag := flags.String(cmd, "req")

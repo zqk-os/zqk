@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/broker"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const (
@@ -459,13 +459,7 @@ func isForbiddenSocketPath(raw string) bool {
 }
 
 func containsTraversalSegment(raw string) bool {
-	normalized := strings.ReplaceAll(raw, "\\", "/")
-	for _, seg := range strings.Split(normalized, "/") {
-		if seg == ".." {
-			return true
-		}
-	}
-	return false
+	return strutil.ContainsTraversalSegment(raw)
 }
 
 func canonicalizeHostPath(raw string) (string, error) {
@@ -622,18 +616,7 @@ func boolArg(args map[string]any, key string) bool {
 		return false
 	}
 	v, ok := args[key]
-	if !ok || v == nil {
-		return false
-	}
-	switch t := v.(type) {
-	case bool:
-		return t
-	case string:
-		b, err := strconv.ParseBool(strings.TrimSpace(t))
-		return err == nil && b
-	default:
-		return false
-	}
+	return strutil.BoolFromAny(v, ok)
 }
 
 func boolConstraint(constraints map[string]any, key string) bool {

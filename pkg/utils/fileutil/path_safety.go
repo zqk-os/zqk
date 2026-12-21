@@ -40,3 +40,21 @@ func ValidateSafePath(path string) error {
 	}
 	return nil
 }
+
+// ResolveExistingSymlinkPath cleans p, makes it absolute, and resolves symlinks when possible.
+// done is true when the result is final: an empty input returns an empty result, and an
+// existing path returns its symlink-resolved form. When done is false, cleaned is the
+// absolute cleaned path whose missing suffix still needs ancestor resolution.
+func ResolveExistingSymlinkPath(p string) (cleaned, resolved string, done bool) {
+	cleaned = filepath.Clean(strings.TrimSpace(p))
+	if cleaned == "" || cleaned == "." {
+		return cleaned, "", true
+	}
+	if abs, err := filepath.Abs(cleaned); err == nil {
+		cleaned = abs
+	}
+	if target, err := filepath.EvalSymlinks(cleaned); err == nil {
+		return cleaned, filepath.Clean(target), true
+	}
+	return cleaned, "", false
+}

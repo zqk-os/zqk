@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/safepath"
@@ -220,32 +222,32 @@ func (m *BridgeMetrics) RecordOutcomeWithError(channel Channel, status DeliveryS
 	redactedErr := sanitizeErrorSummary(errSummary)
 	ts := m.now().UTC()
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	concurrency.DoLocked(&m.mu, func() {
 
-	bucket := m.bucketLocked(ch)
-	switch normStatus {
-	case DeliveryStatusSent:
-		bucket.sent++
-	case DeliveryStatusFailed:
-		bucket.failed++
-	case DeliveryStatusDLQ:
-		bucket.dlq++
-	case DeliveryStatusSuppressed:
-		bucket.suppressed++
-	}
+		bucket := m.bucketLocked(ch)
+		switch normStatus {
+		case DeliveryStatusSent:
+			bucket.sent++
+		case DeliveryStatusFailed:
+			bucket.failed++
+		case DeliveryStatusDLQ:
+			bucket.dlq++
+		case DeliveryStatusSuppressed:
+			bucket.suppressed++
+		}
 
-	bucket.latencySamples++
-	bucket.totalLatencyMs += latencyMs
-	if latencyMs > bucket.maxLatencyMs {
-		bucket.maxLatencyMs = latencyMs
-	}
-	if ts.After(bucket.lastDeliveryAt) {
-		bucket.lastDeliveryAt = ts
-	}
-	if redactedErr != "" {
-		bucket.lastErrorSummary = redactedErr
-	}
+		bucket.latencySamples++
+		bucket.totalLatencyMs += latencyMs
+		if latencyMs > bucket.maxLatencyMs {
+			bucket.maxLatencyMs = latencyMs
+		}
+		if ts.After(bucket.lastDeliveryAt) {
+			bucket.lastDeliveryAt = ts
+		}
+		if redactedErr != "" {
+			bucket.lastErrorSummary = redactedErr
+		}
+	})
 }
 
 // RecordDeduplicated increments the idempotent deduplication counter for channel without double-counting outcomes.
@@ -255,11 +257,11 @@ func (m *BridgeMetrics) RecordDeduplicated(channel Channel) {
 	}
 	ch := sanitizeReceiptChannel(channel)
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	concurrency.DoLocked(&m.mu, func() {
 
-	bucket := m.bucketLocked(ch)
-	bucket.deduplicated++
+		bucket := m.bucketLocked(ch)
+		bucket.deduplicated++
+	})
 }
 
 func (m *BridgeMetrics) bucketLocked(ch Channel) *channelMetricBucket {

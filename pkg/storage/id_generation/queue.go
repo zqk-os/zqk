@@ -149,29 +149,7 @@ func (q *IDQueue) Refill(ctx context.Context) error {
 		},
 	)
 
-	if needed <= 0 {
-		return nil // Already at or above max size
-	}
-
-	// Generate batch of IDs using underlying generator (outside lock - may do I/O)
-	// This may scan directory, but only happens during refill (not on every ID request)
-	ids, err := generator.GenerateBatchIDs(needed)
-	if err != nil {
-		return errfmt.Newf(ConstFailedToGenerateBatchIDs).Wrap(err)
-	}
-
-	// Append to queue (re-acquire lock)
-	_ = concurrency.RunInLockOrLog(
-		&q.mu, locknames.LockNameIdQueueRefillAppend, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			q.ids = append(q.ids, ids...)
-			q.lastRefill = time.Now()
-			q.refillCount++
-			return nil
-		},
-	)
-
-	return nil
+	return q.refillFromGenerator(generator, needed, nil, false)
 }
 
 // ForceRefill forces a directory scan and refill (used when queue loses sync).
@@ -196,28 +174,7 @@ func (q *IDQueue) ForceRefill(ctx context.Context) error {
 			return nil
 		},
 	)
-	if needed <= 0 {
-		return nil
-	}
-
-	ids, err := generator.GenerateBatchIDs(needed)
-	if err != nil {
-		return errfmt.Newf(ConstFailedToGenerateBatchIDs).Wrap(err)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	_ = concurrency.RunInLockOrLog(
-		&q.mu, locknames.LockNameIdQueueRefillAppend, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			q.ids = append(q.ids[:0], ids...)
-			q.lastRefill = time.Now()
-			q.refillCount++
-			return nil
-		},
-	)
-	return nil
+	return q.refillFromGenerator(generator, needed, ctx, true)
 }
 
 // GetStats returns queue statistics

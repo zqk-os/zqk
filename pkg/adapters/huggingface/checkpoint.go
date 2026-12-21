@@ -971,12 +971,9 @@ func findLocalHFCacheSnapshot(repoID string) string {
 }
 
 func readLimitedFile(path string, maxBytes int64) ([]byte, error) {
-	f, err := fileutil.Open(path) //nolint:gosec // G304: reads checkpoint metadata files inside user-specified checkpoint folder
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return io.ReadAll(io.LimitReader(f, maxBytes))
+	return fileutil.WithOpenedFile(path, func(f *fileutil.File) ([]byte, error) { //nolint:gosec // G304: reads checkpoint metadata files inside user-specified checkpoint folder
+		return io.ReadAll(io.LimitReader(f, maxBytes))
+	})
 }
 
 func formatBytes(b int64) string {

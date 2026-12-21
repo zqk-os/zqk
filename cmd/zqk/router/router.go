@@ -42,8 +42,7 @@ func NewRouterCmd() *cobra.Command {
 	cmd.AddCommand(newEvalCmd())
 	cmd.AddCommand(newStatsCmd())
 
-	cliapp.RequireSession(cmd, false)
-	cliapp.RequireStorage(cmd, false)
+	cliapp.RequireNoSessionOrStorage(cmd)
 
 	return cmd
 }
@@ -51,10 +50,9 @@ func NewRouterCmd() *cobra.Command {
 func newEvalCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewRouterEvalCommandBuilder(), &cobra.Command{
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := cmd.Context().Err(); err != nil {
+			if err := process.CheckContextActivity(cmd.Context()); err != nil {
 				return err
 			}
-			process.TouchMeaningfulActivity()
 
 			tokenBudget, _ := cmd.Flags().GetInt("token-budget")
 			format, _ := cmd.Flags().GetString("format")
@@ -182,12 +180,10 @@ func renderExplainResult(rendered *bytes.Buffer, res *routerpkg.ExplainResult, f
 func newStatsCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewRouterStatsCommandBuilder(), &cobra.Command{
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := cmd.Context().Err(); err != nil {
+			format, err := process.CheckContextActivityAndFormat(cmd.Context(), cmd.Flags())
+			if err != nil {
 				return err
 			}
-			process.TouchMeaningfulActivity()
-
-			format, _ := cmd.Flags().GetString("format")
 
 			gr := routerpkg.NewGradientRouter(nil, nil)
 			stats := gr.Stats()

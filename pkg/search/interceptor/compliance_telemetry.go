@@ -427,12 +427,7 @@ func appendLineToFile(path string, line []byte) error {
 	if err != nil {
 		return err
 	}
-	_, writeErr := f.Write(line)
-	closeErr := f.Close()
-	if writeErr != nil {
-		return writeErr
-	}
-	return closeErr
+	return fileutil.WriteAndClose(f, line)
 }
 
 // ParseSinceWindow parses a relative duration ("7d", "24h", "30m") or RFC3339 timestamp

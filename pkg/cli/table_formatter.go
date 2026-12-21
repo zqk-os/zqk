@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const columnsFlagName = "columns"
@@ -103,17 +104,7 @@ func GetColumnWidth(fieldName string, cmd *cobra.Command, spec *objects.Spec, de
 
 // TruncateString truncates a string to the specified rune length, adding "..." if truncated.
 func TruncateString(s string, maxLen int) string {
-	if maxLen <= 0 {
-		return ""
-	}
-	runes := []rune(s)
-	if len(runes) <= maxLen {
-		return s
-	}
-	if maxLen <= 3 {
-		return string(runes[:maxLen])
-	}
-	return string(runes[:maxLen-3]) + "..."
+	return strutil.TruncateRunes(s, maxLen)
 }
 
 // RenderTable formats a table using go-pretty/table with specified column widths.

@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/concurrency"
 )
 
 // EventHandler is a callback invoked when an event is published to a subscribed topic.
@@ -174,22 +176,22 @@ func (b *TopicBus) History(topic string) []EventRecord {
 	if b == nil {
 		return nil
 	}
-	b.mu.RLock()
-	defer b.mu.RUnlock()
+	return concurrency.WithRLocked(&b.mu, func() []EventRecord {
 
-	if topic == "" {
-		out := make([]EventRecord, len(b.history))
-		copy(out, b.history)
-		return out
-	}
-
-	var filtered []EventRecord
-	for _, rec := range b.history {
-		if rec.Topic == topic {
-			filtered = append(filtered, rec)
+		if topic == "" {
+			out := make([]EventRecord, len(b.history))
+			copy(out, b.history)
+			return out
 		}
-	}
-	return filtered
+
+		var filtered []EventRecord
+		for _, rec := range b.history {
+			if rec.Topic == topic {
+				filtered = append(filtered, rec)
+			}
+		}
+		return filtered
+	})
 }
 
 // ClearHistory resets the recorded events.
@@ -197,7 +199,7 @@ func (b *TopicBus) ClearHistory() {
 	if b == nil {
 		return
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.history = nil
+	concurrency.DoLocked(&b.mu, func() {
+		b.history = nil
+	})
 }

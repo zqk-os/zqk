@@ -1,10 +1,12 @@
 package system
 
 import (
+	"context"
+
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/ingestion/adapters"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -25,15 +27,22 @@ func NewSyncAgentsCmd() *cobra.Command {
 }
 
 func runSyncAgents(cmd *cobra.Command, dir string) error {
-	_, ctx, err := getGuardedProcessorContext(cmd)
+	ctx, logger, err := guardedSystemContextAndLogger(cmd)
 	if err != nil {
 		return err
 	}
 
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	adapter := adapters.NewGeminiAdapter(logger)
 	if err := adapter.Ingest(ctx, dir); err != nil {
 		return cli.Guard(cmd).Err(err).Wrapf("ingest: %w").Return()
 	}
 	return nil
+}
+
+func guardedSystemContextAndLogger(cmd *cobra.Command) (context.Context, logging.Logger, error) {
+	_, ctx, err := getGuardedProcessorContext(cmd)
+	if err != nil {
+		return ctx, nil, err
+	}
+	return ctx, logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem)), nil
 }

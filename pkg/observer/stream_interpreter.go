@@ -740,19 +740,9 @@ func streamOffsetMatchesCursor(f *fileutil.File, lastOffset, lastSeq int64) bool
 	if lastSeq <= 0 {
 		return true
 	}
-	const window = 64 * 1024
-	from := lastOffset - window
-	if from < 0 {
-		from = 0
-	}
-	buf := make([]byte, lastOffset-from)
-	n, err := f.ReadAt(buf, from)
-	if err != nil && n == 0 {
+	buf, ok := fileutil.ReadPrecedingLine(f, lastOffset)
+	if !ok {
 		return false
-	}
-	buf = bytes.TrimRight(buf[:n], "\r\n")
-	if i := bytes.LastIndexByte(buf, '\n'); i >= 0 {
-		buf = buf[i+1:]
 	}
 	var ev StreamEventRecord
 	if err := json.Unmarshal(bytes.TrimSpace(buf), &ev); err != nil || ev.Seq <= 0 {

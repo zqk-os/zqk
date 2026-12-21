@@ -211,12 +211,7 @@ func isInsecureArchivePath(entry string) bool {
 	if clean == ".." || strings.HasPrefix(clean, "../") || strings.Contains(normalized, "../") {
 		return true
 	}
-	for _, seg := range strings.Split(normalized, "/") {
-		if seg == ".." {
-			return true
-		}
-	}
-	return false
+	return strutil.ContainsTraversalSegment(normalized)
 }
 
 func isInsecureLinkTarget(target string) bool {

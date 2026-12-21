@@ -437,9 +437,7 @@ func (s *GitMaintenanceService) lookupBranchPRState(ctx context.Context, branch 
 	}
 	cmd := execwrap.CommandContext(ctx, "gh", "pr", "list", "--head", branch, "--state", "all", "--json", "state,headRefName", "--limit", "100")
 	cmd.Dir = s.dir
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	stdout, stderr := execwrap.CaptureOutput(cmd)
 	if err := cmd.Run(); err != nil {
 		return prStateNone, fmt.Errorf("gh pr list --head %s failed: %w (%s)", branch, err, strings.TrimSpace(stderr.String()))
 	}

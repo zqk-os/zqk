@@ -10,6 +10,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/eval"
 	"github.com/zqk-os/zqk/pkg/llm"
@@ -60,10 +61,7 @@ func runLevelUp(cmd *cobra.Command, args []string) error {
 	if skillID == "" {
 		return fmt.Errorf("ops level-up: skill ID is required")
 	}
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
 	projectRoot := paths.ResolveProjectRoot(".")
 
 	st, ok := cli.GetObjectStorageForProjectRoot(projectRoot)

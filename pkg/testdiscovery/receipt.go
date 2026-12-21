@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -118,24 +120,24 @@ func (c *PassReceiptCache) Save() error {
 	if c == nil {
 		return errfmt.Errorf("pass receipt cache is nil")
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !c.dirty || c.path == "" {
+	return concurrency.WithLocked(&c.mu, func() error {
+		if !c.dirty || c.path == "" {
+			return nil
+		}
+		if err := fileutil.MkdirAll(filepath.Dir(c.path), paths.DirPerm750); err != nil {
+			return errfmt.Newf("failed creating receipt cache directory").Wrap(err)
+		}
+		payload := passReceiptFile{Receipts: c.receipts}
+		data, err := json.MarshalIndent(payload, "", "  ")
+		if err != nil {
+			return errfmt.Newf("failed marshaling receipt cache").Wrap(err)
+		}
+		if err := fileutil.WriteFileAtomic(c.path, data, paths.FilePerm600); err != nil {
+			return errfmt.Newf("failed writing receipt cache").Wrap(err)
+		}
+		c.dirty = false
 		return nil
-	}
-	if err := fileutil.MkdirAll(filepath.Dir(c.path), paths.DirPerm750); err != nil {
-		return errfmt.Newf("failed creating receipt cache directory").Wrap(err)
-	}
-	payload := passReceiptFile{Receipts: c.receipts}
-	data, err := json.MarshalIndent(payload, "", "  ")
-	if err != nil {
-		return errfmt.Newf("failed marshaling receipt cache").Wrap(err)
-	}
-	if err := fileutil.WriteFileAtomic(c.path, data, paths.FilePerm600); err != nil {
-		return errfmt.Newf("failed writing receipt cache").Wrap(err)
-	}
-	c.dirty = false
-	return nil
+	})
 }
 
 // HashPackageContents returns a stable SHA-256 over sorted relative file paths and

@@ -130,47 +130,44 @@ func readTestBundleSharedJSONLTail(ctx context.Context, path string, maxLines in
 			return nil, err
 		}
 	}
-	f, err := fileutil.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
+	return fileutil.WithOpenedFile(path, func(f *fileutil.File) ([]map[string]any, error) {
 
-	var raw []string
-	sc := NewTestBundleHealthJSONLScanner(f)
-	n := 0
-	for sc.Scan() {
-		n++
-		if fn := testHookAfterHealthJSONLScanLine; fn != nil {
-			fn(n)
-		}
-		if ctx != nil && n%healthJSONLScanYieldInterval == 0 {
-			if err := ctx.Err(); err != nil {
-				return nil, err
+		var raw []string
+		sc := NewTestBundleHealthJSONLScanner(f)
+		n := 0
+		for sc.Scan() {
+			n++
+			if fn := testHookAfterHealthJSONLScanLine; fn != nil {
+				fn(n)
 			}
+			if ctx != nil && n%healthJSONLScanYieldInterval == 0 {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+			}
+			s := strings.TrimSpace(sc.Text())
+			if s == emptyValue {
+				continue
+			}
+			raw = append(raw, s)
 		}
-		s := strings.TrimSpace(sc.Text())
-		if s == emptyValue {
-			continue
+		if err := sc.Err(); err != nil {
+			return nil, err
 		}
-		raw = append(raw, s)
-	}
-	if err := sc.Err(); err != nil {
-		return nil, err
-	}
-	if len(raw) > maxLines {
-		raw = raw[len(raw)-maxLines:]
-	}
+		if len(raw) > maxLines {
+			raw = raw[len(raw)-maxLines:]
+		}
 
-	out := make([]map[string]any, 0, len(raw))
-	for _, s := range raw {
-		var m map[string]any
-		if err := json.Unmarshal([]byte(s), &m); err != nil {
-			continue
+		out := make([]map[string]any, 0, len(raw))
+		for _, s := range raw {
+			var m map[string]any
+			if err := json.Unmarshal([]byte(s), &m); err != nil {
+				continue
+			}
+			out = append(out, m)
 		}
-		out = append(out, m)
-	}
-	return out, nil
+		return out, nil
+	})
 }
 
 // readTestBundleHealthJSONLFullScan reads health.jsonl from the start, returning parsed rows.

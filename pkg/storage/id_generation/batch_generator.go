@@ -425,17 +425,7 @@ func (g *BatchIDGenerator) GenerateBatchIDs(batchSize int) ([]string, error) {
 // NOTE: Cache key includes prefix because different prefixes in same directory have different sequences
 func (g *BatchIDGenerator) getCachedMaxSequence() int {
 	cacheKey := fmt.Sprintf("%s:%s", g.kindDir, g.prefix)
-	var cached *dirScanResult
-	var exists bool
-	_ = concurrency.RunInRLockOrLog(
-		&dirScanCacheLock, locknames.LockNameBatchGeneratorGetCachedCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var ok bool
-			cached, ok = dirScanCache[cacheKey]
-			exists = ok
-			return nil
-		},
-	)
+	cached, exists, _, _ := lookupDirScanCache(cacheKey, locknames.LockNameBatchGeneratorGetCachedCheck, false)
 
 	if !exists {
 		return -1 // Cache miss

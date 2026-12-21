@@ -27,14 +27,7 @@ func NewGrantCmd() *cobra.Command {
 }
 
 func resolveProjectRoot(cmd *cobra.Command) (string, error) {
-	if ctx := cli.GetContext(cmd); ctx != nil && strings.TrimSpace(ctx.ProjectRoot) != emptyValue {
-		return strings.TrimSpace(ctx.ProjectRoot), nil
-	}
-	root := cli.ResolveProjectRoot(".")
-	if strings.TrimSpace(root) == emptyValue {
-		return emptyValue, errfmt.Errorf("project root not found; run inside a ZQK project")
-	}
-	return root, nil
+	return cli.ResolveContextProjectRoot(cmd)
 }
 
 func newIssueCmd() *cobra.Command {
@@ -50,57 +43,43 @@ func newIssueCmd() *cobra.Command {
 		keyPath, _ := cmd.Flags().GetString("key")
 		jsonOut, _ := cmd.Flags().GetBool("json")
 
-		var expiresIn time.Duration
-		if strings.TrimSpace(expiresInStr) != emptyValue {
-			d, err := time.ParseDuration(strings.TrimSpace(expiresInStr))
-			if err != nil || d <= 0 {
-				return errfmt.Errorf("invalid --expires-in duration %q", expiresInStr)
-			}
-			expiresIn = d
-		}
-
-		proc, err := cli.NewProcessor(cmd)
-		if err != nil {
-			return errfmt.Newf("initialize processor").Wrap(err)
-		}
-		projectRoot := proc.ProjectRoot()
-		if strings.TrimSpace(projectRoot) == emptyValue {
-			projectRoot, err = resolveProjectRoot(cmd)
+		return cli.WithExpiresInDuration(expiresInStr, func(expiresIn time.Duration) error {
+			proc, projectRoot, err := cli.ProcessorWithProjectRoot(cmd, resolveProjectRoot)
 			if err != nil {
 				return err
 			}
-		}
 
-		g, err := guard.IssueGrant(proc.OperationContext(), proc.Storage(), projectRoot, guard.IssueGrantRequest{
-			Paths:     pathsSlice,
-			AccountID: toAccount,
-			SessionID: toSession,
-			OneTime:   oneTime,
-			ExpiresIn: expiresIn,
-			Reason:    reason,
-			Requires:  requiresSlice,
-			KeyPath:   keyPath,
+			g, err := guard.IssueGrant(proc.OperationContext(), proc.Storage(), projectRoot, guard.IssueGrantRequest{
+				Paths:     pathsSlice,
+				AccountID: toAccount,
+				SessionID: toSession,
+				OneTime:   oneTime,
+				ExpiresIn: expiresIn,
+				Reason:    reason,
+				Requires:  requiresSlice,
+				KeyPath:   keyPath,
+			})
+			if err != nil {
+				return err
+			}
+
+			if jsonOut {
+				return printJSON(cmd, g)
+			}
+			cmd.Printf("Write grant issued: %s\n", g.ID)
+			cmd.Printf("  Account:    %s\n", g.AccountID)
+			cmd.Printf("  Session:    %s\n", g.SessionID)
+			cmd.Printf("  Paths:      %s\n", strings.Join(g.Paths, ", "))
+			cmd.Printf("  One-Time:   %v\n", g.OneTime)
+			if g.ExpiresAt != emptyValue {
+				cmd.Printf("  Expires At: %s\n", g.ExpiresAt)
+			}
+			if len(g.Requires) > 0 {
+				cmd.Printf("  Requires:   %s\n", strings.Join(g.Requires, ", "))
+			}
+			cmd.Printf("  Issued By:  %s\n", g.IssuedBy)
+			return nil
 		})
-		if err != nil {
-			return err
-		}
-
-		if jsonOut {
-			return printJSON(cmd, g)
-		}
-		cmd.Printf("Write grant issued: %s\n", g.ID)
-		cmd.Printf("  Account:    %s\n", g.AccountID)
-		cmd.Printf("  Session:    %s\n", g.SessionID)
-		cmd.Printf("  Paths:      %s\n", strings.Join(g.Paths, ", "))
-		cmd.Printf("  One-Time:   %v\n", g.OneTime)
-		if g.ExpiresAt != emptyValue {
-			cmd.Printf("  Expires At: %s\n", g.ExpiresAt)
-		}
-		if len(g.Requires) > 0 {
-			cmd.Printf("  Requires:   %s\n", strings.Join(g.Requires, ", "))
-		}
-		cmd.Printf("  Issued By:  %s\n", g.IssuedBy)
-		return nil
 	}
 	return cmd
 }
@@ -111,9 +90,7 @@ func newListCmd() *cobra.Command {
 		statusFilter, _ := cmd.Flags().GetString("status")
 		listCap, _ := cmd.Flags().GetBool("capability")
 		capFilter, _ := cmd.Flags().GetString("capability-filter")
-		jsonOut, _ := cmd.Flags().GetBool("json")
-
-		projectRoot, err := resolveProjectRoot(cmd)
+		jsonOut, projectRoot, err := cli.JSONOutputAndProjectRoot(cmd, resolveProjectRoot)
 		if err != nil {
 			return err
 		}
@@ -152,9 +129,7 @@ func newRevokeCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewGrantRevokeCommandBuilder()
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		reason, _ := cmd.Flags().GetString("reason")
-		jsonOut, _ := cmd.Flags().GetBool("json")
-
-		projectRoot, err := resolveProjectRoot(cmd)
+		jsonOut, projectRoot, err := cli.JSONOutputAndProjectRoot(cmd, resolveProjectRoot)
 		if err != nil {
 			return err
 		}
@@ -182,4 +157,12 @@ func printJSON(cmd *cobra.Command, v any) error {
 	}
 	cmd.Println(string(out))
 	return nil
+}
+
+func withGrantProjectRoot(cmd *cobra.Command, fn func(projectRoot string) error) error {
+	projectRoot, err := resolveProjectRoot(cmd)
+	if err != nil {
+		return err
+	}
+	return fn(projectRoot)
 }

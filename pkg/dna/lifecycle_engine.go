@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 )
 
@@ -180,12 +182,12 @@ func (l *Lifecycle) RegisterInvariantGate(status string, fn InvariantGateFunc) {
 	if l.mu == nil {
 		l.mu = &sync.RWMutex{}
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.gates == nil {
-		l.gates = make(map[string][]InvariantGateFunc)
-	}
-	l.gates[status] = append(l.gates[status], fn)
+	concurrency.DoLocked(l.mu, func() {
+		if l.gates == nil {
+			l.gates = make(map[string][]InvariantGateFunc)
+		}
+		l.gates[status] = append(l.gates[status], fn)
+	})
 }
 
 func (l *Lifecycle) Transition(ctx context.Context, obj any, targetStatus string) error {
@@ -219,14 +221,14 @@ func (l *Lifecycle) Transition(ctx context.Context, obj any, targetStatus string
 	if l.mu == nil {
 		l.mu = &sync.RWMutex{}
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if !l.canTransitionLocked(targetStatus) {
-		return errfmt.Errorf("illegal lifecycle transition from %q to %q", l.Status, targetStatus)
-	}
-	l.Status = targetStatus
+	return concurrency.WithLocked(l.mu, func() error {
+		if !l.canTransitionLocked(targetStatus) {
+			return errfmt.Errorf("illegal lifecycle transition from %q to %q", l.Status, targetStatus)
+		}
+		l.Status = targetStatus
 
-	return nil
+		return nil
+	})
 }
 
 func (l *Lifecycle) ApoptosisPolicy() string {

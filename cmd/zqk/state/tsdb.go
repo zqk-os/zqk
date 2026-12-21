@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 var (
@@ -252,11 +253,5 @@ func formatDurationMs(ms float64) string {
 	if math.IsNaN(ms) || math.IsInf(ms, 0) || ms < 0 {
 		return "0.00ms"
 	}
-	if ms < 1.0 {
-		return fmt.Sprintf("%.2fms", ms)
-	}
-	if ms < 1000.0 {
-		return fmt.Sprintf("%.1fms", ms)
-	}
-	return fmt.Sprintf("%.2fs", ms/1000.0)
+	return strutil.FormatDurationMs(ms)
 }

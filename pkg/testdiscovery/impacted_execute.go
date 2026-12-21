@@ -119,11 +119,7 @@ func ExecuteImpactedRun(ctx context.Context, opts ImpactedExecuteOptions) (*Impa
 	}
 	result.Passed = append(result.Passed, plan.ToRun...)
 
-	cachePath := strings.TrimSpace(opts.CachePath)
-	if cachePath == "" {
-		cachePath = DefaultPassReceiptCachePath(root)
-	}
-	cache := LoadPassReceiptCache(cachePath)
+	cache := loadImpactedRunCache(opts.CachePath, root)
 	now := time.Now().UTC()
 	recorded := 0
 	for _, pkg := range plan.ToRun {

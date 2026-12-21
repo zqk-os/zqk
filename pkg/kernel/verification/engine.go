@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
 
@@ -42,46 +43,42 @@ func (e *Engine) Execute(ctx context.Context, org *ExecutionOrganizer) (*Verific
 	if err := e.ValidateOrganizer(org); err != nil {
 		return nil, err
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
+	return concurrency.WithActiveContext(ctx, func(ctx context.Context) (*VerificationReport, error) {
 
-	start := time.Now()
-	report := &VerificationReport{
-		TestCaseID:   org.TestCaseID,
-		Mode:         org.Mode,
-		Passed:       true,
-		StageResults: make(map[string]*StageResult),
-	}
-
-	switch org.Mode {
-	case TopologySequential:
-		e.executeSequential(ctx, org.Stages, report)
-	case TopologyConcurrent:
-		e.executeConcurrent(ctx, org.Stages, report)
-	case TopologyHybridDAG:
-		if err := e.executeHybridDAG(ctx, org.Stages, report); err != nil {
-			return nil, err
+		start := time.Now()
+		report := &VerificationReport{
+			TestCaseID:   org.TestCaseID,
+			Mode:         org.Mode,
+			Passed:       true,
+			StageResults: make(map[string]*StageResult),
 		}
-	default:
-		// Default to sequential
-		e.executeSequential(ctx, org.Stages, report)
-	}
 
-	report.TotalDuration = time.Since(start)
-
-	// Check overall pass
-	for _, res := range report.StageResults {
-		if !res.Passed {
-			report.Passed = false
-			break
+		switch org.Mode {
+		case TopologySequential:
+			e.executeSequential(ctx, org.Stages, report)
+		case TopologyConcurrent:
+			e.executeConcurrent(ctx, org.Stages, report)
+		case TopologyHybridDAG:
+			if err := e.executeHybridDAG(ctx, org.Stages, report); err != nil {
+				return nil, err
+			}
+		default:
+			// Default to sequential
+			e.executeSequential(ctx, org.Stages, report)
 		}
-	}
 
-	return report, nil
+		report.TotalDuration = time.Since(start)
+
+		// Check overall pass
+		for _, res := range report.StageResults {
+			if !res.Passed {
+				report.Passed = false
+				break
+			}
+		}
+
+		return report, nil
+	})
 }
 
 func (e *Engine) executeSequential(ctx context.Context, stages []VerificationStage, report *VerificationReport) {

@@ -1,7 +1,6 @@
 package swarm
 
 import (
-	"bytes"
 	"context"
 	"path/filepath"
 	"strconv"
@@ -13,7 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -223,9 +222,7 @@ func swarmInitEnsureMCP(root string) swarminit.EnsureMCPFunc {
 		defer cancel()
 		cmd := execwrap.CommandContext(ensureCtx, bin, "mcp", "ensure", "--tcp", tcp)
 		cmd.Dir = root
-		var stdout, stderr bytes.Buffer
-		cmd.Stdout = &stdout
-		cmd.Stderr = &stderr
+		stdout, stderr := execwrap.CaptureOutput(cmd)
 		if err := cmd.Run(); err != nil {
 			detail := swarmInitCmdFailureDetail(err, ensureCtx.Err(), stdout.String(), stderr.String())
 			return errfmt.Errorf("mcp ensure (bin=%s tcp=%s): %s", bin, tcp, detail)

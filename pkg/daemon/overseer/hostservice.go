@@ -30,9 +30,7 @@ func OverseerServiceSpec(absRoot, binaryPath string) service.ServiceSpec {
 	}
 	home, _ := fileutil.UserHomeDir()
 
-	logsDir := filepath.Join(absRoot, paths.ProjectDataDir, paths.LogsDir)
-	stdoutLog := filepath.Join(logsDir, "overseer.launchd.out")
-	stderrLog := filepath.Join(logsDir, "overseer.launchd.err")
+	stdoutLog, stderrLog := overseerLaunchdLogPaths(absRoot)
 
 	unitID := OverseerLaunchAgentLabel
 	if strings.TrimSpace(absRoot) != "" {
@@ -242,4 +240,9 @@ Environment=%s
 [Install]
 WantedBy=default.target
 `, cleanRoot, cleanRoot, quoteSystemdArg(exePath), stdout, stderr, envVal)
+}
+
+func overseerLaunchdLogPaths(absRoot string) (stdoutLog, stderrLog string) {
+	logsDir := filepath.Join(absRoot, paths.ProjectDataDir, paths.LogsDir)
+	return filepath.Join(logsDir, "overseer.launchd.out"), filepath.Join(logsDir, "overseer.launchd.err")
 }

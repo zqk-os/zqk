@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -145,7 +147,7 @@ func (s *Session) Status() string {
 	if s == nil {
 		return ""
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.status
+	return concurrency.WithRLocked(&s.mu, func() string {
+		return s.status
+	})
 }

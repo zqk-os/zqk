@@ -3,6 +3,8 @@ package supervision
 import (
 	"strings"
 	"sync"
+
+	"github.com/zqk-os/zqk/pkg/concurrency"
 )
 
 // ExemplarRegistry maintains a catalog of canonical exemplars indexable by category and tag.
@@ -37,17 +39,17 @@ func (r *ExemplarRegistry) Register(category string, ex CanonicalExemplar) {
 	if r == nil {
 		return
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	concurrency.DoLocked(&r.mu, func() {
 
-	if r.exemplars == nil {
-		r.exemplars = make(map[string][]CanonicalExemplar)
-	}
-	normCat := strings.ToLower(strings.TrimSpace(category))
-	if normCat == "" {
-		return
-	}
-	r.exemplars[normCat] = append(r.exemplars[normCat], ex)
+		if r.exemplars == nil {
+			r.exemplars = make(map[string][]CanonicalExemplar)
+		}
+		normCat := strings.ToLower(strings.TrimSpace(category))
+		if normCat == "" {
+			return
+		}
+		r.exemplars[normCat] = append(r.exemplars[normCat], ex)
+	})
 }
 
 // Resolve retrieves exemplars matching any of the specified categories or tags.
@@ -55,26 +57,26 @@ func (r *ExemplarRegistry) Resolve(categories ...string) []CanonicalExemplar {
 	if r == nil {
 		return nil
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	return concurrency.WithRLocked(&r.mu, func() []CanonicalExemplar {
 
-	var result []CanonicalExemplar
-	seenTitles := make(map[string]bool)
+		var result []CanonicalExemplar
+		seenTitles := make(map[string]bool)
 
-	for _, cat := range categories {
-		normCat := strings.ToLower(strings.TrimSpace(cat))
-		if normCat == "" {
-			continue
-		}
-		for _, ex := range r.exemplars[normCat] {
-			if !seenTitles[ex.Title] {
-				result = append(result, ex)
-				seenTitles[ex.Title] = true
+		for _, cat := range categories {
+			normCat := strings.ToLower(strings.TrimSpace(cat))
+			if normCat == "" {
+				continue
+			}
+			for _, ex := range r.exemplars[normCat] {
+				if !seenTitles[ex.Title] {
+					result = append(result, ex)
+					seenTitles[ex.Title] = true
+				}
 			}
 		}
-	}
 
-	return result
+		return result
+	})
 }
 
 func (r *ExemplarRegistry) seedDefaultExemplars() {

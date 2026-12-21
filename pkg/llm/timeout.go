@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/config"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -103,12 +103,8 @@ func ParseTimeoutDuration(raw string) (time.Duration, bool) {
 
 // IsLocalBaseURL reports whether baseURL targets a loopback / local host in a vendor-neutral way.
 func IsLocalBaseURL(baseURL string) bool {
-	trimmed := strings.TrimSpace(baseURL)
-	if trimmed == "" {
-		return false
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil {
+	u, ok := strutil.ParseTrimmedURL(baseURL)
+	if !ok {
 		return false
 	}
 	host := strings.ToLower(strings.TrimSpace(u.Hostname()))

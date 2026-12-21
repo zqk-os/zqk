@@ -13,6 +13,7 @@ import (
 
 	pkgcli "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/ux"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/coordination"
 	"github.com/zqk-os/zqk/pkg/diagnostics"
@@ -176,10 +177,7 @@ func RunWithAsyncProgress(
 	operationType string,
 	runE func(cmd *cobra.Command, args []string) error,
 ) error {
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
 	projectRoot := ResolveProjectRoot(".")
 	profile := GetProfile(cmd)
 	if profile == emptyValue {

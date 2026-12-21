@@ -284,14 +284,9 @@ func RunAlignmentPulse(ctx context.Context, projectRoot string, store storage.Ob
 		Fields: []string{objects.FieldKeyID, objects.FieldKeyStatus},
 		Limit:  5000,
 	})
-	var visions []strategicalign.VisionInfo
-	if visionList != nil {
-		for _, obj := range visionList.Objects {
-			id, _ := obj[objects.FieldKeyID].(string)
-			st, _ := obj[objects.FieldKeyStatus].(string)
-			visions = append(visions, strategicalign.VisionInfo{ID: id, Status: st})
-		}
-	}
+	visions := strategicalign.VisionInfos(visionList == nil, func() []map[string]any {
+		return visionList.Objects
+	})
 	activeVision := strategicalign.ActiveVisionID(visions)
 
 	goalList, _ := store.List(ctx, sec, nil, storage.ListFilter{

@@ -92,9 +92,9 @@ func (h *TimeoutHook) getMetricsStore() MetricsStore {
 	if h == nil {
 		return nil
 	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return h.metricsStore
+	return concurrency.WithRLocked(&h.mu, func() MetricsStore {
+		return h.metricsStore
+	})
 }
 
 // getTimeoutConfig returns the timeout configuration (uses global config if hook config is nil)

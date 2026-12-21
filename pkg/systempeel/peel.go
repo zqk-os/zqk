@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -184,13 +186,13 @@ func (r *PeeledComponentRegistry) Get(name string) (*PeeledCommandMetadata, bool
 	if r == nil {
 		return nil, false
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	meta, ok := r.components[name]
-	if !ok || meta == nil {
-		return nil, false
-	}
-	return clonePeeledMetadata(meta), true
+	return concurrency.WithRLocked2(&r.mu, func() (*PeeledCommandMetadata, bool) {
+		meta, ok := r.components[name]
+		if !ok || meta == nil {
+			return nil, false
+		}
+		return clonePeeledMetadata(meta), true
+	})
 }
 
 // List returns defensive copies of all registered components sorted by name.
@@ -198,18 +200,18 @@ func (r *PeeledComponentRegistry) List() []*PeeledCommandMetadata {
 	if r == nil {
 		return nil
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	var list []*PeeledCommandMetadata
-	for _, comp := range r.components {
-		if comp != nil {
-			list = append(list, clonePeeledMetadata(comp))
+	return concurrency.WithRLocked(&r.mu, func() []*PeeledCommandMetadata {
+		var list []*PeeledCommandMetadata
+		for _, comp := range r.components {
+			if comp != nil {
+				list = append(list, clonePeeledMetadata(comp))
+			}
 		}
-	}
-	sort.Slice(list, func(i, j int) bool {
-		return list[i].Name < list[j].Name
+		sort.Slice(list, func(i, j int) bool {
+			return list[i].Name < list[j].Name
+		})
+		return list
 	})
-	return list
 }
 
 // AttachPeeledCommand binds a dynamically peeled command to a parent Cobra command tree.

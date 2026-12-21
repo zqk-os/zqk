@@ -21,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/process"
 	"github.com/zqk-os/zqk/pkg/rollback"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -402,15 +403,11 @@ func captureTestRunRollbackSnapshot(
 	seen := make(map[string]struct{})
 	var refs []rollback.ObjectRef
 	addRef := func(kind, id string) {
-		id = strings.TrimSpace(id)
-		if id == "" {
+		normalized, added := uniqueRollbackRefID(seen, id)
+		if !added {
 			return
 		}
-		if _, ok := seen[id]; ok {
-			return
-		}
-		seen[id] = struct{}{}
-		refs = append(refs, rollback.ObjectRef{Kind: kind, ID: id})
+		refs = append(refs, rollback.ObjectRef{Kind: kind, ID: normalized})
 	}
 
 	addRef(objects.KindTestCase, testCaseID)
@@ -928,4 +925,10 @@ func setupIsolatedCommandEnv(cmd *exec.Cmd, tmpDir string, baseEnv []string, ext
 	if len(extraEnv) > 0 {
 		cmd.Env = append(cmd.Env, extraEnv...)
 	}
+}
+
+func uniqueRollbackRefID(seen map[string]struct{}, id string) (string, bool) {
+	normalized := strings.TrimSpace(id)
+	_, added := strutil.AppendUniqueTrimmed(nil, seen, id)
+	return normalized, added
 }

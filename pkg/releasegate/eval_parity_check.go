@@ -235,43 +235,35 @@ func isStructuredEvalFile(name string) bool {
 }
 
 func verifyParityGateFile(path, baseDir string, acc *evalCheckAccumulator) {
-	label := relativeEvalLabel(baseDir, path)
-	data, err := readStructuredEvalBytes(path)
-	if err != nil {
-		acc.failures = append(acc.failures, fmt.Sprintf("%s: %v", label, err))
-		return
-	}
+	withStructuredEvalFile(path, baseDir, acc, func(label string, data []byte) {
 
-	var rec eval.ParityGateRecord
-	if err := unmarshalStructuredEval(path, data, &rec); err != nil {
-		acc.failures = append(acc.failures, fmt.Sprintf("%s: invalid parity gate record: %v", label, err))
-		return
-	}
+		var rec eval.ParityGateRecord
+		if err := unmarshalStructuredEval(path, data, &rec); err != nil {
+			acc.failures = append(acc.failures, fmt.Sprintf("%s: invalid parity gate record: %v", label, err))
+			return
+		}
 
-	acc.parityChecked++
-	if failure := validateParityGateRecord(label, rec); failure != "" {
-		acc.failures = append(acc.failures, failure)
-	}
+		acc.parityChecked++
+		if failure := validateParityGateRecord(label, rec); failure != "" {
+			acc.failures = append(acc.failures, failure)
+		}
+	})
 }
 
 func verifyReductionRecordFile(path, baseDir string, acc *evalCheckAccumulator) {
-	label := relativeEvalLabel(baseDir, path)
-	data, err := readStructuredEvalBytes(path)
-	if err != nil {
-		acc.failures = append(acc.failures, fmt.Sprintf("%s: %v", label, err))
-		return
-	}
+	withStructuredEvalFile(path, baseDir, acc, func(label string, data []byte) {
 
-	var rec eval.SkillReductionResult
-	if err := unmarshalStructuredEval(path, data, &rec); err != nil {
-		acc.failures = append(acc.failures, fmt.Sprintf("%s: invalid reduction record: %v", label, err))
-		return
-	}
+		var rec eval.SkillReductionResult
+		if err := unmarshalStructuredEval(path, data, &rec); err != nil {
+			acc.failures = append(acc.failures, fmt.Sprintf("%s: invalid reduction record: %v", label, err))
+			return
+		}
 
-	acc.reductionsChecked++
-	if failure := validateSkillReductionResult(label, rec); failure != "" {
-		acc.failures = append(acc.failures, failure)
-	}
+		acc.reductionsChecked++
+		if failure := validateSkillReductionResult(label, rec); failure != "" {
+			acc.failures = append(acc.failures, failure)
+		}
+	})
 }
 
 func verifyStandaloneEvalReport(reportPath string, acc *evalCheckAccumulator) {
@@ -489,4 +481,14 @@ func relativeEvalLabel(baseDir, path string) string {
 		return filepath.ToSlash(rel)
 	}
 	return filepath.Base(path)
+}
+
+func withStructuredEvalFile(path, baseDir string, acc *evalCheckAccumulator, fn func(label string, data []byte)) {
+	label := relativeEvalLabel(baseDir, path)
+	data, err := readStructuredEvalBytes(path)
+	if err != nil {
+		acc.failures = append(acc.failures, fmt.Sprintf("%s: %v", label, err))
+		return
+	}
+	fn(label, data)
 }

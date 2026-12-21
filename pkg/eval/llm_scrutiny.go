@@ -677,17 +677,7 @@ func FormatMarkdown(rep ScrutinyReport) string {
 }
 
 func truncateStr(s string, maxLen int) string {
-	if maxLen <= 0 {
-		return ""
-	}
-	runes := []rune(s)
-	if len(runes) <= maxLen {
-		return s
-	}
-	if maxLen <= 3 {
-		return string(runes[:maxLen])
-	}
-	return string(runes[:maxLen-3]) + "..."
+	return strutil.TruncateRunes(s, maxLen)
 }
 
 // SaveMetrics writes the scrutiny report summary into .zqk/metrics/llm_scrutiny_metrics.json.

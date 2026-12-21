@@ -1,13 +1,13 @@
 package capability
 
 import (
-	"context"
 	"errors"
 	"strings"
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	hivecap "github.com/zqk-os/zqk/pkg/hive/capability"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -102,10 +102,7 @@ func runAuthorize(cmd *cobra.Command, _ []string) error {
 		return errfmt.Errorf("--name is required")
 	}
 
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
 	err := hivecap.Authorize(ctx, demoRegistry(), name, hivecap.EvalContext{AgentID: agentID})
 	if err != nil {
 		payload := map[string]any{

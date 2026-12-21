@@ -149,21 +149,7 @@ func displayDashboard(cmd *cobra.Command, proc *cli.Processor, ctx context.Conte
 		}
 
 		if len(candidatePlans) > 0 {
-			sort.Slice(candidatePlans, func(i, j int) bool {
-				statusI, _ := candidatePlans[i][objects.FieldKeyStatus].(string)
-				statusJ, _ := candidatePlans[j][objects.FieldKeyStatus].(string)
-				if statusI != statusJ {
-					if statusI == "active" {
-						return true
-					}
-					if statusJ == "active" {
-						return false
-					}
-				}
-				dateI, _ := candidatePlans[i][objects.FieldKeyPlanDate].(string)
-				dateJ, _ := candidatePlans[j][objects.FieldKeyPlanDate].(string)
-				return dateI > dateJ
-			})
+			sort.Slice(candidatePlans, dashboardPlanLess(candidatePlans))
 			bestPlan = candidatePlans[0]
 		}
 	}
@@ -335,21 +321,7 @@ func collectSystemDashboard(proc *cli.Processor, ctx context.Context) map[string
 		}
 	}
 	if len(candidatePlans) > 0 {
-		sort.Slice(candidatePlans, func(i, j int) bool {
-			statusI, _ := candidatePlans[i][objects.FieldKeyStatus].(string)
-			statusJ, _ := candidatePlans[j][objects.FieldKeyStatus].(string)
-			if statusI != statusJ {
-				if statusI == "active" {
-					return true
-				}
-				if statusJ == "active" {
-					return false
-				}
-			}
-			dateI, _ := candidatePlans[i][objects.FieldKeyPlanDate].(string)
-			dateJ, _ := candidatePlans[j][objects.FieldKeyPlanDate].(string)
-			return dateI > dateJ
-		})
+		sort.Slice(candidatePlans, dashboardPlanLess(candidatePlans))
 		bestPlan := candidatePlans[0]
 		title, _ := bestPlan[objects.FieldKeyTitle].(string)
 		status, _ := bestPlan[objects.FieldKeyStatus].(string)
@@ -520,4 +492,23 @@ func getHistoricalMetric(metricType string) (float64, error) {
 		return metric.PCS, nil
 	}
 	return metric.EDD, nil
+}
+
+// dashboardPlanLess orders candidate plans with active plans first, then by newest plan date.
+func dashboardPlanLess(candidatePlans []map[string]any) func(i, j int) bool {
+	return func(i, j int) bool {
+		statusI, _ := candidatePlans[i][objects.FieldKeyStatus].(string)
+		statusJ, _ := candidatePlans[j][objects.FieldKeyStatus].(string)
+		if statusI != statusJ {
+			if statusI == "active" {
+				return true
+			}
+			if statusJ == "active" {
+				return false
+			}
+		}
+		dateI, _ := candidatePlans[i][objects.FieldKeyPlanDate].(string)
+		dateJ, _ := candidatePlans[j][objects.FieldKeyPlanDate].(string)
+		return dateI > dateJ
+	}
 }

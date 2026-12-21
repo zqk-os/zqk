@@ -319,9 +319,7 @@ func (b *CapabilityApprovalBridge) SubmitRequest(ctx context.Context, req GrantR
 	if capability == emptyValue || strings.ContainsAny(capability, " \t\r\n") {
 		return nil, ApprovalCard{}, errfmt.Newf("valid non-blank capability is required").Wrap(ErrInvalidRequest)
 	}
-	principal := strings.TrimSpace(req.Principal)
-	personaRef := strings.TrimSpace(req.PersonaRef)
-	role := strings.TrimSpace(req.Role)
+	principal, personaRef, role := guard.TrimCapabilityPrincipals(req.Principal, req.PersonaRef, req.Role)
 	if principal == emptyValue && personaRef == emptyValue && role == emptyValue {
 		return nil, ApprovalCard{}, errfmt.Newf("at least one of principal, persona_ref, or role is required").Wrap(ErrInvalidRequest)
 	}

@@ -1,12 +1,12 @@
 package system
 
 import (
-	"context"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -156,10 +156,7 @@ func RunPathCacheViaPipeline(cmd *cobra.Command, _ []string) error {
 					ProjectRoot(in.projectRoot).
 					Log()
 			case pathCacheActionRefreshWait, pathCacheActionRefreshAsync:
-				ctx := cmd.Context()
-				if ctx == nil {
-					ctx = context.Background() // Background: request-or-shutdown derived
-				}
+				ctx := concurrency.ContextOrBackground(cmd.Context())
 				provider := getStorageProviderForCache(in.projectRoot)
 				opts := &storagepkg.PathCacheRefreshOptions{}
 				if in.action == pathCacheActionRefreshWait {

@@ -171,3 +171,21 @@ func ourExecutableBaseName() string {
 	}
 	return base
 }
+
+// CheckContextActivity rejects a canceled context and records meaningful activity.
+func CheckContextActivity(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	TouchMeaningfulActivity()
+	return nil
+}
+
+// CheckContextActivityAndFormat checks command activity and reads the format flag.
+func CheckContextActivityAndFormat(ctx context.Context, flags interface{ GetString(string) (string, error) }) (string, error) {
+	if err := CheckContextActivity(ctx); err != nil {
+		return "", err
+	}
+	format, _ := flags.GetString("format")
+	return format, nil
+}

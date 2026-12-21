@@ -3,6 +3,8 @@ package releasegate
 import (
 	"fmt"
 	"io"
+
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 const maxDecompressedArchiveBytes = 1 << 30
@@ -21,10 +23,5 @@ func (c *cappedArchiveReader) Read(p []byte) (int, error) {
 		}
 		return 0, err
 	}
-	if int64(len(p)) > c.remaining {
-		p = p[:c.remaining]
-	}
-	n, err := c.r.Read(p)
-	c.remaining -= int64(n)
-	return n, err
+	return fileutil.ReadCapped(c.r, p, &c.remaining)
 }

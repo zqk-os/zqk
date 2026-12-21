@@ -6,6 +6,8 @@ import (
 	"math"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 )
 
@@ -167,14 +169,14 @@ func (cb *QualityCircuitBreaker) EffectiveCooldown() time.Duration {
 
 // Reset clears circuit breaker state back to Closed and resets metrics.
 func (cb *QualityCircuitBreaker) Reset() {
-	cb.mu.Lock()
-	defer cb.mu.Unlock()
-	cb.state = CircuitClosed
-	cb.canaryPassCount = 0
-	cb.tripCount = 0
-	cb.tripHistory = cb.tripHistory[:0]
-	cb.effectiveCool = cb.config.CooldownDuration
-	cb.lastTripTime = time.Time{}
+	concurrency.DoLocked(&cb.mu, func() {
+		cb.state = CircuitClosed
+		cb.canaryPassCount = 0
+		cb.tripCount = 0
+		cb.tripHistory = cb.tripHistory[:0]
+		cb.effectiveCool = cb.config.CooldownDuration
+		cb.lastTripTime = time.Time{}
+	})
 }
 
 // BenchmarkRegressionGate coordinates benchmark evaluations with the underlying quality circuit breaker.

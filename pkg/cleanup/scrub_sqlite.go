@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 )
 
@@ -23,11 +24,9 @@ const (
 // Prefer ProbeSQLiteUnlocked when only readiness is needed without applying deletes.
 // Spec: docs/specs/vendor-data-purge.md Gate 4B.
 func ScrubSQLiteIfUnlocked(ctx context.Context, db *sql.DB, deleteStmts []string) (err error) {
-	if db == nil {
-		return errfmt.Errorf("%s", errNilSQLiteDB)
-	}
-	if ctx == nil {
-		ctx = context.Background()
+	ctx, err = prepareSQLiteContext(ctx, db)
+	if err != nil {
+		return err
 	}
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -65,4 +64,11 @@ func ScrubSQLiteIfUnlocked(ctx context.Context, db *sql.DB, deleteStmts []string
 		return err
 	}
 	return nil
+}
+
+func prepareSQLiteContext(ctx context.Context, db *sql.DB) (context.Context, error) {
+	if db == nil {
+		return ctx, errfmt.Errorf("%s", errNilSQLiteDB)
+	}
+	return concurrency.ContextOrBackground(ctx), nil
 }

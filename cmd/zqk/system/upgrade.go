@@ -13,7 +13,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentonboard"
 	"github.com/zqk-os/zqk/pkg/bootstrap"
 	bldr_cli_cmd_v1 "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -139,10 +140,7 @@ func runSystemUpgrade(cmd *cobra.Command, _ []string) error {
 	noOnboard, _ := cmd.Flags().GetBool(upgradeFlagNoOnboard)
 	selfTest, _ := cmd.Flags().GetBool(upgradeFlagSelfTest)
 
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
 
 	var logger logging.Logger
 	sessionOK := false

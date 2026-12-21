@@ -3,11 +3,10 @@ package object
 import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
-	"github.com/zqk-os/zqk/pkg/objects/koi"
 	"github.com/zqk-os/zqk/pkg/strategicalign"
 )
 
@@ -23,15 +22,10 @@ func runDeactivate(cmd *cobra.Command, args []string) error {
 		if len(args) != 1 {
 			return errfmt.Errorf("object deactivate requires exactly one object id")
 		}
-		ctx := proc.OperationContext()
-		secCtx := proc.SecurityContext()
-
-		id, obj, err := loadStrategicObject(proc, args[0])
+		ctx, secCtx, id, obj, kind, from, err := loadStrategicMutationTarget(proc, args[0])
 		if err != nil {
 			return err
 		}
-		kind := koi.Kind(obj)
-		from := koi.Status(obj)
 		to := strategicalign.DeactivateStatus(kind)
 
 		var mutations []strategicMutation

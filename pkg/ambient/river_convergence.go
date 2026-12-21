@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
 
@@ -197,20 +199,20 @@ func (e *RiverConvergenceEngine) GetRiver(riverID string) (*IntentRiver, bool) {
 	if e == nil {
 		return nil, false
 	}
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	if e.rivers == nil {
-		return nil, false
-	}
-	river, ok := e.rivers[riverID]
-	if !ok {
-		return nil, false
-	}
-	// Return defensive copy
-	copyRiver := *river
-	copyRiver.PooledVector = append([]float64(nil), river.PooledVector...)
-	copyRiver.ActiveMissions = append([]string(nil), river.ActiveMissions...)
-	return &copyRiver, true
+	return concurrency.WithRLocked2(&e.mu, func() (*IntentRiver, bool) {
+		if e.rivers == nil {
+			return nil, false
+		}
+		river, ok := e.rivers[riverID]
+		if !ok {
+			return nil, false
+		}
+		// Return defensive copy
+		copyRiver := *river
+		copyRiver.PooledVector = append([]float64(nil), river.PooledVector...)
+		copyRiver.ActiveMissions = append([]string(nil), river.ActiveMissions...)
+		return &copyRiver, true
+	})
 }
 
 func withRiverReadLock[T any](e *RiverConvergenceEngine, fn func() T) T {

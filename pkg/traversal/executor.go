@@ -559,16 +559,7 @@ func (e *QueryExecutor) matchOptionalFromBinding(ctx context.Context, left map[s
 		}
 	}
 
-	var bindings []map[string]string
-	for _, path := range currentPaths {
-		b := make(map[string]string)
-		for i, n := range p.Nodes {
-			if n.Variable != "" {
-				b[n.Variable] = path[i]
-			}
-		}
-		bindings = append(bindings, b)
-	}
+	bindings := pathBindings(p, currentPaths)
 	return bindings, nil
 }
 
@@ -627,16 +618,7 @@ func (e *QueryExecutor) matchPathPattern(ctx context.Context, p PathPattern) ([]
 	}
 
 	// Convert paths to bindings map
-	var bindings []map[string]string
-	for _, path := range currentPaths {
-		b := make(map[string]string)
-		for i, n := range p.Nodes {
-			if n.Variable != "" {
-				b[n.Variable] = path[i]
-			}
-		}
-		bindings = append(bindings, b)
-	}
+	bindings := pathBindings(p, currentPaths)
 
 	return bindings, nil
 }

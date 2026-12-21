@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -116,23 +118,23 @@ func (p *PersistentInbox) Submit(env TDEEnvelope) error {
 	if p == nil {
 		return ErrInboxClosed
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.logFile == nil || p.inner == nil {
-		return ErrInboxClosed
-	}
+	return concurrency.WithLocked(&p.mu, func() error {
+		if p.logFile == nil || p.inner == nil {
+			return ErrInboxClosed
+		}
 
-	cloned := cloneEnvelope(env)
-	if err := p.inner.Submit(cloned); err != nil {
-		return err
-	}
+		cloned := cloneEnvelope(env)
+		if err := p.inner.Submit(cloned); err != nil {
+			return err
+		}
 
-	ev := TDEEvent{
-		Op:        OpSubmit,
-		Timestamp: time.Now().UTC(),
-		Envelope:  cloned,
-	}
-	return p.writeEventLocked(ev)
+		ev := TDEEvent{
+			Op:        OpSubmit,
+			Timestamp: time.Now().UTC(),
+			Envelope:  cloned,
+		}
+		return p.writeEventLocked(ev)
+	})
 }
 
 func (p *PersistentInbox) Get(id string) (TDEEnvelope, error) {
@@ -153,45 +155,45 @@ func (p *PersistentInbox) Approve(id string) error {
 	if p == nil {
 		return ErrInboxClosed
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.logFile == nil || p.inner == nil {
-		return ErrInboxClosed
-	}
+	return concurrency.WithLocked(&p.mu, func() error {
+		if p.logFile == nil || p.inner == nil {
+			return ErrInboxClosed
+		}
 
-	if err := p.inner.Approve(id); err != nil {
-		return err
-	}
+		if err := p.inner.Approve(id); err != nil {
+			return err
+		}
 
-	ev := TDEEvent{
-		Op:         OpApprove,
-		Timestamp:  time.Now().UTC(),
-		EnvelopeID: id,
-	}
-	return p.writeEventLocked(ev)
+		ev := TDEEvent{
+			Op:         OpApprove,
+			Timestamp:  time.Now().UTC(),
+			EnvelopeID: id,
+		}
+		return p.writeEventLocked(ev)
+	})
 }
 
 func (p *PersistentInbox) Reject(id string, reason string) error {
 	if p == nil {
 		return ErrInboxClosed
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.logFile == nil || p.inner == nil {
-		return ErrInboxClosed
-	}
+	return concurrency.WithLocked(&p.mu, func() error {
+		if p.logFile == nil || p.inner == nil {
+			return ErrInboxClosed
+		}
 
-	if err := p.inner.Reject(id, reason); err != nil {
-		return err
-	}
+		if err := p.inner.Reject(id, reason); err != nil {
+			return err
+		}
 
-	ev := TDEEvent{
-		Op:         OpReject,
-		Timestamp:  time.Now().UTC(),
-		EnvelopeID: id,
-		Reason:     reason,
-	}
-	return p.writeEventLocked(ev)
+		ev := TDEEvent{
+			Op:         OpReject,
+			Timestamp:  time.Now().UTC(),
+			EnvelopeID: id,
+			Reason:     reason,
+		}
+		return p.writeEventLocked(ev)
+	})
 }
 
 // Close gracefully closes the log file.
@@ -199,12 +201,12 @@ func (p *PersistentInbox) Close() error {
 	if p == nil {
 		return nil
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.logFile == nil {
-		return nil
-	}
-	err := p.logFile.Close()
-	p.logFile = nil
-	return err
+	return concurrency.WithLocked(&p.mu, func() error {
+		if p.logFile == nil {
+			return nil
+		}
+		err := p.logFile.Close()
+		p.logFile = nil
+		return err
+	})
 }

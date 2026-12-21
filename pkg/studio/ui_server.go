@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/acronyms"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -142,12 +144,12 @@ func (s *Server) Addr() string {
 	if s == nil {
 		return ""
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.listener != nil {
-		return s.listener.Addr().String()
-	}
-	return ""
+	return concurrency.WithRLocked(&s.mu, func() string {
+		if s.listener != nil {
+			return s.listener.Addr().String()
+		}
+		return ""
+	})
 }
 
 // Shutdown gracefully stops the server.
@@ -155,16 +157,16 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	return concurrency.WithLocked(&s.mu, func() error {
 
-	if !s.started || s.httpServer == nil {
-		return nil
-	}
+		if !s.started || s.httpServer == nil {
+			return nil
+		}
 
-	err := s.httpServer.Shutdown(ctx)
-	s.started = false
-	return err
+		err := s.httpServer.Shutdown(ctx)
+		s.started = false
+		return err
+	})
 }
 
 func setNoCacheHeaders(w http.ResponseWriter) {

@@ -193,64 +193,62 @@ func NewGoCmd() *cobra.Command {
 }
 
 func runBoot(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
-	ctx, sec, sp := procStorageTuple(proc)
-	if sp == nil {
-		return errfmt.Errorf("storage unavailable")
-	}
+	return withProcStorage(proc, func(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider) error {
 
-	var flags clipkg.FlagBag
-	templateFlag := flags.String(cmd, "template")
-	personaRef := flags.String(cmd, "persona-ref")
-	agentID := flags.String(cmd, "agent-id")
-	planID := flags.String(cmd, "plan-id")
-	hostFlag := flags.String(cmd, "host")
-	scopeFlag := flags.String(cmd, "scope")
-	tierFlag := flags.String(cmd, "tier")
-	modelFlag := flags.String(cmd, "model")
-	limit := flags.Int(cmd, "limit")
-	if err := flags.Err(); err != nil {
-		return err
-	}
-
-	if err := agentprompt.ValidatePromptHost(hostFlag); err != nil {
-		return err
-	}
-	if err := agentprompt.ValidateContextScope(scopeFlag); err != nil {
-		return err
-	}
-	if trimmedTier := strings.TrimSpace(tierFlag); trimmedTier != "" {
-		if _, ok := router.ParseModelTier(trimmedTier); !ok {
-			return errfmt.Errorf("unsupported --tier %q: expected one of fast, standard, heavy, local, inherit", tierFlag)
+		var flags clipkg.FlagBag
+		templateFlag := flags.String(cmd, "template")
+		personaRef := flags.String(cmd, "persona-ref")
+		agentID := flags.String(cmd, "agent-id")
+		planID := flags.String(cmd, "plan-id")
+		hostFlag := flags.String(cmd, "host")
+		scopeFlag := flags.String(cmd, "scope")
+		tierFlag := flags.String(cmd, "tier")
+		modelFlag := flags.String(cmd, "model")
+		limit := flags.Int(cmd, "limit")
+		if err := flags.Err(); err != nil {
+			return err
 		}
-	}
 
-	resolvedAgentID := strings.TrimSpace(agentID)
-	if resolvedAgentID == "" {
-		resolvedAgentID = strings.TrimSpace(zqkenv.AgentID().Get())
-	}
+		if err := agentprompt.ValidatePromptHost(hostFlag); err != nil {
+			return err
+		}
+		if err := agentprompt.ValidateContextScope(scopeFlag); err != nil {
+			return err
+		}
+		if trimmedTier := strings.TrimSpace(tierFlag); trimmedTier != "" {
+			if _, ok := router.ParseModelTier(trimmedTier); !ok {
+				return errfmt.Errorf("unsupported --tier %q: expected one of fast, standard, heavy, local, inherit", tierFlag)
+			}
+		}
 
-	templateExplicit := cmd.Flags().Changed("template") || strings.TrimSpace(templateFlag) != ""
-	out, err := AssembleBootDirective(ctx, sec, sp, BootInput{
-		TemplateID:       strings.TrimSpace(templateFlag),
-		TemplateExplicit: templateExplicit,
-		PersonaRef:       strings.TrimSpace(personaRef),
-		AgentID:          resolvedAgentID,
-		PlanID:           strings.TrimSpace(planID),
-		ProjectRoot:      proc.ProjectRoot(),
-		Host:             strings.TrimSpace(hostFlag),
-		Scope:            agentprompt.NormalizeContextScope(scopeFlag),
-		Tier:             strings.TrimSpace(tierFlag),
-		Model:            strings.TrimSpace(modelFlag),
-		FeedLimit:        limit,
+		resolvedAgentID := strings.TrimSpace(agentID)
+		if resolvedAgentID == "" {
+			resolvedAgentID = strings.TrimSpace(zqkenv.AgentID().Get())
+		}
+
+		templateExplicit := cmd.Flags().Changed("template") || strings.TrimSpace(templateFlag) != ""
+		out, err := AssembleBootDirective(ctx, sec, sp, BootInput{
+			TemplateID:       strings.TrimSpace(templateFlag),
+			TemplateExplicit: templateExplicit,
+			PersonaRef:       strings.TrimSpace(personaRef),
+			AgentID:          resolvedAgentID,
+			PlanID:           strings.TrimSpace(planID),
+			ProjectRoot:      proc.ProjectRoot(),
+			Host:             strings.TrimSpace(hostFlag),
+			Scope:            agentprompt.NormalizeContextScope(scopeFlag),
+			Tier:             strings.TrimSpace(tierFlag),
+			Model:            strings.TrimSpace(modelFlag),
+			FeedLimit:        limit,
+		})
+		if err != nil {
+			return err
+		}
+
+		if cli.GetFormat(cmd) == cli.FormatAgentPrompt {
+			return cli.WriteOutput(cmd, []byte(out.BootPrompt+"\n"))
+		}
+		return cli.FormatOutput(cmd, out.ToOutputMap())
 	})
-	if err != nil {
-		return err
-	}
-
-	if cli.GetFormat(cmd) == cli.FormatAgentPrompt {
-		return cli.WriteOutput(cmd, []byte(out.BootPrompt+"\n"))
-	}
-	return cli.FormatOutput(cmd, out.ToOutputMap())
 }
 
 // AssembleBootDirective composes prompt_template + whats-next + feed pending + prepare-context + fan-out manifest.

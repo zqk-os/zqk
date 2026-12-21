@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/consensus"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -200,10 +201,7 @@ func runReconcile(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
 	report, err := executeReconcile(ctx, opts, proposals, nil)
 	if err != nil {
 		return err
@@ -306,12 +304,9 @@ func parseForkProposals(data []byte) ([]*consensus.ForkProposal, error) {
 }
 
 func rawProposalToConsensus(raw reconcileProposalInput) (*consensus.ForkProposal, error) {
-	if raw.Clock == nil {
-		return nil, errors.New("vector clock is required")
-	}
-	vc, err := consensus.NewVectorClockFromMap(raw.Clock)
+	vc, err := consensus.VectorClockFromRequiredMap(raw.Clock)
 	if err != nil {
-		return nil, fmt.Errorf("invalid vector clock: %w", err)
+		return nil, err
 	}
 	prop := &consensus.ForkProposal{
 		ClusterID: raw.ClusterID,

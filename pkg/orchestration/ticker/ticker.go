@@ -3,11 +3,13 @@ package ticker
 import (
 	"context"
 	"fmt"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"path/filepath"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/concurrency"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/orchestration"
@@ -40,12 +42,12 @@ func (t *ActivityTicker) Tick(persona, workstream string) {
 	if t == nil {
 		return
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.active == nil {
-		t.active = make(map[string]ActiveAgent)
-	}
-	t.active[persona] = ActiveAgent{Persona: persona, Workstream: workstream}
+	concurrency.DoLocked(&t.mu, func() {
+		if t.active == nil {
+			t.active = make(map[string]ActiveAgent)
+		}
+		t.active[persona] = ActiveAgent{Persona: persona, Workstream: workstream}
+	})
 }
 
 // GetStatus returns the current active agent hive status sorted deterministically by persona.

@@ -179,10 +179,7 @@ func isMutatingCommandWord(w string) bool {
 // detectReadsThenSearch identifies >=2 read commands followed by a search command
 // within a sliding window, suggesting `zqk query`.
 func detectReadsThenSearch(entries []DecisionLogEntry) (SequenceSuggestion, bool) {
-	occurrences := 0
-	var firstSeq []string
-
-	i := 0
+	occurrences, firstSeq, i := newSequenceScan()
 	for i < len(entries) {
 		if !isReadCommandWord(entries[i].CommandWord) {
 			i++
@@ -235,10 +232,7 @@ func detectReadsThenSearch(entries []DecisionLogEntry) (SequenceSuggestion, bool
 // detectExportEditImport identifies export -> edit -> import sequences,
 // suggesting `zqk object update --field` / `zqk object bulk update`.
 func detectExportEditImport(entries []DecisionLogEntry) (SequenceSuggestion, bool) {
-	occurrences := 0
-	var firstSeq []string
-
-	i := 0
+	occurrences, firstSeq, i := newSequenceScan()
 	for i < len(entries) {
 		if !isExportCommandEntry(entries[i]) {
 			i++
@@ -293,10 +287,7 @@ func detectExportEditImport(entries []DecisionLogEntry) (SequenceSuggestion, boo
 // detectSnapshotBeforeMutation identifies tar/cp/rsync/zip before mutating commands,
 // suggesting `zqk system state-commit` + `zqk system state-diff`.
 func detectSnapshotBeforeMutation(entries []DecisionLogEntry) (SequenceSuggestion, bool) {
-	occurrences := 0
-	var firstSeq []string
-
-	i := 0
+	occurrences, firstSeq, i := newSequenceScan()
 	for i < len(entries) {
 		if !isArchiveOrCopyCommandWord(entries[i].CommandWord) {
 			i++

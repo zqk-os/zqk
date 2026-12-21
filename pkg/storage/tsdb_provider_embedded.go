@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -55,35 +57,35 @@ func (p *EmbeddedTSDBProvider) Initialize(ctx context.Context) error {
 		return err
 	}
 
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	return concurrency.WithLocked(&p.mu, func() error {
 
-	if strings.TrimSpace(p.baseDir) == "" {
-		return errfmt.Errorf("embedded tsdb base directory is empty")
-	}
+		if strings.TrimSpace(p.baseDir) == "" {
+			return errfmt.Errorf("embedded tsdb base directory is empty")
+		}
 
-	if err := fileutil.EnsureDir(p.baseDir); err != nil {
-		return errfmt.Errorf("failed to create tsdb directory: %w", err)
-	}
+		if err := fileutil.EnsureDir(p.baseDir); err != nil {
+			return errfmt.Errorf("failed to create tsdb directory: %w", err)
+		}
 
-	// Close any previously open log file on re-initialization to prevent FD leaks.
-	if p.logFile != nil {
-		_ = p.logFile.Close()
-		p.logFile = nil
-	}
+		// Close any previously open log file on re-initialization to prevent FD leaks.
+		if p.logFile != nil {
+			_ = p.logFile.Close()
+			p.logFile = nil
+		}
 
-	// Use UTC date to match tsdbFileMatchesTimeRange's UTC day boundaries.
-	today := time.Now().UTC().Format("2006-01-02")
-	filePath := filepath.Join(p.baseDir, fmt.Sprintf("metrics-%s.tsdb", today))
+		// Use UTC date to match tsdbFileMatchesTimeRange's UTC day boundaries.
+		today := time.Now().UTC().Format("2006-01-02")
+		filePath := filepath.Join(p.baseDir, fmt.Sprintf("metrics-%s.tsdb", today))
 
-	f, err := fileutil.OpenFile(filePath, fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm644)
-	if err != nil {
-		return errfmt.Errorf("failed to open tsdb file: %w", err)
-	}
-	p.logFile = f
-	p.closed.Store(false)
+		f, err := fileutil.OpenFile(filePath, fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm644)
+		if err != nil {
+			return errfmt.Errorf("failed to open tsdb file: %w", err)
+		}
+		p.logFile = f
+		p.closed.Store(false)
 
-	return nil
+		return nil
+	})
 }
 
 // encodePoint compacts a TSDBPoint into a base64 encoded string format.
@@ -113,26 +115,26 @@ func (p *EmbeddedTSDBProvider) WriteBatch(ctx context.Context, points []TSDBPoin
 		return err
 	}
 
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	return concurrency.WithLocked(&p.mu, func() error {
 
-	if p.logFile == nil {
-		return errfmt.Errorf("embedded tsdb not initialized")
-	}
-
-	for _, pt := range points {
-		encoded, err := encodePoint(pt)
-		if err != nil {
-			logging.Fluent(p.logger).Warn("Failed to encode TSDB point").WithError(err).Log()
-			continue
+		if p.logFile == nil {
+			return errfmt.Errorf("embedded tsdb not initialized")
 		}
-		if _, err := p.logFile.WriteString(encoded + "\n"); err != nil {
-			return errfmt.Errorf("failed to write point: %w", err)
-		}
-	}
 
-	// Flush to disk
-	return p.logFile.Sync()
+		for _, pt := range points {
+			encoded, err := encodePoint(pt)
+			if err != nil {
+				logging.Fluent(p.logger).Warn("Failed to encode TSDB point").WithError(err).Log()
+				continue
+			}
+			if _, err := p.logFile.WriteString(encoded + "\n"); err != nil {
+				return errfmt.Errorf("failed to write point: %w", err)
+			}
+		}
+
+		// Flush to disk
+		return p.logFile.Sync()
+	})
 }
 
 func tsdbFileMatchesTimeRange(filename string, startTime, endTime time.Time) bool {

@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/nildecode"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // backlogItemTerminalStatuses was a package var listing complete, archived, and rejected. Only the
@@ -486,15 +487,7 @@ func collectTestCaseIDsForRequirement(ctx context.Context, provider storage.Obje
 	seen := make(map[string]struct{})
 	var ids []string
 	addID := func(id string) {
-		id = strings.TrimSpace(id)
-		if id == emptyValue {
-			return
-		}
-		if _, ok := seen[id]; ok {
-			return
-		}
-		seen[id] = struct{}{}
-		ids = append(ids, id)
+		ids, _ = strutil.AppendUniqueTrimmed(ids, seen, id)
 	}
 
 	for _, tcID := range StringRefsFromAny(reqObj[objects.FieldKeyTestCaseRefs]) {

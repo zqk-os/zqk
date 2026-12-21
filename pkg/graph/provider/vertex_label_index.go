@@ -6,6 +6,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 )
 
@@ -161,9 +163,9 @@ func (idx *VertexLabelIndex) NodeCountForLabel(label string) int {
 	if idx == nil {
 		return 0
 	}
-	idx.mu.RLock()
-	defer idx.mu.RUnlock()
-	return len(idx.labelToNodes[label])
+	return concurrency.WithRLocked(&idx.mu, func() int {
+		return len(idx.labelToNodes[label])
+	})
 }
 
 // TotalIndexedNodes returns the total count of distinct nodes indexed.
@@ -171,9 +173,9 @@ func (idx *VertexLabelIndex) TotalIndexedNodes() int {
 	if idx == nil {
 		return 0
 	}
-	idx.mu.RLock()
-	defer idx.mu.RUnlock()
-	return len(idx.nodeToLabels)
+	return concurrency.WithRLocked(&idx.mu, func() int {
+		return len(idx.nodeToLabels)
+	})
 }
 
 // IndexedLabels returns a sorted slice of all currently indexed labels.
