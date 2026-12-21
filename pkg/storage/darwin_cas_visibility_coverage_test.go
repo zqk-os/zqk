@@ -78,7 +78,8 @@ func TestDarwinCASVisibility_EmptyIndexIsVisible(t *testing.T) {
 }
 
 func TestDarwinSleepPoll_ReturnsCancellationAndCompletes(t *testing.T) {
-	if err := DarwinSleepPollForTest(nil, time.Millisecond); err != nil {
+	var nilCtx context.Context
+	if err := DarwinSleepPollForTest(nilCtx, time.Millisecond); err != nil {
 		t.Fatalf("nil context poll failed: %v", err)
 	}
 	if err := DarwinSleepPollForTest(context.Background(), time.Millisecond); err != nil {
