@@ -55,7 +55,8 @@ func TestAppendTraceEnvironment_PropagatesContextTraceAndRequestID(t *testing.T)
 func TestAppendTraceEnvironment_UsesOrReplacesEnvironmentTraceparent(t *testing.T) {
 	valid := telemetry.NewTraceContext().FormatTraceparent()
 	t.Setenv(envTraceparent, valid)
-	env := appendTraceEnvironment(nil, nil)
+	var nilCtx context.Context
+	env := appendTraceEnvironment(nilCtx, nil)
 	if got, count := envValue(env, envTraceparent); count != 1 || got != valid {
 		t.Errorf("environment traceparent = %q count=%d, want %q", got, count, valid)
 	}

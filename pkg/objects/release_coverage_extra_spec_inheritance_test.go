@@ -179,7 +179,7 @@ func TestReleaseCoverageExtraSpecVersionConversion(t *testing.T) {
 		if got := ConvertInstanceVersionToBuilderVersion(tc.instance); got != tc.builder {
 			t.Errorf("ConvertInstanceVersionToBuilderVersion(%q) = %q, want %q", tc.instance, got, tc.builder)
 		}
-		if got := ConvertBuilderVersionToInstanceVersion(tc.builder); got != tc.instance && !(tc.instance == "v2.1.3" && got == "2.1.3") {
+		if got := ConvertBuilderVersionToInstanceVersion(tc.builder); got != tc.instance && (tc.instance != "v2.1.3" || got != "2.1.3") {
 			t.Errorf("ConvertBuilderVersionToInstanceVersion(%q) = %q", tc.builder, got)
 		}
 	}
