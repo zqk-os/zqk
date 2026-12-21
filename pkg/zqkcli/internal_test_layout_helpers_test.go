@@ -63,36 +63,19 @@ func findInternalProjectRootForCompleteEnv() string {
 	return ""
 }
 
+// copyInternalSpecFilesToTest seeds testRoot with the project's internal schema tree.
+// Object specs and lifecycles live in domain subdirectories such as kernel/, and pack
+// lifecycles live under packs/*/. Copying only top-level object spec files left the
+// isolated lifecycle directory empty, so Create failed while loading base_lifecycle.
+// testenvroot.BootstrapRoot copies those nested YAML files and pack-owned lifecycles
+// while preserving their directory layout.
 func copyInternalSpecFilesToTest(testRoot, projectRoot string) error {
 	sourceSpecsDir := filepath.Join(projectRoot, paths.ProcessInternalObjectSpecsDir)
-	targetSpecsDir := filepath.Join(testRoot, paths.ProcessInternalObjectSpecsDir)
 	if _, err := fileutil.Stat(sourceSpecsDir); fileutil.IsNotExist(err) {
 		return fmt.Errorf("source specs directory does not exist: %s", sourceSpecsDir)
 	}
-	if err := fileutil.EnsureDir(targetSpecsDir); err != nil {
-		return fmt.Errorf("failed to create target specs directory: %w", err)
-	}
-	entries, err := fileutil.ReadDir(sourceSpecsDir)
-	if err != nil {
-		return fmt.Errorf("failed to read source specs directory: %w", err)
-	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		ext := filepath.Ext(entry.Name())
-		if ext != ".yaml" && ext != ".yml" {
-			continue
-		}
-		sourcePath := filepath.Join(sourceSpecsDir, entry.Name())
-		targetPath := filepath.Join(targetSpecsDir, entry.Name())
-		data, err := fileutil.ReadFile(sourcePath)
-		if err != nil {
-			return fmt.Errorf("failed to read source file %s: %w", sourcePath, err)
-		}
-		if err := fileutil.WriteSecureFile(targetPath, data); err != nil { //nolint:gosec // spec files
-			return fmt.Errorf("failed to write target file %s: %w", targetPath, err)
-		}
+	if err := testenvroot.BootstrapRoot(testRoot, projectRoot); err != nil {
+		return fmt.Errorf("failed to copy internal specs into test root: %w", err)
 	}
 	return nil
 }
