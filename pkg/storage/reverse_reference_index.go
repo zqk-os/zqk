@@ -42,6 +42,10 @@ type ReverseReferenceIndex struct {
 	cacheDir     string // Directory where cache file is stored
 	projectRoot  string // Associated project root directory
 	isReady      atomic.Bool
+
+	deferredLoad   atomic.Bool
+	deferredRoot   atomic.Value // string
+	deferredLoadMu sync.Mutex
 }
 
 // Global cache instance and project-scoped registry
@@ -142,6 +146,7 @@ func (r *ReverseReferenceIndex) setProjectRoot(projectRoot string) {
 
 // IsReady returns true if the index has been successfully loaded from cache or built from scan.
 func (r *ReverseReferenceIndex) IsReady() bool {
+	r.loadDeferredReverseReferenceIndex()
 	return r.isReady.Load()
 }
 
@@ -219,6 +224,7 @@ func (r *ReverseReferenceIndex) withWriteLock(lockName string, op func() error) 
 
 // ReferencedIDCount returns the total count of referenced IDs tracked in the index.
 func (r *ReverseReferenceIndex) ReferencedIDCount() int {
+	r.loadDeferredReverseReferenceIndex()
 	var count int
 	if err := r.withReadLock(locknames.LockNameReverseReferenceIndexReferencedIDCount, func() error {
 		if r.index != nil {
@@ -234,6 +240,7 @@ func (r *ReverseReferenceIndex) ReferencedIDCount() int {
 // GetDependentsWithContext retrieves all dependent object IDs with fail-closed error propagation
 // using the provided context for lock acquisition timeout.
 func (r *ReverseReferenceIndex) GetDependentsWithContext(ctx stdcontext.Context, referencedID string) ([]string, error) {
+	r.loadDeferredReverseReferenceIndex()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -282,6 +289,7 @@ func (r *ReverseReferenceIndex) GetDependents(referencedID string) []string {
 }
 
 func (r *ReverseReferenceIndex) AddReference(objectID, referencedID string) {
+	r.loadDeferredReverseReferenceIndex()
 	if referencedID == emptyValue || objectID == emptyValue {
 		return
 	}
@@ -297,6 +305,7 @@ func (r *ReverseReferenceIndex) AddReference(objectID, referencedID string) {
 
 // RemoveReference removes a reference relationship (objectID no longer references referencedID)
 func (r *ReverseReferenceIndex) RemoveReference(objectID, referencedID string) {
+	r.loadDeferredReverseReferenceIndex()
 	if referencedID == emptyValue || objectID == emptyValue {
 		return
 	}
@@ -314,6 +323,7 @@ func (r *ReverseReferenceIndex) RemoveReference(objectID, referencedID string) {
 
 // RemoveObject removes all references for an object (when object is deleted)
 func (r *ReverseReferenceIndex) RemoveObject(objectID string) {
+	r.loadDeferredReverseReferenceIndex()
 	if objectID == emptyValue {
 		return
 	}
@@ -364,6 +374,7 @@ func (r *ReverseReferenceIndex) RemoveObject(objectID string) {
 
 // UpdateReferences updates references for an object (removes old refs, adds new refs)
 func (r *ReverseReferenceIndex) UpdateReferences(objectID string, oldRefs, newRefs []string) {
+	r.loadDeferredReverseReferenceIndex()
 	if objectID == emptyValue {
 		return
 	}
@@ -495,6 +506,7 @@ func (r *ReverseReferenceIndex) addReferenceLocked(objectID, referencedID string
 
 // Clear clears the entire index (for rebuild)
 func (r *ReverseReferenceIndex) Clear() {
+	r.deferredLoad.Store(false)
 	if err := r.withWriteLock(locknames.LockNameReverseReferenceIndexClear, func() error {
 		r.index = make(map[string][]string)
 		r.forwardIndex = make(map[string][]string)
@@ -611,6 +623,7 @@ func (r *ReverseReferenceIndex) BuildFromScan(projectRoot, processDir string, ki
 // GetReferencedObjectIDs returns all object IDs referenced by the given object (one level).
 // Used by lifecycle dependency propagation to walk one level up (refs) or down (dependents).
 func (r *ReverseReferenceIndex) GetReferencedObjectIDs(objectID string) []string {
+	r.loadDeferredReverseReferenceIndex()
 	if objectID == emptyValue {
 		return nil
 	}

@@ -393,14 +393,6 @@ func ReadDir(path string) ([]DirEntry, error) {
 	return entries, err
 }
 
-func Getwd() (string, error) {
-	return os.Getwd()
-}
-
-func Chdir(dir string) error {
-	return os.Chdir(dir)
-}
-
 func UserHomeDir() (string, error) {
 	return os.UserHomeDir()
 }
