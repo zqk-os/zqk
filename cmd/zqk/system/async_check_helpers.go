@@ -250,9 +250,9 @@ func startSchedulerInBackground(projectRoot string, logger logging.Logger, profi
 			return
 		}
 
-		// Set security context
-		secCtx := pkgctx.NewSystemSecurityContext()
-		sched.SetSecurityContext(secCtx)
+		// NewSchedulerWithProjectRoot already installs the system security context.
+		// Reassigning it here races with callers that obtain the globally registered
+		// scheduler and call Stop, which reads the security context for its permission check.
 
 		// Create background context that won't be cancelled when check command completes
 		// Use system context so scheduler can run independently

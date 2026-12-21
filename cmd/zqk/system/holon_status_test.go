@@ -71,11 +71,21 @@ func TestNewHolonStatusCmd(t *testing.T) {
 	}
 }
 
+// explicitCommandArgs replaces a nil argument slice with an empty one. A nil
+// argument slice makes Cobra fall back to os.Args, which contains the test
+// runner flags when the command runs inside a test binary.
+func explicitCommandArgs(args []string) []string {
+	if args == nil {
+		return []string{}
+	}
+	return args
+}
+
 func executeHolonStatusSubCmd(args ...string) (*bytes.Buffer, error) {
 	cmd := NewHolonStatusSubCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
-	cmd.SetArgs(args)
+	cmd.SetArgs(explicitCommandArgs(args))
 	err := cmd.Execute()
 	return &buf, err
 }
@@ -563,7 +573,7 @@ func executeHolonStatusStandalone(args ...string) (*bytes.Buffer, error) {
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
-	cmd.SetArgs(args)
+	cmd.SetArgs(explicitCommandArgs(args))
 	return &buf, cmd.Execute()
 }
 
