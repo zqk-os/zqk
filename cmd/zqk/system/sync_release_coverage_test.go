@@ -41,6 +41,11 @@ func runSyncGit(t *testing.T, dir string, args ...string) string {
 func initSyncGitRepo(t *testing.T, dir string) {
 	t.Helper()
 	runSyncGit(t, dir, "init", "-b", "main")
+	// Keep commits made by the code under test independent of the machine's
+	// global Git identity. The fixture's own commits pass identity through
+	// runSyncGit, but gitCommit uses the repository configuration.
+	runSyncGit(t, dir, "config", "--local", "user.name", "coverage")
+	runSyncGit(t, dir, "config", "--local", "user.email", "coverage@example.com")
 	if err := fileutil.WriteStandardFile(filepath.Join(dir, "README.md"), []byte("# sync\n")); err != nil {
 		t.Fatal(err)
 	}
