@@ -37,6 +37,7 @@ echo "Overlaying community source from $REPO_ROOT to $DEST"
 
 # Explicit paths to overlay
 OVERLAY_PATHS=(
+  "cmd/zqk"
   "cmd/zqk-community"
   "cmd/zqk-shim"
   "cmd/zqk/docman"
@@ -52,6 +53,8 @@ OVERLAY_PATHS=(
   "cmd/zqk/utility"
   "cmd/zqk/workflow"
   "pkg"
+  "packs"
+  "config"
   "internal"
   "ext"
   "docs/architecture"
@@ -62,6 +65,7 @@ OVERLAY_PATHS=(
   "docs/reference"
   "docs/explanation"
   "docs/INDEX.md"
+  "docs/strategy/open-core/CONTEXT_PAGING_DESIGN.md"
   "docs/getting-started.md"
   "docs/cli-reference.md"
   "CONTRIBUTING.md"
