@@ -6,6 +6,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage/audit"
 )
@@ -36,7 +37,12 @@ func (b *AuditEventBuffer) AddEvent(event map[string]any) error {
 		return errfmt.Errorf(ConstAuditAuditBufferIsBusyPossibleReentrantCallFromFlushPath)
 	}
 
-	defer b.mu.Unlock()
+	lockedByCaller := true
+	defer func() {
+		if lockedByCaller {
+			b.mu.Unlock()
+		}
+	}()
 
 	matchingRule := audit.FirstMatchingRule(b.rules, event)
 	if matchingRule == nil {
@@ -57,12 +63,20 @@ func (b *AuditEventBuffer) AddEvent(event map[string]any) error {
 		shouldFlush = true
 	}
 
-	// Flush outside lock (async to avoid blocking)
-	if shouldFlush {
-		goroutinelabels.NewGoroutine(OpNameAuditEventBufferFlushGroup, fmt.Sprintf(DescFlushAggGroupFmt, flushKey)).
-			StartSimple(func() {
-				b.flushGroup(flushKey)
-			})
+	// Flush outside lock (async to avoid blocking).
+	// Tests that opt into asynchronous audit writes run the flush inline, so the
+	// buffer lock must be released before that flush tries to acquire it.
+	if shouldFlush && metricsrecording.AsyncAuditMetricsEventsEnabled() {
+		if metricsrecording.AsyncAuditMetricsEventsRunInline() {
+			b.mu.Unlock()
+			lockedByCaller = false
+		}
+		metricsrecording.DispatchAsyncAuditMetricsEvent(func(work func()) {
+			goroutinelabels.NewGoroutine(OpNameAuditEventBufferFlushGroup, fmt.Sprintf(DescFlushAggGroupFmt, flushKey)).
+				StartSimple(work)
+		}, func() {
+			b.flushGroup(flushKey)
+		})
 	}
 
 	return nil

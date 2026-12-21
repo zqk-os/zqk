@@ -6,6 +6,8 @@ package storage
 import (
 	"context"
 	"fmt"
+	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 // shutdownDrainDeadline is the max time to drain the buffer when Stop() is called.
@@ -45,15 +48,19 @@ const minWALSizeToCompactBytes = 100 * 1024 // 100 KB
 // ObjectWriteBehindWorker drains the write buffer and applies each op to storage.
 // Single goroutine per project root to preserve ordering.
 type ObjectWriteBehindWorker struct {
-	buf         *ObjectWriteBuffer
-	wal         *ObjectWAL
-	projectRoot string
-	storage     *FileObjectStorage
-	wakeCh      chan struct{}
-	stopCh      chan struct{}
-	done        chan struct{}
-	mu          sync.Mutex
-	running     bool
+	buf          *ObjectWriteBuffer
+	wal          *ObjectWAL
+	projectRoot  string
+	storage      *FileObjectStorage
+	wakeCh       chan struct{}
+	stopCh       chan struct{}
+	done         chan struct{}
+	mu           sync.Mutex
+	processMu    sync.Mutex
+	processing   bool
+	processAgain bool
+	processCond  *sync.Cond
+	running      bool
 	// backlogCheckInterval is how often to check for backlog when idle
 	backlogCheckInterval time.Duration
 	// lastCompactTime is when we last ran WAL compaction (for compactInterval)
@@ -106,6 +113,15 @@ func (w *ObjectWriteBehindWorker) Start(ctx context.Context) error {
 	}
 
 	w.buf.SetMaxBacklog(maxReplayBacklog)
+
+	// In Go tests, finish startup replay and post-startup compaction before Start
+	// returns. That background work otherwise writes under .zqk/wal after a test
+	// has returned, including while t.TempDir removes the temporary project.
+	// Production keeps replay asynchronous so startup is not blocked.
+	if zqkenv.IsInTest() {
+		w.runReplayThenRun(ctx)
+		return nil
+	}
 
 	// Run replay in background so caller (e.g. scheduler start) is not blocked.
 	// When replay is done (or ctx cancelled), the replay goroutine starts run().
@@ -201,6 +217,15 @@ startRun:
 
 // Notify wakes the worker to process pending ops (non-blocking).
 func (w *ObjectWriteBehindWorker) Notify() {
+	// In Go tests, apply queued write-behind operations before Notify returns,
+	// so their WAL checkpoint and object writes finish before temporary-directory
+	// cleanup. Production continues to apply them on the background worker.
+	if zqkenv.IsInTest() {
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		w.processOneOrMore(context.Background(), pkgctx.NewSystemSecurityContext(), logger)
+		w.processBacklogIfNeeded(context.Background(), pkgctx.NewSystemSecurityContext(), logger)
+		return
+	}
 	select {
 	case w.wakeCh <- struct{}{}:
 	default:
@@ -238,14 +263,18 @@ func (w *ObjectWriteBehindWorker) run() {
 			// Process until buffer is empty
 			w.processOneOrMore(ctx, secCtx, logger)
 			// Opportunistic compaction: buffer is empty now, compact before refilling from backlog
-			w.tryCompactWAL(logger)
+			if !zqkenv.IsInTest() {
+				w.tryCompactWAL(logger)
+			}
 			// After processing, check if there's more backlog in WAL
 			w.processBacklogIfNeeded(ctx, secCtx, logger)
 		case <-backlogTicker.C:
 			StorageLog(logger).Info("ObjectWriteBehindWorker_Transition").String("state", "backlog_ticker").ProjectRoot(w.projectRoot).Log()
 			// When buffer is empty, try compaction before refilling (catch empty windows without new creates)
 			if w.buf.Len() == 0 {
-				w.tryCompactWAL(logger)
+				if !zqkenv.IsInTest() {
+					w.tryCompactWAL(logger)
+				}
 			} else {
 				// Retry a stuck head op (e.g. non-retryable apply returned without advancing seq) or
 				// continue draining if wake coalesced while work remained.
@@ -267,7 +296,11 @@ func (w *ObjectWriteBehindWorker) run() {
 			}
 		case <-compactTicker.C:
 			StorageLog(logger).Info("ObjectWriteBehindWorker_Transition").String("state", "compact_ticker").ProjectRoot(w.projectRoot).Log()
-			w.tryCompactWAL(logger)
+			// Periodic compaction writes object.wal.tmp. In tests that write can
+			// overlap removal of a temporary project directory.
+			if !zqkenv.IsInTest() {
+				w.tryCompactWAL(logger)
+			}
 		}
 	}
 }
@@ -313,7 +346,66 @@ func (w *ObjectWriteBehindWorker) tryCompactWAL(logger logging.Logger) {
 		Log()
 }
 
+func writeBehindProcessingOnStack() bool {
+	pcs := make([]uintptr, 256)
+	n := runtime.Callers(2, pcs)
+	frames := runtime.CallersFrames(pcs[:n])
+	matches := 0
+	for {
+		frame, more := frames.Next()
+		// The current call is itself on the stack. A second occurrence means
+		// this call is nested inside processing that is already active.
+		if strings.HasSuffix(frame.Function, "(*ObjectWriteBehindWorker).processOneOrMore") {
+			matches++
+			if matches > 1 {
+				return true
+			}
+		}
+		if !more {
+			return false
+		}
+	}
+}
+
+//go:noinline
 func (w *ObjectWriteBehindWorker) processOneOrMore(ctx context.Context, secCtx *pkgctx.SecurityContext, logger logging.Logger) {
+	// Serialize processing so a synchronous test-side drain cannot apply the same
+	// buffered operation concurrently with the background worker.
+	w.processMu.Lock()
+	if w.processCond == nil {
+		w.processCond = sync.NewCond(&w.processMu)
+	}
+	if w.processing {
+		if writeBehindProcessingOnStack() {
+			// Applying an operation can enqueue more write-behind work and notify
+			// this worker. Let the active processing loop pick that work up.
+			w.processAgain = true
+			w.processMu.Unlock()
+			return
+		}
+		for w.processing {
+			w.processCond.Wait()
+		}
+	}
+	w.processing = true
+	w.processMu.Unlock()
+
+	for {
+		w.processOneOrMoreLocked(ctx, secCtx, logger)
+		w.processMu.Lock()
+		if w.processAgain {
+			w.processAgain = false
+			w.processMu.Unlock()
+			continue
+		}
+		w.processing = false
+		w.processCond.Broadcast()
+		w.processMu.Unlock()
+		return
+	}
+}
+
+func (w *ObjectWriteBehindWorker) processOneOrMoreLocked(ctx context.Context, secCtx *pkgctx.SecurityContext, logger logging.Logger) {
 	// Process in batches; larger batch size for faster catch-up when WAL backlog is high
 	const batchSize = 2500
 	const checkpointInterval = 50

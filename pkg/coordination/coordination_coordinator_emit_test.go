@@ -10,6 +10,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -169,6 +170,8 @@ func TestCycle151_Coordinator_EmitPipelineExecutionAndShortCircuiting(t *testing
 }
 
 func TestCycle151_Coordinator_EmitPipeline_BestEffortResilience(t *testing.T) {
+	// This test verifies that the audit router is invoked.
+	t.Setenv(metricsrecording.AsyncAuditMetricsEventsEnv(), "1")
 	expectedErr := errors.New("pipeline stage failed")
 
 	logErrRouter := &testCycle151ErrorRouter{errToReturn: expectedErr}

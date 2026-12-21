@@ -8,6 +8,7 @@ import (
 	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -144,6 +145,8 @@ func TestAuditEventBuffer_CoordinatorIntegration_NoCallback(t *testing.T) {
 
 // TestAuditEventBuffer_CoordinatorIntegration_ThresholdFlush tests threshold-triggered flush
 func TestAuditEventBuffer_CoordinatorIntegration_ThresholdFlush(t *testing.T) {
+	// This test verifies asynchronous audit-buffer persistence.
+	t.Setenv(metricsrecording.AsyncAuditMetricsEventsEnv(), "1")
 	testRoot, fileStorage, secCtx := storage.SetupTestingFactoryCompleteTestEnvironmentForTest(t)
 	rules := []storage.AggregationRule{
 		{

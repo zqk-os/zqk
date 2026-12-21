@@ -74,19 +74,21 @@ func PersistCacheValidationMetricsJSONAsync(sp storage.ObjectStorageProvider, js
 		return
 	}
 
-	goroutinelabels.NewGoroutine("cas_cache_validation_base_metric", "persist CAS cache metrics to base_metric").
-		StartSimple(func() {
-			metricID := fmt.Sprintf("BAS-%d", time.Now().UnixNano())
-			inst, err := BuildCacheValidationBaseMetricInstance(metricID, jsonBytes, meta)
-			if err != nil {
-				if logger != nil {
-					logging.Fluent(logger).Warn("Failed to build CAS cache validation base_metric").
-						WithError(err).
-						Log()
-				}
-				return
+	metricsrecording.DispatchAsyncAuditMetricsEvent(func(work func()) {
+		goroutinelabels.NewGoroutine("cas_cache_validation_base_metric", "persist CAS cache metrics to base_metric").
+			StartSimple(work)
+	}, func() {
+		metricID := fmt.Sprintf("BAS-%d", time.Now().UnixNano())
+		inst, err := BuildCacheValidationBaseMetricInstance(metricID, jsonBytes, meta)
+		if err != nil {
+			if logger != nil {
+				logging.Fluent(logger).Warn("Failed to build CAS cache validation base_metric").
+					WithError(err).
+					Log()
 			}
+			return
+		}
 
-			PersistBaseMetricInstance(sp, inst, metricID, "CAS cache validation base_metric", logger)
-		})
+		PersistBaseMetricInstance(sp, inst, metricID, "CAS cache validation base_metric", logger)
+	})
 }

@@ -12,6 +12,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -97,9 +98,9 @@ func (m *InMemoryEventMesh) Publish(ctx context.Context, event AmbientEvent) err
 		return nil
 	})
 
-	if root != "" && sCtx != nil {
+	if root != "" && sCtx != nil && metricsrecording.AsyncAuditMetricsEventsEnabled() {
 		m.auditWg.Add(1)
-		goroutinelabels.NewGoroutine("ambient_audit", "emit audit for ambient event").StartSimple(func() {
+		work := func() {
 			defer m.auditWg.Done()
 			targetKind := objects.KindAuditEvent
 			targetURI := event.URI
@@ -143,7 +144,10 @@ func (m *InMemoryEventMesh) Publish(ctx context.Context, event AmbientEvent) err
 			}
 
 			_ = storage.CreateAuditEventWithBuilder(context.Background(), root, sCtx, nil, opts)
-		})
+		}
+		metricsrecording.DispatchAsyncAuditMetricsEvent(func(run func()) {
+			goroutinelabels.NewGoroutine("ambient_audit", "emit audit for ambient event").StartSimple(run)
+		}, work)
 	}
 
 	return nil

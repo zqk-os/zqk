@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage/audit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -30,6 +31,9 @@ func (b *AuditEventBuffer) periodicFlush() {
 			// Stop signal received - exit gracefully
 			return
 		case <-b.flushTicker.C:
+			if !metricsrecording.AsyncAuditMetricsEventsEnabled() {
+				continue
+			}
 			if err := b.Flush(); err != nil {
 				logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 				StorageLog(logger).Debug(ErrMsgPeriodicFlushFail).WithError(err).Log()
@@ -194,25 +198,32 @@ func (b *AuditEventBuffer) emitFlushEvent(
 	fileStorage := b.fileStorage
 	b.mu.RUnlock()
 
-	// Emit via coordinator (async, non-blocking)
+	emit := func() {
+		callback(
+			ctx,
+			projectRoot,
+			fileStorage,
+			operationID,
+			operationType,
+			status,
+			key,
+			group.EventType,
+			group.TargetKind,
+			group.Count,
+			windowStr,
+			duration,
+			err,
+		)
+	}
+
+	// Emit via coordinator. Tests run the emission inline so it finishes before
+	// the flush and temporary-directory cleanup return. Production stays asynchronous.
+	if metricsrecording.AsyncAuditMetricsEventsRunInline() {
+		emit()
+		return
+	}
 	goroutinelabels.NewGoroutine(OpNameAuditBufferCoordinatorEvent, fmt.Sprintf(DescEmitFlushEvent, key)).
-		StartSimple(func() {
-			callback(
-				ctx,
-				projectRoot,
-				fileStorage,
-				operationID,
-				operationType,
-				status,
-				key,
-				group.EventType,
-				group.TargetKind,
-				group.Count,
-				windowStr,
-				duration,
-				err,
-			)
-		})
+		StartSimple(emit)
 }
 
 // flushExtractedGroup flushes a specific group that has been extracted from the buffer (no locks held)
