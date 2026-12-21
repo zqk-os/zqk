@@ -223,7 +223,7 @@ func generateReferenceList(fieldName string, fieldValidation map[string]any, min
 	for i := range list {
 		if refKind != emptyValue {
 			if refKind == objects.KindAccount {
-				list[i] = ConstMiscAccountTestuser // Use valid username that matches validation pattern
+				list[i] = "ACC-SYSTEM" // Production owner validation rejects prototype/test account IDs
 			} else {
 				idValidator := validation.GetIDValidator()
 				if err := idValidator.LoadPatterns(); err == nil {
