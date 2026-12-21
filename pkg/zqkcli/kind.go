@@ -3,7 +3,6 @@ package internal
 import (
 	"bytes"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -71,19 +70,10 @@ func NewInternalKindCmdForKind(kind string) *cobra.Command {
 // so "internal object_spec fields" is routable. Uses exact name match so we add "object_spec" even
 // when a generic "<kind>" subcommand exists (Find would return <kind> and we would skip adding).
 func RegisterDynamicInternalKindCommands(internalCmd *cobra.Command) {
-	needed := false
-	if len(os.Args) > 1 {
-		for _, arg := range os.Args[1:] {
-			if arg == "internal" || arg == "completion" || arg == "__complete" {
-				needed = true
-				break
-			}
-		}
-	}
-	if !needed {
-		return
-	}
-
+	// Register the internal kind commands for every caller, including in-process
+	// callers that set command arguments with SetArgs. Process os.Args does not
+	// contain those arguments, so gating registration on os.Args left
+	// "internal <kind> fields" unroutable and printed the internal command help.
 	have := make(map[string]bool)
 	for _, c := range internalCmd.Commands() {
 		have[c.Name()] = true
@@ -92,7 +82,12 @@ func RegisterDynamicInternalKindCommands(internalCmd *cobra.Command) {
 		if have[kind] {
 			continue
 		}
-		internalCmd.AddCommand(NewInternalKindCmdForKind(kind))
+		kindCmd := NewInternalKindCmdForKind(kind)
+		// Keep per-kind commands routable while leaving them out of visible help,
+		// matching hidden object kind commands. Visible copies would share the
+		// generic "<kind>" implementation and fail command-tree parity.
+		kindCmd.Hidden = true
+		internalCmd.AddCommand(kindCmd)
 		have[kind] = true
 	}
 }
