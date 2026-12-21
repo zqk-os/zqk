@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -65,10 +66,16 @@ func TestReleaseCoverageExtraReadValidationInput(t *testing.T) {
 	if awaitNestedValidation(done, make(chan struct{})) {
 		t.Fatal("completed validation reported timeout")
 	}
+	// An unbuffered send completes only after the timeout case has been
+	// received. Closing later afterwards unblocks the wait that follows the
+	// timeout, while keeping later unready while the select chooses a case.
+	// Closing both channels beforehand lets select pick either case.
 	timeout := make(chan struct{})
-	close(timeout)
 	later := make(chan struct{})
-	close(later)
+	goroutinelabels.NewGoroutine("validation_timeout_test", "signal nested validation timeout").StartSimple(func() {
+		timeout <- struct{}{}
+		close(later)
+	})
 	if !awaitNestedValidation(later, timeout) {
 		t.Fatal("timed out validation did not report timeout")
 	}
