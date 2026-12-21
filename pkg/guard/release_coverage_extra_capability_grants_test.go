@@ -143,7 +143,8 @@ func TestReleaseCoverageExtraCapabilityGrantLifecycle(t *testing.T) {
 		t.Fatalf("second one-time request error = %v", err)
 	}
 
-	decision, err = store.VerifyAndAuthorize(nil, CapabilityAuthRequest{
+	var nilCtx context.Context
+	decision, err = store.VerifyAndAuthorize(nilCtx, CapabilityAuthRequest{
 		Capability: "release.review",
 		Roles:      []string{" reviewer ", "reviewer"},
 		Now:        now,

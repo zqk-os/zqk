@@ -172,7 +172,11 @@ func TestInitReleaseCoverage_SnapshotRestoresObjectsFromJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open storage: %v", err)
 	}
-	defer provider.Shutdown(context.Background())
+	defer func() {
+		if err := provider.Shutdown(context.Background()); err != nil {
+			t.Errorf("shutdown storage: %v", err)
+		}
+	}()
 	if obj, err := provider.Read(context.Background(), pkgctx.NewSystemSecurityContext(), "GOAL-RESTORE-001"); err != nil || obj[objects.FieldKeyTitle] != "Restored goal" {
 		t.Errorf("restored goal = %#v, %v", obj, err)
 	}

@@ -168,7 +168,8 @@ func TestReleaseCoverageExtraPipelineNotification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := dispatcher.Dispatch(nil, payload); err != nil {
+	var nilCtx context.Context
+	if err := dispatcher.Dispatch(nilCtx, payload); err != nil {
 		t.Fatalf("dispatch after retry: %v", err)
 	}
 	if calls.Load() != 2 {
