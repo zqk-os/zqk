@@ -38,11 +38,10 @@ var CanonicalVocabularySchemeIDs = []string{
 // ListSchemeIDsFromStore returns sorted vocabulary_scheme IDs from storage,
 // falling back to CanonicalVocabularySchemeIDs when the store is empty or unavailable.
 func ListSchemeIDsFromStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store storage.ObjectStorageProvider) []string {
-	seen := make(map[string]struct{}, len(CanonicalVocabularySchemeIDs))
-	out := make([]string, 0, len(CanonicalVocabularySchemeIDs))
+	collector := strutil.NewUniqueTrimmedCollector(len(CanonicalVocabularySchemeIDs))
 
 	add := func(id string) {
-		out, _ = strutil.AppendUniqueTrimmed(out, seen, id)
+		collector.Add(id)
 	}
 
 	for _, id := range CanonicalVocabularySchemeIDs {
@@ -50,6 +49,7 @@ func ListSchemeIDsFromStore(ctx context.Context, secCtx *pkgctx.SecurityContext,
 	}
 
 	if store == nil {
+		out := collector.Values()
 		sort.Strings(out)
 		return out
 	}
@@ -68,6 +68,7 @@ func ListSchemeIDsFromStore(ctx context.Context, secCtx *pkgctx.SecurityContext,
 		}
 	}
 
+	out := collector.Values()
 	sort.Strings(out)
 	return out
 }

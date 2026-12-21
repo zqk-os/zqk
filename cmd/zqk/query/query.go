@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -127,7 +128,7 @@ func runQuery(cmd *cobra.Command, args []string) error {
 	idx := traversal.NewGraphIndex()
 	targetKinds := extractTargetKinds(ast)
 	if proc, procErr := cli.NewProcessor(cmd); procErr == nil && proc.Storage() != nil {
-		_ = PopulateIndexFromStorage(ctx, proc, idx, targetKinds...)
+		idx = loadQueryIndex(ctx, proc, ast, targetKinds)
 	}
 
 	out := cmd.OutOrStdout()
@@ -306,21 +307,39 @@ func validateQueryKinds(kinds []string) error {
 		return nil
 	}
 	registry := objects.GetGlobalFieldRegistry()
-	_ = registry.LoadFields()
-	allKinds, err := registry.GetAllKinds()
-	if err != nil || len(allKinds) == 0 {
-		allKinds = defaultQueryKinds
-	}
-	known := make(map[string]struct{}, len(allKinds))
-	for _, k := range allKinds {
-		known[k] = struct{}{}
-	}
+	fallback := false
 	for _, kind := range kinds {
-		if _, ok := known[kind]; !ok {
-			return fmt.Errorf("unknown object kind: %s", kind)
+		if queryKindKnown(registry, kind) {
+			continue
 		}
+		if !fallback {
+			// Preserve the previous fallback: when the field registry cannot
+			// enumerate kinds, the built-in query kinds remain accepted.
+			allKinds, err := registry.GetAllKinds()
+			if err != nil || len(allKinds) == 0 {
+				fallback = true
+				if slices.Contains(defaultQueryKinds, kind) {
+					continue
+				}
+			} else if slices.Contains(allKinds, kind) {
+				continue
+			}
+		} else if slices.Contains(defaultQueryKinds, kind) {
+			continue
+		}
+		return fmt.Errorf("unknown object kind: %s", kind)
 	}
 	return nil
+}
+
+// queryKindKnown checks one kind by loading only that kind's spec. The full
+// field registry is loaded only when the per-kind lookup cannot decide.
+func queryKindKnown(registry *objects.FieldRegistry, kind string) bool {
+	if registry == nil || kind == "" {
+		return false
+	}
+	fields, err := registry.GetFieldsForKind(kind)
+	return err == nil && fields != nil && fields.Kind == kind
 }
 
 // PopulateIndexFromStorage scans known object kinds and indexes nodes and relationships.

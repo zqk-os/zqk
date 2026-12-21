@@ -97,8 +97,38 @@ func BindReverseReferenceIndexProjectRoot(projectRoot string) {
 		globalIndex.Clear()
 	}
 	globalIndex.setProjectRoot(projectRoot)
-	ensureReverseReferenceIndexLoadedForIndex(globalIndex, projectRoot)
-	ensureReverseReferenceIndexLoadedForIndex(GetReverseReferenceIndexForProject(projectRoot), projectRoot)
+	// Defer reading reverse-reference-index.json until a command uses the index.
+	// Storage construction happens for every CLI command, including commands that
+	// never consult reverse references.
+	deferReverseReferenceIndexLoad(globalIndex, projectRoot)
+	deferReverseReferenceIndexLoad(GetReverseReferenceIndexForProject(projectRoot), projectRoot)
+}
+
+func deferReverseReferenceIndexLoad(index *ReverseReferenceIndex, projectRoot string) {
+	if index == nil || projectRoot == emptyValue || index.isReady.Load() {
+		return
+	}
+	index.deferredRoot.Store(projectRoot)
+	index.deferredLoad.Store(true)
+}
+
+// loadDeferredReverseReferenceIndex loads a cache whose read was deferred by
+// BindReverseReferenceIndexProjectRoot. It runs at most once per deferral.
+func (r *ReverseReferenceIndex) loadDeferredReverseReferenceIndex() {
+	if r == nil || !r.deferredLoad.Load() {
+		return
+	}
+	r.deferredLoadMu.Lock()
+	defer r.deferredLoadMu.Unlock()
+	if !r.deferredLoad.Load() {
+		return
+	}
+	root, _ := r.deferredRoot.Load().(string)
+	r.deferredLoad.Store(false)
+	if root == emptyValue {
+		return
+	}
+	ensureReverseReferenceIndexLoadedForIndex(r, root)
 }
 
 func getUnreadyReverseReferenceIndex(projectRoot string) *ReverseReferenceIndex {

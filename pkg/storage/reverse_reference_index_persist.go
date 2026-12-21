@@ -25,6 +25,7 @@ func readOptionalCacheData(cachePath string) ([]byte, bool, error) {
 
 func (r *ReverseReferenceIndex) LoadCache(projectRoot string) (bool, error) {
 	cachePath := r.getCacheFilePath(projectRoot)
+	r.deferredLoad.Store(false)
 
 	data, ok, err := readOptionalCacheData(cachePath)
 	if err != nil || !ok {
@@ -105,6 +106,9 @@ func (r *ReverseReferenceIndex) SaveCache(projectRoot string) error {
 	if projectRoot == emptyValue || isTestProjectRootUnbound(projectRoot) {
 		return nil
 	}
+	// Merge the deferred disk snapshot before writing so a save cannot replace
+	// previously persisted references with only the entries held in memory.
+	r.loadDeferredReverseReferenceIndex()
 	saveStart := time.Now()
 	var entryCount int
 	var errCount = r.withReadLock(

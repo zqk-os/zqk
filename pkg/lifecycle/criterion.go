@@ -484,10 +484,9 @@ func collectTestCaseIDsForRequirement(ctx context.Context, provider storage.Obje
 	reqID = strings.TrimSpace(reqID)
 	secCtx := pkgctx.NewSystemSecurityContext()
 
-	seen := make(map[string]struct{})
-	var ids []string
+	collector := strutil.NewUniqueTrimmedCollector(0)
 	addID := func(id string) {
-		ids, _ = strutil.AppendUniqueTrimmed(ids, seen, id)
+		collector.Add(id)
 	}
 
 	for _, tcID := range StringRefsFromAny(reqObj[objects.FieldKeyTestCaseRefs]) {
@@ -546,7 +545,7 @@ func collectTestCaseIDsForRequirement(ctx context.Context, provider storage.Obje
 	if overrideTriggerID != emptyValue {
 		addID(overrideTriggerID)
 	}
-	return ids, true
+	return collector.Values(), true
 }
 
 const statusPassing = "passing"
