@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
@@ -69,89 +70,85 @@ func (e *Engine) Run(ctx context.Context) (*TestDriveReport, error) {
 	if e == nil {
 		return nil, errfmt.Errorf("testdrive engine is nil")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	start := time.Now()
+	return concurrency.WithActiveContext(ctx, func(ctx context.Context) (*TestDriveReport, error) {
+		start := time.Now()
 
-	e.printHeader()
+		e.printHeader()
 
-	intent, err := e.resolveIntent()
-	if err != nil {
-		return nil, err
-	}
+		intent, err := e.resolveIntent()
+		if err != nil {
+			return nil, err
+		}
 
-	report := &TestDriveReport{
-		Intent:   intent,
-		Scenario: e.opts.Scenario,
-		NextSteps: []string{
-			paths.CLIInvocation("zqk do") + "           # Launch full autonomous swarm worker loop",
-			paths.CLIInvocation("zqk ui -w") + "        # Open interactive Web Studio DAG visualizer",
-			paths.CLIInvocation("zqk workflow whats-next") + "  # Self-discover priority tasks from knowledge kernel",
-		},
-	}
+		report := &TestDriveReport{
+			Intent:   intent,
+			Scenario: e.opts.Scenario,
+			NextSteps: []string{
+				paths.CLIInvocation("zqk do") + "           # Launch full autonomous swarm worker loop",
+				paths.CLIInvocation("zqk ui -w") + "        # Open interactive Web Studio DAG visualizer",
+				paths.CLIInvocation("zqk workflow whats-next") + "  # Self-discover priority tasks from knowledge kernel",
+			},
+		}
 
-	// Stage 1: Seed Planting (Vision & Mission)
-	stage1Start := time.Now()
-	s1, objs1, err := e.runStageSeedIntent(ctx, intent)
-	if err != nil {
-		return nil, err
-	}
-	s1.Duration = time.Since(stage1Start).Round(time.Millisecond).String()
-	report.Stages = append(report.Stages, s1)
-	report.MintedObjects = append(report.MintedObjects, objs1...)
+		// Stage 1: Seed Planting (Vision & Mission)
+		stage1Start := time.Now()
+		s1, objs1, err := e.runStageSeedIntent(ctx, intent)
+		if err != nil {
+			return nil, err
+		}
+		s1.Duration = time.Since(stage1Start).Round(time.Millisecond).String()
+		report.Stages = append(report.Stages, s1)
+		report.MintedObjects = append(report.MintedObjects, objs1...)
 
-	if err := e.sleep(ctx); err != nil {
-		return nil, err
-	}
+		if err := e.sleep(ctx); err != nil {
+			return nil, err
+		}
 
-	// Stage 2: Intent Crystallization (5-Layer Cascade)
-	stage2Start := time.Now()
-	s2, objs2, err := e.runStageOntologyCascade(ctx, intent)
-	if err != nil {
-		return nil, err
-	}
-	s2.Duration = time.Since(stage2Start).Round(time.Millisecond).String()
-	report.Stages = append(report.Stages, s2)
-	report.MintedObjects = append(report.MintedObjects, objs2...)
+		// Stage 2: Intent Crystallization (5-Layer Cascade)
+		stage2Start := time.Now()
+		s2, objs2, err := e.runStageOntologyCascade(ctx, intent)
+		if err != nil {
+			return nil, err
+		}
+		s2.Duration = time.Since(stage2Start).Round(time.Millisecond).String()
+		report.Stages = append(report.Stages, s2)
+		report.MintedObjects = append(report.MintedObjects, objs2...)
 
-	if err := e.sleep(ctx); err != nil {
-		return nil, err
-	}
+		if err := e.sleep(ctx); err != nil {
+			return nil, err
+		}
 
-	// Stage 3: Concurrent Swarm Execution & AST Proofs
-	stage3Start := time.Now()
-	s3, workers, err := e.runStageSwarmAST(ctx)
-	if err != nil {
-		return nil, err
-	}
-	s3.Duration = time.Since(stage3Start).Round(time.Millisecond).String()
-	report.Stages = append(report.Stages, s3)
-	report.SwarmWorkers = workers
+		// Stage 3: Concurrent Swarm Execution & AST Proofs
+		stage3Start := time.Now()
+		s3, workers, err := e.runStageSwarmAST(ctx)
+		if err != nil {
+			return nil, err
+		}
+		s3.Duration = time.Since(stage3Start).Round(time.Millisecond).String()
+		report.Stages = append(report.Stages, s3)
+		report.SwarmWorkers = workers
 
-	if err := e.sleep(ctx); err != nil {
-		return nil, err
-	}
+		if err := e.sleep(ctx); err != nil {
+			return nil, err
+		}
 
-	// Stage 4: Cryptographic Verification Receipt & VDS Done-Gate
-	stage4Start := time.Now()
-	s4, receiptHash, err := e.runStageVDSReceipt(ctx, intent, report.MintedObjects)
-	if err != nil {
-		return nil, err
-	}
-	s4.Duration = time.Since(stage4Start).Round(time.Millisecond).String()
-	report.Stages = append(report.Stages, s4)
-	report.VDSReceiptHash = receiptHash
+		// Stage 4: Cryptographic Verification Receipt & VDS Done-Gate
+		stage4Start := time.Now()
+		s4, receiptHash, err := e.runStageVDSReceipt(ctx, intent, report.MintedObjects)
+		if err != nil {
+			return nil, err
+		}
+		s4.Duration = time.Since(stage4Start).Round(time.Millisecond).String()
+		report.Stages = append(report.Stages, s4)
+		report.VDSReceiptHash = receiptHash
 
-	report.Duration = time.Since(start).Round(time.Millisecond).String()
-	report.Success = true
+		report.Duration = time.Since(start).Round(time.Millisecond).String()
+		report.Success = true
 
-	e.printSummary(report)
+		e.printSummary(report)
 
-	return report, nil
+		return report, nil
+	})
 }
 
 func (e *Engine) resolveIntent() (string, error) {
@@ -382,12 +379,5 @@ func (e *Engine) sleep(ctx context.Context) error {
 	if e.delay <= 0 {
 		return ctx.Err()
 	}
-	timer := time.NewTimer(e.delay)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
+	return concurrency.SleepContext(ctx, e.delay)
 }

@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 )
 
@@ -465,10 +467,10 @@ func (s *EpochSynchronizer) withRLock(fn func()) error {
 	if s == nil {
 		return ErrNilEpochSynchronizer
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	fn()
-	return nil
+	return concurrency.WithRLocked(&s.mu, func() error {
+		fn()
+		return nil
+	})
 }
 
 func (s *EpochSynchronizer) validateAgentID(agentID string) (string, error) {

@@ -292,7 +292,7 @@ func Sync(repoRoot string, opts SyncOptions) (*SyncResult, error) {
 		planned = append(planned, filepath.Join(repoRoot, target, "README.md"))
 	}
 	planned = append(planned, opts.ExtraWriteGuards...)
-	if err := validateWriteTargets(repoRoot, planned); err != nil {
+	if err := ValidateWriteTargets(repoRoot, planned); err != nil {
 		return nil, err
 	}
 
@@ -331,7 +331,7 @@ func Sync(repoRoot string, opts SyncOptions) (*SyncResult, error) {
 	return res, nil
 }
 
-func validateWriteTargets(repoRoot string, writeTargets []string) error {
+func ValidateWriteTargets(repoRoot string, writeTargets []string) error {
 	credPath := filepath.Clean(paths.CredentialsPath(repoRoot))
 	for _, target := range writeTargets {
 		clean := filepath.Clean(target)

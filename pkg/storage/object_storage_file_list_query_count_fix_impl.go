@@ -218,20 +218,18 @@ func (f *FileObjectStorage) listStreamSegmentsWithLimit(ctx context.Context, _ *
 	totalCount := 0
 
 	// Handle timeout/cancellation during wait
-	waitTimeout := 10 * time.Minute // Bounded wait
-	waitTimer := time.NewTimer(waitTimeout)
-	defer waitTimer.Stop()
-	select {
-	case <-waitDone:
+	outcome, waitTimeout := awaitStreamSegmentWorkers(ctx, waitDone)
+	switch outcome {
+	case streamSegmentWaitCompleted:
 		for res := range results {
 			totalCount += res.total
 			allObjects = append(allObjects, res.objects...)
 		}
 		// Do not truncate here: callers with SortBy need the bounded newest-first
 		// page so they can sort then apply Limit. Worker+atomic caps already bound size.
-	case <-waitTimer.C:
+	case streamSegmentWaitTimedOut:
 		return nil, 0, errfmt.Errorf(ConstStreamStreamListWaitTimeoutExceededVal, waitTimeout)
-	case <-ctx.Done():
+	case streamSegmentWaitCanceled:
 		return nil, 0, ctx.Err()
 	}
 
@@ -389,17 +387,15 @@ func (f *FileObjectStorage) countStreamSegmentsWithFilters(ctx context.Context, 
 		})
 
 	totalCount := 0
-	waitTimeout := 10 * time.Minute
-	waitTimer := time.NewTimer(waitTimeout)
-	defer waitTimer.Stop()
-	select {
-	case <-waitDone:
+	outcome, waitTimeout := awaitStreamSegmentWorkers(ctx, waitDone)
+	switch outcome {
+	case streamSegmentWaitCompleted:
 		for count := range results {
 			totalCount += count
 		}
-	case <-waitTimer.C:
+	case streamSegmentWaitTimedOut:
 		return totalCount, errfmt.Errorf(ConstStreamStreamCountWaitTimeoutExceededVal, waitTimeout)
-	case <-ctx.Done():
+	case streamSegmentWaitCanceled:
 		return totalCount, ctx.Err()
 	}
 

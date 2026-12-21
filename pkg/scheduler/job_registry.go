@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 )
 
@@ -39,9 +41,9 @@ func (r *JobRegistry) withLock(fn func()) {
 	if r == nil {
 		return
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	fn()
+	concurrency.DoLocked(&r.mu, func() {
+		fn()
+	})
 }
 
 // SetAdmissionPipeline updates or clears the admission pipeline for the registry.
@@ -124,14 +126,14 @@ func (r *JobRegistry) ListJobs() []*ScheduledJob {
 		return nil
 	}
 
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	return concurrency.WithRLocked(&r.mu, func() []*ScheduledJob {
 
-	list := make([]*ScheduledJob, 0, len(r.jobs))
-	for _, job := range r.jobs {
-		list = append(list, job)
-	}
-	return list
+		list := make([]*ScheduledJob, 0, len(r.jobs))
+		for _, job := range r.jobs {
+			list = append(list, job)
+		}
+		return list
+	})
 }
 
 // Count returns the number of registered jobs.

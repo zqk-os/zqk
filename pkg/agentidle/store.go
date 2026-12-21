@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -127,30 +129,30 @@ func (fs *FileStore) saveLocked() error {
 func (fs *FileStore) Accumulate(agentID, taskID string, duration time.Duration) error {
 	key := fs.getRecordKey(agentID, taskID)
 
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
+	return concurrency.WithLocked(&fs.mu, func() error {
 
-	prev, existed := fs.records[key]
-	fs.records[key] = prev + duration
-	if err := fs.saveLocked(); err != nil {
-		if existed {
-			fs.records[key] = prev
-		} else {
-			delete(fs.records, key)
+		prev, existed := fs.records[key]
+		fs.records[key] = prev + duration
+		if err := fs.saveLocked(); err != nil {
+			if existed {
+				fs.records[key] = prev
+			} else {
+				delete(fs.records, key)
+			}
+			return err
 		}
-		return err
-	}
-	return nil
+		return nil
+	})
 }
 
 // GetIdleTime retrieves the accumulated idle time for a binding.
 func (fs *FileStore) GetIdleTime(agentID, taskID string) (time.Duration, error) {
 	key := fs.getRecordKey(agentID, taskID)
 
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
+	return concurrency.WithLocked2(&fs.mu, func() (time.Duration, error) {
 
-	return fs.records[key], nil
+		return fs.records[key], nil
+	})
 }
 
 // GetAllRecords returns all accumulated idle records.

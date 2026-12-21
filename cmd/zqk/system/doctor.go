@@ -15,6 +15,7 @@ import (
 
 	bldr_cli_cmd_v1 "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
@@ -159,14 +160,11 @@ func runSystemDoctorWithDeps(cmd *cobra.Command, _ []string, deps doctorDeps) er
 	if err != nil {
 		return err
 	}
-	migrateAuditor, err := cmd.Flags().GetBool(doctorFlagMigrateAuditorKey)
+	migrateAuditor, err := cli.CheckedBoolFlag(cmd, doctorFlagMigrateAuditorKey)
 	if err != nil {
 		return err
 	}
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
 
 	resolvedDeps := resolveDoctorDeps(deps)
 	var preRemediations []string

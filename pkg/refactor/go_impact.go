@@ -35,73 +35,69 @@ func (p *GoProvider) AnalyzeImpact(ctx context.Context, req ImpactRequest) (*Imp
 		}
 	}
 
-	root := defaultRoot(req.Root)
-	fset := token.NewFileSet()
-	pkgs, err := loadTypedPackages(ctx, root, fset)
-	if err != nil {
-		return nil, err
-	}
+	return withLoadedTypedPackages(ctx, req.Root, func(root string, fset *token.FileSet, pkgs []*packages.Package) (*ImpactResult, error) {
 
-	targets := findImpactDeclarationObjects(fset, root, pkgs, req.Symbol, req.DeclPath)
-	if len(targets) == 0 {
-		return nil, &RefactorError{
-			Kind:    KindAmbiguousMatch,
-			Code:    CodeImpactNoDecl,
-			Message: "could not find symbol declaration for impact analysis",
-			Symbol:  req.Symbol,
-			Remediation: []string{
-				fmt.Sprintf("Use %s to find the declaration name and file path.", paths.CLIInvocation("grep --ast")),
-			},
+		targets := findImpactDeclarationObjects(fset, root, pkgs, req.Symbol, req.DeclPath)
+		if len(targets) == 0 {
+			return nil, &RefactorError{
+				Kind:    KindAmbiguousMatch,
+				Code:    CodeImpactNoDecl,
+				Message: "could not find symbol declaration for impact analysis",
+				Symbol:  req.Symbol,
+				Remediation: []string{
+					fmt.Sprintf("Use %s to find the declaration name and file path.", paths.CLIInvocation("grep --ast")),
+				},
+			}
 		}
-	}
-	if len(targets) > 1 {
-		return nil, &RefactorError{
-			Kind:     KindAmbiguousMatch,
-			Code:     CodeImpactAmbiguous,
-			Message:  "multiple declarations match impact symbol",
-			Symbol:   req.Symbol,
-			Evidence: fmt.Sprintf("matched declarations: %d", len(targets)),
-			Remediation: []string{
-				"Provide decl_path (--path) to disambiguate the declaration file.",
-			},
+		if len(targets) > 1 {
+			return nil, &RefactorError{
+				Kind:     KindAmbiguousMatch,
+				Code:     CodeImpactAmbiguous,
+				Message:  "multiple declarations match impact symbol",
+				Symbol:   req.Symbol,
+				Evidence: fmt.Sprintf("matched declarations: %d", len(targets)),
+				Remediation: []string{
+					"Provide decl_path (--path) to disambiguate the declaration file.",
+				},
+			}
 		}
-	}
 
-	target := targets[0]
-	decls := []Match{newImpactMatch(fset, root, target.Pos(), declLabelPrefix+req.Symbol)}
-	var refs []Match
-	var callSites []Match
+		target := targets[0]
+		decls := []Match{newImpactMatch(fset, root, target.Pos(), declLabelPrefix+req.Symbol)}
+		var refs []Match
+		var callSites []Match
 
-	for _, pkg := range pkgs {
-		for _, f := range pkg.Syntax {
-			ast.Inspect(f, func(n ast.Node) bool {
-				switch v := n.(type) {
-				case *ast.Ident:
-					if obj := pkg.TypesInfo.Uses[v]; obj != nil && sameTypeObject(obj, target) {
-						refs = append(refs, newImpactMatch(fset, root, v.Pos(), refLabelPrefix+v.Name))
-					}
-				case *ast.CallExpr:
-					if id := callTargetIdent(v.Fun); id != nil {
-						if obj := pkg.TypesInfo.Uses[id]; obj != nil && sameTypeObject(obj, target) {
-							callSites = append(callSites, newImpactMatch(fset, root, id.Pos(), callLabelPrefix+id.Name))
+		for _, pkg := range pkgs {
+			for _, f := range pkg.Syntax {
+				ast.Inspect(f, func(n ast.Node) bool {
+					switch v := n.(type) {
+					case *ast.Ident:
+						if obj := pkg.TypesInfo.Uses[v]; obj != nil && sameTypeObject(obj, target) {
+							refs = append(refs, newImpactMatch(fset, root, v.Pos(), refLabelPrefix+v.Name))
+						}
+					case *ast.CallExpr:
+						if id := callTargetIdent(v.Fun); id != nil {
+							if obj := pkg.TypesInfo.Uses[id]; obj != nil && sameTypeObject(obj, target) {
+								callSites = append(callSites, newImpactMatch(fset, root, id.Pos(), callLabelPrefix+id.Name))
+							}
 						}
 					}
-				}
-				return true
-			})
+					return true
+				})
+			}
 		}
-	}
 
-	sortMatches(refs)
-	sortMatches(callSites)
+		sortMatches(refs)
+		sortMatches(callSites)
 
-	return &ImpactResult{
-		Language:     LanguageGo,
-		Symbol:       req.Symbol,
-		Declarations: decls,
-		References:   refs,
-		CallSites:    callSites,
-	}, nil
+		return &ImpactResult{
+			Language:     LanguageGo,
+			Symbol:       req.Symbol,
+			Declarations: decls,
+			References:   refs,
+			CallSites:    callSites,
+		}, nil
+	})
 }
 
 func findImpactDeclarationObjects(fset *token.FileSet, root string, pkgs []*packages.Package, symbol, declPath string) []types.Object {

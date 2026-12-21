@@ -1,12 +1,11 @@
 package system
 
 import (
-	"context"
-
 	"github.com/spf13/cobra"
 
 	bldr_cli_cmd_v1 "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	pkgsystem "github.com/zqk-os/zqk/pkg/system"
 )
@@ -40,10 +39,7 @@ func runSystemSelfTest(cmd *cobra.Command, _ []string) error {
 		return errfmt.Errorf("invalid --timeout duration %v: must be non-negative", timeout)
 	}
 
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
 
 	report := pkgsystem.RunSelfTest(ctx, pkgsystem.SelfTestOptions{
 		ProjectRoot: projectRoot,

@@ -112,19 +112,9 @@ func precedingLineMatchesSeq(f *fileutil.File, start, seq int64) bool {
 	if seq <= 0 {
 		return true
 	}
-	const window = 64 * 1024
-	from := start - window
-	if from < 0 {
-		from = 0
-	}
-	buf := make([]byte, start-from)
-	n, err := f.ReadAt(buf, from)
-	if err != nil && n == 0 {
+	buf, ok := fileutil.ReadPrecedingLine(f, start)
+	if !ok {
 		return false
-	}
-	buf = bytes.TrimRight(buf[:n], "\r\n")
-	if i := bytes.LastIndexByte(buf, '\n'); i >= 0 {
-		buf = buf[i+1:]
 	}
 	lineSeq := ExtractSeqFromJSONLine(buf)
 	if lineSeq <= 0 {

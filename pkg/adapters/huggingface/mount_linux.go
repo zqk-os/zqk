@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -20,11 +19,10 @@ const (
 )
 
 func statPathMount(path string) (RawMountStats, error) {
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(path, &st); err != nil {
+	st, avail, err := statfsAvailableBytes(path)
+	if err != nil {
 		return RawMountStats{}, err
 	}
-	avail := int64(st.Bavail) * int64(st.Bsize) //nolint:gosec // G115: filesystem block sizes fit comfortably in int64
 
 	res := RawMountStats{
 		AvailBytes: avail,

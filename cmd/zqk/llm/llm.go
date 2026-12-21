@@ -81,8 +81,7 @@ func NewLLMCmd() *cobra.Command {
 	cmd.AddCommand(newServeCmd())
 	cmd.AddCommand(newStatusCmd())
 
-	cliapp.RequireSession(cmd, false)
-	cliapp.RequireStorage(cmd, false)
+	cliapp.RequireNoSessionOrStorage(cmd)
 
 	return cmd
 }
@@ -103,20 +102,15 @@ func newTestCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewLlmTestCommandBuilder(), &cobra.Command{
 		RunE: runLLMTest,
 	})
-	if cmd.Annotations == nil {
-		cmd.Annotations = map[string]string{}
-	}
-	cmd.Annotations[configsync.AnnotationTimeoutClass] = "model"
+	annotateModelTimeoutClass(cmd)
 	return cmd
 }
 
 func runLLMList(cmd *cobra.Command, _ []string) error {
-	if err := cmd.Context().Err(); err != nil {
+	format, err := process.CheckContextActivityAndFormat(cmd.Context(), cmd.Flags())
+	if err != nil {
 		return err
 	}
-	process.TouchMeaningfulActivity()
-
-	format, _ := cmd.Flags().GetString("format")
 	presets := llmpkg.OpenWeightPresets()
 	views := make([]ProviderProfileView, 0, len(presets))
 	for _, p := range presets {
@@ -164,15 +158,14 @@ func runLLMList(cmd *cobra.Command, _ []string) error {
 		return errfmt.Errorf("unsupported format %q: supported formats are table, text, json, yaml", format)
 	}
 
-	_, err := cmd.OutOrStdout().Write(buf.Bytes())
+	_, err = cmd.OutOrStdout().Write(buf.Bytes())
 	return err
 }
 
 func runLLMSelect(cmd *cobra.Command, args []string) error {
-	if err := cmd.Context().Err(); err != nil {
+	if err := process.CheckContextActivity(cmd.Context()); err != nil {
 		return err
 	}
-	process.TouchMeaningfulActivity()
 
 	primaryName := strings.ToLower(strings.TrimSpace(args[0]))
 	preset, ok := llmpkg.LookupOpenWeightPreset(llmpkg.ProviderEngineType(primaryName))
@@ -306,22 +299,125 @@ func runLLMSelect(cmd *cobra.Command, args []string) error {
 }
 
 func runLLMTest(cmd *cobra.Command, args []string) error {
-	if err := cmd.Context().Err(); err != nil {
-		return err
-	}
-	process.TouchMeaningfulActivity()
+	return withLLMProbe(cmd, args, func(settings llmProbeSettings) error {
+		cfg := settings.cfg
+		format := settings.format
+		probeCtx := settings.probeCtx
+		client := llmpkg.NewClient(probeCtx, cfg)
+		if rc, ok := client.(*llmpkg.ResilientClient); ok {
+			rc.SetAllowMockFallback(false)
+		}
 
+		endpoint := cfg.BaseURL
+		if strings.TrimSpace(endpoint) == "" {
+			endpoint = cfg.Provider
+		}
+
+		start := time.Now()
+		resp, probeErr := client.GenerateCompletion(probeCtx, probeUserPrompt, probeSystemPrompt)
+		elapsed := time.Since(start)
+
+		breakerState := string(llmpkg.GetCircuitBreaker(endpoint).State())
+		tokensPerSec := 0.0
+		if probeErr == nil && elapsed > 0 {
+			approxTokens := float64(len(strings.Fields(resp)))
+			if approxTokens < 1 {
+				approxTokens = 1
+			}
+			tokensPerSec = approxTokens / elapsed.Seconds()
+		}
+
+		result := ProviderProbeResult{
+			Provider:     cfg.Provider,
+			Model:        cfg.ChatModel,
+			BaseURL:      cfg.BaseURL,
+			Reachable:    probeErr == nil,
+			LatencyMs:    elapsed.Milliseconds(),
+			TokensPerSec: tokensPerSec,
+			BreakerState: breakerState,
+		}
+		if probeErr != nil {
+			result.Error = probeErr.Error()
+		} else {
+			trimmed := strings.TrimSpace(resp)
+			if len(trimmed) > 80 {
+				trimmed = trimmed[:80] + "..."
+			}
+			result.ResponseBrief = trimmed
+		}
+
+		var buf bytes.Buffer
+		switch strings.ToLower(strings.TrimSpace(format)) {
+		case "", "text", "table":
+			status := "OK"
+			if !result.Reachable {
+				status = "FAILED"
+			}
+			fmt.Fprintf(&buf, "Status:         %s\n", status)
+			fmt.Fprintf(&buf, "Provider:       %s\n", result.Provider)
+			fmt.Fprintf(&buf, "Model:          %s\n", result.Model)
+			fmt.Fprintf(&buf, "Base URL:       %s\n", result.BaseURL)
+			fmt.Fprintf(&buf, "Latency:        %dms\n", result.LatencyMs)
+			fmt.Fprintf(&buf, "Tokens/sec:     %.2f\n", result.TokensPerSec)
+			fmt.Fprintf(&buf, "Breaker State:  %s\n", result.BreakerState)
+			if result.Error != "" {
+				fmt.Fprintf(&buf, "Error:          %s\n", result.Error)
+			}
+		case "json":
+			enc := json.NewEncoder(&buf)
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(result); err != nil {
+				return err
+			}
+		case "yaml", "yml":
+			data, err := yaml.Marshal(result)
+			if err != nil {
+				return err
+			}
+			buf.Write(data)
+		default:
+			return errfmt.Errorf("unsupported format %q: supported formats are text, json, yaml", format)
+		}
+
+		_, _ = cmd.OutOrStdout().Write(buf.Bytes())
+		if probeErr != nil {
+			return errfmt.Errorf("provider %q (%s) probe failed (breaker=%s): %w", result.Provider, result.BaseURL, result.BreakerState, probeErr)
+		}
+		return nil
+	})
+}
+
+// annotateModelTimeoutClass marks cmd as a model-class command for timeout handling.
+func annotateModelTimeoutClass(cmd *cobra.Command) {
+	if cmd.Annotations == nil {
+		cmd.Annotations = map[string]string{}
+	}
+	cmd.Annotations[configsync.AnnotationTimeoutClass] = "model"
+}
+
+// llmProbeSettings holds the provider configuration resolved for an LLM probe command.
+type llmProbeSettings struct {
+	cfg         *llmpkg.Config
+	format      string
+	noBenchmark bool
+	probeCtx    context.Context
+	cancel      context.CancelFunc
+}
+
+// prepareLLMProbe resolves provider flags, applies overrides, and creates the probe context.
+func prepareLLMProbe(cmd *cobra.Command, args []string) (llmProbeSettings, error) {
 	modelOverride, _ := cmd.Flags().GetString("model")
 	baseURLOverride, _ := cmd.Flags().GetString("base-url")
 	timeout, _ := cmd.Flags().GetDuration("timeout")
 	format, _ := cmd.Flags().GetString("format")
+	noBenchmark, _ := cmd.Flags().GetBool("no-benchmark")
 
 	cfg := llmpkg.DefaultConfig(cmd.Context())
 	if len(args) > 0 {
 		target := strings.ToLower(strings.TrimSpace(args[0]))
 		preset, ok := llmpkg.LookupOpenWeightPreset(llmpkg.ProviderEngineType(target))
 		if !ok {
-			return errfmt.Errorf("unknown provider profile %q; run `zqk llm list` to inspect shipped profiles", target)
+			return llmProbeSettings{}, errfmt.Errorf("unknown provider profile %q; run `zqk llm list` to inspect shipped profiles", target)
 		}
 		cfg = &llmpkg.Config{
 			Provider:          string(preset.EngineType),
@@ -350,88 +446,20 @@ func runLLMTest(cmd *cobra.Command, args []string) error {
 	var cancel context.CancelFunc
 	if cfg.Timeout > 0 {
 		probeCtx, cancel = context.WithTimeout(probeCtx, cfg.Timeout)
-		defer cancel()
 	}
+	return llmProbeSettings{cfg: cfg, format: format, noBenchmark: noBenchmark, probeCtx: probeCtx, cancel: cancel}, nil
+}
 
-	client := llmpkg.NewClient(probeCtx, cfg)
-	if rc, ok := client.(*llmpkg.ResilientClient); ok {
-		rc.SetAllowMockFallback(false)
+func withLLMProbe(cmd *cobra.Command, args []string, fn func(settings llmProbeSettings) error) error {
+	if err := process.CheckContextActivity(cmd.Context()); err != nil {
+		return err
 	}
-
-	endpoint := cfg.BaseURL
-	if strings.TrimSpace(endpoint) == "" {
-		endpoint = cfg.Provider
+	settings, err := prepareLLMProbe(cmd, args)
+	if err != nil {
+		return err
 	}
-
-	start := time.Now()
-	resp, probeErr := client.GenerateCompletion(probeCtx, probeUserPrompt, probeSystemPrompt)
-	elapsed := time.Since(start)
-
-	breakerState := string(llmpkg.GetCircuitBreaker(endpoint).State())
-	tokensPerSec := 0.0
-	if probeErr == nil && elapsed > 0 {
-		approxTokens := float64(len(strings.Fields(resp)))
-		if approxTokens < 1 {
-			approxTokens = 1
-		}
-		tokensPerSec = approxTokens / elapsed.Seconds()
+	if settings.cancel != nil {
+		defer settings.cancel()
 	}
-
-	result := ProviderProbeResult{
-		Provider:     cfg.Provider,
-		Model:        cfg.ChatModel,
-		BaseURL:      cfg.BaseURL,
-		Reachable:    probeErr == nil,
-		LatencyMs:    elapsed.Milliseconds(),
-		TokensPerSec: tokensPerSec,
-		BreakerState: breakerState,
-	}
-	if probeErr != nil {
-		result.Error = probeErr.Error()
-	} else {
-		trimmed := strings.TrimSpace(resp)
-		if len(trimmed) > 80 {
-			trimmed = trimmed[:80] + "..."
-		}
-		result.ResponseBrief = trimmed
-	}
-
-	var buf bytes.Buffer
-	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "", "text", "table":
-		status := "OK"
-		if !result.Reachable {
-			status = "FAILED"
-		}
-		fmt.Fprintf(&buf, "Status:         %s\n", status)
-		fmt.Fprintf(&buf, "Provider:       %s\n", result.Provider)
-		fmt.Fprintf(&buf, "Model:          %s\n", result.Model)
-		fmt.Fprintf(&buf, "Base URL:       %s\n", result.BaseURL)
-		fmt.Fprintf(&buf, "Latency:        %dms\n", result.LatencyMs)
-		fmt.Fprintf(&buf, "Tokens/sec:     %.2f\n", result.TokensPerSec)
-		fmt.Fprintf(&buf, "Breaker State:  %s\n", result.BreakerState)
-		if result.Error != "" {
-			fmt.Fprintf(&buf, "Error:          %s\n", result.Error)
-		}
-	case "json":
-		enc := json.NewEncoder(&buf)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(result); err != nil {
-			return err
-		}
-	case "yaml", "yml":
-		data, err := yaml.Marshal(result)
-		if err != nil {
-			return err
-		}
-		buf.Write(data)
-	default:
-		return errfmt.Errorf("unsupported format %q: supported formats are text, json, yaml", format)
-	}
-
-	_, _ = cmd.OutOrStdout().Write(buf.Bytes())
-	if probeErr != nil {
-		return errfmt.Errorf("provider %q (%s) probe failed (breaker=%s): %w", result.Provider, result.BaseURL, result.BreakerState, probeErr)
-	}
-	return nil
+	return fn(settings)
 }

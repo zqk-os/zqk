@@ -7,7 +7,7 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -128,14 +128,9 @@ func runAlign(cmd *cobra.Command, gapsOnly bool, goalID string, scoreOnly bool, 
 			SortBy:  "id",
 			SortAsc: true,
 		})
-		var visions []strategicalign.VisionInfo
-		if visionList != nil {
-			for _, obj := range visionList.Objects {
-				id, _ := obj[objects.FieldKeyID].(string)
-				st, _ := obj[objects.FieldKeyStatus].(string)
-				visions = append(visions, strategicalign.VisionInfo{ID: id, Status: st})
-			}
-		}
+		visions := strategicalign.VisionInfos(visionList == nil, func() []map[string]any {
+			return visionList.Objects
+		})
 		activeVision := strategicalign.ActiveVisionID(visions)
 
 		goalList, _ := sess.List(cmd.Context(), storage.ListFilter{

@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
@@ -143,9 +145,9 @@ func (b *InvalidationShockwaveBus) ClearSubscribers() {
 	if b == nil {
 		return
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.subscribers = make([]InvalidationSubscriber, 0)
+	concurrency.DoLocked(&b.mu, func() {
+		b.subscribers = make([]InvalidationSubscriber, 0)
+	})
 }
 
 // Broadcast dispatches the mutation event to all registered subscribers.

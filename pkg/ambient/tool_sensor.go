@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -290,9 +292,9 @@ func (s *ToolSensor) Count() int {
 	if s == nil {
 		return 0
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return len(s.records)
+	return concurrency.WithRLocked(&s.mu, func() int {
+		return len(s.records)
+	})
 }
 
 // Clear removes all retained records.
@@ -300,9 +302,9 @@ func (s *ToolSensor) Clear() {
 	if s == nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.records = s.records[:0]
+	concurrency.DoLocked(&s.mu, func() {
+		s.records = s.records[:0]
+	})
 }
 
 // GetRecords returns a copy of all current records.

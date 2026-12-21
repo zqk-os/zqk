@@ -196,11 +196,9 @@ func WaitPathQuiescent(ctx context.Context, root string, quietWindow time.Durati
 // PRAGMA busy_timeout=0 and BEGIN IMMEDIATE. Callers must supply a DB opened
 // with a SQLite driver; a busy result is wrapped as ErrSQLiteBusy.
 func ProbeSQLiteUnlocked(ctx context.Context, db *sql.DB) (probeErr error) {
-	if db == nil {
-		return errfmt.Errorf("%s", errNilSQLiteDB)
-	}
-	if ctx == nil {
-		ctx = context.Background()
+	ctx, probeErr = prepareSQLiteContext(ctx, db)
+	if probeErr != nil {
+		return probeErr
 	}
 	conn, err := db.Conn(ctx)
 	if err != nil {

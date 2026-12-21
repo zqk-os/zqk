@@ -13,6 +13,8 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/nildecode"
@@ -56,34 +58,34 @@ func (p *Profile) Load() error {
 	if p == nil {
 		return errfmt.Errorf("cli hook profile is nil")
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	return concurrency.WithLocked(&p.mu, func() error {
 
-	if p.hooks == nil {
-		p.hooks = make(map[string]*Hook)
-	}
-	p.applyDefaultsUnlocked()
+		if p.hooks == nil {
+			p.hooks = make(map[string]*Hook)
+		}
+		p.applyDefaultsUnlocked()
 
-	if _, err := fileutil.Stat(p.filePath); fileutil.IsNotExist(err) {
+		if _, err := fileutil.Stat(p.filePath); fileutil.IsNotExist(err) {
+			return nil
+		}
+		data, err := fileutil.ReadFile(p.filePath)
+		if err != nil {
+			return errfmt.Errorf("read cli hook profile: %w", err)
+		}
+		var doc hookProfileFile
+		if err := json.Unmarshal(data, &doc); err != nil {
+			return errfmt.Newf("parse cli hook profile").Wrap(err)
+		}
+		for _, h := range doc.Hooks {
+			if h == nil || h.ID == "" {
+				continue
+			}
+			if _, ok := p.hooks[h.ID]; ok {
+				p.hooks[h.ID] = mergeHook(p.hooks[h.ID], h)
+			}
+		}
 		return nil
-	}
-	data, err := fileutil.ReadFile(p.filePath)
-	if err != nil {
-		return errfmt.Errorf("read cli hook profile: %w", err)
-	}
-	var doc hookProfileFile
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return errfmt.Newf("parse cli hook profile").Wrap(err)
-	}
-	for _, h := range doc.Hooks {
-		if h == nil || h.ID == "" {
-			continue
-		}
-		if _, ok := p.hooks[h.ID]; ok {
-			p.hooks[h.ID] = mergeHook(p.hooks[h.ID], h)
-		}
-	}
-	return nil
+	})
 }
 
 func mergeHook(base, overlay *Hook) *Hook {
@@ -110,9 +112,9 @@ func (p *Profile) Save() error {
 	if p == nil {
 		return errfmt.Errorf("cli hook profile is nil")
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.saveUnlocked()
+	return concurrency.WithLocked(&p.mu, func() error {
+		return p.saveUnlocked()
+	})
 }
 
 // IsEnabled reports whether hook id is enabled (default false if unknown).
@@ -137,14 +139,14 @@ func (p *Profile) Get(id string) *Hook {
 	if p == nil {
 		return nil
 	}
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	h, ok := nildecode.DecodeNonNilPayload[*Hook](p.hooks[id])
-	if !ok {
-		return nil
-	}
-	c := *h
-	return &c
+	return concurrency.WithRLocked(&p.mu, func() *Hook {
+		h, ok := nildecode.DecodeNonNilPayload[*Hook](p.hooks[id])
+		if !ok {
+			return nil
+		}
+		c := *h
+		return &c
+	})
 }
 
 // List returns all hooks (sorted by id for stability).
@@ -152,37 +154,37 @@ func (p *Profile) List() []*Hook {
 	if p == nil {
 		return nil
 	}
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	out := make([]*Hook, 0, len(p.hooks))
-	for _, h := range p.hooks {
-		if h == nil {
-			continue
+	return concurrency.WithRLocked(&p.mu, func() []*Hook {
+		out := make([]*Hook, 0, len(p.hooks))
+		for _, h := range p.hooks {
+			if h == nil {
+				continue
+			}
+			c := *h
+			out = append(out, &c)
 		}
-		c := *h
-		out = append(out, &c)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out
+		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+		return out
+	})
 }
 
 func (p *Profile) updateHook(id string, fn func(h *Hook)) error {
 	if p == nil {
 		return errfmt.Errorf("cli hook profile is nil")
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	h, ok := nildecode.DecodeNonNilPayload[*Hook](p.hooks[id])
-	if !ok {
-		return errfmt.Errorf("unknown cli hook %q", id)
-	}
-	prev := *h
-	fn(h)
-	if err := p.saveUnlocked(); err != nil {
-		*h = prev
-		return err
-	}
-	return nil
+	return concurrency.WithLocked(&p.mu, func() error {
+		h, ok := nildecode.DecodeNonNilPayload[*Hook](p.hooks[id])
+		if !ok {
+			return errfmt.Errorf("unknown cli hook %q", id)
+		}
+		prev := *h
+		fn(h)
+		if err := p.saveUnlocked(); err != nil {
+			*h = prev
+			return err
+		}
+		return nil
+	})
 }
 
 // SetEnabled sets enabled for a known hook id.

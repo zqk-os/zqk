@@ -33,29 +33,7 @@ func (g *BatchIDGenerator) scanDirectory() error {
 	cacheKey := fmt.Sprintf("%s:%s", g.kindDir, g.prefix)
 
 	// Check cache first (fast path, no I/O)
-	var cached *dirScanResult
-	var exists bool
-	var scanTime time.Time
-	var cachedMaxSeq int
-	_ = concurrency.RunInRLockOrLog(
-		&dirScanCacheLock, locknames.LockNameBatchGeneratorScanCacheCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var ok bool
-			cached, ok = dirScanCache[cacheKey]
-			exists = ok
-			if exists {
-				_ = concurrency.RunInRLockOrLog(
-					&cached.mu, locknames.LockNameBatchGeneratorScanCacheRead, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-					func() error {
-						scanTime = cached.scanTime
-						cachedMaxSeq = cached.maxSequence
-						return nil
-					},
-				)
-			}
-			return nil
-		},
-	)
+	cached, exists, scanTime, cachedMaxSeq := lookupDirScanCache(cacheKey, locknames.LockNameBatchGeneratorScanCacheCheck, true)
 
 	if exists {
 

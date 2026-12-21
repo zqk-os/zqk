@@ -16,6 +16,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/security/secretpatterns"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/utils/syscallutil"
 )
@@ -323,11 +324,10 @@ func RedactString(s string) string {
 	if s == "" {
 		return ""
 	}
-	out := reURLUserInfo.ReplaceAllString(s, "${1}"+RedactedValue+"@")
-	out = reWebhookPath.ReplaceAllString(out, "${1}/"+RedactedValue)
-	out = reTelegramBotPath.ReplaceAllString(out, "${1}"+RedactedValue)
-	out = reQuerySecret.ReplaceAllString(out, "${1}"+RedactedValue)
-	out = reAuthScheme.ReplaceAllString(out, "${1} "+RedactedValue)
+	out := secretpatterns.RedactCredentialPatterns(s, secretpatterns.CredentialTextPatterns{
+		URLUserInfo: reURLUserInfo, WebhookPath: reWebhookPath, TelegramBotPath: reTelegramBotPath,
+		QuerySecret: reQuerySecret, AuthScheme: reAuthScheme,
+	})
 	out = reAuthHeader.ReplaceAllString(out, "${1}"+RedactedValue)
 	out = reInlineSecret.ReplaceAllString(out, "${1}${2}"+RedactedValue)
 	return out
@@ -335,12 +335,7 @@ func RedactString(s string) string {
 
 func isSensitiveKey(key string) bool {
 	lower := strings.ToLower(strings.TrimSpace(key))
-	for _, frag := range sensitiveKeyFragments {
-		if strings.Contains(lower, frag) {
-			return true
-		}
-	}
-	return false
+	return secretpatterns.ContainsSensitiveKeyFragment(lower, sensitiveKeyFragments)
 }
 
 // RedactDeadLetterEntry returns a copy of entry with all credential/secret material scrubbed.

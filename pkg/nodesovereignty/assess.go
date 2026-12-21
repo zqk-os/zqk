@@ -262,10 +262,7 @@ func normalizePinAbs(pin string) string {
 }
 
 func detectAllGlobalMCPPins() []globalHostPin {
-	idePinAdaptersMu.RLock()
-	adapters := make([]IDEPinAdapter, len(idePinAdapters))
-	copy(adapters, idePinAdapters)
-	idePinAdaptersMu.RUnlock()
+	adapters := snapshotIDEPinAdapters()
 
 	var out []globalHostPin
 	seen := make(map[string]struct{})

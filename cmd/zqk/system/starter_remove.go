@@ -11,13 +11,14 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/tpm"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
@@ -217,12 +218,7 @@ func collectProjectObjectKinds(projectRoot string) []string {
 	for _, spec := range CanonicalStarterSpineObjects() {
 		kindSet[spec.Kind] = struct{}{}
 	}
-	kinds := make([]string, 0, len(kindSet))
-	for k := range kindSet {
-		kinds = append(kinds, k)
-	}
-	sort.Strings(kinds)
-	return kinds
+	return strutil.SortedStringKeys(kindSet)
 }
 
 func buildCombinedStarterUnlinkUpdates(obj map[string]any, starterSet map[string]struct{}) (map[string]any, []string, error) {

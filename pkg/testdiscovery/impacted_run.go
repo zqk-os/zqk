@@ -91,11 +91,7 @@ func PlanImpactedRun(ctx context.Context, opts ImpactedRunOptions) (*ImpactedRun
 		}
 	}
 
-	cachePath := strings.TrimSpace(opts.CachePath)
-	if cachePath == "" {
-		cachePath = DefaultPassReceiptCachePath(root)
-	}
-	cache := LoadPassReceiptCache(cachePath)
+	cache := loadImpactedRunCache(opts.CachePath, root)
 
 	selection, err := SelectPackagesToRun(root, impacted, cache, opts.Force)
 	if err != nil {

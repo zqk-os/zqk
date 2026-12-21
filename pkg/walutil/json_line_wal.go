@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -156,41 +158,41 @@ func openJSONLineWALWithNextSeqAndSyncDir[T any](
 }
 
 func (w *JSONLineWAL[T]) Append(assign func(seq int64, ts time.Time) T, maxLineSize int) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.file == nil {
-		return ErrWALClosed
-	}
-	seq := w.nextSeq
-	ts := time.Now().UTC()
-	ev := assign(seq, ts)
-	line, err := json.Marshal(ev)
-	if err != nil {
-		return errfmt.Errorf(errMarshalWALFmt, err)
-	}
-	if maxLineSize > 0 && len(line) > maxLineSize {
-		return errfmt.Errorf(errWALLineTooLargeFmt, len(line))
-	}
-	if _, err := w.bw.Write(line); err != nil {
-		return err
-	}
-	if err := w.bw.WriteByte('\n'); err != nil {
-		return err
-	}
-	w.nextSeq++
-	return nil
+	return concurrency.WithLocked(&w.mu, func() error {
+		if w.file == nil {
+			return ErrWALClosed
+		}
+		seq := w.nextSeq
+		ts := time.Now().UTC()
+		ev := assign(seq, ts)
+		line, err := json.Marshal(ev)
+		if err != nil {
+			return errfmt.Errorf(errMarshalWALFmt, err)
+		}
+		if maxLineSize > 0 && len(line) > maxLineSize {
+			return errfmt.Errorf(errWALLineTooLargeFmt, len(line))
+		}
+		if _, err := w.bw.Write(line); err != nil {
+			return err
+		}
+		if err := w.bw.WriteByte('\n'); err != nil {
+			return err
+		}
+		w.nextSeq++
+		return nil
+	})
 }
 
 func (w *JSONLineWAL[T]) Sync() error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.file == nil {
-		return ErrWALClosed
-	}
-	if err := w.bw.Flush(); err != nil {
-		return err
-	}
-	return w.file.Sync()
+	return concurrency.WithLocked(&w.mu, func() error {
+		if w.file == nil {
+			return ErrWALClosed
+		}
+		if err := w.bw.Flush(); err != nil {
+			return err
+		}
+		return w.file.Sync()
+	})
 }
 
 // CloseAfterFlush flushes bw, syncs dirty pages to physical disk, then closes f.

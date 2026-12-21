@@ -8,7 +8,7 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/swarm"
 )
@@ -27,33 +27,31 @@ func NewUsageIngestCmd() *cobra.Command {
 }
 
 func runAgentUsageIngest(cmd *cobra.Command, _ []string) error {
-	projectRoot, err := resolveUsageProjectRoot(cmd)
-	if err != nil {
-		return err
-	}
+	return withUsageProjectRoot(cmd, func(projectRoot string) error {
 
-	var flags clipkg.FlagBag
-	vendor := flags.String(cmd, usageIngestFlagVendor)
-	dir := flags.String(cmd, usageIngestFlagDir)
-	if err := flags.Err(); err != nil {
-		return err
-	}
+		var flags clipkg.FlagBag
+		vendor := flags.String(cmd, usageIngestFlagVendor)
+		dir := flags.String(cmd, usageIngestFlagDir)
+		if err := flags.Err(); err != nil {
+			return err
+		}
 
-	res, err := swarm.IngestHostUsage(swarm.UsageIngestOptions{
-		ProjectRoot:   projectRoot,
-		Vendor:        vendor,
-		TranscriptDir: dir,
+		res, err := swarm.IngestHostUsage(swarm.UsageIngestOptions{
+			ProjectRoot:   projectRoot,
+			Vendor:        vendor,
+			TranscriptDir: dir,
+		})
+		if err != nil {
+			return err
+		}
+
+		format := cli.GetFormat(cmd)
+		if format == cli.FormatJSON || format == cli.FormatYAML {
+			return cli.FormatOutput(cmd, res)
+		}
+
+		return cli.WriteOutput(cmd, []byte(renderUsageIngestTable(res)))
 	})
-	if err != nil {
-		return err
-	}
-
-	format := cli.GetFormat(cmd)
-	if format == cli.FormatJSON || format == cli.FormatYAML {
-		return cli.FormatOutput(cmd, res)
-	}
-
-	return cli.WriteOutput(cmd, []byte(renderUsageIngestTable(res)))
 }
 
 func renderUsageIngestTable(res swarm.UsageIngestResult) string {

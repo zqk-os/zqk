@@ -1,7 +1,6 @@
 package system
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 
@@ -9,6 +8,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/audit"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 )
 
 // NewAuditStreamCmd returns a command to tail the audit stream.
@@ -17,10 +17,7 @@ func NewAuditStreamCmd() *cobra.Command {
 		Use:   "audit-stream",
 		Short: "Stream real-time audit events",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
-			if ctx == nil {
-				ctx = context.Background() // Background: request-or-shutdown derived
-			}
+			ctx := concurrency.ContextOrBackground(cmd.Context())
 
 			// For demonstration of the in-memory Event Bus stream pattern:
 			// (In production, this would tail a JSONL WAL file or connect to daemon RPC)

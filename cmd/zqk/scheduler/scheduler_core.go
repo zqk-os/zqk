@@ -28,6 +28,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/graph/provider"
 	"github.com/zqk-os/zqk/pkg/graph/rpcpool"
 	"github.com/zqk-os/zqk/pkg/hivemind/providers"
+	"github.com/zqk-os/zqk/pkg/httpheaders"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -691,9 +692,7 @@ func startScheduler(ctx *cli.Context, cmd *cobra.Command) error {
 
 						// SSE endpoint for live TSDB metrics
 						mux.HandleFunc("/api/stream", func(w http.ResponseWriter, r *http.Request) {
-							w.Header().Set("Content-Type", "text/event-stream")
-							w.Header().Set("Cache-Control", "no-cache")
-							w.Header().Set("Connection", "keep-alive")
+							httpheaders.SetEventStreamHeaders(w.Header())
 
 							flusher, ok := w.(http.Flusher)
 							if !ok {

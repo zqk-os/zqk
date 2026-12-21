@@ -2,6 +2,8 @@ package objects
 
 import (
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 func collectPrefixedPersonaRefs(persona map[string]any, prefix, primaryKey string) []string {
@@ -18,10 +20,9 @@ func collectPrefixedPersonaRefs(persona map[string]any, prefix, primaryKey strin
 		if !strings.HasPrefix(strings.ToUpper(id), prefix) {
 			return
 		}
-		if _, ok := seen[id]; ok {
+		if _, added := strutil.AppendUniqueTrimmed(nil, seen, id); !added {
 			return
 		}
-		seen[id] = struct{}{}
 		out = append(out, id)
 	}
 	for _, id := range stringListField(persona, primaryKey) {

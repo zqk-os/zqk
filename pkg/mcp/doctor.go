@@ -25,6 +25,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/nodesovereignty"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -853,15 +854,7 @@ func classifyMalformedStdioLine(line []byte) error {
 }
 
 func truncateDoctorLine(s string, maxLen int) string {
-	s = strings.ReplaceAll(s, "\n", " ")
-	if maxLen <= 0 {
-		return ""
-	}
-	runes := []rune(s)
-	if len(runes) <= maxLen {
-		return s
-	}
-	return string(runes[:maxLen]) + "..."
+	return strutil.TruncateRunesWithSuffix(strings.ReplaceAll(s, "\n", " "), maxLen)
 }
 
 func runDoctorCrossRootAudit(projectRoot, homeDir string) DoctorCrossRootAudit {

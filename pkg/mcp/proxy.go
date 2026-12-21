@@ -129,14 +129,9 @@ func attachDaemonTokenToInitializeMsg(msg []byte, token string) []byte {
 	if strings.TrimSpace(token) == "" {
 		return msg
 	}
-	var envelope map[string]any
-	if err := json.Unmarshal(msg, &envelope); err != nil {
+	envelope, params, ok := decodeInitializeEnvelope(msg)
+	if !ok {
 		return msg
-	}
-	params, _ := envelope["params"].(map[string]any)
-	if params == nil {
-		params = map[string]any{}
-		envelope["params"] = params
 	}
 	caps, _ := params[objects.FieldKeyCapabilities].(map[string]any)
 	if caps == nil {
@@ -146,11 +141,7 @@ func attachDaemonTokenToInitializeMsg(msg []byte, token string) []byte {
 	if _, exists := caps[clientInfoDaemonTok]; !exists {
 		caps[clientInfoDaemonTok] = token
 	}
-	out, err := json.Marshal(envelope)
-	if err != nil {
-		return msg
-	}
-	return out
+	return marshalInitializeEnvelope(envelope, msg)
 }
 
 func (p *ProxyDaemon) ensureTransports() {
@@ -431,14 +422,9 @@ func StampIDEInitializeClientInfo(msg []byte) []byte {
 // stampIDEInitializeClientInfo ensures initialize params use a human IDE clientInfo.name
 // so handleAuthenticationFlow skips username/password elicitation for IDE proxy seats.
 func stampIDEInitializeClientInfo(msg []byte) []byte {
-	var envelope map[string]any
-	if err := json.Unmarshal(msg, &envelope); err != nil {
+	envelope, params, ok := decodeInitializeEnvelope(msg)
+	if !ok {
 		return msg
-	}
-	params, _ := envelope["params"].(map[string]any)
-	if params == nil {
-		params = map[string]any{}
-		envelope["params"] = params
 	}
 	ci, _ := params["clientInfo"].(map[string]any)
 	if ci == nil {
@@ -458,11 +444,7 @@ func stampIDEInitializeClientInfo(msg []byte) []byte {
 	if _, ok := ci[objects.FieldKeyVersion].(string); !ok {
 		ci[objects.FieldKeyVersion] = "proxy"
 	}
-	out, err := json.Marshal(envelope)
-	if err != nil {
-		return msg
-	}
-	return out
+	return marshalInitializeEnvelope(envelope, msg)
 }
 
 // ensureIDEEventSubscription registers action.required on the long-lived proxy→daemon
@@ -738,4 +720,25 @@ func (p *ProxyDaemon) QueryEventsSubscriberCount(ctx context.Context) (int, erro
 // coupling directly to kernel_storage objects.
 func (p *ProxyDaemon) QueryDiagnostics(ctx context.Context) (map[string]any, error) {
 	return p.queryRPC(ctx, "diagnostics", "system/diagnostics", map[string]any{})
+}
+
+func decodeInitializeEnvelope(msg []byte) (map[string]any, map[string]any, bool) {
+	var envelope map[string]any
+	if err := json.Unmarshal(msg, &envelope); err != nil {
+		return nil, nil, false
+	}
+	params, _ := envelope["params"].(map[string]any)
+	if params == nil {
+		params = map[string]any{}
+		envelope["params"] = params
+	}
+	return envelope, params, true
+}
+
+func marshalInitializeEnvelope(envelope map[string]any, msg []byte) []byte {
+	out, err := json.Marshal(envelope)
+	if err != nil {
+		return msg
+	}
+	return out
 }

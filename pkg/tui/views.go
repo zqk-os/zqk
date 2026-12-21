@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/tui/tds"
 )
 
@@ -1405,13 +1406,7 @@ func generateSparkline(count int) string {
 }
 
 func formatDurationMs(ms float64) string {
-	if ms < 1.0 {
-		return fmt.Sprintf("%.2fms", ms)
-	}
-	if ms < 1000.0 {
-		return fmt.Sprintf("%.1fms", ms)
-	}
-	return fmt.Sprintf("%.2fs", ms/1000.0)
+	return strutil.FormatDurationMs(ms)
 }
 
 // renderQATab renders the unified QA, test cases, and lineage traceability dashboard.

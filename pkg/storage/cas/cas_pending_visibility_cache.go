@@ -137,13 +137,13 @@ func (c *CASPendingVisibilityCache) SnapshotPending() []PendingVisibilityEntry {
 	if c == nil {
 		return nil
 	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	out := make([]PendingVisibilityEntry, 0, len(c.inMemory))
-	for _, e := range c.inMemory {
-		out = append(out, e)
-	}
-	return out
+	return concurrency.WithRLocked(&c.mu, func() []PendingVisibilityEntry {
+		out := make([]PendingVisibilityEntry, 0, len(c.inMemory))
+		for _, e := range c.inMemory {
+			out = append(out, e)
+		}
+		return out
+	})
 }
 
 // withPendingFileLock serializes cross-process read-modify-write of cas_pending_visibility.json.

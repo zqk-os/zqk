@@ -3,8 +3,9 @@ package kafka
 import (
 	"context"
 	"fmt"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"strings"
+
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 
 	"github.com/zqk-os/zqk/pkg/infrastructure"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -18,14 +19,9 @@ type KafkaSpine struct {
 
 // NewKafkaSpine creates a new KafkaSpine.
 func NewKafkaSpine(ctx context.Context, endpoint string, creds string) (infrastructure.SpinalSpine, error) {
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-	}
-	endpoint = strings.TrimSpace(endpoint)
-	if endpoint == "" {
-		return nil, fmt.Errorf("kafka endpoint is required")
+	endpoint, err := validateKafkaEndpoint(ctx, endpoint)
+	if err != nil {
+		return nil, err
 	}
 	logging.LogSwallowedError(fmt.Errorf("engaging Kafka spine at %s", endpoint))
 	return &KafkaSpine{
@@ -86,4 +82,17 @@ func (s *KafkaSpine) Close() error {
 
 func init() {
 	infrastructure.GetRegistry().RegisterDriver("kafka", NewKafkaSpine)
+}
+
+func validateKafkaEndpoint(ctx context.Context, endpoint string) (string, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return endpoint, err
+		}
+	}
+	endpoint = strings.TrimSpace(endpoint)
+	if endpoint == "" {
+		return endpoint, fmt.Errorf("kafka endpoint is required")
+	}
+	return endpoint, nil
 }

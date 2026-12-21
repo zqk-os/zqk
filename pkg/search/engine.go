@@ -557,15 +557,8 @@ func normalizeMatchPath(path string) string {
 func sortMatchesDeterministically(matches []Match) {
 	sort.SliceStable(matches, func(i, j int) bool {
 		a, b := matches[i], matches[j]
-		pa, pb := normalizeMatchPath(a.File), normalizeMatchPath(b.File)
-		if pa != pb {
-			return pa < pb
-		}
-		if a.Line != b.Line {
-			return a.Line < b.Line
-		}
-		if a.Column != b.Column {
-			return a.Column < b.Column
+		if cmp := compareMatchLocation(a, b); cmp != 0 {
+			return cmp < 0
 		}
 		if a.EndLine != b.EndLine {
 			return a.EndLine < b.EndLine

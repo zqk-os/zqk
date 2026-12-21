@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 )
 
@@ -160,17 +162,17 @@ func (h *StreamHydrator) ListStreams() []*IntentStream {
 	if h == nil {
 		return nil
 	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
+	return concurrency.WithRLocked(&h.mu, func() []*IntentStream {
 
-	if h.streams == nil {
-		return nil
-	}
-	out := make([]*IntentStream, 0, len(h.streams))
-	for _, st := range h.streams {
-		out = append(out, copyStreamSnapshot(st))
-	}
-	return out
+		if h.streams == nil {
+			return nil
+		}
+		out := make([]*IntentStream, 0, len(h.streams))
+		for _, st := range h.streams {
+			out = append(out, copyStreamSnapshot(st))
+		}
+		return out
+	})
 }
 
 // MergeStream merges all pooled raindrops in a stream into a unified preference summary and flips status to merged.

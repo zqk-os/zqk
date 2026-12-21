@@ -420,17 +420,8 @@ func ResolveTrustedPublicKeys(ctx context.Context, projectRoot, gitRef string) (
 }
 
 func loadLocalTrustedPublicKeys(projectRoot string) ([]string, error) {
-	var keys []string
-	seen := make(map[string]struct{})
-	addKey := func(k string) {
-		k = strings.ToLower(strings.TrimSpace(k))
-		if len(k) == 128 {
-			if _, ok := seen[k]; !ok {
-				seen[k] = struct{}{}
-				keys = append(keys, k)
-			}
-		}
-	}
+	collector := newTrustedPublicKeyCollector()
+	addKey := collector.add
 
 	bindings, err := LoadApproversConfig(projectRoot)
 	if err != nil {
@@ -453,10 +444,10 @@ func loadLocalTrustedPublicKeys(projectRoot string) ([]string, error) {
 		}
 	}
 
-	if len(keys) == 0 {
+	if len(collector.keys) == 0 {
 		return nil, errfmt.Errorf("no trusted approver public keys found in %s or %s", ApproversConfigRelPath(), AuditorPubKeyRelPath())
 	}
-	return keys, nil
+	return collector.keys, nil
 }
 
 func loadTrustedPublicKeysFromGitRef(ctx context.Context, projectRoot, gitRef string) ([]string, error) {
@@ -465,17 +456,8 @@ func loadTrustedPublicKeysFromGitRef(ctx context.Context, projectRoot, gitRef st
 		return nil, errfmt.Errorf("trusted public key: invalid git ref %q: %s", gitRef, strings.TrimSpace(string(out)))
 	}
 
-	var keys []string
-	seen := make(map[string]struct{})
-	addKey := func(k string) {
-		k = strings.ToLower(strings.TrimSpace(k))
-		if len(k) == 128 {
-			if _, ok := seen[k]; !ok {
-				seen[k] = struct{}{}
-				keys = append(keys, k)
-			}
-		}
-	}
+	collector := newTrustedPublicKeyCollector()
+	addKey := collector.add
 
 	// Try approvers.yaml from gitRef
 	appSpec := gitRef + ":" + ApproversConfigRelPath()
@@ -499,10 +481,10 @@ func loadTrustedPublicKeysFromGitRef(ctx context.Context, projectRoot, gitRef st
 		}
 	}
 
-	if len(keys) == 0 {
+	if len(collector.keys) == 0 {
 		return nil, errfmt.Errorf("no trusted public keys found at git ref %q (%s or %s)", gitRef, ApproversConfigRelPath(), AuditorPubKeyRelPath())
 	}
-	return keys, nil
+	return collector.keys, nil
 }
 
 func parsePublicKeyBytes(data []byte) (string, error) {
@@ -543,4 +525,30 @@ func ecdsaPublicKeyCoordinatesHex(pub *ecdsa.PublicKey) (string, bool) {
 		return "", false
 	}
 	return hex.EncodeToString(encoded[1:]), true
+}
+
+const trustedPublicKeyHexLength = 128
+
+func appendTrustedPublicKey(keys []string, seen map[string]struct{}, k string) []string {
+	k = strings.ToLower(strings.TrimSpace(k))
+	if len(k) == trustedPublicKeyHexLength {
+		if _, ok := seen[k]; !ok {
+			seen[k] = struct{}{}
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
+type trustedPublicKeyCollector struct {
+	keys []string
+	seen map[string]struct{}
+}
+
+func newTrustedPublicKeyCollector() *trustedPublicKeyCollector {
+	return &trustedPublicKeyCollector{seen: make(map[string]struct{})}
+}
+
+func (c *trustedPublicKeyCollector) add(k string) {
+	c.keys = appendTrustedPublicKey(c.keys, c.seen, k)
 }

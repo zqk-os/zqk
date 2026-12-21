@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/policyinterrupt"
 )
@@ -54,12 +56,12 @@ func (e *InterruptEmitter) recordDisparity(itemID, reason string) {
 	if e == nil {
 		return
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.lastDisparity == nil {
-		e.lastDisparity = make(map[string]string)
-	}
-	e.lastDisparity[itemID] = reason
+	concurrency.DoLocked(&e.mu, func() {
+		if e.lastDisparity == nil {
+			e.lastDisparity = make(map[string]string)
+		}
+		e.lastDisparity[itemID] = reason
+	})
 }
 
 // LastDisparity returns the most recent disparity reason emitted for itemID by

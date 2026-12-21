@@ -14,10 +14,12 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/kindnames"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/traversal"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -120,10 +122,7 @@ func runQuery(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
 
 	// Build graph index from kernel storage
 	idx := traversal.NewGraphIndex()
@@ -235,12 +234,7 @@ func extractTargetKinds(ast *traversal.QueryAST) []string {
 	if !collectQueryKinds(ast, kindsSet) {
 		return nil // Wildcard match requires scanning all kinds
 	}
-	var res []string
-	for k := range kindsSet {
-		res = append(res, k)
-	}
-	slices.Sort(res)
-	return res
+	return strutil.SortedMapKeys(kindsSet, true)
 }
 
 func collectQueryKinds(ast *traversal.QueryAST, kindsSet map[string]struct{}) bool {
@@ -305,12 +299,7 @@ func extractExplicitKinds(ast *traversal.QueryAST) []string {
 	if len(kindsSet) == 0 {
 		return nil
 	}
-	res := make([]string, 0, len(kindsSet))
-	for k := range kindsSet {
-		res = append(res, k)
-	}
-	slices.Sort(res)
-	return res
+	return strutil.SortedMapKeys(kindsSet, false)
 }
 
 func validateQueryKinds(kinds []string) error {

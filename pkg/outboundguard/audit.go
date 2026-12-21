@@ -1,8 +1,6 @@
 package outboundguard
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -51,27 +49,20 @@ func RecordAudit(projectRoot string, entry AuditEntry) error {
 		entry.CommandWord = "unknown"
 	}
 
-	logPath := AuditLogPath(projectRoot)
-	if err := fileutil.EnsureDir(filepath.Dir(logPath)); err != nil {
+	return fileutil.WithJSONLine(AuditLogPath(projectRoot), entry, func(lineBuf []byte) error {
+
+		auditLogMu.Lock()
+		defer auditLogMu.Unlock()
+
+		f, err := fileutil.OpenFile(AuditLogPath(projectRoot), os.O_CREATE|os.O_APPEND|os.O_WRONLY, paths.FilePerm644)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = f.Close() }()
+
+		_, err = f.Write(lineBuf)
 		return err
-	}
-
-	var lineBuf bytes.Buffer
-	if err := json.NewEncoder(&lineBuf).Encode(entry); err != nil {
-		return err
-	}
-
-	auditLogMu.Lock()
-	defer auditLogMu.Unlock()
-
-	f, err := fileutil.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, paths.FilePerm644)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-
-	_, err = f.Write(lineBuf.Bytes())
-	return err
+	})
 }
 
 // FormatBlockMessage produces a safe, actionable explanation for a blocked outbound call.

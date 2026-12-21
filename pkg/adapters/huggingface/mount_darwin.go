@@ -2,16 +2,11 @@
 
 package huggingface
 
-import (
-	"syscall"
-)
-
 func statPathMount(path string) (RawMountStats, error) {
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(path, &st); err != nil {
+	st, avail, err := statfsAvailableBytes(path)
+	if err != nil {
 		return RawMountStats{}, err
 	}
-	avail := int64(st.Bavail) * int64(st.Bsize) //nolint:gosec // G115: filesystem block sizes fit comfortably in int64
 	return RawMountStats{
 		MountPoint: int8ArrayToString(st.Mntonname[:]),
 		FSType:     int8ArrayToString(st.Fstypename[:]),

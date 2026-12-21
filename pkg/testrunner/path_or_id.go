@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -26,11 +27,7 @@ func isGoTestTarget(cleanPath string) bool {
 }
 
 func existingRegularFile(path, projectRoot string) bool {
-	fullPath := path
-	if !filepath.IsAbs(fullPath) && projectRoot != "" {
-		fullPath = filepath.Join(projectRoot, path)
-	}
-	info, err := fileutil.Stat(fullPath)
+	info, err := statProjectPath(path, projectRoot)
 	return err == nil && !info.IsDir()
 }
 
@@ -57,65 +54,61 @@ func goTestTarget(cleanPath, projectRoot string) bool {
 // splitPathOrID splits a command line into arguments using whitespace and quotes.
 // It does not expand variables, globs, or shell operators.
 func splitPathOrID(value string) ([]string, error) {
-	var args []string
-	var cur strings.Builder
-	inSingle := false
-	inDouble := false
-	started := false
+	scan := &strutil.CommandLineScanner{}
 	runes := []rune(value)
 	for i := 0; i < len(runes); i++ {
 		c := runes[i]
 		switch {
-		case inSingle:
+		case scan.InSingleQuote:
 			if c == '\'' {
-				inSingle = false
+				scan.InSingleQuote = false
 			} else {
-				cur.WriteRune(c)
+				scan.Current.WriteRune(c)
 			}
-		case inDouble:
+		case scan.InDoubleQuote:
 			if c == '"' {
-				inDouble = false
+				scan.InDoubleQuote = false
 				continue
 			}
 			if c == '\\' && i+1 < len(runes) && (runes[i+1] == '"' || runes[i+1] == '\\') {
 				i++
-				cur.WriteRune(runes[i])
+				scan.Current.WriteRune(runes[i])
 				continue
 			}
-			cur.WriteRune(c)
+			scan.Current.WriteRune(c)
 		case c == '\'':
-			inSingle = true
-			started = true
+			scan.InSingleQuote = true
+			scan.InToken = true
 		case c == '"':
-			inDouble = true
-			started = true
+			scan.InDoubleQuote = true
+			scan.InToken = true
 		case c == '\\' && runtime.GOOS != "windows" && i+1 < len(runes):
 			i++
-			cur.WriteRune(runes[i])
-			started = true
+			scan.Current.WriteRune(runes[i])
+			scan.InToken = true
 		case c == ' ' || c == '\t':
-			if started {
-				args = append(args, cur.String())
-				cur.Reset()
-				started = false
+			if scan.InToken {
+				scan.Tokens = append(scan.Tokens, scan.Current.String())
+				scan.Current.Reset()
+				scan.InToken = false
 			}
 		case c == '\n' || c == '\r' || strings.ContainsRune(";|&<>()`", c):
 			return nil, fmt.Errorf("malformed path_or_id %q: unsupported shell syntax %q; shell operators are not executed", value, string(c))
 		default:
-			cur.WriteRune(c)
-			started = true
+			scan.Current.WriteRune(c)
+			scan.InToken = true
 		}
 	}
-	if inSingle || inDouble {
+	if scan.InSingleQuote || scan.InDoubleQuote {
 		return nil, fmt.Errorf("malformed path_or_id %q: unmatched quote", value)
 	}
-	if started {
-		args = append(args, cur.String())
+	if scan.InToken {
+		scan.Tokens = append(scan.Tokens, scan.Current.String())
 	}
-	if len(args) == 0 {
+	if len(scan.Tokens) == 0 {
 		return nil, fmt.Errorf("malformed path_or_id %q: no command", value)
 	}
-	return args, nil
+	return scan.Tokens, nil
 }
 
 func resolvePathOrIDCommand(pathOrID, projectRoot string) resolvedPathCommand {
@@ -148,11 +141,7 @@ func resolvePathOrIDCommand(pathOrID, projectRoot string) resolvedPathCommand {
 }
 
 func existingDirectory(path, projectRoot string) bool {
-	fullPath := path
-	if !filepath.IsAbs(fullPath) && projectRoot != "" {
-		fullPath = filepath.Join(projectRoot, path)
-	}
-	info, err := fileutil.Stat(fullPath)
+	info, err := statProjectPath(path, projectRoot)
 	return err == nil && info.IsDir()
 }
 

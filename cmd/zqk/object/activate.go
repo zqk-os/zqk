@@ -1,9 +1,12 @@
 package object
 
 import (
+	"context"
+
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -24,15 +27,10 @@ func runActivate(cmd *cobra.Command, args []string) error {
 			return errfmt.Errorf("object activate requires exactly one object id")
 		}
 		switchFlag, _ := cmd.Flags().GetBool("switch")
-		ctx := proc.OperationContext()
-		secCtx := proc.SecurityContext()
-
-		id, obj, err := loadStrategicObject(proc, args[0])
+		ctx, secCtx, id, _, kind, from, err := loadStrategicMutationTarget(proc, args[0])
 		if err != nil {
 			return err
 		}
-		kind := koi.Kind(obj)
-		from := koi.Status(obj)
 		to := strategicalign.ActivateStatus()
 
 		var mutations []strategicMutation
@@ -120,4 +118,15 @@ func runActivate(cmd *cobra.Command, args []string) error {
 			"switch":    switchFlag,
 		})
 	})(cmd, args)
+}
+
+// loadStrategicMutationTarget loads a strategic object and the context needed to mutate it.
+func loadStrategicMutationTarget(proc *cli.Processor, objectID string) (context.Context, *pkgctx.SecurityContext, string, map[string]any, string, string, error) {
+	ctx := proc.OperationContext()
+	secCtx := proc.SecurityContext()
+	id, obj, err := loadStrategicObject(proc, objectID)
+	if err != nil {
+		return ctx, secCtx, "", nil, "", "", err
+	}
+	return ctx, secCtx, id, obj, koi.Kind(obj), koi.Status(obj), nil
 }

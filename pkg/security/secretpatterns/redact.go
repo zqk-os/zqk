@@ -55,11 +55,10 @@ func RedactText(s string) string {
 			out = def.Regex.ReplaceAllString(out, RedactedValue)
 		}
 	}
-	out = reURLUserInfo.ReplaceAllString(out, "${1}"+RedactedValue+"@")
-	out = reWebhookPath.ReplaceAllString(out, "${1}/"+RedactedValue)
-	out = reTelegramBotPath.ReplaceAllString(out, "${1}"+RedactedValue)
-	out = reQuerySecret.ReplaceAllString(out, "${1}"+RedactedValue)
-	out = reAuthScheme.ReplaceAllString(out, "${1} "+RedactedValue)
+	out = RedactCredentialPatterns(out, CredentialTextPatterns{
+		URLUserInfo: reURLUserInfo, WebhookPath: reWebhookPath, TelegramBotPath: reTelegramBotPath,
+		QuerySecret: reQuerySecret, AuthScheme: reAuthScheme,
+	})
 	out = reAuthHeader.ReplaceAllString(out, "${1}${2}"+RedactedValue)
 	out = reBasicAuthFlag.ReplaceAllString(out, "${1}"+RedactedValue)
 	out = reInlineSecret.ReplaceAllString(out, "${1}${2}"+RedactedValue)
@@ -77,12 +76,7 @@ func IsSensitiveKey(key string) bool {
 	if lower == "auth" {
 		return true
 	}
-	for _, frag := range sensitiveKeyFragments {
-		if strings.Contains(lower, frag) {
-			return true
-		}
-	}
-	return false
+	return ContainsSensitiveKeyFragment(lower, sensitiveKeyFragments)
 }
 
 // RedactMap returns a deep-scrubbed copy of m with sensitive keys and inline secrets redacted.
@@ -141,4 +135,33 @@ func RedactValue(v any) any {
 	default:
 		return v
 	}
+}
+
+// CredentialTextPatterns groups the regular expressions used to redact credential-bearing text.
+type CredentialTextPatterns struct {
+	URLUserInfo     *regexp.Regexp
+	WebhookPath     *regexp.Regexp
+	TelegramBotPath *regexp.Regexp
+	QuerySecret     *regexp.Regexp
+	AuthScheme      *regexp.Regexp
+}
+
+// RedactCredentialPatterns applies the shared URL, webhook, Telegram, query, and auth-scheme redactions.
+func RedactCredentialPatterns(out string, patterns CredentialTextPatterns) string {
+	out = patterns.URLUserInfo.ReplaceAllString(out, "${1}"+RedactedValue+"@")
+	out = patterns.WebhookPath.ReplaceAllString(out, "${1}/"+RedactedValue)
+	out = patterns.TelegramBotPath.ReplaceAllString(out, "${1}"+RedactedValue)
+	out = patterns.QuerySecret.ReplaceAllString(out, "${1}"+RedactedValue)
+	out = patterns.AuthScheme.ReplaceAllString(out, "${1} "+RedactedValue)
+	return out
+}
+
+// ContainsSensitiveKeyFragment reports whether lower contains any sensitive key fragment.
+func ContainsSensitiveKeyFragment(lower string, fragments []string) bool {
+	for _, frag := range fragments {
+		if strings.Contains(lower, frag) {
+			return true
+		}
+	}
+	return false
 }

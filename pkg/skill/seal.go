@@ -152,9 +152,28 @@ func GenerateSealData(body string, version string, issuer string, date time.Time
 // (or creates frontmatter if absent), injects freshly computed seal headers for the
 // exact body bytes, and returns the sealed file content and its SHA-256 hex hash.
 func SealContent(content, version, issuer string, date time.Time) (sealed string, hash string) {
+	bodyContent, frontmatterLines := splitSealFrontmatter(content)
+
+	if version == "" {
+		version = "1.0.0"
+	}
+	if issuer == "" {
+		issuer = "system:cli"
+	}
+
+	hash = ComputeBodyHash(bodyContent)
+	sealHeader := GenerateSealData(bodyContent, version, issuer, date)
+	if len(frontmatterLines) > 0 {
+		sealHeader = strings.Join(frontmatterLines, "\n") + "\n" + sealHeader
+	}
+	sealed = "---\n" + sealHeader + "\n---" + bodyContent
+	return sealed, hash
+}
+
+// splitSealFrontmatter separates skill content into its body and the frontmatter lines
+// that are not seal headers.
+func splitSealFrontmatter(content string) (bodyContent string, frontmatterLines []string) {
 	parts := strings.SplitN(content, "---", 3)
-	var bodyContent string
-	var frontmatterLines []string
 	if len(parts) >= 3 {
 		bodyContent = parts[2]
 		for _, line := range strings.Split(parts[1], "\n") {
@@ -172,19 +191,5 @@ func SealContent(content, version, issuer string, date time.Time) (sealed string
 			bodyContent = "\n" + bodyContent
 		}
 	}
-
-	if version == "" {
-		version = "1.0.0"
-	}
-	if issuer == "" {
-		issuer = "system:cli"
-	}
-
-	hash = ComputeBodyHash(bodyContent)
-	sealHeader := GenerateSealData(bodyContent, version, issuer, date)
-	if len(frontmatterLines) > 0 {
-		sealHeader = strings.Join(frontmatterLines, "\n") + "\n" + sealHeader
-	}
-	sealed = "---\n" + sealHeader + "\n---" + bodyContent
-	return sealed, hash
+	return bodyContent, frontmatterLines
 }

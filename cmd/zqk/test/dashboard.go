@@ -20,6 +20,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/accumulator"
 	bldr "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
@@ -586,10 +587,7 @@ func NewDashboardCmd() *cobra.Command {
 				}
 			}
 
-			ctx := cmd.Context()
-			if ctx == nil {
-				ctx = context.Background()
-			}
+			ctx := concurrency.ContextOrBackground(cmd.Context())
 
 			state := NewDashboardState()
 			projectRoot := proc.ProjectRoot()

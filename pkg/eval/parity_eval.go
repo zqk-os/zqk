@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 
@@ -643,16 +642,7 @@ func compareArmItemResults(origRows, kernelRows []EvalResultRow) ([]ParityItemDi
 		}
 	}
 
-	sortedKeys := make([]itemKey, 0, len(keys))
-	for k := range keys {
-		sortedKeys = append(sortedKeys, k)
-	}
-	sort.Slice(sortedKeys, func(i, j int) bool {
-		if sortedKeys[i].scenarioID != sortedKeys[j].scenarioID {
-			return sortedKeys[i].scenarioID < sortedKeys[j].scenarioID
-		}
-		return sortedKeys[i].itemID < sortedKeys[j].itemID
-	})
+	sortedKeys := sortedItemKeys(keys)
 
 	var diffs []ParityItemDiff
 	paired := 0

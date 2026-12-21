@@ -496,22 +496,19 @@ func (s *Server) loadKeystoreEntryChecked(keyID, projectRoot string) (map[string
 // validateKeystoreKeyFromClient validates a keystore key using the proof matching the
 // stored key_type so password credentials never flow into API key hashing.
 func (s *Server) validateKeystoreKeyFromClient(_ context.Context, keyID, projectRoot string, clientInfo map[string]any, initParams ...InitializeParams) (accountID string, roles, permissions []string, err error) {
-	keyEntry, err := s.loadKeystoreEntryChecked(keyID, projectRoot)
-	if err != nil {
-		return "", nil, nil, err
-	}
 
-	keyType, _ := keyEntry[objects.FieldKeyKeyType].(string)
-	switch keyType {
-	case keyTypePassword:
-		passwordProof := extractPasswordProof(clientInfo, initParams...)
-		return s.verifyKeystorePasswordEntry(keyEntry, keyID, passwordProof, projectRoot)
-	case keyTypePersonalAccessToken, keyTypeAPIKey:
-		rawKey := extractAPIKeyProof(clientInfo, initParams...)
-		return s.verifyKeystoreAPIKeyEntry(keyEntry, keyID, rawKey, projectRoot)
-	default:
-		return "", nil, nil, errfmt.Errorf("unsupported keystore key type for authentication")
-	}
+	return s.withKeystoreEntry(keyID, projectRoot, func(keyEntry map[string]any, keyType string) (string, []string, []string, error) {
+		switch keyType {
+		case keyTypePassword:
+			passwordProof := extractPasswordProof(clientInfo, initParams...)
+			return s.verifyKeystorePasswordEntry(keyEntry, keyID, passwordProof, projectRoot)
+		case keyTypePersonalAccessToken, keyTypeAPIKey:
+			rawKey := extractAPIKeyProof(clientInfo, initParams...)
+			return s.verifyKeystoreAPIKeyEntry(keyEntry, keyID, rawKey, projectRoot)
+		default:
+			return "", nil, nil, errfmt.Errorf("unsupported keystore key type for authentication")
+		}
+	})
 }
 
 // validateKeystoreAPIKey validates an API key or PAT keystore entry using rawKey.
@@ -522,16 +519,12 @@ func (s *Server) validateKeystoreAPIKey(_ context.Context, keyID, rawKey, projec
 		return "", nil, nil, errfmt.Errorf("credential proof required for keystore key authentication")
 	}
 
-	keyEntry, err := s.loadKeystoreEntryChecked(keyID, projectRoot)
-	if err != nil {
-		return "", nil, nil, err
-	}
-
-	keyType, _ := keyEntry[objects.FieldKeyKeyType].(string)
-	if keyType != keyTypePersonalAccessToken && keyType != keyTypeAPIKey {
-		return "", nil, nil, errfmt.Errorf("unsupported keystore key type for API key authentication")
-	}
-	return s.verifyKeystoreAPIKeyEntry(keyEntry, keyID, rawKey, projectRoot)
+	return s.withKeystoreEntry(keyID, projectRoot, func(keyEntry map[string]any, keyType string) (string, []string, []string, error) {
+		if keyType != keyTypePersonalAccessToken && keyType != keyTypeAPIKey {
+			return "", nil, nil, errfmt.Errorf("unsupported keystore key type for API key authentication")
+		}
+		return s.verifyKeystoreAPIKeyEntry(keyEntry, keyID, rawKey, projectRoot)
+	})
 }
 
 func (s *Server) verifyKeystorePasswordEntry(keyEntry map[string]any, keyID, passwordProof, projectRoot string) (accountID string, roles, permissions []string, err error) {
@@ -910,4 +903,13 @@ func (s *Server) isStrategyStatusActive(status string) bool {
 	}
 	// Status not found in lifecycle - consider inactive
 	return false
+}
+
+func (s *Server) withKeystoreEntry(keyID, projectRoot string, fn func(keyEntry map[string]any, keyType string) (string, []string, []string, error)) (string, []string, []string, error) {
+	keyEntry, err := s.loadKeystoreEntryChecked(keyID, projectRoot)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	keyType, _ := keyEntry[objects.FieldKeyKeyType].(string)
+	return fn(keyEntry, keyType)
 }

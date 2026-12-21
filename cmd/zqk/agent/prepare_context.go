@@ -1,6 +1,7 @@
 package agent
 
 import (
+	stdcontext "context"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -8,12 +9,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentprompt"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/nodesovereignty"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/router"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
+	"github.com/zqk-os/zqk/pkg/storage"
 )
 
 func NewPrepareContextCmd() *cobra.Command {
@@ -44,134 +47,132 @@ func NewPrepareContextCmd() *cobra.Command {
 }
 
 func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-	ctx, sec, sp := procStorageTuple(proc)
-	if sp == nil {
-		return errfmt.Errorf("storage unavailable")
-	}
+	return withProcStorage(proc, func(ctx stdcontext.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider) error {
 
-	var flags clipkg.FlagBag
-	personaRef := flags.String(cmd, "persona-ref")
-	taskDesc := flags.String(cmd, "description")
-	includeTDD := flags.Bool(cmd, "tdd")
-	depth := flags.Int(cmd, "depth")
-	taskFlag := flags.String(cmd, "task")
-	taskIDFlag := flags.String(cmd, "task-id")
-	hostFlag := flags.String(cmd, "host")
-	tierFlag := flags.String(cmd, "tier")
-	modelFlag := flags.String(cmd, "model")
-	scopeFlag := flags.String(cmd, "scope")
-	breadthFlag := flags.String(cmd, "breadth")
-	templateFlag := flags.String(cmd, "template")
-	maxTokensFlag := flags.Int(cmd, "max-tokens")
-	if err := flags.Err(); err != nil {
-		return err
-	}
-	if err := agentprompt.ValidatePromptHost(hostFlag); err != nil {
-		return err
-	}
-	if trimmedTier := strings.TrimSpace(tierFlag); trimmedTier != "" {
-		if _, ok := router.ParseModelTier(trimmedTier); !ok {
-			return errfmt.Errorf("unsupported --tier %q: expected one of fast, standard, heavy, local, inherit", tierFlag)
+		var flags clipkg.FlagBag
+		personaRef := flags.String(cmd, "persona-ref")
+		taskDesc := flags.String(cmd, "description")
+		includeTDD := flags.Bool(cmd, "tdd")
+		depth := flags.Int(cmd, "depth")
+		taskFlag := flags.String(cmd, "task")
+		taskIDFlag := flags.String(cmd, "task-id")
+		hostFlag := flags.String(cmd, "host")
+		tierFlag := flags.String(cmd, "tier")
+		modelFlag := flags.String(cmd, "model")
+		scopeFlag := flags.String(cmd, "scope")
+		breadthFlag := flags.String(cmd, "breadth")
+		templateFlag := flags.String(cmd, "template")
+		maxTokensFlag := flags.Int(cmd, "max-tokens")
+		if err := flags.Err(); err != nil {
+			return err
 		}
-	}
-	scopeFlag = strings.TrimSpace(scopeFlag)
-	breadthFlag = strings.TrimSpace(breadthFlag)
-	if scopeFlag != "" && breadthFlag != "" && !strings.EqualFold(scopeFlag, breadthFlag) {
-		return errfmt.Errorf("conflicting flags: --scope=%q and --breadth=%q; specify only one breadth profile", scopeFlag, breadthFlag)
-	}
-	rawScope := scopeFlag
-	if rawScope == "" {
-		rawScope = breadthFlag
-	}
-	if err := agentprompt.ValidateContextScope(rawScope); err != nil {
-		return err
-	}
-	resolvedScope := agentprompt.NormalizeContextScope(rawScope)
-
-	taskID := ""
-	if len(args) > 0 {
-		taskID = strings.TrimSpace(args[0])
-	}
-	taskFlag = strings.TrimSpace(taskFlag)
-	taskIDFlag = strings.TrimSpace(taskIDFlag)
-
-	// Negative adversarial boundary: detect conflicting flag invocations
-	if taskFlag != "" && taskIDFlag != "" && taskFlag != taskIDFlag {
-		return errfmt.Errorf("conflicting flags: --task=%q and --task-id=%q; specify only one task flag or supply a single positional argument", taskFlag, taskIDFlag)
-	}
-
-	// Negative adversarial boundary: reject malformed task identifiers across positional and flags
-	for _, flagVal := range []string{taskFlag, taskIDFlag, taskID} {
-		if flagVal != "" {
-			if strings.ContainsAny(flagVal, " \t\r\n") {
-				return errfmt.Errorf("malformed task identifier %q: must not contain whitespace", flagVal)
-			}
-			if strings.Contains(flagVal, "..") || strings.ContainsAny(flagVal, `/\"'<>|&;$`+"`") {
-				return errfmt.Errorf("malformed task identifier %q: contains invalid characters", flagVal)
+		if err := agentprompt.ValidatePromptHost(hostFlag); err != nil {
+			return err
+		}
+		if trimmedTier := strings.TrimSpace(tierFlag); trimmedTier != "" {
+			if _, ok := router.ParseModelTier(trimmedTier); !ok {
+				return errfmt.Errorf("unsupported --tier %q: expected one of fast, standard, heavy, local, inherit", tierFlag)
 			}
 		}
-	}
-
-	// Positional argument takes precedence or matches; if positional is empty, resolve from flags.
-	if taskID == "" {
-		if taskFlag != "" {
-			taskID = taskFlag
-		} else if taskIDFlag != "" {
-			taskID = taskIDFlag
+		scopeFlag = strings.TrimSpace(scopeFlag)
+		breadthFlag = strings.TrimSpace(breadthFlag)
+		if scopeFlag != "" && breadthFlag != "" && !strings.EqualFold(scopeFlag, breadthFlag) {
+			return errfmt.Errorf("conflicting flags: --scope=%q and --breadth=%q; specify only one breadth profile", scopeFlag, breadthFlag)
 		}
-	}
-	prepared, err := AssemblePreparedContext(ctx, sec, sp, PreparedContextInput{
-		TaskID:      taskID,
-		Persona:     strings.TrimSpace(personaRef),
-		Description: strings.TrimSpace(taskDesc),
-		ProjectRoot: proc.ProjectRoot(),
-		Depth:       depth,
-		IncludeTDD:  includeTDD,
-		Host:        strings.TrimSpace(hostFlag),
-		Tier:        strings.TrimSpace(tierFlag),
-		Model:       strings.TrimSpace(modelFlag),
-		Scope:       resolvedScope,
-		TemplateID:  strings.TrimSpace(templateFlag),
-		MaxTokens:   maxTokensFlag,
+		rawScope := scopeFlag
+		if rawScope == "" {
+			rawScope = breadthFlag
+		}
+		if err := agentprompt.ValidateContextScope(rawScope); err != nil {
+			return err
+		}
+		resolvedScope := agentprompt.NormalizeContextScope(rawScope)
+
+		taskID := ""
+		if len(args) > 0 {
+			taskID = strings.TrimSpace(args[0])
+		}
+		taskFlag = strings.TrimSpace(taskFlag)
+		taskIDFlag = strings.TrimSpace(taskIDFlag)
+
+		// Negative adversarial boundary: detect conflicting flag invocations
+		if taskFlag != "" && taskIDFlag != "" && taskFlag != taskIDFlag {
+			return errfmt.Errorf("conflicting flags: --task=%q and --task-id=%q; specify only one task flag or supply a single positional argument", taskFlag, taskIDFlag)
+		}
+
+		// Negative adversarial boundary: reject malformed task identifiers across positional and flags
+		for _, flagVal := range []string{taskFlag, taskIDFlag, taskID} {
+			if flagVal != "" {
+				if strings.ContainsAny(flagVal, " \t\r\n") {
+					return errfmt.Errorf("malformed task identifier %q: must not contain whitespace", flagVal)
+				}
+				if strings.Contains(flagVal, "..") || strings.ContainsAny(flagVal, `/\"'<>|&;$`+"`") {
+					return errfmt.Errorf("malformed task identifier %q: contains invalid characters", flagVal)
+				}
+			}
+		}
+
+		// Positional argument takes precedence or matches; if positional is empty, resolve from flags.
+		if taskID == "" {
+			if taskFlag != "" {
+				taskID = taskFlag
+			} else if taskIDFlag != "" {
+				taskID = taskIDFlag
+			}
+		}
+		prepared, err := AssemblePreparedContext(ctx, sec, sp, PreparedContextInput{
+			TaskID:      taskID,
+			Persona:     strings.TrimSpace(personaRef),
+			Description: strings.TrimSpace(taskDesc),
+			ProjectRoot: proc.ProjectRoot(),
+			Depth:       depth,
+			IncludeTDD:  includeTDD,
+			Host:        strings.TrimSpace(hostFlag),
+			Tier:        strings.TrimSpace(tierFlag),
+			Model:       strings.TrimSpace(modelFlag),
+			Scope:       resolvedScope,
+			TemplateID:  strings.TrimSpace(templateFlag),
+			MaxTokens:   maxTokensFlag,
+		})
+		if err != nil {
+			return err
+		}
+
+		if cli.GetFormat(cmd) == cli.FormatAgentPrompt {
+			return cli.WriteOutput(cmd, []byte(prepared.Prompt+"\n"))
+		}
+
+		root := proc.ProjectRoot()
+		sov := nodesovereignty.Assess(root)
+		payload := map[string]any{
+			"prompt":                   prepared.Prompt,
+			objects.FieldKeyPersonaRef: prepared.Persona,
+			"task_id":                  prepared.TaskID,
+			"host":                     prepared.Host,
+			"scope":                    string(prepared.Scope),
+			"context_hash":             prepared.ContextHash,
+			"recommended_tier":         string(prepared.RecommendedTier),
+			"recommended_model":        prepared.RecommendedModel,
+			"routing_source":           string(prepared.RoutingSource),
+			"dependency_count":         prepared.DependencyCount,
+			"context_size":             prepared.SizeReport,
+			"hint":                     "Paste prompt into subagent launch; do not cold-start without this context.",
+			"seated_root":              root,
+			"root_id":                  hostservice.RootID(root),
+			"node_sovereignty":         sov,
+		}
+		if prepared.WorkClass != "" {
+			payload["work_class"] = string(prepared.WorkClass)
+		}
+		if prepared.TemplateID != "" {
+			payload["template_id"] = prepared.TemplateID
+		}
+		if prepared.Task != nil {
+			payload["task_kind"] = prepared.Task[objects.FieldKeyKind]
+		}
+		if sov.Severity != nodesovereignty.SeverityOK && sov.ATTN != "" {
+			payload["hint"] = sov.ATTN + " — " + payload["hint"].(string)
+		}
+		return cli.FormatOutput(cmd, payload)
 	})
-	if err != nil {
-		return err
-	}
-
-	if cli.GetFormat(cmd) == cli.FormatAgentPrompt {
-		return cli.WriteOutput(cmd, []byte(prepared.Prompt+"\n"))
-	}
-
-	root := proc.ProjectRoot()
-	sov := nodesovereignty.Assess(root)
-	payload := map[string]any{
-		"prompt":                   prepared.Prompt,
-		objects.FieldKeyPersonaRef: prepared.Persona,
-		"task_id":                  prepared.TaskID,
-		"host":                     prepared.Host,
-		"scope":                    string(prepared.Scope),
-		"context_hash":             prepared.ContextHash,
-		"recommended_tier":         string(prepared.RecommendedTier),
-		"recommended_model":        prepared.RecommendedModel,
-		"routing_source":           string(prepared.RoutingSource),
-		"dependency_count":         prepared.DependencyCount,
-		"context_size":             prepared.SizeReport,
-		"hint":                     "Paste prompt into subagent launch; do not cold-start without this context.",
-		"seated_root":              root,
-		"root_id":                  hostservice.RootID(root),
-		"node_sovereignty":         sov,
-	}
-	if prepared.WorkClass != "" {
-		payload["work_class"] = string(prepared.WorkClass)
-	}
-	if prepared.TemplateID != "" {
-		payload["template_id"] = prepared.TemplateID
-	}
-	if prepared.Task != nil {
-		payload["task_kind"] = prepared.Task[objects.FieldKeyKind]
-	}
-	if sov.Severity != nodesovereignty.SeverityOK && sov.ATTN != "" {
-		payload["hint"] = sov.ATTN + " — " + payload["hint"].(string)
-	}
-	return cli.FormatOutput(cmd, payload)
 }

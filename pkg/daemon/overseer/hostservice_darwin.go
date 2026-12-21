@@ -253,9 +253,7 @@ func overseerLaunchdPlistBody(absRoot, bin string) string {
 	if envPath == "" {
 		envPath = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 	}
-	logsDir := filepath.Join(absRoot, paths.ProjectDataDir, paths.LogsDir)
-	stdoutLog := filepath.Join(logsDir, "overseer.launchd.out")
-	stderrLog := filepath.Join(logsDir, "overseer.launchd.err")
+	stdoutLog, stderrLog := overseerLaunchdLogPaths(absRoot)
 
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

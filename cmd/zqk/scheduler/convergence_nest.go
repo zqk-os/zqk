@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/convergerollup"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -82,15 +82,9 @@ func RunConvergenceNestLink(cmd *cobra.Command, _ []string) error {
 	}
 	ctx := proc.OperationContext()
 	sec := proc.SecurityContext()
-	parent, err := proc.Storage().Read(ctx, sec, parentID)
+	refs, err := linkConvergenceNestChild(ctx, sec, proc, parentID, childID, "update parent related_object_refs: %w")
 	if err != nil {
-		return errfmt.Errorf("read parent %s: %w", parentID, err)
-	}
-	refs := convergerollup.AppendRelatedObjectRef(convergerollup.RelatedObjectRefsFromMap(parent), childID)
-	if err := proc.Storage().Update(ctx, sec, parentID, map[string]any{
-		objects.FieldKeyRelatedObjectRefs: refs,
-	}); err != nil {
-		return errfmt.Errorf("update parent related_object_refs: %w", err)
+		return err
 	}
 	return cli.FormatOutput(cmd, map[string]any{
 		"parent_id":                       parentID,
@@ -144,15 +138,9 @@ func RunConvergenceNestSpawn(cmd *cobra.Command, _ []string) error {
 	if childID == "" {
 		return errfmt.Errorf("create child returned empty id")
 	}
-	parent, err := proc.Storage().Read(ctx, sec, parentID)
+	refs, err := linkConvergenceNestChild(ctx, sec, proc, parentID, childID, "link child on parent: %w")
 	if err != nil {
-		return errfmt.Errorf("read parent %s: %w", parentID, err)
-	}
-	refs := convergerollup.AppendRelatedObjectRef(convergerollup.RelatedObjectRefsFromMap(parent), childID)
-	if err := proc.Storage().Update(ctx, sec, parentID, map[string]any{
-		objects.FieldKeyRelatedObjectRefs: refs,
-	}); err != nil {
-		return errfmt.Errorf("link child on parent: %w", err)
+		return err
 	}
 	return cli.FormatOutput(cmd, map[string]any{
 		"parent_id":                       parentID,
@@ -161,4 +149,19 @@ func RunConvergenceNestSpawn(cmd *cobra.Command, _ []string) error {
 		objects.FieldKeyRelatedObjectRefs: refs,
 		"child":                           fields,
 	})
+}
+
+// linkConvergenceNestChild appends childID to the parent related-object references.
+func linkConvergenceNestChild(ctx context.Context, sec *pkgctx.SecurityContext, proc *cli.Processor, parentID, childID, updateErrFormat string) ([]string, error) {
+	parent, err := proc.Storage().Read(ctx, sec, parentID)
+	if err != nil {
+		return nil, errfmt.Errorf("read parent %s: %w", parentID, err)
+	}
+	refs := convergerollup.AppendRelatedObjectRef(convergerollup.RelatedObjectRefsFromMap(parent), childID)
+	if err := proc.Storage().Update(ctx, sec, parentID, map[string]any{
+		objects.FieldKeyRelatedObjectRefs: refs,
+	}); err != nil {
+		return nil, errfmt.Errorf(updateErrFormat, err)
+	}
+	return refs, nil
 }
