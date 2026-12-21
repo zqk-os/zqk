@@ -45,20 +45,22 @@ func TestAuthCommands_RunLogin_MissingProjectRoot(t *testing.T) {
 func TestAuthCommands_RunLogout_MissingProjectRoot(t *testing.T) {
 	isolateAppTestHostEnv(t)
 
-	// Bind logout to a temporary project. Logout resolves its root from the
-	// working directory, and in a linked worktree the .git file leads that
-	// resolution to the main checkout, where the repository write guard panics.
-	tmp := t.TempDir()
-	require.NoError(t, fileutil.MkdirAll(filepath.Join(tmp, paths.ProjectDataDir), 0o755))
+	// Match the login missing-root setup. The test runner can set ZQK_TEST_ROOT
+	// to this linked worktree, and that root resolves to the main checkout.
+	// Clear it so logout sees no project root, and run from a temporary
+	// directory outside the checkout so discovery cannot reach the main checkout.
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv("ZQK_TEST_ROOT", "")
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
+	tmp := t.TempDir()
 	require.NoError(t, os.Chdir(tmp))
 	t.Cleanup(func() { _ = os.Chdir(origDir) })
-	t.Setenv("ZQK_PROJECT_ROOT", tmp)
 
 	logoutCmd := app.NewLogoutCmd()
 	err = logoutCmd.Execute()
-	assert.NoError(t, err)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "project root not found")
 }
 
 func TestAuthCommands_RunLogin_WithCustomSecurityAccount(t *testing.T) {
