@@ -36,6 +36,11 @@ func executeWhoamiCmd(ctx context.Context, projectRoot string, args ...string) (
 	if projectRoot != "" {
 		cli.SetContext(cmd, cli.ContextForProjectRoot(projectRoot))
 	}
+	if args == nil {
+		// A nil argument slice makes Cobra fall back to os.Args, which contains
+		// the test runner flags when the command runs inside a test binary.
+		args = []string{}
+	}
 	cmd.SetArgs(args)
 	err := cmd.Execute()
 	return buf.String(), err

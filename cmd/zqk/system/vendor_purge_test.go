@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zqk-os/zqk/pkg/cleanup"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -59,6 +60,7 @@ func TestVendorPurgeCmd_DryRunListsPreservedAndCandidates(t *testing.T) {
 	home := seedVendorPurgeCursorHome(t)
 
 	cmd := NewVendorPurgeCmd()
+	cli.SetContext(cmd, cli.ContextForProjectRoot(t.TempDir()))
 	out := bytes.NewBuffer(nil)
 	// WriteOutput uses logging.GetCommandOutputWriter(ctx), not SetOut alone.
 	cmd.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), out))
@@ -165,6 +167,7 @@ func TestVendorPurgeCmd_UnknownVendorFailClosed(t *testing.T) {
 	// Acceptance: CRIT negative boundary — unknown --vendor fails closed (G15 tag in tests only).
 
 	cmd := NewVendorPurgeCmd()
+	cli.SetContext(cmd, cli.ContextForProjectRoot(t.TempDir()))
 	cmd.SetArgs([]string{
 		"--dry-run",
 		"--vendor", "not-a-real-vendor",
@@ -181,7 +184,12 @@ func TestVendorPurgeCmd_LivePurgeRequiresConfirm(t *testing.T) {
 	t.Parallel()
 	// Acceptance: CRIT negative boundary — live purge without --confirm fails closed (G15 tag in tests only).
 
+	// Bind storage initialization to a temporary project so it does not write
+	// into the linked main checkout's protected .zqk state.
+	projectRoot := t.TempDir()
+
 	cmd := NewVendorPurgeCmd()
+	cli.SetContext(cmd, cli.ContextForProjectRoot(projectRoot))
 	cmd.SetArgs([]string{
 		"--dry-run=false",
 		"--home", t.TempDir(),
@@ -191,6 +199,7 @@ func TestVendorPurgeCmd_LivePurgeRequiresConfirm(t *testing.T) {
 	assert.Contains(t, err.Error(), errVendorPurgeConfirmRequired)
 
 	cmd = NewVendorPurgeCmd()
+	cli.SetContext(cmd, cli.ContextForProjectRoot(projectRoot))
 	cmd.SetArgs([]string{
 		"--execute",
 		"--home", t.TempDir(),
@@ -217,6 +226,9 @@ func TestVendorPurgeCmd_LiveExecuteMutatesAfterConfirm(t *testing.T) {
 	t.Cleanup(func() { cleanup.SetScrubPath(nil) })
 
 	cmd := NewVendorPurgeCmd()
+	// Bind storage initialization to a temporary project so it does not write
+	// into the linked main checkout's protected .zqk state.
+	cli.SetContext(cmd, cli.ContextForProjectRoot(t.TempDir()))
 	out := bytes.NewBuffer(nil)
 	cmd.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), out))
 	cmd.SetOut(out)
@@ -245,6 +257,7 @@ func TestVendorPurgeCmd_UnsupportedOSScopeFailClosed(t *testing.T) {
 	// Acceptance: CRIT negative boundary — unsupported --os fails closed (G15 tag in tests only).
 
 	cmd := NewVendorPurgeCmd()
+	cli.SetContext(cmd, cli.ContextForProjectRoot(t.TempDir()))
 	cmd.SetArgs([]string{
 		"--dry-run",
 		"--os", "windows",

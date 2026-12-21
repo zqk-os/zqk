@@ -7,9 +7,18 @@ import (
 
 	"github.com/spf13/cobra"
 	systemcmd "github.com/zqk-os/zqk/cmd/zqk/system"
+	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/service"
 )
+
+// bindServiceProject keeps service storage initialization inside a temporary
+// project. In a linked worktree, default root resolution can otherwise point at
+// the main checkout's protected .zqk state.
+func bindServiceProject(cmd *cobra.Command, projectRoot string) *cobra.Command {
+	cli.SetContext(cmd, cli.ContextForProjectRoot(projectRoot))
+	return cmd
+}
 
 func executeCommand(root *cobra.Command, args ...string) (string, error) {
 	buf := new(bytes.Buffer)
@@ -33,7 +42,7 @@ func setupMockServiceManager(mock *service.MockAdapter) func() {
 }
 
 func TestSystemServiceList(t *testing.T) {
-	cmd := systemcmd.NewServiceCmd()
+	cmd := bindServiceProject(systemcmd.NewServiceCmd(), t.TempDir())
 	out, err := executeCommand(cmd, "list")
 	if err != nil {
 		t.Fatalf("expected list to succeed, got error: %v", err)
@@ -57,9 +66,10 @@ func TestSystemServiceMockLifecycle(t *testing.T) {
 
 	cleanup := setupMockServiceManager(mock)
 	defer cleanup()
+	serviceRoot := t.TempDir()
 
 	// 1. Initial status: should be stopped
-	statusCmd := systemcmd.NewServiceCmd()
+	statusCmd := bindServiceProject(systemcmd.NewServiceCmd(), serviceRoot)
 	out, err := executeCommand(statusCmd, "status", "memgraph")
 	if err != nil {
 		t.Fatalf("expected status command to succeed, got: %v", err)
@@ -69,7 +79,7 @@ func TestSystemServiceMockLifecycle(t *testing.T) {
 	}
 
 	// 2. Start service
-	startCmd := systemcmd.NewServiceCmd()
+	startCmd := bindServiceProject(systemcmd.NewServiceCmd(), serviceRoot)
 	out, err = executeCommand(startCmd, "start", "memgraph")
 	if err != nil {
 		t.Fatalf("expected start command to succeed, got: %v", err)
@@ -82,7 +92,7 @@ func TestSystemServiceMockLifecycle(t *testing.T) {
 	}
 
 	// 3. Status after start: should be running
-	statusCmd2 := systemcmd.NewServiceCmd()
+	statusCmd2 := bindServiceProject(systemcmd.NewServiceCmd(), serviceRoot)
 	out, err = executeCommand(statusCmd2, "status", "memgraph")
 	if err != nil {
 		t.Fatalf("expected status command to succeed, got: %v", err)
@@ -92,7 +102,7 @@ func TestSystemServiceMockLifecycle(t *testing.T) {
 	}
 
 	// 4. Stop service
-	stopCmd := systemcmd.NewServiceCmd()
+	stopCmd := bindServiceProject(systemcmd.NewServiceCmd(), serviceRoot)
 	out, err = executeCommand(stopCmd, "stop", "memgraph")
 	if err != nil {
 		t.Fatalf("expected stop command to succeed, got: %v", err)
@@ -105,7 +115,7 @@ func TestSystemServiceMockLifecycle(t *testing.T) {
 	}
 
 	// 5. Status after stop: should be stopped
-	statusCmd3 := systemcmd.NewServiceCmd()
+	statusCmd3 := bindServiceProject(systemcmd.NewServiceCmd(), serviceRoot)
 	out, err = executeCommand(statusCmd3, "status", "memgraph")
 	if err != nil {
 		t.Fatalf("expected status command to succeed, got: %v", err)
@@ -126,7 +136,7 @@ func TestSystemServiceJsonFormatting(t *testing.T) {
 	cleanup := setupMockServiceManager(mock)
 	defer cleanup()
 
-	cmd := systemcmd.NewServiceCmd()
+	cmd := bindServiceProject(systemcmd.NewServiceCmd(), t.TempDir())
 	out, err := executeCommand(cmd, "list", "--format", "json")
 	if err != nil {
 		t.Fatalf("expected list json to succeed, got error: %v", err)
@@ -141,15 +151,17 @@ func TestSystemServiceErrorHandling(t *testing.T) {
 	cleanup := setupMockServiceManager(mock)
 	defer cleanup()
 
+	serviceRoot := t.TempDir()
+
 	// Stop non-existent service
-	stopCmd := systemcmd.NewServiceCmd()
+	stopCmd := bindServiceProject(systemcmd.NewServiceCmd(), serviceRoot)
 	_, err := executeCommand(stopCmd, "stop", "nonexistent-svc")
 	if err == nil {
 		t.Errorf("expected error when stopping non-existent service, got nil")
 	}
 
 	// Status non-existent service should report stopped
-	statusCmd := systemcmd.NewServiceCmd()
+	statusCmd := bindServiceProject(systemcmd.NewServiceCmd(), serviceRoot)
 	out, err := executeCommand(statusCmd, "status", "nonexistent-svc")
 	if err != nil {
 		t.Errorf("expected status for unknown service to succeed with stopped, got: %v", err)

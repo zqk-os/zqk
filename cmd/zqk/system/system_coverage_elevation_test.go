@@ -20,6 +20,11 @@ func executeSystemSubcmd(t *testing.T, cmd *cobra.Command, args ...string) (stri
 	buf := new(bytes.Buffer)
 	cmd.SetOut(buf)
 	cmd.SetErr(buf)
+	if args == nil {
+		// A nil argument slice makes Cobra fall back to os.Args, which contains
+		// the test runner flags when this command runs inside a test binary.
+		args = []string{}
+	}
 	cmd.SetArgs(args)
 	err := cmd.Execute()
 	return buf.String(), err

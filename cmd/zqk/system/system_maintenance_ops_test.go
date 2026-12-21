@@ -30,6 +30,11 @@ func executeCycle12Command(t *testing.T, cmd *cobra.Command, args ...string) (st
 	buf := new(bytes.Buffer)
 	cmd.SetOut(buf)
 	cmd.SetErr(buf)
+	if args == nil {
+		// A nil argument slice makes Cobra fall back to os.Args, which contains
+		// the test runner flags when the command runs inside a test binary.
+		args = []string{}
+	}
 	cmd.SetArgs(args)
 	ctx := cmd.Context()
 	if ctx == nil {
