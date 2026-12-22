@@ -22,6 +22,7 @@ func TestRegistry_BuiltInCatalogAndOrder(t *testing.T) {
 		vendorregistry.VendorContinue,
 		vendorregistry.VendorCursor,
 		vendorregistry.VendorGeneric,
+		vendorregistry.VendorGrokBuild,
 		vendorregistry.VendorRooCode,
 		vendorregistry.VendorWindsurf,
 		vendorregistry.VendorZed,
@@ -67,6 +68,13 @@ func TestRegistry_NormalizeAndAliases(t *testing.T) {
 		{"agent", vendorregistry.VendorAntigravity},
 		{" AGENT ", vendorregistry.VendorAntigravity},
 		{"cursor", vendorregistry.VendorCursor},
+		{" CURSOR ", vendorregistry.VendorCursor},
+		{"grok", vendorregistry.VendorGrokBuild},
+		{"GROK", vendorregistry.VendorGrokBuild},
+		{"grok-build", vendorregistry.VendorGrokBuild},
+		{"  Grok-Build  ", vendorregistry.VendorGrokBuild},
+		{"grok_build", vendorregistry.VendorGrokBuild},
+		{"GROK_BUILD", vendorregistry.VendorGrokBuild},
 		{"cline", vendorregistry.VendorCline},
 		{"roo_code", vendorregistry.VendorRooCode},
 		{"roo", vendorregistry.VendorRooCode},
@@ -95,6 +103,9 @@ func TestRegistry_CapabilitiesAndMarkers(t *testing.T) {
 		vendorregistry.VendorClaudeCode:  true,
 		vendorregistry.VendorAntigravity: true,
 		vendorregistry.VendorCursor:      true,
+		vendorregistry.VendorGrokBuild:   true,
+		"grok":                           true,
+		"grok-build":                     true,
 		vendorregistry.VendorGeneric:     true,
 		vendorregistry.VendorCline:       false,
 		vendorregistry.VendorRooCode:     false,
@@ -117,6 +128,9 @@ func TestRegistry_CapabilitiesAndMarkers(t *testing.T) {
 		"claude":                         true,
 		vendorregistry.VendorAntigravity: false,
 		vendorregistry.VendorCursor:      false,
+		vendorregistry.VendorGrokBuild:   false,
+		"grok":                           false,
+		"grok-build":                     false,
 		vendorregistry.VendorGeneric:     false,
 		"unknown_host":                   false,
 		"":                               false,
@@ -150,8 +164,55 @@ func TestRegistry_CapabilitiesAndMarkers(t *testing.T) {
 	if !ok {
 		t.Fatalf("Lookup(cursor) returned ok=false")
 	}
+	if cursor.ID != vendorregistry.VendorCursor {
+		t.Errorf("cursor ID = %q, want %q", cursor.ID, vendorregistry.VendorCursor)
+	}
+	if cursor.DisplayName != "Cursor" {
+		t.Errorf("cursor DisplayName = %q, want %q", cursor.DisplayName, "Cursor")
+	}
+	if !cursor.SupportsPromptProfile {
+		t.Errorf("cursor SupportsPromptProfile = false, want true")
+	}
+	if cursor.SupportsUsageIngest {
+		t.Errorf("cursor SupportsUsageIngest = true, want false")
+	}
 	if !slices.Equal(cursor.ProjectMarkers, []string{".cursor", ".cursorrules", ".ide", ".iderules"}) {
 		t.Errorf("cursor ProjectMarkers = %v", cursor.ProjectMarkers)
+	}
+
+	for _, alias := range []string{"grok", "grok-build", "grok_build", "  Grok-Build "} {
+		grok, found := vendorregistry.Lookup(alias)
+		if !found {
+			t.Fatalf("Lookup(%q) returned ok=false", alias)
+		}
+		if grok.ID != vendorregistry.VendorGrokBuild {
+			t.Errorf("Lookup(%q) ID = %q, want %q", alias, grok.ID, vendorregistry.VendorGrokBuild)
+		}
+		if grok.DisplayName != "Grok Build" {
+			t.Errorf("Lookup(%q) DisplayName = %q, want %q", alias, grok.DisplayName, "Grok Build")
+		}
+		if grok.AdapterVendor != vendorregistry.VendorGrokBuild {
+			t.Errorf("Lookup(%q) AdapterVendor = %q, want %q", alias, grok.AdapterVendor, vendorregistry.VendorGrokBuild)
+		}
+		if !grok.SupportsPromptProfile {
+			t.Errorf("Lookup(%q) SupportsPromptProfile = false, want true", alias)
+		}
+		if grok.SupportsUsageIngest {
+			t.Errorf("Lookup(%q) SupportsUsageIngest = true, want false", alias)
+		}
+		if !slices.Equal(grok.ProjectMarkers, []string{".grok"}) {
+			t.Errorf("Lookup(%q) ProjectMarkers = %v, want [.grok]", alias, grok.ProjectMarkers)
+		}
+	}
+
+	// Verify marker isolation: .cursor identifies Cursor only, .grok identifies Grok Build only.
+	for _, desc := range vendorregistry.List() {
+		if slices.Contains(desc.ProjectMarkers, ".cursor") && desc.ID != vendorregistry.VendorCursor {
+			t.Errorf("unexpected vendor %q claims .cursor marker", desc.ID)
+		}
+		if slices.Contains(desc.ProjectMarkers, ".grok") && desc.ID != vendorregistry.VendorGrokBuild {
+			t.Errorf("unexpected vendor %q claims .grok marker", desc.ID)
+		}
 	}
 }
 
@@ -174,6 +235,9 @@ func TestRegistry_ResolveModelAliasAndAdapterVendors(t *testing.T) {
 		{"agent", "heavy", "pro"},
 		{"generic", "heavy", "inherit"},
 		{"cursor", "fast", "inherit"},
+		{"grok", "fast", "inherit"},
+		{"grok-build", "standard", "inherit"},
+		{"grok_build", "heavy", "inherit"},
 		{"unknown_vendor", "heavy", "inherit"},
 		{"", "fast", "inherit"},
 	}
@@ -196,6 +260,9 @@ func TestRegistry_ResolveModelAliasAndAdapterVendors(t *testing.T) {
 		{"antigravity", []string{"google"}},
 		{"agent", []string{"google"}},
 		{"cursor", []string{"cursor"}},
+		{"grok", []string{"grok_build"}},
+		{"grok-build", []string{"grok_build"}},
+		{"grok_build", []string{"grok_build"}},
 		{"windsurf", []string{"codeium"}},
 		{"codeium", []string{"codeium"}},
 		{"generic", []string{"generic"}},
@@ -372,7 +439,7 @@ func TestRegistry_ConcurrentAccessRaceFree(t *testing.T) {
 					t.Errorf("SupportsPromptProfile(%q) mismatch at iteration %d", vendorID, i)
 					return
 				}
-				if len(reg.List()) < 10 {
+				if len(reg.List()) < 11 {
 					t.Errorf("List() unexpectedly shrunk below built-in count")
 					return
 				}

@@ -17,9 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 96 |
+| Applied | 97 |
 | Still open | 0 |
-| Intentionally deferred | 18 |
+| Intentionally deferred | 17 |
 | Total | 114 |
 
 ## Inventory
@@ -36,7 +36,7 @@ Dispositions:
 | F-ARCH-005 | Consolidate enum micro-packages into domain packages | Intentionally deferred | Moving enum definitions out of legacy micro-packages changes imports in generated and hand-written code throughout the repository. |
 | F-ARCH-006 | Split or quarantine `pkg/community` | Intentionally deferred | Splitting or quarantining `pkg/community` requires a dependency review of its non-test files and their callers. |
 | F-ARCH-007 | Introduce one vendor-capability registry | Applied | Stdlib-only leaf package `pkg/vendorregistry` provides thread-safe `Registry` and immutable `CapabilityDescriptor` copies covering canonical vendor IDs, aliases, model-tier aliases, adapter vendor mappings, prompt/usage capability flags, and env/project markers. `pkg/agentdelivery/host_model_adapter.go`, `pkg/agentprompt/host.go`, and `pkg/swarm/usage_ingest.go` delegate to `pkg/vendorregistry` with backward-compatible APIs (`docs/architecture/ADR_VENDOR_CAPABILITY_REGISTRY.md`). Verified with `go test -race`, `golangci-lint` (0 issues), and `zqk-vet` (`hygiene`, `docs`, `tree_police`: 0 findings). |
-| F-ARCH-008 | Replace `any` fields in `pkg/mcp.Server` with typed interfaces | Intentionally deferred | `pkg/mcp.Server` uses type-erased fields to avoid import cycles. Replacing them with typed interfaces requires restructuring those package dependencies. |
+| F-ARCH-008 | Replace `any` fields in `pkg/mcp.Server` with typed interfaces | Applied | `pkg/mcp/server.go` replaces type-erased `secCtx`, `rootCommand`, `permissionCache`, and `specAccessControl` fields with concrete typed contracts (`*pkgctx.SecurityContext`, `*cobra.Command`, `*PermissionCache`, `*SpecAccessControl`) and synchronized `RLock`/`Lock` accessors with zero import cycles. `pkg/mcp/server_typed_contracts_test.go` enforces the AST static floor (`TestServer_StaticFloor_NoTypeErasedDependencyFields`), `-race` concurrency safety, and fail-closed nil/unauthorized boundaries. Documented in `docs/architecture/ADR_MCP_SERVER_TYPED_INTERFACES.md`. |
 | F-ARCH-009 | Consolidate observer stream schemas and duplicate path helper | Intentionally deferred | `StreamEvent` and `StreamEventRecord` use different field types, including sequence and timestamp types, so merging them changes JSON decoding for stream readers. `StreamObserverEventsPath` is exported and used by workflow and command tests, so removing it changes the package API. |
 | F-ARCH-010 | Align the default persona skill reference and consolidate skill seeds | Applied | `scripts/default_personas/stream_interpreter.yaml` now references `ASK-COMMUNITY-ZQK-EXPERT`, matching `scripts/default_agent_skills/zqk_expert.yaml`. The embedded fallback in `cmd/zqk/system/init_default_agent_seating.go` uses the same ID. The bootstrap archive contains the aligned persona. |
 

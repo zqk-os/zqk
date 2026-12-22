@@ -15,6 +15,7 @@ const (
 	VendorClaudeCode  = "claude_code"
 	VendorAntigravity = "antigravity"
 	VendorCursor      = "cursor"
+	VendorGrokBuild   = "grok_build"
 	VendorCline       = "cline"
 	VendorRooCode     = "roo_code"
 	VendorZed         = "zed"
@@ -76,8 +77,8 @@ func Default() *Registry {
 // canonical vendors, aliases, model-tier mappings, and detection markers.
 func NewRegistry() *Registry {
 	r := &Registry{
-		vendors: make(map[string]CapabilityDescriptor, 10),
-		aliases: make(map[string]string, 20),
+		vendors: make(map[string]CapabilityDescriptor, 11),
+		aliases: make(map[string]string, 24),
 	}
 	for _, desc := range builtinDescriptors() {
 		normalized := normalizeDescriptor(desc)
@@ -135,6 +136,16 @@ func builtinPromptHostDescriptors() []CapabilityDescriptor {
 			SupportsPromptProfile: true,
 			SupportsUsageIngest:   false,
 			ProjectMarkers:        []string{".cursor", ".cursorrules", ".ide", ".iderules"},
+		},
+		{
+			ID:                    VendorGrokBuild,
+			DisplayName:           "Grok Build",
+			Aliases:               []string{"grok-build", "grok"},
+			AdapterVendor:         "grok_build",
+			DefaultModelAlias:     DefaultModelAlias,
+			SupportsPromptProfile: true,
+			SupportsUsageIngest:   false,
+			ProjectMarkers:        []string{".grok"},
 		},
 		{
 			ID:            VendorGeneric,

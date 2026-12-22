@@ -17,6 +17,7 @@ const (
 	HostClaudeCode  = vendorregistry.VendorClaudeCode
 	HostAntigravity = vendorregistry.VendorAntigravity
 	HostCursor      = vendorregistry.VendorCursor
+	HostGrokBuild   = vendorregistry.VendorGrokBuild
 	HostGeneric     = vendorregistry.VendorGeneric
 )
 
@@ -35,7 +36,7 @@ func ValidatePromptHost(explicitHost string) error {
 	if norm == HostAuto || vendorregistry.SupportsPromptProfile(norm) {
 		return nil
 	}
-	return errfmt.Errorf("unsupported --host %q: expected one of claude_code, antigravity, cursor, generic", explicitHost)
+	return errfmt.Errorf("unsupported --host %q: expected one of claude_code, antigravity, cursor, grok_build, generic", explicitHost)
 }
 
 // ResolvePromptHost determines the effective prompt host from an explicit flag value,
@@ -43,7 +44,7 @@ func ValidatePromptHost(explicitHost string) error {
 //
 // Auto-detection selects claude_code when:
 //   - CLAUDECODE or CLAUDE_CODE_ENTRYPOINT is set (outside test runs unless ZQK_TEST_ALLOW_HOST_ENV is set), OR
-//   - projectRoot contains .mcp.json without Antigravity/Cursor markers.
+//   - projectRoot contains .mcp.json without Antigravity/Cursor/Grok Build markers.
 //
 // Otherwise it defaults to antigravity to preserve existing behavior.
 func ResolvePromptHost(explicitHost, projectRoot string) string {
@@ -98,7 +99,7 @@ func hasClaudeCodeProjectMarkerOnly(projectRoot string) bool {
 	if !hasClaudeMarker {
 		return false
 	}
-	for _, otherHost := range []string{HostAntigravity, HostCursor} {
+	for _, otherHost := range []string{HostAntigravity, HostCursor, HostGrokBuild} {
 		desc, found := vendorregistry.Lookup(otherHost)
 		if !found {
 			continue

@@ -26,6 +26,8 @@ const (
 	UsageVendorClaudeCode = vendorregistry.VendorClaudeCode
 	// UsageVendorCursor identifies Cursor host hook attributions.
 	UsageVendorCursor = vendorregistry.VendorCursor
+	// UsageVendorGrokBuild identifies Grok Build host hook attributions.
+	UsageVendorGrokBuild = vendorregistry.VendorGrokBuild
 
 	// UsageScopeMain identifies usage records originating from a host's main session transcript.
 	UsageScopeMain = "main"

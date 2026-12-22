@@ -15,10 +15,13 @@ import (
 
 func TestValidatePromptHost(t *testing.T) {
 	t.Parallel()
-	for _, valid := range []string{"", "claude_code", "claude-code", "CLAUDE_CODE", "antigravity", "generic"} {
+	for _, valid := range []string{"", "claude_code", "claude-code", "CLAUDE_CODE", "antigravity", "cursor", "grok", "grok-build", "grok_build", "GROK_BUILD", "generic"} {
 		require.NoError(t, ValidatePromptHost(valid), "host=%q should be valid", valid)
 	}
-	require.Error(t, ValidatePromptHost("unknown_host"))
+	err := ValidatePromptHost("unknown_host")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cursor")
+	assert.Contains(t, err.Error(), "grok_build")
 }
 
 func TestResolvePromptHost_AutoDetection(t *testing.T) {
@@ -27,6 +30,10 @@ func TestResolvePromptHost_AutoDetection(t *testing.T) {
 		require.NoError(t, fileutil.WriteStandardFile(filepath.Join(root, ".mcp.json"), []byte(`{}`)))
 		assert.Equal(t, HostAntigravity, ResolvePromptHost("antigravity", root))
 		assert.Equal(t, HostClaudeCode, ResolvePromptHost("claude_code", ""))
+		assert.Equal(t, HostCursor, ResolvePromptHost("cursor", root))
+		assert.Equal(t, HostGrokBuild, ResolvePromptHost("grok", root))
+		assert.Equal(t, HostGrokBuild, ResolvePromptHost("grok-build", root))
+		assert.Equal(t, HostGrokBuild, ResolvePromptHost("grok_build", root))
 		assert.Equal(t, HostGeneric, ResolvePromptHost("generic", root))
 	})
 
@@ -47,6 +54,13 @@ func TestResolvePromptHost_AutoDetection(t *testing.T) {
 		root := t.TempDir()
 		require.NoError(t, fileutil.WriteStandardFile(filepath.Join(root, ".mcp.json"), []byte(`{}`)))
 		require.NoError(t, fileutil.MkdirAll(filepath.Join(root, ".cursor"), paths.DirPerm755))
+		assert.Equal(t, HostAntigravity, ResolvePromptHost("", root))
+	})
+
+	t.Run("mcp.json alongside .grok marker stays antigravity", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, fileutil.WriteStandardFile(filepath.Join(root, ".mcp.json"), []byte(`{}`)))
+		require.NoError(t, fileutil.MkdirAll(filepath.Join(root, ".grok"), paths.DirPerm755))
 		assert.Equal(t, HostAntigravity, ResolvePromptHost("", root))
 	})
 
@@ -123,4 +137,37 @@ func TestBuildTaskPrompt_AntigravityPreservesDefaultMandates(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, prompt, "Flywheel (Anti-Idleness Protocol)")
 	assert.Contains(t, prompt, "write_code or write_file")
+}
+
+func TestBuildTaskPrompt_CursorAndGrokBuildProfiles(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+
+	for _, tc := range []struct {
+		rawHost      string
+		expectedHost string
+	}{
+		{"cursor", HostCursor},
+		{"grok", HostGrokBuild},
+		{"grok-build", HostGrokBuild},
+		{"grok_build", HostGrokBuild},
+	} {
+		assert.Equal(t, tc.expectedHost, NormalizePromptHost(tc.rawHost))
+		require.NoError(t, ValidatePromptHost(tc.rawHost))
+		assert.Equal(t, tc.expectedHost, ResolvePromptHost(tc.rawHost, root))
+
+		steps := FormatTaskStepsPromptSectionForHost(nil, WorkClassCoding, tc.rawHost, root)
+		assert.Contains(t, steps, "write_code or write_file")
+
+		prompt, err := BuildTaskPrompt(context.Background(), &mockStorageProvider{}, pkgctx.NewSystemSecurityContext(), root, TaskPromptOptions{
+			TaskTitle:   "Dual IDE profile check",
+			TargetAgent: "PER-COMMUNITY-SOFTWARE-ENGINEER",
+			IncludeTDD:  true,
+			TaskSteps:   steps,
+			Host:        tc.rawHost,
+		})
+		require.NoError(t, err)
+		assert.Contains(t, prompt, "Flywheel (Anti-Idleness Protocol)")
+		assert.Contains(t, prompt, "write_code or write_file")
+	}
 }
