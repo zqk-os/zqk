@@ -8,7 +8,8 @@ import (
 
 // getPoolMetricsRecorder gets a metrics recorder for pool operations.
 // It avoids unsynchronized lazy mutation of p.recorder so concurrent
-// GetConnection/ReturnConnection callers remain race-free under -race.
+// GetConnection/ReturnConnection callers remain race-free under -race,
+// resolving the process-wide bounded default recorder dynamically when nil.
 func (p *BasePool) getPoolMetricsRecorder() observability.Recorder {
 	p.mu.RLock()
 	rec := p.recorder
@@ -16,7 +17,7 @@ func (p *BasePool) getPoolMetricsRecorder() observability.Recorder {
 	if recorder, ok := rec.(observability.Recorder); ok && recorder != nil {
 		return recorder
 	}
-	return observability.GetNoOpRecorder()
+	return observability.GetDefaultRecorder("graph_pool")
 }
 
 // buildPoolWaitMetric builds a metric for pool wait operations

@@ -5,10 +5,11 @@ import (
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/router"
+	"github.com/zqk-os/zqk/pkg/vendorregistry"
 )
 
 // DefaultModelAlias is the universal fallback model alias when no host-specific mapping applies.
-const DefaultModelAlias = "inherit"
+const DefaultModelAlias = vendorregistry.DefaultModelAlias
 
 // HostModelAdapter maps vendor-neutral router.ModelTier values to host-specific model aliases.
 // Vendor-specific model names are intentionally isolated in this thin adapter layer, keeping
@@ -66,32 +67,26 @@ type HostModelAdapterRegistry struct {
 	adapters map[string]HostModelAdapter
 }
 
-// NewHostModelAdapterRegistry constructs a registry pre-populated with built-in host adapters.
+// NewHostModelAdapterRegistry constructs a registry pre-populated with built-in host adapters
+// derived from the canonical vendorregistry descriptors.
 func NewHostModelAdapterRegistry() *HostModelAdapterRegistry {
 	reg := &HostModelAdapterRegistry{
 		adapters: make(map[string]HostModelAdapter),
 	}
-	reg.Register(NewStaticHostModelAdapter("claude_code", map[router.ModelTier]string{
-		router.TierFast:     "haiku",
-		router.TierStandard: "sonnet",
-		router.TierHeavy:    "opus",
-		router.TierLocal:    DefaultModelAlias,
-		router.TierInherit:  DefaultModelAlias,
-	}, DefaultModelAlias))
-	reg.Register(NewStaticHostModelAdapter("antigravity", map[router.ModelTier]string{
-		router.TierFast:     "flash",
-		router.TierStandard: DefaultModelAlias,
-		router.TierHeavy:    "pro",
-		router.TierLocal:    DefaultModelAlias,
-		router.TierInherit:  DefaultModelAlias,
-	}, DefaultModelAlias))
-	reg.Register(NewStaticHostModelAdapter("generic", map[router.ModelTier]string{
-		router.TierFast:     DefaultModelAlias,
-		router.TierStandard: DefaultModelAlias,
-		router.TierHeavy:    DefaultModelAlias,
-		router.TierLocal:    DefaultModelAlias,
-		router.TierInherit:  DefaultModelAlias,
-	}, DefaultModelAlias))
+	for _, desc := range vendorregistry.Default().List() {
+		if len(desc.ModelAliases) == 0 {
+			continue
+		}
+		tierAliases := make(map[router.ModelTier]string, len(desc.ModelAliases))
+		for tier, alias := range desc.ModelAliases {
+			tierAliases[router.ModelTier(tier)] = alias
+		}
+		fallback := desc.DefaultModelAlias
+		if fallback == "" {
+			fallback = DefaultModelAlias
+		}
+		reg.Register(NewStaticHostModelAdapter(desc.ID, tierAliases, fallback))
+	}
 	return reg
 }
 
@@ -127,16 +122,11 @@ func (r *HostModelAdapterRegistry) Resolve(hostVendor string, tier router.ModelT
 
 // NormalizeHostVendor canonicalizes host vendor aliases to registry keys.
 func NormalizeHostVendor(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "claude_code", "claude-code", "claude":
-		return "claude_code"
-	case "antigravity", "agent":
-		return "antigravity"
-	case "", "generic":
-		return "generic"
-	default:
-		return strings.ToLower(strings.TrimSpace(raw))
+	norm := vendorregistry.Normalize(raw)
+	if norm == "" {
+		return vendorregistry.VendorGeneric
 	}
+	return norm
 }
 
 // DefaultHostModelRegistry is the package-level registry of thin host model adapters.

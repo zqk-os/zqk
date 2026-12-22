@@ -657,10 +657,15 @@ func TestContainerPolicy_MountsParsingAndCoercionHelpers(t *testing.T) {
 	assert.True(t, boolConstraint(map[string]any{"k": "true"}, "k"))
 	assert.False(t, boolConstraint(map[string]any{"k": 123}, "k"))
 	assert.Nil(t, stringSliceArg(nil, "k"))
-	assert.Equal(t, []string{"a", "1"}, toStringSlice([]any{"a", nil, "  ", 1}))
+	var typedNil *int
+	assert.Equal(t, []string{"a", "1"}, toStringSlice([]any{"a", nil, typedNil, "<nil>", "  ", 1}))
 	assert.Equal(t, []string{"single"}, toStringSlice("single"))
 	assert.Nil(t, toStringSlice("   "))
 	assert.Nil(t, toStringSlice(42))
+	assert.True(t, containsFold([]string{" GHCR.IO "}, "ghcr.io"))
+	assert.False(t, containsFold([]string{"ghcr.io"}, "quay.io"))
+	assert.True(t, isHexString("0123456789abcdefABCDEF"))
+	assert.False(t, isHexString("0123456789abcdefg"))
 	assert.Nil(t, stringMapArg(nil, "k"))
 	assert.Nil(t, stringMapArg(map[string]any{"k": 42}, "k"))
 }
