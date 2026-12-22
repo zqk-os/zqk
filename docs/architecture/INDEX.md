@@ -36,6 +36,7 @@ Documents governing state transitions, provenance enforcement, and fail-closed v
 Documents governing the Cobra CLI command surface, taxonomy standards, builders, and verb mappings.
 
 - **[CLI Command Taxonomy Standards](./CLI_COMMAND_TAXONOMY_STANDARDS.md)**: Canonical noun-verb command standards, grammar rules, YAML specification inventory, and regression guardrails.
+- **[Modular Decomposition of Oversized `cmd/zqk/` Source Files (`F-CQ-011`)](./ADR_OVERSIZED_CMD_FILE_DECOMPOSITION.md)**: Package-local decomposition of the six oversized `cmd/zqk/` source files under the 1,500-line budget and the `TestCmdFileLineBudget` regression guard.
 - **[Polyglot AST Code Search Architecture & Roadmap (`zqk grep`)](./POLYGLOT_AST_SEARCH_ROADMAP.md)**: In-process trigram and polyglot AST code search engine with strict token budgeting.
 - **[Orphan Verbs Retirement & Canonical Domain Mapping](./ORPHAN_VERBS_RETIREMENT_AND_CANONICAL_DOMAIN_MAPPING.md)**: Ergonomic root shortcuts (`zqk do`, `zqk inspect`, `zqk mutate`) mapped to canonical domain commands (`zqk workflow do`, `zqk object inspect`, etc.).
 - **[Acronym Vocabulary Scheme & Progressive Disclosure](./ACRONYM_VOCABULARY_SCHEME_AND_PROGRESSIVE_DISCLOSURE.md)**: Glossary scheme for technical acronyms (CAS, VDS, DoD, BLI, REQ, CRIT) and cognitive load management.

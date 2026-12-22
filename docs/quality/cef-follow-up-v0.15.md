@@ -17,9 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 96 |
+| Applied | 97 |
 | Still open | 0 |
-| Intentionally deferred | 18 |
+| Intentionally deferred | 17 |
 | Total | 114 |
 
 ## Inventory
@@ -159,7 +159,7 @@ Dispositions:
 | F-CQ-008 | Remove unused symbols | Applied | Unused unexported symbols were removed. Compile-time interface assertions in `pkg/storage/crud_facade_exports.go` and test files were kept as conversions so the interface checks remain. The uncapped unused run on the starting commit reported 179 issues, 142 of them outside test files, and now reports 0. `.golangci.yml` enables unused. |
 | F-CQ-009 | Replace empty error branches and audit nolint directives | Intentionally deferred | Non-test and test Go sources contain 1,677 `nolint` directives. Reviewing each suppression and its justification is a repository-wide audit. |
 | F-CQ-010 | Enable the file utility hygiene gate | Applied | Test files use `pkg/utils/fileutil` for `ReadFile`, `WriteFile`, `Open`, `OpenFile`, and `RemoveAll`. The tests in `pkg/brand` and `pkg/zqkenv` that read or write files moved to external test packages, `brand_test` and `zqkenv_test`, because `pkg/utils/fileutil` imports those packages. `config/gates.yaml` sets `check_fileutil_hygiene: true`, and `make zqk-vet` passes. |
-| F-CQ-011 | Split large files and functions | Intentionally deferred | Splitting large files and functions changes code organization without changing release behavior. |
+| F-CQ-011 | Split large files and functions | Applied | All six remaining oversized non-test `cmd/zqk/` Go source files were decomposed into cohesive same-package companions under 1,250 lines (`cmd/zqk/test/dashboard.go` + `dashboard_views.go`, `cmd/zqk/object/inspect_tui.go` + `inspect_tui_views.go`, `cmd/zqk/new/new.go` + `new_helpers.go`, `cmd/zqk/system/init_impl.go` + `init_helpers.go`, `cmd/zqk/workflow/whats_next.go` + `whats_next_render.go`, and `cmd/zqk/agent/orchestrate_run.go` + `orchestrate_run_helpers.go`), complementing the companion `pkg/` oversized-file decomposition. `cmd/zqk/file_line_budget_test.go` (`TestCmdFileLineBudget`) locks the 1,500-line ceiling across all non-test, non-generated `cmd/zqk/` Go sources with a 1,500/1,501-line negative boundary fixture. Documented in `docs/architecture/ADR_OVERSIZED_CMD_FILE_DECOMPOSITION.md`. |
 | F-CQ-012 | Replace deprecated logger calls | Applied | Calls to the deprecated `logging.GetLogger()` were replaced with `logging.NewEventLogger` using a system context. A search of Go sources finds no remaining `logging.GetLogger()` call. `pkg/logging/context_logger.go` still defines the deprecated function for compatibility. |
 
 ## Inventory: F-TST
