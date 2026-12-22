@@ -2,7 +2,6 @@
 
 **Status**: Accepted  
 **Date**: 2026-12-22  
-**Decision ID**: `DEC-1797919889255490000-ba2da4e3`  
 **Scope**: `pkg/tui`, `cmd/zqk/ui`, CEF `F-ARCH-001`
 
 ---
@@ -20,7 +19,7 @@ Splitting these files and locking down package boundaries had to preserve 100% o
 
 ## Decision
 
-Under `DEC-1797919889255490000-ba2da4e3`, `pkg/tui` is partitioned into cohesive, single-responsibility domain files under the 1,500-line ceiling while enforcing dependency inversion through `pkg/tui.DataPorts`:
+Under this decision, `pkg/tui` is partitioned into cohesive, single-responsibility domain files under the 1,500-line ceiling while enforcing dependency inversion through `pkg/tui.DataPorts`:
 
 1. **Model domain split (`pkg/tui/model.go`: 2,468 -> 783 lines)**:
    - `pkg/tui/model.go` (783 lines): `UIModel` struct, constructors, tab dispatch (`RefreshActiveTab`), stream/object refreshers, `Close()`, and synchronized banner/timer lifecycle.
