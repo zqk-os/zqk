@@ -17,9 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 96 |
+| Applied | 97 |
 | Still open | 0 |
-| Intentionally deferred | 18 |
+| Intentionally deferred | 17 |
 | Total | 114 |
 
 ## Inventory
@@ -176,7 +176,7 @@ Dispositions:
 | F-TST-008 | Replace error-conditioned test skips with failures | Intentionally deferred | Test files contain 924 `t.Skip` calls. Converting error-conditioned skips requires reviewing each skip condition. |
 | F-TST-009 | Enforce coverage thresholds and test error checks | Applied | The coverage rollup in `.github/workflows/ci.yml` passes `-fail-below-threshold` with threshold 85. `.golangci.yml` no longer excludes `_test.go` from errcheck, and unchecked errors in test files are checked or explicitly handled. The `_test.go` exclusion for gosec remains because gosec reports credential fixtures and permission checks in tests; this recommendation asks for errcheck on test files. |
 | F-TST-010 | Remove tests for unused community code | Intentionally deferred | Removing tests for unused community code depends on the `pkg/community` restructuring deferred under F-ARCH-006. |
-| F-TST-011 | Replace sleep-based test synchronization | Intentionally deferred | Test files contain 785 `time.Sleep` calls. Replacing sleep-based synchronization requires changes across concurrency and IPC tests. |
+| F-TST-011 | Replace sleep-based test synchronization | Intentionally deferred | Test files originally contained 785 `time.Sleep` calls across concurrency and IPC tests. Wave 2 progress: reduced `time.Sleep` calls from `122 -> 13` (-89.3%) across `pkg/storage` (82->13), `pkg/graph` (15->0), `pkg/runtime` (9->0), `pkg/orchestration` (9->0), and `pkg/liveness` (7->0), guarded by fail-closed AST budget tests in `pkg/storage/sleep_budget_wave2_test.go` and documented in `docs/architecture/ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE2.md`. Remaining packages are tracked in subsequent waves. |
 
 ## Inventory: F-UX
 

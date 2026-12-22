@@ -30,6 +30,7 @@ Documents governing state transitions, provenance enforcement, and fail-closed v
 - **[Fail-Closed Error Propagation & Transaction Resilience](./FAIL_CLOSED_ERROR_PROPAGATION_AND_TRANSACTION_RESILIENCE.md)**: Fail-closed boundary guarantees across storage, networking, and validation boundaries.
 - **[Fail-Closed Panic Resilience](./FAIL_CLOSED_PANIC_RESILIENCE.md)**: Subprocess and thread isolation preventing daemon crashes and unhandled panic propagation.
 - **[Fail-Closed Test Binary Stubs & MCP PermissionCache Nil-Guard Hardening ADR](./ADR_FAIL_CLOSED_TEST_STUBS.md)**: Fail-closed `cosign` and `docker` test stub contracts (CEF `F-TST-007`), release workflow OIDC identity alignment, and explicit nil `specLoader` guards in `PermissionCache`.
+- **[Deterministic Test Synchronization Wave 2 ADR](./ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE2.md)**: Replaces 109 sleep-based synchronization calls (`122 -> 13`) across `pkg/storage`, `pkg/graph`, `pkg/runtime`, `pkg/orchestration`, and `pkg/liveness` with deterministic channels/tickers/barriers and enforces a fail-closed AST sleep budget guard (CEF `F-TST-011` Wave 2).
 
 ---
 
