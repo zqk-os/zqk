@@ -14,6 +14,7 @@ Documents governing Content-Addressable Storage (CAS), append-only WAL streams, 
 - **[Tiered Storage and Archival Lifecycle](./TIERED_STORAGE_AND_ARCHIVAL_LIFECYCLE.md)**: Three-tier storage hierarchy: hot active CAS, warm index layers, and cold compressed stream archives.
 - **[Storage Write Queue & Observer Governance](./STORAGE_WRITE_QUEUE_OBSERVER_GOVERNANCE.md)**: Non-blocking asynchronous event queues, observer fan-out, and memory hygiene.
 - **[Observer Stream Schema Consolidation & Path Helper Delegation ADR](./ADR_OBSERVER_STREAM_SCHEMA_CONSOLIDATION.md)**: Shared `StreamEventCommon` wire schema, overflow-safe `ToRecord()` conversion, and single-source `paths.ObserverStreamEventsPath` delegation (`F-ARCH-009`).
+- **[Stream Chain Tip Orphan GC & Eviction Sidecar Unlinking ADR](./ADR_STREAM_CHAIN_TIP_ORPHAN_GC.md)**: Single-source `paths.StreamChainTipPathForSegment` mapping, proactive `.tip` unlinking on stream segment eviction/compaction/GC, and fail-closed orphan `.tip` reclamation under `.zqk/state` file budgets.
 - **[Project-Scoped Reverse Reference Index](./PROJECT_SCOPED_REVERSE_REFERENCE_INDEX_AND_THREAD_SAFE_CACHES.md)**: Caching and reverse referencing mechanisms.
 
 ---

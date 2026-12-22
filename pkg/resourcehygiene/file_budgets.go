@@ -164,7 +164,7 @@ func SweepFileBudgetsWithOptions(projectRoot string, opts FileBudgetSweepOptions
 		tel.FilesBefore = filesBefore
 		tel.BytesBefore = bytesBefore
 
-		reclaimedFiles, reclaimedBytes, tempReaped := enforceDirectoryBudget(dirPath, dirKey, pol, now, tempCutoff, opts.DryRun)
+		reclaimedFiles, reclaimedBytes, tempReaped := enforceDirectoryBudget(zqkDir, dirPath, dirKey, pol, now, tempCutoff, opts.DryRun)
 		tel.FilesReclaimed = reclaimedFiles
 		tel.BytesReclaimed = reclaimedBytes
 
@@ -267,7 +267,113 @@ func isProtectedStewardFile(slashPath, name string) bool {
 	return strings.HasSuffix(name, "-summary.json")
 }
 
+type dirBudgetWalkState struct {
+	zqkDir         string
+	dirKey         string
+	pol            FileBudgetPolicy
+	tempCutoff     time.Time
+	ageCutoff      time.Time
+	isStreamsDir   bool
+	dryRun         bool
+	evictable      []dirFileCandidate
+	currentBytes   int64
+	removedPaths   map[string]bool
+	reclaimedFiles int
+	reclaimedBytes int64
+	tempReaped     int
+}
+
+func processBudgetWalkEntry(st *dirBudgetWalkState, path string, d fs.DirEntry, err error) error {
+	if err != nil || d.IsDir() {
+		logging.LogSwallowedError(err)
+		return nil
+	}
+	info, statErr := d.Info()
+	if statErr != nil {
+		logging.LogSwallowedError(statErr)
+		return nil
+	}
+	name := d.Name()
+	slashPath := filepath.ToSlash(path)
+	size := info.Size()
+
+	// 1. Reap orphaned temporary files (e.g., command_metrics.json.tmp)
+	if IsTempFileName(name) {
+		if !info.ModTime().After(st.tempCutoff) {
+			st.reclaimedFiles++
+			st.reclaimedBytes += size
+			st.tempReaped++
+			st.removedPaths[path] = true
+			if !st.dryRun {
+				removeFileBestEffort(path)
+			}
+			return nil
+		}
+		st.currentBytes += size
+		return nil
+	}
+
+	// 1b. For .zqk/state, handle stream_chain_tips sidecars BEFORE isProtectedStewardFile:
+	// reap verified orphaned .tip sidecars past the grace window while failing closed on
+	// live tips, fresh orphans, symlinks, non-.tip files, and unexpected paths.
+	if st.dirKey == paths.StateDir && isUnderStreamChainTipsDir(st.zqkDir, path) {
+		if d.Type().IsRegular() && isOrphanedStreamChainTip(st.zqkDir, path) && !info.ModTime().After(st.tempCutoff) {
+			st.reclaimedFiles++
+			st.reclaimedBytes += size
+			st.removedPaths[path] = true
+			if !st.dryRun {
+				removeFileBestEffort(path)
+			}
+			return nil
+		}
+		st.currentBytes += size
+		return nil
+	}
+
+	if isProtectedStewardFile(slashPath, name) {
+		st.currentBytes += size
+		return nil
+	}
+
+	// 2. Enforce age retention
+	if !st.ageCutoff.IsZero() && info.ModTime().Before(st.ageCutoff) {
+		st.reclaimedFiles++
+		st.reclaimedBytes += size
+		st.removedPaths[path] = true
+		if !st.dryRun {
+			removeFileBestEffort(path)
+			if st.isStreamsDir {
+				unlinkStreamChainTipSidecar(path)
+			}
+		}
+		return nil
+	}
+
+	// 3. Enforce single-file size cap (e.g., logs/log-events-human.log).
+	// Streams use atomic JSONL-aware metric compaction below instead of raw line truncation.
+	if !st.isStreamsDir && st.pol.MaxFileBytes > 0 && size > st.pol.MaxFileBytes && isLogFile(path, name) {
+		freed := truncateFileToTailBudget(path, st.pol.MaxFileBytes, st.dryRun)
+		if freed > 0 {
+			st.reclaimedFiles++
+			st.reclaimedBytes += freed
+			size -= freed
+		}
+	}
+
+	st.currentBytes += size
+	if canEvictForBudget(st.dirKey, st.pol.Policy, name) {
+		st.evictable = append(st.evictable, dirFileCandidate{
+			path:    path,
+			name:    name,
+			size:    size,
+			modTime: info.ModTime(),
+		})
+	}
+	return nil
+}
+
 func enforceDirectoryBudget(
+	zqkDir string,
 	dirPath string,
 	dirKey string,
 	pol FileBudgetPolicy,
@@ -275,113 +381,61 @@ func enforceDirectoryBudget(
 	tempCutoff time.Time,
 	dryRun bool,
 ) (reclaimedFiles int, reclaimedBytes int64, tempReaped int) {
-	var evictable []dirFileCandidate
-	var currentBytes int64
-	removedPaths := make(map[string]bool)
-	isStreamsDir := dirKey == paths.StreamsDir || pol.Policy == PolicyCompactMetricStreams
 	ageCutoff := time.Time{}
 	if pol.MaxAge > 0 {
 		ageCutoff = now.Add(-pol.MaxAge)
 	}
+	st := &dirBudgetWalkState{
+		zqkDir:       zqkDir,
+		dirKey:       dirKey,
+		pol:          pol,
+		tempCutoff:   tempCutoff,
+		ageCutoff:    ageCutoff,
+		isStreamsDir: dirKey == paths.StreamsDir || pol.Policy == PolicyCompactMetricStreams,
+		dryRun:       dryRun,
+		removedPaths: make(map[string]bool),
+	}
 
-	_ = filepath.WalkDir(dirPath, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			logging.LogSwallowedError(err)
-			return nil
-		}
-		info, statErr := d.Info()
-		if statErr != nil {
-			logging.LogSwallowedError(statErr)
-			return nil
-		}
-		name := d.Name()
-		slashPath := filepath.ToSlash(path)
-		size := info.Size()
-
-		// 1. Reap orphaned temporary files (e.g., command_metrics.json.tmp)
-		if IsTempFileName(name) {
-			if !info.ModTime().After(tempCutoff) {
-				reclaimedFiles++
-				reclaimedBytes += size
-				tempReaped++
-				removedPaths[path] = true
-				if !dryRun {
-					_ = fileutil.Remove(path)
-				}
-				return nil
-			}
-			currentBytes += size
-			return nil
-		}
-
-		if isProtectedStewardFile(slashPath, name) {
-			currentBytes += size
-			return nil
-		}
-
-		// 2. Enforce age retention
-		if !ageCutoff.IsZero() && info.ModTime().Before(ageCutoff) {
-			reclaimedFiles++
-			reclaimedBytes += size
-			removedPaths[path] = true
-			if !dryRun {
-				_ = fileutil.Remove(path)
-			}
-			return nil
-		}
-
-		// 3. Enforce single-file size cap (e.g., logs/log-events-human.log).
-		// Streams use atomic JSONL-aware metric compaction below instead of raw line truncation.
-		if !isStreamsDir && pol.MaxFileBytes > 0 && size > pol.MaxFileBytes && isLogFile(path, name) {
-			freed := truncateFileToTailBudget(path, pol.MaxFileBytes, dryRun)
-			if freed > 0 {
-				reclaimedFiles++
-				reclaimedBytes += freed
-				size -= freed
-			}
-		}
-
-		currentBytes += size
-		if canEvictForBudget(dirKey, pol.Policy, name) {
-			evictable = append(evictable, dirFileCandidate{
-				path:    path,
-				name:    name,
-				size:    size,
-				modTime: info.ModTime(),
-			})
-		}
-		return nil
-	})
+	if walkErr := filepath.WalkDir(dirPath, func(path string, d fs.DirEntry, err error) error {
+		return processBudgetWalkEntry(st, path, d, err)
+	}); walkErr != nil {
+		logging.LogSwallowedError(walkErr)
+	}
 
 	// 4. For .zqk/streams, apply size-aware rolling eviction and atomic tail compaction
 	// to compactable metric streams while strictly preserving audit/journal hash chains.
-	if isStreamsDir {
-		if compactRes, compactErr := compactMetricStreams(dirPath, pol.MaxBytes, pol.MaxFileBytes, dryRun, removedPaths); compactErr == nil && compactRes != nil {
-			reclaimedFiles += compactRes.FilesCompacted + compactRes.FilesEvicted
-			reclaimedBytes += compactRes.BytesReclaimed
-			currentBytes -= compactRes.BytesReclaimed
+	if st.isStreamsDir {
+		if compactRes, compactErr := compactMetricStreams(dirPath, pol.MaxBytes, pol.MaxFileBytes, dryRun, st.removedPaths); compactErr == nil && compactRes != nil {
+			st.reclaimedFiles += compactRes.FilesCompacted + compactRes.FilesEvicted
+			st.reclaimedBytes += compactRes.BytesReclaimed
+			st.currentBytes -= compactRes.BytesReclaimed
+		} else if compactErr != nil {
+			logging.LogSwallowedError(compactErr)
 		}
 	}
 
 	// 5. If directory still exceeds MaxBytes, evict oldest evictable files until within budget.
-	if pol.MaxBytes > 0 && currentBytes > pol.MaxBytes && len(evictable) > 0 {
-		sort.Slice(evictable, func(i, j int) bool {
-			return evictable[i].modTime.Before(evictable[j].modTime)
+	if pol.MaxBytes > 0 && st.currentBytes > pol.MaxBytes && len(st.evictable) > 0 {
+		sort.Slice(st.evictable, func(i, j int) bool {
+			return st.evictable[i].modTime.Before(st.evictable[j].modTime)
 		})
-		for _, cand := range evictable {
-			if currentBytes <= pol.MaxBytes {
+		for _, cand := range st.evictable {
+			if st.currentBytes <= pol.MaxBytes {
 				break
 			}
-			reclaimedFiles++
-			reclaimedBytes += cand.size
-			currentBytes -= cand.size
+			st.reclaimedFiles++
+			st.reclaimedBytes += cand.size
+			st.currentBytes -= cand.size
 			if !dryRun {
-				_ = fileutil.Remove(cand.path)
+				removeFileBestEffort(cand.path)
+				if st.isStreamsDir {
+					unlinkStreamChainTipSidecar(cand.path)
+				}
 			}
 		}
 	}
 
-	return reclaimedFiles, reclaimedBytes, tempReaped
+	return st.reclaimedFiles, st.reclaimedBytes, st.tempReaped
 }
 
 func canEvictForBudget(dirKey, policy, name string) bool {
