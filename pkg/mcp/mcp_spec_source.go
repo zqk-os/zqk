@@ -38,7 +38,7 @@ func selectStoredMCPSpec(
 		return selection, nil
 	}
 
-	secCtx, _ := server.secCtx.(*pkgctx.SecurityContext)
+	secCtx := server.GetSecurityContext()
 	if secCtx == nil {
 		secCtx = pkgctx.NewSystemSecurityContext()
 	}
