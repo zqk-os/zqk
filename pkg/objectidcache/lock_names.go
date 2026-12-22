@@ -9,6 +9,7 @@ const (
 	LockNameObjectIDCacheBuildGetCountLoaded    = "object_id_cache_build_get_count_loaded"
 	LockNameObjectIDCacheBuildVerify            = "object_id_cache_build_verify"
 	LockNameObjectIDCacheBulkInvalidate         = "object_id_cache_bulk_invalidate"
+	LockNameObjectIDCacheClear                  = "object_id_cache_clear"
 	LockNameObjectIDCacheClearInMemory          = "object_id_cache_clear_in_memory"
 	LockNameObjectIDCacheCountKind              = "object_id_cache_count_kind"
 	LockNameObjectIDCacheEnsureReady            = "object_id_cache_ensure_ready"
@@ -21,6 +22,7 @@ const (
 	LockNameObjectIDCacheLoad                   = "object_id_cache_load"
 	LockNameObjectIDCacheSavePrepare            = "object_id_cache_save_prepare"
 	LockNameObjectIDCacheSet                    = "object_id_cache_set"
+	LockNameObjectIDCacheSetMetadata            = "object_id_cache_set_metadata"
 	LockNameObjectIDCacheTryLoadCount           = "object_id_cache_try_load_count"
 	LockNameObjectIDCacheValidateClean          = "object_id_cache_validate_clean"
 )
