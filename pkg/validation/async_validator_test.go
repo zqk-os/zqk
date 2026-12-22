@@ -140,6 +140,11 @@ func TestAsyncValidator_Enqueue_CacheOptimization(t *testing.T) {
 	testRoot := registerZQKTestRootForTest(t)
 
 	validator := NewAsyncValidator(pkgctx.NewSystemContext(), testRoot, 1, 1*time.Second)
+	t.Cleanup(func() {
+		if err := validator.Stop(); err != nil {
+			t.Errorf("failed to stop validator: %v", err)
+		}
+	})
 
 	// Create a test file
 	testFile := filepath.Join(testRoot, "test.yaml")
@@ -194,6 +199,11 @@ func TestAsyncValidator_EnqueueBatch(t *testing.T) {
 	testRoot := registerZQKTestRootForTest(t)
 
 	validator := NewAsyncValidator(pkgctx.NewSystemContext(), testRoot, 0, 1*time.Second)
+	t.Cleanup(func() {
+		if err := validator.Stop(); err != nil {
+			t.Errorf("failed to stop validator: %v", err)
+		}
+	})
 
 	// Create batch of tasks
 	tasks := []ValidationTask{
@@ -749,6 +759,11 @@ func TestAsyncValidator_Enqueue_ProgressChannelFull(t *testing.T) {
 	testRoot := registerZQKTestRootForTest(t)
 
 	validator := NewAsyncValidator(pkgctx.NewSystemContext(), testRoot, 1, 1*time.Second)
+	t.Cleanup(func() {
+		if err := validator.Stop(); err != nil {
+			t.Errorf("failed to stop validator: %v", err)
+		}
+	})
 
 	// Create a test file
 	testFile := filepath.Join(testRoot, "test.yaml")
@@ -933,5 +948,59 @@ func TestAsyncValidator_NoProgressUpdatesDroppedUnderLoad(t *testing.T) {
 		t.Errorf("Expected exactly %d progress updates, but got %d (some updates were dropped!)", numTasks, totalDrained)
 	} else {
 		t.Logf("Successfully received all %d progress updates under channel pressure without drops!", totalDrained)
+	}
+}
+
+// TestAsyncValidator_Stop_DrainsInFlightValidationAndSurvivesPreStartStop verifies that:
+//  1. Calling Stop() before Start() does not disable a subsequent Start() + Stop().
+//  2. Stop() waits for in-flight validation goroutines (validationWg) to exit before returning,
+//     preventing late disk/log writes from racing with t.TempDir() cleanup.
+func TestAsyncValidator_Stop_DrainsInFlightValidationAndSurvivesPreStartStop(t *testing.T) {
+	t.Parallel()
+	testRoot := registerZQKTestRootForTest(t)
+
+	validator := NewAsyncValidator(pkgctx.NewSystemContext(), testRoot, 1, time.Hour)
+	validator.SetTimeouts(2*time.Second, 1*time.Second)
+
+	// Calling Stop() before Start() must be a no-op that does not consume stopOnce.
+	require.NoError(t, validator.Stop())
+
+	testFile := filepath.Join(testRoot, "inflight.yaml")
+	require.NoError(t, fileutil.WriteFile(testFile, []byte("id: INFLIGHT-001\nkind: test_object\n"), paths.FilePerm644))
+
+	startedCh := make(chan struct{})
+	var validationFinished atomic.Bool
+	validator.SetValidationFunc(func(ctx context.Context, objectID, objectKind, filePath string, _ []byte) (*ValidationState, error) {
+		close(startedCh)
+		<-ctx.Done()
+		validationFinished.Store(true)
+		return nil, ctx.Err()
+	})
+
+	require.NoError(t, validator.Start())
+	_ = validator.Enqueue("INFLIGHT-001", "test_object", testFile, 1)
+
+	select {
+	case <-startedCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for in-flight validation to start")
+	}
+
+	require.NoError(t, validator.Stop())
+	require.True(t, validationFinished.Load(), "Stop() must drain in-flight validation goroutines before returning")
+	require.False(t, validator.IsRunning(), "validator must not remain running after Stop()")
+
+	// Progress channel must be closed after Stop() completes (drain any buffered error event first).
+	progressChan := validator.GetProgress()
+	deadline := time.After(time.Second)
+	for {
+		select {
+		case _, ok := <-progressChan:
+			if !ok {
+				return
+			}
+		case <-deadline:
+			t.Fatal("timed out verifying progress channel closure")
+		}
 	}
 }
