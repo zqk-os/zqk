@@ -171,7 +171,9 @@ func CheckDocumentationQuality(root string, cfg *GatesConfig) ([]Finding, error)
 	if err != nil {
 		return findings, err
 	}
-	return append(findings, docFindings...), nil
+	findings = append(findings, docFindings...)
+	findings = append(findings, checkCEFFollowUpSummaryParity(root)...)
+	return findings, nil
 }
 
 func checkPackageREADMECatalogDrift(root string) ([]Finding, error) {
