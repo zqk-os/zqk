@@ -46,6 +46,7 @@ The architecture is built on four core pillars:
 - **[CEF v0.2.0 Diamond Scale Scorecard ADR](./ADR_CEF_V020_DIAMOND_SCALE_SCORECARD.md)**: Publication contract for the post-hardening CEF v0.2.0 Diamond Scale scorecard and baseline delta report.
 - **[Typed Contracts for `pkg/mcp.Server` ADR](./ADR_MCP_SERVER_TYPED_INTERFACES.md)**: Replaces type-erased `any` fields on `pkg/mcp.Server` with concrete typed contracts, synchronized accessors, zero import cycles, and fail-closed boundaries (CEF `F-ARCH-008`).
 - **[Shared Repository & Go AST Scan Cache for `zqk-vet` ADR](./ADR_VET_SHARED_AST_SCAN_CACHE.md)**: Per-run `RepoScanCache` AST/file singleflight sharing, 256-file chunked eviction under the 300 MiB memory limit, and byte-identical `zqk-vet` hygiene parity (`F-PERF-008`).
+- **[Fail-Closed Test Skips Wave 1 ADR](./ADR_FAIL_CLOSED_TEST_SKIPS_WAVE1.md)**: Converts 33 error-conditioned test skips to fail-closed `t.Fatalf` assertions across Wave 1 packages and enforces zero regressions with a `go/ast` guard (`F-TST-008`).
 - **[ZPARQL Portable Result Envelopes & EOS Integrity](./ZPARQL_RESULT_STREAMING_PORTABLE_ENVELOPES.md)**: Header/chunk/trailer streaming envelopes, $O(1)$ backpressure buffers, and fail-closed end-of-stream integrity for `zqk query`.
 - **[ZPARQL Literal Projections](./ZPARQL_LITERAL_PROJECTIONS.md)**: `RETURN` projects string, number, boolean, and null literals, and malformed literal projections fail closed.
 
