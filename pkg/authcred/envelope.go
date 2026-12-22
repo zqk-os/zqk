@@ -239,7 +239,7 @@ func InspectCredentialEnvelopeUnverified(raw string) (CredentialEnvelope, error)
 	if err != nil {
 		return CredentialEnvelope{}, err
 	}
-	payloadBytes, err := base64.RawURLEncoding.DecodeString(payloadB64)
+	payloadBytes, err := base64.RawURLEncoding.Strict().DecodeString(payloadB64)
 	if err != nil {
 		return CredentialEnvelope{}, errfmt.Errorf("invalid payload encoding")
 	}
@@ -360,7 +360,7 @@ func VerifyCredentialEnvelope(raw, projectRoot string) (CredentialEnvelope, erro
 	if err != nil {
 		return CredentialEnvelope{}, fmt.Errorf("credential verification failed: %w: %v", ErrSigningKeyUnavailable, err)
 	}
-	gotSig, err := base64.RawURLEncoding.DecodeString(sigB64)
+	gotSig, err := base64.RawURLEncoding.Strict().DecodeString(sigB64)
 	if err != nil {
 		return CredentialEnvelope{}, fmt.Errorf("credential verification failed: %w (invalid signature encoding)", ErrCredentialSignatureInvalid)
 	}
@@ -369,7 +369,7 @@ func VerifyCredentialEnvelope(raw, projectRoot string) (CredentialEnvelope, erro
 		return CredentialEnvelope{}, fmt.Errorf("credential verification failed: %w (possible tampering or foreign host keystore)", ErrCredentialSignatureInvalid)
 	}
 
-	payloadBytes, err := base64.RawURLEncoding.DecodeString(payloadB64)
+	payloadBytes, err := base64.RawURLEncoding.Strict().DecodeString(payloadB64)
 	if err != nil {
 		return CredentialEnvelope{}, errfmt.Errorf("credential verification failed: invalid payload encoding")
 	}
