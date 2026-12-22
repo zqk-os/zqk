@@ -71,9 +71,13 @@ func TestVerifyPresentedCredential_SessionTokens_GH3128(t *testing.T) {
 		t.Fatal("StartZqkSession returned empty")
 	}
 	completed := StartZqkSession(ctx, projectRoot, "session-completed", pkgctx.SystemAccountID, sp)
-	EndZqkSession(ctx, projectRoot, completed, "completed", pkgctx.SystemAccountID, sp)
+	if err := EndZqkSession(ctx, projectRoot, completed, "completed", pkgctx.SystemAccountID, sp); err != nil {
+		t.Fatalf("end completed session: %v", err)
+	}
 	archived := StartZqkSession(ctx, projectRoot, "session-archived", pkgctx.SystemAccountID, sp)
-	EndZqkSession(ctx, projectRoot, archived, "archived", pkgctx.SystemAccountID, sp)
+	if err := EndZqkSession(ctx, projectRoot, archived, "archived", pkgctx.SystemAccountID, sp); err != nil {
+		t.Fatalf("end archived session: %v", err)
+	}
 	flushSessionIndex(projectRoot)
 
 	t.Setenv(zqkenv.APIKey().Name(), valid)
@@ -110,7 +114,9 @@ func TestVerifyPresentedCredential_SessionTokens_GH3128(t *testing.T) {
 		// The zqk_session schema may reject the revoked field. Revocation of a
 		// session is then represented by ending it, which the completed case covers.
 		t.Logf("revoked field is not stored on zqk_session; checking ended status instead")
-		EndZqkSession(ctx, projectRoot, revoked, "completed", pkgctx.SystemAccountID, sp)
+		if err := EndZqkSession(ctx, projectRoot, revoked, "completed", pkgctx.SystemAccountID, sp); err != nil {
+			t.Fatalf("end revoked session: %v", err)
+		}
 	}
 	flushSessionIndex(projectRoot)
 	t.Setenv(zqkenv.APIKey().Name(), revoked)
@@ -171,9 +177,13 @@ func TestAuthMiddleware_SessionLookupRejectsUnusableSessions_GH3128(t *testing.T
 	ctx := pkgctx.NewSystemContext()
 	valid := StartZqkSession(ctx, projectRoot, "middleware-session", pkgctx.SystemAccountID, sp)
 	completed := StartZqkSession(ctx, projectRoot, "middleware-completed", pkgctx.SystemAccountID, sp)
-	EndZqkSession(ctx, projectRoot, completed, "completed", pkgctx.SystemAccountID, sp)
+	if err := EndZqkSession(ctx, projectRoot, completed, "completed", pkgctx.SystemAccountID, sp); err != nil {
+		t.Fatalf("end completed session: %v", err)
+	}
 	archived := StartZqkSession(ctx, projectRoot, "middleware-archived", pkgctx.SystemAccountID, sp)
-	EndZqkSession(ctx, projectRoot, archived, "archived", pkgctx.SystemAccountID, sp)
+	if err := EndZqkSession(ctx, projectRoot, archived, "archived", pkgctx.SystemAccountID, sp); err != nil {
+		t.Fatalf("end archived session: %v", err)
+	}
 	flushSessionIndex(projectRoot)
 
 	cmd := &cobra.Command{Use: "list"}
@@ -209,7 +219,9 @@ func TestAuthMiddleware_SessionLookupRejectsUnusableSessions_GH3128(t *testing.T
 		}
 	}
 
-	EndZqkSession(ctx, projectRoot, valid, "completed", pkgctx.SystemAccountID, sp)
+	if err := EndZqkSession(ctx, projectRoot, valid, "completed", pkgctx.SystemAccountID, sp); err != nil {
+		t.Fatalf("end session after middleware lookup: %v", err)
+	}
 	flushSessionIndex(projectRoot)
 	t.Setenv(zqkenv.APIKey().Name(), valid)
 	if _, err := resolveSessionAccountID(context.Background(), cmd, projectRoot, valid); err == nil {

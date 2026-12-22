@@ -65,7 +65,9 @@ func TestTouch_RefreshesActivityAfterProvenanceSecondChanges(t *testing.T) {
 			// Cross the second boundary so a caller-supplied updated_at would
 			// differ from the stored value and be rejected as provenance.
 			time.Sleep(1100 * time.Millisecond)
-			Touch(ctx, projectRoot, id, tc.touchTitle, "ACC-SYSTEM", sp)
+			if err := Touch(ctx, projectRoot, id, tc.touchTitle, "ACC-SYSTEM", sp); err != nil {
+				t.Fatalf("Touch returned error: %v", err)
+			}
 
 			after := readProvenanceSession(t, sp, id)
 			afterUpdated, _ := after[objects.FieldKeyUpdatedAt].(string)

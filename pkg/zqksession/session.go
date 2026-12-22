@@ -739,7 +739,9 @@ func TryReuse(
 		if updatedAtValue != EmptyValue {
 			updatedAt, parseErr := time.Parse(time.RFC3339, updatedAtValue)
 			if parseErr == nil && time.Since(updatedAt) > idleTimeout {
-				End(ctx, projectRoot, sessionID, StatusCompleted, accountID, sp)
+				if endErr := End(ctx, projectRoot, sessionID, StatusCompleted, accountID, sp); endErr != nil {
+					logging.LogSwallowedError(fmt.Errorf("end idle zqk_session %s: %w", sessionID, endErr))
+				}
 				clearSessionFileUnderLock(projectRoot)
 				return EmptyValue, false
 			}

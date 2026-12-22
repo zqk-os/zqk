@@ -95,7 +95,9 @@ func runLogin(cmd *cobra.Command, _ []string) error {
 				WritePersistedSessionID(ctx, projectRoot, sessionID, accountID, sp)
 			}
 		} else if zqkenv.AgentID().Get() != EmptyValue || zqkenv.Persona().Get() != EmptyValue || (pkgctx.GetSecurityContext(ctx) != nil && pkgctx.GetSecurityContext(ctx).PersonaID != EmptyValue) {
-			TouchSession(ctx, projectRoot, sessionID, title, accountID, sp)
+			if touchErr := TouchSession(ctx, projectRoot, sessionID, title, accountID, sp); touchErr != nil {
+				return errfmt.Errorf("login could not refresh session identity: %w", touchErr)
+			}
 		}
 		profile := profileHuman
 		if c := cli.GetContext(cmd); c != nil {

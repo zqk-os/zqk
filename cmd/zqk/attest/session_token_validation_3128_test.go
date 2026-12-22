@@ -41,7 +41,9 @@ func TestAttestRecord_SessionTokenValidation_GH3128(t *testing.T) {
 		t.Fatal("StartCLISession returned empty")
 	}
 	ended := zqksession.StartCLISession(ctx, root, "attest-ended-session", pkgctx.SystemAccountID, sp)
-	zqksession.End(ctx, root, ended, zqksession.StatusCompleted, pkgctx.SystemAccountID, sp)
+	if err := zqksession.End(ctx, root, ended, zqksession.StatusCompleted, pkgctx.SystemAccountID, sp); err != nil {
+		t.Fatalf("end session: %v", err)
+	}
 	if q := caspkg.GetListingIndexWriteQueueForProjectRoot(root); q != nil {
 		_ = q.FlushAllWithDeadline(time.Now().Add(5 * time.Second))
 	}
