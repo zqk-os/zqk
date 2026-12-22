@@ -459,11 +459,12 @@ func testObjectIDCacheNegativeAdversarial(t *testing.T) {
 
 	launch("test_adv_metadata_and_clear_mutations", func() {
 		for i := 0; i < iterations; i++ {
-			if i%3 == 0 {
+			switch i % 3 {
+			case 0:
 				zeroCache.SetMetadata(&ObjectIDCacheMetadata{ProjectRoot: rootA, ProcessDir: procA})
-			} else if i%3 == 1 {
+			case 1:
 				zeroCache.SetMetadata(&ObjectIDCacheMetadata{ProjectRoot: rootB, ProcessDir: procB})
-			} else {
+			default:
 				zeroCache.SetMetadata(nil)
 				zeroCache.Clear()
 			}
