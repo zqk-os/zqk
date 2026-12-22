@@ -3,12 +3,16 @@
 
 package shared_accounts
 
-type Status string
+import (
+	domain_kernelenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_kernel"
+)
+
+type Status = domain_kernelenum.AccountStatus
 
 const (
-	StatusActive     Status = "active"
-	StatusConceptual Status = "conceptual"
-	StatusInactive   Status = "inactive"
-	StatusOriginated Status = "originated"
-	StatusSuspended  Status = "suspended"
+	StatusActive     Status = domain_kernelenum.AccountStatusActive
+	StatusConceptual Status = domain_kernelenum.AccountStatusConceptual
+	StatusInactive   Status = domain_kernelenum.AccountStatusInactive
+	StatusOriginated Status = domain_kernelenum.AccountStatusOriginated
+	StatusSuspended  Status = domain_kernelenum.AccountStatusSuspended
 )
