@@ -51,6 +51,7 @@ The architecture is built on four core pillars:
 - **[Lazy CLI Startup Bootstrap & Mode-Gated Prewarm ADR](./ADR_LAZY_CLI_STARTUP_AND_GATED_PREWARM.md)**: Consolidates `cmd/zqk/app` initialization into an explicit `sync.Once` `EnsureAppBootstrapped()` composition root with one canonical 300 MiB `SetMemoryLimit` and mode-gated background prewarm (`F-PERF-005`).
 - **[ZPARQL Portable Result Envelopes & EOS Integrity](./ZPARQL_RESULT_STREAMING_PORTABLE_ENVELOPES.md)**: Header/chunk/trailer streaming envelopes, $O(1)$ backpressure buffers, and fail-closed end-of-stream integrity for `zqk query`.
 - **[ZPARQL Literal Projections](./ZPARQL_LITERAL_PROJECTIONS.md)**: `RETURN` projects string, number, boolean, and null literals, and malformed literal projections fail closed.
+- **[Append-Only Delta Log for CLI Command Metrics Store ADR](./ADR_METRICS_STORE_DELTA_LOG.md)**: Sibling append-only JSONL delta log (`.deltas.jsonl`), bounded automatic compaction (64 records / 64 KiB), striped and cross-process file locking, copy-on-write reads, and crash-resilient replay for `pkg/cli.FileMetricsStore` (`F-PERF-004`).
 
 ---
 

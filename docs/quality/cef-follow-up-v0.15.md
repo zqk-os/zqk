@@ -17,11 +17,11 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 99 |
+| Applied | 100 |
 | Still open | 0 |
-| Intentionally deferred | 15 |
-| Applied | 99 |
-| Intentionally deferred | 15 |
+| Intentionally deferred | 14 |
+| Applied | 100 |
+| Intentionally deferred | 14 |
 | Total | 114 |
 
 ## Inventory
@@ -134,11 +134,11 @@ Dispositions:
 | F-PERF-001 | Skip reverse-reference index writes when unchanged | Applied | CLI exit in `cmd/zqk/app/root.go` calls `storage.FlushPendingReverseReferenceIndexPersist`, which saves only when a debounced write is pending and waits for an in-flight save. Read-only commands do not rewrite the reverse-reference index. |
 | F-PERF-002 | Use the CAS blob cache and reduce read locking | Applied | `pkg/storage/filecas/content_addressable_storage_crud.go` returns the cached blob after reading the file and verifying its content hash, which avoids the YAML unmarshal and remarshal on cache hits while preserving tamper detection. `IDIndex.GetHash` in `content_addressable_storage_index.go` uses a read lock. |
 | F-PERF-003 | Amortize observer stream pruning | Applied | `pkg/observer/stream_tee.go` prunes only after the event count exceeds `maxEvents` plus 20 percent, so pruning is amortized across later batches. |
-| F-PERF-004 | Avoid rewriting command metrics on every invocation | Intentionally deferred | `RecordCommandExecution` still rewrites the daily aggregate file. Replacing it with append-only delta records changes the metrics file format read by timeout calculation and reporting. Cross-process locking for those writes is implemented under F-OBS-007. |
-| F-PERF-005 | Reduce CLI startup imports and initialization | Applied | `cmd/zqk/app/startup_bootstrap.go` consolidates scattered `root.go` `init()` blocks into `EnsureAppBootstrapped()` (`sync.Once`), keeping one minimal `init()` with the sole 300 MiB `debug.SetMemoryLimit`. `pkg/objects/prewarm.go` adds sync `InitializeKindMapperForProjectRoot`, and `cli.OnStorageCreated` gates `PrewarmGlobalsForProjectRoot` via `ShouldPrewarmGlobals` to long-lived daemon/MCP/scheduler/observer/TUI modes. Verified in `cmd/zqk/app/startup_bootstrap_test.go` and `pkg/objects/prewarm_test.go` (`docs/architecture/ADR_LAZY_CLI_STARTUP_AND_GATED_PREWARM.md`). |
+| F-PERF-004 | Avoid rewriting command metrics on every invocation | Applied | `pkg/cli/metrics_store_delta.go` appends JSONL delta records (`O(1)`) with bounded lock-protected compaction (`FileMetricsStore.CompactDeltas`) and transparent fallback readers in `cmd/zqk/reports` and `cmd/zqk/state`; verified by `pkg/cli/metrics_store_delta_test.go` and `docs/architecture/ADR_METRICS_STORE_DELTA_LOG.md`. |
+| F-PERF-005 | Reduce CLI startup imports and initialization | Applied | Consolidated `cmd/zqk/app/root.go` into 1 minimal `init()` + lazy thread-safe `EnsureAppBootstrapped()` (`cmd/zqk/app/startup_bootstrap.go`), extracted sync `objects.InitializeKindMapperForProjectRoot`, and mode-gated async `PrewarmGlobalsForProjectRoot` via `ShouldPrewarmGlobals`; verified by `startup_bootstrap_test.go` and `docs/architecture/ADR_LAZY_CLI_STARTUP_AND_GATED_PREWARM.md`. |
 | F-PERF-006 | Index passive test sweep matching | Applied | `pkg/scheduler/handlers_passive_test_sweeper.go` indexes incomplete test cases by backlog item and criterion and collects matches from those indexes. |
 | F-PERF-007 | Optimize trigram candidate filtering | Applied | `pkg/search/trigram.go` intersects query trigram posting lists starting with the smallest list and keeps only candidates present in each subsequent list. |
-| F-PERF-008 | Reuse repository scans in vet hygiene checks | Applied | `pkg/vet/scan_cache.go` adds thread-safe `RepoScanCache` (`sync.Once` singleflight deduplication for `GoFiles`, `GitFiles`, `ReadFile`, and `(path, mode)`-keyed `ParseGoFile` with `ScanCacheStats`), and `pkg/vet/runner.go` shares one cache across all 13 Go-scanning hygiene check modules (14 check functions) with bounded 256-file chunk eviction keeping peak RSS under 198 MB within the 300 MiB soft memory limit while keeping all 19 exported `Check*` signatures unchanged (`docs/architecture/ADR_VET_SHARED_AST_SCAN_CACHE.md`). Verified with `go test -race ./pkg/vet/...`, `golangci-lint` (0 issues), and 0-finding `zqk-vet --suite all`. |
+| F-PERF-008 | Share repository and Go AST scans across `zqk-vet` hygiene checks | Applied | `pkg/vet/scan_cache.go` provides thread-safe `RepoScanCache` wired across `Runner.runHygiene` checks for single-pass file and Go AST scanning; verified by `pkg/vet/scan_cache_test.go` and `docs/architecture/ADR_VET_SHARED_AST_SCAN_CACHE.md`. |
 | F-PERF-009 | Build reverse-reference maps without per-edge locks | Applied | `pkg/storage/reverse_reference_index.go` builds forward and reverse adjacency maps in local maps with set-based duplicate checks during `BuildFromScan`, then installs both maps under one write lock. |
 | F-PERF-010 | Avoid deep cloning during snapshot checksum calculation | Applied | `pkg/storage/compressed_snapshot_codec.go` marshals snapshot data directly for the checksum and clones it to replace non-finite floats only when direct JSON marshaling fails. Checksum bytes for existing snapshots are unchanged. |
 
