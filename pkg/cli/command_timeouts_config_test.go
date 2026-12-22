@@ -251,3 +251,67 @@ func TestCommandTimeouts_systemAlignAllowsGraphScan(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandTimeouts_planPruneHonorsExplicitTimeoutExemption(t *testing.T) {
+	cfg := loadShippedCommandTimeouts(t)
+
+	const cmd = "zqk plan prune --base origin/main"
+	rule := findMatchingRule(cmd, &cfg)
+	if rule == nil {
+		t.Fatalf("no timeout rule found for %q in config/command_timeouts.yaml", cmd)
+	}
+	if rule.Pattern != "plan prune" {
+		t.Errorf("matched pattern = %q, want %q", rule.Pattern, "plan prune")
+	}
+	to := parseRuleDuration(t, "timeout", rule.Pattern, rule.Timeout)
+	if to < 5*time.Minute {
+		t.Errorf("plan prune timeout = %v, want >= 5m", to)
+	}
+	idle := parseRuleDuration(t, "idle_shutdown_duration", rule.Pattern, rule.IdleShutdownDuration)
+	if idle < 5*time.Minute {
+		t.Errorf("plan prune idle_shutdown_duration = %v, want >= 5m", idle)
+	}
+	if !rule.ChildMaxTimeoutExemptIfExplicit {
+		t.Errorf("plan prune rule must set child_max_timeout_exempt_if_explicit=true")
+	}
+
+	// Verify TimeoutHook enforces child_max_timeout_exempt_if_explicit for both
+	// shipped config/command_timeouts.yaml and built-in fallback (consumer repos).
+	shippedRaw, err := fileutil.ReadFile(filepath.Join("..", "..", "config", paths.CommandTimeoutsConfigFile))
+	if err != nil {
+		t.Fatalf("read shipped command_timeouts.yaml: %v", err)
+	}
+	tmpWithCfg := t.TempDir()
+	if err := fileutil.MkdirAll(filepath.Join(tmpWithCfg, paths.ProjectDataDir), paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir .zqk: %v", err)
+	}
+	if err := fileutil.MkdirAll(filepath.Join(tmpWithCfg, paths.ConfigDir), paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir config: %v", err)
+	}
+	if err := fileutil.WriteFile(filepath.Join(tmpWithCfg, paths.ConfigDir, paths.CommandTimeoutsConfigFile), shippedRaw, paths.FilePerm644); err != nil {
+		t.Fatalf("write command_timeouts.yaml: %v", err)
+	}
+
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv("ZQK_TEST_ROOT", tmpWithCfg)
+	hook := NewTimeoutHook()
+	hook.SetEnabled(true)
+	hook.SetMaxTimeout(30 * time.Minute)
+	norm := hook.normalizeCommand("zqk", []string{"plan", "prune", "--base", "origin/main"})
+
+	if hook.isChildMaxTimeoutExempt(norm, false) {
+		t.Errorf("isChildMaxTimeoutExempt(%q, false) = true, want false when --timeout is not explicit", norm)
+	}
+	if !hook.isChildMaxTimeoutExempt(norm, true) {
+		t.Errorf("isChildMaxTimeoutExempt(%q, true) = false, want true when --timeout is explicit", norm)
+	}
+
+	// Built-in fallback (no config/command_timeouts.yaml present).
+	t.Setenv("ZQK_TEST_ROOT", t.TempDir())
+	if hook.isChildMaxTimeoutExempt(norm, false) {
+		t.Errorf("builtin isChildMaxTimeoutExempt(%q, false) = true, want false", norm)
+	}
+	if !hook.isChildMaxTimeoutExempt(norm, true) {
+		t.Errorf("builtin isChildMaxTimeoutExempt(%q, true) = false, want true", norm)
+	}
+}

@@ -393,10 +393,18 @@ func TestCommunityInit_SeedsStarterGraphAndRetentionJobs(t *testing.T) {
 		t.Fatalf("Failed to change to temp directory: %v", err)
 	}
 
-	cmd := NewInitCmd()
-	cmd.SetArgs([]string{"--force"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("Community init failed: %v", err)
+	if testing.Short() {
+		prepareStarterLifecycleWorkspace(t, tmpDir, false)
+		logger := logging.GetLoggerFromProfile(systemProfileHuman)
+		if _, err := EnsureRetentionJobsInProject(tmpDir, logger, nil); err != nil {
+			t.Fatalf("EnsureRetentionJobsInProject failed: %v", err)
+		}
+	} else {
+		cmd := NewInitCmd()
+		cmd.SetArgs([]string{"--force"})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("Community init failed: %v", err)
+		}
 	}
 
 	// Verify starter organization graph exists (in-process starter graph)

@@ -352,6 +352,13 @@ rules:
     timeout: 5m
     idle_shutdown_duration: 5m
 
+  # Plan prune (plan prune): sweeps merged agent worktrees; allow 5m default and honor
+  # explicit --timeout past the 2m non-zqk parent childMaxTimeout cap when cleaning 10+ worktrees.
+  - pattern: "plan prune"
+    timeout: 5m
+    child_max_timeout_exempt_if_explicit: true
+    idle_shutdown_duration: 5m
+
   # LLM local serving launcher (llm serve): cold model loads can take several minutes.
   - pattern: "llm serve"
     timeout: 10m
