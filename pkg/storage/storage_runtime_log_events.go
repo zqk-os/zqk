@@ -131,7 +131,7 @@ const (
 )
 
 // CAS orphan cleanup queue worker ([caspkg.CASOrphanCleanupQueue]).
-const storageCASOrphanCleanupWirePrefix = "storage_cas_orphan_cleanup" //nolint:gosec
+const storageCASOrphanCleanupWirePrefix = "storage_cas_orphan_cleanup" //nolint:gosec // G101: structured log event prefix constant, not a credential
 
 const (
 	LogEventStorageCASOrphanWakeWorker          = storageCASOrphanCleanupWirePrefix + "_wake_worker"

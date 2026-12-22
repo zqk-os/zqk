@@ -327,7 +327,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 		cmd.Println("Zero auto-fixable issues detected in clean kernel; skipping redundant validation scan.")
 		return nil
 	}
-	runInBackground, _ := cmd.Flags().GetBool("background") //nolint:errcheck
+	runInBackground, _ := cmd.Flags().GetBool("background") //nolint:errcheck // flag registered on command; false default is safe
 
 	// Eradicate "jerky" backpressure when run interactively by the user.
 	// Users want the check to finish fast, not throttle to 1 worker and poll.
@@ -353,7 +353,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 		return runCheckAsyncNonBlocking(cmd, args)
 	}
 
-	cacheOnly, _ := cmd.Flags().GetBool("cache-only") //nolint:errcheck
+	cacheOnly, _ := cmd.Flags().GetBool("cache-only") //nolint:errcheck // flag registered on command; false default is safe
 	if cacheOnly {
 		// Prefer pre-set context (e.g. from tests or callers) so deprecated --sync is not required
 		var ctx *cli.Context
@@ -378,7 +378,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 		if err := validator.Start(); err != nil {
 			return err
 		}
-		defer func() { _ = validator.Stop() }() //nolint:errcheck
+		defer func() { _ = validator.Stop() }() //nolint:errcheck // best-effort validator stop in deferred teardown
 
 		// Trigger background scan if needed (best effort)
 		// For now, we just show cached results. In the future, we could trigger a background job here.

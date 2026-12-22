@@ -10,8 +10,6 @@ import (
 )
 
 // Delete deletes an object
-//
-//nolint:gocyclo
 func (f *FileObjectStorage) authorizeDeleteAndGetKind(ctx context.Context, secCtx *pkgctx.SecurityContext, id string) (string, error) {
 	if !IsCLIOperation(ctx, secCtx) {
 		return "", errfmt.Errorf(ErrMsgDeleteRequiresCLI)
@@ -61,4 +59,3 @@ func (f *FileObjectStorage) Delete(ctx context.Context, secCtx *pkgctx.SecurityC
 
 // deleteImpl is the authoritative erase body (pipeline COMMIT only).
 //
-//nolint:gocyclo

@@ -13,7 +13,7 @@ import (
 // SeatingCredentialsDir is the relative path under project root for seat secrets.
 // Plaintext is local-only (gitignored); CAS stores fingerprints only.
 // TRACK: move to sealed vault when available.
-const SeatingCredentialsDir = "seating/credentials" //nolint:gosec
+const SeatingCredentialsDir = "seating/credentials" //nolint:gosec // G101: relative directory path name, not a hardcoded credential
 
 func sanitizeSeatAccountID(accountID string) (string, error) {
 	trimmed := strings.TrimSpace(accountID)

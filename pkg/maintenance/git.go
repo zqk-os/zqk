@@ -578,7 +578,6 @@ func (s *GitMaintenanceService) getBranchCommitTime(ctx context.Context, branch 
 	return strconv.ParseInt(strings.TrimSpace(out), 10, 64)
 }
 
-//nolint:unparam
 func (s *GitMaintenanceService) getMergedBranches(ctx context.Context, targetBranches []string, logger *logging.EventLogger, cutoff time.Time) map[string]bool {
 	merged := make(map[string]bool)
 

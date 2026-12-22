@@ -740,7 +740,6 @@ func (c *OpenAIClient) SemanticCompare(ctx context.Context, observedDescription 
 	return CompareEmbeddings(ctx, c.GenerateEmbedding, observedDescription, expectedNarrative)
 }
 
-//nolint:unparam
 func optionalFloatEnv(key string) *float64 {
 	s := strings.TrimSpace(os.Getenv(key))
 	if s == "" {

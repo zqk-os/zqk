@@ -27,8 +27,8 @@ func runUpdateAll(cmd *cobra.Command, args []string) error {
 		}
 
 		// Get flags
-		addMissingFields, _ := cmd.Flags().GetBool("add-missing-fields") //nolint:errcheck
-		dryRun, _ := cmd.Flags().GetBool("dry-run")                      //nolint:errcheck
+		addMissingFields, _ := cmd.Flags().GetBool("add-missing-fields") //nolint:errcheck // flag registered on command; false default is safe
+		dryRun, _ := cmd.Flags().GetBool("dry-run")                      //nolint:errcheck // flag registered on command; false default is safe
 
 		// Build updates map from --field flags
 		// For --all, we'll handle append operations per-object in the loop

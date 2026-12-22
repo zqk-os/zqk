@@ -553,8 +553,6 @@ func applyFallbackFormatAndProfile(cmd *cobra.Command, inner *cli.Context) {
 }
 
 // rootPersistentPreRunE is extracted from init to keep cyclomatic complexity in bounds (gocyclo).
-//
-//nolint:gocyclo
 func rootPersistentPreRunE(cmd *cobra.Command, args []string) error {
 	// Platform-independent orphan prevention: exit when MCP server (parent) dies
 	parentDeathWatcherOnce.Do(startParentDeathWatcherIfSet)

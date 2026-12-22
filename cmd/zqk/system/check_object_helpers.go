@@ -196,7 +196,7 @@ func logValidationPhaseStart(checkCtx *CheckObjectContext, phase string) {
 	}
 	verbose := false
 	if checkCtx.Cmd != nil {
-		verbose, _ = checkCtx.Cmd.Flags().GetBool("verbose") //nolint:errcheck
+		verbose, _ = checkCtx.Cmd.Flags().GetBool("verbose") //nolint:errcheck // optional Cobra flag; false default is safe
 	}
 	sysLogger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	when.When(func() bool {

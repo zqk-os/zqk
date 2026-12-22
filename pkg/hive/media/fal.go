@@ -311,7 +311,7 @@ func (v *FalGenerator) executeWithResilience(ctx context.Context, builder api_bu
 				v.cb.RecordFailure()
 				return nil, err
 			}
-			jitter := time.Duration(rand.Intn(1000)) * time.Millisecond //nolint:gosec
+			jitter := time.Duration(rand.Intn(1000)) * time.Millisecond //nolint:gosec // G404: non-cryptographic retry backoff jitter
 			retryTimer := time.NewTimer(backoff + jitter)
 			select {
 			case <-ctx.Done():
@@ -341,7 +341,7 @@ func (v *FalGenerator) executeWithResilience(ctx context.Context, builder api_bu
 				v.cb.RecordFailure()
 				return resp, nil
 			}
-			jitter := time.Duration(rand.Intn(1000)) * time.Millisecond //nolint:gosec
+			jitter := time.Duration(rand.Intn(1000)) * time.Millisecond //nolint:gosec // G404: non-cryptographic retry backoff jitter
 			retryTimer := time.NewTimer(backoff + jitter)
 			select {
 			case <-ctx.Done():

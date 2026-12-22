@@ -33,7 +33,6 @@ func NewUpdateCmd() *cobra.Command {
 	return cmd
 }
 
-//nolint:gocyclo
 func runUpdate(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 		// Check for --all flag

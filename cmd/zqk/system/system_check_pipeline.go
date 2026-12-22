@@ -63,7 +63,6 @@ func (p *systemCheckPipelinePayload) cleanup() {
 	}
 }
 
-//nolint:gocyclo
 func runSystemCheckPipelineWithOutcome(
 	cmd *cobra.Command,
 	ctx *cli.Context,

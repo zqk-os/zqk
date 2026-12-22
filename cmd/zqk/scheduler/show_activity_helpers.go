@@ -53,12 +53,12 @@ func initializeActivityContext(ctx *cli.Context, cmd *cobra.Command) (*ActivityC
 		return nil, err
 	}
 
-	limit, _ := cmd.Flags().GetInt("limit")               //nolint:errcheck
-	jobIDFilter, _ := cmd.Flags().GetString("job-id")     //nolint:errcheck
-	bypassCache, _ := cmd.Flags().GetBool("bypass-cache") //nolint:errcheck
-	compact, _ := cmd.Flags().GetBool("compact")          //nolint:errcheck
+	limit, _ := cmd.Flags().GetInt("limit")               //nolint:errcheck // flag registered on command; zero-value default is safe
+	jobIDFilter, _ := cmd.Flags().GetString("job-id")     //nolint:errcheck // flag registered on command; zero-value default is safe
+	bypassCache, _ := cmd.Flags().GetBool("bypass-cache") //nolint:errcheck // flag registered on command; zero-value default is safe
+	compact, _ := cmd.Flags().GetBool("compact")          //nolint:errcheck // flag registered on command; zero-value default is safe
 
-	sinceStr, _ := cmd.Flags().GetString("since") //nolint:errcheck
+	sinceStr, _ := cmd.Flags().GetString("since") //nolint:errcheck // flag registered on command; zero-value default is safe
 	var sincePtr *time.Time
 	if strings.TrimSpace(sinceStr) != emptyValue {
 		sinceT, err := parseActivitySince(sinceStr, time.Now().UTC())

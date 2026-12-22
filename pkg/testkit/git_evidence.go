@@ -21,7 +21,7 @@ func ProductCommitMentioningBacklog(t testing.TB, root, bliID, relPath string) s
 
 func runGit(t testing.TB, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", args...) //nolint:gosec
+	cmd := exec.Command("git", args...) //nolint:gosec // G204: test harness helper invoking git with controlled arguments
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {

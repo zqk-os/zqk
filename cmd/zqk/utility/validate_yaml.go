@@ -144,7 +144,7 @@ func processSingleYAMLFile(cmd *cobra.Command, file string, ctx *cli.Context, lo
 	if !flags.Quiet {
 		// Output success message for each file
 		msg := fmt.Sprintf("✓ %s is valid\n", file)
-		_ = cli.WriteOutput(cmd, []byte(msg)) //nolint:errcheck
+		_ = cli.WriteOutput(cmd, []byte(msg)) //nolint:errcheck // best-effort per-file validation status output
 	}
 
 	// Register hash if requested
@@ -153,7 +153,7 @@ func processSingleYAMLFile(cmd *cobra.Command, file string, ctx *cli.Context, lo
 			// Don't fail validation if hash registration fails, just warn
 			if !flags.Quiet {
 				warnMsg := fmt.Sprintf("  Warning: failed to register hash for %s: %v\n", file, err)
-				_ = cli.WriteOutput(cmd, []byte(warnMsg)) //nolint:errcheck
+				_ = cli.WriteOutput(cmd, []byte(warnMsg)) //nolint:errcheck // best-effort non-fatal hash registration warning output
 			}
 		} else {
 			result.FixedCount++

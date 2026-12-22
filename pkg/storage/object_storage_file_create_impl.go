@@ -16,7 +16,6 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-//nolint:gocyclo
 func (f *FileObjectStorage) Create(ctx context.Context, secCtx *pkgctx.SecurityContext, obj map[string]any) error {
 	if f.closed.Load() {
 		return ErrStorageClosed

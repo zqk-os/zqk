@@ -136,7 +136,7 @@ func appendEvent(projectRoot string, ev Event) error {
 // ListPending returns unconsumed outbox events (order preserved).
 func ListPending(projectRoot string) ([]Event, error) {
 	path := outboxPath(projectRoot)
-	data, err := fileutil.ReadFile(path) //nolint:gosec
+	data, err := fileutil.ReadFile(path)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
 			return nil, nil
@@ -171,7 +171,7 @@ func MarkConsumed(projectRoot string, ids []string) error {
 		set[id] = struct{}{}
 	}
 	path := outboxPath(projectRoot)
-	data, err := fileutil.ReadFile(path) //nolint:gosec
+	data, err := fileutil.ReadFile(path)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
 			return nil

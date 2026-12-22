@@ -175,7 +175,7 @@ func (sb *ScenarioBuilder) createObjectInLayer(
 					})
 					// Update cache entry
 					if cacheCtx := pkgctx.GetCacheContext(updateCtx); cacheCtx != nil && cacheCtx.FilePath != emptyValue {
-						_ = sb.updateObjectIDCacheSync(updateID, kind, cacheCtx.FilePath) //nolint:errcheck
+						_ = sb.updateObjectIDCacheSync(updateID, kind, cacheCtx.FilePath) //nolint:errcheck // best-effort object ID cache refresh after persistence
 					}
 					return nil // Success
 				}
@@ -439,7 +439,7 @@ func (sb *ScenarioBuilder) processObjectsSequentially(ctx context.Context, state
 						})
 						// Update cache entry
 						if cacheCtx := pkgctx.GetCacheContext(updateCtx); cacheCtx != nil && cacheCtx.FilePath != emptyValue {
-							_ = sb.updateObjectIDCacheSync(updateID, kind, cacheCtx.FilePath) //nolint:errcheck
+							_ = sb.updateObjectIDCacheSync(updateID, kind, cacheCtx.FilePath) //nolint:errcheck // best-effort object ID cache refresh after persistence
 						}
 						continue
 					}

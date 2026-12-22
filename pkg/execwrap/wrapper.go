@@ -12,13 +12,13 @@ import (
 )
 
 func CommandContext(ctx context.Context, name string, arg ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, name, arg...) //nolint:gosec
+	cmd := exec.CommandContext(ctx, name, arg...) //nolint:gosec // G204: thin exec.CommandContext wrapper delegating validated caller arguments
 	ApplyTestBinarySpawnGuard(cmd, name)
 	return cmd
 }
 
 func Command(name string, arg ...string) *exec.Cmd {
-	cmd := exec.Command(name, arg...) //nolint:gosec
+	cmd := exec.Command(name, arg...) //nolint:gosec // G204: thin exec.Command wrapper delegating validated caller arguments
 	ApplyTestBinarySpawnGuard(cmd, name)
 	return cmd
 }
