@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -741,8 +742,11 @@ func TestClientIDUniqueness(t *testing.T) {
 		}
 		clientIDs[clientID] = true
 
-		// Small delay to ensure different timestamps
-		time.Sleep(time.Millisecond)
+		// Advance monotonic wall clock past the previous nanosecond tick deterministically.
+		prevNano := time.Now().UnixNano()
+		for time.Now().UnixNano() == prevNano {
+			runtime.Gosched()
+		}
 	}
 
 	if len(clientIDs) != iterations {

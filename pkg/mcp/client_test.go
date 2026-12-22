@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,19 +15,70 @@ import (
 )
 
 type mockTransport struct {
-	readResp []byte
-	writeReq []byte
+	mu        sync.Mutex
+	readResp  []byte
+	writeReq  []byte
+	written   chan struct{}
+	closed    chan struct{}
+	closeOnce sync.Once
+}
+
+func newMockTransport(readResp []byte) *mockTransport {
+	return &mockTransport{
+		readResp: readResp,
+		written:  make(chan struct{}, 1),
+		closed:   make(chan struct{}),
+	}
+}
+
+func (m *mockTransport) Close() {
+	m.closeOnce.Do(func() {
+		if m.closed != nil {
+			close(m.closed)
+		}
+	})
 }
 
 func (m *mockTransport) ReadMessage(r *bufio.Reader) ([]byte, *MessageFormat, error) {
-	// Block until a write happens to simulate real network delay
-	time.Sleep(10 * time.Millisecond)
+	if len(m.readResp) == 0 {
+		if m.closed != nil {
+			<-m.closed
+		}
+		return nil, nil, io.EOF
+	}
+	if m.written != nil {
+		select {
+		case <-m.written:
+		case <-m.closed:
+			return nil, nil, io.EOF
+		}
+	}
 	return m.readResp, &MessageFormat{IsRawJSON: true}, nil
 }
 
 func (m *mockTransport) WriteMessage(w *bufio.Writer, data []byte, format *MessageFormat) error {
-	m.writeReq = data
+	m.mu.Lock()
+	m.writeReq = append([]byte(nil), data...)
+	m.mu.Unlock()
+	if m.written != nil {
+		select {
+		case m.written <- struct{}{}:
+		default:
+		}
+	}
 	return nil
+}
+
+type writeSignalWriter struct {
+	wrote chan struct{}
+}
+
+func (w writeSignalWriter) Write(p []byte) (int, error) {
+	select {
+	case w.wrote <- struct{}{}:
+	default:
+	}
+	return len(p), nil
 }
 
 func TestClient_CallTool(t *testing.T) {
@@ -45,12 +97,13 @@ func TestClient_CallTool(t *testing.T) {
 	}
 	respBytes, _ := json.Marshal(mockResp)
 
-	transport := &mockTransport{readResp: respBytes}
+	transport := newMockTransport(respBytes)
+	defer transport.Close()
 	in := bytes.NewBuffer(nil)
 	out := bytes.NewBuffer(nil)
 
 	client := NewClient(in, out, transport)
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -68,12 +121,14 @@ func TestClient_CallTool(t *testing.T) {
 func TestClient_DisconnectDeadlock(t *testing.T) {
 	t.Parallel()
 	r, w := io.Pipe()
+	wrote := make(chan struct{}, 1)
 	transport := NewDefaultTransport()
-	client := NewClient(r, io.Discard, transport)
+	client := NewClient(r, writeSignalWriter{wrote: wrote}, transport)
+	defer func() { _ = client.Close() }()
 
 	goroutinelabels.NewGoroutine("test", "pipe_closer").
 		StartSimple(func() {
-			time.Sleep(100 * time.Millisecond)
+			<-wrote
 			_ = w.Close()
 		})
 
@@ -86,19 +141,16 @@ func TestClient_DisconnectDeadlock(t *testing.T) {
 func TestClient_ConcurrentCallTool(t *testing.T) {
 	t.Parallel()
 
-	// Create a mock transport that adds a small delay to WriteMessage to force concurrency overlaps
-	type delayedMockTransport struct {
-		mockTransport
-	}
-	transport := &delayedMockTransport{}
+	transport := newMockTransport(nil)
+	defer transport.Close()
 
 	in := bytes.NewBuffer(nil)
 	out := bytes.NewBuffer(nil)
 
 	client := NewClient(in, out, transport)
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 
 	// Launch multiple goroutines to call the tool concurrently

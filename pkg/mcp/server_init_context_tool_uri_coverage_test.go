@@ -9,6 +9,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -84,15 +85,9 @@ func TestDeep3_SessionDisconnect_Comprehensive(t *testing.T) {
 
 	s.SetCurrentSessionID("session-999")
 	MarkSessionDisconnected(s)
-	for i := 0; i < 50; i++ {
-		if s.GetCurrentSessionID() == "" {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if s.GetCurrentSessionID() != "" {
-		t.Errorf("expected session cleared, got: %s", s.GetCurrentSessionID())
-	}
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		return s.GetCurrentSessionID() == ""
+	})
 }
 
 // 5. MCPSpecApplier comprehensive tests
