@@ -64,6 +64,7 @@ func TestMCPJSON_WorktreePortable_NoOriginPathsAndResolvesViaCommonDir_1509(t *t
 	projectRootEnv := zqkenv.ProjectRoot().Name()
 	mcpConfigEnv := zqkenv.MCPConfigPath().Name()
 	stubScript := "#!/bin/sh\n" +
+		`if [ "$1" = "--version" ]; then echo "stub 0.0.0"; exit 0; fi` + "\n" +
 		"read line1\n" +
 		"read line2\n" +
 		"read line3\n" +
