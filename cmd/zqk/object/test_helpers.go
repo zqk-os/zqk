@@ -123,6 +123,7 @@ func SetupTestEnvironment(t *testing.T) *TestEnvironment {
 
 	// Set ZQK_TEST_ROOT environment variable for test isolation
 	// This ensures the CLI uses test data instead of project data
+	originalTestRoot, hadTestRoot := os.LookupEnv(zqkenv.TestRoot().Name())
 	_ = zqkenv.TestRoot().Set(tmpDir)
 	originalMockGraph := zqkenv.RawMockGraph().Get()
 	originalMockGraphAdmin := zqkenv.AdminMockGraph().Get()
@@ -135,6 +136,11 @@ func SetupTestEnvironment(t *testing.T) *TestEnvironment {
 	_ = zqkenv.RawGraphEnabled().Set("false")
 	_ = zqkenv.AdminGraphEnabled().Set("false")
 	t.Cleanup(func() {
+		if hadTestRoot {
+			_ = zqkenv.TestRoot().Set(originalTestRoot)
+		} else {
+			_ = zqkenv.TestRoot().Unset()
+		}
 		if originalMockGraph != "" {
 			_ = zqkenv.RawMockGraph().Set(originalMockGraph)
 		} else {

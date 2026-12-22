@@ -125,7 +125,7 @@ func TestBootstrapPortableScript(t *testing.T) {
 
 	scriptPath := filepath.Join(moduleRoot, "scripts", "open-core", "verify-bootstrap-portable.sh")
 	if _, err := fileutil.Stat(scriptPath); err != nil {
-		t.Skipf("verify-bootstrap-portable.sh not found at %s", scriptPath)
+		t.Fatalf("verify-bootstrap-portable.sh not found at %s: %v", scriptPath, err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)

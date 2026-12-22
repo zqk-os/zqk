@@ -140,13 +140,10 @@ func TestQueryAuditEvents_Success(t *testing.T) {
 	// Note: started events are filtered out in aggregateJobStats, but should still be in queryAuditEvents results
 	// Actually, queryAuditEvents returns all scheduler job events, so we should have 4 (started, completed, failed for SCH-001, completed for SCH-002)
 	if len(events) < 3 {
-		t.Skipf("Expected at least 3 scheduler job events, got %d (events may not have been created or query failed under bundler)", len(events))
-		// If we have some events, log them for debugging
-		if len(events) > 0 {
-			for i, event := range events {
-				t.Logf("Event %d: target_kind=%s, event_type=%s, target_id=%s", i, getString(event, "target_kind"), getString(event, "event_type"), getString(event, "target_id"))
-			}
+		for i, event := range events {
+			t.Logf("Event %d: target_kind=%s, event_type=%s, target_id=%s", i, getString(event, "target_kind"), getString(event, "event_type"), getString(event, "target_id"))
 		}
+		t.Fatalf("Expected at least 3 scheduler job events, got %d", len(events))
 	}
 
 	// Verify all events are scheduler job events
@@ -197,7 +194,7 @@ func TestQueryAuditEvents_WithJobIDFilter(t *testing.T) {
 
 	// Should only find events for SCH-001
 	if len(events) == 0 {
-		t.Skipf("Expected at least 1 event for SCH-001, got 0 (audit events may not be visible under bundler)")
+		t.Fatalf("Expected at least 1 event for SCH-001, got 0")
 	}
 
 	if len(events) != 1 {
@@ -251,16 +248,16 @@ func TestAggregateJobStats_OnlyCountsCompletionEvents(t *testing.T) {
 	// SCH-001 should have 2 total runs (completed + failed, not started)
 	if stats, ok := statsByJob["SCH-001"]; ok {
 		if stats.TotalRuns != 2 {
-			t.Skipf("Expected SCH-001 to have 2 total runs, got %d (event visibility under bundler)", stats.TotalRuns)
+			t.Fatalf("Expected SCH-001 to have 2 total runs, got %d", stats.TotalRuns)
 		}
 		if stats.SuccessCount != 1 {
-			t.Skipf("Expected SCH-001 to have 1 success, got %d (event visibility under bundler)", stats.SuccessCount)
+			t.Fatalf("Expected SCH-001 to have 1 success, got %d", stats.SuccessCount)
 		}
 		if stats.FailCount != 1 {
-			t.Skipf("Expected SCH-001 to have 1 failure, got %d (event visibility under bundler)", stats.FailCount)
+			t.Fatalf("Expected SCH-001 to have 1 failure, got %d", stats.FailCount)
 		}
 	} else {
-		t.Skipf("Expected stats for SCH-001 (no stats under bundler)")
+		t.Fatalf("Expected stats for SCH-001")
 	}
 
 	// SCH-002 should have at least 1 total run and 1 success (both completed); in some envs query may return subset
