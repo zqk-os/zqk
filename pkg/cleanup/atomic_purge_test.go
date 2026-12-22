@@ -139,6 +139,66 @@ func TestAtomicPurgeChildren_QuiescenceProbeRejectsHotTree(t *testing.T) {
 	assertExists(t, filepath.Join(dir, fileHotBin))
 }
 
+func TestAtomicPurgeChildren_SetPathQuiescerAndEdgeFailClosed(t *testing.T) {
+	// Serial: exercises SetPathQuiescer hook.
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, fileEphemeralLog), []byte(payloadWipe))
+
+	prev := pathQuiescerFn
+	t.Cleanup(func() { SetPathQuiescer(prev) })
+	SetPathQuiescer(func(context.Context, string, time.Duration) (bool, error) {
+		return true, nil
+	})
+
+	if err := AtomicPurgeChildren(context.Background(), dir, nil, time.Millisecond); err != nil {
+		t.Fatalf(msgAtomicPurgeFmt, err)
+	}
+	assertMissing(t, filepath.Join(dir, fileEphemeralLog))
+
+	// Nil catalog in NeverUnlinkChildNames and empty/merged preserve maps.
+	if got := NeverUnlinkChildNames(nil, dir); len(got) != 0 {
+		t.Fatalf("expected empty map for nil catalog, got %v", got)
+	}
+	if got := mergePreserveNames(nil, nil); got != nil {
+		t.Fatalf("expected nil merged map, got %v", got)
+	}
+	merged := mergePreserveNames(map[string]bool{"a": true, "b": false}, map[string]bool{"c": true})
+	if !merged["a"] || merged["b"] || !merged["c"] {
+		t.Fatalf("unexpected merged map: %v", merged)
+	}
+
+	// Nil context + nil pathQuiescerFn with quiet > 0 on missing dir returns nil immediately.
+	SetPathQuiescer(nil)
+	missing := filepath.Join(t.TempDir(), purgeMissingChildName)
+	//nolint:staticcheck // SA1012: explicitly verifying nil-context fallback in AtomicPurgeChildren.
+	if err := AtomicPurgeChildren(nil, missing, nil, time.Millisecond); err != nil {
+		t.Fatalf(msgExpectedNilMissingFmt, err)
+	}
+
+	// Passing a regular file triggers non-NotExist ReadDir error.
+	regFile := filepath.Join(t.TempDir(), fileKeptTxt)
+	mustWrite(t, regFile, []byte(payloadKeep))
+	if err := AtomicPurgeChildren(context.Background(), regFile, nil, 0); err == nil {
+		t.Fatal("expected ReadDir error when target is a regular file")
+	}
+
+	// Read-only dir fails staging directory creation fail-closed.
+	roDir := filepath.Join(t.TempDir(), "readonly")
+	mustMkdir(t, roDir)
+	mustWrite(t, filepath.Join(roDir, fileEphemeralLog), []byte(payloadWipe))
+	if err := fileutil.Chmod(roDir, 0o500); err != nil {
+		t.Fatalf("chmod roDir: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := fileutil.Chmod(roDir, paths.DirPerm755); err != nil {
+			t.Errorf("restore roDir perms: %v", err)
+		}
+	})
+	if err := AtomicPurgeChildren(context.Background(), roDir, nil, 0); err == nil {
+		t.Fatal("expected staging MkdirAll error on read-only dir")
+	}
+}
+
 func mustAtomicPurge(t *testing.T, dir string, preserve map[string]bool) {
 	t.Helper()
 	if err := AtomicPurgeChildren(context.Background(), dir, preserve, 0); err != nil {

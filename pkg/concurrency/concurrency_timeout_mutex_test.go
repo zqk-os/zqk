@@ -124,11 +124,13 @@ func TestCycle134_TimeoutMutex_WaitThresholdAndExtendedHold(t *testing.T) {
 
 	mu.Lock()
 	goroutinelabels.NewGoroutine("cycle134_test", "unlock after delay").StartSimple(func() {
+		// Intentional timing: hold lock past 10ms wait-logging threshold.
 		time.Sleep(15 * time.Millisecond)
 		mu.Unlock()
 	})
 
 	err := WithLockTimeout(&mu, context.Background(), metrics, logger, "delayed_op", func() error {
+		// Intentional timing: hold lock past 100ms extended-hold threshold.
 		time.Sleep(105 * time.Millisecond)
 		return nil
 	})
@@ -148,6 +150,7 @@ func TestCycle134_TimeoutMutex_HoldExceedsTimeoutAndPanic(t *testing.T) {
 	metrics := &cycle134MockMetrics{opsRate: 1000000}
 
 	err := WithLockTimeout(&mu, context.Background(), metrics, logger, "progress_update", func() error {
+		// Intentional timing: exceed 10ms calculated lock timeout while holding lock.
 		time.Sleep(15 * time.Millisecond)
 		return nil
 	})
@@ -182,6 +185,7 @@ func TestCycle134_TimeoutMutex_RLockTimeoutsAndPanics(t *testing.T) {
 
 	rw.Lock()
 	goroutinelabels.NewGoroutine("cycle134_test", "rw unlock after delay").StartSimple(func() {
+		// Intentional timing: hold rw lock past 10ms rlock wait-logging threshold.
 		time.Sleep(15 * time.Millisecond)
 		rw.Unlock()
 	})
@@ -192,6 +196,7 @@ func TestCycle134_TimeoutMutex_RLockTimeoutsAndPanics(t *testing.T) {
 	assert.True(t, logger.hasDebug("RLock acquired after wait"))
 
 	err = WithRLockTimeout(&rw, context.Background(), metrics, logger, "progress_update", func() error {
+		// Intentional timing: exceed 10ms calculated rlock timeout while holding lock.
 		time.Sleep(15 * time.Millisecond)
 		return nil
 	})
@@ -199,6 +204,7 @@ func TestCycle134_TimeoutMutex_RLockTimeoutsAndPanics(t *testing.T) {
 	assert.True(t, logger.hasWarn("Operation exceeded timeout while holding rlock"))
 
 	err = WithRLockTimeout(&rw, context.Background(), metrics, logger, "slow_rop", func() error {
+		// Intentional timing: hold rlock past 100ms extended-hold threshold.
 		time.Sleep(105 * time.Millisecond)
 		return nil
 	})
@@ -288,11 +294,13 @@ func TestCycle134_WaitGroupManager_UncoveredRoutines(t *testing.T) {
 
 func TestCycle134_WaitGroupManager_WaitWithContextSuccess(t *testing.T) {
 	mgr := NewWaitGroupManager()
+	waitStarted := make(chan struct{}, 1)
+	mgr.SetObserver(&testWGObserver{waitCh: waitStarted})
 	mgr.CreateGroup("grp-ctx-succ", "op-succ")
 	mgr.Add("grp-ctx-succ", 1)
 
-	goroutinelabels.NewGoroutine("cycle134_test", "wg done after delay").StartSimple(func() {
-		time.Sleep(10 * time.Millisecond)
+	goroutinelabels.NewGoroutine("cycle134_test", "wg done after wait begins").StartSimple(func() {
+		<-waitStarted
 		mgr.Done("grp-ctx-succ")
 	})
 
@@ -321,14 +329,19 @@ func TestCycle134_WaitCondContext_EdgeBranches(t *testing.T) {
 	require.Error(t, errTimeout)
 
 	ready := false
-	goroutinelabels.NewGoroutine("cycle134_test", "cond broadcast after delay").StartSimple(func() {
-		time.Sleep(15 * time.Millisecond)
+	firstCheck := make(chan struct{})
+	var signalOnce sync.Once
+	goroutinelabels.NewGoroutine("cycle134_test", "cond broadcast after wait enters").StartSimple(func() {
+		<-firstCheck
 		mu.Lock()
 		ready = true
 		cond.Broadcast()
 		mu.Unlock()
 	})
-	errReady := WaitCondContext(context.Background(), cond, &mu, func() bool { return ready })
+	errReady := WaitCondContext(context.Background(), cond, &mu, func() bool {
+		signalOnce.Do(func() { close(firstCheck) })
+		return ready
+	})
 	require.NoError(t, errReady)
 }
 
@@ -360,10 +373,11 @@ func TestCycle134_GoroutineCeiling_SaturationAndDrop(t *testing.T) {
 	started.Wait()
 
 	ceiling := base + 2
-	goroutinelabels.NewGoroutine("cycle134_test", "release workers").StartSimple(func() {
-		time.Sleep(15 * time.Millisecond)
+	// Release blocked workers after WaitUnderGoroutineCeiling has polled at least once above ceiling.
+	releaseTimer := time.AfterFunc(15*time.Millisecond, func() {
 		close(release)
 	})
+	defer releaseTimer.Stop()
 
 	errWait := WaitUnderGoroutineCeiling(ctx, ceiling, 5*time.Millisecond)
 	require.NoError(t, errWait)
@@ -375,17 +389,17 @@ func TestCycle134_InterruptChecker_EdgeCases(t *testing.T) {
 	err := chk.Check(context.Background())
 	require.NoError(t, err)
 
-	time.Sleep(15 * time.Millisecond)
+	chk.lastCheck = time.Now().Add(-20 * time.Millisecond)
 	err = chk.Check(context.Background())
 	require.NoError(t, err)
 
-	time.Sleep(15 * time.Millisecond)
+	chk.lastCheck = time.Now().Add(-20 * time.Millisecond)
 	activeCtx, cancelActive := context.WithCancel(context.Background())
 	err = chk.Check(activeCtx)
 	require.NoError(t, err)
 
 	cancelActive()
-	time.Sleep(15 * time.Millisecond)
+	chk.lastCheck = time.Now().Add(-20 * time.Millisecond)
 	err = chk.Check(activeCtx)
 	require.ErrorIs(t, err, context.Canceled)
 }
@@ -399,13 +413,13 @@ func TestCycle134_Poll_IntervalClampingAndConditionSuccess(t *testing.T) {
 	assert.True(t, ok)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	condCalls := 0
-	goroutinelabels.NewGoroutine("cycle134_test", "cancel poll context").StartSimple(func() {
-		time.Sleep(10 * time.Millisecond)
-		cancel()
-	})
 	okCancel := PollUntil(ctx, 2*time.Millisecond, func() bool {
 		condCalls++
+		if condCalls == 2 {
+			cancel()
+		}
 		return ctx.Err() != nil
 	})
 	assert.True(t, okCancel)
@@ -422,6 +436,7 @@ func TestCycle134_RunInLock_WithLoggerThresholds(t *testing.T) {
 	logger := newCycle134MockLogger()
 
 	err := RunInLockWithLogger(&mu, "long_lock", logger, func() error {
+		// Intentional timing: hold lock past 100ms extended-hold threshold.
 		time.Sleep(105 * time.Millisecond)
 		return nil
 	})
@@ -429,6 +444,7 @@ func TestCycle134_RunInLock_WithLoggerThresholds(t *testing.T) {
 	assert.True(t, logger.hasDebug("Lock held for extended period"))
 
 	err = RunInRLockWithLogger(&rw, "long_rlock", logger, func() error {
+		// Intentional timing: hold rlock past 100ms extended-hold threshold.
 		time.Sleep(105 * time.Millisecond)
 		return nil
 	})
@@ -444,8 +460,15 @@ func TestCycle134_RunWithMaxWait_TimeoutAndCompletion(t *testing.T) {
 	assert.True(t, completed.Load())
 
 	slowCompleted := atomic.Bool{}
+	block := make(chan struct{})
+	done := make(chan struct{})
+	defer func() {
+		close(block)
+		<-done
+	}()
 	RunWithMaxWait(func() {
-		time.Sleep(40 * time.Millisecond)
+		defer close(done)
+		<-block
 		slowCompleted.Store(true)
 	}, 10*time.Millisecond)
 	assert.False(t, slowCompleted.Load())

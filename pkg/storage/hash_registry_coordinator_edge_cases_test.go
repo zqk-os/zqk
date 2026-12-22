@@ -162,8 +162,7 @@ func TestHashRegistry_CoordinatorIntegration_NilStorage(t *testing.T) {
 		t.Fatalf("Save() failed: %v", err)
 	}
 
-	// Wait briefly to ensure callback would have been called if it were going to be
-	// Since callback should NOT be called, we wait briefly and verify it wasn't
+	// Intentional negative-assertion window confirming no async callback fires without storage.
 	time.Sleep(50 * time.Millisecond)
 
 	// Callback should not be called without storage

@@ -17,9 +17,17 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-type errOrchestrator struct{}
+type errOrchestrator struct {
+	called chan struct{}
+}
 
 func (m *errOrchestrator) ProcessIntent(ctx context.Context, intent orchestration.RawIntent) (orchestration.CapabilityRef, error) {
+	if m.called != nil {
+		select {
+		case m.called <- struct{}{}:
+		default:
+		}
+	}
 	return orchestration.CapabilityRef{}, errors.New("process intent failed")
 }
 
@@ -58,7 +66,8 @@ func TestSynthesisService_NonIntentAndErrorPaths(t *testing.T) {
 		t.Fatalf("wal: %v", err)
 	}
 	tck := ticker.NewActivityTicker()
-	svc := NewSynthesisService(wal, &errOrchestrator{}, tck)
+	orch := &errOrchestrator{called: make(chan struct{}, 1)}
+	svc := NewSynthesisService(wal, orch, tck)
 
 	if err := wal.Append(&lifecycle.LifecycleEvent{
 		EventType: "unrelated_noise",
@@ -83,7 +92,11 @@ func TestSynthesisService_NonIntentAndErrorPaths(t *testing.T) {
 	errCh := make(chan error, 1)
 	startServiceRun(errCh, svc, ctx, "non-intent-error-paths")
 
-	time.Sleep(200 * time.Millisecond)
+	select {
+	case <-orch.called:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timeout waiting for error intent to be processed")
+	}
 	cancel()
 
 	select {
@@ -104,16 +117,14 @@ func TestSynthesisService_IdleBackoffThenCancel(t *testing.T) {
 	}
 	svc := NewSynthesisService(wal, &mockOrchestrator{}, nil)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
 	errCh := make(chan error, 1)
 	startServiceRun(errCh, svc, ctx, "idle-backoff-cancel")
 
-	time.Sleep(80 * time.Millisecond)
-	cancel()
-
 	select {
 	case err := <-errCh:
-		if err != nil && !errors.Is(err, context.Canceled) {
+		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("Run: %v", err)
 		}
 	case <-time.After(2 * time.Second):
@@ -128,7 +139,8 @@ func TestSynthesisService_CancelWhileIntentQueued(t *testing.T) {
 	if err != nil {
 		t.Fatalf("wal: %v", err)
 	}
-	blocker := &blockingOrchestrator{started: make(chan struct{}, 8)}
+	workers := synthesisIntentWorkers()
+	blocker := &blockingOrchestrator{started: make(chan struct{}, workers)}
 	svc := NewSynthesisService(wal, blocker, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -148,14 +160,26 @@ func TestSynthesisService_CancelWhileIntentQueued(t *testing.T) {
 	}
 	_ = wal.Sync()
 
-	select {
-	case <-blocker.started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("workers never started ProcessIntent")
+	for i := 0; i < workers; i++ {
+		select {
+		case <-blocker.started:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("worker %d never started ProcessIntent", i)
+		}
 	}
 
-	// Allow replay loop to attempt a blocked send, then cancel to hit ctx.Done branch.
-	time.Sleep(150 * time.Millisecond)
+	// Wait deterministically for the intent channel to saturate, then cancel to hit ctx.Done branch.
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	poll := time.NewTicker(5 * time.Millisecond)
+	defer poll.Stop()
+	for svc.intentCh == nil || len(svc.intentCh) < cap(svc.intentCh) {
+		select {
+		case <-deadline.C:
+			t.Fatal("intent channel did not saturate before timeout")
+		case <-poll.C:
+		}
+	}
 	cancel()
 
 	select {
@@ -177,12 +201,7 @@ func TestSynthesisService_ReplayErrorPath(t *testing.T) {
 	}
 	svc := NewSynthesisService(wal, &mockOrchestrator{}, nil)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	errCh := make(chan error, 1)
-	startServiceRun(errCh, svc, ctx, "replay-error-path")
-
-	// Corrupt the WAL file so ReplayFromCursor fails and hits the error log branch.
+	// Corrupt the WAL file BEFORE starting Run so ReplayFromCursor fails immediately on first tick.
 	walPath := filepath.Join(root, paths.ProjectDataDir, paths.WalDir, "lifecycle_events.wal")
 	if err := fileutil.WriteFile(walPath, []byte("{not-json\n"), paths.FilePerm600); err != nil {
 		dir := filepath.Join(root, paths.ProjectDataDir, paths.WalDir)
@@ -192,12 +211,14 @@ func TestSynthesisService_ReplayErrorPath(t *testing.T) {
 		}
 	}
 
-	time.Sleep(120 * time.Millisecond)
-	cancel()
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	defer cancel()
+	errCh := make(chan error, 1)
+	startServiceRun(errCh, svc, ctx, "replay-error-path")
 
 	select {
 	case err := <-errCh:
-		if err != nil && !errors.Is(err, context.Canceled) {
+		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("Run: %v", err)
 		}
 	case <-time.After(3 * time.Second):
