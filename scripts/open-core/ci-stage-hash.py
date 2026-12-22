@@ -47,6 +47,7 @@ STAGE_INPUTS = {
         ".github/workflows/ci.yml",
         "go.mod",
         "go.sum",
+        "cmd/zqk/callback",
         "pkg/concurrency",
         "pkg/circuitbreaker",
         "pkg/mcp",

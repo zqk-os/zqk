@@ -207,7 +207,7 @@ func TestResourceCache_ConcurrentRetryOnTransientFailure(t *testing.T) {
 		})
 	}
 
-	// Small pause so concurrent callers join the wait on ready channel
+	// Intentional brief settle window so concurrent callers enter GetOrCreate and block on ready before eviction.
 	time.Sleep(20 * time.Millisecond)
 
 	// Release goroutine 0 to fail

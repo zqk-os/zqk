@@ -61,7 +61,7 @@ func TestRun_toleratesMissingFilesDuringWalk(t *testing.T) {
 	// Use real file storage; we pass cache so Count is never called.
 	storageProvider, err := storage.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		t.Skipf("file storage init (e.g. specs): %v", err)
+		t.Fatalf("file storage init: %v", err)
 	}
 	testkit.RegisterStorageTestCleanup(t, tmpDir, storageProvider)
 	registerCongruenceStorageTeardown(t, tmpDir, storageProvider)
@@ -106,7 +106,7 @@ func TestRun_streamBackedDirs_skipsDiskWalk(t *testing.T) {
 
 	storageProvider, err := storage.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		t.Skipf("file storage init: %v", err)
+		t.Fatalf("file storage init: %v", err)
 	}
 	testkit.RegisterStorageTestCleanup(t, tmpDir, storageProvider)
 	registerCongruenceStorageTeardown(t, tmpDir, storageProvider)
@@ -175,7 +175,7 @@ func TestRun_legacyStreamBacked_nestedSubdirs(t *testing.T) {
 
 	storageProvider, err := storage.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		t.Skipf("file storage init: %v", err)
+		t.Fatalf("file storage init: %v", err)
 	}
 	testkit.RegisterStorageTestCleanup(t, tmpDir, storageProvider)
 	registerCongruenceStorageTeardown(t, tmpDir, storageProvider)
@@ -219,7 +219,7 @@ func TestRun_legacyStreamBacked_emptyDir(t *testing.T) {
 
 	storageProvider, err := storage.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		t.Skipf("file storage init: %v", err)
+		t.Fatalf("file storage init: %v", err)
 	}
 	testkit.RegisterStorageTestCleanup(t, tmpDir, storageProvider)
 	registerCongruenceStorageTeardown(t, tmpDir, storageProvider)
@@ -257,7 +257,7 @@ func TestRun_strayUnmappedProcessDir(t *testing.T) {
 
 	storageProvider, err := storage.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		t.Skipf("file storage init: %v", err)
+		t.Fatalf("file storage init: %v", err)
 	}
 	testkit.RegisterStorageTestCleanup(t, tmpDir, storageProvider)
 	registerCongruenceStorageTeardown(t, tmpDir, storageProvider)

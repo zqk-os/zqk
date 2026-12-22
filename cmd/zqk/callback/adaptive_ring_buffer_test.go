@@ -3,6 +3,7 @@ package callback
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 func TestAdaptiveRingBufferQueue_DropOldest(t *testing.T) {
@@ -154,11 +156,10 @@ func TestAdaptiveCircuitBreaker_StateTransitions(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, ErrCircuitBreakerOpen))
 
-	// Wait for recovery timeout
-	time.Sleep(60 * time.Millisecond)
-
-	// Next call probes recovery (transitions to Half-Open)
-	require.NoError(t, cb.AllowRequest())
+	// Wait deterministically for recovery timeout and probe transition to Half-Open.
+	testkit.Eventually(t, time.Second, 5*time.Millisecond, func() bool {
+		return cb.AllowRequest() == nil
+	})
 	assert.Equal(t, StateHalfOpen, cb.State())
 
 	// Subsequent concurrent call while probing is rejected
@@ -174,9 +175,9 @@ func TestAdaptiveCircuitBreaker_StateTransitions(t *testing.T) {
 	// Test canary failure tripping back to Open
 	cb.Trip()
 	assert.Equal(t, StateOpen, cb.State())
-	time.Sleep(60 * time.Millisecond)
-
-	require.NoError(t, cb.AllowRequest())
+	testkit.Eventually(t, time.Second, 5*time.Millisecond, func() bool {
+		return cb.AllowRequest() == nil
+	})
 	assert.Equal(t, StateHalfOpen, cb.State())
 
 	// Probe fails: immediately reverts to Open
@@ -223,8 +224,10 @@ func TestResilientSubscriber_WatermarkBackpressureIntegration(t *testing.T) {
 		})
 	}
 
-	// Give goroutines time to enqueue and hit high watermark
-	time.Sleep(30 * time.Millisecond)
+	// Wait deterministically for goroutines to occupy workers and reach watermark or concurrency cap.
+	testkit.Eventually(t, time.Second, time.Millisecond, func() bool {
+		return resilient.Queue().IsThrottled() || innerCalls.Load() >= 2
+	})
 
 	// An incoming call while throttled must return ErrWatermarkThrottled
 	if resilient.Queue().IsThrottled() {
@@ -243,7 +246,7 @@ func TestResilientSubscriber_DropOldestBurstSkew(t *testing.T) {
 	var processed atomic.Int64
 	inner := NewFuncSubscriber("telemetry_stream", func(ctx context.Context, entry *CallbackEntry) error {
 		processed.Add(1)
-		time.Sleep(5 * time.Millisecond)
+		runtime.Gosched()
 		return nil
 	})
 

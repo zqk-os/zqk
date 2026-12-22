@@ -101,9 +101,6 @@ func TestCASOrphanCleanupQueue_CoordinatorIntegration(t *testing.T) {
 	_, _ = queue.ProcessQueueIfIdle(ctxProc)
 	cancelProc()
 
-	// Callback is emitted via goroutine; allow it to run before polling
-	time.Sleep(50 * time.Millisecond)
-
 	// Wait for batch-complete callback (worker_started may fire first when tests share global queue)
 	ctxTimeout, cancelTimeout := context.WithTimeout(pkgctx.NewSystemContext(), 5*time.Second)
 	defer cancelTimeout()
@@ -311,6 +308,7 @@ func TestCASOrphanCleanupQueue_BatchProcessing(t *testing.T) {
 
 	// Per-test queue has no worker; process synchronously (may need multiple passes if batch size is limited)
 	ctxProc, cancelProc := context.WithTimeout(pkgctx.NewSystemContext(), 5*time.Second)
+	passTicker := time.NewTicker(20 * time.Millisecond)
 	for i := 0; i < 3; i++ {
 		n, _ := queue.ProcessQueueIfIdle(ctxProc)
 		if n == 0 && queue.IsDrained() {
@@ -319,8 +317,12 @@ func TestCASOrphanCleanupQueue_BatchProcessing(t *testing.T) {
 		if queue.IsDrained() {
 			break
 		}
-		time.Sleep(20 * time.Millisecond)
+		select {
+		case <-ctxProc.Done():
+		case <-passTicker.C:
+		}
 	}
+	passTicker.Stop()
 	cancelProc()
 
 	// Wait until files are deleted or queue drained (callback may not fire under parallel load)
@@ -525,10 +527,18 @@ func TestCASOrphanCleanupQueue_CleanupOrphanedDrafts(t *testing.T) {
 
 	// Process batch: if background worker woke up on EnqueueCleanup, wait for queue to drain; otherwise flush idle queue
 	if queue.IsWorkerRunning() {
-		deadline := time.Now().Add(5 * time.Second)
-		for queue.QueueSize() > 0 && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
+		drainTimer := time.NewTimer(5 * time.Second)
+		drainTicker := time.NewTicker(10 * time.Millisecond)
+		for queue.QueueSize() > 0 {
+			select {
+			case <-drainTimer.C:
+				goto drainDone
+			case <-drainTicker.C:
+			}
 		}
+	drainDone:
+		drainTimer.Stop()
+		drainTicker.Stop()
 	} else {
 		ctxProc, cancelProc := context.WithTimeout(ctx, 5*time.Second)
 		_, _ = queue.ProcessQueueIfIdle(ctxProc)
@@ -536,13 +546,21 @@ func TestCASOrphanCleanupQueue_CleanupOrphanedDrafts(t *testing.T) {
 	}
 
 	// Wait for async delete to land (worker may dequeue before unlink finishes)
-	deadlineDel := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadlineDel) {
+	delTimer := time.NewTimer(5 * time.Second)
+	defer delTimer.Stop()
+	delTicker := time.NewTicker(10 * time.Millisecond)
+	defer delTicker.Stop()
+	for {
 		if _, err := fileutil.Stat(orphanFile); fileutil.IsNotExist(err) {
 			return
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-delTimer.C:
+			goto delTimeout
+		case <-delTicker.C:
+		}
 	}
+delTimeout:
 	if _, err := fileutil.Stat(orphanFile); !fileutil.IsNotExist(err) {
 		t.Errorf("Expected draft file to be deleted, stat err: %v", err)
 	}

@@ -243,3 +243,36 @@ func TestConstraintHelpers_EdgeCases(t *testing.T) {
 	_, err = asPositiveInt(struct{}{})
 	assert.Error(t, err)
 }
+
+func TestValidateConstraints_ConsolidatedHelperNegativeBoundaries(t *testing.T) {
+	t.Parallel()
+
+	var typedNil *string
+	// Malformed slice elements (<nil>, typed nil, blank) are ignored while valid items are enforced.
+	err := ValidateConstraints(
+		map[string]any{constraintAllowedRegistries: []any{nil, typedNil, "<nil>", "  ", "ghcr.io"}},
+		map[string]any{argImage: "quay.io/bad/img@sha256:abc"},
+	)
+	require.Error(t, err)
+	var cve *ConstraintViolationError
+	require.ErrorAs(t, err, &cve)
+	assert.Equal(t, "registry", cve.Constraint)
+
+	// Single-string allowed_registries constraint is honored and rejects unlisted registries.
+	err = ValidateConstraints(
+		map[string]any{constraintAllowedRegistries: "ghcr.io"},
+		map[string]any{argImage: "quay.io/bad/img@sha256:abc"},
+	)
+	require.Error(t, err)
+	require.ErrorAs(t, err, &cve)
+	assert.Equal(t, "registry", cve.Constraint)
+
+	// Malformed non-bool privileged flag fails closed to false (no panic on non-string/non-bool).
+	assert.NoError(t, ValidateConstraints(
+		map[string]any{constraintForbidPrivileged: true},
+		map[string]any{argPrivileged: struct{}{}},
+	))
+
+	// Malformed bind_mounts types fail closed without panic.
+	assert.Empty(t, bindMountArgs(map[string]any{argBindMounts: 999}))
+}

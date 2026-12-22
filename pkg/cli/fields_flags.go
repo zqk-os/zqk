@@ -71,6 +71,25 @@ func AddFieldsFlags(cmd *cobra.Command, includeListKinds bool) {
 	cmd.Flags().String(fieldsFlagFormat, fieldsDefaultFormat, fieldsFlagHelpFormat)
 }
 
+// ConfigureKindFieldsCmd applies helpBuilder, registers the standard fields flags,
+// and records the kind-validation annotation on cmd in the canonical order required
+// for help parity (helpBuilder.ApplyToCommand must precede AddFieldsFlags).
+func ConfigureKindFieldsCmd(cmd *cobra.Command, helpBuilder *HelpBuilder, includeListKinds bool, validateKey, validateVal string) {
+	if cmd == nil {
+		return
+	}
+	if helpBuilder != nil {
+		helpBuilder.ApplyToCommand(cmd)
+	}
+	AddFieldsFlags(cmd, includeListKinds)
+	if validateKey != emptyValue {
+		if cmd.Annotations == nil {
+			cmd.Annotations = make(map[string]string)
+		}
+		cmd.Annotations[validateKey] = validateVal
+	}
+}
+
 // ParseFieldsFlags reads fields-related flags from cmd and returns typed FieldsOptions.
 // Use for any command that uses AddFieldsFlags. Skips flags not present on cmd (zero value).
 // Returns an error when a registered flag cannot be read (does not swallow Get* errors).

@@ -135,17 +135,25 @@ func TestWriteSystemObjectAndRegisterHash_ConcurrentWrites(t *testing.T) {
 		t.Fatal("All concurrent writes failed - retry mechanism may not be working")
 	}
 
-	// Wait deterministically for any pending writes to complete
-	// Since writes are synchronous, we can check if hash registry has been updated
+	// Wait deterministically for hash registry to be loadable
 	registryReady := false
-	for start := time.Now(); time.Since(start) < 5*time.Second; time.Sleep(10 * time.Millisecond) {
+	regTimer := time.NewTimer(5 * time.Second)
+	defer regTimer.Stop()
+	regTicker := time.NewTicker(10 * time.Millisecond)
+	defer regTicker.Stop()
+	for !registryReady {
 		hashRegistry := NewHashRegistry(pkgctx.NewSystemContext(), "audit_event", kindDir)
-		if err := hashRegistry.Load(); err != nil {
-			continue
+		if err := hashRegistry.Load(); err == nil {
+			registryReady = true
+			break
 		}
-		registryReady = true
-		break
+		select {
+		case <-regTimer.C:
+			goto regWaitDone
+		case <-regTicker.C:
+		}
 	}
+regWaitDone:
 	if !registryReady {
 		t.Log("Hash registry may not have been updated yet")
 	}
@@ -246,9 +254,7 @@ status: completed
 			storedHash, actualHash)
 	}
 
-	// Wait a bit and verify again (should still match)
-	// This is for timestamp precision, not async operation - small delay is acceptable
-	time.Sleep(50 * time.Millisecond)
+	// Re-read file synchronously and verify hash stability
 	fileContent2, err := fileutil.ReadFile(filePath)
 	if err != nil {
 		t.Fatalf("Failed to read file after delay: %v", err)
@@ -435,10 +441,26 @@ func TestAggregationMetric_HashIntegrity(t *testing.T) {
 		t.Fatalf("Failed to get file path: %v", err)
 	}
 
-	// Hash registry save is synchronous (Save() waits for completion), but we still
-	// need to wait a moment for file system to flush
-	// This is for file system flush, not async operation - small delay is acceptable
-	time.Sleep(100 * time.Millisecond)
+	// Poll deterministically until the file and hash registry entry are observable on disk.
+	flushTimer := time.NewTimer(5 * time.Second)
+	defer flushTimer.Stop()
+	flushTicker := time.NewTicker(10 * time.Millisecond)
+	defer flushTicker.Stop()
+	kindDir := storage.GetKindDir(objects.KindAuditAggregationMetric)
+	for {
+		if _, statErr := fileutil.Stat(filePath); statErr == nil {
+			probe := NewHashRegistry(pkgctx.NewSystemContext(), "audit_aggregation_metric", kindDir)
+			if probe.Load() == nil && probe.GetHash("AAM-001.yaml") != "" {
+				break
+			}
+		}
+		select {
+		case <-flushTimer.C:
+			goto flushWaitDone
+		case <-flushTicker.C:
+		}
+	}
+flushWaitDone:
 
 	// Read file back and calculate hash (what system check does)
 	fileContent, err := fileutil.ReadFile(filePath)
@@ -451,9 +473,6 @@ func TestAggregationMetric_HashIntegrity(t *testing.T) {
 	// Load hash registry to get the stored hash
 	// For CAS objects, hash registry uses ID-based filename as key, not hash-based filename
 	// The hash registry is stored in the kind directory (metrics/), not in bucket subdirectories
-	// Get the kind directory from the process directory
-	kindDir := storage.GetKindDir(objects.KindAuditAggregationMetric)
-
 	hashRegistry := NewHashRegistry(pkgctx.NewSystemContext(), "audit_aggregation_metric", kindDir)
 	if err := hashRegistry.Load(); err != nil {
 		t.Fatalf("Failed to load hash registry: %v", err)
@@ -503,11 +522,7 @@ event_type: scheduler_job_started
 		t.Fatalf("Step 1 failed: Failed to create system object: %v", err)
 	}
 
-	// Step 2: Wait a moment (simulating time passing)
-	// This is for timestamp precision, not async operation - small delay is acceptable
-	time.Sleep(50 * time.Millisecond)
-
-	// Step 3: System check reads file and verifies hash (simulating integrity validation)
+	// Step 2: System check reads file and verifies hash (simulating integrity validation)
 	fileContent, err := fileutil.ReadFile(filePath)
 	if err != nil {
 		t.Fatalf("Step 3 failed: Failed to read file: %v", err)

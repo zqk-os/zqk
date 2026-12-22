@@ -730,12 +730,24 @@ func TestAsyncCacheValidationStrategy_DirectoryChange(t *testing.T) {
 		t.Fatalf("failed to create new test file: %v", err)
 	}
 
-	// Wait for scanner to detect change and rescan
-	time.Sleep(200 * time.Millisecond)
-
-	// Validate new file is now in cache
+	// Wait deterministically for scanner to detect change and rescan
 	mappings = map[string]string{"OBJ-2": newHash}
-	validMappings, _, _ = strategy.ValidateMappings(tempDir, mappings, nil)
+	rescanTimer := time.NewTimer(2 * time.Second)
+	defer rescanTimer.Stop()
+	rescanTicker := time.NewTicker(10 * time.Millisecond)
+	defer rescanTicker.Stop()
+	for {
+		validMappings, _, _ = strategy.ValidateMappings(tempDir, mappings, nil)
+		if len(validMappings) == 1 {
+			break
+		}
+		select {
+		case <-rescanTimer.C:
+			goto rescanDone
+		case <-rescanTicker.C:
+		}
+	}
+rescanDone:
 	if len(validMappings) != 1 {
 		t.Errorf("expected new file to be in cache after rescan, got %d valid", len(validMappings))
 	}

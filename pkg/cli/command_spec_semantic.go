@@ -232,8 +232,8 @@ func (st *SemanticTraverser) convertResults(result *provider.QueryResult) []*Com
 	return specs
 }
 
-// nodeToCommandSpecInfo converts a graph node to CommandSpecInfo
-func (st *SemanticTraverser) nodeToCommandSpecInfo(node *provider.Node) *CommandSpecInfo {
+// nodeToCommandSpecInfo converts a graph node to CommandSpecInfo.
+func nodeToCommandSpecInfo(node *provider.Node) *CommandSpecInfo {
 	if node == nil {
 		return nil
 	}
@@ -256,6 +256,11 @@ func (st *SemanticTraverser) nodeToCommandSpecInfo(node *provider.Node) *Command
 	}
 
 	return info
+}
+
+// nodeToCommandSpecInfo converts a graph node to CommandSpecInfo
+func (st *SemanticTraverser) nodeToCommandSpecInfo(node *provider.Node) *CommandSpecInfo {
+	return nodeToCommandSpecInfo(node)
 }
 
 // SemanticQuery represents a parsed natural language query
@@ -455,28 +460,7 @@ func (ct *CommandTraversal) convertResults(result *provider.QueryResult) []*Comm
 
 // nodeToCommandSpecInfo converts a node to CommandSpecInfo
 func (ct *CommandTraversal) nodeToCommandSpecInfo(node *provider.Node) *CommandSpecInfo {
-	if node == nil {
-		return nil
-	}
-
-	info := &CommandSpecInfo{}
-	if name, ok := node.Properties[objects.FieldKeyName].(string); ok {
-		info.Name = name
-	}
-	if typ, ok := node.Properties[objects.FieldKeyType].(string); ok {
-		info.Type = typ
-	}
-	if opType, ok := node.Properties["operation_type"].(string); ok {
-		info.OperationType = opType
-	}
-	if targetKind, ok := node.Properties[objects.FieldKeyTargetKind].(string); ok {
-		info.TargetKind = targetKind
-	}
-	if filePath, ok := node.Properties[objects.FieldKeyFilePath].(string); ok {
-		info.FilePath = filePath
-	}
-
-	return info
+	return nodeToCommandSpecInfo(node)
 }
 
 // TraversalFilter represents a filter in a traversal

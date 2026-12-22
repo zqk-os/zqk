@@ -348,3 +348,168 @@ func TestCloneStrings(t *testing.T) {
 	src[1] = "source"
 	assertStrings(t, "clone after source mutation", dst, []string{"changed", "two"})
 }
+
+func TestStringFromMap(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		m    map[string]any
+		key  string
+		want string
+	}{
+		{"nil map", nil, "k", ""},
+		{"missing key", map[string]any{"other": "v"}, "k", ""},
+		{"nil value", map[string]any{"k": nil}, "k", ""},
+		{"blank string", map[string]any{"k": "  \t\n "}, "k", ""},
+		{"trimmed string", map[string]any{"k": "  hello world  "}, "k", "hello world"},
+		{"int value", map[string]any{"k": 42}, "k", "42"},
+		{"bool value", map[string]any{"k": true}, "k", "true"},
+	}
+	for _, tt := range tests {
+		if got := StringFromMap(tt.m, tt.key); got != tt.want {
+			t.Errorf("%s: StringFromMap(%#v, %q) = %q, want %q", tt.name, tt.m, tt.key, got, tt.want)
+		}
+	}
+}
+
+func TestBoolFromMap(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		m    map[string]any
+		key  string
+		want bool
+	}{
+		{"nil map", nil, "k", false},
+		{"missing key", map[string]any{"other": true}, "k", false},
+		{"nil value", map[string]any{"k": nil}, "k", false},
+		{"bool true", map[string]any{"k": true}, "k", true},
+		{"bool false", map[string]any{"k": false}, "k", false},
+		{"string true padded", map[string]any{"k": " TRUE "}, "k", true},
+		{"string false", map[string]any{"k": "false"}, "k", false},
+		{"malformed string fails closed", map[string]any{"k": "yes"}, "k", false},
+		{"malformed int fails closed", map[string]any{"k": 1}, "k", false},
+		{"malformed struct fails closed", map[string]any{"k": struct{}{}}, "k", false},
+	}
+	for _, tt := range tests {
+		if got := BoolFromMap(tt.m, tt.key); got != tt.want {
+			t.Errorf("%s: BoolFromMap(%#v, %q) = %v, want %v", tt.name, tt.m, tt.key, got, tt.want)
+		}
+	}
+}
+
+func TestStringSliceFromAnyAndMap(t *testing.T) {
+	t.Parallel()
+
+	var typedNil *int
+	tests := []struct {
+		name string
+		in   any
+		want []string
+	}{
+		{"nil", nil, nil},
+		{"blank string", "   \t ", nil},
+		{"single string", "  ghcr.io  ", []string{"ghcr.io"}},
+		{"empty []string", []string{}, []string{}},
+		{"[]string trims and skips blanks", []string{" a ", "", "  ", "b"}, []string{"a", "b"}},
+		{"[]any skips nil, typed nil, <nil>, and blanks", []any{" a ", nil, typedNil, "<nil>", "  ", 42}, []string{"a", "42"}},
+		{"malformed int fails closed", 123, nil},
+		{"malformed map fails closed", map[string]string{"a": "b"}, nil},
+		{"malformed struct fails closed", struct{}{}, nil},
+	}
+	for _, tt := range tests {
+		got := StringSliceFromAny(tt.in)
+		assertStrings(t, "StringSliceFromAny/"+tt.name, got, tt.want)
+		gotMap := StringSliceFromMap(map[string]any{"k": tt.in}, "k")
+		assertStrings(t, "StringSliceFromMap/"+tt.name, gotMap, tt.want)
+	}
+	if got := StringSliceFromMap(nil, "k"); got != nil {
+		t.Errorf("StringSliceFromMap(nil, k) = %#v, want nil", got)
+	}
+	if got := StringSliceFromMap(map[string]any{}, "missing"); got != nil {
+		t.Errorf("StringSliceFromMap(missing) = %#v, want nil", got)
+	}
+}
+
+func TestContainsFold(t *testing.T) {
+	t.Parallel()
+
+	if ContainsFold(nil, "ghcr.io") {
+		t.Error("ContainsFold(nil) = true, want false")
+	}
+	if !ContainsFold([]string{" GHCR.IO ", "docker.io"}, "  ghcr.io ") {
+		t.Error("ContainsFold expected case-insensitive trimmed match")
+	}
+	if ContainsFold([]string{"ghcr.io"}, "quay.io") {
+		t.Error("ContainsFold matched absent item")
+	}
+}
+
+func TestIntFromAny(t *testing.T) {
+	t.Parallel()
+
+	valid := []struct {
+		in   any
+		want int
+	}{
+		{7, 7},
+		{int64(42), 42},
+		{float64(128), 128},
+		{float32(64), 64},
+		{" 256 ", 256},
+		{"-5", -5},
+	}
+	for _, tc := range valid {
+		got, err := IntFromAny(tc.in)
+		if err != nil || got != tc.want {
+			t.Errorf("IntFromAny(%#v) = (%d, %v), want (%d, nil)", tc.in, got, err, tc.want)
+		}
+	}
+	for _, bad := range []any{nil, "", "   ", "not-an-int", true, []int{1}, struct{}{}} {
+		if _, err := IntFromAny(bad); err == nil {
+			t.Errorf("IntFromAny(%#v) succeeded, want fail-closed error", bad)
+		}
+	}
+}
+
+func TestParseJSONOrString(t *testing.T) {
+	t.Parallel()
+
+	if got := ParseJSONOrString(""); got != "" {
+		t.Errorf("ParseJSONOrString(empty) = %#v, want empty string", got)
+	}
+	if got := ParseJSONOrString("   "); got != "" {
+		t.Errorf("ParseJSONOrString(blank) = %#v, want empty string", got)
+	}
+	if got := ParseJSONOrString("Hello: world"); got != "Hello: world" {
+		t.Errorf("ParseJSONOrString(prose) = %#v, want raw string", got)
+	}
+	if got := ParseJSONOrString(`{"a":1}`); !reflect.DeepEqual(got, map[string]any{"a": float64(1)}) {
+		t.Errorf("ParseJSONOrString(object) = %#v", got)
+	}
+	if got := ParseJSONOrString(`["x","y"]`); !reflect.DeepEqual(got, []any{"x", "y"}) {
+		t.Errorf("ParseJSONOrString(array) = %#v", got)
+	}
+	if got := ParseJSONOrString("true"); got != true {
+		t.Errorf("ParseJSONOrString(true) = %#v, want true", got)
+	}
+}
+
+func TestGenerateSparkline(t *testing.T) {
+	t.Parallel()
+
+	if got := GenerateSparkline(-5); got != "[        ]" {
+		t.Errorf("GenerateSparkline(-5) = %q, want empty bar", got)
+	}
+	if got := GenerateSparkline(0); got != "[        ]" {
+		t.Errorf("GenerateSparkline(0) = %q, want empty bar", got)
+	}
+	if got := GenerateSparkline(8); got != "[▂▃▄▅▆▇██]" {
+		t.Errorf("GenerateSparkline(8) = %q, want %q", got, "[▂▃▄▅▆▇██]")
+	}
+	if got := GenerateSparkline(1000); got != "[████████]" {
+		t.Errorf("GenerateSparkline(1000) = %q, want %q", got, "[████████]")
+	}
+}

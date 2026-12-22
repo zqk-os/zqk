@@ -593,6 +593,23 @@ func (s *Server) GetProjectRoot() string {
 	return "." // Default fallback
 }
 
+type accessControlState struct {
+	permissionCache   *PermissionCache
+	specAccessControl *SpecAccessControl
+}
+
+func (s *Server) accessControlSnapshot() accessControlState {
+	if s == nil {
+		return accessControlState{}
+	}
+	s.accessControlMu.RLock()
+	defer s.accessControlMu.RUnlock()
+	return accessControlState{
+		permissionCache:   s.permissionCache,
+		specAccessControl: s.specAccessControl,
+	}
+}
+
 // SetPermissionCache sets the permission cache for spec-based access control (thread-safe).
 func (s *Server) SetPermissionCache(cache *PermissionCache) {
 	s.accessControlMu.Lock()
@@ -602,12 +619,7 @@ func (s *Server) SetPermissionCache(cache *PermissionCache) {
 
 // GetPermissionCache returns the permission cache for spec-based access control (thread-safe).
 func (s *Server) GetPermissionCache() *PermissionCache {
-	if s == nil {
-		return nil
-	}
-	s.accessControlMu.RLock()
-	defer s.accessControlMu.RUnlock()
-	return s.permissionCache
+	return s.accessControlSnapshot().permissionCache
 }
 
 // SetSpecAccessControl sets the spec access control on the server (thread-safe).
@@ -619,12 +631,7 @@ func (s *Server) SetSpecAccessControl(sac *SpecAccessControl) {
 
 // GetSpecAccessControl returns the spec access control configured on the server (thread-safe).
 func (s *Server) GetSpecAccessControl() *SpecAccessControl {
-	if s == nil {
-		return nil
-	}
-	s.accessControlMu.RLock()
-	defer s.accessControlMu.RUnlock()
-	return s.specAccessControl
+	return s.accessControlSnapshot().specAccessControl
 }
 
 // SetAllowedFormats sets the allowed output formats for this client

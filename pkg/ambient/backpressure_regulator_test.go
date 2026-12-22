@@ -76,6 +76,7 @@ func TestBackpressureRegulator_StaticFloorInvariants(t *testing.T) {
 			t.Fatalf("unexpected limiter error: %v", err)
 		}
 
+		// Intentional timing: allow refill window to verify token accumulation stays capped at capacity.
 		time.Sleep(50 * time.Millisecond)
 		avail := limiter.AvailableTokens()
 		if avail > 10.0 {

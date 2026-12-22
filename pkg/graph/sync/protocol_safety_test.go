@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 func TestMemorySyncProtocol_StaleReleaseDoesNotDeleteNewerHolder(t *testing.T) {
@@ -16,14 +18,13 @@ func TestMemorySyncProtocol_StaleReleaseDoesNotDeleteNewerHolder(t *testing.T) {
 		t.Fatalf("holder A acquire failed: %v", err)
 	}
 
-	// Wait for holder A's lock to expire.
-	time.Sleep(25 * time.Millisecond)
-
-	// Holder B acquires the expired lock.
-	releaseB, err := p.AcquireConsensusLock(ctx, "res-token", 5*time.Second)
-	if err != nil {
-		t.Fatalf("holder B acquire failed: %v", err)
-	}
+	// Wait deterministically for holder A's lock to expire and holder B to acquire it.
+	var releaseB func() error
+	testkit.Eventually(t, 500*time.Millisecond, 5*time.Millisecond, func() bool {
+		var lerr error
+		releaseB, lerr = p.AcquireConsensusLock(ctx, "res-token", 5*time.Second)
+		return lerr == nil
+	})
 	defer func() { _ = releaseB() }()
 
 	// Stale release from holder A must NOT release holder B's active lock.

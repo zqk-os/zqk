@@ -3,8 +3,8 @@ package storage_test
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"testing"
-	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
@@ -152,7 +152,7 @@ func TestDeferredHashManager_ConcurrentOperations(t *testing.T) {
 			func(opNum int) {
 				operationID := fmt.Sprintf("op-%d", opNum)
 				hashManager.RegisterOperation(objectID, objectKind, filePath, operationID)
-				time.Sleep(10 * time.Millisecond)                        // Simulate work
+				runtime.Gosched()
 				_ = hashManager.CompleteOperation(objectID, operationID) //nolint:errcheck // Test cleanup - errors are acceptable
 				done <- true
 			}(i)

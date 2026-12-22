@@ -136,3 +136,27 @@ func TestBuildLivePurgeReport_GateFailureBlocksMutationTelemetry(t *testing.T) {
 	assert.Equal(t, 0, live.PurgedCount)
 	assert.Equal(t, plan.Preserved, live.Skipped)
 }
+
+func TestVendorPurgeTelemetry_NilReceiversAndEmptyGates(t *testing.T) {
+	t.Parallel()
+
+	liveNilPlan := BuildLivePurgeReport(nil, LivePurgeOutcomes{})
+	require.NotNil(t, liveNilPlan)
+	assert.Equal(t, PurgeModeLive, liveNilPlan.Mode)
+	assert.Empty(t, liveNilPlan.GateResults)
+	assert.Empty(t, liveNilPlan.Purged)
+
+	var nilDry *DryRunReport
+	dryMap := nilDry.CLIAuditMap()
+	assert.Equal(t, string(PurgeModeDryRun), dryMap["mode"])
+	assert.Equal(t, true, dryMap["dry_run"])
+
+	var nilLive *LivePurgeReport
+	liveMap := nilLive.CLIAuditMap()
+	assert.Equal(t, string(PurgeModeLive), liveMap["mode"])
+	assert.Equal(t, false, liveMap["dry_run"])
+	assert.Equal(t, false, liveMap["gates_passed"])
+
+	assert.False(t, allGatesPassed(nil))
+	assert.Empty(t, nonNilGateResults(nil))
+}

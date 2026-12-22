@@ -3,6 +3,7 @@ package callback
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -342,7 +343,7 @@ func TestQueue_ConcurrentEnqueueDequeue(t *testing.T) {
 				for ctx.Err() == nil {
 					entries := q.DequeueSorted(5)
 					if len(entries) == 0 {
-						time.Sleep(10 * time.Millisecond)
+						runtime.Gosched()
 						mu.Lock()
 						done := enqueuedCount == totalExpected && q.Size() == 0
 						mu.Unlock()
@@ -471,7 +472,7 @@ func TestQueue_StopProcessing(t *testing.T) {
 		mu.Lock()
 		processedCount++
 		mu.Unlock()
-		time.Sleep(10 * time.Millisecond) // Simulate processing time
+		runtime.Gosched()
 		return nil
 	}
 

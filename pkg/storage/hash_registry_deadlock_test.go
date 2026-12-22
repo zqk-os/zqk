@@ -3,6 +3,7 @@ package storage
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -82,8 +83,8 @@ func TestHashRegistry_Save_NestedLockDeadlock(t *testing.T) {
 						saveCount.Add(1)
 					}
 
-					// Small delay to increase contention
-					time.Sleep(1 * time.Millisecond)
+					// Yield to increase contention
+					runtime.Gosched()
 				}
 			}(i)
 		})
@@ -210,9 +211,7 @@ func TestHashRegistry_SaveWorker_TimerDrainDeadlock(t *testing.T) {
 
 	registry := NewHashRegistry(pkgctx.NewSystemContext(), "test_kind", kindDir)
 
-	// Step 1: Let the batch timer fire with an empty batch.
-	// The timer fires every saveBatchTimeout (≤100ms). Sleep long enough so the
-	// case <-batchTimer.C branch runs at least once with len(batch)==0.
+	// Intentional timer-expiry wait: let batchTimer fire at least once with an empty batch (saveBatchTimeout <= 100ms).
 	time.Sleep(300 * time.Millisecond)
 
 	// Step 2: Now issue a save. With the old code the worker would block here
@@ -273,7 +272,7 @@ func TestHashRegistry_Load_ConcurrentAccess(t *testing.T) {
 
 					// Call Load() - this was holding a lock during file I/O before the fix
 					// With the old implementation, multiple goroutines would block on the lock
-					// while doing os.ReadFile(), causing contention and potential deadlocks
+					// while doing fileutil.ReadFile(), causing contention and potential deadlocks
 					if err := reg.Load(); err != nil {
 						errorCount.Add(1)
 						t.Logf("Load() error (may be transient): %v", err)
@@ -281,8 +280,8 @@ func TestHashRegistry_Load_ConcurrentAccess(t *testing.T) {
 						loadCount.Add(1)
 					}
 
-					// Small delay to increase contention
-					time.Sleep(1 * time.Millisecond)
+					// Yield to increase contention
+					runtime.Gosched()
 				}
 			}(i)
 		})
