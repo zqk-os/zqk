@@ -14,6 +14,7 @@ Documents governing Content-Addressable Storage (CAS), append-only WAL streams, 
 - **[Tiered Storage and Archival Lifecycle](./TIERED_STORAGE_AND_ARCHIVAL_LIFECYCLE.md)**: Three-tier storage hierarchy: hot active CAS, warm index layers, and cold compressed stream archives.
 - **[Storage Write Queue & Observer Governance](./STORAGE_WRITE_QUEUE_OBSERVER_GOVERNANCE.md)**: Non-blocking asynchronous event queues, observer fan-out, and memory hygiene.
 - **[Observer Stream Schema Consolidation & Path Helper Delegation ADR](./ADR_OBSERVER_STREAM_SCHEMA_CONSOLIDATION.md)**: Shared `StreamEventCommon` wire schema, overflow-safe `ToRecord()` conversion, and single-source `paths.ObserverStreamEventsPath` delegation (`F-ARCH-009`).
+- **[Stream Chain Tip Orphan GC & Eviction Sidecar Unlinking ADR](./ADR_STREAM_CHAIN_TIP_ORPHAN_GC.md)**: Single-source `paths.StreamChainTipPathForSegment` mapping, proactive `.tip` unlinking on stream segment eviction/compaction/GC, and fail-closed orphan `.tip` reclamation under `.zqk/state` file budgets.
 - **[Project-Scoped Reverse Reference Index](./PROJECT_SCOPED_REVERSE_REFERENCE_INDEX_AND_THREAD_SAFE_CACHES.md)**: Caching and reverse referencing mechanisms.
 
 ---
@@ -107,6 +108,7 @@ Documents governing multi-agent coordination, bounded domain packages, and exten
 - **[ADR: Brownfield Onboard-Repo Fail-Closed Guards](./ADR_BROWNFIELD_ONBOARD_REPO_FAIL_CLOSED.md)**: Starterless `onboard-repo` with credential clobber refusal, symlink README refusal, and mutation-free `--dry-run`.
 - **[SpecBuilder CodeGen & Enum Consolidation](./SPECBUILDER_CODEGEN_CONSOLIDATION.md)**: SpecBuilder code generation, AST pruning, and domain enum aggregation.
 - **[ADR: Enum Domain Consolidation Wave 1 (`F-ARCH-005`)](./ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE1.md)**: Concrete enum ownership in `domain_kernel`/`domain_platform`, downward compatibility alias flip, zero-caller micro-package pruning (139 -> 130), and Three-Fold Proof AST guardrails.
+- **[ADR: Enum Domain Consolidation Wave 2A (`F-ARCH-005`)](./ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE2A.md)**: Migrates all 10 direct callers and `enum_codegen.go` to `domain_kernel`/`domain_platform`, retires all 7 `shared_*` compatibility shims (`130 -> 123`, 16 pruned total), and locks a repo-wide AST retired-import guard.
 - **[Command Builder Spec Purity — Wave 1 ADR (`F-ARCH-004`)](./ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE1.md)**: Relocates hand-written `rules generate` execution logic out of `pkg/cli/bldr_cli_cmd_v1` into `pkg/agentrules`, enforces an AST spec-purity ratchet (`builder_purity_test.go`), and scopes Wave 2 `scheduler_builders.go` decomposition and builder partitioning.
 - **[Synthetic Constant Eradication Governance](./SYNTHETIC_CONSTANT_ERADICATION_GOVERNANCE.md)**: Elimination of stringly-typed magic constants in favor of canonical spec-derived constants.
 - **[Vendor-Agnostic Anti-Idle Continuation Hook Architecture](./VENDOR_AGNOSTIC_ANTI_IDLE_CONTINUATION_HOOK.md)**: Standardized lifecycle continuation hook adapters, non-interrupting steering feeds, and fail-closed anti-idleness in autonomous CAP loops.
