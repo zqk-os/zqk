@@ -104,8 +104,14 @@ func (pc *PermissionCache) GetEventEmitter() *EventEmitter {
 // BuildPermissionCache builds the permission cache for a user based on their security context
 // This analyzes all object specs and extracts field-level access rules
 func (pc *PermissionCache) BuildPermissionCache(secCtx *pkgctx.SecurityContext) error {
+	if pc == nil {
+		return errfmt.Errorf("permission cache is required")
+	}
 	if secCtx == nil {
 		return errfmt.Errorf("security context is required")
+	}
+	if pc.specLoader == nil {
+		return errfmt.Errorf("spec loader is required")
 	}
 
 	// Debug logging removed - these fmt.Printf calls were writing to stderr
@@ -134,7 +140,7 @@ func (pc *PermissionCache) BuildPermissionCache(secCtx *pkgctx.SecurityContext) 
 
 	if !active {
 		// User is inactive - don't build cache, but mark as inactive
-		_ = concurrency.RunInLockWithLogger(
+		return concurrency.RunInLockWithLogger(
 			&pc.mu, LockNamePermissionCacheBuildInactive, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 			func() error {
 				pc.userPermissions[secCtx.AccountID] = &UserPermissions{
@@ -149,7 +155,6 @@ func (pc *PermissionCache) BuildPermissionCache(secCtx *pkgctx.SecurityContext) 
 				return nil
 			},
 		)
-		return nil
 	}
 
 	// Process: Build field access rules and privilege tag permissions (I/O outside lock)
