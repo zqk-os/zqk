@@ -14,17 +14,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zqk-os/zqk/packs/qa/bldr_enum_v1/qa_success"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/account"
+	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/accounts"
+	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/audit"
+	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/audit_event"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_kernel"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_platform"
-	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_accounts"
-	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_audit"
-	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_policies"
-	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_qa_success"
-	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_rules"
-	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_scheduler_jobs"
-	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_zqk_sessions"
+	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/policy"
+	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/rule"
+	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/scheduler_job"
+	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/zqk_session"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -192,17 +194,19 @@ func TestDomainEnumConsolidation_OperationalProof(t *testing.T) {
 	planes[0] = domain_kernel.Plane("mutated")
 	assert.Equal(t, domain_kernel.PlaneApoptotic, domain_kernel.Plane("").Values()[0])
 
-	// Verify compile-time and runtime type identity between concrete domain owners and compatibility aliases.
+	// Verify compile-time and runtime type identity between concrete domain owners and direct per-kind aliases.
 	assertAliasTypeIdentity(t, domain_kernel.PlaneDraft, base_object.PlaneDraft)
 	assertAliasTypeIdentity(t, domain_kernel.PriorityTierP0, base_object.PriorityTierP0)
 	assertAliasTypeIdentity(t, domain_kernel.SourceTypeInternal, base_object.SourceTypeInternal)
-	assertAliasTypeIdentity(t, domain_kernel.AccountStatusActive, shared_accounts.StatusActive)
-	assertAliasTypeIdentity(t, domain_kernel.QASuccessStatusSuccess, shared_qa_success.StatusSuccess)
-	assertAliasTypeIdentity(t, domain_kernel.SessionStatusActive, shared_zqk_sessions.StatusActive)
-	assertAliasTypeIdentity(t, domain_platform.AuditStatusArchived, shared_audit.StatusArchived)
-	assertAliasTypeIdentity(t, domain_platform.PolicyStatusActive, shared_policies.StatusActive)
-	assertAliasTypeIdentity(t, domain_platform.RuleStatusImplemented, shared_rules.StatusImplemented)
-	assertAliasTypeIdentity(t, domain_platform.SchedulerJobStatusPending, shared_scheduler_jobs.StatusPending)
+	assertAliasTypeIdentity(t, domain_kernel.AccountStatusActive, account.StatusActive)
+	assertAliasTypeIdentity(t, domain_kernel.AccountStatusActive, accounts.StatusActive)
+	assertAliasTypeIdentity(t, domain_kernel.QASuccessStatusSuccess, qa_success.StatusSuccess)
+	assertAliasTypeIdentity(t, domain_kernel.SessionStatusActive, zqk_session.StatusActive)
+	assertAliasTypeIdentity(t, domain_platform.AuditStatusArchived, audit.StatusArchived)
+	assertAliasTypeIdentity(t, domain_platform.AuditStatusArchived, audit_event.StatusArchived)
+	assertAliasTypeIdentity(t, domain_platform.PolicyStatusActive, policy.StatusActive)
+	assertAliasTypeIdentity(t, domain_platform.RuleStatusImplemented, rule.StatusImplemented)
+	assertAliasTypeIdentity(t, domain_platform.SchedulerJobStatusPending, scheduler_job.StatusPending)
 }
 
 // TestDomainEnumConsolidation_NegativeAdversarialBoundary verifies fail-closed rejection of

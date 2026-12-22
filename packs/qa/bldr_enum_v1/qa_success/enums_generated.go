@@ -5,7 +5,7 @@ package qa_success
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_qa_successenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_qa_success"
+	domain_kernelenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_kernel"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,12 +34,12 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_qa_successenum.Status
+type Status = domain_kernelenum.QASuccessStatus
 
 const (
-	StatusArchived   Status = shared_qa_successenum.StatusArchived
-	StatusConceptual Status = shared_qa_successenum.StatusConceptual
-	StatusFailure    Status = shared_qa_successenum.StatusFailure
-	StatusOriginated Status = shared_qa_successenum.StatusOriginated
-	StatusSuccess    Status = shared_qa_successenum.StatusSuccess
+	StatusArchived   Status = domain_kernelenum.QASuccessStatusArchived
+	StatusConceptual Status = domain_kernelenum.QASuccessStatusConceptual
+	StatusFailure    Status = domain_kernelenum.QASuccessStatusFailure
+	StatusOriginated Status = domain_kernelenum.QASuccessStatusOriginated
+	StatusSuccess    Status = domain_kernelenum.QASuccessStatusSuccess
 )

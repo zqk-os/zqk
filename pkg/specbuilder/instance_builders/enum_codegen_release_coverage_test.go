@@ -65,24 +65,25 @@ func TestEnumCodegenHelpers_NormalizeNamesAndTokens(t *testing.T) {
 }
 
 func TestGenerateEnumPackageCode_EmitsTypesConstantsAndAliases(t *testing.T) {
-	code := generateEnumPackageCode("backlog_item", []enumSpec{
+	code := generateEnumPackageCode("zqk_session", []enumSpec{
 		{TypeName: "Priority", Values: []string{"high", "low"}},
 		{
-			TypeName:       "Status",
-			Values:         []string{"planned", "custom"},
-			AliasImportAs:  "sharedenum",
-			AliasImportPkg: "example.com/shared",
-			AliasTypeName:  "Status",
-			AliasValues:    map[string]struct{}{"planned": {}},
+			TypeName:         "Status",
+			Values:           []string{"active", "custom"},
+			AliasImportAs:    "domain_kernelenum",
+			AliasImportPkg:   "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_kernel",
+			AliasTypeName:    "ZqkSessionStatus",
+			AliasConstPrefix: "SessionStatus",
+			AliasValues:      map[string]struct{}{"active": {}},
 		},
 	})
 	for _, want := range []string{
-		"package backlog_item",
-		`sharedenum "example.com/shared"`,
+		"package zqk_session",
+		`domain_kernelenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_kernel"`,
 		"type Priority string",
 		`PriorityHigh Priority = "high"`,
-		"type Status = sharedenum.Status",
-		"StatusPlanned Status = sharedenum.StatusPlanned",
+		"type Status = domain_kernelenum.ZqkSessionStatus",
+		"StatusActive Status = domain_kernelenum.SessionStatusActive",
 		`StatusCustom Status = "custom"`,
 	} {
 		if !strings.Contains(code, want) {
@@ -177,5 +178,72 @@ func TestConsolidatedDomainOwners_RouteKernelEnumsToDomainPackages(t *testing.T)
 	}
 	if _, ok := consolidatedBaseObjectFieldOwner(DefaultInstanceBuilderToolDir, "base_object", "status"); ok {
 		t.Fatal("base_object status should remain owned by auditable, not domain_kernel")
+	}
+}
+
+func TestGenerateEnumsForSpec_ConsolidatedDomainsSkipRetiredSharedShims(t *testing.T) {
+	cases := []struct {
+		name           string
+		specRelPath    string
+		ontology       string
+		retiredShimDir string
+		wantImport     string
+		wantTypeAlias  string
+		wantConstAlias string
+	}{
+		{
+			name:           "account aliases domain_kernel.AccountStatus",
+			specRelPath:    filepath.Join("..", "..", "..", ".zqk", "specs", "objects", "kernel", "account.yaml"),
+			ontology:       "account",
+			retiredShimDir: "shared_accounts",
+			wantImport:     `domain_kernelenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_kernel"`,
+			wantTypeAlias:  "type Status = domain_kernelenum.AccountStatus",
+			wantConstAlias: "StatusActive     Status = domain_kernelenum.AccountStatusActive",
+		},
+		{
+			name:           "zqk_session aliases domain_kernel.ZqkSessionStatus with SessionStatus prefix",
+			specRelPath:    filepath.Join("..", "..", "..", ".zqk", "specs", "objects", "kernel", "zqk_session.yaml"),
+			ontology:       "zqk_session",
+			retiredShimDir: "shared_zqk_sessions",
+			wantImport:     `domain_kernelenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_kernel"`,
+			wantTypeAlias:  "type Status = domain_kernelenum.ZqkSessionStatus",
+			wantConstAlias: "StatusActive     Status = domain_kernelenum.SessionStatusActive",
+		},
+		{
+			name:           "policy aliases domain_platform.PolicyStatus",
+			specRelPath:    filepath.Join("..", "..", "..", ".zqk", "specs", "objects", "kernel", "policy.yaml"),
+			ontology:       "policy",
+			retiredShimDir: "shared_policies",
+			wantImport:     `domain_platformenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_platform"`,
+			wantTypeAlias:  "type Status = domain_platformenum.PolicyStatus",
+			wantConstAlias: "StatusActive      Status = domain_platformenum.PolicyStatusActive",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "instance_builders")
+			if err := generateEnumsForSpec(tc.specRelPath, out); err != nil {
+				t.Fatalf("generateEnumsForSpec(%s): %v", tc.ontology, err)
+			}
+			enumRoot := EnumOutput(out)
+			if fileutil.Exists(filepath.Join(enumRoot, tc.retiredShimDir)) {
+				t.Fatalf("retired shim dir %s must not be emitted when targeting kernel enum module", tc.retiredShimDir)
+			}
+			generated := filepath.Join(enumRoot, tc.ontology, "enums_generated.go")
+			data, err := fileutil.ReadFile(generated)
+			if err != nil {
+				t.Fatalf("read generated enum file: %v", err)
+			}
+			text := string(data)
+			for _, want := range []string{tc.wantImport, tc.wantTypeAlias, tc.wantConstAlias} {
+				if !strings.Contains(text, want) {
+					t.Errorf("generated %s enums missing %q:\n%s", tc.ontology, want, text)
+				}
+			}
+			if strings.Contains(text, tc.retiredShimDir) {
+				t.Errorf("generated %s enums must not reference retired shim %s:\n%s", tc.ontology, tc.retiredShimDir, text)
+			}
+		})
 	}
 }
