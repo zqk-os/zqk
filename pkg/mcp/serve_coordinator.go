@@ -329,21 +329,21 @@ func (sc *ServeCoordinator) handleIdleTimeout(serverCtx context.Context, writer 
 
 	// Send notification to client
 	if writer != nil {
-		_ = sc.server.SendMessageToClient( //nolint:errcheck
+		_ = sc.server.SendMessageToClient( //nolint:errcheck // best-effort shutdown notification during idle timeout teardown
 			"Server shutting down due to idle timeout. Re-initialization will be required on next request.",
 			"server_shutdown",
 			"low",
 		)
 	}
 
-	_ = sc.server.SendLogInfo("MCP server graceful shutdown: idle timeout during read", //nolint:errcheck
+	_ = sc.server.SendLogInfo("MCP server graceful shutdown: idle timeout during read", //nolint:errcheck // best-effort diagnostic log emission during graceful shutdown
 		map[string]any{
 			objects.FieldKeyReason: serverCtx.Err().Error(),
 			"project_root":         sc.server.GetProjectRoot(),
 		})
 
 	if trace {
-		_ = sc.server.SendLogDebug("Graceful shutdown: context cancelled during read", //nolint:errcheck
+		_ = sc.server.SendLogDebug("Graceful shutdown: context cancelled during read", //nolint:errcheck // best-effort diagnostic log emission during graceful shutdown
 			map[string]any{
 				objects.FieldKeyReason: serverCtx.Err().Error(),
 				logMapKeyComponent:     "mcp_server",
@@ -400,21 +400,21 @@ func (sc *ServeCoordinator) handleContextError(readErr error, writer *bufio.Writ
 
 	// Send notification to client
 	if writer != nil {
-		_ = sc.server.SendMessageToClient( //nolint:errcheck
+		_ = sc.server.SendMessageToClient( //nolint:errcheck // best-effort shutdown notification during idle timeout teardown
 			"Server shutting down due to idle timeout. Re-initialization will be required on next request.",
 			"server_shutdown",
 			"low",
 		)
 	}
 
-	_ = sc.server.SendLogInfo("MCP server graceful shutdown: idle timeout (context error)", //nolint:errcheck
+	_ = sc.server.SendLogInfo("MCP server graceful shutdown: idle timeout (context error)", //nolint:errcheck // best-effort diagnostic log emission during graceful shutdown
 		map[string]any{
 			"error":        readErr.Error(),
 			"project_root": sc.server.GetProjectRoot(),
 		})
 
 	if trace {
-		_ = sc.server.SendLogDebug("Graceful shutdown: context error during read", //nolint:errcheck
+		_ = sc.server.SendLogDebug("Graceful shutdown: context error during read", //nolint:errcheck // best-effort diagnostic log emission during graceful shutdown
 			map[string]any{
 				"error":            readErr.Error(),
 				logMapKeyComponent: "mcp_server",
@@ -447,7 +447,7 @@ func (sc *ServeCoordinator) handleTimeout(serverCtx context.Context, writer *buf
 		return err
 	}
 
-	_ = sc.server.SendLogInfo("MCP server graceful shutdown: idle timeout", //nolint:errcheck
+	_ = sc.server.SendLogInfo("MCP server graceful shutdown: idle timeout", //nolint:errcheck // best-effort diagnostic log emission during graceful shutdown
 		map[string]any{
 			objects.FieldKeyReason: timeoutErr.Error(),
 			"project_root":         sc.server.GetProjectRoot(),
@@ -456,7 +456,7 @@ func (sc *ServeCoordinator) handleTimeout(serverCtx context.Context, writer *buf
 		})
 
 	if sc.server.canSendNotifications() {
-		_ = sc.server.SendMessageToClient( //nolint:errcheck
+		_ = sc.server.SendMessageToClient( //nolint:errcheck // best-effort shutdown notification during idle timeout teardown
 			"Server shutting down due to idle timeout. Re-initialization will be required on next request.",
 			"server_shutdown",
 			"low",
@@ -464,7 +464,7 @@ func (sc *ServeCoordinator) handleTimeout(serverCtx context.Context, writer *buf
 	}
 
 	if trace {
-		_ = sc.server.SendLogDebug("Graceful shutdown: context cancelled", //nolint:errcheck
+		_ = sc.server.SendLogDebug("Graceful shutdown: context cancelled", //nolint:errcheck // best-effort diagnostic log emission during graceful shutdown
 			map[string]any{
 				objects.FieldKeyReason: timeoutErr.Error(),
 				logMapKeyComponent:     "mcp_server",
@@ -537,7 +537,7 @@ func (sc *ServeCoordinator) resetServerState() {
 		&sc.server.traceCloserMu, LockNameMcpServeCoordinatorCloseTraceFile, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			if sc.server.traceCloser != nil {
-				_ = sc.server.traceCloser.Close() //nolint:errcheck
+				_ = sc.server.traceCloser.Close() //nolint:errcheck // best-effort trace file close during server shutdown
 				sc.server.traceCloser = nil
 			}
 			return nil

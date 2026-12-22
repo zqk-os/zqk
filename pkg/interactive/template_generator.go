@@ -31,7 +31,7 @@ const (
 	fieldTypeNumber       = "number"
 	fieldTypeBoolean      = "boolean"
 	fieldTypeList         = "list"
-	tokenPatternRegex     = `\{(\w+)\}` //nolint:gosec
+	tokenPatternRegex     = `\{(\w+)\}` //nolint:gosec // G101: template placeholder regex pattern, not a credential value
 	yamlNull              = "null"
 	yamlTrue              = "true"
 	yamlFalse             = "false"

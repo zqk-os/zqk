@@ -162,7 +162,7 @@ func (w *singleConnectionWrapper) CloseConnection() error {
 	// Return connection to pool, then close pool
 	//nolint:errcheck // Connection cleanup - error acceptable
 	_ = w.pool.ReturnConnection(w.conn)
-	return w.pool.Close() //nolint:gosec
+	return w.pool.Close()
 }
 
 func (w *singleConnectionWrapper) ExecuteBatch(ctx context.Context, operations []provider.Operation) (*provider.BatchResult, error) {

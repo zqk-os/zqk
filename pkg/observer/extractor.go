@@ -137,7 +137,7 @@ func spawnExtractWorkers(
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 10) // 10 concurrent extractors
 	var processed int32
-	total := int32(len(files)) //nolint:gosec
+	total := int32(len(files)) //nolint:gosec // G115: workspace file count fits int32 progress counter
 
 	for i, path := range files {
 		i, path := i, path

@@ -2,7 +2,7 @@ package scheduler
 
 import (
 	"context"
-	"crypto/sha1" //nolint:gosec
+	"crypto/sha1" //nolint:gosec // G505: SHA-1 required by RFC 6455 Sec-WebSocket-Accept handshake
 	"encoding/base64"
 	"fmt"
 	"net"
@@ -263,11 +263,11 @@ func writeWebSocketTextFrame(conn net.Conn, payload []byte) error {
 	if length <= wsLenThresholdSmall {
 		header = append(header, byte(length))
 	} else if length <= wsMaxUint16 {
-		header = append(header, wsLenThresholdMedium, byte(length>>8), byte(length)) //nolint:gosec
+		header = append(header, wsLenThresholdMedium, byte(length>>8), byte(length)) //nolint:gosec // G115: length is bounded by wsMaxUint16 (65535) for 16-bit frame header
 	} else {
 		header = append(header, wsLenMarkerLarge)
 		for i := 7; i >= 0; i-- {
-			header = append(header, byte(length>>(i*8))) //nolint:gosec
+			header = append(header, byte(length>>(i*8))) //nolint:gosec // G115: intentional big-endian byte extraction for 64-bit WebSocket frame length
 		}
 	}
 

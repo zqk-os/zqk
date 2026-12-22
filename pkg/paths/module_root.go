@@ -1,12 +1,12 @@
 package paths
 
 import (
-	"os"
 	"path"
 	"path/filepath"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 const goModFileName = "go.mod"
@@ -15,7 +15,7 @@ const goModFileName = "go.mod"
 // and returns that directory as a clean absolute path. startPath may be a file or directory.
 func ModuleRootFromPath(startPath string) (string, error) {
 	dir := startPath
-	info, err := os.Stat(startPath)
+	info, err := fileutil.Stat(startPath)
 	if err != nil {
 		return "", err
 	}
@@ -28,7 +28,7 @@ func ModuleRootFromPath(startPath string) (string, error) {
 	}
 	for d := absStart; ; d = filepath.Dir(d) {
 		candidate := filepath.Join(d, goModFileName)
-		if _, err := os.Stat(candidate); err == nil {
+		if _, err := fileutil.Stat(candidate); err == nil {
 			return filepath.Clean(d), nil
 		}
 		parent := filepath.Dir(d)
@@ -53,7 +53,7 @@ func ModuleImportPath(moduleRoot string) (string, error) {
 	if moduleRoot == emptyValue {
 		return "", errfmt.Errorf("module root is empty")
 	}
-	data, err := os.ReadFile(filepath.Join(moduleRoot, goModFileName)) //nolint:gosec
+	data, err := fileutil.ReadFile(filepath.Join(moduleRoot, goModFileName))
 	if err != nil {
 		return "", errfmt.Newf("read go.mod").Wrap(err)
 	}

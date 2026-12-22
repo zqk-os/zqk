@@ -121,7 +121,7 @@ func mcpSuperviseLogPath(projectRoot string) string {
 }
 
 func writePIDFile(path string, pid int) error {
-	if err := fileutil.EnsureDir(filepath.Dir(path)); err != nil { //nolint:gosec
+	if err := fileutil.EnsureDir(filepath.Dir(path)); err != nil {
 		return err
 	}
 	return fileutil.WriteStandardFile(path, []byte(strconv.Itoa(pid)+"\n"))

@@ -423,7 +423,7 @@ func copyCliSpecsTree(srcRoot, dstRoot string) error {
 				if err := fileutil.EnsureDir(filepath.Dir(out)); err != nil {
 					return err
 				}
-				return os.Symlink(target, out) //nolint:gosec
+				return os.Symlink(target, out) //nolint:gosec // G122: test fixture copy helper preserving symlinks inside isolated temp directory
 			}
 			info, statErr := fileutil.Stat(path)
 			if statErr == nil && info.IsDir() {

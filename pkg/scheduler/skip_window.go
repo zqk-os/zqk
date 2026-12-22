@@ -13,7 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-const schedulerSkipWindowFile = "skip_window.yaml" //nolint:gosec
+const schedulerSkipWindowFile = "skip_window.yaml" //nolint:gosec // G101: scheduler config filename constant, not a credential
 
 // SchedulerSkipWindow is optional YAML under .zqk/scheduler/skip_window.yaml. When active (now.Before(Until)),
 // matching jobs are skipped at policy evaluation (ExecutionDecision skip) so handlers do not run.

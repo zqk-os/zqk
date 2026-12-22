@@ -74,7 +74,7 @@ const (
 // CAP heartbeat job environment keys.
 const (
 	EnvKeyCAPHeartbeatIdleSeconds          = "CAP_HEARTBEAT_IDLE_SECONDS"
-	EnvKeyCAPHeartbeatSkipWindows          = "CAP_HEARTBEAT_SKIP_WINDOWS" //nolint:gosec
+	EnvKeyCAPHeartbeatSkipWindows          = "CAP_HEARTBEAT_SKIP_WINDOWS" //nolint:gosec // G101: scheduler environment variable key name, not a credential
 	EnvKeyCAPHeartbeatMaxDispatchesPerHour = "CAP_HEARTBEAT_MAX_DISPATCHES_PER_HOUR"
 )
 
@@ -132,7 +132,7 @@ const (
 	OutcomeKeyMetricsCreated                  = "metrics_created"
 	OutcomeKeyMetricID                        = "metric_id"
 	OutcomeKeyPhaseDurations                  = "phase_durations"
-	OutcomeKeyRetentionFirstPassProcessed     = "retention_first_pass_processed" //nolint:gosec
+	OutcomeKeyRetentionFirstPassProcessed     = "retention_first_pass_processed" //nolint:gosec // G101: outcome metric key name containing "Pass", not a credential
 	OutcomeKeyCatchUpProcessed                = "catch_up_processed"
 	OutcomeKeyPostAggregationCleanupProcessed = "post_aggregation_cleanup_processed"
 	OutcomeKeyRetentionSecondPassProcessed    = "retention_second_pass_processed"

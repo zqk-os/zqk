@@ -39,7 +39,7 @@ func (r *LogRotator) Rotate(ctx context.Context, retention time.Duration) error 
 	}
 
 	cutoff := time.Now().Add(-retention)
-	return filepath.Walk(logDir, func(path string, info fileutil.FileInfo, err error) error { //nolint:gosec
+	return filepath.Walk(logDir, func(path string, info fileutil.FileInfo, err error) error { //nolint:gosec // G122: walks scheduler-owned log directory skipping non-regular files
 		if ctx != nil && ctx.Err() != nil {
 			return ctx.Err()
 		}

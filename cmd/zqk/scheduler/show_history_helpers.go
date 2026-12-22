@@ -40,8 +40,8 @@ func initializeJobHistoryContext(ctx *cli.Context, cmd *cobra.Command) (*JobHist
 		return nil, err
 	}
 
-	jobIDFilter, _ := cmd.Flags().GetString("job-id") //nolint:errcheck
-	limit, _ := cmd.Flags().GetInt("limit")           //nolint:errcheck
+	jobIDFilter, _ := cmd.Flags().GetString("job-id") //nolint:errcheck // flag registered on command; zero-value default is safe
+	limit, _ := cmd.Flags().GetInt("limit")           //nolint:errcheck // flag registered on command; zero-value default is safe
 	if limit <= 0 {
 		limit = 5000 // Default limit
 	}
@@ -51,18 +51,18 @@ func initializeJobHistoryContext(ctx *cli.Context, cmd *cobra.Command) (*JobHist
 
 	// Parse time range filters (supports RFC3339, relative durations, and natural language)
 	var sinceTime, untilTime *time.Time
-	if sinceStr, _ := cmd.Flags().GetString("since"); sinceStr != emptyValue { //nolint:errcheck
+	if sinceStr, _ := cmd.Flags().GetString("since"); sinceStr != emptyValue { //nolint:errcheck // flag registered on command; zero-value default is safe
 		if t := parseTimeString(sinceStr, true); t != nil {
 			sinceTime = t
 		}
 	}
-	if untilStr, _ := cmd.Flags().GetString("until"); untilStr != emptyValue { //nolint:errcheck
+	if untilStr, _ := cmd.Flags().GetString("until"); untilStr != emptyValue { //nolint:errcheck // flag registered on command; zero-value default is safe
 		if t := parseTimeString(untilStr, false); t != nil {
 			untilTime = t
 		}
 	}
 
-	bypassCache, _ := cmd.Flags().GetBool("bypass-cache") //nolint:errcheck
+	bypassCache, _ := cmd.Flags().GetBool("bypass-cache") //nolint:errcheck // flag registered on command; zero-value default is safe
 	// If time filters are specified, we must bypass cache (cache doesn't support time ranges)
 	if sinceTime != nil || untilTime != nil {
 		bypassCache = true

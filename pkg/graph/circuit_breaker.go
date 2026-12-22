@@ -96,7 +96,7 @@ func (g *GraphImpl) CommitWithResilience(ctx context.Context, ik string, mutatio
 		breaker.RecordFailure()
 
 		delay := retryDelay << uint(attempt)
-		jitter := time.Duration(rand.Intn(int(delay/2) + 1)) //nolint:gosec
+		jitter := time.Duration(rand.Intn(int(delay/2) + 1)) //nolint:gosec // G404: non-cryptographic retry backoff jitter
 		timer := time.NewTimer(delay + jitter)
 		select {
 		case <-ctx.Done():

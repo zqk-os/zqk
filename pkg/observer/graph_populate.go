@@ -357,7 +357,7 @@ func PopulateBatch(ctx context.Context, conn interface {
 	sem := make(chan struct{}, 8) // Limit concurrent MemGraph batch executions
 	batchSize := 2500
 	numChunks := (len(ops) + batchSize - 1) / batchSize
-	totalOps := int32(len(ops)) //nolint:gosec
+	totalOps := int32(len(ops)) //nolint:gosec // G115: graph population batch operation count fits int32 progress counter
 
 	var processed int32
 	var fallbackNeeded int32
@@ -402,7 +402,7 @@ func PopulateBatch(ctx context.Context, conn interface {
 				}
 				chunkErrors[chunkIdx] = errs
 
-				p := atomic.AddInt32(&processed, int32(len(chunk))) //nolint:gosec
+				p := atomic.AddInt32(&processed, int32(len(chunk))) //nolint:gosec // G115: chunk length is bounded by batchSize (2500)
 				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("Populating Graph: %d/%d operations", p, totalOps)).Log()
 				return nil
 			})

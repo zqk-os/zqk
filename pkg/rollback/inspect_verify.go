@@ -199,7 +199,7 @@ func scanRollbackWAL(path string, fn func(lineNum int, line []byte) bool) (bool,
 		}
 		return false, openErr
 	}
-	defer f.Close() //nolint:gosec
+	defer f.Close() //nolint:gosec // G104: best-effort close of read-only rollback WAL file in defer
 
 	sc := bufio.NewScanner(f)
 	buf := make([]byte, 0, scannerInitialBufSize)

@@ -119,7 +119,7 @@ func FindWorkspaceRoot(startPath string) string {
 // ReadPersistedCurrentRoot reads workspace's .zqk/current_root and returns the project root path if valid.
 func ReadPersistedCurrentRoot(workspaceRoot string) string {
 	path := filepath.Join(workspaceRoot, ProjectDataDir, CurrentRootFile)
-	data, err := fileutil.ReadFile(path) //nolint:gosec
+	data, err := fileutil.ReadFile(path)
 	if err != nil {
 		return ""
 	}

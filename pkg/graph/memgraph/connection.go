@@ -136,7 +136,7 @@ func (c *memgraphConnection) CloseInternal() error {
 	// Close session if open
 	if c.session != nil {
 		// Use system context for session close during connection cleanup
-		c.session.Close(pkgctx.NewSystemContext()) //nolint:gosec
+		c.session.Close(pkgctx.NewSystemContext()) //nolint:gosec // G104: best-effort session close during connection teardown
 		c.session = nil
 	}
 

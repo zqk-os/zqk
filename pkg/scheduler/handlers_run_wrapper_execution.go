@@ -200,8 +200,6 @@ func (h *RunWrapperHandler) logRunWrapperExecutionStart(job *ScheduledJob, prep 
 }
 
 // Execute runs the external command with timeout and retry logic
-//
-//nolint:gocyclo
 func (h *RunWrapperHandler) executeRunWrapperCore(ctx context.Context, job *ScheduledJob) (err error) {
 	// Defensive: ensure panics become actionable errors with stack traces.
 	// This prevents a single job from taking down the scheduler loop and makes root cause obvious.

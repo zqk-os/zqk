@@ -89,7 +89,7 @@ func EnsureCAPStage(projectRoot, stage string) {
 		return
 	}
 	stateFile := capCyclePath(projectRoot)
-	fileutil.EnsureDir(filepath.Dir(stateFile)) //nolint:gosec
+	fileutil.EnsureDir(filepath.Dir(stateFile)) //nolint:gosec // G104: best-effort directory creation; subsequent WriteFileAtomic handles I/O errors
 	if info, err := fileutil.Lstat(stateFile); err == nil && !info.Mode().IsRegular() {
 		return
 	}

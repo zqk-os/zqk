@@ -180,8 +180,8 @@ const (
 // SetMCPSpecDiagnostics sets the diagnostics for the loaded MCP specs.
 func (s *Server) SetMCPSpecDiagnostics(provenance string, configured, defaultCount int) {
 	s.mcpSpecProvenance = provenance
-	s.mcpSpecConfigured.Store(int32(configured)) //nolint:gosec
-	s.mcpSpecDefault.Store(int32(defaultCount))  //nolint:gosec
+	s.mcpSpecConfigured.Store(int32(configured)) //nolint:gosec // G115: MCP spec diagnostic counts are small non-negative integers
+	s.mcpSpecDefault.Store(int32(defaultCount))  //nolint:gosec // G115: MCP spec diagnostic counts are small non-negative integers
 }
 
 // GetMCPSpecDiagnostics returns the diagnostics for the loaded MCP specs.

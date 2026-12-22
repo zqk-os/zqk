@@ -462,13 +462,13 @@ func WaitForSchedulerDaemonExit(projectRoot string, pid int, maxWait time.Durati
 	pollInterval := 200 * time.Millisecond
 	for time.Now().Before(deadline) {
 		if !IsDaemonProcessAlive(pid) {
-			_ = removePIDFile(projectRoot) //nolint:errcheck
+			_ = removePIDFile(projectRoot) //nolint:errcheck // best-effort stale PID file cleanup after daemon exit
 			return nil
 		}
 		time.Sleep(pollInterval)
 	}
 	if !IsDaemonProcessAlive(pid) {
-		_ = removePIDFile(projectRoot) //nolint:errcheck
+		_ = removePIDFile(projectRoot) //nolint:errcheck // best-effort stale PID file cleanup after wait deadline
 		return nil
 	}
 	return errfmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("scheduler daemon (PID %d) still running after %v wait; PID file kept — run zqk scheduler stop --force, or stop --wait --max-wait <longer>", pid, maxWait)))
@@ -518,7 +518,7 @@ func signalSchedulerByPIDWithReason(projectRoot string, sig syscall.Signal, reas
 		}
 	}
 	if !lockHeldByPID && !isTrackedSchedulerPIDFunc(pid) {
-		_ = removePIDFile(projectRoot) //nolint:errcheck
+		_ = removePIDFile(projectRoot) //nolint:errcheck // best-effort removal of stale non-scheduler PID file
 		return 0, fmt.Errorf("%w: pid %d is not a scheduler daemon", ErrSchedulerDown, pid)
 	}
 	proc, err := os.FindProcess(pid)
@@ -546,8 +546,8 @@ func ForceKillSchedulerByPID(projectRoot string) error {
 		return err
 	}
 	// Best effort cleanup so status/start don't keep seeing stale PID.
-	_ = removePIDFile(projectRoot)   //nolint:errcheck
-	_ = RemoveKeepAlive(projectRoot) //nolint:errcheck
+	_ = removePIDFile(projectRoot)   //nolint:errcheck // best-effort PID file cleanup after stop signal
+	_ = RemoveKeepAlive(projectRoot) //nolint:errcheck // best-effort keepalive file cleanup after stop signal
 	_ = pid                          // logged by signalSchedulerByPIDWithReason
 	return nil
 }
