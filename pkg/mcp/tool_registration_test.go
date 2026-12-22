@@ -41,19 +41,14 @@ func TestToolRegistrationFlow(t *testing.T) {
 	}
 
 	// Step 3: Simulate registerToolsAndResources (should ADD more tools)
-	secCtx := server.secCtx
+	secCtx := server.GetSecurityContext()
 	if secCtx == nil {
 		// Create a minimal security context for testing
 		secCtx = pkgctx.NewSystemSecurityContext()
 		server.SetSecurityContext(secCtx)
 	}
 
-	secCtxTyped, ok := secCtx.(*pkgctx.SecurityContext)
-	if !ok {
-		t.Fatalf("Security context is not the expected type")
-	}
-
-	server.registerToolsAndResources(secCtxTyped)
+	server.registerToolsAndResources(secCtx)
 
 	finalCount := server.getToolCount()
 	if finalCount < 1 {

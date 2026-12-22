@@ -569,10 +569,8 @@ func (sc *ServeCoordinator) resetServerState() {
 	RegisterEchoTool(sc.server)
 	RegisterCommonTools(sc.server)
 	RegisterInteractiveTools(sc.server)
-	if sc.server.secCtx != nil {
-		if secCtx, ok := sc.server.secCtx.(*pkgctx.SecurityContext); ok {
-			RegisterWorkflowTools(sc.server, secCtx)
-		}
+	if secCtx := sc.server.GetSecurityContext(); secCtx != nil {
+		RegisterWorkflowTools(sc.server, secCtx)
 	}
 	RegisterMetricsTools(sc.server)
 	RegisterOnboardingPrompts(sc.server)
