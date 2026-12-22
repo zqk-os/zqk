@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"github.com/spf13/cobra"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 )
 
@@ -10,7 +11,7 @@ import (
 // allowlist config. Does not start the server or register resources.
 func ListExposedTools(
 	initCtx *pkgctx.CliInitializationContext,
-	rootCmd any,
+	rootCmd *cobra.Command,
 	config *ServerConfig,
 	secCtx *pkgctx.SecurityContext,
 ) []Tool {

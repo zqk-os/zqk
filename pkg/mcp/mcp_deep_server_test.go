@@ -813,14 +813,14 @@ func TestCoverageElevation_CLIBridgeAccessControl(t *testing.T) {
 		t.Error("expected non-nil direct object")
 	}
 
-	// 3. bootstrapCLIToolsForServerWithConfig invalid types
-	err := bootstrapCLIToolsForServerWithConfig(server, "not-a-cobra-cmd", secCtx, "", nil)
+	// 3. bootstrapCLIToolsForServerWithConfig nil guards (compile-time typed parameters)
+	err := bootstrapCLIToolsForServerWithConfig(server, nil, secCtx, "", nil)
 	if err == nil {
-		t.Error("expected error for invalid root command")
+		t.Error("expected error for nil root command")
 	}
-	err = bootstrapCLIToolsForServerWithConfig(server, &cobra.Command{}, "not-a-sec-ctx", "", nil)
+	err = bootstrapCLIToolsForServerWithConfig(server, &cobra.Command{}, nil, "", nil)
 	if err == nil {
-		t.Error("expected error for invalid security context")
+		t.Error("expected error for nil security context")
 	}
 }
 
@@ -3297,17 +3297,10 @@ func TestCoverageElevation_SchemaAndPromptsGetFinal(t *testing.T) {
 
 	// 5. Default schema handlers
 	// schema://cli when rootCommand is nil
-	server.rootCommand = nil
+	server.SetRootCommand(nil)
 	_, err = server.handleSchemaResource("schema://cli")
 	if err == nil {
 		t.Error("expected error when rootCommand is nil")
-	}
-
-	// schema://cli when rootCommand is not cobra
-	server.rootCommand = "not-a-cobra-command"
-	_, err = server.handleSchemaResource("schema://cli")
-	if err == nil {
-		t.Error("expected error when rootCommand is not cobra.Command")
 	}
 
 	// schema://cli when rootCommand is cobra.Command
