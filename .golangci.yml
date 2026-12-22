@@ -61,10 +61,6 @@ linters:
       - path: "pkg/utils/fileutil/"
         linters:
           - forbidigo
-      - path: "pkg/community/privacy_guard\\.go"
-        text: "G101: Potential hardcoded credentials"
-        linters:
-          - gosec
       - path: "pkg/security/secretpatterns/patterns\\.go"
         text: "G101: Potential hardcoded credentials"
         linters:

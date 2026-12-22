@@ -10,70 +10,65 @@ import (
 
 func TestGoroutineBuilder_StartSimple(t *testing.T) {
 	t.Parallel()
-	var executed bool
-	var mu sync.Mutex
+	done := make(chan struct{})
 
 	builder := NewGoroutine("test_goroutine", "testing simple start")
 	builder.StartSimple(func() {
-		mu.Lock()
-		executed = true
-		mu.Unlock()
+		close(done)
 	})
 
-	// Wait a bit for goroutine to execute
-	time.Sleep(10 * time.Millisecond)
-
-	mu.Lock()
-	if !executed {
+	select {
+	case <-done:
+	case <-time.After(time.Second):
 		t.Error("Goroutine did not execute")
 	}
-	mu.Unlock()
 }
 
 func TestGoroutineBuilder_StartWithError(t *testing.T) {
 	t.Parallel()
-	var receivedError error
-	var mu sync.Mutex
+	errCh := make(chan error, 1)
 
 	builder := NewGoroutine("test_goroutine", "testing error handling")
 	builder.WithErrorHandler(func(err error) {
-		mu.Lock()
-		receivedError = err
-		mu.Unlock()
+		errCh <- err
 	})
 
 	builder.Start(func() error {
 		return errors.New("test error")
 	})
 
-	// Wait a bit for goroutine to execute
-	time.Sleep(10 * time.Millisecond)
-
-	mu.Lock()
-	if receivedError == nil || receivedError.Error() != "test error" {
-		t.Errorf("Expected test error, got: %v", receivedError)
+	select {
+	case receivedError := <-errCh:
+		if receivedError == nil || receivedError.Error() != "test error" {
+			t.Errorf("Expected test error, got: %v", receivedError)
+		}
+	case <-time.After(time.Second):
+		t.Error("Timed out waiting for error handler")
 	}
-	mu.Unlock()
 }
 
 func TestGoroutineBuilder_StartWithContext(t *testing.T) {
 	t.Parallel()
 	var executed bool
 	var mu sync.Mutex
+	doneCh := make(chan bool, 1)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // Cancel immediately
 
 	builder := NewGoroutine("test_goroutine", "testing context cancellation")
-	builder.WithContext(ctx)
+	builder.WithContext(ctx).WithSignalOnExit(doneCh)
 	builder.StartSimple(func() {
 		mu.Lock()
 		executed = true
 		mu.Unlock()
 	})
 
-	// Wait a bit
-	time.Sleep(10 * time.Millisecond)
+	select {
+	case <-doneCh:
+	case <-time.After(time.Second):
+		t.Fatal("Timed out waiting for cancelled goroutine exit")
+	}
 
 	mu.Lock()
 	if executed {
@@ -108,28 +103,25 @@ func TestGoroutineBuilder_StartWithWaitGroup(t *testing.T) {
 
 func TestGoroutineBuilder_StartWithPanicRecovery(t *testing.T) {
 	t.Parallel()
-	var recoveredPanic any
-	var mu sync.Mutex
+	panicCh := make(chan any, 1)
 
 	builder := NewGoroutine("test_goroutine", "testing panic recovery")
 	builder.WithPanicHandler(func(r any) {
-		mu.Lock()
-		recoveredPanic = r
-		mu.Unlock()
+		panicCh <- r
 	})
 
 	builder.StartSimple(func() {
 		panic("test panic")
 	})
 
-	// Wait a bit for panic recovery
-	time.Sleep(10 * time.Millisecond)
-
-	mu.Lock()
-	if recoveredPanic != "test panic" {
-		t.Errorf("Expected panic 'test panic', got: %v", recoveredPanic)
+	select {
+	case recoveredPanic := <-panicCh:
+		if recoveredPanic != "test panic" {
+			t.Errorf("Expected panic 'test panic', got: %v", recoveredPanic)
+		}
+	case <-time.After(time.Second):
+		t.Error("Timed out waiting for panic recovery")
 	}
-	mu.Unlock()
 }
 
 func TestGoroutineBuilder_DefaultPanicHandlerAndMetric(t *testing.T) {
@@ -209,28 +201,22 @@ func TestGoroutineBuilder_StartWithCleanup(t *testing.T) {
 
 func TestGoroutineBuilder_StartWithContextFunction(t *testing.T) {
 	t.Parallel()
-	var executed bool
-	var mu sync.Mutex
+	done := make(chan struct{})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 
 	builder := NewGoroutine("test_goroutine", "testing context function")
 	builder.StartWithContext(ctx, func(ctx context.Context) error {
-		mu.Lock()
-		executed = true
-		mu.Unlock()
+		close(done)
 		return nil
 	})
 
-	// Wait a bit
-	time.Sleep(10 * time.Millisecond)
-
-	mu.Lock()
-	if !executed {
+	select {
+	case <-done:
+	case <-time.After(time.Second):
 		t.Error("Goroutine did not execute")
 	}
-	mu.Unlock()
 }
 
 func TestGoroutineBuilder_StartWithResult(t *testing.T) {
@@ -282,39 +268,41 @@ func TestGoroutineBuilder_WithBudget_Exceeded(t *testing.T) {
 	defer close(block)
 
 	// First goroutine: holds the only slot
+	started := make(chan struct{})
 	var wg sync.WaitGroup
 	NewGoroutine("budget_first", "holds slot").
 		WithBudget(budget).
 		WithWaitGroup(&wg).
 		StartSimple(func() {
+			close(started)
 			<-block
 		})
 
-	time.Sleep(20 * time.Millisecond)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("first goroutine did not start")
+	}
 	if budget.Reserved() != 1 {
 		t.Errorf("after first start: Reserved() = %d, want 1", budget.Reserved())
 	}
 
 	// Second goroutine: should not start (budget exceeded)
-	var handlerCalled bool
-	var mu sync.Mutex
+	exceededCh := make(chan struct{}, 1)
 	NewGoroutine("budget_second", "should not start").
 		WithBudget(budget).
 		WithBudgetExceededHandler(func() {
-			mu.Lock()
-			handlerCalled = true
-			mu.Unlock()
+			exceededCh <- struct{}{}
 		}).
 		StartSimple(func() {
 			t.Error("second goroutine should not run")
 		})
 
-	time.Sleep(20 * time.Millisecond)
-	mu.Lock()
-	if !handlerCalled {
+	select {
+	case <-exceededCh:
+	case <-time.After(time.Second):
 		t.Error("WithBudgetExceededHandler should have been called")
 	}
-	mu.Unlock()
 
 	if budget.Reserved() != 1 {
 		t.Errorf("Reserved() = %d, want 1 (only first goroutine)", budget.Reserved())

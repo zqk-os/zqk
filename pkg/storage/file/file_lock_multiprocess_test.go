@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,7 +53,7 @@ func TestFileLockUnlinkHelperProcess(t *testing.T) {
 				val = parsed
 			}
 		}
-		time.Sleep(time.Millisecond)
+		runtime.Gosched()
 		if writeErr := fileutil.WriteFile(counterPath, []byte(strconv.Itoa(val+1)), paths.FilePerm644); writeErr != nil {
 			_ = fl.Unlock()
 			_ = fl.Close()

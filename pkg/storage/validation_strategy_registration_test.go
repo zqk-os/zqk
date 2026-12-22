@@ -127,10 +127,7 @@ func TestAsyncStrategyStats(t *testing.T) {
 	// Initialize
 	InitializeAsyncValidationStrategies(tempDir)
 
-	// Wait for initial scan to complete
-	time.Sleep(100 * time.Millisecond)
-
-	// Do a validation
+	// Wait deterministically for initial scan to populate validation cache
 	registry := GetGlobalValidationStrategyRegistry()
 	strategy := registry.GetStrategy("audit_event")
 
@@ -139,7 +136,24 @@ func TestAsyncStrategyStats(t *testing.T) {
 		"OBJ-2": "nonexistent", // doesn't exist
 	}
 
-	validMappings, _, staleCount := strategy.ValidateMappings(auditDir, mappings, nil)
+	var validMappings map[string]string
+	var staleCount int
+	scanTimer := time.NewTimer(2 * time.Second)
+	defer scanTimer.Stop()
+	scanTicker := time.NewTicker(10 * time.Millisecond)
+	defer scanTicker.Stop()
+	for {
+		validMappings, _, staleCount = strategy.ValidateMappings(auditDir, mappings, nil)
+		if len(validMappings) == 1 && staleCount == 1 {
+			break
+		}
+		select {
+		case <-scanTimer.C:
+			goto scanDone
+		case <-scanTicker.C:
+		}
+	}
+scanDone:
 
 	if len(validMappings) != 1 {
 		t.Errorf("expected 1 valid mapping, got %d", len(validMappings))

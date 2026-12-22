@@ -118,6 +118,29 @@ func TestFileMetricsStore_Persists0600AndRedactsSecrets_Issue1951(t *testing.T) 
 		t.Fatalf("RecordCommandExecution failed: %v", err)
 	}
 
+	// Verify append-only delta log immediately enforces 0600 permissions and leaks no secrets.
+	deltaPath := store.deltaLogPath()
+	deltaRaw, err := fileutil.ReadFile(deltaPath)
+	if err != nil {
+		t.Fatalf("ReadFile(%s) failed: %v", deltaPath, err)
+	}
+	if strings.Contains(string(deltaRaw), awsKey) {
+		t.Fatalf("delta log leaked AWS key:\n%s", string(deltaRaw))
+	}
+	if runtime.GOOS != "windows" {
+		info, statErr := fileutil.Stat(deltaPath)
+		if statErr != nil {
+			t.Fatalf("Stat(%s) failed: %v", deltaPath, statErr)
+		}
+		if perm := info.Mode().Perm(); perm != paths.FilePerm600 {
+			t.Fatalf("delta log permissions = %04o, want %04o", perm, paths.FilePerm600)
+		}
+	}
+
+	// Compact deltas into command_metrics.json and verify 0600 permissions and redaction.
+	if err := store.Save(); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
 	raw, err := fileutil.ReadFile(metricsPath)
 	if err != nil {
 		t.Fatalf("ReadFile(%s) failed: %v", metricsPath, err)

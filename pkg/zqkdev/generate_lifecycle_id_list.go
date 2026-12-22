@@ -84,15 +84,12 @@ func runGenerateLifecycleIDList(cmd *cobra.Command, outputFile string) error {
 
 	// List all lifecycle objects
 	ctx := pkgctx.NewSystemContext()
-	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
-
 	filter := storage.ListFilter{
 		Kind:    objects.KindLifecycle,
 		Filters: make(map[string]any),
 	}
 
-	result, err := fileStorage.List(ctx, secCtx, storageCtx, filter)
+	result, err := fileStorage.List(ctx, pkgctx.NewSystemSecurityContext(), pkgctx.NewStorageContext(), filter)
 	if err != nil {
 		return errfmt.Newf("failed to list lifecycle objects").Wrap(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	llmpkg "github.com/zqk-os/zqk/pkg/llm"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -219,5 +220,72 @@ func TestLLMInspectServeStatusCommands(t *testing.T) {
 	wantPhrase := "no model server is listening at " + deadURL
 	if !strings.Contains(err.Error(), wantPhrase) || !strings.Contains(deadOut.String(), wantPhrase) {
 		t.Fatalf("expected %q in error (%v) and output (%s)", wantPhrase, err, deadOut.String())
+	}
+}
+
+func TestLLMCommands_UTF8TruncationAndNegativeBoundaries(t *testing.T) {
+	llmpkg.ResetCircuitBreakers()
+	t.Cleanup(llmpkg.ResetCircuitBreakers)
+
+	// 1. Multi-byte UTF-8 probe response > 80 runes must truncate cleanly on rune boundaries.
+	longUTF8 := strings.Repeat("語", 100)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{"finish_reason": "stop", "message": map[string]any{"content": longUTF8}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	cmd := NewLLMCmd()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"test", "ollama", "--base-url", srv.URL, "--format", "json"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("zqk llm test with UTF-8 response failed: %v", err)
+	}
+	var res ProviderProbeResult
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatalf("decode JSON: %v", err)
+	}
+	if !utf8.ValidString(res.ResponseBrief) {
+		t.Fatalf("ResponseBrief is invalid UTF-8: %q", res.ResponseBrief)
+	}
+	if utf8.RuneCountInString(res.ResponseBrief) != probeResponseBriefMax {
+		t.Fatalf("ResponseBrief rune count = %d, want %d", utf8.RuneCountInString(res.ResponseBrief), probeResponseBriefMax)
+	}
+	if !strings.HasSuffix(res.ResponseBrief, "...") {
+		t.Fatalf("ResponseBrief missing ellipsis: %q", res.ResponseBrief)
+	}
+
+	// 2. Invalid presets fail closed across select, test, and status.
+	for _, args := range [][]string{
+		{"select", "nonexistent-provider", "--project-root", t.TempDir()},
+		{"select", "ollama", "--secondary", "nonexistent-secondary", "--project-root", t.TempDir()},
+		{"test", "nonexistent-provider"},
+		{"status", "nonexistent-provider"},
+	} {
+		c := NewLLMCmd()
+		var buf bytes.Buffer
+		c.SetOut(&buf)
+		c.SetErr(&buf)
+		c.SetArgs(args)
+		err := c.Execute()
+		if err == nil || !strings.Contains(err.Error(), "unknown") {
+			t.Errorf("args=%v: expected unknown provider error, got %v", args, err)
+		}
+	}
+
+	// 3. Unsupported format fails closed.
+	badFmtCmd := NewLLMCmd()
+	var badFmtOut bytes.Buffer
+	badFmtCmd.SetOut(&badFmtOut)
+	badFmtCmd.SetErr(&badFmtOut)
+	badFmtCmd.SetArgs([]string{"list", "--format", "xml"})
+	if err := badFmtCmd.Execute(); err == nil || !strings.Contains(err.Error(), "unsupported format") {
+		t.Fatalf("expected unsupported format error, got %v", err)
 	}
 }

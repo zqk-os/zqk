@@ -86,7 +86,6 @@ func TestListingIndexWriteQueue_CoordinatorIntegration(t *testing.T) {
 		status string,
 		err error,
 	) {
-		callbackWaiter.Invoke()
 		eventCollector.Add(struct {
 			kind      string
 			batchSize int
@@ -96,10 +95,13 @@ func TestListingIndexWriteQueue_CoordinatorIntegration(t *testing.T) {
 			batchSize: batchSize,
 			status:    status,
 		})
+		callbackWaiter.Invoke()
 	})
 	defer caspkg.SetListingIndexBatchEventCallback(nil)
 
-	_ = queue.FlushAll(2 * time.Second)
+	if err := queue.FlushAll(2 * time.Second); err != nil {
+		t.Logf("FlushAll during pre-test drain failed: %v", err)
+	}
 
 	for i := 1; i <= 3; i++ {
 		err := queue.EnqueueUpdate("audit_event", fmt.Sprintf("test-%03d", i), fmt.Sprintf("hash%d", i), cas)
@@ -141,34 +143,6 @@ func TestListingIndexWriteQueue_CoordinatorIntegration(t *testing.T) {
 	) {
 		events := eventCollector.GetEvents()
 		t.Fatalf("Expected both 'start' and 'complete' events within timeout, but did not observe both. Events: %#v", events)
-	}
-
-	events := eventCollector.GetEvents()
-
-	hasStart := false
-	hasComplete := false
-	for _, event := range events {
-		evt, ok := event.(struct {
-			kind      string
-			batchSize int
-			status    string
-		})
-		if !ok {
-			continue
-		}
-		if evt.status == "start" {
-			hasStart = true
-		}
-		if evt.status == "complete" {
-			hasComplete = true
-		}
-	}
-
-	if !hasStart {
-		t.Error("Expected 'start' event, but didn't get one")
-	}
-	if !hasComplete {
-		t.Error("Expected 'complete' event, but didn't get one")
 	}
 }
 
@@ -276,10 +250,10 @@ func TestListingIndexStateChangeEventCallback_Invoked(t *testing.T) {
 		_ caspkg.CASFacade,
 		changeType string,
 	) {
-		callbackWaiter.Invoke()
 		mu.Lock()
 		changeTypes = append(changeTypes, changeType)
 		mu.Unlock()
+		callbackWaiter.Invoke()
 	})
 	defer caspkg.SetListingIndexStateChangeEventCallback(nil)
 
@@ -291,7 +265,7 @@ func TestListingIndexStateChangeEventCallback_Invoked(t *testing.T) {
 	}
 
 	mu.Lock()
-	got := changeTypes
+	got := append([]string(nil), changeTypes...)
 	mu.Unlock()
 	if len(got) == 0 {
 		t.Fatal("Expected at least one changeType")

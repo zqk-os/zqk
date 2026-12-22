@@ -20,11 +20,22 @@ func TestExtraRuntimeHelpers(t *testing.T) {
 	if _, _, err := StartPeriodicTask(mgr, "x", 0, nil); err == nil {
 		t.Fatal("interval")
 	}
-	id, _, err := StartPeriodicTask(mgr, "tick", 50*time.Millisecond, func(context.Context) error { return errors.New("stop") })
+	ticked := make(chan struct{}, 1)
+	id, _, err := StartPeriodicTask(mgr, "tick", 10*time.Millisecond, func(context.Context) error {
+		select {
+		case ticked <- struct{}{}:
+		default:
+		}
+		return errors.New("stop")
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(80 * time.Millisecond)
+	select {
+	case <-ticked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("periodic task did not tick")
+	}
 	_ = mgr.Stop(id)
 
 	if _, err := StartWorkerPool(nil, "w", 1, func(context.Context, int) error { return nil }); err == nil {

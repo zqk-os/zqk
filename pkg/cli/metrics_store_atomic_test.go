@@ -104,7 +104,7 @@ func TestTimeoutHook_WaitFlushesCommandMetricsWithNoTempArtifacts(t *testing.T) 
 	metricsDir := filepath.Join(projectDir, paths.ProjectDataDir, paths.MetricsDir)
 	metricsPath := filepath.Join(metricsDir, paths.CommandMetricsFile)
 
-	var prevUpdated time.Time
+	var prevLastSeen time.Time
 	for i := 1; i <= 3; i++ {
 		store, err := NewFileMetricsStore(metricsPath)
 		if err != nil {
@@ -122,32 +122,33 @@ func TestTimeoutHook_WaitFlushesCommandMetricsWithNoTempArtifacts(t *testing.T) 
 		}
 		hook.Wait()
 
-		data, err := fileutil.ReadFile(metricsPath)
+		reloaded, err := NewFileMetricsStore(metricsPath)
 		if err != nil {
-			t.Fatalf("run %d: expected %s to exist after hook.Wait(): %v", i, metricsPath, err)
+			t.Fatalf("run %d: reload NewFileMetricsStore: %v", i, err)
 		}
-
-		var payload struct {
-			Metrics map[string]*CommandMetrics `json:"metrics"`
-			Updated time.Time                  `json:"updated"`
+		allMetrics, err := reloaded.GetAllMetrics()
+		if err != nil {
+			t.Fatalf("run %d: GetAllMetrics: %v", i, err)
 		}
-		if err := json.Unmarshal(data, &payload); err != nil {
-			t.Fatalf("run %d: invalid JSON in command_metrics.json: %v", i, err)
-		}
-		if payload.Updated.IsZero() {
-			t.Fatalf("run %d: expected non-zero updated timestamp", i)
-		}
-		if !prevUpdated.IsZero() && !payload.Updated.After(prevUpdated) {
-			t.Fatalf("run %d: expected updated timestamp %v to advance past %v", i, payload.Updated, prevUpdated)
-		}
-		prevUpdated = payload.Updated
 
 		var totalInvocations int
-		for _, m := range payload.Metrics {
+		var latestLastSeen time.Time
+		for _, m := range allMetrics {
 			totalInvocations += m.InvocationCount
+			if m.LastSeen.After(latestLastSeen) {
+				latestLastSeen = m.LastSeen
+			}
 		}
+		if latestLastSeen.IsZero() {
+			t.Fatalf("run %d: expected non-zero last_seen timestamp", i)
+		}
+		if !prevLastSeen.IsZero() && !latestLastSeen.After(prevLastSeen) {
+			t.Fatalf("run %d: expected last_seen %v to advance past %v", i, latestLastSeen, prevLastSeen)
+		}
+		prevLastSeen = latestLastSeen
+
 		if totalInvocations != i {
-			t.Fatalf("run %d: expected total invocation_count=%d, got %d (metrics=%+v)", i, i, totalInvocations, payload.Metrics)
+			t.Fatalf("run %d: expected total invocation_count=%d, got %d (metrics=%+v)", i, i, totalInvocations, allMetrics)
 		}
 
 		entries, err := fileutil.ReadDir(metricsDir)
@@ -159,5 +160,35 @@ func TestTimeoutHook_WaitFlushesCommandMetricsWithNoTempArtifacts(t *testing.T) 
 				t.Fatalf("run %d: unexpected temp artifact left behind: %s", i, entry.Name())
 			}
 		}
+	}
+
+	// Verify explicit Save compacts deltas into valid command_metrics.json with zero .tmp leaks.
+	finalStore, err := NewFileMetricsStore(metricsPath)
+	if err != nil {
+		t.Fatalf("final NewFileMetricsStore: %v", err)
+	}
+	if err := finalStore.Save(); err != nil {
+		t.Fatalf("final Save: %v", err)
+	}
+	data, err := fileutil.ReadFile(metricsPath)
+	if err != nil {
+		t.Fatalf("read compacted %s: %v", metricsPath, err)
+	}
+	var payload struct {
+		Metrics map[string]*CommandMetrics `json:"metrics"`
+		Updated time.Time                  `json:"updated"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatalf("invalid JSON in compacted command_metrics.json: %v", err)
+	}
+	if payload.Updated.IsZero() {
+		t.Fatal("expected non-zero updated timestamp in compacted command_metrics.json")
+	}
+	var compactedInvocations int
+	for _, m := range payload.Metrics {
+		compactedInvocations += m.InvocationCount
+	}
+	if compactedInvocations != 3 {
+		t.Fatalf("compacted total invocation_count=%d, want 3", compactedInvocations)
 	}
 }

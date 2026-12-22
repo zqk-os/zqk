@@ -18,6 +18,8 @@ func TestShardedFileLockStrategy_ParallelConcurrency(t *testing.T) {
 	var wg sync.WaitGroup
 	var activeLocks atomic.Int32
 	var maxParallel atomic.Int32
+	twoActive := make(chan struct{})
+	var twoActiveOnce sync.Once
 
 	for i := 0; i < concurrency; i++ {
 		key := fmt.Sprintf("resource-isolated-%d", i)
@@ -34,8 +36,13 @@ func TestShardedFileLockStrategy_ParallelConcurrency(t *testing.T) {
 						break
 					}
 				}
-
-				time.Sleep(50 * time.Millisecond)
+				if curr >= 2 {
+					twoActiveOnce.Do(func() { close(twoActive) })
+				}
+				select {
+				case <-twoActive:
+				case <-time.After(50 * time.Millisecond):
+				}
 				return nil
 			})
 			if err != nil {
