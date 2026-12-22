@@ -359,7 +359,8 @@ type UIModel struct {
 	ObjectCounts map[string]int
 	LastUpdated  time.Time
 
-	// Lifecycle and synchronization for delayed scheduled-job timers
+	// Lifecycle and synchronization for refresh and delayed scheduled-job timers
+	refreshMu     sync.Mutex
 	timerMu       sync.Mutex
 	pendingTimers []*time.Timer
 	pendingWG     sync.WaitGroup
@@ -419,13 +420,13 @@ func (m *UIModel) CycleEditorProfile() {
 	switch m.EditorProfile {
 	case ProfileNewb, "":
 		m.EditorProfile = ProfilePro
-		m.DynamicMessage = "⚡ Profile switched to: PRO (compact header & footer)"
+		m.SetDynamicMessage("⚡ Profile switched to: PRO (compact header & footer)")
 	case ProfilePro:
 		m.EditorProfile = ProfileJedi
-		m.DynamicMessage = "⚡ Profile switched to: JEDI (zen mode — maximum data view)"
+		m.SetDynamicMessage("⚡ Profile switched to: JEDI (zen mode — maximum data view)")
 	case ProfileJedi:
 		m.EditorProfile = ProfileNewb
-		m.DynamicMessage = "⚡ Profile switched to: NEWB (full header, footer & hints)"
+		m.SetDynamicMessage("⚡ Profile switched to: NEWB (full header, footer & hints)")
 	default:
 		m.EditorProfile = ProfileNewb
 	}
@@ -458,6 +459,12 @@ func (m *UIModel) ProfileSpacingBonus() int {
 // RefreshActiveTab refreshes only the data required by the currently active tab.
 // This prevents thrashing storage and filesystem telemetry on inactive tabs.
 func (m *UIModel) RefreshActiveTab(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) {
+	if m == nil {
+		return
+	}
+	m.refreshMu.Lock()
+	defer m.refreshMu.Unlock()
+
 	switch m.ActiveTab {
 	case TabState:
 		m.RefreshMutations()
@@ -499,7 +506,7 @@ func (m *UIModel) RefreshMutations() {
 	// Refresh operator and agent inbox items
 	m.RefreshInbox()
 	// If dynamic message is empty, auto-populate from latest mutation, agent instruction, or chat feed
-	if m.DynamicMessage == "" {
+	if m.GetDynamicMessage() == "" {
 		m.RefreshDynamicMessage()
 	}
 	m.LastUpdated = time.Now()
@@ -533,10 +540,10 @@ func (m *UIModel) RefreshDynamicMessage() {
 					if idx := strings.Index(msg, "Object "); idx != -1 {
 						msg = msg[idx:]
 					}
-					m.DynamicMessage = "⚡ " + msg
+					m.SetDynamicMessage("⚡ " + msg)
 					return
 				}
-				m.DynamicMessage = fmt.Sprintf("⚡ %s %s: %s", entry.Kind, entry.Operation, entry.ObjectID)
+				m.SetDynamicMessage(fmt.Sprintf("⚡ %s %s: %s", entry.Kind, entry.Operation, entry.ObjectID))
 				return
 			}
 		}
@@ -548,7 +555,7 @@ func (m *UIModel) RefreshDynamicMessage() {
 		if summary == "" {
 			summary = latest.ChangeType
 		}
-		m.DynamicMessage = fmt.Sprintf("⚡ %s │ %s", latest.ObjectRef, summary)
+		m.SetDynamicMessage(fmt.Sprintf("⚡ %s │ %s", latest.ObjectRef, summary))
 	}
 }
 
@@ -652,14 +659,14 @@ func (m *UIModel) TriggerActionCenter(key string) bool {
 	tq := schedulerpkg.NewJobTriggerQueue(m.ProjectRoot)
 	err := tq.EnqueueTriggerRequest(target.JobID)
 	if err != nil {
-		m.DynamicMessage = fmt.Sprintf("✗ Trigger queue error for %s: %v", target.Name, err)
+		m.SetDynamicMessage(fmt.Sprintf("✗ Trigger queue error for %s: %v", target.Name, err))
 		return true
 	}
 
 	target.IsTriggered = true
 	target.Status = "enqueued"
 	target.TriggeredAt = time.Now()
-	m.DynamicMessage = fmt.Sprintf("⚡ Enqueued [%s] to scheduler trigger queue (%s)", target.Name, target.JobID)
+	m.SetDynamicMessage(fmt.Sprintf("⚡ Enqueued [%s] to scheduler trigger queue (%s)", target.Name, target.JobID))
 	return true
 }
 

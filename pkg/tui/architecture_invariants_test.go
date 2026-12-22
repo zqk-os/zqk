@@ -10,10 +10,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -138,6 +141,89 @@ func TestTUI_NegativeBoundary_NilPortsAndEmptyRootSafe(t *testing.T) {
 			assert.False(t, m.AcknowledgeInboxItem(""))
 			assert.False(t, m.RespondInboxItem("", ""))
 			assert.False(t, m.TriggerScheduledJob("", 0))
+		})
+	}
+}
+
+type concurrentStubStatePort struct{}
+
+func (concurrentStubStatePort) ReadRecentStreamMutations(_ string, _ int, _ ...string) []JournalMutation {
+	return []JournalMutation{
+		{ID: "MUT-race-1", StreamKind: "change_journal_entry", ChangeType: "OBJECT_UPDATE", ObjectRef: "OBJ-1"},
+	}
+}
+
+func (concurrentStubStatePort) ReadTSDBTelemetry(_ string, _ time.Duration, _ int) *TSDBTelemetry {
+	return nil
+}
+
+func (concurrentStubStatePort) FormatEventBadge(changeType string) string {
+	return FormatEventBadge(changeType)
+}
+
+func TestTUI_NegativeBoundary_ConcurrentRefreshActiveTabAndClose(t *testing.T) {
+	restoreFDProbe := SetFDUsageProbeForTest(func() (int, int, error) {
+		return -1, -1, errors.New("probe unavailable")
+	})
+	defer restoreFDProbe()
+
+	var nilModel *UIModel
+	assert.NotPanics(t, func() {
+		nilModel.RefreshActiveTab(context.Background(), nil, nil)
+		nilModel.Close()
+	})
+
+	tabs := []string{"state", "audit", "swarm", "pm", "metrics", "scheduler", "qa", "health"}
+	ctx := context.Background()
+
+	for _, tab := range tabs {
+		t.Run(tab, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			m := NewUIModelWithPorts(tmpDir, tab, DataPorts{State: concurrentStubStatePort{}})
+			defer m.Close()
+
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			wg.Add(4)
+
+			goroutinelabels.NewGoroutine("tui_race_refresh_1", "concurrent RefreshActiveTab worker 1").StartSimple(func() {
+				defer wg.Done()
+				<-start
+				for i := 0; i < 6; i++ {
+					m.RefreshActiveTab(ctx, nil, nil)
+				}
+			})
+			goroutinelabels.NewGoroutine("tui_race_refresh_2", "concurrent RefreshActiveTab worker 2").StartSimple(func() {
+				defer wg.Done()
+				<-start
+				for i := 0; i < 6; i++ {
+					m.RefreshActiveTab(ctx, nil, nil)
+				}
+			})
+			goroutinelabels.NewGoroutine("tui_race_trigger", "concurrent delayed TriggerScheduledJob and banner reads").StartSimple(func() {
+				defer wg.Done()
+				<-start
+				for i := 0; i < 4; i++ {
+					_ = m.TriggerScheduledJob("SCH-concurrent-"+tab, 5)
+					_ = m.GetDynamicMessage()
+				}
+			})
+			goroutinelabels.NewGoroutine("tui_race_close", "concurrent Close worker").StartSimple(func() {
+				defer wg.Done()
+				<-start
+				m.Close()
+				m.Close()
+			})
+
+			close(start)
+			wg.Wait()
+
+			// Post-close RefreshActiveTab and delayed trigger must remain safe.
+			assert.NotPanics(t, func() {
+				m.RefreshActiveTab(ctx, nil, nil)
+			})
+			assert.False(t, m.TriggerScheduledJob("SCH-after-close-"+tab, 1))
+			m.WaitPendingActions()
 		})
 	}
 }

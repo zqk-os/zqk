@@ -88,19 +88,19 @@ func (m *UIModel) AcknowledgeInboxItem(itemID string) bool {
 			if env.ID == trimmedID {
 				wal, wErr := tde.NewStagingWAL(m.ProjectRoot)
 				if wErr != nil {
-					m.DynamicMessage = fmt.Sprintf("Error opening staging WAL: %v", wErr)
+					m.SetDynamicMessage(fmt.Sprintf("Error opening staging WAL: %v", wErr))
 					return false
 				}
 				defer wal.Close()
 				if cErr := wal.MarkCommitted(env.ID); cErr != nil {
-					m.DynamicMessage = fmt.Sprintf("Error committing envelope: %v", cErr)
+					m.SetDynamicMessage(fmt.Sprintf("Error committing envelope: %v", cErr))
 					return false
 				}
 				if sErr := wal.Sync(); sErr != nil {
-					m.DynamicMessage = fmt.Sprintf("Error syncing WAL: %v", sErr)
+					m.SetDynamicMessage(fmt.Sprintf("Error syncing WAL: %v", sErr))
 					return false
 				}
-				m.DynamicMessage = fmt.Sprintf("Committed staged envelope %s", env.ID)
+				m.SetDynamicMessage(fmt.Sprintf("Committed staged envelope %s", env.ID))
 				m.RefreshInbox()
 				return true
 			}
@@ -116,14 +116,14 @@ func (m *UIModel) AcknowledgeInboxItem(itemID string) bool {
 
 	_, pErr := agentfeed.AppendPeerAck(m.ProjectRoot, agentID, personaRef, trimmedID, "Acknowledged via Mission Control Console")
 	if pErr != nil {
-		m.DynamicMessage = fmt.Sprintf("Failed to ack inbox item: %v", pErr)
+		m.SetDynamicMessage(fmt.Sprintf("Failed to ack inbox item: %v", pErr))
 		return false
 	}
 
 	if _, cErr := agentfeed.CompletePeerAckAwaits(m.ProjectRoot, trimmedID, agentID); cErr != nil {
-		m.DynamicMessage = fmt.Sprintf("Ack recorded; note: %v", cErr)
+		m.SetDynamicMessage(fmt.Sprintf("Ack recorded; note: %v", cErr))
 	} else {
-		m.DynamicMessage = fmt.Sprintf("Acknowledged inbox correspondence %s", trimmedID)
+		m.SetDynamicMessage(fmt.Sprintf("Acknowledged inbox correspondence %s", trimmedID))
 	}
 	m.RefreshInbox()
 	return true
@@ -163,14 +163,14 @@ func (m *UIModel) RespondInboxItem(itemID, message string) bool {
 		SelfACK:     true,
 	})
 	if aErr != nil {
-		m.DynamicMessage = fmt.Sprintf("Failed to dispatch inbox response: %v", aErr)
+		m.SetDynamicMessage(fmt.Sprintf("Failed to dispatch inbox response: %v", aErr))
 		return false
 	}
 
 	if _, cErr := agentfeed.CompletePeerAckAwaits(m.ProjectRoot, trimmedID, agentID); cErr != nil {
-		m.DynamicMessage = fmt.Sprintf("Response dispatched to %s; note: %v", targetAgent, cErr)
+		m.SetDynamicMessage(fmt.Sprintf("Response dispatched to %s; note: %v", targetAgent, cErr))
 	} else {
-		m.DynamicMessage = fmt.Sprintf("Responded to %s (%s)", targetAgent, trimmedID)
+		m.SetDynamicMessage(fmt.Sprintf("Responded to %s (%s)", targetAgent, trimmedID))
 	}
 	m.RefreshInbox()
 	return true

@@ -604,7 +604,7 @@ func (m *UIModel) applyQAPayload(ctx context.Context, sp storage.ObjectStoragePr
 // TriggerQARescan forces a full re-scan of the QA test matrix and criteria from storage into the Lite file and UIModel.
 func (m *UIModel) TriggerQARescan() {
 	if m.ProjectRoot == "" || m.Ports.QA == nil {
-		m.DynamicMessage = "🧪 QA re-scan skipped (no project root configured)"
+		m.SetDynamicMessage("🧪 QA re-scan skipped (no project root configured)")
 		return
 	}
 	ctx := context.Background()
@@ -613,5 +613,5 @@ func (m *UIModel) TriggerQARescan() {
 	if payload, err := m.Ports.QA.RescanQADashboard(ctx, m.ProjectRoot, sp); err == nil && payload != nil {
 		m.applyQAPayload(ctx, sp, sec, payload)
 	}
-	m.DynamicMessage = fmt.Sprintf("🧪 QA test matrix rescanned (%d test suites, %d criteria)", m.QASummary.TotalTestCases, m.QASummary.TotalCriteria)
+	m.SetDynamicMessage(fmt.Sprintf("🧪 QA test matrix rescanned (%d test suites, %d criteria)", m.QASummary.TotalTestCases, m.QASummary.TotalCriteria))
 }

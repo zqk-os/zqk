@@ -17,9 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 94 |
+| Applied | 95 |
 | Still open | 0 |
-| Intentionally deferred | 20 |
+| Intentionally deferred | 19 |
 | Total | 114 |
 
 ## Inventory
@@ -29,7 +29,7 @@ Dispositions:
 
 | ID | Recommendation | Disposition | Evidence |
 | --- | --- | --- | --- |
-| F-ARCH-001 | Move UI data queries out of `cmd/zqk` dependencies and split oversized TUI files | Intentionally deferred | `pkg/tui/model.go` remains above the 1,500-line budget, and moving UI queries into shared packages changes package boundaries across command and TUI code. That structural split is outside this release cut. |
+| F-ARCH-001 | Move UI data queries out of `cmd/zqk` dependencies and split oversized TUI files | Applied | `pkg/tui/ports.go` inverts UI data queries behind `DataPorts` wired only at `cmd/zqk/ui/ui.go` (zero `cmd/zqk` imports in `pkg/tui`). `pkg/tui/model.go` was split into `model.go`, `model_inbox.go`, `model_pm_metrics.go`, `model_health.go`, and `model_filters_detail.go`; `pkg/tui/views.go` was split into `views.go`, `views_tabs_ops.go`, and `views_health_modal.go`, all under the 1,500-line budget. `pkg/tui/architecture_invariants_test.go` enforces the line budget, decoupled imports, nil-port safety, and concurrent `RefreshActiveTab`/`Close` `-race` boundaries. Documented in `docs/architecture/ADR_TUI_MODULARIZATION.md`. |
 | F-ARCH-002 | Remove the `pkg/storage` import of `pkg/primaryorch` | Applied | `pkg/storage/object_storage_file.go` states there is no upward `pkg/storage -> pkg/primaryorch` import, and no production import remains. |
 | F-ARCH-003 | Split `cmd/zqk/system` and `cmd/zqk/app/root.go` into service packages | Intentionally deferred | Splitting `cmd/zqk/system` and `cmd/zqk/app/root.go` into service packages changes initialization and synchronization boundaries across the command tree. |
 | F-ARCH-004 | Make command specifications the single source of truth and partition generated builders | Intentionally deferred | Consolidating hand-written builders and partitioning `pkg/cli/bldr_cli_cmd_v1` changes generated command sources across the repository. The onboarding builder changed for this release was regenerated from its specification. |
