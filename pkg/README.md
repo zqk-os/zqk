@@ -201,7 +201,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [shovelready](./shovelready/) | `github.com/zqk-os/zqk/pkg/shovelready` | 5+4 | 4 | - | ❌ - | Shovel-ready work discovery, execution scoring, and backlog ranking. |
 | [skill](./skill/) | `github.com/zqk-os/zqk/pkg/skill` | 6+13 | 13 | - | ❌ - | Agent skill model definitions, capability declarations, and tool bindings. |
 | [skills](./skills/) | `github.com/zqk-os/zqk/pkg/skills` | 0+0 | 0 | breeding, mutation | ✅ [README](./skills/README.md) | This package tree (pkg/skills) implements autonomous agent skill maintenance, fitness-driven evolution, and generative synthesi... |
-| [specbuilder](./specbuilder/) | `github.com/zqk-os/zqk/pkg/specbuilder` | 3+5 | 5 | adapters, api_builders, +20 more | ✅ [README](./specbuilder/README.md) | This package provides the core infrastructure for the Spec-Driven Builder Pattern, a reusable pattern for generating artifacts... |
+| [specbuilder](./specbuilder/) | `github.com/zqk-os/zqk/pkg/specbuilder` | 3+5 | 5 | adapters, api_builders, +21 more | ✅ [README](./specbuilder/README.md) | This package provides the core infrastructure for the Spec-Driven Builder Pattern, a reusable pattern for generating artifacts... |
 | [specialization](./specialization/) | `github.com/zqk-os/zqk/pkg/specialization` | 6+6 | 6 | - | ✅ [README](./specialization/README.md) | pkg/specialization governs horizontal node segregation, component filtering, and side-effect sandboxing within ZQK swarm deploy... |
 | [specorigination](./specorigination/) | `github.com/zqk-os/zqk/pkg/specorigination` | 6+7 | 7 | - | ❌ - | Stable stage names for spec origination pipelines. Wire these with pkg/pipeline.Builder.AddStage using pipeline kind PipelineKi... |
 | [stampmemo](./stampmemo/) | `github.com/zqk-os/zqk/pkg/stampmemo` | 6+3 | 3 | - | ❌ - | A stamp-invalidated memo: the key is a stable identity, the stamp is the generation. There is no size limit, LRU, or TTL. Maps... |
@@ -544,6 +544,7 @@ pkg/
 │   └── adapters/
 │   └── api_builders/
 │   └── bldr_config_v1/
+│   └── bldr_enum_v1/
 │   └── bldr_instance_v1/
 │   └── bldr_lifecycle_v1/
 │   └── bldr_profile_v1/

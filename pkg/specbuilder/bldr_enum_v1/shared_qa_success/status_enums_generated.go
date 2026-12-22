@@ -3,12 +3,16 @@
 
 package shared_qa_success
 
-type Status string
+import (
+	domain_kernelenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_kernel"
+)
+
+type Status = domain_kernelenum.QASuccessStatus
 
 const (
-	StatusArchived   Status = "archived"
-	StatusConceptual Status = "conceptual"
-	StatusFailure    Status = "failure"
-	StatusOriginated Status = "originated"
-	StatusSuccess    Status = "success"
+	StatusArchived   Status = domain_kernelenum.QASuccessStatusArchived
+	StatusConceptual Status = domain_kernelenum.QASuccessStatusConceptual
+	StatusFailure    Status = domain_kernelenum.QASuccessStatusFailure
+	StatusOriginated Status = domain_kernelenum.QASuccessStatusOriginated
+	StatusSuccess    Status = domain_kernelenum.QASuccessStatusSuccess
 )

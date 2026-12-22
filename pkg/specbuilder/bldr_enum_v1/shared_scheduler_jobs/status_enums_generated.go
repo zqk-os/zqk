@@ -3,14 +3,18 @@
 
 package shared_scheduler_jobs
 
-type Status string
+import (
+	domain_platformenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_platform"
+)
+
+type Status = domain_platformenum.SchedulerJobStatus
 
 const (
-	StatusActive     Status = "active"
-	StatusArchived   Status = "archived"
-	StatusConceptual Status = "conceptual"
-	StatusDisabled   Status = "disabled"
-	StatusError      Status = "error"
-	StatusOriginated Status = "originated"
-	StatusPending    Status = "pending"
+	StatusActive     Status = domain_platformenum.SchedulerJobStatusActive
+	StatusArchived   Status = domain_platformenum.SchedulerJobStatusArchived
+	StatusConceptual Status = domain_platformenum.SchedulerJobStatusConceptual
+	StatusDisabled   Status = domain_platformenum.SchedulerJobStatusDisabled
+	StatusError      Status = domain_platformenum.SchedulerJobStatusError
+	StatusOriginated Status = domain_platformenum.SchedulerJobStatusOriginated
+	StatusPending    Status = domain_platformenum.SchedulerJobStatusPending
 )

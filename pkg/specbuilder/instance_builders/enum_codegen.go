@@ -51,6 +51,49 @@ type sharedStatusPackage struct {
 	Values    map[string]struct{}
 }
 
+type domainEnumOwner struct {
+	ImportAlias string
+	ImportPkg   string
+	TypeName    string
+	ConstPrefix string
+}
+
+func consolidatedSharedStatusOwner(outputDir, pkgSegment string) (domainEnumOwner, bool) {
+	if EnumImportBase(outputDir) != enumModuleBasePath {
+		return domainEnumOwner{}, false
+	}
+	kernelPkg := enumModuleBasePath + "/domain_kernel"
+	platformPkg := enumModuleBasePath + "/domain_platform"
+	owners := map[string]domainEnumOwner{
+		"shared_accounts":       {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "AccountStatus", ConstPrefix: "AccountStatus"},
+		"shared_qa_success":     {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "QASuccessStatus", ConstPrefix: "QASuccessStatus"},
+		"shared_zqk_sessions":   {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "ZqkSessionStatus", ConstPrefix: "SessionStatus"},
+		"shared_audit":          {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "AuditStatus", ConstPrefix: "AuditStatus"},
+		"shared_policies":       {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "PolicyStatus", ConstPrefix: "PolicyStatus"},
+		"shared_rules":          {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "RuleStatus", ConstPrefix: "RuleStatus"},
+		"shared_scheduler_jobs": {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "SchedulerJobStatus", ConstPrefix: "SchedulerJobStatus"},
+	}
+	owner, ok := owners[pkgSegment]
+	return owner, ok
+}
+
+func consolidatedBaseObjectFieldOwner(outputDir, ontology, fieldName string) (domainEnumOwner, bool) {
+	if ontology != "base_object" || EnumImportBase(outputDir) != enumModuleBasePath {
+		return domainEnumOwner{}, false
+	}
+	kernelPkg := enumModuleBasePath + "/domain_kernel"
+	switch fieldName {
+	case "plane":
+		return domainEnumOwner{ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "Plane", ConstPrefix: "Plane"}, true
+	case "priority_tier":
+		return domainEnumOwner{ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "PriorityTier", ConstPrefix: "PriorityTier"}, true
+	case "source_type":
+		return domainEnumOwner{ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "SourceType", ConstPrefix: "SourceType"}, true
+	default:
+		return domainEnumOwner{}, false
+	}
+}
+
 func generateEnumsForSpec(specPath, outputDir string) error {
 	if err := strutil.ErrorOnBlank(outputDir, "output directory"); err != nil {
 		return err
@@ -183,7 +226,17 @@ func collectEnumDefinitions(spec *objects.Spec, ontology string, enumOwners map[
 			FieldName: fieldName,
 			Values:    uniqueSorted(values),
 		}
-		if owner != emptyValue && owner != ontology {
+		if baseOwner, ok := consolidatedBaseObjectFieldOwner(outputDir, ontology, fieldName); ok {
+			valSet := make(map[string]struct{}, len(def.Values))
+			for _, v := range def.Values {
+				valSet[v] = struct{}{}
+			}
+			def.AliasPackage = "domain_kernel"
+			def.AliasTypeName = baseOwner.TypeName
+			def.AliasImportAs = baseOwner.ImportAlias
+			def.AliasImportPkg = baseOwner.ImportPkg
+			def.AliasValues = valSet
+		} else if owner != emptyValue && owner != ontology {
 			alias := sanitizePackageName(owner) + "enum"
 			def.AliasPackage = owner
 			def.AliasTypeName = typeName
@@ -284,11 +337,22 @@ func ensureDomainSharedStatusPackage(specPath, outputDir, ontology string) (*sha
 		values = append(values, v)
 	}
 	sort.Strings(values)
-	defs.WithRaw(fmt.Sprintf("type %s string\n\nconst (\n", enumCodegenTypeNameStatus))
-	for _, v := range values {
-		defs.WithRaw(fmt.Sprintf("\t%s%s %s = %q\n", enumCodegenTypeNameStatus, toConstToken(v), enumCodegenTypeNameStatus, v))
+	if domainOwner, ok := consolidatedSharedStatusOwner(outputDir, pkgSegment); ok {
+		file.WithImports(func(i *goImportBuilder) {
+			i.IncludeWithAlias(domainOwner.ImportAlias, domainOwner.ImportPkg)
+		})
+		defs.WithRaw(fmt.Sprintf("type %s = %s.%s\n\nconst (\n", enumCodegenTypeNameStatus, domainOwner.ImportAlias, domainOwner.TypeName))
+		for _, v := range values {
+			defs.WithRaw(fmt.Sprintf("\t%s%s %s = %s.%s%s\n", enumCodegenTypeNameStatus, toConstToken(v), enumCodegenTypeNameStatus, domainOwner.ImportAlias, domainOwner.ConstPrefix, toConstToken(v)))
+		}
+		defs.WithRaw(")\n")
+	} else {
+		defs.WithRaw(fmt.Sprintf("type %s string\n\nconst (\n", enumCodegenTypeNameStatus))
+		for _, v := range values {
+			defs.WithRaw(fmt.Sprintf("\t%s%s %s = %q\n", enumCodegenTypeNameStatus, toConstToken(v), enumCodegenTypeNameStatus, v))
+		}
+		defs.WithRaw(")\n")
 	}
-	defs.WithRaw(")\n")
 
 	formatted, err := format.Source([]byte(file.String()))
 	if err != nil {
