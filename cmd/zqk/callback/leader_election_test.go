@@ -10,6 +10,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 func newTestElector(t *testing.T, nodeID string, store LeaderLeaseStore, ttl time.Duration, dispatcher *MultiSubscriberDispatcher) *LeaderElector {
@@ -113,7 +114,8 @@ func TestLeaderElector_LeaseRenewal(t *testing.T) {
 	}
 
 	initialLease := h.elector.CurrentLease()
-	time.Sleep(50 * time.Millisecond)
+	// Intentional timing: advance wall clock before Renew so ExpiresAt strictly increases.
+	time.Sleep(10 * time.Millisecond)
 
 	if renewErr := h.elector.Renew(h.ctx); renewErr != nil {
 		t.Fatalf("unexpected renew error: %v", renewErr)
@@ -148,8 +150,10 @@ func TestLeaderElector_LeaseExpirationAndSuccession(t *testing.T) {
 	}
 	assertRole(t, elector2, RoleFollower)
 
-	// Wait for node-1 lease to expire
-	time.Sleep(ttl + 30*time.Millisecond)
+	// Wait deterministically for node-1 lease to expire.
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		return !h.elector.IsLeader()
+	})
 
 	// Node 1 should now be expired
 	assertLeader(t, h.elector, false)

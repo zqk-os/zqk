@@ -360,15 +360,27 @@ func TestMemGraph_Pool_LifecycleAndWaiting(t *testing.T) {
 	waitSuccessCtx, cancelSuccess := context.WithTimeout(ctx, 2*time.Second)
 	defer cancelSuccess()
 
-	goroutinelabels.NewGoroutine("test_memgraph_pool_return_worker", "returns connection after brief sleep").
+	prevWaitCount := pool.Stats().WaitCount
+	returnDone := make(chan struct{})
+	goroutinelabels.NewGoroutine("test_memgraph_pool_return_worker", "returns connection once waiter registers").
 		StartSimple(func() {
-			time.Sleep(20 * time.Millisecond)
+			defer close(returnDone)
+			ticker := time.NewTicker(2 * time.Millisecond)
+			defer ticker.Stop()
+			for pool.Stats().WaitCount <= prevWaitCount {
+				select {
+				case <-waitSuccessCtx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
 			_ = pool.ReturnConnection(c1)
 		})
 
 	cAcquired, errAcquired := pool.GetConnection(waitSuccessCtx)
 	require.NoError(t, errAcquired)
 	require.NotNil(t, cAcquired)
+	<-returnDone
 
 	// Clean up
 	_ = pool.ReturnConnection(c2)

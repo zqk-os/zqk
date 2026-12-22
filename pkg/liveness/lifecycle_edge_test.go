@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -94,23 +95,14 @@ func TestPulseListener_StartErrorsAndIdempotentStop(t *testing.T) {
 		// Also exercise nil/empty RecordPulse guard cleanly.
 		pl.Tracker().RecordPulse(nil)
 
-		found := false
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) && !found {
+		testkit.Eventually(t, 2*time.Second, 10*time.Millisecond, func() bool {
 			for _, v := range pl.Tracker().VitalitySnapshot() {
 				if v.HolonID == "HOLON-AFTER-BAD" {
-					found = true
-					break
+					return true
 				}
 			}
-			if !found {
-				time.Sleep(10 * time.Millisecond)
-			}
-		}
-		if !found {
-			_ = pl.Stop()
-			t.Fatal("listener failed to record valid pulse after malformed datagram")
-		}
+			return false
+		})
 
 		// Cancel context so sweepLoop exits via ctx.Done(), then Stop twice.
 		cancel()

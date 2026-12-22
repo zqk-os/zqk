@@ -221,6 +221,10 @@ jobs:
           print(f"Verified all {len(covered)} top-level pkg/* trees are covered by unit-tests matrix.")
           PY
 
+      - name: Verify Race Hot Packages Matrix Parity
+        if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
+        run: python3 scripts/open-core/verify-race-shards.py
+
       - name: Compile Product Binary
         if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
         run: make compile-bin
@@ -1001,17 +1005,30 @@ jobs:
           key: ci-stage-integration-tests-${{ steps.stage-hash.outputs.hash }}
 
 
-  # Gating race-detector sweep across concurrency-sensitive and hot kernel packages.
-  race-hot-packages:
-    name: Race (hot packages)
+  # Parallel shards for the gating race-detector sweep across concurrency-sensitive
+  # and hot kernel packages. Feeds the required "Race (hot packages)" aggregator below.
+  race-hot-packages-shard:
+    name: Race Shard (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 20
     needs: [changes]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: storage-cas
+            packages: "./pkg/storage/cas/... ./pkg/storage/filecas/... ./pkg/storage/wal/..."
+          - shard: storage-core
+            packages: "./pkg/storage ./pkg/storage/audit/... ./pkg/storage/binary/... ./pkg/storage/crud/... ./pkg/storage/file/... ./pkg/storage/graph/... ./pkg/storage/id_generation/... ./pkg/storage/locknames/... ./pkg/storage/migration/... ./pkg/storage/signedurl/... ./pkg/storage/systemcheck/..."
+          - shard: scheduler
+            packages: "./pkg/scheduler/... ./cmd/zqk/callback/..."
+          - shard: runtime
+            packages: "./pkg/observer/... ./pkg/daemon/... ./pkg/agentfeed/... ./pkg/broker/... ./pkg/coordination/... ./pkg/mcp/... ./pkg/concurrency/... ./pkg/circuitbreaker/... ./pkg/validation/..."
     steps:
       - name: Skip (no code changes)
         if: needs.changes.outputs.code != 'true'
         run: |
-          echo "Fast-pass: no code changes detected; skipping Race (hot packages)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Fast-pass: no code changes detected; skipping Race Shard (${{ matrix.shard }})." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Checkout Code
         if: needs.changes.outputs.code == 'true'
@@ -1038,9 +1055,9 @@ jobs:
         if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit == 'true'
         run: |
           {
-            echo "### Race (hot packages) (Cache Hit)"
+            echo "### Race Shard (${{ matrix.shard }}) (Cache Hit)"
             echo
-            echo "Cache hit: identical input hash verified (\`${{ steps.stage-hash.outputs.hash }}\`). Skipping race detector."
+            echo "Cache hit: identical input hash verified (\`${{ steps.stage-hash.outputs.hash }}\`). Skipping race shard."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Set up Go
@@ -1050,25 +1067,93 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Race detector
+      - name: Race detector (${{ matrix.shard }})
         if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
+        env:
+          SHARD_PACKAGES: ${{ matrix.packages }}
         run: |
           set -o pipefail
-          # Required race-detector sweep, including storage, scheduler, and callback packages.
-          go test -race -count=1 -timeout=25m \
-            ./pkg/observer/... \
-            ./pkg/daemon/... \
-            ./pkg/agentfeed/... \
-            ./pkg/storage/... \
-            ./pkg/scheduler/... \
-            ./cmd/zqk/callback/... \
-            ./pkg/broker/... \
-            ./pkg/coordination/... \
-            ./pkg/mcp/... \
-            ./pkg/concurrency/... \
-            ./pkg/circuitbreaker/... \
-            ./pkg/validation/... \
-            2>&1 | tee race.log
+          # shellcheck disable=SC2086
+          go test -race -count=1 -timeout=15m ${SHARD_PACKAGES} 2>&1 | tee race.log
+
+      - name: Race report
+        if: always() && needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
+        run: |
+          {
+            echo "### Race Shard (\`${{ matrix.shard }}\`)"
+            echo
+            echo "- **Job status:** \`${{ job.status }}\`"
+            echo "- **Packages:** \`${{ matrix.packages }}\`"
+            echo
+            echo '```'
+            tail -n 40 race.log 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload race log
+        if: always() && needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: race-hot-packages-${{ matrix.shard }}
+          path: race.log
+          if-no-files-found: ignore
+
+
+  # Required branch-protection status check aggregator: preserves the exact
+  # "Race (hot packages)" check name while running the underlying race-detector
+  # suites in parallel shards above.
+  race-hot-packages:
+    name: Race (hot packages)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [changes, race-hot-packages-shard]
+    if: always()
+    steps:
+      - name: Skip (no code changes)
+        if: needs.changes.result == 'success' && needs.changes.outputs.code != 'true'
+        run: |
+          echo "Fast-pass: no code changes detected; skipping Race (hot packages)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify All Race Shards Succeeded
+        if: needs.changes.result != 'success' || needs.changes.outputs.code == 'true'
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          SHARDS_RESULT: ${{ needs.race-hot-packages-shard.result }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Race (hot packages) — Aggregator"
+            echo
+            echo "| Dependency | Result |"
+            echo "| :--- | :---: |"
+            echo "| Detect Changed Paths | \`${CHANGES_RESULT}\` |"
+            echo "| Race Shards (4x parallel) | \`${SHARDS_RESULT}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$CHANGES_RESULT" != "success" ] || [ "$SHARDS_RESULT" != "success" ]; then
+            echo "::error::Race (hot packages) gate failed: changes=${CHANGES_RESULT}, shards=${SHARDS_RESULT}"
+            exit 1
+          fi
+
+      - name: Checkout Code
+        if: success() && needs.changes.outputs.code == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Hash race-hot-packages inputs
+        id: stage-hash
+        if: success() && needs.changes.outputs.code == 'true'
+        run: |
+          set -euo pipefail
+          hash=$(python3 scripts/open-core/ci-stage-hash.py race-hot-packages)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+          echo "Stage race-hot-packages input hash $hash"
+
+      - name: Restore stage pass-receipt cache
+        id: stage-cache
+        if: success() && needs.changes.outputs.code == 'true' && github.event_name == 'pull_request' && inputs.force_run != true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-pass-receipts/race-hot-packages.ok
+          key: ci-stage-race-hot-packages-${{ steps.stage-hash.outputs.hash }}
 
       - name: Write stage pass-receipt
         if: success() && needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
@@ -1083,26 +1168,4 @@ jobs:
         with:
           path: ${{ runner.temp }}/ci-pass-receipts/race-hot-packages.ok
           key: ci-stage-race-hot-packages-${{ steps.stage-hash.outputs.hash }}
-
-      - name: Race report
-        if: always() && needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
-        run: |
-          {
-            echo "### Race (hot packages)"
-            echo "Job status: ${{ job.status }}"
-            echo
-            echo 'Covered packages: observer, daemon, agentfeed, broker, coordination, mcp, concurrency, circuitbreaker, validation.'
-            echo
-            echo '```'
-            tail -n 40 race.log 2>/dev/null || true
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload race log
-        if: always() && needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: race-hot-packages
-          path: race.log
-          if-no-files-found: ignore
 

@@ -75,6 +75,14 @@ class TestCIStageHash(unittest.TestCase):
             integ_before, ci_stage_hash.stage_hash(self.root, "integration-tests")
         )
 
+    def test_cmd_callback_change_invalidates_race(self) -> None:
+        self._write("cmd/zqk/callback/callback.go", "package callback\n")
+        race_before = ci_stage_hash.stage_hash(self.root, "race-hot-packages")
+        self._write("cmd/zqk/callback/callback.go", "package callback\n// updated\n")
+        self.assertNotEqual(
+            race_before, ci_stage_hash.stage_hash(self.root, "race-hot-packages")
+        )
+
     def test_pkg_change_invalidates_all_stages(self) -> None:
         before = {
             stage: ci_stage_hash.stage_hash(self.root, stage)

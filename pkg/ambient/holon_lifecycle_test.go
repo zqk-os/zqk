@@ -3,7 +3,6 @@ package ambient
 import (
 	"context"
 	"errors"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -97,9 +96,9 @@ func TestInvariantConcurrencySupervisor_ZeroUnmanaged(t *testing.T) {
 	}
 
 	release := make(chan struct{})
-	var started atomic.Bool
+	started := make(chan struct{})
 	if err := sup.Go(context.Background(), "hub", "hub_worker", "process ambient events", func(ctx context.Context) {
-		started.Store(true)
+		close(started)
 		select {
 		case <-release:
 		case <-ctx.Done():
@@ -108,12 +107,10 @@ func TestInvariantConcurrencySupervisor_ZeroUnmanaged(t *testing.T) {
 		t.Fatalf("Go: %v", err)
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for !started.Load() {
-		if time.Now().After(deadline) {
-			t.Fatal("managed goroutine did not start")
-		}
-		time.Sleep(5 * time.Millisecond)
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("managed goroutine did not start")
 	}
 
 	if err := sup.AssertZeroUnmanaged(); !errors.Is(err, ErrUnmanagedGoroutines) {
@@ -156,9 +153,9 @@ func TestInvariantConcurrencySupervisor_FailClosedWhenNotRunning(t *testing.T) {
 	mustTransition(t, reg, "hygiene", HolonPhaseRunning)
 
 	hold := make(chan struct{})
-	var started atomic.Bool
+	started := make(chan struct{})
 	if err := sup.Go(context.Background(), "hygiene", "holder", "hold budget slot", func(ctx context.Context) {
-		started.Store(true)
+		close(started)
 		select {
 		case <-hold:
 		case <-ctx.Done():
@@ -166,12 +163,10 @@ func TestInvariantConcurrencySupervisor_FailClosedWhenNotRunning(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Go holder: %v", err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for !started.Load() {
-		if time.Now().After(deadline) {
-			t.Fatal("holder did not start")
-		}
-		time.Sleep(5 * time.Millisecond)
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("holder did not start")
 	}
 
 	err = sup.Go(context.Background(), "hygiene", "overflow", "over budget", func(ctx context.Context) {})

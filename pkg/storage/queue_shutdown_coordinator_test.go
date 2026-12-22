@@ -157,14 +157,22 @@ func TestQueueShutdownCoordinator_DrainAll_CriticalQueues(t *testing.T) {
 	}
 
 	drained := false
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	drainTimer := time.NewTimer(5 * time.Second)
+	defer drainTimer.Stop()
+	drainTicker := time.NewTicker(10 * time.Millisecond)
+	defer drainTicker.Stop()
+	for !drained {
 		if criticalQueue.IsDrained() {
 			drained = true
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-drainTimer.C:
+			goto drainLoopDone
+		case <-drainTicker.C:
+		}
 	}
+drainLoopDone:
 	if !drained {
 		t.Log("Queue may still be draining")
 	}

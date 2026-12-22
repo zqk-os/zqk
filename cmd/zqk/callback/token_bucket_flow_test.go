@@ -3,6 +3,7 @@ package callback
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 type tokenBucketHarness struct {
@@ -226,13 +228,16 @@ func TestTokenBucket_CloseUnblocksWaiters(t *testing.T) {
 	h := newTokenBucketHarness(t)
 	lim := h.createLimiter(10, 0, 0)
 
+	entering := make(chan struct{})
 	waiterDone := make(chan error, 1)
 	goroutinelabels.NewGoroutine("test_tb_waiter", "wait on empty limiter").StartSimple(func() {
+		close(entering)
 		err := lim.Acquire(context.Background(), 5)
 		waiterDone <- err
 	})
 
-	time.Sleep(20 * time.Millisecond)
+	<-entering
+	runtime.Gosched()
 	errClose := lim.Close()
 	assert.NoError(t, errClose)
 
@@ -408,7 +413,7 @@ func (h *tokenBucketHarness) spawnProducer(ctx context.Context, mgr *FlowControl
 					break
 				}
 				if err == ErrCreditExhausted {
-					time.Sleep(1 * time.Millisecond)
+					runtime.Gosched()
 					continue
 				}
 				assert.NoError(h.t, err)
@@ -446,11 +451,10 @@ func TestFlowControl_ConcurrentStress_RaceSafety(t *testing.T) {
 		h.spawnProducer(ctx, mgr, fmt.Sprintf("tenant-%d", p), itemsPerProducer, &wg)
 	}
 
-	deadline := time.Now().Add(4 * time.Second)
 	expectedTotal := int64(subCount * itemsPerProducer)
-	for totalReceived.Load() < expectedTotal && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	testkit.Eventually(t, 4*time.Second, 10*time.Millisecond, func() bool {
+		return totalReceived.Load() >= expectedTotal
+	})
 
 	cancel()
 	errClose := mgr.Close()

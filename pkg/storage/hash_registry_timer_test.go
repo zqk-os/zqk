@@ -19,8 +19,8 @@ func TestHashRegistry_TimerVsContext(t *testing.T) {
 	registry.SetHash("test.yaml", "hash123")
 	_ = registry.Save() //nolint:errcheck // Test helper - error handling not needed
 
-	// Wait for worker to be running and waiting on idle timer
-	time.Sleep(150 * time.Millisecond) // Wait past batch timeout
+	// Intentional timing wait: let batch timeout elapse so worker enters the idle timer branch.
+	time.Sleep(150 * time.Millisecond)
 
 	// Verify worker is running
 	if registry.workerRunning.Load() == 0 {
@@ -31,14 +31,19 @@ func TestHashRegistry_TimerVsContext(t *testing.T) {
 	_ = registry.InitiateShutdown() //nolint:errcheck // Test helper - error handling not needed
 
 	// Worker should exit immediately, not wait 5 minutes
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for time.Now().Before(deadline) {
+	exitTimer := time.NewTimer(500 * time.Millisecond)
+	defer exitTimer.Stop()
+	exitTicker := time.NewTicker(10 * time.Millisecond)
+	defer exitTicker.Stop()
+	for {
 		if registry.workerRunning.Load() == 0 {
 			t.Log("Worker exited successfully within 500ms")
 			return
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-exitTimer.C:
+			t.Fatal("Worker did not exit within 500ms - it's waiting on the 5-minute idle timer instead of seeing context cancellation")
+		case <-exitTicker.C:
+		}
 	}
-
-	t.Fatal("Worker did not exit within 500ms - it's waiting on the 5-minute idle timer instead of seeing context cancellation")
 }
