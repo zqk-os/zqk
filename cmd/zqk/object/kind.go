@@ -258,10 +258,7 @@ func newKindFieldsCmd() *cobra.Command {
 		RunE: runKindFields,
 	})
 
-	helpBuilder.ApplyToCommand(fieldsCmd)
-	clipkg.AddFieldsFlags(fieldsCmd, false)
-	ensureCmdAnnotations(fieldsCmd)
-	fieldsCmd.Annotations[AnnotationKindValidate] = KindValidateFieldsParentKind
+	clipkg.ConfigureKindFieldsCmd(fieldsCmd, helpBuilder, false, AnnotationKindValidate, KindValidateFieldsParentKind)
 	return fieldsCmd
 }
 

@@ -115,10 +115,7 @@ func newInternalKindFieldsCmd() *cobra.Command {
 		WithRunE(runInternalKindFields).
 		Build()
 
-	ensureCmdAnnotations(fieldsCmd)
-	fieldsCmd.Annotations[AnnotationKindValidate] = KindValidateFieldsParentKind
-	clipkg.AddFieldsFlags(fieldsCmd, false)
-	helpBuilder.ApplyToCommand(fieldsCmd)
+	clipkg.ConfigureKindFieldsCmd(fieldsCmd, helpBuilder, false, AnnotationKindValidate, KindValidateFieldsParentKind)
 
 	return fieldsCmd
 }
