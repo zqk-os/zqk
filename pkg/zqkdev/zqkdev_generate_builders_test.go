@@ -654,8 +654,8 @@ func TestCycle244_GenerateSpecIndex(t *testing.T) {
 	t.Run("WithRealSpecsAndCustomOutput", func(t *testing.T) {
 		root := zqkdev.ProjectRootOrResolve("")
 		specsDir := filepath.Join(root, ".zqk", "specs", "objects")
-		if _, err := fileutil.Stat(specsDir); os.IsNotExist(err) {
-			t.Skip("real specs dir not present")
+		if _, err := fileutil.Stat(specsDir); err != nil {
+			t.Fatalf("real specs dir not present at %s: %v", specsDir, err)
 		}
 
 		outFile := filepath.Join(t.TempDir(), "spec_index.json")

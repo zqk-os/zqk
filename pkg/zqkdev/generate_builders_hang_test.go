@@ -75,8 +75,8 @@ func TestGenerateBuilders_HangReproduction(t *testing.T) {
 	specsDir := filepath.Join(projectRoot, paths.ProcessInternalObjectSpecsDir)
 
 	// Verify specs directory exists
-	if _, err := fileutil.Stat(specsDir); fileutil.IsNotExist(err) {
-		t.Skipf("Specs directory not found at %s, skipping test", specsDir)
+	if _, err := fileutil.Stat(specsDir); err != nil {
+		t.Fatalf("Specs directory not found at %s: %v", specsDir, err)
 	}
 
 	t.Setenv(zqkenv.SkipSpecSchemaValidation().Name(), "1")
@@ -201,8 +201,8 @@ func TestGenerateBuilders_GetLoadOrder_Hang(t *testing.T) {
 	}
 	specsDir := filepath.Join(projectRoot, paths.ProcessInternalObjectSpecsDir)
 
-	if _, err := fileutil.Stat(specsDir); fileutil.IsNotExist(err) {
-		t.Skipf("Specs directory not found at %s, skipping test", specsDir)
+	if _, err := fileutil.Stat(specsDir); err != nil {
+		t.Fatalf("Specs directory not found at %s: %v", specsDir, err)
 	}
 
 	t.Setenv(zqkenv.SkipSpecSchemaValidation().Name(), "1")

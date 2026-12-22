@@ -5692,6 +5692,9 @@ func TestRequireSchedulerServiceControl(t *testing.T) {
 }
 
 func TestServiceRootOrCwd(t *testing.T) {
+	t.Setenv(zqkenv.ProjectRoot().Name(), "")
+	t.Setenv(zqkenv.TestRoot().Name(), "")
+
 	res1 := serviceRootOrCwd("")
 	assert.NotEmpty(t, res1)
 
