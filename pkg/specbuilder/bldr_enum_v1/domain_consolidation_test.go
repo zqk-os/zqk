@@ -1,10 +1,12 @@
 package bldr_enum_v1_test
 
 import (
+	"bytes"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -32,21 +34,69 @@ import (
 
 const (
 	legacyEnumImportPrefix       = "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/"
-	maxEnumMicroPackageDirCount  = 130
+	maxEnumMicroPackageDirCount  = 123
 	forbiddenSharedImportSegment = "pkg/specbuilder/bldr_enum_v1/shared_"
 	forbiddenBaseImportSegment   = "pkg/specbuilder/bldr_enum_v1/base_object"
 )
 
 var prunedZeroCallerMicroPackages = []string{
+	"shared_accounts",
 	"shared_api_specs",
+	"shared_audit",
 	"shared_brands",
 	"shared_change_journal",
 	"shared_convergence_sessions",
 	"shared_keystore",
 	"shared_libraries",
+	"shared_policies",
+	"shared_qa_success",
+	"shared_rules",
+	"shared_scheduler_jobs",
 	"shared_shockwave_routers",
 	"shared_tests",
 	"shared_validation_rules",
+	"shared_zqk_sessions",
+}
+
+func retiredSharedImportSet() map[string]struct{} {
+	set := make(map[string]struct{}, len(prunedZeroCallerMicroPackages))
+	for _, pkg := range prunedZeroCallerMicroPackages {
+		set[legacyEnumImportPrefix+pkg] = struct{}{}
+	}
+	return set
+}
+
+func checkRetiredSharedImportsAST(filename string, src []byte) error {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, filename, src, parser.ImportsOnly)
+	if err != nil {
+		return fmt.Errorf("parse imports in %s: %w", filename, err)
+	}
+	retired := retiredSharedImportSet()
+	for _, imp := range file.Imports {
+		importPath, unquoteErr := strconv.Unquote(imp.Path.Value)
+		if unquoteErr != nil {
+			return fmt.Errorf("unquote import %s in %s: %w", imp.Path.Value, filename, unquoteErr)
+		}
+		if _, forbidden := retired[importPath]; forbidden {
+			return fmt.Errorf("forbidden retired shared enum import %q in %s", importPath, filename)
+		}
+	}
+	return nil
+}
+
+func findRepoRootForEnumTest(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	require.NoError(t, err)
+	for {
+		if fileutil.Exists(filepath.Join(dir, "go.mod")) {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		require.NotEqual(t, parent, dir, "could not locate go.mod from %s", dir)
+		dir = parent
+	}
 }
 
 func checkDomainEnumSourceAST(filename string, src []byte) error {
@@ -112,7 +162,7 @@ func checkDomainEnumDirectoryAST(dir string) (int, error) {
 
 // TestDomainEnumConsolidation_StaticFloor verifies that domain_kernel and domain_platform
 // own concrete enum definitions with zero legacy shared_* or base_object imports, and that
-// the bldr_enum_v1 directory count satisfies the Wave 1 pruning ceiling (<= 130).
+// the bldr_enum_v1 directory count satisfies the Wave 2A pruning ceiling (<= 123).
 func TestDomainEnumConsolidation_StaticFloor(t *testing.T) {
 	t.Parallel()
 
@@ -131,12 +181,60 @@ func TestDomainEnumConsolidation_StaticFloor(t *testing.T) {
 		}
 	}
 	assert.LessOrEqual(t, dirCount, maxEnumMicroPackageDirCount,
-		"bldr_enum_v1 directory count must be <= %d after pruning zero-caller micro-packages (got %d)",
+		"bldr_enum_v1 directory count must be <= %d after Wave 2A shim retirement (got %d)",
 		maxEnumMicroPackageDirCount, dirCount)
 
+	require.Len(t, prunedZeroCallerMicroPackages, 16, "expected 16 retired shared_* packages tracked")
 	for _, pruned := range prunedZeroCallerMicroPackages {
-		assert.False(t, fileutil.Exists(pruned), "pruned zero-caller micro-package %s must not exist", pruned)
+		assert.False(t, fileutil.Exists(pruned), "retired micro-package %s must not exist", pruned)
 	}
+}
+
+// TestDomainEnumConsolidation_NoRetiredSharedImportsRepoWide scans every Go file under
+// pkg/, cmd/, and packs/ to verify zero imports of any of the 16 retired shared_* packages.
+func TestDomainEnumConsolidation_NoRetiredSharedImportsRepoWide(t *testing.T) {
+	t.Parallel()
+
+	repoRoot := findRepoRootForEnumTest(t)
+	scanned := 0
+	for _, relRoot := range []string{"pkg", "cmd", "packs"} {
+		scanRoot := filepath.Join(repoRoot, relRoot)
+		if !fileutil.Exists(scanRoot) {
+			continue
+		}
+		err := filepath.WalkDir(scanRoot, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() {
+				if d.Name() == ".git" || d.Name() == "vendor" || d.Name() == "testdata" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(d.Name(), ".go") {
+				return nil
+			}
+			src, readErr := fileutil.ReadFile(path)
+			if readErr != nil {
+				return fmt.Errorf("read %s: %w", path, readErr)
+			}
+			scanned++
+			if !bytes.Contains(src, []byte(forbiddenSharedImportSegment)) {
+				return nil
+			}
+			relPath, relErr := filepath.Rel(repoRoot, path)
+			if relErr != nil {
+				relPath = path
+			}
+			if checkErr := checkRetiredSharedImportsAST(filepath.ToSlash(relPath), src); checkErr != nil {
+				return checkErr
+			}
+			return nil
+		})
+		require.NoError(t, err, "repo-wide scan under %s must find zero retired shared_* imports", relRoot)
+	}
+	assert.Greater(t, scanned, 100, "expected repo-wide scan to inspect >100 Go source files")
 }
 
 type validatableEnum interface {
@@ -270,4 +368,16 @@ type AliasPlane = string
 	err = checkDomainEnumSourceAST("domain_kernel/synthetic_alias.go", syntheticAliasDecl)
 	require.Error(t, err, "AST guard must reject non-concrete type alias definitions in domain packages")
 	assert.Contains(t, err.Error(), "must be a concrete definition")
+
+	for _, retiredPkg := range []string{"shared_accounts", "shared_qa_success", "shared_policies", "shared_zqk_sessions"} {
+		syntheticRetiredCaller := []byte(fmt.Sprintf(`package caller
+
+import (
+	_ %q
+)
+`, legacyEnumImportPrefix+retiredPkg))
+		retiredErr := checkRetiredSharedImportsAST("pkg/caller/synthetic_retired.go", syntheticRetiredCaller)
+		require.Error(t, retiredErr, "retired import guard must reject %s", retiredPkg)
+		assert.Contains(t, retiredErr.Error(), "forbidden retired shared enum import")
+	}
 }

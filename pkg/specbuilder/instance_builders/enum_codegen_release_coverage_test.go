@@ -158,16 +158,32 @@ func TestGenerateEnumsForSpec_WritesEnumPackageForBacklogItem(t *testing.T) {
 }
 
 func TestConsolidatedDomainOwners_RouteKernelEnumsToDomainPackages(t *testing.T) {
-	owner, ok := consolidatedSharedStatusOwner(DefaultInstanceBuilderToolDir, "shared_accounts")
-	if !ok || owner.TypeName != "AccountStatus" || !strings.HasSuffix(owner.ImportPkg, "/domain_kernel") {
-		t.Fatalf("unexpected shared_accounts owner: %+v (ok=%v)", owner, ok)
+	expectedOwners := map[string]struct {
+		pkgSuffix   string
+		typeName    string
+		constPrefix string
+	}{
+		"shared_accounts":       {pkgSuffix: "/domain_kernel", typeName: "AccountStatus", constPrefix: "AccountStatus"},
+		"shared_qa_success":     {pkgSuffix: "/domain_kernel", typeName: "QASuccessStatus", constPrefix: "QASuccessStatus"},
+		"shared_zqk_sessions":   {pkgSuffix: "/domain_kernel", typeName: "ZqkSessionStatus", constPrefix: "SessionStatus"},
+		"shared_audit":          {pkgSuffix: "/domain_platform", typeName: "AuditStatus", constPrefix: "AuditStatus"},
+		"shared_policies":       {pkgSuffix: "/domain_platform", typeName: "PolicyStatus", constPrefix: "PolicyStatus"},
+		"shared_rules":          {pkgSuffix: "/domain_platform", typeName: "RuleStatus", constPrefix: "RuleStatus"},
+		"shared_scheduler_jobs": {pkgSuffix: "/domain_platform", typeName: "SchedulerJobStatus", constPrefix: "SchedulerJobStatus"},
 	}
-	owner, ok = consolidatedSharedStatusOwner(DefaultInstanceBuilderToolDir, "shared_policies")
-	if !ok || owner.TypeName != "PolicyStatus" || !strings.HasSuffix(owner.ImportPkg, "/domain_platform") {
-		t.Fatalf("unexpected shared_policies owner: %+v (ok=%v)", owner, ok)
-	}
-	if _, ok := consolidatedSharedStatusOwner(filepath.Join("packs", "work", "instance_builders"), "shared_accounts"); ok {
-		t.Fatal("pack output dir must not rewrite shared status ownership to kernel domain packages")
+	for shim, want := range expectedOwners {
+		owner, ok := consolidatedSharedStatusOwner(DefaultInstanceBuilderToolDir, shim)
+		if !ok || owner.TypeName != want.typeName || owner.ConstPrefix != want.constPrefix || !strings.HasSuffix(owner.ImportPkg, want.pkgSuffix) {
+			t.Fatalf("unexpected %s owner: %+v (ok=%v)", shim, owner, ok)
+		}
+		for _, packDir := range []string{
+			filepath.Join("packs", "work", "instance_builders"),
+			filepath.Join("packs", "qa", "instance_builders"),
+		} {
+			if _, ok := consolidatedSharedStatusOwner(packDir, shim); ok {
+				t.Fatalf("pack output dir %s must not rewrite %s to kernel domain packages", packDir, shim)
+			}
+		}
 	}
 	if _, ok := consolidatedSharedStatusOwner(DefaultInstanceBuilderToolDir, "shared_unconsolidated"); ok {
 		t.Fatal("unconsolidated shared package should not resolve to a domain owner")
@@ -245,5 +261,38 @@ func TestGenerateEnumsForSpec_ConsolidatedDomainsSkipRetiredSharedShims(t *testi
 				t.Errorf("generated %s enums must not reference retired shim %s:\n%s", tc.ontology, tc.retiredShimDir, text)
 			}
 		})
+	}
+}
+
+func TestGenerateEnumsForSpec_ExternalPackPreservesSharedStatusPackage(t *testing.T) {
+	root, ok := kernelModuleRoot()
+	if !ok {
+		t.Fatal("kernelModuleRoot not found")
+	}
+	packRoot := filepath.Join(root, "packs", "wave2a_extpack_tmp")
+	t.Cleanup(func() { _ = fileutil.RemoveAll(packRoot) })
+
+	toolDir := filepath.Join(packRoot, "instance_builders")
+	specPath := filepath.Join(root, ".zqk", "specs", "objects", "kernel", "account.yaml")
+	if err := generateEnumsForSpec(specPath, toolDir); err != nil {
+		t.Fatalf("generateEnumsForSpec for external pack: %v", err)
+	}
+
+	enumRoot := EnumOutput(toolDir)
+	sharedFile := filepath.Join(enumRoot, "shared_accounts", "status_enums_generated.go")
+	if !fileutil.Exists(sharedFile) {
+		t.Fatalf("external modular pack must still emit pack-local %s", sharedFile)
+	}
+	data, err := fileutil.ReadFile(filepath.Join(enumRoot, "account", "enums_generated.go"))
+	if err != nil {
+		t.Fatalf("read external pack account enums: %v", err)
+	}
+	text := string(data)
+	wantImport := `shared_accountsenum "github.com/zqk-os/zqk/packs/wave2a_extpack_tmp/bldr_enum_v1/shared_accounts"`
+	if !strings.Contains(text, wantImport) {
+		t.Errorf("external pack enums missing pack-local shared import %q:\n%s", wantImport, text)
+	}
+	if strings.Contains(text, "/domain_kernel") {
+		t.Errorf("external pack enums must not be rewritten to kernel domain_kernel:\n%s", text)
 	}
 }
