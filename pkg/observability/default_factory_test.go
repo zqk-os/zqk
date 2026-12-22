@@ -224,3 +224,82 @@ func TestDefaultFactory_ConcurrentRecordingAndSnapshotRaceFree(t *testing.T) {
 		t.Fatalf("expected %d total records, got %d", workers*iterations, total)
 	}
 }
+
+type emptyOpBuilder struct{}
+
+func (b emptyOpBuilder) WithField(string, any) Builder      { return b }
+func (b emptyOpBuilder) WithDuration(time.Duration) Builder { return b }
+func (b emptyOpBuilder) WithError(error) Builder            { return b }
+func (b emptyOpBuilder) WithTags(...string) Builder         { return b }
+func (b emptyOpBuilder) Build() (Data, error)               { return Data{Success: true}, nil }
+
+func TestDefaultFactory_RegisterGetAndNormalizeComponent(t *testing.T) {
+	t.Cleanup(ResetDefaultFactoryForTest)
+	ResetDefaultFactoryForTest()
+
+	factory := DefaultFactory()
+	unregistered := factory.GetRecorder("not_registered_yet")
+	if unregistered == nil || unregistered.IsEnabled() {
+		t.Fatalf("expected disabled no-op recorder for unregistered component, got %#v", unregistered)
+	}
+
+	custom := NewBoundedInMemoryRecorder(true, 4)
+	factory.RegisterRecorder("  custom_comp  ", custom)
+	if got := factory.GetRecorder("custom_comp"); got != custom {
+		t.Fatalf("expected registered custom recorder, got %#v", got)
+	}
+	if got := factory.CreateRecorder("custom_comp"); got != custom {
+		t.Fatalf("expected CreateRecorder to reuse registered recorder, got %#v", got)
+	}
+
+	// Registering nil deletes the component entry.
+	factory.RegisterRecorder("custom_comp", nil)
+	if afterDelete := factory.GetRecorder("custom_comp"); afterDelete == custom || afterDelete.IsEnabled() {
+		t.Fatalf("expected no-op recorder after nil registration delete, got %#v", afterDelete)
+	}
+
+	// Empty and whitespace component names normalize to defaultComponentName.
+	EnableDefaultTelemetry(true)
+	emptyRec := GetDefaultRecorder("")
+	spaceRec := GetDefaultRecorder("   \t ")
+	if emptyRec != spaceRec {
+		t.Fatal("expected empty and whitespace component names to share normalized default recorder")
+	}
+	if err := emptyRec.Record("norm_op", NewBuilder("norm_op")); err != nil {
+		t.Fatalf("Record failed: %v", err)
+	}
+	if snap := SnapshotAll(); len(snap[defaultComponentName]) != 1 {
+		t.Fatalf("expected 1 record under %q, got %+v", defaultComponentName, snap)
+	}
+}
+
+func TestRecorder_DefensiveNilMapAndFallbackOperation(t *testing.T) {
+	t.Parallel()
+
+	// defaultBuilder with nil fields map lazily initializes on WithField.
+	b := &defaultBuilder{operation: "lazy_fields"}
+	data, err := b.WithField("k", "v").Build()
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+	if data.Fields["k"] != "v" {
+		t.Fatalf("expected field k=v, got %+v", data.Fields)
+	}
+
+	// InMemoryRecorder.Record fills blank Data.Operation from operation parameter.
+	rec := NewBoundedInMemoryRecorder(true, 4)
+	if err := rec.Record("fallback_op", emptyOpBuilder{}); err != nil {
+		t.Fatalf("Record with emptyOpBuilder failed: %v", err)
+	}
+	recs := rec.Records()
+	if len(recs) != 1 || recs[0].Operation != "fallback_op" {
+		t.Fatalf("expected fallback_op operation, got %+v", recs)
+	}
+
+	// defaultFactory with nil recorders map lazily initializes on RegisterRecorder.
+	df := &defaultFactory{enabled: true}
+	df.RegisterRecorder("alpha", rec)
+	if got := df.GetRecorder("alpha"); got != rec {
+		t.Fatalf("expected alpha recorder after nil-map registration, got %#v", got)
+	}
+}
