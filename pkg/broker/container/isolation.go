@@ -10,6 +10,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/broker"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const (
@@ -458,20 +459,7 @@ func asFloat64(v any) (float64, error) {
 }
 
 func asInt(v any) (int, error) {
-	switch t := v.(type) {
-	case int:
-		return t, nil
-	case int64:
-		return int(t), nil
-	case float64:
-		return int(t), nil
-	case float32:
-		return int(t), nil
-	case string:
-		return strconv.Atoi(strings.TrimSpace(t))
-	default:
-		return 0, errfmt.Errorf("unsupported integer type %T", v)
-	}
+	return strutil.IntFromAny(v)
 }
 
 func formatCPUs(cpus float64) string {

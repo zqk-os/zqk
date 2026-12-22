@@ -38,16 +38,7 @@ func newInternalKindCmdWithUse(use string, args cobra.PositionalArgs, useKindArg
 		if useKindArg && len(args) > 0 {
 			k = args[0]
 		}
-		if cmd.Annotations == nil {
-			cmd.Annotations = make(map[string]string)
-		}
-		cmd.Annotations[objects.FieldKeyKind] = k
-		for _, child := range cmd.Commands() {
-			if child.Annotations == nil {
-				child.Annotations = make(map[string]string)
-			}
-			child.Annotations[objects.FieldKeyKind] = k
-		}
+		clipkg.SetKindAnnotationTree(cmd, k, objects.FieldKeyKind)
 		return nil
 	}
 
@@ -124,12 +115,10 @@ func newInternalKindFieldsCmd() *cobra.Command {
 		WithRunE(runInternalKindFields).
 		Build()
 
-	helpBuilder.ApplyToCommand(fieldsCmd)
-
-	clipkg.AddFieldsFlags(fieldsCmd, false)
-
 	ensureCmdAnnotations(fieldsCmd)
 	fieldsCmd.Annotations[AnnotationKindValidate] = KindValidateFieldsParentKind
+	clipkg.AddFieldsFlags(fieldsCmd, false)
+	helpBuilder.ApplyToCommand(fieldsCmd)
 
 	return fieldsCmd
 }
@@ -138,32 +127,11 @@ func newInternalKindFieldsCmd() *cobra.Command {
 // The kind is extracted from the parent command's arguments
 func runInternalKindFields(cmd *cobra.Command, args []string) error {
 	// Get the kind from the parent command (the kind command)
-	parent := cmd.Parent()
-	if parent == nil {
+	if cmd.Parent() == nil {
 		return errfmt.Errorf("fields command must be used as a subcommand of a kind")
 	}
 
-	// First try to get from command's own annotation (set in PersistentPreRunE)
-	var kindArg string
-	if kindVal, ok := cmd.Annotations[objects.FieldKeyKind]; ok {
-		kindArg = kindVal
-	}
-
-	// Fallback: try to get from parent's annotation
-	if kindArg == emptyValue {
-		if kindVal, ok := parent.Annotations[objects.FieldKeyKind]; ok {
-			kindArg = kindVal
-		}
-	}
-
-	// Last resort: parse from command path: internal <kind> fields
-	if kindArg == emptyValue {
-		cmdPath := strings.Split(cmd.CommandPath(), " ")
-		if len(cmdPath) >= 3 && cmdPath[0] == "internal" {
-			kindArg = cmdPath[1]
-		}
-	}
-
+	kindArg := clipkg.ResolveKindArgFromCommand(cmd, "internal")
 	if kindArg == emptyValue {
 		return errfmt.Errorf("kind is required (usage: %s internal <kind> fields)", paths.CLICommandName)
 	}
@@ -357,152 +325,30 @@ func convertFieldsToMaps(fields []objects.FieldInfo) []map[string]any {
 }
 
 // internalKindCompletion provides completion for internal object kinds
-func internalKindCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	registry := objects.GetGlobalFieldRegistry()
-	if err := registry.LoadFields(); err != nil {
-		return nil, cobra.ShellCompDirectiveError
-	}
-
-	kinds, err := registry.GetAllKinds()
-	if err != nil {
-		return nil, cobra.ShellCompDirectiveError
-	}
-
-	// Filter kinds that start with toComplete
-	var matches []string
-	for _, kind := range kinds {
-		if len(args) == 0 && (toComplete == emptyValue || strings.HasPrefix(kind, toComplete)) {
-			matches = append(matches, kind)
-		}
-	}
-
-	return matches, cobra.ShellCompDirectiveNoFileComp
+func internalKindCompletion(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	return clipkg.CompleteObjectKinds(args, toComplete)
 }
 
 // internalCompleteGroupBy suggests groupable fields for the current internal kind.
 func internalCompleteGroupBy(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	kind := resolveInternalKindForCompletion(cmd, args)
-	if kind == emptyValue {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	projectRoot := cli.ResolveProjectRoot(".")
-	idx := objects.TryLoadSpecIndexForProjectRoot(projectRoot)
-	if idx == nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	candidates := clipkg.BuildFieldCompletionCandidates(idx, objects.GetCanonicalKind(kind), func(f objects.SpecFieldSummary) bool {
+	return clipkg.CompleteFieldsForKind(cli.ResolveProjectRoot("."), resolveInternalKindForCompletion(cmd, args), func(f objects.SpecFieldSummary) bool {
 		return f.Groupable && strings.HasPrefix(f.Name, toComplete)
 	})
-	out := make([]string, 0, len(candidates))
-	for _, c := range candidates {
-		if c.Description != emptyValue {
-			out = append(out, fmt.Sprintf("%s\t%s", c.Name, c.Description))
-		} else {
-			out = append(out, c.Name)
-		}
-	}
-	return out, cobra.ShellCompDirectiveNoFileComp
 }
 
 // internalCompleteSortBy suggests sortable fields for the current internal kind.
 func internalCompleteSortBy(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	kind := resolveInternalKindForCompletion(cmd, args)
-	if kind == emptyValue {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	projectRoot := cli.ResolveProjectRoot(".")
-	idx := objects.TryLoadSpecIndexForProjectRoot(projectRoot)
-	if idx == nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	candidates := clipkg.BuildFieldCompletionCandidates(idx, objects.GetCanonicalKind(kind), func(f objects.SpecFieldSummary) bool {
+	return clipkg.CompleteFieldsForKind(cli.ResolveProjectRoot("."), resolveInternalKindForCompletion(cmd, args), func(f objects.SpecFieldSummary) bool {
 		return f.Sortable && strings.HasPrefix(f.Name, toComplete)
 	})
-	out := make([]string, 0, len(candidates))
-	for _, c := range candidates {
-		if c.Description != emptyValue {
-			out = append(out, fmt.Sprintf("%s\t%s", c.Name, c.Description))
-		} else {
-			out = append(out, c.Name)
-		}
-	}
-	return out, cobra.ShellCompDirectiveNoFileComp
 }
 
 // internalCompleteFilterField suggests filterable fields for the current internal kind.
 func internalCompleteFilterField(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	kind := resolveInternalKindForCompletion(cmd, args)
-	if kind == emptyValue {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	projectRoot := cli.ResolveProjectRoot(".")
-	idx := objects.TryLoadSpecIndexForProjectRoot(projectRoot)
-	if idx == nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	// If an operator is present, first try to complete enum values for that field.
-	sepIdx := strings.IndexAny(toComplete, "=:")
-	if sepIdx >= 0 {
-		fieldName := toComplete[:sepIdx]
-		valuePrefix := ""
-		if sepIdx+1 < len(toComplete) {
-			valuePrefix = toComplete[sepIdx+1:]
-		}
-
-		enumValues := clipkg.BuildEnumValueCompletions(idx, objects.GetCanonicalKind(kind), fieldName, valuePrefix)
-		if len(enumValues) > 0 {
-			suggestions := make([]string, 0, len(enumValues))
-			sep := string(toComplete[sepIdx])
-			for _, v := range enumValues {
-				suggestions = append(suggestions, fmt.Sprintf("%s%s%s", fieldName, sep, v))
-			}
-			return suggestions, cobra.ShellCompDirectiveNoFileComp
-		}
-	}
-
-	// Otherwise complete field names up to the first operator/value separator.
-	prefix := toComplete
-	if sepIdx >= 0 {
-		prefix = toComplete[:sepIdx]
-	}
-
-	candidates := clipkg.BuildFieldCompletionCandidates(idx, objects.GetCanonicalKind(kind), func(f objects.SpecFieldSummary) bool {
-		return f.Filterable && (prefix == emptyValue || strings.HasPrefix(f.Name, prefix))
-	})
-	out := make([]string, 0, len(candidates))
-	for _, c := range candidates {
-		if c.Description != emptyValue {
-			out = append(out, fmt.Sprintf("%s\t%s", c.Name, c.Description))
-		} else {
-			out = append(out, c.Name)
-		}
-	}
-	return out, cobra.ShellCompDirectiveNoFileComp
+	return clipkg.CompleteFilterFieldForKind(cli.ResolveProjectRoot("."), resolveInternalKindForCompletion(cmd, args), toComplete)
 }
 
-// resolveInternalKindForCompletion mirrors resolveCurrentKindForCompletion but for the "internal"
-// command tree. It checks annotations and, if needed, parses the command path.
+// resolveInternalKindForCompletion mirrors resolveCurrentKindForCompletion for the "internal" command tree.
 func resolveInternalKindForCompletion(cmd *cobra.Command, args []string) string {
-	if k, ok := cmd.Annotations[objects.FieldKeyKind]; ok && k != emptyValue {
-		return k
-	}
-	if parent := cmd.Parent(); parent != nil {
-		if k, ok := parent.Annotations[objects.FieldKeyKind]; ok && k != emptyValue {
-			return k
-		}
-	}
-	cmdPath := strings.Split(cmd.CommandPath(), " ")
-	if len(cmdPath) >= 3 && cmdPath[0] == "internal" {
-		return cmdPath[1]
-	}
-	if len(args) > 0 {
-		return args[0]
-	}
-	return ""
+	return clipkg.ResolveKindForCompletion(cmd, args, []string{"internal"})
 }

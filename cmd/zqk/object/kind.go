@@ -1,7 +1,6 @@
 package object
 
 import (
-	"fmt"
 	"os"
 	"strings"
 
@@ -101,18 +100,7 @@ func newKindCmdWithUse(use string, args cobra.PositionalArgs, useKindArg bool, k
 		if useKindArg && len(args) > 0 {
 			k = args[0]
 		}
-		if cmd.Annotations == nil {
-			cmd.Annotations = make(map[string]string)
-		}
-		cmd.Annotations[objects.FieldKeyKind] = k
-		cmd.Annotations[AnnotationKindCanonical] = k
-		for _, child := range cmd.Commands() {
-			if child.Annotations == nil {
-				child.Annotations = make(map[string]string)
-			}
-			child.Annotations[objects.FieldKeyKind] = k
-			child.Annotations[AnnotationKindCanonical] = k
-		}
+		clipkg.SetKindAnnotationTree(cmd, k, objects.FieldKeyKind, AnnotationKindCanonical)
 		return nil
 	}
 
@@ -271,12 +259,9 @@ func newKindFieldsCmd() *cobra.Command {
 	})
 
 	helpBuilder.ApplyToCommand(fieldsCmd)
-
 	clipkg.AddFieldsFlags(fieldsCmd, false)
-
 	ensureCmdAnnotations(fieldsCmd)
 	fieldsCmd.Annotations[AnnotationKindValidate] = KindValidateFieldsParentKind
-
 	return fieldsCmd
 }
 
@@ -284,38 +269,11 @@ func newKindFieldsCmd() *cobra.Command {
 // The kind is extracted from the parent command's arguments
 func runKindFields(cmd *cobra.Command, args []string) error {
 	// Get the kind from the parent command (the kind command)
-	parent := cmd.Parent()
-	if parent == nil {
+	if cmd.Parent() == nil {
 		return cli.Guard(cmd).Require(false, "fields command must be used as a subcommand of a kind").Return()
 	}
 
-	// In Cobra, when a parent command has arguments, we need to access them differently
-	// The parent command's args are available during execution, but we need to get them
-	// from the command's context or parse from the command path
-
-	// First try to get from command's own annotation (set in PersistentPreRunE)
-	var kindArg string
-	if kindVal, ok := cmd.Annotations[objects.FieldKeyKind]; ok {
-		kindArg = kindVal
-	}
-
-	// Fallback: try to get from parent's annotation
-	if kindArg == emptyValue {
-		if kindVal, ok := parent.Annotations[objects.FieldKeyKind]; ok {
-			kindArg = kindVal
-		}
-	}
-
-	// Last resort: parse from command path: object <kind> fields or internal <kind> fields
-	if kindArg == emptyValue {
-		cmdPath := strings.Split(cmd.CommandPath(), " ")
-		if len(cmdPath) >= 3 {
-			if cmdPath[0] == "object" || cmdPath[0] == "internal" {
-				kindArg = cmdPath[1]
-			}
-		}
-	}
-
+	kindArg := clipkg.ResolveKindArgFromCommand(cmd, "object", "internal")
 	if kindArg == emptyValue {
 		return cli.Guard(cmd).Requiref(false, "kind is required (usage: %s object <kind> fields)", paths.CLICommandName).Return()
 	}
@@ -368,171 +326,32 @@ func runKindFields(cmd *cobra.Command, args []string) error {
 }
 
 // kindCompletion provides completion for object kinds
-func kindCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	registry := objects.GetGlobalFieldRegistry()
-	if err := registry.LoadFields(); err != nil {
-		return nil, cobra.ShellCompDirectiveError
-	}
-
-	kinds, err := registry.GetAllKinds()
-	if err != nil {
-		return nil, cobra.ShellCompDirectiveError
-	}
-
-	// Filter kinds that start with toComplete
-	var matches []string
-	for _, kind := range kinds {
-		if len(args) == 0 && (toComplete == emptyValue || strings.HasPrefix(kind, toComplete)) {
-			matches = append(matches, kind)
-		}
-	}
-
-	return matches, cobra.ShellCompDirectiveNoFileComp
+func kindCompletion(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	return clipkg.CompleteObjectKinds(args, toComplete)
 }
 
 // completeGroupBy suggests groupable fields for the current kind (if one is present).
 func completeGroupBy(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	kind := resolveCurrentKindForCompletion(cmd, args)
-	if kind == emptyValue {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	projectRoot := cli.ResolveProjectRoot(".")
-	idx := objects.TryLoadSpecIndexForProjectRoot(projectRoot)
-	if idx == nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	candidates := clipkg.BuildFieldCompletionCandidates(idx, objects.GetCanonicalKind(kind), func(f objects.SpecFieldSummary) bool {
+	return clipkg.CompleteFieldsForKind(cli.ResolveProjectRoot("."), resolveCurrentKindForCompletion(cmd, args), func(f objects.SpecFieldSummary) bool {
 		return f.Groupable && strings.HasPrefix(f.Name, toComplete)
 	})
-	out := make([]string, 0, len(candidates))
-	for _, c := range candidates {
-		// Cobra expects "value\tdescription" for flag completion item descriptions.
-		if c.Description != emptyValue {
-			out = append(out, fmt.Sprintf("%s\t%s", c.Name, c.Description))
-		} else {
-			out = append(out, c.Name)
-		}
-	}
-	return out, cobra.ShellCompDirectiveNoFileComp
 }
 
 // completeSortBy suggests sortable fields for the current kind (if one is present).
 func completeSortBy(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	kind := resolveCurrentKindForCompletion(cmd, args)
-	if kind == emptyValue {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	projectRoot := cli.ResolveProjectRoot(".")
-	idx := objects.TryLoadSpecIndexForProjectRoot(projectRoot)
-	if idx == nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	candidates := clipkg.BuildFieldCompletionCandidates(idx, objects.GetCanonicalKind(kind), func(f objects.SpecFieldSummary) bool {
+	return clipkg.CompleteFieldsForKind(cli.ResolveProjectRoot("."), resolveCurrentKindForCompletion(cmd, args), func(f objects.SpecFieldSummary) bool {
 		return f.Sortable && strings.HasPrefix(f.Name, toComplete)
 	})
-	out := make([]string, 0, len(candidates))
-	for _, c := range candidates {
-		if c.Description != emptyValue {
-			out = append(out, fmt.Sprintf("%s\t%s", c.Name, c.Description))
-		} else {
-			out = append(out, c.Name)
-		}
-	}
-	return out, cobra.ShellCompDirectiveNoFileComp
 }
 
-// completeFilterField suggests filterable fields for the current kind. It is registered
-// for the "filter" flag; Cobra passes the entire flag value being completed, so we only
-// complete the field name prefix before any operator/value.
+// completeFilterField suggests filterable fields for the current kind.
 func completeFilterField(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	kind := resolveCurrentKindForCompletion(cmd, args)
-	if kind == emptyValue {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	projectRoot := cli.ResolveProjectRoot(".")
-	idx := objects.TryLoadSpecIndexForProjectRoot(projectRoot)
-	if idx == nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	// If an operator is present, first try to complete enum values for that field.
-	sepIdx := strings.IndexAny(toComplete, "=:")
-	if sepIdx >= 0 {
-		fieldName := toComplete[:sepIdx]
-		valuePrefix := ""
-		if sepIdx+1 < len(toComplete) {
-			valuePrefix = toComplete[sepIdx+1:]
-		}
-
-		enumValues := clipkg.BuildEnumValueCompletions(idx, objects.GetCanonicalKind(kind), fieldName, valuePrefix)
-		if len(enumValues) > 0 {
-			suggestions := make([]string, 0, len(enumValues))
-			sep := string(toComplete[sepIdx])
-			for _, v := range enumValues {
-				suggestions = append(suggestions, fmt.Sprintf("%s%s%s", fieldName, sep, v))
-			}
-			return suggestions, cobra.ShellCompDirectiveNoFileComp
-		}
-	}
-
-	// Otherwise complete field names up to the first operator/value separator.
-	prefix := toComplete
-	if sepIdx >= 0 {
-		prefix = toComplete[:sepIdx]
-	}
-
-	candidates := clipkg.BuildFieldCompletionCandidates(idx, objects.GetCanonicalKind(kind), func(f objects.SpecFieldSummary) bool {
-		return f.Filterable && (prefix == emptyValue || strings.HasPrefix(f.Name, prefix))
-	})
-	out := make([]string, 0, len(candidates))
-	for _, c := range candidates {
-		if c.Description != emptyValue {
-			out = append(out, fmt.Sprintf("%s\t%s", c.Name, c.Description))
-		} else {
-			out = append(out, c.Name)
-		}
-	}
-	return out, cobra.ShellCompDirectiveNoFileComp
+	return clipkg.CompleteFilterFieldForKind(cli.ResolveProjectRoot("."), resolveCurrentKindForCompletion(cmd, args), toComplete)
 }
 
 // completeProjectFieldsForCanonicalKind suggests top-level instance field names for --fields for a resolved kind.
 func completeProjectFieldsForCanonicalKind(kind, toComplete string) ([]string, cobra.ShellCompDirective) {
-	kind = objects.GetCanonicalKind(kind)
-	if kind == emptyValue {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	before := ""
-	prefix := toComplete
-	if i := strings.LastIndex(toComplete, ","); i >= 0 {
-		before = toComplete[:i+1]
-		prefix = strings.TrimSpace(toComplete[i+1:])
-	}
-
-	projectRoot := cli.ResolveProjectRoot(".")
-	idx := objects.TryLoadSpecIndexForProjectRoot(projectRoot)
-	if idx == nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	candidates := clipkg.BuildFieldCompletionCandidates(idx, kind, func(f objects.SpecFieldSummary) bool {
-		return prefix == emptyValue || strings.HasPrefix(f.Name, prefix)
-	})
-	out := make([]string, 0, len(candidates))
-	for _, c := range candidates {
-		s := before + c.Name
-		if c.Description != emptyValue {
-			out = append(out, fmt.Sprintf("%s\t%s", s, c.Description))
-		} else {
-			out = append(out, s)
-		}
-	}
-	return out, cobra.ShellCompDirectiveNoFileComp
+	return clipkg.CompleteProjectFieldsForKind(cli.ResolveProjectRoot("."), kind, toComplete)
 }
 
 // completeListProjectFields suggests top-level instance field names for --fields (hybrid projection).
@@ -555,35 +374,5 @@ func completeGetProjectFields(cmd *cobra.Command, args []string, toComplete stri
 // callback, using annotations (set in PersistentPreRunE) and, as a last resort, parsing the
 // command path (e.g. "object backlog_item list").
 func resolveCurrentKindForCompletion(cmd *cobra.Command, args []string) string {
-	// Flag --kind on this command.
-	if cmd != nil {
-		if k, err := cmd.Flags().GetString("kind"); err == nil && strings.TrimSpace(k) != "" {
-			return strings.TrimSpace(k)
-		}
-	}
-	// Annotation on this command.
-	if k, ok := cmd.Annotations[AnnotationKindCanonical]; ok && k != emptyValue {
-		return k
-	}
-	if k, ok := cmd.Annotations[objects.FieldKeyKind]; ok && k != emptyValue {
-		return k
-	}
-	// Annotation on parent.
-	if parent := cmd.Parent(); parent != nil {
-		if k, ok := parent.Annotations[objects.FieldKeyKind]; ok && k != emptyValue {
-			return k
-		}
-	}
-	// Fall back to parsing command path.
-	cmdPath := strings.Split(cmd.CommandPath(), " ")
-	if len(cmdPath) >= 3 {
-		if cmdPath[0] == "object" || cmdPath[0] == "internal" {
-			return cmdPath[1]
-		}
-	}
-	// As a last resort, if a positional kind arg is present for list/count-style commands.
-	if len(args) > 0 {
-		return args[0]
-	}
-	return ""
+	return clipkg.ResolveKindForCompletion(cmd, args, []string{"object", "internal"}, AnnotationKindCanonical)
 }
