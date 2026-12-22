@@ -111,7 +111,8 @@ func TestPathCacheCoverage_RefreshCompletesAndHonorsCancellation(t *testing.T) {
 			}
 		},
 	}
-	if err := waitPathRefresh(t, RefreshPathCacheForProject(nil, root, nil, opts)); err != nil {
+	var nilCtx context.Context
+	if err := waitPathRefresh(t, RefreshPathCacheForProject(nilCtx, root, nil, opts)); err != nil {
 		t.Fatalf("refresh = %v", err)
 	}
 	if completed.Load() != 1 {
