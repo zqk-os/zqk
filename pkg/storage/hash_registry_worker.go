@@ -15,9 +15,10 @@ func (hr *HashRegistry) wakeWorkerIfNeeded() {
 	hr.workerStartMu.Lock()
 	defer hr.workerStartMu.Unlock()
 
-	// Check if context is already cancelled before starting worker
-	if hr.ctx.Err() != nil {
-		// Context cancelled - don't start worker
+	// Check if Drain closed worker starts, or if the context is already
+	// cancelled, before starting the worker.
+	if hr.workerStartsClosed || hr.ctx.Err() != nil {
+		// Shutdown started - don't start worker
 		return
 	}
 
