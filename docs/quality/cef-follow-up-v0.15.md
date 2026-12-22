@@ -17,9 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 106 |
+| Applied | 107 |
 | Still open | 0 |
-| Intentionally deferred | 8 |
+| Intentionally deferred | 7 |
 | Total | 114 |
 
 ## Inventory
@@ -133,7 +133,7 @@ Dispositions:
 | F-PERF-002 | Use the CAS blob cache and reduce read locking | Applied | `pkg/storage/filecas/content_addressable_storage_crud.go` returns the cached blob after reading the file and verifying its content hash, which avoids the YAML unmarshal and remarshal on cache hits while preserving tamper detection. `IDIndex.GetHash` in `content_addressable_storage_index.go` uses a read lock. |
 | F-PERF-003 | Amortize observer stream pruning | Applied | `pkg/observer/stream_tee.go` prunes only after the event count exceeds `maxEvents` plus 20 percent, so pruning is amortized across later batches. |
 | F-PERF-004 | Avoid rewriting command metrics on every invocation | Applied | `pkg/cli/metrics_store_delta.go` and `pkg/cli/metrics_store.go` append redacted JSONL deltas under `filelock` (`0600`), compacting at 64 records/64 KiB, `Save()`, or UTC day rollover (-41.2% wall time, -80.7% B/op); verified by `metrics_store_delta_test.go`, `cmd/zqk/app/metrics_flush_e2e_test.go`, and `docs/architecture/ADR_METRICS_STORE_DELTA_LOG.md`. |
-| F-PERF-005 | Reduce CLI startup imports and initialization | Intentionally deferred | Making startup initialization lazy and decoupling system and scheduler dependencies from `cmd/zqk/app` changes initialization order for every command. |
+| F-PERF-005 | Reduce CLI startup imports and initialization | Applied | Consolidated `cmd/zqk/app/root.go` into 1 minimal `init()` + lazy thread-safe `EnsureAppBootstrapped()` (`cmd/zqk/app/startup_bootstrap.go`), extracted sync `objects.InitializeKindMapperForProjectRoot`, and mode-gated async `PrewarmGlobalsForProjectRoot` via `ShouldPrewarmGlobals`; verified by `startup_bootstrap_test.go` and `docs/architecture/ADR_LAZY_CLI_STARTUP_AND_GATED_PREWARM.md`. |
 | F-PERF-006 | Index passive test sweep matching | Applied | `pkg/scheduler/handlers_passive_test_sweeper.go` indexes incomplete test cases by backlog item and criterion and collects matches from those indexes. |
 | F-PERF-007 | Optimize trigram candidate filtering | Applied | `pkg/search/trigram.go` intersects query trigram posting lists starting with the smallest list and keeps only candidates present in each subsequent list. |
 | F-PERF-008 | Reuse repository scans in vet hygiene checks | Applied | `pkg/vet/scan_cache.go` adds thread-safe `RepoScanCache` (`sync.Once` deduplication for `GoFiles`, `GitFiles`, `ReadFile`, and `ParseGoFile`) shared across all 13 hygiene check modules in `pkg/vet/runner.go` with bounded 256-file eviction (< 198 MB RSS); verified by `go test -race ./pkg/vet/...` and `docs/architecture/ADR_VET_SHARED_AST_SCAN_CACHE.md`. |
