@@ -62,8 +62,7 @@ func (tx *Transaction) Commit(ctx context.Context, secCtx *pkgctx.SecurityContex
 		)
 		if !committed {
 			var _err_82737205 = tx.adapter.coordinator.ReleaseLocks(ctx)
-			if //nolint:errcheck
-			_err_82737205 != nil {
+			if _err_82737205 != nil {
 				logging.Fluent(logging.GetLoggerFromProfile(
 
 					// Phase 2: Apply all operations atomically (NO TRANSACTION LOCK HELD)
@@ -172,8 +171,7 @@ func (tx *Transaction) Rollback(ctx context.Context) error {
 				return errfmt.Errorf(ConstMiscTransactionAlreadyCommitted)
 			}
 			var _err_82738789 = tx.adapter.coordinator.ReleaseLocks(ctx)
-			if //nolint:errcheck
-			_err_82738789 != nil {
+			if _err_82738789 != nil {
 				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, _err_82738789).Log()
 			}
 

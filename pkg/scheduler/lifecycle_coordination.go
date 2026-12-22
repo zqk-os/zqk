@@ -51,8 +51,8 @@ func (s *Scheduler) healthMonitor(ctx context.Context) {
 			runtimeThreadCount := GetRuntimeThreadCount()
 			var memStats runtime.MemStats
 			runtime.ReadMemStats(&memStats)
-			heapAllocBytes := int(memStats.Alloc) //nolint:gosec
-			sysMemoryBytes := int(memStats.Sys)   //nolint:gosec
+			heapAllocBytes := int(memStats.Alloc) //nolint:gosec // G115: diagnostic heap byte count fits signed int on 64-bit platforms
+			sysMemoryBytes := int(memStats.Sys)   //nolint:gosec // G115: diagnostic sys memory byte count fits signed int on 64-bit platforms
 
 			// Warn when high so operators see "things slowing down" before ceiling blocks new work
 			if goroutineCount > concurrency.GoroutineCountWarningThreshold {

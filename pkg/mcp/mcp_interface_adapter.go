@@ -85,7 +85,7 @@ func (a *MCPServerAdapter) Initialize(ctx context.Context, params *InitializePar
 		a.metrics.RecordInitialize(duration, err)
 		if a.coordinator != nil {
 			eventCtx := BuildMCPEventContext(operationID, "mcp_initialize", "error", duration, err)
-			_ = a.coordinator.Emit(ctx, eventCtx) //nolint:errcheck
+			_ = a.coordinator.Emit(ctx, eventCtx) //nolint:errcheck // best-effort telemetry event emission; caller handles primary error
 		}
 		return nil, err
 	}
@@ -95,7 +95,7 @@ func (a *MCPServerAdapter) Initialize(ctx context.Context, params *InitializePar
 		a.metrics.RecordInitialize(duration, err)
 		if a.coordinator != nil {
 			eventCtx := BuildMCPEventContext(operationID, "mcp_initialize", "error", duration, err)
-			_ = a.coordinator.Emit(ctx, eventCtx) //nolint:errcheck
+			_ = a.coordinator.Emit(ctx, eventCtx) //nolint:errcheck // best-effort telemetry event emission; caller handles primary error
 		}
 		return nil, err
 	}
@@ -211,7 +211,7 @@ func (a *MCPServerAdapter) CallTool(ctx context.Context, params *ToolCallParams)
 		a.metrics.RecordToolCall(toolName, duration, err)
 		if a.coordinator != nil {
 			eventCtx := BuildMCPToolCallEventContext(operationID, toolName, duration, err)
-			_ = a.coordinator.Emit(ctx, eventCtx) //nolint:errcheck
+			_ = a.coordinator.Emit(ctx, eventCtx) //nolint:errcheck // best-effort telemetry event emission; caller handles primary error
 		}
 		return nil, err
 	}
@@ -221,7 +221,7 @@ func (a *MCPServerAdapter) CallTool(ctx context.Context, params *ToolCallParams)
 		a.metrics.RecordToolCall(toolName, duration, err)
 		if a.coordinator != nil {
 			eventCtx := BuildMCPToolCallEventContext(operationID, toolName, duration, err)
-			_ = a.coordinator.Emit(ctx, eventCtx) //nolint:errcheck
+			_ = a.coordinator.Emit(ctx, eventCtx) //nolint:errcheck // best-effort telemetry event emission; caller handles primary error
 		}
 		return nil, err
 	}
@@ -557,7 +557,7 @@ func (a *MCPServerAdapter) CallToolsBatch(ctx context.Context, params []*ToolCal
 				}
 				_ = executor.Wait() //nolint:errcheck // Best effort - executor cleanup
 				eventCtx.EventData.MetricsData["error_count"] = int(errorCount.Load())
-				_ = a.coordinator.Emit(ctx, eventCtx) //nolint:errcheck
+				_ = a.coordinator.Emit(ctx, eventCtx) //nolint:errcheck // best-effort batch telemetry event emission after stream completion
 			}
 
 			close(resultChan)

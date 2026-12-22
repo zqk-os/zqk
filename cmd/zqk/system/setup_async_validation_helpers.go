@@ -155,7 +155,7 @@ func buildObjectIDCacheIfNeeded(cmd *cobra.Command, ctx *cli.Context, projectRoo
 	objectIDCache := GetGlobalObjectIDCache()
 	forceRebuild := false
 	if cmd != nil {
-		forceRebuild, _ = cmd.Flags().GetBool("refresh-cache") //nolint:errcheck
+		forceRebuild, _ = cmd.Flags().GetBool("refresh-cache") //nolint:errcheck // optional Cobra flag; false default is safe
 	}
 
 	// Blocking path: user requested --refresh-cache; build synchronously.

@@ -108,7 +108,7 @@ func runCPUProfileDump() {
 		return
 	}
 	if err := pprof.StartCPUProfile(f); err != nil {
-		f.Close() //nolint:gosec
+		f.Close() //nolint:gosec // G104: best-effort profile file close on StartCPUProfile error path
 		logging.Fluent(logger).Warn("[pprof] CPU profile failed (start)").
 			WithError(err).
 			Log()
@@ -119,7 +119,7 @@ func runCPUProfileDump() {
 		Log()
 	time.Sleep(cpuProfileDuration)
 	pprof.StopCPUProfile()
-	if err := f.Close(); err != nil { //nolint:gosec
+	if err := f.Close(); err != nil {
 		logging.Fluent(logger).Warn("[pprof] CPU profile close warning").
 			WithError(err).
 			Log()

@@ -8,7 +8,7 @@ import (
 
 const (
 	errGenerateTemplateFmt = "failed to generate template: %w"
-	errReplaceTokensFmt    = "failed to replace tokens: %w" //nolint:gosec
+	errReplaceTokensFmt    = "failed to replace tokens: %w" //nolint:gosec // G101: error format string for template token substitution, not a credential
 )
 
 // TemplateLoop manages the validation loop for template-based object creation

@@ -61,6 +61,7 @@ Documents governing the Cobra CLI command surface, taxonomy standards, builders,
 - **[ZPARQL WHERE Comparisons with Bound Variables and Properties](./ZPARQL_WHERE_VARIABLE_COMPARISON.md)**: `WHERE` comparisons accept a bound variable or property on the right-hand side, and unbound right-hand variables fail closed (see [grammar specification](../specs/SPEC-ZPARQL-GRAPH-TRAVERSAL-GRAMMAR.md)).
 - **[Append-Only Delta Log for CLI Command Metrics Store ADR](./ADR_METRICS_STORE_DELTA_LOG.md)**: Sibling JSONL delta log (`.deltas.jsonl`), bounded automatic compaction (64 records / 64 KiB), cross-process locking, copy-on-write reads, and crash-resilient replay for `pkg/cli.FileMetricsStore` (`F-PERF-004`).
 - **[Curated Top-Level CLI Help Surface & Progressive Discovery (`F-UX-007`)](./ADR_CURATED_CLI_HELP_SURFACE.md)**: Curates default `zqk --help` to 24 grouped commands (`<= 25` with `help`) with `zqk help --all` full-tree disclosure and fail-closed `help_surface_test.go` verification.
+- **[Non-Test `//nolint` Justification Audit & `nolintlint` Enforcement Gate (`F-CQ-009`)](./ADR_NOLINT_EXPLANATION_GATE.md)**: Audits all 158 non-compliant non-test `//nolint` directives (31 dead/disabled removed, 127 justified; 157 -> 0 unjustified), enables `nolintlint` in `.golangci.yml`, and adds the `pkg/quality/nolint_audit_test.go` AST floor guard.
 
 ---
 

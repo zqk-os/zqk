@@ -18,7 +18,7 @@ var IsCommunityEdition bool = false
 const _sfxAccountID = "ACCOUNT_ID"
 
 const _sfxStressRealRoot = "STRESS_REAL_ROOT"
-const _sfxAgentPromptDeliveryHTTPBearer = "AGENT_PROMPT_DELIVERY_HTTP_BEARER" //nolint:gosec
+const _sfxAgentPromptDeliveryHTTPBearer = "AGENT_PROMPT_DELIVERY_HTTP_BEARER" //nolint:gosec // G101: environment variable key suffix constant, not a credential value
 const _sfxAgentPromptDeliveryHTTPURL = "AGENT_PROMPT_DELIVERY_HTTP_URL"
 const _sfxAgentPromptKeystrokeLog = "AGENT_PROMPT_KEYSTROKE_LOG"
 const _sfxAgentRulesDir = "AGENT_RULES_DIR"
@@ -95,7 +95,7 @@ const _sfxListCountMaxConcurrent = "LIST_COUNT_MAX_CONCURRENT"
 const _sfxListReadWorkers = "LIST_READ_WORKERS"
 const _sfxMaxOSThreads = "MAX_OS_THREADS"
 const _sfxMaxObjectYAMLIO = "MAX_OBJECT_YAML_IO"
-const _sfxLLMAPIKey = "LLM_API_KEY" //nolint:gosec
+const _sfxLLMAPIKey = "LLM_API_KEY" //nolint:gosec // G101: environment variable key suffix constant, not a credential value
 const _sfxLLMBaseURL = "LLM_BASE_URL"
 const _sfxLLMChatModel = "LLM_CHAT_MODEL"
 const _sfxLLMContextWindowSize = "LLM_CONTEXT_WINDOW_SIZE"
@@ -108,13 +108,13 @@ const _sfxLLMTimeout = "LLM_TIMEOUT"
 const _sfxPrecommitTimeout = "PRECOMMIT_TIMEOUT"
 const _sfxLLMTopP = "LLM_TOP_P"
 const _sfxQwenBaseURL = "QWEN_BASE_URL"
-const _sfxQwenAPIKey = "QWEN_API_KEY" //nolint:gosec
+const _sfxQwenAPIKey = "QWEN_API_KEY" //nolint:gosec // G101: environment variable key suffix constant, not a credential value
 const _sfxMetricsChunkRetentionDays = "METRICS_CHUNK_RETENTION_DAYS"
 const _sfxMCPAccountID = "MCP_ACCOUNT_ID"
 const _sfxMCPConfigPath = "MCP_CONFIG_PATH"
 const _sfxMCPKeystoreKeyID = "MCP_KEYSTORE_KEY_ID"
-const _sfxMCPStdioToken = "MCP_STDIO_TOKEN"                //nolint:gosec
-const _sfxMCPExternalSecretKey = "MCP_EXTERNAL_SECRET_KEY" //nolint:gosec
+const _sfxMCPStdioToken = "MCP_STDIO_TOKEN"                //nolint:gosec // G101: environment variable key suffix constant, not a credential value
+const _sfxMCPExternalSecretKey = "MCP_EXTERNAL_SECRET_KEY" //nolint:gosec // G101: environment variable key suffix constant, not a credential value
 const _sfxMCPPermissions = "MCP_PERMISSIONS"
 const _sfxMCPProfile = "MCP_PROFILE"
 const _sfxMCPRoles = "MCP_ROLES"
@@ -865,14 +865,14 @@ func SchedulerDaemonMode() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxSchedule
 
 const _sfxDemoMode = "DEMO_MODE"
 const _sfxEnableAmbientWatcher = "ENABLE_AMBIENT_WATCHER"
-const _sfxFalAPIKey = "FAL_API_KEY" //nolint:gosec
+const _sfxFalAPIKey = "FAL_API_KEY" //nolint:gosec // G101: environment variable key suffix constant, not a credential value
 const _sfxMubertCompanyID = "MUBERT_COMPANY_ID"
-const _sfxMubertLicToken = "MUBERT_LIC_TOKEN" //nolint:gosec
+const _sfxMubertLicToken = "MUBERT_LIC_TOKEN" //nolint:gosec // G101: environment variable key suffix constant, not a credential value
 const _sfxWatchdogTimeout = "WATCHDOG_TIMEOUT"
 
 func WatchdogTimeout() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxWatchdogTimeout)} }
 
-const _sfxZqkShimBypassTraceability = "SHIM_BYPASS_TRACEABILITY" //nolint:gosec
+const _sfxZqkShimBypassTraceability = "SHIM_BYPASS_TRACEABILITY" //nolint:gosec // G101: environment variable key suffix constant, not a credential value
 
 // ZqkShimBypassTraceability returns the canonical environment variable name for bypassing shim commit traceability.
 func ZqkShimBypassTraceability() EnvVar {
@@ -880,7 +880,7 @@ func ZqkShimBypassTraceability() EnvVar {
 }
 
 // ZqkShimBypassPolCode009 is a deprecated alias for ZqkShimBypassTraceability (retained for backward compatibility).
-const _sfxZqkShimBypassPolCode009 = "ZQK_SHIM_BYPASS_POLCODE009" //nolint:gosec
+const _sfxZqkShimBypassPolCode009 = "ZQK_SHIM_BYPASS_POLCODE009" //nolint:gosec // G101: environment variable key suffix constant, not a credential value
 
 func ZqkShimBypassPolCode009() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxZqkShimBypassPolCode009)} }
 
@@ -917,7 +917,7 @@ func MubertCompanyID() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxMubertCompan
 // MubertLicToken returns the environment variable name for MUBERT_LIC_TOKEN (brand-prefixed).
 func MubertLicToken() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxMubertLicToken)} }
 
-const _sfxTestBypassAuth = "TEST_BYPASS_AUTH" //nolint:gosec
+const _sfxTestBypassAuth = "TEST_BYPASS_AUTH" //nolint:gosec // G101: environment variable key suffix constant, not a credential value
 const _sfxTestMockSuccess = "TEST_MOCK_SUCCESS"
 const _sfxTestMockFailure = "TEST_MOCK_FAILURE"
 const _sfxFileFallback = "FILE_FALLBACK"
@@ -935,7 +935,7 @@ func TestMockFailure() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxTestMockFail
 func FileFallback() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxFileFallback)} }
 
 const _sfxLLMProvider = "LLM_PROVIDER"
-const _sfxGeminiAPIKey = "GEMINI_API_KEY" //nolint:gosec
+const _sfxGeminiAPIKey = "GEMINI_API_KEY" //nolint:gosec // G101: environment variable key suffix constant, not a credential value
 
 const _sfxTraySigningKey = "TRAY_SIGNING_KEY"
 

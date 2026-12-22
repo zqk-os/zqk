@@ -211,7 +211,7 @@ func (c *HighVolumeEventCache) buildCacheData(ctx stdcontext.Context, _ string, 
 				return newByTime[i].CreatedAt.Before(newByTime[j].CreatedAt)
 			})
 			StorageLog(logger).Info(LogEventStorageHighVolumeCacheBuiltAllKindsInfo).
-				EntryCount(int(totalEntries.Load())). //nolint:gosec
+				EntryCount(int(totalEntries.Load())). //nolint:gosec // G115: diagnostic cache entry count fits int on 64-bit platforms
 				Log()
 			return newCache, newByTime, nil
 		}

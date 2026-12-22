@@ -133,8 +133,6 @@ func runCheckAsyncWithContext(cmd *cobra.Command, ctx *cli.Context, args []strin
 
 // Setup output queue and writer BEFORE discovery starts (needed for concurrent validation)
 
-//nolint:errcheck
-
 // Emit progress so user sees we're past warmup and starting discovery.
 
 // Start discovery and enqueue concurrently (validation starts immediately as files are discovered)
@@ -447,7 +445,7 @@ func showValidationProgressWithMetrics(cmd *cobra.Command, ctx *cli.Context, val
 	if !vpc.SuppressProgress {
 		// Clarify that we're validating objects from .zqk/process/ (object ID cache), not all system objects
 		// Object ID cache excludes .zqk/ objects (audit_event, metrics, etc.) for performance
-		_ = outputQueue.EnqueueStderr(fmt.Sprintf("Validating %d objects (from %s/ via object ID cache)...\n", totalTasks, paths.ProcessDir), true) //nolint:errcheck
+		_ = outputQueue.EnqueueStderr(fmt.Sprintf("Validating %d objects (from %s/ via object ID cache)...\n", totalTasks, paths.ProcessDir), true) //nolint:errcheck // best-effort progress message enqueue to stderr
 	}
 
 	// Use command context for timeout to enable proper cancellation

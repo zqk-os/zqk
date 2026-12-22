@@ -50,7 +50,7 @@ func (sb *ScenarioBuilder) findExistingScenarioByIDOrName(ctx context.Context, s
 // getInitialStatusForScenario gets the initial status for a scenario
 func getInitialStatusForScenario() string {
 	lifecycleLoader := objects.GetGlobalLifecycleLoader()
-	lifecycle, _ := lifecycleLoader.LoadLifecycle(scenarioBuilderKindScenario) //nolint:errcheck
+	lifecycle, _ := lifecycleLoader.LoadLifecycle(scenarioBuilderKindScenario) //nolint:errcheck // optional lifecycle load; falls back to proposed status
 	initialStatus := scenarioBuilderStatusProposed
 	if lifecycle != nil && len(lifecycle.Statuses) > 0 {
 		for _, status := range lifecycle.Statuses {

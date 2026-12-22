@@ -22,7 +22,7 @@ const (
 	ConstOnDemandRefillingOfIDQueues                                = "on-demand refilling of ID queues"
 	ConstIdQueueRefill                                              = "id_queue_refill"
 	ConstRefillingIDQueueForS                                       = "refilling ID queue for %s"
-	ConstIdQueueStopWait                                            = "id_queue_stop_wait" //nolint:gosec
+	ConstIdQueueStopWait                                            = "id_queue_stop_wait" //nolint:gosec // G101: diagnostic wait-phase constant name, not a credential
 	ConstWaitingForIDGenerationQueueWorkerToStop                    = "waiting for ID generation queue worker to stop"
 	ConstIdQueueDrainWait                                           = "id_queue_drain_wait"
 	ConstWaitingForIDGenerationQueueWorkerToDrain                   = "waiting for ID generation queue worker to drain"

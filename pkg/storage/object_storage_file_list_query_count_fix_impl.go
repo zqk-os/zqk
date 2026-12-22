@@ -114,7 +114,7 @@ func (f *FileObjectStorage) listStreamSegmentsWithLimit(ctx context.Context, _ *
 				if ctx.Err() != nil {
 					return
 				}
-				if collected.Load() >= int32(effectiveLimit) { //nolint:gosec
+				if collected.Load() >= int32(effectiveLimit) { //nolint:gosec // G115: query effectiveLimit is bounded within int32 range
 					break
 				}
 
@@ -132,7 +132,7 @@ func (f *FileObjectStorage) listStreamSegmentsWithLimit(ctx context.Context, _ *
 						_ = file.Close()
 						return
 					}
-					if collected.Load() >= int32(effectiveLimit) { //nolint:gosec
+					if collected.Load() >= int32(effectiveLimit) { //nolint:gosec // G115: query effectiveLimit is bounded within int32 range
 						break
 					}
 
@@ -192,7 +192,7 @@ func (f *FileObjectStorage) listStreamSegmentsWithLimit(ctx context.Context, _ *
 						streamMapPool.Put(mp)
 					}
 				}
-				if err := scanner.Err(); err != nil { //nolint:gosec
+				if err := scanner.Err(); err != nil {
 					_ = file.Close()
 					continue
 				}
