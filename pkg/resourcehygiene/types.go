@@ -46,6 +46,7 @@ type HygieneOptions struct {
 	LogMaxAge          time.Duration `json:"log_max_age"`
 	LogMaxSize         int64         `json:"log_max_size"`
 	MetricsMaxAge      time.Duration `json:"metrics_max_age"`
+	RootArtifactMinAge time.Duration `json:"root_artifact_min_age,omitempty"`
 }
 
 // DefaultHygieneOptions returns sensible defaults for automated resource hygiene.
@@ -64,6 +65,7 @@ func DefaultHygieneOptions() HygieneOptions {
 		LogMaxAge:          48 * time.Hour,
 		LogMaxSize:         defaultLogMaxFileSize, // 2MB
 		MetricsMaxAge:      14 * 24 * time.Hour,   // 14 days
+		RootArtifactMinAge: DefaultRootArtifactMinAge,
 	}
 }
 
