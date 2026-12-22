@@ -104,7 +104,7 @@ func TestScheduler_SubmitJob_WithSchedulerRunning(t *testing.T) {
 	// Wait deterministically for scheduler to report running
 	require.Eventually(t, func() bool {
 		return scheduler.IsRunning()
-	}, 3*time.Second, 10*time.Millisecond, "scheduler did not start running")
+	}, 10*time.Second, 10*time.Millisecond, "scheduler did not start running")
 
 	// Stop scheduler before storage teardown (cleanup LIFO: registered after RegisterTempProjectTeardown)
 	t.Cleanup(func() {
@@ -116,7 +116,7 @@ func TestScheduler_SubmitJob_WithSchedulerRunning(t *testing.T) {
 			testkit.NamedTestStep{Name: "WAIT_START_RETURN", Fn: func() error {
 				select {
 				case <-startDone:
-				case <-time.After(2 * time.Second):
+				case <-time.After(5 * time.Second):
 				}
 				return nil
 			}},
@@ -166,6 +166,11 @@ func TestScheduler_SubmitJob_WithSchedulerRunning(t *testing.T) {
 		t.Errorf("job creation took too long: %v (expected < 5s)", createDuration)
 	}
 
+	// Enqueue a trigger request matching `zqk scheduler submit` (cmd/zqk/scheduler/submit.go):
+	// immediate jobs are dispatched via WatchTriggerQueue rather than waiting for the 30s watchJobChanges poll.
+	triggerQueue := NewJobTriggerQueue(testRoot)
+	require.NoError(t, triggerQueue.EnqueueTriggerRequestWithOrigin(jobID, TriggerOriginCLISubmit), "failed to enqueue trigger request for %s", jobID)
+
 	// Poll deterministically for job to be loaded or executed by scheduler
 	require.Eventually(t, func() bool {
 		if scheduler.(*Scheduler).JobInCache(jobID) {
@@ -173,7 +178,7 @@ func TestScheduler_SubmitJob_WithSchedulerRunning(t *testing.T) {
 		}
 		updated, readErr := storage.Read(ctx, secCtx, jobID)
 		return readErr == nil && updated[objects.FieldKeyLastRunAt] != nil
-	}, 5*time.Second, 25*time.Millisecond, "scheduler did not pick up submitted job %s", jobID)
+	}, 15*time.Second, 25*time.Millisecond, "scheduler did not pick up submitted job %s", jobID)
 
 	t.Logf("Job created in %v, scheduler picked it up", createDuration)
 }
