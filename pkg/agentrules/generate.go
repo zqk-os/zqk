@@ -1,11 +1,11 @@
-package bldr_cli_cmd_v1
+package agentrules
 
 import (
 	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -23,7 +23,7 @@ const (
 	HostAgents   TargetHost = "agents"
 )
 
-// DirectiveFile specifies a directive file path and its generator.
+// DirectiveFile specifies a directive file path and its generated content.
 type DirectiveFile struct {
 	Host    TargetHost
 	RelPath string
@@ -44,8 +44,22 @@ type RulesGenerateResult struct {
 	Previews map[string]string `json:"previews,omitempty"`
 }
 
+// persistentKernelRulesSection builds the shared Knowledge Kernel rules footer using canonical
+// paths and CLI invocation helpers so generated directives track brand and path constants.
+func persistentKernelRulesSection() string {
+	return paths.RewriteCanonicalCLIInvocations(`
+## Persistent Knowledge Kernel Rules & Done-Gates
+- **Contract-Driven Verification:** Do not mark tasks, criteria, or backlog items complete without verification.
+  - Run verification: ` + "`" + `zqk test run <test-id>` + "`" + ` or ` + "`" + `zqk do <bli-id> --verify` + "`" + `
+  - Whats-Next Discovery: ` + "`" + `./bin/zqk workflow whats-next` + "`" + `
+- **Anti-Hallucination Protocol:** Query the Knowledge Kernel (` + "`" + `zqk object get <id>` + "`" + `, ` + "`" + `zqk query` + "`" + `, ` + "`" + `zqk grep` + "`" + `) before generating assumptions or references. If an entity does not exist in the Knowledge Kernel or git repository, do not invent it.
+- **Process Data Plane Isolation:** Never manually edit ` + "`" + paths.ProcessDir + `/*.yaml` + "`" + `. All mutations must proceed through the branded CLI (` + "`" + `zqk object` + "`" + `, ` + "`" + `zqk new` + "`" + `, ` + "`" + `zqk mutate` + "`" + `).
+`)
+}
+
 // DirectiveContent returns the syntax-valid, token-conserving directive for a host.
 func DirectiveContent(host TargetHost) string {
+	kernelRules := persistentKernelRulesSection()
 	switch host {
 	case HostCursor:
 		return `# ZQK Cursor Rules
@@ -57,14 +71,7 @@ func DirectiveContent(host TargetHost) string {
   - Find receiver methods: ` + "`" + `zgrep --ast --recv <TypeName>` + "`" + `
   - Strictly token-budgeted output: ` + "`" + `zgrep -f compact --max-tokens 2000 <query>` + "`" + ` (use ` + "`" + `-f json` + "`" + ` for structured parsing)
 - Never dump entire package directories into chat context; use targeted zgrep queries.
-
-## Persistent Knowledge Kernel Rules & Done-Gates
-- **Contract-Driven Verification:** Do not mark tasks, criteria, or backlog items complete without verification.
-  - Run verification: ` + "`" + `zqk test run <test-id>` + "`" + ` or ` + "`" + `zqk do <bli-id> --verify` + "`" + `
-  - Whats-Next Discovery: ` + "`" + `./bin/zqk workflow whats-next` + "`" + `
-- **Anti-Hallucination Protocol:** Query the Knowledge Kernel (` + "`" + `zqk object get <id>` + "`" + `, ` + "`" + `zqk query` + "`" + `, ` + "`" + `zqk grep` + "`" + `) before generating assumptions or references. If an entity does not exist in the Knowledge Kernel or git repository, do not invent it.
-- **Process Data Plane Isolation:** Never manually edit ` + "`" + `.zqk/process/*.yaml` + "`" + `. All mutations must proceed through the branded CLI (` + "`" + `zqk object` + "`" + `, ` + "`" + `zqk new` + "`" + `, ` + "`" + `zqk mutate` + "`" + `).
-`
+` + kernelRules
 	case HostClaude:
 		return `# ZQK Claude Code Directives
 
@@ -75,14 +82,7 @@ func DirectiveContent(host TargetHost) string {
   - Find receiver methods: ` + "`" + `zgrep --ast --recv <TypeName>` + "`" + `
   - Token-budgeted output: ` + "`" + `zgrep -f compact --max-tokens 2000 <query>` + "`" + ` (use ` + "`" + `-f json` + "`" + ` for structured parsing)
 - Never dump unbounded search results into context; always use targeted zgrep AST queries.
-
-## Persistent Knowledge Kernel Rules & Done-Gates
-- **Contract-Driven Verification:** Do not mark tasks, criteria, or backlog items complete without verification.
-  - Run verification: ` + "`" + `zqk test run <test-id>` + "`" + ` or ` + "`" + `zqk do <bli-id> --verify` + "`" + `
-  - Whats-Next Discovery: ` + "`" + `./bin/zqk workflow whats-next` + "`" + `
-- **Anti-Hallucination Protocol:** Query the Knowledge Kernel (` + "`" + `zqk object get <id>` + "`" + `, ` + "`" + `zqk query` + "`" + `, ` + "`" + `zqk grep` + "`" + `) before generating assumptions or references. If an entity does not exist in the Knowledge Kernel or git repository, do not invent it.
-- **Process Data Plane Isolation:** Never manually edit ` + "`" + `.zqk/process/*.yaml` + "`" + `. All mutations must proceed through the branded CLI (` + "`" + `zqk object` + "`" + `, ` + "`" + `zqk new` + "`" + `, ` + "`" + `zqk mutate` + "`" + `).
-`
+` + kernelRules
 	case HostWindsurf:
 		return `# ZQK Windsurf Directives
 
@@ -92,14 +92,7 @@ func DirectiveContent(host TargetHost) string {
   - Find functions/methods: ` + "`" + `zgrep --ast --kind func <Name>` + "`" + `
   - Find receiver methods: ` + "`" + `zgrep --ast --recv <TypeName>` + "`" + `
   - Token-budgeted output: ` + "`" + `zgrep -f compact --max-tokens 2000 <query>` + "`" + ` (use ` + "`" + `-f json` + "`" + ` for structured parsing)
-
-## Persistent Knowledge Kernel Rules & Done-Gates
-- **Contract-Driven Verification:** Do not mark tasks, criteria, or backlog items complete without verification.
-  - Run verification: ` + "`" + `zqk test run <test-id>` + "`" + ` or ` + "`" + `zqk do <bli-id> --verify` + "`" + `
-  - Whats-Next Discovery: ` + "`" + `./bin/zqk workflow whats-next` + "`" + `
-- **Anti-Hallucination Protocol:** Query the Knowledge Kernel (` + "`" + `zqk object get <id>` + "`" + `, ` + "`" + `zqk query` + "`" + `, ` + "`" + `zqk grep` + "`" + `) before generating assumptions or references. If an entity does not exist in the Knowledge Kernel or git repository, do not invent it.
-- **Process Data Plane Isolation:** Never manually edit ` + "`" + `.zqk/process/*.yaml` + "`" + `. All mutations must proceed through the branded CLI (` + "`" + `zqk object` + "`" + `, ` + "`" + `zqk new` + "`" + `, ` + "`" + `zqk mutate` + "`" + `).
-`
+` + kernelRules
 	case HostAgents:
 		return `# ZQK Universal Agent Directives
 
@@ -110,14 +103,7 @@ func DirectiveContent(host TargetHost) string {
   - Find receiver methods: ` + "`" + `zgrep --ast --recv <TypeName>` + "`" + `
   - Token-budgeted output: ` + "`" + `zgrep -f compact --max-tokens 2000 <query>` + "`" + ` (use ` + "`" + `-f json` + "`" + ` for structured parsing)
 - Using external grep dumps unbudgeted files into LLM contexts and increases token consumption.
-
-## Persistent Knowledge Kernel Rules & Done-Gates
-- **Contract-Driven Verification:** Do not mark tasks, criteria, or backlog items complete without verification.
-  - Run verification: ` + "`" + `zqk test run <test-id>` + "`" + ` or ` + "`" + `zqk do <bli-id> --verify` + "`" + `
-  - Whats-Next Discovery: ` + "`" + `./bin/zqk workflow whats-next` + "`" + `
-- **Anti-Hallucination Protocol:** Query the Knowledge Kernel (` + "`" + `zqk object get <id>` + "`" + `, ` + "`" + `zqk query` + "`" + `, ` + "`" + `zqk grep` + "`" + `) before generating assumptions or references. If an entity does not exist in the Knowledge Kernel or git repository, do not invent it.
-- **Process Data Plane Isolation:** Never manually edit ` + "`" + `.zqk/process/*.yaml` + "`" + `. All mutations must proceed through the branded CLI (` + "`" + `zqk object` + "`" + `, ` + "`" + `zqk new` + "`" + `, ` + "`" + `zqk mutate` + "`" + `).
-`
+` + kernelRules
 	default:
 		return ""
 	}
@@ -219,37 +205,36 @@ func GenerateRules(projectRoot string, opts RulesGenerateOptions) (*RulesGenerat
 	return res, nil
 }
 
-// NewRulesCommand creates the parent 'rules' command group.
-func NewRulesCommand() *cobra.Command {
-	cmd := NewRulesCommandBuilder()
-	cmd.AddCommand(NewRulesGenerateCommand())
-	return cmd
-}
-
-// NewRulesGenerateCommand creates the executable 'rules generate' command.
-func NewRulesGenerateCommand() *cobra.Command {
-	cmd := NewRulesGenerateCommandBuilder()
-	cmd.RunE = RunRulesGenerate
-	return cmd
-}
-
-// RunRulesGenerate executes the rules generate command.
+// RunRulesGenerate executes the 'rules generate' command against the resolved project root.
 func RunRulesGenerate(cmd *cobra.Command, _ []string) error {
-	root, _ := cli.ResolveCommandProjectRoot(cmd)
-	if root == "" {
+	if cmd == nil {
+		return errfmt.Errorf("rules generate command must not be nil")
+	}
+
+	root, rootErr := cli.ResolveCommandProjectRoot(cmd)
+	if rootErr != nil || root == "" {
 		root = paths.FindNearestProjectRoot(".")
 	}
 	if root == "" {
 		var err error
 		root, err = fileutil.Getwd()
 		if err != nil {
-			return err
+			return errfmt.Newf("resolve working directory").Wrap(err)
 		}
 	}
 
-	hostFlag, _ := cmd.Flags().GetString("host")
-	dryRun, _ := cmd.Flags().GetBool("dry-run")
-	force, _ := cmd.Flags().GetBool("force")
+	hostFlag, err := cmd.Flags().GetString("host")
+	if err != nil {
+		return errfmt.Newf("read --host flag").Wrap(err)
+	}
+	dryRun, err := cmd.Flags().GetBool("dry-run")
+	if err != nil {
+		return errfmt.Newf("read --dry-run flag").Wrap(err)
+	}
+	force, err := cmd.Flags().GetBool("force")
+	if err != nil {
+		return errfmt.Newf("read --force flag").Wrap(err)
+	}
 
 	opts := RulesGenerateOptions{
 		Hosts:  []string{hostFlag},
