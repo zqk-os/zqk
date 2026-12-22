@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 )
@@ -89,6 +90,7 @@ func TestNotificationContext_History(t *testing.T) {
 		MinPriority:    PriorityLow, // Allow all priorities
 		Enabled:        true,
 	})
+	t.Cleanup(func() { nc.Stop() })
 
 	// Add notifications (they will be added to history if they pass ShouldNotify)
 	for i := 0; i < 10; i++ {
@@ -105,11 +107,12 @@ func TestNotificationContext_History(t *testing.T) {
 		nc.Notify(notif)
 	}
 
-	// Wait a bit for delivery loop to process
-	time.Sleep(200 * time.Millisecond)
-
-	// Should only keep last 5
-	history := nc.GetHistory(0) // 0 = all
+	// Wait deterministically for delivery loop to process all 10 notifications
+	var history []*JobNotification
+	require.Eventually(t, func() bool {
+		history = nc.GetHistory(0)
+		return len(history) == 5 && history[len(history)-1].Duration == 9*time.Second
+	}, 2*time.Second, 5*time.Millisecond, "expected history to contain the 5 most recent notifications ending at 9s")
 	if len(history) != 5 {
 		t.Errorf("Expected history size 5, got %d", len(history))
 	}

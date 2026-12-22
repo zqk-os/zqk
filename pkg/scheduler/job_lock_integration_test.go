@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -188,18 +189,16 @@ echo "$(($(cat ` + counterFile + ` 2>/dev/null || echo 0) + 1))" > ` + counterFi
 	wg.Wait()
 	duration := time.Since(startTime)
 
-	// Read the execution count from the file
+	// Read the execution count from the file deterministically
 	var finalCountVal int64
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	require.Eventually(t, func() bool {
 		data, err := fileutil.ReadFile(counterFile)
-		if err == nil && len(data) > 0 {
-			if _, err := fmt.Sscanf(string(data), "%d", &finalCountVal); err == nil && finalCountVal > 0 {
-				break
-			}
+		if err != nil || len(data) == 0 {
+			return false
 		}
-		time.Sleep(100 * time.Millisecond)
-	}
+		_, err = fmt.Sscanf(string(data), "%d", &finalCountVal)
+		return err == nil && finalCountVal > 0
+	}, 10*time.Second, 20*time.Millisecond, "expected counter file to record execution count")
 
 	finalCount := atomic.Int64{}
 	finalCount.Store(finalCountVal)
@@ -333,42 +332,35 @@ func TestJobLock_SequentialExecution(t *testing.T) {
 
 func waitForJobFinalized(t *testing.T, sched *Scheduler, jobID string, timeout time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	require.Eventually(t, func() bool {
 		sched.jobsMu.RLock()
 		job := sched.jobs[jobID]
 		sched.jobsMu.RUnlock()
 		if job == nil {
-			return
+			return true
 		}
 		job.RunningMu.RLock()
 		running := job.Running
 		job.RunningMu.RUnlock()
-		if !running {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("timeout waiting for job to finalize: %s", jobID)
+		return !running
+	}, timeout, 10*time.Millisecond, "timeout waiting for job to finalize: %s", jobID)
 }
 
 // waitForJobLoadedOnAny waits until at least one scheduler has the job in its map (loaded from storage).
 func waitForJobLoadedOnAny(t *testing.T, schedulers []SchedulerInterface, jobID string, timeout time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	require.Eventually(t, func() bool {
 		for _, s := range schedulers {
 			sched := s.(*Scheduler)
 			sched.jobsMu.RLock()
 			_, ok := sched.jobs[jobID]
 			sched.jobsMu.RUnlock()
 			if ok {
-				return
+				return true
 			}
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("job %s not loaded on any scheduler within %v", jobID, timeout)
+		return false
+	}, timeout, 10*time.Millisecond, "job %s not loaded on any scheduler within %v", jobID, timeout)
 }
 
 // TestJobLock_TimeoutBehavior tests that when a lock is held, other schedulers
@@ -486,8 +478,20 @@ sleep 2
 		_ = sched1.TriggerJob(ctx, jobID) //nolint:errcheck // Test helper - error handling not critical
 	})
 
-	// Wait a bit to ensure first scheduler has acquired lock
-	time.Sleep(100 * time.Millisecond)
+	// Wait deterministically for first scheduler to load and start running the job
+	require.Eventually(t, func() bool {
+		s1 := sched1.(*Scheduler)
+		s1.jobsMu.RLock()
+		j := s1.jobs[jobID]
+		s1.jobsMu.RUnlock()
+		if j == nil {
+			return false
+		}
+		j.RunningMu.RLock()
+		running := j.Running
+		j.RunningMu.RUnlock()
+		return running
+	}, 3*time.Second, 10*time.Millisecond, "expected sched1 to start running %s", jobID)
 
 	// Second scheduler should timeout trying to acquire lock
 	startTime := time.Now()

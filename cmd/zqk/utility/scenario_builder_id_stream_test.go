@@ -1,6 +1,7 @@
 package utility
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -242,16 +243,15 @@ kind_to_prefixes:
 		t.Errorf("Target file content doesn't match source")
 	}
 
-	// Test 2: Second copy should be idempotent (no change if source hasn't changed)
-	// Get target mtime before second copy
+	// Backdate both source and target mtimes deterministically so a rewrite would produce a strictly newer mtime.
+	pastTime := time.Now().Add(-5 * time.Second).Truncate(time.Second)
+	require.NoError(t, os.Chtimes(sourceFile, pastTime, pastTime))
+	require.NoError(t, os.Chtimes(targetFile, pastTime, pastTime))
 	targetInfo1, err := fileutil.Stat(targetFile)
 	if err != nil {
 		t.Fatalf("Failed to stat target file: %v", err)
 	}
 	targetMTime1 := targetInfo1.ModTime()
-
-	// Wait a bit to ensure mtime would change if file was rewritten
-	time.Sleep(2 * time.Second)
 
 	// Second copy should not change the file (source hasn't changed)
 	// Note: The function may return an error if no files need copying (all up to date)
@@ -292,8 +292,9 @@ kind_to_prefixes:
 		t.Fatalf("Failed to update source file: %v", err)
 	}
 
-	// Wait to ensure mtime changes
-	time.Sleep(2 * time.Second)
+	// Advance source mtime deterministically past target mtime
+	newerTime := targetMTime2.Add(5 * time.Second)
+	require.NoError(t, os.Chtimes(sourceFile, newerTime, newerTime))
 
 	// Third copy should update the target (source is newer)
 	// This should succeed because source file was updated
@@ -353,14 +354,22 @@ func TestConfigFileWatcher_RegisterAndDetectChanges(t *testing.T) {
 	}
 	defer watcher.Stop()
 
-	// Wait briefly for initial state to be recorded
-	time.Sleep(100 * time.Millisecond)
+	// Wait deterministically for initial file state to be recorded by watcher
+	require.Eventually(t, func() bool {
+		watcher.mu.RLock()
+		defer watcher.mu.RUnlock()
+		st, ok := watcher.watchedFiles["test_config.yaml"]
+		return ok && !st.MTime.IsZero()
+	}, 2*time.Second, 10*time.Millisecond, "Watcher did not record initial file state")
+	reloadCalled.Store(false)
 
-	// Modify the file
+	// Modify the file with a strictly newer mtime so change detection does not depend on wall-clock sleep
 	updatedContent := "version: 2.0.0\n"
 	if err := fileutil.WriteFile(testFile, []byte(updatedContent), paths.FilePerm644); err != nil {
 		t.Fatalf("Failed to update test file: %v", err)
 	}
+	futureTime := time.Now().Add(2 * time.Second)
+	require.NoError(t, os.Chtimes(testFile, futureTime, futureTime))
 
 	// Wait deterministically for watcher to detect change
 	require.Eventually(t, func() bool {

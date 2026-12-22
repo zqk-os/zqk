@@ -36,6 +36,7 @@ Documents governing state transitions, provenance enforcement, and fail-closed v
 - **[Fail-Closed Test Binary Stubs & MCP PermissionCache Nil-Guard Hardening ADR](./ADR_FAIL_CLOSED_TEST_STUBS.md)**: Fail-closed `cosign` and `docker` test stub contracts (CEF `F-TST-007`), release workflow OIDC identity alignment, and explicit nil `specLoader` guards in `PermissionCache`.
 - **[Fail-Closed Test Skips Wave 1 (`F-TST-008`)](./ADR_FAIL_CLOSED_TEST_SKIPS_WAVE1.md)**: Eliminates 33 error-conditioned `t.Skip`/`t.Skipf` calls across Wave 1 core kernel, operational, CLI, and skill-mutation tests, repairs masked `object create` lifecycle-origin fixtures, and enforces zero regressions via `pkg/testkit/error_skip_guard_wave1_test.go`.
 - **[Deterministic Test Synchronization Wave 2 ADR](./ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE2.md)**: Replaces 109 sleep-based synchronization calls (`122 -> 13`) across `pkg/storage`, `pkg/graph`, `pkg/runtime`, `pkg/orchestration`, and `pkg/liveness` with deterministic channels/tickers/barriers and enforces a fail-closed AST sleep budget guard (CEF `F-TST-011` Wave 2).
+- **[Deterministic Test Synchronization Wave 3 ADR](./ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE3.md)**: Replaces 152 sleep-based synchronization calls (`153 -> 1`) across `pkg/scheduler`, `pkg/scheduler/transceiver`, `pkg/validation`, and `cmd/zqk/utility` with deterministic channels/clocks/polling and enforces a fail-closed AST sleep budget guard (CEF `F-TST-011` Wave 3).
 
 ---
 

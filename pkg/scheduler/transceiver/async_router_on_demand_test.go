@@ -3,15 +3,15 @@ package transceiver
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/scheduler/transceiver/types"
-
-	"sync/atomic"
 )
 
 func TestAsyncRouter_OnDemandPattern(t *testing.T) {
@@ -43,17 +43,15 @@ func TestAsyncRouter_OnDemandPattern(t *testing.T) {
 		t.Fatalf("Failed to route message: %v", err)
 	}
 
-	// Wait a bit for worker to start
-	time.Sleep(100 * time.Millisecond)
+	// Wait deterministically for worker to start
+	require.Eventually(t, func() bool {
+		return ar.IsWorkerRunning()
+	}, 2*time.Second, 5*time.Millisecond, "Expected worker to be running after enqueueing message")
 
-	// Worker should be running now
-	if !ar.IsWorkerRunning() {
-		t.Error("Expected worker to be running after enqueueing message")
-	}
-
-	// Wait for worker to process and shut down (idle timeout)
-	// Note: Full timeout test is impractical, but we can verify the pattern
-	time.Sleep(100 * time.Millisecond)
+	// Wait deterministically for queued message to be processed
+	require.Eventually(t, func() bool {
+		return ar.GetQueueSize() == 0
+	}, 2*time.Second, 5*time.Millisecond, "Expected queue to drain after worker start")
 }
 
 func TestAsyncRouter_CoordinatorIntegration(t *testing.T) {
@@ -68,6 +66,8 @@ func TestAsyncRouter_CoordinatorIntegration(t *testing.T) {
 	ar.SetStorageProvider(nil) // Can be nil for testing
 
 	var callbackCalls atomic.Int32
+	var eventsMu sync.Mutex
+	workerStartedCh := make(chan struct{}, 1)
 	var events []struct {
 		workerID       string
 		eventType      string
@@ -89,6 +89,7 @@ func TestAsyncRouter_CoordinatorIntegration(t *testing.T) {
 		failedCount int,
 		duration time.Duration,
 	) {
+		eventsMu.Lock()
 		events = append(events, struct {
 			workerID       string
 			eventType      string
@@ -104,6 +105,16 @@ func TestAsyncRouter_CoordinatorIntegration(t *testing.T) {
 			processedCount: processedCount,
 			failedCount:    failedCount,
 		})
+		eventsMu.Unlock()
+		if eventType == "worker_start" {
+			select {
+			case workerStartedCh <- struct{}{}:
+			default:
+			}
+		}
+	})
+	t.Cleanup(func() {
+		SetAsyncRouterEventCallback(nil)
 	})
 
 	ctx, cancel := context.WithCancel(pkgctx.NewSystemContext())
@@ -124,17 +135,31 @@ func TestAsyncRouter_CoordinatorIntegration(t *testing.T) {
 		t.Fatalf("Failed to route message: %v", err)
 	}
 
-	// Wait for events
-	time.Sleep(200 * time.Millisecond)
+	// Wait deterministically for worker_start callback event
+	select {
+	case <-workerStartedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Timed out waiting for worker_start event via coordinator")
+	}
 
 	// Should have at least one worker_start event
-	if len(events) == 0 {
+	eventsMu.Lock()
+	capturedEvents := append([]struct {
+		workerID       string
+		eventType      string
+		status         string
+		workerCount    int
+		processedCount int
+		failedCount    int
+	}(nil), events...)
+	eventsMu.Unlock()
+	if len(capturedEvents) == 0 {
 		t.Error("Expected at least one coordinator event")
 	}
 
 	// Check for worker_start event
 	foundStart := false
-	for _, event := range events {
+	for _, event := range capturedEvents {
 		if event.eventType == "worker_start" {
 			foundStart = true
 			break
@@ -178,8 +203,10 @@ func TestAsyncRouter_ShutdownCoordination(t *testing.T) {
 		_ = ar.RouteAsync(ctx, message)
 	}
 
-	// Wait for messages to be queued (but workers may process them quickly)
-	time.Sleep(100 * time.Millisecond)
+	// Wait deterministically for workers to start processing queued messages
+	require.Eventually(t, func() bool {
+		return ar.IsWorkerRunning() || ar.GetPendingCount() == 0
+	}, 2*time.Second, 5*time.Millisecond, "Expected workers to begin processing queued messages")
 
 	// Check pending count (may be 0 if workers processed them quickly)
 	pending := ar.GetPendingCount()
@@ -251,14 +278,13 @@ func TestAsyncRouter_MultipleWorkers(t *testing.T) {
 
 	wg.Wait()
 
-	// Wait for workers to start
-	time.Sleep(200 * time.Millisecond)
+	// Wait deterministically for workers to start
+	require.Eventually(t, func() bool {
+		return ar.GetActiveWorkers() > 0
+	}, 2*time.Second, 5*time.Millisecond, "Expected at least one active worker")
 
 	// Should have multiple workers (up to maxWorkers)
 	activeWorkers := ar.GetActiveWorkers()
-	if activeWorkers == 0 {
-		t.Error("Expected at least one active worker")
-	}
 	if activeWorkers > 5 {
 		t.Errorf("Expected at most 5 workers, got %d", activeWorkers)
 	}
@@ -297,8 +323,10 @@ func TestAsyncRouter_ConcurrentOperations(t *testing.T) {
 
 	wg.Wait()
 
-	// Wait for processing
-	time.Sleep(300 * time.Millisecond)
+	// Wait deterministically for queue processing
+	require.Eventually(t, func() bool {
+		return ar.GetQueueSize() == 0
+	}, 2*time.Second, 5*time.Millisecond, "Expected queue to be processed")
 
 	// Queue should be empty or nearly empty
 	queueSize := ar.GetQueueSize()

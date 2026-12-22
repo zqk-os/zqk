@@ -583,12 +583,24 @@ func TestScenarioBuilderEventSubscriber_NonScenarioBuilderEvents(t *testing.T) {
 	}
 	subscriber.active.Store(true)
 
+	// Create notifying wrapper so we deterministically know HandleEvent finished.
+	handledCh := make(chan struct{}, 1)
+	wrappedSub := &notifyingOperationalSubscriber{
+		OperationalEventSubscriber: subscriber,
+		onHandled: func() {
+			select {
+			case handledCh <- struct{}{}:
+			default:
+			}
+		},
+	}
+
 	// Create coordinator and subscribe
 	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
 		LoggingRouter:     &coordination.DefaultLoggingRouter{},
 		OperationalRouter: &coordination.DefaultOperationalRouter{},
 	})
-	coordinator.Subscribe(subscriber)
+	coordinator.Subscribe(wrappedSub)
 
 	// Emit non-scenario_builder event
 	eventCtx := coordination.NewEventContext("test-op-1", "other_operation", scenarioBuilderStatusProgress).
@@ -604,8 +616,12 @@ func TestScenarioBuilderEventSubscriber_NonScenarioBuilderEvents(t *testing.T) {
 		t.Errorf("Emit() returned error: %v", err)
 	}
 
-	// Wait for async event processing
-	time.Sleep(200 * time.Millisecond)
+	// Wait deterministically for subscriber.HandleEvent to finish processing
+	select {
+	case <-handledCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Timed out waiting for subscriber to handle non-scenario_builder event")
+	}
 
 	// Verify subscriber ignored the event (no logs)
 	infoLogs := testLogger.getInfoLogs()
@@ -662,8 +678,17 @@ func TestScenarioBuilder_emitCoordinatorEvent(t *testing.T) {
 	}
 	subscriber.active.Store(true)
 
-	// Subscribe
-	coordinator.Subscribe(subscriber)
+	// Subscribe via notifying wrapper so each subtest deterministically observes completion of HandleEvent.
+	handledCh := make(chan struct{}, 1)
+	coordinator.Subscribe(&notifyingOperationalSubscriber{
+		OperationalEventSubscriber: subscriber,
+		onHandled: func() {
+			select {
+			case handledCh <- struct{}{}:
+			default:
+			}
+		},
+	})
 
 	// Create scenario builder with coordinator
 	sb := &ScenarioBuilder{
@@ -723,7 +748,14 @@ func TestScenarioBuilder_emitCoordinatorEvent(t *testing.T) {
 			// Emit event
 			sb.emitCoordinatorEvent(pkgctx.NewSystemContext(), tt.operationType, tt.status, tt.message, tt.fields)
 
-			// Wait for expected logs using callbacks
+			// Wait deterministically for subscriber HandleEvent to complete before asserting log routing
+			select {
+			case <-handledCh:
+			case <-time.After(2 * time.Second):
+				t.Fatal("Timed out waiting for subscriber HandleEvent")
+			}
+
+			// Assert expected and unexpected log channels deterministically
 			if tt.expectInfoLog {
 				if !testLogger.waitForInfoLog(func(entry testLogEntry) bool {
 					return entry.message == tt.message || entry.message != emptyValue
@@ -733,8 +765,6 @@ func TestScenarioBuilder_emitCoordinatorEvent(t *testing.T) {
 					t.Errorf("Expected message containing '%s', got: %v", tt.message, infoLogs)
 				}
 			} else {
-				// Wait a short time to ensure no info logs appear
-				time.Sleep(100 * time.Millisecond)
 				infoLogs := testLogger.getInfoLogs()
 				if len(infoLogs) > 0 {
 					t.Errorf("Unexpected info logs: %v", infoLogs)
@@ -750,8 +780,6 @@ func TestScenarioBuilder_emitCoordinatorEvent(t *testing.T) {
 					t.Errorf("Expected message containing '%s', got: %v", tt.message, warnLogs)
 				}
 			} else {
-				// Wait a short time to ensure no warn logs appear
-				time.Sleep(100 * time.Millisecond)
 				warnLogs := testLogger.getWarnLogs()
 				if len(warnLogs) > 0 {
 					t.Errorf("Unexpected warn logs: %v", warnLogs)
@@ -767,8 +795,6 @@ func TestScenarioBuilder_emitCoordinatorEvent(t *testing.T) {
 					t.Errorf("Expected message containing '%s', got: %v", tt.message, errorLogs)
 				}
 			} else {
-				// Wait a short time to ensure no error logs appear
-				time.Sleep(100 * time.Millisecond)
 				errorLogs := testLogger.getErrorLogs()
 				if len(errorLogs) > 0 {
 					t.Errorf("Unexpected error logs: %v", errorLogs)
@@ -799,4 +825,18 @@ func TestScenarioBuilder_emitCoordinatorEvent_RequiredCoordinator(t *testing.T) 
 
 	sb.emitCoordinatorEvent(pkgctx.NewSystemContext(), ScenarioBuilderProfileName, scenarioBuilderStatusProgress, "Test message", nil)
 	t.Error("Should have panicked before reaching this point")
+}
+
+type notifyingOperationalSubscriber struct {
+	coordination.OperationalEventSubscriber
+	onHandled func()
+}
+
+func (n *notifyingOperationalSubscriber) HandleEvent(event *coordination.OperationalEvent) error {
+	defer func() {
+		if n.onHandled != nil {
+			n.onHandled()
+		}
+	}()
+	return n.OperationalEventSubscriber.HandleEvent(event)
 }

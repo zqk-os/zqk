@@ -171,11 +171,10 @@ func TestValidationStateCache_ProcessDeathLockRelease(t *testing.T) {
 	}
 
 	// Close file (simulating process death)
-	// This releases the lock automatically on Unix systems
-	_ = file.Close()
-
-	// Wait a moment for OS to release lock
-	time.Sleep(100 * time.Millisecond)
+	// Closing the descriptor synchronously releases the OS flock on Unix systems.
+	if err := file.Close(); err != nil {
+		t.Fatalf("failed to close lock file: %v", err)
+	}
 
 	// Now try to save - should succeed because lock was released
 	state := &ValidationState{

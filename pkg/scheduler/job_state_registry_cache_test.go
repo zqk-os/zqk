@@ -50,8 +50,7 @@ func TestJobStateRegistry_WriteThroughCacheAndMTimeInvalidation(t *testing.T) {
 		t.Fatalf("expected executionID %s, got %s", executionID, st.ExecutionID)
 	}
 
-	// 3. Mutate file directly on disk and change modtime (simulating external update)
-	time.Sleep(10 * time.Millisecond) // Ensure distinct modtime
+	// 3. Mutate file directly on disk and advance modtime deterministically (simulating external update)
 	st.PolicyReason = "external-worker-update"
 	b, err := yaml.Marshal(st)
 	if err != nil {
@@ -59,6 +58,10 @@ func TestJobStateRegistry_WriteThroughCacheAndMTimeInvalidation(t *testing.T) {
 	}
 	if err := fileutil.WriteFile(statePath, b, paths.FilePerm644); err != nil {
 		t.Fatalf("write direct file failed: %v", err)
+	}
+	newer := fi.ModTime().Add(time.Second)
+	if err := fileutil.Chtimes(statePath, newer, newer); err != nil {
+		t.Fatalf("chtimes direct file failed: %v", err)
 	}
 
 	// The old cache entry has old modtime/size, so readCachedJobExecutionStateFile must invalidate and reload

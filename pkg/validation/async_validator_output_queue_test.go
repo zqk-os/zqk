@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -106,8 +107,10 @@ func TestAsyncValidator_OutputQueue_NoDeadlock(t *testing.T) {
 		)
 	}
 
-	// Wait a bit for processing to start
-	time.Sleep(200 * time.Millisecond)
+	// Wait deterministically for processing to start
+	require.Eventually(t, func() bool {
+		return resultCount.Load() > 0 || validator.GetWorkerCount() > 0
+	}, 3*time.Second, 5*time.Millisecond, "validator did not start processing")
 
 	// Monitor progress channel (simulating drain goroutine)
 	progressChan := validator.GetProgress()
@@ -137,8 +140,10 @@ func TestAsyncValidator_OutputQueue_NoDeadlock(t *testing.T) {
 			}
 		})
 
-	// Wait a bit more for validation to progress
-	time.Sleep(500 * time.Millisecond)
+	// Wait deterministically for validation to make progress before stopping mid-flight
+	require.Eventually(t, func() bool {
+		return progressCount.Load() > 0 || resultCount.Load() >= 10
+	}, 3*time.Second, 5*time.Millisecond, "validator did not make progress before stop")
 
 	// Stop validator while validation is in progress (this is the critical test)
 	stopStart := time.Now()
@@ -255,8 +260,10 @@ func TestAsyncValidator_OutputQueue_FullQueue_NoDeadlock(t *testing.T) {
 		)
 	}
 
-	// Wait a bit for processing
-	time.Sleep(500 * time.Millisecond)
+	// Wait deterministically for workers to process some objects under backpressure
+	require.Eventually(t, func() bool {
+		return outputQueue.Size() > 0 || droppedCount.Load() > 0 || validator.GetPendingCount() < int64(numObjects)
+	}, 3*time.Second, 5*time.Millisecond, "validator did not begin processing under full output queue")
 
 	// Stop should not deadlock even with full queue
 	stopStart := time.Now()
@@ -356,8 +363,10 @@ func TestAsyncValidator_OutputQueue_ConcurrentStop_NoDeadlock(t *testing.T) {
 		)
 	}
 
-	// Wait for processing to start
-	time.Sleep(200 * time.Millisecond)
+	// Wait deterministically for processing to start before concurrent Stop() calls
+	require.Eventually(t, func() bool {
+		return validator.GetWorkerCount() > 0 || validator.GetPendingCount() < int64(numObjects)
+	}, 3*time.Second, 5*time.Millisecond, "validator did not start processing before concurrent stop")
 
 	// Call Stop() from multiple goroutines concurrently
 	var wg sync.WaitGroup

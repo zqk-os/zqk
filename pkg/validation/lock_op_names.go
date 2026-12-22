@@ -17,6 +17,7 @@ const (
 	LockNameAsyncValidatorStartWorker                    = "async_validator_start_worker"
 	LockNameAsyncValidatorStopCloseChannel               = "async_validator_stop_close_channel"
 	LockNameAsyncValidatorStopInit                       = "async_validator_stop_init"
+	LockNameAsyncValidatorDrainWorkers                   = "async_validator_drain_workers"
 	LockNameAsyncValidatorValidateObjectGetFunc          = "async_validator_validate_object_get_func"
 	LockNameAsyncValidatorValidateObjectWithDataGetFunc  = "async_validator_validate_object_with_data_get_func"
 	LockNameAsyncValidatorWorkerCheckQueueEmpty          = "async_validator_worker_check_queue_empty"
