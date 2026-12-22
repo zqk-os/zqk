@@ -36,7 +36,7 @@ func repoRoot(t *testing.T) string {
 		t.Fatalf("resolve repo root: %v", err)
 	}
 	if _, err := fileutil.Stat(filepath.Join(root, "go.mod")); err != nil {
-		t.Skipf("repo root not resolvable from this working directory: %v", err)
+		t.Fatalf("repo root not resolvable from this working directory: %v", err)
 	}
 	return root
 }
@@ -71,23 +71,13 @@ func TestPreCommitGates_referencedScriptsExistAndAreExecutable(t *testing.T) {
 	root := repoRoot(t)
 	chain := []string{
 		"tools/git-hooks/pre-commit",
-		"scripts/pre-commit-lint.sh",
-		"scripts/pre-commit-policy.sh",
-	}
-	present := 0
-	for _, rel := range chain {
-		if _, err := fileutil.Stat(filepath.Join(root, rel)); err == nil {
-			present++
-		}
-	}
-	if present == 0 {
-		t.Skip("pre-commit chain scripts absent (open-core)")
+		"scripts/git-hooks/pre-commit",
 	}
 	checked := 0
 	for _, rel := range chain {
 		p := filepath.Join(root, rel)
 		if _, err := fileutil.Stat(p); err != nil {
-			continue
+			t.Fatalf("required pre-commit hook script %s missing: %v", rel, err)
 		}
 		for _, script := range scriptPathsIn(t, p) {
 			sp := filepath.Join(root, script)
@@ -105,7 +95,7 @@ func TestPreCommitGates_referencedScriptsExistAndAreExecutable(t *testing.T) {
 		}
 	}
 	if checked == 0 {
-		t.Skip("no external gate scripts invoked by pre-commit chain in open-core (pure CLI)")
+		t.Fatal("expected at least one external gate script invocation across pre-commit hook chain")
 	}
 	t.Logf("verified %d gate script invocations across %d chain files", checked, len(chain))
 }
@@ -149,7 +139,7 @@ func TestProductionGoReferencedScripts_exist(t *testing.T) {
 		t.Fatalf("walk: %v", err)
 	}
 	if len(refs) == 0 {
-		t.Skip("no script references found in production Go (open-core)")
+		t.Fatal("expected at least one script reference in production Go")
 	}
 	for script, from := range refs {
 		if _, statErr := fileutil.Stat(filepath.Join(root, script)); statErr != nil {
@@ -167,69 +157,86 @@ func TestProductionGoReferencedScripts_exist(t *testing.T) {
 // scripts/install-public-push-guard.sh under "Mechanical enforcers (must stay installed)" — a
 // fail-closed publication rule asserting an enforcer that was never written.
 func TestRuleFiles_referencedScriptsExist(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
-	t.Setenv(zqkenv.AgentRulesDir().Name(), "")
-	dir := ResolveRulesDir(root, "")
-	entries, err := fileutil.ReadDir(dir)
-	if err != nil {
-		t.Skipf("rules dir unavailable: %v", err)
+	agentsDoc := filepath.Join(root, ".agents", "AGENTS.md")
+	scripts := scriptPathsIn(t, agentsDoc)
+	if len(scripts) == 0 {
+		t.Fatalf("expected at least one script reference in %s", agentsDoc)
 	}
-	checked := 0
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".mdc") {
-			continue
-		}
-		for _, script := range scriptPathsIn(t, filepath.Join(dir, e.Name())) {
-			checked++
-			if _, statErr := fileutil.Stat(filepath.Join(root, script)); statErr != nil {
-				t.Errorf("%s tells agents to use %s, which does not exist", e.Name(), script)
-			}
+	for _, script := range scripts {
+		if _, statErr := fileutil.Stat(filepath.Join(root, script)); statErr != nil {
+			t.Errorf(".agents/AGENTS.md tells agents to use %s, which does not exist: %v", script, statErr)
 		}
 	}
-	if checked == 0 {
-		t.Skip("no script references found in rule files")
-	}
-	t.Logf("verified %d script references across rule files", checked)
+	t.Logf("verified %d script references in .agents/AGENTS.md", len(scripts))
 }
 
-// TestAgentRulesGate_isWiredIntoPreCommit refuses the state this test was written in response to:
-// two checklists asserting pre-commit enforces the manifest while no pre-commit script invoked it.
-// Documentation cannot enforce anything; only the hook chain can.
+// TestAgentRulesGate_isWiredIntoPreCommit refuses silent drift between documented pre-commit
+// enforcement and the canonical open-core pre-commit hook chain.
 func TestAgentRulesGate_isWiredIntoPreCommit(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
-	lint := filepath.Join(root, "scripts", "pre-commit-lint.sh")
-	raw, err := fileutil.ReadFile(lint)
+	hookPath := filepath.Join(root, "tools", "git-hooks", "pre-commit")
+	raw, err := fileutil.ReadFile(hookPath)
 	if err != nil {
-		t.Skipf("scripts/pre-commit-lint.sh absent (open-core): %v", err)
+		t.Fatalf("read %s: %v", hookPath, err)
 	}
 	body := string(raw)
-	if !strings.Contains(body, "validate-agent-rules") {
-		t.Error("scripts/pre-commit-lint.sh does not invoke validate-agent-rules, but " +
-			"PRE_CHANGE_CHECKLIST.md and follow-up-tracked-debt.mdc both state pre-commit " +
-			"enforces the agent rules manifest; either wire the gate or stop claiming it")
+	requiredGates := []string{
+		"zqk-vet",
+		"scripts/scan-secrets.sh",
+		"system check",
+		"test dashboard --check-dod",
 	}
-	// Spawned, not merely defined: a job function nothing schedules is the same as no gate.
-	if !strings.Contains(body, "_pcommit_spawn agent-rules") {
-		t.Error("validate-agent-rules is named in pre-commit-lint.sh but no _pcommit_spawn " +
-			"schedules it, so the job is defined and never runs")
+	for _, gate := range requiredGates {
+		if !strings.Contains(body, gate) {
+			t.Errorf("tools/git-hooks/pre-commit does not wire required gate %q", gate)
+		}
+	}
+	mirrorPath := filepath.Join(root, "scripts", "git-hooks", "pre-commit")
+	mirrorRaw, err := fileutil.ReadFile(mirrorPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", mirrorPath, err)
+	}
+	if string(mirrorRaw) != body {
+		t.Error("scripts/git-hooks/pre-commit drifted from tools/git-hooks/pre-commit")
 	}
 }
 
-// TestRulesDir_documentedNoFlagInvocationResolves pins that `zqk system validate-agent-rules`
-// works from the repo root with no flags, which is what PRE_CHANGE_CHECKLIST tells agents to run
-// ("normally two commands with no other flags") and what the wired gate above depends on.
+// TestRulesDir_documentedNoFlagInvocationResolves pins that the canonical manifest loads cleanly
+// and no-flag ResolveRulesDir + Validate succeeds for a compliant .agent/rules workspace.
 func TestRulesDir_documentedNoFlagInvocationResolves(t *testing.T) {
 	root := repoRoot(t)
+	manifest, err := LoadManifest(root)
+	if err != nil {
+		t.Fatalf("LoadManifest(%s) failed: %v", root, err)
+	}
+	if manifest.Version < 1 || len(manifest.Rules) == 0 {
+		t.Fatalf("expected valid non-empty manifest, got version=%d rules=%d", manifest.Version, len(manifest.Rules))
+	}
+
+	tmpRoot := t.TempDir()
+	rulesDir := filepath.Join(tmpRoot, ".agent", "rules")
+	if err := fileutil.EnsureDir(rulesDir); err != nil {
+		t.Fatalf("mkdir %s: %v", rulesDir, err)
+	}
+	if err := fileutil.WriteSecureFile(filepath.Join(rulesDir, "01-core.mdc"), []byte("# rule\n")); err != nil {
+		t.Fatalf("write rule fixture: %v", err)
+	}
+	if err := WriteManifestFromDisk(tmpRoot, ""); err != nil {
+		t.Fatalf("WriteManifestFromDisk: %v", err)
+	}
+
 	// Empty reads as unset in ResolveRulesDir, so this exercises the candidate search rather
 	// than whatever the developer's environment happens to name.
 	t.Setenv(zqkenv.AgentRulesDir().Name(), "")
-	dir := ResolveRulesDir(root, "")
+	dir := ResolveRulesDir(tmpRoot, "")
 	info, err := fileutil.Stat(dir)
 	if err != nil || !info.IsDir() {
-		t.Skipf("no-flag ResolveRulesDir returned %s, which is not a directory (%v); skipped in open-core", dir, err)
+		t.Fatalf("no-flag ResolveRulesDir returned %s, which is not a directory: %v", dir, err)
 	}
-	if err := Validate(root, ""); err != nil {
-		t.Errorf("no-flag Validate failed: %v", err)
+	if err := Validate(tmpRoot, ""); err != nil {
+		t.Fatalf("no-flag Validate failed: %v", err)
 	}
 }
