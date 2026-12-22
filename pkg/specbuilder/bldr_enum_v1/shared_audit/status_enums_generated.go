@@ -3,15 +3,19 @@
 
 package shared_audit
 
-type Status string
+import (
+	domain_platformenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_platform"
+)
+
+type Status = domain_platformenum.AuditStatus
 
 const (
-	StatusArchived   Status = "archived"
-	StatusCompleted  Status = "completed"
-	StatusConceptual Status = "conceptual"
-	StatusError      Status = "error"
-	StatusFailed     Status = "failed"
-	StatusOriginated Status = "originated"
-	StatusPending    Status = "pending"
-	StatusReverted   Status = "reverted"
+	StatusArchived   Status = domain_platformenum.AuditStatusArchived
+	StatusCompleted  Status = domain_platformenum.AuditStatusCompleted
+	StatusConceptual Status = domain_platformenum.AuditStatusConceptual
+	StatusError      Status = domain_platformenum.AuditStatusError
+	StatusFailed     Status = domain_platformenum.AuditStatusFailed
+	StatusOriginated Status = domain_platformenum.AuditStatusOriginated
+	StatusPending    Status = domain_platformenum.AuditStatusPending
+	StatusReverted   Status = domain_platformenum.AuditStatusReverted
 )

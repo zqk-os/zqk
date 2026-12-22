@@ -3,15 +3,19 @@
 
 package shared_rules
 
-type Status string
+import (
+	domain_platformenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_platform"
+)
+
+type Status = domain_platformenum.RuleStatus
 
 const (
-	StatusApproved    Status = "approved"
-	StatusArchived    Status = "archived"
-	StatusConceptual  Status = "conceptual"
-	StatusError       Status = "error"
-	StatusImplemented Status = "implemented"
-	StatusInProgress  Status = "in_progress"
-	StatusOriginated  Status = "originated"
-	StatusProposed    Status = "proposed"
+	StatusApproved    Status = domain_platformenum.RuleStatusApproved
+	StatusArchived    Status = domain_platformenum.RuleStatusArchived
+	StatusConceptual  Status = domain_platformenum.RuleStatusConceptual
+	StatusError       Status = domain_platformenum.RuleStatusError
+	StatusImplemented Status = domain_platformenum.RuleStatusImplemented
+	StatusInProgress  Status = domain_platformenum.RuleStatusInProgress
+	StatusOriginated  Status = domain_platformenum.RuleStatusOriginated
+	StatusProposed    Status = domain_platformenum.RuleStatusProposed
 )
