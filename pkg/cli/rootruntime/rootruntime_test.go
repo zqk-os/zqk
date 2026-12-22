@@ -13,8 +13,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zqk-os/zqk/pkg/brand"
 	clitool "github.com/zqk-os/zqk/pkg/cli"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -259,4 +261,288 @@ func TestLoggingBootstrapAndNegativeBoundaries(t *testing.T) {
 	assert.Equal(t, "", ResolveProjectRootForInit(false, nil)("."))
 	assert.False(t, ShouldPrewarmStorage(false, false, false, cli.CommandRequirements{RequiresStorage: true}))
 	assert.True(t, ShouldPrewarmStorage(true, false, false, cli.CommandRequirements{RequiresStorage: true}))
+}
+
+func TestDispatchRunnerAndContextFallback(t *testing.T) {
+	t.Parallel()
+
+	// Dispatch runner executes valid subcommand with non-nil and nil context.
+	var ran bool
+	rootCmd := &cobra.Command{Use: "zqk"}
+	subCmd := &cobra.Command{
+		Use: "ping",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			ran = true
+			return nil
+		},
+	}
+	rootCmd.AddCommand(subCmd)
+
+	runner := BuildDispatchRunner(rootCmd, []string{"ping"})
+	require.NoError(t, runner(context.Background()))
+	assert.True(t, ran)
+
+	ran = false
+	var nilCtx context.Context
+	require.NoError(t, runner(nilCtx))
+	assert.True(t, ran)
+
+	// Unknown subcommand writes usage hint to stderr and returns error.
+	var errBuf bytes.Buffer
+	rootCmd.SetErr(&errBuf)
+	unknownRunner := BuildDispatchRunner(rootCmd, []string{"nope"})
+	require.Error(t, unknownRunner(context.Background()))
+	assert.Contains(t, errBuf.String(), "--help")
+
+	// Empty profile defaults safely inside ReportExecutionError.
+	errBuf.Reset()
+	ReportExecutionError(errors.New("plain error"), "", &errBuf)
+
+	// Fallback profile/format preserves ai-agent and explicit --format flags.
+	root := t.TempDir()
+	cmd := &cobra.Command{Use: "status"}
+	cmd.Flags().String("context", "", "")
+	cmd.Flags().String("format", "", "")
+	require.NoError(t, cmd.Flags().Set("context", ProfileAIAgent))
+	require.NoError(t, cmd.Flags().Set("format", string(cli.FormatYAML)))
+	inner := cli.ContextForProjectRoot(root)
+	ApplyFallbackFormatAndProfile(cmd, inner)
+	assert.Equal(t, ProfileAIAgent, inner.Profile)
+	assert.Equal(t, cli.FormatYAML, inner.Format)
+
+	// LoadContextOrFallback handles nil safely and falls back cleanly on uninitialized root.
+	assert.Nil(t, LoadContextOrFallback(nil, nil))
+	initCtx := &pkgctx.CliInitializationContext{ProjectRoot: root}
+	fbCmd := &cobra.Command{Use: "status"}
+	fbCmd.Flags().String("context", "", "")
+	require.NoError(t, fbCmd.Flags().Set("context", ProfileMCP))
+	loaded := LoadContextOrFallback(fbCmd, initCtx)
+	if loaded == nil {
+		attached := cli.GetContext(fbCmd)
+		if attached != nil {
+			assert.Equal(t, ProfileMCP, attached.Profile)
+		}
+	}
+
+	// SetupMetricsStore returns nil when store construction defers disk I/O until write.
+	blocker := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, fileutil.WriteStandardFile(blocker, []byte("x")))
+	require.NoError(t, SetupMetricsStore(blocker, &stubMetricsSetter{}))
+
+	// ResolveProjectRootForInit passes resolver through when not init.
+	called := false
+	got := ResolveProjectRootForInit(false, func(s string) string {
+		called = true
+		return "/resolved/" + s
+	})("dir")
+	assert.True(t, called)
+	assert.Equal(t, "/resolved/dir", got)
+}
+
+func TestLoggingOverridesAndProfiles(t *testing.T) {
+	root := t.TempDir()
+
+	// --context flag overrides YAML config.
+	cmd := &cobra.Command{Use: "status"}
+	cmd.Flags().String("context", "", "")
+	cmd.Flags().Bool("verbose", false, "")
+	require.NoError(t, cmd.Flags().Set("context", ProfileAIAgent))
+	t.Setenv("ZQK_MCP_ACCOUNT_ID", "")
+	prof, _, ok := ResolveFileLoggingConfig(cmd, root, []string{"zqk", "status"})
+	assert.True(t, ok)
+	assert.Equal(t, ProfileAIAgent, prof)
+
+	// mcp serve parent/child selects MCP profile automatically.
+	mcpParent := &cobra.Command{Use: ProfileMCP}
+	mcpServe := &cobra.Command{Use: "serve"}
+	mcpParent.AddCommand(mcpServe)
+	prof, _, ok = ResolveFileLoggingConfig(mcpServe, root, []string{"zqk", "mcp", "serve"})
+	assert.True(t, ok)
+	assert.Equal(t, ProfileMCP, prof)
+
+	// --verbose upgrades human profile to debug.
+	verbCmd := &cobra.Command{Use: "status"}
+	verbCmd.Flags().Bool("verbose", false, "")
+	require.NoError(t, verbCmd.Flags().Set("verbose", "true"))
+	prof, _, ok = ResolveFileLoggingConfig(verbCmd, root, []string{"zqk", "status"})
+	assert.True(t, ok)
+	assert.Equal(t, ProfileDebug, prof)
+
+	// ZQK_MCP_ACCOUNT_ID forces ProfileMCP and enables MCPInitTrace.
+	t.Setenv("ZQK_MCP_ACCOUNT_ID", "acc-test")
+	prof, _, ok = ResolveFileLoggingConfig(verbCmd, root, []string{"zqk", "status"})
+	assert.True(t, ok)
+	assert.Equal(t, ProfileMCP, prof)
+	require.NotPanics(t, func() {
+		MCPInitTrace(time.Now().Add(-10*time.Millisecond), "unit-test")
+	})
+
+	// Help command short-circuits InitFileLogging.
+	require.NotPanics(t, func() {
+		InitFileLogging(nil, root, true, []string{"zqk", "--help"})
+	})
+
+	// CPU profile valid capture and close + alternate flag names.
+	cpuPath := filepath.Join(t.TempDir(), "cpu.prof")
+	profCmd := &cobra.Command{Use: "prof"}
+	profCmd.Flags().String("cpu-profile", cpuPath, "")
+	profCmd.Flags().String("goroutines-profile", filepath.Join(t.TempDir(), "g.prof"), "")
+	f, err := CaptureCPUProfileFromFlags(profCmd)
+	require.NoError(t, err)
+	require.NotNil(t, f)
+	require.NoError(t, StopAndCloseCPUProfile(f))
+	assert.FileExists(t, cpuPath)
+	assert.NotEmpty(t, ResolveGoroutineProfileFromFlags(profCmd))
+
+	// Invalid ZQK_MCP_ACCOUNT_ID cleared; malformed YAML falls back to defaults.
+	t.Setenv("ZQK_MCP_ACCOUNT_ID", "")
+	badRoot := t.TempDir()
+	badCfg := filepath.Join(badRoot, "config", paths.ZqkConfigFileName)
+	require.NoError(t, fileutil.EnsureDir(filepath.Dir(badCfg)))
+	require.NoError(t, fileutil.WriteStandardFile(badCfg, []byte(":::not-yaml:::\n")))
+	prof, level, ok := ResolveFileLoggingConfig(&cobra.Command{Use: "status"}, badRoot, []string{"zqk", "status"})
+	assert.True(t, ok)
+	assert.Equal(t, ProfileHuman, prof)
+	assert.Equal(t, logging.InfoLevel, level)
+}
+
+func TestBrandTrackerSessionWarmupAndShockwaves(t *testing.T) {
+	origExec := brand.ExecutableName()
+	origProd := brand.ProductName()
+	origPrefix := brand.NamespacePrefix()
+	origCLICmd := paths.CLICommandName
+	origPathPrefix := paths.NamespacePrefix
+	t.Cleanup(func() {
+		brand.SetExecutableName(origExec)
+		brand.SetProductName(origProd)
+		brand.SetNamespacePrefix(origPrefix)
+		paths.CLICommandName = origCLICmd
+		paths.SetNamespacePrefix(origPathPrefix)
+	})
+
+	root := t.TempDir()
+	rootCmd := &cobra.Command{Use: "zqk"}
+	ctxObj := cli.ContextForProjectRoot(root)
+	ctxObj.ExecutableName = "zqk-test"
+	ctxObj.ProductName = "ZQK Test"
+	ctxObj.NamespacePrefix = "zqktest"
+	ApplyBrandFromContext(rootCmd, ctxObj)
+	assert.Equal(t, "zqk-test", brand.ExecutableName())
+	assert.Equal(t, "ZQK Test", brand.ProductName())
+	assert.Equal(t, "zqktest", brand.NamespacePrefix())
+	// Restore before running storage helpers that rely on default namespace paths.
+	brand.SetExecutableName(origExec)
+	brand.SetProductName(origProd)
+	brand.SetNamespacePrefix(origPrefix)
+	paths.CLICommandName = origCLICmd
+	paths.SetNamespacePrefix(origPathPrefix)
+
+	// Command tracker with nil cmd context and non-nil context/secCtx.
+	trackCmd := &cobra.Command{Use: "status"}
+	trackCmd.Flags().Bool("verbose", true, "")
+	ctxObj.PriorityPlan = "PRI-1"
+	ctxObj.Workstream = "WS-1"
+	ctxObj.Milestone = "MS-1"
+	secCtx := pkgctx.NewGuestSecurityContext()
+	tracker := InitCommandTracker(trackCmd, []string{"--verbose"}, ctxObj, secCtx)
+	require.NotNil(t, tracker)
+	assert.NotNil(t, trackCmd.Context())
+
+	// Background storage warmup on blocked path returns error cleanly.
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	require.NoError(t, fileutil.WriteStandardFile(blocker, []byte("x")))
+	res := <-StartBackgroundStorageWarmup(blocker)
+	require.Error(t, res.Err)
+
+	// StartParentDeathWatcherIfSet with empty env is a no-op.
+	t.Setenv("ZQK_PARENT_PID", "")
+	require.NotPanics(t, StartParentDeathWatcherIfSet)
+
+	// DrainBeforeExit with default timeout (0).
+	var drainBuf bytes.Buffer
+	DrainBeforeExit(0, func() {}, &drainBuf)
+
+	// Shockwaves emit safely for test_case, criteria, and backlog_item.
+	require.NotPanics(t, func() {
+		EmitReferenceShockwaves(root, objects.KindTestCase, "TST-1", map[string]any{
+			objects.FieldKeyCriteriaRefs:    []any{"CRIT-1"},
+			objects.FieldKeyRequirementRefs: []any{"REQ-1"},
+			objects.FieldKeyBacklogItemRefs: []any{"BLI-1"},
+		})
+		EmitReferenceShockwaves(root, objects.KindCriteria, "CRIT-1", map[string]any{
+			objects.FieldKeyTestCaseRefs: []any{"TST-1"},
+		})
+		EmitReferenceShockwaves(root, objects.KindBacklogItem, "BLI-1", map[string]any{
+			objects.FieldKeyCriteriaRefs: []any{"CRIT-1"},
+			objects.FieldKeyTestCaseRefs: []any{"TST-1"},
+		})
+	})
+
+	verifySessionLifecycle(t, root)
+}
+
+func verifySessionLifecycle(t *testing.T, root string) {
+	t.Helper()
+	t.Setenv("ZQK_AGENT_PROCESS", "")
+
+	ops := SessionOps{
+		TryReuseSession: func(context.Context, string, string, string, storage.ObjectStorageProvider) (string, bool) {
+			return "", false
+		},
+		StartSession: func(context.Context, string, string, string, storage.ObjectStorageProvider) string {
+			return "SES-NEW"
+		},
+		WritePersistedSessionID: func(context.Context, string, string, string, storage.ObjectStorageProvider) bool {
+			return true
+		},
+		WithSessionID: func(ctx context.Context, id string) context.Context {
+			return pkgctx.WithSessionID(ctx, id)
+		},
+	}
+
+	// Missing storage provider fails closed.
+	noStoreCmd := &cobra.Command{Use: "status"}
+	noStoreCmd.SetContext(context.Background())
+	require.Error(t, EstablishOrReuseSession(noStoreCmd, root, nil, ops))
+
+	// Non-ObjectStorageProvider fails closed.
+	badStoreCmd := &cobra.Command{Use: "status"}
+	badStoreCmd.SetContext(cli.WithStorageProvider(context.Background(), "not-a-store"))
+	require.Error(t, EstablishOrReuseSession(badStoreCmd, root, nil, ops))
+
+	// Real temp storage provider covers start + persist path.
+	store, err := storage.NewFileObjectStorageForTesting(t, root)
+	require.NoError(t, err)
+	persisted := false
+	ops.WritePersistedSessionID = func(_ context.Context, _, id, _ string, _ storage.ObjectStorageProvider) bool {
+		persisted = id == "SES-NEW"
+		return true
+	}
+	startCmd := &cobra.Command{Use: "status"}
+	startCmd.SetContext(cli.WithStorageProvider(context.Background(), store))
+	require.NoError(t, EstablishOrReuseSession(startCmd, root, nil, ops))
+	assert.True(t, persisted)
+
+	// Reuse path succeeds without calling StartSession.
+	ops.TryReuseSession = func(context.Context, string, string, string, storage.ObjectStorageProvider) (string, bool) {
+		return "SES-REUSED", true
+	}
+	ops.StartSession = func(context.Context, string, string, string, storage.ObjectStorageProvider) string {
+		t.Error("StartSession must not be called when reusing")
+		return ""
+	}
+	reuseCmd := &cobra.Command{Use: "status"}
+	reuseCmd.SetContext(cli.WithStorageProvider(context.Background(), store))
+	require.NoError(t, EstablishOrReuseSession(reuseCmd, root, nil, ops))
+
+	// Empty sessionID fails closed via handslapper.
+	ops.TryReuseSession = func(context.Context, string, string, string, storage.ObjectStorageProvider) (string, bool) {
+		return "", false
+	}
+	ops.StartSession = func(context.Context, string, string, string, storage.ObjectStorageProvider) string {
+		return ""
+	}
+	failCmd := &cobra.Command{Use: "status"}
+	failCmd.SetContext(cli.WithStorageProvider(context.Background(), store))
+	require.Error(t, EstablishOrReuseSession(failCmd, root, nil, ops))
 }

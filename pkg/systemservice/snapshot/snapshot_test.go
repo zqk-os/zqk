@@ -215,3 +215,142 @@ func TestVerify_AndCompareObjects(t *testing.T) {
 	assert.True(t, match)
 	assert.Empty(t, diffs)
 }
+
+func TestExpandSummaryVerifyOnlyAndWriteErrors(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	snapPath := filepath.Join(root, "extra.csnap")
+	writeFixtureSnapshot(t, snapPath, []map[string]any{
+		{objects.FieldKeyID: "BLI-1", objects.FieldKeyKind: objects.KindBacklogItem, objects.FieldKeyTitle: "One"},
+		{objects.FieldKeyTitle: "NoIDOrKind"},
+	})
+
+	// VerifyOnly succeeds without expanding output.
+	res, err := Expand(context.Background(), ExpandOptions{
+		CSnapFile:   snapPath,
+		ProjectRoot: root,
+		VerifyOnly:  true,
+		ShowObject:  -1,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 0, res.ObjectsWritten)
+
+	// ShowObject valid index logs target object.
+	res, err = Expand(context.Background(), ExpandOptions{
+		CSnapFile:   snapPath,
+		ProjectRoot: root,
+		ShowObject:  0,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, res.ObjectsExpanded)
+
+	// Empty OutputDir triggers logExpandedSummary.
+	res, err = Expand(context.Background(), ExpandOptions{
+		CSnapFile:   snapPath,
+		ProjectRoot: root,
+		ShowObject:  -1,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, res.ObjectsExpanded)
+
+	// WriteExpandedObjects handles numWorkers<=0, file-as-dir outputDir, cancelled ctx, and kind-dir collision.
+	blocker := filepath.Join(root, "blocker")
+	require.NoError(t, fileutil.WriteStandardFile(blocker, []byte("x")))
+	_, _, err = WriteExpandedObjects(context.Background(), nil, blocker, 0, nil)
+	require.Error(t, err)
+
+	kindCollisionOut := filepath.Join(root, "collision")
+	require.NoError(t, fileutil.EnsureDir(kindCollisionOut))
+	require.NoError(t, fileutil.WriteStandardFile(filepath.Join(kindCollisionOut, objects.GetDirectoryFromKind(objects.KindBacklogItem)), []byte("x")))
+	_, _, err = WriteExpandedObjects(context.Background(), []map[string]any{
+		{objects.FieldKeyID: "BLI-1", objects.FieldKeyKind: objects.KindBacklogItem},
+	}, kindCollisionOut, 0, nil)
+	require.Error(t, err)
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	written, skipped, err := WriteExpandedObjects(canceledCtx, []map[string]any{
+		{objects.FieldKeyID: "BLI-1", objects.FieldKeyKind: objects.KindBacklogItem},
+	}, filepath.Join(root, "canceled"), 1, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 0, written)
+	assert.Equal(t, 0, skipped)
+
+	// Custom binary path and nil Now work in Capture.
+	capRes, err := Capture(CaptureOptions{
+		ProjectRoot: root,
+		Reason:      "custom bin",
+		BinaryPath:  "/usr/local/bin/zqk",
+		ExecRunner:  func(string, string, ...string) error { return nil },
+	})
+	require.NoError(t, err)
+	assert.NotZero(t, capRes.Timestamp)
+}
+
+func TestVerifyMismatchesOutputAndNumericComparisons(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	snapPath := filepath.Join(root, "mismatches.csnap")
+	writeFixtureSnapshot(t, snapPath, []map[string]any{
+		{objects.FieldKeyID: "BLI-1", objects.FieldKeyKind: objects.KindBacklogItem, objects.FieldKeyTitle: "Exp", "only_exp": "v1"},
+		{objects.FieldKeyKind: objects.KindBacklogItem, objects.FieldKeyTitle: "MissingID"},
+		{objects.FieldKeyID: "BLI-3", objects.FieldKeyKind: objects.KindBacklogItem, objects.FieldKeyTitle: "SkipByMax"},
+	})
+	store := &stubStorage{
+		objs: map[string]map[string]any{
+			"BLI-1": {objects.FieldKeyID: "BLI-1", objects.FieldKeyKind: objects.KindBacklogItem, objects.FieldKeyTitle: "Live", "only_live": "v2"},
+		},
+	}
+
+	// Non-strict with MaxObjects=2 records mismatch and missing ID; Out=nil uses io.Discard.
+	stats, err := Verify(context.Background(), VerifyOptions{
+		CSnapFile:  snapPath,
+		Storage:    store,
+		MaxObjects: 2,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, stats.Mismatches)
+
+	// Strict fails on mismatch.
+	_, err = Verify(context.Background(), VerifyOptions{
+		CSnapFile: snapPath,
+		Storage:   store,
+		Strict:    true,
+	})
+	require.Error(t, err)
+
+	// OutputVerificationResult covers nil out, index>=5 match suppression, and mismatch diff output.
+	require.NoError(t, OutputVerificationResult(nil, "BLI-1", true, nil, 0, nil))
+	var out bytes.Buffer
+	require.NoError(t, OutputVerificationResult(&out, "BLI-1", true, nil, 6, nil))
+	assert.Empty(t, out.String())
+	require.NoError(t, OutputVerificationResult(&out, "BLI-1", false, map[string]string{"title": "exp!=live"}, 0, []string{"title"}))
+	assert.Contains(t, out.String(), "title: exp!=live")
+	require.NoError(t, OutputVerificationSummary(nil, VerificationStats{Verified: 1}, 1, false))
+	require.Error(t, OutputVerificationSummary(nil, VerificationStats{Mismatches: 1}, 1, true))
+
+	// snapshotValuesEqual negative/edge branches.
+	assert.True(t, snapshotValuesEqual(nil, nil))
+	assert.False(t, snapshotValuesEqual(nil, "x"))
+	assert.False(t, snapshotValuesEqual([]int{1}, []int{1, 2}))
+	assert.False(t, snapshotValuesEqual([]int{1}, []int{2}))
+	assert.False(t, snapshotValuesEqual(map[string]int{"a": 1}, map[string]int{"a": 1, "b": 2}))
+	assert.False(t, snapshotValuesEqual(map[string]int{"a": 1}, map[string]int{"b": 1}))
+	_, ok := parseSnapshotTimestamp("2026-01-01")
+	assert.False(t, ok)
+	_, ok = parseSnapshotTimestamp("not-a-timestamp-at-all-12345")
+	assert.False(t, ok)
+	now := time.Now().UTC().Truncate(time.Second)
+	assert.True(t, snapshotValuesEqual(now, now.Format(time.RFC3339)))
+
+	// toFloat64 covers all numeric types and non-numeric fallback.
+	for _, v := range []any{int(1), int8(1), int16(1), int32(1), int64(1), uint(1), uint8(1), uint16(1), uint32(1), uint64(1), float32(1), float64(1)} {
+		got, isNum := toFloat64(v)
+		assert.True(t, isNum)
+		assert.Equal(t, float64(1), got)
+	}
+	_, isNum := toFloat64("nope")
+	assert.False(t, isNum)
+}
