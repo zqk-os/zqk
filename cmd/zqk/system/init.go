@@ -444,6 +444,11 @@ var defaultRequiredGitignorePatterns = []string{
 	paths.ProjectDataDir + "/system-state/snapshots/",
 	"!" + paths.ProjectDataDir + "/system-state/README.md",
 	paths.ConfigDir + "/zqk-local.yaml",
+	// Generated CLI binary and role symlinks installed under bin/ (#3121).
+	// Keep these specific so unrelated project scripts in bin/ stay trackable.
+	"/bin/zqk",
+	"/bin/zgrep",
+	"/bin/zqk-*",
 }
 
 func updateGitignore(gitignorePath string) error {

@@ -393,8 +393,11 @@ func TestCycle246_TouchAndThrottleCoverage(t *testing.T) {
 		if updates[objects.FieldKeyTitle] != "new-title" {
 			t.Errorf("title = %v, want new-title", updates[objects.FieldKeyTitle])
 		}
-		if updates[objects.FieldKeyUpdatedBy] != "custom-acc" {
-			t.Errorf("updatedBy = %v, want custom-acc", updates[objects.FieldKeyUpdatedBy])
+		if _, has := updates[objects.FieldKeyUpdatedBy]; has {
+			t.Errorf("Touch must not pass %s in updates map", objects.FieldKeyUpdatedBy)
+		}
+		if _, has := updates[objects.FieldKeyUpdatedAt]; has {
+			t.Errorf("Touch must not pass %s in updates map", objects.FieldKeyUpdatedAt)
 		}
 
 		// Touch without title and empty account (defaults to system)
@@ -403,8 +406,11 @@ func TestCycle246_TouchAndThrottleCoverage(t *testing.T) {
 		if _, ok := updates2[objects.FieldKeyTitle]; ok {
 			t.Errorf("unexpected title in updates: %v", updates2)
 		}
-		if updates2[objects.FieldKeyUpdatedBy] != pkgctx.SystemAccountID {
-			t.Errorf("updatedBy = %v, want system account", updates2[objects.FieldKeyUpdatedBy])
+		if _, has := updates2[objects.FieldKeyUpdatedBy]; has {
+			t.Errorf("Touch must not pass %s in updates map", objects.FieldKeyUpdatedBy)
+		}
+		if _, has := updates2[objects.FieldKeyUpdatedAt]; has {
+			t.Errorf("Touch must not pass %s in updates map", objects.FieldKeyUpdatedAt)
 		}
 	})
 
@@ -833,8 +839,13 @@ func TestCycle246_EndSession_Guards(t *testing.T) {
 	if updates[objects.FieldKeyStatus] != StatusCompleted {
 		t.Errorf("status = %v, want completed", updates[objects.FieldKeyStatus])
 	}
-	if updates[objects.FieldKeyUpdatedBy] != pkgctx.SystemAccountID {
-		t.Errorf("updatedBy = %v, want system default", updates[objects.FieldKeyUpdatedBy])
+	// Provenance fields are system-computed. Supplying them makes storage reject
+	// the status change when the supplied value differs from the stored value.
+	if _, has := updates[objects.FieldKeyUpdatedBy]; has {
+		t.Errorf("End must not pass %s in updates map", objects.FieldKeyUpdatedBy)
+	}
+	if _, has := updates[objects.FieldKeyUpdatedAt]; has {
+		t.Errorf("End must not pass %s in updates map", objects.FieldKeyUpdatedAt)
 	}
 }
 

@@ -56,6 +56,7 @@ const (
 	StagePrimeWorkspace = "prime_workspace"
 	StagePrimeKernel    = "prime_kernel"
 	StageSmoke          = "smoke"
+	StageSpecsSync      = "specs_sync"
 )
 
 // Stage status values.
