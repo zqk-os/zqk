@@ -21,13 +21,11 @@ import (
 )
 
 const (
-	// builderPurityMaxNonGeneratedFiles caps the post-relocation non-generated non-test file count
+	// builderPurityMaxNonGeneratedFiles caps the post-Wave-2 non-generated non-test file count
 	// in pkg/cli/bldr_cli_cmd_v1 so no new hand-written builders or logic files can slip in.
-	builderPurityMaxNonGeneratedFiles = 208
-	// builderPurityMaxStandardNonGenLines caps lines for standard hand-written builder stubs.
+	builderPurityMaxNonGeneratedFiles = 206
+	// builderPurityMaxStandardNonGenLines caps lines for all hand-written builder stubs (zero monolith exemptions).
 	builderPurityMaxStandardNonGenLines = 80
-	// builderPurityMaxSchedulerMonolithLines freezes scheduler_builders.go against growth before Wave 2.
-	builderPurityMaxSchedulerMonolithLines = 756
 	// builderPurityMaxWireAdapterLines caps the thin generated-RunE delegation adapter.
 	builderPurityMaxWireAdapterLines = 15
 )
@@ -149,8 +147,6 @@ func inspectNonGeneratedBuilderFile(fset *token.FileSet, fullPath, name string, 
 
 func maxAllowedNonGeneratedLines(name string) int {
 	switch name {
-	case "scheduler_builders.go":
-		return builderPurityMaxSchedulerMonolithLines
 	case "rules_generate_wire.go":
 		return builderPurityMaxWireAdapterLines
 	default:
@@ -238,7 +234,7 @@ func TestBuilderPurity_StaticFloor(t *testing.T) {
 	report, err := auditBuilderPackagePurity(dir, builderPurityMaxNonGeneratedFiles)
 	require.NoError(t, err)
 
-	assert.Greater(t, report.GeneratedCount, 700, "expected generated builders to dominate bldr_cli_cmd_v1")
+	assert.GreaterOrEqual(t, report.GeneratedCount, 750, "expected spec-generated builders to dominate bldr_cli_cmd_v1")
 	assert.LessOrEqual(t, report.NonGeneratedCount, builderPurityMaxNonGeneratedFiles)
 	assert.Empty(t, report.Violations, "pkg/cli/bldr_cli_cmd_v1 purity violations:\n%s", strings.Join(report.Violations, "\n"))
 }
@@ -328,5 +324,22 @@ func RunFoo(cmd *cobra.Command, _ []string) error {
 		require.NoError(t, err)
 		require.NotEmpty(t, report.Violations)
 		assert.Contains(t, strings.Join(report.Violations, "\n"), "non-generated file count 2 exceeds static-floor cap 1")
+	})
+
+	t.Run("rejects synthetic scheduler_builders.go exceeding standard 80-line cap", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		var sb strings.Builder
+		sb.WriteString("package bldr_cli_cmd_v1\n\nimport \"github.com/spf13/cobra\"\n\n")
+		for i := 0; i < 82; i++ {
+			fmt.Fprintf(&sb, "// filler line %d\n", i)
+		}
+		sb.WriteString("func NewSchedulerSyntheticCommandBuilder() *cobra.Command { return nil }\n")
+		require.NoError(t, fileutil.WriteSecureFile(filepath.Join(tmpDir, "scheduler_builders.go"), []byte(sb.String())))
+
+		report, err := auditBuilderPackagePurity(tmpDir, 5)
+		require.NoError(t, err)
+		require.NotEmpty(t, report.Violations)
+		assert.Contains(t, strings.Join(report.Violations, "\n"), "scheduler_builders.go: line count 87 exceeds budget 80")
 	})
 }
