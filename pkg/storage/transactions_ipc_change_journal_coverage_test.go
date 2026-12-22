@@ -292,14 +292,22 @@ func TestStorageExtended_IPCServerAndWriter(t *testing.T) {
 	require.NoError(t, err)
 	defer listener.Close()
 
-	// Wait for listener to accept connections
-	for i := 0; i < 20; i++ {
+	// Wait deterministically for listener to accept connections
+	dialTimer := time.NewTimer(2 * time.Second)
+	defer dialTimer.Stop()
+	dialTicker := time.NewTicker(10 * time.Millisecond)
+	defer dialTicker.Stop()
+	for {
 		conn, dialErr := net.Dial("unix", socketPath)
 		if dialErr == nil {
-			conn.Close()
+			_ = conn.Close()
 			break
 		}
-		time.Sleep(20 * time.Millisecond)
+		select {
+		case <-dialTimer.C:
+			t.Fatalf("IPC listener did not become ready: %v", dialErr)
+		case <-dialTicker.C:
+		}
 	}
 
 	client, err := NewIPCWriter(socketPath)
@@ -417,17 +425,21 @@ func TestStorageExtended_StorageFileMethods_and_ChangeJournal(t *testing.T) {
 		testBus.ClearSubscribers()
 		assert.Equal(t, 0, testBus.SubscribersCount())
 
-		var received []MutationEvent
+		receivedCh := make(chan MutationEvent, 1)
 		sub := InvalidationSubscriberFunc(func(c context.Context, ev MutationEvent) error {
-			received = append(received, ev)
+			receivedCh <- ev
 			return nil
 		})
 		testBus.Subscribe(sub)
 		assert.Equal(t, 1, testBus.SubscribersCount())
 
 		testBus.Broadcast(ctx, MutationEvent{Kind: "backlog_item", ID: "BLI-SUB-1", Op: MutationOpPut})
-		time.Sleep(20 * time.Millisecond)
-		assert.Equal(t, 1, len(received))
+		select {
+		case ev := <-receivedCh:
+			assert.Equal(t, "BLI-SUB-1", ev.ID)
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for invalidation bus broadcast")
+		}
 
 		testBus.Unsubscribe(sub)
 		assert.Equal(t, 0, testBus.SubscribersCount())

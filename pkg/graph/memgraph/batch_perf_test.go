@@ -103,19 +103,24 @@ func TestExecuteBatch_RecordsBatchMetrics(t *testing.T) {
 		t.Fatalf("expected 2 successes, got %d", res.SuccessCount)
 	}
 
-	// RecordBatch is async when the global collector's worker is running — wait briefly.
-	deadline := time.Now().Add(2 * time.Second)
+	// RecordBatch is async when the global collector's worker is running — wait deterministically.
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
 	var snapshot provider.MetricsSnapshot
 	for {
 		snapshot = collector.GetMetrics()
 		if snapshot.Batch.TotalBatches >= 1 && snapshot.Batch.TotalItems >= 2 {
 			return
 		}
-		if time.Now().After(deadline) {
-			break
+		select {
+		case <-deadline.C:
+			goto donePoll
+		case <-poll.C:
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
+donePoll:
 	if snapshot.Batch.TotalBatches < 1 {
 		t.Errorf("expected at least 1 batch recorded, got %d", snapshot.Batch.TotalBatches)
 	}

@@ -263,13 +263,15 @@ func TestAuditEventBuffer_ThresholdFlush(t *testing.T) {
 	})
 
 	// Add events up to threshold (should trigger flush)
+	baseTS := time.Now().UTC()
 	for i := 0; i < 3; i++ {
+		ts := baseTS.Add(time.Duration(i) * time.Second).Format(zqktime.LayoutObjectDateTimeZ)
 		event := map[string]any{
 			objects.FieldKeyKind:          "audit_event",
 			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-			objects.FieldKeyCreatedAt:     zqktime.NowLayoutUTC(zqktime.LayoutObjectDateTimeZ),
+			objects.FieldKeyCreatedAt:     ts,
 			objects.FieldKeyCreatedBy:     "test-user",
-			objects.FieldKeyUpdatedAt:     zqktime.NowLayoutUTC(zqktime.LayoutObjectDateTimeZ),
+			objects.FieldKeyUpdatedAt:     ts,
 			objects.FieldKeyUpdatedBy:     "test-user",
 			objects.FieldKeyOriginSystem:  validation.DefaultOriginSystem,
 			objects.FieldKeyOriginProject: validation.DefaultOriginProject,
@@ -282,8 +284,6 @@ func TestAuditEventBuffer_ThresholdFlush(t *testing.T) {
 		if err := buffer.AddEvent(event); err != nil {
 			t.Fatalf("AddEvent() error = %v", err)
 		}
-		// Small delay to ensure different timestamps
-		time.Sleep(10 * time.Millisecond)
 	}
 
 	// Wait for async flush to complete (with generous timeout for -race runs)
@@ -605,13 +605,15 @@ func TestAuditEventBuffer_PreserveSamples(t *testing.T) {
 	})
 
 	// Add 5 events (exceeds threshold)
+	baseTS := time.Now().UTC()
 	for i := 0; i < 5; i++ {
+		ts := baseTS.Add(time.Duration(i) * time.Second).Format(zqktime.LayoutObjectDateTimeZ)
 		event := map[string]any{
 			objects.FieldKeyKind:          "audit_event",
 			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-			objects.FieldKeyCreatedAt:     zqktime.NowLayoutUTC(zqktime.LayoutObjectDateTimeZ),
+			objects.FieldKeyCreatedAt:     ts,
 			objects.FieldKeyCreatedBy:     "test-user",
-			objects.FieldKeyUpdatedAt:     zqktime.NowLayoutUTC(zqktime.LayoutObjectDateTimeZ),
+			objects.FieldKeyUpdatedAt:     ts,
 			objects.FieldKeyUpdatedBy:     "test-user",
 			objects.FieldKeyOriginSystem:  validation.DefaultOriginSystem,
 			objects.FieldKeyOriginProject: validation.DefaultOriginProject,
@@ -624,7 +626,6 @@ func TestAuditEventBuffer_PreserveSamples(t *testing.T) {
 		if err := buffer.AddEvent(event); err != nil {
 			t.Fatalf("AddEvent() error = %v", err)
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 
 	flushCompleted, callbackReceived, waitErr := waitForAsyncFlushSignal(buffer, callbackDone, 10*time.Second)

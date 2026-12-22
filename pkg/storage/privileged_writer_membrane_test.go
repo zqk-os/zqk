@@ -198,14 +198,22 @@ func TestPrivilegedWriter_ProjectRootAffinityMismatch(t *testing.T) {
 	}
 	defer listener.Close()
 
-	// Wait for listener ready
-	for i := 0; i < 20; i++ {
+	// Wait deterministically for listener ready
+	dialTimer := time.NewTimer(2 * time.Second)
+	defer dialTimer.Stop()
+	dialTicker := time.NewTicker(10 * time.Millisecond)
+	defer dialTicker.Stop()
+	for {
 		conn, dialErr := net.Dial("unix", socketPath)
 		if dialErr == nil {
-			conn.Close()
+			_ = conn.Close()
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-dialTimer.C:
+			t.Fatalf("IPC listener never became ready: %v", dialErr)
+		case <-dialTicker.C:
+		}
 	}
 
 	// Connect with client belonging to clientRoot

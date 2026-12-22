@@ -29,15 +29,17 @@ func TestHashRegistry_ContextCancellationTiming(t *testing.T) {
 			saveDone <- registry.Save()
 		})
 
-		// Wait for worker to start
-		startDeadline := time.Now().Add(1 * time.Second)
-		for registry.workerRunning.Load() == 0 && time.Now().Before(startDeadline) {
-			time.Sleep(100 * time.Microsecond)
-		}
-
-		// Verify worker is running
-		if registry.workerRunning.Load() == 0 {
-			t.Fatal("Worker should be running")
+		// Wait deterministically for worker to start
+		startTimer := time.NewTimer(1 * time.Second)
+		defer startTimer.Stop()
+		startTicker := time.NewTicker(time.Millisecond)
+		defer startTicker.Stop()
+		for registry.workerRunning.Load() == 0 {
+			select {
+			case <-startTimer.C:
+				t.Fatal("Worker should be running")
+			case <-startTicker.C:
+			}
 		}
 
 		// Cancel context (simulates InitiateShutdown)
@@ -54,17 +56,23 @@ func TestHashRegistry_ContextCancellationTiming(t *testing.T) {
 			t.Fatal("Save did not return within 500ms - worker is stuck!")
 		}
 
-		// Wait for worker to exit cleanly
-		deadline := time.Now().Add(500 * time.Millisecond)
-		for time.Now().Before(deadline) {
+		// Wait deterministically for worker to exit cleanly
+		exitTimer := time.NewTimer(500 * time.Millisecond)
+		defer exitTimer.Stop()
+		exitTicker := time.NewTicker(5 * time.Millisecond)
+		defer exitTicker.Stop()
+		for {
 			if registry.workerRunning.Load() == 0 {
 				t.Log("Worker exited successfully")
 				return
 			}
-			time.Sleep(5 * time.Millisecond)
+			select {
+			case <-exitTimer.C:
+				t.Error("Worker did not exit within 500ms after context cancellation")
+				return
+			case <-exitTicker.C:
+			}
 		}
-
-		t.Error("Worker did not exit within 500ms after context cancellation")
 	})
 
 	t.Run("pre_cancelled_context_fails_immediately", func(t *testing.T) {

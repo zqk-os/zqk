@@ -186,8 +186,7 @@ func TestHashRegistry_CoordinatorIntegration_NoProjectRoot(t *testing.T) {
 		t.Fatalf("Save() failed: %v", err)
 	}
 
-	// Wait a short time to ensure callback would have been called if it were going to be
-	// Since callback should NOT be called, we wait briefly and verify it wasn't
+	// Intentional negative-assertion window confirming no async callback fires without project root.
 	time.Sleep(50 * time.Millisecond)
 
 	// Callback should not be called without project root

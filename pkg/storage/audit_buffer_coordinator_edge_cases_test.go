@@ -51,6 +51,7 @@ func TestAuditEventBuffer_CoordinatorIntegration_EmptyBuffer(t *testing.T) {
 		t.Fatalf("Flush() failed: %v", err)
 	}
 
+	// Intentional negative-assertion window confirming no async callback fires for empty buffer flush.
 	time.Sleep(50 * time.Millisecond)
 
 	if callbackCalls.Load() != 0 {
@@ -172,6 +173,7 @@ func TestAuditEventBuffer_CoordinatorIntegration_NilStorage(t *testing.T) {
 		t.Fatalf("Flush() failed: %v", err)
 	}
 
+	// Intentional negative-assertion window confirming no async callback fires without storage.
 	time.Sleep(50 * time.Millisecond)
 
 	if callbackCalls.Load() != 0 {

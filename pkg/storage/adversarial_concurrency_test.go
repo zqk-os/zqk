@@ -125,6 +125,7 @@ func TestAdversarialConcurrency(t *testing.T) {
 
 	// 6. Run Stress Test
 	fmt.Printf("🔥 Starting adversarial stress test for %s...\n", totalDuration)
+	// Intentional stress-run duration window for concurrent audit writers and aggregators.
 	time.Sleep(totalDuration)
 	fmt.Println("⏳ Signaling stop...")
 	close(stopChan)

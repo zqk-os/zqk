@@ -2,6 +2,7 @@ package graph_test
 
 import (
 	"context"
+	"runtime"
 	"testing"
 	"time"
 
@@ -86,15 +87,21 @@ func TestGraphLock_LockWithTimeout(t *testing.T) {
 		t.Fatalf("Expected timeout error, got nil")
 	}
 
-	// owner1 unlocks in background
-	goroutinelabels.NewGoroutine("storage_graph_test", "delayed lock release").StartSimple(func() {
-		time.Sleep(50 * time.Millisecond)
+	// owner1 unlocks in background once owner3 begins contending
+	startUnlock := make(chan struct{})
+	unlockDone := make(chan struct{})
+	goroutinelabels.NewGoroutine("storage_graph_test", "coordinated lock release").StartSimple(func() {
+		defer close(unlockDone)
+		<-startUnlock
+		runtime.Gosched()
 		_ = lock1.Unlock(ctx)
 	})
 
 	// owner3 tries to acquire with longer timeout (should succeed)
 	lock3 := graph.NewGraphLock(pool, "resource_timeout", "owner3")
+	close(startUnlock)
 	err = lock3.LockWithTimeout(ctx, 500*time.Millisecond)
+	<-unlockDone
 	if err != nil {
 		t.Fatalf("Expected to acquire lock after owner1 unlocks, but got: %v", err)
 	}

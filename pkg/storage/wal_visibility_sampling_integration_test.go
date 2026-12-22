@@ -79,20 +79,25 @@ func TestWALVisibilitySampling(t *testing.T) {
 			t.Fatalf("Create (writer) id=%s: %v", id, err)
 		}
 
-		deadline := time.Now().Add(perRunTimeout)
+		sampleTimer := time.NewTimer(perRunTimeout)
+		sampleTicker := time.NewTicker(sampleInterval)
 		for {
 			_, readErr := reader.Read(ctx, secCtx, id)
 			if readErr == nil {
 				rawLatencies = append(rawLatencies, time.Since(start))
 				break
 			}
-			if time.Now().After(deadline) {
+			select {
+			case <-sampleTimer.C:
 				rawFailures++
 				t.Logf("visibility timeout id=%s after=%s lastErr=%v", id, perRunTimeout, readErr)
-				break
+				goto rawSampleDone
+			case <-sampleTicker.C:
 			}
-			time.Sleep(sampleInterval)
 		}
+	rawSampleDone:
+		sampleTimer.Stop()
+		sampleTicker.Stop()
 	}
 
 	sort.Slice(rawLatencies, func(i, j int) bool { return rawLatencies[i] < rawLatencies[j] })
@@ -180,7 +185,8 @@ func TestWALVisibilitySampling(t *testing.T) {
 		waitDurations = append(waitDurations, waitLatency)
 		flushDurations = append(flushDurations, flushLatency)
 
-		deadline := time.Now().Add(perRunTimeout)
+		ensureTimer := time.NewTimer(perRunTimeout)
+		ensureTicker := time.NewTicker(sampleInterval)
 		startRead := time.Now()
 		for {
 			_, readErr := reader.Read(ctx, secCtx, id)
@@ -188,13 +194,17 @@ func TestWALVisibilitySampling(t *testing.T) {
 				extraReadWaits = append(extraReadWaits, time.Since(startRead))
 				break
 			}
-			if time.Now().After(deadline) {
+			select {
+			case <-ensureTimer.C:
 				ensureReadFailures++
 				t.Logf("ensure read timeout id=%s after=%s lastErr=%v", id, perRunTimeout, readErr)
-				break
+				goto ensureSampleDone
+			case <-ensureTicker.C:
 			}
-			time.Sleep(sampleInterval)
 		}
+	ensureSampleDone:
+		ensureTimer.Stop()
+		ensureTicker.Stop()
 	}
 
 	sort.Slice(ensureLatencies, func(i, j int) bool { return ensureLatencies[i] < ensureLatencies[j] })
