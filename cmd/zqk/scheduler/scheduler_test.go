@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -374,7 +373,7 @@ func TestShowSchedulerStatus_Running(t *testing.T) {
 		t.Fatal("Global scheduler should be registered")
 	}
 	if globalSched != sched {
-		t.Skip("Global scheduler was overwritten by another parallel test; skipping global IsRunning check")
+		t.Fatal("Global scheduler was overwritten by another test")
 	}
 	if !globalSched.IsRunning() {
 		t.Error("Global scheduler should report as running")
@@ -432,11 +431,10 @@ func TestTriggerJob_SchedulerNotRunning(t *testing.T) {
 	rollbackGlobalScheduler(t)
 	testRoot, cliCtx, cmd := setupTestEnvironment(t)
 
-	// If a scheduler daemon is running in another process for this project root,
-	// triggerJob will enqueue via the trigger queue instead of failing. In that
-	// cross-process case, this test's assumption ("not running anywhere") does not hold.
-	if status, _ := getSchedulerStatus(cliCtx); status != nil && status.Running && !status.InProcess {
-		t.Skip("Scheduler daemon running in another process; triggerJob uses queue path instead of returning error")
+	if status, err := getSchedulerStatus(cliCtx); err != nil {
+		t.Fatalf("getSchedulerStatus failed: %v", err)
+	} else if status != nil && status.Running && !status.InProcess {
+		t.Fatalf("unexpected out-of-process scheduler daemon running for isolated test root %s", testRoot)
 	}
 
 	// Create storage provider
@@ -536,12 +534,7 @@ func TestTriggerJob_SchedulerRunning(t *testing.T) {
 	// Trigger job - should succeed
 	triggerErr := triggerJob(cliCtx, cmd, "SCH-003")
 	if triggerErr != nil {
-		// When scheduler runs in another process (e.g. daemon under bundler), the test-created SCH-003
-		// is not in that process's job list; skip instead of failing.
-		if strings.Contains(triggerErr.Error(), "job not found") {
-			t.Skipf("Skipping: trigger failed with job not found (scheduler may be in another process or job not yet loaded): %v", triggerErr)
-		}
-		t.Errorf("Triggering job when scheduler is running should succeed: %v", triggerErr)
+		t.Fatalf("Triggering job when scheduler is running should succeed: %v", triggerErr)
 	}
 
 	// Cleanup
