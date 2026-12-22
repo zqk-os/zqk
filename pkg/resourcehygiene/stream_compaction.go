@@ -304,6 +304,7 @@ func compactMetricStreams(
 					if rmErr := fileutil.Remove(cand.path); rmErr != nil && !fileutil.IsNotExist(rmErr) {
 						return res, errfmt.Newf("evict metric stream segment %s", cand.path).Wrap(rmErr)
 					}
+					unlinkStreamChainTipSidecar(cand.path)
 				}
 				res.FilesEvicted++
 				res.BytesReclaimed += cand.size
@@ -332,6 +333,7 @@ func compactMetricStreams(
 						if rmErr := fileutil.Remove(cand.path); rmErr != nil && !fileutil.IsNotExist(rmErr) {
 							return res, errfmt.Newf("evict metric stream segment %s", cand.path).Wrap(rmErr)
 						}
+						unlinkStreamChainTipSidecar(cand.path)
 					}
 					res.FilesEvicted++
 					res.BytesReclaimed += cand.size
@@ -444,6 +446,7 @@ func compactJSONLFileToTailBudget(
 			if rmErr := fileutil.Remove(path); rmErr != nil && !fileutil.IsNotExist(rmErr) {
 				return 0, false, errfmt.Newf("remove empty metric stream %s", path).Wrap(rmErr)
 			}
+			unlinkStreamChainTipSidecar(path)
 		}
 		return origSize, true, nil
 	}

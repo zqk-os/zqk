@@ -257,6 +257,7 @@ func MergeDailySegmentsForKind(projectRoot, kind string, snap *streamRegistrySna
 			logging.LogSwallowedError(fileutil.RemoveFile(tempPath))
 			for _, file := range mergeFiles {
 				logging.LogSwallowedError(fileutil.RemoveFile(file))
+				removeStreamChainTip(file)
 			}
 		} else {
 			if err := fileutil.RenameFile(tempPath, unifiedPath); err != nil {
@@ -266,6 +267,7 @@ func MergeDailySegmentsForKind(projectRoot, kind string, snap *streamRegistrySna
 			for _, file := range mergeFiles {
 				if filepath.Clean(file) != filepath.Clean(unifiedPath) {
 					logging.LogSwallowedError(fileutil.RemoveFile(file))
+					removeStreamChainTip(file)
 				}
 			}
 		}
