@@ -1293,8 +1293,7 @@ func TestConfiguredMCPServerStdioUsefulAsClient(t *testing.T) {
 		}
 	}
 
-	// Allow server to set up stdio before first request
-	time.Sleep(300 * time.Millisecond)
+	// OS pipes buffer stdin until the server reads; readContentLengthFrame blocks until initialize responds.
 
 	// Initialize (same params as other stdio tests)
 	initBody, _ := json.Marshal(map[string]any{

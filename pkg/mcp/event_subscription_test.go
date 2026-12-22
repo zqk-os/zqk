@@ -12,6 +12,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 // mockEventSubscriber is a test implementation of EventSubscriber
@@ -332,12 +333,13 @@ func TestEventEmitter_Emit_InactiveSubscriber(t *testing.T) {
 		t.Errorf("Expected inactive subscriber omitted from count immediately, got %d", emitter.GetSubscriberCount())
 	}
 
-	// Give cleanup goroutine time to run
-	time.Sleep(10 * time.Millisecond)
-
-	if emitter.GetSubscriberCount() != 0 {
-		t.Errorf("Expected inactive subscriber to be cleaned up, but count is %d", emitter.GetSubscriberCount())
-	}
+	// Wait for async cleanup goroutine to remove inactive subscriber from map
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		emitter.mu.RLock()
+		_, exists := emitter.subscribers[subscriber.ID()]
+		emitter.mu.RUnlock()
+		return !exists && emitter.GetSubscriberCount() == 0
+	})
 }
 
 // TestEventEmitter_Emit_FailingSubscriber tests cleanup when SendEvent returns false
@@ -362,12 +364,13 @@ func TestEventEmitter_Emit_FailingSubscriber(t *testing.T) {
 		t.Errorf("Expected 0 events sent to failing subscriber, got %d", sentCount)
 	}
 
-	// Give cleanup goroutine time to run
-	time.Sleep(10 * time.Millisecond)
-
-	if emitter.GetSubscriberCount() != 0 {
-		t.Errorf("Expected failing subscriber to be cleaned up, but count is %d", emitter.GetSubscriberCount())
-	}
+	// Wait for async cleanup goroutine to remove failing subscriber
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		emitter.mu.RLock()
+		_, exists := emitter.subscribers[subscriber.ID()]
+		emitter.mu.RUnlock()
+		return !exists && emitter.GetSubscriberCount() == 0
+	})
 }
 
 // TestEventEmitter_Cleanup tests manual cleanup of inactive subscribers
@@ -466,10 +469,10 @@ func TestMCPEventSubscriber_IdleTimeout(t *testing.T) {
 		t.Error("Expected subscriber to be active initially")
 	}
 
-	deadline := time.Now().Add(200 * time.Millisecond)
-	for subscriber.IsActive() && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	// Backdate lastActivity past maxIdle deterministically instead of sleeping for wall-clock TTL.
+	subscriber.mu.Lock()
+	subscriber.lastActivity = time.Now().Add(-200 * time.Millisecond)
+	subscriber.mu.Unlock()
 
 	if subscriber.IsActive() {
 		t.Error("Expected subscriber to be inactive after timeout")
