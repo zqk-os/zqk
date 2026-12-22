@@ -1,10 +1,10 @@
 package authcred
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -247,7 +247,7 @@ func TestSignedCredentialEnvelope_SurvivesDirectoryRename(t *testing.T) {
 	parent := t.TempDir()
 	origDir := filepath.Join(parent, "proj-orig")
 	movedDir := filepath.Join(parent, "proj-renamed")
-	if err := os.MkdirAll(origDir, 0o750); err != nil {
+	if err := fileutil.MkdirAll(origDir, 0o750); err != nil {
 		t.Fatal(err)
 	}
 
@@ -261,7 +261,7 @@ func TestSignedCredentialEnvelope_SurvivesDirectoryRename(t *testing.T) {
 	}
 
 	// Simulate `mv /a/proj-orig /a/proj-renamed` (GH-3021 repro).
-	if err := os.Rename(origDir, movedDir); err != nil {
+	if err := fileutil.Rename(origDir, movedDir); err != nil {
 		t.Fatalf("rename project dir: %v", err)
 	}
 
@@ -400,5 +400,114 @@ func TestRotateCredentialSigningKey_InvalidatesPriorSignature(t *testing.T) {
 		if !strings.Contains(hint, "auth rebind") {
 			t.Fatalf("expected 'auth rebind' recovery hint for %v, got %q", sentinel, hint)
 		}
+	}
+}
+
+const base64URLAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+func mutateBase64URLTrailingBits(t *testing.T, encoded string, trailingBits int) string {
+	t.Helper()
+	if len(encoded) == 0 {
+		t.Fatalf("cannot mutate trailing bits of empty base64url string")
+	}
+	baseIdx := strings.IndexByte(base64URLAlphabet, encoded[len(encoded)-1])
+	if baseIdx < 0 {
+		t.Fatalf("last char %q not in base64url alphabet", encoded[len(encoded)-1])
+	}
+	return encoded[:len(encoded)-1] + string(base64URLAlphabet[baseIdx|trailingBits])
+}
+
+func TestVerifyCredentialEnvelope_RejectsNonCanonicalTrailingBase64Bits(t *testing.T) {
+	projectRoot := setupIsolatedCredTestRoots(t, 1)[0]
+
+	// Operational dynamic proof: canonical signed envelope verifies cleanly.
+	token, err := SignCredentialEnvelope(projectRoot, "ACC-SYSTEM", 0)
+	if err != nil {
+		t.Fatalf("SignCredentialEnvelope failed: %v", err)
+	}
+	env, err := VerifyCredentialEnvelope(token, projectRoot)
+	if err != nil {
+		t.Fatalf("VerifyCredentialEnvelope failed on canonical token: %v", err)
+	}
+	if env.AccountID != "ACC-SYSTEM" {
+		t.Fatalf("account_id=%q want ACC-SYSTEM", env.AccountID)
+	}
+
+	payloadB64, sigB64, err := splitSignedCredentialEnvelope(token)
+	if err != nil {
+		t.Fatalf("splitSignedCredentialEnvelope failed: %v", err)
+	}
+	const hmacSHA256RawB64Len = 43
+	if len(sigB64) != hmacSHA256RawB64Len {
+		t.Fatalf("expected 43-char raw base64url HMAC-SHA256 signature, got len=%d", len(sigB64))
+	}
+	canonicalSig, err := base64.RawURLEncoding.Strict().DecodeString(sigB64)
+	if err != nil {
+		t.Fatalf("canonical signature strict decode failed: %v", err)
+	}
+
+	// Negative adversarial boundary (signature): flipping either or both of the 2 unused
+	// trailing low bits on the 43rd char decodes identically under non-strict base64url
+	// yet MUST fail closed under VerifyCredentialEnvelope with ErrCredentialSignatureInvalid.
+	for trailingBits := 1; trailingBits <= 3; trailingBits++ {
+		mutatedSigB64 := mutateBase64URLTrailingBits(t, sigB64, trailingBits)
+		if mutatedSigB64 == sigB64 {
+			t.Fatalf("trailingBits=%d did not mutate canonical signature char %q", trailingBits, sigB64[len(sigB64)-1])
+		}
+		nonStrictSig, decodeErr := base64.RawURLEncoding.DecodeString(mutatedSigB64)
+		if decodeErr != nil {
+			t.Fatalf("trailingBits=%d: non-strict DecodeString unexpectedly failed: %v", trailingBits, decodeErr)
+		}
+		if !bytes.Equal(nonStrictSig, canonicalSig) {
+			t.Fatalf("trailingBits=%d: expected non-strict DecodeString to collide with canonical 32-byte MAC", trailingBits)
+		}
+		mutatedToken := CredentialEnvelopePrefix + payloadB64 + "." + mutatedSigB64
+		if _, verifyErr := VerifyCredentialEnvelope(mutatedToken, projectRoot); verifyErr == nil {
+			t.Fatalf("trailingBits=%d: expected non-canonical signature trailing bits to fail closed", trailingBits)
+		} else if !errors.Is(verifyErr, ErrCredentialSignatureInvalid) {
+			t.Fatalf("trailingBits=%d: expected ErrCredentialSignatureInvalid, got: %v", trailingBits, verifyErr)
+		}
+	}
+
+	// Negative adversarial boundary (payload): a payload whose byte length leaves unused
+	// trailing base64url bits must fail closed even when signed with a valid MAC over the
+	// non-canonical payload string.
+	key, err := LoadCredentialSigningKey()
+	if err != nil {
+		t.Fatalf("LoadCredentialSigningKey failed: %v", err)
+	}
+	payloadEnv := CredentialEnvelope{
+		Version:         CredentialEnvelopeVersion,
+		AccountID:       "ACC-SYSTEM",
+		ProjectID:       ReadProjectID(projectRoot),
+		ProjectRootHash: ProjectRootHash(projectRoot),
+		IssuedAt:        time.Now().UTC().Format(time.RFC3339),
+	}
+	payloadBytes, err := json.Marshal(payloadEnv)
+	if err != nil {
+		t.Fatalf("marshal payloadEnv: %v", err)
+	}
+	if len(payloadBytes)%3 == 0 {
+		payloadEnv.AccountID += "X"
+		payloadBytes, err = json.Marshal(payloadEnv)
+		if err != nil {
+			t.Fatalf("remarshal payloadEnv: %v", err)
+		}
+	}
+	canonPayloadB64 := base64.RawURLEncoding.EncodeToString(payloadBytes)
+	mutatedPayloadB64 := mutateBase64URLTrailingBits(t, canonPayloadB64, 1)
+	if mutatedPayloadB64 == canonPayloadB64 {
+		t.Fatalf("expected non-canonical payload trailing bit to mutate %q", canonPayloadB64[len(canonPayloadB64)-1])
+	}
+	nonStrictPayload, err := base64.RawURLEncoding.DecodeString(mutatedPayloadB64)
+	if err != nil || !bytes.Equal(nonStrictPayload, payloadBytes) {
+		t.Fatalf("expected non-strict payload decode to collide with canonical bytes, got err=%v", err)
+	}
+	validSigOverMutatedPayload := base64.RawURLEncoding.EncodeToString(computeEnvelopeMAC(key, mutatedPayloadB64))
+	mutatedPayloadToken := CredentialEnvelopePrefix + mutatedPayloadB64 + "." + validSigOverMutatedPayload
+	if _, verifyErr := VerifyCredentialEnvelope(mutatedPayloadToken, projectRoot); verifyErr == nil {
+		t.Fatalf("expected non-canonical payload trailing bits to fail closed")
+	} else if !strings.Contains(verifyErr.Error(), "invalid payload encoding") {
+		t.Fatalf("expected invalid payload encoding error, got: %v", verifyErr)
 	}
 }
