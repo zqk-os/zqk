@@ -523,9 +523,11 @@ func validateDoctorConfigShape(projectRoot, host, configPath string) (string, *m
 	return serverKey, &entry, checks, ok
 }
 
+const portableBinaryProbeTimeout = 3 * time.Second
+
 func resolvePortableMCPBinary(projectRoot, exeName string) (string, bool) {
 	localBin := filepath.Join(projectRoot, "bin", exeName)
-	if isExecutableFile(localBin) {
+	if isRunnableMCPBinary(localBin) {
 		return localBin, true
 	}
 	gitCmd := execwrap.Command("git", "-C", projectRoot, "rev-parse", "--git-common-dir")
@@ -537,15 +539,28 @@ func resolvePortableMCPBinary(projectRoot, exeName string) (string, bool) {
 			}
 			mainRoot := filepath.Clean(filepath.Dir(gdir))
 			mainBin := filepath.Join(mainRoot, "bin", exeName)
-			if isExecutableFile(mainBin) {
+			if isRunnableMCPBinary(mainBin) {
 				return mainBin, true
 			}
 		}
 	}
-	if resolved, err := exec.LookPath(exeName); err == nil {
+	if resolved, err := exec.LookPath(exeName); err == nil && isRunnableMCPBinary(resolved) {
 		return resolved, true
 	}
 	return "", false
+}
+
+func isRunnableMCPBinary(path string) bool {
+	if !isExecutableFile(path) {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(context.Background(), portableBinaryProbeTimeout)
+	defer cancel()
+	cmd := execwrap.CommandContext(probeCtx, path, "--version")
+	cmd.Stdin = nil
+	cmd.Stdout = io.Discard
+	cmd.Stderr = io.Discard
+	return cmd.Run() == nil
 }
 
 func isExecutableFile(path string) bool {
