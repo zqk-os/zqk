@@ -24,6 +24,12 @@ var (
 
 	unboundTestRootsMu sync.RWMutex
 	unboundTestRoots   = make(map[string]struct{})
+
+	// reverseReferenceSaveMu lets shutdown wait for an in-flight cache write and
+	// prevents a write that starts after the project root is unbound.
+	reverseReferenceSaveMu sync.RWMutex
+	// highVolumeEventSaveMu provides the same ordering for high-volume event cache writes.
+	highVolumeEventSaveMu sync.RWMutex
 )
 
 func forEachTestProjectRootKey(projectRoot string, fn func(key string)) {
@@ -283,17 +289,42 @@ func afterReverseReferenceIndexMutation() {
 	scheduleReverseReferenceIndexPersist(root)
 }
 
+// stopDebouncedCachePersistenceForTestShutdown stops debounced reverse-reference and
+// high-volume event cache writes for projectRoot and waits for writes already in progress.
+// The pending global debounce timers are left alone because they may belong to another
+// project root; a callback for this root skips its write once the root is unbound.
+func stopDebouncedCachePersistenceForTestShutdown(projectRoot string) {
+	if projectRoot == emptyValue {
+		return
+	}
+	reverseReferenceSaveMu.Lock()
+	markTestProjectRootUnbound(projectRoot)
+	reverseReferenceSaveMu.Unlock()
+
+	highVolumeEventSaveMu.Lock()
+	markTestProjectRootUnbound(projectRoot)
+	highVolumeEventSaveMu.Unlock()
+}
+
 // StopReverseReferenceIndexPersistForTest cancels pending debounce timer and unbinds root for tests.
 func StopReverseReferenceIndexPersistForTest(projectRoot string) {
+	// Hold the write lock only while unbinding, so an in-flight SaveCache finishes
+	// first. Waiting for the debounce callback while holding this lock would
+	// deadlock if that callback is blocked entering SaveCache.
+	reverseReferenceSaveMu.Lock()
 	if projectRoot != emptyValue {
 		markTestProjectRootUnbound(projectRoot)
+	} else if bound := reverseReferenceBoundProjectRoot(); bound != emptyValue {
+		markTestProjectRootUnbound(bound)
+	}
+	if projectRoot != emptyValue {
 		if reverseReferenceBoundProjectRoot() == projectRoot || isProjectRootEquivalent(reverseReferenceBoundProjectRoot(), projectRoot) {
 			revRefBoundRoot.Store(emptyValue)
 		}
-	} else if bound := reverseReferenceBoundProjectRoot(); bound != emptyValue {
-		markTestProjectRootUnbound(bound)
+	} else if reverseReferenceBoundProjectRoot() != emptyValue {
 		revRefBoundRoot.Store(emptyValue)
 	}
+	reverseReferenceSaveMu.Unlock()
 	if old := revRefPersistTimer.Swap(nil); old != nil {
 		_ = old.Stop()
 	}

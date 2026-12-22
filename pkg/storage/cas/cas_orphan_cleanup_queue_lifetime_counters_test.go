@@ -11,6 +11,8 @@ import (
 func TestCASOrphanCleanupQueue_LifetimeCounters(t *testing.T) {
 	q, cancel := caspkg.NewCASOrphanCleanupQueueWithCancelForTest(pkgctx.NewSystemContext())
 	defer cancel()
+	// This test receives the queued request and processes the batch itself.
+	q.DisableBackgroundWorkerForTest()
 
 	initialStats := q.GetQueueStats()
 	if initialStats.EnqueuedTotal != 0 {
