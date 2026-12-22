@@ -10,7 +10,7 @@ import (
 
 	"github.com/zqk-os/zqk/cmd/zqk/object"
 	"github.com/zqk-os/zqk/pkg/agentprompt"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	schedpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -33,15 +33,22 @@ func TestCLI_AgentPromptChatMatrix_MultiCycle(t *testing.T) {
 		t.Skip("skip CLI integration in -short mode")
 	}
 
-	projRoot := cli.ResolveProjectRoot(".")
-	if projRoot == "" {
-		projRoot = "."
-	}
-	fixturePath := filepath.Join(projRoot, "integration", "fixtures", "convergence_session", "agent_prompt_chat_matrix.yaml")
-	raw, err := fileutil.ReadFile(fixturePath)
-	if err != nil {
-		t.Skipf("integration pillar fixture (see integration/README.md): %v", err)
-	}
+	const fixtureTemplateID = "CVS-ITEST-AGENT-PROMPT-CHAT-MATRIX-001"
+	raw := []byte(`id: ` + fixtureTemplateID + `
+kind: convergence_session
+title: Agent prompt chat matrix integration session
+current_phase: c1_scope
+outcome_character: pending
+delta_assessment: unknown
+schema_version: "` + objects.DefaultSchemaVersion + `"
+namespace_id: zqk:kernel
+hypothesis: |
+  Verify agent-prompt attention modes across repeated chat cycles.
+desired_end_state: |
+  Every attention mode emits the expected leading envelope and body.
+next_action: |
+  Run convergence measure in agent-prompt format.
+`)
 
 	te := object.SetupTestEnvironment(t)
 	root := te.GetTestRoot()
@@ -64,7 +71,6 @@ func TestCLI_AgentPromptChatMatrix_MultiCycle(t *testing.T) {
 		t.Fatalf("write health.jsonl: %v", err)
 	}
 
-	const fixtureTemplateID = "CVS-ITEST-AGENT-PROMPT-CHAT-MATRIX-001"
 	cvsID := fmt.Sprintf("CVS-ITEST-AGENT-PROMPT-CHAT-%d", time.Now().UnixNano())
 	patched := strings.ReplaceAll(string(raw), fixtureTemplateID, cvsID)
 	tmpYAML := filepath.Join(t.TempDir(), "cvs-chat-matrix.yaml")

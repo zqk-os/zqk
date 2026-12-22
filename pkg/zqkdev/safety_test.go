@@ -63,7 +63,7 @@ func TestCollectGenerateItems_GuardsAndSkipsSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outside, filepath.Join(dir, "link.yaml")); err != nil {
-		t.Skipf("symlink not supported: %v", err)
+		t.Fatalf("create symlink: %v", err)
 	}
 
 	items, _, err := CollectGenerateItems(dir, nil, true, func(base string, _ os.DirEntry) (string, string) {

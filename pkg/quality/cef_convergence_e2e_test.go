@@ -15,7 +15,7 @@ import (
 func TestCEFConvergence_EndToEnd(t *testing.T) {
 	packDir := filepath.Join("..", "..", "packs", "code-eval")
 	if _, err := fileutil.Stat(packDir); err != nil {
-		t.Skipf("packs/code-eval not found: %v", err)
+		t.Fatalf("packs/code-eval not found: %v", err)
 	}
 
 	// 1. Verify Immune Membrane & Attestation
