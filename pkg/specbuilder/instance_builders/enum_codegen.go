@@ -67,14 +67,25 @@ func consolidatedSharedStatusOwner(outputDir, pkgSegment string) (domainEnumOwne
 	}
 	kernelPkg := enumModuleBasePath + "/domain_kernel"
 	platformPkg := enumModuleBasePath + "/domain_platform"
+	agentPkg := enumModuleBasePath + "/domain_agent"
 	owners := map[string]domainEnumOwner{
-		"shared_accounts":       {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "AccountStatus", ConstPrefix: "AccountStatus"},
-		"shared_qa_success":     {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "QASuccessStatus", ConstPrefix: "QASuccessStatus"},
-		"shared_zqk_sessions":   {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "ZqkSessionStatus", ConstPrefix: "SessionStatus"},
-		"shared_audit":          {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "AuditStatus", ConstPrefix: "AuditStatus"},
-		"shared_policies":       {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "PolicyStatus", ConstPrefix: "PolicyStatus"},
-		"shared_rules":          {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "RuleStatus", ConstPrefix: "RuleStatus"},
-		"shared_scheduler_jobs": {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "SchedulerJobStatus", ConstPrefix: "SchedulerJobStatus"},
+		"shared_accounts":                      {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "AccountStatus", ConstPrefix: "AccountStatus"},
+		"shared_qa_success":                    {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "QASuccessStatus", ConstPrefix: "QASuccessStatus"},
+		"shared_zqk_sessions":                  {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "ZqkSessionStatus", ConstPrefix: "SessionStatus"},
+		"shared_audit":                         {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "AuditStatus", ConstPrefix: "AuditStatus"},
+		"shared_policies":                      {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "PolicyStatus", ConstPrefix: "PolicyStatus"},
+		"shared_rules":                         {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "RuleStatus", ConstPrefix: "RuleStatus"},
+		"shared_scheduler_jobs":                {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "SchedulerJobStatus", ConstPrefix: "SchedulerJobStatus"},
+		"shared_agent_architectures":           {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "AgentArchitectureStatus", ConstPrefix: "AgentArchitectureStatus"},
+		"shared_agent_feeds":                   {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "AgentFeedStatus", ConstPrefix: "AgentFeedStatus"},
+		"shared_agent_onboarding_preparations": {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "AgentOnboardingPreparationStatus", ConstPrefix: "AgentOnboardingPreparationStatus"},
+		"shared_agent_skills":                  {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "AgentSkillStatus", ConstPrefix: "AgentSkillStatus"},
+		"shared_agent_tasks":                   {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "AgentTaskStatus", ConstPrefix: "AgentTaskStatus"},
+		"shared_personas":                      {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "PersonaStatus", ConstPrefix: "PersonaStatus"},
+		"shared_prompt_templates":              {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "PromptTemplateStatus", ConstPrefix: "PromptTemplateStatus"},
+		"shared_roles":                         {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "RoleStatus", ConstPrefix: "RoleStatus"},
+		"shared_team_configurations":           {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "TeamConfigurationStatus", ConstPrefix: "TeamConfigurationStatus"},
+		"shared_teams":                         {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "TeamStatus", ConstPrefix: "TeamStatus"},
 	}
 	owner, ok := owners[pkgSegment]
 	return owner, ok
