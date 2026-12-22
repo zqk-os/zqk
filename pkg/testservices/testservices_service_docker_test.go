@@ -6,9 +6,11 @@ package testservices
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -91,7 +94,8 @@ case "$1" in
     exit 0
     ;;
   *)
-    exit 0
+    echo "unexpected mock docker subcommand: $*" >&2
+    exit 2
     ;;
 esac
 `
@@ -472,4 +476,31 @@ func TestCycle230_WaitForHealthy_BoundariesAndRetries(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "health check timeout after")
 	})
+}
+
+func TestMockDockerEnvironment_UnknownSubcommandFailsClosed(t *testing.T) {
+	setupMockDockerEnvironment(t)
+
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{name: "unknown subcommand", args: []string{"exec", "box-1", "ls"}},
+		{name: "unhandled inspect subcommand", args: []string{"inspect", "box-1"}},
+		{name: "missing subcommand", args: nil},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			cmd := execwrap.CommandContext(ctx, "docker", tc.args...)
+			out, err := cmd.CombinedOutput()
+			require.Error(t, err, "unknown docker invocation must fail closed (output: %s)", string(out))
+			var exitErr *exec.ExitError
+			require.True(t, errors.As(err, &exitErr), "expected ExitError for unknown docker subcommand")
+			assert.Equal(t, 2, exitErr.ExitCode())
+			assert.Contains(t, string(out), "unexpected mock docker subcommand:")
+		})
+	}
 }
