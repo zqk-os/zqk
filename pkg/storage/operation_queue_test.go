@@ -36,7 +36,7 @@ func TestOperationQueue_BoundedWakeCallbacks_HighLoad(t *testing.T) {
 	var wakeCount atomic.Int64
 	storage.SetExecutorWakeCallback(func() {
 		wakeCount.Add(1)
-		time.Sleep(1 * time.Millisecond)
+		runtime.Gosched()
 	})
 	defer storage.SetExecutorWakeCallback(nil)
 

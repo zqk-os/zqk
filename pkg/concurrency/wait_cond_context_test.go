@@ -5,7 +5,6 @@ import (
 	"errors"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
@@ -25,8 +24,10 @@ func TestWaitCondContext_CompletesWhenPredicateTrueAfterBroadcast(t *testing.T) 
 	var n int
 	ctx := context.Background()
 
+	firstCheck := make(chan struct{})
+	var once sync.Once
 	goroutinelabels.NewGoroutine("concurrency_test", "predicate trigger").StartSimple(func() {
-		time.Sleep(15 * time.Millisecond)
+		<-firstCheck
 		mu.Lock()
 		n = 1
 		cond.Broadcast()
@@ -34,6 +35,7 @@ func TestWaitCondContext_CompletesWhenPredicateTrueAfterBroadcast(t *testing.T) 
 	})
 
 	err := WaitCondContext(ctx, cond, &mu, func() bool {
+		once.Do(func() { close(firstCheck) })
 		return n >= 1
 	})
 	if err != nil {
@@ -45,11 +47,19 @@ func TestWaitCondContext_CancelUnblocks(t *testing.T) {
 	var mu sync.Mutex
 	cond := sync.NewCond(&mu)
 	ctx, cancel := context.WithCancel(context.Background())
+	firstCheck := make(chan struct{})
+	var once sync.Once
 	goroutinelabels.NewGoroutine("concurrency_test", "cancel unblock").StartSimple(func() {
-		time.Sleep(20 * time.Millisecond)
+		<-firstCheck
+		// Acquiring and releasing mu guarantees WaitCondContext has entered cond.Wait().
+		mu.Lock()
+		mu.Unlock() //nolint:staticcheck // synchronization fence ensuring cond.Wait released mu
 		cancel()
 	})
-	err := WaitCondContext(ctx, cond, &mu, func() bool { return false })
+	err := WaitCondContext(ctx, cond, &mu, func() bool {
+		once.Do(func() { close(firstCheck) })
+		return false
+	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v want %v", err, context.Canceled)
 	}

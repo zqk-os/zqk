@@ -223,8 +223,23 @@ func TestStorageExtended_OperationQueue_and_CacheManager(t *testing.T) {
 		invID := cm.InvalidateAsync(ctx, []string{"BLI-1"}, "testing")
 		assert.NotEmpty(t, invID)
 
-		// Invalidation runs asynchronously
-		time.Sleep(50 * time.Millisecond)
+		// Wait deterministically for async invalidation to finish
+		invTimer := time.NewTimer(2 * time.Second)
+		defer invTimer.Stop()
+		invTicker := time.NewTicker(5 * time.Millisecond)
+		defer invTicker.Stop()
+		for {
+			_, comp, fail := cm.GetCacheManagerStats()
+			if comp+fail >= 1 {
+				break
+			}
+			select {
+			case <-invTimer.C:
+				goto doneInvWait
+			case <-invTicker.C:
+			}
+		}
+	doneInvWait:
 		cm.cleanupOldInvalidations()
 
 		status := cm.GetConsistencyStatus()

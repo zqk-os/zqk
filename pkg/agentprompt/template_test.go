@@ -19,9 +19,17 @@ func TestPromptHost_CursorSupport(t *testing.T) {
 	assert.Equal(t, HostCursor, NormalizePromptHost(" CURSOR "))
 	assert.NoError(t, ValidatePromptHost("cursor"))
 	assert.Equal(t, HostCursor, ResolvePromptHost("cursor", ""))
+
+	for _, alias := range []string{"grok", "grok-build", "grok_build", " GROK-BUILD "} {
+		assert.Equal(t, HostGrokBuild, NormalizePromptHost(alias))
+		assert.NoError(t, ValidatePromptHost(alias))
+		assert.Equal(t, HostGrokBuild, ResolvePromptHost(alias, ""))
+	}
+
 	err := ValidatePromptHost("unknown_host")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cursor")
+	assert.Contains(t, err.Error(), "grok_build")
 }
 
 func TestLoadActivePromptTemplate_SuccessAndFailClosedBoundaries(t *testing.T) {

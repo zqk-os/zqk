@@ -3,6 +3,7 @@ package scheduler
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -1070,12 +1071,23 @@ func (r *JobStateRegistry) writeStateToPathAtomically(targetPath string, state *
 	if err != nil {
 		return errfmt.Newf("encode job state").Wrap(err)
 	}
-	tmp := filepath.Join(filepath.Dir(targetPath), fmt.Sprintf(".tmp-%d-%s", time.Now().UnixNano(), filepath.Base(targetPath)))
+	targetDir := filepath.Dir(targetPath)
+	tmp := filepath.Join(targetDir, fmt.Sprintf(".tmp-%d-%s", time.Now().UnixNano(), filepath.Base(targetPath)))
 	if err := fileutil.WriteFile(tmp, b, paths.FilePerm600); err != nil {
-		return errfmt.Newf("write temp job state").Wrap(err)
+		if !errors.Is(err, fileutil.ErrNotExist) && !fileutil.IsNotExist(err) {
+			return errfmt.Newf("write temp job state").Wrap(err)
+		}
+		if mkErr := fileutil.MkdirAll(targetDir, paths.DirPerm755); mkErr != nil {
+			return errfmt.Newf("recreate job state dir").Wrap(mkErr)
+		}
+		if retryErr := fileutil.WriteFile(tmp, b, paths.FilePerm600); retryErr != nil {
+			return errfmt.Newf("write temp job state").Wrap(retryErr)
+		}
 	}
 	if err := fileutil.Rename(tmp, targetPath); err != nil {
-		_ = fileutil.Remove(tmp)
+		if rmErr := fileutil.Remove(tmp); rmErr != nil && !errors.Is(rmErr, fileutil.ErrNotExist) && !fileutil.IsNotExist(rmErr) {
+			logging.LogSwallowedError(rmErr)
+		}
 		return errfmt.Newf("rename job state").Wrap(err)
 	}
 	if fi, err := fileutil.Stat(targetPath); err == nil {

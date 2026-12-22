@@ -20,15 +20,23 @@ func TestWarmReverseReferenceIndex(t *testing.T) {
 	WarmReverseReferenceIndex(tmpDir)
 
 	// Wait up to 1 second for background warming
-	deadline := time.Now().Add(1 * time.Second)
+	warmTimer := time.NewTimer(1 * time.Second)
+	defer warmTimer.Stop()
+	warmTicker := time.NewTicker(10 * time.Millisecond)
+	defer warmTicker.Stop()
 	warmed := false
-	for time.Now().Before(deadline) {
+	for !warmed {
 		if GetGlobalReverseReferenceIndex().IsReady() {
 			warmed = true
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-warmTimer.C:
+			goto warmDone
+		case <-warmTicker.C:
+		}
 	}
+warmDone:
 
 	if !warmed {
 		t.Fatalf("expected reverse reference index to be warmed within 1s")

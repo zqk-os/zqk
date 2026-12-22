@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/paths"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestLifecycleLoader_LoadLifecycle(t *testing.T) {
@@ -233,10 +232,6 @@ func TestLifecycleLoader_IsValidStatus(t *testing.T) {
 		t.Run(tt.kind+"/"+tt.status, func(t *testing.T) {
 			got, err := loader.IsValidStatus(tt.kind, tt.status)
 			if err != nil {
-				// If lifecycle file doesn't exist, skip test
-				if fileutil.IsNotExist(err) {
-					t.Skipf("Lifecycle file not found for %s", tt.kind)
-				}
 				t.Fatalf("IsValidStatus() error = %v", err)
 			}
 			if got != tt.want {
@@ -293,10 +288,6 @@ func TestLifecycleLoader_IsValidTransition(t *testing.T) {
 		t.Run(tt.kind+"/"+tt.from+"->"+tt.to, func(t *testing.T) {
 			got, err := loader.IsValidTransition(tt.kind, tt.from, tt.to)
 			if err != nil {
-				// If lifecycle file doesn't exist, skip test
-				if fileutil.IsNotExist(err) {
-					t.Skipf("Lifecycle file not found for %s", tt.kind)
-				}
 				// If transition doesn't exist, that's OK - we're testing validity
 				if strings.Contains(err.Error(), "invalid") {
 					if got != tt.want {
@@ -320,9 +311,6 @@ func TestLifecycleLoader_GetAllowedTransitions(t *testing.T) {
 
 	targets, err := loader.GetAllowedTransitions("criteria", "conceptual")
 	if err != nil {
-		if fileutil.IsNotExist(err) {
-			t.Skip("Lifecycle file not found for criteria")
-		}
 		t.Fatalf("GetAllowedTransitions(criteria, conceptual) error = %v", err)
 	}
 
@@ -346,9 +334,6 @@ func TestLifecycleLoader_GetOriginStatus(t *testing.T) {
 
 	origin, err := loader.GetOriginStatus("backlog_item")
 	if err != nil {
-		if fileutil.IsNotExist(err) {
-			t.Skip("Lifecycle file not found")
-		}
 		t.Fatalf("GetOriginStatus() error = %v", err)
 	}
 
@@ -391,9 +376,6 @@ func TestLifecycleLoader_LoadLifecycle_strategicAlignmentKinds(t *testing.T) {
 		t.Run(k.kind, func(t *testing.T) {
 			lc, err := loader.LoadLifecycle(k.kind)
 			if err != nil {
-				if fileutil.IsNotExist(err) {
-					t.Skipf("Lifecycle file not found for %s", k.kind)
-				}
 				t.Fatalf("LoadLifecycle(%q) error = %v", k.kind, err)
 			}
 			if lc == nil {
@@ -430,14 +412,6 @@ func TestLifecycleLoader_GetTransitionPreconditions(t *testing.T) {
 	// Test transition with preconditions (validated -> planned)
 	preconditions, err := loader.GetTransitionPreconditions("backlog_item", "validated", "planned")
 	if err != nil {
-		if fileutil.IsNotExist(err) {
-			t.Skip("Lifecycle file not found")
-		}
-		// If transition doesn't exist, that's OK
-		if strings.Contains(err.Error(), "not found") {
-			t.Logf("Transition not found (may be OK): %v", err)
-			return
-		}
 		t.Fatalf("GetTransitionPreconditions() error = %v", err)
 	}
 

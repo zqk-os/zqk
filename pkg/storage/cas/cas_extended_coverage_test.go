@@ -263,7 +263,10 @@ func TestCAS_DuplicateIDInventory_Comprehensive(t *testing.T) {
 	if err := fileutil.WriteFile(p1, data, paths.FilePerm644); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(10 * time.Millisecond)
+	olderTime := time.Now().Add(-2 * time.Second)
+	if err := fileutil.Chtimes(p1, olderTime, olderTime); err != nil {
+		t.Fatal(err)
+	}
 	if err := fileutil.WriteFile(p2, data2, paths.FilePerm644); err != nil {
 		t.Fatal(err)
 	}
@@ -989,8 +992,13 @@ func TestCAS_AdditionalCoverageBoost(t *testing.T) {
 
 	// 7. State change callbacks and queue factories
 	var stateCalled atomic.Bool
+	stateCh := make(chan struct{}, 2)
 	SetListingIndexStateChangeEventCallback(func(ctx context.Context, projectRoot string, storageProvider CASFacade, changeType string) {
 		stateCalled.Store(true)
+		select {
+		case stateCh <- struct{}{}:
+		default:
+		}
 	})
 	scb := getListingIndexStateChangeEventCallback()
 	if scb == nil {
@@ -1003,7 +1011,10 @@ func TestCAS_AdditionalCoverageBoost(t *testing.T) {
 	}
 	q.SetStorage(nil)
 	_ = q.GetStorage()
-	time.Sleep(10 * time.Millisecond) // let background state change goroutine fire
+	select {
+	case <-stateCh:
+	case <-time.After(500 * time.Millisecond):
+	}
 	_ = stateCalled.Load()
 	SetListingIndexStateChangeEventCallback(nil)
 

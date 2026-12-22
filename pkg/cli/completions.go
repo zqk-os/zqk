@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -143,4 +144,177 @@ func formatFieldSummary(f objects.SpecFieldSummary) string {
 	}
 
 	return strings.Join(parts, ", ")
+}
+
+// SetKindAnnotationTree records kind under each annotation key on cmd and its direct subcommands.
+func SetKindAnnotationTree(cmd *cobra.Command, kind string, keys ...string) {
+	if cmd == nil {
+		return
+	}
+	setKeys := func(target *cobra.Command) {
+		if target.Annotations == nil {
+			target.Annotations = make(map[string]string)
+		}
+		for _, k := range keys {
+			target.Annotations[k] = kind
+		}
+	}
+	setKeys(cmd)
+	for _, child := range cmd.Commands() {
+		setKeys(child)
+	}
+}
+
+// ResolveKindArgFromCommand extracts the kind argument from command/parent annotations
+// or from the command path when the first segment matches any of allowedRoots.
+func ResolveKindArgFromCommand(cmd *cobra.Command, allowedRoots ...string) string {
+	if cmd == nil {
+		return ""
+	}
+	if kindVal, ok := cmd.Annotations[objects.FieldKeyKind]; ok && kindVal != emptyValue {
+		return kindVal
+	}
+	if parent := cmd.Parent(); parent != nil {
+		if kindVal, ok := parent.Annotations[objects.FieldKeyKind]; ok && kindVal != emptyValue {
+			return kindVal
+		}
+	}
+	cmdPath := strings.Split(cmd.CommandPath(), " ")
+	if len(cmdPath) >= 3 {
+		for _, root := range allowedRoots {
+			if cmdPath[0] == root {
+				return cmdPath[1]
+			}
+		}
+	}
+	return ""
+}
+
+// CompleteObjectKinds provides Cobra shell completion for registered object kinds.
+func CompleteObjectKinds(args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	registry := objects.GetGlobalFieldRegistry()
+	if err := registry.LoadFields(); err != nil {
+		return nil, cobra.ShellCompDirectiveError
+	}
+
+	kinds, err := registry.GetAllKinds()
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveError
+	}
+
+	var matches []string
+	for _, kind := range kinds {
+		if len(args) == 0 && (toComplete == emptyValue || strings.HasPrefix(kind, toComplete)) {
+			matches = append(matches, kind)
+		}
+	}
+
+	return matches, cobra.ShellCompDirectiveNoFileComp
+}
+
+// FormatFieldCompletionCandidates formats candidates as Cobra "value\tdescription" strings.
+func FormatFieldCompletionCandidates(candidates []FieldCompletionCandidate, valuePrefix string) []string {
+	out := make([]string, 0, len(candidates))
+	for _, c := range candidates {
+		val := valuePrefix + c.Name
+		if c.Description != emptyValue {
+			out = append(out, fmt.Sprintf("%s\t%s", val, c.Description))
+		} else {
+			out = append(out, val)
+		}
+	}
+	return out
+}
+
+func loadSpecIndexForCompletion(projectRoot, kind string) *objects.SpecIndex {
+	if kind == emptyValue {
+		return nil
+	}
+	return objects.TryLoadSpecIndexForProjectRoot(projectRoot)
+}
+
+// CompleteFieldsForKind suggests fields for kind matching predicate using the project's spec index.
+func CompleteFieldsForKind(projectRoot, kind string, predicate func(objects.SpecFieldSummary) bool) ([]string, cobra.ShellCompDirective) {
+	idx := loadSpecIndexForCompletion(projectRoot, kind)
+	if idx == nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	candidates := BuildFieldCompletionCandidates(idx, objects.GetCanonicalKind(kind), predicate)
+	return FormatFieldCompletionCandidates(candidates, ""), cobra.ShellCompDirectiveNoFileComp
+}
+
+// CompleteFilterFieldForKind suggests filterable field names or enum values for --filter flags.
+func CompleteFilterFieldForKind(projectRoot, kind, toComplete string) ([]string, cobra.ShellCompDirective) {
+	idx := loadSpecIndexForCompletion(projectRoot, kind)
+	if idx == nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+
+	sepIdx := strings.IndexAny(toComplete, "=:")
+	if sepIdx >= 0 {
+		fieldName := toComplete[:sepIdx]
+		valuePrefix := ""
+		if sepIdx+1 < len(toComplete) {
+			valuePrefix = toComplete[sepIdx+1:]
+		}
+		enumValues := BuildEnumValueCompletions(idx, objects.GetCanonicalKind(kind), fieldName, valuePrefix)
+		if len(enumValues) > 0 {
+			suggestions := make([]string, 0, len(enumValues))
+			sep := string(toComplete[sepIdx])
+			for _, v := range enumValues {
+				suggestions = append(suggestions, fmt.Sprintf("%s%s%s", fieldName, sep, v))
+			}
+			return suggestions, cobra.ShellCompDirectiveNoFileComp
+		}
+	}
+
+	prefix := toComplete
+	if sepIdx >= 0 {
+		prefix = toComplete[:sepIdx]
+	}
+
+	candidates := BuildFieldCompletionCandidates(idx, objects.GetCanonicalKind(kind), func(f objects.SpecFieldSummary) bool {
+		return f.Filterable && (prefix == emptyValue || strings.HasPrefix(f.Name, prefix))
+	})
+	return FormatFieldCompletionCandidates(candidates, ""), cobra.ShellCompDirectiveNoFileComp
+}
+
+// CompleteProjectFieldsForKind suggests comma-separated projection field names for --fields.
+func CompleteProjectFieldsForKind(projectRoot, kind, toComplete string) ([]string, cobra.ShellCompDirective) {
+	canonical := objects.GetCanonicalKind(kind)
+	idx := loadSpecIndexForCompletion(projectRoot, canonical)
+	if idx == nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	before := ""
+	prefix := toComplete
+	if i := strings.LastIndex(toComplete, ","); i >= 0 {
+		before = toComplete[:i+1]
+		prefix = strings.TrimSpace(toComplete[i+1:])
+	}
+	candidates := BuildFieldCompletionCandidates(idx, canonical, func(f objects.SpecFieldSummary) bool {
+		return prefix == emptyValue || strings.HasPrefix(f.Name, prefix)
+	})
+	return FormatFieldCompletionCandidates(candidates, before), cobra.ShellCompDirectiveNoFileComp
+}
+
+// ResolveKindForCompletion determines the active object kind for a completion callback.
+func ResolveKindForCompletion(cmd *cobra.Command, args []string, allowedRoots []string, extraAnnotationKeys ...string) string {
+	if cmd != nil {
+		if k, err := cmd.Flags().GetString("kind"); err == nil && strings.TrimSpace(k) != "" {
+			return strings.TrimSpace(k)
+		}
+		for _, key := range extraAnnotationKeys {
+			if k, ok := cmd.Annotations[key]; ok && k != emptyValue {
+				return k
+			}
+		}
+		if k := ResolveKindArgFromCommand(cmd, allowedRoots...); k != emptyValue {
+			return k
+		}
+	}
+	if len(args) > 0 {
+		return args[0]
+	}
+	return ""
 }

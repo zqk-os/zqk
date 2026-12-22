@@ -1,13 +1,13 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/when"
 )
 
@@ -65,18 +65,7 @@ func (fp *FieldParser) ParseFieldFlag(fieldStr string) (fieldName string, fieldV
 // is not misread as a map. Use JSON quoting for values that must embed colons or special characters, e.g.
 // next_action="Done: shipped" or --data '{"next_action":"Done: shipped"}'.
 func (fp *FieldParser) ParseFieldValue(fieldValue string) any {
-	if fieldValue == emptyValue {
-		return ""
-	}
-	trimmed := strings.TrimSpace(fieldValue)
-	if trimmed == emptyValue {
-		return ""
-	}
-	var parsedValue any
-	if err := json.Unmarshal([]byte(trimmed), &parsedValue); err != nil {
-		return fieldValue
-	}
-	return parsedValue
+	return strutil.ParseJSONOrString(fieldValue)
 }
 
 // ParseFieldFlags parses multiple field flags and returns a map

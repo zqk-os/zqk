@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -225,9 +226,9 @@ func TestCycle120_MetricsHelpers_FilteringAndFormatting(t *testing.T) {
 	assert.Equal(t, "very lo...", truncate("very long string", 10))
 
 	// contains tests
-	assert.True(t, contains("system check", "check"))
-	assert.True(t, contains("system check", "system"))
-	assert.False(t, contains("system check", "status"))
+	assert.True(t, strings.Contains("system check", "check"))
+	assert.True(t, strings.Contains("system check", "system"))
+	assert.False(t, strings.Contains("system check", "status"))
 
 	// filterMetrics tests
 	testMetrics := map[string]*clipkg.CommandMetrics{

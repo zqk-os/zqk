@@ -3,6 +3,7 @@ package coordination
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 // TestCoordinator_HighConcurrency_DispatchAndDrainReset exercises hundreds of concurrent
@@ -46,7 +48,7 @@ func TestCoordinator_HighConcurrency_DispatchAndDrainReset(t *testing.T) {
 						// Dispatch async work directly
 						scheduled := coord.runRouterAsync(pkgctx.NewSystemContext(), "worker", "concurrency_test", func(ctx context.Context) {
 							asyncCompleted.Add(1)
-							time.Sleep(50 * time.Microsecond)
+							runtime.Gosched()
 						})
 						if scheduled {
 							dispatchedCount.Add(1)
@@ -54,7 +56,7 @@ func TestCoordinator_HighConcurrency_DispatchAndDrainReset(t *testing.T) {
 							rejectedCount.Add(1)
 						}
 					}
-					time.Sleep(20 * time.Microsecond)
+					runtime.Gosched()
 				}
 			}
 		})
@@ -72,7 +74,7 @@ func TestCoordinator_HighConcurrency_DispatchAndDrainReset(t *testing.T) {
 			default:
 				// Drain with short timeout
 				_ = coord.Drain(5 * time.Millisecond)
-				time.Sleep(2 * time.Millisecond)
+				runtime.Gosched()
 				coord.Reset()
 			}
 		}
@@ -89,17 +91,16 @@ func TestCoordinator_HighConcurrency_DispatchAndDrainReset(t *testing.T) {
 				// Drain with zero timeout (synchronous wait)
 				_ = coord.Drain(0)
 				coord.Reset()
-				time.Sleep(3 * time.Millisecond)
+				runtime.Gosched()
 			}
 		}
 	})
 
-	// Let the storm run for 500ms
-	time.Sleep(500 * time.Millisecond)
+	// Wait deterministically for both drain/reset loops to complete their cycles under load.
+	drainResetWG.Wait()
 	close(stop)
 
 	wg.Wait()
-	drainResetWG.Wait()
 
 	// Final drain to ensure all in-flight tasks finish cleanly
 	coord.Reset()
@@ -139,15 +140,7 @@ func TestCoordinator_Drain_RejectionWhileDraining(t *testing.T) {
 	})
 
 	// Wait until coordinator enters draining state
-	timeout := time.After(500 * time.Millisecond)
-	for !coord.IsDraining() {
-		select {
-		case <-timeout:
-			t.Fatalf("coordinator did not enter draining state")
-		default:
-			time.Sleep(100 * time.Microsecond)
-		}
-	}
+	testkit.Eventually(t, 500*time.Millisecond, time.Millisecond, coord.IsDraining)
 
 	// Any new async tasks should be rejected while draining
 	scheduledDuringDrain := coord.runRouterAsync(pkgctx.NewSystemContext(), "worker", "rejected", func(ctx context.Context) {
@@ -250,48 +243,44 @@ func TestCoordinator_Drain_TimeoutAndResetLifecycle(t *testing.T) {
 func TestCoordinator_ConcurrentDrainsAndResets(t *testing.T) {
 	coord := NewCoordinator(CoordinatorConfig{})
 	stop := make(chan struct{})
-	var wg sync.WaitGroup
+	var drainWG sync.WaitGroup
+	var churnWG sync.WaitGroup
 
 	for i := 0; i < 20; i++ {
-		wg.Add(1)
+		drainWG.Add(1)
 		workerID := i
 		goroutinelabels.NewGoroutine("coordinator_concurrency_test", fmt.Sprintf("concurrent drain reset worker %d", workerID)).StartSimple(func() {
-			defer wg.Done()
-			for {
-				select {
-				case <-stop:
-					return
-				default:
-					_ = coord.Drain(2 * time.Millisecond)
-					coord.Reset()
-					time.Sleep(50 * time.Microsecond)
-				}
+			defer drainWG.Done()
+			for iter := 0; iter < 30; iter++ {
+				_ = coord.Drain(2 * time.Millisecond)
+				coord.Reset()
+				runtime.Gosched()
 			}
 		})
 	}
 
 	for i := 0; i < 20; i++ {
-		wg.Add(1)
+		churnWG.Add(1)
 		workerID := i
 		goroutinelabels.NewGoroutine("coordinator_concurrency_test", fmt.Sprintf("concurrent churn worker %d", workerID)).StartSimple(func() {
-			defer wg.Done()
+			defer churnWG.Done()
 			for {
 				select {
 				case <-stop:
 					return
 				default:
 					coord.runRouterAsync(pkgctx.NewSystemContext(), "worker", "churn", func(ctx context.Context) {
-						time.Sleep(10 * time.Microsecond)
+						runtime.Gosched()
 					})
-					time.Sleep(50 * time.Microsecond)
+					runtime.Gosched()
 				}
 			}
 		})
 	}
 
-	time.Sleep(300 * time.Millisecond)
+	drainWG.Wait()
 	close(stop)
-	wg.Wait()
+	churnWG.Wait()
 
 	coord.Reset()
 	if err := coord.Drain(1 * time.Second); err != nil {

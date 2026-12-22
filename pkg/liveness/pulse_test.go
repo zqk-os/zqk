@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/liveness"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -135,15 +136,26 @@ func TestPulseBus_LoopbackAndDecay(t *testing.T) {
 	var lastIschemicID string
 	var mu sync.Mutex
 
+	ischemiaCh := make(chan string, 1)
+	reperfusionCh := make(chan struct{}, 1)
+
 	tracker := liveness.NewDecayTracker(
 		func(rec *liveness.HolonRecord) {
 			atomic.AddInt32(&ischemiaCount, 1)
 			mu.Lock()
 			lastIschemicID = rec.LastPacket.HolonID
 			mu.Unlock()
+			select {
+			case ischemiaCh <- rec.LastPacket.HolonID:
+			default:
+			}
 		},
 		func(rec *liveness.HolonRecord) {
 			atomic.AddInt32(&reperfusionCount, 1)
+			select {
+			case reperfusionCh <- struct{}{}:
+			default:
+			}
 		},
 	)
 
@@ -158,8 +170,10 @@ func TestPulseBus_LoopbackAndDecay(t *testing.T) {
 		t.Fatalf("failed to emit pulse: %v", err)
 	}
 
-	// Wait briefly for datagram to be read
-	time.Sleep(50 * time.Millisecond)
+	// Wait deterministically for datagram to be recorded in tracker
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		return len(tracker.VitalitySnapshot()) == 1
+	})
 
 	// Verify pulse recorded in tracker
 	vitals := tracker.VitalitySnapshot()
@@ -181,8 +195,12 @@ func TestPulseBus_LoopbackAndDecay(t *testing.T) {
 		t.Errorf("expected sweep to catch holon-test-1 breach, got %v", breached)
 	}
 
-	// Allow background callback to run
-	time.Sleep(50 * time.Millisecond)
+	// Wait deterministically for background callback to run
+	select {
+	case <-ischemiaCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for ischemia callback")
+	}
 	if atomic.LoadInt32(&ischemiaCount) != 1 {
 		t.Errorf("expected ischemia handler to fire 1 time, got %d", atomic.LoadInt32(&ischemiaCount))
 	}
@@ -198,11 +216,19 @@ func TestPulseBus_LoopbackAndDecay(t *testing.T) {
 		t.Fatalf("failed to emit reperfusion pulse: %v", err)
 	}
 
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-reperfusionCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for reperfusion callback")
+	}
 	if atomic.LoadInt32(&reperfusionCount) != 1 {
 		t.Errorf("expected reperfusion handler to fire 1 time, got %d", atomic.LoadInt32(&reperfusionCount))
 	}
 
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		snap := tracker.VitalitySnapshot()
+		return len(snap) == 1 && !snap[0].Ischemic
+	})
 	vitalsAfter := tracker.VitalitySnapshot()
 	if len(vitalsAfter) != 1 || vitalsAfter[0].Ischemic {
 		t.Errorf("holon should have recovered from ischemia after reperfusion pulse")
@@ -216,10 +242,16 @@ func TestPulseTicker_AutonomousLifecycle(t *testing.T) {
 	defer cancel()
 
 	ticker := liveness.StartPulseTicker(ctx, sockPath, "ticker-worker", "phase_1", 50)
-	time.Sleep(120 * time.Millisecond)
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		v := tracker.VitalitySnapshot()
+		return len(v) == 1 && v[0].PulseCount >= 1
+	})
 
 	ticker.UpdatePhase("phase_2")
-	time.Sleep(120 * time.Millisecond)
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		v := tracker.VitalitySnapshot()
+		return len(v) == 1 && v[0].Phase == "phase_2" && v[0].PulseCount >= 2
+	})
 
 	ticker.Stop()
 
@@ -253,7 +285,10 @@ func TestPulseBus_HelpersAndProjectResolution(t *testing.T) {
 		t.Fatalf("EmitQuick failed: %v", err)
 	}
 
-	time.Sleep(50 * time.Millisecond)
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		v := tracker.VitalitySnapshot()
+		return len(v) == 1 && v[0].HolonID == "quick-holon"
+	})
 	vitals := tracker.VitalitySnapshot()
 	if len(vitals) != 1 || vitals[0].HolonID != "quick-holon" {
 		t.Fatalf("expected quick-holon in vitality snapshot, got %v", vitals)
