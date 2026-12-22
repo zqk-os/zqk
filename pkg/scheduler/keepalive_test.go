@@ -249,9 +249,6 @@ func TestKeepAlive_UpdateInterval(t *testing.T) {
 		t.Fatalf("readKeepAlive() error = %v", err)
 	}
 
-	// Wait a bit (simulating DefaultKeepAliveInterval)
-	time.Sleep(200 * time.Millisecond)
-
 	// Write updated keep-alive
 	err = writeKeepAlive(testRoot)
 	if err != nil {

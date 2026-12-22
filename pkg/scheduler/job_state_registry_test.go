@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
@@ -371,16 +372,12 @@ func TestJobStateRegistry_scheduleFullRetentionCleanup_RateLimitedSingleFlight(t
 	reg.scheduleFullRetentionCleanup()
 	reg.scheduleFullRetentionCleanup()
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	require.Eventually(t, func() bool {
 		mu.Lock()
 		n := calls
 		mu.Unlock()
-		if n >= 1 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return n >= 1
+	}, 2*time.Second, 5*time.Millisecond, "expected full cleanup hook to run")
 
 	mu.Lock()
 	n := calls
@@ -389,16 +386,14 @@ func TestJobStateRegistry_scheduleFullRetentionCleanup_RateLimitedSingleFlight(t
 		t.Fatalf("expected exactly 1 full cleanup schedule, got %d", n)
 	}
 
-	// Wait for in-flight to finish, then still rate-limited.
-	deadline = time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if !reg.FullCleanupInFlight() {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	// Wait deterministically for in-flight to finish, then verify rate limit blocks synchronously.
+	require.Eventually(t, func() bool {
+		return !reg.FullCleanupInFlight()
+	}, 2*time.Second, 5*time.Millisecond, "expected full cleanup in-flight flag to clear")
 	reg.scheduleFullRetentionCleanup()
-	time.Sleep(50 * time.Millisecond)
+	if reg.FullCleanupInFlight() {
+		t.Fatal("expected rate-limited scheduleFullRetentionCleanup to return without launching cleanup")
+	}
 	mu.Lock()
 	n = calls
 	mu.Unlock()

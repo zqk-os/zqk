@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
@@ -92,11 +93,11 @@ func TestHandlerFactory_CreateHandler(t *testing.T) {
 				t.Errorf("CreateHandler() = %v, want nil=%v", handler, tt.wantNil)
 			}
 
-			// Verify metrics were recorded (give async time if needed)
-			time.Sleep(10 * time.Millisecond)
-			snapshot := metrics.GetMetrics()
-			if snapshot.Handlers.Created == 0 && !tt.wantNil {
-				t.Error("Expected handler creation to be recorded in metrics")
+			// Verify metrics were recorded deterministically
+			if !tt.wantNil {
+				require.Eventually(t, func() bool {
+					return metrics.GetMetrics().Handlers.Created > 0
+				}, 2*time.Second, 5*time.Millisecond, "Expected handler creation to be recorded in metrics")
 			}
 		})
 	}

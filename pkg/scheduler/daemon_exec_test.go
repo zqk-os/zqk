@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -121,19 +122,13 @@ Output:
 	// In a real CLI, the parent would simply exit here.
 	t.Logf("Parent: Daemonized child started with PID %d", cmd.Process.Pid)
 
-	// Give the child a moment to write its PID/PGID file
+	// Poll deterministically for child to write its PID/PGID file
 	var pidPGIDContent []byte
-	var readErr error
-	for i := 0; i < 20; i++ {
-		time.Sleep(200 * time.Millisecond)
+	require.Eventually(t, func() bool {
+		var readErr error
 		pidPGIDContent, readErr = fileutil.ReadFile(pidFile) //nolint:gosec
-		if readErr == nil {
-			break
-		}
-	}
-	if readErr != nil {
-		t.Fatalf("Failed to read PID/PGID file after retries: %v", readErr)
-	}
+		return readErr == nil && len(pidPGIDContent) > 0
+	}, 4*time.Second, 20*time.Millisecond, "Failed to read PID/PGID file after retries")
 
 	parts := bytes.SplitN(pidPGIDContent, []byte(":"), 2)
 	if len(parts) != 2 {

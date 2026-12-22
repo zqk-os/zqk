@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"testing"
-	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -296,7 +295,6 @@ func TestRunWrapperHandler_JobLogFileWriting_AppendMode(t *testing.T) {
 		if err := handler.Execute(ctx, job); err != nil {
 			t.Fatalf("Execute failed on attempt %d: %v", i+1, err)
 		}
-		time.Sleep(10 * time.Millisecond) // Small delay to ensure different timestamps
 	}
 
 	// Read and verify events file content

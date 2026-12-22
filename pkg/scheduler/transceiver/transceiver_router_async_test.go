@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -172,8 +171,12 @@ func TestMessageVerification_StartCleanup(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	mv.StartCleanup(ctx)
 
-	// Wait past expiration
-	time.Sleep(30 * time.Millisecond)
+	// Backdate pending timestamps deterministically past expiration instead of sleeping.
+	mv.mu.Lock()
+	for _, req := range mv.pending {
+		req.Timestamp = time.Now().Add(-time.Second)
+	}
+	mv.mu.Unlock()
 	mv.CleanupExpired()
 
 	res1, found1 := mv.GetVerificationResult("cleanup-msg-1")
@@ -183,15 +186,21 @@ func TestMessageVerification_StartCleanup(t *testing.T) {
 
 	// Cancel context to cleanly shut down StartCleanup goroutine
 	cancel()
-	time.Sleep(20 * time.Millisecond)
 }
 
 type blockAdapter struct {
 	MockAdapter
-	block chan struct{}
+	entered chan struct{}
+	block   chan struct{}
 }
 
 func (b *blockAdapter) Send(ctx context.Context, message types.Message, action types.Action) error {
+	if b.entered != nil {
+		select {
+		case b.entered <- struct{}{}:
+		default:
+		}
+	}
 	<-b.block
 	return nil
 }
@@ -219,9 +228,11 @@ func TestAsyncRouter_RouteAsyncWithTimeout_AllBranches(t *testing.T) {
 	_ = arShutdown.Stop()
 
 	// Branch 3: Queue full and timeout triggered (metrics recorded)
+	enteredChan := make(chan struct{}, 1)
 	blockChan := make(chan struct{})
 	blockAd := &blockAdapter{
 		MockAdapter: MockAdapter{name: "block_proto"},
+		entered:     enteredChan,
 		block:       blockChan,
 	}
 	blockRouter := NewRouter(nil)
@@ -241,7 +252,11 @@ func TestAsyncRouter_RouteAsyncWithTimeout_AllBranches(t *testing.T) {
 	// First message is picked up by worker and blocks on blockChan
 	errQ1 := arFull.RouteAsyncWithTimeout(ctx, msg, 100*time.Millisecond)
 	require.NoError(t, errQ1)
-	time.Sleep(20 * time.Millisecond) // Ensure worker has started processing Q1
+	select {
+	case <-enteredChan:
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker did not start processing Q1 in time")
+	}
 
 	// Second message fills the 1-slot queue
 	errQ2 := arFull.RouteAsyncWithTimeout(ctx, msg, 100*time.Millisecond)
@@ -257,9 +272,11 @@ func TestAsyncRouter_RouteAsyncWithTimeout_AllBranches(t *testing.T) {
 	_ = arFull.Stop()
 
 	// Branch 4: Shutdown occurs while waiting on queue
+	enteredChan2 := make(chan struct{}, 1)
 	blockChan2 := make(chan struct{})
 	blockAd2 := &blockAdapter{
 		MockAdapter: MockAdapter{name: "block_proto2"},
+		entered:     enteredChan2,
 		block:       blockChan2,
 	}
 	blockRouter2 := NewRouter(nil)
@@ -276,16 +293,23 @@ func TestAsyncRouter_RouteAsyncWithTimeout_AllBranches(t *testing.T) {
 	arWaitShutdown := NewAsyncRouter(ctx, blockRouter2, 1, 1, nil)
 	require.NoError(t, arWaitShutdown.Start(ctx))
 	require.NoError(t, arWaitShutdown.RouteAsyncWithTimeout(ctx, msg, 100*time.Millisecond))
-	time.Sleep(20 * time.Millisecond)                                                        // Worker busy with first message
+	select {
+	case <-enteredChan2:
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker did not start processing first message in time")
+	}
 	require.NoError(t, arWaitShutdown.RouteAsyncWithTimeout(ctx, msg, 100*time.Millisecond)) // Queue filled
 
-	// In background, initiate shutdown shortly
-	goroutinelabels.NewGoroutine("test_async_router_shutdown", "initiate shutdown during wait").StartSimple(func() {
-		time.Sleep(15 * time.Millisecond)
+	// Initiate shutdown via timer while RouteAsyncWithTimeout blocks on full queue
+	shutdownDone := make(chan struct{})
+	shutdownTimer := time.AfterFunc(15*time.Millisecond, func() {
+		defer close(shutdownDone)
 		_ = arWaitShutdown.InitiateShutdown()
 	})
+	defer shutdownTimer.Stop()
 
 	errWaitSD := arWaitShutdown.RouteAsyncWithTimeout(ctx, msg, 500*time.Millisecond)
+	<-shutdownDone
 	require.Error(t, errWaitSD)
 	assert.Contains(t, errWaitSD.Error(), "async router is shutting down")
 	close(blockChan2)
@@ -341,8 +365,10 @@ func TestAsyncRouter_Worker_FailureAndEvents(t *testing.T) {
 	errRoute := ar.RouteAsync(ctx, types.Message{EventType: "job.fail"})
 	require.NoError(t, errRoute)
 
-	// Wait for worker to process and fail
-	time.Sleep(50 * time.Millisecond)
+	// Wait deterministically for worker to process the message and record failure
+	require.Eventually(t, func() bool {
+		return ar.GetQueueSize() == 0 && callbackInvoked.Load()
+	}, 2*time.Second, 5*time.Millisecond, "Worker did not process failing message in time")
 
 	// Stop router (which shuts down workers and triggers defer callback)
 	require.NoError(t, ar.Stop())
@@ -413,10 +439,8 @@ func TestRouter_ExecuteWithRetry_ExhaustionAndCancellation(t *testing.T) {
 			Backoff:      "exponential",
 		},
 	}
-	goroutinelabels.NewGoroutine("test_retry_cancel", "cancel context during retry backoff").StartSimple(func() {
-		time.Sleep(10 * time.Millisecond)
-		cancel()
-	})
+	cancelTimer := time.AfterFunc(10*time.Millisecond, cancel)
+	defer cancelTimer.Stop()
 
 	errCancel := router.executeWithRetry(cancelCtx, failAdapter, msg, actionSlowRetry, "rule2")
 	require.Error(t, errCancel)
