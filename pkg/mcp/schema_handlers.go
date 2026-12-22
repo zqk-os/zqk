@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -131,19 +130,11 @@ func (s *Server) handleSchemaRegistry() (any, error) {
 
 // handleCLIOntology returns the CLI command structure ontology
 func (s *Server) handleCLIOntology() (any, error) {
-	if s.rootCommand == nil {
+	rootCmd := s.GetRootCommand()
+	if rootCmd == nil {
 		return nil, &JSONRPCError{
 			Code:    ServerError,
 			Message: "root command not available",
-		}
-	}
-
-	// Type assert to *cobra.Command
-	rootCmd, ok := s.rootCommand.(*cobra.Command)
-	if !ok {
-		return nil, &JSONRPCError{
-			Code:    ServerError,
-			Message: "root command is not a cobra command",
 		}
 	}
 

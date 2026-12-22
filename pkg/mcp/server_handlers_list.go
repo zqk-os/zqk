@@ -69,7 +69,7 @@ func (s *Server) handleToolsList(_ context.Context, _ string, _ json.RawMessage)
 	toolCount := s.getToolCount()
 	if s.getTraceWriter() != nil {
 		s.traceLogf("[MCP_DEBUG] tools/list called: initialized=%v, tools_count=%d, rootCommand=%v",
-			s.initialized.Load(), toolCount, s.rootCommand != nil)
+			s.initialized.Load(), toolCount, s.GetRootCommand() != nil)
 		// Log actual tool names for debugging
 		var toolNames []string
 		_ = concurrency.RunInRLockWithLogger(
@@ -135,7 +135,7 @@ func (s *Server) handleToolsList(_ context.Context, _ string, _ json.RawMessage)
 
 	// Log to trace file if available (won't pollute stdout/stderr)
 	s.traceLogf("[MCP_DEBUG] tools/list: returning %d tools (initialized=%v, rootCommand=%v)",
-		len(tools), s.initialized.Load(), s.rootCommand != nil)
+		len(tools), s.initialized.Load(), s.GetRootCommand() != nil)
 
 	// Record tools/list event
 	var currentClientID, currentSequenceID string

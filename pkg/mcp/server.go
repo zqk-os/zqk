@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -48,10 +49,11 @@ type Server struct {
 	initialized         atomic.Bool
 	clientInitialized   atomic.Bool
 	// CLI bridge support
-	rootCommand             any                // *cobra.Command (avoid import cycle)
+	rootCommandMu           sync.RWMutex
+	rootCommand             *cobra.Command
 	inProcessCLIRunner      InProcessCLIRunner // optional: run CLI in-process via dispatch (no subprocess)
 	secCtxMu                sync.RWMutex
-	secCtx                  any                              // *pkgctx.SecurityContext (avoid import cycle)
+	secCtx                  *pkgctx.SecurityContext
 	requestsHandledTotal    atomic.Int64                     // Total requests handled by server
 	serverErrorsTotal       atomic.Int64                     // Total server errors encountered
 	shutdownsInitiatedTotal atomic.Int64                     // Total shutdowns initiated by server
@@ -68,10 +70,10 @@ type Server struct {
 	toolProfile           string
 	toolProfileApplied    atomic.Bool
 	toolsAllowlistApplied atomic.Bool
-	// Permission cache for spec-based access control
-	permissionCache any // *PermissionCache (avoid import cycle)
-	// Spec access control for format permission checking
-	specAccessControl any // *SpecAccessControl (avoid import cycle)
+	// Access control for spec-based and format permission checking
+	accessControlMu   sync.RWMutex
+	permissionCache   *PermissionCache
+	specAccessControl *SpecAccessControl
 	// Storage provider for loading MCP specs from system objects
 	storageProvider StorageProvider // StorageProvider interface (avoids import cycle)
 	// Allowed formats for this client (restricts output format)
@@ -270,10 +272,45 @@ func (s *Server) GetAsyncConfig() AsyncHandlerConfig {
 	return s.asyncConfig
 }
 
-// SetRootCommand sets the root CLI command for automatic tool discovery
-// This enables context-driven CLI command exposure via MCP
-func (s *Server) SetRootCommand(rootCommand any) {
+// SetRootCommand sets the root CLI command for automatic tool discovery (thread-safe).
+// This enables context-driven CLI command exposure via MCP.
+func (s *Server) SetRootCommand(rootCommand *cobra.Command) {
+	s.rootCommandMu.Lock()
+	defer s.rootCommandMu.Unlock()
 	s.rootCommand = rootCommand
+}
+
+// GetRootCommand returns the root CLI command configured for tool discovery (thread-safe).
+func (s *Server) GetRootCommand() *cobra.Command {
+	if s == nil {
+		return nil
+	}
+	s.rootCommandMu.RLock()
+	defer s.rootCommandMu.RUnlock()
+	return s.rootCommand
+}
+
+// resolveCanonicalFlagKey checks the root command's flags under rootCommandMu because
+// cobra.Command.Find lazily mutates parent flag sets and is not safe for concurrent calls.
+func (s *Server) resolveCanonicalFlagKey(cmdPath, flagKey string) string {
+	if s == nil {
+		return flagKey
+	}
+	s.rootCommandMu.Lock()
+	defer s.rootCommandMu.Unlock()
+	if s.rootCommand == nil {
+		return flagKey
+	}
+	parts := strings.Fields(cmdPath)
+	if cmd, _, err := s.rootCommand.Find(parts); err == nil && cmd != nil {
+		if flagKey == "fields" && cmd.Flags().Lookup("field") != nil && cmd.Flags().Lookup("fields") == nil {
+			return "field"
+		}
+		if flagKey == "field" && cmd.Flags().Lookup("fields") != nil && cmd.Flags().Lookup("field") == nil {
+			return "fields"
+		}
+	}
+	return flagKey
 }
 
 // InProcessCLIRunner runs a CLI command in-process (same process as the MCP server) via the dispatch loop.
@@ -321,15 +358,18 @@ func (s *Server) SetRateLimiter(rl interface{ Allow(key string) bool }) {
 	s.rateLimiter = rl
 }
 
-// SetSecurityContext sets the security context for permission-based tool filtering (thread-safe)
-func (s *Server) SetSecurityContext(secCtx any) {
+// SetSecurityContext sets the security context for permission-based tool filtering (thread-safe).
+func (s *Server) SetSecurityContext(secCtx *pkgctx.SecurityContext) {
 	s.secCtxMu.Lock()
 	defer s.secCtxMu.Unlock()
 	s.secCtx = secCtx
 }
 
-// GetSecurityContext returns the security context (thread-safe)
-func (s *Server) GetSecurityContext() any {
+// GetSecurityContext returns the security context (thread-safe).
+func (s *Server) GetSecurityContext() *pkgctx.SecurityContext {
+	if s == nil {
+		return nil
+	}
 	s.secCtxMu.RLock()
 	defer s.secCtxMu.RUnlock()
 	return s.secCtx
@@ -363,7 +403,7 @@ func (s *Server) effectiveSecurityContext(ctx context.Context) *pkgctx.SecurityC
 		}
 	}
 	if s != nil && !s.multiClient.Load() {
-		if sc, ok := s.GetSecurityContext().(*pkgctx.SecurityContext); ok {
+		if sc := s.GetSecurityContext(); sc != nil {
 			return sc
 		}
 	}
@@ -452,9 +492,7 @@ func (s *Server) getClientIDWithRole() string {
 	// Get roles from security context
 	var roles []string
 	if secCtx := s.GetSecurityContext(); secCtx != nil {
-		if sc, ok := secCtx.(interface{ GetRoles() []string }); ok {
-			roles = sc.GetRoles()
-		}
+		roles = secCtx.GetRoles()
 	}
 
 	// If no roles, return client ID as-is
@@ -472,11 +510,7 @@ func (s *Server) getRateLimitKey(perAccount bool) string {
 	if !perAccount {
 		return "global"
 	}
-	secCtx := s.GetSecurityContext()
-	if secCtx == nil {
-		return "global"
-	}
-	if sc, ok := secCtx.(*pkgctx.SecurityContext); ok && sc.AccountID != emptyValue {
+	if sc := s.GetSecurityContext(); sc != nil && sc.AccountID != emptyValue {
 		return sc.AccountID
 	}
 	return "global"
@@ -486,11 +520,7 @@ func (s *Server) getRateLimitKey(perAccount bool) string {
 // if no security context is set. Used by chat and audit tools to stamp agent
 // identity on events.
 func (s *Server) GetCallerAccountID() string {
-	secCtx := s.GetSecurityContext()
-	if secCtx == nil {
-		return ""
-	}
-	if sc, ok := secCtx.(*pkgctx.SecurityContext); ok && sc.AccountID != emptyValue {
+	if sc := s.GetSecurityContext(); sc != nil && sc.AccountID != emptyValue {
 		return sc.AccountID
 	}
 	return ""
@@ -563,14 +593,38 @@ func (s *Server) GetProjectRoot() string {
 	return "." // Default fallback
 }
 
-// SetPermissionCache sets the permission cache for spec-based access control
-func (s *Server) SetPermissionCache(cache any) {
+// SetPermissionCache sets the permission cache for spec-based access control (thread-safe).
+func (s *Server) SetPermissionCache(cache *PermissionCache) {
+	s.accessControlMu.Lock()
+	defer s.accessControlMu.Unlock()
 	s.permissionCache = cache
 }
 
-// SetSpecAccessControl sets the spec access control on the server
-func (s *Server) SetSpecAccessControl(sac any) {
+// GetPermissionCache returns the permission cache for spec-based access control (thread-safe).
+func (s *Server) GetPermissionCache() *PermissionCache {
+	if s == nil {
+		return nil
+	}
+	s.accessControlMu.RLock()
+	defer s.accessControlMu.RUnlock()
+	return s.permissionCache
+}
+
+// SetSpecAccessControl sets the spec access control on the server (thread-safe).
+func (s *Server) SetSpecAccessControl(sac *SpecAccessControl) {
+	s.accessControlMu.Lock()
+	defer s.accessControlMu.Unlock()
 	s.specAccessControl = sac
+}
+
+// GetSpecAccessControl returns the spec access control configured on the server (thread-safe).
+func (s *Server) GetSpecAccessControl() *SpecAccessControl {
+	if s == nil {
+		return nil
+	}
+	s.accessControlMu.RLock()
+	defer s.accessControlMu.RUnlock()
+	return s.specAccessControl
 }
 
 // SetAllowedFormats sets the allowed output formats for this client
@@ -600,19 +654,15 @@ func (s *Server) GetAllowedFormats() []string {
 // It checks both client-level format restrictions and permission-based restrictions
 func (s *Server) CheckFormatPermission(ctx context.Context, format string) (bool, string) {
 	// Get permission cache and security context
-	permissionCache := s.permissionCache
+	permissionCache := s.GetPermissionCache()
 	secCtxTyped := s.effectiveSecurityContext(ctx)
 	if secCtxTyped == nil {
 		return false, "no security context"
 	}
 
 	// Check if user is active
-	if permissionCache != nil {
-		if pc, ok := permissionCache.(*PermissionCache); ok {
-			if !pc.IsUserActive(secCtxTyped.AccountID) {
-				return false, "user is inactive"
-			}
-		}
+	if permissionCache != nil && !permissionCache.IsUserActive(secCtxTyped.AccountID) {
+		return false, "user is inactive"
 	}
 
 	// Check client-level format restrictions first (most restrictive)

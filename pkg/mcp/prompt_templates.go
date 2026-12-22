@@ -183,11 +183,7 @@ func (s *Server) loadCanonicalSeedPromptTemplates() []casPromptTemplate {
 }
 
 func (s *Server) getPromptSecurityContext() *pkgctx.SecurityContext {
-	s.secCtxMu.RLock()
-	raw := s.secCtx
-	s.secCtxMu.RUnlock()
-
-	if secCtx, ok := raw.(*pkgctx.SecurityContext); ok && secCtx != nil {
+	if secCtx := s.GetSecurityContext(); secCtx != nil {
 		return secCtx
 	}
 	return pkgctx.NewSystemSecurityContext()

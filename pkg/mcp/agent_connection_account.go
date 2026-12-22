@@ -45,7 +45,7 @@ func handleAgentConnectionCreateAccount(ctx context.Context, s *Server, info obs
 	if s.storageProvider == nil {
 		return
 	}
-	secCtx, _ := s.GetSecurityContext().(*pkgctx.SecurityContext)
+	secCtx := s.GetSecurityContext()
 	if secCtx == nil {
 		secCtx = pkgctx.NewSystemSecurityContext()
 	}

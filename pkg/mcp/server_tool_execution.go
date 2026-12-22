@@ -453,19 +453,15 @@ func (s *Server) handleToolCallWithContext(ctx context.Context, rawName string, 
 	return nil, errfmt.Errorf("Tool '%s' not found.", rawName)
 }
 
-// executeCLICommandWithContext executes a CLI command via MCP bridge with context
+// executeCLICommandWithContext executes a CLI command via MCP bridge with context.
 func (s *Server) executeCLICommandWithContext(ctx context.Context, args map[string]any) (any, error) {
-	// Delegate to cli_bridge package which can handle the type assertion
-	// Pass server instance for config access (positional argument names)
 	secCtx := s.effectiveSecurityContext(ctx)
-	return executeCLICommandWithContextForServer(ctx, args, secCtx, s.GetProjectRoot(), s.permissionCache, s)
+	return executeCLICommandWithContextForServer(ctx, args, secCtx, s.GetProjectRoot(), s.GetPermissionCache(), s)
 }
 
-// BootstrapCLITools bootstraps CLI tools during initialization
-// This is called automatically if rootCommand and secCtx are set
-// Can also be called manually before Serve() to pre-register tools
+// BootstrapCLITools bootstraps CLI tools during initialization.
+// This is called automatically if rootCommand and secCtx are set.
+// Can also be called manually before Serve() to pre-register tools.
 func (s *Server) BootstrapCLITools() error {
-	// Delegate to cli_bridge package which can handle the type assertion
-	// Pass config for security enforcement
-	return bootstrapCLIToolsForServerWithConfig(s, s.rootCommand, s.GetSecurityContext(), s.GetProjectRoot(), s.GetConfig())
+	return bootstrapCLIToolsForServerWithConfig(s, s.GetRootCommand(), s.GetSecurityContext(), s.GetProjectRoot(), s.GetConfig())
 }
