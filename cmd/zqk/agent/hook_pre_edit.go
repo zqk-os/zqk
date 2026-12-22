@@ -67,13 +67,15 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 			targetRoot = strings.TrimSpace(projectRoot)
 		}
 		teeHookStreamEvent(targetRoot, observer.StreamEvent{
-			Hook:        observer.StreamHookPreEdit,
-			Vendor:      vendor,
+			StreamEventCommon: observer.StreamEventCommon{
+				Hook:       observer.StreamHookPreEdit,
+				Vendor:     vendor,
+				ToolName:   toolName,
+				Decision:   decision,
+				Reason:     reason,
+				TargetPath: strings.Join(targetPaths, ","),
+			},
 			SessionID:   sessionID,
-			ToolName:    toolName,
-			Decision:    decision,
-			Reason:      reason,
-			TargetPath:  strings.Join(targetPaths, ","),
 			Cwd:         baseDir,
 			ProjectRoot: targetRoot,
 		}, start)

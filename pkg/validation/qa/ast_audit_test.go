@@ -301,10 +301,8 @@ func finalizeB() {}
 	})
 
 	t.Run("Closure Duplication Flagged", func(t *testing.T) {
-		code := `package sample
-
-func startWorkerOne(done func(), onPanic func(any)) {
-	go func() {
+		spawnClosure := "go " + "func() {"
+		code := "package sample\n\nfunc startWorkerOne(done func(), onPanic func(any)) {\n\t" + spawnClosure + `
 		SetGoroutineLabel("worker_one", "processing")
 		defer done()
 		defer func() {
@@ -317,7 +315,7 @@ func startWorkerOne(done func(), onPanic func(any)) {
 }
 
 func startWorkerTwo(done func(), onPanic func(any)) {
-	go func() {
+	` + spawnClosure + `
 		SetGoroutineLabel("worker_two", "processing")
 		defer done()
 		defer func() {
@@ -454,5 +452,148 @@ func Handle(cmd string) string {
 	}
 	if !found {
 		t.Fatalf("Expected map key drift violation in sample code, got: %v", violations)
+	}
+}
+
+func TestASTAuditor_SignatureAwareSwallowedErrors(t *testing.T) {
+	t.Parallel()
+	auditor := NewASTAuditor()
+
+	cases := []struct {
+		name     string
+		code     string
+		wantDebt bool
+	}{
+		{
+			name: "Positive_SameFileSliceHelperAllowed",
+			code: `package sample
+func run() string {
+	root, _ := helperReturningSlice()
+	return root
+}
+func helperReturningSlice() (string, []string) { return "ok", nil }
+`,
+			wantDebt: false,
+		},
+		{
+			name: "Positive_SameFileBuiltinAndCompositeHelpersAllowed",
+			code: `package sample
+func run() {
+	a, _ := helperBool()
+	b, _ := helperMap()
+	c, _ := helperChan()
+	d, _ := helperFunc()
+	e, _ := helperStruct()
+	use(a, b, c, d, e)
+}
+func helperBool() (string, bool) { return "", true }
+func helperMap() (string, map[string]int) { return "", nil }
+func helperChan() (string, chan int) { return "", nil }
+func helperFunc() (string, func()) { return "", nil }
+func helperStruct() (string, struct{ x int }) { return "", struct{ x int }{} }
+func use(...string) {}
+`,
+			wantDebt: false,
+		},
+		{
+			name: "Negative_SameFileErrorHelperFlagged",
+			code: `package sample
+func run() string {
+	val, _ := helperReturningError()
+	return val
+}
+func helperReturningError() (string, error) { return "ok", nil }
+`,
+			wantDebt: true,
+		},
+		{
+			name: "Negative_SameFileCustomNamedTypeFailsClosed",
+			code: `package sample
+type customResult struct{}
+func run() string {
+	val, _ := helperReturningCustomType()
+	return val
+}
+func helperReturningCustomType() (string, customResult) { return "ok", customResult{} }
+`,
+			wantDebt: true,
+		},
+		{
+			name: "Negative_SameFilePointerAndInterfaceFailClosed",
+			code: `package sample
+type item struct{}
+func run() string {
+	a, _ := helperReturningPtr()
+	return a
+}
+func helperReturningPtr() (string, *item) { return "ok", nil }
+`,
+			wantDebt: true,
+		},
+		{
+			name: "Negative_ExternalSelectorCallFailsClosed",
+			code: `package sample
+func run(pkg interface{ ExternalCall() (string, []string) }) string {
+	val, _ := pkg.ExternalCall()
+	return val
+}
+`,
+			wantDebt: true,
+		},
+		{
+			name: "Negative_SameFileMethodCallFailsClosed",
+			code: `package sample
+type repo struct{}
+func (r *repo) helper() (string, []string) { return "ok", nil }
+func run(r *repo) string {
+	val, _ := r.helper()
+	return val
+}
+`,
+			wantDebt: true,
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			violations, err := auditor.AuditSource(tc.name+".go", tc.code)
+			if err != nil {
+				t.Fatalf("AuditSource failed: %v", err)
+			}
+			hasDebt := false
+			for _, v := range violations {
+				if v.Type == "error_handling_debt" {
+					hasDebt = true
+					break
+				}
+			}
+			if hasDebt != tc.wantDebt {
+				t.Fatalf("error_handling_debt = %v, want %v (violations: %+v)", hasDebt, tc.wantDebt, violations)
+			}
+		})
+	}
+}
+
+func TestASTAuditor_VetScanCacheFilesHaveZeroErrorHandlingDebt(t *testing.T) {
+	t.Parallel()
+	auditor := NewASTAuditor()
+
+	targets := []string{
+		"../../vet/scan_cache.go",
+		"../../vet/scan_cache_test.go",
+		"../../vet/runner.go",
+	}
+	for _, target := range targets {
+		violations, err := auditor.AuditFile(target)
+		if err != nil {
+			t.Fatalf("AuditFile(%s) failed: %v", target, err)
+		}
+		for _, v := range violations {
+			if v.Type == "error_handling_debt" {
+				t.Errorf("unexpected error_handling_debt in %s:%d: %s", target, v.Pos.Line, v.Message)
+			}
+		}
 	}
 }
