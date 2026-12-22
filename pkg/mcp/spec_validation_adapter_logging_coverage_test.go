@@ -14,7 +14,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/brand"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -845,10 +844,7 @@ func TestDeep13_ObjectsSpecLoaderAdapter(t *testing.T) {
 func TestDeep13_Server_ServeLifecycle(t *testing.T) {
 	s := NewServer()
 	s.SetProjectRoot(t.TempDir())
-	goroutinelabels.NewGoroutine("test.mcp.server_lifecycle_shutdown", "trigger server shutdown cancel").StartSimple(func() {
-		time.Sleep(10 * time.Millisecond)
-		s.shutdownCancel()
-	})
+	s.shutdownCancel()
 	_ = s.Serve()
 	_ = s.IsShutdownRequested()
 	_ = s.GetMCPMetrics()

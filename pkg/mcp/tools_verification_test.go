@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 func TestHandleAgentTriggerVerificationTool_ExecutionAndCleanup(t *testing.T) {
@@ -28,16 +29,16 @@ func TestHandleAgentTriggerVerificationTool_ExecutionAndCleanup(t *testing.T) {
 		t.Fatalf("expected background trigger confirmation, got %v", res)
 	}
 
-	// Give goroutine a moment to start
-	time.Sleep(50 * time.Millisecond)
-
-	// Verify ProcessGroupManager is tracking active workers
+	// Verify ProcessGroupManager deterministically tracks the spawned verification worker.
 	pgm := server.GetProcessGroupManager()
 	if pgm != nil {
-		gCount, _ := pgm.GetProcessGroupStats()
-		if gCount < 1 {
-			t.Logf("goroutine count: %d (may have completed quickly)", gCount)
-		}
+		testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+			gCount, _ := pgm.GetProcessGroupStats()
+			return gCount >= 1
+		})
+		defer func() {
+			_ = pgm.Shutdown("test cleanup")
+		}()
 	}
 }
 
@@ -53,25 +54,19 @@ func TestHandleAgentTriggerVerificationTool_ShutdownCleanup(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	time.Sleep(20 * time.Millisecond)
-
-	// Shut down server process group manager
+	// Shut down server process group manager once the verification worker has been spawned
 	pgm := server.GetProcessGroupManager()
 	if pgm != nil {
+		testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+			gCount, _ := pgm.GetProcessGroupStats()
+			return gCount >= 1
+		})
 		if err := pgm.Shutdown("test shutdown"); err != nil {
 			t.Fatalf("pgm shutdown failed: %v", err)
 		}
-		// Wait for subprocesses to be unregistered
-		for i := 0; i < 100; i++ {
-			time.Sleep(100 * time.Millisecond)
-			status := pgm.GetStatus()
-			if status.SubprocessCount == 0 {
-				break
-			}
-		}
-		status := pgm.GetStatus()
-		if status.SubprocessCount != 0 {
-			t.Fatalf("expected 0 subprocesses after shutdown, got %d", status.SubprocessCount)
-		}
+		// Wait deterministically for subprocesses to be unregistered
+		testkit.Eventually(t, 10*time.Second, 20*time.Millisecond, func() bool {
+			return pgm.GetStatus().SubprocessCount == 0
+		})
 	}
 }

@@ -149,15 +149,24 @@ func TestMultiClient_SendResponseDoesNotUseForeignQueue(t *testing.T) {
 	processor := NewMessageProcessor(server, HandlerFunc(nil), NewDefaultTransport())
 	resp := NewResponse(42)
 	resp.Result = map[string]any{"ok": true}
-	if err := processor.sendResponse(resp, &MessageFormat{IsRawJSON: true}, ephemeralWriter, nil); err != nil {
+	written := make(chan struct{}, 1)
+	if err := processor.sendResponse(resp, &MessageFormat{IsRawJSON: true}, ephemeralWriter, func() {
+		select {
+		case written <- struct{}{}:
+		default:
+		}
+	}); err != nil {
 		t.Fatalf("sendResponse: %v", err)
 	}
-	// Allow per-writer queue to flush
-
-	time.Sleep(50 * time.Millisecond)
+	// Wait deterministically for the per-writer queue to flush the response.
+	select {
+	case <-written:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for ephemeral response write")
+	}
 	ephemeralQueue := server.queueForWriter(ephemeralWriter, nil)
 	if ephemeralQueue != nil {
-		ephemeralQueue.Abandon()
+		ephemeralQueue.Stop()
 	}
 
 	if ideBuf.Len() != 0 {
