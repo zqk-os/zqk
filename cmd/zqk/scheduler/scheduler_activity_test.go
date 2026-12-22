@@ -134,12 +134,11 @@ func TestLoadJobData_Success(t *testing.T) {
 	}
 
 	if actCtx.JobResult == nil || len(actCtx.JobResult.Objects) == 0 {
-		t.Skip("No scheduler jobs in storage (createTestSchedulerJob may have failed in this environment); skipping job/audit assertions")
+		t.Fatalf("expected scheduler jobs in storage after createTestSchedulerJob, got none")
 	}
 
-	// Verify audit events were loaded when present (CreateAuditEventWithBuilder may not persist in all test envs)
 	if actCtx.AuditResult == nil || len(actCtx.AuditResult.Objects) == 0 {
-		t.Skip("No audit events in storage (CreateAuditEventWithBuilder may not persist in this test environment); skipping audit event assertions")
+		t.Fatalf("expected audit events in storage after createTestAuditEventActivity, got none")
 	}
 
 	// Verify all events are scheduler job events
@@ -185,26 +184,23 @@ func TestBuildActivityEvents_IdentifiesStuckJobs(t *testing.T) {
 	allEvents, err := storageProvider.List(pkgctx.NewSystemContext(), secCtx, storageCtx, storagepkg.ListFilter{
 		Kind: "audit_event",
 	})
-	if err == nil {
-		t.Logf("Total audit events in storage: %d", len(allEvents.Objects))
-		for i, event := range allEvents.Objects {
-			fields := ExtractAuditEventFields(event)
-			t.Logf("Raw event %d: TargetKind=%s, EventType=%s, TargetID=%s", i, fields.TargetKind, fields.EventType, fields.TargetID)
-		}
-	} else {
-		t.Logf("Failed to query all events: %v", err)
+	if err != nil {
+		t.Fatalf("Failed to query all events: %v", err)
+	}
+	t.Logf("Total audit events in storage: %d", len(allEvents.Objects))
+	for i, event := range allEvents.Objects {
+		fields := ExtractAuditEventFields(event)
+		t.Logf("Raw event %d: TargetKind=%s, EventType=%s, TargetID=%s", i, fields.TargetKind, fields.EventType, fields.TargetID)
 	}
 
 	if len(allEvents.Objects) == 0 {
-		t.Skip("No audit events were created (CreateAuditEventWithBuilder may not persist in this test environment); skipping stuck-job assertions")
+		t.Fatalf("expected audit events in storage after createTestAuditEventActivity, got 0")
 	}
 	// The fixture requires:
 	// - jobStuck started (stuck candidate)
 	// - jobDone started and completed (non-stuck control)
 	// Match buildActivityEvents: same target_kind as scheduler_job (otherwise events are ignored downstream).
 	sk := getSchedulerJobKind()
-	// In some environments CreateAuditEventWithBuilder is best-effort and scheduler/system events may dominate.
-	// Skip instead of failing when required fixture events are not all visible.
 	var haveStuckStarted, haveDoneStarted, haveDoneCompleted bool
 	for _, event := range allEvents.Objects {
 		fields := ExtractAuditEventFields(event)
@@ -221,8 +217,8 @@ func TestBuildActivityEvents_IdentifiesStuckJobs(t *testing.T) {
 		}
 	}
 	if !haveStuckStarted || !haveDoneStarted || !haveDoneCompleted {
-		t.Skipf(
-			"incomplete activity fixture in storage; skipping stuck-job assertions (stuck started=%t, done started=%t, done completed=%t)",
+		t.Fatalf(
+			"incomplete activity fixture in storage (stuck started=%t, done started=%t, done completed=%t)",
 			haveStuckStarted, haveDoneStarted, haveDoneCompleted,
 		)
 	}
@@ -255,7 +251,7 @@ func TestBuildActivityEvents_IdentifiesStuckJobs(t *testing.T) {
 	}
 
 	if len(actCtx.AuditResult.Objects) == 0 {
-		t.Skip("No audit events were loaded (CreateAuditEventWithBuilder may not persist in this test environment); skipping stuck-job assertions")
+		t.Fatalf("expected audit events loaded by loadJobData, got 0")
 	}
 
 	// Build activity events

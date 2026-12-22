@@ -16,7 +16,7 @@ import (
 func TestCountAheadUpstream(t *testing.T) {
 	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not on PATH")
+		t.Fatalf("git binary required on PATH: %v", err)
 	}
 
 	remote := filepath.Join(t.TempDir(), "remote.git")
@@ -71,7 +71,7 @@ func TestCountAheadUpstream(t *testing.T) {
 func TestCountBehindOriginMainAndUpstream(t *testing.T) {
 	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not on PATH")
+		t.Fatalf("git binary required on PATH: %v", err)
 	}
 
 	remote := filepath.Join(t.TempDir(), "remote.git")
@@ -149,7 +149,7 @@ func TestCountBehindOriginMainAndUpstream(t *testing.T) {
 func TestFindCommitHashesByGrep(t *testing.T) {
 	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not on PATH")
+		t.Fatalf("git binary required on PATH: %v", err)
 	}
 
 	work := t.TempDir()
