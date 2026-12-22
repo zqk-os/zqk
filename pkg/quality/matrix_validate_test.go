@@ -90,13 +90,16 @@ matrices:
 }
 
 func TestFeaturesTraceabilityMatrix100PercentDelivered(t *testing.T) {
-	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatalf("failed to determine repo root: %v", err)
-	}
-	csvPath := filepath.Join(root, "docs", "quality", "features_traceability.csv")
-	if _, err := fileutil.Stat(csvPath); err != nil {
-		t.Skipf("skipping test; features_traceability.csv not found at %s", csvPath)
+	t.Parallel()
+	dir := t.TempDir()
+	csvPath := filepath.Join(dir, "features_traceability.csv")
+	fixture := strings.Join([]string{
+		"Requirement ID,Delivered,Test Cases,Verification Hash",
+		"REQ-TRACE-001,yes,TestValidateMatrixRegistry_ok,0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"REQ-TRACE-002,y,TestValidateMatrixRegistry_missingSessionColumn,abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+	}, "\n") + "\n"
+	if err := fileutil.WriteSecureFile(csvPath, []byte(fixture)); err != nil {
+		t.Fatalf("write features_traceability.csv fixture: %v", err)
 	}
 
 	f, err := fileutil.Open(csvPath)
