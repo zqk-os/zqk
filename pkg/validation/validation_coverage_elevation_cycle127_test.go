@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/objects"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -1480,7 +1479,9 @@ func TestCycle127_OutputWriter_PipelineAndBatching(t *testing.T) {
 		t.Errorf("unexpected error: %v", err)
 	}
 
-	time.Sleep(20 * time.Millisecond)
+	require.Eventually(t, func() bool {
+		return queue.Size() == 0
+	}, 2*time.Second, 5*time.Millisecond, "output queue did not drain before stop")
 	err := writer.Stop()
 	require.NoError(t, err)
 	assert.Contains(t, memBuf.String(), "item1")
@@ -1506,11 +1507,11 @@ func TestCycle127_AsyncValidator_DrainAndHex(t *testing.T) {
 	// Test Drain with active worker transition
 	av.activeWorkers.Store(1)
 	av.wg.Add(1)
-	goroutinelabels.NewGoroutine("test_drain_worker", "simulating worker completion").StartSimple(func() {
-		time.Sleep(10 * time.Millisecond)
+	drainTimer := time.AfterFunc(10*time.Millisecond, func() {
 		av.activeWorkers.Store(0)
 		av.wg.Done()
 	})
+	defer drainTimer.Stop()
 
 	err := av.Drain(context.Background())
 	require.NoError(t, err)

@@ -55,7 +55,7 @@ func TestExtended_AuditAggregationSession_DeepCoverage(t *testing.T) {
 
 	// 1. Phases
 	session.startPhase("init")
-	time.Sleep(2 * time.Millisecond)
+	session.phaseStart = time.Now().Add(-20 * time.Millisecond)
 	session.endPhase("init")
 	if session.phaseDurations["init"] <= 0 {
 		t.Errorf("expected phaseDuration to be positive")

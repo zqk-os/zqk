@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -201,8 +202,8 @@ func TestAsyncValidator_HashRegistryContention(t *testing.T) {
 		}
 		_ = loadData // Use the data
 
-		// Simulate some work
-		time.Sleep(1 * time.Millisecond) // Small delay to increase contention
+		// Yield to increase goroutine scheduling contention
+		runtime.Gosched()
 
 		// Simulate registry.Save() - multiple goroutines doing this concurrently
 		// This acquires a lock, does file I/O, and calls file.Sync() which can block!

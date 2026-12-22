@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -302,14 +303,16 @@ func TestJobTriggerQueue_EmptyQueue_DoesNotModifyDisk(t *testing.T) {
 	}
 
 	queueFile := filepath.Join(tmpDir, paths.ProjectDataDir, TriggerQueueDir, TriggerQueueFile)
+	// Backdate queue file mtime deterministically so any rewrite would produce a strictly newer mtime
+	past := time.Now().Add(-5 * time.Second).Truncate(time.Second)
+	if err := fileutil.Chtimes(queueFile, past, past); err != nil {
+		t.Fatalf("Failed to backdate queue file mtime: %v", err)
+	}
 	fiBefore, err := fileutil.Stat(queueFile)
 	if err != nil {
 		t.Fatalf("Expected queue file to exist: %v", err)
 	}
 	modTimeBefore := fiBefore.ModTime()
-
-	// Small pause to ensure filesystem mtime would advance if modified
-	time.Sleep(20 * time.Millisecond)
 
 	// 2. Subsequent DequeueTriggerRequests on empty queue should NOT modify file or mtime
 	for i := 0; i < 5; i++ {
@@ -543,7 +546,7 @@ func TestJobTriggerQueue_ConcurrentEnqueueAndDequeue(t *testing.T) {
 				if err := queue.EnqueueTriggerRequest(jobID); err != nil {
 					t.Errorf("EnqueueTriggerRequest failed: %v", err)
 				}
-				time.Sleep(2 * time.Millisecond)
+				runtime.Gosched()
 			}
 		})
 	}
@@ -577,7 +580,7 @@ func TestJobTriggerQueue_ConcurrentEnqueueAndDequeue(t *testing.T) {
 					}
 					dequeuedMu.Unlock()
 				}
-				time.Sleep(5 * time.Millisecond)
+				runtime.Gosched()
 			}
 		}
 	})

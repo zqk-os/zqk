@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -95,13 +96,10 @@ func TestAsyncValidator_ShouldEnqueue(t *testing.T) {
 	// Enqueue and validate to populate cache
 	validator.Enqueue("TEST-001", "test_object", testFile, 1)
 
-	// Wait for validation to complete
-	time.Sleep(500 * time.Millisecond)
-
-	// Second check - should not need validation (in cache)
-	if validator.ShouldEnqueue("TEST-001", "test_object", testFile) {
-		t.Error("Expected ShouldEnqueue to return false for cached object")
-	}
+	// Wait deterministically for validation to populate cache
+	require.Eventually(t, func() bool {
+		return !validator.ShouldEnqueue("TEST-001", "test_object", testFile)
+	}, 3*time.Second, 10*time.Millisecond, "Expected ShouldEnqueue to return false for cached object")
 }
 
 // TestAsyncValidator_EnqueueBatchOptimization tests batch enqueue optimization
@@ -144,16 +142,11 @@ func TestAsyncValidator_EnqueueBatchOptimization(t *testing.T) {
 	// Enqueue batch
 	validator.EnqueueBatch(tasks)
 
-	// Wait for processing
-	time.Sleep(1 * time.Second)
-
-	// Verify queue size decreased (tasks are being processed)
-	// Note: Queue might not be empty yet if workers are still processing
-	queueSize := validator.priorityQueue.Size()
+	// Wait deterministically for queue processing to make progress
 	const expectedBatchSize = 10
-	if queueSize > expectedBatchSize {
-		t.Errorf("Expected queue size <= %d after batch enqueue, got %d", expectedBatchSize, queueSize)
-	}
+	require.Eventually(t, func() bool {
+		return validator.priorityQueue.Size() < expectedBatchSize
+	}, 3*time.Second, 10*time.Millisecond, "Expected queue size to decrease after batch enqueue")
 }
 
 // TestAsyncValidator_BatchEnqueueOptimization tests that batch enqueue reduces lock contention
@@ -221,6 +214,8 @@ func TestAsyncValidator_BatchEnqueueOptimization(t *testing.T) {
 		// The real benefit is for large batches (100+ items)
 	}
 
-	// Wait for processing
-	time.Sleep(2 * time.Second)
+	// Wait deterministically for batch processing to begin draining
+	require.Eventually(t, func() bool {
+		return validator.priorityQueue.Size() < batchSize
+	}, 3*time.Second, 10*time.Millisecond, "Expected validator workers to process enqueued batch")
 }

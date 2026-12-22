@@ -167,8 +167,8 @@ func TestValidationMetrics_Finalize(t *testing.T) {
 	metrics.IncrementValidated()
 	metrics.IncrementValidated()
 
-	// Wait a bit to ensure duration
-	time.Sleep(10 * time.Millisecond)
+	// Backdate StartTime deterministically so Finalize computes a non-zero duration
+	metrics.StartTime = time.Now().Add(-100 * time.Millisecond)
 
 	// Finalize
 	metrics.Finalize()

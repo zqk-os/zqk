@@ -21,12 +21,19 @@ func TestCRIT9039_CoordinationChannel_PublishAndWatch(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	watchReady := make(chan struct{})
+	cc.(*CoordinationChannel).onWatchReady = func() { close(watchReady) }
+
 	errCh := make(chan error, 1)
 	goroutinelabels.NewGoroutine("scheduler_test", "watch coordination events").StartSimple(func() {
 		errCh <- cc.WatchEvents(ctx)
 	})
-	// Give watcher time to open file and seek to end before publishing.
-	time.Sleep(50 * time.Millisecond)
+	// Wait deterministically for watcher to open file, seek to end, and arm fsnotify before publishing.
+	select {
+	case <-watchReady:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for coordination watcher to arm")
+	}
 
 	want := Event{
 		Type:        "job_execution_started",
