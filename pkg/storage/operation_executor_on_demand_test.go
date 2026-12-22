@@ -111,7 +111,6 @@ func TestOperationExecutor_CoordinatorIntegration(t *testing.T) {
 		failedCount int,
 		duration time.Duration,
 	) {
-		callbackWaiter.Invoke()
 		eventCollector.Add(struct {
 			operationType  string
 			status         string
@@ -125,6 +124,7 @@ func TestOperationExecutor_CoordinatorIntegration(t *testing.T) {
 			processedCount: processedCount,
 			failedCount:    failedCount,
 		})
+		callbackWaiter.Invoke()
 	})
 	defer storage.SetOperationExecutorEventCallback(nil)
 

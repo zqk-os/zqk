@@ -26,9 +26,6 @@ func TestCoordinatorOperationCallback_OnStart(t *testing.T) {
 	callback.OnStart("test-op-001", map[string]any{
 		"test_key": "test_value",
 	})
-
-	// Wait a bit for async goroutine to complete
-	time.Sleep(100 * time.Millisecond)
 }
 
 // TestCoordinatorOperationCallback_OnProgress tests that OnProgress emits events correctly
@@ -47,9 +44,6 @@ func TestCoordinatorOperationCallback_OnProgress(t *testing.T) {
 
 	// Call OnProgress - should not panic
 	callback.OnProgress("test-op-001", 50, 100, "Halfway done")
-
-	// Wait a bit for async goroutine to complete
-	time.Sleep(100 * time.Millisecond)
 }
 
 // TestCoordinatorOperationCallback_OnComplete tests that OnComplete emits events correctly
@@ -68,9 +62,6 @@ func TestCoordinatorOperationCallback_OnComplete(t *testing.T) {
 
 	// Call OnComplete - should not panic
 	callback.OnComplete("test-op-001", map[string]any{"result": "success"}, 5*time.Second)
-
-	// Wait a bit for async goroutine to complete
-	time.Sleep(100 * time.Millisecond)
 }
 
 // TestCoordinatorOperationCallback_OnError tests that OnError emits events correctly
@@ -89,9 +80,6 @@ func TestCoordinatorOperationCallback_OnError(t *testing.T) {
 
 	// Call OnError - should not panic
 	callback.OnError("test-op-001", errors.New("test error"))
-
-	// Wait a bit for async goroutine to complete
-	time.Sleep(100 * time.Millisecond)
 }
 
 // TestCoordinatorOperationCallback_OnCancel tests that OnCancel emits events correctly
@@ -110,9 +98,6 @@ func TestCoordinatorOperationCallback_OnCancel(t *testing.T) {
 
 	// Call OnCancel - should not panic
 	callback.OnCancel("test-op-001", "user cancelled")
-
-	// Wait a bit for async goroutine to complete
-	time.Sleep(100 * time.Millisecond)
 }
 
 // TestCoordinatorOperationCallback_NoStorageProvider tests graceful handling when storage is nil

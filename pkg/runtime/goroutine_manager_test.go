@@ -207,11 +207,6 @@ func TestGoroutineManager_Shutdown(t *testing.T) {
 	// This ensures cleanup operations complete even after gm.shutdownCtx is cancelled
 	shutdownErr := manager.Shutdown()
 
-	// Give goroutines time to process cancellation and exit
-	// Stop() cancels the context, which should unblock <-ctx.Done() in the test goroutines
-	// PostCleanup will then update the status using context-agnostic lock acquisition
-	time.Sleep(500 * time.Millisecond)
-
 	// Shutdown may return an error if timeout occurs, but that's OK for this test
 	if shutdownErr != nil {
 		t.Logf("Shutdown returned error (may be expected): %v", shutdownErr)
@@ -285,8 +280,17 @@ func TestGoroutineManager_ErrorHandling(t *testing.T) {
 		t.Fatalf("Failed to start goroutine: %v", err)
 	}
 
-	// Wait for error
-	time.Sleep(100 * time.Millisecond)
+	// Wait deterministically for error to be tracked
+	waitForCondition(t, 2*time.Second, func() bool {
+		tr, gerr := manager.GetGoroutine(id)
+		if gerr != nil {
+			return false
+		}
+		tr.Mu().RLock()
+		status := tr.Status
+		tr.Mu().RUnlock()
+		return status == StatusError && manager.TotalErrors() == 1
+	}, "error goroutine status and TotalErrors update")
 
 	// Verify error is tracked
 	tracked, err := manager.GetGoroutine(id)
@@ -322,7 +326,8 @@ func TestGoroutineManager_ResourceCleanup(t *testing.T) {
 	mockCoord := &MockCoordinator{}
 	manager := NewGoroutineManager(pkgctx.NewSystemContext(), mockCoord)
 
-	cleanupCalled := false
+	cleanupDone := make(chan struct{})
+	var cleanupOnce sync.Once
 
 	// Start goroutine with resource
 	id, _, err := manager.Start(GoroutineConfig{
@@ -335,7 +340,7 @@ func TestGoroutineManager_ResourceCleanup(t *testing.T) {
 				ID:          "test_ticker",
 				Description: "Test ticker",
 				CleanupFunc: func() error {
-					cleanupCalled = true
+					cleanupOnce.Do(func() { close(cleanupDone) })
 					return nil
 				},
 			},
@@ -352,10 +357,10 @@ func TestGoroutineManager_ResourceCleanup(t *testing.T) {
 	// Stop goroutine
 	_ = manager.Stop(id)
 
-	// Wait for cleanup
-	time.Sleep(100 * time.Millisecond)
-
-	if !cleanupCalled {
+	// Wait deterministically for cleanup
+	select {
+	case <-cleanupDone:
+	case <-time.After(2 * time.Second):
 		t.Error("Expected resource cleanup to be called")
 	}
 }

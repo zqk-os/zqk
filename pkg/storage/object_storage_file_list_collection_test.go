@@ -24,15 +24,16 @@ func TestUsesBucketedStorage_RechecksWhenDirChanges(t *testing.T) {
 		t.Fatalf("expected false before subdirs exist")
 	}
 
-	// Ensure mtime changes reliably on fast filesystems by sleeping a tick.
-	time.Sleep(2 * time.Millisecond)
-
 	// Seed bucket list cache; it must be invalidated when kindDir changes.
 	f.bucketListCache.Store(kindDir, []string{"old"})
 
-	// Introduce a bucket subdir after the initial cache decision.
+	// Introduce a bucket subdir after the initial cache decision and advance kindDir mtime explicitly.
 	if err := fileutil.EnsureDir(filepath.Join(kindDir, "a")); err != nil {
 		t.Fatalf("mkdir bucket: %v", err)
+	}
+	future := time.Now().Add(2 * time.Second)
+	if err := fileutil.Chtimes(kindDir, future, future); err != nil {
+		t.Fatalf("chtimes: %v", err)
 	}
 
 	// Should now return true (must not stick on cached false).

@@ -162,8 +162,10 @@ func TestHolonSupervisor_NegativeRegistration(t *testing.T) {
 
 func TestHolonSupervisor_PanicRecovery(t *testing.T) {
 	sup := NewHolonSupervisor(nilContext)
+	panicTriggered := make(chan struct{})
 	panicky := newMockHolon("panicky-holon", "amygdala")
 	panicky.startFn = func(ctx context.Context) error {
+		close(panicTriggered)
 		panic("simulated fatal holon panic")
 	}
 
@@ -175,8 +177,12 @@ func TestHolonSupervisor_PanicRecovery(t *testing.T) {
 		t.Fatalf("start failed: %v", err)
 	}
 
-	// Wait for panic handler to execute and cleanup cancelFns
-	time.Sleep(100 * time.Millisecond)
+	// Wait deterministically for the panicking holon goroutine to execute before shutdown.
+	select {
+	case <-panicTriggered:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for panicky holon to start")
+	}
 
 	// Supervisor shutdown must succeed cleanly with zero hangs
 	if err := sup.Shutdown(2 * time.Second); err != nil {

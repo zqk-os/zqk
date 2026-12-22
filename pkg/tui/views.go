@@ -842,21 +842,7 @@ func formatSymbolCounters(counts map[string]int) string {
 }
 
 func generateSparkline(count int) string {
-	bars := []rune{' ', '▂', '▃', '▄', '▅', '▆', '▇', '█'}
-	if count == 0 {
-		return "[        ]"
-	}
-	var b strings.Builder
-	b.WriteRune('[')
-	for i := 0; i < 8; i++ {
-		idx := (count * (i + 1)) / 8
-		if idx >= len(bars) {
-			idx = len(bars) - 1
-		}
-		b.WriteRune(bars[idx])
-	}
-	b.WriteRune(']')
-	return b.String()
+	return strutil.GenerateSparkline(count)
 }
 
 func formatDurationMs(ms float64) string {

@@ -573,100 +573,35 @@ func isSupportedCapability(capName string) bool {
 }
 
 func isHexString(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		isDigit := c >= '0' && c <= '9'
-		isLowerHex := c >= 'a' && c <= 'f'
-		isUpperHex := c >= 'A' && c <= 'F'
-		if !isDigit && !isLowerHex && !isUpperHex {
-			return false
-		}
-	}
-	return true
+	return strutil.IsHexDigits(s)
 }
 
 func containsFold(list []string, want string) bool {
-	w := strings.ToLower(strings.TrimSpace(want))
-	for _, item := range list {
-		if strings.ToLower(strings.TrimSpace(item)) == w {
-			return true
-		}
-	}
-	return false
+	return strutil.ContainsFold(list, want)
 }
 
 func stringArg(args map[string]any, key string) string {
-	if args == nil {
-		return emptyStr
-	}
-	v, ok := args[key]
-	if !ok || v == nil {
-		return emptyStr
-	}
-	switch t := v.(type) {
-	case string:
-		return strings.TrimSpace(t)
-	default:
-		return strings.TrimSpace(fmt.Sprint(t))
-	}
+	return strutil.StringFromMap(args, key)
 }
 
 func boolArg(args map[string]any, key string) bool {
-	if args == nil {
-		return false
-	}
-	v, ok := args[key]
-	return strutil.BoolFromAny(v, ok)
+	return strutil.BoolFromMap(args, key)
 }
 
 func boolConstraint(constraints map[string]any, key string) bool {
-	return boolArg(constraints, key)
+	return strutil.BoolFromMap(constraints, key)
 }
 
 func stringSliceArg(args map[string]any, key string) []string {
-	if args == nil {
-		return nil
-	}
-	return toStringSlice(args[key])
+	return strutil.StringSliceFromMap(args, key)
 }
 
 func stringSliceConstraint(constraints map[string]any, key string) []string {
-	if constraints == nil {
-		return nil
-	}
-	return toStringSlice(constraints[key])
+	return strutil.StringSliceFromMap(constraints, key)
 }
 
 func toStringSlice(raw any) []string {
-	if raw == nil {
-		return nil
-	}
-	switch t := raw.(type) {
-	case []string:
-		out := make([]string, 0, len(t))
-		for _, s := range t {
-			if trimmed := strings.TrimSpace(s); trimmed != emptyStr {
-				out = append(out, trimmed)
-			}
-		}
-		return out
-	case []any:
-		out := make([]string, 0, len(t))
-		for _, elem := range t {
-			s := strings.TrimSpace(fmt.Sprint(elem))
-			if s != emptyStr && s != "<nil>" {
-				out = append(out, s)
-			}
-		}
-		return out
-	case string:
-		if trimmed := strings.TrimSpace(t); trimmed != emptyStr {
-			return []string{trimmed}
-		}
-		return nil
-	default:
-		return nil
-	}
+	return strutil.StringSliceFromAny(raw)
 }
 
 func stringMapArg(args map[string]any, key string) map[string]string {

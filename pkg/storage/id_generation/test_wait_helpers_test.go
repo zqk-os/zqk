@@ -11,17 +11,28 @@ import (
 // (storage imports id_generation — would cycle).
 
 func waitForConditionWithTimeout(ctx context.Context, cond func() bool, timeout, interval time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	if interval <= 0 {
+		interval = time.Millisecond
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
 		if ctx.Err() != nil {
 			return false
 		}
 		if cond() {
 			return true
 		}
-		time.Sleep(interval)
+		select {
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+			return false
+		case <-ticker.C:
+		}
 	}
-	return false
 }
 
 type testCallbackWaiter struct {

@@ -406,12 +406,16 @@ func (rtw *SizeBasedRollingWriter) rotateLocked() error {
 	return nil
 }
 
+func splitRollingBasePath(basePath string) (dir, nameWithoutExt, ext string) {
+	dir = filepath.Dir(basePath)
+	baseName := filepath.Base(basePath)
+	ext = filepath.Ext(baseName)
+	return dir, strings.TrimSuffix(baseName, ext), ext
+}
+
 // getRotatedPath generates a path for a rotated file
 func (rtw *SizeBasedRollingWriter) getRotatedPath(rotationNum int) string {
-	dir := filepath.Dir(rtw.basePath)
-	baseName := filepath.Base(rtw.basePath)
-	ext := filepath.Ext(baseName)
-	nameWithoutExt := strings.TrimSuffix(baseName, ext)
+	dir, nameWithoutExt, ext := splitRollingBasePath(rtw.basePath)
 
 	// Format: <name>-<timestamp>-<rotation>.ext
 	timestamp := zqktime.NowLayoutUTC(zqktime.LayoutLogRotateStamp)
@@ -420,10 +424,7 @@ func (rtw *SizeBasedRollingWriter) getRotatedPath(rotationNum int) string {
 
 // cleanupOldFilesLocked removes old rotated files beyond maxFiles limit (must be called with mu held)
 func (rtw *SizeBasedRollingWriter) cleanupOldFilesLocked() error {
-	dir := filepath.Dir(rtw.basePath)
-	baseName := filepath.Base(rtw.basePath)
-	ext := filepath.Ext(baseName)
-	nameWithoutExt := strings.TrimSuffix(baseName, ext)
+	dir, nameWithoutExt, ext := splitRollingBasePath(rtw.basePath)
 
 	// Pattern: <name>-<timestamp>-<rotation>.ext
 	pattern := nameWithoutExt + "-*-*" + ext

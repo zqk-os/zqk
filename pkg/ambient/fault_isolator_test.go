@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 // TestFaultIsolator_StaticFloorInvariants verifies structural invariants,
@@ -309,13 +310,10 @@ func TestFaultIsolator_OperationalDynamicProof(t *testing.T) {
 			t.Fatalf("expected ErrCircuitOpen during cool-off, got: %v", err)
 		}
 
-		// Wait for cool-off duration to expire
-		time.Sleep(60 * time.Millisecond)
-
-		// State() should now indicate StateHalfOpen
-		if state := iso.State(); state != StateHalfOpen {
-			t.Fatalf("expected transition to StateHalfOpen after cool-off, got: %v", state)
-		}
+		// Wait deterministically for cool-off duration to expire and transition to StateHalfOpen.
+		testkit.Eventually(t, time.Second, 5*time.Millisecond, func() bool {
+			return iso.State() == StateHalfOpen
+		})
 
 		// Probe 1 allowed
 		if err := iso.Allow(); err != nil {
@@ -435,8 +433,7 @@ func TestFaultIsolator_NegativeBoundaries(t *testing.T) {
 		}
 
 		const numWorkers = 60
-		const duration = 1200 * time.Millisecond
-		stopCh := make(chan struct{})
+		const iterationsPerWorker = 400
 
 		var wg sync.WaitGroup
 		var totalAllowed int64
@@ -449,15 +446,7 @@ func TestFaultIsolator_NegativeBoundaries(t *testing.T) {
 			workerID := i
 			goroutinelabels.NewGoroutine("test_fault_isolator_worker", "concurrent race freedom test").StartSimple(func() {
 				defer wg.Done()
-				iteration := 0
-				for {
-					select {
-					case <-stopCh:
-						return
-					default:
-					}
-
-					iteration++
+				for iteration := 1; iteration <= iterationsPerWorker; iteration++ {
 					allowErr := iso.Allow()
 					if allowErr == nil {
 						atomic.AddInt64(&totalAllowed, 1)
@@ -481,13 +470,12 @@ func TestFaultIsolator_NegativeBoundaries(t *testing.T) {
 						_ = iso.ActiveProbes()
 						_ = iso.ConsecutiveSuccesses()
 						_ = iso.Config()
+						runtime.Gosched()
 					}
 				}
 			})
 		}
 
-		time.Sleep(duration)
-		close(stopCh)
 		wg.Wait()
 
 		if atomic.LoadInt64(&totalAllowed) == 0 {

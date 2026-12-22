@@ -7,7 +7,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 )
 
-const emptyValue = ""
+const (
+	emptyValue = ""
+	// DefaultMaxRecords is the default ring-buffer capacity for InMemoryRecorder
+	// to guarantee bounded memory usage in long-running daemons and servers.
+	DefaultMaxRecords = 4096
+)
 
 // Recorder is a factory-based metrics recorder that handles its own registration
 // and enabled/disabled state. This provides a flexible, decoupled metrics API.
@@ -154,18 +159,33 @@ func GetNoOpRecorder() Recorder {
 	return &noOpRecorder{}
 }
 
-// InMemoryRecorder records metrics in memory for inspection, testing, and telemetry pipelines
+// InMemoryRecorder records metrics in memory for inspection, testing, and telemetry pipelines.
+// When maxRecords > 0, it operates as a bounded ring buffer that evicts the oldest record
+// once capacity is reached so memory usage remains strictly O(maxRecords).
 type InMemoryRecorder struct {
-	mu      sync.RWMutex
-	records []Data
-	enabled bool
+	mu           sync.RWMutex
+	records      []Data
+	enabled      bool
+	maxRecords   int
+	head         int
+	droppedCount int64
 }
 
-// NewInMemoryRecorder creates a thread-safe in-memory metric recorder
+// NewInMemoryRecorder creates a thread-safe in-memory metric recorder bounded to DefaultMaxRecords.
 func NewInMemoryRecorder(enabled bool) *InMemoryRecorder {
+	return NewBoundedInMemoryRecorder(enabled, DefaultMaxRecords)
+}
+
+// NewBoundedInMemoryRecorder creates a thread-safe in-memory metric recorder with an explicit
+// ring-buffer capacity. Non-positive maxRecords defaults to DefaultMaxRecords.
+func NewBoundedInMemoryRecorder(enabled bool, maxRecords int) *InMemoryRecorder {
+	if maxRecords <= 0 {
+		maxRecords = DefaultMaxRecords
+	}
 	return &InMemoryRecorder{
-		records: make([]Data, 0),
-		enabled: enabled,
+		records:    make([]Data, 0),
+		enabled:    enabled,
+		maxRecords: maxRecords,
 	}
 }
 
@@ -179,6 +199,20 @@ func (r *InMemoryRecorder) SetEnabled(enabled bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.enabled = enabled
+}
+
+// MaxRecords returns the configured ring-buffer capacity (0 if unbounded).
+func (r *InMemoryRecorder) MaxRecords() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.maxRecords
+}
+
+// DroppedCount returns the number of oldest records evicted due to ring-buffer capacity limits.
+func (r *InMemoryRecorder) DroppedCount() int64 {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.droppedCount
 }
 
 func (r *InMemoryRecorder) Record(operation string, builder Builder) error {
@@ -197,15 +231,54 @@ func (r *InMemoryRecorder) Record(operation string, builder Builder) error {
 	if data.Operation == "" && operation != "" {
 		data.Operation = operation
 	}
+	if r.maxRecords > 0 && len(r.records) >= r.maxRecords {
+		r.records[r.head] = data
+		r.head = (r.head + 1) % r.maxRecords
+		r.droppedCount++
+		return nil
+	}
 	r.records = append(r.records, data)
 	return nil
+}
+
+func cloneData(src Data) Data {
+	dst := src
+	if src.Tags != nil {
+		dst.Tags = make([]string, len(src.Tags))
+		copy(dst.Tags, src.Tags)
+	}
+	if src.Fields != nil {
+		dst.Fields = make(map[string]any, len(src.Fields))
+		for k, v := range src.Fields {
+			dst.Fields[k] = v
+		}
+	}
+	return dst
 }
 
 func (r *InMemoryRecorder) Records() []Data {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	out := make([]Data, len(r.records))
-	copy(out, r.records)
+	n := len(r.records)
+	out := make([]Data, n)
+	if n == 0 {
+		return out
+	}
+	if r.head == 0 {
+		for i := 0; i < n; i++ {
+			out[i] = cloneData(r.records[i])
+		}
+		return out
+	}
+	idx := 0
+	for i := r.head; i < n; i++ {
+		out[idx] = cloneData(r.records[i])
+		idx++
+	}
+	for i := 0; i < r.head; i++ {
+		out[idx] = cloneData(r.records[i])
+		idx++
+	}
 	return out
 }
 
@@ -214,6 +287,8 @@ func (r *InMemoryRecorder) Clear() {
 	defer r.mu.Unlock()
 	clear(r.records)
 	r.records = r.records[:0]
+	r.head = 0
+	r.droppedCount = 0
 }
 
 // Factory creates and registers metric recorders
@@ -260,13 +335,19 @@ func (f *defaultFactory) CreateRecorder(component string) Recorder {
 	return rec
 }
 
-func (f *defaultFactory) RegisterRecorder(component string, recorder Recorder) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.recorders == nil {
-		f.recorders = make(map[string]Recorder)
+func withRecorderMapLock(mu *sync.RWMutex, recorders *map[string]Recorder, fn func()) {
+	mu.Lock()
+	defer mu.Unlock()
+	if *recorders == nil {
+		*recorders = make(map[string]Recorder)
 	}
-	f.recorders[component] = recorder
+	fn()
+}
+
+func (f *defaultFactory) RegisterRecorder(component string, recorder Recorder) {
+	withRecorderMapLock(&f.mu, &f.recorders, func() {
+		f.recorders[component] = recorder
+	})
 }
 
 func (f *defaultFactory) GetRecorder(component string) Recorder {
