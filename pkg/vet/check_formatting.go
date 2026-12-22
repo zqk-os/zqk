@@ -16,6 +16,10 @@ const CheckIDFormatting = "hygiene/formatting"
 // CheckGoFormatting scans Go source files for compliance with standard gofmt formatting.
 // Any Go source file exhibiting formatting drift reports a SeverityError finding.
 func CheckGoFormatting(projectRoot string, files []string, cfg *GatesConfig) ([]Finding, error) {
+	return checkGoFormattingWithCache(projectRoot, files, cfg, nil)
+}
+
+func checkGoFormattingWithCache(projectRoot string, files []string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
 	if cfg == nil {
 		cfg = DefaultConfig()
 	}
@@ -23,7 +27,7 @@ func CheckGoFormatting(projectRoot string, files []string, cfg *GatesConfig) ([]
 
 	if len(files) == 0 {
 		var err error
-		files, err = collectGoFiles(projectRoot, cfg.Hygiene.GoScanDirs)
+		files, err = cachedCollectGoFiles(projectRoot, cfg.Hygiene.GoScanDirs, cache)
 		if err != nil {
 			return nil, err
 		}
@@ -48,12 +52,7 @@ func CheckGoFormatting(projectRoot string, files []string, cfg *GatesConfig) ([]
 			continue
 		}
 
-		abs := rel
-		if !filepath.IsAbs(rel) {
-			abs = filepath.Join(projectRoot, rel)
-		}
-
-		src, err := fileutil.ReadFile(abs)
+		src, err := cachedReadFile(projectRoot, rel, cache)
 		if err != nil {
 			if fileutil.IsNotExist(err) {
 				continue
