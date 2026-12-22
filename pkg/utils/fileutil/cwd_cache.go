@@ -8,6 +8,9 @@ import (
 // cwdCache keeps the working directory for the life of the process. Each lookup
 // checks the identity of "." so a directory change made outside Chdir, such as
 // os.Chdir or testing.T.Chdir, is observed and the cached path is refreshed.
+// The cached path is also checked against ".", because a removed directory's
+// inode can be reused by a directory at another path, and a renamed directory
+// keeps its inode while its path changes.
 type cwdCacheState struct {
 	mu      sync.Mutex
 	path    string
@@ -26,7 +29,12 @@ func Getwd() (string, error) {
 	defer processCwd.mu.Unlock()
 
 	if statErr == nil && processCwd.valid && processCwd.dirInfo != nil && os.SameFile(processCwd.dirInfo, current) {
-		return processCwd.path, nil
+		// The saved identity can match "." after the inode is reused or the
+		// directory is renamed. Reuse the path only while that path still
+		// names the current directory.
+		if cachedInfo, cachedErr := os.Stat(processCwd.path); cachedErr == nil && os.SameFile(cachedInfo, current) {
+			return processCwd.path, nil
+		}
 	}
 
 	wd, err := os.Getwd()
