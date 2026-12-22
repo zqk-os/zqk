@@ -18,13 +18,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/vendorregistry"
 )
 
 const (
 	// UsageVendorClaudeCode identifies Claude Code JSONL host transcripts.
-	UsageVendorClaudeCode = "claude_code"
+	UsageVendorClaudeCode = vendorregistry.VendorClaudeCode
 	// UsageVendorCursor identifies Cursor host hook attributions.
-	UsageVendorCursor = "cursor"
+	UsageVendorCursor = vendorregistry.VendorCursor
 
 	// UsageScopeMain identifies usage records originating from a host's main session transcript.
 	UsageScopeMain = "main"
@@ -214,14 +215,14 @@ func ExtractKernelAttributionFromText(text string) SubagentAttributionRecord {
 
 // NormalizeUsageVendor canonicalizes a --vendor flag value for usage ingestion.
 func NormalizeUsageVendor(raw string) (string, error) {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "claude_code", "claude-code", "claude":
-		return UsageVendorClaudeCode, nil
-	case "":
+	norm := vendorregistry.Normalize(raw)
+	if norm == "" {
 		return "", errfmt.Errorf("--vendor is required (supported: %s)", UsageVendorClaudeCode)
-	default:
-		return "", errfmt.Errorf("unsupported --vendor %q (supported: %s)", raw, UsageVendorClaudeCode)
 	}
+	if vendorregistry.SupportsUsageIngest(norm) {
+		return norm, nil
+	}
+	return "", errfmt.Errorf("unsupported --vendor %q (supported: %s)", raw, UsageVendorClaudeCode)
 }
 
 // ResolveClaudeCodeProjectTranscriptDir resolves Claude Code's per-project JSONL transcript directory

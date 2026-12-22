@@ -7,45 +7,35 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/vendorregistry"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 // Prompt host identifiers controlling how agent briefings are tailored to the executing host.
 const (
 	HostAuto        = ""
-	HostClaudeCode  = "claude_code"
-	HostAntigravity = "antigravity"
-	HostCursor      = "cursor"
-	HostGeneric     = "generic"
+	HostClaudeCode  = vendorregistry.VendorClaudeCode
+	HostAntigravity = vendorregistry.VendorAntigravity
+	HostCursor      = vendorregistry.VendorCursor
+	HostGeneric     = vendorregistry.VendorGeneric
 )
 
 // NormalizePromptHost canonicalizes a user-supplied host flag value.
 func NormalizePromptHost(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "":
+	norm := vendorregistry.Normalize(raw)
+	if norm == "" {
 		return HostAuto
-	case "claude_code", "claude-code", "claude":
-		return HostClaudeCode
-	case "antigravity", "agent":
-		return HostAntigravity
-	case "cursor":
-		return HostCursor
-	case "generic":
-		return HostGeneric
-	default:
-		return strings.ToLower(strings.TrimSpace(raw))
 	}
+	return norm
 }
 
 // ValidatePromptHost returns an error if explicitHost is non-empty and not a supported host.
 func ValidatePromptHost(explicitHost string) error {
 	norm := NormalizePromptHost(explicitHost)
-	switch norm {
-	case HostAuto, HostClaudeCode, HostAntigravity, HostCursor, HostGeneric:
+	if norm == HostAuto || vendorregistry.SupportsPromptProfile(norm) {
 		return nil
-	default:
-		return errfmt.Errorf("unsupported --host %q: expected one of claude_code, antigravity, cursor, generic", explicitHost)
 	}
+	return errfmt.Errorf("unsupported --host %q: expected one of claude_code, antigravity, cursor, generic", explicitHost)
 }
 
 // ResolvePromptHost determines the effective prompt host from an explicit flag value,
@@ -81,25 +71,42 @@ func isClaudeCodeEnv() bool {
 	if zqkenv.IsInTest() && strings.TrimSpace(os.Getenv("ZQK_TEST_ALLOW_HOST_ENV")) == "" {
 		return false
 	}
-	return strings.TrimSpace(os.Getenv("CLAUDECODE")) != "" ||
-		strings.TrimSpace(os.Getenv("CLAUDE_CODE_ENTRYPOINT")) != ""
+	desc, ok := vendorregistry.Lookup(HostClaudeCode)
+	if !ok {
+		return false
+	}
+	for _, envKey := range desc.EnvMarkers {
+		if strings.TrimSpace(os.Getenv(envKey)) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func hasClaudeCodeProjectMarkerOnly(projectRoot string) bool {
-	if !fileutil.Exists(filepath.Join(projectRoot, ".mcp.json")) {
+	claudeDesc, ok := vendorregistry.Lookup(HostClaudeCode)
+	if !ok || len(claudeDesc.ProjectMarkers) == 0 {
 		return false
 	}
-	antigravityOrCursorMarkers := []string{
-		".agent",
-		"ANTIGRAVITY.md",
-		".cursor",
-		".cursorrules",
-		".ide",
-		".iderules",
-	}
-	for _, rel := range antigravityOrCursorMarkers {
+	hasClaudeMarker := false
+	for _, rel := range claudeDesc.ProjectMarkers {
 		if fileutil.Exists(filepath.Join(projectRoot, filepath.FromSlash(rel))) {
-			return false
+			hasClaudeMarker = true
+			break
+		}
+	}
+	if !hasClaudeMarker {
+		return false
+	}
+	for _, otherHost := range []string{HostAntigravity, HostCursor} {
+		desc, found := vendorregistry.Lookup(otherHost)
+		if !found {
+			continue
+		}
+		for _, rel := range desc.ProjectMarkers {
+			if fileutil.Exists(filepath.Join(projectRoot, filepath.FromSlash(rel))) {
+				return false
+			}
 		}
 	}
 	return true
