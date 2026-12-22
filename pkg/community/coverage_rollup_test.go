@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -13,9 +12,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
-
-// Stable non-CAS persona label for session wiring tests (payload gate forbids studio nanos-hex IDs in pkg/).
-const coverageRollupTestPersonaID = "PER-repo-resolver"
 
 func setupTestProfile(t *testing.T, profile string) (string, string, *community.CoverageRollupReport) {
 	t.Helper()
@@ -124,76 +120,38 @@ func TestCoverageRollup_VerifyDetectsTamper(t *testing.T) {
 	assert.ErrorIs(t, err, community.ErrCoverageArtifactTampered)
 }
 
-func TestCoverageRollup_IngestIntoPipelineTelemetry(t *testing.T) {
+func TestCoverageRollup_AtomicWriteAndConstantTimeVerify(t *testing.T) {
 	t.Parallel()
 
-	profile := "mode: atomic\ngithub.com/zqk-os/zqk/pkg/community/a.go:1.1,2.2 8 8\n"
-	dir, _, report := setupTestProfile(t, profile)
-	report.ThresholdPct = 85
-	report.MeetsThreshold = report.CoveragePct >= report.ThresholdPct
-	assert.True(t, report.MeetsThreshold)
+	dir := t.TempDir()
+	profilePath := filepath.Join(dir, "coverage.out")
+	profile := "mode: atomic\ngithub.com/zqk-os/zqk/pkg/community/coverage_rollup.go:1.1,10.2 10 1\n"
+	require.NoError(t, fileutil.WriteFile(profilePath, []byte(profile), paths.FilePerm600))
 
-	artifactPath, _, err := community.WriteVerifiedCoverageArtifact(dir, report)
+	report, err := community.ParseCoverProfile(profilePath)
 	require.NoError(t, err)
 
-	session, err := community.NewRepoResolverConvergenceSession(
-		"cov-sess-1",
-		coverageRollupTestPersonaID,
-		nil,
-	)
+	artifactPath, checksumPath, err := community.WriteVerifiedCoverageArtifact(dir, report)
 	require.NoError(t, err)
 
-	metric, err := community.CoverageRollupToStageMetric(report, "job-cov-1", "pipe-cov", artifactPath)
+	_, err = community.VerifyCoverageArtifact(artifactPath)
 	require.NoError(t, err)
-	assert.Equal(t, community.CoverageRollupStepName, metric.StepName)
-	assert.Equal(t, community.OutcomeSuccess, metric.Outcome)
-	assert.Equal(t, artifactPath, metric.Metadata["artifact_path"])
-	assert.Equal(t, "true", metric.Metadata["meets_threshold"])
-	assert.Equal(t, report.ArtifactSHA256, metric.Metadata["artifact_sha256"])
 
-	metric.CompletedAt = time.Now().UTC()
-	metric.StartedAt = metric.CompletedAt.Add(-time.Millisecond)
-	require.NoError(t, session.IngestMetric(metric))
+	// Corrupt checksum and verify tamper detection.
+	corruptChecksum := strings.Repeat("0", 64) + "  package-coverage-rollup.json\n"
+	require.NoError(t, fileutil.WriteFileAtomic(checksumPath, []byte(corruptChecksum), paths.FilePerm600))
 
-	matrix := session.TelemetryEngine.GetConvergenceMatrix()
-	require.NotNil(t, matrix)
-	assert.Equal(t, 1, matrix.TotalSteps)
-	assert.Equal(t, 1, matrix.SuccessCount)
-	assert.Contains(t, matrix.StepBreakdown, community.CoverageRollupStepName)
-}
-
-func TestCoverageRollup_BelowThresholdMarksFailedOutcome(t *testing.T) {
-	t.Parallel()
-
-	report := &community.CoverageRollupReport{
-		Schema:              community.CoverageRollupSchema,
-		TotalStatements:     100,
-		CoveredStatements:   50,
-		CoveragePct:         50,
-		ThresholdPct:        85,
-		MeetsThreshold:      false,
-		PackageCount:        1,
-		SourceProfileSHA256: "abc",
-		Packages: []community.PackageCoverageEntry{{
-			Package: "pkg/x", Statements: 100, Covered: 50, CoveragePct: 50, Band: community.CoverageBandMedium,
-		}},
-	}
-	metric, err := community.CoverageRollupToStageMetric(report, "job-2", "pipe-2", "")
-	require.NoError(t, err)
-	assert.Equal(t, community.OutcomeFailed, metric.Outcome)
+	_, err = community.VerifyCoverageArtifact(artifactPath)
+	require.ErrorIs(t, err, community.ErrCoverageArtifactTampered)
 }
 
 func TestCoverageRollup_WriteAndVerifyEdgeCases(t *testing.T) {
 	t.Parallel()
 
-	// BLI-1793575333482336000-e560a1ca: Elevate unit test statement coverage past 85% across core subsystems.
 	_, _, err := community.WriteVerifiedCoverageArtifact("", &community.CoverageRollupReport{})
 	require.Error(t, err)
 
 	_, _, err = community.WriteVerifiedCoverageArtifact("dir", nil)
-	require.ErrorIs(t, err, community.ErrNilCoverageReport)
-
-	_, err = community.CoverageRollupToStageMetric(nil, "job", "pipe", "")
 	require.ErrorIs(t, err, community.ErrNilCoverageReport)
 
 	dir := t.TempDir()
@@ -206,11 +164,6 @@ func TestCoverageRollup_WriteAndVerifyEdgeCases(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, artPath)
 	require.NotEmpty(t, chkPath)
-
-	sess, err := community.NewRepoResolverConvergenceSession("cov-sess-2", coverageRollupTestPersonaID, nil)
-	require.NoError(t, err)
-	require.NoError(t, sess.IngestCoverageRollup(report, "job-3", "pipe-3", artPath))
-	require.ErrorIs(t, sess.IngestCoverageRollup(nil, "job-3", "pipe-3", artPath), community.ErrNilCoverageReport)
 
 	// Missing checksum sidecar error
 	require.NoError(t, fileutil.Remove(chkPath))

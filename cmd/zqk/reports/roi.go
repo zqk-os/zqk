@@ -655,7 +655,7 @@ func readCommandMetricsSummary(projectRoot string) (int, int) {
 		return 0, 0
 	}
 	metricsPath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.MetricsDir, paths.CommandMetricsFile)
-	if _, err := fileutil.Lstat(metricsPath); err != nil {
+	if !clipkg.MetricsStoreHasPersistedData(metricsPath) {
 		return 0, 0
 	}
 	store, err := clipkg.NewFileMetricsStore(metricsPath)

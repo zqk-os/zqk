@@ -35,6 +35,12 @@ func TestHostModelAdapterRegistry_BuiltInMappings(t *testing.T) {
 		{"antigravity_local", "antigravity", router.TierLocal, "inherit"},
 		{"antigravity_alias_agent", "agent", router.TierHeavy, "pro"},
 
+		// cursor & grok_build
+		{"cursor_fast", "cursor", router.TierFast, "inherit"},
+		{"grok_fast", "grok", router.TierFast, "inherit"},
+		{"grok_build_hyphen_standard", "grok-build", router.TierStandard, "inherit"},
+		{"grok_build_heavy", "grok_build", router.TierHeavy, "inherit"},
+
 		// generic & unknown hosts
 		{"generic_fast", "generic", router.TierFast, "inherit"},
 		{"generic_standard", "generic", router.TierStandard, "inherit"},
@@ -74,6 +80,49 @@ func TestHostModelAdapterRegistry_CustomRegistration(t *testing.T) {
 	}
 	if got := reg.Resolve("local_ollama", router.TierInherit); got != "qwen2.5-coder:14b" {
 		t.Fatalf("expected fallback qwen2.5-coder:14b, got %q", got)
+	}
+}
+
+func TestNormalizeHostVendor_CursorAndGrokBuild(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{"cursor", "cursor"},
+		{" CURSOR ", "cursor"},
+		{"grok", "grok_build"},
+		{"GROK", "grok_build"},
+		{"grok-build", "grok_build"},
+		{"  Grok-Build  ", "grok_build"},
+		{"grok_build", "grok_build"},
+	}
+	for _, tc := range cases {
+		if got := agentdelivery.NormalizeHostVendor(tc.raw); got != tc.want {
+			t.Errorf("NormalizeHostVendor(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+
+	reg := agentdelivery.NewHostModelAdapterRegistry()
+	reg.Register(agentdelivery.NewStaticHostModelAdapter("cursor", map[router.ModelTier]string{
+		router.TierHeavy: "cursor-heavy",
+	}, "inherit"))
+	reg.Register(agentdelivery.NewStaticHostModelAdapter("grok-build", map[router.ModelTier]string{
+		router.TierFast:  "grok-fast",
+		router.TierHeavy: "grok-heavy",
+	}, "inherit"))
+
+	if got := reg.Resolve("cursor", router.TierHeavy); got != "cursor-heavy" {
+		t.Fatalf("Resolve(cursor, heavy) = %q, want cursor-heavy", got)
+	}
+	for _, alias := range []string{"grok", "grok-build", "grok_build", " GROK-BUILD "} {
+		if got := reg.Resolve(alias, router.TierFast); got != "grok-fast" {
+			t.Fatalf("Resolve(%q, fast) = %q, want grok-fast", alias, got)
+		}
+		if got := reg.Resolve(alias, router.TierHeavy); got != "grok-heavy" {
+			t.Fatalf("Resolve(%q, heavy) = %q, want grok-heavy", alias, got)
+		}
 	}
 }
 
