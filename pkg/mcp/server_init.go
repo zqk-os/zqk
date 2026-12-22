@@ -70,15 +70,12 @@ func InitializePermissionCache(server *Server, initCtx *pkgctx.CliInitialization
 	server.SetSpecAccessControl(specAccessControl)
 
 	// Build permission cache for the current security context if available
-	if server.secCtx != nil {
-		// Type assert to *pkgctx.SecurityContext
-		if secCtx, ok := server.secCtx.(*pkgctx.SecurityContext); ok {
-			// Build permission cache for this user
-			if err := permissionCache.BuildPermissionCache(secCtx); err != nil {
-				// Log error but don't fail initialization
-				// Permission cache will be built lazily when needed
-				return permissionCache, specAccessControl, nil //nolint:nilerr // permission cache will build lazily on failure
-			}
+	if secCtx := server.GetSecurityContext(); secCtx != nil {
+		// Build permission cache for this user
+		if err := permissionCache.BuildPermissionCache(secCtx); err != nil {
+			// Log error but don't fail initialization
+			// Permission cache will be built lazily when needed
+			return permissionCache, specAccessControl, nil //nolint:nilerr // permission cache will build lazily on failure
 		}
 	}
 
