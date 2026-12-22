@@ -17,9 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 97 |
+| Applied | 98 |
 | Still open | 0 |
-| Intentionally deferred | 17 |
+| Intentionally deferred | 16 |
 | Total | 114 |
 
 ## Inventory
@@ -32,7 +32,7 @@ Dispositions:
 | F-ARCH-001 | Move UI data queries out of `cmd/zqk` dependencies and split oversized TUI files | Intentionally deferred | `pkg/tui/model.go` remains above the 1,500-line budget, and moving UI queries into shared packages changes package boundaries across command and TUI code. That structural split is outside this release cut. |
 | F-ARCH-002 | Remove the `pkg/storage` import of `pkg/primaryorch` | Applied | `pkg/storage/object_storage_file.go` states there is no upward `pkg/storage -> pkg/primaryorch` import, and no production import remains. |
 | F-ARCH-003 | Split `cmd/zqk/system` and `cmd/zqk/app/root.go` into service packages | Intentionally deferred | Splitting `cmd/zqk/system` and `cmd/zqk/app/root.go` into service packages changes initialization and synchronization boundaries across the command tree. |
-| F-ARCH-004 | Make command specifications the single source of truth and partition generated builders | Intentionally deferred | Consolidating hand-written builders and partitioning `pkg/cli/bldr_cli_cmd_v1` changes generated command sources across the repository. The onboarding builder changed for this release was regenerated from its specification. |
+| F-ARCH-004 | Make command specifications the single source of truth and partition generated builders | Intentionally deferred | Wave 1 moved `rules_generate_logic.go` to `pkg/agentrules` (11-line `rules_generate_wire.go` delegate) and added AST guard `builder_purity_test.go` (`ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE1.md`); Wave 2 (`scheduler_builders.go` and partitioning) remains deferred. |
 | F-ARCH-005 | Consolidate enum micro-packages into domain packages | Intentionally deferred | Moving enum definitions out of legacy micro-packages changes imports in generated and hand-written code throughout the repository. |
 | F-ARCH-006 | Split or quarantine `pkg/community` | Intentionally deferred | Splitting or quarantining `pkg/community` requires a dependency review of its non-test files and their callers. |
 | F-ARCH-007 | Introduce one vendor-capability registry | Intentionally deferred | A vendor-capability registry replaces vendor-specific logic in orchestration and agent host adapters. |
