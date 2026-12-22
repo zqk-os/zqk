@@ -99,8 +99,10 @@ func TestWriteGrants_LifecycleSessionExpiryAndBaseHash(t *testing.T) {
 	require.NoError(t, fileutil.MkdirAll(filepath.Dir(absHook), 0o755))
 	require.NoError(t, fileutil.WriteFile(absHook, []byte(`{"v":1}`), 0o644))
 
+	baseTime := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
 	// 1. Denied with no grant; denial names path, account, session, and grant command.
-	_, err := AuthorizeProtectedWrite(root, hookFile, "ACC-DEV", "ZQK-001", time.Now().UTC())
+	_, err := AuthorizeProtectedWrite(root, hookFile, "ACC-DEV", "ZQK-001", baseTime)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), hookFile)
 	assert.Contains(t, err.Error(), "ACC-DEV")
@@ -115,28 +117,28 @@ func TestWriteGrants_LifecycleSessionExpiryAndBaseHash(t *testing.T) {
 		OneTime:   true,
 		Reason:    "Update pre-edit hook",
 		KeyPath:   approverKey,
+		Now:       baseTime,
 	})
 	require.NoError(t, err)
 	require.NotEmpty(t, g.Signature)
 
 	// 3. Different session under same account is DENIED.
-	_, err = AuthorizeProtectedWrite(root, hookFile, "ACC-DEV", "ZQK-002", time.Now().UTC())
+	_, err = AuthorizeProtectedWrite(root, hookFile, "ACC-DEV", "ZQK-002", baseTime)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "ZQK-002")
 
 	// 4. First authorized write succeeds and spends the one-time grant.
-	used, err := AuthorizeProtectedWrite(root, hookFile, "ACC-DEV", "ZQK-001", time.Now().UTC())
+	used, err := AuthorizeProtectedWrite(root, hookFile, "ACC-DEV", "ZQK-001", baseTime)
 	require.NoError(t, err)
 	assert.Equal(t, g.ID, used.ID)
 	assert.Equal(t, GrantStatusSpent, used.Status)
 
 	// 5. Second write with spent one-time grant is DENIED.
-	_, err = AuthorizeProtectedWrite(root, hookFile, "ACC-DEV", "ZQK-001", time.Now().UTC())
+	_, err = AuthorizeProtectedWrite(root, hookFile, "ACC-DEV", "ZQK-001", baseTime)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "already spent")
 
 	// 6. Time-boxed grant succeeds before expiry and fails after expiry.
-	baseTime := time.Now().UTC()
 	tbGrant, err := IssueGrant(ctx, nil, root, IssueGrantRequest{
 		Paths:     []string{hookFile},
 		AccountID: "ACC-DEV",
@@ -144,7 +146,7 @@ func TestWriteGrants_LifecycleSessionExpiryAndBaseHash(t *testing.T) {
 		ExpiresIn: 10 * time.Minute,
 		Reason:    "Time-boxed edit",
 		KeyPath:   approverKey,
-		Now:       baseTime,
+		Now:       baseTime.Add(-time.Second),
 	})
 	require.NoError(t, err)
 

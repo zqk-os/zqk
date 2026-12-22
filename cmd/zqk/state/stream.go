@@ -13,6 +13,7 @@ import (
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/tui/tds"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -306,21 +307,7 @@ func FormatEventBadge(changeType string) string {
 }
 
 func generateSparkline(count int) string {
-	bars := []rune{' ', '▂', '▃', '▄', '▅', '▆', '▇', '█'}
-	if count == 0 {
-		return "[        ]"
-	}
-	var b strings.Builder
-	b.WriteRune('[')
-	for i := 0; i < 8; i++ {
-		idx := (count * (i + 1)) / 8
-		if idx >= len(bars) {
-			idx = len(bars) - 1
-		}
-		b.WriteRune(bars[idx])
-	}
-	b.WriteRune(']')
-	return b.String()
+	return strutil.GenerateSparkline(count)
 }
 
 // BuildStreamSummary formats recent mutations into a terminal seismograph table.

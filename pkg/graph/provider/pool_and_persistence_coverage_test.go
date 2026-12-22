@@ -103,6 +103,7 @@ func TestBasePool_TimeoutWaitReturnRollbackAndClose(t *testing.T) {
 	if _, err := wc1.BeginTransaction(ctx); err != nil {
 		t.Fatalf("BeginTransaction: %v", err)
 	}
+	prevWait := waitPool.Stats().WaitCount
 	done := make(chan error, 1)
 	goroutinelabels.NewGoroutine("test_pool_waiter", "testing BasePool wait-then-acquire").StartSimple(func() {
 		wc2, gerr := waitPool.GetConnection(ctx, newConn)
@@ -112,7 +113,17 @@ func TestBasePool_TimeoutWaitReturnRollbackAndClose(t *testing.T) {
 		}
 		done <- waitPool.ReturnConnection(wc2)
 	})
-	time.Sleep(15 * time.Millisecond)
+	waitDeadline := time.NewTimer(2 * time.Second)
+	defer waitDeadline.Stop()
+	waitPoll := time.NewTicker(2 * time.Millisecond)
+	defer waitPoll.Stop()
+	for waitPool.Stats().WaitCount <= prevWait {
+		select {
+		case <-waitDeadline.C:
+			t.Fatal("timed out waiting for waiter goroutine to register on pool")
+		case <-waitPoll.C:
+		}
+	}
 	if err := waitPool.ReturnConnection(wc1); err != nil {
 		t.Fatalf("ReturnConnection wc1: %v", err)
 	}

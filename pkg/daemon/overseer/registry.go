@@ -79,23 +79,25 @@ type DaemonSpec struct {
 
 // DaemonStatus captures real-time runtime state.
 type DaemonStatus struct {
-	Name          string       `json:"name"`
-	DesiredState  DesiredState `json:"desired_state"`
-	ActualState   ActualState  `json:"actual_state"`
-	PID           int          `json:"pid"`
-	PGID          int          `json:"pgid"`
-	Supervised    bool         `json:"supervised"`
-	RestartCount  int          `json:"restart_count"`
-	StartedAt     time.Time    `json:"started_at,omitempty"`
-	ExitedAt      time.Time    `json:"exited_at,omitempty"`
-	LastError     string       `json:"last_error,omitempty"`
-	BackoffUntil  time.Time    `json:"backoff_until,omitempty"`
-	BinaryPath    string       `json:"binary_path,omitempty"`
-	BinaryMtime   int64        `json:"binary_mtime,omitempty"`
-	BinaryVersion string       `json:"binary_version,omitempty"`
-	BinarySHA256  string       `json:"binary_sha256,omitempty"`
-	StaleBinary   bool         `json:"stale_binary,omitempty"`
-	Hint          string       `json:"hint,omitempty"`
+	Name               string       `json:"name"`
+	DesiredState       DesiredState `json:"desired_state"`
+	ActualState        ActualState  `json:"actual_state"`
+	PID                int          `json:"pid"`
+	PGID               int          `json:"pgid"`
+	Supervised         bool         `json:"supervised"`
+	RestartCount       int          `json:"restart_count"`
+	HealthState        HealthState  `json:"health_state,omitempty"`
+	HealthFailureCount int          `json:"health_failure_count,omitempty"`
+	StartedAt          time.Time    `json:"started_at,omitempty"`
+	ExitedAt           time.Time    `json:"exited_at,omitempty"`
+	LastError          string       `json:"last_error,omitempty"`
+	BackoffUntil       time.Time    `json:"backoff_until,omitempty"`
+	BinaryPath         string       `json:"binary_path,omitempty"`
+	BinaryMtime        int64        `json:"binary_mtime,omitempty"`
+	BinaryVersion      string       `json:"binary_version,omitempty"`
+	BinarySHA256       string       `json:"binary_sha256,omitempty"`
+	StaleBinary        bool         `json:"stale_binary,omitempty"`
+	Hint               string       `json:"hint,omitempty"`
 }
 
 // DefaultDaemonSpecs returns the built-in system daemon specifications.

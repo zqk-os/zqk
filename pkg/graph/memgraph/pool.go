@@ -76,7 +76,9 @@ func (p *MemGraphConnectionPool) GetConnection(ctx context.Context) (provider.Gr
 			LockNameMemgraphPoolGetFromPool,
 			logger,
 			func() error {
-				p.stats.idle--
+				if p.stats.idle > 0 {
+					p.stats.idle--
+				}
 				p.stats.active++
 				return nil
 			},
@@ -176,41 +178,36 @@ func (p *MemGraphConnectionPool) ReturnConnection(conn provider.GraphConnection)
 	// Reset connection state
 	mgConn.Reset()
 
-	// Return to pool (non-blocking)
-	select {
-	case p.connections <- mgConn:
-		// Successfully returned to pool
-		_ = concurrency.RunInLockWithLogger(
-			&p.mu, LockNameMemgraphPoolReturnUpdate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
+	// Return to pool atomically with stats update so concurrent GetConnection
+	// cannot observe the connection before idle is incremented.
+	returned := false
+	_ = concurrency.RunInLockWithLogger(
+		&p.mu, LockNameMemgraphPoolReturnUpdate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			select {
+			case p.connections <- mgConn:
+				returned = true
 				p.stats.active--
 				p.stats.idle++
-				// Ensure stats don't exceed maxSize (safety check)
 				if p.stats.idle > p.maxSize {
 					p.stats.idle = p.maxSize
 				}
 				if p.stats.active < 0 {
 					p.stats.active = 0
 				}
-				return nil
-			},
-		)
-		return nil
-	default:
-		// Pool channel is full (shouldn't happen, but handle gracefully)
-		// This means we have more connections than maxSize - close this one
-		_ = concurrency.RunInLockWithLogger(
-			&p.mu, LockNameMemgraphPoolReturnFull, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
+			default:
 				p.stats.active--
 				if p.stats.active < 0 {
 					p.stats.active = 0
 				}
-				return nil
-			},
-		)
+			}
+			return nil
+		},
+	)
+	if !returned {
 		return mgConn.CloseInternal()
 	}
+	return nil
 }
 
 // Execute executes an operation using a connection from the pool

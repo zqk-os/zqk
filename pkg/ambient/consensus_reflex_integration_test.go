@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	qa "github.com/zqk-os/zqk/pkg/validation/qa"
 )
 
@@ -42,31 +43,23 @@ func setupRunningEngineWithArbiter(t *testing.T, tickInterval time.Duration) (*A
 
 func verifyLeaseExpiredAndTickActive(t *testing.T, engine *AmbientEngine, arbiter *AmbientConsensusArbiter, taskID string) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	expired := false
-	for time.Now().Before(deadline) {
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
 		lease, found := arbiter.GetLease(taskID)
-		if found && lease.State == ConsensusStateExpired {
-			expired = true
-			if lease.WorkerID != "" {
-				t.Errorf("expected worker id to be cleared upon expiry, got %q", lease.WorkerID)
-			}
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return found && lease.State == ConsensusStateExpired
+	})
 
-	if !expired {
+	lease, found := arbiter.GetLease(taskID)
+	if !found || lease.State != ConsensusStateExpired {
 		t.Fatalf("expected lease for %s to transition to ConsensusStateExpired", taskID)
+	}
+	if lease.WorkerID != "" {
+		t.Errorf("expected worker id to be cleared upon expiry, got %q", lease.WorkerID)
 	}
 
 	initialTicks := engine.Status().TicksExecuted
-	time.Sleep(30 * time.Millisecond)
-	subsequentTicks := engine.Status().TicksExecuted
-
-	if subsequentTicks <= initialTicks {
-		t.Fatalf("engine tick loop stalled: initial=%d, subsequent=%d", initialTicks, subsequentTicks)
-	}
+	testkit.Eventually(t, time.Second, 5*time.Millisecond, func() bool {
+		return engine.Status().TicksExecuted > initialTicks
+	})
 
 	if !engine.IsRunning() {
 		t.Fatal("expected engine to remain in running state after lease expiry reaping")
@@ -107,7 +100,6 @@ func TestAmbientEngine_ConsensusLeaseExpiry(t *testing.T) {
 		t.Fatalf("expected leased state, got %v", acquiredLease.State)
 	}
 
-	time.Sleep(50 * time.Millisecond)
 	verifyLeaseExpiredAndTickActive(t, engine, arbiter, taskID)
 }
 
@@ -242,13 +234,9 @@ func TestAmbientEngine_ReflexPanicIsolation(t *testing.T) {
 	}
 
 	initialTicks := engine.Status().TicksExecuted
-	time.Sleep(30 * time.Millisecond)
-	subsequentTicks := engine.Status().TicksExecuted
-
-	if subsequentTicks <= initialTicks {
-		t.Fatalf("engine tick loop stalled after panic recovery: initial=%d, subsequent=%d",
-			initialTicks, subsequentTicks)
-	}
+	testkit.Eventually(t, time.Second, 5*time.Millisecond, func() bool {
+		return engine.Status().TicksExecuted > initialTicks
+	})
 
 	if engine.State() != EngineStateRunning {
 		t.Fatalf("expected engine state running after isolated panic, got: %s", engine.State())

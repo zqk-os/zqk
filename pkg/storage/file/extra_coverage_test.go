@@ -140,10 +140,11 @@ func TestExtraCoverage_PersistentLockStrategy(t *testing.T) {
 		t.Errorf("expected nil for non-existent lock, got %v", err)
 	}
 
-	// Cleanup actual stale lock
+	// Cleanup actual stale lock (backdate mtime deterministically past threshold)
 	stalePath := filepath.Join(tmpDir, "stale_pers.lock")
 	_ = fileutil.WriteFile(stalePath, []byte("stale"), paths.FilePerm644)
-	time.Sleep(25 * time.Millisecond)
+	staleTime := time.Now().Add(-time.Second)
+	_ = fileutil.Chtimes(stalePath, staleTime, staleTime)
 	if err := strat.CleanupStaleLocks(stalePath); err != nil {
 		t.Errorf("CleanupStaleLocks on stale file: %v", err)
 	}
@@ -232,7 +233,8 @@ func TestExtraCoverage_AutoCleanupStrategy_Threshold(t *testing.T) {
 	lockPath := filepath.Join(tmpDir, "stale.lock")
 
 	_ = fileutil.WriteFile(lockPath, []byte("stale"), paths.FilePerm644)
-	time.Sleep(25 * time.Millisecond)
+	staleTime := time.Now().Add(-time.Second)
+	_ = fileutil.Chtimes(lockPath, staleTime, staleTime)
 
 	if err := strat.CleanupStaleLocks(lockPath); err != nil {
 		t.Errorf("CleanupStaleLocks: %v", err)

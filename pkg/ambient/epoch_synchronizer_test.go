@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/validation/qa"
 )
 
@@ -232,7 +233,18 @@ func TestEpochSynchronizer_MultiAgentBarrier(t *testing.T) {
 			StartSimple(func() {
 				defer wg.Done()
 				if agentID == "agent-3" {
-					time.Sleep(40 * time.Millisecond)
+					// Wait deterministically (under syncer read lock) until agent-1 and agent-2 are registered at the barrier.
+					testkit.Eventually(t, 2*time.Second, time.Millisecond, func() bool {
+						var arrivalCount int
+						if lockErr := syncer.withRLock(func() {
+							if syncer.currentEpoch != nil {
+								arrivalCount = len(syncer.currentEpoch.Arrivals)
+							}
+						}); lockErr != nil {
+							return false
+						}
+						return arrivalCount == 2
+					})
 				}
 				boundary, err := syncer.ArriveAtBarrier(ctx, agentID, 1, stateHash)
 				if err != nil {

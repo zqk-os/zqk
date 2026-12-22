@@ -2,6 +2,7 @@ package media
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -33,4 +34,16 @@ func TestReadBoundedPayload_WithinAndOverLimit(t *testing.T) {
 	if _, err := readBoundedPayload(bytes.NewReader(overData), limit); err == nil || !strings.Contains(err.Error(), "exceeded") {
 		t.Fatalf("expected exceeded error for oversized payload, got: %v", err)
 	}
+
+	if _, err := readBoundedPayload(failingReader{err: errors.New("read boom")}, limit); err == nil || !strings.Contains(err.Error(), "read boom") {
+		t.Fatalf("expected reader error propagation, got: %v", err)
+	}
+}
+
+type failingReader struct {
+	err error
+}
+
+func (f failingReader) Read([]byte) (int, error) {
+	return 0, f.err
 }

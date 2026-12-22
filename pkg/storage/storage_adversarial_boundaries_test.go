@@ -310,7 +310,7 @@ func TestCycle30_AdversarialBoundaries_CanceledContextGracefulFailure(t *testing
 			MaxAttempts: 1,
 		},
 	}, func(ctx context.Context) (int, error) {
-		time.Sleep(5 * time.Millisecond)
+		<-ctx.Done()
 		return 42, ctx.Err()
 	})
 	require.Error(t, errTimeout)

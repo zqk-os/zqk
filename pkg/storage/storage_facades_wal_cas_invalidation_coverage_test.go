@@ -357,13 +357,15 @@ func TestStorageExtended_WaitGroup(t *testing.T) {
 	var op string
 	var created, accessed time.Time
 	var exists bool
+	infoTicker := time.NewTicker(10 * time.Millisecond)
 	for i := 0; i < 5; i++ {
 		op, created, accessed, exists = mgr.GetGroupInfo("grp-1")
 		if exists {
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		<-infoTicker.C
 	}
+	infoTicker.Stop()
 	if exists {
 		assert.Equal(t, "test_op", op)
 		assert.False(t, created.IsZero())

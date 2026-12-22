@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	qa "github.com/zqk-os/zqk/pkg/validation/qa"
 )
 
@@ -233,10 +234,12 @@ func TestSwarmDispatch_NegativeAdversarialBoundaries(t *testing.T) {
 		require.NotNil(t, lease)
 		assert.Equal(t, 1, obs.LeaseCount())
 
-		// Wait for expiration
-		time.Sleep(50 * time.Millisecond)
-
-		evicted := obs.EvictExpiredLeases()
+		// Wait deterministically for lease expiration and eviction.
+		var evicted int
+		testkit.Eventually(t, time.Second, 5*time.Millisecond, func() bool {
+			evicted += obs.EvictExpiredLeases()
+			return evicted >= 1
+		})
 		assert.GreaterOrEqual(t, evicted, 1)
 		assert.Equal(t, 0, obs.LeaseCount())
 	})

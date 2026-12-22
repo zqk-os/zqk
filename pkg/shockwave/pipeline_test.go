@@ -70,7 +70,9 @@ func TestEventPipeline_GracefulShutdown(t *testing.T) {
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
+	runDone := make(chan struct{})
 	goroutinelabels.NewGoroutine("test.pipeline_run", "event pipeline background worker").StartSimple(func() {
+		defer close(runDone)
 		pipeline.Run(ctx)
 	})
 
@@ -83,8 +85,11 @@ func TestEventPipeline_GracefulShutdown(t *testing.T) {
 	pipeline.Publish(ShockwaveEvent{Topic: "test.event", SourceID: "source-1"})
 	cancel()
 
-	// Wait briefly for drain
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-runDone:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for pipeline shutdown drain")
+	}
 
 	if delivered.Load() != 1 {
 		t.Fatalf("expected 1 delivered event after drain, got %d", delivered.Load())

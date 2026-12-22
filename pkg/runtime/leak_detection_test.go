@@ -3,6 +3,8 @@ package runtime
 import (
 	"context"
 	"runtime"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,16 +16,19 @@ func TestGoroutineLeakDetection(t *testing.T) {
 	t.Parallel()
 	mockCoord := &MockCoordinator{}
 	manager := NewGoroutineManager(pkgctx.NewSystemContext(), mockCoord)
+	manager.SetShutdownTimeout(80 * time.Millisecond)
 
 	// Get baseline goroutine count
 	before := runtime.NumGoroutine()
 
 	// Start a goroutine that respects context
+	respectfulStarted := make(chan struct{})
 	id1, _, err := manager.Start(GoroutineConfig{
 		Name:     "respectful_goroutine",
 		Purpose:  "Goroutine that respects context",
 		Category: "test",
 	}, func(ctx context.Context) error {
+		close(respectfulStarted)
 		<-ctx.Done()
 		return nil
 	})
@@ -32,8 +37,17 @@ func TestGoroutineLeakDetection(t *testing.T) {
 		t.Fatalf("Failed to start goroutine: %v", err)
 	}
 
-	// Create channel for deterministic synchronization
+	select {
+	case <-respectfulStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("Timeout waiting for respectful goroutine to start")
+	}
+
+	// Create channels for deterministic synchronization
 	leakyGoroutineStarted := make(chan struct{})
+	releaseLeaky := make(chan struct{})
+	var releaseLeakyOnce sync.Once
+	t.Cleanup(func() { releaseLeakyOnce.Do(func() { close(releaseLeaky) }) })
 
 	// Start a goroutine that doesn't respect context (simulated leak)
 	// In real code, this would be a bug - goroutine doesn't check ctx.Done()
@@ -44,9 +58,8 @@ func TestGoroutineLeakDetection(t *testing.T) {
 	}, func(ctx context.Context) error {
 		// Signal that we've started
 		close(leakyGoroutineStarted)
-		// BUG: Doesn't check ctx.Done() - this would leak in real code
-		// Run for a while but eventually complete (simulating a goroutine that takes time)
-		time.Sleep(500 * time.Millisecond)
+		// BUG: Doesn't check ctx.Done() - waits for deterministic release gate
+		<-releaseLeaky
 		return nil
 	})
 
@@ -102,6 +115,7 @@ func TestGoroutineLeakDetection(t *testing.T) {
 	if shutdownErr != nil {
 		t.Logf("Shutdown returned error (expected if goroutines don't respect context): %v", shutdownErr)
 	}
+	releaseLeakyOnce.Do(func() { close(releaseLeaky) })
 
 	// Wait for final cleanup using deterministic polling
 	// The leaky goroutine will complete naturally after 500ms (it doesn't respect context)
@@ -147,10 +161,13 @@ func TestShutdownTimeout(t *testing.T) {
 	manager := NewGoroutineManager(pkgctx.NewSystemContext(), mockCoord)
 	manager.SetShutdownTimeout(100 * time.Millisecond)
 
-	// Create channel for deterministic synchronization
+	// Create channels for deterministic synchronization
 	goroutineStarted := make(chan struct{})
+	releaseSlow := make(chan struct{})
+	var releaseSlowOnce sync.Once
+	t.Cleanup(func() { releaseSlowOnce.Do(func() { close(releaseSlow) }) })
 
-	// Start a goroutine that takes longer than timeout
+	// Start a goroutine that blocks past shutdown timeout until released
 	_, _, err := manager.Start(GoroutineConfig{
 		Name:     "slow_goroutine",
 		Purpose:  "Goroutine that takes time to stop",
@@ -160,8 +177,8 @@ func TestShutdownTimeout(t *testing.T) {
 		close(goroutineStarted)
 		// Wait for context cancellation
 		<-ctx.Done()
-		// But then take a long time to cleanup (longer than shutdown timeout)
-		time.Sleep(200 * time.Millisecond)
+		// Block until released so shutdown timeout deterministically fires first
+		<-releaseSlow
 		return nil
 	})
 
@@ -218,8 +235,10 @@ func TestResourceCleanup(t *testing.T) {
 	mockCoord := &MockCoordinator{}
 	manager := NewGoroutineManager(pkgctx.NewSystemContext(), mockCoord)
 
-	cleanupCalled := false
-	tickerStopped := false
+	var cleanupCalled atomic.Bool
+	var tickerStopped atomic.Bool
+	cleanupDone := make(chan struct{})
+	var cleanupOnce sync.Once
 
 	// Create a ticker
 	ticker := time.NewTicker(100 * time.Millisecond)
@@ -235,9 +254,10 @@ func TestResourceCleanup(t *testing.T) {
 				ID:          "test_ticker",
 				Description: "Test ticker",
 				CleanupFunc: func() error {
-					cleanupCalled = true
+					cleanupCalled.Store(true)
 					ticker.Stop()
-					tickerStopped = true
+					tickerStopped.Store(true)
+					cleanupOnce.Do(func() { close(cleanupDone) })
 					return nil
 				},
 			},
@@ -262,15 +282,19 @@ func TestResourceCleanup(t *testing.T) {
 		t.Fatalf("Failed to stop goroutine: %v", err)
 	}
 
-	// Wait for cleanup
-	time.Sleep(200 * time.Millisecond)
+	// Wait deterministically for cleanup
+	select {
+	case <-cleanupDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Timed out waiting for resource cleanup")
+	}
 
 	// Verify cleanup was called
-	if !cleanupCalled {
+	if !cleanupCalled.Load() {
 		t.Error("Expected resource cleanup to be called")
 	}
 
-	if !tickerStopped {
+	if !tickerStopped.Load() {
 		t.Error("Expected ticker to be stopped")
 	}
 }

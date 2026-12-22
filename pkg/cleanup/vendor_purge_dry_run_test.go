@@ -138,6 +138,38 @@ func TestDryRunPlan_DefaultVendorsAllKnown(t *testing.T) {
 	assert.NotEmpty(t, report.Candidates)
 }
 
+func TestDryRunPlan_DefaultsCommaDedupAndEmptyVendorRejection(t *testing.T) {
+	t.Parallel()
+
+	// Empty Home and GOOS fall back to UserHomeDir and runtime.GOOS.
+	defaultReport, err := DryRunPlan(DryRunOptions{})
+	require.NoError(t, err)
+	assert.NotEmpty(t, defaultReport.Home)
+	assert.Equal(t, runtime.GOOS, defaultReport.GOOS)
+
+	// Comma-separated vendors with duplicates and blank tokens deduplicate cleanly.
+	dedupReport, err := DryRunPlan(DryRunOptions{
+		Home:    t.TempDir(),
+		GOOS:    "darwin",
+		Vendors: []string{"cursor, antigravity, ", "cursor"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{string(VendorCursor), string(VendorAntigravity)}, dedupReport.Vendors)
+
+	// All-blank vendor slice fails closed.
+	_, err = DryRunPlan(DryRunOptions{
+		Home:    t.TempDir(),
+		GOOS:    "darwin",
+		Vendors: []string{" ,  "},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unknown vendor")
+
+	// dedupeSorted handles empty and duplicate slices.
+	assert.Empty(t, dedupeSorted(nil))
+	assert.Equal(t, []string{"a", "b"}, dedupeSorted([]string{"a", "a", "b"}))
+}
+
 func writeTreeFile(t *testing.T, path, body string) error {
 	t.Helper()
 	if err := fileutil.MkdirAll(filepath.Dir(path), 0o700); err != nil {

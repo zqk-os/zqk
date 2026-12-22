@@ -89,9 +89,9 @@ func TestExtraOrchestrationCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	fast := NewIdleWatchdog(5*time.Millisecond, time.Millisecond)
-	_ = fast.Execute(ctx, "a2", func(context.Context) error {
-		time.Sleep(20 * time.Millisecond)
-		return nil
+	_ = fast.Execute(ctx, "a2", func(tctx context.Context) error {
+		<-tctx.Done()
+		return tctx.Err()
 	})
 	cctx, cfn := context.WithCancel(ctx)
 	cfn()
