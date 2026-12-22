@@ -17,9 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 96 |
+| Applied | 97 |
 | Still open | 0 |
-| Intentionally deferred | 18 |
+| Intentionally deferred | 17 |
 | Total | 114 |
 
 ## Inventory
@@ -173,7 +173,7 @@ Dispositions:
 | F-TST-005 | Fail unbound or missing test cases | Applied | `pkg/testrunner/testrunner.go` emits a command that writes an error and exits 1 for unbound criteria, an empty `path_or_id`, and a missing test file, including `file_test.go:TestName` targets. `pkg/testrunner/testrunner_runner_execute_test.go` and `pkg/testrunner/extra_coverage_test.go` expect the failing command. The change is limited to fallback command construction in that file. |
 | F-TST-006 | Run skipped tests outside short mode and expand race coverage | Applied | Closed in the post-hardening handoff. Race coverage breadth remains tracked under F-CONC-009. |
 | F-TST-007 | Replace permissive test binary stubs | Applied | `pkg/releasegate/goreleaser_cosign_test.go` replaces the blind exit-0 `fakeCosign` stub with `writeFailClosedFakeCosign` (validating `verify-blob` grammar, file presence, SHA-256 signature digest binding, OIDC issuer, and `--certificate-identity-regexp` against `TEST_COSIGN_CERT_IDENTITY`) and aligns `.github/workflows/release.yml` triggers with `scripts/install.sh`. `pkg/testservices/testservices_service_docker_test.go` fails closed with exit code 2 on unknown docker subcommands (`TestMockDockerEnvironment_UnknownSubcommandFailsClosed`). Documented in `docs/architecture/ADR_FAIL_CLOSED_TEST_STUBS.md`. |
-| F-TST-008 | Replace error-conditioned test skips with failures | Intentionally deferred | Test files contain 924 `t.Skip` calls. Converting error-conditioned skips requires reviewing each skip condition. |
+| F-TST-008 | Replace error-conditioned test skips with failures | Intentionally deferred | Test files contain 924 `t.Skip` calls. Converting error-conditioned skips requires reviewing each skip condition. Wave 2 progress: converted all 39 error-conditioned skips (51 total assertion-masking skips across 21 test files) to fail-closed assertions across `pkg/agentrules`, `pkg/quality`, `cmd/zqk/scheduler`, `pkg/git`, `pkg/bootstrap`, and `pkg/zqkdev`, enforced by `pkg/quality/error_skip_guard_wave2_test.go` (`docs/architecture/ADR_FAIL_CLOSED_TEST_SKIPS_WAVE2.md`); remaining packages pending subsequent waves. |
 | F-TST-009 | Enforce coverage thresholds and test error checks | Applied | The coverage rollup in `.github/workflows/ci.yml` passes `-fail-below-threshold` with threshold 85. `.golangci.yml` no longer excludes `_test.go` from errcheck, and unchecked errors in test files are checked or explicitly handled. The `_test.go` exclusion for gosec remains because gosec reports credential fixtures and permission checks in tests; this recommendation asks for errcheck on test files. |
 | F-TST-010 | Remove tests for unused community code | Intentionally deferred | Removing tests for unused community code depends on the `pkg/community` restructuring deferred under F-ARCH-006. |
 | F-TST-011 | Replace sleep-based test synchronization | Intentionally deferred | Test files contain 785 `time.Sleep` calls. Replacing sleep-based synchronization requires changes across concurrency and IPC tests. |
