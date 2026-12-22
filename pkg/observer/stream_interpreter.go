@@ -47,8 +47,6 @@ const (
 	PatternRepeatedCommandFailure  = "repeated_command_failure"
 
 	defaultStreamConsumerID    = "zqk-stream-interpreter"
-	streamObserverSubdir       = "observer"
-	streamObserverEventsFile   = "events.jsonl"
 	streamInterpreterCursorFN  = "stream_interpreter_cursor.json"
 	streamRecommendationsFN    = "stream_recommendations.json"
 	maxEvidenceSeqsPerPattern  = 20
@@ -60,24 +58,17 @@ var kernelObjectIDTokenRegex = regexp.MustCompile(`\b(?:BLI|REQ|PRI|TST|CRIT|GOA
 
 // StreamEventRecord represents one JSONL event emitted by the opt-in stream observer tee.
 type StreamEventRecord struct {
-	Seq         int64          `json:"seq"`
-	Timestamp   string         `json:"timestamp,omitempty"`
-	Vendor      string         `json:"vendor,omitempty"`
-	HookPhase   string         `json:"hook_phase,omitempty"`
-	Hook        string         `json:"hook,omitempty"`
-	Command     string         `json:"command,omitempty"`
-	CommandLine string         `json:"command_line,omitempty"`
-	ToolName    string         `json:"tool_name,omitempty"`
-	Args        string         `json:"args,omitempty"`
-	TargetPath  string         `json:"target_path,omitempty"`
-	Error       string         `json:"error,omitempty"`
-	Reason      string         `json:"reason,omitempty"`
-	Decision    string         `json:"decision,omitempty"`
-	Status      string         `json:"status,omitempty"`
-	ExitCode    int            `json:"exit_code,omitempty"`
-	ObjectID    string         `json:"object_id,omitempty"`
-	TargetID    string         `json:"target_id,omitempty"`
-	Metadata    map[string]any `json:"metadata,omitempty"`
+	Seq       int64  `json:"seq"`
+	Timestamp string `json:"timestamp,omitempty"`
+	StreamEventCommon
+	HookPhase string `json:"hook_phase,omitempty"`
+	Command   string `json:"command,omitempty"`
+	Args      string `json:"args,omitempty"`
+	Error     string `json:"error,omitempty"`
+	Status    string `json:"status,omitempty"`
+	ExitCode  int    `json:"exit_code,omitempty"`
+	ObjectID  string `json:"object_id,omitempty"`
+	TargetID  string `json:"target_id,omitempty"`
 }
 
 func normalizeStreamEventRecord(ev StreamEventRecord) StreamEventRecord {
