@@ -50,6 +50,7 @@ The architecture is built on four core pillars:
 - **[Shared Repository & Go AST Scan Cache for `zqk-vet` ADR](./ADR_VET_SHARED_AST_SCAN_CACHE.md)**: Per-run `RepoScanCache` AST/file singleflight sharing, 256-file chunked eviction under the 300 MiB memory limit, and byte-identical `zqk-vet` hygiene parity (`F-PERF-008`).
 - **[ZPARQL Portable Result Envelopes & EOS Integrity](./ZPARQL_RESULT_STREAMING_PORTABLE_ENVELOPES.md)**: Header/chunk/trailer streaming envelopes, $O(1)$ backpressure buffers, and fail-closed end-of-stream integrity for `zqk query`.
 - **[ZPARQL Literal Projections](./ZPARQL_LITERAL_PROJECTIONS.md)**: `RETURN` projects string, number, boolean, and null literals, and malformed literal projections fail closed.
+- **[Append-Only Delta Log for CLI Command Metrics Store ADR](./ADR_METRICS_STORE_DELTA_LOG.md)**: Sibling append-only JSONL delta log (`.deltas.jsonl`), bounded automatic compaction (64 records / 64 KiB), striped and cross-process file locking, copy-on-write reads, and crash-resilient replay for `pkg/cli.FileMetricsStore` (`F-PERF-004`).
 
 ---
 
