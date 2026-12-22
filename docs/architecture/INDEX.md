@@ -13,6 +13,7 @@ Documents governing Content-Addressable Storage (CAS), append-only WAL streams, 
 - **[Cellular Specialization Tiers & Rubber Room](./CELLULAR_SPECIALIZATION_TIERS.md)**: Biological organ specialization tiers (`Neuron`, `Muscle`, `Heart`, `Lung`) and sandboxed side-effect execution in the Rubber Room (`ModeShielded` / `ShadowSpine`).
 - **[Tiered Storage and Archival Lifecycle](./TIERED_STORAGE_AND_ARCHIVAL_LIFECYCLE.md)**: Three-tier storage hierarchy: hot active CAS, warm index layers, and cold compressed stream archives.
 - **[Storage Write Queue & Observer Governance](./STORAGE_WRITE_QUEUE_OBSERVER_GOVERNANCE.md)**: Non-blocking asynchronous event queues, observer fan-out, and memory hygiene.
+- **[Observer Stream Schema Consolidation & Path Helper Delegation ADR](./ADR_OBSERVER_STREAM_SCHEMA_CONSOLIDATION.md)**: Shared `StreamEventCommon` wire schema, overflow-safe `ToRecord()` conversion, and single-source `paths.ObserverStreamEventsPath` delegation (`F-ARCH-009`).
 - **[Project-Scoped Reverse Reference Index](./PROJECT_SCOPED_REVERSE_REFERENCE_INDEX_AND_THREAD_SAFE_CACHES.md)**: Caching and reverse referencing mechanisms.
 
 ---
@@ -26,6 +27,9 @@ Documents governing state transitions, provenance enforcement, and fail-closed v
 - **[CEF Hardening Program ADR](./ADR_CEF_HARDENING_PROGRAM.md)**: Post-truth-map hardening runway and Diamond Scale baseline intake for CEF v0.1.0.
 - **[CEF v0.2.0 Diamond Scale Scorecard ADR](./ADR_CEF_V020_DIAMOND_SCALE_SCORECARD.md)**: Publication contract for the post-hardening CEF v0.2.0 scorecard and baseline delta (see [quality report](../quality/CEF_V020_DIAMOND_SCALE_SCORECARD.md)).
 - **[Shared Repository & Go AST Scan Cache for `zqk-vet` (`F-PERF-008`)](./ADR_VET_SHARED_AST_SCAN_CACHE.md)**: Thread-safe `RepoScanCache` singleflight deduplication, 256-file bounded-memory chunk eviction under the 300 MiB soft limit, and backward-compatible `pkg/vet` hygiene checks.
+- **[Merge-Aware Gate 0b (`POL-WORKFLOW-003`) & Signature-Aware QA AST Auditor](./ADR_TOOLING_GATE0B_AND_QA_AST_AUDITOR.md)**: Worktree-safe `MERGE_HEAD` ancestry exemption for trunk-sync merges, signature-aware fail-closed `ASTAuditor.auditSwallowedErrors`, and typed `resolvedScanPath` return values in `pkg/vet`.
+- **[Duplicated Helper Consolidation & `dup_exemptions` Burn-Down ADR](./ADR_DUPLICATED_HELPER_CONSOLIDATION.md)**: Canonical consolidation of broker, LLM CLI, rune-truncation, completion, rolling-writer, and storage helpers (`F-CQ-007`) and `config/gates.yaml` `dup_exemptions` reduction from 29 to 7 entries.
+- **[Oversized `pkg/` File Decomposition & 1,500-Line Ceiling (`F-CQ-011`)](./ADR_OVERSIZED_PKG_FILE_DECOMPOSITION.md)**: Behavior-preserving decomposition of `pkg/traversal/parser.go`, `pkg/scheduler/lifecycle_coordination.go`, and `pkg/validation/go_validator.go` under 1,500 lines with a regression guard test.
 - **[Fail-Closed Error Propagation](./FAIL_CLOSED_ERROR_PROPAGATION.md)**: Core error handling and propagation strategy.
 - **[Fail-Closed Error Propagation & Transaction Resilience](./FAIL_CLOSED_ERROR_PROPAGATION_AND_TRANSACTION_RESILIENCE.md)**: Fail-closed boundary guarantees across storage, networking, and validation boundaries.
 - **[Fail-Closed Panic Resilience](./FAIL_CLOSED_PANIC_RESILIENCE.md)**: Subprocess and thread isolation preventing daemon crashes and unhandled panic propagation.
@@ -37,6 +41,7 @@ Documents governing state transitions, provenance enforcement, and fail-closed v
 Documents governing the Cobra CLI command surface, taxonomy standards, builders, and verb mappings.
 
 - **[CLI Command Taxonomy Standards](./CLI_COMMAND_TAXONOMY_STANDARDS.md)**: Canonical noun-verb command standards, grammar rules, YAML specification inventory, and regression guardrails.
+- **[Modular Decomposition of Oversized `cmd/zqk/` Source Files (`F-CQ-011`)](./ADR_OVERSIZED_CMD_FILE_DECOMPOSITION.md)**: Package-local decomposition of the six oversized `cmd/zqk/` source files under the 1,500-line budget and the `TestCmdFileLineBudget` regression guard.
 - **[Polyglot AST Code Search Architecture & Roadmap (`zqk grep`)](./POLYGLOT_AST_SEARCH_ROADMAP.md)**: In-process trigram and polyglot AST code search engine with strict token budgeting.
 - **[Orphan Verbs Retirement & Canonical Domain Mapping](./ORPHAN_VERBS_RETIREMENT_AND_CANONICAL_DOMAIN_MAPPING.md)**: Ergonomic root shortcuts (`zqk do`, `zqk inspect`, `zqk mutate`) mapped to canonical domain commands (`zqk workflow do`, `zqk object inspect`, etc.).
 - **[Acronym Vocabulary Scheme & Progressive Disclosure](./ACRONYM_VOCABULARY_SCHEME_AND_PROGRESSIVE_DISCLOSURE.md)**: Glossary scheme for technical acronyms (CAS, VDS, DoD, BLI, REQ, CRIT) and cognitive load management.
@@ -48,6 +53,7 @@ Documents governing the Cobra CLI command surface, taxonomy standards, builders,
 - **[ZPARQL Literal Projections](./ZPARQL_LITERAL_PROJECTIONS.md)**: `RETURN` projects string, number, boolean, and null literals, and malformed literal projections fail closed (see [SPEC](../specs/SPEC-ZPARQL-GRAPH-TRAVERSAL-GRAMMAR.md)).
 - **[Indexed QueryPlanner Physical Plans for `zqk query`](./ADR_ZPARQL_INDEXED_QUERY_PLANNER_CLI_CONTRACT.md)**: CLI MUST compile ZPARQL through IndexSeek/KindScan/pushdown plans with $O(K)$ and cycle/depth guards (see [SPEC-ZPARQL-QUERY-PLANNER](../specs/SPEC-ZPARQL-QUERY-PLANNER.md), [SPEC-ZPARQL-INDEXED-QUERY-PLANNER](../specs/SPEC-ZPARQL-INDEXED-QUERY-PLANNER.md), [CLI Query Guide](../guides/CLI_QUERY_SUBSYSTEM_GUIDE.md)).
 - **[ZPARQL WHERE Comparisons with Bound Variables and Properties](./ZPARQL_WHERE_VARIABLE_COMPARISON.md)**: `WHERE` comparisons accept a bound variable or property on the right-hand side, and unbound right-hand variables fail closed (see [grammar specification](../specs/SPEC-ZPARQL-GRAPH-TRAVERSAL-GRAMMAR.md)).
+- **[Append-Only Delta Log for CLI Command Metrics Store ADR](./ADR_METRICS_STORE_DELTA_LOG.md)**: Sibling JSONL delta log (`.deltas.jsonl`), bounded automatic compaction (64 records / 64 KiB), cross-process locking, copy-on-write reads, and crash-resilient replay for `pkg/cli.FileMetricsStore` (`F-PERF-004`).
 
 ---
 
@@ -56,6 +62,7 @@ Documents governing persistent host processes, background watchers, and job conc
 
 - **[Daemon Singleton Mutual Exclusion](./DAEMON_SINGLETON_MUTUAL_EXCLUSION.md)**: Cross-platform PID lock acquisition, single-instance enforcement, and automatic recovery of dead daemon leases.
 - **[Seat Worker Supervisor Architecture](./SEAT_WORKER_SUPERVISOR_ARCHITECTURE.md)**: OS-level supervisor daemons (`launchd` on macOS, `systemd` on Linux) managing persistent 24/7 background agent seats.
+- **[Bounded Observability Recorders and Overseer Health Monitor Wiring (`F-OBS-003`)](./ADR_OBSERVABILITY_AND_OVERSEER_HEALTH_WIRING.md)**: Fixed-capacity ring-buffer `DefaultFactory`, dynamic `GetDefaultRecorder` wiring across core subsystems, and lock-free `Supervisor` + `HealthMonitor` probe evaluation.
 - **[Ambient Signal Action Rubric](./AMBIENT_SIGNAL_ACTION_RUBRIC.md)**: Ambient filesystem watcher events, heuristics evaluation, and proactive maintenance signals.
 - **[Async Check Discovery Decoupling](./ASYNC_CHECK_DISCOVERY_DECOUPLING.md)**: Decoupling disk discovery from validation pipelines to prevent CLI timeout stalls.
 - **[Service Adapter Specification](./SERVICE_ADAPTER_SPECIFICATION.md)**: Unified abstraction across macOS `launchd`, Linux `systemd`, and standalone foreground runners.
@@ -79,11 +86,14 @@ Documents governing multi-agent coordination, bounded domain packages, and exten
 
 - **[Pack Composition & Extensibility Architecture](./PACK_COMPOSITION_AND_EXTENSIBILITY.md)**: Architectural distinction between Go Code Packs (`packs/<domain>`) and Runtime Swarm Orchestration Packs (`swarm.yaml`), and composition rules.
 - **[Kernel-to-Vendor Instruction Projection](./KERNEL_VENDOR_INSTRUCTION_PROJECTION.md)**: Automated projection of kernel directives, behavioral policies, and context into vendor-specific agent instructions (`AGENTS.md`, `.cursorrules`, `.windsurfrules`).
+- **[Unified Vendor-Capability Registry (`F-ARCH-007`)](./ADR_VENDOR_CAPABILITY_REGISTRY.md)**: Stdlib-only leaf package `pkg/vendorregistry` consolidating canonical vendor IDs, alias normalization, model-tier alias mappings, adapter vendor mappings, prompt/usage capability flags, and host detection markers.
 - **[Composite Execution Organizer Verification](./COMPOSITE_EXECUTION_ORGANIZER_VERIFICATION.md)**: End-to-end trace pipelines, deterministic goal hierarchy composition, and verification gates.
 - **[Adaptive Task Supervision Specification](./ADAPTIVE_TASK_SUPERVISION_SPECIFICATION.md)**: Multi-agent supervisor coordination, heartbeat monitoring, and automated unsticking protocols.
 - **[Adaptive Agent Disambiguation](./ADAPTIVE_AGENT_DISAMBIGUATION.md)**: Persona resolution, skill linkage, and intent disambiguation for agent execution seats.
 - **[Orchestration Runtime Taxonomy](./ORCHESTRATION_RUNTIME_TAXONOMY.md)**: Classification of swarm coordinators, seat workers, and task queues.
 - **[Package Consolidation Governance](./PACKAGE_CONSOLIDATION_GOVERNANCE.md)**: Package boundary hygiene, circular import prevention, and internal vs public API separation.
+- **[ADR: `pkg/community` Production Surface Pruning & Inventory Guard](./ADR_COMMUNITY_PACKAGE_PRUNING_AND_QUARANTINE.md)**: Prunes 78 zero-caller prototypes and 87 dead prototype tests from `pkg/community`, retaining the 4 live production files and 58 live/invariant tests guarded fail-closed by `surface_inventory_test.go` (CEF `F-ARCH-006`, `F-TST-010`).
+- **[ADR: TUI Modularization & Data-Port Dependency Inversion](./ADR_TUI_MODULARIZATION.md)**: Cohesive domain split of `pkg/tui/model*.go` and `views*.go` under the 1,500-line budget, `pkg/tui.DataPorts` dependency inversion, and `-race` boundary invariants (`F-ARCH-001`).
 - **[ADR: Typed Contracts for `pkg/mcp.Server`](./ADR_MCP_SERVER_TYPED_INTERFACES.md)**: Replaces type-erased `any` fields on `pkg/mcp.Server` with concrete typed contracts, synchronized accessors, zero import cycles, and AST-enforced fail-closed boundaries (CEF `F-ARCH-008`).
 - **[ADR: Package README Catalog Drift Detection](./ADR_PACKAGE_README_CATALOG_DRIFT_DETECTION.md)**: Docs-suite `doc/package_readme_catalog_drift`, deterministic `pkg/packagereadme` regeneration, and `zqk system sync-package-readme-index`.
 - **[ADR: Brownfield Onboard-Repo Fail-Closed Guards](./ADR_BROWNFIELD_ONBOARD_REPO_FAIL_CLOSED.md)**: Starterless `onboard-repo` with credential clobber refusal, symlink README refusal, and mutation-free `--dry-run`.

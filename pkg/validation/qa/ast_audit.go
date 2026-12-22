@@ -56,6 +56,7 @@ func (a *ASTAuditor) collectNodeViolations(node *ast.File) ([]Violation, []Calla
 	var violations []Violation
 	var callables []CallableBlock
 	var currentFunc string
+	nonErrorFuncs := collectNonErrorFuncs(node)
 
 	ast.Inspect(node, func(n ast.Node) bool {
 		switch x := n.(type) {
@@ -79,7 +80,7 @@ func (a *ASTAuditor) collectNodeViolations(node *ast.File) ([]Violation, []Calla
 			violations = append(violations, a.auditFmtPrintAntiPattern(x)...)
 			violations = append(violations, a.auditNewObjectInLoopAntiPattern(x)...)
 		case *ast.AssignStmt:
-			violations = append(violations, a.auditSwallowedErrors(x)...)
+			violations = append(violations, a.auditSwallowedErrors(x, nonErrorFuncs)...)
 		case *ast.BasicLit:
 			violations = append(violations, a.auditHardcodedValues(x)...)
 		case *ast.FuncDecl:
@@ -293,26 +294,88 @@ func (a *ASTAuditor) auditServiceInstantiation(call *ast.CallExpr) []Violation {
 	return nil
 }
 
-func (a *ASTAuditor) auditSwallowedErrors(stmt *ast.AssignStmt) []Violation {
-	if len(stmt.Lhs) == 0 {
+var provablyNonErrorBuiltins = map[string]struct{}{
+	"bool":       {},
+	"string":     {},
+	"int":        {},
+	"int8":       {},
+	"int16":      {},
+	"int32":      {},
+	"int64":      {},
+	"uint":       {},
+	"uint8":      {},
+	"uint16":     {},
+	"uint32":     {},
+	"uint64":     {},
+	"uintptr":    {},
+	"byte":       {},
+	"rune":       {},
+	"float32":    {},
+	"float64":    {},
+	"complex64":  {},
+	"complex128": {},
+}
+
+func collectNonErrorFuncs(node *ast.File) map[string]bool {
+	nonErrorFuncs := make(map[string]bool)
+	if node == nil {
+		return nonErrorFuncs
+	}
+	for _, decl := range node.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Name == nil || fn.Type == nil || fn.Type.Results == nil {
+			continue
+		}
+		results := fn.Type.Results.List
+		if len(results) == 0 {
+			continue
+		}
+		lastResult := results[len(results)-1]
+		if isProvablyNonErrorType(lastResult.Type) {
+			nonErrorFuncs[fn.Name.Name] = true
+		}
+	}
+	return nonErrorFuncs
+}
+
+func isProvablyNonErrorType(expr ast.Expr) bool {
+	switch t := expr.(type) {
+	case *ast.Ident:
+		_, ok := provablyNonErrorBuiltins[t.Name]
+		return ok
+	case *ast.ArrayType, *ast.MapType, *ast.ChanType, *ast.FuncType, *ast.StructType:
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *ASTAuditor) auditSwallowedErrors(stmt *ast.AssignStmt, nonErrorFuncs map[string]bool) []Violation {
+	if len(stmt.Lhs) == 0 || len(stmt.Rhs) == 0 {
 		return nil
 	}
 
 	// Check if the LAST identifier in the assignment is '_'
 	// In Go, the error is typically the last return value.
 	lastLhs := stmt.Lhs[len(stmt.Lhs)-1]
-	if ident, ok := lastLhs.(*ast.Ident); ok && ident.Name == "_" {
-		// Verify the RHS is a function call (heuristic for return value swallowing)
-		if len(stmt.Rhs) > 0 {
-			if _, ok := stmt.Rhs[0].(*ast.CallExpr); ok {
-				return []Violation{{
-					Pos:      a.fset.Position(stmt.Pos()),
-					Type:     "error_handling_debt",
-					Message:  "Potential swallowed error: the last return value is assigned to the blank identifier.",
-					Severity: "medium",
-				}}
-			}
-		}
+	ident, ok := lastLhs.(*ast.Ident)
+	if !ok || ident.Name != "_" {
+		return nil
 	}
-	return nil
+
+	// Verify the RHS corresponding to the blank LHS is a function call.
+	call, ok := stmt.Rhs[len(stmt.Rhs)-1].(*ast.CallExpr)
+	if !ok {
+		return nil
+	}
+	if fnIdent, ok := call.Fun.(*ast.Ident); ok && nonErrorFuncs[fnIdent.Name] {
+		return nil
+	}
+
+	return []Violation{{
+		Pos:      a.fset.Position(stmt.Pos()),
+		Type:     "error_handling_debt",
+		Message:  "Potential swallowed error: the last return value is assigned to the blank identifier.",
+		Severity: "medium",
+	}}
 }

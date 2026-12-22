@@ -6,17 +6,27 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
-// Uses typed fields from parsed objects for faster access during sorting
-// Original objects are preserved on disk, so we only need to sort the parsed slice
+func compareOrderedValues(valI, valJ any, sortAsc bool) bool {
+	cmp := CompareValues(valI, valJ)
+	if cmp == 0 {
+		return false
+	}
+	less := cmp < 0
+	if !sortAsc {
+		less = !less
+	}
+	return less
+}
+
+// SortParsedObjectsSlice sorts parsed objects by sortBy using typed field access.
 func SortParsedObjectsSlice(parsedObjects []*objects.ParsedObject, sortBy string, sortAsc bool) {
 	sort.Slice(parsedObjects, func(i, j int) bool {
-		// Get field value from parsed object (faster typed access)
 		valI, existsI := parsedObjects[i].GetField(sortBy)
 		valJ, existsJ := parsedObjects[j].GetField(sortBy)
 
-		// Handle nil/missing values (nil sorts last)
 		if !existsI && !existsJ {
 			return false
 		}
@@ -27,23 +37,11 @@ func SortParsedObjectsSlice(parsedObjects []*objects.ParsedObject, sortBy string
 			return true
 		}
 
-		// Compare values based on type
-		cmp := CompareValues(valI, valJ)
-		if cmp == 0 {
-			return false
-		}
-		less := cmp < 0
-		if !sortAsc {
-			less = !less
-		}
-		return less
+		return compareOrderedValues(valI, valJ, sortAsc)
 	})
 }
 
-// sortObjects sorts objects by the specified field
-// Legacy version that works with raw maps only
-//
-// sortObjects sorts objects by the specified field
+// SortObjects sorts raw object maps by the specified field.
 //
 //nolint:unused // Legacy function - reserved for backward compatibility
 func SortObjects(objList []map[string]any, sortBy string, sortAsc bool) {
@@ -51,7 +49,6 @@ func SortObjects(objList []map[string]any, sortBy string, sortAsc bool) {
 		valI := objList[i][sortBy]
 		valJ := objList[j][sortBy]
 
-		// Handle nil values (nil sorts last)
 		if valI == nil && valJ == nil {
 			return false
 		}
@@ -62,21 +59,18 @@ func SortObjects(objList []map[string]any, sortBy string, sortAsc bool) {
 			return true
 		}
 
-		// Compare values based on type
-		cmp := CompareValues(valI, valJ)
-		if cmp == 0 {
-			return false
-		}
-		less := cmp < 0
-		if !sortAsc {
-			less = !less
-		}
-		return less
+		return compareOrderedValues(valI, valJ, sortAsc)
 	})
 }
 
-// groupObjects groups objects by a field or comma-separated fields
+// GroupObjects groups objects by a field or comma-separated fields, normalizing kernel ref fields.
 func GroupObjects(objList []map[string]any, groupBy string, maxGroups int) map[string][]map[string]any {
+	return GroupObjectsWithOptions(objList, groupBy, maxGroups, true)
+}
+
+// GroupObjectsWithOptions groups objects by a field or comma-separated fields.
+// When resolveRefFields is true, kernel object reference fields use KernelObjectRefGroupKey.
+func GroupObjectsWithOptions(objList []map[string]any, groupBy string, maxGroups int, resolveRefFields bool) map[string][]map[string]any {
 	groups := make(map[string][]map[string]any)
 
 	groupFields := strings.Split(groupBy, ",")
@@ -87,14 +81,14 @@ func GroupObjects(objList []map[string]any, groupBy string, maxGroups int) map[s
 	for _, obj := range objList {
 		var groupValueParts []string
 		for _, field := range groupFields {
-			if objects.IsKernelObjectRefField(field) {
+			if resolveRefFields && objects.IsKernelObjectRefField(field) {
 				groupValueParts = append(groupValueParts, objects.KernelObjectRefGroupKey(obj, field))
 				continue
 			}
 			if val, ok := obj[field]; ok && val != nil && fmt.Sprintf("%v", val) != "" {
 				groupValueParts = append(groupValueParts, fmt.Sprintf("%v", val))
 			} else {
-				groupValueParts = append(groupValueParts, "") // Empty/null values grouped together
+				groupValueParts = append(groupValueParts, "")
 			}
 		}
 		groupValue := strings.Join(groupValueParts, ", ")
@@ -102,16 +96,9 @@ func GroupObjects(objList []map[string]any, groupBy string, maxGroups int) map[s
 		groups[groupValue] = append(groups[groupValue], obj)
 	}
 
-	// Limit number of groups if specified
 	if maxGroups > 0 && len(groups) > maxGroups {
-		// Keep only the first maxGroups groups (sorted by key)
-		keys := make([]string, 0, len(groups))
-		for k := range groups {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-
-		limited := make(map[string][]map[string]any)
+		keys := strutil.SortedStringKeys(groups)
+		limited := make(map[string][]map[string]any, maxGroups)
 		for i := 0; i < maxGroups && i < len(keys); i++ {
 			limited[keys[i]] = groups[keys[i]]
 		}
@@ -121,16 +108,10 @@ func GroupObjects(objList []map[string]any, groupBy string, maxGroups int) map[s
 	return groups
 }
 
-// flattenGroups converts grouped objects back to a flat list
+// FlattenGroups converts grouped objects back to a flat list sorted by group key.
 func FlattenGroups(groups map[string][]map[string]any) []map[string]any {
 	var result []map[string]any
-	keys := make([]string, 0, len(groups))
-	for k := range groups {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-
-	for _, key := range keys {
+	for _, key := range strutil.SortedStringKeys(groups) {
 		result = append(result, groups[key]...)
 	}
 	return result

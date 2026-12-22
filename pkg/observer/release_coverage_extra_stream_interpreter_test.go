@@ -53,14 +53,14 @@ func TestReleaseCoverageExtraInterpretObserverStream(t *testing.T) {
 		"",
 		"{not json",
 		observerEventLine(t, StreamEventRecord{Seq: 0, Command: "ignored"}),
-		observerEventLine(t, StreamEventRecord{Seq: 1, CommandLine: "zqk object promote BLI-1", Timestamp: "2026-12-20T00:00:00Z"}),
-		observerEventLine(t, StreamEventRecord{Seq: 2, Command: "zqk object promote BLI-1", Hook: "pre"}),
+		observerEventLine(t, StreamEventRecord{Seq: 1, Timestamp: "2026-12-20T00:00:00Z", StreamEventCommon: StreamEventCommon{CommandLine: "zqk object promote BLI-1"}}),
+		observerEventLine(t, StreamEventRecord{Seq: 2, Command: "zqk object promote BLI-1", StreamEventCommon: StreamEventCommon{Hook: "pre"}}),
 		observerEventLine(t, StreamEventRecord{Seq: 3, Command: "zqk system check", ExitCode: 124, ObjectID: "BLI-2"}),
 		observerEventLine(t, StreamEventRecord{Seq: 4, Command: "zqk system check", Status: "timed_out"}),
 		observerEventLine(t, StreamEventRecord{Seq: 5, Command: "zqk object promote BLI-3 --to done", Error: "lifecycle precondition failed"}),
-		observerEventLine(t, StreamEventRecord{Seq: 6, Command: "zqk object update BLI-3", Reason: "invalid transition", Decision: "deny"}),
-		observerEventLine(t, StreamEventRecord{Seq: 7, Command: "zqk object list", ExitCode: 2, TargetPath: "objects"}),
-		observerEventLine(t, StreamEventRecord{Seq: 8, Command: "zqk object list", Decision: "blocked"}),
+		observerEventLine(t, StreamEventRecord{Seq: 6, Command: "zqk object update BLI-3", StreamEventCommon: StreamEventCommon{Reason: "invalid transition", Decision: "deny"}}),
+		observerEventLine(t, StreamEventRecord{Seq: 7, Command: "zqk object list", ExitCode: 2, StreamEventCommon: StreamEventCommon{TargetPath: "objects"}}),
+		observerEventLine(t, StreamEventRecord{Seq: 8, Command: "zqk object list", StreamEventCommon: StreamEventCommon{Decision: "blocked"}}),
 		observerEventLine(t, StreamEventRecord{Seq: 9, Command: "zqk object promote BLI-4 --to=done"}),
 	)
 
@@ -284,11 +284,11 @@ func TestReleaseCoverageExtraStreamCursorAndIncrementalRead(t *testing.T) {
 }
 
 func TestReleaseCoverageExtraStreamHelperBehavior(t *testing.T) {
-	normalized := normalizeStreamEventRecord(StreamEventRecord{Hook: "post", CommandLine: "zqk object list", TargetPath: "path", Reason: "denied", Decision: "deny"})
+	normalized := normalizeStreamEventRecord(StreamEventRecord{StreamEventCommon: StreamEventCommon{Hook: "post", CommandLine: "zqk object list", TargetPath: "path", Reason: "denied", Decision: "deny"}})
 	if normalized.HookPhase != "post" || normalized.Command != "zqk object list" || normalized.Args != "path" || normalized.Error != "denied" {
 		t.Fatalf("normalized event = %+v", normalized)
 	}
-	allowed := normalizeStreamEventRecord(StreamEventRecord{Reason: "ok", Decision: "allow"})
+	allowed := normalizeStreamEventRecord(StreamEventRecord{StreamEventCommon: StreamEventCommon{Reason: "ok", Decision: "allow"}})
 	if allowed.Error != "" {
 		t.Fatalf("allowed decision copied reason into error: %q", allowed.Error)
 	}

@@ -9,23 +9,21 @@ import (
 	"github.com/zqk-os/zqk/pkg/observability"
 )
 
-// getCASMetricsRecorder gets a metrics recorder for CAS operations (thread-safe lazy init).
-// This is in a separate file to help manage import cycles.
+// getCASMetricsRecorder gets a metrics recorder for CAS operations (thread-safe).
+// When no custom recorder is configured, it resolves the process-wide bounded default
+// recorder dynamically without caching a no-op recorder on m.recorder.
 func (m *CASMetrics) getCASMetricsRecorder() observability.Recorder {
 	var rec any
 	if err := concurrency.RunInLock(&m.recorderMu, func() error {
-		if m.recorder == nil {
-			m.recorder = observability.GetNoOpRecorder()
-		}
 		rec = m.recorder
 		return nil
 	}); err != nil {
 		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ConstStreamFailedToAcquireLockForCasMetricsRecorderInitValN, err).Log()
 	}
-	if recorder, ok := rec.(observability.Recorder); ok {
+	if recorder, ok := rec.(observability.Recorder); ok && recorder != nil {
 		return recorder
 	}
-	return observability.GetNoOpRecorder()
+	return observability.GetDefaultRecorder("cas")
 }
 
 // buildCASOperationMetric builds a metric for content-addressed storage operations.
