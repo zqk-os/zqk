@@ -135,18 +135,9 @@ func ExtractFlags(args map[string]any, server *Server) []string {
 		flagKey := strings.ReplaceAll(key, "_", "-")
 
 		// Resiliency layer: auto-correct pluralization hallucinations (field vs fields)
-		if server != nil && server.rootCommand != nil {
-			if rootCmd, ok := server.rootCommand.(*cobra.Command); ok {
-				if cmdPath, ok := args["_command_path"].(string); ok {
-					parts := strings.Fields(cmdPath)
-					if cmd, _, err := rootCmd.Find(parts); err == nil && cmd != nil {
-						if flagKey == "fields" && cmd.Flags().Lookup("field") != nil && cmd.Flags().Lookup("fields") == nil {
-							flagKey = "field"
-						} else if flagKey == "field" && cmd.Flags().Lookup("fields") != nil && cmd.Flags().Lookup("field") == nil {
-							flagKey = "fields"
-						}
-					}
-				}
+		if server != nil {
+			if cmdPath, ok := args["_command_path"].(string); ok {
+				flagKey = server.resolveCanonicalFlagKey(cmdPath, flagKey)
 			}
 		}
 

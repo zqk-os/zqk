@@ -5,18 +5,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
-// applyObjectAccessControl applies object-level access control to command results
-// Filters objects based on spec-based access control
-// Uses permission cache if available for optimized access control
-func applyObjectAccessControl(result map[string]any, secCtx *pkgctx.SecurityContext, permissionCache any) map[string]any {
-	if secCtx == nil {
+// applyObjectAccessControl applies object-level access control to command results.
+// Filters objects based on spec-based access control.
+// Uses permission cache if available for optimized access control.
+func applyObjectAccessControl(result map[string]any, secCtx *pkgctx.SecurityContext, pc *PermissionCache) map[string]any {
+	if secCtx == nil || pc == nil {
 		return result
-	}
-
-	// Get permission cache if available
-	pc := getPermissionCache(permissionCache)
-	if pc == nil {
-		return result // Skip access control if no cache (backward compatibility)
 	}
 
 	// Fast path: Check if user is active
@@ -40,17 +34,6 @@ func applyObjectAccessControl(result map[string]any, secCtx *pkgctx.SecurityCont
 	result = applyAccessControlToDirectObject(result, secCtx, pc, oac)
 
 	return result
-}
-
-// getPermissionCache extracts permission cache from interface
-func getPermissionCache(permissionCache any) *PermissionCache {
-	if permissionCache == nil {
-		return nil
-	}
-	if pc, ok := permissionCache.(*PermissionCache); ok {
-		return pc
-	}
-	return nil
 }
 
 // createObjectAccessControl creates object access control from permission cache

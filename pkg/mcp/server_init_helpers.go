@@ -820,19 +820,24 @@ func (s *Server) shouldBootstrapCLITools() bool {
 		shouldRegister = *cfg.MCPServer.RegisterCLITools
 	}
 	aliasMode := cfg != nil && cfg.MCPServer.Tools.AliasMode != nil && *cfg.MCPServer.Tools.AliasMode
-	return s.rootCommand != nil && shouldRegister && !aliasMode
+	return s.GetRootCommand() != nil && shouldRegister && !aliasMode
 }
 
 // registerToolsAndResources registers all tools and resources for the server
 func (s *Server) registerToolsAndResources(secCtx *pkgctx.SecurityContext) {
 	// Build permission cache asynchronously
-	if s.permissionCache != nil {
-		if pc, ok := s.permissionCache.(*PermissionCache); ok {
-			goroutinelabels.NewGoroutine("mcp_permission_cache_builder", "building permission cache asynchronously").
-				StartSimple(func() {
-					_ = pc.BuildPermissionCache(secCtx) //nolint:errcheck
-				})
-		}
+	if pc := s.GetPermissionCache(); pc != nil {
+		goroutinelabels.NewGoroutine("mcp_permission_cache_builder", "building permission cache asynchronously").
+			StartSimple(func() {
+				if err := pc.BuildPermissionCache(secCtx); err != nil && s.getTraceWriter() != nil {
+					logger := logging.GetLoggerFromProfile(DefaultLoggingProfile)
+					logging.Fluent(logger).Warn("Failed to build permission cache asynchronously").
+						WithError(err).
+						EmitComponent("mcp_server").
+						String("trace", "true").
+						Log()
+				}
+			})
 	}
 
 	// Register built-in tools synchronously
@@ -896,7 +901,7 @@ func (s *Server) registerToolsAndResources(secCtx *pkgctx.SecurityContext) {
 			if bootstrapSecCtx == nil {
 				bootstrapSecCtx = secCtx
 			}
-			if err := bootstrapCLIToolsForServerWithConfig(s, s.rootCommand, bootstrapSecCtx, s.GetProjectRoot(), s.GetConfig()); err != nil {
+			if err := bootstrapCLIToolsForServerWithConfig(s, s.GetRootCommand(), bootstrapSecCtx, s.GetProjectRoot(), s.GetConfig()); err != nil {
 				if s.getTraceWriter() != nil {
 					logger := logging.GetLoggerFromProfile(DefaultLoggingProfile)
 					logging.Fluent(logger).Error("Failed to bootstrap CLI tools", err).
