@@ -246,10 +246,21 @@ func TestGoValidator_PriorityMandated(t *testing.T) {
 	}
 }
 
-// TestGoValidator_ScopeIntegrity: soft scope_integrity warnings were deleted with Go customWarningValidators.
-// Ready-only hard refuse for exploring/roadmap on active plans lives in priority_plan_membership.go.
+// TestGoValidator_ScopeIntegrity verifies soft scope_integrity warnings remain removed in favor of
+// hard-refuse membership validation (see TestValidateBacklogItemPlanMembership_ActivePlan).
 func TestGoValidator_ScopeIntegrity(t *testing.T) {
-	t.Skip("scope_integrity warnings removed with composed overlays; see TestValidateBacklogItemPlanMembership_ActivePlan")
+	t.Parallel()
+	gv := NewGoValidator()
+	obj := map[string]any{
+		objects.FieldKeyID:     "BLI-test-scope-1",
+		objects.FieldKeyStatus: objects.ObjectStatusExploring,
+	}
+	errs := gv.validateCustomRules(context.Background(), "backlog_item", obj, nil)
+	for _, e := range errs {
+		if e.Rule == "scope_integrity" {
+			t.Fatalf("unexpected legacy scope_integrity error: %v", e)
+		}
+	}
 }
 
 // TestGoValidator_ActivePlanRoadmapRejection validates that linking roadmap backlog items to active priority plans is blocked

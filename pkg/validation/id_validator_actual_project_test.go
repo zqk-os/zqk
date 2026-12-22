@@ -16,7 +16,7 @@ func TestActualProjectScenario(t *testing.T) {
 	// Find the actual project root
 	projectRoot := findProjectRoot()
 	if projectRoot == emptyValue {
-		t.Skip("Could not find project root - skipping actual project test")
+		t.Fatal("Could not find project root for actual project test")
 	}
 
 	// Change to project root
