@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"go/ast"
 	"go/format"
-	"go/parser"
 	"go/token"
 	"path/filepath"
 	"regexp"
@@ -61,53 +60,83 @@ type FuncSequence struct {
 // CheckDuplication scans Go source files for identical function bodies,
 // enforcing DRY principles across packages and modules.
 func CheckDuplication(projectRoot string, files []string, cfg *GatesConfig) ([]Finding, error) {
+	return checkDuplicationWithCache(projectRoot, files, cfg, nil)
+}
+
+type dupAuditAccumulator struct {
+	projectRoot   string
+	exemptions    []string
+	minStmts      int
+	minLines      int
+	bodyHashMap   map[string]*dupGroup
+	allFuncSeqs   []FuncSequence
+	driftFindings []Finding
+}
+
+func newDupAuditAccumulator(projectRoot string, cfg *GatesConfig) *dupAuditAccumulator {
+	if cfg == nil {
+		cfg = DefaultConfig()
+	}
+	minStmts := cfg.Hygiene.DupMinStatements
+	if minStmts <= 0 {
+		minStmts = defaultDupMinStatements
+	}
+	minLines := cfg.Hygiene.DupMinLines
+	if minLines <= 0 {
+		minLines = defaultDupMinLines
+	}
+	exemptions := append([]string{}, cfg.Hygiene.Exemptions...)
+	exemptions = append(exemptions, cfg.Hygiene.DupExemptions...)
+	if len(exemptions) == 0 {
+		exemptions = []string{"*_test.go", "vendor/*", "*/testdata/*", "*/mock/*"}
+	}
+	return &dupAuditAccumulator{
+		projectRoot: projectRoot,
+		exemptions:  exemptions,
+		minStmts:    minStmts,
+		minLines:    minLines,
+		bodyHashMap: make(map[string]*dupGroup),
+	}
+}
+
+func (a *dupAuditAccumulator) auditFiles(files []string, cache *RepoScanCache) error {
+	for _, rel := range files {
+		if err := auditFileDuplicationWithCache(a.projectRoot, rel, a.exemptions, a.minStmts, a.minLines, a.bodyHashMap, &a.allFuncSeqs, &a.driftFindings, cache); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *dupAuditAccumulator) finalize() []Finding {
+	findings := collectDuplicationFindings(a.bodyHashMap)
+	seqFindings := collectSequenceDuplicationFindings(a.allFuncSeqs, a.minStmts)
+	findings = append(findings, seqFindings...)
+	findings = append(findings, a.driftFindings...)
+	return findings
+}
+
+func checkDuplicationWithCache(projectRoot string, files []string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
 	if cfg == nil {
 		cfg = DefaultConfig()
 	}
 
 	if len(files) == 0 {
 		var err error
-		files, err = collectGoFiles(projectRoot, cfg.Hygiene.GoScanDirs)
+		files, err = cachedCollectGoFiles(projectRoot, cfg.Hygiene.GoScanDirs, cache)
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	minStmts := cfg.Hygiene.DupMinStatements
-	if minStmts <= 0 {
-		minStmts = defaultDupMinStatements
+	acc := newDupAuditAccumulator(projectRoot, cfg)
+	if err := acc.auditFiles(files, cache); err != nil {
+		return nil, err
 	}
-
-	minLines := cfg.Hygiene.DupMinLines
-	if minLines <= 0 {
-		minLines = defaultDupMinLines
-	}
-
-	exemptions := append([]string{}, cfg.Hygiene.Exemptions...)
-	exemptions = append(exemptions, cfg.Hygiene.DupExemptions...)
-	if len(exemptions) == 0 {
-		exemptions = []string{"*_test.go", "vendor/*", "*/testdata/*", "*/mock/*"}
-	}
-
-	fset := token.NewFileSet()
-	bodyHashMap := make(map[string]*dupGroup)
-	var allFuncSeqs []FuncSequence
-	var driftFindings []Finding
-
-	for _, rel := range files {
-		if err := auditFileDuplication(fset, projectRoot, rel, exemptions, minStmts, minLines, bodyHashMap, &allFuncSeqs, &driftFindings); err != nil {
-			return nil, err
-		}
-	}
-
-	findings := collectDuplicationFindings(bodyHashMap)
-	seqFindings := collectSequenceDuplicationFindings(allFuncSeqs, minStmts)
-	findings = append(findings, seqFindings...)
-	findings = append(findings, driftFindings...)
-	return findings, nil
+	return acc.finalize(), nil
 }
 
-func auditFileDuplication(fset *token.FileSet, projectRoot, rel string, exemptions []string, minStmts, minLines int, bodyHashMap map[string]*dupGroup, allFuncSeqs *[]FuncSequence, driftFindings *[]Finding) error {
+func auditFileDuplicationWithCache(projectRoot, rel string, exemptions []string, minStmts, minLines int, bodyHashMap map[string]*dupGroup, allFuncSeqs *[]FuncSequence, driftFindings *[]Finding, cache *RepoScanCache) error {
 	rel = filepath.ToSlash(rel)
 	if strings.HasSuffix(rel, "_test.go") ||
 		strings.HasPrefix(rel, "vendor/") ||
@@ -118,12 +147,7 @@ func auditFileDuplication(fset *token.FileSet, projectRoot, rel string, exemptio
 		return nil
 	}
 
-	abs := rel
-	if !filepath.IsAbs(rel) {
-		abs = filepath.Join(projectRoot, rel)
-	}
-
-	src, err := fileutil.ReadFile(abs)
+	src, err := cachedReadFile(projectRoot, rel, cache)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
 			return nil
@@ -135,7 +159,7 @@ func auditFileDuplication(fset *token.FileSet, projectRoot, rel string, exemptio
 		return nil
 	}
 
-	node, err := parser.ParseFile(fset, rel, src, 0)
+	fset, node, _, err := cachedParseGoFile(projectRoot, rel, 0, cache)
 	if err != nil {
 		logging.LogSwallowedError(err)
 		return nil

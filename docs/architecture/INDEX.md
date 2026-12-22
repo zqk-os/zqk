@@ -25,6 +25,7 @@ Documents governing state transitions, provenance enforcement, and fail-closed v
 - **[Verifiable Decomposition Spine (VDS)](./VERIFIABLE_DECOMPOSITION_SPINE.md)**: Done-gates, requirement-to-criteria traceability cascades, Definition of Done enforcement, and three-fold proof invariants.
 - **[CEF Hardening Program ADR](./ADR_CEF_HARDENING_PROGRAM.md)**: Post-truth-map hardening runway and Diamond Scale baseline intake for CEF v0.1.0.
 - **[CEF v0.2.0 Diamond Scale Scorecard ADR](./ADR_CEF_V020_DIAMOND_SCALE_SCORECARD.md)**: Publication contract for the post-hardening CEF v0.2.0 scorecard and baseline delta (see [quality report](../quality/CEF_V020_DIAMOND_SCALE_SCORECARD.md)).
+- **[Shared Repository & Go AST Scan Cache for `zqk-vet` (`F-PERF-008`)](./ADR_VET_SHARED_AST_SCAN_CACHE.md)**: Thread-safe `RepoScanCache` singleflight deduplication, 256-file bounded-memory chunk eviction under the 300 MiB soft limit, and backward-compatible `pkg/vet` hygiene checks.
 - **[Fail-Closed Error Propagation](./FAIL_CLOSED_ERROR_PROPAGATION.md)**: Core error handling and propagation strategy.
 - **[Fail-Closed Error Propagation & Transaction Resilience](./FAIL_CLOSED_ERROR_PROPAGATION_AND_TRANSACTION_RESILIENCE.md)**: Fail-closed boundary guarantees across storage, networking, and validation boundaries.
 - **[Fail-Closed Panic Resilience](./FAIL_CLOSED_PANIC_RESILIENCE.md)**: Subprocess and thread isolation preventing daemon crashes and unhandled panic propagation.
