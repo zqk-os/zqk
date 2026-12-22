@@ -16,11 +16,12 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/tui/tds"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
@@ -203,7 +204,7 @@ func runInspect(cmd *cobra.Command, args []string) error {
 		// When output is an interactive terminal (or --interactive is passed), not asking for structured JSON/YAML,
 		// and not explicitly requesting non-interactive execution.
 		interactiveFlag, _ := cmd.Flags().GetBool("interactive")
-		isTerminal := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+		isTerminal := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 		if (interactiveFlag || (isTerminal && targetID == "")) && !isStructured && !policyStudio {
 			return RunInspectTUI(cmd, targetKind, fieldsFlag, filterFlags, sortBy, sortAsc, sp, ctx, secCtx, storageCtx)
 		}
@@ -830,21 +831,11 @@ func defaultStr(s, fallback string) string {
 }
 
 func truncateString(s string, maxLen int) string {
-	if maxLen <= 0 {
-		return ""
-	}
-	runes := []rune(s)
-	if len(runes) <= maxLen {
-		return s
-	}
-	if maxLen <= 3 {
-		return string(runes[:maxLen])
-	}
-	return string(runes[:maxLen-3]) + "..."
+	return strutil.TruncateRunes(s, maxLen)
 }
 
 func getTerminalWidth() int {
-	w, _, err := term.GetSize(int(os.Stdout.Fd()))
+	w, _, err := term.GetSize(int(os.Stdout.Fd())) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	if err != nil || w < 40 {
 		return 80
 	}

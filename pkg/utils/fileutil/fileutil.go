@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 const (
@@ -214,6 +215,7 @@ func IsYAMLPath(path string) bool {
 func removeQuietly(path string) {
 	if err := Remove(path); err != nil {
 		// Best effort remove
+		observeSwallowedError(err)
 	}
 }
 
@@ -240,6 +242,7 @@ func closeQuietly(c io.Closer) {
 	if c != nil {
 		if err := c.Close(); err != nil {
 			// Best effort close
+			observeSwallowedError(err)
 		}
 	}
 }
@@ -300,6 +303,7 @@ func EnsureSymlink(linkPath, targetPath string) (string, error) {
 			if curAbs == absTarget || cur == symTarget {
 				absLink, err := filepath.Abs(linkPath)
 				if err != nil {
+					observeSwallowedError(err)
 					return linkPath, nil
 				}
 				return absLink, nil
@@ -319,6 +323,7 @@ func EnsureSymlink(linkPath, targetPath string) (string, error) {
 		if hardErr := os.Link(absTarget, linkPath); hardErr == nil {
 			absLink, lErr := filepath.Abs(linkPath)
 			if lErr != nil {
+				observeSwallowedError(lErr)
 				return linkPath, nil
 			}
 			return absLink, nil
@@ -326,6 +331,7 @@ func EnsureSymlink(linkPath, targetPath string) (string, error) {
 		if copyErr := CopyExecutableFile(absTarget, linkPath); copyErr == nil {
 			absLink, lErr := filepath.Abs(linkPath)
 			if lErr != nil {
+				observeSwallowedError(lErr)
 				return linkPath, nil
 			}
 			return absLink, nil
@@ -334,7 +340,34 @@ func EnsureSymlink(linkPath, targetPath string) (string, error) {
 	}
 	absLink, err := filepath.Abs(linkPath)
 	if err != nil {
+		observeSwallowedError(err)
 		return linkPath, nil
 	}
 	return absLink, nil
+}
+
+var swallowedErrorObserver atomic.Pointer[func(error)]
+
+// RegisterSwallowedErrorObserver installs the function that records errors which
+// callers intentionally do not return. pkg/logging registers LogSwallowedError
+// because this package cannot import pkg/logging without an import cycle.
+func RegisterSwallowedErrorObserver(observer func(error)) {
+	if observer == nil {
+		return
+	}
+	swallowedErrorObserver.Store(&observer)
+}
+
+// ObserveSwallowedError records an error that is intentionally not returned.
+func ObserveSwallowedError(err error) {
+	if err == nil {
+		return
+	}
+	if observer := swallowedErrorObserver.Load(); observer != nil {
+		(*observer)(err)
+	}
+}
+
+func observeSwallowedError(err error) {
+	ObserveSwallowedError(err)
 }

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -70,6 +71,7 @@ func (m *DSIAMigrationUtility) scanHashBasedFilesRecursive(kindDir, kind string)
 
 	_ = filepath.Walk(kindDir, func(path string, info fileutil.FileInfo, err error) error {
 		if err != nil || info == nil || !info.Mode().IsRegular() {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if dsiaHashYAMLRe.MatchString(filepath.Base(path)) {

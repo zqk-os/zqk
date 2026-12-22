@@ -241,11 +241,7 @@ func runPreCommandHookClaudeOrCursor(
 		return nil
 	}
 
-	sessionID = extractHookSessionID(raw)
-	cwd, resolvedRoot = resolveHookCwdAndRoot(raw, projectRoot)
-
-	toolName = extractToolName(raw)
-	guardActive := enforceOutboundGuard || outboundguard.DenylistExists(resolvedRoot)
+	sessionID, cwd, resolvedRoot, toolName, guardActive := loadPreCommandHookContext(raw, projectRoot, enforceOutboundGuard)
 
 	if guardActive && isWebTool(toolName) {
 		urlStr := extractStringCandidate(raw, "url", "URL", "href")
@@ -430,15 +426,11 @@ func runPreCommandHookWithOptions(ctx context.Context, sec *pkgctx.SecurityConte
 
 	var raw map[string]any
 	if err := json.Unmarshal(inputBytes, &raw); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Warn("pre-command hook failed to parse input JSON").WithError(err).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("pre-command hook failed to parse input JSON").WithError(err).Log()
 		return emit("allow", "", nil)
 	}
 
-	sessionID = extractHookSessionID(raw)
-	cwd, resolvedRoot = resolveHookCwdAndRoot(raw, projectRoot)
-
-	toolName = extractToolName(raw)
-	guardActive := enforceOutboundGuard || outboundguard.DenylistExists(resolvedRoot)
+	sessionID, cwd, resolvedRoot, toolName, guardActive := loadPreCommandHookContext(raw, projectRoot, enforceOutboundGuard)
 
 	if guardActive && isWebTool(toolName) {
 		urlStr := extractStringCandidate(raw, "url", "URL", "href")
@@ -833,4 +825,14 @@ func emitPreCommandDecision(out io.Writer, decision, reason string, overwrite ma
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
 	return enc.Encode(output)
+}
+
+// loadPreCommandHookContext extracts the session, working directory, project root,
+// tool name, and outbound-guard state shared by pre-command hook handlers.
+func loadPreCommandHookContext(raw map[string]any, projectRoot string, enforceOutboundGuard bool) (sessionID, cwd, resolvedRoot, toolName string, guardActive bool) {
+	sessionID = extractHookSessionID(raw)
+	cwd, resolvedRoot = resolveHookCwdAndRoot(raw, projectRoot)
+	toolName = extractToolName(raw)
+	guardActive = enforceOutboundGuard || outboundguard.DenylistExists(resolvedRoot)
+	return sessionID, cwd, resolvedRoot, toolName, guardActive
 }

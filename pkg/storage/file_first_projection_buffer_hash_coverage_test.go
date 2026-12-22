@@ -66,10 +66,10 @@ func TestStorageExtended_FileFirstProjectionStorage(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NotNil(t, listRes)
 
-	queryRes, err := projStorage.Query(ctx, secCtx, storageCtx, storagepkg.Query{Kind: "goal"})
+	queryRes, _ := projStorage.Query(ctx, secCtx, storageCtx, storagepkg.Query{Kind: "goal"})
 	_ = queryRes
 
-	searchRes, err := projStorage.Search(ctx, secCtx, storageCtx, storagepkg.SearchQuery{Query: "Projection"})
+	searchRes, _ := projStorage.Search(ctx, secCtx, storageCtx, storagepkg.SearchQuery{Query: "Projection"})
 	_ = searchRes
 
 	cnt, err := projStorage.Count(ctx, secCtx, storagepkg.ListFilter{Kind: "goal"})
@@ -80,7 +80,7 @@ func TestStorageExtended_FileFirstProjectionStorage(t *testing.T) {
 	assert.NoError(t, err)
 	assert.True(t, exists)
 
-	aggRes, err := projStorage.Aggregate(ctx, secCtx, storageCtx, storagepkg.ListFilter{Kind: "goal"}, []storagepkg.Aggregation{
+	aggRes, _ := projStorage.Aggregate(ctx, secCtx, storageCtx, storagepkg.ListFilter{Kind: "goal"}, []storagepkg.Aggregation{
 		{Field: "status", Function: storagepkg.AggregationCount},
 	})
 	_ = aggRes
@@ -92,13 +92,13 @@ func TestStorageExtended_FileFirstProjectionStorage(t *testing.T) {
 	}
 
 	// 6. Bulk methods
-	bCreateRes, err := projStorage.BulkCreate(ctx, secCtx, []map[string]any{})
+	bCreateRes, _ := projStorage.BulkCreate(ctx, secCtx, []map[string]any{})
 	_ = bCreateRes
-	bUpdateRes, err := projStorage.BulkUpdate(ctx, secCtx, []storagepkg.BulkUpdateItem{})
+	bUpdateRes, _ := projStorage.BulkUpdate(ctx, secCtx, []storagepkg.BulkUpdateItem{})
 	_ = bUpdateRes
-	bGetRes, err := projStorage.BulkGet(ctx, secCtx, []string{"GOAL-PROJ-001"})
+	bGetRes, _ := projStorage.BulkGet(ctx, secCtx, []string{"GOAL-PROJ-001"})
 	_ = bGetRes
-	bDelRes, err := projStorage.BulkDelete(ctx, secCtx, []string{"GOAL-PROJ-001"}, false)
+	bDelRes, _ := projStorage.BulkDelete(ctx, secCtx, []string{"GOAL-PROJ-001"}, false)
 	_ = bDelRes
 
 	// 7. Graph navigation: GetRelated, GetPath, GetNeighbors

@@ -14,11 +14,12 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/datacellregistry"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
@@ -453,8 +454,12 @@ func loadAgentFeedBindingsSummary(ctx context.Context, projectRoot string) *agen
 	var err error
 	if storagpkg.IsTestOrTempProjectRoot(projectRoot) {
 		sp, err = storagpkg.NewFileObjectStorageForTest(projectRoot)
-		if sp != nil {
-			defer func() { _ = sp.Shutdown(context.Background()) }() // Background: request-or-shutdown derived
+		if err == nil {
+			defer func() {
+				if shutdownErr := sp.Shutdown(context.Background()); shutdownErr != nil { // Background: request-or-shutdown derived
+					logging.LogSwallowedError(shutdownErr)
+				}
+			}()
 		}
 	} else {
 		var factory *storagpkg.StorageFactory

@@ -26,7 +26,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Compute SBOM input hash
         id: input_hash
@@ -39,10 +39,12 @@ jobs:
       - name: Restore pass-receipt cache
         id: receipt_restore
         if: github.event_name == 'pull_request' && inputs.force_run != true
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/sbom-pass-receipt.json
-          key: sbom-pass-v1-${{ steps.input_hash.outputs.hash }}
+          path: |
+            ${{ runner.temp }}/sbom-pass-receipt.json
+            sbom.spdx.json
+          key: sbom-pass-v2-${{ steps.input_hash.outputs.hash }}
 
       - name: Report pass-receipt cache hit
         if: steps.receipt_restore.outputs.cache-hit == 'true'
@@ -59,21 +61,21 @@ jobs:
 
       - name: Set up Go
         if: steps.receipt_restore.outputs.cache-hit != 'true'
-        uses: actions/setup-go@v7.1.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Generate SPDX SBOM
         if: steps.receipt_restore.outputs.cache-hit != 'true'
-        uses: anchore/sbom-action@v0.24.4
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           format: spdx-json
           output-file: sbom.spdx.json
 
       - name: Upload SBOM Artifact
-        if: steps.receipt_restore.outputs.cache-hit != 'true'
-        uses: actions/upload-artifact@v7.0.2
+        if: hashFiles('sbom.spdx.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom-spdx
           path: sbom.spdx.json
@@ -101,7 +103,9 @@ jobs:
 
       - name: Save pass-receipt cache
         if: steps.receipt_restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/sbom-pass-receipt.json
-          key: sbom-pass-v1-${{ steps.input_hash.outputs.hash }}
+          path: |
+            ${{ runner.temp }}/sbom-pass-receipt.json
+            sbom.spdx.json
+          key: sbom-pass-v2-${{ steps.input_hash.outputs.hash }}

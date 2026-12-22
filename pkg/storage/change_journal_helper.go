@@ -156,12 +156,14 @@ func CreateChangeJournalEntryWithBuilder(
 		journalDir := filepath.Join(processDir, ConstAuditChangeJournal, month)
 		if err := fileutil.MkdirAll(journalDir, paths.DirPerm755); err != nil {
 			changeJournalEntriesFailedTotal.Add(1)
+			logging.LogSwallowedError(err)
 			return nil // Best effort
 		}
 		journalID, err = findNextChangeJournalID(ctx, projectRoot, journalDir)
 	}
 	if err != nil {
 		changeJournalEntriesFailedTotal.Add(1)
+		logging.LogSwallowedError(err)
 		return nil // Best effort
 	}
 

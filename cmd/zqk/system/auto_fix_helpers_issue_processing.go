@@ -4,10 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/zqk-os/zqk/pkg/migration/parser"
 	"github.com/zqk-os/zqk/pkg/storage"
-
-	"github.com/zqk-os/zqk/pkg/objects"
 )
 
 // IsIssueFixableForBatch returns true if the issue is fixable and should be included in scheduler batching.
@@ -123,9 +120,4 @@ func getOriginalHash(filePath, fixKind string, fixCtx *AutoFixContext) string {
 
 	filename := filepath.Base(filePath)
 	return registry.GetHash(filename)
-}
-
-// isImmutableObject checks if an object is immutable
-func isImmutableObject(obj *parser.ParsedObject, fixKind string) bool {
-	return storage.IsBuiltIn(obj.Properties) || fixKind == objects.KindAuditEvent || fixKind == objects.KindChangeJournalEntry
 }

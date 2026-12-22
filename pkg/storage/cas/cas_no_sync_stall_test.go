@@ -38,7 +38,11 @@ func TestCAS_WriteFileWithSync_CompletesQuicklyForBulkCreate(t *testing.T) {
 	)
 
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, "scheduler_job", casQueue)
 
 	start := time.Now()
@@ -64,7 +68,11 @@ func TestCAS_WriteFileWithSync_NoTmpFilesLeaked(t *testing.T) {
 	tmpDir := t.TempDir()
 	kindDir := filepath.Join(tmpDir, "scheduler_jobs")
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, "scheduler_job", casQueue)
 
 	data := []byte("kind: scheduler_job\nid: SCH-run-test\n")

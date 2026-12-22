@@ -1,7 +1,6 @@
 package eval
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/eval"
@@ -68,16 +68,10 @@ func runEvalParity(cmd *cobra.Command, args []string) error {
 	if strings.TrimSpace(targetsFlag) == "" {
 		return errfmt.Errorf("--targets is required")
 	}
-	if strings.TrimSpace(scenarioSetPath) == "" {
-		return errfmt.Errorf("--scenario-set is required")
-	}
-
-	set, err := eval.LoadScenarioSet(scenarioSetPath)
+	set, root, err := loadEvalScenarioSet(cmd, scenarioSetPath)
 	if err != nil {
 		return err
 	}
-
-	root := resolveRoot(cmd)
 	var preparedOverride string
 	if strings.TrimSpace(preparedFile) != "" {
 		data, readErr := fileutil.ReadFile(preparedFile)
@@ -109,10 +103,7 @@ func runEvalParity(cmd *cobra.Command, args []string) error {
 	}
 	cfg.RunsDir = strings.TrimSpace(runsDir)
 
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
 	report, err := eval.RunParityEvaluation(ctx, specs, set, cfg)
 	if err != nil {
 		return err
@@ -175,26 +166,17 @@ func runEvalReduce(cmd *cobra.Command, args []string) error {
 	if strings.TrimSpace(skillFlag) == "" {
 		return errfmt.Errorf("--skill is required")
 	}
-	if strings.TrimSpace(scenarioSetPath) == "" {
-		return errfmt.Errorf("--scenario-set is required")
-	}
-
-	set, err := eval.LoadScenarioSet(scenarioSetPath)
+	set, root, err := loadEvalScenarioSet(cmd, scenarioSetPath)
 	if err != nil {
 		return err
 	}
-
-	root := resolveRoot(cmd)
 	skillID, originalText, detectedImported, err := loadSkillForReduction(cmd, root, skillFlag)
 	if err != nil {
 		return err
 	}
 	isImported := importedFlag || detectedImported
 
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
 
 	// Pure baseline probe mode (--baseline-probe without --candidate-file) reports baseline vs with_skill
 	// and size/effect without mutating or reducing the skill.
@@ -287,10 +269,7 @@ func buildParityObjectSpec(cmd *cobra.Command, root, target, originalDir, prepar
 	// Attempt to hydrate Arm B kernel text from storage if not overridden by --prepared-context-file.
 	foundInStorage := false
 	if st := existingStorageProvider(cmd, root); st != nil {
-		ctx := cmd.Context()
-		if ctx == nil {
-			ctx = context.Background()
-		}
+		ctx := concurrency.ContextOrBackground(cmd.Context())
 		secCtx := pkgctx.GetSecurityContext(ctx)
 		if secCtx == nil {
 			secCtx = pkgctx.NewSecurityContext(pkgctx.SystemAccountID, []string{"system"}, []string{"*"})
@@ -333,10 +312,7 @@ func loadSkillForReduction(cmd *cobra.Command, root, skillRef string) (string, s
 
 	// 2. Kernel object from storage.
 	if st := existingStorageProvider(cmd, root); st != nil {
-		ctx := cmd.Context()
-		if ctx == nil {
-			ctx = context.Background()
-		}
+		ctx := concurrency.ContextOrBackground(cmd.Context())
 		secCtx := pkgctx.GetSecurityContext(ctx)
 		if secCtx == nil {
 			secCtx = pkgctx.NewSecurityContext(pkgctx.SystemAccountID, []string{"system"}, []string{"*"})
@@ -497,4 +473,16 @@ func renderReductionReport(out io.Writer, formatFlag string, res *eval.SkillRedu
 		}
 		return nil
 	}
+}
+
+// loadEvalScenarioSet validates and loads the scenario set requested by an eval command.
+func loadEvalScenarioSet(cmd *cobra.Command, scenarioSetPath string) (*eval.EvalScenarioSet, string, error) {
+	if strings.TrimSpace(scenarioSetPath) == "" {
+		return nil, "", errfmt.Errorf("--scenario-set is required")
+	}
+	set, err := eval.LoadScenarioSet(scenarioSetPath)
+	if err != nil {
+		return nil, "", err
+	}
+	return set, resolveRoot(cmd), nil
 }

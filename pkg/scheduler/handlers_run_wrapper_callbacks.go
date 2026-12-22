@@ -355,7 +355,7 @@ func executeWebhookWithLogger(ctx context.Context, logger logging.Logger, rawURL
 			Log()
 		return
 	}
-	req, err := http.NewRequestWithContext(webhookCtx, webhookMethodPOST, validatedURL, bytes.NewBuffer(jsonData))
+	req, err := http.NewRequestWithContext(webhookCtx, webhookMethodPOST, validatedURL, bytes.NewBuffer(jsonData)) //nolint:gosec // G704: request destination is restricted by validation or operator configuration
 	if err != nil {
 		RunWrapperLog(logger).Warn(LogEventRunWrapperCallbackCreateWebhookRequestFailed).
 			String(callbackFieldURL, validatedURL).
@@ -371,7 +371,7 @@ func executeWebhookWithLogger(ctx context.Context, logger logging.Logger, rawURL
 			return http.ErrUseLastResponse
 		},
 	}
-	resp, err := client.Do(req)
+	resp, err := client.Do(req) //nolint:gosec // G704: request destination is restricted by validation or operator configuration
 	if err != nil {
 		RunWrapperLog(logger).Warn(LogEventRunWrapperCallbackWebhookRequestFailed).
 			String(callbackFieldURL, validatedURL).

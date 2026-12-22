@@ -97,7 +97,7 @@ func TestCycle227_Pipeline_MetricsAndBuilders(t *testing.T) {
 		t.Fatal("expected non-nil builder for plain kind")
 	}
 
-	res, err := RunTestPipeline(nil, "sample", 100,
+	res, err := RunTestPipeline(nilContext, "sample", 100,
 		TestStage{
 			Name: "increment",
 			Fn: func(_ *pipeline.Context, payload any) (any, error) {

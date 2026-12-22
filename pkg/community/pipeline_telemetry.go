@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
@@ -176,9 +178,9 @@ func (e *PipelineTelemetryEngine) Count() int {
 	if e == nil {
 		return 0
 	}
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	return len(e.metrics)
+	return concurrency.WithRLocked(&e.mu, func() int {
+		return len(e.metrics)
+	})
 }
 
 // GetConvergenceMatrix computes and returns the aggregated convergence matrix across all tracked metrics.
@@ -224,9 +226,10 @@ func (e *PipelineTelemetryEngine) GetConvergenceMatrix() *ConvergenceTrackingMat
 		sm := matrix.StepBreakdown[m.StepName]
 		sm.StepName = m.StepName
 		sm.TotalExecutions++
-		if m.Outcome == OutcomeSuccess {
+		switch m.Outcome {
+		case OutcomeSuccess:
 			sm.SuccessCount++
-		} else if m.Outcome == OutcomeFailed {
+		case OutcomeFailed:
 			sm.FailureCount++
 		}
 		sm.TotalDuration += m.Duration

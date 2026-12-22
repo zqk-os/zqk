@@ -20,7 +20,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentprompt"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/llm"
@@ -125,7 +125,7 @@ func runAgentSeatWorker(cmd *cobra.Command, _ []string) error {
 		}
 
 		logger := logging.GetLoggerFromProfile(proc.Context().Profile)
-		sp := proc.GetStorageProvider()
+		sp := proc.Storage()
 		secCtx := proc.SecurityContext()
 		if secCtx == nil {
 			secCtx = pkgctx.NewSystemSecurityContext()

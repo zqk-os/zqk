@@ -36,6 +36,15 @@ fields:
     type: list
     validation:
       required: false
+  # Agent instructions identify themselves by their instruction text. The
+  # inherited base title is optional for this kind.
+  title:
+    type: string
+    validation:
+      display_length: 120
+      min_length: 5
+      pattern: ^.+$
+      required: false
   instruction:
     access:
       requires:

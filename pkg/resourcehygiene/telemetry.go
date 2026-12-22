@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/operational"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage/file"
@@ -42,6 +43,7 @@ func shouldSkipHygieneDir(name string) bool {
 func walkZQKHygieneFiles(zqkDir string, visit func(path string, d fs.DirEntry) error) error {
 	return filepath.WalkDir(zqkDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if d.IsDir() {
@@ -155,6 +157,7 @@ func InspectIOResources(ctx context.Context, projectRoot string) (*IOResourceTel
 					// Verify whether the lock is held by a live process before declaring it stale
 					fileHandle, errOpen := fileutil.OpenFile(path, fileutil.O_RDWR, paths.FilePerm600)
 					if errOpen != nil {
+						logging.LogSwallowedError(errOpen)
 						return nil
 					}
 					flockErr := syscallutil.FileFlock(fileHandle, syscallutil.LockEx|syscallutil.LockNB)

@@ -30,6 +30,11 @@ func executeCycle12Command(t *testing.T, cmd *cobra.Command, args ...string) (st
 	buf := new(bytes.Buffer)
 	cmd.SetOut(buf)
 	cmd.SetErr(buf)
+	if args == nil {
+		// A nil argument slice makes Cobra fall back to os.Args, which contains
+		// the test runner flags when the command runs inside a test binary.
+		args = []string{}
+	}
 	cmd.SetArgs(args)
 	ctx := cmd.Context()
 	if ctx == nil {
@@ -54,8 +59,12 @@ func setupCycle12ProjectEnv(t *testing.T) string {
 
 	t.Setenv(zqkenv.ProjectRoot().Name(), tempRoot)
 	t.Setenv(zqkenv.TestRoot().Name(), tempRoot)
-	zqkenv.ProjectRoot().Set(tempRoot)
-	zqkenv.TestRoot().Set(tempRoot)
+	if err := zqkenv.ProjectRoot().Set(tempRoot); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if err := zqkenv.TestRoot().Set(tempRoot); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	return tempRoot
 }
@@ -264,7 +273,7 @@ func TestCycle12_HealthData_TableAndOutputs(t *testing.T) {
 	require.NoError(t, err)
 
 	// Test loadVolumeRatesForHealthData helper
-	assert.Nil(t, loadVolumeRatesForHealthData(nil, ""))
+	assert.Nil(t, loadVolumeRatesForHealthData(nilContext, ""))
 	_ = loadVolumeRatesForHealthData(context.Background(), tempDir)
 
 	// Test CLI command execution in valid project environment
@@ -369,28 +378,38 @@ func TestCycle12_AggregateAudit_WindowsAndExecution(t *testing.T) {
 
 	// Custom window 7d
 	cmd7d := NewAggregateAuditCmd()
-	cmd7d.Flags().Set("window", "7d")
-	s, e, err = parseTimeWindowWithNow(cmd7d, now)
+	if err := cmd7d.Flags().Set("window", "7d"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	s, _, err = parseTimeWindowWithNow(cmd7d, now)
 	require.NoError(t, err)
 	assert.Equal(t, now.Add(-7*24*time.Hour), s)
 
 	// Custom window 1w
 	cmd1w := NewAggregateAuditCmd()
-	cmd1w.Flags().Set("window", "1w")
-	s, e, err = parseTimeWindowWithNow(cmd1w, now)
+	if err := cmd1w.Flags().Set("window", "1w"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	s, _, err = parseTimeWindowWithNow(cmd1w, now)
 	require.NoError(t, err)
 	assert.Equal(t, now.Add(-7*24*time.Hour), s)
 
 	// Invalid window
 	cmdBadWin := NewAggregateAuditCmd()
-	cmdBadWin.Flags().Set("window", "invalid_dur")
+	if err := cmdBadWin.Flags().Set("window", "invalid_dur"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	_, _, err = parseTimeWindowWithNow(cmdBadWin, now)
 	assert.Error(t, err)
 
 	// Explicit start & end
 	cmdExplicit := NewAggregateAuditCmd()
-	cmdExplicit.Flags().Set("start", "2026-10-01T00:00:00Z")
-	cmdExplicit.Flags().Set("end", "2026-10-02T00:00:00Z")
+	if err := cmdExplicit.Flags().Set("start", "2026-10-01T00:00:00Z"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if err := cmdExplicit.Flags().Set("end", "2026-10-02T00:00:00Z"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	s, e, err = parseTimeWindowWithNow(cmdExplicit, now)
 	require.NoError(t, err)
 	assert.Equal(t, time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), s)
@@ -398,14 +417,20 @@ func TestCycle12_AggregateAudit_WindowsAndExecution(t *testing.T) {
 
 	// Explicit start with invalid format
 	cmdBadStart := NewAggregateAuditCmd()
-	cmdBadStart.Flags().Set("start", "not-a-date")
+	if err := cmdBadStart.Flags().Set("start", "not-a-date"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	_, _, err = parseTimeWindowWithNow(cmdBadStart, now)
 	assert.Error(t, err)
 
 	// Explicit end with invalid format
 	cmdBadEnd := NewAggregateAuditCmd()
-	cmdBadEnd.Flags().Set("start", "2026-10-01T00:00:00Z")
-	cmdBadEnd.Flags().Set("end", "not-a-date")
+	if err := cmdBadEnd.Flags().Set("start", "2026-10-01T00:00:00Z"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if err := cmdBadEnd.Flags().Set("end", "not-a-date"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	_, _, err = parseTimeWindowWithNow(cmdBadEnd, now)
 	assert.Error(t, err)
 

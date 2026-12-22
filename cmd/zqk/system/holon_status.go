@@ -140,10 +140,6 @@ func holonFormatFromBool(jsonOut bool) string {
 	return defaultHolonFormatFlag
 }
 
-func runHolonStatusWithEngine(w io.Writer, jsonOut bool) error {
-	return runHolonStatusWithEngineFormat(w, holonFormatFromBool(jsonOut))
-}
-
 func runHolonStatusWithEngineFormat(w io.Writer, format string) error {
 	projectRoot := paths.ResolveProjectRoot(".")
 	report, err := ambient.LoadTelemetryReport(projectRoot)
@@ -189,10 +185,6 @@ func runHolonStatusWithEngineFormat(w io.Writer, format string) error {
 		)
 	}
 	return RenderAmbientTelemetryReportWithFormat(w, report, format)
-}
-
-func runHolonStatusWithReport(w io.Writer, report *ambient.AmbientTelemetryReport, jsonOut bool) error {
-	return RenderAmbientTelemetryReport(w, report, jsonOut)
 }
 
 func writeStructuredHolonOutput(w io.Writer, payload any, format string) (bool, error) {

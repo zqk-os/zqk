@@ -457,7 +457,8 @@ func (s *Supervisor) reconcileLocked(ctx context.Context) error {
 			}
 
 		case DesiredStateDisabled:
-			if status.ActualState == ActualStateRunning {
+			switch status.ActualState {
+			case ActualStateRunning:
 				if proc, ok := s.processes[spec.Name]; ok && proc != nil {
 					procsToStop = append(procsToStop, proc)
 				}
@@ -466,7 +467,7 @@ func (s *Supervisor) reconcileLocked(ctx context.Context) error {
 				status.PID = 0
 				status.PGID = 0
 				status.Supervised = false
-			} else if status.ActualState == ActualStateBackoff {
+			case ActualStateBackoff:
 				status.ActualState = ActualStateStopped
 				status.BackoffUntil = time.Time{}
 			}
@@ -527,6 +528,7 @@ func (s *Supervisor) adoptStandaloneDaemon(ctx context.Context, spec *DaemonSpec
 
 	running, pid, err := singleton.IsDaemonRunning(s.projectRoot, spec.Name)
 	if err != nil || !running {
+		logging.LogSwallowedError(err)
 		return false, nil
 	}
 

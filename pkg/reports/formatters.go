@@ -30,12 +30,12 @@ func FormatResultJSON(res ReportResult, indent bool) (string, error) {
 // FormatResultTable renders a ReportResult as a structured tabular text string.
 func FormatResultTable(res ReportResult) (string, error) {
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("=== REPORT: %s ===\n", strings.ToUpper(string(res.ReportType))))
-	sb.WriteString(fmt.Sprintf("Status:    %s\n", res.Status))
-	sb.WriteString(fmt.Sprintf("Message:   %s\n", res.Message))
-	sb.WriteString(fmt.Sprintf("Timestamp: %s\n", res.Timestamp.Format(time.RFC3339)))
+	fmt.Fprintf(&sb, "=== REPORT: %s ===\n", strings.ToUpper(string(res.ReportType)))
+	fmt.Fprintf(&sb, "Status:    %s\n", res.Status)
+	fmt.Fprintf(&sb, "Message:   %s\n", res.Message)
+	fmt.Fprintf(&sb, "Timestamp: %s\n", res.Timestamp.Format(time.RFC3339))
 	if res.Metadata.Environment != "" {
-		sb.WriteString(fmt.Sprintf("Env:       %s\n", res.Metadata.Environment))
+		fmt.Fprintf(&sb, "Env:       %s\n", res.Metadata.Environment)
 	}
 	sb.WriteString("--- METRICS ---\n")
 
@@ -46,7 +46,7 @@ func FormatResultTable(res ReportResult) (string, error) {
 	sort.Strings(keys)
 
 	for _, k := range keys {
-		sb.WriteString(fmt.Sprintf("%-22s: %v\n", k, res.Data[k]))
+		fmt.Fprintf(&sb, "%-22s: %v\n", k, res.Data[k])
 	}
 
 	return sb.String(), nil
@@ -60,7 +60,7 @@ func FormatResultMap(res ReportResult) map[string]any {
 // FormatResultText renders a concise human-readable text representation of the report.
 func FormatResultText(res ReportResult) string {
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("[%s] %s: %s", strings.ToUpper(res.Status), res.ReportType, res.Message))
+	fmt.Fprintf(&sb, "[%s] %s: %s", strings.ToUpper(res.Status), res.ReportType, res.Message)
 	if len(res.Data) > 0 {
 		keys := make([]string, 0, len(res.Data))
 		for k := range res.Data {

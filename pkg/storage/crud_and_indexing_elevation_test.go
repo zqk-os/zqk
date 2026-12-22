@@ -880,6 +880,10 @@ func (m *mockGraphConnForElevation) Close() error {
 	return nil
 }
 
+func (m *mockGraphConnForElevation) CloseConnection() error {
+	return nil
+}
+
 func (m *mockGraphConnForElevation) Ping(ctx context.Context) error {
 	return nil
 }

@@ -1,7 +1,6 @@
 package llm
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -429,19 +428,9 @@ func (c *AnthropicClient) StreamChatCompletion(ctx context.Context, req ChatComp
 		defer close(ch)
 		defer resp.Body.Close()
 
-		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 0, sseScannerInitBufBytes), sseScannerMaxBufBytes)
-		for scanner.Scan() {
-			if ctx.Err() != nil {
-				return
-			}
-			line := strings.TrimSpace(scanner.Text())
-			if !strings.HasPrefix(line, "data:") {
-				continue
-			}
-			raw := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		scanErr := forEachSSEDataLine(ctx, resp.Body, true, func(raw string) bool {
 			if raw == "" || raw == "[DONE]" {
-				continue
+				return true
 			}
 			var ev struct {
 				Type  string `json:"type"`
@@ -451,21 +440,23 @@ func (c *AnthropicClient) StreamChatCompletion(ctx context.Context, req ChatComp
 				} `json:"delta"`
 			}
 			if err := json.Unmarshal([]byte(raw), &ev); err != nil {
-				continue
+				return true
 			}
 			switch ev.Type {
 			case "content_block_delta":
 				if ev.Delta.Text != "" {
 					if !sendStreamChunk(ctx, ch, StreamChunk{Delta: ev.Delta.Text}) {
-						return
+						return false
 					}
 				}
 			case "message_stop":
 				_ = sendStreamChunk(ctx, ch, StreamChunk{Done: true})
-				return
+				return false
 			}
-		}
-		if err := scanner.Err(); err != nil && ctx.Err() == nil {
+			return true
+		})
+
+		if err := scanErr; err != nil && ctx.Err() == nil {
 			_ = sendStreamChunk(ctx, ch, StreamChunk{Err: err, Done: true})
 		}
 	})

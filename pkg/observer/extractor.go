@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/process"
@@ -141,7 +143,6 @@ func spawnExtractWorkers(
 		i, path := i, path
 		select {
 		case <-execCtx.Done():
-			break
 		default:
 		}
 
@@ -162,7 +163,7 @@ func spawnExtractWorkers(
 				p := atomic.AddInt32(&processed, 1)
 				process.TouchMeaningfulActivity()
 				if p%50 == 0 || p == total {
-					logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("Extracting AST: %d/%d files", p, total)).Log()
+					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("Extracting AST: %d/%d files", p, total)).Log()
 				}
 				return nil
 			})

@@ -1,12 +1,10 @@
 package community
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -14,13 +12,13 @@ import (
 // defines the CVSS-based triage and remediation SLA matrix, and provides explicit advisory classifications
 // (CRIT-1789707075577756000-971188ef).
 func TestSecuritySLA_FunctionalAcceptance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	secPath := filepath.Join(root, "SECURITY.md")
 	if !fileutil.Exists(secPath) {
 		t.Fatalf("SECURITY.md missing at %s", secPath)
 	}
 
-	contentBytes, err := os.ReadFile(secPath)
+	contentBytes, err := fileutil.ReadFile(secPath)
 	if err != nil {
 		t.Fatalf("failed reading SECURITY.md: %v", err)
 	}
@@ -46,9 +44,9 @@ func TestSecuritySLA_FunctionalAcceptance(t *testing.T) {
 // TestSecuritySLA_BoundaryAndErrorHandling verifies advisory classification validation
 // and coordinated disclosure workflow structure (CRIT-1789707075577757000-7a46c2a1).
 func TestSecuritySLA_BoundaryAndErrorHandling(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	secPath := filepath.Join(root, "SECURITY.md")
-	contentBytes, err := os.ReadFile(secPath)
+	contentBytes, err := fileutil.ReadFile(secPath)
 	if err != nil {
 		t.Fatalf("failed reading SECURITY.md: %v", err)
 	}
@@ -70,9 +68,9 @@ func TestSecuritySLA_BoundaryAndErrorHandling(t *testing.T) {
 // TestSecuritySLA_IntegrationAndConformance verifies supply hygiene policies,
 // secret scanning, and SBOM linkage in the security policy (CRIT-1789707075577758000-d3678d26).
 func TestSecuritySLA_IntegrationAndConformance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	secPath := filepath.Join(root, "SECURITY.md")
-	contentBytes, err := os.ReadFile(secPath)
+	contentBytes, err := fileutil.ReadFile(secPath)
 	if err != nil {
 		t.Fatalf("failed reading SECURITY.md: %v", err)
 	}

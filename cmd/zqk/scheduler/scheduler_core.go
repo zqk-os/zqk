@@ -16,7 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/cmd/zqk/system"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	clicontext "github.com/zqk-os/zqk/pkg/cliapp/context"
 	"github.com/zqk-os/zqk/pkg/config"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -28,6 +28,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/graph/provider"
 	"github.com/zqk-os/zqk/pkg/graph/rpcpool"
 	"github.com/zqk-os/zqk/pkg/hivemind/providers"
+	"github.com/zqk-os/zqk/pkg/httpheaders"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -691,9 +692,7 @@ func startScheduler(ctx *cli.Context, cmd *cobra.Command) error {
 
 						// SSE endpoint for live TSDB metrics
 						mux.HandleFunc("/api/stream", func(w http.ResponseWriter, r *http.Request) {
-							w.Header().Set("Content-Type", "text/event-stream")
-							w.Header().Set("Cache-Control", "no-cache")
-							w.Header().Set("Connection", "keep-alive")
+							httpheaders.SetEventStreamHeaders(w.Header())
 
 							flusher, ok := w.(http.Flusher)
 							if !ok {
@@ -767,7 +766,7 @@ func startScheduler(ctx *cli.Context, cmd *cobra.Command) error {
 							if req.Raw.Method != "POST" {
 								return transport.Response[map[string]any]{
 									StatusCode: http.StatusMethodNotAllowed,
-								}, fmt.Errorf("Method not allowed")
+								}, fmt.Errorf("%s", "Method not allowed")
 							}
 
 							// Fail-closed stub: do not report ok for unimplemented CAP wiring.

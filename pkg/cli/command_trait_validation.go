@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"errors"
+	"io/fs"
 	"slices"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -19,7 +22,15 @@ func resolveKindTraitMap(kind string) (map[string]bool, *objects.TraitRegistry, 
 	}
 
 	objSpec, err := specLoader.LoadSpecWithInheritance(kind + ".yaml")
-	if err != nil || objSpec == nil {
+	if err != nil {
+		// A kind without a specification has no traits to validate. Other load
+		// failures are logged so they are not silently treated as a pass.
+		if !errors.Is(err, fs.ErrNotExist) {
+			logging.LogSwallowedError(errfmt.Errorf("load trait specification for kind %s: %w", kind, err))
+		}
+		return nil, nil, nil
+	}
+	if objSpec == nil {
 		return nil, nil, nil
 	}
 

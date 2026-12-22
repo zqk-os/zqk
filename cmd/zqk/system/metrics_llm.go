@@ -8,8 +8,9 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/telemetry/llmtranscript"
 )
 
@@ -144,20 +145,10 @@ func writeModelPatternsAndTips(buf *strings.Builder, rankings []llmtranscript.Mo
 }
 
 func truncateRunes(s string, maxLen int, includeEllipsisInLimit bool) string {
-	if maxLen <= 0 {
-		return ""
-	}
-	runes := []rune(s)
-	if len(runes) <= maxLen {
-		return s
-	}
 	if !includeEllipsisInLimit {
-		return string(runes[:maxLen]) + "..."
+		return strutil.TruncateRunesWithSuffix(s, maxLen)
 	}
-	if maxLen <= 3 {
-		return string(runes[:maxLen])
-	}
-	return string(runes[:maxLen-3]) + "..."
+	return strutil.TruncateRunes(s, maxLen)
 }
 
 func truncateSample(s string, maxLen int) string {

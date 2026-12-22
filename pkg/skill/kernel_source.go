@@ -12,6 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -32,6 +33,7 @@ func CheckKernelSourceStatus(projectRoot, skillContent string) (string, error) {
 
 	processDir := filepath.Join(projectRoot, paths.ProjectDataDir, "process")
 	if _, err := fileutil.Stat(processDir); err != nil {
+		logging.LogSwallowedError(err)
 		return "", nil
 	}
 

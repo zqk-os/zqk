@@ -62,7 +62,7 @@ func TestHashMismatchTailChase(t *testing.T) {
 	month := time.Now().Format("2006-01")
 	cjRoot := datacell.CellCASPrimaryDir(projectRoot, "change_journal")
 	journalDir := filepath.Join(cjRoot, month)
-	kindDir := cjRoot
+	var kindDir string
 	if err := fileutil.MkdirAll(journalDir, paths.DirPerm755); err != nil {
 		t.Fatalf("Failed to create journal dir: %v", err)
 	}

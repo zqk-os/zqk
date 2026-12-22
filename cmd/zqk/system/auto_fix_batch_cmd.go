@@ -24,6 +24,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/migration/parser"
 	"github.com/zqk-os/zqk/pkg/nildecode"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -1104,57 +1105,59 @@ func emitBatchCompleteEvent(batchID string, result *ProcessBatchResult, duration
 // createBatchMetrics creates base_metric objects to capture batch processing statistics
 func createBatchMetrics(ctx stdcontext.Context, storageProvider storage.ObjectStorageProvider, batchID string, result *ProcessBatchResult, duration time.Duration) {
 	// Fire metric capture in background (async per POL-OBS-001)
-	goroutinelabels.NewGoroutine("auto_fix_batch_metrics", fmt.Sprintf("creating metrics for batch %s", batchID)).
-		StartSimple(func() {
-			now := time.Now().UTC()
+	metricsrecording.DispatchAsyncAuditMetricsEvent(func(work func()) {
+		goroutinelabels.NewGoroutine("auto_fix_batch_metrics", fmt.Sprintf("creating metrics for batch %s", batchID)).
+			StartSimple(work)
+	}, func() {
+		now := time.Now().UTC()
 
-			// Build tags
-			tags := []string{
-				autoFixTagSystem,
-				autoFixTagAutoFix,
-				autoFixTagBatchProcessing,
-			}
-			if result.Failed > 0 {
-				tags = append(tags, autoFixTagHasErrors)
-			}
+		// Build tags
+		tags := []string{
+			autoFixTagSystem,
+			autoFixTagAutoFix,
+			autoFixTagBatchProcessing,
+		}
+		if result.Failed > 0 {
+			tags = append(tags, autoFixTagHasErrors)
+		}
 
-			// Create base_metric object
-			metricObj := map[string]any{
-				objects.FieldKeyKind:            objects.KindBaseMetric,
-				objects.FieldKeyTitle:           fmt.Sprintf("Auto-fix batch %s: %d processed, %d fixed", batchID, result.Processed, result.Fixed),
-				objects.FieldKeyMetricType:      autoFixMetricTypeSystem,
-				objects.FieldKeySource:          autoFixMetricSource,
-				objects.FieldKeyTags:            tags,
-				objects.FieldKeyCollectionCount: 1,
-				objects.FieldKeyFirstSeen:       zqktime.FormatLayoutUTC(now, zqktime.LayoutObjectDateTimeZ),
-				objects.FieldKeyLastSeen:        zqktime.FormatLayoutUTC(now, zqktime.LayoutObjectDateTimeZ),
-				objects.FieldKeyCreatedAt:       zqktime.FormatLayoutUTC(now, zqktime.LayoutObjectDateTimeZ),
-				objects.FieldKeyCreatedBy:       autoFixCreatedBySystem,
-				objects.FieldKeyStatus:          autoFixMetricStatusImplemented,
-				objects.FieldKeyNamespaceID:     validation.DefaultNamespaceKernel,
-				objects.FieldKeyOriginProject:   validation.DefaultOriginProject,
-				objects.FieldKeyOriginSystem:    validation.DefaultOriginSystem,
-				objects.FieldKeySchemaVersion:   objects.DefaultSchemaVersion,
+		// Create base_metric object
+		metricObj := map[string]any{
+			objects.FieldKeyKind:            objects.KindBaseMetric,
+			objects.FieldKeyTitle:           fmt.Sprintf("Auto-fix batch %s: %d processed, %d fixed", batchID, result.Processed, result.Fixed),
+			objects.FieldKeyMetricType:      autoFixMetricTypeSystem,
+			objects.FieldKeySource:          autoFixMetricSource,
+			objects.FieldKeyTags:            tags,
+			objects.FieldKeyCollectionCount: 1,
+			objects.FieldKeyFirstSeen:       zqktime.FormatLayoutUTC(now, zqktime.LayoutObjectDateTimeZ),
+			objects.FieldKeyLastSeen:        zqktime.FormatLayoutUTC(now, zqktime.LayoutObjectDateTimeZ),
+			objects.FieldKeyCreatedAt:       zqktime.FormatLayoutUTC(now, zqktime.LayoutObjectDateTimeZ),
+			objects.FieldKeyCreatedBy:       autoFixCreatedBySystem,
+			objects.FieldKeyStatus:          autoFixMetricStatusImplemented,
+			objects.FieldKeyNamespaceID:     validation.DefaultNamespaceKernel,
+			objects.FieldKeyOriginProject:   validation.DefaultOriginProject,
+			objects.FieldKeyOriginSystem:    validation.DefaultOriginSystem,
+			objects.FieldKeySchemaVersion:   objects.DefaultSchemaVersion,
 
-				// Batch processing specific fields
-				objects.FieldKeyBatchID:         batchID,
-				objects.FieldKeyProcessed:       result.Processed,
-				objects.FieldKeyFixed:           result.Fixed,
-				objects.FieldKeyFailed:          result.Failed,
-				objects.FieldKeySkipped:         result.Skipped,
-				objects.FieldKeyDurationSeconds: duration.Seconds(),
-				objects.FieldKeySuccessRate:     float64(result.Fixed) / float64(result.Processed) * 100.0,
-			}
+			// Batch processing specific fields
+			objects.FieldKeyBatchID:         batchID,
+			objects.FieldKeyProcessed:       result.Processed,
+			objects.FieldKeyFixed:           result.Fixed,
+			objects.FieldKeyFailed:          result.Failed,
+			objects.FieldKeySkipped:         result.Skipped,
+			objects.FieldKeyDurationSeconds: duration.Seconds(),
+			objects.FieldKeySuccessRate:     float64(result.Fixed) / float64(result.Processed) * 100.0,
+		}
 
-			secCtx := pkgctx.NewSystemSecurityContext()
-			if err := storageProvider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, metricObj); err != nil {
-				// Log error but don't fail - metrics are non-critical
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Debug("Failed to create batch metric (non-critical)").
-					BatchID(batchID).
-					WithError(err).
-					Log()
-			}
-		})
+		secCtx := pkgctx.NewSystemSecurityContext()
+		if err := storageProvider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, metricObj); err != nil {
+			// Log error but don't fail - metrics are non-critical
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Debug("Failed to create batch metric (non-critical)").
+				BatchID(batchID).
+				WithError(err).
+				Log()
+		}
+	})
 }
 
 // createBatchAuditEvent creates an audit event capturing the results of the batch run.
@@ -1162,66 +1165,68 @@ func createBatchMetrics(ctx stdcontext.Context, storageProvider storage.ObjectSt
 // when nil the goroutine creates its own factory (standalone / fallback path).
 func createBatchAuditEvent(ctx stdcontext.Context, projectRoot, batchID string, result *ProcessBatchResult, duration time.Duration, storageProvider storage.ObjectStorageProvider) {
 	// Fire audit event creation in background (async per POL-OBS-001)
-	goroutinelabels.NewGoroutine("auto_fix_batch_audit", fmt.Sprintf("creating audit event for batch %s", batchID)).
-		StartSimple(func() {
-			sp := storageProvider
+	metricsrecording.DispatchAsyncAuditMetricsEvent(func(work func()) {
+		goroutinelabels.NewGoroutine("auto_fix_batch_audit", fmt.Sprintf("creating audit event for batch %s", batchID)).
+			StartSimple(work)
+	}, func() {
+		sp := storageProvider
+		if sp == nil {
+			// Fallback: standalone caller (e.g. runAutoFixBatch without shared provider).
+			sf, sfErr := storage.NewStorageFactory(ctx, projectRoot)
+			if sfErr != nil {
+				return // Best effort
+			}
+			sp = sf.GetStorage()
 			if sp == nil {
-				// Fallback: standalone caller (e.g. runAutoFixBatch without shared provider).
-				sf, sfErr := storage.NewStorageFactory(ctx, projectRoot)
-				if sfErr != nil {
-					return // Best effort
-				}
-				sp = sf.GetStorage()
-				if sp == nil {
-					return // Best effort
-				}
+				return // Best effort
 			}
-			storageProvider := sp
+		}
+		storageProvider := sp
 
-			operation := fmt.Sprintf("Auto-fix batch %s completed: %d processed, %d fixed, %d failed, %d skipped in %.2f seconds",
-				batchID, result.Processed, result.Fixed, result.Failed, result.Skipped, duration.Seconds())
+		operation := fmt.Sprintf("Auto-fix batch %s completed: %d processed, %d fixed, %d failed, %d skipped in %.2f seconds",
+			batchID, result.Processed, result.Fixed, result.Failed, result.Skipped, duration.Seconds())
 
-			severity := autoFixSeverityLow
-			if result.Failed > 0 {
-				severity = autoFixSeverityMedium
+		severity := autoFixSeverityLow
+		if result.Failed > 0 {
+			severity = autoFixSeverityMedium
+		}
+
+		metadata := map[string]any{
+			objects.FieldKeyBatchID:         batchID,
+			objects.FieldKeyProcessed:       result.Processed,
+			objects.FieldKeyFixed:           result.Fixed,
+			objects.FieldKeyFailed:          result.Failed,
+			objects.FieldKeySkipped:         result.Skipped,
+			objects.FieldKeyDurationSeconds: duration.Seconds(),
+			objects.FieldKeySuccessRate:     float64(result.Fixed) / float64(result.Processed) * 100.0,
+		}
+
+		if len(result.Errors) > 0 {
+			metadata[autofixAuditMetadataKeyErrorCount] = len(result.Errors)
+			// Include first few errors in metadata
+			maxErrors := 5
+			if len(result.Errors) < maxErrors {
+				maxErrors = len(result.Errors)
 			}
+			metadata[autofixAuditMetadataKeySampleErrors] = result.Errors[:maxErrors]
+		}
 
-			metadata := map[string]any{
-				objects.FieldKeyBatchID:         batchID,
-				objects.FieldKeyProcessed:       result.Processed,
-				objects.FieldKeyFixed:           result.Fixed,
-				objects.FieldKeyFailed:          result.Failed,
-				objects.FieldKeySkipped:         result.Skipped,
-				objects.FieldKeyDurationSeconds: duration.Seconds(),
-				objects.FieldKeySuccessRate:     float64(result.Fixed) / float64(result.Processed) * 100.0,
-			}
-
-			if len(result.Errors) > 0 {
-				metadata[autofixAuditMetadataKeyErrorCount] = len(result.Errors)
-				// Include first few errors in metadata
-				maxErrors := 5
-				if len(result.Errors) < maxErrors {
-					maxErrors = len(result.Errors)
-				}
-				metadata[autofixAuditMetadataKeySampleErrors] = result.Errors[:maxErrors]
-			}
-
-			secCtx := pkgctx.NewSystemSecurityContext()
-			if err := storage.CreateAuditEventWithBuilder(pkgctx.WithPromoteOnCreate(ctx), projectRoot, secCtx, storageProvider, &storage.AuditEventOptions{
-				EventType:  autoFixEventTypeSystem,
-				Operation:  operation,
-				Severity:   severity,
-				TargetKind: autoFixBatchTargetKind,
-				TargetID:   batchID,
-				Metadata:   metadata,
-			}); err != nil {
-				// Log error but don't fail - audit events are best effort, async
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Debug("Failed to create batch audit event (non-critical)").
-					BatchID(batchID).
-					WithError(err).
-					Log()
-			}
-		})
+		secCtx := pkgctx.NewSystemSecurityContext()
+		if err := storage.CreateAuditEventWithBuilder(pkgctx.WithPromoteOnCreate(ctx), projectRoot, secCtx, storageProvider, &storage.AuditEventOptions{
+			EventType:  autoFixEventTypeSystem,
+			Operation:  operation,
+			Severity:   severity,
+			TargetKind: autoFixBatchTargetKind,
+			TargetID:   batchID,
+			Metadata:   metadata,
+		}); err != nil {
+			// Log error but don't fail - audit events are best effort, async
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Debug("Failed to create batch audit event (non-critical)").
+				BatchID(batchID).
+				WithError(err).
+				Log()
+		}
+	})
 }
 
 // renameBatchFileAfterProcessing renames a batch file to indicate processing status

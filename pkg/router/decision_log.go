@@ -2,7 +2,6 @@ package router
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -85,28 +84,17 @@ func RecordDecision(projectRoot string, entry DecisionLogEntry) error {
 		entry.CommandWord = "unknown"
 	}
 
-	logPath := DecisionLogPath(projectRoot)
-	if err := fileutil.EnsureDir(filepath.Dir(logPath)); err != nil {
-		return err
-	}
-	var lineBuf bytes.Buffer
-	if err := json.NewEncoder(&lineBuf).Encode(entry); err != nil {
-		return err
-	}
+	return fileutil.WithJSONLine(DecisionLogPath(projectRoot), entry, func(lineBuf []byte) error {
 
-	decisionLogMu.Lock()
-	defer decisionLogMu.Unlock()
+		decisionLogMu.Lock()
+		defer decisionLogMu.Unlock()
 
-	f, err := fileutil.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, paths.FilePerm644)
-	if err != nil {
-		return err
-	}
-	_, writeErr := f.Write(lineBuf.Bytes())
-	closeErr := f.Close()
-	if writeErr != nil {
-		return writeErr
-	}
-	return closeErr
+		f, err := fileutil.OpenFile(DecisionLogPath(projectRoot), os.O_CREATE|os.O_APPEND|os.O_WRONLY, paths.FilePerm644)
+		if err != nil {
+			return err
+		}
+		return fileutil.WriteAndClose(f, lineBuf)
+	})
 }
 
 // SummarizeDecisions aggregates persisted router decisions from `.zqk/logs/router_decisions.jsonl`

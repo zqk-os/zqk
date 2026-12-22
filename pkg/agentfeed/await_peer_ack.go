@@ -10,6 +10,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
+	filelock "github.com/zqk-os/zqk/pkg/storage/file"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -63,14 +64,32 @@ func peerAckAwaitStorePath(projectRoot string) string {
 	return paths.PeerAckAwaitsPath(projectRoot)
 }
 
+func acquirePeerAckAwaitFileLock(projectRoot string) (func(), error) {
+	lockPath := peerAckAwaitStorePath(projectRoot) + ".lock"
+	handle, err := filelock.NewAutoCleanupStrategy().AcquireLock(lockPath, 30*time.Second)
+	if err != nil {
+		return nil, errfmt.Errorf("lock peer_ack awaits: %w", err)
+	}
+	return func() { _ = handle.Release() }, nil
+}
+
 func loadLockedPeerAckAwaitFile(projectRoot string) (peerAckAwaitFile, func(), error) {
 	peerAckAwaitMu.Lock()
-	f, err := loadPeerAckAwaitFile(projectRoot)
+	unlockFile, err := acquirePeerAckAwaitFileLock(projectRoot)
 	if err != nil {
 		peerAckAwaitMu.Unlock()
 		return peerAckAwaitFile{}, nil, err
 	}
-	return f, peerAckAwaitMu.Unlock, nil
+	unlock := func() {
+		unlockFile()
+		peerAckAwaitMu.Unlock()
+	}
+	f, err := loadPeerAckAwaitFile(projectRoot)
+	if err != nil {
+		unlock()
+		return peerAckAwaitFile{}, nil, err
+	}
+	return f, unlock, nil
 }
 
 // RegisterPeerAckAwait records an open await for event_id (caller will be woken on peer_ack).
@@ -123,10 +142,8 @@ func CompletePeerAckAwaits(projectRoot, eventID, ackingAgentID string) ([]PeerAc
 		return nil, errfmt.Errorf("event_id is required to complete peer-ack awaits")
 	}
 	acking := strings.TrimSpace(ackingAgentID)
-	peerAckAwaitMu.Lock()
-	f, err := loadPeerAckAwaitFile(projectRoot)
+	f, unlock, err := loadLockedPeerAckAwaitFile(projectRoot)
 	if err != nil {
-		peerAckAwaitMu.Unlock()
 		return nil, err
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -146,14 +163,14 @@ func CompletePeerAckAwaits(projectRoot, eventID, ackingAgentID string) ([]PeerAc
 		done = append(done, *a)
 	}
 	if len(done) == 0 {
-		peerAckAwaitMu.Unlock()
+		unlock()
 		return nil, nil
 	}
 	if err := savePeerAckAwaitFile(projectRoot, f); err != nil {
-		peerAckAwaitMu.Unlock()
+		unlock()
 		return nil, err
 	}
-	peerAckAwaitMu.Unlock()
+	unlock()
 
 	for _, a := range done {
 		if PeerAckAwaitFire == nil {
@@ -211,10 +228,11 @@ func PeerAckAwaitRelievesOutbox(projectRoot, eventID string) bool {
 	if eventID == "" || strings.TrimSpace(projectRoot) == "" {
 		return false
 	}
-	f, err := loadPeerAckAwaitFile(projectRoot)
+	f, unlock, err := loadLockedPeerAckAwaitFile(projectRoot)
 	if err != nil {
 		return false
 	}
+	defer unlock()
 	for i := range f.Awaits {
 		a := f.Awaits[i]
 		if a.EventID != eventID {
@@ -385,7 +403,7 @@ func savePeerAckAwaitFile(projectRoot string, f peerAckAwaitFile) error {
 	if err != nil {
 		return errfmt.Errorf("marshal peer_ack awaits: %w", err)
 	}
-	if err := fileutil.WriteStandardFile(path, append(b, '\n')); err != nil {
+	if err := fileutil.WriteDurableSecureFile(path, append(b, '\n')); err != nil {
 		return errfmt.Errorf("write peer_ack awaits: %w", err)
 	}
 	return nil

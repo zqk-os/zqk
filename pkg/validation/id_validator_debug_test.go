@@ -71,7 +71,11 @@ func TestStep1_ConfigLoadsBothPrefixes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current working directory: %v", err)
 	}
-	defer fileutil.Chdir(oldWd)
+	defer func() {
+		if err := fileutil.Chdir(oldWd); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change working directory: %v", err)
@@ -127,7 +131,11 @@ func TestStep2_ParseSpecFileOverridesWithConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current working directory: %v", err)
 	}
-	defer fileutil.Chdir(oldWd)
+	defer func() {
+		if err := fileutil.Chdir(oldWd); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(projectRoot); err != nil {
 		t.Fatalf("Failed to change working directory: %v", err)
@@ -183,7 +191,11 @@ func TestStep3_EnsureDefaultPatternsOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current working directory: %v", err)
 	}
-	defer fileutil.Chdir(oldWd)
+	defer func() {
+		if err := fileutil.Chdir(oldWd); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(projectRoot); err != nil {
 		t.Fatalf("Failed to change working directory: %v", err)
@@ -240,7 +252,11 @@ func TestStep4_ValidateIDAcceptsADR(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current working directory: %v", err)
 	}
-	defer fileutil.Chdir(oldWd)
+	defer func() {
+		if err := fileutil.Chdir(oldWd); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(projectRoot); err != nil {
 		t.Fatalf("Failed to change working directory: %v", err)
@@ -294,7 +310,11 @@ func TestStep5_ReloadPatternsResetsConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current working directory: %v", err)
 	}
-	defer fileutil.Chdir(oldWd)
+	defer func() {
+		if err := fileutil.Chdir(oldWd); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(projectRoot); err != nil {
 		t.Fatalf("Failed to change working directory: %v", err)

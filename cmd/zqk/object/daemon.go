@@ -62,9 +62,8 @@ func NewDaemonCmd() *cobra.Command {
 			if err := zqkenv.IsDaemon().Set(daemonEnvEnabled); err != nil {
 				return errfmt.Errorf("failed to mark process as privileged writer daemon: %w", err)
 			}
-			// Privileged writer daemon must run under the system service account
-			// so it does not inherit ambient unprivileged sessions from the workspace.
-			_ = zqkenv.APIKey().Set(pkgctx.SystemAccountID)
+			// Privileged writer daemon authenticates via signed credentials / issued
+			// API keys. Bare ACC-* values in ZQK_API_KEY are rejected fail-closed.
 			return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 				logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 				fileStorage := storage.UnwrapToFileObjectStorage(proc.Storage())

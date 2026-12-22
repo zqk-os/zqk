@@ -234,15 +234,15 @@ func RenderClaudeCodeAgentMarkdown(persona map[string]any, slug string, skillsBy
 
 	var sb strings.Builder
 	sb.WriteString("---\n")
-	sb.WriteString(fmt.Sprintf("name: %s\n", slug))
-	sb.WriteString(fmt.Sprintf("description: %s\n", strconv.Quote(frontmatterDesc)))
-	sb.WriteString(fmt.Sprintf("tools: %s\n", tools))
-	sb.WriteString(fmt.Sprintf("model: %s\n", model))
+	fmt.Fprintf(&sb, "name: %s\n", slug)
+	fmt.Fprintf(&sb, "description: %s\n", strconv.Quote(frontmatterDesc))
+	fmt.Fprintf(&sb, "tools: %s\n", tools)
+	fmt.Fprintf(&sb, "model: %s\n", model)
 	sb.WriteString("---\n\n")
 
-	sb.WriteString(fmt.Sprintf("# %s (`%s`)\n\n", title, id))
+	fmt.Fprintf(&sb, "# %s (`%s`)\n\n", title, id)
 	if role != "" {
-		sb.WriteString(fmt.Sprintf("**Role:** `%s`\n\n", role))
+		fmt.Fprintf(&sb, "**Role:** `%s`\n\n", role)
 	}
 	if desc != "" {
 		sb.WriteString("## Profile\n\n")
@@ -268,7 +268,7 @@ func RenderClaudeCodeAgentMarkdown(persona map[string]any, slug string, skillsBy
 	skillRefs := objects.CollectPersonaASKRefs(persona)
 	if len(skillRefs) > 0 {
 		sb.WriteString("## Linked Skills\n\n")
-		sb.WriteString(fmt.Sprintf("Load each linked skill in full before starting work by reading its `SKILL.md` pack or running `%s object get <SKILL_ID> --format yaml` (read the `instructions` field):\n\n", exe))
+		fmt.Fprintf(&sb, "Load each linked skill in full before starting work by reading its `SKILL.md` pack or running `%s object get <SKILL_ID> --format yaml` (read the `instructions` field):\n\n", exe)
 		for _, skillID := range skillRefs {
 			skillObj := skillsByID[skillID]
 			if skillObj != nil {
@@ -279,21 +279,21 @@ func RenderClaudeCodeAgentMarkdown(persona map[string]any, slug string, skillsBy
 				}
 				switch {
 				case sTitle != "" && sSummary != "":
-					sb.WriteString(fmt.Sprintf("- **`%s` (%s):** %s\n", skillID, sTitle, paths.RewriteCanonicalCLIInvocations(sSummary)))
+					fmt.Fprintf(&sb, "- **`%s` (%s):** %s\n", skillID, sTitle, paths.RewriteCanonicalCLIInvocations(sSummary))
 				case sTitle != "":
-					sb.WriteString(fmt.Sprintf("- **`%s`:** %s\n", skillID, sTitle))
+					fmt.Fprintf(&sb, "- **`%s`:** %s\n", skillID, sTitle)
 				case sSummary != "":
-					sb.WriteString(fmt.Sprintf("- **`%s`:** %s\n", skillID, paths.RewriteCanonicalCLIInvocations(sSummary)))
+					fmt.Fprintf(&sb, "- **`%s`:** %s\n", skillID, paths.RewriteCanonicalCLIInvocations(sSummary))
 				default:
-					sb.WriteString(fmt.Sprintf("- `%s`\n", skillID))
+					fmt.Fprintf(&sb, "- `%s`\n", skillID)
 				}
 				if packPath := resolveExportedSkillPackPath(skillObj); packPath != "" {
-					sb.WriteString(fmt.Sprintf("  - Pack: `%s`\n", packPath))
+					fmt.Fprintf(&sb, "  - Pack: `%s`\n", packPath)
 				}
-				sb.WriteString(fmt.Sprintf("  - Fetch: `%s object get %s --format yaml`\n", exe, skillID))
+				fmt.Fprintf(&sb, "  - Fetch: `%s object get %s --format yaml`\n", exe, skillID)
 			} else {
-				sb.WriteString(fmt.Sprintf("- `%s`\n", skillID))
-				sb.WriteString(fmt.Sprintf("  - Fetch: `%s object get %s --format yaml`\n", exe, skillID))
+				fmt.Fprintf(&sb, "- `%s`\n", skillID)
+				fmt.Fprintf(&sb, "  - Fetch: `%s object get %s --format yaml`\n", exe, skillID)
 			}
 		}
 		sb.WriteString("\n")
@@ -302,7 +302,7 @@ func RenderClaudeCodeAgentMarkdown(persona map[string]any, slug string, skillsBy
 	sb.WriteString("## Boot Step\n\n")
 	sb.WriteString("Before starting work on an assigned task, hydrate your scoped kernel briefing:\n\n")
 	sb.WriteString("```bash\n")
-	sb.WriteString(fmt.Sprintf("./bin/%s agent prepare-context <TASK_ID> --persona-ref %s --host claude_code\n", exe, id))
+	fmt.Fprintf(&sb, "./bin/%s agent prepare-context <TASK_ID> --persona-ref %s --host claude_code\n", exe, id)
 	sb.WriteString("```\n\n")
 
 	sb.WriteString("## Host Execution Contract (Human-in-the-Loop)\n\n")

@@ -1,14 +1,13 @@
 package agentrules
 
 import (
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/paths"
-	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -77,7 +76,7 @@ func TestResolveRulesDir_Precedence(t *testing.T) {
 	if pCursor != cursorRules {
 		t.Fatalf("ResolveRulesDir candidate 1: got %q, want %q", pCursor, cursorRules)
 	}
-	if err := os.RemoveAll(cursorRules); err != nil {
+	if err := fileutil.RemoveAll(cursorRules); err != nil {
 		t.Fatalf("failed to clean up cursor rules dir: %v", err)
 	}
 
@@ -90,7 +89,7 @@ func TestResolveRulesDir_Precedence(t *testing.T) {
 	if pIDE != ideRules {
 		t.Fatalf("ResolveRulesDir candidate 2: got %q, want %q", pIDE, ideRules)
 	}
-	if err := os.RemoveAll(ideRules); err != nil {
+	if err := fileutil.RemoveAll(ideRules); err != nil {
 		t.Fatalf("failed to clean up ide rules dir: %v", err)
 	}
 
@@ -397,7 +396,7 @@ func TestWriteManifestFromDisk_EnsureDirAndWriteFailures(t *testing.T) {
 
 		// Create a regular file at the location of ".zqk" to block directory creation
 		conflictFile := filepath.Join(root, ".zqk")
-		if err := os.WriteFile(conflictFile, []byte("blocking directory creation"), 0600); err != nil {
+		if err := fileutil.WriteFile(conflictFile, []byte("blocking directory creation"), 0600); err != nil {
 			t.Fatalf("WriteFile failed: %v", err)
 		}
 

@@ -272,15 +272,7 @@ func redactSecretError(prefix string, err error, secret string) error {
 		return nil
 	}
 	sanitized := strings.ReplaceAll(err.Error(), secret, redactedSecretToken)
-	cause := err
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) && urlErr.Err != nil {
-		cause = urlErr.Err
-	}
-	return &redactedError{
-		msg:   prefix + ": " + sanitized,
-		cause: cause,
-	}
+	return newRedactedError(prefix, sanitized, err)
 }
 
 func postJSONWithAuth(
@@ -332,4 +324,16 @@ func drainAndCloseBody(body io.ReadCloser) error {
 		return copyErr
 	}
 	return closeErr
+}
+
+func newRedactedError(prefix, sanitized string, err error) error {
+	cause := err
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.Err != nil {
+		cause = urlErr.Err
+	}
+	return &redactedError{
+		msg:   prefix + ": " + sanitized,
+		cause: cause,
+	}
 }

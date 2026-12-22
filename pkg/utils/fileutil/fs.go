@@ -119,11 +119,13 @@ func MkdirAll(path string, perm FileMode) error {
 	if err := ValidateSafePath(path); err != nil {
 		return err
 	}
+	// Check the guard before the existing-directory shortcut so a test that
+	// targets an existing directory in protected repository state still panics.
+	guardRepoMutation(path)
 	info, err := os.Stat(path)
 	if err == nil && info.IsDir() {
 		return nil
 	}
-	guardRepoMutation(path)
 	t0 := nowIfMetricsEnabled()
 	err = os.MkdirAll(path, perm)
 	recordIOOp(OpMkdir, path, 0, t0, err)
@@ -389,14 +391,6 @@ func ReadDir(path string) ([]DirEntry, error) {
 	entries, err := os.ReadDir(path)
 	recordIOOp(OpReadDir, path, 0, t0, err)
 	return entries, err
-}
-
-func Getwd() (string, error) {
-	return os.Getwd()
-}
-
-func Chdir(dir string) error {
-	return os.Chdir(dir)
 }
 
 func UserHomeDir() (string, error) {

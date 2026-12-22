@@ -135,8 +135,3 @@ func filterFilesByIDs(files []scannedFile, targetIDs []string) []scannedFile {
 func collectDiscoveryResults(filesChan <-chan []scannedFile) []scannedFile {
 	return asynccheck.CollectDiscoveryResults(filesChan)
 }
-
-// deduplicateFilesByObjectID removes duplicate files that have the same object ID (delegates to asynccheck)
-func deduplicateFilesByObjectID(files []scannedFile, logger logging.Logger) []scannedFile {
-	return asynccheck.DeduplicateFilesByObjectID(files, logger)
-}

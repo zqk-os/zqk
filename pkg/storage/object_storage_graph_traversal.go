@@ -38,7 +38,7 @@ func (g *GraphObjectStorage) Exists(ctx context.Context, secCtx *pkgctx.Security
 	node, err := g.conn.GetNode(ctx, id, []string{label, "Entity"})
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.Exists GetNode", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.Exists GetNode", err).Log()
 		}
 		// If error is "not found", return false
 		gerr := &provider.GraphError{}
@@ -113,7 +113,7 @@ func (g *GraphObjectStorage) Count(ctx context.Context, secCtx *pkgctx.SecurityC
 	queryResult, err := g.conn.ExecuteQuery(ctx, cypherQuery)
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.Count ExecuteQuery", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.Count ExecuteQuery", err).Log()
 		}
 		return 0, errfmt.Newf(ConstStreamFailedToExecuteCountQuery).Wrap(err)
 	}
@@ -180,7 +180,7 @@ func (g *GraphObjectStorage) GetRelated(ctx context.Context, secCtx *pkgctx.Secu
 	result, err := g.conn.ExecuteTraversal(ctx, traversal)
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.GetRelated ExecuteTraversal", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.GetRelated ExecuteTraversal", err).Log()
 		}
 		return nil, errfmt.Newf(ConstStreamTraversalFailed).Wrap(err)
 	}
@@ -345,7 +345,7 @@ func (g *GraphObjectStorage) GetNeighbors(ctx context.Context, secCtx *pkgctx.Se
 
 		edges, err := g.conn.ListEdges(ctx, edgeFilter)
 		if err != nil && isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.GetNeighbors ListEdges", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.GetNeighbors ListEdges", err).Log()
 		}
 		if err == nil {
 			for _, edge := range edges {
@@ -366,7 +366,7 @@ func (g *GraphObjectStorage) GetNeighbors(ctx context.Context, secCtx *pkgctx.Se
 
 		edges, err := g.conn.ListEdges(ctx, edgeFilter)
 		if err != nil && isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.GetNeighbors ListEdges", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.GetNeighbors ListEdges", err).Log()
 		}
 		if err == nil {
 			for _, edge := range edges {
@@ -381,7 +381,7 @@ func (g *GraphObjectStorage) GetNeighbors(ctx context.Context, secCtx *pkgctx.Se
 	for _, nodeID := range targetIDs {
 		node, readErr := g.conn.GetNode(ctx, nodeID, nil)
 		if readErr != nil && isGraphRetryable(readErr) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.GetNeighbors GetNode", readErr).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.GetNeighbors GetNode", readErr).Log()
 		}
 		if readErr == nil && node != nil {
 			obj := g.nodeToObject(node)

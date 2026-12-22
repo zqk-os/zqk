@@ -45,7 +45,7 @@ func (g *GraphObjectStorage) Search(ctx context.Context, secCtx *pkgctx.Security
 	result, err := g.conn.ExecuteQuery(ctx, providerQuery)
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.Search ExecuteQuery", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.Search ExecuteQuery", err).Log()
 		}
 		return nil, errfmt.Newf(ConstStreamFailedToExecuteSearchQuery).Wrap(err)
 	}

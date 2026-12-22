@@ -106,19 +106,19 @@ func FormatTaskEnvelope(opts TaskPromptOptions, policyRefs, skillRefs []string) 
 
 	sb.WriteString("## Dynamic\n")
 	if opts.PlanTitle != "" || opts.PlanID != "" {
-		sb.WriteString(fmt.Sprintf("- Plan: %s (%s)\n", opts.PlanTitle, opts.PlanID))
+		fmt.Fprintf(&sb, "- Plan: %s (%s)\n", opts.PlanTitle, opts.PlanID)
 	}
 	if opts.SessionID != "" {
-		sb.WriteString(fmt.Sprintf("- Session: %s\n", opts.SessionID))
+		fmt.Fprintf(&sb, "- Session: %s\n", opts.SessionID)
 	}
 	if opts.TargetAgent != "" {
-		sb.WriteString(fmt.Sprintf("- Target: %s (capability: %s)\n", opts.TargetAgent, opts.Capability))
+		fmt.Fprintf(&sb, "- Target: %s (capability: %s)\n", opts.TargetAgent, opts.Capability)
 	}
 	if opts.PersonaID != "" {
-		sb.WriteString(fmt.Sprintf("- Persona: %s\n", opts.PersonaID))
+		fmt.Fprintf(&sb, "- Persona: %s\n", opts.PersonaID)
 	}
 	if opts.TaskTitle != "" {
-		sb.WriteString(fmt.Sprintf("- Task: %s\n", opts.TaskTitle))
+		fmt.Fprintf(&sb, "- Task: %s\n", opts.TaskTitle)
 	}
 	if opts.TaskContext != "" {
 		sb.WriteString("\n### Context\n")

@@ -183,14 +183,14 @@ func TestMCPPrompts_EdgeCasesAndFailOpen(t *testing.T) {
 		server := NewServer()
 		server.SetStorageProvider(&promptTemplateMockStorage{err: errors.New("storage unavailable")})
 
-		listRaw, err := server.handlePromptsList(nil, "prompts/list", nil)
+		listRaw, err := server.handlePromptsList(nilContext, "prompts/list", nil)
 		require.NoError(t, err)
 		prompts := listRaw.(map[string]any)["prompts"].([]Prompt)
 		assert.Empty(t, prompts)
 
-		_, ok := server.resolveCASPromptTemplate(nil, "")
+		_, ok := server.resolveCASPromptTemplate(nilContext, "")
 		assert.False(t, ok)
-		_, ok = server.resolveCASPromptTemplate(nil, "PROMPT-DOES-NOT-EXIST")
+		_, ok = server.resolveCASPromptTemplate(nilContext, "PROMPT-DOES-NOT-EXIST")
 		assert.False(t, ok)
 	})
 

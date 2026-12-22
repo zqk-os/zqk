@@ -5,8 +5,20 @@ set -euo pipefail
 BROKEN_LINKS=0
 echo "Scanning for broken internal links in documentation..."
 
+# Untracked files excluded by .gitignore are local artifacts, such as generated
+# CEF run packages under docs/quality/cef-runs/. They are not part of the
+# repository documentation, and copies of tracked documents placed there can
+# carry relative links that only resolve at the original location.
+IGNORED_FILES=""
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    IGNORED_FILES=$(git ls-files --others --ignored --exclude-standard -- '*.md' | sed 's#^#./#' || true)
+fi
+
 while IFS= read -r -d '' file; do
     dir=$(dirname "$file")
+    if [ -n "$IGNORED_FILES" ] && printf '%s\n' "$IGNORED_FILES" | grep -Fxq -- "$file"; then
+        continue
+    fi
     
     LINKS=$(grep -oE '\]\([^)]+\)' "$file" | sed -e 's/^\](//' -e 's/)$//' || true)
     

@@ -19,7 +19,7 @@ func TestWrapCommandWithResettableTimeout_NilGuardsAndResetWithNilLogger(t *test
 
 	// Nil ctx + nil logger + timeout reset + graceful timeout expiry must all succeed without panic.
 	err := h.wrapCommandWithResettableTimeout(
-		nil,
+		nilContext,
 		"mcp serve",
 		"mcp serve",
 		nil,

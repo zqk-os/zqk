@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/validation"
 )
@@ -132,6 +133,11 @@ func generateComprehensiveTestID(kind string, index int) string {
 		return generateComprehensiveTestIDFallback(kind, index)
 	}
 
+	// api_spec IDs use the API- prefix declared by its spec.
+	if kind == "api_spec" {
+		return fmt.Sprintf("API-%03d", index)
+	}
+
 	// Special handling for policy IDs: POL-CATEGORY-### format
 	if kind == objects.KindPolicy {
 		// Policy requires a category (POL-CODE-001, POL-SEC-001, etc.)
@@ -211,11 +217,12 @@ func generateComprehensiveTestIDFallback(kind string, index int) string {
 
 		// Load default patterns from validator
 		validator := validation.GetIDValidator()
-		if err := validator.LoadPatterns(); err == nil {
-			// Get all known kinds from the validator's loaded patterns
-			// The validator loads defaults, so we can query it for any kind
-			// We'll cache prefixes as we encounter them
+		if err := validator.LoadPatterns(); err != nil {
+			logging.LogSwallowedError(err)
 		}
+		// Get all known kinds from the validator's loaded patterns
+		// The validator loads defaults, so we can query it for any kind
+		// We'll cache prefixes as we encounter them
 	})
 
 	// Try to get prefix from cache first

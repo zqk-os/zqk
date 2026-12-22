@@ -1130,6 +1130,7 @@ func GetOrRecoverPayload(ctx context.Context, sp storage.ObjectStorageProvider, 
 				if data, errM := json.MarshalIndent(payload, "", "  "); errM == nil {
 					if wErr := fileutil.WriteFileAtomic(targetPath, data, paths.FilePerm600); wErr != nil {
 						// write attempted
+						logging.LogSwallowedError(wErr)
 					}
 				}
 			}
@@ -1211,6 +1212,7 @@ func (v *WhatsNextMaterializedView) SubscribeWAL(ctx context.Context, updateCh c
 	lifecycle.PollLifecycleWAL(ctx, v.projectRoot, 200*time.Millisecond, v.ApplyLifecycleEvent, func() {
 		if saveErr := v.SaveToLiteFile(); saveErr != nil {
 			// save attempted
+			logging.LogSwallowedError(saveErr)
 		}
 		if updateCh != nil {
 			select {

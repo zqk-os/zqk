@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/git"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // isGeneratedCode checks if the file has typical code generator headers.
@@ -38,6 +39,7 @@ func collectGitFiles(root string) ([]string, error) {
 	var files []string
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			logging.LogSwallowedError(walkErr)
 			return nil
 		}
 		if d.IsDir() {
@@ -49,6 +51,7 @@ func collectGitFiles(root string) ([]string, error) {
 		}
 		rel, relErr := filepath.Rel(root, path)
 		if relErr != nil {
+			logging.LogSwallowedError(relErr)
 			return nil
 		}
 		files = append(files, filepath.ToSlash(rel))
@@ -111,6 +114,7 @@ func collectGoFiles(root string, scanDirs []string) ([]string, error) {
 	var files []string
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			logging.LogSwallowedError(walkErr)
 			return nil
 		}
 		if d.IsDir() {

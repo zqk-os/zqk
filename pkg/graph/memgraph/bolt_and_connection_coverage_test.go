@@ -46,11 +46,10 @@ func (tx *stubExplicitTx) Run(_ context.Context, _ string, _ map[string]any) (ne
 
 type stubBoltSession struct {
 	neo4j.SessionWithContext
-	runRes       neo4j.ResultWithContext
-	runErr       error
-	writeTx      neo4j.ManagedTransaction
-	writeErr     error
-	lastWriteQry string
+	runRes   neo4j.ResultWithContext
+	runErr   error
+	writeTx  neo4j.ManagedTransaction
+	writeErr error
 }
 
 func (s *stubBoltSession) Run(_ context.Context, _ string, _ map[string]any, _ ...func(*neo4j.TransactionConfig)) (neo4j.ResultWithContext, error) {

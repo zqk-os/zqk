@@ -311,7 +311,7 @@ func TestApplyFieldHandler(t *testing.T) {
 					FieldKeyAlgorithm: "sha256",
 				},
 			},
-			want:    "[sha256_hash]", // Placeholder for now
+			want:    "c75b548d1c65c22b5d209e9df046c864d905eda5e498202632a9ef5aba3eb745",
 			wantErr: false,
 		},
 		{

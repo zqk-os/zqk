@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
-	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -17,7 +16,7 @@ import (
 // complete, valid multi-language client bindings (TypeScript, Python, Go) from the OpenAPI 3.0 specification
 // (CRIT-1789710618301220000-7586bc7c).
 func TestClientSDK_FunctionalAcceptance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "generate-client-sdk.sh")
 	specPath := filepath.Join(root, "api", "openapi", "zqk-openapi.yaml")
 
@@ -99,7 +98,7 @@ func TestClientSDK_FunctionalAcceptance(t *testing.T) {
 // unsupported languages, missing operation IDs, and malformed inputs
 // (CRIT-1789710618301221000-8141aca2).
 func TestClientSDK_BoundaryAndErrorHandling(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "generate-client-sdk.sh")
 	if !fileutil.Exists(scriptPath) {
 		t.Skipf("generate-client-sdk.sh not found at %s (studio-only artifact)", scriptPath)
@@ -172,7 +171,7 @@ components:
 // daemon endpoints and compiler verification for all generated bindings
 // (CRIT-1789710618301222000-ed6b94df).
 func TestClientSDK_IntegrationAndConformance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	specPath := filepath.Join(root, "api", "openapi", "zqk-openapi.yaml")
 	genPy := filepath.Join(root, "scripts", "generate_client_sdk.py")
 	if !fileutil.Exists(genPy) {
@@ -203,27 +202,35 @@ func TestClientSDK_IntegrationAndConformance(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/health":
-			json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"status":         "healthy",
 				"version":        "v2.8.0",
 				"uptime_seconds": 120,
-			})
+			}); err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
 		case "/api/intent":
-			json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"id":        "INT-1001",
 				"status":    "completed",
 				"timestamp": "2026-09-18T05:00:00Z",
-			})
+			}); err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
 		case "/api/metrics":
-			json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"cpu_usage_percent": 2.5,
 				"memory_rss_bytes":  50000000,
 				"goroutines":        16,
 				"scheduler_health":  99.8,
-			})
+			}); err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
-			json.NewEncoder(w).Encode(map[string]any{"error": "not found", "code": 404})
+			if err := json.NewEncoder(w).Encode(map[string]any{"error": "not found", "code": 404}); err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
 		}
 	}))
 	defer ts.Close()

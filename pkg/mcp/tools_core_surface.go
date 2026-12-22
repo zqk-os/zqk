@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/kindnames"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -476,7 +475,7 @@ func executeZPARQLQueryTool(ctx context.Context, server *Server, args map[string
 
 	idx := traversal.NewGraphIndex()
 	if hydrateFromStorage {
-		populateQueryIndexFromServer(ctx, server, idx, ast)
+		idx = populateQueryIndexFromServer(ctx, server, ast)
 	}
 
 	executor := traversal.NewQueryExecutor(idx)
@@ -495,38 +494,21 @@ func executeZPARQLQueryTool(ctx context.Context, server *Server, args map[string
 	}, nil
 }
 
-func populateQueryIndexFromServer(ctx context.Context, server *Server, idx *traversal.GraphIndex, ast *traversal.QueryAST) {
+func populateQueryIndexFromServer(ctx context.Context, server *Server, ast *traversal.QueryAST) *traversal.GraphIndex {
 	if server == nil || server.storageProvider == nil {
-		return
+		return traversal.NewGraphIndex()
 	}
-	secCtx := server.effectiveSecurityContext(ctx)
-	if secCtx == nil {
-		secCtx = pkgctx.NewSystemSecurityContext()
-	}
-
 	kinds := extractQueryTargetKinds(ast)
+	allKinds := defaultQueryIndexKinds()
 	if len(kinds) == 0 {
 		kinds = defaultQueryIndexKinds()
-	}
-
-	storageCtx := pkgctx.NewStorageContext()
-	for _, kind := range kinds {
-		resAny, err := server.storageProvider.List(ctx, secCtx, storageCtx, map[string]any{
-			objects.FieldKeyKind: kind,
-		})
-		if err != nil || resAny == nil {
-			continue
-		}
-		adapter := AdaptStorageResult(resAny)
-		for _, obj := range adapter.Objects {
-			id, _ := obj[objects.FieldKeyID].(string)
-			if id == emptyValue {
-				continue
-			}
-			idx.AddNode(id, kind, obj)
-			indexQueryObjectEdges(idx, id, obj)
+		registry := objects.GetGlobalFieldRegistry()
+		_ = registry.LoadFields()
+		if allKinds, err := registry.GetAllKinds(); err == nil && len(allKinds) > 0 {
+			kinds = allKinds
 		}
 	}
+	return loadMCPQueryIndex(ctx, server, ast, kinds, allKinds)
 }
 
 func extractQueryTargetKinds(ast *traversal.QueryAST) []string {
@@ -561,46 +543,6 @@ func defaultQueryIndexKinds() []string {
 		kindnames.Policy,
 		kindnames.Persona,
 		kindnames.TechnicalDebt,
-	}
-}
-
-func indexQueryObjectEdges(idx *traversal.GraphIndex, sourceID string, obj map[string]any) {
-	for fieldName, fieldVal := range obj {
-		switch {
-		case fieldName == "depends_on":
-			addQueryEdges(idx, sourceID, "depends_on", fieldVal)
-		case strings.HasSuffix(fieldName, "_refs"):
-			addQueryEdges(idx, sourceID, fieldName, fieldVal)
-			if shortRel := strings.TrimSuffix(fieldName, "_refs"); shortRel != fieldName {
-				addQueryEdges(idx, sourceID, shortRel, fieldVal)
-			}
-		case strings.HasSuffix(fieldName, "_ref"):
-			addQueryEdges(idx, sourceID, fieldName, fieldVal)
-			if shortRel := strings.TrimSuffix(fieldName, "_ref"); shortRel != fieldName {
-				addQueryEdges(idx, sourceID, shortRel, fieldVal)
-			}
-		}
-	}
-}
-
-func addQueryEdges(idx *traversal.GraphIndex, sourceID, relation string, val any) {
-	switch v := val.(type) {
-	case string:
-		if v != "" {
-			idx.AddEdge(sourceID, relation, v)
-		}
-	case []string:
-		for _, target := range v {
-			if target != "" {
-				idx.AddEdge(sourceID, relation, target)
-			}
-		}
-	case []any:
-		for _, item := range v {
-			if target, ok := item.(string); ok && target != "" {
-				idx.AddEdge(sourceID, relation, target)
-			}
-		}
 	}
 }
 

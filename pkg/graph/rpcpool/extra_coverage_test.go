@@ -136,7 +136,7 @@ func TestExtraUnixRoundtripAndMissPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = c2.Close()
+	_ = c2.CloseConnection()
 	_ = pool.ReturnConnection(c2)
 
 	bad := &RPCConnection{client: cli.client, connID: 99}
@@ -242,3 +242,5 @@ func (extraFailPool) Close() error              { return nil }
 type extraFailConn struct{ provider.GraphConnection }
 
 func (extraFailConn) Close() error { return fmt.Errorf("close") }
+
+func (extraFailConn) CloseConnection() error { return fmt.Errorf("close") }

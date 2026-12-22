@@ -14,6 +14,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cliapp "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/eval"
@@ -236,10 +237,7 @@ func newMatrixCmd() *cobra.Command {
 
 func validateMatrixSessionExists(cmd *cobra.Command, root, sessionID string) error {
 	if st := existingStorageProvider(cmd, root); st != nil {
-		ctx := cmd.Context()
-		if ctx == nil {
-			ctx = context.Background()
-		}
+		ctx := concurrency.ContextOrBackground(cmd.Context())
 		secCtx := pkgctx.GetSecurityContext(ctx)
 		if secCtx == nil {
 			secCtx = pkgctx.NewSecurityContext(pkgctx.SystemAccountID, []string{"system"}, []string{"*"})

@@ -556,7 +556,7 @@ func extractPushableEqualities(expr Expr, seedVar string) map[string]any {
 func collectPushableEqualities(expr Expr, seedVar string, out map[string]any) bool {
 	switch e := expr.(type) {
 	case ComparisonExpr:
-		if e.Op != OpEq || e.Property.Variable != seedVar || e.Property.Field == "" {
+		if e.Op != OpEq || e.RightRef != nil || e.Property.Variable != seedVar || e.Property.Field == "" {
 			return true
 		}
 		out[e.Property.Field] = e.Value

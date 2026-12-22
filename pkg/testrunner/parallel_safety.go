@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // SafetyLevel classifies a test's readiness for t.Parallel().
@@ -60,6 +61,7 @@ func ScanParallelSafety(projectRoot, searchPath string) ([]TestSafetyResult, err
 		fileRes, err := analyzeTestFile(fset, projectRoot, path)
 		if err != nil {
 			// Skip files that fail to parse (e.g. build tags)
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		results = append(results, fileRes...)

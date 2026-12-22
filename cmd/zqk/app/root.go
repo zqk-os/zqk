@@ -27,7 +27,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	clitool "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	clicontext "github.com/zqk-os/zqk/pkg/cliapp/context"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/coordination"
@@ -212,7 +212,6 @@ func NewRootCommand() *cobra.Command {
 }
 
 func init() {
-	debug.SetMemoryLimit(300 * 1024 * 1024)
 	// Build help for root command
 	helpBuilder := clitool.NewHelpBuilder().
 		WithShort("ZQK - Zen Quantum Kernel for AI + human hybrid teams").
@@ -565,10 +564,7 @@ func Execute() {
 		goroutinelabels.NewGoroutine("app", "exit watchdog").StartSimple(func() {
 			exitTimer := time.NewTimer(8 * time.Second)
 			defer exitTimer.Stop()
-			select {
-			case <-ctx.Done():
-			case <-exitTimer.C:
-			}
+			<-exitTimer.C
 			os.Exit(exitCode)
 		})
 		// Layer 2: mark stdout/stderr non-blocking.  The main command output has already
@@ -589,7 +585,7 @@ func Execute() {
 		// Reverse-ref writes are debounced. A CLI that exits first leaves the on-disk
 		// index pointing at deleted objects, so whats-next reports silent object loss
 		// while a later system check can still look clean.
-		storage.FlushReverseReferenceIndexPersist()
+		storage.FlushPendingReverseReferenceIndexPersist()
 		drainCtx, drainCancel := context.WithTimeout(context.Background(), 5*time.Second) // Background: shutdown drain // Background: request-or-shutdown derived
 		if drainErr := storage.GetGlobalShutdownCoordinator().DrainAll(drainCtx); drainErr != nil {
 			logging.Fluent(logging.NewLogger(os.Stderr, logging.WarnLevel, logging.NewTextFormatter(drainCtx))).
@@ -696,7 +692,6 @@ func isInformationalCommandError(err error) bool {
 }
 
 func init() {
-	debug.SetMemoryLimit(300 * 1024 * 1024)
 	// Initialize brand/executable name early so help text and examples constructed during init
 	// can use the configured executable name.
 	//
@@ -918,10 +913,11 @@ func applyFallbackFormatAndProfile(cmd *cobra.Command, inner *cli.Context) {
 	if ctxFlag := cli.GetFlagFromChain(cmd, "context"); ctxFlag != nil {
 		if profile := ctxFlag.Value.String(); profile != EmptyValue {
 			inner.Profile = profile
-			if profile == profileMCP {
+			switch profile {
+			case profileMCP:
 				inner.Context.Format = string(cli.FormatJSON)
 				inner.Format = cli.FormatJSON
-			} else if profile == profileAIAgent {
+			case profileAIAgent:
 				inner.Context.Format = string(cli.FormatJSONL)
 				inner.Format = cli.FormatJSONL
 			}
@@ -1230,7 +1226,8 @@ func rootPersistentPreRunE(cmd *cobra.Command, args []string) error {
 }
 
 func emitReferenceShockwaves(projectRoot, kind, id string, objectData map[string]any) {
-	if kind == objects.KindTestCase {
+	switch kind {
+	case objects.KindTestCase:
 		for _, critID := range lifecycle.StringRefsFromAny(objectData[objects.FieldKeyCriteriaRefs]) {
 			lifecycle.AppendReferenceLinked(projectRoot, objects.KindTestCase, id, objects.KindCriteria, critID, objects.FieldKeyCriteriaRefs)
 		}
@@ -1240,11 +1237,11 @@ func emitReferenceShockwaves(projectRoot, kind, id string, objectData map[string
 		for _, bliID := range lifecycle.StringRefsFromAny(objectData[objects.FieldKeyBacklogItemRefs]) {
 			lifecycle.AppendReferenceLinked(projectRoot, objects.KindTestCase, id, objects.KindBacklogItem, bliID, objects.FieldKeyBacklogItemRefs)
 		}
-	} else if kind == objects.KindCriteria {
+	case objects.KindCriteria:
 		for _, tcID := range lifecycle.StringRefsFromAny(objectData[objects.FieldKeyTestCaseRefs]) {
 			lifecycle.AppendReferenceLinked(projectRoot, objects.KindCriteria, id, objects.KindTestCase, tcID, objects.FieldKeyTestCaseRefs)
 		}
-	} else if kind == objects.KindBacklogItem {
+	case objects.KindBacklogItem:
 		for _, critID := range lifecycle.StringRefsFromAny(objectData[objects.FieldKeyCriteriaRefs]) {
 			lifecycle.AppendReferenceLinked(projectRoot, objects.KindBacklogItem, id, objects.KindCriteria, critID, objects.FieldKeyCriteriaRefs)
 		}

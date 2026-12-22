@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -174,7 +174,7 @@ func countAllKinds(cmd *cobra.Command, proc *cli.Processor, storageProvider stor
 	}
 
 	// Count each kind
-	counts := make(map[string]int)
+	var counts map[string]int
 	logging.FluentEvent(proc.Logger()).Debug("Counting objects").
 		Int("kind_count", len(kinds)).
 		Int("filter_count", len(flags.Filters)).

@@ -1,6 +1,7 @@
 package system
 
 import (
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/interactive"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -83,7 +84,7 @@ func (stc *StreamingTemplateCache) PreloadAllKinds() error {
 		_, err := stc.GetTemplateWithTokens(kind)
 		if err != nil {
 			// Log error but continue with other kinds
-			logging.FluentEvent(logging.GetLogger()).Error("Failed to preload template", err).String("kind", kind).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to preload template", err).String("kind", kind).Log()
 		}
 	}
 

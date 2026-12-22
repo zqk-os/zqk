@@ -339,6 +339,7 @@ func WithFileLock(strategy FileLockStrategy, lockPath string, timeout time.Durat
 	defer func() {
 		if releaseErr := handle.Release(); releaseErr != nil {
 			// Log but don't fail - cleanup errors are non-critical
+			logging.LogSwallowedError(releaseErr)
 		}
 	}()
 

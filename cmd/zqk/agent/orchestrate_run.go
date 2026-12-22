@@ -27,7 +27,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/authcred"
 	"github.com/zqk-os/zqk/pkg/brand"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/federation/meshbroker"
@@ -159,11 +159,12 @@ func runOrchestrate(cmd *cobra.Command, planArg string, opts OrchestrateOptions)
 		}
 		state.title, _ = planRaw[objects.FieldKeyTitle].(string)
 		planKind, _ := planRaw[objects.FieldKeyKind].(string)
-		if planKind == objects.KindPipeline {
+		switch planKind {
+		case objects.KindPipeline:
 			state.isPipeline = true
-		} else if planKind == objects.KindStrategicPlan {
+		case objects.KindStrategicPlan:
 			state.isStrategicPlan = true
-		} else if planKind == objects.KindPriorityPlan {
+		case objects.KindPriorityPlan:
 			st, _ := planRaw[objects.FieldKeyStatus].(string)
 			if st != objects.ObjectStatusActive && st != objects.ObjectStatusInProgress {
 				return nil, errfmt.Errorf("orchestrator can only operate on active or in_progress priority plans (got '%s')", st)
@@ -1274,14 +1275,14 @@ func resolveVerifiedUpstreamDeliverables(ctx context.Context, sp storage.ObjectS
 		if title == "" {
 			title = upID
 		}
-		sb.WriteString(fmt.Sprintf("- **%s** (`%s`, status: `%s`):\n", title, upID, kUp.Status()))
+		fmt.Fprintf(&sb, "- **%s** (`%s`, status: `%s`):\n", title, upID, kUp.Status())
 		if len(artifacts) > 0 {
 			for _, art := range artifacts {
-				sb.WriteString(fmt.Sprintf("  - Deliverable Artifact: `%s`\n", art))
+				fmt.Fprintf(&sb, "  - Deliverable Artifact: `%s`\n", art)
 			}
 		}
 		if summary != "" {
-			sb.WriteString(fmt.Sprintf("  - Summary: %s\n", summary))
+			fmt.Fprintf(&sb, "  - Summary: %s\n", summary)
 		}
 	}
 	if count == 0 {

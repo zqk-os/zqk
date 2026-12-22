@@ -8,6 +8,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 var compiledTokenPattern = regexp.MustCompile(tokenPatternRegex)
@@ -220,10 +221,7 @@ func (stg *TemplateGenerator) GenerateTemplateWithTokens(kind string) (*Template
 }
 
 func sanitizeYAMLComment(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", " ")
-	s = strings.ReplaceAll(s, "\n", " ")
-	s = strings.ReplaceAll(s, "\r", " ")
-	return s
+	return strutil.FlattenNewlines(s)
 }
 
 // writeFieldWithToken writes a field to the template with a {field_name} token

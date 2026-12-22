@@ -7,16 +7,14 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/testenvroot"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
-	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 func TestCLIBuilder_WrapsZQK(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping slow go run in short mode")
 	}
-	t.Setenv(zqkenv.TestBypassAuth().Name(), "1")
-	t.Setenv(zqkenv.APIKey().Name(), "ACC-SYSTEM")
 	// Execute the equivalent of `./bin/zqk object list policy`
 	// Note: since this is run in the package dir, we reference the zqk binary relatively
 	// or we can use "go run ../../../cmd/zqk"
@@ -30,9 +28,7 @@ func TestCLIBuilder_WrapsZQK(t *testing.T) {
 	testRoot := t.TempDir()
 	_ = testenvroot.BootstrapRoot(testRoot, "../../../")
 	builder := NewCLIBuilder(spec, nil).
-		WithEnv(zqkenv.SubprocessEnvironWithTestRootAndExtras(testRoot,
-			zqkenv.TestBypassAuth().Name()+"=1",
-			zqkenv.APIKey().Name()+"=ACC-SYSTEM",
+		WithEnv(testkit.SubprocessEnvWithHarnessKey(testRoot,
 			"ZQK_SESSION_ID=",
 			"ZQK_CONVERGENCE_SESSION_ID=",
 		)).

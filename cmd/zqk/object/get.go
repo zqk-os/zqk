@@ -9,7 +9,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
@@ -135,7 +135,6 @@ func runGet(cmd *cobra.Command, args []string) error {
 			}
 			if fallback != nil {
 				obj = fallback
-				err = nil
 			} else {
 				storage.LogObjectReadFailure(proc.Logger(), err, id)
 				return cli.Guard(cmd).Err(err).Wrapf("failed to read object: %w").Return()

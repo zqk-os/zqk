@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 )
 
@@ -186,14 +188,14 @@ func (t *BoundEdgeTraverser) RemoveEdge(fromID, toID, edgeType string) {
 	if t == nil {
 		return
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	concurrency.DoLocked(&t.mu, func() {
 
-	removeFromRelMap(t.outEdges, fromID, edgeType, func(e *Edge) bool {
-		return e == nil || e.ToID == toID
-	})
-	removeFromRelMap(t.inEdges, toID, edgeType, func(e *Edge) bool {
-		return e == nil || e.FromID == fromID
+		removeFromRelMap(t.outEdges, fromID, edgeType, func(e *Edge) bool {
+			return e == nil || e.ToID == toID
+		})
+		removeFromRelMap(t.inEdges, toID, edgeType, func(e *Edge) bool {
+			return e == nil || e.FromID == fromID
+		})
 	})
 }
 

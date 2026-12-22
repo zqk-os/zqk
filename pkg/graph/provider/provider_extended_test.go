@@ -114,11 +114,17 @@ func TestProvider_BasePool_LifecycleAndConcurrency(t *testing.T) {
 	}
 
 	// 3. PrePopulate
-	pool.PrePopulate(ctx, createConn, 0) // <= 0 defaults to half
-	pool.PrePopulate(ctx, func() (ConnectionWrapper, error) {
+	if err := pool.PrePopulate(ctx, createConn, 0); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	} // <= 0 defaults to half
+	if err := pool.PrePopulate(ctx, func() (ConnectionWrapper, error) {
 		return nil, errors.New("conn creation failed") // error handled gracefully
-	}, 1)
-	pool.PrePopulate(ctx, createConn, 5) // clamped to maxSize (2)
+	}, 1); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if err := pool.PrePopulate(ctx, createConn, 5); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	} // clamped to maxSize (2)
 	assert.Equal(t, 2, pool.Stats().Idle)
 
 	// 4. Acquire existing from pool

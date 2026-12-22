@@ -425,6 +425,7 @@ func (c *ObjectIDCache) LoadCache(projectRoot string) (bool, error) {
 
 	byKind, idToKind, metadata, countByKind, err := ParseObjectIDCacheFile(data)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return false, nil
 	}
 	if metadata == nil || metadata.ProjectRoot != projectRoot {
@@ -442,6 +443,7 @@ func (c *ObjectIDCache) LoadCache(projectRoot string) (bool, error) {
 	processDir := datacell.ProcessPrimaryDir(projectRoot)
 	info, err := fileutil.Stat(processDir)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return false, nil
 	}
 
@@ -926,6 +928,10 @@ func (c *ObjectIDCache) ValidateAndCleanStale() int {
 		// We need project root to find kind directories, but we don't have it here
 		// So we'll update hash registry in PerformCacheFreshnessCheck where we have project root
 		// For now, just remove stale cache entries
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		if logger != nil {
+			logging.Fluent(logger).Debug("hash registry updates deferred to cache freshness check").Log()
+		}
 	}
 
 	// Healed renames must count so callers SaveCache (otherwise disk keeps
@@ -1046,11 +1052,16 @@ func (c *ObjectIDCache) BuildCache(buildCtx stdcontext.Context, projectRoot stri
 	process.TouchMeaningfulActivity()
 
 	// Warm CAS indexes from the cache we just built. When caller passed storageForWarm it's warmed once in EnsureObjectIDCacheReady after Load().
+	// Shut down storage created for warming only after the reverse-reference index is saved below.
+	// In test binaries that shutdown marks the project root unbound, and a save after it would
+	// leave the stale reverse-reference-index.json, including stale orphans, on disk.
+	shutdownWarmStorage := func() {}
 	storageForWarm := c.getWarmStorageForBuild()
 	if storageForWarm == nil {
 		c.notifyCacheProgress("warming", "Warming CAS indexes...")
-		warmCASIndexesFromCache(buildCtx, projectRoot, c, nil, 0)
+		shutdownWarmStorage = warmCASIndexesFromCacheUntilShutdown(buildCtx, projectRoot, c, nil, 0)
 	}
+	defer shutdownWarmStorage()
 
 	// Verify cache was populated after rebuild
 	var entryCount int

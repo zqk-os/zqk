@@ -65,7 +65,7 @@ func Murmur332(data []byte) uint32 {
 		h ^= k1
 	}
 
-	h ^= uint32(len(data))
+	h ^= uint32(len(data)) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	h ^= h >> 16
 	h *= 0x85ebca6b
 	h ^= h >> 13

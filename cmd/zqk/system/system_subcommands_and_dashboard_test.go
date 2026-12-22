@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/testkit"
@@ -24,6 +25,11 @@ func executeCycle120Command(t *testing.T, cmd *cobra.Command, args ...string) (s
 	buf := new(bytes.Buffer)
 	cmd.SetOut(buf)
 	cmd.SetErr(buf)
+	if args == nil {
+		// A nil argument slice makes Cobra fall back to os.Args, which contains
+		// the test runner flags when the command runs inside a test binary.
+		args = []string{}
+	}
 	cmd.SetArgs(args)
 	err := cmd.Execute()
 	return buf.String(), err
@@ -42,8 +48,12 @@ func setupCycle120ProjectEnv(t *testing.T) string {
 
 	t.Setenv(zqkenv.ProjectRoot().Name(), tempRoot)
 	t.Setenv(zqkenv.TestRoot().Name(), tempRoot)
-	zqkenv.ProjectRoot().Set(tempRoot)
-	zqkenv.TestRoot().Set(tempRoot)
+	if err := zqkenv.ProjectRoot().Set(tempRoot); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if err := zqkenv.TestRoot().Set(tempRoot); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	return tempRoot
 }
@@ -176,6 +186,9 @@ func TestCycle120_Dashboard_MetricsAndStatus(t *testing.T) {
 func TestCycle120_GitCommand_HierarchyAndValidation(t *testing.T) {
 	cmd := NewGitCmd()
 	require.NotNil(t, cmd)
+	// Bind the command to a temporary project so storage initialization does not
+	// resolve the linked worktree to the main checkout's protected .zqk state.
+	cli.SetContext(cmd, cli.ContextForProjectRoot(t.TempDir()))
 
 	assert.Equal(t, "git", cmd.Use)
 	assert.True(t, cmd.HasSubCommands())
@@ -379,15 +392,22 @@ func TestCycle120_ServiceSubcommands_HierarchyAndOutput(t *testing.T) {
 	err := formatServiceResult(testCmd, "memgraph", "started", "started")
 	require.NoError(t, err)
 
+	// Bind service commands to a temporary project so storage initialization
+	// does not resolve the linked worktree to the main checkout's .zqk state.
+	serviceRoot := t.TempDir()
+
 	listCmd := NewServiceListCmd()
+	cli.SetContext(listCmd, cli.ContextForProjectRoot(serviceRoot))
 	_, err = executeCycle120Command(t, listCmd)
 	require.NoError(t, err)
 
 	startCmd := NewServiceStartCmd()
+	cli.SetContext(startCmd, cli.ContextForProjectRoot(serviceRoot))
 	_, err = executeCycle120Command(t, startCmd, "invalid-svc")
 	assert.Error(t, err)
 
 	statusCmd := NewServiceStatusCmd()
+	cli.SetContext(statusCmd, cli.ContextForProjectRoot(serviceRoot))
 	_, err = executeCycle120Command(t, statusCmd, "invalid-svc")
 	assert.NoError(t, err)
 }

@@ -99,7 +99,7 @@ func (iq *indexQueue) startWorker() {
 			if len(batch) > 0 {
 				err := iq.processBatch(batch)
 				if err != nil {
-					logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToProcessFinalBatchForStrDuringShutdownValN, iq.kind, err), nil).Log()
+					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToProcessFinalBatchForStrDuringShutdownValN, iq.kind, err), nil).Log()
 				}
 				for _, req := range batch {
 					signalIndexUpdateCompletion(req, err)
@@ -123,7 +123,7 @@ func (iq *indexQueue) startWorker() {
 				if len(batch) > 0 {
 					err := iq.processBatch(batch)
 					if err != nil {
-						logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToProcessFinalBatchForStrDuringShutdownValN, iq.kind, err), nil).Log()
+						logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToProcessFinalBatchForStrDuringShutdownValN, iq.kind, err), nil).Log()
 					}
 					for _, req := range batch {
 						signalIndexUpdateCompletion(req, err)
@@ -255,7 +255,7 @@ func (iq *indexQueue) processBatch(batch []*indexUpdateRequest) error {
 		cas = iq.cas
 		return nil
 	}); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToSnapshotCasPointerValN, err), nil).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToSnapshotCasPointerValN, err), nil).Log()
 	}
 
 	if cas == nil || cas.GetIndex() == nil {
@@ -348,7 +348,7 @@ func (iq *indexQueue) processBatch(batch []*indexUpdateRequest) error {
 		}
 		return nil
 	}); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToMergeBatchIntoInMemoryIndexValN, err), nil).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToMergeBatchIntoInMemoryIndexValN, err), nil).Log()
 	}
 
 	// Validate mappings before save: remove entries pointing to non-existent files.
@@ -412,7 +412,7 @@ func (iq *indexQueue) processBatch(batch []*indexUpdateRequest) error {
 	metrics.RecordIndexFileLock(true, time.Since(lockStart))
 	defer func() {
 		if err := lockHandle.Release(); err != nil {
-			logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToReleaseCasIndexLockForStrValN, iq.kind, err), nil).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToReleaseCasIndexLockForStrValN, iq.kind, err), nil).Log()
 		}
 	}()
 
@@ -425,6 +425,7 @@ func (iq *indexQueue) processBatch(batch []*indexUpdateRequest) error {
 		processCreated := createdAtsCopy
 		if loadErr := cas.GetIndex().LoadLocked(); loadErr != nil {
 			// No disk yet / unreadable: keep process view.
+			logging.LogSwallowedError(loadErr)
 			return nil
 		}
 		reloaded = true
@@ -464,9 +465,6 @@ func (iq *indexQueue) processBatch(batch []*indexUpdateRequest) error {
 					continue
 				}
 				if req.bucketKey != emptyValue {
-					if mergedBuckets == nil {
-						mergedBuckets = make(map[string]string)
-					}
 					mergedBuckets[req.objectID] = req.bucketKey
 				}
 			}
@@ -489,9 +487,6 @@ func (iq *indexQueue) processBatch(batch []*indexUpdateRequest) error {
 					continue
 				}
 				if req.createdAt != emptyValue {
-					if mergedCreated == nil {
-						mergedCreated = make(map[string]string)
-					}
 					mergedCreated[req.objectID] = req.createdAt
 				}
 			}
@@ -513,7 +508,7 @@ func (iq *indexQueue) processBatch(batch []*indexUpdateRequest) error {
 		cas.GetIndex().CreatedAt = mergedCreated
 		return nil
 	}); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToMergeBatchIntoInMemoryIndexValN, err), nil).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToMergeBatchIntoInMemoryIndexValN, err), nil).Log()
 	}
 
 	// Save index ONCE with all updates (atomic)

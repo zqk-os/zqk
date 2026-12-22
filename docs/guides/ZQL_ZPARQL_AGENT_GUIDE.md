@@ -55,11 +55,13 @@ Supports binary comparisons and boolean logic:
 - String matching: `CONTAINS`, `STARTS WITH`
 - Set inclusion: `IN ["val1", "val2"]`
 - Logical composition: `AND`, `OR`, `NOT`, `(...)`
+- Right-hand operands: a literal, a bound variable, or a property reference, for example `WHERE b.id = b.priority_plan_ref` or `WHERE b.priority_plan_ref = g`. A bare bound variable compares as the identifier of its node. A right-hand variable that no pattern binds fails with `ERR_ZPARQL_UNDEFINED_PROJECTION`. See [WHERE variable comparison](../architecture/ZPARQL_WHERE_VARIABLE_COMPARISON.md).
 
 ### 2.4 Projections & Aggregates
 
 - Scalar properties: `RETURN b.id AS bli_id, b.title AS title`
 - Conditional projection: `CASE WHEN ... THEN ... ELSE ... END`
+- Literal projection: `RETURN "literal", 42, true, null` projects string, number, boolean, and null literals; malformed literal projections fail closed
 - Aggregations: `COUNT(*)`, `COUNT(b.id)`, `COLLECT(b.id)`
 - Deduplication: `RETURN DISTINCT b.priority_tier`
 

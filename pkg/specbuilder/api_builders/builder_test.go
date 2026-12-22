@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"io"
 	"net/http"
 	"testing"
@@ -66,7 +67,7 @@ func TestDefaultBuilder_ValidationAndBasicFlow(t *testing.T) {
 		},
 	}
 
-	logger := logging.GetLogger()
+	logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 	resp, err := builder.
 		SetURL("https://example.com/api").
 		SetMethod(http.MethodPost).

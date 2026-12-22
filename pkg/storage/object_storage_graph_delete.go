@@ -110,7 +110,7 @@ func (g *GraphObjectStorage) deleteImpl(ctx context.Context, secCtx *pkgctx.Secu
 	label := toLabel(kind)
 	err = g.conn.DeleteNode(ctx, id, []string{label, "Entity"})
 	if err != nil && isGraphRetryable(err) {
-		logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.Delete DeleteNode", err).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.Delete DeleteNode", err).Log()
 	}
 	return err
 }
@@ -135,7 +135,7 @@ func (g *GraphObjectStorage) findDependents(ctx context.Context, id, _ string) (
 	result, err := g.conn.ExecuteQuery(ctx, query)
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.findDependents ExecuteQuery", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.findDependents ExecuteQuery", err).Log()
 		}
 		return nil, errfmt.Newf(ConstStreamFailedToQueryDependents).Wrap(err)
 	}
@@ -171,22 +171,19 @@ func (g *GraphObjectStorage) cascadeDelete(ctx context.Context, secCtx *pkgctx.S
 	result, err := g.conn.ExecuteQuery(ctx, query)
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.cascadeDelete ExecuteQuery", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.cascadeDelete ExecuteQuery", err).Log()
 		}
 		return errfmt.Newf(ConstStreamCascadeDeleteFailed).Wrap(err)
 	}
 
 	var toDeleteIDs []string
-	var toDeleteKinds []string
 	seen := make(map[string]bool)
 
 	for _, row := range result.Rows {
 		idVal := objects.GetString(row, "id")
-		kindVal := objects.GetString(row, "kind")
 		if idVal != "" && !seen[idVal] {
 			seen[idVal] = true
 			toDeleteIDs = append(toDeleteIDs, idVal)
-			toDeleteKinds = append(toDeleteKinds, kindVal)
 		}
 	}
 
@@ -224,7 +221,7 @@ func (g *GraphObjectStorage) cascadeDelete(ctx context.Context, secCtx *pkgctx.S
 		_, err = g.conn.ExecuteQuery(ctx, deleteQuery)
 		if err != nil {
 			if isGraphRetryable(err) {
-				logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.cascadeDelete DeleteQuery", err).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.cascadeDelete DeleteQuery", err).Log()
 			}
 			return errfmt.Newf("bulk detach delete failed").Wrap(err)
 		}

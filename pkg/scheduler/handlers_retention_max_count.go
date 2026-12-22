@@ -290,6 +290,7 @@ func (h *RetentionToleranceHandler) enforceMaxCount(
 		}
 	}
 	if err != nil || count <= maxCount {
+		logging.LogSwallowedError(err)
 		return 0, nil
 	}
 	toDelete := count - maxCount
@@ -585,8 +586,11 @@ func (h *RetentionToleranceHandler) enforceMaxCountBatchedList(
 		return totalDeleted, nil
 	}
 
+	var interruptErr error
+	var listErr error
 	for batch := 0; batch < maxBatches && totalDeleted < toDelete; batch++ {
 		if err := interrupt.Check(ctx); err != nil {
+			interruptErr = err
 			RetentionToleranceLog(h.logger).Warn(LogEventRetentionToleranceMaxCountBatchedListCancelled).
 				JobID(jobID).
 				Kind(kind).
@@ -613,6 +617,7 @@ func (h *RetentionToleranceHandler) enforceMaxCountBatchedList(
 		}
 		result, err := h.storage.List(ctx, secCtx, storageCtx, listFilter)
 		if err != nil || len(result.Objects) == 0 {
+			listErr = err
 			break
 		}
 		ids := make([]string, 0, len(result.Objects))
@@ -667,5 +672,7 @@ func (h *RetentionToleranceHandler) enforceMaxCountBatchedList(
 			break
 		}
 	}
+	logging.LogSwallowedError(interruptErr)
+	logging.LogSwallowedError(listErr)
 	return totalDeleted, nil
 }

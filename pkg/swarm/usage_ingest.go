@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -484,6 +485,7 @@ func scanClaudeCodeTranscriptDir(rootDir string, attributions []SubagentAttribut
 
 	err := filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil || d == nil {
+			logging.LogSwallowedError(walkErr)
 			return nil
 		}
 		if d.IsDir() {

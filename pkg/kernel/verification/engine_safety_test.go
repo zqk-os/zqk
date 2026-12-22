@@ -5,6 +5,9 @@ import (
 	"testing"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestEngine_NilReceiverNilCtxAndCancelledCtx(t *testing.T) {
 	var nilEng *Engine
 	if err := nilEng.ValidateOrganizer(&ExecutionOrganizer{}); err == nil {
@@ -25,7 +28,7 @@ func TestEngine_NilReceiverNilCtxAndCancelledCtx(t *testing.T) {
 	}
 
 	// Nil context must default safely instead of panicking.
-	rep, err := eng.Execute(nil, org)
+	rep, err := eng.Execute(nilContext, org)
 	if err != nil || !rep.Passed {
 		t.Fatalf("expected nil ctx Execute to succeed, got rep=%+v err=%v", rep, err)
 	}

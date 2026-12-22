@@ -2,7 +2,7 @@ package scheduler
 
 import (
 	"context"
-	"os"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"testing"
 
@@ -156,9 +156,9 @@ func TestExtended_Hourglass_Deep(t *testing.T) {
 
 	// Create a dummy timer file and test handleMissedCheckin
 	timerDir := filepath.Join(tmpDir, ".zqk", "state", "hourglass")
-	_ = os.MkdirAll(timerDir, 0755)
+	_ = fileutil.MkdirAll(timerDir, 0755)
 	timerFile := filepath.Join(timerDir, "test.timer")
-	_ = os.WriteFile(timerFile, []byte(`{"task_id":"ATK-sample","timer_type":"checkin"}`), 0644)
+	_ = fileutil.WriteFile(timerFile, []byte(`{"task_id":"ATK-sample","timer_type":"checkin"}`), 0644)
 	sched.handleMissedCheckin(ctx, secCtx, timerFile)
 
 	sched.recordSilentClaimBlocker(ctx, secCtx, "ATK-silent")

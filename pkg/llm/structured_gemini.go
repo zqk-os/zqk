@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -90,9 +92,10 @@ func (c *GeminiClient) GenerateStructuredCompletionWithOptions(ctx context.Conte
 		}
 
 		role := "user"
-		if m.Role == "assistant" {
+		switch m.Role {
+		case "assistant":
 			role = "model"
-		} else if m.Role == "tool" || m.Role == "function" {
+		case "tool", "function":
 			role = "user" // Gemini expects function responses from 'user' or 'function'
 		}
 
@@ -229,7 +232,7 @@ func (c *GeminiClient) GenerateStructuredCompletionWithOptions(ctx context.Conte
 
 	if response.Content == "" && len(response.ToolCalls) == 0 {
 		rawResp, _ := json.Marshal(result)
-		logging.FluentEvent(logging.GetLogger()).Error("Gemini returned empty content and empty tool calls!", errfmt.Errorf("Raw response: %s", string(rawResp))).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Gemini returned empty content and empty tool calls!", errfmt.Errorf("Raw response: %s", string(rawResp))).Log()
 	}
 
 	return response, nil

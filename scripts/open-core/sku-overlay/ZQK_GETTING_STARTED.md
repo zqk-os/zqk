@@ -2,7 +2,7 @@
 
 Initialized. Next steps:
 
-1. `./bin/zqk system agent-onboard --format json`
+1. `./bin/zqk system agent-onboard --format json --apply`
 2. `./bin/zqk system start-here`
 3. `./bin/zqk mcp install`
 4. `./bin/zqk object list`

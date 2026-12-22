@@ -22,7 +22,7 @@ cmd/zqk/observer/
 ├── observer.go                                      # Root 'zqk observer' command builder, 'extract', and 'populate' subcommands
 ├── observer_test.go                                # Hierarchy and command structural verification
 ├── observer_extended_test.go                       # Base integration tests (isolated temp project execution, mock graph)
-└── observer_coverage_elevation_cycle99_test.go     # Comprehensive unit tests (flags, syntax warnings, event streaming)
+└── observer_populate_extract_test.go               # Populate and extract command tests
 
 pkg/observer/
 ├── extractor.go                                    # Extractor interface, ExtractResult, concurrent directory walker
@@ -30,8 +30,9 @@ pkg/observer/
 ├── graph_populate.go                               # Graph batch ingestion, node/edge conversion, fallback populator
 ├── semantic.go                                     # LLM-assisted semantic intent generation & vector embedding enhancement
 ├── events.go                                       # ObserverEmitter, DefaultEmitter, event types, thread-safe callbacks
-├── types.go                                        # CodeEntity, SourceFile, Package node models & relationship constants
-└── agent_registration.go                           # Agent connection handler, automatic account provisioning (BLI-OBS-001)
+├── entity.go                                       # CodeEntity, SourceFile, Package node models & relationship constants
+├── stream_tee.go                                   # Stream observer event tee
+└── stream_interpreter.go                           # Stream interpreter
 ```
 
 ---
@@ -147,7 +148,7 @@ zqk observer interpret --promote bare_promote_loop --policy-id POL-PROMOTE-TO-00
 ```
 
 #### Opt-In Privacy, Cursor Budget & Struggle-to-Policy Controls:
-- **Opt-In & Local Redaction:** Stream observation defaults to disabled (`stream_observer.enabled: false`). Persisted stream events and interpreter state (`.zqk/state/stream_interpreter_cursor.json`, `.zqk/state/stream_recommendations.json`) are written with `0600` file permissions and scrubbed with `pkg/security/secretpatterns` before hitting disk.
+- **Opt-In & Local Redaction:** Stream observation defaults to disabled (`system.stream_observer: false`). Persisted stream events and interpreter state (`.zqk/state/stream_interpreter_cursor.json`, `.zqk/state/stream_recommendations.json`) are written with `0600` file permissions and scrubbed with `pkg/security/secretpatterns` before hitting disk.
 - **Monotonic Cursor & Budget:** `InterpretStream` seeks past `cursor.LastOffset`, evaluates only `seq > cursor.LastSeq`, and stops at `max_events_per_run` (`--max-events`, default `100`), preventing historical re-scans.
 - **Struggle-to-Policy Suppression:** Patterns promoted via `--accept` (crossing threshold) or `--promote` are recorded in `promoted_policies`, suppressed on future interpreter scans, and omitted from `stream_advisories` in `zqk workflow whats-next`.
 - **Read-Only Advisory Persona:** `PER-SYSTEM-STREAM-INTERPRETER` exports as `zqk-stream-interpreter` with read-only host tool permissions (`Read, Grep, Glob, Bash`) and `model: inherit`. See [ADR: Non-Blocking Stream Observer, Interpreter Persona & Struggle-to-Policy Loop](../architecture/ADR_STREAM_OBSERVER_AND_INTERPRETER.md).

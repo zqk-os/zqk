@@ -67,7 +67,7 @@ func (l *AuditLedger) GetBlock(index uint64) (*AuditBlock, error) {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 
-	if int(index) >= len(l.blocks) {
+	if index >= uint64(len(l.blocks)) {
 		return nil, fmt.Errorf("block index %d out of range (count=%d)", index, len(l.blocks))
 	}
 	blk := l.blocks[index]
@@ -168,7 +168,7 @@ func (l *AuditLedger) GenerateInclusionProof(blockIndex uint64, entryIndex int) 
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 
-	if int(blockIndex) >= len(l.blocks) {
+	if blockIndex >= uint64(len(l.blocks)) {
 		return nil, fmt.Errorf("block index %d not found in ledger", blockIndex)
 	}
 

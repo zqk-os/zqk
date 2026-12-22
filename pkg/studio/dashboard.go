@@ -20,9 +20,6 @@ var defaultEmbeddedCSS string
 //go:embed assets/app.js
 var defaultEmbeddedJS string
 
-//go:embed assets/dashboard.html
-var defaultEmbeddedBodyHTML string
-
 // DashboardBuilder coordinates the dynamic generation and live asset loading
 // of the Web Studio dashboard.
 type DashboardBuilder struct {

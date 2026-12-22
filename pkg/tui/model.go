@@ -325,6 +325,7 @@ type UIModel struct {
 	// Interactive Selection Cursor & Drill-Down Inspection Modal
 	SelectedIndex int
 	DetailModal   *ItemDetailModel
+	ShowHelp      bool
 
 	// Tab 1: State stream (change journal, instructions, lifecycle)
 	Mutations []JournalMutation
@@ -1229,16 +1230,17 @@ func (m *UIModel) RefreshScheduler(ctx context.Context, sp storage.ObjectStorage
 			sch = k.GetString("interval")
 		}
 		if sch == "" || sch == "--" {
-			if trigType == "event" {
+			switch trigType {
+			case "event":
 				filter := k.GetString("event_filter")
 				if filter != "" {
 					sch = "⚡ event: " + filter
 				} else {
 					sch = "⚡ on-event"
 				}
-			} else if trigType == "manual" {
+			case "manual":
 				sch = "⚡ manual"
-			} else {
+			default:
 				sch = "--"
 			}
 		}
@@ -1598,7 +1600,7 @@ func (m *UIModel) RefreshHealth() {
 			for kind, bucket := range cacheFile.ByKind {
 				for _, entry := range bucket.Entries {
 					for _, iss := range entry.Issues {
-						sev := "INFO"
+						var sev string
 						switch iss.Tier {
 						case 1:
 							sev = "BLOCKER"
@@ -1703,7 +1705,7 @@ func (m *UIModel) RefreshHealth() {
 	// 3. Query Daemon Process Group Overseer & Managed Daemons (< 5ms)
 	var daemonRows []DaemonHealthRow
 	overseerRunning := false
-	overseerState := "STANDBY"
+	var overseerState string
 	daemonsRunning := 0
 	daemonsTotal := 0
 

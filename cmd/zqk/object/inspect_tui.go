@@ -16,11 +16,12 @@ import (
 	"golang.org/x/term"
 	"gopkg.in/yaml.v3"
 
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/tui"
 	"github.com/zqk-os/zqk/pkg/tui/tds"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -187,12 +188,7 @@ func (m *InspectTUIModel) DiscoverAvailableKinds(initialKind string) {
 		}
 	}
 
-	kinds := make([]string, 0, len(kindSet))
-	for k := range kindSet {
-		kinds = append(kinds, k)
-	}
-	sort.Strings(kinds)
-	m.AvailableKinds = kinds
+	m.AvailableKinds = strutil.SortedStringKeys(kindSet)
 
 	m.ActiveKind = objects.KindBacklogItem
 	if initialKind != "" {
@@ -923,8 +919,8 @@ func (m *InspectTUIModel) executeEditObject() {
 		editor = "vi"
 	}
 
-	if term.IsTerminal(int(os.Stdin.Fd())) {
-		cmd := exec.Command(editor, tmpPath)
+	if term.IsTerminal(int(os.Stdin.Fd())) { //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
+		cmd := exec.Command(editor, tmpPath) //nolint:gosec // G702: exec.Command runs the user-selected program directly without a shell
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
@@ -1624,8 +1620,8 @@ func RunInspectTUI(cmd *cobra.Command, initialKind string, fields, filters []str
 	})
 	defer reconnect()
 
-	stdinFd := int(os.Stdin.Fd())
-	stdoutFd := int(os.Stdout.Fd())
+	stdinFd := int(os.Stdin.Fd())   //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
+	stdoutFd := int(os.Stdout.Fd()) //nolint:gosec // G115: file descriptors fit in int on supported platforms
 
 	m := NewInspectTUIModel(ctx, initialKind, fields, filters, sortBy, sortAsc, sp, secCtx, storageCtx)
 

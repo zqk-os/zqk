@@ -71,11 +71,7 @@ func DefaultClaudeCodeSettingsJSONForRoot(projectRoot string) string {
 			},
 		},
 	}
-	data, err := marshalIndentedJSONLine(root)
-	if err != nil {
-		return "{}\n"
-	}
-	return string(data)
+	return marshalIndentedJSONLineOrEmpty(root)
 }
 
 func posixSingleQuote(s string) string {
@@ -333,14 +329,7 @@ func upsertManagedClaudeHookEntry(entries []any, canonical map[string]any, comma
 			break
 		}
 	}
-	if foundIdx >= 0 {
-		if !jsonDeepEqual(entries[foundIdx], canonical) {
-			entries[foundIdx] = canonical
-			return entries, true
-		}
-		return entries, false
-	}
-	return append(entries, canonical), true
+	return replaceOrAppendManagedHook(entries, foundIdx, canonical)
 }
 
 func unmarshalJSONObject(data []byte) (map[string]any, error) {
@@ -446,11 +435,7 @@ func DefaultCursorHooksJSONForRoot(projectRoot string) string {
 			},
 		},
 	}
-	data, err := marshalIndentedJSONLine(root)
-	if err != nil {
-		return "{}\n"
-	}
-	return string(data)
+	return marshalIndentedJSONLineOrEmpty(root)
 }
 
 func cursorHookCommand(projectRoot, subcommand string, failClosed bool) string {
@@ -532,14 +517,7 @@ func upsertManagedCursorHookEntry(entries []any, canonical map[string]any, comma
 			break
 		}
 	}
-	if foundIdx >= 0 {
-		if !jsonDeepEqual(entries[foundIdx], canonical) {
-			entries[foundIdx] = canonical
-			return entries, true
-		}
-		return entries, false
-	}
-	return append(entries, canonical), true
+	return replaceOrAppendManagedHook(entries, foundIdx, canonical)
 }
 
 func mergeCursorHooksJSON(existing []byte, projectRoot string) ([]byte, bool, error) {
@@ -826,4 +804,23 @@ func ReadSyncReport(projectRoot string) (*SyncReport, error) {
 		return nil, errfmt.Newf("parse sync report").Wrap(err)
 	}
 	return &report, nil
+}
+
+func marshalIndentedJSONLineOrEmpty(root map[string]any) string {
+	data, err := marshalIndentedJSONLine(root)
+	if err != nil {
+		return "{}\n"
+	}
+	return string(data)
+}
+
+func replaceOrAppendManagedHook(entries []any, foundIdx int, canonical map[string]any) ([]any, bool) {
+	if foundIdx >= 0 {
+		if !jsonDeepEqual(entries[foundIdx], canonical) {
+			entries[foundIdx] = canonical
+			return entries, true
+		}
+		return entries, false
+	}
+	return append(entries, canonical), true
 }

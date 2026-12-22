@@ -111,7 +111,9 @@ func TestSyncGitHooks_UpgradesLegacyPreCommitTemplateAndBlocksStagedKeystore(t *
 	syncBuf := new(bytes.Buffer)
 	syncCmd.SetOut(syncBuf)
 	syncCmd.SetErr(syncBuf)
-	syncCmd.SetArgs(nil)
+	// A nil argument slice makes Cobra fall back to os.Args, which contains the
+	// test runner flags when this command runs inside a test binary.
+	syncCmd.SetArgs([]string{})
 	if err := syncCmd.Execute(); err != nil {
 		t.Fatalf("sync-git-hooks failed: %v\noutput:\n%s", err, syncBuf.String())
 	}

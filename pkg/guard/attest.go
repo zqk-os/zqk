@@ -306,10 +306,7 @@ func RecordAttestation(ctx context.Context, sp storage.ObjectStorageProvider, pr
 	if err != nil {
 		return nil, err
 	}
-	now := req.Now
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
+	now := guardTimeOrNow(req.Now)
 
 	att := &Attestation{
 		ID:           attestID,
@@ -583,10 +580,7 @@ func VerifyAttestation(ctx context.Context, projectRoot string, req VerifyAttest
 	if strings.TrimSpace(projectRoot) == emptyValue {
 		return nil, errfmt.Errorf("project root is required")
 	}
-	now := req.Now
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
+	now := guardTimeOrNow(req.Now)
 
 	var actualFiles []string
 	var err error

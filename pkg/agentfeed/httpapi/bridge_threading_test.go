@@ -46,8 +46,11 @@ func (c *captureThreadEgressAdapter) last() (bridge.EgressMessage, bool) {
 
 func postBridgeJSON(t *testing.T, srv *Server, channel, payload string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, pathBridgePrefix+channel, bytes.NewBufferString(payload))
+	req := newLoopbackRequest(http.MethodPost, pathBridgePrefix+channel, bytes.NewBufferString(payload))
 	req.Header.Set(headerContentType, "application/json")
+	if srv.cfg.BridgeSecurity == nil && strings.TrimSpace(srv.cfg.Token) != "" {
+		req.Header.Set("Authorization", "Bearer "+srv.cfg.Token)
+	}
 	rr := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rr, req)
 	return rr
@@ -91,7 +94,7 @@ func TestServer_ThreadStoreAccessor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewBoundedThreadStore: %v", err)
 	}
-	srv, err := New(Config{
+	srv, err := New(Config{Token: "test-token",
 		ProjectRoot:  root,
 		SkipMCPProbe: true,
 		ThreadStore:  store,
@@ -131,7 +134,7 @@ func TestBridgeThreading_OmnichannelIngressAndEgressCorrelation(t *testing.T) {
 		DisableRetries: true,
 	})
 
-	srv, err := New(Config{
+	srv, err := New(Config{Token: "test-token",
 		ProjectRoot:  root,
 		SkipMCPProbe: true,
 		ThreadStore:  store,
@@ -290,7 +293,7 @@ func TestBridgeThreading_AdversarialBoundariesAndCrossChannelIsolation(t *testin
 	}
 
 	root := setupFeedTestRoot(t, "AGF-bridge-threading-adversarial")
-	srv, err := New(Config{
+	srv, err := New(Config{Token: "test-token",
 		ProjectRoot:  root,
 		SkipMCPProbe: true,
 		ThreadStore:  store,

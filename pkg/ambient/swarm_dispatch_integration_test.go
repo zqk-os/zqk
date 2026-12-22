@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	qa "github.com/zqk-os/zqk/pkg/validation/qa"
 )
 
@@ -119,6 +120,7 @@ func TestSwarmDispatch_OperationalDynamicProof(t *testing.T) {
 		cancel()
 		if stopErr := engine.Stop(); stopErr != nil {
 			// Engine may already be stopped
+			logging.LogSwallowedError(stopErr)
 		}
 	}()
 
@@ -216,6 +218,7 @@ func TestSwarmDispatch_NegativeAdversarialBoundaries(t *testing.T) {
 		defer func() {
 			if stopErr := arb.Stop(); stopErr != nil {
 				// Arbiter may already be stopped
+				logging.LogSwallowedError(stopErr)
 			}
 		}()
 
@@ -246,6 +249,7 @@ func TestSwarmDispatch_NegativeAdversarialBoundaries(t *testing.T) {
 		defer func() {
 			if stopErr := arb.Stop(); stopErr != nil {
 				// Arbiter may already be stopped
+				logging.LogSwallowedError(stopErr)
 			}
 		}()
 

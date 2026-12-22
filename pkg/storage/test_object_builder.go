@@ -243,7 +243,7 @@ func getEnumValue(fieldValidation map[string]any, index int) any {
 // getSpecialFieldValue handles special field names with known values
 func getSpecialFieldValue(fieldName string) any {
 	if fieldName == "owner_ref" {
-		return ConstMiscAccountTestuser // Use valid username that matches validation pattern
+		return "ACC-SYSTEM" // Production owner validation rejects prototype/test account IDs
 	}
 	if fieldName == ConstMiscFlushInterval {
 		return "5m" // Valid duration format: ^\d+[smhd]|0$

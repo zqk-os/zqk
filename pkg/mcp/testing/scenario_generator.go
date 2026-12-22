@@ -45,6 +45,12 @@ type ScenarioGenerator struct {
 // Deprecated: Use github.com/zqk-os/zqk/pkg/specbuilder/generators.NewScenarioGenerator instead.
 // See pkg/specbuilder/MIGRATION_GUIDE.md for migration instructions.
 func NewScenarioGenerator(outputDir string) *ScenarioGenerator {
+	return NewLegacyScenarioGenerator(outputDir)
+}
+
+// NewLegacyScenarioGenerator creates the legacy scenario generator. Compatibility
+// tests use it to compare legacy output with the specbuilder generator.
+func NewLegacyScenarioGenerator(outputDir string) *ScenarioGenerator {
 	return &ScenarioGenerator{
 		outputDir: outputDir,
 	}

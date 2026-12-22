@@ -513,10 +513,6 @@ func defaultCheckSkills(root string) (bool, string, error) {
 	return true, fmt.Sprintf("verified %d workspace skill seal(s)", verified), nil
 }
 
-func defaultCheckGitStatus(root string) (bool, string, error) {
-	return defaultCheckGitStatusWithOptions(root, false)
-}
-
 func defaultCheckGitStatusWithOptions(root string, allowUntrackedRuntime bool) (bool, string, error) {
 	cmd, cancel := execwrap.CommandWithTimeout(context.Background(), gitStatusTimeout, "git", "-C", root, "status", "--porcelain")
 	defer cancel()

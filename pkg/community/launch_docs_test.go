@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -26,7 +25,7 @@ const (
 
 // TestPackCompositionDocs verifies the existence and completeness of modular pack composition docs.
 func TestPackCompositionDocs(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	docPath := filepath.Join(root, packCompDocRelPath)
 	if !fileutil.Exists(docPath) {
 		t.Fatalf("expected pack composition doc at %s", docPath)
@@ -59,7 +58,7 @@ func TestPackCompositionDocs(t *testing.T) {
 
 // TestLanguageDocs verifies the existence and completeness of ZPARQL and ZQL manuals.
 func TestLanguageDocs(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	zparqlPath := filepath.Join(root, zparqlManualRelPath)
 	if !fileutil.Exists(zparqlPath) {
 		t.Fatalf("expected ZPARQL manual at %s", zparqlPath)
@@ -89,7 +88,7 @@ func TestLanguageDocs(t *testing.T) {
 
 // TestLifecycleDocs verifies the visual lifecycle state machine documentation.
 func TestLifecycleDocs(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	docPath := filepath.Join(root, lifecycleDocRelPath)
 	if !fileutil.Exists(docPath) {
 		t.Fatalf("expected lifecycle state machine doc at %s", docPath)
@@ -110,7 +109,7 @@ func TestLifecycleDocs(t *testing.T) {
 
 // TestAmbientSignalRubricDoc verifies the presence and required precedence sections of the anti-thrashing protocol.
 func TestAmbientSignalRubricDoc(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	docPath := filepath.Join(root, "docs/architecture/AMBIENT_SIGNAL_ACTION_RUBRIC.md")
 	if !fileutil.Exists(docPath) {
 		t.Fatalf("expected ambient signal rubric at %s", docPath)
@@ -135,7 +134,7 @@ func TestAmbientSignalRubricDoc(t *testing.T) {
 
 // TestDocsIndexCompleteness verifies that docs/INDEX.md links to the critical launch surfaces.
 func TestDocsIndexCompleteness(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	indexPath := filepath.Join(root, docsIndexRelPath)
 	if !fileutil.Exists(indexPath) {
 		t.Fatalf("expected docs index at %s", indexPath)

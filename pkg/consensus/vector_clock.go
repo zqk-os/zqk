@@ -198,3 +198,15 @@ func (vc *VectorClock) Validate() error {
 	}
 	return nil
 }
+
+// VectorClockFromRequiredMap builds a vector clock from entries and rejects a nil map.
+func VectorClockFromRequiredMap(entries map[string]uint64) (*VectorClock, error) {
+	if entries == nil {
+		return nil, errors.New("vector clock is required")
+	}
+	vc, err := NewVectorClockFromMap(entries)
+	if err != nil {
+		return nil, fmt.Errorf("invalid vector clock: %w", err)
+	}
+	return vc, nil
+}

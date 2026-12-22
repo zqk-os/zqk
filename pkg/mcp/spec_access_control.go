@@ -250,11 +250,10 @@ func (sac *SpecAccessControl) FilterObjectFields(obj map[string]any, secCtx *pkg
 		// Check access
 		if sac.HasFieldAccess(fieldName, obj, secCtx, operation) {
 			filtered[fieldName] = fieldValue
-		} else {
-			// Field is restricted - replace with placeholder or omit
-			// For sensitive fields, we might want to indicate they exist but are restricted
-			// For now, we'll just omit them
 		}
+		// Field is restricted - replace with placeholder or omit
+		// For sensitive fields, we might want to indicate they exist but are restricted
+		// For now, we'll just omit them
 	}
 
 	return filtered

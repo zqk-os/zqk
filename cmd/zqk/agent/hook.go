@@ -13,7 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentprompt"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/router"
@@ -227,7 +227,7 @@ func parseClaudeCodeHookInput(in io.Reader, hookLabel string) (claudeCodeHookInp
 	}
 	var hookIn claudeCodeHookInput
 	if err := json.Unmarshal(inputBytes, &hookIn); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Warn(hookLabel + " hook failed to parse input JSON").WithError(err).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn(hookLabel + " hook failed to parse input JSON").WithError(err).Log()
 		return claudeCodeHookInput{}, false
 	}
 	return hookIn, true
@@ -265,7 +265,7 @@ func runPreSubagentHookWithOpts(ctx context.Context, sec *pkgctx.SecurityContext
 
 	var hookIn antigravityHookInput
 	if err := json.Unmarshal(inputBytes, &hookIn); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Warn("pre-subagent hook failed to parse input JSON").WithError(err).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("pre-subagent hook failed to parse input JSON").WithError(err).Log()
 		return emitHookDecision(out, "allow", nil)
 	}
 
@@ -382,15 +382,6 @@ type preSubagentExplainOutput struct {
 	Blocks           []agentprompt.ContextBlockAttribution `json:"blocks"`
 }
 
-func hydrateSinglePrompt(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, prompt string) (string, bool) {
-	return hydrateSinglePromptWithOpts(ctx, sec, sp, projectRoot, prompt, hydratePromptOpts{})
-}
-
-func buildHookPreparedContext(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, prompt string, opts hydratePromptOpts) (PreparedContext, bool) {
-	prepared, ok, _ := buildHookPreparedContextStrict(ctx, sec, sp, projectRoot, prompt, opts)
-	return prepared, ok
-}
-
 func buildHookPreparedContextStrict(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, prompt string, opts hydratePromptOpts) (PreparedContext, bool, error) {
 	strictFailClosed := strings.TrimSpace(opts.templateID) != "" || opts.maxTokens > 0
 	if strings.TrimSpace(prompt) == "" {
@@ -444,14 +435,6 @@ func buildHookPreparedContextStrict(ctx context.Context, sec *pkgctx.SecurityCon
 		return prepared, true, nil
 	}
 	return PreparedContext{}, false, nil
-}
-
-func buildHookKernelContext(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, prompt string, opts hydratePromptOpts) (string, bool) {
-	prepared, ok := buildHookPreparedContext(ctx, sec, sp, projectRoot, prompt, opts)
-	if !ok {
-		return "", false
-	}
-	return prepared.Prompt, true
 }
 
 func runPreSubagentHookExplain(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot, vendor string, in io.Reader, out io.Writer) error {

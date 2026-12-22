@@ -143,12 +143,14 @@ func (rtw *RollingTraceWriter) rotateLocked() error {
 	if err := fileutil.Rename(rtw.basePath, rotatedPath); err != nil {
 		// If rename fails, try to continue with new file (old file may be gone)
 		// This prevents blocking if there's a filesystem issue
+		logging.LogSwallowedError(err)
 	}
 
 	// Clean up old rotated files
 	if err := rtw.cleanupOldFilesLocked(); err != nil {
 		// Log error but don't fail rotation
 		// Errors are non-critical - we can continue with new file
+		logging.LogSwallowedError(err)
 	}
 
 	// Open new file

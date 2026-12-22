@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/federation"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
 
@@ -40,6 +41,7 @@ func meshKindSpecInstalled(projectRoot, kind string) bool {
 	found := false
 	_ = filepath.WalkDir(specsRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		name := d.Name()

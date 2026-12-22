@@ -1,5 +1,6 @@
 $schema: ../_schemas/command_spec.schema.json
 name: generate
+builder_run_e: RunRulesGenerate
 short: Generate IDE rules files for target AI coding assistants
 description: |
   Generate or preview directive files for Cursor, Claude Code, Windsurf, or headless agents.

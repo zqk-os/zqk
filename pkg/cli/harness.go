@@ -262,10 +262,11 @@ func Run(ctx context.Context, cmd *cobra.Command, source ListSource, cfg *ListCo
 			enc.SetIndent(2)
 			return enc.Encode(payload)
 		default:
+			out := &listOutputWriter{w: w}
 			for _, id := range ids {
-				fmt.Fprintln(w, id)
+				fmt.Fprintln(out, id)
 			}
-			return nil
+			return out.err
 		}
 	}
 
@@ -456,6 +457,34 @@ func writeListYAML(w io.Writer, items []map[string]any, groups map[string][]map[
 }
 
 func writeListTable(w io.Writer, items []map[string]any, groups map[string][]map[string]any, grouped bool, cols []string) error {
+	out := &listOutputWriter{w: w}
+	if err := writeListTableContent(out, items, groups, grouped, cols); err != nil {
+		return err
+	}
+	return out.err
+}
+
+// listOutputWriter records the first output write error so list rendering
+// reports truncated or failed writes to the caller.
+type listOutputWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (w *listOutputWriter) Write(p []byte) (int, error) {
+	if w.err != nil {
+		return 0, w.err
+	}
+	n, err := w.w.Write(p)
+	if err != nil {
+		w.err = err
+	} else if n < len(p) {
+		w.err = io.ErrShortWrite
+	}
+	return n, err
+}
+
+func writeListTableContent(w io.Writer, items []map[string]any, groups map[string][]map[string]any, grouped bool, cols []string) error {
 	// Add ontology layer context
 	// We need a way to get the manager. Assuming a provider or global registry.
 	// For now, let's just try to log it if we can access the system state.

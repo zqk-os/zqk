@@ -17,6 +17,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestStorageExtended_YAMLFormatter(t *testing.T) {
 	t.Run("FormatMultiLineYAML", func(t *testing.T) {
 		input := map[string]any{
@@ -79,14 +82,22 @@ func TestStorageExtended_VerificationOutcomeAuthority(t *testing.T) {
 		// Regular account without bypass -> denied
 		userCtx := &pkgctx.SecurityContext{AccountID: "user-123"}
 		origBypass := zqkenv.TestBypassAuth().Get()
-		zqkenv.TestBypassAuth().Set("0")
-		defer zqkenv.TestBypassAuth().Set(origBypass)
+		if err := zqkenv.TestBypassAuth().Set("0"); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+		defer func() {
+			if err := zqkenv.TestBypassAuth().Set(origBypass); err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
+		}()
 
 		err := checkCriteriaVerificationOutcomeAuthority(objects.KindCriteria, userCtx, "validated")
 		assert.Error(t, err)
 
 		// Regular account with bypass -> allowed
-		zqkenv.TestBypassAuth().Set("1")
+		if err := zqkenv.TestBypassAuth().Set("1"); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
 		assert.NoError(t, checkCriteriaVerificationOutcomeAuthority(objects.KindCriteria, userCtx, "validated"))
 	})
 
@@ -107,14 +118,22 @@ func TestStorageExtended_VerificationOutcomeAuthority(t *testing.T) {
 		// Regular account without bypass -> denied
 		userCtx := &pkgctx.SecurityContext{AccountID: "user-123"}
 		origBypass := zqkenv.TestBypassAuth().Get()
-		zqkenv.TestBypassAuth().Set("0")
-		defer zqkenv.TestBypassAuth().Set(origBypass)
+		if err := zqkenv.TestBypassAuth().Set("0"); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+		defer func() {
+			if err := zqkenv.TestBypassAuth().Set(origBypass); err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
+		}()
 
 		err := checkConvergenceSessionErrorStatusAuthority(objects.KindConvergenceSession, userCtx, "error")
 		assert.Error(t, err)
 
 		// Regular account with bypass -> allowed
-		zqkenv.TestBypassAuth().Set("1")
+		if err := zqkenv.TestBypassAuth().Set("1"); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
 		assert.NoError(t, checkConvergenceSessionErrorStatusAuthority(objects.KindConvergenceSession, userCtx, "error"))
 	})
 
@@ -316,7 +335,7 @@ func TestStorageExtended_WaitGroup(t *testing.T) {
 	mgr := NewWaitGroupManager()
 	require.NotNil(t, mgr)
 
-	obs := NewLoggingWaitGroupObserver(nil)
+	obs := NewLoggingWaitGroupObserver(nilContext)
 	mgr.SetObserver(obs)
 
 	// CreateGroup and CreateGroupForGoroutine

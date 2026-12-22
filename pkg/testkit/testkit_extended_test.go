@@ -17,6 +17,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 type dummyCleanupObj struct {
 	cleaned bool
 }
@@ -301,7 +304,7 @@ func TestTestPipeline_MetricsAndBuilders(t *testing.T) {
 	}
 
 	// RunTestPipeline with nil ctx
-	res, err := RunTestPipeline(nil, "mytest", 42, TestStage{
+	res, err := RunTestPipeline(nilContext, "mytest", 42, TestStage{
 		Name: "step1",
 		Fn: func(_ *pipeline.Context, payload any) (any, error) {
 			return payload.(int) + 1, nil

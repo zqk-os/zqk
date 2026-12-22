@@ -10,12 +10,13 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	bldr "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/testrunner"
 )
 
@@ -271,26 +272,7 @@ func isRunnableTestCaseStatus(st string) bool {
 // parseCriteriaFilterValues splits comma-separated criteria IDs across one or more --criteria
 // flag entries, trimming whitespace and deduplicating case-insensitively while preserving order.
 func parseCriteriaFilterValues(raw []string) []string {
-	if len(raw) == 0 {
-		return nil
-	}
-	var out []string
-	seen := make(map[string]struct{}, len(raw))
-	for _, entry := range raw {
-		for _, part := range strings.Split(entry, ",") {
-			trimmed := strings.TrimSpace(part)
-			if trimmed == "" {
-				continue
-			}
-			key := strings.ToUpper(trimmed)
-			if _, ok := seen[key]; ok {
-				continue
-			}
-			seen[key] = struct{}{}
-			out = append(out, trimmed)
-		}
-	}
-	return out
+	return strutil.SplitCommaFilterValues(raw, true)
 }
 
 func testCaseMatchesCriteriaFilter(tc map[string]any, criteriaFilter []string) bool {

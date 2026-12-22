@@ -10,7 +10,11 @@ backends:
             agent_onboarding_preparations: agent_onboarding_preparation
             agent_skills: agent_skill
             agent_tasks: agent_task
+            api_specs: api_spec
             approval_requests: approval_request
+            base_samplers: base_sampler
+            brands: brand
+            command_specs: command_spec
             io_caches: io_cache
             audit: audit_event
             audit_events: audit_event
@@ -49,7 +53,9 @@ backends:
             integrity_manifests: integrity_manifest
             keystore: keystore_entry
             keystore_entries: keystore_entry
+            libraries: library
             lifecycles: lifecycle
+            list_metric_samplers: list_metric_sampler
             maturation_reports: maturation_report
             mcp_built_in_tools: mcp_built_in_tool
             mcp_sessions: mcp_session
@@ -59,6 +65,7 @@ backends:
             milestones: milestone
             missions: mission
             object_specs: object_spec
+            ordered_list_metric_samplers: ordered_list_metric_sampler
             organizational_changes: organizational_change
             organizations: organization
             partnerships: partnership
@@ -66,6 +73,7 @@ backends:
             pipelines: pipeline
             policies: policy
             priority_plans: priority_plan
+            process_hygiene_rules: process_hygiene_rule
             prompt_templates: prompt_template
             qa_success: qa_success
             questions: question
@@ -78,12 +86,15 @@ backends:
             roles: role
             rollback_reports: rollback_report
             rules: rule
+            sampler_profiles: sampler_profile
+            scalar_metric_samplers: scalar_metric_sampler
             scenarios: scenario
             scheduler_handler_bindings: scheduler_handler_binding
             scheduler_jobs: scheduler_job
             shockwave_routers: shockwave_router
             skill_leases: skill_lease
             stakeholder_profiles: stakeholder_profile
+            status_history_metric_samplers: status_history_metric_sampler
             strategic_contexts: strategic_context
             strategic_plans: strategic_plan
             teams: team
@@ -94,6 +105,7 @@ backends:
             test_command_rules: test_command_rule
             tests: test_case
             test_cases: test_case
+            validation_rules: validation_rule
             verification_matrices: verification_matrix
             visions: vision
             vocabulary_schemes: vocabulary_scheme
@@ -108,7 +120,11 @@ backends:
             agent_onboarding_preparation: agent_onboarding_preparations
             agent_skill: agent_skills
             agent_task: agent_tasks
+            api_spec: api_specs
             approval_request: approval_requests
+            base_sampler: base_samplers
+            brand: brands
+            command_spec: command_specs
             io_cache: io_caches
             audit_aggregation_metric: metrics
             audit_event: audit
@@ -146,7 +162,9 @@ backends:
             integrity_manifest: integrity_manifests
             keystore_entry: keystore_entries
             kind_mapping_metric: metrics
+            library: libraries
             lifecycle: lifecycles
+            list_metric_sampler: list_metric_samplers
             maturation_report: maturation_reports
             mcp_built_in_tool: mcp_built_in_tools
             mcp_session: mcp_sessions
@@ -155,6 +173,7 @@ backends:
             milestone: milestones
             mission: missions
             object_spec: object_specs
+            ordered_list_metric_sampler: ordered_list_metric_samplers
             organization: organizations
             organizational_change: organizational_changes
             partnership: partnerships
@@ -162,6 +181,7 @@ backends:
             pipeline: pipelines
             policy: policies
             priority_plan: priority_plans
+            process_hygiene_rule: process_hygiene_rules
             prompt_template: prompt_templates
             qa_success: qa_success
             question: questions
@@ -174,12 +194,16 @@ backends:
             role: roles
             rollback_report: rollback_reports
             rule: rules
+            sampler_profile: sampler_profiles
+            scalar_metric_sampler: scalar_metric_samplers
             scenario: scenarios
             scheduler_handler_binding: scheduler_handler_bindings
             scheduler_health_metric: metrics
             scheduler_job: scheduler_jobs
+            shockwave_router: shockwave_routers
             skill_lease: skill_leases
             stakeholder_profile: stakeholder_profiles
+            status_history_metric_sampler: status_history_metric_samplers
             strategic_context: strategic_contexts
             strategic_plan: strategic_plans
             team: teams
@@ -190,6 +214,7 @@ backends:
             test_audit_aggregation_metric: metrics
             test_case: test_cases
             test_command_rule: test_command_rules
+            validation_rule: validation_rules
             verification_matrix: verification_matrices
             vision: visions
             vocabulary_scheme: vocabulary_schemes

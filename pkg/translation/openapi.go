@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 	"gopkg.in/yaml.v3"
@@ -57,11 +58,13 @@ func (t *openapiTranslator) Translate(raw []byte, opts *TranslateOptions) (*Tran
 	if strings.HasPrefix(trimmed, JSONPrefixObject) {
 		if err := json.Unmarshal(raw, &root); err != nil {
 			result.Objects = []TranslatedObject{}
+			logging.LogSwallowedError(err)
 			return result, nil
 		}
 	} else {
 		if err := yaml.Unmarshal(raw, &root); err != nil {
 			result.Objects = []TranslatedObject{}
+			logging.LogSwallowedError(err)
 			return result, nil
 		}
 	}
@@ -87,63 +90,69 @@ func (t *openapiTranslator) Translate(raw []byte, opts *TranslateOptions) (*Tran
 			meta[name] = struct{ title, desc string }{title: node.Title, desc: node.Description}
 		}
 	}
+	return withSortedDomainNames(names, result, func(names []string) (*TranslateResult, error) {
+
+		domains := make([]map[string]any, 0, len(names))
+		for _, name := range names {
+			entry := map[string]any{objects.FieldKeyID: name, KeyNamespace: fmt.Sprintf(NamespacePatternDomain, name)}
+			if m, ok := meta[name]; ok {
+				if m.title != emptyValue {
+					entry[KeyTitle] = m.title
+				}
+				if m.desc != emptyValue {
+					entry[KeyDescription] = m.desc
+				}
+			}
+			domains = append(domains, entry)
+		}
+
+		now := zqktime.NowRFC3339UTC()
+		reg := map[string]any{
+			objects.FieldKeyID:            DomainRegistryPlaceholderID,
+			objects.FieldKeyKind:          DomainRegistryKind,
+			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+			objects.FieldKeyNamespaceID:   DefaultNamespaceID,
+			KeyTitle:                      DomainRegistryTitleFromOpenAPI,
+			KeyDomains:                    domains,
+			objects.FieldKeyStatus:        DefaultStatus,
+			objects.FieldKeyCreatedAt:     now,
+			objects.FieldKeyUpdatedAt:     now,
+			objects.FieldKeyCreatedBy:     CreatedBySystem,
+			objects.FieldKeyUpdatedBy:     UpdatedBySystem,
+		}
+		result.Objects = []TranslatedObject{
+			{Kind: DomainRegistryKind, Data: reg},
+		}
+
+		result.Specs = make([]map[string]any, 0, len(names))
+		for _, name := range names {
+			spec := map[string]any{
+				objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+				KeyOntology:                   name,
+				KeyExtends:                    DefaultExtends,
+				KeyVisibility:                 DefaultVisibility,
+				KeyTraits:                     []string{DefaultTrait},
+				KeyFields:                     map[string]any{},
+			}
+			if m, ok := meta[name]; ok {
+				if m.title != emptyValue {
+					spec[KeyTitle] = m.title
+				}
+				if m.desc != emptyValue {
+					spec[KeyDescription] = m.desc
+				}
+			}
+			result.Specs = append(result.Specs, spec)
+		}
+		return result, nil
+	})
+}
+
+func withSortedDomainNames(names []string, result *TranslateResult, fn func(names []string) (*TranslateResult, error)) (*TranslateResult, error) {
 	if len(names) == 0 {
 		result.Objects = []TranslatedObject{}
 		return result, nil
 	}
 	sort.Strings(names)
-
-	domains := make([]map[string]any, 0, len(names))
-	for _, name := range names {
-		entry := map[string]any{objects.FieldKeyID: name, KeyNamespace: fmt.Sprintf(NamespacePatternDomain, name)}
-		if m, ok := meta[name]; ok {
-			if m.title != emptyValue {
-				entry[KeyTitle] = m.title
-			}
-			if m.desc != emptyValue {
-				entry[KeyDescription] = m.desc
-			}
-		}
-		domains = append(domains, entry)
-	}
-
-	now := zqktime.NowRFC3339UTC()
-	reg := map[string]any{
-		objects.FieldKeyID:            DomainRegistryPlaceholderID,
-		objects.FieldKeyKind:          DomainRegistryKind,
-		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-		objects.FieldKeyNamespaceID:   DefaultNamespaceID,
-		KeyTitle:                      DomainRegistryTitleFromOpenAPI,
-		KeyDomains:                    domains,
-		objects.FieldKeyStatus:        DefaultStatus,
-		objects.FieldKeyCreatedAt:     now,
-		objects.FieldKeyUpdatedAt:     now,
-		objects.FieldKeyCreatedBy:     CreatedBySystem,
-		objects.FieldKeyUpdatedBy:     UpdatedBySystem,
-	}
-	result.Objects = []TranslatedObject{
-		{Kind: DomainRegistryKind, Data: reg},
-	}
-
-	result.Specs = make([]map[string]any, 0, len(names))
-	for _, name := range names {
-		spec := map[string]any{
-			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-			KeyOntology:                   name,
-			KeyExtends:                    DefaultExtends,
-			KeyVisibility:                 DefaultVisibility,
-			KeyTraits:                     []string{DefaultTrait},
-			KeyFields:                     map[string]any{},
-		}
-		if m, ok := meta[name]; ok {
-			if m.title != emptyValue {
-				spec[KeyTitle] = m.title
-			}
-			if m.desc != emptyValue {
-				spec[KeyDescription] = m.desc
-			}
-		}
-		result.Specs = append(result.Specs, spec)
-	}
-	return result, nil
+	return fn(names)
 }

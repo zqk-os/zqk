@@ -829,6 +829,7 @@ func (h *TimeoutHook) getMCPIdleTimeout() (time.Duration, bool) {
 	memo, loadErr := mcpIdleTimeouts.Load(projectRoot, stampmemo.Of(configPath), func() (mcpIdleMemo, error) {
 		data, err := fileutil.ReadFile(configPath)
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return mcpIdleMemo{}, nil
 		}
 		var config struct {
@@ -836,7 +837,8 @@ func (h *TimeoutHook) getMCPIdleTimeout() (time.Duration, bool) {
 				IdleTimeout string `yaml:"idle_timeout"`
 			} `yaml:"mcp_server"`
 		}
-		if yaml.Unmarshal(data, &config) != nil {
+		if unmarshalErr := yaml.Unmarshal(data, &config); unmarshalErr != nil {
+			logging.LogSwallowedError(unmarshalErr)
 			return mcpIdleMemo{}, nil
 		}
 		if config.MCPServer.IdleTimeout == "0" {
@@ -847,6 +849,7 @@ func (h *TimeoutHook) getMCPIdleTimeout() (time.Duration, bool) {
 		}
 		d, err := time.ParseDuration(config.MCPServer.IdleTimeout)
 		if err != nil || d <= 0 {
+			logging.LogSwallowedError(err)
 			return mcpIdleMemo{}, nil
 		}
 		return mcpIdleMemo{timeout: d}, nil
@@ -925,6 +928,7 @@ func (h *TimeoutHook) getBaselineDuration(normalizedCmd string) time.Duration {
 			}
 			metrics, err := h.metricsStore.GetCommandMetrics(normalizedCmd)
 			if err != nil || metrics == nil {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 			d = metrics.BaselineDuration

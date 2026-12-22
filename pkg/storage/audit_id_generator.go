@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage/audit"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
@@ -34,6 +35,7 @@ func GetCASIDProvider(storageProvider ObjectStorageProvider, kind string) idgen.
 			return func(casCtx context.Context, k, bucketDir, prefix string) ([]string, error) {
 				cas, err := fileStorage.getContentAddressableStorage(k)
 				if err != nil {
+					logging.LogSwallowedError(err)
 					return nil, nil
 				}
 				return audit.ListNumericPrefixedIDs(cas, prefix)

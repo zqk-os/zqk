@@ -143,6 +143,9 @@ test-scenarios/
 # Scenario builder generated files (bootstrapping artifacts)
 cmd/zqk/utility/docs/
 cmd/zqk/utility/pkg/
+# Utility tests run the scenario builder with an empty target directory, which
+# writes built-in specs and lifecycles to _internal/ relative to the package directory.
+cmd/zqk/utility/_internal/
 
 # Process data (will be managed by CLI)
 .zqk/process/**/*.hashes
@@ -231,8 +234,11 @@ docs/process/
 
 .zqk/agent-runtime/*
 !.zqk/agent-runtime/*.example
-!.zqk/agent-runtime/agent_chat_channel.json
-!.zqk/agent-runtime/agent_idle_store.json
+
+# Python bytecode caches
+__pycache__/
+*.pyc
+*.pyo
 .zqk/agent_packs/
 .zqk/ides/
 # Cursor stdio MCP spawn env (API key + session); never commit.

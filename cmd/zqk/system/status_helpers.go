@@ -21,7 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/authcred"
 	"github.com/zqk-os/zqk/pkg/brand"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -276,7 +276,6 @@ func getSystemHealthData(projectRoot string) map[string]any {
 		if jsonEnd > jsonStart {
 			jsonData := outputStr[jsonStart : jsonEnd+1]
 			if err := json.Unmarshal([]byte(jsonData), &checkResult); err == nil {
-				parsedJSON = true
 				healthStatus := "partial_ok"
 				if checkResult.Summary.BlockingIssues > 0 {
 					healthStatus = "critical"
@@ -583,20 +582,20 @@ func formatStatusTableHealth(statusData map[string]any) string {
 			if !r {
 				schedStatus = fmt.Sprintf("stopped (run '%s scheduler start' to start background daemon)", paths.CLICommandName)
 			}
-			buf.WriteString(fmt.Sprintf("  Scheduler: %s\n", schedStatus))
+			fmt.Fprintf(&buf, "  Scheduler: %s\n", schedStatus)
 		}
 	}
 	if hs, ok := health[objects.FieldKeyStatus].(string); ok && hs != "" {
-		buf.WriteString(fmt.Sprintf("  Health Status: %s\n", hs))
+		fmt.Fprintf(&buf, "  Health Status: %s\n", hs)
 	}
 	if b, ok := health["blocking_issues"].(int); ok && b > 0 {
-		buf.WriteString(fmt.Sprintf("  Blocking Issues: %d\n", b))
+		fmt.Fprintf(&buf, "  Blocking Issues: %d\n", b)
 	}
 	if w, ok := health["warnings"].(int); ok && w > 0 {
-		buf.WriteString(fmt.Sprintf("  Warnings: %d\n", w))
+		fmt.Fprintf(&buf, "  Warnings: %d\n", w)
 	}
 	if errStr, ok := health["error"].(string); ok && errStr != "" {
-		buf.WriteString(fmt.Sprintf("  Error: %s\n", errStr))
+		fmt.Fprintf(&buf, "  Error: %s\n", errStr)
 	}
 	return buf.String()
 }
@@ -628,30 +627,30 @@ func formatStatusTableCapReview(statusData map[string]any) string {
 	var buf strings.Builder
 	buf.WriteString("\nCAP Review Gate Status:\n")
 	if ts, ok := capReview["timestamp"].(string); ok && ts != "" {
-		buf.WriteString(fmt.Sprintf("  Timestamp: %s\n", ts))
+		fmt.Fprintf(&buf, "  Timestamp: %s\n", ts)
 	}
 	if b, ok := capReview["system_check"].(bool); ok {
-		buf.WriteString(fmt.Sprintf("  System Check: %v\n", b))
+		fmt.Fprintf(&buf, "  System Check: %v\n", b)
 	}
 	if b, ok := capReview["system_check_effective"].(bool); ok {
-		buf.WriteString(fmt.Sprintf("  System Check (effective): %v\n", b))
+		fmt.Fprintf(&buf, "  System Check (effective): %v\n", b)
 	}
 	if fres, ok := capReview["freshness"].(string); ok && fres != "" {
-		buf.WriteString(fmt.Sprintf("  Freshness: %s\n", fres))
+		fmt.Fprintf(&buf, "  Freshness: %s\n", fres)
 	}
 	if stale, ok := capReview["stale"].(bool); ok && stale {
 		buf.WriteString("  Stale: true (do not treat as pristine)\n")
 	}
 	if b, ok := capReview["scheduler_health"].(bool); ok {
-		buf.WriteString(fmt.Sprintf("  Scheduler Health: %v\n", b))
+		fmt.Fprintf(&buf, "  Scheduler Health: %v\n", b)
 	}
 	if b, ok := capReview["tests_passed"].(bool); ok {
-		buf.WriteString(fmt.Sprintf("  Tests Passed: %v\n", b))
+		fmt.Fprintf(&buf, "  Tests Passed: %v\n", b)
 	}
 	if errs, ok := capReview["errors"].([]any); ok && len(errs) > 0 {
 		buf.WriteString("  Blocking Issues:\n")
 		for _, e := range errs {
-			buf.WriteString(fmt.Sprintf("    - %v\n", e))
+			fmt.Fprintf(&buf, "    - %v\n", e)
 		}
 	}
 	return buf.String()

@@ -26,6 +26,7 @@ func (tx *FileObjectTransaction) commitStageWriteBehindBatchWAL(ctx context.Cont
 
 	recs, prepErr := f.prepareBatchWALRecords(ctx, secCtx, tx.ops)
 	if prepErr != nil || len(recs) != len(tx.ops) {
+		logging.LogSwallowedError(prepErr)
 		return false, nil
 	}
 
@@ -38,12 +39,14 @@ func (tx *FileObjectTransaction) commitStageWriteBehindBatchWAL(ctx context.Cont
 		}
 		if err := activeWAL.AppendBatch(recs); err != nil {
 			appendErr = err
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		appendErr = activeWAL.Sync()
 		return nil
 	})
-	if appendErr != nil {
+	if failedAppend := appendErr; failedAppend != nil {
+		logging.LogSwallowedError(failedAppend)
 		return false, nil
 	}
 
@@ -60,7 +63,8 @@ func (tx *FileObjectTransaction) commitStageWriteBehindBatchWAL(ctx context.Cont
 		}
 		writeBuf.Enqueue(rec.Op, rec.Kind, rec.ID, rec.Seq, data)
 	}
-	if appendErr != nil {
+	if failedAppend := appendErr; failedAppend != nil {
+		logging.LogSwallowedError(failedAppend)
 		return false, nil
 	}
 

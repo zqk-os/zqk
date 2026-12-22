@@ -168,10 +168,7 @@ func IssueGrant(ctx context.Context, store storage.ObjectStorageProvider, projec
 		return nil, err
 	}
 
-	now := req.Now
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
+	now := guardTimeOrNow(req.Now)
 
 	normPaths := make([]string, 0, len(req.Paths))
 	seen := make(map[string]struct{}, len(req.Paths))
@@ -511,4 +508,11 @@ func FindRequiredTestsForPaths(projectRoot string, relPaths []string, accountID,
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+func guardTimeOrNow(now time.Time) time.Time {
+	if now.IsZero() {
+		return time.Now().UTC()
+	}
+	return now
 }

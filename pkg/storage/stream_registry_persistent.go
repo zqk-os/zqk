@@ -154,9 +154,7 @@ func streamDeletedPath(projectRoot, kind string) string {
 // Call from writeObjectToStream so retention/List in another process can resolve the ID.
 func AppendStreamLocationToRegistry(projectRoot, kind, id, loc string) error {
 	err := appendStreamLocationToRegistryInternal(projectRoot, kind, id, loc)
-	if err != nil {
-		// fmt.Printf("DEBUG AppendStreamLocationToRegistry FAILED: %v\n", err)
-	}
+	// fmt.Printf("DEBUG AppendStreamLocationToRegistry FAILED: %v\n", err)
 	return err
 }
 
@@ -248,6 +246,12 @@ func invalidateStreamRegistryCache(projectRoot, kind string) {
 
 func InvalidateStreamRegistryCacheForKind(projectRoot, kind string) {
 	invalidateStreamRegistryCache(projectRoot, kind)
+}
+
+// StreamLocationFromPersistentRegistry returns the registered stream location
+// "<segmentPath>::<offset>" for a stream-backed object, or "" when absent.
+func StreamLocationFromPersistentRegistry(projectRoot, kind, id string) string {
+	return getStreamLocationFromPersistentRegistry(projectRoot, kind, id)
 }
 
 // getStreamLocationFromPersistentRegistry returns the segmentPath::offset for id if it exists in the

@@ -349,11 +349,7 @@ func DetectBreakingChange(oldFieldDef, newFieldDef map[string]any) (bool, []stri
 	for _, t := range oldTraits {
 		oldTraitSet[t] = true
 	}
-	for _, t := range newTraits {
-		if !oldTraitSet[t] {
-			// New trait added - not breaking
-		}
-	}
+	// New trait added - not breaking
 	// Check for removed traits
 	newTraitSet := make(map[string]bool)
 	for _, t := range newTraits {

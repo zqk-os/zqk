@@ -9,7 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -192,27 +192,6 @@ func outputAggregationResults(cmd *cobra.Command, result *storage.AuditAggregati
 		buf.WriteString("   Run from project root; use -v for debug (e.g. CAS fallback). If using graph storage, ensure audit events are in the graph.\n")
 	}
 	return cli.WriteOutput(cmd, buf.Bytes())
-}
-
-// handleCleanup handles cleanup operations (delete/archive)
-func handleCleanup(aggCtx *AggregateAuditContext, result *storage.AuditAggregationResult) error {
-	archive, _ := aggCtx.Cmd.Flags().GetBool("archive")
-	shouldDelete, _ := aggCtx.Cmd.Flags().GetBool("delete")
-	cleanupMetricID, _ := aggCtx.Cmd.Flags().GetString("cleanup-metric")
-
-	if cleanupMetricID != emptyValue {
-		return cleanupEventsFromMetric(aggCtx.Cmd, cleanupMetricID, archive, shouldDelete)
-	}
-
-	if shouldDelete {
-		return handleDeleteCleanup(aggCtx, result)
-	}
-
-	if archive {
-		return handleArchiveCleanup(aggCtx, result)
-	}
-
-	return outputNoCleanupMessage(aggCtx.Cmd)
 }
 
 // handleDeleteCleanup handles deletion cleanup

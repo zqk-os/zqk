@@ -477,20 +477,7 @@ const (
 )
 
 // Internal temporary constants to fix compilation
-const (
-	aggEventTypeCountKeyAggregated = audit.EventTypeCountKeyAggregated
-	aggMergeKeyEventCount          = audit.MergeKeyEventCount
-	aggMergeKeyEventTypeCounts     = audit.MergeKeyEventTypeCounts
-	aggMergeKeyStatusCounts        = audit.MergeKeyStatusCounts
-	aggMergeKeyObjectKindCounts    = audit.MergeKeyObjectKindCounts
-	aggMergeKeyOperationCounts     = audit.MergeKeyOperationCounts
-	aggMergeKeyAggregatedEventIDs  = audit.MergeKeyAggregatedEventIDs
-	aggMergeKeyCollectionCount     = audit.MergeKeyCollectionCount
-	aggMergeKeyLastSeen            = audit.MergeKeyLastSeen
-	aggMergeKeyErrorEventCount     = audit.MergeKeyErrorEventCount
-	aggMergeKeyErrorRate           = audit.MergeKeyErrorRate
-	aggMergeKeyTitle               = audit.MergeKeyTitle
-)
+const ()
 
 // Hash Registry Magic Strings
 const (

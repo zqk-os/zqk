@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/zqk-os/zqk/pkg/concurrency"
 )
 
 // Registry is an in-memory map of CompositionKey → Definition.
@@ -35,10 +37,10 @@ func (r *Registry) Get(k CompositionKey) (*Definition, bool) {
 	if r == nil {
 		return nil, false
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	d, ok := r.byKey[k.String()]
-	return d, ok
+	return concurrency.WithRLocked2(&r.mu, func() (*Definition, bool) {
+		d, ok := r.byKey[k.String()]
+		return d, ok
+	})
 }
 
 // GetByParts looks up by object kind, pipeline kind, and intent.

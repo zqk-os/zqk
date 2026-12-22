@@ -24,10 +24,6 @@ var communityBootstrapDenylist = []string{
 	"/agent/orchestrate",
 }
 
-// communityCommandSpecDenylist is the historical name retained for callers/tests.
-// Prefer communityBootstrapDenylist for new references.
-var communityCommandSpecDenylist = communityBootstrapDenylist
-
 func shouldExcludeCommunityCommandSpec(archivePath string) bool {
 	lower := strings.ToLower(archivePath)
 	for _, frag := range communityBootstrapDenylist {

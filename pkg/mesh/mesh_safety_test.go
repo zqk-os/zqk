@@ -9,6 +9,9 @@ import (
 	"testing"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestHTTPToolPodCoordinatorSafetyGuards(t *testing.T) {
 	c := NewHTTPToolPodCoordinator()
 	if c.Client == nil || c.Client.Timeout <= 0 {
@@ -36,7 +39,7 @@ func TestHTTPToolPodCoordinatorSafetyGuards(t *testing.T) {
 
 	// Nil Client and nil ctx with trailing slash endpoint must work cleanly.
 	zeroCoord := &HTTPToolPodCoordinator{}
-	if err := zeroCoord.DispatchFFmpegJob(nil, srv.URL+"/", FFmpegJobRequest{JobID: "job-1"}); err != nil {
+	if err := zeroCoord.DispatchFFmpegJob(nilContext, srv.URL+"/", FFmpegJobRequest{JobID: "job-1"}); err != nil {
 		t.Fatalf("DispatchFFmpegJob failed: %v", err)
 	}
 }
@@ -50,7 +53,7 @@ func TestTrustVerifierNilAndBlankNodeGuards(t *testing.T) {
 	if err := emptyVerifier.VerifyState(context.Background(), SyncedState{NodeID: "n1"}); !errors.Is(err, ErrUnknownNode) {
 		t.Fatalf("expected ErrUnknownNode for nil registry, got %v", err)
 	}
-	if err := emptyVerifier.VerifyState(nil, SyncedState{NodeID: "   "}); !errors.Is(err, ErrUnknownNode) {
+	if err := emptyVerifier.VerifyState(nilContext, SyncedState{NodeID: "   "}); !errors.Is(err, ErrUnknownNode) {
 		t.Fatalf("expected ErrUnknownNode for blank nodeID, got %v", err)
 	}
 }

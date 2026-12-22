@@ -14,7 +14,9 @@ import (
 // InitiateShutdown implements QueueShutdownHandler
 // Stops accepting new operations
 func (e *OperationExecutor) InitiateShutdown() error {
-	e.cancel()
+	// Stop new worker registration under the same lock that wakeWorkerIfNeeded
+	// uses to register workers, so WaitGroup.Add cannot race the drain's Wait.
+	e.stopAcceptingWork()
 	return nil
 }
 

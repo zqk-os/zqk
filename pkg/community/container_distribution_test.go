@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -18,7 +19,7 @@ import (
 // and deploy/helm/zqk-community chart conform to open-core container distribution specifications
 // (CRIT-1789709342532029000-afe2f34a).
 func TestContainerDistribution_FunctionalAcceptance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 
 	// 1. Verify Dockerfile.community
 	dockerfilePath := filepath.Join(root, "Dockerfile.community")
@@ -93,7 +94,7 @@ func TestContainerDistribution_FunctionalAcceptance(t *testing.T) {
 // on invalid chart archives, missing arguments, and corrupt archives
 // (CRIT-1789709342532030000-97b190d2).
 func TestContainerDistribution_BoundaryAndErrorHandling(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	packageScript := filepath.Join(root, "scripts", "package-helm-chart.sh")
 	if !fileutil.Exists(packageScript) {
 		t.Skipf("package-helm-chart.sh not found at %s (studio-only artifact)", packageScript)
@@ -144,7 +145,7 @@ func TestContainerDistribution_BoundaryAndErrorHandling(t *testing.T) {
 // and workflow integration for container registries and Helm charts
 // (CRIT-1789709342532031000-56f851f9).
 func TestContainerDistribution_IntegrationAndConformance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 
 	// 1. Verify package-community.sh integrates Helm chart packaging
 	packageScript := filepath.Join(root, "scripts", "package-community.sh")
@@ -196,7 +197,7 @@ func TestContainerDistribution_IntegrationAndConformance(t *testing.T) {
 	}
 
 	chartPath := filepath.Join(tmpDir, "zqk-community-2.0.0.tgz")
-	cf, err := os.Open(chartPath)
+	cf, err := fileutil.Open(chartPath)
 	if err != nil {
 		t.Fatalf("failed to open packaged chart: %v", err)
 	}
@@ -242,7 +243,7 @@ func TestContainerDistribution_IntegrationAndConformance(t *testing.T) {
 // specify non-root execution (USER 10001), multi-stage builds, and healthcheck configurations
 // (CRIT-1794382593524814000-58594100).
 func TestContainerPackaging_StaticFloorInvariant(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 
 	// Invariant 1: Dockerfile.community multi-stage and hardening
 	communityPath := filepath.Join(root, "Dockerfile.community")
@@ -251,7 +252,7 @@ func TestContainerPackaging_StaticFloorInvariant(t *testing.T) {
 		t.Fatalf("failed to read Dockerfile.community: %v", err)
 	}
 	communityStr := string(communityBytes)
-	if !strings.Contains(communityStr, "FROM golang:1.26-alpine AS builder") || !strings.Contains(communityStr, "AS runner") {
+	if !regexp.MustCompile(`FROM golang:1\.26-alpine(@sha256:[0-9a-f]+)? AS builder`).MatchString(communityStr) || !strings.Contains(communityStr, "AS runner") {
 		t.Errorf("expected Dockerfile.community multi-stage scaffolding")
 	}
 	if !strings.Contains(communityStr, "USER 10001:10001") && !strings.Contains(communityStr, "USER 10001") {
@@ -297,7 +298,7 @@ func TestContainerPackaging_StaticFloorInvariant(t *testing.T) {
 // with command forwarding and simulated local inference healthcheck
 // (CRIT-1794382599001279000-ffa42c37).
 func TestContainerPackaging_OperationalProof(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	entrypointScript := filepath.Join(root, "scripts", "open-core", "entrypoint-standalone.sh")
 
 	tmpDir := t.TempDir()
@@ -332,7 +333,7 @@ func TestContainerPackaging_OperationalProof(t *testing.T) {
 // fails closed on root UID 0 execution or sub-6GB memory allocations
 // (CRIT-1794382604694864000-68135698).
 func TestContainerPackaging_NegativeAdversarialBoundary(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	entrypointScript := filepath.Join(root, "scripts", "open-core", "entrypoint-standalone.sh")
 
 	tmpDir := t.TempDir()

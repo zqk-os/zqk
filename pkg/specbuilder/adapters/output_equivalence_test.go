@@ -45,7 +45,7 @@ func TestOutputEquivalence(t *testing.T) {
 	}
 
 	// Generate using OLD path (existing generator)
-	oldGenerator := mcptesting.NewScenarioGenerator(oldDir)
+	oldGenerator := mcptesting.NewLegacyScenarioGenerator(oldDir)
 	specs := []mcptesting.ScenarioSpec{spec}
 	if err := oldGenerator.GenerateFromSpecs(specs); err != nil {
 		t.Fatalf("Failed to generate using old path: %v", err)

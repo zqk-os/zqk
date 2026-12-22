@@ -46,7 +46,7 @@ func TestExtraProcessorsAndRegistry(t *stdtesting.T) {
 	if e2 != nil || got != "ok" {
 		t.Fatal("ignore nil")
 	}
-	got, e2, _ = ig.ProcessResponse("orig", errors.New("boom"))
+	_, e2, _ = ig.ProcessResponse("orig", errors.New("boom"))
 	if e2 != nil {
 		t.Fatal("ignore should swallow")
 	}
@@ -58,7 +58,7 @@ func TestExtraProcessorsAndRegistry(t *stdtesting.T) {
 	if got != "x" || e2 != nil {
 		t.Fatal("translator nil")
 	}
-	got, e2, _ = tr.ProcessResponse(nil, errors.New("x"))
+	_, e2, _ = tr.ProcessResponse(nil, errors.New("x"))
 	if e2 != nil {
 		t.Fatal("translator err")
 	}

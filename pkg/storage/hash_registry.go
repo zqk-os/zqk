@@ -112,12 +112,14 @@ type HashRegistry struct {
 	fileMtime    time.Time // Track file modification time to avoid unnecessary reloads
 
 	// Save queue for serialized saves
-	saveQueue     chan *saveRequest
-	batchTimeout  time.Duration // Defaults to saveBatchTimeout; overridable in package tests for deterministic cancellation timing
-	workerRunning atomic.Int32  // Atomic flag to track if worker is currently running (on-demand pattern)
-	ctx           context.Context
-	cancel        context.CancelFunc
-	wgManager     *WaitGroupManager // Centralized WaitGroup management
+	saveQueue          chan *saveRequest
+	batchTimeout       time.Duration // Defaults to saveBatchTimeout; overridable in package tests for deterministic cancellation timing
+	workerRunning      atomic.Int32  // Atomic flag to track if worker is currently running (on-demand pattern)
+	workerStartMu      sync.Mutex    // Orders worker WaitGroup registration against Drain's Wait
+	workerStartsClosed bool          // Guarded by workerStartMu; set by Drain to reject later worker registration
+	ctx                context.Context
+	cancel             context.CancelFunc
+	wgManager          *WaitGroupManager // Centralized WaitGroup management
 
 	// Coordinator integration (optional - set via SetProjectRoot/SetStorage)
 	projectRoot atomic.Value // Stores string (lock-free reads)
@@ -312,6 +314,16 @@ func (hr *HashRegistry) InitiateShutdown() error {
 func (hr *HashRegistry) Drain(ctx context.Context) error {
 	// Cancel context to stop accepting new work
 	hr.cancel()
+
+	// A worker start that passed its cancellation checks before hr.cancel()
+	// can still call WaitGroup.Add. Wait until that registration finishes,
+	// and keep later starts from registering, before waiting on the group.
+	// sync.WaitGroup requires an Add from zero to happen before Wait.
+	// Closing worker starts under the lock orders this state change after
+	// any registration that already holds workerStartMu.
+	hr.workerStartMu.Lock()
+	hr.workerStartsClosed = true
+	hr.workerStartMu.Unlock()
 
 	// Wait for worker to finish
 	wgID := fmt.Sprintf(DescHashRegWorker, hr.kind)

@@ -256,7 +256,7 @@ func TestFindGoMod(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() { _ = fileutil.Chdir(originalDir) }()
 
 	if err := fileutil.Chdir(subDir); err != nil {
 		t.Fatalf("Failed to change directory: %v", err)

@@ -18,9 +18,37 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zqk-os/zqk/pkg/cleanup"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+// isolatedVendorPurgeProjectRoot returns a temporary project root for vendor-purge
+// commands, so storage initialization stays out of the linked main checkout's
+// protected .zqk state. Vendor-purge runs through cli.WithProcessor, which
+// initializes storage through the global provider cache. That storage starts the
+// write-behind worker, whose background WAL activity writes under .zqk/wal.
+// Processor.Close only drains the Darwin sync queue and leaves that cached
+// storage running, so stop and close it before t.TempDir removes the directory.
+func isolatedVendorPurgeProjectRoot(t *testing.T) string {
+	t.Helper()
+	projectRoot := t.TempDir()
+	t.Cleanup(func() {
+		cache := storage.GetGlobalStorageProviderCache()
+		provider, ok := cache.Get(projectRoot)
+		if !ok || provider == nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		if err := provider.Shutdown(ctx); err != nil {
+			t.Errorf("shutdown cached storage for %s: %v", projectRoot, err)
+		}
+		cache.Delete(projectRoot)
+	})
+	return projectRoot
+}
 
 func TestVendorPurgeCmd_RegisteredAndHelp(t *testing.T) {
 	t.Parallel()
@@ -59,6 +87,7 @@ func TestVendorPurgeCmd_DryRunListsPreservedAndCandidates(t *testing.T) {
 	home := seedVendorPurgeCursorHome(t)
 
 	cmd := NewVendorPurgeCmd()
+	cli.SetContext(cmd, cli.ContextForProjectRoot(isolatedVendorPurgeProjectRoot(t)))
 	out := bytes.NewBuffer(nil)
 	// WriteOutput uses logging.GetCommandOutputWriter(ctx), not SetOut alone.
 	cmd.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), out))
@@ -165,6 +194,7 @@ func TestVendorPurgeCmd_UnknownVendorFailClosed(t *testing.T) {
 	// Acceptance: CRIT negative boundary — unknown --vendor fails closed (G15 tag in tests only).
 
 	cmd := NewVendorPurgeCmd()
+	cli.SetContext(cmd, cli.ContextForProjectRoot(isolatedVendorPurgeProjectRoot(t)))
 	cmd.SetArgs([]string{
 		"--dry-run",
 		"--vendor", "not-a-real-vendor",
@@ -181,7 +211,12 @@ func TestVendorPurgeCmd_LivePurgeRequiresConfirm(t *testing.T) {
 	t.Parallel()
 	// Acceptance: CRIT negative boundary — live purge without --confirm fails closed (G15 tag in tests only).
 
+	// Bind storage initialization to a temporary project so it does not write
+	// into the linked main checkout's protected .zqk state.
+	projectRoot := isolatedVendorPurgeProjectRoot(t)
+
 	cmd := NewVendorPurgeCmd()
+	cli.SetContext(cmd, cli.ContextForProjectRoot(projectRoot))
 	cmd.SetArgs([]string{
 		"--dry-run=false",
 		"--home", t.TempDir(),
@@ -191,6 +226,7 @@ func TestVendorPurgeCmd_LivePurgeRequiresConfirm(t *testing.T) {
 	assert.Contains(t, err.Error(), errVendorPurgeConfirmRequired)
 
 	cmd = NewVendorPurgeCmd()
+	cli.SetContext(cmd, cli.ContextForProjectRoot(projectRoot))
 	cmd.SetArgs([]string{
 		"--execute",
 		"--home", t.TempDir(),
@@ -217,6 +253,9 @@ func TestVendorPurgeCmd_LiveExecuteMutatesAfterConfirm(t *testing.T) {
 	t.Cleanup(func() { cleanup.SetScrubPath(nil) })
 
 	cmd := NewVendorPurgeCmd()
+	// Bind storage initialization to a temporary project so it does not write
+	// into the linked main checkout's protected .zqk state.
+	cli.SetContext(cmd, cli.ContextForProjectRoot(isolatedVendorPurgeProjectRoot(t)))
 	out := bytes.NewBuffer(nil)
 	cmd.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), out))
 	cmd.SetOut(out)
@@ -245,6 +284,7 @@ func TestVendorPurgeCmd_UnsupportedOSScopeFailClosed(t *testing.T) {
 	// Acceptance: CRIT negative boundary — unsupported --os fails closed (G15 tag in tests only).
 
 	cmd := NewVendorPurgeCmd()
+	cli.SetContext(cmd, cli.ContextForProjectRoot(isolatedVendorPurgeProjectRoot(t)))
 	cmd.SetArgs([]string{
 		"--dry-run",
 		"--os", "windows",

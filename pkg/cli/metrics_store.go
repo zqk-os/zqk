@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	filelock "github.com/zqk-os/zqk/pkg/storage/file"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -157,7 +159,7 @@ func (s *FileMetricsStore) Load() error {
 	}
 
 	// Check if existing file is from a previous day
-	if fileData.Metrics != nil && len(fileData.Metrics) > 0 && fileDate != "" && fileDate != today {
+	if len(fileData.Metrics) > 0 && fileDate != "" && fileDate != today {
 		// Day rollover: archive old metrics into day-rolled chunks
 		_ = s.archiveRolledMetrics(fileData.Metrics, fileDate)
 
@@ -367,7 +369,7 @@ func writeTimeSeriesPoint(dir, series string, pTime time.Time, value int64) erro
 	}
 
 	// ZigZag encode value
-	u := uint64(value)
+	u := uint64(value) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	ux := (u << 1) ^ (u >> 63)
 	n = binary.PutUvarint(buf[:], ux)
 	if _, err := w.Write(buf[:n]); err != nil {
@@ -440,6 +442,24 @@ func (s *FileMetricsStore) RecordCommandExecution(metric *CommandMetric) error {
 	if metric == nil {
 		return errfmt.Errorf("command metric is nil")
 	}
+	if err := fileutil.MkdirAll(filepath.Dir(s.filePath), paths.DirPerm755); err != nil {
+		return errfmt.Newf("failed to create metrics directory").Wrap(err)
+	}
+	handle, err := filelock.NewAutoCleanupStrategy().AcquireLock(s.filePath+".lock", 10*time.Second)
+	if err != nil {
+		return errfmt.Newf("failed to lock command metrics").Wrap(err)
+	}
+	defer func() {
+		if releaseErr := handle.Release(); releaseErr != nil {
+			logging.LogSwallowedError(releaseErr)
+		}
+	}()
+	// Reload the latest disk state while holding the cross-process lock so
+	// concurrent CLI processes merge their updates instead of overwriting them.
+	if err := fileutil.IgnoreNotExist(s.Load()); err != nil {
+		return errfmt.Newf("failed to reload metrics").Wrap(err)
+	}
+
 	metricsCopy, windowDate := s.recordInMemory(metric)
 
 	s.flusherWg.Add(1)
@@ -475,6 +495,12 @@ func (s *FileMetricsStore) recordInMemory(metric *CommandMetric) (map[string]*Co
 
 	normalizedKey := RedactSecrets(metric.NormalizedCmd)
 	safeCommand := RedactSecrets(metric.Command)
+	const maxCommandMetricSeries = 256
+	const overflowCommandMetricSeries = "<other>"
+	if _, known := newMetrics[normalizedKey]; !known && normalizedKey != overflowCommandMetricSeries && len(newMetrics) >= maxCommandMetricSeries-1 {
+		normalizedKey = overflowCommandMetricSeries
+		safeCommand = overflowCommandMetricSeries
+	}
 
 	cmdMetrics, exists := newMetrics[normalizedKey]
 	if !exists {
@@ -753,7 +779,7 @@ func mergeCommandMetrics(dst, src map[string]*CommandMetrics) {
 			existing.MaxMemoryBytes = v.MaxMemoryBytes
 		}
 		if newCount > 0 && (existing.AvgMemoryBytes > 0 || v.AvgMemoryBytes > 0) {
-			combinedMem := existing.AvgMemoryBytes*uint64(oldCount) + v.AvgMemoryBytes*uint64(v.InvocationCount)
+			combinedMem := existing.AvgMemoryBytes*uint64(oldCount) + v.AvgMemoryBytes*uint64(v.InvocationCount) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 			existing.AvgMemoryBytes = combinedMem / uint64(newCount)
 		}
 

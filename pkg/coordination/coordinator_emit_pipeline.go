@@ -81,8 +81,15 @@ func (c *Coordinator) buildEmitPipeline(eventCtx *EventContext) *pipeline.Pipeli
 		}
 	}
 
-	if eventCtx.EmitAudit {
-		if ar, ok := c.auditRouter.(*StorageAuditRouter); ok && ar.HasCallback() {
+	auditCallback := false
+	if ar, ok := c.auditRouter.(*StorageAuditRouter); ok && ar.HasCallback() {
+		auditCallback = true
+	}
+	// Tests that install an audit callback verify audit persistence, so that
+	// callback keeps audit emission enabled. Other test runs skip asynchronous
+	// audit emission unless they opt in through the audit and metrics event switch.
+	if eventCtx.EmitAudit && (auditCallback || metricsrecording.AsyncAuditMetricsEventsEnabled()) {
+		if auditCallback || metricsrecording.AsyncAuditMetricsEventsRunInline() {
 			b.AddStage(stageCoordinatorEmitTriggerAuditSync, func(pctx *pipeline.Context, payload any) (any, error) {
 				ev := payload.(*EventContext)
 				runCoordinatorRouterSync(pctx.Ctx, func(ctx context.Context) {
@@ -101,9 +108,15 @@ func (c *Coordinator) buildEmitPipeline(eventCtx *EventContext) *pipeline.Pipeli
 		}
 	}
 
-	if eventCtx.EmitMetrics && metricsrecording.Enabled() {
+	if eventCtx.EmitMetrics && metricsrecording.Enabled() && metricsrecording.AsyncAuditMetricsEventsEnabled() {
 		b.AddStage(stageCoordinatorEmitTriggerMetrics, func(pctx *pipeline.Context, payload any) (any, error) {
 			ev := payload.(*EventContext)
+			if metricsrecording.AsyncAuditMetricsEventsRunInline() {
+				runCoordinatorRouterSync(pctx.Ctx, func(ctx context.Context) {
+					_ = c.emitMetricsRouter(ctx, ev) //nolint:errcheck // Best-effort
+				})
+				return payload, nil
+			}
 			c.runRouterAsync(pctx.Ctx, "coordinator_metrics_router", "coordination.emit/"+stageCoordinatorEmitTriggerMetrics, func(ctx context.Context) {
 				_ = c.emitMetricsRouter(ctx, ev) //nolint:errcheck // Async, best-effort
 			})

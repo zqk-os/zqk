@@ -1,18 +1,13 @@
 package system
 
 import (
-	"github.com/zqk-os/zqk/pkg/datacell"
-
 	stdcontext "context"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/migration/parser"
@@ -25,10 +20,6 @@ import (
 
 func checkRegistration(obj *parser.ParsedObject, kind string) []Issue {
 	return systemcheck.CheckRegistration(obj, kind)
-}
-
-func looksHandCASMaterialized(obj *parser.ParsedObject) bool {
-	return systemcheck.LooksHandCASMaterialized(obj)
 }
 
 func checkLifecycle(obj *parser.ParsedObject, kind string) []Issue {
@@ -49,14 +40,6 @@ func checkInstanceValidation(ctx *cli.Context, stdCtx stdcontext.Context, obj *p
 	validationIssues := convertValidationResultsToIssues(result, err, obj.ID, kind, valCtx.ObjMap, valCtx.ProjectRoot, valCtx.StorageProvider)
 
 	return validationIssues
-}
-func checkInstanceValidationWithValidator(ctx *cli.Context, stdCtx stdcontext.Context, obj *parser.ParsedObject, kind string, validator validation.Validator) []Issue {
-	// Convert ParsedObject to map[string]any for validation
-	objMap := make(map[string]any)
-	if obj.Properties != nil {
-		objMap = obj.Properties
-	}
-	return checkInstanceValidationWithValidatorAndData(ctx, stdCtx, obj, kind, validator, objMap, nil)
 }
 
 // checkInstanceValidationWithValidatorAndData validates object instance using provided data map.
@@ -353,20 +336,6 @@ func checkReferencesWithCache(ctx *cli.Context, obj *parser.ParsedObject, kind s
 
 	return issues
 }
-func checkReferences(ctx *cli.Context, obj *parser.ParsedObject, kind string) []Issue {
-	refCtx := initializeReferenceCheckContext(ctx, obj, kind, nil)
-
-	var issues []Issue
-	for fieldName, refValue := range refCtx.RefFields {
-		if refValue == nil {
-			continue
-		}
-		fieldIssues := processReferenceField(refCtx, fieldName, refValue, nil, false)
-		issues = append(issues, fieldIssues...)
-	}
-
-	return issues
-}
 func checkDuplicateIDs(_ *cli.Context, objectID, _, filePath string, objectIDCache *ObjectIDCache) []Issue {
 	var issues []Issue
 
@@ -404,82 +373,6 @@ func checkDuplicateIDs(_ *cli.Context, objectID, _, filePath string, objectIDCac
 	}
 
 	return issues
-}
-
-// validateAllSpecs validates all object specifications for complete checklists with criteria traceability
-func validateAllSpecs(ctx *cli.Context, _ *cobra.Command, projectRoot string, specLoader *objects.SpecLoader) ([]CheckResult, error) {
-	stdCtx := pkgctx.NewSystemContext()
-	logger := logging.GetLoggerFromProfile(ctx.Profile)
-
-	// Get storage provider using factory (auto-detects backend)
-	storageFactory, err := storage.NewStorageFactory(stdCtx, projectRoot)
-	if err != nil {
-		return nil, errfmt.Newf("failed to create storage provider").Wrap(err)
-	}
-	storageProvider := storageFactory.GetStorage()
-
-	// Create criteria lookup function for traceability
-	criteriaLookup := storage.NewCriteriaLookupFunc(storageProvider, true) // internalOnly=true for kernel criteria
-
-	// Discover all object kinds
-	processDir := datacell.ProcessPrimaryDir(projectRoot)
-	kinds := discoverObjectKinds(processDir)
-
-	var allResults []CheckResult
-
-	// Validate specs for each kind
-	for _, kind := range kinds {
-		// Load spec with inheritance
-		spec, err := specLoader.LoadSpecWithInheritance(kind + ".yaml")
-		if err != nil {
-			// Spec file doesn't exist or can't be loaded - skip
-			logging.Fluent(logger).Debug("Skipping spec validation").
-				Kind(kind).
-				WithError(err).
-				Log()
-			continue
-		}
-
-		// Same validation path as update-specs --validate and SpecValidator tests (REQ-019 field vetting).
-		validationErrors := objects.ValidateLoadedSpec(stdCtx, specLoader, spec, criteriaLookup)
-
-		// Convert validation errors to CheckResult
-		if len(validationErrors) > 0 {
-			var issues []Issue
-			for _, ve := range validationErrors {
-				// Determine issue tier based on missing item
-				// Missing field_profile_code or critical items are blocking (tier 1)
-				// Other missing items are warnings (tier 2)
-				tier := 2 // Default to warning
-				if ve.MissingItem == "field_profile_code" || ve.MissingItem == "purpose" || ve.MissingItem == "system_usage" {
-					tier = 1 // Blocking
-				}
-
-				message := ve.Message
-				if ve.CriteriaRef != emptyValue {
-					message = fmt.Sprintf("%s (see %s)", message, ve.CriteriaRef)
-				}
-
-				issues = append(issues, Issue{
-					Tier:        tier,
-					Category:    "spec_checklist",
-					Message:     message,
-					AutoFixable: false,
-				})
-			}
-
-			// Create a CheckResult for the spec (use spec file path as identifier)
-			specFilePath := filepath.Join(projectRoot, paths.ProcessInternalObjectSpecsDir, kind+".yaml")
-			allResults = append(allResults, CheckResult{
-				ObjectID:   kind + ".yaml",
-				ObjectKind: "spec",
-				FilePath:   specFilePath,
-				Issues:     issues,
-			})
-		}
-	}
-
-	return allResults, nil
 }
 
 // isHashMismatchFixMode checks if we're in a mode where hash mismatches will be fixed

@@ -17,7 +17,9 @@ if [ "$ROOT" = "/" ] || { [ -n "$HOME_PHYS" ] && [ "$ROOT" = "$HOME_PHYS" ]; }; 
 	exit 2
 fi
 
-rm -rf "$ROOT/docs/launch" "$ROOT/pkg/mesh" "$ROOT/pkg/agent"
+# pkg/agent and pkg/mesh are imported by the current public candidate
+# (cmd/zqk/validate/agent.go and scheduler tests), so they stay in the export.
+rm -rf "$ROOT/docs/launch"
 if [ -d "$ROOT/docs" ]; then
 	find "$ROOT/docs" -depth -type d \( -name archive -o -name _archive \) -exec rm -rf {} + 2>/dev/null || true
 fi
@@ -33,24 +35,19 @@ rm -f "$ROOT/cmd/zqk-community/app/join.go" \
 # design and public chart assets.
 rm -f "$ROOT/pkg/community/container_helm_test.go"
 
-if [ -d "$ROOT/pkg/cli" ]; then
-	find "$ROOT/pkg/cli" \( \
-		-name '*mesh*_command_builder.go' -o \
-		-name '*keystore*_command_builder.go' -o \
-		-name '*evolve*_command_builder.go' -o \
-		-name '*agent_lockdown*_command_builder.go' -o \
-		-name 'ambient_*_command_builder.go' -o \
-		-name 'agent_*_command_builder.go' -o \
-		-name '*paste*applescript*_command_builder.go' \
-	\) -type f -delete 2>/dev/null || true
-fi
+# Generated command builders and the system command sources they support stay
+# synchronized with the command specs shipped in this public candidate.
 
-rm -f "$ROOT/cmd/zqk/system/agent_lockdown.go" \
-	"$ROOT/cmd/zqk/system/ambient_daemon.go" \
-	"$ROOT/cmd/zqk/system/sync_agents.go" \
-	"$ROOT/cmd/zqk/system/evolve.go" \
-	"$ROOT/cmd/zqk/system/materialize_agent_chat_channel.go" \
-	"$ROOT/cmd/zqk/system/materialize_agent_chat_channel_test.go"
+if [ -f "$ROOT/cmd/zqk/scheduler/register_studio_scheduler_commands.go" ]; then
+	cat >"$ROOT/cmd/zqk/scheduler/register_studio_scheduler_commands.go" <<'EOF'
+package scheduler
+
+import "github.com/spf13/cobra"
+
+// registerStudioSchedulerCommands is a no-op in the open-core community edition.
+func registerStudioSchedulerCommands(_ *cobra.Command) {}
+EOF
+fi
 
 if [ -f "$ROOT/cmd/zqk/system/register_studio_commands.go" ]; then
 	cat >"$ROOT/cmd/zqk/system/register_studio_commands.go" <<'EOF'

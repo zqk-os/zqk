@@ -118,29 +118,31 @@ func PersistAsyncValidationMetricsToStorageAsync(
 		return
 	}
 
-	goroutinelabels.NewGoroutine("async_validation_base_metric", "persist validation metrics to base_metric").
-		StartSimple(func() {
-			jsonBytes, err := vm.JSONSnapshot()
-			if err != nil {
-				if logger != nil {
-					logging.Fluent(logger).Warn("Failed to snapshot validation metrics for base_metric").
-						WithError(err).
-						Log()
-				}
-				return
+	metricsrecording.DispatchAsyncAuditMetricsEvent(func(work func()) {
+		goroutinelabels.NewGoroutine("async_validation_base_metric", "persist validation metrics to base_metric").
+			StartSimple(work)
+	}, func() {
+		jsonBytes, err := vm.JSONSnapshot()
+		if err != nil {
+			if logger != nil {
+				logging.Fluent(logger).Warn("Failed to snapshot validation metrics for base_metric").
+					WithError(err).
+					Log()
 			}
+			return
+		}
 
-			metricID := fmt.Sprintf("BAS-%d", time.Now().UnixNano())
-			instance, buildErr := BuildAsyncValidationBaseMetricInstance(vm, operationID, metricID, jsonBytes)
-			if buildErr != nil {
-				if logger != nil {
-					logging.Fluent(logger).Warn("Failed to build async validation base_metric").
-						WithError(buildErr).
-						Log()
-				}
-				return
+		metricID := fmt.Sprintf("BAS-%d", time.Now().UnixNano())
+		instance, buildErr := BuildAsyncValidationBaseMetricInstance(vm, operationID, metricID, jsonBytes)
+		if buildErr != nil {
+			if logger != nil {
+				logging.Fluent(logger).Warn("Failed to build async validation base_metric").
+					WithError(buildErr).
+					Log()
 			}
+			return
+		}
 
-			PersistBaseMetricInstance(sp, instance, metricID, "async validation base_metric", logger)
-		})
+		PersistBaseMetricInstance(sp, instance, metricID, "async validation base_metric", logger)
+	})
 }

@@ -7,7 +7,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
@@ -180,13 +180,13 @@ func renderTree(sb *strings.Builder, node *discoverNode, prefix string, isLast b
 		return
 	}
 	if isRoot {
-		sb.WriteString(fmt.Sprintf("📦 [%s] %s: %s\n", node.kind, node.id, node.title))
+		fmt.Fprintf(sb, "📦 [%s] %s: %s\n", node.kind, node.id, node.title)
 	} else {
 		marker := "├──"
 		if isLast {
 			marker = "└──"
 		}
-		sb.WriteString(fmt.Sprintf("%s%s [%s] %s: %s\n", prefix, marker, node.kind, node.id, node.title))
+		fmt.Fprintf(sb, "%s%s [%s] %s: %s\n", prefix, marker, node.kind, node.id, node.title)
 	}
 
 	childPrefix := prefix

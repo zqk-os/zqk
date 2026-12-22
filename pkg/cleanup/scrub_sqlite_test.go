@@ -297,7 +297,6 @@ func (s *scrubFakeStmt) Query(args []driver.Value) (driver.Rows, error) {
 
 var (
 	_ driver.Conn          = (*scrubFakeConn)(nil)
-	_ driver.Execer        = (*scrubFakeConn)(nil)
 	_ driver.ExecerContext = (*scrubFakeConn)(nil)
 	_ driver.Stmt          = (*scrubFakeStmt)(nil)
 )

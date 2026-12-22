@@ -348,6 +348,7 @@
 ./cli_specs/new/swarm_command.yaml
 ./cli_specs/object/
 ./cli_specs/object/count_command.yaml
+./cli_specs/object/create_command.yaml
 ./cli_specs/object/draft/
 ./cli_specs/object/draft/promote_command.yaml
 ./cli_specs/object/draft/sweep_command.yaml
@@ -391,6 +392,7 @@
 ./cli_specs/pack_command.yaml
 ./cli_specs/plan/
 ./cli_specs/plan/branch_command.yaml
+./cli_specs/plan/prune_command.yaml
 ./cli_specs/plan_command.yaml
 ./cli_specs/prime_command.yaml
 ./cli_specs/query_command.yaml
@@ -620,6 +622,7 @@
 ./cli_specs/system/migrate_cas_command.yaml
 ./cli_specs/system/object_count_report_command.yaml
 ./cli_specs/system/object_hygiene_scan_command.yaml
+./cli_specs/system/onboard_repo_command.yaml
 ./cli_specs/system/policy_interrupts/
 ./cli_specs/system/policy_interrupts/ack_command.yaml
 ./cli_specs/system/policy_interrupts/emit_command.yaml
@@ -673,6 +676,7 @@
 ./cli_specs/system/sync_cas_index_command.yaml
 ./cli_specs/system/sync_command.yaml
 ./cli_specs/system/sync_git_hooks_command.yaml
+./cli_specs/system/sync_package_readme_index_command.yaml
 ./cli_specs/system/sync_specs_command.yaml
 ./cli_specs/system/telemetry_command.yaml
 ./cli_specs/system/test_drive_command.yaml
@@ -692,6 +696,7 @@
 ./cli_specs/system/validate_command.yaml
 ./cli_specs/system/validate_command_specs_command.yaml
 ./cli_specs/system/validate_scenario_command.yaml
+./cli_specs/system/vendor_purge_command.yaml
 ./cli_specs/system/verify_completion_command.yaml
 ./cli_specs/system/whoami_command.yaml
 ./cli_specs/system_command.yaml
@@ -701,6 +706,7 @@
 ./cli_specs/test/dashboard_command.yaml
 ./cli_specs/test/discover_command.yaml
 ./cli_specs/test/identify_parallel_command.yaml
+./cli_specs/test/impacted_command.yaml
 ./cli_specs/test/run_command.yaml
 ./cli_specs/test/stream_command.yaml
 ./cli_specs/test_command.yaml

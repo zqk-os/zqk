@@ -320,7 +320,7 @@ func AssemblePreparedContext(
 		taskStepsRaw = out.Task[objects.FieldKeyTaskSteps]
 	}
 	var taskSteps string
-	if !(in.OmitMutationMandate && workClass.IsCode() && taskStepsRaw == nil) {
+	if !in.OmitMutationMandate || !workClass.IsCode() || taskStepsRaw != nil {
 		taskSteps = agentprompt.FormatTaskStepsPromptSectionWithConstraints(taskStepsRaw, workClass, resolvedHost, in.ProjectRoot, constraints)
 	}
 
@@ -346,9 +346,9 @@ func AssemblePreparedContext(
 				if title == "" {
 					title = kDep.ID()
 				}
-				dSb.WriteString(fmt.Sprintf("- **%s** (`%s`, status: `%s`):\n", title, kDep.ID(), kDep.Status()))
+				fmt.Fprintf(&dSb, "- **%s** (`%s`, status: `%s`):\n", title, kDep.ID(), kDep.Status())
 				for _, art := range artifacts {
-					dSb.WriteString(fmt.Sprintf("  - Deliverable Artifact: `%s`\n", art))
+					fmt.Fprintf(&dSb, "  - Deliverable Artifact: `%s`\n", art)
 				}
 			}
 		}
@@ -598,7 +598,7 @@ func formatCompactTaskContext(task map[string]any, deps []map[string]any) string
 		{"work_class", "work_class"},
 	} {
 		if vals := compactRefValues(task[refField.key]); len(vals) > 0 {
-			sb.WriteString(fmt.Sprintf("- %s: %s\n", refField.label, strings.Join(vals, ", ")))
+			fmt.Fprintf(&sb, "- %s: %s\n", refField.label, strings.Join(vals, ", "))
 		}
 	}
 	if len(deps) > 0 {
@@ -613,7 +613,7 @@ func formatCompactTaskContext(task map[string]any, deps []map[string]any) string
 			sb.WriteString("\n")
 		}
 		if len(deps) > maxDeps {
-			sb.WriteString(fmt.Sprintf("- ... and %d more linked object(s)\n", len(deps)-maxDeps))
+			fmt.Fprintf(&sb, "- ... and %d more linked object(s)\n", len(deps)-maxDeps)
 		}
 	}
 	return strings.TrimSpace(sb.String())

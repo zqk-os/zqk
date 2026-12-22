@@ -521,9 +521,10 @@ func resolveLogLevel(eventCtx *EventContext, message string, fields []logging.Fi
 	}
 	var oldSt, newSt string
 	for _, field := range fields {
-		if field.Key == keyOldStatus {
+		switch field.Key {
+		case keyOldStatus:
 			oldSt, _ = field.Value.(string)
-		} else if field.Key == keyNewStatus {
+		case keyNewStatus:
 			newSt, _ = field.Value.(string)
 		}
 	}

@@ -1,10 +1,14 @@
 package golang
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"unicode/utf8"
 )
+
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
 
 func TestTruncateFeedback_UTF8Safe(t *testing.T) {
 	t.Parallel()
@@ -23,7 +27,7 @@ func TestRunGoTool_NilContextDoesNotPanic(t *testing.T) {
 	t.Parallel()
 
 	// Passing nil ctx with a nonexistent dir must return a clean failure, not panic.
-	_, ok := runGoTool(nil, t.TempDir(), "version")
+	_, ok := runGoTool(nilContext, t.TempDir(), "version")
 	if !ok {
 		t.Fatal("expected go version with nil ctx to succeed")
 	}

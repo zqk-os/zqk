@@ -71,7 +71,11 @@ kind_to_prefixes:
 	if err != nil {
 		t.Fatalf("Failed to get current working directory: %v", err)
 	}
-	defer fileutil.Chdir(oldWd)
+	defer func() {
+		if err := fileutil.Chdir(oldWd); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(projectRoot); err != nil {
 		t.Fatalf("Failed to change working directory: %v", err)
@@ -193,7 +197,11 @@ kind_to_prefixes:
 	if err != nil {
 		t.Fatalf("Failed to get current working directory: %v", err)
 	}
-	defer fileutil.Chdir(oldWd)
+	defer func() {
+		if err := fileutil.Chdir(oldWd); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(projectRoot); err != nil {
 		t.Fatalf("Failed to change working directory: %v", err)

@@ -2,7 +2,7 @@ package pm
 
 import (
 	"encoding/json"
-	"os"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"testing"
 
@@ -146,7 +146,7 @@ description: Missing title`
 
 func TestMigrateActualCASBacklogFile(t *testing.T) {
 	samplePath := filepath.Join("../..", paths.ProcessBacklogDir, "0012e74fe0f16c0aadf6d0eae87c63f612ca8537b8374b21687aa861cf9adc0e.yaml")
-	data, err := os.ReadFile(samplePath)
+	data, err := fileutil.ReadFile(samplePath)
 	if err != nil {
 		t.Skipf("sample CAS file %s not found, skipping disk test", samplePath)
 	}

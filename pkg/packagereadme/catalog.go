@@ -178,8 +178,8 @@ func writeCatalogIndexTable(b *strings.Builder, infos []packageInfo) {
 		if pi.HasReadme {
 			readmeCol = fmt.Sprintf("✅ [README](./%s/README.md)", pi.Name)
 		}
-		b.WriteString(fmt.Sprintf("| %s | %s | %s | %s | %s | %s | %s |\n",
-			pkgLink, importPath, filesCol, testsCol, formatCatalogSubpkgsCol(pi.Subpkgs), readmeCol, pi.Description))
+		fmt.Fprintf(b, "| %s | %s | %s | %s | %s | %s | %s |\n",
+			pkgLink, importPath, filesCol, testsCol, formatCatalogSubpkgsCol(pi.Subpkgs), readmeCol, pi.Description)
 	}
 }
 
@@ -226,7 +226,7 @@ func renderCatalogIndex(target, importPrefix string, infos []packageInfo) string
 	if isInternal {
 		examplePkg = "codegen"
 	}
-	b.WriteString(fmt.Sprintf("import %q\n", importPrefix+"/"+examplePkg))
+	fmt.Fprintf(&b, "import %q\n", importPrefix+"/"+examplePkg)
 	b.WriteString("```\n\n## Related Documentation\n\n")
 	b.WriteString("- [Project README](../README.md) - Project overview\n")
 	b.WriteString("- [Architecture Docs](../docs/architecture/) - System architecture\n")
@@ -292,7 +292,7 @@ func Sync(repoRoot string, opts SyncOptions) (*SyncResult, error) {
 		planned = append(planned, filepath.Join(repoRoot, target, "README.md"))
 	}
 	planned = append(planned, opts.ExtraWriteGuards...)
-	if err := validateWriteTargets(repoRoot, planned); err != nil {
+	if err := ValidateWriteTargets(repoRoot, planned); err != nil {
 		return nil, err
 	}
 
@@ -331,7 +331,7 @@ func Sync(repoRoot string, opts SyncOptions) (*SyncResult, error) {
 	return res, nil
 }
 
-func validateWriteTargets(repoRoot string, writeTargets []string) error {
+func ValidateWriteTargets(repoRoot string, writeTargets []string) error {
 	credPath := filepath.Clean(paths.CredentialsPath(repoRoot))
 	for _, target := range writeTargets {
 		clean := filepath.Clean(target)

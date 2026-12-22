@@ -51,9 +51,8 @@ func writeObjectDraftPlaneSummary(buf *strings.Builder, projectRoot string) {
 
 	bold := color.New(color.Bold).SprintFunc()
 	cyan := color.New(color.FgCyan).SprintFunc()
-	buf.WriteString(fmt.Sprintf("\n%s\n\n",
-		bold(cyan("=== System Check: Pre-Membrane (Object Draft Plane) ===")),
-	))
+	fmt.Fprintf(buf, "\n%s\n\n",
+		bold(cyan("=== System Check: Pre-Membrane (Object Draft Plane) ===")))
 	buf.WriteString(renderTableWithTitle(
 		"Draft Plane: Preliminary Objects That Have Not Crossed the CAS Membrane",
 		headers,

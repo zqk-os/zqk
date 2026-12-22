@@ -2,14 +2,13 @@ package graph
 
 import (
 	"github.com/spf13/cobra"
-	"github.com/zqk-os/zqk/pkg/cli"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 )
 
 // NewGraphCmd creates a new graph command group
 func NewGraphCmd() *cobra.Command {
-	helpBuilder := cli.DynamicHelpBuilder(
+	helpBuilder := clipkg.DynamicHelpBuilder(
 		"Graph-based operations and reasoning",
 		"Advanced operations leveraging the graph backend for relationship discovery and reasoning.",
 		"",

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	locknames "github.com/zqk-os/zqk/pkg/storage/locknames"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqktime"
@@ -24,6 +25,7 @@ func readOptionalCacheData(cachePath string) ([]byte, bool, error) {
 
 func (r *ReverseReferenceIndex) LoadCache(projectRoot string) (bool, error) {
 	cachePath := r.getCacheFilePath(projectRoot)
+	r.deferredLoad.Store(false)
 
 	data, ok, err := readOptionalCacheData(cachePath)
 	if err != nil || !ok {
@@ -37,6 +39,7 @@ func (r *ReverseReferenceIndex) LoadCache(projectRoot string) (bool, error) {
 	}
 	if err := json.Unmarshal(data, &cacheData); err != nil {
 		// Cache file is corrupted - will be rebuilt
+		logging.LogSwallowedError(err)
 		return false, nil
 	}
 
@@ -100,9 +103,14 @@ func (r *ReverseReferenceIndex) LoadCache(projectRoot string) (bool, error) {
 
 // SaveCache saves the cache to disk
 func (r *ReverseReferenceIndex) SaveCache(projectRoot string) error {
+	reverseReferenceSaveMu.RLock()
+	defer reverseReferenceSaveMu.RUnlock()
 	if projectRoot == emptyValue || isTestProjectRootUnbound(projectRoot) {
 		return nil
 	}
+	// Merge the deferred disk snapshot before writing so a save cannot replace
+	// previously persisted references with only the entries held in memory.
+	r.loadDeferredReverseReferenceIndex()
 	saveStart := time.Now()
 	var entryCount int
 	var errCount = r.withReadLock(

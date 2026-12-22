@@ -9,7 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	clitool "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -78,18 +78,15 @@ func rootPersistentPostRunE(cmd *cobra.Command, args []string) error {
 	metric := tracker.ToCommandMetric()
 
 	// Record metrics if metrics store is available
-	hook := clitool.GetTimeoutHook()
-	if hook != nil {
-		// Get metrics store from hook (it's set in Execute())
-		// We need to access it, but it's private. For now, we'll record via the hook's method
-		// Actually, we should use the hook's RecordCommandExecution method if available
-		// But since we're in PostRunE, the command has already executed
-		// The timeout hook's WrapCommand already recorded basic metrics
-		// We need to enhance those metrics with the additional context
-
-		// For now, we'll create an audit event with the full tracking information
-		// The metrics store update can happen asynchronously
-	}
+	clitool.GetTimeoutHook()
+	// Get metrics store from hook (it's set in Execute())
+	// We need to access it, but it's private. For now, we'll record via the hook's method
+	// Actually, we should use the hook's RecordCommandExecution method if available
+	// But since we're in PostRunE, the command has already executed
+	// The timeout hook's WrapCommand already recorded basic metrics
+	// We need to enhance those metrics with the additional context
+	// For now, we'll create an audit event with the full tracking information
+	// The metrics store update can happen asynchronously
 
 	// Create audit event only when storage is already available (ignorable operation:
 	// use existing component, never create — see docs/architecture/COMMAND_ORCHESTRATION.md vital vs ignorable).

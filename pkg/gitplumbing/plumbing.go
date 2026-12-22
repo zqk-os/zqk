@@ -18,6 +18,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+const maxGitArchiveExtractedBytes = 1 << 30
+
 func validateGitArg(field, value string) error {
 	if err := strutil.ErrorOnBlank(value, "git %s is required", field); err != nil {
 		return err
@@ -135,7 +137,7 @@ func (p *PlumbingEngine) Snapshot(ctx context.Context, refName string, message s
 	tmpIndexPath := tmpIndex.Name()
 	_ = tmpIndex.Close()
 	_ = fileutil.Remove(tmpIndexPath)
-	defer fileutil.Remove(tmpIndexPath)
+	defer func() { _ = fileutil.Remove(tmpIndexPath) }() // temporary index cleanup is best effort
 
 	env := append(os.Environ(), "GIT_INDEX_FILE="+tmpIndexPath)
 
@@ -233,6 +235,7 @@ func (p *PlumbingEngine) Restore(ctx context.Context, refName string, targetDir 
 	}
 
 	tarReader := tar.NewReader(&tarBuf)
+	remainingBytes := int64(maxGitArchiveExtractedBytes)
 	for {
 		header, err := tarReader.Next()
 		if err == io.EOF {
@@ -268,7 +271,7 @@ func (p *PlumbingEngine) Restore(ctx context.Context, refName string, targetDir 
 				return errfmt.Errorf("mkdir parent %s: %w", destPath, err)
 			}
 			// Strip special mode bits (SUID/SGID/sticky) from tar headers.
-			fileMode := os.FileMode(header.Mode) & 0o777
+			fileMode := os.FileMode(header.Mode) & 0o777 //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 			if fileMode == 0 {
 				fileMode = paths.FilePerm644
 			}
@@ -276,10 +279,16 @@ func (p *PlumbingEngine) Restore(ctx context.Context, refName string, targetDir 
 			if err != nil {
 				return errfmt.Errorf("create file %s: %w", destPath, err)
 			}
-			if _, err := io.Copy(outFile, tarReader); err != nil {
+			written, err := io.Copy(outFile, io.LimitReader(tarReader, remainingBytes+1))
+			if err != nil {
 				_ = outFile.Close()
 				return errfmt.Errorf("write file %s: %w", destPath, err)
 			}
+			if written > remainingBytes {
+				_ = outFile.Close()
+				return errfmt.Errorf("git archive exceeds extraction limit of %d bytes", maxGitArchiveExtractedBytes)
+			}
+			remainingBytes -= written
 			_ = outFile.Close()
 		}
 	}

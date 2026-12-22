@@ -246,8 +246,8 @@ func HandleObserverRequestGuidance(ctx context.Context, projectRoot string, args
 
 	// 2. Synthesize actionable guidance from Observer Coach
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("### Observer Coach Guidance (Task: %s)\n", taskID))
-	sb.WriteString(fmt.Sprintf("**Query:** %s\n\n", query))
+	fmt.Fprintf(&sb, "### Observer Coach Guidance (Task: %s)\n", taskID)
+	fmt.Fprintf(&sb, "**Query:** %s\n\n", query)
 
 	lowerQ := strings.ToLower(query + " " + contextDetails)
 	if strings.Contains(lowerQ, "where") || strings.Contains(lowerQ, "find") || strings.Contains(lowerQ, "deliverable") || strings.Contains(lowerQ, "artifact") || strings.Contains(lowerQ, "eval") {
@@ -274,7 +274,7 @@ func HandleObserverRequestGuidance(ctx context.Context, projectRoot string, args
 		if len(tips) > 0 {
 			sb.WriteString("#### Ambient System Insights:\n")
 			for _, tip := range tips {
-				sb.WriteString(fmt.Sprintf("- %s\n", tip))
+				fmt.Fprintf(&sb, "- %s\n", tip)
 			}
 			sb.WriteString("\n")
 		}

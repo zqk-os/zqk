@@ -39,8 +39,8 @@ func RunTUI(ctx context.Context, projectRoot string, initialTab string, sp stora
 
 // RunTUIWithPorts starts the interactive full-screen mission control session with injected data ports.
 func RunTUIWithPorts(ctx context.Context, projectRoot string, initialTab string, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext, ports DataPorts) error {
-	stdinFd := int(os.Stdin.Fd())
-	stdoutFd := int(os.Stdout.Fd())
+	stdinFd := int(os.Stdin.Fd())   //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
+	stdoutFd := int(os.Stdout.Fd()) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 
 	// Non-interactive fallback: render a single-shot frame
 	if !term.IsTerminal(stdinFd) || !term.IsTerminal(stdoutFd) {
@@ -201,7 +201,7 @@ func handleInput(m *UIModel, key []byte) bool {
 				m.DetailModal = nil
 				return false
 			}
-			if len(key) == 1 && (key[0] == 'r' || key[0] == 'R') {
+			if len(key) == 1 && (key[0] == 'y' || key[0] == 'Y') {
 				m.RespondInboxItem(m.DetailModal.ID, "Acknowledged and resolved via Mission Control Console")
 				m.DetailModal = nil
 				return false
@@ -378,17 +378,13 @@ func handleInput(m *UIModel, key []byte) bool {
 			if m.AutoScroll {
 				m.ScrollOffset = 0
 			}
-		case 'z', 'Z', '?': // Cycle editor profile: newb -> pro -> jedi
+		case '?':
+			m.ShowHelp = !m.ShowHelp
+			_, _ = os.Stdout.WriteString(AnsiClearScreen)
+		case 'z', 'Z': // Cycle editor profile: newb -> pro -> jedi
 			m.CycleEditorProfile()
 			_, _ = os.Stdout.WriteString(AnsiClearScreen)
-		case 'r', 'R': // Force refresh or reply on TabSwarm if items exist
-			if m.ActiveTab == TabSwarm {
-				items := m.GetVisibleInboxItems()
-				if m.SelectedIndex < len(items) {
-					m.RespondInboxItem(items[m.SelectedIndex].ID, "Acknowledged and resolved via Mission Control Console")
-					return false
-				}
-			}
+		case 'r', 'R': // Refresh. Inbox replies use the explicit reply key inside the detail modal.
 			ctx := context.Background()
 			m.RefreshMutations()
 			m.RefreshAuditEvents()
@@ -403,12 +399,13 @@ func handleInput(m *UIModel, key []byte) bool {
 				m.RefreshScheduler(ctx, m.Storage, m.SecCtx)
 			}
 		case 't', 'T': // Trigger scheduled job immediately (Tab 6) or QA rescan (Tab 7)
-			if m.ActiveTab == TabScheduler {
+			switch m.ActiveTab {
+			case TabScheduler:
 				jobs := m.GetVisibleSchedulerJobs()
 				if m.SelectedIndex < len(jobs) {
 					m.TriggerScheduledJob(jobs[m.SelectedIndex].ID, 0)
 				}
-			} else if m.ActiveTab == TabQA {
+			case TabQA:
 				m.TriggerQARescan()
 			}
 		case 'c', 'C', 'a', 'A', 'w', 'W', 'd', 'D', 'p', 'P', 'm', 'M', 's', 'S', 'b', 'B': // Action Center (Tab 8) / Delayed Trigger (Tab 6) / Swarm Ack (Tab 3)
@@ -427,18 +424,16 @@ func handleInput(m *UIModel, key []byte) bool {
 			}
 		case 'k', 'K': // Cursor up / Scroll up
 			m.AutoScroll = false
-			m.ScrollOffset++
+			m.ScrollOffset = 0
 			if m.SelectedIndex > 0 {
 				m.SelectedIndex--
 			}
 		case 'j', 'J': // Cursor down / Scroll down
-			if m.ScrollOffset > 0 {
-				m.ScrollOffset--
-			}
-			if m.ScrollOffset == 0 {
+			m.ScrollOffset = 0
+			maxRows := m.GetCurrentRowCount()
+			if maxRows > 0 && m.SelectedIndex >= maxRows-1 {
 				m.AutoScroll = true
 			}
-			maxRows := m.GetCurrentRowCount()
 			if maxRows > 0 && m.SelectedIndex < maxRows-1 {
 				m.SelectedIndex++
 			}
@@ -465,36 +460,33 @@ func handleInput(m *UIModel, key []byte) bool {
 			}
 		case SeqCodeArrowUp:
 			m.AutoScroll = false
-			m.ScrollOffset++
+			m.ScrollOffset = 0
 			if m.SelectedIndex > 0 {
 				m.SelectedIndex--
 			}
 		case SeqCodeArrowDown:
-			if m.ScrollOffset > 0 {
-				m.ScrollOffset--
-			}
-			if m.ScrollOffset == 0 {
+			m.ScrollOffset = 0
+			maxRows := m.GetCurrentRowCount()
+			if maxRows > 0 && m.SelectedIndex >= maxRows-1 {
 				m.AutoScroll = true
 			}
-			maxRows := m.GetCurrentRowCount()
 			if maxRows > 0 && m.SelectedIndex < maxRows-1 {
 				m.SelectedIndex++
 			}
 		case SeqCodePageUp:
 			m.AutoScroll = false
-			m.ScrollOffset += 10
+			m.ScrollOffset = 0
 			m.SelectedIndex -= 10
 			if m.SelectedIndex < 0 {
 				m.SelectedIndex = 0
 			}
 		case SeqCodePageDown:
-			m.ScrollOffset -= 10
-			if m.ScrollOffset <= 0 {
-				m.ScrollOffset = 0
-				m.AutoScroll = true
-			}
+			m.ScrollOffset = 0
 			maxRows := m.GetCurrentRowCount()
 			m.SelectedIndex += 10
+			if maxRows > 0 && m.SelectedIndex >= maxRows-1 {
+				m.AutoScroll = true
+			}
 			if maxRows > 0 && m.SelectedIndex >= maxRows {
 				m.SelectedIndex = maxRows - 1
 			}
@@ -503,6 +495,7 @@ func handleInput(m *UIModel, key []byte) bool {
 			m.ScrollOffset = 0
 			m.SelectedIndex = 0
 			m.AutoScroll = true
+			_, _ = os.Stdout.WriteString(AnsiClearScreen)
 		}
 	}
 

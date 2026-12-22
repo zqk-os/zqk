@@ -1078,7 +1078,7 @@ func TestElevation_Agent_SeatWorker_Extended(t *testing.T) {
 	_ = datacell.WriteAgentChatChannelConfig(tempDir, datacell.AgentChatChannelConfig{
 		Enabled: true,
 	})
-	logger := logging.GetLogger().Logger()
+	logger := logging.NewEventLogger(pkgctx.NewSystemContext()).Logger()
 
 	// 1. writePlanOrchSubmitMark and recentPlanOrchSubmit
 	assert.NoError(t, writePlanOrchSubmitMark(tempDir, "PRI-TEST", "dispatched"))
@@ -1265,7 +1265,7 @@ func TestElevation_Agent_Final_Push(t *testing.T) {
 	_ = fileutil.EnsureDir(filepath.Dir(channelPath))
 	_ = fileutil.WriteStandardFile(channelPath, []byte(""))
 	_ = datacell.WriteAgentChatChannelConfig(tempDir, datacell.AgentChatChannelConfig{Enabled: true})
-	logger := logging.GetLogger().Logger()
+	logger := logging.NewEventLogger(pkgctx.NewSystemContext()).Logger()
 
 	// orchestrate plan directive
 	seedFeedParentEventsForTest(t, tempDir, "evt-orch-01", "evt-docs-01")

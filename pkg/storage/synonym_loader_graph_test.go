@@ -121,6 +121,10 @@ func (m *mockGraphConnection) Close() error {
 	return nil
 }
 
+func (m *mockGraphConnection) CloseConnection() error {
+	return nil
+}
+
 // Implement remaining GraphConnection interface methods (stubs for testing)
 func (m *mockGraphConnection) CreateEdge(ctx context.Context, edge provider.Edge) error {
 	return nil

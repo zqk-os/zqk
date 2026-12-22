@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -228,6 +229,7 @@ func validateFlagKind(keys KindAnnotKeys, cmd *cobra.Command, projectRoot string
 func validateUpdateAllKindFlag(keys KindAnnotKeys, cmd *cobra.Command, projectRoot string, args []string) error {
 	all, err := cmd.Flags().GetBool("all")
 	if err != nil || !all {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	raw := getTrimmedKindFlag(cmd)
@@ -263,6 +265,7 @@ func validateFieldsParentKind(keys KindAnnotKeys, cmd *cobra.Command, projectRoo
 func validateSystemCompactStream(keys KindAnnotKeys, cmd *cobra.Command, projectRoot string) error {
 	all, err := cmd.Flags().GetBool("all")
 	if err != nil || all {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	return resolveAndAnnotateCanonicalKind(keys, cmd, projectRoot, getTrimmedKindFlag(cmd))
@@ -271,6 +274,7 @@ func validateSystemCompactStream(keys KindAnnotKeys, cmd *cobra.Command, project
 func validateBulkUpdateFileKind(keys KindAnnotKeys, cmd *cobra.Command, projectRoot string, args []string) error {
 	filePath, err := cmd.Flags().GetString("file")
 	if err != nil || strings.TrimSpace(filePath) == "" {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	if len(args) < 1 {

@@ -9,7 +9,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mutation"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -36,19 +38,10 @@ var CanonicalVocabularySchemeIDs = []string{
 // ListSchemeIDsFromStore returns sorted vocabulary_scheme IDs from storage,
 // falling back to CanonicalVocabularySchemeIDs when the store is empty or unavailable.
 func ListSchemeIDsFromStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store storage.ObjectStorageProvider) []string {
-	seen := make(map[string]struct{}, len(CanonicalVocabularySchemeIDs))
-	out := make([]string, 0, len(CanonicalVocabularySchemeIDs))
+	collector := strutil.NewUniqueTrimmedCollector(len(CanonicalVocabularySchemeIDs))
 
 	add := func(id string) {
-		id = strings.TrimSpace(id)
-		if id == "" {
-			return
-		}
-		if _, ok := seen[id]; ok {
-			return
-		}
-		seen[id] = struct{}{}
-		out = append(out, id)
+		collector.Add(id)
 	}
 
 	for _, id := range CanonicalVocabularySchemeIDs {
@@ -56,6 +49,7 @@ func ListSchemeIDsFromStore(ctx context.Context, secCtx *pkgctx.SecurityContext,
 	}
 
 	if store == nil {
+		out := collector.Values()
 		sort.Strings(out)
 		return out
 	}
@@ -74,6 +68,7 @@ func ListSchemeIDsFromStore(ctx context.Context, secCtx *pkgctx.SecurityContext,
 		}
 	}
 
+	out := collector.Values()
 	sort.Strings(out)
 	return out
 }
@@ -101,17 +96,9 @@ func StripCLICommandTitlePrefix(title string) string {
 // StripCLICommandTitlePrefixesInStore rewrites glossary_term titles that still
 // carry the redundant CLI Command: prefix. Returns the number of titles updated.
 func StripCLICommandTitlePrefixesInStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store storage.ObjectStorageProvider) (int, error) {
-	if store == nil {
-		return 0, fmt.Errorf("storage provider is nil")
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
+	ctx, secCtx, err := prepareAcronymStoreContext(ctx, secCtx, store)
+	if err != nil {
 		return 0, err
-	}
-	if secCtx == nil {
-		secCtx = pkgctx.NewSystemSecurityContext()
 	}
 
 	res, err := store.List(ctx, secCtx, nil, storage.ListFilter{Kind: objects.KindGlossaryTerm, Limit: 0})
@@ -557,11 +544,7 @@ func ListFromStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store st
 		return nil, fmt.Errorf("failed to query glossary terms: %w", err)
 	}
 
-	targetScheme := schemeRef
-	if targetScheme == "" {
-		targetScheme = KernelAcronymsSchemeID
-	}
-	wildcard := targetScheme == "*" || strings.EqualFold(targetScheme, "all")
+	targetScheme, wildcard := resolveAcronymSchemeFilter(schemeRef)
 
 	var items []Acronym
 	seen := make(map[string]bool)
@@ -640,11 +623,7 @@ func LookupAllInStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store
 		secCtx = pkgctx.NewSystemSecurityContext()
 	}
 
-	targetScheme := schemeRef
-	if targetScheme == "" {
-		targetScheme = KernelAcronymsSchemeID
-	}
-	wildcard := targetScheme == "*" || strings.EqualFold(targetScheme, "all")
+	targetScheme, wildcard := resolveAcronymSchemeFilter(schemeRef)
 
 	var hits []Acronym
 	seen := make(map[string]bool)
@@ -703,6 +682,7 @@ func FindClosestInStore(ctx context.Context, secCtx *pkgctx.SecurityContext, sto
 	}
 	all, err := ListFromStore(ctx, secCtx, store, schemeRef)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return FindClosest(query), nil
 	}
 
@@ -814,10 +794,10 @@ func levenshtein(a, b string) int {
 // FormatTable formats a slice of acronyms into a clean ASCII table.
 func FormatTable(items []Acronym) string {
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("%-8s %-32s %-16s %s\n", "CODE", "FULL NAME", "CATEGORY", "DEFINITION"))
+	fmt.Fprintf(&b, "%-8s %-32s %-16s %s\n", "CODE", "FULL NAME", "CATEGORY", "DEFINITION")
 	b.WriteString(strings.Repeat("-", 100) + "\n")
 	for _, item := range items {
-		b.WriteString(fmt.Sprintf("%-8s %-32s %-16s %s\n", item.Code, item.FullName, item.Category, item.Definition))
+		fmt.Fprintf(&b, "%-8s %-32s %-16s %s\n", item.Code, item.FullName, item.Category, item.Definition)
 	}
 	return b.String()
 }
@@ -848,7 +828,7 @@ func FormatTableGroupedByScheme(items []Acronym) string {
 		if i > 0 {
 			b.WriteString("\n")
 		}
-		b.WriteString(fmt.Sprintf("## %s\n", scheme))
+		fmt.Fprintf(&b, "## %s\n", scheme)
 		b.WriteString(FormatTable(grouped[scheme]))
 	}
 	return b.String()
@@ -857,17 +837,9 @@ func FormatTableGroupedByScheme(items []Acronym) string {
 // SyncToKernel synchronizes all registered acronyms into the storage provider
 // as glossary_term objects linked to VOC-KERNEL-ACRONYMS.
 func SyncToKernel(ctx context.Context, secCtx *pkgctx.SecurityContext, store storage.ObjectStorageProvider) (int, error) {
-	if store == nil {
-		return 0, fmt.Errorf("storage provider is nil")
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
+	ctx, secCtx, err := prepareAcronymStoreContext(ctx, secCtx, store)
+	if err != nil {
 		return 0, err
-	}
-	if secCtx == nil {
-		secCtx = pkgctx.NewSystemSecurityContext()
 	}
 
 	// Ensure the parent vocabulary_scheme exists
@@ -905,4 +877,27 @@ func SyncToKernel(ctx context.Context, secCtx *pkgctx.SecurityContext, store sto
 		synced++
 	}
 	return synced, nil
+}
+
+func resolveAcronymSchemeFilter(schemeRef string) (targetScheme string, wildcard bool) {
+	targetScheme = schemeRef
+	if targetScheme == "" {
+		targetScheme = KernelAcronymsSchemeID
+	}
+	wildcard = targetScheme == "*" || strings.EqualFold(targetScheme, "all")
+	return targetScheme, wildcard
+}
+
+func prepareAcronymStoreContext(ctx context.Context, secCtx *pkgctx.SecurityContext, store storage.ObjectStorageProvider) (context.Context, *pkgctx.SecurityContext, error) {
+	if store == nil {
+		return ctx, secCtx, fmt.Errorf("storage provider is nil")
+	}
+	ctx = concurrency.ContextOrBackground(ctx)
+	if err := ctx.Err(); err != nil {
+		return ctx, secCtx, err
+	}
+	if secCtx == nil {
+		secCtx = pkgctx.NewSystemSecurityContext()
+	}
+	return ctx, secCtx, nil
 }

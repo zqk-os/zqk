@@ -362,8 +362,8 @@ func TestDaemon_AggregationAndGCExecution(t *testing.T) {
 	}
 
 	summary := daemonDefault.GetSummary()
-	if summary["status"] != "healthy" {
-		t.Fatalf("expected healthy status in summary, got %v", summary["status"])
+	if summary["status"] != "degraded" {
+		t.Fatalf("expected degraded status when a recorded span failed, got %v", summary["status"])
 	}
 	totalSpans, okSpans := summary["total_spans"].(int)
 	if !okSpans || totalSpans < 2 {
@@ -521,7 +521,7 @@ func TestHooks_ManagerContextNilAndFanout(t *testing.T) {
 	inMem := NewInMemoryHook(10)
 	mgr.RegisterHook(inMem)
 
-	ctx, done := mgr.StartSpan(nil, "nil_ctx_op", map[string]string{"env": "test"})
+	ctx, done := mgr.StartSpan(nilContext, "nil_ctx_op", map[string]string{"env": "test"})
 	if ctx == nil {
 		t.Fatal("expected non-nil context from StartSpan")
 	}

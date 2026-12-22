@@ -679,6 +679,5 @@ func isPrecededByDeclKeyword(segment []byte, identStart int) bool {
 	for k >= 0 && isCalleeIdentPart(segment[k]) {
 		k--
 	}
-	prev := string(segment[k+1 : end])
-	return calleeDeclIntroKeywords[prev]
+	return calleeDeclIntroKeywords[string(segment[k+1:end])]
 }

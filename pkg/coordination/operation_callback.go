@@ -8,6 +8,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -86,6 +87,7 @@ func (c *CoordinatorOperationCallback) dispatchEvent(spec callbackEmitSpec) {
 		StartSimple(func() {
 			if emitErr := coordinator.Emit(c.ctx, spec.eventCtx); emitErr != nil {
 				// best effort async emission
+				logging.LogSwallowedError(emitErr)
 			}
 		})
 
@@ -110,10 +112,12 @@ func (c *CoordinatorOperationCallback) dispatchEvent(spec callbackEmitSpec) {
 	if syncCoordinator, ok := globalCoordinator.(*Coordinator); ok {
 		if syncErr := syncCoordinator.EmitOperationalSync(c.ctx, opEventCtx); syncErr != nil {
 			// best effort sync emission
+			logging.LogSwallowedError(syncErr)
 		}
 	} else {
 		if globalErr := globalCoordinator.Emit(c.ctx, opEventCtx); globalErr != nil {
 			// best effort global emission
+			logging.LogSwallowedError(globalErr)
 		}
 	}
 }

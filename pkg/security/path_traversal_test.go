@@ -2,6 +2,7 @@ package security
 
 import (
 	"fmt"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"path/filepath"
 	"sync"
@@ -213,7 +214,7 @@ func TestSandbox_SymlinkEscape(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
 	outsideFile := filepath.Join(outside, "secret.txt")
-	if err := os.WriteFile(outsideFile, []byte("secret"), 0644); err != nil {
+	if err := fileutil.WriteFile(outsideFile, []byte("secret"), 0644); err != nil {
 		t.Fatal(err)
 	}
 

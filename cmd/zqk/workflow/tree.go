@@ -8,7 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -479,7 +479,7 @@ func printTree(b *strings.Builder, node *TreeNode, prefix string, isLast bool, c
 			if !isLast {
 				connector = "├── "
 			}
-			b.WriteString(fmt.Sprintf("%s%s... (+%d rolled up dependencies)\n", prefix, connector, totalDeps))
+			fmt.Fprintf(b, "%s%s... (+%d rolled up dependencies)\n", prefix, connector, totalDeps)
 		}
 		return
 	}
@@ -490,9 +490,9 @@ func printTree(b *strings.Builder, node *TreeNode, prefix string, isLast bool, c
 	}
 
 	if prefix == "" {
-		b.WriteString(fmt.Sprintf("%s [%s] %s\n", node.ID, node.Status, node.Title))
+		fmt.Fprintf(b, "%s [%s] %s\n", node.ID, node.Status, node.Title)
 	} else {
-		b.WriteString(fmt.Sprintf("%s%s%s [%s] %s\n", prefix, connector, node.ID, node.Status, node.Title))
+		fmt.Fprintf(b, "%s%s%s [%s] %s\n", prefix, connector, node.ID, node.Status, node.Title)
 	}
 
 	newPrefix := prefix

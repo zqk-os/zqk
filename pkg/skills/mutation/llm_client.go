@@ -53,7 +53,7 @@ func (c *SkillSynthesisClient) GenerateCode(ctx context.Context, prompt string, 
 	if len(parentCode) > 0 {
 		userPrompt.WriteString("Parent Skills:\n")
 		for i, code := range parentCode {
-			userPrompt.WriteString(fmt.Sprintf("--- Parent %d ---\n", i+1))
+			fmt.Fprintf(&userPrompt, "--- Parent %d ---\n", i+1)
 			userPrompt.WriteString(code)
 			userPrompt.WriteString("\n\n")
 		}

@@ -147,9 +147,12 @@ func (h *CallbackListenerHandler) executeCallbackListenerCore(ctx context.Contex
 	// Start idle shutdown monitor
 	idleMonitorCtx, idleCancel := context.WithCancel(ctx)
 	defer idleCancel()
+	idleShutdown := make(chan struct{})
 	goroutinelabels.NewGoroutine("callback_listener_idle_monitor", fmt.Sprintf("monitoring idle shutdown for job %s", job.ID)).
 		StartWithContext(idleMonitorCtx, func(ctx context.Context) error {
-			h.monitorIdleShutdown(ctx, idleTimeout, job.ID)
+			if h.monitorIdleShutdown(ctx, idleTimeout, job.ID) {
+				close(idleShutdown)
+			}
 			return nil
 		})
 
@@ -184,6 +187,8 @@ func (h *CallbackListenerHandler) executeCallbackListenerCore(ctx context.Contex
 			JobID(job.ID).
 			Log()
 		return errfmt.Newf("server error").Wrap(err)
+	case <-idleShutdown:
+		return nil
 	}
 }
 
@@ -659,14 +664,14 @@ func (h *CallbackListenerHandler) updateActivity(payload map[string]any) {
 }
 
 // monitorIdleShutdown monitors for idle state and shuts down server if idle
-func (h *CallbackListenerHandler) monitorIdleShutdown(ctx context.Context, idleTimeout time.Duration, jobID string) {
+func (h *CallbackListenerHandler) monitorIdleShutdown(ctx context.Context, idleTimeout time.Duration, jobID string) bool {
 	ticker := time.NewTicker(30 * time.Second) // Check every 30 seconds
 	defer ticker.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-ticker.C:
 			// Check if idle
 			var timeSinceActivity time.Duration
@@ -697,7 +702,7 @@ func (h *CallbackListenerHandler) monitorIdleShutdown(ctx context.Context, idleT
 					IdleDuration(timeSinceActivity.String()).
 					Log()
 				h.shutdownServer()
-				return
+				return true
 			}
 		}
 	}

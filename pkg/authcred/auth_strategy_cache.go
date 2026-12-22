@@ -3,6 +3,7 @@ package authcred
 import (
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 	"gopkg.in/yaml.v3"
@@ -46,6 +47,7 @@ func ListAuthStrategyRecords(projectRoot string) []AuthStrategyRecord {
 			})
 		})
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil, nil
 		}
 		return out, nil

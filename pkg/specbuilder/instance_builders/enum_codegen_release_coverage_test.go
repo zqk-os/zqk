@@ -1,0 +1,157 @@
+package instance_builders
+
+import (
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/zqk-os/zqk/pkg/objects"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+func TestEnumCodegenHelpers_NormalizeNamesAndTokens(t *testing.T) {
+	for in, want := range map[string]string{
+		"":              "unknown",
+		"Backlog_Item":  "backlog_item",
+		"1kind":         "_1kind",
+		"agent-feed.v1": "agent_feed_v1",
+		"!!!":           "___",
+	} {
+		if got := sanitizePackageName(in); got != want {
+			t.Errorf("sanitizePackageName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for in, want := range map[string]string{
+		"":            "Value",
+		"---":         "Value",
+		"in_progress": "InProgress",
+		"3d view":     "N3dView",
+		"ACTIVE":      "Active",
+	} {
+		if got := toConstToken(in); got != want {
+			t.Errorf("toConstToken(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := uniqueSorted([]string{"b", "a", "b", "c"}); !reflect.DeepEqual(got, []string{"a", "b", "c"}) {
+		t.Errorf("uniqueSorted = %v", got)
+	}
+	if enumTypeForField("status") != "Status" || enumTypeForField("priority_level") != toCamelCase("priority_level") {
+		t.Error("enumTypeForField returned unexpected type names")
+	}
+	if specFilenameFromOntology("goal") != "goal.yaml" {
+		t.Errorf("spec filename = %q", specFilenameFromOntology("goal"))
+	}
+	if ontologyFromSpecPath("/specs/goal.yaml") != "goal" || ontologyFromSpecPath("/specs/goal.yml") != "goal" {
+		t.Error("ontologyFromSpecPath did not strip YAML extensions")
+	}
+	if aliasHasValue(nil, "a") || aliasHasValue(map[string]struct{}{"a": {}}, "b") || !aliasHasValue(map[string]struct{}{"a": {}}, "a") {
+		t.Error("aliasHasValue membership is incorrect")
+	}
+	statuses := lifecycleStatusValueSet([]objects.Status{{Value: "planned"}, {Value: ""}, {Value: "complete"}})
+	if len(statuses) != 2 {
+		t.Errorf("lifecycle status set = %v", statuses)
+	}
+	if owner, values := findStatusAliasOwner(nil, "goal"); owner != "" || values != nil {
+		t.Errorf("nil spec alias owner = %q %v", owner, values)
+	}
+	imports := collectAliasImports([]enumSpec{
+		{AliasImportAs: "goalenum", AliasImportPkg: "example.com/goal"},
+		{TypeName: "Priority"},
+	})
+	if !reflect.DeepEqual(imports, map[string]string{"goalenum": "example.com/goal"}) {
+		t.Errorf("alias imports = %v", imports)
+	}
+}
+
+func TestGenerateEnumPackageCode_EmitsTypesConstantsAndAliases(t *testing.T) {
+	code := generateEnumPackageCode("backlog_item", []enumSpec{
+		{TypeName: "Priority", Values: []string{"high", "low"}},
+		{
+			TypeName:       "Status",
+			Values:         []string{"planned", "custom"},
+			AliasImportAs:  "sharedenum",
+			AliasImportPkg: "example.com/shared",
+			AliasTypeName:  "Status",
+			AliasValues:    map[string]struct{}{"planned": {}},
+		},
+	})
+	for _, want := range []string{
+		"package backlog_item",
+		`sharedenum "example.com/shared"`,
+		"type Priority string",
+		`PriorityHigh Priority = "high"`,
+		"type Status = sharedenum.Status",
+		"StatusPlanned Status = sharedenum.StatusPlanned",
+		`StatusCustom Status = "custom"`,
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("generated code missing %q:\n%s", want, code)
+		}
+	}
+}
+
+func TestGenerateEnumsForSpec_WritesEnumPackageForBacklogItem(t *testing.T) {
+	specPath := filepath.Join("..", "..", "..", "packs", "work", "specs", "backlog_item.yaml")
+	if _, err := fileutil.Stat(specPath); err != nil {
+		t.Fatalf("backlog item spec not found: %v", err)
+	}
+	out := t.TempDir()
+	if err := generateEnumsForSpec(specPath, out); err != nil {
+		t.Fatalf("generateEnumsForSpec: %v", err)
+	}
+	generated := filepath.Join(EnumOutput(out), "backlog_item", "enums_generated.go")
+	data, err := fileutil.ReadFile(generated)
+	if err != nil {
+		t.Fatalf("generated enum file missing: %v", err)
+	}
+	text := string(data)
+	if !strings.Contains(text, "package backlog_item") || !strings.Contains(text, "Status") {
+		t.Errorf("generated enum file:\n%s", text)
+	}
+
+	if err := generateEnumsForSpec(specPath, ""); err == nil {
+		t.Error("blank output directory should fail")
+	}
+	if err := generateEnumsForSpec(filepath.Join(out, "missing.yaml"), out); err == nil {
+		t.Error("missing spec should fail")
+	}
+	invalid := filepath.Join(out, "invalid", "broken.yaml")
+	if err := fileutil.MkdirAll(filepath.Dir(invalid), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteStandardFile(invalid, []byte("ontology: [unterminated\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := generateEnumsForSpec(invalid, out); err == nil {
+		t.Error("invalid spec should fail")
+	}
+
+	chain, err := loadSpecInheritanceChain(specPath)
+	if err != nil || len(chain) == 0 || chain[0].Ontology != "backlog_item" {
+		t.Errorf("inheritance chain = %v, %v", chain, err)
+	}
+	owners, err := buildEnumOwnerMap(specPath, "backlog_item")
+	if err != nil {
+		t.Fatalf("buildEnumOwnerMap: %v", err)
+	}
+	if owners["status"] == "" {
+		t.Errorf("status owner missing: %v", owners)
+	}
+
+	if got := findSpecPath(filepath.Dir(specPath), "backlog_item"); filepath.Base(got) != "backlog_item.yaml" {
+		t.Errorf("findSpecPath = %q", got)
+	}
+	if specInDir(filepath.Dir(specPath), "does_not_exist.yaml") != "" {
+		t.Error("missing spec should not be found")
+	}
+	if _, ok := kernelModuleRoot(); !ok {
+		t.Error("kernel module root should be found from the repository")
+	}
+	if directoryExists(filepath.Join(out, "missing-dir")) || !directoryExists(out) {
+		t.Error("directoryExists classification is incorrect")
+	}
+	if got := enumAliasImport(out, "owner_without_package"); !strings.HasSuffix(got, "/owner_without_package") {
+		t.Errorf("enumAliasImport = %q", got)
+	}
+}

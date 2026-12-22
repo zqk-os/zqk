@@ -15,8 +15,16 @@ import (
 func TestAuditEventBuffer_CoordinatorIntegration_EmptyBuffer(t *testing.T) {
 	testRoot, fileStorage, secCtx := storage.SetupTestingFactoryCompleteTestEnvironmentForTest(t)
 	buffer := storage.NewAuditEventBuffer(testRoot, secCtx, storage.DefaultAggregationRules())
-	defer buffer.Shutdown()
-	defer buffer.Shutdown()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	buffer.SetFileStorage(fileStorage)
 
 	var callbackCalls atomic.Int32
@@ -54,8 +62,16 @@ func TestAuditEventBuffer_CoordinatorIntegration_EmptyBuffer(t *testing.T) {
 func TestAuditEventBuffer_CoordinatorIntegration_MultipleGroups(t *testing.T) {
 	testRoot, fileStorage, secCtx := storage.SetupTestingFactoryCompleteTestEnvironmentForTest(t)
 	buffer := storage.NewAuditEventBuffer(testRoot, secCtx, storage.DefaultAggregationRules())
-	defer buffer.Shutdown()
-	defer buffer.Shutdown()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	buffer.SetFileStorage(fileStorage)
 
 	var flushCount atomic.Int32
@@ -114,8 +130,16 @@ func TestAuditEventBuffer_CoordinatorIntegration_MultipleGroups(t *testing.T) {
 func TestAuditEventBuffer_CoordinatorIntegration_NilStorage(t *testing.T) {
 	testRoot, _, secCtx := storage.SetupTestingFactoryCompleteTestEnvironmentForTest(t)
 	buffer := storage.NewAuditEventBuffer(testRoot, secCtx, storage.DefaultAggregationRules())
-	defer buffer.Shutdown()
-	defer buffer.Shutdown()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	var callbackCalls atomic.Int32
 	storage.SetAuditBufferFlushEventCallback(func(

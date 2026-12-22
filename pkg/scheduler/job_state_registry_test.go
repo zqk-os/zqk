@@ -272,7 +272,11 @@ func TestJobStateRegistry_CleanStaleLocks(t *testing.T) {
 	if err := fl.LockWithTimeout(1 * time.Second); err != nil {
 		t.Fatalf("lock: %v", err)
 	}
-	defer fl.Unlock()
+	defer func() {
+		if err := fl.Unlock(); err != nil && !strings.Contains(err.Error(), "file lock not held") {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	defer fl.Close()
 
 	// Run CleanStaleLocks

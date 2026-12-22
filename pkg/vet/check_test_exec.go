@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/appledouble"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -32,6 +33,7 @@ func walkTestFileCallExprs(root string, cfg *GatesConfig, visitor func(fset *tok
 
 		err := filepath.Walk(absDir, func(path string, info fileutil.FileInfo, walkErr error) error {
 			if walkErr != nil || info == nil || !info.Mode().IsRegular() || appledouble.SkipPathInTreeWalk(path) {
+				logging.LogSwallowedError(walkErr)
 				return nil
 			}
 			if !strings.HasSuffix(info.Name(), "_test.go") {
@@ -44,11 +46,13 @@ func walkTestFileCallExprs(root string, cfg *GatesConfig, visitor func(fset *tok
 			}
 			src, readErr := fileutil.ReadFile(path)
 			if readErr != nil {
+				logging.LogSwallowedError(readErr)
 				return nil
 			}
 
 			node, parseErr := parser.ParseFile(fset, rel, src, parser.ParseComments)
 			if parseErr != nil {
+				logging.LogSwallowedError(parseErr)
 				return nil
 			}
 

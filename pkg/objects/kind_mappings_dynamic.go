@@ -188,7 +188,7 @@ func (dkm *DynamicKindMapper) doInitialize(start time.Time, metrics *KindMapping
 
 					// Check config mappings first (explicit mappings take precedence)
 					if dkm.config != nil {
-						if dir := dkm.config.GetDirectoryFromKind(kind); dir != emptyValue && dir != kind {
+						if dir, ok := dkm.config.ExplicitDirectoryFromKind(kind); ok {
 							dirName = dir
 						}
 					}
@@ -296,7 +296,7 @@ func (dkm *DynamicKindMapper) discoverKindForDirectory(dirName string) string {
 func (dkm *DynamicKindMapper) inferDirectoryName(kind, _ string) string {
 	// Use config-based inference first (includes explicit mappings and pattern rules)
 	if dkm.config != nil {
-		if dir := dkm.config.GetDirectoryFromKind(kind); dir != emptyValue && dir != kind {
+		if dir, ok := dkm.config.ExplicitDirectoryFromKind(kind); ok {
 			return dir
 		}
 	}
@@ -331,9 +331,10 @@ func (dkm *DynamicKindMapper) GetDirectoryFromKind(kind string) string {
 	// Check config mappings FIRST (before initialization) - prioritize explicit mappings
 	// This avoids deadlocks when Initialize() is holding a write lock
 	if dkm.config != nil {
-		if dir := dkm.config.GetDirectoryFromKind(kind); dir != emptyValue && dir != kind {
+		if dir, ok := dkm.config.ExplicitDirectoryFromKind(kind); ok {
 			// Always return explicit config mappings - directories will be created on-demand
-			// This prevents wrong directories (e.g., audit_events) from being used instead of correct ones (e.g., audit)
+			// This prevents wrong directories (e.g., audit_events) from being used instead of correct ones (e.g., audit).
+			// Explicit mappings whose directory has the same name as the kind, such as qa_success, count too.
 			return dir
 		}
 	}

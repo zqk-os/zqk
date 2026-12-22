@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+
 	"github.com/zqk-os/zqk/pkg/infrastructure"
 	"github.com/zqk-os/zqk/pkg/logging"
 )
@@ -17,14 +19,9 @@ type KafkaSpine struct {
 
 // NewKafkaSpine creates a new KafkaSpine.
 func NewKafkaSpine(ctx context.Context, endpoint string, creds string) (infrastructure.SpinalSpine, error) {
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-	}
-	endpoint = strings.TrimSpace(endpoint)
-	if endpoint == "" {
-		return nil, fmt.Errorf("kafka endpoint is required")
+	endpoint, err := validateKafkaEndpoint(ctx, endpoint)
+	if err != nil {
+		return nil, err
 	}
 	logging.LogSwallowedError(fmt.Errorf("engaging Kafka spine at %s", endpoint))
 	return &KafkaSpine{
@@ -43,7 +40,7 @@ func (s *KafkaSpine) Publish(ctx context.Context, event infrastructure.Event) er
 		}
 	}
 	// In a real implementation, this would use sarama or segmentio/kafka-go
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[KAFKA PROXY] Publishing event %s (%s) to %s\n", event.ObjectID, event.Op, s.endpoint)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("[KAFKA PROXY] Publishing event %s (%s) to %s\n", event.ObjectID, event.Op, s.endpoint)).Log()
 	return nil
 }
 
@@ -56,7 +53,7 @@ func (s *KafkaSpine) Subscribe(ctx context.Context, kind string, handler infrast
 			return err
 		}
 	}
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[KAFKA PROXY] Subscribing to kind %s on %s\n", kind, s.endpoint)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("[KAFKA PROXY] Subscribing to kind %s on %s\n", kind, s.endpoint)).Log()
 	return nil
 }
 
@@ -79,10 +76,23 @@ func (s *KafkaSpine) Close() error {
 	if s == nil {
 		return nil
 	}
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[KAFKA PROXY] Closing connection to %s\n", s.endpoint)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("[KAFKA PROXY] Closing connection to %s\n", s.endpoint)).Log()
 	return nil
 }
 
 func init() {
 	infrastructure.GetRegistry().RegisterDriver("kafka", NewKafkaSpine)
+}
+
+func validateKafkaEndpoint(ctx context.Context, endpoint string) (string, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return endpoint, err
+		}
+	}
+	endpoint = strings.TrimSpace(endpoint)
+	if endpoint == "" {
+		return endpoint, fmt.Errorf("kafka endpoint is required")
+	}
+	return endpoint, nil
 }

@@ -832,10 +832,6 @@ func occupiableTransitionOverlay() []Rule {
 	}
 }
 
-func traitOverlayRules(objectKind, intent string) []Rule {
-	return traitOverlayRulesWithLoaders(objectKind, intent, nil, nil)
-}
-
 func traitOverlayRulesWithLoaders(objectKind, intent string, loader *objects.SpecLoader, lcLoader *objects.LifecycleLoader) []Rule {
 	var rules []Rule
 	if intent != IntentTransition {

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"golang.org/x/tools/go/packages"
 )
 
@@ -153,6 +154,7 @@ func renderGoFile(fset *token.FileSet, f *ast.File) ([]byte, error) {
 	}
 	formatted, err := format.Source(raw.Bytes())
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return raw.Bytes(), nil
 	}
 	return formatted, nil

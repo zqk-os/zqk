@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"slices"
 	"sync"
 	"time"
@@ -99,7 +100,7 @@ func (l *ActivityLog) Pulse(ctx context.Context, source, category, message strin
 		}
 		sigStatus = "signed:" + preview
 	}
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [%s] [%s] %s: %s\n", category, sigStatus, source, message)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [%s] [%s] %s: %s\n", category, sigStatus, source, message)).Log()
 }
 
 // GetRecent returns a defensive copy of the last N events.

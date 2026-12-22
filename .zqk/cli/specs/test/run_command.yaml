@@ -9,7 +9,21 @@ description: |
   the test case reaches terminal completion, rippling completion up to requirements and goals.
 
   Script invocation contract (path_or_id):
-  - Linked criterion ID(s) are passed as positional arguments to the test script.
+  - path_or_id is split into arguments on whitespace. Single or double quotes keep
+    spaces together in one argument. If the whole value names an existing path,
+    including a path with spaces, that path is treated as one argument.
+  - The first argument is executed directly, without a shell. Following arguments
+    are passed to it unchanged, so a command can carry its own arguments, such as
+    "mytool verify criteria", and a compiled executable runs directly.
+  - A script whose path ends in .sh is run with bash. Go test files, Go test
+    identifiers such as "file_test.go:TestName", and Go package paths run with go test.
+  - The working directory for each invocation is the project root.
+  - A missing path or command fails with an error that says it was not found.
+    A file that is not executable fails with an error that says it is not executable.
+    A malformed value, such as an unmatched quote or an unquoted shell operator,
+    fails with an error that says it is malformed. These failures do not mark
+    linked criteria as passed. Shell operators in path_or_id are not interpreted.
+  - Linked criterion ID(s) are passed as positional arguments to the test script or command.
   - With --batch (default: true), shared runner scripts linked to multiple criteria are
     invoked once with all criterion IDs as arguments, ZQK_TEST_BATCH=1, and
     ZQK_TEST_CRITERIA="<id1> <id2> ...". A single exit code 0 marks every linked criterion

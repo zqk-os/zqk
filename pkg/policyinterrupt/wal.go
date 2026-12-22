@@ -140,15 +140,19 @@ func ackKey(profile, dedupeKey string) string {
 
 // LoadAcksIncremental loads ack state by replaying the ack WAL from the checkpoint.
 // It returns the in-memory map plus the updated checkpoint it wrote.
-func LoadAcksIncremental(projectRoot string) (map[string]AckState, error) {
+func LoadAcksIncremental(projectRoot string) (state map[string]AckState, err error) {
 	aw, err := newWAL[AckRecord](projectRoot, policyInterruptAckWALFileName)
 	if err != nil {
 		return nil, err
 	}
-	defer aw.Close()
+	defer func() {
+		if closeErr := aw.Close(); closeErr != nil && err == nil {
+			err = closeErr
+		}
+	}()
 
 	ck := readCheckpoint(aw.CheckpointPath())
-	state := make(map[string]AckState)
+	state = make(map[string]AckState)
 	maxSeq := ck.LastReplayedSeq
 	now := time.Now().UTC()
 	err = ReplayFrom[AckRecord](aw.Path(), 0, parseAck, func(rec *AckRecord) error {
@@ -185,12 +189,16 @@ func LoadAcksIncremental(projectRoot string) (map[string]AckState, error) {
 
 // CompactAckWAL compacts the ack WAL by rewriting it to one record per live (profile,dedupe_key).
 // Expired records are dropped.
-func CompactAckWAL(projectRoot string) error {
+func CompactAckWAL(projectRoot string) (err error) {
 	aw, err := newWAL[AckRecord](projectRoot, policyInterruptAckWALFileName)
 	if err != nil {
 		return err
 	}
-	defer aw.Close()
+	defer func() {
+		if closeErr := aw.Close(); closeErr != nil && err == nil {
+			err = closeErr
+		}
+	}()
 
 	ck := readCheckpoint(aw.CheckpointPath())
 	latest := make(map[string]AckRecord)
@@ -285,12 +293,16 @@ func CompactAckWAL(projectRoot string) error {
 }
 
 // AppendInterrupt appends a policy interrupt record and syncs it to disk.
-func AppendInterrupt(projectRoot string, rec InterruptRecord) error {
+func AppendInterrupt(projectRoot string, rec InterruptRecord) (err error) {
 	w, err := newWAL[InterruptRecord](projectRoot, policyInterruptWALFileName)
 	if err != nil {
 		return err
 	}
-	defer w.Close()
+	defer func() {
+		if closeErr := w.Close(); closeErr != nil && err == nil {
+			err = closeErr
+		}
+	}()
 	if err := w.Append(func(seq int64, ts time.Time) InterruptRecord {
 		rec.Seq = seq
 		rec.Ts = ts
@@ -305,12 +317,16 @@ func AppendInterrupt(projectRoot string, rec InterruptRecord) error {
 }
 
 // AppendAck appends an ack record and syncs it to disk.
-func AppendAck(projectRoot string, rec AckRecord) error {
+func AppendAck(projectRoot string, rec AckRecord) (err error) {
 	w, err := newWAL[AckRecord](projectRoot, policyInterruptAckWALFileName)
 	if err != nil {
 		return err
 	}
-	defer w.Close()
+	defer func() {
+		if closeErr := w.Close(); closeErr != nil && err == nil {
+			err = closeErr
+		}
+	}()
 	if err := w.Append(func(seq int64, ts time.Time) AckRecord {
 		rec.Seq = seq
 		rec.Ts = ts
@@ -342,12 +358,16 @@ func isCriticalUnackedEligible(rec *InterruptRecord, acks map[string]AckState, n
 	return true
 }
 
-func replayPolicyInterruptWAL(projectRoot string, fn func(rec *InterruptRecord, now time.Time) error) error {
+func replayPolicyInterruptWAL(projectRoot string, fn func(rec *InterruptRecord, now time.Time) error) (err error) {
 	iw, err := newWAL[InterruptRecord](projectRoot, policyInterruptWALFileName)
 	if err != nil {
 		return err
 	}
-	defer iw.Close()
+	defer func() {
+		if closeErr := iw.Close(); closeErr != nil && err == nil {
+			err = closeErr
+		}
+	}()
 	now := time.Now().UTC()
 	return ReplayFrom[InterruptRecord](iw.Path(), 0, parseInterrupt, func(rec *InterruptRecord) error {
 		return fn(rec, now)

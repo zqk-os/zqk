@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+
 	"github.com/zqk-os/zqk/pkg/config"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
@@ -228,7 +230,7 @@ func (e *Engine) LastRunUsage() llm.TokenUsage {
 // Run executes the cognitive loop until the LLM produces a final string result without tool calls.
 func (e *Engine) Run(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
 	e.lastRunUsage = llm.TokenUsage{}
-	logger := logging.GetLogger()
+	logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 	logging.FluentEvent(logger).Info("Swarm engine run loop started").
 		WithFields(e.fields(ctx,
 			logging.Int("maxSteps", e.maxSteps),
@@ -676,7 +678,7 @@ func (e *Engine) Run(ctx context.Context, systemPrompt, userPrompt string) (stri
 
 			toolExists := false
 			var closestMatch string
-			var minDist int = 9999
+			var minDist = 9999
 
 			for _, t := range tools {
 				if t.Name == call.Name {

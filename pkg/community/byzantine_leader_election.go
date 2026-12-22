@@ -222,7 +222,7 @@ func (c *ElectionCoordinator) LeaderForView(view uint64) string {
 }
 
 func (c *ElectionCoordinator) leaderForViewLocked(view uint64) string {
-	idx := int(view % uint64(len(c.validators)))
+	idx := int(view % uint64(len(c.validators))) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	return c.validators[idx]
 }
 

@@ -19,16 +19,16 @@ Drop ZQK into an **existing repository** in under 60 seconds with **zero edits t
 
 ```sh
 # 1) Install (public binary → go install → source; no token required)
-curl -sSL https://zqk.dev/install.sh | sh
-# Project-local install into ./bin/zqk: curl -sSL https://zqk.dev/install.sh | ZQK_INSTALL_DIR=./bin sh
-# Fail-closed Cosign check: ZQK_REQUIRE_COSIGN=1 curl -sSL https://zqk.dev/install.sh | sh
+curl -fsSL https://zqk.dev/install.sh | sh
+# Project-local install into ./bin/zqk: curl -fsSL https://zqk.dev/install.sh | ZQK_INSTALL_DIR=./bin sh
+# Fail-closed Cosign check: ZQK_REQUIRE_COSIGN=1 curl -fsSL https://zqk.dev/install.sh | sh
 # Homebrew: brew tap zqk-os/tap && brew install zqk
 
 # 2a) Existing repo (brownfield, <60s — zero tracked file edits)
 cd your-existing-repo
 zqk prime                                  # Seed AST & trigram search caches in <5s (zero git diff)
 zqk sync github --repo owner/repo          # Optional: import GitHub Issues (or: zqk sync linear --team ENG --dry-run)
-zqk system agent-onboard                   # Detect IDE/agent host, prime rules, & seat agent
+zqk system agent-onboard --apply           # Detect IDE/agent host, prime rules, & seat agent
 zqk workflow whats-next                    # Discover active work and shovel-ready context
 
 # 2b) New repo (greenfield)
@@ -47,7 +47,7 @@ shasum -a 256 -c zqk_<version>_checksums.txt --ignore-missing
 cosign verify-blob \
   --certificate zqk_<version>_checksums.txt.pem \
   --signature zqk_<version>_checksums.txt.sig \
-  --certificate-identity-regexp "^https://github.com/zqk-os/zqk/\.github/workflows/release\.yml@refs/tags/v" \
+  --certificate-identity-regexp "^https://github.com/zqk-os/zqk/\.github/workflows/release\.yml@refs/(tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$|heads/main$)" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
   zqk_<version>_checksums.txt
 ```
@@ -87,7 +87,7 @@ zqk ci init
 zqk ui -w
 
 # Detect IDE/agent host, prime rules, & seat agent (add `zqk mcp install` for MCP JSON or `zqk mcp ensure` for TCP daemon)
-zqk system agent-onboard
+zqk system agent-onboard --apply
 
 # Autonomously claim and execute work
 zqk do
@@ -180,7 +180,7 @@ ZQK provides the missing infrastructure layer between your LLMs and your code:
 
 - **Git-Like Task Truth:** Goals, requirements, acceptance criteria, and backlog items are versioned, verifiable graph objects—not transient LLM prompts.
 - **Fail-Closed AST Verification Gates:** Code changes must satisfy structural AST checks and automated test suites before work units can transition to done.
-- **1-Command Host & MCP Setup:** Auto-detect Cursor, Claude Code, Cline, Windsurf, Gemini, or Ollama via `zqk system agent-onboard`, with optional `zqk mcp install` (IDE MCP JSON) and `zqk mcp ensure` (persistent TCP daemon).
+- **1-Command Host & MCP Setup:** Auto-detect Cursor, Claude Code, Cline, Windsurf, Gemini, or Ollama via `zqk system agent-onboard --apply`, with optional `zqk mcp install` (IDE MCP JSON) and `zqk mcp ensure` (persistent TCP daemon).
 - **Token-Budgeted Polyglot Search (`zqk grep` / `zgrep`):** Fast trigram-indexed and 13-language polyglot zero-CGO AST search (Go, TypeScript/JS, React, Vue.js, Python, Rust, Java, C#, C/C++, Kotlin, Swift, Ruby, PHP, Shell) with strict token budgeting (`-f compact --max-tokens 2000`, or `-f json` for structured parsing) to prevent context blowouts.
 - **Real-Time Visual Web Studio:** Interactive Gantt timelines, DAG dependency trees, and live task tracking with zero cloud dependencies (`zqk ui -w`).
 

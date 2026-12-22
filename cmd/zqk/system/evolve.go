@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -102,6 +103,7 @@ func runEvolve(cmd *cobra.Command, opts *EvolveOptions) error {
 		output, _ := grepCmd.CombinedOutput()
 
 		files := strings.Split(string(output), "\n")
+		brandingStart := len(candidates)
 		for _, file := range files {
 			f := strings.TrimSpace(file)
 			if f == "" || strings.HasPrefix(f, ".git/") || strings.HasPrefix(f, "bin/") || strings.Contains(f, filepath.Join(paths.ProjectDataDir, paths.CacheDir)) {
@@ -114,6 +116,18 @@ func runEvolve(cmd *cobra.Command, opts *EvolveOptions) error {
 				Reason:   "Legacy branding reference detected",
 			})
 		}
+		// grep returns matches in directory traversal order, which differs across
+		// filesystems. Sort branding candidates by the name shown in the output,
+		// with the location as a tie-breaker, so a selection limit chooses the
+		// same files on every platform.
+		sort.SliceStable(candidates[brandingStart:], func(i, j int) bool {
+			left := candidates[brandingStart+i]
+			right := candidates[brandingStart+j]
+			if left.Name != right.Name {
+				return left.Name < right.Name
+			}
+			return left.Location < right.Location
+		})
 	}
 
 	// 2. System Object Drift Analysis

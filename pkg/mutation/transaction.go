@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 )
 
@@ -373,15 +375,15 @@ func (e *TransactionEngine) Get(ctx context.Context, id string) (map[string]any,
 	if e == nil {
 		return nil, false
 	}
-	e.mu.RLock()
-	defer e.mu.RUnlock()
+	return concurrency.WithRLocked2(&e.mu, func() (map[string]any, bool) {
 
-	item, exists := e.store[id]
-	if !exists {
-		return nil, false
-	}
-	// Return a deep copy to prevent data races
-	return deepCopyMap(item), true
+		item, exists := e.store[id]
+		if !exists {
+			return nil, false
+		}
+		// Return a deep copy to prevent data races
+		return deepCopyMap(item), true
+	})
 }
 
 // Count returns the number of committed records in the store.
@@ -389,9 +391,9 @@ func (e *TransactionEngine) Count(ctx context.Context) int {
 	if e == nil {
 		return 0
 	}
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	return len(e.store)
+	return concurrency.WithRLocked(&e.mu, func() int {
+		return len(e.store)
+	})
 }
 
 // Seed populates an initial node in the engine store (e.g. from an external resolver for updates).
@@ -399,12 +401,12 @@ func (e *TransactionEngine) Seed(id string, data map[string]any) {
 	if e == nil {
 		return
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.store == nil {
-		e.store = make(map[string]map[string]any)
-	}
-	e.store[id] = deepCopyMap(data)
+	concurrency.DoLocked(&e.mu, func() {
+		if e.store == nil {
+			e.store = make(map[string]map[string]any)
+		}
+		e.store[id] = deepCopyMap(data)
+	})
 }
 
 // ExecuteTransaction executes a transaction against the engine with full ACID and isolation guarantees.

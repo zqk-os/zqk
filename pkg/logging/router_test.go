@@ -106,7 +106,7 @@ func TestLogRouter_FileDestination(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp file: %v", err)
 	}
-	defer fileutil.Remove(tmpFile.Name())
+	defer func() { _ = fileutil.Remove(tmpFile.Name()) }()
 	_ = tmpFile.Close()
 
 	router := NewLogRouter()

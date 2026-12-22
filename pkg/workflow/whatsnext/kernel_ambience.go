@@ -55,7 +55,7 @@ const SystemCheckCacheTTL = 30 * time.Minute
 // whats-next must not project CAP/MMORCH/align-cache ontology into agent_instruction.
 // TRACK: OPEN_CORE_PUBLIC_RELEASE_HYGIENE — stranger whats-next residual
 func studioPackStewardEnabled() bool {
-	return zqkenv.IsCommunityEdition == false &&
+	return !zqkenv.IsCommunityEdition &&
 		(zqkenv.EnableStudioPackTools().Get() == "1" || zqkenv.StudioDogfood().Get() == "1")
 }
 

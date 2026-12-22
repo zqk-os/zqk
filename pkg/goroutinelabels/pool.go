@@ -243,6 +243,16 @@ func (p *Pool) SubmitNonBlocking(ctx context.Context, fn func(context.Context) e
 // ErrPoolFull is returned when SubmitNonBlocking cannot enqueue because the pool is full.
 var ErrPoolFull = errfmt.Errorf("pool work queue full")
 
+// IsStopped reports whether Stop has been called on the pool.
+func (p *Pool) IsStopped() bool {
+	if p == nil {
+		return true
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.stopped
+}
+
 // Stop cancels the pool context, closes the work channel, waits for all workers to exit,
 // and releases the reserved budget slots. Idempotent; safe to call multiple times.
 // If the pool was never started, only the budget reservation is released.

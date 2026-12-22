@@ -2,6 +2,7 @@ package paths
 
 import (
 	"path/filepath"
+	"sync"
 
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -17,6 +18,34 @@ var discoveredFromCwd stampmemo.Table[string]
 func ResetCwdDiscovery() {
 	discoveredFromCwd.Reset()
 	domainFiles.Reset()
+	fileutil.ResetGetwdCache()
+	runCwdDiscoveryResets()
+}
+
+var (
+	cwdDiscoveryResetsMu sync.Mutex
+	cwdDiscoveryResets   []func()
+)
+
+// RegisterCwdDiscoveryReset adds a callback that ResetCwdDiscovery runs after
+// clearing its own discovery caches. Packages that cache paths derived from
+// the working directory use it to drop those paths together.
+func RegisterCwdDiscoveryReset(reset func()) {
+	if reset == nil {
+		return
+	}
+	cwdDiscoveryResetsMu.Lock()
+	cwdDiscoveryResets = append(cwdDiscoveryResets, reset)
+	cwdDiscoveryResetsMu.Unlock()
+}
+
+func runCwdDiscoveryResets() {
+	cwdDiscoveryResetsMu.Lock()
+	callbacks := append([]func(){}, cwdDiscoveryResets...)
+	cwdDiscoveryResetsMu.Unlock()
+	for _, reset := range callbacks {
+		reset()
+	}
 }
 
 // FirstExistingFromCwd walks from the working directory toward the filesystem root

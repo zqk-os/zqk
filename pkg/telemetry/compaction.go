@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/appledouble"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -27,6 +28,7 @@ func CompactOldSegments(roots []string, maxAge time.Duration) (int, error) {
 		}
 		err := filepath.Walk(root, func(path string, info fileutil.FileInfo, err error) error {
 			if err != nil || info == nil {
+				logging.LogSwallowedError(err)
 				return nil // Skip on error, keep walking
 			}
 			if !info.Mode().IsRegular() || appledouble.SkipPathInTreeWalk(path) {

@@ -1,7 +1,6 @@
 package traversal
 
 import (
-	"maps"
 	"slices"
 	"strings"
 )
@@ -24,7 +23,7 @@ func ExtractEqualityPushdown(where Expr, seedVar string) map[string]any {
 func collectEqualityPushdown(expr Expr, seedVar string, out map[string]any) {
 	switch x := expr.(type) {
 	case ComparisonExpr:
-		if x.Op != OpEq {
+		if x.Op != OpEq || x.RightRef != nil {
 			return
 		}
 		if x.Property.Variable != seedVar || x.Property.Field == "" {
@@ -91,27 +90,4 @@ func ApplyPushdownFilters(idx *GraphIndex, candidateIDs []string, filters map[st
 		}
 	}
 	return matched
-}
-
-func mergeFilters(base, extra map[string]any) map[string]any {
-	if len(base) == 0 && len(extra) == 0 {
-		return nil
-	}
-	out := maps.Clone(base)
-	if out == nil {
-		out = make(map[string]any)
-	}
-	delete(out, "")
-	for k, v := range extra {
-		if k == "" {
-			continue
-		}
-		if _, exists := out[k]; !exists {
-			out[k] = v
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
 }

@@ -1,14 +1,12 @@
 package community
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
-	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -16,13 +14,13 @@ import (
 // defines the Developer Certificate of Origin (DCO) requirement, and specifies sign-off rules
 // (CRIT-1789705709989743000-87aa81ca).
 func TestContributingDCO_FunctionalAcceptance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	contributingPath := filepath.Join(root, "CONTRIBUTING.md")
 	if !fileutil.Exists(contributingPath) {
 		t.Fatalf("CONTRIBUTING.md missing at %s", contributingPath)
 	}
 
-	contentBytes, err := os.ReadFile(contributingPath)
+	contentBytes, err := fileutil.ReadFile(contributingPath)
 	if err != nil {
 		t.Fatalf("failed to read CONTRIBUTING.md: %v", err)
 	}
@@ -76,7 +74,7 @@ func TestContributingDCO_BoundaryAndErrorHandling(t *testing.T) {
 // TestContributingDCO_IntegrationAndConformance verifies that scripts/install-git-hooks.sh
 // installs the pre-commit hook into a test git repository (CRIT-1789705709989745000-3f87bc71).
 func TestContributingDCO_IntegrationAndConformance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "install-git-hooks.sh")
 	if !fileutil.Exists(scriptPath) {
 		t.Skipf("scripts/install-git-hooks.sh missing at %s (studio-only artifact)", scriptPath)

@@ -111,9 +111,8 @@ func registerCommands() {
 
 	// Ensure field registry is loaded before adding object command so dynamic kind commands
 	// are available (e.g. when ZQK_TEST_ROOT was set by test before NewRootCommand()).
-	if reg := objects.GetGlobalFieldRegistry(); reg != nil {
-		// _ = reg.LoadFields() // PERF: Deferred to RegisterDynamicKindCommands
-	}
+	// _ = reg.LoadFields() // PERF: Deferred to RegisterDynamicKindCommands
+	objects.GetGlobalFieldRegistry()
 	// Object operations group (CRUD, query, and management)
 	objCmd := object.NewObjectCmd()
 	object.RegisterDynamicKindCommands(objCmd)
@@ -586,10 +585,7 @@ func registerCommands() {
 	rootCmd.AddCommand(llmCmdInst)
 
 	// Only available in zqk-admin binary
-	isAdminBinary := false
-	if len(os.Args) > 0 && (strings.HasSuffix(os.Args[0], "zqk-admin") || strings.HasSuffix(os.Args[0], "zqk-admin.exe")) {
-		isAdminBinary = true
-	}
+	isAdminBinary := len(os.Args) > 0 && (strings.HasSuffix(os.Args[0], "zqk-admin") || strings.HasSuffix(os.Args[0], "zqk-admin.exe"))
 
 	if isAdminBinary {
 		rootCmd.AddCommand(ambientCmdInst)

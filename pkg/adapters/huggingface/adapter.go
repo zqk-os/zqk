@@ -3,11 +3,11 @@
 package huggingface
 
 import (
-	"net/url"
 	"os"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/llm"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const (
@@ -115,12 +115,8 @@ func ResolveHFToken() string {
 }
 
 func isHuggingFaceCloudURL(baseURL string) bool {
-	trimmed := strings.TrimSpace(baseURL)
-	if trimmed == "" {
-		return false
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil || u.Host == "" {
+	u, ok := strutil.ParseTrimmedURL(baseURL)
+	if !ok || u.Host == "" {
 		return false
 	}
 	if !strings.EqualFold(u.Scheme, "https") {
@@ -131,12 +127,5 @@ func isHuggingFaceCloudURL(baseURL string) bool {
 }
 
 func ensureV1Path(raw string) string {
-	u := strings.TrimRight(strings.TrimSpace(raw), "/")
-	if u == "" {
-		return u
-	}
-	if strings.HasSuffix(u, "/v1") || strings.Contains(u, "/v1/") {
-		return u
-	}
-	return u + "/v1"
+	return strutil.EnsureV1Suffix(raw)
 }

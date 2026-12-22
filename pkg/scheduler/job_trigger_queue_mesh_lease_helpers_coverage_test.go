@@ -2,7 +2,7 @@ package scheduler
 
 import (
 	"context"
-	"os"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"testing"
 	"time"
@@ -233,14 +233,14 @@ func TestExtended_MeshLeaseAndRunWrapper_Helpers(t *testing.T) {
 
 	// copyStreamFilesToRedirectTarget
 	logDir := JobLogDir(tmpDir, "SCH-job-redirect")
-	_ = os.MkdirAll(logDir, 0755)
+	_ = fileutil.MkdirAll(logDir, 0755)
 	stem := JobLogFileStem("SCH-job-redirect")
-	_ = os.WriteFile(filepath.Join(logDir, stem+".stdout"), []byte("standard output"), 0644)
-	_ = os.WriteFile(filepath.Join(logDir, stem+".stderr"), []byte("standard error"), 0644)
+	_ = fileutil.WriteFile(filepath.Join(logDir, stem+".stdout"), []byte("standard output"), 0644)
+	_ = fileutil.WriteFile(filepath.Join(logDir, stem+".stderr"), []byte("standard error"), 0644)
 	targetPath := filepath.Join(tmpDir, "combined.log")
 
 	copyStreamFilesToRedirectTarget(tmpDir, logDir, "SCH-job-redirect", targetPath)
-	content, err := os.ReadFile(targetPath)
+	content, err := fileutil.ReadFile(targetPath)
 	if err != nil || len(content) == 0 {
 		t.Errorf("expected combined redirect file written: err=%v, len=%d", err, len(content))
 	}

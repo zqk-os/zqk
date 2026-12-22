@@ -19,7 +19,7 @@ type ReleaseNoteEntry struct {
 // GenerateChangelog synthesizes a markdown changelog from a slice of commits.
 func GenerateChangelog(version string, date time.Time, entries []ReleaseNoteEntry) string {
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("## [%s] - %s\n\n", version, zqktime.FormatLayoutUTC(date, zqktime.LayoutDate)))
+	fmt.Fprintf(&sb, "## [%s] - %s\n\n", version, zqktime.FormatLayoutUTC(date, zqktime.LayoutDate))
 
 	features := []ReleaseNoteEntry{}
 	fixes := []ReleaseNoteEntry{}
@@ -40,9 +40,9 @@ func GenerateChangelog(version string, date time.Time, entries []ReleaseNoteEntr
 		sb.WriteString("### Features\n\n")
 		for _, f := range features {
 			if f.Scope != "" {
-				sb.WriteString(fmt.Sprintf("- **%s**: %s (%s)\n", f.Scope, f.Message, f.Commit))
+				fmt.Fprintf(&sb, "- **%s**: %s (%s)\n", f.Scope, f.Message, f.Commit)
 			} else {
-				sb.WriteString(fmt.Sprintf("- %s (%s)\n", f.Message, f.Commit))
+				fmt.Fprintf(&sb, "- %s (%s)\n", f.Message, f.Commit)
 			}
 		}
 		sb.WriteString("\n")
@@ -52,9 +52,9 @@ func GenerateChangelog(version string, date time.Time, entries []ReleaseNoteEntr
 		sb.WriteString("### Bug Fixes\n\n")
 		for _, f := range fixes {
 			if f.Scope != "" {
-				sb.WriteString(fmt.Sprintf("- **%s**: %s (%s)\n", f.Scope, f.Message, f.Commit))
+				fmt.Fprintf(&sb, "- **%s**: %s (%s)\n", f.Scope, f.Message, f.Commit)
 			} else {
-				sb.WriteString(fmt.Sprintf("- %s (%s)\n", f.Message, f.Commit))
+				fmt.Fprintf(&sb, "- %s (%s)\n", f.Message, f.Commit)
 			}
 		}
 		sb.WriteString("\n")
@@ -64,9 +64,9 @@ func GenerateChangelog(version string, date time.Time, entries []ReleaseNoteEntr
 		sb.WriteString("### Maintenance & Chores\n\n")
 		for _, c := range chores {
 			if c.Scope != "" {
-				sb.WriteString(fmt.Sprintf("- **%s**: %s (%s)\n", c.Scope, c.Message, c.Commit))
+				fmt.Fprintf(&sb, "- **%s**: %s (%s)\n", c.Scope, c.Message, c.Commit)
 			} else {
-				sb.WriteString(fmt.Sprintf("- %s (%s)\n", c.Message, c.Commit))
+				fmt.Fprintf(&sb, "- %s (%s)\n", c.Message, c.Commit)
 			}
 		}
 		sb.WriteString("\n")

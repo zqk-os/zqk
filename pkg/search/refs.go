@@ -227,14 +227,7 @@ func sortRefMatches(matches []Match) {
 		if aDef != bDef {
 			return aDef
 		}
-		pa, pb := normalizeMatchPath(a.File), normalizeMatchPath(b.File)
-		if pa != pb {
-			return pa < pb
-		}
-		if a.Line != b.Line {
-			return a.Line < b.Line
-		}
-		return a.Column < b.Column
+		return compareMatchLocation(a, b) < 0
 	})
 }
 
@@ -343,12 +336,12 @@ func computeBraceDeclEndLines(lines [][]byte, decls []Match) {
 func leadingIndentWidth(line []byte) int {
 	width := 0
 	for _, b := range line {
-		if b == ' ' {
+		switch b {
+		case ' ':
 			width++
-		} else if b == '\t' {
+		case '\t':
 			width += 4
-		} else {
-			break
+		default:
 		}
 	}
 	return width

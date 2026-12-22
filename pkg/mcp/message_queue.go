@@ -175,9 +175,13 @@ func (q *MessageQueue) Enqueue(data []byte, format *MessageFormat, priority stri
 			q.updateMetrics()
 			return false
 		}
-		// Block until space is available
-		q.queue <- msg
-		return true
+		// Block until space is available or the queue stops.
+		select {
+		case q.queue <- msg:
+			return true
+		case <-q.ctx.Done():
+			return false
+		}
 	}
 }
 
@@ -231,10 +235,8 @@ func (q *MessageQueue) writerLoop() {
 				// Double flushing is redundant and could potentially cause timing issues
 				// The flush in transport.WriteMessage ensures each message is sent atomically
 				// Only flush if using periodic flush interval (for batching)
-				if q.config.FlushInterval > 0 {
-					// Periodic flush will be handled by flushTickerC case
-					// No need to flush here
-				}
+				// Periodic flush will be handled by flushTickerC case
+				// No need to flush here
 
 				// Update metrics
 				q.updateMetrics()

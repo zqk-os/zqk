@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -107,7 +109,7 @@ func NewAuditorSigner(keyPath string) (*AuditorSigner, error) {
 		if data, err := fileutil.ReadFile(keyPath); err == nil {
 			block, rest := pem.Decode(data)
 			if len(rest) > 0 {
-				logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf("Warning: trailing data in QA key file %s\n", keyPath), nil).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf("Warning: trailing data in QA key file %s\n", keyPath), nil).Log()
 			}
 			if block != nil && block.Type == "EC PRIVATE KEY" {
 				priv, err := x509.ParseECPrivateKey(block.Bytes)
@@ -126,15 +128,15 @@ func NewAuditorSigner(keyPath string) (*AuditorSigner, error) {
 	// Save new key if path provided
 	if keyPath != "" {
 		if err := fileutil.MkdirAll(filepath.Dir(keyPath), paths.DirPerm700); err != nil {
-			logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf("failed to create directory for QA key: %v\n", err), nil).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf("failed to create directory for QA key: %v\n", err), nil).Log()
 		}
 		der, err := x509.MarshalECPrivateKey(priv)
 		if err != nil {
-			logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf("failed to marshal EC private key: %v\n", err), nil).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf("failed to marshal EC private key: %v\n", err), nil).Log()
 		} else {
 			block := &pem.Block{Type: "EC PRIVATE KEY", Bytes: der}
 			if err := fileutil.WriteSecureFile(keyPath, pem.EncodeToMemory(block)); err != nil {
-				logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf("failed to write QA key file: %v\n", err), nil).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf("failed to write QA key file: %v\n", err), nil).Log()
 			}
 		}
 	}
@@ -157,11 +159,15 @@ func (s *AuditorSigner) Sign(data []byte) (string, error) {
 
 // PublicKey returns the hex-encoded public key.
 func (s *AuditorSigner) PublicKey() string {
-	if s == nil || s.privateKey == nil || s.privateKey.PublicKey.X == nil || s.privateKey.PublicKey.Y == nil {
+	if s == nil || s.privateKey == nil {
 		return ""
 	}
 	pub := s.privateKey.PublicKey
-	return fmt.Sprintf("%064x%064x", pub.X, pub.Y)
+	encoded, ok := ecdsaPublicKeyCoordinatesHex(&pub)
+	if !ok {
+		return ""
+	}
+	return encoded
 }
 
 // PrivateKey returns the underlying ECDSA private key.
@@ -194,10 +200,11 @@ func GetAuditorPublicKeyHex(keyPath string) (string, error) {
 			if ecPub.Curve != elliptic.P256() {
 				return "", fmt.Errorf("auditor public key must use P-256 curve")
 			}
-			if ecPub.X == nil || ecPub.Y == nil {
+			encoded, ok := ecdsaPublicKeyCoordinatesHex(ecPub)
+			if !ok {
 				return "", fmt.Errorf("auditor public key has nil coordinates")
 			}
-			return fmt.Sprintf("%064x%064x", ecPub.X, ecPub.Y), nil
+			return encoded, nil
 		}
 		return "", fmt.Errorf("auditor public key is not ECDSA")
 	}
@@ -210,7 +217,11 @@ func GetAuditorPublicKeyHex(keyPath string) (string, error) {
 			return "", fmt.Errorf("auditor private key must use P-256 curve")
 		}
 		pub := priv.PublicKey
-		return fmt.Sprintf("%064x%064x", pub.X, pub.Y), nil
+		encoded, ok := ecdsaPublicKeyCoordinatesHex(&pub)
+		if !ok {
+			return "", fmt.Errorf("auditor public key has nil coordinates")
+		}
+		return encoded, nil
 	}
 	return "", fmt.Errorf("unsupported PEM block type: %s", block.Type)
 }
@@ -275,4 +286,17 @@ func VerifyQAReportSignature(report QAReport, trustedPubHex string) error {
 		return fmt.Errorf("cryptographic signature verification failed for %s", report.ItemID)
 	}
 	return nil
+}
+
+// ecdsaPublicKeyCoordinatesHex encodes an ECDSA public key as lowercase hex of X followed by Y.
+// The encoding uses the uncompressed SEC 1 representation, whose coordinates are padded to the curve size.
+func ecdsaPublicKeyCoordinatesHex(pub *ecdsa.PublicKey) (string, bool) {
+	if pub == nil {
+		return "", false
+	}
+	encoded, err := pub.Bytes()
+	if err != nil || len(encoded) < 1 || encoded[0] != 0x04 || (len(encoded)-1)%2 != 0 {
+		return "", false
+	}
+	return hex.EncodeToString(encoded[1:]), true
 }

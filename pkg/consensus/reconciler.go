@@ -61,16 +61,8 @@ func (p *ForkProposal) Clone() *ForkProposal {
 	if p == nil {
 		return nil
 	}
-	var payloadCopy []byte
-	if p.Payload != nil {
-		payloadCopy = make([]byte, len(p.Payload))
-		copy(payloadCopy, p.Payload)
-	}
-	var votersCopy []string
-	if p.Voters != nil {
-		votersCopy = make([]string, len(p.Voters))
-		copy(votersCopy, p.Voters)
-	}
+	payloadCopy := strutil.CloneBytes(p.Payload)
+	votersCopy := strutil.CloneStrings(p.Voters)
 	return &ForkProposal{
 		ClusterID: p.ClusterID,
 		StateHash: p.StateHash,

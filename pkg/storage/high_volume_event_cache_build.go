@@ -57,7 +57,8 @@ func (c *HighVolumeEventCache) BuildCache(ctx stdcontext.Context, projectRoot st
 					return st, nil
 				}).
 				AddStage(pipeline.StageCommit, func(pctx *pipeline.Context, payload any) (any, error) {
-					if st.buildErr != nil {
+					if buildErr := st.buildErr; buildErr != nil {
+						logging.LogSwallowedError(buildErr)
 						return st, nil
 					}
 
@@ -85,10 +86,12 @@ func (c *HighVolumeEventCache) BuildCache(ctx stdcontext.Context, projectRoot st
 					return st, nil
 				}).
 				AddStage(pipeline.StageFinalize, func(pctx *pipeline.Context, payload any) (any, error) {
-					if st.buildErr != nil {
+					if buildErr := st.buildErr; buildErr != nil {
+						logging.LogSwallowedError(buildErr)
 						return st, nil
 					}
-					if st.swapErr != nil {
+					if swapErr := st.swapErr; swapErr != nil {
+						logging.LogSwallowedError(swapErr)
 						return st, nil
 					}
 

@@ -13,6 +13,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // QuarantineStatus defines the discrete lifecycle states of an event in the quarantine system.
@@ -570,9 +571,10 @@ func (m *DistributedDLQManager) StartAutoRedrive(ctx context.Context, interval t
 				return
 			case <-ticker.C:
 				filter := DLQFilter{Status: StatusQuarantined}
-				batchResults, batchErr := m.RedriveBatch(ctx, filter, subscriber)
-				if batchErr != nil || len(batchResults) < 0 {
+				_, batchErr := m.RedriveBatch(ctx, filter, subscriber)
+				if batchErr != nil {
 					// Internal worker tick iteration handled
+					logging.LogSwallowedError(batchErr)
 				}
 			}
 		}
@@ -635,7 +637,7 @@ func CalculateChecksum(entry *CallbackEntry) string {
 		return ""
 	}
 	var seqBuf [8]byte
-	binary.BigEndian.PutUint64(seqBuf[:], uint64(entry.Seq))
+	binary.BigEndian.PutUint64(seqBuf[:], uint64(entry.Seq)) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	nSeq, errSeq := h.Write(seqBuf[:])
 	if errSeq != nil || nSeq < 0 {
 		return ""

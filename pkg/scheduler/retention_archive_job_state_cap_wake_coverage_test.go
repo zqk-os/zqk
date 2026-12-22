@@ -2,7 +2,7 @@ package scheduler
 
 import (
 	"context"
-	"os"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"testing"
 	"time"
@@ -67,10 +67,10 @@ func TestExtended_JobStateRegistry_CleanupAndMigrate(t *testing.T) {
 
 	// Create test state files in job directory
 	jobDir := filepath.Join(reg.stateDir, "sc", "SCH-test-cleanup")
-	_ = os.MkdirAll(jobDir, 0755)
+	_ = fileutil.MkdirAll(jobDir, 0755)
 
 	oldStateFile := filepath.Join(jobDir, "exec-old.yaml")
-	_ = os.WriteFile(oldStateFile, []byte("state: completed\nexecution_id: exec-old\ncompleted_at: 2020-01-01T00:00:00Z\n"), 0644)
+	_ = fileutil.WriteFile(oldStateFile, []byte("state: completed\nexecution_id: exec-old\ncompleted_at: 2020-01-01T00:00:00Z\n"), 0644)
 
 	stats := &stateRetentionCleanupStats{}
 	reg.maybeRemoveExpiredStateFile(oldStateFile, time.Now().Add(1*time.Hour), stats)
@@ -82,8 +82,8 @@ func TestExtended_JobStateRegistry_CleanupAndMigrate(t *testing.T) {
 
 	// Migrate unbucketed dirs
 	unbucketedDir := filepath.Join(reg.stateDir, "SCH-unbucketed")
-	_ = os.MkdirAll(unbucketedDir, 0755)
-	_ = os.WriteFile(filepath.Join(unbucketedDir, "state.yaml"), []byte("state: running\njob_id: SCH-unbucketed\n"), 0644)
+	_ = fileutil.MkdirAll(unbucketedDir, 0755)
+	_ = fileutil.WriteFile(filepath.Join(unbucketedDir, "state.yaml"), []byte("state: running\njob_id: SCH-unbucketed\n"), 0644)
 	moved, err := reg.MigrateUnbucketedJobStateDirsBestEffort()
 	if err != nil {
 		t.Errorf("MigrateUnbucketedJobStateDirsBestEffort failed: %v", err)

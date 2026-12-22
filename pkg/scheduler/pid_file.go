@@ -646,6 +646,7 @@ func IsSchedulerAlive(projectRoot string) (bool, time.Time, error) {
 	}
 	if err != nil {
 		// Keep-alive file doesn't exist or can't be read
+		logging.LogSwallowedError(err)
 		return false, time.Time{}, nil
 	}
 

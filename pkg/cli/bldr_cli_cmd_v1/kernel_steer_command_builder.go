@@ -7,7 +7,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 )
 
-// NewKernelSteerCommandBuilder creates a new kernel natural-language steer command
+// NewKernelSteerCommandBuilder creates a new kernel_steer command
 func NewKernelSteerCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("steer")
 	builder.WithShort("Natural language steering metabolizer and operator feed router")

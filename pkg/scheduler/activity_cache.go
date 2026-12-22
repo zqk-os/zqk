@@ -90,7 +90,13 @@ func GetGlobalActivityCache() ActivityCacheInterface {
 
 // GetMetadata returns the cache metadata
 func (c *ActivityCache) GetMetadata() *ActivityCacheMetadata {
-	return c.metadata
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.metadata == nil {
+		return nil
+	}
+	copied := *c.metadata
+	return &copied
 }
 
 // Stop stops the activity cache writer goroutine (cleanup on scheduler shutdown).
@@ -232,7 +238,8 @@ func (c *ActivityCache) LoadCache(projectRoot string) error {
 // SaveCache saves the cache to disk asynchronously via a single writer goroutine.
 // Non-blocking: sends save request to channel; writer does I/O sequentially to avoid thread explosion.
 func (c *ActivityCache) SaveCache(projectRoot string) error {
-	if c.writerCtx.Err() != nil {
+	if err := c.writerCtx.Err(); err != nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 

@@ -122,7 +122,9 @@ func TestExtended_RunWrapperRetry_Detailed(t *testing.T) {
 	// 3. runWrapperCollectTestFailuresFromOutput
 	buf := bytes.NewBuffer(nil)
 	sw := newStreamingOutputWriter(buf, 1024)
-	sw.Write([]byte("--- FAIL: TestFoo (0.01s)\nFAIL\n"))
+	if _, err := sw.Write([]byte("--- FAIL: TestFoo (0.01s)\nFAIL\n")); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	fails, summary := h.runWrapperCollectTestFailuresFromOutput(job, false, sw, sw, "")
 	t.Logf("Collected test failures: %+v, summary: %+v", fails, summary)
 

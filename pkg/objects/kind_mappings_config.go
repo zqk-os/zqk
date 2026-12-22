@@ -387,6 +387,21 @@ func (c *KindMappingsConfig) ShouldSkipSpec(specName string) bool {
 	return false
 }
 
+// ExplicitDirectoryFromKind returns the directory declared for kind in the
+// kind-to-directory configuration. The second result is false when the kind has
+// no explicit entry, which distinguishes a declared directory from an inferred one.
+// A declared directory may have the same name as its kind, as qa_success does.
+func (c *KindMappingsConfig) ExplicitDirectoryFromKind(kind string) (string, bool) {
+	backendConfig := c.getBackendConfig()
+	if dir, ok := backendConfig.KindToDirectory[kind]; ok && dir != emptyValue {
+		return dir, true
+	}
+	if dir, ok := c.KindToDirectory[kind]; ok && dir != emptyValue {
+		return dir, true
+	}
+	return "", false
+}
+
 // GetDirectoryFromKind returns the directory name for a kind using config
 func (c *KindMappingsConfig) GetDirectoryFromKind(kind string) string {
 	metrics := GetKindMappingsMetrics()
@@ -475,9 +490,7 @@ func (c *KindMappingsConfig) inferDirectoryFromKind(kind string) string {
 
 	for _, rule := range patterns {
 		// Skip rules with conditions that aren't met
-		if rule.Condition == conditionNoExplicit {
-			// Only apply if no explicit mapping exists (already checked above)
-		}
+		// Only apply if no explicit mapping exists (already checked above)
 
 		re, err := getCachedRegexp(rule.Pattern)
 		if err != nil {

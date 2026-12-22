@@ -111,14 +111,22 @@ func TestEnsureTestRootBrandSettingsFiles(t *testing.T) {
 	tempDir := t.TempDir()
 
 	// 1. Mismatched test root -> no-op returns nil
-	zqkenv.TestRoot().Set("/some/other/path")
+	if err := zqkenv.TestRoot().Set("/some/other/path"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	if err := EnsureTestRootBrandSettingsFiles(tempDir); err != nil {
 		t.Fatalf("unexpected error on mismatched test root: %v", err)
 	}
 
 	// 2. Matched test root -> creates config/zqk-test.yaml
-	zqkenv.TestRoot().Set(tempDir)
-	defer zqkenv.TestRoot().Set("")
+	if err := zqkenv.TestRoot().Set(tempDir); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	defer func() {
+		if err := zqkenv.TestRoot().Set(""); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := EnsureTestRootBrandSettingsFiles(tempDir); err != nil {
 		t.Fatalf("EnsureTestRootBrandSettingsFiles failed: %v", err)

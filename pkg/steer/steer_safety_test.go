@@ -5,16 +5,20 @@
 package steer
 
 import (
+	"context"
 	"slices"
 	"testing"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestMetabolizer_NilReceiverGuards(t *testing.T) {
 	var m *Metabolizer
-	if _, err := m.Metabolize(nil, "boost security"); err == nil {
+	if _, err := m.Metabolize(nilContext, "boost security"); err == nil {
 		t.Fatal("expected error from nil Metabolizer.Metabolize")
 	}
-	if _, err := m.Reset(nil); err == nil {
+	if _, err := m.Reset(nilContext); err == nil {
 		t.Fatal("expected error from nil Metabolizer.Reset")
 	}
 	if _, err := m.LoadState(); err == nil {

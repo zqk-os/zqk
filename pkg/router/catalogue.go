@@ -8,6 +8,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+	"github.com/zqk-os/zqk/pkg/strutil"
+
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -252,11 +255,11 @@ func (c *Catalogue) Rules() []CapabilityRule {
 	if c == nil {
 		return nil
 	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	out := make([]CapabilityRule, len(c.rules))
-	copy(out, c.rules)
-	return out
+	return concurrency.WithRLocked(&c.mu, func() []CapabilityRule {
+		out := make([]CapabilityRule, len(c.rules))
+		copy(out, c.rules)
+		return out
+	})
 }
 
 // RuleByID looks up a CapabilityRule by its identifier.
@@ -690,28 +693,26 @@ func isNativeZQKCommand(exe string) bool {
 }
 
 func hasUnquotedPipe(cmdLine string) bool {
-	inSingle := false
-	inDouble := false
-	escaped := false
+	scan := &strutil.CommandLineScanner{}
 	for i := 0; i < len(cmdLine); i++ {
 		c := cmdLine[i]
-		if escaped {
-			escaped = false
+		if scan.Escaped {
+			scan.Escaped = false
 			continue
 		}
-		if c == '\\' && !inSingle {
-			escaped = true
+		if c == '\\' && !scan.InSingleQuote {
+			scan.Escaped = true
 			continue
 		}
-		if c == '\'' && !inDouble {
-			inSingle = !inSingle
+		if c == '\'' && !scan.InDoubleQuote {
+			scan.InSingleQuote = !scan.InSingleQuote
 			continue
 		}
-		if c == '"' && !inSingle {
-			inDouble = !inDouble
+		if c == '"' && !scan.InSingleQuote {
+			scan.InDoubleQuote = !scan.InDoubleQuote
 			continue
 		}
-		if c == '|' && !inSingle && !inDouble {
+		if c == '|' && !scan.InSingleQuote && !scan.InDoubleQuote {
 			if i+1 < len(cmdLine) && cmdLine[i+1] == '|' {
 				i++
 				continue
@@ -723,50 +724,45 @@ func hasUnquotedPipe(cmdLine string) bool {
 }
 
 func tokenizeCommandLine(cmdLine string) []string {
-	var tokens []string
-	var cur strings.Builder
-	inSingle := false
-	inDouble := false
-	escaped := false
-	inToken := false
+	scan := &strutil.CommandLineScanner{}
 
 	for i := 0; i < len(cmdLine); i++ {
 		c := cmdLine[i]
-		if escaped {
-			cur.WriteByte(c)
-			escaped = false
-			inToken = true
+		if scan.Escaped {
+			scan.Current.WriteByte(c)
+			scan.Escaped = false
+			scan.InToken = true
 			continue
 		}
-		if c == '\\' && !inSingle {
-			escaped = true
+		if c == '\\' && !scan.InSingleQuote {
+			scan.Escaped = true
 			continue
 		}
-		if c == '\'' && !inDouble {
-			inSingle = !inSingle
-			inToken = true
+		if c == '\'' && !scan.InDoubleQuote {
+			scan.InSingleQuote = !scan.InSingleQuote
+			scan.InToken = true
 			continue
 		}
-		if c == '"' && !inSingle {
-			inDouble = !inDouble
-			inToken = true
+		if c == '"' && !scan.InSingleQuote {
+			scan.InDoubleQuote = !scan.InDoubleQuote
+			scan.InToken = true
 			continue
 		}
-		if (c == ' ' || c == '\t' || c == '\n') && !inSingle && !inDouble {
-			if inToken {
-				tokens = append(tokens, cur.String())
-				cur.Reset()
-				inToken = false
+		if (c == ' ' || c == '\t' || c == '\n') && !scan.InSingleQuote && !scan.InDoubleQuote {
+			if scan.InToken {
+				scan.Tokens = append(scan.Tokens, scan.Current.String())
+				scan.Current.Reset()
+				scan.InToken = false
 			}
 			continue
 		}
-		cur.WriteByte(c)
-		inToken = true
+		scan.Current.WriteByte(c)
+		scan.InToken = true
 	}
-	if inToken {
-		tokens = append(tokens, cur.String())
+	if scan.InToken {
+		scan.Tokens = append(scan.Tokens, scan.Current.String())
 	}
-	return tokens
+	return scan.Tokens
 }
 
 func extractCommandExecutable(tokens []string) (string, int) {

@@ -86,6 +86,38 @@ if [ "$CURRENT_BRANCH" != "main" ] && [ "$CURRENT_BRANCH" != "master" ]; then
 	fi
 fi
 
+# 0c. Designated Agent Git Identity Gate (#2767)
+# Refuse commits from an agent session authored under a non-agent identity.
+if [ -n "${ZQK_AGENT_ID:-}" ] || [ -n "${ZQK_HOST_SESSION_ID:-}" ] || [ -n "${ZQK_PARENT_SESSION_ID:-}" ]; then
+	WHOAMI_JSON="$("$ZQK_BIN" auth whoami -f json 2>/dev/null || true)"
+	if [ -n "$WHOAMI_JSON" ]; then
+		EXPECTED_EMAIL="$(printf '%s' "$WHOAMI_JSON" | sed -n 's/.*"git_author_email"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+		EXPECTED_NAME="$(printf '%s' "$WHOAMI_JSON" | sed -n 's/.*"git_author_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+		AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-$(git config user.email 2>/dev/null || echo "")}"
+		if [ -n "$EXPECTED_EMAIL" ]; then
+			ALLOWED_MATCH="0"
+			if [ "$AUTHOR_EMAIL" = "$EXPECTED_EMAIL" ]; then
+				ALLOWED_MATCH="1"
+			elif printf '%s' "$WHOAMI_JSON" | grep -F "\"$AUTHOR_EMAIL\"" >/dev/null 2>&1; then
+				ALLOWED_MATCH="1"
+			fi
+			if [ "$ALLOWED_MATCH" != "1" ]; then
+				echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
+				echo "❌ [ZQK PRE-COMMIT] AGENT GIT IDENTITY VIOLATION (#2767)" >&2
+				echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
+				echo "Commit from an agent session cannot be authored under non-agent identity: '$AUTHOR_EMAIL'" >&2
+				echo "Expected agent git identity: ${EXPECTED_NAME:-ZQK Agent} <$EXPECTED_EMAIL>" >&2
+				echo "" >&2
+				echo "Remediation:" >&2
+				echo "  Set GIT_AUTHOR_NAME=\"${EXPECTED_NAME:-ZQK Agent}\" GIT_AUTHOR_EMAIL=\"$EXPECTED_EMAIL\"" >&2
+				echo "  or configure agent_identity in .zqk/project.yaml." >&2
+				echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
+				exit 1
+			fi
+		fi
+	fi
+fi
+
 # 1. CAS Membrane Integrity Gate (Prevent hand-editing of files past the CAS membrane)
 # Any staged file under .zqk/process/**/*.yaml must:
 # a) Have its filename match sha256 of its staged content (CAS content-addressable hash invariant)
@@ -372,7 +404,3 @@ if [ -f "$REPO_ROOT/cmd/zqk-vet/main.go" ]; then
 		fi
 	fi
 fi
-
-
-
-

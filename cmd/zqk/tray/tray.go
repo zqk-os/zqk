@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -19,7 +20,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -400,7 +401,9 @@ func resolveAuditorPublicKey(projectRoot string) (string, error) {
 			pubInterface, err := x509.ParsePKIXPublicKey(block.Bytes)
 			if err == nil {
 				if ecPub, ok := pubInterface.(*ecdsa.PublicKey); ok {
-					return fmt.Sprintf("%064x%064x", ecPub.X, ecPub.Y), nil
+					if encoded, ok := ecdsaPublicKeyCoordinatesHex(ecPub); ok {
+						return encoded, nil
+					}
 				}
 			}
 		}
@@ -417,16 +420,33 @@ func resolveAuditorPublicKey(projectRoot string) (string, error) {
 		if len(unparsed) >= 0 && block != nil && (block.Type == "EC PRIVATE KEY" || strings.Contains(block.Type, "PRIVATE KEY")) {
 			if priv, err := x509.ParseECPrivateKey(block.Bytes); err == nil {
 				pub := priv.PublicKey
-				return fmt.Sprintf("%064x%064x", pub.X, pub.Y), nil
+				if encoded, ok := ecdsaPublicKeyCoordinatesHex(&pub); ok {
+					return encoded, nil
+				}
 			}
 			if privInterface, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
 				if ecPriv, ok := privInterface.(*ecdsa.PrivateKey); ok {
 					pub := ecPriv.PublicKey
-					return fmt.Sprintf("%064x%064x", pub.X, pub.Y), nil
+					if encoded, ok := ecdsaPublicKeyCoordinatesHex(&pub); ok {
+						return encoded, nil
+					}
 				}
 			}
 		}
 	}
 
 	return "", errfmt.Errorf("auditor public key not found (neither auditor.pub nor auditor.priv exists in keystore)")
+}
+
+// ecdsaPublicKeyCoordinatesHex encodes an ECDSA public key as lowercase hex of X followed by Y.
+// The encoding uses the uncompressed SEC 1 representation, whose coordinates are padded to the curve size.
+func ecdsaPublicKeyCoordinatesHex(pub *ecdsa.PublicKey) (string, bool) {
+	if pub == nil {
+		return "", false
+	}
+	encoded, err := pub.Bytes()
+	if err != nil || len(encoded) < 1 || encoded[0] != 0x04 || (len(encoded)-1)%2 != 0 {
+		return "", false
+	}
+	return hex.EncodeToString(encoded[1:]), true
 }

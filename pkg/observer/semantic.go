@@ -3,6 +3,7 @@ package observer
 import (
 	"context"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -47,7 +48,7 @@ func (se *SemanticEnhancer) Enhance(ctx context.Context, result *ExtractResult) 
 	}
 
 	process.TouchMeaningfulActivity()
-	logger := logging.GetLogger()
+	logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 	includeTests := zqkenv.ObserverIncludeTests().BoolOrDefault(false)
 
 	// Filter eligible entities first to know total count

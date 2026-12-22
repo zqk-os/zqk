@@ -3,7 +3,6 @@ package callback
 import (
 	"context"
 	"errors"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -73,8 +72,6 @@ type ResilientSubscriber struct {
 	dropped  atomic.Int64
 	total    atomic.Int64
 	failures atomic.Int64
-
-	mu sync.RWMutex
 }
 
 // NewResilientSubscriber constructs a protected subscriber wrapper.

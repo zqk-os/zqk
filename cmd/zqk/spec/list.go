@@ -5,13 +5,11 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 	internal "github.com/zqk-os/zqk/pkg/zqkcli"
 )
-
-const emptyValue = ""
 
 // NewSpecListCmd creates the "spec list" subcommand.
 func NewSpecListCmd() *cobra.Command {

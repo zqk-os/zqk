@@ -2,11 +2,12 @@ package opencore
 
 import (
 	"fmt"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"io/fs"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // PayloadOptions configures the payload check scan.
@@ -36,7 +37,7 @@ type PayloadReport struct {
 var sensitivePattern = regexp.MustCompile("(?i)(api[_-]?key|secret|password|token)\\s*[=:]\\s*[\"']?[A-Za-z0-9+/=_-]{8,}")
 
 // binaryMarker checks if content contains typical ELF/Mach-O/PE magic bytes at start.
-var binaryMarker = regexp.MustCompile("^\\x7fELF|^MZ|^\\xfe\\xed\\xfa\\xce|^\\xca\\xfe\\xba\\xbe")
+var binaryMarker = regexp.MustCompile(`^\x7fELF|^MZ|^\xfe\xed\xfa\xce|^\xca\xfe\xba\xbe`)
 
 // PayloadCheck scans a directory tree for release-payload concerns:
 // - Sensitive credentials (API keys, secrets, passwords)

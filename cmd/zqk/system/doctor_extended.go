@@ -9,6 +9,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/agentfeed/bridge"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const (
@@ -111,17 +112,5 @@ func checkDoctorFeed(_ context.Context, projectRoot string) DoctorCheck {
 }
 
 func dedupeDoctorStrings(items []string) []string {
-	if len(items) <= 1 {
-		return items
-	}
-	seen := make(map[string]struct{}, len(items))
-	out := make([]string, 0, len(items))
-	for _, item := range items {
-		if _, ok := seen[item]; ok {
-			continue
-		}
-		seen[item] = struct{}{}
-		out = append(out, item)
-	}
-	return out
+	return strutil.DedupeStrings(items)
 }

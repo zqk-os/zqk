@@ -305,6 +305,7 @@ func (or *OntologyRegistry) ValidateSemanticType(value any, semanticType string)
 	mapping, err := or.GetMapping(semanticType)
 	if err != nil {
 		// Unknown semantic type - permissive (backward compatibility)
+		logging.LogSwallowedError(err)
 		return nil
 	}
 

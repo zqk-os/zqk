@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -14,7 +13,7 @@ import (
 // covers all core command families, global flags, and environment variables.
 // (CRIT-1789627326377073000-baa0cede / BLI-1789627326377073000-79ae994e)
 func TestCLIManual_FunctionalAcceptance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	manualPath := filepath.Join(root, "docs", "manual", "CLI_REFERENCE.md")
 
 	if !fileutil.Exists(manualPath) {
@@ -135,7 +134,7 @@ func TestCLIManual_FunctionalAcceptance(t *testing.T) {
 // context profiles, formats, and boundary conditions documented in the manual.
 // (CRIT-1789627326377074000-befed66b / BLI-1789627326377073000-79ae994e)
 func TestCLIManual_BoundaryAndErrorHandling(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	manualPath := filepath.Join(root, "docs", "manual", "CLI_REFERENCE.md")
 
 	contentBytes, err := fileutil.ReadFile(manualPath)
@@ -172,7 +171,7 @@ func TestCLIManual_BoundaryAndErrorHandling(t *testing.T) {
 // symlink conformance, and clean navigation links across the Divio quadrants.
 // (CRIT-1789627326377075000-8eb816a8 / BLI-1789627326377073000-79ae994e)
 func TestCLIManual_IntegrationAndConformance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	manualPath := filepath.Join(root, "docs", "manual", "CLI_REFERENCE.md")
 	refSymlink := filepath.Join(root, "docs", "reference", "CLI_REFERENCE.md")
 	portalReadme := filepath.Join(root, "docs", "reference", "README.md")

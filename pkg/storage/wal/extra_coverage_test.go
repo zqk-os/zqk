@@ -3,7 +3,6 @@ package wal
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -218,7 +217,7 @@ func TestExtraCoverage_ReadLastSeqFromTail_EdgeCases(t *testing.T) {
 	}
 
 	// File with blank lines and valid record
-	content := fmt.Sprintf("\n   \n{\"seq\":42,\"op\":\"create\",\"kind\":\"item\",\"id\":\"it-1\"}\n\n")
+	content := "\n   \n{\"seq\":42,\"op\":\"create\",\"kind\":\"item\",\"id\":\"it-1\"}\n\n"
 	if err := fileutil.WriteFile(walPath, []byte(content), paths.FilePerm644); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}

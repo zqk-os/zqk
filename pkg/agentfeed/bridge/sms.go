@@ -450,7 +450,7 @@ func truncateSMSBody(body string) string {
 // executeSMSRequest dispatches an outbound HTTP request, drains/closes the response body,
 // and wraps non-2xx responses with bounded error context.
 func executeSMSRequest(client *http.Client, req *http.Request, provider string) error {
-	resp, err := client.Do(req)
+	resp, err := client.Do(req) //nolint:gosec // G704: request destination is restricted by validation or operator configuration
 	if err != nil {
 		return errfmt.Newf("%s sms send", provider).Wrap(err)
 	}

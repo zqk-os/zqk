@@ -2,6 +2,7 @@ package filecas
 
 import (
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"path/filepath"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -24,7 +25,7 @@ func RemoveOrphanCASHashFileSync(filePath string) error {
 	if err := fileutil.RenameFile(filePath, tmpPath); err != nil {
 		if fileutil.IsNotExist(err) {
 			if rmErr := fileutil.RemoveFileIfExists(tmpPath); rmErr != nil {
-				logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToRemoveTmpOrphanFileStrValN, tmpPath, rmErr), nil).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToRemoveTmpOrphanFileStrValN, tmpPath, rmErr), nil).Log()
 			}
 			return nil
 		}
@@ -38,7 +39,7 @@ func RemoveOrphanCASHashFileSync(filePath string) error {
 	}
 	dir := filepath.Dir(filePath)
 	if syncErr := fileutil.SyncDir(dir); syncErr != nil {
-		logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToSyncDirStrAfterOrphanRemovalValN, dir, syncErr), nil).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToSyncDirStrAfterOrphanRemovalValN, dir, syncErr), nil).Log()
 	}
 	return nil
 }

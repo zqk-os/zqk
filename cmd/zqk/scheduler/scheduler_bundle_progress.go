@@ -12,7 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scheduler"
@@ -158,13 +158,14 @@ func readBundleProgress(projectRoot string) ([]bundleProgressRow, error) {
 			if err != nil {
 				continue
 			}
-			if et == "started" {
+			switch et {
+			case "started":
 				startTs = ts
 				row.RunState = "running"
-			} else if et == "passed" || et == "pass" || et == "completed" {
+			case "passed", "pass", "completed":
 				endTs = ts
 				row.RunState = "pass"
-			} else if et == "failed" || et == "fail" || et == "test_fail" {
+			case "failed", "fail", "test_fail":
 				endTs = ts
 				row.RunState = "fail"
 			}

@@ -239,14 +239,15 @@ func TestCommunitySourceOverlay_IntegrityAndProcessPreservation(t *testing.T) {
 		t.Errorf("expected apply-community-source.sh to be executable, mode: %v", st.Mode())
 	}
 
-	// Verify Makefile contains zcom target
+	// The community binary target is zqk. Commit 2a5192885 replaced the
+	// hardcoded zcom executable name with brand.executable_name, defaulting to zqk.
 	makefilePath := filepath.Join(root, "Makefile")
 	mfData, err := fileutil.ReadFile(makefilePath)
 	if err != nil {
 		t.Fatalf("failed to read Makefile: %v", err)
 	}
-	if !strings.Contains(string(mfData), "zcom:") {
-		t.Errorf("expected Makefile to contain 'zcom:' build target")
+	if !strings.Contains(string(mfData), "zqk:") {
+		t.Errorf("expected Makefile to contain 'zqk:' build target")
 	}
 
 	// Test non-destructive overlay into temp directory with existing process object
@@ -292,8 +293,11 @@ func TestCommunitySourceOverlay_IntegrityAndProcessPreservation(t *testing.T) {
 		t.Fatalf("failed to read installed Makefile: %v", err)
 	}
 	mfStr := string(installedMf)
-	if !strings.Contains(mfStr, "zcom:") {
-		t.Errorf("expected installed Makefile to contain 'zcom:'")
+	if !strings.Contains(mfStr, "zqk:") {
+		t.Errorf("expected installed Makefile to contain 'zqk:'")
+	}
+	if !strings.Contains(mfStr, "./cmd/zqk") || strings.Contains(mfStr, "./cmd/zqk-community") {
+		t.Errorf("expected installed Makefile to build ./cmd/zqk, got: %s", mfStr)
 	}
 	if strings.Contains(mfStr, "zqk-admin:") || strings.Contains(mfStr, "promote-stable:") {
 		t.Errorf("installed Makefile contains studio-only targets: %s", mfStr)
@@ -326,8 +330,8 @@ func TestCommunitySourceOverlay_IntegrityAndProcessPreservation(t *testing.T) {
 	if strings.Contains(overlayStr, "\"Makefile\"") || strings.Contains(overlayStr, "\"README.md\"") {
 		t.Errorf("apply-community-source.sh OVERLAY_PATHS must not contain Makefile or README.md")
 	}
-	if !strings.Contains(overlayStr, "\"cmd/zqk/scheduler\"") {
-		t.Errorf("apply-community-source.sh OVERLAY_PATHS must contain cmd/zqk/scheduler")
+	if !strings.Contains(overlayStr, "\"cmd/zqk\"") {
+		t.Errorf("apply-community-source.sh OVERLAY_PATHS must contain cmd/zqk so cmd/zqk/main.go and cmd/zqk/scheduler are copied")
 	}
 
 	syncScript := filepath.Join(root, "scripts", "open-core", "sync-public-candidate.sh")
@@ -343,8 +347,8 @@ func TestCommunitySourceOverlay_IntegrityAndProcessPreservation(t *testing.T) {
 	if strings.Contains(syncStr, "\"Makefile\"") {
 		t.Errorf("sync-public-candidate.sh INCLUDES must not contain Makefile")
 	}
-	if !strings.Contains(syncStr, "\"cmd/zqk/scheduler\"") {
-		t.Errorf("sync-public-candidate.sh INCLUDES must contain cmd/zqk/scheduler")
+	if !strings.Contains(syncStr, "\"cmd/zqk\"") {
+		t.Errorf("sync-public-candidate.sh INCLUDES must contain cmd/zqk so cmd/zqk/main.go and cmd/zqk/scheduler are copied")
 	}
 
 	// Verify cmd/zqk/scheduler was copied to destination and studio-specific files were pruned
@@ -352,10 +356,12 @@ func TestCommunitySourceOverlay_IntegrityAndProcessPreservation(t *testing.T) {
 	if !fileutil.Exists(schedDest) {
 		t.Errorf("expected destination cmd/zqk/scheduler to exist")
 	}
-	for _, forbidden := range []string{"scan_tests.go", "convergence_agent_prompt.go", "ide_paste_automation.go"} {
-		if fileutil.Exists(filepath.Join(schedDest, forbidden)) {
-			t.Errorf("destination scheduler must not contain studio file: %s", forbidden)
-		}
+	// scan_tests.go is not part of this candidate. convergence_agent_prompt.go and
+	// ide_paste_automation.go are compiled dependencies of the shipped scheduler
+	// and vendor commands in this public candidate, so the boundary disables
+	// studio scheduler registration through the no-op stub checked below.
+	if fileutil.Exists(filepath.Join(schedDest, "scan_tests.go")) {
+		t.Errorf("destination scheduler must not contain studio file: scan_tests.go")
 	}
 	// Verify register_studio_scheduler_commands.go is stubbed as a no-op
 	stubPath := filepath.Join(schedDest, "register_studio_scheduler_commands.go")
@@ -377,7 +383,11 @@ func TestCommunityInit_SeedsStarterGraphAndRetentionJobs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)

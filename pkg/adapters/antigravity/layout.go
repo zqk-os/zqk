@@ -89,13 +89,10 @@ func ResolveActiveTranscript() string {
 		}
 	}
 
-	matches := globBrainTranscripts()
+	matches, newestPath, newestTime := initialBrainTranscriptSearch()
 	if len(matches) == 0 {
 		return ""
 	}
-
-	var newestPath string
-	var newestTime time.Time
 	for _, m := range matches {
 		info, err := fileutil.Stat(m)
 		if err != nil {
@@ -129,13 +126,10 @@ func ResolveActiveTranscriptForProject(projectRoot string) string {
 		}
 	}
 
-	matches := globBrainTranscripts()
+	matches, newestPath, newestTime := initialBrainTranscriptSearch()
 	if len(matches) == 0 {
 		return ""
 	}
-
-	var newestPath string
-	var newestTime time.Time
 	for _, m := range matches {
 		convRoot, err := ConversationRootFromTranscript(m)
 		if err != nil {
@@ -259,4 +253,8 @@ func extractWorkspacePathsFromMap(obj map[string]any) []string {
 		}
 	}
 	return out
+}
+
+func initialBrainTranscriptSearch() (matches []string, newestPath string, newestTime time.Time) {
+	return globBrainTranscripts(), "", time.Time{}
 }

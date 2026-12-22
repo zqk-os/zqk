@@ -175,9 +175,7 @@ func (r *Registry) Evaluate(ctx context.Context, all bool) ([]EvaluationResult, 
 		}
 		vecSnapshots = append(vecSnapshots, *v)
 	}
-	evaluator := r.evaluator
-	projectRoot := r.projectRoot
-	bus := r.bus
+	evaluator, projectRoot, bus := r.evaluationDependenciesLocked()
 	r.mu.RUnlock()
 
 	sort.Slice(vecSnapshots, func(i, j int) bool {
@@ -228,9 +226,7 @@ func (r *Registry) EvaluateByID(ctx context.Context, id string) (EvaluationResul
 	} else {
 		ok = false
 	}
-	evaluator := r.evaluator
-	projectRoot := r.projectRoot
-	bus := r.bus
+	evaluator, projectRoot, bus := r.evaluationDependenciesLocked()
 	r.mu.RUnlock()
 
 	if !ok {

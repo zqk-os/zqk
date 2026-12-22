@@ -28,6 +28,8 @@ var (
 	awsAccessKeyPrefixB = "AS" + "IA"
 	awsAccessKeyPattern = regexp.MustCompile(`\b(?:` + awsAccessKeyPrefixA + `|` + awsAccessKeyPrefixB + `)[0-9A-Z]{16}\b`)
 
+	zqkNativeSecretPattern = regexp.MustCompile(`\b(?:zqk_ak_[A-Za-z0-9_-]+|zqkcred\.v1\.[A-Za-z0-9._~+/=-]+|(?:ZS|ZQK)-[A-Za-z0-9]{8,}(?:-[A-Za-z0-9]+)*)\b`)
+
 	// dockerAuthJSONPattern matches DOCKER_AUTH_CONFIG JSON payloads or embedded base64 auth fields.
 	dockerAuthEnvPattern   = regexp.MustCompile(`(?i)\b(DOCKER_AUTH_CONFIG\s*[=:]\s*)(\{[^\n]*\}|'[^']*'|"[^"]*"|\S+)`)
 	dockerAuthFieldPattern = regexp.MustCompile(`(?i)("auth"\s*:\s*")([^"]+)(")`)
@@ -99,6 +101,7 @@ func RedactCredentials(input string, extraSecrets []string) string {
 	out = urlBasicAuthPattern.ReplaceAllString(out, "${1}://${2}:"+RedactedPlaceholder+"@")
 	out = githubTokenPattern.ReplaceAllString(out, RedactedPlaceholder)
 	out = awsAccessKeyPattern.ReplaceAllString(out, RedactedPlaceholder)
+	out = zqkNativeSecretPattern.ReplaceAllString(out, RedactedPlaceholder)
 
 	return out
 }

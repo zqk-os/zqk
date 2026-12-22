@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/concurrency"
 )
 
 // TraceContext holds distributed tracing identifiers compliant with W3C Trace Context spec.
@@ -140,12 +142,12 @@ func (s *Span) SetTag(key, value string) {
 	if s == nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.Tags == nil {
-		s.Tags = make(map[string]string)
-	}
-	s.Tags[key] = value
+	concurrency.DoLocked(&s.mu, func() {
+		if s.Tags == nil {
+			s.Tags = make(map[string]string)
+		}
+		s.Tags[key] = value
+	})
 }
 
 // End finishes the span.
@@ -153,7 +155,7 @@ func (s *Span) End() {
 	if s == nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.EndTime = time.Now().UTC()
+	concurrency.DoLocked(&s.mu, func() {
+		s.EndTime = time.Now().UTC()
+	})
 }

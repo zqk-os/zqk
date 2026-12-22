@@ -4,9 +4,29 @@ package bldr_cli_cmd_v1
 
 import (
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cliapp"
 )
 
-// NewSystemPreCommitAttestationCommandBuilder creates a new system_pre_commit_attestation command.
+// NewSystemPreCommitAttestationCommandBuilder creates a new system_pre_commit_attestation command
 func NewSystemPreCommitAttestationCommandBuilder() *cobra.Command {
-	return NewPreCommitAttestationCommandBuilder()
+	builder := clipkg.NewCommandBuilder("attestation")
+	builder.WithShort("Run staged change attestation verification and record the pre-commit attestation category")
+	help := clipkg.DynamicHelpBuilder("Run staged change attestation verification and record the pre-commit attestation category")
+	help.WithDescriptionLines("Verifies staged git changes against the recorded attestation, writes the blocking")
+	help.WithDescriptionLines("attestation category result to .zqk/pre-commit/attestation.json, and aggregates")
+	help.WithDescriptionLines("pre-commit results.")
+	help.AddExample("Verify staged changes and update pre-commit attestation category", "%s pre-commit attestation")
+	builder.WithHelpBuilder(help)
+	builder.WithArgs(cobra.NoArgs)
+	builder.AddStringFlag("project-root", "", "", "Project root (default: resolve from cwd)")
+	builder.AddStringFlag("pub-key-ref", "", "", "Optional git ref from which to read trusted approver public keys")
+	builder.AddStringFlag("protected-paths-ref", "", "", "Optional git ref from which to read the protected-path set")
+	builder.AddBoolFlag("json", "", false, "Output result in JSON format")
+	builder.WithCommonFlags(false, nil)
+	cmd := builder.Build()
+	cli.RequireStorage(cmd, false)
+	cli.RequireSession(cmd, false)
+	cli.RequireSchedulerCheck(cmd, false)
+	return cmd
 }

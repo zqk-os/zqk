@@ -13,13 +13,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
 	"github.com/zqk-os/zqk/pkg/service"
-	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 func NewStartCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemStartCommandBuilder(), &cobra.Command{
 		Run: func(cmd *cobra.Command, args []string) {
-			logger := logging.GetLogger()
+			logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 			logging.FluentEvent(logger).Info("Initiating system daemon start...").Log()
 
 			// Pluggable host service manager check
@@ -46,7 +45,6 @@ func NewStartCmd() *cobra.Command {
 					String("root", absRoot).
 					Log()
 				installCmd := execwrap.Command(exe, "scheduler", "service", "install", "--root", absRoot)
-				installCmd.Env = append(os.Environ(), zqkenv.APIKey().Name()+"="+pkgctx.SystemAccountID)
 				if out, err := installCmd.CombinedOutput(); err != nil {
 					logging.FluentEvent(logger).Warn("Could not auto-install scheduler service").
 						String("error", err.Error()).
@@ -57,7 +55,6 @@ func NewStartCmd() *cobra.Command {
 
 			logging.FluentEvent(logger).Info("Starting scheduler daemon...").String("root", absRoot).Log()
 			execCmd := execwrap.Command(exe, "scheduler", "service", "start", "--root", absRoot)
-			execCmd.Env = append(os.Environ(), zqkenv.APIKey().Name()+"="+pkgctx.SystemAccountID)
 			out, err := execCmd.CombinedOutput()
 			if err != nil {
 				logging.FluentEvent(logger).Error("Failed to start scheduler", err).

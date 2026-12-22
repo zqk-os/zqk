@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -55,6 +56,7 @@ func (w *streamingOutputWriter) Write(p []byte) (int, error) {
 	if w.file != nil {
 		if _, err := w.file.Write(p); err != nil {
 			// Best-effort: continue to ring buffer even if file write fails
+			logging.LogSwallowedError(err)
 		}
 	}
 	err := concurrency.RunInLock(&w.mu, func() error {

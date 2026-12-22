@@ -5,6 +5,7 @@ package cas
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -41,6 +42,14 @@ func NewCASOrphanCleanupQueueWithCancelForTest(parent context.Context) (queue *C
 
 func (q *CASOrphanCleanupQueue) QueueForTest() chan *orphanCleanupRequest {
 	return q.queue
+}
+
+// DisableBackgroundWorkerForTest keeps enqueued requests in the queue so a test
+// can receive them through QueueForTest and process them with ProcessBatchForTest.
+// EnqueueCleanup otherwise starts the background worker, which can consume the
+// request before the test receives it and leave the test blocked on the channel.
+func (q *CASOrphanCleanupQueue) DisableBackgroundWorkerForTest() {
+	atomic.StoreInt32(&q.manualDrain, 1)
 }
 
 func (q *CASOrphanCleanupQueue) ProcessBatchForTest(batch []*orphanCleanupRequest) {

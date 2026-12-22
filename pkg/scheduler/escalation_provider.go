@@ -172,11 +172,11 @@ func (p *WebhookEscalationProvider) Escalate(ctx context.Context, notice Escalat
 	}
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("🚨 *[CRITICAL] ZQK Alert*: %s\n", notice.Title))
+	fmt.Fprintf(&sb, "🚨 *[CRITICAL] ZQK Alert*: %s\n", notice.Title)
 	if len(notice.Issues) > 0 {
 		sb.WriteString("*Issues:*\n")
 		for _, issue := range notice.Issues {
-			sb.WriteString(fmt.Sprintf("• %s\n", issue))
+			fmt.Fprintf(&sb, "• %s\n", issue)
 		}
 	}
 	if len(notice.Context) > 0 {
@@ -187,13 +187,13 @@ func (p *WebhookEscalationProvider) Escalate(ctx context.Context, notice Escalat
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			sb.WriteString(fmt.Sprintf("• `%s`: %v\n", k, notice.Context[k]))
+			fmt.Fprintf(&sb, "• `%s`: %v\n", k, notice.Context[k])
 		}
 	}
 	if len(notice.SuggestedActions) > 0 {
 		sb.WriteString("*Suggested Actions:*\n")
 		for i, act := range notice.SuggestedActions {
-			sb.WriteString(fmt.Sprintf("%d. `%s`\n", i+1, act))
+			fmt.Fprintf(&sb, "%d. `%s`\n", i+1, act)
 		}
 	}
 
@@ -407,12 +407,12 @@ func (p *CommandEscalationProvider) Escalate(ctx context.Context, notice Escalat
 // buildPrompt creates a human/agent-readable prompt from the escalation notice.
 func (n *EscalationNotice) buildPrompt() string {
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("%s\n\n", n.Title))
+	fmt.Fprintf(&sb, "%s\n\n", n.Title)
 
 	if len(n.Issues) > 0 {
 		sb.WriteString("Issues:\n")
 		for _, issue := range n.Issues {
-			sb.WriteString(fmt.Sprintf("- %s\n", issue))
+			fmt.Fprintf(&sb, "- %s\n", issue)
 		}
 		sb.WriteString("\n")
 	}
@@ -425,7 +425,7 @@ func (n *EscalationNotice) buildPrompt() string {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			sb.WriteString(fmt.Sprintf("  %s: %v\n", k, n.Context[k]))
+			fmt.Fprintf(&sb, "  %s: %v\n", k, n.Context[k])
 		}
 		sb.WriteString("\n")
 	}
@@ -433,7 +433,7 @@ func (n *EscalationNotice) buildPrompt() string {
 	if len(n.SuggestedActions) > 0 {
 		sb.WriteString("Suggested actions:\n")
 		for i, action := range n.SuggestedActions {
-			sb.WriteString(fmt.Sprintf("  %d. %s\n", i+1, action))
+			fmt.Fprintf(&sb, "  %d. %s\n", i+1, action)
 		}
 	}
 

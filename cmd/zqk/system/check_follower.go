@@ -12,11 +12,12 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/coordination"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -341,6 +342,9 @@ func (s *CheckCompletionSubscriber) HandleEvent(event *coordination.OperationalE
 				defer func() {
 					if r := recover(); r != nil {
 						// Channel already closed - ignore (race condition handled)
+						if recoveredErr, ok := r.(error); ok {
+							logging.LogSwallowedError(recoveredErr)
+						}
 					}
 				}()
 				close(s.done)
@@ -377,25 +381,6 @@ func (s *CheckCompletionSubscriber) Wait(timeout time.Duration) error {
 	case <-waitTimer.C:
 		return errfmt.Errorf("timeout waiting for check completion after %v", timeout)
 	}
-}
-
-// waitForCheckCompletion subscribes to coordinator events and waits for completion
-func waitForCheckCompletion(operationID string, timeout time.Duration) error {
-	// Get global coordinator
-	coordinator := coordination.GetCoordinator()
-	if coordinator == nil {
-		return errfmt.Errorf("coordinator not available")
-	}
-
-	// Create subscriber
-	subscriber := NewCheckCompletionSubscriber(operationID)
-
-	// Subscribe
-	subscriberID := coordinator.Subscribe(subscriber)
-	defer coordinator.Unsubscribe(subscriberID)
-
-	// Wait for completion
-	return subscriber.Wait(timeout)
 }
 
 // syncStderrWriter serializes concurrent writes to a Cobra command's stderr

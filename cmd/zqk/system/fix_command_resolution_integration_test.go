@@ -27,7 +27,6 @@ func TestFixCommandResolution_RealData(t *testing.T) {
 	t.Cleanup(func() {
 		if savedDataDir != emptyValue {
 			t.Setenv(zqkenv.TestDataDir().Name(), savedDataDir)
-		} else {
 		}
 	})
 
@@ -457,16 +456,6 @@ func TestFixCommandResolution_RealData(t *testing.T) {
 			}
 		}
 	})
-}
-
-// waitForObjectOnDisk polls the process kind dir until a CAS file containing id: objectID appears or timeout.
-// Used so reference validation can find refs after write-behind creates (WAL checkpoint may still be 0).
-func waitForObjectOnDisk(t *testing.T, testRoot, kindDirName, objectID string, timeout time.Duration) {
-	t.Helper()
-	if !waitForObjectOnDiskOptional(t, testRoot, kindDirName, objectID, timeout) {
-		kindDir := datacell.CellCASPrimaryDir(testRoot, kindDirName)
-		t.Fatalf("object %s not found in %s after %v", objectID, kindDir, timeout)
-	}
 }
 
 // waitForObjectOnDiskOptional is like waitForObjectOnDisk but returns false on timeout instead of failing.

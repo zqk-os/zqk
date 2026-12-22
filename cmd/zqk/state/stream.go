@@ -1,7 +1,6 @@
 package state
 
 import (
-	"context"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -11,7 +10,8 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/tui/tds"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -139,10 +139,7 @@ func StreamJournalMutations(cmd *cobra.Command, projectRoot string, follow bool,
 	heartbeat := time.NewTicker(1 * time.Second)
 	defer heartbeat.Stop()
 
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
 
 	for {
 		select {
@@ -329,7 +326,7 @@ func generateSparkline(count int) string {
 // BuildStreamSummary formats recent mutations into a terminal seismograph table.
 func BuildStreamSummary(recent []JournalMutation) string {
 	var buf strings.Builder
-	buf.WriteString(fmt.Sprintf("\n📡 Kernel State Seismograph (Recent: %d)\n", len(recent)))
+	fmt.Fprintf(&buf, "\n📡 Kernel State Seismograph (Recent: %d)\n", len(recent))
 	buf.WriteString("──────────────────────────────────────────────────────────────────────────────────────────\n")
 	for _, m := range recent {
 		buf.WriteString(FormatMutationLine(m) + "\n")

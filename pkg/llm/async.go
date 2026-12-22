@@ -195,23 +195,13 @@ func (c *OpenAIClient) StreamChatCompletion(ctx context.Context, req ChatComplet
 		defer close(ch)
 		defer resp.Body.Close()
 
-		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 0, sseScannerInitBufBytes), sseScannerMaxBufBytes)
-		for scanner.Scan() {
-			if ctx.Err() != nil {
-				return
-			}
-			line := strings.TrimSpace(scanner.Text())
-			if !strings.HasPrefix(line, "data:") {
-				continue
-			}
-			raw := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		scanErr := forEachSSEDataLine(ctx, resp.Body, false, func(raw string) bool {
 			if raw == "" {
-				continue
+				return true
 			}
 			if raw == "[DONE]" {
 				_ = sendStreamChunk(ctx, ch, StreamChunk{Done: true})
-				return
+				return false
 			}
 			var chunkPayload struct {
 				Choices []struct {
@@ -223,7 +213,7 @@ func (c *OpenAIClient) StreamChatCompletion(ctx context.Context, req ChatComplet
 				Usage *TokenUsage `json:"usage,omitempty"`
 			}
 			if err := json.Unmarshal([]byte(raw), &chunkPayload); err != nil {
-				continue
+				return true
 			}
 			if len(chunkPayload.Choices) > 0 {
 				delta := chunkPayload.Choices[0].Delta.Content
@@ -232,12 +222,14 @@ func (c *OpenAIClient) StreamChatCompletion(ctx context.Context, req ChatComplet
 						Delta: delta,
 						Usage: chunkPayload.Usage,
 					}) {
-						return
+						return false
 					}
 				}
 			}
-		}
-		if err := scanner.Err(); err != nil && ctx.Err() == nil {
+			return true
+		})
+
+		if err := scanErr; err != nil && ctx.Err() == nil {
 			_ = sendStreamChunk(ctx, ch, StreamChunk{Err: err, Done: true})
 		}
 	})
@@ -348,4 +340,28 @@ func submitAsyncWithClient(parentCtx context.Context, client Client, provider, m
 	})
 
 	return handle, nil
+}
+
+// forEachSSEDataLine scans SSE data lines from body and calls handle for each non-empty payload.
+// Scanning stops when ctx is canceled, the stream ends, or handle returns false.
+func forEachSSEDataLine(ctx context.Context, body io.Reader, skipDone bool, handle func(raw string) bool) error {
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 0, sseScannerInitBufBytes), sseScannerMaxBufBytes)
+	for scanner.Scan() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		raw := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if raw == "" || (skipDone && raw == "[DONE]") {
+			continue
+		}
+		if !handle(raw) {
+			return scanner.Err()
+		}
+	}
+	return scanner.Err()
 }

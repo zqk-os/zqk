@@ -37,15 +37,16 @@ func (t *AgentTranslator) Translate(ctx context.Context, externalData []byte, fo
 	var parsed map[string]any
 
 	format = strings.ToLower(strings.TrimSpace(format))
-	if format == "json" {
+	switch format {
+	case "json":
 		if err := json.Unmarshal(externalData, &parsed); err != nil {
 			return nil, fmt.Errorf("failed to parse JSON: %w", err)
 		}
-	} else if format == "yaml" || format == "yml" {
+	case "yaml", "yml":
 		if err := yaml.Unmarshal(externalData, &parsed); err != nil {
 			return nil, fmt.Errorf("failed to parse YAML: %w", err)
 		}
-	} else {
+	default:
 		return nil, fmt.Errorf("unsupported format: %s", format)
 	}
 	if parsed == nil {

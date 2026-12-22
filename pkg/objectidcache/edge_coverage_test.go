@@ -279,6 +279,8 @@ func TestEdgeCoverage_WarmHelpersAndReverseRefSync(t *testing.T) {
 	if HasProjectCacheBackgroundState(tmpDir) {
 		t.Fatalf("expected no bg state for fresh tmpDir")
 	}
-	WaitProjectCacheBackgroundWork(stdcontext.Background(), tmpDir)
+	if err := WaitProjectCacheBackgroundWork(stdcontext.Background(), tmpDir); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	RegisterCacheSidecarsIdleCallback(nil)
 }

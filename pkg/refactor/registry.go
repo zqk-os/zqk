@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
@@ -267,6 +268,7 @@ func (r *Registry) detectLanguageInRoot(root string) string {
 	counts := make(map[string]int)
 	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			logging.LogSwallowedError(walkErr)
 			return nil
 		}
 		if d.IsDir() {

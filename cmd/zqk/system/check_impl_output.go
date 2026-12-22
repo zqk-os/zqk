@@ -18,7 +18,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/agentdelivery"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
@@ -611,11 +611,12 @@ func outputTable(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, bu
 		writeTier3Details(&buf, grouped, terminalWidth, ctx)
 		writeDetailedStatistics(&buf, results, grouped)
 	} else if tierFilterActive {
-		if tierFilter == 1 {
+		switch tierFilter {
+		case 1:
 			writeTier1Details(&buf, grouped, terminalWidth, ctx)
-		} else if tierFilter == 2 {
+		case 2:
 			writeTier2Details(&buf, grouped, terminalWidth)
-		} else if tierFilter == 3 {
+		case 3:
 			writeTier3Details(&buf, grouped, terminalWidth, ctx)
 		}
 	}
@@ -780,6 +781,13 @@ func writeSystemCheckPassBanner(buf *strings.Builder, cmd *cobra.Command, result
 
 func preliminaryCASIssue(r CheckResult) (Issue, bool) {
 	if r.Status == "" || r.ObjectKind == "" || isStaticConfigKind(r.ObjectKind) {
+		return Issue{}, false
+	}
+	// The agent instruction lifecycle defines proposed with preliminary: false,
+	// and proposed is reached from originated, after the CAS membrane. The
+	// status-name fallback otherwise classifies every proposed status as
+	// preliminary.
+	if r.ObjectKind == objects.KindAgentInstruction && strings.EqualFold(strings.TrimSpace(r.Status), objects.ObjectStatusProposed) {
 		return Issue{}, false
 	}
 	isPreliminary, _ := objects.GetGlobalLifecycleLoader().IsPreliminaryStatusForKind(r.ObjectKind, r.Status)
@@ -1038,10 +1046,10 @@ func writeRemedySummary(buf *strings.Builder, cmd *cobra.Command, projectRoot st
 		if err == nil && report != nil && report.TotalApplied > 0 {
 			green := color.New(color.FgGreen).SprintFunc()
 			bold := color.New(color.Bold).SprintFunc()
-			buf.WriteString(fmt.Sprintf("%s %s\n", green("✓"), bold(fmt.Sprintf("Auto-Remedy applied %d of %d fixes:", report.TotalApplied, report.TotalDiagnosed))))
+			fmt.Fprintf(buf, "%s %s\n", green("✓"), bold(fmt.Sprintf("Auto-Remedy applied %d of %d fixes:", report.TotalApplied, report.TotalDiagnosed)))
 			for _, o := range report.Outcomes {
 				if o.Applied {
-					buf.WriteString(fmt.Sprintf("  • %s: %s\n", o.Plan.Title, o.Detail))
+					fmt.Fprintf(buf, "  • %s: %s\n", o.Plan.Title, o.Detail)
 				}
 			}
 			buf.WriteString("\n")
@@ -1055,12 +1063,12 @@ func writeRemedySummary(buf *strings.Builder, cmd *cobra.Command, projectRoot st
 		}
 		if len(actionablePlans) > 0 {
 			yellow := color.New(color.FgYellow).SprintFunc()
-			buf.WriteString(fmt.Sprintf("%s Deterministic Remedy Recipes (Run with %s to apply safe fixes):\n", yellow("⚡"), yellow("--auto-remedy")))
+			fmt.Fprintf(buf, "%s Deterministic Remedy Recipes (Run with %s to apply safe fixes):\n", yellow("⚡"), yellow("--auto-remedy"))
 			for _, p := range actionablePlans {
 				if p.Command != "" {
-					buf.WriteString(fmt.Sprintf("  • %s: %s\n    Command: %s\n", p.Title, p.Description, p.Command))
+					fmt.Fprintf(buf, "  • %s: %s\n    Command: %s\n", p.Title, p.Description, p.Command)
 				} else {
-					buf.WriteString(fmt.Sprintf("  • %s: %s\n", p.Title, p.Description))
+					fmt.Fprintf(buf, "  • %s: %s\n", p.Title, p.Description)
 				}
 			}
 			buf.WriteString("\n")

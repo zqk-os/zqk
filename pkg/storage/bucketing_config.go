@@ -14,6 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
@@ -107,6 +108,7 @@ func (bcr *BucketingConfigRegistry) readConfigs() (map[string]*BucketingConfig, 
 
 	if err := yaml.Unmarshal(data, &config); err != nil {
 		applyBucketingDefaults(out)
+		logging.LogSwallowedError(err)
 		return out, nil
 	}
 

@@ -41,7 +41,7 @@ func TestOrchestrateReuseRejectsGitFlagInjectionRefs(t *testing.T) {
 		}
 	}
 
-	if err := resetOrchestrationWorktree(nil, root, "--merge"); err == nil {
+	if err := resetOrchestrationWorktree(nilContext, root, "--merge"); err == nil {
 		t.Fatalf("resetOrchestrationWorktree(--merge) expected error, got nil")
 	}
 }

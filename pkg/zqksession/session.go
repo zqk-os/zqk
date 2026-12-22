@@ -263,6 +263,7 @@ func UpdatePersona(
 	updated, readErr := sp.Read(ctx, sessionStorageSecCtx(ctx), sessionID)
 	if readErr != nil {
 		existing[objects.FieldKeyPersonaRef] = strings.TrimSpace(newPersonaID)
+		logging.LogSwallowedError(readErr)
 		return oldPersona, existing, nil
 	}
 	return oldPersona, updated, nil

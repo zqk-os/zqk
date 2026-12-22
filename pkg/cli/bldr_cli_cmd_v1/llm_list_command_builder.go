@@ -11,8 +11,8 @@ import (
 // NewLlmListCommandBuilder creates a new llm_list command
 func NewLlmListCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("list")
-	builder.WithAliases("ls", "profiles")
 	builder.WithShort("List shipped model provider profiles and required environment variables")
+	builder.WithAliases("ls", "profiles")
 	help := clipkg.DynamicHelpBuilder("List shipped model provider profiles and required environment variables")
 	help.WithDescriptionLines("Lists all shipped local and hosted model provider presets with their base URL,")
 	help.WithDescriptionLines("default model, capabilities, and required authentication environment variable.")

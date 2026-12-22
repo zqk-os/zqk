@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/pipeline"
 	"github.com/zqk-os/zqk/pkg/storage/audit"
@@ -79,8 +80,16 @@ func setupAuditBufferTest(t *testing.T, rules []AggregationRule) (string, *FileO
 func TestAuditEventBuffer_ShouldAggregate(t *testing.T) {
 	rules := DefaultAggregationRules()
 	buffer := NewAuditEventBuffer("", nil, rules)
-	defer buffer.Shutdown()
-	defer buffer.Shutdown()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	tests := []struct {
 		name     string
@@ -178,8 +187,16 @@ func TestAuditEventBuffer_AddEvent(t *testing.T) {
 	secCtx := pkgctx.NewSystemSecurityContext()
 	secCtx.AccountID = "test-user"
 	buffer := NewAuditEventBuffer(tmpDir, secCtx, rules)
-	defer buffer.Shutdown()
-	defer buffer.Shutdown()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	// Add events below threshold
 	for i := 0; i < 5; i++ {
@@ -214,6 +231,8 @@ func TestAuditEventBuffer_AddEvent(t *testing.T) {
 }
 
 func TestAuditEventBuffer_ThresholdFlush(t *testing.T) {
+	// This test verifies asynchronous audit-buffer persistence.
+	t.Setenv(metricsrecording.AsyncAuditMetricsEventsEnv(), "1")
 	// Configure rules for this test (lower threshold for testing)
 	rules := DefaultAggregationRules()
 	if len(rules) > 0 {
@@ -481,8 +500,16 @@ func TestAuditEventBuffer_Flush(t *testing.T) {
 func TestAuditEventBuffer_GenerateAggregationKey(t *testing.T) {
 	rules := DefaultAggregationRules()
 	buffer := NewAuditEventBuffer("", nil, rules)
-	defer buffer.Shutdown()
-	defer buffer.Shutdown()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	tests := []struct {
 		name     string
@@ -530,8 +557,16 @@ func TestAuditEventBuffer_GenerateAggregationKey(t *testing.T) {
 func TestAuditEventBuffer_Disabled(t *testing.T) {
 	rules := DefaultAggregationRules()
 	buffer := NewAuditEventBuffer("", nil, rules)
-	defer buffer.Shutdown()
-	defer buffer.Shutdown()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	buffer.SetEnabled(false)
 
 	event := map[string]any{
@@ -545,6 +580,8 @@ func TestAuditEventBuffer_Disabled(t *testing.T) {
 }
 
 func TestAuditEventBuffer_PreserveSamples(t *testing.T) {
+	// This test verifies asynchronous audit-buffer persistence.
+	t.Setenv(metricsrecording.AsyncAuditMetricsEventsEnv(), "1")
 	// Configure rules for this test
 	rules := DefaultAggregationRules()
 	if len(rules) > 0 {

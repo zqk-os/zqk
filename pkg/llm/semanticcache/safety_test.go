@@ -10,17 +10,20 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestCognitiveLiquidityPool_NilAndBlankGuards(t *testing.T) {
 	t.Parallel()
 
 	var nilPool *CognitiveLiquidityPool
-	if _, err := nilPool.Store(nil, map[string]any{"k": "v"}); err == nil {
+	if _, err := nilPool.Store(nilContext, map[string]any{"k": "v"}); err == nil {
 		t.Fatal("expected error for nil pool Store")
 	}
-	if _, err := nilPool.Retrieve(nil, "id-1"); err == nil {
+	if _, err := nilPool.Retrieve(nilContext, "id-1"); err == nil {
 		t.Fatal("expected error for nil pool Retrieve")
 	}
-	if err := nilPool.Cleanup(nil); err == nil {
+	if err := nilPool.Cleanup(nilContext); err == nil {
 		t.Fatal("expected error for nil pool Cleanup")
 	}
 
@@ -52,7 +55,7 @@ func TestCognitiveLiquidityPool_StoreAndCleanupUseUTC(t *testing.T) {
 	}
 	pool := NewCognitiveLiquidityPool(&mockGraphPool{conn: mockConn}, time.Hour)
 
-	if _, err := pool.Store(nil, map[string]any{"a": 1}); err != nil {
+	if _, err := pool.Store(nilContext, map[string]any{"a": 1}); err != nil {
 		t.Fatalf("Store failed: %v", err)
 	}
 	createdAt, _ := createdNode.Properties[objects.FieldKeyCreatedAt].(string)
@@ -65,7 +68,7 @@ func TestCognitiveLiquidityPool_StoreAndCleanupUseUTC(t *testing.T) {
 		t.Fatal("expected error for blank id in Retrieve")
 	}
 
-	if err := pool.Cleanup(nil); err != nil {
+	if err := pool.Cleanup(nilContext); err != nil {
 		t.Fatalf("Cleanup failed: %v", err)
 	}
 	if !strings.HasSuffix(cleanupNow, "Z") {
@@ -77,19 +80,19 @@ func TestSemanticCache_NilGuards(t *testing.T) {
 	t.Parallel()
 
 	var nilCache *SemanticCache
-	if _, err := nilCache.GenerateIntent(nil, "code"); err == nil {
+	if _, err := nilCache.GenerateIntent(nilContext, "code"); err == nil {
 		t.Fatal("expected error for nil SemanticCache.GenerateIntent")
 	}
-	if _, err := nilCache.GenerateEmbedding(nil, "text"); err == nil {
+	if _, err := nilCache.GenerateEmbedding(nilContext, "text"); err == nil {
 		t.Fatal("expected error for nil SemanticCache.GenerateEmbedding")
 	}
-	if _, err := nilCache.GenerateCompletion(nil, "p", "s"); err == nil {
+	if _, err := nilCache.GenerateCompletion(nilContext, "p", "s"); err == nil {
 		t.Fatal("expected error for nil SemanticCache.GenerateCompletion")
 	}
-	if _, err := nilCache.DescribeImage(nil, nil); err == nil {
+	if _, err := nilCache.DescribeImage(nilContext, nil); err == nil {
 		t.Fatal("expected error for nil SemanticCache.DescribeImage")
 	}
-	if _, err := nilCache.SemanticCompare(nil, "a", "b"); err == nil {
+	if _, err := nilCache.SemanticCompare(nilContext, "a", "b"); err == nil {
 		t.Fatal("expected error for nil SemanticCache.SemanticCompare")
 	}
 

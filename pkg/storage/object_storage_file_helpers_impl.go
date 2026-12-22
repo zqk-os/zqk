@@ -8,6 +8,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage/crud"
@@ -152,6 +153,7 @@ func (f *FileObjectStorage) writeObjectFileViaQueue(ctx context.Context, filePat
 	if strings.Contains(dirPath, "keystore") {
 		if err := fileutil.Chmod(dirPath, config.KeystoreDirPerm); err != nil {
 			// Log but don't fail - best effort
+			logging.LogSwallowedError(err)
 		}
 	}
 

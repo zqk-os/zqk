@@ -30,7 +30,6 @@ func TestSweepRBAC_deniesUnauthorizedTPMKindWrite(t *testing.T) {
 		t.Fatalf("expected error for unauthorized TPM sweep, got nil result=%+v", result)
 	}
 
-	const entitlementKey = "entitlement"
 	expectedMsg := "entitlement"
 	for _, ch := range []string{"unauthorized", "uninitialized"} {
 		if containsString(err.Error(), ch) {

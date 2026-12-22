@@ -122,11 +122,16 @@ func setupTestScheduler(t *testing.T) (sched *Scheduler, testRoot string, cleanu
 		teardownOnce.Do(func() {
 			if sched != nil {
 				sched.Stop()
+				// Stop returns without shutting down when the test security context
+				// lacks manage:scheduler, so join lifecycle background work here too.
+				sched.waitForLifecycleBackground()
 			}
 			CloseAllJobLogWriters(env.TestRoot)
 			_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 2*time.Second) //nolint:errcheck // best-effort test cleanup
 			_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("audit_event", 2*time.Second)   //nolint:errcheck // best-effort test cleanup
-			storagepkg.FlushListingIndexForProjectRoot(env.TestRoot, "scheduler_job")
+			if err := storagepkg.FlushListingIndexForProjectRoot(env.TestRoot, "scheduler_job"); err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
 			if env.Cleanup != nil {
 				env.Cleanup()
 			}
@@ -174,7 +179,9 @@ func createTestJob(t *testing.T, storageProvider storagepkg.ObjectStorageProvide
 	if err != nil {
 		t.Fatalf("Failed to create test job: %v", err)
 	}
-	storagepkg.FlushListingIndexForProjectRoot(zqkenv.TestRoot().Get(), "scheduler_job") //nolint:gosec
+	if err := storagepkg.FlushListingIndexForProjectRoot(zqkenv.TestRoot().Get(), "scheduler_job"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	} //nolint:gosec
 	_ = caspkg.GetListingIndexWriteQueueForProjectRoot("").FlushKind("scheduler_job", 5*time.Second)
 
 }
@@ -454,7 +461,7 @@ func TestTriggerQueue_SkipsJobNotInCache(t *testing.T) {
 	secCtx := pkgctx.NewSecurityContext("ACC-TEST", []string{"developer"}, []string{"read:scheduler_job"})
 	sched.SetSecurityContext(secCtx)
 
-	var eventBuf bytes.Buffer
+	var eventBuf safeTriggerQueueBuffer
 	sched.SetTriggerQueueEventWriter(&eventBuf)
 
 	queue := NewJobTriggerQueue(testRoot)
@@ -475,7 +482,7 @@ func TestTriggerQueue_SkipsJobNotInCache(t *testing.T) {
 
 	// Parse events: expect trigger_queue_trigger_failed for SCH-nonexistent
 	var foundTriggerFailed bool
-	scanner := bufio.NewScanner(&eventBuf)
+	scanner := bufio.NewScanner(bytes.NewReader(eventBuf.Bytes()))
 	for scanner.Scan() {
 		line := bytes.TrimSpace(scanner.Bytes())
 		if len(line) == 0 {
@@ -818,7 +825,9 @@ func TestScheduler_TriggerJobByLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create test job: %v", err)
 	}
-	storagepkg.FlushListingIndexForProjectRoot(zqkenv.TestRoot().Get(), "scheduler_job") //nolint:gosec
+	if err := storagepkg.FlushListingIndexForProjectRoot(zqkenv.TestRoot().Get(), "scheduler_job"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	} //nolint:gosec
 	err = sched.loadAndScheduleJobs(ctx, false)
 	if err != nil {
 		t.Fatalf("Failed to load jobs: %v", err)
@@ -963,7 +972,9 @@ func TestScheduler_OneTimeJob_AutoDisable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create test job: %v", err)
 	}
-	storagepkg.FlushListingIndexForProjectRoot(zqkenv.TestRoot().Get(), "scheduler_job") //nolint:gosec
+	if err := storagepkg.FlushListingIndexForProjectRoot(zqkenv.TestRoot().Get(), "scheduler_job"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	} //nolint:gosec
 	err = sched.loadAndScheduleJobs(ctx, false)
 	if err != nil {
 		t.Fatalf("Failed to load jobs: %v", err)

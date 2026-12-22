@@ -237,6 +237,9 @@ func (ar *AsyncRouter) Stop() error {
 				// Recover from panic if channel already closed
 				if r := recover(); r != nil {
 					// Channel already closed - this is fine
+					if recoveredErr, ok := r.(error); ok {
+						logging.LogSwallowedError(recoveredErr)
+					}
 				}
 			}()
 			close(ar.queue)

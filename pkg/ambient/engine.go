@@ -10,8 +10,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/liveness"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
 
@@ -300,6 +303,7 @@ func handleIschemiaReflex(rec *liveness.HolonRecord, reflex *ReflexLoop) {
 	}
 	if trigErr := reflex.TriggerAction(context.Background(), act); trigErr != nil {
 		// Log or record action trigger error
+		logging.LogSwallowedError(trigErr)
 	}
 }
 
@@ -647,9 +651,9 @@ func (e *AmbientEngine) SetStatePath(p string) {
 	if e == nil {
 		return
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.statePath = p
+	concurrency.DoLocked(&e.mu, func() {
+		e.statePath = p
+	})
 }
 
 // SaveTelemetryReport persists the engine's current telemetry report to the specified paths or default statePath.

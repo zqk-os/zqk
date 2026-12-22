@@ -10,6 +10,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -76,6 +77,7 @@ func lifecycleKinds(t *testing.T) []string {
 	for _, dir := range dirs {
 		err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
 			if err != nil || info == nil || info.IsDir() || !strings.HasSuffix(info.Name(), ".yaml") {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 			raw, err := fileutil.ReadFile(path)
@@ -84,6 +86,7 @@ func lifecycleKinds(t *testing.T) []string {
 			}
 			var lc objects.Lifecycle
 			if err := yaml.Unmarshal(raw, &lc); err != nil {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 			if lc.ObjectType != "" && !seen[lc.ObjectType] {

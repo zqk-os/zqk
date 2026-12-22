@@ -176,8 +176,8 @@ func TestExtraContextFlagsAndCache(t *testing.T) {
 	if !IsTrustedLifecycleEventTarget(tctx, "t1") || IsTrustedLifecycleEventTarget(tctx, "nope") {
 		t.Fatal("trusted target")
 	}
-	_, _ = GetTrustedLifecycleEvent(nil)
-	_ = IsTrustedLifecycleEventTarget(nil, "t1")
+	_, _ = GetTrustedLifecycleEvent(nilContext)
+	_ = IsTrustedLifecycleEventTarget(nilContext, "t1")
 
 	bg2 := WithLifecycleBreakGlass(bg, "because")
 	if GetLifecycleBreakGlassReason(bg2) == "" || !IsLifecycleBreakGlass(bg2) {
@@ -188,11 +188,11 @@ func TestExtraContextFlagsAndCache(t *testing.T) {
 	_ = WithLifecycleBreakGlass(bg, "")
 
 	pctx := WithPromoteOnCreate(bg)
-	if !GetPromoteOnCreate(pctx) || GetPromoteOnCreate(nil) {
+	if !GetPromoteOnCreate(pctx) || GetPromoteOnCreate(nilContext) {
 		t.Fatal("promote")
 	}
 	dctx := WithAllowCoreObjectDelete(bg)
-	if !GetAllowCoreObjectDelete(dctx) || GetAllowCoreObjectDelete(nil) {
+	if !GetAllowCoreObjectDelete(dctx) || GetAllowCoreObjectDelete(nilContext) {
 		t.Fatal("core delete")
 	}
 
@@ -201,27 +201,27 @@ func TestExtraContextFlagsAndCache(t *testing.T) {
 	if w, ok := GetCommandOutputWriterFromContext(wctx); !ok || w == nil {
 		t.Fatal("writer")
 	}
-	_, _ = GetCommandOutputWriterFromContext(nil)
+	_, _ = GetCommandOutputWriterFromContext(nilContext)
 	rctx := WithStdinReader(bg, strings.NewReader("in"))
 	if r, ok := GetStdinReaderFromContext(rctx); !ok || r == nil {
 		t.Fatal("stdin")
 	}
-	_, _ = GetStdinReaderFromContext(nil)
+	_, _ = GetStdinReaderFromContext(nilContext)
 
 	lctx := WithLifecycleProjectRoot(bg, t.TempDir())
 	if GetLifecycleProjectRoot(lctx) == "" {
 		t.Fatal("lifecycle root")
 	}
-	_ = WithLifecycleProjectRoot(nil, "")
-	_ = GetLifecycleProjectRoot(nil)
-	if !HasListCountSlotHeld(WithListCountSlotHeld(bg)) || HasListCountSlotHeld(nil) {
+	_ = WithLifecycleProjectRoot(nilContext, "")
+	_ = GetLifecycleProjectRoot(nilContext)
+	if !HasListCountSlotHeld(WithListCountSlotHeld(bg)) || HasListCountSlotHeld(nilContext) {
 		t.Fatal("slot")
 	}
-	_ = WithListCountSlotHeld(nil)
-	if !GetBypassCache(WithBypassCache(bg)) || GetBypassCache(nil) {
+	_ = WithListCountSlotHeld(nilContext)
+	if !GetBypassCache(WithBypassCache(bg)) || GetBypassCache(nilContext) {
 		t.Fatal("bypass")
 	}
-	_ = WithBypassCache(nil)
+	_ = WithBypassCache(nilContext)
 
 	to, cancel := EnforceTimeout(bg, time.Second)
 	cancel()
@@ -242,12 +242,12 @@ func TestExtraContextFlagsAndCache(t *testing.T) {
 	}
 	_ = WithCacheInvalidate(bg, "id")
 	_ = WithCacheIDChange(bg, "old", "new", "kind", "p")
-	_ = WithCacheMode(nil, CacheModeDefault)
+	_ = WithCacheMode(nilContext, CacheModeDefault)
 	mctx := WithCacheMode(bg, CacheModeTestSync)
 	if GetCacheMode(mctx) != CacheModeTestSync {
 		t.Fatal("cache mode")
 	}
-	_ = GetCacheMode(nil)
+	_ = GetCacheMode(nilContext)
 
 	inv := NewCacheInvalidationContext([]string{"a"}, t.TempDir(), "test").WithContext(NewSystemContext())
 	inv.SetState(StateCompleted)
@@ -379,8 +379,8 @@ func TestExtraPipelineListenersAndLLM(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_ = WithValidationProgress(nil, nil)
-	_ = GetValidationProgress(nil)
+	_ = WithValidationProgress(nilContext, nil)
+	_ = GetValidationProgress(nilContext)
 
 	_ = IsSystemAccount(SystemAccountID)
 	_ = IsSystemAccount("system")

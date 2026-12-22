@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -136,7 +137,11 @@ func ValidateEvidence(repoRoot string, ev Evidence) error {
 	if err != nil {
 		return fmt.Errorf("cannot read health.jsonl at %s: %w", healthPath, err)
 	}
-	defer healthFile.Close()
+	defer func() {
+		if closeErr := healthFile.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
 
 	var matchingRecords []HealthRecord
 	scanner := bufio.NewScanner(healthFile)

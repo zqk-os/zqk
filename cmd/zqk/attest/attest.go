@@ -30,14 +30,7 @@ func NewAttestCmd() *cobra.Command {
 }
 
 func resolveProjectRoot(cmd *cobra.Command) (string, error) {
-	if ctx := cli.GetContext(cmd); ctx != nil && strings.TrimSpace(ctx.ProjectRoot) != emptyValue {
-		return strings.TrimSpace(ctx.ProjectRoot), nil
-	}
-	root := cli.ResolveProjectRoot(".")
-	if strings.TrimSpace(root) == emptyValue {
-		return emptyValue, errfmt.Errorf("project root not found; run inside a ZQK project")
-	}
-	return root, nil
+	return cli.ResolveContextProjectRoot(cmd)
 }
 
 func resolveIdentity(cmd *cobra.Command, projectRoot string) guard.IdentityRecord {
@@ -71,16 +64,9 @@ func newRecordCmd() *cobra.Command {
 		reason, _ := cmd.Flags().GetString("reason")
 		jsonOut, _ := cmd.Flags().GetBool("json")
 
-		proc, err := cli.NewProcessor(cmd)
+		proc, projectRoot, err := cli.ProcessorWithProjectRoot(cmd, resolveProjectRoot)
 		if err != nil {
-			return errfmt.Newf("initialize processor").Wrap(err)
-		}
-		projectRoot := proc.ProjectRoot()
-		if strings.TrimSpace(projectRoot) == emptyValue {
-			projectRoot, err = resolveProjectRoot(cmd)
-			if err != nil {
-				return err
-			}
+			return err
 		}
 
 		att, err := guard.RecordAttestation(proc.OperationContext(), proc.Storage(), projectRoot, guard.RecordAttestationRequest{
@@ -110,16 +96,12 @@ func newRecordCmd() *cobra.Command {
 func newVerifyCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewAttestVerifyCommandBuilder()
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
-		staged, _ := cmd.Flags().GetBool("staged")
-		commitRange, _ := cmd.Flags().GetString("range")
-		attestID, _ := cmd.Flags().GetString("attestation")
+		staged, commitRange, attestID := cli.AttestationSelectionFlags(cmd)
 		overridePath, _ := cmd.Flags().GetString("override")
 		pubKeyRef, _ := cmd.Flags().GetString("pub-key-ref")
 		protectedPathsRef, _ := cmd.Flags().GetString("protected-paths-ref")
 		writePreCommit, _ := cmd.Flags().GetBool("write-precommit")
-		jsonOut, _ := cmd.Flags().GetBool("json")
-
-		projectRoot, err := resolveProjectRoot(cmd)
+		jsonOut, projectRoot, err := cli.JSONOutputAndProjectRoot(cmd, resolveProjectRoot)
 		if err != nil {
 			return err
 		}
@@ -161,52 +143,43 @@ func newVerifyCmd() *cobra.Command {
 func newDisparityCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewAttestDisparityCommandBuilder()
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
-		staged, _ := cmd.Flags().GetBool("staged")
-		commitRange, _ := cmd.Flags().GetString("range")
-		attestID, _ := cmd.Flags().GetString("attestation")
+		staged, commitRange, attestID := cli.AttestationSelectionFlags(cmd)
 		reason, _ := cmd.Flags().GetString("reason")
 		expiresInStr, _ := cmd.Flags().GetString("expires-in")
 		jsonOut, _ := cmd.Flags().GetBool("json")
 
-		var expiresIn time.Duration
-		if strings.TrimSpace(expiresInStr) != emptyValue {
-			d, err := time.ParseDuration(strings.TrimSpace(expiresInStr))
-			if err != nil || d <= 0 {
-				return errfmt.Errorf("invalid --expires-in duration %q", expiresInStr)
+		return cli.WithExpiresInDuration(expiresInStr, func(expiresIn time.Duration) error {
+			projectRoot, err := resolveProjectRoot(cmd)
+			if err != nil {
+				return err
 			}
-			expiresIn = d
-		}
 
-		projectRoot, err := resolveProjectRoot(cmd)
-		if err != nil {
-			return err
-		}
-
-		disp, err := guard.CreateDisparityRequest(cmd.Context(), projectRoot, guard.CreateDisparityInput{
-			AttestationID: attestID,
-			Staged:        staged,
-			Range:         commitRange,
-			Reason:        reason,
-			ExpiresIn:     expiresIn,
+			disp, err := guard.CreateDisparityRequest(cmd.Context(), projectRoot, guard.CreateDisparityInput{
+				AttestationID: attestID,
+				Staged:        staged,
+				Range:         commitRange,
+				Reason:        reason,
+				ExpiresIn:     expiresIn,
+			})
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return printJSON(cmd, disp)
+			}
+			cmd.Printf("Disparity request created: %s\n", disp.ID)
+			cmd.Printf("  Attestation:  %s\n", disp.AttestationID)
+			cmd.Printf("  Journal Head: %s\n", disp.JournalHead)
+			cmd.Printf("  Expires At:   %s\n", disp.ExpiresAt)
+			if len(disp.AddedFiles) > 0 {
+				cmd.Printf("  Added Files:  %s\n", strings.Join(disp.AddedFiles, ", "))
+			}
+			if len(disp.MissingFiles) > 0 {
+				cmd.Printf("  Missing Files: %s\n", strings.Join(disp.MissingFiles, ", "))
+			}
+			cmd.Printf("  Approve with: zqk gate approve %s --key <external-approver-key>\n", disp.ID)
+			return nil
 		})
-		if err != nil {
-			return err
-		}
-		if jsonOut {
-			return printJSON(cmd, disp)
-		}
-		cmd.Printf("Disparity request created: %s\n", disp.ID)
-		cmd.Printf("  Attestation:  %s\n", disp.AttestationID)
-		cmd.Printf("  Journal Head: %s\n", disp.JournalHead)
-		cmd.Printf("  Expires At:   %s\n", disp.ExpiresAt)
-		if len(disp.AddedFiles) > 0 {
-			cmd.Printf("  Added Files:  %s\n", strings.Join(disp.AddedFiles, ", "))
-		}
-		if len(disp.MissingFiles) > 0 {
-			cmd.Printf("  Missing Files: %s\n", strings.Join(disp.MissingFiles, ", "))
-		}
-		cmd.Printf("  Approve with: zqk gate approve %s --key <external-approver-key>\n", disp.ID)
-		return nil
 	}
 	return cmd
 }

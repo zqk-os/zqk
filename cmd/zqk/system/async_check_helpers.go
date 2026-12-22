@@ -250,9 +250,9 @@ func startSchedulerInBackground(projectRoot string, logger logging.Logger, profi
 			return
 		}
 
-		// Set security context
-		secCtx := pkgctx.NewSystemSecurityContext()
-		sched.SetSecurityContext(secCtx)
+		// NewSchedulerWithProjectRoot already installs the system security context.
+		// Reassigning it here races with callers that obtain the globally registered
+		// scheduler and call Stop, which reads the security context for its permission check.
 
 		// Create background context that won't be cancelled when check command completes
 		// Use system context so scheduler can run independently
@@ -766,6 +766,9 @@ func discoverAndEnqueueObjectsImpl(checkCtx *AsyncCheckContext) error {
 		}
 	}
 
+	supplementalKinds := supplementalSystemCheckKinds(checkCtx)
+	kinds = includeSupplementalDiscoveryKinds(kinds, supplementalKinds)
+
 	// Surface discovery phase via structured logging/coordination instead of
 	// writing directly to stderr by default. This keeps us aligned with the
 	// logging and notification framework while still giving early visibility.
@@ -920,6 +923,9 @@ func discoverAndEnqueueObjectsImpl(checkCtx *AsyncCheckContext) error {
 		}
 		filesStream, collectFinalResults = discoverObjectsParallel(checkCtx.Cmd.Context(), checkCtx.ProjectRoot, operationID, kinds, checkCtx.TargetIDs, checkCtx.Logger, storageProvider, profile)
 	}
+
+	supplementalFiles := discoverSupplementalSystemCheckObjects(checkCtx.Cmd.Context(), checkCtx, storageProvider, supplementalKinds)
+	filesStream = appendSupplementalDiscovery(checkCtx.Cmd.Context(), filesStream, supplementalFiles)
 
 	// Start enqueuing files as they're discovered (concurrent with discovery)
 	// This allows validation to start immediately instead of waiting for all discovery to complete

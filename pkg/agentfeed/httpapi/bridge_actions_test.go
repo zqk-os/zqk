@@ -88,7 +88,7 @@ func newTestActionEnv(t *testing.T, onResolve bridge.ActionResolveFunc) *testAct
 		Now:       func() time.Time { return now },
 	})
 
-	srv, err := New(Config{
+	srv, err := New(Config{Token: "test-token",
 		ProjectRoot:    t.TempDir(),
 		ListenAddr:     "127.0.0.1:0",
 		SkipMCPProbe:   true,
@@ -143,7 +143,7 @@ func TestBridgeActions_SignedSlackTeamsDiscordAndIdempotency(t *testing.T) {
 	// 1. Signed Slack form-encoded block_actions callback -> 200 OK + redacted message
 	slackJSON := `{"type":"block_actions","trigger_id":"tr-1","user":{"id":"U-ADMIN"},"container":{"message_ts":"1700.1","thread_ts":"1700.0","channel_id":"C1"},"actions":[{"action_id":"approve:APR-SLACK-1","action_ts":"1700.2"}]}`
 	slackBody := []byte(url.Values{"payload": {slackJSON}}.Encode())
-	req := httptest.NewRequest(http.MethodPost, "/v1/bridge/actions/slack", bytes.NewReader(slackBody))
+	req := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/actions/slack", bytes.NewReader(slackBody))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	env.signSlack(req, slackBody)
 	rec := httptest.NewRecorder()
@@ -167,7 +167,7 @@ func TestBridgeActions_SignedSlackTeamsDiscordAndIdempotency(t *testing.T) {
 	}
 
 	// Idempotent replay of exact same Slack callback -> 200 OK with idempotent_replay=true
-	reqReplay := httptest.NewRequest(http.MethodPost, "/v1/bridge/actions/slack", bytes.NewReader(slackBody))
+	reqReplay := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/actions/slack", bytes.NewReader(slackBody))
 	reqReplay.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	env.signSlack(reqReplay, slackBody)
 	recReplay := httptest.NewRecorder()
@@ -186,7 +186,7 @@ func TestBridgeActions_SignedSlackTeamsDiscordAndIdempotency(t *testing.T) {
 	// Conflicting decision (reject APR-SLACK-1 after approve) -> 409 Conflict
 	conflictJSON := `{"type":"block_actions","user":{"id":"U-ADMIN"},"actions":[{"action_id":"reject:APR-SLACK-1","action_ts":"1700.9"}]}`
 	conflictBody := []byte(conflictJSON)
-	reqConflict := httptest.NewRequest(http.MethodPost, "/v1/bridge/actions/slack", bytes.NewReader(conflictBody))
+	reqConflict := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/actions/slack", bytes.NewReader(conflictBody))
 	env.signSlack(reqConflict, conflictBody)
 	recConflict := httptest.NewRecorder()
 	env.server.Handler().ServeHTTP(recConflict, reqConflict)
@@ -196,7 +196,7 @@ func TestBridgeActions_SignedSlackTeamsDiscordAndIdempotency(t *testing.T) {
 
 	// 2. Signed Teams Adaptive Card Action.Submit -> 200 OK
 	teamsBody := []byte(`{"type":"message","id":"teams-1","from":{"id":"29:admin"},"conversation":{"id":"19:conv"},"value":{"decision":"reject","approval_id":"APR-TEAMS-1"}}`)
-	reqTeams := httptest.NewRequest(http.MethodPost, "/v1/bridge/actions/teams", bytes.NewReader(teamsBody))
+	reqTeams := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/actions/teams", bytes.NewReader(teamsBody))
 	env.signTeams(reqTeams, teamsBody)
 	recTeams := httptest.NewRecorder()
 	env.server.Handler().ServeHTTP(recTeams, reqTeams)
@@ -209,7 +209,7 @@ func TestBridgeActions_SignedSlackTeamsDiscordAndIdempotency(t *testing.T) {
 
 	// 3. Signed Discord MESSAGE_COMPONENT -> 200 OK
 	discordBody := []byte(`{"type":3,"id":"disc-1","channel_id":"ch-1","member":{"user":{"id":"disc-admin"}},"message":{"id":"m-1"},"data":{"component_type":2,"custom_id":"approve:APR-DISCORD-1"}}`)
-	reqDisc := httptest.NewRequest(http.MethodPost, "/v1/bridge/actions/discord", bytes.NewReader(discordBody))
+	reqDisc := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/actions/discord", bytes.NewReader(discordBody))
 	env.signDiscord(reqDisc, discordBody)
 	recDisc := httptest.NewRecorder()
 	env.server.Handler().ServeHTTP(recDisc, reqDisc)
@@ -226,7 +226,7 @@ func TestBridgeActions_NegativeAdversarialBoundaries(t *testing.T) {
 
 	// Forged Slack signature -> 401 without mutating ApprovalGate
 	slackBody := []byte(`{"type":"block_actions","user":{"id":"U-ADMIN"},"actions":[{"action_id":"approve:APR-SLACK-1"}]}`)
-	reqForged := httptest.NewRequest(http.MethodPost, "/v1/bridge/actions/slack", bytes.NewReader(slackBody))
+	reqForged := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/actions/slack", bytes.NewReader(slackBody))
 	reqForged.Header.Set(bridge.HeaderSlackTimestamp, env.ts)
 	reqForged.Header.Set(bridge.HeaderSlackSignature, "v0=deadbeef")
 	recForged := httptest.NewRecorder()
@@ -240,7 +240,7 @@ func TestBridgeActions_NegativeAdversarialBoundaries(t *testing.T) {
 
 	// Missing Discord signature -> 401 without mutating ApprovalGate
 	discBody := []byte(`{"type":3,"id":"d-2","member":{"user":{"id":"disc-admin"}},"data":{"custom_id":"approve:APR-DISCORD-1"}}`)
-	reqMissing := httptest.NewRequest(http.MethodPost, "/v1/bridge/actions/discord", bytes.NewReader(discBody))
+	reqMissing := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/actions/discord", bytes.NewReader(discBody))
 	recMissing := httptest.NewRecorder()
 	env.server.Handler().ServeHTTP(recMissing, reqMissing)
 	if recMissing.Code != http.StatusUnauthorized {
@@ -249,7 +249,7 @@ func TestBridgeActions_NegativeAdversarialBoundaries(t *testing.T) {
 
 	// Unauthorized actor (valid signature) -> 403 Forbidden without mutating ApprovalGate
 	unauthBody := []byte(`{"type":"block_actions","user":{"id":"U-INTRUDER"},"actions":[{"action_id":"approve:APR-SLACK-1"}]}`)
-	reqUnauth := httptest.NewRequest(http.MethodPost, "/v1/bridge/actions/slack", bytes.NewReader(unauthBody))
+	reqUnauth := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/actions/slack", bytes.NewReader(unauthBody))
 	env.signSlack(reqUnauth, unauthBody)
 	recUnauth := httptest.NewRecorder()
 	env.server.Handler().ServeHTTP(recUnauth, reqUnauth)
@@ -262,7 +262,7 @@ func TestBridgeActions_NegativeAdversarialBoundaries(t *testing.T) {
 
 	// Unknown / expired approval ID (valid signature + authorized actor) -> 404 Not Found
 	notFoundBody := []byte(`{"type":"block_actions","user":{"id":"U-ADMIN"},"actions":[{"action_id":"approve:APR-EXPIRED-999"}]}`)
-	reqNotFound := httptest.NewRequest(http.MethodPost, "/v1/bridge/actions/slack", bytes.NewReader(notFoundBody))
+	reqNotFound := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/actions/slack", bytes.NewReader(notFoundBody))
 	env.signSlack(reqNotFound, notFoundBody)
 	recNotFound := httptest.NewRecorder()
 	env.server.Handler().ServeHTTP(recNotFound, reqNotFound)
@@ -275,7 +275,7 @@ func TestBridgeActions_NegativeAdversarialBoundaries(t *testing.T) {
 
 	// Malformed payload (valid signature) -> 400 Bad Request
 	badJSON := []byte(`{not-valid-json`)
-	reqBad := httptest.NewRequest(http.MethodPost, "/v1/bridge/actions/slack", bytes.NewReader(badJSON))
+	reqBad := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/actions/slack", bytes.NewReader(badJSON))
 	env.signSlack(reqBad, badJSON)
 	recBad := httptest.NewRecorder()
 	env.server.Handler().ServeHTTP(recBad, reqBad)
@@ -284,7 +284,7 @@ func TestBridgeActions_NegativeAdversarialBoundaries(t *testing.T) {
 	}
 
 	// Method not allowed -> 405
-	reqGet := httptest.NewRequest(http.MethodGet, "/v1/bridge/actions/slack", nil)
+	reqGet := newLoopbackRequest(http.MethodGet, "http://127.0.0.1/v1/bridge/actions/slack", nil)
 	recGet := httptest.NewRecorder()
 	env.server.Handler().ServeHTTP(recGet, reqGet)
 	if recGet.Code != http.StatusMethodNotAllowed {
@@ -305,7 +305,7 @@ func TestBridgeActions_NegativeAdversarialBoundaries(t *testing.T) {
 		{"oversized body", "/v1/bridge/actions/slack", bytes.Repeat([]byte("a"), maxBodyBytes+1), http.StatusRequestEntityTooLarge},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewReader(tc.body))
+			req := newLoopbackRequest(http.MethodPost, tc.path, bytes.NewReader(tc.body))
 			rec := httptest.NewRecorder()
 			env.server.Handler().ServeHTTP(rec, req)
 			if rec.Code != tc.expect {
@@ -317,7 +317,7 @@ func TestBridgeActions_NegativeAdversarialBoundaries(t *testing.T) {
 
 func TestBridgeActions_UnconfiguredSecurityAndRouterAndInternalErr(t *testing.T) {
 	// 1. Fail closed with 401 when BridgeSecurity is nil
-	srvNoSec, err := New(Config{
+	srvNoSec, err := New(Config{Token: "test-token",
 		ProjectRoot:  t.TempDir(),
 		ListenAddr:   "127.0.0.1:0",
 		SkipMCPProbe: true,
@@ -325,7 +325,7 @@ func TestBridgeActions_UnconfiguredSecurityAndRouterAndInternalErr(t *testing.T)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/v1/bridge/actions/slack", strings.NewReader(`{"type":"block_actions"}`))
+	req := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/actions/slack", strings.NewReader(`{"type":"block_actions"}`))
 	rec := httptest.NewRecorder()
 	srvNoSec.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
@@ -338,7 +338,7 @@ func TestBridgeActions_UnconfiguredSecurityAndRouterAndInternalErr(t *testing.T)
 	if err != nil {
 		t.Fatalf("NewSecurityGate: %v", err)
 	}
-	srvNoRouter, err := New(Config{
+	srvNoRouter, err := New(Config{Token: "test-token",
 		ProjectRoot:    t.TempDir(),
 		ListenAddr:     "127.0.0.1:0",
 		SkipMCPProbe:   true,
@@ -348,7 +348,7 @@ func TestBridgeActions_UnconfiguredSecurityAndRouterAndInternalErr(t *testing.T)
 		t.Fatalf("New: %v", err)
 	}
 	body := []byte(`{"from":{"id":"u1"},"value":{"decision":"approve","approval_id":"APR-1"}}`)
-	req503 := httptest.NewRequest(http.MethodPost, "/v1/bridge/actions/teams", bytes.NewReader(body))
+	req503 := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/actions/teams", bytes.NewReader(body))
 	raw, _ := base64.StdEncoding.DecodeString(teamsSecret)
 	mac := hmac.New(sha256.New, raw)
 	_, _ = mac.Write(body)
@@ -364,7 +364,7 @@ func TestBridgeActions_UnconfiguredSecurityAndRouterAndInternalErr(t *testing.T)
 		return "", errors.New("downstream storage unavailable")
 	})
 	slackBody := []byte(`{"type":"block_actions","user":{"id":"U-ADMIN"},"actions":[{"action_id":"approve:APR-SLACK-1"}]}`)
-	req500 := httptest.NewRequest(http.MethodPost, "/v1/bridge/actions/slack", bytes.NewReader(slackBody))
+	req500 := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/actions/slack", bytes.NewReader(slackBody))
 	envErr.signSlack(req500, slackBody)
 	rec500 := httptest.NewRecorder()
 	envErr.server.Handler().ServeHTTP(rec500, req500)
@@ -380,7 +380,7 @@ func TestBridgeActions_OpenAPIAndConcurrency(t *testing.T) {
 	env := newTestActionEnv(t, nil)
 
 	// Verify OpenAPI spec advertises /v1/bridge/actions/{channel}
-	reqSpec := httptest.NewRequest(http.MethodGet, "/v1/openapi.json", nil)
+	reqSpec := newLoopbackRequest(http.MethodGet, "http://127.0.0.1/v1/openapi.json", nil)
 	recSpec := httptest.NewRecorder()
 	env.server.Handler().ServeHTTP(recSpec, reqSpec)
 	if recSpec.Code != http.StatusOK {
@@ -401,7 +401,7 @@ func TestBridgeActions_OpenAPIAndConcurrency(t *testing.T) {
 		goroutinelabels.NewGoroutine("bridge_actions_race_test", "concurrent interactive callback verification").
 			StartSimple(func() {
 				defer wg.Done()
-				req := httptest.NewRequest(http.MethodPost, "/v1/bridge/actions/discord", bytes.NewReader(body))
+				req := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/actions/discord", bytes.NewReader(body))
 				env.signDiscord(req, body)
 				rec := httptest.NewRecorder()
 				env.server.Handler().ServeHTTP(rec, req)

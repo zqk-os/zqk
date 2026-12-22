@@ -97,41 +97,31 @@ func BuildSentinelPipeline(logger logging.Logger, analyzer llm.MultimodalAnalyze
 	})
 
 	b.AddStage("describe_scene", func(ctx *pipeline.Context, payload any) (any, error) {
-		p, err := toSentinelPayload(payload)
-		if err != nil {
-			return nil, err
-		}
-		if analyzer == nil {
-			return nil, fmt.Errorf("multimodal analyzer is nil")
-		}
+		return withSentinelAnalyzerPayload(payload, analyzer, func(p *SentinelPayload) (any, error) {
 
-		// Extract a purely literal, objective description of the frames
-		desc, err := analyzer.DescribeScene(ctx.Ctx, p.Frames)
-		if err != nil {
-			return nil, fmt.Errorf("scene description failed: %w", err)
-		}
+			// Extract a purely literal, objective description of the frames
+			desc, err := analyzer.DescribeScene(ctx.Ctx, p.Frames)
+			if err != nil {
+				return nil, fmt.Errorf("scene description failed: %w", err)
+			}
 
-		p.ObservedDescription = desc
-		return p, nil
+			p.ObservedDescription = desc
+			return p, nil
+		})
 	})
 
 	b.AddStage("semantic_compare", func(ctx *pipeline.Context, payload any) (any, error) {
-		p, err := toSentinelPayload(payload)
-		if err != nil {
-			return nil, err
-		}
-		if analyzer == nil {
-			return nil, fmt.Errorf("multimodal analyzer is nil")
-		}
+		return withSentinelAnalyzerPayload(payload, analyzer, func(p *SentinelPayload) (any, error) {
 
-		// Calculate cosine similarity between the observed description and the expected script
-		score, err := analyzer.SemanticCompare(ctx.Ctx, p.ObservedDescription, p.Script)
-		if err != nil {
-			return nil, fmt.Errorf("semantic comparison failed: %w", err)
-		}
+			// Calculate cosine similarity between the observed description and the expected script
+			score, err := analyzer.SemanticCompare(ctx.Ctx, p.ObservedDescription, p.Script)
+			if err != nil {
+				return nil, fmt.Errorf("semantic comparison failed: %w", err)
+			}
 
-		p.TruthScore = score
-		return p, nil
+			p.TruthScore = score
+			return p, nil
+		})
 	})
 
 	b.AddStage("decide_approval", func(ctx *pipeline.Context, payload any) (any, error) {
@@ -153,4 +143,15 @@ func BuildSentinelPipeline(logger logging.Logger, analyzer llm.MultimodalAnalyze
 	})
 
 	return b.Build()
+}
+
+func withSentinelAnalyzerPayload(payload any, analyzer llm.MultimodalAnalyzer, fn func(p *SentinelPayload) (any, error)) (any, error) {
+	p, err := toSentinelPayload(payload)
+	if err != nil {
+		return nil, err
+	}
+	if analyzer == nil {
+		return nil, fmt.Errorf("multimodal analyzer is nil")
+	}
+	return fn(p)
 }

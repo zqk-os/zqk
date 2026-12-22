@@ -82,6 +82,7 @@ func (ff *FeatureFlags) Load() error {
 			if err != nil {
 				// File read failed - initialize defaults and continue
 				ff.initializeDefaults()
+				logging.LogSwallowedError(err)
 				return nil // Don't error on read failure, just use defaults
 			}
 
@@ -91,6 +92,7 @@ func (ff *FeatureFlags) Load() error {
 			if err := json.Unmarshal(data, &flagsData); err != nil {
 				// Invalid file, initialize defaults
 				ff.initializeDefaults()
+				logging.LogSwallowedError(err)
 				return nil // Don't error on parse failure, just use defaults
 			}
 

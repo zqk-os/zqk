@@ -8,9 +8,17 @@ import (
 )
 
 func (hr *HashRegistry) wakeWorkerIfNeeded() {
-	// Check if context is already cancelled before starting worker
-	if hr.ctx.Err() != nil {
-		// Context cancelled - don't start worker
+	// Hold the startup lock until the worker's WaitGroup.Add has completed.
+	// Drain cancels the context and then acquires this lock before it waits,
+	// so a start that began before shutdown registers before Drain waits,
+	// and a start that begins after shutdown observes the cancellation.
+	hr.workerStartMu.Lock()
+	defer hr.workerStartMu.Unlock()
+
+	// Check if Drain closed worker starts, or if the context is already
+	// cancelled, before starting the worker.
+	if hr.workerStartsClosed || hr.ctx.Err() != nil {
+		// Shutdown started - don't start worker
 		return
 	}
 

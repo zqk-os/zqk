@@ -8,8 +8,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/guard"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // PrivilegedBroker is the vendor-neutral capability authorization and execution broker.
@@ -68,14 +71,14 @@ func (b *PrivilegedBroker) RegisteredCapabilities() []string {
 	if b == nil {
 		return nil
 	}
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	out := make([]string, 0, len(b.adapters))
-	for name := range b.adapters {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
+	return concurrency.WithRLocked(&b.mu, func() []string {
+		out := make([]string, 0, len(b.adapters))
+		for name := range b.adapters {
+			out = append(out, name)
+		}
+		sort.Strings(out)
+		return out
+	})
 }
 
 // AuditLog returns the broker's tamper-evident audit log.
@@ -343,7 +346,9 @@ func (b *PrivilegedBroker) recordAuditBestEffort(entry AuditEntry) {
 	if b == nil || b.auditLog == nil {
 		return
 	}
-	_, _ = b.auditLog.Record(entry)
+	if _, err := b.auditLog.Record(entry); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile("system")).Error("broker audit write failed", err).Log()
+	}
 }
 
 func normalizeBrokerRequest(req BrokerRequest) (BrokerRequest, error) {

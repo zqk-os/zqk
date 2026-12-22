@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/featureflags"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/when"
@@ -136,16 +137,23 @@ func setFeatureFlag(cmd *cobra.Command, flags *featureflags.FeatureFlags, name s
 		String("account", secCtx.AccountID).
 		Log()
 
-	// Create audit event asynchronously (non-blocking, doesn't delay response)
+	// Create audit event asynchronously (non-blocking, doesn't delay response).
+	// Tests disable this asynchronous audit write through
+	// metricsrecording.AsyncAuditMetricsEventsEnabled unless they opt in.
 	// Use goroutine with proper error handling to prevent hangs
 	projectRoot := ProjectRootOrResolve("")
-	bud := goroutinelabels.DefaultBudget()
-	auditBuilder := goroutinelabels.NewGoroutine("feature_flag_audit_creator", fmt.Sprintf("creating audit event for feature flag %s", name))
-	if bud != nil {
-		auditBuilder = auditBuilder.WithBudget(bud)
-	}
-	auditBuilder.StartWithContext(pkgctx.NewSystemContext(), func(ctx context.Context) error {
-		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	metricsrecording.DispatchAsyncAuditMetricsEvent(func(work func()) {
+		bud := goroutinelabels.DefaultBudget()
+		auditBuilder := goroutinelabels.NewGoroutine("feature_flag_audit_creator", fmt.Sprintf("creating audit event for feature flag %s", name))
+		if bud != nil {
+			auditBuilder = auditBuilder.WithBudget(bud)
+		}
+		auditBuilder.StartWithContext(pkgctx.NewSystemContext(), func(ctx context.Context) error {
+			work()
+			return nil
+		})
+	}, func() {
+		ctx, cancel := context.WithTimeout(pkgctx.NewSystemContext(), 10*time.Second)
 		defer cancel()
 
 		if err := createFeatureFlagAuditEventAsync(ctx, projectRoot, secCtx, name, previousValue, enabled); err != nil {
@@ -154,7 +162,6 @@ func setFeatureFlag(cmd *cobra.Command, flags *featureflags.FeatureFlags, name s
 				WithError(err).
 				Log()
 		}
-		return nil
 	})
 
 	return cli.WriteOutput(cmd, []byte(fmt.Sprintf("Feature flag '%s' %s\n", name, action)))

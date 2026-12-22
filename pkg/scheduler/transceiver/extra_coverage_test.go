@@ -4,7 +4,7 @@ package transceiver
 import (
 	"context"
 	"errors"
-	"os"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"testing"
 	"time"
@@ -170,16 +170,16 @@ func TestExtraLoaderValidationVerificationAndBroker(t *testing.T) {
     - protocol: webhook
       endpoint: http://example.local
 `)
-	if err := os.WriteFile(yamlPath, body, paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFile(yamlPath, body, paths.FilePerm644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(ymlPath, body, paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFile(ymlPath, body, paths.FilePerm644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(skipPath, []byte("nope"), paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFile(skipPath, []byte("nope"), paths.FilePerm644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "bad.yaml"), []byte(":]"), paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(dir, "bad.yaml"), []byte(":]"), paths.FilePerm644); err != nil {
 		t.Fatal(err)
 	}
 

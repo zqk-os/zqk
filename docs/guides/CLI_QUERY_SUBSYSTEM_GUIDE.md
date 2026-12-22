@@ -366,6 +366,13 @@ MATCH (n)
 RETURN CASE WHEN n.id STARTS WITH "GOAL" THEN "goal" ELSE "other" END AS kind;
 ```
 
+`RETURN` **MUST** project string, number, boolean, and null literals. An optional `AS` alias names the output column; without an alias, the literal text is the column name, and string literals keep their double quotes. Malformed literal projections fail closed, including unclosed strings, numbers outside the number-literal grammar, and integer overflow. List and map literals as projections are out of scope and fail closed.
+```sql
+MATCH (b:backlog_item)
+RETURN "literal", 42, true, null
+LIMIT 1;
+```
+
 ### 5. Aggregations & Ordering
 Aggregate counts and sort output deterministically:
 ```sql

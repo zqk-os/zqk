@@ -195,7 +195,7 @@ func FormatInFlightGuidance(guidance []InFlightSteering) string {
 		if sender == "" {
 			sender = "steering"
 		}
-		sb.WriteString(fmt.Sprintf("- [%s from %s]: %s\n", item.EventID, sender, item.Message))
+		fmt.Fprintf(&sb, "- [%s from %s]: %s\n", item.EventID, sender, item.Message)
 	}
 	return sb.String()
 }

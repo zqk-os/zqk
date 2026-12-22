@@ -13,6 +13,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/kindnames"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -187,6 +188,7 @@ func analyzeFile(path string, info fileutil.FileInfo, walkErr error, opts Option
 
 	parsed, err := parser.ParseFile(fset, path, src, 0)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return nil // skip unparseable (e.g. build tags)
 	}
 

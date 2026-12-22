@@ -57,10 +57,10 @@ func (h *ZQKRemediationHook) OnPolicyFailure(ctx context.Context, sc *matrix.Fil
 	// 1. Build Technical Debt Payload
 	findingsMd := strings.Builder{}
 	for _, fail := range failures {
-		findingsMd.WriteString(fmt.Sprintf("- %s\n", fail))
+		fmt.Fprintf(&findingsMd, "- %s\n", fail)
 	}
 	for _, f := range sc.Findings {
-		findingsMd.WriteString(fmt.Sprintf("- Line %d: [%s] %s (%s)\n", f.Line, f.Severity, f.Message, f.RuleID))
+		fmt.Fprintf(&findingsMd, "- Line %d: [%s] %s (%s)\n", f.Line, f.Severity, f.Message, f.RuleID)
 	}
 
 	tdeTitle := fmt.Sprintf("Remediate %s policy violations in %s", dimCode, sc.FilePath)

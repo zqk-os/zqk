@@ -8,6 +8,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -221,11 +222,7 @@ func (r *Reporter) GetReport() *MigrationReport {
 }
 
 func sanitizeMarkdownCell(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", " ")
-	s = strings.ReplaceAll(s, "\n", " ")
-	s = strings.ReplaceAll(s, "\r", " ")
-	s = strings.ReplaceAll(s, "|", `\|`)
-	return s
+	return strings.ReplaceAll(strutil.FlattenNewlines(s), "|", `\|`)
 }
 
 // GenerateJSON generates a JSON report

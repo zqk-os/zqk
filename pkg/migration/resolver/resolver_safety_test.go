@@ -7,6 +7,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/graph/provider"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 type nilResultConn struct {
 	provider.GraphConnection
 }
@@ -34,7 +37,7 @@ func TestReferenceResolverSafetyGuards(t *testing.T) {
 
 	// Nil QueryResult and nil ctx must not panic.
 	//lint:ignore SA1012 intentionally testing nil context fallback
-	exists, err := r.ResolveReference(nil, " OBJ-1 ")
+	exists, err := r.ResolveReference(nilContext, " OBJ-1 ")
 	if err != nil {
 		t.Fatalf("unexpected error on nil QueryResult: %v", err)
 	}

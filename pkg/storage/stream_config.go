@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/zqk-os/zqk/pkg/config"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
@@ -112,10 +113,6 @@ func loadHighVolumeKindMapsFrom(configPath string) (stream map[string]bool, all 
 	return stream, all
 }
 
-func loadHighVolumeKindMaps() (stream map[string]bool, all map[string]bool) {
-	return loadHighVolumeKindMapsFrom(findHighVolumeKindsConfig())
-}
-
 func memoizedHighVolumeKindMaps(path string) hvKindMaps {
 	cached, _ := hvKindMemo.Load(path, stampmemo.Of(path), func() (hvKindMaps, error) {
 		stream, all := loadHighVolumeKindMapsFrom(path)
@@ -139,7 +136,45 @@ func getHighVolumeKinds() map[string]bool {
 // findHighVolumeKindsConfig walks up from cwd looking for the project root and returns
 // the path to .zqk/specs/configs/high_volume_kinds.yaml, or "" if not found.
 func findHighVolumeKindsConfig() string {
-	return paths.FirstExistingFromCwd(filepath.Join(paths.ProcessInternalConfigsDir, paths.HighVolumeKindsConfigFile))
+	wd, err := fileutil.Getwd()
+	if err != nil {
+		return paths.FirstExistingFromCwd(highVolumeKindsConfigRelPath())
+	}
+	highVolumeConfigPath.mu.Lock()
+	defer highVolumeConfigPath.mu.Unlock()
+	if highVolumeConfigPath.loaded && highVolumeConfigPath.cwd == wd {
+		return highVolumeConfigPath.path
+	}
+	found := paths.FirstExistingFromCwd(highVolumeKindsConfigRelPath())
+	highVolumeConfigPath.cwd = wd
+	highVolumeConfigPath.path = found
+	highVolumeConfigPath.loaded = true
+	return found
+}
+
+func highVolumeKindsConfigRelPath() string {
+	return filepath.Join(paths.ProcessInternalConfigsDir, paths.HighVolumeKindsConfigFile)
+}
+
+type highVolumeConfigPathCache struct {
+	mu     sync.Mutex
+	cwd    string
+	path   string
+	loaded bool
+}
+
+var highVolumeConfigPath highVolumeConfigPathCache
+
+func resetHighVolumeConfigPath() {
+	highVolumeConfigPath.mu.Lock()
+	highVolumeConfigPath.cwd = ""
+	highVolumeConfigPath.path = ""
+	highVolumeConfigPath.loaded = false
+	highVolumeConfigPath.mu.Unlock()
+}
+
+func init() {
+	paths.RegisterCwdDiscoveryReset(resetHighVolumeConfigPath)
 }
 
 // StreamStorageEnabledForKind returns true when stream storage is enabled for the kind.

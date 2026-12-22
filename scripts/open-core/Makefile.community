@@ -4,7 +4,7 @@
 # Binary basename comes from brand.executable_name in
 # config/zqk-local.yaml (wins) then config/zqk.yaml (default zqk).
 
-.PHONY: help all bootstrap-archive clean
+.PHONY: help all bootstrap-archive compile-bin zqk clean
 
 .DEFAULT_GOAL := all
 
@@ -23,9 +23,9 @@ VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "
 GIT_COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 BUILD_DATE ?= $(shell date -u '+%Y-%m-%dT%H:%M:%SZ')
 # Public module path after the bounded community rewrite.
-LDFLAGS = -X github.com/zqk-os/zqk/cmd/zqk-community/app.version=$(VERSION) \
-          -X github.com/zqk-os/zqk/cmd/zqk-community/app.buildDate=$(BUILD_DATE) \
-          -X github.com/zqk-os/zqk/cmd/zqk-community/app.gitCommit=$(GIT_COMMIT)
+LDFLAGS = -X github.com/zqk-os/zqk/cmd/zqk/app.version=$(VERSION) \
+          -X github.com/zqk-os/zqk/cmd/zqk/app.buildDate=$(BUILD_DATE) \
+          -X github.com/zqk-os/zqk/cmd/zqk/app.gitCommit=$(GIT_COMMIT)
 
 help:
 	@echo "ZQK — binary name is brand.executable_name ($(BRAND_EXE))"
@@ -46,8 +46,12 @@ bootstrap-archive:
 		echo "Error: no bootstrap archive or builder found" >&2; exit 1; \
 	fi
 
-all: bootstrap-archive
-	go build -ldflags '$(LDFLAGS)' -o $(BIN) ./cmd/zqk-community
+compile-bin: bootstrap-archive
+	go build -ldflags '$(LDFLAGS)' -o $(BIN) ./cmd/zqk
+
+all: compile-bin
+
+zqk: compile-bin
 
 clean:
 	rm -rf bin/*

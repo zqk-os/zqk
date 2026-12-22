@@ -77,49 +77,38 @@ func (h *PassiveTestSweeperHandler) Execute(ctx context.Context, job *ScheduledJ
 		return nil
 	}
 
-	// Index test cases by ID and by linked BLI / Criteria
+	// Index incomplete test cases by linked backlog item and criterion.
 	testCasesToRun := make(map[string]map[string]any)
+	byBacklogItem := make(map[string][]map[string]any)
+	byCriterion := make(map[string][]map[string]any)
+	for _, tc := range tcRes.Objects {
+		tcStatus, _ := tc[objects.FieldKeyStatus].(string)
+		if tcStatus == objects.ObjectStatusComplete {
+			continue
+		}
+		tcID, _ := tc[objects.FieldKeyID].(string)
+		if tcID == "" {
+			continue
+		}
+		for _, b := range toStringSlice(tc[objects.FieldKeyBacklogItemRefs]) {
+			byBacklogItem[b] = append(byBacklogItem[b], tc)
+		}
+		for _, crit := range toStringSlice(tc[objects.FieldKeyCriteriaRefs]) {
+			if crit != "" {
+				byCriterion[crit] = append(byCriterion[crit], tc)
+			}
+		}
+	}
 
 	for _, bli := range inProgressBLIs {
 		bliID, _ := bli[objects.FieldKeyID].(string)
-		bliCritRefs := toStringSlice(bli[objects.FieldKeyCriteriaRefs])
-
-		for _, tc := range tcRes.Objects {
-			tcStatus, _ := tc[objects.FieldKeyStatus].(string)
-			if tcStatus == objects.ObjectStatusComplete {
-				continue
-			}
+		for _, tc := range byBacklogItem[bliID] {
 			tcID, _ := tc[objects.FieldKeyID].(string)
-			if tcID == "" {
-				continue
-			}
-
-			matched := false
-			// Check direct backlog_item_refs
-			for _, b := range toStringSlice(tc[objects.FieldKeyBacklogItemRefs]) {
-				if b == bliID {
-					matched = true
-					break
-				}
-			}
-
-			// Check criteria overlap
-			if !matched && len(bliCritRefs) > 0 {
-				tcCrits := toStringSlice(tc[objects.FieldKeyCriteriaRefs])
-				for _, tcCritStr := range tcCrits {
-					for _, bCrit := range bliCritRefs {
-						if tcCritStr != "" && tcCritStr == bCrit {
-							matched = true
-							break
-						}
-					}
-					if matched {
-						break
-					}
-				}
-			}
-
-			if matched {
+			testCasesToRun[tcID] = tc
+		}
+		for _, crit := range toStringSlice(bli[objects.FieldKeyCriteriaRefs]) {
+			for _, tc := range byCriterion[crit] {
+				tcID, _ := tc[objects.FieldKeyID].(string)
 				testCasesToRun[tcID] = tc
 			}
 		}

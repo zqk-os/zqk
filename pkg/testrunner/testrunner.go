@@ -21,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/process"
 	"github.com/zqk-os/zqk/pkg/rollback"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -62,41 +63,29 @@ func ResolveInvocations(testCase map[string]any, projectRoot string) ([]Criterio
 		for _, cid := range critRefs {
 			cmdStr, exists := critToCmd[cid]
 			runner := ""
+			inv := CriterionInvocation{
+				CriterionID: cid,
+				Dir:         projectRoot,
+			}
 			if !exists {
 				// Fallback to pathOrID if available
-				cmdStr = buildDefaultCommand(pathOrID, cid, projectRoot)
-				if r, ok := resolveRunnerScript(pathOrID, projectRoot); ok {
-					runner = r
-				}
+				inv = pathOrIDInvocation(pathOrID, cid, projectRoot)
 			} else {
 				if r, ok := resolveRunnerFromCmd(cmdStr, cid, projectRoot); ok {
 					runner = r
 				}
+				inv.Command = cmdStr
+				inv.RunnerExecutable = runner
 			}
-			invocations = append(invocations, CriterionInvocation{
-				CriterionID:      cid,
-				Command:          cmdStr,
-				RunnerExecutable: runner,
-				Dir:              projectRoot,
-			})
+			invocations = append(invocations, inv)
 		}
 		return invocations, nil
 	}
 
 	// 3. Fallback to path_or_id for each linked criterion
 	if pathOrID != "" {
-		runner := ""
-		if r, ok := resolveRunnerScript(pathOrID, projectRoot); ok {
-			runner = r
-		}
 		for _, cid := range critRefs {
-			cmdStr := buildDefaultCommand(pathOrID, cid, projectRoot)
-			invocations = append(invocations, CriterionInvocation{
-				CriterionID:      cid,
-				Command:          cmdStr,
-				RunnerExecutable: runner,
-				Dir:              projectRoot,
-			})
+			invocations = append(invocations, pathOrIDInvocation(pathOrID, cid, projectRoot))
 		}
 		return invocations, nil
 	}
@@ -105,7 +94,7 @@ func ResolveInvocations(testCase map[string]any, projectRoot string) ([]Criterio
 	for _, cid := range critRefs {
 		invocations = append(invocations, CriterionInvocation{
 			CriterionID: cid,
-			Command:     fmt.Sprintf("echo 'Verifying %s'", cid),
+			Command:     fmt.Sprintf("echo 'unbound test case for %s: path_or_id and verification_suites are missing' >&2; exit 1", cid),
 			Dir:         projectRoot,
 		})
 	}
@@ -113,10 +102,34 @@ func ResolveInvocations(testCase map[string]any, projectRoot string) ([]Criterio
 	return invocations, nil
 }
 
+func pathOrIDInvocation(pathOrID, critID, projectRoot string) CriterionInvocation {
+	inv := CriterionInvocation{
+		CriterionID: critID,
+		Dir:         projectRoot,
+	}
+	cleanPath := strings.TrimSpace(pathOrID)
+	if cleanPath == "" || goTestTarget(cleanPath, projectRoot) {
+		inv.Command = buildDefaultCommand(pathOrID, critID, projectRoot)
+		return inv
+	}
+	resolved := resolvePathOrIDCommand(cleanPath, projectRoot)
+	if resolved.err != "" {
+		inv.Command = cleanPath
+		inv.ResolutionError = resolved.err
+		return inv
+	}
+	inv.RunnerArgs = append([]string(nil), resolved.argv...)
+	inv.Args = append(append([]string(nil), resolved.argv...), critID)
+	inv.Command = formatCommand(inv.Args)
+	inv.DirectExecution = true
+	inv.RunnerExecutable = resolved.runner
+	return inv
+}
+
 func buildDefaultCommand(pathOrID, critID, projectRoot string) string {
 	cleanPath := strings.TrimSpace(pathOrID)
 	if cleanPath == "" {
-		return fmt.Sprintf("echo 'Checking %s'", critID)
+		return fmt.Sprintf("echo 'unbound test case for %s: path_or_id is empty' >&2; exit 1", critID)
 	}
 
 	testFilter := ""
@@ -133,9 +146,6 @@ func buildDefaultCommand(pathOrID, critID, projectRoot string) string {
 		if !strings.HasPrefix(pkgDir, "./") && !filepath.IsAbs(pkgDir) {
 			pkgDir = "./" + pkgDir
 		}
-		if testFilter != "" {
-			return fmt.Sprintf("go test -v %s -run '^%s$'", pkgDir, testFilter)
-		}
 		fullPath := cleanPath
 		if !filepath.IsAbs(fullPath) && projectRoot != "" {
 			fullPath = filepath.Join(projectRoot, cleanPath)
@@ -145,6 +155,12 @@ func buildDefaultCommand(pathOrID, critID, projectRoot string) string {
 			if _, statBaseErr := fileutil.Stat(base); statBaseErr == nil {
 				fullPath = base
 			}
+		}
+		if _, statErr := fileutil.Stat(filepath.Clean(fullPath)); statErr != nil {
+			return fmt.Sprintf("echo 'missing test file for %s' >&2; exit 1", critID)
+		}
+		if testFilter != "" {
+			return fmt.Sprintf("go test -v %s -run '^%s$'", pkgDir, testFilter)
 		}
 		if data, err := fileutil.ReadFile(filepath.Clean(fullPath)); err == nil { //nolint:gosec // test file discovery within verified paths
 			var funcs []string
@@ -248,7 +264,25 @@ func BuildBatchCommand(runner string, critIDs []string) string {
 	return fmt.Sprintf("%s %s", cleanPath, args)
 }
 
+func batchCommandFor(batch invocationBatch, critIDs []string) string {
+	if len(batch.invocations) > 0 && batch.invocations[0].DirectExecution && len(batch.invocations[0].RunnerArgs) > 0 {
+		args := append(append([]string(nil), batch.invocations[0].RunnerArgs...), critIDs...)
+		return formatCommand(args)
+	}
+	return BuildBatchCommand(batch.runner, critIDs)
+}
+
+func batchArgsFor(batch invocationBatch, critIDs []string) []string {
+	if len(batch.invocations) == 0 || !batch.invocations[0].DirectExecution || len(batch.invocations[0].RunnerArgs) == 0 {
+		return nil
+	}
+	return append(append([]string(nil), batch.invocations[0].RunnerArgs...), critIDs...)
+}
+
 func getRunnerExecutable(inv CriterionInvocation, projectRoot string) string {
+	if inv.ResolutionError != "" {
+		return ""
+	}
 	if inv.RunnerExecutable != "" {
 		return inv.RunnerExecutable
 	}
@@ -369,15 +403,11 @@ func captureTestRunRollbackSnapshot(
 	seen := make(map[string]struct{})
 	var refs []rollback.ObjectRef
 	addRef := func(kind, id string) {
-		id = strings.TrimSpace(id)
-		if id == "" {
+		normalized, added := uniqueRollbackRefID(seen, id)
+		if !added {
 			return
 		}
-		if _, ok := seen[id]; ok {
-			return
-		}
-		seen[id] = struct{}{}
-		refs = append(refs, rollback.ObjectRef{Kind: kind, ID: id})
+		refs = append(refs, rollback.ObjectRef{Kind: kind, ID: normalized})
 	}
 
 	addRef(objects.KindTestCase, testCaseID)
@@ -428,12 +458,25 @@ func ExecuteSubprocess(ctx context.Context, inv CriterionInvocation) CriterionRu
 		Command:     inv.Command,
 	}
 
+	if inv.ResolutionError != "" {
+		res.Duration = time.Since(start)
+		res.ExitCode = 1
+		res.Error = inv.ResolutionError
+		res.Passed = false
+		return res
+	}
+
 	shell := zqkenv.OSShell().Get()
 	if shell == "" {
 		shell = "sh"
 	}
 
-	cmd := execwrap.CommandContext(ctx, shell, "-c", inv.Command)
+	var cmd *exec.Cmd
+	if inv.DirectExecution && len(inv.Args) > 0 {
+		cmd = execwrap.CommandContext(ctx, inv.Args[0], inv.Args[1:]...)
+	} else {
+		cmd = execwrap.CommandContext(ctx, shell, "-c", inv.Command)
+	}
 	if inv.Dir != "" {
 		cmd.Dir = inv.Dir
 	}
@@ -454,11 +497,30 @@ func ExecuteSubprocess(ctx context.Context, inv CriterionInvocation) CriterionRu
 	cmd.Stdout, cmd.Stderr = &stdoutBuf, &stderrBuf
 
 	if err := cmd.Start(); err != nil {
-		res.Duration = time.Since(start)
-		res.ExitCode = 1
-		res.Error = err.Error()
-		res.Passed = false
-		return res
+		if inv.DirectExecution && len(inv.Args) > 0 && isExecFormatError(err) {
+			// Executable text without a shebang was previously run by the shell.
+			// Quote every argument so the fallback cannot interpret shell syntax.
+			cmd = execwrap.CommandContext(ctx, shell, "-c", formatCommand(inv.Args))
+			if inv.Dir != "" {
+				cmd.Dir = inv.Dir
+			}
+			setupIsolatedCommandEnv(cmd, tmpDir, []string{
+				"ZQK_JOB_ID=kernel-testrunner",
+				"ZQK_ALLOW_FOREGROUND_GO_TEST=1",
+				"ZQK_TEST_ALLOW_FOREGROUND_GO_TEST=1",
+				zqkenv.AllowForegroundGoTest().Name() + "=1",
+				zqkenv.InTest().Name() + "=1",
+			}, inv.Env)
+			cmd.Stdout, cmd.Stderr = &stdoutBuf, &stderrBuf
+			err = cmd.Start()
+		}
+		if err != nil {
+			res.Duration = time.Since(start)
+			res.ExitCode = 1
+			res.Error = fmt.Sprintf("path_or_id command %q failed to start: %v", inv.Command, err)
+			res.Passed = false
+			return res
+		}
 	}
 
 	// BLI-TESTCASE-SANDBOX-PGID-001: Recursive Signal Teardown (SIGTERM -> SIGKILL) on context cancellation
@@ -630,7 +692,7 @@ func buildDryRunResult(result *TestRunResult, invocations []CriterionInvocation,
 			for i, inv := range batch.invocations {
 				critIDs[i] = inv.CriterionID
 			}
-			batchCmd := BuildBatchCommand(batch.runner, critIDs)
+			batchCmd := batchCommandFor(batch, critIDs)
 			result.BatchedExecution = true
 			for _, inv := range batch.invocations {
 				result.CriteriaResults = append(result.CriteriaResults, CriterionRunResult{
@@ -647,6 +709,7 @@ func buildDryRunResult(result *TestRunResult, invocations []CriterionInvocation,
 				CriterionID: inv.CriterionID,
 				Command:     inv.Command,
 				Passed:      false,
+				Error:       inv.ResolutionError,
 			})
 		}
 	}
@@ -713,12 +776,14 @@ func runBatchInvocation(
 	for i, inv := range batch.invocations {
 		critIDs[i] = inv.CriterionID
 	}
-	batchCmd := BuildBatchCommand(batch.runner, critIDs)
+	batchCmd := batchCommandFor(batch, critIDs)
 	batchInv := CriterionInvocation{
 		CriterionID:      strings.Join(critIDs, ","),
 		Command:          batchCmd,
 		RunnerExecutable: batch.runner,
 		Dir:              batch.invocations[0].Dir,
+		DirectExecution:  batch.invocations[0].DirectExecution,
+		Args:             batchArgsFor(batch, critIDs),
 		Env: append(batch.invocations[0].Env,
 			"ZQK_TEST_BATCH=1",
 			fmt.Sprintf("ZQK_TEST_CRITERIA=%s", strings.Join(critIDs, " ")),
@@ -860,4 +925,10 @@ func setupIsolatedCommandEnv(cmd *exec.Cmd, tmpDir string, baseEnv []string, ext
 	if len(extraEnv) > 0 {
 		cmd.Env = append(cmd.Env, extraEnv...)
 	}
+}
+
+func uniqueRollbackRefID(seen map[string]struct{}, id string) (string, bool) {
+	normalized := strings.TrimSpace(id)
+	_, added := strutil.AppendUniqueTrimmed(nil, seen, id)
+	return normalized, added
 }

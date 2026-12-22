@@ -10,7 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -52,7 +52,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 
 	// Smart parse arguments
 	var planID string
-	var activeOrder int = 1
+	var activeOrder = 1
 	var bliIDs []string
 
 	lastArg := args[len(args)-1]
@@ -169,7 +169,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 					status, _ := planObj[objects.FieldKeyStatus].(string)
 					if status == objects.ObjectStatusGrooming || status == objects.ObjectStatusPlanned {
 						orderVal, ok := planObj[objects.FieldKeyActiveOrder]
-						var order int = 0
+						var order = 0
 						if ok && orderVal != nil {
 							if f, ok := orderVal.(float64); ok {
 								order = int(f)

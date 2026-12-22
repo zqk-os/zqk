@@ -5,6 +5,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // sharedProfileLoader resolves CLI profiles during context merge (Derive, chain adapters) where no ContextManager is available.
@@ -122,6 +123,9 @@ func (cp *ContextProcessor) ProcessSequential(contexts []*Context) (*Context, er
 	chainResult, validationErrors := chainBuilder.Build()
 	if len(validationErrors) > 0 {
 		// Log validation errors but continue (non-fatal)
+		for _, validationErr := range validationErrors {
+			logging.LogSwallowedError(errfmt.Errorf("context validation %s: %s", validationErr.Field, validationErr.Message))
+		}
 	}
 
 	// Extract Context from adapter
@@ -142,6 +146,9 @@ func (cp *ContextProcessor) processBreadthFirstChain(root *ContextNode) (*Contex
 	chainResult, validationErrors := chain.ProcessBreadthFirst()
 	if len(validationErrors) > 0 {
 		// Log validation errors but continue (non-fatal)
+		for _, validationErr := range validationErrors {
+			logging.LogSwallowedError(errfmt.Errorf("context validation %s: %s", validationErr.Field, validationErr.Message))
+		}
 	}
 
 	if adapter, ok := chainResult.(*ContextNodeAdapter); ok {

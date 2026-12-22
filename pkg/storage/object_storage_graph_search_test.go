@@ -222,6 +222,10 @@ func (m *mockGraphConnectionForSearch) Close() error {
 	return nil
 }
 
+func (m *mockGraphConnectionForSearch) CloseConnection() error {
+	return nil
+}
+
 func (m *mockGraphConnectionForSearch) ExecuteBatch(ctx context.Context, operations []provider.Operation) (*provider.BatchResult, error) {
 	return nil, nil
 }

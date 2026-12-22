@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 
 	"gopkg.in/yaml.v3"
 
@@ -192,11 +193,13 @@ func (g *CASOrphanGuard) CheckPackageIntegrity() ([]CASOrphanGuardResult, error)
 
 		data, readErr := fileutil.ReadFile(path)
 		if readErr != nil {
+			logging.LogSwallowedError(readErr)
 			return nil // Skip unreadable files, don't fail.
 		}
 
 		var obj map[string]any
 		if yamlErr := yaml.Unmarshal(data, &obj); yamlErr != nil {
+			logging.LogSwallowedError(yamlErr)
 			return nil // Skip unparseable YAML.
 		}
 

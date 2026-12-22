@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -124,13 +126,13 @@ func (p *WorktreePool) Close() error {
 	if p == nil {
 		return nil
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	return concurrency.WithLocked(&p.mu, func() error {
 
-	p.closed = true
-	for id, handle := range p.allocations {
-		_ = fileutil.RemoveAll(handle.Path)
-		delete(p.allocations, id)
-	}
-	return nil
+		p.closed = true
+		for id, handle := range p.allocations {
+			_ = fileutil.RemoveAll(handle.Path)
+			delete(p.allocations, id)
+		}
+		return nil
+	})
 }

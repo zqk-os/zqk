@@ -101,11 +101,11 @@ func (a *SystemdAdapter) UnitContent(spec ServiceSpec) string {
 	var b strings.Builder
 	b.WriteString("[Unit]\n")
 	if spec.DisplayName != "" {
-		b.WriteString(fmt.Sprintf("Description=%s\n", sanitizeSystemdLine(spec.DisplayName)))
+		fmt.Fprintf(&b, "Description=%s\n", sanitizeSystemdLine(spec.DisplayName))
 	} else if spec.Description != "" {
-		b.WriteString(fmt.Sprintf("Description=%s\n", sanitizeSystemdLine(spec.Description)))
+		fmt.Fprintf(&b, "Description=%s\n", sanitizeSystemdLine(spec.Description))
 	} else {
-		b.WriteString(fmt.Sprintf("Description=%s\n", sanitizeSystemdLine(spec.ID)))
+		fmt.Fprintf(&b, "Description=%s\n", sanitizeSystemdLine(spec.ID))
 	}
 	b.WriteString("After=network.target\n\n")
 
@@ -116,10 +116,10 @@ func (a *SystemdAdapter) UnitContent(spec ServiceSpec) string {
 	for _, arg := range spec.Arguments {
 		execParts = append(execParts, quoteSystemdArg(arg))
 	}
-	b.WriteString(fmt.Sprintf("ExecStart=%s\n", strings.Join(execParts, " ")))
+	fmt.Fprintf(&b, "ExecStart=%s\n", strings.Join(execParts, " "))
 
 	if spec.WorkingDir != "" {
-		b.WriteString(fmt.Sprintf("WorkingDirectory=%s\n", sanitizeSystemdLine(spec.WorkingDir)))
+		fmt.Fprintf(&b, "WorkingDirectory=%s\n", sanitizeSystemdLine(spec.WorkingDir))
 	}
 
 	if len(spec.Environment) > 0 {
@@ -129,15 +129,15 @@ func (a *SystemdAdapter) UnitContent(spec ServiceSpec) string {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			b.WriteString(fmt.Sprintf("Environment=%s\n", strconv.Quote(sanitizeSystemdLine(k)+"="+sanitizeSystemdLine(spec.Environment[k]))))
+			fmt.Fprintf(&b, "Environment=%s\n", strconv.Quote(sanitizeSystemdLine(k)+"="+sanitizeSystemdLine(spec.Environment[k])))
 		}
 	}
 
 	if spec.StandardOutPath != "" {
-		b.WriteString(fmt.Sprintf("StandardOutput=append:%s\n", sanitizeSystemdLine(spec.StandardOutPath)))
+		fmt.Fprintf(&b, "StandardOutput=append:%s\n", sanitizeSystemdLine(spec.StandardOutPath))
 	}
 	if spec.StandardErrorPath != "" {
-		b.WriteString(fmt.Sprintf("StandardError=append:%s\n", sanitizeSystemdLine(spec.StandardErrorPath)))
+		fmt.Fprintf(&b, "StandardError=append:%s\n", sanitizeSystemdLine(spec.StandardErrorPath))
 	}
 
 	restart := "on-failure"
@@ -146,7 +146,7 @@ func (a *SystemdAdapter) UnitContent(spec ServiceSpec) string {
 	} else if spec.RestartPolicy == RestartNever {
 		restart = "no"
 	}
-	b.WriteString(fmt.Sprintf("Restart=%s\n", restart))
+	fmt.Fprintf(&b, "Restart=%s\n", restart)
 	b.WriteString("RestartSec=5s\n\n")
 
 	b.WriteString("[Install]\n")

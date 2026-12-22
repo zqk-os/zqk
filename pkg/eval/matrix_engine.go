@@ -2,7 +2,6 @@ package eval
 
 import (
 	"context"
-	"math"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -132,7 +131,7 @@ func (me *MatrixEngine) ExecuteMatrix(ctx context.Context, cfg MatrixConfig) (*M
 
 		var variance float64
 		for _, s := range scores {
-			variance += math.Pow(s-mean, 2)
+			variance += (s - mean) * (s - mean)
 		}
 		if n > 1 {
 			variance = variance / float64(n-1)

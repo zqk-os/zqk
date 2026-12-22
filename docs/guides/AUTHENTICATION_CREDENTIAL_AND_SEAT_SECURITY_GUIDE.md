@@ -196,7 +196,7 @@ This payload is maintained best-effort by `WriteIdentityStatus` and cached via f
 #### Seating an Agent
 To provision a local worker seat credential:
 ```bash
-zqk agent seat-worker --account-id ACC-SWARM-WORKER
+zqk agent seat-worker --agent-id ACC-SWARM-WORKER
 ```
 
 ### 6.3 Troubleshooting & Failure Modes

@@ -14,19 +14,15 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
-
-// ambientDaemonCmd represents the ambient-daemon command
-var ambientDaemonCmd *cobra.Command
 
 // NewAmbientDaemonCmd creates the ambient-daemon command
 func NewAmbientDaemonCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemAmbientDaemonCommandBuilder(), &cobra.Command{Use: "ambient-daemon"})
 	cli.BindAsyncProgress(cmd, runAmbientDaemon)
-	ambientDaemonCmd = cmd
 	return cmd
 }
 

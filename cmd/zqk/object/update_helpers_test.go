@@ -50,12 +50,12 @@ func TestObjectUpdate_AddRef_RemoveRef(t *testing.T) {
 	// Create a milestone (target of reference)
 	milID := "MIL-REF-TEST"
 	milFile := filepath.Join(tmpDir, "milestone.yaml")
+	// Omit status so creation assigns the milestone lifecycle origin (conceptual).
 	milContent := map[string]any{
 		objects.FieldKeyID:            milID,
 		objects.FieldKeyKind:          "milestone",
 		objects.FieldKeyTitle:         "Ref test milestone",
-		objects.FieldKeyStatus:        objectStatusNotStarted,
-		objects.FieldKeySchemaVersion: "2.0",
+		objects.FieldKeySchemaVersion: objectSchemaV2,
 	}
 	milData, _ := yaml.Marshal(milContent)
 	if err := fileutil.WriteFile(milFile, milData, paths.FilePerm644); err != nil {
@@ -69,11 +69,11 @@ func TestObjectUpdate_AddRef_RemoveRef(t *testing.T) {
 	// Create a backlog_item (no refs initially)
 	bliID := "BLI-REF-TEST"
 	bliFile := filepath.Join(tmpDir, "backlog_item.yaml")
+	// Omit status so creation assigns the backlog_item lifecycle origin (conceptual).
 	bliContent := map[string]any{
 		objects.FieldKeyID:            bliID,
 		objects.FieldKeyKind:          pplanKindBacklogItem,
 		objects.FieldKeyTitle:         "Ref test item",
-		objects.FieldKeyStatus:        objectStatusExploring,
 		objects.FieldKeyGoalRefs:      []string{"G-123"},
 		objects.FieldKeySchemaVersion: objectSchemaV2,
 	}
@@ -142,11 +142,11 @@ func TestObjectUpdate_ComplexFieldUpdate(t *testing.T) {
 	// Create backlog_item
 	bliID := "BLI-CFX-TEST"
 	bliFile := filepath.Join(tmpDir, "backlog_item.yaml")
+	// Omit status so creation assigns the backlog_item lifecycle origin (conceptual).
 	bliContent := map[string]any{
 		objects.FieldKeyID:            bliID,
 		objects.FieldKeyKind:          pplanKindBacklogItem,
 		objects.FieldKeyTitle:         "Complex field test",
-		objects.FieldKeyStatus:        objectStatusExploring,
 		objects.FieldKeyGoalRefs:      []string{"G-123"},
 		objects.FieldKeySchemaVersion: objectSchemaV2,
 	}

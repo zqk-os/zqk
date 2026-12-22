@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+
 	"github.com/zqk-os/zqk/pkg/logging"
 
 	"github.com/zqk-os/zqk/pkg/infrastructure"
@@ -143,7 +145,7 @@ func (e *FederatedQueryEngine) RouteQuery(ctx context.Context, kind, query strin
 		Payload:  payload,
 	}
 
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [federation] query-engine: [%s] Routing query %s (Kind: %s)\n", e.kernelID, requestID, kind)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [federation] query-engine: [%s] Routing query %s (Kind: %s)\n", e.kernelID, requestID, kind)).Log()
 	return requestID, e.spine.Publish(ctx, event)
 }
 
@@ -160,7 +162,7 @@ func (e *FederatedQueryEngine) HandleQueryRequest(ctx context.Context, event inf
 
 	if known && trustedKey != req.PublicKey {
 		msg := fmt.Sprintf("ABORT: Identity mismatch for kernel %s (expected %s, got %s)", req.SourceID, shortPrefix(trustedKey, 8), shortPrefix(req.PublicKey, 8))
-		logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [security_violation] [%s] query-engine: %s\n", e.signPulse(msg), msg)).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [security_violation] [%s] query-engine: %s\n", e.signPulse(msg), msg)).Log()
 		return nil
 	}
 
@@ -168,11 +170,12 @@ func (e *FederatedQueryEngine) HandleQueryRequest(ctx context.Context, event inf
 	valid, err := crypto.GlobalVerifier.Verify(req.DataToSign(), req.Signature, req.PublicKey)
 	if err != nil || !valid {
 		msg := fmt.Sprintf("ABORT: Signature violation for request %s from kernel %s", req.ID, req.SourceID)
-		logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [security_violation] [%s] query-engine: %s\n", e.signPulse(msg), msg)).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [security_violation] [%s] query-engine: %s\n", e.signPulse(msg), msg)).Log()
+		logging.LogSwallowedError(err)
 		return nil
 	}
 
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("🧠 [HIVE PULSE] [federation] query-engine: [%s] Handling request %s: %s\n", e.kernelID, event.ObjectID, req.Query)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("🧠 [HIVE PULSE] [federation] query-engine: [%s] Handling request %s: %s\n", e.kernelID, event.ObjectID, req.Query)).Log()
 
 	resp := QueryResponse{
 		RequestID: event.ObjectID,
@@ -245,7 +248,8 @@ func (e *FederatedQueryEngine) handleIncomingResponse(_ context.Context, event i
 	valid, err := crypto.GlobalVerifier.Verify(resp.DataToSign(), resp.Signature, resp.PublicKey)
 	if err != nil || !valid {
 		msg := fmt.Sprintf("ABORT: Signature violation for response %s", event.ObjectID)
-		logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [security_violation] [%s] query-engine: %s\n", e.signPulse(msg), msg)).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [security_violation] [%s] query-engine: %s\n", e.signPulse(msg), msg)).Log()
+		logging.LogSwallowedError(err)
 		return nil
 	}
 
@@ -261,7 +265,7 @@ func (e *FederatedQueryEngine) SyncOntology(ctx context.Context, layerHashes map
 	sig, _ := e.signer.Sign(data)
 
 	msg := fmt.Sprintf("Ontology Sync Pulse (Hash: %x)", sha256.Sum256(data))
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [ontology_sync] [%s] %s: %s\n", e.signPulse(msg), e.kernelID, msg)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [ontology_sync] [%s] %s: %s\n", e.signPulse(msg), e.kernelID, msg)).Log()
 
 	return e.spine.Publish(ctx, infrastructure.Event{
 		ObjectID: fmt.Sprintf("ONT-SYNC-%d", time.Now().UnixNano()),

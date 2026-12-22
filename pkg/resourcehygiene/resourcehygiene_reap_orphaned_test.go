@@ -234,7 +234,7 @@ func TestCycle201_ReapOrphanedScorecards_FullCoverage(t *testing.T) {
 	createTestFile(t, liveSrc, []byte("package actual"))
 
 	scWithCustomPath := filepath.Join(scorecardsDir, "random__encoded__name.json")
-	scPayload := fmt.Sprintf(`{"file_path": "pkg/actual/component.go"}`)
+	scPayload := `{"file_path": "pkg/actual/component.go"}`
 	createTestFile(t, scWithCustomPath, []byte(scPayload))
 
 	orphanSC := filepath.Join(scorecardsDir, "missing__target.json")

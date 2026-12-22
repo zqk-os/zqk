@@ -93,7 +93,7 @@ func privilegedWriterSocketExists(projectRoots ...string) bool {
 	// In Mode A / standalone, a dead socket left on disk after daemon termination or crash
 	// must not permanently block local operations.
 	if info.Mode()&os.ModeSocket != 0 || strings.HasSuffix(path, socketFileExtension) {
-		conn, dialErr := net.DialTimeout("unix", path, 50*time.Millisecond)
+		conn, dialErr := net.DialTimeout("unix", path, 50*time.Millisecond) //nolint:gosec // G704: connection targets a local Unix domain socket
 		if dialErr != nil {
 			// Socket file exists on disk but no daemon is listening.
 			// If it's a project-scoped socket and not an explicit env override, clean it up.
@@ -221,16 +221,6 @@ func errPrivilegedWriterUnavailable(err error) error {
 	return errfmt.Newf("membrane is fail-closed: PrivilegedWriter daemon unavailable").Wrap(err)
 }
 
-// writeObjectViaPrivilegedWriter writes through the PW membrane (fail-closed on dial failure).
-func writeObjectViaPrivilegedWriter(ctx context.Context, id, kind string, data []byte) error {
-	w, err := dialPrivilegedWriter()
-	if err != nil {
-		return errPrivilegedWriterUnavailable(err)
-	}
-	defer w.Close()
-	return w.WriteObject(ctx, id, kind, data, false)
-}
-
 func executeThroughMembrane(localFn func() error, daemonFn func(w *IPCWriter) error, projectRoots ...string) error {
 	if privilegedWriterLocalWriteAllowed(projectRoots...) {
 		return localFn()
@@ -287,12 +277,6 @@ func (f *FileObjectStorage) renameCASThroughMembrane(ctx context.Context, id, ne
 	}, root)
 }
 
-func renameCASThroughMembrane(ctx context.Context, id, newID, kind string, localFn func() error) error {
-	return executeThroughMembrane(localFn, func(w *IPCWriter) error {
-		return w.RenameObject(ctx, id, newID, kind)
-	})
-}
-
 // deleteCASThroughMembrane is the delete counterpart of writeCASThroughMembrane.
 func (f *FileObjectStorage) deleteCASThroughMembrane(ctx context.Context, id, kind string, localFn func() error) error {
 	root := ""
@@ -302,10 +286,4 @@ func (f *FileObjectStorage) deleteCASThroughMembrane(ctx context.Context, id, ki
 	return executeThroughMembrane(localFn, func(w *IPCWriter) error {
 		return w.DeleteObject(ctx, id, kind)
 	}, root)
-}
-
-func deleteCASThroughMembrane(ctx context.Context, id, kind string, localFn func() error) error {
-	return executeThroughMembrane(localFn, func(w *IPCWriter) error {
-		return w.DeleteObject(ctx, id, kind)
-	})
 }

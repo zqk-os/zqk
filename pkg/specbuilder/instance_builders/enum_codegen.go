@@ -12,6 +12,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/safepath"
@@ -344,6 +345,7 @@ func collectDomainStatuses(specPath, domain string) (map[string]struct{}, error)
 		}
 		err := filepath.WalkDir(clean, func(path string, d os.DirEntry, walkErr error) error {
 			if walkErr != nil || d == nil {
+				logging.LogSwallowedError(walkErr)
 				return nil
 			}
 			if d.IsDir() {
@@ -357,10 +359,12 @@ func collectDomainStatuses(specPath, domain string) (map[string]struct{}, error)
 			}
 			data, err := fileutil.ReadFile(path)
 			if err != nil {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 			var spec objects.Spec
 			if err := yaml.Unmarshal(data, &spec); err != nil {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 			if spec.Ontology == emptyValue {
@@ -371,6 +375,7 @@ func collectDomainStatuses(specPath, domain string) (map[string]struct{}, error)
 			}
 			lifecycle, err := objects.GetGlobalLifecycleLoader().LoadLifecycle(spec.Ontology)
 			if err != nil || lifecycle == nil {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 			for _, st := range lifecycle.Statuses {

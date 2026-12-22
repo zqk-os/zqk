@@ -2,6 +2,8 @@ package scheduler
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"time"
@@ -161,10 +163,17 @@ func parseCallbackTestFailures(entry map[string]any, packageFilter string, fn fu
 
 func walkLogFileLines(dir string, cutoff time.Time, allowedExts []string, fn func(line string)) error {
 	if _, err := fileutil.Stat(dir); err != nil {
-		return nil
+		if errors.Is(err, fs.ErrNotExist) {
+			// A log directory that was never created is an optional source.
+			return nil
+		}
+		return errfmt.Errorf("stat log dir %s: %w", dir, err)
 	}
 	return filepath.Walk(dir, func(path string, info fileutil.FileInfo, err error) error {
-		if err != nil || info.ModTime().Before(cutoff) {
+		if err != nil {
+			return errfmt.Errorf("walk log path %s: %w", path, err)
+		}
+		if info.ModTime().Before(cutoff) {
 			return nil
 		}
 		hasExt := false
@@ -179,7 +188,7 @@ func walkLogFileLines(dir string, cutoff time.Time, allowedExts []string, fn fun
 		}
 		data, err := fileutil.ReadFile(path)
 		if err != nil {
-			return nil
+			return errfmt.Errorf("read log file %s: %w", path, err)
 		}
 		for line := range strings.SplitSeq(string(data), "\n") {
 			line = strings.TrimSpace(line)

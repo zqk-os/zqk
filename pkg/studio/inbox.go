@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/tde"
 )
 
@@ -375,13 +376,5 @@ func (s *Server) handleInboxRespond(w http.ResponseWriter, r *http.Request) {
 }
 
 func truncateText(s string, max int) string {
-	s = strings.TrimSpace(s)
-	if max <= 0 {
-		return ""
-	}
-	runes := []rune(s)
-	if len(runes) <= max {
-		return s
-	}
-	return string(runes[:max]) + "..."
+	return strutil.TruncateRunesWithSuffix(strings.TrimSpace(s), max)
 }

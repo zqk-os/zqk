@@ -638,6 +638,7 @@ func TestAgentOnboard_UpgradeAutoSyncsBuiltinsAndClearsSyncAllDryRun(t *testing.
 		cli.SetContext(onboardCmd, cli.ContextForProjectRoot(root))
 		setTestFormatJSON(t, onboardCmd)
 		require.NoError(t, onboardCmd.Flags().Set("output", outPath))
+		require.NoError(t, onboardCmd.Flags().Set("apply", "true"))
 		require.NoError(t, onboardCmd.Flags().Set("headless", "true"))
 		require.NoError(t, onboardCmd.Flags().Set("skip-seat", "true"))
 
@@ -715,6 +716,7 @@ func TestAgentOnboard_UpgradeAutoSyncsBuiltinsAndClearsSyncAllDryRun(t *testing.
 		cli.SetContext(onboardCmd, cli.ContextForProjectRoot(root))
 		setTestFormatJSON(t, onboardCmd)
 		require.NoError(t, onboardCmd.Flags().Set("output", outPath))
+		require.NoError(t, onboardCmd.Flags().Set("apply", "true"))
 		require.NoError(t, onboardCmd.Flags().Set("headless", "true"))
 		require.NoError(t, onboardCmd.Flags().Set("skip-seat", "true"))
 

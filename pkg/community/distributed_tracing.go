@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/strutil"
+	"github.com/zqk-os/zqk/pkg/telemetry"
 )
 
 var (
@@ -52,36 +53,25 @@ func (tc TraceContext) String() string {
 
 // ParseTraceContext parses a standard W3C traceparent header string.
 func ParseTraceContext(raw string) (TraceContext, error) {
-	trimmed := strings.TrimSpace(raw)
-	parts := strings.Split(trimmed, "-")
-	if len(parts) != 4 || parts[0] != "00" {
-		return TraceContext{}, ErrInvalidTraceContext
-	}
-
-	if len(parts[1]) != 32 || len(parts[2]) != 16 || len(parts[3]) != 2 {
-		return TraceContext{}, ErrInvalidTraceContext
-	}
-
-	traceBytes, err := hex.DecodeString(parts[1])
+	parsed, err := telemetry.ParseTraceparent(raw)
 	if err != nil {
 		return TraceContext{}, ErrInvalidTraceContext
 	}
-
-	spanBytes, err := hex.DecodeString(parts[2])
+	traceBytes, err := hex.DecodeString(parsed.TraceID)
 	if err != nil {
 		return TraceContext{}, ErrInvalidTraceContext
 	}
-
-	flagsBytes, err := hex.DecodeString(parts[3])
+	spanBytes, err := hex.DecodeString(parsed.SpanID)
 	if err != nil {
 		return TraceContext{}, ErrInvalidTraceContext
 	}
-
 	var tc TraceContext
 	copy(tc.TraceID[:], traceBytes)
 	copy(tc.SpanID[:], spanBytes)
-	tc.TraceFlags = flagsBytes[0]
-
+	parts := strings.Split(strings.TrimSpace(raw), "-")
+	if flags, flagErr := hex.DecodeString(parts[3]); flagErr == nil && len(flags) == 1 {
+		tc.TraceFlags = flags[0]
+	}
 	return tc, nil
 }
 

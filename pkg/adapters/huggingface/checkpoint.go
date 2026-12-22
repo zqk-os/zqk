@@ -352,13 +352,13 @@ func inspectHubCheckpoint(ctx context.Context, rawTarget, repoID string, opts In
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("Hugging Face Hub repository %q was not found (HTTP 404)", repoID)
+		return nil, fmt.Errorf("%s repository %q was not found (HTTP 404)", "Hugging Face Hub", repoID)
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, fmt.Errorf("Hugging Face Hub repository %q requires authentication (HTTP %d); export HF_TOKEN", repoID, resp.StatusCode)
+		return nil, fmt.Errorf("%s repository %q requires authentication (HTTP %d); export HF_TOKEN", "Hugging Face Hub", repoID, resp.StatusCode)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Hugging Face Hub API returned HTTP %d for %s", resp.StatusCode, repoID)
+		return nil, fmt.Errorf("%s API returned HTTP %d for %s", "Hugging Face Hub", resp.StatusCode, repoID)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxHubAPIResponseBytes))
@@ -971,12 +971,9 @@ func findLocalHFCacheSnapshot(repoID string) string {
 }
 
 func readLimitedFile(path string, maxBytes int64) ([]byte, error) {
-	f, err := fileutil.Open(path) //nolint:gosec // G304: reads checkpoint metadata files inside user-specified checkpoint folder
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return io.ReadAll(io.LimitReader(f, maxBytes))
+	return fileutil.WithOpenedFile(path, func(f *fileutil.File) ([]byte, error) { //nolint:gosec // G304: reads checkpoint metadata files inside user-specified checkpoint folder
+		return io.ReadAll(io.LimitReader(f, maxBytes))
+	})
 }
 
 func formatBytes(b int64) string {

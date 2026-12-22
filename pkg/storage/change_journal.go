@@ -6,8 +6,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
+	"unicode"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -16,8 +16,9 @@ import (
 )
 
 type changeJournalTracker struct {
-	wg      sync.WaitGroup
-	pending atomic.Int64
+	mu      sync.Mutex
+	cond    *sync.Cond
+	pending int64
 }
 
 var (
@@ -41,8 +42,38 @@ func getChangeJournalTracker(projectRoot string) *changeJournalTracker {
 		return t
 	}
 	t = &changeJournalTracker{}
+	t.cond = sync.NewCond(&t.mu)
 	changeJournalTrackers[projectRoot] = t
 	return t
+}
+
+func (t *changeJournalTracker) begin() {
+	t.mu.Lock()
+	t.pending++
+	t.mu.Unlock()
+}
+
+func (t *changeJournalTracker) done() {
+	t.mu.Lock()
+	t.pending--
+	if t.pending == 0 {
+		t.cond.Broadcast()
+	}
+	t.mu.Unlock()
+}
+
+func (t *changeJournalTracker) wait() {
+	t.mu.Lock()
+	for t.pending > 0 {
+		t.cond.Wait()
+	}
+	t.mu.Unlock()
+}
+
+func (t *changeJournalTracker) pendingCount() int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.pending
 }
 
 // ChangeJournalShutdownHandler coordinates graceful drain of change journal writes during shutdown.
@@ -69,7 +100,7 @@ func (h *ChangeJournalShutdownHandler) GetPendingCount() int64 {
 	defer changeJournalTrackersMu.RUnlock()
 	var total int64
 	for _, t := range changeJournalTrackers {
-		total += t.pending.Load()
+		total += t.pendingCount()
 	}
 	return total
 }
@@ -98,7 +129,7 @@ func DrainChangeJournalForRoot(ctx context.Context, projectRoot string) error {
 	done := make(chan struct{})
 	goroutinelabels.NewGoroutine("storage-change-journal-drain", "wait for change journal writes").
 		StartSimple(func() {
-			t.wg.Wait()
+			t.wait()
 			close(done)
 		})
 	select {
@@ -171,7 +202,7 @@ func createChangeJournalEntry(parentCtx context.Context, projectRoot, id, kind, 
 	changedPaths := flattenUpdatePaths(updates)
 
 	// Build title from change type and object reference
-	title := fmt.Sprintf("%s: %s", strings.Title(changeType), objectRef)
+	title := fmt.Sprintf("%s: %s", titleCaseWords(changeType), objectRef)
 
 	// Build options for change journal entry creation
 	options := &ChangeJournalEntryOptions{
@@ -197,8 +228,7 @@ func createChangeJournalEntry(parentCtx context.Context, projectRoot, id, kind, 
 	}
 
 	tracker := getChangeJournalTracker(projectRoot)
-	tracker.pending.Add(1)
-	tracker.wg.Add(1)
+	tracker.begin()
 
 	// Use the same cached storage provider as the rest of the process (daemon, CLI).
 	// Creating a new FileObjectStorage per entry could use a spec loader that doesn't have
@@ -212,8 +242,7 @@ func createChangeJournalEntry(parentCtx context.Context, projectRoot, id, kind, 
 	goroutinelabels.NewGoroutine("storage-change-journal", "async createChangeJournalEntry").
 		StartSimple(func() {
 			defer func() {
-				tracker.pending.Add(-1)
-				tracker.wg.Done()
+				tracker.done()
 			}()
 			ctx, cancel := context.WithTimeout(bgCtx, 10*time.Second)
 			defer cancel()
@@ -302,4 +331,37 @@ func buildDiffSummary(updates, previousState map[string]any) string {
 	}
 
 	return strings.Join(changes, "; ")
+}
+
+// titleCaseWords reproduces the word capitalization of the deprecated strings.Title.
+func titleCaseWords(s string) string {
+	prev := ' '
+	return strings.Map(func(r rune) rune {
+		if titleCaseSeparator(prev) {
+			prev = r
+			return unicode.ToTitle(r)
+		}
+		prev = r
+		return r
+	}, s)
+}
+
+func titleCaseSeparator(r rune) bool {
+	if r <= 0x7F {
+		switch {
+		case '0' <= r && r <= '9':
+			return false
+		case 'a' <= r && r <= 'z':
+			return false
+		case 'A' <= r && r <= 'Z':
+			return false
+		case r == '_':
+			return false
+		}
+		return true
+	}
+	if unicode.IsLetter(r) || unicode.IsDigit(r) {
+		return false
+	}
+	return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r)
 }

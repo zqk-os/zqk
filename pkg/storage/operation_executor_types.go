@@ -81,12 +81,12 @@ type OperationExecutor struct {
 	retryConfig             *RetryConfig
 	cacheManager            *CacheManager
 	pendingInvalidations    map[string]*PendingInvalidation
-	invalidationMu          sync.RWMutex
 	operationsExecutedTotal atomic.Int64
 	operationsFailedTotal   atomic.Int64
 
 	// On-demand pattern state
-	workerMu sync.Mutex // Protects worker state transitions
+	workerMu sync.Mutex  // Protects worker state transitions
+	stopping atomic.Bool // Set under workerMu before shutdown waits for workers
 }
 
 // ConflictResolver resolves conflicts between operations

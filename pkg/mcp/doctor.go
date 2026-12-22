@@ -25,6 +25,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/nodesovereignty"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -283,7 +284,7 @@ func validateClaudeCodeHostArtifacts(projectRoot string) ([]DoctorCheck, bool) {
 		checks = append(checks, DoctorCheck{
 			Name:   "claude_hooks",
 			Status: missingStatus,
-			Detail: fmt.Sprintf("missing %s (run '%s system agent-onboard')", filepath.ToSlash(filepath.Join(".claude", "settings.json")), brand.ExecutableName()),
+			Detail: fmt.Sprintf("missing %s (run '%s system agent-onboard --apply')", filepath.ToSlash(filepath.Join(".claude", "settings.json")), brand.ExecutableName()),
 		})
 		if strict {
 			ok = false
@@ -321,7 +322,7 @@ func validateClaudeCodeHostArtifacts(projectRoot string) ([]DoctorCheck, bool) {
 		checks = append(checks, DoctorCheck{
 			Name:   "claude_skills",
 			Status: missingStatus,
-			Detail: fmt.Sprintf("missing or empty .claude/skills (run '%s system agent-onboard')", brand.ExecutableName()),
+			Detail: fmt.Sprintf("missing or empty .claude/skills (run '%s system agent-onboard --apply')", brand.ExecutableName()),
 		})
 		if strict {
 			ok = false
@@ -340,7 +341,7 @@ func validateClaudeCodeHostArtifacts(projectRoot string) ([]DoctorCheck, bool) {
 		checks = append(checks, DoctorCheck{
 			Name:   "claude_agents",
 			Status: missingStatus,
-			Detail: fmt.Sprintf("missing or empty .claude/agents (run '%s system agent-onboard')", brand.ExecutableName()),
+			Detail: fmt.Sprintf("missing or empty .claude/agents (run '%s system agent-onboard --apply')", brand.ExecutableName()),
 		})
 		if strict {
 			ok = false
@@ -853,15 +854,7 @@ func classifyMalformedStdioLine(line []byte) error {
 }
 
 func truncateDoctorLine(s string, maxLen int) string {
-	s = strings.ReplaceAll(s, "\n", " ")
-	if maxLen <= 0 {
-		return ""
-	}
-	runes := []rune(s)
-	if len(runes) <= maxLen {
-		return s
-	}
-	return string(runes[:maxLen]) + "..."
+	return strutil.TruncateRunesWithSuffix(strings.ReplaceAll(s, "\n", " "), maxLen)
 }
 
 func runDoctorCrossRootAudit(projectRoot, homeDir string) DoctorCrossRootAudit {
@@ -937,9 +930,10 @@ func collectGlobalConfigSnapshotTargets(homeDir string) map[string]string {
 		return targets
 	}
 	cleanHome := filepath.Clean(homeDir)
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		targets["Claude Desktop"] = filepath.Join(cleanHome, "Library", "Application Support", "Claude", "claude_desktop_config.json")
-	} else if runtime.GOOS == "windows" {
+	case "windows":
 		if appData := zqkenv.OSAppData().Get(); appData != "" {
 			targets["Claude Desktop"] = filepath.Join(appData, "Claude", "claude_desktop_config.json")
 		}

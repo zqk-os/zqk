@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/config"
@@ -17,12 +16,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage/locknames"
 )
-
-func timeoutContextWithLogger(timeout time.Duration) (stdcontext.Context, stdcontext.CancelFunc, logging.Logger) {
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	ctx, cancel := stdcontext.WithTimeout(pkgctx.NewSystemContext(), timeout)
-	return ctx, cancel, logger
-}
 
 const (
 	highVolumeEventCacheFile    = "high-volume-events-cache.json"
@@ -74,14 +67,10 @@ type HighVolumeEventCache struct {
 	byTime   []*HighVolumeEventCacheEntry          // Sorted by CreatedAt (ascending)
 	metadata *HighVolumeEventCacheMetadata
 	cacheDir string
-
-	// Track if cache needs rebuild (stale entries, etc.)
-	needsRebuild atomic.Bool
 }
 
 var (
 	globalHighVolumeEventCache *HighVolumeEventCache
-	highVolumeCacheOnce        sync.Once
 	globalHighVolumeCacheMu    sync.RWMutex
 )
 
@@ -149,7 +138,6 @@ func ResetGlobalHighVolumeEventCacheForTesting() {
 	globalHighVolumeCacheMu.Lock()
 	defer globalHighVolumeCacheMu.Unlock()
 	globalHighVolumeEventCache = nil
-	highVolumeCacheOnce = sync.Once{}
 }
 
 // NewHighVolumeEventCache creates a new high-volume event cache

@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -23,6 +24,7 @@ func specIDExists(specsDir, id string) bool {
 	found := false
 	_ = filepath.Walk(specsDir, func(path string, info fileutil.FileInfo, err error) error {
 		if err != nil || info.IsDir() || filepath.Ext(path) != ".yaml" {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		content, err := fileutil.ReadFile(path)
@@ -40,6 +42,7 @@ func findSpecByID(t *testing.T, specsDir, id string) *cli.CommandSpec {
 	var foundPath string
 	_ = filepath.Walk(specsDir, func(path string, info fileutil.FileInfo, err error) error {
 		if err != nil || info.IsDir() || filepath.Ext(path) != ".yaml" {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		content, err := fileutil.ReadFile(path)

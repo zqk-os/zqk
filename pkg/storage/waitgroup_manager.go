@@ -23,9 +23,6 @@ type WaitGroupManager struct {
 	observer WaitGroupObserver // Optional observer for tracking
 }
 
-// waitGroupEntry tracks a WaitGroup and its metadata
-type waitGroupEntry = concurrency.WaitGroupEntry
-
 // WaitGroupObserver can be implemented to track WaitGroup lifecycle events
 type WaitGroupObserver = concurrency.WaitGroupObserver
 
@@ -97,9 +94,7 @@ func (m *WaitGroupManager) GetGroup(id string) *sync.WaitGroup {
 }
 
 func (m *WaitGroupManager) getGroupEntry(lockName, id string) (*concurrency.WaitGroupEntry, WaitGroupObserver, bool) {
-	var entry *concurrency.WaitGroupEntry
-	var exists bool
-	var observer WaitGroupObserver
+	entry, exists, observer := newGroupEntryLookup()
 	_ = concurrency.RunInRLockOrLog(&m.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		entry, exists = m.wgs[id]
 		observer = m.observer
@@ -109,9 +104,7 @@ func (m *WaitGroupManager) getGroupEntry(lockName, id string) (*concurrency.Wait
 }
 
 func (m *WaitGroupManager) getAndTouchGroupEntry(lockName, id string) (*concurrency.WaitGroupEntry, WaitGroupObserver, bool) {
-	var entry *concurrency.WaitGroupEntry
-	var exists bool
-	var observer WaitGroupObserver
+	entry, exists, observer := newGroupEntryLookup()
 	_ = concurrency.RunInLockOrLog(&m.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		entry, exists = m.wgs[id]
 		observer = m.observer

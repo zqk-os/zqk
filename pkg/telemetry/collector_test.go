@@ -2,7 +2,7 @@ package telemetry_test
 
 import (
 	"context"
-	"os"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -159,7 +159,7 @@ func TestTelemetryCollector_IntegrationAndConformance(t *testing.T) {
 		t.Fatalf("failed to export telemetry to file: %v", err)
 	}
 
-	fileBytes, err := os.ReadFile(exportPath)
+	fileBytes, err := fileutil.ReadFile(exportPath)
 	if err != nil {
 		t.Fatalf("failed reading exported file: %v", err)
 	}

@@ -25,6 +25,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
 )
 
+// String context keys keep the dynamic string type read by production lookups.
+var stringContextKeyTestKey any = "test-key"
+
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 // -----------------------------------------------------------------------------
 // Target 1: agent.go - Processor & Storage Helpers
 // -----------------------------------------------------------------------------
@@ -195,10 +201,10 @@ func TestCycle137_SynthesizeSkill_StructureAndPipeline(t *testing.T) {
 	assert.NotNil(t, cmd.Flags().Lookup("provider"))
 
 	// synthesizeSkillCommitContext
-	nilCtx := synthesizeSkillCommitContext(nil)
+	nilCtx := synthesizeSkillCommitContext(nilContext)
 	assert.True(t, pkgctx.GetPromoteOnCreate(nilCtx))
 
-	customCtx := context.WithValue(context.Background(), "test-key", "test-val")
+	customCtx := context.WithValue(context.Background(), stringContextKeyTestKey, "test-val")
 	promotedCtx := synthesizeSkillCommitContext(customCtx)
 	assert.True(t, pkgctx.GetPromoteOnCreate(promotedCtx))
 

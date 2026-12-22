@@ -29,7 +29,7 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/community"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -123,7 +123,7 @@ func runCAPWait(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
 	defer reconnect()
 
 	var flags clipkg.FlagBag
-	timeout := defaultCAPWaitTimeout
+	var timeout time.Duration
 	if cmd.Flags().Changed(capFlagTimeout) {
 		timeout = flags.Duration(cmd, capFlagTimeout)
 	} else {

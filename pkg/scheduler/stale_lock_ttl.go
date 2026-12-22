@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/utils/syscallutil"
@@ -83,6 +84,7 @@ func ReconcileStaleLock(path string, ttl time.Duration) (bool, error) {
 	// Try acquiring non-blocking file lock to verify no active process holds the kernel flock.
 	fl, err := storagepkg.NewFileLock(path)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return false, nil
 	}
 
@@ -90,6 +92,7 @@ func ReconcileStaleLock(path string, ttl time.Duration) (bool, error) {
 	if !acquired || lockErr != nil {
 		closeErr := fl.Close()
 		if closeErr != nil {
+			logging.LogSwallowedError(closeErr)
 			return false, nil
 		}
 		return false, nil
@@ -101,6 +104,8 @@ func ReconcileStaleLock(path string, ttl time.Duration) (bool, error) {
 	closeErr := fl.Close()
 	if unlockErr != nil || closeErr != nil {
 		// Log or ignore lock release failure on unlinked file
+		logging.LogSwallowedError(unlockErr)
+		logging.LogSwallowedError(closeErr)
 	}
 
 	if removeErr != nil && !fileutil.IsNotExist(removeErr) {
@@ -149,6 +154,7 @@ func AcquireSelfHealingLock(path string, timeout time.Duration, ttl time.Duratio
 
 	if _, recErr := ReconcileStaleLock(path, ttl); recErr != nil {
 		// Proceed to lock acquisition attempt
+		logging.LogSwallowedError(recErr)
 	}
 
 	fl, err := storagepkg.NewFileLock(path)
@@ -181,6 +187,7 @@ func AcquireSelfHealingLock(path string, timeout time.Duration, ttl time.Duratio
 	}
 	if writeErr := WriteLockMetadata(path, meta); writeErr != nil {
 		// Non-critical ownership telemetry error
+		logging.LogSwallowedError(writeErr)
 	}
 
 	return fl, nil

@@ -15,7 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -500,13 +500,6 @@ func checkKindObjects(ctx *cli.Context, cmd *cobra.Command, kind string, ids []s
 
 	results, _, err := CheckKindObjectsWithCache(ctx, pkgctx.NewSystemContext(), cmd, kind, ids, res.SpecLoader, res.LifecycleLoader, res.Validator, res.HashRegistryCache, res.ObjectIDCache)
 	return results, err
-}
-
-// checkObject performs all checks on a single object
-func checkObject(ctx *cli.Context, cmd *cobra.Command, obj *parser.ParsedObject, filePath, kind string) CheckResult {
-	checkCtx := initializeCheckObjectLegacyContext(ctx, cmd, obj, filePath, kind)
-	checkCtx.Kind = normalizeKindForLegacyCheck(checkCtx)
-	return performLegacyChecks(checkCtx)
 }
 
 // checkObjectWithCache performs all checks on a single object using cached loaders/validators

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/kindsynonyms"
 )
@@ -106,26 +108,26 @@ func (ar *AliasRegistry) Resolve(alias string) []string {
 	if ar == nil {
 		return []string{}
 	}
-	ar.mu.RLock()
-	defer ar.mu.RUnlock()
+	return concurrency.WithRLocked(&ar.mu, func() []string {
 
-	normalized := strings.ToLower(strings.TrimSpace(alias))
-	if normalized == emptyValue {
+		normalized := strings.ToLower(strings.TrimSpace(alias))
+		if normalized == emptyValue {
+			return []string{}
+		}
+		if canonicals, ok := ar.aliases[normalized]; ok {
+			// Return copy to prevent external modification
+			result := make([]string, len(canonicals))
+			copy(result, canonicals)
+			return result
+		}
+
+		// If not found as alias, check if it's already a canonical name
+		if _, isCanonical := ar.canonicalToAlias[normalized]; isCanonical {
+			return []string{normalized}
+		}
+
 		return []string{}
-	}
-	if canonicals, ok := ar.aliases[normalized]; ok {
-		// Return copy to prevent external modification
-		result := make([]string, len(canonicals))
-		copy(result, canonicals)
-		return result
-	}
-
-	// If not found as alias, check if it's already a canonical name
-	if _, isCanonical := ar.canonicalToAlias[normalized]; isCanonical {
-		return []string{normalized}
-	}
-
-	return []string{}
+	})
 }
 
 // ResolveToSingle resolves an alias to a single canonical name
@@ -143,17 +145,17 @@ func (ar *AliasRegistry) GetAliases(canonical string) []string {
 	if ar == nil {
 		return []string{}
 	}
-	ar.mu.RLock()
-	defer ar.mu.RUnlock()
+	return concurrency.WithRLocked(&ar.mu, func() []string {
 
-	normalized := strings.ToLower(strings.TrimSpace(canonical))
-	if aliases, ok := ar.canonicalToAlias[normalized]; ok {
-		result := make([]string, len(aliases))
-		copy(result, aliases)
-		return result
-	}
+		normalized := strings.ToLower(strings.TrimSpace(canonical))
+		if aliases, ok := ar.canonicalToAlias[normalized]; ok {
+			result := make([]string, len(aliases))
+			copy(result, aliases)
+			return result
+		}
 
-	return []string{}
+		return []string{}
+	})
 }
 
 // HasAlias checks if a term has registered aliases

@@ -15,7 +15,7 @@ import (
 	"github.com/zqk-os/zqk/cmd/zqk/ambient"
 	"github.com/zqk-os/zqk/pkg/agentonboard"
 	"github.com/zqk-os/zqk/pkg/brand"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	clicontext "github.com/zqk-os/zqk/pkg/cliapp/context"
 	"github.com/zqk-os/zqk/pkg/config"
 	"github.com/zqk-os/zqk/pkg/configsync"
@@ -140,7 +140,7 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 			isInteractive = false
 		}
 	}
-	var cmdCtx context.Context = context.Background()
+	var cmdCtx = context.Background()
 	if cmd != nil && cmd.Context() != nil {
 		cmdCtx = cmd.Context()
 	}

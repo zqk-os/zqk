@@ -58,7 +58,7 @@ func (g *GraphObjectStorage) Create(ctx context.Context, secCtx *pkgctx.Security
 	existingNode, err := g.conn.GetNode(ctx, id, []string{label, "Entity"})
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.Create GetNode", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.Create GetNode", err).Log()
 		}
 		// If error is "not found", it's fine - we're creating it
 		gerr := &provider.GraphError{}
@@ -100,7 +100,7 @@ func (g *GraphObjectStorage) Create(ctx context.Context, secCtx *pkgctx.Security
 
 	err = g.conn.CreateNode(ctx, node)
 	if err != nil && isGraphRetryable(err) {
-		logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.Create CreateNode", err).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.Create CreateNode", err).Log()
 	}
 	return err
 }
@@ -129,7 +129,7 @@ func (g *GraphObjectStorage) Read(ctx context.Context, secCtx *pkgctx.SecurityCo
 	node, err := g.conn.GetNode(ctx, id, []string{label, "Entity"})
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.Read GetNode", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.Read GetNode", err).Log()
 		}
 		return nil, ErrObjectNotFound
 	}
@@ -304,7 +304,7 @@ func (g *GraphObjectStorage) Update(ctx context.Context, secCtx *pkgctx.Security
 
 	err = g.conn.UpdateNode(ctx, id, nodeUpdates)
 	if err != nil && isGraphRetryable(err) {
-		logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.Update UpdateNode", err).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.Update UpdateNode", err).Log()
 	}
 	if err == nil {
 		newState, _ := existing[objects.FieldKeyStatus].(string)
@@ -368,7 +368,7 @@ func (g *GraphObjectStorage) Move(ctx context.Context, secCtx *pkgctx.SecurityCo
 
 	if err := g.conn.UpdateNode(ctx, id, updates); err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.Move UpdateNode", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.Move UpdateNode", err).Log()
 		}
 		return errfmt.Newf(ConstStreamFailedToUpdateNodeInGraph).Wrap(err)
 	}

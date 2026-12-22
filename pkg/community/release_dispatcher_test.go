@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -14,7 +13,7 @@ import (
 // including multi-arch container image packaging and cross-platform binary releases
 // (CRIT-1789707543449927000-ea7d527d).
 func TestReleaseDispatcher_FunctionalAcceptance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	workflowPath := filepath.Join(root, ".github", "workflows", "release-community.yml")
 	if !fileutil.Exists(workflowPath) {
 		t.Skip("release-community.yml workflow not present in open-core distribution")
@@ -53,7 +52,7 @@ func TestReleaseDispatcher_FunctionalAcceptance(t *testing.T) {
 // TestReleaseDispatcher_BoundaryAndErrorHandling verifies security boundaries,
 // dry-run protections, and input parameter sanitization (CRIT-1789707543449928000-636f33f5).
 func TestReleaseDispatcher_BoundaryAndErrorHandling(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	workflowPath := filepath.Join(root, ".github", "workflows", "release-community.yml")
 	if !fileutil.Exists(workflowPath) {
 		t.Skip("release-community.yml workflow not present in open-core distribution")
@@ -84,7 +83,7 @@ func TestReleaseDispatcher_BoundaryAndErrorHandling(t *testing.T) {
 // exists, enforces non-root execution, and aligns with package-community.sh
 // (CRIT-1789707543449929000-f3a403b4).
 func TestReleaseDispatcher_IntegrationAndConformance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	dockerfilePath := filepath.Join(root, "Dockerfile.community")
 	if !fileutil.Exists(dockerfilePath) {
 		t.Skip("Dockerfile.community not present in open-core distribution")

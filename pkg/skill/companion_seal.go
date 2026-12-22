@@ -126,26 +126,7 @@ func SealContentWithCompanions(
 	version, issuer string,
 	date time.Time,
 ) (sealed string, hash string, err error) {
-	parts := strings.SplitN(content, "---", 3)
-	var bodyContent string
-	var frontmatterLines []string
-	if len(parts) >= 3 {
-		bodyContent = parts[2]
-		for _, line := range strings.Split(parts[1], "\n") {
-			trimmed := strings.TrimSpace(line)
-			if strings.HasPrefix(trimmed, "seal_") {
-				continue
-			}
-			if trimmed != "" {
-				frontmatterLines = append(frontmatterLines, line)
-			}
-		}
-	} else {
-		bodyContent = content
-		if !strings.HasPrefix(bodyContent, "\n") {
-			bodyContent = "\n" + bodyContent
-		}
-	}
+	bodyContent, frontmatterLines := splitSealFrontmatter(content)
 
 	if version == "" {
 		version = defaultSealVersion

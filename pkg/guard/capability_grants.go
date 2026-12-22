@@ -479,9 +479,7 @@ func (s *CapabilityGrantStore) IssueCapabilityGrant(req IssueCapabilityGrantRequ
 	if capability == emptyValue || strings.ContainsAny(capability, " \t\r\n") {
 		return nil, errfmt.Errorf("valid non-blank capability name is required")
 	}
-	principal := strings.TrimSpace(req.Principal)
-	personaRef := strings.TrimSpace(req.PersonaRef)
-	role := strings.TrimSpace(req.Role)
+	principal, personaRef, role := TrimCapabilityPrincipals(req.Principal, req.PersonaRef, req.Role)
 	if principal == emptyValue && personaRef == emptyValue && role == emptyValue {
 		return nil, errfmt.Errorf("at least one of principal, persona_ref, or role is required")
 	}
@@ -1140,4 +1138,9 @@ func saveCapabilityConsumptions(projectRoot string, cons map[string]CapabilityCo
 		return errfmt.Newf("marshal capability consumptions").Wrap(err)
 	}
 	return fileutil.WriteFileAtomic(capabilityConsumptionsPath(projectRoot), data, paths.FilePerm600)
+}
+
+// TrimCapabilityPrincipals trims the principal, persona reference, and role of a capability request.
+func TrimCapabilityPrincipals(principal, personaRef, role string) (string, string, string) {
+	return strings.TrimSpace(principal), strings.TrimSpace(personaRef), strings.TrimSpace(role)
 }

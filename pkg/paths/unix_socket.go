@@ -70,7 +70,7 @@ func IsShortRuntimeSocketPath(sockPath string) bool {
 	}
 	for i := 0; i < len(hashName); i++ {
 		c := hashName[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
 	}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/walutil"
@@ -138,6 +139,7 @@ func migrateLifecycleWALToCanonicalNames(projectRoot string) error {
 		return nil
 	}
 	if _, err := fileutil.Stat(legacy); err != nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	if err := fileutil.Rename(legacy, canonical); err != nil {

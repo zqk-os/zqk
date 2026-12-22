@@ -8,7 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/docman"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -152,13 +152,13 @@ func renderRegisterOutput(cmd *cobra.Command, format string, res RegisterResult,
 
 	var sb strings.Builder
 	if res.Updated > 0 || updateOnly {
-		sb.WriteString(fmt.Sprintf("Updated %d doc_entry objects with missing reference fields (content hashes unchanged; run `%s` to re-seal edited docs)\n", res.Updated, paths.CLIUsage("docman", "verify", "--auto-seal")))
+		fmt.Fprintf(&sb, "Updated %d doc_entry objects with missing reference fields (content hashes unchanged; run `%s` to re-seal edited docs)\n", res.Updated, paths.CLIUsage("docman", "verify", "--auto-seal"))
 	}
 	if !updateOnly {
 		if res.DryRun {
-			sb.WriteString(fmt.Sprintf("Would create %d doc_entry objects\nWould skip %d files (already registered)\n", res.Created, res.Skipped))
+			fmt.Fprintf(&sb, "Would create %d doc_entry objects\nWould skip %d files (already registered)\n", res.Created, res.Skipped)
 		} else {
-			sb.WriteString(fmt.Sprintf("Created %d doc_entry objects\nSkipped %d files (already registered)\n", res.Created, res.Skipped))
+			fmt.Fprintf(&sb, "Created %d doc_entry objects\nSkipped %d files (already registered)\n", res.Created, res.Skipped)
 		}
 	}
 	//nolint:errcheck // Output errors are non-critical

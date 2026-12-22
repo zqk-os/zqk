@@ -18,9 +18,9 @@ func NewAgentRosterExportCommandBuilder() *cobra.Command {
 	help.AddExample("Force overwrite hand-edited agent files", "%s agent roster export --vendor claude_code --force --format json")
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.NoArgs)
-	builder.AddBoolFlag("dry-run", "", false, "Preview files that would be written without modifying disk")
-	builder.AddBoolFlag("force", "", false, "Overwrite hand-edited agent definition files")
 	builder.AddStringFlag("vendor", "", "claude_code", "Target agent host vendor (claude_code)")
+	builder.AddBoolFlag("force", "", false, "Overwrite hand-edited agent definition files")
+	builder.AddBoolFlag("dry-run", "", false, "Preview files that would be written without modifying disk")
 	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
 	cmd := builder.Build()
 	return cmd

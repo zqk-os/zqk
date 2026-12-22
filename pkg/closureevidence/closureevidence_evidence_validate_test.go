@@ -42,7 +42,7 @@ func TestExtractEvidence_NilAndEmptyScenarios(t *testing.T) {
 	}
 
 	// Whitespace only map
-	ev, has = closureevidence.ExtractEvidence(map[string]any{
+	_, has = closureevidence.ExtractEvidence(map[string]any{
 		"job_id":                     "   ",
 		"bundle_log_path":            " \t ",
 		"bundle_command_fingerprint": "\n ",
@@ -52,7 +52,7 @@ func TestExtractEvidence_NilAndEmptyScenarios(t *testing.T) {
 	}
 
 	// Non-string types should not panic and return has=false
-	ev, has = closureevidence.ExtractEvidence(map[string]any{
+	_, has = closureevidence.ExtractEvidence(map[string]any{
 		"evidence": map[string]any{
 			"job_id":      12345,
 			"log_path":    true,

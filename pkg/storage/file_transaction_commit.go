@@ -4,7 +4,11 @@ package storage
 import (
 	"context"
 	"errors"
+	"maps"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/kernelcas"
+	"github.com/zqk-os/zqk/pkg/objects"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -69,19 +73,35 @@ func (tx *Transaction) Commit(ctx context.Context, secCtx *pkgctx.SecurityContex
 		}
 	}()
 
+	applied := make([]appliedTxOp, 0, len(operations))
 	for _, op := range operations {
 		switch op.opType {
 		case OpCreate:
 			if err := tx.adapter.storage.Create(ctx, secCtx, op.obj); err != nil {
-				return errfmt.Errorf(ConstMiscFailedToCreateObjectSW, op.id, err)
+				commitErr := errfmt.Errorf(ConstMiscFailedToCreateObjectSW, op.id, err)
+				return tx.compensateApplied(ctx, secCtx, applied, commitErr)
 			}
+			applied = append(applied, appliedTxOp{opType: OpCreate, id: op.id})
 		case OpUpdate:
-			if err := tx.adapter.storage.Update(ctx, secCtx, op.id, op.updates); err != nil {
-				return errfmt.Errorf(ConstMiscFailedToUpdateObjectSW, op.id, err)
+			var prevObj map[string]any
+			if existing, getErr := tx.adapter.storage.Read(ctx, secCtx, op.id); getErr == nil && existing != nil {
+				prevObj = maps.Clone(existing)
 			}
+			if err := tx.adapter.storage.Update(ctx, secCtx, op.id, op.updates); err != nil {
+				commitErr := errfmt.Errorf(ConstMiscFailedToUpdateObjectSW, op.id, err)
+				return tx.compensateApplied(ctx, secCtx, applied, commitErr)
+			}
+			applied = append(applied, appliedTxOp{opType: OpUpdate, id: op.id, prevObj: prevObj})
 		case OpDelete:
+			var prevObj map[string]any
+			if existing, getErr := tx.adapter.storage.Read(ctx, secCtx, op.id); getErr == nil && existing != nil {
+				prevObj = maps.Clone(existing)
+			}
 			if err := tx.adapter.storage.Delete(ctx, secCtx, op.id, false); err != nil && !errors.Is(err, ErrObjectNotFound) {
-				return errfmt.Errorf(ConstMiscFailedToDeleteObjectSW, op.id, err)
+				commitErr := errfmt.Errorf(ConstMiscFailedToDeleteObjectSW, op.id, err)
+				return tx.compensateApplied(ctx, secCtx, applied, commitErr)
+			} else if err == nil {
+				applied = append(applied, appliedTxOp{opType: OpDelete, id: op.id, prevObj: prevObj})
 			}
 		}
 	}
@@ -89,6 +109,7 @@ func (tx *Transaction) Commit(ctx context.Context, secCtx *pkgctx.SecurityContex
 	// Phase 3: Release locks (transaction committed successfully) (NO TRANSACTION LOCK HELD)
 	if err := tx.adapter.coordinator.ReleaseLocks(ctx); err != nil {
 		// Log but don't fail - operations are already committed
+		logging.LogSwallowedError(err)
 	}
 
 	// Mark as committed (re-acquire transaction lock)
@@ -100,6 +121,46 @@ func (tx *Transaction) Commit(ctx context.Context, secCtx *pkgctx.SecurityContex
 		},
 	)
 	return nil
+}
+
+// compensateApplied restores operations that succeeded before a later operation failed.
+// The original commit error is returned, together with any compensation failure.
+func (tx *Transaction) compensateApplied(ctx context.Context, secCtx *pkgctx.SecurityContext, applied []appliedTxOp, commitErr error) error {
+	cliCtx := pkgctx.WithAllowCoreObjectDelete(kernelcas.WithCommit(WithCLIOperation(ctx)))
+	var compensationErrs []error
+	for i := len(applied) - 1; i >= 0; i-- {
+		act := applied[i]
+		var err error
+		switch act.opType {
+		case OpCreate:
+			err = tx.adapter.storage.Delete(cliCtx, secCtx, act.id, false)
+			if errors.Is(err, ErrObjectNotFound) {
+				err = nil
+			}
+		case OpUpdate:
+			if act.prevObj != nil {
+				restore := maps.Clone(act.prevObj)
+				delete(restore, objects.FieldKeyUpdatedAt)
+				delete(restore, objects.FieldKeyUpdatedBy)
+				delete(restore, objects.FieldKeyCreatedAt)
+				delete(restore, objects.FieldKeyCreatedBy)
+				delete(restore, "cas_address")
+				delete(restore, "hash")
+				err = tx.adapter.storage.Update(cliCtx, secCtx, act.id, restore)
+			}
+		case OpDelete:
+			if act.prevObj != nil {
+				err = tx.adapter.storage.Create(cliCtx, secCtx, act.prevObj)
+			}
+		}
+		if err != nil {
+			compensationErrs = append(compensationErrs, errfmt.Errorf("rollback of %s %s failed: %w", act.opType, act.id, err))
+		}
+	}
+	if len(compensationErrs) > 0 {
+		return errors.Join(append([]error{commitErr}, compensationErrs...)...)
+	}
+	return commitErr
 }
 
 // Rollback rolls back the transaction

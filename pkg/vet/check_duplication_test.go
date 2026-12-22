@@ -1,7 +1,7 @@
 package vet
 
 import (
-	"os"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,7 +13,7 @@ func TestCheckDuplication_CleanCodePasses(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	fileA := filepath.Join(tmpDir, "pkg", "mod_a", "a.go")
-	require.NoError(t, os.MkdirAll(filepath.Dir(fileA), 0755))
+	require.NoError(t, fileutil.MkdirAll(filepath.Dir(fileA), 0755))
 	contentA := `package moda
 
 func CalculateSum(values []int) int {
@@ -26,10 +26,10 @@ func CalculateSum(values []int) int {
 	return total
 }
 `
-	require.NoError(t, os.WriteFile(fileA, []byte(contentA), 0644))
+	require.NoError(t, fileutil.WriteFile(fileA, []byte(contentA), 0644))
 
 	fileB := filepath.Join(tmpDir, "pkg", "mod_b", "b.go")
-	require.NoError(t, os.MkdirAll(filepath.Dir(fileB), 0755))
+	require.NoError(t, fileutil.MkdirAll(filepath.Dir(fileB), 0755))
 	contentB := `package modb
 
 func CalculateProduct(values []int) int {
@@ -42,7 +42,7 @@ func CalculateProduct(values []int) int {
 	return product
 }
 `
-	require.NoError(t, os.WriteFile(fileB, []byte(contentB), 0644))
+	require.NoError(t, fileutil.WriteFile(fileB, []byte(contentB), 0644))
 
 	cfg := DefaultConfig()
 	cfg.Hygiene.GoScanDirs = []string{"pkg/"}
@@ -59,7 +59,7 @@ func TestCheckDuplication_DetectsIdenticalFunctions(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	fileA := filepath.Join(tmpDir, "pkg", "mod_a", "a.go")
-	require.NoError(t, os.MkdirAll(filepath.Dir(fileA), 0755))
+	require.NoError(t, fileutil.MkdirAll(filepath.Dir(fileA), 0755))
 	contentA := `package moda
 
 import "strings"
@@ -77,10 +77,10 @@ func ProcessItems(items []any) []string {
 	return results
 }
 `
-	require.NoError(t, os.WriteFile(fileA, []byte(contentA), 0644))
+	require.NoError(t, fileutil.WriteFile(fileA, []byte(contentA), 0644))
 
 	fileB := filepath.Join(tmpDir, "pkg", "mod_b", "b.go")
-	require.NoError(t, os.MkdirAll(filepath.Dir(fileB), 0755))
+	require.NoError(t, fileutil.MkdirAll(filepath.Dir(fileB), 0755))
 	// Exactly the same logic, different function name
 	contentB := `package modb
 
@@ -99,7 +99,7 @@ func ExtractNonEmptyStrings(items []any) []string {
 	return results
 }
 `
-	require.NoError(t, os.WriteFile(fileB, []byte(contentB), 0644))
+	require.NoError(t, fileutil.WriteFile(fileB, []byte(contentB), 0644))
 
 	cfg := DefaultConfig()
 	cfg.Hygiene.GoScanDirs = []string{"pkg/"}
@@ -120,7 +120,7 @@ func TestCheckDuplication_ExemptionsRespected(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	fileA := filepath.Join(tmpDir, "pkg", "mod_a", "a.go")
-	require.NoError(t, os.MkdirAll(filepath.Dir(fileA), 0755))
+	require.NoError(t, fileutil.MkdirAll(filepath.Dir(fileA), 0755))
 	contentA := `package moda
 
 func DoSomethingComplex() int {
@@ -133,12 +133,12 @@ func DoSomethingComplex() int {
 	return z
 }
 `
-	require.NoError(t, os.WriteFile(fileA, []byte(contentA), 0644))
+	require.NoError(t, fileutil.WriteFile(fileA, []byte(contentA), 0644))
 
 	// fileB is a test file
 	fileB := filepath.Join(tmpDir, "pkg", "mod_b", "b_test.go")
-	require.NoError(t, os.MkdirAll(filepath.Dir(fileB), 0755))
-	require.NoError(t, os.WriteFile(fileB, []byte(contentA), 0644))
+	require.NoError(t, fileutil.MkdirAll(filepath.Dir(fileB), 0755))
+	require.NoError(t, fileutil.WriteFile(fileB, []byte(contentA), 0644))
 
 	cfg := DefaultConfig()
 	cfg.Hygiene.GoScanDirs = []string{"pkg/"}
@@ -155,7 +155,7 @@ func TestCheckDuplication_DetectsStatementSequence(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	fileA := filepath.Join(tmpDir, "pkg", "compose", "eval.go")
-	require.NoError(t, os.MkdirAll(filepath.Dir(fileA), 0755))
+	require.NoError(t, fileutil.MkdirAll(filepath.Dir(fileA), 0755))
 	content := `package compose
 
 import "strings"
@@ -190,7 +190,7 @@ func evalPredFieldCleared(obj map[string]any, arg string) any {
 	return nil
 }
 `
-	require.NoError(t, os.WriteFile(fileA, []byte(content), 0644))
+	require.NoError(t, fileutil.WriteFile(fileA, []byte(content), 0644))
 
 	cfg := DefaultConfig()
 	cfg.Hygiene.GoScanDirs = []string{"pkg/"}
@@ -218,7 +218,7 @@ func TestCheckDuplication_DetectsMapKeyReferenceDrift(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	fileA := filepath.Join(tmpDir, "pkg", "dsl", "dsl.go")
-	require.NoError(t, os.MkdirAll(filepath.Dir(fileA), 0755))
+	require.NoError(t, fileutil.MkdirAll(filepath.Dir(fileA), 0755))
 	content := `package dsl
 
 var ValidModes = map[string]struct{}{
@@ -237,7 +237,7 @@ func CompileMode(m string) (string, bool) {
 	return "", false
 }
 `
-	require.NoError(t, os.WriteFile(fileA, []byte(content), 0644))
+	require.NoError(t, fileutil.WriteFile(fileA, []byte(content), 0644))
 
 	cfg := DefaultConfig()
 	cfg.Hygiene.GoScanDirs = []string{"pkg/"}

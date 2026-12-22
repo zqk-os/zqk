@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -34,36 +35,32 @@ func CleanProjectRootForMatch(p string) string {
 
 // TokenizeCommandLine splits a command line string into tokens, respecting single and double quotes.
 func TokenizeCommandLine(cmdLine string) []string {
-	var tokens []string
-	var cur strings.Builder
-	inSingle := false
-	inDouble := false
-	hasToken := false
+	scan := &strutil.CommandLineScanner{}
 
 	for i := 0; i < len(cmdLine); i++ {
 		c := cmdLine[i]
 		switch {
-		case c == '\'' && !inDouble:
-			inSingle = !inSingle
-			hasToken = true
-		case c == '"' && !inSingle:
-			inDouble = !inDouble
-			hasToken = true
-		case (c == ' ' || c == '\t' || c == '\n' || c == '\r') && !inSingle && !inDouble:
-			if hasToken {
-				tokens = append(tokens, cur.String())
-				cur.Reset()
-				hasToken = false
+		case c == '\'' && !scan.InDoubleQuote:
+			scan.InSingleQuote = !scan.InSingleQuote
+			scan.InToken = true
+		case c == '"' && !scan.InSingleQuote:
+			scan.InDoubleQuote = !scan.InDoubleQuote
+			scan.InToken = true
+		case (c == ' ' || c == '\t' || c == '\n' || c == '\r') && !scan.InSingleQuote && !scan.InDoubleQuote:
+			if scan.InToken {
+				scan.Tokens = append(scan.Tokens, scan.Current.String())
+				scan.Current.Reset()
+				scan.InToken = false
 			}
 		default:
-			cur.WriteByte(c)
-			hasToken = true
+			scan.Current.WriteByte(c)
+			scan.InToken = true
 		}
 	}
-	if hasToken {
-		tokens = append(tokens, cur.String())
+	if scan.InToken {
+		scan.Tokens = append(scan.Tokens, scan.Current.String())
 	}
-	return tokens
+	return scan.Tokens
 }
 
 // extractExplicitProjectRoot parses explicit project root identity from command line tokens

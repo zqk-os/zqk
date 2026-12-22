@@ -200,7 +200,7 @@ func BuildPrecedenceSection(constraints SeatConstraints) string {
 			sb.WriteString("  - `no_external_writes`: Do NOT perform external writes (git push, PR creation/comments, network mutations).\n")
 		}
 		for _, exp := range constraints.Explicit {
-			sb.WriteString(fmt.Sprintf("  - `%s`\n", exp))
+			fmt.Fprintf(&sb, "  - `%s`\n", exp)
 		}
 	}
 	return sb.String()

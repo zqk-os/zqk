@@ -8,6 +8,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -72,13 +73,12 @@ func loadAllLifecycleDocs(t *testing.T) []lifecycleYAMLDoc {
 		t.Fatal(err)
 	}
 	dirs := []string{filepath.Join(root, paths.ProcessInternalLifecyclesDir)}
-	for _, extra := range ExtraLifecycleRoots() {
-		dirs = append(dirs, extra)
-	}
+	dirs = append(dirs, ExtraLifecycleRoots()...)
 	var out []lifecycleYAMLDoc
 	for _, dir := range dirs {
 		err = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 			if err != nil || d == nil {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 			if d.IsDir() || filepath.Ext(d.Name()) != ".yaml" {

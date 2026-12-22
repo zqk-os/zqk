@@ -1,7 +1,6 @@
 package fileutil
 
 import (
-	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -236,7 +235,7 @@ func TestIOMetrics_Reset(t *testing.T) {
 func TestIOMetrics_LeafPackageBoundary(t *testing.T) {
 	// Verify that pkg/utils/fileutil does not import disallowed packages.
 	// We read io_metrics.go and ensure no imports of scheduler, storage, cli, or cmd/zqk exist.
-	content, err := os.ReadFile("io_metrics.go")
+	content, err := ReadFile("io_metrics.go")
 	if err != nil {
 		t.Fatalf("read io_metrics.go: %v", err)
 	}

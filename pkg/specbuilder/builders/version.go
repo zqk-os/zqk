@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -65,6 +66,7 @@ func GetNextVersion(registry *VersionedBuilderRegistry, ontology string, level s
 	latestVersion, err := registry.GetLatestVersion(ontology)
 	if err != nil {
 		// No existing version, start at the default instance schema version.
+		logging.LogSwallowedError(err)
 		return ParseInstanceVersion(objects.InitialFieldVersion), nil
 	}
 

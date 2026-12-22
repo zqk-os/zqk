@@ -52,7 +52,6 @@ type parsedSegment struct {
 	heredocs      []heredocBlock
 	herestrings   []herestringBlock
 	hasPipedStdin bool
-	raw           string
 }
 
 // ClassifiedCommand describes a single unwrapped command segment after destination classification.
@@ -242,14 +241,9 @@ func classifyExecutable(cc *ClassifiedCommand, cwd, projectRoot string) {
 }
 
 func classifyGH(cc *ClassifiedCommand, args []string, cwd, projectRoot string) {
-	if len(args) < 2 {
+	sub, action, ok := forgeSubcommandAndAction(cc, args)
+	if !ok {
 		return
-	}
-	sub := args[1]
-	cc.Subcommand = sub
-	action := ""
-	if len(args) >= 3 && !strings.HasPrefix(args[2], "-") {
-		action = args[2]
 	}
 
 	switch sub {
@@ -302,14 +296,9 @@ func classifyGH(cc *ClassifiedCommand, args []string, cwd, projectRoot string) {
 }
 
 func classifyGLab(cc *ClassifiedCommand, args []string, cwd, projectRoot string) {
-	if len(args) < 2 {
+	sub, action, ok := forgeSubcommandAndAction(cc, args)
+	if !ok {
 		return
-	}
-	sub := args[1]
-	cc.Subcommand = sub
-	action := ""
-	if len(args) >= 3 && !strings.HasPrefix(args[2], "-") {
-		action = args[2]
 	}
 
 	switch sub {
@@ -477,28 +466,14 @@ func classifyNodeRegistry(cc *ClassifiedCommand, args []string) {
 	if args[1] != "publish" {
 		return
 	}
-	cc.Subcommand = "publish"
-	cc.Kind = KindPublish
-	reg := extractFlagValue(args[2:], "--registry")
-	if reg != "" {
-		cc.Destination = reg
-	} else {
-		cc.Destination = "registry.npmjs.org"
-	}
+	markRegistryPublish(cc, args, "registry.npmjs.org")
 }
 
 func classifyCargo(cc *ClassifiedCommand, args []string) {
 	if len(args) < 2 || args[1] != "publish" {
 		return
 	}
-	cc.Subcommand = "publish"
-	cc.Kind = KindPublish
-	reg := extractFlagValue(args[2:], "--registry")
-	if reg != "" {
-		cc.Destination = reg
-	} else {
-		cc.Destination = "crates.io"
-	}
+	markRegistryPublish(cc, args, "crates.io")
 }
 
 func classifyTwine(cc *ClassifiedCommand, args []string) {
@@ -516,11 +491,9 @@ func classifyTwine(cc *ClassifiedCommand, args []string) {
 }
 
 func classifyContainerPush(cc *ClassifiedCommand, args []string) {
-	if len(args) < 2 || args[1] != "push" {
+	if !markPushPublish(cc, args) {
 		return
 	}
-	cc.Subcommand = "push"
-	cc.Kind = KindPublish
 	image := firstPositionalArg(args[2:], map[string]bool{"--platform": true})
 	cc.Destination = containerImageRegistry(image)
 }
@@ -537,11 +510,9 @@ func containerImageRegistry(image string) string {
 }
 
 func classifyGem(cc *ClassifiedCommand, args []string) {
-	if len(args) < 2 || args[1] != "push" {
+	if !markPushPublish(cc, args) {
 		return
 	}
-	cc.Subcommand = "push"
-	cc.Kind = KindPublish
 	host := extractFlagValue(args[2:], "--host")
 	if host != "" {
 		cc.Destination = host
@@ -861,11 +832,11 @@ func isEnvAssignment(tok string) bool {
 	name := tok[:eq]
 	for idx, ch := range name {
 		if idx == 0 {
-			if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_') {
+			if (ch < 'a' || ch > 'z') && (ch < 'A' || ch > 'Z') && ch != '_' {
 				return false
 			}
 		} else {
-			if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_') {
+			if (ch < 'a' || ch > 'z') && (ch < 'A' || ch > 'Z') && (ch < '0' || ch > '9') && ch != '_' {
 				return false
 			}
 		}

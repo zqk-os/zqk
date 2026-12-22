@@ -71,6 +71,7 @@ func (f *FileObjectStorage) existsStreamBacked(ctx context.Context, id, kind str
 	}
 	filePath, err := f.getObjectFilePath(id, kind)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return false, nil
 	}
 	if segmentPath, _, ok := StreamPathAndOffset(filePath); ok && segmentPath != emptyValue {

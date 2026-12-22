@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -23,8 +22,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentfeed/bridge"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const (
@@ -269,11 +269,7 @@ func computeHMACSHA256Hex(secret, data string) string {
 }
 
 func computeTwilioHMACSHA1Base64(secret, targetURL string, params url.Values) string {
-	keys := make([]string, 0, len(params))
-	for k := range params {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+	keys := strutil.SortedStringKeys(params)
 
 	var sb strings.Builder
 	sb.WriteString(targetURL)

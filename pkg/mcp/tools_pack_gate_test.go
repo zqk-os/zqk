@@ -26,7 +26,11 @@ func TestStudioPackMCPToolsGating(t *testing.T) {
 
 	// Explicit pack enabled state: tools must be registered
 	_ = zqkenv.EnableStudioPackTools().Set("1")
-	defer zqkenv.EnableStudioPackTools().Unset()
+	defer func() {
+		if err := zqkenv.EnableStudioPackTools().Unset(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	server2 := mcp.NewServer()
 	mcp.RegisterWorkflowTools(server2, secCtx)

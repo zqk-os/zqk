@@ -165,12 +165,14 @@ func EnsureObjectIDCacheReady(ctx stdcontext.Context, projectRoot string, forceR
 				},
 			); err != nil {
 				state.err = err
+				logging.LogSwallowedError(err)
 				return state, nil
 			}
 
 			state.cache.nextForceRebuild.Store(forceRebuild)
 			if err := state.cache.getEnsureRunner().Load(ctx); err != nil {
 				state.err = err
+				logging.LogSwallowedError(err)
 				return state, nil
 			}
 
@@ -469,6 +471,15 @@ func warmWorkerCap() int {
 // When ctx is cancelled (e.g. SIGINT via signal.NotifyContext), warm returns early so the check can exit gracefully.
 // flushTimeout is how long to wait for CAS index writes to flush; 0 means default (60s). Tests can pass a shorter value.
 func warmCASIndexesFromCache(ctx stdcontext.Context, projectRoot string, cache *ObjectIDCache, storageForWarm storage.ObjectStorageProvider, flushTimeout time.Duration) {
+	defer warmCASIndexesFromCacheUntilShutdown(ctx, projectRoot, cache, storageForWarm, flushTimeout)()
+}
+
+// warmCASIndexesFromCacheUntilShutdown warms CAS indexes and returns the shutdown for storage
+// that warming created. The caller runs that shutdown. BuildCache runs it only after the
+// reverse-reference index has been persisted, because shutdown in a test binary marks the
+// project root unbound and ReverseReferenceIndex.SaveCache then skips the write.
+func warmCASIndexesFromCacheUntilShutdown(ctx stdcontext.Context, projectRoot string, cache *ObjectIDCache, storageForWarm storage.ObjectStorageProvider, flushTimeout time.Duration) (shutdown func()) {
+	shutdown = func() {}
 	if ctx != nil && ctx.Err() != nil {
 		return
 	}
@@ -491,17 +502,19 @@ func warmCASIndexesFromCache(ctx stdcontext.Context, projectRoot string, cache *
 			// Warm path is best-effort; use a bounded timeout to avoid test hangs.
 			shutdownTimeout = 20 * time.Second
 		}
-		shutdownCtx, cancel := stdcontext.WithTimeout(stdcontext.Background(), shutdownTimeout)
-		defer cancel()
+		shutdown = func() {
+			shutdownCtx, cancel := stdcontext.WithTimeout(stdcontext.Background(), shutdownTimeout)
+			defer cancel()
 
-		if fileStorage, ok := storageProvider.(*storage.FileObjectStorage); ok {
-			defer func() { _ = fileStorage.Shutdown(shutdownCtx) }()
-		} else {
+			if fileStorage, ok := storageProvider.(*storage.FileObjectStorage); ok {
+				_ = fileStorage.Shutdown(shutdownCtx)
+				return
+			}
 			type shutdownable interface {
 				Shutdown(stdcontext.Context) error
 			}
 			if s, ok := storageProvider.(shutdownable); ok {
-				defer func() { _ = s.Shutdown(shutdownCtx) }()
+				_ = s.Shutdown(shutdownCtx)
 			}
 		}
 	}
@@ -615,6 +628,7 @@ func warmCASIndexesFromCache(ctx stdcontext.Context, projectRoot string, cache *
 	process.TouchMeaningfulActivity()
 	cache.notifyCacheProgress("warming", "CAS indexes warmed")
 	logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem)).Info("CAS indexes warmed")
+	return shutdown
 }
 
 // getStorageProviderForCache gets a storage provider for cache coordination events

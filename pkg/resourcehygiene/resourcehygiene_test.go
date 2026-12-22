@@ -562,7 +562,7 @@ func TestReapAgedMetrics(t *testing.T) {
 	}
 
 	// Live run
-	cnt, bytes, reaped, err = ReapAgedMetrics(tmpDir, 14*24*time.Hour, false)
+	cnt, _, reaped, err = ReapAgedMetrics(tmpDir, 14*24*time.Hour, false)
 	if err != nil {
 		t.Fatalf("live run failed: %v", err)
 	}

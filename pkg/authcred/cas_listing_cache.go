@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/safepath"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
@@ -69,9 +71,9 @@ func casMappings(projectRoot, indexPath string) map[string]string {
 	if s == nil {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return maps.Clone(s.mappings)
+	return concurrency.WithLocked(&s.mu, func() map[string]string {
+		return maps.Clone(s.mappings)
+	})
 }
 
 func lookupStateMapping(projectRoot, objectID, indexPath string) (*listingValue, string, bool) {

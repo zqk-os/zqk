@@ -25,7 +25,7 @@ flags:
     - name: check-all
       type: bool
       default: "false"
-      description: Enable --check-docs-parity and auto-discover sibling release surfaces (../zqkos-website, ../homebrew-tap/Formula/zqk.rb, and local docs/index.html); explicit path flags override auto-discovery
+      description: Enable --check-docs-parity and auto-discover optional sibling release surfaces; explicit path flags override auto-discovery
     - name: check-docs-parity
       type: bool
       default: "false"
@@ -67,6 +67,6 @@ help:
         - comment: Verify all 4 release surfaces with automatic sibling discovery
           command: "%s ci release-preflight --version v0.11.6 --check-all"
         - comment: Verify release docs, docs-portal, website, and Homebrew formula parity
-          command: "%s ci release-preflight --version v0.11.6 --check-docs-parity --docs-portal-root ../zqk-docs --website-root ../zqk-web --homebrew-formula ../homebrew-tap/Formula/zqk.rb"
+          command: "%s ci release-preflight --version v0.11.6 --check-docs-parity --docs-portal-root <docs-dir> --website-root <website-dir> --homebrew-formula <formula-path>"
 run_e: runReleasePreflight
 common_flags: true

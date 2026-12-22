@@ -9,8 +9,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
-const emptyValue = ""
-
 // GraphWriter writes objects to the graph backend
 type GraphWriter struct {
 	conn provider.GraphConnection

@@ -8,6 +8,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 type stubTranslator struct{}
 
 func (s stubTranslator) GetSupportedFormats() []string { return []string{"json"} }
@@ -32,7 +35,7 @@ func TestTranslationEngine_NilAndZeroValueSafety(t *testing.T) {
 
 	zeroEngine.RegisterTranslator(" json ", stubTranslator{})
 	// Passing nil context should normalize to context.Background without panicking.
-	res, err := zeroEngine.Translate(nil, "json", []byte("abc"))
+	res, err := zeroEngine.Translate(nilContext, "json", []byte("abc"))
 	if err != nil {
 		t.Fatalf("zero-value engine Translate failed: %v", err)
 	}

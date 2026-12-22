@@ -102,42 +102,6 @@ func getProjectRootForIntegrationApp(t *testing.T) string {
 	return root
 }
 
-func hasYAMLExtensionApp(filename string) bool {
-	ext := filepath.Ext(filename)
-	return ext == ".yaml" || ext == ".yml"
-}
-
-// copySpecFilesToTestApp copies YAML object specs from projectRoot into testRoot.
-func copySpecFilesToTestApp(testRoot, projectRoot string) error {
-	sourceSpecsDir := filepath.Join(projectRoot, paths.ProcessInternalObjectSpecsDir)
-	targetSpecsDir := filepath.Join(testRoot, paths.ProcessInternalObjectSpecsDir)
-	if _, err := fileutil.Stat(sourceSpecsDir); fileutil.IsNotExist(err) {
-		return fmt.Errorf("source specs directory does not exist: %s", sourceSpecsDir)
-	}
-	if err := fileutil.EnsureDir(targetSpecsDir); err != nil {
-		return fmt.Errorf("failed to create target specs directory: %w", err)
-	}
-	entries, err := fileutil.ReadDir(sourceSpecsDir)
-	if err != nil {
-		return fmt.Errorf("failed to read source specs directory: %w", err)
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !hasYAMLExtensionApp(entry.Name()) {
-			continue
-		}
-		sourcePath := filepath.Join(sourceSpecsDir, entry.Name())
-		targetPath := filepath.Join(targetSpecsDir, entry.Name())
-		data, err := fileutil.ReadFile(sourcePath)
-		if err != nil {
-			return fmt.Errorf("failed to read source file %s: %w", sourcePath, err)
-		}
-		if err := fileutil.WriteSecureFile(targetPath, data); err != nil { //nolint:gosec // spec files
-			return fmt.Errorf("failed to write target file %s: %w", targetPath, err)
-		}
-	}
-	return nil
-}
-
 // copySpecsToTestRootApp mirrors pkg/testing.CopySpecsToTestRoot.
 func copySpecsToTestRootApp(testRoot string) error {
 	projectRoot := appFindProjectRootForTest()

@@ -12,7 +12,7 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/swarm"
@@ -90,130 +90,128 @@ func resolveUsageProjectRoot(cmd *cobra.Command) (string, error) {
 }
 
 func runAgentUsage(cmd *cobra.Command, _ []string) error {
-	projectRoot, err := resolveUsageProjectRoot(cmd)
-	if err != nil {
-		return err
-	}
+	return withUsageProjectRoot(cmd, func(projectRoot string) error {
 
-	var flags clipkg.FlagBag
-	sinceRaw := flags.String(cmd, usageFlagSince)
-	taskID := flags.String(cmd, usageFlagTaskID)
-	provider := flags.String(cmd, usageFlagProvider)
-	model := flags.String(cmd, usageFlagModel)
-	status := flags.String(cmd, usageFlagStatus)
-	scope := flags.String(cmd, usageFlagScope)
-	persona := flags.String(cmd, usageFlagPersona)
-	day := flags.String(cmd, usageFlagDay)
-	limit := flags.Int(cmd, usageFlagLimit)
-	maxCostUSD := flags.Float64(cmd, usageFlagMaxCostUSD)
-	budgetWarn := flags.Float64(cmd, usageFlagBudgetWarn)
-	maxTokens, err := cmd.Flags().GetInt64(usageFlagMaxTokens)
-	if err != nil {
-		return err
-	}
-	tokenBudgetWarn, err := cmd.Flags().GetInt64(usageFlagTokenBudgetWarn)
-	if err != nil {
-		return err
-	}
-	exportCSV := strings.TrimSpace(flags.String(cmd, usageFlagExportCSV))
-	byPlan := flags.Bool(cmd, usageFlagByPlan)
-	if err := flags.Err(); err != nil {
-		return err
-	}
-
-	if !cmd.Flags().Changed(usageFlagMaxTokens) && maxTokens == 0 {
-		if envVal, envErr := parseOptionalPositiveEnvInt64(usageEnvMaxTokens); envErr != nil {
-			return envErr
-		} else if envVal > 0 {
-			maxTokens = envVal
-		}
-	}
-	if !cmd.Flags().Changed(usageFlagTokenBudgetWarn) && tokenBudgetWarn == 0 {
-		if envVal, envErr := parseOptionalPositiveEnvInt64(usageEnvTokenBudgetWarn); envErr != nil {
-			return envErr
-		} else if envVal > 0 {
-			tokenBudgetWarn = envVal
-		}
-	}
-
-	if limit < 0 {
-		return errfmt.Errorf("--%s must be >= 0, got %d", usageFlagLimit, limit)
-	}
-	if err := swarm.ValidateUsageBudgetThresholds(maxCostUSD, budgetWarn); err != nil {
-		return err
-	}
-	if err := swarm.ValidateUsageTokenBudgetThresholds(maxTokens, tokenBudgetWarn); err != nil {
-		return err
-	}
-
-	sinceDur, err := swarm.ParseUsageDuration(sinceRaw)
-	if err != nil {
-		return errfmt.Newf("invalid --%s value", usageFlagSince).Wrap(err)
-	}
-
-	filter := swarm.UsageFilter{
-		Since:    sinceDur,
-		TaskID:   strings.TrimSpace(taskID),
-		Provider: strings.TrimSpace(provider),
-		Model:    strings.TrimSpace(model),
-		Status:   strings.TrimSpace(status),
-		Scope:    strings.TrimSpace(scope),
-		Persona:  strings.TrimSpace(persona),
-		Day:      strings.TrimSpace(day),
-	}
-
-	queryRes, err := swarm.QueryUsageLedger(projectRoot, filter)
-	if err != nil {
-		return err
-	}
-
-	pricedRecords, err := swarm.ApplyPricingToUsageRecords(projectRoot, queryRes.Records)
-	if err != nil {
-		return err
-	}
-	queryRes.Records = pricedRecords
-
-	summary := swarm.SummarizeUsageWithLimit(queryRes.Records, limit)
-	summary.MalformedLines = queryRes.MalformedLines
-
-	budgetEval, err := swarm.EvaluateUsageBudget(summary, maxCostUSD, budgetWarn)
-	if err != nil {
-		return err
-	}
-	summary.Budget = budgetEval
-
-	tokenBudgetEval, err := swarm.EvaluateUsageTokenBudget(summary, maxTokens, tokenBudgetWarn)
-	if err != nil {
-		return err
-	}
-	summary.TokenBudget = tokenBudgetEval
-
-	if byPlan {
-		summary.ByPlan = swarm.SummarizeUsageByPlan(queryRes.Records)
-		burnWindow := sinceDur
-		if burnWindow <= 0 {
-			burnWindow = swarm.InferUsageWindow(queryRes.Records)
-		}
-		burnRate := swarm.ComputeBurnRate(summary, burnWindow)
-		summary.BurnRate = &burnRate
-	}
-
-	if exportCSV != "" {
-		if err := exportUsageCSVOutput(cmd, exportCSV, queryRes.Records, summary); err != nil {
+		var flags clipkg.FlagBag
+		sinceRaw := flags.String(cmd, usageFlagSince)
+		taskID := flags.String(cmd, usageFlagTaskID)
+		provider := flags.String(cmd, usageFlagProvider)
+		model := flags.String(cmd, usageFlagModel)
+		status := flags.String(cmd, usageFlagStatus)
+		scope := flags.String(cmd, usageFlagScope)
+		persona := flags.String(cmd, usageFlagPersona)
+		day := flags.String(cmd, usageFlagDay)
+		limit := flags.Int(cmd, usageFlagLimit)
+		maxCostUSD := flags.Float64(cmd, usageFlagMaxCostUSD)
+		budgetWarn := flags.Float64(cmd, usageFlagBudgetWarn)
+		maxTokens, err := cmd.Flags().GetInt64(usageFlagMaxTokens)
+		if err != nil {
 			return err
 		}
-	} else if err := writeUsageSummaryOutput(cmd, summary); err != nil {
-		return err
-	}
-	if summary.Budget != nil && summary.Budget.Exceeded {
-		cmd.SilenceUsage = true
-		return errfmt.Errorf("LLM usage budget exceeded: %s", summary.Budget.Message)
-	}
-	if summary.TokenBudget != nil && summary.TokenBudget.Exceeded {
-		cmd.SilenceUsage = true
-		return errfmt.Errorf("LLM token budget exceeded: %s", summary.TokenBudget.Message)
-	}
-	return nil
+		tokenBudgetWarn, err := cmd.Flags().GetInt64(usageFlagTokenBudgetWarn)
+		if err != nil {
+			return err
+		}
+		exportCSV := strings.TrimSpace(flags.String(cmd, usageFlagExportCSV))
+		byPlan := flags.Bool(cmd, usageFlagByPlan)
+		if err := flags.Err(); err != nil {
+			return err
+		}
+
+		if !cmd.Flags().Changed(usageFlagMaxTokens) && maxTokens == 0 {
+			if envVal, envErr := parseOptionalPositiveEnvInt64(usageEnvMaxTokens); envErr != nil {
+				return envErr
+			} else if envVal > 0 {
+				maxTokens = envVal
+			}
+		}
+		if !cmd.Flags().Changed(usageFlagTokenBudgetWarn) && tokenBudgetWarn == 0 {
+			if envVal, envErr := parseOptionalPositiveEnvInt64(usageEnvTokenBudgetWarn); envErr != nil {
+				return envErr
+			} else if envVal > 0 {
+				tokenBudgetWarn = envVal
+			}
+		}
+
+		if limit < 0 {
+			return errfmt.Errorf("--%s must be >= 0, got %d", usageFlagLimit, limit)
+		}
+		if err := swarm.ValidateUsageBudgetThresholds(maxCostUSD, budgetWarn); err != nil {
+			return err
+		}
+		if err := swarm.ValidateUsageTokenBudgetThresholds(maxTokens, tokenBudgetWarn); err != nil {
+			return err
+		}
+
+		sinceDur, err := swarm.ParseUsageDuration(sinceRaw)
+		if err != nil {
+			return errfmt.Newf("invalid --%s value", usageFlagSince).Wrap(err)
+		}
+
+		filter := swarm.UsageFilter{
+			Since:    sinceDur,
+			TaskID:   strings.TrimSpace(taskID),
+			Provider: strings.TrimSpace(provider),
+			Model:    strings.TrimSpace(model),
+			Status:   strings.TrimSpace(status),
+			Scope:    strings.TrimSpace(scope),
+			Persona:  strings.TrimSpace(persona),
+			Day:      strings.TrimSpace(day),
+		}
+
+		queryRes, err := swarm.QueryUsageLedger(projectRoot, filter)
+		if err != nil {
+			return err
+		}
+
+		pricedRecords, err := swarm.ApplyPricingToUsageRecords(projectRoot, queryRes.Records)
+		if err != nil {
+			return err
+		}
+		queryRes.Records = pricedRecords
+
+		summary := swarm.SummarizeUsageWithLimit(queryRes.Records, limit)
+		summary.MalformedLines = queryRes.MalformedLines
+
+		budgetEval, err := swarm.EvaluateUsageBudget(summary, maxCostUSD, budgetWarn)
+		if err != nil {
+			return err
+		}
+		summary.Budget = budgetEval
+
+		tokenBudgetEval, err := swarm.EvaluateUsageTokenBudget(summary, maxTokens, tokenBudgetWarn)
+		if err != nil {
+			return err
+		}
+		summary.TokenBudget = tokenBudgetEval
+
+		if byPlan {
+			summary.ByPlan = swarm.SummarizeUsageByPlan(queryRes.Records)
+			burnWindow := sinceDur
+			if burnWindow <= 0 {
+				burnWindow = swarm.InferUsageWindow(queryRes.Records)
+			}
+			burnRate := swarm.ComputeBurnRate(summary, burnWindow)
+			summary.BurnRate = &burnRate
+		}
+
+		if exportCSV != "" {
+			if err := exportUsageCSVOutput(cmd, exportCSV, queryRes.Records, summary); err != nil {
+				return err
+			}
+		} else if err := writeUsageSummaryOutput(cmd, summary); err != nil {
+			return err
+		}
+		if summary.Budget != nil && summary.Budget.Exceeded {
+			cmd.SilenceUsage = true
+			return errfmt.Errorf("LLM usage budget exceeded: %s", summary.Budget.Message)
+		}
+		if summary.TokenBudget != nil && summary.TokenBudget.Exceeded {
+			cmd.SilenceUsage = true
+			return errfmt.Errorf("LLM token budget exceeded: %s", summary.TokenBudget.Message)
+		}
+		return nil
+	})
 }
 
 func parseOptionalPositiveEnvInt64(name string) (int64, error) {
@@ -488,4 +486,17 @@ func truncateUsagePreview(s string, maxLen int) string {
 		return string(runes[:maxLen])
 	}
 	return string(runes[:maxLen-3]) + "..."
+}
+
+// requireUsageProjectRoot resolves the project root used by usage commands.
+func requireUsageProjectRoot(cmd *cobra.Command) (string, error) {
+	return resolveUsageProjectRoot(cmd)
+}
+
+func withUsageProjectRoot(cmd *cobra.Command, fn func(projectRoot string) error) error {
+	projectRoot, err := requireUsageProjectRoot(cmd)
+	if err != nil {
+		return err
+	}
+	return fn(projectRoot)
 }

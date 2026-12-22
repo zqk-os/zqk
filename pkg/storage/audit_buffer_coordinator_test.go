@@ -8,6 +8,7 @@ import (
 	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -18,8 +19,16 @@ func TestAuditEventBuffer_CoordinatorIntegration(t *testing.T) {
 	secCtx.AccountID = "test-user"
 
 	buffer := storage.NewAuditEventBuffer(testRoot, secCtx, storage.DefaultAggregationRules())
-	defer buffer.Shutdown()
-	defer buffer.Shutdown()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	buffer.SetFileStorage(fileStorage)
 
 	callbackWaiter := storage.NewCallbackWaiterForTest()
@@ -106,8 +115,16 @@ func TestAuditEventBuffer_CoordinatorIntegration(t *testing.T) {
 func TestAuditEventBuffer_CoordinatorIntegration_NoCallback(t *testing.T) {
 	testRoot, fileStorage, secCtx := storage.SetupTestingFactoryCompleteTestEnvironmentForTest(t)
 	buffer := storage.NewAuditEventBuffer(testRoot, secCtx, storage.DefaultAggregationRules())
-	defer buffer.Shutdown()
-	defer buffer.Shutdown()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	buffer.SetFileStorage(fileStorage)
 
 	storage.SetAuditBufferFlushEventCallback(nil)
@@ -128,6 +145,8 @@ func TestAuditEventBuffer_CoordinatorIntegration_NoCallback(t *testing.T) {
 
 // TestAuditEventBuffer_CoordinatorIntegration_ThresholdFlush tests threshold-triggered flush
 func TestAuditEventBuffer_CoordinatorIntegration_ThresholdFlush(t *testing.T) {
+	// This test verifies asynchronous audit-buffer persistence.
+	t.Setenv(metricsrecording.AsyncAuditMetricsEventsEnv(), "1")
 	testRoot, fileStorage, secCtx := storage.SetupTestingFactoryCompleteTestEnvironmentForTest(t)
 	rules := []storage.AggregationRule{
 		{
@@ -140,8 +159,16 @@ func TestAuditEventBuffer_CoordinatorIntegration_ThresholdFlush(t *testing.T) {
 		},
 	}
 	buffer := storage.NewAuditEventBuffer(testRoot, secCtx, rules)
-	defer buffer.Shutdown()
-	defer buffer.Shutdown()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	buffer.SetFileStorage(fileStorage)
 
 	flushWaiter := storage.NewCallbackWaiterForTest()
@@ -186,8 +213,16 @@ func TestAuditEventBuffer_CoordinatorIntegration_ThresholdFlush(t *testing.T) {
 func TestAuditEventBuffer_CoordinatorIntegration_ErrorHandling(t *testing.T) {
 	testRoot, fileStorage, secCtx := storage.SetupTestingFactoryCompleteTestEnvironmentForTest(t)
 	buffer := storage.NewAuditEventBuffer(testRoot, secCtx, storage.DefaultAggregationRules())
-	defer buffer.Shutdown()
-	defer buffer.Shutdown()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	buffer.SetFileStorage(fileStorage)
 
 	var errorEventStatus string

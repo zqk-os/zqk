@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -180,6 +181,11 @@ type GraphConnection interface {
 	//
 	// Deprecated: Use ConnectionPool.ReturnConnection() instead
 	Close() error
+
+	// CloseConnection closes the connection and rolls back an open transaction
+	// when the implementation does so. Use it when the connection must be closed
+	// rather than returned to ConnectionPool for reuse.
+	CloseConnection() error
 
 	// Batch operations
 	// Batch operations are auto-committed unless within an explicit transaction
@@ -443,7 +449,9 @@ func ConnectViaPool(ctx context.Context, config ConnectionConfig, createPool fun
 	}
 	conn, err := pool.GetConnection(ctx)
 	if err != nil {
-		pool.Close()
+		if closeErr := pool.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
 		return nil, nil, err
 	}
 	return conn, pool, nil

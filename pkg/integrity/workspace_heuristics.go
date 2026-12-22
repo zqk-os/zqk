@@ -1,11 +1,12 @@
 package integrity
 
 import (
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"path/filepath"
 	"runtime"
 	"time"
+
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // EvidenceKind enumerates the types of workspace observation heuristics.
@@ -55,11 +56,12 @@ func CollectWorkspaceEvidence(pRoot string, hints []EvidenceHint) (map[EvidenceK
 		case EviFileExists:
 			if pRoot != "" && h.Path != "" {
 				_, err := fileutil.Stat(filepath.Join(pRoot, h.Path))
-				if err == nil {
+				switch err {
+				case nil:
 					evidence[h.Kind] = &WorkspaceObservation{Kind: h.Kind, Present: true}
-				} else if err == os.ErrNotExist {
+				case os.ErrNotExist:
 					evidence[h.Kind] = &WorkspaceObservation{Kind: h.Kind, Present: false}
-				} else {
+				default:
 					evidence[h.Kind] = &WorkspaceObservation{Kind: h.Kind, Present: false}
 				}
 			} else {

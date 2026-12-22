@@ -9,7 +9,6 @@ import (
 // parseReferenceID extracts kind from a cache/pending id. Mirrors cmd/zqk/system.parseReferenceID
 // for drainObjectIDCachePending without importing the CLI package.
 func parseReferenceID(refID string) (refKind string, actualRefID string) {
-	actualRefID = refID
 	accountRefPrefix := objects.KindAccount + ":"
 	if strings.HasPrefix(refID, accountRefPrefix) {
 		return objects.KindAccount, strings.TrimPrefix(refID, accountRefPrefix)

@@ -34,7 +34,7 @@ func TestDryRunMessages(t *testing.T) {
 }
 
 func TestDryRunHandler_CreateAndUpdate(t *testing.T) {
-	logger := logging.GetLogger()
+	logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 	handler := NewDryRunHandler(logger)
 
 	cmd := &cobra.Command{Use: "create"}
@@ -47,7 +47,9 @@ func TestDryRunHandler_CreateAndUpdate(t *testing.T) {
 	}
 
 	// Dry run enabled
-	cmd.Flags().Set("dry-run", "true")
+	if err := cmd.Flags().Set("dry-run", "true"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	var buf bytes.Buffer
 	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
 	cmd.SetContext(ctx)
@@ -76,7 +78,7 @@ func TestDryRunHandler_CreateAndUpdate(t *testing.T) {
 }
 
 func TestDryRunHandler_ResultHelpers(t *testing.T) {
-	logger := logging.GetLogger()
+	logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 	handler := NewDryRunHandler(logger)
 
 	cmd := &cobra.Command{Use: "test"}
@@ -93,7 +95,9 @@ func TestDryRunHandler_ResultHelpers(t *testing.T) {
 	}
 
 	// Enabled
-	cmd.Flags().Set("dry-run", "true")
+	if err := cmd.Flags().Set("dry-run", "true"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	handled, resCreate, err = handler.HandleCreateDryRunResult(cmd, map[string]any{"id": "1"}, "goal", "")
 	if !handled || resCreate == nil || err != nil {
 		t.Fatalf("HandleCreateDryRunResult failed: %v", err)

@@ -201,6 +201,10 @@ func AppendToStream(projectRoot, kind, id string, obj map[string]any, createdAt 
 		}
 		return "", 0, errfmt.Newf("stream: write").Wrap(err)
 	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return "", 0, errfmt.Newf("stream: sync").Wrap(err)
+	}
 	if err := f.Close(); err != nil {
 		return "", 0, errfmt.Newf("stream: close").Wrap(err)
 	}

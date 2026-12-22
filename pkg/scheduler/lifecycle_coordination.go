@@ -1172,7 +1172,11 @@ func (s *Scheduler) TriggerJob(ctx context.Context, jobID string) error {
 	}
 
 	// Fallback when scheduler not started (e.g. tests): run in a single goroutine
-	fallbackBuilder := goroutinelabels.NewGoroutine("scheduler_job_executor", fmt.Sprintf("executing job %s triggered by event", job.ID))
+	fallbackJobID := ""
+	if job != nil {
+		fallbackJobID = job.ID
+	}
+	fallbackBuilder := goroutinelabels.NewGoroutine("scheduler_job_executor", fmt.Sprintf("executing job %s triggered by event", fallbackJobID))
 	if goroutinelabels.DefaultBudget() != nil {
 		fallbackBuilder = fallbackBuilder.WithBudget(goroutinelabels.DefaultBudget())
 	}
@@ -1256,17 +1260,15 @@ func (s *Scheduler) matchesEventFilter(filter, eventType, eventKind string) bool
 // TriggerJobByLifecycle triggers a job based on a lifecycle state transition
 func (s *Scheduler) TriggerJobByLifecycle(ctx context.Context, kind, fromState, toState string, objectData map[string]any) error {
 	// Update any matching matrices registered with lifecycle triggers
-	goroutinelabels.NewGoroutine("update_matrices_on_lifecycle", "updating quality matrices from lifecycle event").
-		StartSimple(func() {
-			s.handleLifecycleMatrixTriggers(pkgctx.NewSystemContext(), kind, fromState, toState, objectData)
-		})
+	s.startLifecycleBackground("update_matrices_on_lifecycle", "updating quality matrices from lifecycle event", func() {
+		s.handleLifecycleMatrixTriggers(pkgctx.NewSystemContext(), kind, fromState, toState, objectData)
+	})
 
 	// Auto-complete milestones when all child backlog items are completed
 	if kind == "backlog_item" && objects.GetGlobalStatusChecker().IsTerminal(kind, toState) {
-		goroutinelabels.NewGoroutine("auto_transition_milestones", "checking and auto-completing milestones").
-			StartSimple(func() {
-				s.autoCompleteMilestonesForBacklogItem(pkgctx.NewSystemContext(), objectData)
-			})
+		s.startLifecycleBackground("auto_transition_milestones", "checking and auto-completing milestones", func() {
+			s.autoCompleteMilestonesForBacklogItem(pkgctx.NewSystemContext(), objectData)
+		})
 	}
 
 	var jobsToTrigger []*ScheduledJob
@@ -1321,22 +1323,21 @@ func (s *Scheduler) TriggerJobByLifecycle(ctx context.Context, kind, fromState, 
 	// or on a convergence session lifecycle event (escalation or other state changes).
 	// This replaces polling with event-driven callbacks.
 	if (kind == "backlog_item" && objects.GetGlobalStatusChecker().IsTerminal(kind, toState)) || kind == "convergence_session" {
-		goroutinelabels.NewGoroutine("trigger_cap_orchestrator_on_lifecycle", "triggering cap orchestrator from lifecycle event").
-			StartSimple(func() {
-				sCtx := pkgctx.NewSystemContext()
-				if err := s.TriggerJob(sCtx, CapOrchestratorJobID); err != nil {
-					SchedulerLifecycleLog(s.logger).Warn("failed to trigger cap orchestrator on lifecycle transition").
-						String("kind", kind).
-						String("toState", toState).
-						WithError(err).
-						Log()
-				} else {
-					SchedulerLifecycleLog(s.logger).Info("triggered cap orchestrator on lifecycle transition").
-						String("kind", kind).
-						String("toState", toState).
-						Log()
-				}
-			})
+		s.startLifecycleBackground("trigger_cap_orchestrator_on_lifecycle", "triggering cap orchestrator from lifecycle event", func() {
+			sCtx := pkgctx.NewSystemContext()
+			if err := s.TriggerJob(sCtx, CapOrchestratorJobID); err != nil {
+				SchedulerLifecycleLog(s.logger).Warn("failed to trigger cap orchestrator on lifecycle transition").
+					String("kind", kind).
+					String("toState", toState).
+					WithError(err).
+					Log()
+			} else {
+				SchedulerLifecycleLog(s.logger).Info("triggered cap orchestrator on lifecycle transition").
+					String("kind", kind).
+					String("toState", toState).
+					Log()
+			}
+		})
 	}
 
 	return nil

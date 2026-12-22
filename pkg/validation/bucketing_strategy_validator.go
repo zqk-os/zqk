@@ -3,6 +3,7 @@ package validation
 import (
 	"fmt"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/when"
 
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -117,6 +118,7 @@ func validateAppliesTo(strategy map[string]any) []ValidationError {
 	if err := kindMapper.Initialize(); err != nil {
 		// If initialization fails, log but continue (validation shouldn't fail due to init issues)
 		// We'll still try to validate using GetDirectoryFromKind
+		logging.LogSwallowedError(err)
 	}
 
 	for i, kindVal := range appliesTo {

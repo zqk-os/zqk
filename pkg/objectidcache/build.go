@@ -290,6 +290,7 @@ func buildCacheInParallel(ctx *CacheBuildContext, kinds []string) error {
 	for i := 0; i < len(jobs); i++ {
 		if err := <-results; err != nil {
 			// Log but continue
+			logging.LogSwallowedError(err)
 		}
 	}
 	return nil

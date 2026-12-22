@@ -47,12 +47,10 @@ func BuildArbitratedParentMessage(rollup map[string]any, tree []CVSTreeNode, coo
 	b.WriteString(coordinatorID)
 	b.WriteString("):** ")
 	if len(active) > 0 && !ready {
-		b.WriteString(fmt.Sprintf(
-			"%d active child session(s) in tree under related_object_refs: %s. "+
-				"Do not treat parent as ready to complete until children are completed or archived (or scope is explicitly revised). ",
+		fmt.Fprintf(&b, "%d active child session(s) in tree under related_object_refs: %s. "+
+			"Do not treat parent as ready to complete until children are completed or archived (or scope is explicitly revised). ",
 			len(active),
-			strings.Join(active, ", "),
-		))
+			strings.Join(active, ", "))
 	}
 	if rec != "" {
 		b.WriteString("Measured rollup directive: ")

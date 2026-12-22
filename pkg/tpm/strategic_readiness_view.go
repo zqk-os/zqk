@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/zqk-os/zqk/pkg/accumulator"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -681,9 +682,9 @@ func (v *StrategicReadinessView) clusterAndSynthesizeLocked() {
 			candidate := &SynthesisCandidate{
 				Domain:             dom,
 				RequirementIDs:     unmappedIDs,
-				Title:              fmt.Sprintf("Autonomous Runway Replenishment: %s Subsystem", strings.Title(strings.ReplaceAll(dom, "_", " "))),
+				Title:              fmt.Sprintf("Autonomous Runway Replenishment: %s Subsystem", titleCaseWords(strings.ReplaceAll(dom, "_", " "))),
 				EstimatedBLIs:      len(unmappedIDs),
-				SuggestedPlanTitle: fmt.Sprintf("Autonomous %s Alignment & Stabilization Runway", strings.Title(strings.ReplaceAll(dom, "_", " "))),
+				SuggestedPlanTitle: fmt.Sprintf("Autonomous %s Alignment & Stabilization Runway", titleCaseWords(strings.ReplaceAll(dom, "_", " "))),
 			}
 			v.synthesisCandidates = append(v.synthesisCandidates, candidate)
 		}
@@ -851,4 +852,37 @@ func EvaluateAndReplenishRunway(ctx context.Context, sp storage.ObjectStoragePro
 		return snap, candidates, nil
 	}
 	return snap, nil, nil
+}
+
+// titleCaseWords reproduces the word capitalization of the deprecated strings.Title.
+func titleCaseWords(s string) string {
+	prev := ' '
+	return strings.Map(func(r rune) rune {
+		if titleCaseSeparator(prev) {
+			prev = r
+			return unicode.ToTitle(r)
+		}
+		prev = r
+		return r
+	}, s)
+}
+
+func titleCaseSeparator(r rune) bool {
+	if r <= 0x7F {
+		switch {
+		case '0' <= r && r <= '9':
+			return false
+		case 'a' <= r && r <= 'z':
+			return false
+		case 'A' <= r && r <= 'Z':
+			return false
+		case r == '_':
+			return false
+		}
+		return true
+	}
+	if unicode.IsLetter(r) || unicode.IsDigit(r) {
+		return false
+	}
+	return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r)
 }

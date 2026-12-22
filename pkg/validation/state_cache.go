@@ -164,6 +164,7 @@ func (c *ValidationStateCache) Load() error {
 				ByKindRaw    map[string]json.RawMessage `json:"by_kind"`
 			}
 			if err := json.Unmarshal(data, &legacy); err != nil {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 

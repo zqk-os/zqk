@@ -176,8 +176,8 @@ func TestResolveInvocations_CommandBuildingVariations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveInvocations failed: %v", err)
 	}
-	if len(invsEmpty) != 1 || !strings.Contains(invsEmpty[0].Command, "echo 'Verifying CRIT-EMPTY-1'") {
-		t.Errorf("expected echo 'Verifying CRIT-EMPTY-1', got %s", invsEmpty[0].Command)
+	if len(invsEmpty) != 1 || !strings.Contains(invsEmpty[0].Command, "unbound test case for CRIT-EMPTY-1") || !strings.Contains(invsEmpty[0].Command, "exit 1") {
+		t.Errorf("expected unbound test case to fail, got %s", invsEmpty[0].Command)
 	}
 
 	// 7. Unprefixed verification suite command

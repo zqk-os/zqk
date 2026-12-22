@@ -398,7 +398,6 @@ func (h *CapOrchestratorHandler) prepareCmd(cmd *exec.Cmd) *exec.Cmd {
 		env = append(env, e)
 	}
 	cmd.Env = append(env,
-		apiKey+"="+objects.DefaultSystemAccountID,
 		graphKey.Name()+"=false",
 		adminGraphKey.Name()+"=false",
 	)

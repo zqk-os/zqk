@@ -60,15 +60,9 @@ func GuardHostGlobalConfigWrite(projectRoot, targetPath string) error {
 // so containment checks remain accurate even when the target file does not yet exist
 // (and handle macOS /var -> /private/var symlinks cleanly).
 func resolvePathForContainment(p string) string {
-	cleaned := filepath.Clean(strings.TrimSpace(p))
-	if cleaned == "" || cleaned == "." {
-		return ""
-	}
-	if abs, err := filepath.Abs(cleaned); err == nil {
-		cleaned = abs
-	}
-	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
-		return filepath.Clean(resolved)
+	cleaned, resolved, done := fileutil.ResolveExistingSymlinkPath(p)
+	if done {
+		return resolved
 	}
 	// Walk upward until an existing ancestor can be symlink-resolved, then rejoin the tail.
 	curr := cleaned

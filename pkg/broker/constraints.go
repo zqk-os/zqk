@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const (
@@ -128,34 +129,12 @@ func boolArg(args map[string]any, key string) bool {
 		return false
 	}
 	v, ok := args[key]
-	if !ok || v == nil {
-		return false
-	}
-	switch t := v.(type) {
-	case bool:
-		return t
-	case string:
-		b, err := strconv.ParseBool(strings.TrimSpace(t))
-		return err == nil && b
-	default:
-		return false
-	}
+	return strutil.BoolFromAny(v, ok)
 }
 
 func boolConstraint(constraints map[string]any, key string) bool {
 	v, ok := constraints[key]
-	if !ok || v == nil {
-		return false
-	}
-	switch t := v.(type) {
-	case bool:
-		return t
-	case string:
-		b, err := strconv.ParseBool(strings.TrimSpace(t))
-		return err == nil && b
-	default:
-		return false
-	}
+	return strutil.BoolFromAny(v, ok)
 }
 
 func stringSliceConstraint(constraints map[string]any, key string) []string {

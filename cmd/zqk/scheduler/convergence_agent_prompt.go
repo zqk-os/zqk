@@ -18,7 +18,7 @@ import (
 	"github.com/zqk-os/zqk/cmd/zqk/agent"
 	"github.com/zqk-os/zqk/pkg/agentdelivery"
 	"github.com/zqk-os/zqk/pkg/agentprompt"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/infrastructure/crypto"
@@ -52,15 +52,6 @@ const (
 	agentPromptRunJSONKeyEventType    = "event_type"
 	agentPromptRunJSONKeyPipelineKind = "pipeline_kind"
 	agentPromptRunEventType           = "convergence_agent_prompt_run"
-
-	// Keystroke log file events (TSV column 3).
-	ideKeystrokeEventPbcopyBegin             = "pbcopy_begin"
-	ideKeystrokeEventPbcopyError             = "pbcopy_error"
-	ideKeystrokeEventPbcopyDone              = "pbcopy_done"
-	ideKeystrokeEventOsascriptBegin          = "osascript_begin"
-	ideKeystrokeEventOsascriptCombinedOutput = "osascript_combined_output"
-	ideKeystrokeEventOsascriptError          = "osascript_error"
-	ideKeystrokeEventOsascriptDone           = "osascript_done"
 
 	// Keystroke log detail fragments (TSV column 4).
 	ideKeystrokeDetailClipboardReady   = "clipboard_ready"

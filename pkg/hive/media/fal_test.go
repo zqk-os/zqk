@@ -26,7 +26,11 @@ func TestFalGenerator_Config(t *testing.T) {
 
 func TestFalGenerator_GenerateVideo(t *testing.T) {
 	_ = zqkenv.FalAPIKey().Set("test-key")
-	defer zqkenv.FalAPIKey().Unset()
+	defer func() {
+		if err := zqkenv.FalAPIKey().Unset(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" {
@@ -54,7 +58,11 @@ func TestFalGenerator_GenerateVideo(t *testing.T) {
 
 func TestFalGenerator_PollStatus_Completed(t *testing.T) {
 	_ = zqkenv.FalAPIKey().Set("test-key")
-	defer zqkenv.FalAPIKey().Unset()
+	defer func() {
+		if err := zqkenv.FalAPIKey().Unset(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	mux := http.NewServeMux()
 
@@ -87,7 +95,11 @@ func TestFalGenerator_PollStatus_Completed(t *testing.T) {
 
 func TestFalGenerator_PollStatus_InProgress(t *testing.T) {
 	_ = zqkenv.FalAPIKey().Set("test-key")
-	defer zqkenv.FalAPIKey().Unset()
+	defer func() {
+		if err := zqkenv.FalAPIKey().Unset(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

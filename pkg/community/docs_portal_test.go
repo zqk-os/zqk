@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -17,7 +16,7 @@ func TestDocsPortal_FunctionalAcceptance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
 	}
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "open-core", "docs-portal", "generate-docs-portal.sh")
 	if !fileutil.Exists(scriptPath) {
 		t.Fatalf("expected generate-docs-portal.sh script at %s", scriptPath)
@@ -78,7 +77,7 @@ func TestDocsPortal_BoundaryAndErrorHandling(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
 	}
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "open-core", "docs-portal", "generate-docs-portal.sh")
 
 	// Verification mode failure on nonexistent tarball
@@ -115,7 +114,7 @@ func TestDocsPortal_BoundaryAndErrorHandling(t *testing.T) {
 // TestDocsPortal_IntegrationAndConformance verifies that release workflows and packaging
 // can invoke documentation portal generation (CRIT-1789708521365163000-559def00).
 func TestDocsPortal_IntegrationAndConformance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "open-core", "docs-portal", "generate-docs-portal.sh")
 
 	fi, err := fileutil.Stat(scriptPath)
@@ -143,7 +142,7 @@ func TestDocsPortal_DeployDryRunAndCoherency(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
 	}
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	deployScript := filepath.Join(root, "scripts", "open-core", "docs-portal", "deploy-docs-portal.sh")
 
 	fi, err := fileutil.Stat(deployScript)
@@ -163,11 +162,18 @@ func TestDocsPortal_DeployDryRunAndCoherency(t *testing.T) {
 	if !strings.Contains(outputStr, "Compiled") || !strings.Contains(outputStr, "HTML documentation pages") {
 		t.Errorf("expected compiled html documentation pages in output, got: %s", outputStr)
 	}
-	if !strings.Contains(outputStr, "Portal verified at /tmp/zqk-docs-build") {
-		t.Errorf("expected portal verification in output, got: %s", outputStr)
+	const verifiedMarker = "Portal verified at "
+	markerIndex := strings.LastIndex(outputStr, verifiedMarker)
+	if markerIndex < 0 {
+		t.Fatalf("expected portal verification in output, got: %s", outputStr)
+	}
+	buildDir := strings.TrimSpace(strings.SplitN(outputStr[markerIndex+len(verifiedMarker):], "\n", 2)[0])
+	buildDir = strings.TrimSuffix(buildDir, ".")
+	if !strings.Contains(filepath.Base(buildDir), "zqk-docs-build") {
+		t.Errorf("expected portal verification directory named zqk-docs-build, got: %s", buildDir)
 	}
 
-	cnamePath := filepath.Join("/tmp", "zqk-docs-build", "CNAME")
+	cnamePath := filepath.Join(buildDir, "CNAME")
 	cnameBytes, err := fileutil.ReadFile(cnamePath)
 	if err != nil {
 		t.Fatalf("failed to read CNAME marker: %v", err)
@@ -176,7 +182,7 @@ func TestDocsPortal_DeployDryRunAndCoherency(t *testing.T) {
 		t.Errorf("expected docs.zqk.dev in CNAME, got: %s", string(cnameBytes))
 	}
 
-	nojekyllPath := filepath.Join("/tmp", "zqk-docs-build", ".nojekyll")
+	nojekyllPath := filepath.Join(buildDir, ".nojekyll")
 	if !fileutil.Exists(nojekyllPath) {
 		t.Errorf("expected .nojekyll marker at %s", nojekyllPath)
 	}
@@ -189,7 +195,7 @@ func TestDocsPortal_CIInvariantAndLinkRotSentinel(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
 	}
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	checkScript := filepath.Join(root, "scripts", "open-core", "check-doc-links.sh")
 	if !fileutil.Exists(checkScript) {
 		t.Fatalf("expected check-doc-links.sh at %s", checkScript)
@@ -210,7 +216,7 @@ func TestDocsPortal_CIInvariantAndLinkRotSentinel(t *testing.T) {
 // TestDocsPortal_BrokenLinkDetection_NegativeBoundary verifies that check-doc-links.sh
 // fails closed and detects deliberate broken markdown links (CRIT-1794319905720000000-adbe923f).
 func TestDocsPortal_BrokenLinkDetection_NegativeBoundary(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	checkScript := filepath.Join(root, "scripts", "open-core", "check-doc-links.sh")
 
 	// Create a temporary dummy doc file under docs/ with a broken link
@@ -240,7 +246,7 @@ func TestDocsPortal_BrokenLinkDetection_NegativeBoundary(t *testing.T) {
 // and generator scripts mandate documentation portal verification on PR gates
 // (CRIT-1794319905720001000-2a8b4721).
 func TestDocsPortal_WorkflowAndArchitectureConformance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	ciPath := filepath.Join(root, ".github", "workflows", "ci.yml")
 	ciBytes, err := fileutil.ReadFile(ciPath)
 	if err != nil {

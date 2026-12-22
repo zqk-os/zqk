@@ -27,7 +27,7 @@ func writeMockGoFile(t *testing.T, fullPath string, lines int) {
 		if i == 0 {
 			sb.WriteString("package testpkg")
 		} else {
-			sb.WriteString(fmt.Sprintf("// line %d commentary", i))
+			fmt.Fprintf(&sb, "// line %d commentary", i)
 		}
 	}
 	if err := fileutil.WriteStandardFile(fullPath, []byte(sb.String())); err != nil {

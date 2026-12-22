@@ -50,55 +50,51 @@ func (p *GoProvider) PlanRename(ctx context.Context, req RenameRequest) (*Plan, 
 		}
 	}
 
-	root := defaultRoot(req.Root)
-	fset := token.NewFileSet()
-	pkgs, err := loadTypedPackages(ctx, root, fset)
-	if err != nil {
-		return nil, err
-	}
-	if hasPackageErrors(pkgs) {
-		return nil, &RefactorError{
-			Kind:    KindTypeError,
-			Code:    CodeRenameTypecheckFailed,
-			Message: "repository must type-check before type-aware rename can run",
-			Remediation: []string{
-				"Fix Go parse or type errors before running rename.",
-			},
+	return withLoadedTypedPackages(ctx, req.Root, func(root string, fset *token.FileSet, pkgs []*packages.Package) (*Plan, error) {
+		if hasPackageErrors(pkgs) {
+			return nil, &RefactorError{
+				Kind:    KindTypeError,
+				Code:    CodeRenameTypecheckFailed,
+				Message: "repository must type-check before type-aware rename can run",
+				Remediation: []string{
+					"Fix Go parse or type errors before running rename.",
+				},
+			}
 		}
-	}
 
-	target, err := selectRenameObject(fset, root, pkgs, req.Symbol, req.DeclFile, req.SymbolKind)
-	if err != nil {
-		return nil, err
-	}
-
-	fileChanged, changedFiles := rewriteTargetIdent(fset, pkgs, target, req.NewName)
-	if len(changedFiles) == 0 {
-		return nil, &RefactorError{
-			Kind:    KindInternalInvariant,
-			Code:    CodeRenameNoChanges,
-			Message: "target symbol resolved but no writable occurrences found",
-			Symbol:  req.Symbol,
-			Remediation: []string{
-				"Retry with a narrower declaration file via --decl-file.",
-			},
+		target, err := selectRenameObject(fset, root, pkgs, req.Symbol, req.DeclFile, req.SymbolKind)
+		if err != nil {
+			return nil, err
 		}
-	}
 
-	changes, buffers, err := renderRenamedFiles(fset, root, pkgs, fileChanged, changedFiles, req.Symbol, req.NewName)
-	if err != nil {
-		return nil, err
-	}
+		fileChanged, changedFiles := rewriteTargetIdent(fset, pkgs, target, req.NewName)
+		if len(changedFiles) == 0 {
+			return nil, &RefactorError{
+				Kind:    KindInternalInvariant,
+				Code:    CodeRenameNoChanges,
+				Message: "target symbol resolved but no writable occurrences found",
+				Symbol:  req.Symbol,
+				Remediation: []string{
+					"Retry with a narrower declaration file via --decl-file.",
+				},
+			}
+		}
 
-	return &Plan{
-		Language:  LanguageGo,
-		Operation: OperationRename,
-		Root:      root,
-		DryRun:    true,
-		Applied:   false,
-		Changes:   changes,
-		Buffers:   buffers,
-	}, nil
+		changes, buffers, err := renderRenamedFiles(fset, root, pkgs, fileChanged, changedFiles, req.Symbol, req.NewName)
+		if err != nil {
+			return nil, err
+		}
+
+		return &Plan{
+			Language:  LanguageGo,
+			Operation: OperationRename,
+			Root:      root,
+			DryRun:    true,
+			Applied:   false,
+			Changes:   changes,
+			Buffers:   buffers,
+		}, nil
+	})
 }
 
 func rewriteTargetIdent(fset *token.FileSet, pkgs []*packages.Package, target types.Object, newName string) (map[string]bool, []string) {
@@ -307,4 +303,15 @@ func defaultRoot(root string) string {
 		return dotPrefix
 	}
 	return root
+}
+
+func withLoadedTypedPackages[T any](ctx context.Context, requestedRoot string, fn func(root string, fset *token.FileSet, pkgs []*packages.Package) (T, error)) (T, error) {
+	root := defaultRoot(requestedRoot)
+	fset := token.NewFileSet()
+	pkgs, err := loadTypedPackages(ctx, root, fset)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return fn(root, fset, pkgs)
 }

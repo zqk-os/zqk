@@ -68,7 +68,7 @@ func NewHolonSupervisor(parentCtx context.Context) *HolonSupervisor {
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
-	ctx, cancel := context.WithCancel(parentCtx)
+	ctx, cancel := context.WithCancel(parentCtx) //nolint:gosec // G118: cancellation function is stored on the owner and called during shutdown
 	return &HolonSupervisor{
 		holons:    make(map[string]Holon),
 		cancelFns: make(map[string]context.CancelFunc),
@@ -125,7 +125,7 @@ func (s *HolonSupervisor) Start(id string) error {
 		return fmt.Errorf("holon %q is already running", id)
 	}
 
-	holonCtx, holonCancel := context.WithCancel(s.ctx)
+	holonCtx, holonCancel := context.WithCancel(s.ctx) //nolint:gosec // G118: cancellation function is stored on the owner and called during shutdown
 	s.cancelFns[id] = holonCancel
 	s.wg.Add(1)
 	s.mu.Unlock()

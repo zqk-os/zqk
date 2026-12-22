@@ -9,7 +9,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/authcred"
 	"github.com/zqk-os/zqk/pkg/brand"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -77,10 +78,7 @@ func authMiddleware(cmd *cobra.Command, projectRoot string, inTesting bool) erro
 		return nil
 	}
 
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background() // Background: request-or-shutdown derived
-	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
 
 	if shouldBypassAuthForTest(cmd, inTesting) {
 		secCtx := pkgctx.NewTestSecurityContext()
@@ -294,7 +292,7 @@ func resolveSecurityContext(projectRoot string, rawAccountID string) (*pkgctx.Se
 		return secCtx, nil
 	}
 	if accountID == authcred.DefaultSwarmWorkerAccount {
-		secCtx := pkgctx.NewSecurityContext(authcred.DefaultSwarmWorkerAccount, []string{"swarm_worker"}, []string{"*"})
+		secCtx := pkgctx.NewSecurityContext(authcred.DefaultSwarmWorkerAccount, []string{"swarm_worker"}, authcred.DefaultSwarmWorkerPermissions())
 		secCtx.PersonaID = firstNonEmpty(explicitPersona, "PER-SWARM-WORKER")
 		return secCtx, nil
 	}

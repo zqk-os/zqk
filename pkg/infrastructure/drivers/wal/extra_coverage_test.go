@@ -4,7 +4,7 @@ package wal
 import (
 	"context"
 	"errors"
-	"os"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"testing"
 
@@ -71,7 +71,7 @@ func TestExtraWALSpinePublishReplayClose(t *testing.T) {
 	}
 
 	garbage := filepath.Join(t.TempDir(), "g.log")
-	if err := os.WriteFile(garbage, []byte("not-json\n"), paths.FilePerm600); err != nil {
+	if err := fileutil.WriteFile(garbage, []byte("not-json\n"), paths.FilePerm600); err != nil {
 		t.Fatal(err)
 	}
 	gspine, err := NewWALSpine(ctx, garbage, "")

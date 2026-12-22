@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -285,10 +286,12 @@ func enforceDirectoryBudget(
 
 	_ = filepath.WalkDir(dirPath, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		info, statErr := d.Info()
 		if statErr != nil {
+			logging.LogSwallowedError(statErr)
 			return nil
 		}
 		name := d.Name()
@@ -426,6 +429,7 @@ func truncateFileToTailBudget(path string, maxBytes int64, dryRun bool) int64 {
 func measureDirFootprint(root string) (files int64, totalBytes int64) {
 	_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if info, statErr := d.Info(); statErr == nil {

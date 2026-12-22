@@ -23,7 +23,22 @@ func IsBlank(s string) bool {
 	return strutil.IsBlank(s)
 }
 
+// TruncateRunes shortens s to at most maxLen runes, including the ellipsis within maxLen.
+func TruncateRunes(s string, maxLen int) string {
+	return strutil.TruncateRunes(s, maxLen)
+}
+
+// TruncateRunesWithSuffix shortens s to maxLen runes and appends an ellipsis after those runes.
+func TruncateRunesWithSuffix(s string, maxLen int) string {
+	return strutil.TruncateRunesWithSuffix(s, maxLen)
+}
+
 // IsNonBlank returns true if s contains at least one non-whitespace character.
 func IsNonBlank(s string) bool {
 	return strutil.IsNonBlank(s)
+}
+
+// ContainsTraversalSegment reports whether any slash-separated segment of raw is "..".
+func ContainsTraversalSegment(raw string) bool {
+	return strutil.ContainsTraversalSegment(raw)
 }

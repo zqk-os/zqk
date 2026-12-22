@@ -137,13 +137,13 @@ func (c *CASPendingVisibilityCache) SnapshotPending() []PendingVisibilityEntry {
 	if c == nil {
 		return nil
 	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	out := make([]PendingVisibilityEntry, 0, len(c.inMemory))
-	for _, e := range c.inMemory {
-		out = append(out, e)
-	}
-	return out
+	return concurrency.WithRLocked(&c.mu, func() []PendingVisibilityEntry {
+		out := make([]PendingVisibilityEntry, 0, len(c.inMemory))
+		for _, e := range c.inMemory {
+			out = append(out, e)
+		}
+		return out
+	})
 }
 
 // withPendingFileLock serializes cross-process read-modify-write of cas_pending_visibility.json.
@@ -282,16 +282,6 @@ func ProjectRootFromCASIndexPath(indexPath string) string {
 		return "."
 	}
 	return filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(indexPath))))
-}
-
-// projectRootFromCASKindDir resolves project root from a kind directory
-// ({root}/.zqk/process/<kind_dir>). Equivalent to ProjectRootFromCASIndexPath for
-// indexes stored directly in kindDir.
-func projectRootFromCASKindDir(kindDir string) string {
-	if kindDir == "" {
-		return "."
-	}
-	return filepath.Dir(filepath.Dir(filepath.Dir(kindDir)))
 }
 
 // ConfirmPendingAfterDurableMapping evicts pending when the durable CAS index has

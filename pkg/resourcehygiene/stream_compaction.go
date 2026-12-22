@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -185,6 +186,7 @@ func compactMetricStreams(
 
 	walkErr := filepath.WalkDir(streamsDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if skipPaths != nil && skipPaths[path] {
@@ -192,6 +194,7 @@ func compactMetricStreams(
 		}
 		info, statErr := d.Info()
 		if statErr != nil {
+			logging.LogSwallowedError(statErr)
 			return nil
 		}
 		size := info.Size()
@@ -199,6 +202,7 @@ func compactMetricStreams(
 
 		rel, relErr := filepath.Rel(streamsDir, path)
 		if relErr != nil {
+			logging.LogSwallowedError(relErr)
 			return nil
 		}
 		parts := strings.Split(filepath.ToSlash(rel), "/")

@@ -55,8 +55,8 @@ func TestFlipAndRemoveHourglassAtomicUTCAndTraversalSafe(t *testing.T) {
 	}
 
 	// Nil storage provider and nil context must not panic; traversal must not touch sentinel.
-	flipHourglass(nil, nil, nil, "../sentinel", root)
-	removeHourglass(nil, nil, nil, "../sentinel", root)
+	flipHourglass(nilContext, nil, nil, "../sentinel", root)
+	removeHourglass(nilContext, nil, nil, "../sentinel", root)
 
 	gotSentinel, err := fileutil.ReadFile(sentinel)
 	if err != nil {
@@ -67,7 +67,7 @@ func TestFlipAndRemoveHourglassAtomicUTCAndTraversalSafe(t *testing.T) {
 	}
 
 	// Valid taskID writes atomic JSON with UTC RFC3339 expires_at and removes cleanly.
-	flipHourglass(nil, nil, nil, "BLI-SAFE-1", root)
+	flipHourglass(nilContext, nil, nil, "BLI-SAFE-1", root)
 	p, ok := hourglassFilePath(root, "BLI-SAFE-1")
 	if !ok {
 		t.Fatalf("expected valid hourglass path")
@@ -85,7 +85,7 @@ func TestFlipAndRemoveHourglassAtomicUTCAndTraversalSafe(t *testing.T) {
 		t.Fatalf("expected UTC RFC3339 expires_at ending in Z, got %q", expiresAt)
 	}
 
-	removeHourglass(nil, nil, nil, "BLI-SAFE-1", root)
+	removeHourglass(nilContext, nil, nil, "BLI-SAFE-1", root)
 	if _, err := fileutil.Stat(p); !fileutil.IsNotExist(err) {
 		t.Fatalf("expected hourglass file to be removed, stat err=%v", err)
 	}

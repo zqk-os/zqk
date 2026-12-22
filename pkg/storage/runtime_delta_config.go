@@ -5,6 +5,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -60,10 +61,12 @@ func loadRuntimeDeltaKindsConfig(projectRoot string) map[string]bool {
 		}
 		data, err := fileutil.ReadFile(path)
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return map[string]bool{}, nil
 		}
 		var parsed runtimeDeltaKindsConfig
 		if err := yaml.Unmarshal(data, &parsed); err != nil {
+			logging.LogSwallowedError(err)
 			return map[string]bool{}, nil
 		}
 		out := make(map[string]bool, len(parsed.Kinds))
@@ -115,10 +118,12 @@ func loadRuntimeDeltaFieldsConfig(projectRoot string) map[string][]string {
 		}
 		data, err := fileutil.ReadFile(path)
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return map[string][]string{}, nil
 		}
 		var parsed map[string][]string
 		if err := yaml.Unmarshal(data, &parsed); err != nil {
+			logging.LogSwallowedError(err)
 			return map[string][]string{}, nil
 		}
 		if parsed == nil {

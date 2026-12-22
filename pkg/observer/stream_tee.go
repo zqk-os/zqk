@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/featureflags"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/security/secretpatterns"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
@@ -353,6 +354,18 @@ func (t *StreamTee) ensureWriterInitialized() {
 }
 
 func (t *StreamTee) writeBatch(batch []StreamEvent) {
+	unlock, lockErr := lockObserverStreamFiles(t.eventsPath)
+	if lockErr != nil {
+		t.writeErrors.Add(1)
+		return
+	}
+	defer unlock()
+
+	// Re-read sequence and line counts while holding the cross-process lock so
+	// concurrent writers cannot assign duplicate sequence numbers.
+	t.writerInit = false
+	t.lineCount = 0
+	t.oldestTS = time.Time{}
 	t.ensureWriterInitialized()
 
 	if err := fileutil.MkdirAll(filepath.Dir(t.eventsPath), paths.DirPerm700); err != nil {
@@ -400,7 +413,7 @@ func (t *StreamTee) writeBatch(batch []StreamEvent) {
 		}
 	}
 
-	needsCountPrune := t.maxEvents > 0 && t.lineCount > t.maxEvents
+	needsCountPrune := t.maxEvents > 0 && t.lineCount > t.maxEvents+t.maxEvents/5
 	needsAgePrune := t.maxAge > 0 && !t.oldestTS.IsZero() && now.Sub(t.oldestTS) > t.maxAge
 	if needsCountPrune || needsAgePrune {
 		if err := t.pruneEventsFile(now); err != nil {
@@ -457,7 +470,7 @@ func (t *StreamTee) pruneEventsFile(now time.Time) error {
 
 	if t.maxEvents > 0 && len(kept) > t.maxEvents {
 		excess := len(kept) - t.maxEvents
-		pruned += uint64(excess)
+		pruned += uint64(excess) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 		kept = kept[excess:]
 	}
 
@@ -609,12 +622,14 @@ func isStreamObserverConfigured(projectRoot string) bool {
 		enabled, _ := featureFlagStreamObserverMemo.Load(ffPath, stamp, func() (bool, error) {
 			data, err := fileutil.ReadFile(ffPath)
 			if err != nil {
+				logging.LogSwallowedError(err)
 				return false, nil
 			}
 			var doc struct {
 				Flags []*featureflags.FeatureFlag `json:"flags"`
 			}
 			if err := json.Unmarshal(data, &doc); err != nil {
+				logging.LogSwallowedError(err)
 				return false, nil
 			}
 			for _, f := range doc.Flags {

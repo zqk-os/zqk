@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // listFieldTypeNames are spec Type values that must persist as a list.
@@ -109,18 +111,7 @@ func pruneEmptyScalarRefFields(obj map[string]any) {
 }
 
 func dedupeStrings(items []string) []string {
-	if len(items) <= 1 {
-		return items
-	}
-	seen := make(map[string]struct{}, len(items))
-	out := make([]string, 0, len(items))
-	for _, s := range items {
-		if _, ok := seen[s]; !ok {
-			seen[s] = struct{}{}
-			out = append(out, s)
-		}
-	}
-	return out
+	return strutil.DedupeStrings(items)
 }
 
 // CoerceToStringList turns a string (or JSON array text) into []string. Already-list

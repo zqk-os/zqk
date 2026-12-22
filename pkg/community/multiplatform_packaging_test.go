@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
-	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -20,7 +19,7 @@ func TestMultiPlatformPackaging_FunctionalAcceptance(t *testing.T) {
 		t.Skip("skipping multi-platform package test in short mode")
 	}
 
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	pkgScript := filepath.Join(root, "scripts", "package-community.sh")
 	if !fileutil.Exists(pkgScript) {
 		t.Fatalf("package-community.sh not found at %s", pkgScript)

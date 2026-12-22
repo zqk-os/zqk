@@ -68,9 +68,7 @@ func RemoveOrphanCASFilesForObjectIDs(want map[string]struct{}, kindDir string) 
 
 func NewContentAddressableStorage(kindDir, kind string, writeQueue ...IndexWriteQueue) *ContentAddressableStorage {
 	var q []filecas.IndexWriteQueue
-	for _, wq := range writeQueue {
-		q = append(q, wq)
-	}
+	q = append(q, writeQueue...)
 	return filecas.NewContentAddressableStorage(kindDir, kind, q...)
 }
 

@@ -1,7 +1,7 @@
 package bldr_cli_cmd_v1
 
 import (
-	"os"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -51,7 +51,7 @@ func TestStorageError_NoRawStreamTokenLeak(t *testing.T) {
 }
 
 func TestDocumentation_OperatorSwarmLinkResolves(t *testing.T) {
-	content, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "quality", "codebase_evaluation", "OPERATOR.md"))
+	content, err := fileutil.ReadFile(filepath.Join("..", "..", "..", "docs", "quality", "codebase_evaluation", "OPERATOR.md"))
 	if err != nil {
 		t.Skipf("skipping doc link test if not running from repo tree: %v", err)
 	}

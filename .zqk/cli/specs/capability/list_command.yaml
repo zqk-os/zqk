@@ -8,3 +8,6 @@ help:
     - comment: "List demo capabilities"
       command: "%s capability list"
 common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

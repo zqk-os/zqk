@@ -15,7 +15,7 @@ import (
 // signs and generates verifiable notarization receipts for release binaries/archives
 // (CRIT-1789708108432777000-9ba94063).
 func TestNotarizationGate_FunctionalAcceptance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "notarize-and-sign-darwin.sh")
 	if !fileutil.Exists(scriptPath) {
 		t.Skip("notarize-and-sign-darwin.sh script not present in open-core community distribution")
@@ -63,7 +63,7 @@ func TestNotarizationGate_FunctionalAcceptance(t *testing.T) {
 // TestNotarizationGate_BoundaryAndErrorHandling verifies verification mode and error handling
 // on nonexistent files and tampering (CRIT-1789708108432778000-af730d3e).
 func TestNotarizationGate_BoundaryAndErrorHandling(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "notarize-and-sign-darwin.sh")
 	if !fileutil.Exists(scriptPath) {
 		t.Skip("notarize-and-sign-darwin.sh script not present in open-core community distribution")
@@ -100,7 +100,7 @@ func TestNotarizationGate_BoundaryAndErrorHandling(t *testing.T) {
 // TestNotarizationGate_IntegrationAndConformance verifies that package-community.sh integrates
 // notarize-and-sign-darwin.sh into the Darwin release pipeline (CRIT-1789708108432779000-6a1a7682).
 func TestNotarizationGate_IntegrationAndConformance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	packageScript := filepath.Join(root, "scripts", "package-community.sh")
 	if !fileutil.Exists(packageScript) {
 		t.Fatalf("expected package-community.sh at %s", packageScript)

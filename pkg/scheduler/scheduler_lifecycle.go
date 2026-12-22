@@ -59,6 +59,7 @@ func (s *Scheduler) Stop() {
 	}
 
 	s.stopMetricsAndPools()
+	s.waitForLifecycleBackground()
 	s.drainAndShutdownStorage(stopTime, wasRunning)
 
 	// Update state via callback (not defer) for predictable execution order

@@ -20,6 +20,11 @@ func executeSystemSubcmd(t *testing.T, cmd *cobra.Command, args ...string) (stri
 	buf := new(bytes.Buffer)
 	cmd.SetOut(buf)
 	cmd.SetErr(buf)
+	if args == nil {
+		// A nil argument slice makes Cobra fall back to os.Args, which contains
+		// the test runner flags when this command runs inside a test binary.
+		args = []string{}
+	}
 	cmd.SetArgs(args)
 	err := cmd.Execute()
 	return buf.String(), err
@@ -284,8 +289,12 @@ func TestSystemWhoami_ExecutionWithContext(t *testing.T) {
 	testkit.RegisterTempProjectTeardown(t, tmpDir, nil)
 	t.Setenv("ZQK_PROJECT_ROOT", tmpDir)
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
-	zqkenv.ProjectRoot().Set(tmpDir)
-	zqkenv.TestRoot().Set(tmpDir)
+	if err := zqkenv.ProjectRoot().Set(tmpDir); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if err := zqkenv.TestRoot().Set(tmpDir); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	cmd := NewWhoamiCmd()
 	cmd.SetContext(context.Background())
@@ -304,7 +313,9 @@ func TestSystemDiskUsage_Execution(t *testing.T) {
 
 	t.Setenv("ZQK_PROJECT_ROOT", tmpDir)
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
-	zqkenv.ProjectRoot().Set(tmpDir)
+	if err := zqkenv.ProjectRoot().Set(tmpDir); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	cmd := NewDiskUsageCmd()
 	_, err := executeSystemSubcmd(t, cmd)

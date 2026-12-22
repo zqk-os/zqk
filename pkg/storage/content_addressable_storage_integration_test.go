@@ -26,7 +26,11 @@ func TestContentAddressableStorage_GetFilePathForID(t *testing.T) {
 	expectedHash := CalculateSHA256Hash(testData)
 
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, kind, casQueue)
 	err := cas.Create(objectID, testData)
 	if err != nil {
@@ -62,7 +66,11 @@ func TestContentAddressableStorage_ListIDs(t *testing.T) {
 	kind := "audit_aggregation_metric"
 
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, kind, casQueue)
 
 	// Create multiple objects
@@ -108,7 +116,11 @@ func TestContentAddressableStorage_GetAllMappings(t *testing.T) {
 	kind := "audit_aggregation_metric"
 
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(kindDir, kind, casQueue)
 
 	// Create multiple objects

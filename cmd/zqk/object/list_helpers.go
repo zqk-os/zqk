@@ -6,12 +6,13 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/objects/koi"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // ListFlags is an alias for the shared QueryFlags for backward compatibility
@@ -76,25 +77,7 @@ func parseListFlags(cmd *cobra.Command, proc *cli.Processor) (*ListFlags, Namesp
 // --status flag values, trimming whitespace, ignoring empty segments, and deduplicating
 // while preserving order.
 func parseStatusFilterValues(raw []string) []string {
-	if len(raw) == 0 {
-		return nil
-	}
-	var out []string
-	seen := make(map[string]struct{}, len(raw))
-	for _, entry := range raw {
-		for _, part := range strings.Split(entry, ",") {
-			trimmed := strings.TrimSpace(part)
-			if trimmed == "" {
-				continue
-			}
-			if _, ok := seen[trimmed]; ok {
-				continue
-			}
-			seen[trimmed] = struct{}{}
-			out = append(out, trimmed)
-		}
-	}
-	return out
+	return strutil.SplitCommaFilterValues(raw, false)
 }
 
 // applyStatusFilterFlag translates --status shorthand values into filters["status"],

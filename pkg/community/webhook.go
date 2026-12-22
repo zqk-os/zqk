@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -171,13 +172,12 @@ type EventHandlerFunc func(ctx context.Context, event WebhookEvent) error
 
 // WebhookGateway handles inbound webhook ingestion with cryptographic verification.
 type WebhookGateway struct {
-	secret        string
-	maxBodyBytes  int64
-	maxSkew       time.Duration
-	handlers      []EventHandlerFunc
-	seenIDs       map[string]time.Time
-	mu            sync.RWMutex
-	cleanupTicker *time.Ticker
+	secret       string
+	maxBodyBytes int64
+	maxSkew      time.Duration
+	handlers     []EventHandlerFunc
+	seenIDs      map[string]time.Time
+	mu           sync.RWMutex
 }
 
 // GatewayOption configures the WebhookGateway.
@@ -254,13 +254,19 @@ func (g *WebhookGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, ErrExpiredTimestamp):
 			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte(fmt.Sprintf(`{"error":%q}`, err.Error())))
+			if _, writeErr := fmt.Fprintf(w, `{"error":%q}`, err.Error()); writeErr != nil {
+				logging.LogSwallowedError(writeErr)
+			}
 		case errors.Is(err, ErrMissingSignature) || errors.Is(err, ErrMissingTimestamp) || errors.Is(err, ErrInvalidSignature):
 			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(fmt.Sprintf(`{"error":%q}`, err.Error())))
+			if _, writeErr := fmt.Fprintf(w, `{"error":%q}`, err.Error()); writeErr != nil {
+				logging.LogSwallowedError(writeErr)
+			}
 		default:
 			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(fmt.Sprintf(`{"error":%q}`, err.Error())))
+			if _, writeErr := fmt.Fprintf(w, `{"error":%q}`, err.Error()); writeErr != nil {
+				logging.LogSwallowedError(writeErr)
+			}
 		}
 		return
 	}

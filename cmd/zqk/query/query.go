@@ -14,10 +14,12 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/kindnames"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/traversal"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -120,16 +122,13 @@ func runQuery(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
 
 	// Build graph index from kernel storage
 	idx := traversal.NewGraphIndex()
 	targetKinds := extractTargetKinds(ast)
 	if proc, procErr := cli.NewProcessor(cmd); procErr == nil && proc.Storage() != nil {
-		_ = PopulateIndexFromStorage(ctx, proc, idx, targetKinds...)
+		idx = loadQueryIndex(ctx, proc, ast, targetKinds)
 	}
 
 	out := cmd.OutOrStdout()
@@ -235,12 +234,7 @@ func extractTargetKinds(ast *traversal.QueryAST) []string {
 	if !collectQueryKinds(ast, kindsSet) {
 		return nil // Wildcard match requires scanning all kinds
 	}
-	var res []string
-	for k := range kindsSet {
-		res = append(res, k)
-	}
-	slices.Sort(res)
-	return res
+	return strutil.SortedMapKeys(kindsSet, true)
 }
 
 func collectQueryKinds(ast *traversal.QueryAST, kindsSet map[string]struct{}) bool {
@@ -305,12 +299,7 @@ func extractExplicitKinds(ast *traversal.QueryAST) []string {
 	if len(kindsSet) == 0 {
 		return nil
 	}
-	res := make([]string, 0, len(kindsSet))
-	for k := range kindsSet {
-		res = append(res, k)
-	}
-	slices.Sort(res)
-	return res
+	return strutil.SortedMapKeys(kindsSet, false)
 }
 
 func validateQueryKinds(kinds []string) error {
@@ -318,21 +307,39 @@ func validateQueryKinds(kinds []string) error {
 		return nil
 	}
 	registry := objects.GetGlobalFieldRegistry()
-	_ = registry.LoadFields()
-	allKinds, err := registry.GetAllKinds()
-	if err != nil || len(allKinds) == 0 {
-		allKinds = defaultQueryKinds
-	}
-	known := make(map[string]struct{}, len(allKinds))
-	for _, k := range allKinds {
-		known[k] = struct{}{}
-	}
+	fallback := false
 	for _, kind := range kinds {
-		if _, ok := known[kind]; !ok {
-			return fmt.Errorf("unknown object kind: %s", kind)
+		if queryKindKnown(registry, kind) {
+			continue
 		}
+		if !fallback {
+			// Preserve the previous fallback: when the field registry cannot
+			// enumerate kinds, the built-in query kinds remain accepted.
+			allKinds, err := registry.GetAllKinds()
+			if err != nil || len(allKinds) == 0 {
+				fallback = true
+				if slices.Contains(defaultQueryKinds, kind) {
+					continue
+				}
+			} else if slices.Contains(allKinds, kind) {
+				continue
+			}
+		} else if slices.Contains(defaultQueryKinds, kind) {
+			continue
+		}
+		return fmt.Errorf("unknown object kind: %s", kind)
 	}
 	return nil
+}
+
+// queryKindKnown checks one kind by loading only that kind's spec. The full
+// field registry is loaded only when the per-kind lookup cannot decide.
+func queryKindKnown(registry *objects.FieldRegistry, kind string) bool {
+	if registry == nil || kind == "" {
+		return false
+	}
+	fields, err := registry.GetFieldsForKind(kind)
+	return err == nil && fields != nil && fields.Kind == kind
 }
 
 // PopulateIndexFromStorage scans known object kinds and indexes nodes and relationships.

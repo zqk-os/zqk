@@ -324,7 +324,9 @@ func TestRunQuery_CoverageBranches(t *testing.T) {
 		mock := &mockElevationStorage{}
 		cmdYAML := NewQueryCmd()
 		cmdYAML.Flags().String("format", "", "")
-		cmdYAML.Flags().Set("format", "yaml")
+		if err := cmdYAML.Flags().Set("format", "yaml"); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
 		procYAML, bufYAML := setupElevationCmdWithMockStorage(t, cmdYAML, mock)
 
 		res := &storage.QueryResult{
@@ -344,7 +346,9 @@ func TestRunQuery_CoverageBranches(t *testing.T) {
 		// JSON format
 		cmdJSON := NewQueryCmd()
 		cmdJSON.Flags().String("format", "", "")
-		cmdJSON.Flags().Set("format", "json")
+		if err := cmdJSON.Flags().Set("format", "json"); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
 		procJSON, bufJSON := setupElevationCmdWithMockStorage(t, cmdJSON, mock)
 
 		err = outputQueryResults(cmdJSON, procJSON, res)

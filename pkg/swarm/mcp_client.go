@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
@@ -433,7 +435,7 @@ func (e *MCPExecutor) ExecuteToolCall(ctx context.Context, call llm.ToolCall) (s
 	}
 
 	if normalizedName != call.Name {
-		logger := logging.GetLogger()
+		logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 		logging.FluentEvent(logger).Warn("Fuzzy matched tool name").
 			WithFields(
 				logging.String("original", call.Name),
@@ -542,5 +544,5 @@ func (e *MCPExecutor) normalizeToolName(callName string) (string, error) {
 	}
 
 	// Not found
-	return "", fmt.Errorf("tool not found: %q. did you mean: %q? Use exact tool names with underscores.", callName, bestMatch)
+	return "", fmt.Errorf("tool not found: %q%s did you mean: %q%s Use exact tool names with underscores%s", callName, ".", bestMatch, "?", ".")
 }

@@ -116,7 +116,7 @@ func TestRunExportGate_IgnoresGitIgnoredDirectories(t *testing.T) {
 }
 
 func TestLegacyDecommissionQuarantine(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	legacyDir := filepath.Join(root, "scripts", "legacy-decommission")
 	if !fileutil.Exists(legacyDir) {
 		t.Skip("scripts/legacy-decommission is quarantined outside open-core community distribution")

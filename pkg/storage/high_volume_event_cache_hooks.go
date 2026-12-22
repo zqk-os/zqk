@@ -51,7 +51,7 @@ func scheduleHighVolumeEventCachePersist(projectRoot string) {
 		hvePersistWg.Add(1)
 		defer hvePersistWg.Done()
 
-		_ = <-timerReady
+		<-timerReady
 		hvePersistMu.Lock()
 		timerActive := (hvePersistTimer != nil)
 		hvePersistTimer = nil
@@ -66,11 +66,16 @@ func scheduleHighVolumeEventCachePersist(projectRoot string) {
 
 // StopHighVolumeEventCachePersistForTest cancels any pending debounce timer for tests.
 func StopHighVolumeEventCachePersistForTest(projectRoot string) {
+	// Hold the write lock only while unbinding, so an in-flight SaveCache finishes
+	// first. Waiting for the debounce callback while holding this lock would
+	// deadlock if that callback is blocked entering SaveCache.
+	highVolumeEventSaveMu.Lock()
 	if projectRoot != emptyValue {
 		markTestProjectRootUnbound(projectRoot)
 	} else if bound := reverseReferenceBoundProjectRoot(); bound != emptyValue {
 		markTestProjectRootUnbound(bound)
 	}
+	highVolumeEventSaveMu.Unlock()
 	hvePersistMu.Lock()
 	if hvePersistTimer != nil {
 		hvePersistTimer.Stop()

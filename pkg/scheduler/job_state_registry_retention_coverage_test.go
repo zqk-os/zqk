@@ -30,7 +30,7 @@ func TestExtended_JobStateRegistry_CompleteAndRetention(t *testing.T) {
 	if err != nil {
 		t.Fatalf("temp dir failed: %v", err)
 	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
+	defer func() { _ = fileutil.RemoveAll(tmpDir) }()
 
 	reg := NewJobStateRegistry(tmpDir).(*JobStateRegistry)
 	rec := &mockObservabilityRecorder{}

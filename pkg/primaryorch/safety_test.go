@@ -8,18 +8,21 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestScriptAdapter_BlocksRelativeTraversalAndBlankRoot(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
 	for _, bad := range []string{"../evil.sh", "../../bin/sh", "sub/../../evil.sh"} {
-		_, err := (ScriptAdapter{}).Wake(nil, root, Binding{Script: bad}, WakeRequest{Message: "hi"})
+		_, err := (ScriptAdapter{}).Wake(nilContext, root, Binding{Script: bad}, WakeRequest{Message: "hi"})
 		if err == nil || !strings.Contains(err.Error(), "escapes project root") {
 			t.Fatalf("expected traversal error for %q, got %v", bad, err)
 		}
 	}
 
-	_, err := (ScriptAdapter{}).Wake(nil, "   ", Binding{Script: "scripts/wake.sh"}, WakeRequest{Message: "hi"})
+	_, err := (ScriptAdapter{}).Wake(nilContext, "   ", Binding{Script: "scripts/wake.sh"}, WakeRequest{Message: "hi"})
 	if err == nil || !strings.Contains(err.Error(), "requires project root") {
 		t.Fatalf("expected blank project root error, got %v", err)
 	}
@@ -28,10 +31,10 @@ func TestScriptAdapter_BlocksRelativeTraversalAndBlankRoot(t *testing.T) {
 func TestInboxAndAgentChatAdapters_RequireRootAndUse0600(t *testing.T) {
 	t.Parallel()
 
-	if _, err := (AgentChatAdapter{}).Wake(nil, "   ", Binding{AgentID: "peer"}, WakeRequest{Message: "hi"}); err == nil {
+	if _, err := (AgentChatAdapter{}).Wake(nilContext, "   ", Binding{AgentID: "peer"}, WakeRequest{Message: "hi"}); err == nil {
 		t.Fatal("expected error for blank project root in AgentChatAdapter")
 	}
-	if _, err := (InboxAdapter{}).Wake(nil, "   ", Binding{AgentID: "peer"}, WakeRequest{Message: "hi"}); err == nil {
+	if _, err := (InboxAdapter{}).Wake(nilContext, "   ", Binding{AgentID: "peer"}, WakeRequest{Message: "hi"}); err == nil {
 		t.Fatal("expected error for blank project root in InboxAdapter")
 	}
 
@@ -60,16 +63,16 @@ func TestClaudeCodeAdapter_RejectsFlagInjectionAndBlankRoot(t *testing.T) {
 		},
 	}
 
-	if _, err := ad.Wake(nil, "   ", Binding{DispatchMode: ClaudeDispatchModeAgentFeed}, WakeRequest{Message: "hi"}); err == nil {
+	if _, err := ad.Wake(nilContext, "   ", Binding{DispatchMode: ClaudeDispatchModeAgentFeed}, WakeRequest{Message: "hi"}); err == nil {
 		t.Fatal("expected error for blank project root in agent_feed mode")
 	}
-	if _, err := ad.Wake(nil, t.TempDir(), Binding{
+	if _, err := ad.Wake(nilContext, t.TempDir(), Binding{
 		DispatchMode: ClaudeDispatchModeHeadless,
 		SessionID:    "--dangerously-skip-permissions",
 	}, WakeRequest{Message: "hi"}); err == nil {
 		t.Fatal("expected flag injection rejection for session_id")
 	}
-	if _, err := ad.Wake(nil, t.TempDir(), Binding{
+	if _, err := ad.Wake(nilContext, t.TempDir(), Binding{
 		DispatchMode:   ClaudeDispatchModeHeadless,
 		PermissionMode: "--override",
 	}, WakeRequest{Message: "hi"}); err == nil {

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
@@ -46,6 +47,7 @@ func ListNumericPrefixedIDs(idx CASIDIndex, prefix string) ([]string, error) {
 	}
 	all, err := idx.ListIDs()
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return nil, nil
 	}
 	return NumericPrefixedIDs(prefix, all), nil
