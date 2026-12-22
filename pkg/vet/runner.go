@@ -215,8 +215,7 @@ func (r *Runner) runHygieneChunkedWithCache(repoFiles, explicitFiles []string, c
 	} else {
 		keep := make(map[string]struct{}, len(explicitFiles))
 		for _, f := range explicitFiles {
-			k, _, _ := cache.resolvePath(f)
-			keep[k] = struct{}{}
+			keep[cache.resolvePath(f).key] = struct{}{}
 		}
 		if err := r.runHygieneGoChunks(repoFiles, true, false, nil, &slots, cache, keep); err != nil {
 			return nil, err
@@ -346,8 +345,7 @@ func evictChunkFromCache(cache *RepoScanCache, chunk []string, keep map[string]s
 	}
 	toEvict := make([]string, 0, len(chunk))
 	for _, p := range chunk {
-		k, _, _ := cache.resolvePath(p)
-		if _, protected := keep[k]; !protected {
+		if _, protected := keep[cache.resolvePath(p).key]; !protected {
 			toEvict = append(toEvict, p)
 		}
 	}
