@@ -17,9 +17,11 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 98 |
+| Applied | 100 |
 | Still open | 0 |
-| Intentionally deferred | 16 |
+| Intentionally deferred | 14 |
+| Applied | 100 |
+| Intentionally deferred | 14 |
 | Total | 114 |
 
 ## Inventory
@@ -37,7 +39,7 @@ Dispositions:
 | F-ARCH-006 | Split or quarantine `pkg/community` | Applied | Audited all external callers and AST closures of `pkg/community` and removed 78 zero-caller speculative prototype `.go` files (82 -> 4 live production files: `cap_governor.go`, `coverage_rollup.go`, `distribution.go`, `export_gate.go`), decoupling dead prototype bridge helpers in `coverage_rollup.go` and removing the obsolete `privacy_guard.go` lint exclusion in `.golangci.yml`. `pkg/community/surface_inventory_test.go` enforces the fail-closed 4-file production surface manifest (`<= 10`) and rejects unapproved additions. Documented in `docs/architecture/ADR_COMMUNITY_PACKAGE_PRUNING_AND_QUARANTINE.md` with `pkg/README.md` regenerated (`4+58`). |
 | F-ARCH-007 | Introduce one vendor-capability registry | Intentionally deferred | A vendor-capability registry replaces vendor-specific logic in orchestration and agent host adapters. |
 | F-ARCH-008 | Replace `any` fields in `pkg/mcp.Server` with typed interfaces | Applied | `pkg/mcp/server.go` replaces type-erased `secCtx`, `rootCommand`, `permissionCache`, and `specAccessControl` fields with concrete typed contracts (`*pkgctx.SecurityContext`, `*cobra.Command`, `*PermissionCache`, `*SpecAccessControl`) and synchronized `RLock`/`Lock` accessors with zero import cycles. `pkg/mcp/server_typed_contracts_test.go` enforces the AST static floor (`TestServer_StaticFloor_NoTypeErasedDependencyFields`), `-race` concurrency safety, and fail-closed nil/unauthorized boundaries. Documented in `docs/architecture/ADR_MCP_SERVER_TYPED_INTERFACES.md`. |
-| F-ARCH-009 | Consolidate observer stream schemas and duplicate path helper | Intentionally deferred | `StreamEvent` and `StreamEventRecord` use different field types, including sequence and timestamp types, so merging them changes JSON decoding for stream readers. `StreamObserverEventsPath` is exported and used by workflow and command tests, so removing it changes the package API. |
+| F-ARCH-009 | Consolidate observer stream schemas and duplicate path helper | Applied | `pkg/observer/stream_schema.go` extracts shared wire fields into embedded `StreamEventCommon` with overflow-safe `StreamEvent.ToRecord()`, preserving `StreamEvent`/`StreamEventRecord` wire and legacy-alias compatibility. `pkg/observer/stream_interpreter.go` removes the dead `streamObserverSubdir` and `streamObserverEventsFile` constants while keeping exported `StreamObserverEventsPath` delegating directly to `paths.ObserverStreamEventsPath`. Verified by `pkg/observer/stream_schema_test.go` under `-race` and documented in `docs/architecture/ADR_OBSERVER_STREAM_SCHEMA_CONSOLIDATION.md`. |
 | F-ARCH-010 | Align the default persona skill reference and consolidate skill seeds | Applied | `scripts/default_personas/stream_interpreter.yaml` now references `ASK-COMMUNITY-ZQK-EXPERT`, matching `scripts/default_agent_skills/zqk_expert.yaml`. The embedded fallback in `cmd/zqk/system/init_default_agent_seating.go` uses the same ID. The bootstrap archive contains the aligned persona. |
 
 ## Inventory: F-SEC
