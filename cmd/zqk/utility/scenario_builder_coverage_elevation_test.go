@@ -489,10 +489,15 @@ func TestScenarioBuilder_LockHelpers(t *testing.T) {
 	})
 	assert.ErrorIs(t, err, expectedErr)
 
+	blocker := make(chan struct{})
+	exited := make(chan struct{})
 	err = builder.withLockTimeoutDuration(&mu, 10*time.Millisecond, "test_timeout", func() error {
-		time.Sleep(60 * time.Millisecond)
+		defer close(exited)
+		<-blocker
 		return nil
 	})
+	close(blocker)
+	<-exited
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "timed out")
 }

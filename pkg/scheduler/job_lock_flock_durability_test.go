@@ -147,6 +147,9 @@ func TestJobLock_ConcurrentMutualExclusionAndInodeConflict(t *testing.T) {
 	var activeHolders atomic.Int32
 	var breachDetected atomic.Bool
 	var successfulAcquisitions atomic.Int32
+	var contendedAttempts atomic.Int32
+	allContended := make(chan struct{})
+	var closeContendedOnce sync.Once
 
 	var wg sync.WaitGroup
 	startSignal := make(chan struct{})
@@ -182,11 +185,16 @@ func TestJobLock_ConcurrentMutualExclusionAndInodeConflict(t *testing.T) {
 				}
 				successfulAcquisitions.Add(1)
 
-				// Hold briefly to test exclusivity
-				time.Sleep(20 * time.Millisecond)
+				// Hold lock deterministically until peer workers have attempted TryAcquire (or short bound)
+				select {
+				case <-allContended:
+				case <-time.After(50 * time.Millisecond):
+				}
 
 				activeHolders.Add(-1)
 				_ = jl.Release()
+			} else if contendedAttempts.Add(1) >= concurrentWorkers-1 {
+				closeContendedOnce.Do(func() { close(allContended) })
 			}
 		})
 	}

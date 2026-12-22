@@ -99,11 +99,17 @@ func (c *EscalationChain) Evaluate(ctx context.Context, failures int, notice Esc
 type InboxEscalationProvider struct {
 	InboxDir   string
 	MaxHistory int
+	nowFn      func() time.Time
 }
 
 func (p *InboxEscalationProvider) Escalate(_ context.Context, notice EscalationNotice) error {
+	now := time.Now
+	if p.nowFn != nil {
+		now = p.nowFn
+	}
+	nowUTC := now().UTC()
 	if notice.Timestamp == "" {
-		notice.Timestamp = time.Now().UTC().Format(time.RFC3339)
+		notice.Timestamp = nowUTC.Format(time.RFC3339)
 	}
 	_ = fileutil.EnsureDir(p.InboxDir) //nolint:errcheck
 
@@ -118,7 +124,7 @@ func (p *InboxEscalationProvider) Escalate(_ context.Context, notice EscalationN
 		return err
 	}
 
-	filename := fmt.Sprintf("CAP-ESCALATION-%s.json", time.Now().UTC().Format("20060102-150405"))
+	filename := fmt.Sprintf("CAP-ESCALATION-%s.json", nowUTC.Format("20060102-150405"))
 	if err := fileutil.WriteFileAtomic(filepath.Join(p.InboxDir, filename), data, paths.FilePerm600); err != nil {
 		return err
 	}

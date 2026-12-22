@@ -4,15 +4,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/scheduler/transceiver"
-)
-
-// Async settle delays after TestIOHandler.Execute (Phase E, CONSTANTS_AND_DRY_INVENTORY_PLAN).
-const (
-	testIOAsyncSettleAfterExecute = 200 * time.Millisecond
-	testIOAsyncSettleAfterCustom  = 300 * time.Millisecond
 )
 
 func TestTestIOHandler_Execute(t *testing.T) {
@@ -55,8 +50,10 @@ func TestTestIOHandler_Execute(t *testing.T) {
 		t.Fatalf("Execute failed: %v", err)
 	}
 
-	// Give async router time to process messages
-	time.Sleep(testIOAsyncSettleAfterExecute)
+	// Wait deterministically for async router to drain queued messages
+	require.Eventually(t, func() bool {
+		return asyncRouter.GetQueueSize() == 0
+	}, 2*time.Second, 5*time.Millisecond, "async router did not drain test IO messages")
 }
 
 func TestTestIOHandler_Execute_WithCustomMessages(t *testing.T) {
@@ -114,8 +111,10 @@ func TestTestIOHandler_Execute_WithCustomMessages(t *testing.T) {
 		t.Fatalf("Execute failed: %v", err)
 	}
 
-	// Give async router time to process messages
-	time.Sleep(testIOAsyncSettleAfterCustom)
+	// Wait deterministically for async router to drain queued custom messages
+	require.Eventually(t, func() bool {
+		return asyncRouter.GetQueueSize() == 0
+	}, 2*time.Second, 5*time.Millisecond, "async router did not drain custom test IO messages")
 }
 
 func TestTestIOHandler_Execute_NoAsyncRouter(t *testing.T) {
@@ -183,8 +182,10 @@ func TestTestIOHandler_LogLevels(t *testing.T) {
 				t.Fatalf("Execute failed for log level %s: %v", level, err)
 			}
 
-			// Give async router time to process
-			time.Sleep(testIOAsyncSettleAfterExecute)
+			// Wait deterministically for async router to drain queued log-level messages
+			require.Eventually(t, func() bool {
+				return asyncRouter.GetQueueSize() == 0
+			}, 2*time.Second, 5*time.Millisecond, "async router did not drain log level messages")
 		})
 	}
 }

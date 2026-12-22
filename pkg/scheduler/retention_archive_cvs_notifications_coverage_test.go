@@ -224,7 +224,10 @@ func TestExtended_JobTriggerQueue_Advanced(t *testing.T) {
 	if !q.shouldReconcileCASForBatch(false, true) {
 		t.Error("expected true when needsCAS and not debounced")
 	}
-	time.Sleep(20 * time.Millisecond)
+	// Backdate lastCASReconcileAt deterministically past debounce interval
+	q.mu.Lock()
+	q.lastCASReconcileAt = time.Now().Add(-time.Second)
+	q.mu.Unlock()
 	if !q.shouldReconcileCASForBatch(false, true) {
 		t.Error("expected true after debounce elapsed")
 	}
