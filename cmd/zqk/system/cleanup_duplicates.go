@@ -2,16 +2,18 @@ package system
 
 import (
 	"github.com/spf13/cobra"
+
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/logging"
+	cleanupsvc "github.com/zqk-os/zqk/pkg/systemservice/cleanup"
 )
 
-// cleanupResultKindEchoLimit is the point past which echoing the scanned kinds obscures the counts.
-const cleanupResultKindEchoLimit = 12
+// CleanupDuplicatesResult is the structured outcome of a cleanup-duplicates run.
+type CleanupDuplicatesResult = cleanupsvc.DuplicatesResult
 
-// NewCleanupDuplicatesCmd creates a command to clean up duplicate traditional files
+// NewCleanupDuplicatesCmd creates a command to clean up duplicate traditional files.
 func NewCleanupDuplicatesCmd() *cobra.Command {
 	helpBuilder := clipkg.DynamicHelpBuilder(
 		"Clean up duplicate traditional files that have hash-based equivalents",
@@ -29,8 +31,6 @@ func NewCleanupDuplicatesCmd() *cobra.Command {
 		Args: cobra.MaximumNArgs(1),
 		RunE: runCleanupDuplicates,
 	})
-
-	// Apply help builder to command
 	helpBuilder.ApplyToCommand(cmd)
 
 	cmd.Flags().Bool("dry-run", false, "Show what would be deleted without actually deleting")
@@ -41,26 +41,7 @@ func NewCleanupDuplicatesCmd() *cobra.Command {
 
 	cli.EnsureCmdAnnotations(cmd)
 	cmd.Annotations[cli.AnnotationKeySystemKindValidate] = cli.KindValidatePositional0Opt
-
 	return cmd
-}
-
-// CleanupDuplicatesResult is the structured outcome of a cleanup-duplicates run.
-//
-// This command is what `system check` tells an operator to run against a Tier-1 duplicate-blob
-// finding, and it previously reported only through logger Info lines, which the default context
-// discards. So the remediation for a blocking finding printed nothing at all -- not even "Dry run
-// complete" -- leaving no way to distinguish a successful quarantine from a silent no-op against the
-// wrong directory. Counts go through FormatOutput per POL-CODE-015 so the operator sees an answer.
-type CleanupDuplicatesResult struct {
-	DryRun         bool     `json:"dry_run"`
-	KindsScanned   int      `json:"kinds_scanned"`
-	Kinds          []string `json:"kinds,omitempty"`
-	HashDuplicates bool     `json:"hash_duplicates"`
-	QuarantineDir  string   `json:"quarantine_dir,omitempty"`
-	Removed        int      `json:"removed"`
-	Skipped        int      `json:"skipped"`
-	Errors         []string `json:"errors,omitempty"`
 }
 
 func runCleanupDuplicates(cmd *cobra.Command, args []string) error {
@@ -69,8 +50,7 @@ func runCleanupDuplicates(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	totalDeleted, totalSkipped, errs := cleanupKindsInParallel(ctx)
-
+	totalDeleted, totalSkipped, errs := cleanupsvc.CleanupKindsInParallel(ctx)
 	if ctx.DryRun {
 		logging.Fluent(ctx.Logger).Info("Dry run complete; use without --dry-run to actually delete files").Log()
 	} else {
@@ -82,25 +62,6 @@ func runCleanupDuplicates(cmd *cobra.Command, args []string) error {
 			logging.Fluent(ctx.Logger).Warn("Some errors occurred during cleanup").ErrorCount(len(errs)).Log()
 		}
 	}
-
-	res := CleanupDuplicatesResult{
-		DryRun:         ctx.DryRun,
-		KindsScanned:   len(ctx.Kinds),
-		HashDuplicates: ctx.HashDuplicates,
-		Removed:        totalDeleted,
-		Skipped:        totalSkipped,
-	}
-	// Only echo the kind list when the caller scoped the run; the all-kinds form would print the
-	// entire ontology and bury the counts that matter.
-	if len(ctx.Kinds) <= cleanupResultKindEchoLimit {
-		res.Kinds = ctx.Kinds
-	}
-	if ctx.HashDuplicates && !ctx.DeleteHashDuplicates {
-		res.QuarantineDir = ctx.QuarantineDir
-	}
-	for _, e := range errs {
-		res.Errors = append(res.Errors, e.Error())
-	}
-
+	res := cleanupsvc.BuildDuplicatesResult(ctx, totalDeleted, totalSkipped, errs)
 	return cli.FormatOutput(cmd, res)
 }

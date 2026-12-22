@@ -1,21 +1,15 @@
 package system
 
 import (
-	"fmt"
-	"path/filepath"
-	"time"
-
-	"github.com/zqk-os/zqk/pkg/execwrap"
-	"github.com/zqk-os/zqk/pkg/paths"
-
 	"github.com/spf13/cobra"
+
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
-	"github.com/zqk-os/zqk/pkg/errfmt"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	snapshotsvc "github.com/zqk-os/zqk/pkg/systemservice/snapshot"
 )
 
-// NewSnapshotCmd creates the telemetry snapshot command
+// NewSnapshotCmd creates the telemetry snapshot command.
 func NewSnapshotCmd() *cobra.Command {
 	helpBuilder := clipkg.DynamicHelpBuilder(
 		"Capture a sanitized telemetry snapshot for partner support",
@@ -30,41 +24,27 @@ func NewSnapshotCmd() *cobra.Command {
 		Use:  "snapshot",
 		RunE: runSnapshot,
 	})
-
 	helpBuilder.ApplyToCommand(cmd)
 	cli.AddCommonFlags(cmd)
-
 	cmd.Flags().String("reason", "", "The reason for the snapshot (required)")
-
 	return cmd
 }
 
 func runSnapshot(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		reason, _ := cmd.Flags().GetString("reason")
-		if reason == "" {
-			return errfmt.Errorf("--reason is required")
+		reason, err := cmd.Flags().GetString("reason")
+		if err != nil {
+			return err
 		}
-
-		projectRoot := proc.ProjectRoot()
-		timestamp := time.Now().UnixMilli()
-
-		// Ensure the snapshots directory exists
-		snapshotDir := filepath.Join(projectRoot, paths.ProjectStateDir, "snapshots")
-		outputPath := filepath.Join(snapshotDir, fmt.Sprintf("snap_%d.csnap", timestamp))
-
-		// Execute the underlying state-commit command
-		execCmd := execwrap.Command("bin/zqk", "system", "state-commit", "--snapshot-file", outputPath)
-		execCmd.Dir = projectRoot
-
-		// Run silently
-		if err := execCmd.Run(); err != nil {
-			return errfmt.Newf("failed to generate snapshot: %v", err).Wrap(err)
+		res, err := snapshotsvc.Capture(snapshotsvc.CaptureOptions{
+			ProjectRoot: proc.ProjectRoot(),
+			Reason:      reason,
+		})
+		if err != nil {
+			return err
 		}
-
-		cmd.Printf("\n✓ System state snapshotted to .zqk-state/snapshots/snap_%d.csnap\n", timestamp)
+		cmd.Printf("\n✓ System state snapshotted to %s\n", res.RelativePath)
 		cmd.Printf("✓ Ready for transmission to core.\n")
-
 		return nil
 	})(cmd, args)
 }
