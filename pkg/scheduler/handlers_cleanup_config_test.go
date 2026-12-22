@@ -146,3 +146,51 @@ func TestCleanupConfigHandler_Execute_ResourceHygieneSteps(t *testing.T) {
 		t.Errorf("expected oldTmp to be reaped by cleanup job")
 	}
 }
+
+func TestCleanupConfigHandler_Execute_SweepRootArtifactsStep(t *testing.T) {
+	dir := t.TempDir()
+	cleanupDir := filepath.Join(dir, paths.ProjectDataDir, paths.CleanupSubdir)
+	if err := fileutil.MkdirAll(cleanupDir, paths.DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+
+	staleLog := filepath.Join(dir, "make_test.log")
+	freshOut := filepath.Join(dir, "fresh.out")
+	keepFile := filepath.Join(dir, "bootstrap.tar.gz")
+	for _, p := range []string{staleLog, freshOut, keepFile} {
+		if err := fileutil.WriteFile(p, []byte("fixture\n"), paths.FilePerm600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldTime := time.Now().Add(-2 * time.Hour)
+	if err := fileutil.Chtimes(staleLog, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.Chtimes(keepFile, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+
+	cfgPath := filepath.Join(cleanupDir, "config.yaml")
+	cfgData := []byte(`steps:
+  - type: sweep_root_artifacts
+    min_age: 30m
+`)
+	if err := fileutil.WriteFile(cfgPath, cfgData, paths.FilePerm644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := NewCleanupConfigHandler(dir, logging.GetLoggerFromProfile("test"))
+	if err := h.Execute(context.Background(), &ScheduledJob{ID: "SCH-cleanup", JobType: JobTypeCleanup}); err != nil {
+		t.Fatalf("Execute sweep_root_artifacts failed: %v", err)
+	}
+
+	if _, err := fileutil.Lstat(staleLog); !fileutil.IsNotExist(err) {
+		t.Errorf("expected stale make_test.log to be swept, stat err=%v", err)
+	}
+	if _, err := fileutil.Lstat(freshOut); err != nil {
+		t.Errorf("expected fresh.out newer than min_age to remain: %v", err)
+	}
+	if _, err := fileutil.Lstat(keepFile); err != nil {
+		t.Errorf("expected non-allowlisted bootstrap.tar.gz to remain: %v", err)
+	}
+}
