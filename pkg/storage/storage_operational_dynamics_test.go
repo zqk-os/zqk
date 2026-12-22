@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -768,7 +769,7 @@ func TestCycle30_OperationalDynamics_Orchestrator_HighConcurrencyStress(t *testi
 				activeOps := orchestrator.GetPendingOperations(targetObj)
 				assert.NotNil(t, activeOps)
 
-				time.Sleep(time.Millisecond)
+				runtime.Gosched()
 				compErr := orchestrator.CompleteOperation(backend, targetObj, opID)
 				if compErr != nil {
 					errCh <- compErr

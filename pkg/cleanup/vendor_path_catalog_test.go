@@ -98,6 +98,39 @@ func TestVendorPathCatalog_UnsupportedGOOS(t *testing.T) {
 	if len(cat.Entries()) != 0 {
 		t.Fatalf("expected empty catalog for unsupported GOOS, got %d entries", len(cat.Entries()))
 	}
+
+	// Empty / dot home yields empty catalog; nil catalog is safe across all accessors.
+	if len(NewVendorPathCatalog("", "darwin").Entries()) != 0 {
+		t.Fatal("expected empty catalog for empty home")
+	}
+	var nilCat *VendorPathCatalog
+	if nilCat.Entries() != nil || nilCat.EntriesFor(VendorCursor) != nil {
+		t.Fatal("expected nil slices for nil catalog")
+	}
+	if _, ok := nilCat.Classify("/tmp/x"); ok {
+		t.Fatal("expected false Classify on nil catalog")
+	}
+
+	// classRank ordering and unknown fallback; pathMatchesEntry default branch.
+	if classRank(PathClassNeverUnlink) <= classRank(PathClassScrubInPlace) ||
+		classRank(PathClassScrubInPlace) <= classRank(PathClassDisposable) ||
+		classRank(PathClassDisposable) <= classRank(PathClass("unknown")) {
+		t.Fatal("unexpected classRank ordering")
+	}
+	if pathMatchesEntry("/a/b", "/a", PathClass("unknown")) {
+		t.Fatal("unknown class should not match descendants")
+	}
+
+	// Multi-match priority upgrade inside Classify (disposable parent + never-unlink child).
+	custom := &VendorPathCatalog{
+		home: "/h",
+		goos: "linux",
+		entries: []PathEntry{
+			{Vendor: VendorCursor, Class: PathClassDisposable, Path: "/h/root"},
+			{Vendor: VendorCursor, Class: PathClassNeverUnlink, Path: "/h/root/secret.json"},
+		},
+	}
+	assertClass(t, custom, "/h/root/secret.json", PathClassNeverUnlink)
 }
 
 func assertClass(t *testing.T, cat *VendorPathCatalog, path string, want PathClass) {

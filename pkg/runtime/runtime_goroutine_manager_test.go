@@ -509,12 +509,18 @@ func TestLockOpNamesConstants(t *testing.T) {
 
 func waitForCondition(t *testing.T, timeout time.Duration, cond func() bool, desc string) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
 		if cond() {
 			return
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-timer.C:
+			t.Fatalf("timed out after %v waiting for condition: %s", timeout, desc)
+		case <-ticker.C:
+		}
 	}
-	t.Fatalf("timed out after %v waiting for condition: %s", timeout, desc)
 }

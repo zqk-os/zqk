@@ -17,9 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 107 |
+| Applied | 108 |
 | Still open | 0 |
-| Intentionally deferred | 7 |
+| Intentionally deferred | 6 |
 | Total | 114 |
 
 ## Inventory
@@ -133,7 +133,7 @@ Dispositions:
 | F-PERF-002 | Use the CAS blob cache and reduce read locking | Applied | `pkg/storage/filecas/content_addressable_storage_crud.go` returns the cached blob after reading the file and verifying its content hash, which avoids the YAML unmarshal and remarshal on cache hits while preserving tamper detection. `IDIndex.GetHash` in `content_addressable_storage_index.go` uses a read lock. |
 | F-PERF-003 | Amortize observer stream pruning | Applied | `pkg/observer/stream_tee.go` prunes only after the event count exceeds `maxEvents` plus 20 percent, so pruning is amortized across later batches. |
 | F-PERF-004 | Avoid rewriting command metrics on every invocation | Applied | `pkg/cli/metrics_store_delta.go` and `pkg/cli/metrics_store.go` append redacted JSONL deltas under `filelock` (`0600`), compacting at 64 records/64 KiB, `Save()`, or UTC day rollover (-41.2% wall time, -80.7% B/op); verified by `metrics_store_delta_test.go`, `cmd/zqk/app/metrics_flush_e2e_test.go`, and `docs/architecture/ADR_METRICS_STORE_DELTA_LOG.md`. |
-| F-PERF-005 | Reduce CLI startup imports and initialization | Intentionally deferred | Making startup initialization lazy and decoupling system and scheduler dependencies from `cmd/zqk/app` changes initialization order for every command. |
+| F-PERF-005 | Reduce CLI startup imports and initialization | Applied | Consolidated `cmd/zqk/app/root.go` into 1 minimal `init()` + lazy thread-safe `EnsureAppBootstrapped()` (`cmd/zqk/app/startup_bootstrap.go`), extracted sync `objects.InitializeKindMapperForProjectRoot`, and mode-gated async `PrewarmGlobalsForProjectRoot` via `ShouldPrewarmGlobals`; verified by `startup_bootstrap_test.go` and `docs/architecture/ADR_LAZY_CLI_STARTUP_AND_GATED_PREWARM.md`. |
 | F-PERF-006 | Index passive test sweep matching | Applied | `pkg/scheduler/handlers_passive_test_sweeper.go` indexes incomplete test cases by backlog item and criterion and collects matches from those indexes. |
 | F-PERF-007 | Optimize trigram candidate filtering | Applied | `pkg/search/trigram.go` intersects query trigram posting lists starting with the smallest list and keeps only candidates present in each subsequent list. |
 | F-PERF-008 | Reuse repository scans in vet hygiene checks | Applied | `pkg/vet/scan_cache.go` adds thread-safe `RepoScanCache` (`sync.Once` deduplication for `GoFiles`, `GitFiles`, `ReadFile`, and `ParseGoFile`) shared across all 13 hygiene check modules in `pkg/vet/runner.go` with bounded 256-file eviction (< 198 MB RSS); verified by `go test -race ./pkg/vet/...` and `docs/architecture/ADR_VET_SHARED_AST_SCAN_CACHE.md`. |
@@ -178,10 +178,10 @@ Dispositions:
 | ID | Recommendation | Disposition | Evidence |
 | --- | --- | --- | --- |
 | F-TST-007 | Replace permissive test binary stubs | Applied | `pkg/releasegate/goreleaser_cosign_test.go` replaces the blind exit-0 `fakeCosign` stub with `writeFailClosedFakeCosign` (validating `verify-blob` grammar, file presence, SHA-256 signature digest binding, OIDC issuer, and `--certificate-identity-regexp` against `TEST_COSIGN_CERT_IDENTITY`) and aligns `.github/workflows/release.yml` triggers with `scripts/install.sh`. `pkg/testservices/testservices_service_docker_test.go` fails closed with exit code 2 on unknown docker subcommands (`TestMockDockerEnvironment_UnknownSubcommandFailsClosed`). Documented in `docs/architecture/ADR_FAIL_CLOSED_TEST_STUBS.md`. |
-| F-TST-008 | Replace error-conditioned test skips with failures | Intentionally deferred | Test files contain 924 `t.Skip` calls. Converting error-conditioned skips requires reviewing each skip condition. |
+| F-TST-008 | Replace error-conditioned test skips with failures | Intentionally deferred | Test files contain 924 `t.Skip` calls. Wave 1 (`ADR_FAIL_CLOSED_TEST_SKIPS_WAVE1.md`): converted 33 error-conditioned skips (35 silent skips) to fail-closed `t.Fatalf` across `pkg/objects`, `pkg/operational`, `pkg/zqkcli`, and `pkg/skills/mutation`, guarded by `TestWave1ErrorConditionedSkipGuard` in `pkg/testkit/error_skip_guard_wave1_test.go`. |
 | F-TST-009 | Enforce coverage thresholds and test error checks | Applied | The coverage rollup in `.github/workflows/ci.yml` passes `-fail-below-threshold` with threshold 85. `.golangci.yml` no longer excludes `_test.go` from errcheck, and unchecked errors in test files are checked or explicitly handled. The `_test.go` exclusion for gosec remains because gosec reports credential fixtures and permission checks in tests; this recommendation asks for errcheck on test files. |
 | F-TST-010 | Remove tests for unused community code | Applied | Removed 87 unused prototype-only `*_test.go` files from `pkg/community` (144 -> 58 test files), preserving all 9 live production/guard unit test suites (including `TestCoverageRollup_AtomicWriteAndConstantTimeVerify` folded into `coverage_rollup_test.go` and the new `surface_inventory_test.go`) plus all 49 repository, release, docs, onboarding, and smoke invariant test files (including `model_federation_test.go`). Documented in `docs/architecture/ADR_COMMUNITY_PACKAGE_PRUNING_AND_QUARANTINE.md`. |
-| F-TST-011 | Replace sleep-based test synchronization | Intentionally deferred | Wave 1 (`ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE1.md`) reduced `time.Sleep` calls from 151 to 12 (-92.1%) across `pkg/goroutinelabels`, `pkg/shockwave`, `pkg/ambient`, `pkg/coordination`, `pkg/concurrency`, and `cmd/zqk/callback`, guarded by `TestWave1DeterministicSyncSleepBudget` in `pkg/testkit/sleep_budget_wave1_test.go`. Waves 2+ remain for `pkg/storage`, `pkg/scheduler`, and remaining packages. |
+| F-TST-011 | Replace sleep-based test synchronization | Intentionally deferred | Wave 1 (`ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE1.md`) cut `time.Sleep` `151 -> 12` (-92.1%) across `goroutinelabels`, `shockwave`, `ambient`, `coordination`, `concurrency`, and `cmd/zqk/callback` (`pkg/testkit/sleep_budget_wave1_test.go`). Wave 2 (`ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE2.md`) cut `time.Sleep` `122 -> 13` (-89.3%) across `pkg/storage`, `pkg/graph`, `pkg/runtime`, `pkg/orchestration`, and `pkg/liveness` (`pkg/storage/sleep_budget_wave2_test.go`) and eliminated `callbackWaiter` ordering races. Wave 3 remains for `pkg/scheduler` and remaining packages. |
 
 ## Inventory: F-UX
 

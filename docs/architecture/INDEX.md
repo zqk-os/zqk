@@ -34,7 +34,8 @@ Documents governing state transitions, provenance enforcement, and fail-closed v
 - **[Fail-Closed Error Propagation & Transaction Resilience](./FAIL_CLOSED_ERROR_PROPAGATION_AND_TRANSACTION_RESILIENCE.md)**: Fail-closed boundary guarantees across storage, networking, and validation boundaries.
 - **[Fail-Closed Panic Resilience](./FAIL_CLOSED_PANIC_RESILIENCE.md)**: Subprocess and thread isolation preventing daemon crashes and unhandled panic propagation.
 - **[Fail-Closed Test Binary Stubs & MCP PermissionCache Nil-Guard Hardening ADR](./ADR_FAIL_CLOSED_TEST_STUBS.md)**: Fail-closed `cosign` and `docker` test stub contracts (CEF `F-TST-007`), release workflow OIDC identity alignment, and explicit nil `specLoader` guards in `PermissionCache`.
-- **[Non-Test `//nolint` Justification Audit & `nolintlint` Enforcement Gate (`F-CQ-009`)](./ADR_NOLINT_EXPLANATION_GATE.md)**: Audits all 158 non-compliant non-test `//nolint` directives (31 dead/disabled removed, 127 justified; 157 -> 0 unjustified), enables `nolintlint` in `.golangci.yml`, and adds the `pkg/quality/nolint_audit_test.go` AST floor guard.
+- **[Fail-Closed Test Skips Wave 1 (`F-TST-008`)](./ADR_FAIL_CLOSED_TEST_SKIPS_WAVE1.md)**: Eliminates 33 error-conditioned `t.Skip`/`t.Skipf` calls across Wave 1 core kernel, operational, CLI, and skill-mutation tests, repairs masked `object create` lifecycle-origin fixtures, and enforces zero regressions via `pkg/testkit/error_skip_guard_wave1_test.go`.
+- **[Deterministic Test Synchronization Wave 2 ADR](./ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE2.md)**: Replaces 109 sleep-based synchronization calls (`122 -> 13`) across `pkg/storage`, `pkg/graph`, `pkg/runtime`, `pkg/orchestration`, and `pkg/liveness` with deterministic channels/tickers/barriers and enforces a fail-closed AST sleep budget guard (CEF `F-TST-011` Wave 2).
 
 ---
 
@@ -43,6 +44,7 @@ Documents governing the Cobra CLI command surface, taxonomy standards, builders,
 
 - **[CLI Command Taxonomy Standards](./CLI_COMMAND_TAXONOMY_STANDARDS.md)**: Canonical noun-verb command standards, grammar rules, YAML specification inventory, and regression guardrails.
 - **[Modular Decomposition of Oversized `cmd/zqk/` Source Files (`F-CQ-011`)](./ADR_OVERSIZED_CMD_FILE_DECOMPOSITION.md)**: Package-local decomposition of the six oversized `cmd/zqk/` source files under the 1,500-line budget and the `TestCmdFileLineBudget` regression guard.
+- **[Lazy CLI Startup Bootstrap & Mode-Gated Prewarm (`F-PERF-005`)](./ADR_LAZY_CLI_STARTUP_AND_GATED_PREWARM.md)**: Single minimal `init()`, explicit `sync.Once` `EnsureAppBootstrapped()` composition root, canonical 300 MiB memory limit, and mode-gated background prewarm.
 - **[Polyglot AST Code Search Architecture & Roadmap (`zqk grep`)](./POLYGLOT_AST_SEARCH_ROADMAP.md)**: In-process trigram and polyglot AST code search engine with strict token budgeting.
 - **[Orphan Verbs Retirement & Canonical Domain Mapping](./ORPHAN_VERBS_RETIREMENT_AND_CANONICAL_DOMAIN_MAPPING.md)**: Ergonomic root shortcuts (`zqk do`, `zqk inspect`, `zqk mutate`) mapped to canonical domain commands (`zqk workflow do`, `zqk object inspect`, etc.).
 - **[Acronym Vocabulary Scheme & Progressive Disclosure](./ACRONYM_VOCABULARY_SCHEME_AND_PROGRESSIVE_DISCLOSURE.md)**: Glossary scheme for technical acronyms (CAS, VDS, DoD, BLI, REQ, CRIT) and cognitive load management.
@@ -55,6 +57,7 @@ Documents governing the Cobra CLI command surface, taxonomy standards, builders,
 - **[Indexed QueryPlanner Physical Plans for `zqk query`](./ADR_ZPARQL_INDEXED_QUERY_PLANNER_CLI_CONTRACT.md)**: CLI MUST compile ZPARQL through IndexSeek/KindScan/pushdown plans with $O(K)$ and cycle/depth guards (see [SPEC-ZPARQL-QUERY-PLANNER](../specs/SPEC-ZPARQL-QUERY-PLANNER.md), [SPEC-ZPARQL-INDEXED-QUERY-PLANNER](../specs/SPEC-ZPARQL-INDEXED-QUERY-PLANNER.md), [CLI Query Guide](../guides/CLI_QUERY_SUBSYSTEM_GUIDE.md)).
 - **[ZPARQL WHERE Comparisons with Bound Variables and Properties](./ZPARQL_WHERE_VARIABLE_COMPARISON.md)**: `WHERE` comparisons accept a bound variable or property on the right-hand side, and unbound right-hand variables fail closed (see [grammar specification](../specs/SPEC-ZPARQL-GRAPH-TRAVERSAL-GRAMMAR.md)).
 - **[Append-Only Delta Log for CLI Command Metrics Store ADR](./ADR_METRICS_STORE_DELTA_LOG.md)**: Sibling JSONL delta log (`.deltas.jsonl`), bounded automatic compaction (64 records / 64 KiB), cross-process locking, copy-on-write reads, and crash-resilient replay for `pkg/cli.FileMetricsStore` (`F-PERF-004`).
+- **[Non-Test `//nolint` Justification Audit & `nolintlint` Enforcement Gate (`F-CQ-009`)](./ADR_NOLINT_EXPLANATION_GATE.md)**: Audits all 158 non-compliant non-test `//nolint` directives (31 dead/disabled removed, 127 justified; 157 -> 0 unjustified), enables `nolintlint` in `.golangci.yml`, and adds the `pkg/quality/nolint_audit_test.go` AST floor guard.
 
 ---
 

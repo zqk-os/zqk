@@ -63,6 +63,7 @@ func runWithIsolatedAppTestEnv(m *testing.M) int {
 		}
 	}
 
+	EnsureAppBootstrapped()
 	return m.Run()
 }
 

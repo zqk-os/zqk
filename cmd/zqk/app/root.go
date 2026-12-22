@@ -15,8 +15,6 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/cmd/zqk/object"
-	"github.com/zqk-os/zqk/cmd/zqk/system"
-	"github.com/zqk-os/zqk/cmd/zqk/utility"
 	_ "github.com/zqk-os/zqk/pkg/mcp"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -28,10 +26,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 	clitool "github.com/zqk-os/zqk/pkg/cli"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
-	clicontext "github.com/zqk-os/zqk/pkg/cliapp/context"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/coordination"
-	"github.com/zqk-os/zqk/pkg/daemon/overseer"
 	"github.com/zqk-os/zqk/pkg/diagnostics"
 	"github.com/zqk-os/zqk/pkg/dispatch"
 	"github.com/zqk-os/zqk/pkg/entitlements"
@@ -42,15 +37,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/handslapper"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/logging"
-	"github.com/zqk-os/zqk/pkg/maintenance"
-	"github.com/zqk-os/zqk/pkg/migration/detector"
-	"github.com/zqk-os/zqk/pkg/nodesovereignty"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
-	"github.com/zqk-os/zqk/pkg/primaryorch"
-	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
-	_ "github.com/zqk-os/zqk/pkg/specbuilder/bldr_v2"
-	"github.com/zqk-os/zqk/pkg/specbuilder/builders"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	"github.com/zqk-os/zqk/pkg/when"
@@ -58,21 +46,6 @@ import (
 )
 
 const EmptyValue = ""
-
-// projectConfigBootstrapYAML matches a subset of config/zqk.yaml read during init for branding.
-// Struct tags carry YAML keys so we avoid map index literals that collide with object kind names in drift scans.
-type projectConfigBootstrapYAML struct {
-	Brand           *brandConfigBootstrapYAML `yaml:"brand,omitempty"`
-	ExecutableName  string                    `yaml:"executable_name,omitempty"`
-	ProductName     string                    `yaml:"product_name,omitempty"`
-	NamespacePrefix string                    `yaml:"namespace_prefix,omitempty"`
-}
-
-type brandConfigBootstrapYAML struct {
-	ExecutableName  string `yaml:"executable_name,omitempty"`
-	ProductName     string `yaml:"product_name,omitempty"`
-	NamespacePrefix string `yaml:"namespace_prefix,omitempty"`
-}
 
 // Version information - set at build time via ldflags
 var (
@@ -175,6 +148,7 @@ var rootCmdMu sync.Mutex
 var registerCommandsOnce sync.Once
 
 func ensureCommandsRegistered() {
+	EnsureAppBootstrapped()
 	rootCmdMu.Lock()
 	defer rootCmdMu.Unlock()
 	ensureCommandsRegisteredLocked()
@@ -205,249 +179,16 @@ func ensureCommandsRegisteredLocked() {
 // NOTE: This returns the global rootCmd instance; tests should be careful
 // about cross-test mutation of flags and subcommands.
 func NewRootCommand() *cobra.Command {
+	EnsureAppBootstrapped()
 	// Inject entitlement checker to cli
 	clitool.CheckEntitlementFunc = entitlements.CheckEntitlementBundle
 	ensureCommandsRegistered()
 	return rootCmd
 }
 
-func init() {
-	// Build help for root command
-	helpBuilder := clitool.NewHelpBuilder().
-		WithShort("ZQK - Zen Quantum Kernel for AI + human hybrid teams").
-		WithDescriptionLines(
-			"ZQK (Zen Quantum Kernel) is an operating system for AI + human hybrid teams, built on a",
-			"distributed knowledge kernel architecture. It standardizes project goals,",
-			"documentation, automation, and workflow orchestration so multiple agents can",
-			"collaborate safely without losing context.",
-		).
-		AddSection("Command surfaces",
-			// Stranger/community default omits pack ontology shortcuts (pplan / agent orchestrate);
-			// studio pack opt-in via ZQK_ENABLE_STUDIO_PACK_TOOLS. TRACK: stranger-cli-surface (open-core)
-			"Everyday (orientation): workflow whats-next, object, system, auth.\n"+paths.RewriteCanonicalCLIInvocations("Draft objects: zqk object template <kind> (canonical). Use 'zqk new' to mint drafts — see 'zqk new --help'.\n")+paths.RewriteCanonicalCLIInvocations("Health: zqk system check (warm cache; repeat runs should be fast). Scheduler + integrations below.\n")+
-				"Privileged / developer: keystore (and zqk-admin for admin-only commands); use only when documented for your role.\n"+
-				"The zqk-admin binary (cmd/zqk-admin) shares this same command tree and bootstrap as zqk.\n"+
-				"See docs/onboarding/COMMUNITY_FIRST_RUN.md and docs/onboarding/AI_AGENT_ONBOARDING.md (CLI command surfaces).",
-		).
-		AddSection("Documentation (Divio Index)", "Tutorials: docs/onboarding/COMMUNITY_FIRST_RUN.md, docs/tutorials/INTERACTIVE_OBJECT_INSPECTION_TUTORIAL.md\nHow-To: docs/howto/INSPECT_AND_VALIDATE_OBJECTS.md, docs/howto/SCHEDULER_AND_MAINTENANCE.md\nReference: docs/INDEX.md, docs/architecture/INDEX.md\nExplanation: docs/explanation/README.md, docs/architecture/README.md").WithAutoDiscoverSubcommands(true)
-	helpBuilder.ApplyToCommand(rootCmd)
-
-	// Wire synonym resolver and cache handler when storage is first created (on demand by object commands).
-	// Warm synonym and kind mapper caches so first List does not pay full init (see CPU_PROFILE_OBJECT_LIST_ANALYSIS.md).
-	cli.OnStorageCreated = func(provider storage.ObjectStorageProvider) {
-		resolver := objects.GetGlobalSynonymResolver()
-		if resolver != nil {
-			resolver.SetSynonymLoader(storage.NewStorageSynonymLoader(provider))
-			_ = resolver.Initialize() // load synonyms once so GetCanonicalKind/GetDirectoryFromKind are fast
-		}
-		if fileStorage, ok := provider.(*storage.FileObjectStorage); ok && fileStorage != nil {
-			if projectRoot := fileStorage.GetProjectRoot(); projectRoot != EmptyValue {
-				objects.PrewarmGlobalsForProjectRoot(projectRoot)
-			}
-			// Eager-init bucket strategy registry so first Create does not pay (OBJECT_OPERATIONS_PERFORMANCE.md)
-			fileStorage.EnsureBucketStrategyRegistryReady(context.Background()) // Background: global eager-init on startup // Background: request-or-shutdown derived
-		}
-	} // End of OnStorageCreated
-
-	storage.SetCacheOperationHandler(func(cacheCtx *pkgctx.CacheContext) error {
-		projectRoot := cli.ResolveProjectRoot(".")
-		var err error
-		switch cacheCtx.Operation {
-		case pkgctx.CacheOperationUpdate:
-			err = system.UpdateObjectIDCache(cacheCtx.NewID, cacheCtx.Kind, cacheCtx.FilePath)
-			if err == nil {
-				storage.InvalidateListCacheForKind(cacheCtx.Kind)
-				storage.ClearObjectIDCachePending(projectRoot, cacheCtx.NewID)
-			}
-			system.InvalidateValidationCacheForCacheContext(projectRoot, cacheCtx)
-			return err
-		case pkgctx.CacheOperationInvalidate:
-			system.InvalidateObjectIDCache(cacheCtx.OldID)
-			storage.InvalidateListCache()
-			storage.ClearObjectIDCachePending(projectRoot, cacheCtx.OldID)
-			system.InvalidateValidationCacheForCacheContext(projectRoot, cacheCtx)
-			return nil
-		case pkgctx.CacheOperationInvalidateAndUpdate:
-			system.InvalidateObjectIDCache(cacheCtx.OldID)
-			storage.ClearObjectIDCachePending(projectRoot, cacheCtx.OldID)
-			err = system.UpdateObjectIDCache(cacheCtx.NewID, cacheCtx.Kind, cacheCtx.FilePath)
-			if err == nil {
-				storage.InvalidateListCacheForKind(cacheCtx.Kind)
-				storage.ClearObjectIDCachePending(projectRoot, cacheCtx.NewID)
-			}
-			system.InvalidateValidationCacheForCacheContext(projectRoot, cacheCtx)
-			return err
-		default:
-			return nil
-		}
-	})
-
-	// Set change notification handler (core-backlog)
-	// Batch validation triggers and flush by size or time so SCH-val runs once per batch (see validation_trigger_batch.go).
-	// No new scheduler_job is created—avoids recursion and one-off job proliferation (see BLI reusable validation job).
-	storage.SetChangeNotificationHandler(func(ctx context.Context, operation, kind, id string, objectData map[string]any) error {
-		if operation != storage.OpCreate && operation != storage.OpUpdate && operation != storage.OpDelete {
-			return nil
-		}
-		projectRoot := cli.ResolveProjectRoot(".")
-		if projectRoot == EmptyValue {
-			return nil
-		}
-		AddValidationTrigger(projectRoot, kind, id, operation)
-
-		// Dynamic Callback / Wake Signal for Deadlines
-		if deadlineStr, ok := objectData[objects.FieldKeyDeadline].(string); ok && deadlineStr != "" && operation != storage.OpDelete {
-			goroutinelabels.NewGoroutine("schedule_deadline_wake_signal", "schedule deadline wake signal dynamically via hourglass").
-				StartSimple(func() {
-					system.ScheduleDeadlineWakeSignal(context.Background(), projectRoot, kind, id, deadlineStr) // Background: async event wake signal outlives request // Background: request-or-shutdown derived
-				})
-		}
-
-		// Run a narrow TRIGGER/FANOUT cascade so delete operations keep caches
-		// (object-id-cache, list cache, validation cache) in sync with storage,
-		// including background deletes/compactions that do not pass CacheContext.
-		system.CascadeOnObjectChange(ctx, projectRoot, operation, kind, id, zqkenv.SessionID().Get())
-
-		// Shockwave linkage emission on update/create so accumulators update in-memory graphs immediately:
-		if (operation == storage.OpUpdate || operation == storage.OpCreate) && projectRoot != EmptyValue && objectData != nil {
-			emitReferenceShockwaves(projectRoot, kind, id, objectData)
-		}
-		return nil
-	})
-
-	// Register dependency propagation subscriber so coordinator delivers lifecycle.dependency_ref events
-	lifecycle.RegisterDependencyPropagationWithCoordinator(cli.GetObjectStorageForProjectRoot)
-	// Lifecycle hook: append to lifecycle event WAL (for listener), dependency propagation, priority-plan complete updater, and scheduler jobs.
-	storage.SetLifecycleHookHandler(func(ctx context.Context, kind, fromState, toState string, objectData map[string]any) error {
-		projectRoot := pkgctx.GetLifecycleProjectRoot(ctx)
-
-		// Attentiveness: wake host/project primary orchestrator when a plan-scoped
-		// backlog_item enters error (best-effort; never blocks the transition).
-		if fromState != toState && projectRoot != EmptyValue {
-			primaryorch.MaybeWakeOnPlanBacklogError(ctx, projectRoot, kind, fromState, toState, objectData)
-		}
-
-		// Append status transition so lifecycle listener can accumulate and trigger gated transitions
-		if id, _ := objectData[objects.FieldKeyID].(string); id != EmptyValue {
-			lifecycle.AppendStatusTransition(projectRoot, kind, id, fromState, toState)
-		}
-		// One-hop status listeners: outbound refs on the catalyst are stubs.
-		// status_reactive kinds interpret the event; a self-update is a new catalyst.
-		if id, _ := objectData[objects.FieldKeyID].(string); id != EmptyValue && projectRoot != EmptyValue {
-			// Keep propagation inside the transition's consistency boundary. Short-lived CLI
-			// processes can exit before detached work applies the parent lifecycle edge.
-			p, ok := cli.GetObjectStorageForProjectRoot(projectRoot)
-			if ok && p != nil {
-				lifecycle.ApplyDependencyRefEvents(ctx, logging.NewEventLogger(ctx), p, projectRoot, kind, id, fromState, toState, objectData)
-			}
-		}
-		// When a backlog_item completes: last-child hop runs in ApplyDependencyRefEvents
-		// above. TryEmit only appends criterion when remaining_open_count is already 0.
-		if kind == objects.KindBacklogItem && toState == "complete" && projectRoot != EmptyValue {
-			if planRef, _ := objectData[objects.FieldKeyPriorityPlanRef].(string); planRef != EmptyValue {
-				lifecycle.TryEmitRemainingOpenDrained(ctx, projectRoot, planRef, cli.GetObjectStorageForProjectRoot)
-			}
-			milRefs := make([]string, 0)
-			milRef, _ := objectData[objects.FieldKeyMilestoneRef].(string)
-			if milRef != "" {
-				milRefs = append(milRefs, milRef)
-			}
-			if milRefsRaw, ok := objectData[objects.FieldKeyMilestoneRefs]; ok {
-				for _, milID := range lifecycle.StringRefsFromAny(milRefsRaw) {
-					if milID != "" && milID != milRef {
-						milRefs = append(milRefs, milID)
-					}
-				}
-			}
-			for _, milID := range milRefs {
-				lifecycle.TryEmitAllBacklogItemsCompleteForMilestone(ctx, projectRoot, milID, cli.GetObjectStorageForProjectRoot)
-				lifecycle.TryEmitRemainingOpenDrained(ctx, projectRoot, milID, cli.GetObjectStorageForProjectRoot)
-			}
-		}
-		// When a criterion reaches a satisfied status, milestones, backlog items, and requirements that reference it may become completable.
-		if kind == objects.KindCriteria && projectRoot != EmptyValue && lifecycle.CriterionStatusMeetsMilestoneGateForMilestone(toState) {
-			if critID, _ := objectData[objects.FieldKeyID].(string); critID != EmptyValue {
-				lifecycle.TryEmitForMilestonesContainingCriterion(ctx, projectRoot, critID, cli.GetObjectStorageForProjectRoot)
-				lifecycle.TryEmitForBacklogItemsContainingCriterion(ctx, projectRoot, critID, cli.GetObjectStorageForProjectRoot)
-				lifecycle.TryEmitForRequirementsContainingCriterion(ctx, projectRoot, critID, cli.GetObjectStorageForProjectRoot)
-				if toState == "complete" {
-					lifecycle.TryEmitForTestCasesContainingCriterion(ctx, projectRoot, critID, cli.GetObjectStorageForProjectRoot)
-				}
-			}
-		}
-		// When a test case completes, referenced requirements may become completable.
-		if kind == objects.KindTestCase && toState == "complete" && projectRoot != EmptyValue {
-			for _, reqID := range lifecycle.StringRefsFromAny(objectData[objects.FieldKeyRequirementRefs]) {
-				lifecycle.TryEmitAllCriteriaCompleteForRequirement(ctx, projectRoot, reqID, cli.GetObjectStorageForProjectRoot)
-			}
-		}
-		if kind == objects.KindPriorityPlan && toState == "complete" && projectRoot != EmptyValue {
-			object.RunPriorityPlanCompleteUpdater(ctx, projectRoot)
-		}
-		// When priority_plan activates: trigger execution lock
-		if kind == objects.KindPriorityPlan && toState == objects.ObjectStatusActive && projectRoot != EmptyValue {
-			if planID, _ := objectData[objects.FieldKeyID].(string); planID != EmptyValue {
-				if p, ok := cli.GetObjectStorageForProjectRoot(projectRoot); ok && p != nil {
-					_ = lifecycle.MaybeExecutionLockPlan(ctx, logging.NewEventLogger(ctx), p, projectRoot, planID)
-				}
-			}
-		}
-		// Immediate branch/worktree cleanup when a task or backlog item completes or reaches a terminal/error state.
-		if (kind == objects.KindAgentTask || kind == objects.KindBacklogItem) && projectRoot != EmptyValue {
-			isTerminal := objects.GetGlobalStatusChecker().IsTerminal(kind, toState)
-			if isTerminal {
-				if id, _ := objectData[objects.FieldKeyID].(string); id != EmptyValue {
-					goroutinelabels.NewGoroutine("immediate_worktree_cleanup", "clean up worktree and branch for completed/terminal item").
-						StartSimple(func() {
-							svc := maintenance.NewGitMaintenanceService(projectRoot)
-							_ = svc.CleanupWorktreeAndBranchForID(ctx, id)
-						})
-				}
-			}
-		}
-		if sched := schedulerpkg.GetGlobalScheduler(); sched != nil {
-			_ = sched.TriggerJobByLifecycle(ctx, kind, fromState, toState, objectData) //nolint:errcheck // best-effort
-		} else {
-			// Offline queuing for lifecycle events when scheduler is down
-			q := schedulerpkg.NewJobTriggerQueue(projectRoot)
-			if q != nil {
-				_ = q.EnqueueLifecycleTrigger(kind, fromState, toState, objectData)
-			}
-		}
-		return nil
-	})
-
-	// Notify coordinator when persisted current root is set (zqk use) so subscribers can react.
-	clicontext.OnCurrentRootSet = func(workspaceRoot, newProjectRoot, previousProjectRoot string) {
-		// Intentional hop: stamp feed + state so CAP/mutate can see the switch (node sovereignty).
-		_ = nodesovereignty.RecordHop(previousProjectRoot, newProjectRoot, "zqk_use", "cli")
-		coord := coordination.GetCoordinator()
-		if coord == nil {
-			return
-		}
-		eventCtx := coordination.NewEventContext("current_root_set", coordination.OperationTypeProjectRootChanged, "complete").
-			WithChannels(false, false, false, true). // Operational only; no audit/logging from use command
-			WithEventData(&coordination.EventData{
-				LoggingFields: []coordination.LoggingField{
-					{Key: "workspace_root", Value: workspaceRoot},
-					{Key: "new_project_root", Value: newProjectRoot},
-					{Key: "previous_project_root", Value: previousProjectRoot},
-				},
-				AuditMetadata: map[string]any{
-					"workspace_root":        workspaceRoot,
-					"new_project_root":      newProjectRoot,
-					"previous_project_root": previousProjectRoot,
-				},
-			})
-		goroutinelabels.NewGoroutine("project_root_changed_emit", "emitting project_root_changed to coordinator").
-			StartSimple(func() {
-				_ = coord.Emit(pkgctx.NewSystemContext(), eventCtx) //nolint:errcheck // best-effort
-			})
-	}
-}
-
 // Execute adds all child commands to the root command and sets flags appropriately.
 func Execute() {
+	EnsureAppBootstrapped()
 	// If invoked directly as zgrep (binary name or symlink), prepend 'grep' command
 	if len(os.Args) > 0 && filepath.Base(os.Args[0]) == "zgrep" {
 		os.Args = append([]string{os.Args[0], "grep"}, os.Args[1:]...)
@@ -689,127 +430,6 @@ func isInformationalCommandError(err error) bool {
 		strings.Contains(msg, "unknown command") ||
 		strings.Contains(msg, "unknown flag") ||
 		strings.Contains(msg, "flag provided but not defined")
-}
-
-func init() {
-	// Initialize brand/executable name early so help text and examples constructed during init
-	// can use the configured executable name.
-	//
-	// Priority:
-	// 1) brand.executable_name in config/zqk.yaml if project root is discoverable
-	// 2) actual executable name (os.Args[0])
-	// 3) default ("zqk")
-	execName := "zqk"
-	if len(os.Args) > 0 && os.Args[0] != EmptyValue {
-		execName = filepath.Base(os.Args[0])
-	}
-	projectRoot := cli.ResolveProjectRoot(".")
-	namespacePrefix := strings.ToLower(execName)
-	if projectRoot != EmptyValue {
-		for _, configPath := range paths.ProjectYAMLConfigPaths(projectRoot) {
-			if data, err := fileutil.ReadFile(configPath); err == nil {
-				var cfg projectConfigBootstrapYAML
-				if err := yaml.Unmarshal(data, &cfg); err == nil {
-					if b := cfg.Brand; b != nil {
-						if b.ExecutableName != EmptyValue {
-							execName = b.ExecutableName
-						}
-						if b.ProductName != EmptyValue {
-							brand.SetProductName(b.ProductName)
-						}
-						if b.NamespacePrefix != EmptyValue {
-							namespacePrefix = b.NamespacePrefix
-						}
-					}
-					// Also support top-level keys for backward compatibility.
-					if cfg.ExecutableName != EmptyValue {
-						execName = cfg.ExecutableName
-					}
-					if cfg.ProductName != EmptyValue {
-						brand.SetProductName(cfg.ProductName)
-					}
-					if cfg.NamespacePrefix != EmptyValue {
-						namespacePrefix = cfg.NamespacePrefix
-					}
-				}
-			}
-		}
-	}
-
-	brand.SetExecutableName(execName)
-	namespacePrefix = brand.ProductNamespacePrefix(namespacePrefix)
-	brand.SetNamespacePrefix(namespacePrefix)
-	paths.CLICommandName = execName
-	paths.SetNamespacePrefix(namespacePrefix)
-	rootCmd.Use = execName
-
-	// Resolve version string consistently between `zqk version` and `daemon recycle` (overseer.BuildVersion).
-	resolvedVersion := strings.TrimSpace(version)
-	if resolvedVersion == "" || resolvedVersion == "dev" {
-		if bv := overseer.BuildVersion(); bv != "" {
-			resolvedVersion = bv
-		}
-	} else {
-		overseer.SetBuildVersion(resolvedVersion)
-	}
-	if resolvedVersion != "" {
-		version = resolvedVersion
-		rootCmd.Version = resolvedVersion
-	}
-
-	// Set CLI version for compatibility checking
-	// This allows the migration detector to verify CLI version compatibility
-	detector.GetCLIVersion = func() string {
-		return version
-	}
-
-	// Set version template (matches utility version command format)
-	rootCmd.SetVersionTemplate(fmt.Sprintf("Executable: %s\nVersion: %s\nBuild datetime: %s\nCommit hash: %s\n", brand.ExecutableName(), version, buildDate, gitCommit))
-
-	// Add context flag for context profiles (e.g., --context ai-agent)
-	rootCmd.PersistentFlags().String("context", "", "Context profile (ai-agent, human, debug). Profiles set default output format and behavior.")
-
-	// Add format flag as persistent so it's available on all commands
-	// Format can also be inferred from --context profile (e.g., ai-agent -> json)
-	rootCmd.PersistentFlags().StringP("format", "f", "", "Output format (json, yaml, table, json-rpc, stream). If not set, inferred from --context profile.")
-
-	// Add timeout flag as persistent so it's available on all commands
-	// Timeout can be overridden per-command for long-running operations
-	rootCmd.PersistentFlags().Duration("timeout", 0, "Timeout for command execution (0 = auto-calculate based on command type and metrics)")
-
-	// Hidden flag for integration tests to allow targeted teardowns
-	rootCmd.PersistentFlags().String("test-id", "", "Test ID to embed in the process name (for integration tests only)")
-	_ = rootCmd.PersistentFlags().MarkHidden("test-id")
-
-	// CPU and goroutine profiles for performance/hang analysis (inherited globally by hot-path commands).
-	// POL-CODE-015: keep developer instrumentation off Global Flags help.
-	rootCmd.PersistentFlags().String("cpuprofile", "", "Write CPU profile to file")
-	_ = rootCmd.PersistentFlags().MarkHidden("cpuprofile")
-	rootCmd.PersistentFlags().String("cpu-profile", "", "Write CPU profile to file (alias for --cpuprofile)")
-	_ = rootCmd.PersistentFlags().MarkHidden("cpu-profile")
-	rootCmd.PersistentFlags().String("goroutine-profile", "", "Write goroutine profile to file (for hang/deadlock analysis)")
-	_ = rootCmd.PersistentFlags().MarkHidden("goroutine-profile")
-	rootCmd.PersistentFlags().String("goroutines-profile", "", "Write goroutine profile to file (alias for --goroutine-profile)")
-	_ = rootCmd.PersistentFlags().MarkHidden("goroutines-profile")
-
-	// Set version info for utility commands
-	utility.SetVersionInfo(version, buildDate, gitCommit)
-
-	// Initialize default format handlers
-	// This registers table, json, yaml, json-rpc, and stream format handlers
-	cli.InitializeDefaultHandlers()
-
-	// Initialize builder registry on global spec loader for version-aware loading
-	// This enables loading specs by version (e.g., ledger v1.0.0 vs v2.0.0)
-	builders.InitializeGlobalSpecLoader()
-
-	// Command registration (including dynamic kind subcommands) is deferred to ensureCommandsRegistered()
-	// so tests can set ZQK_TEST_ROOT before NewRootCommand() and get correct kind routing.
-
-	// Set up context loading for all commands
-	rootCmd.PersistentPreRunE = rootPersistentPreRunE
-
-	rootCmd.PersistentPostRunE = rootPersistentPostRunE
 }
 
 // rootPreRunInitFileLogging configures global file logging from profile/config (extracted to reduce gocyclo in rootPersistentPreRunE).

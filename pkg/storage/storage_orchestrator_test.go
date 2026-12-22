@@ -3,8 +3,8 @@ package storage_test
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"testing"
-	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -123,7 +123,7 @@ func TestStorageOrchestrator_ConcurrentOperations(t *testing.T) {
 			func(opNum int) {
 				operationID := fmt.Sprintf("op-%d", opNum)
 				orchestrator.RegisterOperation(backendName, objectID, operationID)
-				time.Sleep(10 * time.Millisecond)
+				runtime.Gosched()
 				_ = orchestrator.CompleteOperation(backendName, objectID, operationID) //nolint:errcheck // Test cleanup - errors are acceptable
 				done <- true
 			}(i)
