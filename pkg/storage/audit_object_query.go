@@ -119,7 +119,7 @@ func (s *AuditAggregationService) deleter() audit.BulkDeleter {
 }
 
 func (c *AuditMetricsCollector) metrics() audit.MetricStore {
-	return auditStore{c.storage}
+	return auditStore{c.getStorage()}
 }
 
 var (
