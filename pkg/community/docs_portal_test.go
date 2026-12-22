@@ -219,8 +219,19 @@ func TestDocsPortal_BrokenLinkDetection_NegativeBoundary(t *testing.T) {
 	root := communityCheckoutRoot(t)
 	checkScript := filepath.Join(root, "scripts", "open-core", "check-doc-links.sh")
 
-	// Create a temporary dummy doc file under docs/ with a broken link
-	testDocPath := filepath.Join(root, "docs", "TMP_SENTINEL_NEGATIVE_TEST.md")
+	// Copy the tracked repository content into an isolated temporary directory so
+	// the sentinel document never appears in the live checkout. Concurrent tests
+	// in other packages, such as pkg/docman, discover and read the live docs directory.
+	isolatedRoot := t.TempDir()
+	copyCmd := testkit.ManagedCommand(t, t.Context(), "bash", "-c",
+		`git -C "$1" archive --format=tar HEAD | tar -C "$2" -xf -`,
+		"copy-docs-fixture", root, isolatedRoot)
+	if out, err := copyCmd.CombinedOutput(); err != nil {
+		t.Fatalf("failed to copy repository into isolated directory: %v, output: %s", err, string(out))
+	}
+
+	// Create a temporary dummy doc file under the isolated docs/ with a broken link
+	testDocPath := filepath.Join(isolatedRoot, "docs", "TMP_SENTINEL_NEGATIVE_TEST.md")
 	defer func() {
 		_ = fileutil.Remove(testDocPath)
 	}()
@@ -231,7 +242,7 @@ func TestDocsPortal_BrokenLinkDetection_NegativeBoundary(t *testing.T) {
 	}
 
 	cmd := testkit.ManagedCommand(t, t.Context(), "bash", checkScript)
-	cmd.Dir = root
+	cmd.Dir = isolatedRoot
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		t.Fatalf("expected check-doc-links.sh to fail on broken link, but exited 0. Output:\n%s", string(out))
