@@ -1052,11 +1052,16 @@ func (c *ObjectIDCache) BuildCache(buildCtx stdcontext.Context, projectRoot stri
 	process.TouchMeaningfulActivity()
 
 	// Warm CAS indexes from the cache we just built. When caller passed storageForWarm it's warmed once in EnsureObjectIDCacheReady after Load().
+	// Shut down storage created for warming only after the reverse-reference index is saved below.
+	// In test binaries that shutdown marks the project root unbound, and a save after it would
+	// leave the stale reverse-reference-index.json, including stale orphans, on disk.
+	shutdownWarmStorage := func() {}
 	storageForWarm := c.getWarmStorageForBuild()
 	if storageForWarm == nil {
 		c.notifyCacheProgress("warming", "Warming CAS indexes...")
-		warmCASIndexesFromCache(buildCtx, projectRoot, c, nil, 0)
+		shutdownWarmStorage = warmCASIndexesFromCacheUntilShutdown(buildCtx, projectRoot, c, nil, 0)
 	}
+	defer shutdownWarmStorage()
 
 	// Verify cache was populated after rebuild
 	var entryCount int
