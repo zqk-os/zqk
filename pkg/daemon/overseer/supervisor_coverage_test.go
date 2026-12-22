@@ -371,26 +371,42 @@ func TestIPCServerAndClient_ErrorBranchesAndDefaultShutdown(t *testing.T) {
 	require.NoError(t, paths.EnsureUnixSocketDir(eofSock))
 	ln, err := net.Listen("unix", eofSock)
 	require.NoError(t, err)
+	peerDone := acceptAndCloseAfterRequestLine(t, ln)
 	defer func() {
 		if closeErr := ln.Close(); closeErr != nil {
 			t.Logf("close eof listener: %v", closeErr)
 		}
+		<-peerDone
 		if rmErr := fileutil.Remove(eofSock); rmErr != nil && !fileutil.IsNotExist(rmErr) {
 			t.Logf("remove eof sock: %v", rmErr)
 		}
 	}()
-	goroutinelabels.NewGoroutine("test_ipc_eof_peer", "accept and immediately close unix connection").
-		StartSimple(func() {
-			conn, accErr := ln.Accept()
-			if accErr == nil {
-				if closeErr := conn.Close(); closeErr != nil {
-					t.Logf("close accepted conn: %v", closeErr)
-				}
-			}
-		})
 	_, err = NewIPCClient(eofSock).Send(context.Background(), IPCRequest{Action: "status"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "decode response")
+}
+
+func acceptAndCloseAfterRequestLine(t *testing.T, ln net.Listener) <-chan struct{} {
+	t.Helper()
+	done := make(chan struct{})
+	goroutinelabels.NewGoroutine("test_ipc_eof_peer", "read request line and close unix connection").
+		StartSimple(func() {
+			defer close(done)
+			conn, accErr := ln.Accept()
+			if accErr != nil {
+				return
+			}
+			if dlErr := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); dlErr != nil {
+				t.Logf("set read deadline on accepted conn: %v", dlErr)
+			}
+			if _, readErr := bufio.NewReader(conn).ReadBytes('\n'); readErr != nil {
+				t.Logf("read request line on accepted conn: %v", readErr)
+			}
+			if closeErr := conn.Close(); closeErr != nil {
+				t.Logf("close accepted conn: %v", closeErr)
+			}
+		})
+	return done
 }
 
 func TestRegistryAndHostService_ErrorAndEdgeBranches(t *testing.T) {
