@@ -27,6 +27,7 @@ Documents governing state transitions, provenance enforcement, and fail-closed v
 - **[CEF Hardening Program ADR](./ADR_CEF_HARDENING_PROGRAM.md)**: Post-truth-map hardening runway and Diamond Scale baseline intake for CEF v0.1.0.
 - **[CEF v0.2.0 Diamond Scale Scorecard ADR](./ADR_CEF_V020_DIAMOND_SCALE_SCORECARD.md)**: Publication contract for the post-hardening CEF v0.2.0 scorecard and baseline delta (see [quality report](../quality/CEF_V020_DIAMOND_SCALE_SCORECARD.md)).
 - **[Shared Repository & Go AST Scan Cache for `zqk-vet` (`F-PERF-008`)](./ADR_VET_SHARED_AST_SCAN_CACHE.md)**: Thread-safe `RepoScanCache` singleflight deduplication, 256-file bounded-memory chunk eviction under the 300 MiB soft limit, and backward-compatible `pkg/vet` hygiene checks.
+- **[Merge-Aware Gate 0b (`POL-WORKFLOW-003`) & Signature-Aware QA AST Auditor](./ADR_TOOLING_GATE0B_AND_QA_AST_AUDITOR.md)**: Worktree-safe `MERGE_HEAD` ancestry exemption for trunk-sync merges, signature-aware fail-closed `ASTAuditor.auditSwallowedErrors`, and typed `resolvedScanPath` return values in `pkg/vet`.
 - **[Fail-Closed Error Propagation](./FAIL_CLOSED_ERROR_PROPAGATION.md)**: Core error handling and propagation strategy.
 - **[Fail-Closed Error Propagation & Transaction Resilience](./FAIL_CLOSED_ERROR_PROPAGATION_AND_TRANSACTION_RESILIENCE.md)**: Fail-closed boundary guarantees across storage, networking, and validation boundaries.
 - **[Fail-Closed Panic Resilience](./FAIL_CLOSED_PANIC_RESILIENCE.md)**: Subprocess and thread isolation preventing daemon crashes and unhandled panic propagation.
@@ -49,6 +50,7 @@ Documents governing the Cobra CLI command surface, taxonomy standards, builders,
 - **[ZPARQL Literal Projections](./ZPARQL_LITERAL_PROJECTIONS.md)**: `RETURN` projects string, number, boolean, and null literals, and malformed literal projections fail closed (see [SPEC](../specs/SPEC-ZPARQL-GRAPH-TRAVERSAL-GRAMMAR.md)).
 - **[Indexed QueryPlanner Physical Plans for `zqk query`](./ADR_ZPARQL_INDEXED_QUERY_PLANNER_CLI_CONTRACT.md)**: CLI MUST compile ZPARQL through IndexSeek/KindScan/pushdown plans with $O(K)$ and cycle/depth guards (see [SPEC-ZPARQL-QUERY-PLANNER](../specs/SPEC-ZPARQL-QUERY-PLANNER.md), [SPEC-ZPARQL-INDEXED-QUERY-PLANNER](../specs/SPEC-ZPARQL-INDEXED-QUERY-PLANNER.md), [CLI Query Guide](../guides/CLI_QUERY_SUBSYSTEM_GUIDE.md)).
 - **[ZPARQL WHERE Comparisons with Bound Variables and Properties](./ZPARQL_WHERE_VARIABLE_COMPARISON.md)**: `WHERE` comparisons accept a bound variable or property on the right-hand side, and unbound right-hand variables fail closed (see [grammar specification](../specs/SPEC-ZPARQL-GRAPH-TRAVERSAL-GRAMMAR.md)).
+- **[Append-Only Delta Log for CLI Command Metrics Store ADR](./ADR_METRICS_STORE_DELTA_LOG.md)**: Sibling JSONL delta log (`.deltas.jsonl`), bounded automatic compaction (64 records / 64 KiB), cross-process locking, copy-on-write reads, and crash-resilient replay for `pkg/cli.FileMetricsStore` (`F-PERF-004`).
 
 ---
 
@@ -84,6 +86,7 @@ Documents governing multi-agent coordination, bounded domain packages, and exten
 - **[Adaptive Agent Disambiguation](./ADAPTIVE_AGENT_DISAMBIGUATION.md)**: Persona resolution, skill linkage, and intent disambiguation for agent execution seats.
 - **[Orchestration Runtime Taxonomy](./ORCHESTRATION_RUNTIME_TAXONOMY.md)**: Classification of swarm coordinators, seat workers, and task queues.
 - **[Package Consolidation Governance](./PACKAGE_CONSOLIDATION_GOVERNANCE.md)**: Package boundary hygiene, circular import prevention, and internal vs public API separation.
+- **[ADR: `pkg/community` Production Surface Pruning & Inventory Guard](./ADR_COMMUNITY_PACKAGE_PRUNING_AND_QUARANTINE.md)**: Prunes 78 zero-caller prototypes and 87 dead prototype tests from `pkg/community`, retaining the 4 live production files and 58 live/invariant tests guarded fail-closed by `surface_inventory_test.go` (CEF `F-ARCH-006`, `F-TST-010`).
 - **[ADR: TUI Modularization & Data-Port Dependency Inversion](./ADR_TUI_MODULARIZATION.md)**: Cohesive domain split of `pkg/tui/model*.go` and `views*.go` under the 1,500-line budget, `pkg/tui.DataPorts` dependency inversion, and `-race` boundary invariants (`F-ARCH-001`).
 - **[ADR: Typed Contracts for `pkg/mcp.Server`](./ADR_MCP_SERVER_TYPED_INTERFACES.md)**: Replaces type-erased `any` fields on `pkg/mcp.Server` with concrete typed contracts, synchronized accessors, zero import cycles, and AST-enforced fail-closed boundaries (CEF `F-ARCH-008`).
 - **[ADR: Package README Catalog Drift Detection](./ADR_PACKAGE_README_CATALOG_DRIFT_DETECTION.md)**: Docs-suite `doc/package_readme_catalog_drift`, deterministic `pkg/packagereadme` regeneration, and `zqk system sync-package-readme-index`.
