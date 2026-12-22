@@ -38,11 +38,11 @@ func TestArchiveGenerationIncludesNewObjectSpec(t *testing.T) {
 	t.Parallel()
 	moduleRoot, err := findModuleRoot()
 	if err != nil || moduleRoot == emptyValue {
-		t.Skipf("could not find module root (go.mod): %v", err)
+		t.Fatalf("could not find module root (go.mod): %v", err)
 	}
 	scriptPath := filepath.Join(moduleRoot, "scripts", "build-bootstrap-archive.sh")
 	if _, err := fileutil.Stat(scriptPath); err != nil {
-		t.Skipf("build-bootstrap-archive.sh not found: %v", err)
+		t.Fatalf("build-bootstrap-archive.sh not found: %v", err)
 	}
 
 	// Temp dir as fake repo root with .zqk/specs
@@ -141,7 +141,7 @@ func TestEmbeddedManifest_IncludesAllRequiredMaintenanceJobTemplates(t *testing.
 	}
 	moduleRoot, err := findModuleRoot()
 	if err != nil || moduleRoot == emptyValue {
-		t.Skipf("could not find module root (go.mod): %v", err)
+		t.Fatalf("could not find module root (go.mod): %v", err)
 	}
 	cfgPath := filepath.Join(moduleRoot, ".zqk", "specs", "configs", "scheduler_maintenance_config.yaml")
 	raw, err := fileutil.ReadFile(cfgPath)
