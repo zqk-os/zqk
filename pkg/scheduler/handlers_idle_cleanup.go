@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/maintenance"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/resourcehygiene"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -62,7 +63,24 @@ func (h *IdleCleanupHandler) Execute(ctx context.Context, job *ScheduledJob) err
 		}
 	}
 
-	slog.Info("idle_cleanup_complete").JobID(job.ID).Int("worktrees_removed", removed).Log()
+	rootRemoved := 0
+	var rootBytesReclaimed int64
+	if strings.TrimSpace(h.projectRoot) != "" {
+		sweep, sweepErr := resourcehygiene.CleanRootBuildArtifacts(h.projectRoot, resourcehygiene.DefaultRootBuildArtifactOptions())
+		if sweepErr != nil {
+			slog.Warn("idle_cleanup_root_artifacts_failed").JobID(job.ID).WithError(sweepErr).Log()
+		} else if sweep != nil {
+			rootRemoved = sweep.RemovedCount
+			rootBytesReclaimed = sweep.BytesReclaimed
+		}
+	}
+
+	slog.Info("idle_cleanup_complete").
+		JobID(job.ID).
+		Int("worktrees_removed", removed).
+		Int("root_artifacts_removed", rootRemoved).
+		Int("root_bytes_reclaimed", int(rootBytesReclaimed)).
+		Log()
 	return nil
 }
 
