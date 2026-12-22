@@ -88,6 +88,7 @@ func getOrphanCleanupEventCallback() OrphanCleanupEventCallback {
 type CASOrphanCleanupQueue struct {
 	queue          chan *orphanCleanupRequest
 	workerRunning  int32        // Atomic flag to track if worker is currently running
+	manualDrain    int32        // Atomic flag: tests that dequeue requests themselves disable the background worker
 	enqueuedTotal  atomic.Int64 // Atomic counter for total enqueued cleanup operations
 	processedTotal atomic.Int64 // Atomic counter for total processed cleanup operations
 	ctx            context.Context
@@ -197,6 +198,11 @@ func (q *CASOrphanCleanupQueue) EnqueueCleanup(filePath string) error {
 // wakeWorkerIfNeeded starts the worker if it's not running
 // Part of the "On-Demand Worker" pattern - wakes worker when work arrives
 func (q *CASOrphanCleanupQueue) wakeWorkerIfNeeded() {
+	if atomic.LoadInt32(&q.manualDrain) == 1 {
+		// The caller reads queued requests itself. A background worker would
+		// compete for the same channel and leave that receive blocked.
+		return
+	}
 	if atomic.LoadInt32(&q.workerRunning) == 0 {
 		// Worker is idle - start it (wake-on-work)
 		StorageLog(q.logger).Debug(LogEventStorageCASOrphanWakeWorker).Log()

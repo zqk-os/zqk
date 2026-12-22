@@ -103,6 +103,8 @@ func (r *ReverseReferenceIndex) LoadCache(projectRoot string) (bool, error) {
 
 // SaveCache saves the cache to disk
 func (r *ReverseReferenceIndex) SaveCache(projectRoot string) error {
+	reverseReferenceSaveMu.RLock()
+	defer reverseReferenceSaveMu.RUnlock()
 	if projectRoot == emptyValue || isTestProjectRootUnbound(projectRoot) {
 		return nil
 	}

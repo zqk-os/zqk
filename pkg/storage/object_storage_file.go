@@ -404,6 +404,11 @@ func (f *FileObjectStorage) shutdownInternal(ctx context.Context) error {
 	if err := filecas.DrainDarwinSyncQueueContext(ctx); err != nil && shutdownErr == nil {
 		shutdownErr = err
 	}
+	// Debounced reverse-reference and high-volume event cache writes can otherwise
+	// recreate .zqk/cache files while t.TempDir removes the temporary project.
+	if zqkenv.IsInTest() {
+		stopDebouncedCachePersistenceForTestShutdown(f.projectRoot)
+	}
 	return shutdownErr
 }
 
