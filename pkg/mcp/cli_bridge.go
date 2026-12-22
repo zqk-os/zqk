@@ -677,11 +677,10 @@ func getRootCommandForMCP() *cobra.Command {
 	return nil
 }
 
-// executeCLICommandWithContext executes a CLI command with context
-// This avoids import cycles by handling type assertion here
-// Deprecated: Use executeCLICommandWithContextForServer for server-aware execution
-func executeCLICommandWithContext(ctx context.Context, args map[string]any, secCtxInterface any, projectRoot string, permissionCache any) (any, error) {
-	return executeCLICommandWithContextForServer(ctx, args, secCtxInterface, projectRoot, permissionCache, nil)
+// executeCLICommandWithContext executes a CLI command with context.
+// Deprecated: Use executeCLICommandWithContextForServer for server-aware execution.
+func executeCLICommandWithContext(ctx context.Context, args map[string]any, secCtx *pkgctx.SecurityContext, projectRoot string, permissionCache *PermissionCache) (any, error) {
+	return executeCLICommandWithContextForServer(ctx, args, secCtx, projectRoot, permissionCache, nil)
 }
 
 // logMCPCLIDiagnostic logs exec details when a CLI subprocess is slow or failed (for troubleshooting hangs).
@@ -705,18 +704,11 @@ func logMCPCLIDiagnostic(execPath, projectRoot string, cmdArgs []string, duratio
 	fe.Log()
 }
 
-// executeCLICommandWithContextForServer executes a CLI command with context and server instance
-// This allows access to server config for positional argument names
-func executeCLICommandWithContextForServer(ctx context.Context, args map[string]any, secCtxInterface any, projectRoot string, permissionCache any, serverInterface any) (any, error) {
-	secCtx, ok := secCtxInterface.(*pkgctx.SecurityContext)
-	if !ok {
-		return nil, errfmt.Errorf("invalid security context type")
-	}
-
-	// Extract server instance if provided
-	var server *Server
-	if serverInterface != nil {
-		server, _ = serverInterface.(*Server)
+// executeCLICommandWithContextForServer executes a CLI command with context and server instance.
+// This allows access to server config for positional argument names.
+func executeCLICommandWithContextForServer(ctx context.Context, args map[string]any, secCtx *pkgctx.SecurityContext, projectRoot string, permissionCache *PermissionCache, server *Server) (any, error) {
+	if secCtx == nil {
+		return nil, errfmt.Errorf("security context is required")
 	}
 
 	// Create minimal context for backward compatibility (when called with string)
@@ -805,15 +797,13 @@ func executeCLICommandWithContextForServer(ctx context.Context, args map[string]
 	return finalResult, err
 }
 
-// bootstrapCLIToolsForServerWithConfig bootstraps CLI tools for a server with config
-func bootstrapCLIToolsForServerWithConfig(server *Server, rootCmdInterface, secCtxInterface any, projectRoot string, config *ServerConfig) error {
-	rootCmd, ok := rootCmdInterface.(*cobra.Command)
-	if !ok {
-		return errfmt.Errorf("invalid root command type")
+// bootstrapCLIToolsForServerWithConfig bootstraps CLI tools for a server with config.
+func bootstrapCLIToolsForServerWithConfig(server *Server, rootCmd *cobra.Command, secCtx *pkgctx.SecurityContext, projectRoot string, config *ServerConfig) error {
+	if rootCmd == nil {
+		return errfmt.Errorf("root command is required")
 	}
-	secCtx, ok := secCtxInterface.(*pkgctx.SecurityContext)
-	if !ok {
-		return errfmt.Errorf("invalid security context type")
+	if secCtx == nil {
+		return errfmt.Errorf("security context is required")
 	}
 	return RegisterCLIToolsWithRootCommandAndConfig(server, rootCmd, secCtx, projectRoot, config)
 }

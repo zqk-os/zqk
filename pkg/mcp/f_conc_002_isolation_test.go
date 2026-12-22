@@ -61,7 +61,7 @@ func TestMultiClient_EffectiveSecurityAndFormatsIsolated(t *testing.T) {
 	wg.Wait()
 
 	// Shared Server.secCtx must remain the bootstrap value and never leak into multiClient effective lookups.
-	if shared, ok := s.GetSecurityContext().(*pkgctx.SecurityContext); !ok || shared.AccountID != "ACC-SHARED" {
+	if shared := s.GetSecurityContext(); shared == nil || shared.AccountID != "ACC-SHARED" {
 		t.Fatalf("shared Server.secCtx clobbered: %#v", s.GetSecurityContext())
 	}
 	if s.effectiveSecurityContext(context.Background()) != nil {
@@ -141,8 +141,7 @@ func TestServer_HotPathConfigFormatSecCtx_RaceFree(t *testing.T) {
 					_ = cfg
 					formats := s.GetAllowedFormats()
 					_ = formats
-					raw := s.GetSecurityContext()
-					if sc, ok := raw.(*pkgctx.SecurityContext); ok && sc != nil {
+					if sc := s.GetSecurityContext(); sc != nil {
 						_ = sc.AccountID
 					}
 				}
