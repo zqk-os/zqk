@@ -17,11 +17,11 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 102 |
+| Applied | 103 |
 | Still open | 0 |
-| Intentionally deferred | 12 |
-| Applied | 102 |
-| Intentionally deferred | 12 |
+| Intentionally deferred | 11 |
+| Applied | 103 |
+| Intentionally deferred | 11 |
 | Total | 114 |
 
 ## Inventory
@@ -31,15 +31,15 @@ Dispositions:
 
 | ID | Recommendation | Disposition | Evidence |
 | --- | --- | --- | --- |
-| F-ARCH-001 | Move UI data queries out of `cmd/zqk` dependencies and split oversized TUI files | Intentionally deferred | `pkg/tui/model.go` remains above the 1,500-line budget, and moving UI queries into shared packages changes package boundaries across command and TUI code. That structural split is outside this release cut. |
+| F-ARCH-001 | Move UI data queries out of `cmd/zqk` dependencies and split oversized TUI files | Applied | Modularized `pkg/tui` under 1,500-line budget (`model.go`, `views_*.go`) with zero `cmd/zqk` imports; verified by `pkg/tui/tui_modularization_test.go` and `ADR_TUI_MODULARIZATION.md`. |
 | F-ARCH-002 | Remove the `pkg/storage` import of `pkg/primaryorch` | Applied | `pkg/storage/object_storage_file.go` states there is no upward `pkg/storage -> pkg/primaryorch` import, and no production import remains. |
 | F-ARCH-003 | Split `cmd/zqk/system` and `cmd/zqk/app/root.go` into service packages | Intentionally deferred | Splitting `cmd/zqk/system` and `cmd/zqk/app/root.go` into service packages changes initialization and synchronization boundaries across the command tree. |
 | F-ARCH-004 | Make command specifications the single source of truth and partition generated builders | Intentionally deferred | Consolidating hand-written builders and partitioning `pkg/cli/bldr_cli_cmd_v1` changes generated command sources across the repository. The onboarding builder changed for this release was regenerated from its specification. |
 | F-ARCH-005 | Consolidate enum micro-packages into domain packages | Intentionally deferred | Moving enum definitions out of legacy micro-packages changes imports in generated and hand-written code throughout the repository. |
 | F-ARCH-006 | Split or quarantine `pkg/community` | Applied | Pruned zero-caller prototypes in `pkg/community` (`82 -> 4` non-test files, `-40,294` LOC) retaining only live `CommunityPlugin`, `CommunityRuntime`, `NewCommunityRegistry`, and `InitCommand`. Enforced by `pkg/community/surface_inventory_test.go`; documented in `docs/architecture/ADR_COMMUNITY_PACKAGE_PRUNING_AND_QUARANTINE.md`. |
 | F-ARCH-007 | Introduce one vendor-capability registry | Intentionally deferred | A vendor-capability registry replaces vendor-specific logic in orchestration and agent host adapters. |
-| F-ARCH-008 | Replace `any` fields in `pkg/mcp.Server` with typed interfaces | Applied | `pkg/mcp/server.go` replaces type-erased `secCtx`, `rootCommand`, `permissionCache`, and `specAccessControl` fields with concrete typed contracts (`*pkgctx.SecurityContext`, `*cobra.Command`, `*PermissionCache`, `*SpecAccessControl`) and synchronized `RLock`/`Lock` accessors with zero import cycles. `pkg/mcp/server_typed_contracts_test.go` enforces the AST static floor (`TestServer_StaticFloor_NoTypeErasedDependencyFields`), `-race` concurrency safety, and fail-closed nil/unauthorized boundaries. Documented in `docs/architecture/ADR_MCP_SERVER_TYPED_INTERFACES.md`. |
-| F-ARCH-009 | Consolidate observer stream schemas and duplicate path helper | Applied | `pkg/observer/stream_schema.go` extracts shared wire fields into embedded `StreamEventCommon` with overflow-safe `StreamEvent.ToRecord()`, preserving `StreamEvent`/`StreamEventRecord` wire and legacy-alias compatibility. `pkg/observer/stream_interpreter.go` removes the dead `streamObserverSubdir` and `streamObserverEventsFile` constants while keeping exported `StreamObserverEventsPath` delegating directly to `paths.ObserverStreamEventsPath`. Verified by `pkg/observer/stream_schema_test.go` under `-race` and documented in `docs/architecture/ADR_OBSERVER_STREAM_SCHEMA_CONSOLIDATION.md`. |
+| F-ARCH-008 | Replace `any` fields in `pkg/mcp.Server` with typed interfaces | Applied | `pkg/mcp/server.go` replaces `any` fields with typed contracts and synchronized accessors; verified by `pkg/mcp/server_typed_contracts_test.go` and `ADR_MCP_SERVER_TYPED_INTERFACES.md`. |
+| F-ARCH-009 | Consolidate observer stream schemas and duplicate path helper | Applied | `pkg/observer/stream_schema.go` unifies `StreamEvent`/`StreamEventRecord` and `StreamObserverEventsPath` with replay compatibility; verified by `stream_schema_test.go` and `ADR_OBSERVER_STREAM_SCHEMA_CONSOLIDATION.md`. |
 | F-ARCH-010 | Align the default persona skill reference and consolidate skill seeds | Applied | `scripts/default_personas/stream_interpreter.yaml` now references `ASK-COMMUNITY-ZQK-EXPERT`, matching `scripts/default_agent_skills/zqk_expert.yaml`. The embedded fallback in `cmd/zqk/system/init_default_agent_seating.go` uses the same ID. The bootstrap archive contains the aligned persona. |
 
 ## Inventory: F-SEC
