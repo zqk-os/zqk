@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"strings"
 	"testing"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -672,4 +673,71 @@ func TestPermissionCache_LifetimeCounters(t *testing.T) {
 	if iAfter4 != iBefore+2 {
 		t.Errorf("expected invalidations to increase by 2 total, got before=%d after=%d", iBefore, iAfter4)
 	}
+}
+
+func TestBuildPermissionCache_NilGuardsAndOperationalProof(t *testing.T) {
+	t.Parallel()
+	secCtx := pkgctx.NewSecurityContext("ACC-NIL-GUARD", []string{"developer"}, []string{"read:*", "access:team-alpha"})
+
+	t.Run("nil_receiver_fails_closed", func(t *testing.T) {
+		t.Parallel()
+		var pc *PermissionCache
+		err := pc.BuildPermissionCache(secCtx)
+		if err == nil {
+			t.Fatal("expected error for nil PermissionCache receiver, got nil")
+		}
+		if !strings.Contains(err.Error(), "permission cache is required") {
+			t.Errorf("expected permission cache error, got: %v", err)
+		}
+	})
+
+	t.Run("nil_spec_loader_fails_closed", func(t *testing.T) {
+		t.Parallel()
+		pc := NewPermissionCache(nil)
+		err := pc.BuildPermissionCache(secCtx)
+		if err == nil {
+			t.Fatal("expected error for nil specLoader, got nil")
+		}
+		if !strings.Contains(err.Error(), "spec loader is required") {
+			t.Errorf("expected spec loader error, got: %v", err)
+		}
+		if _, exists := pc.GetUserPermissions(secCtx.AccountID); exists {
+			t.Error("expected no user permissions to be cached when specLoader is nil")
+		}
+	})
+
+	t.Run("nil_security_context_fails_closed", func(t *testing.T) {
+		t.Parallel()
+		pc := NewPermissionCache(newMockSpecLoader())
+		err := pc.BuildPermissionCache(nil)
+		if err == nil {
+			t.Fatal("expected error for nil security context, got nil")
+		}
+		if !strings.Contains(err.Error(), "security context is required") {
+			t.Errorf("expected security context error, got: %v", err)
+		}
+	})
+
+	t.Run("valid_spec_loader_builds_and_marks_inactive_cleanly", func(t *testing.T) {
+		t.Parallel()
+		pc := NewPermissionCache(newMockSpecLoader())
+		if err := pc.BuildPermissionCache(secCtx); err != nil {
+			t.Fatalf("expected BuildPermissionCache to succeed, got: %v", err)
+		}
+		perms, ok := pc.GetUserPermissions(secCtx.AccountID)
+		if !ok || !perms.Active || !perms.PrivilegeTagPerms["team-alpha"] {
+			t.Fatalf("expected active permissions with team-alpha tag, got ok=%v perms=%+v", ok, perms)
+		}
+
+		if err := pc.DeactivateUser(secCtx.AccountID); err != nil {
+			t.Fatalf("DeactivateUser failed: %v", err)
+		}
+		if err := pc.BuildPermissionCache(secCtx); err != nil {
+			t.Fatalf("BuildPermissionCache for inactive user failed: %v", err)
+		}
+		inactivePerms, ok := pc.GetUserPermissions(secCtx.AccountID)
+		if !ok || inactivePerms.Active {
+			t.Fatalf("expected cached inactive permissions, got ok=%v perms=%+v", ok, inactivePerms)
+		}
+	})
 }
