@@ -70,6 +70,7 @@ The architecture is built on four core pillars:
 - **[ZPARQL Literal Projections](./ZPARQL_LITERAL_PROJECTIONS.md)**: `RETURN` projects string, number, boolean, and null literals, and malformed literal projections fail closed.
 - **[Append-Only Delta Log for CLI Command Metrics Store ADR](./ADR_METRICS_STORE_DELTA_LOG.md)**: Sibling append-only JSONL delta log (`.deltas.jsonl`), bounded automatic compaction (64 records / 64 KiB), striped and cross-process file locking, copy-on-write reads, and crash-resilient replay for `pkg/cli.FileMetricsStore` (`F-PERF-004`).
 - **[Deterministic Test Synchronization — Wave 3 ADR](./ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE3.md)**: Reduces `time.Sleep` calls across `pkg/scheduler`, `pkg/scheduler/transceiver`, `pkg/validation`, and `cmd/zqk/utility` from 153 to 1 AST call using channels, ready hooks, injectable clocks, and `require.Eventually`, guarded fail-closed by `pkg/validation/sleep_budget_wave3_test.go` (`F-TST-011`).
+- **[Curated Top-Level CLI Help Surface & Progressive Discovery ADR](./ADR_CURATED_CLI_HELP_SURFACE.md)**: Curates default `zqk --help` to 24 high-signal commands (`<= 25` including `help`) across all four public groups, adds `zqk help --all` full-tree disclosure, and locks the ceiling fail-closed in `cmd/zqk/app/help_surface_test.go` (`F-UX-007`).
 
 ---
 
