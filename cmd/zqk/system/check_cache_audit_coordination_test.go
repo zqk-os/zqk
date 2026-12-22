@@ -17,12 +17,16 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 
+	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 // TestCacheRefreshAuditEventViaCoordinator tests that cache refresh audit events are created via coordinator
 func TestCacheRefreshAuditEventViaCoordinator(t *testing.T) {
+	// This test verifies that the cache refresh audit event is persisted.
+	t.Setenv(metricsrecording.AsyncAuditMetricsEventsEnv(), "1")
+
 	// Serial: global audit metrics and CAS queue contention make this flaky when parallel with other tests in the bundle.
 	buffer := storage.GetGlobalAuditEventBuffer()
 	buffer.SetEnabled(false)

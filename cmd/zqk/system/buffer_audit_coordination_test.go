@@ -16,12 +16,16 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
+	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 // TestBufferedAuditEventViaCoordinator tests that buffered audit events are created via coordinator
 func TestBufferedAuditEventViaCoordinator(t *testing.T) {
+	// This test verifies that the buffered audit event is persisted.
+	t.Setenv(metricsrecording.AsyncAuditMetricsEventsEnv(), "1")
+
 	// Serial: global audit metrics / coordinator paths are not reliable under t.Parallel with other package tests.
 	// Disable global audit event buffer for tests (before isolated storage init).
 	buffer := storage.GetGlobalAuditEventBuffer()
