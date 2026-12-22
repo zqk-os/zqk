@@ -17,9 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 105 |
+| Applied | 106 |
 | Still open | 0 |
-| Intentionally deferred | 9 |
+| Intentionally deferred | 8 |
 | Total | 114 |
 
 ## Inventory
@@ -159,7 +159,7 @@ Dispositions:
 | F-CQ-008 | Remove unused symbols | Applied | Unused unexported symbols were removed. Compile-time interface assertions in `pkg/storage/crud_facade_exports.go` and test files were kept as conversions so the interface checks remain. The uncapped unused run on the starting commit reported 179 issues, 142 of them outside test files, and now reports 0. `.golangci.yml` enables unused. |
 | F-CQ-009 | Replace empty error branches and audit nolint directives | Intentionally deferred | Non-test and test Go sources contain 1,677 `nolint` directives. Reviewing each suppression and its justification is a repository-wide audit. |
 | F-CQ-010 | Enable the file utility hygiene gate | Applied | Test files use `pkg/utils/fileutil` for `ReadFile`, `WriteFile`, `Open`, `OpenFile`, and `RemoveAll`. The tests in `pkg/brand` and `pkg/zqkenv` that read or write files moved to external test packages, `brand_test` and `zqkenv_test`, because `pkg/utils/fileutil` imports those packages. `config/gates.yaml` sets `check_fileutil_hygiene: true`, and `make zqk-vet` passes. |
-| F-CQ-011 | Split large files and functions | Intentionally deferred | All remaining non-generated `pkg/` files over 1,500 lines (`pkg/traversal/parser.go`, `pkg/scheduler/lifecycle_coordination.go`, `pkg/validation/go_validator.go`) are decomposed below 1,500 lines into `lexer.go`, `lifecycle_watchers.go`, and `go_validator_constraints.go`, guarded by `TestDecomposedPkgFileLineBudget` (`docs/architecture/ADR_OVERSIZED_PKG_FILE_DECOMPOSITION.md`). Six `cmd/zqk/` files remain for Part 2. |
+| F-CQ-011 | Split large files and functions | Applied | All remaining oversized non-generated `pkg/` and `cmd/zqk/` production files were decomposed into cohesive same-package companions below the 1,500-line ceiling (`pkg/traversal`, `pkg/scheduler`, `pkg/validation`, `cmd/zqk/test`, `object`, `new`, `system`, `workflow`, `agent`), locked by `TestDecomposedPkgFileLineBudget` and `TestCmdFileLineBudget` (`ADR_OVERSIZED_PKG_FILE_DECOMPOSITION.md`, `ADR_OVERSIZED_CMD_FILE_DECOMPOSITION.md`). |
 | F-CQ-012 | Replace deprecated logger calls | Applied | Calls to the deprecated `logging.GetLogger()` were replaced with `logging.NewEventLogger` using a system context. A search of Go sources finds no remaining `logging.GetLogger()` call. `pkg/logging/context_logger.go` still defines the deprecated function for compatibility. |
 
 ## Inventory: F-TST
