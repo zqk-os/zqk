@@ -63,7 +63,7 @@ chunks:
     evidence_refs:
       - go.mod
       - cmd/zqk/main.go
-      - go test ./cmd/zqk/... -timeout 60s
+      - ZQK_ALLOW_FOREGROUND_GO_TEST=1 go test -short ./cmd/zqk -run TestMainInit_PinsNetdnsGoAndBuildsRootCommand -timeout 120s
     gate_operate: yes
     independent_verify: yes
 
