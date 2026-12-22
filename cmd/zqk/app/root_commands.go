@@ -493,7 +493,8 @@ func registerCommands() {
 	rootCmd.AddCommand(vendorCmdInst)
 
 	// Rules: Multi-host IDE directives and rules generator
-	rulesCmdInst := bldr_cli_cmd_v1.NewRulesCommand()
+	rulesCmdInst := bldr_cli_cmd_v1.NewRulesCommandBuilder()
+	rulesCmdInst.AddCommand(bldr_cli_cmd_v1.NewRulesGenerateCommandBuilder())
 	rulesCmdInst.GroupID = "integrations"
 	rootCmd.AddCommand(rulesCmdInst)
 
