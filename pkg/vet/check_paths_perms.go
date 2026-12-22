@@ -20,6 +20,13 @@ func checkPathsAndPermsWithCache(root string, cfg *GatesConfig, cache *RepoScanC
 	if err != nil {
 		return nil, err
 	}
+	return checkPathsAndPermsFilesWithCache(root, files, cfg, cache)
+}
+
+func checkPathsAndPermsFilesWithCache(root string, files []string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
+	if cfg == nil {
+		cfg = DefaultConfig()
+	}
 
 	forbiddenList := cfg.Hygiene.ForbiddenPathLiterals
 	if len(forbiddenList) == 0 {

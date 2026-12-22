@@ -114,6 +114,13 @@ func checkGoSecurityGuardsWithCache(root string, cfg *GatesConfig, cache *RepoSc
 	if err != nil {
 		return nil, err
 	}
+	return checkGoSecurityGuardsFilesWithCache(root, files, cfg, cache)
+}
+
+func checkGoSecurityGuardsFilesWithCache(root string, files []string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
+	if cfg == nil {
+		cfg = DefaultConfig()
+	}
 
 	var findings []Finding
 

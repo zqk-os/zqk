@@ -63,6 +63,59 @@ func CheckDuplication(projectRoot string, files []string, cfg *GatesConfig) ([]F
 	return checkDuplicationWithCache(projectRoot, files, cfg, nil)
 }
 
+type dupAuditAccumulator struct {
+	projectRoot   string
+	exemptions    []string
+	minStmts      int
+	minLines      int
+	bodyHashMap   map[string]*dupGroup
+	allFuncSeqs   []FuncSequence
+	driftFindings []Finding
+}
+
+func newDupAuditAccumulator(projectRoot string, cfg *GatesConfig) *dupAuditAccumulator {
+	if cfg == nil {
+		cfg = DefaultConfig()
+	}
+	minStmts := cfg.Hygiene.DupMinStatements
+	if minStmts <= 0 {
+		minStmts = defaultDupMinStatements
+	}
+	minLines := cfg.Hygiene.DupMinLines
+	if minLines <= 0 {
+		minLines = defaultDupMinLines
+	}
+	exemptions := append([]string{}, cfg.Hygiene.Exemptions...)
+	exemptions = append(exemptions, cfg.Hygiene.DupExemptions...)
+	if len(exemptions) == 0 {
+		exemptions = []string{"*_test.go", "vendor/*", "*/testdata/*", "*/mock/*"}
+	}
+	return &dupAuditAccumulator{
+		projectRoot: projectRoot,
+		exemptions:  exemptions,
+		minStmts:    minStmts,
+		minLines:    minLines,
+		bodyHashMap: make(map[string]*dupGroup),
+	}
+}
+
+func (a *dupAuditAccumulator) auditFiles(files []string, cache *RepoScanCache) error {
+	for _, rel := range files {
+		if err := auditFileDuplicationWithCache(a.projectRoot, rel, a.exemptions, a.minStmts, a.minLines, a.bodyHashMap, &a.allFuncSeqs, &a.driftFindings, cache); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *dupAuditAccumulator) finalize() []Finding {
+	findings := collectDuplicationFindings(a.bodyHashMap)
+	seqFindings := collectSequenceDuplicationFindings(a.allFuncSeqs, a.minStmts)
+	findings = append(findings, seqFindings...)
+	findings = append(findings, a.driftFindings...)
+	return findings
+}
+
 func checkDuplicationWithCache(projectRoot string, files []string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
 	if cfg == nil {
 		cfg = DefaultConfig()
@@ -76,37 +129,11 @@ func checkDuplicationWithCache(projectRoot string, files []string, cfg *GatesCon
 		}
 	}
 
-	minStmts := cfg.Hygiene.DupMinStatements
-	if minStmts <= 0 {
-		minStmts = defaultDupMinStatements
+	acc := newDupAuditAccumulator(projectRoot, cfg)
+	if err := acc.auditFiles(files, cache); err != nil {
+		return nil, err
 	}
-
-	minLines := cfg.Hygiene.DupMinLines
-	if minLines <= 0 {
-		minLines = defaultDupMinLines
-	}
-
-	exemptions := append([]string{}, cfg.Hygiene.Exemptions...)
-	exemptions = append(exemptions, cfg.Hygiene.DupExemptions...)
-	if len(exemptions) == 0 {
-		exemptions = []string{"*_test.go", "vendor/*", "*/testdata/*", "*/mock/*"}
-	}
-
-	bodyHashMap := make(map[string]*dupGroup)
-	var allFuncSeqs []FuncSequence
-	var driftFindings []Finding
-
-	for _, rel := range files {
-		if err := auditFileDuplicationWithCache(projectRoot, rel, exemptions, minStmts, minLines, bodyHashMap, &allFuncSeqs, &driftFindings, cache); err != nil {
-			return nil, err
-		}
-	}
-
-	findings := collectDuplicationFindings(bodyHashMap)
-	seqFindings := collectSequenceDuplicationFindings(allFuncSeqs, minStmts)
-	findings = append(findings, seqFindings...)
-	findings = append(findings, driftFindings...)
-	return findings, nil
+	return acc.finalize(), nil
 }
 
 func auditFileDuplicationWithCache(projectRoot, rel string, exemptions []string, minStmts, minLines int, bodyHashMap map[string]*dupGroup, allFuncSeqs *[]FuncSequence, driftFindings *[]Finding, cache *RepoScanCache) error {

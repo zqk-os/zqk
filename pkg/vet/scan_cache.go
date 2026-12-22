@@ -215,6 +215,30 @@ func (c *RepoScanCache) Stats() ScanCacheStats {
 	return c.stats
 }
 
+// evictPaths releases cached file bytes and parsed AST entries for paths while
+// preserving hit/miss counters so long-running full-repository scans stay within
+// the process memory limit.
+func (c *RepoScanCache) evictPaths(paths []string) {
+	if c == nil || len(paths) == 0 {
+		return
+	}
+	keySet := make(map[string]struct{}, len(paths))
+	for _, raw := range paths {
+		key, _, _ := c.resolvePath(raw)
+		keySet[key] = struct{}{}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key := range keySet {
+		delete(c.files, key)
+	}
+	for astKey := range c.asts {
+		if _, ok := keySet[astKey.path]; ok {
+			delete(c.asts, astKey)
+		}
+	}
+}
+
 func (c *RepoScanCache) readFileEntry(key, absPath string) ([]byte, error) {
 	c.mu.Lock()
 	entry, ok := c.files[key]

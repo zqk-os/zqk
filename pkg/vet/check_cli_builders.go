@@ -63,6 +63,7 @@ func checkCLIBuildersWithCache(projectRoot string, cfg *GatesConfig, rootCmd any
 
 func indexGeneratedCLIBuilders(projectRoot, buildersDir string, cache *RepoScanCache) (map[string]bool, error) {
 	knownBuilders := make(map[string]bool)
+	var visitedPaths []string
 	if fi, err := fileutil.Stat(buildersDir); err == nil && fi.IsDir() {
 		if walkErr := filepath.WalkDir(buildersDir, func(path string, d fileutil.DirEntry, walkErr error) error {
 			if walkErr != nil {
@@ -78,14 +79,22 @@ func indexGeneratedCLIBuilders(projectRoot, buildersDir string, cache *RepoScanC
 			if err != nil {
 				return fmt.Errorf("parse builder %s: %w", path, err)
 			}
+			visitedPaths = append(visitedPaths, path)
 			for _, decl := range fullNode.Decls {
 				if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name != nil {
 					knownBuilders[strings.ToLower(fn.Name.Name)] = true
 				}
 			}
+			if len(visitedPaths) >= hygieneFileChunkSize {
+				cache.evictPaths(visitedPaths)
+				visitedPaths = visitedPaths[:0]
+			}
 			return nil
 		}); walkErr != nil {
 			return nil, fmt.Errorf("index generated builders in %s: %w", buildersDir, walkErr)
+		}
+		if len(knownBuilders) > hygieneFileChunkSize && len(visitedPaths) > 0 {
+			cache.evictPaths(visitedPaths)
 		}
 	}
 	return knownBuilders, nil

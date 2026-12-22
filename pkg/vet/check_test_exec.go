@@ -16,21 +16,28 @@ const msgUnmanagedTestSubprocess = "unmanaged %s.%s invocation in test file; pre
 
 // walkTestFileCallExprsWithCache traverses test files in the configured scan dirs and passes each CallExpr to visitor.
 func walkTestFileCallExprsWithCache(root string, cfg *GatesConfig, cache *RepoScanCache, visitor func(fset *token.FileSet, rel string, call *ast.CallExpr, ident *ast.Ident, sel *ast.SelectorExpr) []Finding) ([]Finding, error) {
-	var findings []Finding
-
-	dirs := []string{"pkg", "cmd"}
-	if cfg != nil && len(cfg.Hygiene.GoScanDirs) > 0 {
-		dirs = cfg.Hygiene.GoScanDirs
-	}
-
+	dirs := testHygieneScanDirs(cfg)
 	files, err := cachedCollectGoFiles(root, dirs, cache)
 	if err != nil {
 		return nil, err
 	}
+	return walkTestFileCallExprsFilesWithCache(root, files, cfg, cache, visitor)
+}
+
+func testHygieneScanDirs(cfg *GatesConfig) []string {
+	if cfg != nil && len(cfg.Hygiene.GoScanDirs) > 0 {
+		return cfg.Hygiene.GoScanDirs
+	}
+	return []string{"pkg", "cmd"}
+}
+
+func walkTestFileCallExprsFilesWithCache(root string, files []string, cfg *GatesConfig, cache *RepoScanCache, visitor func(fset *token.FileSet, rel string, call *ast.CallExpr, ident *ast.Ident, sel *ast.SelectorExpr) []Finding) ([]Finding, error) {
+	var findings []Finding
+	dirs := testHygieneScanDirs(cfg)
 
 	for _, rel := range files {
 		rel = filepath.ToSlash(rel)
-		if !strings.HasSuffix(rel, "_test.go") {
+		if !strings.HasSuffix(rel, "_test.go") || !matchesScanDirs(rel, dirs) {
 			continue
 		}
 		absPath := filepath.Join(root, filepath.FromSlash(rel))
@@ -80,31 +87,37 @@ func CheckTestSubprocessHygiene(root string, cfg *GatesConfig) ([]Finding, error
 }
 
 func checkTestSubprocessHygieneWithCache(root string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
-	return walkTestFileCallExprsWithCache(root, cfg, cache, func(fset *token.FileSet, rel string, call *ast.CallExpr, ident *ast.Ident, sel *ast.SelectorExpr) []Finding {
-		if (ident.Name == "exec" || ident.Name == "__exec") && (sel.Sel.Name == "Command" || sel.Sel.Name == "CommandContext") {
-			pos := fset.Position(call.Pos())
-			return []Finding{{
-				CheckID:  "hygiene/unmanaged_test_exec",
-				Suite:    "hygiene",
-				Severity: SeverityError,
-				File:     rel,
-				Line:     pos.Line,
-				Message:  fmt.Sprintf(msgUnmanagedTestSubprocess, ident.Name, sel.Sel.Name),
-			}}
-		}
-		if ident.Name == "os" && sel.Sel.Name == "StartProcess" {
-			pos := fset.Position(call.Pos())
-			return []Finding{{
-				CheckID:  "hygiene/unmanaged_test_exec",
-				Suite:    "hygiene",
-				Severity: SeverityError,
-				File:     rel,
-				Line:     pos.Line,
-				Message:  fmt.Sprintf(msgUnmanagedTestSubprocess, ident.Name, sel.Sel.Name),
-			}}
-		}
-		return nil
-	})
+	return walkTestFileCallExprsWithCache(root, cfg, cache, visitTestSubprocessCallExpr)
+}
+
+func checkTestSubprocessHygieneFilesWithCache(root string, files []string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
+	return walkTestFileCallExprsFilesWithCache(root, files, cfg, cache, visitTestSubprocessCallExpr)
+}
+
+func visitTestSubprocessCallExpr(fset *token.FileSet, rel string, call *ast.CallExpr, ident *ast.Ident, sel *ast.SelectorExpr) []Finding {
+	if (ident.Name == "exec" || ident.Name == "__exec") && (sel.Sel.Name == "Command" || sel.Sel.Name == "CommandContext") {
+		pos := fset.Position(call.Pos())
+		return []Finding{{
+			CheckID:  "hygiene/unmanaged_test_exec",
+			Suite:    "hygiene",
+			Severity: SeverityError,
+			File:     rel,
+			Line:     pos.Line,
+			Message:  fmt.Sprintf(msgUnmanagedTestSubprocess, ident.Name, sel.Sel.Name),
+		}}
+	}
+	if ident.Name == "os" && sel.Sel.Name == "StartProcess" {
+		pos := fset.Position(call.Pos())
+		return []Finding{{
+			CheckID:  "hygiene/unmanaged_test_exec",
+			Suite:    "hygiene",
+			Severity: SeverityError,
+			File:     rel,
+			Line:     pos.Line,
+			Message:  fmt.Sprintf(msgUnmanagedTestSubprocess, ident.Name, sel.Sel.Name),
+		}}
+	}
+	return nil
 }
 
 // CheckTestFileutilHygiene scans Go test source files (*_test.go) for raw os.*
@@ -114,22 +127,28 @@ func CheckTestFileutilHygiene(root string, cfg *GatesConfig) ([]Finding, error) 
 }
 
 func checkTestFileutilHygieneWithCache(root string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
-	return walkTestFileCallExprsWithCache(root, cfg, cache, func(fset *token.FileSet, rel string, call *ast.CallExpr, ident *ast.Ident, sel *ast.SelectorExpr) []Finding {
-		if ident.Name == "os" {
-			switch sel.Sel.Name {
-			case "ReadFile", "WriteFile", "Open", "OpenFile", "RemoveAll":
-				pos := fset.Position(call.Pos())
-				return []Finding{{
-					CheckID:  "hygiene/unmanaged_test_fileutil",
-					Suite:    "hygiene",
-					Severity: SeverityError,
-					File:     rel,
-					Line:     pos.Line,
-					Message: fmt.Sprintf("raw os.%s invocation in test file; prefer pkg/utils/fileutil.%s for filesystem consistency",
-						sel.Sel.Name, sel.Sel.Name),
-				}}
-			}
+	return walkTestFileCallExprsWithCache(root, cfg, cache, visitTestFileutilCallExpr)
+}
+
+func checkTestFileutilHygieneFilesWithCache(root string, files []string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
+	return walkTestFileCallExprsFilesWithCache(root, files, cfg, cache, visitTestFileutilCallExpr)
+}
+
+func visitTestFileutilCallExpr(fset *token.FileSet, rel string, call *ast.CallExpr, ident *ast.Ident, sel *ast.SelectorExpr) []Finding {
+	if ident.Name == "os" {
+		switch sel.Sel.Name {
+		case "ReadFile", "WriteFile", "Open", "OpenFile", "RemoveAll":
+			pos := fset.Position(call.Pos())
+			return []Finding{{
+				CheckID:  "hygiene/unmanaged_test_fileutil",
+				Suite:    "hygiene",
+				Severity: SeverityError,
+				File:     rel,
+				Line:     pos.Line,
+				Message: fmt.Sprintf("raw os.%s invocation in test file; prefer pkg/utils/fileutil.%s for filesystem consistency",
+					sel.Sel.Name, sel.Sel.Name),
+			}}
 		}
-		return nil
-	})
+	}
+	return nil
 }
