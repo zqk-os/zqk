@@ -1,6 +1,6 @@
 # ADR: Observer Stream Schema and Path Helper Consolidation
 
-**Status:** Accepted (`DEC-1797919921563853000-8fae5927`)  
+**Status:** Accepted  
 **Date:** 2026-12-22  
 **Scope:** `pkg/observer` (`stream_schema.go`, `stream_tee.go`, `stream_interpreter.go`), `pkg/paths`, `pkg/workflow/whatsnext`, `cmd/zqk/observer`  
 **Finding:** CEF `F-ARCH-009`
@@ -18,7 +18,7 @@ CEF finding `F-ARCH-009` identified two schema and path duplication hazards in `
 
 ## Decision
 
-Under `DEC-1797919921563853000-8fae5927`, `pkg/observer` consolidates the shared wire fields and canonical path delegation without breaking JSONL wire compatibility or exported Go APIs:
+Under this decision, `pkg/observer` consolidates the shared wire fields and canonical path delegation without breaking JSONL wire compatibility or exported Go APIs:
 
 1. **Embedded Shared Wire Struct (`pkg/observer/stream_schema.go`).**
    - Extract the eight canonical wire fields into `StreamEventCommon`: `Hook`, `Vendor`, `ToolName`, `Decision`, `Reason`, `CommandLine`, `TargetPath`, and `Metadata`.
