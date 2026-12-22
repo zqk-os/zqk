@@ -135,3 +135,28 @@ func TestRuntimeLayoutPaths_honorPathCache(t *testing.T) {
 		t.Fatalf("cached PersonaIndexPath=%q", got)
 	}
 }
+
+func TestStreamChainTipPathForSegment_Contract(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	seg := filepath.Join(root, ProjectDataDir, StreamsDir, "audit_event", "2026-12-22_pid10_stream.json")
+	want := filepath.Join(root, ProjectDataDir, StateDir, StreamChainTipsSubdir, "audit_event", "2026-12-22_pid10_stream.json"+StreamChainTipSuffix)
+	got, ok := StreamChainTipPathForSegment(seg)
+	if !ok || got != want {
+		t.Fatalf("StreamChainTipPathForSegment(%q) = (%q, %v), want (%q, true)", seg, got, ok, want)
+	}
+
+	invalid := []string{
+		"",
+		"   ",
+		filepath.Join(root, ProjectDataDir, "not_streams", "audit_event", "seg.json"),
+		filepath.Join(root, ProjectDataDir, StreamsDir, "..", "seg.json"),
+		filepath.Join(root, ProjectDataDir, StreamsDir, "audit_event", "bad..seg.json"),
+	}
+	for _, in := range invalid {
+		if tip, ok := StreamChainTipPathForSegment(in); ok || tip != "" {
+			t.Errorf("StreamChainTipPathForSegment(%q) = (%q, %v), want (\"\", false)", in, tip, ok)
+		}
+	}
+}
