@@ -76,6 +76,7 @@ Documents governing multi-agent coordination, bounded domain packages, and exten
 
 - **[Pack Composition & Extensibility Architecture](./PACK_COMPOSITION_AND_EXTENSIBILITY.md)**: Architectural distinction between Go Code Packs (`packs/<domain>`) and Runtime Swarm Orchestration Packs (`swarm.yaml`), and composition rules.
 - **[Kernel-to-Vendor Instruction Projection](./KERNEL_VENDOR_INSTRUCTION_PROJECTION.md)**: Automated projection of kernel directives, behavioral policies, and context into vendor-specific agent instructions (`AGENTS.md`, `.cursorrules`, `.windsurfrules`).
+- **[Unified Vendor-Capability Registry (`F-ARCH-007`)](./ADR_VENDOR_CAPABILITY_REGISTRY.md)**: Stdlib-only leaf package `pkg/vendorregistry` consolidating canonical vendor IDs, alias normalization, model-tier alias mappings, adapter vendor mappings, prompt/usage capability flags, and host detection markers.
 - **[Composite Execution Organizer Verification](./COMPOSITE_EXECUTION_ORGANIZER_VERIFICATION.md)**: End-to-end trace pipelines, deterministic goal hierarchy composition, and verification gates.
 - **[Adaptive Task Supervision Specification](./ADAPTIVE_TASK_SUPERVISION_SPECIFICATION.md)**: Multi-agent supervisor coordination, heartbeat monitoring, and automated unsticking protocols.
 - **[Adaptive Agent Disambiguation](./ADAPTIVE_AGENT_DISAMBIGUATION.md)**: Persona resolution, skill linkage, and intent disambiguation for agent execution seats.

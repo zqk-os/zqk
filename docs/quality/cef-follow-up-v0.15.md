@@ -17,9 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 95 |
+| Applied | 96 |
 | Still open | 0 |
-| Intentionally deferred | 19 |
+| Intentionally deferred | 18 |
 | Total | 114 |
 
 ## Inventory
@@ -35,7 +35,7 @@ Dispositions:
 | F-ARCH-004 | Make command specifications the single source of truth and partition generated builders | Intentionally deferred | Consolidating hand-written builders and partitioning `pkg/cli/bldr_cli_cmd_v1` changes generated command sources across the repository. The onboarding builder changed for this release was regenerated from its specification. |
 | F-ARCH-005 | Consolidate enum micro-packages into domain packages | Intentionally deferred | Moving enum definitions out of legacy micro-packages changes imports in generated and hand-written code throughout the repository. |
 | F-ARCH-006 | Split or quarantine `pkg/community` | Intentionally deferred | Splitting or quarantining `pkg/community` requires a dependency review of its non-test files and their callers. |
-| F-ARCH-007 | Introduce one vendor-capability registry | Intentionally deferred | A vendor-capability registry replaces vendor-specific logic in orchestration and agent host adapters. |
+| F-ARCH-007 | Introduce one vendor-capability registry | Applied | Stdlib-only leaf package `pkg/vendorregistry` provides thread-safe `Registry` and immutable `CapabilityDescriptor` copies covering canonical vendor IDs, aliases, model-tier aliases, adapter vendor mappings, prompt/usage capability flags, and env/project markers. `pkg/agentdelivery/host_model_adapter.go`, `pkg/agentprompt/host.go`, and `pkg/swarm/usage_ingest.go` delegate to `pkg/vendorregistry` with backward-compatible APIs (`docs/architecture/ADR_VENDOR_CAPABILITY_REGISTRY.md`). Verified with `go test -race`, `golangci-lint` (0 issues), and `zqk-vet` (`hygiene`, `docs`, `tree_police`: 0 findings). |
 | F-ARCH-008 | Replace `any` fields in `pkg/mcp.Server` with typed interfaces | Intentionally deferred | `pkg/mcp.Server` uses type-erased fields to avoid import cycles. Replacing them with typed interfaces requires restructuring those package dependencies. |
 | F-ARCH-009 | Consolidate observer stream schemas and duplicate path helper | Intentionally deferred | `StreamEvent` and `StreamEventRecord` use different field types, including sequence and timestamp types, so merging them changes JSON decoding for stream readers. `StreamObserverEventsPath` is exported and used by workflow and command tests, so removing it changes the package API. |
 | F-ARCH-010 | Align the default persona skill reference and consolidate skill seeds | Applied | `scripts/default_personas/stream_interpreter.yaml` now references `ASK-COMMUNITY-ZQK-EXPERT`, matching `scripts/default_agent_skills/zqk_expert.yaml`. The embedded fallback in `cmd/zqk/system/init_default_agent_seating.go` uses the same ID. The bootstrap archive contains the aligned persona. |
