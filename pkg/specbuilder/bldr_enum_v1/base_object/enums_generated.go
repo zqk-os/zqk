@@ -5,32 +5,33 @@ package base_object
 
 import (
 	auditableenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/auditable"
+	domain_kernelenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_kernel"
 )
 
-type Plane string
+type Plane = domain_kernelenum.Plane
 
 const (
-	PlaneApoptotic Plane = "apoptotic"
-	PlaneDraft     Plane = "draft"
-	PlanePromoted  Plane = "promoted"
-	PlaneStaged    Plane = "staged"
+	PlaneApoptotic Plane = domain_kernelenum.PlaneApoptotic
+	PlaneDraft     Plane = domain_kernelenum.PlaneDraft
+	PlanePromoted  Plane = domain_kernelenum.PlanePromoted
+	PlaneStaged    Plane = domain_kernelenum.PlaneStaged
 )
 
-type PriorityTier string
+type PriorityTier = domain_kernelenum.PriorityTier
 
 const (
-	PriorityTierP0 PriorityTier = "P0"
-	PriorityTierP1 PriorityTier = "P1"
-	PriorityTierP2 PriorityTier = "P2"
-	PriorityTierP3 PriorityTier = "P3"
+	PriorityTierP0 PriorityTier = domain_kernelenum.PriorityTierP0
+	PriorityTierP1 PriorityTier = domain_kernelenum.PriorityTierP1
+	PriorityTierP2 PriorityTier = domain_kernelenum.PriorityTierP2
+	PriorityTierP3 PriorityTier = domain_kernelenum.PriorityTierP3
 )
 
-type SourceType string
+type SourceType = domain_kernelenum.SourceType
 
 const (
-	SourceTypeExternal SourceType = "external"
-	SourceTypeImported SourceType = "imported"
-	SourceTypeInternal SourceType = "internal"
+	SourceTypeExternal SourceType = domain_kernelenum.SourceTypeExternal
+	SourceTypeImported SourceType = domain_kernelenum.SourceTypeImported
+	SourceTypeInternal SourceType = domain_kernelenum.SourceTypeInternal
 )
 
 type Status = auditableenum.Status

@@ -155,3 +155,27 @@ func TestGenerateEnumsForSpec_WritesEnumPackageForBacklogItem(t *testing.T) {
 		t.Errorf("enumAliasImport = %q", got)
 	}
 }
+
+func TestConsolidatedDomainOwners_RouteKernelEnumsToDomainPackages(t *testing.T) {
+	owner, ok := consolidatedSharedStatusOwner(DefaultInstanceBuilderToolDir, "shared_accounts")
+	if !ok || owner.TypeName != "AccountStatus" || !strings.HasSuffix(owner.ImportPkg, "/domain_kernel") {
+		t.Fatalf("unexpected shared_accounts owner: %+v (ok=%v)", owner, ok)
+	}
+	owner, ok = consolidatedSharedStatusOwner(DefaultInstanceBuilderToolDir, "shared_policies")
+	if !ok || owner.TypeName != "PolicyStatus" || !strings.HasSuffix(owner.ImportPkg, "/domain_platform") {
+		t.Fatalf("unexpected shared_policies owner: %+v (ok=%v)", owner, ok)
+	}
+	if _, ok := consolidatedSharedStatusOwner(filepath.Join("packs", "work", "instance_builders"), "shared_accounts"); ok {
+		t.Fatal("pack output dir must not rewrite shared status ownership to kernel domain packages")
+	}
+	if _, ok := consolidatedSharedStatusOwner(DefaultInstanceBuilderToolDir, "shared_unconsolidated"); ok {
+		t.Fatal("unconsolidated shared package should not resolve to a domain owner")
+	}
+	baseOwner, ok := consolidatedBaseObjectFieldOwner(DefaultInstanceBuilderToolDir, "base_object", "plane")
+	if !ok || baseOwner.TypeName != "Plane" || !strings.HasSuffix(baseOwner.ImportPkg, "/domain_kernel") {
+		t.Fatalf("unexpected base_object plane owner: %+v (ok=%v)", baseOwner, ok)
+	}
+	if _, ok := consolidatedBaseObjectFieldOwner(DefaultInstanceBuilderToolDir, "base_object", "status"); ok {
+		t.Fatal("base_object status should remain owned by auditable, not domain_kernel")
+	}
+}
