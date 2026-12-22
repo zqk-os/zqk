@@ -30,6 +30,7 @@ func registerZQKTestRootForTest(t *testing.T) string {
 		t.Fatalf("register ZQK test root: setup test environment: %v", err)
 	}
 	t.Cleanup(func() {
+		StopSharedValidationCacheForTest(root)
 		runZQKTempTestRootTeardown(t, root)
 		_ = zqkenv.TestRoot().Unset()
 	})

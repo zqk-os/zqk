@@ -430,10 +430,7 @@ func TestFullCommandFlow_DataFileLoadAndBuild(t *testing.T) {
 	if buildErr != nil {
 		t.Logf("Build returned error (may be expected for test setup): %v", buildErr)
 	}
-
-	// Allow async hash registry save worker to process pending batch (saveBatchTimeout 100ms)
-	// so temp dir cleanup does not hit "directory not empty".
-	time.Sleep(250 * time.Millisecond)
+	// Hash registry shutdown and teardown draining are handled deterministically by setupTestStorageProvider cleanup.
 }
 
 // TestHandleLoadDataFile_ActualYAMLFile tests with the actual scenario-data.yaml format

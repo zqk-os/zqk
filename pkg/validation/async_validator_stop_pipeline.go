@@ -99,7 +99,24 @@ func asyncValidatorStopStageWaitWorkers(_ *pipeline.Context, payload any) (any, 
 		stopWaitBuilder = stopWaitBuilder.WithBudget(stopBud)
 	}
 	stopWaitBuilder.StartWithContext(stopCtx, func(ctx context.Context) error {
+		// Synchronize with any in-flight wakeWorkerIfNeeded() before waiting on av.wg.
+		// av.shutdown is already closed, so later wakeWorkerIfNeeded() calls exit without Add(1).
+		if err := concurrency.RunInLockWithLogger(
+			&av.workerMu,
+			LockNameAsyncValidatorDrainWorkers,
+			lockLoggerSystem(),
+			func() error {
+				return nil
+			},
+		); err != nil {
+			logging.Fluent(av.logger).Warn("Failed to acquire worker barrier during stop").
+				WithError(err).
+				Log()
+		}
 		av.wg.Wait()
+		// All workers have exited so no new validation goroutines can be added to validationWg.
+		// Drain in-flight validation goroutines before persisting cache and closing logger destinations.
+		av.validationWg.Wait()
 		return nil
 	})
 

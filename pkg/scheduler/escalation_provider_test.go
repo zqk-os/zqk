@@ -25,9 +25,16 @@ func TestEscalationProvider_Interface(t *testing.T) {
 
 func TestInboxEscalationProvider_Escalate(t *testing.T) {
 	dir := t.TempDir()
+	baseTime := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	clockStep := 0
 	provider := &InboxEscalationProvider{
 		InboxDir:   dir,
 		MaxHistory: 2,
+		nowFn: func() time.Time {
+			ts := baseTime.Add(time.Duration(clockStep) * 2 * time.Second)
+			clockStep++
+			return ts
+		},
 	}
 
 	notice1 := EscalationNotice{
@@ -49,11 +56,9 @@ func TestInboxEscalationProvider_Escalate(t *testing.T) {
 	if err := provider.Escalate(context.Background(), notice1); err != nil {
 		t.Fatalf("Escalate 1 failed: %v", err)
 	}
-	time.Sleep(1100 * time.Millisecond) // Ensure unique timestamp filename
 	if err := provider.Escalate(context.Background(), notice2); err != nil {
 		t.Fatalf("Escalate 2 failed: %v", err)
 	}
-	time.Sleep(1100 * time.Millisecond)
 	if err := provider.Escalate(context.Background(), notice3); err != nil {
 		t.Fatalf("Escalate 3 failed: %v", err)
 	}

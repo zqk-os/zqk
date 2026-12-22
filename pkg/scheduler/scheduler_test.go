@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -471,35 +472,34 @@ func TestTriggerQueue_SkipsJobNotInCache(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(pkgctx.NewSystemContext())
 	defer cancel()
+	watchDone := make(chan struct{})
 	goroutinelabels.NewGoroutine("scheduler_test", "watch trigger queue").StartSimple(func() {
+		defer close(watchDone)
 		queue.WatchTriggerQueue(ctx, sched)
 	})
 
-	// Wait for at least one poll (watch ticker uses TriggerQueuePollInterval, default 500ms; retry backoff)
-	time.Sleep(2500 * time.Millisecond)
-	cancel()
-	time.Sleep(50 * time.Millisecond) // retry backoff allow goroutine to exit
-
-	// Parse events: expect trigger_queue_trigger_failed for SCH-nonexistent
+	// Poll deterministically for trigger_queue_trigger_failed event for SCH-nonexistent
 	var foundTriggerFailed bool
-	scanner := bufio.NewScanner(bytes.NewReader(eventBuf.Bytes()))
-	for scanner.Scan() {
-		line := bytes.TrimSpace(scanner.Bytes())
-		if len(line) == 0 {
-			continue
+	require.Eventually(t, func() bool {
+		scanner := bufio.NewScanner(bytes.NewReader(eventBuf.Bytes()))
+		for scanner.Scan() {
+			line := bytes.TrimSpace(scanner.Bytes())
+			if len(line) == 0 {
+				continue
+			}
+			var evt map[string]any
+			if err := json.Unmarshal(line, &evt); err != nil {
+				continue
+			}
+			if evt[objects.FieldKeyEventType] == "trigger_queue_trigger_failed" && evt["job_id"] == "SCH-nonexistent" {
+				foundTriggerFailed = true
+				return true
+			}
 		}
-		var evt map[string]any
-		if err := json.Unmarshal(line, &evt); err != nil {
-			continue
-		}
-		if evt[objects.FieldKeyEventType] == "trigger_queue_trigger_failed" && evt["job_id"] == "SCH-nonexistent" {
-			foundTriggerFailed = true
-			break
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		t.Fatalf("reading events: %v", err)
-	}
+		return false
+	}, 5*time.Second, 10*time.Millisecond, "expected trigger_queue_trigger_failed for SCH-nonexistent in events (queue should skip TriggerJob when job not in cache)")
+	cancel()
+	<-watchDone
 	if !foundTriggerFailed {
 		t.Error("expected trigger_queue_trigger_failed for SCH-nonexistent in events (queue should skip TriggerJob when job not in cache)")
 	}
@@ -537,10 +537,9 @@ func TestWatchTriggerQueue_FirstBatchRunsWithoutWaitingForTicker(t *testing.T) {
 		queue.WatchTriggerQueue(ctx, sched)
 	})
 
-	// Poll eventBuf for up to 5 seconds to avoid race condition
+	// Poll eventBuf deterministically for up to 5 seconds
 	var foundTriggerFailed bool
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	require.Eventually(t, func() bool {
 		scanner := bufio.NewScanner(bytes.NewReader(eventBuf.Bytes()))
 		for scanner.Scan() {
 			line := bytes.TrimSpace(scanner.Bytes())
@@ -551,15 +550,12 @@ func TestWatchTriggerQueue_FirstBatchRunsWithoutWaitingForTicker(t *testing.T) {
 			if err := json.Unmarshal(line, &evt); err == nil {
 				if evt[objects.FieldKeyEventType] == "trigger_queue_trigger_failed" && evt["job_id"] == "SCH-nonexistent" {
 					foundTriggerFailed = true
-					break
+					return true
 				}
 			}
 		}
-		if foundTriggerFailed {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return false
+	}, 5*time.Second, 10*time.Millisecond, "expected first trigger-queue drain before ticker (set watch interval to 24h; missing trigger_queue_trigger_failed suggests first batch did not run)")
 
 	cancel()
 	<-watchDone
@@ -615,8 +611,30 @@ func TestTriggerQueue_ReloadsForMissingJobSoNewTestBundlesRun(t *testing.T) {
 		queue.WatchTriggerQueue(ctx, sched)
 	})
 
-	// retry backoff wait
-	time.Sleep(4000 * time.Millisecond)
+	// Poll deterministically until SCH-cache-prewarm is processed and missing bundle is summarized
+	require.Eventually(t, func() bool {
+		var processedPrewarm, summarizedMissing bool
+		scanner := bufio.NewScanner(bytes.NewReader(eventBuf.Bytes()))
+		for scanner.Scan() {
+			line := bytes.TrimSpace(scanner.Bytes())
+			if len(line) == 0 {
+				continue
+			}
+			var evt map[string]any
+			if err := json.Unmarshal(line, &evt); err != nil {
+				continue
+			}
+			switch evt[objects.FieldKeyEventType] {
+			case "trigger_queue_processing":
+				if evt["job_id"] == "SCH-cache-prewarm" {
+					processedPrewarm = true
+				}
+			case "trigger_queue_test_bundle_jobs_missing":
+				summarizedMissing = true
+			}
+		}
+		return processedPrewarm && summarizedMissing
+	}, 6*time.Second, 15*time.Millisecond, "timed out waiting for trigger queue to process SCH-cache-prewarm and summarize missing test bundle")
 	cancel()
 	<-watchDone
 
@@ -841,8 +859,10 @@ func TestScheduler_TriggerJobByLifecycle(t *testing.T) {
 		startDone <- sched.Start(startCtx)
 	})
 	t.Cleanup(func() { sched.Stop(); startCancel() })
-	// Allow scheduler workers to be ready (retry backoff)
-	time.Sleep(50 * time.Millisecond)
+	// Wait deterministically for scheduler to report running
+	require.Eventually(t, func() bool {
+		return sched.IsRunning()
+	}, 3*time.Second, 10*time.Millisecond, "scheduler did not start running for lifecycle test")
 
 	// Trigger by lifecycle transition
 	opCB := &schedulerTestOpCallback{done: make(chan error, 1)}
@@ -1025,15 +1045,14 @@ func TestStop_WritesAbandonedEventForRunningJobs(t *testing.T) {
 	goroutinelabels.NewGoroutine("scheduler_test", "start scheduler for abandoned test").StartSimple(func() {
 		_ = sched.Start(ctx)
 	})
-	// Allow loadAndScheduleJobs and cron to start
-	time.Sleep(2 * time.Second)
-
-	sched.jobsMu.RLock()
-	job := sched.jobs["SCH-abandoned-test"]
-	sched.jobsMu.RUnlock()
-	if job == nil {
-		t.Skip("job not loaded (scheduler may not have finished loading)")
-	}
+	// Wait deterministically for loadAndScheduleJobs to populate SCH-abandoned-test
+	var job *ScheduledJob
+	require.Eventually(t, func() bool {
+		sched.jobsMu.RLock()
+		job = sched.jobs["SCH-abandoned-test"]
+		sched.jobsMu.RUnlock()
+		return job != nil
+	}, 5*time.Second, 10*time.Millisecond, "SCH-abandoned-test was not loaded by scheduler")
 	job.RunningMu.Lock()
 	job.Running = true
 	job.RunningMu.Unlock()
@@ -1140,20 +1159,16 @@ matrices:
 		t.Fatalf("failed to trigger lifecycle hook: %v", err)
 	}
 
-	// Wait briefly for the goroutine to execute the CSV update (retry backoff)
-	// Polling is better, but since it's a simple test, we just increase the sleep to avoid flakes.
-	time.Sleep(500 * time.Millisecond)
-
-	// Verify the CSV was updated
-	updatedBytes, err := fileutil.ReadFile(csvPath)
-	if err != nil {
-		t.Fatalf("failed to read updated CSV: %v", err)
-	}
-	updatedContent := string(updatedBytes)
-
-	if !strings.Contains(updatedContent, "REQ-100,Test Requirement,,Yes,abc123hash") {
-		t.Errorf("expected CSV to contain updated REQ-100, got:\n%s", updatedContent)
-	}
+	// Poll deterministically for the async lifecycle goroutine to update the CSV
+	var updatedContent string
+	require.Eventually(t, func() bool {
+		updatedBytes, readErr := fileutil.ReadFile(csvPath)
+		if readErr != nil {
+			return false
+		}
+		updatedContent = string(updatedBytes)
+		return strings.Contains(updatedContent, "REQ-100,Test Requirement,,Yes,abc123hash")
+	}, 3*time.Second, 10*time.Millisecond, "expected CSV to contain updated REQ-100")
 
 	if strings.Contains(updatedContent, "REQ-200,Another One,,Yes") {
 		t.Errorf("expected REQ-200 to remain unchanged, got:\n%s", updatedContent)
@@ -1265,7 +1280,7 @@ func TestScheduler_TriggerJobByLifecycle_MilestoneAutoComplete(t *testing.T) {
 		t.Fatalf("Failed to trigger lifecycle for BLI 1: %v", err)
 	}
 
-	// Wait briefly for goroutine (retry backoff delay)
+	// Intentional negative-assertion window: confirm async milestone auto-complete does not prematurely complete MIL while bli2 is open.
 	time.Sleep(25 * time.Millisecond)
 
 	// Verify milestone is still blocked (since bli2 is not complete)
@@ -1294,21 +1309,16 @@ func TestScheduler_TriggerJobByLifecycle_MilestoneAutoComplete(t *testing.T) {
 		t.Fatalf("Failed to trigger lifecycle for BLI 2: %v", err)
 	}
 
-	// Wait for goroutine to process the milestone completion (retry backoff loop)
-	for i := 0; i < 40; i++ {
-		time.Sleep(25 * time.Millisecond)
-		milestone, err = sched.storage.Read(ctx, secCtx, milestoneID)
-		if err != nil {
-			t.Fatalf("Failed to read milestone: %v", err)
+	// Wait deterministically for async goroutine to complete the milestone
+	require.Eventually(t, func() bool {
+		var readErr error
+		milestone, readErr = sched.storage.Read(ctx, secCtx, milestoneID)
+		if readErr != nil {
+			return false
 		}
-		if milestone[objects.FieldKeyStatus].(string) == objects.ObjectStatusComplete {
-			break
-		}
-	}
-
-	if milestone[objects.FieldKeyStatus].(string) != objects.ObjectStatusComplete {
-		t.Errorf("Expected milestone to be %s, got %s", objects.ObjectStatusComplete, milestone[objects.FieldKeyStatus].(string))
-	}
+		status, _ := milestone[objects.FieldKeyStatus].(string)
+		return status == objects.ObjectStatusComplete
+	}, 3*time.Second, 15*time.Millisecond, "Expected milestone to be %s", objects.ObjectStatusComplete)
 }
 
 func TestScheduleJob_ArchivedJobSkipped(t *testing.T) {

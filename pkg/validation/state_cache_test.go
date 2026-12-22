@@ -152,8 +152,12 @@ func TestValidationStateCache_StaleDetection(t *testing.T) {
 		t.Error("expected state to exist immediately")
 	}
 
-	// Wait for it to become stale
-	time.Sleep(150 * time.Millisecond)
+	// Backdate LastValidated deterministically past maxAge instead of sleeping
+	cache.mu.Lock()
+	if entry, ok := cache.cache["TEST-001"]; ok {
+		entry.LastValidated = time.Now().Add(-time.Second)
+	}
+	cache.mu.Unlock()
 
 	// Should not exist (stale)
 	_, exists = cache.Get("TEST-001")

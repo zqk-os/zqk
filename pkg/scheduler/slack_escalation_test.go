@@ -195,11 +195,17 @@ func TestSlackEscalation_BoundaryAndErrorHandling(t *testing.T) {
 
 	// 3. Context cancellation
 	t.Run("context_cancellation", func(t *testing.T) {
+		release := make(chan struct{})
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			time.Sleep(200 * time.Millisecond)
-			w.WriteHeader(http.StatusOK)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
 		}))
-		defer server.Close()
+		defer func() {
+			close(release)
+			server.Close()
+		}()
 
 		provider := &WebhookEscalationProvider{
 			WebhookURL: server.URL,

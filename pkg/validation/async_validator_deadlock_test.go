@@ -7,10 +7,12 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
@@ -38,8 +40,10 @@ func TestAsyncValidator_Stop_NoDeadlock(t *testing.T) {
 		)
 	}
 
-	// Wait a bit for some processing to start
-	time.Sleep(100 * time.Millisecond)
+	// Wait deterministically for workers to start processing
+	require.Eventually(t, func() bool {
+		return validator.GetWorkerCount() > 0 || validator.GetPendingCount() < 100
+	}, 2*time.Second, 5*time.Millisecond, "validator workers did not start processing")
 
 	// Test concurrent Stop() calls - should be idempotent and not deadlock
 	stopDone := make(chan error, 3)
@@ -64,7 +68,7 @@ func TestAsyncValidator_Stop_NoDeadlock(t *testing.T) {
 			// Try to get stats while stopping
 			for i := 0; i < 10; i++ {
 				_, _, _, _ = validator.GetValidationStats()
-				time.Sleep(10 * time.Millisecond)
+				runtime.Gosched()
 			}
 		})
 
@@ -212,7 +216,7 @@ func TestAsyncValidator_ConcurrentOperations_NoDeadlock(t *testing.T) {
 						"test.yaml",
 						1,
 					)
-					time.Sleep(5 * time.Millisecond)
+					runtime.Gosched()
 				}
 			}
 			return nil
@@ -228,7 +232,7 @@ func TestAsyncValidator_ConcurrentOperations_NoDeadlock(t *testing.T) {
 				return
 			default:
 				_, _ = validator.GetCachedState("TEST-ENQ-" + string(rune(i)))
-				time.Sleep(5 * time.Millisecond)
+				runtime.Gosched()
 			}
 		}
 	})
@@ -243,7 +247,7 @@ func TestAsyncValidator_ConcurrentOperations_NoDeadlock(t *testing.T) {
 				return
 			default:
 				_, _, _, _ = validator.GetValidationStats()
-				time.Sleep(5 * time.Millisecond)
+				runtime.Gosched()
 			}
 		}
 	})
@@ -258,7 +262,7 @@ func TestAsyncValidator_ConcurrentOperations_NoDeadlock(t *testing.T) {
 				return
 			default:
 				_ = validator.GetAllCachedStates()
-				time.Sleep(10 * time.Millisecond)
+				runtime.Gosched()
 			}
 		}
 	})
@@ -301,8 +305,10 @@ func TestAsyncValidator_Stop_WithActiveWorkers_NoDeadlock(t *testing.T) {
 		)
 	}
 
-	// Wait a bit for workers to start processing
-	time.Sleep(200 * time.Millisecond)
+	// Wait deterministically for workers to start processing
+	require.Eventually(t, func() bool {
+		return validator.GetWorkerCount() > 0 || validator.GetPendingCount() < 500
+	}, 2*time.Second, 5*time.Millisecond, "validator workers did not start processing")
 
 	// Stop while workers are active - should not deadlock
 	stopStart := time.Now()
@@ -372,9 +378,11 @@ func TestAsyncValidator_ProgressChannelClose_NoDeadlock(t *testing.T) {
 	progressChan := validator.GetProgress()
 	validatorCtx := validator.GetContext() // Get context to detect Stop()
 
-	// Start multiple readers
+	// Start multiple readers and wait until all are active before stopping
 	var wg sync.WaitGroup
+	var readersReady sync.WaitGroup
 	readers := 5
+	readersReady.Add(readers)
 
 	for i := 0; i < readers; i++ {
 		wg.Add(1)
@@ -382,6 +390,7 @@ func TestAsyncValidator_ProgressChannelClose_NoDeadlock(t *testing.T) {
 			func(readerID int) {
 				defer wg.Done()
 				readCount := 0
+				readersReady.Done()
 
 				for {
 					select {
@@ -404,8 +413,8 @@ func TestAsyncValidator_ProgressChannelClose_NoDeadlock(t *testing.T) {
 		})
 	}
 
-	// Wait a bit, then stop (which closes the channel)
-	time.Sleep(100 * time.Millisecond)
+	// Wait deterministically for all readers to be ready, then stop (which closes the channel)
+	readersReady.Wait()
 	stopStart := time.Now()
 	stopErr := validator.Stop()
 	stopDuration := time.Since(stopStart)
