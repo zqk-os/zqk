@@ -105,7 +105,7 @@ func (sm *ServiceManager) StartService(ctx context.Context, config ServiceConfig
 
 	// Start container
 	sm.log("Starting test service: %s", config.Name)
-	cmd := execwrap.CommandContext(ctx, "docker", args...) //nolint:gosec
+	cmd := execwrap.CommandContext(ctx, "docker", args...) //nolint:gosec // G204: trusted docker CLI invocation with test-service arguments
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return errfmt.Errorf("failed to start service: %w\nOutput: %s", err, string(output))
@@ -131,7 +131,7 @@ func (sm *ServiceManager) StopService(ctx context.Context, containerName string)
 	}
 
 	sm.log("Stopping test service: %s", containerName)
-	cmd := execwrap.CommandContext(ctx, "docker", "stop", containerName) //nolint:gosec
+	cmd := execwrap.CommandContext(ctx, "docker", "stop", containerName) //nolint:gosec // G204: trusted docker stop invocation for managed test container
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return errfmt.Errorf("failed to stop service: %w\nOutput: %s", err, string(output))
@@ -208,7 +208,7 @@ func (sm *ServiceManager) checkHealth(ctx context.Context, config ServiceConfig)
 
 // checkPortHealth checks if a port is listening
 func (sm *ServiceManager) checkPortHealth(ctx context.Context, port string) (bool, error) {
-	cmd := exec.CommandContext(ctx, "nc", "-z", "localhost", port) //nolint:gosec
+	cmd := exec.CommandContext(ctx, "nc", "-z", "localhost", port) //nolint:gosec // G204: local loopback port health probe using fixed nc binary
 	err := cmd.Run()
 	return err == nil, nil
 }
@@ -216,7 +216,7 @@ func (sm *ServiceManager) checkPortHealth(ctx context.Context, port string) (boo
 // checkHTTPHealth checks if an HTTP endpoint responds
 func (sm *ServiceManager) checkHTTPHealth(ctx context.Context, port, path string) (bool, error) {
 	url := fmt.Sprintf("http://localhost:%s%s", port, path)
-	cmd := exec.CommandContext(ctx, "curl", "-f", "-s", url) //nolint:gosec
+	cmd := exec.CommandContext(ctx, "curl", "-f", "-s", url) //nolint:gosec // G204: local loopback HTTP health probe using fixed curl binary
 	err := cmd.Run()
 	return err == nil, nil
 }

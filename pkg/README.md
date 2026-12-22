@@ -45,7 +45,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [ci](./ci/) | `github.com/zqk-os/zqk/pkg/ci` | 2+4 | 4 | - | ❌ - | Ci component and domain abstractions for ZQK Core. |
 | [circuitbreaker](./circuitbreaker/) | `github.com/zqk-os/zqk/pkg/circuitbreaker` | 5+8 | 8 | - | ❌ - | Fault tolerance circuit breaker pattern preventing cascade failures in distributed calls. |
 | [cleanup](./cleanup/) | `github.com/zqk-os/zqk/pkg/cleanup` | 12+14 | 14 | - | ❌ - | Workspace cleanup, orphaned temp file purging, and transient artifact garbage collection. |
-| [cli](./cli/) | `github.com/zqk-os/zqk/pkg/cli` | 56+80 | 80 | bldr_cli_cmd_v1, commands, +3 more | ✅ [README](./cli/README.md) | This package provides the command-line interface infrastructure for zqk, following the spec-driven builder pattern established... |
+| [cli](./cli/) | `github.com/zqk-os/zqk/pkg/cli` | 56+80 | 80 | bldr_cli_cmd_v1, commands, +4 more | ✅ [README](./cli/README.md) | This package provides the command-line interface infrastructure for zqk, following the spec-driven builder pattern established... |
 | [cliapp](./cliapp/) | `github.com/zqk-os/zqk/pkg/cliapp` | 33+39 | 39 | context, errorsuggest, flagutil | ✅ [README](./cliapp/README.md) | Import path: github.com/zqk-os/zqk/pkg/cliapp. |
 | [clihooks](./clihooks/) | `github.com/zqk-os/zqk/pkg/clihooks` | 2+3 | 3 | - | ❌ - | CLI execution hooks, pre/post-command intercepts, and telemetry emission. |
 | [closureevidence](./closureevidence/) | `github.com/zqk-os/zqk/pkg/closureevidence` | 1+3 | 3 | - | ❌ - | Evidence collection and cryptographic verification for backlog item closure. |
@@ -172,7 +172,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [processing](./processing/) | `github.com/zqk-os/zqk/pkg/processing` | 2+4 | 4 | - | ❌ - | Processing component and domain abstractions for ZQK Core. |
 | [projecttemp](./projecttemp/) | `github.com/zqk-os/zqk/pkg/projecttemp` | 3+4 | 4 | - | ❌ - | Hosts isolated temp-project teardown helpers that must not import pkg/storage (storage imports pkg/validation and other consume... |
 | [qapack](./qapack/) | `github.com/zqk-os/zqk/pkg/qapack` | 1+1 | 1 | - | ❌ - | Quality assurance, test coverage, and verification pack. |
-| [quality](./quality/) | `github.com/zqk-os/zqk/pkg/quality` | 13+22 | 22 | - | ❌ - | Quality component and domain abstractions for ZQK Core. |
+| [quality](./quality/) | `github.com/zqk-os/zqk/pkg/quality` | 13+23 | 23 | - | ❌ - | Quality component and domain abstractions for ZQK Core. |
 | [quick](./quick/) | `github.com/zqk-os/zqk/pkg/quick` | 1+2 | 2 | - | ❌ - | Parsing and helpers for one-click creation of system objects from text or files. |
 | [refactor](./refactor/) | `github.com/zqk-os/zqk/pkg/refactor` | 8+2 | 2 | - | ❌ - | Refactor component and domain abstractions for ZQK Core. |
 | [relay](./relay/) | `github.com/zqk-os/zqk/pkg/relay` | 2+4 | 4 | - | ❌ - | Message relay, inter-process communication, and agent event forwarding. |
@@ -207,7 +207,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [stampmemo](./stampmemo/) | `github.com/zqk-os/zqk/pkg/stampmemo` | 6+3 | 3 | - | ❌ - | A stamp-invalidated memo: the key is a stable identity, the stamp is the generation. There is no size limit, LRU, or TTL. Maps... |
 | [steer](./steer/) | `github.com/zqk-os/zqk/pkg/steer` | 4+5 | 5 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [stewardbase](./stewardbase/) | `github.com/zqk-os/zqk/pkg/stewardbase` | 1+3 | 3 | - | ❌ - | Base interfaces and common abstractions for stream storage stewards. |
-| [storage](./storage/) | `github.com/zqk-os/zqk/pkg/storage` | 342+372 | 372 | audit, binary, +11 more | ✅ [README](./storage/README.md) | This package provides a unified storage abstraction layer for zqk, supporting both file-based and graph-based storage backends... |
+| [storage](./storage/) | `github.com/zqk-os/zqk/pkg/storage` | 342+373 | 373 | audit, binary, +11 more | ✅ [README](./storage/README.md) | This package provides a unified storage abstraction layer for zqk, supporting both file-based and graph-based storage backends... |
 | [storagetesting](./storagetesting/) | `github.com/zqk-os/zqk/pkg/storagetesting` | 2+2 | 2 | - | ❌ - | Holds the minimal interfaces and option structs shared by [github.com/zqk-os/zqk/pkg/testing.SetupCompleteTestEnvironment] and... |
 | [strategicalign](./strategicalign/) | `github.com/zqk-os/zqk/pkg/strategicalign` | 2+2 | 2 | - | ❌ - | Classifies goal-work alignment over the active strategic set. |
 | [stringutil](./stringutil/) | `github.com/zqk-os/zqk/pkg/stringutil` | 1+2 | 2 | - | ❌ - | Stringutil component and domain abstractions for ZQK Core. |
@@ -221,6 +221,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [systemcheck](./systemcheck/) | `github.com/zqk-os/zqk/pkg/systemcheck` | 7+7 | 7 | asynccheck, autofix, +4 more | ❌ - | Holds shared types and helpers for zqk system check / validation surfaces that used to live only in cmd/zqk/system (F-ARCH-001)... |
 | [systemcheckwake](./systemcheckwake/) | `github.com/zqk-os/zqk/pkg/systemcheckwake` | 1+4 | 4 | - | ❌ - | Evaluates system-check summaries and optionally wakes a mesh seat. Opt-in only via `zqk system check --notify [agent-id]` — nev... |
 | [systempeel](./systempeel/) | `github.com/zqk-os/zqk/pkg/systempeel` | 1+3 | 3 | - | ❌ - | Layered system abstraction peeling and kernel introspection tools. |
+| [systemservice](./systemservice/) | `github.com/zqk-os/zqk/pkg/systemservice` | 0+0 | 0 | cleanup, doctor, snapshot | ❌ - | Systemservice component and domain abstractions for ZQK Core. |
 | [tde](./tde/) | `github.com/zqk-os/zqk/pkg/tde` | 5+6 | 6 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [tdval](./tdval/) | `github.com/zqk-os/zqk/pkg/tdval` | 1+3 | 3 | - | ❌ - | Test-driven validation engines, acceptance criteria gates, and verification suites. |
 | [telemetry](./telemetry/) | `github.com/zqk-os/zqk/pkg/telemetry` | 10+12 | 12 | llmtranscript | ✅ [README](./telemetry/README.md) | This package provides telemetry tracking, diagnostics hooks, and daemon synchronization capabilities to monitor Knowledge Kerne... |
@@ -320,6 +321,7 @@ pkg/
 │   └── commands/
 │   └── flagutil/
 │   └── printer/
+│   └── rootruntime/
 │   └── ux/
 ├── cliapp/          # Import path: github.com/zqk-os/zqk/pkg/cliapp.
 │   └── context/
@@ -604,6 +606,10 @@ pkg/
 │   └── snapshot/
 ├── systemcheckwake/          # Evaluates system-check summaries and optionally wakes a mesh
 ├── systempeel/          # Layered system abstraction peeling and kernel introspection 
+├── systemservice/          # Systemservice component and domain abstractions for ZQK Core
+│   └── cleanup/
+│   └── doctor/
+│   └── snapshot/
 ├── tde/          # Use of this source code is governed by an Apache-2.0 license
 ├── tdval/          # Test-driven validation engines, acceptance criteria gates, a
 ├── telemetry/          # This package provides telemetry tracking, diagnostics hooks,

@@ -1,19 +1,17 @@
 package system
 
 import (
-	"fmt"
-
 	"github.com/spf13/cobra"
+
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
-	"github.com/zqk-os/zqk/pkg/objects"
+	snapshotsvc "github.com/zqk-os/zqk/pkg/systemservice/snapshot"
 )
 
-// NewSnapshotVerifyCmd creates the snapshot-verify command
+// NewSnapshotVerifyCmd creates the snapshot-verify command.
 func NewSnapshotVerifyCmd() *cobra.Command {
 	helpBuilder := clipkg.DynamicHelpBuilder(
 		"Verify compressed snapshot data integrity against live objects",
@@ -31,97 +29,42 @@ func NewSnapshotVerifyCmd() *cobra.Command {
 		Args: cobra.ExactArgs(1),
 		RunE: runSnapshotVerify,
 	})
-
-	// Apply help builder to command
 	helpBuilder.ApplyToCommand(cmd)
-
 	cmd.Flags().StringSlice("fields", []string{}, "Specific fields to compare (default: all fields)")
 	cmd.Flags().Int("max-objects", 10, "Maximum number of objects to verify (0 = all)")
 	cmd.Flags().Bool("strict", false, "Fail on any mismatch (default: report all mismatches)")
-
 	return cmd
 }
 
-// runSnapshotVerify executes the snapshot-verify command
 func runSnapshotVerify(cmd *cobra.Command, args []string) error {
-	csnapFile := args[0]
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	out := cli.CommandOutputWriter(cmd, nil)
-	fields, _ := cmd.Flags().GetStringSlice("fields")
-	maxObjects, _ := cmd.Flags().GetInt("max-objects")
-	strict, _ := cmd.Flags().GetBool("strict")
-
-	// Read and expand snapshot
-	_, _ = fmt.Fprintf(out, "Reading compressed snapshot: %s\n", csnapFile)
-	expanded, err := readAndExpandSnapshot(csnapFile)
+	fields, err := cmd.Flags().GetStringSlice("fields")
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(out, "Expanding snapshot (%d objects)...\n", len(expanded))
-
-	// Setup storage
+	maxObjects, err := cmd.Flags().GetInt("max-objects")
+	if err != nil {
+		return err
+	}
+	strict, err := cmd.Flags().GetBool("strict")
+	if err != nil {
+		return err
+	}
 	storageProvider, ctx, err := setupStorageForVerification(cmd)
 	if err != nil {
 		return err
 	}
-
-	// Verify objects
-	_, _ = fmt.Fprintf(out, "\nVerifying objects against live system...\n")
-	stats := VerificationStats{}
-	verifyCount := calculateVerifyCount(len(expanded), maxObjects)
-	if maxObjects > 0 && maxObjects < len(expanded) {
-		_, _ = fmt.Fprintf(out, "(Verifying first %d of %d objects)\n", verifyCount, len(expanded))
-	}
-
-	for i := 0; i < verifyCount; i++ {
-		expandedObj := expanded[i]
-		objID, ok := expandedObj[objects.FieldKeyID].(string)
-		if !ok {
-			logging.Fluent(logger).Warn("Expanded object missing ID").Index(i).Log()
-			stats.Mismatches++
-			continue
-		}
-
-		// Verify single object
-		match, diff, err := verifySingleObject(ctx, storageProvider, expandedObj, objID, fields, strict, logger)
-		if err != nil {
-			return err
-		}
-
-		if diff == nil {
-			// Object not found
-			_, _ = fmt.Fprintf(out, "  ❌ %s: Not found in live system\n", objID)
-			stats.NotFound++
-			continue
-		}
-
-		// Output result
-		outputVerificationResult(out, objID, match, diff, i, fields)
-
-		if match {
-			stats.Verified++
-		} else {
-			stats.Mismatches++
-			if strict {
-				return errfmt.Errorf("mismatch detected for object %s", objID)
-			}
-		}
-	}
-
-	// Output summary
-	return outputVerificationSummary(out, stats, verifyCount, strict)
+	_, err = snapshotsvc.Verify(ctx, snapshotsvc.VerifyOptions{
+		CSnapFile:  args[0],
+		Fields:     fields,
+		MaxObjects: maxObjects,
+		Strict:     strict,
+		Out:        cli.CommandOutputWriter(cmd, nil),
+		Logger:     logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		Storage:    storageProvider,
+	})
+	return err
 }
 
-// compareObjects compares two objects and returns match status and differences
 func compareObjects(expanded, live map[string]any, fields []string) (bool, map[string]string) {
-	var diffs map[string]string
-
-	// If specific fields requested, only compare those
-	if len(fields) > 0 {
-		diffs = compareSpecificFields(expanded, live, fields)
-	} else {
-		diffs = compareAllFields(expanded, live)
-	}
-
-	return len(diffs) == 0, diffs
+	return snapshotsvc.CompareObjects(expanded, live, fields)
 }

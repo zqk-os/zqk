@@ -473,7 +473,7 @@ func (dcl *decisionContextLogger) Close() error {
 	for _, dest := range destinationsCopy {
 		if dest.closer != nil {
 			if err := dest.closer.Close(); err != nil {
-				errs = append(errs, fmt.Errorf("failed to close destination %s: %w", dest.name, err)) //nolint:gosec
+				errs = append(errs, fmt.Errorf("failed to close destination %s: %w", dest.name, err))
 			}
 		}
 	}

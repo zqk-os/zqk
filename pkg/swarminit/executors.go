@@ -271,9 +271,9 @@ func execChatBootstrap(ctx context.Context, env *Env, stage Stage) (Result, erro
 	ev := map[string]any{"dry_run": env.DryRun, "allow_chat": env.AllowChat}
 	if !env.AllowChat {
 		if stage.Optional {
-			return Result{Skipped: true, SkipWhy: "chat_bootstrap requires --allow-chat", Evidence: ev}, nil //nolint:gosec
+			return Result{Skipped: true, SkipWhy: "chat_bootstrap requires --allow-chat", Evidence: ev}, nil //nolint:gosec // G101: user-facing CLI flag skip message, not a credential
 		}
-		return Result{Skipped: true, SkipWhy: "chat_bootstrap requires --allow-chat", Human: "allow-chat", Evidence: ev}, nil //nolint:gosec
+		return Result{Skipped: true, SkipWhy: "chat_bootstrap requires --allow-chat", Human: "allow-chat", Evidence: ev}, nil //nolint:gosec // G101: user-facing CLI flag skip message, not a credential
 	}
 	payload := strings.TrimSpace(objects.GetString(stage.Config, "payload_path"))
 	ev["payload_path"] = payload

@@ -225,7 +225,6 @@ func getSyncLoopHeartbeat() time.Duration {
 	return syncLoopHeartbeat
 }
 
-//nolint:gocyclo
 func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 	proc, err := newAgentProcessor(cmd)
 	if err != nil {

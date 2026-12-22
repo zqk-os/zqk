@@ -947,7 +947,7 @@ func (h *CapOrchestratorHandler) readFailureTracker() capFailureTracker {
 		return tracker
 	}
 	b, _ := json.Marshal(data)
-	_ = json.Unmarshal(b, &tracker) //nolint:errcheck
+	_ = json.Unmarshal(b, &tracker) //nolint:errcheck // best-effort load; falls back to zero-value tracker
 	return tracker
 }
 

@@ -250,7 +250,7 @@ func (mp *MessageProcessor) registerNewClient(clientID string, writer *bufio.Wri
 // CRITICAL: Must use message queue to prevent interleaving with other writes
 func (mp *MessageProcessor) handleParseError(parseErr error, format *MessageFormat, writer *bufio.Writer) error {
 	resp := NewErrorResponse(nil, ParseError, "Parse error", nil)
-	data, _ := resp.Marshal() //nolint:errcheck
+	data, _ := resp.Marshal() //nolint:errcheck // static JSON-RPC ParseError response marshaling cannot fail
 
 	queue := mp.queueForConnectionWriter(writer, format)
 	if queue != nil {
@@ -299,7 +299,7 @@ func (mp *MessageProcessor) handleNotification(ctx context.Context, req *JSONRPC
 				stackTrace := string(debug.Stack())
 				panicErr := errfmt.Errorf("panic in notification handler: %v\n\nStack trace:\n%s", r, stackTrace)
 				mp.server.traceLogf("[MCP_ERROR] ✗ PANIC in notification handler: method=%s, error=%v", req.Method, panicErr)
-				_ = mp.server.SendLogError("Panic in notification handler", //nolint:errcheck
+				_ = mp.server.SendLogError("Panic in notification handler", //nolint:errcheck // best-effort client log emission during panic recovery
 					map[string]any{
 						objects.FieldKeyMethod: req.Method,
 						"panic":                fmt.Sprintf("%v", r),
@@ -382,7 +382,7 @@ func (mp *MessageProcessor) handleRequest(ctx context.Context, req *JSONRPCReque
 				stackTrace := string(debug.Stack())
 				panicErr := errfmt.Errorf("panic in request handler: %v\n\nStack trace:\n%s", r, stackTrace)
 				mp.server.traceLogf("[MCP_ERROR] ✗ PANIC in request handler: method=%s, error=%v", req.Method, panicErr)
-				_ = mp.server.SendLogError("Panic in request handler", //nolint:errcheck
+				_ = mp.server.SendLogError("Panic in request handler", //nolint:errcheck // best-effort client log emission during panic recovery
 					map[string]any{
 						objects.FieldKeyMethod: req.Method,
 						"request_id":           req.ID,

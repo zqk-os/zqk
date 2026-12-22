@@ -434,7 +434,7 @@ func runOneBatchViaPipeline(ctx *cli.Context, cmd *cobra.Command, batchFile, pro
 			}
 			updatedBatchData, err := json.MarshalIndent(batch, "", "  ")
 			if err == nil {
-				_ = fileutil.WriteFile(batchFile, updatedBatchData, paths.FilePerm644) //nolint:errcheck,gosec
+				_ = fileutil.WriteFile(batchFile, updatedBatchData, paths.FilePerm644) //nolint:errcheck,gosec // G306: best-effort non-sensitive batch status JSON write
 			}
 			duration := time.Since(receivedAt)
 			if result != nil {

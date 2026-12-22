@@ -170,8 +170,7 @@ func (tx *FileObjectTransaction) commitStageApplyAllDeletesBatch(ctx context.Con
 					}
 					for _, op := range ops {
 						var _err_83886061 = RemoveRuntimeDeltaCurrentState(f.projectRoot, kind, op.id)
-						if //nolint:errcheck
-						_err_83886061 != nil {
+						if _err_83886061 != nil {
 							logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, _err_83886061).Log()
 						}
 						updateHighVolumeEventCacheOnDelete(op.id)

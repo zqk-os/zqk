@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+const (
+	orphanReapSIGTERMGrace = 250 * time.Millisecond
+	orphanReapPollInterval = 25 * time.Millisecond
+	defaultPGroupPoll      = 10 * time.Millisecond
 )
 
 // RunningJobLease records a live subprocess launched by the scheduler on disk
@@ -52,14 +59,65 @@ func writeRunningJobLease(projectRoot string, lease RunningJobLease) error {
 	return fileutil.WriteFile(runningJobLeasePath(projectRoot, lease.JobID), data, paths.FilePerm644)
 }
 
+func removeLeaseFileBestEffort(path string) {
+	if err := fileutil.Remove(path); err != nil && !fileutil.IsNotExist(err) {
+		logging.LogSwallowedError(err)
+	}
+}
+
 func removeRunningJobLease(projectRoot, jobID string) {
 	if projectRoot == emptyValue || jobID == emptyValue {
 		return
 	}
-	_ = fileutil.Remove(runningJobLeasePath(projectRoot, jobID))
+	removeLeaseFileBestEffort(runningJobLeasePath(projectRoot, jobID))
 }
 
-func reapOrphanedProcessGroup(pid, pgid int) bool {
+// waitUntilProcessGroupGone polls probe until it returns a non-nil error (indicating
+// the target process group is no longer alive) or timeout elapses. Fails closed with
+// context.DeadlineExceeded when the process group remains alive past the deadline.
+func waitUntilProcessGroupGone(
+	ctx context.Context,
+	timeout time.Duration,
+	pollInterval time.Duration,
+	probe func() error,
+) error {
+	if probe == nil {
+		return errors.New("process group liveness probe is required")
+	}
+	if err := probe(); err != nil {
+		return nil
+	}
+	if timeout <= 0 {
+		return context.DeadlineExceeded
+	}
+	if pollInterval <= 0 {
+		pollInterval = defaultPGroupPoll
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-waitCtx.Done():
+			if err := probe(); err != nil {
+				return nil
+			}
+			return waitCtx.Err()
+		case <-ticker.C:
+			if err := probe(); err != nil {
+				return nil
+			}
+		}
+	}
+}
+
+func reapOrphanedProcessGroup(ctx context.Context, pid, pgid int) bool {
 	selfPID := os.Getpid()
 	target := 0
 	if pgid > 1 && pgid != selfPID {
@@ -70,26 +128,31 @@ func reapOrphanedProcessGroup(pid, pgid int) bool {
 	if target == 0 {
 		return false
 	}
+	probe := func() error {
+		return killPID(target, syscall.Signal(0))
+	}
 	// Probe liveness with signal 0.
-	if err := killPID(target, syscall.Signal(0)); err != nil {
+	if err := probe(); err != nil {
 		return false
 	}
-	_ = killPID(target, syscall.SIGTERM)
-	deadline := time.Now().Add(250 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		if err := killPID(target, syscall.Signal(0)); err != nil {
+	if err := killPID(target, syscall.SIGTERM); err != nil {
+		if probe() != nil {
 			return true
 		}
-		time.Sleep(25 * time.Millisecond)
 	}
-	_ = killPID(target, syscall.SIGKILL)
+	if err := waitUntilProcessGroupGone(ctx, orphanReapSIGTERMGrace, orphanReapPollInterval, probe); err == nil {
+		return true
+	}
+	if err := killPID(target, syscall.SIGKILL); err != nil {
+		return probe() != nil
+	}
 	return true
 }
 
 // reconcileCrashRecoveredRunningJobs scans persisted running-job leases left behind
 // by a previous crashed scheduler process, reaps any surviving orphaned process groups,
 // removes stale lease files, and returns the map of affected job IDs.
-func (s *Scheduler) reconcileCrashRecoveredRunningJobs(_ context.Context) map[string]RunningJobLease {
+func (s *Scheduler) reconcileCrashRecoveredRunningJobs(ctx context.Context) map[string]RunningJobLease {
 	recovered := make(map[string]RunningJobLease)
 	if s == nil {
 		return recovered
@@ -116,11 +179,11 @@ func (s *Scheduler) reconcileCrashRecoveredRunningJobs(_ context.Context) map[st
 		}
 		var lease RunningJobLease
 		if unmarshalErr := json.Unmarshal(raw, &lease); unmarshalErr != nil {
-			_ = fileutil.Remove(leaseFile)
+			removeLeaseFileBestEffort(leaseFile)
 			continue
 		}
 		if lease.JobID == emptyValue {
-			_ = fileutil.Remove(leaseFile)
+			removeLeaseFileBestEffort(leaseFile)
 			continue
 		}
 		// Never touch leases owned by this live scheduler process.
@@ -128,8 +191,8 @@ func (s *Scheduler) reconcileCrashRecoveredRunningJobs(_ context.Context) map[st
 			continue
 		}
 
-		reaped := reapOrphanedProcessGroup(lease.PID, lease.PGID)
-		_ = fileutil.Remove(leaseFile)
+		reaped := reapOrphanedProcessGroup(ctx, lease.PID, lease.PGID)
+		removeLeaseFileBestEffort(leaseFile)
 		recovered[lease.JobID] = lease
 
 		if s.logger != nil {

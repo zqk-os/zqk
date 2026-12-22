@@ -218,7 +218,7 @@ func (iq *indexQueue) startWorker() {
 // This is much more efficient than reloading/saving for each update
 // Thread-safe (called from single worker goroutine, CAS has its own locks)
 //
-// nolint:gocyclo // TRACK: split the existing transactional batch path after ghost-write convergence.
+// TRACK: split the existing transactional batch path after ghost-write convergence.
 func (iq *indexQueue) processBatch(batch []*indexUpdateRequest) error {
 	if len(batch) == 0 {
 		return nil

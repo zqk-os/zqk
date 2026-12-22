@@ -179,7 +179,7 @@ func (a *TerminalAutomator) Output() string {
 // Close closes stdin and waits for the command to finish.
 func (a *TerminalAutomator) Close() error {
 	if a.stdin != nil {
-		a.stdin.Close() //nolint:gosec
+		a.stdin.Close() //nolint:gosec // G104: best-effort child stdin pipe close before cmd.Wait
 	}
 	return a.cmd.Wait()
 }

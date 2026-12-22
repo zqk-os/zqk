@@ -52,7 +52,7 @@ func runListTools(cmd *cobra.Command, out io.Writer, withCommand bool) error {
 	initCtx := pkgctx.NewCliInitializationContext(cli.ResolveProjectRoot, ".")
 	rootCmd := cmd.Root()
 	secCtx := pkgctx.NewSystemSecurityContext()
-	config, _ := mcp.LoadMCPConfig(initCtx.GetProjectRoot()) //nolint:errcheck
+	config, _ := mcp.LoadMCPConfig(initCtx.GetProjectRoot()) //nolint:errcheck // optional MCP config; nil config falls back to default tool profile
 	profile, err := mcp.ResolveToolProfile("", config)
 	if err != nil {
 		return err

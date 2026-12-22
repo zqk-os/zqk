@@ -49,8 +49,9 @@ func (c *AuditMetricsCollector) CollectMetrics(
 	// Generate ID for the metric (required by builder.Build())
 	// Uses thread-safe batch generator (via generateID) for consistency with other ID generation
 	// Note: If CAS is enabled for command_metric, timestamp-based IDs would be used instead
+	st := c.getStorage()
 	var generatedID string
-	if fileStorage, ok := c.storage.(*FileObjectStorage); ok {
+	if fileStorage, ok := st.(*FileObjectStorage); ok {
 		if !fileStorage.usesContentAddressableStorage(objects.KindCommandMetric) {
 			id, err := fileStorage.generateID(ctx, objects.KindCommandMetric)
 			if err == nil {
@@ -105,7 +106,7 @@ func (c *AuditMetricsCollector) CollectMetrics(
 
 	audit.AttachCommandMetricMetadata(metricObj, snapshot, windowEnd.Sub(windowStart).Seconds())
 
-	if c.storage == nil {
+	if st == nil {
 		return "", errfmt.Errorf(ErrMsgStorageNotConfigured)
 	}
 

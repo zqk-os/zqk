@@ -17,9 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 108 |
+| Applied | 110 |
 | Still open | 0 |
-| Intentionally deferred | 6 |
+| Intentionally deferred | 4 |
 | Total | 114 |
 
 ## Inventory
@@ -31,7 +31,7 @@ Dispositions:
 | --- | --- | --- | --- |
 | F-ARCH-001 | Move UI data queries out of `cmd/zqk` dependencies and split oversized TUI files | Applied | Modularized `pkg/tui` under 1,500-line budget (`model.go`, `views_*.go`) with zero `cmd/zqk` imports; verified by `pkg/tui/tui_modularization_test.go` and `ADR_TUI_MODULARIZATION.md`. |
 | F-ARCH-002 | Remove the `pkg/storage` import of `pkg/primaryorch` | Applied | `pkg/storage/object_storage_file.go` states there is no upward `pkg/storage -> pkg/primaryorch` import, and no production import remains. |
-| F-ARCH-003 | Split `cmd/zqk/system` and `cmd/zqk/app/root.go` into service packages | Intentionally deferred | Splitting `cmd/zqk/system` and `cmd/zqk/app/root.go` into service packages changes initialization and synchronization boundaries across the command tree. |
+| F-ARCH-003 | Split `cmd/zqk/system` and `cmd/zqk/app/root.go` into service packages | Applied | Extracted `pkg/cli/rootruntime` (`root.go` 872 -> 321) and `pkg/systemservice/{doctor,cleanup,snapshot}` with callback-inverted broker probing and `layering_guard_test.go`; see `ADR_SYSTEM_AND_ROOT_SERVICE_DECOMPOSITION.md`. |
 | F-ARCH-004 | Make command specifications the single source of truth and partition generated builders | Intentionally deferred | Wave 1 moved `rules_generate_logic.go` to `pkg/agentrules` (11-line `rules_generate_wire.go` delegate) and added AST guard `builder_purity_test.go` (`ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE1.md`); Wave 2 (`scheduler_builders.go` and partitioning) remains deferred. |
 | F-ARCH-005 | Consolidate enum micro-packages into domain packages | Intentionally deferred | Wave 1 moved concrete enum ownership into `domain_kernel`/`domain_platform` (0 upward `shared_*` imports), flipped 8 legacy shims downward, pruned 9 zero-caller packages (`139 -> 130`), and added `domain_consolidation_test.go` + `ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE1.md`. Wave 2 caller migration remains. |
 | F-ARCH-006 | Split or quarantine `pkg/community` | Applied | Pruned zero-caller prototypes in `pkg/community` (`82 -> 4` non-test files, `-40,294` LOC) retaining only live `CommunityPlugin`, `CommunityRuntime`, `NewCommunityRegistry`, and `InitCommand`. Enforced by `pkg/community/surface_inventory_test.go`; documented in `docs/architecture/ADR_COMMUNITY_PACKAGE_PRUNING_AND_QUARANTINE.md`. |
@@ -157,7 +157,7 @@ Dispositions:
 | F-CQ-006 | Implement or reject placeholder snapshot handlers and log rotation | Applied | `pkg/objects/snapable_config.go` implements the snapshot handlers, and `pkg/objects/snapable_config_test.go` checks the snapshot checksum. `pkg/logging/rolling_writer.go` implements time-based rotation alongside size-based rotation. |
 | F-CQ-007 | Consolidate duplicated helpers | Applied | Consolidated shared parsing, formatting, and truncation helpers in `pkg/strutil/collections.go` across `pkg/broker/constraints.go`, `pkg/broker/container/policy.go`, `pkg/broker/container/isolation.go`, `pkg/broker/container/adapter.go`, `cmd/zqk/llm/llm.go`, `cmd/zqk/llm/huggingface.go`, `cmd/zqk/system/metrics.go`, `cmd/zqk/system/check_impl_helpers.go`, `pkg/cli/completions.go`, `pkg/mcp/rolling_trace_writer.go`, and `pkg/storage/`. Burned down `config/gates.yaml` `dup_exemptions` from 29 to 7 entries (-76%). Documented in `docs/architecture/ADR_DUPLICATED_HELPER_CONSOLIDATION.md`. |
 | F-CQ-008 | Remove unused symbols | Applied | Unused unexported symbols were removed. Compile-time interface assertions in `pkg/storage/crud_facade_exports.go` and test files were kept as conversions so the interface checks remain. The uncapped unused run on the starting commit reported 179 issues, 142 of them outside test files, and now reports 0. `.golangci.yml` enables unused. |
-| F-CQ-009 | Replace empty error branches and audit nolint directives | Intentionally deferred | Non-test and test Go sources contain 1,677 `nolint` directives. Reviewing each suppression and its justification is a repository-wide audit. |
+| F-CQ-009 | Replace empty error branches and audit nolint directives | Applied | Audited all 158 non-compliant non-test `//nolint` directives across `pkg/` and `cmd/` (31 dead/disabled removed, 127 justified; 157 -> 0 unjustified), enabled `nolintlint` (`require-explanation` + `require-specific`) in `.golangci.yml` (0 issues), and added `pkg/quality/nolint_audit_test.go` (`ADR_NOLINT_EXPLANATION_GATE.md`). |
 | F-CQ-010 | Enable the file utility hygiene gate | Applied | Test files use `pkg/utils/fileutil` for `ReadFile`, `WriteFile`, `Open`, `OpenFile`, and `RemoveAll`. The tests in `pkg/brand` and `pkg/zqkenv` that read or write files moved to external test packages, `brand_test` and `zqkenv_test`, because `pkg/utils/fileutil` imports those packages. `config/gates.yaml` sets `check_fileutil_hygiene: true`, and `make zqk-vet` passes. |
 | F-CQ-011 | Split large files and functions | Applied | All remaining oversized non-generated `pkg/` and `cmd/zqk/` production files were decomposed into cohesive same-package companions below the 1,500-line ceiling (`pkg/traversal`, `pkg/scheduler`, `pkg/validation`, `cmd/zqk/test`, `object`, `new`, `system`, `workflow`, `agent`), locked by `TestDecomposedPkgFileLineBudget` and `TestCmdFileLineBudget` (`ADR_OVERSIZED_PKG_FILE_DECOMPOSITION.md`, `ADR_OVERSIZED_CMD_FILE_DECOMPOSITION.md`). |
 | F-CQ-012 | Replace deprecated logger calls | Applied | Calls to the deprecated `logging.GetLogger()` were replaced with `logging.NewEventLogger` using a system context. A search of Go sources finds no remaining `logging.GetLogger()` call. `pkg/logging/context_logger.go` still defines the deprecated function for compatibility. |

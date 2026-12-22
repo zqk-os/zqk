@@ -8,7 +8,7 @@ const (
 	// FieldAccountId is the field name for account_id
 	FieldAccountId = "account_id"
 	// FieldCredentialHash is the field name for credential_hash
-	FieldCredentialHash = "credential_hash" //nolint:gosec
+	FieldCredentialHash = "credential_hash" //nolint:gosec // G101: generated schema field name constant, not a credential value
 	// KeystoreEntryFieldDescription is the field name for description
 	KeystoreEntryFieldDescription = "description"
 	// KeystoreEntryFieldExpiresAt is the field name for expires_at

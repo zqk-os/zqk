@@ -716,14 +716,14 @@ func TestHooks_ApplyComputeHooks(t *testing.T) {
 // 7. Listener, Updater, and Registry Tests
 func TestListenerUpdaterRegistry(t *testing.T) {
 	dir := t.TempDir()
-	wal, err := NewLifecycleEventWAL(dir)
-	if err != nil {
-		t.Fatalf("NewLifecycleEventWAL failed: %v", err)
+	wal, err := GetOrCreateLifecycleWAL(dir)
+	if err != nil || wal == nil {
+		t.Fatalf("GetOrCreateLifecycleWAL failed: %v", err)
 	}
 	t.Cleanup(func() {
-		_ = wal.Close()
-		_ = CloseLifecycleWAL(dir)
-		_ = fileutil.RemoveAll(dir)
+		if closeErr := CloseLifecycleWAL(dir); closeErr != nil {
+			t.Errorf("CloseLifecycleWAL failed: %v", closeErr)
+		}
 	})
 
 	mock := newMockStorageProvider()
@@ -731,10 +731,13 @@ func TestListenerUpdaterRegistry(t *testing.T) {
 		return mock, true
 	}
 
-	// Registry tests
+	// Registry cache returns the same open WAL handle (avoiding duplicate open handles on the same file).
 	walReg, err := GetOrCreateLifecycleWAL(dir)
 	if err != nil || walReg == nil {
 		t.Fatalf("GetOrCreateLifecycleWAL failed: %v", err)
+	}
+	if walReg != wal {
+		t.Fatalf("expected cached WAL instance to match initial handle")
 	}
 	AppendStatusTransition(dir, objects.KindBacklogItem, "BLI-1", objects.ObjectStatusReady, statusInProgress)
 
@@ -746,7 +749,9 @@ func TestListenerUpdaterRegistry(t *testing.T) {
 	if err := AppendCriterionSatisfied(wal, criterionAllBacklogComplete, map[string]string{scopePlanID: "PRI-1"}); err != nil {
 		t.Fatalf("AppendCriterionSatisfied failed: %v", err)
 	}
-	_ = wal.Sync()
+	if err := wal.Sync(); err != nil {
+		t.Fatalf("wal.Sync failed: %v", err)
+	}
 
 	// Process events directly
 	ev := &LifecycleEvent{
@@ -796,6 +801,35 @@ func TestListenerUpdaterRegistry(t *testing.T) {
 	close(transitionCh)
 	if err := updater.Run(context.Background()); err != nil {
 		t.Errorf("updater.Run expected nil on closed channel, got %v", err)
+	}
+
+	// Explicitly close the cached WAL and verify clean error check before TempDir teardown.
+	if err := CloseLifecycleWAL(dir); err != nil {
+		t.Fatalf("CloseLifecycleWAL failed: %v", err)
+	}
+}
+
+func TestListenerUpdaterRegistry_ClosedWALFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	wal, err := GetOrCreateLifecycleWAL(dir)
+	if err != nil || wal == nil {
+		t.Fatalf("GetOrCreateLifecycleWAL failed: %v", err)
+	}
+	if err := CloseLifecycleWAL(dir); err != nil {
+		t.Fatalf("CloseLifecycleWAL failed: %v", err)
+	}
+	if err := wal.Append(&LifecycleEvent{
+		EventType: EventTypeStatusTransition,
+		Kind:      objects.KindBacklogItem,
+		ID:        "BLI-CLOSED",
+	}); !errors.Is(err, walutil.ErrWALClosed) {
+		t.Fatalf("expected ErrWALClosed on Append after close, got %v", err)
+	}
+	if err := wal.Sync(); !errors.Is(err, walutil.ErrWALClosed) {
+		t.Fatalf("expected ErrWALClosed on Sync after close, got %v", err)
+	}
+	if err := CloseLifecycleWAL(dir); err != nil {
+		t.Fatalf("expected idempotent CloseLifecycleWAL to return nil, got %v", err)
 	}
 }
 

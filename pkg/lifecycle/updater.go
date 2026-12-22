@@ -99,9 +99,11 @@ func (u *Updater) apply(ctx context.Context, req TransitionRequest) error {
 				String("scope_id", scopeID).
 				WithError(capErr).
 				Log()
-		} else {
-			goroutinelabels.NewGoroutine("rollback_retain", "retaining rollback point").
-				StartSimple(func() { _ = rollback.Retain(u.projectRoot) })
+		} else if retErr := rollback.Retain(u.projectRoot); retErr != nil {
+			logging.FluentEvent(u.logger).Debug("Lifecycle updater: rollback retain failed (continuing)").
+				String("scope_id", scopeID).
+				WithError(retErr).
+				Log()
 		}
 	}
 

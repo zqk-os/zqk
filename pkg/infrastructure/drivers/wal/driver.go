@@ -62,7 +62,7 @@ func NewWALSpine(ctx context.Context, endpoint string, creds string) (infrastruc
 	// Initialize nextSeq by scanning the file for the last sequence number.
 	lastSeq, err := s.readLastSeq()
 	if err != nil {
-		f.Close() //nolint:gosec
+		f.Close() //nolint:gosec // G104: best-effort WAL file close on initialization error path
 		return nil, errfmt.Newf("read last sequence from WAL").Wrap(err)
 	}
 	s.nextSeq = lastSeq + 1
@@ -179,7 +179,7 @@ func (s *WALSpine) Close() error {
 		}
 		var closeErr error
 		if s.file != nil {
-			closeErr = s.file.Close() //nolint:gosec
+			closeErr = s.file.Close()
 			s.file = nil
 		}
 		s.closed = true
