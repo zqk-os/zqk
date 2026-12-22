@@ -1,4 +1,4 @@
-package bldr_cli_cmd_v1_test
+package agentrules_test
 
 import (
 	"bytes"
@@ -9,20 +9,24 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/cmd/zqk/system"
+	"github.com/zqk-os/zqk/pkg/agentrules"
 	bldr "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestRulesGenerate_AllDirectivesContent(t *testing.T) {
-	directives := bldr.KnownDirectives()
+	t.Parallel()
+
+	directives := agentrules.KnownDirectives()
 	require.Len(t, directives, 4)
 
-	expectedFiles := map[string]bldr.TargetHost{
-		".cursorrules":      bldr.HostCursor,
-		"CLAUDE.md":         bldr.HostClaude,
-		".windsurfrules":    bldr.HostWindsurf,
-		".agents/AGENTS.md": bldr.HostAgents,
+	expectedFiles := map[string]agentrules.TargetHost{
+		".cursorrules":      agentrules.HostCursor,
+		"CLAUDE.md":         agentrules.HostClaude,
+		".windsurfrules":    agentrules.HostWindsurf,
+		".agents/AGENTS.md": agentrules.HostAgents,
 	}
 
 	for _, d := range directives {
@@ -48,42 +52,46 @@ func TestRulesGenerate_AllDirectivesContent(t *testing.T) {
 }
 
 func TestRulesGenerate_ResolveDirectives(t *testing.T) {
+	t.Parallel()
+
 	// Default / empty / all
-	all := bldr.ResolveDirectives(nil)
+	all := agentrules.ResolveDirectives(nil)
 	assert.Len(t, all, 4)
 
-	allExplicit := bldr.ResolveDirectives([]string{"all"})
+	allExplicit := agentrules.ResolveDirectives([]string{"all"})
 	assert.Len(t, allExplicit, 4)
 
 	// Single host
-	cursorOnly := bldr.ResolveDirectives([]string{"cursor"})
+	cursorOnly := agentrules.ResolveDirectives([]string{"cursor"})
 	require.Len(t, cursorOnly, 1)
 	assert.Equal(t, ".cursorrules", cursorOnly[0].RelPath)
 
-	claudeOnly := bldr.ResolveDirectives([]string{"claude"})
+	claudeOnly := agentrules.ResolveDirectives([]string{"claude"})
 	require.Len(t, claudeOnly, 1)
 	assert.Equal(t, "CLAUDE.md", claudeOnly[0].RelPath)
 
-	windsurfOnly := bldr.ResolveDirectives([]string{"windsurf"})
+	windsurfOnly := agentrules.ResolveDirectives([]string{"windsurf"})
 	require.Len(t, windsurfOnly, 1)
 	assert.Equal(t, ".windsurfrules", windsurfOnly[0].RelPath)
 
-	agentsOnly := bldr.ResolveDirectives([]string{"agents"})
+	agentsOnly := agentrules.ResolveDirectives([]string{"agents"})
 	require.Len(t, agentsOnly, 1)
 	assert.Equal(t, ".agents/AGENTS.md", agentsOnly[0].RelPath)
 
 	// Comma-separated hosts
-	multi := bldr.ResolveDirectives([]string{"cursor,claude"})
+	multi := agentrules.ResolveDirectives([]string{"cursor,claude"})
 	require.Len(t, multi, 2)
 	assert.Equal(t, ".cursorrules", multi[0].RelPath)
 	assert.Equal(t, "CLAUDE.md", multi[1].RelPath)
 }
 
 func TestRulesGenerate_FileCreationAndNonDestructive(t *testing.T) {
+	t.Parallel()
+
 	tmpDir := t.TempDir()
 
 	// 1. Initial write of all files
-	res, err := bldr.GenerateRules(tmpDir, bldr.RulesGenerateOptions{
+	res, err := agentrules.GenerateRules(tmpDir, agentrules.RulesGenerateOptions{
 		Hosts: []string{"all"},
 	})
 	require.NoError(t, err)
@@ -97,7 +105,7 @@ func TestRulesGenerate_FileCreationAndNonDestructive(t *testing.T) {
 	}
 
 	// 2. Non-destructive writes without force: all should be skipped
-	resSecond, err := bldr.GenerateRules(tmpDir, bldr.RulesGenerateOptions{
+	resSecond, err := agentrules.GenerateRules(tmpDir, agentrules.RulesGenerateOptions{
 		Hosts: []string{"all"},
 		Force: false,
 	})
@@ -106,7 +114,7 @@ func TestRulesGenerate_FileCreationAndNonDestructive(t *testing.T) {
 	assert.Len(t, resSecond.Skipped, 4)
 
 	// 3. Overwrite with force
-	resForce, err := bldr.GenerateRules(tmpDir, bldr.RulesGenerateOptions{
+	resForce, err := agentrules.GenerateRules(tmpDir, agentrules.RulesGenerateOptions{
 		Hosts: []string{"all"},
 		Force: true,
 	})
@@ -116,9 +124,11 @@ func TestRulesGenerate_FileCreationAndNonDestructive(t *testing.T) {
 }
 
 func TestRulesGenerate_DryRun(t *testing.T) {
+	t.Parallel()
+
 	tmpDir := t.TempDir()
 
-	res, err := bldr.GenerateRules(tmpDir, bldr.RulesGenerateOptions{
+	res, err := agentrules.GenerateRules(tmpDir, agentrules.RulesGenerateOptions{
 		Hosts:  []string{"cursor", "claude"},
 		DryRun: true,
 	})
@@ -134,6 +144,8 @@ func TestRulesGenerate_DryRun(t *testing.T) {
 }
 
 func TestRulesGenerate_CommandExecution(t *testing.T) {
+	t.Parallel()
+
 	tmpDir := t.TempDir()
 
 	cmd := bldr.NewRulesGenerateCommandBuilder()
@@ -154,6 +166,8 @@ func TestRulesGenerate_CommandExecution(t *testing.T) {
 }
 
 func TestRulesGenerate_InitRulesOnlyFlag(t *testing.T) {
+	t.Parallel()
+
 	tmpDir := t.TempDir()
 
 	initCmd := system.NewInitCmd()
@@ -177,6 +191,14 @@ func TestRulesGenerate_InitRulesOnlyFlag(t *testing.T) {
 
 	// Verify that normal full project init dirs (e.g. .zqk/process) were NOT created
 	processDir := filepath.Join(tmpDir, ".zqk", "process")
-	_, err = os.Stat(processDir)
+	_, err = fileutil.Stat(processDir)
 	assert.True(t, os.IsNotExist(err), ".zqk/process should NOT be created with --rules-only")
+}
+
+func TestRulesGenerate_NilCommandFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	err := agentrules.RunRulesGenerate(nil, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must not be nil")
 }
