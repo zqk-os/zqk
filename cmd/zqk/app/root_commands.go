@@ -301,10 +301,10 @@ func registerCommands() {
 	trayCmdInst.GroupID = "integrations"
 	rootCmd.AddCommand(trayCmdInst)
 
-	// Draft templates (new) — shortcut; prefer object template for community orientation
+	// Draft templates (new) — everyday shortcut for minting kernel drafts
 	newcmdCmdInst := newcmd.NewNewCmd()
 	clipkg.DeclareAliasOf(newcmdCmdInst, "object new")
-	newcmdCmdInst.GroupID = "integrations"
+	newcmdCmdInst.GroupID = "everyday"
 	rootCmd.AddCommand(newcmdCmdInst)
 
 	// Reports group (AI metrics: PCS, EDD, D&B)
