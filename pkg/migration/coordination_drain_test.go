@@ -11,6 +11,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/testkit"
 )
@@ -113,6 +114,12 @@ func (b *blockingAuditStorageProvider) Create(ctx context.Context, _ *storage.Se
 }
 
 func TestDrainMigrationEvents_WaitsForCoordinatorAsyncRouters(t *testing.T) {
+	// This test verifies that DrainMigrationEvents waits for an in-flight
+	// coordinator audit writer. Go tests disable that audit emission by default.
+	// The migration emitter runs on its own goroutine, so the inline audit write
+	// used by opted-in tests still leaves the writer in flight for drain.
+	t.Setenv(metricsrecording.AsyncAuditMetricsEventsEnv(), "1")
+
 	tmpDir := t.TempDir()
 	fs, err := storage.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
