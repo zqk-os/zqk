@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os/exec"
+	"runtime"
 	"sync"
 	"syscall"
 	"testing"
@@ -70,7 +71,7 @@ func TestSchedulerTestCaseConcurrencyThrottling(t *testing.T) {
 			}
 			mu.Unlock()
 
-			time.Sleep(10 * time.Millisecond)
+			runtime.Gosched()
 
 			mu.Lock()
 			active--

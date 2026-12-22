@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -353,15 +355,23 @@ func TestOutputQueue_ConcurrentEnqueueDequeue(t *testing.T) {
 						if queue.Size() == 0 && consecutiveEmpty >= 5 {
 							return
 						}
-						// Wait a bit and try again
-						time.Sleep(10 * time.Millisecond)
+						// Wait briefly on a timer and try again
+						select {
+						case <-ctx.Done():
+							return
+						case <-time.After(10 * time.Millisecond):
+						}
 					default:
 						// Enqueuers still working
 						if consecutiveEmpty >= maxConsecutiveEmpty {
 							// Too many consecutive empty checks - something is wrong, exit
 							return
 						}
-						time.Sleep(1 * time.Millisecond)
+						select {
+						case <-ctx.Done():
+							return
+						case <-time.After(1 * time.Millisecond):
+						}
 					}
 				}
 			})
@@ -581,8 +591,8 @@ func TestOutputWriter_ConcurrentStress(t *testing.T) {
 					}
 					if err := queue.Enqueue(packet); err != nil {
 						failed.Add(1)
-						// Queue full - wait a bit and retry (backpressure handling)
-						time.Sleep(1 * time.Millisecond)
+						// Queue full - yield and retry (backpressure handling)
+						runtime.Gosched()
 						if retryErr := queue.Enqueue(packet); retryErr != nil {
 							// Still full after retry - acceptable in stress test
 							return
@@ -627,16 +637,21 @@ func TestOutputWriter_QueueFullBackpressure(t *testing.T) {
 	writer := NewOutputWriter(ctx, queue, logger)
 
 	buf := &safeTestBuffer{}
-	// Use a slower writer to ensure queue fills up
-	slowHandler := &slowWriterHandler{buf: buf, delay: 100 * time.Millisecond} // Very slow delay
+	// Use a deterministic gate handler so the writer blocks on the first packet while the queue fills to capacity.
+	releaseCh := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseCh) }) }
+	slowHandler := &slowWriterHandler{buf: buf, release: releaseCh}
 	writer.RegisterHandler("slow", slowHandler)
 	writer.Start()
-	defer func() { _ = writer.Stop() }() //nolint:errcheck // Test cleanup - error handling not critical
+	defer func() {
+		release()
+		_ = writer.Stop() //nolint:errcheck // Test cleanup - error handling not critical
+	}()
 
-	// Fill queue to capacity as fast as possible
-	// Writer is very slow (100ms per packet), so queue should fill up quickly
+	// Fill queue to capacity while the writer is gated on the first packet
 	enqueued := 0
-	for i := 0; i < 100; i++ {
+	for i := 0; i < 101; i++ {
 		if err := queue.Enqueue(OutputPacket{Data: fmt.Sprintf("data-%d", i), ChannelID: "slow"}); err != nil {
 			if err == ErrQueueFull {
 				// Queue filled up before we could enqueue all - this is what we want to test
@@ -665,8 +680,11 @@ func TestOutputWriter_QueueFullBackpressure(t *testing.T) {
 		t.Errorf("Enqueue succeeded but queue exceeds max capacity (size: %d)", queueSize)
 	}
 
-	// Wait for writer to process some packets
-	time.Sleep(500 * time.Millisecond)
+	// Unblock writer and wait deterministically for queue space to open
+	release()
+	require.Eventually(t, func() bool {
+		return queue.Size() < 100
+	}, 2*time.Second, 5*time.Millisecond, "writer did not drain queue after release")
 
 	// Now enqueue should definitely succeed (queue has space)
 	if err := queue.Enqueue(OutputPacket{Data: "after-process", ChannelID: "slow"}); err != nil {
@@ -674,14 +692,16 @@ func TestOutputWriter_QueueFullBackpressure(t *testing.T) {
 	}
 }
 
-// slowWriterHandler is a handler that adds delay to simulate slow I/O
+// slowWriterHandler is a handler that gates writes via a channel to simulate slow I/O deterministically
 type slowWriterHandler struct {
-	buf   *safeTestBuffer
-	delay time.Duration
+	buf     *safeTestBuffer
+	release <-chan struct{}
 }
 
 func (h *slowWriterHandler) Write(data any) error {
-	time.Sleep(h.delay)
+	if h.release != nil {
+		<-h.release
+	}
 	_, err := h.buf.WriteString(stringify(data))
 	return err
 }
@@ -799,7 +819,7 @@ func BenchmarkOutputWriter_Throughput(b *testing.B) {
 
 	// Wait for processing
 	for queue.Size() > 0 {
-		time.Sleep(1 * time.Millisecond)
+		runtime.Gosched()
 	}
 }
 

@@ -52,10 +52,15 @@ func TestScenarioBuilder_DataLoader_LockAndMetrics(t *testing.T) {
 	// 4. withLockTimeout - timeout/cancelled
 	cancelCtx, cancel := context.WithCancel(context.Background())
 	cancel()
+	blocker := make(chan struct{})
+	exited := make(chan struct{})
 	err = builder.withLockTimeout(cancelCtx, &mu, "timeout_op", func() error {
-		time.Sleep(50 * time.Millisecond)
+		defer close(exited)
+		<-blocker
 		return nil
 	})
+	close(blocker)
+	<-exited
 	assert.Error(t, err)
 
 	// 5. withLockTimeoutDuration

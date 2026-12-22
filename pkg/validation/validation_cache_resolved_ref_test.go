@@ -199,14 +199,15 @@ func TestValidationCache_ContentHashOrModtimeChangeInvalidates(t *testing.T) {
 		t.Fatal("expected cache hit for unmodified file")
 	}
 
-	// Modify file content (updates mtime and checksum)
-	time.Sleep(50 * time.Millisecond) // Ensure mtime advances
+	// Modify file content and advance mtime deterministically
 	newContent := []byte("id: BLI-001\nkind: backlog_item\ntitle: Updated\n")
 	if err := fileutil.WriteFile(filePath, newContent, paths.FilePerm600); err != nil {
 		t.Fatalf("failed to update test file: %v", err)
 	}
-	now := time.Now().Add(100 * time.Millisecond)
-	_ = fileutil.Chtimes(filePath, now, now)
+	newer := info.ModTime().Add(time.Second)
+	if err := fileutil.Chtimes(filePath, newer, newer); err != nil {
+		t.Fatalf("failed to update file mtime: %v", err)
+	}
 
 	// Should now be cache miss (modtime is after LastValidated)
 	if !av.ShouldEnqueue("BLI-001", "backlog_item", filePath) {

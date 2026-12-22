@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/federation"
@@ -166,8 +165,10 @@ func TestMeshLeaseSupervision_Integration(t *testing.T) {
 	}
 	storage.CreateCASVisible(t, providerStorage, ctx, secCtx, skillLease, objects.ObjectStatusActive)
 
-	// Force the stream segment directly!
-	time.Sleep(200 * time.Millisecond)
+	// Flush pending stream/CAS writes deterministically before patching segment
+	if err := storage.EnsureCLIObjectMutationVisibleForProvider(ctx, providerStorage, providerRoot, []string{objects.KindZqkSession}); err != nil {
+		t.Fatalf("Failed to flush stream mutation: %v", err)
+	}
 	streamDir := filepath.Join(providerRoot, paths.ProjectDataDir, paths.StreamsSubdir, "zqk_session")
 	if files, err := fileutil.ReadDir(streamDir); err == nil {
 		for _, file := range files {
@@ -247,9 +248,6 @@ func TestMeshLeaseSupervision_Integration(t *testing.T) {
 	if !foundRootEnv {
 		t.Error("ZQK_PROJECT_ROOT environment variable not injected into subprocess")
 	}
-
-	// Wait a moment, then reap
-	time.Sleep(200 * time.Millisecond)
 
 	// Clean up by marking lease inactive and executing again
 	leaseInactive := map[string]any{
@@ -343,8 +341,10 @@ func TestMeshLeaseSupervision_QuotasAndRevocation(t *testing.T) {
 	}
 	storage.CreateCASVisible(t, providerStorage, ctx, secCtx, skillLease, objects.ObjectStatusActive)
 
-	// Force the stream segment directly!
-	time.Sleep(200 * time.Millisecond)
+	// Flush pending stream/CAS writes deterministically before patching segment
+	if err := storage.EnsureCLIObjectMutationVisibleForProvider(ctx, providerStorage, providerRoot, []string{objects.KindZqkSession}); err != nil {
+		t.Fatalf("Failed to flush stream mutation: %v", err)
+	}
 	streamDir := filepath.Join(providerRoot, paths.ProjectDataDir, paths.StreamsSubdir, "zqk_session")
 	if files, err := fileutil.ReadDir(streamDir); err == nil {
 		for _, file := range files {
@@ -451,7 +451,9 @@ func TestMeshLeaseSupervision_QuotasAndRevocation(t *testing.T) {
 	}
 	storage.CreateCASVisible(t, providerStorage, ctx, secCtx, skillLease2, objects.ObjectStatusActive)
 
-	time.Sleep(200 * time.Millisecond)
+	if err := storage.EnsureCLIObjectMutationVisibleForProvider(ctx, providerStorage, providerRoot, []string{objects.KindZqkSession}); err != nil {
+		t.Fatalf("Failed to flush stream mutation: %v", err)
+	}
 	streamDir2 := filepath.Join(providerRoot, paths.ProjectDataDir, paths.StreamsSubdir, "zqk_session")
 	if files, err := fileutil.ReadDir(streamDir2); err == nil {
 		for _, file := range files {
