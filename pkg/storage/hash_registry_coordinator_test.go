@@ -61,7 +61,6 @@ func TestHashRegistry_CoordinatorIntegration(t *testing.T) {
 		status string,
 		err error,
 	) {
-		callbackWaiter.Invoke()
 		lastEvent.Lock()
 		lastEvent.kind = kind
 		lastEvent.batchSize = batchSize
@@ -69,6 +68,7 @@ func TestHashRegistry_CoordinatorIntegration(t *testing.T) {
 		lastEvent.status = status
 		lastEvent.err = err
 		lastEvent.Unlock()
+		callbackWaiter.Invoke()
 		// Also notify when we get the complete event
 		if status == "complete" {
 			completeWaiter.Invoke()
