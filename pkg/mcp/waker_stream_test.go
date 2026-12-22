@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/lifecycle"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -194,19 +195,12 @@ func TestZeroIdleWakerStream_Functional(t *testing.T) {
 	verifyWALReplayDispatch(t, wal, receivedCh)
 
 	var streamed, dropped int64
-	deadline := time.Now().Add(1 * time.Second)
-	for {
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
 		streamed, dropped = streamer.Stats()
-		if streamed >= 2 || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return streamed >= 2
+	})
 	if dropped < 0 {
 		t.Errorf("unexpected negative dropped count: %d", dropped)
-	}
-	if streamed < 2 {
-		t.Errorf("expected at least 2 events streamed, got %d", streamed)
 	}
 }
 
@@ -250,8 +244,10 @@ func TestZeroIdleWakerStream_Boundary(t *testing.T) {
 		}
 	}
 
-	// Allow event emitter loop to cycle and cleanup failing subscriber
-	time.Sleep(50 * time.Millisecond)
+	// Wait deterministically for event emitter cleanup to unsubscribe failingSub.
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		return server.GetEventEmitter().GetSubscriberCount() == 0
+	})
 
 	// 3. Clean stop & unregistration (zero channel or goroutine leaks)
 	streamer.Stop()

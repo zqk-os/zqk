@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/lifecycle"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 // threadSafeBuffer protects a bytes.Buffer for concurrent writes/reads under -race.
@@ -104,17 +105,10 @@ func TestIssue2863_NoNotificationsBeforeHandshakeOnStdio(t *testing.T) {
 
 	// Wait for the initialize response line to flush through the message queue.
 	var lines []string
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
 		lines = stdout.Lines()
-		if len(lines) > 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if len(lines) == 0 {
-		t.Fatalf("expected initialize response on stdout, got 0 lines")
-	}
+		return len(lines) > 0
+	})
 
 	// First stdout line MUST be the initialize response (id == 1), NOT a notification.
 	var firstMsg map[string]any
@@ -153,6 +147,8 @@ func TestIssue2863_NoNotificationsBeforeHandshakeOnStdio(t *testing.T) {
 	_ = server.SendMessageToClient("should be suppressed", "info", "high")
 	_ = server.SendLogInfo("should be suppressed", nil)
 
+	// Intentional negative-assertion window: confirm pre-handshake WAL/registry events
+	// remain suppressed across multiple 10ms poll ticks before notifications/initialized.
 	time.Sleep(80 * time.Millisecond)
 	linesAfterPreHandshake := stdout.Lines()
 	if len(linesAfterPreHandshake) != 1 {
@@ -178,24 +174,14 @@ func TestIssue2863_NoNotificationsBeforeHandshakeOnStdio(t *testing.T) {
 		Ts:        time.Now(),
 	})
 
-	deadline = time.Now().Add(2 * time.Second)
-	foundLive := false
-	for time.Now().Before(deadline) {
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
 		for _, line := range stdout.Lines()[1:] {
 			if strings.Contains(line, "BLI-post-handshake-live") {
-				foundLive = true
-				break
+				return true
 			}
 		}
-		if foundLive {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !foundLive {
-		t.Fatalf("expected live notification for BLI-post-handshake-live after handshake, stdout lines:\n%s",
-			strings.Join(stdout.Lines(), "\n"))
-	}
+		return false
+	})
 }
 
 // TestIssue2863_HistoricalWALEventsNotReplayedOnStart verifies that pre-existing
@@ -243,8 +229,9 @@ func TestIssue2863_HistoricalWALEventsNotReplayedOnStart(t *testing.T) {
 	}
 	defer streamer.Stop()
 
-	// Wait across multiple poll ticks: zero historical events should be replayed.
-	time.Sleep(100 * time.Millisecond)
+	// Confirm zero historical events streamed before appending a fresh live event.
+	// Delivering BLI-fresh-live as the very first notification proves the WAL poller
+	// completed a full poll tick from the tail cursor without replaying historical entries.
 	streamed, _ := streamer.Stats()
 	if streamed != 0 {
 		t.Fatalf("expected 0 historical events streamed, got %d", streamed)
@@ -275,6 +262,9 @@ func TestIssue2863_HistoricalWALEventsNotReplayedOnStart(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatalf("timed out waiting for fresh live WAL event")
+	}
+	if streamedAfter, _ := streamer.Stats(); streamedAfter != 1 {
+		t.Fatalf("expected exactly 1 live event streamed (0 historical), got %d", streamedAfter)
 	}
 }
 
@@ -355,8 +345,11 @@ func TestIssue2863_DuplicateBurstCoalesced(t *testing.T) {
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	// Drain any unexpected extras over 2 more poll cycles.
-	time.Sleep(50 * time.Millisecond)
+	// Wait until the entire burst batch (3 streamed + >=56 coalesced duplicates) is processed.
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		streamed, dropped := streamer.Stats()
+		return streamed >= 3 && dropped >= 56
+	})
 drain:
 	for {
 		select {
@@ -380,8 +373,13 @@ drain:
 		t.Errorf("expected at least 56 coalesced/dropped duplicates, got %d", dropped)
 	}
 
-	// After dedupWindow expires, a new event for BLI-burst-57 should be delivered again.
-	time.Sleep(dedupWindow + 30*time.Millisecond)
+	// Expire dedupWindow deterministically by backdating recentEvents timestamps.
+	streamer.recentMu.Lock()
+	expired := time.Now().Add(-dedupWindow - 30*time.Millisecond)
+	for k := range streamer.recentEvents {
+		streamer.recentEvents[k] = expired
+	}
+	streamer.recentMu.Unlock()
 	if err := wal.Append(&lifecycle.LifecycleEvent{
 		ID:        "BLI-burst-57",
 		Kind:      "backlog_item",

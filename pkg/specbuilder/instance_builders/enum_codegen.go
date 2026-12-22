@@ -34,21 +34,24 @@ const (
 )
 
 type enumSpec struct {
-	TypeName       string
-	FieldName      string
-	Values         []string
-	IsLifecycle    bool
-	AliasPackage   string
-	AliasTypeName  string
-	AliasImportAs  string
-	AliasImportPkg string
-	AliasValues    map[string]struct{}
+	TypeName         string
+	FieldName        string
+	Values           []string
+	IsLifecycle      bool
+	AliasPackage     string
+	AliasTypeName    string
+	AliasConstPrefix string
+	AliasImportAs    string
+	AliasImportPkg   string
+	AliasValues      map[string]struct{}
 }
 
 type sharedStatusPackage struct {
-	Alias     string
-	ImportPkg string
-	Values    map[string]struct{}
+	Alias       string
+	ImportPkg   string
+	TypeName    string
+	ConstPrefix string
+	Values      map[string]struct{}
 }
 
 type domainEnumOwner struct {
@@ -162,38 +165,55 @@ func generateEnumsForSpec(specPath, outputDir string) error {
 	return nil
 }
 
+func collectLifecycleStatusEnumSpec(spec *objects.Spec, ontology string, sharedStatus *sharedStatusPackage, outputDir string) (enumSpec, bool) {
+	lifecycle, err := objects.GetGlobalLifecycleLoader().LoadLifecycle(ontology)
+	if err != nil || lifecycle == nil || len(lifecycle.Statuses) == 0 {
+		return enumSpec{}, false
+	}
+	values := make([]string, 0, len(lifecycle.Statuses))
+	for _, st := range lifecycle.Statuses {
+		if st.Value != emptyValue {
+			values = append(values, st.Value)
+		}
+	}
+	if len(values) == 0 {
+		return enumSpec{}, false
+	}
+	statusDef := enumSpec{
+		TypeName:    enumCodegenTypeNameStatus,
+		FieldName:   enumCodegenFieldNameStatus,
+		Values:      uniqueSorted(values),
+		IsLifecycle: true,
+	}
+	if sharedStatus != nil {
+		aliasTypeName := sharedStatus.TypeName
+		if aliasTypeName == emptyValue {
+			aliasTypeName = enumCodegenTypeNameStatus
+		}
+		aliasConstPrefix := sharedStatus.ConstPrefix
+		if aliasConstPrefix == emptyValue {
+			aliasConstPrefix = aliasTypeName
+		}
+		statusDef.AliasTypeName = aliasTypeName
+		statusDef.AliasConstPrefix = aliasConstPrefix
+		statusDef.AliasImportAs = sharedStatus.Alias
+		statusDef.AliasImportPkg = sharedStatus.ImportPkg
+		statusDef.AliasValues = sharedStatus.Values
+	} else if owner, ownerValues := findStatusAliasOwner(spec, ontology); owner != emptyValue && owner != ontology {
+		statusDef.AliasPackage = owner
+		statusDef.AliasTypeName = enumCodegenTypeNameStatus
+		statusDef.AliasImportAs = sanitizePackageName(owner) + "enum"
+		statusDef.AliasImportPkg = enumAliasImport(outputDir, owner)
+		statusDef.AliasValues = ownerValues
+	}
+	return statusDef, true
+}
+
 func collectEnumDefinitions(spec *objects.Spec, ontology string, enumOwners map[string]string, sharedStatus *sharedStatusPackage, outputDir string) []enumSpec {
 	defMap := map[string]enumSpec{}
 
-	lifecycle, err := objects.GetGlobalLifecycleLoader().LoadLifecycle(ontology)
-	if err == nil && lifecycle != nil && len(lifecycle.Statuses) > 0 {
-		values := make([]string, 0, len(lifecycle.Statuses))
-		for _, st := range lifecycle.Statuses {
-			if st.Value != emptyValue {
-				values = append(values, st.Value)
-			}
-		}
-		if len(values) > 0 {
-			statusDef := enumSpec{
-				TypeName:    enumCodegenTypeNameStatus,
-				FieldName:   enumCodegenFieldNameStatus,
-				Values:      uniqueSorted(values),
-				IsLifecycle: true,
-			}
-			if sharedStatus != nil {
-				statusDef.AliasTypeName = enumCodegenTypeNameStatus
-				statusDef.AliasImportAs = sharedStatus.Alias
-				statusDef.AliasImportPkg = sharedStatus.ImportPkg
-				statusDef.AliasValues = sharedStatus.Values
-			} else if owner, ownerValues := findStatusAliasOwner(spec, ontology); owner != emptyValue && owner != ontology {
-				statusDef.AliasPackage = owner
-				statusDef.AliasTypeName = enumCodegenTypeNameStatus
-				statusDef.AliasImportAs = sanitizePackageName(owner) + "enum"
-				statusDef.AliasImportPkg = enumAliasImport(outputDir, owner)
-				statusDef.AliasValues = ownerValues
-			}
-			defMap[enumCodegenTypeNameStatus] = statusDef
-		}
+	if statusDef, ok := collectLifecycleStatusEnumSpec(spec, ontology, sharedStatus, outputDir); ok {
+		defMap[enumCodegenTypeNameStatus] = statusDef
 	}
 
 	for fieldName, raw := range specFieldMap(spec) {
@@ -233,6 +253,7 @@ func collectEnumDefinitions(spec *objects.Spec, ontology string, enumOwners map[
 			}
 			def.AliasPackage = "domain_kernel"
 			def.AliasTypeName = baseOwner.TypeName
+			def.AliasConstPrefix = baseOwner.ConstPrefix
 			def.AliasImportAs = baseOwner.ImportAlias
 			def.AliasImportPkg = baseOwner.ImportPkg
 			def.AliasValues = valSet
@@ -294,7 +315,11 @@ func generateEnumPackageCode(ontology string, defs []enumSpec) string {
 		b.WriteString("const (\n")
 		for _, v := range def.Values {
 			if def.AliasImportAs != emptyValue && aliasHasValue(def.AliasValues, v) {
-				fmt.Fprintf(&b, "\t%s%s %s = %s.%s%s\n", def.TypeName, toConstToken(v), def.TypeName, def.AliasImportAs, def.TypeName, toConstToken(v))
+				aliasConstPrefix := def.AliasConstPrefix
+				if aliasConstPrefix == emptyValue {
+					aliasConstPrefix = def.TypeName
+				}
+				fmt.Fprintf(&b, "\t%s%s %s = %s.%s%s\n", def.TypeName, toConstToken(v), def.TypeName, def.AliasImportAs, aliasConstPrefix, toConstToken(v))
 			} else {
 				fmt.Fprintf(&b, "\t%s%s %s = %q\n", def.TypeName, toConstToken(v), def.TypeName, v)
 			}
@@ -328,6 +353,16 @@ func ensureDomainSharedStatusPackage(specPath, outputDir, ontology string) (*sha
 	}
 
 	pkgSegment := "shared_" + sanitizePackageName(domain)
+	if domainOwner, ok := consolidatedSharedStatusOwner(outputDir, pkgSegment); ok {
+		return &sharedStatusPackage{
+			Alias:       domainOwner.ImportAlias,
+			ImportPkg:   domainOwner.ImportPkg,
+			TypeName:    domainOwner.TypeName,
+			ConstPrefix: domainOwner.ConstPrefix,
+			Values:      statuses,
+		}, nil
+	}
+
 	file := NewGoFile("")
 	defs := file.WithDefinitions()
 	file.WithHeader(generatedHeaderLines("lifecycle YAML")...).WithPackage(pkgSegment)
@@ -337,22 +372,11 @@ func ensureDomainSharedStatusPackage(specPath, outputDir, ontology string) (*sha
 		values = append(values, v)
 	}
 	sort.Strings(values)
-	if domainOwner, ok := consolidatedSharedStatusOwner(outputDir, pkgSegment); ok {
-		file.WithImports(func(i *goImportBuilder) {
-			i.IncludeWithAlias(domainOwner.ImportAlias, domainOwner.ImportPkg)
-		})
-		defs.WithRaw(fmt.Sprintf("type %s = %s.%s\n\nconst (\n", enumCodegenTypeNameStatus, domainOwner.ImportAlias, domainOwner.TypeName))
-		for _, v := range values {
-			defs.WithRaw(fmt.Sprintf("\t%s%s %s = %s.%s%s\n", enumCodegenTypeNameStatus, toConstToken(v), enumCodegenTypeNameStatus, domainOwner.ImportAlias, domainOwner.ConstPrefix, toConstToken(v)))
-		}
-		defs.WithRaw(")\n")
-	} else {
-		defs.WithRaw(fmt.Sprintf("type %s string\n\nconst (\n", enumCodegenTypeNameStatus))
-		for _, v := range values {
-			defs.WithRaw(fmt.Sprintf("\t%s%s %s = %q\n", enumCodegenTypeNameStatus, toConstToken(v), enumCodegenTypeNameStatus, v))
-		}
-		defs.WithRaw(")\n")
+	defs.WithRaw(fmt.Sprintf("type %s string\n\nconst (\n", enumCodegenTypeNameStatus))
+	for _, v := range values {
+		defs.WithRaw(fmt.Sprintf("\t%s%s %s = %q\n", enumCodegenTypeNameStatus, toConstToken(v), enumCodegenTypeNameStatus, v))
 	}
+	defs.WithRaw(")\n")
 
 	formatted, err := format.Source([]byte(file.String()))
 	if err != nil {
@@ -372,9 +396,11 @@ func ensureDomainSharedStatusPackage(specPath, outputDir, ontology string) (*sha
 	}
 
 	return &sharedStatusPackage{
-		Alias:     pkgSegment + "enum",
-		ImportPkg: fmt.Sprintf("%s/%s", EnumImportBase(outputDir), pkgSegment),
-		Values:    statuses,
+		Alias:       pkgSegment + "enum",
+		ImportPkg:   fmt.Sprintf("%s/%s", EnumImportBase(outputDir), pkgSegment),
+		TypeName:    enumCodegenTypeNameStatus,
+		ConstPrefix: enumCodegenTypeNameStatus,
+		Values:      statuses,
 	}, nil
 }
 

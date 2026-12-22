@@ -5,7 +5,7 @@ package audit_event
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_auditenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_audit"
+	domain_platformenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_platform"
 )
 
 type EventType string
@@ -119,15 +119,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_auditenum.Status
+type Status = domain_platformenum.AuditStatus
 
 const (
-	StatusArchived   Status = shared_auditenum.StatusArchived
-	StatusCompleted  Status = shared_auditenum.StatusCompleted
-	StatusConceptual Status = shared_auditenum.StatusConceptual
-	StatusError      Status = shared_auditenum.StatusError
-	StatusFailed     Status = shared_auditenum.StatusFailed
-	StatusOriginated Status = shared_auditenum.StatusOriginated
-	StatusPending    Status = shared_auditenum.StatusPending
-	StatusReverted   Status = shared_auditenum.StatusReverted
+	StatusArchived   Status = domain_platformenum.AuditStatusArchived
+	StatusCompleted  Status = domain_platformenum.AuditStatusCompleted
+	StatusConceptual Status = domain_platformenum.AuditStatusConceptual
+	StatusError      Status = domain_platformenum.AuditStatusError
+	StatusFailed     Status = domain_platformenum.AuditStatusFailed
+	StatusOriginated Status = domain_platformenum.AuditStatusOriginated
+	StatusPending    Status = domain_platformenum.AuditStatusPending
+	StatusReverted   Status = domain_platformenum.AuditStatusReverted
 )

@@ -156,3 +156,41 @@ func TestGCOrphanedStreamSegments_SoftDeletedIDsStillOrphaned(t *testing.T) {
 		t.Errorf("orphaned segment file should have been deleted after registry compaction")
 	}
 }
+
+func TestGCOrphanedStreamSegments_UnlinksOrphanTipAndPreservesLiveTip(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	kind := "audit_aggregation_metric"
+	segDir := setupTestSegmentDir(t, tmpDir, kind)
+
+	orphanFile := writeSegmentFile(t, segDir, "2030-03-03_pid111_stream.json")
+	liveFile := writeSegmentFile(t, segDir, "2030-03-04_pid222_stream.json")
+
+	commitStreamChainTip(orphanFile, streamChainTip{Count: 1, LastHash: "aaaa"})
+	commitStreamChainTip(liveFile, streamChainTip{Count: 1, LastHash: "bbbb"})
+
+	orphanTip := streamChainTipPath(orphanFile)
+	liveTip := streamChainTipPath(liveFile)
+	if !fileutil.Exists(orphanTip) || !fileutil.Exists(liveTip) {
+		t.Fatalf("expected both tip sidecars to exist before GC (orphan=%v live=%v)",
+			fileutil.Exists(orphanTip), fileutil.Exists(liveTip))
+	}
+
+	if err := AppendStreamLocationToRegistry(tmpDir, kind, "AAM-live-tip-001", FormatStreamLocation(liveFile, 0)); err != nil {
+		t.Fatalf("AppendStreamLocationToRegistry: %v", err)
+	}
+
+	res := GCOrphanedStreamSegmentsForKind(tmpDir, kind)
+	if res.FilesRemoved != 1 || res.Errors != 0 {
+		t.Fatalf("unexpected GC result: %+v", res)
+	}
+	if fileutil.Exists(orphanFile) || fileutil.Exists(orphanTip) {
+		t.Fatalf("expected orphaned segment and its .tip sidecar to be removed (seg=%v tip=%v)",
+			fileutil.Exists(orphanFile), fileutil.Exists(orphanTip))
+	}
+	if !fileutil.Exists(liveFile) || !fileutil.Exists(liveTip) {
+		t.Fatalf("expected live segment and its .tip sidecar to be preserved (seg=%v tip=%v)",
+			fileutil.Exists(liveFile), fileutil.Exists(liveTip))
+	}
+}
