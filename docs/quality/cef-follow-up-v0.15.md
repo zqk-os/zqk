@@ -17,9 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 96 |
+| Applied | 98 |
 | Still open | 0 |
-| Intentionally deferred | 18 |
+| Intentionally deferred | 16 |
 | Total | 114 |
 
 ## Inventory
@@ -34,7 +34,7 @@ Dispositions:
 | F-ARCH-003 | Split `cmd/zqk/system` and `cmd/zqk/app/root.go` into service packages | Intentionally deferred | Splitting `cmd/zqk/system` and `cmd/zqk/app/root.go` into service packages changes initialization and synchronization boundaries across the command tree. |
 | F-ARCH-004 | Make command specifications the single source of truth and partition generated builders | Intentionally deferred | Consolidating hand-written builders and partitioning `pkg/cli/bldr_cli_cmd_v1` changes generated command sources across the repository. The onboarding builder changed for this release was regenerated from its specification. |
 | F-ARCH-005 | Consolidate enum micro-packages into domain packages | Intentionally deferred | Moving enum definitions out of legacy micro-packages changes imports in generated and hand-written code throughout the repository. |
-| F-ARCH-006 | Split or quarantine `pkg/community` | Intentionally deferred | Splitting or quarantining `pkg/community` requires a dependency review of its non-test files and their callers. |
+| F-ARCH-006 | Split or quarantine `pkg/community` | Applied | Audited all external callers and AST closures of `pkg/community` and removed 78 zero-caller speculative prototype `.go` files (82 -> 4 live production files: `cap_governor.go`, `coverage_rollup.go`, `distribution.go`, `export_gate.go`), decoupling dead prototype bridge helpers in `coverage_rollup.go` and removing the obsolete `privacy_guard.go` lint exclusion in `.golangci.yml`. `pkg/community/surface_inventory_test.go` enforces the fail-closed 4-file production surface manifest (`<= 10`) and rejects unapproved additions. Documented in `docs/architecture/ADR_COMMUNITY_PACKAGE_PRUNING_AND_QUARANTINE.md` with `pkg/README.md` regenerated (`4+58`). |
 | F-ARCH-007 | Introduce one vendor-capability registry | Intentionally deferred | A vendor-capability registry replaces vendor-specific logic in orchestration and agent host adapters. |
 | F-ARCH-008 | Replace `any` fields in `pkg/mcp.Server` with typed interfaces | Applied | `pkg/mcp/server.go` replaces type-erased `secCtx`, `rootCommand`, `permissionCache`, and `specAccessControl` fields with concrete typed contracts (`*pkgctx.SecurityContext`, `*cobra.Command`, `*PermissionCache`, `*SpecAccessControl`) and synchronized `RLock`/`Lock` accessors with zero import cycles. `pkg/mcp/server_typed_contracts_test.go` enforces the AST static floor (`TestServer_StaticFloor_NoTypeErasedDependencyFields`), `-race` concurrency safety, and fail-closed nil/unauthorized boundaries. Documented in `docs/architecture/ADR_MCP_SERVER_TYPED_INTERFACES.md`. |
 | F-ARCH-009 | Consolidate observer stream schemas and duplicate path helper | Intentionally deferred | `StreamEvent` and `StreamEventRecord` use different field types, including sequence and timestamp types, so merging them changes JSON decoding for stream readers. `StreamObserverEventsPath` is exported and used by workflow and command tests, so removing it changes the package API. |
@@ -175,7 +175,7 @@ Dispositions:
 | F-TST-007 | Replace permissive test binary stubs | Intentionally deferred | Replacing permissive test binary stubs and adding release contract fixtures spans release gate and command tests. |
 | F-TST-008 | Replace error-conditioned test skips with failures | Intentionally deferred | Test files contain 924 `t.Skip` calls. Converting error-conditioned skips requires reviewing each skip condition. |
 | F-TST-009 | Enforce coverage thresholds and test error checks | Applied | The coverage rollup in `.github/workflows/ci.yml` passes `-fail-below-threshold` with threshold 85. `.golangci.yml` no longer excludes `_test.go` from errcheck, and unchecked errors in test files are checked or explicitly handled. The `_test.go` exclusion for gosec remains because gosec reports credential fixtures and permission checks in tests; this recommendation asks for errcheck on test files. |
-| F-TST-010 | Remove tests for unused community code | Intentionally deferred | Removing tests for unused community code depends on the `pkg/community` restructuring deferred under F-ARCH-006. |
+| F-TST-010 | Remove tests for unused community code | Applied | Removed 87 unused prototype-only `*_test.go` files from `pkg/community` (144 -> 58 test files), preserving all 9 live production/guard unit test suites (including `TestCoverageRollup_AtomicWriteAndConstantTimeVerify` folded into `coverage_rollup_test.go` and the new `surface_inventory_test.go`) plus all 49 repository, release, docs, onboarding, and smoke invariant test files (including `model_federation_test.go`). Documented in `docs/architecture/ADR_COMMUNITY_PACKAGE_PRUNING_AND_QUARANTINE.md`. |
 | F-TST-011 | Replace sleep-based test synchronization | Intentionally deferred | Test files contain 785 `time.Sleep` calls. Replacing sleep-based synchronization requires changes across concurrency and IPC tests. |
 
 ## Inventory: F-UX
