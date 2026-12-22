@@ -67,6 +67,7 @@ func ensureCommandsRegistered() {
 func ensureCommandsRegisteredLocked() {
 	registerCommandsOnce.Do(func() {
 		registerCommands()
+		configureCuratedHelpSurface(rootCmd)
 		cli.ApplyBrandingToCommandTree(rootCmd, brand.ExecutableName(), brand.ProductName())
 		cli.RegisterQuarantinedCommands(rootCmd)
 		cli.ApplyFlagErrorSuggestions(rootCmd)
