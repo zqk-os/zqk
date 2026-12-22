@@ -11,7 +11,8 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-func discoverObjectKinds(processDir string) []string {
+// DiscoverObjectKinds discovers non-internal, non-high-volume object kinds backed by processDir.
+func DiscoverObjectKinds(processDir string) []string {
 	var kinds []string
 	fieldRegistry := objects.GetGlobalFieldRegistry()
 	if err := fieldRegistry.LoadFields(); err != nil {
@@ -44,8 +45,8 @@ func discoverObjectKinds(processDir string) []string {
 	return filteredKinds
 }
 
-// discoverObjectKindsWithContext bounds field-registry discovery so BuildCache cannot hang indefinitely.
-func discoverObjectKindsWithContext(ctx context.Context, processDir string) []string {
+// DiscoverObjectKindsWithContext bounds field-registry discovery so callers cannot hang indefinitely.
+func DiscoverObjectKindsWithContext(ctx context.Context, processDir string) []string {
 	const defaultDiscoverTimeout = 30 * time.Second
 	timeout := defaultDiscoverTimeout
 	if ctx != nil {
@@ -58,7 +59,7 @@ func discoverObjectKindsWithContext(ctx context.Context, processDir string) []st
 	type result struct{ kinds []string }
 	done := make(chan result, 1)
 	goroutinelabels.NewGoroutine("objectidcache-discover", "discover object kinds").StartSimple(func() {
-		done <- result{kinds: discoverObjectKinds(processDir)}
+		done <- result{kinds: DiscoverObjectKinds(processDir)}
 	})
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -78,4 +79,12 @@ func discoverObjectKindsWithContext(ctx context.Context, processDir string) []st
 	case <-timer.C:
 		return nil
 	}
+}
+
+func discoverObjectKinds(processDir string) []string {
+	return DiscoverObjectKinds(processDir)
+}
+
+func discoverObjectKindsWithContext(ctx context.Context, processDir string) []string {
+	return DiscoverObjectKindsWithContext(ctx, processDir)
 }

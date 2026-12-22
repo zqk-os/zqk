@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -77,5 +78,40 @@ func TestFieldsHarnessFlagNames(t *testing.T) {
 	withoutList := FieldsHarnessFlagNames(false)
 	if len(withoutList) != 5 || withoutList[0] != "filterable" {
 		t.Errorf("expected 5 flags starting with filterable, got %v", withoutList)
+	}
+}
+
+func TestConfigureKindFieldsCmd(t *testing.T) {
+	t.Parallel()
+
+	// Nil command must not panic.
+	ConfigureKindFieldsCmd(nil, nil, false, "k", "v")
+
+	hb := DynamicHelpBuilder("List fields", "Detailed description").
+		AddExample("All fields", "%s internal object_spec fields").
+		ExcludeCommonFlags()
+
+	cmd := &cobra.Command{Use: "fields [flags]"}
+	ConfigureKindFieldsCmd(cmd, hb, false, "kind_validate", "parent_kind")
+
+	if cmd.Annotations["kind_validate"] != "parent_kind" {
+		t.Errorf("expected annotation kind_validate=parent_kind, got %q", cmd.Annotations["kind_validate"])
+	}
+	if cmd.Flags().Lookup("list-kinds") != nil {
+		t.Error("list-kinds should not be registered when includeListKinds is false")
+	}
+	for _, name := range []string{"filterable", "sortable", "groupable", "specialized-only", "format"} {
+		if cmd.Flags().Lookup(name) == nil {
+			t.Errorf("flag %q not registered", name)
+		}
+	}
+	if cmd.Short != "List fields" {
+		t.Errorf("expected Short to be applied by helpBuilder, got %q", cmd.Short)
+	}
+	if !strings.Contains(cmd.Long, "Examples:") {
+		t.Errorf("expected Long to contain Examples section, got %q", cmd.Long)
+	}
+	if strings.Contains(cmd.Long, "Flags:") {
+		t.Errorf("helpBuilder.ApplyToCommand must run before AddFieldsFlags so auto-discovered Flags are not injected before Examples; got Long=%q", cmd.Long)
 	}
 }
