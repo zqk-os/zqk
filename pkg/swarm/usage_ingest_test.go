@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/vendorregistry"
 )
 
 func writeClaudeCodeFixtureDir(t *testing.T) string {
@@ -237,6 +238,14 @@ func TestEvaluateUsageTokenBudget(t *testing.T) {
 func TestNormalizeUsageVendor(t *testing.T) {
 	t.Parallel()
 
+	assert.Equal(t, vendorregistry.VendorCursor, UsageVendorCursor)
+	assert.Equal(t, vendorregistry.VendorGrokBuild, UsageVendorGrokBuild)
+	assert.Equal(t, UsageVendorCursor, vendorregistry.Normalize("cursor"))
+	assert.Equal(t, UsageVendorCursor, vendorregistry.Normalize(" CURSOR "))
+	for _, alias := range []string{"grok", "grok-build", "grok_build", " GROK-BUILD "} {
+		assert.Equal(t, UsageVendorGrokBuild, vendorregistry.Normalize(alias))
+	}
+
 	v, err := NormalizeUsageVendor("claude_code")
 	require.NoError(t, err)
 	assert.Equal(t, UsageVendorClaudeCode, v)
@@ -245,11 +254,10 @@ func TestNormalizeUsageVendor(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, UsageVendorClaudeCode, v)
 
-	_, err = NormalizeUsageVendor("")
-	require.Error(t, err)
-
-	_, err = NormalizeUsageVendor("unknown_vendor")
-	require.Error(t, err)
+	for _, unsupported := range []string{"", "cursor", "grok", "grok-build", "grok_build", "unknown_vendor"} {
+		_, err = NormalizeUsageVendor(unsupported)
+		require.Error(t, err, "NormalizeUsageVendor(%q) should fail closed because transcript ingest is unsupported", unsupported)
+	}
 }
 
 func TestExtractKernelAttributionFromText_ModelRouting(t *testing.T) {
