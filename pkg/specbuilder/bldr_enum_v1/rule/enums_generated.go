@@ -5,7 +5,7 @@ package rule
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_rulesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_rules"
+	domain_platformenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_platform"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,17 +34,17 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_rulesenum.Status
+type Status = domain_platformenum.RuleStatus
 
 const (
-	StatusApproved    Status = shared_rulesenum.StatusApproved
-	StatusArchived    Status = shared_rulesenum.StatusArchived
-	StatusConceptual  Status = shared_rulesenum.StatusConceptual
-	StatusError       Status = shared_rulesenum.StatusError
-	StatusImplemented Status = shared_rulesenum.StatusImplemented
-	StatusInProgress  Status = shared_rulesenum.StatusInProgress
-	StatusOriginated  Status = shared_rulesenum.StatusOriginated
-	StatusProposed    Status = shared_rulesenum.StatusProposed
+	StatusApproved    Status = domain_platformenum.RuleStatusApproved
+	StatusArchived    Status = domain_platformenum.RuleStatusArchived
+	StatusConceptual  Status = domain_platformenum.RuleStatusConceptual
+	StatusError       Status = domain_platformenum.RuleStatusError
+	StatusImplemented Status = domain_platformenum.RuleStatusImplemented
+	StatusInProgress  Status = domain_platformenum.RuleStatusInProgress
+	StatusOriginated  Status = domain_platformenum.RuleStatusOriginated
+	StatusProposed    Status = domain_platformenum.RuleStatusProposed
 )
 
 type Type string

@@ -5,7 +5,7 @@ package policy
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_policiesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_policies"
+	domain_platformenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_platform"
 )
 
 type Plane = base_objectenum.Plane
@@ -44,15 +44,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_policiesenum.Status
+type Status = domain_platformenum.PolicyStatus
 
 const (
-	StatusActive      Status = shared_policiesenum.StatusActive
-	StatusArchived    Status = shared_policiesenum.StatusArchived
-	StatusConceptual  Status = shared_policiesenum.StatusConceptual
-	StatusDeprecated  Status = shared_policiesenum.StatusDeprecated
-	StatusDraft       Status = shared_policiesenum.StatusDraft
-	StatusOriginated  Status = shared_policiesenum.StatusOriginated
-	StatusSuperseded  Status = shared_policiesenum.StatusSuperseded
-	StatusUnderReview Status = shared_policiesenum.StatusUnderReview
+	StatusActive      Status = domain_platformenum.PolicyStatusActive
+	StatusArchived    Status = domain_platformenum.PolicyStatusArchived
+	StatusConceptual  Status = domain_platformenum.PolicyStatusConceptual
+	StatusDeprecated  Status = domain_platformenum.PolicyStatusDeprecated
+	StatusDraft       Status = domain_platformenum.PolicyStatusDraft
+	StatusOriginated  Status = domain_platformenum.PolicyStatusOriginated
+	StatusSuperseded  Status = domain_platformenum.PolicyStatusSuperseded
+	StatusUnderReview Status = domain_platformenum.PolicyStatusUnderReview
 )
