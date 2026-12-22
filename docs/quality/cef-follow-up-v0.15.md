@@ -17,9 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 97 |
+| Applied | 98 |
 | Still open | 0 |
-| Intentionally deferred | 17 |
+| Intentionally deferred | 16 |
 | Total | 114 |
 
 ## Inventory
