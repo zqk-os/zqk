@@ -207,13 +207,15 @@ func runPreCommandHookClaudeOrCursor(
 			targetRoot = strings.TrimSpace(projectRoot)
 		}
 		teeHookStreamEvent(targetRoot, observer.StreamEvent{
-			Hook:        observer.StreamHookPreCommand,
-			Vendor:      hookVendor,
+			StreamEventCommon: observer.StreamEventCommon{
+				Hook:        observer.StreamHookPreCommand,
+				Vendor:      hookVendor,
+				ToolName:    toolName,
+				Decision:    decision,
+				Reason:      reason,
+				CommandLine: commandLine,
+			},
 			SessionID:   sessionID,
-			ToolName:    toolName,
-			Decision:    decision,
-			Reason:      reason,
-			CommandLine: commandLine,
 			Cwd:         cwd,
 			ProjectRoot: targetRoot,
 		}, start)
@@ -401,13 +403,15 @@ func runPreCommandHookWithOptions(ctx context.Context, sec *pkgctx.SecurityConte
 			targetRoot = strings.TrimSpace(projectRoot)
 		}
 		teeHookStreamEvent(targetRoot, observer.StreamEvent{
-			Hook:        observer.StreamHookPreCommand,
-			Vendor:      vendor,
+			StreamEventCommon: observer.StreamEventCommon{
+				Hook:        observer.StreamHookPreCommand,
+				Vendor:      vendor,
+				ToolName:    toolName,
+				Decision:    decision,
+				Reason:      reason,
+				CommandLine: commandLine,
+			},
 			SessionID:   sessionID,
-			ToolName:    toolName,
-			Decision:    decision,
-			Reason:      reason,
-			CommandLine: commandLine,
 			Cwd:         cwd,
 			ProjectRoot: targetRoot,
 		}, start)

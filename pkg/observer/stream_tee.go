@@ -44,20 +44,13 @@ const (
 
 // StreamEvent represents a single hook observation event persisted as redacted JSONL.
 type StreamEvent struct {
-	Seq         uint64         `json:"seq"`
-	Timestamp   time.Time      `json:"timestamp"`
-	Hook        string         `json:"hook"`
-	Vendor      string         `json:"vendor,omitempty"`
-	SessionID   string         `json:"session_id,omitempty"`
-	ToolName    string         `json:"tool_name,omitempty"`
-	Decision    string         `json:"decision,omitempty"`
-	Reason      string         `json:"reason,omitempty"`
-	CommandLine string         `json:"command_line,omitempty"`
-	TargetPath  string         `json:"target_path,omitempty"`
-	Cwd         string         `json:"cwd,omitempty"`
-	ProjectRoot string         `json:"project_root,omitempty"`
-	DurationMs  int64          `json:"duration_ms,omitempty"`
-	Metadata    map[string]any `json:"metadata,omitempty"`
+	Seq       uint64    `json:"seq"`
+	Timestamp time.Time `json:"timestamp"`
+	StreamEventCommon
+	SessionID   string `json:"session_id,omitempty"`
+	Cwd         string `json:"cwd,omitempty"`
+	ProjectRoot string `json:"project_root,omitempty"`
+	DurationMs  int64  `json:"duration_ms,omitempty"`
 }
 
 // StreamTeeConfig configures a bounded non-blocking StreamTee.
