@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -499,4 +500,29 @@ func TestReadCommandMetricsStats_InvalidJSON(t *testing.T) {
 	telem := &TSDBTelemetry{}
 	readCommandMetricsStats(testRoot, telem)
 	assert.Empty(t, telem.TopCommands)
+}
+
+func TestReadCommandMetricsStats_DeltaLogOnly(t *testing.T) {
+	testRoot := setupStateIsolatedProject(t)
+	metricsPath := filepath.Join(testRoot, paths.ProjectDataDir, paths.MetricsDir, paths.CommandMetricsFile)
+	store, err := clipkg.NewFileMetricsStore(metricsPath)
+	require.NoError(t, err)
+	require.NoError(t, store.RecordCommandExecution(&clipkg.CommandMetric{
+		Command:       "zqk state journal",
+		NormalizedCmd: "zqk state journal",
+		Duration:      25 * time.Millisecond,
+		Timestamp:     time.Now().UTC(),
+		Success:       true,
+	}))
+	store.WaitForFlushes()
+
+	require.False(t, fileutil.Exists(metricsPath), "expected delta-only store before compaction threshold")
+	require.True(t, fileutil.Exists(clipkg.MetricsDeltaLogPath(metricsPath)), "expected delta log file to exist")
+
+	telem := &TSDBTelemetry{}
+	readCommandMetricsStats(testRoot, telem)
+	require.Len(t, telem.TopCommands, 1)
+	assert.Equal(t, "zqk state journal", telem.TopCommands[0].Command)
+	assert.Equal(t, 1, telem.TopCommands[0].Invocations)
+	assert.Equal(t, 1, telem.TopCommands[0].Successes)
 }
