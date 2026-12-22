@@ -5,7 +5,6 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,10 +36,15 @@ func TestWatchdogInterceptor_StalledWorkerAborted(t *testing.T) {
 		t.Fatalf("register failed: %v", err)
 	}
 
-	var notified atomic.Bool
+	// Buffered so the callback can record its notification without blocking
+	// the watchdog when the test has not started waiting yet.
+	notified := make(chan struct{}, 1)
 	interceptor.OnStalledWorker = func(status WorkerStatus) {
 		if status.ID == workerID {
-			notified.Store(true)
+			select {
+			case notified <- struct{}{}:
+			default:
+			}
 		}
 	}
 
@@ -57,7 +61,12 @@ func TestWatchdogInterceptor_StalledWorkerAborted(t *testing.T) {
 		t.Fatalf("timeout: worker context was not cancelled by watchdog")
 	}
 
-	if !notified.Load() {
+	// SweepAndRecover cancels the worker context before it invokes
+	// OnStalledWorker, so observing cancellation does not mean the callback
+	// has run yet. Wait for the callback's notification with a bound.
+	select {
+	case <-notified:
+	case <-time.After(2 * time.Second):
 		t.Fatalf("expected OnStalledWorker callback to be fired")
 	}
 
