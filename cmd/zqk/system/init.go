@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zqk-os/zqk/pkg/agentrules"
 	"github.com/zqk-os/zqk/pkg/authcred"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
@@ -126,7 +127,7 @@ func NewInitCmd() *cobra.Command {
 			if root == "" {
 				root = paths.FindNearestProjectRoot(".")
 			}
-			res, err := bldr_cli_cmd_v1.GenerateRules(root, bldr_cli_cmd_v1.RulesGenerateOptions{
+			res, err := agentrules.GenerateRules(root, agentrules.RulesGenerateOptions{
 				Hosts: []string{"all"},
 				Force: force,
 			})
