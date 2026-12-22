@@ -277,3 +277,177 @@ scenes:
 		}
 	}
 }
+
+func TestComposer_DownloadAndRenderCommercialErrorGuards(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+
+	// DownloadAsset: EnsureDir fails under regular file, Create fails on directory, Get fails on bad URL.
+	regFile := filepath.Join(tmp, "regular.file")
+	if err := fileutil.WriteFile(regFile, []byte("x"), 0o600); err != nil {
+		t.Fatalf("write regular file: %v", err)
+	}
+	if err := DownloadAsset("http://127.0.0.1:1/a", filepath.Join(regFile, "nested", "a.bin")); err == nil {
+		t.Fatal("expected EnsureDir error under regular file")
+	}
+	dirDest := filepath.Join(tmp, "dir_dest")
+	if err := fileutil.MkdirAll(dirDest, 0o750); err != nil {
+		t.Fatalf("mkdir dirDest: %v", err)
+	}
+	if err := DownloadAsset("http://127.0.0.1:1/a", dirDest); err == nil {
+		t.Fatal("expected Create error when dest is a directory")
+	}
+	if err := DownloadAsset("://bad-url", filepath.Join(tmp, "out.bin")); err == nil {
+		t.Fatal("expected HTTP Get error for malformed URL")
+	}
+
+	// RenderCommercial: missing Mubert creds fails init immediately.
+	validPlan := filepath.Join(tmp, "valid_plan.yaml")
+	if err := fileutil.WriteFile(validPlan, []byte("id: p1\nscenes:\n  - visual: \"\"\n"), 0o600); err != nil {
+		t.Fatalf("write valid_plan: %v", err)
+	}
+	t.Setenv(zqkenv.MubertCompanyID().Key, "")
+	t.Setenv(zqkenv.MubertLicToken().Key, "")
+	if err := RenderCommercial(ctx, validPlan, tmp); err == nil || !strings.Contains(err.Error(), "init audio generator") {
+		t.Fatalf("expected Mubert init error, got %v", err)
+	}
+
+	// Local server: Mubert auth succeeds, track fails 400 (zero sleep), Fal returns 400 on GenerateVideo.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/service/customers"):
+			w.WriteHeader(http.StatusOK)
+			if _, wErr := w.Write([]byte(`{"data":{"id":"c1","access":{"token":"t1"}}}`)); wErr != nil {
+				t.Errorf("write auth: %v", wErr)
+			}
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+			if _, wErr := w.Write([]byte(`{"error":"rejected"}`)); wErr != nil {
+				t.Errorf("write 400: %v", wErr)
+			}
+		}
+	}))
+	defer srv.Close()
+
+	cfg := config.Get()
+	origMubert, origFal := cfg.LLM.MubertBaseURL, cfg.LLM.FalBaseURL
+	mURL, fURL := srv.URL, srv.URL+"/"
+	cfg.LLM.MubertBaseURL, cfg.LLM.FalBaseURL = &mURL, &fURL
+	t.Cleanup(func() {
+		cfg.LLM.MubertBaseURL = origMubert
+		cfg.LLM.FalBaseURL = origFal
+	})
+	t.Setenv(zqkenv.MubertCompanyID().Key, "co-1")
+	t.Setenv(zqkenv.MubertLicToken().Key, "lic-1")
+	t.Setenv(zqkenv.FalModelPath().Key, "fal-ai/kling")
+
+	// Missing Fal API key fails video generator init.
+	t.Setenv(zqkenv.FalAPIKey().Key, "")
+	if err := RenderCommercial(ctx, validPlan, tmp); err == nil || !strings.Contains(err.Error(), "init video generator") {
+		t.Fatalf("expected Fal init error, got %v", err)
+	}
+
+	// Missing OpenAI API key degrades gracefully (ttsGen=nil), empty scenes yield "no videos generated".
+	t.Setenv(zqkenv.FalAPIKey().Key, "fal-secret")
+	t.Setenv(zqkenv.OpenAIAPIKey().Key, "")
+	if err := RenderCommercial(ctx, validPlan, tmp); err == nil || !strings.Contains(err.Error(), "no videos generated") {
+		t.Fatalf("expected no videos generated error, got %v", err)
+	}
+
+	// Plain-string scene + seed_image scene hitting GenerateVideo 400 error.
+	scenePlan := filepath.Join(tmp, "scene_plan.yaml")
+	sceneYAML := "id: p2\nscenes:\n  - \"Plain string visual\"\n  - seed_image: \"https://example.invalid/seed.png\"\n    visual: \"Seeded visual\"\n"
+	if err := fileutil.WriteFile(scenePlan, []byte(sceneYAML), 0o600); err != nil {
+		t.Fatalf("write scene_plan: %v", err)
+	}
+	if err := RenderCommercial(ctx, scenePlan, tmp); err == nil || !strings.Contains(err.Error(), "failed to generate video") {
+		t.Fatalf("expected GenerateVideo error, got %v", err)
+	}
+}
+
+func newSoundtrackMockServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		respond := func(body string) {
+			w.WriteHeader(http.StatusOK)
+			if _, err := w.Write([]byte(body)); err != nil {
+				t.Errorf("write %s: %v", r.URL.Path, err)
+			}
+		}
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/service/customers"):
+			respond(`{"data":{"id":"c1","access":{"token":"t1"}}}`)
+		case strings.HasSuffix(r.URL.Path, "/public/tracks"):
+			respond(`{"data":{"id":"track-1"}}`)
+		case strings.HasSuffix(r.URL.Path, "/public/tracks/track-1"):
+			respond(fmt.Sprintf(`{"data":{"generations":[{"status":"done","url":"%s/assets/soundtrack.mp3"}]}}`, srvURL))
+		case strings.HasSuffix(r.URL.Path, "/assets/soundtrack.mp3"):
+			respond("fake-soundtrack-mp3")
+		case strings.HasSuffix(r.URL.Path, "/requests/vid-2/status"):
+			respond(`{"status":"COMPLETED"}`)
+		case strings.HasSuffix(r.URL.Path, "/requests/vid-2"):
+			respond(fmt.Sprintf(`{"video":{"url":"%s/assets/scene2.mp4"}}`, srvURL))
+		case strings.HasSuffix(r.URL.Path, "/assets/scene2.mp4"):
+			respond("fake-mp4")
+		case strings.Contains(r.URL.Path, "fal-ai/kling"):
+			respond(`{"request_id":"vid-2"}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	srvURL = srv.URL
+	return srv
+}
+
+func TestRenderCommercial_WithSoundtrackMergeAndSeedImage(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+
+	binDir := filepath.Join(tmp, "bin")
+	if err := fileutil.MkdirAll(binDir, 0o750); err != nil {
+		t.Fatalf("mkdir bin: %v", err)
+	}
+	ffmpegScript := "#!/bin/sh\nfor last; do :; done\nmkdir -p \"$(dirname \"$last\")\"\necho stub-mp4 > \"$last\"\nexit 0\n"
+	if err := fileutil.WriteFile(filepath.Join(binDir, "ffmpeg"), []byte(ffmpegScript), 0o700); err != nil {
+		t.Fatalf("write ffmpeg stub: %v", err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	srv := newSoundtrackMockServer(t)
+	defer srv.Close()
+
+	cfg := config.Get()
+	origMubert, origFal := cfg.LLM.MubertBaseURL, cfg.LLM.FalBaseURL
+	mURL, fURL := srv.URL, srv.URL+"/"
+	cfg.LLM.MubertBaseURL, cfg.LLM.FalBaseURL = &mURL, &fURL
+	t.Cleanup(func() {
+		cfg.LLM.MubertBaseURL = origMubert
+		cfg.LLM.FalBaseURL = origFal
+	})
+	t.Setenv(zqkenv.MubertCompanyID().Key, "co-1")
+	t.Setenv(zqkenv.MubertLicToken().Key, "lic-1")
+	t.Setenv(zqkenv.FalAPIKey().Key, "fal-secret")
+	t.Setenv(zqkenv.FalModelPath().Key, "fal-ai/kling")
+	t.Setenv(zqkenv.OpenAIAPIKey().Key, "")
+
+	outDir := filepath.Join(tmp, "out")
+	if err := fileutil.MkdirAll(outDir, 0o750); err != nil {
+		t.Fatalf("mkdir out: %v", err)
+	}
+	planPath := filepath.Join(tmp, "soundtrack_plan.yaml")
+	planYAML := fmt.Sprintf("id: plan-st\nscenes:\n  - visual: Sunset\n    seed_image: %s/seed.png\n", srv.URL)
+	if err := fileutil.WriteFile(planPath, []byte(planYAML), 0o600); err != nil {
+		t.Fatalf("write plan: %v", err)
+	}
+
+	if err := RenderCommercial(ctx, planPath, outDir); err != nil {
+		t.Fatalf("RenderCommercial with soundtrack failed: %v", err)
+	}
+	if _, err := fileutil.Stat(filepath.Join(outDir, "soundtrack.mp3")); err != nil {
+		t.Fatalf("expected soundtrack.mp3: %v", err)
+	}
+	if _, err := fileutil.Stat(filepath.Join(outDir, "final_commercial.mp4")); err != nil {
+		t.Fatalf("expected final_commercial.mp4: %v", err)
+	}
+}
