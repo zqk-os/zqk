@@ -44,6 +44,7 @@ The architecture is built on four core pillars:
 - **[Uniform Structured YAML (`-f yaml`) CLI Output Parity ADR](./ADR_STRUCTURED_YAML_CLI_PARITY.md)**: Standardizes `-f json` and `-f yaml` structured output parity across all `zqk` CLI subsystems with identical Go struct schemas, clean stdout, help-golden synchronization, and `-race` verification.
 - **[CEF v0.2.0 Diamond Scale Scorecard ADR](./ADR_CEF_V020_DIAMOND_SCALE_SCORECARD.md)**: Publication contract for the post-hardening CEF v0.2.0 Diamond Scale scorecard and baseline delta report.
 - **[Shared Repository & Go AST Scan Cache for `zqk-vet` ADR](./ADR_VET_SHARED_AST_SCAN_CACHE.md)**: Per-run `RepoScanCache` AST/file singleflight sharing, 256-file chunked eviction under the 300 MiB memory limit, and byte-identical `zqk-vet` hygiene parity (`F-PERF-008`).
+- **[Merge-Aware Gate 0b & Signature-Aware QA AST Auditor ADR](./ADR_TOOLING_GATE0B_AND_QA_AST_AUDITOR.md)**: Worktree-safe `POL-WORKFLOW-003` merge ancestry exemption, signature-aware fail-closed `ASTAuditor.auditSwallowedErrors`, and typed `resolvedScanPath` handling in `pkg/vet`.
 - **[ZPARQL Portable Result Envelopes & EOS Integrity](./ZPARQL_RESULT_STREAMING_PORTABLE_ENVELOPES.md)**: Header/chunk/trailer streaming envelopes, $O(1)$ backpressure buffers, and fail-closed end-of-stream integrity for `zqk query`.
 - **[ZPARQL Literal Projections](./ZPARQL_LITERAL_PROJECTIONS.md)**: `RETURN` projects string, number, boolean, and null literals, and malformed literal projections fail closed.
 
