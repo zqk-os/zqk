@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/orchestration"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -32,14 +33,13 @@ func TestExtraTickerDisplayAndHeartbeat(t *testing.T) {
 		t.Fatalf("missing ticker log %s", logPath)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
 	done := make(chan struct{})
-	go func() {
+	goroutinelabels.NewGoroutine("test.activity_ticker", "run activity ticker heartbeat").StartSimple(func() {
 		tk.RunHeartbeat(ctx, 15*time.Millisecond)
 		close(done)
-	}()
-	time.Sleep(40 * time.Millisecond)
-	cancel()
+	})
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):

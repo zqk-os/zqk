@@ -238,12 +238,16 @@ func TestListingIndexWriteQueue_FullChannelDuringShutdown_NoDeadlock(t *testing.
 		})
 
 	// Wait deterministically until both blocked senders have incremented pendingItems (2 + 2 = 4).
-	deadline := time.Now().Add(2 * time.Second)
+	waitDeadline := time.NewTimer(2 * time.Second)
+	defer waitDeadline.Stop()
+	waitPoll := time.NewTicker(5 * time.Millisecond)
+	defer waitPoll.Stop()
 	for iq.pendingItems.Load() < 4 {
-		if time.Now().After(deadline) {
+		select {
+		case <-waitDeadline.C:
 			t.Fatalf("timed out waiting for blocked senders to enter select; pendingItems=%d", iq.pendingItems.Load())
+		case <-waitPoll.C:
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 
 	shutdownDone := make(chan error, 1)
@@ -326,12 +330,16 @@ func TestListingIndexWriteQueue_FullChannelDuringDrain_NoDeadlock(t *testing.T) 
 			}
 		})
 
-	deadline := time.Now().Add(2 * time.Second)
+	waitDeadline := time.NewTimer(2 * time.Second)
+	defer waitDeadline.Stop()
+	waitPoll := time.NewTicker(5 * time.Millisecond)
+	defer waitPoll.Stop()
 	for iq.pendingItems.Load() < 2 {
-		if time.Now().After(deadline) {
+		select {
+		case <-waitDeadline.C:
 			t.Fatalf("timed out waiting for blocked sender; pendingItems=%d", iq.pendingItems.Load())
+		case <-waitPoll.C:
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 
 	drainCtx, drainCancel := context.WithTimeout(context.Background(), 3*time.Second)

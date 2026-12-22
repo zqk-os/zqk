@@ -140,6 +140,10 @@ func TestRegistry_CapabilitiesAndMarkers(t *testing.T) {
 			t.Errorf("SupportsUsageIngest(%q) = %v, want %v", host, got, want)
 		}
 	}
+}
+
+func TestRegistry_BuiltInMarkersAndIsolation(t *testing.T) {
+	t.Parallel()
 
 	claude, ok := vendorregistry.Lookup("claude-code")
 	if !ok {
