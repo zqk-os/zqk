@@ -69,6 +69,7 @@ Documents governing persistent host processes, background watchers, and job conc
 - **[Distributed Event Mesh Telemetry Aggregation & Adaptive Backpressure Throttling](./EVENT_MESH_TELEMETRY_BACKPRESSURE.md)**: Zero-allocation bounded sliding window telemetry aggregation, credit-based backpressure protocol, and AIMD congestion control across subscriber worker pools.
 - **[Event Mesh Flow Control, Token Bucket Rate Limiting, and Starvation Prevention](./EVENT_MESH_FLOW_CONTROL_TOKEN_BUCKET.md)**: Thread-safe token bucket rate limiting with burst allowances, deficit round-robin multi-tenant fair queueing, and starvation prevention across event mesh subscribers.
 - **[Operational Hygiene Rollup: Verification Budgets & Allowlisted Root Artifact Cleanup](./ADR_OPERATIONAL_HYGIENE_ROLLUP.md)**: Calibrated `plan prune` explicit timeout exemption, VDS chunk budget scoping, `-short` starter lifecycle fixtures, and fail-closed allowlisted root artifact hygiene cleanup in `pkg/resourcehygiene`.
+- **[Deterministic Test Synchronization — Wave 1 (`F-TST-011`)](./ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE1.md)**: Replaces sleep-based test synchronization across 6 core concurrency and event packages (`151 -> 12` `time.Sleep` calls, 92.1% reduction) with channels, `sync.WaitGroup`, `testkit.Eventually`, and a fail-closed Go AST sleep-budget regression guard (`pkg/testkit/sleep_budget_wave1_test.go`).
 
 ---
 
