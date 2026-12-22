@@ -3,6 +3,7 @@ package mcp
 import (
 	"bufio"
 	"bytes"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -61,16 +62,17 @@ func TestStartupDeadlockExactSequence(t *testing.T) {
 	server.clientID = "project-0-zqk-zqk-mcp"
 	server.clientIDMu.Unlock()
 
-	// Step 4: Simulate handleNotificationInitialized spawning welcome message goroutine
-	// Exact match: time.Sleep(DefaultLogNotificationTimeout) then SendMessageToClient
+	// Step 4: Simulate handleNotificationInitialized spawning welcome message goroutine.
 	// WithWaitGroup does Add(1); WithSignalOnExit signals welcomeDone on any exit path.
 	var welcomeWg sync.WaitGroup
+	welcomeStarted := make(chan struct{})
 	welcomeDone := make(chan bool, 1)
 	goroutinelabels.NewGoroutine("test_welcome_startup", "sending welcome message in startup deadlock test").
 		WithWaitGroup(&welcomeWg).
 		WithSignalOnExit(welcomeDone).
 		StartSimple(func() {
-			// Exact match: time.Sleep(DefaultLogNotificationTimeout)
+			close(welcomeStarted)
+			// Intentional deadlock-repro timer: matches DefaultLogNotificationTimeout welcome delay.
 			time.Sleep(DefaultLogNotificationTimeout)
 
 			// Check shutdown before sending (matches real code)
@@ -98,8 +100,8 @@ func TestStartupDeadlockExactSequence(t *testing.T) {
 		WithWaitGroup(&errorWg).
 		WithSignalOnExit(errorDone).
 		StartSimple(func() {
-			// Small delay to let welcome goroutine start
-			time.Sleep(20 * time.Millisecond)
+			// Wait deterministically for welcome goroutine entry.
+			<-welcomeStarted
 
 			// Simulate JSON parsing error triggering SendLogDebug
 			// This happens when errors are logged during message processing
@@ -172,11 +174,14 @@ func TestStartupDeadlockWithParseError(t *testing.T) {
 	// Simulate handleNotificationInitialized welcome message goroutine
 	// WithWaitGroup adds 1 internally; WithSignalOnExit signals welcomeDone on any exit path.
 	var welcomeWg sync.WaitGroup
+	welcomeStarted := make(chan struct{})
 	welcomeDone := make(chan bool, 1)
 	goroutinelabels.NewGoroutine("test_welcome_retry", "sending welcome message retry in startup deadlock test").
 		WithWaitGroup(&welcomeWg).
 		WithSignalOnExit(welcomeDone).
 		StartSimple(func() {
+			close(welcomeStarted)
+			// Intentional deadlock-repro timer: matches DefaultLogNotificationTimeout welcome delay.
 			time.Sleep(DefaultLogNotificationTimeout)
 
 			if server.isShuttingDown() {
@@ -195,8 +200,8 @@ func TestStartupDeadlockWithParseError(t *testing.T) {
 		WithWaitGroup(&shutdownWg).
 		WithSignalOnExit(shutdownDone).
 		StartSimple(func() {
-			// Small delay to let welcome goroutine start
-			time.Sleep(30 * time.Millisecond)
+			// Wait deterministically for welcome goroutine entry.
+			<-welcomeStarted
 
 			// Simulate what happens when write fails in sendResponse
 			// This calls shutdownSequence, which calls SendLogDebug multiple times
@@ -253,6 +258,7 @@ func TestStartupDeadlockConcurrentLogs(t *testing.T) {
 	goroutinelabels.NewGoroutine("test_welcome_concurrent", "welcome in concurrent logs test").
 		WithWaitGroup(&welcomeWg).
 		StartSimple(func() {
+			// Intentional deadlock-repro timer: matches DefaultLogNotificationTimeout welcome delay.
 			time.Sleep(DefaultLogNotificationTimeout)
 			if !server.isShuttingDown() {
 				_ = server.SendMessageToClient("Welcome", "welcome", "medium") //nolint:errcheck // Test scenario
@@ -262,27 +268,34 @@ func TestStartupDeadlockConcurrentLogs(t *testing.T) {
 	// Spawn many goroutines simulating concurrent error logging
 	// (like multiple JSON parse errors happening simultaneously)
 	var errorWg sync.WaitGroup
+	startBarrier := make(chan struct{})
+	firstLogDone := make(chan struct{})
+	var firstLogOnce sync.Once
 	for i := 0; i < 50; i++ {
 		errorWg.Add(1)
 		goroutinelabels.NewGoroutine("mcp_test", "concurrent error logging").StartSimple(func() {
 			func(id int) {
 				defer errorWg.Done()
-				time.Sleep(time.Duration(id) * time.Millisecond)
+				<-startBarrier
+				runtime.Gosched()
 				_ = server.SendLogDebug("JSON parse error", map[string]any{ //nolint:errcheck // Test scenario
 					"error_id": id,
 					"event":    "parse_error",
 				})
+				firstLogOnce.Do(func() { close(firstLogDone) })
 			}(i)
 		})
 	}
 
-	// One goroutine triggers shutdown (simulating write error)
+	// One goroutine triggers shutdown deterministically once concurrent logging is active
 	errorWg.Add(1)
 	goroutinelabels.NewGoroutine("mcp_test", "trigger shutdown").StartSimple(func() {
 		defer errorWg.Done()
-		time.Sleep(50 * time.Millisecond)
+		<-firstLogDone
 		server.shutdownSequence("write error")
 	})
+
+	close(startBarrier)
 
 	done := make(chan bool)
 	goroutinelabels.NewGoroutine("mcp_test", "wait for completion").StartSimple(func() {

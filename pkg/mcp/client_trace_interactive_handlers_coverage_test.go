@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -486,8 +487,8 @@ func TestClientMetrics_Extended(t *testing.T) {
 
 	// Periodic compression ticker
 	ctx, cancel := context.WithCancel(context.Background())
-	ticker := store.StartPeriodicCompression(ctx, 100*time.Millisecond, 1*time.Hour)
-	time.Sleep(50 * time.Millisecond)
+	ticker := store.StartPeriodicCompression(ctx, 5*time.Millisecond, 1*time.Hour)
+	runtime.Gosched()
 	cancel()
 	ticker.Stop()
 

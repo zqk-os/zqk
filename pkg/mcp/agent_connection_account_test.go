@@ -11,6 +11,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/observer"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 // fakeStorageProvider records Create calls for tests.
@@ -56,27 +57,37 @@ func TestRegisterAgentConnectionAccountCreation_noStorage_noCreate(t *testing.T)
 	server := NewServer()
 	// no SetStorageProvider
 	RegisterAgentConnectionAccountCreation(server)
+	done := make(chan struct{}, 1)
+	observer.RegisterConnectionEventCallback(func(_ context.Context, info observer.AgentConnectionInfo) {
+		if info.ClientID == "no-storage-client" {
+			select {
+			case done <- struct{}{}:
+			default:
+			}
+		}
+	})
 	ctx := context.Background()
 	observer.NotifyAgentConnection(ctx, observer.AgentConnectionInfo{
 		ClientID: "no-storage-client", ClientName: "NoStorage", Version: "1.0",
 	})
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for connection callback dispatch")
+	}
 	// Callback runs but should not call Create (storage is nil)
 	// Nothing to assert except no panic
 }
 
 func waitForCreates(t *testing.T, fake *fakeStorageProvider, before int) []createCall {
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	t.Helper()
+	var newCreates []createCall
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
 		creates := fake.getCreates()
-		newCreates := creates[before:]
-		if len(newCreates) > 0 {
-			return newCreates
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	creates := fake.getCreates()
-	return creates[before:]
+		newCreates = creates[before:]
+		return len(newCreates) > 0
+	})
+	return newCreates
 }
 
 func TestRegisterAgentConnectionAccountCreation_createsAccount(t *testing.T) {

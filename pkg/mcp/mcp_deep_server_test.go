@@ -1696,7 +1696,9 @@ func TestCoverageElevation_MessageProcessorPanicsAndErrors(t *testing.T) {
 	if errReq != nil {
 		t.Errorf("handleRequest unexpected error: %v", errReq)
 	}
-	time.Sleep(30 * time.Millisecond)
+	if authQueue := server.queueForWriter(authWriter, nil); authQueue != nil {
+		authQueue.Stop()
+	}
 
 	// 5. Direct write failure triggering shutdownOnConnectionFault
 	transportFail := &errorTransport{writeErr: errors.New("simulated transport write failure")}
