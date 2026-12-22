@@ -2,10 +2,12 @@ package graph
 
 import (
 	"context"
-	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
 
 func TestStateLocking(t *testing.T) {
@@ -39,19 +41,29 @@ func TestStateLocking(t *testing.T) {
 	_ = release2()
 
 	// Test 2: Orphan Lock Cleanup (Timeout gracefully)
-	release3, err := locker.Lock(ctx, resourceID, 500*time.Millisecond, 1*time.Second)
+	release3, err := locker.Lock(ctx, resourceID, 100*time.Millisecond, 1*time.Second)
 	if err != nil {
 		t.Fatalf("Failed to acquire lock: %v", err)
 	}
 	_ = release3 // intentionally do not release to simulate orphan
 
-	// Wait for expiration
-	time.Sleep(600 * time.Millisecond)
-
-	// Should be able to acquire lock now as previous one expired
-	release4, err := locker.Lock(ctx, resourceID, 2*time.Second, 1*time.Second)
-	if err != nil {
-		t.Fatalf("Failed to acquire lock after previous orphan expired: %v", err)
+	// Wait deterministically for orphan lock expiration and re-acquisition
+	var release4 func() error
+	orphanDeadline := time.NewTimer(2 * time.Second)
+	defer orphanDeadline.Stop()
+	orphanPoll := time.NewTicker(10 * time.Millisecond)
+	defer orphanPoll.Stop()
+	for {
+		var lerr error
+		release4, lerr = locker.Lock(ctx, resourceID, 2*time.Second, 5*time.Millisecond)
+		if lerr == nil {
+			break
+		}
+		select {
+		case <-orphanDeadline.C:
+			t.Fatalf("Failed to acquire lock after previous orphan expired: %v", lerr)
+		case <-orphanPoll.C:
+		}
 	}
 	_ = release4()
 
@@ -72,12 +84,12 @@ func TestStateLocking(t *testing.T) {
 					if acqErr == nil {
 						break
 					}
-					time.Sleep(10 * time.Millisecond)
+					runtime.Gosched()
 				}
 
 				// Critical section
 				curr := counter
-				time.Sleep(2 * time.Millisecond) // Yield/simulate work
+				runtime.Gosched()
 				counter = curr + 1
 
 				_ = release()
@@ -111,8 +123,18 @@ func TestFencedStateLocking(t *testing.T) {
 		t.Fatalf("expected token %d to be valid", token1)
 	}
 
-	// 2. Wait for lease to expire
-	time.Sleep(250 * time.Millisecond)
+	// 2. Wait deterministically for lease to expire
+	fenceDeadline := time.NewTimer(2 * time.Second)
+	defer fenceDeadline.Stop()
+	fencePoll := time.NewTicker(10 * time.Millisecond)
+	defer fencePoll.Stop()
+	for locker.ValidateFence(resourceID, token1) {
+		select {
+		case <-fenceDeadline.C:
+			t.Fatalf("expected token %d to be invalid after expiration", token1)
+		case <-fencePoll.C:
+		}
+	}
 
 	// Token must NOT be valid after expiration
 	if locker.ValidateFence(resourceID, token1) {

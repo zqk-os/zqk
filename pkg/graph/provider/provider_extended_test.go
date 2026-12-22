@@ -153,15 +153,26 @@ func TestProvider_BasePool_LifecycleAndConcurrency(t *testing.T) {
 
 	// 7. GetConnection blocks then succeeds when connection returned concurrently
 	// POL-CONCURRENCY: Managed background goroutine
+	prevWait := pool.Stats().WaitCount
+	waitCtx, cancelWait := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelWait()
 	done := make(chan struct{})
-	goroutinelabels.NewGoroutine("test_base_pool_return_worker", "returns connection to pool after sleep").
+	goroutinelabels.NewGoroutine("test_base_pool_return_worker", "returns connection to pool once waiter registers").
 		StartSimple(func() {
-			time.Sleep(10 * time.Millisecond)
+			defer close(done)
+			ticker := time.NewTicker(2 * time.Millisecond)
+			defer ticker.Stop()
+			for pool.Stats().WaitCount <= prevWait {
+				select {
+				case <-waitCtx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
 			_ = pool.ReturnConnection(c2)
-			close(done)
 		})
 
-	c3, errC3 := pool.GetConnection(context.Background(), createConn)
+	c3, errC3 := pool.GetConnection(waitCtx, createConn)
 	require.NoError(t, errC3)
 	require.NotNil(t, c3)
 	<-done

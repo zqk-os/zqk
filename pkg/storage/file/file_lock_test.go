@@ -636,13 +636,18 @@ func TestFileLock_ConcurrentStaleReclaim_NoSplitInodeTwoOwners(t *testing.T) {
 		}
 
 		close(start)
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			if winners.Load() >= 1 && winners.Load()+rejections.Load() == contenders {
-				break
+		waitTimer := time.NewTimer(2 * time.Second)
+		waitTicker := time.NewTicker(2 * time.Millisecond)
+		for winners.Load() < 1 || winners.Load()+rejections.Load() != contenders {
+			select {
+			case <-waitTimer.C:
+				goto waitRoundDone
+			case <-waitTicker.C:
 			}
-			time.Sleep(2 * time.Millisecond)
 		}
+	waitRoundDone:
+		waitTimer.Stop()
+		waitTicker.Stop()
 		close(releaseWinners)
 		wg.Wait()
 		close(errCh)

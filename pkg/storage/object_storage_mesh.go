@@ -3,8 +3,6 @@ package storage
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage/crud"
 	// MeshObjectStorage aggregates data from the local kernel and all federated peers.
 )
 
@@ -267,42 +266,5 @@ func (m *MeshObjectStorage) Shutdown(ctx context.Context) error {
 
 // groupObjects groups objects by a field or comma-separated fields
 func (m *MeshObjectStorage) groupObjects(objList []map[string]any, groupBy string, maxGroups int) map[string][]map[string]any {
-	groups := make(map[string][]map[string]any)
-
-	groupFields := strings.Split(groupBy, ",")
-	for i := range groupFields {
-		groupFields[i] = strings.TrimSpace(groupFields[i])
-	}
-
-	for _, obj := range objList {
-		var groupValueParts []string
-		for _, field := range groupFields {
-			if val, ok := obj[field]; ok && val != nil && fmt.Sprintf("%v", val) != "" {
-				groupValueParts = append(groupValueParts, fmt.Sprintf("%v", val))
-			} else {
-				groupValueParts = append(groupValueParts, "") // Empty/null values grouped together
-			}
-		}
-		groupValue := strings.Join(groupValueParts, ", ")
-
-		groups[groupValue] = append(groups[groupValue], obj)
-	}
-
-	// Limit number of groups if specified
-	if maxGroups > 0 && len(groups) > maxGroups {
-		// Keep only the first maxGroups groups (sorted by key)
-		keys := make([]string, 0, len(groups))
-		for k := range groups {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-
-		limited := make(map[string][]map[string]any)
-		for i := 0; i < maxGroups && i < len(keys); i++ {
-			limited[keys[i]] = groups[keys[i]]
-		}
-		return limited
-	}
-
-	return groups
+	return crud.GroupObjectsWithOptions(objList, groupBy, maxGroups, false)
 }

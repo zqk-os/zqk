@@ -59,7 +59,6 @@ func TestAuditEventBuffer_CoordinatorIntegration(t *testing.T) {
 		duration time.Duration,
 		err error,
 	) {
-		callbackWaiter.Invoke()
 		lastEvent.Lock()
 		lastEvent.operationType = operationType
 		lastEvent.status = status
@@ -71,6 +70,7 @@ func TestAuditEventBuffer_CoordinatorIntegration(t *testing.T) {
 		if operationType == "audit_buffer_flush" && eventType == "cache_invalidation" {
 			totalEventCount.Add(int32(eventCount)) //nolint:gosec // test-only aggregation
 		}
+		callbackWaiter.Invoke()
 	})
 	defer storage.SetAuditBufferFlushEventCallback(nil)
 

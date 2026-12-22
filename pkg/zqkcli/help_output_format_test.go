@@ -202,8 +202,7 @@ func testOutputValidity(t *testing.T) {
 				output = exitErr.Stderr
 			}
 			if len(output) == 0 {
-				t.Skipf("Skipping JSON validity test (command failed with no output): %v", err)
-				return
+				t.Fatalf("JSON validity test command failed with no output: %v", err)
 			}
 		}
 
@@ -225,8 +224,7 @@ func testOutputValidity(t *testing.T) {
 				output = exitErr.Stderr
 			}
 			if len(output) == 0 {
-				t.Skipf("Skipping YAML validity test (command failed with no output): %v", err)
-				return
+				t.Fatalf("YAML validity test command failed with no output: %v", err)
 			}
 		}
 
@@ -243,7 +241,6 @@ func testOutputValidity(t *testing.T) {
 			objects.FieldKeyID:            "BLI-001",
 			objects.FieldKeyKind:          "backlog_item",
 			objects.FieldKeyTitle:         "Test Item",
-			objects.FieldKeyStatus:        objects.ObjectStatusExploring,
 			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 			objects.FieldKeyCreatedAt:     "2025-12-26T00:00:00Z",
 			objects.FieldKeyCreatedBy:     "test",
@@ -253,10 +250,12 @@ func testOutputValidity(t *testing.T) {
 
 		// Write test object to file
 		testFile := filepath.Join(tmpDir, "test-obj.yaml")
-		data, _ := yaml.Marshal(testObj)
+		data, err := yaml.Marshal(testObj)
+		if err != nil {
+			t.Fatalf("marshal test object: %v", err)
+		}
 		if err := fileutil.WriteFile(testFile, data, paths.FilePerm644); err != nil { //nolint:gosec // Test files - 0600 is acceptable
-			t.Skipf("Skipping list JSON test (failed to create test file): %v", err)
-			return
+			t.Fatalf("failed to create test file for list JSON test: %v", err)
 		}
 
 		// Create the object (ensure subprocess sees ZQK_TEST_ROOT and runs from tmpDir)
@@ -264,8 +263,7 @@ func testOutputValidity(t *testing.T) {
 		wireIsolatedCLI(createCmd, tmpDir)
 		createOut, createErr := createCmd.CombinedOutput()
 		if createErr != nil {
-			t.Skipf("Skipping list JSON test (failed to create test object): %v\nOutput: %s", createErr, string(createOut))
-			return
+			t.Fatalf("failed to create test object for list JSON test: %v\nOutput: %s", createErr, string(createOut))
 		}
 
 		// List with JSON format
@@ -278,8 +276,7 @@ func testOutputValidity(t *testing.T) {
 				output = exitErr.Stderr
 			}
 			if len(output) == 0 {
-				t.Skipf("Skipping list JSON test (command failed with no output): %v", err)
-				return
+				t.Fatalf("list JSON test command failed with no output: %v", err)
 			}
 		}
 
@@ -301,8 +298,7 @@ func testOutputValidity(t *testing.T) {
 				output = exitErr.Stderr
 			}
 			if len(output) == 0 {
-				t.Skipf("Skipping list YAML test (command failed with no output): %v", err)
-				return
+				t.Fatalf("list YAML test command failed with no output: %v", err)
 			}
 		}
 
@@ -320,7 +316,6 @@ func testOutputValidity(t *testing.T) {
 			objects.FieldKeyID:            "BLI-088806",
 			objects.FieldKeyKind:          "backlog_item",
 			objects.FieldKeyTitle:         "YAML format get",
-			objects.FieldKeyStatus:        objects.ObjectStatusExploring,
 			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 			objects.FieldKeyCreatedAt:     "2025-12-26T00:00:00Z",
 			objects.FieldKeyCreatedBy:     "test",
@@ -328,16 +323,17 @@ func testOutputValidity(t *testing.T) {
 			objects.FieldKeyUpdatedBy:     "test",
 		}
 		testFile := filepath.Join(tmpDir, "test-obj-get.yaml")
-		data, _ := yaml.Marshal(testObj)
+		data, err := yaml.Marshal(testObj)
+		if err != nil {
+			t.Fatalf("marshal test object: %v", err)
+		}
 		if err := fileutil.WriteFile(testFile, data, paths.FilePerm644); err != nil { //nolint:gosec
-			t.Skipf("write test file: %v", err)
-			return
+			t.Fatalf("write test file: %v", err)
 		}
 		createCmd := execwrap.Command(cliBinary, "object", "create", "backlog_item", "--file", testFile)
 		wireIsolatedCLI(createCmd, tmpDir)
 		if out, err := createCmd.CombinedOutput(); err != nil {
-			t.Skipf("create object: %v\n%s", err, string(out))
-			return
+			t.Fatalf("create object: %v\n%s", err, string(out))
 		}
 		getCmd := execwrap.Command(cliBinary, "object", "get", "BLI-088806", "--format", "yaml")
 		wireIsolatedCLI(getCmd, tmpDir)
@@ -347,8 +343,7 @@ func testOutputValidity(t *testing.T) {
 				out = exitErr.Stderr
 			}
 			if len(out) == 0 {
-				t.Skipf("object get yaml: %v", err)
-				return
+				t.Fatalf("object get yaml failed with no output: %v", err)
 			}
 		}
 		var verify map[string]any
@@ -414,7 +409,6 @@ func TestCommandOutputJSONYAML(t *testing.T) {
 					objects.FieldKeyID:            "BLI-002",
 					objects.FieldKeyKind:          "backlog_item",
 					objects.FieldKeyTitle:         "Test Count Item",
-					objects.FieldKeyStatus:        objects.ObjectStatusExploring,
 					objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 					objects.FieldKeyCreatedAt:     "2025-12-26T00:00:00Z",
 					objects.FieldKeyCreatedBy:     "test",
@@ -422,13 +416,19 @@ func TestCommandOutputJSONYAML(t *testing.T) {
 					objects.FieldKeyUpdatedBy:     "test",
 				}
 				testFile := filepath.Join(tmpDir, "test-count.yaml")
-				data, _ := yaml.Marshal(testObj)
+				data, err := yaml.Marshal(testObj)
+				if err != nil {
+					return err
+				}
 				if err := fileutil.WriteFile(testFile, data, paths.FilePerm644); err != nil { //nolint:gosec // Test files - 0600 is acceptable
 					return err
 				}
 				createCmd := execwrap.Command(cliBinary, "object", "create", "backlog_item", "--file", testFile)
 				wireIsolatedCLI(createCmd, tmpDir)
-				return createCmd.Run()
+				if out, err := createCmd.CombinedOutput(); err != nil {
+					return fmt.Errorf("%w\nOutput: %s", err, string(out))
+				}
+				return nil
 			},
 		},
 	}
@@ -438,8 +438,7 @@ func TestCommandOutputJSONYAML(t *testing.T) {
 			// Run setup if provided
 			if testCase.setup != nil {
 				if err := testCase.setup(); err != nil {
-					t.Skipf("Skipping %s (setup failed): %v", testCase.name, err)
-					return
+					t.Fatalf("%s setup failed: %v", testCase.name, err)
 				}
 			}
 
@@ -460,8 +459,7 @@ func TestCommandOutputJSONYAML(t *testing.T) {
 				}
 				outStr := string(output)
 				if strings.Contains(outStr, "Usage:") && strings.Contains(outStr, "Available Commands:") {
-					t.Skipf("Skipping %s (command returned help instead of data; kind subcommands may not be registered in test env)", testCase.name)
-					return
+					t.Fatalf("%s --format json returned help text instead of structured data:\n%s", testCase.name, outStr)
 				}
 				// Validate JSON
 				var jsonData any
@@ -487,8 +485,7 @@ func TestCommandOutputJSONYAML(t *testing.T) {
 				}
 				outStr := string(output)
 				if strings.Contains(outStr, "Usage:") && strings.Contains(outStr, "Available Commands:") {
-					t.Skipf("Skipping %s (command returned help instead of data; kind subcommands may not be registered in test env)", testCase.name)
-					return
+					t.Fatalf("%s --format yaml returned help text instead of structured data:\n%s", testCase.name, outStr)
 				}
 				// Validate YAML
 				var yamlData any

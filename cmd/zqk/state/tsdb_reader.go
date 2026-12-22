@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/resourcehygiene"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -486,39 +487,36 @@ func readHygieneStats(projectRoot string, telem *TSDBTelemetry) {
 	hygieneCacheMu.Unlock()
 }
 
-type commandMetricsPayload struct {
-	Metrics map[string]struct {
-		Command         string `json:"command"`
-		NormalizedCmd   string `json:"normalized_cmd"`
-		InvocationCount int    `json:"invocation_count"`
-		SuccessCount    int    `json:"success_count"`
-		FailureCount    int    `json:"failure_count"`
-		AvgDuration     int64  `json:"avg_duration"` // nanoseconds
-		LastSeen        string `json:"last_seen"`
-	} `json:"metrics"`
-}
-
 func readCommandMetricsStats(projectRoot string, telem *TSDBTelemetry) {
-	cmdMetricsFile := filepath.Join(projectRoot, paths.ProjectDataDir, "metrics", "command_metrics.json")
-	data, err := fileutil.ReadFile(cmdMetricsFile)
+	cmdMetricsFile := filepath.Join(projectRoot, paths.ProjectDataDir, paths.MetricsDir, paths.CommandMetricsFile)
+	if !clipkg.MetricsStoreHasPersistedData(cmdMetricsFile) {
+		return
+	}
+	store, err := clipkg.NewFileMetricsStore(cmdMetricsFile)
 	if err != nil {
 		return
 	}
-
-	var parsed commandMetricsPayload
-	if err := json.Unmarshal(data, &parsed); err != nil {
+	allMetrics, err := store.GetAllMetrics()
+	if err != nil || len(allMetrics) == 0 {
 		return
 	}
 
-	cmds := make([]TSDBCommandMetric, 0, len(parsed.Metrics))
-	for _, m := range parsed.Metrics {
+	cmds := make([]TSDBCommandMetric, 0, len(allMetrics))
+	for _, m := range allMetrics {
+		if m == nil {
+			continue
+		}
+		lastSeen := ""
+		if !m.LastSeen.IsZero() {
+			lastSeen = m.LastSeen.UTC().Format(time.RFC3339)
+		}
 		cmds = append(cmds, TSDBCommandMetric{
 			Command:      m.NormalizedCmd,
 			Invocations:  m.InvocationCount,
 			Successes:    m.SuccessCount,
 			Failures:     m.FailureCount,
 			AvgLatencyMs: float64(m.AvgDuration) / 1e6,
-			LastSeen:     m.LastSeen,
+			LastSeen:     lastSeen,
 		})
 	}
 

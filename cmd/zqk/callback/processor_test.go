@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -59,19 +60,18 @@ func TestProcessor_Enqueue(t *testing.T) {
 		t.Fatalf("failed to enqueue: %v", err)
 	}
 
-	// Wait for processing
+	// Wait deterministically for processing
 	var content []byte
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := fileutil.Stat(logFile); err == nil {
-			bytes, err := fileutil.ReadFile(logFile)
-			if err == nil && len(bytes) > 0 {
+	testkit.Eventually(t, 5*time.Second, 20*time.Millisecond, func() bool {
+		if _, statErr := fileutil.Stat(logFile); statErr == nil {
+			bytes, readErr := fileutil.ReadFile(logFile)
+			if readErr == nil && len(bytes) > 0 {
 				content = bytes
-				break
+				return true
 			}
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return false
+	})
 
 	if len(content) == 0 {
 		t.Error("expected log file to be created and have content")
@@ -193,13 +193,9 @@ func TestProcessor_ConcurrentEnqueue(t *testing.T) {
 
 	// Drain: processLoop batches up to 10 entries every 100ms. Under scheduler/CI load the ticker
 	// can fall behind; use a generous wall-clock bound, not a tight estimate.
-	deadline := time.Now().Add(2 * time.Minute)
-	for p.GetQueueSize() > 0 && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if sz := p.GetQueueSize(); sz != 0 {
-		t.Fatalf("queue not drained: still %d entries after timeout", sz)
-	}
+	testkit.Eventually(t, 2*time.Minute, 20*time.Millisecond, func() bool {
+		return p.GetQueueSize() == 0
+	})
 
 	// Shutdown the processor first to ensure all dequeued entries are fully processed and files closed.
 	p.Shutdown()
@@ -261,8 +257,6 @@ func TestProcessor_QueueSizeLimit(t *testing.T) {
 			lastErr = err
 			errors++
 		}
-		// Small delay to allow queue to fill, but not long enough for processing
-		time.Sleep(1 * time.Millisecond)
 	}
 
 	// Should get at least one error when queue is full (unless processing happened very fast)

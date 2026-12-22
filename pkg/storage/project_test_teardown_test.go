@@ -167,8 +167,8 @@ func TestRunProjectTestTeardown_DrainsAsyncAndDebounceTimers(t *testing.T) {
 		t.Fatalf("RunProjectTestTeardown: %v", err)
 	}
 
-	// Verify the directory remains completely clean and no background goroutine recreated anything
-	time.Sleep(300 * time.Millisecond) // exceeds 250ms debounce
+	// Intentional debounce-window wait (> 250ms debounce) confirming teardown cancelled pending persist timers.
+	time.Sleep(300 * time.Millisecond)
 	entries, err := fileutil.ReadDir(tmp)
 	if err != nil {
 		t.Fatalf("ReadDir: %v", err)

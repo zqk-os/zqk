@@ -13,10 +13,12 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-type mockHangingDaemon struct{}
+type mockHangingDaemon struct {
+	release chan struct{}
+}
 
 func (d *mockHangingDaemon) WriteObject(args *IPCWriterArgs, reply *bool) error {
-	time.Sleep(2 * time.Second)
+	<-d.release
 	*reply = true
 	return nil
 }
@@ -32,8 +34,11 @@ func TestIPCWriter_ContextCancellation(t *testing.T) {
 	})
 	sockPath := filepath.Join(sockDir, "mock.sock")
 
+	releaseDaemon := make(chan struct{})
+	t.Cleanup(func() { close(releaseDaemon) })
+
 	server := rpc.NewServer()
-	if err := server.RegisterName("PrivilegedWriterDaemon", &mockHangingDaemon{}); err != nil {
+	if err := server.RegisterName("PrivilegedWriterDaemon", &mockHangingDaemon{release: releaseDaemon}); err != nil {
 		t.Fatalf("register mock daemon: %v", err)
 	}
 
