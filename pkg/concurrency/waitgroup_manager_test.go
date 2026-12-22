@@ -16,12 +16,21 @@ type testWGObserver struct {
 	done      atomic.Int32
 	waited    atomic.Int32
 	completed atomic.Int32
+	waitCh    chan struct{}
 }
 
-func (o *testWGObserver) OnGroupCreated(id, operation string)                { o.created.Add(1) }
-func (o *testWGObserver) OnGroupAdd(id string, delta int)                    { o.added.Add(int32(delta)) }
-func (o *testWGObserver) OnGroupDone(id string)                              { o.done.Add(1) }
-func (o *testWGObserver) OnGroupWait(id string)                              { o.waited.Add(1) }
+func (o *testWGObserver) OnGroupCreated(id, operation string) { o.created.Add(1) }
+func (o *testWGObserver) OnGroupAdd(id string, delta int)     { o.added.Add(int32(delta)) }
+func (o *testWGObserver) OnGroupDone(id string)               { o.done.Add(1) }
+func (o *testWGObserver) OnGroupWait(id string) {
+	o.waited.Add(1)
+	if o.waitCh != nil {
+		select {
+		case o.waitCh <- struct{}{}:
+		default:
+		}
+	}
+}
 func (o *testWGObserver) OnGroupCompleted(id string, duration time.Duration) { o.completed.Add(1) }
 
 func TestWaitGroupManager(t *testing.T) {
@@ -75,7 +84,7 @@ func TestWaitGroupManager(t *testing.T) {
 		cleanMgr.CreateGroup("grp-stale", "stale-op")
 		assert.Equal(t, 1, cleanMgr.GroupCount())
 
-		// Clean with small maxAge
+		// Intentional timing: age group past 1ms staleness threshold before cleanup.
 		time.Sleep(2 * time.Millisecond)
 		cleaned := cleanMgr.CleanupStaleGroups(1 * time.Millisecond)
 		assert.Equal(t, 1, cleaned)

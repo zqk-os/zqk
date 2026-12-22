@@ -3,11 +3,13 @@ package ambient
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/validation/qa"
 )
 
@@ -39,14 +41,10 @@ func TestAmbientEngine_OperationalDynamicProof(t *testing.T) {
 
 		// Await ticks executed
 		var status EngineStatus
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
+		testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
 			status = engine.Status()
-			if status.TicksExecuted > 0 {
-				break
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
+			return status.TicksExecuted > 0
+		})
 
 		// 2. Verify Status() reports positive uptime and non-zero TicksExecuted.
 		if status.TicksExecuted == 0 {
@@ -191,18 +189,9 @@ func TestAmbientEngine_OperationalDynamicProof(t *testing.T) {
 		}
 
 		// Await supervisor tick reconciling to EngineStateDegraded
-		deadline := time.Now().Add(1 * time.Second)
-		degraded := false
-		for time.Now().Before(deadline) {
-			if engine.State() == EngineStateDegraded {
-				degraded = true
-				break
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		if !degraded {
-			t.Fatalf("expected engine state to degrade to %s, got %s", EngineStateDegraded, engine.State())
-		}
+		testkit.Eventually(t, time.Second, 5*time.Millisecond, func() bool {
+			return engine.State() == EngineStateDegraded
+		})
 
 		telem := engine.Telemetry()
 		if telem.CircuitState != StateOpen.String() {
@@ -215,18 +204,9 @@ func TestAmbientEngine_OperationalDynamicProof(t *testing.T) {
 		}
 
 		// Await supervisor tick reconciling back to EngineStateRunning
-		deadline = time.Now().Add(1 * time.Second)
-		recovered := false
-		for time.Now().Before(deadline) {
-			if engine.State() == EngineStateRunning {
-				recovered = true
-				break
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		if !recovered {
-			t.Fatalf("expected engine state to recover to %s, got %s", EngineStateRunning, engine.State())
-		}
+		testkit.Eventually(t, time.Second, 5*time.Millisecond, func() bool {
+			return engine.State() == EngineStateRunning
+		})
 	})
 
 	t.Run("ConcurrentReadAccessUnderTicks", func(t *testing.T) {
@@ -256,7 +236,7 @@ func TestAmbientEngine_OperationalDynamicProof(t *testing.T) {
 						_ = engine.Telemetry()
 						_ = engine.State()
 						_ = engine.IsRunning()
-						time.Sleep(1 * time.Millisecond)
+						runtime.Gosched()
 					}
 				})
 		}

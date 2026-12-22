@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,12 +22,14 @@ import (
 	llmpkg "github.com/zqk-os/zqk/pkg/llm"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/process"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 const (
-	probeSystemPrompt = "Respond with a single word: OK."
-	probeUserPrompt   = "OK"
+	probeSystemPrompt     = "Respond with a single word: OK."
+	probeUserPrompt       = "OK"
+	probeResponseBriefMax = 80
 )
 
 // ProviderProfileView is the serialized output representation for `zqk llm list`.
@@ -130,36 +133,17 @@ func runLLMList(cmd *cobra.Command, _ []string) error {
 		})
 	}
 
-	var buf bytes.Buffer
-	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "", "table", "text":
-		fmt.Fprintf(&buf, "%-12s %-28s %-38s %-20s %s\n", "PROVIDER", "NAME", "BASE URL", "AUTH ENV", "CAPABILITIES")
+	return renderLLMOutput(cmd.OutOrStdout(), format, views, func(buf *bytes.Buffer) {
+		fmt.Fprintf(buf, "%-12s %-28s %-38s %-20s %s\n", "PROVIDER", "NAME", "BASE URL", "AUTH ENV", "CAPABILITIES")
 		for _, v := range views {
 			authEnv := v.AuthEnvVar
 			if authEnv == "" {
 				authEnv = "(local/none)"
 			}
-			fmt.Fprintf(&buf, "%-12s %-28s %-38s %-20s %s\n",
+			fmt.Fprintf(buf, "%-12s %-28s %-38s %-20s %s\n",
 				v.Provider, v.DisplayName, v.BaseURL, authEnv, strings.Join(v.Capabilities, ","))
 		}
-	case "json":
-		enc := json.NewEncoder(&buf)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(views); err != nil {
-			return err
-		}
-	case "yaml", "yml":
-		data, err := yaml.Marshal(views)
-		if err != nil {
-			return err
-		}
-		buf.Write(data)
-	default:
-		return errfmt.Errorf("unsupported format %q: supported formats are table, text, json, yaml", format)
-	}
-
-	_, err = cmd.OutOrStdout().Write(buf.Bytes())
-	return err
+	})
 }
 
 func runLLMSelect(cmd *cobra.Command, args []string) error {
@@ -167,10 +151,9 @@ func runLLMSelect(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	primaryName := strings.ToLower(strings.TrimSpace(args[0]))
-	preset, ok := llmpkg.LookupOpenWeightPreset(llmpkg.ProviderEngineType(primaryName))
-	if !ok {
-		return errfmt.Errorf("unknown provider profile %q; run `zqk llm list` to inspect shipped profiles", primaryName)
+	preset, err := lookupProviderPreset(args[0], "")
+	if err != nil {
+		return err
 	}
 
 	secondaryName, _ := cmd.Flags().GetString("secondary")
@@ -204,12 +187,10 @@ func runLLMSelect(cmd *cobra.Command, args []string) error {
 		RequiredEnvVar: preset.AuthEnvVar,
 	}
 
-	var secPreset llmpkg.OpenWeightProviderPreset
-	if trimmedSec := strings.ToLower(strings.TrimSpace(secondaryName)); trimmedSec != "" {
-		var secOK bool
-		secPreset, secOK = llmpkg.LookupOpenWeightPreset(llmpkg.ProviderEngineType(trimmedSec))
-		if !secOK {
-			return errfmt.Errorf("unknown secondary provider profile %q; run `zqk llm list` to inspect shipped profiles", trimmedSec)
+	if trimmedSec := strings.TrimSpace(secondaryName); trimmedSec != "" {
+		secPreset, secErr := lookupProviderPreset(trimmedSec, "secondary ")
+		if secErr != nil {
+			return secErr
 		}
 		secModel := secPreset.DefaultModel
 		if strings.TrimSpace(secondaryModelOverride) != "" {
@@ -260,42 +241,23 @@ func runLLMSelect(cmd *cobra.Command, args []string) error {
 		return errfmt.Newf("write %s", cfgPath).Wrap(err)
 	}
 
-	var buf bytes.Buffer
-	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "", "text", "table":
-		fmt.Fprintf(&buf, "Selected LLM provider: %s\n", res.Provider)
-		fmt.Fprintf(&buf, "Base URL:              %s\n", res.BaseURL)
-		fmt.Fprintf(&buf, "Chat Model:            %s\n", res.ChatModel)
+	return renderLLMOutput(cmd.OutOrStdout(), format, res, func(buf *bytes.Buffer) {
+		fmt.Fprintf(buf, "Selected LLM provider: %s\n", res.Provider)
+		fmt.Fprintf(buf, "Base URL:              %s\n", res.BaseURL)
+		fmt.Fprintf(buf, "Chat Model:            %s\n", res.ChatModel)
 		if res.RequiredEnvVar != "" {
-			fmt.Fprintf(&buf, "Required Auth Env:     %s (not written to config; export in your shell)\n", res.RequiredEnvVar)
+			fmt.Fprintf(buf, "Required Auth Env:     %s (not written to config; export in your shell)\n", res.RequiredEnvVar)
 		} else {
-			fmt.Fprintf(&buf, "Required Auth Env:     none (local endpoint)\n")
+			fmt.Fprintf(buf, "Required Auth Env:     none (local endpoint)\n")
 		}
 		if res.SecondaryProvider != "" {
-			fmt.Fprintf(&buf, "Secondary Provider:    %s (%s, model=%s)\n", res.SecondaryProvider, res.SecondaryBaseURL, res.SecondaryChatModel)
+			fmt.Fprintf(buf, "Secondary Provider:    %s (%s, model=%s)\n", res.SecondaryProvider, res.SecondaryBaseURL, res.SecondaryChatModel)
 			if res.SecondaryEnvVar != "" {
-				fmt.Fprintf(&buf, "Secondary Auth Env:    %s\n", res.SecondaryEnvVar)
+				fmt.Fprintf(buf, "Secondary Auth Env:    %s\n", res.SecondaryEnvVar)
 			}
 		}
-		fmt.Fprintf(&buf, "Config Updated:        %s\n", res.ConfigPath)
-	case "json":
-		enc := json.NewEncoder(&buf)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(res); err != nil {
-			return err
-		}
-	case "yaml", "yml":
-		data, err := yaml.Marshal(res)
-		if err != nil {
-			return err
-		}
-		buf.Write(data)
-	default:
-		return errfmt.Errorf("unsupported format %q: supported formats are text, json, yaml", format)
-	}
-
-	_, err = cmd.OutOrStdout().Write(buf.Bytes())
-	return err
+		fmt.Fprintf(buf, "Config Updated:        %s\n", res.ConfigPath)
+	})
 }
 
 func runLLMTest(cmd *cobra.Command, args []string) error {
@@ -339,47 +301,27 @@ func runLLMTest(cmd *cobra.Command, args []string) error {
 		if probeErr != nil {
 			result.Error = probeErr.Error()
 		} else {
-			trimmed := strings.TrimSpace(resp)
-			if len(trimmed) > 80 {
-				trimmed = trimmed[:80] + "..."
-			}
-			result.ResponseBrief = trimmed
+			result.ResponseBrief = strutil.TruncateRunes(strings.TrimSpace(resp), probeResponseBriefMax)
 		}
 
-		var buf bytes.Buffer
-		switch strings.ToLower(strings.TrimSpace(format)) {
-		case "", "text", "table":
+		if err := renderLLMOutput(cmd.OutOrStdout(), format, result, func(buf *bytes.Buffer) {
 			status := "OK"
 			if !result.Reachable {
 				status = "FAILED"
 			}
-			fmt.Fprintf(&buf, "Status:         %s\n", status)
-			fmt.Fprintf(&buf, "Provider:       %s\n", result.Provider)
-			fmt.Fprintf(&buf, "Model:          %s\n", result.Model)
-			fmt.Fprintf(&buf, "Base URL:       %s\n", result.BaseURL)
-			fmt.Fprintf(&buf, "Latency:        %dms\n", result.LatencyMs)
-			fmt.Fprintf(&buf, "Tokens/sec:     %.2f\n", result.TokensPerSec)
-			fmt.Fprintf(&buf, "Breaker State:  %s\n", result.BreakerState)
+			fmt.Fprintf(buf, "Status:         %s\n", status)
+			fmt.Fprintf(buf, "Provider:       %s\n", result.Provider)
+			fmt.Fprintf(buf, "Model:          %s\n", result.Model)
+			fmt.Fprintf(buf, "Base URL:       %s\n", result.BaseURL)
+			fmt.Fprintf(buf, "Latency:        %dms\n", result.LatencyMs)
+			fmt.Fprintf(buf, "Tokens/sec:     %.2f\n", result.TokensPerSec)
+			fmt.Fprintf(buf, "Breaker State:  %s\n", result.BreakerState)
 			if result.Error != "" {
-				fmt.Fprintf(&buf, "Error:          %s\n", result.Error)
+				fmt.Fprintf(buf, "Error:          %s\n", result.Error)
 			}
-		case "json":
-			enc := json.NewEncoder(&buf)
-			enc.SetIndent("", "  ")
-			if err := enc.Encode(result); err != nil {
-				return err
-			}
-		case "yaml", "yml":
-			data, err := yaml.Marshal(result)
-			if err != nil {
-				return err
-			}
-			buf.Write(data)
-		default:
-			return errfmt.Errorf("unsupported format %q: supported formats are text, json, yaml", format)
+		}); err != nil {
+			return err
 		}
-
-		_, _ = cmd.OutOrStdout().Write(buf.Bytes())
 		if probeErr != nil {
 			return errfmt.Errorf("provider %q (%s) probe failed (breaker=%s): %w", result.Provider, result.BaseURL, result.BreakerState, probeErr)
 		}
@@ -414,10 +356,9 @@ func prepareLLMProbe(cmd *cobra.Command, args []string) (llmProbeSettings, error
 
 	cfg := llmpkg.DefaultConfig(cmd.Context())
 	if len(args) > 0 {
-		target := strings.ToLower(strings.TrimSpace(args[0]))
-		preset, ok := llmpkg.LookupOpenWeightPreset(llmpkg.ProviderEngineType(target))
-		if !ok {
-			return llmProbeSettings{}, errfmt.Errorf("unknown provider profile %q; run `zqk llm list` to inspect shipped profiles", target)
+		preset, err := lookupProviderPreset(args[0], "")
+		if err != nil {
+			return llmProbeSettings{}, err
 		}
 		cfg = &llmpkg.Config{
 			Provider:          string(preset.EngineType),
@@ -462,4 +403,38 @@ func withLLMProbe(cmd *cobra.Command, args []string, fn func(settings llmProbeSe
 		defer settings.cancel()
 	}
 	return fn(settings)
+}
+
+func lookupProviderPreset(rawName, rolePrefix string) (llmpkg.OpenWeightProviderPreset, error) {
+	name := strings.ToLower(strings.TrimSpace(rawName))
+	preset, ok := llmpkg.LookupOpenWeightPreset(llmpkg.ProviderEngineType(name))
+	if !ok {
+		return llmpkg.OpenWeightProviderPreset{}, errfmt.Errorf("unknown %sprovider profile %q; run `zqk llm list` to inspect shipped profiles", rolePrefix, name)
+	}
+	return preset, nil
+}
+
+func renderLLMOutput(w io.Writer, format string, payload any, renderText func(*bytes.Buffer)) error {
+	var buf bytes.Buffer
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "", "table", "text":
+		renderText(&buf)
+	case "json":
+		enc := json.NewEncoder(&buf)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(payload); err != nil {
+			return err
+		}
+	case "yaml", "yml":
+		data, err := yaml.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		buf.Write(data)
+	default:
+		return errfmt.Errorf("unsupported format %q: supported formats are table, text, json, yaml", format)
+	}
+
+	_, err := w.Write(buf.Bytes())
+	return err
 }

@@ -66,10 +66,16 @@ func (hm *HealthMonitor) RegisterProbe(name string, probe DaemonHealthCheck) {
 
 // RecordHeartbeat logs a successful heartbeat ping from a daemon.
 func (hm *HealthMonitor) RecordHeartbeat(name string) {
+	hm.recordHeartbeat(name, true)
+}
+
+func (hm *HealthMonitor) recordHeartbeat(name string, resetErrors bool) {
 	hm.mu.Lock()
 	defer hm.mu.Unlock()
 	hm.heartbeats[name] = time.Now()
-	hm.consecErrors[name] = 0
+	if resetErrors {
+		hm.consecErrors[name] = 0
+	}
 }
 
 // CheckHealth evaluates active probe and heartbeat recency for a daemon.
@@ -116,4 +122,27 @@ func (hm *HealthMonitor) FailureCount(name string) int {
 	hm.mu.RLock()
 	defer hm.mu.RUnlock()
 	return hm.consecErrors[name]
+}
+
+// HasProbe reports whether an active health probe is registered for a daemon.
+func (hm *HealthMonitor) HasProbe(name string) bool {
+	hm.mu.RLock()
+	defer hm.mu.RUnlock()
+	return hm.probes[name] != nil
+}
+
+// touchHeartbeat refreshes the last-seen heartbeat timestamp for a running daemon
+// without clearing consecutive active-probe errors so probe failures still accumulate
+// toward maxErrors while the OS process remains alive.
+func (hm *HealthMonitor) touchHeartbeat(name string) {
+	hm.recordHeartbeat(name, false)
+}
+
+// ResetDaemon clears tracked heartbeat and consecutive failure state for a daemon
+// when it stops or exits while preserving any registered probe.
+func (hm *HealthMonitor) ResetDaemon(name string) {
+	hm.mu.Lock()
+	defer hm.mu.Unlock()
+	delete(hm.heartbeats, name)
+	delete(hm.consecErrors, name)
 }

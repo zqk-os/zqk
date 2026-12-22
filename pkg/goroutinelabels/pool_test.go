@@ -50,8 +50,11 @@ func TestPool_Start_Submit_Stop(t *testing.T) {
 	pool.Start(ctx)
 
 	var count atomic.Int32
+	var taskWG sync.WaitGroup
+	taskWG.Add(5)
 	for i := 0; i < 5; i++ {
 		err := pool.Submit(ctx, func(ctx context.Context) error {
+			defer taskWG.Done()
 			count.Add(1)
 			return nil
 		})
@@ -60,8 +63,16 @@ func TestPool_Start_Submit_Stop(t *testing.T) {
 		}
 	}
 
-	// Give workers time to process
-	time.Sleep(50 * time.Millisecond)
+	tasksDone := make(chan struct{})
+	NewGoroutine("pool_test_wait", "wait for submitted tasks").StartSimple(func() {
+		taskWG.Wait()
+		close(tasksDone)
+	})
+	select {
+	case <-tasksDone:
+	case <-time.After(time.Second):
+		t.Fatalf("timed out waiting for 5 tasks, got %d", count.Load())
+	}
 	if count.Load() != 5 {
 		t.Errorf("expected 5 tasks run, got %d", count.Load())
 	}
@@ -236,13 +247,25 @@ func TestPool_Start_Idempotent(t *testing.T) {
 	pool.Start(ctx) // second Start is no-op
 
 	var count atomic.Int32
+	var taskWG sync.WaitGroup
+	taskWG.Add(4)
 	for i := 0; i < 4; i++ {
 		_ = pool.Submit(ctx, func(context.Context) error {
+			defer taskWG.Done()
 			count.Add(1)
 			return nil
 		})
 	}
-	time.Sleep(50 * time.Millisecond)
+	tasksDone := make(chan struct{})
+	NewGoroutine("pool_test_wait_idempotent", "wait for idempotent tasks").StartSimple(func() {
+		taskWG.Wait()
+		close(tasksDone)
+	})
+	select {
+	case <-tasksDone:
+	case <-time.After(time.Second):
+		t.Fatalf("timed out waiting for 4 tasks, got %d", count.Load())
+	}
 	if count.Load() != 4 {
 		t.Errorf("expected 4 tasks run, got %d", count.Load())
 	}
@@ -335,19 +358,31 @@ func TestPool_ConcurrentSubmitAndStop(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	pool.Start(ctx)
 
+	started := make(chan struct{}, 20)
 	var wg sync.WaitGroup
 	for i := 0; i < 20; i++ {
 		wg.Add(1)
 		NewGoroutine("pool_test", "concurrent submit and stop").StartSimple(func() {
 			defer wg.Done()
-			_ = pool.Submit(ctx, func(context.Context) error {
-				time.Sleep(5 * time.Millisecond)
+			_ = pool.Submit(ctx, func(taskCtx context.Context) error {
+				select {
+				case started <- struct{}{}:
+				default:
+				}
+				select {
+				case <-taskCtx.Done():
+				case <-ctx.Done():
+				}
 				return nil
 			})
 		})
 	}
 
-	time.Sleep(20 * time.Millisecond)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for at least one concurrent task to start")
+	}
 	cancel()
 	pool.Stop()
 	wg.Wait()
@@ -368,21 +403,19 @@ func TestPool_WorkerRecoversFromPanic(t *testing.T) {
 		panic("intentional task panic for test")
 	})
 
-	// Wait briefly for panic to be recovered
-	time.Sleep(20 * time.Millisecond)
-
-	// Task 2: runs on the same worker (size=1) and should complete successfully
-	var ran atomic.Bool
+	// Task 2: runs on the same single worker (FIFO queue) after panic recovery
+	task2Done := make(chan struct{})
 	err := pool.Submit(ctx, func(context.Context) error {
-		ran.Store(true)
+		close(task2Done)
 		return nil
 	})
 	if err != nil {
 		t.Fatalf("Submit after panic: %v", err)
 	}
 
-	time.Sleep(30 * time.Millisecond)
-	if !ran.Load() {
+	select {
+	case <-task2Done:
+	case <-time.After(time.Second):
 		t.Errorf("worker died after task panic; subsequent task was not processed")
 	}
 
