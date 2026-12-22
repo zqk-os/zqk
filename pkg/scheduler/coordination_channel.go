@@ -32,7 +32,8 @@ type Event struct {
 
 // CoordinationChannel provides a minimal file-based publish/watch mechanism.
 type CoordinationChannel struct {
-	eventLog string
+	eventLog     string
+	onWatchReady func()
 
 	mu          sync.RWMutex
 	subscribers []chan Event
@@ -239,6 +240,12 @@ func (cc *CoordinationChannel) WatchEvents(ctx context.Context) error {
 		} else {
 			_ = watcher.Close()
 		}
+	}
+	cc.mu.RLock()
+	onReady := cc.onWatchReady
+	cc.mu.RUnlock()
+	if onReady != nil {
+		onReady()
 	}
 
 	reader := bufio.NewReader(f)

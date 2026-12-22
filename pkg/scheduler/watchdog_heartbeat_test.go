@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -100,7 +101,7 @@ func TestHeartbeatTracker_ConcurrentPings(t *testing.T) {
 			defer wg.Done()
 			for j := 0; j < pingsPerWorker; j++ {
 				_ = tracker.Ping(id)
-				time.Sleep(1 * time.Millisecond)
+				runtime.Gosched()
 			}
 		})
 	}

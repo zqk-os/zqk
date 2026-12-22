@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
@@ -118,8 +119,10 @@ func TestAsyncValidator_EventCallbackNil(t *testing.T) {
 	testFile := filepath.Join(testRoot, "nonexistent.yaml")
 	_ = validator.Enqueue("TEST-001", "test_object", testFile, 1)
 
-	// Wait a bit - should not panic even with nil callback
-	time.Sleep(500 * time.Millisecond)
+	// Wait deterministically for task to be dequeued and processed without panicking
+	require.Eventually(t, func() bool {
+		return validator.GetPendingCount() == 0
+	}, 2*time.Second, 5*time.Millisecond, "validator did not dequeue task with nil callback")
 }
 
 // TestAsyncValidator_EventCallbackConcurrent tests that callback is thread-safe
@@ -191,10 +194,15 @@ func TestAsyncValidator_SetEventCallback(t *testing.T) {
 
 	// Replace with second callback
 	secondCallbackCalled := false
+	secondCalledCh := make(chan struct{}, 1)
 	secondCallback := func(eventType, objectID, message string, fields map[string]any, severity string) {
 		mu.Lock()
 		secondCallbackCalled = true
 		mu.Unlock()
+		select {
+		case secondCalledCh <- struct{}{}:
+		default:
+		}
 	}
 
 	validator.SetEventCallback(secondCallback)
@@ -208,8 +216,12 @@ func TestAsyncValidator_SetEventCallback(t *testing.T) {
 	testFile := filepath.Join(testRoot, "nonexistent.yaml")
 	_ = validator.Enqueue("TEST-001", "test_object", testFile, 1)
 
-	// Wait for event
-	time.Sleep(500 * time.Millisecond)
+	// Wait deterministically for event callback
+	select {
+	case <-secondCalledCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Timeout waiting for second event callback")
+	}
 
 	mu.Lock()
 	defer mu.Unlock()

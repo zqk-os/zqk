@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 func TestExtended_CAPStages_Detailed(t *testing.T) {
@@ -20,6 +21,8 @@ func TestExtended_CAPStages_Detailed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create storage: %v", err)
 	}
+	testkit.RegisterTempProjectTeardown(t, tmpDir, sp)
+	t.Cleanup(func() { _ = sp.Shutdown(ctx) })
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	secCtx := pkgctx.NewSystemSecurityContext()
@@ -72,7 +75,6 @@ func TestExtended_CAPStages_Detailed(t *testing.T) {
 	stateFile := filepath.Join(tmpDir, "test_cap_state.json")
 	h.writeStateFile(stateFile, map[string]any{"status": "ok"})
 	_, _ = h.readPendingStage()
-	time.Sleep(500 * time.Millisecond)
 }
 
 func TestExtended_AuditAggregationSession_Execution(t *testing.T) {
@@ -82,6 +84,8 @@ func TestExtended_AuditAggregationSession_Execution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create storage: %v", err)
 	}
+	testkit.RegisterTempProjectTeardown(t, tmpDir, sp)
+	t.Cleanup(func() { _ = sp.Shutdown(ctx) })
 
 	secCtx := pkgctx.NewSystemSecurityContext()
 	storageCtx := pkgctx.NewStorageContext()
@@ -143,7 +147,6 @@ func TestExtended_AuditAggregationSession_Execution(t *testing.T) {
 	session.runRetentionSecondPass()
 	session.finalize(res)
 	session.cleanup()
-	time.Sleep(200 * time.Millisecond)
 }
 
 func TestExtended_PIDFileAndProcesses(t *testing.T) {

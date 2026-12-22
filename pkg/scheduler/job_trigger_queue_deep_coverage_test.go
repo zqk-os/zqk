@@ -44,8 +44,10 @@ func TestExtended_JobTriggerQueue_DeepCoverage(t *testing.T) {
 	if q.shouldReconcileCASForBatch(false, true) {
 		t.Errorf("expected false immediately after markCASReconciled")
 	}
-	// After waiting > debounce interval
-	time.Sleep(120 * time.Millisecond)
+	// Backdate lastCASReconcileAt past debounce interval deterministically
+	q.mu.Lock()
+	q.lastCASReconcileAt = time.Now().Add(-time.Second)
+	q.mu.Unlock()
 	if !q.shouldReconcileCASForBatch(false, true) {
 		t.Errorf("expected true after debounce interval passed")
 	}

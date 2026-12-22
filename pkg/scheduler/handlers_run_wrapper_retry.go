@@ -1133,6 +1133,7 @@ func (h *RunWrapperHandler) emitBundleProgress(ctx context.Context, job *Schedul
 // cancel() cannot signal a recycled PGID (F-CONC-011).
 func startProcessGroupKiller(cmdCtx context.Context, processGroupID int, jobID string, attempt int, logger logging.Logger, onCleanup func()) (disarm func()) {
 	var disarmed atomic.Bool
+	started := make(chan struct{})
 	goroutinelabels.NewGoroutine("job_process_killer", fmt.Sprintf("killing process group for job %s (attempt %d)", jobID, attempt)).
 		WithPostCleanup(func() {
 			if onCleanup != nil {
@@ -1140,6 +1141,7 @@ func startProcessGroupKiller(cmdCtx context.Context, processGroupID int, jobID s
 			}
 		}).
 		StartWithContext(cmdCtx, func(ctx context.Context) error {
+			close(started)
 			<-ctx.Done()
 			if disarmed.Load() || processGroupID == 0 {
 				return ctx.Err()
@@ -1149,6 +1151,10 @@ func startProcessGroupKiller(cmdCtx context.Context, processGroupID int, jobID s
 			}
 			return ctx.Err()
 		})
+	select {
+	case <-started:
+	case <-cmdCtx.Done():
+	}
 	return func() {
 		disarmed.Store(true)
 	}
