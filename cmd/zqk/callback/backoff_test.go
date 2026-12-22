@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 type mockClock struct {
@@ -318,7 +319,9 @@ func TestQuorumDampener_LifecycleStartStop(t *testing.T) {
 	assert.True(t, tempAllowed || tempErr == nil)
 	assert.Equal(t, 1, dampener.ActiveTopicCount())
 
-	time.Sleep(30 * time.Millisecond)
+	testkit.Eventually(t, time.Second, 5*time.Millisecond, func() bool {
+		return dampener.ActiveTopicCount() == 0
+	})
 
 	dampener.Stop()
 	// Idempotent double stop

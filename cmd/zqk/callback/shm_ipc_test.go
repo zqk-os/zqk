@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -328,10 +330,15 @@ func TestSHM_VectorizedBatch_RingBufferSink(t *testing.T) {
 		require.NoError(t, sub.Notify(context.Background(), entry))
 	}
 
-	time.Sleep(50 * time.Millisecond)
-
-	readEntries, rErr := ring.ReadBatch(10)
-	require.NoError(t, rErr)
+	var readEntries []CallbackEntry
+	testkit.Eventually(t, time.Second, 5*time.Millisecond, func() bool {
+		batch, rErr := ring.ReadBatch(10)
+		if rErr != nil {
+			return false
+		}
+		readEntries = append(readEntries, batch...)
+		return len(readEntries) >= 4
+	})
 	require.Len(t, readEntries, 4)
 
 	for i, entry := range readEntries {
@@ -355,7 +362,7 @@ func spawnStressConsumers(ctx context.Context, ring *SharedMemoryRingBuffer, num
 							case <-cCtx.Done():
 								return nil
 							default:
-								time.Sleep(100 * time.Microsecond)
+								runtime.Gosched()
 								continue
 							}
 						}
@@ -395,7 +402,7 @@ func spawnStressProducers(ctx context.Context, ring *SharedMemoryRingBuffer, num
 								case <-pCtx.Done():
 									return nil
 								default:
-									time.Sleep(50 * time.Microsecond)
+									runtime.Gosched()
 									continue
 								}
 							}

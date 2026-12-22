@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -310,7 +311,7 @@ func TestShardedRingBuffer_ConcurrentPushAndDrain(t *testing.T) {
 				default:
 					drained := sharded.DrainShard(shardID, 32)
 					consumed.Add(int64(len(drained)))
-					time.Sleep(50 * time.Microsecond)
+					runtime.Gosched()
 				}
 			}
 		})
