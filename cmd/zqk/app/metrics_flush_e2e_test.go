@@ -63,7 +63,7 @@ func TestCLI_ObjectCount_FlushesCommandMetricsWithNoTempArtifacts(t *testing.T) 
 	metricsDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.MetricsDir)
 	metricsPath := filepath.Join(metricsDir, paths.CommandMetricsFile)
 
-	var prevUpdated time.Time
+	var prevLastSeen time.Time
 	for i := 1; i <= 3; i++ {
 		cmd := testkit.ManagedCommand(t, context.Background(), os.Args[0], "-test.run=^TestMetricsFlushHelperProcess$", "--", "object", "count", "backlog_item")
 		cmd.Dir = projectRoot
@@ -83,32 +83,33 @@ func TestCLI_ObjectCount_FlushesCommandMetricsWithNoTempArtifacts(t *testing.T) 
 			t.Fatalf("run %d: CLI subprocess failed: %v\noutput:\n%s", i, err, string(out))
 		}
 
-		data, err := fileutil.ReadFile(metricsPath)
+		store, err := clitool.NewFileMetricsStore(metricsPath)
 		if err != nil {
-			t.Fatalf("run %d: expected %s to exist after CLI exit: %v", i, metricsPath, err)
+			t.Fatalf("run %d: NewFileMetricsStore(%s) failed after CLI exit: %v", i, metricsPath, err)
 		}
-
-		var payload struct {
-			Metrics map[string]*clitool.CommandMetrics `json:"metrics"`
-			Updated time.Time                          `json:"updated"`
+		allMetrics, err := store.GetAllMetrics()
+		if err != nil {
+			t.Fatalf("run %d: GetAllMetrics failed: %v", i, err)
 		}
-		if err := json.Unmarshal(data, &payload); err != nil {
-			t.Fatalf("run %d: command_metrics.json invalid JSON: %v\nraw:\n%s", i, err, string(data))
-		}
-		if payload.Updated.IsZero() {
-			t.Fatalf("run %d: expected non-zero updated timestamp", i)
-		}
-		if !prevUpdated.IsZero() && !payload.Updated.After(prevUpdated) {
-			t.Fatalf("run %d: expected updated timestamp %v to advance past %v", i, payload.Updated, prevUpdated)
-		}
-		prevUpdated = payload.Updated
 
 		var totalInvocations int
-		for _, m := range payload.Metrics {
+		var latestLastSeen time.Time
+		for _, m := range allMetrics {
 			totalInvocations += m.InvocationCount
+			if m.LastSeen.After(latestLastSeen) {
+				latestLastSeen = m.LastSeen
+			}
 		}
+		if latestLastSeen.IsZero() {
+			t.Fatalf("run %d: expected non-zero last_seen timestamp", i)
+		}
+		if !prevLastSeen.IsZero() && !latestLastSeen.After(prevLastSeen) {
+			t.Fatalf("run %d: expected last_seen %v to advance past %v", i, latestLastSeen, prevLastSeen)
+		}
+		prevLastSeen = latestLastSeen
+
 		if totalInvocations != i {
-			t.Fatalf("run %d: expected total invocation_count=%d, got %d (metrics=%+v)", i, i, totalInvocations, payload.Metrics)
+			t.Fatalf("run %d: expected total invocation_count=%d, got %d (metrics=%+v)", i, i, totalInvocations, allMetrics)
 		}
 
 		entries, err := fileutil.ReadDir(metricsDir)
@@ -120,5 +121,35 @@ func TestCLI_ObjectCount_FlushesCommandMetricsWithNoTempArtifacts(t *testing.T) 
 				t.Fatalf("run %d: unexpected temp artifact left behind in %s: %s", i, metricsDir, entry.Name())
 			}
 		}
+	}
+
+	// Verify explicit Save compacts deltas into valid command_metrics.json with all 3 invocations.
+	store, err := clitool.NewFileMetricsStore(metricsPath)
+	if err != nil {
+		t.Fatalf("final NewFileMetricsStore(%s): %v", metricsPath, err)
+	}
+	if err := store.Save(); err != nil {
+		t.Fatalf("final Save: %v", err)
+	}
+	data, err := fileutil.ReadFile(metricsPath)
+	if err != nil {
+		t.Fatalf("expected compacted %s to exist after Save: %v", metricsPath, err)
+	}
+	var payload struct {
+		Metrics map[string]*clitool.CommandMetrics `json:"metrics"`
+		Updated time.Time                          `json:"updated"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatalf("compacted command_metrics.json invalid JSON: %v\nraw:\n%s", err, string(data))
+	}
+	if payload.Updated.IsZero() {
+		t.Fatal("expected non-zero updated timestamp in compacted command_metrics.json")
+	}
+	var compactedInvocations int
+	for _, m := range payload.Metrics {
+		compactedInvocations += m.InvocationCount
+	}
+	if compactedInvocations != 3 {
+		t.Fatalf("expected compacted total invocation_count=3, got %d", compactedInvocations)
 	}
 }

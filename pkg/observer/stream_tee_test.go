@@ -49,10 +49,12 @@ func TestStreamTee_DisabledByDefaultZeroAllocsAndNoDiskIO(t *testing.T) {
 	require.False(t, IsStreamObserverEnabled(root))
 
 	ev := StreamEvent{
-		Hook:     StreamHookPreCommand,
-		Vendor:   "generic",
-		ToolName: "run_command",
-		Decision: "allow",
+		StreamEventCommon: StreamEventCommon{
+			Hook:     StreamHookPreCommand,
+			Vendor:   "generic",
+			ToolName: "run_command",
+			Decision: "allow",
+		},
 	}
 
 	// Disabled StreamTee instance must allocate 0 bytes and do 0 I/O.
@@ -96,9 +98,11 @@ func TestStreamTee_OptInViaEnvFeatureFlagAndConfig(t *testing.T) {
 		t.Setenv(streamObserverEnvKey, "1")
 		require.True(t, IsStreamObserverEnabled(root))
 		require.True(t, TeeHookEvent(root, StreamEvent{
-			Hook:     StreamHookSessionStart,
-			Vendor:   "claude_code",
-			Decision: "allow",
+			StreamEventCommon: StreamEventCommon{
+				Hook:     StreamHookSessionStart,
+				Vendor:   "claude_code",
+				Decision: "allow",
+			},
 		}))
 		FlushDefaultStreamTee(2 * time.Second)
 		CloseDefaultStreamTee()
@@ -124,9 +128,11 @@ func TestStreamTee_OptInViaEnvFeatureFlagAndConfig(t *testing.T) {
 		require.True(t, IsStreamObserverEnabled(root))
 
 		require.True(t, TeeHookEvent(root, StreamEvent{
-			Hook:     StreamHookPreEdit,
-			Vendor:   "cursor",
-			Decision: "allow",
+			StreamEventCommon: StreamEventCommon{
+				Hook:     StreamHookPreEdit,
+				Vendor:   "cursor",
+				Decision: "allow",
+			},
 		}))
 		FlushDefaultStreamTee(2 * time.Second)
 		CloseDefaultStreamTee()
@@ -149,9 +155,11 @@ func TestStreamTee_OptInViaEnvFeatureFlagAndConfig(t *testing.T) {
 
 		require.True(t, IsStreamObserverEnabled(root))
 		require.True(t, TeeHookEvent(root, StreamEvent{
-			Hook:     StreamHookContinuation,
-			Vendor:   "antigravity",
-			Decision: "continue",
+			StreamEventCommon: StreamEventCommon{
+				Hook:     StreamHookContinuation,
+				Vendor:   "antigravity",
+				Decision: "continue",
+			},
 		}))
 		FlushDefaultStreamTee(2 * time.Second)
 		CloseDefaultStreamTee()
@@ -185,7 +193,7 @@ func TestStreamTee_RingOverflowDropsOldestNonBlocking(t *testing.T) {
 	defer func() { _ = tee.Close() }()
 
 	// First event starts writer and blocks it inside beforeWriteHook.
-	require.True(t, tee.Tee(StreamEvent{Hook: StreamHookPreCommand, Reason: "ev-1"}))
+	require.True(t, tee.Tee(StreamEvent{StreamEventCommon: StreamEventCommon{Hook: StreamHookPreCommand, Reason: "ev-1"}}))
 	select {
 	case <-enteredHook:
 	case <-time.After(2 * time.Second):
@@ -197,8 +205,10 @@ func TestStreamTee_RingOverflowDropsOldestNonBlocking(t *testing.T) {
 	start := time.Now()
 	for i := 2; i <= 11; i++ {
 		require.True(t, tee.Tee(StreamEvent{
-			Hook:   StreamHookPreCommand,
-			Reason: fmt.Sprintf("ev-%d", i),
+			StreamEventCommon: StreamEventCommon{
+				Hook:   StreamHookPreCommand,
+				Reason: fmt.Sprintf("ev-%d", i),
+			},
 		}))
 	}
 	assert.Less(t, time.Since(start), 200*time.Millisecond, "ring overflow must remain non-blocking")
@@ -254,23 +264,25 @@ func TestStreamTee_RedactsSecretsBeforeDiskWrite(t *testing.T) {
 		Enabled:     true,
 	})
 	require.True(t, tee.Tee(StreamEvent{
-		Hook:        StreamHookPreCommand,
-		Vendor:      "claude_code",
-		SessionID:   "sess-safe-123",
-		ToolName:    "Bash",
-		Decision:    "allow",
-		Reason:      "Authorization: Bearer " + bearerSecret + " webhook=" + slackWebhook,
-		CommandLine: "GITHUB_TOKEN=" + kvSecret + " curl -u bob:" + cliPass + " https://bob:" + urlPass + "@api.example.com/v1?api_key=" + querySecret + " -H 'X-Token: " + ghPat + "'",
-		TargetPath:  privKey,
-		Cwd:         awsKey,
-		Metadata: map[string]any{
-			"api_key": mapSecret,
-			"author":  "alice",
-			"notes": []any{
-				slackTok,
-				map[string]any{"password": mapSecret},
+		StreamEventCommon: StreamEventCommon{
+			Hook:        StreamHookPreCommand,
+			Vendor:      "claude_code",
+			ToolName:    "Bash",
+			Decision:    "allow",
+			Reason:      "Authorization: Bearer " + bearerSecret + " webhook=" + slackWebhook,
+			CommandLine: "GITHUB_TOKEN=" + kvSecret + " curl -u bob:" + cliPass + " https://bob:" + urlPass + "@api.example.com/v1?api_key=" + querySecret + " -H 'X-Token: " + ghPat + "'",
+			TargetPath:  privKey,
+			Metadata: map[string]any{
+				"api_key": mapSecret,
+				"author":  "alice",
+				"notes": []any{
+					slackTok,
+					map[string]any{"password": mapSecret},
+				},
 			},
 		},
+		SessionID: "sess-safe-123",
+		Cwd:       awsKey,
 	}))
 	require.NoError(t, tee.Close())
 
@@ -304,13 +316,15 @@ func TestStreamTee_RetentionMaxEventsMaxAgeAndMonotonicSeqAcrossRestarts(t *test
 	})
 
 	// Two expired events + 6 fresh events => expired and excess oldest events pruned to <= 4.
-	require.True(t, tee1.Tee(StreamEvent{Hook: StreamHookPreCommand, Timestamp: baseTime.Add(-3 * time.Hour), Reason: "old-1"}))
-	require.True(t, tee1.Tee(StreamEvent{Hook: StreamHookPreCommand, Timestamp: baseTime.Add(-2 * time.Hour), Reason: "old-2"}))
+	require.True(t, tee1.Tee(StreamEvent{Timestamp: baseTime.Add(-3 * time.Hour), StreamEventCommon: StreamEventCommon{Hook: StreamHookPreCommand, Reason: "old-1"}}))
+	require.True(t, tee1.Tee(StreamEvent{Timestamp: baseTime.Add(-2 * time.Hour), StreamEventCommon: StreamEventCommon{Hook: StreamHookPreCommand, Reason: "old-2"}}))
 	for i := 1; i <= 6; i++ {
 		require.True(t, tee1.Tee(StreamEvent{
-			Hook:      StreamHookPreCommand,
 			Timestamp: baseTime.Add(time.Duration(i) * time.Minute),
-			Reason:    fmt.Sprintf("fresh-%d", i),
+			StreamEventCommon: StreamEventCommon{
+				Hook:   StreamHookPreCommand,
+				Reason: fmt.Sprintf("fresh-%d", i),
+			},
 		}))
 	}
 	require.NoError(t, tee1.Close())
@@ -335,9 +349,11 @@ func TestStreamTee_RetentionMaxEventsMaxAgeAndMonotonicSeqAcrossRestarts(t *test
 		Now:         func() time.Time { return baseTime.Add(10 * time.Minute) },
 	})
 	require.True(t, tee2.Tee(StreamEvent{
-		Hook:      StreamHookPreEdit,
 		Timestamp: baseTime.Add(10 * time.Minute),
-		Reason:    "fresh-7",
+		StreamEventCommon: StreamEventCommon{
+			Hook:   StreamHookPreEdit,
+			Reason: "fresh-7",
+		},
 	}))
 	require.NoError(t, tee2.Close())
 
@@ -365,8 +381,10 @@ func TestStreamTee_ConcurrentTeeFlushClose(t *testing.T) {
 			StartSimple(func() {
 				for i := 0; i < 20; i++ {
 					tee.Tee(StreamEvent{
-						Hook:   StreamHookPreCommand,
-						Reason: fmt.Sprintf("w%d-%d", worker, i),
+						StreamEventCommon: StreamEventCommon{
+							Hook:   StreamHookPreCommand,
+							Reason: fmt.Sprintf("w%d-%d", worker, i),
+						},
 					})
 				}
 			})

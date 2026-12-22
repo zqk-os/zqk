@@ -7,16 +7,18 @@ import (
 	"github.com/zqk-os/zqk/pkg/observability"
 )
 
-// getSchedulerMetricsRecorder gets a metrics recorder for scheduler operations
-// This is in a separate file to help manage import cycles
+// getSchedulerMetricsRecorder gets a metrics recorder for scheduler operations.
+// When no custom recorder is installed, it resolves the process-wide bounded default
+// recorder without mutating m.recorder so runtime telemetry toggles apply dynamically
+// and remain race-free under concurrent calls.
 func (m *DefaultSchedulerMetricsCollector) getSchedulerMetricsRecorder() observability.Recorder {
-	if m.recorder == nil {
-		m.recorder = observability.GetNoOpRecorder()
-	}
-	if recorder, ok := m.recorder.(observability.Recorder); ok {
+	m.mu.RLock()
+	rec := m.recorder
+	m.mu.RUnlock()
+	if recorder, ok := rec.(observability.Recorder); ok && recorder != nil {
 		return recorder
 	}
-	return observability.GetNoOpRecorder()
+	return observability.GetDefaultRecorder("scheduler")
 }
 
 // GetObservabilityRecorder returns the recorder used for scheduler metrics (never nil).
@@ -24,7 +26,7 @@ func (m *DefaultSchedulerMetricsCollector) getSchedulerMetricsRecorder() observa
 // (e.g. retention cleanup of scheduler state files) on the same pipeline as job lifecycle metrics.
 func (m *DefaultSchedulerMetricsCollector) GetObservabilityRecorder() observability.Recorder {
 	if m == nil {
-		return observability.GetNoOpRecorder()
+		return observability.GetDefaultRecorder("scheduler")
 	}
 	return m.getSchedulerMetricsRecorder()
 }

@@ -7,16 +7,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/observability"
 )
 
-// getSpecMetricsRecorder gets a metrics recorder for spec operations
-// This is in a separate file to help manage import cycles
+// getSpecMetricsRecorder gets a metrics recorder for spec operations.
+// When no custom recorder is configured, it resolves the process-wide bounded default
+// recorder dynamically without mutating c.recorder.
 func (c *SpecMetricsCollector) getSpecMetricsRecorder() observability.Recorder {
-	if c.recorder == nil {
-		c.recorder = observability.GetNoOpRecorder()
-	}
-	if recorder, ok := c.recorder.(observability.Recorder); ok {
+	if recorder, ok := c.recorder.(observability.Recorder); ok && recorder != nil {
 		return recorder
 	}
-	return observability.GetNoOpRecorder()
+	return observability.GetDefaultRecorder("storage_spec")
 }
 
 // buildSpecFieldOperationMetric builds a metric for field operations using the builder pattern
