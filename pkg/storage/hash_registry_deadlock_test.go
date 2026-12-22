@@ -210,9 +210,15 @@ func TestHashRegistry_SaveWorker_TimerDrainDeadlock(t *testing.T) {
 	}
 
 	registry := NewHashRegistry(pkgctx.NewSystemContext(), "test_kind", kindDir)
+	registry.batchTimeout = 5 * time.Millisecond
+	registry.wakeWorkerIfNeeded()
 
-	// Intentional timer-expiry wait: let batchTimer fire at least once with an empty batch (saveBatchTimeout <= 100ms).
-	time.Sleep(300 * time.Millisecond)
+	// Wait deterministically for batchTimer to fire at least once with an empty batch.
+	if !waitForConditionWithTimeout(pkgctx.NewSystemContext(), func() bool {
+		return registry.emptyBatchTimerFires.Load() > 0
+	}, 2*time.Second, 2*time.Millisecond) {
+		t.Fatal("timed out waiting for hash registry batchTimer to fire on empty batch")
+	}
 
 	// Step 2: Now issue a save. With the old code the worker would block here
 	// indefinitely trying to drain an already-empty batchTimer.C.

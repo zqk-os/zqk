@@ -93,14 +93,15 @@ func TestTestDeterminism_DeterministicSync_OperationalProof(t *testing.T) {
 
 	// 2. Operational test: verify that channel timeout pattern completes deterministically
 	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan struct{})
 	doneCh := make(chan struct{})
 
 	goroutinelabels.NewGoroutine("test_determinism", "simulate work").StartSimple(func() {
-		// Simulate immediate work
-		time.Sleep(5 * time.Millisecond)
+		<-ready
 		cancel()
 		close(doneCh)
 	})
+	close(ready)
 
 	select {
 	case <-ctx.Done():
@@ -108,6 +109,7 @@ func TestTestDeterminism_DeterministicSync_OperationalProof(t *testing.T) {
 	case <-time.After(1 * time.Second):
 		t.Fatal("deterministic synchronization timed out")
 	}
+	<-doneCh
 
 	// 3. Verify cli_dynamic_relaxed_test.go enforces strict reference failure with --relaxed=false
 	relaxedPath := filepath.Join("..", "..", "cmd", "zqk", "object", "cli_dynamic_relaxed_test.go")

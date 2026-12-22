@@ -16,6 +16,7 @@ type ResourceCache[T any] struct {
 	hitsTotal      atomic.Int64
 	missesTotal    atomic.Int64
 	creationsTotal atomic.Int64
+	waiters        atomic.Int32
 }
 
 // GetResourceCacheStats returns lifetime counters for hits, misses, and resource creations.
@@ -74,10 +75,13 @@ func (rc *ResourceCache[T]) GetOrCreate(ctx context.Context, key string, initFun
 		}
 
 		// Another goroutine is currently initializing or has already initialized the resource.
+		rc.waiters.Add(1)
 		select {
 		case <-ctx.Done():
+			rc.waiters.Add(-1)
 			return zero, ctx.Err()
 		case <-cached.ready:
+			rc.waiters.Add(-1)
 		}
 
 		// Check if initialization succeeded.

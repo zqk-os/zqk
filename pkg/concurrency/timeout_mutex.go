@@ -302,6 +302,21 @@ func WithLockTimeout(
 	operation string,
 	fn func() error,
 ) error {
+	return withLockTimeoutClock(mu, ctx, metrics, logger, operation, time.Now, fn)
+}
+
+func withLockTimeoutClock(
+	mu sync.Locker,
+	ctx context.Context,
+	metrics LockMetrics,
+	logger LockLogger,
+	operation string,
+	nowFn func() time.Time,
+	fn func() error,
+) error {
+	if nowFn == nil {
+		nowFn = time.Now
+	}
 	timeout := calculateLockTimeout(metrics, 1, operation)
 
 	// Create context with timeout
@@ -309,11 +324,11 @@ func WithLockTimeout(
 	defer cancel()
 
 	// Track lock acquisition time
-	acquireStart := time.Now()
+	acquireStart := nowFn()
 
 	// Acquire lock with context cancellation / timeout support
 	if err := acquireLockWithContext(lockCtx, mu); err != nil {
-		waitTime := time.Since(acquireStart)
+		waitTime := nowFn().Sub(acquireStart)
 		if metrics != nil {
 			metrics.RecordLockWait(waitTime)
 		}
@@ -328,7 +343,7 @@ func WithLockTimeout(
 	}
 
 	// Record wait time (time to acquire lock)
-	waitTime := time.Since(acquireStart)
+	waitTime := nowFn().Sub(acquireStart)
 	if waitTime > lockWaitLogThreshold {
 		if logger != nil {
 			logger.Debug("Lock acquired after wait",
@@ -341,9 +356,9 @@ func WithLockTimeout(
 	}
 
 	// Execute function with lock held, monitor hold time
-	holdStart := time.Now()
+	holdStart := nowFn()
 	defer func() {
-		holdTime := time.Since(holdStart)
+		holdTime := nowFn().Sub(holdStart)
 		if holdTime > lockHoldLogThreshold {
 			if logger != nil {
 				logger.Debug("Lock held for extended period",
@@ -396,16 +411,31 @@ func WithRLockTimeout(
 	operation string,
 	fn func() error,
 ) error {
+	return withRLockTimeoutClock(mu, ctx, metrics, logger, operation, time.Now, fn)
+}
+
+func withRLockTimeoutClock(
+	mu *sync.RWMutex,
+	ctx context.Context,
+	metrics LockMetrics,
+	logger LockLogger,
+	operation string,
+	nowFn func() time.Time,
+	fn func() error,
+) error {
+	if nowFn == nil {
+		nowFn = time.Now
+	}
 	timeout := calculateLockTimeout(metrics, 1, operation)
 
 	opCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	acquireStart := time.Now()
+	acquireStart := nowFn()
 
 	// Acquire read lock with context cancellation / timeout support
 	if err := acquireRLockWithContext(opCtx, mu); err != nil {
-		waitTime := time.Since(acquireStart)
+		waitTime := nowFn().Sub(acquireStart)
 		if metrics != nil {
 			metrics.RecordLockWait(waitTime)
 		}
@@ -419,7 +449,7 @@ func WithRLockTimeout(
 		return opErr
 	}
 
-	waitTime := time.Since(acquireStart)
+	waitTime := nowFn().Sub(acquireStart)
 	if waitTime > lockWaitLogThreshold {
 		if logger != nil {
 			logger.Debug("RLock acquired after wait",
@@ -431,9 +461,9 @@ func WithRLockTimeout(
 		}
 	}
 
-	holdStart := time.Now()
+	holdStart := nowFn()
 	defer func() {
-		holdTime := time.Since(holdStart)
+		holdTime := nowFn().Sub(holdStart)
 		if holdTime > lockHoldLogThreshold {
 			if logger != nil {
 				logger.Debug("RLock held for extended period",
