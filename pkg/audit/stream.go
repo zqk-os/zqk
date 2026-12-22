@@ -60,7 +60,7 @@ func (a *AuditStream) Subscribe(ctx context.Context) <-chan AuditRecord {
 		a.subscribers = make(map[chan AuditRecord]context.CancelFunc)
 	}
 	ch := make(chan AuditRecord, 100)
-	ctx, cancel := context.WithCancel(ctx) //nolint:gosec
+	ctx, cancel := context.WithCancel(ctx) //nolint:gosec // G118: cancel func is stored in a.subscribers and invoked on unsubscribe/shutdown
 	a.subscribers[ch] = cancel
 
 	goroutinelabels.StartNamedGoroutine("audit-stream-worker", "stream audit logs", func() {

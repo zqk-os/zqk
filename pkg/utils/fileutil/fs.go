@@ -160,7 +160,7 @@ func Create(name string) (*File, error) {
 	if err := validateAndGuardMutation(name); err != nil {
 		return nil, err
 	}
-	return os.Create(name) //nolint:gosec
+	return os.Create(name) //nolint:gosec // G304: path validated by validateAndGuardMutation immediately above
 }
 
 func Chmod(name string, mode FileMode) error {
@@ -241,7 +241,7 @@ func Open(name string) (*File, error) {
 	if err := ValidateSafePath(name); err != nil {
 		return nil, err
 	}
-	return os.Open(name) //nolint:gosec
+	return os.Open(name) //nolint:gosec // G304: path validated by ValidateSafePath immediately above
 }
 
 func OpenFile(name string, flag int, perm FileMode) (*File, error) {
@@ -255,7 +255,7 @@ func OpenFile(name string, flag int, perm FileMode) (*File, error) {
 	if flag&writeOpenFlags() != 0 {
 		guardRepoMutation(name)
 	}
-	return os.OpenFile(name, flag, perm) //nolint:gosec
+	return os.OpenFile(name, flag, perm) //nolint:gosec // G304: path validated by ValidateSafePath immediately above
 }
 
 func Remove(path string) error {
@@ -370,7 +370,7 @@ func ReadFile(path string) ([]byte, error) {
 		return nil, err
 	}
 	t0 := nowIfMetricsEnabled()
-	data, err := os.ReadFile(path) //nolint:gosec
+	data, err := os.ReadFile(path) //nolint:gosec // G304: path validated by ValidateSafePath immediately above
 	var n int64
 	if err == nil {
 		n = int64(len(data))

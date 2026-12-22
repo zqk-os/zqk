@@ -197,8 +197,8 @@ const (
 	FieldKeyCoverLetterContent              = "cover_letter_content"
 	FieldKeyCreatedAt                       = "created_at"
 	FieldKeyCreatedBy                       = "created_by"
-	FieldKeyCredentialHash                  = "credential_hash" //nolint:gosec
-	FieldKeyCredentialType                  = "credential_type" //nolint:gosec
+	FieldKeyCredentialHash                  = "credential_hash" //nolint:gosec // G101: schema field key constant, not a credential value
+	FieldKeyCredentialType                  = "credential_type" //nolint:gosec // G101: schema field key constant, not a credential value
 	FieldKeyCredentialsRef                  = "credentials_ref"
 	FieldKeyCriteriaRefs                    = "criteria_refs"
 	FieldKeyCriteriaType                    = "criteria_type"

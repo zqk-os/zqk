@@ -49,18 +49,18 @@ func executeSnapshotWorkflow(ctx context.Context, underlyingStorage storage.Obje
 
 	metadata, err := captureSnapshotMetadata(ctx, snapshotManager, objectsToCapture, flags.Verbose, out)
 	if err != nil {
-		_ = snapshotManager.EndSnapshot(ctx) //nolint:errcheck
+		_ = snapshotManager.EndSnapshot(ctx) //nolint:errcheck // best-effort snapshot cleanup while returning primary error
 		return err
 	}
 
 	extractedObjects, err := extractObjectsForSnapshot(ctx, underlyingStorage, metadata, flags, logger)
 	if err != nil {
-		_ = snapshotManager.EndSnapshot(ctx) //nolint:errcheck
+		_ = snapshotManager.EndSnapshot(ctx) //nolint:errcheck // best-effort snapshot cleanup while returning primary error
 		return err
 	}
 
 	if err := applyAdaptorsIfNeeded(ctx, extractedObjects, flags, logger, out); err != nil {
-		_ = snapshotManager.EndSnapshot(ctx) //nolint:errcheck
+		_ = snapshotManager.EndSnapshot(ctx) //nolint:errcheck // best-effort snapshot cleanup while returning primary error
 		return err
 	}
 

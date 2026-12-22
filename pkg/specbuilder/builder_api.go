@@ -76,5 +76,5 @@ func (c *defaultAPIClient) Do(req *http.Request) (*http.Response, error) {
 	if req == nil {
 		return nil, fmt.Errorf("http request is nil")
 	}
-	return c.client.Do(req) //nolint:gosec
+	return c.client.Do(req) //nolint:gosec // G704: thin HTTP client adapter executing caller-constructed request
 }

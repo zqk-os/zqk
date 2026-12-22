@@ -94,8 +94,8 @@ func NewAutonomyInbox(capacity ...int) *AutonomyInbox {
 	}
 	return &AutonomyInbox{
 		slots: slots,
-		mask:  uint64(cap_ - 1), //nolint:gosec
-		cap_:  uint64(cap_),     //nolint:gosec
+		mask:  uint64(cap_ - 1), //nolint:gosec // G115: cap_ is clamped to [MinInboxCapacity, MaxInboxCapacity]
+		cap_:  uint64(cap_),     //nolint:gosec // G115: cap_ is clamped to [MinInboxCapacity, MaxInboxCapacity]
 	}
 }
 
@@ -108,7 +108,7 @@ func (inbox *AutonomyInbox) Push(ctx context.Context, event ContextEvent) error 
 		idx := head & inbox.mask
 		s := &inbox.slots[idx]
 		seq := atomic.LoadUint64(&s.seq)
-		diff := int64(seq) - int64(head) //nolint:gosec
+		diff := int64(seq) - int64(head) //nolint:gosec // G115: lock-free ring sequence delta uses intentional signed wraparound
 
 		if diff == 0 {
 			if atomic.CompareAndSwapUint64(&inbox.head, head, head+1) {
@@ -131,7 +131,7 @@ func (inbox *AutonomyInbox) Pop() (ContextEvent, bool) {
 	idx := tail & inbox.mask
 	s := &inbox.slots[idx]
 	seq := atomic.LoadUint64(&s.seq)
-	diff := int64(seq) - int64(tail+1) //nolint:gosec
+	diff := int64(seq) - int64(tail+1) //nolint:gosec // G115: lock-free ring sequence delta uses intentional signed wraparound
 
 	if diff == 0 {
 		event := s.event
@@ -152,7 +152,7 @@ func min(a, b int) int {
 
 func (inbox *AutonomyInbox) Drain(maxBatch int) []ContextEvent {
 	if maxBatch <= 0 {
-		maxBatch = int(inbox.cap_) //nolint:gosec
+		maxBatch = int(inbox.cap_) //nolint:gosec // G115: inbox.cap_ is bounded by MaxInboxCapacity
 	}
 	result := make([]ContextEvent, 0, min(maxBatch, 64))
 	for i := 0; i < maxBatch; i++ {
@@ -169,13 +169,13 @@ func (inbox *AutonomyInbox) Len() int {
 	head := atomic.LoadUint64(&inbox.head)
 	tail := atomic.LoadUint64(&inbox.tail)
 	if head >= tail {
-		return int(head - tail) //nolint:gosec
+		return int(head - tail) //nolint:gosec // G115: bounded ring occupancy cannot exceed MaxInboxCapacity
 	}
 	return 0
 }
 
 func (inbox *AutonomyInbox) Cap() int {
-	return int(inbox.cap_) //nolint:gosec
+	return int(inbox.cap_) //nolint:gosec // G115: inbox.cap_ is bounded by MaxInboxCapacity
 }
 
 func (inbox *AutonomyInbox) Dropped() uint64 {

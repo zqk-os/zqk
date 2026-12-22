@@ -16,7 +16,7 @@ import (
 
 // runIsolatedCLICommand creates an *exec.Cmd configured with the scenario root's subprocess environment.
 func RunIsolatedCLICommand(binaryPath string, args []string, scenarioDir string) *exec.Cmd {
-	cmd := exec.Command(binaryPath, args...) //nolint:gosec
+	cmd := exec.Command(binaryPath, args...) //nolint:gosec // G204: scenario test helper executing built CLI binary with controlled arguments
 	cmd.Dir = scenarioDir
 	cmd.Env = zqkenv.SubprocessEnvironWithTestRoot(scenarioDir)
 	return cmd

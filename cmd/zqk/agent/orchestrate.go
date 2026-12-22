@@ -254,7 +254,6 @@ type orchestratorState struct {
 	releaseGuard    func()
 }
 
-//nolint:gocyclo
 func hasAnyPersonaAssignment(obj map[string]any) bool {
 	if obj == nil {
 		return false

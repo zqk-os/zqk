@@ -111,7 +111,7 @@ func (p *InboxEscalationProvider) Escalate(_ context.Context, notice EscalationN
 	if notice.Timestamp == "" {
 		notice.Timestamp = nowUTC.Format(time.RFC3339)
 	}
-	_ = fileutil.EnsureDir(p.InboxDir) //nolint:errcheck
+	_ = fileutil.EnsureDir(p.InboxDir)
 
 	data, err := json.MarshalIndent(notice, "", "  ")
 	if err != nil {
@@ -383,11 +383,11 @@ func (p *CommandEscalationProvider) Escalate(ctx context.Context, notice Escalat
 	var promptFile string
 	if p.ProjectRoot != "" {
 		stateDir := filepath.Join(p.ProjectRoot, paths.ProjectDataDir, paths.StateDir)
-		_ = fileutil.EnsureDir(stateDir) //nolint:errcheck
+		_ = fileutil.EnsureDir(stateDir)
 		promptFile = filepath.Join(stateDir, "cap_escalation_prompt.txt")
 	} else {
 		promptDir := filepath.Join(fileutil.TempDir(), "zqk_escalation")
-		_ = fileutil.EnsureDir(promptDir) //nolint:errcheck
+		_ = fileutil.EnsureDir(promptDir)
 		promptFile = filepath.Join(promptDir, "cap_escalation_prompt.txt")
 	}
 	if err := fileutil.WriteFileAtomic(promptFile, []byte(prompt), paths.FilePerm600); err != nil {

@@ -11,7 +11,12 @@ linters:
     - ineffassign
     - unused
     - staticcheck
+    - nolintlint
   settings:
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+      allow-unused: true
     errcheck:
       check-type-assertions: false
       check-blank: false
@@ -44,6 +49,7 @@ linters:
       - path: "_test\\.go"
         linters:
           - gosec
+          - nolintlint
       # Tests may print; they may not skip fileutil for teardown deletes.
       - path: "_test\\.go"
         text: "Use pkg/logging instead of"
@@ -58,6 +64,7 @@ linters:
           - forbidigo
           - gosec
           - errcheck
+          - nolintlint
       - path: "pkg/utils/fileutil/"
         linters:
           - forbidigo

@@ -6,7 +6,7 @@ package bldr_v2
 // All constants are in package bldr_v2, so you can access inherited fields via bldr_v2.FieldX
 const (
 	// FieldCredentialType is the field name for credential_type
-	FieldCredentialType = "credential_type" //nolint:gosec
+	FieldCredentialType = "credential_type" //nolint:gosec // G101: generated schema field name constant, not a credential value
 	// FieldExpiresAt is the field name for expires_at
 	FieldExpiresAt = "expires_at"
 	// FieldHolderRef is the field name for holder_ref

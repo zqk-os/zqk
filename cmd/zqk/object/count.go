@@ -43,7 +43,7 @@ func runCount(cmd *cobra.Command, args []string) error {
 		}
 
 		// Get group-by option
-		groupBy, _ := cmd.Flags().GetString("group-by") //nolint:errcheck
+		groupBy, _ := cmd.Flags().GetString("group-by") //nolint:errcheck // flag registered on command; zero-value default is safe
 
 		var multiKinds []string
 		var singleKind string
@@ -85,7 +85,7 @@ func runCount(cmd *cobra.Command, args []string) error {
 			}
 		}
 
-		includeZeroCount, _ := cmd.Flags().GetBool("include-zero-count") //nolint:errcheck
+		includeZeroCount, _ := cmd.Flags().GetBool("include-zero-count") //nolint:errcheck // flag registered on command; zero-value default is safe
 
 		// If no kind specified or wildcard, count all discoverable kinds
 		if kindArg == "" || kindArg == "*" || kindArg == "all" {
