@@ -15,6 +15,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -30,8 +31,6 @@ const (
 	// StreamFieldSigner is the JSON key storing the actor/account that produced the record.
 	StreamFieldSigner = "signer"
 
-	streamChainTipSuffix          = ".tip"
-	streamChainTipsStateSubdir    = "stream_chain_tips"
 	streamChainScanInitialBufSize = 64 * 1024
 )
 
@@ -71,15 +70,12 @@ var (
 // streamChainTipPath returns the sidecar tip file path stored outside the stream segment directory
 // (under .zqk/state/stream_chain_tips/<kind>/<file>.tip) so stream directories contain only segment files.
 func streamChainTipPath(segmentPath string) string {
+	if tipPath, ok := paths.StreamChainTipPathForSegment(segmentPath); ok {
+		return tipPath
+	}
 	clean := filepath.Clean(segmentPath)
 	kindDir := filepath.Dir(clean)
-	kindName := filepath.Base(kindDir)
-	streamsDir := filepath.Dir(kindDir)
-	if filepath.Base(streamsDir) == paths.StreamsDir {
-		dataDir := filepath.Dir(streamsDir)
-		return filepath.Join(dataDir, paths.StateDir, streamChainTipsStateSubdir, kindName, filepath.Base(clean)+streamChainTipSuffix)
-	}
-	return filepath.Join(filepath.Dir(kindDir), "."+streamChainTipsStateSubdir, kindName, filepath.Base(clean)+streamChainTipSuffix)
+	return filepath.Join(filepath.Dir(kindDir), "."+paths.StreamChainTipsSubdir, filepath.Base(kindDir), filepath.Base(clean)+paths.StreamChainTipSuffix)
 }
 
 // ComputeStreamEntryHash computes a deterministic SHA-256 hex digest over the canonical JSON
@@ -190,6 +186,24 @@ func commitStreamChainTip(segmentPath string, tip streamChainTip) {
 		if mkErr := fileutil.EnsureDir(filepath.Dir(tipPath)); mkErr == nil {
 			_ = fileutil.WriteFileAtomic(tipPath, data, paths.FilePerm600)
 		}
+	}
+}
+
+// removeStreamChainTip evicts the cached chain tip and best-effort unlinks the
+// persisted .tip sidecar for a removed stream segment.
+func removeStreamChainTip(segmentPath string) {
+	if strings.TrimSpace(segmentPath) == emptyValue {
+		return
+	}
+	clean := filepath.Clean(segmentPath)
+	streamChainCacheMu.Lock()
+	delete(streamChainCache, segmentPath)
+	delete(streamChainCache, clean)
+	streamChainCacheMu.Unlock()
+
+	tipPath := streamChainTipPath(clean)
+	if rmErr := fileutil.RemoveFile(tipPath); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+		logging.LogSwallowedError(rmErr)
 	}
 }
 

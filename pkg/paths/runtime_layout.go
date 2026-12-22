@@ -116,6 +116,38 @@ func ObserverStreamEventsPath(projectRoot string) string {
 	return filepath.Join(ObserverStreamDirPath(projectRoot), ObserverStreamEventsFile)
 }
 
+// StreamChainTipPathForSegment maps a canonical stream segment path
+// (<dataDir>/streams/<kind>/<file>) to its sidecar path under
+// <dataDir>/state/stream_chain_tips/<kind>/<file>.tip.
+// Returns ("", false) if segmentPath does not reside under a canonical StreamsDir/<kind>/ layout.
+func StreamChainTipPathForSegment(segmentPath string) (string, bool) {
+	if strings.TrimSpace(segmentPath) == "" {
+		return "", false
+	}
+	clean := filepath.Clean(segmentPath)
+	segName := filepath.Base(clean)
+	kindDir := filepath.Dir(clean)
+	kindName := filepath.Base(kindDir)
+	streamsDir := filepath.Dir(kindDir)
+	if filepath.Base(streamsDir) != StreamsDir {
+		return "", false
+	}
+	if !IsSafeStreamPathToken(kindName) || !IsSafeStreamPathToken(segName) {
+		return "", false
+	}
+	dataDir := filepath.Dir(streamsDir)
+	return filepath.Join(dataDir, StateDir, StreamChainTipsSubdir, kindName, segName+StreamChainTipSuffix), true
+}
+
+// IsSafeStreamPathToken reports whether part is a single non-empty path token
+// free of path separators, NUL bytes, and parent-directory traversal segments.
+func IsSafeStreamPathToken(part string) bool {
+	if part == "" || part == "." || part == ".." || strings.Contains(part, "..") {
+		return false
+	}
+	return !strings.ContainsAny(part, "/\\\x00")
+}
+
 // LLMUsageLedgerPath returns the append-only JSONL ledger path for LLM usage records under state/.
 func LLMUsageLedgerPath(projectRoot string) string {
 	return filepath.Join(StateDirPath(projectRoot), LLMUsageLedgerFile)
