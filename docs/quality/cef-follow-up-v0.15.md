@@ -17,9 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 107 |
+| Applied | 108 |
 | Still open | 0 |
-| Intentionally deferred | 7 |
+| Intentionally deferred | 6 |
 | Total | 114 |
 
 ## Inventory
@@ -31,7 +31,7 @@ Dispositions:
 | --- | --- | --- | --- |
 | F-ARCH-001 | Move UI data queries out of `cmd/zqk` dependencies and split oversized TUI files | Applied | Modularized `pkg/tui` under 1,500-line budget (`model.go`, `views_*.go`) with zero `cmd/zqk` imports; verified by `pkg/tui/tui_modularization_test.go` and `ADR_TUI_MODULARIZATION.md`. |
 | F-ARCH-002 | Remove the `pkg/storage` import of `pkg/primaryorch` | Applied | `pkg/storage/object_storage_file.go` states there is no upward `pkg/storage -> pkg/primaryorch` import, and no production import remains. |
-| F-ARCH-003 | Split `cmd/zqk/system` and `cmd/zqk/app/root.go` into service packages | Intentionally deferred | Splitting `cmd/zqk/system` and `cmd/zqk/app/root.go` into service packages changes initialization and synchronization boundaries across the command tree. |
+| F-ARCH-003 | Split `cmd/zqk/system` and `cmd/zqk/app/root.go` into service packages | Applied | Extracted `pkg/cli/rootruntime` (`root.go` 872 -> 321) and `pkg/systemservice/{doctor,cleanup,snapshot}` with callback-inverted broker probing and `layering_guard_test.go`; see `ADR_SYSTEM_AND_ROOT_SERVICE_DECOMPOSITION.md`. |
 | F-ARCH-004 | Make command specifications the single source of truth and partition generated builders | Intentionally deferred | Consolidating hand-written builders and partitioning `pkg/cli/bldr_cli_cmd_v1` changes generated command sources across the repository. The onboarding builder changed for this release was regenerated from its specification. |
 | F-ARCH-005 | Consolidate enum micro-packages into domain packages | Intentionally deferred | Moving enum definitions out of legacy micro-packages changes imports in generated and hand-written code throughout the repository. |
 | F-ARCH-006 | Split or quarantine `pkg/community` | Applied | Pruned zero-caller prototypes in `pkg/community` (`82 -> 4` non-test files, `-40,294` LOC) retaining only live `CommunityPlugin`, `CommunityRuntime`, `NewCommunityRegistry`, and `InitCommand`. Enforced by `pkg/community/surface_inventory_test.go`; documented in `docs/architecture/ADR_COMMUNITY_PACKAGE_PRUNING_AND_QUARANTINE.md`. |
