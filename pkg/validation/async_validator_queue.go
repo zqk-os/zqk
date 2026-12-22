@@ -226,6 +226,20 @@ func (av *AsyncValidator) wakeWorkerIfNeeded() {
 		LockNameAsyncValidatorStartWorker,
 		lockLoggerSystem(),
 		func() error {
+			// Do not spawn new workers once shutdown or cancellation has started
+			select {
+			case <-av.shutdown:
+				return nil
+			default:
+			}
+			if av.ctx != nil {
+				select {
+				case <-av.ctx.Done():
+					return nil
+				default:
+				}
+			}
+
 			// Double-check after acquiring lock
 			currentWorkers = int(av.activeWorkers.Load())
 			if currentWorkers >= av.maxWorkers {

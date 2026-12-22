@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -374,9 +375,12 @@ func TestSchedulerCycle31_Operational_HeartbeatTracker_RegisterPingAndUnregister
 	assert.Equal(t, "worker-alpha", status.ID)
 	assert.Equal(t, WorkerStateHealthy, status.State)
 
-	// Ping updates timestamp
-	initialPing := status.LastPingAt
-	time.Sleep(10 * time.Millisecond)
+	// Backdate LastPingAt deterministically so Ping advances it without wall-clock sleep
+	tracker.mu.Lock()
+	backdated := time.Now().Add(-time.Second)
+	tracker.workers["worker-alpha"].LastPingAt = backdated
+	tracker.mu.Unlock()
+	initialPing := backdated
 	err = tracker.Ping("worker-alpha")
 	require.NoError(t, err)
 
@@ -451,7 +455,10 @@ func TestSchedulerCycle31_Operational_WatchdogInterceptor_SweepAndEviction(t *te
 		callbackWorkerID = status.ID
 	}
 
-	time.Sleep(50 * time.Millisecond)
+	// Backdate LastPingAt deterministically past StaleThreshold before sweep
+	tracker.mu.Lock()
+	tracker.workers["stalled-agent-worker"].LastPingAt = time.Now().Add(-time.Second)
+	tracker.mu.Unlock()
 	interceptor.SweepAndRecover(context.Background())
 
 	assert.True(t, callbackInvoked)
@@ -579,27 +586,24 @@ func TestSchedulerCycle31_Operational_Heartbeat_ConcurrentPingAndSweep_RaceFree(
 		require.NoError(t, err)
 	}
 
+	const iterations = 64
+	var pingerWg sync.WaitGroup
 	stopCh := make(chan struct{})
 
-	// Spawn ping workers
+	// Spawn ping workers with deterministic bounded iterations
 	for i := 0; i < numWorkers; i++ {
 		workerID := fmt.Sprintf("race-worker-%d", i)
-		wg.Add(1)
+		pingerWg.Add(1)
 		goroutinelabels.NewGoroutine("c31_race", "concurrent pinger").StartSimple(func() {
-			defer wg.Done()
-			for {
-				select {
-				case <-stopCh:
-					return
-				default:
-					_ = tracker.Ping(workerID)
-					time.Sleep(time.Millisecond)
-				}
+			defer pingerWg.Done()
+			for j := 0; j < iterations; j++ {
+				_ = tracker.Ping(workerID)
+				runtime.Gosched()
 			}
 		})
 	}
 
-	// Spawn reader worker
+	// Spawn reader worker active until all pingers complete
 	wg.Add(1)
 	goroutinelabels.NewGoroutine("c31_race", "concurrent inspector").StartSimple(func() {
 		defer wg.Done()
@@ -610,12 +614,12 @@ func TestSchedulerCycle31_Operational_Heartbeat_ConcurrentPingAndSweep_RaceFree(
 			default:
 				_ = tracker.GetStaleWorkers(time.Now())
 				_ = tracker.ListWorkers()
-				time.Sleep(time.Millisecond)
+				runtime.Gosched()
 			}
 		}
 	})
 
-	time.Sleep(50 * time.Millisecond)
+	pingerWg.Wait()
 	close(stopCh)
 	wg.Wait()
 }

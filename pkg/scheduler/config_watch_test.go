@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
@@ -76,14 +77,10 @@ func TestWatchSchedulerConfig_reloadRequestWakesUnder500ms(t *testing.T) {
 		t.Fatalf("WriteReloadConfigRequest: %v", err)
 	}
 
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for ReloadConfigRequestExists(root) && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	require.Eventually(t, func() bool {
+		return !ReloadConfigRequestExists(root)
+	}, 500*time.Millisecond, 5*time.Millisecond, "reload_config_request was not consumed within 500ms")
 	elapsed := time.Since(start)
-	if ReloadConfigRequestExists(root) {
-		t.Fatalf("reload_config_request was not consumed within 500ms")
-	}
 	if elapsed >= 500*time.Millisecond {
 		t.Fatalf("reload consume too slow: %s", elapsed)
 	}

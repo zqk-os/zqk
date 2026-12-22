@@ -158,8 +158,8 @@ type AsyncValidator struct {
 	running        bool
 	ctx            context.Context
 	cancel         context.CancelFunc
-	wg             sync.WaitGroup // Wait group for worker goroutines only
-	validationWg   sync.WaitGroup // Separate wait group for validation goroutines (not waited in Stop())
+	wg             sync.WaitGroup // Wait group for worker goroutines
+	validationWg   sync.WaitGroup // Wait group for per-object validation goroutines (drained in Stop() after workers exit)
 	progressMu     sync.RWMutex   // Serializes sendProgress (RLock) against close(progressChan) (Lock)
 	progressChan   chan ValidationProgress
 	progressClosed bool

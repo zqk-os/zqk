@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -53,14 +54,12 @@ func TestCRIT9042_SchedulerIntegration_PolicyDefaultActionSkip(t *testing.T) {
 	}
 
 	eventsLogPath := filepath.Join(testRoot, paths.ProjectDataDir, paths.SchedulerDir, "events", "coordination-bus.jsonl")
-	deadline := time.Now().Add(3 * time.Second)
 	var sawRequested, sawSkipped, sawStarted bool
 
-	for time.Now().Before(deadline) {
+	require.Eventually(t, func() bool {
 		b, err := fileutil.ReadFile(eventsLogPath)
 		if err != nil {
-			time.Sleep(50 * time.Millisecond)
-			continue
+			return false
 		}
 		lines := splitNonEmptyLines(string(b))
 		for _, line := range lines {
@@ -80,15 +79,9 @@ func TestCRIT9042_SchedulerIntegration_PolicyDefaultActionSkip(t *testing.T) {
 				sawStarted = true
 			}
 		}
-		if sawRequested && sawSkipped && !sawStarted {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+		return sawRequested && sawSkipped
+	}, 3*time.Second, 20*time.Millisecond, "expected requested and skipped events for %q", jobID)
 
-	if !sawRequested || !sawSkipped {
-		t.Fatalf("expected events for %q: requested=%v skipped=%v started=%v", jobID, sawRequested, sawSkipped, sawStarted)
-	}
 	if sawStarted {
 		t.Fatalf("did not expect job_execution_started for %q (policy default_action=skip)", jobID)
 	}

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
@@ -36,8 +37,10 @@ func TestAsyncValidator_OnDemandPattern(t *testing.T) {
 
 	validator.Enqueue(task.ObjectID, task.ObjectKind, task.FilePath, task.Priority)
 
-	// Wait a bit for worker to start
-	time.Sleep(200 * time.Millisecond)
+	// Wait deterministically for worker to start or process the enqueued task
+	require.Eventually(t, func() bool {
+		return validator.GetWorkerCount() > 0 || validator.GetPendingCount() == 0
+	}, 2*time.Second, 5*time.Millisecond, "Expected worker to start or process task")
 
 	// Worker should be running now (or may have already processed and shut down)
 	workerCount := validator.GetWorkerCount()
@@ -48,8 +51,10 @@ func TestAsyncValidator_OnDemandPattern(t *testing.T) {
 		t.Logf("Worker is running: %d active workers", workerCount)
 	}
 
-	// Wait a bit more for processing
-	time.Sleep(100 * time.Millisecond)
+	// Wait deterministically for pending queue to drain
+	require.Eventually(t, func() bool {
+		return validator.GetPendingCount() == 0
+	}, 2*time.Second, 5*time.Millisecond, "Expected pending queue to drain")
 }
 
 func TestAsyncValidator_CoordinatorIntegration(t *testing.T) {
@@ -66,6 +71,7 @@ func TestAsyncValidator_CoordinatorIntegration(t *testing.T) {
 		failedCount    int
 	}
 	var eventsMu sync.Mutex
+	workerStartCh := make(chan struct{}, 1)
 
 	SetValidationLifecycleEventCallback(func(
 		ctx context.Context,
@@ -80,7 +86,6 @@ func TestAsyncValidator_CoordinatorIntegration(t *testing.T) {
 		duration time.Duration,
 	) {
 		eventsMu.Lock()
-		defer eventsMu.Unlock()
 		events = append(events, struct {
 			workerID       string
 			eventType      string
@@ -96,6 +101,16 @@ func TestAsyncValidator_CoordinatorIntegration(t *testing.T) {
 			processedCount: processedCount,
 			failedCount:    failedCount,
 		})
+		eventsMu.Unlock()
+		if eventType == "worker_start" {
+			select {
+			case workerStartCh <- struct{}{}:
+			default:
+			}
+		}
+	})
+	t.Cleanup(func() {
+		SetValidationLifecycleEventCallback(nil)
 	})
 
 	if err := validator.Start(); err != nil {
@@ -106,8 +121,12 @@ func TestAsyncValidator_CoordinatorIntegration(t *testing.T) {
 	// Enqueue a task to trigger worker start
 	validator.Enqueue("test_object_1", "test_object", "/test/path", 1)
 
-	// Wait for worker to start and emit event
-	time.Sleep(300 * time.Millisecond)
+	// Wait deterministically for worker_start lifecycle event
+	select {
+	case <-workerStartCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Timed out waiting for worker_start lifecycle event")
+	}
 
 	eventsMu.Lock()
 	eventCount := len(events)
@@ -159,8 +178,10 @@ func TestAsyncValidator_ShutdownCoordination(t *testing.T) {
 		validator.Enqueue("test_object", "test_object", "/test/path", 1)
 	}
 
-	// Wait for tasks to be queued (but workers may process them quickly)
-	time.Sleep(100 * time.Millisecond)
+	// Wait deterministically for workers to start picking up tasks
+	require.Eventually(t, func() bool {
+		return validator.GetWorkerCount() > 0 || validator.GetPendingCount() < 5
+	}, 2*time.Second, 5*time.Millisecond, "Expected workers to begin processing queued tasks")
 
 	// Check pending count (may be 0 if workers processed them quickly)
 	pending := validator.GetPendingCount()
@@ -170,10 +191,6 @@ func TestAsyncValidator_ShutdownCoordination(t *testing.T) {
 	if err := validator.InitiateShutdown(); err != nil {
 		t.Fatalf("Failed to initiate shutdown: %v", err)
 	}
-
-	// Try to enqueue after shutdown - should fail (returns false for cache hit, but we can check shutdown)
-	// Note: Enqueue doesn't return error, but checks shutdown internally
-	time.Sleep(50 * time.Millisecond)
 
 	// Drain queue
 	drainCtx, drainCancel := context.WithTimeout(pkgctx.NewSystemContext(), 10*time.Second)
@@ -189,10 +206,7 @@ func TestAsyncValidator_ShutdownCoordination(t *testing.T) {
 		}
 	}
 
-	// Give additional time for validation goroutines to complete
-	time.Sleep(500 * time.Millisecond)
-
-	// Verify drained (may not be fully drained if validation goroutines still running)
+	// Drain already waited deterministically for active workers; verify drained state.
 	if !validator.IsDrained() {
 		// Check if it's just validation goroutines still running
 		pending := validator.GetPendingCount()
@@ -221,16 +235,14 @@ func TestAsyncValidator_MultipleWorkers(t *testing.T) {
 		validator.Enqueue("test_object", "test_object", "/test/path", 1)
 	}
 
-	// Wait for workers to start
-	time.Sleep(300 * time.Millisecond)
+	// Wait deterministically for workers to start
+	require.Eventually(t, func() bool {
+		return validator.GetWorkerCount() > 0
+	}, 2*time.Second, 5*time.Millisecond, "Expected at least one worker running")
 
 	// Should have multiple workers running (up to max)
 	workerCount := validator.GetWorkerCount()
 	maxWorkers := validator.GetMaxWorkers()
-
-	if workerCount == 0 {
-		t.Error("Expected at least one worker running")
-	}
 
 	if workerCount > maxWorkers {
 		t.Errorf("Expected worker count <= max workers (%d), got %d", maxWorkers, workerCount)
@@ -267,14 +279,13 @@ func TestAsyncValidator_ConcurrentOperations(t *testing.T) {
 		<-done
 	}
 
-	// Wait for workers to process
-	time.Sleep(500 * time.Millisecond)
+	// Wait deterministically for workers to start
+	require.Eventually(t, func() bool {
+		return validator.GetWorkerCount() > 0
+	}, 2*time.Second, 5*time.Millisecond, "Expected workers to be running after concurrent enqueues")
 
 	// Verify no panic occurred and workers are running
 	workerCount := validator.GetWorkerCount()
-	if workerCount == 0 {
-		t.Error("Expected workers to be running after concurrent enqueues")
-	}
 
 	t.Logf("Active workers after concurrent operations: %d", workerCount)
 }
@@ -321,11 +332,8 @@ func TestAsyncValidator_GetWorkerCount(t *testing.T) {
 	// Enqueue task to wake worker
 	validator.Enqueue("test_object", "test_object", "/test/path", 1)
 
-	// Wait for worker to start
-	time.Sleep(200 * time.Millisecond)
-
-	// Should have at least one worker
-	if validator.GetWorkerCount() == 0 {
-		t.Error("Expected at least one worker after enqueueing task")
-	}
+	// Wait deterministically for worker to start
+	require.Eventually(t, func() bool {
+		return validator.GetWorkerCount() > 0
+	}, 2*time.Second, 5*time.Millisecond, "Expected at least one worker after enqueueing task")
 }

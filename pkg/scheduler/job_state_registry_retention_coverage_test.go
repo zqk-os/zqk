@@ -105,9 +105,8 @@ func TestExtended_JobStateRegistry_CompleteAndRetention(t *testing.T) {
 		t.Fatalf("UpdateState failed: %v", err)
 	}
 
-	// 11. Cleanup expired state file
+	// 11. Cleanup expired state file (explicit future timestamp avoids wall-clock sleep)
 	reg.retention = 1 * time.Nanosecond
-	time.Sleep(5 * time.Millisecond)
 	var cleanupStats stateRetentionCleanupStats
 	targetPath := reg.stateFilePathForJobExecution(jobID, execID)
 	reg.maybeRemoveExpiredStateFile(targetPath, time.Now().Add(time.Hour), &cleanupStats)

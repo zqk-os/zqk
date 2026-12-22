@@ -2,9 +2,11 @@ package scheduler
 
 import (
 	"context"
+	"runtime"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
@@ -29,8 +31,8 @@ func TestConvergenceEngine_StartStop(t *testing.T) {
 		t.Fatal("expected stopEngine to not be nil")
 	}
 
-	// Wait a tiny bit then cancel
-	time.Sleep(10 * time.Millisecond)
+	// Yield once so engine goroutine schedules before cancellation
+	runtime.Gosched()
 	cancel()
 
 	// Wait for goroutine to stop
@@ -136,25 +138,20 @@ func TestConvergenceEngine_evaluateActiveConvergenceSessions(t *testing.T) {
 	}
 
 	// Verify debouncing: the session status should be updated to 'paused' since it returned 'blocked'
-	// Use polling to account for write-behind worker processing the update asynchronously
+	// Use deterministic polling to account for write-behind worker processing the update asynchronously
 	var updatedSession map[string]any
 	var status string
-	for i := 0; i < 50; i++ {
-		updatedSession, err = st.Read(ctx, secCtx, "CVS-ACTIVE")
-		if err != nil {
-			t.Fatalf("failed to get updated session: %v", err)
+	require.Eventually(t, func() bool {
+		var readErr error
+		updatedSession, readErr = st.Read(ctx, secCtx, "CVS-ACTIVE")
+		if readErr != nil {
+			return false
 		}
 		status, _ = updatedSession[objects.FieldKeyStatus].(string)
-		if status == "paused" {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return status == "paused"
+	}, 2*time.Second, 10*time.Millisecond, "expected session status to be 'paused'")
 
 	t.Logf("Updated session: %+v", updatedSession)
-	if status != "paused" {
-		t.Errorf("expected session status to be 'paused', got %q", status)
-	}
 }
 
 type mockStaleStorage struct {
@@ -213,21 +210,15 @@ func TestConvergenceEngine_evaluateStaleConvergenceSessions(t *testing.T) {
 	// Verify CVS-STALE is escalated
 	var staleSession map[string]any
 	var status string
-	for i := 0; i < 50; i++ {
-		staleSession, err = st.Read(ctx, secCtx, "CVS-STALE")
-		if err != nil {
-			t.Fatalf("failed to read stale session: %v", err)
+	require.Eventually(t, func() bool {
+		var readErr error
+		staleSession, readErr = st.Read(ctx, secCtx, "CVS-STALE")
+		if readErr != nil {
+			return false
 		}
 		status, _ = staleSession[objects.FieldKeyStatus].(string)
-		if status == "escalated" {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-
-	if status != "escalated" {
-		t.Errorf("expected stale session status to be 'escalated', got %q", status)
-	}
+		return status == "escalated"
+	}, 2*time.Second, 10*time.Millisecond, "expected stale session status to be 'escalated'")
 
 	// Verify CVS-FRESH is untouched (status active)
 	freshSession, err := st.Read(ctx, secCtx, "CVS-FRESH")

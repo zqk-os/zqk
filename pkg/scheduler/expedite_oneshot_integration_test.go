@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -118,34 +119,16 @@ func TestExpediteOneShot_ReachesExecuteJobWhenCeilingReachedAndListOmitsID(t *te
 	// and submit to priority pool for immediate execution.
 	queue.drainAndProcessTriggerBatch(ctx, sched)
 
-	// Wait for callback marker file to be created by executeJob completion
-	deadline := time.Now().Add(15 * time.Second)
-	var executed bool
-	for time.Now().Before(deadline) {
-		if fileutil.Exists(markerFile) {
-			executed = true
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	if !executed {
-		t.Fatal("expected executeJob to be reached and completion callback invoked despite NumGoroutine at ceiling and List omitting ID")
-	}
+	// Wait deterministically for callback marker file to be created by executeJob completion
+	require.Eventually(t, func() bool {
+		return fileutil.Exists(markerFile)
+	}, 15*time.Second, 25*time.Millisecond, "expected executeJob to be reached and completion callback invoked despite NumGoroutine at ceiling and List omitting ID")
 
-	// Wait for last_run_at to be populated in storage after completion
-	storageDeadline := time.Now().Add(15 * time.Second)
-	var lastRunRecorded bool
-	for time.Now().Before(storageDeadline) {
+	// Wait deterministically for last_run_at to be populated in storage after completion
+	require.Eventually(t, func() bool {
 		updatedJob, err := sched.storage.Read(ctx, secCtx, jobID)
-		if err == nil && updatedJob[objects.FieldKeyLastRunAt] != nil {
-			lastRunRecorded = true
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	if !lastRunRecorded {
-		t.Fatal("expected last_run_at to be populated on executed job in storage")
-	}
+		return err == nil && updatedJob[objects.FieldKeyLastRunAt] != nil
+	}, 15*time.Second, 25*time.Millisecond, "expected last_run_at to be populated on executed job in storage")
 }
 
 // TestDrainAndProcessTriggerBatch_ReenqueuesOnDeadlineExceeded verifies that if TriggerJob

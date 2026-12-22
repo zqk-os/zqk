@@ -6,6 +6,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestOutputQueue_EnqueueHelpersAndError(t *testing.T) {
@@ -64,8 +66,10 @@ func TestOutputWriter_Lifecycle(t *testing.T) {
 	_ = q.EnqueueStdout([]byte("line 2\n"), true)
 	_ = q.EnqueueStdout(12345, false)
 
-	// Wait for processing
-	time.Sleep(50 * time.Millisecond)
+	// Wait deterministically for queue to drain before stopping writer
+	require.Eventually(t, func() bool {
+		return q.Size() == 0
+	}, 2*time.Second, 5*time.Millisecond, "output queue did not drain")
 
 	if err := writer.Stop(); err != nil {
 		t.Fatalf("writer.Stop failed: %v", err)

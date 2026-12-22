@@ -177,12 +177,17 @@ func TestProcessGroupKiller_DisarmAndArmed(t *testing.T) {
 	t.Run("disarm_before_cancel_skips", func(t *testing.T) {
 		kills.Store(0)
 		cmdCtx, cancel := context.WithCancel(context.Background())
-		disarm := startProcessGroupKiller(cmdCtx, -424242, "SCH-killer", 0, nil, func() {})
-		// Give the killer goroutine time to block on <-ctx.Done()
-		time.Sleep(20 * time.Millisecond)
+		done := make(chan struct{})
+		disarm := startProcessGroupKiller(cmdCtx, -424242, "SCH-killer", 0, nil, func() {
+			close(done)
+		})
 		disarm()
 		cancel()
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for disarmed process group killer goroutine to exit")
+		}
 		if kills.Load() != 0 {
 			t.Fatalf("F-CONC-011: killer SIGKILL after disarm (kills=%d)", kills.Load())
 		}
@@ -191,16 +196,18 @@ func TestProcessGroupKiller_DisarmAndArmed(t *testing.T) {
 	t.Run("cancel_while_armed_sends_sigkill", func(t *testing.T) {
 		kills.Store(0)
 		cmdCtx, cancel := context.WithCancel(context.Background())
-		_ = startProcessGroupKiller(cmdCtx, -424243, "SCH-killer-armed", 0, nil, func() {})
-		time.Sleep(20 * time.Millisecond)
+		done := make(chan struct{})
+		_ = startProcessGroupKiller(cmdCtx, -424243, "SCH-killer-armed", 0, nil, func() {
+			close(done)
+		})
 		cancel()
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			if kills.Load() > 0 {
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for armed process group killer goroutine to exit")
 		}
-		t.Fatal("expected SIGKILL while killer still armed")
+		if kills.Load() == 0 {
+			t.Fatal("expected SIGKILL while killer still armed")
+		}
 	})
 }
