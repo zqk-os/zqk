@@ -3,6 +3,9 @@ package mcp_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -64,6 +67,7 @@ func TestMCPJSON_WorktreePortable_NoOriginPathsAndResolvesViaCommonDir_1509(t *t
 	projectRootEnv := zqkenv.ProjectRoot().Name()
 	mcpConfigEnv := zqkenv.MCPConfigPath().Name()
 	stubScript := "#!/bin/sh\n" +
+		`if [ "$1" = "--version" ]; then echo "stub 0.0.0"; exit 0; fi` + "\n" +
 		"read line1\n" +
 		"read line2\n" +
 		"read line3\n" +
@@ -210,4 +214,353 @@ func TestMCPJSON_WorktreePortable_NoOriginPathsAndResolvesViaCommonDir_1509(t *t
 	require.NoError(t, err)
 	assert.False(t, badRep.OK, "foreign-root pin in worktree .mcp.json must still fail doctor")
 	require.Len(t, badRep.CrossRootAudit.ForeignProjectPins, 1)
+}
+
+type portableMCPJSONEntry struct {
+	Type    string            `json:"type"`
+	Command string            `json:"command"`
+	Args    []string          `json:"args"`
+	Env     map[string]string `json:"env"`
+	Cwd     string            `json:"cwd"`
+}
+
+func foreignPlatformBinaryBytes() []byte {
+	buf := make([]byte, 64)
+	if runtime.GOOS == "darwin" {
+		// Linux ELF 64-bit little-endian header: triggers Exec format error on macOS.
+		copy(buf, []byte{0x7f, 'E', 'L', 'F', 2, 1, 1, 0})
+		return buf
+	}
+	// macOS Mach-O 64-bit little-endian header: triggers Exec format error on Linux.
+	copy(buf, []byte{0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1, 3, 0, 0, 0})
+	return buf
+}
+
+func buildHermeticLauncherPath(t *testing.T, extraDirs ...string) string {
+	t.Helper()
+	baseDir := t.TempDir()
+	for _, tool := range []string{"sh", "git"} {
+		resolved, err := exec.LookPath(tool)
+		require.NoError(t, err, "required POSIX tool %q must exist on host PATH", tool)
+		require.NoError(t, fileutil.Symlink(resolved, filepath.Join(baseDir, tool)))
+	}
+	parts := append([]string{}, extraDirs...)
+	parts = append(parts, baseDir)
+	return strings.Join(parts, string(os.PathListSeparator))
+}
+
+func writeTaggedPortableMCPStub(t *testing.T, dir, exe, tag string) string {
+	t.Helper()
+	projectRootEnv := zqkenv.ProjectRoot().Name()
+	mcpConfigEnv := zqkenv.MCPConfigPath().Name()
+	body := "#!/bin/sh\n" +
+		`if [ "$1" = "--version" ]; then echo "` + tag + ` 0.0.0"; exit 0; fi` + "\n" +
+		"read line1\n" +
+		"read line2\n" +
+		"read line3\n" +
+		`printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","serverInfo":{"name":"` + tag + `|%s","version":"%s"},"capabilities":{"tools":{}}}}\n' "$` + projectRootEnv + `" "$` + mcpConfigEnv + `"` + "\n" +
+		`printf '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"tool_a"}]}}\n'` + "\n"
+	return writeFakeMCPServerScript(t, dir, exe, body)
+}
+
+func writeNonZeroVersionMCPStub(t *testing.T, dir, exe, sentinelPath string) string {
+	t.Helper()
+	body := "#!/bin/sh\n" +
+		`if [ "$1" = "--version" ]; then echo "incompatible build" >&2; exit 1; fi` + "\n" +
+		`printf 'UNEXPECTED_EXEC\n' > "` + sentinelPath + `"` + "\n" +
+		"exit 42\n"
+	return writeFakeMCPServerScript(t, dir, exe, body)
+}
+
+func loadGeneratedPortableMCPEntry(t *testing.T, projectRoot, exe string) portableMCPJSONEntry {
+	t.Helper()
+	logger := logging.GetLoggerFromProfile("")
+	require.NoError(t, mcp.AutoInstallProjectOnlyForVendors(projectRoot, []string{"claude_code"}, logger))
+	rawBytes, err := fileutil.ReadFile(filepath.Join(projectRoot, ".mcp.json"))
+	require.NoError(t, err)
+	var doc struct {
+		MCPServers map[string]portableMCPJSONEntry `json:"mcpServers"`
+	}
+	require.NoError(t, json.Unmarshal(rawBytes, &doc))
+	entry, ok := doc.MCPServers[exe]
+	require.True(t, ok, "expected %s entry in .mcp.json", exe)
+	return entry
+}
+
+func initPortableGitMainAndWorktree(t *testing.T, mainRepo, wtDir string) {
+	t.Helper()
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(mainRepo, "bin"), paths.DirPerm755))
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(mainRepo, paths.ProjectDataDir), paths.DirPerm755))
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"config", "user.email", "test@example.com"},
+		{"config", "user.name", "Test"},
+	} {
+		cmd := testkit.ManagedCommand(t, context.Background(), "git", args...)
+		cmd.Dir = mainRepo
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "git %v failed: %s", args, string(out))
+	}
+	_ = loadGeneratedPortableMCPEntry(t, mainRepo, brand.ExecutableName())
+	require.NoError(t, fileutil.WriteFile(filepath.Join(mainRepo, ".gitignore"), []byte("bin/\n"), paths.FilePerm644))
+	for _, args := range [][]string{
+		{"add", ".gitignore", ".mcp.json"},
+		{"commit", "-q", "-m", "add portable .mcp.json"},
+		{"worktree", "add", "-q", "-b", "task/exec-probe", wtDir},
+	} {
+		cmd := testkit.ManagedCommand(t, context.Background(), "git", args...)
+		cmd.Dir = mainRepo
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "git %v failed: %s", args, string(out))
+	}
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(wtDir, paths.ProjectDataDir), paths.DirPerm755))
+}
+
+func resolveCanonicalTestPath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return filepath.Clean(r)
+	}
+	return filepath.Clean(p)
+}
+
+func runPortableLauncherHandshake(
+	t *testing.T,
+	workDir string,
+	entry portableMCPJSONEntry,
+	poisonedRoot string,
+	poisonedMCPCfg string,
+	pathEnv string,
+) (tag, gotRoot, gotMCPCfg, rawOut string, runErr error) {
+	t.Helper()
+	projectRootEnv := zqkenv.ProjectRoot().Name()
+	mcpConfigEnv := zqkenv.MCPConfigPath().Name()
+
+	cmd := testkit.ManagedCommand(t, context.Background(), entry.Command, entry.Args...)
+	cmd.Dir = workDir
+	cmd.Env = []string{
+		"PATH=" + pathEnv,
+		"HOME=" + t.TempDir(),
+		"CLAUDE_PROJECT_DIR=",
+		projectRootEnv + "=" + poisonedRoot,
+		mcpConfigEnv + "=" + poisonedMCPCfg,
+	}
+	for k, v := range entry.Env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	cmd.Stdin = strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}` + "\n" +
+			`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
+			`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}` + "\n",
+	)
+	out, err := cmd.CombinedOutput()
+	rawOut = string(out)
+	if err != nil {
+		return "", "", "", rawOut, err
+	}
+	firstLine := strings.SplitN(strings.TrimSpace(rawOut), "\n", 2)[0]
+	var initResp struct {
+		Result struct {
+			ServerInfo struct {
+				Name    string `json:"name"`
+				Version string `json:"version"`
+			} `json:"serverInfo"`
+		} `json:"result"`
+	}
+	if uErr := json.Unmarshal([]byte(firstLine), &initResp); uErr != nil {
+		return "", "", "", rawOut, fmt.Errorf("decode JSON-RPC init response %q: %w", rawOut, uErr)
+	}
+	parts := strings.SplitN(initResp.Result.ServerInfo.Name, "|", 2)
+	if len(parts) != 2 {
+		return "", "", "", rawOut, fmt.Errorf("unexpected serverInfo.name %q", initResp.Result.ServerInfo.Name)
+	}
+	return parts[0], resolveCanonicalTestPath(parts[1]), initResp.Result.ServerInfo.Version, rawOut, nil
+}
+
+// TestPortableMCPServeCommand_PlatformExecProbeFallback verifies the Three-Fold Proof
+// for GitHub #3151: portable `.mcp.json` launchers probe candidate binaries with
+// `--version >/dev/null 2>&1` so foreign-OS bind-mounted binaries fall back cleanly
+// to the main worktree or native PATH binary rather than crashing with Exec format error.
+func TestPortableMCPServeCommand_PlatformExecProbeFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX sh portable launcher probe tests run on unix")
+	}
+	t.Run("static_floor_script_probes_both_candidates_and_falls_back_to_path", verifyPortableLauncherStaticFloor)
+	t.Run("operational_native_project_bin_preferred_over_path", verifyPortableLauncherNativeProjectBinPreferred)
+	t.Run("operational_foreign_os_project_bin_falls_back_to_path", verifyPortableLauncherForeignOSFallback)
+	t.Run("operational_nonzero_version_project_bin_falls_back_to_path", verifyPortableLauncherNonZeroVersionFallback)
+	t.Run("operational_worktree_probes_main_bin_before_path_fallback", verifyPortableLauncherWorktreeProbing)
+	t.Run("negative_all_candidates_unrunnable_and_absent_from_path_fails_closed", verifyPortableLauncherFailClosedNegative)
+}
+
+func verifyPortableLauncherStaticFloor(t *testing.T) {
+	exe := brand.ExecutableName()
+	projectRootEnv := zqkenv.ProjectRoot().Name()
+	mcpConfigEnv := zqkenv.MCPConfigPath().Name()
+	root := t.TempDir()
+
+	entry := loadGeneratedPortableMCPEntry(t, root, exe)
+	assert.Equal(t, "sh", entry.Command)
+	require.Len(t, entry.Args, 2)
+	assert.Equal(t, "-c", entry.Args[0])
+	assert.True(t, mcp.IsPortableMCPServeCommand(entry.Command, entry.Args))
+
+	script := entry.Args[1]
+	assert.Equal(t, 2, strings.Count(script, "--version >/dev/null 2>&1"),
+		"launcher must probe both $ROOT/bin/%s and $_MAIN/bin/%s with --version", exe, exe)
+	assert.Contains(t, script, fmt.Sprintf(`[ -x "$ROOT/bin/%s" ] && "$ROOT/bin/%s" --version >/dev/null 2>&1`, exe, exe))
+	assert.Contains(t, script, fmt.Sprintf(`[ -n "$_MAIN" ] && [ -x "$_MAIN/bin/%s" ] && "$_MAIN/bin/%s" --version >/dev/null 2>&1`, exe, exe))
+	assert.Contains(t, script, `if [ -z "$BIN" ]; then BIN="`+exe+`"; fi`)
+	assert.Contains(t, script, fmt.Sprintf(`export %s="$ROOT"; unset %s; exec "$BIN" mcp serve`, projectRootEnv, mcpConfigEnv))
+}
+
+func verifyPortableLauncherNativeProjectBinPreferred(t *testing.T) {
+	exe := brand.ExecutableName()
+	root := t.TempDir()
+	pathBinDir := t.TempDir()
+	writeTaggedPortableMCPStub(t, filepath.Join(root, "bin"), exe, "project-bin")
+	writeTaggedPortableMCPStub(t, pathBinDir, exe, "path-bin")
+	entry := loadGeneratedPortableMCPEntry(t, root, exe)
+
+	tag, gotRoot, gotCfg, rawOut, err := runPortableLauncherHandshake(
+		t, root, entry, "/stale/origin", "/stale/mcp.yaml", buildHermeticLauncherPath(t, pathBinDir),
+	)
+	require.NoError(t, err, "launcher failed: %s", rawOut)
+	assert.Equal(t, "project-bin", tag, "runnable $ROOT/bin/%s must win over PATH", exe)
+	assert.Equal(t, resolveCanonicalTestPath(root), gotRoot)
+	assert.Empty(t, gotCfg)
+}
+
+func verifyPortableLauncherForeignOSFallback(t *testing.T) {
+	exe := brand.ExecutableName()
+	projectRootEnv := zqkenv.ProjectRoot().Name()
+	root := t.TempDir()
+	fakeHome := t.TempDir()
+	pathBinDir := t.TempDir()
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(root, "bin"), paths.DirPerm755))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(root, "bin", exe), foreignPlatformBinaryBytes(), 0o755))
+	writeTaggedPortableMCPStub(t, pathBinDir, exe, "path-native-bin")
+	entry := loadGeneratedPortableMCPEntry(t, root, exe)
+
+	pathEnv := buildHermeticLauncherPath(t, pathBinDir)
+	tag, gotRoot, gotCfg, rawOut, err := runPortableLauncherHandshake(
+		t, root, entry, "/stale/origin", "/stale/mcp.yaml", pathEnv,
+	)
+	require.NoError(t, err, "foreign-OS binary must fall back to PATH without error: %s", rawOut)
+	assert.Equal(t, "path-native-bin", tag)
+	assert.Equal(t, resolveCanonicalTestPath(root), gotRoot)
+	assert.Empty(t, gotCfg)
+
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("PATH", pathEnv)
+	t.Setenv(projectRootEnv, root)
+	rep, dErr := mcp.RunDoctor(context.Background(), mcp.DoctorOptions{
+		ProjectRoot:  root,
+		HomeDir:      fakeHome,
+		Host:         nodesovereignty.HostClaudeCode,
+		Probes:       1,
+		ProbesSet:    true,
+		ProbeTimeout: 5 * time.Second,
+	})
+	require.NoError(t, dErr)
+	assert.True(t, rep.OK, "mcp doctor must pass via PATH fallback when project bin is foreign-OS: %+v", rep)
+	require.Len(t, rep.Probes, 1)
+	assert.True(t, rep.Probes[0].OK, "doctor probe failed: %s", rep.Probes[0].Error)
+	assert.True(t, strings.HasPrefix(rep.Probes[0].ServerName, "path-native-bin|"),
+		"expected PATH fallback binary, got %q", rep.Probes[0].ServerName)
+}
+
+func verifyPortableLauncherNonZeroVersionFallback(t *testing.T) {
+	exe := brand.ExecutableName()
+	root := t.TempDir()
+	pathBinDir := t.TempDir()
+	sentinel := filepath.Join(t.TempDir(), "must-not-exec")
+	writeNonZeroVersionMCPStub(t, filepath.Join(root, "bin"), exe, sentinel)
+	writeTaggedPortableMCPStub(t, pathBinDir, exe, "path-fallback-bin")
+	entry := loadGeneratedPortableMCPEntry(t, root, exe)
+
+	tag, gotRoot, gotCfg, rawOut, err := runPortableLauncherHandshake(
+		t, root, entry, "/stale/origin", "/stale/mcp.yaml", buildHermeticLauncherPath(t, pathBinDir),
+	)
+	require.NoError(t, err, "non-zero --version stub must fall back to PATH: %s", rawOut)
+	assert.Equal(t, "path-fallback-bin", tag)
+	assert.Equal(t, resolveCanonicalTestPath(root), gotRoot)
+	assert.Empty(t, gotCfg)
+	assert.False(t, fileutil.Exists(sentinel), "unrunnable project binary must never be exec'd for mcp serve")
+}
+
+func verifyPortableLauncherWorktreeProbing(t *testing.T) {
+	exe := brand.ExecutableName()
+	tmp := t.TempDir()
+	mainRepo := filepath.Join(tmp, "main-repo")
+	wtDir := filepath.Join(tmp, "wt-1")
+	pathBinDir := t.TempDir()
+	initPortableGitMainAndWorktree(t, mainRepo, wtDir)
+	writeTaggedPortableMCPStub(t, pathBinDir, exe, "path-bin")
+	entry := loadGeneratedPortableMCPEntry(t, wtDir, exe)
+	pathEnv := buildHermeticLauncherPath(t, pathBinDir)
+
+	writeTaggedPortableMCPStub(t, filepath.Join(mainRepo, "bin"), exe, "main-bin")
+	tag, gotRoot, gotCfg, rawOut, err := runPortableLauncherHandshake(
+		t, wtDir, entry, mainRepo, filepath.Join(mainRepo, "stale.yaml"), pathEnv,
+	)
+	require.NoError(t, err, "worktree runnable main bin failed: %s", rawOut)
+	assert.Equal(t, "main-bin", tag)
+	assert.Equal(t, resolveCanonicalTestPath(wtDir), gotRoot)
+	assert.Empty(t, gotCfg)
+
+	require.NoError(t, fileutil.WriteFile(filepath.Join(mainRepo, "bin", exe), foreignPlatformBinaryBytes(), 0o755))
+	tag, gotRoot, gotCfg, rawOut, err = runPortableLauncherHandshake(
+		t, wtDir, entry, mainRepo, filepath.Join(mainRepo, "stale.yaml"), pathEnv,
+	)
+	require.NoError(t, err, "worktree foreign main bin must fall back to PATH: %s", rawOut)
+	assert.Equal(t, "path-bin", tag)
+	assert.Equal(t, resolveCanonicalTestPath(wtDir), gotRoot)
+	assert.Empty(t, gotCfg)
+}
+
+func verifyPortableLauncherFailClosedNegative(t *testing.T) {
+	exe := brand.ExecutableName()
+	projectRootEnv := zqkenv.ProjectRoot().Name()
+	mcpConfigEnv := zqkenv.MCPConfigPath().Name()
+	tmp := t.TempDir()
+	mainRepo := filepath.Join(tmp, "main-repo")
+	wtDir := filepath.Join(tmp, "wt-neg")
+	fakeHome := t.TempDir()
+	initPortableGitMainAndWorktree(t, mainRepo, wtDir)
+
+	sentinel := filepath.Join(tmp, "foreign-main-exec-sentinel")
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(wtDir, "bin"), paths.DirPerm755))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(wtDir, "bin", exe), foreignPlatformBinaryBytes(), 0o755))
+	writeNonZeroVersionMCPStub(t, filepath.Join(mainRepo, "bin"), exe, sentinel)
+
+	entry := loadGeneratedPortableMCPEntry(t, wtDir, exe)
+	poisonedCfg := filepath.Join(mainRepo, "poisoned-secret-mcp-config.yaml")
+	noExePath := buildHermeticLauncherPath(t)
+
+	_, _, _, rawOut, err := runPortableLauncherHandshake(
+		t, wtDir, entry, mainRepo, poisonedCfg, noExePath,
+	)
+	require.Error(t, err, "launcher must fail closed when all candidates are unrunnable and %s is absent from PATH", exe)
+	assert.False(t, fileutil.Exists(sentinel), "unrunnable main binary must not be executed for mcp serve")
+	assert.NotContains(t, rawOut, poisonedCfg, "poisoned %s must not leak into launcher output", mcpConfigEnv)
+
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("PATH", noExePath)
+	t.Setenv(projectRootEnv, wtDir)
+	rep, dErr := mcp.RunDoctor(context.Background(), mcp.DoctorOptions{
+		ProjectRoot: wtDir,
+		HomeDir:     fakeHome,
+		Host:        nodesovereignty.HostClaudeCode,
+		Probes:      0,
+		ProbesSet:   true,
+	})
+	require.NoError(t, dErr)
+	assert.False(t, rep.OK, "mcp doctor must fail closed when no runnable binary exists")
+	failed := make(map[string]bool)
+	for _, c := range rep.Checks {
+		if c.Status == "fail" {
+			failed[c.Name] = true
+		}
+	}
+	assert.True(t, failed["config_command"], "expected config_command failure in doctor checks: %+v", rep.Checks)
 }
