@@ -60,6 +60,12 @@ func (cis *CommitIntegrationService) LinkCommitToWorkItems(ctx context.Context, 
 	timeoutCtx, cancel := context.WithTimeout(ctx, cis.linkTimeout)
 	defer cancel()
 
+	// Fail closed before spawning background work when the context is already
+	// canceled or the linking deadline has already elapsed.
+	if err := timeoutCtx.Err(); err != nil {
+		return cis.recordLinkTimeout(commit)
+	}
+
 	// Use channel for non-blocking error collection
 	errChan := make(chan error, 1)
 	goroutinelabels.NewGoroutine("git_commit_linker", "linking commit to work items").
@@ -67,23 +73,38 @@ func (cis *CommitIntegrationService) LinkCommitToWorkItems(ctx context.Context, 
 			errChan <- cis.linkCommitToWorkItemsSync(timeoutCtx, commit)
 		})
 
-	// Wait for completion or timeout
+	// Wait for completion or timeout. If both cases are ready concurrently,
+	// fail closed on timeoutCtx.Err() so a fast store cannot mask cancellation.
 	select {
 	case err := <-errChan:
+		if timeoutCtx.Err() != nil {
+			return cis.recordLinkTimeout(commit)
+		}
 		return err
 	case <-timeoutCtx.Done():
-		RecordTimeout()
-		RecordLinking(cis.linkTimeout, false)
-		return errfmt.Errorf("linking commit %s timed out after %v", commit.ShortHash, cis.linkTimeout)
+		return cis.recordLinkTimeout(commit)
 	}
 }
 
+func (cis *CommitIntegrationService) recordLinkTimeout(commit *Commit) error {
+	RecordTimeout()
+	RecordLinking(cis.linkTimeout, false)
+	return errfmt.Errorf("linking commit %s timed out after %v", commit.ShortHash, cis.linkTimeout)
+}
+
 // linkCommitToWorkItemsSync performs the actual linking (synchronous)
-func (cis *CommitIntegrationService) linkCommitToWorkItemsSync(ctx context.Context, commit *Commit) error {
+func (cis *CommitIntegrationService) linkCommitToWorkItemsSync(ctx context.Context, commit *Commit) (retErr error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	startTime := time.Now()
 	defer func() {
+		if ctx.Err() != nil {
+			return
+		}
 		duration := time.Since(startTime)
-		RecordLinking(duration, true) // Will be updated if error occurs
+		RecordLinking(duration, retErr == nil)
 	}()
 	// Create code_reference objects for each file changed (non-blocking batch)
 	type codeRefResult struct {
@@ -99,6 +120,10 @@ func (cis *CommitIntegrationService) linkCommitToWorkItemsSync(ctx context.Conte
 		goroutinelabels.NewGoroutine("git_code_reference_creator", fmt.Sprintf("creating code reference for %s", fc.Path)).
 			WithWaitGroup(&wg).
 			StartSimple(func() {
+				if err := ctx.Err(); err != nil {
+					refChan <- codeRefResult{err: err}
+					return
+				}
 				ref, err := cis.createCodeReference(ctx, commit, fc)
 				refChan <- codeRefResult{codeRef: ref, err: err}
 			})
@@ -124,6 +149,10 @@ func (cis *CommitIntegrationService) linkCommitToWorkItemsSync(ctx context.Conte
 
 	if firstErr != nil {
 		return errfmt.Newf("failed to create code references").Wrap(firstErr)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	// Update work items with commit references

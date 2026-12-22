@@ -9,7 +9,10 @@ import (
 // When no custom recorder is configured, it resolves the process-wide bounded default
 // recorder dynamically without mutating c.recorder.
 func (c *AuditMetricsCollector) getAuditMetricsRecorder() observability.Recorder {
-	if recorder, ok := c.recorder.(observability.Recorder); ok && recorder != nil {
+	c.mu.RLock()
+	rec := c.recorder
+	c.mu.RUnlock()
+	if recorder, ok := rec.(observability.Recorder); ok && recorder != nil {
 		return recorder
 	}
 	return observability.GetDefaultRecorder("storage_audit")
