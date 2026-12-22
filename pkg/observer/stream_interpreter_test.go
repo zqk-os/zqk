@@ -356,34 +356,42 @@ func TestStreamTee_To_StreamInterpreter_EndToEnd(t *testing.T) {
 		BufferSize:  16,
 	})
 	require.True(t, tee.Tee(StreamEvent{
-		Hook:        StreamHookPreCommand,
-		Vendor:      "antigravity",
-		ToolName:    "run_command",
-		Decision:    "allow",
-		CommandLine: "zqk object promote BLI-77",
+		StreamEventCommon: StreamEventCommon{
+			Hook:        StreamHookPreCommand,
+			Vendor:      "antigravity",
+			ToolName:    "run_command",
+			Decision:    "allow",
+			CommandLine: "zqk object promote BLI-77",
+		},
 	}))
 	require.True(t, tee.Tee(StreamEvent{
-		Hook:        StreamHookPreCommand,
-		Vendor:      "antigravity",
-		ToolName:    "run_command",
-		Decision:    "allow",
-		CommandLine: "zqk object promote BLI-77",
+		StreamEventCommon: StreamEventCommon{
+			Hook:        StreamHookPreCommand,
+			Vendor:      "antigravity",
+			ToolName:    "run_command",
+			Decision:    "allow",
+			CommandLine: "zqk object promote BLI-77",
+		},
 	}))
 	require.True(t, tee.Tee(StreamEvent{
-		Hook:        StreamHookPreCommand,
-		Vendor:      "antigravity",
-		ToolName:    "run_command",
-		Decision:    "deny",
-		Reason:      "lifecycle precondition guard blocked BLI-77",
-		CommandLine: "zqk object get BLI-77",
+		StreamEventCommon: StreamEventCommon{
+			Hook:        StreamHookPreCommand,
+			Vendor:      "antigravity",
+			ToolName:    "run_command",
+			Decision:    "deny",
+			Reason:      "lifecycle precondition guard blocked BLI-77",
+			CommandLine: "zqk object get BLI-77",
+		},
 	}))
 	require.True(t, tee.Tee(StreamEvent{
-		Hook:        StreamHookPreCommand,
-		Vendor:      "antigravity",
-		ToolName:    "run_command",
-		Decision:    "deny",
-		Reason:      "lifecycle precondition guard blocked BLI-77",
-		CommandLine: "zqk object get BLI-77",
+		StreamEventCommon: StreamEventCommon{
+			Hook:        StreamHookPreCommand,
+			Vendor:      "antigravity",
+			ToolName:    "run_command",
+			Decision:    "deny",
+			Reason:      "lifecycle precondition guard blocked BLI-77",
+			CommandLine: "zqk object get BLI-77",
+		},
 	}))
 	flushCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()

@@ -132,12 +132,14 @@ func runSessionStartHookWithDeps(
 			}
 		}
 		teeHookStreamEvent(projectRoot, observer.StreamEvent{
-			Hook:        observer.StreamHookSessionStart,
-			Vendor:      vendor,
+			StreamEventCommon: observer.StreamEventCommon{
+				Hook:     observer.StreamHookSessionStart,
+				Vendor:   vendor,
+				Decision: "allow",
+				Metadata: meta,
+			},
 			SessionID:   sessionID,
-			Decision:    "allow",
 			ProjectRoot: projectRoot,
-			Metadata:    meta,
 		}, start)
 	}()
 
