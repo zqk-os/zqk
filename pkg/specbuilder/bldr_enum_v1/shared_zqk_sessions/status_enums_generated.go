@@ -3,13 +3,17 @@
 
 package shared_zqk_sessions
 
-type Status string
+import (
+	domain_kernelenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_kernel"
+)
+
+type Status = domain_kernelenum.ZqkSessionStatus
 
 const (
-	StatusActive     Status = "active"
-	StatusArchived   Status = "archived"
-	StatusCompleted  Status = "completed"
-	StatusConceptual Status = "conceptual"
-	StatusError      Status = "error"
-	StatusOriginated Status = "originated"
+	StatusActive     Status = domain_kernelenum.SessionStatusActive
+	StatusArchived   Status = domain_kernelenum.SessionStatusArchived
+	StatusCompleted  Status = domain_kernelenum.SessionStatusCompleted
+	StatusConceptual Status = domain_kernelenum.SessionStatusConceptual
+	StatusError      Status = domain_kernelenum.SessionStatusError
+	StatusOriginated Status = domain_kernelenum.SessionStatusOriginated
 )
