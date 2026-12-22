@@ -17,11 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 102 |
+| Applied | 103 |
 | Still open | 0 |
-| Intentionally deferred | 12 |
-| Applied | 102 |
-| Intentionally deferred | 12 |
+| Intentionally deferred | 11 |
 | Total | 114 |
 
 ## Inventory
@@ -118,7 +116,7 @@ Dispositions:
 | --- | --- | --- | --- |
 | F-OBS-001 | Report unknown doctor checks and probe MCP | Applied | Closed in the post-hardening handoff. |
 | F-OBS-002 | Honor output format in scheduler health checks | Applied | Closed in the post-hardening handoff. The health check uses format output. |
-| F-OBS-003 | Wire observability recorders and health monitors into production | Intentionally deferred | Wiring observability recorders, overseer health probes, and heartbeat tracking into production startup, or removing those facades, changes production telemetry and status behavior. |
+| F-OBS-003 | Wire observability recorders and health monitors into production | Applied | `pkg/observability/recorder.go` and `pkg/observability/default_factory.go` add bounded ring-buffer eviction (`DefaultMaxRecords = 4096`, `NewBoundedInMemoryRecorder`, `MaxRecords`, `DroppedCount`) and a thread-safe process-wide default telemetry registry (`DefaultFactory`, `GetDefaultRecorder`, `EnableDefaultTelemetry`, `IsDefaultTelemetryEnabled`, `SnapshotAll`, `ZQK_OBSERVABILITY_ENABLED=1\|true`). `pkg/daemon/overseer/supervisor.go`, `supervisor_health.go`, `health.go`, and `registry.go` embed `HealthMonitor` in `Supervisor`, expose `HealthMonitor()` and `RegisterHealthProbe`, evaluate active probes and heartbeats outside `Supervisor.mu` with generation-fenced `DaemonStatus.HealthState`/`HealthFailureCount` persistence into `OverseerStatusSnapshot`, and emit structured `overseer` telemetry for `daemon_launch`, `daemon_stop`, `daemon_health_check`, and `daemon_exit`. Subsystem collectors in `pkg/scheduler/metrics_recorder.go` (`scheduler`), `pkg/storage/cas/cas_metrics_recorder.go` (`cas`), `pkg/storage/audit_metrics_recorder.go` (`storage_audit`), `pkg/storage/spec_metrics_recorder.go` (`storage_spec`), and `pkg/graph/provider/base_pool_recorder.go` (`graph_pool`) dynamically resolve `observability.GetDefaultRecorder` instead of caching no-op recorders (`docs/architecture/ADR_OBSERVABILITY_AND_OVERSEER_HEALTH_WIRING.md`). Verified under `go test -race` across all five package trees. |
 | F-OBS-004 | Preserve logger fields and sanitize log values | Applied | `routerLogger.WithFields` returns a wrapper that carries fields. |
 | F-OBS-005 | Consolidate trace propagation and correct telemetry status | Applied | `pkg/telemetry/daemon.go` reports `inactive` when no spans or metrics were recorded, `degraded` when a span recorded an error, and `healthy` otherwise. `pkg/mcp/request_trace_context.go` carries the MCP request ID into the subprocess environment through `ZQK_TRACEPARENT` and `ZQK_REQUEST_ID`. `pkg/community/distributed_tracing.go` delegates traceparent parsing to `telemetry.ParseTraceparent`. |
 | F-OBS-006 | Correct runbook paths | Applied | Scheduler PID references use `.zqk/scheduler/scheduler.pid`. Scheduler logs use `.zqk/logs/scheduler/*/*.log`. Lock references use `.zqk/state/daemon_locks/`. CAS quarantine references use `.zqk/system-health/quarantine/`. |
