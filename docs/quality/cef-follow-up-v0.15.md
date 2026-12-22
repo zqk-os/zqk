@@ -172,11 +172,16 @@ Dispositions:
 | F-TST-004 | Require execution evidence for VDS passes | Applied | Closed in the post-hardening handoff. |
 | F-TST-005 | Fail unbound or missing test cases | Applied | `pkg/testrunner/testrunner.go` emits a command that writes an error and exits 1 for unbound criteria, an empty `path_or_id`, and a missing test file, including `file_test.go:TestName` targets. `pkg/testrunner/testrunner_runner_execute_test.go` and `pkg/testrunner/extra_coverage_test.go` expect the failing command. The change is limited to fallback command construction in that file. |
 | F-TST-006 | Run skipped tests outside short mode and expand race coverage | Applied | Closed in the post-hardening handoff. Race coverage breadth remains tracked under F-CONC-009. |
+
+## Inventory: F-TST (continued)
+
+| ID | Recommendation | Disposition | Evidence |
+| --- | --- | --- | --- |
 | F-TST-007 | Replace permissive test binary stubs | Applied | `pkg/releasegate/goreleaser_cosign_test.go` replaces the blind exit-0 `fakeCosign` stub with `writeFailClosedFakeCosign` (validating `verify-blob` grammar, file presence, SHA-256 signature digest binding, OIDC issuer, and `--certificate-identity-regexp` against `TEST_COSIGN_CERT_IDENTITY`) and aligns `.github/workflows/release.yml` triggers with `scripts/install.sh`. `pkg/testservices/testservices_service_docker_test.go` fails closed with exit code 2 on unknown docker subcommands (`TestMockDockerEnvironment_UnknownSubcommandFailsClosed`). Documented in `docs/architecture/ADR_FAIL_CLOSED_TEST_STUBS.md`. |
 | F-TST-008 | Replace error-conditioned test skips with failures | Intentionally deferred | Test files contain 924 `t.Skip` calls. Converting error-conditioned skips requires reviewing each skip condition. |
 | F-TST-009 | Enforce coverage thresholds and test error checks | Applied | The coverage rollup in `.github/workflows/ci.yml` passes `-fail-below-threshold` with threshold 85. `.golangci.yml` no longer excludes `_test.go` from errcheck, and unchecked errors in test files are checked or explicitly handled. The `_test.go` exclusion for gosec remains because gosec reports credential fixtures and permission checks in tests; this recommendation asks for errcheck on test files. |
 | F-TST-010 | Remove tests for unused community code | Applied | Removed 87 unused prototype-only `*_test.go` files from `pkg/community` (144 -> 58 test files), preserving all 9 live production/guard unit test suites (including `TestCoverageRollup_AtomicWriteAndConstantTimeVerify` folded into `coverage_rollup_test.go` and the new `surface_inventory_test.go`) plus all 49 repository, release, docs, onboarding, and smoke invariant test files (including `model_federation_test.go`). Documented in `docs/architecture/ADR_COMMUNITY_PACKAGE_PRUNING_AND_QUARANTINE.md`. |
-| F-TST-011 | Replace sleep-based test synchronization | Intentionally deferred | Test files contain 785 `time.Sleep` calls. Replacing sleep-based synchronization requires changes across concurrency and IPC tests. |
+| F-TST-011 | Replace sleep-based test synchronization | Intentionally deferred | Wave 1 (`ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE1.md`) reduced `time.Sleep` calls from 151 to 12 (-92.1%) across `pkg/goroutinelabels`, `pkg/shockwave`, `pkg/ambient`, `pkg/coordination`, `pkg/concurrency`, and `cmd/zqk/callback`, guarded by `TestWave1DeterministicSyncSleepBudget` in `pkg/testkit/sleep_budget_wave1_test.go`. Waves 2+ remain for `pkg/storage`, `pkg/scheduler`, and remaining packages. |
 
 ## Inventory: F-UX
 

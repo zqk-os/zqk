@@ -2,6 +2,7 @@ package callback
 
 import (
 	"fmt"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -89,14 +90,16 @@ func TestWorkStealingPool_ConcurrentStealingUnderBurstSkew(t *testing.T) {
 					if pool.Stats().TotalPending == 0 {
 						return
 					}
-					time.Sleep(2 * time.Millisecond)
+					runtime.Gosched()
 					continue
 				}
 				if item != nil {
 					processed.Add(1)
-					// Slow down worker 0 slightly to allow concurrent peers to steal under burst skew
+					// Yield worker 0 until at least one peer steals from the skewed deque.
 					if workerID == 0 {
-						time.Sleep(50 * time.Microsecond)
+						for pool.Stats().Steals == 0 && pool.Stats().TotalPending > 0 {
+							runtime.Gosched()
+						}
 					}
 				}
 			}

@@ -3,6 +3,7 @@ package callback
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -239,14 +240,17 @@ func TestMeshBackpressure_PolicyWaitAndReplenishmentWakeup(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
+	entering := make(chan struct{})
 	acquiredCh := make(chan error, 1)
 	goroutinelabels.NewGoroutine("test_wait_acquire", "wait for credits in test").StartSimple(func() {
+		close(entering)
 		acqErr := throttler.Acquire(ctx, poolID, 5)
 		acquiredCh <- acqErr
 	})
 
-	// Ensure the goroutine is waiting
-	time.Sleep(50 * time.Millisecond)
+	// Ensure the goroutine has entered Acquire and blocked waiting for credits.
+	<-entering
+	runtime.Gosched()
 	select {
 	case <-acquiredCh:
 		t.Fatal("Acquire should have blocked waiting for credits")
@@ -389,7 +393,7 @@ func runSnapshotLoop(agg *MeshTelemetryAggregator, stopSnap <-chan struct{}) {
 			if snapResult.TotalDispatched < 0 {
 				return
 			}
-			time.Sleep(2 * time.Millisecond)
+			runtime.Gosched()
 		}
 	}
 }
@@ -511,13 +515,16 @@ func TestMeshBackpressure_LifecycleCleanShutdownAndNoGoroutineLeaks(t *testing.T
 	poolID := "shutdown-pool"
 	registerTestWaitingPool(t, throttler, poolID)
 
+	entering := make(chan struct{})
 	waiterUnblocked := make(chan error, 1)
 	goroutinelabels.NewGoroutine("test_shutdown_waiter", "waiter unblocked on Close").StartSimple(func() {
+		close(entering)
 		acqErr := throttler.Acquire(context.Background(), poolID, 5)
 		waiterUnblocked <- acqErr
 	})
 
-	time.Sleep(50 * time.Millisecond)
+	<-entering
+	runtime.Gosched()
 
 	// Close the throttler
 	err := throttler.Close()
