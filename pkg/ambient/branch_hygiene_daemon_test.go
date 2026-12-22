@@ -98,7 +98,16 @@ func TestBranchHygieneDaemon_TickFailClosed(t *testing.T) {
 func TestBranchHygieneDaemon_StartStopLifecycle(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
 
-	pruner := &mockBranchPruner{}
+	prunedCh := make(chan struct{}, 1)
+	pruner := &mockBranchPruner{
+		pruneFn: func(ctx context.Context, dryRun bool) ([]string, error) {
+			select {
+			case prunedCh <- struct{}{}:
+			default:
+			}
+			return nil, nil
+		},
+	}
 	d, err := NewBranchHygieneDaemon(pruner, WithHygieneInterval(20*time.Millisecond))
 	if err != nil {
 		t.Fatalf("construct: %v", err)
@@ -110,9 +119,10 @@ func TestBranchHygieneDaemon_StartStopLifecycle(t *testing.T) {
 		done <- d.Start(ctx)
 	})
 
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for pruner.calls.Load() == 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
+	select {
+	case <-prunedCh:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("daemon never invoked prune")
 	}
 	if pruner.calls.Load() == 0 {
 		t.Fatal("daemon never invoked prune")

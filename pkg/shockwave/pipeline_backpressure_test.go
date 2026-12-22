@@ -49,17 +49,40 @@ func TestEventPipeline_Unsubscribe(t *testing.T) {
 	})
 
 	var count atomic.Int32
+	delivered := make(chan struct{}, 2)
 	sub := pipeline.Subscribe("unsub.test", func(evt ShockwaveEvent) {
 		count.Add(1)
+		select {
+		case delivered <- struct{}{}:
+		default:
+		}
 	})
 
 	pipeline.Publish(ShockwaveEvent{Topic: "unsub.test"})
-	time.Sleep(20 * time.Millisecond)
+	select {
+	case <-delivered:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for initial event delivery")
+	}
 
 	sub.Unsubscribe()
 
+	// Subscribe a probe on the same topic so we observe when the second event is processed.
+	probeDelivered := make(chan struct{}, 1)
+	probe := pipeline.Subscribe("unsub.test", func(evt ShockwaveEvent) {
+		select {
+		case probeDelivered <- struct{}{}:
+		default:
+		}
+	})
+	defer probe.Unsubscribe()
+
 	pipeline.Publish(ShockwaveEvent{Topic: "unsub.test"})
-	time.Sleep(20 * time.Millisecond)
+	select {
+	case <-probeDelivered:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for second event to be processed")
+	}
 
 	if count.Load() != 1 {
 		t.Fatalf("expected 1 event delivered before unsubscribe, got %d", count.Load())

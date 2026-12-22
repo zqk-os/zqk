@@ -3,6 +3,7 @@ package ambient
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -237,16 +238,23 @@ func TestIntentStream_MonitorContextCancellation(t *testing.T) {
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
-	// Start monitor
+	alertCh, unsubscribe := stream.SubscribeAlerts()
+	defer unsubscribe()
+
+	// Start monitor and observe both immediate check and at least one periodic tick.
 	stream.StartRunwayMonitor(ctx, 10*time.Millisecond)
-
-	// Let it run one cycle
-	time.Sleep(30 * time.Millisecond)
+	for i := 0; i < 2; i++ {
+		select {
+		case <-alertCh:
+		case <-time.After(time.Second):
+			t.Fatalf("timed out waiting for monitor alert #%d", i+1)
+		}
+	}
 
 	// Cancel context to ensure shutdown without hanging
 	cancel()
-	time.Sleep(30 * time.Millisecond)
 }
 
 func TestRingBuffer_Operations(t *testing.T) {
@@ -405,7 +413,7 @@ func TestIntentStream_ConcurrentPushAndDrain(t *testing.T) {
 			default:
 				d := stream.DrainN(5)
 				atomic.AddInt64(&drainedCount, int64(len(d)))
-				time.Sleep(1 * time.Millisecond)
+				runtime.Gosched()
 			}
 		}
 	})

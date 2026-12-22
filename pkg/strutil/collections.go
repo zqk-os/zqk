@@ -2,6 +2,7 @@ package strutil
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"sort"
@@ -197,6 +198,143 @@ func BoolFromAny(v any, ok bool) bool {
 	default:
 		return false
 	}
+}
+
+// StringFromMap returns the trimmed string value stored at m[key].
+// Non-string values are formatted with fmt.Sprint and trimmed.
+// Nil maps, missing keys, and nil values return an empty string.
+func StringFromMap(m map[string]any, key string) string {
+	v, ok := m[key]
+	if !ok || v == nil {
+		return ""
+	}
+	switch t := v.(type) {
+	case string:
+		return strings.TrimSpace(t)
+	default:
+		return strings.TrimSpace(fmt.Sprint(t))
+	}
+}
+
+// BoolFromMap returns the boolean value stored at m[key] via BoolFromAny.
+// Nil maps, missing keys, nil values, and unsupported types return false.
+func BoolFromMap(m map[string]any, key string) bool {
+	v, ok := m[key]
+	return BoolFromAny(v, ok)
+}
+
+// StringSliceFromAny extracts trimmed, non-empty strings from []string, []any, or string.
+// Nil, blank single strings, and unsupported types return nil.
+func StringSliceFromAny(raw any) []string {
+	if raw == nil {
+		return nil
+	}
+	switch t := raw.(type) {
+	case []string:
+		out := make([]string, 0, len(t))
+		for _, s := range t {
+			if trimmed := strings.TrimSpace(s); trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+		return out
+	case []any:
+		out := make([]string, 0, len(t))
+		for _, elem := range t {
+			if elem == nil {
+				continue
+			}
+			if s := strings.TrimSpace(fmt.Sprint(elem)); s != "" && s != "<nil>" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case string:
+		if trimmed := strings.TrimSpace(t); trimmed != "" {
+			return []string{trimmed}
+		}
+		return nil
+	default:
+		return nil
+	}
+}
+
+// StringSliceFromMap extracts trimmed, non-empty strings from m[key] via StringSliceFromAny.
+// Nil maps, missing keys, nil values, and unsupported types return nil.
+func StringSliceFromMap(m map[string]any, key string) []string {
+	if m == nil {
+		return nil
+	}
+	return StringSliceFromAny(m[key])
+}
+
+// ContainsFold reports whether list contains an element matching want after
+// trimming surrounding whitespace and folding case.
+func ContainsFold(list []string, want string) bool {
+	w := strings.ToLower(strings.TrimSpace(want))
+	for _, item := range list {
+		if strings.ToLower(strings.TrimSpace(item)) == w {
+			return true
+		}
+	}
+	return false
+}
+
+// IntFromAny converts int, int64, float64, float32, or a decimal string into an int.
+// Unsupported types and malformed strings fail closed with an error.
+func IntFromAny(v any) (int, error) {
+	switch t := v.(type) {
+	case int:
+		return t, nil
+	case int64:
+		return int(t), nil
+	case float64:
+		return int(t), nil
+	case float32:
+		return int(t), nil
+	case string:
+		n, err := strconv.Atoi(strings.TrimSpace(t))
+		if err != nil {
+			return 0, fmt.Errorf("parse int: %w", err)
+		}
+		return n, nil
+	default:
+		return 0, fmt.Errorf("unsupported integer type %T", v)
+	}
+}
+
+// ParseJSONOrString parses a JSON literal (object, array, number, boolean, null, or quoted string)
+// when valid, falling back to the raw string otherwise. Blank inputs return an empty string.
+func ParseJSONOrString(raw string) any {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	var parsed any
+	if err := json.Unmarshal([]byte(trimmed), &parsed); err == nil {
+		return parsed
+	}
+	return raw
+}
+
+// GenerateSparkline renders an 8-column Unicode block sparkline representing count.
+// Zero and negative counts render an empty 8-space bar fail-closed.
+func GenerateSparkline(count int) string {
+	bars := []rune{' ', '▂', '▃', '▄', '▅', '▆', '▇', '█'}
+	if count <= 0 {
+		return "[        ]"
+	}
+	var sb strings.Builder
+	sb.WriteRune('[')
+	for i := 0; i < 8; i++ {
+		idx := (count * (i + 1)) / 8
+		if idx >= len(bars) {
+			idx = len(bars) - 1
+		}
+		sb.WriteRune(bars[idx])
+	}
+	sb.WriteRune(']')
+	return sb.String()
 }
 
 // CloneBytes returns a copy of src, preserving nil.

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/ambient"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 // Invariant (Static Floor): Default configuration adheres to bounded resource constants and sane defaults.
@@ -79,8 +80,11 @@ func TestRiverConvergence_OperationalProof_SurgingRiver(t *testing.T) {
 		}
 	}
 
-	// Allow convergence window to flush
-	time.Sleep(50 * time.Millisecond)
+	// Wait deterministically for convergence window to flush all 5 drops into a surging river.
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		r, ok := engine.GetRiver("river:MIS-KERNEL-EXPEDITION")
+		return ok && r.DropCount == 5 && r.Status == "surging"
+	})
 
 	river, ok := engine.GetRiver("river:MIS-KERNEL-EXPEDITION")
 	if !ok {
@@ -122,6 +126,7 @@ func TestRiverConvergence_NegativeBoundary_AdversarialScenarios(t *testing.T) {
 		divergentEvent bool
 		divergentScore float64
 	)
+	divergentCh := make(chan struct{}, 1)
 
 	cfg := ambient.DefaultRiverConfig("VIS-ROOT-SEED", visionVec)
 	cfg.ConvergenceWindow = 10 * time.Millisecond
@@ -129,9 +134,13 @@ func TestRiverConvergence_NegativeBoundary_AdversarialScenarios(t *testing.T) {
 	cfg.AlignmentThreshold = 0.50
 	cfg.OnDivergence = func(riverID, missionID string, alignmentScore float64) {
 		divergenceMu.Lock()
-		defer divergenceMu.Unlock()
 		divergentEvent = true
 		divergentScore = alignmentScore
+		divergenceMu.Unlock()
+		select {
+		case divergentCh <- struct{}{}:
+		default:
+		}
 	}
 
 	engine, err := ambient.NewRiverConvergenceEngine(ctx, cfg)
@@ -168,7 +177,15 @@ func TestRiverConvergence_NegativeBoundary_AdversarialScenarios(t *testing.T) {
 		}
 	}
 
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-divergentCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for divergence hook")
+	}
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		r, ok := engine.GetRiver("river:MIS-DIVERGENT")
+		return ok && r.Status == "diverging"
+	})
 
 	divergenceMu.Lock()
 	if !divergentEvent {
