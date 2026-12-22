@@ -73,6 +73,14 @@ func selectNewlineAlignedTail(data []byte, maxKeepBytes int64) []byte {
 	return data[start:]
 }
 
+func resolveSafeLogCandidatePath(root, rel string) (string, bool) {
+	safePath, err := safepath.JoinUnderRoot(root, rel)
+	if err != nil {
+		return "", false
+	}
+	return safePath, true
+}
+
 func collectLogsFallbackCandidates(
 	logsDir string,
 	skipPaths map[string]bool,
@@ -109,8 +117,8 @@ func collectLogsFallbackCandidates(
 		if relErr != nil {
 			return errfmt.Errorf("resolve relative log path %s: %w", path, relErr)
 		}
-		safePath, safeErr := safepath.JoinUnderRoot(cleanRoot, rel)
-		if safeErr != nil {
+		safePath, ok := resolveSafeLogCandidatePath(cleanRoot, rel)
+		if !ok {
 			return nil
 		}
 		info, lstatErr := fileutil.Lstat(safePath)
@@ -171,8 +179,8 @@ func tailTruncateLogFile(
 	targetBytes int64,
 	dryRun bool,
 ) (int64, bool, error) {
-	safePath, safeErr := safepath.JoinUnderRoot(logsDir, filepath.FromSlash(cand.relSlash))
-	if safeErr != nil {
+	safePath, ok := resolveSafeLogCandidatePath(logsDir, filepath.FromSlash(cand.relSlash))
+	if !ok {
 		return cand.size, false, nil
 	}
 	info, lstatErr := fileutil.Lstat(safePath)
