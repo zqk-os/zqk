@@ -73,6 +73,7 @@ Documents governing persistent host processes, background watchers, and job conc
 - **[Distributed Event Mesh Telemetry Aggregation & Adaptive Backpressure Throttling](./EVENT_MESH_TELEMETRY_BACKPRESSURE.md)**: Zero-allocation bounded sliding window telemetry aggregation, credit-based backpressure protocol, and AIMD congestion control across subscriber worker pools.
 - **[Event Mesh Flow Control, Token Bucket Rate Limiting, and Starvation Prevention](./EVENT_MESH_FLOW_CONTROL_TOKEN_BUCKET.md)**: Thread-safe token bucket rate limiting with burst allowances, deficit round-robin multi-tenant fair queueing, and starvation prevention across event mesh subscribers.
 - **[Operational Hygiene Rollup: Verification Budgets & Allowlisted Root Artifact Cleanup](./ADR_OPERATIONAL_HYGIENE_ROLLUP.md)**: Calibrated `plan prune` explicit timeout exemption, VDS chunk budget scoping, `-short` starter lifecycle fixtures, and fail-closed allowlisted root artifact hygiene cleanup in `pkg/resourcehygiene`.
+- **[Deterministic Test Synchronization — Wave 3 (`F-TST-011`)](./ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE3.md)**: Replaces 152 sleep-based test synchronization waits across `pkg/scheduler`, `pkg/scheduler/transceiver`, `pkg/validation`, and `cmd/zqk/utility` (`153 -> 1` AST call) with deterministic channels, clocks, and polling enforced by `pkg/validation/sleep_budget_wave3_test.go`.
 
 ---
 

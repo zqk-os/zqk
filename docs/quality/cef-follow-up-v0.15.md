@@ -17,11 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 100 |
+| Applied | 101 |
 | Still open | 0 |
-| Intentionally deferred | 14 |
-| Applied | 100 |
-| Intentionally deferred | 14 |
+| Intentionally deferred | 13 |
 | Total | 114 |
 
 ## Inventory
@@ -178,7 +176,7 @@ Dispositions:
 | F-TST-008 | Replace error-conditioned test skips with failures | Intentionally deferred | Test files contain 924 `t.Skip` calls. Converting error-conditioned skips requires reviewing each skip condition. |
 | F-TST-009 | Enforce coverage thresholds and test error checks | Applied | The coverage rollup in `.github/workflows/ci.yml` passes `-fail-below-threshold` with threshold 85. `.golangci.yml` no longer excludes `_test.go` from errcheck, and unchecked errors in test files are checked or explicitly handled. The `_test.go` exclusion for gosec remains because gosec reports credential fixtures and permission checks in tests; this recommendation asks for errcheck on test files. |
 | F-TST-010 | Remove tests for unused community code | Applied | Removed 87 unused prototype-only `*_test.go` files from `pkg/community` (144 -> 58 test files), preserving all 9 live production/guard unit test suites (including `TestCoverageRollup_AtomicWriteAndConstantTimeVerify` folded into `coverage_rollup_test.go` and the new `surface_inventory_test.go`) plus all 49 repository, release, docs, onboarding, and smoke invariant test files (including `model_federation_test.go`). Documented in `docs/architecture/ADR_COMMUNITY_PACKAGE_PRUNING_AND_QUARANTINE.md`. |
-| F-TST-011 | Replace sleep-based test synchronization | Intentionally deferred | Test files contain 785 `time.Sleep` calls. Replacing sleep-based synchronization requires changes across concurrency and IPC tests. |
+| F-TST-011 | Replace sleep-based test synchronization | Intentionally deferred | Baseline had 785 `time.Sleep` calls. Wave 3 reduced `pkg/scheduler`, `pkg/scheduler/transceiver`, `pkg/validation`, and `cmd/zqk/utility` from 153 to 1 AST call (`pkg/validation/sleep_budget_wave3_test.go`, `docs/architecture/ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE3.md`); remaining waves stay deferred. |
 
 ## Inventory: F-UX
 

@@ -182,6 +182,124 @@ func formatSleepBudgetViolation(root, relDir string, hits []wave3SleepHit, capLi
 		relDir, len(hits), capLimit, strings.Join(locs, ", "))
 }
 
+const (
+	wave3ADRRelPath      = "docs/architecture/ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE3.md"
+	wave3ArchIndexPath   = "docs/architecture/INDEX.md"
+	wave3ArchReadmePath  = "docs/architecture/README.md"
+	wave3CEFInventoryRel = "docs/quality/cef-follow-up-v0.15.md"
+)
+
+func validateWave3ADRDocs(root string) error {
+	adrFile := filepath.Join(root, filepath.FromSlash(wave3ADRRelPath))
+	adrBytes, err := fileutil.ReadFile(adrFile)
+	if err != nil {
+		return fmt.Errorf("missing required Wave 3 ADR %s: %w", wave3ADRRelPath, err)
+	}
+	if strings.TrimSpace(string(adrBytes)) == "" {
+		return fmt.Errorf("Wave 3 ADR %s must not be empty", wave3ADRRelPath)
+	}
+
+	checks := []struct {
+		relPath string
+		needle  string
+	}{
+		{relPath: wave3ArchIndexPath, needle: "./ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE3.md"},
+		{relPath: wave3ArchReadmePath, needle: "./ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE3.md"},
+		{relPath: wave3CEFInventoryRel, needle: "ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE3.md"},
+	}
+	for _, chk := range checks {
+		data, readErr := fileutil.ReadFile(filepath.Join(root, filepath.FromSlash(chk.relPath)))
+		if readErr != nil {
+			return fmt.Errorf("read %s: %w", chk.relPath, readErr)
+		}
+		if !strings.Contains(string(data), chk.needle) {
+			return fmt.Errorf("%s must register %s", chk.relPath, chk.needle)
+		}
+	}
+	return nil
+}
+
+func assertWave3ADRDocumentationContract(t *testing.T, repoRoot string) {
+	t.Helper()
+	require.NoError(t, validateWave3ADRDocs(repoRoot))
+
+	// Negative adversarial boundary: missing ADR in synthetic repo root fails closed.
+	emptyRoot := t.TempDir()
+	err := validateWave3ADRDocs(emptyRoot)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), wave3ADRRelPath)
+}
+
+func assertWave3SyntheticRegressions(t *testing.T) {
+	t.Helper()
+	tmpRoot := t.TempDir()
+	pkgDir := filepath.Join(tmpRoot, "pkg", "synthetic")
+	require.NoError(t, fileutil.MkdirAll(pkgDir, paths.DirPerm755))
+
+	fixture := `package synthetic
+
+import (
+	"testing"
+	"time"
+	tm "time"
+	. "time"
+)
+
+func TestSyntheticRegressions(t *testing.T) {
+	time.Sleep(time.Millisecond)
+	tm.Sleep(tm.Millisecond)
+	Sleep(Millisecond)
+}
+`
+	fixturePath := filepath.Join(pkgDir, "regression_test.go")
+	require.NoError(t, fileutil.WriteFile(fixturePath, []byte(fixture), paths.FilePerm644))
+
+	budgets := []wave3SleepPackageBudget{{RelDir: "pkg/synthetic", Max: 0}}
+	report, auditErr := auditWave3SleepBudget(tmpRoot, budgets, 0)
+	require.NoError(t, auditErr)
+	require.Equal(t, 3, report.TotalCount)
+	require.NotEmpty(t, report.Violations)
+
+	joined := strings.Join(report.Violations, "\n")
+	assert.Contains(t, joined, "pkg/synthetic/regression_test.go:11 (time.Sleep)")
+	assert.Contains(t, joined, "pkg/synthetic/regression_test.go:12 (tm.Sleep)")
+	assert.Contains(t, joined, "pkg/synthetic/regression_test.go:13 (Sleep)")
+	assert.Contains(t, joined, "combined Wave 3 time.Sleep count 3 exceeds budget 0")
+}
+
+func assertWave3IgnoresNonTimeSleep(t *testing.T) {
+	t.Helper()
+	tmpRoot := t.TempDir()
+	pkgDir := filepath.Join(tmpRoot, "pkg", "clean")
+	require.NoError(t, fileutil.MkdirAll(pkgDir, paths.DirPerm755))
+
+	fixture := `package clean
+
+import "testing"
+
+type fakeClock struct{}
+
+func (fakeClock) Sleep() {}
+
+func Sleep() {}
+
+func TestCleanFixture(t *testing.T) {
+	_ = "time.Sleep(10 * time.Millisecond)"
+	Sleep()
+	var fc fakeClock
+	fc.Sleep()
+}
+`
+	fixturePath := filepath.Join(pkgDir, "clean_test.go")
+	require.NoError(t, fileutil.WriteFile(fixturePath, []byte(fixture), paths.FilePerm644))
+
+	budgets := []wave3SleepPackageBudget{{RelDir: "pkg/clean", Max: 0}}
+	report, auditErr := auditWave3SleepBudget(tmpRoot, budgets, 0)
+	require.NoError(t, auditErr)
+	assert.Equal(t, 0, report.TotalCount)
+	assert.Empty(t, report.Violations)
+}
+
 func TestWave3DeterministicSyncSleepBudget(t *testing.T) {
 	t.Parallel()
 
@@ -206,71 +324,16 @@ func TestWave3DeterministicSyncSleepBudget(t *testing.T) {
 
 	t.Run("negative_boundary_rejects_direct_aliased_and_dot_imported_sleep", func(t *testing.T) {
 		t.Parallel()
-		tmpRoot := t.TempDir()
-		pkgDir := filepath.Join(tmpRoot, "pkg", "synthetic")
-		require.NoError(t, fileutil.MkdirAll(pkgDir, paths.DirPerm755))
-
-		fixture := `package synthetic
-
-import (
-	"testing"
-	"time"
-	tm "time"
-	. "time"
-)
-
-func TestSyntheticRegressions(t *testing.T) {
-	time.Sleep(time.Millisecond)
-	tm.Sleep(tm.Millisecond)
-	Sleep(Millisecond)
-}
-`
-		fixturePath := filepath.Join(pkgDir, "regression_test.go")
-		require.NoError(t, fileutil.WriteFile(fixturePath, []byte(fixture), paths.FilePerm644))
-
-		budgets := []wave3SleepPackageBudget{{RelDir: "pkg/synthetic", Max: 0}}
-		report, auditErr := auditWave3SleepBudget(tmpRoot, budgets, 0)
-		require.NoError(t, auditErr)
-		require.Equal(t, 3, report.TotalCount)
-		require.NotEmpty(t, report.Violations)
-
-		joined := strings.Join(report.Violations, "\n")
-		assert.Contains(t, joined, "pkg/synthetic/regression_test.go:11 (time.Sleep)")
-		assert.Contains(t, joined, "pkg/synthetic/regression_test.go:12 (tm.Sleep)")
-		assert.Contains(t, joined, "pkg/synthetic/regression_test.go:13 (Sleep)")
-		assert.Contains(t, joined, "combined Wave 3 time.Sleep count 3 exceeds budget 0")
+		assertWave3SyntheticRegressions(t)
 	})
 
 	t.Run("negative_boundary_ignores_string_literals_and_non_time_sleep", func(t *testing.T) {
 		t.Parallel()
-		tmpRoot := t.TempDir()
-		pkgDir := filepath.Join(tmpRoot, "pkg", "clean")
-		require.NoError(t, fileutil.MkdirAll(pkgDir, paths.DirPerm755))
+		assertWave3IgnoresNonTimeSleep(t)
+	})
 
-		fixture := `package clean
-
-import "testing"
-
-type fakeClock struct{}
-
-func (fakeClock) Sleep() {}
-
-func Sleep() {}
-
-func TestCleanFixture(t *testing.T) {
-	_ = "time.Sleep(10 * time.Millisecond)"
-	Sleep()
-	var fc fakeClock
-	fc.Sleep()
-}
-`
-		fixturePath := filepath.Join(pkgDir, "clean_test.go")
-		require.NoError(t, fileutil.WriteFile(fixturePath, []byte(fixture), paths.FilePerm644))
-
-		budgets := []wave3SleepPackageBudget{{RelDir: "pkg/clean", Max: 0}}
-		report, auditErr := auditWave3SleepBudget(tmpRoot, budgets, 0)
-		require.NoError(t, auditErr)
-		assert.Equal(t, 0, report.TotalCount)
-		assert.Empty(t, report.Violations)
+	t.Run("adr_documentation_contract", func(t *testing.T) {
+		t.Parallel()
+		assertWave3ADRDocumentationContract(t, repoRoot)
 	})
 }
