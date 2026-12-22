@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"path/filepath"
 	"strings"
@@ -23,6 +22,10 @@ import (
 // 2. All CLI commands defined in cmd/zqk/ are either backed by a spec in .zqk/cli/specs/ or baselined in .zqk/cli/command_spec_coverage_baseline.json.
 // Any new, un-specced, and un-baselined command generates a SeverityError finding.
 func CheckCommandSpecs(projectRoot string, cfg *GatesConfig, rootCmd any) ([]Finding, error) {
+	return checkCommandSpecsWithCache(projectRoot, cfg, rootCmd, nil)
+}
+
+func checkCommandSpecsWithCache(projectRoot string, cfg *GatesConfig, rootCmd any, cache *RepoScanCache) ([]Finding, error) {
 	var findings []Finding
 
 	specsDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.CLISpecsDir)
@@ -59,7 +62,7 @@ func CheckCommandSpecs(projectRoot string, cfg *GatesConfig, rootCmd any) ([]Fin
 		}
 
 		rel, _ := filepath.Rel(projectRoot, path)
-		data, err := fileutil.ReadFile(path)
+		data, err := cachedReadFile(projectRoot, path, cache)
 		if err != nil {
 			findings = append(findings, Finding{
 				CheckID:  "command_spec/unreadable",
@@ -159,7 +162,7 @@ func CheckCommandSpecs(projectRoot string, cfg *GatesConfig, rootCmd any) ([]Fin
 
 	// 3. Fallback: Load historical baseline
 	baselineMap := make(map[string]bool)
-	if baselineData, err := fileutil.ReadFile(baselinePath); err == nil {
+	if baselineData, err := cachedReadFile(projectRoot, baselinePath, cache); err == nil {
 		var baseline struct {
 			CommandsWithoutSpecs []string `json:"commands_without_specs"`
 			SpecsWithoutCommands []string `json:"specs_without_commands"`
@@ -173,108 +176,128 @@ func CheckCommandSpecs(projectRoot string, cfg *GatesConfig, rootCmd any) ([]Fin
 	}
 
 	// Scan cmd/zqk/app/root_commands.go for root CLI commands
-	rootCmdsFile := filepath.Join(projectRoot, "cmd", "zqk", "app", "root_commands.go")
-	if fileutil.Exists(rootCmdsFile) {
-		fset := token.NewFileSet()
-		src, err := fileutil.ReadFile(rootCmdsFile)
-		if err == nil {
-			node, err := parser.ParseFile(fset, rootCmdsFile, src, parser.ParseComments)
-			if err == nil {
-				varToCmd := make(map[string]string)
-				varToPos := make(map[string]token.Position)
-
-				ast.Inspect(node, func(n ast.Node) bool {
-					assign, ok := n.(*ast.AssignStmt)
-					if !ok {
-						return true
-					}
-					for i, lhs := range assign.Lhs {
-						ident, ok := lhs.(*ast.Ident)
-						if !ok || i >= len(assign.Rhs) {
-							continue
-						}
-						rhs := assign.Rhs[i]
-						if call, ok := rhs.(*ast.CallExpr); ok {
-							fnName := callFunName(call)
-							cmdName := inferCommandNameFromConstructor(fnName)
-							if cmdName == "" {
-								if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
-									if xIdent, ok := sel.X.(*ast.Ident); ok {
-										cmdName = xIdent.Name
-									}
-								}
-							}
-							if cmdName != "" {
-								varToCmd[ident.Name] = cmdName
-								varToPos[ident.Name] = fset.Position(assign.Pos())
-							}
-						}
-					}
-					return true
-				})
-
-				ast.Inspect(node, func(n ast.Node) bool {
-					call, ok := n.(*ast.CallExpr)
-					if !ok {
-						return true
-					}
-					sel, ok := call.Fun.(*ast.SelectorExpr)
-					if !ok || sel.Sel == nil || sel.Sel.Name != "AddCommand" {
-						return true
-					}
-					xIdent, ok := sel.X.(*ast.Ident)
-					if !ok || xIdent.Name != "rootCmd" {
-						return true
-					}
-
-					for _, arg := range call.Args {
-						var cmdName string
-						var pos token.Position
-						if ident, ok := arg.(*ast.Ident); ok {
-							cmdName = varToCmd[ident.Name]
-							pos = varToPos[ident.Name]
-						} else if callArg, ok := arg.(*ast.CallExpr); ok {
-							cmdName = inferCommandNameFromConstructor(callFunName(callArg))
-							if cmdName == "" {
-								if sel, ok := callArg.Fun.(*ast.SelectorExpr); ok {
-									if xIdent, ok := sel.X.(*ast.Ident); ok {
-										cmdName = xIdent.Name
-									}
-								}
-							}
-							pos = fset.Position(callArg.Pos())
-						}
-
-						if cmdName == "" || cmdName == "help" || cmdName == "completion" || cmdName == "internal" {
-							continue
-						}
-
-						canonID := canonicalCommandIDString(cmdName)
-						hasSpec := knownSpecs[canonID] != "" || knownSpecsByName[cmdName] != "" || knownSpecsByName[canonID] != ""
-						if !hasSpec {
-							isBaselined := baselineMap[cmdName] || baselineMap[canonID]
-							if !isBaselined && !seenMissingCmds[cmdName] && !seenMissingCmds[canonID] {
-								seenMissingCmds[cmdName] = true
-								seenMissingCmds[canonID] = true
-								relFile, _ := filepath.Rel(projectRoot, rootCmdsFile)
-								findings = append(findings, Finding{
-									CheckID:  "command_spec/missing",
-									Suite:    "hygiene",
-									Severity: SeverityError,
-									File:     relFile,
-									Line:     pos.Line,
-									Message:  fmt.Sprintf("root command %q lacks a declarative specification in .zqk/cli/specs/ and is not in baseline", cmdName),
-								})
-							}
-						}
-					}
-					return true
-				})
-			}
-		}
-	}
+	rootFindings := scanRootCommandsASTWithCache(projectRoot, knownSpecs, knownSpecsByName, baselineMap, seenMissingCmds, cache)
+	findings = append(findings, rootFindings...)
 
 	return findings, nil
+}
+
+func scanRootCommandsASTWithCache(
+	projectRoot string,
+	knownSpecs map[string]string,
+	knownSpecsByName map[string]string,
+	baselineMap map[string]bool,
+	seenMissingCmds map[string]bool,
+	cache *RepoScanCache,
+) []Finding {
+	rootCmdsFile := filepath.Join(projectRoot, "cmd", "zqk", "app", "root_commands.go")
+	if !fileutil.Exists(rootCmdsFile) {
+		return nil
+	}
+	fset, node, _, err := cachedParseGoFile(projectRoot, rootCmdsFile, 0, cache)
+	if err != nil {
+		return nil
+	}
+
+	varToCmd, varToPos := collectRootCmdVarBindings(fset, node)
+
+	var findings []Finding
+	ast.Inspect(node, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel == nil || sel.Sel.Name != "AddCommand" {
+			return true
+		}
+		xIdent, ok := sel.X.(*ast.Ident)
+		if !ok || xIdent.Name != "rootCmd" {
+			return true
+		}
+
+		for _, arg := range call.Args {
+			var cmdName string
+			var pos token.Position
+			if ident, ok := arg.(*ast.Ident); ok {
+				cmdName = varToCmd[ident.Name]
+				pos = varToPos[ident.Name]
+			} else if callArg, ok := arg.(*ast.CallExpr); ok {
+				cmdName = inferCommandNameFromConstructor(callFunName(callArg))
+				if cmdName == "" {
+					if sel, ok := callArg.Fun.(*ast.SelectorExpr); ok {
+						if xIdent, ok := sel.X.(*ast.Ident); ok {
+							cmdName = xIdent.Name
+						}
+					}
+				}
+				pos = fset.Position(callArg.Pos())
+			}
+
+			if cmdName == "" || cmdName == "help" || cmdName == "completion" || cmdName == "internal" {
+				continue
+			}
+
+			canonID := canonicalCommandIDString(cmdName)
+			hasSpec := knownSpecs[canonID] != "" || knownSpecsByName[cmdName] != "" || knownSpecsByName[canonID] != ""
+			if !hasSpec {
+				isBaselined := baselineMap[cmdName] || baselineMap[canonID]
+				if !isBaselined && !seenMissingCmds[cmdName] && !seenMissingCmds[canonID] {
+					seenMissingCmds[cmdName] = true
+					seenMissingCmds[canonID] = true
+					relFile, relErr := filepath.Rel(projectRoot, rootCmdsFile)
+					if relErr != nil {
+						relFile = rootCmdsFile
+					}
+					findings = append(findings, Finding{
+						CheckID:  "command_spec/missing",
+						Suite:    "hygiene",
+						Severity: SeverityError,
+						File:     relFile,
+						Line:     pos.Line,
+						Message:  fmt.Sprintf("root command %q lacks a declarative specification in .zqk/cli/specs/ and is not in baseline", cmdName),
+					})
+				}
+			}
+		}
+		return true
+	})
+	return findings
+}
+
+func collectRootCmdVarBindings(fset *token.FileSet, node *ast.File) (map[string]string, map[string]token.Position) {
+	varToCmd := make(map[string]string)
+	varToPos := make(map[string]token.Position)
+	ast.Inspect(node, func(n ast.Node) bool {
+		assign, ok := n.(*ast.AssignStmt)
+		if !ok {
+			return true
+		}
+		for i, lhs := range assign.Lhs {
+			ident, ok := lhs.(*ast.Ident)
+			if !ok || i >= len(assign.Rhs) {
+				continue
+			}
+			call, ok := assign.Rhs[i].(*ast.CallExpr)
+			if !ok {
+				continue
+			}
+			cmdName := inferCommandNameFromConstructor(callFunName(call))
+			if cmdName == "" {
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+					if xIdent, ok := sel.X.(*ast.Ident); ok {
+						cmdName = xIdent.Name
+					}
+				}
+			}
+			if cmdName != "" {
+				varToCmd[ident.Name] = cmdName
+				varToPos[ident.Name] = fset.Position(assign.Pos())
+			}
+		}
+		return true
+	})
+	return varToCmd, varToPos
 }
 
 func inferCommandNameFromConstructor(callName string) string {
