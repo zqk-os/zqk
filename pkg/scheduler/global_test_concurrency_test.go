@@ -50,6 +50,8 @@ func TestAcquireGlobalTestJobSlot_capsConcurrentHolders(t *testing.T) {
 
 	var live, peak int64
 	var wg sync.WaitGroup
+	reachedLimit := make(chan struct{})
+	var closeReachedOnce sync.Once
 	// Twice the limit, so the cap has to turn some away and queue them.
 	for range limit * 2 {
 		wg.Add(1)
@@ -68,7 +70,13 @@ func TestAcquireGlobalTestJobSlot_capsConcurrentHolders(t *testing.T) {
 						break
 					}
 				}
-				time.Sleep(30 * time.Millisecond)
+				if cur >= int64(limit) {
+					closeReachedOnce.Do(func() { close(reachedLimit) })
+				}
+				select {
+				case <-reachedLimit:
+				case <-time.After(50 * time.Millisecond):
+				}
 				atomic.AddInt64(&live, -1)
 			})
 	}

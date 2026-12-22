@@ -29,10 +29,10 @@ func TestAwaitNestedValidation_TimeoutStillWaitsForDone(t *testing.T) {
 	done := make(chan struct{})
 	timeout := make(chan struct{})
 	close(timeout)
-	go func() {
-		time.Sleep(25 * time.Millisecond)
+	timer := time.AfterFunc(25*time.Millisecond, func() {
 		close(done)
-	}()
+	})
+	defer timer.Stop()
 	start := time.Now()
 	if !awaitNestedValidation(done, timeout) {
 		t.Fatal("expected timedOut=true")

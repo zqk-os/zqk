@@ -25,14 +25,23 @@ func TestDriftEventHandler(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	watchReady := make(chan struct{})
+	if cc, ok := sched.coordinationChannel.(*CoordinationChannel); ok {
+		cc.onWatchReady = func() { close(watchReady) }
+	}
+
 	// Start the scheduler
 	goroutinelabels.NewGoroutine("test-drift-scheduler-start", "starting scheduler for drift event test").
 		StartSimple(func() {
 			_ = sched.Start(ctx)
 		})
 
-	// Wait a moment for it to start
-	time.Sleep(200 * time.Millisecond)
+	// Wait deterministically for the coordination watcher to arm
+	select {
+	case <-watchReady:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Coordination watcher did not arm within timeout")
+	}
 
 	// Add a mock job
 	jobCtx, jobCancel := context.WithCancel(context.Background()) //nolint:gosec

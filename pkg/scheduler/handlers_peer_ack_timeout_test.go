@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 )
 
@@ -20,9 +21,6 @@ func TestPeerAckTimeoutAuditHandler_Execute(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to register await: %v", err)
 	}
-
-	// Wait briefly
-	time.Sleep(10 * time.Millisecond)
 
 	h := NewPeerAckTimeoutAuditHandler(root, nil)
 	job := &ScheduledJob{}
@@ -52,19 +50,14 @@ func TestPeerAckTimeoutAuditHandler_ExpiresWithShortMaxAge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	time.Sleep(15 * time.Millisecond)
-
 	h := NewPeerAckTimeoutAuditHandlerWithMaxAge(root, nil, time.Millisecond)
-	if err := h.Execute(context.Background(), &ScheduledJob{}); err != nil {
-		t.Fatalf("execute: %v", err)
-	}
-	open, err := agentfeed.ListOpenPeerAckAwaits(root, "tester")
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	if len(open) != 0 {
-		t.Fatalf("expected expiry, still open=%d", len(open))
-	}
+	require.Eventually(t, func() bool {
+		if err := h.Execute(context.Background(), &ScheduledJob{}); err != nil {
+			return false
+		}
+		open, err := agentfeed.ListOpenPeerAckAwaits(root, "tester")
+		return err == nil && len(open) == 0
+	}, 2*time.Second, 5*time.Millisecond, "expected peer ack await to expire")
 }
 
 func TestPeerAckTimeoutAuditHandler_BatchesWakeByCaller(t *testing.T) {
@@ -80,16 +73,12 @@ func TestPeerAckTimeoutAuditHandler_BatchesWakeByCaller(t *testing.T) {
 			t.Fatalf("register %s: %v", eid, err)
 		}
 	}
-	time.Sleep(15 * time.Millisecond)
 	h := NewPeerAckTimeoutAuditHandlerWithMaxAge(root, nil, time.Millisecond)
-	if err := h.Execute(context.Background(), &ScheduledJob{}); err != nil {
-		t.Fatalf("execute: %v", err)
-	}
-	open, err := agentfeed.ListOpenPeerAckAwaits(root, "cursor-composer")
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	if len(open) != 0 {
-		t.Fatalf("expected all expired, open=%d", len(open))
-	}
+	require.Eventually(t, func() bool {
+		if err := h.Execute(context.Background(), &ScheduledJob{}); err != nil {
+			return false
+		}
+		open, err := agentfeed.ListOpenPeerAckAwaits(root, "cursor-composer")
+		return err == nil && len(open) == 0
+	}, 2*time.Second, 5*time.Millisecond, "expected all peer ack awaits to expire")
 }

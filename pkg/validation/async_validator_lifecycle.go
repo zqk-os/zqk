@@ -143,6 +143,25 @@ func (av *AsyncValidator) Start() error {
 // Stop stops the async validator workers. Shutdown is modeled as a pkg/pipeline sequence
 // (see async_validator_stop_pipeline.go): wait workers → persist cache → close progress.
 func (av *AsyncValidator) Stop() error {
+	var shouldStop bool
+	if err := concurrency.RunInRLockWithLogger(
+		&av.mu,
+		LockNameAsyncValidatorStopInit,
+		lockLoggerSystem(),
+		func() error {
+			shouldStop = av.running || av.activeWorkers.Load() > 0
+			return nil
+		},
+	); err != nil {
+		logging.Fluent(av.logger).Error(ErrMsgInitStopSeq, err).Log()
+		return err
+	}
+	// A validator that never started and has no active workers has nothing to drain.
+	// Return before consuming stopOnce so a subsequent Start() + Stop() still shuts down cleanly.
+	if !shouldStop {
+		return nil
+	}
+
 	var stopErr error
 	av.stopOnce.Do(func() {
 		var wasRunning bool
@@ -152,9 +171,6 @@ func (av *AsyncValidator) Stop() error {
 			LockNameAsyncValidatorStopInit,
 			lockLoggerSystem(),
 			func() error {
-				// A validator that never started and has no active workers has nothing to drain.
-				// Running the stop pipeline anyway cancels and closes channels the caller did
-				// not open a session for.
 				if !av.running && av.activeWorkers.Load() == 0 {
 					return nil
 				}
