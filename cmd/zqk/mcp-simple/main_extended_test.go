@@ -101,10 +101,8 @@ func TestBuildServer_StructureAndTools(t *testing.T) {
 	require.NotNil(t, server)
 
 	// Verify Security Context
-	secCtxRaw := server.GetSecurityContext()
-	require.NotNil(t, secCtxRaw)
-	secCtx, ok := secCtxRaw.(*pkgctx.SecurityContext)
-	require.True(t, ok)
+	secCtx := server.GetSecurityContext()
+	require.NotNil(t, secCtx)
 	assert.Equal(t, pkgctx.SystemAccountID, secCtx.AccountID)
 
 	// Verify Cli Initialization Context
