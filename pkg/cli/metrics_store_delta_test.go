@@ -14,7 +14,7 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-// TestFileMetricsStore_DeltaHotPathInvariant verifies CRIT-1797918922688194000-d20af41f:
+// TestFileMetricsStore_DeltaHotPathInvariant verifies that
 // RecordCommandExecution appends delta records without rewriting command_metrics.json
 // on every invocation, while preserving secret redaction and the 256-series <other> cap.
 func TestFileMetricsStore_DeltaHotPathInvariant(t *testing.T) {
@@ -151,7 +151,7 @@ func TestFileMetricsStore_DeltaHotPathInvariant(t *testing.T) {
 	assertCardinalityCap("compacted", compacted)
 }
 
-// TestFileMetricsStore_DeltaReplayCompactionAndRollover verifies CRIT-1797918924193780000-e6a8b92c:
+// TestFileMetricsStore_DeltaReplayCompactionAndRollover verifies
 // cross-instance delta replay, bounded automatic compaction at record/byte thresholds,
 // RollDay compaction, and TimeoutHook baseline queries.
 func TestFileMetricsStore_DeltaReplayCompactionAndRollover(t *testing.T) {
@@ -374,7 +374,7 @@ func TestFileMetricsStore_ConcurrentMultiInstanceRaceStress(t *testing.T) {
 	}
 }
 
-// TestFileMetricsStore_NegativeBoundaries verifies CRIT-1797918925754613000-9db29725:
+// TestFileMetricsStore_NegativeBoundaries verifies that
 // nil inputs fail closed, legacy JSON-only files load transparently, and truncated/corrupt
 // delta log lines are skipped safely without losing baseline or valid delta records.
 func TestFileMetricsStore_NegativeBoundaries(t *testing.T) {
@@ -507,6 +507,84 @@ func TestFileMetricsStore_NegativeBoundaries(t *testing.T) {
 	}
 	if m, err := postCompact.GetCommandMetrics("zqk after-corrupt"); err != nil || m == nil || m.InvocationCount != 1 {
 		t.Fatalf("post-compaction after-corrupt metric = (%+v, %v), want 1", m, err)
+	}
+}
+
+func TestMetricsStoreHasPersistedData(t *testing.T) {
+	t.Parallel()
+
+	// Empty and whitespace-only paths report false and empty delta path.
+	for _, raw := range []string{"", "   ", "\t\n"} {
+		if got := MetricsDeltaLogPath(raw); got != "" {
+			t.Fatalf("MetricsDeltaLogPath(%q) = %q, want empty", raw, got)
+		}
+		if MetricsStoreHasPersistedData(raw) {
+			t.Fatalf("MetricsStoreHasPersistedData(%q) = true, want false", raw)
+		}
+	}
+
+	dir := t.TempDir()
+	metricsPath := filepath.Join(dir, "command_metrics.json")
+	deltaPath := MetricsDeltaLogPath(metricsPath)
+	if deltaPath != metricsPath+deltaLogSuffix {
+		t.Fatalf("MetricsDeltaLogPath(%q) = %q, want %q", metricsPath, deltaPath, metricsPath+deltaLogSuffix)
+	}
+
+	// Neither baseline nor delta log exists yet.
+	if MetricsStoreHasPersistedData(metricsPath) {
+		t.Fatalf("expected MetricsStoreHasPersistedData = false when neither file exists")
+	}
+
+	// Delta-only state (before compaction threshold).
+	store, err := NewFileMetricsStore(metricsPath)
+	if err != nil {
+		t.Fatalf("NewFileMetricsStore: %v", err)
+	}
+	if err := store.RecordCommandExecution(&CommandMetric{
+		Command:       "zqk",
+		NormalizedCmd: "zqk reports roi",
+		Duration:      15 * time.Millisecond,
+		Timestamp:     time.Now().UTC(),
+		Success:       true,
+	}); err != nil {
+		t.Fatalf("RecordCommandExecution delta-only: %v", err)
+	}
+	if fileutil.Exists(metricsPath) {
+		t.Fatalf("expected baseline %s not to exist yet in delta-only state", metricsPath)
+	}
+	if !fileutil.Exists(deltaPath) {
+		t.Fatalf("expected delta log %s to exist", deltaPath)
+	}
+	if !MetricsStoreHasPersistedData(metricsPath) {
+		t.Fatalf("expected MetricsStoreHasPersistedData = true for delta-only store")
+	}
+
+	// Baseline-only state (after compaction removes delta log).
+	if err := store.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if !fileutil.Exists(metricsPath) || fileutil.Exists(deltaPath) {
+		t.Fatalf("expected baseline-only state after Save (baseline=%v, delta=%v)", fileutil.Exists(metricsPath), fileutil.Exists(deltaPath))
+	}
+	if !MetricsStoreHasPersistedData(metricsPath) {
+		t.Fatalf("expected MetricsStoreHasPersistedData = true for baseline-only store")
+	}
+
+	// Both baseline and delta log exist.
+	if err := store.RecordCommandExecution(&CommandMetric{
+		Command:       "zqk",
+		NormalizedCmd: "zqk reports roi",
+		Duration:      20 * time.Millisecond,
+		Timestamp:     time.Now().UTC(),
+		Success:       true,
+	}); err != nil {
+		t.Fatalf("RecordCommandExecution both-files: %v", err)
+	}
+	if !fileutil.Exists(metricsPath) || !fileutil.Exists(deltaPath) {
+		t.Fatalf("expected both baseline and delta files to exist")
+	}
+	if !MetricsStoreHasPersistedData(metricsPath) {
+		t.Fatalf("expected MetricsStoreHasPersistedData = true when both files exist")
 	}
 }
 

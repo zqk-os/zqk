@@ -97,8 +97,32 @@ func newCommandMetricDelta(metric *CommandMetric) commandMetricDelta {
 	}
 }
 
+// MetricsDeltaLogPath returns the sibling append-only JSONL delta log path
+// associated with a command metrics baseline file path.
+func MetricsDeltaLogPath(filePath string) string {
+	if strings.TrimSpace(filePath) == "" {
+		return ""
+	}
+	return filePath + deltaLogSuffix
+}
+
+// MetricsStoreHasPersistedData reports whether either the aggregate metrics
+// snapshot file or its sibling append-only delta log exists on disk.
+func MetricsStoreHasPersistedData(filePath string) bool {
+	if strings.TrimSpace(filePath) == "" {
+		return false
+	}
+	if _, err := fileutil.Lstat(filePath); err == nil {
+		return true
+	}
+	if _, err := fileutil.Lstat(MetricsDeltaLogPath(filePath)); err == nil {
+		return true
+	}
+	return false
+}
+
 func (s *FileMetricsStore) deltaLogPath() string {
-	return s.filePath + deltaLogSuffix
+	return MetricsDeltaLogPath(s.filePath)
 }
 
 func (s *FileMetricsStore) compactionThresholds() (int, int64) {
