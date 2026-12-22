@@ -2,9 +2,10 @@ package system
 
 import (
 	"context"
-	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 // waitUntilProjectCacheBgScheduled blocks until triggerBackgroundObjectIDCacheBuild has registered
@@ -14,14 +15,9 @@ import (
 func waitUntilProjectCacheBgScheduled(t *testing.T, root string) {
 	t.Helper()
 	root = ProjectRootOrResolveDot(root)
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if projectCacheBgHas(root) {
-			return
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for background cache state for %q", root)
+	require.Eventually(t, func() bool {
+		return projectCacheBgHas(root)
+	}, 10*time.Second, 2*time.Millisecond, "timed out waiting for background cache state for %q", root)
 }
 
 func TestWaitProjectCacheBackgroundWork_NoWorkIsImmediate(t *testing.T) {
@@ -44,9 +40,14 @@ func TestWaitProjectCacheBackgroundWork_JoinsBackgroundObjectIDBuild(t *testing.
 
 func TestRegisterCacheSidecarsIdleCallback_FiresWhenBackgroundCompletes(t *testing.T) {
 	root := ProjectRootOrResolveDot(t.TempDir())
-	var sawRoot atomic.Value // string
+	sawRootCh := make(chan string, 1)
 	remove := RegisterCacheSidecarsIdleCallback(func(projectRoot string) {
-		sawRoot.Store(projectRoot)
+		if projectRoot == root {
+			select {
+			case sawRootCh <- projectRoot:
+			default:
+			}
+		}
 	})
 	defer remove()
 
@@ -55,16 +56,14 @@ func TestRegisterCacheSidecarsIdleCallback_FiresWhenBackgroundCompletes(t *testi
 	if err := WaitProjectCacheBackgroundWork(context.Background(), root); err != nil {
 		t.Fatalf("WaitProjectCacheBackgroundWork: %v", err)
 	}
-	// Idle callbacks run after unlock (see notifyCacheSidecarsIdle after projectCacheBgDec*); Wait can
-	// return before callbacks run — poll for the expected root (generous bound for loaded CI/scheduler).
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if got, ok := sawRoot.Load().(string); ok && got == root {
-			return
+	// Idle callbacks run after unlock (see notifyCacheSidecarsIdle after projectCacheBgDec*);
+	// wait deterministically via channel delivery instead of polling with sleeps.
+	select {
+	case got := <-sawRootCh:
+		if got != root {
+			t.Fatalf("idle callback projectRoot: got %q want %q", got, root)
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if got, _ := sawRoot.Load().(string); got != root {
-		t.Fatalf("idle callback projectRoot: got %q want %q", got, root)
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out waiting for idle callback for projectRoot %q", root)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/require"
 
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -253,13 +254,9 @@ func TestEnqueueAutofixPendingPrune(t *testing.T) {
 
 	EnqueueAutofixPendingPrune(root, "QUE-async")
 
-	// Wait briefly for the worker to process the queued prune task
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := fileutil.Stat(batchPath); fileutil.IsNotExist(err) {
-			return // Successfully pruned and removed empty batch file
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Fatalf("expected batch file %s to be pruned and removed", batchPath)
+	// Wait deterministically for the worker to process the queued prune task
+	require.Eventually(t, func() bool {
+		_, err := fileutil.Stat(batchPath)
+		return fileutil.IsNotExist(err)
+	}, 3*time.Second, 10*time.Millisecond, "expected batch file %s to be pruned and removed", batchPath)
 }

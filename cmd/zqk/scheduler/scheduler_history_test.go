@@ -13,6 +13,7 @@ import (
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 
 	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -117,9 +118,6 @@ func TestQueryAuditEvents_Success(t *testing.T) {
 		t.Logf("Note: Failed to create non-scheduler event (non-fatal): %v", err)
 	}
 
-	// Small delay to ensure events are written
-	time.Sleep(100 * time.Millisecond)
-
 	cliCtx := cli.ContextForProjectRoot(testRoot).WithProfile("system").WithFormat("table")
 	cmd := &cobra.Command{}
 	// Set bypass-cache flag and a narrow time window to avoid timeout
@@ -130,10 +128,21 @@ func TestQueryAuditEvents_Success(t *testing.T) {
 		t.Fatalf("Failed to initialize job history context: %v", err)
 	}
 
-	// Query audit events
-	events, err := queryAuditEvents(jhc)
-	if err != nil {
-		t.Fatalf("Failed to query audit events: %v", err)
+	// Query audit events deterministically once CAS listing indexes flush
+	var events []map[string]any
+	var queryErr error
+	require.Eventually(t, func() bool {
+		if flushErr := caspkg.FlushKindListingIndexForProjectRootWithTimeout(testRoot, "audit_event", time.Second); flushErr != nil {
+			t.Logf("flush audit_event index (retrying): %v", flushErr)
+		}
+		if flushErr := caspkg.GetGlobalListingIndexWriteQueue().FlushKind("audit_event", time.Second); flushErr != nil {
+			t.Logf("flush global audit_event queue (retrying): %v", flushErr)
+		}
+		events, queryErr = queryAuditEvents(jhc)
+		return queryErr == nil && len(events) >= 3
+	}, 5*time.Second, 20*time.Millisecond, "Expected at least 3 scheduler job events")
+	if queryErr != nil {
+		t.Fatalf("Failed to query audit events: %v", queryErr)
 	}
 
 	// Should find at least 3 scheduler job events (2 for SCH-001: completed + failed, 1 for SCH-002: completed)
@@ -175,9 +184,6 @@ func TestQueryAuditEvents_WithJobIDFilter(t *testing.T) {
 	createTestAuditEvent(t, testRoot, storageProvider, "scheduler_job_completed", "SCH-001", true, now.Add(-1*time.Hour))
 	createTestAuditEvent(t, testRoot, storageProvider, "scheduler_job_completed", "SCH-002", true, now.Add(-30*time.Minute))
 
-	// Small delay to ensure events are written
-	time.Sleep(100 * time.Millisecond)
-
 	cliCtx := cli.ContextForProjectRoot(testRoot).WithProfile("system").WithFormat("table")
 	cmd := &cobra.Command{}
 	cmd.Flags().String("job-id", "SCH-001", "Filter by job ID")
@@ -186,10 +192,21 @@ func TestQueryAuditEvents_WithJobIDFilter(t *testing.T) {
 		t.Fatalf("Failed to initialize job history context: %v", err)
 	}
 
-	// Query audit events
-	events, err := queryAuditEvents(jhc)
-	if err != nil {
-		t.Fatalf("Failed to query audit events: %v", err)
+	// Query audit events deterministically once CAS listing indexes flush
+	var events []map[string]any
+	var queryErr error
+	require.Eventually(t, func() bool {
+		if flushErr := caspkg.FlushKindListingIndexForProjectRootWithTimeout(testRoot, "audit_event", time.Second); flushErr != nil {
+			t.Logf("flush audit_event index (retrying): %v", flushErr)
+		}
+		if flushErr := caspkg.GetGlobalListingIndexWriteQueue().FlushKind("audit_event", time.Second); flushErr != nil {
+			t.Logf("flush global audit_event queue (retrying): %v", flushErr)
+		}
+		events, queryErr = queryAuditEvents(jhc)
+		return queryErr == nil && len(events) >= 1
+	}, 5*time.Second, 20*time.Millisecond, "Expected at least 1 event for SCH-001")
+	if queryErr != nil {
+		t.Fatalf("Failed to query audit events: %v", queryErr)
 	}
 
 	// Should only find events for SCH-001

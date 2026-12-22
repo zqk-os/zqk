@@ -1681,8 +1681,10 @@ func TestSchedulerCore_UtilityFunctions(t *testing.T) {
 	})
 	assert.ErrorContains(t, err, "underlying failure")
 
+	blockOp := make(chan struct{})
+	defer close(blockOp)
 	err = runSchedulerControlWithTimeoutDur("op-timeout", 20*time.Millisecond, func() error {
-		time.Sleep(200 * time.Millisecond)
+		<-blockOp
 		return nil
 	})
 	assert.ErrorContains(t, err, "timed out after")
@@ -4613,8 +4615,10 @@ func TestSchedulerCore_ConfigFlagsAndControlTimeout(t *testing.T) {
 	assert.NoError(t, runSchedulerControlWithTimeout("test-op", func() error { return nil }))
 
 	// runSchedulerControlWithTimeoutDur timeout
+	blockTimeoutOp := make(chan struct{})
+	defer close(blockTimeoutOp)
 	err := runSchedulerControlWithTimeoutDur("test-timeout", 20*time.Millisecond, func() error {
-		time.Sleep(100 * time.Millisecond)
+		<-blockTimeoutOp
 		return nil
 	})
 	assert.Error(t, err)

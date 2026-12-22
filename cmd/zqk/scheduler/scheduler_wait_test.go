@@ -49,13 +49,37 @@ func setupWaitHarness(t *testing.T, args ...string) *waitTestHarness {
 	}
 }
 
+// dispatchWhenJobWakerSubscribed waits deterministically until a waker subscriber is registered
+// for ev.ID (or done closes) before dispatching ev to the global registry.
+func dispatchWhenJobWakerSubscribed(done <-chan struct{}, ev *lifecycle.LifecycleEvent) {
+	reg := lifecycle.GetGlobalJobWakerRegistry()
+	if reg.HasSubscribers(ev.ID) {
+		reg.Dispatch(ev)
+		return
+	}
+	ticker := time.NewTicker(2 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+			if reg.HasSubscribers(ev.ID) {
+				reg.Dispatch(ev)
+				return
+			}
+		}
+	}
+}
+
 func TestSchedulerWait_DispatchImmediate(t *testing.T) {
 	const jobID = "JOB-DISPATCH-001"
 	h := setupWaitHarness(t, jobID, "--poll-interval", "20ms", "--timeout", "5s")
 
+	done := make(chan struct{})
+	defer close(done)
 	goroutinelabels.NewGoroutine("test_wait_dispatch", "dispatch event for wait test").StartSimple(func() {
-		time.Sleep(30 * time.Millisecond)
-		lifecycle.GetGlobalJobWakerRegistry().Dispatch(&lifecycle.LifecycleEvent{
+		dispatchWhenJobWakerSubscribed(done, &lifecycle.LifecycleEvent{
 			EventType: lifecycle.EventTypeSchedulerCallback,
 			ID:        jobID,
 			Kind:      "scheduler_job",
@@ -87,9 +111,10 @@ func TestSchedulerWait_FormatJSON(t *testing.T) {
 	const jobID = "JOB-JSON-001"
 	h := setupWaitHarness(t, jobID, "--format", "json", "--poll-interval", "20ms", "--timeout", "5s")
 
+	done := make(chan struct{})
+	defer close(done)
 	goroutinelabels.NewGoroutine("test_wait_json_dispatch", "dispatch event for json test").StartSimple(func() {
-		time.Sleep(30 * time.Millisecond)
-		lifecycle.GetGlobalJobWakerRegistry().Dispatch(&lifecycle.LifecycleEvent{
+		dispatchWhenJobWakerSubscribed(done, &lifecycle.LifecycleEvent{
 			EventType: lifecycle.EventTypeSchedulerCallback,
 			ID:        jobID,
 			Kind:      "scheduler_job",
@@ -213,9 +238,10 @@ func TestSchedulerWait_FailedJobStatus(t *testing.T) {
 	const jobID = "JOB-FAILED-001"
 	h := setupWaitHarness(t, jobID, "--poll-interval", "20ms", "--timeout", "5s")
 
+	done := make(chan struct{})
+	defer close(done)
 	goroutinelabels.NewGoroutine("test_wait_failed_dispatch", "dispatch failed event for wait test").StartSimple(func() {
-		time.Sleep(30 * time.Millisecond)
-		lifecycle.GetGlobalJobWakerRegistry().Dispatch(&lifecycle.LifecycleEvent{
+		dispatchWhenJobWakerSubscribed(done, &lifecycle.LifecycleEvent{
 			EventType: lifecycle.EventTypeSchedulerCallback,
 			ID:        jobID,
 			Kind:      "scheduler_job",
