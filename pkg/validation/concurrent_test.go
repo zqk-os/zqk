@@ -3,6 +3,7 @@ package validation
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -470,8 +471,8 @@ func TestValidationStateCache_FileLocking(t *testing.T) {
 						saveErrors.Add(1)
 					}
 
-					// Small delay to increase chance of concurrent writes
-					time.Sleep(10 * time.Millisecond)
+					// Yield to encourage concurrent file save contention
+					runtime.Gosched()
 				}
 			}(i)
 		})
