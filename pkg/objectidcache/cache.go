@@ -316,8 +316,8 @@ func (c *ObjectIDCache) AddEntriesFromBuild(projectRoot string, entries map[stri
 	}
 }
 
-// addEntriesFromBuildLocked inserts build entries into the cache maps. Caller must hold c.mu.Lock().
-func (c *ObjectIDCache) addEntriesFromBuildLocked(processDir string, entries map[string]*ObjectIDCacheEntry) {
+// ensureMapsLocked lazily initializes the cache lookup maps. Caller must hold c.mu.Lock().
+func (c *ObjectIDCache) ensureMapsLocked() {
 	if c.byKind == nil {
 		c.byKind = make(map[string][]KindBucketEntry)
 	}
@@ -327,6 +327,11 @@ func (c *ObjectIDCache) addEntriesFromBuildLocked(processDir string, entries map
 	if c.idToIndex == nil {
 		c.idToIndex = make(map[string]int)
 	}
+}
+
+// addEntriesFromBuildLocked inserts build entries into the cache maps. Caller must hold c.mu.Lock().
+func (c *ObjectIDCache) addEntriesFromBuildLocked(processDir string, entries map[string]*ObjectIDCacheEntry) {
+	c.ensureMapsLocked()
 	if c.processDir == emptyValue {
 		c.processDir = processDir
 	}
@@ -714,15 +719,7 @@ func (c *ObjectIDCache) Set(id string, entry *ObjectIDCacheEntry) {
 		func() error {
 			pathToStore := kindBucketPathToStore(c.getProcessDir(), entry.Kind, entry.FilePath)
 			e := KindBucketEntry{ID: id, Path: pathToStore, MTime: entry.MTime}
-			if c.byKind == nil {
-				c.byKind = make(map[string][]KindBucketEntry)
-			}
-			if c.idToKind == nil {
-				c.idToKind = make(map[string]string)
-			}
-			if c.idToIndex == nil {
-				c.idToIndex = make(map[string]int)
-			}
+			c.ensureMapsLocked()
 			if oldKind, exists := c.idToKind[id]; exists {
 				c.byKind[oldKind] = removeIDFromBucketIndexed(c.byKind[oldKind], id, c.idToIndex)
 				if c.countByKind != nil {

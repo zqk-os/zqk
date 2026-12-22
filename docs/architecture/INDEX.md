@@ -16,6 +16,7 @@ Documents governing Content-Addressable Storage (CAS), append-only WAL streams, 
 - **[Observer Stream Schema Consolidation & Path Helper Delegation ADR](./ADR_OBSERVER_STREAM_SCHEMA_CONSOLIDATION.md)**: Shared `StreamEventCommon` wire schema, overflow-safe `ToRecord()` conversion, and single-source `paths.ObserverStreamEventsPath` delegation (`F-ARCH-009`).
 - **[Stream Chain Tip Orphan GC & Eviction Sidecar Unlinking ADR](./ADR_STREAM_CHAIN_TIP_ORPHAN_GC.md)**: Single-source `paths.StreamChainTipPathForSegment` mapping, proactive `.tip` unlinking on stream segment eviction/compaction/GC, and fail-closed orphan `.tip` reclamation under `.zqk/state` file budgets.
 - **[Project-Scoped Reverse Reference Index](./PROJECT_SCOPED_REVERSE_REFERENCE_INDEX_AND_THREAD_SAFE_CACHES.md)**: Caching and reverse referencing mechanisms.
+- **[Strict RWMutex Synchronization Discipline for `pkg/objectidcache.ObjectIDCache` ADR](./ADR_OBJECTIDCACHE_THREAD_SAFETY.md)**: Eliminates concurrent `getProcessDir`, `byKind`, `AddEntriesFromBuild`, `readCacheFilePath`, `getEnsureRunner`, and hook races with fail-closed lock propagation and Three-Fold Proof `-race` regression guards.
 
 ---
 
