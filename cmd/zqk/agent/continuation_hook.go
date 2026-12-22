@@ -220,13 +220,15 @@ func runContinuationHookWithOptions(
 			}
 		}
 		teeHookStreamEvent(opts.ProjectRoot, observer.StreamEvent{
-			Hook:        observer.StreamHookContinuation,
-			Vendor:      normalizedVendor,
+			StreamEventCommon: observer.StreamEventCommon{
+				Hook:     observer.StreamHookContinuation,
+				Vendor:   normalizedVendor,
+				Decision: decision,
+				Reason:   reason,
+				Metadata: meta,
+			},
 			SessionID:   sessionID,
-			Decision:    decision,
-			Reason:      reason,
 			ProjectRoot: opts.ProjectRoot,
-			Metadata:    meta,
 		}, start)
 	}()
 
