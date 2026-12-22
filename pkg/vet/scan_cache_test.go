@@ -302,18 +302,12 @@ func TestHygiene_RunnerParseOnceAndTelemetry(t *testing.T) {
 }
 
 func TestHygiene_UncachedVsCachedExactParity(t *testing.T) {
-	root, _ := buildHygieneFixtureRepo(t)
-	cfg := newFullHygieneConfig()
-	runner := NewRunner(root, cfg)
-
-	uncached, err := runner.runHygieneWithCache(nil, nil)
-	if err != nil {
-		t.Fatalf("uncached runHygieneWithCache failed: %v", err)
+	root, goFileCount := buildHygieneFixtureRepo(t)
+	if goFileCount == 0 {
+		t.Fatalf("expected non-empty fixture repo")
 	}
-	cached, err := runner.runHygieneWithCache(nil, NewRepoScanCache(root))
-	if err != nil {
-		t.Fatalf("cached runHygieneWithCache failed: %v", err)
-	}
+	runner := NewRunner(root, newFullHygieneConfig())
+	uncached := assertHygieneUncachedCachedParity(t, runner, root)
 
 	requiredChecks := []string{
 		"hygiene/raw_goroutine",
@@ -334,8 +328,20 @@ func TestHygiene_UncachedVsCachedExactParity(t *testing.T) {
 			t.Errorf("fixture did not trigger expected check %q (seen: %v)", wantID, seen)
 		}
 	}
+}
 
+func assertHygieneUncachedCachedParity(t *testing.T, runner *Runner, root string) []Finding {
+	t.Helper()
+	uncached, err := runner.runHygieneWithCache(nil, nil)
+	if err != nil {
+		t.Fatalf("uncached runHygieneWithCache failed: %v", err)
+	}
+	cached, err := runner.runHygieneWithCache(nil, NewRepoScanCache(root))
+	if err != nil {
+		t.Fatalf("cached runHygieneWithCache failed: %v", err)
+	}
 	assertExactFindingParity(t, uncached, cached)
+	return uncached
 }
 
 func assertExactFindingParity(t *testing.T, want, got []Finding) {
@@ -410,17 +416,10 @@ func TestRepoScanCache_NegativeBoundary_CorruptSyntaxAndUnreadable(t *testing.T)
 	}
 
 	// 4. Runner tolerates corrupt syntax alongside valid files with exact uncached parity.
-	cfg := newFullHygieneConfig()
-	runner := NewRunner(root, cfg)
-	uncached, err := runner.runHygieneWithCache(nil, nil)
-	if err != nil {
-		t.Fatalf("uncached runner with corrupt file failed: %v", err)
+	runner := NewRunner(root, newFullHygieneConfig())
+	if findings := assertHygieneUncachedCachedParity(t, runner, root); len(findings) == 0 {
+		t.Fatalf("expected findings for valid file alongside corrupt file")
 	}
-	cached, err := runner.runHygieneWithCache(nil, NewRepoScanCache(root))
-	if err != nil {
-		t.Fatalf("cached runner with corrupt file failed: %v", err)
-	}
-	assertExactFindingParity(t, uncached, cached)
 
 	// 5. Permission-denied file (0000) fails closed in both cache and runner when non-root.
 	if os.Geteuid() != 0 {
@@ -518,9 +517,14 @@ func TestRepoScanCache_ConcurrentSingleFlightRace(t *testing.T) {
 	errCh := make(chan error, workers)
 	var wg sync.WaitGroup
 
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go runConcurrentCacheWorker(&wg, start, cache, i, f1Src, errCh)
+	for i := range workers {
+		workerID := i
+		wg.Go(func() {
+			<-start
+			if err := exerciseConcurrentCacheWorker(cache, workerID, f1Src); err != nil {
+				errCh <- err
+			}
+		})
 	}
 
 	close(start)
@@ -543,14 +547,6 @@ func TestRepoScanCache_ConcurrentSingleFlightRace(t *testing.T) {
 	}
 	if stats.FileReadMisses != 3 {
 		t.Errorf("FileReadMisses = %d, want 3", stats.FileReadMisses)
-	}
-}
-
-func runConcurrentCacheWorker(wg *sync.WaitGroup, start <-chan struct{}, cache *RepoScanCache, id int, wantF1 string, errCh chan<- error) {
-	defer wg.Done()
-	<-start
-	if err := exerciseConcurrentCacheWorker(cache, id, wantF1); err != nil {
-		errCh <- err
 	}
 }
 
