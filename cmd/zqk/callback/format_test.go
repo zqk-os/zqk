@@ -12,6 +12,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/outputtypes"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
 )
@@ -216,14 +217,14 @@ func TestProcessor_FormatLogEntry_InvalidFormat(t *testing.T) {
 
 	// Deterministically wait for async processing and file write
 	var content []byte
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if data, readErr := fileutil.ReadFile(logFile); readErr == nil && len(data) > 0 {
+	testkit.Eventually(t, 5*time.Second, 10*time.Millisecond, func() bool {
+		data, readErr := fileutil.ReadFile(logFile)
+		if readErr == nil && len(data) > 0 {
 			content = data
-			break
+			return true
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return false
+	})
 
 	if len(content) == 0 {
 		t.Fatalf("expected log file %s to have content within deadline even with invalid format", logFile)

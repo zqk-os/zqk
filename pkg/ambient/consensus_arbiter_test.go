@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/validation/qa"
 )
 
@@ -194,7 +195,10 @@ func verifyLeaseTimeoutRevocation(t *testing.T) {
 			t.Fatalf("expected state leased, got %s", lease.State)
 		}
 
-		time.Sleep(70 * time.Millisecond)
+		testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+			l, found := arbiter.GetLease("task-reap-1")
+			return found && l.State == ConsensusStateExpired
+		})
 
 		expiredLease, ok := arbiter.GetLease("task-reap-1")
 		if !ok {
@@ -264,8 +268,16 @@ func verifyContextCancellation(t *testing.T) {
 			t.Fatalf("failed to start arbiter: %v", err)
 		}
 
+		arbiter.mu.RLock()
+		doneCh := arbiter.doneCh
+		arbiter.mu.RUnlock()
+
 		cancel()
-		time.Sleep(30 * time.Millisecond)
+		select {
+		case <-doneCh:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for arbiter reaper loop to exit after cancel")
+		}
 
 		if err := arbiter.Stop(); err != nil {
 			t.Fatalf("failed to stop after cancellation: %v", err)

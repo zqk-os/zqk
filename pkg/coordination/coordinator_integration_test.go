@@ -3,6 +3,7 @@ package coordination
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -193,9 +194,29 @@ func TestCoordinator_MultiChannelRouting(t *testing.T) {
 		t.Logf("Warning: Failed to flush buffer: %v", err)
 	}
 
-	// Give storage and async routers time: callback fires when CreateAuditEventWithBuilder returns;
-	// operational events are emitted in a separate goroutine, so allow time for delivery.
-	time.Sleep(500 * time.Millisecond)
+	// Drain coordinator async routers and poll until storage reflects the audit event and subscriber1 receives operational event.
+	if err := coordinator.Drain(2 * time.Second); err != nil {
+		t.Logf("Warning: coordinator drain returned: %v", err)
+	}
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		_ = buffer.Flush()
+		subscriber1.mu.Lock()
+		gotSub1 := len(subscriber1.events) > 0
+		subscriber1.mu.Unlock()
+		res, listErr := fileStorage.List(ctx, secCtx, storageCtx, filter)
+		if listErr != nil || !gotSub1 {
+			return false
+		}
+		for _, event := range res.Objects {
+			eventType, _ := event[objects.FieldKeyEventType].(string)
+			operation, _ := event[objects.FieldKeyOperation].(string)
+			if (eventType != emptyValue && eventType == "system_config_change") ||
+				(operation != emptyValue && strings.Contains(operation, "Test operation")) {
+				return true
+			}
+		}
+		return false
+	})
 
 	result, err := fileStorage.List(ctx, secCtx, storageCtx, filter)
 	if err != nil {
@@ -303,13 +324,25 @@ func TestCoordinator_SelectiveChannelRouting(t *testing.T) {
 		t.Error("Timeout waiting for audit event callback - event may not have been created")
 	}
 
-	// Give storage a moment to write (callback fires before storage write completes)
-	time.Sleep(100 * time.Millisecond)
-
-	// Verify audit event was created (list all and check)
+	// Wait deterministically until storage persists the audit event.
 	filter := storage.ListFilter{
 		Kind: "audit_event",
 	}
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		res, listErr := fileStorage.List(ctx, secCtx, storageCtx, filter)
+		if listErr != nil {
+			return false
+		}
+		for _, event := range res.Objects {
+			eventType, _ := event[objects.FieldKeyEventType].(string)
+			operation, _ := event[objects.FieldKeyOperation].(string)
+			if (eventType != emptyValue && eventType == "system_config_change") ||
+				(operation != emptyValue && strings.Contains(operation, "Test operation")) {
+				return true
+			}
+		}
+		return false
+	})
 
 	result, err := fileStorage.List(ctx, secCtx, storageCtx, filter)
 	if err != nil {
@@ -397,15 +430,28 @@ func TestCoordinator_ErrorEvent(t *testing.T) {
 		t.Error("Timeout waiting for audit event callback - event may not have been created")
 	}
 
-	// Give storage a moment to write (callback fires before storage write completes)
-	time.Sleep(100 * time.Millisecond)
-
-	// Verify error audit event was created
+	// Wait deterministically until storage persists the error audit event.
 	secCtx := pkgctx.NewSystemSecurityContext()
 	storageCtx := pkgctx.NewStorageContext()
 	filter := storage.ListFilter{
 		Kind: "audit_event",
 	}
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		res, listErr := fileStorage.List(ctx, secCtx, storageCtx, filter)
+		if listErr != nil {
+			return false
+		}
+		for _, event := range res.Objects {
+			eventType, _ := event[objects.FieldKeyEventType].(string)
+			severity, _ := event[objects.FieldKeySeverity].(string)
+			operation, _ := event[objects.FieldKeyOperation].(string)
+			if (eventType != emptyValue && eventType == "system_config_change") &&
+				(severity == "high" || (operation != emptyValue && strings.Contains(operation, "error"))) {
+				return true
+			}
+		}
+		return false
+	})
 
 	result, err := fileStorage.List(ctx, secCtx, storageCtx, filter)
 	if err != nil {
@@ -503,7 +549,7 @@ func TestCoordinator_ConcurrentSubscribe(t *testing.T) {
 				}
 
 				subID := coordinator.Subscribe(subscriber)
-				time.Sleep(10 * time.Millisecond) // Simulate some work
+				runtime.Gosched()
 				coordinator.Unsubscribe(subID)
 			}(i)
 		})
@@ -559,8 +605,12 @@ func TestCoordinator_SubscriberFailure(t *testing.T) {
 		t.Errorf("Emit() should not fail when subscriber fails: %v", err)
 	}
 
-	// Operational events are emitted in a goroutine; allow time for delivery
-	time.Sleep(500 * time.Millisecond)
+	// Wait deterministically for async operational event delivery.
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		workingSubscriber.mu.Lock()
+		defer workingSubscriber.mu.Unlock()
+		return len(workingSubscriber.events) > 0
+	})
 
 	// Verify working subscriber still received the event
 	workingSubscriber.mu.Lock()
@@ -631,8 +681,16 @@ func TestCoordinator_MultipleSubscribersSameEventType(t *testing.T) {
 		t.Errorf("Emit() returned error: %v", err)
 	}
 
-	// Operational events are emitted in a goroutine; allow time for delivery
-	time.Sleep(500 * time.Millisecond)
+	// Wait deterministically for both subscribers to receive the operational event.
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		subscriber1.mu.Lock()
+		c1 := len(subscriber1.events)
+		subscriber1.mu.Unlock()
+		subscriber2.mu.Lock()
+		c2 := len(subscriber2.events)
+		subscriber2.mu.Unlock()
+		return c1 > 0 && c2 > 0
+	})
 
 	// Both subscribers should receive the event
 	subscriber1.mu.Lock()

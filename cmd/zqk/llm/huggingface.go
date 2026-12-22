@@ -2,12 +2,10 @@ package llm
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
 
 	hfadapter "github.com/zqk-os/zqk/pkg/adapters/huggingface"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
@@ -49,38 +47,36 @@ func runLLMInspect(cmd *cobra.Command, args []string) error {
 		return errfmt.Newf("inspect checkpoint %q", args[0]).Wrap(err)
 	}
 
-	var buf bytes.Buffer
-	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "", "table", "text":
-		fmt.Fprintf(&buf, "Target:          %s (%s)\n", info.Target, info.Source)
-		fmt.Fprintf(&buf, "Format:          %s\n", info.Format)
+	return renderLLMOutput(cmd.OutOrStdout(), format, info, func(buf *bytes.Buffer) {
+		fmt.Fprintf(buf, "Target:          %s (%s)\n", info.Target, info.Source)
+		fmt.Fprintf(buf, "Format:          %s\n", info.Format)
 		if info.ModelType != "" {
-			fmt.Fprintf(&buf, "Model Type:      %s\n", info.ModelType)
+			fmt.Fprintf(buf, "Model Type:      %s\n", info.ModelType)
 		}
 		if len(info.Architectures) > 0 {
-			fmt.Fprintf(&buf, "Architectures:   %s\n", strings.Join(info.Architectures, ", "))
+			fmt.Fprintf(buf, "Architectures:   %s\n", strings.Join(info.Architectures, ", "))
 		}
 		if info.DType != "" {
-			fmt.Fprintf(&buf, "DType:           %s\n", info.DType)
+			fmt.Fprintf(buf, "DType:           %s\n", info.DType)
 		}
 		if info.Quantization != "" {
-			fmt.Fprintf(&buf, "Quantization:    %s\n", info.Quantization)
+			fmt.Fprintf(buf, "Quantization:    %s\n", info.Quantization)
 		}
-		fmt.Fprintf(&buf, "Disk Size:       %s (%d bytes)\n", info.HumanSize, info.TotalBytes)
-		fmt.Fprintf(&buf, "Estimated VRAM:  %s\n", info.Memory.EstimatedVRAMHuman)
-		fmt.Fprintf(&buf, "Estimated RAM:   %s\n", info.Memory.EstimatedRAMHuman)
-		fmt.Fprintf(&buf, "Memory Formula:  %s\n", info.Memory.Formula)
+		fmt.Fprintf(buf, "Disk Size:       %s (%d bytes)\n", info.HumanSize, info.TotalBytes)
+		fmt.Fprintf(buf, "Estimated VRAM:  %s\n", info.Memory.EstimatedVRAMHuman)
+		fmt.Fprintf(buf, "Estimated RAM:   %s\n", info.Memory.EstimatedRAMHuman)
+		fmt.Fprintf(buf, "Memory Formula:  %s\n", info.Memory.Formula)
 		if info.Mount != nil && info.Mount.IsNetworkMount {
-			fmt.Fprintf(&buf, "Mount:           %s (network/FUSE at %s)\n", info.Mount.FSType, info.Mount.MountPoint)
+			fmt.Fprintf(buf, "Mount:           %s (network/FUSE at %s)\n", info.Mount.FSType, info.Mount.MountPoint)
 		}
 		if len(info.Warnings) > 0 {
-			fmt.Fprintf(&buf, "\nWarnings:\n")
+			fmt.Fprintf(buf, "\nWarnings:\n")
 			for _, w := range info.Warnings {
-				fmt.Fprintf(&buf, "  - %s\n", w)
+				fmt.Fprintf(buf, "  - %s\n", w)
 			}
 		}
-		fmt.Fprintf(&buf, "\nCompatible Local Runtimes:\n")
-		fmt.Fprintf(&buf, "%-26s %-10s %-6s %s\n", "RUNTIME", "STATUS", "PORT", "COMMAND / INSTALL")
+		fmt.Fprintf(buf, "\nCompatible Local Runtimes:\n")
+		fmt.Fprintf(buf, "%-26s %-10s %-6s %s\n", "RUNTIME", "STATUS", "PORT", "COMMAND / INSTALL")
 		for _, rt := range info.Runtimes {
 			st := "missing"
 			action := rt.InstallHint
@@ -91,26 +87,9 @@ func runLLMInspect(cmd *cobra.Command, args []string) error {
 			if rt.Recommended {
 				st += "*"
 			}
-			fmt.Fprintf(&buf, "%-26s %-10s %-6d %s\n", rt.Name, st, rt.DefaultPort, action)
+			fmt.Fprintf(buf, "%-26s %-10s %-6d %s\n", rt.Name, st, rt.DefaultPort, action)
 		}
-	case "json":
-		enc := json.NewEncoder(&buf)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(info); err != nil {
-			return err
-		}
-	case "yaml", "yml":
-		data, err := yaml.Marshal(info)
-		if err != nil {
-			return err
-		}
-		buf.Write(data)
-	default:
-		return errfmt.Errorf("unsupported format %q: supported formats are table, text, json, yaml", format)
-	}
-
-	_, err = cmd.OutOrStdout().Write(buf.Bytes())
-	return err
+	})
 }
 
 func runLLMServe(cmd *cobra.Command, args []string) error {
@@ -147,46 +126,30 @@ func runLLMServe(cmd *cobra.Command, args []string) error {
 		return errfmt.Newf("prepare local server for %q", args[0]).Wrap(serveErr)
 	}
 
-	var buf bytes.Buffer
-	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "", "text", "table":
-		fmt.Fprintf(&buf, "Target:            %s (%s)\n", res.Target, res.Format)
-		fmt.Fprintf(&buf, "Selected Runtime:  %s (installed=%v)\n", res.SelectedRuntime, res.Installed)
-		fmt.Fprintf(&buf, "Endpoint URL:      %s\n", res.BaseURL)
-		fmt.Fprintf(&buf, "Model ID:          %s\n", res.ModelID)
+	if err := renderLLMOutput(cmd.OutOrStdout(), format, res, func(buf *bytes.Buffer) {
+		fmt.Fprintf(buf, "Target:            %s (%s)\n", res.Target, res.Format)
+		fmt.Fprintf(buf, "Selected Runtime:  %s (installed=%v)\n", res.SelectedRuntime, res.Installed)
+		fmt.Fprintf(buf, "Endpoint URL:      %s\n", res.BaseURL)
+		fmt.Fprintf(buf, "Model ID:          %s\n", res.ModelID)
 		if res.AlreadyRunning {
-			fmt.Fprintf(&buf, "Server State:      already running\n")
+			fmt.Fprintf(buf, "Server State:      already running\n")
 		} else if res.Started {
-			fmt.Fprintf(&buf, "Server State:      started (pid=%d)\n", res.PID)
+			fmt.Fprintf(buf, "Server State:      started (pid=%d)\n", res.PID)
 		} else if res.Installed {
-			fmt.Fprintf(&buf, "Start Command:     %s\n", res.Command)
+			fmt.Fprintf(buf, "Start Command:     %s\n", res.Command)
 		} else {
-			fmt.Fprintf(&buf, "Install Runtime:   %s\n", res.InstallHint)
-			fmt.Fprintf(&buf, "Then Start With:   %s\n", res.Command)
+			fmt.Fprintf(buf, "Install Runtime:   %s\n", res.InstallHint)
+			fmt.Fprintf(buf, "Then Start With:   %s\n", res.Command)
 		}
 		if res.Registered && res.ConfigPath != "" {
-			fmt.Fprintf(&buf, "Config Updated:    %s\n", res.ConfigPath)
+			fmt.Fprintf(buf, "Config Updated:    %s\n", res.ConfigPath)
 		}
 		for _, w := range res.Warnings {
-			fmt.Fprintf(&buf, "Warning:           %s\n", w)
+			fmt.Fprintf(buf, "Warning:           %s\n", w)
 		}
-	case "json":
-		enc := json.NewEncoder(&buf)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(res); err != nil {
-			return err
-		}
-	case "yaml", "yml":
-		data, err := yaml.Marshal(res)
-		if err != nil {
-			return err
-		}
-		buf.Write(data)
-	default:
-		return errfmt.Errorf("unsupported format %q: supported formats are text, table, json, yaml", format)
+	}); err != nil {
+		return err
 	}
-
-	_, _ = cmd.OutOrStdout().Write(buf.Bytes())
 	if serveErr != nil {
 		return serveErr
 	}
@@ -203,47 +166,31 @@ func runLLMStatus(cmd *cobra.Command, args []string) error {
 			SkipBenchmark: noBenchmark,
 		})
 
-		var buf bytes.Buffer
-		switch strings.ToLower(strings.TrimSpace(format)) {
-		case "", "table", "text":
+		if err := renderLLMOutput(cmd.OutOrStdout(), format, status, func(buf *bytes.Buffer) {
 			state := "NOT LISTENING"
 			if status.Ready {
 				state = "READY"
 			} else if status.Listening {
 				state = "LISTENING (NOT READY)"
 			}
-			fmt.Fprintf(&buf, "%-16s %s\n", "STATUS:", state)
-			fmt.Fprintf(&buf, "%-16s %s\n", "PROVIDER:", status.Provider)
-			fmt.Fprintf(&buf, "%-16s %s\n", "ENDPOINT:", status.BaseURL)
+			fmt.Fprintf(buf, "%-16s %s\n", "STATUS:", state)
+			fmt.Fprintf(buf, "%-16s %s\n", "PROVIDER:", status.Provider)
+			fmt.Fprintf(buf, "%-16s %s\n", "ENDPOINT:", status.BaseURL)
 			if status.ActiveModel != "" {
-				fmt.Fprintf(&buf, "%-16s %s\n", "MODEL:", status.ActiveModel)
+				fmt.Fprintf(buf, "%-16s %s\n", "MODEL:", status.ActiveModel)
 			}
 			if len(status.ServedModels) > 0 {
-				fmt.Fprintf(&buf, "%-16s %s\n", "SERVED MODELS:", strings.Join(status.ServedModels, ", "))
+				fmt.Fprintf(buf, "%-16s %s\n", "SERVED MODELS:", strings.Join(status.ServedModels, ", "))
 			}
-			fmt.Fprintf(&buf, "%-16s %dms\n", "LATENCY:", status.LatencyMs)
-			fmt.Fprintf(&buf, "%-16s %.2f tok/s\n", "SPEED:", status.TokensPerSec)
-			fmt.Fprintf(&buf, "%-16s %s\n", "BREAKER STATE:", status.BreakerState)
+			fmt.Fprintf(buf, "%-16s %dms\n", "LATENCY:", status.LatencyMs)
+			fmt.Fprintf(buf, "%-16s %.2f tok/s\n", "SPEED:", status.TokensPerSec)
+			fmt.Fprintf(buf, "%-16s %s\n", "BREAKER STATE:", status.BreakerState)
 			if status.Message != "" {
-				fmt.Fprintf(&buf, "%-16s %s\n", "MESSAGE:", status.Message)
+				fmt.Fprintf(buf, "%-16s %s\n", "MESSAGE:", status.Message)
 			}
-		case "json":
-			enc := json.NewEncoder(&buf)
-			enc.SetIndent("", "  ")
-			if err := enc.Encode(status); err != nil {
-				return err
-			}
-		case "yaml", "yml":
-			data, err := yaml.Marshal(status)
-			if err != nil {
-				return err
-			}
-			buf.Write(data)
-		default:
-			return errfmt.Errorf("unsupported format %q: supported formats are table, text, json, yaml", format)
+		}); err != nil {
+			return err
 		}
-
-		_, _ = cmd.OutOrStdout().Write(buf.Bytes())
 		if !status.Ready {
 			if status.Error != "" {
 				return errfmt.Errorf("%s", status.Error)

@@ -3,6 +3,7 @@ package goroutinelabels
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -32,15 +33,25 @@ func TestPool_StopUnblocksBlockedSubmitWithoutDeadlock(t *testing.T) {
 	<-workerBusy
 
 	// Launch a second Submit that will block holding submitMu.RLock() waiting on p.work <- w.
+	submitting := make(chan struct{})
 	submitErrCh := make(chan error, 1)
 	StartNamedGoroutine("goroutinelabels-test", "blocked-submit", func() {
+		close(submitting)
 		submitErrCh <- pool.Submit(context.Background(), func(ctx context.Context) error {
 			return nil
 		})
 	})
 
-	// Give the blocked Submit goroutine a moment to enter the select holding submitMu.RLock().
-	time.Sleep(25 * time.Millisecond)
+	// Wait deterministically until the blocked Submit holds submitMu.RLock().
+	<-submitting
+	lockDeadline := time.Now().Add(3 * time.Second)
+	for pool.submitMu.TryLock() {
+		pool.submitMu.Unlock()
+		if time.Now().After(lockDeadline) {
+			t.Fatal("timed out waiting for blocked Submit to acquire submitMu.RLock")
+		}
+		runtime.Gosched()
+	}
 
 	// Call Stop() in a goroutine; Stop() MUST cancel runCtx before acquiring submitMu.Lock(),
 	// otherwise blocked Submit never releases submitMu.RLock() and Stop() deadlocks forever.

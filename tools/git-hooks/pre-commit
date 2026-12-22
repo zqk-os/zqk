@@ -64,11 +64,25 @@ fi
 
 # 0b. Upstream Base-Synchronization Gate (POL-WORKFLOW-003)
 # Any integration/feature branch MUST be rooted on the latest tip of origin/main.
+# Exception: an active merge commit whose MERGE_HEAD already incorporates origin/main
+# is the exact operation bringing the branch into sync and must be allowed.
 if [ "$CURRENT_BRANCH" != "main" ] && [ "$CURRENT_BRANCH" != "master" ]; then
 	if git rev-parse --verify origin/main >/dev/null 2>&1; then
 		BEHIND_COUNT="$(git rev-list --count HEAD..origin/main 2>/dev/null || echo "0")"
 		if [ "$BEHIND_COUNT" -gt 0 ]; then
-			if [ "${ZQK_ALLOW_STALE_BASE}" != "1" ]; then
+			MERGE_INCORPORATES_ORIGIN_MAIN=0
+			MERGE_HEAD_FILE="$(git rev-parse --git-path MERGE_HEAD 2>/dev/null || true)"
+			if [ -n "$MERGE_HEAD_FILE" ] && [ -f "$MERGE_HEAD_FILE" ]; then
+				while IFS= read -r MERGE_PARENT || [ -n "$MERGE_PARENT" ]; do
+					if [ -n "$MERGE_PARENT" ] && git merge-base --is-ancestor origin/main "$MERGE_PARENT" >/dev/null 2>&1; then
+						MERGE_INCORPORATES_ORIGIN_MAIN=1
+						break
+					fi
+				done < "$MERGE_HEAD_FILE"
+			fi
+			if [ "$MERGE_INCORPORATES_ORIGIN_MAIN" -eq 1 ]; then
+				echo "ℹ️  [ZQK PRE-COMMIT] Allowing merge commit on '$CURRENT_BRANCH': MERGE_HEAD already incorporates origin/main (POL-WORKFLOW-003)." >&2
+			elif [ "${ZQK_ALLOW_STALE_BASE}" != "1" ]; then
 				echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
 				echo "❌ [ZQK PRE-COMMIT] FAIL-CLOSED UPSTREAM SYNC VIOLATION (POL-WORKFLOW-003)" >&2
 				echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
