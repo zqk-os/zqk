@@ -76,7 +76,7 @@ func moduleRootFromGoEnvGit(t *testing.T) string {
 	t.Helper()
 	mod := moduleRootFromGoEnvGitOrEmpty(t)
 	if mod == "" {
-		t.Skip("no module root (GOMOD empty or not in module context)")
+		t.Fatalf("no module root (GOMOD empty or not in module context)")
 	}
 	return mod
 }
@@ -152,6 +152,6 @@ func ensureObjectSpecsForGitIntegrationTest(t *testing.T, testRoot string) {
 	layoutGitIntegrationTestRoot(t, testRoot)
 	mod := moduleRootFromGoEnvGit(t)
 	if err := copyObjectSpecYAMLFilesToTestRootGit(testRoot, mod); err != nil {
-		t.Skipf("copy object specs (run from module checkout): %v", err)
+		t.Fatalf("copy object specs (run from module checkout): %v", err)
 	}
 }

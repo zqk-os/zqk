@@ -17,7 +17,7 @@ import (
 func TestConvertCEFPrompts_All25Enzymes(t *testing.T) {
 	cefSrcDir := filepath.Join("..", "..", "docs", "quality", "codebase_evaluation")
 	if _, err := fileutil.Stat(cefSrcDir); err != nil {
-		t.Skipf("CEF source directory not found at %s: %v", cefSrcDir, err)
+		t.Fatalf("CEF source directory not found at %s: %v", cefSrcDir, err)
 	}
 
 	tmpDir := t.TempDir()
@@ -49,7 +49,7 @@ func TestConvertCEFPrompts_All25Enzymes(t *testing.T) {
 func TestBuildCanonicalCEFPack_4WaveDAGAndSeal(t *testing.T) {
 	cefSrcDir := filepath.Join("..", "..", "docs", "quality", "codebase_evaluation")
 	if _, err := fileutil.Stat(cefSrcDir); err != nil {
-		t.Skipf("CEF source directory not found at %s: %v", cefSrcDir, err)
+		t.Fatalf("CEF source directory not found at %s: %v", cefSrcDir, err)
 	}
 
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -136,7 +136,7 @@ func TestBuildCanonicalCEFPack_4WaveDAGAndSeal(t *testing.T) {
 func TestEnsureCanonicalCEFPackCommitted(t *testing.T) {
 	cefSrcDir := filepath.Join("..", "..", "docs", "quality", "codebase_evaluation")
 	if _, err := fileutil.Stat(cefSrcDir); err != nil {
-		t.Skipf("CEF source directory not found: %v", err)
+		t.Fatalf("CEF source directory not found: %v", err)
 	}
 
 	destPackDir := filepath.Join("..", "..", "packs", "code-eval")

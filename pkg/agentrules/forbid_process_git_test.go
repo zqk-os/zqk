@@ -1,44 +1,26 @@
 package agentrules
 
 import (
-	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
-	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-func TestForbidGitCleanProcess_blocksStashUntracked(t *testing.T) {
-	t.Parallel()
+func setupPreCommitTestRepo(t *testing.T, branch string) (string, string) {
+	t.Helper()
 	root := repoRoot(t)
-	script := filepath.Join(root, "scripts", "forbid-git-clean-process.sh")
-	if _, err := fileutil.Stat(script); err != nil {
-		t.Skip("scripts/forbid-git-clean-process.sh absent (studio script)")
+	hookSrc := filepath.Join(root, "tools", "git-hooks", "pre-commit")
+	hookBytes, err := fileutil.ReadFile(hookSrc)
+	if err != nil {
+		t.Fatalf("read %s: %v", hookSrc, err)
 	}
 
-	cmd := execwrap.Command("sh", script, "stash", "-u")
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "ZQK_ALLOW_PROCESS_GIT_CLEAN=")
-	if out, err := cmd.CombinedOutput(); err == nil {
-		t.Fatalf("stash -u should be blocked, got exit 0\n%s", out)
-	} else if cmd.ProcessState.ExitCode() != 2 {
-		t.Fatalf("stash -u exit = %d want 2\n%s", cmd.ProcessState.ExitCode(), out)
-	}
-
-	ok := execwrap.Command("sh", script, "status")
-	ok.Dir = root
-	if out, err := ok.CombinedOutput(); err != nil {
-		t.Fatalf("status should pass: %v\n%s", err, out)
-	}
-}
-
-func TestScanStashForProcessCAS_emptyStashExitsZero(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
-	run := func(args ...string) {
+	runGit := func(args ...string) {
 		t.Helper()
 		cmd := testkit.ManagedCommand(t, t.Context(), "git", args...) //nolint:gosec
 		cmd.Dir = dir
@@ -46,23 +28,70 @@ func TestScanStashForProcessCAS_emptyStashExitsZero(t *testing.T) {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
-	run("init")
-	run("config", "user.email", "gate@test")
-	run("config", "user.name", "gate")
-	if err := fileutil.WriteFile(filepath.Join(dir, "README"), []byte("x\n"), paths.FilePerm644); err != nil {
-		t.Fatal(err)
-	}
-	run("add", "README")
-	run("commit", "-m", "base")
+	runGit("init")
+	runGit("config", "user.email", "gate@test")
+	runGit("config", "user.name", "gate")
+	runGit("checkout", "-b", branch)
 
-	root := repoRoot(t)
-	scanScript := filepath.Join(root, "scripts", "scan-stash-for-process-cas.sh")
-	if _, err := fileutil.Stat(scanScript); err != nil {
-		t.Skip("scripts/scan-stash-for-process-cas.sh absent (studio script)")
+	if err := fileutil.EnsureDir(filepath.Join(dir, "bin")); err != nil {
+		t.Fatalf("mkdir bin: %v", err)
 	}
-	cmd := execwrap.Command("sh", scanScript) //nolint:gosec
+	stubBin := filepath.Join(dir, "bin", "zqk")
+	if err := fileutil.WriteFile(stubBin, []byte("#!/bin/sh\nexit 0\n"), paths.FilePerm755); err != nil {
+		t.Fatalf("write stub zqk: %v", err)
+	}
+	if err := fileutil.EnsureDir(filepath.Join(dir, paths.ProjectDataDir)); err != nil {
+		t.Fatalf("mkdir .zqk: %v", err)
+	}
+	hookDst := filepath.Join(dir, "pre-commit.sh")
+	if err := fileutil.WriteFile(hookDst, hookBytes, paths.FilePerm755); err != nil {
+		t.Fatalf("write hook copy: %v", err)
+	}
+	if err := fileutil.WriteFile(filepath.Join(dir, "README"), []byte("x\n"), paths.FilePerm644); err != nil {
+		t.Fatalf("write README: %v", err)
+	}
+	runGit("add", "README")
+	runGit("commit", "-m", "base")
+	return dir, hookDst
+}
+
+func TestForbidGitCleanProcess_blocksStashUntracked(t *testing.T) {
+	t.Parallel()
+	dir, hookDst := setupPreCommitTestRepo(t, "feature/cas-membrane-test")
+
+	// Tampered CAS object (64-hex filename whose content hash does not match) must be blocked fail-closed.
+	tamperedRel := filepath.Join(paths.ProcessDir, "backlog_items", strings.Repeat("a", 64)+".yaml")
+	tamperedPath := filepath.Join(dir, tamperedRel)
+	if err := fileutil.EnsureDir(filepath.Dir(tamperedPath)); err != nil {
+		t.Fatalf("mkdir process dir: %v", err)
+	}
+	if err := fileutil.WriteFile(tamperedPath, []byte("id: BLI-TEST\nstatus: originated\n"), paths.FilePerm644); err != nil {
+		t.Fatalf("write tampered CAS file: %v", err)
+	}
+	addCmd := testkit.ManagedCommand(t, t.Context(), "git", "add", tamperedRel) //nolint:gosec
+	addCmd.Dir = dir
+	if out, err := addCmd.CombinedOutput(); err != nil {
+		t.Fatalf("git add tampered CAS file: %v\n%s", err, out)
+	}
+
+	cmd := testkit.ManagedCommand(t, t.Context(), "sh", hookDst) //nolint:gosec
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("tampered CAS file should be blocked by pre-commit hook, got exit 0\n%s", out)
+	}
+	if !strings.Contains(string(out), "CAS Membrane Violation") {
+		t.Fatalf("expected CAS Membrane Violation diagnostic, got:\n%s", out)
+	}
+}
+
+func TestScanStashForProcessCAS_emptyStashExitsZero(t *testing.T) {
+	t.Parallel()
+	dir, hookDst := setupPreCommitTestRepo(t, "feature/empty-stash-test")
+
+	cmd := testkit.ManagedCommand(t, t.Context(), "sh", hookDst) //nolint:gosec
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("empty stash should exit 0: %v\n%s", err, out)
+		t.Fatalf("clean staged repo on topic branch should exit 0: %v\n%s", err, out)
 	}
 }
