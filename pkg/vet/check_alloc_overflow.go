@@ -2,7 +2,6 @@ package vet
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"path/filepath"
 	"strings"
@@ -20,6 +19,10 @@ const (
 // Computing slice/map allocation lengths or capacities with runtime arithmetic
 // can overflow int and trigger CodeQL go/allocation-size-overflow alerts.
 func CheckAllocSizeOverflow(projectRoot string, files []string, cfg *GatesConfig) ([]Finding, error) {
+	return checkAllocSizeOverflowWithCache(projectRoot, files, cfg, nil)
+}
+
+func checkAllocSizeOverflowWithCache(projectRoot string, files []string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
 	if cfg == nil {
 		cfg = DefaultConfig()
 	}
@@ -27,7 +30,7 @@ func CheckAllocSizeOverflow(projectRoot string, files []string, cfg *GatesConfig
 
 	if len(files) == 0 {
 		var err error
-		files, err = collectGoFiles(projectRoot, cfg.Hygiene.GoScanDirs)
+		files, err = cachedCollectGoFiles(projectRoot, cfg.Hygiene.GoScanDirs, cache)
 		if err != nil {
 			return nil, err
 		}
@@ -35,7 +38,6 @@ func CheckAllocSizeOverflow(projectRoot string, files []string, cfg *GatesConfig
 
 	exemptions := cfg.Hygiene.Exemptions
 	allocExemptions := cfg.Hygiene.AllocSizeOverflowExemptions
-	fset := token.NewFileSet()
 
 	for _, rel := range files {
 		rel = filepath.ToSlash(rel)
@@ -48,12 +50,7 @@ func CheckAllocSizeOverflow(projectRoot string, files []string, cfg *GatesConfig
 			continue
 		}
 
-		abs := rel
-		if !filepath.IsAbs(rel) {
-			abs = filepath.Join(projectRoot, rel)
-		}
-
-		src, err := fileutil.ReadFile(abs)
+		src, err := cachedReadFile(projectRoot, rel, cache)
 		if err != nil {
 			if fileutil.IsNotExist(err) {
 				continue
@@ -65,7 +62,7 @@ func CheckAllocSizeOverflow(projectRoot string, files []string, cfg *GatesConfig
 			continue
 		}
 
-		node, err := parser.ParseFile(fset, rel, src, 0)
+		fset, node, _, err := cachedParseGoFile(projectRoot, rel, 0, cache)
 		if err != nil {
 			continue
 		}

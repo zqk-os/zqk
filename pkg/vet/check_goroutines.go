@@ -2,8 +2,6 @@ package vet
 
 import (
 	"go/ast"
-	"go/parser"
-	"go/token"
 	"path/filepath"
 	"strings"
 
@@ -15,6 +13,10 @@ import (
 // in production code must be managed via pkg/goroutinelabels (or goroutinelabels.Pool)
 // to ensure traceability, panic handling, cancellation, and metrics.
 func CheckRawGoroutines(projectRoot string, files []string, cfg *GatesConfig) ([]Finding, error) {
+	return checkRawGoroutinesWithCache(projectRoot, files, cfg, nil)
+}
+
+func checkRawGoroutinesWithCache(projectRoot string, files []string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
 	if cfg == nil {
 		cfg = DefaultConfig()
 	}
@@ -22,7 +24,7 @@ func CheckRawGoroutines(projectRoot string, files []string, cfg *GatesConfig) ([
 
 	if len(files) == 0 {
 		var err error
-		files, err = collectGoFiles(projectRoot, cfg.Hygiene.GoScanDirs)
+		files, err = cachedCollectGoFiles(projectRoot, cfg.Hygiene.GoScanDirs, cache)
 		if err != nil {
 			return nil, err
 		}
@@ -32,8 +34,6 @@ func CheckRawGoroutines(projectRoot string, files []string, cfg *GatesConfig) ([
 	if len(exemptions) == 0 {
 		exemptions = []string{"*_test.go", "vendor/*", "pkg/goroutinelabels/*", "*/testdata/*"}
 	}
-
-	fset := token.NewFileSet()
 
 	for _, rel := range files {
 		rel = filepath.ToSlash(rel)
@@ -46,12 +46,7 @@ func CheckRawGoroutines(projectRoot string, files []string, cfg *GatesConfig) ([
 			continue
 		}
 
-		abs := rel
-		if !filepath.IsAbs(rel) {
-			abs = filepath.Join(projectRoot, rel)
-		}
-
-		src, err := fileutil.ReadFile(abs)
+		src, err := cachedReadFile(projectRoot, rel, cache)
 		if err != nil {
 			if fileutil.IsNotExist(err) {
 				continue
@@ -63,7 +58,7 @@ func CheckRawGoroutines(projectRoot string, files []string, cfg *GatesConfig) ([
 			continue
 		}
 
-		node, err := parser.ParseFile(fset, rel, src, 0)
+		fset, node, _, err := cachedParseGoFile(projectRoot, rel, 0, cache)
 		if err != nil {
 			// Skip files that fail parsing (e.g. invalid syntax during draft editing)
 			continue

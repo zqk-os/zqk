@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"io/fs"
 	"path/filepath"
@@ -23,6 +22,10 @@ import (
 //  2. Command constructors in cmd/zqk/ follow the established builder pattern (using bldr_cli_cmd_v1 or clipkg.ApplyBuilder)
 //     rather than constructing ad-hoc &cobra.Command structs directly for specced or un-baselined commands.
 func CheckCLIBuilders(projectRoot string, cfg *GatesConfig, rootCmd any) ([]Finding, error) {
+	return checkCLIBuildersWithCache(projectRoot, cfg, rootCmd, nil)
+}
+
+func checkCLIBuildersWithCache(projectRoot string, cfg *GatesConfig, rootCmd any, cache *RepoScanCache) ([]Finding, error) {
 	var findings []Finding
 
 	specsDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.CLISpecsDir)
@@ -30,8 +33,36 @@ func CheckCLIBuilders(projectRoot string, cfg *GatesConfig, rootCmd any) ([]Find
 	baselinePath := filepath.Join(projectRoot, paths.ProjectDataDir, "cli", "command_spec_coverage_baseline.json")
 
 	// Index existing builders in pkg/cli/bldr_cli_cmd_v1
+	knownBuilders, err := indexGeneratedCLIBuilders(projectRoot, buildersDir, cache)
+	if err != nil {
+		return nil, err
+	}
+
+	// 1. Check spec -> builder existence
+	speccedCommands, specFindings, err := auditCLISpecBuilders(projectRoot, specsDir, knownBuilders)
+	if err != nil {
+		return nil, err
+	}
+	findings = append(findings, specFindings...)
+
+	// 2. Identify new un-baselined commands via live Cobra root if available
+	newCommandsMap, err := collectNewUnbaselinedCommands(rootCmd, specsDir, baselinePath)
+	if err != nil {
+		return nil, err
+	}
+
+	// 3. Check cmd/zqk/ command constructors for specced or un-baselined commands
+	cmdFindings, err := auditCLIBuilderConstructors(projectRoot, speccedCommands, newCommandsMap, cache)
+	if err != nil {
+		return nil, err
+	}
+	findings = append(findings, cmdFindings...)
+
+	return findings, nil
+}
+
+func indexGeneratedCLIBuilders(projectRoot, buildersDir string, cache *RepoScanCache) (map[string]bool, error) {
 	knownBuilders := make(map[string]bool)
-	fset := token.NewFileSet()
 	if fi, err := fileutil.Stat(buildersDir); err == nil && fi.IsDir() {
 		if walkErr := filepath.WalkDir(buildersDir, func(path string, d fileutil.DirEntry, walkErr error) error {
 			if walkErr != nil {
@@ -40,11 +71,10 @@ func CheckCLIBuilders(projectRoot string, cfg *GatesConfig, rootCmd any) ([]Find
 			if d.IsDir() || !strings.HasSuffix(path, ".go") {
 				return nil
 			}
-			src, err := fileutil.ReadFile(path)
-			if err != nil {
+			if _, err := cachedReadFile(projectRoot, path, cache); err != nil {
 				return fmt.Errorf("read builder %s: %w", path, err)
 			}
-			fullNode, err := parser.ParseFile(fset, path, src, 0)
+			_, fullNode, _, err := cachedParseGoFile(projectRoot, path, 0, cache)
 			if err != nil {
 				return fmt.Errorf("parse builder %s: %w", path, err)
 			}
@@ -58,20 +88,21 @@ func CheckCLIBuilders(projectRoot string, cfg *GatesConfig, rootCmd any) ([]Find
 			return nil, fmt.Errorf("index generated builders in %s: %w", buildersDir, walkErr)
 		}
 	}
+	return knownBuilders, nil
+}
 
-	// 1. Check spec -> builder existence
+func auditCLISpecBuilders(projectRoot, specsDir string, knownBuilders map[string]bool) (map[string]bool, []Finding, error) {
 	speccedCommands := make(map[string]bool)
+	var findings []Finding
 	if fi, err := fileutil.Stat(specsDir); err == nil && fi.IsDir() {
 		if walkErr := filepath.WalkDir(specsDir, func(path string, d fileutil.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
 			if d.IsDir() {
-				if d != nil && d.IsDir() {
-					name := d.Name()
-					if name == "_schemas" || name == "schemas" || strings.HasPrefix(name, ".") {
-						return filepath.SkipDir
-					}
+				name := d.Name()
+				if name == "_schemas" || name == "schemas" || strings.HasPrefix(name, ".") {
+					return filepath.SkipDir
 				}
 				return nil
 			}
@@ -79,13 +110,14 @@ func CheckCLIBuilders(projectRoot string, cfg *GatesConfig, rootCmd any) ([]Find
 			if ext != ".yaml" && ext != ".yml" {
 				return nil
 			}
-
-			// scheduler/convergence/*.yaml are sub-spec fragments for convergence_command.yaml
 			if strings.Contains(path, "/scheduler/convergence/") || strings.Contains(path, "\\scheduler\\convergence\\") {
 				return nil
 			}
 
-			relToSpecs, _ := filepath.Rel(specsDir, path)
+			relToSpecs, relErr := filepath.Rel(specsDir, path)
+			if relErr != nil {
+				relToSpecs = path
+			}
 			baseName := strings.TrimSuffix(relToSpecs, ext)
 			baseName = strings.TrimSuffix(baseName, "_command")
 			baseName = strings.ReplaceAll(baseName, string(filepath.Separator), "_")
@@ -97,7 +129,10 @@ func CheckCLIBuilders(projectRoot string, cfg *GatesConfig, rootCmd any) ([]Find
 
 			expectedBuilderName := strings.ToLower(fmt.Sprintf("New%sCommandBuilder", toCamelCase(baseName)))
 			if !knownBuilders[expectedBuilderName] {
-				relSpec, _ := filepath.Rel(projectRoot, path)
+				relSpec, specRelErr := filepath.Rel(projectRoot, path)
+				if specRelErr != nil {
+					relSpec = path
+				}
 				findings = append(findings, Finding{
 					CheckID:  "cli/missing_builder",
 					Suite:    "hygiene",
@@ -108,33 +143,38 @@ func CheckCLIBuilders(projectRoot string, cfg *GatesConfig, rootCmd any) ([]Find
 			}
 			return nil
 		}); walkErr != nil {
-			return nil, fmt.Errorf("index command specs in %s: %w", specsDir, walkErr)
+			return nil, nil, fmt.Errorf("index command specs in %s: %w", specsDir, walkErr)
 		}
 	}
+	return speccedCommands, findings, nil
+}
 
-	// 2. Identify new un-baselined commands via live Cobra root if available
+func collectNewUnbaselinedCommands(rootCmd any, specsDir, baselinePath string) (map[string]bool, error) {
 	newCommandsMap := make(map[string]bool)
-	if cmd, ok := rootCmd.(*cobra.Command); ok && cmd != nil {
-		coverage, err := clipkg.AnalyzeCommandSpecCoverage(cmd, specsDir)
-		if err != nil {
-			return nil, fmt.Errorf("analyze command spec coverage: %w", err)
-		}
-		{
-			baseline, err := clipkg.LoadCommandSpecCoverageBaseline(baselinePath)
-			switch {
-			case err == nil:
-				coverage = clipkg.ApplyCommandSpecCoverageBaseline(coverage, baseline, baselinePath)
-			case !errors.Is(err, fs.ErrNotExist):
-				return nil, fmt.Errorf("load command spec coverage baseline %s: %w", baselinePath, err)
-			}
-			for _, missingCmd := range coverage.NewCommandsWithoutSpecs {
-				newCommandsMap[missingCmd] = true
-				newCommandsMap[canonicalCommandIDString(missingCmd)] = true
-			}
-		}
+	cmd, ok := rootCmd.(*cobra.Command)
+	if !ok || cmd == nil {
+		return newCommandsMap, nil
 	}
+	coverage, err := clipkg.AnalyzeCommandSpecCoverage(cmd, specsDir)
+	if err != nil {
+		return nil, fmt.Errorf("analyze command spec coverage: %w", err)
+	}
+	baseline, err := clipkg.LoadCommandSpecCoverageBaseline(baselinePath)
+	switch {
+	case err == nil:
+		coverage = clipkg.ApplyCommandSpecCoverageBaseline(coverage, baseline, baselinePath)
+	case !errors.Is(err, fs.ErrNotExist):
+		return nil, fmt.Errorf("load command spec coverage baseline %s: %w", baselinePath, err)
+	}
+	for _, missingCmd := range coverage.NewCommandsWithoutSpecs {
+		newCommandsMap[missingCmd] = true
+		newCommandsMap[canonicalCommandIDString(missingCmd)] = true
+	}
+	return newCommandsMap, nil
+}
 
-	// 3. Check cmd/zqk/ command constructors for specced or un-baselined commands
+func auditCLIBuilderConstructors(projectRoot string, speccedCommands, newCommandsMap map[string]bool, cache *RepoScanCache) ([]Finding, error) {
+	var findings []Finding
 	cmdDir := filepath.Join(projectRoot, "cmd", "zqk")
 	if fi, err := fileutil.Stat(cmdDir); err != nil || !fi.IsDir() {
 		logging.LogSwallowedError(err)
@@ -155,7 +195,7 @@ func CheckCLIBuilders(projectRoot string, cfg *GatesConfig, rootCmd any) ([]Find
 			return nil
 		}
 
-		src, err := fileutil.ReadFile(path)
+		src, err := cachedReadFile(projectRoot, path, cache)
 		if err != nil {
 			return fmt.Errorf("read command source %s: %w", path, err)
 		}
@@ -163,21 +203,20 @@ func CheckCLIBuilders(projectRoot string, cfg *GatesConfig, rootCmd any) ([]Find
 			return nil
 		}
 
-		fileNode, err := parser.ParseFile(fset, path, src, parser.ParseComments)
+		fset, fileNode, _, err := cachedParseGoFile(projectRoot, path, 0, cache)
 		if err != nil {
 			return fmt.Errorf("parse command source %s: %w", path, err)
 		}
 
-		relFile, _ := filepath.Rel(projectRoot, path)
+		relFile, relErr := filepath.Rel(projectRoot, path)
+		if relErr != nil {
+			relFile = path
+		}
 		subpkg := extractSubpackage(cmdDir, path)
 
 		for _, decl := range fileNode.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Name == nil || fn.Body == nil {
-				continue
-			}
-
-			if !isCommandConstructorName(fn.Name.Name) {
+			if !ok || fn.Name == nil || fn.Body == nil || !isCommandConstructorName(fn.Name.Name) {
 				continue
 			}
 
@@ -203,7 +242,6 @@ func CheckCLIBuilders(projectRoot string, cfg *GatesConfig, rootCmd any) ([]Find
 			}
 			shortID := canonicalCommandIDString(primaryCmd)
 
-			// Only enforce builder pattern on specced commands or new un-baselined commands
 			isSpecced := speccedCommands[canonID] || (subpkg == "" && speccedCommands[shortID])
 			isNewDrift := newCommandsMap[fullCmdPath] || newCommandsMap[primaryCmd] || newCommandsMap[canonID] || newCommandsMap[shortID]
 

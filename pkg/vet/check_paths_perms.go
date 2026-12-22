@@ -2,26 +2,25 @@ package vet
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
-	"path/filepath"
 	"strconv"
 	"strings"
-
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // CheckPathsAndPerms scans Go source files for hardcoded paths and magic permission numbers.
 func CheckPathsAndPerms(root string, cfg *GatesConfig) ([]Finding, error) {
+	return checkPathsAndPermsWithCache(root, cfg, nil)
+}
+
+func checkPathsAndPermsWithCache(root string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
 	if cfg == nil {
 		cfg = DefaultConfig()
 	}
-	files, err := collectGoFiles(root, cfg.Hygiene.GoScanDirs)
+	files, err := cachedCollectGoFiles(root, cfg.Hygiene.GoScanDirs, cache)
 	if err != nil {
 		return nil, err
 	}
 
-	fset := token.NewFileSet()
 	forbiddenList := cfg.Hygiene.ForbiddenPathLiterals
 	if len(forbiddenList) == 0 {
 		forbiddenList = []string{".zqk", ".zqk/"}
@@ -33,13 +32,12 @@ func CheckPathsAndPerms(root string, cfg *GatesConfig) ([]Finding, error) {
 			continue
 		}
 
-		abs := filepath.Join(root, rel)
-		src, err := fileutil.ReadFile(abs)
+		src, err := cachedReadFile(root, rel, cache)
 		if err != nil || isGeneratedCode(src) {
 			continue
 		}
 
-		node, err := parser.ParseFile(fset, rel, src, parser.ParseComments)
+		fset, node, _, err := cachedParseGoFile(root, rel, 0, cache)
 		if err != nil {
 			continue
 		}

@@ -3,7 +3,6 @@ package vet
 import (
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"path/filepath"
 	"strings"
@@ -17,6 +16,10 @@ import (
 // named constants for buffer initial and max capacities to prevent subtle allocation
 // failures and guarantee maintainable operational bounds.
 func CheckMagicBuffers(projectRoot string, files []string, cfg *GatesConfig) ([]Finding, error) {
+	return checkMagicBuffersWithCache(projectRoot, files, cfg, nil)
+}
+
+func checkMagicBuffersWithCache(projectRoot string, files []string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
 	if cfg == nil {
 		cfg = DefaultConfig()
 	}
@@ -24,14 +27,13 @@ func CheckMagicBuffers(projectRoot string, files []string, cfg *GatesConfig) ([]
 
 	if len(files) == 0 {
 		var err error
-		files, err = collectGoFiles(projectRoot, cfg.Hygiene.GoScanDirs)
+		files, err = cachedCollectGoFiles(projectRoot, cfg.Hygiene.GoScanDirs, cache)
 		if err != nil {
 			return nil, err
 		}
 	}
 
 	exemptions := cfg.Hygiene.Exemptions
-	fset := token.NewFileSet()
 
 	for _, rel := range files {
 		rel = filepath.ToSlash(rel)
@@ -43,12 +45,7 @@ func CheckMagicBuffers(projectRoot string, files []string, cfg *GatesConfig) ([]
 			continue
 		}
 
-		abs := rel
-		if !filepath.IsAbs(rel) {
-			abs = filepath.Join(projectRoot, rel)
-		}
-
-		src, err := fileutil.ReadFile(abs)
+		src, err := cachedReadFile(projectRoot, rel, cache)
 		if err != nil {
 			if fileutil.IsNotExist(err) {
 				continue
@@ -60,7 +57,7 @@ func CheckMagicBuffers(projectRoot string, files []string, cfg *GatesConfig) ([]
 			continue
 		}
 
-		node, err := parser.ParseFile(fset, rel, src, 0)
+		fset, node, _, err := cachedParseGoFile(projectRoot, rel, 0, cache)
 		if err != nil {
 			continue
 		}

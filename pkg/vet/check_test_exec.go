@@ -3,7 +3,6 @@ package vet
 import (
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"path/filepath"
 	"strings"
@@ -15,71 +14,59 @@ import (
 
 const msgUnmanagedTestSubprocess = "unmanaged %s.%s invocation in test file; prefer testkit.ManagedCommand to guarantee process group isolation and cleanup"
 
-// walkTestFileCallExprs traverses test files in the configured scan dirs and passes each CallExpr to visitor.
-func walkTestFileCallExprs(root string, cfg *GatesConfig, visitor func(fset *token.FileSet, rel string, call *ast.CallExpr, ident *ast.Ident, sel *ast.SelectorExpr) []Finding) ([]Finding, error) {
+// walkTestFileCallExprsWithCache traverses test files in the configured scan dirs and passes each CallExpr to visitor.
+func walkTestFileCallExprsWithCache(root string, cfg *GatesConfig, cache *RepoScanCache, visitor func(fset *token.FileSet, rel string, call *ast.CallExpr, ident *ast.Ident, sel *ast.SelectorExpr) []Finding) ([]Finding, error) {
 	var findings []Finding
-	fset := token.NewFileSet()
 
 	dirs := []string{"pkg", "cmd"}
 	if cfg != nil && len(cfg.Hygiene.GoScanDirs) > 0 {
 		dirs = cfg.Hygiene.GoScanDirs
 	}
 
-	for _, dir := range dirs {
-		absDir := filepath.Join(root, dir)
-		if _, err := fileutil.Stat(absDir); err != nil {
+	files, err := cachedCollectGoFiles(root, dirs, cache)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, rel := range files {
+		rel = filepath.ToSlash(rel)
+		if !strings.HasSuffix(rel, "_test.go") {
+			continue
+		}
+		absPath := filepath.Join(root, filepath.FromSlash(rel))
+		if appledouble.SkipPathInTreeWalk(absPath) {
+			continue
+		}
+		info, statErr := fileutil.Lstat(absPath)
+		if statErr != nil || info == nil || !info.Mode().IsRegular() {
+			logging.LogSwallowedError(statErr)
 			continue
 		}
 
-		err := filepath.Walk(absDir, func(path string, info fileutil.FileInfo, walkErr error) error {
-			if walkErr != nil || info == nil || !info.Mode().IsRegular() || appledouble.SkipPathInTreeWalk(path) {
-				logging.LogSwallowedError(walkErr)
-				return nil
-			}
-			if !strings.HasSuffix(info.Name(), "_test.go") {
-				return nil
-			}
-
-			rel, err := filepath.Rel(root, path)
-			if err != nil {
-				rel = path
-			}
-			src, readErr := fileutil.ReadFile(path)
-			if readErr != nil {
-				logging.LogSwallowedError(readErr)
-				return nil
-			}
-
-			node, parseErr := parser.ParseFile(fset, rel, src, parser.ParseComments)
-			if parseErr != nil {
-				logging.LogSwallowedError(parseErr)
-				return nil
-			}
-
-			ast.Inspect(node, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok {
-					return true
-				}
-				ident, ok := sel.X.(*ast.Ident)
-				if !ok {
-					return true
-				}
-				if items := visitor(fset, rel, call, ident, sel); len(items) > 0 {
-					findings = append(findings, items...)
-				}
-				return true
-			})
-
-			return nil
-		})
-		if err != nil {
-			return nil, err
+		fset, node, _, parseErr := cachedParseGoFile(root, rel, 0, cache)
+		if parseErr != nil {
+			logging.LogSwallowedError(parseErr)
+			continue
 		}
+
+		ast.Inspect(node, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			ident, ok := sel.X.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			if items := visitor(fset, rel, call, ident, sel); len(items) > 0 {
+				findings = append(findings, items...)
+			}
+			return true
+		})
 	}
 
 	return findings, nil
@@ -89,7 +76,11 @@ func walkTestFileCallExprs(root string, cfg *GatesConfig, visitor func(fset *tok
 // invocations that lack context deadlines or process group lifecycle management.
 // (TDE-F-TST-ORPHANED-PROCESS-LEAK / CRIT-TST-SUBPROCESS-STATIC-GUARD).
 func CheckTestSubprocessHygiene(root string, cfg *GatesConfig) ([]Finding, error) {
-	return walkTestFileCallExprs(root, cfg, func(fset *token.FileSet, rel string, call *ast.CallExpr, ident *ast.Ident, sel *ast.SelectorExpr) []Finding {
+	return checkTestSubprocessHygieneWithCache(root, cfg, nil)
+}
+
+func checkTestSubprocessHygieneWithCache(root string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
+	return walkTestFileCallExprsWithCache(root, cfg, cache, func(fset *token.FileSet, rel string, call *ast.CallExpr, ident *ast.Ident, sel *ast.SelectorExpr) []Finding {
 		if (ident.Name == "exec" || ident.Name == "__exec") && (sel.Sel.Name == "Command" || sel.Sel.Name == "CommandContext") {
 			pos := fset.Position(call.Pos())
 			return []Finding{{
@@ -119,7 +110,11 @@ func CheckTestSubprocessHygiene(root string, cfg *GatesConfig) ([]Finding, error
 // CheckTestFileutilHygiene scans Go test source files (*_test.go) for raw os.*
 // file operations that bypass pkg/utils/fileutil consistency.
 func CheckTestFileutilHygiene(root string, cfg *GatesConfig) ([]Finding, error) {
-	return walkTestFileCallExprs(root, cfg, func(fset *token.FileSet, rel string, call *ast.CallExpr, ident *ast.Ident, sel *ast.SelectorExpr) []Finding {
+	return checkTestFileutilHygieneWithCache(root, cfg, nil)
+}
+
+func checkTestFileutilHygieneWithCache(root string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
+	return walkTestFileCallExprsWithCache(root, cfg, cache, func(fset *token.FileSet, rel string, call *ast.CallExpr, ident *ast.Ident, sel *ast.SelectorExpr) []Finding {
 		if ident.Name == "os" {
 			switch sel.Sel.Name {
 			case "ReadFile", "WriteFile", "Open", "OpenFile", "RemoveAll":

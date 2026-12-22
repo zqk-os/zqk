@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"go/ast"
 	"go/format"
-	"go/parser"
 	"go/token"
 	"path/filepath"
 	"regexp"
@@ -61,13 +60,17 @@ type FuncSequence struct {
 // CheckDuplication scans Go source files for identical function bodies,
 // enforcing DRY principles across packages and modules.
 func CheckDuplication(projectRoot string, files []string, cfg *GatesConfig) ([]Finding, error) {
+	return checkDuplicationWithCache(projectRoot, files, cfg, nil)
+}
+
+func checkDuplicationWithCache(projectRoot string, files []string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
 	if cfg == nil {
 		cfg = DefaultConfig()
 	}
 
 	if len(files) == 0 {
 		var err error
-		files, err = collectGoFiles(projectRoot, cfg.Hygiene.GoScanDirs)
+		files, err = cachedCollectGoFiles(projectRoot, cfg.Hygiene.GoScanDirs, cache)
 		if err != nil {
 			return nil, err
 		}
@@ -89,13 +92,12 @@ func CheckDuplication(projectRoot string, files []string, cfg *GatesConfig) ([]F
 		exemptions = []string{"*_test.go", "vendor/*", "*/testdata/*", "*/mock/*"}
 	}
 
-	fset := token.NewFileSet()
 	bodyHashMap := make(map[string]*dupGroup)
 	var allFuncSeqs []FuncSequence
 	var driftFindings []Finding
 
 	for _, rel := range files {
-		if err := auditFileDuplication(fset, projectRoot, rel, exemptions, minStmts, minLines, bodyHashMap, &allFuncSeqs, &driftFindings); err != nil {
+		if err := auditFileDuplicationWithCache(projectRoot, rel, exemptions, minStmts, minLines, bodyHashMap, &allFuncSeqs, &driftFindings, cache); err != nil {
 			return nil, err
 		}
 	}
@@ -107,7 +109,7 @@ func CheckDuplication(projectRoot string, files []string, cfg *GatesConfig) ([]F
 	return findings, nil
 }
 
-func auditFileDuplication(fset *token.FileSet, projectRoot, rel string, exemptions []string, minStmts, minLines int, bodyHashMap map[string]*dupGroup, allFuncSeqs *[]FuncSequence, driftFindings *[]Finding) error {
+func auditFileDuplicationWithCache(projectRoot, rel string, exemptions []string, minStmts, minLines int, bodyHashMap map[string]*dupGroup, allFuncSeqs *[]FuncSequence, driftFindings *[]Finding, cache *RepoScanCache) error {
 	rel = filepath.ToSlash(rel)
 	if strings.HasSuffix(rel, "_test.go") ||
 		strings.HasPrefix(rel, "vendor/") ||
@@ -118,12 +120,7 @@ func auditFileDuplication(fset *token.FileSet, projectRoot, rel string, exemptio
 		return nil
 	}
 
-	abs := rel
-	if !filepath.IsAbs(rel) {
-		abs = filepath.Join(projectRoot, rel)
-	}
-
-	src, err := fileutil.ReadFile(abs)
+	src, err := cachedReadFile(projectRoot, rel, cache)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
 			return nil
@@ -135,7 +132,7 @@ func auditFileDuplication(fset *token.FileSet, projectRoot, rel string, exemptio
 		return nil
 	}
 
-	node, err := parser.ParseFile(fset, rel, src, 0)
+	fset, node, _, err := cachedParseGoFile(projectRoot, rel, 0, cache)
 	if err != nil {
 		logging.LogSwallowedError(err)
 		return nil

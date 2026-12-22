@@ -107,126 +107,45 @@ func (r *Runner) Run(opts RunOptions) (*Report, error) {
 }
 
 func (r *Runner) runHygiene(files []string) ([]Finding, error) {
+	cache := NewRepoScanCache(r.Root)
+	return r.runHygieneWithCache(files, cache)
+}
+
+func (r *Runner) runHygieneWithCache(files []string, cache *RepoScanCache) ([]Finding, error) {
+	h := r.Config.Hygiene
+	checks := []struct {
+		enabled bool
+		run     func() ([]Finding, error)
+	}{
+		{h.CheckPaths || h.CheckPerms, func() ([]Finding, error) { return checkPathsAndPermsWithCache(r.Root, r.Config, cache) }},
+		{h.CheckSecurityGuards, func() ([]Finding, error) { return checkSecurityGuardsWithCache(r.Root, r.Config, cache) }},
+		{h.CheckCLINames, func() ([]Finding, error) { return checkCLINamesWithCache(r.Root, files, r.Config, cache) }},
+		{h.CheckSubprocessHygiene, func() ([]Finding, error) { return checkTestSubprocessHygieneWithCache(r.Root, r.Config, cache) }},
+		{h.CheckFileutilHygiene, func() ([]Finding, error) { return checkTestFileutilHygieneWithCache(r.Root, r.Config, cache) }},
+		{h.CheckCommandSpecs, func() ([]Finding, error) { return checkCommandSpecsWithCache(r.Root, r.Config, r.RootCommand, cache) }},
+		{h.CheckCLIBuilders, func() ([]Finding, error) { return checkCLIBuildersWithCache(r.Root, r.Config, r.RootCommand, cache) }},
+		{h.CheckRawGoroutines, func() ([]Finding, error) { return checkRawGoroutinesWithCache(r.Root, files, r.Config, cache) }},
+		{h.CheckReferenceIntegrity, func() ([]Finding, error) { return CheckReferenceIntegrity(r.Root, r.Config) }},
+		{h.CheckMagicBuffers, func() ([]Finding, error) { return checkMagicBuffersWithCache(r.Root, files, r.Config, cache) }},
+		{h.CheckAllocSizeOverflow, func() ([]Finding, error) { return checkAllocSizeOverflowWithCache(r.Root, files, r.Config, cache) }},
+		{h.CheckVendorNeutralCore, func() ([]Finding, error) { return checkVendorNeutralCoreWithCache(r.Root, files, r.Config, cache) }},
+		{h.CheckDups, func() ([]Finding, error) { return checkDuplicationWithCache(r.Root, files, r.Config, cache) }},
+		{h.CheckFormatting, func() ([]Finding, error) { return checkGoFormattingWithCache(r.Root, files, r.Config, cache) }},
+		{h.CheckImperativeBlankValidation, func() ([]Finding, error) {
+			return checkImperativeBlankValidationWithCache(r.Root, files, r.Config, cache)
+		}},
+	}
+
 	var findings []Finding
-
-	if r.Config.Hygiene.CheckPaths || r.Config.Hygiene.CheckPerms {
-		pathPermFindings, err := CheckPathsAndPerms(r.Root, r.Config)
+	for _, check := range checks {
+		if !check.enabled {
+			continue
+		}
+		checkFindings, err := check.run()
 		if err != nil {
 			return nil, err
 		}
-		findings = append(findings, pathPermFindings...)
-	}
-
-	if r.Config.Hygiene.CheckSecurityGuards {
-		secFindings, err := CheckSecurityGuards(r.Root, r.Config)
-		if err != nil {
-			return nil, err
-		}
-		findings = append(findings, secFindings...)
-	}
-
-	if r.Config.Hygiene.CheckCLINames {
-		cliFindings, err := CheckCLINames(r.Root, files, r.Config)
-		if err != nil {
-			return nil, err
-		}
-		findings = append(findings, cliFindings...)
-	}
-
-	if r.Config.Hygiene.CheckSubprocessHygiene {
-		subprocFindings, err := CheckTestSubprocessHygiene(r.Root, r.Config)
-		if err != nil {
-			return nil, err
-		}
-		findings = append(findings, subprocFindings...)
-	}
-
-	if r.Config.Hygiene.CheckFileutilHygiene {
-		fileutilFindings, err := CheckTestFileutilHygiene(r.Root, r.Config)
-		if err != nil {
-			return nil, err
-		}
-		findings = append(findings, fileutilFindings...)
-	}
-
-	if r.Config.Hygiene.CheckCommandSpecs {
-		specFindings, err := CheckCommandSpecs(r.Root, r.Config, r.RootCommand)
-		if err != nil {
-			return nil, err
-		}
-		findings = append(findings, specFindings...)
-	}
-
-	if r.Config.Hygiene.CheckCLIBuilders {
-		builderFindings, err := CheckCLIBuilders(r.Root, r.Config, r.RootCommand)
-		if err != nil {
-			return nil, err
-		}
-		findings = append(findings, builderFindings...)
-	}
-
-	if r.Config.Hygiene.CheckRawGoroutines {
-		goroutineFindings, err := CheckRawGoroutines(r.Root, files, r.Config)
-		if err != nil {
-			return nil, err
-		}
-		findings = append(findings, goroutineFindings...)
-	}
-
-	if r.Config.Hygiene.CheckReferenceIntegrity {
-		refFindings, err := CheckReferenceIntegrity(r.Root, r.Config)
-		if err != nil {
-			return nil, err
-		}
-		findings = append(findings, refFindings...)
-	}
-
-	if r.Config.Hygiene.CheckMagicBuffers {
-		bufFindings, err := CheckMagicBuffers(r.Root, files, r.Config)
-		if err != nil {
-			return nil, err
-		}
-		findings = append(findings, bufFindings...)
-	}
-
-	if r.Config.Hygiene.CheckAllocSizeOverflow {
-		allocFindings, err := CheckAllocSizeOverflow(r.Root, files, r.Config)
-		if err != nil {
-			return nil, err
-		}
-		findings = append(findings, allocFindings...)
-	}
-
-	if r.Config.Hygiene.CheckVendorNeutralCore {
-		vendorFindings, err := CheckVendorNeutralCore(r.Root, files, r.Config)
-		if err != nil {
-			return nil, err
-		}
-		findings = append(findings, vendorFindings...)
-	}
-
-	if r.Config.Hygiene.CheckDups {
-		dupFindings, err := CheckDuplication(r.Root, files, r.Config)
-		if err != nil {
-			return nil, err
-		}
-		findings = append(findings, dupFindings...)
-	}
-
-	if r.Config.Hygiene.CheckFormatting {
-		formattingFindings, err := CheckGoFormatting(r.Root, files, r.Config)
-		if err != nil {
-			return nil, err
-		}
-		findings = append(findings, formattingFindings...)
-	}
-
-	if r.Config.Hygiene.CheckImperativeBlankValidation {
-		blankFindings, err := CheckImperativeBlankValidation(r.Root, files, r.Config)
-		if err != nil {
-			return nil, err
-		}
-		findings = append(findings, blankFindings...)
+		findings = append(findings, checkFindings...)
 	}
 
 	return findings, nil
