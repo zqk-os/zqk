@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 // Helper test harnesses for AST deduplication and clean assertions.
@@ -493,10 +494,9 @@ func TestWorkStealingPool_ConcurrentRaceFree(t *testing.T) {
 		})
 	}
 
-	deadline := time.Now().Add(5 * time.Second)
-	for consumedTotal.Load() < int64(totalItems) && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	testkit.Eventually(t, 5*time.Second, 5*time.Millisecond, func() bool {
+		return consumedTotal.Load() >= int64(totalItems)
+	})
 	stopConsumers.Store(true)
 	consumerWg.Wait()
 
@@ -594,11 +594,21 @@ func TestPartitionedSubscriberPool_InterfaceCompliance(t *testing.T) {
 func TestPartitionedSubscriberPool_SkewedLoadWorkStealing(t *testing.T) {
 	var processedCount atomic.Int64
 	processedIDs := sync.Map{}
+	var firstHoldOnce sync.Once
+	releaseFirst := make(chan struct{})
 
 	handler := func(ctx context.Context, entry *CallbackEntry) error {
 		processedIDs.Store(entry.JobID, struct{}{})
 		processedCount.Add(1)
-		time.Sleep(2 * time.Millisecond)
+		// Hold the first hot-shard execution until an idle peer steals from the skewed shard.
+		shouldHold := false
+		firstHoldOnce.Do(func() { shouldHold = true })
+		if shouldHold {
+			select {
+			case <-releaseFirst:
+			case <-ctx.Done():
+			}
+		}
 		return nil
 	}
 
@@ -630,12 +640,16 @@ func TestPartitionedSubscriberPool_SkewedLoadWorkStealing(t *testing.T) {
 		require.NoError(t, notifyErr)
 	}
 
+	testkit.Eventually(t, 5*time.Second, time.Millisecond, func() bool {
+		return pool.Metrics().StolenTotal > 0
+	})
+	close(releaseFirst)
+
 	mustDrainPool(t, pool, 5*time.Second)
 
-	deadline := time.Now().Add(5 * time.Second)
-	for pool.Metrics().ProcessedTotal < int64(totalEntries) && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	testkit.Eventually(t, 5*time.Second, 5*time.Millisecond, func() bool {
+		return pool.Metrics().ProcessedTotal >= int64(totalEntries)
+	})
 
 	metrics := pool.Metrics()
 	assert.Equal(t, int64(totalEntries), metrics.ProcessedTotal)
@@ -710,10 +724,9 @@ func TestPartitionedSubscriberPool_DynamicPartitionManagement(t *testing.T) {
 
 	mustDrainPool(t, pool, 3*time.Second)
 
-	deadline := time.Now().Add(3 * time.Second)
-	for processedCount.Load() < 40 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	testkit.Eventually(t, 3*time.Second, 10*time.Millisecond, func() bool {
+		return processedCount.Load() >= 40
+	})
 
 	assert.Equal(t, int64(40), processedCount.Load())
 }
@@ -755,10 +768,9 @@ func TestPartitionedSubscriberPool_ConcurrentLoadAndRaceFree(t *testing.T) {
 	producerWg.Wait()
 	mustDrainPool(t, pool, 5*time.Second)
 
-	deadline := time.Now().Add(5 * time.Second)
-	for processedTotal.Load() < int64(expectedTotal) && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	testkit.Eventually(t, 5*time.Second, 10*time.Millisecond, func() bool {
+		return processedTotal.Load() >= int64(expectedTotal)
+	})
 
 	closeErr := pool.Close()
 	require.NoError(t, closeErr)
@@ -814,10 +826,9 @@ func TestPartitionedSubscriberPool_NegativeBoundaryAndErrorHandling(t *testing.T
 
 	mustDrainPool(t, pool, 2*time.Second)
 
-	deadline := time.Now().Add(2 * time.Second)
-	for errCounter.Load() < 1 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	testkit.Eventually(t, 2*time.Second, 10*time.Millisecond, func() bool {
+		return errCounter.Load() >= 1
+	})
 
 	metrics := pool.Metrics()
 	assert.Equal(t, int64(1), metrics.FailedTotal)

@@ -431,7 +431,9 @@ func TestAmbientIngest_NegativeAdversarialBoundary(t *testing.T) {
 		}()
 
 		svc.BindToMesh(closedMesh{})
-		time.Sleep(20 * time.Millisecond)
+		if !svc.WaitForIdle(2 * time.Second) {
+			t.Fatal("expected ingest service to become idle after closed mesh")
+		}
 	})
 
 	t.Run("subscribe error mesh returns gracefully", func(t *testing.T) {

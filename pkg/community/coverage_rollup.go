@@ -24,7 +24,6 @@ import (
 const (
 	CoverageRollupSchema        = "zqk_package_coverage_rollup_v1"
 	CoverageArtifactFilename    = "package-coverage-rollup.json"
-	CoverageRollupStepName      = "package_coverage_rollup"
 	DefaultCoverageThresholdPct = 85.0
 	CoverageModulePrefix        = "github.com/zqk-os/zqk/"
 
@@ -327,60 +326,4 @@ func VerifyCoverageArtifact(artifactPath string) (*CoverageRollupReport, error) 
 	report.Verified = true
 	report.ArtifactSHA256 = actual
 	return &report, nil
-}
-
-// CoverageRollupToStageMetric converts a rollup report into a pipeline telemetry stage metric.
-func CoverageRollupToStageMetric(report *CoverageRollupReport, jobID, pipelineID, artifactPath string) (PipelineStageMetric, error) {
-	if report == nil {
-		return PipelineStageMetric{}, ErrNilCoverageReport
-	}
-	if err := strutil.ErrorOnBlank(jobID, "%w: job_id is required", ErrMissingRequiredField); err != nil {
-		return PipelineStageMetric{}, err
-	}
-
-	outcome := OutcomeFailed
-	if report.MeetsThreshold {
-		outcome = OutcomeSuccess
-	}
-
-	meta := map[string]string{
-		"schema":                CoverageRollupSchema,
-		"coverage_pct":          fmt.Sprintf("%.4f", report.CoveragePct),
-		"threshold_pct":         fmt.Sprintf("%.4f", report.ThresholdPct),
-		"meets_threshold":       strconv.FormatBool(report.MeetsThreshold),
-		"package_count":         strconv.Itoa(report.PackageCount),
-		"total_statements":      strconv.Itoa(report.TotalStatements),
-		"covered_statements":    strconv.Itoa(report.CoveredStatements),
-		"source_profile_sha256": report.SourceProfileSHA256,
-		"high_count":            strconv.Itoa(report.HighCount),
-		"medium_count":          strconv.Itoa(report.MediumCount),
-		"low_count":             strconv.Itoa(report.LowCount),
-	}
-	if artifactPath != "" {
-		meta["artifact_path"] = artifactPath
-	}
-	if report.ArtifactSHA256 != "" {
-		meta["artifact_sha256"] = report.ArtifactSHA256
-	}
-
-	now := time.Now().UTC()
-	return PipelineStageMetric{
-		PipelineID:      pipelineID,
-		JobID:           jobID,
-		StepName:        CoverageRollupStepName,
-		Outcome:         outcome,
-		StartedAt:       now,
-		CompletedAt:     now,
-		ThroughputItems: report.PackageCount,
-		Metadata:        meta,
-	}, nil
-}
-
-// IngestCoverageRollup records a coverage rollup as a pipeline stage on the convergence session.
-func (s *RepoResolverConvergenceSession) IngestCoverageRollup(report *CoverageRollupReport, jobID, pipelineID, artifactPath string) error {
-	metric, err := CoverageRollupToStageMetric(report, jobID, pipelineID, artifactPath)
-	if err != nil {
-		return err
-	}
-	return s.IngestMetric(metric)
 }

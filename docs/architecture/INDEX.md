@@ -27,10 +27,14 @@ Documents governing state transitions, provenance enforcement, and fail-closed v
 - **[CEF Hardening Program ADR](./ADR_CEF_HARDENING_PROGRAM.md)**: Post-truth-map hardening runway and Diamond Scale baseline intake for CEF v0.1.0.
 - **[CEF v0.2.0 Diamond Scale Scorecard ADR](./ADR_CEF_V020_DIAMOND_SCALE_SCORECARD.md)**: Publication contract for the post-hardening CEF v0.2.0 scorecard and baseline delta (see [quality report](../quality/CEF_V020_DIAMOND_SCALE_SCORECARD.md)).
 - **[Shared Repository & Go AST Scan Cache for `zqk-vet` (`F-PERF-008`)](./ADR_VET_SHARED_AST_SCAN_CACHE.md)**: Thread-safe `RepoScanCache` singleflight deduplication, 256-file bounded-memory chunk eviction under the 300 MiB soft limit, and backward-compatible `pkg/vet` hygiene checks.
+- **[Merge-Aware Gate 0b (`POL-WORKFLOW-003`) & Signature-Aware QA AST Auditor](./ADR_TOOLING_GATE0B_AND_QA_AST_AUDITOR.md)**: Worktree-safe `MERGE_HEAD` ancestry exemption for trunk-sync merges, signature-aware fail-closed `ASTAuditor.auditSwallowedErrors`, and typed `resolvedScanPath` return values in `pkg/vet`.
+- **[Duplicated Helper Consolidation & `dup_exemptions` Burn-Down ADR](./ADR_DUPLICATED_HELPER_CONSOLIDATION.md)**: Canonical consolidation of broker, LLM CLI, rune-truncation, completion, rolling-writer, and storage helpers (`F-CQ-007`) and `config/gates.yaml` `dup_exemptions` reduction from 29 to 7 entries.
+- **[Oversized `pkg/` File Decomposition & 1,500-Line Ceiling (`F-CQ-011`)](./ADR_OVERSIZED_PKG_FILE_DECOMPOSITION.md)**: Behavior-preserving decomposition of `pkg/traversal/parser.go`, `pkg/scheduler/lifecycle_coordination.go`, and `pkg/validation/go_validator.go` under 1,500 lines with a regression guard test.
 - **[Fail-Closed Error Propagation](./FAIL_CLOSED_ERROR_PROPAGATION.md)**: Core error handling and propagation strategy.
 - **[Fail-Closed Error Propagation & Transaction Resilience](./FAIL_CLOSED_ERROR_PROPAGATION_AND_TRANSACTION_RESILIENCE.md)**: Fail-closed boundary guarantees across storage, networking, and validation boundaries.
 - **[Fail-Closed Panic Resilience](./FAIL_CLOSED_PANIC_RESILIENCE.md)**: Subprocess and thread isolation preventing daemon crashes and unhandled panic propagation.
 - **[Fail-Closed Test Binary Stubs & MCP PermissionCache Nil-Guard Hardening ADR](./ADR_FAIL_CLOSED_TEST_STUBS.md)**: Fail-closed `cosign` and `docker` test stub contracts (CEF `F-TST-007`), release workflow OIDC identity alignment, and explicit nil `specLoader` guards in `PermissionCache`.
+- **[Fail-Closed Test Skips Wave 1 (`F-TST-008`)](./ADR_FAIL_CLOSED_TEST_SKIPS_WAVE1.md)**: Eliminates 33 error-conditioned `t.Skip`/`t.Skipf` calls across Wave 1 core kernel, operational, CLI, and skill-mutation tests, repairs masked `object create` lifecycle-origin fixtures, and enforces zero regressions via `pkg/testkit/error_skip_guard_wave1_test.go`.
 
 ---
 
@@ -38,6 +42,7 @@ Documents governing state transitions, provenance enforcement, and fail-closed v
 Documents governing the Cobra CLI command surface, taxonomy standards, builders, and verb mappings.
 
 - **[CLI Command Taxonomy Standards](./CLI_COMMAND_TAXONOMY_STANDARDS.md)**: Canonical noun-verb command standards, grammar rules, YAML specification inventory, and regression guardrails.
+- **[Modular Decomposition of Oversized `cmd/zqk/` Source Files (`F-CQ-011`)](./ADR_OVERSIZED_CMD_FILE_DECOMPOSITION.md)**: Package-local decomposition of the six oversized `cmd/zqk/` source files under the 1,500-line budget and the `TestCmdFileLineBudget` regression guard.
 - **[Lazy CLI Startup Bootstrap & Mode-Gated Prewarm (`F-PERF-005`)](./ADR_LAZY_CLI_STARTUP_AND_GATED_PREWARM.md)**: Single minimal `init()`, explicit `sync.Once` `EnsureAppBootstrapped()` composition root, canonical 300 MiB memory limit, and mode-gated background prewarm.
 - **[Polyglot AST Code Search Architecture & Roadmap (`zqk grep`)](./POLYGLOT_AST_SEARCH_ROADMAP.md)**: In-process trigram and polyglot AST code search engine with strict token budgeting.
 - **[Orphan Verbs Retirement & Canonical Domain Mapping](./ORPHAN_VERBS_RETIREMENT_AND_CANONICAL_DOMAIN_MAPPING.md)**: Ergonomic root shortcuts (`zqk do`, `zqk inspect`, `zqk mutate`) mapped to canonical domain commands (`zqk workflow do`, `zqk object inspect`, etc.).
@@ -59,6 +64,7 @@ Documents governing persistent host processes, background watchers, and job conc
 
 - **[Daemon Singleton Mutual Exclusion](./DAEMON_SINGLETON_MUTUAL_EXCLUSION.md)**: Cross-platform PID lock acquisition, single-instance enforcement, and automatic recovery of dead daemon leases.
 - **[Seat Worker Supervisor Architecture](./SEAT_WORKER_SUPERVISOR_ARCHITECTURE.md)**: OS-level supervisor daemons (`launchd` on macOS, `systemd` on Linux) managing persistent 24/7 background agent seats.
+- **[Bounded Observability Recorders and Overseer Health Monitor Wiring (`F-OBS-003`)](./ADR_OBSERVABILITY_AND_OVERSEER_HEALTH_WIRING.md)**: Fixed-capacity ring-buffer `DefaultFactory`, dynamic `GetDefaultRecorder` wiring across core subsystems, and lock-free `Supervisor` + `HealthMonitor` probe evaluation.
 - **[Ambient Signal Action Rubric](./AMBIENT_SIGNAL_ACTION_RUBRIC.md)**: Ambient filesystem watcher events, heuristics evaluation, and proactive maintenance signals.
 - **[Async Check Discovery Decoupling](./ASYNC_CHECK_DISCOVERY_DECOUPLING.md)**: Decoupling disk discovery from validation pipelines to prevent CLI timeout stalls.
 - **[Service Adapter Specification](./SERVICE_ADAPTER_SPECIFICATION.md)**: Unified abstraction across macOS `launchd`, Linux `systemd`, and standalone foreground runners.
@@ -73,6 +79,7 @@ Documents governing persistent host processes, background watchers, and job conc
 - **[Distributed Event Mesh Telemetry Aggregation & Adaptive Backpressure Throttling](./EVENT_MESH_TELEMETRY_BACKPRESSURE.md)**: Zero-allocation bounded sliding window telemetry aggregation, credit-based backpressure protocol, and AIMD congestion control across subscriber worker pools.
 - **[Event Mesh Flow Control, Token Bucket Rate Limiting, and Starvation Prevention](./EVENT_MESH_FLOW_CONTROL_TOKEN_BUCKET.md)**: Thread-safe token bucket rate limiting with burst allowances, deficit round-robin multi-tenant fair queueing, and starvation prevention across event mesh subscribers.
 - **[Operational Hygiene Rollup: Verification Budgets & Allowlisted Root Artifact Cleanup](./ADR_OPERATIONAL_HYGIENE_ROLLUP.md)**: Calibrated `plan prune` explicit timeout exemption, VDS chunk budget scoping, `-short` starter lifecycle fixtures, and fail-closed allowlisted root artifact hygiene cleanup in `pkg/resourcehygiene`.
+- **[Deterministic Test Synchronization — Wave 1 (`F-TST-011`)](./ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE1.md)**: Replaces sleep-based test synchronization across 6 core concurrency and event packages (`151 -> 12` `time.Sleep` calls, 92.1% reduction) with channels, `sync.WaitGroup`, `testkit.Eventually`, and a fail-closed Go AST sleep-budget regression guard (`pkg/testkit/sleep_budget_wave1_test.go`).
 
 ---
 
@@ -81,11 +88,14 @@ Documents governing multi-agent coordination, bounded domain packages, and exten
 
 - **[Pack Composition & Extensibility Architecture](./PACK_COMPOSITION_AND_EXTENSIBILITY.md)**: Architectural distinction between Go Code Packs (`packs/<domain>`) and Runtime Swarm Orchestration Packs (`swarm.yaml`), and composition rules.
 - **[Kernel-to-Vendor Instruction Projection](./KERNEL_VENDOR_INSTRUCTION_PROJECTION.md)**: Automated projection of kernel directives, behavioral policies, and context into vendor-specific agent instructions (`AGENTS.md`, `.cursorrules`, `.windsurfrules`).
+- **[Unified Vendor-Capability Registry (`F-ARCH-007`)](./ADR_VENDOR_CAPABILITY_REGISTRY.md)**: Stdlib-only leaf package `pkg/vendorregistry` consolidating canonical vendor IDs, alias normalization, model-tier alias mappings, adapter vendor mappings, prompt/usage capability flags, and host detection markers.
 - **[Composite Execution Organizer Verification](./COMPOSITE_EXECUTION_ORGANIZER_VERIFICATION.md)**: End-to-end trace pipelines, deterministic goal hierarchy composition, and verification gates.
 - **[Adaptive Task Supervision Specification](./ADAPTIVE_TASK_SUPERVISION_SPECIFICATION.md)**: Multi-agent supervisor coordination, heartbeat monitoring, and automated unsticking protocols.
 - **[Adaptive Agent Disambiguation](./ADAPTIVE_AGENT_DISAMBIGUATION.md)**: Persona resolution, skill linkage, and intent disambiguation for agent execution seats.
 - **[Orchestration Runtime Taxonomy](./ORCHESTRATION_RUNTIME_TAXONOMY.md)**: Classification of swarm coordinators, seat workers, and task queues.
 - **[Package Consolidation Governance](./PACKAGE_CONSOLIDATION_GOVERNANCE.md)**: Package boundary hygiene, circular import prevention, and internal vs public API separation.
+- **[ADR: `pkg/community` Production Surface Pruning & Inventory Guard](./ADR_COMMUNITY_PACKAGE_PRUNING_AND_QUARANTINE.md)**: Prunes 78 zero-caller prototypes and 87 dead prototype tests from `pkg/community`, retaining the 4 live production files and 58 live/invariant tests guarded fail-closed by `surface_inventory_test.go` (CEF `F-ARCH-006`, `F-TST-010`).
+- **[ADR: TUI Modularization & Data-Port Dependency Inversion](./ADR_TUI_MODULARIZATION.md)**: Cohesive domain split of `pkg/tui/model*.go` and `views*.go` under the 1,500-line budget, `pkg/tui.DataPorts` dependency inversion, and `-race` boundary invariants (`F-ARCH-001`).
 - **[ADR: Typed Contracts for `pkg/mcp.Server`](./ADR_MCP_SERVER_TYPED_INTERFACES.md)**: Replaces type-erased `any` fields on `pkg/mcp.Server` with concrete typed contracts, synchronized accessors, zero import cycles, and AST-enforced fail-closed boundaries (CEF `F-ARCH-008`).
 - **[ADR: Package README Catalog Drift Detection](./ADR_PACKAGE_README_CATALOG_DRIFT_DETECTION.md)**: Docs-suite `doc/package_readme_catalog_drift`, deterministic `pkg/packagereadme` regeneration, and `zqk system sync-package-readme-index`.
 - **[ADR: Brownfield Onboard-Repo Fail-Closed Guards](./ADR_BROWNFIELD_ONBOARD_REPO_FAIL_CLOSED.md)**: Starterless `onboard-repo` with credential clobber refusal, symlink README refusal, and mutation-free `--dry-run`.

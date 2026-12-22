@@ -2,6 +2,7 @@ package concurrency
 
 import (
 	"context"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -83,8 +84,8 @@ func TestWithLockTimeout_ConcurrentAccess(t *testing.T) {
 						nil,
 						lockOpConcurrentTest,
 						func() error {
-							// Simulate some work (retry backoff delay)
-							time.Sleep(1 * time.Microsecond)
+							// Yield to encourage lock contention across goroutines.
+							runtime.Gosched()
 							return nil
 						},
 					)
@@ -320,9 +321,8 @@ func TestWithLockTimeout_ReproducesOriginalBug(t *testing.T) {
 			nil,
 			lockOpReproduceBug,
 			func() error {
-				// Simulate work that might spawn goroutines or do I/O (retry backoff delay)
-				// In the real bug, scanDirectory() would unlock/re-lock here
-				time.Sleep(1 * time.Microsecond)
+				// Yield while holding lock to exercise scheduler interleaving.
+				runtime.Gosched()
 				return nil
 			},
 		)

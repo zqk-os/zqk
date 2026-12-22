@@ -9,6 +9,7 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/metrics"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -301,11 +302,21 @@ func TestCoordinator_DrainAndWait(t *testing.T) {
 		t.Fatalf("Drain on empty coordinator failed: %v", err)
 	}
 
+	started := make(chan struct{})
+	release := make(chan struct{})
 	coordinator.runRouterAsync(pkgctx.NewSystemContext(), "test_router", "test_purpose", func(ctx context.Context) {
-		time.Sleep(20 * time.Millisecond)
+		close(started)
+		<-release
 	})
+	<-started
 
-	if err := coordinator.Drain(500 * time.Millisecond); err != nil {
+	drainErr := make(chan error, 1)
+	goroutinelabels.NewGoroutine("coordinator_test_drain", "drain active router").StartSimple(func() {
+		drainErr <- coordinator.Drain(500 * time.Millisecond)
+	})
+	testkit.Eventually(t, 500*time.Millisecond, time.Millisecond, coordinator.IsDraining)
+	close(release)
+	if err := <-drainErr; err != nil {
 		t.Fatalf("Drain with active router failed: %v", err)
 	}
 	coordinator.Wait()

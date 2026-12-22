@@ -12,6 +12,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 type syncBuffer struct {
@@ -315,7 +316,9 @@ func TestTerminalProgressSubscriber_AsyncNonBlockingDropOnFull(t *testing.T) {
 		}
 	}
 
-	time.Sleep(50 * time.Millisecond)
+	testkit.Eventually(t, time.Second, time.Millisecond, func() bool {
+		return len(buf.String()) > 0 || sub.DroppedCount() > 0
+	})
 	if err := sub.Close(); err != nil {
 		t.Fatalf("close failed: %v", err)
 	}
@@ -414,7 +417,9 @@ func TestTerminalProgressSubscriber_ConcurrentLoadAndZeroLeaks(t *testing.T) {
 	}
 
 	wg.Wait()
-	time.Sleep(100 * time.Millisecond)
+	testkit.Eventually(t, time.Second, time.Millisecond, func() bool {
+		return len(buf.String()) > 0
+	})
 
 	if err := sub.Close(); err != nil {
 		t.Fatalf("close failed: %v", err)

@@ -25,6 +25,12 @@ type ScanCacheStats struct {
 	ASTParseMisses    int64
 }
 
+type resolvedScanPath struct {
+	key        string
+	displayRel string
+	absPath    string
+}
+
 type astCacheKey struct {
 	path string
 	mode parser.Mode
@@ -144,8 +150,8 @@ func (c *RepoScanCache) ReadFile(relPath string) ([]byte, error) {
 		return fileutil.ReadFile(relPath)
 	}
 
-	key, _, absPath := c.resolvePath(relPath)
-	data, err := c.readFileEntry(key, absPath)
+	resolved := c.resolvePath(relPath)
+	data, err := c.readFileEntry(resolved.key, resolved.absPath)
 	if err != nil {
 		return nil, err
 	}
@@ -168,8 +174,8 @@ func (c *RepoScanCache) ParseGoFile(relPath string, mode parser.Mode) (*token.Fi
 		return fset, file, src, nil
 	}
 
-	key, displayRel, absPath := c.resolvePath(relPath)
-	astKey := astCacheKey{path: key, mode: mode}
+	resolved := c.resolvePath(relPath)
+	astKey := astCacheKey{path: resolved.key, mode: mode}
 
 	c.mu.Lock()
 	entry, ok := c.asts[astKey]
@@ -183,14 +189,14 @@ func (c *RepoScanCache) ParseGoFile(relPath string, mode parser.Mode) (*token.Fi
 	c.mu.Unlock()
 
 	entry.once.Do(func() {
-		src, readErr := c.readFileEntry(key, absPath)
+		src, readErr := c.readFileEntry(resolved.key, resolved.absPath)
 		if readErr != nil {
 			entry.err = readErr
 			return
 		}
 		entry.src = src
 		fset := token.NewFileSet()
-		file, parseErr := parser.ParseFile(fset, displayRel, src, mode)
+		file, parseErr := parser.ParseFile(fset, resolved.displayRel, src, mode)
 		if parseErr != nil {
 			entry.err = parseErr
 			return
@@ -224,8 +230,7 @@ func (c *RepoScanCache) evictPaths(paths []string) {
 	}
 	keySet := make(map[string]struct{}, len(paths))
 	for _, raw := range paths {
-		key, _, _ := c.resolvePath(raw)
-		keySet[key] = struct{}{}
+		keySet[c.resolvePath(raw).key] = struct{}{}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -258,26 +263,25 @@ func (c *RepoScanCache) readFileEntry(key, absPath string) ([]byte, error) {
 	return entry.data, entry.err
 }
 
-func (c *RepoScanCache) resolvePath(rawPath string) (cacheKey, displayRel, absPath string) {
+func (c *RepoScanCache) resolvePath(rawPath string) resolvedScanPath {
 	if filepath.IsAbs(rawPath) {
-		absPath = filepath.Clean(rawPath)
+		absPath := filepath.Clean(rawPath)
 		if c != nil && c.root != "" {
 			if rel, err := filepath.Rel(c.root, absPath); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				displayRel = filepath.ToSlash(filepath.Clean(rel))
-				return displayRel, displayRel, absPath
+				displayRel := filepath.ToSlash(filepath.Clean(rel))
+				return resolvedScanPath{key: displayRel, displayRel: displayRel, absPath: absPath}
 			}
 		}
-		displayRel = filepath.ToSlash(absPath)
-		return displayRel, displayRel, absPath
+		displayRel := filepath.ToSlash(absPath)
+		return resolvedScanPath{key: displayRel, displayRel: displayRel, absPath: absPath}
 	}
 
 	cleanRel := filepath.ToSlash(filepath.Clean(rawPath))
+	absPath := filepath.FromSlash(cleanRel)
 	if c != nil && c.root != "" {
-		absPath = filepath.Join(c.root, filepath.FromSlash(cleanRel))
-	} else {
-		absPath = filepath.FromSlash(cleanRel)
+		absPath = filepath.Join(c.root, absPath)
 	}
-	return cleanRel, cleanRel, absPath
+	return resolvedScanPath{key: cleanRel, displayRel: cleanRel, absPath: absPath}
 }
 
 func normalizeScanDirsKey(scanDirs []string) string {

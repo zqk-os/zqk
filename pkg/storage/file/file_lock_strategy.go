@@ -107,63 +107,65 @@ func (s *AutoCleanupStrategy) Name() string {
 	return "auto-cleanup"
 }
 
-func (s *AutoCleanupStrategy) CleanupStaleLocks(lockPath string) error {
+func cleanupStaleLockFile(lockPath string, staleThreshold time.Duration) error {
 	stat, err := fileutil.Stat(lockPath)
 	if fileutil.IsNotExist(err) {
-		// No lock file exists - nothing to clean
 		return nil
 	}
 	if err != nil {
 		return errfmt.Newf(ConstMiscFailedToStatLockFile).Wrap(err)
 	}
 
-	age := time.Since(stat.ModTime())
-	if age > s.StaleLockThreshold {
-		// Lock file is stale - likely from a crashed process
-		// The actual flock() lock is released when the process dies,
-		// but the file remains. Remove it to prevent git confusion.
+	if time.Since(stat.ModTime()) > staleThreshold {
 		if err := fileutil.Remove(lockPath); err != nil && !fileutil.IsNotExist(err) {
 			return errfmt.Newf(ConstMiscFailedToRemoveStaleLockFile).Wrap(err)
 		}
 	}
-
 	return nil
 }
 
-func (s *AutoCleanupStrategy) AcquireLock(lockPath string, timeout time.Duration) (LockHandle, error) {
-	cleanupStart := time.Now()
+func determineLockResourceType(lockPath string) string {
+	base := filepath.Base(lockPath)
+	dir := filepath.Dir(lockPath)
 
-	// Clean up stale locks before acquiring
-	if err := s.CleanupStaleLocks(lockPath); err != nil {
-		// Log but don't fail - stale cleanup is best effort
-		// Proceed with lock acquisition anyway
-	} else {
-		// Record stale cleanup metrics
-		cleanupTime := time.Since(cleanupStart)
-		if cleanupTime > 0 {
-			metrics := GetFileLockStrategyMetrics()
-			metrics.RecordStaleCleanup(cleanupTime)
+	if strings.Contains(base, ".index.lock") {
+		return "index"
+	}
+	if strings.Contains(dir, "cache") || strings.Contains(base, "cache") {
+		return "cache"
+	}
+	if strings.Contains(dir, paths.ProjectDataDir) || strings.Contains(dir, "_internal") {
+		return "system_object"
+	}
+	if strings.Contains(dir, "process") {
+		return "public_object"
+	}
+	return "file"
+}
+
+func acquireLockWithStrategy(strategy FileLockStrategy, lockPath string, timeout time.Duration, cleanupFn func() error) (LockHandle, error) {
+	cleanupStart := time.Now()
+	if err := strategy.CleanupStaleLocks(lockPath); err == nil {
+		if cleanupTime := time.Since(cleanupStart); cleanupTime > 0 {
+			GetFileLockStrategyMetrics().RecordStaleCleanup(cleanupTime)
 		}
 	}
 
-	// Determine resource type from lock path
-	resourceType := s.determineResourceType(lockPath)
+	resourceType := determineLockResourceType(lockPath)
 
 	fileLock, err := NewFileLock(lockPath)
 	if err != nil {
-		metrics := GetFileLockStrategyMetrics()
-		metrics.RecordFailure(s.Name(), resourceType)
+		GetFileLockStrategyMetrics().RecordFailure(strategy.Name(), resourceType)
 		return nil, errfmt.Newf(ConstMiscFailedToCreateFileLock).Wrap(err)
 	}
 
-	// Acquire lock with timeout
 	if err := fileLock.LockWithTimeout(timeout); err != nil {
-		_ = fileLock.Close() // Clean up on failure
+		_ = fileLock.Close()
 		metrics := GetFileLockStrategyMetrics()
 		if strings.Contains(err.Error(), "timeout") {
-			metrics.RecordTimeout(s.Name(), resourceType)
+			metrics.RecordTimeout(strategy.Name(), resourceType)
 		} else {
-			metrics.RecordFailure(s.Name(), resourceType)
+			metrics.RecordFailure(strategy.Name(), resourceType)
 		}
 		return nil, errfmt.Newf(ConstMiscFailedToAcquireLock).Wrap(err)
 	}
@@ -172,47 +174,29 @@ func (s *AutoCleanupStrategy) AcquireLock(lockPath string, timeout time.Duration
 		fileLock:     fileLock,
 		lockPath:     lockPath,
 		resourceType: resourceType,
-		strategyName: s.Name(),
+		strategyName: strategy.Name(),
 		acquiredAt:   time.Now(),
-		cleanup: func() error {
-			// Remove lock file after releasing lock to prevent accumulation
-			if err := fileutil.Remove(lockPath); err != nil && !fileutil.IsNotExist(err) {
-				// Non-critical cleanup - return nil to allow operation to succeed
-				return nil
-			}
-			return nil
-		},
+		cleanup:      cleanupFn,
 	}, nil
 }
 
-// determineResourceType determines the resource type from the lock path
+func (s *AutoCleanupStrategy) CleanupStaleLocks(lockPath string) error {
+	return cleanupStaleLockFile(lockPath, s.StaleLockThreshold)
+}
+
+func (s *AutoCleanupStrategy) AcquireLock(lockPath string, timeout time.Duration) (LockHandle, error) {
+	return acquireLockWithStrategy(s, lockPath, timeout, func() error {
+		// Remove lock file after releasing lock to prevent accumulation
+		if err := fileutil.Remove(lockPath); err != nil && !fileutil.IsNotExist(err) {
+			// Non-critical cleanup - return nil to allow operation to succeed
+			return nil
+		}
+		return nil
+	})
+}
+
 func (s *AutoCleanupStrategy) determineResourceType(lockPath string) string {
-	// Extract resource type from path patterns
-	base := filepath.Base(lockPath)
-	dir := filepath.Dir(lockPath)
-
-	// Check for index files
-	if strings.Contains(base, ".index.lock") {
-		return "index"
-	}
-
-	// Check for cache files
-	if strings.Contains(dir, "cache") || strings.Contains(base, "cache") {
-		return "cache"
-	}
-
-	// Check for system objects (internal directories)
-	if strings.Contains(dir, paths.ProjectDataDir) || strings.Contains(dir, "_internal") {
-		return "system_object"
-	}
-
-	// Check for public objects (process directory)
-	if strings.Contains(dir, "process") {
-		return "public_object"
-	}
-
-	// Default to generic file lock
-	return "file"
+	return determineLockResourceType(lockPath)
 }
 
 // PersistentLockStrategy keeps lock files after release (for debugging/monitoring)
@@ -233,100 +217,24 @@ func (s *PersistentLockStrategy) Name() string {
 }
 
 func (s *PersistentLockStrategy) CleanupStaleLocks(lockPath string) error {
-	// Still clean up stale locks, but keep active ones
-	stat, err := fileutil.Stat(lockPath)
-	if fileutil.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return errfmt.Newf(ConstMiscFailedToStatLockFile).Wrap(err)
-	}
-
-	age := time.Since(stat.ModTime())
-	if age > s.StaleLockThreshold {
-		// Remove only stale locks
-		if err := fileutil.Remove(lockPath); err != nil && !fileutil.IsNotExist(err) {
-			return errfmt.Newf(ConstMiscFailedToRemoveStaleLockFile).Wrap(err)
-		}
-	}
-
-	return nil
+	return cleanupStaleLockFile(lockPath, s.StaleLockThreshold)
 }
 
 func (s *PersistentLockStrategy) AcquireLock(lockPath string, timeout time.Duration) (LockHandle, error) {
-	cleanupStart := time.Now()
-
-	if err := s.CleanupStaleLocks(lockPath); err != nil {
-		// Log but continue
-	} else {
-		cleanupTime := time.Since(cleanupStart)
-		if cleanupTime > 0 {
-			metrics := GetFileLockStrategyMetrics()
-			metrics.RecordStaleCleanup(cleanupTime)
+	return acquireLockWithStrategy(s, lockPath, timeout, func() error {
+		// Don't remove lock file - keep it for monitoring.
+		// Update modification time to indicate it's still active.
+		now := time.Now()
+		if err := fileutil.Chtimes(lockPath, now, now); err != nil {
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+				Error(ErrMsgSwallowedError, err).Log()
 		}
-	}
-
-	resourceType := s.determineResourceType(lockPath)
-
-	fileLock, err := NewFileLock(lockPath)
-	if err != nil {
-		metrics := GetFileLockStrategyMetrics()
-		metrics.RecordFailure(s.Name(), resourceType)
-		return nil, errfmt.Newf(ConstMiscFailedToCreateFileLock).Wrap(err)
-	}
-
-	if err := fileLock.LockWithTimeout(timeout); err != nil {
-		_ = fileLock.Close()
-		metrics := GetFileLockStrategyMetrics()
-		if strings.Contains(err.Error(), "timeout") {
-			metrics.RecordTimeout(s.Name(), resourceType)
-		} else {
-			metrics.RecordFailure(s.Name(), resourceType)
-		}
-		return nil, errfmt.Newf(ConstMiscFailedToAcquireLock).Wrap(err)
-	}
-
-	return &fileLockHandle{
-		fileLock:     fileLock,
-		lockPath:     lockPath,
-		resourceType: resourceType,
-		strategyName: s.Name(),
-		acquiredAt:   time.Now(),
-		cleanup: func() error {
-			// Don't remove lock file - keep it for monitoring
-			// Update modification time to indicate it's still active
-			now := time.Now()
-			var _err_82708973 = fileutil.Chtimes(lockPath, now, now)
-			if //nolint:errcheck // Non-critical
-			_err_82708973 != nil {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-
-					// determineResourceType determines the resource type from the lock path
-					Error(ErrMsgSwallowedError, _err_82708973).Log()
-
-			}
-			return nil
-		},
-	}, nil
+		return nil
+	})
 }
 
 func (s *PersistentLockStrategy) determineResourceType(lockPath string) string {
-	base := filepath.Base(lockPath)
-	dir := filepath.Dir(lockPath)
-
-	if strings.Contains(base, ".index.lock") {
-		return "index"
-	}
-	if strings.Contains(dir, "cache") || strings.Contains(base, "cache") {
-		return "cache"
-	}
-	if strings.Contains(dir, paths.ProjectDataDir) || strings.Contains(dir, "_internal") {
-		return "system_object"
-	}
-	if strings.Contains(dir, "process") {
-		return "public_object"
-	}
-	return "file"
+	return determineLockResourceType(lockPath)
 }
 
 // WithFileLock executes a function while holding a file lock using the specified strategy
