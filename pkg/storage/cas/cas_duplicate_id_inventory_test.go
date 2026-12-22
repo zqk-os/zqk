@@ -27,7 +27,10 @@ func TestInventoryCASDuplicateIDs_FindsDualBlob(t *testing.T) {
 	if err := fileutil.WriteFile(older, []byte(body), paths.FilePerm644); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(5 * time.Millisecond)
+	olderTime := time.Now().Add(-2 * time.Second)
+	if err := fileutil.Chtimes(older, olderTime, olderTime); err != nil {
+		t.Fatal(err)
+	}
 	if err := fileutil.WriteFile(newer, []byte(body), paths.FilePerm644); err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +61,10 @@ func TestQuarantineCASDuplicateLosers_MovesOlder(t *testing.T) {
 	if err := fileutil.WriteFile(older, []byte(body), paths.FilePerm644); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(5 * time.Millisecond)
+	olderTime := time.Now().Add(-2 * time.Second)
+	if err := fileutil.Chtimes(older, olderTime, olderTime); err != nil {
+		t.Fatal(err)
+	}
 	if err := fileutil.WriteFile(newer, []byte(body), paths.FilePerm644); err != nil {
 		t.Fatal(err)
 	}

@@ -70,13 +70,14 @@ func TestIdleWatchdog_RespectingSubagent_PromptlyCancelled(t *testing.T) {
 	goroutinelabels.NewGoroutine("test.idle_watchdog_polite", "test worker for polite subagent").StartSimple(func() {
 		done <- w.Execute(ctx, "subagent-polite", func(tctx context.Context) error {
 			// Simulate long work in small increments that honour cancellation.
+			tick := time.NewTicker(5 * time.Millisecond)
+			defer tick.Stop()
 			for i := 0; i < 40; i++ {
 				select {
 				case <-tctx.Done():
 					return tctx.Err()
-				default:
+				case <-tick.C:
 				}
-				time.Sleep(5 * time.Millisecond)
 			}
 			return warnErr
 		})
@@ -222,9 +223,15 @@ func TestRunSubagentTask_IdleWatchdog_Disabled_NoEffect(t *testing.T) {
 	mockCap := &MockCAPLoop{}
 	runner := NewSubagentRunner(cfg, "/tmp/mock", nil, mockCap)
 
-	task := func(_ context.Context) error {
-		time.Sleep(20 * time.Millisecond)
-		return nil
+	task := func(tctx context.Context) error {
+		timer := time.NewTimer(10 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-tctx.Done():
+			return tctx.Err()
+		case <-timer.C:
+			return nil
+		}
 	}
 	getStates := func() ([]rollback.ObjectState, error) { return nil, nil }
 

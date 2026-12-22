@@ -70,12 +70,16 @@ func bulkDeleteRefIntegrityFixture(t *testing.T) (f *FileObjectStorage, referenc
 
 	// Guard the fixture itself: ensure the reverse index has definitely registered the dependency.
 	GetGlobalReverseReferenceIndex().AddReference(referrer, referenced)
-	deadline := time.Now().Add(10 * time.Second)
+	refTimer := time.NewTimer(10 * time.Second)
+	defer refTimer.Stop()
+	refTicker := time.NewTicker(10 * time.Millisecond)
+	defer refTicker.Stop()
 	for len(GetGlobalReverseReferenceIndex().GetDependents(referenced)) == 0 {
-		if time.Now().After(deadline) {
+		select {
+		case <-refTimer.C:
 			t.Fatalf("fixture invalid: reverse index has no dependents for %s, so neither delete path has anything to refuse", referenced)
+		case <-refTicker.C:
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
 	return f, referenced, referrer
 }

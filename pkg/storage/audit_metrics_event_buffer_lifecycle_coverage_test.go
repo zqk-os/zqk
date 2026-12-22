@@ -48,15 +48,24 @@ func TestStorageExtended_AuditMetrics(t *testing.T) {
 
 		// Event emitter
 		var emittedCount atomic.Int32
+		emittedCh := make(chan struct{}, 1)
 		emitter := func(event map[string]any) error {
 			emittedCount.Add(1)
+			select {
+			case emittedCh <- struct{}{}:
+			default:
+			}
 			return nil
 		}
 		collector.SetEventEmitter(emitter, true)
 		assert.True(t, collector.ShouldEmitEvents())
 
 		collector.emitEvent(map[string]any{"type": "audit_metric_event"})
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case <-emittedCh:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for audit metric event emission")
+		}
 		assert.GreaterOrEqual(t, emittedCount.Load(), int32(1))
 
 		collector.SetEmitEvents(false)

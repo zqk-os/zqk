@@ -228,14 +228,20 @@ func TestQueueManager_IsDrainedAndPendingCount(t *testing.T) {
 	if err := qm.Drain(drainCtx); err != nil {
 		t.Fatalf("Drain error: %v", err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	drainTimer := time.NewTimer(2 * time.Second)
+	defer drainTimer.Stop()
+	drainTicker := time.NewTicker(10 * time.Millisecond)
+	defer drainTicker.Stop()
+	for {
 		if qm.IsDrained() {
 			return
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-drainTimer.C:
+			t.Fatalf("expected IsDrained() == true after ForceRefill and Drain (size=%d pending=%d)", q.Size(), qm.GetPendingCount())
+		case <-drainTicker.C:
+		}
 	}
-	t.Fatalf("expected IsDrained() == true after ForceRefill and Drain (size=%d pending=%d)", q.Size(), qm.GetPendingCount())
 }
 
 func TestQueueManager_DrainResetsWorkerRunningOnEarlyExit(t *testing.T) {

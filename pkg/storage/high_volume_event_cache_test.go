@@ -521,14 +521,17 @@ func TestHighVolumeEventCache_LoadV1Format(t *testing.T) {
 	}
 }
 
-// slowListStorage is a test-only ObjectStorageProvider that blocks in List for a delay then returns empty.
+// slowListStorage is a test-only ObjectStorageProvider that blocks in List on a deterministic barrier.
 // Used to prove BuildCache does not hold the cache lock during heavy work (only during swap).
 type slowListStorage struct {
-	delay time.Duration
+	entered     chan struct{}
+	enteredOnce sync.Once
+	release     chan struct{}
 }
 
 func (s *slowListStorage) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter) (*QueryResult, error) {
-	time.Sleep(s.delay)
+	s.enteredOnce.Do(func() { close(s.entered) })
+	<-s.release
 	return &QueryResult{Objects: []map[string]any{}}, nil
 }
 
@@ -596,8 +599,14 @@ func (s *slowListStorage) Rename(context.Context, *pkgctx.SecurityContext, strin
 func TestBuildCache_ConcurrentReadersDoNotBlock(t *testing.T) {
 	projectRoot := t.TempDir()
 	cache := NewHighVolumeEventCache()
-	// List blocks for 300ms so the build goroutine is stuck in buildCacheData (no lock held)
-	slow := &slowListStorage{delay: 300 * time.Millisecond}
+	// List blocks on release channel so the build goroutine stays in buildCacheData (no lock held).
+	slow := &slowListStorage{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	var releaseOnce sync.Once
+	releaseSlow := func() { releaseOnce.Do(func() { close(slow.release) }) }
+	t.Cleanup(releaseSlow)
 	ctx := context.Background()
 
 	buildDone := make(chan error, 1)
@@ -605,8 +614,12 @@ func TestBuildCache_ConcurrentReadersDoNotBlock(t *testing.T) {
 		buildDone <- cache.BuildCache(ctx, projectRoot, slow)
 	})
 
-	// Give BuildCache time to enter buildCacheData and call List (which will block 300ms)
-	time.Sleep(20 * time.Millisecond)
+	// Wait deterministically for BuildCache to enter List
+	select {
+	case <-slow.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for BuildCache to enter List")
+	}
 
 	// Concurrent readers should complete quickly (lock not held during List/build)
 	readerDone := make(chan struct{}, 1)
@@ -637,6 +650,7 @@ func TestBuildCache_ConcurrentReadersDoNotBlock(t *testing.T) {
 		t.Errorf("10x IsPopulatedForProject took %v; lock should not be held during build (expected <200ms)", elapsed)
 	}
 
+	releaseSlow()
 	<-buildDone // wait for build to finish
 }
 func (s *slowListStorage) Shutdown(ctx context.Context) error { return nil }

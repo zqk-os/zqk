@@ -33,16 +33,25 @@ func TestBulkDeleteJobManager_LifetimeCounters(t *testing.T) {
 		t.Fatalf("failed to execute job: %v", err)
 	}
 
-	// Poll briefly for async background goroutine to complete post-cleanup
+	// Poll deterministically for async background goroutine to complete post-cleanup
+	pollTimer := time.NewTimer(2 * time.Second)
+	defer pollTimer.Stop()
+	pollTicker := time.NewTicker(10 * time.Millisecond)
+	defer pollTicker.Stop()
 	success := false
-	for i := 0; i < 20; i++ {
-		time.Sleep(10 * time.Millisecond)
+	for !success {
 		_, completed = mgr.GetJobManagerStats()
 		if completed == 1 {
 			success = true
 			break
 		}
+		select {
+		case <-pollTimer.C:
+			goto donePoll
+		case <-pollTicker.C:
+		}
 	}
+donePoll:
 
 	if !success {
 		t.Errorf("expected completed=1 after async execution, got %d", completed)
