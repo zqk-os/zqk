@@ -191,8 +191,7 @@ func TestUpdateAllFields(t *testing.T) {
 				}
 			}
 			if err != nil || spec == nil {
-				t.Skipf("Could not load spec for %s: %v", kind, err)
-				return
+				t.Fatalf("could not load spec for %s: %v", kind, err)
 			}
 
 			// Create a test object with proper ID format for the kind
@@ -231,7 +230,7 @@ func TestUpdateAllFields(t *testing.T) {
 			// Try to delete and deterministically wait for completion
 			_ = storage.Delete(cliCtx, secCtx, testID, false) //nolint:errcheck // Test cleanup - errors are acceptable
 			if !ensureObjectDeleted(ctx, storage, secCtx, testID) {
-				t.Skipf("Skipping kind %s: failed to confirm deletion of object %s within timeout", kind, testID)
+				t.Fatalf("kind %s: failed to confirm deletion of object %s within timeout", kind, testID)
 			}
 
 			// Get schema version from spec
@@ -346,18 +345,17 @@ func TestUpdateAllFields(t *testing.T) {
 			if err := storage.Create(cliCtx, secCtx, obj); err != nil {
 				// If object already exists, try to delete and recreate
 				if errors.Is(err, ErrObjectExists) || strings.Contains(err.Error(), "already exists") {
-					//nolint:errcheck // Test cleanup - errors are acceptable
-					// Delete and try again
-					//nolint:errcheck // Test cleanup - errors are acceptable
-					_ = storage.Delete(cliCtx, secCtx, testID, false)
+					if delErr := storage.Delete(cliCtx, secCtx, testID, false); delErr != nil {
+						t.Fatalf("kind %s: failed to delete existing object %s before recreate: %v", kind, testID, delErr)
+					}
 					if !ensureObjectDeleted(ctx, storage, secCtx, testID) {
-						t.Skipf("Skipping kind %s: failed to confirm deletion of object %s within timeout (after Exists)", kind, testID)
+						t.Fatalf("kind %s: failed to confirm deletion of object %s within timeout (after Exists)", kind, testID)
 					}
 					if err := storage.Create(cliCtx, secCtx, obj); err != nil {
-						t.Skipf("Skipping kind %s: failed to create test object after cleanup: %v", kind, err)
+						t.Fatalf("kind %s: failed to create test object after cleanup: %v", kind, err)
 					}
 				} else {
-					t.Skipf("Skipping kind %s: failed to create test object: %v", kind, err)
+					t.Fatalf("kind %s: failed to create test object: %v", kind, err)
 				}
 			}
 

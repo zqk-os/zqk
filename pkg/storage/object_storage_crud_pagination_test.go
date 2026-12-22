@@ -79,8 +79,7 @@ func testKindCRUD(t *testing.T, storage *FileObjectStorage, ctx context.Context,
 	// Get field information
 	kindFields, err := fieldRegistry.GetFieldsForKind(kind)
 	if err != nil {
-		t.Skipf("skipping %s: failed to get fields: %v", kind, err)
-		return
+		t.Fatalf("failed to get fields for %s: %v", kind, err)
 	}
 
 	// Generate test ID
@@ -634,8 +633,7 @@ func testKindPagination(t *testing.T, tmpDir string, storage *FileObjectStorage,
 	// Create multiple test objects (at least 10 for pagination tests)
 	kindFields, err := fieldRegistry.GetFieldsForKind(kind)
 	if err != nil {
-		t.Skipf("skipping %s: failed to get fields: %v", kind, err)
-		return
+		t.Fatalf("failed to get fields for %s: %v", kind, err)
 	}
 
 	numObjects := 15

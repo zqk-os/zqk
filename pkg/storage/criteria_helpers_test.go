@@ -30,7 +30,7 @@ func TestGetCriteriaIDByTitle_FileBackend(t *testing.T) {
 	// Create file storage
 	storageProvider, err := NewFileObjectStorageForTest(testRoot)
 	if err != nil {
-		t.Skipf("Skipping test: could not create file storage: %v", err)
+		t.Fatalf("could not create file storage: %v", err)
 	}
 
 	defer func() { _ = storageProvider.Shutdown(context.Background()) }()
@@ -295,8 +295,11 @@ func TestGetCriteriaIDByTitle_GraphBackend(t *testing.T) {
 	ctx := context.Background()
 	testRoot := setupCriteriaTestRoot(t)
 	factory, err := NewStorageFactory(ctx, testRoot)
-	if err != nil || !factory.IsGraphBackend("criteria") {
-		t.Skip("Skipping graph backend test: graph backend not enabled or failed to create factory")
+	if err != nil {
+		t.Fatalf("NewStorageFactory failed: %v", err)
+	}
+	if !factory.IsGraphBackend("criteria") {
+		t.Skip("Skipping graph backend test: graph backend not enabled for criteria")
 	}
 
 	secCtx := pkgctx.NewSystemSecurityContext()

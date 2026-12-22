@@ -31,8 +31,8 @@ func TestCAS_CLI_Operations(t *testing.T) {
 	storage.MustBootstrapScenarioRootForCLIForTest(t, testScenarioDir)
 
 	cliBinary := filepath.Join(testScenarioDir, paths.CLICommandName+"-test-init")
-	if _, err := fileutil.Stat(cliBinary); fileutil.IsNotExist(err) {
-		t.Skipf("CLI binary not found: %s", cliBinary)
+	if _, err := fileutil.Stat(cliBinary); err != nil {
+		t.Fatalf("CLI binary not found at %s: %v", cliBinary, err)
 	}
 
 	// Use a unique test ID to avoid conflicts with previous test runs
