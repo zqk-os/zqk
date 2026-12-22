@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -166,5 +168,88 @@ func TestCommitIntegration_ErrorAndTimeoutPaths(t *testing.T) {
 	cancel()
 	if err := cisTimeout.LinkCommitToWorkItems(ctx, commit); err == nil {
 		t.Fatal("expected timeout/cancel error when context is already canceled")
+	}
+}
+
+type countingNoopGitStore struct {
+	storage.NoopObjectStorage
+	calls atomic.Int64
+}
+
+func (s *countingNoopGitStore) Exists(context.Context, *pkgctx.SecurityContext, string) (bool, error) {
+	s.calls.Add(1)
+	return true, nil
+}
+
+func (s *countingNoopGitStore) Create(context.Context, *pkgctx.SecurityContext, map[string]any) error {
+	s.calls.Add(1)
+	return nil
+}
+
+func (s *countingNoopGitStore) Read(context.Context, *pkgctx.SecurityContext, string) (map[string]any, error) {
+	s.calls.Add(1)
+	return map[string]any{objects.FieldKeyCommitHashes: []any{}}, nil
+}
+
+func (s *countingNoopGitStore) Update(context.Context, *pkgctx.SecurityContext, string, map[string]any) error {
+	s.calls.Add(1)
+	return nil
+}
+
+// TestCommitIntegration_AlreadyCanceledContextDeterministic verifies that
+// LinkCommitToWorkItems fails closed on every iteration when the context is
+// already canceled (or the timeout is non-positive) without racing a fast noop
+// store or spawning background linker goroutines.
+// Not parallel so goroutine count assertions stay isolated from sibling tests.
+func TestCommitIntegration_AlreadyCanceledContextDeterministic(t *testing.T) {
+	sec := pkgctx.NewSecurityContext("acct", nil, nil)
+	store := &countingNoopGitStore{}
+	cis := NewCommitIntegrationService(t.TempDir(), store, sec)
+	commit := &Commit{
+		Hash:            "abcdef1234567890",
+		ShortHash:       "abcdef1",
+		Subject:         "BLI-1 fix",
+		Date:            time.Now().UTC(),
+		BacklogItemRefs: []string{"BLI-1"},
+		FilesChanged:    []FileChange{{Path: "a.go", Status: "modified", LinesAdded: 1}},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	baseGoroutines := runtime.NumGoroutine()
+
+	const iterations = 200
+	for i := range iterations {
+		if err := cis.LinkCommitToWorkItems(ctx, commit); err == nil {
+			t.Fatalf("iteration %d: expected fail-closed error for already-canceled context, got nil", i)
+		} else if !strings.Contains(err.Error(), "timed out") {
+			t.Fatalf("iteration %d: expected timeout error message, got %v", i, err)
+		}
+	}
+
+	// Non-positive timeout must also fail closed before spawning any goroutine.
+	cisZero := NewCommitIntegrationService(t.TempDir(), store, sec)
+	cisZero.linkTimeout = 0
+	if err := cisZero.LinkCommitToWorkItems(context.Background(), commit); err == nil {
+		t.Fatal("expected fail-closed error for zero linkTimeout, got nil")
+	}
+
+	// Synchronous helper must also respect an already-canceled context.
+	if err := cis.linkCommitToWorkItemsSync(ctx, commit); !errors.Is(err, context.Canceled) {
+		t.Fatalf("linkCommitToWorkItemsSync(canceled) = %v, want %v", err, context.Canceled)
+	}
+
+	if gotCalls := store.calls.Load(); gotCalls != 0 {
+		t.Fatalf("expected 0 storage calls on fail-closed canceled paths, got %d", gotCalls)
+	}
+
+	stackBuf := make([]byte, 1<<20)
+	stacks := string(stackBuf[:runtime.Stack(stackBuf, true)])
+	if strings.Contains(stacks, "linkCommitToWorkItemsSync") {
+		t.Fatalf("unexpected leaked linker goroutine still running:\n%s", stacks)
+	}
+	if delta := runtime.NumGoroutine() - baseGoroutines; delta > 4 {
+		t.Fatalf("expected zero leaked goroutines across %d iterations, goroutine count grew by %d (base=%d)", iterations, delta, baseGoroutines)
 	}
 }
