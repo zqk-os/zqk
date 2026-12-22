@@ -55,6 +55,7 @@ Documents governing persistent host processes, background watchers, and job conc
 
 - **[Daemon Singleton Mutual Exclusion](./DAEMON_SINGLETON_MUTUAL_EXCLUSION.md)**: Cross-platform PID lock acquisition, single-instance enforcement, and automatic recovery of dead daemon leases.
 - **[Seat Worker Supervisor Architecture](./SEAT_WORKER_SUPERVISOR_ARCHITECTURE.md)**: OS-level supervisor daemons (`launchd` on macOS, `systemd` on Linux) managing persistent 24/7 background agent seats.
+- **[Bounded Observability Recorders and Overseer Health Monitor Wiring (`F-OBS-003`)](./ADR_OBSERVABILITY_AND_OVERSEER_HEALTH_WIRING.md)**: Fixed-capacity ring-buffer `DefaultFactory`, dynamic `GetDefaultRecorder` wiring across core subsystems, and lock-free `Supervisor` + `HealthMonitor` probe evaluation.
 - **[Ambient Signal Action Rubric](./AMBIENT_SIGNAL_ACTION_RUBRIC.md)**: Ambient filesystem watcher events, heuristics evaluation, and proactive maintenance signals.
 - **[Async Check Discovery Decoupling](./ASYNC_CHECK_DISCOVERY_DECOUPLING.md)**: Decoupling disk discovery from validation pipelines to prevent CLI timeout stalls.
 - **[Service Adapter Specification](./SERVICE_ADAPTER_SPECIFICATION.md)**: Unified abstraction across macOS `launchd`, Linux `systemd`, and standalone foreground runners.
