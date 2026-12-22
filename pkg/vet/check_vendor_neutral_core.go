@@ -3,7 +3,6 @@ package vet
 import (
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"path/filepath"
 	"strconv"
@@ -42,6 +41,10 @@ var (
 // packages for vendor-specific host identifiers or unsafe vendor CLI permission
 // flags, enforcing the vendor-neutral core / thin adapter architectural boundary.
 func CheckVendorNeutralCore(projectRoot string, files []string, cfg *GatesConfig) ([]Finding, error) {
+	return checkVendorNeutralCoreWithCache(projectRoot, files, cfg, nil)
+}
+
+func checkVendorNeutralCoreWithCache(projectRoot string, files []string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
 	if cfg == nil {
 		cfg = DefaultConfig()
 	}
@@ -49,17 +52,16 @@ func CheckVendorNeutralCore(projectRoot string, files []string, cfg *GatesConfig
 
 	if len(files) == 0 {
 		var err error
-		files, err = collectGoFiles(projectRoot, cfg.Hygiene.GoScanDirs)
+		files, err = cachedCollectGoFiles(projectRoot, cfg.Hygiene.GoScanDirs, cache)
 		if err != nil {
 			return nil, err
 		}
 	}
 
 	exemptions := cfg.Hygiene.Exemptions
-	fset := token.NewFileSet()
 
 	for _, rawPath := range files {
-		rel, abs := resolveVetFilePath(projectRoot, rawPath)
+		rel, _ := resolveVetFilePath(projectRoot, rawPath)
 		if !isVendorNeutralCoreFile(rel) ||
 			strings.HasSuffix(rel, "_test.go") ||
 			strings.HasPrefix(rel, "vendor/") ||
@@ -69,7 +71,7 @@ func CheckVendorNeutralCore(projectRoot string, files []string, cfg *GatesConfig
 			continue
 		}
 
-		src, err := fileutil.ReadFile(abs)
+		src, err := cachedReadFile(projectRoot, rawPath, cache)
 		if err != nil {
 			if fileutil.IsNotExist(err) {
 				continue
@@ -81,7 +83,7 @@ func CheckVendorNeutralCore(projectRoot string, files []string, cfg *GatesConfig
 			continue
 		}
 
-		node, err := parser.ParseFile(fset, rel, src, 0)
+		fset, node, _, err := cachedParseGoFile(projectRoot, rawPath, 0, cache)
 		if err != nil {
 			continue
 		}
