@@ -293,3 +293,33 @@ func findRepoRoot(t *testing.T) string {
 	t.Skip("repo spine profile not found from test cwd")
 	return ""
 }
+
+func TestLoadRepoVDSChunks_LaunchGoModuleCanonicalCalibrated(t *testing.T) {
+	root := findRepoRoot(t)
+	chunks, err := LoadChunks(filepath.Join(root, DefaultChunksRel))
+	if err != nil {
+		t.Fatalf("LoadChunks(%s): %v", DefaultChunksRel, err)
+	}
+	var target *Chunk
+	for i := range chunks {
+		if chunks[i].ChunkID == "launch-go-module-canonical" {
+			target = &chunks[i]
+			break
+		}
+	}
+	if target == nil {
+		t.Fatalf("expected chunk launch-go-module-canonical in %s", DefaultChunksRel)
+	}
+	var foundTestCmd bool
+	for _, ref := range target.EvidenceRefs {
+		if isTestCommandEvidence(ref) {
+			foundTestCmd = true
+			if ref == "go test ./cmd/zqk/... -timeout 60s" {
+				t.Fatalf("launch-go-module-canonical still uses unbounded 60s ./cmd/zqk/... fan-out: %q", ref)
+			}
+		}
+	}
+	if !foundTestCmd {
+		t.Fatalf("launch-go-module-canonical missing runnable go test command in evidence_refs: %v", target.EvidenceRefs)
+	}
+}
