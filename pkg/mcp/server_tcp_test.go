@@ -958,7 +958,7 @@ func TestMultiClient_SecurityContextIsolation(t *testing.T) {
 	defer viewerConn.Close()
 
 	// Shared Server.secCtx must not have been overwritten by either connection.
-	if gotSec, _ := s.GetSecurityContext().(*pkgctx.SecurityContext); gotSec == nil || gotSec.AccountID != pkgctx.SystemAccountID {
+	if gotSec := s.GetSecurityContext(); gotSec == nil || gotSec.AccountID != pkgctx.SystemAccountID {
 		t.Fatalf("F-SEC-001: shared Server.secCtx was clobbered during multiClient initialize: %+v", gotSec)
 	}
 
