@@ -97,8 +97,15 @@ func TestResolveActiveTranscript(t *testing.T) {
 	if err := fileutil.WriteFile(conv1Log, []byte("conv1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(10 * time.Millisecond)
 	if err := fileutil.WriteFile(conv2Log, []byte("conv2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	olderTime := time.Now().Add(-2 * time.Minute)
+	newerTime := time.Now().Add(-1 * time.Minute)
+	if err := fileutil.Chtimes(conv1Log, olderTime, olderTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.Chtimes(conv2Log, newerTime, newerTime); err != nil {
 		t.Fatal(err)
 	}
 
@@ -189,11 +196,19 @@ func TestResolveActiveTranscriptForProject_Comprehensive(t *testing.T) {
 		}
 		return tr
 	}
-	_ = mkConv("c-old", `{"workspaces":["`+projA+`"]}`)
-	time.Sleep(15 * time.Millisecond)
+	baseTime := time.Now().Add(-3 * time.Minute)
+	oldestA := mkConv("c-old", `{"workspaces":["`+projA+`"]}`)
 	newestA := mkConv("c-new", `{"workspaces":[{"projectRoot":"`+projA+`"}]}`)
-	time.Sleep(15 * time.Millisecond)
-	_ = mkConv("c-other", `{"workspace":"`+projB+`"}`)
+	otherB := mkConv("c-other", `{"workspace":"`+projB+`"}`)
+	if err := fileutil.Chtimes(oldestA, baseTime, baseTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.Chtimes(newestA, baseTime.Add(time.Minute), baseTime.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.Chtimes(otherB, baseTime.Add(2*time.Minute), baseTime.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
 
 	if got := ResolveActiveTranscriptForProject(projA); got != newestA {
 		t.Fatalf("expected newest matching transcript %q, got %q", newestA, got)

@@ -73,14 +73,16 @@ func DefaultCommandTimeoutConfig() *CommandTimeoutConfig {
 
 // TimeoutHook manages command execution timeouts and metrics
 type TimeoutHook struct {
-	enabled         bool
-	maxTimeout      time.Duration
-	commandTimeouts map[string]time.Duration // Command-specific timeouts (e.g., "mcp serve" -> 5m)
-	metricsStore    MetricsStore
-	logger          *logging.EventLogger
-	mu              sync.RWMutex
-	timeoutConfig   *CommandTimeoutConfig // Timeout configuration (uses global if nil)
-	wg              sync.WaitGroup
+	enabled                   bool
+	maxTimeout                time.Duration
+	commandTimeouts           map[string]time.Duration // Command-specific timeouts (e.g., "mcp serve" -> 5m)
+	metricsStore              MetricsStore
+	logger                    *logging.EventLogger
+	mu                        sync.RWMutex
+	timeoutConfig             *CommandTimeoutConfig // Timeout configuration (uses global if nil)
+	wg                        sync.WaitGroup
+	onDisconnectedTimeoutWait func() // test-only hook invoked upon entering disconnected-monitor wait
+	onCommitGraceWait         func() // test-only hook invoked upon entering atomic-commit grace wait
 }
 
 // MetricsStore interface for storing command metrics

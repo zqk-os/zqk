@@ -401,6 +401,9 @@ func (h *TimeoutHook) startCommandExecutorGoroutine(normalizedCmd string, fn fun
 
 func (h *TimeoutHook) handleTimeoutContextDone(timeoutCtx context.Context, res timeoutResolution, normalizedCmd, command string, errChan <-chan error, sigChan <-chan os.Signal) (bool, int, error) {
 	if process.IsTimeoutMonitorDisconnected() {
+		if h.onDisconnectedTimeoutWait != nil {
+			h.onDisconnectedTimeoutWait()
+		}
 		select {
 		case execErr := <-errChan:
 			return false, extractExitCode(execErr), execErr
@@ -409,6 +412,9 @@ func (h *TimeoutHook) handleTimeoutContextDone(timeoutCtx context.Context, res t
 		}
 	}
 	if process.HasActiveAtomicCommit() || process.IsCommandCommitted() {
+		if h.onCommitGraceWait != nil {
+			h.onCommitGraceWait()
+		}
 		// Wait up to a bounded grace window for durable commit cleanup to finish cleanly (GH-1370).
 		const commitFinishGrace = 30 * time.Second
 		graceTimer := time.NewTimer(commitFinishGrace)

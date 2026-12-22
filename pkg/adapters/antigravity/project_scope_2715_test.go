@@ -37,8 +37,6 @@ func TestResolveActiveTranscriptForProject_ScopesStrictlyToProjectRoot(t *testin
 		t.Fatal(err)
 	}
 
-	time.Sleep(15 * time.Millisecond)
-
 	// Conversation 2 belongs to projectB (via transcript cwd), newer.
 	convB := filepath.Join(mockHome, ".gemini", "antigravity-cli", "brain", "conv-b")
 	logB := filepath.Join(convB, systemGeneratedDir, "logs", "transcript.jsonl")
@@ -46,6 +44,14 @@ func TestResolveActiveTranscriptForProject_ScopesStrictlyToProjectRoot(t *testin
 		t.Fatal(err)
 	}
 	if err := fileutil.WriteSecureFile(logB, []byte(`{"step_index":1,"cwd":"`+filepath.ToSlash(projectB)+`","type":"USER_INPUT","content":"hello B"}`+"\n")); err != nil {
+		t.Fatal(err)
+	}
+	olderTime := time.Now().Add(-2 * time.Minute)
+	newerTime := time.Now().Add(-1 * time.Minute)
+	if err := fileutil.Chtimes(logA, olderTime, olderTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.Chtimes(logB, newerTime, newerTime); err != nil {
 		t.Fatal(err)
 	}
 
