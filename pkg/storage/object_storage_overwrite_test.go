@@ -155,7 +155,7 @@ func TestUpdateRequiresExplicitConfirmation(t *testing.T) {
 	}
 	originalUpdatedAt, _ := obj1[objects.FieldKeyUpdatedAt].(string)
 
-	// Small delay to ensure timestamp changes (for timestamp precision, not deletion)
+	// Intentional timestamp-granularity wait so updated_at advances before first update.
 	time.Sleep(10 * time.Millisecond)
 
 	// Update object (first update)
@@ -322,17 +322,22 @@ func verifyConcurrentUpdateFinalState(
 
 	var final map[string]any
 	var err error
-	deadline := time.Now().Add(5 * time.Second)
+	readTimer := time.NewTimer(5 * time.Second)
+	defer readTimer.Stop()
+	readTicker := time.NewTicker(20 * time.Millisecond)
+	defer readTicker.Stop()
 	for {
 		final, err = fos.Read(ctx, secCtx, objID)
 		if err == nil {
 			break
 		}
-		if time.Now().After(deadline) {
-			break
+		select {
+		case <-readTimer.C:
+			goto doneRead
+		case <-readTicker.C:
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
+doneRead:
 	require.NoError(t, err, "failed to read final object")
 
 	title, ok := final[objects.FieldKeyTitle].(string)
@@ -368,6 +373,7 @@ func TestConcurrentUpdatesPreventOverwrite(t *testing.T) {
 	initialUpdatedAt, ok := initial[objects.FieldKeyUpdatedAt].(string)
 	require.True(t, ok, "initial updated_at should be string")
 
+	// Intentional timestamp-granularity wait so concurrent updates diverge from initialUpdatedAt.
 	time.Sleep(10 * time.Millisecond)
 	t.Setenv(zqkenv.TestMode().Name(), "true")
 

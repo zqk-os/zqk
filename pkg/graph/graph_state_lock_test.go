@@ -2,6 +2,7 @@ package graph_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -52,10 +53,7 @@ func TestGraphStateLocker(t *testing.T) {
 		}
 
 		// Simulate process death (do not call release1)
-		// Wait for TTL to expire
-		time.Sleep(150 * time.Millisecond)
-
-		// locker2 should now be able to steal the lock
+		// locker2.Lock retries until TTL expires and steals the lock deterministically.
 		release2, err := locker2.Lock(ctx, resourceID, 2*time.Second, 1*time.Second)
 		if err != nil {
 			t.Fatalf("Locker2 failed to steal expired lock: %v", err)
@@ -91,25 +89,27 @@ func TestGraphStateLocker(t *testing.T) {
 
 	t.Run("Concurrent Acquisition Race Condition", func(t *testing.T) {
 		errCh := make(chan error, 2)
+		loserDone := make(chan struct{})
+		var loserOnce sync.Once
+		signalLoser := func() { loserOnce.Do(func() { close(loserDone) }) }
+
+		acquireAndHoldUntilLoserTimesOut := func(locker graph.StateLocker) {
+			release, err := locker.Lock(ctx, resourceID, 2*time.Second, 500*time.Millisecond)
+			if err == nil {
+				select {
+				case <-loserDone:
+				case <-time.After(2 * time.Second):
+				}
+				_ = release()
+			} else {
+				signalLoser()
+			}
+			errCh <- err
+		}
 
 		// Both try to acquire at the same time
-		go func() {
-			release, err := locker1.Lock(ctx, resourceID, 2*time.Second, 500*time.Millisecond)
-			if err == nil {
-				time.Sleep(1 * time.Second)
-				_ = release()
-			}
-			errCh <- err
-		}()
-
-		go func() {
-			release, err := locker2.Lock(ctx, resourceID, 2*time.Second, 500*time.Millisecond)
-			if err == nil {
-				time.Sleep(1 * time.Second)
-				_ = release()
-			}
-			errCh <- err
-		}()
+		go acquireAndHoldUntilLoserTimesOut(locker1)
+		go acquireAndHoldUntilLoserTimesOut(locker2)
 
 		err1 := <-errCh
 		err2 := <-errCh

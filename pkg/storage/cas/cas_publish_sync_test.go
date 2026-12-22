@@ -142,17 +142,21 @@ func TestCAS_WriteFileWithSync_VisibleAfterChildKill(t *testing.T) {
 	}
 
 	ready := filepath.Join(dir, "ready")
-	deadline := time.Now().Add(15 * time.Second)
+	readyTimer := time.NewTimer(15 * time.Second)
+	defer readyTimer.Stop()
+	readyTicker := time.NewTicker(10 * time.Millisecond)
+	defer readyTicker.Stop()
 	for {
 		if _, err := fileutil.Stat(ready); err == nil {
 			break
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-readyTimer.C:
 			_ = cmd.Process.Kill()
 			_, _ = cmd.Process.Wait()
 			t.Fatal("crash-kill child never published CAS object")
+		case <-readyTicker.C:
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 
 	if err := cmd.Process.Kill(); err != nil {

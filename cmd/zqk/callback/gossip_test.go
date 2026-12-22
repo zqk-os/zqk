@@ -3,6 +3,7 @@ package callback
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -338,7 +339,7 @@ func TestSWIMFailureDetector_ConcurrentProbingUnderRace(t *testing.T) {
 					if probeErr == nil {
 						ops.Add(1)
 					}
-					time.Sleep(1 * time.Millisecond)
+					runtime.Gosched()
 				}
 				assert.NotEmpty(t, lastMem.ID)
 			})

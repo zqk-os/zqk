@@ -11,6 +11,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/liveness"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -134,23 +135,11 @@ func testLivenessPulseIngest(t *testing.T) {
 	pid := os.Getpid()
 	emitTestPulse(t, sockPath, holonID, 200, "active_processing")
 
-	deadline := time.Now().Add(testLivenessWaitTimeout)
-	recorded := false
-	for time.Now().Before(deadline) {
+	testkit.Eventually(t, testLivenessWaitTimeout, testLivenessPollTick, func() bool {
 		vitMap := eng.VitalityMap()
-		if v, ok := vitMap[holonID]; ok {
-			if v.PID != pid || v.Ischemic {
-				t.Fatalf("unexpected vitality state: %+v", v)
-			}
-			recorded = true
-			break
-		}
-		time.Sleep(testLivenessPollTick)
-	}
-
-	if !recorded {
-		t.Fatalf("timeout waiting for holon %s to be recorded in vitality snapshot", holonID)
-	}
+		v, ok := vitMap[holonID]
+		return ok && v.PID == pid && !v.Ischemic
+	})
 }
 
 func testLivenessComponentHealth(t *testing.T) {
@@ -158,7 +147,10 @@ func testLivenessComponentHealth(t *testing.T) {
 	defer cancel()
 
 	emitTestPulse(t, sockPath, "holon-health-probe", 300, "healthy")
-	time.Sleep(50 * time.Millisecond)
+	testkit.Eventually(t, testLivenessWaitTimeout, testLivenessPollTick, func() bool {
+		_, ok := eng.VitalityMap()["holon-health-probe"]
+		return ok
+	})
 
 	status := eng.Status()
 	if _, ok := status.Subcomponents["liveness_listener"]; !ok {
@@ -227,33 +219,17 @@ func testLivenessReperfusionRecovery(t *testing.T) {
 	holonID := "holon-reperfusion-target"
 	emitTestPulse(t, sockPath, holonID, testLivenessCadenceFast, "phase1")
 
-	deadline := time.Now().Add(testLivenessWaitTimeout)
-	for time.Now().Before(deadline) {
-		if v, ok := eng.VitalityMap()[holonID]; ok && v.Ischemic {
-			break
-		}
-		time.Sleep(testLivenessPollTick)
-	}
-
-	if !eng.VitalityMap()[holonID].Ischemic {
-		t.Fatalf("holon did not become ischemic within deadline")
-	}
+	testkit.Eventually(t, testLivenessWaitTimeout, testLivenessPollTick, func() bool {
+		v, ok := eng.VitalityMap()[holonID]
+		return ok && v.Ischemic
+	})
 
 	emitTestPulse(t, sockPath, holonID, 500, "recovered")
 
-	recovered := false
-	recDeadline := time.Now().Add(testLivenessWaitTimeout)
-	for time.Now().Before(recDeadline) {
-		if v, ok := eng.VitalityMap()[holonID]; ok && !v.Ischemic {
-			recovered = true
-			break
-		}
-		time.Sleep(testLivenessPollTick)
-	}
-
-	if !recovered {
-		t.Fatalf("holon failed to reperfuse after new pulse")
-	}
+	testkit.Eventually(t, testLivenessWaitTimeout, testLivenessPollTick, func() bool {
+		v, ok := eng.VitalityMap()[holonID]
+		return ok && !v.Ischemic
+	})
 }
 
 func TestAmbientEngine_LivenessBoundaryRejections(t *testing.T) {
@@ -290,7 +266,13 @@ func testLivenessMalformedDiscard(t *testing.T) {
 		logging.LogSwallowedError(overErr)
 	}
 
-	time.Sleep(50 * time.Millisecond)
+	// Verify listener survived malformed/oversized datagrams by processing a valid follow-up pulse.
+	const probeHolon = "holon-after-malformed"
+	emitTestPulse(t, sockPath, probeHolon, 200, "healthy")
+	testkit.Eventually(t, testLivenessWaitTimeout, testLivenessPollTick, func() bool {
+		_, ok := eng.VitalityMap()[probeHolon]
+		return ok
+	})
 
 	if !eng.IsRunning() {
 		t.Fatal("engine crashed or halted after malformed datagrams")
@@ -329,13 +311,10 @@ func testLivenessPurgeAndQuery(t *testing.T) {
 	const targetHolon = "holon-purge-target"
 	emitTestPulse(t, sockPath, targetHolon, 250, "running")
 
-	deadline := time.Now().Add(testLivenessWaitTimeout)
-	for time.Now().Before(deadline) {
-		if _, ok := eng.HolonVitality(targetHolon); ok {
-			break
-		}
-		time.Sleep(testLivenessPollTick)
-	}
+	testkit.Eventually(t, testLivenessWaitTimeout, testLivenessPollTick, func() bool {
+		_, ok := eng.HolonVitality(targetHolon)
+		return ok
+	})
 
 	vit, ok := eng.HolonVitality(targetHolon)
 	if !ok || vit.HolonID != targetHolon {

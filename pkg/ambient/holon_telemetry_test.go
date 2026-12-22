@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -166,8 +167,11 @@ func TestHolonTelemetry_OperationalDynamicProof(t *testing.T) {
 		t.Fatalf("failed to ingest drop into river engine: %v", err)
 	}
 
-	// Wait briefly for river convergence processing
-	time.Sleep(100 * time.Millisecond)
+	// Wait deterministically for river convergence processing to form the aligned river.
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		r, ok := engine.GetRiver("river:MIS-HOLON-TELEMETRY")
+		return ok && engine.Metrics().TotalDropsIngested >= 1 && r.AlignmentScore >= 0.99
+	})
 
 	// 4. Run Telemetry Aggregator Snapshot
 	aggregator := NewHolonTelemetryAggregator(reg, hydrator, engine)
@@ -253,7 +257,9 @@ func TestHolonTelemetry_NegativeAdversarialBoundaries(t *testing.T) {
 			Weight:       1.0,
 		})
 	}
-	time.Sleep(50 * time.Millisecond)
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		return engine.Metrics().DivergenceWarnings > MaxAllowedDivergences
+	})
 
 	fullAggregator := NewHolonTelemetryAggregator(reg, nil, engine)
 	critSnapshot := fullAggregator.Snapshot(ctx)
@@ -494,13 +500,10 @@ func TestHolonTelemetry_UninitializedRiverStreamsAndNilReceivers(t *testing.T) {
 		Weight:       1.0,
 	})
 
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		if _, ok := engine.GetRiver("river:mis-uninit"); ok {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	testkit.Eventually(t, 500*time.Millisecond, 5*time.Millisecond, func() bool {
+		_, ok := engine.GetRiver("river:mis-uninit")
+		return ok
+	})
 
 	// Tamper internally with river to simulate corrupt/uninitialized pooled vector
 	engine.mu.Lock()
@@ -647,14 +650,10 @@ func TestHolonTelemetry_ExhaustedTelemetryChannelsAndNilSubscribers(t *testing.T
 		agg.Broadcast(snap)
 	}
 
-	// Wait briefly for any asynchronous activity to settle
-	time.Sleep(20 * time.Millisecond)
-	goroutinesAfter := runtime.NumGoroutine()
-	// Goroutine count must not grow uncontrollably
-	if delta := goroutinesAfter - goroutinesBefore; delta > 2 {
-		t.Fatalf("detected potential goroutine leak: before=%d, after=%d (delta=%d)",
-			goroutinesBefore, goroutinesAfter, delta)
-	}
+	// Wait deterministically for goroutine count to settle within threshold.
+	testkit.Eventually(t, time.Second, 5*time.Millisecond, func() bool {
+		return runtime.NumGoroutine()-goroutinesBefore <= 2
+	})
 
 	// 7. Clean unregistration
 	if !agg.UnregisterSubscriber("healthy-sub") {

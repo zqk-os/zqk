@@ -3,6 +3,7 @@ package ambient
 
 import (
 	"context"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	qa "github.com/zqk-os/zqk/pkg/validation/qa"
 )
 
@@ -248,7 +250,7 @@ func TestSwarmLoop_NegativeAdversarialBoundaries(t *testing.T) {
 								}
 							}
 						}
-						time.Sleep(2 * time.Millisecond)
+						runtime.Gosched()
 					}
 				})
 		}
@@ -273,8 +275,12 @@ func TestSwarmLoop_NegativeAdversarialBoundaries(t *testing.T) {
 		assert.True(t, eng.EnqueueTask("eng-task-1"))
 		assert.True(t, eng.EnqueueTask("eng-task-2"))
 
-		// Wait for supervisor ticks to auto-claim
-		time.Sleep(60 * time.Millisecond)
+		// Wait deterministically for supervisor ticks to auto-claim both enqueued tasks.
+		testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+			_, ok1 := eng.GetActiveLease("eng-task-1")
+			_, ok2 := eng.GetActiveLease("eng-task-2")
+			return ok1 && ok2
+		})
 
 		l1, ok1 := eng.GetActiveLease("eng-task-1")
 		l2, ok2 := eng.GetActiveLease("eng-task-2")

@@ -597,3 +597,24 @@ func TestASTAuditor_VetScanCacheFilesHaveZeroErrorHandlingDebt(t *testing.T) {
 		}
 	}
 }
+
+func TestASTAuditor_ScanCacheAndVendorRegistryTestsZeroViolations(t *testing.T) {
+	t.Parallel()
+	auditor := NewASTAuditor()
+
+	targets := []string{
+		"../../vet/scan_cache_test.go",
+		"../../vendorregistry/registry_test.go",
+	}
+	for _, target := range targets {
+		violations, err := auditor.AuditFile(target)
+		if err != nil {
+			t.Fatalf("AuditFile(%s) failed: %v", target, err)
+		}
+		for _, v := range violations {
+			if v.Severity == "error" || v.Severity == "high" || v.Severity == "medium" {
+				t.Errorf("unexpected AST violation [%s/%s] %s:%d: %s", v.Severity, v.Type, target, v.Pos.Line, v.Message)
+			}
+		}
+	}
+}

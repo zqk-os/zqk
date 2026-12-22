@@ -94,17 +94,22 @@ func TestGoroutineLabels_ExtraCoverage(t *testing.T) {
 	}
 
 	// WithShutdownCheck returning true should abort Start
+	shutdownDone := make(chan bool, 1)
 	shutdownB := NewGoroutine("shutdown_worker", "testing shutdown skip")
 	shutdownB.WithShutdownCheck(func() bool {
 		return true
-	})
-	shutdownRan := false
+	}).WithSignalOnExit(shutdownDone)
+	var shutdownRan atomic.Bool
 	shutdownB.Start(func() error {
-		shutdownRan = true
+		shutdownRan.Store(true)
 		return nil
 	})
-	time.Sleep(20 * time.Millisecond)
-	if shutdownRan {
+	select {
+	case <-shutdownDone:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for shutdown-aborted goroutine exit")
+	}
+	if shutdownRan.Load() {
 		t.Fatal("expected goroutine to not run when shutdownCheck returns true")
 	}
 

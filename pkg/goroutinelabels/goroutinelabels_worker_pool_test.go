@@ -178,19 +178,21 @@ func TestCycle155_StartWithResult_ErrorAndPanicBranches(t *testing.T) {
 	}
 
 	// 2. Error return with nil resultChan
-	var nilChanErrCaptured atomic.Bool
+	nilChanErrCh := make(chan error, 1)
 	bNil := NewGoroutine("result_nil_worker", "testing nil channel")
 	bNil.WithErrorHandler(func(err error) {
-		if errors.Is(err, expectedErr) {
-			nilChanErrCaptured.Store(true)
-		}
+		nilChanErrCh <- err
 	})
 	fnNil := bNil.StartWithResult(nil)
 	fnNil(func() (any, error) {
 		return nil, expectedErr
 	})
-	time.Sleep(30 * time.Millisecond)
-	if !nilChanErrCaptured.Load() {
+	select {
+	case err := <-nilChanErrCh:
+		if !errors.Is(err, expectedErr) {
+			t.Fatalf("expected %v in onError handler, got %v", expectedErr, err)
+		}
+	case <-time.After(time.Second):
 		t.Fatal("expected onError handler to execute even when resultChan is nil")
 	}
 }
@@ -470,24 +472,26 @@ func TestCycle155_BuilderBudgetExceededFallbackNotifier(t *testing.T) {
 	defer release()
 
 	// 1. With custom onBudgetExceeded handler.
-	var customExceededCalled atomic.Bool
+	customExceededCh := make(chan struct{}, 1)
 	workerWithHandler := NewGoroutine("budget_exceeded_worker", "testing budget handler")
 	workerWithHandler.WithBudget(b)
 	workerWithHandler.WithBudgetExceededHandler(func() {
-		customExceededCalled.Store(true)
+		customExceededCh <- struct{}{}
 	})
 
 	var taskExecuted atomic.Bool
 	workerWithHandler.StartSimple(func() {
 		taskExecuted.Store(true)
 	})
-	time.Sleep(20 * time.Millisecond)
+
+	select {
+	case <-customExceededCh:
+	case <-time.After(time.Second):
+		t.Fatal("expected custom budget exceeded handler to be called")
+	}
 
 	if taskExecuted.Load() {
 		t.Fatal("expected goroutine to abort when onBudgetExceeded handler is provided")
-	}
-	if !customExceededCalled.Load() {
-		t.Fatal("expected custom budget exceeded handler to be called")
 	}
 
 	// 2. Without custom onBudgetExceeded handler -> triggers emergency fallback run and notifier.

@@ -299,11 +299,8 @@ func TestCAS_BuiltinTamperDetection_MtimeCheck(t *testing.T) {
 	}
 	initialMTime := initialInfo.ModTime()
 
-	// Wait a bit to ensure time difference
-	time.Sleep(100 * time.Millisecond)
-
-	// Update mtime without changing content (simulating touch command)
-	recentTime := time.Now()
+	// Advance mtime explicitly without sleeping to ensure deterministic time difference
+	recentTime := initialMTime.Add(2 * time.Second)
 	if err := fileutil.Chtimes(filePath, recentTime, recentTime); err != nil {
 		t.Fatalf("Failed to update mtime: %v", err)
 	}

@@ -699,3 +699,81 @@ func runTypedContractsRaceWorker(t *testing.T, ctx context.Context, s *Server, s
 		}
 	}
 }
+
+func TestServer_AccessControlAccessors_ConcurrentRaceAndNilSafety(t *testing.T) {
+	t.Parallel()
+
+	var nilServer *Server
+	if got := nilServer.GetPermissionCache(); got != nil {
+		t.Fatalf("(*Server)(nil).GetPermissionCache() = %v, want nil", got)
+	}
+	if got := nilServer.GetSpecAccessControl(); got != nil {
+		t.Fatalf("(*Server)(nil).GetSpecAccessControl() = %v, want nil", got)
+	}
+
+	s := NewServer()
+	defer s.RequestProcessShutdown("test_complete")
+
+	pcA := NewPermissionCache(nil)
+	pcB := NewPermissionCache(nil)
+	sacA := NewSpecAccessControl(nil)
+	sacB := NewSpecAccessControl(nil)
+
+	const workers = 8
+	const iterations = 100
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+
+	for i := 0; i < workers; i++ {
+		workerID := i
+		wg.Add(1)
+		goroutinelabels.NewGoroutine("test_access_control_accessors_race", "concurrent access-control getter/setter race").StartSimple(func() {
+			defer wg.Done()
+			<-start
+			for n := 0; n < iterations; n++ {
+				switch workerID % 4 {
+				case 0:
+					switch n % 3 {
+					case 0:
+						s.SetPermissionCache(pcA)
+					case 1:
+						s.SetPermissionCache(pcB)
+					default:
+						s.SetPermissionCache(nil)
+					}
+				case 1:
+					switch n % 3 {
+					case 0:
+						s.SetSpecAccessControl(sacA)
+					case 1:
+						s.SetSpecAccessControl(sacB)
+					default:
+						s.SetSpecAccessControl(nil)
+					}
+				case 2:
+					got := s.GetPermissionCache()
+					if got != nil && got != pcA && got != pcB {
+						t.Errorf("GetPermissionCache() returned unexpected pointer %p", got)
+					}
+				default:
+					got := s.GetSpecAccessControl()
+					if got != nil && got != sacA && got != sacB {
+						t.Errorf("GetSpecAccessControl() returned unexpected pointer %p", got)
+					}
+				}
+			}
+		})
+	}
+
+	close(start)
+	wg.Wait()
+
+	s.SetPermissionCache(pcA)
+	s.SetSpecAccessControl(sacA)
+	if got := s.GetPermissionCache(); got != pcA {
+		t.Fatalf("GetPermissionCache() = %v, want %v", got, pcA)
+	}
+	if got := s.GetSpecAccessControl(); got != sacA {
+		t.Fatalf("GetSpecAccessControl() = %v, want %v", got, sacA)
+	}
+}

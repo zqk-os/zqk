@@ -48,7 +48,6 @@ func TestGraphBackendOutputFormats(t *testing.T) {
 			objects.FieldKeyID:            "BLI-998",
 			objects.FieldKeyKind:          "backlog_item",
 			objects.FieldKeyTitle:         "Graph Test Item",
-			objects.FieldKeyStatus:        objects.ObjectStatusExploring,
 			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 			objects.FieldKeyCreatedAt:     "2025-12-26T00:00:00Z",
 			objects.FieldKeyCreatedBy:     "test",
@@ -59,16 +58,14 @@ func TestGraphBackendOutputFormats(t *testing.T) {
 		testFile := filepath.Join(tmpDir, "test-graph-obj.yaml")
 		data, _ := yaml.Marshal(testObj)
 		if err := fileutil.WriteFile(testFile, data, paths.FilePerm644); err != nil { //nolint:gosec // Test files - 0600 is acceptable
-			t.Skipf("Skipping graph list JSON test (failed to create test file): %v", err)
-			return
+			t.Fatalf("failed to create test file for graph list JSON test: %v", err)
 		}
 
 		// Create the object (will use graph backend)
 		createCmd := testkit.ManagedCommand(t, t.Context(), cliBinary, "object", "create", "backlog_item", "--file", testFile) //nolint:gosec
 		zqkenv.WireExecForIsolatedProjectWithExtras(createCmd, tmpDir, zqkenv.GraphEnabled().Name()+"=true")
-		if err := createCmd.Run(); err != nil {
-			t.Skipf("Skipping graph list JSON test (failed to create test object): %v", err)
-			return
+		if createOut, err := createCmd.CombinedOutput(); err != nil {
+			t.Fatalf("failed to create test object for graph list JSON test: %v\nOutput: %s", err, string(createOut))
 		}
 
 		// List with JSON format
@@ -128,7 +125,6 @@ func TestGraphBackendOutputFormats(t *testing.T) {
 			objects.FieldKeyID:            "BLI-997",
 			objects.FieldKeyKind:          "backlog_item",
 			objects.FieldKeyTitle:         "Graph Get Test Item",
-			objects.FieldKeyStatus:        objects.ObjectStatusExploring,
 			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 			objects.FieldKeyCreatedAt:     "2025-12-26T00:00:00Z",
 			objects.FieldKeyCreatedBy:     "test",
@@ -139,16 +135,14 @@ func TestGraphBackendOutputFormats(t *testing.T) {
 		testFile := filepath.Join(tmpDir, "test-graph-get.json")
 		data, _ := yaml.Marshal(testObj)
 		if err := fileutil.WriteFile(testFile, data, paths.FilePerm644); err != nil { //nolint:gosec // Test files - 0600 is acceptable
-			t.Skipf("Skipping graph get JSON test (failed to create test file): %v", err)
-			return
+			t.Fatalf("failed to create test file for graph get JSON test: %v", err)
 		}
 
 		// Create the object
 		createCmd := testkit.ManagedCommand(t, t.Context(), cliBinary, "object", "create", "backlog_item", "--file", testFile) //nolint:gosec
 		zqkenv.WireExecForIsolatedProjectWithExtras(createCmd, tmpDir, zqkenv.GraphEnabled().Name()+"=true")
-		if err := createCmd.Run(); err != nil {
-			t.Skipf("Skipping graph get JSON test (failed to create test object): %v", err)
-			return
+		if createOut, err := createCmd.CombinedOutput(); err != nil {
+			t.Fatalf("failed to create test object for graph get JSON test: %v\nOutput: %s", err, string(createOut))
 		}
 
 		// Get with JSON format
@@ -196,7 +190,6 @@ func TestGraphBackendOutputFormats(t *testing.T) {
 			objects.FieldKeyID:            "BLI-996",
 			objects.FieldKeyKind:          "backlog_item",
 			objects.FieldKeyTitle:         "Graph Get YAML Test Item",
-			objects.FieldKeyStatus:        objects.ObjectStatusExploring,
 			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 			objects.FieldKeyCreatedAt:     "2025-12-26T00:00:00Z",
 			objects.FieldKeyCreatedBy:     "test",
@@ -207,16 +200,14 @@ func TestGraphBackendOutputFormats(t *testing.T) {
 		testFile := filepath.Join(tmpDir, "test-graph-get-yaml.yaml")
 		data, _ := yaml.Marshal(testObj)
 		if err := fileutil.WriteFile(testFile, data, paths.FilePerm644); err != nil { //nolint:gosec // Test files - 0600 is acceptable
-			t.Skipf("Skipping graph get YAML test (failed to create test file): %v", err)
-			return
+			t.Fatalf("failed to create test file for graph get YAML test: %v", err)
 		}
 
 		// Create the object
 		createCmd := testkit.ManagedCommand(t, t.Context(), cliBinary, "object", "create", "backlog_item", "--file", testFile) //nolint:gosec
 		zqkenv.WireExecForIsolatedProjectWithExtras(createCmd, tmpDir, zqkenv.GraphEnabled().Name()+"=true")
-		if err := createCmd.Run(); err != nil {
-			t.Skipf("Skipping graph get YAML test (failed to create test object): %v", err)
-			return
+		if createOut, err := createCmd.CombinedOutput(); err != nil {
+			t.Fatalf("failed to create test object for graph get YAML test: %v\nOutput: %s", err, string(createOut))
 		}
 
 		// Get with YAML format
@@ -325,7 +316,6 @@ func TestGraphBackendOutputConsistency(t *testing.T) {
 		objects.FieldKeyID:            "BLI-999",
 		objects.FieldKeyKind:          "backlog_item",
 		objects.FieldKeyTitle:         "Consistency Test Item",
-		objects.FieldKeyStatus:        objects.ObjectStatusExploring,
 		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 		objects.FieldKeyCreatedAt:     "2025-12-26T00:00:00Z",
 		objects.FieldKeyCreatedBy:     "test",
@@ -392,8 +382,7 @@ func TestGraphBackendOutputConsistency(t *testing.T) {
 	zqkenv.WireExecForIsolatedProjectWithExtras(getGraphCmd, tmpDir, zqkenv.GraphEnabled().Name()+"=true")
 	graphOutput, err := getGraphCmd.CombinedOutput()
 	if err != nil {
-		t.Skipf("Graph backend not accessible or object not found: %v", err)
-		return
+		t.Fatalf("Graph backend get failed: %v\nOutput: %s", err, string(graphOutput))
 	}
 
 	// Extract JSON from output (may contain warnings/logs)
@@ -432,8 +421,7 @@ func TestGraphBackendStorageProvider(t *testing.T) {
 	projectRoot := "."
 	provider, err := getStorageProviderForTest(t, projectRoot)
 	if err != nil {
-		t.Skipf("Failed to get storage provider (graph may not be running): %v", err)
-		return
+		t.Fatalf("Failed to get storage provider: %v", err)
 	}
 
 	// Verify it implements ObjectStorageProvider interface

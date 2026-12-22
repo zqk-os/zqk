@@ -78,7 +78,7 @@ func TestGetContentAddressableStorage_NoSetStoragePingPong(t *testing.T) {
 		t.Fatal("expected initial project_root_set state-change callback")
 	}
 
-	// Allow any stray async callbacks to arrive before asserting count.
+	// Intentional negative-assertion window confirming no stray second async state-change callback arrives.
 	time.Sleep(50 * time.Millisecond)
 
 	mu.Lock()

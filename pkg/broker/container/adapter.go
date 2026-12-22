@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/broker"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/guard"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // Config configures a vendor-neutral ContainerRuntimeAdapter.
@@ -262,15 +262,8 @@ func (a *ContainerRuntimeAdapter) buildBuildArgv(req broker.BrokerRequest) ([]st
 	}
 
 	buildArgs := stringMapArg(req.Arguments, ArgBuildArgs)
-	if len(buildArgs) > 0 {
-		keys := make([]string, 0, len(buildArgs))
-		for k := range buildArgs {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			argv = append(argv, "--build-arg", fmt.Sprintf("%s=%s", k, buildArgs[k]))
-		}
+	for _, k := range strutil.SortedStringKeys(buildArgs) {
+		argv = append(argv, "--build-arg", fmt.Sprintf("%s=%s", k, buildArgs[k]))
 	}
 
 	argv = append(argv, ctxDir)
@@ -329,15 +322,8 @@ func (a *ContainerRuntimeAdapter) buildRunArgv(req broker.BrokerRequest, constra
 	}
 
 	envMap := stringMapArg(req.Arguments, ArgEnv)
-	if len(envMap) > 0 {
-		keys := make([]string, 0, len(envMap))
-		for k := range envMap {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			argv = append(argv, "-e", fmt.Sprintf("%s=%s", k, envMap[k]))
-		}
+	for _, k := range strutil.SortedStringKeys(envMap) {
+		argv = append(argv, "-e", fmt.Sprintf("%s=%s", k, envMap[k]))
 	}
 
 	argv = append(argv, image)

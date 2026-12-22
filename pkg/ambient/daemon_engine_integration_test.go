@@ -279,6 +279,7 @@ func TestWatcherDaemon_UnlinkedLockRecovery(t *testing.T) {
 	origInfo, statErr := fileutil.Stat(stateDir)
 	require.NoError(t, statErr)
 	require.NoError(t, fileutil.Chmod(stateDir, 0555))
+	// Intentional timing: hold read-only stateDir across at least one daemon telemetry write tick.
 	time.Sleep(50 * time.Millisecond)
 	require.NoError(t, fileutil.Chmod(stateDir, origInfo.Mode().Perm()))
 
@@ -449,6 +450,9 @@ func TestWatcherDaemon_PanicContainment(t *testing.T) {
 			panic("panic within daemon OnActivity callback")
 		}
 
+		processReqDir := filepath.Join(tempDir, paths.ProcessDir, "requirements")
+		require.NoError(t, fileutil.EnsureDir(processReqDir))
+
 		cfg := buildFastWatcherDaemonConfig(tempDir)
 		cfg.OnActivity = panickingActivity
 
@@ -457,17 +461,41 @@ func TestWatcherDaemon_PanicContainment(t *testing.T) {
 			StartSimple(func() {
 				errCh <- RunWatcherDaemonWithConfig(ctx, cfg)
 			})
+		daemonExited := false
+		defer func() {
+			cancel()
+			if !daemonExited {
+				select {
+				case <-errCh:
+				case <-time.After(5 * time.Second):
+				}
+			}
+		}()
 
-		processReqDir := filepath.Join(tempDir, paths.ProcessDir, "requirements")
-		require.NoError(t, fileutil.EnsureDir(processReqDir))
+		telemetryPath := filepath.Join(paths.StateDirPath(tempDir), "ambient", "telemetry.json")
+		require.Eventually(t, func() bool {
+			return fileutil.Exists(telemetryPath)
+		}, 3*time.Second, 10*time.Millisecond, "expected daemon telemetry to initialize after FSWatcher start")
+
 		reqFile := filepath.Join(processReqDir, "REQ-test.yaml")
 		require.NoError(t, fileutil.WriteStandardFile(reqFile, []byte("title: test\n")))
 
-		time.Sleep(100 * time.Millisecond)
+		// Wait deterministically for the watcher to observe the file write and contain the OnActivity panic,
+		// or for a subsequent telemetry flush proving the daemon stayed alive after the write.
+		initialStat, statErr := fileutil.Stat(telemetryPath)
+		require.NoError(t, statErr)
+		require.Eventually(t, func() bool {
+			if atomic.LoadInt32(&activityPanicked) > 0 {
+				return true
+			}
+			nextStat, err := fileutil.Stat(telemetryPath)
+			return err == nil && nextStat.ModTime().After(initialStat.ModTime())
+		}, 3*time.Second, 10*time.Millisecond, "expected daemon to remain active after process YAML write")
 		cancel()
 
 		select {
 		case err := <-errCh:
+			daemonExited = true
 			assert.True(t, err == nil || errors.Is(err, context.Canceled), "expected clean exit, got %v", err)
 		case <-time.After(5 * time.Second):
 			t.Fatal("daemon did not exit cleanly after activity panic")
