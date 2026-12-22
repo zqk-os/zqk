@@ -142,6 +142,12 @@ var builtinCommandTimeoutRules = []builtinCommandTimeoutRule{
 		childMaxTimeoutExemptIfExplicit: true,
 	},
 	{
+		fragment:                        "plan prune",
+		timeout:                         5 * time.Minute,
+		idleShutdown:                    5 * time.Minute,
+		childMaxTimeoutExemptIfExplicit: true,
+	},
+	{
 		fragment:              "test dashboard",
 		timeout:               4 * time.Hour,
 		idleShutdown:          1 * time.Hour,

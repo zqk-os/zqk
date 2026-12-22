@@ -96,6 +96,8 @@ func (h *CleanupConfigHandler) runStep(ctx context.Context, job *ScheduledJob, w
 		return h.runEnforceLogRetention(workDir, step.Params)
 	case "reap_orphaned_processes":
 		return h.runReapOrphanedProcesses(workDir, step.Params)
+	case "sweep_root_artifacts":
+		return h.runSweepRootArtifacts(workDir, step.Params)
 	default:
 		SLog(h.logger).Debug(LogEventCleanupStepNotImplemented).
 			JobID(job.ID).
@@ -255,6 +257,13 @@ func intParam(m map[string]any, key string) int {
 	return 0
 }
 
+func boolParam(m map[string]any, key string) bool {
+	if v, ok := m[key].(bool); ok {
+		return v
+	}
+	return false
+}
+
 // parseDuration parses durations like 7d, 24h, 1h30m. "d" = 24h.
 func parseDuration(s string) (time.Duration, error) {
 	s = strings.TrimSpace(s)
@@ -350,6 +359,37 @@ func (h *CleanupConfigHandler) runReapOrphanedProcesses(workDir string, params m
 	if cnt > 0 {
 		SLog(h.logger).Info("cleanup_reaped_orphaned_processes").
 			Int("count", cnt).
+			Log()
+	}
+	return nil
+}
+
+func (h *CleanupConfigHandler) runSweepRootArtifacts(workDir string, params map[string]any) error {
+	minAgeStr := strParam(params, "min_age")
+	if minAgeStr == emptyValue {
+		minAgeStr = strParam(params, "older_than")
+	}
+	minAge := resourcehygiene.DefaultRootArtifactMinAge
+	if minAgeStr != emptyValue {
+		d, err := parseDuration(minAgeStr)
+		if err != nil {
+			return errfmt.Errorf("sweep_root_artifacts min_age %q: %w", minAgeStr, err)
+		}
+		minAge = d
+	}
+	dryRun := boolParam(params, "dry_run")
+	report, err := resourcehygiene.CleanRootBuildArtifacts(workDir, resourcehygiene.RootBuildArtifactOptions{
+		DryRun: dryRun,
+		MinAge: minAge,
+	})
+	if err != nil {
+		return err
+	}
+	if report != nil && report.MatchedCount > 0 {
+		SLog(h.logger).Info("cleanup_swept_root_artifacts").
+			Int("count", report.MatchedCount).
+			Int("bytes", int(report.BytesReclaimed)).
+			Bool("dry_run", report.DryRun).
 			Log()
 	}
 	return nil
