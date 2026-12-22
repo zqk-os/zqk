@@ -3,15 +3,19 @@
 
 package shared_policies
 
-type Status string
+import (
+	domain_platformenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_platform"
+)
+
+type Status = domain_platformenum.PolicyStatus
 
 const (
-	StatusActive      Status = "active"
-	StatusArchived    Status = "archived"
-	StatusConceptual  Status = "conceptual"
-	StatusDeprecated  Status = "deprecated"
-	StatusDraft       Status = "draft"
-	StatusOriginated  Status = "originated"
-	StatusSuperseded  Status = "superseded"
-	StatusUnderReview Status = "under_review"
+	StatusActive      Status = domain_platformenum.PolicyStatusActive
+	StatusArchived    Status = domain_platformenum.PolicyStatusArchived
+	StatusConceptual  Status = domain_platformenum.PolicyStatusConceptual
+	StatusDeprecated  Status = domain_platformenum.PolicyStatusDeprecated
+	StatusDraft       Status = domain_platformenum.PolicyStatusDraft
+	StatusOriginated  Status = domain_platformenum.PolicyStatusOriginated
+	StatusSuperseded  Status = domain_platformenum.PolicyStatusSuperseded
+	StatusUnderReview Status = domain_platformenum.PolicyStatusUnderReview
 )
