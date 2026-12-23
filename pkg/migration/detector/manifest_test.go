@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -390,11 +389,7 @@ func TestVerifyCompatibility_ModulesAndBackends(t *testing.T) {
 
 	err := VerifyCompatibility(compat)
 	if err != nil {
-		// Skip when go.mod isn't found or module not in go.mod (e.g. test run from package dir or different cwd)
-		if strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "go.mod") {
-			t.Skipf("Skipping module verification (go.mod context): %v", err)
-		}
-		t.Errorf("Unexpected error: %v", err)
+		t.Fatalf("VerifyCompatibility failed: %v", err)
 	}
 
 	// Test with incompatible module version

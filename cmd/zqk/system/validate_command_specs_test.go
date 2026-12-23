@@ -60,7 +60,7 @@ func resolveBinaryForTest(t *testing.T) (string, string) {
 		t.Skip("not running inside a valid project root")
 	}
 	binPath := filepath.Join(root, "bin", "zqk")
-	if _, err := fileutil.Stat(binPath); err != nil {
+	if !fileutil.Exists(binPath) {
 		t.Skip("bin/zqk not found, skipping binary execution test")
 	}
 	return root, binPath

@@ -19,7 +19,7 @@ import (
 func setupTestGitRepo(t *testing.T) (string, string) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not on PATH")
+		t.Fatalf("git not on PATH: %v", err)
 	}
 	repo := t.TempDir()
 	runGit := func(args ...string) {

@@ -37,8 +37,7 @@ func processKindDirs(t *testing.T, root string) []string {
 	t.Helper()
 	entries, err := fileutil.ReadDir(filepath.Join(root, paths.ProcessDir))
 	if err != nil {
-		t.Skipf("cannot read process dir: %v", err)
-		return nil
+		t.Fatalf("cannot read process dir: %v", err)
 	}
 	var out []string
 	for _, e := range entries {
