@@ -977,6 +977,7 @@ func TestDependencyPropagation_FullShockwaveAndSubscriber(t *testing.T) {
 		EventID:   "ev-1",
 		Version:   time.Now().Format(time.RFC3339Nano),
 	}
+	t.Cleanup(func() { releaseDependencyEvent(evStamp) })
 	if !reserveDependencyEvent(evStamp) {
 		t.Errorf("expected initial reserve to succeed")
 	}

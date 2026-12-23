@@ -149,8 +149,8 @@ func TestCommandExecutionTracker_Timing(t *testing.T) {
 	t.Parallel()
 	tracker := NewCommandExecutionTracker()
 
+	tracker.StartTime = tracker.StartTime.Add(-10 * time.Millisecond)
 	startTime := tracker.StartTime
-	time.Sleep(10 * time.Millisecond)
 
 	tracker.SetOutcome(true, 0, nil, false)
 

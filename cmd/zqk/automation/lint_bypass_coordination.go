@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/zqk-os/zqk/pkg/cliapp"
@@ -109,10 +110,19 @@ func emitLintBypassAuditEventViaCoordinator(
 		WithChannels(false, true, false, false) // Only audit, no logging/metrics/operational
 
 	// Emit via coordinator (async, non-blocking)
+	lintBypassEmitWg.Add(1)
 	goroutinelabels.NewGoroutine("lint_bypass_event_emitter", "emitting lint bypass event").
 		StartSimple(func() {
+			defer lintBypassEmitWg.Done()
 			_ = coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Async, best-effort
 		})
+}
+
+var lintBypassEmitWg sync.WaitGroup
+
+// waitForLintBypassEmissions waits for all async lint-bypass coordinator emissions to finish.
+func waitForLintBypassEmissions() {
+	lintBypassEmitWg.Wait()
 }
 
 // truncateUTF8 truncates s to at most maxRunes Unicode code points without splitting multi-byte runes.

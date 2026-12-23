@@ -2,6 +2,7 @@ package tpm
 
 import (
 	"context"
+	"runtime"
 	"testing"
 	"time"
 
@@ -135,5 +136,10 @@ func TestSubscribeWAL_Cancel(t *testing.T) {
 
 	// Immediate cancel to test graceful exit
 	cancel()
-	time.Sleep(50 * time.Millisecond)
+	runtime.Gosched()
+	t.Cleanup(func() {
+		if err := lifecycle.CloseLifecycleWAL(tempDir); err != nil {
+			t.Errorf("CloseLifecycleWAL: %v", err)
+		}
+	})
 }
