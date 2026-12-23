@@ -35,10 +35,10 @@ func existingDomainDirs(dir string) []string {
 	if dirStamp == 0 {
 		return nil
 	}
-	dirs, _ := domainExistingDirs.Load(dir, dirStamp, func() ([]string, error) {
+	dirs, loadErr := domainExistingDirs.Load(dir, dirStamp, func() ([]string, error) {
 		entries, err := fileutil.ReadDir(dir)
 		if err != nil {
-			return nil, nil
+			return nil, err
 		}
 		present := make(map[string]struct{}, len(entries))
 		for _, e := range entries {
@@ -54,6 +54,9 @@ func existingDomainDirs(dir string) []string {
 		}
 		return out, nil
 	})
+	if loadErr != nil {
+		return nil
+	}
 	return dirs
 }
 

@@ -154,7 +154,10 @@ func loadReverseRefOrphanCandidates(projectRoot string, results []CheckResult) [
 
 func reconcileReverseRefCandidatesAgainstDisk(ctx context.Context, processDir string, remaining []string) ([]string, error) {
 	entries, readErr := fileutil.ReadDir(processDir)
-	if readErr != nil {
+	if readErr != nil && !fileutil.IsNotExist(readErr) {
+		return remaining, readErr
+	}
+	if len(entries) == 0 {
 		return remaining, nil
 	}
 
