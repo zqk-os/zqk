@@ -62,7 +62,13 @@ func rootPersistentPostRunE(cmd *cobra.Command, args []string) error {
 					if accountID == EmptyValue {
 						accountID = pkgctx.SystemAccountID
 					}
-					TouchSessionIfNotThrottled(cmdCtx, projectRoot, sessionID, cmd.CommandPath(), accountID, sp)
+					if touchErr := TouchSessionIfNotThrottled(cmdCtx, projectRoot, sessionID, cmd.CommandPath(), accountID, sp); touchErr != nil {
+						logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+						logging.Fluent(logger).Warn("session activity refresh failed").
+							String("session_id", sessionID).
+							String("error", touchErr.Error()).
+							Log()
+					}
 				}
 			}
 		}

@@ -16,6 +16,15 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 )
 
+func hasPython3OnPath() bool {
+	_, err := exec.LookPath("python3")
+	return err == nil
+}
+
+func hasPythonPyYAML() bool {
+	return execwrap.Command("python3", "-c", "import yaml").Run() == nil
+}
+
 // TestCLI_MigrateVettingMatrix_AppendCVSActivity_Integration runs scripts/migrate-vetting-matrix-complete.py
 // against an isolated ZQK_TEST_ROOT: creates a convergence_session, archives one fully-done row, and asserts
 // zqk object update appended activity_log (vetting_matrix_rows_archived). Requires python3 + PyYAML.
@@ -23,10 +32,10 @@ func TestCLI_MigrateVettingMatrix_AppendCVSActivity_Integration(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skip CLI integration in -short mode")
 	}
-	if _, err := exec.LookPath("python3"); err != nil {
+	if !hasPython3OnPath() {
 		t.Skip("python3 not on PATH")
 	}
-	if err := execwrap.Command("python3", "-c", "import yaml").Run(); err != nil {
+	if !hasPythonPyYAML() {
 		t.Skip("PyYAML not installed for python3 (pip install pyyaml)")
 	}
 

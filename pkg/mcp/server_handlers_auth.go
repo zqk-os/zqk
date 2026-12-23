@@ -322,6 +322,9 @@ func hasCredentials(clientInfo map[string]any) bool {
 	if pat, ok := clientInfo[clientInfoPersonalAccessToken].(string); ok && pat != emptyValue {
 		return true
 	}
+	if apiKey, ok := clientInfo["api_key"].(string); ok && strings.TrimSpace(apiKey) != emptyValue {
+		return true
+	}
 	return false
 }
 
@@ -355,12 +358,68 @@ func (s *Server) validateCredentialsAndResolveAccount(ctx context.Context, clien
 		return s.validateOAuthToken(ctx, oauthToken, projectRoot)
 	}
 
-	// Check for Personal Access Token (PAT) authentication
-	if pat, ok := clientInfo[clientInfoPersonalAccessToken].(string); ok && pat != emptyValue {
+	// Check for Personal Access Token (PAT) or API key authentication
+	if pat, ok := clientInfo[clientInfoPersonalAccessToken].(string); ok && strings.TrimSpace(pat) != emptyValue {
 		return s.validatePersonalAccessToken(ctx, pat, projectRoot)
+	}
+	if apiKey := extractPresentedAPIKey(clientInfo, initParams...); apiKey != emptyValue {
+		return s.validatePersonalAccessToken(ctx, apiKey, projectRoot)
 	}
 
 	return "", nil, nil, errfmt.Errorf("no valid credentials provided")
+}
+
+// extractPresentedAPIKey retrieves a standalone API key or PAT presented in
+// MCP initialize capabilities (capabilities.api_key / capabilities.personal_access_token)
+// or clientInfo.api_key without touching password fields.
+func extractPresentedAPIKey(clientInfo map[string]any, initParams ...InitializeParams) string {
+	if len(initParams) > 0 && initParams[0].Capabilities != nil {
+		if v, ok := initParams[0].Capabilities["api_key"].(string); ok && strings.TrimSpace(v) != emptyValue {
+			return strings.TrimSpace(v)
+		}
+		if v, ok := initParams[0].Capabilities[clientInfoPersonalAccessToken].(string); ok && strings.TrimSpace(v) != emptyValue {
+			return strings.TrimSpace(v)
+		}
+	}
+	if clientInfo != nil {
+		if v, ok := clientInfo["api_key"].(string); ok && strings.TrimSpace(v) != emptyValue {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func isKeystoreEntryRevokedOrInactive(entry map[string]any) (revoked, inactive bool) {
+	if r, ok := entry[objects.FieldKeyRevoked].(bool); ok && r {
+		return true, false
+	}
+	status, _ := entry[objects.FieldKeyStatus].(string)
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "", objects.ObjectStatusActive:
+		return false, false
+	case "revoked", "archived":
+		return true, false
+	default:
+		return false, true
+	}
+}
+
+func isKeystoreEntryExpired(entry map[string]any, now time.Time) bool {
+	switch v := entry[objects.FieldKeyExpiresAt].(type) {
+	case string:
+		trimmed := strings.TrimSpace(v)
+		if trimmed == emptyValue {
+			return false
+		}
+		if expiresTime, parseErr := time.Parse(time.RFC3339Nano, trimmed); parseErr == nil {
+			return now.After(expiresTime)
+		}
+		return false
+	case time.Time:
+		return !v.IsZero() && now.After(v)
+	default:
+		return false
+	}
 }
 
 // validateUsernamePassword validates username/password and resolves account.
@@ -396,15 +455,12 @@ func (s *Server) validateUsernamePassword(_ context.Context, username, password,
 		return "", nil, nil, errfmt.Errorf("invalid username or password")
 	}
 
-	// Check revoked/expired (same as validateKeystoreKey)
-	if revoked, ok := keyEntry[objects.FieldKeyRevoked].(bool); ok && revoked {
+	// Check revoked/inactive/expired (same as validateKeystoreKey)
+	if revoked, inactive := isKeystoreEntryRevokedOrInactive(keyEntry); revoked || inactive {
 		return "", nil, nil, errfmt.Errorf("invalid username or password")
 	}
-	if expiresAt, ok := keyEntry[objects.FieldKeyExpiresAt].(string); ok && expiresAt != emptyValue {
-		expiresTime, parseErr := time.Parse(time.RFC3339, expiresAt)
-		if parseErr == nil && time.Now().UTC().After(expiresTime) {
-			return "", nil, nil, errfmt.Errorf("invalid username or password")
-		}
+	if isKeystoreEntryExpired(keyEntry, time.Now().UTC()) {
+		return "", nil, nil, errfmt.Errorf("invalid username or password")
 	}
 
 	storedHash, ok := keyEntry[objects.FieldKeyCredentialHash].(string)
@@ -558,21 +614,16 @@ func (s *Server) verifyKeystoreAPIKeyEntry(keyEntry map[string]any, keyID, rawKe
 }
 
 func (s *Server) finalizeKeystoreEntryAuth(keyEntry map[string]any, keyID, projectRoot string) (accountID string, roles, permissions []string, err error) {
-	// Check if key is revoked
-	if revoked, ok := keyEntry[objects.FieldKeyRevoked].(bool); ok && revoked {
+	// Check if key is revoked or inactive
+	if revoked, inactive := isKeystoreEntryRevokedOrInactive(keyEntry); revoked {
 		return "", nil, nil, errfmt.Errorf("keystore key has been revoked")
+	} else if inactive {
+		return "", nil, nil, errfmt.Errorf("keystore key is not active")
 	}
 
 	// Check if key is expired
-	if expiresAt, ok := keyEntry[objects.FieldKeyExpiresAt].(string); ok && expiresAt != emptyValue {
-		expiresTime, parseErr := time.Parse(time.RFC3339Nano, expiresAt)
-		if parseErr == nil && time.Now().UTC().After(expiresTime) {
-			return "", nil, nil, errfmt.Errorf("keystore key has expired")
-		}
-	} else if expiresAtTime, ok := keyEntry[objects.FieldKeyExpiresAt].(time.Time); ok && !expiresAtTime.IsZero() {
-		if time.Now().UTC().After(expiresAtTime) {
-			return "", nil, nil, errfmt.Errorf("keystore key has expired")
-		}
+	if isKeystoreEntryExpired(keyEntry, time.Now().UTC()) {
+		return "", nil, nil, errfmt.Errorf("keystore key has expired")
 	}
 
 	// Get account ID from keystore entry
@@ -666,10 +717,78 @@ func (s *Server) loadKeystoreEntry(keyID, projectRoot string) (map[string]any, e
 	return nil, errfmt.Errorf("failed to read keystore entry")
 }
 
-// updateKeystoreEntry updates a keystore entry
+// isCASContentHashFilename reports whether fileID is a 64-character lowercase SHA-256 hex digest.
+func isCASContentHashFilename(fileID string) bool {
+	if len(fileID) != 64 {
+		return false
+	}
+	for i := 0; i < len(fileID); i++ {
+		c := fileID[i]
+		isHex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+		if !isHex {
+			return false
+		}
+	}
+	return true
+}
+
+func resolveKeystoreEntryUpdateTarget(keyID, projectRoot string) (filePath string, casImmutable bool) {
+	recs, err := authcred.ListKeystoreRecords(projectRoot)
+	if err == nil {
+		entriesDir := filepath.Clean(authcred.KeystoreEntriesDirPath(projectRoot))
+		for _, rec := range recs {
+			if rec.KeyID != keyID && rec.FileID != keyID {
+				continue
+			}
+			if rec.FilePath == emptyValue {
+				break
+			}
+			cleanPath := filepath.Clean(rec.FilePath)
+			inEntriesDir := filepath.Clean(filepath.Dir(cleanPath)) == entriesDir
+			return cleanPath, inEntriesDir && isCASContentHashFilename(rec.FileID)
+		}
+	}
+	return filepath.Join(paths.KeystoreDirPath(projectRoot), fmt.Sprintf("%s.yaml", keyID)), false
+}
+
+type keystoreStorageUpdater interface {
+	Read(ctx context.Context, secCtx *pkgctx.SecurityContext, id string) (map[string]any, error)
+	Update(ctx context.Context, secCtx *pkgctx.SecurityContext, id string, obj map[string]any) error
+}
+
+// updateKeystoreEntry updates a keystore entry across canonical CAS keystore_entries/
+// and legacy keystore/ layouts without corrupting immutable CAS content-hash blobs.
 func (s *Server) updateKeystoreEntry(keyID, projectRoot string, updates map[string]any) error {
-	keystoreDir := paths.KeystoreDirPath(projectRoot)
-	keyFile := filepath.Join(keystoreDir, fmt.Sprintf("%s.yaml", keyID))
+	if strings.TrimSpace(keyID) == emptyValue || strings.TrimSpace(projectRoot) == emptyValue {
+		return errfmt.Errorf("failed to read keystore entry: missing key_id or project_root")
+	}
+
+	keyFile, casImmutable := resolveKeystoreEntryUpdateTarget(keyID, projectRoot)
+	if casImmutable {
+		updater, ok := s.storageProvider.(keystoreStorageUpdater)
+		if !ok || updater == nil {
+			// Never overwrite an immutable CAS <sha256>.yaml blob in place without storage re-hashing.
+			return nil
+		}
+		sysCtx := pkgctx.NewSystemSecurityContext()
+		entry, readErr := updater.Read(context.Background(), sysCtx, keyID)
+		if readErr != nil {
+			return errfmt.Newf("failed to read keystore entry from storage").Wrap(readErr)
+		}
+		if entry == nil {
+			return errfmt.Errorf("failed to read keystore entry from storage: empty entry")
+		}
+		for k, v := range updates {
+			entry[k] = v
+		}
+		entry[fieldUpdatedAt] = zqktime.NowRFC3339UTC()
+		entry[fieldUpdatedBy] = SystemAccountID
+		if updateErr := updater.Update(context.Background(), sysCtx, keyID, entry); updateErr != nil {
+			return errfmt.Newf("failed to update keystore entry in storage").Wrap(updateErr)
+		}
+		authcred.InvalidateKeystore(projectRoot)
+		return nil
+	}
 
 	// Read existing entry
 	data, err := fileutil.ReadFile(keyFile)
@@ -742,15 +861,14 @@ func (s *Server) validatePersonalAccessToken(_ context.Context, pat, projectRoot
 			continue
 		}
 
-		// Check revoked/expired (same as validateKeystoreKey)
-		if revoked, ok := entry[objects.FieldKeyRevoked].(bool); ok && revoked {
+		// Check revoked/inactive/expired (same as validateKeystoreKey)
+		if revoked, inactive := isKeystoreEntryRevokedOrInactive(entry); revoked {
 			return "", nil, nil, errfmt.Errorf("personal access token has been revoked")
+		} else if inactive {
+			return "", nil, nil, errfmt.Errorf("personal access token is not active")
 		}
-		if expiresAt, ok := entry[objects.FieldKeyExpiresAt].(string); ok && expiresAt != emptyValue {
-			expiresTime, parseErr := time.Parse(time.RFC3339, expiresAt)
-			if parseErr == nil && time.Now().UTC().After(expiresTime) {
-				return "", nil, nil, errfmt.Errorf("personal access token has expired")
-			}
+		if isKeystoreEntryExpired(entry, time.Now().UTC()) {
+			return "", nil, nil, errfmt.Errorf("personal access token has expired")
 		}
 
 		accountID, ok = entry[clientInfoAccountID].(string)

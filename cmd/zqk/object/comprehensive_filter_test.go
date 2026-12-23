@@ -27,7 +27,7 @@ func TestAllKindsFilterSortGroupCount(t *testing.T) {
 		t.Fatalf("failed to get all kinds: %v", err)
 	}
 	if raceDetectorEnabled {
-		kinds = []string{pplanKindBacklogItem, "goal", "system_check"}
+		kinds = []string{pplanKindBacklogItem, "goal", "criteria"}
 	}
 
 	ctx := pkgctx.NewSystemContext()
@@ -47,8 +47,7 @@ func TestAllKindsFilterSortGroupCount(t *testing.T) {
 func testKindFilterSortGroupCount(t *testing.T, cliBinary string, storageProvider storage.ObjectStorageProvider, ctx context.Context, secCtx *pkgctx.SecurityContext, kind string, fieldRegistry *objects.FieldRegistry) {
 	kindFields, err := fieldRegistry.GetFieldsForKind(kind)
 	if err != nil {
-		t.Skipf("skipping %s: failed to get fields: %v", kind, err)
-		return
+		t.Fatalf("failed to get fields for %s: %v", kind, err)
 	}
 
 	projectRoot := ""

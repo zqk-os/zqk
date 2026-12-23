@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"runtime"
 	"testing"
 	"time"
 )
@@ -61,7 +62,9 @@ func TestTouchSessionLastActivity_throttlesPersist(t *testing.T) {
 	}
 
 	// Second touch within persist interval still updates in-memory activity.
-	time.Sleep(2 * time.Millisecond)
+	for !time.Now().After(first) {
+		runtime.Gosched()
+	}
 	TouchSessionLastActivity(s)
 	second := s.GetSessionLastActivityAt()
 	if second.Before(first) {

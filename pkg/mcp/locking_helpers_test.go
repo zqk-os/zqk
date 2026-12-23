@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"fmt"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,9 +13,11 @@ import (
 
 // MockServer simulates the locking pattern without the full MCP server
 type MockServer struct {
-	clientsMu    sync.RWMutex
-	shutdownFlag atomic.Int32 // Atomic boolean: 0 = running, 1 = shutting down
-	clients      map[string]*MockClient
+	clientsMu       sync.RWMutex
+	shutdownFlag    atomic.Int32 // Atomic boolean: 0 = running, 1 = shutting down
+	clients         map[string]*MockClient
+	onWriteLockHeld chan struct{}
+	releaseWrite    chan struct{}
 }
 
 type MockClient struct {
@@ -90,8 +93,14 @@ func (m *MockServer) shutdownSequence() {
 
 	// Hold write lock to stop queues (simulating shutdownSequence behavior)
 	m.clientsMu.Lock()
-	// Simulate stopping queues
-	time.Sleep(1 * time.Millisecond) // Small delay to simulate work
+	if m.onWriteLockHeld != nil {
+		close(m.onWriteLockHeld)
+	}
+	if m.releaseWrite != nil {
+		<-m.releaseWrite
+	} else {
+		runtime.Gosched()
+	}
 	m.clientsMu.Unlock()
 
 	// After releasing write lock, try to log (simulating SendLogDebug)
@@ -155,16 +164,17 @@ func TestLockingPattern_ShutdownDuringLockWait(t *testing.T) {
 	// Hold write lock (simulating shutdownSequence)
 	server.clientsMu.Lock()
 
-	// Start goroutine that will try to acquire read lock (will block)
+	// Start goroutine that will try to acquire read lock (TryRLock returns false while write lock is held)
 	queueFound := make(chan *MockQueue, 1)
+	started := make(chan struct{})
 	goroutinelabels.NewGoroutine("test_queue_finder", "finding client queue in locking test").
 		StartSimple(func() {
+			close(started)
 			queue := server.findClientQueue()
 			queueFound <- queue
 		})
 
-	// Give goroutine time to start and block on read lock
-	time.Sleep(10 * time.Millisecond)
+	<-started
 
 	// Set shutdown flag atomically (while write lock is held)
 	server.shutdownFlag.Store(1)
@@ -253,7 +263,9 @@ func TestLockingPattern_ConcurrentReadLocks(t *testing.T) {
 func TestLockingPattern_ShutdownSequenceDeadlock(t *testing.T) {
 	t.Parallel()
 	server := &MockServer{
-		clients: make(map[string]*MockClient),
+		clients:         make(map[string]*MockClient),
+		onWriteLockHeld: make(chan struct{}),
+		releaseWrite:    make(chan struct{}),
 	}
 
 	// Add a client
@@ -271,14 +283,14 @@ func TestLockingPattern_ShutdownSequenceDeadlock(t *testing.T) {
 	done := make(chan bool, 2)
 	var wg sync.WaitGroup
 
-	// Goroutine 1: Try to find queue (simulating welcome message goroutine)
+	// Goroutine 1: Try to find queue while shutdownSequence holds clientsMu write lock
 	goroutinelabels.NewGoroutine("test_queue_finder_shutdown", "finding client queue during shutdown in test").
 		WithWaitGroup(&wg).
 		StartSimple(func() {
-			// Small delay to ensure shutdown starts first
-			time.Sleep(10 * time.Millisecond)
+			<-server.onWriteLockHeld
 			queue := server.findClientQueue()
 			_ = queue // Use the result
+			close(server.releaseWrite)
 			done <- true
 		})
 
@@ -374,6 +386,8 @@ func TestLockingPattern_StressTest(t *testing.T) {
 	// Run stress test: many concurrent reads, then shutdown
 	var wg sync.WaitGroup
 	var successCount atomic.Int32
+	firstReadDone := make(chan struct{})
+	var firstReadOnce sync.Once
 
 	// Spawn many read goroutines
 	for i := 0; i < 1000; i++ {
@@ -384,12 +398,15 @@ func TestLockingPattern_StressTest(t *testing.T) {
 			if queue != nil {
 				successCount.Add(1)
 			}
+			firstReadOnce.Do(func() { close(firstReadDone) })
 		})
 	}
 
-	// Start shutdown in middle of reads
+	// Start shutdown deterministically once reads are actively executing
+	wg.Add(1)
 	goroutinelabels.NewGoroutine("mcp_test", "stress shutdown goroutine").StartSimple(func() {
-		time.Sleep(50 * time.Millisecond)
+		defer wg.Done()
+		<-firstReadDone
 		server.shutdownSequence()
 	})
 

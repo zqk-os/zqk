@@ -67,8 +67,7 @@ func TestPerformanceComparison(t *testing.T) {
 
 			pool, err := graphManager.GetPool(ctx)
 			if err != nil {
-				t.Skipf("Graph backend not available: %v", err)
-				return
+				t.Fatalf("graph backend enabled but GetPool failed: %v", err)
 			}
 
 			graphStorage := storage.NewPoolAwareGraphStorage(pool, tmpDir)

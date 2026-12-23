@@ -65,9 +65,13 @@ func TestAuthWhoami_SeatKeyIdentityParity_GH2881(t *testing.T) {
 	if !ok || effective != gh2881SeatAccount {
 		t.Fatalf("ResolveActiveAccountFromEnv = (%q,%v), want %s", effective, ok, gh2881SeatAccount)
 	}
-	// Full RBAC resolve must fail without persona_ref (the silent whoami fallback bug).
-	if _, err := resolveSecurityContext(projectRoot, gh2881SeatAccount); err == nil {
-		t.Fatal("expected resolveSecurityContext to fail for persona-less seat account")
+	// Persona-less onboarded seats authenticate with their seat role (#3128).
+	seatCtx, err := resolveSecurityContext(projectRoot, gh2881SeatAccount)
+	if err != nil {
+		t.Fatalf("resolveSecurityContext for persona-less seat account: %v", err)
+	}
+	if seatCtx.AccountID != gh2881SeatAccount || len(seatCtx.Roles) != 1 || seatCtx.Roles[0] != gh2881SeatRole {
+		t.Fatalf("seat security context = %#v, want %s with role %s", seatCtx, gh2881SeatAccount, gh2881SeatRole)
 	}
 
 	secCtx := resolveWhoamiSecurityContext(projectRoot, context.Background())

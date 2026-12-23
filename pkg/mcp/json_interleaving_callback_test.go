@@ -15,6 +15,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 // TestJSONInterleavingWithCallback reproduces the exact production scenario:
@@ -186,9 +187,11 @@ func TestJSONInterleavingWithCallback(t *testing.T) {
 	// Wait for all operations
 	wg.Wait()
 
-	// Give queue time to process all messages (including callback's log notifications)
-	// Need longer delay to ensure callback's 10ms delay + log notification enqueue completes
-	time.Sleep(500 * time.Millisecond)
+	// Wait deterministically until the queue has processed all 4 responses and drained.
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		stats := queue.Stats()
+		return stats.Sent >= 4 && stats.QueueDepth == 0
+	})
 
 	queue.Stop()
 

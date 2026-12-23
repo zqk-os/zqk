@@ -223,33 +223,45 @@ func projectTailEvent(ev map[string]any, f TailFilter, typeSet map[string]struct
 			return TailEvent{}, false
 		}
 	}
+	te, ok, untimed := projectMatchedTailEvent(ev, et, f.AgentID, f.ToAgentID, cutoff, true)
+	if untimed {
+		res.Untimed++
+	}
+	return te, ok
+}
+
+func projectMatchedTailEvent(
+	ev map[string]any,
+	eventType, agentID, toAgentID string,
+	cutoff time.Time,
+	enforceCutoff bool,
+) (TailEvent, bool, bool) {
 	from := objects.StringField(ev, JSONFieldAgentID)
 	to := objects.StringField(ev, JSONFieldToAgentID)
-	if f.AgentID != "" && from != f.AgentID {
-		return TailEvent{}, false
+	if agentID != "" && from != agentID {
+		return TailEvent{}, false, false
 	}
-	if f.ToAgentID != "" && to != f.ToAgentID {
-		return TailEvent{}, false
+	if toAgentID != "" && to != toAgentID {
+		return TailEvent{}, false, false
 	}
 	ts := objects.StringField(ev, JSONFieldTimestamp)
 	parsed, perr := time.Parse(time.RFC3339Nano, strings.TrimSpace(ts))
 	if perr != nil {
-		res.Untimed++
-		return TailEvent{}, false
+		return TailEvent{}, false, true
 	}
-	if parsed.Before(cutoff) {
-		return TailEvent{}, false
+	if enforceCutoff && parsed.Before(cutoff) {
+		return TailEvent{}, false, false
 	}
 	return TailEvent{
 		EventID:    objects.StringField(ev, JSONFieldEventID),
 		Timestamp:  ts,
-		EventType:  et,
+		EventType:  eventType,
 		AgentID:    from,
 		ToAgentID:  to,
 		InReplyTo:  objects.StringField(ev, JSONFieldInReplyTo),
 		PersonaRef: objects.StringField(ev, objects.FieldKeyPersonaRef),
 		Message:    truncateSummary(objects.StringField(ev, JSONFieldMessage), TailMessageMaxRunes),
-	}, true
+	}, true, false
 }
 
 // resolveTailRoot mirrors LoadCorrespondence: agent worktrees must bond to a seated project root.

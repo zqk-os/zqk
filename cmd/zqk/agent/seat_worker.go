@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -96,7 +97,7 @@ func runAgentSeatWorker(cmd *cobra.Command, _ []string) error {
 	if paths.IsAgentWorktreePath(resolvedRoot) {
 		return errfmt.Errorf("seat-worker cannot run with project root inside agent worktree %s", resolvedRoot)
 	}
-	return cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
+	return cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) (runErr error) {
 		root := proc.ProjectRoot()
 		if root == "" {
 			return errfmt.Errorf("project root not found")
@@ -140,13 +141,24 @@ func runAgentSeatWorker(cmd *cobra.Command, _ []string) error {
 		parentSessionID := zqksession.GetIDFromContext(cmd.Context())
 		workerSessionID := ""
 		sessionEnded := false
+		var sessionEndErr error
 		endWorkerSession := func(status string) {
 			if sessionEnded || workerSessionID == "" || sp == nil {
 				return
 			}
 			sessionEnded = true
-			zqksession.End(cmd.Context(), root, workerSessionID, status, accountID, sp)
+			if endErr := endSeatWorkerSession(cmd.Context(), root, workerSessionID, status, accountID, sp); endErr != nil {
+				sessionEndErr = endErr
+				logging.Fluent(logger).Error("seat-worker session end failed", sessionEndErr).
+					String(objects.FieldKeySessionID, workerSessionID).
+					Log()
+			}
 		}
+		defer func() {
+			if sessionEndErr != nil {
+				runErr = errors.Join(runErr, sessionEndErr)
+			}
+		}()
 		if sp != nil {
 			sid, sessErr := zqksession.StartWorkerSession(cmd.Context(), zqksession.WorkerSessionInput{
 				ProjectRoot:     root,
@@ -330,6 +342,15 @@ func runAgentSeatWorker(cmd *cobra.Command, _ []string) error {
 			}
 		}
 	})(cmd, nil)
+}
+
+// endSeatWorkerSession ends a seat-worker session and returns the update error
+// when the stored session could not be moved to status.
+func endSeatWorkerSession(ctx context.Context, root, sessionID, status, accountID string, sp storage.ObjectStorageProvider) error {
+	if err := zqksession.End(ctx, root, sessionID, status, accountID, sp); err != nil {
+		return errfmt.Errorf("end seat-worker session: %w", err)
+	}
+	return nil
 }
 
 // seatWorkerMCPServePath resolves the branded product CLI plus `mcp serve`.

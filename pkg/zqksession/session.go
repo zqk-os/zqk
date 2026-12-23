@@ -372,41 +372,72 @@ func createSession(
 }
 
 // End updates a session to the supplied lifecycle status.
+//
+// The update carries only the status. updated_at and updated_by are
+// system-computed provenance fields: storage rejects an update that supplies
+// a different value for either of them ("manual mutation of system provenance
+// field(s) is restricted") and stamps both itself on every successful update.
+// Supplying updated_at here made the status change fail whenever the current
+// second differed from the stored updated_at, and the discarded error left the
+// ended session stored as active, so its token kept authenticating.
+//
+// accountID is recorded as updated_by through the security context of the
+// write, which keeps the existing attribution without placing updated_by in
+// the update map.
+//
+// End returns the storage error when the status update fails, and an error
+// when a required argument is missing, so callers can observe a session that
+// was not ended. Existing callers may ignore the returned error.
 func End(
 	ctx context.Context,
 	projectRoot, sessionID, status, accountID string,
 	sp storage.ObjectStorageProvider,
-) {
+) error {
 	if projectRoot == EmptyValue || sessionID == EmptyValue || status == EmptyValue || sp == nil {
-		return
+		return fmt.Errorf("end zqk_session: project root, session ID, status, and storage provider are required")
 	}
 	if accountID == EmptyValue {
 		accountID = pkgctx.SystemAccountID
 	}
+	updateSecCtx := sessionStorageSecCtx(ctx)
+	updateSecCtx = pkgctx.NewSecurityContext(accountID, updateSecCtx.Roles, updateSecCtx.Permissions)
 	updates := map[string]any{
-		objects.FieldKeyStatus:    status,
-		objects.FieldKeyUpdatedAt: zqktime.NowRFC3339UTC(),
-		objects.FieldKeyUpdatedBy: accountID,
+		objects.FieldKeyStatus: status,
 	}
-	_ = sp.Update(ctx, sessionStorageSecCtx(ctx), sessionID, updates)
+	if err := sp.Update(ctx, updateSecCtx, sessionID, updates); err != nil {
+		return fmt.Errorf("end zqk_session %s: %w", sessionID, err)
+	}
+	return nil
 }
 
 // Touch refreshes a session's updated timestamp and optional title.
+//
+// The update omits updated_at and updated_by. Those provenance fields are
+// system-computed, and storage rejects an update that supplies a different
+// value for either of them. Storage stamps updated_at on every successful
+// update, which keeps the idle-timeout clock current. accountID is recorded
+// as updated_by through the security context of the write.
+//
+// When the call supplies no title and no agent binding, the update rewrites
+// the session's current title, or its current status when it has no title, so
+// the write is not an empty update and still refreshes updated_at. Rewriting
+// the current values leaves the stored session content unchanged.
+//
+// Touch returns the error from reading or updating the session, and logs it,
+// so a failed activity refresh is observable. It returns an error when a
+// required argument is missing. Existing callers may ignore the returned error.
 func Touch(
 	ctx context.Context,
 	projectRoot, sessionID, title, accountID string,
 	sp storage.ObjectStorageProvider,
-) {
+) error {
 	if projectRoot == EmptyValue || sessionID == EmptyValue || sp == nil {
-		return
+		return fmt.Errorf("touch zqk_session: project root, session ID, and storage provider are required")
 	}
 	if accountID == EmptyValue {
 		accountID = pkgctx.SystemAccountID
 	}
-	updates := map[string]any{
-		objects.FieldKeyUpdatedAt: zqktime.NowRFC3339UTC(),
-		objects.FieldKeyUpdatedBy: accountID,
-	}
+	updates := map[string]any{}
 	if title != EmptyValue {
 		updates[objects.FieldKeyTitle] = title
 	}
@@ -424,22 +455,53 @@ func Touch(
 			updates[objects.FieldKeyHostSessionID] = hostSessionID
 		}
 	}
-	_ = sp.Update(ctx, sessionStorageSecCtx(ctx), sessionID, updates)
+	if len(updates) == 0 {
+		existing, err := sp.Read(ctx, sessionStorageSecCtx(ctx), sessionID)
+		if err != nil {
+			touchErr := fmt.Errorf("touch zqk_session %s: read session: %w", sessionID, err)
+			logging.LogSwallowedError(touchErr)
+			return touchErr
+		}
+		if existing == nil {
+			touchErr := fmt.Errorf("touch zqk_session %s: session not found", sessionID)
+			logging.LogSwallowedError(touchErr)
+			return touchErr
+		}
+		if currentTitle := objects.GetString(existing, objects.FieldKeyTitle); currentTitle != EmptyValue {
+			updates[objects.FieldKeyTitle] = currentTitle
+		} else if currentStatus := objects.GetString(existing, objects.FieldKeyStatus); currentStatus != EmptyValue {
+			updates[objects.FieldKeyStatus] = currentStatus
+		} else {
+			touchErr := fmt.Errorf("touch zqk_session %s: session has no title or status to refresh", sessionID)
+			logging.LogSwallowedError(touchErr)
+			return touchErr
+		}
+	}
+	updateSecCtx := sessionStorageSecCtx(ctx)
+	updateSecCtx = pkgctx.NewSecurityContext(accountID, updateSecCtx.Roles, updateSecCtx.Permissions)
+	if err := sp.Update(ctx, updateSecCtx, sessionID, updates); err != nil {
+		touchErr := fmt.Errorf("touch zqk_session %s: %w", sessionID, err)
+		logging.LogSwallowedError(touchErr)
+		return touchErr
+	}
+	return nil
 }
 
 // TouchIfNotThrottled touches a session at most once per throttle window.
+//
+// TouchIfNotThrottled returns the error from Touch when the session is
+// refreshed, so a failed activity refresh is observable to callers.
 func TouchIfNotThrottled(
 	ctx context.Context,
 	projectRoot, sessionID, title, accountID string,
 	sp storage.ObjectStorageProvider,
-) {
+) error {
 	if projectRoot == EmptyValue || sessionID == EmptyValue || sp == nil {
-		return
+		return fmt.Errorf("touch zqk_session: project root, session ID, and storage provider are required")
 	}
 	fl, err := storage.NewFileLock(sessionLockPath(projectRoot))
 	if err != nil {
-		Touch(ctx, projectRoot, sessionID, title, accountID, sp)
-		return
+		return Touch(ctx, projectRoot, sessionID, title, accountID, sp)
 	}
 	defer func() { _ = fl.Close() }()
 
@@ -467,8 +529,9 @@ func TouchIfNotThrottled(
 		return nil
 	})
 	if shouldTouch {
-		Touch(ctx, projectRoot, sessionID, title, accountID, sp)
+		return Touch(ctx, projectRoot, sessionID, title, accountID, sp)
 	}
+	return nil
 }
 
 func sessionStateDir(projectRoot string) string {
@@ -676,7 +739,9 @@ func TryReuse(
 		if updatedAtValue != EmptyValue {
 			updatedAt, parseErr := time.Parse(time.RFC3339, updatedAtValue)
 			if parseErr == nil && time.Since(updatedAt) > idleTimeout {
-				End(ctx, projectRoot, sessionID, StatusCompleted, accountID, sp)
+				if endErr := End(ctx, projectRoot, sessionID, StatusCompleted, accountID, sp); endErr != nil {
+					logging.LogSwallowedError(fmt.Errorf("end idle zqk_session %s: %w", sessionID, endErr))
+				}
 				clearSessionFileUnderLock(projectRoot)
 				return EmptyValue, false
 			}

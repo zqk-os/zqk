@@ -171,6 +171,12 @@ func workflowExecContext(ctx context.Context, server *Server, timeout time.Durat
 			base = shutdown
 		}
 	}
+	if cs := getMCPConnectionState(ctx); cs != nil {
+		base = withMCPConnectionState(base, cs)
+	}
+	if secCtx := server.effectiveSecurityContext(ctx); secCtx != nil {
+		base = pkgctx.WithSecurityContext(base, secCtx)
+	}
 	if timeout <= 0 {
 		timeout = workflowObjectListTimeout
 	}

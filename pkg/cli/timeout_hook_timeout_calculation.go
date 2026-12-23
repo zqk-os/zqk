@@ -504,12 +504,47 @@ func (h *TimeoutHook) resolveTimeoutForCommand(normalizedCmd string, args []stri
 	return h.resolveTimeoutFromMetrics(normalizedCmd, args, maxTimeout, metrics)
 }
 
+// EffectiveTimeoutForCommand resolves the effective timeout duration and human-readable source
+// description for the given command and arguments without executing it.
+func (h *TimeoutHook) EffectiveTimeoutForCommand(command string, args []string) (time.Duration, string) {
+	if h == nil {
+		return 0, ""
+	}
+	normalizedCmd := h.normalizeCommand(command, args)
+	res := h.resolveTimeoutForCommand(normalizedCmd, args)
+	return res.duration, res.sourceDescription()
+}
+
+// ValidateMCPCommandConfig fails closed when a long-lived MCP command is configured with an
+// invalid or negative mcp_server.idle_timeout value in .zqk/mcp/config.yaml.
+func (h *TimeoutHook) ValidateMCPCommandConfig(normalizedCmd string) error {
+	if h == nil || !isMCPLongLivedCommand(normalizedCmd) {
+		return nil
+	}
+	return h.loadMCPIdleMemo().parseErr
+}
+
 func (h *TimeoutHook) resolveMCPCommandTimeout(normalizedCmd string) (timeoutResolution, bool) {
 	if !isMCPLongLivedCommand(normalizedCmd) {
 		return timeoutResolution{}, false
 	}
-	mcpTimeout, isDisabled := h.getMCPIdleTimeout()
-	if isDisabled {
+	memo := h.loadMCPIdleMemo()
+	if memo.parseErr != nil {
+		if h.logger != nil {
+			h.logger.LogWarning("Invalid mcp_server.idle_timeout in MCP config",
+				logging.String("command", normalizedCmd),
+				logging.String("idle_timeout", memo.raw),
+				logging.Error(memo.parseErr))
+		}
+		// Never fall through to the ~10-11s CLI metrics baseline on invalid config.
+		// ValidateMCPCommandConfig fails closed before starting the MCP command.
+		return timeoutResolution{
+			duration: h.getTimeoutConfig().InfiniteTimeout,
+			source:   timeoutSourceMCPConfig,
+			detail:   fmt.Sprintf("invalid idle_timeout %q", memo.raw),
+		}, true
+	}
+	if memo.disabled {
 		if h.logger != nil {
 			h.logger.LogDebug("MCP idle timeout is disabled (idle_timeout: \"0\")",
 				logging.String("command", normalizedCmd))
@@ -520,18 +555,29 @@ func (h *TimeoutHook) resolveMCPCommandTimeout(normalizedCmd string) (timeoutRes
 			detail:   "idle_timeout=0",
 		}, true
 	}
-	if mcpTimeout > 0 {
+	if memo.timeout > 0 {
 		if h.logger != nil {
 			h.logger.LogDebug("Using MCP config idle timeout",
 				logging.String("command", normalizedCmd),
-				logging.String("timeout", mcpTimeout.String()))
+				logging.String("timeout", memo.timeout.String()))
 		}
 		return timeoutResolution{
-			duration: mcpTimeout,
+			duration: memo.timeout,
 			source:   timeoutSourceMCPConfig,
 		}, true
 	}
-	return timeoutResolution{}, false
+	// Safe default when mcp_server.idle_timeout is omitted or config is absent:
+	// long-lived MCP commands (including stdio `mcp serve`) must never fall through
+	// to the ~10-11s CLI metrics baseline fallback. Stdin EOF and OS signals govern lifecycle.
+	if h.logger != nil {
+		h.logger.LogDebug("MCP idle_timeout unset; defaulting to disabled (infinite) to prevent premature stdio shutdown",
+			logging.String("command", normalizedCmd))
+	}
+	return timeoutResolution{
+		duration: h.getTimeoutConfig().InfiniteTimeout,
+		source:   timeoutSourceMCPConfig,
+		detail:   "default: disabled (unset)",
+	}, true
 }
 
 func (h *TimeoutHook) resolveTimeoutFromMetrics(normalizedCmd string, args []string, maxTimeout time.Duration, metrics *CommandMetrics) timeoutResolution {
@@ -810,32 +856,31 @@ func (h *TimeoutHook) findProjectRoot() string {
 	return paths.ResolveProjectRoot(".")
 }
 
-// mcpIdleMemo is the stampmemo value for getMCPIdleTimeout.
+// mcpIdleMemo is the stampmemo value for loadMCPIdleMemo / getMCPIdleTimeout.
 type mcpIdleMemo struct {
 	timeout  time.Duration
 	disabled bool
+	raw      string
+	parseErr error
 }
 
 var mcpIdleTimeouts stampmemo.Table[mcpIdleMemo] // keyed by project root; stamp is .zqk/mcp/config.yaml
 
-// getMCPIdleTimeout reads the MCP server config and returns the configured idle timeout
-// Returns (0, false) if config not found or timeout not configured
-// Returns (0, true) if timeout is explicitly disabled (idle_timeout: "0")
-// Returns (duration, false) if timeout is configured with a duration
-// This avoids circular dependencies by reading the config file directly
-func (h *TimeoutHook) getMCPIdleTimeout() (time.Duration, bool) {
+func (h *TimeoutHook) loadMCPIdleMemo() mcpIdleMemo {
 	if h == nil {
-		return 0, false
+		return mcpIdleMemo{}
 	}
 	projectRoot := h.findProjectRoot()
 	if projectRoot == emptyValue {
-		return 0, false
+		return mcpIdleMemo{}
 	}
 	configPath := paths.MCPConfigPath(projectRoot)
 	memo, loadErr := mcpIdleTimeouts.Load(projectRoot, stampmemo.Of(configPath), func() (mcpIdleMemo, error) {
 		data, err := fileutil.ReadFile(configPath)
 		if err != nil {
-			logging.LogSwallowedError(err)
+			if !fileutil.IsNotExist(err) {
+				logging.LogSwallowedError(err)
+			}
 			return mcpIdleMemo{}, nil
 		}
 		var config struct {
@@ -845,22 +890,48 @@ func (h *TimeoutHook) getMCPIdleTimeout() (time.Duration, bool) {
 		}
 		if unmarshalErr := yaml.Unmarshal(data, &config); unmarshalErr != nil {
 			logging.LogSwallowedError(unmarshalErr)
+			return mcpIdleMemo{parseErr: fmt.Errorf("invalid %s: %w", filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.MCPDir, paths.MCPConfigFile)), unmarshalErr)}, nil
+		}
+		raw := strings.TrimSpace(config.MCPServer.IdleTimeout)
+		if raw == emptyValue {
 			return mcpIdleMemo{}, nil
 		}
-		if config.MCPServer.IdleTimeout == "0" {
-			return mcpIdleMemo{disabled: true}, nil
+		if raw == "0" {
+			return mcpIdleMemo{disabled: true, raw: raw}, nil
 		}
-		if config.MCPServer.IdleTimeout == emptyValue {
-			return mcpIdleMemo{}, nil
-		}
-		d, err := time.ParseDuration(config.MCPServer.IdleTimeout)
-		if err != nil || d <= 0 {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
 			logging.LogSwallowedError(err)
-			return mcpIdleMemo{}, nil
+			return mcpIdleMemo{
+				raw:      raw,
+				parseErr: fmt.Errorf("invalid mcp_server.idle_timeout %q: %w (use a Go duration like \"30m\" or \"0\" to disable)", raw, err),
+			}, nil
 		}
-		return mcpIdleMemo{timeout: d}, nil
+		if d < 0 {
+			return mcpIdleMemo{
+				raw:      raw,
+				parseErr: fmt.Errorf("invalid mcp_server.idle_timeout %q: must be non-negative (use a Go duration like \"30m\" or \"0\" to disable)", raw),
+			}, nil
+		}
+		if d == 0 {
+			return mcpIdleMemo{disabled: true, raw: raw}, nil
+		}
+		return mcpIdleMemo{timeout: d, raw: raw}, nil
 	})
 	if loadErr != nil {
+		return mcpIdleMemo{}
+	}
+	return memo
+}
+
+// getMCPIdleTimeout reads the MCP server config and returns the configured idle timeout
+// Returns (0, false) if config not found, timeout not configured, or value invalid
+// Returns (0, true) if timeout is explicitly disabled (idle_timeout: "0")
+// Returns (duration, false) if timeout is configured with a positive duration
+// This avoids circular dependencies by reading the config file directly
+func (h *TimeoutHook) getMCPIdleTimeout() (time.Duration, bool) {
+	memo := h.loadMCPIdleMemo()
+	if memo.parseErr != nil {
 		return 0, false
 	}
 	return memo.timeout, memo.disabled

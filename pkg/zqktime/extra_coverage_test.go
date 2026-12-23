@@ -16,7 +16,7 @@ func TestFormatRFC3339NanoUTC(t *testing.T) {
 	}
 	loc, err := time.LoadLocation("America/Los_Angeles")
 	if err != nil {
-		t.Skip(err)
+		t.Fatalf("load America/Los_Angeles location: %v", err)
 	}
 	got2 := FormatRFC3339NanoUTC(tt.In(loc))
 	if got2 != got {
