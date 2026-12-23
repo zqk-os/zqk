@@ -2,9 +2,7 @@ package workpack
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/zqk-os/zqk/pkg/objects"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -67,23 +65,8 @@ func verifyKindFiles(root string, kinds []string, specRel, lifecycleRel string) 
 	return recorded, nil
 }
 
+var workpackGetwd = fileutil.Getwd
+
 func moduleRoot() (string, error) {
-	dir, err := os.Getwd()
-	if err != nil || dir == "" {
-		return "", fmt.Errorf("work pack module root: %w", err)
-	}
-	for {
-		data, readErr := fileutil.ReadFile(filepath.Join(dir, "go.mod"))
-		if readErr == nil {
-			line, _, _ := strings.Cut(string(data), "\n")
-			if strings.TrimSpace(line) == "module github.com/zqk-os/zqk" {
-				return dir, nil
-			}
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", fmt.Errorf("work pack module root not found")
-		}
-		dir = parent
-	}
+	return fileutil.ResolveModuleRootWith("", "github.com/zqk-os/zqk", workpackGetwd, nil)
 }
