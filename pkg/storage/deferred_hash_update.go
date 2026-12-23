@@ -22,6 +22,7 @@ type DeferredHashManager struct {
 	storage         ObjectStorageProvider
 	pendingOps      map[string]*PendingObjectOps // objectID -> pending operations
 	mu              sync.RWMutex
+	bgWG            sync.WaitGroup
 	logger          *logging.EventLogger
 	updateInterval  time.Duration // How often to check for objects ready for hash update
 	cleanupInterval time.Duration // How often to cleanup old completed operations
@@ -303,7 +304,11 @@ func (dhm *DeferredHashManager) IsObjectReady(objectID string) bool {
 // StartBackgroundProcessor starts a background goroutine that periodically
 // checks for objects ready for hash update and processes them
 func (dhm *DeferredHashManager) StartBackgroundProcessor(ctx context.Context) {
+	if dhm == nil || ctx == nil || ctx.Err() != nil {
+		return
+	}
 	goroutinelabels.NewGoroutine(ConstMiscDeferredHashManagerProcessor, ConstMiscProcessingDeferredHashUpdatesAndCleanup).
+		WithWaitGroup(&dhm.bgWG).
 		StartWithContext(ctx, func(ctx context.Context) error {
 			ticker := time.NewTicker(dhm.updateInterval)
 			defer ticker.Stop()
@@ -322,6 +327,15 @@ func (dhm *DeferredHashManager) StartBackgroundProcessor(ctx context.Context) {
 				}
 			}
 		})
+}
+
+// WaitBackgroundProcessor blocks until all background processor goroutines
+// started on this DeferredHashManager have exited after ctx cancellation.
+func (dhm *DeferredHashManager) WaitBackgroundProcessor() {
+	if dhm == nil {
+		return
+	}
+	dhm.bgWG.Wait()
 }
 
 // processReadyObjects processes objects that are ready for hash update

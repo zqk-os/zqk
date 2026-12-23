@@ -92,13 +92,9 @@ func StartTrackedWALSubscriber(ctx context.Context, wg *sync.WaitGroup, label, d
 	if ctx == nil || ctx.Err() != nil || fn == nil {
 		return
 	}
+	builder := goroutinelabels.NewGoroutine(label, description)
 	if wg != nil {
-		wg.Add(1)
+		builder = builder.WithWaitGroup(wg)
 	}
-	goroutinelabels.NewGoroutine(label, description).StartSimple(func() {
-		if wg != nil {
-			defer wg.Done()
-		}
-		fn()
-	})
+	builder.StartSimple(fn)
 }

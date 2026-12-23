@@ -77,10 +77,17 @@ func TestStorageExtended_DeferredHashManager(t *testing.T) {
 	dhm.processReadyObjects(ctx)
 	dhm.cleanupOldOperations()
 
-	// 6. Background processor
+	// 6. Background processor with deterministic shutdown wait
 	bgCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-	defer cancel()
 	dhm.StartBackgroundProcessor(bgCtx)
+	cancel()
+	dhm.WaitBackgroundProcessor()
+	// Negative boundary: nil receiver and pre-canceled context must not panic or hang.
+	var nilDHM *DeferredHashManager
+	nilDHM.StartBackgroundProcessor(bgCtx)
+	nilDHM.WaitBackgroundProcessor()
+	dhm.StartBackgroundProcessor(bgCtx)
+	dhm.WaitBackgroundProcessor()
 
 	// 7. Singleton getter
 	globalDHM := GetDeferredHashManager(fos)

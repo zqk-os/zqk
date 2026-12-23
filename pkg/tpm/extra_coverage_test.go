@@ -2,7 +2,6 @@ package tpm
 
 import (
 	"context"
-	"runtime"
 	"testing"
 	"time"
 
@@ -134,9 +133,9 @@ func TestSubscribeWAL_Cancel(t *testing.T) {
 	// Launch background subscriber
 	view.StartBackgroundWALSubscriber(ctx, updateCh)
 
-	// Immediate cancel to test graceful exit
+	// Immediate cancel to test deterministic graceful exit before WAL close
 	cancel()
-	runtime.Gosched()
+	view.WaitBackgroundWALSubscribers()
 	t.Cleanup(func() {
 		if err := lifecycle.CloseLifecycleWAL(tempDir); err != nil {
 			t.Errorf("CloseLifecycleWAL: %v", err)

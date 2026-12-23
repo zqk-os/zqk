@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -632,6 +631,8 @@ func TestSubscribeWAL_EngineAndFullChannel_Cycle231(t *testing.T) {
 
 	viewFallback.StartBackgroundWALSubscriber(ctx2, fullCh)
 	t.Cleanup(func() {
+		cancel2()
+		viewFallback.WaitBackgroundWALSubscribers()
 		require.NoError(t, lifecycle.CloseLifecycleWAL(tempDir2))
 	})
 	lifecycle.AppendStatusTransition(tempDir2, objects.KindRequirement, "REQ-CHAN-001", "open", "active")
@@ -639,6 +640,7 @@ func TestSubscribeWAL_EngineAndFullChannel_Cycle231(t *testing.T) {
 		return len(viewFallback.GetSnapshot().RecentEvents) > 0
 	}, 3*time.Second, 10*time.Millisecond, "expected fallback WAL subscriber to ingest REQ-CHAN-001 despite full updateCh")
 	cancel2()
+	viewFallback.WaitBackgroundWALSubscribers()
 }
 
 func TestCheckReadinessCacheStaleness_Cycle231(t *testing.T) {
@@ -759,6 +761,8 @@ func TestSubscribeWAL_FallbackNilEngine_Cycle231(t *testing.T) {
 	updateCh := make(chan struct{}, 2)
 	view.StartBackgroundWALSubscriber(ctx, updateCh)
 	t.Cleanup(func() {
+		cancel()
+		view.WaitBackgroundWALSubscribers()
 		require.NoError(t, lifecycle.CloseLifecycleWAL(tempDir))
 	})
 
@@ -772,6 +776,7 @@ func TestSubscribeWAL_FallbackNilEngine_Cycle231(t *testing.T) {
 		t.Fatal("timed out waiting for fallback WAL subscriber notification")
 	}
 	cancel()
+	view.WaitBackgroundWALSubscribers()
 }
 
 func TestAccumulatorRegistry_Cycle231(t *testing.T) {
@@ -788,15 +793,17 @@ func TestAccumulatorRegistry_Cycle231(t *testing.T) {
 		t.Fatal("expected 'strategic_readiness' to be registered in accumulator registry")
 	}
 
+	tempDir := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	subscribers := accumulator.StartAllSubscribers(ctx, "/test/project")
+	subscribers := accumulator.StartAllSubscribers(ctx, tempDir)
 	if len(subscribers) == 0 {
 		t.Fatal("expected at least one subscriber started from registry")
 	}
 	cancel()
-	runtime.Gosched()
+	accumulator.WaitAllSubscribers(subscribers)
+	require.NoError(t, lifecycle.CloseLifecycleWAL(tempDir))
 }
 
 func TestStrategicReadinessConcurrencySafety_Cycle231(t *testing.T) {
