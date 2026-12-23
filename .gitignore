@@ -244,6 +244,8 @@ __pycache__/
 # Cursor stdio MCP spawn env (API key + session); never commit.
 .zqk/mcp/cursor-stdio.env
 .zqk/mcp/*.env.local
+.zqk/mcp/daemon.token
+.zqk/mcp/daemon-*.pid
 .zqk/mcp/*.pid
 # No trailing slash: leftover symlink or seedAgentWorktreeRuntime plant is not a
 # directory, so object_drafts/ stays dirty as executor leftover.
