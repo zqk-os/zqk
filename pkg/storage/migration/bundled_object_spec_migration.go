@@ -163,11 +163,10 @@ func EnsureBundledObjectSpecsMigrated(ctx context.Context, projectRoot string, l
 			objects.FieldKeyOntology:      want[objects.FieldKeyOntology],
 			objects.FieldKeyFilePath:      want[objects.FieldKeyFilePath],
 			objects.FieldKeySchemaVersion: want[objects.FieldKeySchemaVersion],
-			objects.FieldKeyStatus:        want[objects.FieldKeyStatus],
 			objects.FieldKeySourceType:    want[objects.FieldKeySourceType],
 		}
-		if v := objects.GetString(want, objects.FieldKeyVisibility); v != "" {
-			updates[objects.FieldKeyVisibility] = v
+		if objects.GetString(existing, objects.FieldKeyStatus) != objects.GetString(want, objects.FieldKeyStatus) {
+			updates[objects.FieldKeyStatus] = want[objects.FieldKeyStatus]
 		}
 		if uerr := store.Update(migrateCtx, secCtx, id, updates); uerr != nil {
 			stats.Errors++
