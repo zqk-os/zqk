@@ -22,7 +22,7 @@ func TestListingIndexWriteQueue_OnDemandPattern(t *testing.T) {
 
 	cas, err := fos.GetContentAddressableStorageForTest("audit_event")
 	if err != nil {
-		t.Skipf("CAS not available for testing: %v", err)
+		t.Fatalf("CAS not available for testing: %v", err)
 	}
 
 	err = queue.EnqueueUpdate("audit_event", "test-001", "hash123", cas)
@@ -70,7 +70,7 @@ func TestListingIndexWriteQueue_CoordinatorIntegration(t *testing.T) {
 
 	cas, err := fos.GetContentAddressableStorageForTest("audit_event")
 	if err != nil {
-		t.Skipf("CAS not available for testing: %v", err)
+		t.Fatalf("CAS not available for testing: %v", err)
 	}
 
 	callbackWaiter := storage.NewCallbackWaiterForTest()
@@ -156,7 +156,7 @@ func TestListingIndexWriteQueue_IdleShutdown(t *testing.T) {
 
 	cas, err := fos.GetContentAddressableStorageForTest("audit_event")
 	if err != nil {
-		t.Skipf("CAS not available for testing: %v", err)
+		t.Fatalf("CAS not available for testing: %v", err)
 	}
 
 	var shutdownEvents atomic.Int32
@@ -207,7 +207,7 @@ func TestListingIndexWriteQueue_NoCallback(t *testing.T) {
 
 	cas, err := fos.GetContentAddressableStorageForTest("audit_event")
 	if err != nil {
-		t.Skipf("CAS not available for testing: %v", err)
+		t.Fatalf("CAS not available for testing: %v", err)
 	}
 
 	caspkg.SetListingIndexBatchEventCallback(nil)
@@ -289,7 +289,7 @@ func TestListingIndexWriteQueue_BatchProcessing(t *testing.T) {
 
 	cas, err := fos.GetContentAddressableStorageForTest("audit_event")
 	if err != nil {
-		t.Skipf("CAS not available for testing: %v", err)
+		t.Fatalf("CAS not available for testing: %v", err)
 	}
 
 	var batchSizesMu sync.Mutex

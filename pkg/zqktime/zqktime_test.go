@@ -17,7 +17,7 @@ func TestFormatRFC3339UTC_usesZForUTCInstant(t *testing.T) {
 	// Same instant in New York should still format as UTC Z
 	loc, err := time.LoadLocation("America/New_York")
 	if err != nil {
-		t.Skip(err)
+		t.Fatalf("load America/New_York location: %v", err)
 	}
 	local := tt.In(loc)
 	got2 := FormatRFC3339UTC(local)

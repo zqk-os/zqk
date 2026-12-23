@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io"
 	"sync"
 	"time"
 
@@ -78,6 +79,7 @@ type TimeoutHook struct {
 	commandTimeouts           map[string]time.Duration // Command-specific timeouts (e.g., "mcp serve" -> 5m)
 	metricsStore              MetricsStore
 	logger                    *logging.EventLogger
+	idleShutdownWriter        io.Writer // Optional diagnostic writer for idle-timeout shutdowns (defaults to os.Stderr)
 	mu                        sync.RWMutex
 	timeoutConfig             *CommandTimeoutConfig // Timeout configuration (uses global if nil)
 	wg                        sync.WaitGroup

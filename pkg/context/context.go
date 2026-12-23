@@ -398,6 +398,7 @@ func (s *SecurityContext) Merge(target ChainableContext) ChainableContext {
 
 // securityContextKey is a private type for context keys to avoid collisions
 type securityContextKey struct{}
+type delegatedSecurityContextKey struct{}
 
 // WithSecurityContext adds SecurityContext to the Go context
 func WithSecurityContext(ctx stdcontext.Context, securityCtx *SecurityContext) stdcontext.Context {
@@ -405,6 +406,26 @@ func WithSecurityContext(ctx stdcontext.Context, securityCtx *SecurityContext) s
 		return ctx
 	}
 	return stdcontext.WithValue(ctx, securityContextKey{}, securityCtx)
+}
+
+// WithDelegatedSecurityContext marks securityCtx as explicitly verified and bound by a
+// trusted in-process caller (such as the MCP server's in-process CLI runner).
+// Default ambient contexts created via NewSystemContext never carry this marker.
+func WithDelegatedSecurityContext(ctx stdcontext.Context, securityCtx *SecurityContext) stdcontext.Context {
+	if ctx == nil || securityCtx == nil {
+		return ctx
+	}
+	return stdcontext.WithValue(WithSecurityContext(ctx, securityCtx), delegatedSecurityContextKey{}, true)
+}
+
+// HasDelegatedSecurityContext reports whether ctx carries a SecurityContext explicitly
+// bound via WithDelegatedSecurityContext.
+func HasDelegatedSecurityContext(ctx stdcontext.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	delegated, ok := ctx.Value(delegatedSecurityContextKey{}).(bool)
+	return ok && delegated
 }
 
 // GetSecurityContext retrieves SecurityContext from the Go context

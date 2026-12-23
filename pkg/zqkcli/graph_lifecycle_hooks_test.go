@@ -465,8 +465,7 @@ func TestAutoTransitionEvaluation(t *testing.T) {
 			time.Sleep(100 * time.Millisecond)
 		}
 		if err != nil {
-			t.Skipf("Skipping test due to connection issue creating milestone 1: %v", err)
-			return
+			t.Fatalf("failed to create milestone 1 in graph storage: %v", err)
 		}
 
 		for i := 0; i < 3; i++ {
@@ -476,10 +475,10 @@ func TestAutoTransitionEvaluation(t *testing.T) {
 			time.Sleep(100 * time.Millisecond)
 		}
 		if err != nil {
-			//nolint:errcheck // Test cleanup - errors are acceptable
-			_ = graphStorage.Delete(ctx, secCtx, milestone1ID, false)
-			t.Skipf("Skipping test due to connection issue creating milestone 2: %v", err)
-			return
+			if delErr := graphStorage.Delete(ctx, secCtx, milestone1ID, false); delErr != nil {
+				t.Logf("cleanup delete milestone 1 failed: %v", delErr)
+			}
+			t.Fatalf("failed to create milestone 2 in graph storage: %v", err)
 		}
 
 		// Create backlog item with linked milestones
