@@ -198,21 +198,9 @@ func processCacheJob(ctx *CacheBuildContext, job cacheJob) error {
 		entries[file.ObjectID] = entry
 	}
 
-	// CRITICAL: Call AddEntriesFromBuild in the same goroutine that holds the lock.
-	// WithLockTimeout runs its callback in a new goroutine; if the lock times out the parent
-	// releases the lock while the child still runs, allowing another worker to run and causing
-	// concurrent map writes (fatal error: concurrent map writes). Use RunInLockWithLogger so
-	// the map writes happen while we hold the lock and no other worker can run AddEntriesFromBuild.
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.RunInLockWithLogger(
-		&ctx.Cache.mu,
-		LockNameCacheBuildStoreEntries,
-		logging.NewLockLoggerAdapter(logger),
-		func() error {
-			ctx.Cache.AddEntriesFromBuild(ctx.ProjectRoot, entries)
-			return nil
-		},
-	)
+	// AddEntriesFromBuild acquires ctx.Cache.mu via RunInLockWithLogger in the calling goroutine,
+	// guaranteeing serialized map writes across parallel cache build workers.
+	ctx.Cache.AddEntriesFromBuild(ctx.ProjectRoot, entries)
 
 	return nil
 }
