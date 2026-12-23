@@ -44,6 +44,10 @@ var agentProcRegexp = regexp.MustCompile(agentProcPattern)
 // Production uses the platform agent FD scan. Pass nil via SetOpenAgentFDsProbe to restore.
 var openAgentFDsFn func(ctx context.Context, targetRoot string) (bool, error)
 
+// afterQuiescenceSnapshot1Fn is a test-only hook invoked right after Gate 3's initial tree snapshot
+// and before the byte-delta stability wait.
+var afterQuiescenceSnapshot1Fn func()
+
 // SetOpenAgentFDsProbe overrides the Gate 2/3 agent FD scan used by HasOpenAgentFDs.
 // Pass nil to restore the platform implementation.
 func SetOpenAgentFDsProbe(fn func(ctx context.Context, targetRoot string) (bool, error)) {
@@ -169,6 +173,9 @@ func WaitPathQuiescent(ctx context.Context, root string, quietWindow time.Durati
 	}
 	if time.Since(s1.latestMod) < quietWindow {
 		return false, nil
+	}
+	if afterQuiescenceSnapshot1Fn != nil {
+		afterQuiescenceSnapshot1Fn()
 	}
 
 	select {

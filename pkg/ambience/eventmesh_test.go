@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
 
@@ -81,21 +82,12 @@ func TestInMemoryEventMesh_CancelSubscription(t *testing.T) {
 	// Cancel subscription
 	cancel()
 
-	deadline := time.Now().Add(2 * time.Second)
-	var subs int
-	for time.Now().Before(deadline) {
+	require.Eventually(t, func() bool {
 		mesh.mu.RLock()
-		subs = len(mesh.subscribers[EventFileModified])
+		subs := len(mesh.subscribers[EventFileModified])
 		mesh.mu.RUnlock()
-		if subs == 0 {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-
-	if subs != 0 {
-		t.Errorf("expected 0 subscribers, got %d", subs)
-	}
+		return subs == 0
+	}, 2*time.Second, 5*time.Millisecond, "expected 0 subscribers after cancellation")
 
 	// Publish after cancel should not block
 	err = mesh.Publish(context.Background(), AmbientEvent{

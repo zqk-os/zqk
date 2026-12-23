@@ -34,16 +34,20 @@ func runTimeoutHookExpectingMsg(t *testing.T, args []string, fn func(context.Con
 	}
 }
 
-func waitForDeadlineAndSleep(execCtx context.Context) error {
-	<-execCtx.Done()
-	time.Sleep(30 * time.Millisecond)
-	return execCtx.Err()
+func waitForDeadlineRelease(t *testing.T) func(context.Context) error {
+	t.Helper()
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	return func(execCtx context.Context) error {
+		<-release
+		return execCtx.Err()
+	}
 }
 
 func TestTimeoutHook_ErrorReportsSourceAndFixHint_ExplicitFlag(t *testing.T) {
 	t.Chdir(t.TempDir())
-	runTimeoutHookExpectingMsg(t, []string{"object", "list", "--timeout", "40ms"}, waitForDeadlineAndSleep, []string{
-		"command timed out after 40ms",
+	runTimeoutHookExpectingMsg(t, []string{"object", "list", "--timeout", "150ms"}, waitForDeadlineRelease(t), []string{
+		"command timed out after 150ms",
 		"source: --timeout flag",
 		"fix:",
 		"--timeout 1m30s",
@@ -98,14 +102,14 @@ func TestTimeoutHook_ErrorReportsSourceAndFixHint_ConfigRule(t *testing.T) {
 	if err := fileutil.MkdirAll(cfgDir, paths.DirPerm755); err != nil {
 		t.Fatalf("MkdirAll config: %v", err)
 	}
-	yamlCfg := "rules:\n  - pattern: \"custom slowcmd\"\n    timeout: \"40ms\"\n"
+	yamlCfg := "rules:\n  - pattern: \"custom slowcmd\"\n    timeout: \"150ms\"\n"
 	if err := fileutil.WriteFile(filepath.Join(cfgDir, paths.CommandTimeoutsConfigFile), []byte(yamlCfg), paths.FilePerm644); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
-	runTimeoutHookExpectingMsg(t, []string{"custom", "slowcmd", "BLI-123"}, waitForDeadlineAndSleep, []string{
-		"command timed out after 40ms",
+	runTimeoutHookExpectingMsg(t, []string{"custom", "slowcmd", "BLI-123"}, waitForDeadlineRelease(t), []string{
+		"command timed out after 150ms",
 		`command_timeouts.yaml rule (pattern "custom slowcmd")`,
 		"fix:",
 		"--timeout 1m30s",
@@ -268,11 +272,11 @@ func TestTimeoutHook_ShortWriteDefaults_ShippedAndBuiltin(t *testing.T) {
 
 func TestTimeoutHook_CapturesCooperativePartialStateOnTimeout(t *testing.T) {
 	t.Chdir(t.TempDir())
-	runTimeoutHookExpectingMsg(t, []string{"object", "promote", "GOAL-1", "GOAL-2", "--timeout", "40ms"}, func(execCtx context.Context) error {
+	runTimeoutHookExpectingMsg(t, []string{"object", "promote", "GOAL-1", "GOAL-2", "--timeout", "150ms"}, func(execCtx context.Context) error {
 		<-execCtx.Done()
 		return errors.New("promotion completed with errors:\nGOAL-2: skipped due to context timeout (current status: originated)\nfinal object states:\n  - GOAL-1: proposed\n  - GOAL-2: originated")
 	}, []string{
-		"command timed out after 40ms",
+		"command timed out after 150ms",
 		"final object states:",
 		"GOAL-1: proposed",
 		"GOAL-2: originated",

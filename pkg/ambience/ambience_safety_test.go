@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestSignalAggregator_NilMeshAndNonPositiveWindow(t *testing.T) {
@@ -55,17 +57,12 @@ func TestInMemoryEventMesh_NilContextAndDuplicateTypeCleanup(t *testing.T) {
 	}
 
 	cancel()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	require.Eventually(t, func() bool {
 		mesh.mu.RLock()
 		n := len(mesh.subscribers[EventFileModified])
 		mesh.mu.RUnlock()
-		if n == 0 {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("expected subscriber to be cleaned up after context cancellation")
+		return n == 0
+	}, 2*time.Second, 10*time.Millisecond, "expected subscriber to be cleaned up after context cancellation")
 }
 
 func TestFSEventsEngine_NilMeshAndNilContext(t *testing.T) {

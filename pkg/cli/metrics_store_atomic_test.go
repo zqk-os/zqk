@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -113,8 +114,13 @@ func TestTimeoutHook_WaitFlushesCommandMetricsWithNoTempArtifacts(t *testing.T) 
 		hook := NewTimeoutHook()
 		hook.SetMetricsStore(store)
 
+		if !prevLastSeen.IsZero() {
+			for !time.Now().UTC().After(prevLastSeen) {
+				runtime.Gosched()
+			}
+		}
+
 		err = hook.WrapCommand(context.Background(), "zqk", []string{"object", "count", "backlog_item"}, func(execCtx context.Context) error {
-			time.Sleep(2 * time.Millisecond)
 			return nil
 		})
 		if err != nil {

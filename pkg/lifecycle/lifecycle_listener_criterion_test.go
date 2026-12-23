@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -217,7 +218,7 @@ func TestCycle142_Updater_Elevation(t *testing.T) {
 	stop := RunListenerAndUpdater(ctx, dir, wal, func(r string) (storage.ObjectStorageProvider, bool) {
 		return mockStore, true
 	})
-	time.Sleep(50 * time.Millisecond)
+	runtime.Gosched()
 	stop()
 }
 

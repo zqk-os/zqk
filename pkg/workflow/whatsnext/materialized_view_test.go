@@ -28,8 +28,28 @@ type mockStorageProvider struct {
 	storage.ObjectStorageProvider
 	mu        sync.Mutex
 	scanCount int
-	scanDelay time.Duration
+	scanGate  chan struct{}
 	objects   map[string][]map[string]any
+}
+
+// armScanGate installs a deterministic barrier that blocks List() until the returned release function is called.
+func (m *mockStorageProvider) armScanGate() func() {
+	gate := make(chan struct{})
+	m.mu.Lock()
+	m.scanGate = gate
+	m.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			m.mu.Lock()
+			if m.scanGate == gate {
+				m.scanGate = nil
+			}
+			m.mu.Unlock()
+			close(gate)
+		})
+	}
 }
 
 func newMockStorage() *mockStorageProvider {
@@ -88,11 +108,15 @@ func newMockStorage() *mockStorageProvider {
 func (m *mockStorageProvider) List(ctx context.Context, sec *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter storage.ListFilter) (*storage.QueryResult, error) {
 	m.mu.Lock()
 	m.scanCount++
-	delay := m.scanDelay
+	gate := m.scanGate
 	m.mu.Unlock()
 
-	if delay > 0 {
-		time.Sleep(delay)
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 
 	objs := m.objects[filter.Kind]
@@ -113,15 +137,10 @@ func (m *mockStorageProvider) Read(ctx context.Context, sec *pkgctx.SecurityCont
 }
 
 func waitForReconcile(t *testing.T, timeout time.Duration) {
-	time.Sleep(10 * time.Millisecond) // yield to allow reconciler goroutine to start
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if atomic.LoadUint32(&isReconciling) == 0 {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for background reconciler")
+	t.Helper()
+	require.Eventually(t, func() bool {
+		return atomic.LoadUint32(&isReconciling) == 0
+	}, timeout, 5*time.Millisecond, "timed out waiting for background reconciler")
 }
 
 func setupScannedTestView(t *testing.T) (string, *mockStorageProvider, *WhatsNextMaterializedView) {
@@ -156,18 +175,17 @@ func setupSavedViewWithStorage(t *testing.T, tempDir string, mockSp storage.Obje
 	return view
 }
 
-func setupReconcileTestEnv(t *testing.T, delay time.Duration) (string, *mockStorageProvider) {
+func setupReconcileTestEnv(t *testing.T) (string, *mockStorageProvider) {
 	t.Helper()
 	atomic.StoreUint32(&isReconciling, 0)
 	tempDir := t.TempDir()
 	mockSp := newMockStorage()
-	mockSp.scanDelay = delay
 	return tempDir, mockSp
 }
 
-func setupSavedReconcileTestEnv(t *testing.T, delay time.Duration) (string, *mockStorageProvider, *WhatsNextMaterializedView) {
+func setupSavedReconcileTestEnv(t *testing.T) (string, *mockStorageProvider, *WhatsNextMaterializedView) {
 	t.Helper()
-	tempDir, mockSp := setupReconcileTestEnv(t, delay)
+	tempDir, mockSp := setupReconcileTestEnv(t)
 	view := setupSavedViewWithStorage(t, tempDir, mockSp)
 	return tempDir, mockSp, view
 }
@@ -484,30 +502,24 @@ func TestWhatsNextMaterializedViewIncrementalWALUpdate(t *testing.T) {
 }
 
 func TestWhatsNextMaterializedViewAsyncRecoveryCircuitBreaker(t *testing.T) {
-	tempDir, mockSp := setupReconcileTestEnv(t, 100*time.Millisecond)
+	tempDir, mockSp := setupReconcileTestEnv(t)
 	defer atomic.StoreUint32(&isReconciling, 0)
 
-	// Case 1: Cold boot - lite file missing
-	start := time.Now()
-	payload, err := GetOrRecoverPayload(context.Background(), mockSp, tempDir, DefaultStalenessTolerance)
-	elapsed := time.Since(start)
+	// Case 1: Cold boot - lite file missing. Hold List() behind a deterministic gate
+	// so GetOrRecoverPayload proves it returns without blocking on background storage scans.
+	releaseColdScan := mockSp.armScanGate()
+	defer releaseColdScan()
 
+	payload, err := GetOrRecoverPayload(context.Background(), mockSp, tempDir, DefaultStalenessTolerance)
 	if err != nil {
 		t.Fatalf("get or recover failed: %v", err)
-	}
-	// Hot path must NOT wait for the 100ms scan delay
-	nonBlockingLimit := 25 * time.Millisecond
-	if raceDetectorEnabled {
-		nonBlockingLimit = 80 * time.Millisecond
-	}
-	if elapsed > nonBlockingLimit {
-		t.Fatalf("hot path blocked on cold boot storage scan: %v (expected <%v)", elapsed, nonBlockingLimit)
 	}
 	if !payload.Stale || !payload.Recovering {
 		t.Fatalf("expected cold boot payload to be marked stale and recovering")
 	}
 
-	// Wait for background reconciler to complete and write file
+	// Release background reconciler and wait for it to complete and write file
+	releaseColdScan()
 	waitForReconcile(t, 5*time.Second)
 
 	// Case 2: Now file exists and is fresh
@@ -542,14 +554,14 @@ func TestWhatsNextMaterializedViewAsyncRecoveryCircuitBreaker(t *testing.T) {
 	_ = fileutil.EnsureDir(filepath.Dir(walPath))
 	_ = fileutil.WriteFile(walPath, []byte("event: test_mutation\n"), paths.FilePerm644)
 
-	// Hot path call on stale file: must return immediately (<25ms vs 200ms scan), marked stale/recovering, and kick off async rebuild
-	recoveringPayload, elapsedStale, err := timedGetOrRecoverPayload(context.Background(), mockSp, tempDir, 2*time.Minute)
+	// Hot path call on stale file: must return immediately while background List() is gated,
+	// marked stale/recovering, and kick off async rebuild.
+	releaseStaleScan := mockSp.armScanGate()
+	defer releaseStaleScan()
 
+	recoveringPayload, err := GetOrRecoverPayload(context.Background(), mockSp, tempDir, 2*time.Minute)
 	if err != nil {
 		t.Fatalf("stale read failed: %v", err)
-	}
-	if elapsedStale >= mockSp.scanDelay {
-		t.Fatalf("hot path blocked on stale storage scan: %v (scanDelay=%v)", elapsedStale, mockSp.scanDelay)
 	}
 	if !recoveringPayload.Stale || !recoveringPayload.Recovering {
 		t.Fatalf("expected recovering payload to be marked stale=true and recovering=true")
@@ -558,7 +570,8 @@ func TestWhatsNextMaterializedViewAsyncRecoveryCircuitBreaker(t *testing.T) {
 		t.Errorf("expected degraded reason to explain staleness")
 	}
 
-	// Wait for async reconciler to restore freshness
+	// Release async reconciler and wait for it to restore freshness
+	releaseStaleScan()
 	waitForReconcile(t, 2*time.Second)
 
 	restoredPayload, err := GetOrRecoverPayload(context.Background(), mockSp, tempDir, 2*time.Minute)
@@ -571,7 +584,7 @@ func TestWhatsNextMaterializedViewAsyncRecoveryCircuitBreaker(t *testing.T) {
 }
 
 func TestWhatsNextMaterializedViewQuiescentWatermarkTouch(t *testing.T) {
-	tempDir, mockSp, view := setupSavedReconcileTestEnv(t, 200*time.Millisecond)
+	tempDir, mockSp, view := setupSavedReconcileTestEnv(t)
 	defer atomic.StoreUint32(&isReconciling, 0)
 
 	// Age the materialized view by 10 minutes
@@ -623,8 +636,12 @@ func TestWhatsNextMaterializedViewQuiescentWatermarkTouch(t *testing.T) {
 }
 
 func TestWhatsNextMaterializedViewDebounceConcurrency(t *testing.T) {
-	tempDir, mockSp := setupReconcileTestEnv(t, 20*time.Millisecond)
+	tempDir, mockSp := setupReconcileTestEnv(t)
 	defer atomic.StoreUint32(&isReconciling, 0)
+
+	// Hold the first background scan behind a gate until all contenders finish attempting to trigger.
+	releaseScan := mockSp.armScanGate()
+	defer releaseScan()
 
 	// Trigger 10 simultaneous async rebuilds
 	var wg sync.WaitGroup
@@ -648,7 +665,8 @@ func TestWhatsNextMaterializedViewDebounceConcurrency(t *testing.T) {
 		t.Errorf("expected exactly 1 rebuild triggered under race, got %d", triggeredCount)
 	}
 
-	// Wait for the single rebuild to finish
+	// Release and wait for the single rebuild to finish
+	releaseScan()
 	waitForReconcile(t, 2*time.Second)
 
 	// Ensure atomic flag was cleanly released
