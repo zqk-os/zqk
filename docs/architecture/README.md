@@ -92,6 +92,10 @@ The architecture is built on four core pillars:
 - **[Curated Top-Level CLI Help Surface & Progressive Discovery ADR](./ADR_CURATED_CLI_HELP_SURFACE.md)**: Curates default `zqk --help` to 24 high-signal commands (`<= 25` including `help`) across all four public groups, adds `zqk help --all` full-tree disclosure, and locks the ceiling fail-closed in `cmd/zqk/app/help_surface_test.go` (`F-UX-007`).
 - **[Non-Test `//nolint` Justification Audit & `nolintlint` Gate ADR](./ADR_NOLINT_EXPLANATION_GATE.md)**: Audits all 158 non-compliant non-test `//nolint` directives (31 dead/disabled removed, 127 justified; 157 -> 0 unjustified), enables `nolintlint` (`require-explanation` + `require-specific`) in `.golangci.yml`, and enforces the floor via `pkg/quality/nolint_audit_test.go` (`F-CQ-009`).
 
+## CEF Hardening & Modularization ADRs (Continued)
+
+- **[Strict RWMutex Synchronization Discipline for `pkg/objectidcache.ObjectIDCache` ADR](./ADR_OBJECTIDCACHE_THREAD_SAFETY.md)**: Enforces strict `sync.RWMutex` discipline across all `ObjectIDCache` field accesses, exported mutators, and package hooks with AST static-floor and high-contention `-race` regression verification.
+
 ---
 
 ## Deterministic Testing & Race Verification
