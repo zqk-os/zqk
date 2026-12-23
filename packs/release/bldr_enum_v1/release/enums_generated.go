@@ -5,7 +5,7 @@ package release
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_releasesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_releases"
+	domain_deliveryenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_delivery"
 )
 
 type Plane = base_objectenum.Plane
@@ -45,15 +45,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_releasesenum.Status
+type Status = domain_deliveryenum.ReleaseStatus
 
 const (
-	StatusArchived   Status = shared_releasesenum.StatusArchived
-	StatusCancelled  Status = shared_releasesenum.StatusCancelled
-	StatusConceptual Status = shared_releasesenum.StatusConceptual
-	StatusError      Status = shared_releasesenum.StatusError
-	StatusInProgress Status = shared_releasesenum.StatusInProgress
-	StatusOriginated Status = shared_releasesenum.StatusOriginated
-	StatusPlanned    Status = shared_releasesenum.StatusPlanned
-	StatusReleased   Status = shared_releasesenum.StatusReleased
+	StatusArchived   Status = domain_deliveryenum.ReleaseStatusArchived
+	StatusCancelled  Status = domain_deliveryenum.ReleaseStatusCancelled
+	StatusConceptual Status = domain_deliveryenum.ReleaseStatusConceptual
+	StatusError      Status = domain_deliveryenum.ReleaseStatusError
+	StatusInProgress Status = domain_deliveryenum.ReleaseStatusInProgress
+	StatusOriginated Status = domain_deliveryenum.ReleaseStatusOriginated
+	StatusPlanned    Status = domain_deliveryenum.ReleaseStatusPlanned
+	StatusReleased   Status = domain_deliveryenum.ReleaseStatusReleased
 )

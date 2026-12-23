@@ -5,7 +5,7 @@ package scenario
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_scenariosenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_scenarios"
+	domain_deliveryenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_delivery"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_scenariosenum.Status
+type Status = domain_deliveryenum.ScenarioStatus
 
 const (
-	StatusApproved    Status = shared_scenariosenum.StatusApproved
-	StatusArchived    Status = shared_scenariosenum.StatusArchived
-	StatusConceptual  Status = shared_scenariosenum.StatusConceptual
-	StatusError       Status = shared_scenariosenum.StatusError
-	StatusImplemented Status = shared_scenariosenum.StatusImplemented
-	StatusInProgress  Status = shared_scenariosenum.StatusInProgress
-	StatusOriginated  Status = shared_scenariosenum.StatusOriginated
-	StatusProposed    Status = shared_scenariosenum.StatusProposed
+	StatusApproved    Status = domain_deliveryenum.ScenarioStatusApproved
+	StatusArchived    Status = domain_deliveryenum.ScenarioStatusArchived
+	StatusConceptual  Status = domain_deliveryenum.ScenarioStatusConceptual
+	StatusError       Status = domain_deliveryenum.ScenarioStatusError
+	StatusImplemented Status = domain_deliveryenum.ScenarioStatusImplemented
+	StatusInProgress  Status = domain_deliveryenum.ScenarioStatusInProgress
+	StatusOriginated  Status = domain_deliveryenum.ScenarioStatusOriginated
+	StatusProposed    Status = domain_deliveryenum.ScenarioStatusProposed
 )

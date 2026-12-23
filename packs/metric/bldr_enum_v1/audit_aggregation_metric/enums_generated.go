@@ -5,7 +5,7 @@ package audit_aggregation_metric
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_metricsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_metrics"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type MetricType string
@@ -40,12 +40,12 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_metricsenum.Status
+type Status = domain_infraenum.MetricStatus
 
 const (
-	StatusArchived   Status = shared_metricsenum.StatusArchived
-	StatusCompleted  Status = shared_metricsenum.StatusCompleted
-	StatusConceptual Status = shared_metricsenum.StatusConceptual
-	StatusError      Status = shared_metricsenum.StatusError
-	StatusOriginated Status = shared_metricsenum.StatusOriginated
+	StatusArchived   Status = domain_infraenum.MetricStatusArchived
+	StatusCompleted  Status = domain_infraenum.MetricStatusCompleted
+	StatusConceptual Status = domain_infraenum.MetricStatusConceptual
+	StatusError      Status = domain_infraenum.MetricStatusError
+	StatusOriginated Status = domain_infraenum.MetricStatusOriginated
 )

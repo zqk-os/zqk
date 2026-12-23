@@ -5,7 +5,7 @@ package organization
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_organizationsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_organizations"
+	domain_orgenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_org"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,12 +34,12 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_organizationsenum.Status
+type Status = domain_orgenum.OrganizationStatus
 
 const (
-	StatusActive     Status = shared_organizationsenum.StatusActive
-	StatusConceptual Status = shared_organizationsenum.StatusConceptual
-	StatusInactive   Status = shared_organizationsenum.StatusInactive
-	StatusOriginated Status = shared_organizationsenum.StatusOriginated
-	StatusSuspended  Status = shared_organizationsenum.StatusSuspended
+	StatusActive     Status = domain_orgenum.OrganizationStatusActive
+	StatusConceptual Status = domain_orgenum.OrganizationStatusConceptual
+	StatusInactive   Status = domain_orgenum.OrganizationStatusInactive
+	StatusOriginated Status = domain_orgenum.OrganizationStatusOriginated
+	StatusSuspended  Status = domain_orgenum.OrganizationStatusSuspended
 )

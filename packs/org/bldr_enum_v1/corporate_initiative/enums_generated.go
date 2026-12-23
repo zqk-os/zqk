@@ -5,7 +5,7 @@ package corporate_initiative
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_corporate_initiativesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_corporate_initiatives"
+	domain_orgenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_org"
 )
 
 type AggregationStatus string
@@ -42,15 +42,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_corporate_initiativesenum.Status
+type Status = domain_orgenum.CorporateInitiativeStatus
 
 const (
-	StatusApproved    Status = shared_corporate_initiativesenum.StatusApproved
-	StatusArchived    Status = shared_corporate_initiativesenum.StatusArchived
-	StatusConceptual  Status = shared_corporate_initiativesenum.StatusConceptual
-	StatusError       Status = shared_corporate_initiativesenum.StatusError
-	StatusImplemented Status = shared_corporate_initiativesenum.StatusImplemented
-	StatusInProgress  Status = shared_corporate_initiativesenum.StatusInProgress
-	StatusOriginated  Status = shared_corporate_initiativesenum.StatusOriginated
-	StatusProposed    Status = shared_corporate_initiativesenum.StatusProposed
+	StatusApproved    Status = domain_orgenum.CorporateInitiativeStatusApproved
+	StatusArchived    Status = domain_orgenum.CorporateInitiativeStatusArchived
+	StatusConceptual  Status = domain_orgenum.CorporateInitiativeStatusConceptual
+	StatusError       Status = domain_orgenum.CorporateInitiativeStatusError
+	StatusImplemented Status = domain_orgenum.CorporateInitiativeStatusImplemented
+	StatusInProgress  Status = domain_orgenum.CorporateInitiativeStatusInProgress
+	StatusOriginated  Status = domain_orgenum.CorporateInitiativeStatusOriginated
+	StatusProposed    Status = domain_orgenum.CorporateInitiativeStatusProposed
 )

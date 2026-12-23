@@ -13,7 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
-	riskstatus "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_risk_blockers"
+	domain_infra "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -170,7 +170,7 @@ func TestExtended_Hourglass_DeepCoverage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildMissedDeadlineRiskBlocker failed: %v", err)
 	}
-	if blocker[objects.FieldKeyStatus] != string(riskstatus.StatusOpen) {
+	if blocker[objects.FieldKeyStatus] != string(domain_infra.RiskBlockerStatusOpen) {
 		t.Errorf("expected open status, got %v", blocker[objects.FieldKeyStatus])
 	}
 
