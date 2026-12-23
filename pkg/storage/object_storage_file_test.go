@@ -436,7 +436,7 @@ func TestFileObjectStorage_List_ParallelReads(t *testing.T) {
 		_ = storage.Delete(cliCtx, secCtx, goalID, false) //nolint:errcheck // Test cleanup - error handling not critical
 		// Deterministically wait for deletion to complete
 		if !ensureObjectDeleted(ctx, storage, secCtx, goalID) {
-			t.Skipf("Skipping parallel reads test: failed to confirm deletion of goal %s within timeout", goalID)
+			t.Fatalf("failed to confirm deletion of goal %s within timeout", goalID)
 		}
 
 		goal := map[string]any{
