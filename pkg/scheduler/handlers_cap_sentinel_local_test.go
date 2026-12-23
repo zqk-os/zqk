@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/brand"
@@ -10,6 +9,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -34,10 +34,7 @@ func TestLocalCapOrchestrator(t *testing.T) {
 	if err != nil {
 		t.Fatalf("module root: %v", err)
 	}
-	binPath := filepath.Join(realRoot, "bin", "zqk")
-	if info, statErr := fileutil.Stat(binPath); statErr != nil || info.IsDir() {
-		t.Skipf("compiled CLI binary not found at %s (build bin/zqk first)", binPath)
-	}
+	binPath := testkit.EnsureZqkBinary(t, realRoot)
 	t.Setenv(zqkenv.Bin().Name(), binPath)
 	t.Setenv(zqkenv.TestBypassGitevidence().Name(), "1")
 

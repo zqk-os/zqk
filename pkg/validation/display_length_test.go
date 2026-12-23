@@ -166,8 +166,7 @@ func TestGoValidator_DisplayLength_Integration(t *testing.T) {
 	// Test with scheduler_job spec
 	spec, err := specLoader.LoadSpecWithInheritance("scheduler_job.yaml")
 	if err != nil {
-		// Skip if spec file doesn't exist (may not be available in all test environments)
-		t.Skipf("Skipping test - scheduler_job spec not found: %v", err)
+		t.Fatalf("scheduler_job spec not found: %v", err)
 	}
 
 	// Get display_length for job_type field

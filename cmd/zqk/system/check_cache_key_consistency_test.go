@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 
 	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/require"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
@@ -132,22 +133,12 @@ origin_system: zqk
 	}
 
 	// Step 3: Verify hash registry exists in subdirectory
-	// Note: HashRegistry.Save() uses async worker, so we may need to wait briefly
+	// Note: HashRegistry.Save() uses async worker, so poll deterministically until materialized
 	subDirRegistryPath := filepath.Join(subDir, ".change_journal_entry.hashes")
-	maxWait := 5 * time.Second
-	waitInterval := 50 * time.Millisecond
-	waited := time.Duration(0)
-	for {
-		if _, err := fileutil.Stat(subDirRegistryPath); err == nil {
-			break // File exists
-		}
-		if waited >= maxWait {
-			t.Errorf("Expected hash registry in subdirectory %s, got error: %v (waited %v)", subDir, err, waited)
-			break
-		}
-		time.Sleep(waitInterval)
-		waited += waitInterval
-	}
+	require.Eventually(t, func() bool {
+		_, statErr := fileutil.Stat(subDirRegistryPath)
+		return statErr == nil
+	}, 5*time.Second, 20*time.Millisecond, "Expected hash registry in subdirectory %s", subDir)
 
 	// Step 4: Calculate expected hash and verify it's in the registry
 	expectedHash := sha256.Sum256([]byte(fileContent))

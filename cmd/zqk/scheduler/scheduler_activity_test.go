@@ -13,6 +13,7 @@ import (
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 
 	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -361,17 +362,21 @@ func TestShowJobActivity_WithLimit(t *testing.T) {
 		createTestAuditEventActivity(t, testRoot, storageProvider, "scheduler_job_completed", "SCH-001", true, now.Add(-time.Duration(i)*time.Minute))
 	}
 
-	// CRITICAL: Wait for write-behind operations to complete before querying
-	// The test creates 30 events rapidly, and write-behind worker needs time to persist them
-	// Flush CAS index write queue to ensure events are visible
+	// Wait deterministically for write-behind/CAS listing persistence to make all 30 events visible.
 	queue := caspkg.GetGlobalListingIndexWriteQueue()
-	if flushErr := queue.FlushKind("audit_event", 5*time.Second); flushErr != nil {
-		t.Logf("Warning: Failed to flush CAS index write queue (non-fatal): %v", flushErr)
-	}
-
-	// Give write-behind worker time to process (if enabled)
-	// Use a short delay to allow background operations to complete
-	time.Sleep(500 * time.Millisecond)
+	secCtx := pkgctx.NewSystemSecurityContext()
+	storageCtx := pkgctx.NewStorageContext()
+	bypassCtx := pkgctx.WithBypassCache(pkgctx.NewSystemContext())
+	require.Eventually(t, func() bool {
+		if flushErr := queue.FlushKind("audit_event", time.Second); flushErr != nil {
+			t.Logf("Warning: Failed to flush CAS index write queue (retrying): %v", flushErr)
+		}
+		res, listErr := storageProvider.List(bypassCtx, secCtx, storageCtx, storagepkg.ListFilter{
+			Kind:  "audit_event",
+			Limit: 50,
+		})
+		return listErr == nil && res != nil && len(res.Objects) >= 30
+	}, 5*time.Second, 20*time.Millisecond, "expected 30 audit_event objects to become visible")
 
 	// Set limit
 	cmd.Flags().Int("limit", 10, "Maximum number of events")

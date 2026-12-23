@@ -798,18 +798,15 @@ status: exploring
 		t.Skip("Hash mismatch fix with --force did not apply (storage/CAS path may require full env)")
 	}
 
-	// Audit events are written asynchronously via the coordinator; poll for directory/entries
+	// Audit events are written asynchronously via the coordinator; poll deterministically for entries
 	auditDir := datacell.StreamCurrentKindDir(projectRoot, objects.KindAuditEvent)
 	var entries []fileutil.DirEntry
-	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
-		//nolint:errcheck // Test cleanup - errors are acceptable
-		entries, _ = fileutil.ReadDir(auditDir)
-		if len(entries) > 0 {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if len(entries) == 0 {
+	foundAuditEntries := waitForConditionWithTimeoutSystem(pkgctx.NewSystemContext(), func() bool {
+		var readErr error
+		entries, readErr = fileutil.ReadDir(auditDir)
+		return readErr == nil && len(entries) > 0
+	}, 2*time.Second, 20*time.Millisecond)
+	if !foundAuditEntries || len(entries) == 0 {
 		t.Error("Expected audit event to be created for hash mismatch fix (audit dir empty after polling)")
 	}
 }

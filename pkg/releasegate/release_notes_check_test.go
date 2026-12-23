@@ -94,7 +94,7 @@ func TestReleaseNotesChecker_RepoReleases(t *testing.T) {
 	// Verify actual repository release notes
 	repoReleasesDir := filepath.Join("..", "..", "docs", "releases")
 	if !fileutil.Exists(repoReleasesDir) {
-		t.Skip("docs/releases directory not found relative to package test root")
+		t.Fatalf("docs/releases directory not found relative to package test root: %s", repoReleasesDir)
 	}
 
 	opts := releasegate.DefaultReleaseNotesOptions(repoReleasesDir)

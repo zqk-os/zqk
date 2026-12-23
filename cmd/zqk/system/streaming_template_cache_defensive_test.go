@@ -2,6 +2,7 @@ package system
 
 import (
 	"fmt"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -116,7 +117,7 @@ func TestStreamingTemplateCache_InvalidationDuringRead(t *testing.T) {
 			defer wg.Done()
 			for _, kind := range kinds {
 				cache.InvalidateKind(kind)
-				time.Sleep(1 * time.Millisecond) // Small delay to let reads interleave
+				runtime.Gosched() // Yield cooperatively to let concurrent reads interleave
 			}
 		})
 	}
@@ -190,7 +191,7 @@ func TestStreamingTemplateCache_ClearCacheDuringAccess(t *testing.T) {
 			WithWaitGroup(&wg).
 			StartSimple(func() {
 				cache.ClearCache()
-				time.Sleep(2 * time.Millisecond)
+				runtime.Gosched()
 			})
 	}
 
