@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
@@ -117,6 +118,20 @@ func expandSubscribeEventTypes(rawTypes []string) []EventType {
 	return eventTypes
 }
 
+func (s *Server) runInEventRLock(mu *sync.RWMutex, lockName string, fn func()) {
+	if err := concurrency.RunInRLockWithLogger(
+		mu,
+		lockName,
+		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		s.traceLogf("[MCP_WARN] %s read lock failed: %v", lockName, err)
+	}
+}
+
 func (s *Server) resolveSubscriptionClientIDs(ctx context.Context, paramClientID string) (string, string) {
 	var connClientID string
 	if cs := getMCPConnectionState(ctx); cs != nil {
@@ -129,13 +144,9 @@ func (s *Server) resolveSubscriptionClientIDs(ctx context.Context, paramClientID
 		return connClientID, connClientID
 	}
 	var serverClientID string
-	_ = concurrency.RunInRLockWithLogger(
-		&s.clientIDMu, LockNameMcpServerEventsClientId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			serverClientID = s.clientID
-			return nil
-		},
-	)
+	s.runInEventRLock(&s.clientIDMu, LockNameMcpServerEventsClientId, func() {
+		serverClientID = s.clientID
+	})
 	return serverClientID, connClientID
 }
 
@@ -143,23 +154,19 @@ func (s *Server) lookupEventSubscriberClient(clientID, connClientID string) (*Me
 	var queue *MessageQueue
 	var format *MessageFormat
 	var writer *bufio.Writer
-	_ = concurrency.RunInRLockWithLogger(
-		&s.clientsMu, LockNameMcpServerEventsTransport, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			for _, candidate := range []string{clientID, connClientID} {
-				if candidate == emptyValue {
-					continue
-				}
-				if client, ok := s.clients[candidate]; ok && client != nil {
-					queue = client.Queue
-					format = client.Format
-					writer = client.Writer
-					return nil
-				}
+	s.runInEventRLock(&s.clientsMu, LockNameMcpServerEventsTransport, func() {
+		for _, candidate := range []string{clientID, connClientID} {
+			if candidate == emptyValue {
+				continue
 			}
-			return nil
-		},
-	)
+			if client, ok := s.clients[candidate]; ok && client != nil {
+				queue = client.Queue
+				format = client.Format
+				writer = client.Writer
+				return
+			}
+		}
+	})
 	return queue, format, writer
 }
 
@@ -168,13 +175,9 @@ func (s *Server) resolveEventSubscriberWriter(clientID, connClientID string) *bu
 	if bindWriter != nil {
 		return bindWriter
 	}
-	_ = concurrency.RunInRLockWithLogger(
-		&s.transportMu, LockNameMcpServerEventsTransport, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			bindWriter = s.transportWriter
-			return nil
-		},
-	)
+	s.runInEventRLock(&s.transportMu, LockNameMcpServerEventsTransport, func() {
+		bindWriter = s.transportWriter
+	})
 	return bindWriter
 }
 
@@ -195,16 +198,12 @@ func (s *Server) makeEventSubscriberWriteFunc(clientID, connClientID string, bin
 				return nil
 			}
 		}
-		_ = concurrency.RunInRLockWithLogger(
-			&s.transportMu, LockNameMcpServerEventsTransport, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				writer = s.transportWriter
-				if s.transportFormat != nil {
-					format = s.transportFormat
-				}
-				return nil
-			},
-		)
+		s.runInEventRLock(&s.transportMu, LockNameMcpServerEventsTransport, func() {
+			writer = s.transportWriter
+			if s.transportFormat != nil {
+				format = s.transportFormat
+			}
+		})
 		if writer == nil || format == nil {
 			return errfmt.Errorf("transport not available")
 		}
@@ -295,8 +294,8 @@ func (s *Server) handleNotificationEvent(_ context.Context, _ string, params jso
 		if inner, ok := payload["event"].(map[string]any); ok {
 			payload = inner
 		}
-		_ = NewEventEmitterAdapter(s.eventEmitter).Emit(payload)
-		s.traceLogf("[MCP_DEBUG] notifications/event: emitted to EventEmitter subscribers")
+		delivered := NewEventEmitterAdapter(s.eventEmitter).Emit(payload)
+		s.traceLogf("[MCP_DEBUG] notifications/event: emitted to %d EventEmitter subscribers", delivered)
 	}
 	return nil, &NotificationSentinel{}
 }

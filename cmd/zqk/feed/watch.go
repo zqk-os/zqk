@@ -143,7 +143,9 @@ func runDaemonlessWatchLoop(ctx context.Context, logger logging.Logger, root, ag
 }
 
 func runSubscriberLoop(ctx context.Context, logger logging.Logger, tcpAddr, root, agentID, personaRef string, autoAck bool) {
-	_ = runSubscriberLoopWithTLS(ctx, logger, tcpAddr, mcp.ClientTLSOptions{}, root, agentID, personaRef, autoAck)
+	if err := runSubscriberLoopWithTLS(ctx, logger, tcpAddr, mcp.ClientTLSOptions{}, root, agentID, personaRef, autoAck); err != nil && (ctx == nil || ctx.Err() == nil) {
+		logging.Fluent(logger).Debug("Feed subscriber loop exited with error").WithError(err).Addr(tcpAddr).Log()
+	}
 }
 
 func watchRPCErrorMessage(resp map[string]any) (string, bool) {
@@ -152,7 +154,7 @@ func watchRPCErrorMessage(resp map[string]any) (string, bool) {
 		return "", false
 	}
 	if errObj, ok := rawErr.(map[string]any); ok {
-		if msg, ok := errObj["message"].(string); ok && strings.TrimSpace(msg) != "" {
+		if msg := objects.GetString(errObj, "message"); strings.TrimSpace(msg) != "" {
 			return msg, true
 		}
 	}
@@ -250,7 +252,9 @@ func runSubscriberLoopWithTLS(ctx context.Context, logger logging.Logger, tcpAdd
 		StartSimple(func() {
 			select {
 			case <-ctx.Done():
-				_ = conn.Close()
+				if closeErr := conn.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+					logging.Fluent(logger).Debug("Close feed watch connection on cancel failed").WithError(closeErr).Addr(tcpAddr).Log()
+				}
 			case <-done:
 			}
 		})
@@ -276,10 +280,10 @@ func runSubscriberLoopWithTLS(ctx context.Context, logger logging.Logger, tcpAdd
 		if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil {
 			continue
 		}
-		if method, ok := msg[objects.FieldKeyMethod].(string); ok && method == "notifications/event" {
+		if objects.GetString(msg, objects.FieldKeyMethod) == "notifications/event" {
 			params, _ := msg["params"].(map[string]any)
 			event, _ := params["event"].(map[string]any)
-			eventType, _ := event[objects.FieldKeyType].(string)
+			eventType := objects.GetString(event, objects.FieldKeyType)
 
 			if eventType == "action.required" || eventType == "action_required" {
 				logging.Fluent(logger).Info("Received action.required event. Processing feed...").Log()

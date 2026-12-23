@@ -64,10 +64,16 @@ func (b *syncTraceBuffer) String() string {
 	return b.buf.String()
 }
 
-func newFeedMTLSTestCA(t *testing.T, dir, cn string) *feedMTLSTestCA {
+func generateTestECDSAKey(t *testing.T) *ecdsa.PrivateKey {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
+	return key
+}
+
+func newFeedMTLSTestCA(t *testing.T, dir, cn string) *feedMTLSTestCA {
+	t.Helper()
+	key := generateTestECDSAKey(t)
 
 	tmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
@@ -91,8 +97,7 @@ func newFeedMTLSTestCA(t *testing.T, dir, cn string) *feedMTLSTestCA {
 
 func (ca *feedMTLSTestCA) issueServerCertFiles(t *testing.T, dir string) (string, string) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	require.NoError(t, err)
+	key := generateTestECDSAKey(t)
 	ca.serial++
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(ca.serial),
@@ -109,8 +114,7 @@ func (ca *feedMTLSTestCA) issueServerCertFiles(t *testing.T, dir string) (string
 
 func (ca *feedMTLSTestCA) issueClientCertFiles(t *testing.T, dir, prefix, commonName, sanURI string) (string, string) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	require.NoError(t, err)
+	key := generateTestECDSAKey(t)
 	var uris []*url.URL
 	if sanURI != "" {
 		u, parseErr := url.Parse(sanURI)
@@ -216,7 +220,9 @@ func startFeedMTLSServer(t *testing.T, root string, ca *feedMTLSTestCA, certDir 
 		if dialErr != nil {
 			return false
 		}
-		_ = c.Close()
+		if closeErr := c.Close(); closeErr != nil {
+			t.Logf("close dial probe: %v", closeErr)
+		}
 		return true
 	})
 	// Re-bind trace writer after ServeMTLS completes ensureServerInitialized().
