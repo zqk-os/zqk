@@ -14,7 +14,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 
 | Package | Import Path | Files | Tests | Subpackages | README | Description |
 |---------|-------------|-------|-------|-------------|--------|-------------|
-| [accumulator](./accumulator/) | `github.com/zqk-os/zqk/pkg/accumulator` | 4+3 | 3 | - | ❌ - | Aggregation and time-windowed rollups for execution metrics, status events, and telemetry. |
+| [accumulator](./accumulator/) | `github.com/zqk-os/zqk/pkg/accumulator` | 4+4 | 4 | - | ❌ - | Aggregation and time-windowed rollups for execution metrics, status events, and telemetry. |
 | [acronyms](./acronyms/) | `github.com/zqk-os/zqk/pkg/acronyms` | 1+5 | 5 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [adapters](./adapters/) | `github.com/zqk-os/zqk/pkg/adapters` | 4+2 | 2 | antigravity, cursor, +9 more | ❌ - | The vendor-neutral factory for host/IDE message delivery. Kernel code depends on [MessageDelivery] and [Resolve] only. Concrete... |
 | [agent](./agent/) | `github.com/zqk-os/zqk/pkg/agent` | 1+2 | 2 | - | ❌ - | Cryptographic utilities, key management, and security identity primitives for agents. |
@@ -41,7 +41,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [broker](./broker/) | `github.com/zqk-os/zqk/pkg/broker` | 11+5 | 5 | approval, container | ❌ - | Broker component and domain abstractions for ZQK Core. |
 | [bufferpool](./bufferpool/) | `github.com/zqk-os/zqk/pkg/bufferpool` | 1+3 | 3 | - | ❌ - | Reusable memory buffer pools for high-throughput zero-allocation I/O operations. |
 | [bundle](./bundle/) | `github.com/zqk-os/zqk/pkg/bundle` | 3+5 | 5 | - | ❌ - | Bundle component and domain abstractions for ZQK Core. |
-| [cef](./cef/) | `github.com/zqk-os/zqk/pkg/cef` | 4+6 | 6 | - | ❌ - | Critical Evidence Framework (CEF) evaluation, evidence lift tracking, and proof aggregation. |
+| [cef](./cef/) | `github.com/zqk-os/zqk/pkg/cef` | 4+7 | 7 | - | ❌ - | Critical Evidence Framework (CEF) evaluation, evidence lift tracking, and proof aggregation. |
 | [ci](./ci/) | `github.com/zqk-os/zqk/pkg/ci` | 2+4 | 4 | - | ❌ - | Ci component and domain abstractions for ZQK Core. |
 | [circuitbreaker](./circuitbreaker/) | `github.com/zqk-os/zqk/pkg/circuitbreaker` | 5+8 | 8 | - | ❌ - | Fault tolerance circuit breaker pattern preventing cascade failures in distributed calls. |
 | [cleanup](./cleanup/) | `github.com/zqk-os/zqk/pkg/cleanup` | 12+14 | 14 | - | ❌ - | Workspace cleanup, orphaned temp file purging, and transient artifact garbage collection. |

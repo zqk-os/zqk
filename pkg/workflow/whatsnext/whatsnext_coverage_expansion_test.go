@@ -294,8 +294,9 @@ func TestCoverageExpansion_SubscribeWALBranches(t *testing.T) {
 	// With nil engine, calling SubscribeWAL with cancelled context returns quickly
 	view.SubscribeWAL(ctx, ch)
 
-	// StartBackgroundWALSubscriber starts goroutine and returns
+	// StartBackgroundWALSubscriber with already-canceled ctx exits cleanly and deterministically.
 	view.StartBackgroundWALSubscriber(ctx, ch)
+	view.WaitBackgroundWALSubscribers()
 }
 
 func TestCoverageExpansion_CAPCycleHelpers(t *testing.T) {
