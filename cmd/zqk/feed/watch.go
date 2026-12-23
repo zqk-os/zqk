@@ -32,7 +32,7 @@ const (
 
 // NewWatchCmd creates the feed watch command.
 func NewWatchCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewWatchCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewFeedWatchCommandBuilder()
 	cmd.RunE = runFeedWatch
 	return cmd
 }
@@ -43,6 +43,7 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 		personaRef := strings.TrimSpace(flags.String(cmd, "persona-ref"))
 		tcpAddr := resolveFeedMCPTCP(flags.String(cmd, "tcp"))
 		autoAck := flags.Bool(cmd, "auto-ack")
+		noDaemon := flags.Bool(cmd, "no-daemon")
 
 		if err := flags.Err(); err != nil {
 			return err
@@ -52,12 +53,17 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 		}
 
 		logger := logging.GetLoggerFromProfile(proc.Context().Profile)
-		ctx := proc.OperationContext()
+		baseCtx, sigCtx, stopSignals := feedSignalContext(cmd, proc)
+		defer stopSignals()
+
+		if noDaemon {
+			return runDaemonlessWatchLoop(sigCtx, logger, root, agentID, personaRef, autoAck, feedFollowReadyFromContext(baseCtx))
+		}
 
 		reconnectTimer := time.NewTimer(5 * time.Second)
 		defer reconnectTimer.Stop()
 		for {
-			runSubscriberLoop(ctx, logger, tcpAddr, root, agentID, personaRef, autoAck)
+			runSubscriberLoop(sigCtx, logger, tcpAddr, root, agentID, personaRef, autoAck)
 
 			if !reconnectTimer.Stop() {
 				select {
@@ -67,12 +73,35 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 			}
 			reconnectTimer.Reset(5 * time.Second)
 			select {
-			case <-ctx.Done():
+			case <-sigCtx.Done():
 				return nil
 			case <-reconnectTimer.C:
 			}
 		}
 	})(cmd, nil)
+}
+
+func runDaemonlessWatchLoop(ctx context.Context, logger logging.Logger, root, agentID, personaRef string, autoAck bool, onReady func()) error {
+	logging.Fluent(logger).Info("Watching agent feed directly (daemonless mode)").
+		String(agentfeed.JSONFieldAgentID, agentID).
+		Log()
+
+	filter := agentfeed.FollowFilter{
+		SkipInitialBacklog: true,
+		IncludeAcks:        false,
+		OnReady: func() {
+			// Run the initial inbox pass after EOF offset and watcher are armed so no
+			// event written across startup can slip between initial scan and live tail.
+			processFeed(logger, root, agentID, personaRef, autoAck)
+			if onReady != nil {
+				onReady()
+			}
+		},
+	}
+	return agentfeed.FollowEvents(ctx, root, filter, func(_ agentfeed.TailEvent) error {
+		processFeed(logger, root, agentID, personaRef, autoAck)
+		return nil
+	})
 }
 
 func runSubscriberLoop(ctx context.Context, logger logging.Logger, tcpAddr, root, agentID, personaRef string, autoAck bool) {
