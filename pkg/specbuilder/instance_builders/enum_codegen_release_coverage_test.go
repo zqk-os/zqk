@@ -192,6 +192,16 @@ func TestConsolidatedDomainOwners_RouteKernelEnumsToDomainPackages(t *testing.T)
 		"shared_questions":                     {pkgSuffix: "/domain_governance", typeName: "QuestionStatus", constPrefix: "QuestionStatus"},
 		"shared_test_command_rules":            {pkgSuffix: "/domain_governance", typeName: "TestCommandRuleStatus", constPrefix: "TestCommandRuleStatus"},
 		"shared_vocabulary_schemes":            {pkgSuffix: "/domain_governance", typeName: "VocabularySchemeStatus", constPrefix: "VocabularySchemeStatus"},
+		"shared_corporate_initiatives":         {pkgSuffix: "/domain_org", typeName: "CorporateInitiativeStatus", constPrefix: "CorporateInitiativeStatus"},
+		"shared_departments":                   {pkgSuffix: "/domain_org", typeName: "DepartmentStatus", constPrefix: "DepartmentStatus"},
+		"shared_divisions":                     {pkgSuffix: "/domain_org", typeName: "DivisionStatus", constPrefix: "DivisionStatus"},
+		"shared_domain_registries":             {pkgSuffix: "/domain_org", typeName: "DomainRegistryStatus", constPrefix: "DomainRegistryStatus"},
+		"shared_important_dates":               {pkgSuffix: "/domain_org", typeName: "ImportantDateStatus", constPrefix: "ImportantDateStatus"},
+		"shared_organizational_changes":        {pkgSuffix: "/domain_org", typeName: "OrganizationalChangeStatus", constPrefix: "OrganizationalChangeStatus"},
+		"shared_organizations":                 {pkgSuffix: "/domain_org", typeName: "OrganizationStatus", constPrefix: "OrganizationStatus"},
+		"shared_partnerships":                  {pkgSuffix: "/domain_org", typeName: "PartnershipStatus", constPrefix: "PartnershipStatus"},
+		"shared_stakeholder_profiles":          {pkgSuffix: "/domain_org", typeName: "StakeholderProfileStatus", constPrefix: "StakeholderProfileStatus"},
+		"shared_workstream_transitions":        {pkgSuffix: "/domain_org", typeName: "WorkstreamTransitionStatus", constPrefix: "WorkstreamTransitionStatus"},
 	}
 	for shim, want := range expectedOwners {
 		owner, ok := consolidatedSharedStatusOwner(DefaultInstanceBuilderToolDir, shim)
@@ -315,6 +325,33 @@ func TestGenerateEnumsForSpec_ConsolidatedDomainsSkipRetiredSharedShims(t *testi
 			wantImport:     `domain_governanceenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_governance"`,
 			wantTypeAlias:  "type Status = domain_governanceenum.LifecycleStatus",
 			wantConstAlias: "StatusApproved    Status = domain_governanceenum.LifecycleStatusApproved",
+		},
+		{
+			name:           "domain_registry aliases domain_org.DomainRegistryStatus",
+			specRelPath:    filepath.Join("..", "..", "..", ".zqk", "specs", "objects", "kernel", "domain_registry.yaml"),
+			ontology:       "domain_registry",
+			retiredShimDir: "shared_domain_registries",
+			wantImport:     `domain_orgenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_org"`,
+			wantTypeAlias:  "type Status = domain_orgenum.DomainRegistryStatus",
+			wantConstAlias: "StatusActive     Status = domain_orgenum.DomainRegistryStatusActive",
+		},
+		{
+			name:           "organization aliases domain_org.OrganizationStatus",
+			specRelPath:    filepath.Join("..", "..", "..", "packs", "org", "specs", "organization.yaml"),
+			ontology:       "organization",
+			retiredShimDir: "shared_organizations",
+			wantImport:     `domain_orgenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_org"`,
+			wantTypeAlias:  "type Status = domain_orgenum.OrganizationStatus",
+			wantConstAlias: "StatusActive     Status = domain_orgenum.OrganizationStatusActive",
+		},
+		{
+			name:           "workstream_transition aliases domain_org.WorkstreamTransitionStatus",
+			specRelPath:    filepath.Join("..", "..", "..", "packs", "work", "specs", "workstream_transition.yaml"),
+			ontology:       "workstream_transition",
+			retiredShimDir: "shared_workstream_transitions",
+			wantImport:     `domain_orgenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_org"`,
+			wantTypeAlias:  "type Status = domain_orgenum.WorkstreamTransitionStatus",
+			wantConstAlias: "StatusActive     Status = domain_orgenum.WorkstreamTransitionStatusActive",
 		},
 	}
 
