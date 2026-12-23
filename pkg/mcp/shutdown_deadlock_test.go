@@ -68,14 +68,16 @@ func TestShutdownDeadlockExactReproduction(t *testing.T) {
 	server.clientID = "project-0-zqk-zqk-mcp"
 	server.clientIDMu.Unlock()
 
-	// Step 4: Simulate handleNotificationInitialized spawning the welcome message goroutine
-	// This matches the exact code: time.Sleep(DefaultLogNotificationTimeout) then SendMessageToClient
+	// Step 4: Simulate handleNotificationInitialized spawning the welcome message goroutine.
+	// Intentional deadlock-repro timer mirroring production welcome delay.
 	welcomeMessageSent := make(chan bool, 1)
+	welcomeStarted := make(chan struct{})
 	var welcomeWg sync.WaitGroup
 	goroutinelabels.NewGoroutine("test_welcome_shutdown", "sending welcome message in shutdown deadlock test").
 		WithWaitGroup(&welcomeWg).
 		StartSimple(func() {
-			// Exact match: time.Sleep(DefaultLogNotificationTimeout)
+			close(welcomeStarted)
+			// Intentional deadlock-repro timer: matches DefaultLogNotificationTimeout welcome delay.
 			time.Sleep(DefaultLogNotificationTimeout)
 
 			// Check shutdown before sending (this is in the real code)
@@ -96,10 +98,8 @@ func TestShutdownDeadlockExactReproduction(t *testing.T) {
 			}
 		})
 
-	// Step 5: Simulate the sequence of events that leads to shutdown
-	// Based on the log, JSON parsing errors occur, then shutdown happens
-	// We'll trigger shutdown after a short delay (simulating the errors leading to shutdown)
-	time.Sleep(50 * time.Millisecond) // Give welcome goroutine time to start sleeping
+	// Step 5: Wait deterministically for welcome goroutine entry before triggering shutdown.
+	<-welcomeStarted
 
 	// Step 6: Trigger shutdown (this simulates what happens after JSON errors)
 	// shutdownSequence will call SendLogDebug multiple times, each trying to acquire clientsMu.RLock()
@@ -177,6 +177,7 @@ func TestShutdownDeadlock(t *testing.T) {
 		WithWaitGroup(&wg).
 		WithSignalOnExit(done).
 		StartSimple(func() {
+			// Intentional deadlock-repro timer: matches DefaultLogNotificationTimeout welcome delay.
 			time.Sleep(DefaultLogNotificationTimeout)
 			_ = server.SendMessageToClient("Welcome message", "info", "normal") //nolint:errcheck // Test scenario
 		})

@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -86,14 +87,18 @@ func TestDeep7_ServerTCP_ServeTLS_Lifecycle(t *testing.T) {
 		done <- s.ServeTLS(addr, serverCertFile, serverKeyFile)
 	})
 
-	time.Sleep(50 * time.Millisecond)
-
-	// Dial with TLS
+	// Dial with TLS deterministically once listener accepts connections
 	tlsConf := &tls.Config{InsecureSkipVerify: true}
-	conn, err := tls.Dial("tcp", addr, tlsConf)
-	if err == nil {
-		_ = conn.Close()
-	}
+	var conn *tls.Conn
+	testkit.Eventually(t, 2*time.Second, 10*time.Millisecond, func() bool {
+		c, dialErr := tls.DialWithDialer(&net.Dialer{Timeout: 100 * time.Millisecond}, "tcp", addr, tlsConf)
+		if dialErr == nil {
+			conn = c
+			return true
+		}
+		return false
+	})
+	_ = conn.Close()
 
 	// Trigger graceful shutdown
 	s.shutdownFlag.Store(1)
@@ -129,10 +134,7 @@ func TestDeep7_ProxyDaemon_ReadFromDaemon(t *testing.T) {
 	// 1. Send heartbeat ID response
 	hbResp := fmt.Sprintf(`{"jsonrpc":"2.0","id":%s}`+"\n", proxyHeartbeatID)
 	_, _ = serverConn.Write([]byte(hbResp))
-	time.Sleep(10 * time.Millisecond)
-	if !p.daemonAlive.Load() {
-		t.Error("expected daemonAlive true after heartbeat")
-	}
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, p.daemonAlive.Load)
 
 	// 2. Send events subscribe ID response
 	subResp := fmt.Sprintf(`{"jsonrpc":"2.0","id":%s}`+"\n", proxyEventsSubscribeID)

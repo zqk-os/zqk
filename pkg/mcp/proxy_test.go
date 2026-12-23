@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 func TestProxyDaemon(t *testing.T) {
@@ -45,17 +46,22 @@ func TestProxyDaemon(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// Accept one dial from the proxy (readFromDaemon owns the conn afterward).
+	// Accept one dial from the proxy and observe the forwarded ping on the server side of the TCP socket.
 	accepted := make(chan struct{}, 1)
+	forwarded := make(chan []byte, 1)
 	goroutinelabels.NewGoroutine("test.mcp.proxy_accept", "accept single dial from proxy").StartSimple(func() {
 		c, err := listener.Accept()
 		if err != nil {
 			return
 		}
+		defer c.Close()
 		accepted <- struct{}{}
+		br := bufio.NewReader(c)
+		if data, _, rErr := NewDefaultTransport().ReadMessage(br); rErr == nil {
+			forwarded <- data
+		}
 		// Keep conn open until test ends so proxy does not spin-reconnect.
 		<-ctx.Done()
-		_ = c.Close()
 	})
 
 	goroutinelabels.NewGoroutine("test.mcp.proxy_start", "run proxy daemon in test").StartSimple(func() {
@@ -67,20 +73,20 @@ func TestProxyDaemon(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("proxy did not dial daemon")
 	}
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) && !proxy.IsDaemonAlive() {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !proxy.IsDaemonAlive() {
-		t.Fatal("expected proxy to mark daemon alive after dial")
-	}
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, proxy.IsDaemonAlive)
 
 	msg := `{"jsonrpc":"2.0","method":"ping","id":1}` + "\n"
 	if _, err = w.Write([]byte(msg)); err != nil {
 		t.Fatalf("Failed to write to stdin: %v", err)
 	}
-	// Allow forwardToDaemon to run; do not read the daemon conn (proxy owns it).
-	time.Sleep(150 * time.Millisecond)
+	select {
+	case got := <-forwarded:
+		if !bytes.Contains(got, []byte(`"ping"`)) {
+			t.Fatalf("expected forwarded ping payload, got %s", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for forwarded ping on daemon socket")
+	}
 	_ = w.Close() // unblock Start's stdin ReadMessage
 }
 

@@ -124,7 +124,7 @@ func TestCAS_RelationshipValidation(t *testing.T) {
 func TestCAS_FieldValidation(t *testing.T) {
 	projectRoot := storage.ProjectRootForSpecCopyForTest(t)
 	if projectRoot == "" {
-		t.Skip("Skipping TestCAS_FieldValidation: project root with object_specs not found")
+		t.Fatalf("TestCAS_FieldValidation: project root with object_specs not found")
 	}
 
 	testDir := t.TempDir()

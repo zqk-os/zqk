@@ -504,9 +504,9 @@ func TestDynamicCLIListWithFilter(t *testing.T) {
 		t.Fatalf("expected 'objects' array in output, got %T", result["objects"])
 	}
 
-	// Should have at least one object with status=validated; skip if 0 (CAS/list timing in parallel)
+	// Should have at least one object with status=validated
 	if len(objectList) == 0 {
-		t.Skipf("filter returned 0 objects (created 2 with status=%s; possible CAS/list timing)", objectStatusValidated)
+		t.Fatalf("filter returned 0 objects (created 2 with status=%s)", objectStatusValidated)
 	}
 
 	// Verify all returned objects have status=validated
