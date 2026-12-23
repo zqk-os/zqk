@@ -108,13 +108,18 @@ func NewDaemonCmd() *cobra.Command {
 				logging.Fluent(logger).Info("Privileged writer daemon listening").Path(socketPath).Log()
 
 				// Start daemon-hosted reactive accumulator WAL subscribers (Section 8 of REACTIVE_MATERIALIZED_VIEW_ACCUMULATOR_PATTERN.md).
-				daemonCtx, daemonCancel := context.WithCancel(cmd.Context())
-				if cmd.Context() == nil {
-					daemonCtx, daemonCancel = context.WithCancel(pkgctx.NewSystemContext())
+				baseCtx := cmd.Context()
+				if baseCtx == nil {
+					baseCtx = pkgctx.NewSystemContext()
 				}
+				daemonCtx, daemonCancel := context.WithCancel(baseCtx)
 				defer daemonCancel()
 				if projectRoot := proc.ProjectRoot(); projectRoot != "" {
-					accumulator.StartAllSubscribers(daemonCtx, projectRoot)
+					subs := accumulator.StartAllSubscribers(daemonCtx, projectRoot)
+					defer func() {
+						daemonCancel()
+						accumulator.WaitAllSubscribers(subs)
+					}()
 				}
 
 				sigChan := make(chan os.Signal, 1)
