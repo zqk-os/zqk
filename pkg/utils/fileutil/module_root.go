@@ -57,6 +57,9 @@ func hasModuleHeader(goModPath, wantHeader string) bool {
 	if err != nil {
 		return false
 	}
-	line, _, _ := strings.Cut(string(data), "\n")
+	line := string(data)
+	if idx := strings.IndexByte(line, '\n'); idx >= 0 {
+		line = line[:idx]
+	}
 	return strings.TrimSpace(line) == wantHeader
 }
