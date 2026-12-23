@@ -148,7 +148,10 @@ func HandleCreateObjectInteractive(ctx context.Context, server *Server, args map
 			if server.storageProvider != nil {
 				secCtx := server.effectiveSecurityContext(ctx)
 				if secCtx == nil {
-					secCtx = pkgctx.NewSystemSecurityContext()
+					return nil, NewPermissionDeniedError("create_object_interactive", "security context is required")
+				}
+				if !hasAnyWritePermission(secCtx) {
+					return nil, NewPermissionDeniedError("create_object_interactive", "write operation requires write permissions (write:* or write:<kind>)")
 				}
 				if err := server.storageProvider.Create(ctx, secCtx, instanceMap); err != nil {
 					return nil, errfmt.Newf("failed to create object").Wrap(err)

@@ -112,6 +112,7 @@ const _sfxQwenAPIKey = "QWEN_API_KEY" //nolint:gosec // G101: environment variab
 const _sfxMetricsChunkRetentionDays = "METRICS_CHUNK_RETENTION_DAYS"
 const _sfxMCPAccountID = "MCP_ACCOUNT_ID"
 const _sfxMCPConfigPath = "MCP_CONFIG_PATH"
+const _sfxMCPDelegationToken = "MCP_DELEGATION_TOKEN" //nolint:gosec // G101: environment variable key suffix constant, not a credential value
 const _sfxMCPKeystoreKeyID = "MCP_KEYSTORE_KEY_ID"
 const _sfxMCPStdioToken = "MCP_STDIO_TOKEN"                //nolint:gosec // G101: environment variable key suffix constant, not a credential value
 const _sfxMCPExternalSecretKey = "MCP_EXTERNAL_SECRET_KEY" //nolint:gosec // G101: environment variable key suffix constant, not a credential value
@@ -594,6 +595,9 @@ func ExecSource() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxExecSource)} }
 
 // MCPConfigPath returns the environment variable name for MCP_CONFIG_PATH (brand-prefixed).
 func MCPConfigPath() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxMCPConfigPath)} }
+
+// MCPDelegationToken returns the environment variable name for MCP_DELEGATION_TOKEN (brand-prefixed).
+func MCPDelegationToken() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxMCPDelegationToken)} }
 
 // MCPKeystoreKeyID returns the environment variable name for MCP_KEYSTORE_KEY_ID (brand-prefixed).
 func MCPKeystoreKeyID() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxMCPKeystoreKeyID)} }

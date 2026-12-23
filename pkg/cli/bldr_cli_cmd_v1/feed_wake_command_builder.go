@@ -42,5 +42,8 @@ func NewFeedWakeCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("tls-ca", "", "", "Path to CA certificate PEM file for verifying the MCP daemon (env: ZQK_MCP_TLS_CA)")
 	builder.WithCommonFlagsExcluding(cli.AddCommonFlagsExcluding, []string{"columns", "ignore-scheduler-down"})
 	cmd := builder.Build()
+	cli.RequireStorage(cmd, false)
+	cli.RequireSession(cmd, false)
+	cli.RequireSchedulerCheck(cmd, false)
 	return cmd
 }

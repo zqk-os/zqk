@@ -72,6 +72,7 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 		agentID := strings.TrimSpace(flags.String(cmd, "agent-id"))
 		personaRef := strings.TrimSpace(flags.String(cmd, "persona-ref"))
 		autoAck := flags.Bool(cmd, "auto-ack")
+		noDaemon := flags.Bool(cmd, "no-daemon")
 
 		target, targetErr := resolveFeedMCPClientTarget(cmd, flags)
 		if targetErr != nil {
@@ -83,17 +84,22 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 		if agentID == "" {
 			return errfmt.Errorf("--agent-id is required")
 		}
+
+		logger := logging.GetLoggerFromProfile(proc.Context().Profile)
+		baseCtx, sigCtx, stopSignals := feedSignalContext(cmd, proc)
+		defer stopSignals()
+
+		if noDaemon {
+			return runDaemonlessWatchLoop(sigCtx, logger, root, agentID, personaRef, autoAck, feedFollowReadyFromContext(baseCtx))
+		}
 		if err := mcp.ValidateClientDialConfig(target.tcpAddr, target.tlsOpts); err != nil {
 			return errfmt.Newf("feed watch").Wrap(err)
 		}
 
-		logger := logging.GetLoggerFromProfile(proc.Context().Profile)
-		ctx := proc.OperationContext()
-
 		reconnectTimer := time.NewTimer(5 * time.Second)
 		defer reconnectTimer.Stop()
 		for {
-			if err := runSubscriberLoopWithTLS(ctx, logger, target.tcpAddr, target.tlsOpts, root, agentID, personaRef, autoAck); isFatalWatchTLSOrAuthErr(err) {
+			if err := runSubscriberLoopWithTLS(sigCtx, logger, target.tcpAddr, target.tlsOpts, root, agentID, personaRef, autoAck); isFatalWatchTLSOrAuthErr(err) {
 				return errfmt.Newf("feed watch").Wrap(err)
 			}
 
@@ -105,12 +111,35 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 			}
 			reconnectTimer.Reset(5 * time.Second)
 			select {
-			case <-ctx.Done():
+			case <-sigCtx.Done():
 				return nil
 			case <-reconnectTimer.C:
 			}
 		}
 	})(cmd, nil)
+}
+
+func runDaemonlessWatchLoop(ctx context.Context, logger logging.Logger, root, agentID, personaRef string, autoAck bool, onReady func()) error {
+	logging.Fluent(logger).Info("Watching agent feed directly (daemonless mode)").
+		String(agentfeed.JSONFieldAgentID, agentID).
+		Log()
+
+	filter := agentfeed.FollowFilter{
+		SkipInitialBacklog: true,
+		IncludeAcks:        false,
+		OnReady: func() {
+			// Run the initial inbox pass after EOF offset and watcher are armed so no
+			// event written across startup can slip between initial scan and live tail.
+			processFeed(logger, root, agentID, personaRef, autoAck)
+			if onReady != nil {
+				onReady()
+			}
+		},
+	}
+	return agentfeed.FollowEvents(ctx, root, filter, func(_ agentfeed.TailEvent) error {
+		processFeed(logger, root, agentID, personaRef, autoAck)
+		return nil
+	})
 }
 
 func runSubscriberLoop(ctx context.Context, logger logging.Logger, tcpAddr, root, agentID, personaRef string, autoAck bool) {

@@ -79,3 +79,6 @@ help:
 
 run_e: "runFeedWake"
 common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false
