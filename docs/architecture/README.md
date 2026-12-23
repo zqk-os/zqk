@@ -89,6 +89,10 @@ The architecture is built on four core pillars:
 - **[Curated Top-Level CLI Help Surface & Progressive Discovery ADR](./ADR_CURATED_CLI_HELP_SURFACE.md)**: Curates default `zqk --help` to 24 high-signal commands (`<= 25` including `help`) across all four public groups, adds `zqk help --all` full-tree disclosure, and locks the ceiling fail-closed in `cmd/zqk/app/help_surface_test.go` (`F-UX-007`).
 - **[Non-Test `//nolint` Justification Audit & `nolintlint` Gate ADR](./ADR_NOLINT_EXPLANATION_GATE.md)**: Audits all 158 non-compliant non-test `//nolint` directives (31 dead/disabled removed, 127 justified; 157 -> 0 unjustified), enables `nolintlint` (`require-explanation` + `require-specific`) in `.golangci.yml`, and enforces the floor via `pkg/quality/nolint_audit_test.go` (`F-CQ-009`).
 
+## CEF Hardening & Modularization ADRs (Continued)
+
+- **[Enum Domain Consolidation Wave 2F ADR](./ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE2F.md)**: Consolidates 25 infrastructure, security, MCP, telemetry, and scheduler `shared_*` enum micro-packages into leaf package `domain_infra` (`123 -> 99` total, `69 -> 44` `shared_*`, 41 retired tracked), migrates 35 callers and `enum_codegen.go`, and ratchets `domain_consolidation_test.go` (`F-ARCH-005`).
+
 ---
 
 ## Deterministic Testing & Race Verification
