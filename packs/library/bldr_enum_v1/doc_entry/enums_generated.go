@@ -5,7 +5,7 @@ package doc_entry
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_doc_entriesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_doc_entries"
+	domain_governanceenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_governance"
 )
 
 type Group string
@@ -47,16 +47,16 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_doc_entriesenum.Status
+type Status = domain_governanceenum.DocEntryStatus
 
 const (
-	StatusActive     Status = shared_doc_entriesenum.StatusActive
-	StatusArchived   Status = shared_doc_entriesenum.StatusArchived
-	StatusConceptual Status = shared_doc_entriesenum.StatusConceptual
-	StatusDeprecated Status = shared_doc_entriesenum.StatusDeprecated
-	StatusDraft      Status = shared_doc_entriesenum.StatusDraft
-	StatusError      Status = shared_doc_entriesenum.StatusError
-	StatusOriginated Status = shared_doc_entriesenum.StatusOriginated
-	StatusPublished  Status = shared_doc_entriesenum.StatusPublished
-	StatusReview     Status = shared_doc_entriesenum.StatusReview
+	StatusActive     Status = domain_governanceenum.DocEntryStatusActive
+	StatusArchived   Status = domain_governanceenum.DocEntryStatusArchived
+	StatusConceptual Status = domain_governanceenum.DocEntryStatusConceptual
+	StatusDeprecated Status = domain_governanceenum.DocEntryStatusDeprecated
+	StatusDraft      Status = domain_governanceenum.DocEntryStatusDraft
+	StatusError      Status = domain_governanceenum.DocEntryStatusError
+	StatusOriginated Status = domain_governanceenum.DocEntryStatusOriginated
+	StatusPublished  Status = domain_governanceenum.DocEntryStatusPublished
+	StatusReview     Status = domain_governanceenum.DocEntryStatusReview
 )

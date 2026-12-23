@@ -1,0 +1,22 @@
+$schema: "../_schemas/command_spec.schema.json"
+
+name: "version"
+short: "Show ZQK version information"
+description: |
+  Display version information including executable name, build datetime, and git commit.
+
+help:
+  examples:
+    - comment: "Show version (top-level alias)"
+      command: "%s version"
+    - comment: "Show version under utility"
+      command: "%s utility version"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: false

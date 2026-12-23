@@ -1,0 +1,9 @@
+$schema: "../../_schemas/command_spec.schema.json"
+
+name: "disable"
+short: "Bulk disable health check probes matching criteria"
+description: |
+  Disable multiple system health check probes in bulk based on filter criteria,
+  subsystem tags, or specified probe identifiers.
+
+common_flags: false

@@ -38,7 +38,7 @@ func NewPCSCmd() *cobra.Command {
 		AddExample("Get PCS with commit data explicitly enabled", "%s reports pcs --include-commit-data").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewReportsPcsCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemReportsPcsCommandBuilder(), &cobra.Command{
 		Use:  "pcs",
 		Args: cobra.NoArgs,
 		Annotations: map[string]string{

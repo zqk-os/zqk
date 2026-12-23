@@ -32,7 +32,7 @@ func NewQuickCmd() *cobra.Command {
 		AddExample("Overdue milestones", "%s reports quick --preset milestones-overdue").
 		AddExample("Exit non-zero when SLA exceeded", "%s reports quick --preset questions --strict")
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewReportsQuickCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemReportsQuickCommandBuilder(), &cobra.Command{
 		Use:  "quick",
 		Args: cobra.NoArgs,
 		Annotations: map[string]string{

@@ -5,7 +5,7 @@ package agent_onboarding_preparation
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_agent_onboarding_preparationsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_agent_onboarding_preparations"
+	domain_agentenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_agent"
 )
 
 type AgentType string
@@ -55,15 +55,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_agent_onboarding_preparationsenum.Status
+type Status = domain_agentenum.AgentOnboardingPreparationStatus
 
 const (
-	StatusActive     Status = shared_agent_onboarding_preparationsenum.StatusActive
-	StatusArchived   Status = shared_agent_onboarding_preparationsenum.StatusArchived
-	StatusComplete   Status = shared_agent_onboarding_preparationsenum.StatusComplete
-	StatusConceptual Status = shared_agent_onboarding_preparationsenum.StatusConceptual
-	StatusError      Status = shared_agent_onboarding_preparationsenum.StatusError
-	StatusInProgress Status = shared_agent_onboarding_preparationsenum.StatusInProgress
-	StatusOriginated Status = shared_agent_onboarding_preparationsenum.StatusOriginated
-	StatusPending    Status = shared_agent_onboarding_preparationsenum.StatusPending
+	StatusActive     Status = domain_agentenum.AgentOnboardingPreparationStatusActive
+	StatusArchived   Status = domain_agentenum.AgentOnboardingPreparationStatusArchived
+	StatusComplete   Status = domain_agentenum.AgentOnboardingPreparationStatusComplete
+	StatusConceptual Status = domain_agentenum.AgentOnboardingPreparationStatusConceptual
+	StatusError      Status = domain_agentenum.AgentOnboardingPreparationStatusError
+	StatusInProgress Status = domain_agentenum.AgentOnboardingPreparationStatusInProgress
+	StatusOriginated Status = domain_agentenum.AgentOnboardingPreparationStatusOriginated
+	StatusPending    Status = domain_agentenum.AgentOnboardingPreparationStatusPending
 )
