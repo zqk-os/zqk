@@ -125,7 +125,7 @@ func TestCycle237_Verification_CommandExitCode_EdgeCases(t *testing.T) {
 
 	timeoutCtx, cancel := context.WithTimeout(ctx, 1*time.Millisecond)
 	defer cancel()
-	time.Sleep(5 * time.Millisecond)
+	<-timeoutCtx.Done()
 	stepTimeout := map[string]any{
 		objects.FieldKeyCommand: "sleep 10",
 	}

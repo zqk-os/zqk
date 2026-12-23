@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -13,6 +14,7 @@ type Daemon struct {
 	logger  logging.Logger
 	summary map[string]any
 	mu      sync.RWMutex
+	gcTicks atomic.Int64
 }
 
 // NewDaemon creates a new Daemon
@@ -111,6 +113,7 @@ func (d *Daemon) RunBackgroundGC(ctx context.Context, roots []string, maxAge tim
 			logging.Fluent(d.logger).Info("Stopping telemetry background GC loop").Log()
 			return
 		case <-ticker.C:
+			d.gcTicks.Add(1)
 			count, err := CompactOldSegments(roots, maxAge)
 			if err != nil {
 				logging.Fluent(d.logger).Error("Telemetry GC failed", err).Log()

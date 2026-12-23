@@ -6,16 +6,60 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"strings"
+	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/testkit"
 )
+
+type cancelOnOutputWriter struct {
+	mu      sync.Mutex
+	buf     bytes.Buffer
+	trigger string
+	cancel  context.CancelFunc
+}
+
+func (w *cancelOnOutputWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	n, err := w.buf.Write(p)
+	shouldCancel := w.cancel != nil && strings.Contains(w.buf.String(), w.trigger)
+	cancel := w.cancel
+	if shouldCancel {
+		w.cancel = nil
+	}
+	w.mu.Unlock()
+	if shouldCancel && cancel != nil {
+		cancel()
+	}
+	return n, err
+}
+
+func (w *cancelOnOutputWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
+}
+
+func execUIAndCancelOnOutput(t *testing.T, root, trigger string, args ...string) (string, error) {
+	t.Helper()
+	cmd := NewUICmd()
+	if root != "" {
+		cli.SetContext(cmd, cli.ContextForProjectRoot(root))
+	} else {
+		cli.SetContext(cmd, &cli.Context{})
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w := &cancelOnOutputWriter{trigger: trigger, cancel: cancel}
+	cmd.SetArgs(args)
+	err := cmd.ExecuteContext(pkgctx.WithCommandOutputWriter(ctx, w))
+	return w.String(), err
+}
 
 func execUI(t *testing.T, root string, ctx context.Context, args ...string) (string, error) {
 	t.Helper()
@@ -111,12 +155,7 @@ func TestUICmd_Web_ExplicitPortSuccess(t *testing.T) {
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	goroutinelabels.NewGoroutine("test_ui_cancel", "cancel").StartSimple(func() {
-		time.Sleep(50 * time.Millisecond)
-		cancel()
-	})
-	out, err := execUI(t, proj.Root, ctx, "--web", "--port", fmt.Sprintf("%d", port))
+	out, err := execUIAndCancelOnOutput(t, proj.Root, "Visual Studio running at", "--web", "--port", fmt.Sprintf("%d", port))
 	require.NoError(t, err)
 	assert.Contains(t, out, fmt.Sprintf("Visual Studio running at http://127.0.0.1:%d", port))
 }
@@ -129,12 +168,7 @@ func TestUICmd_Web_AutoFallbackSuccess(t *testing.T) {
 	require.NoError(t, err, "bind port 8080")
 	defer l8080.Close()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	goroutinelabels.NewGoroutine("test_ui_fallback_cancel", "cancel").StartSimple(func() {
-		time.Sleep(50 * time.Millisecond)
-		cancel()
-	})
-	out, err := execUI(t, proj.Root, ctx, "--web")
+	out, err := execUIAndCancelOnOutput(t, proj.Root, "Visual Studio running at", "--web")
 	require.NoError(t, err)
 	assert.Contains(t, out, "Port 8080 was in use; automatically selected port 8081")
 }

@@ -86,7 +86,7 @@ func TestOverseerHealthReconciliation_OperationalProof(t *testing.T) {
 // Verifies fail-closed behavior on corrupted wake payloads and isolation of unrecoverable daemons without stalling the autonomous loop.
 func TestMalformedWakeQuarantine_NegativeBoundary(t *testing.T) {
 	ctx := context.Background()
-	breaker := overseer.NewWakeCircuitBreaker(3, 100*time.Millisecond)
+	breaker := overseer.NewWakeCircuitBreaker(3, 50*time.Millisecond)
 	dispatcher := overseer.NewWakeDispatcher(breaker)
 
 	received := make([]overseer.WakePayload, 0)
@@ -129,8 +129,9 @@ func TestMalformedWakeQuarantine_NegativeBoundary(t *testing.T) {
 	assert.ErrorIs(t, errTripped, overseer.ErrCircuitBreakerTripped)
 
 	// 5. Cooldown resets breaker
-	time.Sleep(120 * time.Millisecond)
-	assert.False(t, breaker.IsTripped())
+	require.Eventually(t, func() bool {
+		return !breaker.IsTripped()
+	}, 2*time.Second, 5*time.Millisecond, "expected circuit breaker to reset after cooldown")
 	errRecovered := dispatcher.Dispatch(ctx, validWake)
 	require.NoError(t, errRecovered)
 }

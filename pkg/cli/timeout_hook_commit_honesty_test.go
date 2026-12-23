@@ -13,21 +13,24 @@ func TestExecuteCommandWithTimeout_ActiveAtomicCommit_CompletesWithExitZero(t *t
 	hook := NewTimeoutHook()
 	hook.SetEnabled(true)
 
+	enteredGrace := make(chan struct{})
+	hook.onCommitGraceWait = func() { close(enteredGrace) }
+
 	ctx := pkgctx.NewSystemContext()
-	timeoutCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	timeoutCtx, cancel := context.WithTimeout(ctx, 80*time.Millisecond)
 	defer cancel()
 
 	commitCompleted := false
 	timedOut, exitCode, err := hook.executeCommandWithTimeout(
 		timeoutCtx,
-		50*time.Millisecond,
+		80*time.Millisecond,
 		"object_ref_add",
 		"zqk object ref add",
 		func() error {
 			endCommit := process.BeginAtomicCommit()
 			defer endCommit()
 			// Exceed the command deadline while the durable commit is in flight.
-			time.Sleep(120 * time.Millisecond)
+			<-enteredGrace
 			commitCompleted = true
 			process.MarkCommandCommitted()
 			return nil
@@ -52,21 +55,24 @@ func TestExecuteCommandWithTimeout_PostPrintCleanupAfterCommit_CompletesWithExit
 	hook := NewTimeoutHook()
 	hook.SetEnabled(true)
 
+	enteredGrace := make(chan struct{})
+	hook.onCommitGraceWait = func() { close(enteredGrace) }
+
 	ctx := pkgctx.NewSystemContext()
-	timeoutCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	timeoutCtx, cancel := context.WithTimeout(ctx, 80*time.Millisecond)
 	defer cancel()
 
 	cleanupFinished := false
 	timedOut, exitCode, err := hook.executeCommandWithTimeout(
 		timeoutCtx,
-		50*time.Millisecond,
+		80*time.Millisecond,
 		"object_ref_add",
 		"zqk object ref add",
 		func() error {
 			// Simulate commit + printing "✓ Successfully added reference(s)"
 			process.MarkCommandCommitted()
 			// Simulate post-print cleanup/processor close/PersistentPostRunE exceeding deadline.
-			time.Sleep(120 * time.Millisecond)
+			<-enteredGrace
 			cleanupFinished = true
 			return nil
 		},

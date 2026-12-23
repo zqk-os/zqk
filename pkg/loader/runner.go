@@ -25,6 +25,7 @@ type Runner struct {
 
 	loaded   atomic.Bool
 	loading  atomic.Bool
+	waiters  atomic.Int32          // active goroutines waiting in waitForCompletion
 	loadDone atomic.Value          // chan struct{}, closed when load completes (never store nil)
 	lastErr  atomic.Pointer[error] // non-nil only when load failed
 }
@@ -75,10 +76,16 @@ func (r *Runner) Load(ctx context.Context) error {
 	if !r.loading.CompareAndSwap(false, true) {
 		return r.Load(ctx)
 	}
+	if r.loaded.Load() {
+		r.loading.Store(false)
+		return nil
+	}
 	return r.runLoad(ctx)
 }
 
 func (r *Runner) waitForCompletion(ctx context.Context) error {
+	r.waiters.Add(1)
+	defer r.waiters.Add(-1)
 	cfg := r.cfg
 	var ch chan struct{}
 	deadline := time.Now().Add(cfg.PublishChannel)

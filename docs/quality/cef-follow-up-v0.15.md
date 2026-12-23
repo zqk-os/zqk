@@ -17,9 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 113 |
+| Applied | 114 |
 | Still open | 0 |
-| Intentionally deferred | 1 |
+| Intentionally deferred | 0 |
 | Total | 114 |
 
 ## Inventory
@@ -186,7 +186,7 @@ Dispositions:
 | F-TST-008 | Replace error-conditioned test skips with failures | Applied | Waves 1–5 landed: `ADR_FAIL_CLOSED_TEST_SKIPS_WAVE1.md` (33), `WAVE2.md` (39/51 across 6 pkgs), `WAVE3.md` (43/53 across 6 pkgs), `WAVE4.md` (17/64 across 7 core pkgs), and `ADR_FAIL_CLOSED_TEST_SKIPS_WAVE5.md` (113 -> 0 error-conditioned / 89 net across 41 remaining pkgs & 71 files, `error_skip_guard_wave5_test.go`); all repo-wide AST skip guards enforce 0 error-conditioned skips. |
 | F-TST-009 | Enforce coverage thresholds and test error checks | Applied | The coverage rollup in `.github/workflows/ci.yml` passes `-fail-below-threshold` with threshold 85. `.golangci.yml` no longer excludes `_test.go` from errcheck, and unchecked errors in test files are checked or explicitly handled. The `_test.go` exclusion for gosec remains because gosec reports credential fixtures and permission checks in tests; this recommendation asks for errcheck on test files. |
 | F-TST-010 | Remove tests for unused community code | Applied | Removed 87 unused prototype-only `*_test.go` files from `pkg/community` (144 -> 58 test files), preserving all 9 live production/guard unit test suites (including `TestCoverageRollup_AtomicWriteAndConstantTimeVerify` folded into `coverage_rollup_test.go` and the new `surface_inventory_test.go`) plus all 49 repository, release, docs, onboarding, and smoke invariant test files (including `model_federation_test.go`). Documented in `docs/architecture/ADR_COMMUNITY_PACKAGE_PRUNING_AND_QUARANTINE.md`. |
-| F-TST-011 | Replace sleep-based test synchronization | Intentionally deferred | Waves 1–5 landed: `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE1.md` (`151 -> 12`), `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE2.md` (`122 -> 13`), `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE3.md` (`153 -> 1`), `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE4.md` (`78 -> 6`), and `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE5.md` (`59 -> 0` in `cmd/zqk/system` & `cmd/zqk/scheduler`, `sleep_budget_wave5_test.go`); Waves 6–8 remain. |
+| F-TST-011 | Replace sleep-based test synchronization | Applied | All 8 waves landed: `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE1.md` (`151->12`), `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE2.md` (`122->13`), `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE3.md` (`153->1`), `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE4.md` (`78->6`), `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE5.md` (`59->0`), `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE6.md` (`66->2`), `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE7.md` (`62->0`), and `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE8.md` (`109->0`, 56 pkgs, `sleep_budget_wave8_test.go`). |
 
 ## Inventory: F-UX
 

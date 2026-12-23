@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestFSEventsEngine_PredictIntent(t *testing.T) {
@@ -116,8 +118,10 @@ func TestFSEventsEngine_StartStop(t *testing.T) {
 		t.Fatalf("Publish failed: %v", err)
 	}
 
-	// Give it a tiny bit of time to process
-	time.Sleep(50 * time.Millisecond)
+	// Wait deterministically until the background loop consumes and processes the published event.
+	require.Eventually(t, func() bool {
+		return engine.processedEvents.Load() >= 1
+	}, 2*time.Second, 5*time.Millisecond, "expected FSEventsEngine to process published event")
 
 	if err := engine.Stop(); err != nil {
 		t.Fatalf("Stop failed: %v", err)

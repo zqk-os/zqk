@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/traversal"
 )
 
@@ -93,7 +94,10 @@ func TestQueryStream_ConsumerLagBackpressureThenRecover(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	time.Sleep(40 * time.Millisecond)
+	// Wait deterministically for producer backpressure to saturate the bounded buffer.
+	testkit.Eventually(t, 2*time.Second, time.Millisecond, func() bool {
+		return len(stream) == bufferCap
+	})
 
 	// Buffer must remain bounded while we lag.
 	require.LessOrEqual(t, len(stream), bufferCap)

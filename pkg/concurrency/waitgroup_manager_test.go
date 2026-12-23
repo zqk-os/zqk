@@ -84,8 +84,11 @@ func TestWaitGroupManager(t *testing.T) {
 		cleanMgr.CreateGroup("grp-stale", "stale-op")
 		assert.Equal(t, 1, cleanMgr.GroupCount())
 
-		// Intentional timing: age group past 1ms staleness threshold before cleanup.
-		time.Sleep(2 * time.Millisecond)
+		// Backdate LastAccess past staleness threshold deterministically.
+		cleanMgr.mu.Lock()
+		cleanMgr.wgs["grp-stale"].LastAccess = time.Now().Add(-5 * time.Millisecond)
+		cleanMgr.mu.Unlock()
+
 		cleaned := cleanMgr.CleanupStaleGroups(1 * time.Millisecond)
 		assert.Equal(t, 1, cleaned)
 		assert.Equal(t, 0, cleanMgr.GroupCount())

@@ -4,7 +4,6 @@ import (
 	"io"
 	"runtime"
 	"testing"
-	"time"
 )
 
 func TestBufferedWriter_SharedFlusherDoesNotSpawnPerWriter(t *testing.T) {
@@ -18,7 +17,7 @@ func TestBufferedWriter_SharedFlusherDoesNotSpawnPerWriter(t *testing.T) {
 			_ = w.Close()
 		}
 	})
-	time.Sleep(30 * time.Millisecond)
+	runtime.Gosched()
 	delta := runtime.NumGoroutine() - before
 	// Shared flusher is one goroutine (already started after the first writer).
 	// Allow a little harness noise; 32 per-writer tickers would be ~+32.

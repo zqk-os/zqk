@@ -754,11 +754,13 @@ func TestCycle208_SupervisorAdapter_RunAtLoad(t *testing.T) {
 	err := sup.Install(ctx, spec)
 	require.NoError(t, err)
 
-	// Wait briefly for RunAtLoad goroutine to execute
-	time.Sleep(100 * time.Millisecond)
-
-	st, err := sup.Status(ctx, spec.ID)
-	require.NoError(t, err)
+	// Wait deterministically for RunAtLoad goroutine to start the service.
+	var st ServiceStatus
+	require.Eventually(t, func() bool {
+		var statusErr error
+		st, statusErr = sup.Status(ctx, spec.ID)
+		return statusErr == nil && st.State == StateRunning
+	}, 2*time.Second, 10*time.Millisecond)
 	assert.Equal(t, StateRunning, st.State)
 
 	err = sup.Uninstall(ctx, spec.ID)

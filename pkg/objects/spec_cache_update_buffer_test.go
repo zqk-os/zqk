@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -47,8 +48,15 @@ func TestSpecCacheUpdateBuffer_Batching(t *testing.T) {
 		buffer.Enqueue(update)
 	}
 
-	// Wait for batches to be processed (should get at least 2 batches of 10, plus remainder)
-	time.Sleep(200 * time.Millisecond)
+	// Wait deterministically for all batches to be processed
+	require.Eventually(t, func() bool {
+		for _, key := range keys {
+			if _, ok := shard.cache.Load(key); !ok {
+				return false
+			}
+		}
+		return true
+	}, 2*time.Second, 5*time.Millisecond, "timed out waiting for batched cache updates")
 
 	// Verify all updates were applied by checking the cache
 	for i, key := range keys {
@@ -95,8 +103,15 @@ func TestSpecCacheUpdateBuffer_TimeBasedFlush(t *testing.T) {
 		buffer.Enqueue(update)
 	}
 
-	// Wait for time-based flush
-	time.Sleep(flushInterval * 2)
+	// Wait deterministically for time-based flush
+	require.Eventually(t, func() bool {
+		for _, key := range keys {
+			if _, ok := shard.cache.Load(key); !ok {
+				return false
+			}
+		}
+		return true
+	}, 2*time.Second, 5*time.Millisecond, "timed out waiting for interval-based cache flush")
 
 	// Verify all updates were applied (proves time-based flush worked)
 	for i, key := range keys {
@@ -152,8 +167,17 @@ func TestSpecCacheUpdateBuffer_HighContention(t *testing.T) {
 	wg.Wait()
 	enqueueDuration := time.Since(startTime)
 
-	// Wait for all batches to be processed
-	time.Sleep(500 * time.Millisecond)
+	// Wait deterministically for all batches to be processed
+	require.Eventually(t, func() bool {
+		for i := 0; i < numGoroutines; i++ {
+			for j := 0; j < updatesPerGoroutine; j++ {
+				if _, ok := shard.cache.Load(fmt.Sprintf("test-key-%d-%d", i, j)); !ok {
+					return false
+				}
+			}
+		}
+		return true
+	}, 5*time.Second, 10*time.Millisecond, "timed out waiting for high-contention cache updates")
 
 	totalUpdates := int64(numGoroutines * updatesPerGoroutine)
 	if atomic.LoadInt64(&updatesEnqueued) != totalUpdates {
@@ -219,8 +243,25 @@ func TestSpecCacheUpdateBuffer_ShardGrouping(t *testing.T) {
 		buffer.Enqueue(update)
 	}
 
-	// Wait for batches to be processed
-	time.Sleep(100 * time.Millisecond)
+	// Wait deterministically for all shard batches to be processed
+	require.Eventually(t, func() bool {
+		for i := 0; i < numUpdates; i++ {
+			key := fmt.Sprintf("test-key-%d", i)
+			var shard *specShard
+			switch i % 3 {
+			case 0:
+				shard = shard1
+			case 1:
+				shard = shard2
+			case 2:
+				shard = shard3
+			}
+			if _, ok := shard.cache.Load(key); !ok {
+				return false
+			}
+		}
+		return true
+	}, 2*time.Second, 5*time.Millisecond, "timed out waiting for shard-grouped cache updates")
 
 	// Verify all updates were applied to correct shards
 	for i := 0; i < numUpdates; i++ {
@@ -303,8 +344,12 @@ func TestSpecCacheUpdateBuffer_ConcurrentEnqueue(t *testing.T) {
 		t.Errorf("Expected %d updates enqueued, got %d", expectedUpdates, atomic.LoadInt64(&updatesEnqueued))
 	}
 
-	// Wait for batches to be processed
-	time.Sleep(200 * time.Millisecond)
+	// Drain worker deterministically and confirm cache reflects enqueued updates
+	buffer.Stop()
+	require.Eventually(t, func() bool {
+		val, ok := shard.cache.Load("test-key")
+		return ok && val == "test-value"
+	}, time.Second, 5*time.Millisecond, "expected test-key in shard cache after Stop()")
 }
 
 // TestSpecCacheUpdateBuffer_IntegrationWithSpecLoader tests integration with actual spec loading
@@ -376,8 +421,18 @@ fields:
 		t.Errorf("Expected %d loads completed, got %d", expectedLoads, atomic.LoadInt64(&loadsCompleted))
 	}
 
-	// Wait for all cache updates to be applied by the write-behind buffer
-	time.Sleep(200 * time.Millisecond)
+	// Wait deterministically for write-behind cache updates to be visible
+	require.Eventually(t, func() bool {
+		for i := 0; i < numSpecs; i++ {
+			specFile := fmt.Sprintf("spec%d.yaml", i)
+			spec1, err1 := loader.LoadSpecWithInheritance(specFile)
+			spec2, err2 := loader.LoadSpecWithInheritance(specFile)
+			if err1 != nil || err2 != nil || spec1 != spec2 {
+				return false
+			}
+		}
+		return true
+	}, 3*time.Second, 10*time.Millisecond, "timed out waiting for write-behind spec cache updates")
 
 	// Verify specs are cached (second load should be faster and return same pointer)
 	for i := 0; i < numSpecs; i++ {

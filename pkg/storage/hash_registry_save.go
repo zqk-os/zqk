@@ -137,6 +137,8 @@ func (hr *HashRegistry) startSaveWorker() {
 				lastWorkTime = time.Now()
 				hr.processBatch(batch)
 				batch = batch[:0]
+			} else {
+				hr.emptyBatchTimerFires.Add(1)
 			}
 
 		case <-idleTimer.C:

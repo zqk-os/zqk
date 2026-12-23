@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"io"
+	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/swarm"
 )
 
@@ -97,7 +100,7 @@ func TestInMemoryTaskQueue_ConcurrencyStress(t *testing.T) {
 		// Start consumers
 		for i := 0; i < numConsumers; i++ {
 			wg.Add(1)
-			go func() {
+			goroutinelabels.NewGoroutine("swarm_queue_consumer", "dequeue tasks in concurrent close test").StartSimple(func() {
 				defer wg.Done()
 				for {
 					_, err := q.Dequeue(ctx)
@@ -106,13 +109,16 @@ func TestInMemoryTaskQueue_ConcurrencyStress(t *testing.T) {
 						return
 					}
 				}
-			}()
+			})
 		}
 
 		// Start publishers
+		var enqueued atomic.Int32
+		activeEnough := make(chan struct{})
+		var closeActiveOnce sync.Once
 		for i := 0; i < numPublishers; i++ {
 			wg.Add(1)
-			go func() {
+			goroutinelabels.NewGoroutine("swarm_queue_publisher", "enqueue tasks in concurrent close test").StartSimple(func() {
 				defer wg.Done()
 				taskID := "task"
 				for {
@@ -121,24 +127,31 @@ func TestInMemoryTaskQueue_ConcurrencyStress(t *testing.T) {
 						// Expected eventually when queue is closed
 						return
 					}
-					time.Sleep(time.Microsecond)
+					if enqueued.Add(1) >= int32(numPublishers*2) {
+						closeActiveOnce.Do(func() { close(activeEnough) })
+					}
+					runtime.Gosched()
 				}
-			}()
+			})
 		}
 
-		// Wait a tiny bit then close
-		time.Sleep(5 * time.Millisecond)
+		// Wait deterministically until publishers have actively enqueued before closing concurrently.
+		select {
+		case <-activeEnough:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for publishers to enqueue before close")
+		}
 
 		// Double Close test concurrently
 		wg.Add(2)
-		go func() {
+		goroutinelabels.NewGoroutine("swarm_queue_close_1", "close queue concurrently").StartSimple(func() {
 			defer wg.Done()
 			q.Close()
-		}()
-		go func() {
+		})
+		goroutinelabels.NewGoroutine("swarm_queue_close_2", "close queue concurrently").StartSimple(func() {
 			defer wg.Done()
 			q.Close()
-		}()
+		})
 
 		wg.Wait()
 	}

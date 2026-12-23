@@ -3,6 +3,7 @@ package object
 // BLI-177483 inventory: SetupTestEnvironment → testkit.RunStandardTeardown (TempProjectTeardown) in test_helpers.go.
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
 	"gopkg.in/yaml.v3"
@@ -240,13 +242,14 @@ func TestBulkCreateWithRelaxed(t *testing.T) {
 
 	// Verify first/second objects by polling `zqk object get` via CLI.
 	// This avoids in-process CAS snapshot/caching artifacts across subprocesses.
-	deadline := time.Now().Add(45 * time.Second)
+	pollCtx, pollCancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer pollCancel()
 	var obj1 map[string]any
 	var obj2 map[string]any
 	var getErr1 error
 	var getErr2 error
 
-	for time.Now().Before(deadline) {
+	pollErr := testkit.EventuallyWithContext(pollCtx, 250*time.Millisecond, func(context.Context) (bool, error) {
 		// Try first object
 		{
 			getCmd := execwrap.Command(cliBinary, "object", "get", testID1, "--format", objectFormatYAML)
@@ -254,8 +257,9 @@ func TestBulkCreateWithRelaxed(t *testing.T) {
 			out, err := getCmd.CombinedOutput()
 			if err == nil {
 				parsed := stripCLIOutputForParse(out)
-				_ = yaml.Unmarshal(parsed, &obj1)
-				if tTitle, ok := obj1[objects.FieldKeyTitle].(string); ok && tTitle == "Object with forward reference" {
+				if unmarshalErr := yaml.Unmarshal(parsed, &obj1); unmarshalErr != nil {
+					getErr1 = unmarshalErr
+				} else if tTitle, ok := obj1[objects.FieldKeyTitle].(string); ok && tTitle == "Object with forward reference" {
 					getErr1 = nil
 				} else {
 					getErr1 = fmt.Errorf("unexpected title for %s: %v", testID1, obj1[objects.FieldKeyTitle])
@@ -272,8 +276,9 @@ func TestBulkCreateWithRelaxed(t *testing.T) {
 			out, err := getCmd.CombinedOutput()
 			if err == nil {
 				parsed := stripCLIOutputForParse(out)
-				_ = yaml.Unmarshal(parsed, &obj2)
-				if tTitle, ok := obj2[objects.FieldKeyTitle].(string); ok && tTitle == "Referenced object" {
+				if unmarshalErr := yaml.Unmarshal(parsed, &obj2); unmarshalErr != nil {
+					getErr2 = unmarshalErr
+				} else if tTitle, ok := obj2[objects.FieldKeyTitle].(string); ok && tTitle == "Referenced object" {
 					getErr2 = nil
 				} else {
 					getErr2 = fmt.Errorf("unexpected title for %s: %v", testID2, obj2[objects.FieldKeyTitle])
@@ -283,10 +288,10 @@ func TestBulkCreateWithRelaxed(t *testing.T) {
 			}
 		}
 
-		if getErr1 == nil && getErr2 == nil {
-			break
-		}
-		time.Sleep(250 * time.Millisecond)
+		return getErr1 == nil && getErr2 == nil, nil
+	})
+	if pollErr != nil {
+		t.Logf("polling bulk created objects exited with: %v", pollErr)
 	}
 
 	if getErr1 != nil {

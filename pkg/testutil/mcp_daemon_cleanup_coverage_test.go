@@ -1,6 +1,7 @@
 package testutil
 
 import (
+	"bufio"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -58,15 +59,23 @@ func TestRegisterMCPDaemonCleanup_And_EdgeCases(t *testing.T) {
 		t.Fatal("expected false for self pid")
 	}
 
-	// Escalation path: spawn a subprocess that traps SIGTERM and stays alive until SIGKILL.
-	cmd := testkit.ManagedCommand(t, t.Context(), "sh", "-c", `trap '' TERM; while :; do :; done`)
+	// Escalation path: spawn a subprocess that traps SIGTERM and signals readiness before looping.
+	cmd := testkit.ManagedCommand(t, t.Context(), "sh", "-c", `trap '' TERM; echo READY; while :; do :; done`)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("failed to create stdout pipe: %v", err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("failed to start SIGTERM-ignoring helper: %v", err)
 	}
-	// Give shell a brief moment to install the TERM trap
-	time.Sleep(100 * time.Millisecond)
+	readyLine, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil || readyLine != "READY\n" {
+		t.Fatalf("helper failed to signal TERM trap readiness: line=%q err=%v", readyLine, err)
+	}
 	if !TerminateProcessAndWait(t, cmd.Process.Pid, 80*time.Millisecond) {
 		t.Fatalf("expected TerminateProcessAndWait to kill PID %d via SIGKILL escalation", cmd.Process.Pid)
 	}
-	_ = cmd.Wait()
+	if waitErr := cmd.Wait(); waitErr == nil {
+		t.Log("helper exited cleanly")
+	}
 }
