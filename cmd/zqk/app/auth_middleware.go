@@ -13,9 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
-	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
-	"github.com/zqk-os/zqk/pkg/stampmemo"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/when"
@@ -206,16 +204,10 @@ func resolveSecurityContextWithForeignCredFallback(projectRoot, resolvedAccountI
 	return sysCtx, nil
 }
 
-type sessionAccountHit struct {
-	sessionID string
-	accountID string
-}
-
-// sessionAccounts is keyed by project root (one live token per project).
-// Session ids live in the value, not the key — an unbounded ZS-/ZQK-* stream
-// would leak in a long-lived MCP daemon. See pkg/stampmemo.
-var sessionAccounts stampmemo.Table[sessionAccountHit]
-
+// resolveSessionAccountID reads the stored session on every call. Session
+// status and idle expiry can change without changing the persisted session
+// state file, so a cached account would let a completed or idle-expired
+// session continue to authenticate.
 func resolveSessionAccountID(ctx context.Context, cmd *cobra.Command, projectRoot, token string) (string, error) {
 	sessionID := token
 	var explicitPersona string
@@ -223,28 +215,16 @@ func resolveSessionAccountID(ctx context.Context, cmd *cobra.Command, projectRoo
 		explicitPersona = sessionID[idx:]
 		sessionID = sessionID[:idx]
 	}
-	stamp := stampmemo.OfAll(
-		paths.SessionStatePath(projectRoot),
-		authcred.ResolveCredentialPath(projectRoot),
-	)
-	load := func() (sessionAccountHit, error) {
-		accID, err := readSessionAccountID(ctx, cmd, projectRoot, sessionID)
-		if err != nil {
-			return sessionAccountHit{}, err
-		}
-		return sessionAccountHit{sessionID: sessionID, accountID: accID}, nil
-	}
-	hit, err := sessionAccounts.Load(projectRoot, stamp, load)
-	if err == nil && hit.sessionID != sessionID {
-		sessionAccounts.Delete(projectRoot)
-		hit, err = sessionAccounts.Load(projectRoot, stamp, load)
-	}
+	accID, err := readSessionAccountID(ctx, cmd, projectRoot, sessionID)
 	if err != nil {
 		return "", err
 	}
-	return hit.accountID + explicitPersona, nil
+	return accID + explicitPersona, nil
 }
 
+// readSessionAccountID rejects unknown sessions and sessions that are revoked,
+// completed, archived, or expired, using the same rules as
+// authcred.VerifyPresentedCredential.
 func readSessionAccountID(ctx context.Context, cmd *cobra.Command, projectRoot, sessionID string) (string, error) {
 	sp, err := cli.GetObjectStorageForCommand(cmd, projectRoot)
 	if err != nil || sp == nil {
@@ -258,10 +238,14 @@ func readSessionAccountID(ctx context.Context, cmd *cobra.Command, projectRoot, 
 		}
 		return "", errfmt.Errorf("unauthorized: session %s not found: %w", sessionID, readErr)
 	}
-	if accID, exists := sessionObj[objects.FieldKeyAccountID].(string); exists && accID != "" {
-		return accID, nil
+	accID, err := cli.ValidateStoredSessionObject(projectRoot, sessionObj)
+	if err != nil {
+		if strings.Contains(err.Error(), "has no account_id") {
+			return "", errfmt.Errorf("unauthorized: session %s has no account_id", sessionID)
+		}
+		return "", err
 	}
-	return "", errfmt.Errorf("unauthorized: session %s has no account_id", sessionID)
+	return accID, nil
 }
 
 func resolveSecurityContext(projectRoot string, rawAccountID string) (*pkgctx.SecurityContext, error) {
@@ -308,14 +292,14 @@ func resolveSecurityContext(projectRoot string, rawAccountID string) (*pkgctx.Se
 	roles := acc.Roles
 	boundPersona := firstNonEmpty(explicitPersona, acc.PersonaRef, acc.Persona, firstNonEmpty(acc.PersonaRefs...))
 
-	if len(roles) == 0 || boundPersona == "" {
+	// Role permissions + aliases come from role objects (SeatDirectory), not a code table.
+	permissions := authcred.PermissionsForAssignedRoles(authcred.NewDiskSeatDirectory(projectRoot), roles)
+
+	if len(roles) == 0 || (boundPersona == "" && !personaLessAgentSeatAllowed(roles, permissions, acc.Permissions)) {
 		return nil, errfmt.Errorf("unauthorized: account %s is not RBAC-ready (need roles + persona_ref; CRI-ACCOUNT-RBAC-READY)", accountID)
 	}
 
 	activeVocabularySchemes := authcred.VocabularySchemesForPersona(projectRoot, boundPersona)
-
-	// Role permissions + aliases come from role objects (SeatDirectory), not a code table.
-	permissions := authcred.PermissionsForAssignedRoles(authcred.NewDiskSeatDirectory(projectRoot), roles)
 
 	return &pkgctx.SecurityContext{
 		AccountID:               accountID,
@@ -325,6 +309,37 @@ func resolveSecurityContext(projectRoot string, rawAccountID string) (*pkgctx.Se
 		PersonaID:               boundPersona,
 		ActiveVocabularySchemes: activeVocabularySchemes,
 	}, nil
+}
+
+// agentSeatRoleID is the scoped non-admin role that `zqk system agent-onboard --seats`
+// assigns to per-seat accounts. Those accounts carry roles but no persona_ref.
+const agentSeatRoleID = "ROL-AGENT-SEAT"
+
+// personaLessAgentSeatAllowed reports whether a persona-less account may authenticate
+// as an onboarded agent seat. Only accounts whose assigned roles include the seat role
+// qualify, and only while neither their roles nor their effective permissions grant
+// administrative authority. Permissions still come from the assigned roles.
+func personaLessAgentSeatAllowed(roles, rolePermissions, accountPermissions []string) bool {
+	seatRole := false
+	for _, role := range roles {
+		switch strings.ToLower(strings.TrimSpace(role)) {
+		case "admin", "rol-admin", "system":
+			return false
+		}
+		if strings.EqualFold(strings.TrimSpace(role), agentSeatRoleID) {
+			seatRole = true
+		}
+	}
+	if !seatRole {
+		return false
+	}
+	for _, perm := range append(append([]string{}, rolePermissions...), accountPermissions...) {
+		switch strings.ToLower(strings.TrimSpace(perm)) {
+		case "*", "write:*", "delete:*", "admin", "admin:*":
+			return false
+		}
+	}
+	return true
 }
 
 func firstNonEmpty(vals ...string) string {

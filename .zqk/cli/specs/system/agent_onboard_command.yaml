@@ -8,6 +8,10 @@ description: >
   prime regenerable vendor directives (+ .zqk/agent_packs) → write
   .zqk/agent-runtime/agent_workspace_sync.json → smoke. Does not expand studio ontology
   into the community seed.
+  With --apply, built-in spec synchronization can change tracked files under
+  .zqk/cli/specs/, .zqk/specs/, and .zqk/process/prompt_templates/.
+  A dry run reports how many built-in spec files apply would update.
+  Use --skip-specs-sync to leave those built-in files unchanged.
 
 args:
   type: "no_args"
@@ -28,11 +32,15 @@ flags:
   - name: "skip-seat"
     type: "bool"
     default: false
-    description: "Skip default seating seed"
+    description: "Skip default seating seed. Per-seat accounts from --seats are still provisioned"
   - name: "skip-prime"
     type: "bool"
     default: false
     description: "Skip writing vendor directive files"
+  - name: "skip-specs-sync"
+    type: "bool"
+    default: false
+    description: "Skip built-in spec synchronization and built-in policy, prompt template, and scheduler job backfill, so apply leaves tracked built-in files unchanged"
   - name: "all-vendors"
     type: "bool"
     default: false

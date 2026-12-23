@@ -39,19 +39,20 @@ type BuiltinSyncFunc func(projectRoot string, dryRun bool) (*BuiltinSyncResult, 
 
 // Options configures a Vector A/B onboard run.
 type Options struct {
-	ProjectRoot  string
-	Logger       logging.Logger
-	Seat         SeatFunc
-	SyncBuiltins BuiltinSyncFunc
-	DryRun       bool
-	DetectOnly   bool
-	SkipSeat     bool
-	SkipPrime    bool
-	AllVendors   bool
-	Headless     bool                  // force Vector B: prime AGENTS.md only (unless AllVendors)
-	Force        bool                  // overwrite existing vendor directive files
-	VendorFilter map[VendorID]struct{} // nil = no filter
-	SessionOK    bool                  // soft auth signal from caller
+	ProjectRoot   string
+	Logger        logging.Logger
+	Seat          SeatFunc
+	SyncBuiltins  BuiltinSyncFunc
+	DryRun        bool
+	DetectOnly    bool
+	SkipSeat      bool
+	SkipPrime     bool
+	SkipSpecsSync bool
+	AllVendors    bool
+	Headless      bool                  // force Vector B: prime AGENTS.md only (unless AllVendors)
+	Force         bool                  // overwrite existing vendor directive files
+	VendorFilter  map[VendorID]struct{} // nil = no filter
+	SessionOK     bool                  // soft auth signal from caller
 }
 
 // StageResult is one fail-closed stage outcome.
@@ -152,18 +153,27 @@ func Run(opts Options) (*Result, error) {
 	processInfo, processStatErr := fileutil.Stat(processDir)
 	hasSpecsDir := specsStatErr == nil && specsInfo.IsDir()
 	hasProcessDir := processStatErr == nil && processInfo.IsDir()
-	if hasSpecsDir || hasProcessDir {
+	if opts.SkipSpecsSync {
+		res.Stages[StageSpecsSync] = StageResult{
+			Status: StageSkipped,
+			Detail: map[string]any{
+				"reason": "--skip-specs-sync was set; built-in spec files and built-in policy, prompt template, and scheduler job backfill were left unchanged",
+				"flag":   "--skip-specs-sync",
+			},
+		}
+	} else if hasSpecsDir || hasProcessDir {
 		specSyncRes, specErr := bootstrap.SyncBuiltinSpecs(root, bootstrap.SyncSpecsOptions{DryRun: opts.DryRun})
 		if specErr != nil {
 			res.Warnings = append(res.Warnings, "failed to sync built-in specs: "+specErr.Error())
 		} else {
 			res.SpecsSync = specSyncRes
+			res.Stages[StageSpecsSync] = specsSyncStage(specSyncRes, opts.DryRun)
 		}
 	}
 
 	// Automatically backfill missing built-in policies, prompt templates, and stale
 	// built-in scheduler jobs on upgraded projects using the exact same logic as `zqk sync all` (#1486).
-	if opts.SyncBuiltins != nil {
+	if opts.SyncBuiltins != nil && !opts.SkipSpecsSync {
 		builtinsRes, builtinsErr := opts.SyncBuiltins(root, opts.DryRun)
 		if builtinsErr != nil {
 			res.Warnings = append(res.Warnings, "failed to sync built-in kernel objects: "+builtinsErr.Error())
