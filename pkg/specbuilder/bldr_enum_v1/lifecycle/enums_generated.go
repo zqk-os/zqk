@@ -5,7 +5,7 @@ package lifecycle
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_lifecyclesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_lifecycles"
+	domain_governanceenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_governance"
 )
 
 type Plane = base_objectenum.Plane
@@ -33,15 +33,15 @@ const (
 	SourceTypeInternal SourceType = "internal"
 )
 
-type Status = shared_lifecyclesenum.Status
+type Status = domain_governanceenum.LifecycleStatus
 
 const (
-	StatusApproved    Status = shared_lifecyclesenum.StatusApproved
-	StatusArchived    Status = shared_lifecyclesenum.StatusArchived
-	StatusConceptual  Status = shared_lifecyclesenum.StatusConceptual
-	StatusError       Status = shared_lifecyclesenum.StatusError
-	StatusImplemented Status = shared_lifecyclesenum.StatusImplemented
-	StatusInProgress  Status = shared_lifecyclesenum.StatusInProgress
-	StatusOriginated  Status = shared_lifecyclesenum.StatusOriginated
-	StatusProposed    Status = shared_lifecyclesenum.StatusProposed
+	StatusApproved    Status = domain_governanceenum.LifecycleStatusApproved
+	StatusArchived    Status = domain_governanceenum.LifecycleStatusArchived
+	StatusConceptual  Status = domain_governanceenum.LifecycleStatusConceptual
+	StatusError       Status = domain_governanceenum.LifecycleStatusError
+	StatusImplemented Status = domain_governanceenum.LifecycleStatusImplemented
+	StatusInProgress  Status = domain_governanceenum.LifecycleStatusInProgress
+	StatusOriginated  Status = domain_governanceenum.LifecycleStatusOriginated
+	StatusProposed    Status = domain_governanceenum.LifecycleStatusProposed
 )

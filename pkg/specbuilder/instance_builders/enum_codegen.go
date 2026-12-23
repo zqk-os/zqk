@@ -67,14 +67,27 @@ func consolidatedSharedStatusOwner(outputDir, pkgSegment string) (domainEnumOwne
 	}
 	kernelPkg := enumModuleBasePath + "/domain_kernel"
 	platformPkg := enumModuleBasePath + "/domain_platform"
+	governancePkg := enumModuleBasePath + "/domain_governance"
 	owners := map[string]domainEnumOwner{
-		"shared_accounts":       {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "AccountStatus", ConstPrefix: "AccountStatus"},
-		"shared_qa_success":     {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "QASuccessStatus", ConstPrefix: "QASuccessStatus"},
-		"shared_zqk_sessions":   {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "ZqkSessionStatus", ConstPrefix: "SessionStatus"},
-		"shared_audit":          {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "AuditStatus", ConstPrefix: "AuditStatus"},
-		"shared_policies":       {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "PolicyStatus", ConstPrefix: "PolicyStatus"},
-		"shared_rules":          {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "RuleStatus", ConstPrefix: "RuleStatus"},
-		"shared_scheduler_jobs": {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "SchedulerJobStatus", ConstPrefix: "SchedulerJobStatus"},
+		"shared_accounts":                {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "AccountStatus", ConstPrefix: "AccountStatus"},
+		"shared_qa_success":              {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "QASuccessStatus", ConstPrefix: "QASuccessStatus"},
+		"shared_zqk_sessions":            {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "ZqkSessionStatus", ConstPrefix: "SessionStatus"},
+		"shared_audit":                   {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "AuditStatus", ConstPrefix: "AuditStatus"},
+		"shared_policies":                {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "PolicyStatus", ConstPrefix: "PolicyStatus"},
+		"shared_rules":                   {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "RuleStatus", ConstPrefix: "RuleStatus"},
+		"shared_scheduler_jobs":          {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "SchedulerJobStatus", ConstPrefix: "SchedulerJobStatus"},
+		"shared_auto_fix_rules":          {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "AutoFixRuleStatus", ConstPrefix: "AutoFixRuleStatus"},
+		"shared_decisions":               {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "DecisionStatus", ConstPrefix: "DecisionStatus"},
+		"shared_doc_entries":             {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "DocEntryStatus", ConstPrefix: "DocEntryStatus"},
+		"shared_evolution_managements":   {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "EvolutionManagementStatus", ConstPrefix: "EvolutionManagementStatus"},
+		"shared_glossary_term_relations": {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "GlossaryTermRelationStatus", ConstPrefix: "GlossaryTermRelationStatus"},
+		"shared_glossary_terms":          {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "GlossaryTermStatus", ConstPrefix: "GlossaryTermStatus"},
+		"shared_impact_analyses":         {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "ImpactAnalysisStatus", ConstPrefix: "ImpactAnalysisStatus"},
+		"shared_lifecycles":              {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "LifecycleStatus", ConstPrefix: "LifecycleStatus"},
+		"shared_maturation_reports":      {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "MaturationReportStatus", ConstPrefix: "MaturationReportStatus"},
+		"shared_questions":               {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "QuestionStatus", ConstPrefix: "QuestionStatus"},
+		"shared_test_command_rules":      {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "TestCommandRuleStatus", ConstPrefix: "TestCommandRuleStatus"},
+		"shared_vocabulary_schemes":      {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "VocabularySchemeStatus", ConstPrefix: "VocabularySchemeStatus"},
 	}
 	owner, ok := owners[pkgSegment]
 	return owner, ok
