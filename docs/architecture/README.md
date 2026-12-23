@@ -57,6 +57,7 @@ The architecture is built on four core pillars:
 - **[Verified mTLS Client Certificate Authentication for MCP TCP Listeners ADR](./ADR_MCP_MTLS_CLIENT_CERT_AUTH.md)**: Plumbs verified `tls.ConnectionState` chains into `mcpConnectionState` for CA-verified client-cert auth bound to active kernel accounts (GitHub #3153).
 - **[`mcp ensure --tcp` IDE Config Propagation and Daemon Runtime `.gitignore` Hygiene ADR](./ADR_MCP_ENSURE_TCP_AND_GITIGNORE_HYGIENE.md)**: Fail-closed `--tcp` validation, IDE MCP config sync for custom ports, and `.gitignore` rules for daemon token/PID files (GitHub #3160).
 - **[Safe Stdio MCP Serve Idle-Timeout Default, Diagnostics, and Config Documentation ADR](./ADR_MCP_STDIO_IDLE_TIMEOUT_DEFAULT.md)**: Defaults unset `mcp_server.idle_timeout` to `InfiniteTimeout`, documents `idle_timeout: "0"` in `.zqk/mcp/config.yaml`, logs `[MCP_WARN]` idle shutdowns, and fails closed on invalid durations (GitHub #3161).
+- **[Daemonless Feed Follow Streaming & Watch ADR](./ADR_FEED_TAIL_FOLLOW_DAEMONLESS_WATCH.md)**: File-backed `pkg/agentfeed.FollowEvents`, `zqk feed tail --follow -f jsonl` with default ack suppression, and `zqk feed watch --no-daemon` (GitHub #3168).
 
 ## CEF Hardening & Modularization ADRs
 
