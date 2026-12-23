@@ -16,16 +16,30 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zqk-os/zqk/packs/display/bldr_enum_v1/component"
+	"github.com/zqk-os/zqk/packs/library/bldr_enum_v1/technical_spec"
+	"github.com/zqk-os/zqk/packs/pipeline/bldr_enum_v1/pipeline"
+	"github.com/zqk-os/zqk/packs/pipeline/bldr_enum_v1/pipeline_definition"
+	"github.com/zqk-os/zqk/packs/pipeline/bldr_enum_v1/pipeline_execution"
+	"github.com/zqk-os/zqk/packs/qa/bldr_enum_v1/code_reference"
 	"github.com/zqk-os/zqk/packs/qa/bldr_enum_v1/qa_success"
+	"github.com/zqk-os/zqk/packs/qa/bldr_enum_v1/scenario"
+	"github.com/zqk-os/zqk/packs/release/bldr_enum_v1/release"
+	"github.com/zqk-os/zqk/packs/vocabulary/bldr_enum_v1/import_tracking"
+	"github.com/zqk-os/zqk/packs/work/bldr_enum_v1/technical_debt"
+	"github.com/zqk-os/zqk/packs/workflow/bldr_enum_v1/workflow"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/account"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/accounts"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/audit"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/audit_event"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
+	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_delivery"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_kernel"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_platform"
+	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/pipeline_definitions"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/policy"
+	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/rollback_report"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/rule"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/scheduler_job"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/zqk_session"
@@ -33,11 +47,27 @@ import (
 )
 
 const (
-	legacyEnumImportPrefix       = "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/"
-	maxEnumMicroPackageDirCount  = 123
-	forbiddenSharedImportSegment = "pkg/specbuilder/bldr_enum_v1/shared_"
-	forbiddenBaseImportSegment   = "pkg/specbuilder/bldr_enum_v1/base_object"
+	legacyEnumImportPrefix            = "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/"
+	maxEnumMicroPackageDirCount       = 112
+	maxSharedEnumMicroPackageDirCount = 57
+	forbiddenSharedImportSegment      = "pkg/specbuilder/bldr_enum_v1/shared_"
+	forbiddenBaseImportSegment        = "pkg/specbuilder/bldr_enum_v1/base_object"
 )
+
+var wave2ERetiredDeliveryMicroPackages = []string{
+	"shared_code_references",
+	"shared_components",
+	"shared_import_trackings",
+	"shared_pipeline_definitions",
+	"shared_pipeline_executions",
+	"shared_pipelines",
+	"shared_releases",
+	"shared_rollback_reports",
+	"shared_scenarios",
+	"shared_technical_debts",
+	"shared_technical_specs",
+	"shared_workflows",
+}
 
 var prunedZeroCallerMicroPackages = []string{
 	"shared_accounts",
@@ -45,16 +75,28 @@ var prunedZeroCallerMicroPackages = []string{
 	"shared_audit",
 	"shared_brands",
 	"shared_change_journal",
+	"shared_code_references",
+	"shared_components",
 	"shared_convergence_sessions",
+	"shared_import_trackings",
 	"shared_keystore",
 	"shared_libraries",
+	"shared_pipeline_definitions",
+	"shared_pipeline_executions",
+	"shared_pipelines",
 	"shared_policies",
 	"shared_qa_success",
+	"shared_releases",
+	"shared_rollback_reports",
 	"shared_rules",
+	"shared_scenarios",
 	"shared_scheduler_jobs",
 	"shared_shockwave_routers",
+	"shared_technical_debts",
+	"shared_technical_specs",
 	"shared_tests",
 	"shared_validation_rules",
+	"shared_workflows",
 	"shared_zqk_sessions",
 }
 
@@ -160,13 +202,50 @@ func checkDomainEnumDirectoryAST(dir string) (int, error) {
 	return checked, nil
 }
 
-// TestDomainEnumConsolidation_StaticFloor verifies that domain_kernel and domain_platform
-// own concrete enum definitions with zero legacy shared_* or base_object imports, and that
-// the bldr_enum_v1 directory count satisfies the Wave 2A pruning ceiling (<= 123).
+func collectConcreteDomainEnumTypesAST(dir string) (map[string]struct{}, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("read dir %s: %w", dir, err)
+	}
+	types := map[string]struct{}{}
+	fset := token.NewFileSet()
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		fullPath := filepath.Join(dir, entry.Name())
+		src, readErr := fileutil.ReadFile(fullPath)
+		if readErr != nil {
+			return nil, fmt.Errorf("read %s: %w", fullPath, readErr)
+		}
+		file, parseErr := parser.ParseFile(fset, fullPath, src, 0)
+		if parseErr != nil {
+			return nil, fmt.Errorf("parse %s: %w", fullPath, parseErr)
+		}
+		for _, decl := range file.Decls {
+			genDecl, ok := decl.(*ast.GenDecl)
+			if !ok || genDecl.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range genDecl.Specs {
+				ts, ok := spec.(*ast.TypeSpec)
+				if !ok || ts.Assign.IsValid() {
+					continue
+				}
+				types[ts.Name.Name] = struct{}{}
+			}
+		}
+	}
+	return types, nil
+}
+
+// TestDomainEnumConsolidation_StaticFloor verifies that domain_kernel, domain_platform,
+// and domain_delivery own concrete enum definitions with zero legacy shared_* or base_object imports,
+// and that the bldr_enum_v1 directory count satisfies the Wave 2E pruning ceilings (<= 112 total, <= 57 shared_*).
 func TestDomainEnumConsolidation_StaticFloor(t *testing.T) {
 	t.Parallel()
 
-	for _, domainDir := range []string{"domain_kernel", "domain_platform"} {
+	for _, domainDir := range []string{"domain_kernel", "domain_platform", "domain_delivery"} {
 		checked, err := checkDomainEnumDirectoryAST(domainDir)
 		require.NoError(t, err, "domain package %s must own concrete enums with zero legacy imports", domainDir)
 		assert.GreaterOrEqual(t, checked, 1, "expected at least one Go source file in %s", domainDir)
@@ -175,23 +254,59 @@ func TestDomainEnumConsolidation_StaticFloor(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	require.NoError(t, err)
 	dirCount := 0
+	sharedDirCount := 0
 	for _, entry := range entries {
-		if entry.IsDir() {
-			dirCount++
+		if !entry.IsDir() {
+			continue
+		}
+		dirCount++
+		if strings.HasPrefix(entry.Name(), "shared_") {
+			sharedDirCount++
 		}
 	}
 	assert.LessOrEqual(t, dirCount, maxEnumMicroPackageDirCount,
-		"bldr_enum_v1 directory count must be <= %d after Wave 2A shim retirement (got %d)",
+		"bldr_enum_v1 directory count must be <= %d after Wave 2E delivery/pipeline consolidation (got %d)",
 		maxEnumMicroPackageDirCount, dirCount)
+	assert.LessOrEqual(t, sharedDirCount, maxSharedEnumMicroPackageDirCount,
+		"bldr_enum_v1 shared_* directory count must be <= %d after Wave 2E delivery/pipeline consolidation (got %d)",
+		maxSharedEnumMicroPackageDirCount, sharedDirCount)
 
-	require.Len(t, prunedZeroCallerMicroPackages, 16, "expected 16 retired shared_* packages tracked")
+	require.Len(t, prunedZeroCallerMicroPackages, 28, "expected 28 retired shared_* packages tracked")
 	for _, pruned := range prunedZeroCallerMicroPackages {
 		assert.False(t, fileutil.Exists(pruned), "retired micro-package %s must not exist", pruned)
 	}
+
+	t.Run("Wave2E_DomainDelivery", func(t *testing.T) {
+		require.Len(t, wave2ERetiredDeliveryMicroPackages, 12, "expected 12 Wave 2E retired delivery shared_* packages")
+		for _, retired := range wave2ERetiredDeliveryMicroPackages {
+			assert.False(t, fileutil.Exists(retired), "Wave 2E retired delivery micro-package %s must not exist", retired)
+		}
+		concreteTypes, err := collectConcreteDomainEnumTypesAST("domain_delivery")
+		require.NoError(t, err)
+		expectedDeliveryTypes := []string{
+			"CodeReferenceStatus",
+			"ComponentStatus",
+			"ImportTrackingStatus",
+			"PipelineDefinitionStatus",
+			"PipelineExecutionStatus",
+			"PipelineStatus",
+			"ReleaseStatus",
+			"RollbackReportStatus",
+			"ScenarioStatus",
+			"TechnicalDebtStatus",
+			"TechnicalSpecStatus",
+			"WorkflowStatus",
+		}
+		assert.Len(t, concreteTypes, len(expectedDeliveryTypes), "domain_delivery must own exactly 12 concrete status types")
+		for _, typeName := range expectedDeliveryTypes {
+			_, ok := concreteTypes[typeName]
+			assert.True(t, ok, "domain_delivery must own concrete type %s", typeName)
+		}
+	})
 }
 
 // TestDomainEnumConsolidation_NoRetiredSharedImportsRepoWide scans every Go file under
-// pkg/, cmd/, and packs/ to verify zero imports of any of the 16 retired shared_* packages.
+// pkg/, cmd/, and packs/ to verify zero imports of any of the 28 retired shared_* packages.
 func TestDomainEnumConsolidation_NoRetiredSharedImportsRepoWide(t *testing.T) {
 	t.Parallel()
 
@@ -305,6 +420,55 @@ func TestDomainEnumConsolidation_OperationalProof(t *testing.T) {
 	assertAliasTypeIdentity(t, domain_platform.PolicyStatusActive, policy.StatusActive)
 	assertAliasTypeIdentity(t, domain_platform.RuleStatusImplemented, rule.StatusImplemented)
 	assertAliasTypeIdentity(t, domain_platform.SchedulerJobStatusPending, scheduler_job.StatusPending)
+
+	assertDomainDeliveryOperationalProof(t)
+}
+
+func assertDomainDeliveryOperationalProof(t *testing.T) {
+	t.Helper()
+
+	assertEnumSetValid(t, "domain_delivery.CodeReferenceStatus", domain_delivery.CodeReferenceStatus("").Values(),
+		[]string{objects.ObjectStatusActive, objects.ObjectStatusArchived, objects.ObjectStatusComplete, objects.ObjectStatusConceptual, objects.ObjectStatusOriginated, "verified"})
+	assertEnumSetValid(t, "domain_delivery.ComponentStatus", domain_delivery.ComponentStatus("").Values(),
+		[]string{objects.ObjectStatusArchived, objects.ObjectStatusConceptual, "created", objects.ObjectStatusError, objects.ObjectStatusOriginated, "placed", "rendered", "validated"})
+	assertEnumSetValid(t, "domain_delivery.ImportTrackingStatus", domain_delivery.ImportTrackingStatus("").Values(),
+		[]string{objects.ObjectStatusArchived, objects.ObjectStatusConceptual, objects.ObjectStatusError, objects.ObjectStatusFailed, objects.ObjectStatusOriginated, "ready", "translated"})
+	assertEnumSetValid(t, "domain_delivery.PipelineDefinitionStatus", domain_delivery.PipelineDefinitionStatus("").Values(),
+		[]string{objects.ObjectStatusApproved, objects.ObjectStatusArchived, objects.ObjectStatusConceptual, objects.ObjectStatusError, "implemented", objects.ObjectStatusInProgress, objects.ObjectStatusOriginated, "proposed"})
+	assertEnumSetValid(t, "domain_delivery.PipelineExecutionStatus", domain_delivery.PipelineExecutionStatus("").Values(),
+		[]string{objects.ObjectStatusApproved, objects.ObjectStatusArchived, objects.ObjectStatusConceptual, objects.ObjectStatusError, "implemented", objects.ObjectStatusInProgress, objects.ObjectStatusOriginated, "proposed"})
+	assertEnumSetValid(t, "domain_delivery.PipelineStatus", domain_delivery.PipelineStatus("").Values(),
+		[]string{objects.ObjectStatusApproved, objects.ObjectStatusArchived, objects.ObjectStatusConceptual, objects.ObjectStatusError, "implemented", objects.ObjectStatusInProgress, objects.ObjectStatusOriginated, "proposed"})
+	assertEnumSetValid(t, "domain_delivery.ReleaseStatus", domain_delivery.ReleaseStatus("").Values(),
+		[]string{objects.ObjectStatusArchived, "cancelled", objects.ObjectStatusConceptual, objects.ObjectStatusError, objects.ObjectStatusInProgress, objects.ObjectStatusOriginated, objects.ObjectStatusPlanned, "released"})
+	assertEnumSetValid(t, "domain_delivery.RollbackReportStatus", domain_delivery.RollbackReportStatus("").Values(),
+		[]string{objects.ObjectStatusApproved, objects.ObjectStatusArchived, objects.ObjectStatusConceptual, objects.ObjectStatusError, "implemented", objects.ObjectStatusInProgress, objects.ObjectStatusOriginated, "proposed"})
+	assertEnumSetValid(t, "domain_delivery.ScenarioStatus", domain_delivery.ScenarioStatus("").Values(),
+		[]string{objects.ObjectStatusApproved, objects.ObjectStatusArchived, objects.ObjectStatusConceptual, objects.ObjectStatusError, "implemented", objects.ObjectStatusInProgress, objects.ObjectStatusOriginated, "proposed"})
+	assertEnumSetValid(t, "domain_delivery.TechnicalDebtStatus", domain_delivery.TechnicalDebtStatus("").Values(),
+		[]string{objects.ObjectStatusArchived, objects.ObjectStatusConceptual, "deferred", objects.ObjectStatusError, "identified", objects.ObjectStatusInProgress, objects.ObjectStatusOriginated, objects.ObjectStatusPlanned, objects.ObjectStatusResolved, "verifying"})
+	assertEnumSetValid(t, "domain_delivery.TechnicalSpecStatus", domain_delivery.TechnicalSpecStatus("").Values(),
+		[]string{objects.ObjectStatusApproved, objects.ObjectStatusArchived, objects.ObjectStatusConceptual, objects.ObjectStatusError, "implemented", objects.ObjectStatusInProgress, objects.ObjectStatusOriginated, "proposed"})
+	assertEnumSetValid(t, "domain_delivery.WorkflowStatus", domain_delivery.WorkflowStatus("").Values(),
+		[]string{objects.ObjectStatusActive, objects.ObjectStatusArchived, objects.ObjectStatusConceptual, objects.ObjectStatusDeprecated, objects.ObjectStatusDraft, objects.ObjectStatusError, objects.ObjectStatusOriginated})
+
+	releases := domain_delivery.AllReleaseStatuses()
+	releases[0] = domain_delivery.ReleaseStatus("mutated")
+	assert.Equal(t, domain_delivery.ReleaseStatusArchived, domain_delivery.AllReleaseStatuses()[0])
+
+	assertAliasTypeIdentity(t, domain_delivery.CodeReferenceStatusVerified, code_reference.StatusVerified)
+	assertAliasTypeIdentity(t, domain_delivery.ComponentStatusRendered, component.StatusRendered)
+	assertAliasTypeIdentity(t, domain_delivery.ImportTrackingStatusTranslated, import_tracking.StatusTranslated)
+	assertAliasTypeIdentity(t, domain_delivery.PipelineDefinitionStatusApproved, pipeline_definition.StatusApproved)
+	assertAliasTypeIdentity(t, domain_delivery.PipelineDefinitionStatusImplemented, pipeline_definitions.StatusImplemented)
+	assertAliasTypeIdentity(t, domain_delivery.PipelineExecutionStatusInProgress, pipeline_execution.StatusInProgress)
+	assertAliasTypeIdentity(t, domain_delivery.PipelineStatusProposed, pipeline.StatusProposed)
+	assertAliasTypeIdentity(t, domain_delivery.ReleaseStatusReleased, release.StatusReleased)
+	assertAliasTypeIdentity(t, domain_delivery.RollbackReportStatusApproved, rollback_report.StatusApproved)
+	assertAliasTypeIdentity(t, domain_delivery.ScenarioStatusImplemented, scenario.StatusImplemented)
+	assertAliasTypeIdentity(t, domain_delivery.TechnicalDebtStatusResolved, technical_debt.StatusResolved)
+	assertAliasTypeIdentity(t, domain_delivery.TechnicalSpecStatusApproved, technical_spec.StatusApproved)
+	assertAliasTypeIdentity(t, domain_delivery.WorkflowStatusActive, workflow.StatusActive)
 }
 
 // TestDomainEnumConsolidation_NegativeAdversarialBoundary verifies fail-closed rejection of
@@ -336,6 +500,7 @@ func TestDomainEnumConsolidation_NegativeAdversarialBoundary(t *testing.T) {
 		assert.False(t, domain_platform.RuleStatus(bad).IsValid(), "RuleStatus(%q) must fail closed", bad)
 		assert.False(t, domain_platform.SchedulerJobStatus(bad).IsValid(), "SchedulerJobStatus(%q) must fail closed", bad)
 	}
+	assertDomainDeliveryNegativeBoundary(t, invalidInputs)
 
 	syntheticSharedImport := []byte(`package domain_kernel
 
@@ -369,7 +534,16 @@ type AliasPlane = string
 	require.Error(t, err, "AST guard must reject non-concrete type alias definitions in domain packages")
 	assert.Contains(t, err.Error(), "must be a concrete definition")
 
-	for _, retiredPkg := range []string{"shared_accounts", "shared_qa_success", "shared_policies", "shared_zqk_sessions"} {
+	for _, retiredPkg := range []string{
+		"shared_accounts",
+		"shared_qa_success",
+		"shared_policies",
+		"shared_zqk_sessions",
+		"shared_releases",
+		"shared_pipelines",
+		"shared_technical_debts",
+		"shared_workflows",
+	} {
 		syntheticRetiredCaller := []byte(fmt.Sprintf(`package caller
 
 import (
@@ -380,4 +554,35 @@ import (
 		require.Error(t, retiredErr, "retired import guard must reject %s", retiredPkg)
 		assert.Contains(t, retiredErr.Error(), "forbidden retired shared enum import")
 	}
+}
+
+func assertDomainDeliveryNegativeBoundary(t *testing.T, invalidInputs []string) {
+	t.Helper()
+
+	for _, bad := range invalidInputs {
+		assert.False(t, domain_delivery.CodeReferenceStatus(bad).IsValid(), "CodeReferenceStatus(%q) must fail closed", bad)
+		assert.False(t, domain_delivery.ComponentStatus(bad).IsValid(), "ComponentStatus(%q) must fail closed", bad)
+		assert.False(t, domain_delivery.ImportTrackingStatus(bad).IsValid(), "ImportTrackingStatus(%q) must fail closed", bad)
+		assert.False(t, domain_delivery.PipelineDefinitionStatus(bad).IsValid(), "PipelineDefinitionStatus(%q) must fail closed", bad)
+		assert.False(t, domain_delivery.PipelineExecutionStatus(bad).IsValid(), "PipelineExecutionStatus(%q) must fail closed", bad)
+		assert.False(t, domain_delivery.PipelineStatus(bad).IsValid(), "PipelineStatus(%q) must fail closed", bad)
+		assert.False(t, domain_delivery.ReleaseStatus(bad).IsValid(), "ReleaseStatus(%q) must fail closed", bad)
+		assert.False(t, domain_delivery.RollbackReportStatus(bad).IsValid(), "RollbackReportStatus(%q) must fail closed", bad)
+		assert.False(t, domain_delivery.ScenarioStatus(bad).IsValid(), "ScenarioStatus(%q) must fail closed", bad)
+		assert.False(t, domain_delivery.TechnicalDebtStatus(bad).IsValid(), "TechnicalDebtStatus(%q) must fail closed", bad)
+		assert.False(t, domain_delivery.TechnicalSpecStatus(bad).IsValid(), "TechnicalSpecStatus(%q) must fail closed", bad)
+		assert.False(t, domain_delivery.WorkflowStatus(bad).IsValid(), "WorkflowStatus(%q) must fail closed", bad)
+	}
+
+	syntheticDeliverySharedImport := []byte(`package domain_delivery
+
+import (
+	shared_rels "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_releases"
+)
+
+type ReleaseStatus = shared_rels.Status
+`)
+	err := checkDomainEnumSourceAST("domain_delivery/synthetic_shared.go", syntheticDeliverySharedImport)
+	require.Error(t, err, "AST guard must reject upward shared_* import from domain_delivery")
+	assert.Contains(t, err.Error(), "forbidden legacy micro-package import")
 }
