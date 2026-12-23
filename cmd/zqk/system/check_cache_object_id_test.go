@@ -578,8 +578,6 @@ func TestEnsureObjectIDCacheReady_StorageForWarm(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	time.Sleep(100 * time.Millisecond)
-
 	// Get a storage instance (same way async check does)
 	stdctx := pkgctx.NewSystemContext()
 	storageFactory, err := storage.NewStorageFactory(stdctx, projectRoot)
@@ -671,8 +669,6 @@ func TestEnsureObjectIDCacheReady_StorageForWarm_AlreadyLoaded(t *testing.T) {
 	if err := fileutil.WriteFile(path, []byte(content), paths.FilePerm644); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
-
-	time.Sleep(100 * time.Millisecond)
 
 	stdctx := pkgctx.NewSystemContext()
 	storageFactory, err := storage.NewStorageFactory(stdctx, projectRoot)

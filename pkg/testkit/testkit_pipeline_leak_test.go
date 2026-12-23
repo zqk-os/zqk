@@ -219,9 +219,20 @@ func TestCycle227_LeakDetector_SubprocessAndUnix(t *testing.T) {
 func TestCycle227_LeakDetector_Goroutines(t *testing.T) {
 	VerifyNoGoroutineLeaks(t, "testkit", "testing")
 
+	started := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan struct{})
+	defer func() {
+		close(release)
+		<-done
+	}()
+
 	goroutinelabels.NewGoroutine("testkit-leak-test", "verify goroutine leak detection").StartSimple(func() {
-		time.Sleep(10 * time.Millisecond)
+		defer close(done)
+		close(started)
+		<-release
 	})
+	<-started
 
 	VerifyNoGoroutineLeaks(t, "testkit-leak-test")
 }

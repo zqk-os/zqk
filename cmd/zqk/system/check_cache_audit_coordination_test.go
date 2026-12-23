@@ -90,10 +90,7 @@ func TestCacheRefreshAuditEventViaCoordinator(t *testing.T) {
 		t.Logf("Warning: Failed to flush CAS index queue: %v", err)
 	}
 
-	// Wait a bit for async event creation to complete
-	time.Sleep(500 * time.Millisecond)
-
-	// Wait for async event creation using condition-based waiting
+	// Wait for async event creation using deterministic condition-based polling
 	storageCtx := pkgctx.NewStorageContext()
 	filter := storage.ListFilter{
 		Kind: "audit_event",

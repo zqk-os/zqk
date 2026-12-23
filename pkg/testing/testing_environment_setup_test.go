@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -66,7 +67,17 @@ func TestCallbackWaiterLifecycle(t *testing.T) {
 		cw := NewCallbackWaiter()
 		ctx := context.Background()
 		goroutinelabels.NewGoroutine("testing", "delayed invoke").StartSimple(func() {
-			time.Sleep(20 * time.Millisecond)
+			ticker := time.NewTicker(time.Millisecond)
+			defer ticker.Stop()
+			for {
+				cw.mu.Lock()
+				waiting := len(cw.waiters) > 0
+				cw.mu.Unlock()
+				if waiting {
+					break
+				}
+				<-ticker.C
+			}
 			cw.Invoke()
 		})
 		assert.True(t, cw.WaitForInvocation(ctx, 500*time.Millisecond))
@@ -90,11 +101,14 @@ func TestCallbackWaiterLifecycle(t *testing.T) {
 	t.Run("wait for count concurrent and timeout", func(t *testing.T) {
 		cw := NewCallbackWaiter()
 		ctx := context.Background()
+		started := make(chan struct{})
 		goroutinelabels.NewGoroutine("testing", "delayed count invoke").StartSimple(func() {
-			time.Sleep(15 * time.Millisecond)
+			<-started
+			runtime.Gosched()
 			cw.Invoke()
 			cw.Invoke()
 		})
+		close(started)
 		assert.True(t, cw.WaitForCount(ctx, 2, 500*time.Millisecond))
 		assert.False(t, cw.WaitForCount(ctx, 10, 30*time.Millisecond))
 	})
@@ -111,10 +125,13 @@ func TestAtomicCounterLifecycle(t *testing.T) {
 	ctx := context.Background()
 	assert.True(t, ac.WaitForValue(ctx, 2, 100*time.Millisecond))
 
+	started := make(chan struct{})
 	goroutinelabels.NewGoroutine("testing", "delayed increment").StartSimple(func() {
-		time.Sleep(15 * time.Millisecond)
+		<-started
+		runtime.Gosched()
 		ac.Increment()
 	})
+	close(started)
 	assert.True(t, ac.WaitForValue(ctx, 3, 500*time.Millisecond))
 	assert.False(t, ac.WaitForValue(ctx, 100, 30*time.Millisecond))
 }
@@ -133,10 +150,13 @@ func TestEventCollectorLifecycle(t *testing.T) {
 	ctx := context.Background()
 	assert.True(t, ec.WaitForEvents(ctx, 2, 100*time.Millisecond))
 
+	started := make(chan struct{})
 	goroutinelabels.NewGoroutine("testing", "delayed event").StartSimple(func() {
-		time.Sleep(20 * time.Millisecond)
+		<-started
+		runtime.Gosched()
 		ec.Add("event3")
 	})
+	close(started)
 	assert.True(t, ec.WaitForEvents(ctx, 3, 500*time.Millisecond))
 	assert.False(t, ec.WaitForEvents(ctx, 10, 30*time.Millisecond))
 }
@@ -150,17 +170,23 @@ func TestWorkerStateTrackerLifecycle(t *testing.T) {
 	ctx := context.Background()
 	assert.True(t, wst.WaitForStopped(ctx, workerID, 50*time.Millisecond))
 
+	startGate := make(chan struct{})
 	goroutinelabels.NewGoroutine("testing", "start worker").StartSimple(func() {
-		time.Sleep(15 * time.Millisecond)
+		<-startGate
+		runtime.Gosched()
 		wst.SetState(workerID, true)
 	})
+	close(startGate)
 	assert.True(t, wst.WaitForRunning(ctx, workerID, 500*time.Millisecond))
 	assert.True(t, wst.IsRunning(workerID))
 
+	stopGate := make(chan struct{})
 	goroutinelabels.NewGoroutine("testing", "stop worker").StartSimple(func() {
-		time.Sleep(15 * time.Millisecond)
+		<-stopGate
+		runtime.Gosched()
 		wst.SetState(workerID, false)
 	})
+	close(stopGate)
 	assert.True(t, wst.WaitForStopped(ctx, workerID, 500*time.Millisecond))
 	assert.False(t, wst.IsRunning(workerID))
 
@@ -201,11 +227,14 @@ func TestDeterministicWaitConditions(t *testing.T) {
 
 	t.Run("wait with timeout helper", func(t *testing.T) {
 		var flag atomic.Bool
+		polledOnce := make(chan struct{})
+		var signalOnce sync.Once
 		goroutinelabels.NewGoroutine("testing", "delayed flag").StartSimple(func() {
-			time.Sleep(15 * time.Millisecond)
+			<-polledOnce
 			flag.Store(true)
 		})
 		res := WaitForConditionWithTimeout(ctx, func() bool {
+			signalOnce.Do(func() { close(polledOnce) })
 			return flag.Load()
 		}, 500*time.Millisecond, 5*time.Millisecond)
 		assert.True(t, res)

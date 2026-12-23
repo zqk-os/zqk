@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -167,12 +168,17 @@ func TestStartPprofServerIfEnabled(t *testing.T) {
 
 	StartPprofServerIfEnabled()
 
-	// Verify server endpoint is reachable
-	time.Sleep(100 * time.Millisecond)
-	resp, err := http.Get("http://localhost:39281/debug/pprof/")
-	if err == nil {
-		resp.Body.Close()
-	}
+	// Verify server endpoint becomes reachable deterministically
+	require.Eventually(t, func() bool {
+		resp, err := http.Get("http://localhost:39281/debug/pprof/")
+		if err != nil {
+			return false
+		}
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			t.Errorf("close pprof response body: %v", closeErr)
+		}
+		return resp.StatusCode == http.StatusOK
+	}, 2*time.Second, 10*time.Millisecond, "pprof endpoint did not become reachable")
 }
 
 func TestStartCPUProfileOnSIGUSR2(t *testing.T) {
@@ -233,12 +239,10 @@ func TestSetupSignalHandler(t *testing.T) {
 
 	// Wait up to 3 seconds for the capture goroutine to write files
 	targetDir := filepath.Join(dir, paths.ProjectDataDir, diagnosticsSubdir, "test_prefix")
-	for i := 0; i < 30; i++ {
-		if entries, err := fileutil.ReadDir(targetDir); err == nil && len(entries) >= 4 {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	require.Eventually(t, func() bool {
+		entries, err := fileutil.ReadDir(targetDir)
+		return err == nil && len(entries) >= 4
+	}, 3*time.Second, 10*time.Millisecond, "expected diagnostics files to be written on SIGUSR1")
 }
 
 func TestPruneDiagnosticsCaptures_Edges(t *testing.T) {

@@ -37,17 +37,21 @@ func TestBatchAggregator_NilContextAddAndBackoffOverflow(t *testing.T) {
 
 func TestWorkerPool_ConcurrentDispatchAndStopNoPanic(t *testing.T) {
 	wp := NewWorkerPool[int](2, func(b *Batch[int]) {})
+	dispatched := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(2)
 	goroutinelabels.NewGoroutine("batchaf_test", "dispatcher").StartSimple(func() {
 		defer wg.Done()
 		for i := 0; i < 100; i++ {
 			wp.Dispatch(&Batch[int]{ID: "b"})
+			if i == 10 {
+				close(dispatched)
+			}
 		}
 	})
 	goroutinelabels.NewGoroutine("batchaf_test", "stopper").StartSimple(func() {
 		defer wg.Done()
-		time.Sleep(time.Millisecond)
+		<-dispatched
 		wp.Stop()
 	})
 	wg.Wait()

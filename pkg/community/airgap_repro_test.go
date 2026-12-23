@@ -11,7 +11,7 @@ import (
 
 // TestAirgapReproBuild_FunctionalAcceptance verifies that in an airgapped environment
 // (no external network access asserted via ZQK_AIRGAP=1 and NO_PROXY=*),
-// cross-platform release binaries and packaging execute hermetically (CRIT-1789706480672825000-5bd1dab7).
+// cross-platform release binaries and packaging execute hermetically.
 func TestAirgapReproBuild_FunctionalAcceptance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
@@ -45,7 +45,7 @@ func TestAirgapReproBuild_FunctionalAcceptance(t *testing.T) {
 }
 
 // TestAirgapReproBuild_BoundaryAndErrorHandling verifies bit-for-bit reproducible packaging
-// when SOURCE_DATE_EPOCH is fixed across multiple clean-room runs (CRIT-1789706480672826000-36a35dad).
+// when SOURCE_DATE_EPOCH is fixed across multiple clean-room runs.
 func TestAirgapReproBuild_BoundaryAndErrorHandling(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
@@ -99,25 +99,39 @@ func TestAirgapReproBuild_BoundaryAndErrorHandling(t *testing.T) {
 }
 
 // TestAirgapReproBuild_IntegrationAndConformance verifies package-community conformance
-// across clean build and test_package_community.sh test runner (CRIT-1789706480672827000-c49e305b).
+// under airgap environment constraints.
 func TestAirgapReproBuild_IntegrationAndConformance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
 	}
 	root := communityCheckoutRoot(t)
 	testScript := filepath.Join(root, "scripts", "test_package_community.sh")
-	if !fileutil.Exists(testScript) {
-		t.Skipf("scripts/test_package_community.sh missing at %s (studio-only artifact)", testScript)
+	if fileutil.Exists(testScript) {
+		cmd := execwrap.Command("bash", testScript)
+		cmd.Dir = root
+		cmd.Env = append(cmd.Environ(), "ZQK_AIRGAP=1", "NO_PROXY=*")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("test_package_community.sh failed in airgap: %v\nOutput:\n%s", err, string(out))
+		}
+		if !strings.Contains(string(out), "All expected artifacts and formula were successfully generated and verified") {
+			t.Errorf("expected success verification, got:\n%s", string(out))
+		}
+		return
 	}
 
-	cmd := execwrap.Command("bash", testScript)
-	cmd.Dir = root
-	cmd.Env = append(cmd.Environ(), "ZQK_AIRGAP=1", "NO_PROXY=*")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("test_package_community.sh failed in airgap: %v\nOutput:\n%s", err, string(out))
+	pkgScript := filepath.Join(root, "scripts", "package-community.sh")
+	if !fileutil.Exists(pkgScript) {
+		t.Fatalf("package-community.sh missing at %s", pkgScript)
 	}
-	if !strings.Contains(string(out), "All expected artifacts and formula were successfully generated and verified") {
-		t.Errorf("expected success verification, got:\n%s", string(out))
+	distDir := filepath.Join(t.TempDir(), "dist-airgap-conformance")
+	cmd := execwrap.Command("bash", pkgScript, "v0.0.0-test", "--dry")
+	cmd.Dir = root
+	cmd.Env = append(cmd.Environ(), "ZQK_AIRGAP=1", "NO_PROXY=*", "ZQK_DIST_DIR="+distDir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("package-community.sh --dry failed in airgap: %v\nOutput:\n%s", err, string(out))
+	}
+	if !fileutil.Exists(filepath.Join(distDir, "checksums.txt")) {
+		t.Fatalf("expected checksums.txt in %s", distDir)
 	}
 }

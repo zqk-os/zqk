@@ -59,10 +59,7 @@ transitions:
 		t.Error("Second load should return cached lifecycle (same pointer)")
 	}
 
-	// Wait a bit to ensure mtime changes
-	time.Sleep(10 * time.Millisecond)
-
-	// Modify file (simulate another process changing it)
+	// Modify file (simulate another process changing it) and advance mtime deterministically
 	updatedContent := `object_type: test_kind
 statuses:
   - value: initial
@@ -78,6 +75,10 @@ transitions:
 `
 	if err := fileutil.WriteFile(lifecycleFile, []byte(updatedContent), paths.FilePerm644); err != nil {
 		t.Fatalf("Failed to update lifecycle file: %v", err)
+	}
+	futureTime := time.Now().Add(2 * time.Second)
+	if err := fileutil.Chtimes(lifecycleFile, futureTime, futureTime); err != nil {
+		t.Fatalf("Failed to advance lifecycle file mtime: %v", err)
 	}
 
 	// Load again (should detect change and reload)
@@ -150,10 +151,7 @@ statuses:
 	// Invalidate only kind1
 	loader.InvalidateLifecycle("kind1")
 
-	// Wait a bit
-	time.Sleep(10 * time.Millisecond)
-
-	// Modify lifecycle1
+	// Modify lifecycle1 and advance mtime deterministically
 	updatedLifecycle1Content := `object_type: kind1
 statuses:
   - value: status1
@@ -165,6 +163,10 @@ statuses:
 `
 	if err := fileutil.WriteFile(lifecycle1File, []byte(updatedLifecycle1Content), paths.FilePerm644); err != nil {
 		t.Fatalf("Failed to update lifecycle1: %v", err)
+	}
+	futureTime := time.Now().Add(2 * time.Second)
+	if err := fileutil.Chtimes(lifecycle1File, futureTime, futureTime); err != nil {
+		t.Fatalf("Failed to advance lifecycle1 mtime: %v", err)
 	}
 
 	// Load lifecycle1 (should reload)
