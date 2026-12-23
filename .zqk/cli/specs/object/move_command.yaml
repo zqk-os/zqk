@@ -1,0 +1,44 @@
+$schema: "../../schemas/command_spec.schema.json"
+
+name: "move"
+short: "Move an object to a different directory/kind"
+
+args:
+  type: "exact"
+  count: 1
+
+flags:
+  - name: "kind"
+    type: "string"
+    default: ""
+    description: "Target kind to move the object to"
+  - name: "update-references"
+    type: "bool"
+    default: false
+    description: "Update references pointing to the moved object"
+
+help:
+  description:
+    - "Move an object to a different directory/kind while preserving history."
+    - ""
+    - "This command allows reorganizing objects while maintaining system integrity:"
+    - "  - Preserves created_at, created_by, and other history fields"
+    - "  - Updates hash registry atomically"
+    - "  - Creates audit event for move operation"
+    - "  - Optionally updates references pointing to the moved object"
+  examples:
+    - comment: "Move a backlog item to goal kind"
+      command: "%s object move BLI-001 --kind goal"
+    - comment: "Move and update references"
+      command: "%s object move BLI-001 --kind goal --update-references"
+    - comment: "Dry-run to see what would happen"
+      command: "%s object move BLI-001 --kind goal --dry-run"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true

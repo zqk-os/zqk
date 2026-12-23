@@ -33,9 +33,7 @@ Examples:
 		Args: cobra.MaximumNArgs(1),
 		RunE: runExport,
 	})
-	cli.AddCommonFlags(cmd)
 	clipkg.AddQueryFlags(cmd)
-	cmd.Flags().String("out", "", "Output file path (default stdout, use - for stdout)")
 
 	ensureCmdAnnotations(cmd)
 	cmd.Annotations[AnnotationKindValidate] = KindValidatePositional0Opt

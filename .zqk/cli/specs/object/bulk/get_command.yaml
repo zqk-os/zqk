@@ -1,0 +1,55 @@
+$schema: "../../../schemas/command_spec.schema.json"
+
+name: "get"
+short: "Get multiple objects by ID"
+operation_type: "read"
+
+flags:
+  - name: "ids"
+    type: "string"
+    default: ""
+    description: "Comma-separated list of object IDs"
+  - name: "file"
+    type: "string"
+    default: ""
+    description: "Path to YAML file containing array of IDs"
+  - name: "view"
+    type: "string"
+    default: ""
+    description: "Optional view name to scope output fields per object."
+  - name: "fields"
+    type: "string_array"
+    description: "Top-level keys per successful object in output (repeat or comma-separated); same hybrid projection as object get."
+  - name: "link-hydration"
+    type: "string"
+    default: ""
+    description: "Reference overlay per object: none, lazy, default, or eager (same semantics as object get; default is none/raw)."
+
+help:
+  description:
+    - "Get multiple objects by their IDs."
+    - ""
+    - "You can provide IDs either:"
+    - "  - Via --ids flag (comma-separated): --ids BLI-001,BLI-002,BLI-003"
+    - "  - Via --file flag (YAML array of IDs): --file ids.yaml"
+    - ""
+    - "Full objects are loaded and overlays applied per object; optional --fields keeps only those"
+    - "top-level keys in each successful result (same hybrid projection as object get / list)."
+  examples:
+    - comment: "Get multiple objects by ID"
+      command: "%s object bulk get --ids BLI-001,BLI-002,BLI-003"
+    - comment: "Get from file"
+      command: "%s object bulk get --file ids.yaml"
+    - comment: "Output as JSON"
+      command: "%s object bulk get --ids BLI-001,BLI-002 --format json"
+    - comment: "JSON with selected keys only"
+      command: "%s object bulk get --ids PROMPT-001,PROMPT-002 --fields id,kind,prompt_body --format json"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true

@@ -97,6 +97,7 @@ The architecture is built on four core pillars:
 - **[Strict RWMutex Synchronization Discipline for `pkg/objectidcache.ObjectIDCache` ADR](./ADR_OBJECTIDCACHE_THREAD_SAFETY.md)**: Enforces strict `sync.RWMutex` discipline across all `ObjectIDCache` field accesses, exported mutators, and package hooks with AST static-floor and high-contention `-race` regression verification.
 - **[Linear-Scaling System Check & Fail-Closed Context Cancellation ADR](./ADR_SYSTEM_CHECK_LINEAR_SCALING.md)**: Eliminates >5m CPU stalls in full-workspace `zqk system check` via shared spec/lifecycle memoization, O(1) indexed reverse-reference lookups, single-pass `WalkDir` orphan scanning, and fail-closed `ctx.Err()` propagation.
 - **[Command Builder Spec Purity — Wave 2 ADR (`F-ARCH-004`)](./ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE2.md)**: Replaces the 756-line `scheduler_builders.go` monolith and `scheduler_test_failures_aliases.go` shim with 43 newly generated builders from `.zqk/cli/specs/scheduler/` (`707 -> 750` generated, `208 -> 206` non-generated, `-784` hand-written lines), removes all monolith exemptions in `builder_purity_test.go`, and preserves 100% help golden parity.
+- **[Command Builder Spec Purity — Wave 3A ADR (`F-ARCH-004`)](./ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE3A.md)**: Backfills 32 `.zqk/cli/specs/object` YAML specs, regenerates all 32 `object_*` builders with zero help parity drift, and ratchets `builder_purity_test.go` (`206 -> 174`, 0 raw `object_*` files).
 
 ---
 
