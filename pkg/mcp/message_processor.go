@@ -3,6 +3,7 @@ package mcp
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -48,6 +49,14 @@ func NewMessageProcessor(server *Server, handler Handler, transport Transport) *
 		transport: transport,
 		connState: newMCPConnectionState(),
 	}
+}
+
+// SetTLSConnectionState binds the verified TLS connection state to this processor's connection context.
+func (mp *MessageProcessor) SetTLSConnectionState(state *tls.ConnectionState) {
+	if mp == nil || mp.connState == nil {
+		return
+	}
+	mp.connState.setTLSConnectionState(state)
 }
 
 // ReadResult represents the result of a message read operation

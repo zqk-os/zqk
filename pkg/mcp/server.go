@@ -739,6 +739,9 @@ func (s *Server) ensureServerInitialized() {
 func (s *Server) RunServeLoop(lifecycle *ServerLifecycleBuilder) error {
 	defer lifecycle.Cleanup()
 	processor := NewMessageProcessor(s, lifecycle.GetHandler(), lifecycle.GetTransport())
+	if tlsState := lifecycle.GetTLSConnectionState(); tlsState != nil {
+		processor.SetTLSConnectionState(tlsState)
+	}
 	coordinator := NewServeCoordinator(s, processor, lifecycle)
 	return coordinator.ServeLoop()
 }
