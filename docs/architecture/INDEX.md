@@ -125,6 +125,12 @@ Documents governing multi-agent coordination, bounded domain packages, and exten
 
 ---
 
+## CEF Hardening & Modularization ADRs (Continued)
+
+- **[Command Builder Spec Purity — Wave 3B ADR (`F-ARCH-004`)](./ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE3B.md)**: Retires all 69 hand-written `system_*` builders in `pkg/cli/bldr_cli_cmd_v1` (`208 -> 139`, `0` raw `system_*` remaining), rewires 10 live call sites to existing spec-generated nested builders with 0 orphaned specs, and enforces a fail-closed `system_*` AST guard in `builder_purity_test.go`.
+
+---
+
 ## 6. Security, Sovereign Execution & Cryptography
 Documents governing cryptographic provenance, keys, sovereign local execution, and execution isolation.
 
