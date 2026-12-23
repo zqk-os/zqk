@@ -1,0 +1,40 @@
+$schema: "../_schemas/command_spec.schema.json"
+
+name: "tree"
+short: "Show hierarchical view of a priority plan and its dependents"
+description: |
+  Renders a tree-like hierarchical representation of a priority plan, its goals, requirements,
+  and backlog items, showing their titles and statuses.
+
+  To prevent massive graphs, traversal is bounded by depth and summaries are rolled up.
+
+args:
+  type: "exact"
+  count: 0
+
+flags:
+  - name: "priority-plan"
+    type: "string"
+    default: ""
+    description: "Priority plan ID (PRI-*). When empty, resolves the active or in_progress plan."
+  - name: "depth"
+    type: "int"
+    default: 3
+    description: "Maximum recursive depth to traverse dependencies."
+
+help:
+  examples:
+    - comment: "Show dependency tree for the active priority plan"
+      command: "%s workflow tree"
+    - comment: "Show dependency tree with recursive depth of 2"
+      command: "%s workflow tree --depth 2"
+    - comment: "Show dependency tree for a specific plan"
+      command: "%s workflow tree --priority-plan PRI-STARTER-COMMUNITY-001"
+  exclude_flags:
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true

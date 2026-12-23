@@ -17,7 +17,7 @@ import (
 
 // NewValidateObjectCmd creates a new validate object command
 func NewValidateObjectCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewValidateObjectCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewSystemValidateObjectCommandBuilder()
 	cmd.Use = "object <id>"
 	cmd.Long = paths.RewriteCanonicalCLIInvocations(`Reads an object and looks for an embedded CLI command inside its machine_hints field
 (e.g., "CMD: zqk object list ...") and automatically executes it to derive its real-time status.`)

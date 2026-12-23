@@ -44,11 +44,11 @@ func TestNewFeedCmd_wiresSteerAndEmitStatus(t *testing.T) {
 	if watch.RunE == nil {
 		t.Fatal("watch must wire RunE")
 	}
-	serve := bldr_cli_cmd_v1.NewServeCommandBuilder()
+	serve := bldr_cli_cmd_v1.NewFeedServeCommandBuilder()
 	if serve.Flags().Lookup("listen") == nil || serve.Flags().Lookup("token") == nil {
 		t.Fatal("serve missing --listen / --token")
 	}
-	steer := bldr_cli_cmd_v1.NewSteerCommandBuilder()
+	steer := bldr_cli_cmd_v1.NewFeedSteerCommandBuilder()
 	if steer.Flags().Lookup("message") == nil {
 		t.Fatal("steer missing --message")
 	}
@@ -94,15 +94,15 @@ func TestNewFeedCmd_wiresSteerAndEmitStatus(t *testing.T) {
 	if pol.Flags().Lookup("agent-id") == nil || pol.Flags().Lookup("persona-ref") == nil {
 		t.Fatal("proof-of-life missing identity flags")
 	}
-	ack := bldr_cli_cmd_v1.NewAckCommandBuilder()
+	ack := bldr_cli_cmd_v1.NewFeedAckCommandBuilder()
 	if ack.Flags().Lookup("in-reply-to") == nil {
 		t.Fatal("ack missing --in-reply-to")
 	}
-	pending := bldr_cli_cmd_v1.NewPendingCommandBuilder()
+	pending := bldr_cli_cmd_v1.NewFeedPendingCommandBuilder()
 	if pending.Flags().Lookup("agent-id") == nil {
 		t.Fatal("pending missing --agent-id")
 	}
-	ingest := bldr_cli_cmd_v1.NewBridgeIngestCommandBuilder()
+	ingest := bldr_cli_cmd_v1.NewFeedBridgeIngestCommandBuilder()
 	if ingest.Flags().Lookup("channel") == nil || ingest.Flags().Lookup("payload-file") == nil {
 		t.Fatal("bridge-ingest missing --channel / --payload-file")
 	}
