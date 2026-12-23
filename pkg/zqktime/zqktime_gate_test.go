@@ -10,7 +10,7 @@ func TestLayoutUTCStamps_doNotDependOnLocalZone(t *testing.T) {
 	tt := time.Date(2026, 1, 2, 15, 4, 5, 0, time.UTC)
 	loc, err := time.LoadLocation("America/New_York")
 	if err != nil {
-		t.Skip(err)
+		t.Fatalf("load America/New_York location: %v", err)
 	}
 	local := tt.In(loc)
 	cases := []struct {

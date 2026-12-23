@@ -127,7 +127,7 @@ func TestCAS_LifecycleValidation(t *testing.T) {
 func TestCAS_ReferenceValidation(t *testing.T) {
 	projectRoot := storage.ProjectRootForSpecCopyForTest(t)
 	if projectRoot == "" {
-		t.Skip("Skipping TestCAS_ReferenceValidation: project root with object_specs not found")
+		t.Fatalf("TestCAS_ReferenceValidation: project root with object_specs not found")
 	}
 	// Create test root in a path that contains "test-scenarios" to enable CAS
 	baseTempDir := t.TempDir()

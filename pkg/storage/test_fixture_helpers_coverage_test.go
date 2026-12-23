@@ -93,6 +93,14 @@ func TestGenerateIntegerBoundaryValues_CoversBoundCombinations(t *testing.T) {
 		t.Errorf("maximum-only integers = %#v", onlyMax)
 	}
 
+	unconstrainedOptional := generateIntegerBoundaryValues(map[string]any{}, false)
+	if !reflect.DeepEqual(unconstrainedOptional, []any{1, 0, 42, 100}) {
+		t.Errorf("unconstrained optional integers = %#v, want %#v", unconstrainedOptional, []any{1, 0, 42, 100})
+	}
+	unconstrainedRequired := generateIntegerBoundaryValues(map[string]any{}, true)
+	if !reflect.DeepEqual(unconstrainedRequired, []any{1, 42, 100}) {
+		t.Errorf("unconstrained required integers = %#v, want %#v", unconstrainedRequired, []any{1, 42, 100})
+	}
 	optional := generateIntegerBoundaryValues(map[string]any{"min": -1}, false)
 	if !containsAny(optional, 0) {
 		t.Errorf("optional unconstrained integers omit zero: %#v", optional)
@@ -121,17 +129,22 @@ func TestGenerateNumberBoundaryValues_CoversBoundCombinations(t *testing.T) {
 		t.Errorf("maximum-only numbers = %#v", onlyMax)
 	}
 
-	// With no bounds, the minimum defaults to zero, which does not match the
-	// negative-minimum branch used for unconstrained samples.
-	if got := generateNumberBoundaryValues(map[string]any{}, false); len(got) != 0 {
-		t.Errorf("unconstrained optional numbers = %#v, want none", got)
+	// Unconstrained fields (min <= 0, max <= 0) emit non-integer float defaults first
+	// for unambiguous YAML round-tripping, omitting zero for required fields.
+	unconstrainedOptional := generateNumberBoundaryValues(map[string]any{}, false)
+	if !reflect.DeepEqual(unconstrainedOptional, []any{1.5, 0.0, 42.5, 100.0}) {
+		t.Errorf("unconstrained optional numbers = %#v, want %#v", unconstrainedOptional, []any{1.5, 0.0, 42.5, 100.0})
+	}
+	unconstrainedRequired := generateNumberBoundaryValues(map[string]any{}, true)
+	if !reflect.DeepEqual(unconstrainedRequired, []any{1.5, 42.5, 100.0}) {
+		t.Errorf("unconstrained required numbers = %#v, want %#v", unconstrainedRequired, []any{1.5, 42.5, 100.0})
 	}
 	negativeMin := generateNumberBoundaryValues(map[string]any{"min": -2.0}, false)
-	if !containsAny(negativeMin, 0.0) || !containsAny(negativeMin, 42.0) {
+	if !containsAny(negativeMin, 1.5) || !containsAny(negativeMin, 0.0) || !containsAny(negativeMin, 42.5) {
 		t.Errorf("optional numbers with a negative minimum = %#v", negativeMin)
 	}
 	required := generateNumberBoundaryValues(map[string]any{"min": -2.0}, true)
-	if containsAny(required, 0.0) || !containsAny(required, 42.0) {
+	if containsAny(required, 0.0) || !containsAny(required, 1.5) || !containsAny(required, 42.5) {
 		t.Errorf("required numbers with a negative minimum = %#v", required)
 	}
 }
