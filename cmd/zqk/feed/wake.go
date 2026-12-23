@@ -109,14 +109,12 @@ func resolveFeedWakeRootAndProfile(cmd *cobra.Command) (string, string, error) {
 			explicit = strings.TrimSpace(cliCtx.ProjectRoot)
 		}
 	}
-	var root string
+	root := explicit
 	if explicit == "" || explicit == "." {
 		initCtx := pkgctx.NewCliInitializationContext(cli.ResolveProjectRoot, ".")
 		root = strings.TrimSpace(initCtx.GetProjectRoot())
 	} else if abs, err := filepath.Abs(explicit); err == nil {
 		root = abs
-	} else {
-		root = explicit
 	}
 	if root == "" {
 		return "", "", errfmt.Errorf("project root not found")

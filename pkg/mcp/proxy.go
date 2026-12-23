@@ -262,10 +262,35 @@ func (p *ProxyDaemon) connectionLoop(ctx context.Context) {
 			p.mu.Unlock()
 
 			if conn == nil {
-				_ = p.tryConnectOnce(true) // replay cached initialize after daemon restart
+				if err := p.tryConnectOnce(true); err != nil { // replay cached initialize after daemon restart
+					logging.Fluent(p.logger).Debug("Proxy reconnect attempt failed").Addr(p.tcpAddr).WithError(err).Log()
+				}
 			}
 		}
 	}
+}
+
+func (p *ProxyDaemon) closeConnQuietly(conn net.Conn, reason string) {
+	if conn == nil {
+		return
+	}
+	if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		logging.Fluent(p.logger).Debug("Proxy failed to close daemon connection").
+			String("reason", reason).WithError(err).Log()
+	}
+}
+
+func (p *ProxyDaemon) dropDaemonConn(conn net.Conn, reason string, resetSubscribed bool) {
+	p.mu.Lock()
+	if p.conn == conn {
+		p.closeConnQuietly(p.conn, reason)
+		p.conn = nil
+		p.daemonAlive.Store(false)
+		if resetSubscribed {
+			p.ideSubscribed.Store(false)
+		}
+	}
+	p.mu.Unlock()
 }
 
 func (p *ProxyDaemon) readFromDaemon(conn net.Conn) {
@@ -280,14 +305,7 @@ func (p *ProxyDaemon) readFromDaemon(conn net.Conn) {
 		msg, format, err := daemonXport.ReadMessage(reader)
 		if err != nil {
 			logging.Fluent(p.logger).Warn("Proxy lost connection to daemon").WithError(err).Log()
-			p.mu.Lock()
-			if p.conn == conn {
-				_ = p.conn.Close()
-				p.conn = nil
-				p.daemonAlive.Store(false)
-				p.ideSubscribed.Store(false)
-			}
-			p.mu.Unlock()
+			p.dropDaemonConn(conn, "read_error", true)
 			return
 		}
 
@@ -307,7 +325,9 @@ func (p *ProxyDaemon) readFromDaemon(conn net.Conn) {
 		}
 
 		p.mu.Lock()
-		_ = p.stdioTransport.WriteMessage(writer, msg, format)
+		if wErr := p.stdioTransport.WriteMessage(writer, msg, format); wErr != nil {
+			logging.Fluent(p.logger).Warn("Proxy failed to forward daemon message to stdio").WithError(wErr).Log()
+		}
 		p.mu.Unlock()
 	}
 }
@@ -366,13 +386,7 @@ func (p *ProxyDaemon) forwardToDaemon(ctx context.Context, msg []byte, format *M
 		writer := bufio.NewWriter(conn)
 		if err := p.daemonTransport.WriteMessage(writer, msg, format); err != nil {
 			logging.Fluent(p.logger).Warn("Proxy failed to write to daemon").WithError(err).Log()
-			p.mu.Lock()
-			if p.conn == conn {
-				_ = p.conn.Close()
-				p.conn = nil
-				p.daemonAlive.Store(false)
-			}
-			p.mu.Unlock()
+			p.dropDaemonConn(conn, "write_error", false)
 			if time.Now().After(deadline) {
 				p.replyDaemonUnavailable(msg, format)
 				return
@@ -414,7 +428,7 @@ func (p *ProxyDaemon) tryConnectOnce(replayInit bool) error {
 
 	p.mu.Lock()
 	if p.conn != nil {
-		_ = newConn.Close()
+		p.closeConnQuietly(newConn, "duplicate_connect")
 		p.mu.Unlock()
 		return nil
 	}
@@ -427,7 +441,9 @@ func (p *ProxyDaemon) tryConnectOnce(replayInit bool) error {
 
 	if replayInit && len(initMsg) > 0 {
 		logging.Fluent(p.logger).Info("Proxy re-sending initialize message").Log()
-		_ = p.daemonTransport.WriteMessage(bufio.NewWriter(newConn), initMsg, initFormat)
+		if wErr := p.daemonTransport.WriteMessage(bufio.NewWriter(newConn), initMsg, initFormat); wErr != nil {
+			logging.Fluent(p.logger).Warn("Proxy failed to replay initialize message").WithError(wErr).Log()
+		}
 		// IDE will not re-send notifications/initialized after daemon restart; re-subscribe.
 		p.ideSubscribed.Store(false)
 		goroutinelabels.NewGoroutine("mcp_proxy", "ensure IDE events/subscribe after reconnect init").
@@ -533,7 +549,9 @@ func (p *ProxyDaemon) replyDaemonUnavailable(msg []byte, format *MessageFormat) 
 		format = &MessageFormat{IsRawJSON: true}
 	}
 	p.mu.Lock()
-	_ = p.stdioTransport.WriteMessage(bufio.NewWriter(p.stdout), resp, format)
+	if wErr := p.stdioTransport.WriteMessage(bufio.NewWriter(p.stdout), resp, format); wErr != nil {
+		logging.Fluent(p.logger).Debug("Proxy failed to write daemon-unavailable reply").WithError(wErr).Log()
+	}
 	p.mu.Unlock()
 }
 
@@ -561,14 +579,7 @@ func (p *ProxyDaemon) heartbeatLoop(ctx context.Context) {
 				if err := p.daemonTransport.WriteMessage(writer, []byte(pingMsg), format); err != nil {
 					p.heartbeatFailuresTotal.Add(1)
 					logging.Fluent(p.logger).Warn("Proxy heartbeat failed").WithError(err).Log()
-					p.mu.Lock()
-					if p.conn == conn {
-						_ = p.conn.Close()
-						p.conn = nil
-						p.daemonAlive.Store(false)
-						p.ideSubscribed.Store(false)
-					}
-					p.mu.Unlock()
+					p.dropDaemonConn(conn, "heartbeat_error", true)
 				}
 			}
 		}
@@ -594,7 +605,7 @@ func (p *ProxyDaemon) ProbeDaemon(timeout time.Duration) bool {
 	if err != nil {
 		return false
 	}
-	_ = conn.Close()
+	p.closeConnQuietly(conn, "probe")
 	return true
 }
 
@@ -657,8 +668,10 @@ func (p *ProxyDaemon) initializeRPCConn(br *bufio.Reader, writer *bufio.Writer, 
 	return nil
 }
 
-// PublishDaemonEvent sends an action.required notification to the MCP daemon over TCP IPC.
-func (p *ProxyDaemon) PublishDaemonEvent(ctx context.Context, message, agentID, eventID string) error {
+func (p *ProxyDaemon) openEphemeralRPCConn(ctx context.Context, opName string) (net.Conn, *bufio.Reader, *bufio.Writer, ClientTLSOptions, error) {
+	if p == nil {
+		return nil, nil, nil, ClientTLSOptions{}, errfmt.Errorf("nil proxy daemon")
+	}
 	tlsOpts := p.getTLSOpts()
 	dialTimeout := 500 * time.Millisecond
 	if tlsOpts.Enabled() {
@@ -666,19 +679,29 @@ func (p *ProxyDaemon) PublishDaemonEvent(ctx context.Context, message, agentID, 
 	}
 	conn, err := p.dialDaemon(ctx, dialTimeout)
 	if err != nil {
-		return errfmt.Newf("publish daemon event dial").Wrap(err)
+		return nil, nil, nil, ClientTLSOptions{}, errfmt.Newf("%s dial", opName).Wrap(err)
 	}
-	defer conn.Close()
 
 	deadline := time.Now().Add(DefaultFeedSteerMCPProbeTimeout)
 	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
 		deadline = dl
 	}
-	_ = conn.SetDeadline(deadline)
+	if dlErr := conn.SetDeadline(deadline); dlErr != nil {
+		p.closeConnQuietly(conn, opName+"_set_deadline")
+		return nil, nil, nil, ClientTLSOptions{}, errfmt.Newf("%s set deadline", opName).Wrap(dlErr)
+	}
 
 	p.ensureTransports()
-	writer := bufio.NewWriter(conn)
-	br := bufio.NewReader(conn)
+	return conn, bufio.NewReader(conn), bufio.NewWriter(conn), tlsOpts, nil
+}
+
+// PublishDaemonEvent sends an action.required notification to the MCP daemon over TCP IPC.
+func (p *ProxyDaemon) PublishDaemonEvent(ctx context.Context, message, agentID, eventID string) error {
+	conn, br, writer, tlsOpts, err := p.openEphemeralRPCConn(ctx, "publish daemon event")
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
 	if tlsOpts.Enabled() {
 		if initErr := p.initializeRPCConn(br, writer, tlsOpts); initErr != nil {
 			return initErr
@@ -722,29 +745,11 @@ func (p *ProxyDaemon) PublishDaemonEvent(ctx context.Context, message, agentID, 
 }
 
 func (p *ProxyDaemon) queryRPC(ctx context.Context, opName, method string, params map[string]any) (map[string]any, error) {
-	if p == nil {
-		return nil, errfmt.Errorf("nil proxy daemon")
-	}
-	tlsOpts := p.getTLSOpts()
-	dialTimeout := 500 * time.Millisecond
-	if tlsOpts.Enabled() {
-		dialTimeout = DefaultFeedSteerMCPProbeTimeout
-	}
-	conn, err := p.dialDaemon(ctx, dialTimeout)
+	conn, br, writer, tlsOpts, err := p.openEphemeralRPCConn(ctx, opName)
 	if err != nil {
-		return nil, errfmt.Newf("%s dial", opName).Wrap(err)
+		return nil, err
 	}
 	defer conn.Close()
-
-	deadline := time.Now().Add(DefaultFeedSteerMCPProbeTimeout)
-	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
-		deadline = dl
-	}
-	_ = conn.SetDeadline(deadline)
-
-	p.ensureTransports()
-	writer := bufio.NewWriter(conn)
-	br := bufio.NewReader(conn)
 
 	if err := p.initializeRPCConn(br, writer, tlsOpts); err != nil {
 		return nil, err

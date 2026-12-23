@@ -25,15 +25,40 @@ func TestObjectIDCache_ThreadSafetyRegression(t *testing.T) {
 	t.Run("negative_adversarial_nil_cleared_mutated_and_empty_ids", testObjectIDCacheNegativeAdversarial)
 }
 
-func testObjectIDCacheStaticFloor(t *testing.T) {
-	verifyCacheMutexDisciplineAST(t)
-
+func setupObjectIDCacheGoalDir(t *testing.T) (string, string, string) {
+	t.Helper()
 	root := t.TempDir()
 	processDir := datacell.ProcessPrimaryDir(root)
 	goalDir := filepath.Join(processDir, objects.GetDirectoryFromKind(objects.KindGoal))
 	if err := fileutil.MkdirAll(goalDir, paths.DirPerm755); err != nil {
 		t.Fatalf("mkdir goal dir: %v", err)
 	}
+	return root, processDir, goalDir
+}
+
+func launchContentionWorker(wg *sync.WaitGroup, startCh <-chan struct{}, name, purpose string, fn func()) {
+	wg.Add(1)
+	goroutinelabels.NewGoroutine(name, purpose).StartSimple(func() {
+		defer wg.Done()
+		<-startCh
+		fn()
+	})
+}
+
+func newInitializedObjectIDCache(root, processDir string) *ObjectIDCache {
+	c := NewObjectIDCache()
+	c.SetMetadata(&ObjectIDCacheMetadata{
+		BuildTime:   time.Now().UTC(),
+		ProjectRoot: root,
+		ProcessDir:  processDir,
+	})
+	return c
+}
+
+func testObjectIDCacheStaticFloor(t *testing.T) {
+	verifyCacheMutexDisciplineAST(t)
+
+	root, processDir, goalDir := setupObjectIDCacheGoalDir(t)
 
 	liveFile := filepath.Join(goalDir, "goal-static-001.yaml")
 	if err := fileutil.WriteStandardFile(liveFile, []byte("id: GOAL-STATIC-001\nkind: goal\n")); err != nil {
@@ -44,12 +69,7 @@ func testObjectIDCacheStaticFloor(t *testing.T) {
 		t.Fatalf("write stale fixture: %v", err)
 	}
 
-	c := NewObjectIDCache()
-	c.SetMetadata(&ObjectIDCacheMetadata{
-		BuildTime:   time.Now().UTC(),
-		ProjectRoot: root,
-		ProcessDir:  processDir,
-	})
+	c := newInitializedObjectIDCache(root, processDir)
 
 	if err := c.Update("GOAL-STATIC-001", objects.KindGoal, liveFile); err != nil {
 		t.Fatalf("Update live file: %v", err)
@@ -221,12 +241,7 @@ func assertReadCacheFilePathFallbackUnlockedSafe(t *testing.T, fn *ast.FuncDecl)
 }
 
 func testObjectIDCacheOperationalDynamic(t *testing.T) {
-	root := t.TempDir()
-	processDir := datacell.ProcessPrimaryDir(root)
-	goalDir := filepath.Join(processDir, objects.GetDirectoryFromKind(objects.KindGoal))
-	if err := fileutil.MkdirAll(goalDir, paths.DirPerm755); err != nil {
-		t.Fatalf("mkdir goal dir: %v", err)
-	}
+	root, processDir, goalDir := setupObjectIDCacheGoalDir(t)
 
 	fixtureFiles := make([]string, 8)
 	for i := range fixtureFiles {
@@ -238,12 +253,7 @@ func testObjectIDCacheOperationalDynamic(t *testing.T) {
 		fixtureFiles[i] = p
 	}
 
-	c := NewObjectIDCache()
-	c.SetMetadata(&ObjectIDCacheMetadata{
-		BuildTime:   time.Now().UTC(),
-		ProjectRoot: root,
-		ProcessDir:  processDir,
-	})
+	c := newInitializedObjectIDCache(root, processDir)
 	if err := c.SaveCache(root); err != nil {
 		t.Fatalf("initial SaveCache: %v", err)
 	}
@@ -252,24 +262,46 @@ func testObjectIDCacheOperationalDynamic(t *testing.T) {
 	verifyDeterministicPostStormState(t, c, root, processDir, fixtureFiles)
 }
 
+func exerciseConcurrentCacheReadInvariants(t *testing.T, c *ObjectIDCache, root, id string, maxEntries int) {
+	t.Helper()
+	if entry, ok := c.Get(id); ok && entry != nil && entry.ID != id {
+		t.Errorf("Get(%s) returned mismatched ID %q", id, entry.ID)
+	}
+	if kind, _, ok := c.LocateObject(id); ok && kind != objects.KindGoal {
+		t.Errorf("LocateObject(%s) returned unexpected kind %q", id, kind)
+	}
+	if pathsForKind := c.GetFilePathsForKind(objects.KindGoal); len(pathsForKind) > maxEntries {
+		t.Errorf("GetFilePathsForKind returned %d > %d entries", len(pathsForKind), maxEntries)
+	}
+	if allEntries := c.GetAll(); len(allEntries) > maxEntries {
+		t.Errorf("GetAll returned %d > %d entries", len(allEntries), maxEntries)
+	}
+	if meta := c.GetMetadata(); meta != nil && meta.ProjectRoot != root {
+		t.Errorf("GetMetadata ProjectRoot = %q, want %q", meta.ProjectRoot, root)
+	}
+	if entryCount, mapsNil := c.SnapshotStats(); mapsNil && entryCount > 0 {
+		t.Errorf("SnapshotStats reported mapsNil=true with entryCount=%d", entryCount)
+	}
+	if ids := c.CollectIDs(); len(ids) > maxEntries {
+		t.Errorf("CollectIDs returned %d > %d entries", len(ids), maxEntries)
+	}
+	if count := c.GetEntryCount(); count < 0 {
+		t.Errorf("GetEntryCount returned negative count %d", count)
+	}
+	c.GetEnsureRunner()
+}
+
 func runOperationalContentionStorm(t *testing.T, c *ObjectIDCache, root, processDir string, fixtureFiles []string) {
 	t.Helper()
 	const iterations = 60
 	startCh := make(chan struct{})
 	var wg sync.WaitGroup
 
-	launch := func(name string, fn func()) {
-		wg.Add(1)
-		goroutinelabels.NewGoroutine(name, "objectidcache operational contention test").StartSimple(func() {
-			defer wg.Done()
-			<-startCh
-			fn()
-		})
-	}
+	const workerPurpose = "objectidcache operational contention test"
 
 	for w := 0; w < 3; w++ {
 		workerID := w
-		launch(fmt.Sprintf("test_cache_set_update_%d", workerID), func() {
+		launchContentionWorker(&wg, startCh, fmt.Sprintf("test_cache_set_update_%d", workerID), workerPurpose, func() {
 			for i := 0; i < iterations; i++ {
 				idx := (workerID + i) % len(fixtureFiles)
 				id := fmt.Sprintf("GOAL-DYN-%02d", idx)
@@ -289,23 +321,15 @@ func runOperationalContentionStorm(t *testing.T, c *ObjectIDCache, root, process
 
 	for w := 0; w < 3; w++ {
 		workerID := w
-		launch(fmt.Sprintf("test_cache_readers_%d", workerID), func() {
+		launchContentionWorker(&wg, startCh, fmt.Sprintf("test_cache_readers_%d", workerID), workerPurpose, func() {
 			for i := 0; i < iterations; i++ {
 				id := fmt.Sprintf("GOAL-DYN-%02d", (workerID+i)%len(fixtureFiles))
-				_, _ = c.Get(id)
-				_, _, _ = c.LocateObject(id)
-				_ = c.GetFilePathsForKind(objects.KindGoal)
-				_ = c.GetAll()
-				_ = c.GetMetadata()
-				_, _ = c.SnapshotStats()
-				_ = c.CollectIDs()
-				_ = c.GetEntryCount()
-				_ = c.GetEnsureRunner()
+				exerciseConcurrentCacheReadInvariants(t, c, root, id, len(fixtureFiles))
 			}
 		})
 	}
 
-	launch("test_cache_build_and_invalidate", func() {
+	launchContentionWorker(&wg, startCh, "test_cache_build_and_invalidate", workerPurpose, func() {
 		for i := 0; i < iterations; i++ {
 			idx := i % len(fixtureFiles)
 			id := fmt.Sprintf("GOAL-DYN-%02d", idx)
@@ -322,12 +346,14 @@ func runOperationalContentionStorm(t *testing.T, c *ObjectIDCache, root, process
 				c.Invalidate(id)
 			}
 			if i%5 == 0 {
-				_ = c.BulkInvalidate([]string{id})
+				if removed := c.BulkInvalidate([]string{id}); removed < 0 {
+					t.Errorf("BulkInvalidate returned negative count %d", removed)
+				}
 			}
 		}
 	})
 
-	launch("test_cache_persist_meta_clear", func() {
+	launchContentionWorker(&wg, startCh, "test_cache_persist_meta_clear", workerPurpose, func() {
 		for i := 0; i < iterations/2; i++ {
 			c.SetMetadata(&ObjectIDCacheMetadata{
 				BuildTime:   time.Now().UTC(),
@@ -340,7 +366,9 @@ func runOperationalContentionStorm(t *testing.T, c *ObjectIDCache, root, process
 			if _, err := c.LoadCache(root); err != nil {
 				t.Errorf("LoadCache failed unexpectedly: %v", err)
 			}
-			_ = c.ValidateAndCleanStale()
+			if cleaned := c.ValidateAndCleanStale(); cleaned < 0 {
+				t.Errorf("ValidateAndCleanStale returned negative count %d", cleaned)
+			}
 			if i%7 == 0 {
 				c.Clear()
 			}
@@ -414,27 +442,28 @@ func testObjectIDCacheNegativeAdversarial(t *testing.T) {
 	var wg sync.WaitGroup
 	const iterations = 80
 
-	launch := func(name string, fn func()) {
-		wg.Add(1)
-		goroutinelabels.NewGoroutine(name, "objectidcache negative adversarial test").StartSimple(func() {
-			defer wg.Done()
-			<-startCh
-			fn()
-		})
-	}
+	const advPurpose = "objectidcache negative adversarial test"
 
 	// Reproduces former cache.go:635 race: concurrent Get on nil/cleared cache while Set initializes maps.
-	launch("test_adv_get_nil_and_invalid", func() {
+	launchContentionWorker(&wg, startCh, "test_adv_get_nil_and_invalid", advPurpose, func() {
 		for i := 0; i < iterations; i++ {
-			_, _ = zeroCache.Get("")
-			_, _ = zeroCache.Get("GOAL-ADV-001")
-			_, _, _ = zeroCache.LocateObject("")
-			_ = zeroCache.GetFilePathsForKind("")
+			if _, ok := zeroCache.Get(""); ok {
+				t.Errorf("Get(\"\") unexpectedly found entry on adversarial cache")
+			}
+			if entry, ok := zeroCache.Get("GOAL-ADV-001"); ok && entry != nil && entry.ID != "GOAL-ADV-001" {
+				t.Errorf("Get(GOAL-ADV-001) returned mismatched ID %q", entry.ID)
+			}
+			if _, _, ok := zeroCache.LocateObject(""); ok {
+				t.Errorf("LocateObject(\"\") unexpectedly found entry on adversarial cache")
+			}
+			if emptyKindPaths := zeroCache.GetFilePathsForKind(""); len(emptyKindPaths) != 0 {
+				t.Errorf("GetFilePathsForKind(\"\") returned %d entries, want 0", len(emptyKindPaths))
+			}
 		}
 	})
 
 	// Reproduces former cache.go:271 race: concurrent Set while metadata and processDir are mutated.
-	launch("test_adv_set_and_invalid_inputs", func() {
+	launchContentionWorker(&wg, startCh, "test_adv_set_and_invalid_inputs", advPurpose, func() {
 		draftPath := storage.ObjectDraftPlanePath(rootA, objects.KindGoal, "GOAL-ADV-001")
 		for i := 0; i < iterations; i++ {
 			zeroCache.Set("", &ObjectIDCacheEntry{ID: "", Kind: objects.KindGoal, FilePath: draftPath})
@@ -457,7 +486,7 @@ func testObjectIDCacheNegativeAdversarial(t *testing.T) {
 		}
 	})
 
-	launch("test_adv_metadata_and_clear_mutations", func() {
+	launchContentionWorker(&wg, startCh, "test_adv_metadata_and_clear_mutations", advPurpose, func() {
 		for i := 0; i < iterations; i++ {
 			switch i % 3 {
 			case 0:
