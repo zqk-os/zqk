@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/systemcheck"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 )
 
@@ -105,10 +106,24 @@ func checkInstanceValidationWithValidatorAndData(ctx *cli.Context, stdCtx stdcon
 		storage.BindValidationLookups(options, validateCtx, sp, pkgctx.NewSystemSecurityContext())
 	}
 	options.ProjectRoot = projectRoot
+	fileStorage := extractFileStorage(sp)
 	options.IsDraftPlaneOnly = func(id string) bool {
 		return storage.IsDraftPlaneOnly(projectRoot, "", id)
 	}
 	options.IsCASBacked = func(k, id string) bool {
+		if fileStorage != nil {
+			if cas, casErr := fileStorage.GetContentAddressableStorage(k); casErr == nil && cas != nil {
+				if _, hashErr := cas.GetHashForID(id); hashErr != nil {
+					return false
+				}
+				fp, fpErr := cas.GetFilePathForID(id)
+				if fpErr != nil {
+					return false
+				}
+				_, statErr := fileutil.Stat(fp)
+				return statErr == nil
+			}
+		}
 		return storage.CasBackedObjectID(projectRoot, k, id)
 	}
 

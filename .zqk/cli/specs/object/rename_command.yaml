@@ -1,0 +1,40 @@
+$schema: "../../schemas/command_spec.schema.json"
+
+name: "rename"
+short: "Rename an object (change its ID)"
+
+args:
+  type: "exact"
+  count: 2
+
+flags:
+  - name: "update-references"
+    type: "bool"
+    default: false
+    description: "Update all objects that reference the old ID to use the new ID"
+  - name: "dry-run"
+    type: "bool"
+    default: false
+    description: "Show what would be renamed without making changes"
+
+help:
+  description:
+    - "Rename an object by changing its ID. Same kind; preserves history and updates hash registry."
+    - ""
+    - "Optionally updates all objects that reference the old ID to use the new ID (--update-references)."
+  examples:
+    - comment: "Rename an object"
+      command: "%s object rename BLI-001 BLI-XYZ"
+    - comment: "Rename and update references"
+      command: "%s object rename BLI-001 BLI-XYZ --update-references"
+    - comment: "Dry-run to see what would happen"
+      command: "%s object rename BLI-001 BLI-XYZ --dry-run"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true

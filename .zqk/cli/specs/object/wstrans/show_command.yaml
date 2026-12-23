@@ -1,0 +1,31 @@
+$schema: "../../../schemas/command_spec.schema.json"
+
+name: "show"
+short: "Show a workstream transition by ID or the first transition"
+
+args:
+  type: "maximum"
+  max: 1
+
+help:
+  description:
+    - "Display a workstream transition. If id is provided, show that transition; otherwise list"
+    - "workstream_transition and show the first."
+    - ""
+    - "Respects field-level read permissions (BLI-642). Output format via --format."
+  examples:
+    - comment: "Show first workstream transition"
+      command: "%s object wstrans show"
+    - comment: "Show by ID"
+      command: "%s object wstrans show WST-001"
+    - comment: "Show in JSON format"
+      command: "%s object wstrans show --format json"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true

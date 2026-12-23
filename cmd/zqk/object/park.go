@@ -26,6 +26,7 @@ var parkAllowedTargets = map[string]struct{}{
 // NewParkCmd creates object park — move to deferred, roadmap, or archived along a real lifecycle edge.
 func NewParkCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewObjectParkCommandBuilder()
+	_ = cmd.MarkFlagRequired("to")
 	cli.BindAsyncProgress(cmd, runPark)
 	return cmd
 }

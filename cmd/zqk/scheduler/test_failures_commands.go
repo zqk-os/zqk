@@ -60,7 +60,7 @@ func NewTestFailuresCriteriaEvidenceCmd() *cobra.Command {
 	).
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSchedulerCriteriaEvidenceCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSchedulerTestFailuresCriteriaEvidenceCommandBuilder(), &cobra.Command{
 		Use: "criteria-evidence",
 	})
 	helpBuilder.ApplyToCommand(cmd)
@@ -83,11 +83,9 @@ func NewTestFailuresListCmd() *cobra.Command {
 	).
 		ExcludeCommonFlags()
 
-	// Do not reuse NewSchedulerListCommandBuilder — that is the job-list DNA
-	// (object/scheduler list collision fix).
-	cmd := &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSchedulerTestFailuresListCommandBuilder(), &cobra.Command{
 		Use: "list",
-	}
+	})
 	cli.BindAsyncProgress(cmd, runTestFailuresList)
 
 	// Apply help builder to command
@@ -120,7 +118,7 @@ func NewTestFailuresRerunCmd() *cobra.Command {
 		AddExample("Re-run failing tests for a specific package", "%s scheduler test-failures rerun --package ./pkg/storage").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSchedulerRerunCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSchedulerTestFailuresRerunCommandBuilder(), &cobra.Command{
 		Use: "rerun",
 	})
 	cli.BindAsyncProgress(cmd, runTestFailuresRerun)
@@ -148,7 +146,7 @@ func NewTestFailuresAnalyzeCmd() *cobra.Command {
 	).
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSchedulerAnalyzeCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSchedulerTestFailuresAnalyzeCommandBuilder(), &cobra.Command{
 		Use: "analyze",
 	})
 	cli.BindAsyncProgress(cmd, runTestFailuresAnalyze)
@@ -177,7 +175,7 @@ func NewTestFailuresHealthCmd() *cobra.Command {
 	).
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSchedulerHealthCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSchedulerTestFailuresHealthCommandBuilder(), &cobra.Command{
 		Use: "health",
 	})
 	helpBuilder.ApplyToCommand(cmd)

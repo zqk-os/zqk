@@ -301,6 +301,14 @@ func (mp *MessageProcessor) handleNotification(ctx context.Context, req *JSONRPC
 	// Use traceLogf instead (doesn't go through message queue)
 	mp.server.traceLogf("[MCP_DEBUG] Notification received: method=%s", req.Method)
 
+	// Fail closed on unauthenticated TLS/mTLS event injection in multiClient mode.
+	if mp.server != nil && mp.server.multiClient.Load() && !mp.authenticated.Load() && req.Method == notificationMethodEvent {
+		if mp.connState != nil && mp.connState.getTLSConnectionState() != nil {
+			mp.server.traceLogf("[MCP_WARN] Rejected unauthenticated TLS/mTLS notification: method=%s", req.Method)
+			return nil
+		}
+	}
+
 	var err error
 	func() {
 		defer func() {
@@ -365,8 +373,11 @@ func (mp *MessageProcessor) handleRequest(ctx context.Context, req *JSONRPCReque
 
 	// Unauthenticated TCP control plane protection (CRIT-CEF-R15-MCP-LOOPBACK-AUTH-001 / REQ-CEF-R2-SEC-MCP-TCP-AUTH)
 	if mp.server.multiClient.Load() && !mp.authenticated.Load() {
-		// Only initialize, ping, events/list (diagnostic), and shutdown are allowed before authentication
-		if req.Method != "initialize" && req.Method != "ping" && req.Method != "shutdown" && req.Method != "events/list" {
+		// On plain loopback TCP, allow initialize, ping, events/list (diagnostic), and shutdown before authentication.
+		// On TLS/mTLS listeners, events/list also requires prior initialize authentication.
+		isTLS := mp.connState != nil && mp.connState.getTLSConnectionState() != nil
+		allowedPreAuth := req.Method == "initialize" || req.Method == "ping" || req.Method == "shutdown" || (!isTLS && req.Method == "events/list")
+		if !allowedPreAuth {
 			resp := NewErrorResponse(req.ID, Unauthenticated, "Authentication required: loopback/TCP MCP requests must authenticate via initialize before calling tools or accessing kernel resources (CRIT-CEF-R15-MCP-LOOPBACK-AUTH-001)", nil)
 			return mp.sendResponse(resp, format, writer, nil)
 		}
