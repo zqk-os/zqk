@@ -137,10 +137,6 @@ func CreateCASVisible(t testing.TB, fs ObjectStorageProvider, ctx context.Contex
 		currentStatus := objects.GetString(obj, objects.FieldKeyStatus)
 		if !explicitLeave || currentStatus == leaveStatus {
 			t.Logf("CreateCASVisible %s: objectDraftPlaneExists is FALSE! Skipping promote!", id)
-			// Keep caller map aligned with durable status.
-			if currentStatus != "" {
-				obj[objects.FieldKeyStatus] = currentStatus
-			}
 			return
 		}
 	}

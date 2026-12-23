@@ -108,7 +108,7 @@ func executeLifecycleHook(ctx context.Context, kind, fromState, toState string, 
 	if handler == nil {
 		return nil
 	}
-	return handler(ctx, kind, fromState, toState, objectData)
+	return handler(ctx, kind, fromState, toState, objects.DeepCloneMap(objectData))
 }
 
 // executeCacheOperationWithID executes cache operations with optional ID update

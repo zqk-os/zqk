@@ -12,6 +12,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
 )
 
@@ -244,7 +245,7 @@ func broadcastInvalidationShockwaveWithOldHash(ctx context.Context, op, kind, id
 		NewHash:    newHash,
 		Path:       path,
 		Timestamp:  time.Now(),
-		ObjectData: objectData,
+		ObjectData: objects.DeepCloneMap(objectData),
 	}
 
 	BroadcastInvalidation(ctx, event)
