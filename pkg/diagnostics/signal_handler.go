@@ -38,7 +38,19 @@ const (
 // When SIGUSR1 is received, diagnostics are captured to outputDir with the given prefix.
 // The handler runs in a background goroutine and respects context cancellation.
 func SetupSignalHandler(ctx context.Context, projectRoot, prefix string) {
+	setupSignalHandlerWithHooks(ctx, projectRoot, prefix, nil, nil)
+}
+
+func setupSignalHandlerWithHooks(
+	ctx context.Context,
+	projectRoot, prefix string,
+	onCaptureDone func(error),
+	onExit func(),
+) {
 	if runtime.GOOS == osWindows {
+		if onExit != nil {
+			onExit()
+		}
 		return // SIGUSR1 not available on Windows
 	}
 
@@ -50,7 +62,12 @@ func SetupSignalHandler(ctx context.Context, projectRoot, prefix string) {
 		WithContext(ctx).
 		WithBudget(bud).
 		StartSimple(func() {
-			defer signal.Stop(sigChan)
+			defer func() {
+				signal.Stop(sigChan)
+				if onExit != nil {
+					onExit()
+				}
+			}()
 			for {
 				select {
 				case <-ctx.Done():
@@ -68,15 +85,20 @@ func SetupSignalHandler(ctx context.Context, projectRoot, prefix string) {
 						captureBuilder.StartSimple(func() {
 							// POL-CODE-007: use logging framework for all output
 							logger := logging.GetLoggerFromProfile(systemProfileName)
+							var captureErr error
 							defer func() {
 								if r := recover(); r != nil {
 									logging.Fluent(logger).Error(logMsgCapturePanicked, errfmt.Errorf(panicValueFmt, r)).Log()
 								}
+								if onCaptureDone != nil {
+									onCaptureDone(captureErr)
+								}
 							}()
 
 							outputDir := filepath.Join(projectRoot, paths.ProjectDataDir, diagnosticsSubdir, prefix)
-							if err := CaptureDiagnostics(outputDir, prefix); err != nil {
-								logging.Fluent(logger).Error(logMsgCaptureFailed, err).
+							captureErr = CaptureDiagnostics(outputDir, prefix)
+							if captureErr != nil {
+								logging.Fluent(logger).Error(logMsgCaptureFailed, captureErr).
 									String(logFieldOutputDir, outputDir).
 									Log()
 							} else {

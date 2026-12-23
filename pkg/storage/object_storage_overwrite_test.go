@@ -136,17 +136,19 @@ func TestUpdateRequiresExplicitConfirmation(t *testing.T) {
 	secCtx := pkgctx.NewSecurityContext("ACC-TEST", []string{"admin"}, []string{"read:*", "write:*"})
 	ctx := context.Background()
 
-	// Create initial object
+	// Create initial object with a backdated updated_at so the first Update() deterministically advances it.
 	objID := "BLI-998"
+	backdatedAt := time.Now().UTC().Add(-2 * time.Second).Format(time.RFC3339)
 	obj := map[string]any{
 		objects.FieldKeyID:            objID,
 		objects.FieldKeyKind:          "backlog_item",
 		objects.FieldKeyTitle:         "Original Title",
 		objects.FieldKeyStatus:        objects.ObjectStatusExploring,
 		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		objects.FieldKeyUpdatedAt:     backdatedAt,
 	}
 
-	storage.CreateCASVisible(t, fos, ctx, secCtx, obj, "")
+	storage.CreateCASVisible(t, fos, ctx, pkgctx.NewSystemSecurityContext(), obj, "")
 
 	// Read object to get updated_at timestamp
 	obj1, err := fos.Read(ctx, secCtx, objID)
@@ -154,9 +156,6 @@ func TestUpdateRequiresExplicitConfirmation(t *testing.T) {
 		t.Fatalf("failed to read object: %v", err)
 	}
 	originalUpdatedAt, _ := obj1[objects.FieldKeyUpdatedAt].(string)
-
-	// Intentional timestamp-granularity wait so updated_at advances before first update.
-	time.Sleep(10 * time.Millisecond)
 
 	// Update object (first update)
 	updates1 := map[string]any{
@@ -357,6 +356,7 @@ func TestConcurrentUpdatesPreventOverwrite(t *testing.T) {
 	ctx := context.Background()
 
 	objID := "BLI-997"
+	backdatedAt := time.Now().UTC().Add(-2 * time.Second).Format(time.RFC3339)
 	obj := map[string]any{
 		objects.FieldKeyID:            objID,
 		objects.FieldKeyKind:          "backlog_item",
@@ -364,17 +364,16 @@ func TestConcurrentUpdatesPreventOverwrite(t *testing.T) {
 		objects.FieldKeyDescription:   "Durable description for concurrent update test",
 		objects.FieldKeyStatus:        objects.ObjectStatusRoadmap,
 		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		objects.FieldKeyUpdatedAt:     backdatedAt,
 	}
 
-	storage.CreateCASVisible(t, fos, ctx, secCtx, obj, "")
+	storage.CreateCASVisible(t, fos, ctx, pkgctx.NewSystemSecurityContext(), obj, "")
 
 	initial, err := fos.Read(ctx, secCtx, objID)
 	require.NoError(t, err, "failed to read initial object")
 	initialUpdatedAt, ok := initial[objects.FieldKeyUpdatedAt].(string)
 	require.True(t, ok, "initial updated_at should be string")
 
-	// Intentional timestamp-granularity wait so concurrent updates diverge from initialUpdatedAt.
-	time.Sleep(10 * time.Millisecond)
 	t.Setenv(zqkenv.TestMode().Name(), "true")
 
 	const concurrency = 10

@@ -44,12 +44,10 @@ func TestSubprocessLifecycleExecutionOrganizer(t *testing.T) {
 		// Wait for command to exit
 		_ = cmd.Wait()
 
-		// Verify process is gone
-		time.Sleep(50 * time.Millisecond)
-		err := syscall.Kill(pid, 0)
-		if err == nil {
-			t.Fatalf("expected child PID %d to be terminated, but still responsive to signal 0", pid)
-		}
+		// Verify process is gone deterministically
+		Eventually(t, 500*time.Millisecond, 5*time.Millisecond, func() bool {
+			return syscall.Kill(pid, 0) != nil
+		})
 	})
 
 	t.Run("Stage2_AdversarialBoundary_ContextCancelReapsProcessTree", func(t *testing.T) {
@@ -68,10 +66,9 @@ func TestSubprocessLifecycleExecutionOrganizer(t *testing.T) {
 			t.Fatalf("expected command to exit with error on cancellation, got nil")
 		}
 
-		time.Sleep(50 * time.Millisecond)
-		if killErr := syscall.Kill(pid, 0); killErr == nil {
-			t.Fatalf("expected child PID %d to be reaped by context cancellation, but still alive", pid)
-		}
+		Eventually(t, 500*time.Millisecond, 5*time.Millisecond, func() bool {
+			return syscall.Kill(pid, 0) != nil
+		})
 	})
 
 	t.Run("Stage3_NegativeInvariant_VerifyNoSubprocessLeaksClean", func(t *testing.T) {

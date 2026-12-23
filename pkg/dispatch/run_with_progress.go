@@ -62,11 +62,22 @@ func runProgressHeartbeat(
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	runProgressHeartbeatWithTicks(ctx, helper, operationType, state, ticker.C, nil)
+}
+
+func runProgressHeartbeatWithTicks(
+	ctx context.Context,
+	helper *coordination.ProgressHelper,
+	operationType string,
+	state *progressState,
+	ticks <-chan time.Time,
+	onTick func(),
+) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-ticks:
 			stage, message := state.get()
 			msg := fmt.Sprintf(messageOpPrefix, operationType)
 			if stage != emptyProgressValue || message != emptyProgressValue {
@@ -79,6 +90,9 @@ func runProgressHeartbeat(
 				}
 			}
 			_ = helper.EmitStatusChange(ctx, statusStarted, statusInProgress, msg, nil)
+			if onTick != nil {
+				onTick()
+			}
 		}
 	}
 }
