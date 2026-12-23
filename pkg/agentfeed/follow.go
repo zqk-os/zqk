@@ -129,6 +129,15 @@ func resolveFeedPath(projectRoot string) (string, error) {
 	return datacell.EffectiveAgentChatChannelEventsJSONLPath(root, cfg), nil
 }
 
+func isContextDone(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return true
+	default:
+		return false
+	}
+}
+
 func runInitialFollowPass(
 	ctx context.Context,
 	follower *feedLineFollower,
@@ -137,7 +146,7 @@ func runInitialFollowPass(
 	cutoff time.Time,
 	emit func(TailEvent) error,
 ) error {
-	if ctx.Err() != nil {
+	if isContextDone(ctx) {
 		return nil
 	}
 	if f.SkipInitialBacklog {
@@ -169,7 +178,7 @@ func runInitialFollowPass(
 		ring = ordered
 	}
 	for _, ev := range ring {
-		if ctx.Err() != nil {
+		if isContextDone(ctx) {
 			return nil
 		}
 		if err := emit(ev); err != nil {
@@ -196,7 +205,7 @@ func runLiveFollowLoop(
 		if !ok {
 			return nil
 		}
-		if ctx.Err() != nil {
+		if isContextDone(ctx) {
 			return nil
 		}
 		return emit(te)
@@ -216,7 +225,7 @@ func runLiveFollowLoop(
 			}
 		case <-ticker.C:
 		}
-		if ctx.Err() != nil {
+		if isContextDone(ctx) {
 			return nil
 		}
 		watcher.refreshWatch()
@@ -359,7 +368,7 @@ func (fl *feedLineFollower) drainLines(ctx context.Context, onLine func([]byte) 
 		return err
 	}
 	for {
-		if ctx.Err() != nil {
+		if isContextDone(ctx) {
 			return nil
 		}
 		n, rerr := fl.file.Read(fl.readBuf)
