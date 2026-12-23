@@ -1,7 +1,9 @@
 package workflowpack
 
 import (
+	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -14,6 +16,24 @@ func TestResolveModuleRoot_RelativeStartDir(t *testing.T) {
 	}
 	if !filepath.IsAbs(root) {
 		t.Fatalf("expected absolute root, got %q", root)
+	}
+}
+
+func TestResolveModuleRoot_AbsPathError(t *testing.T) {
+	origAbs := absPath
+	t.Cleanup(func() { absPath = origAbs })
+
+	sentinel := errors.New("injected abs failure")
+	absPath = func(string) (string, error) {
+		return "", sentinel
+	}
+
+	_, err := ResolveModuleRoot("relative/path")
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("expected wrapped sentinel error, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "resolve module root abs") {
+		t.Fatalf("expected resolve module root abs context, got %q", err.Error())
 	}
 }
 
