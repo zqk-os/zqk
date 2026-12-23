@@ -5,7 +5,7 @@ package workstream_transition
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_workstream_transitionsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_workstream_transitions"
+	domain_orgenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_org"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,16 +34,16 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_workstream_transitionsenum.Status
+type Status = domain_orgenum.WorkstreamTransitionStatus
 
 const (
-	StatusActive     Status = shared_workstream_transitionsenum.StatusActive
-	StatusArchived   Status = shared_workstream_transitionsenum.StatusArchived
-	StatusComplete   Status = shared_workstream_transitionsenum.StatusComplete
-	StatusConceptual Status = shared_workstream_transitionsenum.StatusConceptual
-	StatusError      Status = shared_workstream_transitionsenum.StatusError
-	StatusOriginated Status = shared_workstream_transitionsenum.StatusOriginated
-	StatusPlanned    Status = shared_workstream_transitionsenum.StatusPlanned
+	StatusActive     Status = domain_orgenum.WorkstreamTransitionStatusActive
+	StatusArchived   Status = domain_orgenum.WorkstreamTransitionStatusArchived
+	StatusComplete   Status = domain_orgenum.WorkstreamTransitionStatusComplete
+	StatusConceptual Status = domain_orgenum.WorkstreamTransitionStatusConceptual
+	StatusError      Status = domain_orgenum.WorkstreamTransitionStatusError
+	StatusOriginated Status = domain_orgenum.WorkstreamTransitionStatusOriginated
+	StatusPlanned    Status = domain_orgenum.WorkstreamTransitionStatusPlanned
 )
 
 type Trigger string

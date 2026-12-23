@@ -5,7 +5,7 @@ package department
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_departmentsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_departments"
+	domain_orgenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_org"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_departmentsenum.Status
+type Status = domain_orgenum.DepartmentStatus
 
 const (
-	StatusApproved    Status = shared_departmentsenum.StatusApproved
-	StatusArchived    Status = shared_departmentsenum.StatusArchived
-	StatusConceptual  Status = shared_departmentsenum.StatusConceptual
-	StatusError       Status = shared_departmentsenum.StatusError
-	StatusImplemented Status = shared_departmentsenum.StatusImplemented
-	StatusInProgress  Status = shared_departmentsenum.StatusInProgress
-	StatusOriginated  Status = shared_departmentsenum.StatusOriginated
-	StatusProposed    Status = shared_departmentsenum.StatusProposed
+	StatusApproved    Status = domain_orgenum.DepartmentStatusApproved
+	StatusArchived    Status = domain_orgenum.DepartmentStatusArchived
+	StatusConceptual  Status = domain_orgenum.DepartmentStatusConceptual
+	StatusError       Status = domain_orgenum.DepartmentStatusError
+	StatusImplemented Status = domain_orgenum.DepartmentStatusImplemented
+	StatusInProgress  Status = domain_orgenum.DepartmentStatusInProgress
+	StatusOriginated  Status = domain_orgenum.DepartmentStatusOriginated
+	StatusProposed    Status = domain_orgenum.DepartmentStatusProposed
 )

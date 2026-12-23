@@ -67,14 +67,25 @@ func consolidatedSharedStatusOwner(outputDir, pkgSegment string) (domainEnumOwne
 	}
 	kernelPkg := enumModuleBasePath + "/domain_kernel"
 	platformPkg := enumModuleBasePath + "/domain_platform"
+	orgPkg := enumModuleBasePath + "/domain_org"
 	owners := map[string]domainEnumOwner{
-		"shared_accounts":       {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "AccountStatus", ConstPrefix: "AccountStatus"},
-		"shared_qa_success":     {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "QASuccessStatus", ConstPrefix: "QASuccessStatus"},
-		"shared_zqk_sessions":   {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "ZqkSessionStatus", ConstPrefix: "SessionStatus"},
-		"shared_audit":          {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "AuditStatus", ConstPrefix: "AuditStatus"},
-		"shared_policies":       {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "PolicyStatus", ConstPrefix: "PolicyStatus"},
-		"shared_rules":          {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "RuleStatus", ConstPrefix: "RuleStatus"},
-		"shared_scheduler_jobs": {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "SchedulerJobStatus", ConstPrefix: "SchedulerJobStatus"},
+		"shared_accounts":               {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "AccountStatus", ConstPrefix: "AccountStatus"},
+		"shared_qa_success":             {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "QASuccessStatus", ConstPrefix: "QASuccessStatus"},
+		"shared_zqk_sessions":           {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "ZqkSessionStatus", ConstPrefix: "SessionStatus"},
+		"shared_audit":                  {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "AuditStatus", ConstPrefix: "AuditStatus"},
+		"shared_policies":               {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "PolicyStatus", ConstPrefix: "PolicyStatus"},
+		"shared_rules":                  {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "RuleStatus", ConstPrefix: "RuleStatus"},
+		"shared_scheduler_jobs":         {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "SchedulerJobStatus", ConstPrefix: "SchedulerJobStatus"},
+		"shared_corporate_initiatives":  {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "CorporateInitiativeStatus", ConstPrefix: "CorporateInitiativeStatus"},
+		"shared_departments":            {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "DepartmentStatus", ConstPrefix: "DepartmentStatus"},
+		"shared_divisions":              {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "DivisionStatus", ConstPrefix: "DivisionStatus"},
+		"shared_domain_registries":      {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "DomainRegistryStatus", ConstPrefix: "DomainRegistryStatus"},
+		"shared_important_dates":        {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "ImportantDateStatus", ConstPrefix: "ImportantDateStatus"},
+		"shared_organizational_changes": {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "OrganizationalChangeStatus", ConstPrefix: "OrganizationalChangeStatus"},
+		"shared_organizations":          {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "OrganizationStatus", ConstPrefix: "OrganizationStatus"},
+		"shared_partnerships":           {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "PartnershipStatus", ConstPrefix: "PartnershipStatus"},
+		"shared_stakeholder_profiles":   {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "StakeholderProfileStatus", ConstPrefix: "StakeholderProfileStatus"},
+		"shared_workstream_transitions": {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "WorkstreamTransitionStatus", ConstPrefix: "WorkstreamTransitionStatus"},
 	}
 	owner, ok := owners[pkgSegment]
 	return owner, ok
