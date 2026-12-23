@@ -269,7 +269,39 @@ func schedulerE2ETeardown(t *testing.T, binaryPath, workspace, scenarioRoot stri
 	killSchedulerDaemonPIDIfAlive(t, statusDaemonPID)
 	killProcessesHoldingTestBinary(t, binaryPath)
 	killCLIProcessesMatchingExecutablePath(t, binaryPath)
-	time.Sleep(schedulerE2EPostCleanupSettle)
+	waitForSchedulerTeardownSettled(statusDaemonPID, scenarioRoot, schedulerE2EPostCleanupSettle)
+}
+
+func waitForSchedulerTeardownSettled(pid int, projectRoot string, maxWait time.Duration) {
+	pidPath := paths.SchedulerPIDFilePath(projectRoot)
+	settled := func() bool {
+		if _, err := fileutil.Stat(pidPath); !errors.Is(err, fileutil.ErrNotExist) {
+			return false
+		}
+		if pid > 0 && pid != os.Getpid() && runtime.GOOS != "windows" {
+			if err := syscall.Kill(pid, 0); err == nil {
+				return false
+			}
+		}
+		return true
+	}
+	if settled() {
+		return
+	}
+	timer := time.NewTimer(maxWait)
+	defer timer.Stop()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-timer.C:
+			return
+		case <-ticker.C:
+			if settled() {
+				return
+			}
+		}
+	}
 }
 
 // killSchedulerDaemonPIDIfAlive sends SIGKILL to the PID we observed in "scheduler status" if still running.
@@ -331,12 +363,16 @@ func killProcessesHoldingTestBinary(t *testing.T, binaryPath string) {
 func sweepSchedulerPIDFileUntilRemoved(t *testing.T, projectRoot string) {
 	t.Helper()
 	pidPath := paths.SchedulerPIDFilePath(projectRoot)
-	for range schedulerE2EPIDSweepMax {
+	ticker := time.NewTicker(schedulerE2EPIDSweepInterval)
+	defer ticker.Stop()
+	for attempt := range schedulerE2EPIDSweepMax {
 		killSchedulerDaemonByPIDFile(t, projectRoot)
 		if _, err := fileutil.Stat(pidPath); errors.Is(err, fileutil.ErrNotExist) {
 			return
 		}
-		time.Sleep(schedulerE2EPIDSweepInterval)
+		if attempt+1 < schedulerE2EPIDSweepMax {
+			<-ticker.C
+		}
 	}
 }
 

@@ -2,6 +2,7 @@ package system
 
 import (
 	"context"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -54,8 +55,8 @@ func TestDiscoveryEarlyCompletion_StableCount(t *testing.T) {
 			{ObjectID: "TEST-002", Kind: "test_kind", Path: "test2.yaml"},
 			{ObjectID: "TEST-003", Kind: "test_kind", Path: "test3.yaml"},
 		}
-		// Wait a bit to simulate discovery completing
-		time.Sleep(100 * time.Millisecond)
+		// Yield cooperatively before sending second discovery batch
+		runtime.Gosched()
 		// Send one more batch
 		filesChan <- []scannedFile{
 			{ObjectID: "TEST-004", Kind: "test_kind", Path: "test4.yaml"},
@@ -235,10 +236,11 @@ func TestDiscoveryStableCountDetection(t *testing.T) {
 		},
 	}
 
+	simulatedNow := startTime
 	for _, scenario := range scenarios {
 		t.Run(scenario.name, func(t *testing.T) {
-			time.Sleep(scenario.waitTime)
-			now := time.Now()
+			simulatedNow = simulatedNow.Add(scenario.waitTime)
+			now := simulatedNow
 
 			atomic.StoreInt64(&totalFound, scenario.count)
 			currentCount := atomic.LoadInt64(&totalFound)
@@ -267,8 +269,9 @@ func TestDiscoveryStreamingChannel_ConcurrentConsumption(t *testing.T) {
 	defer cancel()
 
 	streamChan := make(chan []scannedFile, 100)
+	batchAck := make(chan struct{}, 1)
 
-	// Producer: send files in batches
+	// Producer: send files in batches, synchronized via consumer acknowledgements
 	goroutinelabels.NewGoroutine("system_test", "stream producer").StartSimple(func() {
 		defer close(streamChan)
 		batches := [][]scannedFile{
@@ -282,7 +285,11 @@ func TestDiscoveryStreamingChannel_ConcurrentConsumption(t *testing.T) {
 			case <-ctx.Done():
 				return
 			}
-			time.Sleep(100 * time.Millisecond)
+			select {
+			case <-batchAck:
+			case <-ctx.Done():
+				return
+			}
 		}
 	})
 
@@ -300,6 +307,11 @@ func TestDiscoveryStreamingChannel_ConcurrentConsumption(t *testing.T) {
 					return
 				}
 				atomic.AddInt64(&receivedCount, int64(len(batch)))
+				select {
+				case batchAck <- struct{}{}:
+				case <-ctx.Done():
+					return
+				}
 			}
 		}
 	})
@@ -327,13 +339,15 @@ func TestDiscoveryEarlyCompletion_ContextCancellation(t *testing.T) {
 	discoveryComplete := make(chan struct{})
 	var discoveryCompleteOnce sync.Once
 
-	// Simulate early completion triggered by stable count
+	// Simulate early completion triggered by stable count via explicit channel signal
+	triggerEarlyComplete := make(chan struct{})
 	goroutinelabels.NewGoroutine("system_test", "simulate early completion").StartSimple(func() {
-		time.Sleep(100 * time.Millisecond)
+		<-triggerEarlyComplete
 		discoveryCompleteOnce.Do(func() {
 			close(discoveryComplete)
 		})
 	})
+	close(triggerEarlyComplete)
 
 	// Wait for either early completion or context cancellation
 	select {
