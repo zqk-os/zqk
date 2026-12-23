@@ -7,7 +7,6 @@ import (
 	"github.com/spf13/cobra"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	clicontext "github.com/zqk-os/zqk/pkg/cliapp/context"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -15,7 +14,7 @@ import (
 
 // NewVetConfigCmd creates the vet-config command using the generated builder
 func NewVetConfigCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemVetConfigCommandBuilder(), &cobra.Command{Use: "vet-config"})
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("vet-config").WithShort("Validate workspace and brand configuration files").Build(), &cobra.Command{Use: "vet-config"})
 	cli.BindAsyncProgress(cmd, runVetConfig)
 	return cmd
 }

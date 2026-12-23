@@ -12,7 +12,7 @@ import (
 
 // NewRebuildGraphProjectionCmd wires command builder from spec.
 func NewRebuildGraphProjectionCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewRebuildGraphProjectionCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewSystemRebuildGraphProjectionCommandBuilder()
 	cmd.RunE = runRebuildGraphProjection
 	return cmd
 }

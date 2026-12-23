@@ -5,7 +5,7 @@ package maturation_report
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_maturation_reportsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_maturation_reports"
+	domain_governanceenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_governance"
 )
 
 type GraduationStatus string
@@ -42,15 +42,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_maturation_reportsenum.Status
+type Status = domain_governanceenum.MaturationReportStatus
 
 const (
-	StatusApproved    Status = shared_maturation_reportsenum.StatusApproved
-	StatusArchived    Status = shared_maturation_reportsenum.StatusArchived
-	StatusConceptual  Status = shared_maturation_reportsenum.StatusConceptual
-	StatusError       Status = shared_maturation_reportsenum.StatusError
-	StatusImplemented Status = shared_maturation_reportsenum.StatusImplemented
-	StatusInProgress  Status = shared_maturation_reportsenum.StatusInProgress
-	StatusOriginated  Status = shared_maturation_reportsenum.StatusOriginated
-	StatusProposed    Status = shared_maturation_reportsenum.StatusProposed
+	StatusApproved    Status = domain_governanceenum.MaturationReportStatusApproved
+	StatusArchived    Status = domain_governanceenum.MaturationReportStatusArchived
+	StatusConceptual  Status = domain_governanceenum.MaturationReportStatusConceptual
+	StatusError       Status = domain_governanceenum.MaturationReportStatusError
+	StatusImplemented Status = domain_governanceenum.MaturationReportStatusImplemented
+	StatusInProgress  Status = domain_governanceenum.MaturationReportStatusInProgress
+	StatusOriginated  Status = domain_governanceenum.MaturationReportStatusOriginated
+	StatusProposed    Status = domain_governanceenum.MaturationReportStatusProposed
 )

@@ -17,9 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 110 |
+| Applied | 111 |
 | Still open | 0 |
-| Intentionally deferred | 4 |
+| Intentionally deferred | 3 |
 | Total | 114 |
 
 ## Inventory
@@ -32,8 +32,13 @@ Dispositions:
 | F-ARCH-001 | Move UI data queries out of `cmd/zqk` dependencies and split oversized TUI files | Applied | Modularized `pkg/tui` under 1,500-line budget (`model.go`, `views_*.go`) with zero `cmd/zqk` imports; verified by `pkg/tui/tui_modularization_test.go` and `ADR_TUI_MODULARIZATION.md`. |
 | F-ARCH-002 | Remove the `pkg/storage` import of `pkg/primaryorch` | Applied | `pkg/storage/object_storage_file.go` states there is no upward `pkg/storage -> pkg/primaryorch` import, and no production import remains. |
 | F-ARCH-003 | Split `cmd/zqk/system` and `cmd/zqk/app/root.go` into service packages | Applied | Extracted `pkg/cli/rootruntime` (`root.go` 872 -> 321) and `pkg/systemservice/{doctor,cleanup,snapshot}` with callback-inverted broker probing and `layering_guard_test.go`; see `ADR_SYSTEM_AND_ROOT_SERVICE_DECOMPOSITION.md`. |
-| F-ARCH-004 | Make command specifications the single source of truth and partition generated builders | Intentionally deferred | Wave 1 moved `rules_generate_logic.go` to `pkg/agentrules` (11-line `rules_generate_wire.go` delegate) and added AST guard `builder_purity_test.go` (`ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE1.md`); Wave 2 (`scheduler_builders.go` and partitioning) remains deferred. |
-| F-ARCH-005 | Consolidate enum micro-packages into domain packages | Intentionally deferred | Wave 1 (`139 -> 130`, `ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE1.md`) moved concrete enums to `domain_kernel`/`domain_platform`; Wave 2A (`130 -> 123`, `ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE2A.md`) migrated 10 callers + `enum_codegen.go` and retired 7 `shared_*` shims; Wave 2E (`123 -> 112`, `69 -> 57` `shared_*`, `ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE2E.md`) introduced `domain_delivery`, migrated `enum_codegen.go` + 13 delivery/pipeline callers, retired 12 `shared_*` shims, and ratcheted `domain_consolidation_test.go`. Remaining Wave 2 clusters stay deferred. |
+| F-ARCH-004 | Make command specifications the single source of truth and partition generated builders | Applied | Wave 1 (`WAVE1.md`) moved `rules_generate_logic.go` to `pkg/agentrules`; Wave 2 (`WAVE2.md`) retired `scheduler_builders.go` (`208 -> 206`); Wave 3A (`WAVE3A.md`) spec-generated 32 `object_*` builders (`206 -> 174`); Wave 3B (`WAVE3B.md`) retired 69 `system_*` builders (`174 -> 105`); Wave 3C (`ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE3C.md`) retired all 104 remaining misc builders (`105 -> 1` non-generated = `rules_generate_wire.go` only, `0` legacy command builders, locked in `builder_purity_test.go`). |
+| F-ARCH-005 | Consolidate enum micro-packages into domain packages | Intentionally deferred | Wave 1 (`139 -> 130`, `WAVE1.md`) added `domain_kernel`/`domain_platform`; Wave 2A (`130 -> 123`) retired 7 shims; Wave 2B (`123 -> 114`) added `domain_agent` (-10); Wave 2C (`114 -> 103`) added `domain_governance` (-12); Wave 2D (`103 -> 94`) added `domain_org` (-10); Wave 2E (`94 -> 83`, `37 -> 25` `shared_*`, `ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE2E.md`) added `domain_delivery` (-12 shims, 60 total retired) with AST guards in `domain_consolidation_test.go`. Wave 2F remains. |
+
+## Inventory: F-ARCH (continued)
+
+| ID | Recommendation | Disposition | Evidence |
+| --- | --- | --- | --- |
 | F-ARCH-006 | Split or quarantine `pkg/community` | Applied | Pruned zero-caller prototypes in `pkg/community` (`82 -> 4` non-test files, `-40,294` LOC) retaining only live `CommunityPlugin`, `CommunityRuntime`, `NewCommunityRegistry`, and `InitCommand`. Enforced by `pkg/community/surface_inventory_test.go`; documented in `docs/architecture/ADR_COMMUNITY_PACKAGE_PRUNING_AND_QUARANTINE.md`. |
 | F-ARCH-007 | Introduce one vendor-capability registry | Applied | `pkg/vendorregistry` provides a unified registry across host adapters (Cursor, Claude, Windsurf, Cline, Antigravity, Grok Build); verified by `pkg/vendorregistry` Three-Fold Proof tests, CI shard coverage, and `docs/architecture/ADR_VENDOR_CAPABILITY_REGISTRY.md`. |
 | F-ARCH-008 | Replace `any` fields in `pkg/mcp.Server` with typed interfaces | Applied | `pkg/mcp/server.go` replaces `any` fields with typed contracts and synchronized accessors; verified by `pkg/mcp/server_typed_contracts_test.go` and `ADR_MCP_SERVER_TYPED_INTERFACES.md`. |

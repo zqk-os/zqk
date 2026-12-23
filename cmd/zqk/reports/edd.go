@@ -38,7 +38,7 @@ func NewEDDCmd() *cobra.Command {
 		AddExample("Get EDD with commit data explicitly enabled", "%s reports edd --include-commit-data").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewReportsEddCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemReportsEddCommandBuilder(), &cobra.Command{
 		Use:  "edd",
 		Args: cobra.NoArgs,
 		Annotations: map[string]string{

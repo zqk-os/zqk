@@ -8,7 +8,6 @@ import (
 	"github.com/spf13/cobra"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -43,7 +42,7 @@ func NewMigrateCmd() *cobra.Command {
 		AddExample("List available migration specs", "%s system migrate --list").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemMigrateCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("migrate [spec-file]").WithShort("Execute migration specs").Build(), &cobra.Command{
 		Use:  "migrate [spec-file]",
 		Args: cobra.MaximumNArgs(1),
 	})

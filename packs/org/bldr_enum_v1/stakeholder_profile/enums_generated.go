@@ -5,7 +5,7 @@ package stakeholder_profile
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_stakeholder_profilesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_stakeholder_profiles"
+	domain_orgenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_org"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,13 +34,13 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_stakeholder_profilesenum.Status
+type Status = domain_orgenum.StakeholderProfileStatus
 
 const (
-	StatusActive     Status = shared_stakeholder_profilesenum.StatusActive
-	StatusArchived   Status = shared_stakeholder_profilesenum.StatusArchived
-	StatusConceptual Status = shared_stakeholder_profilesenum.StatusConceptual
-	StatusDraft      Status = shared_stakeholder_profilesenum.StatusDraft
-	StatusError      Status = shared_stakeholder_profilesenum.StatusError
-	StatusOriginated Status = shared_stakeholder_profilesenum.StatusOriginated
+	StatusActive     Status = domain_orgenum.StakeholderProfileStatusActive
+	StatusArchived   Status = domain_orgenum.StakeholderProfileStatusArchived
+	StatusConceptual Status = domain_orgenum.StakeholderProfileStatusConceptual
+	StatusDraft      Status = domain_orgenum.StakeholderProfileStatusDraft
+	StatusError      Status = domain_orgenum.StakeholderProfileStatusError
+	StatusOriginated Status = domain_orgenum.StakeholderProfileStatusOriginated
 )

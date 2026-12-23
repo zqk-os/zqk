@@ -13,11 +13,8 @@ import (
 // Respects ZQK_CURSOR_PASTE_PREFIX_STEPS; default tokens: cmd_shift_e,escape,option_cmd_e,option_cmd_e.
 // For shell: zqk scheduler print-ide-paste-applescript | osascript -
 func NewPrintIDEPasteApplescriptCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewSchedulerPrintIDEPasteApplescriptCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewSchedulerPrintIdePasteApplescriptCommandBuilder()
 	cmd.RunE = runPrintIDEPasteApplescript
-	// Legacy name still used by wake-cursor-tpm.sh / mesh scripts. Without this alias,
-	// cobra prints scheduler help to stdout (exit 0) and `| osascript -` fails with -2740.
-	cmd.Aliases = append(cmd.Aliases, "print-cursor-paste-applescript")
 	return cmd
 }
 

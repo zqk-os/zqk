@@ -119,6 +119,12 @@ func TestEquivalentCommandIDs_AllAliasesAndPrefixes(t *testing.T) {
 	if DynamicCommandGroup("system_doctor") {
 		t.Fatalf("expected system_doctor to return false for DynamicCommandGroup")
 	}
+	if !AdminCommandGroup("healthchk") || !AdminCommandGroup("healthchk_list") || !AdminCommandGroup("utility_version") {
+		t.Fatalf("expected admin command groups to return true")
+	}
+	if AdminCommandGroup("system_doctor") {
+		t.Fatalf("expected system_doctor to return false for AdminCommandGroup")
+	}
 }
 
 func TestOutputBulkResultYAML_SuccessAndTableHelpers(t *testing.T) {

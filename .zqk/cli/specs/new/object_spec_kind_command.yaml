@@ -1,0 +1,39 @@
+$schema: "../_schemas/command_spec.schema.json"
+
+name: "object-spec"
+short: "Write a draft object kind spec YAML (object_specs shape, with inherited defaults)"
+description: |
+  Materializes a starter file for .zqk/specs/objects/<ontology>.yaml.
+  Includes effective inherited top-level keys (e.g. storage_profile, traits) from the extends chain,
+  with comments explaining when to omit vs override. Next: edit fields, then generate-spec-index / validate.
+
+args:
+  type: "exact"
+  count: 1
+
+flags:
+  - name: "extends"
+    type: "string"
+    default: "base_object"
+    description: "Parent kind name (YAML stem under object_specs/, e.g. base_object, extensible_object)"
+  - name: "output"
+    shorthand: "o"
+    type: "string"
+    default: ""
+    description: "Output file path, or '-' for stdout (default: .zqk/drafts/<ontology>-spec-<timestamp>.yaml)"
+
+help:
+  examples:
+    - comment: "Draft kind spec extending base_object (stdout)"
+      command: "%s new object-spec my_kind -o -"
+    - comment: "Extend extensible_object instead"
+      command: "%s new object-spec my_component --extends extensible_object -o -"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true

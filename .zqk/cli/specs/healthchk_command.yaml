@@ -1,0 +1,9 @@
+$schema: "_schemas/command_spec.schema.json"
+
+name: "healthchk"
+short: "Health check registry (list, enable/disable, run monitors)"
+description: |
+  List and manage pluggable health monitors. Monitors run on a schedule or on
+  demand and can trigger alerts. Use list/update/run/bulk like object/internal.
+
+common_flags: false

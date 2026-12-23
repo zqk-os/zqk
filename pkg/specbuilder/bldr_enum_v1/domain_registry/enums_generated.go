@@ -5,7 +5,7 @@ package domain_registry
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_domain_registriesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_domain_registries"
+	domain_orgenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_org"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,12 +34,12 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_domain_registriesenum.Status
+type Status = domain_orgenum.DomainRegistryStatus
 
 const (
-	StatusActive     Status = shared_domain_registriesenum.StatusActive
-	StatusArchived   Status = shared_domain_registriesenum.StatusArchived
-	StatusConceptual Status = shared_domain_registriesenum.StatusConceptual
-	StatusDeprecated Status = shared_domain_registriesenum.StatusDeprecated
-	StatusOriginated Status = shared_domain_registriesenum.StatusOriginated
+	StatusActive     Status = domain_orgenum.DomainRegistryStatusActive
+	StatusArchived   Status = domain_orgenum.DomainRegistryStatusArchived
+	StatusConceptual Status = domain_orgenum.DomainRegistryStatusConceptual
+	StatusDeprecated Status = domain_orgenum.DomainRegistryStatusDeprecated
+	StatusOriginated Status = domain_orgenum.DomainRegistryStatusOriginated
 )

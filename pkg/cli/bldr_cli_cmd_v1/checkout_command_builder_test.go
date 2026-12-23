@@ -2,11 +2,11 @@ package bldr_cli_cmd_v1
 
 import "testing"
 
-func TestNewCheckoutCommandBuilder(t *testing.T) {
+func TestNewCiCheckoutCommandBuilder(t *testing.T) {
 	t.Parallel()
-	cmd := NewCheckoutCommandBuilder()
-	if cmd == nil || cmd.Use != "checkout" {
-		t.Fatalf("NewCheckoutCommandBuilder Use=%v", cmd)
+	cmd := NewCiCheckoutCommandBuilder()
+	if cmd == nil || cmd.Name() != "checkout" {
+		t.Fatalf("NewCiCheckoutCommandBuilder Use=%v", cmd)
 	}
 	if cmd.Flags().Lookup("sha") == nil {
 		t.Fatal("expected --sha flag")

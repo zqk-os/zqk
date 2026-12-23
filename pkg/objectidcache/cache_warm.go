@@ -76,8 +76,12 @@ func (c *ObjectIDCache) GetEnsureRunner() *loader.Runner {
 
 // getEnsureRunner returns the loader.Runner for "ensure object ID cache ready" (lazily created).
 func (c *ObjectIDCache) getEnsureRunner() *loader.Runner {
+	if c == nil {
+		return nil
+	}
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.RunInLockWithLogger(
+	var runner *loader.Runner
+	if err := concurrency.RunInLockWithLogger(
 		&c.ensureRunnerMu,
 		LockNameObjectIDCacheGetRunner,
 		logging.NewLockLoggerAdapter(logger),
@@ -92,10 +96,13 @@ func (c *ObjectIDCache) getEnsureRunner() *loader.Runner {
 					return c.BuildCache(ctx, projectRoot, forceRebuild)
 				}, loader.WithCallback(&objectIDCacheProgressCallback{cache: c}))
 			}
+			runner = c.ensureRunner
 			return nil
 		},
-	)
-	return c.ensureRunner
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	return runner
 }
 
 // EnsureObjectIDCacheReady ensures the object ID cache is loaded or built for projectRoot, with timeout.

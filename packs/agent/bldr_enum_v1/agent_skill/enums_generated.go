@@ -5,7 +5,7 @@ package agent_skill
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_agent_skillsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_agent_skills"
+	domain_agentenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_agent"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_agent_skillsenum.Status
+type Status = domain_agentenum.AgentSkillStatus
 
 const (
-	StatusApproved    Status = shared_agent_skillsenum.StatusApproved
-	StatusArchived    Status = shared_agent_skillsenum.StatusArchived
-	StatusConceptual  Status = shared_agent_skillsenum.StatusConceptual
-	StatusError       Status = shared_agent_skillsenum.StatusError
-	StatusImplemented Status = shared_agent_skillsenum.StatusImplemented
-	StatusInProgress  Status = shared_agent_skillsenum.StatusInProgress
-	StatusOriginated  Status = shared_agent_skillsenum.StatusOriginated
-	StatusProposed    Status = shared_agent_skillsenum.StatusProposed
+	StatusApproved    Status = domain_agentenum.AgentSkillStatusApproved
+	StatusArchived    Status = domain_agentenum.AgentSkillStatusArchived
+	StatusConceptual  Status = domain_agentenum.AgentSkillStatusConceptual
+	StatusError       Status = domain_agentenum.AgentSkillStatusError
+	StatusImplemented Status = domain_agentenum.AgentSkillStatusImplemented
+	StatusInProgress  Status = domain_agentenum.AgentSkillStatusInProgress
+	StatusOriginated  Status = domain_agentenum.AgentSkillStatusOriginated
+	StatusProposed    Status = domain_agentenum.AgentSkillStatusProposed
 )

@@ -1,0 +1,10 @@
+$schema: "../_schemas/command_spec.schema.json"
+
+name: "update <id>"
+short: "Enable or disable a monitor"
+
+args:
+  type: "exact"
+  count: 1
+
+common_flags: false

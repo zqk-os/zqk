@@ -5,7 +5,7 @@ package team
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_teamsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_teams"
+	domain_agentenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_agent"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_teamsenum.Status
+type Status = domain_agentenum.TeamStatus
 
 const (
-	StatusApproved    Status = shared_teamsenum.StatusApproved
-	StatusArchived    Status = shared_teamsenum.StatusArchived
-	StatusConceptual  Status = shared_teamsenum.StatusConceptual
-	StatusError       Status = shared_teamsenum.StatusError
-	StatusImplemented Status = shared_teamsenum.StatusImplemented
-	StatusInProgress  Status = shared_teamsenum.StatusInProgress
-	StatusOriginated  Status = shared_teamsenum.StatusOriginated
-	StatusProposed    Status = shared_teamsenum.StatusProposed
+	StatusApproved    Status = domain_agentenum.TeamStatusApproved
+	StatusArchived    Status = domain_agentenum.TeamStatusArchived
+	StatusConceptual  Status = domain_agentenum.TeamStatusConceptual
+	StatusError       Status = domain_agentenum.TeamStatusError
+	StatusImplemented Status = domain_agentenum.TeamStatusImplemented
+	StatusInProgress  Status = domain_agentenum.TeamStatusInProgress
+	StatusOriginated  Status = domain_agentenum.TeamStatusOriginated
+	StatusProposed    Status = domain_agentenum.TeamStatusProposed
 )
