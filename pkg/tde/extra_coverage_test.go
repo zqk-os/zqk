@@ -32,7 +32,18 @@ func TestExtraRegisterAndExecuteAction(t *testing.T) {
 	}
 	d := NewDaemon(t.TempDir(), wal, &mockMutator{applied: map[string]bool{}}, 10*time.Millisecond)
 	d.Start()
-	time.Sleep(25 * time.Millisecond)
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	for d.ticks.Load() < 1 {
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			d.Stop()
+			t.Fatal("timed out waiting for TDE daemon tick")
+		}
+	}
 	d.Stop()
 	_ = NewTransportEnforcer(nil)
 	if _, err := (&FastPathEvaluator{}).Evaluate(ctx, nil); err == nil {

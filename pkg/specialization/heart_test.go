@@ -46,8 +46,10 @@ func TestHeartHandler_PCSCalculation(t *testing.T) {
 	}
 	_ = bufferedSpine.Publish(ctx, driftEvent)
 
-	// Allow some time for async processing
-	time.Sleep(100 * time.Millisecond)
+	// Flush/close buffered spine deterministically to ensure all queued events drain.
+	if err := bufferedSpine.Close(); err != nil {
+		t.Fatalf("close buffered spine: %v", err)
+	}
 
 	// In a real test, we would inspect the mockStorage for the vitality_report
 	// For this prototype test, we just ensure no crashes and the logic paths are covered.

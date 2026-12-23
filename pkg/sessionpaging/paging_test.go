@@ -47,12 +47,26 @@ func TestStore_PutGetEvict(t *testing.T) {
 	if err := store.Put(session, "hot-a", []byte("alpha")); err != nil {
 		t.Fatal(err)
 	}
-	// Distinct mtimes so eviction order is deterministic on fast FS.
-	time.Sleep(15 * time.Millisecond)
+	// Set deterministic distinct mtimes so eviction order does not depend on wall-clock sleeps.
+	pathA, err := store.pagePath(session, "hot-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t1 := time.Now().Add(-20 * time.Second)
+	if err := os.Chtimes(pathA, t1, t1); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.Put(session, "hot-b", []byte("beta")); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(15 * time.Millisecond)
+	pathB, err := store.pagePath(session, "hot-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t2 := time.Now().Add(-10 * time.Second)
+	if err := os.Chtimes(pathB, t2, t2); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.Put(session, "hot-c", []byte("gamma")); err != nil {
 		t.Fatal(err)
 	}

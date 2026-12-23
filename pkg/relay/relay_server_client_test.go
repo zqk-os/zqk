@@ -486,9 +486,10 @@ func TestRelay_ClientBackoffReconnect(t *testing.T) {
 		return client.Connect(ctx, token)
 	}
 
-	// Backoff loop
+	// Backoff loop (deterministic delay recording without wall-clock sleep)
 	ctx := context.Background()
 	var connected bool
+	var recordedBackoffs []time.Duration
 	backoff := 5 * time.Millisecond
 	for i := 1; i <= 5; i++ {
 		err := simulateConnect(ctx, i)
@@ -496,7 +497,7 @@ func TestRelay_ClientBackoffReconnect(t *testing.T) {
 			connected = true
 			break
 		}
-		time.Sleep(backoff)
+		recordedBackoffs = append(recordedBackoffs, backoff)
 		backoff *= 2
 	}
 
@@ -505,6 +506,9 @@ func TestRelay_ClientBackoffReconnect(t *testing.T) {
 	}
 	if attempts.Load() != 3 {
 		t.Fatalf("expected exactly 3 connection attempts, got %d", attempts.Load())
+	}
+	if len(recordedBackoffs) != 2 || recordedBackoffs[0] != 5*time.Millisecond || recordedBackoffs[1] != 10*time.Millisecond {
+		t.Fatalf("expected exponential backoffs [5ms, 10ms], got %v", recordedBackoffs)
 	}
 }
 

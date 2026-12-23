@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -222,17 +223,17 @@ func startLoopbackAuthServer(t *testing.T, token string) (string, *mcp.Server) {
 		})
 	t.Cleanup(func() { s.RequestShutdown("test complete") })
 
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	testkit.Eventually(t, 5*time.Second, 20*time.Millisecond, func() bool {
 		conn, dialErr := net.DialTimeout("tcp", addr, 200*time.Millisecond)
-		if dialErr == nil {
-			_ = conn.Close()
-			return addr, s
+		if dialErr != nil {
+			return false
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("loopback MCP server did not start on %s", addr)
-	return "", nil
+		if closeErr := conn.Close(); closeErr != nil {
+			t.Logf("close probe conn: %v", closeErr)
+		}
+		return true
+	})
+	return addr, s
 }
 
 func TestAdapter_LoopbackAuthenticationAcceptsProjectToken(t *testing.T) {

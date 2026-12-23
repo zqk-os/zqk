@@ -29,9 +29,6 @@ func TestOsmosisDemo(t *testing.T) {
 
 	_, _ = fmt.Fprintf(os.Stdout, "Command exited cleanly (output len: %d bytes)\n", len(output))
 
-	// Wait a moment for async aggregator to process the event
-	time.Sleep(1 * time.Second)
-
-	// Graceful shutdown to ensure logs flush
+	// Graceful shutdown drains and flushes any queued aggregator events deterministically.
 	cli_builders.GetKnowledgeAggregator().Stop()
 }

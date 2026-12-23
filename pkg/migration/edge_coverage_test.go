@@ -2,8 +2,8 @@ package migration
 
 import (
 	"path/filepath"
+	"runtime"
 	"testing"
-	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -110,10 +110,13 @@ func TestMigrationEventTrackerDrainAllAndCount(t *testing.T) {
 		t.Fatalf("expected count 1, got %d", tr.count(root))
 	}
 
+	started := make(chan struct{})
 	goroutinelabels.NewGoroutine("migration", "tracker-test-done").StartSimple(func() {
-		time.Sleep(15 * time.Millisecond)
+		<-started
+		runtime.Gosched()
 		tr.done(root)
 	})
+	close(started)
 	tr.drainAll()
 	if tr.count(root) != 0 {
 		t.Fatalf("expected count 0 after drainAll, got %d", tr.count(root))

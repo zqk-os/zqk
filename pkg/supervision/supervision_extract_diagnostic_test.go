@@ -6,10 +6,10 @@ package supervision
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
@@ -470,7 +470,7 @@ func TestExemplarRegistry_ConcurrentRegistrationAndResolution(t *testing.T) {
 							t.Errorf("resolved exemplar has an empty title")
 						}
 					}
-					time.Sleep(100 * time.Microsecond)
+					runtime.Gosched()
 				}
 			})
 	}

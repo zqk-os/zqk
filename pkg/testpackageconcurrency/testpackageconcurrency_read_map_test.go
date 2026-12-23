@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -445,7 +446,7 @@ func runStressWorker(ctx context.Context, sem *simulatedPackageSemaphore, readRo
 		}
 
 		ops.Add(1)
-		time.Sleep(1 * time.Millisecond)
+		runtime.Gosched()
 
 		if err := sem.release(); err != nil {
 			errCh <- fmt.Errorf("worker release: %w", err)

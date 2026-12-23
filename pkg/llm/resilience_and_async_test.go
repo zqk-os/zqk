@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 func TestResilientClient_CircuitBreakerFailFastAndFallbackChain(t *testing.T) {
@@ -261,15 +262,14 @@ func TestOpenAIStreamAndAsyncCancellation_ZeroGoroutineLeak(t *testing.T) {
 		t.Fatal("InvocationHandle.Done() did not close after Cancel()")
 	}
 
-	// Wait briefly for HTTP server handler goroutines to settle and verify no goroutine leak.
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		if runtime.NumGoroutine() <= baseGoroutines+4 {
-			break
+	// Wait deterministically for HTTP server handler goroutines to settle and verify no goroutine leak.
+	pollCtx, pollCancel := context.WithTimeout(context.Background(), time.Second)
+	defer pollCancel()
+	if err := testkit.EventuallyWithContext(pollCtx, 10*time.Millisecond, func(context.Context) (bool, error) {
+		return runtime.NumGoroutine() <= baseGoroutines+4, nil
+	}); err != nil {
+		if after := runtime.NumGoroutine(); after > baseGoroutines+6 {
+			t.Fatalf("potential goroutine leak: before=%d after=%d", baseGoroutines, after)
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if after := runtime.NumGoroutine(); after > baseGoroutines+6 {
-		t.Fatalf("potential goroutine leak: before=%d after=%d", baseGoroutines, after)
 	}
 }

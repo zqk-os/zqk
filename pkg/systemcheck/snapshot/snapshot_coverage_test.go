@@ -56,8 +56,10 @@ func TestExpandCheckSnapshot_Comprehensive(t *testing.T) {
 	outBg := filepath.Join(tmpDir, "output_bg.jsonl")
 	err = ExpandCheckSnapshot(inputPath, outBg, logger)
 	require.NoError(t, err)
-	// Give background routine a brief moment to run
-	time.Sleep(50 * time.Millisecond)
+	require.Eventually(t, func() bool {
+		expanded, loadErr := LoadCheckResults(outBg)
+		return loadErr == nil && len(expanded) == 1005
+	}, 3*time.Second, 10*time.Millisecond)
 
 	// Error cases
 	// Nonexistent input file
@@ -99,7 +101,9 @@ func TestSaveCheckSnapshot_Comprehensive(t *testing.T) {
 	snapDir := filepath.Join(tmpDir, "snapshots")
 	err := SaveCheckSnapshot(results, snapDir, tmpDir, "check", logger)
 	require.NoError(t, err)
-	time.Sleep(50 * time.Millisecond)
+	require.Eventually(t, func() bool {
+		return fileutil.Exists(filepath.Join(snapDir, "check-snapshot-latest.csnap"))
+	}, 3*time.Second, 10*time.Millisecond)
 
 	// 2. Synchronous save
 	err = SaveCheckSnapshotBackground(results, snapDir, tmpDir, "check", logger)

@@ -7,6 +7,7 @@ package stampmemo
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -140,15 +141,23 @@ func TestTable_Peek_InFlightLockContention(t *testing.T) {
 
 	close(releaseInFlight)
 
-	// Allow time for goroutine to finish and verify Peek succeeds
+	// Wait deterministically for goroutine to finish and verify Peek succeeds.
 	var peeked string
 	var ok bool
-	for range 100 {
+	peekTick := time.NewTicker(time.Millisecond)
+	defer peekTick.Stop()
+	peekDeadline := time.NewTimer(2 * time.Second)
+	defer peekDeadline.Stop()
+	for {
 		peeked, ok = tab.Peek("blocking-key", 50)
 		if ok {
 			break
 		}
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case <-peekTick.C:
+		case <-peekDeadline.C:
+			t.Fatalf("timed out waiting for peek after completion, got ok=%v peeked=%q", ok, peeked)
+		}
 	}
 	if !ok || peeked != "done" {
 		t.Fatalf("expected successful peek after completion, got ok=%v peeked=%q", ok, peeked)
@@ -169,8 +178,15 @@ func TestPaths_OfAll_EdgeCases(t *testing.T) {
 	if err := fileutil.WriteStandardFile(p1, []byte("data1")); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(10 * time.Millisecond)
 	if err := fileutil.WriteStandardFile(p2, []byte("data2")); err != nil {
+		t.Fatal(err)
+	}
+	info1, err := os.Stat(p1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	future := info1.ModTime().Add(2 * time.Second)
+	if err := os.Chtimes(p2, future, future); err != nil {
 		t.Fatal(err)
 	}
 
