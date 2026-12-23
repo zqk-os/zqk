@@ -8,6 +8,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/coordination"
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
 
 func TestDispatch_Run_NilItem(t *testing.T) {
@@ -74,20 +75,54 @@ func TestRunProgressHeartbeat(t *testing.T) {
 	}
 	helper := coordination.NewProgressHelper(coord, t.TempDir(), "op-1", "test_heartbeat", "system")
 
-	// Run with very short interval so ticker fires
-	go runProgressHeartbeat(ctx, helper, "test_heartbeat", state, 10*time.Millisecond)
+	ticks := make(chan time.Time)
+	emitted := make(chan struct{}, 1)
+	done := make(chan struct{})
 
-	time.Sleep(25 * time.Millisecond)
+	goroutinelabels.NewGoroutine("dispatch_test", "heartbeat tick driver").StartSimple(func() {
+		defer close(done)
+		runProgressHeartbeatWithTicks(ctx, helper, "test_heartbeat", state, ticks, func() {
+			emitted <- struct{}{}
+		})
+	})
 
-	state.set("", "only message")
-	time.Sleep(20 * time.Millisecond)
+	triggerTick := func(stage, msg string) {
+		state.set(stage, msg)
+		select {
+		case ticks <- time.Now():
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out sending heartbeat tick")
+		}
+		select {
+		case <-emitted:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for heartbeat emission")
+		}
+	}
 
-	state.set("only_stage", "")
-	time.Sleep(20 * time.Millisecond)
-
-	state.set("", "")
-	time.Sleep(20 * time.Millisecond)
+	triggerTick("loading", "parsing specs")
+	triggerTick("", "only message")
+	triggerTick("only_stage", "")
+	triggerTick("", "")
 
 	cancel()
-	time.Sleep(10 * time.Millisecond)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for heartbeat goroutine exit")
+	}
+
+	// Also verify ticker wrapper stops cleanly on context cancellation.
+	tickerCtx, tickerCancel := context.WithCancel(context.Background())
+	tickerDone := make(chan struct{})
+	goroutinelabels.NewGoroutine("dispatch_test", "heartbeat ticker wrapper").StartSimple(func() {
+		defer close(tickerDone)
+		runProgressHeartbeat(tickerCtx, helper, "test_heartbeat", state, 5*time.Millisecond)
+	})
+	tickerCancel()
+	select {
+	case <-tickerDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for ticker heartbeat exit")
+	}
 }

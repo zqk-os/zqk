@@ -161,9 +161,11 @@ func TestHashRegistry_CoordinatorIntegration_NilStorage(t *testing.T) {
 	if err := registry.Save(); err != nil {
 		t.Fatalf("Save() failed: %v", err)
 	}
-
-	// Intentional negative-assertion window confirming no async callback fires without storage.
-	time.Sleep(50 * time.Millisecond)
+	// emitBatchEvent returns synchronously before spawning a goroutine when storage is nil,
+	// and Save() completes only after processBatch finishes.
+	if err := registry.InitiateShutdown(); err != nil {
+		t.Fatalf("InitiateShutdown() failed: %v", err)
+	}
 
 	// Callback should not be called without storage
 	if callbackCalls.Load() != 0 {

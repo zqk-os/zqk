@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -474,19 +475,37 @@ func TestSetupSignalHandler_CaptureErrorPath(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	SetupSignalHandler(ctx, badRoot, "test_fail_prefix")
+	captureDone := make(chan error, 1)
+	handlerExited := make(chan struct{})
+	setupSignalHandlerWithHooks(ctx, badRoot, "test_fail_prefix", func(err error) {
+		select {
+		case captureDone <- err:
+		default:
+		}
+	}, func() {
+		close(handlerExited)
+	})
 
 	// Trigger SIGUSR1 - this exercises the capture failure logging path
 	if err := syscall.Kill(os.Getpid(), syscall.SIGUSR1); err != nil {
 		t.Fatalf("failed to send SIGUSR1: %v", err)
 	}
 
-	// Wait briefly for background goroutine to execute
-	time.Sleep(100 * time.Millisecond)
+	// Wait deterministically for background capture goroutine to finish
+	select {
+	case captureErr := <-captureDone:
+		require.Error(t, captureErr)
+	case <-time.After(4 * time.Second):
+		t.Fatal("timed out waiting for failed diagnostics capture callback")
+	}
 
-	// Test context cancellation exits handler
+	// Test context cancellation exits handler deterministically
 	cancel()
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-handlerExited:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for signal handler goroutine exit")
+	}
 
 	// Also test successful capture path to exercise logging success branch
 	ctx2, cancel2 := context.WithCancel(context.Background())
@@ -500,10 +519,8 @@ func TestSetupSignalHandler_CaptureErrorPath(t *testing.T) {
 
 	// Wait until files are written or timeout
 	outDir := filepath.Join(goodRoot, paths.ProjectDataDir, diagnosticsSubdir, "test_success_prefix")
-	for i := 0; i < 40; i++ {
-		if entries, err := fileutil.ReadDir(outDir); err == nil && len(entries) >= 4 {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	require.Eventually(t, func() bool {
+		entries, err := fileutil.ReadDir(outDir)
+		return err == nil && len(entries) >= 4
+	}, 4*time.Second, 10*time.Millisecond, "expected at least 4 diagnostic capture files")
 }

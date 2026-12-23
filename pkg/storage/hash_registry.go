@@ -112,14 +112,15 @@ type HashRegistry struct {
 	fileMtime    time.Time // Track file modification time to avoid unnecessary reloads
 
 	// Save queue for serialized saves
-	saveQueue          chan *saveRequest
-	batchTimeout       time.Duration // Defaults to saveBatchTimeout; overridable in package tests for deterministic cancellation timing
-	workerRunning      atomic.Int32  // Atomic flag to track if worker is currently running (on-demand pattern)
-	workerStartMu      sync.Mutex    // Orders worker WaitGroup registration against Drain's Wait
-	workerStartsClosed bool          // Guarded by workerStartMu; set by Drain to reject later worker registration
-	ctx                context.Context
-	cancel             context.CancelFunc
-	wgManager          *WaitGroupManager // Centralized WaitGroup management
+	saveQueue            chan *saveRequest
+	batchTimeout         time.Duration // Defaults to saveBatchTimeout; overridable in package tests for deterministic cancellation timing
+	emptyBatchTimerFires atomic.Int32  // Counts empty-batch timer firings for deterministic test synchronization
+	workerRunning        atomic.Int32  // Atomic flag to track if worker is currently running (on-demand pattern)
+	workerStartMu        sync.Mutex    // Orders worker WaitGroup registration against Drain's Wait
+	workerStartsClosed   bool          // Guarded by workerStartMu; set by Drain to reject later worker registration
+	ctx                  context.Context
+	cancel               context.CancelFunc
+	wgManager            *WaitGroupManager // Centralized WaitGroup management
 
 	// Coordinator integration (optional - set via SetProjectRoot/SetStorage)
 	projectRoot atomic.Value // Stores string (lock-free reads)

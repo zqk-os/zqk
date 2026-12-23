@@ -117,21 +117,54 @@ func TestCycle134_TimeoutMutex_AcquireTimeoutAndDeadlock(t *testing.T) {
 	mu.Unlock()
 }
 
+type testStepClock struct {
+	mu    sync.Mutex
+	cur   time.Time
+	onNow func()
+}
+
+func newTestStepClock() *testStepClock {
+	return &testStepClock{cur: time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)}
+}
+
+func (c *testStepClock) Now() time.Time {
+	c.mu.Lock()
+	t := c.cur
+	hook := c.onNow
+	c.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return t
+}
+
+func (c *testStepClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.cur = c.cur.Add(d)
+	c.mu.Unlock()
+}
+
 func TestCycle134_TimeoutMutex_WaitThresholdAndExtendedHold(t *testing.T) {
 	var mu sync.Mutex
 	logger := newCycle134MockLogger()
 	metrics := &cycle134MockMetrics{}
+	clk := newTestStepClock()
+
+	acquireStarted := make(chan struct{})
+	var startOnce sync.Once
+	clk.onNow = func() {
+		startOnce.Do(func() { close(acquireStarted) })
+	}
 
 	mu.Lock()
-	goroutinelabels.NewGoroutine("cycle134_test", "unlock after delay").StartSimple(func() {
-		// Intentional timing: hold lock past 10ms wait-logging threshold.
-		time.Sleep(15 * time.Millisecond)
+	goroutinelabels.NewGoroutine("cycle134_test", "unlock after deterministic clock advance").StartSimple(func() {
+		<-acquireStarted
+		clk.Advance(15 * time.Millisecond)
 		mu.Unlock()
 	})
 
-	err := WithLockTimeout(&mu, context.Background(), metrics, logger, "delayed_op", func() error {
-		// Intentional timing: hold lock past 100ms extended-hold threshold.
-		time.Sleep(105 * time.Millisecond)
+	err := withLockTimeoutClock(&mu, context.Background(), metrics, logger, "delayed_op", clk.Now, func() error {
+		clk.Advance(105 * time.Millisecond)
 		return nil
 	})
 	require.NoError(t, err)
@@ -148,10 +181,10 @@ func TestCycle134_TimeoutMutex_HoldExceedsTimeoutAndPanic(t *testing.T) {
 	var mu sync.Mutex
 	logger := newCycle134MockLogger()
 	metrics := &cycle134MockMetrics{opsRate: 1000000}
+	clk := newTestStepClock()
 
-	err := WithLockTimeout(&mu, context.Background(), metrics, logger, "progress_update", func() error {
-		// Intentional timing: exceed 10ms calculated lock timeout while holding lock.
-		time.Sleep(15 * time.Millisecond)
+	err := withLockTimeoutClock(&mu, context.Background(), metrics, logger, "progress_update", clk.Now, func() error {
+		clk.Advance(15 * time.Millisecond)
 		return nil
 	})
 	require.NoError(t, err)
@@ -183,29 +216,35 @@ func TestCycle134_TimeoutMutex_RLockTimeoutsAndPanics(t *testing.T) {
 	assert.True(t, logger.hasWarn("Operation timeout while waiting for rlock"))
 	rw.Unlock()
 
+	waitClk := newTestStepClock()
+	rwAcquireStarted := make(chan struct{})
+	var rwStartOnce sync.Once
+	waitClk.onNow = func() {
+		rwStartOnce.Do(func() { close(rwAcquireStarted) })
+	}
+
 	rw.Lock()
-	goroutinelabels.NewGoroutine("cycle134_test", "rw unlock after delay").StartSimple(func() {
-		// Intentional timing: hold rw lock past 10ms rlock wait-logging threshold.
-		time.Sleep(15 * time.Millisecond)
+	goroutinelabels.NewGoroutine("cycle134_test", "rw unlock after deterministic clock advance").StartSimple(func() {
+		<-rwAcquireStarted
+		waitClk.Advance(15 * time.Millisecond)
 		rw.Unlock()
 	})
-	err = WithRLockTimeout(&rw, context.Background(), metrics, logger, "default", func() error {
+	err = withRLockTimeoutClock(&rw, context.Background(), metrics, logger, "default", waitClk.Now, func() error {
 		return nil
 	})
 	require.NoError(t, err)
 	assert.True(t, logger.hasDebug("RLock acquired after wait"))
 
-	err = WithRLockTimeout(&rw, context.Background(), metrics, logger, "progress_update", func() error {
-		// Intentional timing: exceed 10ms calculated rlock timeout while holding lock.
-		time.Sleep(15 * time.Millisecond)
+	holdClk := newTestStepClock()
+	err = withRLockTimeoutClock(&rw, context.Background(), metrics, logger, "progress_update", holdClk.Now, func() error {
+		holdClk.Advance(15 * time.Millisecond)
 		return nil
 	})
 	require.NoError(t, err)
 	assert.True(t, logger.hasWarn("Operation exceeded timeout while holding rlock"))
 
-	err = WithRLockTimeout(&rw, context.Background(), metrics, logger, "slow_rop", func() error {
-		// Intentional timing: hold rlock past 100ms extended-hold threshold.
-		time.Sleep(105 * time.Millisecond)
+	err = withRLockTimeoutClock(&rw, context.Background(), metrics, logger, "slow_rop", holdClk.Now, func() error {
+		holdClk.Advance(105 * time.Millisecond)
 		return nil
 	})
 	require.NoError(t, err)
@@ -434,22 +473,25 @@ func TestCycle134_RunInLock_WithLoggerThresholds(t *testing.T) {
 	var mu sync.Mutex
 	var rw sync.RWMutex
 	logger := newCycle134MockLogger()
+	clk := newTestStepClock()
 
-	err := RunInLockWithLogger(&mu, "long_lock", logger, func() error {
-		// Intentional timing: hold lock past 100ms extended-hold threshold.
-		time.Sleep(105 * time.Millisecond)
+	err := runInLockWithLoggerClock(&mu, "long_lock", logger, clk.Now, func() error {
+		clk.Advance(105 * time.Millisecond)
 		return nil
 	})
 	require.NoError(t, err)
 	assert.True(t, logger.hasDebug("Lock held for extended period"))
 
-	err = RunInRLockWithLogger(&rw, "long_rlock", logger, func() error {
-		// Intentional timing: hold rlock past 100ms extended-hold threshold.
-		time.Sleep(105 * time.Millisecond)
+	err = runInRLockWithLoggerClock(&rw, "long_rlock", logger, clk.Now, func() error {
+		clk.Advance(105 * time.Millisecond)
 		return nil
 	})
 	require.NoError(t, err)
 	assert.True(t, logger.hasDebug("RLock held for extended period"))
+
+	// Also cover exported wrappers directly.
+	require.NoError(t, RunInLockWithLogger(&mu, "fast_lock", logger, func() error { return nil }))
+	require.NoError(t, RunInRLockWithLogger(&rw, "fast_rlock", logger, func() error { return nil }))
 }
 
 func TestCycle134_RunWithMaxWait_TimeoutAndCompletion(t *testing.T) {

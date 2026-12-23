@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -29,37 +30,34 @@ func TestAppendProcessLifecycleJSONL_WritesLine(t *testing.T) {
 
 	streamDir, _ := storage.GetStreamSegmentDir(root, "process_lifecycle")
 
-	// Try a few times to account for async flushing
-	found := false
-	for i := 0; i < 10; i++ {
-		_ = filepath.Walk(streamDir, func(path string, info fileutil.FileInfo, err error) error {
-			if err == nil && !info.IsDir() {
-				file, err := fileutil.Open(path)
-				if err == nil {
-					defer file.Close()
-					sc := bufio.NewScanner(file)
-					for sc.Scan() {
-						var r map[string]any
-						if err := json.Unmarshal([]byte(sc.Text()), &r); err == nil {
-							if r[objects.FieldKeyID] == id {
-								found = true
-							}
-						}
+	require.Eventually(t, func() bool {
+		found := false
+		walkErr := filepath.Walk(streamDir, func(path string, info fileutil.FileInfo, err error) error {
+			if err != nil || info.IsDir() {
+				return nil
+			}
+			file, openErr := fileutil.Open(path)
+			if openErr != nil {
+				return nil
+			}
+			defer func() {
+				if closeErr := file.Close(); closeErr != nil {
+					t.Errorf("close %s: %v", path, closeErr)
+				}
+			}()
+			sc := bufio.NewScanner(file)
+			for sc.Scan() {
+				var r map[string]any
+				if unmarshalErr := json.Unmarshal([]byte(sc.Text()), &r); unmarshalErr == nil {
+					if r[objects.FieldKeyID] == id {
+						found = true
 					}
 				}
 			}
 			return nil
 		})
-
-		if found {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-
-	if !found {
-		t.Fatal("event not found in storage stream")
-	}
+		return walkErr == nil && found
+	}, 2*time.Second, 10*time.Millisecond, "event not found in storage stream")
 }
 
 func TestTruncateProcessLifecycleDetail(t *testing.T) {
