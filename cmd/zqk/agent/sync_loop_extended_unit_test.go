@@ -105,9 +105,10 @@ func TestSyncLoop_AlreadyImplemented(t *testing.T) {
 
 	writeQueue := caspkg.GetListingIndexWriteQueueForProjectRoot(root)
 	if writeQueue != nil {
-		_ = writeQueue.FlushAll(1 * time.Second)
+		require.NoError(t, writeQueue.FlushAll(1*time.Second))
+		require.NoError(t, writeQueue.Shutdown())
 	}
-	time.Sleep(50 * time.Millisecond)
+	require.NoError(t, storage.RunProjectTestTeardown(storage.TempProjectTeardown(root, nil)))
 }
 
 func newSyncLoopMockLLMServer(t *testing.T, content string) *httptest.Server {
@@ -304,9 +305,10 @@ func TestSyncLoop_StepVerification_Passed(t *testing.T) {
 
 	writeQueue := caspkg.GetListingIndexWriteQueueForProjectRoot(root)
 	if writeQueue != nil {
-		_ = writeQueue.FlushAll(1 * time.Second)
+		require.NoError(t, writeQueue.FlushAll(1*time.Second))
+		require.NoError(t, writeQueue.Shutdown())
 	}
-	time.Sleep(50 * time.Millisecond)
+	require.NoError(t, storage.RunProjectTestTeardown(storage.TempProjectTeardown(root, nil)))
 }
 
 func TestSyncLoop_StepVerification_FailedAndMaxAttempts(t *testing.T) {
@@ -363,9 +365,10 @@ func TestSyncLoop_StepVerification_FailedAndMaxAttempts(t *testing.T) {
 
 	writeQueue := caspkg.GetListingIndexWriteQueueForProjectRoot(root)
 	if writeQueue != nil {
-		_ = writeQueue.FlushAll(1 * time.Second)
+		require.NoError(t, writeQueue.FlushAll(1*time.Second))
+		require.NoError(t, writeQueue.Shutdown())
 	}
-	time.Sleep(50 * time.Millisecond)
+	require.NoError(t, storage.RunProjectTestTeardown(storage.TempProjectTeardown(root, nil)))
 }
 
 func TestSyncLoop_MaxLoopLimit(t *testing.T) {

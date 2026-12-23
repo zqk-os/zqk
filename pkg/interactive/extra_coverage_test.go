@@ -89,8 +89,17 @@ func TestSessionManager_FullLifecycle(t *testing.T) {
 		t.Errorf("expected deleted session to not exist")
 	}
 
+	// Backdate session timestamps deterministically to test expiration and cleanup without sleeps.
+	expireSession := func(id string) {
+		mgr.mu.Lock()
+		if s, ok := mgr.sessions[id]; ok && s != nil {
+			s.LastUpdatedAt = time.Now().Add(-mgr.timeout - time.Second)
+		}
+		mgr.mu.Unlock()
+	}
+
 	// Expiration and cleanup
-	time.Sleep(70 * time.Millisecond)
+	expireSession(sessionID)
 
 	// GetSession after expiry should return false
 	if _, ok := mgr.GetSession(sessionID); ok {
@@ -99,21 +108,21 @@ func TestSessionManager_FullLifecycle(t *testing.T) {
 
 	// Update after expiry should fail and delete
 	sessID3 := mgr.CreateSession("criteria", loopState)
-	time.Sleep(70 * time.Millisecond)
+	expireSession(sessID3)
 	if err := mgr.UpdateSession(sessID3, loopState); err == nil {
 		t.Errorf("expected error updating expired session")
 	}
 
 	// UpdateSessionWithBuilder after expiry
 	sessID4 := mgr.CreateSession("criteria", loopState)
-	time.Sleep(70 * time.Millisecond)
+	expireSession(sessID4)
 	if err := mgr.UpdateSessionWithBuilder(sessID4, loopState, nil, ""); err == nil {
 		t.Errorf("expected error updating expired session with builder")
 	}
 
 	// CleanupExpiredSessions
-	mgr.CreateSession("criteria", loopState)
-	time.Sleep(70 * time.Millisecond)
+	sessID5 := mgr.CreateSession("criteria", loopState)
+	expireSession(sessID5)
 	cleaned := mgr.CleanupExpiredSessions()
 	if cleaned == 0 {
 		t.Errorf("expected at least one expired session cleaned up")

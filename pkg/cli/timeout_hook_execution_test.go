@@ -81,6 +81,9 @@ func TestExecuteCommandWithTimeout_Timeout(t *testing.T) {
 	timeoutCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancel()
 
+	release := make(chan struct{})
+	defer close(release)
+
 	start := time.Now()
 	timedOut, exitCode, err := hook.executeCommandWithTimeout(
 		timeoutCtx,
@@ -88,8 +91,8 @@ func TestExecuteCommandWithTimeout_Timeout(t *testing.T) {
 		"test_command",
 		"test command",
 		func() error {
-			// Sleep longer than timeout
-			time.Sleep(500 * time.Millisecond)
+			// Block until after timeout fires and test cleans up.
+			<-release
 			return nil
 		},
 	)
@@ -237,19 +240,26 @@ func TestExecuteCommandWithTimeout_NoTimeoutWhenTimeoutIsZero(t *testing.T) {
 	// Use context without timeout (timeout is 0)
 	timeoutCtx := ctx
 
-	start := time.Now()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	goroutinelabels.NewGoroutine("cli_test_zero_timeout_gate", "release zero timeout command").StartSimple(func() {
+		<-started
+		close(release)
+	})
+
+	fnCompleted := false
 	timedOut, exitCode, err := hook.executeCommandWithTimeout(
 		timeoutCtx,
 		0, // No timeout
 		"test_command",
 		"test command",
 		func() error {
-			// Sleep for a bit to ensure we're not timing out
-			time.Sleep(200 * time.Millisecond)
+			close(started)
+			<-release
+			fnCompleted = true
 			return nil
 		},
 	)
-	duration := time.Since(start)
 
 	if timedOut {
 		t.Error("Expected command to complete, not timeout (timeout is 0)")
@@ -260,8 +270,8 @@ func TestExecuteCommandWithTimeout_NoTimeoutWhenTimeoutIsZero(t *testing.T) {
 	if err != nil {
 		t.Errorf("Expected no error, got %v", err)
 	}
-	if duration < 200*time.Millisecond {
-		t.Errorf("Expected command to run for at least 200ms, got %v", duration)
+	if !fnCompleted {
+		t.Error("Expected command function to run to completion when timeout is 0")
 	}
 }
 
@@ -279,6 +289,10 @@ func TestExecuteCommandWithTimeout_SignalInterrupt(t *testing.T) {
 	timeoutCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
+	started := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+
 	done := make(chan bool, 1)
 	var resultErr error
 	var resultExitCode int
@@ -290,16 +304,21 @@ func TestExecuteCommandWithTimeout_SignalInterrupt(t *testing.T) {
 			"test_command",
 			"test command",
 			func() error {
-				// Sleep long enough for signal to be sent
-				time.Sleep(500 * time.Millisecond)
+				// Signal that executor goroutine (and interrupt handler) is active, then wait until released.
+				close(started)
+				<-release
 				return nil
 			},
 		)
 		done <- true
 	})
 
-	// Give goroutine time to start
-	time.Sleep(50 * time.Millisecond)
+	// Wait deterministically until command executor goroutine is running.
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("command executor goroutine did not start within 2 seconds")
+	}
 
 	// Send interrupt signal to current process
 	proc, err := os.FindProcess(os.Getpid())
@@ -333,18 +352,21 @@ func TestExecuteCommandWithTimeout_DisconnectedMonitor(t *testing.T) {
 	reconnect := process.DisconnectTimeoutMonitor()
 	defer reconnect()
 
+	enteredDisconnected := make(chan struct{})
+	hook.onDisconnectedTimeoutWait = func() { close(enteredDisconnected) }
+
 	ctx := pkgctx.NewSystemContext()
-	timeoutCtx, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+	timeoutCtx, cancel := context.WithTimeout(ctx, 80*time.Millisecond)
 	defer cancel()
 
 	timedOut, exitCode, err := hook.executeCommandWithTimeout(
 		timeoutCtx,
-		30*time.Millisecond,
+		80*time.Millisecond,
 		"test_dashboard",
 		"test dashboard --pager",
 		func() error {
-			// Sleep longer than timeoutCtx to simulate user reading pager past timeout
-			time.Sleep(100 * time.Millisecond)
+			// Wait until timeoutCtx fires and disconnected monitor branch is entered.
+			<-enteredDisconnected
 			return nil
 		},
 	)

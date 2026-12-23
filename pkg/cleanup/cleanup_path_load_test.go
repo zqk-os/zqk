@@ -237,10 +237,13 @@ func TestLoadFromPath_StampmemoCachingAndInvalidation(t *testing.T) {
 		t.Errorf("expected memoized table to return identical pointer, got %p vs %p", cfg1, cfg2)
 	}
 
-	time.Sleep(10 * time.Millisecond)
 	updatedContent := []byte("working_directory: cache_v2\nsteps:\n  - type: truncate_files\n")
 	if err := fileutil.WriteFile(cfgPath, updatedContent, paths.FilePerm600); err != nil {
 		t.Fatalf("failed to update config file: %v", err)
+	}
+	futureTime := time.Now().Add(2 * time.Second)
+	if err := fileutil.Chtimes(cfgPath, futureTime, futureTime); err != nil {
+		t.Fatalf("failed to advance config mtime: %v", err)
 	}
 
 	cfg3, err3 := LoadFromPath("", cfgPath)

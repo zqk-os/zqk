@@ -41,7 +41,9 @@ func TestStepTracker_CompleteAndFail(t *testing.T) {
 	globalSpinner = spinner.New(spinner.CharSets[14], time.Millisecond)
 
 	intTracker := NewStepTracker("Rebuilding index")
-	time.Sleep(5 * time.Millisecond)
+	intTracker.mu.Lock()
+	intTracker.startTime = intTracker.startTime.Add(-5 * time.Millisecond)
+	intTracker.mu.Unlock()
 	intTracker.Update("flushing WAL")
 	if intTracker.Elapsed() < 5*time.Millisecond {
 		t.Errorf("expected elapsed >= 5ms, got %v", intTracker.Elapsed())

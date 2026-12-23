@@ -17,9 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 112 |
+| Applied | 113 |
 | Still open | 0 |
-| Intentionally deferred | 2 |
+| Intentionally deferred | 1 |
 | Total | 114 |
 
 ## Inventory
@@ -186,7 +186,7 @@ Dispositions:
 | F-TST-008 | Replace error-conditioned test skips with failures | Intentionally deferred | Baseline had 924 `t.Skip` calls. Wave 1 (`ADR_FAIL_CLOSED_TEST_SKIPS_WAVE1.md`, 33 error-conditioned skips), Wave 2 (`ADR_FAIL_CLOSED_TEST_SKIPS_WAVE2.md`, 39 error-conditioned / 51 assertion-masking skips), Wave 3 (`ADR_FAIL_CLOSED_TEST_SKIPS_WAVE3.md`, 43 error-conditioned / 53 net skips across `storage`, `storage/cas`, `cmd/zqk/object`, `cmd/zqk/automation`, `zqkcli`, `zqktime`, guarded by `pkg/quality/error_skip_guard_wave3_test.go`), and Wave 4 (`ADR_FAIL_CLOSED_TEST_SKIPS_WAVE4.md`, 17 error-conditioned / 64 total skips across `community`, `scheduler`, `validation`, `coordination`, `objects`, `metrics`, `releasegate`, guarded by `pkg/quality/error_skip_guard_wave4_test.go`) landed; remaining packages stay deferred. |
 | F-TST-009 | Enforce coverage thresholds and test error checks | Applied | The coverage rollup in `.github/workflows/ci.yml` passes `-fail-below-threshold` with threshold 85. `.golangci.yml` no longer excludes `_test.go` from errcheck, and unchecked errors in test files are checked or explicitly handled. The `_test.go` exclusion for gosec remains because gosec reports credential fixtures and permission checks in tests; this recommendation asks for errcheck on test files. |
 | F-TST-010 | Remove tests for unused community code | Applied | Removed 87 unused prototype-only `*_test.go` files from `pkg/community` (144 -> 58 test files), preserving all 9 live production/guard unit test suites (including `TestCoverageRollup_AtomicWriteAndConstantTimeVerify` folded into `coverage_rollup_test.go` and the new `surface_inventory_test.go`) plus all 49 repository, release, docs, onboarding, and smoke invariant test files (including `model_federation_test.go`). Documented in `docs/architecture/ADR_COMMUNITY_PACKAGE_PRUNING_AND_QUARANTINE.md`. |
-| F-TST-011 | Replace sleep-based test synchronization | Intentionally deferred | Waves 1–6 & 8 landed: `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE1.md` (`151 -> 12`), `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE2.md` (`122 -> 13`), `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE3.md` (`153 -> 1`), `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE4.md` (`78 -> 6`), `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE5.md` (`59 -> 0`), `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE6.md` (`66 -> 2`), and `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE8.md` (`109 -> 0`, `sleep_budget_wave8_test.go`); Wave 7 pending merge. |
+| F-TST-011 | Replace sleep-based test synchronization | Applied | All 8 waves landed: `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE1.md` (`151->12`), `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE2.md` (`122->13`), `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE3.md` (`153->1`), `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE4.md` (`78->6`), `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE5.md` (`59->0`), `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE6.md` (`66->2`), `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE7.md` (`62->0`), and `ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE8.md` (`109->0`, 56 pkgs, `sleep_budget_wave8_test.go`). |
 
 ## Inventory: F-UX
 

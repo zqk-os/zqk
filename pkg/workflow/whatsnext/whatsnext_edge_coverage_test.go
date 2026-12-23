@@ -3,6 +3,7 @@ package whatsnext
 import (
 	"context"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -86,6 +87,6 @@ func TestMaterializedView_RecentEventsCapAndWALSubscribers(t *testing.T) {
 	updateCh := make(chan struct{}, 1)
 	view.SubscribeWAL(ctx, updateCh)
 	view.StartBackgroundWALSubscriber(ctx, updateCh)
-	// Allow background goroutine to observe canceled ctx and exit.
-	time.Sleep(20 * time.Millisecond)
+	// Yield so the already-canceled subscriber goroutine can observe ctx.Done() and exit.
+	runtime.Gosched()
 }
