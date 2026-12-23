@@ -808,17 +808,44 @@ func TestScheduler_StartStop_PermissionChecks(t *testing.T) {
 	sched.Stop()
 }
 
-func TestScheduler_TriggerJobByLifecycle(t *testing.T) {
-	sched, _, cleanup := setupTestScheduler(t)
-	defer cleanup()
+// waitForSchedulerReady polls until Scheduler.Start has both marked the scheduler running
+// and installed its bounded triggeredPool, preventing startup readiness races before
+// callers invoke TriggerJobByLifecycle, TriggerJob, or trigger-queue dispatch.
+func waitForSchedulerReady(t *testing.T, sched *Scheduler, timeout time.Duration) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		return sched.IsRunning() && sched.hasTriggeredPool()
+	}, timeout, 10*time.Millisecond, "scheduler did not become ready (running with triggeredPool installed)")
+}
 
-	// Set up security context: write (create job), execute (trigger), manage:scheduler (Start so triggeredPool exists).
+func startSchedulerAndWaitReady(t *testing.T, ctx context.Context, sched *Scheduler, reason string, timeout time.Duration) {
+	t.Helper()
+	startCtx, startCancel := context.WithCancel(ctx)
+	startDone := make(chan error, 1)
+	goroutinelabels.NewGoroutine("scheduler_test", reason).StartSimple(func() {
+		startDone <- sched.Start(startCtx)
+	})
+	t.Cleanup(func() {
+		startCancel()
+		sched.Stop()
+		select {
+		case <-startDone:
+		case <-time.After(2 * time.Second):
+		}
+	})
+	waitForSchedulerReady(t, sched, timeout)
+}
+
+func setupLifecycleTriggerScheduler(t *testing.T, jobID string) (*Scheduler, context.Context) {
+	t.Helper()
+	sched, _, cleanup := setupTestScheduler(t)
+	t.Cleanup(cleanup)
+
 	secCtx := pkgctx.NewSecurityContext("ACC-TEST", []string{"developer"}, []string{"read:scheduler_job", "write:scheduler_job", "execute:scheduler_job", "manage:scheduler"})
 	sched.SetSecurityContext(secCtx)
 
-	// Create a lifecycle trigger job
 	jobData := map[string]any{
-		objects.FieldKeyID:                "SCH-005",
+		objects.FieldKeyID:                jobID,
 		objects.FieldKeyKind:              "scheduler_job",
 		objects.FieldKeyTitle:             "Test Lifecycle Job",
 		objects.FieldKeyStatus:            objects.ObjectStatusActive,
@@ -839,34 +866,19 @@ func TestScheduler_TriggerJobByLifecycle(t *testing.T) {
 	}
 
 	ctx := pkgctx.NewSystemContext()
-	err := sched.storage.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, jobData)
-	if err != nil {
-		t.Fatalf("Failed to create test job: %v", err)
-	}
-	if err := storagepkg.FlushListingIndexForProjectRoot(zqkenv.TestRoot().Get(), "scheduler_job"); err != nil {
-		t.Errorf("unexpected error: %v", err)
-	} //nolint:gosec
-	err = sched.loadAndScheduleJobs(ctx, false)
-	if err != nil {
-		t.Fatalf("Failed to load jobs: %v", err)
-	}
+	require.NoError(t, sched.storage.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, jobData), "create test lifecycle job")
+	require.NoError(t, storagepkg.FlushListingIndexForProjectRoot(zqkenv.TestRoot().Get(), "scheduler_job"), "flush scheduler_job listing index")
+	require.NoError(t, sched.loadAndScheduleJobs(ctx, false), "load lifecycle jobs")
+	return sched, ctx
+}
 
-	// Start scheduler so TriggerJobByLifecycle can submit to the triggered job channel
-	startCtx, startCancel := context.WithCancel(ctx)
-	defer startCancel()
-	startDone := make(chan error, 1)
-	goroutinelabels.NewGoroutine("scheduler_test", "start scheduler for lifecycle test").StartSimple(func() {
-		startDone <- sched.Start(startCtx)
-	})
-	t.Cleanup(func() { sched.Stop(); startCancel() })
-	// Wait deterministically for scheduler to report running
-	require.Eventually(t, func() bool {
-		return sched.IsRunning()
-	}, 3*time.Second, 10*time.Millisecond, "scheduler did not start running for lifecycle test")
+func TestScheduler_TriggerJobByLifecycle(t *testing.T) {
+	sched, ctx := setupLifecycleTriggerScheduler(t, "SCH-005")
+	startSchedulerAndWaitReady(t, ctx, sched, "start scheduler for lifecycle test", 3*time.Second)
 
 	// Trigger by lifecycle transition
 	opCB := &schedulerTestOpCallback{done: make(chan error, 1)}
-	err = sched.TriggerJobByLifecycle(ContextWithOperationCallback(ctx, opCB), "backlog_item", "exploring", "in_progress", nil)
+	err := sched.TriggerJobByLifecycle(ContextWithOperationCallback(ctx, opCB), "backlog_item", "exploring", "in_progress", nil)
 	if err != nil {
 		t.Errorf("Failed to trigger job by lifecycle: %v", err)
 	}
@@ -876,8 +888,41 @@ func TestScheduler_TriggerJobByLifecycle(t *testing.T) {
 		t.Fatalf("lifecycle job execution failed: %v", cbErr)
 	}
 	waitForJobFinalized(t, sched, "SCH-005", 5*time.Second)
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 2*time.Second) //nolint:errcheck // best-effort test cleanup
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("audit_event", 2*time.Second)   //nolint:errcheck // best-effort test cleanup
+	if flushErr := caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 2*time.Second); flushErr != nil {
+		t.Logf("best-effort scheduler_job listing flush: %v", flushErr)
+	}
+	if flushErr := caspkg.GetGlobalListingIndexWriteQueue().FlushKind("audit_event", 2*time.Second); flushErr != nil {
+		t.Logf("best-effort audit_event listing flush: %v", flushErr)
+	}
+}
+
+func TestScheduler_TriggerJobByLifecycle_BeforeStartAndAfterPoolReady(t *testing.T) {
+	const jobID = "SCH-005-READY"
+	sched, ctx := setupLifecycleTriggerScheduler(t, jobID)
+
+	// Negative boundary: before Start() / triggeredPool installation, TriggerJobByLifecycle
+	// must be fail-safe (returns nil without panic, deadlock, or spurious callback delivery).
+	require.False(t, sched.IsRunning(), "scheduler should not be running before Start")
+	require.False(t, sched.hasTriggeredPool(), "triggeredPool should not be installed before Start")
+
+	preStartCB := &schedulerTestOpCallback{done: make(chan error, 1)}
+	require.NoError(t, sched.TriggerJobByLifecycle(ContextWithOperationCallback(ctx, preStartCB), "backlog_item", "exploring", "in_progress", nil))
+	select {
+	case unexpectedErr := <-preStartCB.done:
+		t.Fatalf("expected no callback before triggeredPool is installed, got: %v", unexpectedErr)
+	default:
+	}
+
+	// Operational proof: once Start installs triggeredPool (IsRunning && hasTriggeredPool),
+	// TriggerJobByLifecycle deterministically dispatches and completes the callback.
+	startSchedulerAndWaitReady(t, ctx, sched, "start scheduler for pool readiness regression", 3*time.Second)
+	require.True(t, sched.IsRunning(), "scheduler must be running once ready")
+	require.True(t, sched.hasTriggeredPool(), "triggeredPool must be installed once ready")
+
+	readyCB := &schedulerTestOpCallback{done: make(chan error, 1)}
+	require.NoError(t, sched.TriggerJobByLifecycle(ContextWithOperationCallback(ctx, readyCB), "backlog_item", "exploring", "in_progress", nil))
+	require.NoError(t, waitForSchedulerOpCallback(readyCB.done, 5*time.Second))
+	waitForJobFinalized(t, sched, jobID, 5*time.Second)
 }
 
 func TestScheduler_MatchesLifecycleFilter(t *testing.T) {
