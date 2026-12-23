@@ -5,7 +5,7 @@ package import_tracking
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_import_trackingsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_import_trackings"
+	domain_deliveryenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_delivery"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,14 +34,14 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_import_trackingsenum.Status
+type Status = domain_deliveryenum.ImportTrackingStatus
 
 const (
-	StatusArchived   Status = shared_import_trackingsenum.StatusArchived
-	StatusConceptual Status = shared_import_trackingsenum.StatusConceptual
-	StatusError      Status = shared_import_trackingsenum.StatusError
-	StatusFailed     Status = shared_import_trackingsenum.StatusFailed
-	StatusOriginated Status = shared_import_trackingsenum.StatusOriginated
-	StatusReady      Status = shared_import_trackingsenum.StatusReady
-	StatusTranslated Status = shared_import_trackingsenum.StatusTranslated
+	StatusArchived   Status = domain_deliveryenum.ImportTrackingStatusArchived
+	StatusConceptual Status = domain_deliveryenum.ImportTrackingStatusConceptual
+	StatusError      Status = domain_deliveryenum.ImportTrackingStatusError
+	StatusFailed     Status = domain_deliveryenum.ImportTrackingStatusFailed
+	StatusOriginated Status = domain_deliveryenum.ImportTrackingStatusOriginated
+	StatusReady      Status = domain_deliveryenum.ImportTrackingStatusReady
+	StatusTranslated Status = domain_deliveryenum.ImportTrackingStatusTranslated
 )

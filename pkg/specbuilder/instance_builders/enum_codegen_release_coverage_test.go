@@ -202,6 +202,18 @@ func TestConsolidatedDomainOwners_RouteKernelEnumsToDomainPackages(t *testing.T)
 		"shared_partnerships":                  {pkgSuffix: "/domain_org", typeName: "PartnershipStatus", constPrefix: "PartnershipStatus"},
 		"shared_stakeholder_profiles":          {pkgSuffix: "/domain_org", typeName: "StakeholderProfileStatus", constPrefix: "StakeholderProfileStatus"},
 		"shared_workstream_transitions":        {pkgSuffix: "/domain_org", typeName: "WorkstreamTransitionStatus", constPrefix: "WorkstreamTransitionStatus"},
+		"shared_code_references":               {pkgSuffix: "/domain_delivery", typeName: "CodeReferenceStatus", constPrefix: "CodeReferenceStatus"},
+		"shared_components":                    {pkgSuffix: "/domain_delivery", typeName: "ComponentStatus", constPrefix: "ComponentStatus"},
+		"shared_import_trackings":              {pkgSuffix: "/domain_delivery", typeName: "ImportTrackingStatus", constPrefix: "ImportTrackingStatus"},
+		"shared_pipeline_definitions":          {pkgSuffix: "/domain_delivery", typeName: "PipelineDefinitionStatus", constPrefix: "PipelineDefinitionStatus"},
+		"shared_pipeline_executions":           {pkgSuffix: "/domain_delivery", typeName: "PipelineExecutionStatus", constPrefix: "PipelineExecutionStatus"},
+		"shared_pipelines":                     {pkgSuffix: "/domain_delivery", typeName: "PipelineStatus", constPrefix: "PipelineStatus"},
+		"shared_releases":                      {pkgSuffix: "/domain_delivery", typeName: "ReleaseStatus", constPrefix: "ReleaseStatus"},
+		"shared_rollback_reports":              {pkgSuffix: "/domain_delivery", typeName: "RollbackReportStatus", constPrefix: "RollbackReportStatus"},
+		"shared_scenarios":                     {pkgSuffix: "/domain_delivery", typeName: "ScenarioStatus", constPrefix: "ScenarioStatus"},
+		"shared_technical_debts":               {pkgSuffix: "/domain_delivery", typeName: "TechnicalDebtStatus", constPrefix: "TechnicalDebtStatus"},
+		"shared_technical_specs":               {pkgSuffix: "/domain_delivery", typeName: "TechnicalSpecStatus", constPrefix: "TechnicalSpecStatus"},
+		"shared_workflows":                     {pkgSuffix: "/domain_delivery", typeName: "WorkflowStatus", constPrefix: "WorkflowStatus"},
 	}
 	for shim, want := range expectedOwners {
 		owner, ok := consolidatedSharedStatusOwner(DefaultInstanceBuilderToolDir, shim)
@@ -217,6 +229,9 @@ func TestConsolidatedDomainOwners_RouteKernelEnumsToDomainPackages(t *testing.T)
 			filepath.Join("packs", "library", "instance_builders"),
 			filepath.Join("packs", "vocabulary", "instance_builders"),
 			filepath.Join("packs", "evolution", "instance_builders"),
+			filepath.Join("packs", "pipeline", "instance_builders"),
+			filepath.Join("packs", "release", "instance_builders"),
+			filepath.Join("packs", "workflow", "instance_builders"),
 		} {
 			if _, ok := consolidatedSharedStatusOwner(packDir, shim); ok {
 				t.Fatalf("pack output dir %s must not rewrite %s to kernel domain packages", packDir, shim)
@@ -352,6 +367,42 @@ func TestGenerateEnumsForSpec_ConsolidatedDomainsSkipRetiredSharedShims(t *testi
 			wantImport:     `domain_orgenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_org"`,
 			wantTypeAlias:  "type Status = domain_orgenum.WorkstreamTransitionStatus",
 			wantConstAlias: "StatusActive     Status = domain_orgenum.WorkstreamTransitionStatusActive",
+		},
+		{
+			name:           "rollback_report aliases domain_delivery.RollbackReportStatus",
+			specRelPath:    filepath.Join("..", "..", "..", ".zqk", "specs", "objects", "kernel", "rollback_report.yaml"),
+			ontology:       "rollback_report",
+			retiredShimDir: "shared_rollback_reports",
+			wantImport:     `domain_deliveryenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_delivery"`,
+			wantTypeAlias:  "type Status = domain_deliveryenum.RollbackReportStatus",
+			wantConstAlias: "StatusApproved    Status = domain_deliveryenum.RollbackReportStatusApproved",
+		},
+		{
+			name:           "release aliases domain_delivery.ReleaseStatus",
+			specRelPath:    filepath.Join("..", "..", "..", "packs", "release", "specs", "release.yaml"),
+			ontology:       "release",
+			retiredShimDir: "shared_releases",
+			wantImport:     `domain_deliveryenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_delivery"`,
+			wantTypeAlias:  "type Status = domain_deliveryenum.ReleaseStatus",
+			wantConstAlias: "StatusReleased   Status = domain_deliveryenum.ReleaseStatusReleased",
+		},
+		{
+			name:           "pipeline aliases domain_delivery.PipelineStatus",
+			specRelPath:    filepath.Join("..", "..", "..", "packs", "pipeline", "specs", "pipeline.yaml"),
+			ontology:       "pipeline",
+			retiredShimDir: "shared_pipelines",
+			wantImport:     `domain_deliveryenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_delivery"`,
+			wantTypeAlias:  "type Status = domain_deliveryenum.PipelineStatus",
+			wantConstAlias: "StatusApproved    Status = domain_deliveryenum.PipelineStatusApproved",
+		},
+		{
+			name:           "workflow aliases domain_delivery.WorkflowStatus",
+			specRelPath:    filepath.Join("..", "..", "..", "packs", "workflow", "specs", "workflow.yaml"),
+			ontology:       "workflow",
+			retiredShimDir: "shared_workflows",
+			wantImport:     `domain_deliveryenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_delivery"`,
+			wantTypeAlias:  "type Status = domain_deliveryenum.WorkflowStatus",
+			wantConstAlias: "StatusActive     Status = domain_deliveryenum.WorkflowStatusActive",
 		},
 	}
 
