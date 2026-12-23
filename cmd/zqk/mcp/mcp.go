@@ -166,9 +166,15 @@ func runServe(cmd *cobra.Command, args []string) error {
 	server.SetCliInitializationContext(initCtx)
 
 	// CRITICAL: Load config BEFORE bootstrapping CLI tools
-	// This ensures tools are filtered by config security settings from the start
-	// Without this, all commands would be registered when config is nil
-	config, _ := mcp.LoadMCPConfig(initCtx.GetProjectRoot()) //nolint:errcheck // Ignore errors - use defaults if config missing
+	// This ensures tools are filtered by config security settings from the start.
+	// Invalid config (including malformed or negative idle_timeout) fails closed.
+	config, cfgErr := mcp.LoadMCPConfig(initCtx.GetProjectRoot())
+	if cfgErr != nil {
+		return cfgErr
+	}
+	if err := mcp.ValidateIdleTimeout(config); err != nil {
+		return err
+	}
 	server.SetConfig(config)
 	if _, err := mcp.ResolveToolProfile(serveProfile, config); err != nil {
 		return err
@@ -466,13 +472,20 @@ func newInProcessCLIRunner(rootCmd *cobra.Command, projectRoot string, cliExecMu
 
 		// Detach from MCP request ctx: canceled parents left on rootCmd / timeout hooks
 		// poisoned the 2nd+ in-process tools/call with "context canceled".
+		// Preserve verified SecurityContext so AuthMiddleware enforces session RBAC.
 		// Honor caller's remaining deadline only when still valid; else 120s cap.
-		runCtx, runCancel := context.WithTimeout(pkgctx.NewSystemContext(), 120*time.Second)
+		runBase := pkgctx.NewSystemContext()
+		if pkgctx.HasDelegatedSecurityContext(ctx) {
+			if secCtx := pkgctx.GetSecurityContext(ctx); secCtx != nil && strings.TrimSpace(secCtx.AccountID) != emptyValue {
+				runBase = pkgctx.WithDelegatedSecurityContext(runBase, secCtx)
+			}
+		}
+		runCtx, runCancel := context.WithTimeout(runBase, 120*time.Second)
 		if ctx != nil && ctx.Err() == nil {
 			if deadline, ok := ctx.Deadline(); ok {
 				if remain := time.Until(deadline); remain > 0 && remain < 120*time.Second {
 					runCancel()
-					runCtx, runCancel = context.WithDeadline(pkgctx.NewSystemContext(), deadline)
+					runCtx, runCancel = context.WithDeadline(runBase, deadline)
 				}
 			}
 		}

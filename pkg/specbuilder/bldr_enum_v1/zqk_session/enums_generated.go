@@ -5,7 +5,7 @@ package zqk_session
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_zqk_sessionsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_zqk_sessions"
+	domain_kernelenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_kernel"
 )
 
 type Plane = base_objectenum.Plane
@@ -41,13 +41,13 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_zqk_sessionsenum.Status
+type Status = domain_kernelenum.ZqkSessionStatus
 
 const (
-	StatusActive     Status = shared_zqk_sessionsenum.StatusActive
-	StatusArchived   Status = shared_zqk_sessionsenum.StatusArchived
-	StatusCompleted  Status = shared_zqk_sessionsenum.StatusCompleted
-	StatusConceptual Status = shared_zqk_sessionsenum.StatusConceptual
-	StatusError      Status = shared_zqk_sessionsenum.StatusError
-	StatusOriginated Status = shared_zqk_sessionsenum.StatusOriginated
+	StatusActive     Status = domain_kernelenum.SessionStatusActive
+	StatusArchived   Status = domain_kernelenum.SessionStatusArchived
+	StatusCompleted  Status = domain_kernelenum.SessionStatusCompleted
+	StatusConceptual Status = domain_kernelenum.SessionStatusConceptual
+	StatusError      Status = domain_kernelenum.SessionStatusError
+	StatusOriginated Status = domain_kernelenum.SessionStatusOriginated
 )

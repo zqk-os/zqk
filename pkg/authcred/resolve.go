@@ -98,7 +98,7 @@ func ResolveAPIKey(projectRoot, rawKey string) (Match, error) {
 		if kt != keyTypeAPIKey && kt != keyTypePersonalAccessToken {
 			continue
 		}
-		if rec.Revoked() {
+		if !rec.IsActive() {
 			continue
 		}
 		if expiresAt := strings.TrimSpace(rec.ExpiresAt()); expiresAt != "" {

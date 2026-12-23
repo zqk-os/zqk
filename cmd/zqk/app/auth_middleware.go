@@ -13,9 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
-	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
-	"github.com/zqk-os/zqk/pkg/stampmemo"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/when"
@@ -88,6 +86,23 @@ func authMiddleware(cmd *cobra.Command, projectRoot string, inTesting bool) erro
 
 	if err := ensureKernelInitializedForAuth(projectRoot); err != nil {
 		return err
+	}
+
+	// Honor a verified SecurityContext explicitly bound by an in-process caller (e.g. MCP server).
+	// Bare ambient contexts from NewSystemContext do not carry this marker and must still authenticate.
+	if pkgctx.HasDelegatedSecurityContext(ctx) {
+		if delegated := pkgctx.GetSecurityContext(ctx); delegated != nil && strings.TrimSpace(delegated.AccountID) != "" {
+			return nil
+		}
+	}
+
+	// Verify signed MCP delegation proof before falling back to host credentials.
+	if delegatedSecCtx, handled, err := resolveMCPDelegatedSecurityContext(projectRoot); handled {
+		if err != nil {
+			return err
+		}
+		cmd.SetContext(pkgctx.WithSecurityContext(ctx, delegatedSecCtx))
+		return nil
 	}
 
 	rawAuthInput := zqkenv.APIKey().Get()
@@ -206,16 +221,10 @@ func resolveSecurityContextWithForeignCredFallback(projectRoot, resolvedAccountI
 	return sysCtx, nil
 }
 
-type sessionAccountHit struct {
-	sessionID string
-	accountID string
-}
-
-// sessionAccounts is keyed by project root (one live token per project).
-// Session ids live in the value, not the key — an unbounded ZS-/ZQK-* stream
-// would leak in a long-lived MCP daemon. See pkg/stampmemo.
-var sessionAccounts stampmemo.Table[sessionAccountHit]
-
+// resolveSessionAccountID reads the stored session on every call. Session
+// status and idle expiry can change without changing the persisted session
+// state file, so a cached account would let a completed or idle-expired
+// session continue to authenticate.
 func resolveSessionAccountID(ctx context.Context, cmd *cobra.Command, projectRoot, token string) (string, error) {
 	sessionID := token
 	var explicitPersona string
@@ -223,28 +232,16 @@ func resolveSessionAccountID(ctx context.Context, cmd *cobra.Command, projectRoo
 		explicitPersona = sessionID[idx:]
 		sessionID = sessionID[:idx]
 	}
-	stamp := stampmemo.OfAll(
-		paths.SessionStatePath(projectRoot),
-		authcred.ResolveCredentialPath(projectRoot),
-	)
-	load := func() (sessionAccountHit, error) {
-		accID, err := readSessionAccountID(ctx, cmd, projectRoot, sessionID)
-		if err != nil {
-			return sessionAccountHit{}, err
-		}
-		return sessionAccountHit{sessionID: sessionID, accountID: accID}, nil
-	}
-	hit, err := sessionAccounts.Load(projectRoot, stamp, load)
-	if err == nil && hit.sessionID != sessionID {
-		sessionAccounts.Delete(projectRoot)
-		hit, err = sessionAccounts.Load(projectRoot, stamp, load)
-	}
+	accID, err := readSessionAccountID(ctx, cmd, projectRoot, sessionID)
 	if err != nil {
 		return "", err
 	}
-	return hit.accountID + explicitPersona, nil
+	return accID + explicitPersona, nil
 }
 
+// readSessionAccountID rejects unknown sessions and sessions that are revoked,
+// completed, archived, or expired, using the same rules as
+// authcred.VerifyPresentedCredential.
 func readSessionAccountID(ctx context.Context, cmd *cobra.Command, projectRoot, sessionID string) (string, error) {
 	sp, err := cli.GetObjectStorageForCommand(cmd, projectRoot)
 	if err != nil || sp == nil {
@@ -258,10 +255,14 @@ func readSessionAccountID(ctx context.Context, cmd *cobra.Command, projectRoot, 
 		}
 		return "", errfmt.Errorf("unauthorized: session %s not found: %w", sessionID, readErr)
 	}
-	if accID, exists := sessionObj[objects.FieldKeyAccountID].(string); exists && accID != "" {
-		return accID, nil
+	accID, err := cli.ValidateStoredSessionObject(projectRoot, sessionObj)
+	if err != nil {
+		if strings.Contains(err.Error(), "has no account_id") {
+			return "", errfmt.Errorf("unauthorized: session %s has no account_id", sessionID)
+		}
+		return "", err
 	}
-	return "", errfmt.Errorf("unauthorized: session %s has no account_id", sessionID)
+	return accID, nil
 }
 
 func resolveSecurityContext(projectRoot string, rawAccountID string) (*pkgctx.SecurityContext, error) {
@@ -308,14 +309,14 @@ func resolveSecurityContext(projectRoot string, rawAccountID string) (*pkgctx.Se
 	roles := acc.Roles
 	boundPersona := firstNonEmpty(explicitPersona, acc.PersonaRef, acc.Persona, firstNonEmpty(acc.PersonaRefs...))
 
-	if len(roles) == 0 || boundPersona == "" {
+	// Role permissions + aliases come from role objects (SeatDirectory), not a code table.
+	permissions := authcred.PermissionsForAssignedRoles(authcred.NewDiskSeatDirectory(projectRoot), roles)
+
+	if len(roles) == 0 || (boundPersona == "" && !personaLessAgentSeatAllowed(roles, permissions, acc.Permissions)) {
 		return nil, errfmt.Errorf("unauthorized: account %s is not RBAC-ready (need roles + persona_ref; CRI-ACCOUNT-RBAC-READY)", accountID)
 	}
 
 	activeVocabularySchemes := authcred.VocabularySchemesForPersona(projectRoot, boundPersona)
-
-	// Role permissions + aliases come from role objects (SeatDirectory), not a code table.
-	permissions := authcred.PermissionsForAssignedRoles(authcred.NewDiskSeatDirectory(projectRoot), roles)
 
 	return &pkgctx.SecurityContext{
 		AccountID:               accountID,
@@ -325,6 +326,41 @@ func resolveSecurityContext(projectRoot string, rawAccountID string) (*pkgctx.Se
 		PersonaID:               boundPersona,
 		ActiveVocabularySchemes: activeVocabularySchemes,
 	}, nil
+}
+
+// resolveMCPDelegatedSecurityContext enforces signed MCP subprocess delegation proofs.
+// If either ZQK_MCP_DELEGATION_TOKEN or ZQK_MCP_ACCOUNT_ID is set, authentication fails
+// closed unless a valid, unexpired, project-bound delegation token verifies cleanly.
+func resolveMCPDelegatedSecurityContext(projectRoot string) (*pkgctx.SecurityContext, bool, error) {
+	delegationToken := strings.TrimSpace(zqkenv.MCPDelegationToken().Get())
+	claimedAccount := strings.TrimSpace(zqkenv.MCPAccountID().Get())
+	if delegationToken == "" && claimedAccount == "" {
+		return nil, false, nil
+	}
+	if delegationToken == "" {
+		return nil, true, errfmt.Errorf("unauthorized: %s requires a valid signed %s", zqkenv.MCPAccountID().Name(), zqkenv.MCPDelegationToken().Name())
+	}
+	tok, err := authcred.VerifyMCPDelegationToken(delegationToken, projectRoot)
+	if err != nil {
+		return nil, true, errfmt.Newf("unauthorized: invalid MCP delegation token").Wrap(err)
+	}
+	if claimedAccount != "" && claimedAccount != tok.AccountID {
+		return nil, true, errfmt.Errorf("unauthorized: %s does not match signed delegation token account", zqkenv.MCPAccountID().Name())
+	}
+	delegatedRef := tok.AccountID
+	if tok.PersonaID != "" {
+		delegatedRef = tok.AccountID + "|" + tok.PersonaID
+	}
+	secCtx, err := resolveSecurityContext(projectRoot, delegatedRef)
+	if err != nil {
+		return nil, true, err
+	}
+	return secCtx, true, nil
+}
+
+// personaLessAgentSeatAllowed delegates to authcred.PersonaLessAgentSeatAllowed.
+func personaLessAgentSeatAllowed(roles, rolePermissions, accountPermissions []string) bool {
+	return authcred.PersonaLessAgentSeatAllowed(roles, rolePermissions, accountPermissions)
 }
 
 func firstNonEmpty(vals ...string) string {

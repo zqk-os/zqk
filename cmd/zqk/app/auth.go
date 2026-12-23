@@ -95,7 +95,9 @@ func runLogin(cmd *cobra.Command, _ []string) error {
 				WritePersistedSessionID(ctx, projectRoot, sessionID, accountID, sp)
 			}
 		} else if zqkenv.AgentID().Get() != EmptyValue || zqkenv.Persona().Get() != EmptyValue || (pkgctx.GetSecurityContext(ctx) != nil && pkgctx.GetSecurityContext(ctx).PersonaID != EmptyValue) {
-			TouchSession(ctx, projectRoot, sessionID, title, accountID, sp)
+			if touchErr := TouchSession(ctx, projectRoot, sessionID, title, accountID, sp); touchErr != nil {
+				return errfmt.Errorf("login could not refresh session identity: %w", touchErr)
+			}
 		}
 		profile := profileHuman
 		if c := cli.GetContext(cmd); c != nil {
@@ -179,9 +181,17 @@ func runLogout(cmd *cobra.Command, _ []string) error {
 		accountID = secCtx.AccountID
 	}
 	sp, err := cli.GetObjectStorageForCommand(cmd, projectRoot)
-	if err == nil && sp != nil {
-		ctx := concurrency.ContextOrBackground(cmd.Context())
-		EndZqkSession(ctx, projectRoot, sessionID, zqkStatusDone, accountID, sp)
+	if err != nil {
+		return errfmt.Errorf("logout could not end session: storage not available: %w", err)
+	}
+	if sp == nil {
+		return errfmt.Errorf("logout could not end session: storage not available")
+	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
+	if endErr := EndZqkSession(ctx, projectRoot, sessionID, zqkStatusDone, accountID, sp); endErr != nil {
+		// Keep the persisted session so logout can be retried, and do not
+		// report the session as ended when the stored status did not change.
+		return errfmt.Errorf("logout could not end session: %w", endErr)
 	}
 	ClearPersistedSession(projectRoot)
 	profile := profileHuman
@@ -310,6 +320,9 @@ func runAuthWhoami(cmd *cobra.Command, _ []string) error {
 	projectRoot := cli.ResolveProjectRoot(".")
 	if projectRoot == EmptyValue {
 		return errfmt.Errorf("project root not found (run from project dir or set %s)", zqkenv.ProjectRoot().Name())
+	}
+	if err := authcred.VerifyPresentedCredential(projectRoot); err != nil {
+		return err
 	}
 	ctx := concurrency.ContextOrBackground(cmd.Context())
 	// Prefer the same effective write-path account as attest/pre-edit (#2813/#2881).

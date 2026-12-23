@@ -5,7 +5,7 @@ package accounts
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_accountsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_accounts"
+	domain_kernelenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_kernel"
 )
 
 type PriorityTier = base_objectenum.PriorityTier
@@ -25,10 +25,10 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_accountsenum.Status
+type Status = domain_kernelenum.AccountStatus
 
 const (
-	StatusActive    Status = shared_accountsenum.StatusActive
-	StatusInactive  Status = shared_accountsenum.StatusInactive
-	StatusSuspended Status = shared_accountsenum.StatusSuspended
+	StatusActive    Status = domain_kernelenum.AccountStatusActive
+	StatusInactive  Status = domain_kernelenum.AccountStatusInactive
+	StatusSuspended Status = domain_kernelenum.AccountStatusSuspended
 )

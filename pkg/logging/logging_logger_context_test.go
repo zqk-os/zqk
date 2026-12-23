@@ -476,19 +476,16 @@ func TestCycle311_RouterEdgeCasesAndFatal(t *testing.T) {
 // TestCycle311_RouterInitGlobalMulti covers InitializeGlobalRouter and CloseGlobalRouter.
 func TestCycle311_RouterInitGlobalMulti(t *testing.T) {
 	// Empty project root skips file logging
-	_ = concurrency.WithLock(
-		&globalRouterMu,
-		"test_reset_global_router",
-		func() error {
-			globalRouter = nil
-			globalRouterOnce = sync.Once{}
-			return nil
-		},
-	)
+	if err := CloseGlobalRouter(); err != nil {
+		t.Fatalf("failed to reset global router: %v", err)
+	}
 
 	err := InitializeGlobalRouter("", NewTextFormatter(pkgctx.NewSystemContext()), "system", InfoLevel)
 	if err != nil {
 		t.Fatalf("expected no error for empty projectRoot, got %v", err)
+	}
+	if got := GlobalRouterProjectRoot(); got != "" {
+		t.Fatalf("expected empty GlobalRouterProjectRoot, got %q", got)
 	}
 
 	gr := GetGlobalRouter()
@@ -502,21 +499,27 @@ func TestCycle311_RouterInitGlobalMulti(t *testing.T) {
 
 	// Initialize with temp directory and JSONFormatter
 	tempDir := t.TempDir()
-	_ = concurrency.WithLock(
-		&globalRouterMu,
-		"test_reset_global_router_2",
-		func() error {
-			globalRouter = nil
-			globalRouterOnce = sync.Once{}
-			return nil
-		},
-	)
-
 	err = InitializeGlobalRouter(tempDir, NewJSONFormatter(pkgctx.NewSystemContext()), "mcp", DebugLevel)
 	if err != nil {
 		t.Fatalf("expected no error for mcp json init, got %v", err)
 	}
-	_ = CloseGlobalRouter()
+	if got := GlobalRouterProjectRoot(); got != filepath.Clean(tempDir) {
+		t.Fatalf("expected GlobalRouterProjectRoot=%q, got %q", filepath.Clean(tempDir), got)
+	}
+	// Closing for a different root leaves tempDir router intact.
+	if err := CloseGlobalRouterForProjectRoot(t.TempDir()); err != nil {
+		t.Fatalf("unexpected error closing unrelated root: %v", err)
+	}
+	if got := GlobalRouterProjectRoot(); got != filepath.Clean(tempDir) {
+		t.Fatalf("unrelated root close cleared active router root: got %q", got)
+	}
+	// Closing for the bound root flushes and resets the router.
+	if err := CloseGlobalRouterForProjectRoot(tempDir); err != nil {
+		t.Fatalf("failed to close global router for project root: %v", err)
+	}
+	if got := GlobalRouterProjectRoot(); got != "" {
+		t.Fatalf("expected empty GlobalRouterProjectRoot after close, got %q", got)
+	}
 }
 
 // TestCycle311_EventLoggerComprehensive covers all unexercised EventLogger methods.

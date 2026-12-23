@@ -23,18 +23,21 @@ func StartZqkSession(ctx context.Context, projectRoot, title, accountID string, 
 }
 
 // EndZqkSession updates the zqk_session to the given status ("completed" or "error").
-func EndZqkSession(ctx context.Context, projectRoot, sessionID, status, accountID string, sp storage.ObjectStorageProvider) {
-	zqksession.End(ctx, projectRoot, sessionID, status, accountID, sp)
+// It returns the error from zqksession.End when the session could not be updated.
+// Existing callers may ignore the returned error.
+func EndZqkSession(ctx context.Context, projectRoot, sessionID, status, accountID string, sp storage.ObjectStorageProvider) error {
+	return zqksession.End(ctx, projectRoot, sessionID, status, accountID, sp)
 }
 
 // TouchSession updates the session's updated_at and optional title.
-func TouchSession(ctx context.Context, projectRoot, sessionID, title, accountID string, sp storage.ObjectStorageProvider) {
-	zqksession.Touch(ctx, projectRoot, sessionID, title, accountID, sp)
+func TouchSession(ctx context.Context, projectRoot, sessionID, title, accountID string, sp storage.ObjectStorageProvider) error {
+	return zqksession.Touch(ctx, projectRoot, sessionID, title, accountID, sp)
 }
 
 // TouchSessionIfNotThrottled updates the session only when outside the throttle window.
-func TouchSessionIfNotThrottled(ctx context.Context, projectRoot, sessionID, title, accountID string, sp storage.ObjectStorageProvider) {
-	zqksession.TouchIfNotThrottled(ctx, projectRoot, sessionID, title, accountID, sp)
+// It returns the error from zqksession.TouchIfNotThrottled when the refresh fails.
+func TouchSessionIfNotThrottled(ctx context.Context, projectRoot, sessionID, title, accountID string, sp storage.ObjectStorageProvider) error {
+	return zqksession.TouchIfNotThrottled(ctx, projectRoot, sessionID, title, accountID, sp)
 }
 
 // GetCurrentSessionID returns the session ID from env or persisted state.

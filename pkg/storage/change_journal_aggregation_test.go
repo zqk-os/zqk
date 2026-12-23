@@ -285,7 +285,7 @@ func TestChangeJournalAggregationService_AggregateChangeJournalEntries_Integrati
 		}
 		err := CreateChangeJournalEntryWithBuilder(ctx, tmpDir, secCtx, storageProvider, options)
 		if err != nil {
-			t.Skipf("CreateChangeJournalEntryWithBuilder (run from repo root with specs): %v", err)
+			t.Fatalf("CreateChangeJournalEntryWithBuilder: %v", err)
 		}
 	}
 

@@ -391,11 +391,14 @@ func (s *Server) LoopbackToken() string {
 }
 
 // effectiveSecurityContext resolves the SecurityContext for the current request.
-// In multiClient mode, it resolves exclusively from per-connection ctx/state
-// and never falls back to the shared Server.secCtx.
+// Explicit delegated contexts and authenticated connection/server session contexts take
+// precedence over ambient defaults (such as NewSystemContext() on serve lifecycles).
+// In multiClient mode, it never falls back to the shared Server.secCtx.
 func (s *Server) effectiveSecurityContext(ctx context.Context) *pkgctx.SecurityContext {
-	if sc := pkgctx.GetSecurityContext(ctx); sc != nil {
-		return sc
+	if pkgctx.HasDelegatedSecurityContext(ctx) {
+		if sc := pkgctx.GetSecurityContext(ctx); sc != nil {
+			return sc
+		}
 	}
 	if cs := getMCPConnectionState(ctx); cs != nil {
 		if sc := cs.getSecurityContext(); sc != nil {
@@ -407,7 +410,7 @@ func (s *Server) effectiveSecurityContext(ctx context.Context) *pkgctx.SecurityC
 			return sc
 		}
 	}
-	return nil
+	return pkgctx.GetSecurityContext(ctx)
 }
 
 func (s *Server) effectiveAllowedFormats(ctx context.Context) []string {
@@ -739,6 +742,9 @@ func (s *Server) ensureServerInitialized() {
 func (s *Server) RunServeLoop(lifecycle *ServerLifecycleBuilder) error {
 	defer lifecycle.Cleanup()
 	processor := NewMessageProcessor(s, lifecycle.GetHandler(), lifecycle.GetTransport())
+	if tlsState := lifecycle.GetTLSConnectionState(); tlsState != nil {
+		processor.SetTLSConnectionState(tlsState)
+	}
 	coordinator := NewServeCoordinator(s, processor, lifecycle)
 	return coordinator.ServeLoop()
 }

@@ -164,7 +164,10 @@ func SweepFileBudgetsWithOptions(projectRoot string, opts FileBudgetSweepOptions
 		tel.FilesBefore = filesBefore
 		tel.BytesBefore = bytesBefore
 
-		reclaimedFiles, reclaimedBytes, tempReaped := enforceDirectoryBudget(zqkDir, dirPath, dirKey, pol, now, tempCutoff, opts.DryRun)
+		reclaimedFiles, reclaimedBytes, tempReaped, enforceErr := enforceDirectoryBudget(zqkDir, dirPath, dirKey, pol, now, tempCutoff, opts.DryRun)
+		if enforceErr != nil {
+			return summary, enforceErr
+		}
 		tel.FilesReclaimed = reclaimedFiles
 		tel.BytesReclaimed = reclaimedBytes
 
@@ -261,7 +264,7 @@ func isProtectedStewardFile(slashPath, name string) bool {
 		return true
 	}
 	switch name {
-	case paths.CommandMetricsFile, StewardHealthSummaryFile, "issues.json":
+	case paths.CommandMetricsFile, StewardHealthSummaryFile, "issues.json", paths.AgentChatChannelEventsFile:
 		return true
 	}
 	return strings.HasSuffix(name, "-summary.json")
@@ -278,6 +281,7 @@ type dirBudgetWalkState struct {
 	evictable      []dirFileCandidate
 	currentBytes   int64
 	removedPaths   map[string]bool
+	truncatedSizes map[string]int64
 	reclaimedFiles int
 	reclaimedBytes int64
 	tempReaped     int
@@ -351,12 +355,13 @@ func processBudgetWalkEntry(st *dirBudgetWalkState, path string, d fs.DirEntry, 
 
 	// 3. Enforce single-file size cap (e.g., logs/log-events-human.log).
 	// Streams use atomic JSONL-aware metric compaction below instead of raw line truncation.
-	if !st.isStreamsDir && st.pol.MaxFileBytes > 0 && size > st.pol.MaxFileBytes && isLogFile(path, name) {
+	if !st.isStreamsDir && st.pol.MaxFileBytes > 0 && size > st.pol.MaxFileBytes && d.Type().IsRegular() && isLogFile(path, name) {
 		freed := truncateFileToTailBudget(path, st.pol.MaxFileBytes, st.dryRun)
 		if freed > 0 {
 			st.reclaimedFiles++
 			st.reclaimedBytes += freed
 			size -= freed
+			st.truncatedSizes[path] = size
 		}
 	}
 
@@ -380,20 +385,21 @@ func enforceDirectoryBudget(
 	now time.Time,
 	tempCutoff time.Time,
 	dryRun bool,
-) (reclaimedFiles int, reclaimedBytes int64, tempReaped int) {
+) (reclaimedFiles int, reclaimedBytes int64, tempReaped int, err error) {
 	ageCutoff := time.Time{}
 	if pol.MaxAge > 0 {
 		ageCutoff = now.Add(-pol.MaxAge)
 	}
 	st := &dirBudgetWalkState{
-		zqkDir:       zqkDir,
-		dirKey:       dirKey,
-		pol:          pol,
-		tempCutoff:   tempCutoff,
-		ageCutoff:    ageCutoff,
-		isStreamsDir: dirKey == paths.StreamsDir || pol.Policy == PolicyCompactMetricStreams,
-		dryRun:       dryRun,
-		removedPaths: make(map[string]bool),
+		zqkDir:         zqkDir,
+		dirKey:         dirKey,
+		pol:            pol,
+		tempCutoff:     tempCutoff,
+		ageCutoff:      ageCutoff,
+		isStreamsDir:   dirKey == paths.StreamsDir || pol.Policy == PolicyCompactMetricStreams,
+		dryRun:         dryRun,
+		removedPaths:   make(map[string]bool),
+		truncatedSizes: make(map[string]int64),
 	}
 
 	if walkErr := filepath.WalkDir(dirPath, func(path string, d fs.DirEntry, err error) error {
@@ -426,6 +432,7 @@ func enforceDirectoryBudget(
 			st.reclaimedFiles++
 			st.reclaimedBytes += cand.size
 			st.currentBytes -= cand.size
+			st.removedPaths[cand.path] = true
 			if !dryRun {
 				removeFileBestEffort(cand.path)
 				if st.isStreamsDir {
@@ -435,7 +442,20 @@ func enforceDirectoryBudget(
 		}
 	}
 
-	return st.reclaimedFiles, st.reclaimedBytes, st.tempReaped
+	// 6. For .zqk/logs, if total directory bytes still exceed MaxBytes after standard
+	// passes, apply deterministic newline-safe tail truncation across active regular logs.
+	isLogsDir := dirKey == paths.LogsDir || pol.Policy == "rotate_and_prune"
+	if isLogsDir && pol.MaxBytes > 0 && st.currentBytes > pol.MaxBytes {
+		fbFiles, fbBytes, fbErr := enforceLogsTotalBudgetFallback(dirPath, pol.MaxBytes, dryRun, st.removedPaths, st.truncatedSizes)
+		if fbErr != nil {
+			return st.reclaimedFiles, st.reclaimedBytes, st.tempReaped, fbErr
+		}
+		st.reclaimedFiles += fbFiles
+		st.reclaimedBytes += fbBytes
+		st.currentBytes -= fbBytes
+	}
+
+	return st.reclaimedFiles, st.reclaimedBytes, st.tempReaped, nil
 }
 
 func canEvictForBudget(dirKey, policy, name string) bool {

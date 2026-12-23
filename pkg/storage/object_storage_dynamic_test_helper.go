@@ -1,21 +1,14 @@
 package storage
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
-// kindCorporateInitiative matches ontology spelling; no objects.Kind* exported for this kind yet.
-const kindCorporateInitiative = "corporate_initiative"
-
 const (
-	testStatusExploring  = "exploring"
 	testStatusDraft      = "draft"
-	testStatusOpen       = "open"
 	testStatusPending    = objects.ObjectStatusPending
-	testStatusPlanned    = objects.ObjectStatusPlanned
 	testStatusActive     = objects.ObjectStatusActive
 	testItemPrefix       = "item"
 	testItemFmt          = "item%d"
@@ -39,169 +32,9 @@ func getFieldNames(fields map[string]any) []string {
 	return names
 }
 
-// generateTestID generates a test ID in the correct format for a given kind
-func generateTestID(kind string) string {
-	// Map kinds to their ID prefixes (from id_validator.go)
-	kindPrefixes := map[string]string{
-		objects.KindBacklogItem:            "BLI",
-		objects.KindGoal:                   "GOAL",
-		objects.KindMilestone:              "MIL",
-		objects.KindWorkstream:             "WS",
-		objects.KindPriorityPlan:           "PRIO",
-		objects.KindCriteria:               "CRIT",
-		objects.KindRequirement:            "REQ",
-		objects.KindRoadmap:                "ROAD",
-		objects.KindDecision:               "DEC",
-		objects.KindAccount:                "ACC",
-		objects.KindAuditAggregationMetric: "AAM",
-		objects.KindCommandMetric:          "CMD",
-		objects.KindAuditEvent:             "AUD",
-		objects.KindBaseMetric:             "BAS",
-		objects.KindCodeReference:          "COD",
-		objects.KindContextRefreshSchedule: "CON",
-		kindCorporateInitiative:            "CI",
-		objects.KindDisplay:                "DSP",
-		objects.KindDocEntry:               "DOC",
-		objects.KindExtensibleObject:       "EXT",
-		objects.KindIntegrityManifest:      "INT",
-		objects.KindMetadataPackage:        "MET",
-		objects.KindMission:                "MIS",
-		objects.KindPersona:                "PER",
-		objects.KindQuestion:               "QUE",
-		objects.KindRelease:                "REL",
-		objects.KindResolver:               "RES",
-		objects.KindRiskBlocker:            "RIS",
-		objects.KindRollbackReport:         "RBR",
-		objects.KindRule:                   "RUL",
-		objects.KindScenario:               "SCE",
-		objects.KindSchedulerJob:           "SCH",
-		objects.KindTemplate:               "TEM",
-		objects.KindVision:                 "VIS",
-		"fission_event":                    "FIS",
-		"auto_fix_rule":                    "AFR",
-		"test_case":                        "TEST",
-		"workflow":                         "WFL",
-		"test_command_rule":                "TCR",
-		"kind_mapping_metric":              "KMM",
-		"file_lock_metric":                 "FLM",
-		"maturation_report":                "MAT",
-		"technical_debt":                   "TDE",
-		"policy":                           "POL-OBS",
-		"test_audit_aggregation_metric":    "TAM",
-		"command_spec":                     "CMS",
-		"digital_asset":                    "DAS",
-		"agent_architecture":               "AGENT-ARCH",
-		"agent_instruction":                "AGI",
-		"agent_onboarding_preparation":     "AGE",
-		"domain_registry":                  "DOMAIN-REG",
-		"base_sampler":                     "BSA",
-		"capacity_advertisement":           "CADV",
-		"compute_advertisement":            "CAD",
-		"inference_heuristic":              "IFH",
-		"list_metric_sampler":              "LIS",
-		"ordered_list_metric_sampler":      "ORD",
-		"sampler_profile":                  "SAM",
-		"scalar_metric_sampler":            "SCA",
-		"status_history_metric_sampler":    "STA",
-		"agent_feed":                       "AGF",
-		"agent_skill":                      "ASK",
-		"auth_strategy":                    "AUTH",
-		"brand":                            "BRA",
-		"bucketing_strategy":               "BS",
-		"capability":                       "CPB",
-		"certificate":                      "CERT",
-		"code_quality_metric":              "CQM",
-		objects.FieldKeyComponent:          "COMP",
-		"convergence_session":              "CVS",
-		"department":                       "DEP",
-		"division":                         "DIV",
-		"evolution_management":             "EVOL",
-		"glossary_term":                    "GLS",
-		"glossary_term_relation":           "GTR",
-		"impact_analysis":                  "IMP",
-		"import_tracking":                  "IMPTRK",
-		"important_date":                   "DATE",
-		"keystore_entry":                   "KEY",
-		"kind_synonym":                     "SYN",
-		"library":                          "LIB",
-		"lifecycle":                        "LIF",
-		"mcp_session":                      "MCP",
-		"metrics_feedback":                 "MFB",
-		"namespace":                        "NAMESPACE",
-		"namespace_registry":               "NAMESPACE-REGISTRY",
-		"object_spec":                      "OBJ",
-		"organization":                     "ORG",
-		"organizational_change":            "OCH",
-		"partnership":                      "PAR",
-		"process_hygiene_rule":             "PHR",
-		"prompt_template":                  "PROMPT",
-		"qa_success":                       "QAS",
-		objects.FieldKeyRole:               "ROLE",
-		"scheduler_handler_binding":        "SHB",
-		"scheduler_health_metric":          "SHM",
-		"stakeholder_profile":              "STK",
-		"strategic_context":                "SC",
-		"strategic_plan":                   "STRAT-PLAN",
-		"team":                             "TEA",
-		"verification_matrix":              "VMX",
-		"visual_plan":                      "VPL",
-		"vocabulary_scheme":                "VOC",
-		"workstream_transition":            "WST",
-		"ecosystem_overview":               "ECO",
-		"field_registry":                   "FIE",
-		objects.FieldKeyNarrative:          "NAR",
-		"vitality_report":                  "VIT",
-		"zqk_session":                      "ZQK",
-		"pipeline_definition":              "PLD",
-		"pipeline_execution":               "PLX",
-	}
-
-	prefix, ok := kindPrefixes[kind]
-	if !ok {
-		// Fallback: use first 3 uppercase letters of kind
-		if len(kind) >= 3 {
-			prefix = strings.ToUpper(kind[:3])
-		} else {
-			prefix = strings.ToUpper(kind)
-		}
-	}
-
-	// Account uses special format
-	if kind == objects.KindAccount {
-		return "ACC-TEST"
-	}
-
-	return fmt.Sprintf("%s-999", prefix)
-}
-
-// getInitialStatus returns a valid initial status for a given kind
+// getInitialStatus returns a valid initial status for a given kind from its lifecycle definition.
 func getInitialStatus(kind string) string {
-	// Map kinds to their typical initial statuses (from lifecycle definitions)
-	initialStatuses := map[string]string{
-		objects.KindBacklogItem:        testStatusExploring,
-		objects.KindGoal:               testStatusActive,
-		objects.KindMilestone:          objects.ObjectStatusNotStarted,
-		objects.KindWorkstream:         testStatusPlanned,
-		objects.KindPriorityPlan:       testStatusActive,
-		objects.KindCriteria:           objects.ObjectStatusNotStarted,
-		objects.KindRequirement:        testStatusPlanned,
-		objects.KindTestCase:           testStatusDraft,
-		objects.KindRoadmap:            testStatusActive,
-		objects.KindDecision:           testStatusDraft,
-		objects.KindAccount:            testStatusActive,
-		objects.KindMission:            testStatusDraft,
-		objects.KindVision:             testStatusDraft,
-		objects.KindAuditEvent:         testStatusPending,
-		objects.KindQuestion:           testStatusOpen,
-		objects.KindChangeJournalEntry: testStatusPending,
-		objects.KindDocEntry:           testStatusDraft,
-	}
-
-	status, ok := initialStatuses[kind]
-	if !ok {
-		return testStatusPlanned // Default fallback
-	}
-	return status
+	return getInitialStatusForKind(kind)
 }
 
 // generateDateTimeValue generates a datetime value respecting constraints

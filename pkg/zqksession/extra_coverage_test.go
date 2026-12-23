@@ -71,24 +71,52 @@ func TestExtraSessionLifecycleAndReuse(t *testing.T) {
 		t.Fatalf("retry create = %q calls=%d created=%d", id, store.createCalls, len(store.created))
 	}
 
-	End(ctx, "", id, StatusCompleted, "", store)
-	End(ctx, root, "", StatusCompleted, "", store)
-	End(ctx, root, id, "", "", store)
-	End(ctx, root, id, StatusCompleted, "", nil)
-	End(ctx, root, id, StatusCompleted, EmptyValue, store)
+	if err := End(ctx, "", id, StatusCompleted, "", store); err == nil {
+		t.Fatal("end accepted an empty project root")
+	}
+	if err := End(ctx, root, "", StatusCompleted, "", store); err == nil {
+		t.Fatal("end accepted an empty session id")
+	}
+	if err := End(ctx, root, id, "", "", store); err == nil {
+		t.Fatal("end accepted an empty status")
+	}
+	if err := End(ctx, root, id, StatusCompleted, "", nil); err == nil {
+		t.Fatal("end accepted a nil storage provider")
+	}
+	if err := End(ctx, root, id, StatusCompleted, EmptyValue, store); err != nil {
+		t.Fatalf("end session: %v", err)
+	}
 	if store.updates == 0 {
 		t.Fatal("end update")
 	}
 
-	Touch(ctx, "", id, "x", "", store)
-	Touch(ctx, root, "", "x", "", store)
-	Touch(ctx, root, id, "x", "", nil)
-	Touch(ctx, root, id, "retitle", EmptyValue, store)
-	TouchIfNotThrottled(ctx, "", id, "x", "", store)
-	TouchIfNotThrottled(ctx, root, "", "x", "", store)
-	TouchIfNotThrottled(ctx, root, id, "x", "", nil)
-	TouchIfNotThrottled(ctx, root, id, "first", EmptyValue, store)
-	TouchIfNotThrottled(ctx, root, id, "throttled", EmptyValue, store)
+	if err := Touch(ctx, "", id, "x", "", store); err == nil {
+		t.Fatal("touch accepted an empty project root")
+	}
+	if err := Touch(ctx, root, "", "x", "", store); err == nil {
+		t.Fatal("touch accepted an empty session id")
+	}
+	if err := Touch(ctx, root, id, "x", "", nil); err == nil {
+		t.Fatal("touch accepted a nil storage provider")
+	}
+	if err := Touch(ctx, root, id, "retitle", EmptyValue, store); err != nil {
+		t.Fatalf("touch session: %v", err)
+	}
+	if err := TouchIfNotThrottled(ctx, "", id, "x", "", store); err == nil {
+		t.Fatal("throttled touch accepted an empty project root")
+	}
+	if err := TouchIfNotThrottled(ctx, root, "", "x", "", store); err == nil {
+		t.Fatal("throttled touch accepted an empty session id")
+	}
+	if err := TouchIfNotThrottled(ctx, root, id, "x", "", nil); err == nil {
+		t.Fatal("throttled touch accepted a nil storage provider")
+	}
+	if err := TouchIfNotThrottled(ctx, root, id, "first", EmptyValue, store); err != nil {
+		t.Fatalf("throttled touch: %v", err)
+	}
+	if err := TouchIfNotThrottled(ctx, root, id, "throttled", EmptyValue, store); err != nil {
+		t.Fatalf("second throttled touch: %v", err)
+	}
 
 	if ReadPersistedID("") != EmptyValue {
 		t.Fatal("empty persisted")

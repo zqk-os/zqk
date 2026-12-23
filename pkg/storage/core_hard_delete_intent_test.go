@@ -18,7 +18,7 @@ func coreKindForGuardTest(t *testing.T) string {
 			return kind
 		}
 	}
-	t.Skip("no core kernel kind resolvable in this environment")
+	t.Fatal("no core kernel kind resolvable in this environment")
 	return ""
 }
 

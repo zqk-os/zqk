@@ -10,8 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/agentonboard"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -143,6 +145,45 @@ func PlanPerSeatAgentAccounts(
 		Permissions: perms,
 		Accounts:    bindings,
 		WriteStar:   rolePermissionsHaveWriteStar(perms),
+	}
+}
+
+// provisionOnboardPerSeatAccounts creates per-seat accounts on apply.
+// --skip-seat skips only the default seating seed. Per-seat accounts requested
+// by --seats, and the default per-seat accounts, are provisioned independently
+// so apply matches the dry-run plan (issue #3118).
+func provisionOnboardPerSeatAccounts(
+	cmd *cobra.Command,
+	root string,
+	proc *cli.Processor,
+	seatsRaw string,
+	logger logging.Logger,
+	res *agentonboard.Result,
+) {
+	seatNames := parseOnboardSeatsFlag(seatsRaw)
+	if _, _, err := EnsurePerSeatAgentAccounts(cmd.Context(), root, proc.Storage(), seatNames, logger); err != nil {
+		logging.Fluent(logger).Warn("Failed to provision per-seat non-admin agent accounts during agent-onboard").WithError(err).Log()
+		res.Warnings = append(res.Warnings, perSeatAccountsFailurePrefix+err.Error())
+	}
+}
+
+const perSeatAccountsFailurePrefix = "failed to provision per-seat agent accounts: "
+
+func markPerSeatAccountsFailure(res *agentonboard.Result) {
+	if res == nil {
+		return
+	}
+	stage, ok := res.Stages[stagePerSeatAccounts]
+	if !ok {
+		return
+	}
+	for _, warning := range res.Warnings {
+		if strings.HasPrefix(warning, perSeatAccountsFailurePrefix) {
+			stage.Status = agentonboard.StageWarn
+			stage.Error = strings.TrimPrefix(warning, perSeatAccountsFailurePrefix)
+			res.Stages[stagePerSeatAccounts] = stage
+			return
+		}
 	}
 }
 

@@ -308,7 +308,7 @@ func TestDocmanSync_GitAware_DetectsStagedMarkdown(t *testing.T) {
 
 	// Initialize git repo
 	if err := execwrap.Command("git", "init", projectRoot).Run(); err != nil {
-		t.Skipf("git not available or failed to init: %v", err)
+		t.Fatalf("git init failed: %v", err)
 	}
 
 	// Configure git user (required for commits)
@@ -357,7 +357,7 @@ func TestDocmanSync_GitAware_NoStagedMarkdown(t *testing.T) {
 
 	// Initialize git repo
 	if err := execwrap.Command("git", "init", projectRoot).Run(); err != nil {
-		t.Skipf("git not available or failed to init: %v", err)
+		t.Fatalf("git init failed: %v", err)
 	}
 
 	// Create a non-markdown file

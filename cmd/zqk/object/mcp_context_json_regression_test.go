@@ -14,24 +14,29 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/storage"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestIssue1395_MCPContextAndExplicitFormatJSON(t *testing.T) {
-	projectRoot := cli.ResolveProjectRoot(".")
-	if projectRoot == "" {
-		t.Skip("project root not found")
-	}
+	factory := storage.NewTestingFactory()
+	env := setupCompleteTestEnvironmentObject(t, factory)
+	defer env.Cleanup()
+	projectRoot := env.TestRoot
 
 	// Simulate running from an external workspace directory where pkg/cli/profiles/ does not exist on disk.
-	origWD, err := os.Getwd()
+	origWD, err := fileutil.Getwd()
 	if err != nil {
 		t.Fatalf("Getwd: %v", err)
 	}
 	externalCWD := t.TempDir()
-	if err := os.Chdir(externalCWD); err != nil {
+	if err := fileutil.Chdir(externalCWD); err != nil {
 		t.Fatalf("Chdir(%s): %v", externalCWD, err)
 	}
-	t.Cleanup(func() { _ = os.Chdir(origWD) })
+	t.Cleanup(func() {
+		if chdirErr := fileutil.Chdir(origWD); chdirErr != nil {
+			t.Errorf("restore wd %s: %v", origWD, chdirErr)
+		}
+	})
 
 	runObjectSubcmd := func(t *testing.T, newSubcmd func() *cobra.Command, subArgs []string) string {
 		t.Helper()
@@ -67,11 +72,15 @@ func TestIssue1395_MCPContextAndExplicitFormatJSON(t *testing.T) {
 
 		root.SetArgs(append([]string{sub.Name()}, subArgs...))
 		execErr := root.Execute()
-		_ = w.Close()
+		if closeErr := w.Close(); closeErr != nil {
+			t.Errorf("close stdout capture writer: %v", closeErr)
+		}
 		os.Stdout = origStdout
 
 		outBytes, readErr := io.ReadAll(r)
-		_ = r.Close()
+		if closeErr := r.Close(); closeErr != nil {
+			t.Errorf("close stdout capture reader: %v", closeErr)
+		}
 		if readErr != nil {
 			t.Fatalf("read captured stdout: %v", readErr)
 		}

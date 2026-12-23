@@ -129,4 +129,13 @@ func mergeConfig(dst *Config, src Config) {
 	if src.ServerVersion != "" {
 		dst.ServerVersion = src.ServerVersion
 	}
+	// Runtime fields are excluded from YAML, but callers such as LoadConfig set
+	// them before New merges the supplied configuration. Dropping ProjectRoot
+	// prevents the daemon session from reading the project loopback token.
+	if src.ProjectRoot != "" {
+		dst.ProjectRoot = src.ProjectRoot
+	}
+	if src.DaemonToken != "" {
+		dst.DaemonToken = src.DaemonToken
+	}
 }

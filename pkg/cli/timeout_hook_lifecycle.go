@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
@@ -109,6 +110,27 @@ func (h *TimeoutHook) getTimeoutConfig() *CommandTimeoutConfig {
 		return cfg
 	}
 	return globalTimeoutConfig
+}
+
+// SetIdleShutdownWriter sets an optional diagnostic writer for idle-timeout shutdown lines.
+// Passing nil restores the default os.Stderr destination.
+func (h *TimeoutHook) SetIdleShutdownWriter(w io.Writer) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.idleShutdownWriter = w
+	h.mu.Unlock()
+}
+
+func (h *TimeoutHook) getIdleShutdownWriter() io.Writer {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	w := h.idleShutdownWriter
+	h.mu.RUnlock()
+	return w
 }
 
 // Wait blocks until all asynchronous metrics recordings and any underlying store flushes have completed.

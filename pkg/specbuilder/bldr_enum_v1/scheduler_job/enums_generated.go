@@ -5,7 +5,7 @@ package scheduler_job
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_scheduler_jobsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_scheduler_jobs"
+	domain_platformenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_platform"
 )
 
 type AuthType string
@@ -120,16 +120,16 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_scheduler_jobsenum.Status
+type Status = domain_platformenum.SchedulerJobStatus
 
 const (
-	StatusActive     Status = shared_scheduler_jobsenum.StatusActive
-	StatusArchived   Status = shared_scheduler_jobsenum.StatusArchived
-	StatusConceptual Status = shared_scheduler_jobsenum.StatusConceptual
-	StatusDisabled   Status = shared_scheduler_jobsenum.StatusDisabled
-	StatusError      Status = shared_scheduler_jobsenum.StatusError
-	StatusOriginated Status = shared_scheduler_jobsenum.StatusOriginated
-	StatusPending    Status = shared_scheduler_jobsenum.StatusPending
+	StatusActive     Status = domain_platformenum.SchedulerJobStatusActive
+	StatusArchived   Status = domain_platformenum.SchedulerJobStatusArchived
+	StatusConceptual Status = domain_platformenum.SchedulerJobStatusConceptual
+	StatusDisabled   Status = domain_platformenum.SchedulerJobStatusDisabled
+	StatusError      Status = domain_platformenum.SchedulerJobStatusError
+	StatusOriginated Status = domain_platformenum.SchedulerJobStatusOriginated
+	StatusPending    Status = domain_platformenum.SchedulerJobStatusPending
 )
 
 type TriggerType string

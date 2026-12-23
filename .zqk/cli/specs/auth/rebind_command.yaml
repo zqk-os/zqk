@@ -7,6 +7,14 @@ description: |
 
   Preserves kernel object history, requires explicit operator confirmation (interactive
   prompt or --confirm / -y), records an audit event, and never prints key material.
+
+  Rebinding rewrites the shared .zqk/credentials and signs it with the signing key of
+  the host that runs it. Other hosts that verify the shared file with a different
+  signing key, including the host that owns the kernel, can no longer verify it.
+  --reissue-keystore also replaces ~/.zqk/keystore/cred_signing.key, which invalidates
+  signed credentials of other repositories on this workstation that used the previous key.
+  To give a second host or container access to this kernel, issue a per-seat API key
+  instead; see docs/guides/AUTHENTICATION_CREDENTIAL_AND_SEAT_SECURITY_GUIDE.md.
 args:
   type: no_args
 flags:

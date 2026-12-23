@@ -29,6 +29,9 @@ func initializeStatusCache() {
 						break
 					}
 				}
+				if _, exists := statusCache[kind]; !exists && len(lifecycle.Statuses) > 0 {
+					statusCache[kind] = lifecycle.Statuses[0].Value
+				}
 			}
 		}
 
@@ -91,6 +94,9 @@ func getInitialStatusForKind(kind string) string {
 				resolved = status.Value
 				break
 			}
+		}
+		if resolved == emptyValue && len(lifecycle.Statuses) > 0 {
+			resolved = lifecycle.Statuses[0].Value
 		}
 	}
 	if resolved == emptyValue {
