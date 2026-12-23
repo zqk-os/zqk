@@ -21,9 +21,10 @@ import (
 )
 
 const (
-	// builderPurityMaxNonGeneratedFiles caps the post-relocation non-generated non-test file count
-	// in pkg/cli/bldr_cli_cmd_v1 so no new hand-written builders or logic files can slip in.
-	builderPurityMaxNonGeneratedFiles = 208
+	// builderPurityMaxNonGeneratedFiles caps the post-Wave-3C non-generated non-test file count
+	// in pkg/cli/bldr_cli_cmd_v1 so no new hand-written builders or logic files can slip in
+	// (remaining 104: 32 object_*, 69 system_*, 2 scheduler_*, 1 rules_generate_wire.go; 0 misc).
+	builderPurityMaxNonGeneratedFiles = 104
 	// builderPurityMaxStandardNonGenLines caps lines for standard hand-written builder stubs.
 	builderPurityMaxStandardNonGenLines = 80
 	// builderPurityMaxSchedulerMonolithLines freezes scheduler_builders.go against growth before Wave 2.
@@ -62,9 +63,18 @@ var forbiddenBuilderIOSelectors = map[string]map[string]bool{
 }
 
 type builderPurityReport struct {
-	GeneratedCount    int
-	NonGeneratedCount int
-	Violations        []string
+	GeneratedCount             int
+	NonGeneratedCount          int
+	UnexpectedMiscNonGenerated []string
+	Violations                 []string
+}
+
+func isReservedNonGeneratedBuilderFile(name string) bool {
+	return strings.HasPrefix(name, "object_") ||
+		strings.HasPrefix(name, "system_") ||
+		name == "scheduler_builders.go" ||
+		name == "scheduler_test_failures_aliases.go" ||
+		name == "rules_generate_wire.go"
 }
 
 func isGeneratedGoSource(src []byte) bool {
@@ -104,6 +114,9 @@ func auditBuilderPackagePurity(dir string, maxNonGen int) (*builderPurityReport,
 		}
 
 		report.NonGeneratedCount++
+		if !isReservedNonGeneratedBuilderFile(name) {
+			report.UnexpectedMiscNonGenerated = append(report.UnexpectedMiscNonGenerated, name)
+		}
 		fileViolations, parseErr := inspectNonGeneratedBuilderFile(fset, fullPath, name, src)
 		if parseErr != nil {
 			return nil, parseErr
@@ -238,9 +251,18 @@ func TestBuilderPurity_StaticFloor(t *testing.T) {
 	report, err := auditBuilderPackagePurity(dir, builderPurityMaxNonGeneratedFiles)
 	require.NoError(t, err)
 
-	assert.Greater(t, report.GeneratedCount, 700, "expected generated builders to dominate bldr_cli_cmd_v1")
+	assert.Greater(t, report.GeneratedCount, 730, "expected generated builders to dominate bldr_cli_cmd_v1")
 	assert.LessOrEqual(t, report.NonGeneratedCount, builderPurityMaxNonGeneratedFiles)
 	assert.Empty(t, report.Violations, "pkg/cli/bldr_cli_cmd_v1 purity violations:\n%s", strings.Join(report.Violations, "\n"))
+
+	t.Run("zero misc legacy builders remain", func(t *testing.T) {
+		assert.Empty(
+			t,
+			report.UnexpectedMiscNonGenerated,
+			"non-generated misc builder files are forbidden after F-ARCH-004 Wave 3C (found: %v)",
+			report.UnexpectedMiscNonGenerated,
+		)
+	})
 }
 
 func TestBuilderPurity_OperationalProof(t *testing.T) {
@@ -328,5 +350,16 @@ func RunFoo(cmd *cobra.Command, _ []string) error {
 		require.NoError(t, err)
 		require.NotEmpty(t, report.Violations)
 		assert.Contains(t, strings.Join(report.Violations, "\n"), "non-generated file count 2 exceeds static-floor cap 1")
+	})
+
+	t.Run("detects rogue hand-written misc command builder outside reserved prefixes", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		stub := "package bldr_cli_cmd_v1\n\nfunc NewRogue() {}\n"
+		require.NoError(t, fileutil.WriteSecureFile(filepath.Join(tmpDir, "pre_commit_rogue_command_builder.go"), []byte(stub)))
+
+		report, err := auditBuilderPackagePurity(tmpDir, 5)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"pre_commit_rogue_command_builder.go"}, report.UnexpectedMiscNonGenerated)
 	})
 }
