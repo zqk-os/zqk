@@ -507,8 +507,7 @@ func TestLifecycleMatrix_AllKinds(t *testing.T) {
 					}
 				}
 				if objID == "" {
-					t.Skip("keystore_entry ID parse skipped")
-					return
+					t.Fatalf("failed to parse KEY- ID from create output: %s", out)
 				}
 			}
 

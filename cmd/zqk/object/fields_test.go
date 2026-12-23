@@ -4,7 +4,6 @@ package object
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -26,12 +25,6 @@ func TestFieldsCommand(t *testing.T) {
 		wireExecForTest(cmd, env.TestRoot)
 		output, err := cmd.CombinedOutput()
 		if err != nil {
-			// Skip when subprocess was killed (timeout, OOM, or resource limit in CI/bundler)
-			if errors.Is(err, context.DeadlineExceeded) ||
-				strings.Contains(err.Error(), "killed") ||
-				strings.Contains(string(output), "signal: killed") {
-				t.Skipf("object list killed or timed out (resource limit): %v", err)
-			}
 			t.Fatalf("command failed: %v\n%s", err, output)
 		}
 
@@ -67,9 +60,6 @@ func TestFieldsCommand(t *testing.T) {
 		output, err := cmd.CombinedOutput()
 		outStr := string(output)
 		if err != nil {
-			if strings.Contains(outStr, "unknown flag: --filterable") {
-				t.Skipf("--filterable not available (e.g. kind subcommand not registered): %v", err)
-			}
 			t.Fatalf("command failed: %v\n%s", err, output)
 		}
 

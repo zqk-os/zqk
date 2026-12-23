@@ -180,7 +180,7 @@ func TestGetCASIDProvider_StreamStorage(t *testing.T) {
 	// Register stream locations for zqk_session
 	kind := objects.KindZqkSession
 	if !StreamStorageEnabledForKind(kind) {
-		t.Skip("zqk_session stream storage not enabled in this environment")
+		t.Fatalf("expected zqk_session stream storage to be enabled")
 	}
 
 	if err := AppendStreamLocationToRegistry(testRoot, kind, "ZQK-100", "seg_01.jsonl::0"); err != nil {
