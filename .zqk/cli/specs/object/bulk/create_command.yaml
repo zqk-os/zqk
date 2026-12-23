@@ -1,0 +1,52 @@
+$schema: "../../../schemas/command_spec.schema.json"
+
+name: "create <kind>"
+short: "Create multiple objects from a file"
+operation_type: "create"
+
+flags:
+  - name: "file"
+    type: "string"
+    default: ""
+    description: "Path to YAML file containing array of objects (required)"
+  - name: "relaxed"
+    type: "bool"
+    default: false
+    description: "Relax integrity constraints during bulk creation (allow references to objects that will be created later in batch operations). Note: Auto-detected for bulk operations, this flag is optional."
+  - name: "force"
+    type: "bool"
+    default: false
+    description: "Force mode: update existing objects instead of failing if they already exist"
+  - name: "fields"
+    type: "string_array"
+    description: "Top-level keys per successful object in output (hybrid projection; post-create)."
+
+help:
+  description:
+    - "Create multiple objects of the specified kind from a YAML file."
+    - ""
+    - "The file should contain a YAML array of objects:"
+    - "  - kind: backlog_item"
+    - "    title: \"Item 1\""
+    - "    ..."
+    - "  - kind: backlog_item"
+    - "    title: \"Item 2\""
+    - "    ..."
+    - ""
+    - "Optional --fields restricts each successful created object in JSON/YAML output to those top-level keys"
+    - "(same hybrid projection as object list / get)."
+  examples:
+    - comment: "Create multiple backlog items from file"
+      command: "%s object bulk create backlog_item --file items.yaml"
+    - comment: "Dry-run to see what would be created"
+      command: "%s object bulk create backlog_item --file items.yaml --dry-run"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true
+dry_run: true

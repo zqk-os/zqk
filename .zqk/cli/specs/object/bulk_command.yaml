@@ -1,0 +1,26 @@
+$schema: "../../schemas/command_spec.schema.json"
+
+name: "bulk"
+short: "Bulk operations for multiple objects"
+description: |
+  Perform bulk operations on multiple objects at once.
+
+  Bulk operations are atomic - either all operations succeed or all fail (transaction-based).
+  For operations that can partially succeed (like bulk-get), errors are reported per-object.
+
+  Available subcommands:
+    - create: Create multiple objects from a file
+    - update: Update multiple objects from a file
+    - get: Get multiple objects by ID
+    - delete: Delete multiple objects by ID
+
+help:
+  examples:
+    - comment: "Create multiple objects"
+      command: "%s object bulk create backlog_item --file items.yaml"
+    - comment: "Update multiple objects"
+      command: "%s object bulk update --file updates.yaml"
+    - comment: "Get multiple objects"
+      command: "%s object bulk get --ids BLI-001,BLI-002,BLI-003"
+
+common_flags: false
