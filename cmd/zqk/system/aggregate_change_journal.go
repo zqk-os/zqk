@@ -6,7 +6,6 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -29,7 +28,7 @@ func NewAggregateChangeJournalCmd() *cobra.Command {
 		AddExample("Aggregate and delete processed entries (use with caution)", "%s system aggregate-change-journal --window 24h --delete").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemAggregateChangeJournalCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("aggregate-change-journal").WithShort("Aggregate change journal entries into metrics").Build(), &cobra.Command{
 		Use:  "aggregate-change-journal",
 		Args: cobra.NoArgs,
 		RunE: runAggregateChangeJournal,

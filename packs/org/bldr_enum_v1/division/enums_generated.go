@@ -5,7 +5,7 @@ package division
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_divisionsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_divisions"
+	domain_orgenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_org"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,12 +34,12 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_divisionsenum.Status
+type Status = domain_orgenum.DivisionStatus
 
 const (
-	StatusActive     Status = shared_divisionsenum.StatusActive
-	StatusConceptual Status = shared_divisionsenum.StatusConceptual
-	StatusInactive   Status = shared_divisionsenum.StatusInactive
-	StatusOriginated Status = shared_divisionsenum.StatusOriginated
-	StatusSuspended  Status = shared_divisionsenum.StatusSuspended
+	StatusActive     Status = domain_orgenum.DivisionStatusActive
+	StatusConceptual Status = domain_orgenum.DivisionStatusConceptual
+	StatusInactive   Status = domain_orgenum.DivisionStatusInactive
+	StatusOriginated Status = domain_orgenum.DivisionStatusOriginated
+	StatusSuspended  Status = domain_orgenum.DivisionStatusSuspended
 )

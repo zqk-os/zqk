@@ -14,7 +14,7 @@ func TestCoreAgentCommandBuilders(t *testing.T) {
 	}{
 		{"AgentCommand", func() any { return NewAgentCommandBuilder() }, "agent"},
 		{"AgentOrchestrate", func() any { return NewAgentOrchestrateCommandBuilder() }, "orchestrate"},
-		{"AgentBuildPrompt", func() any { return NewAgentBuildPromptCommandBuilder() }, "build-prompt"},
+		{"AgentBuildPrompt", func() any { return NewSystemValidateBuildPromptCommandBuilder() }, "build-prompt"},
 		{"AgentEvaluateRun", func() any { return NewAgentEvaluateRunCommandBuilder() }, "evaluate-run"},
 		{"AgentExecute", func() any { return NewAgentExecuteCommandBuilder() }, "execute"},
 		{"AgentGuidingStep", func() any { return NewAgentGuidingStepCommandBuilder() }, "guiding-step"},
@@ -120,10 +120,10 @@ func TestCoreSchedulerCommandBuilders(t *testing.T) {
 		{"SchedulerStop", func() any { return NewSchedulerStopCommandBuilder() }, "stop"},
 		{"SchedulerStatus", func() any { return NewSchedulerStatusCommandBuilder() }, "status"},
 		{"SchedulerService", func() any { return NewSchedulerServiceCommandBuilder() }, "service"},
-		{"SchedulerHealth", func() any { return NewSchedulerHealthCommandBuilder() }, "health"},
+		{"SchedulerTestFailuresHealth", func() any { return NewSchedulerTestFailuresHealthCommandBuilder() }, "health"},
 		{"SchedulerIssues", func() any { return NewSchedulerIssuesCommandBuilder() }, "issues"},
-		{"SchedulerAnalyze", func() any { return NewSchedulerAnalyzeCommandBuilder() }, "analyze"},
-		{"SchedulerRerun", func() any { return NewSchedulerRerunCommandBuilder() }, "rerun"},
+		{"SchedulerTestFailuresAnalyze", func() any { return NewSchedulerTestFailuresAnalyzeCommandBuilder() }, "analyze"},
+		{"SchedulerTestFailuresRerun", func() any { return NewSchedulerTestFailuresRerunCommandBuilder() }, "rerun"},
 		{"SchedulerSubmit", func() any { return NewSchedulerSubmitCommandBuilder() }, "submit"},
 	}
 
@@ -155,7 +155,7 @@ func TestCoreTestCommandBuilders(t *testing.T) {
 		{"TestRun", func() any { return NewTestRunCommandBuilder() }, "run"},
 		{"TestDashboard", func() any { return NewTestDashboardCommandBuilder() }, "dashboard"},
 		{"TestBind", func() any { return NewTestBindCommandBuilder() }, "bind"},
-		{"TestFailures", func() any { return NewTestFailuresCommandBuilder() }, "failures"},
+		{"TestFailures", func() any { return NewSchedulerTestFailuresCommandBuilder() }, "failures"},
 		{"TestDiscover", func() any { return NewTestDiscoverCommandBuilder() }, "discover"},
 		{"TestImpacted", func() any { return NewTestImpactedCommandBuilder() }, "impacted"},
 		{"TestCheckContamination", func() any { return NewTestCheckContaminationCommandBuilder() }, "check-contamination"},
@@ -287,9 +287,5 @@ func TestCoreFeedCommandBuilders(t *testing.T) {
 		if docCmd.Flags().Lookup(name) == nil {
 			t.Errorf("NewFeedDoctorCommandBuilder missing flag %q", name)
 		}
-	}
-	alias := NewDoctorCommandBuilder()
-	if alias == nil || alias.Flags().Lookup("prune-stale-awaits") == nil {
-		t.Fatal("NewDoctorCommandBuilder must expose prune-stale-awaits via FeedDoctor DNA")
 	}
 }

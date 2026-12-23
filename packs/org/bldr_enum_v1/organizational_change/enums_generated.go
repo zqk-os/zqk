@@ -5,7 +5,7 @@ package organizational_change
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_organizational_changesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_organizational_changes"
+	domain_orgenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_org"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_organizational_changesenum.Status
+type Status = domain_orgenum.OrganizationalChangeStatus
 
 const (
-	StatusApproved    Status = shared_organizational_changesenum.StatusApproved
-	StatusArchived    Status = shared_organizational_changesenum.StatusArchived
-	StatusConceptual  Status = shared_organizational_changesenum.StatusConceptual
-	StatusError       Status = shared_organizational_changesenum.StatusError
-	StatusImplemented Status = shared_organizational_changesenum.StatusImplemented
-	StatusInProgress  Status = shared_organizational_changesenum.StatusInProgress
-	StatusOriginated  Status = shared_organizational_changesenum.StatusOriginated
-	StatusProposed    Status = shared_organizational_changesenum.StatusProposed
+	StatusApproved    Status = domain_orgenum.OrganizationalChangeStatusApproved
+	StatusArchived    Status = domain_orgenum.OrganizationalChangeStatusArchived
+	StatusConceptual  Status = domain_orgenum.OrganizationalChangeStatusConceptual
+	StatusError       Status = domain_orgenum.OrganizationalChangeStatusError
+	StatusImplemented Status = domain_orgenum.OrganizationalChangeStatusImplemented
+	StatusInProgress  Status = domain_orgenum.OrganizationalChangeStatusInProgress
+	StatusOriginated  Status = domain_orgenum.OrganizationalChangeStatusOriginated
+	StatusProposed    Status = domain_orgenum.OrganizationalChangeStatusProposed
 )

@@ -28,7 +28,7 @@ flags:
     type: "string"
     description: "Working directory for command execution"
   - name: "env"
-    type: "stringSlice"
+    type: "string_array"
     description: "Environment variables (format: KEY=VALUE, can be specified multiple times)"
   - name: "retry"
     type: "int"

@@ -33,6 +33,7 @@ help:
     - "output"
     - "verbose"
     - "quiet"
+    - "timeout"
     - "columns"
 
 run_e: "runWait"

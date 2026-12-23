@@ -5,7 +5,7 @@ package impact_analysis
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_impact_analysesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_impact_analyses"
+	domain_governanceenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_governance"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_impact_analysesenum.Status
+type Status = domain_governanceenum.ImpactAnalysisStatus
 
 const (
-	StatusApproved    Status = shared_impact_analysesenum.StatusApproved
-	StatusArchived    Status = shared_impact_analysesenum.StatusArchived
-	StatusConceptual  Status = shared_impact_analysesenum.StatusConceptual
-	StatusError       Status = shared_impact_analysesenum.StatusError
-	StatusImplemented Status = shared_impact_analysesenum.StatusImplemented
-	StatusInProgress  Status = shared_impact_analysesenum.StatusInProgress
-	StatusOriginated  Status = shared_impact_analysesenum.StatusOriginated
-	StatusProposed    Status = shared_impact_analysesenum.StatusProposed
+	StatusApproved    Status = domain_governanceenum.ImpactAnalysisStatusApproved
+	StatusArchived    Status = domain_governanceenum.ImpactAnalysisStatusArchived
+	StatusConceptual  Status = domain_governanceenum.ImpactAnalysisStatusConceptual
+	StatusError       Status = domain_governanceenum.ImpactAnalysisStatusError
+	StatusImplemented Status = domain_governanceenum.ImpactAnalysisStatusImplemented
+	StatusInProgress  Status = domain_governanceenum.ImpactAnalysisStatusInProgress
+	StatusOriginated  Status = domain_governanceenum.ImpactAnalysisStatusOriginated
+	StatusProposed    Status = domain_governanceenum.ImpactAnalysisStatusProposed
 )

@@ -18,7 +18,7 @@ import (
 )
 
 func NewSuperviseCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewSuperviseCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewMcpSuperviseCommandBuilder()
 	cmd.RunE = runSupervise
 	return cmd
 }

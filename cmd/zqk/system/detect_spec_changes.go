@@ -1,7 +1,6 @@
 package system
 
 import (
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -50,7 +49,7 @@ func NewDetectSpecChangesCmd() *cobra.Command {
 		AddExample("Interactive mode (prompt for each change)", "%s system detect-spec-changes --interactive").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemDetectSpecChangesCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("detect-spec-changes").WithShort("Detect manually modified spec files and optionally generate updated builders").Build(), &cobra.Command{
 		Use: "detect-spec-changes",
 	})
 	cli.BindAsyncProgress(cmd, func(cmd *cobra.Command, args []string) error {

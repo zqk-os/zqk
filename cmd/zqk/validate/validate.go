@@ -8,7 +8,7 @@ import (
 
 // NewValidateCmd creates the validate command group.
 func NewValidateCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewValidateObjectCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemValidateCommandBuilder(), &cobra.Command{
 		Use:   "validate",
 		Short: "Validation and verification commands",
 		Long:  "Unified validation surface area for verifying artifacts, workflows, agents, and matrices.",

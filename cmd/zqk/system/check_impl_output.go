@@ -52,10 +52,22 @@ func outputResults(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, 
 			}
 		}
 	}
-	results = detectOrphanedFiles(cmd, ctx.ProjectRoot, results, autoFix)
+	opCtx := commandContextOrBackground(cmd)
+	if err := opCtx.Err(); err != nil {
+		return err
+	}
+	var orphanErr error
+	results, orphanErr = detectOrphanedFilesWithContext(opCtx, cmd, ctx.ProjectRoot, results, autoFix)
+	if orphanErr != nil {
+		return orphanErr
+	}
 	results = appendTrackedKeystoreResults(cmd, ctx.ProjectRoot, results)
 	results = appendCredentialsIntegrityResults(cmd, ctx.ProjectRoot, results)
-	results = appendAgentIdentityCheckResults(cmd, ctx.ProjectRoot, results)
+	var agentIDErr error
+	results, agentIDErr = appendAgentIdentityCheckResultsWithContext(opCtx, cmd, ctx.ProjectRoot, results)
+	if agentIDErr != nil {
+		return agentIDErr
+	}
 	results = appendBuiltinSpecsFreshnessResults(cmd, ctx.ProjectRoot, results)
 
 	if layer, err := cmd.Flags().GetInt("layer"); err == nil && layer >= 0 && layer <= 3 {
@@ -305,15 +317,21 @@ func PrepareCompactCheckOutputData(cmd *cobra.Command, results []CheckResult, bu
 		IOResourceTelemetry   *resourcehygiene.IOResourceTelemetry `json:"io_resource_telemetry,omitempty"`
 	}{}
 	summary.TotalObjects = len(results)
+	opCtx := commandContextOrBackground(cmd)
 	if projectRoot != emptyValue {
-		if ioTel, err := resourcehygiene.InspectIOResources(context.Background(), projectRoot); err == nil {
+		if ioTel, err := resourcehygiene.InspectIOResources(opCtx, projectRoot); err == nil {
 			summary.IOResourceTelemetry = ioTel
 		}
 	}
 	var casDupInv caspkg.CASDuplicateIDInventory
 	results, casDupInv, _ = appendOutputCASAndReverseRefInventories(cmd, projectRoot, results)
+	internalByKind := make(map[string]bool, 32)
 	for _, result := range results {
-		isInternal := isInternalKind(result.ObjectKind)
+		isInternal, seen := internalByKind[result.ObjectKind]
+		if !seen {
+			isInternal = isInternalKind(result.ObjectKind)
+			internalByKind[result.ObjectKind] = isInternal
+		}
 		when.When(func() bool { return isInternal }).Then(func() { summary.InternalObjects++ }).OrElse(func() { summary.PublicObjects++ }).Run()
 		summary.AutoFixed += len(result.AutoFixed)
 		if result.Status == objects.ObjectStatusError {
@@ -555,12 +573,20 @@ func outputTable(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, bu
 	tierFilterActive := tierFilter > 0
 	terminalWidth := getTerminalWidth()
 
+	opCtx := commandContextOrBackground(cmd)
+	if err := opCtx.Err(); err != nil {
+		return err
+	}
 	if !checkFastModeEnabled(cmd) && cmd != nil {
 		fmt.Fprintln(cmd.ErrOrStderr(), "Verifying CAS duplicate IDs across index...")
 	}
 	var casDupInv caspkg.CASDuplicateIDInventory
 	var revOrphanInv ReverseRefOrphanInventory
-	results, casDupInv, revOrphanInv = appendOutputCASAndReverseRefInventories(cmd, projectRoot, results)
+	var invErr error
+	results, casDupInv, revOrphanInv, invErr = appendOutputCASAndReverseRefInventoriesWithContext(opCtx, cmd, projectRoot, results)
+	if invErr != nil {
+		return invErr
+	}
 
 	if cmd != nil {
 		fmt.Fprintln(cmd.ErrOrStderr(), "Formatting compliance summary...")
@@ -585,8 +611,8 @@ func outputTable(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, bu
 	writeLayeredSummary(&buf, results, cmd)
 	writeCASDuplicateIDSummary(&buf, casDupInv)
 	writeReverseRefOrphanSummary(&buf, revOrphanInv)
-	writeIOResourceHygieneSummary(&buf, projectRoot)
-	writeRemedySummary(&buf, cmd, projectRoot, results)
+	writeIOResourceHygieneSummaryWithContext(&buf, opCtx, projectRoot)
+	writeRemedySummaryWithContext(&buf, opCtx, cmd, projectRoot, results)
 
 	// Pending count may already have been cleared by maybeClearStaleAutofixBatchesAfterLiveGreen.
 	pendingAutofixBatches := countUnprocessedAutofixBatches(projectRoot)
@@ -855,6 +881,7 @@ func evaluateSystemCheckPristine(results []CheckResult, runIssues *ValidationRun
 	warningsCount := 0
 	var errorStatusIDs []string
 
+	statusMemo := newKindStatusMemo()
 	for _, r := range results {
 		status := strings.ToLower(r.Status)
 		status = strings.ReplaceAll(status, " ", "_")
@@ -865,7 +892,7 @@ func evaluateSystemCheckPristine(results []CheckResult, runIssues *ValidationRun
 			}
 		}
 
-		if _, isPreliminary := preliminaryCASIssue(r); isPreliminary {
+		if _, isPreliminary := statusMemo.preliminaryCASIssue(r); isPreliminary {
 			layer0Count++
 		}
 
@@ -975,10 +1002,17 @@ func EvaluateSystemCheckPristine(results []CheckResult, runIssues *ValidationRun
 // Layer 3: Completed and successfully validated items
 
 func writeIOResourceHygieneSummary(buf *strings.Builder, projectRoot string) {
+	writeIOResourceHygieneSummaryWithContext(buf, context.Background(), projectRoot)
+}
+
+func writeIOResourceHygieneSummaryWithContext(buf *strings.Builder, ctx context.Context, projectRoot string) {
 	if projectRoot == emptyValue {
 		return
 	}
-	ioTel, err := resourcehygiene.InspectIOResources(context.Background(), projectRoot)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ioTel, err := resourcehygiene.InspectIOResources(ctx, projectRoot)
 	if err != nil || ioTel == nil {
 		return
 	}
@@ -1024,8 +1058,15 @@ func writeIOResourceHygieneSummary(buf *strings.Builder, projectRoot string) {
 }
 
 func writeRemedySummary(buf *strings.Builder, cmd *cobra.Command, projectRoot string, results []CheckResult) {
+	writeRemedySummaryWithContext(buf, commandContextOrBackground(cmd), cmd, projectRoot, results)
+}
+
+func writeRemedySummaryWithContext(buf *strings.Builder, ctx context.Context, cmd *cobra.Command, projectRoot string, results []CheckResult) {
 	if projectRoot == emptyValue || cmd == nil {
 		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	engine := pkgsystem.NewDiagnosticsRemedyEngine(projectRoot)
 	engine.PolicySeeder = func(root string) (int, error) {
@@ -1035,14 +1076,14 @@ func writeRemedySummary(buf *strings.Builder, cmd *cobra.Command, projectRoot st
 		return SeedDefaultAgentSeatingPack(root, nil)
 	}
 
-	plans, err := engine.Diagnose(context.Background(), results)
+	plans, err := engine.Diagnose(ctx, results)
 	if err != nil || len(plans) == 0 {
 		return
 	}
 
 	autoRemedy, _ := cmd.Flags().GetBool("auto-remedy")
 	if autoRemedy {
-		report, err := engine.Apply(context.Background(), plans)
+		report, err := engine.Apply(ctx, plans)
 		if err == nil && report != nil && report.TotalApplied > 0 {
 			green := color.New(color.FgGreen).SprintFunc()
 			bold := color.New(color.Bold).SprintFunc()

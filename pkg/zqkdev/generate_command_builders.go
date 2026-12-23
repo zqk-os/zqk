@@ -74,7 +74,7 @@ func NewGenerateCommandBuildersCmd() *cobra.Command {
 			if info.IsDir() {
 				return nil
 			}
-			if strings.Contains(path, "/scheduler/") || strings.Contains(path, "\\scheduler\\") {
+			if strings.Contains(path, "/scheduler/convergence/") || strings.Contains(path, "\\scheduler\\convergence\\") {
 				return nil
 			}
 			if appledouble.SkipPathInTreeWalk(path) {

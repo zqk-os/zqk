@@ -8,7 +8,7 @@ import (
 
 // NewDraftCmd creates the object draft-plane command group.
 func NewDraftCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewDraftCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewObjectDraftCommandBuilder(), &cobra.Command{
 		Use:   "draft",
 		Short: "Object draft-plane operations (enumerate / sweep / promote)",
 	})

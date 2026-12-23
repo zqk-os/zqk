@@ -1,0 +1,33 @@
+$schema: "../../schemas/command_spec.schema.json"
+
+name: "demote <id>[,id...] [id...]"
+short: "Demote one or more objects to a lower lifecycle status"
+
+args:
+  type: "minimum"
+  min: 0
+
+flags:
+  - name: "ids"
+    type: "string"
+    default: ""
+    description: "Comma-separated list of object IDs (same as positional multi-ID / comma lists)"
+
+help:
+  description:
+    - "Steps one valid downward lifecycle hop by default, or walks valid downward hops to --to <status>."
+    - "To recover an object from a terminal status (such as complete), pass both --to <status> and --reason \"<why>\" to record an audited terminal demotion."
+    - "IDs may be positional args, comma-separated (ID1,ID2), and/or --ids."
+  examples:
+    - comment: "Demote one step down"
+      command: "%s object demote PER-001"
+    - comment: "Demote to an explicit target status"
+      command: "%s object demote PER-001 --to approved"
+    - comment: "Audited demote out of terminal complete status"
+      command: "%s object demote REQ-001 --to active --reason \"Reopening requirement: test cases unverified\""
+    - comment: "Preview demotion without mutating storage"
+      command: "%s object demote PER-001 --to approved --dry-run"
+    - comment: "Demote many (comma-separated)"
+      command: "%s object demote ATK-001,ATK-002"
+
+common_flags: false

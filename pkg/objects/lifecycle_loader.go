@@ -229,13 +229,19 @@ func (ll *LifecycleLoader) doEnsureReady(ctx context.Context) error { //nolint:u
 	return FormatLifecycleYAMLIssues(all)
 }
 
-// findLifecyclePath resolves the path to {kind}_lifecycle.yaml directly or in subdirectories
+// findLifecyclePath resolves the path to {kind}_lifecycle.yaml directly or in subdirectories.
+// Checks the tree-stamped YAML index first so kinds that fall back to base_object_lifecycle.yaml
+// avoid repeated multi-bucket os.Stat misses while preserving flat-over-domain precedence on hits.
 func (ll *LifecycleLoader) findLifecyclePath(currentDir, kind string) string {
 	lifecycleFile := fmt.Sprintf("%s_lifecycle.yaml", kind)
-	if hit := paths.FindLifecycleFile(currentDir, kind); hit != "" {
-		return hit
-	}
-	if hit := ll.indexedYAML(currentDir)[lifecycleFile]; hit != "" {
+	if idx := ll.indexedYAML(currentDir); idx != nil {
+		if indexedHit := idx[lifecycleFile]; indexedHit != "" {
+			if hit := paths.FindLifecycleFile(currentDir, kind); hit != "" {
+				return hit
+			}
+			return indexedHit
+		}
+	} else if hit := paths.FindLifecycleFile(currentDir, kind); hit != "" {
 		return hit
 	}
 	for _, root := range ExtraLifecycleRoots() {

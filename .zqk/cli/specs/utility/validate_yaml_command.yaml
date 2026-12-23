@@ -1,0 +1,10 @@
+$schema: "../_schemas/command_spec.schema.json"
+
+name: "validate-yaml [file...]"
+short: "Validate YAML files for syntax and schema conformance"
+
+args:
+  type: "minimum"
+  min: 1
+
+common_flags: false

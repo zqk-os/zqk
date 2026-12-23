@@ -118,6 +118,62 @@ func dispatchPeerWake(
 	noWake bool,
 	opName string,
 ) (*agentfeed.PeerWakeResult, int) {
+	wakePtr, mcpSubscribers, _ := dispatchPeerWakeWithTarget(ctx, logger, root, message, res, agentID, toAgentID, noWake, opName, feedMCPClientTarget{})
+	return wakePtr, mcpSubscribers
+}
+
+func probePeerWakeMCP(
+	ctx context.Context,
+	logger logging.Logger,
+	root string,
+	message string,
+	res agentfeed.AppendEventResult,
+	agentID string,
+	opName string,
+	mcpTarget feedMCPClientTarget,
+) (mcp.FeedSteerMCPWakeResult, error) {
+	probe := mcp.ProbeFeedSteerMCPWakeWithTLS(ctx, mcpTarget.tcpAddr, mcpTarget.tlsOpts, root, message, agentID, res.EventID, logger)
+	if probe.PublishErr == nil {
+		logging.Fluent(logger).Info("feed "+opName+" MCP daemon IPC wake delivered").
+			String("event_id", res.EventID).
+			Log()
+	} else {
+		logging.Fluent(logger).Warn("feed "+opName+" MCP daemon IPC publish failed").
+			String("error", probe.PublishErr.Error()).
+			Log()
+	}
+	if probe.QueryErr != nil {
+		logging.Fluent(logger).Warn("feed "+opName+" MCP subscriber count query failed").
+			String("error", probe.QueryErr.Error()).
+			Log()
+	} else if probe.SubscribersProbed {
+		logging.Fluent(logger).Info("feed "+opName+" MCP subscriber count").
+			Int("subscriber_count", probe.SubscriberCount).
+			Log()
+	}
+	if mcpTarget.strictRemoteOrTLS() {
+		if probe.PublishErr != nil {
+			return probe, errfmt.Newf("feed %s: remote MCP wake publish failed", opName).Wrap(probe.PublishErr)
+		}
+		if probe.QueryErr != nil {
+			return probe, errfmt.Newf("feed %s: remote MCP subscriber query failed", opName).Wrap(probe.QueryErr)
+		}
+	}
+	return probe, nil
+}
+
+func dispatchPeerWakeWithTarget(
+	ctx context.Context,
+	logger logging.Logger,
+	root string,
+	message string,
+	res agentfeed.AppendEventResult,
+	agentID string,
+	toAgentID string,
+	noWake bool,
+	opName string,
+	mcpTarget feedMCPClientTarget,
+) (*agentfeed.PeerWakeResult, int, error) {
 	var wake agentfeed.PeerWakeResult
 	var wakePtr *agentfeed.PeerWakeResult
 	mcpSubscribers := -1
@@ -141,35 +197,21 @@ func dispatchPeerWake(
 			String("transport", wake.Transport).
 			Bool("delivery_receipt", wake.DeliveryReceipt).
 			Log()
-		return wakePtr, mcpSubscribers
+		return wakePtr, mcpSubscribers, nil
+	}
+
+	shouldNotifyMCP := !noWake && agentfeed.ShouldWakePeer(res.DeliveryMode) && res.DeliveryMode == datacell.DeliveryModeNotify && (!zqkenv.IsCommunityEdition || mcpTarget.explicit)
+	if shouldNotifyMCP {
+		probe, probeErr := probePeerWakeMCP(ctx, logger, root, message, res, agentID, opName, mcpTarget)
+		mcpIPCDelivered = probe.IPCDelivered
+		mcpSubscribersProbed = probe.SubscribersProbed
+		mcpSubscribers = probe.SubscriberCount
+		if probeErr != nil {
+			return nil, mcpSubscribers, probeErr
+		}
 	}
 
 	if !zqkenv.IsCommunityEdition && !noWake && agentfeed.ShouldWakePeer(res.DeliveryMode) {
-		if res.DeliveryMode == datacell.DeliveryModeNotify {
-			probe := mcp.ProbeFeedSteerMCPWake(ctx, "", message, agentID, res.EventID, logger)
-			mcpIPCDelivered = probe.IPCDelivered
-			mcpSubscribersProbed = probe.SubscribersProbed
-			mcpSubscribers = probe.SubscriberCount
-			if probe.PublishErr == nil {
-				logging.Fluent(logger).Info("feed "+opName+" MCP daemon IPC wake delivered").
-					String("event_id", res.EventID).
-					Log()
-			} else {
-				logging.Fluent(logger).Warn("feed "+opName+" MCP daemon IPC publish failed; continuing with wake script").
-					String("error", probe.PublishErr.Error()).
-					Log()
-			}
-			if probe.QueryErr != nil {
-				logging.Fluent(logger).Warn("feed "+opName+" MCP subscriber count query failed").
-					String("error", probe.QueryErr.Error()).
-					Log()
-			} else if probe.SubscribersProbed {
-				logging.Fluent(logger).Info("feed "+opName+" MCP subscriber count").
-					Int("subscriber_count", probe.SubscriberCount).
-					Log()
-			}
-		}
-
 		wake = agentfeed.WakePeerOpts(ctx, agentfeed.WakePeerOptions{
 			ProjectRoot:          root,
 			Message:              message,
@@ -206,7 +248,7 @@ func dispatchPeerWake(
 			Log()
 	}
 
-	return wakePtr, mcpSubscribers
+	return wakePtr, mcpSubscribers, nil
 }
 
 // formatPeerWakeOutput formats the final CLI output map for steer/wake results.
@@ -247,6 +289,7 @@ type peerEventFlags struct {
 	awaitPeerAck    bool
 	nonInterrupting bool
 	reprime         bool
+	mcpTarget       feedMCPClientTarget
 }
 
 func parsePeerEventFlags(cmd *cobra.Command, flags *clipkg.FlagBag) (peerEventFlags, error) {
@@ -268,6 +311,11 @@ func parsePeerEventFlags(cmd *cobra.Command, flags *clipkg.FlagBag) (peerEventFl
 	if err := flags.Err(); err != nil {
 		return p, err
 	}
+	target, targetErr := resolveFeedMCPClientTarget(cmd, flags)
+	if targetErr != nil {
+		return p, targetErr
+	}
+	p.mcpTarget = target
 	if err := agentfeed.EnforceDirectedHourglass(p.toAgentID, p.awaitPeerAck); err != nil {
 		return p, err
 	}

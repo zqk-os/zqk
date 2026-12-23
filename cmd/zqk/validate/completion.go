@@ -35,7 +35,7 @@ func NewVerifyCompletionCmd() *cobra.Command {
 	).
 		AddExample("Verify a backlog item", "%s validate completion BLI-123")
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewCompletionCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemValidateCompletionCommandBuilder(), &cobra.Command{
 		Use:   "completion <object-id>",
 		Short: "Verify cryptographic completion",
 		Args:  cobra.ExactArgs(1),

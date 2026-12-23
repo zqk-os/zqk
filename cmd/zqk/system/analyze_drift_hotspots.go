@@ -7,7 +7,6 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/drifthotspots"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -19,7 +18,7 @@ import (
 // NewAnalyzeDriftHotspotsCmd scans Go sources for drift-prone literals (kind strings, system field keys, schema version).
 // Command structure and flags: .zqk/cli/specs/system/analyze_drift_hotspots_command.yaml (builder: bldr_cli_cmd_v1.NewSystemAnalyzeDriftHotspotsCommandBuilder).
 func NewAnalyzeDriftHotspotsCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemAnalyzeDriftHotspotsCommandBuilder(), &cobra.Command{Use: "analyze-drift-hotspots"})
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("analyze-drift-hotspots").WithShort("Scan Go sources for drift-prone literals").Build(), &cobra.Command{Use: "analyze-drift-hotspots"})
 	cli.BindAsyncProgress(cmd, runAnalyzeDriftHotspots)
 	return cmd
 }

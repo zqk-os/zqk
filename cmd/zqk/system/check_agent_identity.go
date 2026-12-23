@@ -9,7 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/authcred"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -18,6 +18,88 @@ import (
 )
 
 const agentSeatWriteStarWarningObjID = "AGENT-SEAT-WRITE-STAR-WARNING"
+
+type agentIdentityCheckCache struct {
+	ctx              context.Context
+	projectRoot      string
+	sp               storage.ObjectStorageProvider
+	seatsState       *AgentSeatsState
+	seatsLoaded      bool
+	writeStarByAcc   map[string]string
+	provisionedCache map[string]string
+}
+
+func newAgentIdentityCheckCache(ctx context.Context, projectRoot string, sp storage.ObjectStorageProvider) *agentIdentityCheckCache {
+	return &agentIdentityCheckCache{
+		ctx:              ctx,
+		projectRoot:      projectRoot,
+		sp:               sp,
+		writeStarByAcc:   make(map[string]string),
+		provisionedCache: make(map[string]string),
+	}
+}
+
+func (c *agentIdentityCheckCache) getSeatsState() *AgentSeatsState {
+	if c.seatsLoaded {
+		return c.seatsState
+	}
+	c.seatsLoaded = true
+	if state, err := loadAgentSeatsState(c.projectRoot); err == nil {
+		c.seatsState = &state
+	}
+	return c.seatsState
+}
+
+func (c *agentIdentityCheckCache) writeStarReason(accountID string) string {
+	trimmed := strings.TrimSpace(accountID)
+	if trimmed == emptyValue {
+		return emptyValue
+	}
+	if reason, cached := c.writeStarByAcc[trimmed]; cached {
+		return reason
+	}
+	reason := accountHasWriteStar(c.ctx, trimmed, c.sp)
+	c.writeStarByAcc[trimmed] = reason
+	return reason
+}
+
+func (c *agentIdentityCheckCache) resolveProvisionedSeat(agentID string) string {
+	wantedSlug := sanitizeSeatSlug(agentID)
+	if cached, ok := c.provisionedCache[wantedSlug]; ok {
+		return cached
+	}
+	state := c.getSeatsState()
+	if state == nil || len(state.Seats) == 0 {
+		c.provisionedCache[wantedSlug] = emptyValue
+		return emptyValue
+	}
+	if wantedSlug != emptyValue {
+		for _, seat := range state.Seats {
+			accID := strings.TrimSpace(seat.AccountID)
+			if accID == emptyValue || sanitizeSeatSlug(seat.SeatName) != wantedSlug {
+				continue
+			}
+			if c.writeStarReason(accID) == emptyValue {
+				c.provisionedCache[wantedSlug] = accID
+				return accID
+			}
+			c.provisionedCache[wantedSlug] = emptyValue
+			return emptyValue
+		}
+	}
+	for _, seat := range state.Seats {
+		accID := strings.TrimSpace(seat.AccountID)
+		if accID == emptyValue {
+			continue
+		}
+		if c.writeStarReason(accID) == emptyValue {
+			c.provisionedCache[wantedSlug] = accID
+			return accID
+		}
+	}
+	c.provisionedCache[wantedSlug] = emptyValue
+	return emptyValue
+}
 
 func isActiveAgentSession(sess map[string]any) bool {
 	if objects.GetString(sess, objects.FieldKeyStatus) != "active" {
@@ -28,61 +110,20 @@ func isActiveAgentSession(sess map[string]any) bool {
 		objects.GetString(sess, objects.FieldKeyHostSessionID) != emptyValue
 }
 
-func resolveProvisionedAgentSeatAccount(ctx context.Context, projectRoot, agentID string, sp storage.ObjectStorageProvider) string {
-	state, err := loadAgentSeatsState(projectRoot)
-	if err != nil || len(state.Seats) == 0 {
-		return emptyValue
-	}
-	wantedSlug := sanitizeSeatSlug(agentID)
-	if wantedSlug != emptyValue {
-		for _, seat := range state.Seats {
-			accID := strings.TrimSpace(seat.AccountID)
-			if accID == emptyValue {
-				continue
-			}
-			if sanitizeSeatSlug(seat.SeatName) != wantedSlug {
-				continue
-			}
-			// Exact seat match: only honor verified non-admin bindings.
-			if accountHasWriteStar(ctx, accID, sp) == emptyValue {
-				return accID
-			}
-			return emptyValue
-		}
-		// Align with zqksession.resolveAgentWorkerAccountID: when the live seat id is not
-		// yet registered in agent_seats.json, fall through to any verified non-admin seat
-		// so post-onboard hosts do not keep tripping AGENT-SEAT-WRITE-STAR-WARNING.
-	}
-	// Host-session / unmatched seat: honor provisioned non-admin seat state.
-	for _, seat := range state.Seats {
-		accID := strings.TrimSpace(seat.AccountID)
-		if accID == emptyValue {
-			continue
-		}
-		if accountHasWriteStar(ctx, accID, sp) == emptyValue {
-			return accID
-		}
-	}
-	return emptyValue
-}
-
-func resolveActiveAgentAccountID(ctx context.Context, projectRoot string, sp storage.ObjectStorageProvider) string {
-	// 1. Explicit ZQK_ACCOUNT_ID override always takes precedence.
+func resolveActiveAgentAccountIDWithCache(cache *agentIdentityCheckCache) string {
 	if accID := strings.TrimSpace(zqkenv.AccountID().Get()); accID != emptyValue {
 		return accID
 	}
-	// 2. Provisioned per-seat binding in .zqk/state/agent_seats.json.
-	if seatAcc := resolveProvisionedAgentSeatAccount(ctx, projectRoot, zqkenv.AgentID().Get(), sp); seatAcc != emptyValue {
+	if seatAcc := cache.resolveProvisionedSeat(zqkenv.AgentID().Get()); seatAcc != emptyValue {
 		return seatAcc
 	}
-	// 3. Process security context or workspace credentials fallback.
-	if sec := pkgctx.GetSecurityContext(ctx); sec != nil && sec.AccountID != emptyValue {
+	if sec := pkgctx.GetSecurityContext(cache.ctx); sec != nil && sec.AccountID != emptyValue {
 		return sec.AccountID
 	}
-	credPath := paths.CredentialsPath(projectRoot)
+	credPath := paths.CredentialsPath(cache.projectRoot)
 	if raw := authcred.ReadCredentialToken(credPath); raw != emptyValue {
 		if authcred.IsSignedCredentialEnvelope(raw) {
-			if verified, err := authcred.VerifyCredentialEnvelope(raw, projectRoot); err == nil && verified.AccountID != emptyValue {
+			if verified, err := authcred.VerifyCredentialEnvelope(raw, cache.projectRoot); err == nil && verified.AccountID != emptyValue {
 				return verified.AccountID
 			}
 		} else if authcred.IsBareAccountToken(raw) {
@@ -95,83 +136,114 @@ func resolveActiveAgentAccountID(ctx context.Context, projectRoot string, sp sto
 // checkAgentHostWriteStarAccounts emits a Tier 2 warning when an agent host or agent seat
 // is seated on an account with write:* (such as ACC-SYSTEM or an admin-privileged account).
 func checkAgentHostWriteStarAccounts(ctx context.Context, projectRoot string, sp storage.ObjectStorageProvider) []CheckResult {
-	if projectRoot == emptyValue {
+	results, err := checkAgentHostWriteStarAccountsWithContext(ctx, projectRoot, sp)
+	if err != nil {
 		return nil
+	}
+	return results
+}
+
+func checkAgentHostWriteStarAccountsWithContext(ctx context.Context, projectRoot string, sp storage.ObjectStorageProvider) ([]CheckResult, error) {
+	if projectRoot == emptyValue {
+		return nil, nil
 	}
 	if ctx == nil {
 		ctx = pkgctx.NewSystemContext()
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
-	flaggedAccounts := make(map[string]string) // accountID -> reason
+	cache := newAgentIdentityCheckCache(ctx, projectRoot, sp)
+	flaggedAccounts := make(map[string]string)
 
-	// 1. Check active agent process environment + provisioned seat binding / credentials.
 	isAgentEnv := strings.TrimSpace(zqkenv.AgentID().Get()) != emptyValue ||
 		zqkenv.ResolveHostSessionID() != emptyValue ||
 		strings.TrimSpace(zqkenv.ParentSessionID().Get()) != emptyValue
 	if isAgentEnv {
-		accID := resolveActiveAgentAccountID(ctx, projectRoot, sp)
-		if reason := accountHasWriteStar(ctx, accID, sp); reason != emptyValue {
+		accID := resolveActiveAgentAccountIDWithCache(cache)
+		if reason := cache.writeStarReason(accID); reason != emptyValue {
 			flaggedAccounts[accID] = reason
 		}
 	}
 
-	// 2. Check persisted agent seat bindings (.zqk/state/agent_seats.json).
-	if state, err := loadAgentSeatsState(projectRoot); err == nil {
+	if state := cache.getSeatsState(); state != nil {
 		for _, seat := range state.Seats {
-			if reason := accountHasWriteStar(ctx, seat.AccountID, sp); reason != emptyValue {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if reason := cache.writeStarReason(seat.AccountID); reason != emptyValue {
 				flaggedAccounts[seat.AccountID] = reason
 			}
 		}
 	}
 
-	// 3. Check active agent_worker zqk_session objects in storage.
-	if sp != nil {
-		secCtx := pkgctx.NewSystemSecurityContext()
-		if res, err := sp.List(ctx, secCtx, nil, storage.ListFilter{Kind: objects.KindZqkSession}); err == nil && res != nil {
-			for _, sess := range res.Objects {
-				if !isActiveAgentSession(sess) {
-					continue
-				}
-				// Re-read by ID so stale secondary status indexes cannot false-positive
-				// completed agent_worker sessions as still active (blocks pre-commit on exit 3).
-				sessID := objects.GetString(sess, objects.FieldKeyID)
-				if sessID != emptyValue {
-					if fresh, rerr := sp.Read(ctx, secCtx, sessID); rerr == nil && fresh != nil {
-						sess = fresh
-					}
-				}
-				if !isActiveAgentSession(sess) {
-					continue
-				}
-				accID := objects.GetString(sess, objects.FieldKeyAccountID)
-				reason := accountHasWriteStar(ctx, accID, sp)
-				if reason == emptyValue {
-					continue
-				}
-				// After scoped seating, stale agent_worker rows may still carry ACC-SYSTEM
-				// while agent_seats.json already binds that seat (or a fallback) to a
-				// non-admin account. Treat provisioned seating as converged for check
-				// purposes; onboard reconcile retires the residue.
-				seatAgentID := objects.GetString(sess, objects.FieldKeyAgentID)
-				if provisioned := resolveProvisionedAgentSeatAccount(ctx, projectRoot, seatAgentID, sp); provisioned != emptyValue {
-					continue
-				}
-				flaggedAccounts[accID] = reason
-			}
-		}
+	if err := checkActiveSessionsWriteStarAccounts(ctx, cache, sp, flaggedAccounts); err != nil {
+		return nil, err
 	}
 
+	return formatAgentSeatWriteStarWarnings(projectRoot, flaggedAccounts), nil
+}
+
+func checkActiveSessionsWriteStarAccounts(ctx context.Context, cache *agentIdentityCheckCache, sp storage.ObjectStorageProvider, flaggedAccounts map[string]string) error {
+	if sp == nil {
+		return nil
+	}
+	secCtx := pkgctx.NewSystemSecurityContext()
+	res, err := sp.List(ctx, secCtx, nil, storage.ListFilter{Kind: objects.KindZqkSession})
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return nil
+	}
+	if res == nil {
+		return nil
+	}
+	for _, sess := range res.Objects {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !isActiveAgentSession(sess) {
+			continue
+		}
+		sessID := objects.GetString(sess, objects.FieldKeyID)
+		if sessID != emptyValue {
+			if fresh, rerr := sp.Read(ctx, secCtx, sessID); rerr == nil && fresh != nil {
+				sess = fresh
+			} else if ctx.Err() != nil {
+				return ctx.Err()
+			}
+		}
+		if !isActiveAgentSession(sess) {
+			continue
+		}
+		accID := objects.GetString(sess, objects.FieldKeyAccountID)
+		reason := cache.writeStarReason(accID)
+		if reason == emptyValue {
+			continue
+		}
+		seatAgentID := objects.GetString(sess, objects.FieldKeyAgentID)
+		if provisioned := cache.resolveProvisionedSeat(seatAgentID); provisioned != emptyValue {
+			continue
+		}
+		flaggedAccounts[accID] = reason
+	}
+	return nil
+}
+
+func formatAgentSeatWriteStarWarnings(projectRoot string, flaggedAccounts map[string]string) []CheckResult {
 	if len(flaggedAccounts) == 0 {
 		return nil
 	}
-
-	var results []CheckResult
+	results := make([]CheckResult, 0, len(flaggedAccounts))
 	fixCmd := paths.CLIUsage("system agent-onboard")
+	statePath := agentSeatsStatePath(projectRoot)
 	for accID, reason := range flaggedAccounts {
 		results = append(results, CheckResult{
 			ObjectID:   agentSeatWriteStarWarningObjID,
 			ObjectKind: "system",
-			FilePath:   agentSeatsStatePath(projectRoot),
+			FilePath:   statePath,
 			Issues: []Issue{
 				{
 					Tier:        2,
@@ -236,19 +308,23 @@ func extractStringSlice(raw any) []string {
 	}
 }
 
-// appendAgentIdentityCheckResults appends agent seat write:* warnings to system check results.
-func appendAgentIdentityCheckResults(cmd *cobra.Command, projectRoot string, results []CheckResult) []CheckResult {
-	var ctx context.Context
+// appendAgentIdentityCheckResultsWithContext appends agent seat write:* warnings to system check results.
+func appendAgentIdentityCheckResultsWithContext(ctx context.Context, cmd *cobra.Command, projectRoot string, results []CheckResult) ([]CheckResult, error) {
 	var sp storage.ObjectStorageProvider
 	if cmd != nil {
-		ctx = cmd.Context()
+		if ctx == nil {
+			ctx = cmd.Context()
+		}
 		if rawSP := cli.GetStorageProvider(ctx); rawSP != nil {
 			sp, _ = rawSP.(storage.ObjectStorageProvider)
 		}
 	}
-	warnings := checkAgentHostWriteStarAccounts(ctx, projectRoot, sp)
-	if len(warnings) == 0 {
-		return results
+	warnings, err := checkAgentHostWriteStarAccountsWithContext(ctx, projectRoot, sp)
+	if err != nil {
+		return nil, err
 	}
-	return append(results, warnings...)
+	if len(warnings) == 0 {
+		return results, nil
+	}
+	return append(results, warnings...), nil
 }

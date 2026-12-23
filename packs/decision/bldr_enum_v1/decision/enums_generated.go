@@ -5,7 +5,7 @@ package decision
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_decisionsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_decisions"
+	domain_governanceenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_governance"
 )
 
 type ImpactLevel string
@@ -42,15 +42,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_decisionsenum.Status
+type Status = domain_governanceenum.DecisionStatus
 
 const (
-	StatusActive      Status = shared_decisionsenum.StatusActive
-	StatusApproved    Status = shared_decisionsenum.StatusApproved
-	StatusArchived    Status = shared_decisionsenum.StatusArchived
-	StatusConceptual  Status = shared_decisionsenum.StatusConceptual
-	StatusDraft       Status = shared_decisionsenum.StatusDraft
-	StatusOriginated  Status = shared_decisionsenum.StatusOriginated
-	StatusRejected    Status = shared_decisionsenum.StatusRejected
-	StatusUnderReview Status = shared_decisionsenum.StatusUnderReview
+	StatusActive      Status = domain_governanceenum.DecisionStatusActive
+	StatusApproved    Status = domain_governanceenum.DecisionStatusApproved
+	StatusArchived    Status = domain_governanceenum.DecisionStatusArchived
+	StatusConceptual  Status = domain_governanceenum.DecisionStatusConceptual
+	StatusDraft       Status = domain_governanceenum.DecisionStatusDraft
+	StatusOriginated  Status = domain_governanceenum.DecisionStatusOriginated
+	StatusRejected    Status = domain_governanceenum.DecisionStatusRejected
+	StatusUnderReview Status = domain_governanceenum.DecisionStatusUnderReview
 )

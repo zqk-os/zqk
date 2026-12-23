@@ -78,7 +78,7 @@ func (f *FileObjectStorage) GetWriteBufferObjectPending(kind, id string) (string
 }
 
 func (f *FileObjectStorage) StreamStorageEnabledForKind(kind string) bool {
-	return StreamStorageEnabledForKind(kind)
+	return StreamStorageEnabledForKindInProject(f.projectRoot, kind)
 }
 
 func (f *FileObjectStorage) RuntimeDeltaEnabledForKind(projectRoot, kind string) bool {
