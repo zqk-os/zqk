@@ -388,7 +388,7 @@ func buildStatusData(cmd *cobra.Command, ctx *cli.Context, verbose bool) (map[st
 		statusData["system_health"] = healthData
 	}
 
-	if ident := identityStatusForStatus(cmd, projectRoot); ident != nil {
+	if ident := identityStatusForStatus(cmd, ctx, projectRoot); ident != nil {
 		statusData["identity"] = ident
 	}
 
@@ -424,10 +424,13 @@ func buildStatusData(cmd *cobra.Command, ctx *cli.Context, verbose bool) (map[st
 	return statusData, nil
 }
 
-func identityStatusForStatus(cmd *cobra.Command, projectRoot string) map[string]any {
+func identityStatusForStatus(cmd *cobra.Command, ctx *cli.Context, projectRoot string) map[string]any {
 	if sec := pkgctx.GetSecurityContext(cmd.Context()); sec != nil && strings.TrimSpace(sec.AccountID) != "" {
 		snap := authcred.SnapshotFromSecurityContext(sec, nil)
-		authcred.WriteIdentityStatus(projectRoot, snap)
+		// Avoid clobbering the host's ambient identity_status.json when reporting a delegated MCP session.
+		if ctx == nil || ctx.Profile != systemProfileMCP {
+			authcred.WriteIdentityStatus(projectRoot, snap)
+		}
 		return identityStatusMap(snap)
 	}
 	if snap, ok := authcred.ReadIdentityStatus(projectRoot); ok {

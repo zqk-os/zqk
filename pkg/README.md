@@ -20,9 +20,9 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [agent](./agent/) | `github.com/zqk-os/zqk/pkg/agent` | 1+2 | 2 | - | ❌ - | Cryptographic utilities, key management, and security identity primitives for agents. |
 | [agentclaim](./agentclaim/) | `github.com/zqk-os/zqk/pkg/agentclaim` | 7+12 | 12 | - | ❌ - | Agent work claiming, cadence check-ins, lease acquisition, and write gating. |
 | [agentdelivery](./agentdelivery/) | `github.com/zqk-os/zqk/pkg/agentdelivery` | 9+7 | 7 | adapter | ❌ - | Host-neutral delivery of messages, steers, and task notifications to agent environments. |
-| [agentfeed](./agentfeed/) | `github.com/zqk-os/zqk/pkg/agentfeed` | 22+27 | 27 | bridge, httpapi | ❌ - | Bidirectional agent message feed, event streaming, human-in-the-loop correspondence, and HTTP API. |
+| [agentfeed](./agentfeed/) | `github.com/zqk-os/zqk/pkg/agentfeed` | 23+28 | 28 | bridge, httpapi | ❌ - | Bidirectional agent message feed, event streaming, human-in-the-loop correspondence, and HTTP API. |
 | [agentidle](./agentidle/) | `github.com/zqk-os/zqk/pkg/agentidle` | 2+6 | 6 | - | ❌ - | Agent idle state detection, persistence, sleep management, and reactive wakeup triggers. |
-| [agentonboard](./agentonboard/) | `github.com/zqk-os/zqk/pkg/agentonboard` | 9+24 | 24 | - | ❌ - | Workspace-to-kernel synchronization and agent seating for first-contact initialization. |
+| [agentonboard](./agentonboard/) | `github.com/zqk-os/zqk/pkg/agentonboard` | 10+24 | 24 | - | ❌ - | Workspace-to-kernel synchronization and agent seating for first-contact initialization. |
 | [agentpack](./agentpack/) | `github.com/zqk-os/zqk/pkg/agentpack` | 1+1 | 1 | - | ❌ - | Domain object pack loader and runtime registration for agent entities. |
 | [agentprompt](./agentprompt/) | `github.com/zqk-os/zqk/pkg/agentprompt` | 17+20 | 20 | - | ❌ - | Prompt assembly, template rendering, and contextual prompt injection for agent sessions. |
 | [agentrules](./agentrules/) | `github.com/zqk-os/zqk/pkg/agentrules` | 2+8 | 8 | - | ❌ - | Parsing, validation, and enforcement of agent behavioral rules, directives, and constraints. |
@@ -33,7 +33,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [appledouble](./appledouble/) | `github.com/zqk-os/zqk/pkg/appledouble` | 1+2 | 2 | - | ❌ - | Sanitization and handling of AppleDouble and macOS resource fork metadata files. |
 | [architecture](./architecture/) | `github.com/zqk-os/zqk/pkg/architecture` | 1+2 | 2 | - | ❌ - | Codebase architectural boundaries, layering rules, and static AST governance checks. |
 | [audit](./audit/) | `github.com/zqk-os/zqk/pkg/audit` | 2+5 | 5 | - | ❌ - | High-volume audit log streaming, event persistence, and validation policies. |
-| [authcred](./authcred/) | `github.com/zqk-os/zqk/pkg/authcred` | 18+20 | 20 | - | ❌ - | Secure credential storage, token management, and authentication provider integration. |
+| [authcred](./authcred/) | `github.com/zqk-os/zqk/pkg/authcred` | 20+24 | 24 | - | ❌ - | Secure credential storage, token management, and authentication provider integration. |
 | [batchaf](./batchaf/) | `github.com/zqk-os/zqk/pkg/batchaf` | 2+4 | 4 | - | ❌ - | Batch aggregation and resolution for orphaned requirements, goals, and backlog items. |
 | [bootstrap](./bootstrap/) | `github.com/zqk-os/zqk/pkg/bootstrap` | 6+11 | 11 | - | ✅ [README](./bootstrap/README.md) | Embedded bootstrap archive for zqk system init. |
 | [brand](./brand/) | `github.com/zqk-os/zqk/pkg/brand` | 2+6 | 6 | substitution | ❌ - | Product branding, executable names, channel flags, and environment variable namespace configuration. |
@@ -46,7 +46,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [circuitbreaker](./circuitbreaker/) | `github.com/zqk-os/zqk/pkg/circuitbreaker` | 5+8 | 8 | - | ❌ - | Fault tolerance circuit breaker pattern preventing cascade failures in distributed calls. |
 | [cleanup](./cleanup/) | `github.com/zqk-os/zqk/pkg/cleanup` | 12+14 | 14 | - | ❌ - | Workspace cleanup, orphaned temp file purging, and transient artifact garbage collection. |
 | [cli](./cli/) | `github.com/zqk-os/zqk/pkg/cli` | 56+80 | 80 | bldr_cli_cmd_v1, commands, +4 more | ✅ [README](./cli/README.md) | This package provides the command-line interface infrastructure for zqk, following the spec-driven builder pattern established... |
-| [cliapp](./cliapp/) | `github.com/zqk-os/zqk/pkg/cliapp` | 33+39 | 39 | context, errorsuggest, flagutil | ✅ [README](./cliapp/README.md) | Import path: github.com/zqk-os/zqk/pkg/cliapp. |
+| [cliapp](./cliapp/) | `github.com/zqk-os/zqk/pkg/cliapp` | 34+39 | 39 | context, errorsuggest, flagutil | ✅ [README](./cliapp/README.md) | Import path: github.com/zqk-os/zqk/pkg/cliapp. |
 | [clihooks](./clihooks/) | `github.com/zqk-os/zqk/pkg/clihooks` | 2+3 | 3 | - | ❌ - | CLI execution hooks, pre/post-command intercepts, and telemetry emission. |
 | [closureevidence](./closureevidence/) | `github.com/zqk-os/zqk/pkg/closureevidence` | 1+3 | 3 | - | ❌ - | Evidence collection and cryptographic verification for backlog item closure. |
 | [community](./community/) | `github.com/zqk-os/zqk/pkg/community` | 4+58 | 58 | - | ❌ - | Open-source community distribution, telemetry anonymization, docs portal, and packaging. |
@@ -128,7 +128,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [lockhealth](./lockhealth/) | `github.com/zqk-os/zqk/pkg/lockhealth` | 1+3 | 3 | - | ❌ - | Verified stale-lock cleanup primitives with fail-closed semantics, usable across subsystems (scheduler, file lock strategies, s... |
 | [logging](./logging/) | `github.com/zqk-os/zqk/pkg/logging` | 22+17 | 17 | - | ✅ [README](./logging/README.md) | This package provides structured logging with context-aware routing, MCP protocol protection, and multi-destination support. |
 | [maintenance](./maintenance/) | `github.com/zqk-os/zqk/pkg/maintenance` | 2+6 | 6 | - | ❌ - | Scheduled maintenance tasks, garbage collection, and database compaction. |
-| [mcp](./mcp/) | `github.com/zqk-os/zqk/pkg/mcp` | 154+157 | 157 | ideadapter, mcp_helpers, testing | ✅ [README](./mcp/README.md) | This package provides a complete MCP server implementation that enables AI assistants and other MCP clients to interact with th... |
+| [mcp](./mcp/) | `github.com/zqk-os/zqk/pkg/mcp` | 156+159 | 159 | ideadapter, mcp_helpers, testing | ✅ [README](./mcp/README.md) | This package provides a complete MCP server implementation that enables AI assistants and other MCP clients to interact with th... |
 | [mcpkeepalive](./mcpkeepalive/) | `github.com/zqk-os/zqk/pkg/mcpkeepalive` | 2+2 | 2 | - | ❌ - | The MCP daemon keep-alive heartbeat and the LaunchAgent supervision template that keeps the MCP KeepAlive daemon supervised acr... |
 | [mesh](./mesh/) | `github.com/zqk-os/zqk/pkg/mesh` | 10+15 | 15 | multimodal | ❌ - | Peer-to-peer agent mesh networking, ambient signal exchange, and distributed sync. |
 | [metricpack](./metricpack/) | `github.com/zqk-os/zqk/pkg/metricpack` | 1+2 | 2 | - | ❌ - | System and agent metric definitions pack for performance tracking. |
@@ -172,7 +172,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [processing](./processing/) | `github.com/zqk-os/zqk/pkg/processing` | 2+4 | 4 | - | ❌ - | Processing component and domain abstractions for ZQK Core. |
 | [projecttemp](./projecttemp/) | `github.com/zqk-os/zqk/pkg/projecttemp` | 3+4 | 4 | - | ❌ - | Hosts isolated temp-project teardown helpers that must not import pkg/storage (storage imports pkg/validation and other consume... |
 | [qapack](./qapack/) | `github.com/zqk-os/zqk/pkg/qapack` | 1+1 | 1 | - | ❌ - | Quality assurance, test coverage, and verification pack. |
-| [quality](./quality/) | `github.com/zqk-os/zqk/pkg/quality` | 13+24 | 24 | - | ❌ - | Quality component and domain abstractions for ZQK Core. |
+| [quality](./quality/) | `github.com/zqk-os/zqk/pkg/quality` | 13+25 | 25 | - | ❌ - | Quality component and domain abstractions for ZQK Core. |
 | [quick](./quick/) | `github.com/zqk-os/zqk/pkg/quick` | 1+2 | 2 | - | ❌ - | Parsing and helpers for one-click creation of system objects from text or files. |
 | [refactor](./refactor/) | `github.com/zqk-os/zqk/pkg/refactor` | 8+2 | 2 | - | ❌ - | Refactor component and domain abstractions for ZQK Core. |
 | [relay](./relay/) | `github.com/zqk-os/zqk/pkg/relay` | 2+4 | 4 | - | ❌ - | Message relay, inter-process communication, and agent event forwarding. |
@@ -180,7 +180,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [releasepack](./releasepack/) | `github.com/zqk-os/zqk/pkg/releasepack` | 1+2 | 2 | - | ❌ - | Release gates, artifact generation, and deployment pack. |
 | [reports](./reports/) | `github.com/zqk-os/zqk/pkg/reports` | 5+4 | 4 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [reqharness](./reqharness/) | `github.com/zqk-os/zqk/pkg/reqharness` | 1+3 | 3 | - | ❌ - | The test-requirements verification harness. It closes the loop between a requirement (kernel object shape: id, claim, test_crit... |
-| [resourcehygiene](./resourcehygiene/) | `github.com/zqk-os/zqk/pkg/resourcehygiene` | 9+12 | 12 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
+| [resourcehygiene](./resourcehygiene/) | `github.com/zqk-os/zqk/pkg/resourcehygiene` | 10+13 | 13 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [rollback](./rollback/) | `github.com/zqk-os/zqk/pkg/rollback` | 7+7 | 7 | - | ❌ - | Lock operation names for RunInLockWithLogger / RunInRLockWithLogger. CONSTANTS_AND_DRY_INVENTORY_PLAN Phase A. |
 | [rollup](./rollup/) | `github.com/zqk-os/zqk/pkg/rollup` | 3+4 | 4 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [router](./router/) | `github.com/zqk-os/zqk/pkg/router` | 11+12 | 12 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
@@ -259,7 +259,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [zqkcli](./zqkcli/) | `github.com/zqk-os/zqk/pkg/zqkcli` | 30+24 | 24 | - | ❌ - | Cobra command integration, flag binding, and CLI command dispatch. |
 | [zqkdev](./zqkdev/) | `github.com/zqk-os/zqk/pkg/zqkdev` | 14+5 | 5 | - | ❌ - | Developer tooling, local test fixtures, and environment setup aids. |
 | [zqkenv](./zqkenv/) | `github.com/zqk-os/zqk/pkg/zqkenv` | 9+13 | 13 | agentguard | ❌ - | Environment variable configuration, test mode detection, and runtime switches. |
-| [zqksession](./zqksession/) | `github.com/zqk-os/zqk/pkg/zqksession` | 5+8 | 8 | - | ❌ - | Manages persisted ZQK session lifecycle state. |
+| [zqksession](./zqksession/) | `github.com/zqk-os/zqk/pkg/zqksession` | 5+9 | 9 | - | ❌ - | Manages persisted ZQK session lifecycle state. |
 | [zqktime](./zqktime/) | `github.com/zqk-os/zqk/pkg/zqktime` | 1+4 | 4 | - | ❌ - | Deterministic UTC time helpers and RFC3339 compliance enforcement. |
 
 ## Package Structure

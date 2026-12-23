@@ -99,6 +99,37 @@ func HasAccountInIndex(projectRoot, accountID string) bool {
 	return ok
 }
 
+// AgentSeatRoleID is the scoped non-admin role that `zqk system agent-onboard --seats`
+// assigns to per-seat accounts. Those accounts carry roles but no persona_ref.
+const AgentSeatRoleID = "ROL-AGENT-SEAT"
+
+// PersonaLessAgentSeatAllowed reports whether a persona-less account may authenticate
+// as an onboarded agent seat. Only accounts whose assigned roles include the seat role
+// qualify, and only while neither their roles nor their effective permissions grant
+// administrative authority. Permissions still come from the assigned roles.
+func PersonaLessAgentSeatAllowed(roles, rolePermissions, accountPermissions []string) bool {
+	seatRole := false
+	for _, role := range roles {
+		switch strings.ToLower(strings.TrimSpace(role)) {
+		case "admin", "rol-admin", "system":
+			return false
+		}
+		if strings.EqualFold(strings.TrimSpace(role), AgentSeatRoleID) {
+			seatRole = true
+		}
+	}
+	if !seatRole {
+		return false
+	}
+	for _, perm := range append(append([]string{}, rolePermissions...), accountPermissions...) {
+		switch strings.ToLower(strings.TrimSpace(perm)) {
+		case "*", "write:*", "delete:*", "admin", "admin:*":
+			return false
+		}
+	}
+	return true
+}
+
 // LookupAccountIDInIndex returns the canonical account ID stored in the project's
 // account index when candidate matches a registered account.
 func LookupAccountIDInIndex(projectRoot, candidate string) (string, bool) {

@@ -375,8 +375,12 @@ func TestCLIBridgeCommandExecution_Comprehensive(t *testing.T) {
 	}
 
 	// buildCommandEnvironment
+	t.Setenv("HOME", t.TempDir())
 	secCtx := &pkgctx.SecurityContext{AccountID: "ACC-1", Roles: []string{"dev"}}
-	env := buildCommandEnvironment(secCtx, t.TempDir(), 1234, server)
+	env, envErr := buildCommandEnvironment(secCtx, t.TempDir(), 1234, server)
+	if envErr != nil {
+		t.Fatalf("buildCommandEnvironment failed: %v", envErr)
+	}
 	if len(env) == 0 {
 		t.Error("expected environment variables")
 	}

@@ -377,15 +377,23 @@ func TestCycle246_TouchAndThrottleCoverage(t *testing.T) {
 		tmpDir, store := setupCycle246TestEnv(t)
 
 		// Nil checks and empty guards
-		Touch(ctx, "", "sess-1", "title", "acc", store)
-		Touch(ctx, tmpDir, "", "title", "acc", store)
-		Touch(ctx, tmpDir, "sess-1", "title", "acc", nil)
+		if err := Touch(ctx, "", "sess-1", "title", "acc", store); err == nil {
+			t.Fatal("Touch accepted an empty project root")
+		}
+		if err := Touch(ctx, tmpDir, "", "title", "acc", store); err == nil {
+			t.Fatal("Touch accepted an empty session id")
+		}
+		if err := Touch(ctx, tmpDir, "sess-1", "title", "acc", nil); err == nil {
+			t.Fatal("Touch accepted a nil storage provider")
+		}
 		if store.updateCalls != 0 {
 			t.Fatalf("unexpected update calls: %d", store.updateCalls)
 		}
 
 		// Touch with title and explicit account
-		Touch(ctx, tmpDir, "sess-1", "new-title", "custom-acc", store)
+		if err := Touch(ctx, tmpDir, "sess-1", "new-title", "custom-acc", store); err != nil {
+			t.Fatalf("Touch returned error: %v", err)
+		}
 		if store.updateCalls != 1 {
 			t.Fatalf("updateCalls = %d, want 1", store.updateCalls)
 		}
@@ -393,27 +401,47 @@ func TestCycle246_TouchAndThrottleCoverage(t *testing.T) {
 		if updates[objects.FieldKeyTitle] != "new-title" {
 			t.Errorf("title = %v, want new-title", updates[objects.FieldKeyTitle])
 		}
-		if updates[objects.FieldKeyUpdatedBy] != "custom-acc" {
-			t.Errorf("updatedBy = %v, want custom-acc", updates[objects.FieldKeyUpdatedBy])
+		if _, has := updates[objects.FieldKeyUpdatedBy]; has {
+			t.Errorf("Touch must not pass %s in updates map", objects.FieldKeyUpdatedBy)
+		}
+		if _, has := updates[objects.FieldKeyUpdatedAt]; has {
+			t.Errorf("Touch must not pass %s in updates map", objects.FieldKeyUpdatedAt)
 		}
 
-		// Touch without title and empty account (defaults to system)
-		Touch(ctx, tmpDir, "sess-2", "", "", store)
+		// Touch without title and empty account (defaults to system).
+		// An empty title rewrites the current status, so the session must exist.
+		store.readMap = map[string]map[string]any{
+			"sess-2": {
+				objects.FieldKeyStatus: StatusActive,
+			},
+		}
+		if err := Touch(ctx, tmpDir, "sess-2", "", "", store); err != nil {
+			t.Fatalf("Touch without title returned error: %v", err)
+		}
 		updates2 := store.updateMap["sess-2"]
 		if _, ok := updates2[objects.FieldKeyTitle]; ok {
 			t.Errorf("unexpected title in updates: %v", updates2)
 		}
-		if updates2[objects.FieldKeyUpdatedBy] != pkgctx.SystemAccountID {
-			t.Errorf("updatedBy = %v, want system account", updates2[objects.FieldKeyUpdatedBy])
+		if _, has := updates2[objects.FieldKeyUpdatedBy]; has {
+			t.Errorf("Touch must not pass %s in updates map", objects.FieldKeyUpdatedBy)
+		}
+		if _, has := updates2[objects.FieldKeyUpdatedAt]; has {
+			t.Errorf("Touch must not pass %s in updates map", objects.FieldKeyUpdatedAt)
 		}
 	})
 
 	t.Run("TouchIfNotThrottled_EmptyGuardConditions", func(t *testing.T) {
 		tmpDir, store := setupCycle246TestEnv(t)
 
-		TouchIfNotThrottled(ctx, "", "sess-1", "t", "a", store)
-		TouchIfNotThrottled(ctx, tmpDir, "", "t", "a", store)
-		TouchIfNotThrottled(ctx, tmpDir, "sess-1", "t", "a", nil)
+		if err := TouchIfNotThrottled(ctx, "", "sess-1", "t", "a", store); err == nil {
+			t.Fatal("TouchIfNotThrottled accepted an empty project root")
+		}
+		if err := TouchIfNotThrottled(ctx, tmpDir, "", "t", "a", store); err == nil {
+			t.Fatal("TouchIfNotThrottled accepted an empty session id")
+		}
+		if err := TouchIfNotThrottled(ctx, tmpDir, "sess-1", "t", "a", nil); err == nil {
+			t.Fatal("TouchIfNotThrottled accepted a nil storage provider")
+		}
 		if store.updateCalls != 0 {
 			t.Fatalf("update calls on guards = %d, want 0", store.updateCalls)
 		}
@@ -433,7 +461,9 @@ func TestCycle246_TouchThrottleVariations(t *testing.T) {
 
 		store := &mockCycle246Storage{}
 		// When NewFileLock fails, it falls back to direct unthrottled Touch
-		TouchIfNotThrottled(ctx, tmpDir, "sess-fallback", "title", "acc", store)
+		if err := TouchIfNotThrottled(ctx, tmpDir, "sess-fallback", "title", "acc", store); err != nil {
+			t.Fatalf("TouchIfNotThrottled fallback returned error: %v", err)
+		}
 		if store.updateCalls != 1 {
 			t.Fatalf("expected fallback Touch call on file lock error, got %d calls", store.updateCalls)
 		}
@@ -452,7 +482,9 @@ func TestCycle246_TouchThrottleVariations(t *testing.T) {
 		if err := fileutil.WriteFile(touchPath, []byte("   \n"), paths.FilePerm600); err != nil {
 			t.Fatal(err)
 		}
-		TouchIfNotThrottled(ctx, tmpDir, "sess-empty-touch", "t", "a", store)
+		if err := TouchIfNotThrottled(ctx, tmpDir, "sess-empty-touch", "t", "a", store); err != nil {
+			t.Fatalf("TouchIfNotThrottled empty touch file returned error: %v", err)
+		}
 		if store.updateCalls != 1 {
 			t.Fatalf("updateCalls for empty touch file = %d, want 1", store.updateCalls)
 		}
@@ -461,7 +493,9 @@ func TestCycle246_TouchThrottleVariations(t *testing.T) {
 		if err := fileutil.WriteFile(touchPath, []byte("not-a-timestamp\n"), paths.FilePerm600); err != nil {
 			t.Fatal(err)
 		}
-		TouchIfNotThrottled(ctx, tmpDir, "sess-corrupt-touch", "t", "a", store)
+		if err := TouchIfNotThrottled(ctx, tmpDir, "sess-corrupt-touch", "t", "a", store); err != nil {
+			t.Fatalf("TouchIfNotThrottled corrupt touch file returned error: %v", err)
+		}
 		if store.updateCalls != 2 {
 			t.Fatalf("updateCalls for corrupt touch file = %d, want 2", store.updateCalls)
 		}
@@ -471,7 +505,9 @@ func TestCycle246_TouchThrottleVariations(t *testing.T) {
 		if err := fileutil.WriteFile(touchPath, []byte(oldTime+"\n"), paths.FilePerm600); err != nil {
 			t.Fatal(err)
 		}
-		TouchIfNotThrottled(ctx, tmpDir, "sess-old-touch", "t", "a", store)
+		if err := TouchIfNotThrottled(ctx, tmpDir, "sess-old-touch", "t", "a", store); err != nil {
+			t.Fatalf("TouchIfNotThrottled expired touch file returned error: %v", err)
+		}
 		if store.updateCalls != 3 {
 			t.Fatalf("updateCalls for expired touch file = %d, want 3", store.updateCalls)
 		}
@@ -481,7 +517,9 @@ func TestCycle246_TouchThrottleVariations(t *testing.T) {
 		if err := fileutil.WriteFile(touchPath, []byte(recentTime+"\n"), paths.FilePerm600); err != nil {
 			t.Fatal(err)
 		}
-		TouchIfNotThrottled(ctx, tmpDir, "sess-throttled", "t", "a", store)
+		if err := TouchIfNotThrottled(ctx, tmpDir, "sess-throttled", "t", "a", store); err != nil {
+			t.Fatalf("TouchIfNotThrottled throttled call returned error: %v", err)
+		}
 		if store.updateCalls != 3 {
 			t.Fatalf("updateCalls for throttled call = %d, want 3 (no change)", store.updateCalls)
 		}
@@ -816,16 +854,26 @@ func TestCycle246_EndSession_Guards(t *testing.T) {
 	store := &mockCycle246Storage{}
 	tmpDir := t.TempDir()
 
-	End(ctx, "", "sess-1", StatusCompleted, "acc", store)
-	End(ctx, tmpDir, "", StatusCompleted, "acc", store)
-	End(ctx, tmpDir, "sess-1", "", "acc", store)
-	End(ctx, tmpDir, "sess-1", StatusCompleted, "acc", nil)
+	if err := End(ctx, "", "sess-1", StatusCompleted, "acc", store); err == nil {
+		t.Fatal("End accepted an empty project root")
+	}
+	if err := End(ctx, tmpDir, "", StatusCompleted, "acc", store); err == nil {
+		t.Fatal("End accepted an empty session id")
+	}
+	if err := End(ctx, tmpDir, "sess-1", "", "acc", store); err == nil {
+		t.Fatal("End accepted an empty status")
+	}
+	if err := End(ctx, tmpDir, "sess-1", StatusCompleted, "acc", nil); err == nil {
+		t.Fatal("End accepted a nil storage provider")
+	}
 	if store.updateCalls != 0 {
 		t.Fatalf("expected 0 update calls on guards, got %d", store.updateCalls)
 	}
 
 	// Successful End with default system account
-	End(ctx, tmpDir, "sess-1", StatusCompleted, "", store)
+	if err := End(ctx, tmpDir, "sess-1", StatusCompleted, "", store); err != nil {
+		t.Fatalf("End returned error: %v", err)
+	}
 	if store.updateCalls != 1 {
 		t.Fatalf("expected 1 update call, got %d", store.updateCalls)
 	}
@@ -833,8 +881,13 @@ func TestCycle246_EndSession_Guards(t *testing.T) {
 	if updates[objects.FieldKeyStatus] != StatusCompleted {
 		t.Errorf("status = %v, want completed", updates[objects.FieldKeyStatus])
 	}
-	if updates[objects.FieldKeyUpdatedBy] != pkgctx.SystemAccountID {
-		t.Errorf("updatedBy = %v, want system default", updates[objects.FieldKeyUpdatedBy])
+	// Provenance fields are system-computed. Supplying them makes storage reject
+	// the status change when the supplied value differs from the stored value.
+	if _, has := updates[objects.FieldKeyUpdatedBy]; has {
+		t.Errorf("End must not pass %s in updates map", objects.FieldKeyUpdatedBy)
+	}
+	if _, has := updates[objects.FieldKeyUpdatedAt]; has {
+		t.Errorf("End must not pass %s in updates map", objects.FieldKeyUpdatedAt)
 	}
 }
 
@@ -872,8 +925,12 @@ func TestCycle246_ConcurrentPersistedIDAndTouchStress(t *testing.T) {
 				WritePersistedID(ctx, tmpDir, sessID, account, store)
 				ReadPersistedID(tmpDir)
 				GetCurrentID(tmpDir)
-				TouchIfNotThrottled(ctx, tmpDir, sessID, "stress-title", account, store)
-				Touch(ctx, tmpDir, sessID, "touch-title", account, store)
+				if err := TouchIfNotThrottled(ctx, tmpDir, sessID, "stress-title", account, store); err != nil {
+					t.Errorf("TouchIfNotThrottled returned error: %v", err)
+				}
+				if err := Touch(ctx, tmpDir, sessID, "touch-title", account, store); err != nil {
+					t.Errorf("Touch returned error: %v", err)
+				}
 
 				if j%10 == 0 {
 					ClearPersisted(tmpDir)
