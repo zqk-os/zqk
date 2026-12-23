@@ -10,6 +10,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/vet"
 )
 
 func findModuleRoot(t *testing.T) string {
@@ -86,19 +87,33 @@ func TestCommandSpecBaselineCoverage(t *testing.T) {
 	t.Parallel()
 	root := findModuleRoot(t)
 
-	script := filepath.Join(root, "scripts", "check-unreachable-commands.sh")
-	if _, err := fileutil.Stat(script); err != nil {
-		t.Skip("check-unreachable-commands.sh not found")
-	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	cmd := testkit.ManagedCommand(t, ctx, "/bin/sh", script)
-	cmd.Dir = root
-	out, err := cmd.CombinedOutput()
+	script := filepath.Join(root, "scripts", "check-unreachable-commands.sh")
+	_, statErr := fileutil.Stat(script)
+	if statErr == nil {
+		cmd := testkit.ManagedCommand(t, ctx, "/bin/sh", script)
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("command spec baseline check failed: %v\nOutput:\n%s", err, string(out))
+		}
+		return
+	}
+	if !fileutil.IsNotExist(statErr) {
+		t.Fatalf("stat %s: %v", script, statErr)
+	}
+
+	// Open-core enforces CLI command-spec coverage natively via pkg/vet.CheckCLIBuilders.
+	findings, err := vet.CheckCLIBuilders(root, nil, nil)
 	if err != nil {
-		t.Fatalf("command spec baseline check failed: %v\nOutput:\n%s", err, string(out))
+		t.Fatalf("vet.CheckCLIBuilders failed: %v", err)
+	}
+	for _, f := range findings {
+		if f.Severity == vet.SeverityError {
+			t.Errorf("CLI command-spec baseline violation: %s: %s", f.File, f.Message)
+		}
 	}
 }
 

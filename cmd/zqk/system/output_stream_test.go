@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -60,10 +59,7 @@ func TestOutputStream_AsyncValidation(t *testing.T) {
 			})
 		wg.Wait()
 
-		// Give it a moment for file to be written
-		time.Sleep(10 * time.Millisecond)
-
-		// Read back
+		// Read back (file handles were closed before wg.Done)
 		data, err := fileutil.ReadFile(tmpFile)
 		if err != nil {
 			t.Fatalf("Failed to read test file: %v", err)
@@ -98,10 +94,7 @@ func TestOutputStream_AsyncValidation(t *testing.T) {
 		}
 		wg.Wait()
 
-		// Give it a moment for all writes to complete
-		time.Sleep(50 * time.Millisecond)
-
-		// Read back and verify we got all messages
+		// Read back and verify we got all messages (all file handles closed before wg.Done)
 		data, err := fileutil.ReadFile(tmpFile)
 		if err != nil {
 			t.Fatalf("Failed to read test file: %v", err)
@@ -154,11 +147,8 @@ func TestOutputStream_AsyncValidation(t *testing.T) {
 		}
 		close(workChan)
 
-		// Wait for workers to finish
+		// Wait for workers to finish (all file handles closed before wg.Done)
 		wg.Wait()
-
-		// Give it a moment for all writes to complete
-		time.Sleep(50 * time.Millisecond)
 
 		// Read back and verify
 		data, err := fileutil.ReadFile(tmpFile)
@@ -237,11 +227,8 @@ func TestOutputStream_RealScenario(t *testing.T) {
 	}
 	close(workChan)
 
-	// Wait for worker to finish
+	// Wait for worker to finish (all file handles closed before wg.Done)
 	wg.Wait()
-
-	// Give it a moment for writes to complete
-	time.Sleep(50 * time.Millisecond)
 
 	// Read back and verify
 	data, err := fileutil.ReadFile(tmpFile)

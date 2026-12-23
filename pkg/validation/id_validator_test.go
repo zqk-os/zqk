@@ -277,7 +277,7 @@ func TestIDPrefixesConfigYAML_policyIncludesDefault(t *testing.T) {
 	t.Parallel()
 	root := findProjectRoot()
 	if root == emptyValue {
-		t.Skip("project root not found")
+		t.Fatal("project root not found")
 	}
 	data, err := fileutil.ReadFile(filepath.Join(root, paths.ProcessInternalConfigsDir, "id_prefixes_config.yaml"))
 	if err != nil {

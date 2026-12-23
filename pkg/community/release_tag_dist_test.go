@@ -11,7 +11,7 @@ import (
 
 // TestReleaseTagDistribution_FunctionalAcceptance verifies automated release tagging,
 // cross-platform artifact packaging, manifest generation, and distribution readiness
-// for Community Edition (CRIT-1789704096616271000-b268b57b).
+// for Community Edition.
 func TestReleaseTagDistribution_FunctionalAcceptance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
@@ -77,8 +77,7 @@ func TestReleaseTagDistribution_FunctionalAcceptance(t *testing.T) {
 }
 
 // TestReleaseTagDistribution_BoundaryAndErrorHandling verifies semver validation,
-// invalid tag format rejection, and fail-closed behavior on missing or corrupted arguments
-// (CRIT-1789704096616272000-3972951f).
+// invalid tag format rejection, and fail-closed behavior on missing or corrupted arguments.
 func TestReleaseTagDistribution_BoundaryAndErrorHandling(t *testing.T) {
 	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "package-community.sh")
@@ -111,25 +110,43 @@ func TestReleaseTagDistribution_BoundaryAndErrorHandling(t *testing.T) {
 }
 
 // TestReleaseTagDistribution_IntegrationAndConformance verifies end-to-end conformance
-// by running scripts/test_package_community.sh and asserting Homebrew formula SHA conformance
-// (CRIT-1789704096616273000-33972037).
+// by running scripts/test_package_community.sh (when present) or scripts/package-community.sh --dry
+// and asserting Homebrew formula SHA conformance.
 func TestReleaseTagDistribution_IntegrationAndConformance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
 	}
 	root := communityCheckoutRoot(t)
 	testScript := filepath.Join(root, "scripts", "test_package_community.sh")
-	if !fileutil.Exists(testScript) {
-		t.Skipf("scripts/test_package_community.sh not found at %s (studio-only artifact)", testScript)
+	if fileutil.Exists(testScript) {
+		cmd := execwrap.Command("bash", testScript)
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("test_package_community.sh failed: %v\nOutput:\n%s", err, string(out))
+		}
+		if !strings.Contains(string(out), "All expected artifacts and formula were successfully generated and verified") {
+			t.Errorf("expected success message in script output, got:\n%s", string(out))
+		}
+		return
 	}
 
-	cmd := execwrap.Command("bash", testScript)
-	cmd.Dir = root
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("test_package_community.sh failed: %v\nOutput:\n%s", err, string(out))
+	pkgScript := filepath.Join(root, "scripts", "package-community.sh")
+	if !fileutil.Exists(pkgScript) {
+		t.Fatalf("package-community.sh not found at %s", pkgScript)
 	}
-	if !strings.Contains(string(out), "All expected artifacts and formula were successfully generated and verified") {
-		t.Errorf("expected success message in script output, got:\n%s", string(out))
+	distDir := filepath.Join(t.TempDir(), "dist-conformance")
+	cmd := execwrap.Command("bash", pkgScript, "v0.0.0-test", "--dry")
+	cmd.Dir = root
+	cmd.Env = append(cmd.Environ(), "ZQK_DIST_DIR="+distDir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("package-community.sh --dry failed: %v\nOutput:\n%s", err, string(out))
+	}
+	formulaBytes, err := fileutil.ReadFile(filepath.Join(distDir, "Formula", "zqk.rb"))
+	if err != nil {
+		t.Fatalf("read generated Formula/zqk.rb: %v", err)
+	}
+	if !strings.Contains(string(formulaBytes), "sha256") {
+		t.Errorf("expected sha256 entries in generated Formula/zqk.rb")
 	}
 }

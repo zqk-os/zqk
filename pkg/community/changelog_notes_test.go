@@ -10,7 +10,7 @@ import (
 )
 
 // TestChangeLogReleaseNotes_FunctionalAcceptance verifies that CHANGELOG.md and RELEASE_NOTES.md
-// are synthesized during packaging and contain release highlights (CRIT-1789706079947905000-27446a5f).
+// are synthesized during packaging and contain release highlights.
 func TestChangeLogReleaseNotes_FunctionalAcceptance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
@@ -68,7 +68,7 @@ func TestChangeLogReleaseNotes_FunctionalAcceptance(t *testing.T) {
 }
 
 // TestChangeLogReleaseNotes_BoundaryAndErrorHandling verifies that packaging fails-closed
-// if required environment or arguments are invalid (CRIT-1789706079947906000-f2512688).
+// if required environment or arguments are invalid.
 func TestChangeLogReleaseNotes_BoundaryAndErrorHandling(t *testing.T) {
 	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "package-community.sh")
@@ -86,24 +86,40 @@ func TestChangeLogReleaseNotes_BoundaryAndErrorHandling(t *testing.T) {
 }
 
 // TestChangeLogReleaseNotes_IntegrationAndConformance verifies that tarball checksums
-// and release notes match artifact outputs (CRIT-1789706079947907000-68fe754f).
+// and release notes match artifact outputs.
 func TestChangeLogReleaseNotes_IntegrationAndConformance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
 	}
 	root := communityCheckoutRoot(t)
 	testScript := filepath.Join(root, "scripts", "test_package_community.sh")
-	if !fileutil.Exists(testScript) {
-		t.Skipf("scripts/test_package_community.sh missing at %s (studio-only artifact)", testScript)
+	if fileutil.Exists(testScript) {
+		cmd := execwrap.Command("bash", testScript)
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("test_package_community.sh failed: %v\nOutput:\n%s", err, string(out))
+		}
+		if !strings.Contains(string(out), "All expected artifacts and formula were successfully generated and verified") {
+			t.Errorf("expected success verification in packaging output, got:\n%s", string(out))
+		}
+		return
 	}
 
-	cmd := execwrap.Command("bash", testScript)
-	cmd.Dir = root
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("test_package_community.sh failed: %v\nOutput:\n%s", err, string(out))
+	pkgScript := filepath.Join(root, "scripts", "package-community.sh")
+	if !fileutil.Exists(pkgScript) {
+		t.Fatalf("package-community.sh missing at %s", pkgScript)
 	}
-	if !strings.Contains(string(out), "All expected artifacts and formula were successfully generated and verified") {
-		t.Errorf("expected success verification in packaging output, got:\n%s", string(out))
+	distDir := filepath.Join(t.TempDir(), "dist-notes-conformance")
+	cmd := execwrap.Command("bash", pkgScript, "v0.0.0-test", "--dry")
+	cmd.Dir = root
+	cmd.Env = append(cmd.Environ(), "ZQK_DIST_DIR="+distDir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("package-community.sh --dry failed: %v\nOutput:\n%s", err, string(out))
+	}
+	for _, artifact := range []string{"checksums.txt", "CHANGELOG.md", "RELEASE_NOTES.md"} {
+		if !fileutil.Exists(filepath.Join(distDir, artifact)) {
+			t.Errorf("expected generated release artifact %s in %s", artifact, distDir)
+		}
 	}
 }
