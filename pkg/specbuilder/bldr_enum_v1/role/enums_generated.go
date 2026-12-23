@@ -5,7 +5,7 @@ package role
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_rolesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_roles"
+	domain_agentenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_agent"
 )
 
 type InfluenceLevel string
@@ -44,13 +44,13 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_rolesenum.Status
+type Status = domain_agentenum.RoleStatus
 
 const (
-	StatusActive     Status = shared_rolesenum.StatusActive
-	StatusArchived   Status = shared_rolesenum.StatusArchived
-	StatusConceptual Status = shared_rolesenum.StatusConceptual
-	StatusDraft      Status = shared_rolesenum.StatusDraft
-	StatusError      Status = shared_rolesenum.StatusError
-	StatusOriginated Status = shared_rolesenum.StatusOriginated
+	StatusActive     Status = domain_agentenum.RoleStatusActive
+	StatusArchived   Status = domain_agentenum.RoleStatusArchived
+	StatusConceptual Status = domain_agentenum.RoleStatusConceptual
+	StatusDraft      Status = domain_agentenum.RoleStatusDraft
+	StatusError      Status = domain_agentenum.RoleStatusError
+	StatusOriginated Status = domain_agentenum.RoleStatusOriginated
 )

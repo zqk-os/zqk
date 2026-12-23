@@ -100,6 +100,7 @@ The architecture is built on four core pillars:
 - **[Command Builder Spec Purity — Wave 3A ADR (`F-ARCH-004`)](./ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE3A.md)**: Backfills 32 `.zqk/cli/specs/object` YAML specs, regenerates all 32 `object_*` builders with zero help parity drift, and ratchets `builder_purity_test.go` (`206 -> 174`, 0 raw `object_*` files).
 - **[Command Builder Spec Purity — Wave 3B ADR (`F-ARCH-004`)](./ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE3B.md)**: Retires all 69 hand-written `system_*` builders in `pkg/cli/bldr_cli_cmd_v1` (`174 -> 105`, `0` raw `system_*` remaining), rewires 10 live call sites to spec-generated nested builders, preserves 0-orphan `TestCommandSpecParity`, and locks the `system_*` purity guard in `builder_purity_test.go`.
 - **[Command Builder Spec Purity — Wave 3C Final ADR (`F-ARCH-004`)](./ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE3C.md)**: Backfills 27 missing CLI YAML specs, migrates 34 active callers, prunes all remaining legacy command builders (`105 -> 1` non-generated = `rules_generate_wire.go` only, `0` legacy builders), and closes `F-ARCH-004` to Applied.
+- **[Enum Domain Consolidation Wave 2B ADR](./ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE2B.md)**: Introduces concrete `domain_agent`, migrates `enum_codegen.go` and all 10 agent/team callers, deletes 10 `shared_*` micro-packages (`123 -> 114`, 26 retired total), and ratchets the AST directory cap to `<= 114` (`F-ARCH-005`).
 
 ---
 

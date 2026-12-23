@@ -5,7 +5,7 @@ package agent_task
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_agent_tasksenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_agent_tasks"
+	domain_agentenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_agent"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,16 +34,16 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_agent_tasksenum.Status
+type Status = domain_agentenum.AgentTaskStatus
 
 const (
-	StatusApproved            Status = shared_agent_tasksenum.StatusApproved
-	StatusArchived            Status = shared_agent_tasksenum.StatusArchived
-	StatusConceptual          Status = shared_agent_tasksenum.StatusConceptual
-	StatusError               Status = shared_agent_tasksenum.StatusError
-	StatusImplemented         Status = shared_agent_tasksenum.StatusImplemented
-	StatusInProgress          Status = shared_agent_tasksenum.StatusInProgress
-	StatusOriginated          Status = shared_agent_tasksenum.StatusOriginated
-	StatusPendingVerification Status = shared_agent_tasksenum.StatusPendingVerification
-	StatusProposed            Status = shared_agent_tasksenum.StatusProposed
+	StatusApproved            Status = domain_agentenum.AgentTaskStatusApproved
+	StatusArchived            Status = domain_agentenum.AgentTaskStatusArchived
+	StatusConceptual          Status = domain_agentenum.AgentTaskStatusConceptual
+	StatusError               Status = domain_agentenum.AgentTaskStatusError
+	StatusImplemented         Status = domain_agentenum.AgentTaskStatusImplemented
+	StatusInProgress          Status = domain_agentenum.AgentTaskStatusInProgress
+	StatusOriginated          Status = domain_agentenum.AgentTaskStatusOriginated
+	StatusPendingVerification Status = domain_agentenum.AgentTaskStatusPendingVerification
+	StatusProposed            Status = domain_agentenum.AgentTaskStatusProposed
 )
