@@ -347,11 +347,15 @@ func TestCLIBridge_LifetimeCounters(t *testing.T) {
 }
 
 func TestBuildCommandEnvironment_SessionID(t *testing.T) {
+	t.Setenv(zqkenv.OSHome().Name(), t.TempDir())
 	server := NewServer()
 	server.SetCurrentSessionID("MCP-SESSION-TEST-123")
 
 	secCtx := pkgctx.NewSecurityContext("ACC-TEST", []string{"admin"}, []string{"read:*"})
-	env := buildCommandEnvironment(secCtx, "/tmp/test", 0, server)
+	env, err := buildCommandEnvironment(secCtx, "/tmp/test", 0, server)
+	if err != nil {
+		t.Fatalf("buildCommandEnvironment failed: %v", err)
+	}
 
 	expectedSessionKV := zqkenv.SessionID().Name() + "=MCP-SESSION-TEST-123"
 	found := false

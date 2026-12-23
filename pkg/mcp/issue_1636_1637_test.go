@@ -251,7 +251,8 @@ func TestUnauthenticatedInitializeDoesNotPersistSessionFiles_GH1637(t *testing.T
 	}
 
 	// Authenticated initialize still succeeds and leaves server initialized
-	authInitLine := `{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{"account_id":"system"},"clientInfo":{"name":"t","version":"1"}}}` + "\n"
+	seedActiveStdioTestAccount(t, tmpRoot, "ACC-AUTH-1637-B")
+	authInitLine := `{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{"account_id":"ACC-AUTH-1637-B"},"clientInfo":{"name":"t","version":"1"}}}` + "\n"
 	authServer := NewServer()
 	authServer.SetProjectRoot(tmpRoot)
 	authServer.SetTraceWriter(io.Discard)
