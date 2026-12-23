@@ -101,10 +101,8 @@ func TestScheduler_SubmitJob_WithSchedulerRunning(t *testing.T) {
 		startDone <- scheduler.Start(ctx)
 	})
 
-	// Wait deterministically for scheduler to report running
-	require.Eventually(t, func() bool {
-		return scheduler.IsRunning()
-	}, 10*time.Second, 10*time.Millisecond, "scheduler did not start running")
+	// Wait deterministically for scheduler to report running with triggeredPool installed
+	waitForSchedulerReady(t, scheduler.(*Scheduler), 10*time.Second)
 
 	// Stop scheduler before storage teardown (cleanup LIFO: registered after RegisterTempProjectTeardown)
 	t.Cleanup(func() {

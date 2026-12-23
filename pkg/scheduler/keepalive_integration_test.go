@@ -72,10 +72,8 @@ func TestKeepAliveHeartbeat_Integration(t *testing.T) {
 		startErr <- sched.Start(ctx)
 	})
 
-	// Wait for scheduler to be running (deterministic poll with timeout)
-	require.Eventually(t, func() bool {
-		return sched.IsRunning()
-	}, 2*time.Second, 10*time.Millisecond, "timeout waiting for scheduler to start")
+	// Wait for scheduler to be running with triggeredPool installed (deterministic poll with timeout)
+	waitForSchedulerReady(t, sched.(*Scheduler), 2*time.Second)
 
 	// Verify keep-alive file is created (heartbeat runs in a goroutine, so poll deterministically)
 	keepAlivePath := getKeepAliveFilePath(testRoot)
@@ -205,10 +203,8 @@ func TestKeepAliveHeartbeat_ContextCancellation(t *testing.T) {
 		startErr <- sched.Start(ctx)
 	})
 
-	// Wait for scheduler to be running (deterministic poll with timeout)
-	require.Eventually(t, func() bool {
-		return sched.IsRunning()
-	}, 2*time.Second, 10*time.Millisecond, "timeout waiting for scheduler to start")
+	// Wait for scheduler to be running with triggeredPool installed (deterministic poll with timeout)
+	waitForSchedulerReady(t, sched.(*Scheduler), 2*time.Second)
 
 	// Verify keep-alive file exists (poll deterministically while heartbeat goroutine writes)
 	keepAlivePath := getKeepAliveFilePath(testRoot)
