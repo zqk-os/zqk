@@ -15,6 +15,66 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+type kindStatusKey struct {
+	kind   string
+	status string
+}
+
+type kindStatusMemo struct {
+	terminal    map[kindStatusKey]bool
+	preliminary map[kindStatusKey]bool
+}
+
+func newKindStatusMemo() *kindStatusMemo {
+	return &kindStatusMemo{
+		terminal:    make(map[kindStatusKey]bool, 64),
+		preliminary: make(map[kindStatusKey]bool, 64),
+	}
+}
+
+func (m *kindStatusMemo) isTerminal(kind, status string) bool {
+	if status == "" || kind == "" {
+		return false
+	}
+	key := kindStatusKey{kind: kind, status: status}
+	if v, ok := m.terminal[key]; ok {
+		return v
+	}
+	v, _ := objects.GetGlobalLifecycleLoader().IsTerminalStatusForKind(kind, status)
+	m.terminal[key] = v
+	return v
+}
+
+func (m *kindStatusMemo) isPreliminary(kind, status string) bool {
+	if status == "" || kind == "" {
+		return false
+	}
+	key := kindStatusKey{kind: kind, status: status}
+	if v, ok := m.preliminary[key]; ok {
+		return v
+	}
+	v, _ := objects.GetGlobalLifecycleLoader().IsPreliminaryStatusForKind(kind, status)
+	m.preliminary[key] = v
+	return v
+}
+
+func (m *kindStatusMemo) preliminaryCASIssue(r CheckResult) (Issue, bool) {
+	if r.Status == "" || r.ObjectKind == "" || isStaticConfigKind(r.ObjectKind) {
+		return Issue{}, false
+	}
+	if r.ObjectKind == objects.KindAgentInstruction && strings.EqualFold(strings.TrimSpace(r.Status), objects.ObjectStatusProposed) {
+		return Issue{}, false
+	}
+	if !m.isPreliminary(r.ObjectKind, r.Status) {
+		return Issue{}, false
+	}
+	return Issue{
+		Category: categoryIntegrity,
+		Message:  fmt.Sprintf(preliminaryCASMessage, r.Status),
+		Tier:     1,
+	}, true
+}
+
 // Objects that have not crossed the membrane are not layered — see writeObjectDraftPlaneSummary.
 func writeLayeredSummary(buf *strings.Builder, results []CheckResult, cmd *cobra.Command) {
 	if checkFastModeEnabled(cmd) {
@@ -29,14 +89,12 @@ func writeLayeredSummary(buf *strings.Builder, results []CheckResult, cmd *cobra
 	includeIds, _ := cmd.Flags().GetBool("include-ids")
 	detailsFlag, _ := cmd.Flags().GetBool("details")
 	details := includeIds || detailsFlag
+	statusMemo := newKindStatusMemo()
 
 	for _, r := range results {
 		status := strings.ToLower(r.Status)
 		status = strings.ReplaceAll(status, " ", "_")
-		isTerminal := false
-		if r.Status != "" && r.ObjectKind != "" {
-			isTerminal, _ = objects.GetGlobalLifecycleLoader().IsTerminalStatusForKind(r.ObjectKind, r.Status)
-		}
+		isTerminal := statusMemo.isTerminal(r.ObjectKind, r.Status)
 
 		// Treat "error" or "failed" status as a lifecycle blocker issue
 		if status == "error" || status == "failed" {
@@ -62,7 +120,7 @@ func writeLayeredSummary(buf *strings.Builder, results []CheckResult, cmd *cobra
 			} else if isTerminal {
 				completeObjects = append(completeObjects, r)
 			} else {
-				if issue, isPreliminary := preliminaryCASIssue(r); isPreliminary {
+				if issue, isPreliminary := statusMemo.preliminaryCASIssue(r); isPreliminary {
 					r.Issues = append(r.Issues, issue)
 					layer0Issues = append(layer0Issues, r)
 				} else {
@@ -86,7 +144,7 @@ func writeLayeredSummary(buf *strings.Builder, results []CheckResult, cmd *cobra
 				// status∈{active,in_progress,planned}: identified/exploring/complete (and empty
 				// status from incomplete metadata) still need fixes. A preliminary status inside
 				// CAS means the membrane crossing was illegitimate, so it belongs to Layer 0.
-				if issue, isPreliminary := preliminaryCASIssue(r); isPreliminary {
+				if issue, isPreliminary := statusMemo.preliminaryCASIssue(r); isPreliminary {
 					r.Issues = append(r.Issues, issue)
 					layer0Issues = append(layer0Issues, r)
 				} else {
@@ -478,12 +536,10 @@ func formatColumnHeader(s string) string {
 
 func filterResultsByLayer(results []CheckResult, layer int) []CheckResult {
 	var filtered []CheckResult
+	statusMemo := newKindStatusMemo()
 	for _, r := range results {
 		status := strings.ToLower(r.Status)
-		isTerminal := false
-		if r.Status != "" && r.ObjectKind != "" {
-			isTerminal, _ = objects.GetGlobalLifecycleLoader().IsTerminalStatusForKind(r.ObjectKind, r.Status)
-		}
+		isTerminal := statusMemo.isTerminal(r.ObjectKind, r.Status)
 		hasIssues := len(r.Issues) > 0 || status == "error" || status == "failed"
 
 		// Identify CAS/Integrity layer 0 issue
@@ -497,10 +553,7 @@ func filterResultsByLayer(results []CheckResult, layer int) []CheckResult {
 			}
 		}
 
-		isPreliminary := false
-		if r.Status != "" && r.ObjectKind != "" {
-			isPreliminary, _ = objects.GetGlobalLifecycleLoader().IsPreliminaryStatusForKind(r.ObjectKind, r.Status)
-		}
+		isPreliminary := statusMemo.isPreliminary(r.ObjectKind, r.Status)
 
 		switch layer {
 		case 0:

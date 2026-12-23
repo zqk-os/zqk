@@ -3,7 +3,6 @@ package system
 import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -19,7 +18,7 @@ type PrepareOnboardingResult struct {
 // NewPrepareOnboardingCmd creates the prepare-onboarding command (BLI-806).
 // Ensures the onboarding roadmap seed scheduler job exists; optionally ensures maintenance bundle via --with-maintenance.
 func NewPrepareOnboardingCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemPrepareOnboardingCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("prepare-onboarding").WithShort("Prepare project for agent onboarding (roadmap seed job, optional maintenance)").Build(), &cobra.Command{
 		Use:   "prepare-onboarding",
 		Short: "Prepare project for agent onboarding (roadmap seed job, optional maintenance)",
 		Long: `Ensure the onboarding roadmap seed scheduler job exists so that when the scheduler runs,

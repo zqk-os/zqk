@@ -7,12 +7,11 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 )
 
 func NewAgentLockdownCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemAgentLockdownCommandBuilder(), &cobra.Command{Use: "agent-lockdown"})
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("agent-lockdown").WithShort("Lock or unlock agent configuration directories").Build(), &cobra.Command{Use: "agent-lockdown"})
 	cmd.Flags().Bool("unlock", false, "Unlock agent directories")
 	cli.BindAsyncProgress(cmd, func(c *cobra.Command, args []string) error {
 		unlock, err := c.Flags().GetBool("unlock")

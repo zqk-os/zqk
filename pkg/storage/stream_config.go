@@ -113,16 +113,21 @@ func loadHighVolumeKindMapsFrom(configPath string) (stream map[string]bool, all 
 	return stream, all
 }
 
-func memoizedHighVolumeKindMaps(path string) hvKindMaps {
+func loadMemoizedHighVolumeKindMapsReadOnly(path string) hvKindMaps {
 	cached, _ := hvKindMemo.Load(path, stampmemo.Of(path), func() (hvKindMaps, error) {
 		stream, all := loadHighVolumeKindMapsFrom(path)
 		return hvKindMaps{stream: stream, all: all}, nil
 	})
+	return cached
+}
+
+func memoizedHighVolumeKindMaps(path string) hvKindMaps {
+	cached := loadMemoizedHighVolumeKindMapsReadOnly(path)
 	return hvKindMaps{stream: maps.Clone(cached.stream), all: maps.Clone(cached.all)}
 }
 
 func loadMemoizedHighVolumeKindMaps() hvKindMaps {
-	return memoizedHighVolumeKindMaps(findHighVolumeKindsConfig())
+	return loadMemoizedHighVolumeKindMapsReadOnly(findHighVolumeKindsConfig())
 }
 
 func getStreamStorageEnabledKinds() map[string]bool {
@@ -131,6 +136,39 @@ func getStreamStorageEnabledKinds() map[string]bool {
 
 func getHighVolumeKinds() map[string]bool {
 	return loadMemoizedHighVolumeKindMaps().all
+}
+
+// StreamStorageEnabledForKindInProject checks stream storage enablement using projectRoot
+// directly when available, avoiding per-call os.Getwd syscalls on hot read/list paths.
+func StreamStorageEnabledForKindInProject(projectRoot, kind string) bool {
+	if projectRoot == emptyValue {
+		return StreamStorageEnabledForKind(kind)
+	}
+	cfgPath := filepath.Join(projectRoot, highVolumeKindsConfigRelPath())
+	if !loadMemoizedHighVolumeKindMapsReadOnly(cfgPath).stream[kind] {
+		return false
+	}
+	return streamStorageEnabledByEnvOrConfig()
+}
+
+func streamStorageEnabledByEnvOrConfig() bool {
+	if v, ok := os.LookupEnv(zqkenv.StreamStorageEnabled().Name()); ok {
+		v = strings.TrimSpace(v)
+		if b, err := strconv.ParseBool(v); err == nil {
+			return b
+		}
+		if v == "0" {
+			return false
+		}
+		if v == "1" {
+			return true
+		}
+	}
+	v := config.Get().System.StreamStorageEnabled
+	if v == nil {
+		return true
+	}
+	return *v
 }
 
 // findHighVolumeKindsConfig walks up from cwd looking for the project root and returns
@@ -184,23 +222,7 @@ func StreamStorageEnabledForKind(kind string) bool {
 	if !getStreamStorageEnabledKinds()[kind] {
 		return false
 	}
-	if v, ok := os.LookupEnv(zqkenv.StreamStorageEnabled().Name()); ok {
-		v = strings.TrimSpace(v)
-		if b, err := strconv.ParseBool(v); err == nil {
-			return b
-		}
-		if v == "0" {
-			return false
-		}
-		if v == "1" {
-			return true
-		}
-	}
-	v := config.Get().System.StreamStorageEnabled
-	if v == nil {
-		return true
-	}
-	return *v
+	return streamStorageEnabledByEnvOrConfig()
 }
 
 // IsHighVolumeKindForCache returns true for kinds that participate in the high-volume event cache

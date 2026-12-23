@@ -21,13 +21,12 @@ import (
 )
 
 const (
-	// builderPurityMaxNonGeneratedFiles caps the post-relocation non-generated non-test file count
-	// in pkg/cli/bldr_cli_cmd_v1 so no new hand-written builders or logic files can slip in.
-	builderPurityMaxNonGeneratedFiles = 208
-	// builderPurityMaxStandardNonGenLines caps lines for standard hand-written builder stubs.
+	// builderPurityMaxNonGeneratedFiles caps the cumulative post-Wave-3B non-generated non-test
+	// file count in pkg/cli/bldr_cli_cmd_v1 (208 -> 206 W2 -> 174 W3A -> 105 W3B after retiring
+	// all 69 non-generated system_* builders).
+	builderPurityMaxNonGeneratedFiles = 105
+	// builderPurityMaxStandardNonGenLines caps lines for all hand-written builder stubs (zero monolith exemptions).
 	builderPurityMaxStandardNonGenLines = 80
-	// builderPurityMaxSchedulerMonolithLines freezes scheduler_builders.go against growth before Wave 2.
-	builderPurityMaxSchedulerMonolithLines = 756
 	// builderPurityMaxWireAdapterLines caps the thin generated-RunE delegation adapter.
 	builderPurityMaxWireAdapterLines = 15
 )
@@ -62,9 +61,10 @@ var forbiddenBuilderIOSelectors = map[string]map[string]bool{
 }
 
 type builderPurityReport struct {
-	GeneratedCount    int
-	NonGeneratedCount int
-	Violations        []string
+	GeneratedCount          int
+	NonGeneratedCount       int
+	NonGeneratedSystemCount int
+	Violations              []string
 }
 
 func isGeneratedGoSource(src []byte) bool {
@@ -104,6 +104,9 @@ func auditBuilderPackagePurity(dir string, maxNonGen int) (*builderPurityReport,
 		}
 
 		report.NonGeneratedCount++
+		if strings.HasPrefix(name, "system_") {
+			report.NonGeneratedSystemCount++
+		}
 		fileViolations, parseErr := inspectNonGeneratedBuilderFile(fset, fullPath, name, src)
 		if parseErr != nil {
 			return nil, parseErr
@@ -127,6 +130,12 @@ func inspectNonGeneratedBuilderFile(fset *token.FileSet, fullPath, name string, 
 	if strings.HasSuffix(name, "_logic.go") {
 		violations = append(violations, fmt.Sprintf("%s: hand-written *_logic.go files are forbidden in bldr_cli_cmd_v1", name))
 	}
+	if strings.HasPrefix(name, "object_") {
+		violations = append(violations, fmt.Sprintf("%s: non-generated object_* command builder is forbidden (must be generated from .zqk/cli/specs/object/)", name))
+	}
+	if strings.HasPrefix(name, "system_") {
+		violations = append(violations, fmt.Sprintf("%s: hand-written system_* files are forbidden in bldr_cli_cmd_v1 (must be spec-generated from .zqk/cli/specs/system/)", name))
+	}
 
 	lineCount := bytes.Count(src, []byte{'\n'})
 	if len(src) > 0 && src[len(src)-1] != '\n' {
@@ -149,8 +158,6 @@ func inspectNonGeneratedBuilderFile(fset *token.FileSet, fullPath, name string, 
 
 func maxAllowedNonGeneratedLines(name string) int {
 	switch name {
-	case "scheduler_builders.go":
-		return builderPurityMaxSchedulerMonolithLines
 	case "rules_generate_wire.go":
 		return builderPurityMaxWireAdapterLines
 	default:
@@ -238,9 +245,38 @@ func TestBuilderPurity_StaticFloor(t *testing.T) {
 	report, err := auditBuilderPackagePurity(dir, builderPurityMaxNonGeneratedFiles)
 	require.NoError(t, err)
 
-	assert.Greater(t, report.GeneratedCount, 700, "expected generated builders to dominate bldr_cli_cmd_v1")
+	assert.GreaterOrEqual(t, report.GeneratedCount, 782, "expected spec-generated builders to dominate bldr_cli_cmd_v1")
 	assert.LessOrEqual(t, report.NonGeneratedCount, builderPurityMaxNonGeneratedFiles)
+	assert.Zero(t, report.NonGeneratedSystemCount, "expected 0 non-generated system_* files in pkg/cli/bldr_cli_cmd_v1")
 	assert.Empty(t, report.Violations, "pkg/cli/bldr_cli_cmd_v1 purity violations:\n%s", strings.Join(report.Violations, "\n"))
+
+	t.Run("zero non-generated object_* command builders remain", func(t *testing.T) {
+		t.Parallel()
+		entries, readErr := fileutil.ReadDir(dir)
+		require.NoError(t, readErr)
+
+		var nonGenObject []string
+		genObjectCount := 0
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			if !strings.HasPrefix(name, "object_") || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			src, readFileErr := fileutil.ReadFile(filepath.Join(dir, name))
+			require.NoError(t, readFileErr)
+			if isGeneratedGoSource(src) {
+				genObjectCount++
+			} else {
+				nonGenObject = append(nonGenObject, name)
+			}
+		}
+
+		assert.GreaterOrEqual(t, genObjectCount, 61, "expected all object_* builders and constants to be spec-generated")
+		assert.Empty(t, nonGenObject, "non-generated object_* builders must not exist in bldr_cli_cmd_v1: %v", nonGenObject)
+	})
 }
 
 func TestBuilderPurity_OperationalProof(t *testing.T) {
@@ -328,5 +364,47 @@ func RunFoo(cmd *cobra.Command, _ []string) error {
 		require.NoError(t, err)
 		require.NotEmpty(t, report.Violations)
 		assert.Contains(t, strings.Join(report.Violations, "\n"), "non-generated file count 2 exceeds static-floor cap 1")
+	})
+
+	t.Run("rejects hand-written non-generated system_* builder", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		stub := "package bldr_cli_cmd_v1\n\nfunc NewSystemRogueCommandBuilder() {}\n"
+		require.NoError(t, fileutil.WriteSecureFile(filepath.Join(tmpDir, "system_rogue_command_builder.go"), []byte(stub)))
+
+		report, err := auditBuilderPackagePurity(tmpDir, 5)
+		require.NoError(t, err)
+		assert.Equal(t, 1, report.NonGeneratedSystemCount)
+		require.NotEmpty(t, report.Violations)
+		assert.Contains(t, strings.Join(report.Violations, "\n"), "hand-written system_* files are forbidden in bldr_cli_cmd_v1")
+	})
+
+	t.Run("rejects synthetic non-generated object_* builder", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		stub := "package bldr_cli_cmd_v1\n\nimport \"github.com/spf13/cobra\"\n\nfunc NewObjectSyntheticCommandBuilder() *cobra.Command { return nil }\n"
+		require.NoError(t, fileutil.WriteSecureFile(filepath.Join(tmpDir, "object_synthetic_command_builder.go"), []byte(stub)))
+
+		report, err := auditBuilderPackagePurity(tmpDir, 5)
+		require.NoError(t, err)
+		require.NotEmpty(t, report.Violations)
+		assert.Contains(t, strings.Join(report.Violations, "\n"), "non-generated object_* command builder is forbidden")
+	})
+
+	t.Run("rejects synthetic scheduler_builders.go exceeding standard 80-line cap", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		var sb strings.Builder
+		sb.WriteString("package bldr_cli_cmd_v1\n\nimport \"github.com/spf13/cobra\"\n\n")
+		for i := 0; i < 82; i++ {
+			fmt.Fprintf(&sb, "// filler line %d\n", i)
+		}
+		sb.WriteString("func NewSchedulerSyntheticCommandBuilder() *cobra.Command { return nil }\n")
+		require.NoError(t, fileutil.WriteSecureFile(filepath.Join(tmpDir, "scheduler_builders.go"), []byte(sb.String())))
+
+		report, err := auditBuilderPackagePurity(tmpDir, 5)
+		require.NoError(t, err)
+		require.NotEmpty(t, report.Violations)
+		assert.Contains(t, strings.Join(report.Violations, "\n"), "scheduler_builders.go: line count 87 exceeds budget 80")
 	})
 }
