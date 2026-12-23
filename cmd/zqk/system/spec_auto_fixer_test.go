@@ -528,8 +528,8 @@ func findRepoRootFromCwd(t *testing.T) string {
 func TestFixInstanceValidationIssue_EventTypeCounts_Missing_FromRealObject(t *testing.T) {
 	repoRoot := findRepoRootFromCwd(t)
 	filePath := filepath.Join(datacell.CellCASPrimaryDir(repoRoot, "metrics"), "2a92d5129af0cf2d81d2a01ba4193bd1d57bbbadf6d2e5711b9990368fee4645.yaml")
-	if _, err := fileutil.Stat(filePath); err != nil {
-		t.Skipf("fixture object not in tree (content-addressed path may change): %v", err)
+	if !fileutil.Exists(filePath) {
+		t.Skipf("fixture object not in tree (content-addressed path may change): %s", filePath)
 	}
 
 	yamlParser := parser.NewYAMLParser()
@@ -575,6 +575,9 @@ func TestFixInstanceValidationIssue_EventTypeCounts_StorageReadValueType(t *test
 	repoRoot := findRepoRootFromCwd(t)
 	objID := "CJA-1772698500155213000"
 	filePath := filepath.Join(datacell.CellCASPrimaryDir(repoRoot, "metrics"), "2a92d5129af0cf2d81d2a01ba4193bd1d57bbbadf6d2e5711b9990368fee4645.yaml")
+	if !fileutil.Exists(filePath) {
+		t.Skipf("fixture object not in tree (content-addressed path may change): %s", filePath)
+	}
 
 	// Force file backend so this test is stable and doesn't rely on external graph services.
 	t.Setenv(zqkenv.RawGraphEnabled().Name(), "false")
@@ -592,9 +595,7 @@ func TestFixInstanceValidationIssue_EventTypeCounts_StorageReadValueType(t *test
 	secCtx := pkgctx.NewSystemSecurityContext()
 	props, err := sp.Read(stdctx, secCtx, objID)
 	if err != nil {
-		// If storage resolution fails in test env, we can't validate the discrepancy.
-		// Avoid turning CI red due to infrastructure/setup variance.
-		t.Skipf("storage.Read failed for %s: %v", objID, err)
+		t.Fatalf("storage.Read failed for %s: %v", objID, err)
 	}
 
 	t.Logf("storage read currentValue %s type=%T value=%#v", objects.FieldKeyEventTypeCounts, props[objects.FieldKeyEventTypeCounts], props[objects.FieldKeyEventTypeCounts])

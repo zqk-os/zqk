@@ -77,9 +77,10 @@ func TestSwarmRunCommand_RemotePackageHint(t *testing.T) {
 }
 
 func TestSwarmRunCommand_CachedRemoteSwarm(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	home, err := fileutil.UserHomeDir()
 	if err != nil {
-		t.Skip("skipping test due to home dir error")
+		t.Fatalf("failed to resolve home dir: %v", err)
 	}
 	cacheTarget := filepath.Join(home, paths.ProjectDataDir, "swarms", "cache", "test-org", "cached-swarm")
 	if err := fileutil.MkdirAll(cacheTarget, paths.DirPerm755); err != nil {

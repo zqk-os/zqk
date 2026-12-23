@@ -7,7 +7,6 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/testkit"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // getMapKeys returns all keys from a map (for debugging)
@@ -50,17 +49,16 @@ func TestInteractiveCreationAllKinds(t *testing.T) {
 	initCtx := pkgctx.NewCliInitializationContext(func(string) string { return testRoot }, testRoot)
 	server.SetCliInitializationContext(initCtx)
 
-	// Get project root (for loading scenarios)
-	cwd, _ := fileutil.Getwd()
-	projectRoot := filepath.Join(cwd, "..", "..", "..")
-
-	// Load test scenario
-	scenarioPath := filepath.Join(projectRoot, "test-scenarios", "interactive", "all-kinds.yaml")
-	if _, err := fileutil.Stat(scenarioPath); fileutil.IsNotExist(err) {
-		t.Skipf("Test scenario not found: %s", scenarioPath)
+	// Materialize the all-kinds scenario fixture in an isolated temp directory
+	scenarioDir := t.TempDir()
+	scenarioPath := filepath.Join(scenarioDir, "all-kinds.yaml")
+	allKindsScenario := buildAllKindsScenario()
+	allKindsScenario.ResponseProcessor = "elicitation_to_success"
+	if err := NewScenarioWriter().WriteToFile(allKindsScenario, scenarioPath); err != nil {
+		t.Fatalf("Failed to write test scenario fixture: %v", err)
 	}
 
-	loader := NewScenarioLoader(filepath.Dir(scenarioPath))
+	loader := NewScenarioLoader(scenarioDir)
 	scenario, err := loader.LoadScenario(scenarioPath)
 	if err != nil {
 		t.Fatalf("Failed to load test scenario: %v", err)
@@ -114,10 +112,6 @@ func TestInteractiveCreationFromFile(t *testing.T) {
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{Kind: "mcp.testing.interactive_from_file"})
 	testRoot := proj.Root
 
-	// Get project root
-	cwd, _ := fileutil.Getwd()
-	projectRoot := filepath.Join(cwd, "..", "..", "..")
-
 	// Create MCP server
 	server := mcp.NewServer()
 
@@ -136,17 +130,31 @@ func TestInteractiveCreationFromFile(t *testing.T) {
 	// Create executor
 	executor := NewScenarioExecutor(server)
 
-	// Load scenario from examples
-	scenarioPath := filepath.Join(projectRoot, "test-scenarios", "examples", "interactive-creation.yaml")
-	if _, err := fileutil.Stat(scenarioPath); fileutil.IsNotExist(err) {
-		t.Skipf("Test scenario not found: %s", scenarioPath)
+	// Materialize a single-kind interactive creation scenario fixture in temp storage
+	scenarioDir := t.TempDir()
+	scenarioPath := filepath.Join(scenarioDir, "interactive-creation.yaml")
+	singleScenario := NewScenarioBuilder().
+		Name("Interactive Creation - Single Kind").
+		Description("Test creating a backlog_item using interactive creation tool").
+		ResponseProcessor("elicitation_to_success").
+		AddTestStep(
+			NewStepBuilder().
+				Name("Create backlog_item - verify tool works").
+				Tool(mcp.GetToolName("create_object_interactive")).
+				Arg("kind", "backlog_item").
+				Expected(ExpectSuccess()).
+				Build(),
+		).
+		Build()
+	if err := NewScenarioWriter().WriteToFile(singleScenario, scenarioPath); err != nil {
+		t.Fatalf("Failed to write test scenario fixture: %v", err)
 	}
 
 	// Create initialization context
 	initCtx := pkgctx.NewCliInitializationContext(func(string) string { return testRoot }, testRoot)
 	server.SetCliInitializationContext(initCtx)
 
-	loader := NewScenarioLoader(filepath.Dir(scenarioPath))
+	loader := NewScenarioLoader(scenarioDir)
 	scenario, err := loader.LoadScenario(scenarioPath)
 	if err != nil {
 		t.Fatalf("Failed to load test scenario: %v", err)

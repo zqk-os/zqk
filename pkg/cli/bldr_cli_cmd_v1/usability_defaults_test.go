@@ -53,7 +53,7 @@ func TestStorageError_NoRawStreamTokenLeak(t *testing.T) {
 func TestDocumentation_OperatorSwarmLinkResolves(t *testing.T) {
 	content, err := fileutil.ReadFile(filepath.Join("..", "..", "..", "docs", "quality", "codebase_evaluation", "OPERATOR.md"))
 	if err != nil {
-		t.Skipf("skipping doc link test if not running from repo tree: %v", err)
+		t.Fatalf("failed to read OPERATOR.md from repo tree: %v", err)
 	}
 	text := string(content)
 	if strings.Contains(text, "](../../packs/code-eval/swarm.yaml)") {

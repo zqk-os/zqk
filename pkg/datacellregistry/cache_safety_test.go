@@ -2,6 +2,7 @@ package datacellregistry
 
 import (
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -14,8 +15,11 @@ func TestDescriptorCache_SymlinkDedupeAndAbsoluteRoot(t *testing.T) {
 		t.Fatalf("MkdirAll: %v", err)
 	}
 	linkRoot := filepath.Join(base, "link-project")
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires elevated privileges on Windows")
+	}
 	if err := fileutil.Symlink(realRoot, linkRoot); err != nil {
-		t.Skipf("symlink unavailable: %v", err)
+		t.Fatalf("symlink creation failed: %v", err)
 	}
 	t.Cleanup(func() {
 		InvalidateDescriptorReadModelCache(realRoot)

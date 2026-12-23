@@ -34,14 +34,30 @@ func testModuleRoot(t *testing.T) string {
 func TestRun_auditable_dryRun_softFinalize(t *testing.T) {
 	t.Parallel()
 	root := testModuleRoot(t)
-	specPath := filepath.Join(root, paths.ProjectDataDir, paths.SpecsSubdir, "objects", "auditable.yaml")
-	if _, err := fileutil.Stat(specPath); err != nil {
-		t.Skipf("spec file required at %s: skipping in environment without .zqk specs", specPath)
+	srcSpecPath := filepath.Join(root, paths.ProjectDataDir, paths.SpecsSubdir, "objects", "kernel", "auditable.yaml")
+	specBytes, err := fileutil.ReadFile(srcSpecPath)
+	if err != nil {
+		t.Fatalf("required spec file missing at %s: %v", srcSpecPath, err)
+	}
+	tmpRoot := t.TempDir()
+	dstSpecPath := filepath.Join(tmpRoot, paths.ProcessInternalObjectSpecsDir, "auditable.yaml")
+	if err := fileutil.MkdirAll(filepath.Dir(dstSpecPath), paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir temp specs dir: %v", err)
+	}
+	if err := fileutil.WriteSecureFile(dstSpecPath, specBytes); err != nil {
+		t.Fatalf("write temp auditable spec: %v", err)
+	}
+	baseSpecSrc := filepath.Join(root, paths.ProjectDataDir, paths.SpecsSubdir, "objects", "kernel", "base_object.yaml")
+	if baseBytes, readErr := fileutil.ReadFile(baseSpecSrc); readErr == nil {
+		baseDst := filepath.Join(tmpRoot, paths.ProcessInternalObjectSpecsDir, "base_object.yaml")
+		if err := fileutil.WriteSecureFile(baseDst, baseBytes); err != nil {
+			t.Fatalf("write temp base_object spec: %v", err)
+		}
 	}
 	logger := logging.NewLogger(io.Discard, logging.InfoLevel, logging.NewTextFormatter(pkgctx.NewSystemContext()))
 	pctx := &pipeline.Context{Ctx: pkgctx.NewSystemContext(), Outcome: make(map[string]any)}
 	st, err := Run(pctx, logger, Options{
-		ProjectRoot:            root,
+		ProjectRoot:            tmpRoot,
 		Ontology:               "auditable",
 		DryRun:                 true,
 		SkipFinalizeValidation: true,

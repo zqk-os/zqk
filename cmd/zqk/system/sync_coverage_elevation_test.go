@@ -112,7 +112,7 @@ func TestSyncHelpers_HandlePriorityPlanError(t *testing.T) {
 func setupTestGitRepo(t *testing.T) string {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
+		t.Fatalf("git not installed: %v", err)
 	}
 
 	tmpDir := t.TempDir()

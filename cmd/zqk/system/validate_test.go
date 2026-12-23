@@ -15,7 +15,10 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/testkit"
+	"github.com/zqk-os/zqk/pkg/validation"
 )
 
 type sysStorageCtx = pkgctx.StorageContext
@@ -95,40 +98,43 @@ func TestValidate_NegativeBoundary_NotZQKProject(t *testing.T) {
 }
 
 func TestValidate_OperationalProof_AgainstRepoObjects(t *testing.T) {
-	repoRoot := systemFindProjectRoot()
-	if repoRoot == "" {
-		t.Skip("repo root not found")
-	}
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "cmd.zqk.system.validate_operational_proof",
+		SeedSchemaPlane: true,
+	})
+	repoRoot := proj.Root
 
 	factory, err := storage.NewStorageFactory(context.Background(), repoRoot)
-	if err != nil {
-		t.Skipf("cannot init storage factory: %v", err)
-	}
+	require.NoError(t, err, "init storage factory")
 	store := factory.GetStorage()
-	if store == nil {
-		t.Skip("storage provider is nil")
-	}
-	defer func() { _ = store.Shutdown(context.Background()) }()
+	require.NotNil(t, store, "storage provider")
+	testkit.RegisterStorageTestCleanup(t, repoRoot, store)
 
+	ctx := pkgctx.NewSystemContext()
 	secCtx := pkgctx.NewSystemSecurityContext()
-	sCtx := &pkgctx.StorageContext{}
-	res, err := store.List(context.Background(), secCtx, sCtx, storage.ListFilter{Limit: 5})
-	if err != nil || res == nil || len(res.Objects) == 0 {
-		t.Skip("no objects in storage to validate")
+	targetID := "POL-VALIDATE-001"
+	targetKind := objects.KindPolicy
+	seedObj := map[string]any{
+		objects.FieldKeyID:            targetID,
+		objects.FieldKeyKind:          targetKind,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		objects.FieldKeyStatus:        objects.ObjectStatusActive,
+		objects.FieldKeyTitle:         "Validate Operational Proof Policy",
+		objects.FieldKeyPolicyType:    "requirement",
+		objects.FieldKeyCategory:      "code_quality",
+		objects.FieldKeyBody:          "Policy body for validate operational proof.",
+		objects.FieldKeyDescription:   "Policy description for validate operational proof.",
+		"enforcement_level":           "required",
+		objects.FieldKeyCreatedAt:     "2026-01-01T00:00:00Z",
+		objects.FieldKeyCreatedBy:     pkgctx.SystemAccountID,
+		objects.FieldKeyUpdatedAt:     "2026-01-02T00:00:00Z",
+		objects.FieldKeyUpdatedBy:     pkgctx.SystemAccountID,
+		objects.FieldKeyOriginProject: validation.DefaultOriginProject,
+		objects.FieldKeyOriginSystem:  validation.DefaultOriginSystem,
+		objects.FieldKeyNamespaceID:   paths.KernelNamespaceID,
 	}
-
-	var targetID string
-	var targetKind string
-	for _, obj := range res.Objects {
-		if id, ok := obj[objects.FieldKeyID].(string); ok && id != "" {
-			targetID = id
-			targetKind, _ = obj[objects.FieldKeyKind].(string)
-			break
-		}
-	}
-	if targetID == "" {
-		t.Skip("no valid object ID found in storage")
-	}
+	storage.CreateCASVisible(t, store, ctx, secCtx, seedObj, objects.ObjectStatusActive)
+	storage.FlushAllOrFail(t, repoRoot)
 
 	// 1. Single existing object
 	outSingle, errSingle := executeValidateCmd(repoRoot, targetID)
