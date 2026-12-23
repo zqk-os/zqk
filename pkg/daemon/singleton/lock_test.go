@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -346,7 +348,7 @@ func TestDaemonLock_ConcurrentAcquireRelease_NoSplitInodeTwoOwners(t *testing.T)
 				if err != nil {
 					var already *ErrDaemonAlreadyRunning
 					if errors.As(err, &already) {
-						time.Sleep(50 * time.Microsecond)
+						runtime.Gosched()
 						continue
 					}
 					errCh <- fmt.Errorf("worker %d iter %d unexpected error: %w", workerID, i, err)
@@ -368,7 +370,7 @@ func TestDaemonLock_ConcurrentAcquireRelease_NoSplitInodeTwoOwners(t *testing.T)
 					return
 				}
 
-				time.Sleep(150 * time.Microsecond)
+				runtime.Gosched()
 
 				if cur := activeHolders.Add(-1); cur != 0 {
 					_ = lock.Release()
@@ -470,13 +472,9 @@ func TestDaemonLock_ConcurrentForeignReplace_NoSplitInode(t *testing.T) {
 	}
 
 	close(start)
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if winners.Load() >= 1 && winners.Load()+rejections.Load() == contenders {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	require.Eventually(t, func() bool {
+		return winners.Load() >= 1 && winners.Load()+rejections.Load() == contenders
+	}, 2*time.Second, 5*time.Millisecond, "expected all foreign lock contenders to settle")
 	close(releaseWinners)
 	wg.Wait()
 	close(errCh)

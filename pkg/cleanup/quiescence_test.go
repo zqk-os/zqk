@@ -133,14 +133,9 @@ func TestIsProcessGroupDead_LiveAndDrained(t *testing.T) {
 	waitErr := cmd.Wait()
 	require.Error(t, waitErr)
 
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if IsProcessGroupDead(pgid) {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	require.True(t, IsProcessGroupDead(pgid), msgDrainedPgidMustPassGate1)
+	require.Eventually(t, func() bool {
+		return IsProcessGroupDead(pgid)
+	}, 3*time.Second, 20*time.Millisecond, msgDrainedPgidMustPassGate1)
 }
 
 func TestHasOpenAgentFDs_MissingRoot(t *testing.T) {
@@ -201,12 +196,24 @@ func TestWaitPathQuiescent_ByteDelta(t *testing.T) {
 	root := t.TempDir()
 	path := writeAgedWAL(t, root, walDeltaPayloadV1, 10*time.Second)
 
+	snap1Done := make(chan struct{})
+	var snap1Once sync.Once
+	prevHook := afterQuiescenceSnapshot1Fn
+	afterQuiescenceSnapshot1Fn = func() {
+		snap1Once.Do(func() { close(snap1Done) })
+	}
+	t.Cleanup(func() { afterQuiescenceSnapshot1Fn = prevHook })
+
 	done := make(chan struct{})
 	goroutinelabels.NewGoroutine(byteDeltaWriterName, byteDeltaWriterPurpose).
 		WithContext(ctx).
 		StartSimple(func() {
 			defer close(done)
-			time.Sleep(QuiescenceByteDeltaInterval / 4)
+			select {
+			case <-snap1Done:
+			case <-ctx.Done():
+				return
+			}
 			require.NoError(t, fileutil.WriteSecureFile(path, []byte(walDeltaPayloadGrown)))
 			agePath(t, path, 10*time.Second)
 			agePath(t, root, 10*time.Second)
@@ -306,20 +313,10 @@ func TestHasOpenAgentFDs_LiveAgentHoldsFDUnderRoot(t *testing.T) {
 	cmd := managedcmd.ManagedCommand(t, ctx, holderPath, heldPath)
 	require.NoError(t, cmd.Start())
 
-	deadline := time.Now().Add(5 * time.Second)
-	var (
-		busy bool
-		err  error
-	)
-	for time.Now().Before(deadline) {
-		busy, err = HasOpenAgentFDs(ctx, root)
-		require.NoError(t, err)
-		if busy {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	require.True(t, busy, msgLiveAgentFDMustReportBusy)
+	require.Eventually(t, func() bool {
+		busy, err := HasOpenAgentFDs(ctx, root)
+		return err == nil && busy
+	}, 5*time.Second, 50*time.Millisecond, msgLiveAgentFDMustReportBusy)
 
 	ok, waitErr := WaitPathQuiescent(ctx, root, DefaultQuietWindow)
 	require.NoError(t, waitErr)

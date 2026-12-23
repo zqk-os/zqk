@@ -154,7 +154,9 @@ func TestSyncLoop_ContextCancellationCleanExit(t *testing.T) {
 		errChan <- cmd.ExecuteContext(loopCtx)
 	})
 
-	time.Sleep(300 * time.Millisecond)
+	require.Eventually(t, func() bool {
+		return lifecycle.GlobalJobWakerRegistry.HasSubscribers(taskID)
+	}, 5*time.Second, 10*time.Millisecond, "sync-loop did not register waker before cancellation")
 	cancelLoop()
 
 	select {

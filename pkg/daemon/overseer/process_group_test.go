@@ -23,8 +23,8 @@ func init() {
 		mode := os.Getenv("TEST_OVERSEER_HELPER_MODE")
 		switch mode {
 		case "worker":
-			// Sleep until killed by signal
-			time.Sleep(30 * time.Second)
+			// Block until killed by signal or bounded safety timeout.
+			<-time.After(30 * time.Second)
 			os.Exit(0)
 		case "standalone_daemon":
 			root := os.Getenv("ZQK_PROJECT_ROOT")
@@ -48,7 +48,7 @@ func init() {
 			if err := child.Start(); err != nil {
 				os.Exit(1)
 			}
-			time.Sleep(30 * time.Second)
+			<-time.After(30 * time.Second)
 			os.Exit(0)
 		case "fast_exit":
 			os.Exit(0)

@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -128,17 +129,22 @@ func TestJobWakerRegistry_AwaitJobSuccess(t *testing.T) {
 	defer registry.Close()
 
 	jobID := "JOB-AWAIT-OK"
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
 	goroutinelabels.NewGoroutine("test_waker_dispatch", "dispatch event for await test").StartSimple(func() {
-		time.Sleep(20 * time.Millisecond)
+		for !registry.HasSubscribers(jobID) {
+			if ctx.Err() != nil {
+				return
+			}
+			runtime.Gosched()
+		}
 		registry.Dispatch(&LifecycleEvent{
 			EventType: EventTypeSchedulerCallback,
 			ID:        jobID,
 			ToStatus:  "completed",
 		})
 	})
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
 
 	ev, err := registry.AwaitJob(ctx, jobID)
 	if err != nil {
@@ -250,7 +256,12 @@ func TestJobWakerRegistry_AwaitJobWithWAL(t *testing.T) {
 	defer cancel()
 
 	goroutinelabels.NewGoroutine("test_waker_wal_writer", "write callback event to WAL").StartSimple(func() {
-		time.Sleep(25 * time.Millisecond)
+		for !registry.HasSubscribers(jobID) {
+			if ctx.Err() != nil {
+				return
+			}
+			runtime.Gosched()
+		}
 		ev := &LifecycleEvent{
 			EventType: EventTypeSchedulerCallback,
 			ID:        jobID,
@@ -305,7 +316,12 @@ func TestAwaitJobWithWAL_PackageLevel(t *testing.T) {
 	defer cancel()
 
 	goroutinelabels.NewGoroutine("test_pkg_wal_writer", "write event for package await").StartSimple(func() {
-		time.Sleep(25 * time.Millisecond)
+		for !GetGlobalJobWakerRegistry().HasSubscribers(jobID) {
+			if ctx.Err() != nil {
+				return
+			}
+			runtime.Gosched()
+		}
 		ev := &LifecycleEvent{
 			EventType: EventTypeSchedulerCallback,
 			ID:        jobID,
