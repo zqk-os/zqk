@@ -151,12 +151,12 @@ func generateCommandBuilderCode(spec *CommandSpec, commandName, packageName stri
 		}
 		fmt.Fprintf(&buf, "\thelp := clipkg.DynamicHelpBuilder(%q)\n", short)
 
-		desc := spec.Description
 		if spec.Help != nil && len(spec.Help.Description) > 0 {
-			desc = strings.Join(spec.Help.Description, "\n")
-		}
-		if desc != "" {
-			lines := strings.Split(strings.TrimSpace(desc), "\n")
+			for _, l := range spec.Help.Description {
+				fmt.Fprintf(&buf, "\thelp.WithDescriptionLines(%q)\n", l)
+			}
+		} else if spec.Description != "" {
+			lines := strings.Split(strings.TrimSpace(spec.Description), "\n")
 			for _, l := range lines {
 				fmt.Fprintf(&buf, "\thelp.WithDescriptionLines(%q)\n", l)
 			}
@@ -326,12 +326,12 @@ func generateCRUDCommandBuilderCode(spec *CRUDCommandSpec, commandName, packageN
 		}
 		fmt.Fprintf(&buf, "\thelp := clipkg.DynamicHelpBuilder(%q)\n", short)
 
-		desc := spec.Description
 		if spec.Help != nil && len(spec.Help.Description) > 0 {
-			desc = strings.Join(spec.Help.Description, "\n")
-		}
-		if desc != "" {
-			lines := strings.Split(strings.TrimSpace(desc), "\n")
+			for _, l := range spec.Help.Description {
+				fmt.Fprintf(&buf, "\thelp.WithDescriptionLines(%q)\n", l)
+			}
+		} else if spec.Description != "" {
+			lines := strings.Split(strings.TrimSpace(spec.Description), "\n")
 			for _, l := range lines {
 				fmt.Fprintf(&buf, "\thelp.WithDescriptionLines(%q)\n", l)
 			}

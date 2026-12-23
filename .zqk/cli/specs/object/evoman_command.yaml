@@ -1,0 +1,28 @@
+$schema: "../../schemas/command_spec.schema.json"
+
+name: "evoman"
+short: "Evolution management operations"
+
+help:
+  description:
+    - "View and list evolution_management objects. Create/update/delete via object create/update/delete."
+    - ""
+    - "Available subcommands:"
+    - "  - show: Display an evolution management by ID or the first"
+    - "  - list: List evolution_management objects with optional filters"
+  examples:
+    - comment: "Show first evolution management"
+      command: "%s object evoman show"
+    - comment: "Show by ID"
+      command: "%s object evoman show EVOL-001"
+    - comment: "List all evolution management"
+      command: "%s object evoman list"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true

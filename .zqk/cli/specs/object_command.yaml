@@ -1,0 +1,10 @@
+$schema: "schemas/command_spec.schema.json"
+
+name: "object"
+aliases:
+  - "objects"
+short: "Object operations (CRUD, query, and management)"
+description: |
+  Object operations for managing all object kinds in the system.
+
+common_flags: false

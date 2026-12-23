@@ -1,0 +1,42 @@
+$schema: "../../schemas/command_spec.schema.json"
+
+name: "park <id>[,id...] [id...]"
+short: "Park one or more objects (deferred, roadmap, or archived)"
+
+args:
+  type: "minimum"
+  min: 0
+
+flags:
+  - name: "to"
+    type: "string"
+    default: ""
+    required: true
+    description: "Park target: deferred | roadmap | archived (required)"
+  - name: "ids"
+    type: "string"
+    default: ""
+    description: "Comma-separated list of object IDs (same as positional multi-ID / comma lists)"
+
+help:
+  short: "Park one or more objects along an intentional lifecycle exit"
+  description:
+    - |-
+      Moves objects to deferred, roadmap, or archived when a lifecycle edge exists
+      (including '*' → archived). Archive is the antithesis of the draft plane: the
+      CRIT↔BLI↔REQ cluster (and PRI children when parking a plan) shockwaves together.
+      If any hop is blocked, the whole tree stays on the prior membrane.
+      Use this instead of promote/demote/--override for acknowledged-but-not-now or
+      permanent history exits. Parents (goal/milestone/mission/vision) stay as lineage.
+    - "IDs may be positional args, comma-separated (ID1,ID2), and/or --ids."
+  examples:
+    - comment: "Defer an exploring idea"
+      command: "%s object park BLI-… --to deferred"
+    - comment: "Horizon-park validated work"
+      command: "%s object park BLI-… --to roadmap"
+    - comment: "Archive cluster (history) from any status"
+      command: "%s object park CRIT-… --to archived"
+    - comment: "Park many (comma-separated seeds; one unioned tree)"
+      command: "%s object park BLI-001,BLI-002 --to deferred"
+
+common_flags: true
