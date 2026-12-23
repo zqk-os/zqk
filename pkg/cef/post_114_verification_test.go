@@ -8,14 +8,35 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+func post114FixturePaths() (post114Path, priorPath, inventoryPath string) {
+	qualityDir := filepath.Join("..", "..", "docs", "quality")
+	return filepath.Join(qualityDir, "CEF_V0_2_0_POST_114_SCORECARD.json"),
+		filepath.Join(qualityDir, "CEF_V0_2_0_POST_HARDENING_SCORECARD.json"),
+		filepath.Join(qualityDir, "cef-follow-up-v0.15.md")
+}
+
+func assertFollowUpInventoryRejected(t *testing.T, filename string, lines []string, reason string) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), filename)
+	if err := fileutil.WriteSecureFile(p, []byte(strings.Join(lines, "\n"))); err != nil {
+		t.Fatalf("write fixture %s: %v", filename, err)
+	}
+	raw, err := fileutil.ReadFile(p)
+	if err != nil {
+		t.Fatalf("read fixture %s: %v", filename, err)
+	}
+	if _, err := ParseFollowUpInventory(raw); err == nil {
+		t.Fatalf("expected ParseFollowUpInventory to reject %s", reason)
+	}
+}
+
 // Static Floor: loads the published post-114/114 CEF v0.2.0 scorecard, verifies
 // schema compliance, grade 4 across all 8 core + 3 optional axes, and exact
 // per-axis deltas vs the prior post-hardening scorecard.
 func TestPost114Scorecard_LoadAndSchemaCompliance(t *testing.T) {
 	t.Parallel()
 
-	post114Path := filepath.Join("..", "..", "docs", "quality", "CEF_V0_2_0_POST_114_SCORECARD.json")
-	priorPath := filepath.Join("..", "..", "docs", "quality", "CEF_V0_2_0_POST_HARDENING_SCORECARD.json")
+	post114Path, priorPath, _ := post114FixturePaths()
 
 	sc, err := LoadDiamondScorecardFile(post114Path)
 	if err != nil {
@@ -77,9 +98,7 @@ func TestPost114Scorecard_LoadAndSchemaCompliance(t *testing.T) {
 func TestPost114Inventory_All114AppliedAndZeroDrift(t *testing.T) {
 	t.Parallel()
 
-	post114Path := filepath.Join("..", "..", "docs", "quality", "CEF_V0_2_0_POST_114_SCORECARD.json")
-	priorPath := filepath.Join("..", "..", "docs", "quality", "CEF_V0_2_0_POST_HARDENING_SCORECARD.json")
-	inventoryPath := filepath.Join("..", "..", "docs", "quality", "cef-follow-up-v0.15.md")
+	post114Path, priorPath, inventoryPath := post114FixturePaths()
 
 	if err := ValidatePost114Scorecard(post114Path, priorPath, inventoryPath); err != nil {
 		t.Fatalf("ValidatePost114Scorecard failed: %v", err)
@@ -106,130 +125,123 @@ func TestPost114Inventory_All114AppliedAndZeroDrift(t *testing.T) {
 	}
 }
 
-// Negative Adversarial Boundary: verifies ParseFollowUpInventory and ValidatePost114Scorecard
-// fail closed on Still open rows, tampered summaries, unknown dispositions, and regressed axes.
+// Negative Adversarial Boundary: verifies ParseFollowUpInventory fails closed on
+// Still open rows, tampered summaries, unknown dispositions, and duplicate IDs.
 func TestPost114Inventory_RejectsStillOpenOrTamperedSummary(t *testing.T) {
 	t.Parallel()
 
-	t.Run("rejects_still_open_finding", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		content := strings.Join([]string{
-			"# CEF follow-up inventory",
-			"## Summary",
-			"| Disposition | Count |",
-			"| --- | ---: |",
-			"| Applied | 1 |",
-			"| Still open | 1 |",
-			"| Intentionally deferred | 0 |",
-			"| Total | 2 |",
-			"## Inventory",
-			"| ID | Recommendation | Disposition | Evidence |",
-			"| --- | --- | --- | --- |",
-			"| F-ARCH-001 | Clean up | Applied | Done |",
-			"| F-TST-008 | Remove skips | Still open | Pending |",
-		}, "\n")
-		p := filepath.Join(dir, "open.md")
-		if err := fileutil.WriteSecureFile(p, []byte(content)); err != nil {
-			t.Fatalf("write fixture: %v", err)
-		}
-		raw, err := fileutil.ReadFile(p)
-		if err != nil {
-			t.Fatalf("read fixture: %v", err)
-		}
-		if _, err := ParseFollowUpInventory(raw); err == nil {
-			t.Fatal("expected ParseFollowUpInventory to reject Still open row")
-		}
-	})
-
-	t.Run("rejects_tampered_summary_counts", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		content := strings.Join([]string{
-			"# CEF follow-up inventory",
-			"## Summary",
-			"| Disposition | Count |",
-			"| --- | ---: |",
-			"| Applied | 114 |",
-			"| Still open | 0 |",
-			"| Intentionally deferred | 0 |",
-			"| Total | 114 |",
-			"## Inventory",
-			"| ID | Recommendation | Disposition | Evidence |",
-			"| --- | --- | --- | --- |",
-			"| F-ARCH-001 | Clean up | Applied | Done |",
-		}, "\n")
-		p := filepath.Join(dir, "tampered.md")
-		if err := fileutil.WriteSecureFile(p, []byte(content)); err != nil {
-			t.Fatalf("write fixture: %v", err)
-		}
-		raw, err := fileutil.ReadFile(p)
-		if err != nil {
-			t.Fatalf("read fixture: %v", err)
-		}
-		if _, err := ParseFollowUpInventory(raw); err == nil {
-			t.Fatal("expected ParseFollowUpInventory to reject mismatched summary")
-		}
-	})
-
-	t.Run("rejects_unknown_disposition_and_duplicate_id", func(t *testing.T) {
-		t.Parallel()
-		unknown := strings.Join([]string{
-			"## Summary",
-			"| Applied | 1 |",
-			"| Still open | 0 |",
-			"| Intentionally deferred | 0 |",
-			"| Total | 1 |",
-			"## Inventory",
-			"| F-SEC-001 | Auth | Waived | None |",
-		}, "\n")
-		if _, err := ParseFollowUpInventory([]byte(unknown)); err == nil {
-			t.Fatal("expected unknown disposition error")
-		}
-
-		dup := strings.Join([]string{
-			"## Summary",
-			"| Applied | 2 |",
-			"| Still open | 0 |",
-			"| Intentionally deferred | 0 |",
-			"| Total | 2 |",
-			"## Inventory",
-			"| F-SEC-001 | Auth | Applied | Done |",
-			"| F-SEC-001 | Auth | Applied | Done |",
-		}, "\n")
-		if _, err := ParseFollowUpInventory([]byte(dup)); err == nil {
-			t.Fatal("expected duplicate finding ID error")
-		}
-	})
-
-	t.Run("rejects_regressed_axis_or_sub4_envelope", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		priorPath := filepath.Join("..", "..", "docs", "quality", "CEF_V0_2_0_POST_HARDENING_SCORECARD.json")
-		inventoryPath := filepath.Join("..", "..", "docs", "quality", "cef-follow-up-v0.15.md")
-
-		regressed := &DiamondScorecard{
-			CEFVersion: CEFVersion020,
-			AssessedAt: "2026-12-23T16:00:00Z",
-			Axes: map[string]AxisGrade{
-				"RDB": {Grade: 4, Confidence: 0.9, Drivers: []string{"F-ARCH-005"}},
-				"MNT": {Grade: 4, Confidence: 0.9, Drivers: []string{"F-ARCH-001"}},
-				"TST": {Grade: 4, Confidence: 0.9, Drivers: []string{"F-TST-008"}},
-				"REL": {Grade: 4, Confidence: 0.9, Drivers: []string{"F-CONC-003"}},
-				"OBS": {Grade: 4, Confidence: 0.9, Drivers: []string{"F-OBS-003"}},
-				"RCV": {Grade: 4, Confidence: 0.9, Drivers: []string{"F-REL-007"}},
-				"SEC": {Grade: 3, Confidence: 0.9, Drivers: []string{"F-SEC-002"}}, // regressed from 4 -> 3
-				"ROB": {Grade: 4, Confidence: 0.9, Drivers: []string{"F-CQ-003"}},
+	cases := []struct {
+		name     string
+		filename string
+		reason   string
+		lines    []string
+	}{
+		{
+			name:     "rejects_still_open_finding",
+			filename: "open.md",
+			reason:   "Still open row",
+			lines: []string{
+				"# CEF follow-up inventory",
+				"## Summary",
+				"| Disposition | Count |",
+				"| --- | ---: |",
+				"| Applied | 1 |",
+				"| Still open | 1 |",
+				"| Intentionally deferred | 0 |",
+				"| Total | 2 |",
+				"## Inventory",
+				"| ID | Recommendation | Disposition | Evidence |",
+				"| --- | --- | --- | --- |",
+				"| F-ARCH-001 | Clean up | Applied | Done |",
+				"| F-TST-008 | Remove skips | Still open | Pending |",
 			},
-		}
-		badPath := filepath.Join(dir, "regressed.json")
-		if err := WriteDiamondScorecardFile(badPath, regressed); err != nil {
-			t.Fatalf("write regressed scorecard: %v", err)
-		}
-		if err := ValidatePost114Scorecard(badPath, priorPath, inventoryPath); err == nil {
-			t.Fatal("expected ValidatePost114Scorecard to reject regressed SEC axis")
-		}
-	})
+		},
+		{
+			name:     "rejects_tampered_summary_counts",
+			filename: "tampered.md",
+			reason:   "mismatched summary",
+			lines: []string{
+				"# CEF follow-up inventory",
+				"## Summary",
+				"| Disposition | Count |",
+				"| --- | ---: |",
+				"| Applied | 114 |",
+				"| Still open | 0 |",
+				"| Intentionally deferred | 0 |",
+				"| Total | 114 |",
+				"## Inventory",
+				"| ID | Recommendation | Disposition | Evidence |",
+				"| --- | --- | --- | --- |",
+				"| F-ARCH-001 | Clean up | Applied | Done |",
+			},
+		},
+		{
+			name:     "rejects_unknown_disposition",
+			filename: "unknown.md",
+			reason:   "unknown disposition",
+			lines: []string{
+				"## Summary",
+				"| Applied | 1 |",
+				"| Still open | 0 |",
+				"| Intentionally deferred | 0 |",
+				"| Total | 1 |",
+				"## Inventory",
+				"| F-SEC-001 | Auth | Waived | None |",
+			},
+		},
+		{
+			name:     "rejects_duplicate_finding_id",
+			filename: "duplicate.md",
+			reason:   "duplicate finding ID",
+			lines: []string{
+				"## Summary",
+				"| Applied | 2 |",
+				"| Still open | 0 |",
+				"| Intentionally deferred | 0 |",
+				"| Total | 2 |",
+				"## Inventory",
+				"| F-SEC-001 | Auth | Applied | Done |",
+				"| F-SEC-001 | Auth | Applied | Done |",
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertFollowUpInventoryRejected(t, tc.filename, tc.lines, tc.reason)
+		})
+	}
+}
+
+// Negative Adversarial Boundary: verifies ValidatePost114Scorecard rejects
+// regressed core axes or sub-4 envelopes.
+func TestPost114Scorecard_RejectsRegressedAxis(t *testing.T) {
+	t.Parallel()
+	_, priorPath, inventoryPath := post114FixturePaths()
+
+	regressed := &DiamondScorecard{
+		CEFVersion: CEFVersion020,
+		AssessedAt: "2026-12-23T16:00:00Z",
+		Axes: map[string]AxisGrade{
+			"RDB": {Grade: 4, Confidence: 0.9, Drivers: []string{"F-ARCH-005"}},
+			"MNT": {Grade: 4, Confidence: 0.9, Drivers: []string{"F-ARCH-001"}},
+			"TST": {Grade: 4, Confidence: 0.9, Drivers: []string{"F-TST-008"}},
+			"REL": {Grade: 4, Confidence: 0.9, Drivers: []string{"F-CONC-003"}},
+			"OBS": {Grade: 4, Confidence: 0.9, Drivers: []string{"F-OBS-003"}},
+			"RCV": {Grade: 4, Confidence: 0.9, Drivers: []string{"F-REL-007"}},
+			"SEC": {Grade: 3, Confidence: 0.9, Drivers: []string{"F-SEC-002"}}, // regressed from 4 -> 3
+			"ROB": {Grade: 4, Confidence: 0.9, Drivers: []string{"F-CQ-003"}},
+		},
+	}
+	badPath := filepath.Join(t.TempDir(), "regressed.json")
+	if err := WriteDiamondScorecardFile(badPath, regressed); err != nil {
+		t.Fatalf("write regressed scorecard: %v", err)
+	}
+	if err := ValidatePost114Scorecard(badPath, priorPath, inventoryPath); err == nil {
+		t.Fatal("expected ValidatePost114Scorecard to reject regressed SEC axis")
+	}
 }
 
 // Negative Adversarial Boundary: verifies CheckTestHygieneGuards rejects synthetic
