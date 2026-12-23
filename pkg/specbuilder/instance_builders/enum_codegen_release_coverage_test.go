@@ -163,13 +163,23 @@ func TestConsolidatedDomainOwners_RouteKernelEnumsToDomainPackages(t *testing.T)
 		typeName    string
 		constPrefix string
 	}{
-		"shared_accounts":       {pkgSuffix: "/domain_kernel", typeName: "AccountStatus", constPrefix: "AccountStatus"},
-		"shared_qa_success":     {pkgSuffix: "/domain_kernel", typeName: "QASuccessStatus", constPrefix: "QASuccessStatus"},
-		"shared_zqk_sessions":   {pkgSuffix: "/domain_kernel", typeName: "ZqkSessionStatus", constPrefix: "SessionStatus"},
-		"shared_audit":          {pkgSuffix: "/domain_platform", typeName: "AuditStatus", constPrefix: "AuditStatus"},
-		"shared_policies":       {pkgSuffix: "/domain_platform", typeName: "PolicyStatus", constPrefix: "PolicyStatus"},
-		"shared_rules":          {pkgSuffix: "/domain_platform", typeName: "RuleStatus", constPrefix: "RuleStatus"},
-		"shared_scheduler_jobs": {pkgSuffix: "/domain_platform", typeName: "SchedulerJobStatus", constPrefix: "SchedulerJobStatus"},
+		"shared_accounts":                      {pkgSuffix: "/domain_kernel", typeName: "AccountStatus", constPrefix: "AccountStatus"},
+		"shared_qa_success":                    {pkgSuffix: "/domain_kernel", typeName: "QASuccessStatus", constPrefix: "QASuccessStatus"},
+		"shared_zqk_sessions":                  {pkgSuffix: "/domain_kernel", typeName: "ZqkSessionStatus", constPrefix: "SessionStatus"},
+		"shared_audit":                         {pkgSuffix: "/domain_platform", typeName: "AuditStatus", constPrefix: "AuditStatus"},
+		"shared_policies":                      {pkgSuffix: "/domain_platform", typeName: "PolicyStatus", constPrefix: "PolicyStatus"},
+		"shared_rules":                         {pkgSuffix: "/domain_platform", typeName: "RuleStatus", constPrefix: "RuleStatus"},
+		"shared_scheduler_jobs":                {pkgSuffix: "/domain_platform", typeName: "SchedulerJobStatus", constPrefix: "SchedulerJobStatus"},
+		"shared_agent_architectures":           {pkgSuffix: "/domain_agent", typeName: "AgentArchitectureStatus", constPrefix: "AgentArchitectureStatus"},
+		"shared_agent_feeds":                   {pkgSuffix: "/domain_agent", typeName: "AgentFeedStatus", constPrefix: "AgentFeedStatus"},
+		"shared_agent_onboarding_preparations": {pkgSuffix: "/domain_agent", typeName: "AgentOnboardingPreparationStatus", constPrefix: "AgentOnboardingPreparationStatus"},
+		"shared_agent_skills":                  {pkgSuffix: "/domain_agent", typeName: "AgentSkillStatus", constPrefix: "AgentSkillStatus"},
+		"shared_agent_tasks":                   {pkgSuffix: "/domain_agent", typeName: "AgentTaskStatus", constPrefix: "AgentTaskStatus"},
+		"shared_personas":                      {pkgSuffix: "/domain_agent", typeName: "PersonaStatus", constPrefix: "PersonaStatus"},
+		"shared_prompt_templates":              {pkgSuffix: "/domain_agent", typeName: "PromptTemplateStatus", constPrefix: "PromptTemplateStatus"},
+		"shared_roles":                         {pkgSuffix: "/domain_agent", typeName: "RoleStatus", constPrefix: "RoleStatus"},
+		"shared_team_configurations":           {pkgSuffix: "/domain_agent", typeName: "TeamConfigurationStatus", constPrefix: "TeamConfigurationStatus"},
+		"shared_teams":                         {pkgSuffix: "/domain_agent", typeName: "TeamStatus", constPrefix: "TeamStatus"},
 	}
 	for shim, want := range expectedOwners {
 		owner, ok := consolidatedSharedStatusOwner(DefaultInstanceBuilderToolDir, shim)
@@ -179,6 +189,8 @@ func TestConsolidatedDomainOwners_RouteKernelEnumsToDomainPackages(t *testing.T)
 		for _, packDir := range []string{
 			filepath.Join("packs", "work", "instance_builders"),
 			filepath.Join("packs", "qa", "instance_builders"),
+			filepath.Join("packs", "agent", "instance_builders"),
+			filepath.Join("packs", "org", "instance_builders"),
 		} {
 			if _, ok := consolidatedSharedStatusOwner(packDir, shim); ok {
 				t.Fatalf("pack output dir %s must not rewrite %s to kernel domain packages", packDir, shim)
@@ -233,6 +245,33 @@ func TestGenerateEnumsForSpec_ConsolidatedDomainsSkipRetiredSharedShims(t *testi
 			wantImport:     `domain_platformenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_platform"`,
 			wantTypeAlias:  "type Status = domain_platformenum.PolicyStatus",
 			wantConstAlias: "StatusActive      Status = domain_platformenum.PolicyStatusActive",
+		},
+		{
+			name:           "role aliases domain_agent.RoleStatus",
+			specRelPath:    filepath.Join("..", "..", "..", ".zqk", "specs", "objects", "kernel", "role.yaml"),
+			ontology:       "role",
+			retiredShimDir: "shared_roles",
+			wantImport:     `domain_agentenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_agent"`,
+			wantTypeAlias:  "type Status = domain_agentenum.RoleStatus",
+			wantConstAlias: "StatusActive     Status = domain_agentenum.RoleStatusActive",
+		},
+		{
+			name:           "agent_task aliases domain_agent.AgentTaskStatus",
+			specRelPath:    filepath.Join("..", "..", "..", "packs", "agent", "specs", "agent_task.yaml"),
+			ontology:       "agent_task",
+			retiredShimDir: "shared_agent_tasks",
+			wantImport:     `domain_agentenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_agent"`,
+			wantTypeAlias:  "type Status = domain_agentenum.AgentTaskStatus",
+			wantConstAlias: "StatusApproved            Status = domain_agentenum.AgentTaskStatusApproved",
+		},
+		{
+			name:           "persona aliases domain_agent.PersonaStatus",
+			specRelPath:    filepath.Join("..", "..", "..", "packs", "agent", "specs", "persona.yaml"),
+			ontology:       "persona",
+			retiredShimDir: "shared_personas",
+			wantImport:     `domain_agentenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_agent"`,
+			wantTypeAlias:  "type Status = domain_agentenum.PersonaStatus",
+			wantConstAlias: "StatusApproved    Status = domain_agentenum.PersonaStatusApproved",
 		},
 	}
 
