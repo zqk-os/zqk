@@ -5,7 +5,7 @@ package vocabulary_scheme
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_vocabulary_schemesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_vocabulary_schemes"
+	domain_governanceenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_governance"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,12 +34,12 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_vocabulary_schemesenum.Status
+type Status = domain_governanceenum.VocabularySchemeStatus
 
 const (
-	StatusActive     Status = shared_vocabulary_schemesenum.StatusActive
-	StatusArchived   Status = shared_vocabulary_schemesenum.StatusArchived
-	StatusConceptual Status = shared_vocabulary_schemesenum.StatusConceptual
-	StatusError      Status = shared_vocabulary_schemesenum.StatusError
-	StatusOriginated Status = shared_vocabulary_schemesenum.StatusOriginated
+	StatusActive     Status = domain_governanceenum.VocabularySchemeStatusActive
+	StatusArchived   Status = domain_governanceenum.VocabularySchemeStatusArchived
+	StatusConceptual Status = domain_governanceenum.VocabularySchemeStatusConceptual
+	StatusError      Status = domain_governanceenum.VocabularySchemeStatusError
+	StatusOriginated Status = domain_governanceenum.VocabularySchemeStatusOriginated
 )
