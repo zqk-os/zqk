@@ -16,15 +16,29 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zqk-os/zqk/packs/decision/bldr_enum_v1/decision"
+	"github.com/zqk-os/zqk/packs/decision/bldr_enum_v1/impact_analysis"
+	"github.com/zqk-os/zqk/packs/decision/bldr_enum_v1/question"
+	"github.com/zqk-os/zqk/packs/evolution/bldr_enum_v1/evolution_management"
+	"github.com/zqk-os/zqk/packs/library/bldr_enum_v1/doc_entry"
+	"github.com/zqk-os/zqk/packs/qa/bldr_enum_v1/maturation_report"
 	"github.com/zqk-os/zqk/packs/qa/bldr_enum_v1/qa_success"
+	"github.com/zqk-os/zqk/packs/qa/bldr_enum_v1/test_command_rule"
+	"github.com/zqk-os/zqk/packs/vocabulary/bldr_enum_v1/glossary_term"
+	"github.com/zqk-os/zqk/packs/vocabulary/bldr_enum_v1/glossary_term_relation"
+	"github.com/zqk-os/zqk/packs/vocabulary/bldr_enum_v1/vocabulary_scheme"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/account"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/accounts"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/audit"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/audit_event"
+	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/auto_fix_rule"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
+	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_governance"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_kernel"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_platform"
+	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/glossary_terms"
+	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/lifecycle"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/policy"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/rule"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/scheduler_job"
@@ -33,28 +47,41 @@ import (
 )
 
 const (
-	legacyEnumImportPrefix       = "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/"
-	maxEnumMicroPackageDirCount  = 123
-	forbiddenSharedImportSegment = "pkg/specbuilder/bldr_enum_v1/shared_"
-	forbiddenBaseImportSegment   = "pkg/specbuilder/bldr_enum_v1/base_object"
+	legacyEnumImportPrefix            = "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/"
+	maxEnumMicroPackageDirCount       = 112
+	maxSharedEnumMicroPackageDirCount = 57
+	forbiddenSharedImportSegment      = "pkg/specbuilder/bldr_enum_v1/shared_"
+	forbiddenBaseImportSegment        = "pkg/specbuilder/bldr_enum_v1/base_object"
 )
 
 var prunedZeroCallerMicroPackages = []string{
 	"shared_accounts",
 	"shared_api_specs",
 	"shared_audit",
+	"shared_auto_fix_rules",
 	"shared_brands",
 	"shared_change_journal",
 	"shared_convergence_sessions",
+	"shared_decisions",
+	"shared_doc_entries",
+	"shared_evolution_managements",
+	"shared_glossary_term_relations",
+	"shared_glossary_terms",
+	"shared_impact_analyses",
 	"shared_keystore",
 	"shared_libraries",
+	"shared_lifecycles",
+	"shared_maturation_reports",
 	"shared_policies",
 	"shared_qa_success",
+	"shared_questions",
 	"shared_rules",
 	"shared_scheduler_jobs",
 	"shared_shockwave_routers",
+	"shared_test_command_rules",
 	"shared_tests",
 	"shared_validation_rules",
+	"shared_vocabulary_schemes",
 	"shared_zqk_sessions",
 }
 
@@ -160,13 +187,14 @@ func checkDomainEnumDirectoryAST(dir string) (int, error) {
 	return checked, nil
 }
 
-// TestDomainEnumConsolidation_StaticFloor verifies that domain_kernel and domain_platform
-// own concrete enum definitions with zero legacy shared_* or base_object imports, and that
-// the bldr_enum_v1 directory count satisfies the Wave 2A pruning ceiling (<= 123).
+// TestDomainEnumConsolidation_StaticFloor verifies that domain_kernel, domain_platform,
+// and domain_governance own concrete enum definitions with zero legacy shared_* or base_object
+// imports, and that the bldr_enum_v1 directory counts satisfy the Wave 2C pruning ceilings
+// (<= 112 total subdirs, <= 57 shared_* subdirs).
 func TestDomainEnumConsolidation_StaticFloor(t *testing.T) {
 	t.Parallel()
 
-	for _, domainDir := range []string{"domain_kernel", "domain_platform"} {
+	for _, domainDir := range []string{"domain_kernel", "domain_platform", "domain_governance"} {
 		checked, err := checkDomainEnumDirectoryAST(domainDir)
 		require.NoError(t, err, "domain package %s must own concrete enums with zero legacy imports", domainDir)
 		assert.GreaterOrEqual(t, checked, 1, "expected at least one Go source file in %s", domainDir)
@@ -175,16 +203,23 @@ func TestDomainEnumConsolidation_StaticFloor(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	require.NoError(t, err)
 	dirCount := 0
+	sharedDirCount := 0
 	for _, entry := range entries {
 		if entry.IsDir() {
 			dirCount++
+			if strings.HasPrefix(entry.Name(), "shared_") {
+				sharedDirCount++
+			}
 		}
 	}
 	assert.LessOrEqual(t, dirCount, maxEnumMicroPackageDirCount,
-		"bldr_enum_v1 directory count must be <= %d after Wave 2A shim retirement (got %d)",
+		"bldr_enum_v1 directory count must be <= %d after Wave 2C governance consolidation (got %d)",
 		maxEnumMicroPackageDirCount, dirCount)
+	assert.LessOrEqual(t, sharedDirCount, maxSharedEnumMicroPackageDirCount,
+		"bldr_enum_v1 shared_* directory count must be <= %d after Wave 2C governance consolidation (got %d)",
+		maxSharedEnumMicroPackageDirCount, sharedDirCount)
 
-	require.Len(t, prunedZeroCallerMicroPackages, 16, "expected 16 retired shared_* packages tracked")
+	require.Len(t, prunedZeroCallerMicroPackages, 28, "expected 28 retired shared_* packages tracked")
 	for _, pruned := range prunedZeroCallerMicroPackages {
 		assert.False(t, fileutil.Exists(pruned), "retired micro-package %s must not exist", pruned)
 	}
@@ -305,6 +340,50 @@ func TestDomainEnumConsolidation_OperationalProof(t *testing.T) {
 	assertAliasTypeIdentity(t, domain_platform.PolicyStatusActive, policy.StatusActive)
 	assertAliasTypeIdentity(t, domain_platform.RuleStatusImplemented, rule.StatusImplemented)
 	assertAliasTypeIdentity(t, domain_platform.SchedulerJobStatusPending, scheduler_job.StatusPending)
+
+	assertDomainGovernanceOperationalProof(t)
+}
+
+func assertDomainGovernanceOperationalProof(t *testing.T) {
+	t.Helper()
+
+	standardGovernance := []string{"approved", objects.ObjectStatusArchived, "conceptual", "error", "implemented", objects.ObjectStatusInProgress, objects.ObjectStatusOriginated, "proposed"}
+	vocabularyLifecycle := []string{objects.ObjectStatusActive, objects.ObjectStatusArchived, "conceptual", "error", objects.ObjectStatusOriginated}
+
+	assertEnumSetValid(t, "domain_governance.AutoFixRuleStatus", domain_governance.AutoFixRuleStatus("").Values(), standardGovernance)
+	assertEnumSetValid(t, "domain_governance.DecisionStatus", domain_governance.DecisionStatus("").Values(),
+		[]string{objects.ObjectStatusActive, "approved", objects.ObjectStatusArchived, "conceptual", objects.ObjectStatusDraft, objects.ObjectStatusOriginated, "rejected", "under_review"})
+	assertEnumSetValid(t, "domain_governance.DocEntryStatus", domain_governance.DocEntryStatus("").Values(),
+		[]string{objects.ObjectStatusActive, objects.ObjectStatusArchived, "conceptual", "deprecated", objects.ObjectStatusDraft, "error", objects.ObjectStatusOriginated, "published", "review"})
+	assertEnumSetValid(t, "domain_governance.EvolutionManagementStatus", domain_governance.EvolutionManagementStatus("").Values(),
+		[]string{objects.ObjectStatusActive, objects.ObjectStatusArchived, "complete", "conceptual", "error", objects.ObjectStatusOriginated, "planning"})
+	assertEnumSetValid(t, "domain_governance.GlossaryTermRelationStatus", domain_governance.GlossaryTermRelationStatus("").Values(), vocabularyLifecycle)
+	assertEnumSetValid(t, "domain_governance.GlossaryTermStatus", domain_governance.GlossaryTermStatus("").Values(), vocabularyLifecycle)
+	assertEnumSetValid(t, "domain_governance.ImpactAnalysisStatus", domain_governance.ImpactAnalysisStatus("").Values(), standardGovernance)
+	assertEnumSetValid(t, "domain_governance.LifecycleStatus", domain_governance.LifecycleStatus("").Values(), standardGovernance)
+	assertEnumSetValid(t, "domain_governance.MaturationReportStatus", domain_governance.MaturationReportStatus("").Values(), standardGovernance)
+	assertEnumSetValid(t, "domain_governance.QuestionStatus", domain_governance.QuestionStatus("").Values(),
+		[]string{"answered", "conceptual", "deferred", "error", "open", objects.ObjectStatusOriginated, "resolved"})
+	assertEnumSetValid(t, "domain_governance.TestCommandRuleStatus", domain_governance.TestCommandRuleStatus("").Values(), standardGovernance)
+	assertEnumSetValid(t, "domain_governance.VocabularySchemeStatus", domain_governance.VocabularySchemeStatus("").Values(), vocabularyLifecycle)
+
+	decisions := domain_governance.AllDecisionStatuses()
+	decisions[0] = domain_governance.DecisionStatus("mutated")
+	assert.Equal(t, domain_governance.DecisionStatusActive, domain_governance.AllDecisionStatuses()[0])
+
+	assertAliasTypeIdentity(t, domain_governance.AutoFixRuleStatusApproved, auto_fix_rule.StatusApproved)
+	assertAliasTypeIdentity(t, domain_governance.DecisionStatusApproved, decision.StatusApproved)
+	assertAliasTypeIdentity(t, domain_governance.DocEntryStatusPublished, doc_entry.StatusPublished)
+	assertAliasTypeIdentity(t, domain_governance.EvolutionManagementStatusPlanning, evolution_management.StatusPlanning)
+	assertAliasTypeIdentity(t, domain_governance.GlossaryTermRelationStatusActive, glossary_term_relation.StatusActive)
+	assertAliasTypeIdentity(t, domain_governance.GlossaryTermStatusActive, glossary_term.StatusActive)
+	assertAliasTypeIdentity(t, domain_governance.GlossaryTermStatusActive, glossary_terms.StatusActive)
+	assertAliasTypeIdentity(t, domain_governance.ImpactAnalysisStatusImplemented, impact_analysis.StatusImplemented)
+	assertAliasTypeIdentity(t, domain_governance.LifecycleStatusApproved, lifecycle.StatusApproved)
+	assertAliasTypeIdentity(t, domain_governance.MaturationReportStatusInProgress, maturation_report.StatusInProgress)
+	assertAliasTypeIdentity(t, domain_governance.QuestionStatusResolved, question.StatusResolved)
+	assertAliasTypeIdentity(t, domain_governance.TestCommandRuleStatusImplemented, test_command_rule.StatusImplemented)
+	assertAliasTypeIdentity(t, domain_governance.VocabularySchemeStatusActive, vocabulary_scheme.StatusActive)
 }
 
 // TestDomainEnumConsolidation_NegativeAdversarialBoundary verifies fail-closed rejection of
@@ -336,6 +415,7 @@ func TestDomainEnumConsolidation_NegativeAdversarialBoundary(t *testing.T) {
 		assert.False(t, domain_platform.RuleStatus(bad).IsValid(), "RuleStatus(%q) must fail closed", bad)
 		assert.False(t, domain_platform.SchedulerJobStatus(bad).IsValid(), "SchedulerJobStatus(%q) must fail closed", bad)
 	}
+	assertDomainGovernanceNegativeBoundary(t, invalidInputs)
 
 	syntheticSharedImport := []byte(`package domain_kernel
 
@@ -369,7 +449,18 @@ type AliasPlane = string
 	require.Error(t, err, "AST guard must reject non-concrete type alias definitions in domain packages")
 	assert.Contains(t, err.Error(), "must be a concrete definition")
 
-	for _, retiredPkg := range []string{"shared_accounts", "shared_qa_success", "shared_policies", "shared_zqk_sessions"} {
+	for _, retiredPkg := range []string{
+		"shared_accounts",
+		"shared_qa_success",
+		"shared_policies",
+		"shared_zqk_sessions",
+		"shared_decisions",
+		"shared_doc_entries",
+		"shared_glossary_terms",
+		"shared_lifecycles",
+		"shared_questions",
+		"shared_vocabulary_schemes",
+	} {
 		syntheticRetiredCaller := []byte(fmt.Sprintf(`package caller
 
 import (
@@ -380,4 +471,35 @@ import (
 		require.Error(t, retiredErr, "retired import guard must reject %s", retiredPkg)
 		assert.Contains(t, retiredErr.Error(), "forbidden retired shared enum import")
 	}
+}
+
+func assertDomainGovernanceNegativeBoundary(t *testing.T, invalidInputs []string) {
+	t.Helper()
+
+	for _, bad := range invalidInputs {
+		assert.False(t, domain_governance.AutoFixRuleStatus(bad).IsValid(), "AutoFixRuleStatus(%q) must fail closed", bad)
+		assert.False(t, domain_governance.DecisionStatus(bad).IsValid(), "DecisionStatus(%q) must fail closed", bad)
+		assert.False(t, domain_governance.DocEntryStatus(bad).IsValid(), "DocEntryStatus(%q) must fail closed", bad)
+		assert.False(t, domain_governance.EvolutionManagementStatus(bad).IsValid(), "EvolutionManagementStatus(%q) must fail closed", bad)
+		assert.False(t, domain_governance.GlossaryTermRelationStatus(bad).IsValid(), "GlossaryTermRelationStatus(%q) must fail closed", bad)
+		assert.False(t, domain_governance.GlossaryTermStatus(bad).IsValid(), "GlossaryTermStatus(%q) must fail closed", bad)
+		assert.False(t, domain_governance.ImpactAnalysisStatus(bad).IsValid(), "ImpactAnalysisStatus(%q) must fail closed", bad)
+		assert.False(t, domain_governance.LifecycleStatus(bad).IsValid(), "LifecycleStatus(%q) must fail closed", bad)
+		assert.False(t, domain_governance.MaturationReportStatus(bad).IsValid(), "MaturationReportStatus(%q) must fail closed", bad)
+		assert.False(t, domain_governance.QuestionStatus(bad).IsValid(), "QuestionStatus(%q) must fail closed", bad)
+		assert.False(t, domain_governance.TestCommandRuleStatus(bad).IsValid(), "TestCommandRuleStatus(%q) must fail closed", bad)
+		assert.False(t, domain_governance.VocabularySchemeStatus(bad).IsValid(), "VocabularySchemeStatus(%q) must fail closed", bad)
+	}
+
+	syntheticGovernanceSharedImport := []byte(`package domain_governance
+
+import (
+	shared_dec "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_decisions"
+)
+
+type DecisionStatus = shared_dec.Status
+`)
+	err := checkDomainEnumSourceAST("domain_governance/synthetic_shared.go", syntheticGovernanceSharedImport)
+	require.Error(t, err, "AST guard must reject upward shared_* import from domain_governance")
+	assert.Contains(t, err.Error(), "forbidden legacy micro-package import")
 }

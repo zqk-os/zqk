@@ -163,13 +163,25 @@ func TestConsolidatedDomainOwners_RouteKernelEnumsToDomainPackages(t *testing.T)
 		typeName    string
 		constPrefix string
 	}{
-		"shared_accounts":       {pkgSuffix: "/domain_kernel", typeName: "AccountStatus", constPrefix: "AccountStatus"},
-		"shared_qa_success":     {pkgSuffix: "/domain_kernel", typeName: "QASuccessStatus", constPrefix: "QASuccessStatus"},
-		"shared_zqk_sessions":   {pkgSuffix: "/domain_kernel", typeName: "ZqkSessionStatus", constPrefix: "SessionStatus"},
-		"shared_audit":          {pkgSuffix: "/domain_platform", typeName: "AuditStatus", constPrefix: "AuditStatus"},
-		"shared_policies":       {pkgSuffix: "/domain_platform", typeName: "PolicyStatus", constPrefix: "PolicyStatus"},
-		"shared_rules":          {pkgSuffix: "/domain_platform", typeName: "RuleStatus", constPrefix: "RuleStatus"},
-		"shared_scheduler_jobs": {pkgSuffix: "/domain_platform", typeName: "SchedulerJobStatus", constPrefix: "SchedulerJobStatus"},
+		"shared_accounts":                {pkgSuffix: "/domain_kernel", typeName: "AccountStatus", constPrefix: "AccountStatus"},
+		"shared_qa_success":              {pkgSuffix: "/domain_kernel", typeName: "QASuccessStatus", constPrefix: "QASuccessStatus"},
+		"shared_zqk_sessions":            {pkgSuffix: "/domain_kernel", typeName: "ZqkSessionStatus", constPrefix: "SessionStatus"},
+		"shared_audit":                   {pkgSuffix: "/domain_platform", typeName: "AuditStatus", constPrefix: "AuditStatus"},
+		"shared_policies":                {pkgSuffix: "/domain_platform", typeName: "PolicyStatus", constPrefix: "PolicyStatus"},
+		"shared_rules":                   {pkgSuffix: "/domain_platform", typeName: "RuleStatus", constPrefix: "RuleStatus"},
+		"shared_scheduler_jobs":          {pkgSuffix: "/domain_platform", typeName: "SchedulerJobStatus", constPrefix: "SchedulerJobStatus"},
+		"shared_auto_fix_rules":          {pkgSuffix: "/domain_governance", typeName: "AutoFixRuleStatus", constPrefix: "AutoFixRuleStatus"},
+		"shared_decisions":               {pkgSuffix: "/domain_governance", typeName: "DecisionStatus", constPrefix: "DecisionStatus"},
+		"shared_doc_entries":             {pkgSuffix: "/domain_governance", typeName: "DocEntryStatus", constPrefix: "DocEntryStatus"},
+		"shared_evolution_managements":   {pkgSuffix: "/domain_governance", typeName: "EvolutionManagementStatus", constPrefix: "EvolutionManagementStatus"},
+		"shared_glossary_term_relations": {pkgSuffix: "/domain_governance", typeName: "GlossaryTermRelationStatus", constPrefix: "GlossaryTermRelationStatus"},
+		"shared_glossary_terms":          {pkgSuffix: "/domain_governance", typeName: "GlossaryTermStatus", constPrefix: "GlossaryTermStatus"},
+		"shared_impact_analyses":         {pkgSuffix: "/domain_governance", typeName: "ImpactAnalysisStatus", constPrefix: "ImpactAnalysisStatus"},
+		"shared_lifecycles":              {pkgSuffix: "/domain_governance", typeName: "LifecycleStatus", constPrefix: "LifecycleStatus"},
+		"shared_maturation_reports":      {pkgSuffix: "/domain_governance", typeName: "MaturationReportStatus", constPrefix: "MaturationReportStatus"},
+		"shared_questions":               {pkgSuffix: "/domain_governance", typeName: "QuestionStatus", constPrefix: "QuestionStatus"},
+		"shared_test_command_rules":      {pkgSuffix: "/domain_governance", typeName: "TestCommandRuleStatus", constPrefix: "TestCommandRuleStatus"},
+		"shared_vocabulary_schemes":      {pkgSuffix: "/domain_governance", typeName: "VocabularySchemeStatus", constPrefix: "VocabularySchemeStatus"},
 	}
 	for shim, want := range expectedOwners {
 		owner, ok := consolidatedSharedStatusOwner(DefaultInstanceBuilderToolDir, shim)
@@ -179,6 +191,10 @@ func TestConsolidatedDomainOwners_RouteKernelEnumsToDomainPackages(t *testing.T)
 		for _, packDir := range []string{
 			filepath.Join("packs", "work", "instance_builders"),
 			filepath.Join("packs", "qa", "instance_builders"),
+			filepath.Join("packs", "decision", "instance_builders"),
+			filepath.Join("packs", "library", "instance_builders"),
+			filepath.Join("packs", "vocabulary", "instance_builders"),
+			filepath.Join("packs", "evolution", "instance_builders"),
 		} {
 			if _, ok := consolidatedSharedStatusOwner(packDir, shim); ok {
 				t.Fatalf("pack output dir %s must not rewrite %s to kernel domain packages", packDir, shim)
@@ -233,6 +249,33 @@ func TestGenerateEnumsForSpec_ConsolidatedDomainsSkipRetiredSharedShims(t *testi
 			wantImport:     `domain_platformenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_platform"`,
 			wantTypeAlias:  "type Status = domain_platformenum.PolicyStatus",
 			wantConstAlias: "StatusActive      Status = domain_platformenum.PolicyStatusActive",
+		},
+		{
+			name:           "decision aliases domain_governance.DecisionStatus",
+			specRelPath:    filepath.Join("..", "..", "..", "packs", "decision", "specs", "decision.yaml"),
+			ontology:       "decision",
+			retiredShimDir: "shared_decisions",
+			wantImport:     `domain_governanceenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_governance"`,
+			wantTypeAlias:  "type Status = domain_governanceenum.DecisionStatus",
+			wantConstAlias: "StatusActive      Status = domain_governanceenum.DecisionStatusActive",
+		},
+		{
+			name:           "doc_entry aliases domain_governance.DocEntryStatus",
+			specRelPath:    filepath.Join("..", "..", "..", "packs", "library", "specs", "doc_entry.yaml"),
+			ontology:       "doc_entry",
+			retiredShimDir: "shared_doc_entries",
+			wantImport:     `domain_governanceenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_governance"`,
+			wantTypeAlias:  "type Status = domain_governanceenum.DocEntryStatus",
+			wantConstAlias: "StatusPublished  Status = domain_governanceenum.DocEntryStatusPublished",
+		},
+		{
+			name:           "lifecycle aliases domain_governance.LifecycleStatus",
+			specRelPath:    filepath.Join("..", "..", "..", ".zqk", "specs", "objects", "platform", "lifecycle.yaml"),
+			ontology:       "lifecycle",
+			retiredShimDir: "shared_lifecycles",
+			wantImport:     `domain_governanceenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_governance"`,
+			wantTypeAlias:  "type Status = domain_governanceenum.LifecycleStatus",
+			wantConstAlias: "StatusApproved    Status = domain_governanceenum.LifecycleStatusApproved",
 		},
 	}
 
