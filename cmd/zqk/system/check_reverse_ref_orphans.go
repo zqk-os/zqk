@@ -1,6 +1,7 @@
 package system
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -9,7 +10,9 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/datacell"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage"
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -18,12 +21,29 @@ import (
 // appendOutputCASAndReverseRefInventories collects both CAS duplicate-ID and
 // reverse-reference orphan inventories and appends their Tier-1 findings to results.
 func appendOutputCASAndReverseRefInventories(cmd *cobra.Command, projectRoot string, results []CheckResult) ([]CheckResult, caspkg.CASDuplicateIDInventory, ReverseRefOrphanInventory) {
+	out, casDup, revOrphan, err := appendOutputCASAndReverseRefInventoriesWithContext(commandContextOrBackground(cmd), cmd, projectRoot, results)
+	if err != nil {
+		return results, casDup, revOrphan
+	}
+	return out, casDup, revOrphan
+}
+
+func appendOutputCASAndReverseRefInventoriesWithContext(ctx context.Context, cmd *cobra.Command, projectRoot string, results []CheckResult) ([]CheckResult, caspkg.CASDuplicateIDInventory, ReverseRefOrphanInventory, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, caspkg.CASDuplicateIDInventory{}, ReverseRefOrphanInventory{}, err
+	}
 	casDupInv := inventoryCASDuplicateIDsForOutput(cmd, projectRoot)
 	results = appendCASDuplicateIDCheckResults(results, casDupInv)
-	revOrphanInv := inventoryReverseRefOrphansForOutput(cmd, projectRoot, results)
+	revOrphanInv, err := inventoryReverseRefOrphansForOutputWithContext(ctx, cmd, projectRoot, results)
+	if err != nil {
+		return nil, casDupInv, ReverseRefOrphanInventory{}, err
+	}
 	results = appendReverseRefOrphanCheckResults(results, revOrphanInv)
 	results = appendDraftPlaneDanglingRefCheckResults(cmd, projectRoot, results)
-	return results, casDupInv, revOrphanInv
+	return results, casDupInv, revOrphanInv, nil
 }
 
 const (
@@ -38,89 +58,49 @@ type ReverseRefOrphanInventory struct {
 	OrphanIDs   []string `json:"orphan_ids,omitempty"`
 }
 
-func inventoryReverseRefOrphansForOutput(cmd *cobra.Command, projectRoot string, results []CheckResult) ReverseRefOrphanInventory {
+func inventoryReverseRefOrphansForOutputWithContext(ctx context.Context, cmd *cobra.Command, projectRoot string, results []CheckResult) (ReverseRefOrphanInventory, error) {
 	if projectRoot == emptyValue {
-		return ReverseRefOrphanInventory{}
+		return ReverseRefOrphanInventory{}, nil
 	}
 	if cmd != nil && (checkFastModeEnabled(cmd) || !systemCheckIsFullKernelScan(cmd)) {
-		return ReverseRefOrphanInventory{}
+		return ReverseRefOrphanInventory{}, nil
 	}
-	return inventoryReverseRefOrphans(projectRoot, results)
+	return inventoryReverseRefOrphansWithContext(ctx, projectRoot, results)
 }
 
 func inventoryReverseRefOrphans(projectRoot string, results []CheckResult) ReverseRefOrphanInventory {
-	if projectRoot == emptyValue {
-		return ReverseRefOrphanInventory{}
-	}
-	revPath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.CacheDir, reverseRefIndexFilename)
-	data, err := fileutil.ReadFile(revPath)
+	inv, err := inventoryReverseRefOrphansWithContext(context.Background(), projectRoot, results)
 	if err != nil {
 		return ReverseRefOrphanInventory{}
 	}
-	var cacheData struct {
-		Index map[string][]string `json:"index"`
+	return inv
+}
+
+func inventoryReverseRefOrphansWithContext(ctx context.Context, projectRoot string, results []CheckResult) (ReverseRefOrphanInventory, error) {
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	if err := json.Unmarshal(data, &cacheData); err != nil || len(cacheData.Index) == 0 {
-		return ReverseRefOrphanInventory{}
+	if err := ctx.Err(); err != nil {
+		return ReverseRefOrphanInventory{}, err
+	}
+	if projectRoot == emptyValue {
+		return ReverseRefOrphanInventory{}, nil
 	}
 
-	liveIDs := make(map[string]bool, len(results))
-	for _, r := range results {
-		if r.ObjectID != emptyValue {
-			liveIDs[r.ObjectID] = true
-		}
-	}
-
-	candidateSet := make(map[string]bool)
-	for _, deps := range cacheData.Index {
-		for _, depID := range deps {
-			if depID == emptyValue || liveIDs[depID] {
-				continue
-			}
-			candidateSet[depID] = true
-		}
-	}
-	if len(candidateSet) == 0 {
-		return ReverseRefOrphanInventory{}
-	}
-
-	// Double-check remaining candidates against live CAS blobs on disk so excluded/internal
-	// kinds not present in results never produce false positives.
-	remaining := make([]string, 0, len(candidateSet))
-	for id := range candidateSet {
-		remaining = append(remaining, id)
-	}
-	processDir := datacell.ProcessPrimaryDir(projectRoot)
-	if entries, readErr := fileutil.ReadDir(processDir); readErr == nil {
-		for _, e := range entries {
-			if len(remaining) == 0 {
-				break
-			}
-			if !e.IsDir() {
-				continue
-			}
-			name := e.Name()
-			if name == emptyValue || name[0] == '_' || name[0] == '.' {
-				continue
-			}
-			kindDir := filepath.Join(processDir, name)
-			found, scanErr := filecas.DiscoverCASFilePathsByScanning(remaining, kindDir)
-			if scanErr != nil || len(found) == 0 {
-				continue
-			}
-			nextRemaining := make([]string, 0, len(remaining))
-			for _, id := range remaining {
-				if _, ok := found[id]; !ok {
-					nextRemaining = append(nextRemaining, id)
-				}
-			}
-			remaining = nextRemaining
-		}
-	}
-
+	remaining := loadReverseRefOrphanCandidates(projectRoot, results)
 	if len(remaining) == 0 {
-		return ReverseRefOrphanInventory{}
+		return ReverseRefOrphanInventory{}, nil
 	}
+
+	processDir := datacell.ProcessPrimaryDir(projectRoot)
+	remaining, err := reconcileReverseRefCandidatesAgainstDisk(ctx, processDir, remaining)
+	if err != nil {
+		return ReverseRefOrphanInventory{}, err
+	}
+	if len(remaining) == 0 {
+		return ReverseRefOrphanInventory{}, nil
+	}
+
 	sort.Strings(remaining)
 	inv := ReverseRefOrphanInventory{
 		OrphanCount: len(remaining),
@@ -130,7 +110,151 @@ func inventoryReverseRefOrphans(projectRoot string, results []CheckResult) Rever
 	} else {
 		inv.OrphanIDs = remaining
 	}
-	return inv
+	return inv, nil
+}
+
+func loadReverseRefOrphanCandidates(projectRoot string, results []CheckResult) []string {
+	revPath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.CacheDir, reverseRefIndexFilename)
+	data, err := fileutil.ReadFile(revPath)
+	if err != nil {
+		return nil
+	}
+	var cacheData struct {
+		Index map[string][]string `json:"index"`
+	}
+	if err := json.Unmarshal(data, &cacheData); err != nil || len(cacheData.Index) == 0 {
+		return nil
+	}
+
+	liveIDs := make(map[string]bool, len(results))
+	for _, r := range results {
+		if r.ObjectID != emptyValue {
+			liveIDs[r.ObjectID] = true
+		}
+	}
+
+	candidateSet := make(map[string]struct{})
+	for _, deps := range cacheData.Index {
+		for _, depID := range deps {
+			if depID == emptyValue || liveIDs[depID] {
+				continue
+			}
+			candidateSet[depID] = struct{}{}
+		}
+	}
+	if len(candidateSet) == 0 {
+		return nil
+	}
+	remaining := make([]string, 0, len(candidateSet))
+	for id := range candidateSet {
+		remaining = append(remaining, id)
+	}
+	return remaining
+}
+
+func reconcileReverseRefCandidatesAgainstDisk(ctx context.Context, processDir string, remaining []string) ([]string, error) {
+	entries, readErr := fileutil.ReadDir(processDir)
+	if readErr != nil {
+		return remaining, nil
+	}
+
+	// Step 1: O(1) lookup against existing CAS .kind.index files before any raw blob scan.
+	remaining, err := filterCandidatesViaCASIndexes(ctx, processDir, entries, remaining)
+	if err != nil || len(remaining) == 0 {
+		return remaining, err
+	}
+
+	// Step 2: Check directories matching inferred candidate kinds first, skipping legacy
+	// nested mirror directories such as .zqk/process/process/ that hold no registered kind.
+	inferredDirs, hasUnknownKind := collectTargetKindDirs(remaining)
+	for _, e := range entries {
+		if len(remaining) == 0 {
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if name == emptyValue || name[0] == '_' || name[0] == '.' || name == "process" {
+			continue
+		}
+		if !hasUnknownKind && !inferredDirs[name] {
+			continue
+		}
+		kindDir := filepath.Join(processDir, name)
+		found, scanErr := filecas.DiscoverCASFilePathsByScanning(remaining, kindDir)
+		if scanErr != nil || len(found) == 0 {
+			continue
+		}
+		remaining = subtractDiscoveredIDs(remaining, found)
+	}
+	return remaining, nil
+}
+
+func filterCandidatesViaCASIndexes(ctx context.Context, processDir string, entries []fileutil.DirEntry, remaining []string) ([]string, error) {
+	for _, e := range entries {
+		if len(remaining) == 0 {
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if name == emptyValue || name[0] == '_' || name[0] == '.' || name == "process" {
+			continue
+		}
+		kind := objects.GetKindFromDirectory(name)
+		if kind == emptyValue {
+			continue
+		}
+		kindDir := filepath.Join(processDir, name)
+		cas := storage.NewContentAddressableStorage(kindDir, kind)
+		if cas == nil || cas.GetIndex() == nil || len(cas.GetIndex().Mappings) == 0 {
+			continue
+		}
+		mappings := cas.GetIndex().Mappings
+		nextRemaining := make([]string, 0, len(remaining))
+		for _, id := range remaining {
+			if _, ok := mappings[id]; !ok {
+				nextRemaining = append(nextRemaining, id)
+			}
+		}
+		remaining = nextRemaining
+	}
+	return remaining, nil
+}
+
+func collectTargetKindDirs(ids []string) (map[string]bool, bool) {
+	dirs := make(map[string]bool)
+	hasUnknown := false
+	for _, id := range ids {
+		kind := storage.InferKindFromID(id)
+		if kind == emptyValue {
+			hasUnknown = true
+			continue
+		}
+		dirs[kind] = true
+		if dirName := objects.GetDirectoryFromKind(kind); dirName != emptyValue {
+			dirs[dirName] = true
+		}
+	}
+	return dirs, hasUnknown
+}
+
+func subtractDiscoveredIDs[V any](remaining []string, found map[string]V) []string {
+	nextRemaining := make([]string, 0, len(remaining))
+	for _, id := range remaining {
+		if _, ok := found[id]; !ok {
+			nextRemaining = append(nextRemaining, id)
+		}
+	}
+	return nextRemaining
 }
 
 func appendReverseRefOrphanCheckResults(results []CheckResult, inv ReverseRefOrphanInventory) []CheckResult {

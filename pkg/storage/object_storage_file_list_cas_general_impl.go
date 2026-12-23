@@ -139,6 +139,9 @@ func (f *FileObjectStorage) listCASPathGeneral(ctx context.Context, secCtx *pkgc
 	}
 	sort.Strings(ids)
 
+	// Resolve runtime-delta applicability once per List call rather than per object inside workers.
+	runtimeDeltaEnabled := !f.StreamStorageEnabledForKind(filter.Kind) && f.RuntimeDeltaEnabledForKind(f.projectRoot, filter.Kind)
+
 	// Limit concurrent CAS list operations so N jobs don't create N*64 workers (see list_count_concurrency.go)
 	var parsedObjects []*objects.ParsedObject
 	_, err = WithListCountSlot(ctx, func(listCtx context.Context) (struct{}, error) {
@@ -161,7 +164,11 @@ func (f *FileObjectStorage) listCASPathGeneral(ctx context.Context, secCtx *pkgc
 					if hash != "" {
 						if cached, ok := GetGlobalParseCache().Get(hash); ok {
 							result.parsed = cached.Clone()
-							result.parsed.Raw = f.MaterializeCasYAMLMapAfterLoad(f.projectRoot, filter.Kind, id, result.parsed.Raw)
+							if runtimeDeltaEnabled {
+								result.parsed.Raw = f.MaterializeCasYAMLMapAfterLoad(f.projectRoot, filter.Kind, id, result.parsed.Raw)
+							} else if result.parsed.Raw != nil {
+								result.parsed.Raw[objects.FieldKeyKind] = filter.Kind
+							}
 							if objID, ok := result.parsed.Raw[objects.FieldKeyID].(string); ok {
 								result.parsed.ID = objID
 							}
@@ -204,7 +211,11 @@ func (f *FileObjectStorage) listCASPathGeneral(ctx context.Context, secCtx *pkgc
 						}
 					}
 					if obj != nil {
-						obj = f.MaterializeCasYAMLMapAfterLoad(f.projectRoot, filter.Kind, id, obj)
+						if runtimeDeltaEnabled {
+							obj = f.MaterializeCasYAMLMapAfterLoad(f.projectRoot, filter.Kind, id, obj)
+						} else {
+							obj[objects.FieldKeyKind] = filter.Kind
+						}
 						var _err_83764611 error
 						parsed, _err_83764611 = objects.ParseObject(obj)
 						if _err_83764611 != nil {
