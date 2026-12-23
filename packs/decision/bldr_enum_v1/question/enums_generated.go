@@ -5,7 +5,7 @@ package question
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_questionsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_questions"
+	domain_governanceenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_governance"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,14 +34,14 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_questionsenum.Status
+type Status = domain_governanceenum.QuestionStatus
 
 const (
-	StatusAnswered   Status = shared_questionsenum.StatusAnswered
-	StatusConceptual Status = shared_questionsenum.StatusConceptual
-	StatusDeferred   Status = shared_questionsenum.StatusDeferred
-	StatusError      Status = shared_questionsenum.StatusError
-	StatusOpen       Status = shared_questionsenum.StatusOpen
-	StatusOriginated Status = shared_questionsenum.StatusOriginated
-	StatusResolved   Status = shared_questionsenum.StatusResolved
+	StatusAnswered   Status = domain_governanceenum.QuestionStatusAnswered
+	StatusConceptual Status = domain_governanceenum.QuestionStatusConceptual
+	StatusDeferred   Status = domain_governanceenum.QuestionStatusDeferred
+	StatusError      Status = domain_governanceenum.QuestionStatusError
+	StatusOpen       Status = domain_governanceenum.QuestionStatusOpen
+	StatusOriginated Status = domain_governanceenum.QuestionStatusOriginated
+	StatusResolved   Status = domain_governanceenum.QuestionStatusResolved
 )

@@ -5,7 +5,7 @@ package test_command_rule
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_test_command_rulesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_test_command_rules"
+	domain_governanceenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_governance"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_test_command_rulesenum.Status
+type Status = domain_governanceenum.TestCommandRuleStatus
 
 const (
-	StatusApproved    Status = shared_test_command_rulesenum.StatusApproved
-	StatusArchived    Status = shared_test_command_rulesenum.StatusArchived
-	StatusConceptual  Status = shared_test_command_rulesenum.StatusConceptual
-	StatusError       Status = shared_test_command_rulesenum.StatusError
-	StatusImplemented Status = shared_test_command_rulesenum.StatusImplemented
-	StatusInProgress  Status = shared_test_command_rulesenum.StatusInProgress
-	StatusOriginated  Status = shared_test_command_rulesenum.StatusOriginated
-	StatusProposed    Status = shared_test_command_rulesenum.StatusProposed
+	StatusApproved    Status = domain_governanceenum.TestCommandRuleStatusApproved
+	StatusArchived    Status = domain_governanceenum.TestCommandRuleStatusArchived
+	StatusConceptual  Status = domain_governanceenum.TestCommandRuleStatusConceptual
+	StatusError       Status = domain_governanceenum.TestCommandRuleStatusError
+	StatusImplemented Status = domain_governanceenum.TestCommandRuleStatusImplemented
+	StatusInProgress  Status = domain_governanceenum.TestCommandRuleStatusInProgress
+	StatusOriginated  Status = domain_governanceenum.TestCommandRuleStatusOriginated
+	StatusProposed    Status = domain_governanceenum.TestCommandRuleStatusProposed
 )

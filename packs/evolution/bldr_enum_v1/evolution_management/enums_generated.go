@@ -5,7 +5,7 @@ package evolution_management
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_evolution_managementsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_evolution_managements"
+	domain_governanceenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_governance"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,16 +34,16 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_evolution_managementsenum.Status
+type Status = domain_governanceenum.EvolutionManagementStatus
 
 const (
-	StatusActive     Status = shared_evolution_managementsenum.StatusActive
-	StatusArchived   Status = shared_evolution_managementsenum.StatusArchived
-	StatusComplete   Status = shared_evolution_managementsenum.StatusComplete
-	StatusConceptual Status = shared_evolution_managementsenum.StatusConceptual
-	StatusError      Status = shared_evolution_managementsenum.StatusError
-	StatusOriginated Status = shared_evolution_managementsenum.StatusOriginated
-	StatusPlanning   Status = shared_evolution_managementsenum.StatusPlanning
+	StatusActive     Status = domain_governanceenum.EvolutionManagementStatusActive
+	StatusArchived   Status = domain_governanceenum.EvolutionManagementStatusArchived
+	StatusComplete   Status = domain_governanceenum.EvolutionManagementStatusComplete
+	StatusConceptual Status = domain_governanceenum.EvolutionManagementStatusConceptual
+	StatusError      Status = domain_governanceenum.EvolutionManagementStatusError
+	StatusOriginated Status = domain_governanceenum.EvolutionManagementStatusOriginated
+	StatusPlanning   Status = domain_governanceenum.EvolutionManagementStatusPlanning
 )
 
 type Strategy string
