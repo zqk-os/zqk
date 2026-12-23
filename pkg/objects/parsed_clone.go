@@ -25,7 +25,7 @@ func (p *ParsedObject) Clone() *ParsedObject {
 
 	// Deep clone Raw map (recursive for nested maps and slices)
 	if p.Raw != nil {
-		clone.Raw = deepCloneMap(p.Raw)
+		clone.Raw = DeepCloneMap(p.Raw)
 	}
 
 	// Clone slices
@@ -64,7 +64,10 @@ func cloneStringSlice(s []string) []string {
 	return c
 }
 
-func deepCloneMap(m map[string]any) map[string]any {
+// DeepCloneMap returns a deep copy of m, recursively cloning nested maps and slices
+// so concurrent readers and writers cannot race on shared backing containers.
+// Returns nil when m is nil.
+func DeepCloneMap(m map[string]any) map[string]any {
 	if m == nil {
 		return nil
 	}
@@ -78,7 +81,16 @@ func deepCloneMap(m map[string]any) map[string]any {
 func deepCloneValue(v any) any {
 	switch typed := v.(type) {
 	case map[string]any:
-		return deepCloneMap(typed)
+		return DeepCloneMap(typed)
+	case map[string]string:
+		if typed == nil {
+			return nil
+		}
+		out := make(map[string]string, len(typed))
+		for k, val := range typed {
+			out[k] = val
+		}
+		return out
 	case map[any]any:
 		if typed == nil {
 			return nil
@@ -99,13 +111,20 @@ func deepCloneValue(v any) any {
 		return out
 	case []string:
 		return cloneStringSlice(typed)
+	case []byte:
+		if typed == nil {
+			return nil
+		}
+		out := make([]byte, len(typed))
+		copy(out, typed)
+		return out
 	case []map[string]any:
 		if typed == nil {
 			return nil
 		}
 		out := make([]map[string]any, len(typed))
 		for i, elem := range typed {
-			out[i] = deepCloneMap(elem)
+			out[i] = DeepCloneMap(elem)
 		}
 		return out
 	default:
