@@ -25,7 +25,7 @@ func TestMCP_SocketBridge_ProxyStreaming(t *testing.T) {
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Skipf("cannot listen on tcp: %v", err)
+		t.Fatalf("cannot listen on tcp: %v", err)
 	}
 	defer ln.Close()
 

@@ -200,8 +200,8 @@ func TestStandaloneCleanBuild(t *testing.T) {
 
 	t.Run("IntegrationAndConformance_StableBinaryRunsVersion", func(t *testing.T) {
 		binaryPath := filepath.Join(projectRoot, "bin", "zqk-stable")
-		if _, err := os.Stat(binaryPath); err != nil {
-			t.Skipf("bin/zqk-stable not built yet: %v", err)
+		if !fileutil.Exists(binaryPath) {
+			t.Skip("bin/zqk-stable not built yet")
 		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

@@ -291,12 +291,11 @@ namespace_id: zqk:kernel
 	// Verify object IS in CAS index after fix
 	indexedHash, err := cas.GetHashForID(objectID)
 	if err != nil {
-		// Under bundler/scheduler the index may be written by another process; skip instead of fail
 		indexFile := filepath.Join(criteriaDir, ".criteria.index")
 		if data, readErr := fileutil.ReadFile(indexFile); readErr == nil {
 			t.Logf("Index file contents: %s", string(data))
 		}
-		t.Skipf("Object not in CAS index after fix (index visibility in bundler): %v", err)
+		t.Fatalf("Object %s not in CAS index after fix: %v", objectID, err)
 	}
 
 	if indexedHash != hash {

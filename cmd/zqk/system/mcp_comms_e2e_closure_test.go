@@ -29,7 +29,7 @@ func TestMCPCommsE2EClosure(t *testing.T) {
 
 	moduleRoot, err := findModuleRoot()
 	if err != nil {
-		t.Skipf("Not in a Go module: %v", err)
+		t.Fatalf("Not in a Go module: %v", err)
 	}
 
 	// 1. Setup isolated environment

@@ -215,7 +215,7 @@ func TestRealConfig_HighVolumeKinds_HaveEmptyProtectStatuses(t *testing.T) {
 func TestRealConfig_HighVolumeKinds_DisableArchive(t *testing.T) {
 	projectRoot, err := filepath.Abs("../..")
 	if err != nil {
-		t.Skip("Could not determine project root")
+		t.Fatalf("Could not determine project root: %v", err)
 	}
 	cfg, err := NewRetentionToleranceLoader(projectRoot).Load()
 	if err != nil {

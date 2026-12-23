@@ -73,9 +73,8 @@ func TestSyncRequiresGitRepository(t *testing.T) {
 }
 
 func TestSyncWithGitRepository(t *testing.T) {
-	// Skip if git is not available
 	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available, skipping test")
+		t.Fatalf("git not available: %v", err)
 	}
 
 	// Create temporary directory for testing

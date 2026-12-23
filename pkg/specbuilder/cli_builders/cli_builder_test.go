@@ -26,7 +26,9 @@ func TestCLIBuilder_WrapsZQK(t *testing.T) {
 	}
 
 	testRoot := t.TempDir()
-	_ = testenvroot.BootstrapRoot(testRoot, "../../../")
+	if err := testenvroot.BootstrapRoot(testRoot, "../../../"); err != nil {
+		t.Fatalf("BootstrapRoot: %v", err)
+	}
 	builder := NewCLIBuilder(spec, nil).
 		WithEnv(testkit.SubprocessEnvWithHarnessKey(testRoot,
 			"ZQK_SESSION_ID=",
@@ -34,8 +36,8 @@ func TestCLIBuilder_WrapsZQK(t *testing.T) {
 		)).
 		WithArgs("run", "../../../cmd/zqk", "object", "list", "policy", "--limit", "1")
 
-	if _, err := fileutil.Stat("../../../cmd/zqk"); fileutil.IsNotExist(err) {
-		t.Skip("Skipping test because cmd/zqk does not exist (likely in open-core candidate tree)")
+	if _, err := fileutil.Stat("../../../cmd/zqk"); err != nil {
+		t.Fatalf("expected ../../../cmd/zqk to exist in repository tree: %v", err)
 	}
 
 	output, err := builder.Execute(context.Background())

@@ -3,7 +3,6 @@ package system
 // BLI-177483 exempt (TEARDOWN_PIPELINE_INVENTORY): no temp ZQK tree; field-registry helpers mutate TestRoot. Not RunProjectTestTeardown.
 
 import (
-	"strings"
 	"sync"
 	"testing"
 
@@ -189,18 +188,12 @@ func TestStreamingTemplateCache_PreloadAllKinds(t *testing.T) {
 	// Preload all templates
 	err := cache.PreloadAllKinds()
 	if err != nil {
-		if strings.Contains(err.Error(), "could not find specs directory") {
-			t.Skipf("repo specs not available: %v", err)
-		}
 		t.Fatalf("Failed to preload all kinds: %v", err)
 	}
 
 	// Get all kinds
 	kinds, err := cache.GetAllKinds()
 	if err != nil {
-		if strings.Contains(err.Error(), "could not find specs directory") {
-			t.Skipf("repo specs not available: %v", err)
-		}
 		t.Fatalf("Failed to get all kinds: %v", err)
 	}
 

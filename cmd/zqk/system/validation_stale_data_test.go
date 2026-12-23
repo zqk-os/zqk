@@ -148,7 +148,7 @@ func TestValidationStaleData_AfterUpdate(t *testing.T) {
 	_ = storage.FlushAllListingIndexesForProjectRoot(testRoot)
 	objectFile, err := fileStorage.GetFilePathForObject("POL-AGENT-003", "policy")
 	if err != nil || objectFile == emptyValue {
-		t.Skipf("Policy file for POL-AGENT-003 not found after update: %v", err)
+		t.Fatalf("Policy file for POL-AGENT-003 not found after update: %v", err)
 	}
 
 	// Re-parse the object (this simulates what happens in checkObject)

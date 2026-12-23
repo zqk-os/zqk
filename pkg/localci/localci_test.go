@@ -38,7 +38,7 @@ func TestWorktreeListContains(t *testing.T) {
 
 func TestCheckoutDemote_gitWorktree(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not on PATH")
+		t.Fatalf("git not on PATH: %v", err)
 	}
 	ctx := context.Background()
 	repo := t.TempDir()

@@ -156,8 +156,7 @@ func runBootstrapCRUDForKind(t *testing.T, cliBinary, tmpDir string, env []strin
 	templatePath := filepath.Join(tmpDir, fmt.Sprintf("template-%s.yaml", kind))
 	out, err := runWithTimeout("object template "+kind, "object", "template", kind, "--output", templatePath)
 	if err != nil {
-		t.Skipf("template for %s failed: %v\n%s", kind, err, out)
-		return
+		t.Fatalf("template for %s failed: %v\n%s", kind, err, out)
 	}
 
 	// 2) Patch template: set id, title, status, and common required fields so create can succeed where possible
@@ -167,8 +166,7 @@ func runBootstrapCRUDForKind(t *testing.T, cliBinary, tmpDir string, env []strin
 	}
 	var obj map[string]any
 	if err := yaml.Unmarshal(data, &obj); err != nil {
-		t.Skipf("template for %s not parseable as single YAML doc (multi-doc or format): %v", kind, err)
-		return
+		t.Fatalf("template for %s not parseable as single YAML doc: %v", kind, err)
 	}
 	obj[objects.FieldKeyID] = id
 	obj[objects.FieldKeyTitle] = title
@@ -191,8 +189,7 @@ func runBootstrapCRUDForKind(t *testing.T, cliBinary, tmpDir string, env []strin
 	// 3) Create (--relaxed to allow refs to be missing in greenfield)
 	out, err = runWithTimeout("object create "+kind, "object", "create", kind, "--file", templatePath, "--relaxed")
 	if err != nil {
-		t.Skipf("create %s failed (may need refs or special setup): %v\n%s", kind, err, out)
-		return
+		t.Fatalf("create %s failed: %v\n%s", kind, err, out)
 	}
 
 	// 4) Get
@@ -309,9 +306,9 @@ func TestBootstrap_CRUD_Greenfield(t *testing.T) {
 		out, err := run.CombinedOutput()
 		if err != nil {
 			if ctx.Err() == context.DeadlineExceeded {
-				t.Skipf("internal create kind_synonym timed out after %v", cliCommandTimeout)
+				t.Fatalf("internal create kind_synonym timed out after %v", cliCommandTimeout)
 			}
-			t.Skipf("internal create kind_synonym failed (e.g. ID format not accepted in bootstrap): %v\n%s", err, out)
+			t.Fatalf("internal create kind_synonym failed: %v\n%s", err, out)
 		}
 		run = execwrap.Command(cliBinary, "internal", "list", "kind_synonym")
 		zqkenv.WireExecForIsolatedProject(run, scenarioDir)

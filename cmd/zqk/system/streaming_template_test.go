@@ -147,9 +147,6 @@ func TestValidateFieldCompleteness(t *testing.T) {
 	t.Cleanup(ensureRepoSpecsForFieldRegistry(t))
 	fieldRegistry := objects.GetGlobalFieldRegistry()
 	if err := fieldRegistry.LoadFields(); err != nil {
-		if strings.Contains(err.Error(), "could not find specs directory") {
-			t.Skipf("Specs directory not available (e.g. under bundler): %v", err)
-		}
 		t.Fatalf("Failed to reload field registry: %v", err)
 	}
 

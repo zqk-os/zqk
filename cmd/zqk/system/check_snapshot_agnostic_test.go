@@ -112,7 +112,7 @@ namespace_id: %s
 func TestCheckCommand_WithRestoredSnapshot(t *testing.T) {
 	// Skip if snapshot doesn't exist
 	snapshotPath := "test-scenarios/check-violation-resolver/check-snapshot-latest.csnap"
-	if _, err := fileutil.Stat(snapshotPath); fileutil.IsNotExist(err) {
+	if !fileutil.Exists(snapshotPath) {
 		t.Skipf("Snapshot not found: %s", snapshotPath)
 	}
 

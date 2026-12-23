@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -130,8 +131,11 @@ func TestDiscoverArchitectureDocs_SkipsAppleDoubleAndSymlinks(t *testing.T) {
 	if err := fileutil.WriteFile(outside, []byte("secret"), paths.FilePerm644); err != nil {
 		t.Fatal(err)
 	}
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires elevated privileges on Windows")
+	}
 	if err := os.Symlink(outside, filepath.Join(archDir, "ADR_002_link.md")); err != nil {
-		t.Skipf("symlink not supported: %v", err)
+		t.Fatalf("symlink creation failed: %v", err)
 	}
 
 	docs := discoverArchitectureDocs(root, 10)

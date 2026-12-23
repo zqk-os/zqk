@@ -648,7 +648,7 @@ func TestMCPAuthentication_GitClean_GH966(t *testing.T) {
 	initCmd := testkit.ManagedCommand(t, ctx, "git", "init")
 	initCmd.Dir = tmpRoot
 	if out, err := initCmd.CombinedOutput(); err != nil {
-		t.Skipf("git not available or init failed: %v, %s", err, string(out))
+		t.Fatalf("git init failed: %v, %s", err, string(out))
 	}
 
 	// Configure git author
@@ -658,7 +658,9 @@ func TestMCPAuthentication_GitClean_GH966(t *testing.T) {
 	} {
 		c := testkit.ManagedCommand(t, ctx, "git", args...)
 		c.Dir = tmpRoot
-		_ = c.Run()
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v, %s", args, err, string(out))
+		}
 	}
 
 	// Create required directories and files

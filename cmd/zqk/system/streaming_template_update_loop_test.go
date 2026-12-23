@@ -134,9 +134,6 @@ func TestUpdateLoopProcessor_ProcessUpdateLoop_Basic(t *testing.T) {
 	t.Cleanup(ensureRepoSpecsForFieldRegistry(t))
 	fieldRegistry := objects.GetGlobalFieldRegistry()
 	if err := fieldRegistry.LoadFields(); err != nil {
-		if strings.Contains(err.Error(), "could not find specs directory") {
-			t.Skipf("Specs directory not available (e.g. under bundler): %v", err)
-		}
 		t.Fatalf("Failed to reload field registry: %v", err)
 	}
 
@@ -198,9 +195,6 @@ func TestUpdateLoopProcessor_DetectChangedFields(t *testing.T) {
 	t.Cleanup(ensureRepoSpecsForFieldRegistry(t))
 	fieldRegistry := objects.GetGlobalFieldRegistry()
 	if err := fieldRegistry.LoadFields(); err != nil {
-		if strings.Contains(err.Error(), "could not find specs directory") {
-			t.Skipf("Specs directory not available (e.g. under bundler): %v", err)
-		}
 		t.Fatalf("Failed to reload field registry: %v", err)
 	}
 
@@ -234,9 +228,6 @@ func TestUpdateLoopProcessor_DetectChangedFields_IgnoresImmutable(t *testing.T) 
 	t.Cleanup(ensureRepoSpecsForFieldRegistry(t))
 	fieldRegistry := objects.GetGlobalFieldRegistry()
 	if err := fieldRegistry.LoadFields(); err != nil {
-		if strings.Contains(err.Error(), "could not find specs directory") {
-			t.Skipf("Specs directory not available (e.g. under bundler): %v", err)
-		}
 		t.Fatalf("Failed to reload field registry: %v", err)
 	}
 
@@ -271,9 +262,6 @@ func TestUpdateLoopProcessor_GeneratePreviewDiff(t *testing.T) {
 	t.Cleanup(ensureRepoSpecsForFieldRegistry(t))
 	fieldRegistry := objects.GetGlobalFieldRegistry()
 	if err := fieldRegistry.LoadFields(); err != nil {
-		if strings.Contains(err.Error(), "could not find specs directory") {
-			t.Skipf("Specs directory not available (e.g. under bundler): %v", err)
-		}
 		t.Fatalf("Failed to reload field registry: %v", err)
 	}
 
@@ -314,9 +302,6 @@ func TestUpdateLoopProcessor_BuildCurrentValues(t *testing.T) {
 	t.Cleanup(ensureRepoSpecsForFieldRegistry(t))
 	fieldRegistry := objects.GetGlobalFieldRegistry()
 	if err := fieldRegistry.LoadFields(); err != nil {
-		if strings.Contains(err.Error(), "could not find specs directory") {
-			t.Skipf("Specs directory not available (e.g. under bundler): %v", err)
-		}
 		t.Fatalf("Failed to reload field registry: %v", err)
 	}
 
@@ -358,9 +343,6 @@ func TestUpdateLoopProcessor_BuildCurrentValues_AllFields(t *testing.T) {
 	t.Cleanup(ensureRepoSpecsForFieldRegistry(t))
 	fieldRegistry := objects.GetGlobalFieldRegistry()
 	if err := fieldRegistry.LoadFields(); err != nil {
-		if strings.Contains(err.Error(), "could not find specs directory") {
-			t.Skipf("Specs directory not available (e.g. under bundler): %v", err)
-		}
 		t.Fatalf("Failed to reload field registry: %v", err)
 	}
 

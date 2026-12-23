@@ -10,12 +10,12 @@ import (
 
 func TestBinaryDetector_GetPath(t *testing.T) {
 	t.Parallel()
-	detector := NewBinaryDetector()
-
-	// Test when binary is not found
-	_, err := detector.GetPath()
-	if err == nil {
-		t.Skip("Binary found in PATH - skipping test")
+	// Test when binary is not found in an isolated empty search path
+	emptyDir := t.TempDir()
+	detector := NewBinaryDetector().WithSearchPaths([]string{emptyDir})
+	detector.binaryName = "zqk-migrate-nonexistent-test-binary"
+	if _, err := detector.GetPath(); err == nil {
+		t.Fatalf("expected error when binary %q is absent from PATH and %s", detector.binaryName, emptyDir)
 	}
 
 	// Test with custom search path
@@ -105,22 +105,19 @@ func TestVerifyBinaryIntegrity(t *testing.T) {
 
 func TestBinaryDetector_GetVersion(t *testing.T) {
 	t.Parallel()
-	// This test requires the actual binary or a mock
-	// Skip if binary not available
-	detector := NewBinaryDetector()
-	path, err := detector.GetPath()
-	if err != nil {
-		t.Skip("Binary not available - skipping version test")
+	testDir := t.TempDir()
+	mockBin := filepath.Join(testDir, "zqk-migrate")
+	if err := fileutil.WriteFile(mockBin, []byte("#!/bin/sh\necho '1.2.3'\n"), paths.DirPerm755); err != nil {
+		t.Fatalf("Failed to create mock binary: %v", err)
 	}
 
-	version, err := detector.GetVersion(path)
+	detector := NewBinaryDetector().WithSearchPaths([]string{testDir})
+	version, err := detector.GetVersion(mockBin)
 	if err != nil {
-		t.Logf("Could not get version (binary may not support --version): %v", err)
-		return
+		t.Fatalf("GetVersion(%s) failed: %v", mockBin, err)
 	}
-
-	if version == emptyValue {
-		t.Error("Version should not be empty")
+	if version != "1.2.3" {
+		t.Errorf("Version = %q, want %q", version, "1.2.3")
 	}
 }
 

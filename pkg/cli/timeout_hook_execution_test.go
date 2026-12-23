@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -320,15 +321,19 @@ func TestExecuteCommandWithTimeout_SignalInterrupt(t *testing.T) {
 		t.Fatal("command executor goroutine did not start within 2 seconds")
 	}
 
+	if runtime.GOOS == "windows" {
+		t.Skip("SIGINT signaling requires POSIX")
+	}
+
 	// Send interrupt signal to current process
 	proc, err := os.FindProcess(os.Getpid())
 	if err != nil {
-		t.Skipf("Cannot find process for signal test: %v", err)
+		t.Fatalf("Cannot find process for signal test: %v", err)
 	}
 
 	// Send SIGINT (interrupt signal)
 	if err := proc.Signal(syscall.SIGINT); err != nil {
-		t.Skipf("Cannot send signal for test: %v", err)
+		t.Fatalf("Cannot send SIGINT for test: %v", err)
 	}
 
 	// Wait for execution to complete
