@@ -15,7 +15,7 @@ import (
 // TestClientIDEstablishment tests that client ID is properly established
 func TestClientIDEstablishment(t *testing.T) {
 	t.Parallel()
-	server := createTestServerWithoutRegistry() // Use server without registry for basic tests
+	server := createIsolatedTestServerWithoutRegistry(t) // Hermetic root isolated from live workspace CAS
 
 	// Test 1: Client ID from initialize capabilities
 	t.Run("from_initialize_capabilities", func(t *testing.T) {
@@ -249,7 +249,7 @@ func TestClientIDInEventsSubscribe(t *testing.T) {
 // TestClientIDReinitialization tests client ID handling during re-initialization
 func TestClientIDReinitialization(t *testing.T) {
 	t.Parallel()
-	server := createTestServerWithoutRegistry() // Use server without registry
+	server := createIsolatedTestServerWithoutRegistry(t) // Hermetic root isolated from live workspace CAS
 
 	// Test: Client ID is updated during re-initialization
 	t.Run("updated_on_reinitialize", func(t *testing.T) {
