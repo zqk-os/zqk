@@ -5,7 +5,7 @@ package code_reference
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_code_referencesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_code_references"
+	domain_deliveryenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_delivery"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,13 +34,13 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_code_referencesenum.Status
+type Status = domain_deliveryenum.CodeReferenceStatus
 
 const (
-	StatusActive     Status = shared_code_referencesenum.StatusActive
-	StatusArchived   Status = shared_code_referencesenum.StatusArchived
-	StatusComplete   Status = shared_code_referencesenum.StatusComplete
-	StatusConceptual Status = shared_code_referencesenum.StatusConceptual
-	StatusOriginated Status = shared_code_referencesenum.StatusOriginated
-	StatusVerified   Status = shared_code_referencesenum.StatusVerified
+	StatusActive     Status = domain_deliveryenum.CodeReferenceStatusActive
+	StatusArchived   Status = domain_deliveryenum.CodeReferenceStatusArchived
+	StatusComplete   Status = domain_deliveryenum.CodeReferenceStatusComplete
+	StatusConceptual Status = domain_deliveryenum.CodeReferenceStatusConceptual
+	StatusOriginated Status = domain_deliveryenum.CodeReferenceStatusOriginated
+	StatusVerified   Status = domain_deliveryenum.CodeReferenceStatusVerified
 )

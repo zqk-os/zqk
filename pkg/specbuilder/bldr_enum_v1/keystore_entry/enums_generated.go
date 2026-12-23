@@ -5,7 +5,7 @@ package keystore_entry
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_keystore_entriesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_keystore_entries"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,13 +34,13 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_keystore_entriesenum.Status
+type Status = domain_infraenum.KeystoreEntryStatus
 
 const (
-	StatusActive     Status = shared_keystore_entriesenum.StatusActive
-	StatusArchived   Status = shared_keystore_entriesenum.StatusArchived
-	StatusConceptual Status = shared_keystore_entriesenum.StatusConceptual
-	StatusError      Status = shared_keystore_entriesenum.StatusError
-	StatusOriginated Status = shared_keystore_entriesenum.StatusOriginated
-	StatusRevoked    Status = shared_keystore_entriesenum.StatusRevoked
+	StatusActive     Status = domain_infraenum.KeystoreEntryStatusActive
+	StatusArchived   Status = domain_infraenum.KeystoreEntryStatusArchived
+	StatusConceptual Status = domain_infraenum.KeystoreEntryStatusConceptual
+	StatusError      Status = domain_infraenum.KeystoreEntryStatusError
+	StatusOriginated Status = domain_infraenum.KeystoreEntryStatusOriginated
+	StatusRevoked    Status = domain_infraenum.KeystoreEntryStatusRevoked
 )

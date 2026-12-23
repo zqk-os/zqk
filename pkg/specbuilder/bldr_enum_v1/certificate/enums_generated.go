@@ -5,7 +5,7 @@ package certificate
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_certificatesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_certificates"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_certificatesenum.Status
+type Status = domain_infraenum.CertificateStatus
 
 const (
-	StatusApproved    Status = shared_certificatesenum.StatusApproved
-	StatusArchived    Status = shared_certificatesenum.StatusArchived
-	StatusConceptual  Status = shared_certificatesenum.StatusConceptual
-	StatusError       Status = shared_certificatesenum.StatusError
-	StatusImplemented Status = shared_certificatesenum.StatusImplemented
-	StatusInProgress  Status = shared_certificatesenum.StatusInProgress
-	StatusOriginated  Status = shared_certificatesenum.StatusOriginated
-	StatusProposed    Status = shared_certificatesenum.StatusProposed
+	StatusApproved    Status = domain_infraenum.CertificateStatusApproved
+	StatusArchived    Status = domain_infraenum.CertificateStatusArchived
+	StatusConceptual  Status = domain_infraenum.CertificateStatusConceptual
+	StatusError       Status = domain_infraenum.CertificateStatusError
+	StatusImplemented Status = domain_infraenum.CertificateStatusImplemented
+	StatusInProgress  Status = domain_infraenum.CertificateStatusInProgress
+	StatusOriginated  Status = domain_infraenum.CertificateStatusOriginated
+	StatusProposed    Status = domain_infraenum.CertificateStatusProposed
 )

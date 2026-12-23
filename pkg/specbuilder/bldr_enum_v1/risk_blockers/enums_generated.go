@@ -5,7 +5,7 @@ package risk_blockers
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_risk_blockersenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_risk_blockers"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type PriorityTier = base_objectenum.PriorityTier
@@ -59,13 +59,13 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_risk_blockersenum.Status
+type Status = domain_infraenum.RiskBlockerStatus
 
 const (
-	StatusArchived    Status = shared_risk_blockersenum.StatusArchived
-	StatusError       Status = shared_risk_blockersenum.StatusError
-	StatusImplemented Status = shared_risk_blockersenum.StatusImplemented
-	StatusInProgress  Status = shared_risk_blockersenum.StatusInProgress
-	StatusOpen        Status = shared_risk_blockersenum.StatusOpen
-	StatusProposed    Status = shared_risk_blockersenum.StatusProposed
+	StatusArchived    Status = domain_infraenum.RiskBlockerStatusArchived
+	StatusError       Status = domain_infraenum.RiskBlockerStatusError
+	StatusImplemented Status = domain_infraenum.RiskBlockerStatusImplemented
+	StatusInProgress  Status = domain_infraenum.RiskBlockerStatusInProgress
+	StatusOpen        Status = domain_infraenum.RiskBlockerStatusOpen
+	StatusProposed    Status = domain_infraenum.RiskBlockerStatusProposed
 )
