@@ -18,6 +18,7 @@ import (
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/validation/qa"
 )
 
 const (
@@ -337,13 +338,29 @@ func TestBuilderPurity_OperationalProof(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(tmpDir, "CLAUDE.md"))
 }
 
+func auditSyntheticBuilderDir(t *testing.T, maxNonGen int, files map[string]string, expectedViolations ...string) *builderPurityReport {
+	t.Helper()
+	tmpDir := t.TempDir()
+	for name, content := range files {
+		require.NoError(t, fileutil.WriteSecureFile(filepath.Join(tmpDir, name), []byte(content)))
+	}
+	report, err := auditBuilderPackagePurity(tmpDir, maxNonGen)
+	require.NoError(t, err)
+	if len(expectedViolations) > 0 {
+		require.NotEmpty(t, report.Violations)
+		joined := strings.Join(report.Violations, "\n")
+		for _, expected := range expectedViolations {
+			assert.Contains(t, joined, expected)
+		}
+	}
+	return report
+}
+
 func TestBuilderPurity_NegativeAdversarialBoundary(t *testing.T) {
 	t.Parallel()
 
 	t.Run("rejects hand-written logic file with fileutil IO and RunE", func(t *testing.T) {
 		t.Parallel()
-		tmpDir := t.TempDir()
-		badFile := filepath.Join(tmpDir, "foo_logic.go")
 		badSrc := `package bldr_cli_cmd_v1
 
 import (
@@ -356,83 +373,80 @@ func RunFoo(cmd *cobra.Command, _ []string) error {
 	return fileutil.WriteFile("x.txt", []byte("bad"))
 }
 `
-		require.NoError(t, fileutil.WriteSecureFile(badFile, []byte(badSrc)))
-
-		report, err := auditBuilderPackagePurity(tmpDir, 5)
-		require.NoError(t, err)
-		require.NotEmpty(t, report.Violations)
-
-		joined := strings.Join(report.Violations, "\n")
-		assert.Contains(t, joined, "*_logic.go files are forbidden")
-		assert.Contains(t, joined, `disallowed non-builder import "github.com/zqk-os/zqk/pkg/utils/fileutil"`)
-		assert.Contains(t, joined, "Run* execution function RunFoo is forbidden")
-		assert.Contains(t, joined, "hand-written RunE assignment")
-		assert.Contains(t, joined, "forbidden filesystem I/O call fileutil.WriteFile")
+		auditSyntheticBuilderDir(t, 5, map[string]string{"foo_logic.go": badSrc},
+			"*_logic.go files are forbidden",
+			`disallowed non-builder import "github.com/zqk-os/zqk/pkg/utils/fileutil"`,
+			"Run* execution function RunFoo is forbidden",
+			"hand-written RunE assignment",
+			"forbidden filesystem I/O call fileutil.WriteFile",
+		)
 	})
 
 	t.Run("rejects exceeding non-generated file cap", func(t *testing.T) {
 		t.Parallel()
-		tmpDir := t.TempDir()
 		stub := "package bldr_cli_cmd_v1\n\nfunc NewA() {}\n"
-		require.NoError(t, fileutil.WriteSecureFile(filepath.Join(tmpDir, "a_command_builder.go"), []byte(stub)))
-		require.NoError(t, fileutil.WriteSecureFile(filepath.Join(tmpDir, "b_command_builder.go"), []byte(stub)))
-
-		report, err := auditBuilderPackagePurity(tmpDir, 1)
-		require.NoError(t, err)
-		require.NotEmpty(t, report.Violations)
-		assert.Contains(t, strings.Join(report.Violations, "\n"), "non-generated file count 2 exceeds static-floor cap 1")
+		auditSyntheticBuilderDir(t, 1, map[string]string{
+			"a_command_builder.go": stub,
+			"b_command_builder.go": stub,
+		}, "non-generated file count 2 exceeds static-floor cap 1")
 	})
 
 	t.Run("detects rogue hand-written misc command builder outside rules_generate_wire.go", func(t *testing.T) {
 		t.Parallel()
-		tmpDir := t.TempDir()
 		stub := "package bldr_cli_cmd_v1\n\nfunc NewRogue() {}\n"
-		require.NoError(t, fileutil.WriteSecureFile(filepath.Join(tmpDir, "pre_commit_rogue_command_builder.go"), []byte(stub)))
-
-		report, err := auditBuilderPackagePurity(tmpDir, 5)
-		require.NoError(t, err)
+		report := auditSyntheticBuilderDir(t, 5, map[string]string{
+			"pre_commit_rogue_command_builder.go": stub,
+		})
 		assert.Equal(t, []string{"pre_commit_rogue_command_builder.go"}, report.UnexpectedMiscNonGenerated)
 	})
 
 	t.Run("rejects hand-written non-generated system_* builder", func(t *testing.T) {
 		t.Parallel()
-		tmpDir := t.TempDir()
 		stub := "package bldr_cli_cmd_v1\n\nfunc NewSystemRogueCommandBuilder() {}\n"
-		require.NoError(t, fileutil.WriteSecureFile(filepath.Join(tmpDir, "system_rogue_command_builder.go"), []byte(stub)))
-
-		report, err := auditBuilderPackagePurity(tmpDir, 5)
-		require.NoError(t, err)
+		report := auditSyntheticBuilderDir(t, 5, map[string]string{
+			"system_rogue_command_builder.go": stub,
+		}, "hand-written system_* files are forbidden in bldr_cli_cmd_v1")
 		assert.Equal(t, 1, report.NonGeneratedSystemCount)
-		require.NotEmpty(t, report.Violations)
-		assert.Contains(t, strings.Join(report.Violations, "\n"), "hand-written system_* files are forbidden in bldr_cli_cmd_v1")
 	})
 
 	t.Run("rejects synthetic non-generated object_* builder", func(t *testing.T) {
 		t.Parallel()
-		tmpDir := t.TempDir()
 		stub := "package bldr_cli_cmd_v1\n\nimport \"github.com/spf13/cobra\"\n\nfunc NewObjectSyntheticCommandBuilder() *cobra.Command { return nil }\n"
-		require.NoError(t, fileutil.WriteSecureFile(filepath.Join(tmpDir, "object_synthetic_command_builder.go"), []byte(stub)))
-
-		report, err := auditBuilderPackagePurity(tmpDir, 5)
-		require.NoError(t, err)
-		require.NotEmpty(t, report.Violations)
-		assert.Contains(t, strings.Join(report.Violations, "\n"), "non-generated object_* command builder is forbidden")
+		auditSyntheticBuilderDir(t, 5, map[string]string{
+			"object_synthetic_command_builder.go": stub,
+		}, "non-generated object_* command builder is forbidden")
 	})
 
 	t.Run("rejects synthetic scheduler_builders.go exceeding standard 80-line cap", func(t *testing.T) {
 		t.Parallel()
-		tmpDir := t.TempDir()
 		var sb strings.Builder
 		sb.WriteString("package bldr_cli_cmd_v1\n\nimport \"github.com/spf13/cobra\"\n\n")
 		for i := 0; i < 82; i++ {
 			fmt.Fprintf(&sb, "// filler line %d\n", i)
 		}
 		sb.WriteString("func NewSchedulerSyntheticCommandBuilder() *cobra.Command { return nil }\n")
-		require.NoError(t, fileutil.WriteSecureFile(filepath.Join(tmpDir, "scheduler_builders.go"), []byte(sb.String())))
-
-		report, err := auditBuilderPackagePurity(tmpDir, 5)
-		require.NoError(t, err)
-		require.NotEmpty(t, report.Violations)
-		assert.Contains(t, strings.Join(report.Violations, "\n"), "scheduler_builders.go: line count 87 exceeds budget 80")
+		auditSyntheticBuilderDir(t, 5, map[string]string{
+			"scheduler_builders.go": sb.String(),
+		}, "scheduler_builders.go: line count 87 exceeds budget 80")
 	})
+}
+
+func TestBuilderPurity_ASTAuditorHygiene(t *testing.T) {
+	t.Parallel()
+
+	_, thisFile, _, ok := runtime.Caller(0)
+	require.True(t, ok, "resolve current test file path")
+
+	auditor := qa.NewASTAuditor()
+	violations, err := auditor.AuditFile(thisFile)
+	require.NoError(t, err)
+
+	var blocking []string
+	for _, v := range violations {
+		sev := strings.ToLower(v.Severity)
+		if sev == "error" || sev == "high" || sev == "medium" {
+			blocking = append(blocking, fmt.Sprintf("%s:%d [%s/%s] %s", filepath.Base(v.Pos.Filename), v.Pos.Line, v.Severity, v.Type, v.Message))
+		}
+	}
+	assert.Empty(t, blocking, "builder_purity_test.go must have zero ASTAuditor violations:\n%s", strings.Join(blocking, "\n"))
 }
