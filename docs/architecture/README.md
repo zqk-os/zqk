@@ -95,6 +95,7 @@ The architecture is built on four core pillars:
 ## CEF Hardening & Modularization ADRs (Continued)
 
 - **[Strict RWMutex Synchronization Discipline for `pkg/objectidcache.ObjectIDCache` ADR](./ADR_OBJECTIDCACHE_THREAD_SAFETY.md)**: Enforces strict `sync.RWMutex` discipline across all `ObjectIDCache` field accesses, exported mutators, and package hooks with AST static-floor and high-contention `-race` regression verification.
+- **[Linear-Scaling System Check & Fail-Closed Context Cancellation ADR](./ADR_SYSTEM_CHECK_LINEAR_SCALING.md)**: Eliminates >5m CPU stalls in full-workspace `zqk system check` via shared spec/lifecycle memoization, O(1) indexed reverse-reference lookups, single-pass `WalkDir` orphan scanning, and fail-closed `ctx.Err()` propagation.
 
 ---
 
