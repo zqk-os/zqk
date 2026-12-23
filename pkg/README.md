@@ -54,7 +54,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [config](./config/) | `github.com/zqk-os/zqk/pkg/config` | 12+15 | 15 | - | ❌ - | Kernel configuration loading, YAML parsing, environment overrides, and schema validation. |
 | [configsync](./configsync/) | `github.com/zqk-os/zqk/pkg/configsync` | 10+2 | 2 | - | ❌ - | Configsync component and domain abstractions for ZQK Core. |
 | [consensus](./consensus/) | `github.com/zqk-os/zqk/pkg/consensus` | 6+6 | 6 | - | ❌ - | Consensus component and domain abstractions for ZQK Core. |
-| [context](./context/) | `github.com/zqk-os/zqk/pkg/context` | 16+12 | 12 | - | ❌ - | Context management, security principal propagation, and request-scoped state. |
+| [context](./context/) | `github.com/zqk-os/zqk/pkg/context` | 16+13 | 13 | - | ❌ - | Context management, security principal propagation, and request-scoped state. |
 | [contextevents](./contextevents/) | `github.com/zqk-os/zqk/pkg/contextevents` | 3+3 | 3 | - | ❌ - | Event dispatching and subscription scoped to execution contexts. |
 | [contractchange](./contractchange/) | `github.com/zqk-os/zqk/pkg/contractchange` | 2+4 | 4 | - | ❌ - | Tracking and auditing schema and contract mutations across kernel versions. |
 | [convergence](./convergence/) | `github.com/zqk-os/zqk/pkg/convergence` | 5+5 | 5 | - | ❌ - | Target state convergence controllers, admission checks, and milestone progression. |
@@ -167,7 +167,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [predicate](./predicate/) | `github.com/zqk-os/zqk/pkg/predicate` | 2+4 | 4 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [primaryorch](./primaryorch/) | `github.com/zqk-os/zqk/pkg/primaryorch` | 5+10 | 10 | - | ❌ - | Primary agent orchestration engine, session coordination, and run tracking. |
 | [prime](./prime/) | `github.com/zqk-os/zqk/pkg/prime` | 3+5 | 5 | - | ❌ - | Prime component and domain abstractions for ZQK Core. |
-| [process](./process/) | `github.com/zqk-os/zqk/pkg/process` | 7+9 | 9 | - | ❌ - | Operating system process management, PID tracking, and graceful signal handling. |
+| [process](./process/) | `github.com/zqk-os/zqk/pkg/process` | 7+10 | 10 | - | ❌ - | Operating system process management, PID tracking, and graceful signal handling. |
 | [processhygiene](./processhygiene/) | `github.com/zqk-os/zqk/pkg/processhygiene` | 6+18 | 18 | - | ❌ - | Workspace hygiene auditing, dead-code detection, and repository cleanliness. |
 | [processing](./processing/) | `github.com/zqk-os/zqk/pkg/processing` | 2+4 | 4 | - | ❌ - | Processing component and domain abstractions for ZQK Core. |
 | [projecttemp](./projecttemp/) | `github.com/zqk-os/zqk/pkg/projecttemp` | 3+4 | 4 | - | ❌ - | Hosts isolated temp-project teardown helpers that must not import pkg/storage (storage imports pkg/validation and other consume... |
