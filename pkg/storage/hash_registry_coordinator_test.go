@@ -185,9 +185,11 @@ func TestHashRegistry_CoordinatorIntegration_NoProjectRoot(t *testing.T) {
 	if err := registry.Save(); err != nil {
 		t.Fatalf("Save() failed: %v", err)
 	}
-
-	// Intentional negative-assertion window confirming no async callback fires without project root.
-	time.Sleep(50 * time.Millisecond)
+	// emitBatchEvent returns synchronously before spawning a goroutine when project root is unset,
+	// and Save() completes only after processBatch finishes.
+	if err := registry.InitiateShutdown(); err != nil {
+		t.Fatalf("InitiateShutdown() failed: %v", err)
+	}
 
 	// Callback should not be called without project root
 	if callbackWaiter.Count() != 0 {
