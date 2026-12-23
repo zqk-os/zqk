@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -125,7 +126,11 @@ func TestHostService_HomeMissingAndRegistryErrorBoundaries(t *testing.T) {
 	_, laErr := LaunchAgentsDir()
 	require.Error(t, laErr)
 	_, plistErr := readLaunchAgentPlists()
-	require.Error(t, plistErr)
+	if runtime.GOOS == "darwin" {
+		require.Error(t, plistErr)
+	} else {
+		require.NoError(t, plistErr)
+	}
 
 	// 2. Corrupt registry.json fails closed across every mutator and query path.
 	setupAdversarialHome(t)
@@ -310,6 +315,9 @@ func TestHostService_WranglerStatusAndStartBoundaries(t *testing.T) {
 			return []byte("state = running\npid = 4141\n"), nil
 		}
 		return []byte(listOut), nil
+	}
+	systemctlRunner = func(args ...string) ([]byte, error) {
+		return []byte("running"), nil
 	}
 
 	report2, err2 := NewRuntimeWrangler(regRoot).Status()
