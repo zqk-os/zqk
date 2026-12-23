@@ -5,7 +5,6 @@ package system
 
 import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
@@ -29,7 +28,7 @@ import (
 // NewMigrateLegacyToStreamCmd creates the migrate-legacy-to-stream command.
 // Command structure and flags are from .zqk/cli/specs/system/migrate_legacy_to_stream_command.yaml.
 func NewMigrateLegacyToStreamCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemMigrateCommandBuilder(), &cobra.Command{Use: "migrate"})
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("migrate").WithShort("Migrate legacy YAML objects into stream-backed storage").Build(), &cobra.Command{Use: "migrate"})
 	cli.EnsureCmdAnnotations(cmd)
 	cmd.Annotations[cli.AnnotationKeySystemKindValidate] = cli.KindValidateFlagKind
 	_ = cmd.MarkFlagRequired("kind")

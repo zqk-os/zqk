@@ -8,7 +8,6 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -280,7 +279,7 @@ func NewFeatureFlagsCmd() *cobra.Command {
 		AddExample("Disable async validation", "%s system feature-flags disable async_validation").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemFeatureFlagsCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("feature-flags [command] [flag-name]").WithShort("Manage feature flags").Build(), &cobra.Command{
 		Use:  "feature-flags [command] [flag-name]",
 		Args: cobra.MinimumNArgs(0),
 	})

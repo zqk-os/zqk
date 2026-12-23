@@ -1,0 +1,6 @@
+$schema: "../_schemas/command_spec.schema.json"
+
+name: "migrate"
+short: "Migrate legacy workspace data to the current kernel layout"
+
+common_flags: false

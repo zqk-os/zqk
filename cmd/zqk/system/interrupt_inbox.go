@@ -11,14 +11,13 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/tde"
 )
 
 // NewInterruptInboxCmd creates a command group for reviewing Time-Delayed Execution envelopes.
 func NewInterruptInboxCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemInterruptInboxCommandBuilder(), &cobra.Command{Use: "interrupt-inbox"})
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("interrupt-inbox").WithShort("Review and resolve staged Time-Delayed Execution envelopes").Build(), &cobra.Command{Use: "interrupt-inbox"})
 	cli.BindAsyncProgress(cmd, runInterruptInbox)
 	return cmd
 }

@@ -17,9 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 110 |
+| Applied | 111 |
 | Still open | 0 |
-| Intentionally deferred | 4 |
+| Intentionally deferred | 3 |
 | Total | 114 |
 
 ## Inventory
@@ -32,8 +32,8 @@ Dispositions:
 | F-ARCH-001 | Move UI data queries out of `cmd/zqk` dependencies and split oversized TUI files | Applied | Modularized `pkg/tui` under 1,500-line budget (`model.go`, `views_*.go`) with zero `cmd/zqk` imports; verified by `pkg/tui/tui_modularization_test.go` and `ADR_TUI_MODULARIZATION.md`. |
 | F-ARCH-002 | Remove the `pkg/storage` import of `pkg/primaryorch` | Applied | `pkg/storage/object_storage_file.go` states there is no upward `pkg/storage -> pkg/primaryorch` import, and no production import remains. |
 | F-ARCH-003 | Split `cmd/zqk/system` and `cmd/zqk/app/root.go` into service packages | Applied | Extracted `pkg/cli/rootruntime` (`root.go` 872 -> 321) and `pkg/systemservice/{doctor,cleanup,snapshot}` with callback-inverted broker probing and `layering_guard_test.go`; see `ADR_SYSTEM_AND_ROOT_SERVICE_DECOMPOSITION.md`. |
-| F-ARCH-004 | Make command specifications the single source of truth and partition generated builders | Intentionally deferred | Wave 1 moved `rules_generate_logic.go` to `pkg/agentrules` and added `builder_purity_test.go` (`ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE1.md`). Wave 2 retired the 756-line `scheduler_builders.go` monolith with 43 generated builders (`208 -> 206` non-gen, `ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE2.md`). Wave 3A backfilled 32 `.zqk/cli/specs/object` specs, regenerated all 32 `object_*` builders (`206 -> 174` non-gen, 0 raw `object_*`, `ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE3A.md`). Remaining stubs stay deferred to Waves 3B/3C. |
-| F-ARCH-005 | Consolidate enum micro-packages into domain packages | Intentionally deferred | Wave 1 (`139 -> 130`, `ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE1.md`) moved concrete enums to `domain_kernel`/`domain_platform`; Wave 2A (`130 -> 123`, `ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE2A.md`) migrated 10 callers + `enum_codegen.go` and retired 7 `shared_*` shims; Wave 2B (`123 -> 114`, `ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE2B.md`) introduced `domain_agent`, routed `enum_codegen.go` + 10 agent/team callers directly, retired 10 `shared_*` micro-packages (26 retired total), and ratcheted `domain_consolidation_test.go` to `<= 114`. Wave 2C remains. |
+| F-ARCH-004 | Make command specifications the single source of truth and partition generated builders | Applied | Wave 1 (`WAVE1.md`) moved `rules_generate_logic.go` to `pkg/agentrules`; Wave 2 (`WAVE2.md`) retired `scheduler_builders.go` (`208 -> 206`); Wave 3A (`WAVE3A.md`) spec-generated 32 `object_*` builders (`206 -> 174`); Wave 3B (`WAVE3B.md`) retired 69 `system_*` builders (`174 -> 105`); Wave 3C (`ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE3C.md`) retired all 104 remaining misc builders (`105 -> 1` non-generated = `rules_generate_wire.go` only, `0` legacy command builders, locked in `builder_purity_test.go`). |
+| F-ARCH-005 | Consolidate enum micro-packages into domain packages | Intentionally deferred | Wave 1 (`139 -> 130`, `ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE1.md`) moved concrete enums to `domain_kernel`/`domain_platform`; Wave 2A (`130 -> 123`, `ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE2A.md`) retired 7 `shared_*` shims; Wave 2B (`123 -> 114`, `ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE2B.md`) added `domain_agent`, migrated 10 agent/team callers + `enum_codegen.go`, retired 10 `shared_*` packages (26 total), and ratcheted `domain_consolidation_test.go` to `<= 114`. Waves 2C–2F remain. |
 
 ## Inventory: F-ARCH (continued)
 

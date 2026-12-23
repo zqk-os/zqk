@@ -1,0 +1,25 @@
+$schema: "../_schemas/command_spec.schema.json"
+
+name: "new"
+short: "Write draft YAML templates for object create and scenario bundles"
+description: |
+  Materialize editable drafts derived from object specs (cliexamples) or a minimal scenario bundle.
+  For a new kind definition file (object_specs YAML), use: zqk new object-spec <ontology> [--extends base_object]
+  Kind commands mint the object onto the draft plane. To persist an edited draft file:
+    zqk object create <kind>   (after a default-path draft, --file is optional)
+    zqk internal create <kind>   (privileged kinds; same last-draft pointer)
+    zqk system validate-scenario --file <draft>
+
+  Kind commands mint the object. --output is optional: a path also writes the minted YAML, and --output - prints it to stdout.
+  object-spec, bundle, and swarm still default to .zqk/drafts/ when --output is omitted.
+
+help:
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: false

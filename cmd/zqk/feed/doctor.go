@@ -15,7 +15,7 @@ import (
 )
 
 func NewDoctorCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewDoctorCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewFeedDoctorCommandBuilder()
 	cmd.RunE = runFeedDoctor
 	return cmd
 }

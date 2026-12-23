@@ -1,0 +1,6 @@
+$schema: "../_schemas/command_spec.schema.json"
+
+name: "bulk"
+short: "Bulk operations on registered health monitors"
+
+common_flags: false

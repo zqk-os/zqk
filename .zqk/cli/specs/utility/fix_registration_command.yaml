@@ -1,0 +1,6 @@
+$schema: "../_schemas/command_spec.schema.json"
+
+name: "fix-registration [id...]"
+short: "Repair missing or stale object index registrations"
+
+common_flags: false

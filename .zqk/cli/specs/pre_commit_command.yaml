@@ -1,0 +1,8 @@
+$schema: "_schemas/command_spec.schema.json"
+
+name: "pre-commit"
+short: "Run pre-commit repository validation hooks and verification suites"
+description: |
+  Executes pre-commit verification gates, linting checks, and AST integrity policies before repository commits.
+
+common_flags: false

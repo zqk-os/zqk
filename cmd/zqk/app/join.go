@@ -16,7 +16,7 @@ import (
 )
 
 func NewJoinCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewJoinCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewGraphJoinCommandBuilder()
 	cmd.Use = "join <peer-url>"
 	cmd.Args = cobra.ExactArgs(1)
 	cmd.Flags().String("alias", "", "peer alias")

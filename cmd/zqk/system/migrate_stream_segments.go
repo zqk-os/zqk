@@ -7,7 +7,6 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
@@ -15,7 +14,7 @@ import (
 
 // NewMigrateStreamSegmentsCmd creates the migrate-stream-segments command.
 func NewMigrateStreamSegmentsCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemMigrateStreamSegmentsCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("migrate-stream-segments").WithShort("Migrate stream segment filenames to canonical form").Build(), &cobra.Command{
 		Use:   "migrate-stream-segments",
 		Short: "Migrate stream segment filenames to canonical form",
 		Long: `In-place rename of segment files under .zqk/streams/<kind>/ from legacy

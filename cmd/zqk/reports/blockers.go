@@ -38,7 +38,7 @@ func NewBlockersCmd() *cobra.Command {
 		AddExample("Get with commit data explicitly enabled", "%s reports blockers --include-commit-data").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewReportsBlockersCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemReportsBlockersCommandBuilder(), &cobra.Command{
 		Use:  "blockers",
 		Args: cobra.NoArgs,
 		Annotations: map[string]string{

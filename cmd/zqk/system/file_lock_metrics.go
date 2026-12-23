@@ -30,7 +30,7 @@ func NewFileLockMetricsCmd() *cobra.Command {
 		AddExample("Flush with custom time window", "%s system metrics file-lock flush --window 1h").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemFileLockCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemMetricsFileLockCommandBuilder(), &cobra.Command{
 		Use: "file-lock",
 	})
 
@@ -51,7 +51,7 @@ func NewFileLockMetricsViewCmd() *cobra.Command {
 	).
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemViewCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemMetricsFileLockViewCommandBuilder(), &cobra.Command{
 		Use:  "view",
 		RunE: runFileLockMetricsView,
 	})
@@ -70,7 +70,7 @@ func NewFileLockMetricsFlushCmd() *cobra.Command {
 	).
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemFlushCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemMetricsFileLockFlushCommandBuilder(), &cobra.Command{
 		Use:  "flush",
 		RunE: runFileLockMetricsFlush,
 	})

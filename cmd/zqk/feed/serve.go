@@ -35,7 +35,7 @@ func generateFeedServeToken() (string, error) {
 
 // NewServeCmd creates zqk feed serve (private HTTP API).
 func NewServeCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewServeCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewFeedServeCommandBuilder()
 	cmd.RunE = runFeedServe
 	return cmd
 }
