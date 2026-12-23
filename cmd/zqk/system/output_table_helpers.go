@@ -83,14 +83,24 @@ func separatePublicAndInternal(grouped *TierGroupedResults) {
 	grouped.PublicClean, grouped.InternalClean = separateByVisibility(grouped.Clean)
 }
 
-// separateByVisibility separates results into public and internal
+// separateByVisibility separates results into public and internal, memoizing
+// kind visibility locally so large result slices perform O(kinds) spec lookups.
 func separateByVisibility(results []CheckResult) (public, internal []CheckResult) {
+	if len(results) == 0 {
+		return nil, nil
+	}
+	internalByKind := make(map[string]bool, 32)
 	for _, result := range results {
-		when.When(func() bool { return isInternalKind(result.ObjectKind) }).Then(func() {
+		isInternal, seen := internalByKind[result.ObjectKind]
+		if !seen {
+			isInternal = isInternalKind(result.ObjectKind)
+			internalByKind[result.ObjectKind] = isInternal
+		}
+		if isInternal {
 			internal = append(internal, result)
-		}).OrElse(func() {
+		} else {
 			public = append(public, result)
-		}).Run()
+		}
 	}
 	return public, internal
 }
