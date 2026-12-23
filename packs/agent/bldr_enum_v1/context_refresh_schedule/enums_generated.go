@@ -5,7 +5,7 @@ package context_refresh_schedule
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_context_refresh_schedulesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_context_refresh_schedules"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_context_refresh_schedulesenum.Status
+type Status = domain_infraenum.ContextRefreshScheduleStatus
 
 const (
-	StatusApproved    Status = shared_context_refresh_schedulesenum.StatusApproved
-	StatusArchived    Status = shared_context_refresh_schedulesenum.StatusArchived
-	StatusConceptual  Status = shared_context_refresh_schedulesenum.StatusConceptual
-	StatusError       Status = shared_context_refresh_schedulesenum.StatusError
-	StatusImplemented Status = shared_context_refresh_schedulesenum.StatusImplemented
-	StatusInProgress  Status = shared_context_refresh_schedulesenum.StatusInProgress
-	StatusOriginated  Status = shared_context_refresh_schedulesenum.StatusOriginated
-	StatusProposed    Status = shared_context_refresh_schedulesenum.StatusProposed
+	StatusApproved    Status = domain_infraenum.ContextRefreshScheduleStatusApproved
+	StatusArchived    Status = domain_infraenum.ContextRefreshScheduleStatusArchived
+	StatusConceptual  Status = domain_infraenum.ContextRefreshScheduleStatusConceptual
+	StatusError       Status = domain_infraenum.ContextRefreshScheduleStatusError
+	StatusImplemented Status = domain_infraenum.ContextRefreshScheduleStatusImplemented
+	StatusInProgress  Status = domain_infraenum.ContextRefreshScheduleStatusInProgress
+	StatusOriginated  Status = domain_infraenum.ContextRefreshScheduleStatusOriginated
+	StatusProposed    Status = domain_infraenum.ContextRefreshScheduleStatusProposed
 )
