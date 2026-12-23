@@ -5,7 +5,7 @@ package component
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_componentsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_components"
+	domain_deliveryenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_delivery"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_componentsenum.Status
+type Status = domain_deliveryenum.ComponentStatus
 
 const (
-	StatusArchived   Status = shared_componentsenum.StatusArchived
-	StatusConceptual Status = shared_componentsenum.StatusConceptual
-	StatusCreated    Status = shared_componentsenum.StatusCreated
-	StatusError      Status = shared_componentsenum.StatusError
-	StatusOriginated Status = shared_componentsenum.StatusOriginated
-	StatusPlaced     Status = shared_componentsenum.StatusPlaced
-	StatusRendered   Status = shared_componentsenum.StatusRendered
-	StatusValidated  Status = shared_componentsenum.StatusValidated
+	StatusArchived   Status = domain_deliveryenum.ComponentStatusArchived
+	StatusConceptual Status = domain_deliveryenum.ComponentStatusConceptual
+	StatusCreated    Status = domain_deliveryenum.ComponentStatusCreated
+	StatusError      Status = domain_deliveryenum.ComponentStatusError
+	StatusOriginated Status = domain_deliveryenum.ComponentStatusOriginated
+	StatusPlaced     Status = domain_deliveryenum.ComponentStatusPlaced
+	StatusRendered   Status = domain_deliveryenum.ComponentStatusRendered
+	StatusValidated  Status = domain_deliveryenum.ComponentStatusValidated
 )

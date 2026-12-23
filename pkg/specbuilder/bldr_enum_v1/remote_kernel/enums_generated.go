@@ -5,7 +5,7 @@ package remote_kernel
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_remote_kernelsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_remote_kernels"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_remote_kernelsenum.Status
+type Status = domain_infraenum.RemoteKernelStatus
 
 const (
-	StatusApproved    Status = shared_remote_kernelsenum.StatusApproved
-	StatusArchived    Status = shared_remote_kernelsenum.StatusArchived
-	StatusConceptual  Status = shared_remote_kernelsenum.StatusConceptual
-	StatusError       Status = shared_remote_kernelsenum.StatusError
-	StatusImplemented Status = shared_remote_kernelsenum.StatusImplemented
-	StatusInProgress  Status = shared_remote_kernelsenum.StatusInProgress
-	StatusOriginated  Status = shared_remote_kernelsenum.StatusOriginated
-	StatusProposed    Status = shared_remote_kernelsenum.StatusProposed
+	StatusApproved    Status = domain_infraenum.RemoteKernelStatusApproved
+	StatusArchived    Status = domain_infraenum.RemoteKernelStatusArchived
+	StatusConceptual  Status = domain_infraenum.RemoteKernelStatusConceptual
+	StatusError       Status = domain_infraenum.RemoteKernelStatusError
+	StatusImplemented Status = domain_infraenum.RemoteKernelStatusImplemented
+	StatusInProgress  Status = domain_infraenum.RemoteKernelStatusInProgress
+	StatusOriginated  Status = domain_infraenum.RemoteKernelStatusOriginated
+	StatusProposed    Status = domain_infraenum.RemoteKernelStatusProposed
 )

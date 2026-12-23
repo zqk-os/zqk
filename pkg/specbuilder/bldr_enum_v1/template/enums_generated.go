@@ -5,7 +5,7 @@ package template
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_templatesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_templates"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type Category string
@@ -43,15 +43,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_templatesenum.Status
+type Status = domain_infraenum.TemplateStatus
 
 const (
-	StatusApproved    Status = shared_templatesenum.StatusApproved
-	StatusArchived    Status = shared_templatesenum.StatusArchived
-	StatusConceptual  Status = shared_templatesenum.StatusConceptual
-	StatusError       Status = shared_templatesenum.StatusError
-	StatusImplemented Status = shared_templatesenum.StatusImplemented
-	StatusInProgress  Status = shared_templatesenum.StatusInProgress
-	StatusOriginated  Status = shared_templatesenum.StatusOriginated
-	StatusProposed    Status = shared_templatesenum.StatusProposed
+	StatusApproved    Status = domain_infraenum.TemplateStatusApproved
+	StatusArchived    Status = domain_infraenum.TemplateStatusArchived
+	StatusConceptual  Status = domain_infraenum.TemplateStatusConceptual
+	StatusError       Status = domain_infraenum.TemplateStatusError
+	StatusImplemented Status = domain_infraenum.TemplateStatusImplemented
+	StatusInProgress  Status = domain_infraenum.TemplateStatusInProgress
+	StatusOriginated  Status = domain_infraenum.TemplateStatusOriginated
+	StatusProposed    Status = domain_infraenum.TemplateStatusProposed
 )
