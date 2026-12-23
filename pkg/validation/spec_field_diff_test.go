@@ -14,23 +14,28 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-func findProcessDocsRoot(t *testing.T) string {
+func findProcessDocsRoot(t *testing.T) (specsRoot, processDir string) {
 	t.Helper()
-	cwd, err := fileutil.Getwd()
-	if err != nil {
-		t.Fatal(err)
+	repoRoot := findProjectRoot()
+	if repoRoot == "" {
+		t.Fatal("project root containing go.mod not found")
 	}
-	root := cwd
-	for {
-		if _, err := fileutil.Stat(filepath.Join(root, paths.ProcessDir)); err == nil {
-			return root
-		}
-		parent := filepath.Dir(root)
-		if parent == root {
-			t.Skip(paths.ProcessDir + " not found")
-		}
-		root = parent
+	liveProcessDir := filepath.Join(repoRoot, paths.ProcessDir)
+	if info, err := fileutil.Stat(liveProcessDir); err == nil && info.IsDir() {
+		return repoRoot, liveProcessDir
 	}
+	// Open-core checkouts omit live .zqk/process/; exercise the inventory walkers against a hermetic fixture.
+	tmpRoot := t.TempDir()
+	synthProcessDir := filepath.Join(tmpRoot, paths.ProcessDir)
+	bliDir := filepath.Join(synthProcessDir, "backlog_items")
+	if err := fileutil.EnsureDir(bliDir); err != nil {
+		t.Fatalf("create synthetic process dir: %v", err)
+	}
+	sample := "id: BLI-SYNTH-001\nkind: backlog_item\ntitle: Synthetic inventory item\nstatus: exploring\nschema_version: \"1.0.0\"\n"
+	if err := fileutil.WriteStandardFile(filepath.Join(bliDir, "BLI-SYNTH-001.yaml"), []byte(sample)); err != nil {
+		t.Fatalf("write synthetic backlog item: %v", err)
+	}
+	return repoRoot, synthProcessDir
 }
 
 func forEachProcessObject(t *testing.T, processDir string, fn func(filePath string, obj map[string]any)) {
@@ -67,10 +72,9 @@ func forEachProcessObject(t *testing.T, processDir string, fn func(filePath stri
 }
 
 func TestSpecFieldDiff_InventoryExtras(t *testing.T) {
-	root := findProcessDocsRoot(t)
-	specsDir := filepath.Join(root, paths.ProcessInternalObjectSpecsDir)
+	specsRoot, processDir := findProcessDocsRoot(t)
+	specsDir := filepath.Join(specsRoot, paths.ProcessInternalObjectSpecsDir)
 	specLoader := objects.NewSpecLoader(specsDir)
-	processDir := filepath.Join(root, paths.ProcessDir)
 
 	extrasByKind := make(map[string]map[string]int)
 
@@ -113,8 +117,7 @@ func TestSpecFieldDiff_InventoryExtras(t *testing.T) {
 }
 
 func TestSpecFieldDiff_InventoryDuplicateRefs(t *testing.T) {
-	root := findProcessDocsRoot(t)
-	processDir := filepath.Join(root, paths.ProcessDir)
+	_, processDir := findProcessDocsRoot(t)
 
 	forEachProcessObject(t, processDir, func(_ string, obj map[string]any) {
 		id, _ := obj[objects.FieldKeyID].(string)

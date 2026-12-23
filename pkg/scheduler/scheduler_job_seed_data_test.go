@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -32,13 +31,8 @@ func TestSchedulerJobSeedDataConformance(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Use the pre-compiled CLI binary to avoid IsInTest() returning true via 'go-build' heuristics.
-	// We skip the test if it's not present, rather than blocking on compilation,
-	// which causes extreme timeouts when multiple test bundles run concurrently.
-	binPath := filepath.Join(projectRoot, "bin", "zqk")
-	if _, err := fileutil.Stat(binPath); os.IsNotExist(err) {
-		t.Skipf("compiled CLI binary not found at %s (build bin/zqk first)", binPath)
-	}
+	// Ensure the compiled CLI binary exists (builds once per test process if missing).
+	binPath := testkit.EnsureZqkBinary(t, projectRoot)
 
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 		Kind:            "scheduler_job_seed_data",

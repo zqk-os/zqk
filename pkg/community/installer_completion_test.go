@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -22,7 +23,6 @@ func communityRepoRoot(t *testing.T) string {
 
 // TestInstaller_FunctionalAcceptance verifies the standalone install script and
 // multi-shell auto-completion capabilities across bash, zsh, and fish.
-// (CRIT-1789629268879699000-df0bf053 / BLI-1789629268879699000-f2d02b60)
 func TestInstaller_FunctionalAcceptance(t *testing.T) {
 	root := communityRepoRoot(t)
 	installScript := filepath.Join(root, "scripts", "install.sh")
@@ -126,7 +126,6 @@ func TestInstaller_FunctionalAcceptance(t *testing.T) {
 
 // TestInstaller_BoundaryAndErrorHandling validates boundary conditions,
 // error handling, and invalid inputs in installer logic and CLI completion.
-// (CRIT-1789629268879700000-5971f74b / BLI-1789629268879699000-f2d02b60)
 func TestInstaller_BoundaryAndErrorHandling(t *testing.T) {
 	root := communityRepoRoot(t)
 	zqkBin := filepath.Join(root, "bin", "zqk")
@@ -178,14 +177,9 @@ func TestInstaller_BoundaryAndErrorHandling(t *testing.T) {
 
 // TestInstaller_IntegrationAndConformance validates turnkey workspace initialization
 // and stranger first-run experience in an isolated temporary directory.
-// (CRIT-1789629268879701000-09f5a56b / BLI-1789629268879699000-f2d02b60)
 func TestInstaller_IntegrationAndConformance(t *testing.T) {
 	root := communityRepoRoot(t)
-	zqkBin := filepath.Join(root, "bin", "zqk")
-
-	if !fileutil.Exists(zqkBin) {
-		t.Skip("compiled bin/zqk not present; skipping end-to-end integration test")
-	}
+	zqkBin := testkit.EnsureZqkBinary(t, root)
 
 	tmpDir := t.TempDir()
 
@@ -217,7 +211,7 @@ func TestInstaller_IntegrationAndConformance(t *testing.T) {
 }
 
 // TestInstaller_StandaloneAndOneLinerQuickstart verifies headless, zero-dependency one-line installation
-// and quickstart guidance (CRIT-1793495698371442000-f24c8cb7 / BLI-1793495698371442500-6973f74c).
+// and quickstart guidance.
 func TestInstaller_StandaloneAndOneLinerQuickstart(t *testing.T) {
 	root := communityRepoRoot(t)
 	installScript := filepath.Join(root, "scripts", "install.sh")

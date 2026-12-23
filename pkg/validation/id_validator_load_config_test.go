@@ -17,12 +17,12 @@ func TestLoadConfigFromActualFile(t *testing.T) {
 	// Find project root
 	projectRoot := findProjectRootForTest()
 	if projectRoot == emptyValue {
-		t.Skip("Could not find project root - skipping actual file test")
+		t.Fatal("Could not find project root for actual file test")
 	}
 
 	configPath := filepath.Join(projectRoot, paths.ProcessInternalConfigsDir, "id_prefixes_config.yaml")
 	if _, err := fileutil.Stat(configPath); err != nil {
-		t.Skipf("Config file not found at %s - skipping", configPath)
+		t.Fatalf("Config file not found at %s: %v", configPath, err)
 	}
 
 	oldWd, err := fileutil.Getwd()
