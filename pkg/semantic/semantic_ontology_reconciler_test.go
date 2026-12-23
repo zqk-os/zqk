@@ -10,9 +10,9 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
-	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -858,7 +858,7 @@ func TestConcurrency_SemanticSubsystem(t *testing.T) {
 					errChan <- errors.New("expected non-nil assessment")
 					return
 				}
-				time.Sleep(1 * time.Millisecond)
+				runtime.Gosched()
 			}
 		})
 	}

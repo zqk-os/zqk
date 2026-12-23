@@ -2,6 +2,7 @@ package mesh
 
 import (
 	"context"
+	"runtime"
 	"testing"
 	"time"
 
@@ -60,14 +61,17 @@ func TestAsyncBackpressureWaitUntilHealthy(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
+	started := make(chan struct{})
 	goroutinelabels.NewGoroutine("test", "wait-healthy").StartSimple(func() {
+		close(started)
 		err := ctrl.WaitUntilHealthy(ctx)
 		if err == nil {
 			close(unblocked)
 		}
 	})
 
-	time.Sleep(50 * time.Millisecond)
+	<-started
+	runtime.Gosched()
 	select {
 	case <-unblocked:
 		t.Fatal("unblocked prematurely before drain")

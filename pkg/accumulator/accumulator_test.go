@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -233,16 +234,15 @@ func TestAccumulator_ColdBootAsyncRecovery(t *testing.T) {
 	}
 
 	// Wait for async background rebuild to finish
-	deadline := time.Now().Add(3 * time.Second)
 	var recovered *Envelope[SamplePayload]
-	for time.Now().Before(deadline) {
+	testkit.Eventually(t, 3*time.Second, 20*time.Millisecond, func() bool {
 		env, err := engine.GetOrRecoverPayload(ctx, sp)
 		if err == nil && !env.Stale && !env.Recovering {
 			recovered = env
-			break
+			return true
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return false
+	})
 
 	if recovered == nil {
 		t.Fatal("timed out waiting for asynchronous recovery to populate fresh projection")
@@ -271,8 +271,15 @@ func TestAccumulator_StalenessCircuitBreaker(t *testing.T) {
 		t.Fatalf("save initial lite file: %v", err)
 	}
 
-	// Sleep past staleness tolerance
-	time.Sleep(150 * time.Millisecond)
+	// Backdate persisted envelope watermark past staleness tolerance deterministically.
+	savedEnv, err := engine.LoadFromLiteFile()
+	if err != nil {
+		t.Fatalf("load initial lite file: %v", err)
+	}
+	savedEnv.MaterializedAt = time.Now().UTC().Add(-time.Second)
+	if err := engine.writeEnvelope(savedEnv); err != nil {
+		t.Fatalf("backdate lite file: %v", err)
+	}
 
 	ctx := context.Background()
 	sp := &MockStorageProvider{}
@@ -295,16 +302,15 @@ func TestAccumulator_StalenessCircuitBreaker(t *testing.T) {
 	}
 
 	// Wait for background recovery to complete
-	deadline := time.Now().Add(3 * time.Second)
 	var freshEnv *Envelope[SamplePayload]
-	for time.Now().Before(deadline) {
+	testkit.Eventually(t, 3*time.Second, 20*time.Millisecond, func() bool {
 		env, err := engine.GetOrRecoverPayload(ctx, sp)
 		if err == nil && !env.Stale {
 			freshEnv = env
-			break
+			return true
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return false
+	})
 
 	if freshEnv == nil {
 		t.Fatal("async reconciler failed to refresh stale projection")

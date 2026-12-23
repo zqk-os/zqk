@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/zqk-os/zqk/pkg/config"
+	"runtime"
 	"testing"
 	"time"
 
@@ -89,7 +90,7 @@ func TestListenerTriggersBreeding(t *testing.T) {
 		Kind:     objects.KindAgentSkill,
 		TargetID: "skill-unrelated",
 	})
-	time.Sleep(100 * time.Millisecond)
+	runtime.Gosched()
 	if mutator.called != 0 {
 		t.Fatalf("expected 0 mutator calls after unrelated event, got %d", mutator.called)
 	}
@@ -100,12 +101,7 @@ func TestListenerTriggersBreeding(t *testing.T) {
 		TargetID: reportID,
 	})
 
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		if mutator.called == 1 {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Fatalf("expected 1 mutator call after maturation_report event, got %d", mutator.called)
+	testkit.Eventually(t, 15*time.Second, 20*time.Millisecond, func() bool {
+		return mutator.called == 1
+	})
 }

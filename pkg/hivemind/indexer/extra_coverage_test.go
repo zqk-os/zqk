@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/llm"
 )
@@ -77,9 +78,17 @@ func TestExtraEmbedAndIndexErrors(t *testing.T) {
 	}
 }
 
-type extraFailEmbed struct{}
+type extraFailEmbed struct {
+	called chan struct{}
+}
 
-func (extraFailEmbed) Embed(context.Context, string) ([]float32, error) {
+func (e extraFailEmbed) Embed(context.Context, string) ([]float32, error) {
+	if e.called != nil {
+		select {
+		case e.called <- struct{}{}:
+		default:
+		}
+	}
 	return nil, errors.New("embed")
 }
 
@@ -116,11 +125,19 @@ func TestExtraIndexerWorkerAndListenerSkips(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	listener := NewIndexerListener(wal, NewIndexerWorker(extraFailEmbed{}, &MockStore{}))
+	embedCalled := make(chan struct{}, 4)
+	listener := NewIndexerListener(wal, NewIndexerWorker(extraFailEmbed{called: embedCalled}, &MockStore{}))
 	runCtx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- listener.Run(runCtx) }()
-	time.Sleep(150 * time.Millisecond)
+	goroutinelabels.NewGoroutine("indexer_extra_listener", "run indexer listener in test").StartSimple(func() {
+		done <- listener.Run(runCtx)
+	})
+	select {
+	case <-embedCalled:
+	case <-time.After(2 * time.Second):
+		cancel()
+		t.Fatal("listener did not invoke embed worker")
+	}
 	cancel()
 	select {
 	case <-done:

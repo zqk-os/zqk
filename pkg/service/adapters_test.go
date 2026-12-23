@@ -143,11 +143,13 @@ func TestSupervisorAdapter_Lifecycle(t *testing.T) {
 	err = sup.Start(ctx, spec.ID)
 	require.NoError(t, err)
 
-	// Wait briefly for process to register
-	time.Sleep(50 * time.Millisecond)
-
-	st, err := sup.Status(ctx, spec.ID)
-	require.NoError(t, err)
+	// Wait deterministically for process to register as running.
+	var st service.ServiceStatus
+	require.Eventually(t, func() bool {
+		var statusErr error
+		st, statusErr = sup.Status(ctx, spec.ID)
+		return statusErr == nil && st.State == service.StateRunning && st.PID > 0
+	}, 2*time.Second, 10*time.Millisecond)
 	assert.Equal(t, service.StateRunning, st.State)
 	assert.Greater(t, st.PID, 0)
 
@@ -155,9 +157,11 @@ func TestSupervisorAdapter_Lifecycle(t *testing.T) {
 	err = sup.Stop(ctx, spec.ID)
 	require.NoError(t, err)
 
-	time.Sleep(50 * time.Millisecond)
-	st, err = sup.Status(ctx, spec.ID)
-	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		var statusErr error
+		st, statusErr = sup.Status(ctx, spec.ID)
+		return statusErr == nil && st.State == service.StateStopped
+	}, 2*time.Second, 10*time.Millisecond)
 	assert.Equal(t, service.StateStopped, st.State)
 
 	// 4. Uninstall

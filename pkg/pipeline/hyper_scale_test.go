@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -21,7 +22,7 @@ func TestHyperScaleOrchestrator_Orchestrate(t *testing.T) {
 		executed := []string{}
 
 		err := h.Orchestrate(context.Background(), taskIDs, func(ctx context.Context, taskID string) error {
-			time.Sleep(10 * time.Millisecond)
+			runtime.Gosched()
 			mu.Lock()
 			executed = append(executed, taskID)
 			mu.Unlock()

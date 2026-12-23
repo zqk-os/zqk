@@ -5,7 +5,9 @@
 package testenvroot
 
 import (
+	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -83,10 +85,13 @@ func TestRepoWriteGuard_UnwatchedAndModifications(t *testing.T) {
 		t.Fatalf("SnapshotRepoState failed: %v", err)
 	}
 
-	// Ensure different timestamp
-	time.Sleep(20 * time.Millisecond)
+	// Advance file mtime deterministically so SnapshotRepoState detects modification.
 	if err := fileutil.WriteFile(itemFile, []byte("version: 2\n"), paths.FilePerm644); err != nil {
 		t.Fatalf("failed to rewrite item file: %v", err)
+	}
+	future := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(itemFile, future, future); err != nil {
+		t.Fatalf("failed to update item file mtime: %v", err)
 	}
 
 	if err := modSnap.VerifyNoMutations(); err == nil {
@@ -323,7 +328,7 @@ func TestCopyYAMLFiles_RemovedDuringWalk(t *testing.T) {
 
 		stop := make(chan struct{})
 		goroutinelabels.NewGoroutine("test_copy_yaml_remover", "concurrent transient dir remover").StartSimple(func() {
-			time.Sleep(10 * time.Microsecond)
+			runtime.Gosched()
 			if remErr := fileutil.RemoveAll(sub); remErr != nil && !fileutil.IsNotExist(remErr) {
 				t.Logf("transient sub remove: %v", remErr)
 			}

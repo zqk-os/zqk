@@ -32,6 +32,24 @@ func setupProvenanceSessionProject(t *testing.T) (string, storage.ObjectStorageP
 	return projectRoot, sp
 }
 
+func waitNextRFC3339Second(t *testing.T, prevUpdated string) {
+	t.Helper()
+	prevSec := time.Now().Unix()
+	if parsed, err := time.Parse(time.RFC3339Nano, prevUpdated); err == nil {
+		if parsed.Unix() > prevSec {
+			prevSec = parsed.Unix()
+		}
+	}
+	nextBoundary := time.Unix(prevSec+1, 10*int64(time.Millisecond))
+	wait := time.Until(nextBoundary)
+	if wait <= 0 {
+		return
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	<-timer.C
+}
+
 func readProvenanceSession(t *testing.T, sp storage.ObjectStorageProvider, id string) map[string]any {
 	t.Helper()
 	obj, err := sp.Read(context.Background(), pkgctx.NewSystemSecurityContext(), id)
@@ -62,9 +80,8 @@ func TestTouch_RefreshesActivityAfterProvenanceSecondChanges(t *testing.T) {
 			before := readProvenanceSession(t, sp, id)
 			beforeUpdated, _ := before[objects.FieldKeyUpdatedAt].(string)
 
-			// Cross the second boundary so a caller-supplied updated_at would
-			// differ from the stored value and be rejected as provenance.
-			time.Sleep(1100 * time.Millisecond)
+			// Cross the RFC3339 second boundary deterministically via a boundary timer.
+			waitNextRFC3339Second(t, beforeUpdated)
 			if err := Touch(ctx, projectRoot, id, tc.touchTitle, "ACC-SYSTEM", sp); err != nil {
 				t.Fatalf("Touch returned error: %v", err)
 			}
@@ -112,11 +129,10 @@ func TestTouch_KeepsIdleTimeoutFromExpiringActiveSession(t *testing.T) {
 
 	id := StartCLISession(ctx, projectRoot, "idle-touch", pkgctx.SystemAccountID, sp)
 	createdUpdated, _ := readProvenanceSession(t, sp, id)[objects.FieldKeyUpdatedAt].(string)
-	time.Sleep(1100 * time.Millisecond)
+	waitNextRFC3339Second(t, createdUpdated)
 	if err := Touch(ctx, projectRoot, id, "", pkgctx.SystemAccountID, sp); err != nil {
 		t.Fatalf("Touch returned error: %v", err)
 	}
-	time.Sleep(1100 * time.Millisecond)
 
 	obj := readProvenanceSession(t, sp, id)
 	updatedAt, _ := obj[objects.FieldKeyUpdatedAt].(string)
@@ -137,7 +153,7 @@ func TestTouch_ReturnsUpdateAndReadFailures(t *testing.T) {
 	ctx := pkgctx.NewSystemContext()
 
 	id := StartCLISession(ctx, projectRoot, "touch-error", pkgctx.SystemAccountID, sp)
-	time.Sleep(1100 * time.Millisecond)
+	waitNextRFC3339Second(t, "")
 	if err := Touch(ctx, projectRoot, id, "", pkgctx.SystemAccountID, sp); err != nil {
 		t.Fatalf("Touch of an active session returned error: %v", err)
 	}
@@ -165,7 +181,7 @@ func TestEnd_ReturnsUpdateErrorAndPersistsCompletedStatus(t *testing.T) {
 	ctx := pkgctx.NewSystemContext()
 
 	id := StartCLISession(ctx, projectRoot, "end-after-delay", pkgctx.SystemAccountID, sp)
-	time.Sleep(1100 * time.Millisecond)
+	waitNextRFC3339Second(t, "")
 	if err := End(ctx, projectRoot, id, StatusCompleted, pkgctx.SystemAccountID, sp); err != nil {
 		t.Fatalf("End returned error for active session: %v", err)
 	}

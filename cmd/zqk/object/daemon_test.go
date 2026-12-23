@@ -2,12 +2,14 @@ package object_test
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/zqk-os/zqk/cmd/zqk/object"
 	"github.com/zqk-os/zqk/pkg/accumulator"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -49,11 +51,34 @@ func TestDaemon_DoesNotSetBareAccountAPIKey(t *testing.T) {
 func TestDaemon_AccumulatorSupervision(t *testing.T) {
 	tempDir := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
 	subs := accumulator.StartAllSubscribers(ctx, tempDir)
-	// Even in unit test context, start subscribers must execute safely
-	_ = subs
+	// Even in unit test context, start subscribers must execute safely without panicking.
+	t.Logf("started %d accumulator subscribers", len(subs))
 
-	cancel()
-	time.Sleep(100 * time.Millisecond)
+	// Wait deterministically for background WAL subscribers to initialize .zqk/wal
+	// before canceling, then verify .zqk tears down cleanly with zero TempDir race.
+	if len(subs) > 0 {
+		zqkDir := filepath.Join(tempDir, ".zqk")
+		walDir := filepath.Join(zqkDir, "wal")
+		testkit.Eventually(t, 5*time.Second, 10*time.Millisecond, func() bool {
+			_, err := fileutil.Stat(walDir)
+			return err == nil
+		})
+		cancel()
+		testkit.Eventually(t, 5*time.Second, 10*time.Millisecond, func() bool {
+			if err := fileutil.RemoveAll(zqkDir); err != nil {
+				return false
+			}
+			_, err := fileutil.Stat(zqkDir)
+			return err != nil
+		})
+	} else {
+		cancel()
+	}
+
+	if ctx.Err() != context.Canceled {
+		t.Fatalf("expected context canceled, got %v", ctx.Err())
+	}
 }

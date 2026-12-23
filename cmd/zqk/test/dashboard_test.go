@@ -741,8 +741,9 @@ func TestDashboardState_StartBackgroundWALSubscriber(t *testing.T) {
 	}
 
 	cancel()
-	_ = wal.Close()
-	time.Sleep(50 * time.Millisecond)
+	if err := wal.Close(); err != nil {
+		t.Fatalf("close wal: %v", err)
+	}
 }
 
 func TestDashboardState_HandleReferenceLinkedEvent(t *testing.T) {
