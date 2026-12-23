@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"sync"
 
@@ -20,6 +21,7 @@ type mcpConnectionState struct {
 	clientID       string
 	sessionID      string
 	allowedFormats []string
+	tlsState       *tls.ConnectionState
 }
 
 func newMCPConnectionState() *mcpConnectionState {
@@ -115,6 +117,24 @@ func (cs *mcpConnectionState) setAllowedFormats(formats []string) {
 		copied := make([]string, len(formats))
 		copy(copied, formats)
 		cs.allowedFormats = copied
+	})
+}
+
+func (cs *mcpConnectionState) getTLSConnectionState() *tls.ConnectionState {
+	if cs == nil {
+		return nil
+	}
+	return concurrency.WithRLocked(&cs.mu, func() *tls.ConnectionState {
+		return cs.tlsState
+	})
+}
+
+func (cs *mcpConnectionState) setTLSConnectionState(state *tls.ConnectionState) {
+	if cs == nil {
+		return
+	}
+	concurrency.DoLocked(&cs.mu, func() {
+		cs.tlsState = state
 	})
 }
 

@@ -24,9 +24,18 @@ type SyncSpecsOptions struct {
 
 // SyncSpecsResult summarizes the outcome of synchronizing built-in specs into a project.
 type SyncSpecsResult struct {
+	DryRun   bool     `json:"dry_run" yaml:"dry_run"`
 	Updated  []string `json:"updated" yaml:"updated"`
 	Outdated []string `json:"outdated" yaml:"outdated"`
 	UpToDate []string `json:"up_to_date" yaml:"up_to_date"`
+	// UpdatedCount, OutdatedCount, and UpToDateCount mirror the list lengths so
+	// JSON consumers can see file counts when a list is null.
+	UpdatedCount  int `json:"updated_count" yaml:"updated_count"`
+	OutdatedCount int `json:"outdated_count" yaml:"outdated_count"`
+	UpToDateCount int `json:"up_to_date_count" yaml:"up_to_date_count"`
+	// WouldUpdateCount is the number of built-in spec files that apply writes,
+	// or that a dry run reports as outdated or missing.
+	WouldUpdateCount int `json:"would_update_count" yaml:"would_update_count"`
 }
 
 // SyncBuiltinSpecs refreshes project-local built-in specs (.zqk/specs/** and .zqk/cli/specs/**)
@@ -59,7 +68,7 @@ func SyncBuiltinSpecsFromGzipTar(data []byte, projectRoot string, opts SyncSpecs
 
 	internalDir, cliSpecsDir := bootstrapSpecDirs(projectRoot)
 
-	result := &SyncSpecsResult{}
+	result := &SyncSpecsResult{DryRun: opts.DryRun}
 	tr := tar.NewReader(newCappedDecompressionReader(zr, maxDecompressedBootstrapBytes))
 	for {
 		hdr, err := tr.Next()
@@ -136,6 +145,10 @@ func SyncBuiltinSpecsFromGzipTar(data []byte, projectRoot string, opts SyncSpecs
 	sort.Strings(result.Updated)
 	sort.Strings(result.Outdated)
 	sort.Strings(result.UpToDate)
+	result.UpdatedCount = len(result.Updated)
+	result.OutdatedCount = len(result.Outdated)
+	result.UpToDateCount = len(result.UpToDate)
+	result.WouldUpdateCount = result.UpdatedCount + result.OutdatedCount
 	return result, nil
 }
 

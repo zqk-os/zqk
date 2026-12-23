@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
@@ -14,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 )
 
 // ServeCoordinator coordinates the main serve loop with thread-safe operations
@@ -30,8 +34,31 @@ type ServeCoordinator struct {
 	server                *Server
 	processor             *MessageProcessor
 	lifecycle             *ServerLifecycleBuilder
+	idleDiagMu            sync.RWMutex
+	idleDiagWriter        io.Writer
 	loopIterationsTotal   atomic.Int64
 	timeoutShutdownsTotal atomic.Int64
+}
+
+// SetIdleDiagnosticWriter sets an optional writer that receives explicit diagnostic lines
+// whenever idle_timeout triggers a shutdown. Safe for concurrent use.
+func (sc *ServeCoordinator) SetIdleDiagnosticWriter(w io.Writer) {
+	if sc == nil {
+		return
+	}
+	sc.idleDiagMu.Lock()
+	sc.idleDiagWriter = w
+	sc.idleDiagMu.Unlock()
+}
+
+func (sc *ServeCoordinator) getIdleDiagnosticWriter() io.Writer {
+	if sc == nil {
+		return nil
+	}
+	sc.idleDiagMu.RLock()
+	w := sc.idleDiagWriter
+	sc.idleDiagMu.RUnlock()
+	return w
 }
 
 // GetServeCoordinatorStats returns lifetime counters for loop iterations and timeout shutdowns.
@@ -293,14 +320,42 @@ func (sc *ServeCoordinator) endConnectionOnly(reason string, writer *bufio.Write
 	return true
 }
 
-func (sc *ServeCoordinator) shutdownIdleSession(reason string, writer *bufio.Writer) (bool, error) {
-	sc.server.traceLogf("[MCP_INFO] Shutdown triggered: %s", reason)
+func contextErrString(ctx context.Context) string {
+	if ctx == nil || ctx.Err() == nil {
+		return "idle timeout expired"
+	}
+	return ctx.Err().Error()
+}
+
+func (sc *ServeCoordinator) emitIdleTimeoutDiagnostic(reason, timeoutDuration string, traceWriter io.Writer) {
+	mcpConfigDisplay := filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.MCPDir, paths.MCPConfigFile))
+	msg := fmt.Sprintf("[MCP_WARN] MCP server idle_timeout shutdown triggered (idle_timeout=%s): %s (set mcp_server.idle_timeout: \"0\" in %s to disable)",
+		timeoutDuration, reason, mcpConfigDisplay)
+	diagWriter := sc.getIdleDiagnosticWriter()
+	var serverTraceWriter io.Writer
+	if sc.server != nil {
+		serverTraceWriter = sc.server.getTraceWriter()
+		// [MCP_WARN] is always emitted to stderr even when trace logging is disabled
+		// (see pkg/mcp/server_trace.go), preventing silent idle exits.
+		sc.server.traceLogf("%s", msg)
+	}
+	if diagWriter != nil && diagWriter != serverTraceWriter {
+		writeTraceMessage(diagWriter, msg)
+	}
+	if traceWriter != nil && traceWriter != serverTraceWriter && traceWriter != diagWriter {
+		writeTraceMessage(traceWriter, msg)
+	}
+}
+
+func (sc *ServeCoordinator) shutdownIdleSession(reason, timeoutDuration string, writer *bufio.Writer, traceWriter io.Writer) (bool, error) {
+	sc.emitIdleTimeoutDiagnostic(reason, timeoutDuration, traceWriter)
 
 	MarkSessionDisconnected(sc.server)
 
 	eventCtx := sc.server.getClientEventContext()
 	eventCtx.RecordEvent("disconnect", map[string]any{
 		objects.FieldKeyReason: "idle_timeout",
+		"idle_timeout":         timeoutDuration,
 	})
 
 	if sc.endConnectionOnly(reason, writer) {
@@ -321,9 +376,10 @@ func (sc *ServeCoordinator) finalizeShutdown(reason string, writer *bufio.Writer
 func (sc *ServeCoordinator) handleIdleTimeout(serverCtx context.Context, writer *bufio.Writer, trace bool, traceWriter io.Writer, contextStr string) error {
 	sc.timeoutShutdownsTotal.Add(1)
 	timeoutDuration := sc.getTimeoutDuration()
-	reason := fmt.Sprintf("idle timeout %s (configured: %s): %s", contextStr, timeoutDuration, serverCtx.Err().Error())
+	ctxErrStr := contextErrString(serverCtx)
+	reason := fmt.Sprintf("idle timeout %s (configured: %s): %s", contextStr, timeoutDuration, ctxErrStr)
 
-	if handled, err := sc.shutdownIdleSession(reason, writer); handled {
+	if handled, err := sc.shutdownIdleSession(reason, timeoutDuration, writer, traceWriter); handled {
 		return err
 	}
 
@@ -338,14 +394,16 @@ func (sc *ServeCoordinator) handleIdleTimeout(serverCtx context.Context, writer 
 
 	_ = sc.server.SendLogInfo("MCP server graceful shutdown: idle timeout during read", //nolint:errcheck // best-effort diagnostic log emission during graceful shutdown
 		map[string]any{
-			objects.FieldKeyReason: serverCtx.Err().Error(),
+			objects.FieldKeyReason: ctxErrStr,
+			"idle_timeout":         timeoutDuration,
 			"project_root":         sc.server.GetProjectRoot(),
 		})
 
 	if trace {
 		_ = sc.server.SendLogDebug("Graceful shutdown: context cancelled during read", //nolint:errcheck // best-effort diagnostic log emission during graceful shutdown
 			map[string]any{
-				objects.FieldKeyReason: serverCtx.Err().Error(),
+				objects.FieldKeyReason: ctxErrStr,
+				"idle_timeout":         timeoutDuration,
 				logMapKeyComponent:     "mcp_server",
 			})
 	}
@@ -422,7 +480,7 @@ func (sc *ServeCoordinator) handleContextError(readErr error, writer *bufio.Writ
 	}
 
 	shutdownReason := fmt.Sprintf("idle timeout (context error, configured: %s): %s", timeoutDuration, readErr.Error())
-	sc.server.traceLogf("[MCP_INFO] Shutdown triggered: %s", shutdownReason)
+	sc.emitIdleTimeoutDiagnostic(shutdownReason, timeoutDuration, traceWriter)
 
 	MarkSessionDisconnected(sc.server)
 
@@ -439,17 +497,19 @@ func (sc *ServeCoordinator) handleContextError(readErr error, writer *bufio.Writ
 
 // handleTimeout handles timeout expiration in serve loop
 func (sc *ServeCoordinator) handleTimeout(serverCtx context.Context, writer *bufio.Writer, trace bool, traceWriter io.Writer) error {
-	timeoutErr := serverCtx.Err()
+	sc.timeoutShutdownsTotal.Add(1)
+	ctxErrStr := contextErrString(serverCtx)
 	timeoutDuration := sc.getTimeoutDuration()
-	reason := fmt.Sprintf("idle timeout in serve loop (configured: %s): %s", timeoutDuration, timeoutErr.Error())
+	reason := fmt.Sprintf("idle timeout in serve loop (configured: %s): %s", timeoutDuration, ctxErrStr)
 
-	if handled, err := sc.shutdownIdleSession(reason, writer); handled {
+	if handled, err := sc.shutdownIdleSession(reason, timeoutDuration, writer, traceWriter); handled {
 		return err
 	}
 
 	_ = sc.server.SendLogInfo("MCP server graceful shutdown: idle timeout", //nolint:errcheck // best-effort diagnostic log emission during graceful shutdown
 		map[string]any{
-			objects.FieldKeyReason: timeoutErr.Error(),
+			objects.FieldKeyReason: ctxErrStr,
+			"idle_timeout":         timeoutDuration,
 			"project_root":         sc.server.GetProjectRoot(),
 			"trace":                "timeout_expired_in_serve_loop",
 			"loop_iteration":       sc.loopIterationsTotal.Load(),
@@ -466,7 +526,8 @@ func (sc *ServeCoordinator) handleTimeout(serverCtx context.Context, writer *buf
 	if trace {
 		_ = sc.server.SendLogDebug("Graceful shutdown: context cancelled", //nolint:errcheck // best-effort diagnostic log emission during graceful shutdown
 			map[string]any{
-				objects.FieldKeyReason: timeoutErr.Error(),
+				objects.FieldKeyReason: ctxErrStr,
+				"idle_timeout":         timeoutDuration,
 				logMapKeyComponent:     "mcp_server",
 			})
 	}
@@ -494,10 +555,10 @@ func (sc *ServeCoordinator) handleExplicitShutdown() error {
 
 // getTimeoutDuration gets the configured timeout duration as a string
 func (sc *ServeCoordinator) getTimeoutDuration() string {
-	if sc.server.config != nil && sc.server.config.MCPServer.IdleTimeout != emptyValue {
-		return sc.server.config.MCPServer.IdleTimeout
+	if sc.server != nil && sc.server.config != nil && strings.TrimSpace(sc.server.config.MCPServer.IdleTimeout) != emptyValue {
+		return strings.TrimSpace(sc.server.config.MCPServer.IdleTimeout)
 	}
-	return "unknown"
+	return "default (disabled)"
 }
 
 // resetServerState resets server state for re-initialization (thread-safe)

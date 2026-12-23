@@ -281,6 +281,9 @@ func (h *TimeoutHook) handleDaemonCommandTimeout(ctx context.Context, command, n
 	}
 
 	if isMCPLongLived {
+		if cfgErr := h.ValidateMCPCommandConfig(normalizedCmd); cfgErr != nil {
+			return true, cfgErr
+		}
 		err := h.wrapCommandWithResettableTimeout(ctx, command, normalizedCmd, args, cmdCtx, func() error { return fn(ctx) }, startTime, timeout)
 		return true, err
 	}

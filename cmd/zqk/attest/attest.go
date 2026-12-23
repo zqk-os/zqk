@@ -68,6 +68,9 @@ func newRecordCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		if err := authcred.VerifyPresentedCredential(projectRoot); err != nil {
+			return err
+		}
 
 		att, err := guard.RecordAttestation(proc.OperationContext(), proc.Storage(), projectRoot, guard.RecordAttestationRequest{
 			Files:    files,

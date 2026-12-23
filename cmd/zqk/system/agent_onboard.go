@@ -43,6 +43,7 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 		detectOnly, _ := cmd.Flags().GetBool("detect-only")
 		skipSeat, _ := cmd.Flags().GetBool("skip-seat")
 		skipPrime, _ := cmd.Flags().GetBool("skip-prime")
+		skipSpecsSync, _ := cmd.Flags().GetBool("skip-specs-sync")
 		allVendors, _ := cmd.Flags().GetBool("all-vendors")
 		headless, _ := cmd.Flags().GetBool("headless")
 		force, _ := cmd.Flags().GetBool("force")
@@ -54,19 +55,20 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 		sessionOK := sec != nil && sec.AccountID != ""
 
 		res, err := agentonboard.Run(agentonboard.Options{
-			ProjectRoot:  root,
-			Logger:       logger,
-			Seat:         SeedDefaultAgentSeatingPack,
-			SyncBuiltins: syncBuiltinsForOnboard,
-			DryRun:       dryRun,
-			DetectOnly:   detectOnly,
-			SkipSeat:     skipSeat,
-			SkipPrime:    skipPrime,
-			AllVendors:   allVendors,
-			Headless:     headless,
-			Force:        force,
-			VendorFilter: agentonboard.NormalizeVendorFilter(vendorsRaw),
-			SessionOK:    sessionOK,
+			ProjectRoot:   root,
+			Logger:        logger,
+			Seat:          SeedDefaultAgentSeatingPack,
+			SyncBuiltins:  syncBuiltinsForOnboard,
+			DryRun:        dryRun,
+			DetectOnly:    detectOnly,
+			SkipSeat:      skipSeat,
+			SkipPrime:     skipPrime,
+			SkipSpecsSync: skipSpecsSync,
+			AllVendors:    allVendors,
+			Headless:      headless,
+			Force:         force,
+			VendorFilter:  agentonboard.NormalizeVendorFilter(vendorsRaw),
+			SessionOK:     sessionOK,
 		})
 		if err != nil {
 			return errfmt.Newf("agent-onboard").Wrap(err)
@@ -94,23 +96,19 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 			if _, err := vds.EnsureDefaultProfilePack(root); err != nil {
 				logging.Fluent(logger).Warn("Failed to seed default VDS profile pack during agent-onboard").WithError(err).Log()
 			}
-			if !skipSeat {
-				seatNames := parseOnboardSeatsFlag(seatsRaw)
-				if _, _, err := EnsurePerSeatAgentAccounts(cmd.Context(), root, proc.Storage(), seatNames, logger); err != nil {
-					logging.Fluent(logger).Warn("Failed to provision per-seat non-admin agent accounts during agent-onboard").WithError(err).Log()
-				}
-			}
+			provisionOnboardPerSeatAccounts(cmd, root, proc, seatsRaw, logger, res)
 			if sp := proc.Storage(); sp != nil {
 				_ = WarmTestDashboard(context.Background(), root, sp)
 			}
 		}
 		// Dry-run and apply both report scoped ACC-AGENT-<SEAT> accounts under ROL-AGENT-SEAT
 		// with no write:*. Apply mutates above; dry-run only plans.
-		if !detectOnly && !skipSeat {
+		if !detectOnly {
 			seatNames := parseOnboardSeatsFlag(seatsRaw)
 			report := PlanPerSeatAgentAccounts(cmd.Context(), root, proc.Storage(), seatNames)
 			report.DryRun = dryRun
 			attachPerSeatAccountsStage(res, report)
+			markPerSeatAccountsFailure(res)
 		}
 		format := cli.GetFormat(cmd)
 		if format == cli.FormatJSON || format == cli.FormatYAML || format == cli.FormatJSONL {
@@ -258,8 +256,16 @@ func formatAgentOnboardSummary(res *agentonboard.Result) string {
 	} else {
 		buf.WriteString("  • Directives synced into .agents/AGENTS.md\n")
 	}
+	if specsStage, ok := res.Stages[agentonboard.StageSpecsSync]; ok && specsStage.Status == agentonboard.StageSkipped {
+		reason, _ := specsStage.Detail["reason"].(string)
+		fmt.Fprintf(&buf, "  • Built-in spec sync skipped (%s)\n", reason)
+	}
 	if res.SpecsSync != nil && len(res.SpecsSync.Updated) > 0 {
 		fmt.Fprintf(&buf, "  • Refreshed %d built-in spec file(s) from binary (%s)\n", len(res.SpecsSync.Updated), paths.ProcessInternalDir)
+	}
+	if res.SpecsSync != nil && res.SpecsSync.DryRun && len(res.SpecsSync.Outdated) > 0 {
+		fmt.Fprintf(&buf, "  • Dry-run: apply would update %d built-in spec file(s), including tracked files under %s and %s\n",
+			len(res.SpecsSync.Outdated), paths.ProcessInternalDir, paths.CLICommandSpecsDir)
 	}
 	if res.BuiltinsSync != nil {
 		if len(res.BuiltinsSync.PoliciesBackfilled) > 0 {

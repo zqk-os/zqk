@@ -468,7 +468,11 @@ func ExecuteCLICommandViaMCPWithContext(ctx context.Context, args map[string]any
 
 	// Build isolated environment for subprocess (no parent PID when no server)
 	projectRoot := initCtx.GetProjectRoot()
-	env := appendTraceEnvironment(ctx, buildCommandEnvironment(secCtx, projectRoot, 0, nil))
+	baseEnv, envErr := buildCommandEnvironment(secCtx, projectRoot, 0, nil)
+	if envErr != nil {
+		return nil, errfmt.Newf("failed to prepare delegated subprocess environment").Wrap(envErr)
+	}
+	env := appendTraceEnvironment(ctx, baseEnv)
 
 	// Execute command (no process group when called without server - e.g. tests)
 	stdout, stderr, execErr := executeCommand(ctx, execPath, cmdArgs, env, projectRoot, nil, "")
@@ -727,7 +731,8 @@ func executeCLICommandWithContextForServer(ctx context.Context, args map[string]
 
 		// In-process path: use dispatch loop when runner is set (no subprocess; progress to Coordinator)
 		if runner := server.GetInProcessCLIRunner(); runner != nil {
-			result, execErr := runner(ctx, commandPath, cmdArgs)
+			runCtx := pkgctx.WithDelegatedSecurityContext(ctx, secCtx)
+			result, execErr := runner(runCtx, commandPath, cmdArgs)
 			finalResult := result
 			if permissionCache != nil && result != nil {
 				if resultMap, ok := result.(map[string]any); ok {
@@ -745,7 +750,11 @@ func executeCLICommandWithContextForServer(ctx context.Context, args map[string]
 		}
 
 		// Build isolated environment for subprocess; set ZQK_PARENT_PID so child exits when we die (all platforms)
-		env := appendTraceEnvironment(ctx, buildCommandEnvironment(secCtx, projectRoot, os.Getpid(), server))
+		baseEnv, envErr := buildCommandEnvironment(secCtx, projectRoot, os.Getpid(), server)
+		if envErr != nil {
+			return nil, errfmt.Newf("failed to prepare delegated subprocess environment").Wrap(envErr)
+		}
+		env := appendTraceEnvironment(ctx, baseEnv)
 
 		// Execute command with isolated environment; register subprocess so shutdown kills it (no orphans)
 		pgm := server.GetProcessGroupManager()

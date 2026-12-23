@@ -54,19 +54,19 @@ func TestMoveCommand_BasicMove(t *testing.T) {
 	}
 
 	err := storageProvider.Move(ctx, secCtx, "BLI-001", newKind, false)
-	if err != nil && (strings.Contains(err.Error(), "ID pattern") || strings.Contains(err.Error(), "id does not match")) {
-		t.Skipf("Move to kind %s requires ID reassignment (BLI-001 does not match target kind pattern): %v", newKind, err)
+	if err == nil {
+		t.Fatalf("expected Move of BLI-001 to %s to fail closed on ID pattern mismatch", newKind)
 	}
-	if err != nil {
-		t.Fatalf("Failed to move object: %v", err)
+	if !strings.Contains(err.Error(), "ID pattern") && !strings.Contains(err.Error(), "id does not match") {
+		t.Fatalf("expected ID pattern validation error moving BLI-001 to %s, got: %v", newKind, err)
 	}
 
-	moved, err := storageProvider.Read(ctx, secCtx, "BLI-001")
-	if err != nil {
-		t.Fatalf("Moved object not found: %v", err)
+	unchanged, readErr := storageProvider.Read(ctx, secCtx, "BLI-001")
+	if readErr != nil {
+		t.Fatalf("Source object should remain readable after rejected move: %v", readErr)
 	}
-	if moved[objects.FieldKeyKind] != newKind {
-		t.Errorf("kind not updated: got %v, want %v", moved[objects.FieldKeyKind], newKind)
+	if unchanged[objects.FieldKeyKind] != pplanKindBacklogItem {
+		t.Errorf("rejected move mutated kind: got %v, want %v", unchanged[objects.FieldKeyKind], pplanKindBacklogItem)
 	}
 }
 
@@ -100,19 +100,19 @@ func TestMoveCommand_MoveBetweenKinds(t *testing.T) {
 	}
 
 	err := storageProvider.Move(ctx, secCtx, "BLI-001", newKind, false)
-	if err != nil && (strings.Contains(err.Error(), "ID pattern") || strings.Contains(err.Error(), "id does not match")) {
-		t.Skipf("Move to kind %s requires ID reassignment: %v", newKind, err)
+	if err == nil {
+		t.Fatalf("expected Move of BLI-001 to %s to fail closed on ID pattern mismatch", newKind)
 	}
-	if err != nil {
-		t.Fatalf("Failed to move object: %v", err)
+	if !strings.Contains(err.Error(), "ID pattern") && !strings.Contains(err.Error(), "id does not match") {
+		t.Fatalf("expected ID pattern validation error moving BLI-001 to %s, got: %v", newKind, err)
 	}
 
-	moved, err := storageProvider.Read(ctx, secCtx, "BLI-001")
-	if err != nil {
-		t.Fatalf("Moved object not found: %v", err)
+	unchanged, readErr := storageProvider.Read(ctx, secCtx, "BLI-001")
+	if readErr != nil {
+		t.Fatalf("Source object should remain readable after rejected move: %v", readErr)
 	}
-	if moved[objects.FieldKeyKind] != newKind {
-		t.Errorf("kind not updated: got %v, want %v", moved[objects.FieldKeyKind], newKind)
+	if unchanged[objects.FieldKeyKind] != pplanKindBacklogItem {
+		t.Errorf("rejected move mutated kind: got %v, want %v", unchanged[objects.FieldKeyKind], pplanKindBacklogItem)
 	}
 }
 
@@ -144,31 +144,36 @@ func TestMoveCommand_PreservesHistory(t *testing.T) {
 		t.Fatalf("Failed to flush CAS indexes: %v", err)
 	}
 
+	beforeObj, err := storageProvider.Read(ctx, secCtx, "BLI-002")
+	if err != nil {
+		t.Fatalf("Failed to read source object before move: %v", err)
+	}
+
 	newKind := "milestone"
-	err := storageProvider.Move(ctx, secCtx, "BLI-002", newKind, false)
-	if err != nil && (strings.Contains(err.Error(), "ID pattern") || strings.Contains(err.Error(), "id does not match")) {
-		t.Skipf("Move to kind %s requires ID reassignment: %v", newKind, err)
+	err = storageProvider.Move(ctx, secCtx, "BLI-002", newKind, false)
+	if err == nil {
+		t.Fatalf("expected Move of BLI-002 to %s to fail closed on ID pattern mismatch", newKind)
 	}
-	if err != nil {
-		t.Fatalf("Failed to move object: %v", err)
-	}
-
-	movedObj, err := storageProvider.Read(ctx, secCtx, "BLI-002")
-	if err != nil {
-		t.Fatalf("Moved object not found: %v", err)
+	if !strings.Contains(err.Error(), "ID pattern") && !strings.Contains(err.Error(), "id does not match") {
+		t.Fatalf("expected ID pattern validation error moving BLI-002 to %s, got: %v", newKind, err)
 	}
 
-	// Verify history fields preserved
-	if movedObj[objects.FieldKeyCreatedAt] != obj[objects.FieldKeyCreatedAt] {
-		t.Errorf("created_at not preserved: got %v, want %v", movedObj[objects.FieldKeyCreatedAt], obj[objects.FieldKeyCreatedAt])
-	}
-	if movedObj[objects.FieldKeyCreatedBy] != obj[objects.FieldKeyCreatedBy] {
-		t.Errorf("created_by not preserved: got %v, want %v", movedObj[objects.FieldKeyCreatedBy], obj[objects.FieldKeyCreatedBy])
+	unchangedObj, readErr := storageProvider.Read(ctx, secCtx, "BLI-002")
+	if readErr != nil {
+		t.Fatalf("Source object should remain readable after rejected move: %v", readErr)
 	}
 
-	// Verify kind changed
-	if movedObj[objects.FieldKeyKind] != newKind {
-		t.Errorf("kind not updated: got %v, want %v", movedObj[objects.FieldKeyKind], newKind)
+	// Verify history fields preserved after rejected move
+	if unchangedObj[objects.FieldKeyCreatedAt] != beforeObj[objects.FieldKeyCreatedAt] {
+		t.Errorf("created_at not preserved: got %v, want %v", unchangedObj[objects.FieldKeyCreatedAt], beforeObj[objects.FieldKeyCreatedAt])
+	}
+	if unchangedObj[objects.FieldKeyCreatedBy] != beforeObj[objects.FieldKeyCreatedBy] {
+		t.Errorf("created_by not preserved: got %v, want %v", unchangedObj[objects.FieldKeyCreatedBy], beforeObj[objects.FieldKeyCreatedBy])
+	}
+
+	// Verify kind unchanged after rejected move
+	if unchangedObj[objects.FieldKeyKind] != pplanKindBacklogItem {
+		t.Errorf("rejected move mutated kind: got %v, want %v", unchangedObj[objects.FieldKeyKind], pplanKindBacklogItem)
 	}
 }
 
@@ -250,24 +255,22 @@ func TestMoveCommand_UpdatesReferences(t *testing.T) {
 
 	newKind := "milestone"
 	err := storageProvider.Move(ctx, secCtx, "BLI-001", newKind, true)
-	if err != nil && (strings.Contains(err.Error(), "ID pattern") || strings.Contains(err.Error(), "id does not match")) {
-		t.Skipf("Move to kind %s requires ID reassignment: %v", newKind, err)
+	if err == nil {
+		t.Fatalf("expected Move of BLI-001 to %s to fail closed on ID pattern mismatch", newKind)
 	}
-	if err != nil {
-		t.Fatalf("Failed to move obj1: %v", err)
-	}
-
-	// After move, verify references are updated
-	// obj2 should now reference goal:BLI-001 instead of backlog_item:BLI-001
-	movedObj2, err := storageProvider.Read(ctx, secCtx, "BLI-002")
-	if err != nil {
-		t.Fatalf("Failed to read obj2: %v", err)
+	if !strings.Contains(err.Error(), "ID pattern") && !strings.Contains(err.Error(), "id does not match") {
+		t.Fatalf("expected ID pattern validation error moving BLI-001 to %s, got: %v", newKind, err)
 	}
 
-	refs, ok := movedObj2[objects.FieldKeyMilestoneRefs].([]string)
+	// After rejected move, verify references on obj2 remain untouched
+	unchangedObj2, readErr := storageProvider.Read(ctx, secCtx, "BLI-002")
+	if readErr != nil {
+		t.Fatalf("Failed to read obj2: %v", readErr)
+	}
+
+	refs, ok := unchangedObj2[objects.FieldKeyMilestoneRefs].([]string)
 	if !ok {
-		// Try []any
-		if refsAny, ok := movedObj2[objects.FieldKeyMilestoneRefs].([]any); ok {
+		if refsAny, ok := unchangedObj2[objects.FieldKeyMilestoneRefs].([]any); ok {
 			refs = make([]string, len(refsAny))
 			for i, r := range refsAny {
 				if rs, ok := r.(string); ok {
@@ -275,11 +278,11 @@ func TestMoveCommand_UpdatesReferences(t *testing.T) {
 				}
 			}
 		} else {
-			t.Fatalf("milestone_refs not found or wrong type: %T", movedObj2[objects.FieldKeyMilestoneRefs])
+			t.Fatalf("milestone_refs not found or wrong type: %T", unchangedObj2[objects.FieldKeyMilestoneRefs])
 		}
 	}
 
-	expectedRef := newKind + ":BLI-001"
+	expectedRef := pplanKindBacklogItem + ":BLI-001"
 	found := false
 	for _, ref := range refs {
 		if ref == expectedRef {
@@ -287,16 +290,15 @@ func TestMoveCommand_UpdatesReferences(t *testing.T) {
 			break
 		}
 	}
-
 	if !found {
-		t.Errorf("Reference not updated: expected %s in milestone_refs, got %v", expectedRef, refs)
+		t.Errorf("Reference unexpectedly modified on rejected move: expected %s in milestone_refs, got %v", expectedRef, refs)
 	}
-	// Verify moved obj1 exists and has new kind
-	movedObj1, err := storageProvider.Read(ctx, secCtx, "BLI-001")
-	if err != nil {
-		t.Fatalf("Moved object BLI-001 not found: %v", err)
+
+	unchangedObj1, readErr := storageProvider.Read(ctx, secCtx, "BLI-001")
+	if readErr != nil {
+		t.Fatalf("Source object BLI-001 not found after rejected move: %v", readErr)
 	}
-	if movedObj1[objects.FieldKeyKind] != newKind {
-		t.Errorf("Object kind not updated: got %v, want %s", movedObj1[objects.FieldKeyKind], newKind)
+	if unchangedObj1[objects.FieldKeyKind] != pplanKindBacklogItem {
+		t.Errorf("Object kind mutated on rejected move: got %v, want %s", unchangedObj1[objects.FieldKeyKind], pplanKindBacklogItem)
 	}
 }
