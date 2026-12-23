@@ -23,7 +23,7 @@ import (
 
 // NewVDSCmd returns the workflow vds group.
 func NewVDSCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewVdsCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewWorkflowVdsCommandBuilder()
 	cmd.AddCommand(NewVDSChecklistCmd())
 	cmd.AddCommand(NewVDSEvaluateCmd())
 	cmd.AddCommand(NewVDSProjectCmd())

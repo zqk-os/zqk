@@ -101,7 +101,7 @@ var criticalCommandBuildersMustHaveUse = []string{
 	"object_update_command_builder.go",
 	"object_delete_command_builder.go",
 	"object_count_command_builder.go",
-	"start_here_command_builder.go",
+	"system_start_here_command_builder.go",
 }
 
 func TestCriticalCommandBuilders_NonEmptyUse(t *testing.T) {

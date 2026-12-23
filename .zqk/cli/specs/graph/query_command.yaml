@@ -1,0 +1,10 @@
+$schema: "../_schemas/command_spec.schema.json"
+
+name: "query [query-string]"
+short: "Run raw graph queries"
+
+args:
+  type: "maximum"
+  max: 1
+
+common_flags: false

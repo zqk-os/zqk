@@ -2,10 +2,10 @@ package bldr_cli_cmd_v1
 
 import "testing"
 
-func TestNewKernelIntegrityCommandBuilder(t *testing.T) {
-	cmd := NewKernelIntegrityCommandBuilder()
+func TestNewSystemKernelIntegrityCommandBuilder(t *testing.T) {
+	cmd := NewSystemKernelIntegrityCommandBuilder()
 	if cmd == nil || cmd.Use != "kernel-integrity" {
-		t.Fatalf("NewKernelIntegrityCommandBuilder Use=%v", cmd)
+		t.Fatalf("NewSystemKernelIntegrityCommandBuilder Use=%v", cmd)
 	}
 	compose := NewSystemKernelIntegrityComposeCommandBuilder()
 	if compose == nil || compose.Flags().Lookup("dry-run") == nil {
