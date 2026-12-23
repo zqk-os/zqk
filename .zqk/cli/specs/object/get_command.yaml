@@ -1,0 +1,50 @@
+$schema: "../../schemas/command_spec.schema.json"
+
+name: "get"
+short: "Get an object by ID"
+
+args:
+  type: "exact"
+  count: 1
+
+flags:
+  - name: "view"
+    type: "string"
+    default: ""
+    description: "Optional view name to scope output fields (default: full object with reference-resolver overlay)."
+  - name: "fields"
+    type: "string_array"
+    description: "Top-level keys to include in output (repeat or comma-separated); same hybrid projection as list. Omit for full object after overlays. Put -h before --fields if you need help so '-h' is not parsed as a field name."
+  - name: "link-hydration"
+    type: "string"
+    default: ""
+    description: "Reference overlay: none/omit/raw (default) = no embeds; lazy = one hop; default = depth 2; eager = deeper."
+
+help:
+  description:
+    - "Get an object by its ID."
+    - ""
+    - "The object kind is inferred from the ID format (e.g., BLI-001 -> backlog_item)."
+    - ""
+    - "Default get returns raw CAS/spec fields (no resolved_* embeds). Optional --link-hydration"
+    - "adds inline embeds; optional --fields keeps only those top-level keys (same hybrid projection as list)."
+  examples:
+    - comment: "Get a backlog item"
+      command: "%s get BLI-626"
+    - comment: "Get with JSON output"
+      command: "%s get BLI-626 --format json"
+    - comment: "Get with YAML output"
+      command: "%s get BLI-626 --format yaml"
+    - comment: "Milestone completion report slice"
+      command: "%s get MIL-001 --view milestone-completion-report"
+    - comment: "JSON with selected keys only (projection)"
+      command: "%s get PROMPT-001 --fields prompt_body --format json"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true

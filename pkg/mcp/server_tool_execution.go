@@ -146,12 +146,18 @@ func (s *Server) handleToolCallWithContext(ctx context.Context, rawName string, 
 	case name == GetToolName("read_file") || toolSuffix == "read_file" || name == "read_file":
 		return s.handleAgentReadFileTool(ctx, args)
 	case name == GetToolName("write_file") || toolSuffix == "write_file" || name == "write_file":
+		if reqSecCtx := s.effectiveSecurityContext(ctx); reqSecCtx != nil && !hasAnyWritePermission(reqSecCtx) {
+			return nil, NewPermissionDeniedError("write_file", "write operation requires write permissions (write:* or write:<kind>)")
+		}
 		return s.handleAgentWriteFileTool(ctx, args)
 	case name == GetToolName("read_code") || toolSuffix == "read_code" || name == "read_code":
 		return s.handleAgentReadCodeTool(ctx, args)
 	case name == GetToolName("observer_search") || toolSuffix == "observer_search" || name == "observer_search":
 		return s.handleObserverSearchTool(ctx, args)
 	case name == GetToolName("write_code") || toolSuffix == "write_code" || name == "write_code":
+		if reqSecCtx := s.effectiveSecurityContext(ctx); reqSecCtx != nil && !hasAnyWritePermission(reqSecCtx) {
+			return nil, NewPermissionDeniedError("write_code", "write operation requires write permissions (write:* or write:<kind>)")
+		}
 		return s.handleAgentWriteCodeTool(ctx, args)
 	case name == GetToolName("trigger_verification") || toolSuffix == "trigger_verification" || name == "trigger_verification":
 		return s.handleAgentTriggerVerificationTool(ctx, args)
@@ -247,11 +253,12 @@ func (s *Server) handleToolCallWithContext(ctx context.Context, rawName string, 
 
 	if isCLITool {
 
-		// Enforce config security before executing (runtime check)
+		// Enforce config and RBAC write security before executing (runtime check)
 		cfg := s.GetConfig()
+		reqSecCtx := s.effectiveSecurityContext(ctx)
 		if cfg != nil {
 			var reqSecCtxAny any
-			if reqSecCtx := s.effectiveSecurityContext(ctx); reqSecCtx != nil {
+			if reqSecCtx != nil {
 				reqSecCtxAny = reqSecCtx
 			}
 			// Check if command is allowed
@@ -265,6 +272,12 @@ func (s *Server) handleToolCallWithContext(ctx context.Context, rawName string, 
 			if !writeAllowed {
 				return nil, NewPermissionDeniedError(commandPath, writeReason)
 			}
+		}
+		if (cfg == nil || cfg.MCPServer.Security.RequireWritePermission) &&
+			reqSecCtx != nil &&
+			isLikelyWriteOperation(commandPath) &&
+			!hasAnyWritePermission(reqSecCtx) {
+			return nil, NewPermissionDeniedError(commandPath, "write operation requires write permissions (write:* or write:<kind>)")
 		}
 
 		// Check format permission before executing command (like dry-run)

@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	bldr_cli_cmd_v1 "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/graph/memgraph"
@@ -17,7 +17,13 @@ import (
 
 // NewHydrateGraphCmd creates the hydrate-graph command
 func NewHydrateGraphCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewSystemHydrateGraphCommandBuilder()
+	builder := clipkg.NewCommandBuilder("hydrate-graph")
+	builder.WithShort("Hydrate Graph DB from a compressed snapshot")
+	help := clipkg.DynamicHelpBuilder("Hydrate Graph DB from a compressed snapshot")
+	help.WithDescriptionLines("Expands a state snapshot (.csnap) and writes it directly to the Neo4j/MemGraph database.")
+	builder.WithHelpBuilder(help)
+	builder.WithCommonFlags(false, nil)
+	cmd := builder.Build()
 	cmd.RunE = runHydrateGraph
 
 	cmd.Flags().String("input", filepath.Join(paths.DefaultProjectStateDir, "system-state.csnap"), "Path to read the compressed snapshot")

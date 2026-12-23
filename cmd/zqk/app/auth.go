@@ -42,7 +42,7 @@ func NewAuthCmd() *cobra.Command {
 		AddExample("End session", "%s auth logout").
 		AddExample("Rebind credentials after directory move or keystore recovery", "%s auth rebind --dry-run")
 
-	authCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAppAuthCommandBuilder(), &cobra.Command{
+	authCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAuthCommandBuilder(), &cobra.Command{
 		Use: "auth",
 	})
 	helpBuilder.ApplyToCommand(authCmd)
@@ -56,7 +56,7 @@ func NewAuthCmd() *cobra.Command {
 
 // NewLoginCmd returns the login command.
 func NewLoginCmd() *cobra.Command {
-	loginCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAppLoginCommandBuilder(), &cobra.Command{
+	loginCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAuthLoginCommandBuilder(), &cobra.Command{
 		Use:   "login",
 		Short: "Create or reuse a CLI session (persisted for multiple terminals)",
 		Long: fmt.Sprintf(
@@ -151,7 +151,7 @@ func runLogin(cmd *cobra.Command, _ []string) error {
 
 // NewLogoutCmd returns the logout command.
 func NewLogoutCmd() *cobra.Command {
-	logoutCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAppLogoutCommandBuilder(), &cobra.Command{
+	logoutCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAuthLogoutCommandBuilder(), &cobra.Command{
 		Use:   "logout",
 		Short: "End the current CLI session and clear persisted state",
 		Long:  fmt.Sprintf("Ends the current session (status set to completed), removes %s, and optionally unset %s in your shell.", paths.SessionStateRel(), zqkenv.SessionID().Name()),

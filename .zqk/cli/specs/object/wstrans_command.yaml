@@ -1,0 +1,28 @@
+$schema: "../../schemas/command_spec.schema.json"
+
+name: "wstrans"
+short: "Workstream transition operations"
+
+help:
+  description:
+    - "View and list workstream transitions. Create/update/delete via object create/update/delete."
+    - ""
+    - "Available subcommands:"
+    - "  - show: Display a workstream transition by ID or the first transition"
+    - "  - list: List workstream_transition objects with optional filters"
+  examples:
+    - comment: "Show first workstream transition"
+      command: "%s object wstrans show"
+    - comment: "Show by ID"
+      command: "%s object wstrans show WST-001"
+    - comment: "List all workstream transitions"
+      command: "%s object wstrans list"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true

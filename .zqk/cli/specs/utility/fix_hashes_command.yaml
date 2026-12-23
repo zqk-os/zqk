@@ -1,0 +1,6 @@
+$schema: "../_schemas/command_spec.schema.json"
+
+name: "fix-hashes [path...]"
+short: "Recalculate and repair object content hashes"
+
+common_flags: false

@@ -25,6 +25,7 @@ import (
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -398,6 +399,11 @@ func setupWake3153Project(t *testing.T) string {
 	t.Setenv(zqkenv.SessionID().Name(), "")
 
 	projectRoot := t.TempDir()
+	t.Cleanup(func() {
+		if closeErr := logging.CloseGlobalRouterForProjectRoot(projectRoot); closeErr != nil {
+			t.Errorf("CloseGlobalRouterForProjectRoot(%s): %v", projectRoot, closeErr)
+		}
+	})
 	t.Setenv(zqkenv.ProjectRoot().Name(), projectRoot)
 
 	// Seed minimal RBAC specs so AuthMiddleware treats this workspace as initialized.

@@ -1017,7 +1017,10 @@ func IsInternalKind(kind string) bool {
 		return true
 	}
 
-	specLoader := NewSpecLoader("")
+	specLoader := GetGlobalSpecLoader()
+	if specLoader == nil {
+		specLoader = NewSpecLoader("")
+	}
 	specFile := kind + ".yaml"
 	spec, err := specLoader.LoadSpecWithInheritance(specFile)
 	if err != nil {

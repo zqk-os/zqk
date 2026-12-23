@@ -17,7 +17,7 @@ import (
 )
 
 func NewIDEAdapterCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewMcpSvcIDEAdapterCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewMcpIdeAdapterCommandBuilder()
 	cmd.RunE = runIDEAdapter
 	return cmd
 }

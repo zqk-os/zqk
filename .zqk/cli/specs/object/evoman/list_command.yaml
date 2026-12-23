@@ -1,0 +1,30 @@
+$schema: "../../../schemas/command_spec.schema.json"
+
+name: "list"
+short: "List evolution management objects"
+
+args:
+  type: "exact"
+  count: 0
+
+help:
+  description:
+    - "List evolution_management objects. Supports the same --filter, --sort-by, --format,"
+    - "and --limit flags as object list."
+  examples:
+    - comment: "List all evolution management"
+      command: "%s object evoman list"
+    - comment: "List with filter"
+      command: "%s object evoman list --filter status=active"
+    - comment: "List in JSON format"
+      command: "%s object evoman list --format json"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true
+query_flags: true

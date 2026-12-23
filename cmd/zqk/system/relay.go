@@ -3,7 +3,6 @@ package system
 import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/relay"
 )
 
@@ -11,7 +10,7 @@ import (
 func NewRelayCmd() *cobra.Command {
 	var listenAddr string
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemRelayCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("relay").WithShort("Start the Sovereign Relay NAT traversal server").Build(), &cobra.Command{
 		Use:   "relay",
 		Short: "Start the Sovereign Relay NAT traversal server",
 		Long: `Starts the ZQK Sovereign Relay server. 
