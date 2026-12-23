@@ -1,0 +1,41 @@
+$schema: "../../schemas/command_spec.schema.json"
+
+name: "neighbors"
+short: "Find immediate neighbors of an object (depth=1)"
+
+args:
+  type: "exact"
+  count: 1
+
+flags:
+  - name: "direction"
+    type: "string"
+    default: "both"
+    description: "Direction to traverse: outgoing (objects this references), incoming (objects that reference this), or both (default: both)"
+
+help:
+  description:
+    - "Find immediate neighbors of an object via reference relationships."
+    - ""
+    - "Returns objects directly connected via reference fields (depth=1 only)."
+    - "Supports filtering by direction (outgoing, incoming, or both)."
+  examples:
+    - comment: "Find outgoing neighbors (objects this references)"
+      command: "%s object neighbors BLI-626 --direction outgoing"
+    - comment: "Find incoming neighbors (objects that reference this)"
+      command: "%s object neighbors BLI-626 --direction incoming"
+    - comment: "Find all neighbors (both directions)"
+      command: "%s object neighbors BLI-626 --direction both"
+    - comment: "Default is both directions"
+      command: "%s object neighbors BLI-626"
+    - comment: "Output as JSON"
+      command: "%s object neighbors BLI-626 --format json"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true

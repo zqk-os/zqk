@@ -2,7 +2,6 @@ package system
 
 import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
@@ -45,7 +44,7 @@ Examples:
   # Dry run to see what would be repaired
   %s system repair-yaml --id POL-EXAMPLE-001 --dry-run`, paths.CLICommandName, examplePolicyFile, paths.CLICommandName, paths.CLICommandName)
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemRepairYamlCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("repair-yaml").WithShort("Repair YAML files with parsing errors using instance builders").Build(), &cobra.Command{
 		Use:   "repair-yaml",
 		Short: "Repair YAML files with parsing errors using instance builders",
 		Long:  longHelp,

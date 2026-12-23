@@ -9,7 +9,6 @@ import (
 	"gopkg.in/yaml.v3"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -112,7 +111,7 @@ func NewSeedQuestionsCmd() *cobra.Command {
 		AddExample("Generate question files", "%s system seed-questions --generate").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemSeedQuestionsCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("seed-questions").WithShort("List or generate seed questions for project discovery").Build(), &cobra.Command{
 		Use: "seed-questions",
 	})
 	cli.BindAsyncProgress(cmd, func(cmd *cobra.Command, args []string) error {
