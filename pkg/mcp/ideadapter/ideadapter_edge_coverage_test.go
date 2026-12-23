@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -178,19 +179,18 @@ func TestHeartbeatLoopDefaultIntervalPendingAndFailureThreshold(t *testing.T) {
 		close(done)
 	})
 
-	time.Sleep(35 * time.Millisecond)
+	// Wait deterministically for at least one tick to hit the pendingCount() > 0 skip branch.
+	testkit.Eventually(t, 2*time.Second, time.Millisecond, func() bool {
+		return s.heartbeatTicks.Load() >= 1
+	})
 	s.pendingMu.Lock()
 	delete(s.pending, 99999)
 	s.pendingMu.Unlock()
 
 	// Wait until consecutive failures hit threshold and closeConn clears alive.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if !s.alive.Load() {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		return !s.alive.Load()
+	})
 	loopCancel()
 	<-done
 

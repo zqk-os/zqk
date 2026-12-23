@@ -16,6 +16,21 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+func waitForRunnerWaiters(t *testing.T, r *Runner, want int32) {
+	t.Helper()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	for r.waiters.Load() < want {
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for %d loader waiters (got %d)", want, r.waiters.Load())
+		}
+	}
+}
+
 type mockCallback struct {
 	loadingCount atomic.Int32
 	loadedCount  atomic.Int32
@@ -410,8 +425,8 @@ func TestRunner_WaitForCompletion_PropagatesLoadErrorToWaiters(t *testing.T) {
 		waitErr = r.Load(context.Background())
 	})
 
-	// Small pause so goroutine 2 is waiting on channel
-	time.Sleep(20 * time.Millisecond)
+	// Wait deterministically until goroutine 2 enters waitForCompletion.
+	waitForRunnerWaiters(t, r, 1)
 	close(release)
 	wg.Wait()
 
@@ -427,9 +442,12 @@ func TestRunner_CASContention(t *testing.T) {
 	// Verify that multiple goroutines contending for loading CAS cleanly resolve
 	for round := 0; round < 30; round++ {
 		loadCount := atomic.Int32{}
+		release := make(chan struct{})
+		loadStarted := make(chan struct{})
 		loadFn := func(ctx context.Context) error {
 			loadCount.Add(1)
-			time.Sleep(2 * time.Millisecond)
+			close(loadStarted)
+			<-release
 			return nil
 		}
 
@@ -448,6 +466,9 @@ func TestRunner_CASContention(t *testing.T) {
 			})
 		}
 		close(start)
+		<-loadStarted
+		waitForRunnerWaiters(t, r, 1)
+		close(release)
 		wg.Wait()
 
 		if loadCount.Load() != 1 {

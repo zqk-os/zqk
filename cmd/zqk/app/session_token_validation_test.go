@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 	"github.com/zqk-os/zqk/pkg/zqksession"
@@ -136,11 +137,10 @@ func TestVerifyPresentedCredential_SessionTokens_GH3128(t *testing.T) {
 	if err := fileutil.WriteStandardFile(filepath.Join(cfgDir, paths.ZqkConfigFileName), []byte("session:\n  idle_timeout: 1ns\n")); err != nil {
 		t.Fatalf("write idle timeout: %v", err)
 	}
-	time.Sleep(5 * time.Millisecond)
 	t.Setenv(zqkenv.APIKey().Name(), idle)
-	if err := authcred.VerifyPresentedCredential(projectRoot); err == nil {
-		t.Error("idle-expired session: expected rejection")
-	}
+	testkit.Eventually(t, 2*time.Second, time.Millisecond, func() bool {
+		return authcred.VerifyPresentedCredential(projectRoot) != nil
+	})
 }
 
 func TestAuthWhoami_RejectsUnknownSessionToken_GH3128(t *testing.T) {
@@ -244,10 +244,10 @@ func TestAuthMiddleware_SessionLookupRejectsUnusableSessions_GH3128(t *testing.T
 	if err := fileutil.WriteStandardFile(filepath.Join(cfgDir, paths.ZqkConfigFileName), []byte("session:\n  idle_timeout: 1ns\n")); err != nil {
 		t.Fatalf("write idle timeout: %v", err)
 	}
-	time.Sleep(5 * time.Millisecond)
-	if _, err := resolveSessionAccountID(context.Background(), cmd, projectRoot, idle); err == nil {
-		t.Error("middleware session lookup accepted an idle-expired session")
-	}
+	testkit.Eventually(t, 2*time.Second, time.Millisecond, func() bool {
+		_, err := resolveSessionAccountID(context.Background(), cmd, projectRoot, idle)
+		return err != nil
+	})
 	if err := AuthMiddleware(cmd, projectRoot); err == nil {
 		t.Error("AuthMiddleware accepted an idle-expired session")
 	}

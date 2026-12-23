@@ -2,6 +2,7 @@ package semantic
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -68,9 +69,12 @@ func TestSemanticReconciler_CheckDrift_MTime(t *testing.T) {
 		t.Errorf("expected no drift when file is unchanged")
 	}
 
-	// 4. Change File and verify drift
-	time.Sleep(1 * time.Second) // Ensure MTime changes
+	// 4. Change File and advance mtime deterministically to verify drift.
 	if err := fileutil.WriteSecureFile(sourceFile, []byte(`{"a": 2}`)); err != nil {
+		t.Fatal(err)
+	}
+	futureMTime := info.ModTime().Add(2 * time.Second)
+	if err := os.Chtimes(sourceFile, futureMTime, futureMTime); err != nil {
 		t.Fatal(err)
 	}
 

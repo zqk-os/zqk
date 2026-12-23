@@ -390,7 +390,18 @@ func testDaemonBackgroundGCTicker(t *testing.T, d *Daemon) {
 		close(doneGC)
 	})
 
-	time.Sleep(30 * time.Millisecond)
+	purgeTick := time.NewTicker(2 * time.Millisecond)
+	defer purgeTick.Stop()
+	purgeDeadline := time.NewTimer(2 * time.Second)
+	defer purgeDeadline.Stop()
+	for fileutil.Exists(oldFile) {
+		select {
+		case <-purgeTick.C:
+		case <-purgeDeadline.C:
+			cancel()
+			t.Fatal("timed out waiting for old file to be purged by GC ticker")
+		}
+	}
 	cancel()
 
 	select {
@@ -406,13 +417,25 @@ func testDaemonBackgroundGCTicker(t *testing.T, d *Daemon) {
 	badDir := filepath.Join(tempDir, "non_existent_sub")
 	failCtx, failCancel := context.WithCancel(context.Background())
 	failDone := make(chan struct{})
+	beforeFailTicks := d.gcTicks.Load()
 
 	goroutinelabels.NewGoroutine("telemetry.test_gc_fail", "running test background GC fail").StartSimple(func() {
 		d.RunBackgroundGC(failCtx, []string{badDir}, 1*time.Hour, 5*time.Millisecond)
 		close(failDone)
 	})
 
-	time.Sleep(20 * time.Millisecond)
+	failTick := time.NewTicker(2 * time.Millisecond)
+	defer failTick.Stop()
+	failDeadline := time.NewTimer(2 * time.Second)
+	defer failDeadline.Stop()
+	for d.gcTicks.Load() <= beforeFailTicks {
+		select {
+		case <-failTick.C:
+		case <-failDeadline.C:
+			failCancel()
+			t.Fatal("timed out waiting for RunBackgroundGC fail tick")
+		}
+	}
 	failCancel()
 
 	select {

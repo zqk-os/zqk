@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -194,15 +195,7 @@ func TestExtraFakeDaemonInitializeForwardAndHeartbeat(t *testing.T) {
 	}
 	sess.mu.Unlock()
 	_, _ = sess.Call(context.Background(), methodPing, map[string]any{})
-	hbCtx, hbCancel := context.WithCancel(context.Background())
-	hbDone := make(chan struct{})
-	goroutinelabels.NewGoroutine("test.ideadapter.session_heartbeat", "heartbeat loop in test").StartSimple(func() {
-		defer close(hbDone)
-		sess.HeartbeatLoop(hbCtx)
-	})
-	time.Sleep(20 * time.Millisecond)
-	hbCancel()
-	<-hbDone
+	runHeartbeatUntilTick(t, sess, "test.ideadapter.session_heartbeat", "heartbeat loop in test")
 	ch := make(chan json.RawMessage, 1)
 	sess.pendingMu.Lock()
 	sess.pending[99] = ch
@@ -225,16 +218,24 @@ func TestExtraFakeDaemonInitializeForwardAndHeartbeat(t *testing.T) {
 	broken.Close()
 
 	dead := newDaemonSession(Config{DaemonTCP: "127.0.0.1:1", HeartbeatInterval: time.Millisecond, RequestTimeout: 50 * time.Millisecond}, logger)
-	deadCtx, deadCancel := context.WithCancel(context.Background())
-	deadDone := make(chan struct{})
-	goroutinelabels.NewGoroutine("test.ideadapter.dead_heartbeat", "dead heartbeat loop in test").StartSimple(func() {
-		defer close(deadDone)
-		dead.HeartbeatLoop(deadCtx)
-	})
-	time.Sleep(30 * time.Millisecond)
-	deadCancel()
+	runHeartbeatUntilTick(t, dead, "test.ideadapter.dead_heartbeat", "dead heartbeat loop in test")
 	dead.Close()
-	<-deadDone
+}
+
+func runHeartbeatUntilTick(t *testing.T, sess *daemonSession, goroutineName, desc string) {
+	t.Helper()
+	hbCtx, hbCancel := context.WithCancel(context.Background())
+	hbDone := make(chan struct{})
+	beforeTicks := sess.heartbeatTicks.Load()
+	goroutinelabels.NewGoroutine(goroutineName, desc).StartSimple(func() {
+		defer close(hbDone)
+		sess.HeartbeatLoop(hbCtx)
+	})
+	testkit.Eventually(t, 2*time.Second, time.Millisecond, func() bool {
+		return sess.heartbeatTicks.Load() > beforeTicks
+	})
+	hbCancel()
+	<-hbDone
 }
 
 func itoa(n int) string {
@@ -274,7 +275,9 @@ func TestExtraForwardDaemonNotificationsAndKeepalive(t *testing.T) {
 		close(done)
 	})
 
-	time.Sleep(20 * time.Millisecond)
+	testkit.Eventually(t, 2*time.Second, time.Millisecond, func() bool {
+		return len(a.session.notifyCh) == 0 && queue.Stats().Sent >= 1
+	})
 	cancel()
 	<-done
 

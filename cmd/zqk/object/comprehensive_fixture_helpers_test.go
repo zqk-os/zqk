@@ -675,12 +675,13 @@ func testCreateForKind(t *testing.T, testEnv *TestEnvironment, kind, testID stri
 	verifyCtx := pkgctx.NewSystemContext()
 	secCtx := pkgctx.NewSystemSecurityContext()
 	var readErr error
-	for attempt := 0; attempt < 50; attempt++ {
+	readPollCtx, readPollCancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
+	defer readPollCancel()
+	if pollErr := testkit.EventuallyWithContext(readPollCtx, 50*time.Millisecond, func(context.Context) (bool, error) {
 		_, readErr = fs.Read(verifyCtx, secCtx, testID)
-		if readErr == nil {
-			break
-		}
-		time.Sleep(50 * time.Millisecond) // retry backoff for create visibility
+		return readErr == nil, nil
+	}); pollErr != nil && readErr == nil {
+		readErr = pollErr
 	}
 	if readErr != nil {
 		t.Errorf("read after create failed for %s (ID: %s)\nTestRoot: %s\nError: %v",
@@ -967,16 +968,16 @@ func testDeleteForKind(t *testing.T, testEnv *TestEnvironment, _ string, testID 
 	// Verify deletion by polling a follow-up `object get` until it fails.
 	// Under full-suite load, CAS/WAL propagation can take longer, so allow
 	// a larger window than a single immediate check.
-	deadline := time.Now().Add(45 * time.Second)
+	delPollCtx, delPollCancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer delPollCancel()
 	var lastGetOutput []byte
-	for attempt := 0; time.Now().Before(deadline); attempt++ {
+	if pollErr := testkit.EventuallyWithContext(delPollCtx, 50*time.Millisecond, func(context.Context) (bool, error) {
 		cmd = testEnv.CreateCLICommand(cliNounObject, cliVerbGet, testID)
 		out, err := cmd.CombinedOutput()
 		lastGetOutput = out
-		if err != nil {
-			return
-		}
-		time.Sleep(50 * time.Millisecond) // retry backoff until delete is visible
+		return err != nil, nil
+	}); pollErr == nil {
+		return
 	}
 
 	// Diagnostics (high-signal when delete reports success but the object is still readable).
@@ -1191,12 +1192,15 @@ func testBulkCreateForKind(t *testing.T, cliBinary, kind string, kindFields *obj
 	for _, obj := range testObjects {
 		id, _ := obj[objects.FieldKeyID].(string)
 		var rerr error
-		for attempt := 0; attempt < 20; attempt++ {
+		bulkPollCtx, bulkPollCancel := context.WithTimeout(context.Background(), time.Second)
+		pollErr := testkit.EventuallyWithContext(bulkPollCtx, 50*time.Millisecond, func(context.Context) (bool, error) {
 			verifyStorage.ClearCASCaches()
-			if _, rerr = verifyStorage.Read(verifyCtx, secCtx, id); rerr == nil {
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
+			_, rerr = verifyStorage.Read(verifyCtx, secCtx, id)
+			return rerr == nil, nil
+		})
+		bulkPollCancel()
+		if pollErr != nil && rerr == nil {
+			rerr = pollErr
 		}
 		if rerr != nil {
 			t.Errorf("bulk create failed: object %s not readable after creation: %v", id, rerr)
@@ -1396,14 +1400,13 @@ func testBulkDeleteForKind(t *testing.T, cliBinary, tmpDir, kind string) {
 
 	for _, id := range testIDs {
 		var readErr error
-		for attempt := 0; attempt < 100; attempt++ {
+		bulkDelCtx, bulkDelCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		pollErr := testkit.EventuallyWithContext(bulkDelCtx, 50*time.Millisecond, func(context.Context) (bool, error) {
 			_, readErr = verifyStorage.Read(ctx, secCtx, id)
-			if readErr != nil { // We expect an error (object not found)
-				break
-			}
-			time.Sleep(50 * time.Millisecond) // retry backoff until delete is visible
-		}
-		if readErr == nil {
+			return readErr != nil, nil // We expect an error (object not found)
+		})
+		bulkDelCancel()
+		if pollErr != nil && readErr == nil {
 			t.Logf("WARNING: bulk delete succeeded in CLI but object %s still exists on disk after deletion. This indicates a potential sync/flush issue in the test harness or bulk delete logic.", id)
 		}
 	}

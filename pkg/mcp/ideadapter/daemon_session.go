@@ -42,10 +42,11 @@ type daemonSession struct {
 	pending   map[int64]chan json.RawMessage
 	pendingMu sync.Mutex
 
-	alive       atomic.Bool
-	subscribed  atomic.Bool
-	initialized atomic.Bool
-	closing     atomic.Bool
+	alive          atomic.Bool
+	subscribed     atomic.Bool
+	initialized    atomic.Bool
+	closing        atomic.Bool
+	heartbeatTicks atomic.Int64
 
 	notifyCh     chan []byte
 	daemonFormat *mcp.MessageFormat
@@ -473,6 +474,7 @@ func (s *daemonSession) HeartbeatLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			s.heartbeatTicks.Add(1)
 			if !s.alive.Load() {
 				_ = s.EnsureConnected(nilContext)
 				continue

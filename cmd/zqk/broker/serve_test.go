@@ -21,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/guard"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -101,20 +102,12 @@ func runBrokerServeCLICycle(t *testing.T, extraArgs ...string) (string, string) 
 
 	client := pkgbroker.NewSocketClient(sockPath)
 	client.DialTimeout = 200 * time.Millisecond
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if time.Now().After(deadline) {
-			cancel()
-			t.Fatalf("timed out waiting for CLI broker serve on %s (stderr=%s)", sockPath, stderr.String())
-		}
+	testkit.Eventually(t, 5*time.Second, 15*time.Millisecond, func() bool {
 		pingCtx, pingCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 		pingErr := client.Ping(pingCtx)
 		pingCancel()
-		if pingErr == nil {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
+		return pingErr == nil
+	})
 
 	cancel()
 	select {
@@ -344,15 +337,14 @@ func TestBrokerServe_AuditKeyAndFormatFailClosed(t *testing.T) {
 				errCh <- cmd.ExecuteContext(ctx)
 			})
 
-		deadline := time.Now().Add(3 * time.Second)
-		for time.Now().Before(deadline) {
-			if _, err := fileutil.Lstat(sockPath); err == nil {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
+		var err error
+		select {
+		case err = <-errCh:
+		case <-time.After(3 * time.Second):
+			cancel()
+			err = <-errCh
 		}
 		cancel()
-		err := <-errCh
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "unsupported output format")
 	})

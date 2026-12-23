@@ -12,6 +12,18 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 )
 
+func waitForLimiterWaiters(t *testing.T, limiter ConcurrencyLimiter, pkgPath string, want int) {
+	t.Helper()
+	mcl, ok := limiter.(*MapConcurrencyLimiter)
+	require.True(t, ok)
+	require.Eventually(t, func() bool {
+		mcl.mu.Lock()
+		defer mcl.mu.Unlock()
+		sem := mcl.sems[pkgPath]
+		return sem != nil && len(sem.waiters) >= want
+	}, 2*time.Second, time.Millisecond)
+}
+
 func TestCycle149_FixedWindowLimiter_Coverage(t *testing.T) {
 	now := time.Now()
 	nowFunc := func() time.Time { return now }
@@ -155,7 +167,7 @@ func TestCycle149_ConcurrencyLimiter_AcquireReleaseWaiters(t *testing.T) {
 		limiter.Release("pkg/custom")
 	})
 
-	time.Sleep(50 * time.Millisecond)
+	waitForLimiterWaiters(t, limiter, "pkg/custom", 1)
 	limiter.Release("pkg/custom")
 	wg.Wait()
 }
@@ -193,7 +205,7 @@ func TestCycle149_ConcurrencyLimiter_AcquireContextCancel(t *testing.T) {
 		assert.ErrorIs(t, err, context.Canceled)
 	})
 
-	time.Sleep(50 * time.Millisecond)
+	waitForLimiterWaiters(t, limiter, "pkg/cancel", 1)
 	cancel()
 	wg.Wait()
 }
@@ -216,7 +228,7 @@ func TestCycle149_ConcurrencyLimiter_MergeLimitsWithActiveSem(t *testing.T) {
 		limiter.Release("pkg/merge")
 	})
 
-	time.Sleep(50 * time.Millisecond)
+	waitForLimiterWaiters(t, limiter, "pkg/merge", 1)
 
 	// Update existing limit to higher value to wake waiter
 	limiter.MergeLimits(map[string]int{"pkg/merge": 2})

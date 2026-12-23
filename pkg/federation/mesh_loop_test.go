@@ -20,6 +20,16 @@ type inMemSpine struct {
 	handlers map[string][]infrastructure.Handler
 }
 
+func (s *inMemSpine) handlerCount() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	total := 0
+	for _, list := range s.handlers {
+		total += len(list)
+	}
+	return total
+}
+
 func (s *inMemSpine) Publish(ctx context.Context, event infrastructure.Event) error {
 	s.mu.RLock()
 	handlers := s.handlers[event.Kind]
@@ -90,8 +100,18 @@ func TestFederatedMeshLoop(t *testing.T) {
 		t.Fatalf("failed to start engine2: %v", err)
 	}
 
-	// Wait a bit for subscriptions to settle
-	time.Sleep(100 * time.Millisecond)
+	// Wait deterministically for both engines to register spine subscriptions.
+	subTicker := time.NewTicker(5 * time.Millisecond)
+	defer subTicker.Stop()
+	subDeadline := time.NewTimer(2 * time.Second)
+	defer subDeadline.Stop()
+	for baseSpine.handlerCount() < 2 {
+		select {
+		case <-subTicker.C:
+		case <-subDeadline.C:
+			t.Fatalf("timed out waiting for spine subscriptions (got %d)", baseSpine.handlerCount())
+		}
+	}
 
 	// 4. Kernel-001 routes a query
 	query := "How do I optimize cross-kernel graph traversal?"

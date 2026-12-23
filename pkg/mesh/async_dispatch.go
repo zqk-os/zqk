@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -31,6 +32,7 @@ type AsyncDispatchQueue struct {
 	notEmpty *sync.Cond
 	capacity int
 	closed   bool
+	waiters  atomic.Int32
 
 	highQueue   []AsyncMessage
 	normalQueue []AsyncMessage
@@ -99,7 +101,9 @@ func (q *AsyncDispatchQueue) DequeueBatch(ctx context.Context, maxBatch int) ([]
 				return nil, err
 			}
 		}
+		q.waiters.Add(1)
 		q.notEmpty.Wait()
+		q.waiters.Add(-1)
 	}
 
 	if q.closed && q.totalLen() == 0 {
