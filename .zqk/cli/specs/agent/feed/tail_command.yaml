@@ -1,12 +1,16 @@
 $schema: "../schemas/command_spec.schema.json"
 
 name: "tail"
-short: "Show recent agent_feed events with bounded lookback, limit, and filters"
+short: "Show or stream agent_feed events with bounded lookback, limit, and filters"
 description: |
   Bounded, read-only tail over the agent chat channel JSONL (agent_feed events).
   Returns the most recent matching events (oldest first) within a lookback window,
   capped by --limit. Filter by event type and sender / recipient seat. Output is
   identical in structure across table, json, and yaml (--format).
+  With --follow, streams newly appended matching events in real time directly from
+  the feed file without requiring an MCP daemon (use -f jsonl for one compact JSON
+  object per line). In --follow mode, kernel_ack and peer_ack events are suppressed
+  by default unless --include-acks is set or requested explicitly via --event-type.
 
 flags:
   - name: "limit"
@@ -28,6 +32,14 @@ flags:
     type: "string"
     default: ""
     description: "Only include events addressed to this agent seat id"
+  - name: "follow"
+    type: "bool"
+    default: false
+    description: "Stream newly appended matching events in real time without an MCP daemon (exits cleanly on Ctrl-C/SIGINT)"
+  - name: "include-acks"
+    type: "bool"
+    default: false
+    description: "Include kernel_ack and peer_ack events when streaming with --follow (suppressed by default unless requested via --event-type)"
 
 args:
   type: "no_args"
@@ -40,6 +52,10 @@ help:
       command: "%s agent feed tail --since 15m --limit 5 --event-type steering -f json"
     - comment: "Events a seat sent to a peer, as YAML"
       command: "%s agent feed tail --agent-id cursor-composer --to-agent-id peer-agent-01 -f yaml"
+    - comment: "Stream live feed events addressed to a seat as JSONL without a daemon"
+      command: "%s agent feed tail --follow --to-agent-id peer-agent-01 -f jsonl"
+    - comment: "Stream live events including kernel_ack and peer_ack receipts"
+      command: "%s agent feed tail --follow --include-acks -f jsonl"
   exclude_flags:
     - "columns"
     - "ignore-scheduler-down"

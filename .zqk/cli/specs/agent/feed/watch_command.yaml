@@ -1,18 +1,37 @@
 $schema: "../schemas/command_spec.schema.json"
 
 name: "watch"
-short: "Watch the MCP daemon for events and process the feed"
+short: "Watch agent feed events via MCP daemon or direct file follow and process inbox"
 description: |
-  Connects to the local MCP daemon over TCP, subscribes to notifications/event,
+  Connects to a local or remote MCP daemon over TCP, subscribes to notifications/event,
   and on action.required ticks the agent feed inbox for --agent-id.
+  With --no-daemon, follows the agent feed JSONL file directly without dialing an
+  MCP daemon (ideal for shared/mounted project directories where no daemon runs).
   Optionally appends peer_ack lines with --auto-ack.
   Runs until interrupted (long-lived; prefer a dedicated terminal or supervisor).
+
+  For container-to-host or remote mTLS daemons, pass --tcp (or ZQK_MCP_TCP)
+  together with --tls-cert, --tls-key, and --tls-ca (or ZQK_MCP_TLS_CERT,
+  ZQK_MCP_TLS_KEY, ZQK_MCP_TLS_CA); the daemon authenticates the client
+  certificate without requiring a local loopback daemon token file.
 
 flags:
   - name: "tcp"
     type: "string"
     default: "127.0.0.1:8443"
-    description: "MCP daemon TCP address"
+    description: "MCP daemon TCP address (env: ZQK_MCP_TCP)"
+  - name: "tls-cert"
+    type: "string"
+    default: ""
+    description: "Path to client TLS certificate PEM file for mTLS (env: ZQK_MCP_TLS_CERT)"
+  - name: "tls-key"
+    type: "string"
+    default: ""
+    description: "Path to client TLS private key PEM file for mTLS (env: ZQK_MCP_TLS_KEY)"
+  - name: "tls-ca"
+    type: "string"
+    default: ""
+    description: "Path to CA certificate PEM file for verifying the MCP daemon (env: ZQK_MCP_TLS_CA)"
   - name: "agent-id"
     type: "string"
     default: ""
@@ -26,6 +45,10 @@ flags:
     type: "bool"
     default: false
     description: "Automatically peer-ack unacked inbox events"
+  - name: "no-daemon"
+    type: "bool"
+    default: false
+    description: "Follow the agent feed JSONL file directly without connecting to an MCP daemon"
 
 args:
   type: "no_args"
@@ -33,9 +56,13 @@ args:
 help:
   examples:
     - comment: "Watch operator seat inbox"
-      command: "%s feed watch --agent-id cursor-composer --persona-ref PER-DEFAULT-OPERATOR"
+      command: "%s agent feed watch --agent-id cursor-composer --persona-ref PER-DEFAULT-OPERATOR"
     - comment: "Watch and auto-ack"
-      command: "%s feed watch --agent-id cursor-composer --auto-ack"
+      command: "%s agent feed watch --agent-id cursor-composer --auto-ack"
+    - comment: "Watch and auto-ack directly from feed JSONL without an MCP daemon"
+      command: "%s agent feed watch --no-daemon --agent-id cursor-composer --auto-ack"
+    - comment: "Container-to-host remote mTLS watch (or export ZQK_MCP_TCP and ZQK_MCP_TLS_*)"
+      command: "%s agent feed watch --tcp host.docker.internal:8443 --tls-cert /certs/client.crt --tls-key /certs/client.key --tls-ca /certs/ca.crt --agent-id remote-worker-01"
   exclude_flags:
     - "columns"
     - "ignore-scheduler-down"

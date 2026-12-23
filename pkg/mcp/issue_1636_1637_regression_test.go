@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -74,6 +75,7 @@ func TestServeLoop_TruncatedJSONEmitsParseErrorAndContinues(t *testing.T) {
 	if err := fileutil.MkdirAll(datacell.ProcessPrimaryDir(tmpRoot), paths.DirPerm755); err != nil {
 		t.Fatalf("mkdir process dir: %v", err)
 	}
+	seedActiveStdioTestAccount(t, tmpRoot, "ACC-TEST-1636")
 
 	server := createTestServerWithoutRegistry()
 	server.SetProjectRoot(tmpRoot)
@@ -163,6 +165,32 @@ func TestServeLoop_TruncatedJSONEmitsParseErrorAndContinues(t *testing.T) {
 	}
 }
 
+func seedActiveStdioTestAccount(t *testing.T, root, accountID string) {
+	t.Helper()
+	rolesDir := paths.RolesDirPath(root)
+	if err := fileutil.EnsureDir(rolesDir); err != nil {
+		t.Fatalf("mkdir roles dir: %v", err)
+	}
+	roleYAML := "id: ROL-VIEWER\nkind: role\nname: viewer\nslug: viewer\nstatus: active\npermissions:\n  - \"read:*\"\n"
+	if err := fileutil.WriteStandardFile(filepath.Join(rolesDir, "rol-viewer.yaml"), []byte(roleYAML)); err != nil {
+		t.Fatalf("write role yaml: %v", err)
+	}
+	if err := fileutil.WriteStandardFile(filepath.Join(rolesDir, ".role.index"), []byte(`{"mappings":{"ROL-VIEWER":"rol-viewer"}}`)); err != nil {
+		t.Fatalf("write role index: %v", err)
+	}
+	accountsDir := paths.AccountsDirPath(root)
+	if err := fileutil.EnsureDir(accountsDir); err != nil {
+		t.Fatalf("mkdir accounts dir: %v", err)
+	}
+	accYAML := "id: " + accountID + "\nkind: account\nstatus: active\nrevoked: false\npersona_ref: PER-VIEWER\nroles:\n  - ROL-VIEWER\n"
+	if err := fileutil.WriteStandardFile(filepath.Join(accountsDir, accountID+".yaml"), []byte(accYAML)); err != nil {
+		t.Fatalf("write account yaml: %v", err)
+	}
+	if err := fileutil.WriteStandardFile(filepath.Join(accountsDir, ".account.index"), []byte(`{"mappings":{"`+accountID+`":"`+accountID+`"}}`)); err != nil {
+		t.Fatalf("write account index: %v", err)
+	}
+}
+
 // TestInitialize_UnauthenticatedPersistsZeroSessionFiles verifies GH-1637:
 // repeated unauthenticated initialize requests leave 0 files in .zqk/state/mcp_sessions/,
 // while authenticated initialize (including promoting a pending session) persists properly.
@@ -173,6 +201,7 @@ func TestInitialize_UnauthenticatedPersistsZeroSessionFiles(t *testing.T) {
 	if err := fileutil.MkdirAll(datacell.ProcessPrimaryDir(tmpRoot), paths.DirPerm755); err != nil {
 		t.Fatalf("mkdir process dir: %v", err)
 	}
+	seedActiveStdioTestAccount(t, tmpRoot, "ACC-AUTH-1637")
 
 	server := createTestServerWithoutRegistry()
 	server.SetProjectRoot(tmpRoot)
