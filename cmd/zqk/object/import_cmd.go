@@ -31,12 +31,6 @@ Examples:
 		Args: cobra.NoArgs,
 		RunE: runImport,
 	})
-	cli.AddCommonFlags(cmd)
-	cmd.Flags().String("file", "", "Path to YAML or JSON file to import")
-	cmd.Flags().String("mode", "create_only", "Import mode (create_only, upsert)")
-	cmd.Flags().Bool("dry-run", false, "Validate without writing")
-	cmd.Flags().Bool("continue-on-error", false, "Continue importing other objects even if one fails")
-	cmd.Flags().String("input-format", "", "Input format (yaml, json)")
 	_ = cmd.MarkFlagRequired("file")
 	return cmd
 }

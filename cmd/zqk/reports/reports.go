@@ -30,7 +30,7 @@ func NewReportsCmd() *cobra.Command {
 		AddExample("Monte Carlo delivery forecast for a priority plan", "%s reports forecast --plan PRI-001").
 		AddExample("Executive ROI telemetry summary", "%s reports roi --format markdown --since 30d")
 
-	reportsCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewReportsCommandBuilder(
+	reportsCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemReportsCommandBuilder(
 
 	// Apply help builder to command
 	), &cobra.Command{

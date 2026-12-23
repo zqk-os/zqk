@@ -6,7 +6,6 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -29,7 +28,7 @@ func NewDiscoverGoalsCmd() *cobra.Command {
 		AddExample("JSON output", "%s system discover-goals --format json").
 		ExcludeCommonFlags()
 
-	discoverCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemDiscoverGoalsCommandBuilder(), &cobra.Command{
+	discoverCmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("discover-goals").WithShort("Discover goals from vision and strategic context").Build(), &cobra.Command{
 		Use: "discover-goals",
 	})
 	cli.BindAsyncProgress(discoverCmd, func(cmd *cobra.Command, args []string) error {

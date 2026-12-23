@@ -101,7 +101,7 @@ func TestProjectRootResolver_CustomAndDefault(t *testing.T) {
 	_ = defaultResolveProjectRoot("")
 	_ = defaultResolveProjectRoot(".")
 
-	prev := resolveProjectRoot
+	prev := getProjectRootResolver()
 	defer SetProjectRootResolver(prev)
 
 	SetProjectRootResolver(func(p string) string {

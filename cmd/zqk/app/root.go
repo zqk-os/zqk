@@ -162,18 +162,7 @@ func rootPersistentPreRunE(cmd *cobra.Command, args []string) error {
 
 	initStart := time.Now()
 	rootruntime.MCPInitTrace(initStart, "pre_run_start")
-
-	if cpuProfileFile == nil {
-		f, err := rootruntime.CaptureCPUProfileFromFlags(cmd)
-		if err != nil {
-			logging.LogSwallowedError(err)
-		} else {
-			cpuProfileFile = f
-		}
-	}
-	if goroutineProfilePath == "" {
-		goroutineProfilePath = rootruntime.ResolveGoroutineProfileFromFlags(cmd)
-	}
+	capturePreRunProfilingFlags(cmd)
 
 	isHelpCommand := isHelpOrVersionPreRun(cmd, args)
 	isInitCommand := rootruntime.IsInitCommandArgs(os.Args)
@@ -188,17 +177,6 @@ func rootPersistentPreRunE(cmd *cobra.Command, args []string) error {
 	}
 	diagnostics.StartCPUProfileOnSIGUSR2(logsDir)
 
-	req := cli.GetCommandRequirements(cmd, args)
-	hasProjectDataDir := projectRoot != EmptyValue && fileutil.Exists(paths.ProjectDataDirPath(projectRoot))
-	hasKernelStorageDir := hasProjectDataDir && (fileutil.Exists(paths.ResolvePathFromCacheOrConstant(projectRoot, "process", paths.ProcessDir)) || zqkenv.TestRoot().Get() != EmptyValue)
-
-	var objectStorageReady <-chan rootruntime.StorageWarmupResult
-	if rootruntime.ShouldPrewarmStorage(hasKernelStorageDir, isHelpCommand, isInitCommand, req) {
-		objectStorageReady = rootruntime.StartBackgroundStorageWarmup(projectRoot)
-	}
-	if hasProjectDataDir {
-		rootruntime.InitFileLogging(cmd, projectRoot, isHelpCommand, os.Args)
-	}
 	if isHelpCommand {
 		if ctx, err := cli.GetContextFromCommand(cmd, initCtx); err == nil {
 			cli.SetContext(cmd, ctx)
@@ -211,6 +189,23 @@ func rootPersistentPreRunE(cmd *cobra.Command, args []string) error {
 		if err := AuthMiddleware(cmd, projectRoot); err != nil {
 			return err
 		}
+	}
+
+	req := cli.GetCommandRequirements(cmd, args)
+	hasProjectDataDir := projectRoot != EmptyValue && fileutil.Exists(paths.ProjectDataDirPath(projectRoot))
+	hasKernelStorageDir := hasProjectDataDir && (fileutil.Exists(paths.ResolvePathFromCacheOrConstant(projectRoot, "process", paths.ProcessDir)) || zqkenv.TestRoot().Get() != EmptyValue)
+
+	var objectStorageReady <-chan rootruntime.StorageWarmupResult
+	if rootruntime.ShouldPrewarmStorage(hasKernelStorageDir, isHelpCommand, isInitCommand, req) {
+		objectStorageReady = rootruntime.StartBackgroundStorageWarmup(projectRoot)
+		defer func() {
+			if objectStorageReady != nil {
+				<-objectStorageReady
+			}
+		}()
+	}
+	if hasProjectDataDir {
+		rootruntime.InitFileLogging(cmd, projectRoot, isHelpCommand, os.Args)
 	}
 
 	ctx := rootruntime.LoadContextOrFallback(cmd, initCtx)
@@ -233,14 +228,8 @@ func rootPersistentPreRunE(cmd *cobra.Command, args []string) error {
 	if objectStorageReady != nil {
 		rootruntime.MCPInitTrace(initStart, "storage_wait_start")
 		result := <-objectStorageReady
-		rootruntime.MCPInitTrace(initStart, "storage_ready")
-		if result.Err == nil {
-			if cli.OnStorageCreated != nil {
-				cli.OnStorageCreated(result.Provider)
-			}
-			cli.RegisterStorageForProjectRoot(projectRoot, result.Provider)
-			cmd.SetContext(cli.WithStorageProvider(cmd.Context(), result.Provider))
-		}
+		objectStorageReady = nil
+		attachWarmupStorageProvider(cmd, projectRoot, initStart, result)
 	}
 
 	isTestRoot := zqkenv.TestRoot().Get() != EmptyValue
@@ -251,6 +240,31 @@ func rootPersistentPreRunE(cmd *cobra.Command, args []string) error {
 	}
 	rootruntime.MCPInitTrace(initStart, "pre_run_done")
 	return nil
+}
+
+func capturePreRunProfilingFlags(cmd *cobra.Command) {
+	if cpuProfileFile == nil {
+		f, err := rootruntime.CaptureCPUProfileFromFlags(cmd)
+		if err != nil {
+			logging.LogSwallowedError(err)
+		} else {
+			cpuProfileFile = f
+		}
+	}
+	if goroutineProfilePath == "" {
+		goroutineProfilePath = rootruntime.ResolveGoroutineProfileFromFlags(cmd)
+	}
+}
+
+func attachWarmupStorageProvider(cmd *cobra.Command, projectRoot string, initStart time.Time, result rootruntime.StorageWarmupResult) {
+	rootruntime.MCPInitTrace(initStart, "storage_ready")
+	if result.Err == nil {
+		if cli.OnStorageCreated != nil {
+			cli.OnStorageCreated(result.Provider)
+		}
+		cli.RegisterStorageForProjectRoot(projectRoot, result.Provider)
+		cmd.SetContext(cli.WithStorageProvider(cmd.Context(), result.Provider))
+	}
 }
 
 func isHelpOrVersionPreRun(cmd *cobra.Command, args []string) bool {

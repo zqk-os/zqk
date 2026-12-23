@@ -1,0 +1,6 @@
+$schema: "../_schemas/command_spec.schema.json"
+
+name: "list"
+short: "List registered health monitors and their config"
+
+common_flags: false

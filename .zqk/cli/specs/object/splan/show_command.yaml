@@ -1,0 +1,31 @@
+$schema: "../../../schemas/command_spec.schema.json"
+
+name: "show"
+short: "Show a strategic plan by ID or the first plan"
+
+args:
+  type: "maximum"
+  max: 1
+
+help:
+  description:
+    - "Display a strategic plan. If id is provided, show that plan; otherwise list"
+    - "strategic_plan and show the first (e.g. STRAT-PLAN-001)."
+    - ""
+    - "Respects field-level read permissions (BLI-642). Output format via --format."
+  examples:
+    - comment: "Show primary strategic plan"
+      command: "%s object splan show"
+    - comment: "Show plan by ID"
+      command: "%s object splan show STRAT-PLAN-001"
+    - comment: "Show in JSON format"
+      command: "%s object splan show --format json"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true

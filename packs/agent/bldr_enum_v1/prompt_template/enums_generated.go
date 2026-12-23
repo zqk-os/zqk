@@ -5,7 +5,7 @@ package prompt_template
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_prompt_templatesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_prompt_templates"
+	domain_agentenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_agent"
 )
 
 type Plane = base_objectenum.Plane
@@ -51,14 +51,14 @@ const (
 	SpecificityLevelMedium SpecificityLevel = "medium"
 )
 
-type Status = shared_prompt_templatesenum.Status
+type Status = domain_agentenum.PromptTemplateStatus
 
 const (
-	StatusActive     Status = shared_prompt_templatesenum.StatusActive
-	StatusArchived   Status = shared_prompt_templatesenum.StatusArchived
-	StatusConceptual Status = shared_prompt_templatesenum.StatusConceptual
-	StatusDeprecated Status = shared_prompt_templatesenum.StatusDeprecated
-	StatusDraft      Status = shared_prompt_templatesenum.StatusDraft
-	StatusError      Status = shared_prompt_templatesenum.StatusError
-	StatusOriginated Status = shared_prompt_templatesenum.StatusOriginated
+	StatusActive     Status = domain_agentenum.PromptTemplateStatusActive
+	StatusArchived   Status = domain_agentenum.PromptTemplateStatusArchived
+	StatusConceptual Status = domain_agentenum.PromptTemplateStatusConceptual
+	StatusDeprecated Status = domain_agentenum.PromptTemplateStatusDeprecated
+	StatusDraft      Status = domain_agentenum.PromptTemplateStatusDraft
+	StatusError      Status = domain_agentenum.PromptTemplateStatusError
+	StatusOriginated Status = domain_agentenum.PromptTemplateStatusOriginated
 )
