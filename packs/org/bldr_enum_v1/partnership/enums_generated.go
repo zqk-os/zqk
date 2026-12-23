@@ -5,7 +5,7 @@ package partnership
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_partnershipsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_partnerships"
+	domain_orgenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_org"
 )
 
 type PartnershipType string
@@ -45,15 +45,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_partnershipsenum.Status
+type Status = domain_orgenum.PartnershipStatus
 
 const (
-	StatusApproved    Status = shared_partnershipsenum.StatusApproved
-	StatusArchived    Status = shared_partnershipsenum.StatusArchived
-	StatusConceptual  Status = shared_partnershipsenum.StatusConceptual
-	StatusError       Status = shared_partnershipsenum.StatusError
-	StatusImplemented Status = shared_partnershipsenum.StatusImplemented
-	StatusInProgress  Status = shared_partnershipsenum.StatusInProgress
-	StatusOriginated  Status = shared_partnershipsenum.StatusOriginated
-	StatusProposed    Status = shared_partnershipsenum.StatusProposed
+	StatusApproved    Status = domain_orgenum.PartnershipStatusApproved
+	StatusArchived    Status = domain_orgenum.PartnershipStatusArchived
+	StatusConceptual  Status = domain_orgenum.PartnershipStatusConceptual
+	StatusError       Status = domain_orgenum.PartnershipStatusError
+	StatusImplemented Status = domain_orgenum.PartnershipStatusImplemented
+	StatusInProgress  Status = domain_orgenum.PartnershipStatusInProgress
+	StatusOriginated  Status = domain_orgenum.PartnershipStatusOriginated
+	StatusProposed    Status = domain_orgenum.PartnershipStatusProposed
 )

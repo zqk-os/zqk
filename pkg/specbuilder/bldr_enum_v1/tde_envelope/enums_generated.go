@@ -5,7 +5,7 @@ package tde_envelope
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared__internal_tde_envelopesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared__internal_tde_envelopes"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type PriorityTier = base_objectenum.PriorityTier
@@ -25,13 +25,13 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared__internal_tde_envelopesenum.Status
+type Status = domain_infraenum.TDEEnvelopeStatus
 
 const (
-	StatusApproved   Status = shared__internal_tde_envelopesenum.StatusApproved
-	StatusConceptual Status = shared__internal_tde_envelopesenum.StatusConceptual
-	StatusError      Status = shared__internal_tde_envelopesenum.StatusError
-	StatusOriginated Status = shared__internal_tde_envelopesenum.StatusOriginated
-	StatusPending    Status = shared__internal_tde_envelopesenum.StatusPending
-	StatusRejected   Status = shared__internal_tde_envelopesenum.StatusRejected
+	StatusApproved   Status = domain_infraenum.TDEEnvelopeStatusApproved
+	StatusConceptual Status = domain_infraenum.TDEEnvelopeStatusConceptual
+	StatusError      Status = domain_infraenum.TDEEnvelopeStatusError
+	StatusOriginated Status = domain_infraenum.TDEEnvelopeStatusOriginated
+	StatusPending    Status = domain_infraenum.TDEEnvelopeStatusPending
+	StatusRejected   Status = domain_infraenum.TDEEnvelopeStatusRejected
 )

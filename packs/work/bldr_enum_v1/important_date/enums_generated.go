@@ -5,7 +5,7 @@ package important_date
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_important_datesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_important_dates"
+	domain_orgenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_org"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,14 +34,14 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_important_datesenum.Status
+type Status = domain_orgenum.ImportantDateStatus
 
 const (
-	StatusActive     Status = shared_important_datesenum.StatusActive
-	StatusArchived   Status = shared_important_datesenum.StatusArchived
-	StatusConceptual Status = shared_important_datesenum.StatusConceptual
-	StatusDraft      Status = shared_important_datesenum.StatusDraft
-	StatusError      Status = shared_important_datesenum.StatusError
-	StatusOriginated Status = shared_important_datesenum.StatusOriginated
-	StatusPassed     Status = shared_important_datesenum.StatusPassed
+	StatusActive     Status = domain_orgenum.ImportantDateStatusActive
+	StatusArchived   Status = domain_orgenum.ImportantDateStatusArchived
+	StatusConceptual Status = domain_orgenum.ImportantDateStatusConceptual
+	StatusDraft      Status = domain_orgenum.ImportantDateStatusDraft
+	StatusError      Status = domain_orgenum.ImportantDateStatusError
+	StatusOriginated Status = domain_orgenum.ImportantDateStatusOriginated
+	StatusPassed     Status = domain_orgenum.ImportantDateStatusPassed
 )
