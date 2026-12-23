@@ -49,6 +49,7 @@ type ProxyDaemon struct {
 
 	projectRoot string
 	daemonToken string
+	tlsOpts     ClientTLSOptions
 }
 
 // Reserved JSON-RPC ids for proxy→daemon control plane (never forward responses to IDE).
@@ -106,6 +107,34 @@ func (p *ProxyDaemon) SetDaemonToken(token string) {
 	p.mu.Lock()
 	p.daemonToken = strings.TrimSpace(token)
 	p.mu.Unlock()
+}
+
+// WithTLS configures client TLS/mTLS options for dialing the MCP daemon over TCP.
+func (p *ProxyDaemon) WithTLS(opts ClientTLSOptions) *ProxyDaemon {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	p.tlsOpts = opts.Normalized()
+	p.mu.Unlock()
+	return p
+}
+
+func (p *ProxyDaemon) getTLSOpts() ClientTLSOptions {
+	if p == nil {
+		return ClientTLSOptions{}
+	}
+	p.mu.Lock()
+	opts := p.tlsOpts
+	p.mu.Unlock()
+	return opts
+}
+
+func (p *ProxyDaemon) dialDaemon(ctx context.Context, timeout time.Duration) (net.Conn, error) {
+	if p == nil {
+		return nil, errfmt.Errorf("nil proxy daemon")
+	}
+	return DialTCPWithTimeout(ctx, p.tcpAddr, timeout, p.getTLSOpts())
 }
 
 func (p *ProxyDaemon) resolveDaemonToken() string {
@@ -377,7 +406,7 @@ func (p *ProxyDaemon) tryConnectOnce(replayInit bool) error {
 	}
 	p.mu.Unlock()
 
-	newConn, err := net.DialTimeout("tcp", p.tcpAddr, 250*time.Millisecond)
+	newConn, err := p.dialDaemon(context.Background(), 250*time.Millisecond)
 	if err != nil {
 		return err
 	}
@@ -559,7 +588,9 @@ func (p *ProxyDaemon) GetTCPAddr() string {
 // ProbeDaemon performs a live active TCP dial check against the daemon address.
 // Returns true if a TCP connection can be established within the specified timeout.
 func (p *ProxyDaemon) ProbeDaemon(timeout time.Duration) bool {
-	conn, err := net.DialTimeout("tcp", p.tcpAddr, timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	conn, err := p.dialDaemon(ctx, timeout)
 	if err != nil {
 		return false
 	}
@@ -575,14 +606,84 @@ func (p *ProxyDaemon) ProbeDaemonAndSync(timeout time.Duration) bool {
 	return alive
 }
 
+func (p *ProxyDaemon) writeDaemonJSONRPC(writer *bufio.Writer, payload map[string]any, opName string) error {
+	b, mErr := json.Marshal(payload)
+	if mErr != nil {
+		return errfmt.Newf("marshal %s", opName).Wrap(mErr)
+	}
+	b = append(b, '\n')
+	if wErr := p.daemonTransport.WriteMessage(writer, b, &MessageFormat{IsRawJSON: true}); wErr != nil {
+		return errfmt.Newf("write %s", opName).Wrap(wErr)
+	}
+	return writer.Flush()
+}
+
+func (p *ProxyDaemon) initializeRPCConn(br *bufio.Reader, writer *bufio.Writer, tlsOpts ClientTLSOptions) error {
+	initCaps := map[string]any{}
+	if !tlsOpts.HasClientCert() {
+		if tok := p.resolveDaemonToken(); tok != "" {
+			initCaps[clientInfoDaemonTok] = tok
+		}
+	}
+	if err := p.writeDaemonJSONRPC(writer, map[string]any{
+		"jsonrpc":              "2.0",
+		objects.FieldKeyID:     1,
+		objects.FieldKeyMethod: "initialize",
+		"params": map[string]any{
+			"protocolVersion":            "2024-11-05",
+			objects.FieldKeyCapabilities: initCaps,
+			"clientInfo":                 map[string]any{objects.FieldKeyName: feedSteerProbeClientID, objects.FieldKeyVersion: "dev"},
+		},
+	}, "initialize"); err != nil {
+		return err
+	}
+	initLine, rErr := br.ReadBytes('\n')
+	if rErr != nil {
+		return errfmt.Newf("read initialize response").Wrap(rErr)
+	}
+	if tlsOpts.Enabled() {
+		var initResp struct {
+			Error *struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if uErr := json.Unmarshal(initLine, &initResp); uErr != nil {
+			return errfmt.Newf("decode initialize response").Wrap(uErr)
+		}
+		if initResp.Error != nil {
+			return errfmt.Errorf("initialize error: %s", initResp.Error.Message)
+		}
+	}
+	return nil
+}
+
 // PublishDaemonEvent sends an action.required notification to the MCP daemon over TCP IPC.
 func (p *ProxyDaemon) PublishDaemonEvent(ctx context.Context, message, agentID, eventID string) error {
-	dialer := net.Dialer{Timeout: 500 * time.Millisecond}
-	conn, err := dialer.DialContext(ctx, "tcp", p.tcpAddr)
+	tlsOpts := p.getTLSOpts()
+	dialTimeout := 500 * time.Millisecond
+	if tlsOpts.Enabled() {
+		dialTimeout = DefaultFeedSteerMCPProbeTimeout
+	}
+	conn, err := p.dialDaemon(ctx, dialTimeout)
 	if err != nil {
 		return errfmt.Newf("publish daemon event dial").Wrap(err)
 	}
 	defer conn.Close()
+
+	deadline := time.Now().Add(DefaultFeedSteerMCPProbeTimeout)
+	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
+		deadline = dl
+	}
+	_ = conn.SetDeadline(deadline)
+
+	p.ensureTransports()
+	writer := bufio.NewWriter(conn)
+	br := bufio.NewReader(conn)
+	if tlsOpts.Enabled() {
+		if initErr := p.initializeRPCConn(br, writer, tlsOpts); initErr != nil {
+			return initErr
+		}
+	}
 
 	payload := map[string]any{
 		"jsonrpc":              "2.0",
@@ -599,15 +700,23 @@ func (p *ProxyDaemon) PublishDaemonEvent(ctx context.Context, message, agentID, 
 			},
 		},
 	}
-	b, mErr := json.Marshal(payload)
-	if mErr != nil {
-		return errfmt.Newf("marshal notification").Wrap(mErr)
+	if err := p.writeDaemonJSONRPC(writer, payload, "notification"); err != nil {
+		return err
 	}
-	b = append(b, '\n')
-	writer := bufio.NewWriter(conn)
-	p.ensureTransports()
-	if err := p.daemonTransport.WriteMessage(writer, b, &MessageFormat{IsRawJSON: true}); err != nil {
-		return errfmt.Newf("write notification").Wrap(err)
+	if tlsOpts.Enabled() {
+		// Synchronize on a follow-up ping so the daemon finishes dispatching notifications/event
+		// before this ephemeral TLS connection closes.
+		if err := p.writeDaemonJSONRPC(writer, map[string]any{
+			"jsonrpc":              "2.0",
+			objects.FieldKeyID:     2,
+			objects.FieldKeyMethod: "ping",
+			"params":               map[string]any{},
+		}, "ping"); err != nil {
+			return err
+		}
+		if _, rErr := br.ReadBytes('\n'); rErr != nil {
+			return errfmt.Newf("read publish sync ping response").Wrap(rErr)
+		}
 	}
 	return nil
 }
@@ -616,14 +725,18 @@ func (p *ProxyDaemon) queryRPC(ctx context.Context, opName, method string, param
 	if p == nil {
 		return nil, errfmt.Errorf("nil proxy daemon")
 	}
-	dialer := net.Dialer{Timeout: 500 * time.Millisecond}
-	conn, err := dialer.DialContext(ctx, "tcp", p.tcpAddr)
+	tlsOpts := p.getTLSOpts()
+	dialTimeout := 500 * time.Millisecond
+	if tlsOpts.Enabled() {
+		dialTimeout = DefaultFeedSteerMCPProbeTimeout
+	}
+	conn, err := p.dialDaemon(ctx, dialTimeout)
 	if err != nil {
 		return nil, errfmt.Newf("%s dial", opName).Wrap(err)
 	}
 	defer conn.Close()
 
-	deadline := time.Now().Add(1500 * time.Millisecond)
+	deadline := time.Now().Add(DefaultFeedSteerMCPProbeTimeout)
 	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
 		deadline = dl
 	}
@@ -632,41 +745,17 @@ func (p *ProxyDaemon) queryRPC(ctx context.Context, opName, method string, param
 	p.ensureTransports()
 	writer := bufio.NewWriter(conn)
 	br := bufio.NewReader(conn)
-	writeRPC := func(id int, m string, prms map[string]any) error {
-		payload := map[string]any{
-			"jsonrpc":              "2.0",
-			objects.FieldKeyID:     id,
-			objects.FieldKeyMethod: m,
-			"params":               prms,
-		}
-		b, mErr := json.Marshal(payload)
-		if mErr != nil {
-			return errfmt.Newf("marshal %s", m).Wrap(mErr)
-		}
-		b = append(b, '\n')
-		if wErr := p.daemonTransport.WriteMessage(writer, b, &MessageFormat{IsRawJSON: true}); wErr != nil {
-			return errfmt.Newf("write %s", m).Wrap(wErr)
-		}
-		return writer.Flush()
-	}
 
-	// Use the feed-steer probe client with verified loopback daemon token proof.
-	initCaps := map[string]any{}
-	if tok := p.resolveDaemonToken(); tok != "" {
-		initCaps[clientInfoDaemonTok] = tok
-	}
-	if err := writeRPC(1, "initialize", map[string]any{
-		"protocolVersion":            "2024-11-05",
-		objects.FieldKeyCapabilities: initCaps,
-		"clientInfo":                 map[string]any{objects.FieldKeyName: feedSteerProbeClientID, objects.FieldKeyVersion: "dev"},
-	}); err != nil {
+	if err := p.initializeRPCConn(br, writer, tlsOpts); err != nil {
 		return nil, err
 	}
-	if _, rErr := br.ReadBytes('\n'); rErr != nil {
-		return nil, errfmt.Newf("read initialize response").Wrap(rErr)
-	}
 
-	if err := writeRPC(2, method, params); err != nil {
+	if err := p.writeDaemonJSONRPC(writer, map[string]any{
+		"jsonrpc":              "2.0",
+		objects.FieldKeyID:     2,
+		objects.FieldKeyMethod: method,
+		"params":               params,
+	}, method); err != nil {
 		return nil, err
 	}
 	line, rErr := br.ReadBytes('\n')

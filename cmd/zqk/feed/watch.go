@@ -3,7 +3,10 @@ package feed
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"net"
 	"strings"
 	"time"
@@ -30,9 +33,36 @@ const (
 	maxFeedScannerLineBytes = 4 * 1024 * 1024
 )
 
+type watchFatalError struct {
+	err error
+}
+
+func (e *watchFatalError) Error() string { return e.err.Error() }
+func (e *watchFatalError) Unwrap() error { return e.err }
+
+func isFatalWatchTLSOrAuthErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	var fatal *watchFatalError
+	if errors.As(err, &fatal) {
+		return true
+	}
+	var unknownAuth x509.UnknownAuthorityError
+	var hostErr x509.HostnameError
+	var certInvalid x509.CertificateInvalidError
+	var alertErr tls.AlertError
+	var recErr tls.RecordHeaderError
+	return errors.As(err, &unknownAuth) ||
+		errors.As(err, &hostErr) ||
+		errors.As(err, &certInvalid) ||
+		errors.As(err, &alertErr) ||
+		errors.As(err, &recErr)
+}
+
 // NewWatchCmd creates the feed watch command.
 func NewWatchCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewWatchCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewFeedWatchCommandBuilder()
 	cmd.RunE = runFeedWatch
 	return cmd
 }
@@ -41,14 +71,20 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 	return withFeedRoot(func(cmd *cobra.Command, proc *cli.Processor, root string, flags *clipkg.FlagBag) error {
 		agentID := strings.TrimSpace(flags.String(cmd, "agent-id"))
 		personaRef := strings.TrimSpace(flags.String(cmd, "persona-ref"))
-		tcpAddr := resolveFeedMCPTCP(flags.String(cmd, "tcp"))
 		autoAck := flags.Bool(cmd, "auto-ack")
 
+		target, targetErr := resolveFeedMCPClientTarget(cmd, flags)
+		if targetErr != nil {
+			return targetErr
+		}
 		if err := flags.Err(); err != nil {
 			return err
 		}
 		if agentID == "" {
 			return errfmt.Errorf("--agent-id is required")
+		}
+		if err := mcp.ValidateClientDialConfig(target.tcpAddr, target.tlsOpts); err != nil {
+			return errfmt.Newf("feed watch").Wrap(err)
 		}
 
 		logger := logging.GetLoggerFromProfile(proc.Context().Profile)
@@ -57,7 +93,9 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 		reconnectTimer := time.NewTimer(5 * time.Second)
 		defer reconnectTimer.Stop()
 		for {
-			runSubscriberLoop(ctx, logger, tcpAddr, root, agentID, personaRef, autoAck)
+			if err := runSubscriberLoopWithTLS(ctx, logger, target.tcpAddr, target.tlsOpts, root, agentID, personaRef, autoAck); isFatalWatchTLSOrAuthErr(err) {
+				return errfmt.Newf("feed watch").Wrap(err)
+			}
 
 			if !reconnectTimer.Stop() {
 				select {
@@ -76,14 +114,104 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 }
 
 func runSubscriberLoop(ctx context.Context, logger logging.Logger, tcpAddr, root, agentID, personaRef string, autoAck bool) {
+	_ = runSubscriberLoopWithTLS(ctx, logger, tcpAddr, mcp.ClientTLSOptions{}, root, agentID, personaRef, autoAck)
+}
+
+func watchRPCErrorMessage(resp map[string]any) (string, bool) {
+	rawErr, exists := resp["error"]
+	if !exists || rawErr == nil {
+		return "", false
+	}
+	if errObj, ok := rawErr.(map[string]any); ok {
+		if msg, ok := errObj["message"].(string); ok && strings.TrimSpace(msg) != "" {
+			return msg, true
+		}
+	}
+	return "MCP JSON-RPC error", true
+}
+
+func writeWatchJSONRPC(conn net.Conn, payload map[string]any) error {
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	_, err = conn.Write(append(b, '\n'))
+	return err
+}
+
+func waitWatchRPCResponse(scanner *bufio.Scanner, wantID float64, method string) error {
+	for scanner.Scan() {
+		var resp map[string]any
+		if err := json.Unmarshal(scanner.Bytes(), &resp); err != nil {
+			continue
+		}
+		if id, ok := resp[objects.FieldKeyID].(float64); ok && id == wantID {
+			if errMsg, hasErr := watchRPCErrorMessage(resp); hasErr {
+				return &watchFatalError{err: errfmt.Errorf("%s rejected: %s", method, errMsg)}
+			}
+			return nil
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	return errfmt.Errorf("connection closed waiting for %s response", method)
+}
+
+func performWatchHandshake(conn net.Conn, scanner *bufio.Scanner, logger logging.Logger, tlsOpts mcp.ClientTLSOptions, root string) error {
+	caps := map[string]any{}
+	if !tlsOpts.HasClientCert() {
+		tokenRoot := root
+		if tokenRoot == "" {
+			tokenRoot = cli.ResolveProjectRoot(".")
+		}
+		if tokenRoot != "" {
+			if tok := mcp.ReadLoopbackDaemonToken(tokenRoot); tok != "" {
+				caps["daemon_token"] = tok
+			}
+		}
+	}
+	if err := writeWatchJSONRPC(conn, map[string]any{
+		"jsonrpc":              "2.0",
+		objects.FieldKeyID:     1,
+		objects.FieldKeyMethod: "initialize",
+		"params": map[string]any{
+			"protocolVersion":            "2024-11-05",
+			objects.FieldKeyCapabilities: caps,
+			"clientInfo":                 map[string]any{objects.FieldKeyName: mcp.IDEProxySubscriberClientID, objects.FieldKeyVersion: "1.0"},
+		},
+	}); err != nil {
+		return err
+	}
+	if err := waitWatchRPCResponse(scanner, 1, "initialize"); err != nil {
+		return err
+	}
+	if err := writeWatchJSONRPC(conn, map[string]any{
+		"jsonrpc":              "2.0",
+		objects.FieldKeyMethod: "notifications/initialized",
+	}); err != nil {
+		return err
+	}
+	logging.Fluent(logger).Info("Subscribing to events...").Log()
+	if err := writeWatchJSONRPC(conn, map[string]any{
+		"jsonrpc":              "2.0",
+		objects.FieldKeyID:     2,
+		objects.FieldKeyMethod: "events/subscribe",
+		"params":               map[string]any{},
+	}); err != nil {
+		return err
+	}
+	return waitWatchRPCResponse(scanner, 2, "events/subscribe")
+}
+
+func runSubscriberLoopWithTLS(ctx context.Context, logger logging.Logger, tcpAddr string, tlsOpts mcp.ClientTLSOptions, root, agentID, personaRef string, autoAck bool) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	dialer := net.Dialer{Timeout: 5 * time.Second}
-	conn, err := dialer.DialContext(ctx, "tcp", tcpAddr)
+	conn, err := mcp.DialTCPWithTimeout(ctx, tcpAddr, 5*time.Second, tlsOpts)
 	if err != nil {
-		logging.Fluent(logger).Warn("MCP daemon not running").WithError(errfmt.Newf("dial").Wrap(err)).Addr(tcpAddr).Log()
-		return
+		logging.Fluent(logger).Warn("MCP daemon dial failed").WithError(errfmt.Newf("dial").Wrap(err)).Addr(tcpAddr).Log()
+		return err
 	}
 	defer conn.Close()
 
@@ -99,72 +227,24 @@ func runSubscriberLoop(ctx context.Context, logger logging.Logger, tcpAddr, root
 		})
 
 	logging.Fluent(logger).Info("Connected to MCP daemon. Initializing...").Log()
-
-	caps := map[string]any{}
-	if root := cli.ResolveProjectRoot("."); root != "" {
-		if tok := mcp.ReadLoopbackDaemonToken(root); tok != "" {
-			caps["daemon_token"] = tok
-		}
-	}
-	initMsg := map[string]any{
-		"jsonrpc":              "2.0",
-		objects.FieldKeyID:     1,
-		objects.FieldKeyMethod: "initialize",
-		"params": map[string]any{
-			"protocolVersion":            "2024-11-05",
-			objects.FieldKeyCapabilities: caps,
-			"clientInfo":                 map[string]any{objects.FieldKeyName: mcp.IDEProxySubscriberClientID, objects.FieldKeyVersion: "1.0"},
-		},
-	}
-	initBytes, _ := json.Marshal(initMsg)
-	if _, err := conn.Write(append(initBytes, '\n')); err != nil {
-		return
-	}
-
 	scanner := bufio.NewScanner(conn)
 	scanner.Buffer(make([]byte, 0, initFeedScannerBufBytes), maxFeedScannerLineBytes)
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		var resp map[string]any
-		if err := json.Unmarshal(line, &resp); err == nil {
-			if id, ok := resp[objects.FieldKeyID].(float64); ok && id == 1 {
-				break
-			}
+	if err := performWatchHandshake(conn, scanner, logger, tlsOpts, root); err != nil {
+		if ctx.Err() == nil {
+			logging.Fluent(logger).Warn("MCP daemon handshake failed").WithError(err).Addr(tcpAddr).Log()
 		}
+		return err
 	}
-	if err := scanner.Err(); err != nil || ctx.Err() != nil {
-		return
-	}
-
-	initializedMsg := map[string]any{
-		"jsonrpc":              "2.0",
-		objects.FieldKeyMethod: "notifications/initialized",
-	}
-	initdBytes, _ := json.Marshal(initializedMsg)
-	if _, err := conn.Write(append(initdBytes, '\n')); err != nil {
-		return
-	}
-
-	logging.Fluent(logger).Info("Subscribing to events...").Log()
-	subMsg := map[string]any{
-		"jsonrpc":              "2.0",
-		objects.FieldKeyID:     2,
-		objects.FieldKeyMethod: "events/subscribe",
-		"params":               map[string]any{},
-	}
-	subBytes, _ := json.Marshal(subMsg)
-	if _, err := conn.Write(append(subBytes, '\n')); err != nil {
-		return
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 
 	logging.Fluent(logger).Info("Listening for events...").Log()
-
 	processFeed(logger, root, agentID, personaRef, autoAck)
 
 	for scanner.Scan() {
-		line := scanner.Bytes()
 		var msg map[string]any
-		if err := json.Unmarshal(line, &msg); err != nil {
+		if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil {
 			continue
 		}
 		if method, ok := msg[objects.FieldKeyMethod].(string); ok && method == "notifications/event" {
@@ -178,6 +258,7 @@ func runSubscriberLoop(ctx context.Context, logger logging.Logger, tcpAddr, root
 			}
 		}
 	}
+	return scanner.Err()
 }
 
 func processFeed(logger logging.Logger, root, agentID, personaRef string, autoAck bool) {

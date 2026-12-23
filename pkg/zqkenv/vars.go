@@ -118,6 +118,10 @@ const _sfxMCPExternalSecretKey = "MCP_EXTERNAL_SECRET_KEY" //nolint:gosec // G10
 const _sfxMCPPermissions = "MCP_PERMISSIONS"
 const _sfxMCPProfile = "MCP_PROFILE"
 const _sfxMCPRoles = "MCP_ROLES"
+const _sfxMCPTCP = "MCP_TCP"
+const _sfxMCPTLSCert = "MCP_TLS_CERT"
+const _sfxMCPTLSKey = "MCP_TLS_KEY" //nolint:gosec // G101: environment variable key suffix constant for TLS key file path, not a credential value
+const _sfxMCPTLSCA = "MCP_TLS_CA"
 const _sfxMCPTimeout = "MCP_TIMEOUT"
 const _sfxMCPTrace = "MCP_TRACE"
 const _sfxMCPTraceFile = "MCP_TRACE_FILE"
@@ -604,6 +608,18 @@ func MCPPermissions() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxMCPPermission
 
 // MCPRoles returns the environment variable name for MCP_ROLES (brand-prefixed).
 func MCPRoles() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxMCPRoles)} }
+
+// MCPTCP returns the environment variable name for MCP_TCP (brand-prefixed, e.g. ZQK_MCP_TCP).
+func MCPTCP() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxMCPTCP)} }
+
+// MCPTLSCert returns the environment variable name for MCP_TLS_CERT (brand-prefixed, e.g. ZQK_MCP_TLS_CERT).
+func MCPTLSCert() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxMCPTLSCert)} }
+
+// MCPTLSKey returns the environment variable name for MCP_TLS_KEY (brand-prefixed, e.g. ZQK_MCP_TLS_KEY).
+func MCPTLSKey() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxMCPTLSKey)} }
+
+// MCPTLSCA returns the environment variable name for MCP_TLS_CA (brand-prefixed, e.g. ZQK_MCP_TLS_CA).
+func MCPTLSCA() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxMCPTLSCA)} }
 
 // MCPTrace returns the environment variable name for MCP_TRACE (brand-prefixed).
 func MCPTrace() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxMCPTrace)} }
