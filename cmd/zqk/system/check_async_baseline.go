@@ -12,7 +12,6 @@ import (
 	"github.com/spf13/cobra"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -608,7 +607,7 @@ func NewCheckAsyncBaselineCmd() *cobra.Command {
 		AddExample("Save comparison results", "%s system check-async-baseline --comparison-output comparison.json").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemCheckAsyncBaselineCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("check-async-baseline").WithShort("Run async validator and compare with baseline metrics").Build(), &cobra.Command{
 		Use: "check-async-baseline",
 	})
 	bindSystemCliContextRunner(cmd, runCheckAsyncBaseline)

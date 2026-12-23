@@ -6,7 +6,6 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -14,7 +13,7 @@ import (
 )
 
 func NewRotateLogsCmd() *cobra.Command {
-	return clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemRotateLogsCommandBuilder(), &cobra.Command{
+	return clipkg.ApplyBuilder(clipkg.NewCommandBuilder("rotate-logs").WithShort("Rotate and cleanup logs").Build(), &cobra.Command{
 		Use:   "rotate-logs",
 		Short: "Rotate and cleanup logs",
 		RunE: func(cmd *cobra.Command, args []string) error {

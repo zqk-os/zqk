@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	bldr_cli_cmd_v1 "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -35,10 +35,22 @@ type syncPrefixDetail struct {
 	To       []string `json:"to" yaml:"to"`
 }
 
-// NewSyncIDPrefixesFromSpecsCmd wires command builder from spec:
-// .zqk/cli/specs/system/sync_id_prefixes_from_specs_command.yaml
+// NewSyncIDPrefixesFromSpecsCmd builds the admin-only sync-id-prefixes-from-specs command.
 func NewSyncIDPrefixesFromSpecsCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewSystemSyncIdPrefixesFromSpecsCommandBuilder()
+	builder := clipkg.NewCommandBuilder("sync-id-prefixes-from-specs")
+	builder.WithShort("Sync and reconcile ID prefixes in configuration with object specifications")
+	help := clipkg.DynamicHelpBuilder("Sync and reconcile ID prefixes in configuration with object specifications")
+	help.WithDescriptionLines(
+		"Synchronize and reconcile object ID prefixes in kernel configuration",
+		"against definitions parsed from schema and object specifications.",
+	)
+	builder.WithHelpBuilder(help)
+	builder.AddBoolFlag("apply", "", false, "Apply changes")
+	builder.AddBoolFlag("dry-run", "", false, "Dry run mode")
+	builder.AddStringFlag("specs-dir", "", "", "Directory with object specs")
+	builder.AddStringFlag("config-file", "", "", "Path to config file")
+	builder.WithCommonFlags(false, nil)
+	cmd := builder.Build()
 	cli.RequireSession(cmd, false)
 	cli.AddCommonFlags(cmd)
 	cmd.Args = cobra.NoArgs

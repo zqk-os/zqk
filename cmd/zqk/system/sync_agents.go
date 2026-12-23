@@ -5,7 +5,6 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/ingestion/adapters"
@@ -13,7 +12,7 @@ import (
 )
 
 func NewSyncAgentsCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemSyncAgentsCommandBuilder(), &cobra.Command{Use: "sync-agents"})
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("sync-agents").WithShort("Synchronize agent definitions from workspace directory").Build(), &cobra.Command{Use: "sync-agents"})
 	cmd.Flags().String("dir", "", "Directory containing agent definitions")
 	cli.AddCommonFlags(cmd)
 	cli.BindAsyncProgress(cmd, func(c *cobra.Command, args []string) error {

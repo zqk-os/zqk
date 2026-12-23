@@ -34,7 +34,7 @@ func NewPolicyInterruptsCmd() *cobra.Command {
 }
 
 func NewPolicyInterruptsPendingCmd() *cobra.Command {
-	pendingCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemPendingCommandBuilder(), &cobra.Command{
+	pendingCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemPolicyInterruptsPendingCommandBuilder(), &cobra.Command{
 		Use:     "pending",
 		Aliases: []string{"list"},
 		Short:   "List unacknowledged policy interrupts",
@@ -45,7 +45,7 @@ func NewPolicyInterruptsPendingCmd() *cobra.Command {
 }
 
 func NewPolicyInterruptsAckCmd() *cobra.Command {
-	ackCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemAckCommandBuilder(), &cobra.Command{
+	ackCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemPolicyInterruptsAckCommandBuilder(), &cobra.Command{
 		Use:   "ack",
 		Short: "Acknowledge a policy interrupt (or all pending with --all)",
 	})
@@ -211,7 +211,7 @@ func appendPolicyAck(projectRoot, dedupeKey, actorID, reason, steeringAction str
 // NewPolicyInterruptsEmitCmd is a helper for wiring/testing: append an interrupt record.
 // Hidden because interrupts should usually be emitted by enforcement/check subsystems.
 func NewPolicyInterruptsEmitCmd() *cobra.Command {
-	emitCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemEmitCommandBuilder(), &cobra.Command{
+	emitCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemPolicyInterruptsEmitCommandBuilder(), &cobra.Command{
 		Use:    "emit",
 		Short:  "Emit a policy interrupt (internal/testing)",
 		Hidden: true,

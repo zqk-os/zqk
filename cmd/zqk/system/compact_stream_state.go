@@ -5,7 +5,6 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -17,7 +16,7 @@ import (
 // Command structure from spec: .zqk/cli/specs/system/compact_stream_state_command.yaml
 // (builder: bldr_cli_cmd_v1.NewSystemCompactStreamStateCommandBuilder).
 func NewCompactStreamStateCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemCompactStreamStateCommandBuilder(), &cobra.Command{Use: "compact-stream-state"})
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("compact-stream-state").WithShort("Compact stream-backed object state segments").Build(), &cobra.Command{Use: "compact-stream-state"})
 	cli.EnsureCmdAnnotations(cmd)
 	cmd.Annotations[cli.AnnotationKeySystemKindValidate] = cli.KindValidateSystemCompactStream
 	cmd.RunE = runCompactStreamState

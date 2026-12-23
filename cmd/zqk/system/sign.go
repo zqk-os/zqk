@@ -5,7 +5,6 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -27,7 +26,7 @@ func NewSignCmd() *cobra.Command {
 	).
 		AddExample("Sign an event", "%s system sign AUD-123 --signature \"my-crypto-sig\"")
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemSignCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("sign <event-id>").WithShort("Sign a proposed event (Governor Pattern)").Build(), &cobra.Command{
 		Use:   "sign <event-id>",
 		Short: "Sign a proposed event (Governor Pattern)",
 		Args:  cobra.ExactArgs(1),

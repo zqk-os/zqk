@@ -6,7 +6,6 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/contextevents"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -14,7 +13,7 @@ import (
 
 // NewEmitContextEventCmd emits one structured line to .zqk/metrics/context_events.jsonl (POL-OBS-001).
 func NewEmitContextEventCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemEmitContextEventCommandBuilder(), &cobra.Command{Use: "emit-context-event"})
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("emit-context-event").WithShort("Emit a structured context event to the context event log").Build(), &cobra.Command{Use: "emit-context-event"})
 	cmd.Args = cobra.NoArgs
 	cli.BindAsyncProgress(cmd, runEmitContextEvent)
 	return cmd
