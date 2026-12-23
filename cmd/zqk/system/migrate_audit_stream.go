@@ -5,7 +5,6 @@ package system
 import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -14,7 +13,7 @@ import (
 
 // NewMigrateAuditStreamCmd creates the migrate-audit-stream command.
 func NewMigrateAuditStreamCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemMigrateAuditStreamCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("migrate-audit-stream").WithShort("Migrate audit_event stream from legacy path to canonical path").Build(), &cobra.Command{
 		Use:   "migrate-audit-stream",
 		Short: "Migrate audit_event stream from legacy path to canonical path",
 		Long: `One-time migration: move segment files from .zqk/audit_streams/ to

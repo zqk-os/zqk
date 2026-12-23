@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/spf13/cobra"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -15,7 +15,10 @@ import (
 func NewMigrateDsiaCmd() *cobra.Command {
 	var removeOldFiles bool
 
-	cmd := bldr_cli_cmd_v1.NewSystemMigrateDsiaCommandBuilder()
+	builder := clipkg.NewCommandBuilder("migrate-dsia")
+	builder.WithShort("Migrate legacy hash-based files to object ID files with embedded checksums (DSIA Migration)")
+	builder.WithCommonFlags(false, nil)
+	cmd := builder.Build()
 	cmd.Flags().BoolVar(&removeOldFiles, "remove-old-files", true, "Remove old CAS hash-based files after migration")
 
 	cli.BindAsyncProgress(cmd, func(cmd *cobra.Command, args []string) error {
