@@ -28,6 +28,13 @@ import (
 	"github.com/zqk-os/zqk/packs/decision/bldr_enum_v1/question"
 	"github.com/zqk-os/zqk/packs/evolution/bldr_enum_v1/evolution_management"
 	"github.com/zqk-os/zqk/packs/library/bldr_enum_v1/doc_entry"
+	"github.com/zqk-os/zqk/packs/org/bldr_enum_v1/corporate_initiative"
+	"github.com/zqk-os/zqk/packs/org/bldr_enum_v1/department"
+	"github.com/zqk-os/zqk/packs/org/bldr_enum_v1/division"
+	"github.com/zqk-os/zqk/packs/org/bldr_enum_v1/organization"
+	"github.com/zqk-os/zqk/packs/org/bldr_enum_v1/organizational_change"
+	"github.com/zqk-os/zqk/packs/org/bldr_enum_v1/partnership"
+	"github.com/zqk-os/zqk/packs/org/bldr_enum_v1/stakeholder_profile"
 	"github.com/zqk-os/zqk/packs/org/bldr_enum_v1/team"
 	"github.com/zqk-os/zqk/packs/org/bldr_enum_v1/team_configuration"
 	"github.com/zqk-os/zqk/packs/qa/bldr_enum_v1/maturation_report"
@@ -36,6 +43,8 @@ import (
 	"github.com/zqk-os/zqk/packs/vocabulary/bldr_enum_v1/glossary_term"
 	"github.com/zqk-os/zqk/packs/vocabulary/bldr_enum_v1/glossary_term_relation"
 	"github.com/zqk-os/zqk/packs/vocabulary/bldr_enum_v1/vocabulary_scheme"
+	"github.com/zqk-os/zqk/packs/work/bldr_enum_v1/important_date"
+	"github.com/zqk-os/zqk/packs/work/bldr_enum_v1/workstream_transition"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/account"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/accounts"
@@ -46,7 +55,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_agent"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_governance"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_kernel"
+	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_org"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_platform"
+	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_registry"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/glossary_terms"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/lifecycle"
 	"github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/policy"
@@ -59,11 +70,24 @@ import (
 
 const (
 	legacyEnumImportPrefix            = "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/"
-	maxEnumMicroPackageDirCount       = 103
-	maxSharedEnumMicroPackageDirCount = 47
+	maxEnumMicroPackageDirCount       = 94
+	maxSharedEnumMicroPackageDirCount = 37
 	forbiddenSharedImportSegment      = "pkg/specbuilder/bldr_enum_v1/shared_"
 	forbiddenBaseImportSegment        = "pkg/specbuilder/bldr_enum_v1/base_object"
 )
+
+var wave2DRetiredOrgMicroPackages = []string{
+	"shared_corporate_initiatives",
+	"shared_departments",
+	"shared_divisions",
+	"shared_domain_registries",
+	"shared_important_dates",
+	"shared_organizational_changes",
+	"shared_organizations",
+	"shared_partnerships",
+	"shared_stakeholder_profiles",
+	"shared_workstream_transitions",
+}
 
 var prunedZeroCallerMicroPackages = []string{
 	"shared_accounts",
@@ -78,16 +102,24 @@ var prunedZeroCallerMicroPackages = []string{
 	"shared_brands",
 	"shared_change_journal",
 	"shared_convergence_sessions",
+	"shared_corporate_initiatives",
 	"shared_decisions",
+	"shared_departments",
+	"shared_divisions",
 	"shared_doc_entries",
+	"shared_domain_registries",
 	"shared_evolution_managements",
 	"shared_glossary_term_relations",
 	"shared_glossary_terms",
 	"shared_impact_analyses",
+	"shared_important_dates",
 	"shared_keystore",
 	"shared_libraries",
 	"shared_lifecycles",
 	"shared_maturation_reports",
+	"shared_organizational_changes",
+	"shared_organizations",
+	"shared_partnerships",
 	"shared_personas",
 	"shared_policies",
 	"shared_prompt_templates",
@@ -97,12 +129,14 @@ var prunedZeroCallerMicroPackages = []string{
 	"shared_rules",
 	"shared_scheduler_jobs",
 	"shared_shockwave_routers",
+	"shared_stakeholder_profiles",
 	"shared_team_configurations",
 	"shared_teams",
 	"shared_test_command_rules",
 	"shared_tests",
 	"shared_validation_rules",
 	"shared_vocabulary_schemes",
+	"shared_workstream_transitions",
 	"shared_zqk_sessions",
 }
 
@@ -208,14 +242,51 @@ func checkDomainEnumDirectoryAST(dir string) (int, error) {
 	return checked, nil
 }
 
+func collectConcreteDomainEnumTypesAST(dir string) (map[string]struct{}, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("read dir %s: %w", dir, err)
+	}
+	types := map[string]struct{}{}
+	fset := token.NewFileSet()
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		fullPath := filepath.Join(dir, entry.Name())
+		src, readErr := fileutil.ReadFile(fullPath)
+		if readErr != nil {
+			return nil, fmt.Errorf("read %s: %w", fullPath, readErr)
+		}
+		file, parseErr := parser.ParseFile(fset, fullPath, src, 0)
+		if parseErr != nil {
+			return nil, fmt.Errorf("parse %s: %w", fullPath, parseErr)
+		}
+		for _, decl := range file.Decls {
+			genDecl, ok := decl.(*ast.GenDecl)
+			if !ok || genDecl.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range genDecl.Specs {
+				ts, ok := spec.(*ast.TypeSpec)
+				if !ok || ts.Assign.IsValid() {
+					continue
+				}
+				types[ts.Name.Name] = struct{}{}
+			}
+		}
+	}
+	return types, nil
+}
+
 // TestDomainEnumConsolidation_StaticFloor verifies that domain_kernel, domain_platform,
-// domain_agent, and domain_governance own concrete enum definitions with zero legacy shared_* or
-// base_object imports, and that the bldr_enum_v1 directory counts satisfy the Wave 2C pruning
-// ceilings (<= 103 total subdirs, <= 47 shared_* subdirs).
+// domain_agent, domain_governance, and domain_org own concrete enum definitions with zero legacy
+// shared_* or base_object imports, and that the bldr_enum_v1 directory counts satisfy the Wave 2D
+// pruning ceilings (<= 94 total subdirs, <= 37 shared_* subdirs).
 func TestDomainEnumConsolidation_StaticFloor(t *testing.T) {
 	t.Parallel()
 
-	for _, domainDir := range []string{"domain_kernel", "domain_platform", "domain_agent", "domain_governance"} {
+	for _, domainDir := range []string{"domain_kernel", "domain_platform", "domain_agent", "domain_governance", "domain_org"} {
 		checked, err := checkDomainEnumDirectoryAST(domainDir)
 		require.NoError(t, err, "domain package %s must own concrete enums with zero legacy imports", domainDir)
 		assert.GreaterOrEqual(t, checked, 1, "expected at least one Go source file in %s", domainDir)
@@ -226,24 +297,51 @@ func TestDomainEnumConsolidation_StaticFloor(t *testing.T) {
 	dirCount := 0
 	sharedDirCount := 0
 	for _, entry := range entries {
-		if entry.IsDir() {
-			dirCount++
-			if strings.HasPrefix(entry.Name(), "shared_") {
-				sharedDirCount++
-			}
+		if !entry.IsDir() {
+			continue
+		}
+		dirCount++
+		if strings.HasPrefix(entry.Name(), "shared_") {
+			sharedDirCount++
 		}
 	}
 	assert.LessOrEqual(t, dirCount, maxEnumMicroPackageDirCount,
-		"bldr_enum_v1 directory count must be <= %d after Wave 2C governance consolidation (got %d)",
+		"bldr_enum_v1 directory count must be <= %d after Wave 2D org/strategy consolidation (got %d)",
 		maxEnumMicroPackageDirCount, dirCount)
 	assert.LessOrEqual(t, sharedDirCount, maxSharedEnumMicroPackageDirCount,
-		"bldr_enum_v1 shared_* directory count must be <= %d after Wave 2C governance consolidation (got %d)",
+		"bldr_enum_v1 shared_* directory count must be <= %d after Wave 2D org/strategy consolidation (got %d)",
 		maxSharedEnumMicroPackageDirCount, sharedDirCount)
 
-	require.Len(t, prunedZeroCallerMicroPackages, 38, "expected 38 retired shared_* packages tracked")
+	require.Len(t, prunedZeroCallerMicroPackages, 48, "expected 48 retired shared_* packages tracked")
 	for _, pruned := range prunedZeroCallerMicroPackages {
 		assert.False(t, fileutil.Exists(pruned), "retired micro-package %s must not exist", pruned)
 	}
+
+	t.Run("Wave2D_DomainOrg", func(t *testing.T) {
+		require.Len(t, wave2DRetiredOrgMicroPackages, 10, "expected 10 Wave 2D retired org shared_* packages")
+		for _, retired := range wave2DRetiredOrgMicroPackages {
+			assert.False(t, fileutil.Exists(retired), "Wave 2D retired org micro-package %s must not exist", retired)
+		}
+		concreteTypes, err := collectConcreteDomainEnumTypesAST("domain_org")
+		require.NoError(t, err)
+		expectedOrgTypes := []string{
+			"CorporateInitiativeStatus",
+			"DepartmentStatus",
+			"DivisionStatus",
+			"DomainRegistryStatus",
+			"ImportantDateStatus",
+			"OrganizationalChangeStatus",
+			"OrganizationStatus",
+			"PartnershipStatus",
+			"StakeholderProfileStatus",
+			"WorkstreamTransitionStatus",
+		}
+		assert.Len(t, concreteTypes, len(expectedOrgTypes), "domain_org must own exactly 10 concrete status types")
+		for _, typeName := range expectedOrgTypes {
+			_, ok := concreteTypes[typeName]
+			assert.True(t, ok, "domain_org must own concrete type %s", typeName)
+		}
+	})
 }
 
 // TestDomainEnumConsolidation_NoRetiredSharedImportsRepoWide scans every Go file under
@@ -364,6 +462,7 @@ func TestDomainEnumConsolidation_OperationalProof(t *testing.T) {
 
 	assertDomainAgentOperationalProof(t)
 	assertDomainGovernanceOperationalProof(t)
+	assertDomainOrgOperationalProof(t)
 }
 
 func assertDomainGovernanceOperationalProof(t *testing.T) {
@@ -448,6 +547,46 @@ func assertDomainAgentOperationalProof(t *testing.T) {
 	assertAliasTypeIdentity(t, domain_agent.TeamStatusImplemented, team.StatusImplemented)
 }
 
+func assertDomainOrgOperationalProof(t *testing.T) {
+	t.Helper()
+
+	assertEnumSetValid(t, "domain_org.CorporateInitiativeStatus", domain_org.CorporateInitiativeStatus("").Values(),
+		[]string{"approved", objects.ObjectStatusArchived, "conceptual", "error", "implemented", objects.ObjectStatusInProgress, objects.ObjectStatusOriginated, "proposed"})
+	assertEnumSetValid(t, "domain_org.DepartmentStatus", domain_org.DepartmentStatus("").Values(),
+		[]string{"approved", objects.ObjectStatusArchived, "conceptual", "error", "implemented", objects.ObjectStatusInProgress, objects.ObjectStatusOriginated, "proposed"})
+	assertEnumSetValid(t, "domain_org.DivisionStatus", domain_org.DivisionStatus("").Values(),
+		[]string{objects.ObjectStatusActive, "conceptual", "inactive", objects.ObjectStatusOriginated, "suspended"})
+	assertEnumSetValid(t, "domain_org.DomainRegistryStatus", domain_org.DomainRegistryStatus("").Values(),
+		[]string{objects.ObjectStatusActive, objects.ObjectStatusArchived, "conceptual", "deprecated", objects.ObjectStatusOriginated})
+	assertEnumSetValid(t, "domain_org.ImportantDateStatus", domain_org.ImportantDateStatus("").Values(),
+		[]string{objects.ObjectStatusActive, objects.ObjectStatusArchived, "conceptual", objects.ObjectStatusDraft, "error", objects.ObjectStatusOriginated, "passed"})
+	assertEnumSetValid(t, "domain_org.OrganizationalChangeStatus", domain_org.OrganizationalChangeStatus("").Values(),
+		[]string{"approved", objects.ObjectStatusArchived, "conceptual", "error", "implemented", objects.ObjectStatusInProgress, objects.ObjectStatusOriginated, "proposed"})
+	assertEnumSetValid(t, "domain_org.OrganizationStatus", domain_org.OrganizationStatus("").Values(),
+		[]string{objects.ObjectStatusActive, "conceptual", "inactive", objects.ObjectStatusOriginated, "suspended"})
+	assertEnumSetValid(t, "domain_org.PartnershipStatus", domain_org.PartnershipStatus("").Values(),
+		[]string{"approved", objects.ObjectStatusArchived, "conceptual", "error", "implemented", objects.ObjectStatusInProgress, objects.ObjectStatusOriginated, "proposed"})
+	assertEnumSetValid(t, "domain_org.StakeholderProfileStatus", domain_org.StakeholderProfileStatus("").Values(),
+		[]string{objects.ObjectStatusActive, objects.ObjectStatusArchived, "conceptual", objects.ObjectStatusDraft, "error", objects.ObjectStatusOriginated})
+	assertEnumSetValid(t, "domain_org.WorkstreamTransitionStatus", domain_org.WorkstreamTransitionStatus("").Values(),
+		[]string{objects.ObjectStatusActive, objects.ObjectStatusArchived, "complete", "conceptual", "error", objects.ObjectStatusOriginated, "planned"})
+
+	orgs := domain_org.AllOrganizationStatuses()
+	orgs[0] = domain_org.OrganizationStatus("mutated")
+	assert.Equal(t, domain_org.OrganizationStatusActive, domain_org.AllOrganizationStatuses()[0])
+
+	assertAliasTypeIdentity(t, domain_org.CorporateInitiativeStatusApproved, corporate_initiative.StatusApproved)
+	assertAliasTypeIdentity(t, domain_org.DepartmentStatusImplemented, department.StatusImplemented)
+	assertAliasTypeIdentity(t, domain_org.DivisionStatusActive, division.StatusActive)
+	assertAliasTypeIdentity(t, domain_org.DomainRegistryStatusDeprecated, domain_registry.StatusDeprecated)
+	assertAliasTypeIdentity(t, domain_org.ImportantDateStatusPassed, important_date.StatusPassed)
+	assertAliasTypeIdentity(t, domain_org.OrganizationalChangeStatusInProgress, organizational_change.StatusInProgress)
+	assertAliasTypeIdentity(t, domain_org.OrganizationStatusActive, organization.StatusActive)
+	assertAliasTypeIdentity(t, domain_org.PartnershipStatusProposed, partnership.StatusProposed)
+	assertAliasTypeIdentity(t, domain_org.StakeholderProfileStatusDraft, stakeholder_profile.StatusDraft)
+	assertAliasTypeIdentity(t, domain_org.WorkstreamTransitionStatusPlanned, workstream_transition.StatusPlanned)
+}
+
 // TestDomainEnumConsolidation_NegativeAdversarialBoundary verifies fail-closed rejection of
 // invalid or crafted enum strings and proves the AST guard rejects upward shared_* or base_object imports.
 func TestDomainEnumConsolidation_NegativeAdversarialBoundary(t *testing.T) {
@@ -479,6 +618,7 @@ func TestDomainEnumConsolidation_NegativeAdversarialBoundary(t *testing.T) {
 	}
 	assertDomainAgentNegativeBoundary(t, invalidInputs)
 	assertDomainGovernanceNegativeBoundary(t, invalidInputs)
+	assertDomainOrgNegativeBoundary(t, invalidInputs)
 
 	syntheticSharedImport := []byte(`package domain_kernel
 
@@ -527,6 +667,10 @@ type AliasPlane = string
 		"shared_lifecycles",
 		"shared_questions",
 		"shared_vocabulary_schemes",
+		"shared_organizations",
+		"shared_departments",
+		"shared_domain_registries",
+		"shared_workstream_transitions",
 	} {
 		syntheticRetiredCaller := []byte(fmt.Sprintf(`package caller
 
@@ -597,5 +741,34 @@ type AgentTaskStatus = shared_tasks.Status
 `)
 	err := checkDomainEnumSourceAST("domain_agent/synthetic_shared.go", syntheticAgentSharedImport)
 	require.Error(t, err, "AST guard must reject upward shared_* import from domain_agent")
+	assert.Contains(t, err.Error(), "forbidden legacy micro-package import")
+}
+
+func assertDomainOrgNegativeBoundary(t *testing.T, invalidInputs []string) {
+	t.Helper()
+
+	for _, bad := range invalidInputs {
+		assert.False(t, domain_org.CorporateInitiativeStatus(bad).IsValid(), "CorporateInitiativeStatus(%q) must fail closed", bad)
+		assert.False(t, domain_org.DepartmentStatus(bad).IsValid(), "DepartmentStatus(%q) must fail closed", bad)
+		assert.False(t, domain_org.DivisionStatus(bad).IsValid(), "DivisionStatus(%q) must fail closed", bad)
+		assert.False(t, domain_org.DomainRegistryStatus(bad).IsValid(), "DomainRegistryStatus(%q) must fail closed", bad)
+		assert.False(t, domain_org.ImportantDateStatus(bad).IsValid(), "ImportantDateStatus(%q) must fail closed", bad)
+		assert.False(t, domain_org.OrganizationalChangeStatus(bad).IsValid(), "OrganizationalChangeStatus(%q) must fail closed", bad)
+		assert.False(t, domain_org.OrganizationStatus(bad).IsValid(), "OrganizationStatus(%q) must fail closed", bad)
+		assert.False(t, domain_org.PartnershipStatus(bad).IsValid(), "PartnershipStatus(%q) must fail closed", bad)
+		assert.False(t, domain_org.StakeholderProfileStatus(bad).IsValid(), "StakeholderProfileStatus(%q) must fail closed", bad)
+		assert.False(t, domain_org.WorkstreamTransitionStatus(bad).IsValid(), "WorkstreamTransitionStatus(%q) must fail closed", bad)
+	}
+
+	syntheticOrgSharedImport := []byte(`package domain_org
+
+import (
+	shared_orgs "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_organizations"
+)
+
+type OrganizationStatus = shared_orgs.Status
+`)
+	err := checkDomainEnumSourceAST("domain_org/synthetic_shared.go", syntheticOrgSharedImport)
+	require.Error(t, err, "AST guard must reject upward shared_* import from domain_org")
 	assert.Contains(t, err.Error(), "forbidden legacy micro-package import")
 }

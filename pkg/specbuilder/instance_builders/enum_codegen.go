@@ -69,6 +69,7 @@ func consolidatedSharedStatusOwner(outputDir, pkgSegment string) (domainEnumOwne
 	platformPkg := enumModuleBasePath + "/domain_platform"
 	agentPkg := enumModuleBasePath + "/domain_agent"
 	governancePkg := enumModuleBasePath + "/domain_governance"
+	orgPkg := enumModuleBasePath + "/domain_org"
 	owners := map[string]domainEnumOwner{
 		"shared_accounts":                      {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "AccountStatus", ConstPrefix: "AccountStatus"},
 		"shared_qa_success":                    {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "QASuccessStatus", ConstPrefix: "QASuccessStatus"},
@@ -99,6 +100,16 @@ func consolidatedSharedStatusOwner(outputDir, pkgSegment string) (domainEnumOwne
 		"shared_questions":                     {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "QuestionStatus", ConstPrefix: "QuestionStatus"},
 		"shared_test_command_rules":            {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "TestCommandRuleStatus", ConstPrefix: "TestCommandRuleStatus"},
 		"shared_vocabulary_schemes":            {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "VocabularySchemeStatus", ConstPrefix: "VocabularySchemeStatus"},
+		"shared_corporate_initiatives":         {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "CorporateInitiativeStatus", ConstPrefix: "CorporateInitiativeStatus"},
+		"shared_departments":                   {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "DepartmentStatus", ConstPrefix: "DepartmentStatus"},
+		"shared_divisions":                     {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "DivisionStatus", ConstPrefix: "DivisionStatus"},
+		"shared_domain_registries":             {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "DomainRegistryStatus", ConstPrefix: "DomainRegistryStatus"},
+		"shared_important_dates":               {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "ImportantDateStatus", ConstPrefix: "ImportantDateStatus"},
+		"shared_organizational_changes":        {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "OrganizationalChangeStatus", ConstPrefix: "OrganizationalChangeStatus"},
+		"shared_organizations":                 {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "OrganizationStatus", ConstPrefix: "OrganizationStatus"},
+		"shared_partnerships":                  {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "PartnershipStatus", ConstPrefix: "PartnershipStatus"},
+		"shared_stakeholder_profiles":          {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "StakeholderProfileStatus", ConstPrefix: "StakeholderProfileStatus"},
+		"shared_workstream_transitions":        {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "WorkstreamTransitionStatus", ConstPrefix: "WorkstreamTransitionStatus"},
 	}
 	owner, ok := owners[pkgSegment]
 	return owner, ok
