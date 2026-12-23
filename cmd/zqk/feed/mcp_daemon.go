@@ -59,16 +59,21 @@ func (t feedMCPClientTarget) strictRemoteOrTLS() bool {
 	return t.tlsOpts.Enabled() || (t.tcpAddr != "" && !mcp.IsLoopbackAddr(t.tcpAddr))
 }
 
-func queryMCPSubscriberCount(ctx context.Context, tcpAddr string, logger logging.Logger) (int, error) {
-	return queryMCPSubscriberCountWithTLS(ctx, tcpAddr, mcp.ClientTLSOptions{}, "", logger)
-}
-
-func queryMCPSubscriberCountWithTLS(ctx context.Context, tcpAddr string, tlsOpts mcp.ClientTLSOptions, projectRoot string, logger logging.Logger) (int, error) {
+func newFeedMCPProxyDaemon(tcpAddr string, tlsOpts mcp.ClientTLSOptions, projectRoot string, logger logging.Logger) *mcp.ProxyDaemon {
 	addr := resolveFeedMCPTCP(tcpAddr)
 	pd := mcp.NewProxyDaemon(addr, logger).WithTLS(tlsOpts)
 	if projectRoot != "" && !tlsOpts.HasClientCert() {
 		pd.SetProjectRoot(projectRoot)
 	}
+	return pd
+}
+
+func queryMCPSubscriberCount(ctx context.Context, tcpAddr string, logger logging.Logger) (int, error) {
+	return queryMCPSubscriberCountWithTLS(ctx, tcpAddr, mcp.ClientTLSOptions{}, "", logger)
+}
+
+func queryMCPSubscriberCountWithTLS(ctx context.Context, tcpAddr string, tlsOpts mcp.ClientTLSOptions, projectRoot string, logger logging.Logger) (int, error) {
+	pd := newFeedMCPProxyDaemon(tcpAddr, tlsOpts, projectRoot, logger)
 	qCtx, cancel := context.WithTimeout(ctx, mcp.DefaultFeedSteerMCPProbeTimeout)
 	defer cancel()
 	return pd.QueryEventsSubscriberCount(qCtx)
@@ -79,11 +84,7 @@ func publishMCPDaemonEvent(ctx context.Context, tcpAddr, message, agentID, event
 }
 
 func publishMCPDaemonEventWithTLS(ctx context.Context, tcpAddr string, tlsOpts mcp.ClientTLSOptions, projectRoot, message, agentID, eventID string, logger logging.Logger) error {
-	addr := resolveFeedMCPTCP(tcpAddr)
-	pd := mcp.NewProxyDaemon(addr, logger).WithTLS(tlsOpts)
-	if projectRoot != "" && !tlsOpts.HasClientCert() {
-		pd.SetProjectRoot(projectRoot)
-	}
+	pd := newFeedMCPProxyDaemon(tcpAddr, tlsOpts, projectRoot, logger)
 	pCtx, cancel := context.WithTimeout(ctx, mcp.DefaultFeedSteerMCPProbeTimeout)
 	defer cancel()
 	return pd.PublishDaemonEvent(pCtx, message, agentID, eventID)

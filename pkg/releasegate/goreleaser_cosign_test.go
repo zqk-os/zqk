@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,17 +41,23 @@ type goreleaserMinimalConfig struct {
 	Signs    []goreleaserSignConfig    `yaml:"signs"`
 }
 
+func loadGoreleaserMinimalConfig(t *testing.T, root string) goreleaserMinimalConfig {
+	t.Helper()
+	data, err := fileutil.ReadFile(filepath.Join(root, ".goreleaser.yaml"))
+	require.NoError(t, err)
+
+	var cfg goreleaserMinimalConfig
+	require.NoError(t, yaml.Unmarshal(data, &cfg))
+	return cfg
+}
+
 func TestGoreleaserCosignCertificateAndInstallerVerification(t *testing.T) {
 	t.Parallel()
 	root := findModuleRoot(t)
 
 	t.Run("goreleaser_declares_certificate_and_signature_artifacts", func(t *testing.T) {
 		t.Parallel()
-		data, err := fileutil.ReadFile(filepath.Join(root, ".goreleaser.yaml"))
-		require.NoError(t, err)
-
-		var cfg goreleaserMinimalConfig
-		require.NoError(t, yaml.Unmarshal(data, &cfg))
+		cfg := loadGoreleaserMinimalConfig(t, root)
 		require.NotEmpty(t, cfg.Signs, ".goreleaser.yaml must declare at least one signs entry")
 
 		var cosignCfg *goreleaserSignConfig
@@ -71,11 +79,7 @@ func TestGoreleaserCosignCertificateAndInstallerVerification(t *testing.T) {
 
 	t.Run("goreleaser_uses_non_deprecated_archive_formats", func(t *testing.T) {
 		t.Parallel()
-		data, err := fileutil.ReadFile(filepath.Join(root, ".goreleaser.yaml"))
-		require.NoError(t, err)
-
-		var cfg goreleaserMinimalConfig
-		require.NoError(t, yaml.Unmarshal(data, &cfg))
+		cfg := loadGoreleaserMinimalConfig(t, root)
 		require.NotEmpty(t, cfg.Archives, ".goreleaser.yaml must declare at least one archives entry")
 
 		for i, archive := range cfg.Archives {
@@ -206,20 +210,38 @@ func verifyChecksumsSignatureFailClosedSubtests(t *testing.T, root string) {
 	})
 }
 
-func assertVerifyChecksumsFailure(t *testing.T, funcDef string, content []byte, writeSig, writePem, tamper bool, identity, wantErr string) {
+type fakeCosignFixture struct {
+	binDir        string
+	argsLog       string
+	fakeCosign    string
+	checksumsFile string
+}
+
+func setupFakeCosignFixture(t *testing.T, content []byte, writeSig, writePem bool) fakeCosignFixture {
 	t.Helper()
 	tmpDir := t.TempDir()
 	binDir := filepath.Join(tmpDir, "bin")
 	argsLog := filepath.Join(tmpDir, "cosign-args.log")
-	writeFailClosedFakeCosign(t, binDir, argsLog)
+	fakeCosign := writeFailClosedFakeCosign(t, binDir, argsLog)
 	checksumsFile := filepath.Join(tmpDir, "checksums.txt")
 	writeSignedChecksumsFixture(t, checksumsFile, content, writeSig, writePem)
+	return fakeCosignFixture{
+		binDir:        binDir,
+		argsLog:       argsLog,
+		fakeCosign:    fakeCosign,
+		checksumsFile: checksumsFile,
+	}
+}
+
+func assertVerifyChecksumsFailure(t *testing.T, funcDef string, content []byte, writeSig, writePem, tamper bool, identity, wantErr string) {
+	t.Helper()
+	fix := setupFakeCosignFixture(t, content, writeSig, writePem)
 	if tamper {
-		require.NoError(t, fileutil.WriteStandardFile(checksumsFile, []byte("deadbeef  zqk_0.15.3_linux_amd64.tar.gz\n")))
+		require.NoError(t, fileutil.WriteStandardFile(fix.checksumsFile, []byte("deadbeef  zqk_0.15.3_linux_amd64.tar.gz\n")))
 	}
 
-	out, err := runVerifyChecksumsScript(t, funcDef, checksumsFile, []string{
-		"PATH=" + binDir + ":" + os.Getenv("PATH"),
+	out, err := runVerifyChecksumsScript(t, funcDef, fix.checksumsFile, []string{
+		"PATH=" + fix.binDir + ":" + os.Getenv("PATH"),
 		"ZQK_REQUIRE_COSIGN=1",
 		"TEST_COSIGN_CERT_IDENTITY=" + identity,
 	})
@@ -230,26 +252,21 @@ func assertVerifyChecksumsFailure(t *testing.T, funcDef string, content []byte, 
 func verifyValidChecksumsIdentities(t *testing.T, funcDef string, validChecksums []byte) {
 	t.Helper()
 	for _, identity := range []string{cosignTagIdentity, cosignMainIdentity} {
-		tmpDir := t.TempDir()
-		binDir := filepath.Join(tmpDir, "bin")
-		argsLog := filepath.Join(tmpDir, "cosign-args.log")
-		writeFailClosedFakeCosign(t, binDir, argsLog)
-		checksumsFile := filepath.Join(tmpDir, "checksums.txt")
-		writeSignedChecksumsFixture(t, checksumsFile, validChecksums, true, true)
+		fix := setupFakeCosignFixture(t, validChecksums, true, true)
 
-		out, err := runVerifyChecksumsScript(t, funcDef, checksumsFile, []string{
-			"PATH=" + binDir + ":" + os.Getenv("PATH"),
+		out, err := runVerifyChecksumsScript(t, funcDef, fix.checksumsFile, []string{
+			"PATH=" + fix.binDir + ":" + os.Getenv("PATH"),
 			"ZQK_REQUIRE_COSIGN=1",
 			"TEST_COSIGN_CERT_IDENTITY=" + identity,
 		})
 		require.NoError(t, err, "expected verification pass for %q, got: %s", identity, string(out))
 
-		loggedBytes, readErr := fileutil.ReadFile(argsLog)
+		loggedBytes, readErr := fileutil.ReadFile(fix.argsLog)
 		require.NoError(t, readErr)
 		logged := string(loggedBytes)
 		assert.Contains(t, logged, "verify-blob")
-		assert.Contains(t, logged, "--certificate\n"+checksumsFile+".pem")
-		assert.Contains(t, logged, "--signature\n"+checksumsFile+".sig")
+		assert.Contains(t, logged, "--certificate\n"+fix.checksumsFile+".pem")
+		assert.Contains(t, logged, "--signature\n"+fix.checksumsFile+".sig")
 		assert.Contains(t, logged, "--certificate-identity-regexp\n"+cosignOIDCIdentityRegexp)
 		assert.Contains(t, logged, "--certificate-oidc-issuer\nhttps://token.actions.githubusercontent.com")
 	}
@@ -257,42 +274,36 @@ func verifyValidChecksumsIdentities(t *testing.T, funcDef string, validChecksums
 
 func verifyFakeCosignRejectsInvalidInvocations(t *testing.T, validChecksums []byte) {
 	t.Helper()
-	tmpDir := t.TempDir()
-	binDir := filepath.Join(tmpDir, "bin")
-	argsLog := filepath.Join(tmpDir, "cosign-args.log")
-	fakeCosign := writeFailClosedFakeCosign(t, binDir, argsLog)
-	checksumsFile := filepath.Join(tmpDir, "checksums.txt")
-	writeSignedChecksumsFixture(t, checksumsFile, validChecksums, true, true)
+	fix := setupFakeCosignFixture(t, validChecksums, true, true)
 
 	cases := []struct {
 		name     string
 		args     []string
 		wantCode int
 	}{
-		{name: "unknown_subcommand", args: []string{"sign-blob", checksumsFile}, wantCode: 2},
-		{name: "unknown_flag", args: []string{"verify-blob", "--bogus-flag", "x", checksumsFile}, wantCode: 2},
-		{name: "missing_required_flags", args: []string{"verify-blob", checksumsFile}, wantCode: 2},
+		{name: "unknown_subcommand", args: []string{"sign-blob", fix.checksumsFile}, wantCode: 2},
+		{name: "unknown_flag", args: []string{"verify-blob", "--bogus-flag", "x", fix.checksumsFile}, wantCode: 2},
+		{name: "missing_required_flags", args: []string{"verify-blob", fix.checksumsFile}, wantCode: 2},
 		{
 			name: "wrong_oidc_issuer",
 			args: []string{
 				"verify-blob",
-				"--certificate", checksumsFile + ".pem",
-				"--signature", checksumsFile + ".sig",
+				"--certificate", fix.checksumsFile + ".pem",
+				"--signature", fix.checksumsFile + ".sig",
 				"--certificate-identity-regexp", cosignOIDCIdentityRegexp,
 				"--certificate-oidc-issuer", "https://evil.example.com",
-				checksumsFile,
+				fix.checksumsFile,
 			},
 			wantCode: 1,
 		},
 	}
 
+	env := append(os.Environ(), "TEST_COSIGN_CERT_IDENTITY="+cosignTagIdentity)
 	for _, tc := range cases {
-		cmd := testkit.ManagedCommand(t, context.Background(), fakeCosign, tc.args...)
-		cmd.Env = append(os.Environ(), "TEST_COSIGN_CERT_IDENTITY="+cosignTagIdentity)
-		out, err := cmd.CombinedOutput()
+		out, err := runManagedCommandETXTBSYSafe(t, env, fix.fakeCosign, tc.args...)
 		require.Error(t, err, "case %s must fail closed (output: %s)", tc.name, string(out))
 		var exitErr *exec.ExitError
-		require.True(t, errors.As(err, &exitErr), "case %s must return ExitError", tc.name)
+		require.True(t, errors.As(err, &exitErr), "case %s must return ExitError, got %T: %v (output: %s)", tc.name, err, err, string(out))
 		assert.Equal(t, tc.wantCode, exitErr.ExitCode(), "case %s exit code mismatch (output: %s)", tc.name, string(out))
 	}
 }
@@ -445,18 +456,55 @@ func writeFailClosedFakeCosign(t *testing.T, binDir, argsLog string) string {
 	require.NoError(t, fileutil.EnsureDir(binDir))
 	fakeCosign := filepath.Join(binDir, "cosign")
 	script := "#!/bin/sh\nset -eu\nargs_log=\"" + argsLog + "\"\n" + failClosedFakeCosignBody
-	require.NoError(t, fileutil.WriteExecutableFile(fakeCosign, []byte(script)))
+	// Atomic temp-file write + fsync + close + rename avoids partially written executables.
+	require.NoError(t, fileutil.WriteDurableExecutableFile(fakeCosign, []byte(script)))
 	return fakeCosign
+}
+
+func isETXTBSYFailure(out []byte, err error) bool {
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, syscall.ETXTBSY) || strings.Contains(string(out), "Text file busy")
+}
+
+// runManagedCommandETXTBSYSafe retries transient Linux ETXTBSY exec races that occur when
+// a parallel subtest forks while a sibling goroutine holds a freshly created script's write FD.
+func runManagedCommandETXTBSYSafe(t *testing.T, env []string, name string, args ...string) ([]byte, error) {
+	t.Helper()
+	const maxAttempts = 6
+	var (
+		out []byte
+		err error
+	)
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		cmd := testkit.ManagedCommand(t, context.Background(), name, args...)
+		cmd.Env = env
+		out, err = cmd.CombinedOutput()
+		if !isETXTBSYFailure(out, err) {
+			return out, err
+		}
+		timer := time.NewTimer(time.Duration(attempt+1) * 15 * time.Millisecond)
+		<-timer.C
+	}
+	return out, err
 }
 
 func runVerifyChecksumsScript(t *testing.T, funcDef, checksumsFile string, envOverrides []string) ([]byte, error) {
 	t.Helper()
 	script := "set -e\n" + funcDef + "\n_verify_checksums_signature \"" + checksumsFile + "\"\n"
-	cmd := testkit.ManagedCommand(t, context.Background(), "sh", "-c", script)
 	env := append([]string{}, os.Environ()...)
 	env = append(env, envOverrides...)
-	cmd.Env = env
-	return cmd.CombinedOutput()
+	return runManagedCommandETXTBSYSafe(t, env, "sh", "-c", script)
+}
+
+func TestETXTBSYRetryPredicate(t *testing.T) {
+	t.Parallel()
+	pathErr := &os.PathError{Op: "fork/exec", Path: "/tmp/cosign", Err: syscall.ETXTBSY}
+	assert.True(t, isETXTBSYFailure(nil, pathErr))
+	assert.True(t, isETXTBSYFailure([]byte("sh: 1: cosign: Text file busy\n"), errors.New("exit status 126")))
+	assert.False(t, isETXTBSYFailure([]byte("cosign: unsupported subcommand"), errors.New("exit status 2")))
+	assert.False(t, isETXTBSYFailure([]byte("Text file busy"), nil))
 }
 
 type releaseWorkflowTriggerDoc struct {
