@@ -3,7 +3,6 @@ package system
 import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -30,7 +29,7 @@ func NewOrphanCleanupFallbackCmd() *cobra.Command {
 	).
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemOrphanCleanupFallbackCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("orphan-cleanup-fallback").WithShort("Process orphan cleanup queue (fallback for when worker is idle)").Build(), &cobra.Command{
 		Use:  "orphan-cleanup-fallback",
 		RunE: runOrphanCleanupFallback,
 	})

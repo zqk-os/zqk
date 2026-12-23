@@ -7,7 +7,6 @@ import (
 	"github.com/spf13/cobra"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -15,7 +14,7 @@ import (
 )
 
 func NewResetTriggerQueueCmd() *cobra.Command {
-	return clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemResetTriggerQueueCommandBuilder(), &cobra.Command{
+	return clipkg.ApplyBuilder(clipkg.NewCommandBuilder("reset-trigger-queue").WithShort("Clear the scheduler trigger queue to prevent startup DDOS").Build(), &cobra.Command{
 		Use:   "reset-trigger-queue",
 		Short: "Clear the scheduler trigger queue to prevent startup DDOS",
 		RunE: func(cmd *cobra.Command, args []string) error {
