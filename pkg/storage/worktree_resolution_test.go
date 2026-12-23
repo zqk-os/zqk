@@ -17,7 +17,7 @@ import (
 
 func TestWorktreeKernelResolution_Integration(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git binary not found in PATH")
+		t.Fatalf("git binary not found in PATH: %v", err)
 	}
 
 	tempDir, err := filepath.EvalSymlinks(t.TempDir())

@@ -3,11 +3,8 @@ package storage
 //nolint:errcheck // Test cleanup operations - errors are acceptable
 
 import (
-	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
-
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -15,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/paths"
-
-	"github.com/zqk-os/zqk/pkg/utils/fileutil"
-
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	instancebuilders "github.com/zqk-os/zqk/pkg/specbuilder/instance_builders"
+	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 // TestDynamicObjectDiscovery tests that we can discover all object types
@@ -112,402 +109,393 @@ func TestDynamicFieldDiscovery(t *testing.T) {
 	}
 }
 
-// TestUpdateAllFields tests that we can update any field on any object type
-// TODO: Some fields may have strict validation rules (e.g., date formats, enum values).
-// Test failures due to validation errors are expected for fields with strict requirements.
-// The test should skip or handle validation errors gracefully rather than failing.
+// TestUpdateAllFields tests that we can update any mutable field on every discoverable object kind.
 func TestUpdateAllFields(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping UpdateAllFields in short mode (many kinds)")
 	}
-	tmpDir, err := fileutil.MkdirTemp("", "zqk-test-*")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer fileutil.RemoveAll(tmpDir)
+	storage, fieldRegistry := setupDynamicUpdateTestEnv(t)
+	specLoader := objects.NewSpecLoader("")
+	secCtx := pkgctx.NewSystemSecurityContext()
+	ctx := context.Background()
 
-	mustEnsureProcessSpecsLayout(t, tmpDir)
-
-	realProjectRoot := filepath.Join("..", "..")
-	realSpecsDir := filepath.Join(realProjectRoot, paths.ProcessInternalObjectSpecsDir)
-	tmpSpecsDir := filepath.Join(tmpDir, paths.ProcessInternalObjectSpecsDir)
-
-	entries, err := fileutil.ReadDir(realSpecsDir)
-	if err == nil {
-		for _, entry := range entries {
-			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".yaml") {
-				data, err := fileutil.ReadFile(filepath.Join(realSpecsDir, entry.Name()))
-				if err == nil {
-					_ = fileutil.WriteStandardFile(filepath.Join(tmpSpecsDir, entry.Name()), data)
-				}
-			}
-		}
+	mapper := objects.GetGlobalKindMapper()
+	if err := mapper.Initialize(); err != nil {
+		t.Fatalf("failed to initialize kind mapper: %v", err)
 	}
 
-	realConfigsDir := filepath.Join(realProjectRoot, paths.ProcessInternalConfigsDir)
-	tmpConfigsDir := filepath.Join(tmpDir, paths.ProcessInternalConfigsDir)
-	_ = fileutil.EnsureDir(tmpConfigsDir)
-	configData, err := fileutil.ReadFile(filepath.Join(realConfigsDir, "id_prefixes_config.yaml"))
-	if err == nil {
-		_ = fileutil.WriteStandardFile(filepath.Join(tmpConfigsDir, "id_prefixes_config.yaml"), configData)
+	for _, kind := range mapper.GetAllKinds() {
+		kind := kind
+		t.Run(fmt.Sprintf("Update all fields for %s", kind), func(t *testing.T) {
+			testUpdateAllFieldsForKind(t, storage, ctx, secCtx, kind, specLoader, fieldRegistry)
+		})
 	}
+}
+
+func setupDynamicUpdateTestEnv(t *testing.T) (*FileObjectStorage, *objects.FieldRegistry) {
+	t.Helper()
+	tmpDir := t.TempDir()
+	t.Setenv(zqkenv.TestRoot().Name(), tmpDir)
+	t.Setenv(zqkenv.SkipSpecSchemaValidation().Name(), "1")
+	bootstrapTestRootFromProjectRoot(t, tmpDir, moduleRootFromGoEnv(t))
 
 	storage, err := NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
 		t.Fatalf("failed to create storage: %v", err)
 	}
-
-	defer func() { _ = storage.Shutdown(context.Background()) }()
 	t.Cleanup(func() {
+		if shutdownErr := storage.Shutdown(context.Background()); shutdownErr != nil {
+			t.Logf("shutdown storage: %v", shutdownErr)
+		}
 		opts := TempProjectTeardown(tmpDir, storage)
-		if err := RunProjectTestTeardown(opts); err != nil {
-			t.Logf("teardown: %v", err)
+		if teardownErr := RunProjectTestTeardown(opts); teardownErr != nil {
+			t.Logf("teardown: %v", teardownErr)
 		}
 	})
 
-	specLoader := objects.NewSpecLoader("")
-	secCtx := pkgctx.NewSecurityContext("ACC-TEST", []string{"admin"}, []string{"read:*", "write:*"})
-	ctx := context.Background()
-
-	// Test all discoverable object kinds
-	mapper := objects.GetGlobalKindMapper()
-	if err := mapper.Initialize(); err != nil {
-		t.Fatalf("failed to initialize kind mapper: %v", err)
+	BuildPathAliasCacheForProject(tmpDir)
+	fieldRegistry := objects.GetGlobalFieldRegistry()
+	if err := fieldRegistry.LoadFields(); err != nil {
+		t.Fatalf("failed to load field registry: %v", err)
 	}
-	allKinds := mapper.GetAllKinds()
+	return storage, fieldRegistry
+}
 
-	// Test each kind
-	for _, kind := range allKinds {
-		t.Run(fmt.Sprintf("Update all fields for %s", kind), func(t *testing.T) {
+func testUpdateAllFieldsForKind(
+	t *testing.T,
+	storage *FileObjectStorage,
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	kind string,
+	specLoader *objects.SpecLoader,
+	fieldRegistry *objects.FieldRegistry,
+) {
+	spec, err := specLoader.LoadSpecWithInheritance(kind + ".yaml")
+	if err != nil || spec == nil {
+		t.Fatalf("could not load spec for %s: %v", kind, err)
+	}
+	kindFields, err := fieldRegistry.GetFieldsForKind(kind)
+	if err != nil {
+		t.Fatalf("could not load fields for %s: %v", kind, err)
+	}
 
-			// Try to load spec for this kind
-			specFiles := []string{kind + ".yaml"}
-			var spec *objects.Spec
-			var err error
-			for _, specFile := range specFiles {
-				spec, err = specLoader.LoadSpecWithInheritance(specFile)
-				if err == nil && spec != nil {
-					break
-				}
-			}
-			if err != nil || spec == nil {
-				t.Skipf("Could not load spec for %s: %v", kind, err)
-				return
-			}
+	testID := generateComprehensiveTestID(kind, 1)
+	cliCtx := WithTestHardDelete(ctx)
+	if _, readErr := storage.Read(ctx, secCtx, testID); readErr == nil {
+		if delErr := deleteTestObjectWithCascadeFallback(t, storage, ctx, secCtx, testID); delErr != nil {
+			t.Fatalf("kind %s: failed to clean up existing object %s: %v", kind, testID, delErr)
+		}
+		if !ensureObjectDeleted(ctx, storage, secCtx, testID) {
+			t.Fatalf("kind %s: failed to confirm deletion of object %s within timeout", kind, testID)
+		}
+	}
 
-			// Create a test object with proper ID format for the kind
-			// Use a unique ID based on test directory to avoid conflicts across test runs
-			testID := generateTestID(kind)
-			// Make ID unique by using a hash of the temp directory
-			if len(tmpDir) > 10 {
-				// Use last 8 chars of temp dir path as unique suffix (after \"zqk-test-\")
-				dirSuffix := tmpDir[len(tmpDir)-8:]
-				// Convert to a numeric-like string for ID compatibility
-				hash := 0
-				for _, c := range dirSuffix {
-					hash = hash*31 + int(c)
-				}
-				if hash < 0 {
-					hash = -hash
-				}
-				// For IDs like "GOAL-999", change to "GOAL-XXX" where XXX is unique
-				if strings.Contains(testID, "-") {
-					parts := strings.Split(testID, "-")
-					if len(parts) == 2 {
-						// Use modulo to keep it in reasonable range (001-999)
-						uniqueNum := (hash % 999) + 1
-						testID = fmt.Sprintf("%s-%03d", parts[0], uniqueNum)
-					}
-				}
-			}
+	ensureDynamicUpdateTestRefs(t, storage, cliCtx, secCtx, kind, fieldRegistry)
+	obj := createTestObjectForCRUD(kind, testID, kindFields, 0)
+	if obj[objects.FieldKeyStatus] == nil || obj[objects.FieldKeyStatus] == emptyValue {
+		obj[objects.FieldKeyStatus] = getInitialStatus(kind)
+	}
+	if err := storage.Create(cliCtx, secCtx, obj); err != nil {
+		t.Fatalf("kind %s: failed to create test object: %v", kind, err)
+	}
+	t.Cleanup(func() {
+		if delErr := deleteTestObjectWithCascadeFallback(t, storage, ctx, secCtx, testID); delErr != nil {
+			t.Logf("cleanup delete %s (%s): %v", testID, kind, delErr)
+		}
+	})
 
-			// Clean up any existing test object first (use CLI context for delete).
-			// If we can't deterministically confirm deletion (e.g., due to CAS
-			// index latency), skip this kind-specific subtest rather than
-			// failing the entire dynamic suite. The goal here is to validate
-			// update semantics where possible without introducing global
-			// flakiness.
-			cliCtx := WithTestHardDelete(ctx)
-			// Try to delete and deterministically wait for completion
-			_ = storage.Delete(cliCtx, secCtx, testID, false) //nolint:errcheck // Test cleanup - errors are acceptable
-			if !ensureObjectDeleted(ctx, storage, secCtx, testID) {
-				t.Skipf("Skipping kind %s: failed to confirm deletion of object %s within timeout", kind, testID)
-			}
-
-			// Get schema version from spec
-			schemaVersion := objects.DefaultSchemaVersion
-			specLoader := objects.NewSpecLoader("")
-			specFile := fmt.Sprintf("%s.yaml", kind)
-			if spec, err := specLoader.LoadSpecWithInheritance(specFile); err == nil {
-				if spec.SchemaVersion != emptyValue {
-					schemaVersion = spec.SchemaVersion
-				}
-			}
-
-			builder := instancebuilders.NewForKind(kind, schemaVersion)
-			builder.SetID(testID)
-			builder.SetField(objects.FieldKeyTitle, "Test Object")
-			builder.SetStatus(getInitialStatus(kind))
-			instance, buildErr := builder.Build()
-			var obj map[string]any
-			if buildErr != nil {
-				obj = map[string]any{
-					objects.FieldKeyID:            testID,
-					objects.FieldKeyKind:          kind,
-					objects.FieldKeyTitle:         "Test Object",
-					objects.FieldKeyStatus:        getInitialStatus(kind),
-					objects.FieldKeySchemaVersion: schemaVersion,
-				}
-			} else {
-				obj = instance
-			}
-
-			// Add required fields for specific kinds
-			setRequiredFieldsForTest(obj, kind)
-
-			// Create referenced objects if needed (e.g., account for workstream, goal/criteria for requirement)
-			switch kind {
-			case "workstream":
-				// Create referenced account if it doesn't exist
-				accountID := "ACC-001"
-				accountObj := map[string]any{
-					objects.FieldKeyID:            accountID,
-					objects.FieldKeyKind:          "account",
-					objects.FieldKeyTitle:         "Test Account",
-					objects.FieldKeyUsername:      "testuser",
-					objects.FieldKeyStatus:        objects.ObjectStatusActive,
-					objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-				}
-				// Try to create account (ignore if already exists)
-				if err := storage.Create(cliCtx, secCtx, accountObj); err != nil {
-					// Check if error is "object already exists"
-					if !errors.Is(err, ErrObjectExists) && !strings.Contains(err.Error(), "already exists") {
-						// Log but continue - test will fail if account is truly needed
-						t.Logf("Warning: Could not create referenced account %s: %v", accountID, err)
-					}
-				}
-			case "requirement":
-				// Create referenced goal and criteria if they don't exist (use unique IDs)
-				goalID := "GOAL-999"
-				goalObj := map[string]any{
-					objects.FieldKeyID:            goalID,
-					objects.FieldKeyKind:          "goal",
-					objects.FieldKeyTitle:         "Test Goal",
-					objects.FieldKeyTarget:        "100",
-					objects.FieldKeyMetric:        "count",
-					objects.FieldKeyStatus:        objects.ObjectStatusActive,
-					objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-				}
-				if err := storage.Create(cliCtx, secCtx, goalObj); err != nil {
-					if !errors.Is(err, ErrObjectExists) && !strings.Contains(err.Error(), "already exists") {
-						t.Logf("Warning: Could not create referenced goal %s: %v", goalID, err)
-					}
-				}
-				critID := "CRIT-999"
-				critObj := map[string]any{
-					objects.FieldKeyID:            critID,
-					objects.FieldKeyKind:          "criteria",
-					objects.FieldKeyTitle:         "Test Criteria",
-					objects.FieldKeyCategory:      "functional",
-					objects.FieldKeyStatus:        objects.ObjectStatusNotStarted,
-					objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-				}
-				if err := storage.Create(cliCtx, secCtx, critObj); err != nil {
-					if !errors.Is(err, ErrObjectExists) && !strings.Contains(err.Error(), "already exists") {
-						t.Logf("Warning: Could not create referenced criteria %s: %v", critID, err)
-					}
-				}
-			case "criteria":
-				// Criteria doesn't need referenced objects, but we might need to create one for requirement tests
-				// This is a no-op, but keeps the structure consistent
-			case "change_journal_entry":
-				// Create referenced goal for object_ref (format: "goal:GOAL-999")
-				goalID := "GOAL-999"
-				goalObj := map[string]any{
-					objects.FieldKeyID:            goalID,
-					objects.FieldKeyKind:          "goal",
-					objects.FieldKeyTitle:         "Test Goal for change journal",
-					objects.FieldKeyTarget:        "100",
-					objects.FieldKeyMetric:        "count",
-					objects.FieldKeyStatus:        objects.ObjectStatusActive,
-					objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-				}
-				if err := storage.Create(cliCtx, secCtx, goalObj); err != nil {
-					if !errors.Is(err, ErrObjectExists) && !strings.Contains(err.Error(), "already exists") {
-						t.Logf("Warning: Could not create referenced goal %s: %v", goalID, err)
-					}
-				}
-			}
-
-			// Create object (use CLI context for create). If we cannot satisfy
-			// all required validation constraints for a given kind, skip that
-			// kind-specific subtest instead of failing, since the purpose of
-			// this dynamic test is to exercise the update path where feasible.
-			if err := storage.Create(cliCtx, secCtx, obj); err != nil {
-				// If object already exists, try to delete and recreate
-				if errors.Is(err, ErrObjectExists) || strings.Contains(err.Error(), "already exists") {
-					//nolint:errcheck // Test cleanup - errors are acceptable
-					// Delete and try again
-					//nolint:errcheck // Test cleanup - errors are acceptable
-					_ = storage.Delete(cliCtx, secCtx, testID, false)
-					if !ensureObjectDeleted(ctx, storage, secCtx, testID) {
-						t.Skipf("Skipping kind %s: failed to confirm deletion of object %s within timeout (after Exists)", kind, testID)
-					}
-					if err := storage.Create(cliCtx, secCtx, obj); err != nil {
-						t.Skipf("Skipping kind %s: failed to create test object after cleanup: %v", kind, err)
-					}
-				} else {
-					t.Skipf("Skipping kind %s: failed to create test object: %v", kind, err)
-				}
-			}
-
-			// Get all fields from spec
-			fields := spec.ResolvedFields
-
-			// Helper function to check if a field is system-managed from spec
-			isFieldSystemManaged := func(_ string, fieldDef any) bool {
-				fieldDefMap, ok := fieldDef.(map[string]any)
-				if !ok {
-					return false
-				}
-
-				// Check checklist.authority for "automation" - indicates system-managed
-				if checklist, ok := fieldDefMap["checklist"].(map[string]any); ok {
-					if authority, ok := checklist[objects.FieldKeyAuthority].(string); ok {
-						authorityLower := strings.ToLower(authority)
-						// Check if authority contains "automation" (case-insensitive)
-						// This indicates the field is managed by the system
-						if strings.Contains(authorityLower, "automation") {
-							return true
-						}
-					}
-				}
-
-				return false
-			}
-
-			// Helper function to check if a field is immutable from spec
-			isFieldImmutable := func(fieldName string, fieldDef any) bool {
-				// Check if field is system-managed (these are typically immutable)
-				if isFieldSystemManaged(fieldName, fieldDef) {
-					return true
-				}
-
-				// Check spec for lifecycle: immutable
-				fieldDefMap, ok := fieldDef.(map[string]any)
-				if !ok {
-					return false
-				}
-
-				// Check checklist.origin_lifecycle or checklist.lifecycle for "immutable" or "read-only"
-				if checklist, ok := fieldDefMap["checklist"].(map[string]any); ok {
-					var lifecycle string
-					if l, ok := checklist[objects.FieldKeyOriginLifecycle].(string); ok {
-						lifecycle = l
-					} else if l, ok := checklist["lifecycle"].(string); ok {
-						lifecycle = l
-					}
-					if lifecycle != "" {
-						lifecycleLower := strings.ToLower(lifecycle)
-						if strings.Contains(lifecycleLower, "immutable") || strings.Contains(lifecycleLower, "read-only") || strings.Contains(lifecycleLower, "append") {
-							return true
-						}
-					}
-				}
-
-				return false
-			}
-
-			for fieldName, fieldDef := range fields {
-				// Skip ID field - it's always immutable and shouldn't be updated in this test
-				if fieldName == "id" {
-					continue
-				}
-				if isFieldImmutable(fieldName, fieldDef) {
-					continue // Skip immutable/system-managed fields
-				}
-
-				t.Run(fmt.Sprintf("Update field %s", fieldName), func(t *testing.T) {
-					// Generate test values based on field type and constraints
-					// Try multiple values to test boundary conditions
-					//
-					// status is declared as a plain string in the specs, so the spec-driven generator
-					// offers it arbitrary strings like "test". Its legal values live in the lifecycle
-					// plane, which the field definition cannot see, so every kind failed here with
-					// `status "test" not found in lifecycle`. Drawing the candidates from the lifecycle
-					// exercises the field instead of tripping vocabulary validation -- whose error text
-					// the rejection check below does not recognize, so it failed hard rather than
-					// treating it as an expected strict-field rejection.
-					var testValues []any
-					if fieldName == objects.FieldKeyStatus {
-						for _, status := range getValidStatusesForKind(kind) {
-							testValues = append(testValues, status)
-						}
-					} else {
-						testValues = generateTestValuesWithBoundaries(fieldName, fields[fieldName])
-					}
-					if len(testValues) == 0 {
-						t.Skipf("Cannot generate test values for field %s", fieldName)
-						return
-					}
-
-					// Try each test value until one succeeds
-					var lastErr error
-					var succeeded bool
-					for i, testValue := range testValues {
-						updates := map[string]any{
-							fieldName: testValue,
-						}
-
-						err := storage.Update(ctx, secCtx, testID, updates)
-						if err == nil {
-							// Success! Use this value for verification
-							succeeded = true
-							_ = succeeded // Ensure variable is marked as used (checked at line 408)
-							// Verify update
-							updated, err := storage.Read(ctx, secCtx, testID)
-							if err != nil {
-								t.Fatalf("failed to read updated object: %v", err)
-							}
-
-							actualValue := updated[fieldName]
-							if actualValue == nil && testValue == "" {
-								actualValue = ""
-							}
-							// Normalize slice types for comparison ([]string vs []any)
-							if !reflect.DeepEqual(actualValue, testValue) {
-								// Try to normalize and compare again
-								normalizedActual := normalizeValue(actualValue)
-								normalizedExpected := normalizeValue(testValue)
-								if !reflect.DeepEqual(normalizedActual, normalizedExpected) {
-									t.Errorf("field %s not updated correctly: expected %v, got %v", fieldName, testValue, actualValue)
-								}
-							}
-							return
-						}
-
-						lastErr = err
-						// If this is not a validation or lifecycle transition error, fail immediately
-						errStr := strings.ToLower(err.Error())
-						if !strings.Contains(errStr, "validation") && !strings.Contains(errStr, "lifecycle") && !strings.Contains(errStr, "transition") && !strings.Contains(errStr, "status") {
-							t.Errorf("failed to update field %s with value %v (attempt %d/%d): %v", fieldName, testValue, i+1, len(testValues), err)
-							return
-						}
-					}
-
-					// All values failed validation - this is expected for fields with strict requirements
-					if !succeeded {
-						t.Logf("Field %s update rejected for all test values (expected for strict validation): %v", fieldName, lastErr)
-						return
-					}
-				})
-			}
-
-			// Cleanup
-			//nolint:errcheck // Test cleanup - errors are acceptable
-			_ = storage.Delete(ctx, secCtx, testID, false)
+	for fieldName, fieldDef := range spec.ResolvedFields {
+		if fieldName == "id" || isSpecFieldImmutable(fieldName, fieldDef) {
+			continue
+		}
+		fieldName, fieldDef := fieldName, fieldDef
+		t.Run(fmt.Sprintf("Update field %s", fieldName), func(t *testing.T) {
+			verifyDynamicFieldUpdate(t, storage, ctx, secCtx, kind, testID, fieldName, fieldDef)
 		})
 	}
+}
+
+func ensureDynamicUpdateTestRefs(
+	t *testing.T,
+	storage *FileObjectStorage,
+	cliCtx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	kind string,
+	fieldRegistry *objects.FieldRegistry,
+) {
+	t.Helper()
+	ensureSystemAccount := func() {
+		ensureDynamicRefObject(t, storage, cliCtx, secCtx, map[string]any{
+			objects.FieldKeyID:            "ACC-SYSTEM",
+			objects.FieldKeyKind:          objects.KindAccount,
+			objects.FieldKeyTitle:         "Test system account",
+			objects.FieldKeyUsername:      "system",
+			objects.FieldKeyStatus:        objects.ObjectStatusActive,
+			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		}, objects.ObjectStatusActive)
+	}
+	ensureGoal := func() {
+		ensureDynamicRefObject(t, storage, cliCtx, secCtx, map[string]any{
+			objects.FieldKeyID:            "GOAL-999",
+			objects.FieldKeyKind:          objects.KindGoal,
+			objects.FieldKeyTitle:         "Test Goal",
+			objects.FieldKeyDescription:   "Substantive description for test goal.",
+			objects.FieldKeyTarget:        "100",
+			objects.FieldKeyMetric:        "count",
+			objects.FieldKeyStatus:        objects.ObjectStatusActive,
+			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		}, objects.ObjectStatusActive)
+	}
+	ensureWorkstream := func(id, entry string) {
+		ensureDynamicRefObject(t, storage, cliCtx, secCtx, map[string]any{
+			objects.FieldKeyID:            id,
+			objects.FieldKeyKind:          objects.KindWorkstream,
+			objects.FieldKeyTitle:         "Test workstream " + id,
+			objects.FieldKeyDescription:   "Substantive description for test workstream.",
+			objects.FieldKeyEntryPoint:    entry,
+			objects.FieldKeyOwnerRef:      "ACC-SYSTEM",
+			objects.FieldKeyStatus:        objects.ObjectStatusActive,
+			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		}, objects.ObjectStatusActive)
+	}
+
+	switch kind {
+	case objects.KindWorkstream, "certificate":
+		ensureSystemAccount()
+	case "agent_onboarding_preparation":
+		ensureSystemAccount()
+		ensureWorkstream("WS-999", "docs/workstreams/test-agent.md")
+	case "workstream_transition":
+		ensureSystemAccount()
+		ensureWorkstream("WS-999", "docs/workstreams/test-1.md")
+		ensureWorkstream("WS-998", "docs/workstreams/test-2.md")
+	case objects.KindRequirement, "technical_spec":
+		ensureGoal()
+		ensureDynamicCriteriaAndReqRefs(t, storage, cliCtx, secCtx, kind == "technical_spec")
+	case objects.KindChangeJournalEntry:
+		ensureGoal()
+	default:
+		ensureDynamicDomainTestRefs(t, storage, cliCtx, secCtx, kind, fieldRegistry)
+	}
+}
+
+func ensureDynamicCriteriaAndReqRefs(
+	t *testing.T,
+	storage *FileObjectStorage,
+	cliCtx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	includeRequirement bool,
+) {
+	t.Helper()
+	critStatus := getInitialStatus(objects.KindCriteria)
+	ensureDynamicRefObject(t, storage, cliCtx, secCtx, map[string]any{
+		objects.FieldKeyID:            "CRIT-999",
+		objects.FieldKeyKind:          objects.KindCriteria,
+		objects.FieldKeyTitle:         "Test Criteria",
+		objects.FieldKeyDescription:   "Substantive description for test criteria.",
+		objects.FieldKeyCategory:      "functional",
+		objects.FieldKeyStatus:        critStatus,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}, DistinctLeaveStatusForTest(objects.KindCriteria, critStatus))
+	if includeRequirement {
+		reqStatus := getInitialStatus(objects.KindRequirement)
+		ensureDynamicRefObject(t, storage, cliCtx, secCtx, map[string]any{
+			objects.FieldKeyID:            "REQ-999",
+			objects.FieldKeyKind:          objects.KindRequirement,
+			objects.FieldKeyTitle:         "Test Requirement",
+			objects.FieldKeyStatus:        reqStatus,
+			objects.FieldKeyPriority:      "p2",
+			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+			objects.FieldKeyGoalRefs:      []string{"GOAL-999"},
+			objects.FieldKeyCriteriaRefs:  []string{"CRIT-999"},
+		}, DistinctLeaveStatusForTest(objects.KindRequirement, reqStatus))
+	}
+}
+
+func ensureDynamicDomainTestRefs(
+	t *testing.T,
+	storage *FileObjectStorage,
+	cliCtx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	kind string,
+	fieldRegistry *objects.FieldRegistry,
+) {
+	t.Helper()
+	switch kind {
+	case "pipeline_stage":
+		ensureDynamicCRUDRef(t, storage, cliCtx, secCtx, "pipeline", "PIP-999", fieldRegistry)
+	case "partnership":
+		ensureDynamicRefObject(t, storage, cliCtx, secCtx, map[string]any{
+			objects.FieldKeyID:                "ORG-999",
+			objects.FieldKeyKind:              "organization",
+			objects.FieldKeyTitle:             "Test organization",
+			objects.FieldKeyDescription:       "Substantive description for test organization.",
+			objects.FieldKeyOrganizationName:  "Test Organization",
+			objects.FieldKeyDomain:            "visualization",
+			objects.FieldKeySpecInterpreter:   "test_interpreter",
+			objects.FieldKeySpecContextBroker: "test_broker",
+			objects.FieldKeyStatus:            objects.ObjectStatusActive,
+			objects.FieldKeySchemaVersion:     objects.DefaultSchemaVersion,
+		}, objects.ObjectStatusActive)
+	case "assessment_rating":
+		ensureDynamicRefObject(t, storage, cliCtx, secCtx, map[string]any{
+			objects.FieldKeyID:            "PER-999",
+			objects.FieldKeyKind:          objects.KindPersona,
+			objects.FieldKeyTitle:         "Test persona",
+			objects.FieldKeyName:          "Test Persona",
+			objects.FieldKeyRole:          "Tester",
+			objects.FieldKeyStatus:        objects.ObjectStatusActive,
+			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		}, objects.ObjectStatusActive)
+	case "code_quality_metric":
+		ensureDynamicRefObject(t, storage, cliCtx, secCtx, map[string]any{
+			objects.FieldKeyID:            "POL-CODE-999",
+			objects.FieldKeyKind:          objects.KindPolicy,
+			objects.FieldKeyTitle:         "Test policy",
+			objects.FieldKeyPolicyType:    "standard",
+			objects.FieldKeyBody:          "Test policy body content",
+			objects.FieldKeyCategory:      "code_quality",
+			objects.FieldKeyStatus:        objects.ObjectStatusActive,
+			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		}, objects.ObjectStatusActive)
+	case objects.KindGlossaryTermRelation:
+		ensureDynamicCRUDRef(t, storage, cliCtx, secCtx, objects.KindVocabularyScheme, generateReferenceID(objects.KindVocabularyScheme), fieldRegistry)
+		ensureDynamicCRUDRef(t, storage, cliCtx, secCtx, objects.KindGlossaryTerm, generateReferenceID(objects.KindGlossaryTerm), fieldRegistry)
+	case objects.KindPersona:
+		ensureDynamicRefObject(t, storage, cliCtx, secCtx, map[string]any{
+			objects.FieldKeyID:            "ASK-999",
+			objects.FieldKeyKind:          objects.KindAgentSkill,
+			objects.FieldKeyTitle:         "Test Agent Skill",
+			objects.FieldKeyDescription:   "Substantive description for test agent skill.",
+			objects.FieldKeyStatus:        objects.ObjectStatusImplemented,
+			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		}, objects.ObjectStatusImplemented)
+	}
+}
+
+func ensureDynamicRefObject(
+	t *testing.T,
+	storage *FileObjectStorage,
+	cliCtx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	obj map[string]any,
+	leaveStatus string,
+) {
+	t.Helper()
+	EnsureCASVisibleRef(t, storage, cliCtx, secCtx, obj, leaveStatus)
+}
+
+func ensureDynamicCRUDRef(
+	t *testing.T,
+	storage *FileObjectStorage,
+	cliCtx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	refKind, refID string,
+	fieldRegistry *objects.FieldRegistry,
+) {
+	t.Helper()
+	refFields, err := fieldRegistry.GetFieldsForKind(refKind)
+	if err != nil {
+		t.Fatalf("failed to load %s fields for reference %s: %v", refKind, refID, err)
+	}
+	refObj := createTestObjectForCRUD(refKind, refID, refFields, 0)
+	if refObj[objects.FieldKeyDescription] == nil || refObj[objects.FieldKeyDescription] == emptyValue {
+		refObj[objects.FieldKeyDescription] = "Substantive description for test " + refKind + "."
+	}
+	leave := DistinctLeaveStatusForTest(refKind, objects.GetString(refObj, objects.FieldKeyStatus))
+	EnsureCASVisibleRef(t, storage, cliCtx, secCtx, refObj, leave)
+}
+
+func isSpecFieldSystemManaged(_ string, fieldDef any) bool {
+	fieldDefMap, ok := fieldDef.(map[string]any)
+	if !ok {
+		return false
+	}
+	if checklist, ok := fieldDefMap["checklist"].(map[string]any); ok {
+		if authority, ok := checklist[objects.FieldKeyAuthority].(string); ok {
+			if strings.Contains(strings.ToLower(authority), "automation") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isSpecFieldImmutable(fieldName string, fieldDef any) bool {
+	if isSpecFieldSystemManaged(fieldName, fieldDef) {
+		return true
+	}
+	fieldDefMap, ok := fieldDef.(map[string]any)
+	if !ok {
+		return false
+	}
+	checklist, ok := fieldDefMap["checklist"].(map[string]any)
+	if !ok {
+		return false
+	}
+	lifecycle := ""
+	if l, ok := checklist[objects.FieldKeyOriginLifecycle].(string); ok {
+		lifecycle = l
+	} else if l, ok := checklist["lifecycle"].(string); ok {
+		lifecycle = l
+	}
+	if lifecycle == "" {
+		return false
+	}
+	lifecycleLower := strings.ToLower(lifecycle)
+	return strings.Contains(lifecycleLower, "immutable") ||
+		strings.Contains(lifecycleLower, "read-only") ||
+		strings.Contains(lifecycleLower, "append")
+}
+
+func verifyDynamicFieldUpdate(
+	t *testing.T,
+	storage *FileObjectStorage,
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	kind, testID, fieldName string,
+	fieldDef any,
+) {
+	var testValues []any
+	if fieldName == objects.FieldKeyStatus {
+		for _, status := range getValidStatusesForKind(kind) {
+			testValues = append(testValues, status)
+		}
+	} else {
+		testValues = generateTestValuesWithBoundaries(fieldName, fieldDef)
+	}
+	if len(testValues) == 0 {
+		t.Skipf("Cannot generate test values for field %s", fieldName)
+		return
+	}
+
+	var lastErr error
+	for i, testValue := range testValues {
+		err := storage.Update(ctx, secCtx, testID, map[string]any{fieldName: testValue})
+		if err == nil {
+			updated, readErr := storage.Read(ctx, secCtx, testID)
+			if readErr != nil {
+				t.Fatalf("failed to read updated object: %v", readErr)
+			}
+			actualValue := updated[fieldName]
+			if actualValue == nil && testValue == "" {
+				actualValue = ""
+			}
+			if !reflect.DeepEqual(actualValue, testValue) {
+				if !reflect.DeepEqual(normalizeValue(actualValue), normalizeValue(testValue)) {
+					t.Errorf("field %s not updated correctly: expected %v, got %v", fieldName, testValue, actualValue)
+				}
+			}
+			return
+		}
+		lastErr = err
+		errStr := strings.ToLower(err.Error())
+		if !strings.Contains(errStr, "validation") && !strings.Contains(errStr, "lifecycle") && !strings.Contains(errStr, "transition") && !strings.Contains(errStr, "status") {
+			t.Errorf("failed to update field %s with value %v (attempt %d/%d): %v", fieldName, testValue, i+1, len(testValues), err)
+			return
+		}
+	}
+	t.Logf("Field %s update rejected for all test values (expected for strict validation): %v", fieldName, lastErr)
 }
 
 // TestUpdateID tests that ID updates are handled correctly (including file moves and cache invalidation)

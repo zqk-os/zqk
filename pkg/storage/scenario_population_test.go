@@ -36,7 +36,7 @@ func TestPopulateScenarioWithAllKinds(t *testing.T) {
 
 	// Check if scenario directory exists
 	if _, err := fileutil.Stat(scenarioDir); err != nil {
-		t.Skipf("Test scenario directory does not exist: %s (run TestContentAddressableStorage_ComprehensiveOperations first)", scenarioDir)
+		t.Fatalf("Test scenario directory does not exist at %s (run TestContentAddressableStorage_ComprehensiveOperations first): %v", scenarioDir, err)
 	}
 
 	// Check if test binary exists
