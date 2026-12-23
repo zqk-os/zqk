@@ -1,0 +1,29 @@
+$schema: "../_schemas/command_spec.schema.json"
+
+name: "aggregate"
+short: "Merge category results into .zqk/pre-commit/results.json"
+description: |
+  Reads category files in .zqk/pre-commit/*.json (excluding results.json), sets block if any blocking category has !ok,
+  writes .zqk/pre-commit/results.json. Run after background check jobs or scripts.
+
+flags:
+  - name: "project-root"
+    type: "string"
+    default: ""
+    description: "Project root (default: resolve from cwd)"
+
+help:
+  examples:
+    - comment: "Merge category results into single file"
+      command: "%s pre-commit aggregate"
+    - comment: "Specify project root"
+      command: "%s pre-commit aggregate --project-root /path/to/repo"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true

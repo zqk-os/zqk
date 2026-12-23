@@ -19,7 +19,7 @@ import (
 
 // NewBridgeIngestCmd creates zqk feed bridge-ingest.
 func NewBridgeIngestCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewBridgeIngestCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewFeedBridgeIngestCommandBuilder()
 	cmd.RunE = runFeedBridgeIngest
 	return cmd
 }

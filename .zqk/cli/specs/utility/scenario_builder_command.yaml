@@ -1,0 +1,6 @@
+$schema: "../_schemas/command_spec.schema.json"
+
+name: "scenario-builder [flags]"
+short: "Build and validate end-to-end scenario test bundles"
+
+common_flags: false
