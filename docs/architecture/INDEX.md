@@ -119,10 +119,17 @@ Documents governing multi-agent coordination, bounded domain packages, and exten
 - **[ADR: Daemonless Agent Feed Follow Streaming and Direct File Watch](./ADR_FEED_TAIL_FOLLOW_DAEMONLESS_WATCH.md)**: File-backed `pkg/agentfeed.FollowEvents` streaming with `fsnotify` + fallback tick, `zqk feed tail --follow -f jsonl` with default ack suppression, and `zqk feed watch --no-daemon` (GitHub #3168).
 - **[ADR: Package README Catalog Drift Detection](./ADR_PACKAGE_README_CATALOG_DRIFT_DETECTION.md)**: Docs-suite `doc/package_readme_catalog_drift`, deterministic `pkg/packagereadme` regeneration, and `zqk system sync-package-readme-index`.
 - **[ADR: Brownfield Onboard-Repo Fail-Closed Guards](./ADR_BROWNFIELD_ONBOARD_REPO_FAIL_CLOSED.md)**: Starterless `onboard-repo` with credential clobber refusal, symlink README refusal, and mutation-free `--dry-run`.
+
+---
+
+## 5b. Code Generation, Spec Purity & Enum Consolidation
+Documents governing SpecBuilder code generation, CLI command builder spec purity, domain enum consolidation, and anti-idleness continuation contracts.
+
 - **[SpecBuilder CodeGen & Enum Consolidation](./SPECBUILDER_CODEGEN_CONSOLIDATION.md)**: SpecBuilder code generation, AST pruning, and domain enum aggregation.
 - **[ADR: Enum Domain Consolidation Wave 1 (`F-ARCH-005`)](./ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE1.md)**: Concrete enum ownership in `domain_kernel`/`domain_platform`, downward compatibility alias flip, zero-caller micro-package pruning (139 -> 130), and Three-Fold Proof AST guardrails.
 - **[ADR: Enum Domain Consolidation Wave 2A (`F-ARCH-005`)](./ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE2A.md)**: Migrates all 10 direct callers and `enum_codegen.go` to `domain_kernel`/`domain_platform`, retires all 7 `shared_*` compatibility shims (`130 -> 123`, 16 pruned total), and locks a repo-wide AST retired-import guard.
 - **[Command Builder Spec Purity — Wave 1 ADR (`F-ARCH-004`)](./ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE1.md)**: Relocates hand-written `rules generate` execution logic out of `pkg/cli/bldr_cli_cmd_v1` into `pkg/agentrules`, enforces an AST spec-purity ratchet (`builder_purity_test.go`), and scopes Wave 2 `scheduler_builders.go` decomposition and builder partitioning.
+- **[Command Builder Spec Purity — Wave 2 ADR (`F-ARCH-004`)](./ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE2.md)**: Decomposes the 756-line `scheduler_builders.go` monolith and 28-line `scheduler_test_failures_aliases.go` shim into 43 newly generated spec-driven builders (`707 -> 750` generated, `208 -> 206` non-generated, `-784` hand-written lines), removes the monolith AST exemption, and ratchets `builder_purity_test.go` to `<= 206` with fail-closed negative boundary coverage.
 - **[Synthetic Constant Eradication Governance](./SYNTHETIC_CONSTANT_ERADICATION_GOVERNANCE.md)**: Elimination of stringly-typed magic constants in favor of canonical spec-derived constants.
 - **[Vendor-Agnostic Anti-Idle Continuation Hook Architecture](./VENDOR_AGNOSTIC_ANTI_IDLE_CONTINUATION_HOOK.md)**: Standardized lifecycle continuation hook adapters, non-interrupting steering feeds, and fail-closed anti-idleness in autonomous CAP loops.
 - **[ADR-0149: Federated Knowledge Exchange Dialect & Ontological Mapping v0.4.2](./ADR_FEDERATED_KNOWLEDGE_EXCHANGE_DIALECT_V042.md)**: Cross-cluster dialect schemas, bidirectional field mappings, and cyclic translation defense.

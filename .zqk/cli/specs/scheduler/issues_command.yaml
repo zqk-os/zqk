@@ -1,4 +1,22 @@
-$schema: ../_schemas/command_spec.schema.json
-name: issues
-short: issues command
-description: issues command
+$schema: "../schemas/command_spec.schema.json"
+
+name: "issues"
+short: "Show current scheduler issues from .zqk/scheduler/issues.json"
+description: |
+  Display active scheduler issues recorded in .zqk/scheduler/issues.json.
+
+help:
+  examples:
+    - comment: "Show current scheduler issues"
+      command: "%s scheduler issues"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+run_e: "runIssues"
+async: true
+common_flags: true
