@@ -5,7 +5,7 @@ package mcp_built_in_tool
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_mcp_built_in_toolsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_mcp_built_in_tools"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_mcp_built_in_toolsenum.Status
+type Status = domain_infraenum.MCPBuiltInToolStatus
 
 const (
-	StatusActive      Status = shared_mcp_built_in_toolsenum.StatusActive
-	StatusArchived    Status = shared_mcp_built_in_toolsenum.StatusArchived
-	StatusConceptual  Status = shared_mcp_built_in_toolsenum.StatusConceptual
-	StatusDeprecated  Status = shared_mcp_built_in_toolsenum.StatusDeprecated
-	StatusDraft       Status = shared_mcp_built_in_toolsenum.StatusDraft
-	StatusOriginated  Status = shared_mcp_built_in_toolsenum.StatusOriginated
-	StatusProposed    Status = shared_mcp_built_in_toolsenum.StatusProposed
-	StatusUnderReview Status = shared_mcp_built_in_toolsenum.StatusUnderReview
+	StatusActive      Status = domain_infraenum.MCPBuiltInToolStatusActive
+	StatusArchived    Status = domain_infraenum.MCPBuiltInToolStatusArchived
+	StatusConceptual  Status = domain_infraenum.MCPBuiltInToolStatusConceptual
+	StatusDeprecated  Status = domain_infraenum.MCPBuiltInToolStatusDeprecated
+	StatusDraft       Status = domain_infraenum.MCPBuiltInToolStatusDraft
+	StatusOriginated  Status = domain_infraenum.MCPBuiltInToolStatusOriginated
+	StatusProposed    Status = domain_infraenum.MCPBuiltInToolStatusProposed
+	StatusUnderReview Status = domain_infraenum.MCPBuiltInToolStatusUnderReview
 )

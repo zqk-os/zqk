@@ -5,7 +5,7 @@ package technical_spec
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_technical_specsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_technical_specs"
+	domain_deliveryenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_delivery"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_technical_specsenum.Status
+type Status = domain_deliveryenum.TechnicalSpecStatus
 
 const (
-	StatusApproved    Status = shared_technical_specsenum.StatusApproved
-	StatusArchived    Status = shared_technical_specsenum.StatusArchived
-	StatusConceptual  Status = shared_technical_specsenum.StatusConceptual
-	StatusError       Status = shared_technical_specsenum.StatusError
-	StatusImplemented Status = shared_technical_specsenum.StatusImplemented
-	StatusInProgress  Status = shared_technical_specsenum.StatusInProgress
-	StatusOriginated  Status = shared_technical_specsenum.StatusOriginated
-	StatusProposed    Status = shared_technical_specsenum.StatusProposed
+	StatusApproved    Status = domain_deliveryenum.TechnicalSpecStatusApproved
+	StatusArchived    Status = domain_deliveryenum.TechnicalSpecStatusArchived
+	StatusConceptual  Status = domain_deliveryenum.TechnicalSpecStatusConceptual
+	StatusError       Status = domain_deliveryenum.TechnicalSpecStatusError
+	StatusImplemented Status = domain_deliveryenum.TechnicalSpecStatusImplemented
+	StatusInProgress  Status = domain_deliveryenum.TechnicalSpecStatusInProgress
+	StatusOriginated  Status = domain_deliveryenum.TechnicalSpecStatusOriginated
+	StatusProposed    Status = domain_deliveryenum.TechnicalSpecStatusProposed
 )

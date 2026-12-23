@@ -5,7 +5,7 @@ package resolver
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_resolversenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_resolvers"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_resolversenum.Status
+type Status = domain_infraenum.ResolverStatus
 
 const (
-	StatusApproved    Status = shared_resolversenum.StatusApproved
-	StatusArchived    Status = shared_resolversenum.StatusArchived
-	StatusConceptual  Status = shared_resolversenum.StatusConceptual
-	StatusError       Status = shared_resolversenum.StatusError
-	StatusImplemented Status = shared_resolversenum.StatusImplemented
-	StatusInProgress  Status = shared_resolversenum.StatusInProgress
-	StatusOriginated  Status = shared_resolversenum.StatusOriginated
-	StatusProposed    Status = shared_resolversenum.StatusProposed
+	StatusApproved    Status = domain_infraenum.ResolverStatusApproved
+	StatusArchived    Status = domain_infraenum.ResolverStatusArchived
+	StatusConceptual  Status = domain_infraenum.ResolverStatusConceptual
+	StatusError       Status = domain_infraenum.ResolverStatusError
+	StatusImplemented Status = domain_infraenum.ResolverStatusImplemented
+	StatusInProgress  Status = domain_infraenum.ResolverStatusInProgress
+	StatusOriginated  Status = domain_infraenum.ResolverStatusOriginated
+	StatusProposed    Status = domain_infraenum.ResolverStatusProposed
 )

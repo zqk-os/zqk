@@ -5,7 +5,7 @@ package namespace_registry
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_namespace_registriesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_namespace_registries"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,12 +34,12 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_namespace_registriesenum.Status
+type Status = domain_infraenum.NamespaceRegistryStatus
 
 const (
-	StatusActive     Status = shared_namespace_registriesenum.StatusActive
-	StatusArchived   Status = shared_namespace_registriesenum.StatusArchived
-	StatusConceptual Status = shared_namespace_registriesenum.StatusConceptual
-	StatusDeprecated Status = shared_namespace_registriesenum.StatusDeprecated
-	StatusOriginated Status = shared_namespace_registriesenum.StatusOriginated
+	StatusActive     Status = domain_infraenum.NamespaceRegistryStatusActive
+	StatusArchived   Status = domain_infraenum.NamespaceRegistryStatusArchived
+	StatusConceptual Status = domain_infraenum.NamespaceRegistryStatusConceptual
+	StatusDeprecated Status = domain_infraenum.NamespaceRegistryStatusDeprecated
+	StatusOriginated Status = domain_infraenum.NamespaceRegistryStatusOriginated
 )

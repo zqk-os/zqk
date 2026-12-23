@@ -5,7 +5,7 @@ package mcp_spec
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_mcp_specsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_mcp_specs"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,14 +34,14 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_mcp_specsenum.Status
+type Status = domain_infraenum.MCPSpecStatus
 
 const (
-	StatusActive     Status = shared_mcp_specsenum.StatusActive
-	StatusArchived   Status = shared_mcp_specsenum.StatusArchived
-	StatusConceptual Status = shared_mcp_specsenum.StatusConceptual
-	StatusDeprecated Status = shared_mcp_specsenum.StatusDeprecated
-	StatusDraft      Status = shared_mcp_specsenum.StatusDraft
-	StatusError      Status = shared_mcp_specsenum.StatusError
-	StatusOriginated Status = shared_mcp_specsenum.StatusOriginated
+	StatusActive     Status = domain_infraenum.MCPSpecStatusActive
+	StatusArchived   Status = domain_infraenum.MCPSpecStatusArchived
+	StatusConceptual Status = domain_infraenum.MCPSpecStatusConceptual
+	StatusDeprecated Status = domain_infraenum.MCPSpecStatusDeprecated
+	StatusDraft      Status = domain_infraenum.MCPSpecStatusDraft
+	StatusError      Status = domain_infraenum.MCPSpecStatusError
+	StatusOriginated Status = domain_infraenum.MCPSpecStatusOriginated
 )

@@ -6,7 +6,7 @@ package code_quality_metric
 import (
 	base_metricenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_metric"
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_metricsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_metrics"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type MeasurementPeriod string
@@ -63,16 +63,16 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_metricsenum.Status
+type Status = domain_infraenum.MetricStatus
 
 const (
-	StatusAnalyzed   Status = shared_metricsenum.StatusAnalyzed
-	StatusArchived   Status = shared_metricsenum.StatusArchived
-	StatusCollected  Status = shared_metricsenum.StatusCollected
-	StatusConceptual Status = shared_metricsenum.StatusConceptual
-	StatusError      Status = shared_metricsenum.StatusError
-	StatusOriginated Status = shared_metricsenum.StatusOriginated
-	StatusReported   Status = shared_metricsenum.StatusReported
+	StatusAnalyzed   Status = domain_infraenum.MetricStatusAnalyzed
+	StatusArchived   Status = domain_infraenum.MetricStatusArchived
+	StatusCollected  Status = domain_infraenum.MetricStatusCollected
+	StatusConceptual Status = domain_infraenum.MetricStatusConceptual
+	StatusError      Status = domain_infraenum.MetricStatusError
+	StatusOriginated Status = domain_infraenum.MetricStatusOriginated
+	StatusReported   Status = domain_infraenum.MetricStatusReported
 )
 
 type Tier string

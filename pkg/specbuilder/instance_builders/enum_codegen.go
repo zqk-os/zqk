@@ -65,10 +65,15 @@ func consolidatedSharedStatusOwner(outputDir, pkgSegment string) (domainEnumOwne
 	if EnumImportBase(outputDir) != enumModuleBasePath {
 		return domainEnumOwner{}, false
 	}
+	if owner, ok := consolidatedInfraSharedStatusOwner(pkgSegment); ok {
+		return owner, true
+	}
 	kernelPkg := enumModuleBasePath + "/domain_kernel"
 	platformPkg := enumModuleBasePath + "/domain_platform"
 	agentPkg := enumModuleBasePath + "/domain_agent"
 	governancePkg := enumModuleBasePath + "/domain_governance"
+	orgPkg := enumModuleBasePath + "/domain_org"
+	deliveryPkg := enumModuleBasePath + "/domain_delivery"
 	owners := map[string]domainEnumOwner{
 		"shared_accounts":                      {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "AccountStatus", ConstPrefix: "AccountStatus"},
 		"shared_qa_success":                    {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "QASuccessStatus", ConstPrefix: "QASuccessStatus"},
@@ -99,6 +104,61 @@ func consolidatedSharedStatusOwner(outputDir, pkgSegment string) (domainEnumOwne
 		"shared_questions":                     {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "QuestionStatus", ConstPrefix: "QuestionStatus"},
 		"shared_test_command_rules":            {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "TestCommandRuleStatus", ConstPrefix: "TestCommandRuleStatus"},
 		"shared_vocabulary_schemes":            {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "VocabularySchemeStatus", ConstPrefix: "VocabularySchemeStatus"},
+		"shared_corporate_initiatives":         {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "CorporateInitiativeStatus", ConstPrefix: "CorporateInitiativeStatus"},
+		"shared_departments":                   {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "DepartmentStatus", ConstPrefix: "DepartmentStatus"},
+		"shared_divisions":                     {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "DivisionStatus", ConstPrefix: "DivisionStatus"},
+		"shared_domain_registries":             {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "DomainRegistryStatus", ConstPrefix: "DomainRegistryStatus"},
+		"shared_important_dates":               {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "ImportantDateStatus", ConstPrefix: "ImportantDateStatus"},
+		"shared_organizational_changes":        {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "OrganizationalChangeStatus", ConstPrefix: "OrganizationalChangeStatus"},
+		"shared_organizations":                 {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "OrganizationStatus", ConstPrefix: "OrganizationStatus"},
+		"shared_partnerships":                  {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "PartnershipStatus", ConstPrefix: "PartnershipStatus"},
+		"shared_stakeholder_profiles":          {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "StakeholderProfileStatus", ConstPrefix: "StakeholderProfileStatus"},
+		"shared_workstream_transitions":        {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "WorkstreamTransitionStatus", ConstPrefix: "WorkstreamTransitionStatus"},
+		"shared_code_references":               {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "CodeReferenceStatus", ConstPrefix: "CodeReferenceStatus"},
+		"shared_components":                    {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "ComponentStatus", ConstPrefix: "ComponentStatus"},
+		"shared_import_trackings":              {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "ImportTrackingStatus", ConstPrefix: "ImportTrackingStatus"},
+		"shared_pipeline_definitions":          {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "PipelineDefinitionStatus", ConstPrefix: "PipelineDefinitionStatus"},
+		"shared_pipeline_executions":           {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "PipelineExecutionStatus", ConstPrefix: "PipelineExecutionStatus"},
+		"shared_pipelines":                     {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "PipelineStatus", ConstPrefix: "PipelineStatus"},
+		"shared_releases":                      {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "ReleaseStatus", ConstPrefix: "ReleaseStatus"},
+		"shared_rollback_reports":              {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "RollbackReportStatus", ConstPrefix: "RollbackReportStatus"},
+		"shared_scenarios":                     {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "ScenarioStatus", ConstPrefix: "ScenarioStatus"},
+		"shared_technical_debts":               {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "TechnicalDebtStatus", ConstPrefix: "TechnicalDebtStatus"},
+		"shared_technical_specs":               {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "TechnicalSpecStatus", ConstPrefix: "TechnicalSpecStatus"},
+		"shared_workflows":                     {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "WorkflowStatus", ConstPrefix: "WorkflowStatus"},
+	}
+	owner, ok := owners[pkgSegment]
+	return owner, ok
+}
+
+func consolidatedInfraSharedStatusOwner(pkgSegment string) (domainEnumOwner, bool) {
+	infraPkg := enumModuleBasePath + "/domain_infra"
+	owners := map[string]domainEnumOwner{
+		"shared__internal_tde_envelopes":    {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "TDEEnvelopeStatus", ConstPrefix: "TDEEnvelopeStatus"},
+		"shared_audit_event_aggregations":   {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "AuditEventAggregationStatus", ConstPrefix: "AuditEventAggregationStatus"},
+		"shared_auth_strategies":            {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "AuthStrategyStatus", ConstPrefix: "AuthStrategyStatus"},
+		"shared_bucketing_strategies":       {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "BucketingStrategyStatus", ConstPrefix: "BucketingStrategyStatus"},
+		"shared_certificates":               {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "CertificateStatus", ConstPrefix: "CertificateStatus"},
+		"shared_change_journal_entries":     {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "ChangeJournalEntryStatus", ConstPrefix: "ChangeJournalEntryStatus"},
+		"shared_context_refresh_schedules":  {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "ContextRefreshScheduleStatus", ConstPrefix: "ContextRefreshScheduleStatus"},
+		"shared_displays":                   {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "DisplayStatus", ConstPrefix: "DisplayStatus"},
+		"shared_extensible_objects":         {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "ExtensibleObjectStatus", ConstPrefix: "ExtensibleObjectStatus"},
+		"shared_integrity_manifests":        {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "IntegrityManifestStatus", ConstPrefix: "IntegrityManifestStatus"},
+		"shared_keystore_entries":           {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "KeystoreEntryStatus", ConstPrefix: "KeystoreEntryStatus"},
+		"shared_kind_synonyms":              {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "KindSynonymStatus", ConstPrefix: "KindSynonymStatus"},
+		"shared_mcp_built_in_tools":         {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "MCPBuiltInToolStatus", ConstPrefix: "MCPBuiltInToolStatus"},
+		"shared_mcp_specs":                  {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "MCPSpecStatus", ConstPrefix: "MCPSpecStatus"},
+		"shared_metadata_packages":          {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "MetadataPackageStatus", ConstPrefix: "MetadataPackageStatus"},
+		"shared_metrics":                    {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "MetricStatus", ConstPrefix: "MetricStatus"},
+		"shared_namespace_registries":       {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "NamespaceRegistryStatus", ConstPrefix: "NamespaceRegistryStatus"},
+		"shared_namespaces":                 {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "NamespaceStatus", ConstPrefix: "NamespaceStatus"},
+		"shared_object_specs":               {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "ObjectSpecStatus", ConstPrefix: "ObjectSpecStatus"},
+		"shared_remote_kernels":             {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "RemoteKernelStatus", ConstPrefix: "RemoteKernelStatus"},
+		"shared_resolvers":                  {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "ResolverStatus", ConstPrefix: "ResolverStatus"},
+		"shared_risk_blockers":              {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "RiskBlockerStatus", ConstPrefix: "RiskBlockerStatus"},
+		"shared_scheduler_handler_bindings": {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "SchedulerHandlerBindingStatus", ConstPrefix: "SchedulerHandlerBindingStatus"},
+		"shared_templates":                  {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "TemplateStatus", ConstPrefix: "TemplateStatus"},
+		"shared_watchdog_registrations":     {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "WatchdogRegistrationStatus", ConstPrefix: "WatchdogRegistrationStatus"},
 	}
 	owner, ok := owners[pkgSegment]
 	return owner, ok

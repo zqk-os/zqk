@@ -5,7 +5,7 @@ package metadata_package
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_metadata_packagesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_metadata_packages"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type Plane = base_objectenum.Plane
@@ -42,15 +42,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_metadata_packagesenum.Status
+type Status = domain_infraenum.MetadataPackageStatus
 
 const (
-	StatusApproved    Status = shared_metadata_packagesenum.StatusApproved
-	StatusArchived    Status = shared_metadata_packagesenum.StatusArchived
-	StatusConceptual  Status = shared_metadata_packagesenum.StatusConceptual
-	StatusError       Status = shared_metadata_packagesenum.StatusError
-	StatusImplemented Status = shared_metadata_packagesenum.StatusImplemented
-	StatusInProgress  Status = shared_metadata_packagesenum.StatusInProgress
-	StatusOriginated  Status = shared_metadata_packagesenum.StatusOriginated
-	StatusProposed    Status = shared_metadata_packagesenum.StatusProposed
+	StatusApproved    Status = domain_infraenum.MetadataPackageStatusApproved
+	StatusArchived    Status = domain_infraenum.MetadataPackageStatusArchived
+	StatusConceptual  Status = domain_infraenum.MetadataPackageStatusConceptual
+	StatusError       Status = domain_infraenum.MetadataPackageStatusError
+	StatusImplemented Status = domain_infraenum.MetadataPackageStatusImplemented
+	StatusInProgress  Status = domain_infraenum.MetadataPackageStatusInProgress
+	StatusOriginated  Status = domain_infraenum.MetadataPackageStatusOriginated
+	StatusProposed    Status = domain_infraenum.MetadataPackageStatusProposed
 )

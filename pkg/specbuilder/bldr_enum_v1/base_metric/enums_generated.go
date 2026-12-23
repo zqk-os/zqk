@@ -5,7 +5,7 @@ package base_metric
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_metricsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_metrics"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type MetricType string
@@ -44,15 +44,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_metricsenum.Status
+type Status = domain_infraenum.MetricStatus
 
 const (
-	StatusApproved    Status = shared_metricsenum.StatusApproved
-	StatusArchived    Status = shared_metricsenum.StatusArchived
-	StatusConceptual  Status = shared_metricsenum.StatusConceptual
-	StatusError       Status = shared_metricsenum.StatusError
-	StatusImplemented Status = shared_metricsenum.StatusImplemented
-	StatusInProgress  Status = shared_metricsenum.StatusInProgress
-	StatusOriginated  Status = shared_metricsenum.StatusOriginated
-	StatusProposed    Status = shared_metricsenum.StatusProposed
+	StatusApproved    Status = domain_infraenum.MetricStatusApproved
+	StatusArchived    Status = domain_infraenum.MetricStatusArchived
+	StatusConceptual  Status = domain_infraenum.MetricStatusConceptual
+	StatusError       Status = domain_infraenum.MetricStatusError
+	StatusImplemented Status = domain_infraenum.MetricStatusImplemented
+	StatusInProgress  Status = domain_infraenum.MetricStatusInProgress
+	StatusOriginated  Status = domain_infraenum.MetricStatusOriginated
+	StatusProposed    Status = domain_infraenum.MetricStatusProposed
 )

@@ -5,7 +5,7 @@ package watchdog_registration
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_watchdog_registrationsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_watchdog_registrations"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_watchdog_registrationsenum.Status
+type Status = domain_infraenum.WatchdogRegistrationStatus
 
 const (
-	StatusApproved    Status = shared_watchdog_registrationsenum.StatusApproved
-	StatusArchived    Status = shared_watchdog_registrationsenum.StatusArchived
-	StatusConceptual  Status = shared_watchdog_registrationsenum.StatusConceptual
-	StatusError       Status = shared_watchdog_registrationsenum.StatusError
-	StatusImplemented Status = shared_watchdog_registrationsenum.StatusImplemented
-	StatusInProgress  Status = shared_watchdog_registrationsenum.StatusInProgress
-	StatusOriginated  Status = shared_watchdog_registrationsenum.StatusOriginated
-	StatusProposed    Status = shared_watchdog_registrationsenum.StatusProposed
+	StatusApproved    Status = domain_infraenum.WatchdogRegistrationStatusApproved
+	StatusArchived    Status = domain_infraenum.WatchdogRegistrationStatusArchived
+	StatusConceptual  Status = domain_infraenum.WatchdogRegistrationStatusConceptual
+	StatusError       Status = domain_infraenum.WatchdogRegistrationStatusError
+	StatusImplemented Status = domain_infraenum.WatchdogRegistrationStatusImplemented
+	StatusInProgress  Status = domain_infraenum.WatchdogRegistrationStatusInProgress
+	StatusOriginated  Status = domain_infraenum.WatchdogRegistrationStatusOriginated
+	StatusProposed    Status = domain_infraenum.WatchdogRegistrationStatusProposed
 )

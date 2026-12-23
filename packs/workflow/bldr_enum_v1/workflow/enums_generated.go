@@ -5,7 +5,7 @@ package workflow
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_workflowsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_workflows"
+	domain_deliveryenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_delivery"
 )
 
 type Category string
@@ -50,14 +50,14 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_workflowsenum.Status
+type Status = domain_deliveryenum.WorkflowStatus
 
 const (
-	StatusActive     Status = shared_workflowsenum.StatusActive
-	StatusArchived   Status = shared_workflowsenum.StatusArchived
-	StatusConceptual Status = shared_workflowsenum.StatusConceptual
-	StatusDeprecated Status = shared_workflowsenum.StatusDeprecated
-	StatusDraft      Status = shared_workflowsenum.StatusDraft
-	StatusError      Status = shared_workflowsenum.StatusError
-	StatusOriginated Status = shared_workflowsenum.StatusOriginated
+	StatusActive     Status = domain_deliveryenum.WorkflowStatusActive
+	StatusArchived   Status = domain_deliveryenum.WorkflowStatusArchived
+	StatusConceptual Status = domain_deliveryenum.WorkflowStatusConceptual
+	StatusDeprecated Status = domain_deliveryenum.WorkflowStatusDeprecated
+	StatusDraft      Status = domain_deliveryenum.WorkflowStatusDraft
+	StatusError      Status = domain_deliveryenum.WorkflowStatusError
+	StatusOriginated Status = domain_deliveryenum.WorkflowStatusOriginated
 )
