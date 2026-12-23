@@ -5,7 +5,7 @@ package pipeline_execution
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_pipeline_executionsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_pipeline_executions"
+	domain_deliveryenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_delivery"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_pipeline_executionsenum.Status
+type Status = domain_deliveryenum.PipelineExecutionStatus
 
 const (
-	StatusApproved    Status = shared_pipeline_executionsenum.StatusApproved
-	StatusArchived    Status = shared_pipeline_executionsenum.StatusArchived
-	StatusConceptual  Status = shared_pipeline_executionsenum.StatusConceptual
-	StatusError       Status = shared_pipeline_executionsenum.StatusError
-	StatusImplemented Status = shared_pipeline_executionsenum.StatusImplemented
-	StatusInProgress  Status = shared_pipeline_executionsenum.StatusInProgress
-	StatusOriginated  Status = shared_pipeline_executionsenum.StatusOriginated
-	StatusProposed    Status = shared_pipeline_executionsenum.StatusProposed
+	StatusApproved    Status = domain_deliveryenum.PipelineExecutionStatusApproved
+	StatusArchived    Status = domain_deliveryenum.PipelineExecutionStatusArchived
+	StatusConceptual  Status = domain_deliveryenum.PipelineExecutionStatusConceptual
+	StatusError       Status = domain_deliveryenum.PipelineExecutionStatusError
+	StatusImplemented Status = domain_deliveryenum.PipelineExecutionStatusImplemented
+	StatusInProgress  Status = domain_deliveryenum.PipelineExecutionStatusInProgress
+	StatusOriginated  Status = domain_deliveryenum.PipelineExecutionStatusOriginated
+	StatusProposed    Status = domain_deliveryenum.PipelineExecutionStatusProposed
 )
