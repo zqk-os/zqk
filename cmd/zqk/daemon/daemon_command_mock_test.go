@@ -19,6 +19,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -57,13 +58,7 @@ func setupMockIPCServerWithHandler(t *testing.T, projectRoot string, handler fun
 	})
 
 	client := overseer.NewIPCClient(sockPath)
-	for i := 0; i < 30; i++ {
-		if client.IsRunning() {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	require.True(t, client.IsRunning(), "Mock IPC server must report running")
+	testkit.Eventually(t, 2*time.Second, 10*time.Millisecond, client.IsRunning)
 }
 
 func TestResolveProjectRootEdgeCases(t *testing.T) {

@@ -2,6 +2,7 @@ package agentclaim
 
 import (
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -30,7 +31,10 @@ func TestArmRenewClearSeatHeartbeat(t *testing.T) {
 	}
 	armedExpiry := timer.ExpiresAt
 
-	time.Sleep(5 * time.Millisecond)
+	mark := time.Now()
+	for !time.Now().After(mark) {
+		runtime.Gosched()
+	}
 	if err := RenewSeatHeartbeat(root, seat); err != nil {
 		t.Fatalf("RenewSeatHeartbeat: %v", err)
 	}

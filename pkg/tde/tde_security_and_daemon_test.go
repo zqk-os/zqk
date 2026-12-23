@@ -112,7 +112,18 @@ func TestDaemon_IdempotentStopNonPositiveIntervalAndNilGuards(t *testing.T) {
 	// Non-positive interval must not panic in time.NewTicker, and repeated Stop must be idempotent.
 	d := NewDaemon(t.TempDir(), wal, &mockMutator{applied: map[string]bool{}}, 0)
 	d.Start()
-	time.Sleep(10 * time.Millisecond)
+	startTick := time.NewTicker(time.Millisecond)
+	defer startTick.Stop()
+	startDeadline := time.NewTimer(2 * time.Second)
+	defer startDeadline.Stop()
+	for !d.started.Load() {
+		select {
+		case <-startTick.C:
+		case <-startDeadline.C:
+			d.Stop()
+			t.Fatal("timed out waiting for TDE daemon loop to start")
+		}
+	}
 	d.Stop()
 	d.Stop()
 }

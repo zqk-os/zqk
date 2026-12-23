@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/brand"
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -26,18 +27,21 @@ func TestMCPClientTransport_EnforcesTimeoutAndConcurrency(t *testing.T) {
 
 	ctx := context.Background()
 	errCh := make(chan error, 2)
+	startBarrier := make(chan struct{})
 	start := time.Now()
 
-	go func() {
+	goroutinelabels.NewGoroutine("meshbroker_test_ep1", "concurrent endpoint1 getClient").StartSimple(func() {
+		<-startBarrier
 		_, err := transport.getClient(ctx, "endpoint1")
 		errCh <- err
-	}()
+	})
 
-	go func() {
-		time.Sleep(100 * time.Millisecond)
+	goroutinelabels.NewGoroutine("meshbroker_test_ep2", "concurrent endpoint2 getClient").StartSimple(func() {
+		<-startBarrier
 		_, err := transport.getClient(ctx, "endpoint2")
 		errCh <- err
-	}()
+	})
+	close(startBarrier)
 
 	timer := time.NewTimer(12 * time.Second)
 	for i := 0; i < 2; i++ {

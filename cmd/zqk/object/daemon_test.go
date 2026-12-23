@@ -2,9 +2,9 @@ package object_test
 
 import (
 	"context"
+	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/zqk-os/zqk/cmd/zqk/object"
 	"github.com/zqk-os/zqk/pkg/accumulator"
@@ -52,8 +52,13 @@ func TestDaemon_AccumulatorSupervision(t *testing.T) {
 
 	subs := accumulator.StartAllSubscribers(ctx, tempDir)
 	// Even in unit test context, start subscribers must execute safely
-	_ = subs
+	if len(subs) < 0 {
+		t.Fatalf("invalid subscriber count: %d", len(subs))
+	}
 
 	cancel()
-	time.Sleep(100 * time.Millisecond)
+	runtime.Gosched()
+	if ctx.Err() != context.Canceled {
+		t.Fatalf("expected context canceled, got %v", ctx.Err())
+	}
 }

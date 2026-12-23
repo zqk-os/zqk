@@ -2,6 +2,7 @@ package events_test
 
 import (
 	"context"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -230,15 +231,17 @@ func TestCycle148_Router_ConcurrentPublishSubscribe(t *testing.T) {
 	insp := events.NewBitmaskInspector(events.EventTypeObjectMutated)
 
 	const workerCount = 10
+	startBarrier := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(workerCount * 2)
 
 	for i := 0; i < workerCount; i++ {
 		goroutinelabels.NewGoroutine("cycle148_test", "subscriber worker").StartSimple(func() {
 			defer wg.Done()
+			<-startBarrier
 			ch := make(chan events.Shape, 50)
 			router.Subscribe(insp, ch)
-			time.Sleep(2 * time.Millisecond)
+			runtime.Gosched()
 			router.Unsubscribe(insp, ch)
 		})
 	}
@@ -246,6 +249,7 @@ func TestCycle148_Router_ConcurrentPublishSubscribe(t *testing.T) {
 	for i := 0; i < workerCount; i++ {
 		goroutinelabels.NewGoroutine("cycle148_test", "publisher worker").StartSimple(func() {
 			defer wg.Done()
+			<-startBarrier
 			for j := 0; j < 20; j++ {
 				router.Publish(events.Shape{
 					Type:     events.EventTypeObjectMutated,
@@ -254,6 +258,7 @@ func TestCycle148_Router_ConcurrentPublishSubscribe(t *testing.T) {
 			}
 		})
 	}
+	close(startBarrier)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
