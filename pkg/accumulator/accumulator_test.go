@@ -380,7 +380,13 @@ func TestAccumulator_WALSubscription(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(func() {
+		cancel()
+		engine.WaitBackgroundWALSubscribers()
+		if closeErr := lifecycle.CloseLifecycleWAL(tmpDir); closeErr != nil {
+			t.Errorf("CloseLifecycleWAL(%s): %v", tmpDir, closeErr)
+		}
+	})
 
 	updateCh := make(chan struct{}, 10)
 	engine.StartBackgroundWALSubscriber(ctx, updateCh)
