@@ -185,7 +185,7 @@ func startFeedMTLSServer(t *testing.T, root string, ca *feedMTLSTestCA, certDir 
 	t.Helper()
 	serverCert, serverKey := ca.issueServerCertFiles(t, certDir)
 	srv := mcp.NewServer()
-	srv.SetProjectRoot(root)
+	srv.SetCliInitializationContext(&pkgctx.CliInitializationContext{ProjectRoot: root})
 	srv.SetSecurityContext(pkgctx.NewSystemSecurityContext())
 	traceBuf := &syncTraceBuffer{}
 	srv.SetTraceWriter(traceBuf)
