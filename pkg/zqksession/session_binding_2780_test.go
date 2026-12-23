@@ -47,7 +47,7 @@ func TestStartCLISessionAndTouch_PopulatesAgentAndPersona_GH2780(t *testing.T) {
 	t.Setenv("ZQK_AGENT_ID", "agent-seat-02")
 	secCtx.PersonaID = "PER-COMMUNITY-QA"
 	ctx2 := pkgctx.WithSecurityContext(context.Background(), secCtx)
-	Touch(ctx2, projectRoot, sid, "agent seat", pkgctx.SystemAccountID, store)
+	require.NoError(t, Touch(ctx2, projectRoot, sid, "agent seat", pkgctx.SystemAccountID, store))
 
 	require.Len(t, store.updates, 1)
 	assert.Equal(t, "agent-seat-02", objects.GetString(store.updates[0], objects.FieldKeyAgentID))

@@ -323,7 +323,7 @@ func TestCRUDBaseline1k(t *testing.T) {
 		t.Fatalf("testenvroot.Setup: %v", err)
 	}
 	if err := copySpecsToInternalTestRoot(tmpDir); err != nil {
-		t.Skipf("CopySpecsToTestRoot (run from repo root): %v", err)
+		t.Fatalf("copySpecsToInternalTestRoot: %v", err)
 	}
 
 	st, err := storage.NewFileObjectStorage(tmpDir)

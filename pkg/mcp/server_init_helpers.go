@@ -101,13 +101,8 @@ func extractClientInfoWithEnvFallback(initParams InitializeParams, allowEnvFallb
 		clientInfo[clientInfoPersonalAccessToken] = pat
 	}
 
-	// Extract roles and permissions
-	if roles, ok := initParams.Capabilities[objects.FieldKeyRoles].([]any); ok {
-		clientInfo[clientInfoRoles] = roles
-	}
-	if perms, ok := initParams.Capabilities[objects.FieldKeyPermissions].([]any); ok {
-		clientInfo[clientInfoPermissions] = perms
-	}
+	// Untrusted client-claimed roles and permissions are never accepted from initialize capabilities;
+	// authoritative roles/permissions are derived strictly from verified CAS accounts, credentials, or mTLS.
 
 	return clientInfo
 }
@@ -215,52 +210,27 @@ func (s *Server) recordConnectionEvent(sequenceID, clientID string, initParams I
 // handleAuthenticationFlow processes authentication and account resolution
 // Returns updated clientInfo and accountID, or an error if authentication fails
 func (s *Server) handleAuthenticationFlow(ctx context.Context, clientID string, clientInfo map[string]any, initParams InitializeParams) (map[string]any, string, error) {
+	// Discard any client-supplied roles/permissions before every authentication path.
+	delete(clientInfo, clientInfoRoles)
+	delete(clientInfo, clientInfoPermissions)
+
 	accountID, _ := clientInfo[clientInfoAccountID].(string)
 
 	// In multiClient (TCP/TLS/mTLS) mode, NEVER trust self-reported clientInfo.name, client_id,
-	// account_id, or process env without verified cryptographic credentials or loopback token proof.
+	// account_id, or process env without verified cryptographic credentials, verified mTLS client
+	// certificates, or loopback token proof.
 	if s.multiClient.Load() {
-		if isTrustedLoopbackAdapter(initParams.ClientInfo.Name, clientID) && s.verifyLoopbackAdapterToken(initParams) {
-			if accountID != emptyValue && accountID != SystemAccountID {
-				return nil, "", &JSONRPCError{
-					Code:    Unauthenticated,
-					Message: "Authentication required: loopback adapter token cannot assume arbitrary account_id without account credentials",
-				}
-			}
-			accountID = SystemAccountID
-			clientInfo[clientInfoAccountID] = accountID
-			return clientInfo, accountID, nil
-		}
-
-		hasExplicitCreds := hasCredentials(clientInfo) ||
-			(initParams.Capabilities != nil && (initParams.Capabilities[clientInfoPassword] != nil ||
-				initParams.Capabilities["secret"] != nil ||
-				initParams.Capabilities["keystore_secret"] != nil ||
-				initParams.Capabilities["api_key"] != nil))
-		if hasExplicitCreds {
-			authedInfo, resolvedAccountID, authErr := s.handleCredentialAuthentication(ctx, clientInfo, initParams)
-			if authErr != nil {
-				return nil, "", authErr
-			}
-			if accountID != emptyValue && accountID != resolvedAccountID {
-				return nil, "", &JSONRPCError{
-					Code:    Unauthenticated,
-					Message: "Authentication failed: supplied account_id does not match authenticated credential",
-				}
-			}
-			return authedInfo, resolvedAccountID, nil
-		}
-
-		return nil, "", &JSONRPCError{
-			Code:    Unauthenticated,
-			Message: "Authentication required: loopback/TCP MCP listener requires verified credentials or mTLS (CRIT-CEF-R15-MCP-LOOPBACK-AUTH-001)",
-		}
+		return s.handleMultiClientAuthenticationFlow(ctx, clientID, accountID, clientInfo, initParams)
 	}
+
+	projectRoot := s.authProjectRoot()
+	accountFromEnv := false
 
 	// Single-client stdio mode: allow process env / registry resolution when account_id not explicitly supplied
 	if accountID == emptyValue {
 		if envAccountID := strings.TrimSpace(zqkenv.MCPAccountID().Get()); envAccountID != emptyValue {
 			accountID = envAccountID
+			accountFromEnv = true
 			clientInfo[clientInfoAccountID] = accountID
 		} else {
 			accountID = s.resolveAccountIDFromRegistry(initParams.ClientInfo.Name, clientInfo)
@@ -278,6 +248,7 @@ func (s *Server) handleAuthenticationFlow(ctx context.Context, clientID string, 
 		clientInfo = enforceAgentRegistry(clientInfo, agentConfig)
 		if enforcedAccountID, ok := clientInfo[clientInfoAccountID].(string); ok && enforcedAccountID != accountID {
 			accountID = enforcedAccountID
+			accountFromEnv = false
 		}
 	}
 
@@ -294,34 +265,22 @@ func (s *Server) handleAuthenticationFlow(ctx context.Context, clientID string, 
 						if accID, exists := sessionObj[objects.FieldKeyAccountID].(string); exists && accID != "" {
 							accountID = accID
 							clientInfo[clientInfoAccountID] = accountID
+							delete(clientInfo, clientInfoRoles)
+							delete(clientInfo, clientInfoPermissions)
 
-							var projectRoot string
-							if s.initCtx != nil {
-								projectRoot = s.initCtx.ProjectRoot
-							} else {
-								projectRoot = s.GetProjectRoot()
-							}
-
-							if projectRoot != emptyValue {
-								accountObj, loadErr := s.loadAccountObject(accountID, projectRoot)
-								if loadErr == nil && accountObj != nil {
-									roles := ExtractRolesFromAccount(accountObj)
-									permissions := ExtractPermissionsFromAccount(accountObj)
-
-									if len(roles) > 0 {
-										rolesAny := make([]any, len(roles))
-										for i, r := range roles {
-											rolesAny[i] = r
-										}
-										clientInfo[clientInfoRoles] = rolesAny
+							if projectRoot != emptyValue && hasInitializedAccountCAS(projectRoot) && accountID != SystemAccountID {
+								resolvedID, roles, permissions, verifyErr := s.verifyActiveStdioCASAccount(accountID, projectRoot)
+								if verifyErr != nil {
+									return nil, "", &JSONRPCError{
+										Code:    Unauthenticated,
+										Message: fmt.Sprintf("Authentication failed: %v", verifyErr),
 									}
-									if len(permissions) > 0 {
-										permsAny := make([]any, len(permissions))
-										for i, p := range permissions {
-											permsAny[i] = p
-										}
-										clientInfo[clientInfoPermissions] = permsAny
-									}
+								}
+								accountID = resolvedID
+								clientInfo[clientInfoAccountID] = resolvedID
+								clientInfo[clientInfoRoles] = stringsToAnySlice(roles)
+								if len(permissions) > 0 {
+									clientInfo[clientInfoPermissions] = stringsToAnySlice(permissions)
 								}
 							}
 							return clientInfo, accountID, nil
@@ -332,7 +291,7 @@ func (s *Server) handleAuthenticationFlow(ctx context.Context, clientID string, 
 		}
 
 		// Check if system account (permitted only in local stdio mode)
-		if clientID != emptyValue && (strings.HasPrefix(clientID, SystemAccountID) || strings.HasPrefix(clientID, SystemAccountPrefix)) {
+		if isSystemClientID(clientID) {
 			accountID = SystemAccountID
 			clientInfo[clientInfoAccountID] = accountID
 			return clientInfo, accountID, nil
@@ -340,7 +299,7 @@ func (s *Server) handleAuthenticationFlow(ctx context.Context, clientID string, 
 
 		// Check if explicitly trusted local stdio client or project stdio token (local stdio mode only)
 		if !hasCredentials(clientInfo) &&
-			(verifyLocalStdioToken(s.GetProjectRoot(), initParams) || isTrustedStdioClient(initParams.ClientInfo.Name, clientID, s.GetConfig())) {
+			(verifyLocalStdioToken(projectRoot, initParams) || isTrustedStdioClient(initParams.ClientInfo.Name, clientID, s.GetConfig())) {
 			accountID = SystemAccountID
 			clientInfo[clientInfoAccountID] = accountID
 			return clientInfo, accountID, nil
@@ -355,7 +314,7 @@ func (s *Server) handleAuthenticationFlow(ctx context.Context, clientID string, 
 		return s.eliciteAuthentication(ctx, clientID, clientInfo, initParams)
 	}
 
-	return clientInfo, accountID, nil
+	return s.resolveAndVerifyStdioAccount(projectRoot, clientID, accountID, accountFromEnv, clientInfo, initParams)
 }
 
 // handleCredentialAuthentication validates credentials and resolves account

@@ -115,7 +115,7 @@ func TestWaitGroupManager_CreateGroupForGoroutine(t *testing.T) {
 	operation := "test_create_for_goroutine"
 	wg := manager.CreateGroupForGoroutine(wgID, operation)
 	if wg == nil {
-		t.Skip("CreateGroupForGoroutine returned nil (lock timeout under load)")
+		t.Fatal("CreateGroupForGoroutine returned nil")
 	}
 	goroutinelabels.NewGoroutine("create_for_goroutine_worker", "testing CreateGroupForGoroutine").
 		WithWaitGroup(wg).
@@ -162,10 +162,7 @@ func TestWaitGroupManager_Observer(t *testing.T) {
 	// Verify stats
 	op, addCount, _, waitCount, exists := observer.GetStats(wgID)
 	if !exists {
-		// Under heavy concurrent test load the observer may miss tracking this
-		// short-lived group; log and skip detailed assertions rather than
-		// failing the suite.
-		t.Skip("Observer did not track group in this run (known flakiness under concurrent load)")
+		t.Fatalf("observer did not track group %q", wgID)
 	}
 	if op != "observed_operation" {
 		t.Errorf("Expected operation %q, got %q", "observed_operation", op)

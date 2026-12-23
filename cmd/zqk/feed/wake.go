@@ -1,13 +1,19 @@
 package feed
 
 import (
+	"path/filepath"
+	"strings"
+
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/agentfeed"
+	"github.com/zqk-os/zqk/pkg/authcred"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 // NewWakeCmd creates zqk feed wake.
@@ -18,57 +24,105 @@ func NewWakeCmd() *cobra.Command {
 }
 
 func runFeedWake(cmd *cobra.Command, _ []string) error {
-	return withFeedRoot(func(cmd *cobra.Command, proc *cli.Processor, root string, flags *clipkg.FlagBag) error {
-		p, err := parsePeerEventFlags(cmd, flags)
+	root, profile, err := resolveFeedWakeRootAndProfile(cmd)
+	if err != nil {
+		return err
+	}
+	if err := verifyExplicitFeedWakeAPIKey(root); err != nil {
+		return err
+	}
+
+	var flags clipkg.FlagBag
+	p, err := parsePeerEventFlags(cmd, &flags)
+	if err != nil {
+		return err
+	}
+
+	// By policy, "wake" is doer-safe (notify-only). We do NOT check DenyPeerSteerIfDoer here.
+
+	res, err := agentfeed.AppendEvent(agentfeed.AppendEventInput{
+		ProjectRoot: root,
+		Message:     p.message,
+		AgentID:     p.agentID,
+		ToAgentID:   p.toAgentID,
+		Sender:      agentfeed.FeedSenderHumanSteer, // Re-use the existing sender or similar
+		EventType:   agentfeed.FeedEventTypeWake,
+		SelfACK:     !p.noAck,
+	})
+	if err != nil {
+		return errfmt.Newf("feed wake").Wrap(err)
+	}
+	if err := validateLiteFeedID(res.FeedID, p.feedID); err != nil {
+		return err
+	}
+
+	logger := logging.GetLoggerFromProfile(profile)
+	logging.Fluent(logger).Info("feed wake appended").
+		Path(res.EventPath).
+		String("feed_id", res.FeedID).
+		String("event_id", res.EventID).
+		String("delivery_mode", res.DeliveryMode).
+		Log()
+
+	var awaitID string
+	if p.awaitPeerAck {
+		awaitID, err = registerPeerAckAwaitHelper(logger, root, res, p.agentID, p.toAgentID, agentfeed.AwaitActionWake, "wake")
 		if err != nil {
 			return err
 		}
+	}
 
-		// By policy, "wake" is doer-safe (notify-only). We do NOT check DenyPeerSteerIfDoer here.
+	wakePtr, mcpSubscribers := dispatchPeerWake(
+		cmd.Context(),
+		logger,
+		root,
+		p.message,
+		res,
+		p.agentID,
+		p.toAgentID,
+		p.noWake,
+		"wake",
+	)
+	return formatPeerWakeOutput(cmd, res, wakePtr, awaitID, mcpSubscribers)
+}
 
-		res, err := agentfeed.AppendEvent(agentfeed.AppendEventInput{
-			ProjectRoot: root,
-			Message:     p.message,
-			AgentID:     p.agentID,
-			ToAgentID:   p.toAgentID,
-			Sender:      agentfeed.FeedSenderHumanSteer, // Re-use the existing sender or similar
-			EventType:   agentfeed.FeedEventTypeWake,
-			SelfACK:     !p.noAck,
-		})
-		if err != nil {
-			return errfmt.Newf("feed wake").Wrap(err)
+// resolveFeedWakeRootAndProfile resolves project root and logging profile without
+// initializing CAS object storage so append-only feed wake stays storage-free.
+func resolveFeedWakeRootAndProfile(cmd *cobra.Command) (string, string, error) {
+	profile := string(pkgctx.ProfileHuman)
+	var explicit string
+	if cliCtx := cli.GetContext(cmd); cliCtx != nil {
+		if p := strings.TrimSpace(cliCtx.Profile); p != "" {
+			profile = p
 		}
-		if err := validateLiteFeedID(res.FeedID, p.feedID); err != nil {
-			return err
+		if cliCtx.Context != nil {
+			explicit = strings.TrimSpace(cliCtx.ProjectRoot)
 		}
+	}
+	var root string
+	if explicit == "" || explicit == "." {
+		initCtx := pkgctx.NewCliInitializationContext(cli.ResolveProjectRoot, ".")
+		root = strings.TrimSpace(initCtx.GetProjectRoot())
+	} else if abs, err := filepath.Abs(explicit); err == nil {
+		root = abs
+	} else {
+		root = explicit
+	}
+	if root == "" {
+		return "", "", errfmt.Errorf("project root not found")
+	}
+	return root, profile, nil
+}
 
-		logger := logging.GetLoggerFromProfile(proc.Context().Profile)
-		logging.Fluent(logger).Info("feed wake appended").
-			Path(res.EventPath).
-			String("feed_id", res.FeedID).
-			String("event_id", res.EventID).
-			String("delivery_mode", res.DeliveryMode).
-			Log()
-
-		var awaitID string
-		if p.awaitPeerAck {
-			awaitID, err = registerPeerAckAwaitHelper(logger, root, res, p.agentID, p.toAgentID, agentfeed.AwaitActionWake, "wake")
-			if err != nil {
-				return err
-			}
-		}
-
-		wakePtr, mcpSubscribers := dispatchPeerWake(
-			cmd.Context(),
-			logger,
-			root,
-			p.message,
-			res,
-			p.agentID,
-			p.toAgentID,
-			p.noWake,
-			"wake",
-		)
-		return formatPeerWakeOutput(cmd, res, wakePtr, awaitID, mcpSubscribers)
-	})(cmd, nil)
+// verifyExplicitFeedWakeAPIKey enforces fail-closed validation whenever a caller
+// explicitly supplies ZQK_API_KEY on the otherwise session-optional feed wake path.
+func verifyExplicitFeedWakeAPIKey(root string) error {
+	raw := zqkenv.APIKey().Get()
+	if raw == "" {
+		return nil
+	}
+	if strings.TrimSpace(raw) == "" {
+		return errfmt.Errorf("unauthorized: invalid API key (blank %s)", zqkenv.APIKey().Name())
+	}
+	return authcred.VerifyPresentedCredential(root)
 }

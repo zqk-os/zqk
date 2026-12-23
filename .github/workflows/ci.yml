@@ -514,21 +514,51 @@ jobs:
           reason="$(grep -E '^reason=' "$out" | tail -n1 | cut -d= -f2-)"
           echo "Suite ${{ matrix.suite }} impacted=${impacted} (${reason})"
 
-      - name: Skip (suite not impacted by import graph)
+      - name: Restore baseline shard coverage (impact-skipped)
+        id: baseline-cov
         if: needs.changes.outputs.code == 'true' && steps.impact.outputs.impacted != 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: coverage-${{ matrix.suite }}.out
+          key: ci-unit-cov-v1-${{ matrix.suite }}-${{ github.event.pull_request.base.sha }}
+          restore-keys: |
+            ci-unit-cov-v1-${{ matrix.suite }}-
+
+      - name: Check baseline shard coverage availability
+        id: cov-ready
+        if: needs.changes.outputs.code == 'true' && steps.impact.outputs.impacted != 'true'
+        run: |
+          set -euo pipefail
+          first_line=""
+          if [ -s "coverage-${{ matrix.suite }}.out" ]; then
+            IFS= read -r first_line < "coverage-${{ matrix.suite }}.out" || true
+          fi
+          if [ -s "coverage-${{ matrix.suite }}.out" ] && [[ "$first_line" == mode:* ]]; then
+            echo "have_baseline=true" >> "$GITHUB_OUTPUT"
+            echo "Restored baseline shard coverage profile for ${{ matrix.suite }} (exact_hit=${{ steps.baseline-cov.outputs.cache-hit || 'false' }})."
+          else
+            rm -f "coverage-${{ matrix.suite }}.out"
+            echo "have_baseline=false" >> "$GITHUB_OUTPUT"
+            echo "No baseline shard coverage profile cached for ${{ matrix.suite }}; failing closed by running full shard tests."
+          fi
+
+      - name: Skip (suite not impacted by import graph)
+        if: needs.changes.outputs.code == 'true' && steps.impact.outputs.impacted != 'true' && steps.cov-ready.outputs.have_baseline == 'true'
         run: |
           {
             echo "### Unit Tests (${{ matrix.suite }})"
             echo
-            echo "Impact skip: suite import graph does not intersect this PR diff."
+            echo "Impact skip: suite import graph does not intersect this PR diff; restored baseline shard coverage profile for full 9-shard coverage rollup."
             echo
             echo "- **impacted:** \`false\`"
             echo "- **reason:** \`${{ steps.impact.outputs.reason }}\`"
+            echo "- **baseline_coverage:** \`restored\` (exact_hit=\`${{ steps.baseline-cov.outputs.cache-hit || 'false' }}\`)"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run Partitioned Unit Tests
         id: suite-run
-        if: needs.changes.outputs.code == 'true' && steps.impact.outputs.impacted == 'true'
+        if: needs.changes.outputs.code == 'true' && (steps.impact.outputs.impacted == 'true' || steps.cov-ready.outputs.have_baseline != 'true')
         env:
           GOTMPDIR: ${{ runner.temp }}
           TMPDIR: ${{ runner.temp }}
@@ -538,25 +568,37 @@ jobs:
           # "all unit shards legitimately skipped by the impact gate" from
           # "an impacted shard ran but failed to produce a coverage profile".
           printf 'suite=%s\n' "${{ matrix.suite }}" > "impacted-${{ matrix.suite }}.marker"
+          mode="full"
+          if [ "${{ steps.impact.outputs.impacted }}" != "true" ]; then
+            mode="full (cold baseline cache fallback)"
+          fi
           {
             echo "### Unit Tests (${{ matrix.suite }})"
             echo
-            echo "- **impacted:** \`true\`"
+            echo "- **impacted:** \`${{ steps.impact.outputs.impacted }}\`"
             echo "- **reason:** \`${{ steps.impact.outputs.reason }}\`"
-            echo "- **mode:** \`full\`"
+            echo "- **mode:** \`${mode}\`"
             echo
           } >> "$GITHUB_STEP_SUMMARY"
           go test -short -count=1 -timeout 25m -coverprofile="coverage-${{ matrix.suite }}.out" ${{ matrix.packages }}
 
+      - name: Save baseline shard coverage
+        if: success() && needs.changes.outputs.code == 'true' && github.event_name == 'push' && steps.suite-run.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: coverage-${{ matrix.suite }}.out
+          key: ci-unit-cov-v1-${{ matrix.suite }}-${{ github.sha }}
+
       - name: Generate Unit Test Coverage Summary
-        if: always() && needs.changes.outputs.code == 'true' && steps.impact.outputs.impacted == 'true'
+        if: always() && needs.changes.outputs.code == 'true' && (steps.suite-run.outcome == 'success' || steps.suite-run.outcome == 'failure')
         run: |
           if [ -f "coverage-${{ matrix.suite }}.out" ]; then
             python3 scripts/open-core/generate-coverage-summary.py "coverage-${{ matrix.suite }}.out" "Unit Test Coverage (${{ matrix.suite }})"
           fi
 
       - name: Upload Shard Coverage Artifact
-        if: always() && needs.changes.outputs.code == 'true' && steps.impact.outputs.impacted == 'true'
+        if: always() && needs.changes.outputs.code == 'true' && (steps.suite-run.outcome == 'success' || steps.suite-run.outcome == 'failure' || steps.cov-ready.outputs.have_baseline == 'true')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: shard-coverage-${{ matrix.suite }}
@@ -568,7 +610,7 @@ jobs:
       - name: Stage Status Notification
         if: always() && needs.changes.outputs.code == 'true'
         run: |
-          echo "Stage Unit Tests (${{ matrix.suite }}) outcome: ${{ job.status }} impacted=${{ steps.impact.outputs.impacted }}"
+          echo "Stage Unit Tests (${{ matrix.suite }}) outcome: ${{ job.status }} impacted=${{ steps.impact.outputs.impacted }} have_baseline=${{ steps.cov-ready.outputs.have_baseline || 'n/a' }}"
           if [ "${{ job.status }}" != "success" ]; then
             echo "::error::Unit Test partition ${{ matrix.suite }} failed. Other matrix partitions continue (fail-fast disabled for tip-drain resilience)."
           fi

@@ -203,31 +203,13 @@ func TestAggregateAuditEvents_ThenCleanupArchive_UpdatesStatus(t *testing.T) {
 	testRoot := filepath.Join(baseTempDir, "test-scenarios", "aggregate-cleanup-archive")
 	mustEnsureProcessSpecsLayout(t, testRoot)
 	processDir := datacell.ProcessPrimaryDir(testRoot)
-	specsDir := filepath.Join(testRoot, paths.ProcessInternalObjectSpecsDir)
-	// BulkUpdate (archive path) needs audit_event spec chain (audit_event -> base_object -> auditable)
-	specNames := []string{"auditable.yaml", "base_object.yaml", "audit_event.yaml"}
-	copied := false
-	for _, tryRoot := range []string{"docs", "../../docs"} {
-		root := filepath.Join(tryRoot, "process", "_internal", "object_specs")
-		if _, err := fileutil.Stat(root); err != nil {
-			continue
+	kernelSpecsDir := filepath.Join(testRoot, paths.ProcessInternalObjectSpecsDir, "kernel")
+	// BulkUpdate (archive path) needs audit_event spec chain (audit_event -> base_object -> auditable),
+	// which mustEnsureProcessSpecsLayout copies from the repository schema plane.
+	for _, name := range []string{"auditable.yaml", "base_object.yaml", "audit_event.yaml"} {
+		if _, err := fileutil.Stat(filepath.Join(kernelSpecsDir, name)); err != nil {
+			t.Fatalf("required spec %s missing from %s: %v", name, kernelSpecsDir, err)
 		}
-		for _, name := range specNames {
-			data, err := fileutil.ReadFile(filepath.Join(root, name))
-			if err != nil {
-				break
-			}
-			if err := fileutil.WriteFile(filepath.Join(specsDir, name), data, paths.FilePerm644); err != nil {
-				t.Fatalf("WriteFile %s: %v", name, err)
-			}
-		}
-		if _, err := fileutil.Stat(filepath.Join(specsDir, "audit_event.yaml")); err == nil {
-			copied = true
-			break
-		}
-	}
-	if !copied {
-		t.Skip("audit_event spec chain not found (run from repo root); BulkUpdate validation requires spec")
 	}
 
 	f, err := NewFileObjectStorageForTest(testRoot)
@@ -276,16 +258,7 @@ func TestAggregateAuditEvents_ThenCleanupArchive_UpdatesStatus(t *testing.T) {
 		},
 	}
 	for _, ev := range events {
-		data, err := FormatMultiLineYAML(ev)
-		if err != nil {
-			t.Fatalf("FormatMultiLineYAML: %v", err)
-		}
-		err = WriteSystemObjectAndRegisterHash(
-			filepath.Join(auditDir, ev[objects.FieldKeyID].(string)+".yaml"),
-			data, "audit_event", baseAuditDir, ev[objects.FieldKeyID].(string), f)
-		if err != nil {
-			t.Fatalf("WriteSystemObjectAndRegisterHash: %v", err)
-		}
+		CreateCASVisible(t, f, ctx, secCtx, ev, objects.ObjectStatusCompleted)
 	}
 	if err := FlushListingIndexForProjectRoot(testRoot, "audit_event"); err != nil {
 		t.Fatalf("FlushListingIndexForProjectRoot: %v", err)

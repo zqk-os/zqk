@@ -170,6 +170,9 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 	if sessionID == "" {
 		sessionID = strings.TrimSpace(hookIn.ConversationID)
 	}
+	if authErr := authcred.VerifyPresentedCredential(resolvedRoot); authErr != nil {
+		return emitDeny(fmt.Sprintf("Pre-edit guard denied request: %v (fail-closed).", authErr))
+	}
 	if denied, reason := evaluateProtectedWriteTargets(resolvedRoot, baseDir, sessionID, hookIn.ToolInput, targetPaths); denied {
 		return emitDeny(reason)
 	}
