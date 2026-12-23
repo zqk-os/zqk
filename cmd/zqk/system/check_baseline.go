@@ -1,11 +1,9 @@
 package system
 
 import (
-	"runtime"
-
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"runtime"
 
 	"encoding/json"
 	"fmt"
@@ -280,7 +278,7 @@ func NewCheckBaselineCmd() *cobra.Command {
 		AddExample("Include full results in output", "%s system check-baseline --baseline-output baseline.json --include-results").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemCheckBaselineCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("check-baseline").WithShort("Collect baseline metrics from synchronous check command").Build(), &cobra.Command{
 		Use: "check-baseline",
 	})
 	bindSystemCliContextRunner(cmd, runCheckBaseline)

@@ -5,12 +5,11 @@ package system
 import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 )
 
 // NewPathCacheCmd creates the path-cache check/refresh command from the command spec.
 func NewPathCacheCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemPathCacheCommandBuilder(), &cobra.Command{Use: "path-cache"})
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("path-cache").WithShort("Build or refresh the workspace path alias cache").Build(), &cobra.Command{Use: "path-cache"})
 	cmd.Args = cobra.NoArgs
 	cmd.RunE = runPathCache
 	return cmd
