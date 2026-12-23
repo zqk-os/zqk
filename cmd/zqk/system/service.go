@@ -39,7 +39,7 @@ func NewServiceCmd() *cobra.Command {
 		AddExample("List all available services", "%s system service list").
 		ExcludeCommonFlags()
 
-	serviceCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemServiceCommandBuilder(
+	serviceCmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("service").WithShort("Manage external services (e.g., MemGraph)").Build(
 
 	// Apply help builder to command
 	), &cobra.Command{
@@ -95,7 +95,7 @@ func NewServiceStopCmd() *cobra.Command {
 		AddExample("Stop MemGraph service", "%s system service stop memgraph").
 		ExcludeCommonFlags()
 
-	return buildServiceSubcmd(bldr_cli_cmd_v1.NewSystemStopCommandBuilder(), &cobra.Command{
+	return buildServiceSubcmd(clipkg.NewCommandBuilder("stop <service>").WithShort("Stop a service").Build(), &cobra.Command{
 		Use:  "stop <service>",
 		Args: cobra.ExactArgs(1),
 		RunE: runServiceStop,
@@ -130,7 +130,7 @@ func NewServiceListCmd() *cobra.Command {
 		AddExample("List all available services", "%s system service list").
 		ExcludeCommonFlags()
 
-	return buildServiceSubcmd(bldr_cli_cmd_v1.NewSystemListCommandBuilder(), &cobra.Command{
+	return buildServiceSubcmd(clipkg.NewCommandBuilder("list").WithShort("List available services").Build(), &cobra.Command{
 		Use:  "list",
 		Args: cobra.NoArgs,
 		RunE: runServiceList,

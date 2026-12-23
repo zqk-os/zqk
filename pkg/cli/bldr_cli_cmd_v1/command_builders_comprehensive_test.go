@@ -120,10 +120,10 @@ func TestCoreSchedulerCommandBuilders(t *testing.T) {
 		{"SchedulerStop", func() any { return NewSchedulerStopCommandBuilder() }, "stop"},
 		{"SchedulerStatus", func() any { return NewSchedulerStatusCommandBuilder() }, "status"},
 		{"SchedulerService", func() any { return NewSchedulerServiceCommandBuilder() }, "service"},
-		{"SchedulerHealth", func() any { return NewSchedulerHealthCommandBuilder() }, "health"},
+		{"SchedulerTestFailuresHealth", func() any { return NewSchedulerTestFailuresHealthCommandBuilder() }, "health"},
 		{"SchedulerIssues", func() any { return NewSchedulerIssuesCommandBuilder() }, "issues"},
-		{"SchedulerAnalyze", func() any { return NewSchedulerAnalyzeCommandBuilder() }, "analyze"},
-		{"SchedulerRerun", func() any { return NewSchedulerRerunCommandBuilder() }, "rerun"},
+		{"SchedulerTestFailuresAnalyze", func() any { return NewSchedulerTestFailuresAnalyzeCommandBuilder() }, "analyze"},
+		{"SchedulerTestFailuresRerun", func() any { return NewSchedulerTestFailuresRerunCommandBuilder() }, "rerun"},
 		{"SchedulerSubmit", func() any { return NewSchedulerSubmitCommandBuilder() }, "submit"},
 	}
 

@@ -6,7 +6,6 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -28,7 +27,7 @@ func NewAuditBufferCmd() *cobra.Command {
 		AddExample("Disable buffer", "%s system audit-buffer disable").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemAuditBufferCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("audit-buffer").WithShort("Manage audit event aggregation buffer").Build(), &cobra.Command{
 		Use: "audit-buffer",
 	})
 
@@ -48,7 +47,7 @@ func NewAuditBufferStatsCmd() *cobra.Command {
 	).
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemStatsCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("stats").WithShort("View audit buffer statistics").Build(), &cobra.Command{
 		Use:  "stats",
 		Args: cobra.NoArgs,
 		RunE: runAuditBufferStats,
@@ -65,7 +64,7 @@ func NewAuditBufferFlushCmd() *cobra.Command {
 	).
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemFlushCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("flush").WithShort("Flush audit buffer immediately").Build(), &cobra.Command{
 		Use:  "flush",
 		Args: cobra.NoArgs,
 		RunE: runAuditBufferFlush,
@@ -82,7 +81,7 @@ func NewAuditBufferEnableCmd() *cobra.Command {
 	).
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemEnableCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("enable").WithShort("Enable audit event aggregation buffer").Build(), &cobra.Command{
 		Use:  "enable",
 		Args: cobra.NoArgs,
 		RunE: runAuditBufferEnable,
@@ -99,7 +98,7 @@ func NewAuditBufferDisableCmd() *cobra.Command {
 	).
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemDisableCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("disable").WithShort("Disable audit event aggregation buffer").Build(), &cobra.Command{
 		Use:  "disable",
 		Args: cobra.NoArgs,
 		RunE: runAuditBufferDisable,

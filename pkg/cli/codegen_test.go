@@ -125,3 +125,44 @@ func TestCriticalCommandBuilders_NonEmptyUse(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerateCommandBuilderFromYAML_HelpDescriptionPreservesMultilineParagraph(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	specDir := filepath.Join(tmpDir, ".zqk", "cli", "specs", "object")
+	if err := fileutil.EnsureDir(specDir); err != nil {
+		t.Fatalf("ensure spec dir: %v", err)
+	}
+	specYAML := `name: "sample <id>"
+short: "Sample command"
+help:
+  short: "Sample help short"
+  description:
+    - |-
+      Line one of paragraph
+      line two of paragraph
+    - "Second paragraph."
+common_flags: false
+`
+	specPath := filepath.Join(specDir, "sample_command.yaml")
+	if err := fileutil.WriteSecureFile(specPath, []byte(specYAML)); err != nil {
+		t.Fatalf("write spec: %v", err)
+	}
+	outDir := filepath.Join(tmpDir, "out")
+	if err := GenerateCommandBuilderFromYAML(specPath, outDir); err != nil {
+		t.Fatalf("GenerateCommandBuilderFromYAML: %v", err)
+	}
+	got, err := fileutil.ReadFile(filepath.Join(outDir, "bldr_cli_cmd_v1", "object_sample_command_builder.go"))
+	if err != nil {
+		t.Fatalf("read generated builder: %v", err)
+	}
+	src := string(got)
+	wantFirst := `help.WithDescriptionLines("Line one of paragraph\nline two of paragraph")`
+	wantSecond := `help.WithDescriptionLines("Second paragraph.")`
+	if !strings.Contains(src, wantFirst) {
+		t.Errorf("expected generated builder to preserve multi-line paragraph call %s, got:\n%s", wantFirst, src)
+	}
+	if !strings.Contains(src, wantSecond) {
+		t.Errorf("expected generated builder to emit second paragraph call %s, got:\n%s", wantSecond, src)
+	}
+}

@@ -36,14 +36,14 @@ func NewGitCmd() *cobra.Command {
 
 	helpBuilder.ApplyToCommand(cmd)
 
-	analyzeCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemAnalyzeCommandBuilder(), &cobra.Command{
+	analyzeCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemGitAnalyzeCommandBuilder(), &cobra.Command{
 		Use:   "analyze [commit-range]",
 		Short: "Analyze Git commits and link to work items",
 		Args:  cobra.MaximumNArgs(1),
 		RunE:  runGitAnalyze,
 	})
 
-	queryCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemQueryCommandBuilder(), &cobra.Command{
+	queryCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemGitQueryCommandBuilder(), &cobra.Command{
 		Use:   "query [work-item-id]",
 		Short: "Query code changes for a work item or identity record for a commit",
 		Args:  cobra.MaximumNArgs(1),
@@ -67,6 +67,7 @@ func NewGitCmd() *cobra.Command {
 		AddExample("Find commits for backlog item", "%s system git query BLI-625").
 		AddExample("Find commits for goal", "%s system git query GOAL-6369").
 		AddExample("Find commits for milestone", "%s system git query MIL-036").
+		ExcludeFlag("commit").
 		ExcludeCommonFlags()
 
 	analyzeHelpBuilder.ApplyToCommand(analyzeCmd)
@@ -75,7 +76,6 @@ func NewGitCmd() *cobra.Command {
 	analyzeCmd.Flags().String("hash", "", "Analyze specific commit hash")
 	analyzeCmd.Flags().Int("recent", 0, "Analyze last N commits")
 	analyzeCmd.Flags().Bool("link", true, "Link commits to work items")
-	queryCmd.Flags().String("commit", "", "Commit SHA to look up identity record and linked kernel objects")
 
 	cli.AddCommonFlags(cmd)
 	cli.AddCommonFlags(analyzeCmd)

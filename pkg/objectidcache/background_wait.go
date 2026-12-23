@@ -148,16 +148,24 @@ func notifyCacheSidecarsIdle(projectRoot string) {
 	emitSidecarsIdle(projectRoot)
 }
 
-var sidecarsIdleEmitter func(projectRoot string)
+var (
+	sidecarsIdleEmitterMu sync.RWMutex
+	sidecarsIdleEmitter   func(projectRoot string)
+)
 
 // SetSidecarsIdleEmitter installs CLI coordinator emission for sidecar-idle (optional).
 func SetSidecarsIdleEmitter(fn func(projectRoot string)) {
+	sidecarsIdleEmitterMu.Lock()
 	sidecarsIdleEmitter = fn
+	sidecarsIdleEmitterMu.Unlock()
 }
 
 func emitSidecarsIdle(projectRoot string) {
-	if sidecarsIdleEmitter != nil {
-		sidecarsIdleEmitter(projectRoot)
+	sidecarsIdleEmitterMu.RLock()
+	fn := sidecarsIdleEmitter
+	sidecarsIdleEmitterMu.RUnlock()
+	if fn != nil {
+		fn(projectRoot)
 	}
 }
 

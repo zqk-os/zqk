@@ -1,7 +1,6 @@
 package system
 
 import (
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
@@ -33,7 +32,7 @@ func NewCacheAuditCmd() *cobra.Command {
 		AddExample("Output as JSON for automation", "%s system cache-audit --format json").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemCacheAuditCommandBuilder(
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("cache-audit").WithShort("Audit object ID cache for stale entries").Build(
 
 	// Apply help builder to command
 	), &cobra.Command{

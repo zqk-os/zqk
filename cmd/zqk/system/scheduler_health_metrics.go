@@ -35,7 +35,7 @@ func NewSchedulerHealthMetricsCmd() *cobra.Command {
 		AddExample("View existing health metrics", "%s internal list scheduler_health_metric").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemSchedulerHealthCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemMetricsSchedulerHealthCommandBuilder(), &cobra.Command{
 		Use: "scheduler-health",
 	})
 
@@ -55,7 +55,7 @@ func NewSchedulerHealthMetricsTestCmd() *cobra.Command {
 	).
 		ExcludeCommonFlags()
 
-	testCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemTestCommandBuilder(), &cobra.Command{
+	testCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemMetricsSchedulerHealthTestCommandBuilder(), &cobra.Command{
 		Use: "test",
 	})
 	cli.BindAsyncProgress(testCmd, func(cmd *cobra.Command, args []string) error {

@@ -27,7 +27,6 @@ func TestTaxonomyDescriptions_NonTautological(t *testing.T) {
 		{"auth", NewAuthCommandBuilder()},
 		{"auth-login", NewAuthLoginCommandBuilder()},
 		{"version", NewRootVersionCommandBuilder()},
-		{"sync-id-prefixes-from-specs", NewSystemSyncIdPrefixesFromSpecsCommandBuilder()},
 		{"completion", NewSystemValidateCompletionCommandBuilder()},
 		{"file-lock", NewSystemMetricsFileLockCommandBuilder()},
 		{"join", NewGraphJoinCommandBuilder()},

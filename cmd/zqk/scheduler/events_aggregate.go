@@ -22,7 +22,7 @@ func NewEventsCmd() *cobra.Command {
 		Use:   "events",
 		Short: "Scheduler events (health view over metrics summary)",
 	})
-	healthCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSchedulerHealthCommandBuilder(), &cobra.Command{
+	healthCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSchedulerEventsHealthCommandBuilder(), &cobra.Command{
 		Use:   "health",
 		Short: "Show health view over scheduler-metrics-summary (failures and slow jobs)",
 		Long:  "Reads .zqk/scheduler/scheduler-metrics-summary.json and lists jobs with failures or average duration above threshold (e.g. > 5 min). The summary is updated automatically by the SCH-evag timer job; to run aggregation on demand, trigger that job.",
