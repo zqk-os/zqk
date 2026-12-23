@@ -52,6 +52,7 @@ The architecture is built on four core pillars:
 - **[Continuous CAP Loop Lifecycle Governor & Zero-Idle Progression ADR](./ADR_CAP_LOOP_LIFECYCLE_GOVERNOR_AND_ZERO_IDLE_PROGRESSION.md)**: Autonomous CAP loop progression, strict anti-polling discipline, and fail-closed post-merge self-continuation.
 - **[Uniform Structured YAML (`-f yaml`) CLI Output Parity ADR](./ADR_STRUCTURED_YAML_CLI_PARITY.md)**: Standardizes `-f json` and `-f yaml` structured output parity across all `zqk` CLI subsystems with identical Go struct schemas, clean stdout, help-golden synchronization, and `-race` verification.
 - **[Platform Executability Probe in Portable `.mcp.json` Launcher ADR](./ADR_PORTABLE_MCP_LAUNCHER_EXEC_PROBE.md)**: Adds `--version >/dev/null 2>&1 </dev/null` executability probes to `portableMCPServeCommand` and `mcp doctor` binary resolution so cross-OS bind mounts fall back cleanly to native `PATH` binaries (GitHub #3151).
+- **[`mcp ensure --tcp` IDE Config Propagation and Daemon Runtime `.gitignore` Hygiene ADR](./ADR_MCP_ENSURE_TCP_AND_GITIGNORE_HYGIENE.md)**: Validates `--tcp` fail-closed, synchronizes custom daemon addresses across workspace IDE MCP configs, and ensures `.zqk/mcp/daemon.token` and `.zqk/mcp/daemon-*.pid` are gitignored (GitHub #3160).
 
 ## CEF Hardening & Modularization ADRs
 
