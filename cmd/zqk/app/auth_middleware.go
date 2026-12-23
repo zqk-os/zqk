@@ -88,6 +88,23 @@ func authMiddleware(cmd *cobra.Command, projectRoot string, inTesting bool) erro
 		return err
 	}
 
+	// Honor a verified SecurityContext explicitly bound by an in-process caller (e.g. MCP server).
+	// Bare ambient contexts from NewSystemContext do not carry this marker and must still authenticate.
+	if pkgctx.HasDelegatedSecurityContext(ctx) {
+		if delegated := pkgctx.GetSecurityContext(ctx); delegated != nil && strings.TrimSpace(delegated.AccountID) != "" {
+			return nil
+		}
+	}
+
+	// Verify signed MCP delegation proof before falling back to host credentials.
+	if delegatedSecCtx, handled, err := resolveMCPDelegatedSecurityContext(projectRoot); handled {
+		if err != nil {
+			return err
+		}
+		cmd.SetContext(pkgctx.WithSecurityContext(ctx, delegatedSecCtx))
+		return nil
+	}
+
 	rawAuthInput := zqkenv.APIKey().Get()
 	credPath := authcred.ResolveCredentialPath(projectRoot)
 	fileToken, err := loadFileCredentialToken(rawAuthInput, credPath, projectRoot)
@@ -311,35 +328,42 @@ func resolveSecurityContext(projectRoot string, rawAccountID string) (*pkgctx.Se
 	}, nil
 }
 
-// agentSeatRoleID is the scoped non-admin role that `zqk system agent-onboard --seats`
-// assigns to per-seat accounts. Those accounts carry roles but no persona_ref.
-const agentSeatRoleID = "ROL-AGENT-SEAT"
+// resolveMCPDelegatedSecurityContext enforces signed MCP subprocess delegation proofs.
+// If either ZQK_MCP_DELEGATION_TOKEN or ZQK_MCP_ACCOUNT_ID is set, authentication fails
+// closed unless a valid, unexpired, project-bound delegation token verifies cleanly.
+func resolveMCPDelegatedSecurityContext(projectRoot string) (*pkgctx.SecurityContext, bool, error) {
+	delegationToken := strings.TrimSpace(zqkenv.MCPDelegationToken().Get())
+	claimedAccount := strings.TrimSpace(zqkenv.MCPAccountID().Get())
+	if delegationToken == "" && claimedAccount == "" {
+		return nil, false, nil
+	}
+	if delegationToken == "" {
+		return nil, true, errfmt.Errorf("unauthorized: %s requires a valid signed %s", zqkenv.MCPAccountID().Name(), zqkenv.MCPDelegationToken().Name())
+	}
+	tok, err := authcred.VerifyMCPDelegationToken(delegationToken, projectRoot)
+	if err != nil {
+		return nil, true, errfmt.Newf("unauthorized: invalid MCP delegation token").Wrap(err)
+	}
+	if claimedAccount != "" && claimedAccount != tok.AccountID {
+		return nil, true, errfmt.Errorf("unauthorized: %s does not match signed delegation token account", zqkenv.MCPAccountID().Name())
+	}
+	delegatedRef := tok.AccountID
+	if tok.PersonaID != "" {
+		delegatedRef = tok.AccountID + "|" + tok.PersonaID
+	}
+	secCtx, err := resolveSecurityContext(projectRoot, delegatedRef)
+	if err != nil {
+		return nil, true, err
+	}
+	return secCtx, true, nil
+}
 
-// personaLessAgentSeatAllowed reports whether a persona-less account may authenticate
-// as an onboarded agent seat. Only accounts whose assigned roles include the seat role
-// qualify, and only while neither their roles nor their effective permissions grant
-// administrative authority. Permissions still come from the assigned roles.
+// agentSeatRoleID mirrors authcred.AgentSeatRoleID for package-local tests.
+const agentSeatRoleID = authcred.AgentSeatRoleID
+
+// personaLessAgentSeatAllowed delegates to authcred.PersonaLessAgentSeatAllowed.
 func personaLessAgentSeatAllowed(roles, rolePermissions, accountPermissions []string) bool {
-	seatRole := false
-	for _, role := range roles {
-		switch strings.ToLower(strings.TrimSpace(role)) {
-		case "admin", "rol-admin", "system":
-			return false
-		}
-		if strings.EqualFold(strings.TrimSpace(role), agentSeatRoleID) {
-			seatRole = true
-		}
-	}
-	if !seatRole {
-		return false
-	}
-	for _, perm := range append(append([]string{}, rolePermissions...), accountPermissions...) {
-		switch strings.ToLower(strings.TrimSpace(perm)) {
-		case "*", "write:*", "delete:*", "admin", "admin:*":
-			return false
-		}
-	}
-	return true
+	return authcred.PersonaLessAgentSeatAllowed(roles, rolePermissions, accountPermissions)
 }
 
 func firstNonEmpty(vals ...string) string {
