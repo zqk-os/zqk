@@ -1,6 +1,19 @@
-$schema: ../_schemas/command_spec.schema.json
-name: bundle-progress
-short: Render live test bundle execution progress matrix
-description: |-
-    View live bundle execution progress
-      zqk scheduler bundle-progress
+$schema: "../schemas/command_spec.schema.json"
+
+name: "bundle-progress"
+short: "Render live test bundle execution progress matrix"
+
+help:
+  examples:
+    - comment: "View live bundle execution progress"
+      command: "%s scheduler bundle-progress"
+  exclude_flags:
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+run_e: "runBundleProgress"
+async: true
+common_flags: true

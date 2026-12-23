@@ -1,0 +1,24 @@
+$schema: "../../schemas/command_spec.schema.json"
+
+name: "deactivate <id>"
+short: "Deactivate a vision, mission, or goal without archiving"
+
+args:
+  type: "exact"
+  count: 1
+
+help:
+  short: "Park a vision, mission, or goal (reversible; non-destructive)"
+  description:
+    - |-
+      Moves strategic objects off 'active' without archiving: visions/missions → draft,
+      goals → proposed. Linked missions/goals of a deactivated vision are cascaded.
+      Objects, history, and links remain; reactivate restores them. Audited via storage
+      update / change journal.
+  examples:
+    - comment: "Deactivate a vision (cascade)"
+      command: "%s object deactivate VIS-…"
+    - comment: "Deactivate a goal explicitly"
+      command: "%s object deactivate GOAL-…"
+
+common_flags: true

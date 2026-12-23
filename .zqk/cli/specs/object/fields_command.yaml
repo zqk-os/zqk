@@ -1,0 +1,11 @@
+$schema: "../../schemas/command_spec.schema.json"
+
+name: "fields [flags]"
+short: "List object kinds or explore fields"
+description: |
+  List fields for an object kind or enumerate registered object kinds.
+
+args:
+  type: "none"
+
+common_flags: false

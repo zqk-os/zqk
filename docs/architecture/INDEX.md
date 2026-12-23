@@ -17,6 +17,7 @@ Documents governing Content-Addressable Storage (CAS), append-only WAL streams, 
 - **[Stream Chain Tip Orphan GC & Eviction Sidecar Unlinking ADR](./ADR_STREAM_CHAIN_TIP_ORPHAN_GC.md)**: Single-source `paths.StreamChainTipPathForSegment` mapping, proactive `.tip` unlinking on stream segment eviction/compaction/GC, and fail-closed orphan `.tip` reclamation under `.zqk/state` file budgets.
 - **[Logs Total-Budget Tail-Truncation Fallback ADR](./ADR_LOGS_TOTAL_BUDGET_TAIL_TRUNCATION.md)**: Deterministic largest-first newline-aligned tail-truncation fallback for `.zqk/logs` under the 16 MiB Layer 0 budget, protecting `agent_chat_channel.jsonl`, `issues.json`, `*-summary.json`, locks/PIDs, non-log files, and symlinks via `safepath` + `Lstat`.
 - **[Project-Scoped Reverse Reference Index](./PROJECT_SCOPED_REVERSE_REFERENCE_INDEX_AND_THREAD_SAFE_CACHES.md)**: Caching and reverse referencing mechanisms.
+- **[Strict RWMutex Synchronization Discipline for `pkg/objectidcache.ObjectIDCache` ADR](./ADR_OBJECTIDCACHE_THREAD_SAFETY.md)**: Eliminates concurrent `getProcessDir`, `byKind`, `AddEntriesFromBuild`, `readCacheFilePath`, `getEnsureRunner`, and hook races with fail-closed lock propagation and Three-Fold Proof `-race` regression guards.
 
 ---
 
@@ -79,6 +80,7 @@ Documents governing persistent host processes, background watchers, and job conc
 - **[Bounded Observability Recorders and Overseer Health Monitor Wiring (`F-OBS-003`)](./ADR_OBSERVABILITY_AND_OVERSEER_HEALTH_WIRING.md)**: Fixed-capacity ring-buffer `DefaultFactory`, dynamic `GetDefaultRecorder` wiring across core subsystems, and lock-free `Supervisor` + `HealthMonitor` probe evaluation.
 - **[Ambient Signal Action Rubric](./AMBIENT_SIGNAL_ACTION_RUBRIC.md)**: Ambient filesystem watcher events, heuristics evaluation, and proactive maintenance signals.
 - **[Async Check Discovery Decoupling](./ASYNC_CHECK_DISCOVERY_DECOUPLING.md)**: Decoupling disk discovery from validation pipelines to prevent CLI timeout stalls.
+- **[Linear-Scaling System Check & Fail-Closed Context Cancellation ADR](./ADR_SYSTEM_CHECK_LINEAR_SCALING.md)**: Eliminates >5m CPU stalls in full-workspace `zqk system check` via shared spec/lifecycle memoization, O(1) ready reverse-reference lookup, single-pass `WalkDir` orphan scanning, and fail-closed `ctx.Err()` propagation.
 - **[Service Adapter Specification](./SERVICE_ADAPTER_SPECIFICATION.md)**: Unified abstraction across macOS `launchd`, Linux `systemd`, and standalone foreground runners.
 - **[Zero-Copy Shared-Memory IPC and Vectorized Batch Delivery](./ZERO_COPY_SHARED_MEMORY_IPC.md)**: Zero-copy memory-mapped ring buffers, lock-free MPMC queue sequencing, cache-line isolation, and vectorized callback delivery.
 - **[Universal Model Gradient Router & Scheduler Write-Through Cache Architecture](./UNIVERSAL_GRADIENT_ROUTER_AND_SCHEDULER_CACHE.md)**: In-memory write-through cache with file mtime invalidation, known-idle job tracking, Win32 native mmap, and adaptive gradient tool routing.
@@ -118,10 +120,18 @@ Documents governing multi-agent coordination, bounded domain packages, and exten
 - **[ADR: Daemonless Agent Feed Follow Streaming and Direct File Watch](./ADR_FEED_TAIL_FOLLOW_DAEMONLESS_WATCH.md)**: File-backed `pkg/agentfeed.FollowEvents` streaming with `fsnotify` + fallback tick, `zqk feed tail --follow -f jsonl` with default ack suppression, and `zqk feed watch --no-daemon` (GitHub #3168).
 - **[ADR: Package README Catalog Drift Detection](./ADR_PACKAGE_README_CATALOG_DRIFT_DETECTION.md)**: Docs-suite `doc/package_readme_catalog_drift`, deterministic `pkg/packagereadme` regeneration, and `zqk system sync-package-readme-index`.
 - **[ADR: Brownfield Onboard-Repo Fail-Closed Guards](./ADR_BROWNFIELD_ONBOARD_REPO_FAIL_CLOSED.md)**: Starterless `onboard-repo` with credential clobber refusal, symlink README refusal, and mutation-free `--dry-run`.
+
+---
+
+## 5b. Code Generation, Spec Purity & Enum Consolidation
+Documents governing SpecBuilder code generation, CLI command builder spec purity, domain enum consolidation, and anti-idleness continuation contracts.
+
 - **[SpecBuilder CodeGen & Enum Consolidation](./SPECBUILDER_CODEGEN_CONSOLIDATION.md)**: SpecBuilder code generation, AST pruning, and domain enum aggregation.
 - **[ADR: Enum Domain Consolidation Wave 1 (`F-ARCH-005`)](./ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE1.md)**: Concrete enum ownership in `domain_kernel`/`domain_platform`, downward compatibility alias flip, zero-caller micro-package pruning (139 -> 130), and Three-Fold Proof AST guardrails.
 - **[ADR: Enum Domain Consolidation Wave 2A (`F-ARCH-005`)](./ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE2A.md)**: Migrates all 10 direct callers and `enum_codegen.go` to `domain_kernel`/`domain_platform`, retires all 7 `shared_*` compatibility shims (`130 -> 123`, 16 pruned total), and locks a repo-wide AST retired-import guard.
 - **[Command Builder Spec Purity — Wave 1 ADR (`F-ARCH-004`)](./ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE1.md)**: Relocates hand-written `rules generate` execution logic out of `pkg/cli/bldr_cli_cmd_v1` into `pkg/agentrules`, enforces an AST spec-purity ratchet (`builder_purity_test.go`), and scopes Wave 2 `scheduler_builders.go` decomposition and builder partitioning.
+- **[Command Builder Spec Purity — Wave 2 ADR (`F-ARCH-004`)](./ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE2.md)**: Decomposes the 756-line `scheduler_builders.go` monolith and 28-line `scheduler_test_failures_aliases.go` shim into 43 newly generated spec-driven builders (`707 -> 750` generated, `208 -> 206` non-generated, `-784` hand-written lines), removes the monolith AST exemption, and ratchets `builder_purity_test.go` to `<= 206` with fail-closed negative boundary coverage.
+- **[Command Builder Spec Purity — Wave 3A ADR (`F-ARCH-004`)](./ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE3A.md)**: Backfills 32 declarative YAML specs under `.zqk/cli/specs/object/` (plus `object_command.yaml`), regenerates all 32 legacy hand-written `object_*` command builders with 100% `TestHelpMenuParity` compliance, and ratchets `builder_purity_test.go` (`206 -> 174`, 0 non-generated `object_*` builders).
 - **[Synthetic Constant Eradication Governance](./SYNTHETIC_CONSTANT_ERADICATION_GOVERNANCE.md)**: Elimination of stringly-typed magic constants in favor of canonical spec-derived constants.
 - **[Vendor-Agnostic Anti-Idle Continuation Hook Architecture](./VENDOR_AGNOSTIC_ANTI_IDLE_CONTINUATION_HOOK.md)**: Standardized lifecycle continuation hook adapters, non-interrupting steering feeds, and fail-closed anti-idleness in autonomous CAP loops.
 - **[ADR-0149: Federated Knowledge Exchange Dialect & Ontological Mapping v0.4.2](./ADR_FEDERATED_KNOWLEDGE_EXCHANGE_DIALECT_V042.md)**: Cross-cluster dialect schemas, bidirectional field mappings, and cyclic translation defense.

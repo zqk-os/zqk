@@ -1,0 +1,30 @@
+$schema: "../../../schemas/command_spec.schema.json"
+
+name: "list"
+short: "List workstream transitions"
+
+args:
+  type: "exact"
+  count: 0
+
+help:
+  description:
+    - "List workstream_transition objects. Supports the same --filter, --sort-by, --format,"
+    - "and --limit flags as object list."
+  examples:
+    - comment: "List all workstream transitions"
+      command: "%s object wstrans list"
+    - comment: "List with filter"
+      command: "%s object wstrans list --filter status=planned"
+    - comment: "List in JSON format"
+      command: "%s object wstrans list --format json"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true
+query_flags: true
