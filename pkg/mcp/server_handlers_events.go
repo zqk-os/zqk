@@ -34,7 +34,7 @@ type EventsSubscribeResult struct {
 }
 
 // handleEventsSubscribe handles the events/subscribe method
-func (s *Server) handleEventsSubscribe(_ context.Context, _ string, params json.RawMessage) (any, error) {
+func (s *Server) handleEventsSubscribe(ctx context.Context, _ string, params json.RawMessage) (any, error) {
 	var subscribeParams EventsSubscribeParams
 	if err := json.Unmarshal(params, &subscribeParams); err != nil {
 		return nil, &JSONRPCError{
@@ -43,31 +43,68 @@ func (s *Server) handleEventsSubscribe(_ context.Context, _ string, params json.
 		}
 	}
 
-	// Record event using context object
 	eventCtx := s.getClientEventContext()
 	eventTypeStrings := append(make([]string, 0, len(subscribeParams.EventTypes)), subscribeParams.EventTypes...)
 	eventCtx.RecordEvent("events_subscribe", map[string]any{
 		"event_types": eventTypeStrings,
 	})
 
-	// Convert string event types to EventType
-	eventTypes := make([]EventType, 0, len(subscribeParams.EventTypes))
-	for _, et := range subscribeParams.EventTypes {
+	eventTypes := expandSubscribeEventTypes(subscribeParams.EventTypes)
+	clientID, connClientID := s.resolveSubscriptionClientIDs(ctx, subscribeParams.ClientID)
+	subscriptionID := fmt.Sprintf("sub_%d", time.Now().UnixNano())
+	if clientID != emptyValue {
+		subscriptionID = fmt.Sprintf("%s_%s", clientID, subscriptionID)
+	}
+
+	// Create write function that serializes through this connection's message queue.
+	// Direct writes to transportWriter race bufio.Writer with RPC responses (IDE hang).
+	bindWriter := s.resolveEventSubscriberWriter(clientID, connClientID)
+	writeFunc := s.makeEventSubscriberWriteFunc(clientID, connClientID, bindWriter)
+
+	// IDE seats (IDE proxy) stay subscribed across long idle Composer turns.
+	// Short idle made "live MCP" look permanently broken. TRACK: core-backlog.
+	maxIdle := 5 * time.Minute
+	if subscribeParams.ClientID == ideProxySubscriberClientID {
+		maxIdle = 24 * time.Hour
+	} else if len(eventTypes) == 1 && eventTypes[0] == EventTypeActionRequired {
+		maxIdle = 24 * time.Hour
+	}
+	subscriber := NewMCPEventSubscriber(
+		subscriptionID,
+		eventTypes,
+		writeFunc,
+		maxIdle,
+	)
+
+	if s.eventEmitter != nil {
+		s.eventEmitter.Subscribe(subscriber)
+	}
+	// Bind to connection Writer so disconnect Unsubscribes (honest mcp_subscribers).
+	s.trackWriterSubscription(bindWriter, subscriptionID)
+
+	return EventsSubscribeResult{
+		SubscriptionID: subscriptionID,
+		EventTypes:     subscribeParams.EventTypes,
+	}, nil
+}
+
+func expandSubscribeEventTypes(rawTypes []string) []EventType {
+	eventTypes := make([]EventType, 0, len(rawTypes))
+	for _, et := range rawTypes {
 		eventTypes = append(eventTypes, EventType(et))
-		if et == string(EventTypeTaskWaker) {
+		switch et {
+		case string(EventTypeTaskWaker):
 			eventTypes = append(eventTypes, EventTypeTaskWakerDot)
-		} else if et == string(EventTypeTaskWakerDot) {
+		case string(EventTypeTaskWakerDot):
 			eventTypes = append(eventTypes, EventTypeTaskWaker)
-		} else if et == string(EventTypeLifecycleEvent) {
+		case string(EventTypeLifecycleEvent):
 			eventTypes = append(eventTypes, EventTypeLifecycleEventUnderscore)
-		} else if et == string(EventTypeLifecycleEventUnderscore) {
+		case string(EventTypeLifecycleEventUnderscore):
 			eventTypes = append(eventTypes, EventTypeLifecycleEvent)
 		}
 	}
-
-	// If no event types specified, subscribe to all
 	if len(eventTypes) == 0 {
-		eventTypes = []EventType{
+		return []EventType{
 			EventTypeLogDebug, EventTypeLogInfo, EventTypeLogWarn, EventTypeLogError,
 			EventTypePermissionDenied, EventTypePermissionGranted,
 			EventTypeToolStarted, EventTypeToolCompleted, EventTypeToolFailed,
@@ -77,79 +114,84 @@ func (s *Server) handleEventsSubscribe(_ context.Context, _ string, params json.
 			EventTypeLifecycleEvent, EventTypeLifecycleEventUnderscore,
 		}
 	}
+	return eventTypes
+}
 
-	// Generate subscription ID
-	// Use client ID from server if not provided in params
-	var clientID string
-	if subscribeParams.ClientID != emptyValue {
-		clientID = subscribeParams.ClientID
-	} else {
-		_ = concurrency.RunInRLockWithLogger(
-			&s.clientIDMu, LockNameMcpServerEventsClientId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				clientID = s.clientID
-				return nil
-			},
-		)
+func (s *Server) resolveSubscriptionClientIDs(ctx context.Context, paramClientID string) (string, string) {
+	var connClientID string
+	if cs := getMCPConnectionState(ctx); cs != nil {
+		connClientID = cs.getClientID()
 	}
-
-	subscriptionID := fmt.Sprintf("sub_%d", time.Now().UnixNano())
-	if clientID != emptyValue {
-		subscriptionID = fmt.Sprintf("%s_%s", clientID, subscriptionID)
+	if paramClientID != emptyValue {
+		return paramClientID, connClientID
 	}
+	if connClientID != emptyValue {
+		return connClientID, connClientID
+	}
+	var serverClientID string
+	_ = concurrency.RunInRLockWithLogger(
+		&s.clientIDMu, LockNameMcpServerEventsClientId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			serverClientID = s.clientID
+			return nil
+		},
+	)
+	return serverClientID, connClientID
+}
 
-	// Create write function that serializes through this connection's message queue.
-	// Direct writes to transportWriter race bufio.Writer with RPC responses (IDE hang).
-	var bindWriter *bufio.Writer
+func (s *Server) lookupEventSubscriberClient(clientID, connClientID string) (*MessageQueue, *MessageFormat, *bufio.Writer) {
+	var queue *MessageQueue
+	var format *MessageFormat
+	var writer *bufio.Writer
 	_ = concurrency.RunInRLockWithLogger(
 		&s.clientsMu, LockNameMcpServerEventsTransport, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
-			if clientID != emptyValue {
-				if client, ok := s.clients[clientID]; ok && client != nil {
-					bindWriter = client.Writer
+			for _, candidate := range []string{clientID, connClientID} {
+				if candidate == emptyValue {
+					continue
+				}
+				if client, ok := s.clients[candidate]; ok && client != nil {
+					queue = client.Queue
+					format = client.Format
+					writer = client.Writer
+					return nil
 				}
 			}
 			return nil
 		},
 	)
-	if bindWriter == nil {
-		_ = concurrency.RunInRLockWithLogger(
-			&s.transportMu, LockNameMcpServerEventsTransport, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				bindWriter = s.transportWriter
-				return nil
-			},
-		)
-	}
+	return queue, format, writer
+}
 
-	writeFunc := func(data []byte) error {
-		var queue *MessageQueue
-		var format *MessageFormat
-		var writer *bufio.Writer
-		_ = concurrency.RunInRLockWithLogger(
-			&s.clientsMu, LockNameMcpServerEventsTransport, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				if clientID != emptyValue {
-					if client, ok := s.clients[clientID]; ok && client != nil {
-						queue = client.Queue
-						format = client.Format
-						writer = client.Writer
-					}
-				}
-				return nil
-			},
-		)
+func (s *Server) resolveEventSubscriberWriter(clientID, connClientID string) *bufio.Writer {
+	_, _, bindWriter := s.lookupEventSubscriberClient(clientID, connClientID)
+	if bindWriter != nil {
+		return bindWriter
+	}
+	_ = concurrency.RunInRLockWithLogger(
+		&s.transportMu, LockNameMcpServerEventsTransport, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			bindWriter = s.transportWriter
+			return nil
+		},
+	)
+	return bindWriter
+}
+
+func (s *Server) makeEventSubscriberWriteFunc(clientID, connClientID string, bindWriter *bufio.Writer) func([]byte) error {
+	return func(data []byte) error {
+		queue, format, writer := s.lookupEventSubscriberClient(clientID, connClientID)
 		if format == nil {
 			format = &MessageFormat{IsRawJSON: true}
 		}
-		if queue != nil && queue.IsActive() {
-			if queue.Enqueue(data, format, "normal", nil) {
-				return nil
-			}
+		if queue != nil && queue.IsActive() && queue.Enqueue(data, format, "normal", nil) {
+			return nil
+		}
+		if writer == nil {
+			writer = bindWriter
 		}
 		if writer != nil {
-			q := s.queueForWriter(writer, format)
-			if q != nil && q.Enqueue(data, format, "normal", nil) {
+			if q := s.queueForWriter(writer, format); q != nil && q.Enqueue(data, format, "normal", nil) {
 				return nil
 			}
 		}
@@ -169,36 +211,8 @@ func (s *Server) handleEventsSubscribe(_ context.Context, _ string, params json.
 		if q := s.getWriterQueue(writer); q != nil && q.Enqueue(data, format, "normal", nil) {
 			return nil
 		}
-		transport := NewDefaultTransport()
-		return transport.WriteMessage(writer, data, format)
+		return NewDefaultTransport().WriteMessage(writer, data, format)
 	}
-
-	// IDE seats (IDE proxy) stay subscribed across long idle Composer turns.
-	// Short idle made "live MCP" look permanently broken. TRACK: core-backlog.
-	maxIdle := 5 * time.Minute
-	if subscribeParams.ClientID == ideProxySubscriberClientID {
-		maxIdle = 24 * time.Hour
-	} else if len(eventTypes) == 1 && eventTypes[0] == EventTypeActionRequired {
-		maxIdle = 24 * time.Hour
-	}
-	subscriber := NewMCPEventSubscriber(
-		subscriptionID,
-		eventTypes,
-		writeFunc,
-		maxIdle,
-	)
-
-	// Subscribe to event emitter
-	if s.eventEmitter != nil {
-		s.eventEmitter.Subscribe(subscriber)
-	}
-	// Bind to connection Writer so disconnect Unsubscribes (honest mcp_subscribers).
-	s.trackWriterSubscription(bindWriter, subscriptionID)
-
-	return EventsSubscribeResult{
-		SubscriptionID: subscriptionID,
-		EventTypes:     subscribeParams.EventTypes,
-	}, nil
 }
 
 // handleEventsUnsubscribe handles the events/unsubscribe method
