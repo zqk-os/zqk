@@ -166,9 +166,15 @@ func runServe(cmd *cobra.Command, args []string) error {
 	server.SetCliInitializationContext(initCtx)
 
 	// CRITICAL: Load config BEFORE bootstrapping CLI tools
-	// This ensures tools are filtered by config security settings from the start
-	// Without this, all commands would be registered when config is nil
-	config, _ := mcp.LoadMCPConfig(initCtx.GetProjectRoot()) //nolint:errcheck // Ignore errors - use defaults if config missing
+	// This ensures tools are filtered by config security settings from the start.
+	// Invalid config (including malformed or negative idle_timeout) fails closed.
+	config, cfgErr := mcp.LoadMCPConfig(initCtx.GetProjectRoot())
+	if cfgErr != nil {
+		return cfgErr
+	}
+	if err := mcp.ValidateIdleTimeout(config); err != nil {
+		return err
+	}
 	server.SetConfig(config)
 	if _, err := mcp.ResolveToolProfile(serveProfile, config); err != nil {
 		return err
