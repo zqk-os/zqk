@@ -358,9 +358,6 @@ func resolveMCPDelegatedSecurityContext(projectRoot string) (*pkgctx.SecurityCon
 	return secCtx, true, nil
 }
 
-// agentSeatRoleID mirrors authcred.AgentSeatRoleID for package-local tests.
-const agentSeatRoleID = authcred.AgentSeatRoleID
-
 // personaLessAgentSeatAllowed delegates to authcred.PersonaLessAgentSeatAllowed.
 func personaLessAgentSeatAllowed(roles, rolePermissions, accountPermissions []string) bool {
 	return authcred.PersonaLessAgentSeatAllowed(roles, rolePermissions, accountPermissions)
