@@ -73,6 +73,7 @@ func consolidatedSharedStatusOwner(outputDir, pkgSegment string) (domainEnumOwne
 	agentPkg := enumModuleBasePath + "/domain_agent"
 	governancePkg := enumModuleBasePath + "/domain_governance"
 	orgPkg := enumModuleBasePath + "/domain_org"
+	deliveryPkg := enumModuleBasePath + "/domain_delivery"
 	owners := map[string]domainEnumOwner{
 		"shared_accounts":                      {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "AccountStatus", ConstPrefix: "AccountStatus"},
 		"shared_qa_success":                    {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "QASuccessStatus", ConstPrefix: "QASuccessStatus"},
@@ -113,6 +114,18 @@ func consolidatedSharedStatusOwner(outputDir, pkgSegment string) (domainEnumOwne
 		"shared_partnerships":                  {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "PartnershipStatus", ConstPrefix: "PartnershipStatus"},
 		"shared_stakeholder_profiles":          {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "StakeholderProfileStatus", ConstPrefix: "StakeholderProfileStatus"},
 		"shared_workstream_transitions":        {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "WorkstreamTransitionStatus", ConstPrefix: "WorkstreamTransitionStatus"},
+		"shared_code_references":               {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "CodeReferenceStatus", ConstPrefix: "CodeReferenceStatus"},
+		"shared_components":                    {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "ComponentStatus", ConstPrefix: "ComponentStatus"},
+		"shared_import_trackings":              {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "ImportTrackingStatus", ConstPrefix: "ImportTrackingStatus"},
+		"shared_pipeline_definitions":          {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "PipelineDefinitionStatus", ConstPrefix: "PipelineDefinitionStatus"},
+		"shared_pipeline_executions":           {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "PipelineExecutionStatus", ConstPrefix: "PipelineExecutionStatus"},
+		"shared_pipelines":                     {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "PipelineStatus", ConstPrefix: "PipelineStatus"},
+		"shared_releases":                      {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "ReleaseStatus", ConstPrefix: "ReleaseStatus"},
+		"shared_rollback_reports":              {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "RollbackReportStatus", ConstPrefix: "RollbackReportStatus"},
+		"shared_scenarios":                     {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "ScenarioStatus", ConstPrefix: "ScenarioStatus"},
+		"shared_technical_debts":               {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "TechnicalDebtStatus", ConstPrefix: "TechnicalDebtStatus"},
+		"shared_technical_specs":               {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "TechnicalSpecStatus", ConstPrefix: "TechnicalSpecStatus"},
+		"shared_workflows":                     {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "WorkflowStatus", ConstPrefix: "WorkflowStatus"},
 	}
 	owner, ok := owners[pkgSegment]
 	return owner, ok
