@@ -96,6 +96,7 @@ The architecture is built on four core pillars:
 
 - **[Strict RWMutex Synchronization Discipline for `pkg/objectidcache.ObjectIDCache` ADR](./ADR_OBJECTIDCACHE_THREAD_SAFETY.md)**: Enforces strict `sync.RWMutex` discipline across all `ObjectIDCache` field accesses, exported mutators, and package hooks with AST static-floor and high-contention `-race` regression verification.
 - **[Linear-Scaling System Check & Fail-Closed Context Cancellation ADR](./ADR_SYSTEM_CHECK_LINEAR_SCALING.md)**: Eliminates >5m CPU stalls in full-workspace `zqk system check` via shared spec/lifecycle memoization, O(1) indexed reverse-reference lookups, single-pass `WalkDir` orphan scanning, and fail-closed `ctx.Err()` propagation.
+- **[Deterministic Test Synchronization — Wave 8 Final ADR](./ADR_DETERMINISTIC_TEST_SYNCHRONIZATION_WAVE8.md)**: Eliminates all 109 remaining long-tail `time.Sleep` calls across 56 `cmd/zqk/*` and `pkg/*` packages (`109 -> 0`), fixes a `pkg/loader` TOCTOU double-load race exposed by deterministic barriers, and locks the zero-sleep floor fail-closed in `pkg/quality/sleep_budget_wave8_test.go` (`F-TST-011`).
 
 ---
 
