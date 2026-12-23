@@ -5,7 +5,7 @@ package auto_fix_rule
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_auto_fix_rulesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_auto_fix_rules"
+	domain_governanceenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_governance"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_auto_fix_rulesenum.Status
+type Status = domain_governanceenum.AutoFixRuleStatus
 
 const (
-	StatusApproved    Status = shared_auto_fix_rulesenum.StatusApproved
-	StatusArchived    Status = shared_auto_fix_rulesenum.StatusArchived
-	StatusConceptual  Status = shared_auto_fix_rulesenum.StatusConceptual
-	StatusError       Status = shared_auto_fix_rulesenum.StatusError
-	StatusImplemented Status = shared_auto_fix_rulesenum.StatusImplemented
-	StatusInProgress  Status = shared_auto_fix_rulesenum.StatusInProgress
-	StatusOriginated  Status = shared_auto_fix_rulesenum.StatusOriginated
-	StatusProposed    Status = shared_auto_fix_rulesenum.StatusProposed
+	StatusApproved    Status = domain_governanceenum.AutoFixRuleStatusApproved
+	StatusArchived    Status = domain_governanceenum.AutoFixRuleStatusArchived
+	StatusConceptual  Status = domain_governanceenum.AutoFixRuleStatusConceptual
+	StatusError       Status = domain_governanceenum.AutoFixRuleStatusError
+	StatusImplemented Status = domain_governanceenum.AutoFixRuleStatusImplemented
+	StatusInProgress  Status = domain_governanceenum.AutoFixRuleStatusInProgress
+	StatusOriginated  Status = domain_governanceenum.AutoFixRuleStatusOriginated
+	StatusProposed    Status = domain_governanceenum.AutoFixRuleStatusProposed
 )
