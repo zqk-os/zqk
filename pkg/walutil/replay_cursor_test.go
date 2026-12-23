@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -124,13 +125,22 @@ func TestReplayFromCursor_IdleEOFSkipsOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	cursor := ReplayCursor{Seq: 1, Offset: int64(len(body))}
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("chmod 0000 enforcement requires non-root POSIX environment")
+	}
 	if err := os.Chmod(path, 0); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(path, paths.FilePerm600) })
+	t.Cleanup(func() {
+		if chmodErr := os.Chmod(path, paths.FilePerm600); chmodErr != nil {
+			t.Logf("cleanup chmod: %v", chmodErr)
+		}
+	})
 	if f, err := fileutil.Open(path); err == nil {
-		_ = f.Close()
-		t.Skip("process can still open chmod-0 file (e.g. root); cannot prove Open was skipped")
+		if closeErr := f.Close(); closeErr != nil {
+			t.Logf("close chmod-0 file: %v", closeErr)
+		}
+		t.Fatalf("unexpectedly opened chmod-0 file %s as non-root user", path)
 	}
 	stats, err := ReplayFromCursor[map[string]any](path, 0, cursor,
 		func(b []byte) (*map[string]any, error) {

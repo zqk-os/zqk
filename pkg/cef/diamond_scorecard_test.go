@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestDiamondScorecard_ParseEmitRoundTrip_V020(t *testing.T) {
@@ -146,9 +148,12 @@ func TestDiamondScorecard_LoadPublishedV020Artifact(t *testing.T) {
 	}
 
 	baselinePath := filepath.Join("..", "..", "docs", "quality", "cef-runs", "2026-12-16-HARDENING-AUDIT", "scorecard.json")
+	if !fileutil.Exists(baselinePath) {
+		t.Skip("baseline scorecard unavailable in this checkout (gitignored cef-runs)")
+	}
 	baseline, err := LoadDiamondScorecardFile(baselinePath)
 	if err != nil {
-		t.Skipf("baseline scorecard unavailable in this checkout (gitignored cef-runs): %v", err)
+		t.Fatalf("LoadDiamondScorecardFile(%s): %v", baselinePath, err)
 	}
 	delta, err := CompareDiamondScorecards(baseline, sc)
 	if err != nil {

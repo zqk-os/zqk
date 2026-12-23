@@ -118,8 +118,7 @@ func TestValidateFilterFields_DeterministicOrder(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		err := ValidateFilterFields("goal", filters)
 		if err == nil {
-			// If global field registry isn't loaded in this isolated test environment, skip.
-			t.Skip("global field registry not loaded for kind goal")
+			t.Fatal("expected ValidateFilterFields to reject unknown fields for kind goal")
 		}
 		if i == 0 {
 			firstErr = err.Error()

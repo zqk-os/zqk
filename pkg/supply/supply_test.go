@@ -12,7 +12,7 @@ import (
 func TestSupplyChainReleaseIntegrity(t *testing.T) {
 	goreleaserBytes, err := fileutil.ReadFile("../../.goreleaser.yaml")
 	if err != nil {
-		t.Skipf("failed to read .goreleaser.yaml: %v", err)
+		t.Fatalf("failed to read .goreleaser.yaml: %v", err)
 	}
 	goreleaserContent := string(goreleaserBytes)
 	if !strings.Contains(goreleaserContent, "signs:") {

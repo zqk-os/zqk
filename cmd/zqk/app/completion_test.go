@@ -39,7 +39,7 @@ func TestCompletionCommand(t *testing.T) {
 		buildCmd := execwrap.Command("go", "build", "-o", exe, "./cmd/zqk")
 		zqkenv.WireExecForIsolatedProject(buildCmd, root)
 		if out, err := buildCmd.CombinedOutput(); err != nil {
-			t.Skipf("could not build zqk for completion test: %v\n%s", err, out)
+			t.Fatalf("could not build zqk for completion test: %v\n%s", err, out)
 		}
 	}
 

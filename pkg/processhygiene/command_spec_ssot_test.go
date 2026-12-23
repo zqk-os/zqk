@@ -35,11 +35,11 @@ func TestCommandSpecSSOTDecisionRecorded(t *testing.T) {
 	repoRoot := findRepoRoot(t)
 	decisionsDir := filepath.Join(repoRoot, paths.ProcessDir, "decisions")
 
+	if !fileutil.Exists(decisionsDir) {
+		t.Skip("skipping in git-clean environment without local process state")
+	}
 	entries, err := fileutil.ReadDir(decisionsDir)
 	if err != nil {
-		if fileutil.IsNotExist(err) {
-			t.Skip("skipping in git-clean environment without local process state")
-		}
 		t.Fatalf("ReadDir %s: %v", decisionsDir, err)
 	}
 

@@ -94,10 +94,7 @@ func TestUICmd_Web_AllFallbackPortsInUse(t *testing.T) {
 	}()
 	for p := 8080; p <= 8095; p++ {
 		l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p))
-		if err != nil {
-			t.Skipf("cannot bind all ports: %v", err)
-			return
-		}
+		require.NoError(t, err, "bind fallback port %d", p)
 		listeners = append(listeners, l)
 	}
 	_, err := execUI(t, proj.Root, nil, "--web")
@@ -129,10 +126,7 @@ func TestUICmd_Web_AutoFallbackSuccess(t *testing.T) {
 	testkit.RegisterStorageTestCleanup(t, proj.Root, nil)
 	defer cleanupIsolatedProject(t, proj.Root)
 	l8080, err := net.Listen("tcp", "127.0.0.1:8080")
-	if err != nil {
-		t.Skipf("cannot bind 8080: %v", err)
-		return
-	}
+	require.NoError(t, err, "bind port 8080")
 	defer l8080.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())

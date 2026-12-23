@@ -162,7 +162,7 @@ func TestKeystoreCreate_ValidKey(t *testing.T) {
 		// Verify file permissions when we found the file (path from walk; in CAS/job env the file may live elsewhere so Stat can fail)
 		fileInfo, err := fileutil.Stat(filePath)
 		if err != nil {
-			t.Skipf("Keystore file from walk not stat-able in this environment (e.g. CAS or scheduler job layout): %v", err)
+			t.Fatalf("failed to stat keystore file %s found during walk: %v", filePath, err)
 		}
 		fileMode := fileInfo.Mode().Perm()
 		if fileMode != fileutil.FileMode(0600) {

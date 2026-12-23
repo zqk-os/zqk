@@ -95,9 +95,6 @@ func TestValidation_POL_DEBUG_001_ExactReplica(t *testing.T) {
 
 	// Create the object
 	if err := fileStorage.Create(ctx, secCtx, obj); err != nil {
-		if strings.Contains(err.Error(), "unknown object kind: policy") {
-			t.Skipf("Policy kind not available in test env (e.g. object_specs not present under bundler): %v", err)
-		}
 		t.Fatalf("Failed to create object: %v", err)
 	}
 

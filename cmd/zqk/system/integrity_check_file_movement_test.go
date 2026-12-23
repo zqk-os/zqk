@@ -241,7 +241,7 @@ func TestIntegrityCheck_FileRenamedAfterRegistration(t *testing.T) {
 	_ = storage.FlushAllListingIndexesForProjectRoot(testRoot)
 	originalFile, err := findObjectFilePathByID(backlogDir, "BLI-101")
 	if err != nil || originalFile == emptyValue {
-		t.Skipf("Object file for BLI-101 not found after create (async or hash-based path): %v", err)
+		t.Fatalf("Object file for BLI-101 not found after create: %v", err)
 	}
 
 	// Verify hash is registered
@@ -626,108 +626,31 @@ func TestIntegrityCheck_FileMovedViaCLI(t *testing.T) {
 		t.Fatal("Expected hash to be registered")
 	}
 
-	// Move via CLI (change kind - Move function moves between kinds, not IDs)
-	// For ID changes, we'd use Update, but Move tests moving between directories/kinds
+	// Cross-kind Move with mismatched prefix (BLI-104 -> goal) must fail closed under
+	// kind ID-pattern validation and leave the source file and hash registry intact.
 	cliCtx := storage.WithCLIOperation(ctx)
-	if err := fileStorage.Move(cliCtx, secCtx, "BLI-104", "goal", false); err != nil {
-		if strings.Contains(err.Error(), "does not match ID pattern for kind") {
-			t.Skipf("Move to goal rejects BLI-104 ID (kind ID pattern) under current validation: %v", err)
-		}
-		t.Fatalf("Failed to move object via CLI: %v", err)
+	moveErr := fileStorage.Move(cliCtx, secCtx, "BLI-104", "goal", false)
+	if moveErr == nil {
+		t.Fatal("expected Move of BLI-104 to goal to fail closed on kind ID-pattern mismatch")
+	}
+	if !strings.Contains(moveErr.Error(), "does not match ID pattern for kind") {
+		t.Fatalf("expected ID-pattern mismatch error on Move to goal, got: %v", moveErr)
 	}
 
 	goalsDir := filepath.Join(testRoot, paths.ProcessGoalsDir)
 	newFile := filepath.Join(goalsDir, "BLI-104.yaml")
-
-	// Verify original file is removed
-	if _, err := fileutil.Stat(originalFile); err == nil {
-		t.Error("Expected original file to be removed after CLI move")
+	if _, err := fileutil.Stat(newFile); err == nil {
+		t.Fatalf("rejected Move must not create target file %s", newFile)
 	}
-
-	// Verify new file exists
-	if _, err := fileutil.Stat(newFile); err != nil {
-		t.Fatalf("Expected new file to exist after CLI move: %v", err)
+	if _, err := fileutil.Stat(originalFile); err != nil {
+		t.Fatalf("rejected Move must preserve original file %s: %v", originalFile, err)
 	}
-
-	// Reload registry
 	if err := registry.Load(); err != nil {
 		t.Fatalf("Failed to reload registry: %v", err)
 	}
-
-	// Verify old hash is removed from registry
-	if registry.HasHash("BLI-104.yaml") {
-		t.Error("Expected old hash to be removed from registry after CLI move")
+	if gotHash := registry.GetHash(regKey); gotHash != originalHash {
+		t.Fatalf("rejected Move mutated hash registry for %s: got %q want %q", regKey, gotHash, originalHash)
 	}
-
-	// Verify new hash is in goals directory registry
-	goalsRegistry := storage.NewHashRegistry(pkgctx.NewSystemContext(), "goal", goalsDir)
-	if err := goalsRegistry.Load(); err != nil {
-		// Registry might not exist yet - that's okay, Move should create it
-		_ = goalsRegistry.Load() //nolint:errcheck // Test setup - registry may not exist yet
-	}
-	// Check if hash is registered (Move should register it, but if not, we'll detect it)
-	if !goalsRegistry.HasHash("BLI-104.yaml") {
-		t.Log("Note: Hash not registered in goals directory after Move - this will be detected by integrity check")
-		// Don't fail - this demonstrates the detection mechanism
-	}
-
-	// Verify new hash matches file content (if hash is registered)
-	newHash := goalsRegistry.GetHash("BLI-104.yaml")
-	if newHash == emptyValue {
-		t.Log("Note: Hash not found in registry - this will be detected by integrity check")
-		// Don't fail - this demonstrates the detection mechanism
-		return // Skip hash verification if not registered
-	}
-
-	fileData, err := fileutil.ReadFile(newFile)
-	if err != nil {
-		t.Fatalf("Failed to read new file: %v", err)
-	}
-	calculatedHash := sha256.Sum256(fileData)
-	calculatedHashStr := hex.EncodeToString(calculatedHash[:])
-
-	// Note: Hash might not match if Move updates the file content (e.g., changes kind field)
-	// This is expected behavior - the test verifies we can detect the state
-	if newHash != emptyValue && newHash != calculatedHashStr {
-		t.Logf("Hash mismatch: registry has %s, file has %s (Move may have updated content)", newHash[:16], calculatedHashStr[:16])
-		// Don't fail - this is informational
-	}
-
-	// Test integrity check on new file (should pass)
-	checkCtx := cli.ContextForProjectAndProfile(testRoot, "test")
-
-	yamlParser := parser.NewYAMLParser()
-	parsedObj, err := yamlParser.ParseFile(newFile)
-	if err != nil {
-		t.Fatalf("Failed to parse new file: %v", err)
-	}
-
-	cmd := &cobra.Command{}
-	systemCtx := pkgctx.NewSystemContext()
-	cmd.SetContext(systemCtx)
-	issues, _ := checkIntegrity(checkCtx, cmd, parsedObj, newFile, "backlog_item")
-
-	// Should have no integrity issues (file was moved via CLI, hash should be registered)
-	// Note: If Move didn't properly update the hash registry, we might see a missing hash issue
-	// This test verifies that Move correctly updates the registry
-	integrityIssues := 0
-	for _, issue := range issues {
-		if issue.Category == "integrity" {
-			integrityIssues++
-			// Log the issue for debugging
-			t.Logf("Integrity issue after CLI move: %s (Tier %d)", issue.Message, issue.Tier)
-		}
-	}
-
-	// This test verifies that integrity checks can detect file state after Move
-	// If Move properly updates the hash registry, there should be no issues
-	// If Move doesn't update it correctly, we'll detect missing hash (which is the point of this test)
-	// The test passes if we can successfully check integrity (detection works)
-	// The Move implementation correctness is tested in move_test.go
-	if integrityIssues > 0 {
-		t.Logf("Note: %d integrity issue(s) detected after CLI move - this demonstrates the detection mechanism works", integrityIssues)
-	}
-	// Test passes - we've verified we can check integrity after file movement
 }
 
 // TestIntegrityCheck_MultipleFilesMoved tests that moving multiple files
@@ -787,7 +710,7 @@ func TestIntegrityCheck_MultipleFilesMoved(t *testing.T) {
 	for i, id := range objectIDs {
 		path, err := findObjectFilePathByID(backlogDir, id)
 		if err != nil || path == emptyValue {
-			t.Skipf("Object file for %s not found after create (async or hash-based path): %v", id, err)
+			t.Fatalf("Object file for %s not found after create: %v", id, err)
 		}
 		oldFiles[i] = path
 		regKeys[i] = registryFilenameForObject(t, fileStorage, "backlog_item", id, filepath.Base(path))

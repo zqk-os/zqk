@@ -3,6 +3,7 @@ package utility
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/datacell"
@@ -28,8 +29,11 @@ func TestCollectFilesByKind_SkipsSymlinks(t *testing.T) {
 	if err := fileutil.WriteFile(outside, []byte("id: BLI-999\nkind: backlog_item\n"), paths.FilePerm644); err != nil {
 		t.Fatal(err)
 	}
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires elevated privileges on Windows")
+	}
 	if err := os.Symlink(outside, filepath.Join(kindDir, "BLI-LINK.yaml")); err != nil {
-		t.Skipf("symlink not supported: %v", err)
+		t.Fatalf("failed to create symlink fixture: %v", err)
 	}
 
 	files, errs := collectFilesByKind(root, objects.KindBacklogItem, logging.GetLoggerFromProfile("system"), true)

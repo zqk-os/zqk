@@ -3,6 +3,7 @@ package memgraph
 import (
 	"context"
 	"errors"
+	"net"
 	"runtime"
 	"sync"
 	"testing"
@@ -347,10 +348,21 @@ func TestMemGraphConnectionPool_HangingConnection(t *testing.T) {
 	}
 }
 
+func isMemGraphReachable(addr string) bool {
+	conn, err := net.DialTimeout("tcp", addr, 200*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	return conn.Close() == nil
+}
+
 // TestMemGraphConnectionPool_ReturnConnectionWithOpenTransaction tests that
 // connections with open transactions are properly handled
 func TestMemGraphConnectionPool_ReturnConnectionWithOpenTransaction(t *testing.T) {
 	t.Parallel()
+	if !isMemGraphReachable("localhost:7687") {
+		t.Skip("MemGraph server not listening on localhost:7687")
+	}
 	config := MemGraphConfig{
 		Host:     "localhost",
 		Port:     7687,
@@ -367,23 +379,13 @@ func TestMemGraphConnectionPool_ReturnConnectionWithOpenTransaction(t *testing.T
 
 	conn, err := pool.GetConnection(ctx)
 	if err != nil {
-		t.Skip("Skipping test - connection creation not yet implemented")
-		return
+		t.Fatalf("GetConnection failed: %v", err)
 	}
 
 	// Start a transaction (if supported)
 	tx, err := conn.BeginTransaction(ctx)
 	if err != nil {
-		// Skip if connection/session not properly initialized (expected when MemGraph not running)
-		if err.Error() == "bolt client not initialized" ||
-			err.Error() == "bolt driver not initialized" ||
-			err.Error() == "session is nil - connection not properly initialized" ||
-			err.Error() == "failed to create session - driver returned nil" {
-			t.Skip("Skipping test - MemGraph not running or connection not initialized")
-			return
-		}
-		t.Skipf("Skipping test - transaction support not yet implemented: %v", err)
-		return
+		t.Fatalf("BeginTransaction failed: %v", err)
 	}
 
 	// Return connection with open transaction

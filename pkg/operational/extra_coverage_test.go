@@ -273,7 +273,7 @@ func TestCongruenceRun_NoCacheStorageCount(t *testing.T) {
 
 	storageProvider, err := storage.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		t.Skipf("file storage init: %v", err)
+		t.Fatalf("file storage init: %v", err)
 	}
 	testkit.RegisterStorageTestCleanup(t, tmpDir, storageProvider)
 	registerCongruenceStorageTeardown(t, tmpDir, storageProvider)

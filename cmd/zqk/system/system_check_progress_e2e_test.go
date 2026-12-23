@@ -52,7 +52,7 @@ func TestSystemCheck_ProgressUpdates_E2E(t *testing.T) {
 
 	moduleRoot, err := findModuleRoot()
 	if err != nil {
-		t.Skipf("Not in a Go module - skipping e2e test: %v", err)
+		t.Fatalf("Not in a Go module: %v", err)
 	}
 
 	// Set up isolated temp project environment including specs
@@ -440,25 +440,16 @@ func testFullCheckWithFollow(t *testing.T, binaryPath, projectRoot string) {
 	t.Logf("Discovery progress seen: %v", hasDiscoveryProgress)
 	t.Logf("Validation progress seen: %v", hasValidationProgress)
 
-	// When run under the test bundler (scheduler), ZQK_TEST_ROOT or minimal env can result in
-	// 0 objects / no discovery or validation progress on stderr, or only a timeout error line.
-	// Skip instead of failing so the bundler stays green; the test still validates the happy path when run locally.
 	if !hasDiscoveryStart && !hasDiscoveryProgress && !hasValidationProgress {
 		if len(allStderr) == 0 || len(strings.TrimSpace(stderrText)) < 50 {
-			t.Skipf("No progress messages on stderr (likely 0 objects or minimal env when run under scheduler); stderr lines=%d", len(allStderr))
+			t.Fatalf("No progress messages on stderr; stderr lines=%d content=%q", len(allStderr), stderrText)
 		}
 		if len(allStderr) <= 2 && (strings.Contains(stderrText, "timed out") || strings.Contains(stderrText, "Command execution failed")) {
-			t.Skipf("Stderr only contains timeout/error (minimal env or slow run under scheduler); stderr lines=%d", len(allStderr))
+			t.Fatalf("Stderr only contains timeout/error; stderr lines=%d content=%q", len(allStderr), stderrText)
 		}
 	}
-	// With 0 objects we see discovery start but no "Discovering... found" or validation progress; skip assertions.
-	if hasDiscoveryStart && !hasDiscoveryProgress && !hasValidationProgress &&
-		(strings.Contains(stderrText, "Validating 0 objects") || strings.Contains(stderrText, "0/0 objects")) {
-		t.Skipf("System check had 0 objects so no discovery/validation progress lines (typical under scheduler); stderr lines=%d", len(allStderr))
-	}
-	// Discovery started but no progress lines seen (timeout, buffering, or minimal env under scheduler).
 	if hasDiscoveryStart && !hasDiscoveryProgress && !hasValidationProgress {
-		t.Skipf("Discovery/validation progress not seen in stderr (timeout or minimal env under scheduler); stderr lines=%d", len(allStderr))
+		t.Fatalf("Discovery/validation progress not seen in stderr; stderr lines=%d content=%q", len(allStderr), stderrText)
 	}
 
 	if !hasDiscoveryStart {

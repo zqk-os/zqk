@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -86,7 +85,7 @@ func TestMCPServerStdioGetCurrentBacklogItem(t *testing.T) {
 		zqkBin = filepath.Join(repoRoot, "zqk")
 	}
 	if _, err := fileutil.Stat(zqkBin); err != nil {
-		t.Skipf("no zqk binary at bin/zqk or ./zqk in repo root %s (run: make build-all or go build -o zqk ./cmd/zqk)", repoRoot)
+		t.Fatalf("no zqk binary at bin/zqk or ./zqk in repo root %s (run: make build-all or go build -o zqk ./cmd/zqk): %v", repoRoot, err)
 	}
 
 	ctx, cancel := context.WithTimeout(stdioTestBaseCtx(), stdioTestTimeout)
@@ -149,8 +148,10 @@ func TestMCPServerStdioGetCurrentBacklogItem(t *testing.T) {
 	case err := <-initErr:
 		t.Fatalf("read init response: %v (stderr: %s)", err, stderrBuf.String())
 	case <-time.After(30 * time.Second):
-		_ = cmd.Process.Kill()
-		t.Skipf("full server (zqk mcp serve) init did not return within 30s; configured server (bin/zqk-mcp) test validates fast path; stderr: %s", stderrBuf.String())
+		if killErr := cmd.Process.Kill(); killErr != nil {
+			t.Logf("kill timed-out server: %v", killErr)
+		}
+		t.Fatalf("full server (zqk mcp serve) init did not return within 30s; stderr: %s", stderrBuf.String())
 	}
 	var initParsed map[string]any
 	if err := json.Unmarshal(initResp, &initParsed); err != nil {
@@ -231,7 +232,7 @@ func TestConfiguredMCPServerStdio(t *testing.T) {
 	// Configured server per .ide/mcp.json: command "bin/zqk-mcp", cwd "${workspaceFolder}"
 	zqkMcp := filepath.Join(repoRoot, "bin", "zqk-mcp")
 	if _, err := fileutil.Stat(zqkMcp); err != nil {
-		t.Skipf("configured MCP server bin/zqk-mcp not found in %s (run: make bin/zqk-mcp)", repoRoot)
+		t.Fatalf("configured MCP server bin/zqk-mcp not found in %s (run: make bin/zqk-mcp): %v", repoRoot, err)
 	}
 
 	ctx, cancel := context.WithTimeout(stdioTestBaseCtx(), 45*time.Second)
@@ -366,7 +367,7 @@ func TestConfiguredMCPServerStdioDiagnostics(t *testing.T) {
 	repoRoot := filepath.Clean(filepath.Join(dir, "..", ".."))
 	zqkMcp := filepath.Join(repoRoot, "bin", "zqk-mcp")
 	if _, err := fileutil.Stat(zqkMcp); err != nil {
-		t.Skipf("bin/zqk-mcp not found (run: make bin/zqk-mcp)")
+		t.Fatalf("bin/zqk-mcp not found (run: make bin/zqk-mcp): %v", err)
 	}
 
 	ctx, cancel := context.WithTimeout(stdioTestBaseCtx(), 60*time.Second)
@@ -471,7 +472,7 @@ func TestConfiguredMCPServerStdioObjectList(t *testing.T) {
 
 	zqkMcp := filepath.Join(repoRoot, "bin", "zqk-mcp")
 	if _, err := fileutil.Stat(zqkMcp); err != nil {
-		t.Skipf("configured MCP server bin/zqk-mcp not found in %s (run: make bin/zqk-mcp)", repoRoot)
+		t.Fatalf("configured MCP server bin/zqk-mcp not found in %s (run: make bin/zqk-mcp): %v", repoRoot, err)
 	}
 
 	ctx, cancel := context.WithTimeout(stdioTestBaseCtx(), 35*time.Second)
@@ -589,7 +590,7 @@ func TestConfiguredMCPServerStdioObjectListCache(t *testing.T) {
 
 	zqkMcp := filepath.Join(repoRoot, "bin", "zqk-mcp")
 	if _, err := fileutil.Stat(zqkMcp); err != nil {
-		t.Skipf("configured MCP server bin/zqk-mcp not found in %s (run: make bin/zqk-mcp)", repoRoot)
+		t.Fatalf("configured MCP server bin/zqk-mcp not found in %s (run: make bin/zqk-mcp): %v", repoRoot, err)
 	}
 
 	ctx, cancel := context.WithTimeout(stdioTestBaseCtx(), 50*time.Second)
@@ -709,7 +710,7 @@ func TestConfiguredMCPServerStdioPrompts(t *testing.T) {
 
 	zqkMcp := filepath.Join(repoRoot, "bin", "zqk-mcp")
 	if _, err := fileutil.Stat(zqkMcp); err != nil {
-		t.Skipf("configured MCP server bin/zqk-mcp not found in %s (run: make bin/zqk-mcp)", repoRoot)
+		t.Fatalf("configured MCP server bin/zqk-mcp not found in %s (run: make bin/zqk-mcp): %v", repoRoot, err)
 	}
 
 	ctx, cancel := context.WithTimeout(stdioTestBaseCtx(), 60*time.Second)
@@ -903,7 +904,7 @@ func TestConfiguredMCPServerStdioResourcesAndTools(t *testing.T) {
 
 	zqkMcp := filepath.Join(repoRoot, "bin", "zqk-mcp")
 	if _, err := fileutil.Stat(zqkMcp); err != nil {
-		t.Skipf("configured MCP server bin/zqk-mcp not found in %s (run: make bin/zqk-mcp)", repoRoot)
+		t.Fatalf("configured MCP server bin/zqk-mcp not found in %s (run: make bin/zqk-mcp): %v", repoRoot, err)
 	}
 
 	ctx, cancel := context.WithTimeout(stdioTestBaseCtx(), 30*time.Second)
@@ -1056,7 +1057,7 @@ func TestMCPServerStdioHelpPrompt(t *testing.T) {
 	repoRoot := filepath.Clean(filepath.Join(dir, "..", ".."))
 	zqkMcp := filepath.Join(repoRoot, "bin", "zqk-mcp")
 	if _, err := fileutil.Stat(zqkMcp); err != nil {
-		t.Skipf("bin/zqk-mcp not found (run: make bin/zqk-mcp)")
+		t.Fatalf("bin/zqk-mcp not found (run: make bin/zqk-mcp): %v", err)
 	}
 	ctx, cancel := context.WithTimeout(stdioTestBaseCtx(), 15*time.Second)
 	defer cancel()
@@ -1151,7 +1152,7 @@ func TestMCPServerStdioWelcomePrompt(t *testing.T) {
 	repoRoot := filepath.Clean(filepath.Join(dir, "..", ".."))
 	zqkMcp := filepath.Join(repoRoot, "bin", "zqk-mcp")
 	if _, err := fileutil.Stat(zqkMcp); err != nil {
-		t.Skipf("bin/zqk-mcp not found (run: make bin/zqk-mcp)")
+		t.Fatalf("bin/zqk-mcp not found (run: make bin/zqk-mcp): %v", err)
 	}
 	ctx, cancel := context.WithTimeout(stdioTestBaseCtx(), 15*time.Second)
 	defer cancel()
@@ -1245,7 +1246,7 @@ func TestConfiguredMCPServerStdioUsefulAsClient(t *testing.T) {
 	repoRoot := filepath.Clean(filepath.Join(dir, "..", ".."))
 	zqkMcp := filepath.Join(repoRoot, "bin", "zqk-mcp")
 	if _, err := fileutil.Stat(zqkMcp); err != nil {
-		t.Skipf("bin/zqk-mcp not found (run: make bin/zqk-mcp)")
+		t.Fatalf("bin/zqk-mcp not found (run: make bin/zqk-mcp): %v", err)
 	}
 
 	ctx, cancel := context.WithTimeout(stdioTestBaseCtx(), 60*time.Second)

@@ -189,24 +189,28 @@ func TestSpecBuilderIntegration(t *testing.T) {
 	}
 }
 
-// TestSpecBuilderWithExistingScenarios tests generating from the actual scenarios.yaml file
+// TestSpecBuilderWithExistingScenarios tests generating from a scenarios.yaml spec file
 func TestSpecBuilderWithExistingScenarios(t *testing.T) {
 	t.Parallel()
-	// Find the test-scenarios/scenarios.yaml file
-	cwd, err := fileutil.Getwd()
-	if err != nil {
-		t.Fatalf("Failed to get current directory: %v", err)
-	}
-	projectRoot := filepath.Join(cwd, "..", "..", "..")
-	scenariosFile := filepath.Join(projectRoot, "test-scenarios", "scenarios.yaml")
-
-	// Skip if file doesn't exist
-	if _, err := fileutil.Stat(scenariosFile); fileutil.IsNotExist(err) {
-		t.Skipf("Scenarios file not found: %s", scenariosFile)
-	}
-
-	// Create temporary output directory
 	tmpDir := t.TempDir()
+	scenariosFile := filepath.Join(tmpDir, "scenarios.yaml")
+	sampleScenarios := `scenarios:
+  - name: "sample_echo_scenario"
+    description: "Sample generated scenario fixture"
+    category: "integration"
+    response_processor: "noop"
+    tests:
+      - name: "Echo step"
+        tool: "zqk_test_echo"
+        args:
+          message: "hello"
+        expected:
+          success: true
+`
+	if err := fileutil.WriteSecureFile(scenariosFile, []byte(sampleScenarios)); err != nil {
+		t.Fatalf("Failed to write scenarios fixture: %v", err)
+	}
+
 	outputDir := filepath.Join(tmpDir, "generated")
 	if err := fileutil.MkdirAll(outputDir, paths.DirPerm755); err != nil {
 		t.Fatalf("Failed to create output directory: %v", err)

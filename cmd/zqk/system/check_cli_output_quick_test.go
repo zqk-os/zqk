@@ -28,8 +28,8 @@ func TestCheckCommand_JSONLOutput_Quick(t *testing.T) {
 	if outputPath == emptyValue {
 		// Try relative path from current directory
 		outputPath = "test-scenarios/check-violation-resolver/check-original.jsonl"
-		if _, err := fileutil.Stat(outputPath); fileutil.IsNotExist(err) {
-			t.Skipf("Output file not found - run check command first to create: test-scenarios/check-violation-resolver/check-original.jsonl")
+		if !fileutil.Exists(outputPath) {
+			t.Skipf("Output file not found - run check command first to create: %s", outputPath)
 			return
 		}
 	}
