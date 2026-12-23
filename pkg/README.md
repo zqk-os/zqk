@@ -122,7 +122,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [license](./license/) | `github.com/zqk-os/zqk/pkg/license` | 1+3 | 3 | - | ❌ - | Open-source license compliance, copyright header verification, and SPDX tracking. |
 | [lifecycle](./lifecycle/) | `github.com/zqk-os/zqk/pkg/lifecycle` | 16+33 | 33 | - | ❌ - | Kernel object lifecycle state machine, phase transitions, and validation rules. |
 | [liveness](./liveness/) | `github.com/zqk-os/zqk/pkg/liveness` | 3+4 | 4 | - | ❌ - | Liveness component and domain abstractions for ZQK Core. |
-| [llm](./llm/) | `github.com/zqk-os/zqk/pkg/llm` | 23+24 | 24 | semanticcache | ❌ - | LLM client abstractions, prompt completion handlers, and model provider routing. |
+| [llm](./llm/) | `github.com/zqk-os/zqk/pkg/llm` | 23+27 | 27 | semanticcache | ❌ - | LLM client abstractions, prompt completion handlers, and model provider routing. |
 | [loader](./loader/) | `github.com/zqk-os/zqk/pkg/loader` | 3+4 | 4 | - | ✅ [README](./loader/README.md) | Abstract **component loader** pattern: shared state as atomics, callback on state change, configurable timeouts (default config... |
 | [localci](./localci/) | `github.com/zqk-os/zqk/pkg/localci` | 4+4 | 4 | - | ❌ - | Local CI runner simulation, fast-fail checks, and pre-push verification. |
 | [lockhealth](./lockhealth/) | `github.com/zqk-os/zqk/pkg/lockhealth` | 1+3 | 3 | - | ❌ - | Verified stale-lock cleanup primitives with fail-closed semantics, usable across subsystems (scheduler, file lock strategies, s... |
