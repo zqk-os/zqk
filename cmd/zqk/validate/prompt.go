@@ -24,7 +24,7 @@ type buildPromptOptions struct {
 func NewBuildPromptCmd() *cobra.Command {
 	var opts buildPromptOptions
 
-	cmd := bldr_cli_cmd_v1.NewAgentBuildPromptCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewSystemValidateBuildPromptCommandBuilder()
 	cmd.Use = "build-prompt"
 	cmd.Short = "Generate a fully policy-injected prompt for an agent task"
 	cmd.Long = `Generates a markdown prompt for an agent task by injecting active project policies,

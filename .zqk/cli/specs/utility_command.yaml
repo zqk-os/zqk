@@ -1,0 +1,6 @@
+$schema: "_schemas/command_spec.schema.json"
+
+name: "utility"
+short: "Utility commands for version, migration, and maintenance"
+
+common_flags: false

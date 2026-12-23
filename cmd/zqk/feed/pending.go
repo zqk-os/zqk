@@ -14,7 +14,7 @@ import (
 
 // NewPendingCmd creates zqk feed pending (diagnostic inbox/outbox).
 func NewPendingCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewPendingCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewFeedPendingCommandBuilder()
 	cmd.RunE = runFeedPending
 	return cmd
 }

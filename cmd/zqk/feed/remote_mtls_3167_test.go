@@ -262,7 +262,6 @@ func runStaticFloorRemoteMTLS3167(t *testing.T) {
 		{"agent_feed_wake", ".zqk/cli/specs/agent/feed/wake_command.yaml", bldr_cli_cmd_v1.NewAgentFeedWakeCommandBuilder},
 		{"feed_watch", ".zqk/cli/specs/feed/watch_command.yaml", NewWatchCmd},
 		{"agent_feed_watch", ".zqk/cli/specs/agent/feed/watch_command.yaml", bldr_cli_cmd_v1.NewAgentFeedWatchCommandBuilder},
-		{"legacy_watch_builder", ".zqk/cli/specs/feed/watch_command.yaml", bldr_cli_cmd_v1.NewWatchCommandBuilder},
 	}
 	requiredFlags := []string{"tcp", "tls-cert", "tls-key", "tls-ca"}
 	for _, tc := range cases {
