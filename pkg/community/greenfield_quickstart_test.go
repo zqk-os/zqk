@@ -9,6 +9,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -53,26 +54,28 @@ func isolatedQuickstartEnv(t *testing.T) (string, []string) {
 	return fakeHome, env
 }
 
-func resolveQuickstartBinary(root string) string {
+func resolveQuickstartBinary(t *testing.T, root string) string {
+	t.Helper()
 	binPath := filepath.Join(root, "bin", "zqk")
 	if fileutil.Exists(binPath) {
 		return binPath
 	}
-	return filepath.Join(root, "bin", "zqk-stable")
+	stablePath := filepath.Join(root, "bin", "zqk-stable")
+	if fileutil.Exists(stablePath) {
+		return stablePath
+	}
+	return testkit.EnsureZqkBinary(t, root)
 }
 
 // TestGreenfieldQuickstart_FunctionalAcceptance verifies that a stranger in a brand new,
 // empty greenfield directory can initialize a standalone kernel, execute agent onboarding,
-// and discover actionable tasks with zero monorepo dependencies (BLI-1789627308995091000-e04be613 / CRIT-1789627308995091000-ca2344e6).
+// and discover actionable tasks with zero monorepo dependencies.
 func TestGreenfieldQuickstart_FunctionalAcceptance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
 	}
 	root := communityCheckoutRoot(t)
-	binPath := resolveQuickstartBinary(root)
-	if !fileutil.Exists(binPath) {
-		t.Fatalf("zqk executable not found at %s", binPath)
-	}
+	binPath := resolveQuickstartBinary(t, root)
 
 	fakeHome, isoEnv := isolatedQuickstartEnv(t)
 	greenfieldDir := t.TempDir()
@@ -158,13 +161,10 @@ func TestGreenfieldQuickstart_FunctionalAcceptance(t *testing.T) {
 }
 
 // TestGreenfieldQuickstart_BoundaryAndErrorHandling verifies boundary conditions, negative testing,
-// and graceful recovery when running in invalid environments (CRIT-1789627308995092000-35afd14e).
+// and graceful recovery when running in invalid environments.
 func TestGreenfieldQuickstart_BoundaryAndErrorHandling(t *testing.T) {
 	root := communityCheckoutRoot(t)
-	binPath := resolveQuickstartBinary(root)
-	if !fileutil.Exists(binPath) {
-		t.Skip("zqk binary not yet built; skipping quickstart CLI test")
-	}
+	binPath := resolveQuickstartBinary(t, root)
 
 	_, isoEnv := isolatedQuickstartEnv(t)
 
@@ -180,32 +180,43 @@ func TestGreenfieldQuickstart_BoundaryAndErrorHandling(t *testing.T) {
 		t.Errorf("unexpected quickstart JSON output: %s", string(quickOut))
 	}
 
-	// 2. Verify agent-onboard with nonexistent directory does not panic
+	// 2. Verify agent-onboard with nonexistent directory fails cleanly without panic
 	badDir := filepath.Join(t.TempDir(), "missing_dir")
 	detectCmd := execwrap.Command(binPath, "system", "agent-onboard", "--detect-only", "--format", "json")
 	detectCmd.Dir = badDir
 	detectCmd.Env = isoEnv
-	_ = detectCmd.Run() // Must not panic or crash
+	if err := detectCmd.Run(); err == nil {
+		t.Errorf("expected agent-onboard to fail when directory does not exist: %s", badDir)
+	}
 }
 
 // TestGreenfieldQuickstart_IntegrationAndConformance verifies end-to-end quickstart execution
-// and documentation references (CRIT-1789627308995093000-39fa3a52).
+// and open-core walkthrough script conformance.
 func TestGreenfieldQuickstart_IntegrationAndConformance(t *testing.T) {
 	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "test-community-quickstart-e2e.sh")
-	if !fileutil.Exists(scriptPath) {
-		t.Skip("test-community-quickstart-e2e.sh not present in open-core community distribution")
+	if fileutil.Exists(scriptPath) {
+		_, isoEnv := isolatedQuickstartEnv(t)
+		cmd := execwrap.Command("bash", scriptPath)
+		cmd.Dir = root
+		cmd.Env = isoEnv
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("test-community-quickstart-e2e.sh failed: %v\nOutput:\n%s", err, string(out))
+		}
+		if !strings.Contains(string(out), "All checks passed") {
+			t.Errorf("expected success confirmation in e2e output, got:\n%s", string(out))
+		}
+		return
 	}
 
-	_, isoEnv := isolatedQuickstartEnv(t)
-	cmd := execwrap.Command("bash", scriptPath)
-	cmd.Dir = root
-	cmd.Env = isoEnv
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("test-community-quickstart-e2e.sh failed: %v\nOutput:\n%s", err, string(out))
+	// Open-core ships scripts/open-core/test-greenfield-walkthrough.sh; verify syntax and presence fail-closed.
+	walkthroughScript := filepath.Join(root, "scripts", "open-core", "test-greenfield-walkthrough.sh")
+	if !fileutil.Exists(walkthroughScript) {
+		t.Fatalf("expected open-core walkthrough script at %s", walkthroughScript)
 	}
-	if !strings.Contains(string(out), "All checks passed") {
-		t.Errorf("expected success confirmation in e2e output, got:\n%s", string(out))
+	syntaxCmd := execwrap.Command("bash", "-n", walkthroughScript)
+	if out, err := syntaxCmd.CombinedOutput(); err != nil {
+		t.Fatalf("test-greenfield-walkthrough.sh syntax check failed: %v\nOutput:\n%s", err, string(out))
 	}
 }

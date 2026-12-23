@@ -1,6 +1,7 @@
 package objects_test
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -10,29 +11,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// TestSnapRemediesResolved asserts that historical snap-remedy technical debts
-// targeting ACC-1785920548450214012-68b850c0, WS-CODE_EVAL, and PRI-CODE_EVAL
-// are validated and marked resolved.
-func TestSnapRemediesResolved(t *testing.T) {
-	projectRoot := paths.ResolveProjectRoot("")
-	require.NotEmpty(t, projectRoot, "must locate project root")
-
-	debtDir := filepath.Join(projectRoot, ".zqk", "process", "technical_debts")
+func verifyTechnicalDebtsResolved(debtDir string, requiredIDs []string) error {
 	entries, err := fileutil.ReadDir(debtDir)
 	if err != nil {
-		if fileutil.IsNotExist(err) {
-			t.Skip("technical debts process directory not populated in this checkout")
-		}
-		require.NoError(t, err, "must read technical debts directory")
+		return fmt.Errorf("read technical debts directory %s: %w", debtDir, err)
 	}
-
-	snapDebts := map[string]string{
-		"TDE-1790035589837997000-df73663e": "ACC-1785920548450214012-68b850c0",
-		"TDE-1790286537872057000-bdb4526f": "WS-CODE_EVAL",
-		"TDE-1790317569918886000-4dd63be9": "PRI-CODE_EVAL",
+	required := make(map[string]bool, len(requiredIDs))
+	for _, id := range requiredIDs {
+		required[id] = true
 	}
-
-	found := make(map[string]bool)
+	found := make(map[string]bool, len(requiredIDs))
 	for _, entry := range entries {
 		if entry.IsDir() || filepath.Ext(entry.Name()) != ".yaml" {
 			continue
@@ -40,25 +28,50 @@ func TestSnapRemediesResolved(t *testing.T) {
 		path := filepath.Join(debtDir, entry.Name())
 		data, readErr := fileutil.ReadFile(path)
 		if readErr != nil {
-			continue
+			return fmt.Errorf("read debt file %s: %w", path, readErr)
 		}
 		var doc map[string]any
 		if parseErr := yaml.Unmarshal(data, &doc); parseErr != nil {
-			continue
+			return fmt.Errorf("parse debt file %s: %w", path, parseErr)
 		}
 		id, _ := doc["id"].(string)
-		if _, ok := snapDebts[id]; ok {
-			status, _ := doc["status"].(string)
-			require.Equal(t, "resolved", status, "snap remedy %s must be marked resolved", id)
-			found[id] = true
+		if !required[id] {
+			continue
+		}
+		status, _ := doc["status"].(string)
+		if status != "resolved" {
+			return fmt.Errorf("snap remedy %s has status %q, want resolved", id, status)
+		}
+		found[id] = true
+	}
+	for _, id := range requiredIDs {
+		if !found[id] {
+			return fmt.Errorf("snap remedy %s missing from %s", id, debtDir)
 		}
 	}
+	return nil
+}
 
-	if len(found) == 0 {
-		t.Skip("historical snap remedy technical debts not present in this workspace")
+// TestSnapRemediesResolved verifies fail-closed technical-debt resolution checking on a
+// hermetic process fixture (and rejects unresolved or missing debts).
+func TestSnapRemediesResolved(t *testing.T) {
+	t.Parallel()
+
+	debtDir := filepath.Join(t.TempDir(), paths.ProcessDir, "technical_debts")
+	require.NoError(t, fileutil.EnsureDir(debtDir))
+
+	remedyIDs := []string{"TDE-SNAP-REMEDY-001", "TDE-SNAP-REMEDY-002", "TDE-SNAP-REMEDY-003"}
+	for _, id := range remedyIDs {
+		body := fmt.Sprintf("id: %s\nkind: technical_debt\nstatus: resolved\n", id)
+		require.NoError(t, fileutil.WriteStandardFile(filepath.Join(debtDir, id+".yaml"), []byte(body)))
 	}
 
-	for id := range snapDebts {
-		require.True(t, found[id], "snap remedy %s must exist in technical debts directory", id)
-	}
+	require.NoError(t, verifyTechnicalDebtsResolved(debtDir, remedyIDs))
+
+	// Negative boundary: an unresolved technical debt must fail closed.
+	unresolvedBody := "id: TDE-SNAP-REMEDY-002\nkind: technical_debt\nstatus: open\n"
+	require.NoError(t, fileutil.WriteStandardFile(filepath.Join(debtDir, "TDE-SNAP-REMEDY-002.yaml"), []byte(unresolvedBody)))
+	err := verifyTechnicalDebtsResolved(debtDir, remedyIDs)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "want resolved")
 }

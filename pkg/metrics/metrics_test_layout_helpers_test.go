@@ -72,7 +72,7 @@ func moduleRootFromGoEnvMetrics(t *testing.T) string {
 	t.Helper()
 	mod := moduleRootFromGoEnvMetricsOrEmpty(t)
 	if mod == "" {
-		t.Skip("no module root (GOMOD empty or not in module context)")
+		t.Fatal("no module root (GOMOD empty or not in module context)")
 	}
 	return mod
 }
@@ -87,6 +87,6 @@ func ensureObjectSpecsForAIMetricsTest(t *testing.T, testRoot string) {
 	layoutMetricsTestProjectRoot(t, testRoot)
 	mod := moduleRootFromGoEnvMetrics(t)
 	if err := copyObjectSpecYAMLFilesToTestRootMetrics(testRoot, mod); err != nil {
-		t.Skipf("copy object specs (run from module checkout): %v", err)
+		t.Fatalf("copy object specs (run from module checkout): %v", err)
 	}
 }

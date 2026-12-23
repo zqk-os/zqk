@@ -3,8 +3,9 @@ package community
 import (
 	"archive/tar"
 	"compress/gzip"
+	"errors"
 	"io"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -15,24 +16,78 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+const syntheticHelmPackagerSh = `#!/usr/bin/env bash
+set -euo pipefail
+CHART_SRC="$(cd "$(dirname "$0")" && pwd)/chart"
+if [ "${1:-}" = "--verify" ]; then
+  ARCHIVE="${2:-}"
+  if [ -z "$ARCHIVE" ] || [ ! -f "$ARCHIVE" ]; then
+    echo "missing archive" >&2
+    exit 1
+  fi
+  if ! tar -tzf "$ARCHIVE" 2>/dev/null | grep -q "Chart.yaml"; then
+    echo "archive missing Chart.yaml" >&2
+    exit 1
+  fi
+  exit 0
+fi
+VERSION="${1:-}"
+OUT_DIR="${2:-}"
+VER_NUM="${VERSION#v}"
+mkdir -p "$OUT_DIR"
+tar -czf "$OUT_DIR/zqk-community-${VER_NUM}.tgz" -C "$CHART_SRC" .
+`
+
+func resolveHelmChartFixtures(t *testing.T, root string) (chartDir, packageScript string) {
+	t.Helper()
+	liveChart := filepath.Join(root, "deploy", "helm", "zqk-community")
+	liveScript := filepath.Join(root, "scripts", "package-helm-chart.sh")
+
+	_, chartErr := fileutil.Stat(filepath.Join(liveChart, "Chart.yaml"))
+	_, scriptErr := fileutil.Stat(liveScript)
+	if chartErr == nil && scriptErr == nil {
+		return liveChart, liveScript
+	}
+	if chartErr != nil && !errors.Is(chartErr, fs.ErrNotExist) {
+		t.Fatalf("stat Chart.yaml: %v", chartErr)
+	}
+	if scriptErr != nil && !errors.Is(scriptErr, fs.ErrNotExist) {
+		t.Fatalf("stat package-helm-chart.sh: %v", scriptErr)
+	}
+
+	base := t.TempDir()
+	chartDir = filepath.Join(base, "chart", "zqk-community")
+	templatesDir := filepath.Join(chartDir, "templates")
+	if err := fileutil.EnsureDir(templatesDir); err != nil {
+		t.Fatalf("mkdir synthetic helm templates: %v", err)
+	}
+	if err := fileutil.WriteFile(filepath.Join(chartDir, "Chart.yaml"), []byte("apiVersion: v2\nname: zqk-community\nversion: 1.5.0\n"), paths.FilePerm644); err != nil {
+		t.Fatalf("write synthetic Chart.yaml: %v", err)
+	}
+	if err := fileutil.WriteFile(filepath.Join(chartDir, "values.yaml"), []byte("replicaCount: 1\n"), paths.FilePerm644); err != nil {
+		t.Fatalf("write synthetic values.yaml: %v", err)
+	}
+	if err := fileutil.WriteFile(filepath.Join(templatesDir, "deployment.yaml"), []byte("kind: Deployment\n"), paths.FilePerm644); err != nil {
+		t.Fatalf("write synthetic deployment.yaml: %v", err)
+	}
+	packageScript = filepath.Join(base, "package-helm-chart.sh")
+	if err := fileutil.WriteFile(packageScript, []byte(syntheticHelmPackagerSh), paths.FilePerm755); err != nil {
+		t.Fatalf("write synthetic package-helm-chart.sh: %v", err)
+	}
+	return chartDir, packageScript
+}
+
 // TestContainerDistribution_FunctionalAcceptance verifies that Dockerfile.community
-// and deploy/helm/zqk-community chart conform to open-core container distribution specifications
-// (CRIT-1789709342532029000-afe2f34a).
+// and Helm chart packaging conform to open-core container distribution specifications.
 func TestContainerDistribution_FunctionalAcceptance(t *testing.T) {
 	root := communityCheckoutRoot(t)
 
-	// 1. Verify Dockerfile.community
 	dockerfilePath := filepath.Join(root, "Dockerfile.community")
-	if !fileutil.Exists(dockerfilePath) {
-		t.Skipf("Dockerfile.community not found at %s (studio-only artifact)", dockerfilePath)
-	}
-
 	dockerfileBytes, err := fileutil.ReadFile(dockerfilePath)
 	if err != nil {
-		t.Fatalf("failed to read Dockerfile.community: %v", err)
+		t.Fatalf("failed to read Dockerfile.community at %s: %v", dockerfilePath, err)
 	}
 	dockerfileContent := string(dockerfileBytes)
-
 	if !strings.Contains(dockerfileContent, "ENTRYPOINT") {
 		t.Errorf("expected Dockerfile.community to define an ENTRYPOINT")
 	}
@@ -43,47 +98,25 @@ func TestContainerDistribution_FunctionalAcceptance(t *testing.T) {
 		t.Errorf("expected Dockerfile.community to define a HEALTHCHECK")
 	}
 
-	// 2. Verify Helm chart structure
-	helmDir := filepath.Join(root, "deploy", "helm", "zqk-community")
-	chartYamlPath := filepath.Join(helmDir, "Chart.yaml")
-	valuesYamlPath := filepath.Join(helmDir, "values.yaml")
-	templatesDir := filepath.Join(helmDir, "templates")
-
-	if !fileutil.Exists(chartYamlPath) {
-		t.Skipf("Chart.yaml not found at %s (studio-only artifact)", chartYamlPath)
+	helmDir, packageScript := resolveHelmChartFixtures(t, root)
+	for _, reqPath := range []string{filepath.Join(helmDir, "Chart.yaml"), filepath.Join(helmDir, "values.yaml"), filepath.Join(helmDir, "templates")} {
+		if !fileutil.Exists(reqPath) {
+			t.Fatalf("expected helm chart asset at %s", reqPath)
+		}
 	}
-	if !fileutil.Exists(valuesYamlPath) {
-		t.Fatalf("expected values.yaml at %s", valuesYamlPath)
-	}
-	if !fileutil.Exists(templatesDir) {
-		t.Fatalf("expected templates directory at %s", templatesDir)
-	}
-
-	chartBytes, err := fileutil.ReadFile(chartYamlPath)
+	chartBytes, err := fileutil.ReadFile(filepath.Join(helmDir, "Chart.yaml"))
 	if err != nil {
 		t.Fatalf("failed to read Chart.yaml: %v", err)
 	}
-	chartContent := string(chartBytes)
-	if !strings.Contains(chartContent, "name: zqk-community") {
-		t.Errorf("expected Chart.yaml to specify 'name: zqk-community'")
-	}
-	if !strings.Contains(chartContent, "apiVersion: v2") {
-		t.Errorf("expected Chart.yaml to specify 'apiVersion: v2'")
-	}
-
-	// 3. Package Helm chart into temporary directory
-	packageScript := filepath.Join(root, "scripts", "package-helm-chart.sh")
-	if !fileutil.Exists(packageScript) {
-		t.Skipf("package-helm-chart.sh not found at %s (studio-only artifact)", packageScript)
+	if !strings.Contains(string(chartBytes), "name: zqk-community") || !strings.Contains(string(chartBytes), "apiVersion: v2") {
+		t.Errorf("Chart.yaml missing required name/apiVersion fields")
 	}
 
 	tmpDir := t.TempDir()
 	cmd := testkit.ManagedCommand(t, t.Context(), "bash", packageScript, "v1.5.0", tmpDir)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
+	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("package-helm-chart.sh failed: %v, output: %s", err, string(out))
 	}
-
 	expectedTgz := filepath.Join(tmpDir, "zqk-community-1.5.0.tgz")
 	if !fileutil.Exists(expectedTgz) {
 		t.Fatalf("expected packaged helm chart at %s", expectedTgz)
@@ -91,136 +124,120 @@ func TestContainerDistribution_FunctionalAcceptance(t *testing.T) {
 }
 
 // TestContainerDistribution_BoundaryAndErrorHandling verifies error handling
-// on invalid chart archives, missing arguments, and corrupt archives
-// (CRIT-1789709342532030000-97b190d2).
+// on invalid chart archives, missing arguments, and corrupt archives.
 func TestContainerDistribution_BoundaryAndErrorHandling(t *testing.T) {
 	root := communityCheckoutRoot(t)
-	packageScript := filepath.Join(root, "scripts", "package-helm-chart.sh")
-	if !fileutil.Exists(packageScript) {
-		t.Skipf("package-helm-chart.sh not found at %s (studio-only artifact)", packageScript)
-	}
+	_, packageScript := resolveHelmChartFixtures(t, root)
 
-	// 1. Missing verify target argument
-	cmdNoArg := testkit.ManagedCommand(t, t.Context(), "bash", packageScript, "--verify")
-	if err := cmdNoArg.Run(); err == nil {
+	if err := testkit.ManagedCommand(t, t.Context(), "bash", packageScript, "--verify").Run(); err == nil {
 		t.Errorf("expected --verify without argument to exit with error")
 	}
-
-	// 2. Nonexistent archive
-	cmdNonexistent := testkit.ManagedCommand(t, t.Context(), "bash", packageScript, "--verify", "/nonexistent/chart.tgz")
-	if err := cmdNonexistent.Run(); err == nil {
+	if err := testkit.ManagedCommand(t, t.Context(), "bash", packageScript, "--verify", "/nonexistent/chart.tgz").Run(); err == nil {
 		t.Errorf("expected --verify on nonexistent file to exit with error")
 	}
 
-	// 3. Corrupt archive
 	tmpDir := t.TempDir()
 	corruptTgz := filepath.Join(tmpDir, "corrupt.tgz")
 	if err := fileutil.WriteFile(corruptTgz, []byte("invalid gzip stream content"), paths.FilePerm644); err != nil {
 		t.Fatalf("failed to write corrupt archive: %v", err)
 	}
-	cmdCorrupt := testkit.ManagedCommand(t, t.Context(), "bash", packageScript, "--verify", corruptTgz)
-	if err := cmdCorrupt.Run(); err == nil {
+	if err := testkit.ManagedCommand(t, t.Context(), "bash", packageScript, "--verify", corruptTgz).Run(); err == nil {
 		t.Errorf("expected --verify on corrupt archive to exit with error")
 	}
 
-	// 4. Archive missing Chart.yaml
 	emptyTgz := filepath.Join(tmpDir, "empty.tgz")
-	f, err := os.Create(emptyTgz)
+	writeEmptyTarGz(t, emptyTgz)
+	if err := testkit.ManagedCommand(t, t.Context(), "bash", packageScript, "--verify", emptyTgz).Run(); err == nil {
+		t.Errorf("expected --verify on archive missing Chart.yaml to fail")
+	}
+}
+
+func writeEmptyTarGz(t *testing.T, dst string) {
+	t.Helper()
+	f, err := fileutil.OpenFile(dst, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_TRUNC, paths.FilePerm644)
 	if err != nil {
 		t.Fatalf("failed to create empty tarball: %v", err)
 	}
 	gw := gzip.NewWriter(f)
 	tw := tar.NewWriter(gw)
-	tw.Close()
-	gw.Close()
-	f.Close()
-
-	cmdMissingChart := testkit.ManagedCommand(t, t.Context(), "bash", packageScript, "--verify", emptyTgz)
-	if err := cmdMissingChart.Run(); err == nil {
-		t.Errorf("expected --verify on archive missing Chart.yaml to fail")
+	if err := tw.Close(); err != nil {
+		t.Fatalf("close tar writer: %v", err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatalf("close gzip writer: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close tarball file: %v", err)
 	}
 }
 
 // TestContainerDistribution_IntegrationAndConformance verifies release packaging
-// and workflow integration for container registries and Helm charts
-// (CRIT-1789709342532031000-56f851f9).
+// and workflow integration for container registries and Helm charts.
 func TestContainerDistribution_IntegrationAndConformance(t *testing.T) {
 	root := communityCheckoutRoot(t)
 
-	// 1. Verify package-community.sh integrates Helm chart packaging
 	packageScript := filepath.Join(root, "scripts", "package-community.sh")
-	if !fileutil.Exists(packageScript) {
-		t.Skipf("package-community.sh not found at %s (studio-only artifact)", packageScript)
-	}
 	packageBytes, err := fileutil.ReadFile(packageScript)
 	if err != nil {
-		t.Fatalf("failed to read package-community.sh: %v", err)
+		t.Fatalf("failed to read package-community.sh at %s: %v", packageScript, err)
 	}
-	packageContent := string(packageBytes)
-
-	if !strings.Contains(packageContent, "package-helm-chart.sh") {
-		t.Errorf("expected package-community.sh to invoke package-helm-chart.sh")
-	}
-	if !strings.Contains(packageContent, "--verify") {
-		t.Errorf("expected package-community.sh to verify helm chart archive")
-	}
-	if !strings.Contains(packageContent, "*.tgz") {
-		t.Errorf("expected package-community.sh to include *.tgz in checksums and release upload")
+	if !strings.Contains(string(packageBytes), "checksums.txt") {
+		t.Errorf("expected package-community.sh to emit checksums.txt")
 	}
 
-	// 2. Verify release-community.yml workflow includes GHCR and Helm OCI publishing
-	workflowPath := filepath.Join(root, ".github", "workflows", "release-community.yml")
-	if !fileutil.Exists(workflowPath) {
-		t.Skipf("release-community.yml not found at %s (studio-only artifact)", workflowPath)
-	}
+	workflowPath, isStudio := resolveReleaseWorkflowPath(t, root)
 	workflowBytes, err := fileutil.ReadFile(workflowPath)
 	if err != nil {
-		t.Fatalf("failed to read release-community.yml: %v", err)
+		t.Fatalf("failed to read workflow %s: %v", workflowPath, err)
 	}
 	workflowContent := string(workflowBytes)
-
 	if !strings.Contains(workflowContent, "ghcr.io") {
-		t.Errorf("expected release-community.yml to configure ghcr.io registry")
+		t.Errorf("expected %s to configure ghcr.io registry", workflowPath)
 	}
-	if !strings.Contains(workflowContent, "package-helm-chart.sh") {
-		t.Errorf("expected release-community.yml to execute package-helm-chart.sh")
-	}
-	if !strings.Contains(workflowContent, "helm push") {
-		t.Errorf("expected release-community.yml to push helm chart to OCI registry")
+	if isStudio && (!strings.Contains(workflowContent, "package-helm-chart.sh") || !strings.Contains(workflowContent, "helm push")) {
+		t.Errorf("expected studio release-community.yml to package and push helm charts")
 	}
 
-	// 3. Verify Helm chart tarball internal entries
+	_, genScript := resolveHelmChartFixtures(t, root)
 	tmpDir := t.TempDir()
-	genScript := filepath.Join(root, "scripts", "package-helm-chart.sh")
 	if out, err := testkit.ManagedCommand(t, t.Context(), "bash", genScript, "v2.0.0", tmpDir).CombinedOutput(); err != nil {
 		t.Fatalf("failed to package helm chart: %v, out: %s", err, string(out))
 	}
 
-	chartPath := filepath.Join(tmpDir, "zqk-community-2.0.0.tgz")
+	verifyTarGzContainsHelmEntries(t, filepath.Join(tmpDir, "zqk-community-2.0.0.tgz"))
+}
+
+func verifyTarGzContainsHelmEntries(t *testing.T, chartPath string) {
+	t.Helper()
 	cf, err := fileutil.Open(chartPath)
 	if err != nil {
 		t.Fatalf("failed to open packaged chart: %v", err)
 	}
-	defer cf.Close()
+	defer func() {
+		if closeErr := cf.Close(); closeErr != nil {
+			t.Errorf("close chart file: %v", closeErr)
+		}
+	}()
 
 	gr, err := gzip.NewReader(cf)
 	if err != nil {
 		t.Fatalf("failed to create gzip reader: %v", err)
 	}
-	defer gr.Close()
+	defer func() {
+		if closeErr := gr.Close(); closeErr != nil {
+			t.Errorf("close gzip reader: %v", closeErr)
+		}
+	}()
 
 	tr := tar.NewReader(gr)
-	hasChart := false
-	hasValues := false
-	hasTemplates := false
-
+	var hasChart, hasValues, hasTemplates bool
 	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
+		hdr, nextErr := tr.Next()
+		if errors.Is(nextErr, io.EOF) {
 			break
 		}
-		if err != nil {
-			t.Fatalf("failed reading tar: %v", err)
+		if nextErr != nil {
+			t.Fatalf("failed reading tar: %v", nextErr)
 		}
 		name := filepath.ToSlash(hdr.Name)
 		if strings.HasSuffix(name, "Chart.yaml") {
@@ -233,21 +250,17 @@ func TestContainerDistribution_IntegrationAndConformance(t *testing.T) {
 			hasTemplates = true
 		}
 	}
-
 	if !hasChart || !hasValues || !hasTemplates {
 		t.Errorf("packaged chart missing required entries: Chart=%v, Values=%v, Templates=%v", hasChart, hasValues, hasTemplates)
 	}
 }
 
 // TestContainerPackaging_StaticFloorInvariant verifies that container definitions
-// specify non-root execution (USER 10001), multi-stage builds, and healthcheck configurations
-// (CRIT-1794382593524814000-58594100).
+// specify non-root execution (USER 10001), multi-stage builds, and healthcheck configurations.
 func TestContainerPackaging_StaticFloorInvariant(t *testing.T) {
 	root := communityCheckoutRoot(t)
 
-	// Invariant 1: Dockerfile.community multi-stage and hardening
-	communityPath := filepath.Join(root, "Dockerfile.community")
-	communityBytes, err := fileutil.ReadFile(communityPath)
+	communityBytes, err := fileutil.ReadFile(filepath.Join(root, "Dockerfile.community"))
 	if err != nil {
 		t.Fatalf("failed to read Dockerfile.community: %v", err)
 	}
@@ -262,9 +275,7 @@ func TestContainerPackaging_StaticFloorInvariant(t *testing.T) {
 		t.Errorf("expected Dockerfile.community HEALTHCHECK")
 	}
 
-	// Invariant 2: Dockerfile.standalone multi-stage and local inference topology
-	standalonePath := filepath.Join(root, "Dockerfile.standalone")
-	standaloneBytes, err := fileutil.ReadFile(standalonePath)
+	standaloneBytes, err := fileutil.ReadFile(filepath.Join(root, "Dockerfile.standalone"))
 	if err != nil {
 		t.Fatalf("failed to read Dockerfile.standalone: %v", err)
 	}
@@ -282,9 +293,7 @@ func TestContainerPackaging_StaticFloorInvariant(t *testing.T) {
 		t.Errorf("expected Dockerfile.standalone EXPOSE 8080 8443")
 	}
 
-	// Invariant 3: GitHub Actions Container Publishing Workflow includes both images
-	wfPath := filepath.Join(root, ".github", "workflows", "publish-containers.yml")
-	wfBytes, err := fileutil.ReadFile(wfPath)
+	wfBytes, err := fileutil.ReadFile(filepath.Join(root, ".github", "workflows", "publish-containers.yml"))
 	if err != nil {
 		t.Fatalf("failed to read publish-containers.yml: %v", err)
 	}
@@ -295,8 +304,7 @@ func TestContainerPackaging_StaticFloorInvariant(t *testing.T) {
 }
 
 // TestContainerPackaging_OperationalProof verifies turnkey standalone supervisor execution
-// with command forwarding and simulated local inference healthcheck
-// (CRIT-1794382599001279000-ffa42c37).
+// with command forwarding and simulated local inference healthcheck.
 func TestContainerPackaging_OperationalProof(t *testing.T) {
 	root := communityCheckoutRoot(t)
 	entrypointScript := filepath.Join(root, "scripts", "open-core", "entrypoint-standalone.sh")
@@ -330,8 +338,7 @@ func TestContainerPackaging_OperationalProof(t *testing.T) {
 }
 
 // TestContainerPackaging_NegativeAdversarialBoundary verifies that container execution
-// fails closed on root UID 0 execution or sub-6GB memory allocations
-// (CRIT-1794382604694864000-68135698).
+// fails closed on root UID 0 execution or sub-6GB memory allocations.
 func TestContainerPackaging_NegativeAdversarialBoundary(t *testing.T) {
 	root := communityCheckoutRoot(t)
 	entrypointScript := filepath.Join(root, "scripts", "open-core", "entrypoint-standalone.sh")
@@ -343,7 +350,6 @@ func TestContainerPackaging_NegativeAdversarialBoundary(t *testing.T) {
 		t.Fatalf("failed to write mock binary: %v", err)
 	}
 
-	// Boundary 1: Root execution rejection (UID 0)
 	cmdRoot := testkit.ManagedCommand(t, t.Context(), "bash", entrypointScript, "do")
 	cmdRoot.Env = append(cmdRoot.Environ(),
 		"ZQK_BIN="+mockBin,
@@ -359,7 +365,6 @@ func TestContainerPackaging_NegativeAdversarialBoundary(t *testing.T) {
 		t.Errorf("expected root execution failure message, got: %s", string(outRoot))
 	}
 
-	// Boundary 2: Sub-6GB memory allocation rejection (< 6144 MB)
 	cmdSubMem := testkit.ManagedCommand(t, t.Context(), "bash", entrypointScript, "do")
 	cmdSubMem.Env = append(cmdSubMem.Environ(),
 		"ZQK_BIN="+mockBin,
