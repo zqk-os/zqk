@@ -5,7 +5,7 @@ package integrity_manifest
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_integrity_manifestsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_integrity_manifests"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_integrity_manifestsenum.Status
+type Status = domain_infraenum.IntegrityManifestStatus
 
 const (
-	StatusApproved    Status = shared_integrity_manifestsenum.StatusApproved
-	StatusArchived    Status = shared_integrity_manifestsenum.StatusArchived
-	StatusConceptual  Status = shared_integrity_manifestsenum.StatusConceptual
-	StatusError       Status = shared_integrity_manifestsenum.StatusError
-	StatusImplemented Status = shared_integrity_manifestsenum.StatusImplemented
-	StatusInProgress  Status = shared_integrity_manifestsenum.StatusInProgress
-	StatusOriginated  Status = shared_integrity_manifestsenum.StatusOriginated
-	StatusProposed    Status = shared_integrity_manifestsenum.StatusProposed
+	StatusApproved    Status = domain_infraenum.IntegrityManifestStatusApproved
+	StatusArchived    Status = domain_infraenum.IntegrityManifestStatusArchived
+	StatusConceptual  Status = domain_infraenum.IntegrityManifestStatusConceptual
+	StatusError       Status = domain_infraenum.IntegrityManifestStatusError
+	StatusImplemented Status = domain_infraenum.IntegrityManifestStatusImplemented
+	StatusInProgress  Status = domain_infraenum.IntegrityManifestStatusInProgress
+	StatusOriginated  Status = domain_infraenum.IntegrityManifestStatusOriginated
+	StatusProposed    Status = domain_infraenum.IntegrityManifestStatusProposed
 )

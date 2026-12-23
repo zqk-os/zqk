@@ -5,7 +5,7 @@ package object_spec
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_object_specsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_object_specs"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypePublic   SourceType = "public"
 )
 
-type Status = shared_object_specsenum.Status
+type Status = domain_infraenum.ObjectSpecStatus
 
 const (
-	StatusApproved    Status = shared_object_specsenum.StatusApproved
-	StatusArchived    Status = shared_object_specsenum.StatusArchived
-	StatusConceptual  Status = shared_object_specsenum.StatusConceptual
-	StatusError       Status = shared_object_specsenum.StatusError
-	StatusImplemented Status = shared_object_specsenum.StatusImplemented
-	StatusInProgress  Status = shared_object_specsenum.StatusInProgress
-	StatusOriginated  Status = shared_object_specsenum.StatusOriginated
-	StatusProposed    Status = shared_object_specsenum.StatusProposed
+	StatusApproved    Status = domain_infraenum.ObjectSpecStatusApproved
+	StatusArchived    Status = domain_infraenum.ObjectSpecStatusArchived
+	StatusConceptual  Status = domain_infraenum.ObjectSpecStatusConceptual
+	StatusError       Status = domain_infraenum.ObjectSpecStatusError
+	StatusImplemented Status = domain_infraenum.ObjectSpecStatusImplemented
+	StatusInProgress  Status = domain_infraenum.ObjectSpecStatusInProgress
+	StatusOriginated  Status = domain_infraenum.ObjectSpecStatusOriginated
+	StatusProposed    Status = domain_infraenum.ObjectSpecStatusProposed
 )

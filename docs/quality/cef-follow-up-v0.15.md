@@ -17,9 +17,9 @@ Dispositions:
 
 | Disposition | Count |
 | --- | ---: |
-| Applied | 111 |
+| Applied | 112 |
 | Still open | 0 |
-| Intentionally deferred | 3 |
+| Intentionally deferred | 2 |
 | Total | 114 |
 
 ## Inventory
@@ -33,7 +33,7 @@ Dispositions:
 | F-ARCH-002 | Remove the `pkg/storage` import of `pkg/primaryorch` | Applied | `pkg/storage/object_storage_file.go` states there is no upward `pkg/storage -> pkg/primaryorch` import, and no production import remains. |
 | F-ARCH-003 | Split `cmd/zqk/system` and `cmd/zqk/app/root.go` into service packages | Applied | Extracted `pkg/cli/rootruntime` (`root.go` 872 -> 321) and `pkg/systemservice/{doctor,cleanup,snapshot}` with callback-inverted broker probing and `layering_guard_test.go`; see `ADR_SYSTEM_AND_ROOT_SERVICE_DECOMPOSITION.md`. |
 | F-ARCH-004 | Make command specifications the single source of truth and partition generated builders | Applied | Wave 1 (`WAVE1.md`) moved `rules_generate_logic.go` to `pkg/agentrules`; Wave 2 (`WAVE2.md`) retired `scheduler_builders.go` (`208 -> 206`); Wave 3A (`WAVE3A.md`) spec-generated 32 `object_*` builders (`206 -> 174`); Wave 3B (`WAVE3B.md`) retired 69 `system_*` builders (`174 -> 105`); Wave 3C (`ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE3C.md`) retired all 104 remaining misc builders (`105 -> 1` non-generated = `rules_generate_wire.go` only, `0` legacy command builders, locked in `builder_purity_test.go`). |
-| F-ARCH-005 | Consolidate enum micro-packages into domain packages | Intentionally deferred | Wave 1 (`139 -> 130`, `WAVE1.md`) added `domain_kernel`/`domain_platform`; Wave 2A (`130 -> 123`) retired 7 shims; Wave 2B (`123 -> 114`) added `domain_agent` (-10); Wave 2C (`114 -> 103`) added `domain_governance` (-12); Wave 2D (`103 -> 94`) added `domain_org` (-10); Wave 2E (`94 -> 83`, `37 -> 25` `shared_*`, `ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE2E.md`) added `domain_delivery` (-12 shims, 60 total retired) with AST guards in `domain_consolidation_test.go`. Wave 2F remains. |
+| F-ARCH-005 | Consolidate enum micro-packages into domain packages | Applied | Wave 1 (`139 -> 130`, `WAVE1.md`) added `domain_kernel`/`domain_platform`; Wave 2A (`130 -> 123`) retired 7 shims; Wave 2B (`123 -> 114`) added `domain_agent` (-10); Wave 2C (`114 -> 103`) added `domain_governance` (-12); Wave 2D (`103 -> 94`) added `domain_org` (-10); Wave 2E (`94 -> 83`) added `domain_delivery` (-12); Wave 2F (`83 -> 59`, `25 -> 0` `shared_*`, `ADR_ENUM_DOMAIN_CONSOLIDATION_WAVE2F.md`) added `domain_infra` (-25 shims, 35 callers + `enum_codegen.go`, 85 total retired) with `0` remaining `shared_*` packages locked in `domain_consolidation_test.go`. |
 
 ## Inventory: F-ARCH (continued)
 

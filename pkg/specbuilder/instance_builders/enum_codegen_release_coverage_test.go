@@ -250,16 +250,95 @@ func TestConsolidatedDomainOwners_RouteKernelEnumsToDomainPackages(t *testing.T)
 	}
 }
 
+func TestConsolidatedDomainOwners_Wave2FDomainInfra(t *testing.T) {
+	expectedInfraOwners := map[string]string{
+		"shared__internal_tde_envelopes":    "TDEEnvelopeStatus",
+		"shared_audit_event_aggregations":   "AuditEventAggregationStatus",
+		"shared_auth_strategies":            "AuthStrategyStatus",
+		"shared_bucketing_strategies":       "BucketingStrategyStatus",
+		"shared_certificates":               "CertificateStatus",
+		"shared_change_journal_entries":     "ChangeJournalEntryStatus",
+		"shared_context_refresh_schedules":  "ContextRefreshScheduleStatus",
+		"shared_displays":                   "DisplayStatus",
+		"shared_extensible_objects":         "ExtensibleObjectStatus",
+		"shared_integrity_manifests":        "IntegrityManifestStatus",
+		"shared_keystore_entries":           "KeystoreEntryStatus",
+		"shared_kind_synonyms":              "KindSynonymStatus",
+		"shared_mcp_built_in_tools":         "MCPBuiltInToolStatus",
+		"shared_mcp_specs":                  "MCPSpecStatus",
+		"shared_metadata_packages":          "MetadataPackageStatus",
+		"shared_metrics":                    "MetricStatus",
+		"shared_namespace_registries":       "NamespaceRegistryStatus",
+		"shared_namespaces":                 "NamespaceStatus",
+		"shared_object_specs":               "ObjectSpecStatus",
+		"shared_remote_kernels":             "RemoteKernelStatus",
+		"shared_resolvers":                  "ResolverStatus",
+		"shared_risk_blockers":              "RiskBlockerStatus",
+		"shared_scheduler_handler_bindings": "SchedulerHandlerBindingStatus",
+		"shared_templates":                  "TemplateStatus",
+		"shared_watchdog_registrations":     "WatchdogRegistrationStatus",
+	}
+	if len(expectedInfraOwners) != 25 {
+		t.Fatalf("expected 25 domain_infra mappings, got %d", len(expectedInfraOwners))
+	}
+	for shim, wantType := range expectedInfraOwners {
+		owner, ok := consolidatedSharedStatusOwner(DefaultInstanceBuilderToolDir, shim)
+		if !ok || owner.ImportAlias != "domain_infraenum" || owner.TypeName != wantType || owner.ConstPrefix != wantType || !strings.HasSuffix(owner.ImportPkg, "/domain_infra") {
+			t.Fatalf("unexpected Wave 2F owner for %s: %+v (ok=%v)", shim, owner, ok)
+		}
+		for _, packDir := range []string{
+			filepath.Join("packs", "agent", "instance_builders"),
+			filepath.Join("packs", "metric", "instance_builders"),
+		} {
+			if _, ok := consolidatedSharedStatusOwner(packDir, shim); ok {
+				t.Fatalf("pack output dir %s must not rewrite %s to kernel domain_infra", packDir, shim)
+			}
+		}
+	}
+}
+
+type consolidatedDomainCodegenCase struct {
+	name           string
+	specRelPath    string
+	ontology       string
+	retiredShimDir string
+	wantImport     string
+	wantTypeAlias  string
+	wantConstAlias string
+}
+
+func runConsolidatedDomainCodegenCases(t *testing.T, cases []consolidatedDomainCodegenCase) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "instance_builders")
+			if err := generateEnumsForSpec(tc.specRelPath, out); err != nil {
+				t.Fatalf("generateEnumsForSpec(%s): %v", tc.ontology, err)
+			}
+			enumRoot := EnumOutput(out)
+			if fileutil.Exists(filepath.Join(enumRoot, tc.retiredShimDir)) {
+				t.Fatalf("retired shim dir %s must not be emitted when targeting kernel enum module", tc.retiredShimDir)
+			}
+			generated := filepath.Join(enumRoot, tc.ontology, "enums_generated.go")
+			data, err := fileutil.ReadFile(generated)
+			if err != nil {
+				t.Fatalf("read generated enum file: %v", err)
+			}
+			text := string(data)
+			for _, want := range []string{tc.wantImport, tc.wantTypeAlias, tc.wantConstAlias} {
+				if !strings.Contains(text, want) {
+					t.Errorf("generated %s enums missing %q:\n%s", tc.ontology, want, text)
+				}
+			}
+			if strings.Contains(text, tc.retiredShimDir) {
+				t.Errorf("generated %s enums must not reference retired shim %s:\n%s", tc.ontology, tc.retiredShimDir, text)
+			}
+		})
+	}
+}
+
 func TestGenerateEnumsForSpec_ConsolidatedDomainsSkipRetiredSharedShims(t *testing.T) {
-	cases := []struct {
-		name           string
-		specRelPath    string
-		ontology       string
-		retiredShimDir string
-		wantImport     string
-		wantTypeAlias  string
-		wantConstAlias string
-	}{
+	runConsolidatedDomainCodegenCases(t, []consolidatedDomainCodegenCase{
 		{
 			name:           "account aliases domain_kernel.AccountStatus",
 			specRelPath:    filepath.Join("..", "..", "..", ".zqk", "specs", "objects", "kernel", "account.yaml"),
@@ -404,34 +483,57 @@ func TestGenerateEnumsForSpec_ConsolidatedDomainsSkipRetiredSharedShims(t *testi
 			wantTypeAlias:  "type Status = domain_deliveryenum.WorkflowStatus",
 			wantConstAlias: "StatusActive     Status = domain_deliveryenum.WorkflowStatusActive",
 		},
-	}
+	})
+}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			out := filepath.Join(t.TempDir(), "instance_builders")
-			if err := generateEnumsForSpec(tc.specRelPath, out); err != nil {
-				t.Fatalf("generateEnumsForSpec(%s): %v", tc.ontology, err)
-			}
-			enumRoot := EnumOutput(out)
-			if fileutil.Exists(filepath.Join(enumRoot, tc.retiredShimDir)) {
-				t.Fatalf("retired shim dir %s must not be emitted when targeting kernel enum module", tc.retiredShimDir)
-			}
-			generated := filepath.Join(enumRoot, tc.ontology, "enums_generated.go")
-			data, err := fileutil.ReadFile(generated)
-			if err != nil {
-				t.Fatalf("read generated enum file: %v", err)
-			}
-			text := string(data)
-			for _, want := range []string{tc.wantImport, tc.wantTypeAlias, tc.wantConstAlias} {
-				if !strings.Contains(text, want) {
-					t.Errorf("generated %s enums missing %q:\n%s", tc.ontology, want, text)
-				}
-			}
-			if strings.Contains(text, tc.retiredShimDir) {
-				t.Errorf("generated %s enums must not reference retired shim %s:\n%s", tc.ontology, tc.retiredShimDir, text)
-			}
-		})
-	}
+func TestGenerateEnumsForSpec_Wave2FDomainInfraSkipsRetiredSharedShims(t *testing.T) {
+	runConsolidatedDomainCodegenCases(t, []consolidatedDomainCodegenCase{
+		{
+			name:           "keystore_entry aliases domain_infra.KeystoreEntryStatus",
+			specRelPath:    filepath.Join("..", "..", "..", ".zqk", "specs", "objects", "kernel", "keystore_entry.yaml"),
+			ontology:       "keystore_entry",
+			retiredShimDir: "shared_keystore_entries",
+			wantImport:     `domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"`,
+			wantTypeAlias:  "type Status = domain_infraenum.KeystoreEntryStatus",
+			wantConstAlias: "StatusActive     Status = domain_infraenum.KeystoreEntryStatusActive",
+		},
+		{
+			name:           "namespace aliases domain_infra.NamespaceStatus",
+			specRelPath:    filepath.Join("..", "..", "..", ".zqk", "specs", "objects", "kernel", "namespace.yaml"),
+			ontology:       "namespace",
+			retiredShimDir: "shared_namespaces",
+			wantImport:     `domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"`,
+			wantTypeAlias:  "type Status = domain_infraenum.NamespaceStatus",
+			wantConstAlias: "StatusActive     Status = domain_infraenum.NamespaceStatusActive",
+		},
+		{
+			name:           "certificate aliases domain_infra.CertificateStatus",
+			specRelPath:    filepath.Join("..", "..", "..", ".zqk", "specs", "objects", "kernel", "certificate.yaml"),
+			ontology:       "certificate",
+			retiredShimDir: "shared_certificates",
+			wantImport:     `domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"`,
+			wantTypeAlias:  "type Status = domain_infraenum.CertificateStatus",
+			wantConstAlias: "StatusApproved    Status = domain_infraenum.CertificateStatusApproved",
+		},
+		{
+			name:           "watchdog_registration aliases domain_infra.WatchdogRegistrationStatus",
+			specRelPath:    filepath.Join("..", "..", "..", ".zqk", "specs", "objects", "kernel", "watchdog_registration.yaml"),
+			ontology:       "watchdog_registration",
+			retiredShimDir: "shared_watchdog_registrations",
+			wantImport:     `domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"`,
+			wantTypeAlias:  "type Status = domain_infraenum.WatchdogRegistrationStatus",
+			wantConstAlias: "StatusApproved    Status = domain_infraenum.WatchdogRegistrationStatusApproved",
+		},
+		{
+			name:           "base_metric aliases domain_infra.MetricStatus",
+			specRelPath:    filepath.Join("..", "..", "..", ".zqk", "specs", "objects", "platform", "base_metric.yaml"),
+			ontology:       "base_metric",
+			retiredShimDir: "shared_metrics",
+			wantImport:     `domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"`,
+			wantTypeAlias:  "type Status = domain_infraenum.MetricStatus",
+			wantConstAlias: "StatusApproved    Status = domain_infraenum.MetricStatusApproved",
+		},
+	})
 }
 
 func TestGenerateEnumsForSpec_ExternalPackPreservesSharedStatusPackage(t *testing.T) {
