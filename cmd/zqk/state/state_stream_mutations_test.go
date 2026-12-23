@@ -8,6 +8,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -425,6 +427,23 @@ func TestFormatTSDBTelemetryText_StatusAndTruncation(t *testing.T) {
 	assert.Contains(t, outCrit, "--:--:--")
 }
 
+type syncStateBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncStateBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncStateBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 func TestStreamJournalMutations_LiveEventDebounce(t *testing.T) {
 	testRoot := setupStateIsolatedProject(t)
 	sDir := filepath.Join(testRoot, paths.ProjectDataDir, paths.StreamsDir, "change_journal_entry")
@@ -432,7 +451,7 @@ func TestStreamJournalMutations_LiveEventDebounce(t *testing.T) {
 		t.Fatalf("mkdir stream failed: %v", err)
 	}
 
-	buf := new(bytes.Buffer)
+	buf := &syncStateBuffer{}
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := newStreamCmd()
 	cmd.SetContext(pkgctx.WithCommandOutputWriter(ctx, buf))
@@ -442,14 +461,18 @@ func TestStreamJournalMutations_LiveEventDebounce(t *testing.T) {
 		doneCh <- StreamJournalMutations(cmd, testRoot, true, 10, "text", false)
 	})
 
-	time.Sleep(80 * time.Millisecond)
+	testkit.Eventually(t, 2*time.Second, 10*time.Millisecond, func() bool {
+		return strings.Contains(buf.String(), "Streaming Kernel State Seismograph")
+	})
 	newFile := filepath.Join(sDir, "dynamic_entry.json")
 	entry := `{"id":"MUT-DYN-01","change_type":"create","object_ref":"BLI-DYN","created_at":1700000010}` + "\n"
 	if err := fileutil.WriteFile(newFile, []byte(entry), paths.FilePerm644); err != nil {
 		t.Fatalf("write dynamic stream file failed: %v", err)
 	}
 
-	time.Sleep(150 * time.Millisecond)
+	testkit.Eventually(t, 3*time.Second, 10*time.Millisecond, func() bool {
+		return strings.Contains(buf.String(), "MUT-DYN-01")
+	})
 	cancel()
 
 	select {

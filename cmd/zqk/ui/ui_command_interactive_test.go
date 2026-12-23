@@ -7,14 +7,12 @@ import (
 	"io"
 	"net"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/storage/cas"
 	"github.com/zqk-os/zqk/pkg/testkit"
@@ -150,13 +148,7 @@ func TestUICmd_Web_GracefulContextCancellation(t *testing.T) {
 	err = l.Close()
 	require.NoError(t, err)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	goroutinelabels.NewGoroutine("test_graceful_cancel", "cancel").StartSimple(func() {
-		time.Sleep(30 * time.Millisecond)
-		cancel()
-	})
-
-	out, err := execUI(t, proj.Root, ctx, "--web", "--port", fmt.Sprintf("%d", port))
+	out, err := execUIAndCancelOnOutput(t, proj.Root, "Visual Studio running at", "--web", "--port", fmt.Sprintf("%d", port))
 	require.NoError(t, err)
 	assert.Contains(t, out, fmt.Sprintf("http://127.0.0.1:%d", port))
 }

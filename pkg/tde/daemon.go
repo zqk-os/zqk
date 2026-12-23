@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -28,6 +29,8 @@ type Daemon struct {
 	interval    time.Duration
 	stopCh      chan struct{}
 	stopOnce    sync.Once
+	started     atomic.Bool
+	ticks       atomic.Int64
 }
 
 // NewDaemon creates a new TDE daemon.
@@ -73,12 +76,14 @@ func (d *Daemon) loop() {
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	d.started.Store(true)
 
 	for {
 		select {
 		case <-d.stopCh:
 			return
 		case <-ticker.C:
+			d.ticks.Add(1)
 			d.processExpired()
 		}
 	}

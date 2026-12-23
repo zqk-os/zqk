@@ -22,8 +22,19 @@ func TestAsyncDispatchQueue_DequeueBatchUnblocksOnMidWaitCancel(t *testing.T) {
 		errCh <- err
 	})
 
-	// Allow consumer to enter sync.Cond.Wait, then cancel context.
-	time.Sleep(25 * time.Millisecond)
+	// Wait deterministically for consumer to enter sync.Cond.Wait, then cancel context.
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	for q.waiters.Load() < 1 {
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			cancel()
+			t.Fatal("timed out waiting for DequeueBatch to enter wait state")
+		}
+	}
 	cancel()
 
 	select {

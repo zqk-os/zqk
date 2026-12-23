@@ -1,6 +1,7 @@
 package agentfeed
 
 import (
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -214,8 +215,11 @@ func TestExpirePeerAckAwaits(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Wait a tiny bit just in case
-	time.Sleep(10 * time.Millisecond)
+	// Advance monotonic clock past registration timestamp deterministically.
+	mark := time.Now()
+	for !time.Now().After(mark) {
+		runtime.Gosched()
+	}
 
 	// Expire with a very long timeout (should not expire)
 	expired, err := ExpirePeerAckAwaits(root, time.Hour)

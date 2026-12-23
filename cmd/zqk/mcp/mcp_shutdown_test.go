@@ -18,7 +18,9 @@ func TestOSSignalTriggersShutdown(t *testing.T) {
 	// Don't use signal.Notify for test, just send to channel directly
 	// signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 
+	shutdownRequested := make(chan struct{})
 	goroutinelabels.StartNamedGoroutine("mcp_test_shutdown_sig", "simulate os signal", func() {
+		defer close(shutdownRequested)
 		sig := <-sigChan
 		server.RequestProcessShutdown("received OS signal: " + sig.String())
 	})
@@ -26,8 +28,11 @@ func TestOSSignalTriggersShutdown(t *testing.T) {
 	// Send an interrupt signal
 	sigChan <- os.Interrupt
 
-	// Give it a moment to process
-	time.Sleep(10 * time.Millisecond)
+	select {
+	case <-shutdownRequested:
+	case <-time.After(1 * time.Second):
+		t.Fatal("timed out waiting for shutdown signal handler")
+	}
 
 	// Verify the server received the shutdown request
 	ctx := server.GetShutdownContext()

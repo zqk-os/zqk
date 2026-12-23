@@ -13,7 +13,7 @@ func TestCognitiveLiquidityPool(t *testing.T) {
 	mockProv := provider.NewMockGraphProvider()
 	graphPool, _ := mockProv.CreatePool(context.Background(), provider.ConnectionConfig{})
 
-	pool := semanticcache.NewCognitiveLiquidityPool(graphPool, 1*time.Second)
+	pool := semanticcache.NewCognitiveLiquidityPool(graphPool, time.Minute)
 	ctx := context.Background()
 
 	// Test Store and Retrieve
@@ -42,20 +42,31 @@ func TestCognitiveLiquidityPool(t *testing.T) {
 		t.Fatalf("expected error for non-existent ID")
 	}
 
-	// Test Expiration
-	time.Sleep(1100 * time.Millisecond) // Wait for expiration
+	// Test Expiration deterministically via an already-expired TTL pool sharing the same graph store.
+	expiredPool := semanticcache.NewCognitiveLiquidityPool(graphPool, -2*time.Second)
+	expiredID, err := expiredPool.Store(ctx, "already expired context state")
+	if err != nil {
+		t.Fatalf("unexpected error storing expired entry: %v", err)
+	}
 
-	_, err = pool.Retrieve(ctx, id)
+	_, err = pool.Retrieve(ctx, expiredID)
 	if err == nil {
 		t.Fatalf("expected error for expired ID")
 	}
 
 	// Test Cleanup
-	_ = pool.Cleanup(ctx)
+	if err := pool.Cleanup(ctx); err != nil {
+		t.Fatalf("cleanup failed: %v", err)
+	}
 
 	// Add a new one, cleanup immediately (should not delete), then retrieve
-	id2, _ := pool.Store(ctx, "another state")
-	_ = pool.Cleanup(ctx)
+	id2, err := pool.Store(ctx, "another state")
+	if err != nil {
+		t.Fatalf("unexpected error storing second entry: %v", err)
+	}
+	if err := pool.Cleanup(ctx); err != nil {
+		t.Fatalf("second cleanup failed: %v", err)
+	}
 
 	_, err = pool.Retrieve(ctx, id2)
 	if err != nil {

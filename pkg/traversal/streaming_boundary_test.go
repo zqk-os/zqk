@@ -221,18 +221,11 @@ func TestZPARQL_ConsumerLag_BackpressureBlocksProducer(t *testing.T) {
 
 	// Under lag, channel occupancy must stay within C_cap and the stream must remain open
 	// (producer blocked on send rather than finishing the full result set).
-	deadline := time.Now().Add(200 * time.Millisecond)
-	sawBuffered := false
-	for time.Now().Before(deadline) {
+	require.Eventually(t, func() bool {
 		n := len(stream)
 		require.LessOrEqual(t, n, bufferCap, "bounded buffer must not exceed C_cap under consumer lag")
-		if n > 0 {
-			sawBuffered = true
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	require.True(t, sawBuffered, "producer should park at least one chunk in the bounded buffer")
+		return n > 0
+	}, 2*time.Second, time.Millisecond, "producer should park at least one chunk in the bounded buffer")
 
 	pending := make([]traversal.StreamFrame, 0, bufferCap+1)
 	select {
@@ -242,7 +235,9 @@ func TestZPARQL_ConsumerLag_BackpressureBlocksProducer(t *testing.T) {
 	default:
 		t.Fatal("expected a buffered chunk while producer is backpressured")
 	}
-	time.Sleep(30 * time.Millisecond)
+	require.Eventually(t, func() bool {
+		return len(stream) == bufferCap
+	}, 2*time.Second, time.Millisecond, "producer should refill bounded buffer to capacity under lag")
 	require.LessOrEqual(t, len(stream), bufferCap, "occupancy must remain capped after partial drain")
 
 	// Resume consumption: prepend the already-read header and drain the remainder.

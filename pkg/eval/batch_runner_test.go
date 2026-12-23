@@ -104,6 +104,8 @@ func TestCycle68_BatchRunner_OperationalDynamicProof(t *testing.T) {
 
 	var activeWorkers int64
 	var maxConcurrency int64
+	twoActive := make(chan struct{})
+	var closeTwoOnce sync.Once
 
 	mockExecutor := func(ctx context.Context, sc Scenario) (int64, int64, error) {
 		current := atomic.AddInt64(&activeWorkers, 1)
@@ -116,7 +118,15 @@ func TestCycle68_BatchRunner_OperationalDynamicProof(t *testing.T) {
 			}
 		}
 
-		time.Sleep(20 * time.Millisecond)
+		if current >= 2 {
+			closeTwoOnce.Do(func() { close(twoActive) })
+		} else {
+			select {
+			case <-twoActive:
+			case <-ctx.Done():
+				return 0, 0, ctx.Err()
+			}
+		}
 		return int64(sc.InputTokens), 50, nil
 	}
 

@@ -31,13 +31,21 @@ type mockChatResponder struct {
 	mu          sync.Mutex
 	engagements int
 	lastMessage string
+	engagedCh   chan struct{}
 }
 
 func (m *mockChatResponder) Engage(ctx context.Context, agentID string, message string) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.engagements++
 	m.lastMessage = message
+	ch := m.engagedCh
+	m.mu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
 	return nil
 }
 
@@ -45,7 +53,8 @@ func TestIdlePreventionMiddleware(t *testing.T) {
 	defer goleak.VerifyNone(t)
 
 	detector := &mockIdleDetector{isIdle: true}
-	responder := &mockChatResponder{}
+	engagedCh := make(chan struct{}, 1)
+	responder := &mockChatResponder{engagedCh: engagedCh}
 
 	opts := IdlePreventionOptions{
 		Detector:      detector,
@@ -57,8 +66,11 @@ func TestIdlePreventionMiddleware(t *testing.T) {
 	nextInvoked := false
 	nextStage := func(pctx *Context, payload any) (any, error) {
 		nextInvoked = true
-		// sleep a bit to allow ticker to fire
-		time.Sleep(100 * time.Millisecond)
+		select {
+		case <-engagedCh:
+		case <-time.After(2 * time.Second):
+			t.Errorf("timed out waiting for idle prevention engagement")
+		}
 		return payload, nil
 	}
 

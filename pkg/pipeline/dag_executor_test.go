@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -23,8 +24,8 @@ func (m *mockExecutor) Execute(ctx context.Context, session *TaskSession, node *
 	m.executed = append(m.executed, node.ID)
 	m.mu.Unlock()
 
-	// Simulate work
-	time.Sleep(10 * time.Millisecond)
+	// Yield to exercise concurrent scheduling without wall-clock sleeps.
+	runtime.Gosched()
 
 	return "hash-" + node.ID, nil
 }
