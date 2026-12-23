@@ -1,0 +1,43 @@
+$schema: "../../schemas/command_spec.schema.json"
+
+name: "import"
+short: "Import objects from YAML or JSON file"
+description: |
+  Import objects from a file (YAML or JSON array).
+
+args:
+  type: "none"
+
+flags:
+  - name: "file"
+    type: "string"
+    default: ""
+    required: true
+    description: "Path to YAML or JSON file to import"
+  - name: "mode"
+    type: "string"
+    default: "create_only"
+    description: "Import mode (create_only, upsert)"
+  - name: "dry-run"
+    type: "bool"
+    default: false
+    description: "Validate without writing"
+  - name: "continue-on-error"
+    type: "bool"
+    default: false
+    description: "Continue importing other objects even if one fails"
+  - name: "input-format"
+    type: "string"
+    default: ""
+    description: "Input format (yaml, json)"
+
+help:
+  examples:
+    - comment: "Create new objects only (skip existing)"
+      command: "%s object import --file items.yaml --mode create_only"
+    - comment: "Create or update by ID"
+      command: "%s object import --file items.json --mode upsert"
+    - comment: "Validate without writing"
+      command: "%s object import --file items.yaml --dry-run"
+
+common_flags: true

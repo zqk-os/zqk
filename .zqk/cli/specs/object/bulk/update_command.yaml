@@ -1,0 +1,75 @@
+$schema: "../../../schemas/command_spec.schema.json"
+
+name: "update <kind>"
+short: "Bulk update objects (filter or file)"
+operation_type: "update"
+
+flags:
+  - name: "file"
+    type: "string"
+    default: ""
+    description: "YAML file: array of {id, updates: {field: value}}. Mutually exclusive with --filter/--set. Requires kind as first argument when set."
+  - name: "filter"
+    type: "string_array"
+    description: "Filter objects to update (e.g., --filter status=planned). Can be repeated."
+  - name: "set"
+    shorthand: "s"
+    type: "string_array"
+    description: "Set field values (e.g., --set status=in_progress). Can be repeated."
+  - name: "kind"
+    type: "string"
+    default: ""
+    description: "Optional kind when not specified as the first argument or inferred from filter"
+  - name: "relaxed"
+    type: "bool"
+    default: false
+    description: "Relax integrity constraints during bulk update (allow references to objects that will be created later in batch operations). Note: Auto-detected for bulk operations, this flag is optional."
+  - name: "force"
+    type: "bool"
+    default: false
+    description: "Force mode: skip 'not found' errors (treat missing objects as success)"
+  - name: "keep-file"
+    type: "bool"
+    default: false
+    description: "Keep the source file after update (default: temp files like tmp-*.yaml are removed automatically)"
+  - name: "fields"
+    type: "string_array"
+    description: "Top-level keys per successful object in output (hybrid projection)."
+
+help:
+  description:
+    - "Bulk update objects in two ways:"
+    - ""
+    - "**Filter + set:** Match objects with --filter and apply --set field values (same kind)."
+    - ""
+    - "**File:** Pass --file with a YAML array of per-object updates:"
+    - "  - id: BLI-001"
+    - "    updates:"
+    - "      title: \"Updated Title\""
+    - "      status: validated"
+    - ""
+    - "When using --file, the object kind is required as the first argument (e.g."
+    - "`zqk object bulk update backlog_item --file updates.yaml`)."
+    - "--file is mutually exclusive with --filter and --set."
+    - ""
+    - "Optional --fields restricts each updated object in the success payload to those top-level keys"
+    - "(same hybrid projection as object get)."
+  examples:
+    - comment: "Update by filter"
+      command: "%s object bulk update backlog_item --filter status=planned --set status=in_progress"
+    - comment: "Per-object updates from file"
+      command: "%s object bulk update backlog_item --file updates.yaml"
+    - comment: "Dry-run filter path"
+      command: "%s object bulk update backlog_item --filter status=planned --set status=in_progress --dry-run"
+    - comment: "Dry-run file path"
+      command: "%s object bulk update backlog_item --file updates.yaml --dry-run"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true
+dry_run: true
