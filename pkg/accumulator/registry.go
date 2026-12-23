@@ -3,11 +3,21 @@ package accumulator
 import (
 	"context"
 	"sync"
+
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
 
 // WALSubscriber defines an accumulator that can tail the lifecycle WAL in the background.
 type WALSubscriber interface {
 	StartBackgroundWALSubscriber(ctx context.Context, updateCh chan<- struct{})
+}
+
+// WaitableWALSubscriber extends WALSubscriber with deterministic shutdown waiting
+// so callers (daemons and tests) can drain background subscriber goroutines after
+// canceling ctx and before closing the lifecycle WAL or removing temporary directories.
+type WaitableWALSubscriber interface {
+	WALSubscriber
+	WaitBackgroundWALSubscribers()
 }
 
 // SubscriberFactory instantiates or attaches a WALSubscriber for a given project root.
@@ -45,7 +55,7 @@ func RegisteredSubscribers() []string {
 
 // StartAllSubscribers starts background WAL subscribers for all registered accumulators.
 func StartAllSubscribers(ctx context.Context, projectRoot string) []WALSubscriber {
-	if projectRoot == "" {
+	if projectRoot == "" || ctx == nil || ctx.Err() != nil {
 		return nil
 	}
 	registryMu.RLock()
@@ -60,4 +70,35 @@ func StartAllSubscribers(ctx context.Context, projectRoot string) []WALSubscribe
 		}
 	}
 	return subscribers
+}
+
+// WaitAllSubscribers blocks until every waitable subscriber in subscribers has
+// exited its background WAL subscriber goroutines. Nil slices, nil entries, and
+// subscribers that do not implement WaitableWALSubscriber are ignored safely.
+func WaitAllSubscribers(subscribers []WALSubscriber) {
+	for _, sub := range subscribers {
+		if sub == nil {
+			continue
+		}
+		if waitable, ok := sub.(WaitableWALSubscriber); ok {
+			waitable.WaitBackgroundWALSubscribers()
+		}
+	}
+}
+
+// StartTrackedWALSubscriber launches fn inside a labeled background goroutine
+// tracked by wg, returning immediately when ctx is nil or already canceled.
+func StartTrackedWALSubscriber(ctx context.Context, wg *sync.WaitGroup, label, description string, fn func()) {
+	if ctx == nil || ctx.Err() != nil || fn == nil {
+		return
+	}
+	if wg != nil {
+		wg.Add(1)
+	}
+	goroutinelabels.NewGoroutine(label, description).StartSimple(func() {
+		if wg != nil {
+			defer wg.Done()
+		}
+		fn()
+	})
 }

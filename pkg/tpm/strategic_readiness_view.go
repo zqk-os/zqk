@@ -13,7 +13,6 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/accumulator"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -89,6 +88,7 @@ type StrategicReadinessLitePayload struct {
 // StrategicReadinessView maintains the in-memory graph of requirements, criteria, test cases, and priority plans.
 type StrategicReadinessView struct {
 	mu                  sync.RWMutex
+	walWG               sync.WaitGroup
 	projectRoot         string
 	requirements        map[string]*RequirementReadinessNode
 	critToReqs          map[string][]string // criterionID -> []reqID
@@ -815,15 +815,37 @@ func (v *StrategicReadinessView) SubscribeWAL(ctx context.Context, updateCh chan
 
 // StartBackgroundWALSubscriber helper to launch SubscribeWAL with proper goroutine tracking.
 func (v *StrategicReadinessView) StartBackgroundWALSubscriber(ctx context.Context, updateCh chan<- struct{}) {
+	if v == nil || ctx == nil || ctx.Err() != nil {
+		return
+	}
 	if v.engine != nil {
 		v.engine.StartBackgroundWALSubscriber(ctx, updateCh)
 		return
 	}
-	goroutinelabels.NewGoroutine("strategic-readiness-wal-subscriber", "subscribing to strategic lifecycle events").
-		StartSimple(func() {
+	accumulator.StartTrackedWALSubscriber(
+		ctx,
+		&v.walWG,
+		"strategic-readiness-wal-subscriber",
+		"subscribing to strategic lifecycle events",
+		func() {
 			v.SubscribeWAL(ctx, updateCh)
-		})
+		},
+	)
 }
+
+// WaitBackgroundWALSubscribers blocks until all background WAL subscriber goroutines
+// started on this strategic readiness view have exited.
+func (v *StrategicReadinessView) WaitBackgroundWALSubscribers() {
+	if v == nil {
+		return
+	}
+	if v.engine != nil {
+		v.engine.WaitBackgroundWALSubscribers()
+	}
+	v.walWG.Wait()
+}
+
+var _ accumulator.WaitableWALSubscriber = (*StrategicReadinessView)(nil)
 
 func init() {
 	accumulator.RegisterSubscriber("strategic_readiness", func(projectRoot string) accumulator.WALSubscriber {

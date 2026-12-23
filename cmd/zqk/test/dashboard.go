@@ -98,6 +98,7 @@ type LifecycleEventSummary struct {
 // DashboardState holds the complete state of the test dashboard.
 type DashboardState struct {
 	mu                  sync.RWMutex
+	walWG               sync.WaitGroup
 	projectRoot         string
 	storage             storage.ObjectStorageProvider
 	TestCases           map[string]*TestCaseModel
@@ -133,6 +134,9 @@ func NewDashboardStateWithProjectRoot(projectRoot string) *DashboardState {
 
 // StartBackgroundWALSubscriber helper to launch SubscribeWAL with proper goroutine tracking.
 func (s *DashboardState) StartBackgroundWALSubscriber(ctx context.Context, updateCh chan<- struct{}) {
+	if s == nil || ctx == nil || ctx.Err() != nil {
+		return
+	}
 	s.mu.Lock()
 	projectRoot := s.projectRoot
 	s.mu.Unlock()
@@ -158,11 +162,33 @@ func (s *DashboardState) StartBackgroundWALSubscriber(ctx context.Context, updat
 		return
 	}
 
-	goroutinelabels.NewGoroutine("test-dashboard-wal-subscriber", "subscribing to test dashboard lifecycle events").
-		StartSimple(func() {
+	accumulator.StartTrackedWALSubscriber(
+		ctx,
+		&s.walWG,
+		"test-dashboard-wal-subscriber",
+		"subscribing to test dashboard lifecycle events",
+		func() {
 			s.SubscribeWAL(ctx, projectRoot, updateCh)
-		})
+		},
+	)
 }
+
+// WaitBackgroundWALSubscribers blocks until all background WAL subscriber goroutines
+// started on this dashboard state have exited.
+func (s *DashboardState) WaitBackgroundWALSubscribers() {
+	if s == nil {
+		return
+	}
+	s.mu.RLock()
+	eng := s.engine
+	s.mu.RUnlock()
+	if eng != nil {
+		eng.WaitBackgroundWALSubscribers()
+	}
+	s.walWG.Wait()
+}
+
+var _ accumulator.WaitableWALSubscriber = (*DashboardState)(nil)
 
 func init() {
 	accumulator.RegisterSubscriber("test_dashboard", func(projectRoot string) accumulator.WALSubscriber {

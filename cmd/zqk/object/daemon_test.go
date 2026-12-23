@@ -67,6 +67,7 @@ func TestDaemon_AccumulatorSupervision(t *testing.T) {
 			return err == nil
 		})
 		cancel()
+		accumulator.WaitAllSubscribers(subs)
 		testkit.Eventually(t, 5*time.Second, 10*time.Millisecond, func() bool {
 			if err := fileutil.RemoveAll(zqkDir); err != nil {
 				return false
