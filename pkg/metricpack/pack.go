@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	_ "github.com/zqk-os/zqk/packs/metric/bldr_instance_v1"
 	_ "github.com/zqk-os/zqk/packs/metric/bldr_lifecycle_v1"
@@ -180,36 +179,7 @@ func VerifyFiles(baseDir string) error {
 // ResolveModuleRoot searches up from startDir (or current working directory if empty)
 // to find the root of the repository containing go.mod with the zqk module declaration.
 func ResolveModuleRoot(startDir string) (string, error) {
-	dir := strings.TrimSpace(startDir)
-	if dir == "" {
-		cwd, err := getwd()
-		if err != nil {
-			return "", fmt.Errorf("resolve module root getwd: %w", err)
-		}
-		dir = cwd
-	} else if !filepath.IsAbs(dir) {
-		abs, err := filepath.Abs(dir)
-		if err != nil {
-			return "", fmt.Errorf("resolve module root abs %q: %w", startDir, err)
-		}
-		dir = abs
-	}
-	dir = filepath.Clean(dir)
-	for {
-		goModPath := filepath.Join(dir, "go.mod")
-		data, err := fileutil.ReadFile(goModPath)
-		if err == nil {
-			line, _, _ := strings.Cut(string(data), "\n")
-			if strings.TrimSpace(line) == "module github.com/zqk-os/zqk" {
-				return dir, nil
-			}
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", fmt.Errorf("module root containing github.com/zqk-os/zqk not found starting from %s", startDir)
-		}
-		dir = parent
-	}
+	return fileutil.ResolveModuleRootWith(startDir, "github.com/zqk-os/zqk", getwd, nil)
 }
 
 // VerifyPackInRepo locates the module root starting from startDir and verifies all pack files.
