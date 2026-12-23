@@ -37,4 +37,4 @@ flags:
   - name: "force"
     type: "bool"
     default: false
-    description: "Force kill the daemon (SIGKILL) if graceful stop is stuck"
+    description: "Force kill the daemon (SIGKILL) if graceful stop is stuck."

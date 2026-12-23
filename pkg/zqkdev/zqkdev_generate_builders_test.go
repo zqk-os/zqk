@@ -167,12 +167,12 @@ func TestCycle244_GenerateCommandBuilders(t *testing.T) {
 		ws := createMockModuleWorkspace(t)
 		specsDir := filepath.Join(ws, "specs")
 		require.NoError(t, fileutil.MkdirAll(specsDir, 0o755))
-		schedulerDir := filepath.Join(specsDir, "scheduler")
-		require.NoError(t, fileutil.MkdirAll(schedulerDir, 0o755))
+		convergenceDir := filepath.Join(specsDir, "scheduler", "convergence")
+		require.NoError(t, fileutil.MkdirAll(convergenceDir, 0o755))
 		outDir := filepath.Join(ws, "pkg", "cli")
 
-		// Scheduler directory file should be skipped
-		require.NoError(t, fileutil.WriteFile(filepath.Join(schedulerDir, "sched.yaml"), []byte("name: sched\n"), 0o600))
+		// Runtime-loaded scheduler convergence spec_ref children should be skipped
+		require.NoError(t, fileutil.WriteFile(filepath.Join(convergenceDir, "measure_command.yaml"), []byte("name: measure\n"), 0o600))
 		// AppleDouble file skipped
 		require.NoError(t, fileutil.WriteFile(filepath.Join(specsDir, "._cmd.yaml"), []byte("apple\n"), 0o600))
 		// Non-yaml skipped
