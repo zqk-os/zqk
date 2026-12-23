@@ -36,7 +36,7 @@ func TestMCPExecutor(t *testing.T) {
 	}
 
 	mcpPath := filepath.Join(repoRoot, "bin", "zqk-mcp")
-	if _, err := fileutil.Stat(mcpPath); fileutil.IsNotExist(err) {
+	if !fileutil.Exists(mcpPath) {
 		t.Skipf("configured MCP server %s not found (run: make bin/zqk-mcp)", mcpPath)
 	}
 

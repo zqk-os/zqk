@@ -33,7 +33,7 @@ func TestMCPServerGraphTraversal(t *testing.T) {
 		zqkBin = filepath.Join(repoRoot, "zqk")
 	}
 	if _, err := fileutil.Stat(zqkBin); err != nil {
-		t.Skipf("no zqk binary found at %s", zqkBin)
+		t.Fatalf("no zqk binary found at %s (run: go build -o bin/zqk ./cmd/zqk): %v", zqkBin, err)
 	}
 
 	ctx, cancel := context.WithTimeout(stdioTestBaseCtx(), stdioTestTimeout)

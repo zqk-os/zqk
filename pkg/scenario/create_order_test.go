@@ -70,7 +70,7 @@ func TestCreateOrderFromSpecIndex_WithIndexUsesSpecOrder(t *testing.T) {
 	// Skip if not in repo (e.g. no .zqk/specs/spec_index.json).
 	cwd, err := fileutil.Getwd()
 	if err != nil {
-		t.Skipf("getwd: %v", err)
+		t.Fatalf("getwd: %v", err)
 	}
 	// Walk up to find a directory that contains .zqk/specs/spec_index.json
 	root := cwd

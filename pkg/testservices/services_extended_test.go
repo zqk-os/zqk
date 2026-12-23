@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -219,9 +218,6 @@ func TestSetupTestServices_GraphEnabledWithExistingMemgraph(t *testing.T) {
 	// SetupTestServices with graph enabled will call StartService for MemGraph
 	ts, err := SetupTestServices(context.Background())
 	if err != nil {
-		if strings.Contains(err.Error(), "toomanyrequests") || strings.Contains(err.Error(), "pull rate limit") || strings.Contains(err.Error(), "Cannot connect to the Docker daemon") {
-			t.Skipf("skipping test due to docker environment/pull rate limit: %v", err)
-		}
 		t.Fatalf("unexpected error starting test services: %v", err)
 	}
 	require.NotNil(t, ts)

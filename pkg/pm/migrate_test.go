@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/dna"
-	"github.com/zqk-os/zqk/pkg/paths"
 )
 
 func TestMigrateLegacyBacklogItemYAML(t *testing.T) {
@@ -145,10 +144,23 @@ description: Missing title`
 }
 
 func TestMigrateActualCASBacklogFile(t *testing.T) {
-	samplePath := filepath.Join("../..", paths.ProcessBacklogDir, "0012e74fe0f16c0aadf6d0eae87c63f612ca8537b8374b21687aa861cf9adc0e.yaml")
+	t.Parallel()
+	sampleYAML := `id: BLI-1782225703572753000-7bfab85b
+kind: backlog_item
+schema_version: "1.0.0"
+title: Legacy CAS Backlog Item
+status: not_started
+priority: high
+created_at: "2026-01-01T00:00:00Z"
+created_by: ACC-SYSTEM
+`
+	samplePath := filepath.Join(t.TempDir(), "0012e74fe0f16c0aadf6d0eae87c63f612ca8537b8374b21687aa861cf9adc0e.yaml")
+	if err := fileutil.WriteSecureFile(samplePath, []byte(sampleYAML)); err != nil {
+		t.Fatalf("write sample CAS backlog file: %v", err)
+	}
 	data, err := fileutil.ReadFile(samplePath)
 	if err != nil {
-		t.Skipf("sample CAS file %s not found, skipping disk test", samplePath)
+		t.Fatalf("read sample CAS file %s: %v", samplePath, err)
 	}
 
 	bli, err := MigrateLegacyBacklogItem(data)

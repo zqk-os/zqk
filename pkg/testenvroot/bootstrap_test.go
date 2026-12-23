@@ -27,7 +27,7 @@ func TestBootstrapRootCopiesLifecycles(t *testing.T) {
 	}
 	src := filepath.Join(mod, paths.ProcessInternalLifecyclesDir, "kernel", "account_lifecycle.yaml")
 	if _, err := fileutil.Stat(src); err != nil {
-		t.Skipf("module lifecycles not present: %v", err)
+		t.Fatalf("module lifecycles missing at %s: %v", src, err)
 	}
 	root := t.TempDir()
 	if err := BootstrapRoot(root, mod); err != nil {

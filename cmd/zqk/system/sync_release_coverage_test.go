@@ -55,7 +55,7 @@ func initSyncGitRepo(t *testing.T, dir string) {
 
 func TestSyncReleaseCoverage_GitOperationsInLocalRepository(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
+		t.Fatalf("git not installed: %v", err)
 	}
 	dir := t.TempDir()
 	logger := logging.NewEventLogger(context.Background())

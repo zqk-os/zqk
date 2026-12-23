@@ -3,6 +3,7 @@ package whatsnext
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -44,8 +45,11 @@ func TestEvaluateLLMSpendWindow_ClampsNegativeAndSkipsSymlink(t *testing.T) {
 	if err := fileutil.MkdirAll(filepath.Dir(symPath), paths.DirPerm755); err != nil {
 		t.Fatal(err)
 	}
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires elevated privileges on Windows")
+	}
 	if err := os.Symlink(ledgerPath, symPath); err != nil {
-		t.Skipf("symlink not supported: %v", err)
+		t.Fatalf("symlink creation failed: %v", err)
 	}
 	if got := EvaluateLLMSpendWindow(symRoot, 24*time.Hour, now); got != nil {
 		t.Fatalf("expected symlink ledger to be ignored, got %+v", got)
@@ -65,8 +69,11 @@ func TestLoadExternalIssuesSnapshot_SkipsSymlink(t *testing.T) {
 	if err := fileutil.MkdirAll(filepath.Dir(cachePath), paths.DirPerm755); err != nil {
 		t.Fatal(err)
 	}
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires elevated privileges on Windows")
+	}
 	if err := os.Symlink(outside, cachePath); err != nil {
-		t.Skipf("symlink not supported: %v", err)
+		t.Fatalf("symlink creation failed: %v", err)
 	}
 	if got := LoadExternalIssuesSnapshot(root); got != nil {
 		t.Fatalf("expected symlinked external issues cache to be ignored, got %+v", got)

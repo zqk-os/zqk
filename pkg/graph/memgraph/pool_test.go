@@ -107,17 +107,19 @@ func TestMemGraphConnectionPool_ReturnConnection_WithOpenTransaction(t *testing.
 	ctx, cancel := context.WithTimeout(pkgctx.NewSystemContext(), 5*time.Second)
 	defer cancel()
 
+	if !isMemGraphReachable("localhost:7687") {
+		t.Skip("MemGraph server not listening on localhost:7687")
+	}
+
 	conn, err := pool.GetConnection(ctx)
 	if err != nil {
-		t.Skip("Skipping test - connection creation not yet implemented")
-		return
+		t.Fatalf("GetConnection failed: %v", err)
 	}
 
 	// Start a transaction
 	tx, err := conn.BeginTransaction(ctx)
 	if err != nil {
-		t.Skip("Skipping test - transaction support not yet implemented")
-		return
+		t.Fatalf("BeginTransaction failed: %v", err)
 	}
 
 	// Return connection with open transaction

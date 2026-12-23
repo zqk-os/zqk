@@ -1,14 +1,23 @@
 package gantt
 
 import (
+	"os/exec"
 	"path/filepath"
 	"testing"
 
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+func hasRsvgConvertOnPath() bool {
+	_, err := exec.LookPath("rsvg-convert")
+	return err == nil
+}
+
 func TestExportPNGWithRsvgConvert(t *testing.T) {
 	t.Parallel()
+	if !hasRsvgConvertOnPath() {
+		t.Skip("rsvg-convert not on PATH")
+	}
 	dir := t.TempDir()
 	svgPath := filepath.Join(dir, "in.svg")
 	pngPath := filepath.Join(dir, "out.png")
@@ -16,7 +25,7 @@ func TestExportPNGWithRsvgConvert(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := ExportPNGWithRsvgConvert(svgPath, pngPath); err != nil {
-		t.Skipf("rsvg-convert unavailable: %v", err)
+		t.Fatalf("ExportPNGWithRsvgConvert failed: %v", err)
 	}
 	st, err := fileutil.Stat(pngPath)
 	if err != nil || st.Size() == 0 {
@@ -26,6 +35,9 @@ func TestExportPNGWithRsvgConvert(t *testing.T) {
 
 func TestExportPDFWithRsvgConvert(t *testing.T) {
 	t.Parallel()
+	if !hasRsvgConvertOnPath() {
+		t.Skip("rsvg-convert not on PATH")
+	}
 	dir := t.TempDir()
 	svgPath := filepath.Join(dir, "in.svg")
 	pdfPath := filepath.Join(dir, "out.pdf")
@@ -33,7 +45,7 @@ func TestExportPDFWithRsvgConvert(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := ExportPDFWithRsvgConvert(svgPath, pdfPath); err != nil {
-		t.Skipf("rsvg-convert unavailable: %v", err)
+		t.Fatalf("ExportPDFWithRsvgConvert failed: %v", err)
 	}
 	st, err := fileutil.Stat(pdfPath)
 	if err != nil || st.Size() == 0 {

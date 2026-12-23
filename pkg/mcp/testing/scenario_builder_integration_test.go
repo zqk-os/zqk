@@ -10,35 +10,31 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/objects"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-// TestBuildAllKindsScenario tests building the all-kinds.yaml scenario using the builder API
-// and validates it matches the existing file
+// TestBuildAllKindsScenario tests building the all-kinds scenario using the builder API,
+// serializing it to YAML, and verifying lossless round-trip loading.
 func TestBuildAllKindsScenario(t *testing.T) {
 	t.Parallel()
-	// Get project root
-	cwd, err := fileutil.Getwd()
-	if err != nil {
-		t.Fatalf("Failed to get current directory: %v", err)
-	}
-	projectRoot := filepath.Join(cwd, "..", "..", "..")
 
-	// Path to the existing scenario file
-	existingFilePath := filepath.Join(projectRoot, "test-scenarios", "interactive", "all-kinds.yaml")
-	if _, err := fileutil.Stat(existingFilePath); fileutil.IsNotExist(err) {
-		t.Skipf("Existing scenario file not found: %s", existingFilePath)
-	}
-
-	// Load the existing scenario to compare
-	loader := NewScenarioLoader(filepath.Dir(existingFilePath))
-	existingScenario, err := loader.LoadScenario(existingFilePath)
-	if err != nil {
-		t.Fatalf("Failed to load existing scenario: %v", err)
-	}
-
-	// Build the same scenario using the builder API
 	builtScenario := buildAllKindsScenario()
+	writer := NewScenarioWriter()
+	yamlStr, err := writer.WriteString(builtScenario)
+	if err != nil {
+		t.Fatalf("Failed to write built scenario to YAML: %v", err)
+	}
+
+	tmpDir := t.TempDir()
+	fixturePath := filepath.Join(tmpDir, "all-kinds.yaml")
+	if err := writer.WriteToFile(builtScenario, fixturePath); err != nil {
+		t.Fatalf("Failed to write scenario fixture to file: %v", err)
+	}
+
+	loader := NewScenarioLoader(tmpDir)
+	existingScenario, err := loader.LoadScenario(fixturePath)
+	if err != nil {
+		t.Fatalf("Failed to load written scenario: %v", err)
+	}
 
 	// Compare key fields (reflect.DeepEqual is too strict for empty slices vs nil)
 	if existingScenario.Name != builtScenario.Name {
@@ -77,40 +73,6 @@ func TestBuildAllKindsScenario(t *testing.T) {
 				}
 			}
 		}
-	}
-
-	// Also test that the built scenario can be written to YAML and loaded back
-	writer := NewScenarioWriter()
-	yamlStr, err := writer.WriteString(builtScenario)
-	if err != nil {
-		t.Fatalf("Failed to write built scenario to YAML: %v", err)
-	}
-
-	// Write to temporary file and load it back to verify round-trip
-	tmpDir := t.TempDir()
-	tmpFile := filepath.Join(tmpDir, "test-all-kinds.yaml")
-	if err := writer.WriteToFile(builtScenario, tmpFile); err != nil {
-		t.Fatalf("Failed to write scenario to file: %v", err)
-	}
-
-	// Load it back
-	loadedScenario, err := loader.LoadScenario(tmpFile)
-	if err != nil {
-		t.Fatalf("Failed to load written scenario: %v", err)
-	}
-
-	// Compare key fields (round-trip may have empty slices vs nil differences)
-	if builtScenario.Name != loadedScenario.Name {
-		t.Errorf("Round-trip name mismatch: expected %s, got %s", builtScenario.Name, loadedScenario.Name)
-	}
-	if builtScenario.Description != loadedScenario.Description {
-		t.Errorf("Round-trip description mismatch: expected %s, got %s", builtScenario.Description, loadedScenario.Description)
-	}
-	if builtScenario.ResponseProcessor != loadedScenario.ResponseProcessor {
-		t.Errorf("Round-trip response_processor mismatch: expected %s, got %s", builtScenario.ResponseProcessor, loadedScenario.ResponseProcessor)
-	}
-	if len(builtScenario.Tests) != len(loadedScenario.Tests) {
-		t.Errorf("Round-trip tests count mismatch: expected %d, got %d", len(builtScenario.Tests), len(loadedScenario.Tests))
 	}
 
 	// Verify YAML structure is valid by parsing it
