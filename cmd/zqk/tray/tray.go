@@ -49,7 +49,7 @@ func NewTrayCmd() *cobra.Command {
 		AddExample("Explain resolved argv", "%s tray explain scheduler-status").
 		AddExample("Run (dry run)", "%s tray run scheduler-status --dry-run")
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewTrayCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewServiceTrayCommandBuilder(), &cobra.Command{
 		Use: "tray",
 	})
 	helpBuilder.ApplyToCommand(cmd)
@@ -103,7 +103,7 @@ func findTrayEntry(cmd *cobra.Command, name string) (string, *traypkg.Entry, err
 }
 
 func newListCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewTrayListCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewServiceTrayListCommandBuilder(), &cobra.Command{
 		Use:   "list",
 		Short: "List tray entry names and descriptions",
 		RunE:  runList,
@@ -134,7 +134,7 @@ func runList(cmd *cobra.Command, _ []string) error {
 }
 
 func newShowCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewTrayShowCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewServiceTrayShowCommandBuilder(), &cobra.Command{
 		Use:   "show <name>",
 		Short: "Show one tray entry (name, description, argv)",
 		Args:  cobra.ExactArgs(1),
@@ -158,7 +158,7 @@ func runShow(cmd *cobra.Command, args []string) error {
 }
 
 func newExplainCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewTrayExplainCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewServiceTrayExplainCommandBuilder(), &cobra.Command{
 		Use:   "explain <name>",
 		Short: "Print the shell-style command line for a tray entry",
 		Args:  cobra.ExactArgs(1),
@@ -185,7 +185,7 @@ func runExplain(cmd *cobra.Command, args []string) error {
 }
 
 func newRunCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewTrayRunCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewServiceTrayRunCommandBuilder(), &cobra.Command{
 		Use:   "run <name> [args...]",
 		Short: "Run the zqk binary with the tray entry argv and optional additional arguments",
 		Args:  cobra.MinimumNArgs(1),

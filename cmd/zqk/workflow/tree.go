@@ -36,7 +36,7 @@ func NewDependencyTreeResolver(sp workflowStorage) *DependencyTreeResolver {
 
 // NewTreeCmd returns workflow tree command.
 func NewTreeCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewWorkflowTreeCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewValidateTreeCommandBuilder()
 	cli.BindAsyncProgress(cmd, runTree)
 	cli.RequireStorage(cmd, true)
 	return cmd

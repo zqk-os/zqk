@@ -15,7 +15,7 @@ import (
 
 // NewAckCmd creates zqk feed ack (peer cognitive acknowledgment).
 func NewAckCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewAckCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewFeedAckCommandBuilder()
 	cmd.RunE = runFeedAck
 	return cmd
 }

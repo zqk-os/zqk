@@ -16,7 +16,7 @@ import (
 // NewKernelIntegrityCmd reports Kernel Mutation Pipeline coverage and optional dangling-ref heal.
 // Command structure from .zqk/cli/specs/system/kernel_integrity_command.yaml (+ subcommands).
 func NewKernelIntegrityCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewKernelIntegrityCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewSystemKernelIntegrityCommandBuilder()
 	cmd.AddCommand(newKernelIntegrityReportCmd())
 	cmd.AddCommand(newKernelIntegrityHealDanglingCmd())
 	cmd.AddCommand(newKernelIntegrityComposeCmd())

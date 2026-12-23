@@ -5,7 +5,7 @@ package glossary_term_relation
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_glossary_term_relationsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_glossary_term_relations"
+	domain_governanceenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_governance"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,12 +34,12 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_glossary_term_relationsenum.Status
+type Status = domain_governanceenum.GlossaryTermRelationStatus
 
 const (
-	StatusActive     Status = shared_glossary_term_relationsenum.StatusActive
-	StatusArchived   Status = shared_glossary_term_relationsenum.StatusArchived
-	StatusConceptual Status = shared_glossary_term_relationsenum.StatusConceptual
-	StatusError      Status = shared_glossary_term_relationsenum.StatusError
-	StatusOriginated Status = shared_glossary_term_relationsenum.StatusOriginated
+	StatusActive     Status = domain_governanceenum.GlossaryTermRelationStatusActive
+	StatusArchived   Status = domain_governanceenum.GlossaryTermRelationStatusArchived
+	StatusConceptual Status = domain_governanceenum.GlossaryTermRelationStatusConceptual
+	StatusError      Status = domain_governanceenum.GlossaryTermRelationStatusError
+	StatusOriginated Status = domain_governanceenum.GlossaryTermRelationStatusOriginated
 )

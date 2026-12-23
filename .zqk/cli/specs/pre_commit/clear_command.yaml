@@ -1,0 +1,28 @@
+$schema: "../_schemas/command_spec.schema.json"
+
+name: "clear"
+short: "Clear pre-commit results after resolving blockers"
+description: |
+  Removes all category and results files under .zqk/pre-commit/ and writes a clean
+  results.json with block=false so the hook allows commits. Run after fixing issues;
+  the next background script run will repopulate categories.
+
+flags:
+  - name: "project-root"
+    type: "string"
+    default: ""
+    description: "Project root (default: resolve from cwd)"
+
+help:
+  examples:
+    - comment: "Clear results after resolving blockers"
+      command: "%s pre-commit clear"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true

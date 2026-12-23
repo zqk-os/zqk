@@ -13,7 +13,7 @@ import (
 
 // NewSteerCmd creates zqk feed steer.
 func NewSteerCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewSteerCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewFeedSteerCommandBuilder()
 	cmd.RunE = runFeedSteer
 	return cmd
 }
