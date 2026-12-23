@@ -97,6 +97,7 @@ The architecture is built on four core pillars:
 - **[Strict RWMutex Synchronization Discipline for `pkg/objectidcache.ObjectIDCache` ADR](./ADR_OBJECTIDCACHE_THREAD_SAFETY.md)**: Enforces strict `sync.RWMutex` discipline across all `ObjectIDCache` field accesses, exported mutators, and package hooks with AST static-floor and high-contention `-race` regression verification.
 - **[Linear-Scaling System Check & Fail-Closed Context Cancellation ADR](./ADR_SYSTEM_CHECK_LINEAR_SCALING.md)**: Eliminates >5m CPU stalls in full-workspace `zqk system check` via shared spec/lifecycle memoization, O(1) indexed reverse-reference lookups, single-pass `WalkDir` orphan scanning, and fail-closed `ctx.Err()` propagation.
 - **[Command Builder Spec Purity — Wave 2 ADR (`F-ARCH-004`)](./ADR_COMMAND_BUILDER_SPEC_PURITY_WAVE2.md)**: Replaces the 756-line `scheduler_builders.go` monolith and `scheduler_test_failures_aliases.go` shim with 43 newly generated builders from `.zqk/cli/specs/scheduler/` (`707 -> 750` generated, `208 -> 206` non-generated, `-784` hand-written lines), removes all monolith exemptions in `builder_purity_test.go`, and preserves 100% help golden parity.
+- **[Fail-Closed Test Skips Wave 5 Final ADR (`F-TST-008`)](./ADR_FAIL_CLOSED_TEST_SKIPS_WAVE5.md)**: Eliminates 113 error-conditioned skips (89 net skips removed across 41 packages and 71 test files in `cmd/zqk/system`, `pkg/mcp`, and remaining long-tail suites), repairs masked fixtures, and locks zero regressions with `pkg/quality/error_skip_guard_wave5_test.go`.
 
 ---
 
