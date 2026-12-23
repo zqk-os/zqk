@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 // TestJSONInterleavingReproduction reproduces the EXACT production error:
@@ -108,11 +110,13 @@ func TestJSONInterleavingReproduction(t *testing.T) {
 
 	// Simulate EXACT production scenario: concurrent tools/list, prompts/list, resources/list
 	var wg sync.WaitGroup
+	startBarrier := make(chan struct{})
 
 	// Goroutine 1: tools/list (large response ~64KB)
 	goroutinelabels.NewGoroutine("test_tools_list_repro", "handling tools/list in reproduction test").
 		WithWaitGroup(&wg).
 		StartSimple(func() {
+			<-startBarrier
 			req := &JSONRPCRequest{
 				JSONRPC: "2.0",
 				ID:      json.RawMessage(`21`),
@@ -126,7 +130,8 @@ func TestJSONInterleavingReproduction(t *testing.T) {
 	goroutinelabels.NewGoroutine("test_prompts_list_repro", "handling prompts/list in reproduction test").
 		WithWaitGroup(&wg).
 		StartSimple(func() {
-			time.Sleep(1 * time.Millisecond) // Small delay
+			<-startBarrier
+			runtime.Gosched()
 			req := &JSONRPCRequest{
 				JSONRPC: "2.0",
 				ID:      json.RawMessage(`22`),
@@ -140,7 +145,8 @@ func TestJSONInterleavingReproduction(t *testing.T) {
 	goroutinelabels.NewGoroutine("test_resources_list_repro", "handling resources/list in reproduction test").
 		WithWaitGroup(&wg).
 		StartSimple(func() {
-			time.Sleep(2 * time.Millisecond) // Small delay
+			<-startBarrier
+			runtime.Gosched()
 			req := &JSONRPCRequest{
 				JSONRPC: "2.0",
 				ID:      json.RawMessage(`23`),
@@ -150,11 +156,16 @@ func TestJSONInterleavingReproduction(t *testing.T) {
 			_ = processor.handleRequest(context.TODO(), req, format, writer, nil)
 		})
 
+	close(startBarrier)
+
 	// Wait for all operations
 	wg.Wait()
 
-	// Give queue time to process
-	time.Sleep(200 * time.Millisecond)
+	// Wait deterministically for the queue to drain all 3 offering responses.
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		stats := queue.Stats()
+		return stats.Sent >= 3 && stats.QueueDepth == 0
+	})
 
 	queue.Stop()
 

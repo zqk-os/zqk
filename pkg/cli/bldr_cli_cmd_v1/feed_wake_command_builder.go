@@ -31,5 +31,8 @@ func NewFeedWakeCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("feed-id", "", "", "Assert append to specific feed stream")
 	builder.WithCommonFlagsExcluding(cli.AddCommonFlagsExcluding, []string{"columns", "ignore-scheduler-down"})
 	cmd := builder.Build()
+	cli.RequireStorage(cmd, false)
+	cli.RequireSession(cmd, false)
+	cli.RequireSchedulerCheck(cmd, false)
 	return cmd
 }

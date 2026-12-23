@@ -29,7 +29,7 @@ func TestListStreamSegmentsIgnoresGhostsAfterDeletedTruncated(t *testing.T) {
 
 	kind := objects.KindAgentInstruction
 	if !StreamStorageEnabledForKind(kind) {
-		t.Skip("agent_instruction not stream-backed in this layout")
+		t.Fatalf("expected %s to be stream-backed in this layout", kind)
 	}
 
 	segDir := filepath.Join(root, paths.ProjectDataDir, paths.StreamsDir, kind)

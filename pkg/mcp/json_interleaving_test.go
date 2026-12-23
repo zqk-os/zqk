@@ -4,10 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -52,11 +52,13 @@ func TestJSONInterleaving(t *testing.T) {
 	// Simulate concurrent response and log notification
 	// This is the scenario that causes interleaving
 	var wg sync.WaitGroup
+	startBarrier := make(chan struct{})
 
 	// Goroutine 1: Send a response (like tools/list response)
 	goroutinelabels.NewGoroutine("test_large_response", "sending large response in test").
 		WithWaitGroup(&wg).
 		StartSimple(func() {
+			<-startBarrier
 			// Create a large response (like tools/list with many tools)
 			response := &JSONRPCResponse{
 				JSONRPC: "2.0",
@@ -73,12 +75,14 @@ func TestJSONInterleaving(t *testing.T) {
 	goroutinelabels.NewGoroutine("test_log_notification", "sending log notification in test").
 		WithWaitGroup(&wg).
 		StartSimple(func() {
-			// Small delay to increase chance of interleaving
-			time.Sleep(1 * time.Millisecond)
+			<-startBarrier
+			runtime.Gosched()
 			_ = server.SendLogDebug("Test log message", map[string]any{
 				"event": "test",
 			})
 		})
+
+	close(startBarrier)
 
 	// Wait for both to complete
 	wg.Wait()

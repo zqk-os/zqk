@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/mutation"
 )
 
@@ -44,6 +45,13 @@ func HandleMutateZQL(ctx context.Context, s *Server, args map[string]any) (any, 
 
 	if dryRun {
 		program.ApplyDryRunIsolation()
+	}
+
+	if secCtx := s.effectiveSecurityContext(ctx); secCtx != nil {
+		if !hasAnyWritePermission(secCtx) {
+			return nil, NewPermissionDeniedError("mutate_zql", "write operation requires write permissions (write:* or write:<kind>)")
+		}
+		ctx = pkgctx.WithSecurityContext(ctx, secCtx)
 	}
 
 	executor := mutation.NewZQLExecutor(nil)

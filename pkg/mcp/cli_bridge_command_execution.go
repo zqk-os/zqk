@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/authcred"
+	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -76,31 +78,43 @@ func findFlagStartIndex(cmdArgs []string) int {
 }
 
 // buildCommandEnvironment builds the environment variables for command execution.
-// Isolates MCP-specific variables to prevent environment pollution.
+// Isolates MCP-specific variables to prevent environment pollution and attaches a
+// signed, short-lived delegation token binding the subprocess to secCtx.
 // parentPID: when > 0, the caller is the MCP server and we set ZQK_PARENT_PID so the child
 // can exit when the parent dies (platform-independent orphan prevention).
-func buildCommandEnvironment(secCtx *pkgctx.SecurityContext, projectRoot string, parentPID int, server *Server) []string {
+func buildCommandEnvironment(secCtx *pkgctx.SecurityContext, projectRoot string, parentPID int, server *Server) ([]string, error) {
 	// Start with inherited environment
 	env := os.Environ()
 
-	// Remove any existing MCP-specific and parent-PID variables to prevent pollution
+	// Remove any existing MCP-specific, API-key, session, and parent-PID variables to prevent pollution
 	filteredEnv := make([]string, 0, len(env))
 	mcpPfx := zqkenv.MCPEnvKeyPrefix()
 	parentPfx := zqkenv.ParentPID().Name() + "="
 	sessionPfx := zqkenv.SessionID().Name() + "="
+	apiKeyPfx := zqkenv.APIKey().Name() + "="
 	for _, e := range env {
-		if !strings.HasPrefix(e, mcpPfx) && !strings.HasPrefix(e, parentPfx) && !strings.HasPrefix(e, sessionPfx) {
+		if !strings.HasPrefix(e, mcpPfx) &&
+			!strings.HasPrefix(e, parentPfx) &&
+			!strings.HasPrefix(e, sessionPfx) &&
+			!strings.HasPrefix(e, apiKeyPfx) {
 			filteredEnv = append(filteredEnv, e)
 		}
 	}
 	env = filteredEnv
 
-	// Add MCP-specific environment variables for subprocess only
+	// Add MCP-specific environment variables and cryptographic delegation proof for subprocess only.
 	if secCtx != nil {
 		env = append(env,
 			fmt.Sprintf("%s=%s", zqkenv.MCPAccountID(), secCtx.AccountID),
 			fmt.Sprintf("%s=%s", zqkenv.MCPRoles(), strings.Join(secCtx.Roles, ",")),
 			fmt.Sprintf("%s=%s", zqkenv.MCPPermissions(), strings.Join(secCtx.Permissions, ",")))
+		if strings.TrimSpace(secCtx.AccountID) != emptyValue {
+			delegationToken, err := authcred.SignMCPDelegationToken(projectRoot, secCtx, parentPID, authcred.DefaultMCPDelegationTTL)
+			if err != nil {
+				return nil, errfmt.Newf("sign MCP delegation token").Wrap(err)
+			}
+			env = append(env, fmt.Sprintf("%s=%s", zqkenv.MCPDelegationToken(), delegationToken))
+		}
 	}
 
 	// Attach active MCP session ID for subprocess audit events
@@ -125,7 +139,7 @@ func buildCommandEnvironment(secCtx *pkgctx.SecurityContext, projectRoot string,
 	// Disable interactive prompts and editors in MCP subprocesses
 	env = append(env, zqkenv.NonInteractive().Name()+"=1", "NO_COLOR=1", "EDITOR=false")
 
-	return env
+	return env, nil
 }
 
 // executeCommand executes the CLI command and captures output.

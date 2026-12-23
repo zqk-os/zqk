@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -374,8 +375,12 @@ func TestCLIBridgeCommandExecution_Comprehensive(t *testing.T) {
 	}
 
 	// buildCommandEnvironment
+	t.Setenv("HOME", t.TempDir())
 	secCtx := &pkgctx.SecurityContext{AccountID: "ACC-1", Roles: []string{"dev"}}
-	env := buildCommandEnvironment(secCtx, t.TempDir(), 1234, server)
+	env, envErr := buildCommandEnvironment(secCtx, t.TempDir(), 1234, server)
+	if envErr != nil {
+		t.Fatalf("buildCommandEnvironment failed: %v", envErr)
+	}
 	if len(env) == 0 {
 		t.Error("expected environment variables")
 	}
@@ -486,8 +491,8 @@ func TestClientMetrics_Extended(t *testing.T) {
 
 	// Periodic compression ticker
 	ctx, cancel := context.WithCancel(context.Background())
-	ticker := store.StartPeriodicCompression(ctx, 100*time.Millisecond, 1*time.Hour)
-	time.Sleep(50 * time.Millisecond)
+	ticker := store.StartPeriodicCompression(ctx, 5*time.Millisecond, 1*time.Hour)
+	runtime.Gosched()
 	cancel()
 	ticker.Stop()
 

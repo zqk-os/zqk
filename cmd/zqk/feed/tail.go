@@ -1,7 +1,14 @@
 package feed
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -15,11 +22,13 @@ import (
 )
 
 const (
-	tailFlagLimit     = "limit"
-	tailFlagSince     = "since"
-	tailFlagEventType = "event-type"
-	tailFlagAgentID   = "agent-id"
-	tailFlagToAgentID = "to-agent-id"
+	tailFlagLimit       = "limit"
+	tailFlagSince       = "since"
+	tailFlagEventType   = "event-type"
+	tailFlagAgentID     = "agent-id"
+	tailFlagToAgentID   = "to-agent-id"
+	tailFlagFollow      = "follow"
+	tailFlagIncludeAcks = "include-acks"
 
 	tailErrPrefix = "feed tail"
 
@@ -41,7 +50,21 @@ const (
 	tailFieldEvents     = "events"
 )
 
-// NewTailCmd creates zqk feed tail (bounded, read-only view of agent_feed events).
+type feedFollowReadyKey struct{}
+
+func withFeedFollowReady(ctx context.Context, fn func()) context.Context {
+	return context.WithValue(ctx, feedFollowReadyKey{}, fn)
+}
+
+func feedFollowReadyFromContext(ctx context.Context) func() {
+	if ctx == nil {
+		return nil
+	}
+	fn, _ := ctx.Value(feedFollowReadyKey{}).(func())
+	return fn
+}
+
+// NewTailCmd creates zqk feed tail (bounded or live-following read-only view of agent_feed events).
 func NewTailCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewFeedTailCommandBuilder()
 	cmd.RunE = runFeedTail
@@ -49,7 +72,7 @@ func NewTailCmd() *cobra.Command {
 }
 
 func runFeedTail(cmd *cobra.Command, args []string) error {
-	return withFeedRoot(func(cmd *cobra.Command, _ *cli.Processor, root string, flags *clipkg.FlagBag) error {
+	return withFeedRoot(func(cmd *cobra.Command, proc *cli.Processor, root string, flags *clipkg.FlagBag) error {
 		filter := agentfeed.TailFilter{
 			Limit:      flags.Int(cmd, tailFlagLimit),
 			Since:      flags.Duration(cmd, tailFlagSince),
@@ -57,9 +80,23 @@ func runFeedTail(cmd *cobra.Command, args []string) error {
 			AgentID:    flags.String(cmd, tailFlagAgentID),
 			ToAgentID:  flags.String(cmd, tailFlagToAgentID),
 		}
+		follow := flags.Bool(cmd, tailFlagFollow)
+		includeAcks := flags.Bool(cmd, tailFlagIncludeAcks)
 		if err := flags.Err(); err != nil {
 			return tailUsageError(err)
 		}
+
+		if follow {
+			return runFeedTailFollow(cmd, proc, root, agentfeed.FollowFilter{
+				Limit:       filter.Limit,
+				Since:       filter.Since,
+				EventTypes:  filter.EventTypes,
+				AgentID:     filter.AgentID,
+				ToAgentID:   filter.ToAgentID,
+				IncludeAcks: includeAcks,
+			})
+		}
+
 		norm, err := filter.Normalize()
 		if err != nil {
 			return tailUsageError(err)
@@ -74,6 +111,83 @@ func runFeedTail(cmd *cobra.Command, args []string) error {
 		}
 		return cli.FormatOutput(cmd, tailOutput(norm, res))
 	})(cmd, args)
+}
+
+func feedSignalContext(cmd *cobra.Command, proc *cli.Processor) (context.Context, context.Context, context.CancelFunc) {
+	var baseCtx context.Context
+	if proc != nil {
+		baseCtx = proc.OperationContext()
+	}
+	if baseCtx == nil && cmd != nil {
+		baseCtx = cmd.Context()
+	}
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	sigCtx, stop := signal.NotifyContext(baseCtx, os.Interrupt, syscall.SIGTERM)
+	return baseCtx, sigCtx, stop
+}
+
+func runFeedTailFollow(cmd *cobra.Command, proc *cli.Processor, root string, filter agentfeed.FollowFilter) error {
+	format := cli.GetFormat(cmd)
+	if err := validateFollowFormat(format); err != nil {
+		return tailUsageError(err)
+	}
+	norm, err := filter.Normalize()
+	if err != nil {
+		return tailUsageError(err)
+	}
+
+	baseCtx, sigCtx, stopSignals := feedSignalContext(cmd, proc)
+	defer stopSignals()
+	norm.OnReady = feedFollowReadyFromContext(baseCtx)
+
+	writer := cli.CommandOutputWriter(cmd, baseCtx)
+	err = agentfeed.FollowEvents(sigCtx, root, norm, func(ev agentfeed.TailEvent) error {
+		return writeFollowEvent(writer, format, ev)
+	})
+	if err != nil {
+		if errors.Is(err, agentfeed.ErrTailFilter) {
+			return tailUsageError(err)
+		}
+		return errfmt.Newf(tailErrPrefix).Wrap(err)
+	}
+	return nil
+}
+
+func validateFollowFormat(format cli.OutputFormat) error {
+	switch format {
+	case "", cli.FormatTable, cli.FormatRaw, cli.FormatJSONL:
+		return nil
+	default:
+		return errfmt.Errorf("%w: format %q is not supported with --follow (supported: table, raw, jsonl)", agentfeed.ErrTailFilter, format)
+	}
+}
+
+func writeFollowEvent(writer io.Writer, format cli.OutputFormat, ev agentfeed.TailEvent) error {
+	var data []byte
+	if format == cli.FormatJSONL {
+		b, err := json.Marshal(ev)
+		if err != nil {
+			return errfmt.Newf("marshal follow event").Wrap(err)
+		}
+		data = append(b, '\n')
+	} else {
+		route := ev.AgentID
+		if ev.ToAgentID != "" {
+			route = ev.AgentID + " -> " + ev.ToAgentID
+		}
+		data = []byte(fmt.Sprintf("%s [%s] %s (%s): %s\n", ev.Timestamp, ev.EventType, route, ev.EventID, ev.Message))
+	}
+	if _, err := writer.Write(data); err != nil {
+		return errfmt.Newf("write follow event").Wrap(err)
+	}
+	if flusher, ok := writer.(interface{ Flush() error }); ok {
+		if err := flusher.Flush(); err != nil {
+			return errfmt.Newf("flush follow event").Wrap(err)
+		}
+	}
+	return nil
 }
 
 // tailUsageError fails closed with the canonical help invocation for operators.

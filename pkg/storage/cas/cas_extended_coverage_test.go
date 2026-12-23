@@ -553,13 +553,13 @@ func TestCAS_OrphanGuard_GitStagedDeletions(t *testing.T) {
 	}
 
 	if err := runGit("init"); err != nil {
-		t.Skipf("git init not available: %v", err)
+		t.Fatalf("git init failed: %v", err)
 	}
 	if err := runGit("config", "user.email", "test@test.com"); err != nil {
-		t.Skip(err)
+		t.Fatalf("git config user.email failed: %v", err)
 	}
 	if err := runGit("config", "user.name", "Test"); err != nil {
-		t.Skip(err)
+		t.Fatalf("git config user.name failed: %v", err)
 	}
 
 	guard := NewCASOrphanGuard(repoDir)
