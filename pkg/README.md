@@ -120,7 +120,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [kindsynonyms](./kindsynonyms/) | `github.com/zqk-os/zqk/pkg/kindsynonyms` | 2+3 | 3 | - | ❌ - | Synonym mapping, alias resolution, and plural-to-singular kind translation. |
 | [librarypack](./librarypack/) | `github.com/zqk-os/zqk/pkg/librarypack` | 1+1 | 1 | - | ❌ - | Reusable component library pack registering shared traits and behaviors. |
 | [license](./license/) | `github.com/zqk-os/zqk/pkg/license` | 1+3 | 3 | - | ❌ - | Open-source license compliance, copyright header verification, and SPDX tracking. |
-| [lifecycle](./lifecycle/) | `github.com/zqk-os/zqk/pkg/lifecycle` | 16+33 | 33 | - | ❌ - | Kernel object lifecycle state machine, phase transitions, and validation rules. |
+| [lifecycle](./lifecycle/) | `github.com/zqk-os/zqk/pkg/lifecycle` | 16+34 | 34 | - | ❌ - | Kernel object lifecycle state machine, phase transitions, and validation rules. |
 | [liveness](./liveness/) | `github.com/zqk-os/zqk/pkg/liveness` | 3+4 | 4 | - | ❌ - | Liveness component and domain abstractions for ZQK Core. |
 | [llm](./llm/) | `github.com/zqk-os/zqk/pkg/llm` | 23+24 | 24 | semanticcache | ❌ - | LLM client abstractions, prompt completion handlers, and model provider routing. |
 | [loader](./loader/) | `github.com/zqk-os/zqk/pkg/loader` | 3+4 | 4 | - | ✅ [README](./loader/README.md) | Abstract **component loader** pattern: shared state as atomics, callback on state change, configurable timeouts (default config... |
