@@ -8,6 +8,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 )
 
@@ -161,16 +162,18 @@ func appendDraftPlaneDependentsForKind(f *FileObjectStorage, id, candKind string
 }
 
 // DependentsForID returns one-level reverse dependents for id.
-// Prefer the project-scoped in-memory reverse-reference index (loaded/persisted with CUD),
-// then queries candidate referencing kinds from CAS and draft-plane storage so unpersisted
-// or draft-plane children (such as draft test_cases) are never hidden.
+// Prefer the project-scoped in-memory reverse-reference index (loaded/persisted with CUD).
+// When the project-scoped reverse-reference index is ready, avoid O(N^2) full-storage List
+// scans and only augment with draft-plane children when the draft-plane directory exists.
+// When the index is not ready (cold cache or mock storage), fall back to candidate-kind List scans.
 func DependentsForID(ctx context.Context, sp ObjectStorageProvider, id string) []string {
-	if id == "" {
+	if id == "" || (ctx != nil && ctx.Err() != nil) {
 		return nil
 	}
 	f, revIndex, allowUnreadyInMemory := resolveReverseReferenceIndexForDependents(sp)
+	revReady := revIndex != nil && revIndex.IsReady()
 	var deps []string
-	if revIndex != nil && (revIndex.IsReady() || (sp != nil && allowUnreadyInMemory)) {
+	if revIndex != nil && (revReady || (sp != nil && allowUnreadyInMemory)) {
 		deps = revIndex.GetDependents(id)
 	}
 	seen := make(map[string]struct{}, len(deps))
@@ -186,62 +189,89 @@ func DependentsForID(ctx context.Context, sp ObjectStorageProvider, id string) [
 		out = append(out, oid)
 	}
 	if sp == nil {
-		if revIndex == nil || !revIndex.IsReady() {
+		if !revReady {
 			return nil
 		}
 		return out
 	}
 
-	secCtx := pkgctx.NewSystemSecurityContext()
 	targetKind := InferKindFromID(id)
-
-	// Determine candidate referencing kinds generically from the registry
 	candidateKinds := GetGlobalReferenceDependencyRegistry().GetReferencingKinds(targetKind)
 	if len(candidateKinds) == 0 {
-		// If kind not in registry or unknown, fallback to all known kinds
 		candidateKinds = objects.GetGlobalKindMapper().GetAllKinds()
 	}
 
-	for _, candKind := range candidateKinds {
-		fields := candidateKindReferenceFields(candKind)
-		res, err := sp.List(ctx, secCtx, pkgctx.NewStorageContext(), ListFilter{
-			Kind: candKind,
-			Filters: map[string]any{
-				objects.FieldKeyStatus: map[string]any{
-					"$ne": objects.ObjectStatusArchived,
-				},
-			},
-			Fields: fields,
-		})
-		if err == nil && res != nil && len(res.Objects) > 0 {
-			for _, obj := range res.Objects {
-				oid, _ := obj[objects.FieldKeyID].(string)
-				if oid == "" {
-					continue
+	// Fast path: when backed by FileObjectStorage with a ready reverse-reference index,
+	// live CAS dependents are already indexed in O(1); only check draft-plane if present.
+	if f != nil && revReady {
+		if f.projectRoot != emptyValue && hasDraftPlaneRoot(f.projectRoot) {
+			for _, candKind := range candidateKinds {
+				if ctx != nil && ctx.Err() != nil {
+					return out
 				}
-				if _, ok := seen[oid]; ok {
-					continue
-				}
-				// Generic reference check across all reference fields on obj
-				for _, refID := range GetReferencedObjectIDs(obj) {
-					if refID == id {
-						seen[oid] = struct{}{}
-						out = append(out, oid)
-						if revIndex != nil {
-							revIndex.AddReference(oid, id)
-						}
-						break
-					}
-				}
+				out = appendDraftPlaneDependentsForKind(f, id, candKind, seen, out, revIndex)
 			}
 		}
+		return out
+	}
+
+	secCtx := pkgctx.NewSystemSecurityContext()
+	for _, candKind := range candidateKinds {
+		if ctx != nil && ctx.Err() != nil {
+			return out
+		}
+		out = appendCASDependentsForKind(ctx, sp, secCtx, id, candKind, seen, out, revIndex)
 		if f != nil {
 			out = appendDraftPlaneDependentsForKind(f, id, candKind, seen, out, revIndex)
 		}
 	}
 
-	if (revIndex == nil || !revIndex.IsReady()) && len(out) == 0 && len(deps) == 0 {
+	if !revReady && len(out) == 0 && len(deps) == 0 {
 		return nil
+	}
+	return out
+}
+
+func hasDraftPlaneRoot(projectRoot string) bool {
+	if projectRoot == emptyValue {
+		return false
+	}
+	info, err := fileutil.Stat(ObjectDraftPlaneRoot(projectRoot))
+	return err == nil && info.IsDir()
+}
+
+func appendCASDependentsForKind(ctx context.Context, sp ObjectStorageProvider, secCtx *pkgctx.SecurityContext, id, candKind string, seen map[string]struct{}, out []string, revIndex *ReverseReferenceIndex) []string {
+	fields := candidateKindReferenceFields(candKind)
+	res, err := sp.List(ctx, secCtx, pkgctx.NewStorageContext(), ListFilter{
+		Kind: candKind,
+		Filters: map[string]any{
+			objects.FieldKeyStatus: map[string]any{
+				"$ne": objects.ObjectStatusArchived,
+			},
+		},
+		Fields: fields,
+	})
+	if err != nil || res == nil || len(res.Objects) == 0 {
+		return out
+	}
+	for _, obj := range res.Objects {
+		oid, _ := obj[objects.FieldKeyID].(string)
+		if oid == "" {
+			continue
+		}
+		if _, ok := seen[oid]; ok {
+			continue
+		}
+		for _, refID := range GetReferencedObjectIDs(obj) {
+			if refID == id {
+				seen[oid] = struct{}{}
+				out = append(out, oid)
+				if revIndex != nil {
+					revIndex.AddReference(oid, id)
+				}
+				break
+			}
+		}
 	}
 	return out
 }

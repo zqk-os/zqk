@@ -1,0 +1,43 @@
+$schema: "../../schemas/command_spec.schema.json"
+
+name: "template"
+short: "Generate a blank template for creating an object"
+
+args:
+  type: "exact"
+  count: 1
+
+flags:
+  - name: "include-optional"
+    type: "bool"
+    default: true
+    description: "Include optional fields in template (default: true)"
+  - name: "include-comments"
+    type: "bool"
+    default: true
+    description: "Include field descriptions as comments (default: true)"
+
+help:
+  description:
+    - "Generate a blank YAML template for creating an object of the specified kind."
+    - ""
+    - "The template includes all required fields with placeholder values and optional fields"
+    - "with their default values (if any). This is useful for creating objects manually or"
+    - "as a starting point for automation."
+  examples:
+    - comment: "Generate template for backlog item"
+      command: "%s template backlog_item"
+    - comment: "Generate template and save to file"
+      command: "%s template backlog_item --output item.yaml"
+    - comment: "Generate template without optional fields"
+      command: "%s template backlog_item --include-optional=false"
+    - comment: "Generate template without comments"
+      command: "%s template backlog_item --include-comments=false"
+  exclude_flags:
+    - "format"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true

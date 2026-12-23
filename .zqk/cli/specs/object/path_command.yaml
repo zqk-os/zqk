@@ -1,0 +1,31 @@
+$schema: "../../schemas/command_spec.schema.json"
+
+name: "path"
+short: "Find a path between two objects via reference relationships"
+
+args:
+  type: "exact"
+  count: 2
+
+help:
+  description:
+    - "Find the shortest path between two objects via reference relationships."
+    - ""
+    - "Traverses relationships following reference fields (*_ref, *_refs) to find"
+    - "a connection path between the two objects."
+  examples:
+    - comment: "Find path from one backlog item to another"
+      command: "%s object path BLI-626 BLI-641"
+    - comment: "Output as JSON"
+      command: "%s object path BLI-626 BLI-641 --format json"
+    - comment: "Output as YAML"
+      command: "%s object path BLI-626 BLI-641 --format yaml"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true

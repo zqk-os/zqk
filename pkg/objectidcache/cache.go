@@ -296,40 +296,76 @@ func (c *ObjectIDCache) entryFromBucket(kind string, e *KindBucketEntry) *Object
 
 // AddEntriesFromBuild adds entries from a cache build (e.g. processCacheJob).
 // Path is stored relative to the kind directory (e.g. "filename.yaml" or "2026-01/filename.yaml" for bucketed kinds).
+// Safe for concurrent calls: acquires c.mu in the calling goroutine via RunInLockWithLogger.
 func (c *ObjectIDCache) AddEntriesFromBuild(projectRoot string, entries map[string]*ObjectIDCacheEntry) {
-	if len(entries) == 0 {
+	if c == nil || len(entries) == 0 {
 		return
 	}
 	processDir := paths.ResolvePath(projectRoot, "prefix:process")
+	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	if err := concurrency.RunInLockWithLogger(
+		&c.mu,
+		LockNameCacheBuildStoreEntries,
+		logging.NewLockLoggerAdapter(logger),
+		func() error {
+			c.addEntriesFromBuildLocked(processDir, entries)
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+// ensureMapsLocked lazily initializes the cache lookup maps. Caller must hold c.mu.Lock().
+func (c *ObjectIDCache) ensureMapsLocked() {
+	if c.byKind == nil {
+		c.byKind = make(map[string][]KindBucketEntry)
+	}
+	if c.idToKind == nil {
+		c.idToKind = make(map[string]string)
+	}
+	if c.idToIndex == nil {
+		c.idToIndex = make(map[string]int)
+	}
+}
+
+// addEntriesFromBuildLocked inserts build entries into the cache maps. Caller must hold c.mu.Lock().
+func (c *ObjectIDCache) addEntriesFromBuildLocked(processDir string, entries map[string]*ObjectIDCacheEntry) {
+	c.ensureMapsLocked()
 	if c.processDir == emptyValue {
 		c.processDir = processDir
 	}
 	for id, entry := range entries {
-		if entry == nil || entry.Kind == emptyValue || entry.FilePath == emptyValue {
+		if id == emptyValue || entry == nil || entry.Kind == emptyValue || entry.FilePath == emptyValue {
 			continue
+		}
+		if oldKind, exists := c.idToKind[id]; exists {
+			c.byKind[oldKind] = removeIDFromBucketIndexed(c.byKind[oldKind], id, c.idToIndex)
 		}
 		pathToStore := kindBucketPathToStore(processDir, entry.Kind, entry.FilePath)
 		e := KindBucketEntry{ID: id, Path: pathToStore, MTime: entry.MTime}
 		c.byKind[entry.Kind] = append(c.byKind[entry.Kind], e)
 		c.idToKind[id] = entry.Kind
-		if c.idToIndex == nil {
-			c.idToIndex = make(map[string]int)
-		}
 		c.idToIndex[id] = len(c.byKind[entry.Kind]) - 1
 	}
 	// countByKind will be recomputed on Save
 	c.countByKind = nil
 }
 
-// getCacheFilePath returns the path to the cache file
-func (c *ObjectIDCache) getCacheFilePath(projectRoot string) string {
-	if c.cacheDir != emptyValue {
-		return filepath.Join(c.cacheDir, paths.ObjectIDCacheFile)
-	}
+// defaultCacheFilePath returns the canonical on-disk cache path for projectRoot without reading cache fields.
+func defaultCacheFilePath(projectRoot string) string {
 	// Prefer configuration path alias ("cache") when the path cache is built so location is driven
 	// by config/zqk.yaml; fallback keeps the canonical .zqk/cache/object-id-cache.json.
 	cacheDir := paths.ResolvePathFromCacheOrConstant(projectRoot, "cache", filepath.Join(paths.ProjectDataDir, paths.CacheDir))
 	return filepath.Join(cacheDir, paths.ObjectIDCacheFile)
+}
+
+// getCacheFilePath returns the path to the cache file (must hold at least RLock).
+func (c *ObjectIDCache) getCacheFilePath(projectRoot string) string {
+	if c != nil && c.cacheDir != emptyValue {
+		return filepath.Join(c.cacheDir, paths.ObjectIDCacheFile)
+	}
+	return defaultCacheFilePath(projectRoot)
 }
 
 // parseObjectIDCacheFile parses cache file bytes (v2 only) into byKind, idToKind, metadata, countByKind.
@@ -399,12 +435,16 @@ func normalizeByKindKeys(byKind map[string][]KindBucketEntry, idToKind map[strin
 }
 
 func (c *ObjectIDCache) readCacheFilePath(projectRoot string) string {
+	if c == nil {
+		return defaultCacheFilePath(projectRoot)
+	}
 	var cachePath string
 	if err := c.withRLockTimeout(LockNameObjectIDCacheLoad, func() error {
 		cachePath = c.getCacheFilePath(projectRoot)
 		return nil
 	}); err != nil {
-		return c.getCacheFilePath(projectRoot)
+		// Never read c.cacheDir without holding c.mu; fall back to canonical path resolution.
+		return defaultCacheFilePath(projectRoot)
 	}
 	return cachePath
 }
@@ -412,6 +452,9 @@ func (c *ObjectIDCache) readCacheFilePath(projectRoot string) string {
 // LoadCache loads the cache from disk if it exists and is still valid
 // Returns true if cache was successfully loaded, false if cache needs to be rebuilt
 func (c *ObjectIDCache) LoadCache(projectRoot string) (bool, error) {
+	if c == nil {
+		return false, nil
+	}
 	cachePath := c.readCacheFilePath(projectRoot)
 	cacheDir := filepath.Dir(cachePath)
 
@@ -463,7 +506,7 @@ func (c *ObjectIDCache) LoadCache(projectRoot string) (bool, error) {
 	}
 
 	buildTimeStr := metadata.BuildTime.Format(time.RFC3339)
-	_ = c.withLockTimeout(LockNameObjectIDCacheLoad, func() error {
+	if err := c.withLockTimeout(LockNameObjectIDCacheLoad, func() error {
 		c.cacheDir = cacheDir
 		c.byKind = byKind
 		c.idToKind = idToKind
@@ -472,7 +515,9 @@ func (c *ObjectIDCache) LoadCache(projectRoot string) (bool, error) {
 		c.countByKind = countByKind
 		c.processDir = processDir
 		return nil
-	})
+	}); err != nil {
+		return false, errfmt.Newf("failed to acquire lock while loading cache").Wrap(err)
+	}
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	logging.Fluent(logger).Debug("Loaded object ID cache from disk").
@@ -527,6 +572,9 @@ func (c *ObjectIDCache) kindNamesForReverseReferenceScan() []string {
 // Compact JSON: this file is a machine cache rewritten from mutation paths; indenting it made
 // json.MarshalIndent / appendIndent the hottest stack under bulk delete (see persistCacheChanges).
 func (c *ObjectIDCache) SaveCache(projectRoot string) error {
+	if c == nil {
+		return errfmt.Errorf("object ID cache is nil")
+	}
 	saveStart := time.Now()
 	var entryCount int
 	cachePath := c.readCacheFilePath(projectRoot)
@@ -541,7 +589,7 @@ func (c *ObjectIDCache) SaveCache(projectRoot string) error {
 	}
 
 	var v2 ObjectIDCacheFileV2
-	_ = c.withLockTimeout(
+	if err := c.withLockTimeout(
 		LockNameObjectIDCacheSavePrepare,
 		func() error {
 			c.metadata = &ObjectIDCacheMetadata{
@@ -571,7 +619,9 @@ func (c *ObjectIDCache) SaveCache(projectRoot string) error {
 			entryCount = len(c.idToKind)
 			return nil
 		},
-	)
+	); err != nil {
+		return errfmt.Newf("failed to prepare cache snapshot for save").Wrap(err)
+	}
 
 	data, err := json.Marshal(v2)
 	if err != nil {
@@ -593,16 +643,21 @@ func (c *ObjectIDCache) SaveCache(projectRoot string) error {
 
 // Get retrieves a cache entry by ID (path expanded from relative to full).
 func (c *ObjectIDCache) Get(id string) (*ObjectIDCacheEntry, bool) {
+	if c == nil {
+		return nil, false
+	}
 	var entry *ObjectIDCacheEntry
 	var exists bool
 	var cacheSize int
+	var byKindNil bool
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	// Plain RLock: WithRLockTimeout used a 5s parent context matching the validation
 	// fail-fast budget, so brief write-lock waits burned the entire object timeout.
 	// Get is O(1) under the lock; prefer not to compete with validationCtx.
 	// TRACK: follow-up in kernel backlog
 	c.mu.RLock()
-	if c.byKind != nil && c.idToKind != nil {
+	byKindNil = c.byKind == nil
+	if !byKindNil && c.idToKind != nil {
 		kind, ok := c.idToKind[id]
 		if !ok {
 			cacheSize = len(c.idToKind)
@@ -632,7 +687,7 @@ func (c *ObjectIDCache) Get(id string) (*ObjectIDCacheEntry, bool) {
 	}
 	c.mu.RUnlock()
 
-	if c.byKind == nil {
+	if byKindNil {
 		logging.Fluent(logger).Warn("ObjectIDCache.Get called but cache is nil").
 			ObjectID(id).
 			String("diagnostic", "Cache may not have been loaded or was cleared").
@@ -656,23 +711,15 @@ func (c *ObjectIDCache) Get(id string) (*ObjectIDCacheEntry, bool) {
 // Set stores a cache entry. CAS/legacy paths are relative to the kind dir;
 // draft-plane paths stay absolute.
 func (c *ObjectIDCache) Set(id string, entry *ObjectIDCacheEntry) {
-	if entry == nil || entry.Kind == emptyValue {
+	if c == nil || id == emptyValue || entry == nil || entry.Kind == emptyValue {
 		return
 	}
-	pathToStore := kindBucketPathToStore(c.getProcessDir(), entry.Kind, entry.FilePath)
-	e := KindBucketEntry{ID: id, Path: pathToStore, MTime: entry.MTime}
-	_ = c.withLockTimeout(
+	if err := c.withLockTimeout(
 		LockNameObjectIDCacheSet,
 		func() error {
-			if c.byKind == nil {
-				c.byKind = make(map[string][]KindBucketEntry)
-			}
-			if c.idToKind == nil {
-				c.idToKind = make(map[string]string)
-			}
-			if c.idToIndex == nil {
-				c.idToIndex = make(map[string]int)
-			}
+			pathToStore := kindBucketPathToStore(c.getProcessDir(), entry.Kind, entry.FilePath)
+			e := KindBucketEntry{ID: id, Path: pathToStore, MTime: entry.MTime}
+			c.ensureMapsLocked()
 			if oldKind, exists := c.idToKind[id]; exists {
 				c.byKind[oldKind] = removeIDFromBucketIndexed(c.byKind[oldKind], id, c.idToIndex)
 				if c.countByKind != nil {
@@ -690,12 +737,17 @@ func (c *ObjectIDCache) Set(id string, entry *ObjectIDCacheEntry) {
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // Invalidate removes an entry from the cache (for deleted objects)
 func (c *ObjectIDCache) Invalidate(id string) {
-	_ = c.withLockTimeout(
+	if c == nil || id == emptyValue {
+		return
+	}
+	if err := c.withLockTimeout(
 		LockNameObjectIDCacheInvalidate,
 		func() error {
 			if c.idToKind == nil {
@@ -718,12 +770,17 @@ func (c *ObjectIDCache) Invalidate(id string) {
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // Update adds or updates a cache entry (for created/updated objects)
 // This should be called after creating or updating an object file
 func (c *ObjectIDCache) Update(id, kind, filePath string) error {
+	if c == nil || id == emptyValue {
+		return errfmt.Errorf("invalid cache update: nil cache or empty id")
+	}
 	info, err := fileutil.Stat(filePath)
 	if err != nil {
 		// File doesn't exist - invalidate cache entry
@@ -745,6 +802,9 @@ func (c *ObjectIDCache) Update(id, kind, filePath string) error {
 
 // InvalidateKind removes all entries for a specific kind (for bulk operations)
 func (c *ObjectIDCache) InvalidateKind(kind string) {
+	if c == nil || kind == emptyValue {
+		return
+	}
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	_ = concurrency.WithLockTimeout(
 		&c.mu,
@@ -771,6 +831,9 @@ func (c *ObjectIDCache) InvalidateKind(kind string) {
 
 // BulkInvalidate removes multiple entries from the cache by ID (for bulk delete operations).
 func (c *ObjectIDCache) BulkInvalidate(ids []string) int {
+	if c == nil || len(ids) == 0 {
+		return 0
+	}
 	var count int
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	_ = concurrency.WithLockTimeout(
@@ -823,6 +886,9 @@ func (c *ObjectIDCache) BulkInvalidate(ids []string) int {
 // Returns the number of stale entries removed
 // NOTE: This function performs file I/O (os.Stat) while holding the lock, which is not ideal.
 func (c *ObjectIDCache) ValidateAndCleanStale() int {
+	if c == nil {
+		return 0
+	}
 	var staleCount int
 	var healedCount int
 	var hashRegistryUpdates map[string]map[string]string
@@ -1126,6 +1192,9 @@ type ObjectIDCacheProgressNotifier interface {
 
 // GetFilePathsForKind returns all cached file paths for a given kind
 func (c *ObjectIDCache) GetFilePathsForKind(kind string) []string {
+	if c == nil || kind == emptyValue {
+		return nil
+	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
@@ -1135,12 +1204,12 @@ func (c *ObjectIDCache) GetFilePathsForKind(kind string) []string {
 	}
 
 	processDir := c.getProcessDir()
-	paths := make([]string, 0, len(bucket))
+	result := make([]string, 0, len(bucket))
 	for _, entry := range bucket {
 		absPath := kindBucketPathToStore(processDir, kind, entry.Path)
-		paths = append(paths, absPath)
+		result = append(result, absPath)
 	}
-	return paths
+	return result
 }
 
 // LocateObject resolves an object's kind and file path using the authoritative ID Cache.

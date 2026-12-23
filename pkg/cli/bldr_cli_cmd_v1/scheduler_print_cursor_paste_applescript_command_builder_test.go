@@ -1,11 +1,17 @@
 package bldr_cli_cmd_v1
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
-func TestNewSchedulerPrintCursorPasteApplescriptCommandBuilder(t *testing.T) {
+func TestNewSchedulerPrintIdePasteApplescriptCommandBuilder(t *testing.T) {
 	t.Parallel()
-	cmd := NewSchedulerPrintCursorPasteApplescriptCommandBuilder()
-	if cmd == nil || cmd.Use != "print-cursor-paste-applescript" {
-		t.Fatalf("NewSchedulerPrintCursorPasteApplescriptCommandBuilder Use=%v", cmd)
+	cmd := NewSchedulerPrintIdePasteApplescriptCommandBuilder()
+	if cmd == nil || cmd.Use != "print-ide-paste-applescript" {
+		t.Fatalf("NewSchedulerPrintIdePasteApplescriptCommandBuilder Use=%v", cmd)
+	}
+	if !slices.Contains(cmd.Aliases, "print-cursor-paste-applescript") {
+		t.Fatalf("NewSchedulerPrintIdePasteApplescriptCommandBuilder Aliases=%v want print-cursor-paste-applescript", cmd.Aliases)
 	}
 }

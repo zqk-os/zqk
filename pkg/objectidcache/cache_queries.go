@@ -21,6 +21,9 @@ import (
 
 func withReadReady[T any](c *ObjectIDCache, fn func() T) T {
 	var zero T
+	if c == nil {
+		return zero
+	}
 	c.mu.RLock()
 	if c.byKind == nil {
 		c.mu.RUnlock()
@@ -124,6 +127,9 @@ func (c *ObjectIDCache) CountByKind() map[string]int {
 // the next load or build. Call when cache is stale (e.g. count mismatch with storage) so
 // discovery uses storage until a rebuild completes.
 func (c *ObjectIDCache) ClearInMemoryCache(projectRoot string) {
+	if c == nil {
+		return
+	}
 	root, logger, ok := resolveProjectRootWithLogger(projectRoot)
 	if !ok {
 		return
@@ -162,8 +168,29 @@ func (c *ObjectIDCache) IsPopulatedForProject(projectRoot string) bool {
 	return c.GetEntryCount() > 0
 }
 
+// Clear resets all in-memory entries, metadata, and processDir under the cache write lock.
+func (c *ObjectIDCache) Clear() {
+	if c == nil {
+		return
+	}
+	if err := c.withLockTimeout(LockNameObjectIDCacheClear, func() error {
+		c.byKind = make(map[string][]KindBucketEntry)
+		c.idToKind = make(map[string]string)
+		c.idToIndex = make(map[string]int)
+		c.metadata = nil
+		c.countByKind = nil
+		c.processDir = emptyValue
+		return nil
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 // GetEntryCount returns the number of entries in the cache
 func (c *ObjectIDCache) GetEntryCount() int {
+	if c == nil {
+		return 0
+	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return len(c.idToKind)
@@ -243,9 +270,12 @@ func (c *ObjectIDCache) ValidateCacheFreshnessAgainstStorage(ctx stdcontext.Cont
 
 // GetMetadata returns a copy of the cache metadata
 func (c *ObjectIDCache) GetMetadata() *ObjectIDCacheMetadata {
+	if c == nil {
+		return nil
+	}
 	var metadata *ObjectIDCacheMetadata
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithRLockTimeout(
+	if err := concurrency.WithRLockTimeout(
 		&c.mu,
 		pkgctx.NewSystemContext(),
 		nil,
@@ -261,8 +291,32 @@ func (c *ObjectIDCache) GetMetadata() *ObjectIDCacheMetadata {
 			metadata = &metadataCopy
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return metadata
+}
+
+// SetMetadata updates cache metadata (and synchronizes processDir when provided) under the cache write lock.
+// A defensive copy is stored so caller mutations after SetMetadata cannot race with cache readers.
+func (c *ObjectIDCache) SetMetadata(meta *ObjectIDCacheMetadata) {
+	if c == nil {
+		return
+	}
+	if err := c.withLockTimeout(LockNameObjectIDCacheSetMetadata, func() error {
+		if meta == nil {
+			c.metadata = nil
+			return nil
+		}
+		metaCopy := *meta
+		c.metadata = &metaCopy
+		if metaCopy.ProcessDir != emptyValue {
+			c.processDir = metaCopy.ProcessDir
+		}
+		return nil
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // drainObjectIDCachePending trues object-id-cache from the storage pending journal.

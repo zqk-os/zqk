@@ -75,8 +75,9 @@ func InventoryObjectDraftPlane(projectRoot string) ObjectDraftPlaneInventory {
 		}
 		inv.ByKind[kind] = len(ids)
 		inv.Total += len(ids)
+		casStore := openCASForDraftKind(projectRoot, kind)
 		for _, id := range ids {
-			if casBackedObjectID(projectRoot, kind, id) {
+			if casStoreHasLiveObject(casStore, id) {
 				inv.DualPlaneIDs = append(inv.DualPlaneIDs, id)
 			}
 		}
