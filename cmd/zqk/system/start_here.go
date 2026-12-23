@@ -12,7 +12,7 @@ import (
 
 // NewStartHereCmd creates the start-here command for onboarding.
 func NewStartHereCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewStartHereCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewSystemStartHereCommandBuilder()
 	cli.RequireSession(cmd, false)
 	cli.RequireStorage(cmd, false)
 	cli.BindAsyncProgress(cmd, runStartHere)

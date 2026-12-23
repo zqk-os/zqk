@@ -6,7 +6,6 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -23,7 +22,7 @@ func NewLaunchAssessmentCmd() *cobra.Command {
 		AddExample("Generate summary for Phase 3", "%s system launch-assessment --phase 3").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemLaunchAssessmentCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("launch-assessment").WithShort("Generate a formal Launch Assessment Summary for market validation").Build(), &cobra.Command{
 		Use:  "launch-assessment",
 		RunE: runLaunchAssessment,
 	})

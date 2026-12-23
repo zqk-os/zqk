@@ -5,7 +5,7 @@ package glossary_terms
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_glossary_termsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_glossary_terms"
+	domain_governanceenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_governance"
 )
 
 type PriorityTier = base_objectenum.PriorityTier
@@ -25,10 +25,10 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_glossary_termsenum.Status
+type Status = domain_governanceenum.GlossaryTermStatus
 
 const (
-	StatusActive   Status = shared_glossary_termsenum.StatusActive
-	StatusArchived Status = shared_glossary_termsenum.StatusArchived
-	StatusError    Status = shared_glossary_termsenum.StatusError
+	StatusActive   Status = domain_governanceenum.GlossaryTermStatusActive
+	StatusArchived Status = domain_governanceenum.GlossaryTermStatusArchived
+	StatusError    Status = domain_governanceenum.GlossaryTermStatusError
 )

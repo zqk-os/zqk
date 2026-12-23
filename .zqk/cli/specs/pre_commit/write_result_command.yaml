@@ -1,0 +1,48 @@
+$schema: "../_schemas/command_spec.schema.json"
+
+name: "write-result"
+short: "Write a category result file for pre-commit background checks"
+description: |
+  Writes .zqk/pre-commit/<category>.json. Use from scripts or scheduler jobs after
+  running a check (e.g. linter). Then run pre-commit aggregate to merge.
+
+flags:
+  - name: "project-root"
+    type: "string"
+    default: ""
+    description: "Project root (default: resolve from cwd)"
+  - name: "category"
+    type: "string"
+    default: ""
+    description: "Category name (lint, integrity, policy, docman)"
+  - name: "ok"
+    type: "bool"
+    default: false
+    description: "Check passed"
+  - name: "summary"
+    type: "string"
+    default: ""
+    description: "Short summary (e.g. 3 lint issues)"
+  - name: "blocking"
+    type: "bool"
+    default: true
+    description: "If true and !ok, commit is blocked"
+  - name: "details"
+    type: "string_array"
+    description: "Optional detail lines"
+
+help:
+  examples:
+    - comment: "Write lint passed"
+      command: "%s pre-commit write-result --category=lint --ok=true --summary=passed"
+    - comment: "Write lint failed"
+      command: '%s pre-commit write-result --category=lint --ok=false --summary="3 issues"'
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true

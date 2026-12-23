@@ -1,0 +1,29 @@
+$schema: "../_schemas/command_spec.schema.json"
+
+name: "policy-report"
+short: "Show last policy check output (logging/architecture violations)"
+description: |
+  Prints the contents of .zqk/pre-commit/policy-output.txt from the last run of
+  scripts/pre-commit-policy.sh. Use this to see exact violations when the policy
+  category fails (e.g. POL-CODE-007 or architecture compliance). If the file is
+  missing, run ./scripts/pre-commit-policy.sh first.
+
+flags:
+  - name: "project-root"
+    type: "string"
+    default: ""
+    description: "Project root (default: resolve from cwd)"
+
+help:
+  examples:
+    - comment: "View policy output after policy check failed"
+      command: "%s pre-commit policy-report"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true
