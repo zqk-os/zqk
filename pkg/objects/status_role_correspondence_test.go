@@ -36,7 +36,7 @@ func lifecyclesDirFromObjects(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join("..", "..", paths.ProcessInternalLifecyclesDir)
 	if _, err := fileutil.Stat(dir); err != nil {
-		t.Skipf("lifecycles dir unavailable from this working directory: %v", err)
+		t.Fatalf("lifecycles dir unavailable from this working directory: %v", err)
 	}
 	return dir
 }

@@ -158,7 +158,7 @@ func moduleRootFromGoEnvScheduler(t *testing.T) string {
 	t.Helper()
 	mod := moduleRootFromGoEnvSchedulerOrEmpty(t)
 	if mod == "" {
-		t.Skip("no module root (GOMOD empty or not in module context)")
+		t.Fatal("no module root (GOMOD empty or not in module context)")
 	}
 	return mod
 }
@@ -204,7 +204,7 @@ func ensureSchedulerObjectSpecsForJobLockTest(t *testing.T, testRoot string) {
 	layoutSchedulerTestRootFull(t, testRoot)
 	mod := moduleRootFromGoEnvScheduler(t)
 	if err := copyObjectSpecYAMLFilesToTestRootScheduler(testRoot, mod); err != nil {
-		t.Skipf("copy object specs (run from module checkout): %v", err)
+		t.Fatalf("copy object specs (run from module checkout): %v", err)
 	}
 }
 

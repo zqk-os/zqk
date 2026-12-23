@@ -50,9 +50,10 @@ func TestAuditEventBuffer_CoordinatorIntegration_EmptyBuffer(t *testing.T) {
 	if err := buffer.Flush(); err != nil {
 		t.Fatalf("Flush() failed: %v", err)
 	}
-
-	// Intentional negative-assertion window confirming no async callback fires for empty buffer flush.
-	time.Sleep(50 * time.Millisecond)
+	// Shutdown synchronously drains any in-flight flush before asserting zero callbacks.
+	if err := buffer.Shutdown(); err != nil {
+		t.Fatalf("Shutdown() failed: %v", err)
+	}
 
 	if callbackCalls.Load() != 0 {
 		t.Error("Expected no callbacks for empty buffer flush")
@@ -172,9 +173,10 @@ func TestAuditEventBuffer_CoordinatorIntegration_NilStorage(t *testing.T) {
 	if err := buffer.Flush(); err != nil {
 		t.Fatalf("Flush() failed: %v", err)
 	}
-
-	// Intentional negative-assertion window confirming no async callback fires without storage.
-	time.Sleep(50 * time.Millisecond)
+	// Shutdown synchronously drains any in-flight flush before asserting zero callbacks.
+	if err := buffer.Shutdown(); err != nil {
+		t.Fatalf("Shutdown() failed: %v", err)
+	}
 
 	if callbackCalls.Load() != 0 {
 		t.Error("Expected callback not to be called without storage")

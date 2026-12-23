@@ -97,7 +97,7 @@ func moduleRootFromGoEnvCoord(t *testing.T) string {
 	t.Helper()
 	mod := moduleRootFromGoEnvCoordOrEmpty(t)
 	if mod == "" {
-		t.Skip("no module root (GOMOD empty or not in module context)")
+		t.Fatal("no module root (GOMOD empty or not in module context)")
 	}
 	return mod
 }
@@ -107,13 +107,13 @@ func copyObjectSpecYAMLFilesToTestRootCoord(testRoot, projectRoot string) error 
 }
 
 // ensureObjectSpecsForCoordTest lays out a full test project root and copies object_specs from the module (go env GOMOD).
-// Skips when copy fails (e.g. not running from a checkout). Coordination cannot import storage *_test.go helpers.
+// Fails closed if spec copy fails. Coordination cannot import storage *_test.go helpers.
 func ensureObjectSpecsForCoordTest(t *testing.T, testRoot string) {
 	t.Helper()
 	layoutCoordinationTestRootFull(t, testRoot)
 	mod := moduleRootFromGoEnvCoord(t)
 	if err := copyObjectSpecYAMLFilesToTestRootCoord(testRoot, mod); err != nil {
-		t.Skipf("copy object specs (run from module checkout): %v", err)
+		t.Fatalf("copy object specs (run from module checkout): %v", err)
 	}
 }
 

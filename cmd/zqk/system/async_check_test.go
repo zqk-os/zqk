@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
@@ -69,26 +72,28 @@ func TestAsyncValidation_ValidationFunctionErrors(t *testing.T) {
 			}
 		}()
 
+		progressChan := testValidator.GetProgress()
+		var errorReceived atomic.Bool
+		goroutinelabels.StartTestGoroutine("test_file_read_error_progress", "monitoring progress for file read error test", func() {
+			for progress := range progressChan {
+				if progress.Status == "error" {
+					errorReceived.Store(true)
+				}
+			}
+		})
+
 		// Enqueue a task with a non-existent file
 		testValidator.Enqueue("TEST-001", "backlog_item", "/nonexistent/file.yaml", 1)
 
-		// Wait for processing
-		time.Sleep(500 * time.Millisecond)
+		// Wait deterministically for error progress and queue drain after retries
+		require.Eventually(t, func() bool {
+			return errorReceived.Load()
+		}, 5*time.Second, 20*time.Millisecond, "expected error progress for missing file")
 
-		// Check that task was retried (should be in queue or failed after max retries)
-		_, _, _, queueSize := testValidator.GetValidationStats()
-		if queueSize > 0 {
-			t.Logf("Task is still in queue (retrying): queueSize=%d", queueSize)
-		}
-
-		// Wait for max retries
-		time.Sleep(2 * time.Second)
-
-		// After max retries, task should be removed from queue
-		_, _, _, finalQueueSize := testValidator.GetValidationStats()
-		if finalQueueSize > 0 {
-			t.Logf("Task may still be retrying: queueSize=%d", finalQueueSize)
-		}
+		require.Eventually(t, func() bool {
+			_, _, _, finalQueueSize := testValidator.GetValidationStats()
+			return finalQueueSize == 0
+		}, 5*time.Second, 20*time.Millisecond, "expected failed task to drain from queue after max retries")
 	})
 
 	// Test 2: Parse error
@@ -96,7 +101,9 @@ func TestAsyncValidation_ValidationFunctionErrors(t *testing.T) {
 		// Create a fresh validator for this test
 		testValidator := validation.NewAsyncValidator(pkgctx.NewSystemContext(), projectRoot, 2, time.Hour)
 
+		var attempts atomic.Int32
 		validationFunc := func(ctx context.Context, objectID, objectKind, filePath string, content []byte) (*validation.ValidationState, error) {
+			attempts.Add(1)
 			return nil, fmt.Errorf("failed to parse YAML: invalid syntax")
 		}
 		testValidator.SetValidationFunc(validationFunc)
@@ -110,13 +117,17 @@ func TestAsyncValidation_ValidationFunctionErrors(t *testing.T) {
 			}
 		}()
 
-		testValidator.Enqueue("TEST-002", "backlog_item", "test2.yaml", 1)
+		badFile := filepath.Join(t.TempDir(), "test2.yaml")
+		require.NoError(t, fileutil.WriteFile(badFile, []byte("id: TEST-002\nkind: [invalid\n"), paths.FilePerm644))
+		testValidator.Enqueue("TEST-002", "backlog_item", badFile, 1)
 
-		time.Sleep(500 * time.Millisecond)
+		require.Eventually(t, func() bool {
+			return attempts.Load() >= 1
+		}, 5*time.Second, 10*time.Millisecond, "expected validationFunc to handle parse error")
 
 		// Should handle parse error gracefully
 		_, _, _, queueSize := testValidator.GetValidationStats()
-		t.Logf("After parse error: queueSize=%d", queueSize)
+		t.Logf("After parse error: queueSize=%d, attempts=%d", queueSize, attempts.Load())
 	})
 
 	// Test 3: Validation error (object has issues)
@@ -192,12 +203,12 @@ func TestAsyncValidation_RetryLogic(t *testing.T) {
 
 	asyncValidator := validation.NewAsyncValidator(pkgctx.NewSystemContext(), projectRoot, 1, time.Hour)
 
-	attemptCount := 0
+	var attemptCount atomic.Int32
 	validationFunc := func(ctx context.Context, objectID, objectKind, filePath string, content []byte) (*validation.ValidationState, error) {
-		attemptCount++
-		if attemptCount < 3 {
+		attempt := attemptCount.Add(1)
+		if attempt < 3 {
 			// Fail first 2 attempts
-			return nil, fmt.Errorf("temporary error (attempt %d)", attemptCount)
+			return nil, fmt.Errorf("temporary error (attempt %d)", attempt)
 		}
 		// Succeed on 3rd attempt
 		return &validation.ValidationState{
@@ -214,7 +225,9 @@ func TestAsyncValidation_RetryLogic(t *testing.T) {
 		t.Fatalf("failed to start validator: %v", err)
 	}
 	t.Cleanup(func() {
-		_ = asyncValidator.Stop()
+		if err := asyncValidator.Stop(); err != nil {
+			t.Logf("failed to stop validator: %v", err)
+		}
 		testkit.ScrubProjectRootForTempCleanup(tmpDir, 40, 25*time.Millisecond)
 	})
 
@@ -224,38 +237,15 @@ func TestAsyncValidation_RetryLogic(t *testing.T) {
 
 	asyncValidator.Enqueue("TEST-RETRY", "backlog_item", testFile, 1)
 
-	// Wait for retries to complete
-	timeout := time.After(10 * time.Second)
-	tick := time.Tick(200 * time.Millisecond)
-
-	for {
-		select {
-		case <-timeout:
-			t.Fatalf("Timeout waiting for retry to succeed. Attempts: %d", attemptCount)
-		case <-tick:
-			state, ok := asyncValidator.GetCachedState("TEST-RETRY")
-			if ok && state != nil {
-				// Success!
-				if attemptCount != 3 {
-					t.Errorf("Expected 3 attempts, got %d", attemptCount)
-				}
-				return
-			}
-			// Also check queue size
-			_, _, _, queueSize := asyncValidator.GetValidationStats()
-			if queueSize == 0 && attemptCount >= 3 {
-				// Should have succeeded by now
-				state, ok := asyncValidator.GetCachedState("TEST-RETRY")
-				if !ok {
-					t.Fatalf("Expected state to be cached after 3 attempts, but it's not. Attempts: %d", attemptCount)
-				}
-				// Verify state exists
-				if state == nil {
-					t.Fatal("State should not be nil")
-				}
-				return
-			}
-		}
+	// Wait deterministically for retries to succeed and cache state
+	var state *validation.ValidationState
+	require.Eventually(t, func() bool {
+		var ok bool
+		state, ok = asyncValidator.GetCachedState("TEST-RETRY")
+		return ok && state != nil
+	}, 10*time.Second, 20*time.Millisecond, "Timeout waiting for retry to succeed")
+	if got := attemptCount.Load(); got != 3 {
+		t.Errorf("Expected 3 attempts, got %d", got)
 	}
 }
 
@@ -388,8 +378,8 @@ func TestAsyncValidation_CompletionDetection(t *testing.T) {
 	asyncValidator := validation.NewAsyncValidator(pkgctx.NewSystemContext(), projectRoot, 2, time.Hour)
 
 	validationFunc := func(ctx context.Context, objectID, objectKind, filePath string, content []byte) (*validation.ValidationState, error) {
-		// Simulate some processing time
-		time.Sleep(10 * time.Millisecond)
+		// Yield cooperatively across workers without wall-clock sleep
+		runtime.Gosched()
 		return &validation.ValidationState{
 			ObjectID:      objectID,
 			ObjectKind:    objectKind,
@@ -549,22 +539,15 @@ func TestAsyncValidation_ValidationFunctionNotSet(t *testing.T) {
 
 	asyncValidator.Enqueue("TEST-001", "backlog_item", testFile, 1)
 
-	// Wait for processing (poll to avoid flakiness under load)
+	// Wait deterministically for processing (poll to avoid flakiness under load)
 	var (
 		state *validation.ValidationState
 		ok    bool
 	)
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	require.Eventually(t, func() bool {
 		state, ok = asyncValidator.GetCachedState("TEST-001")
-		if ok {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if !ok {
-		t.Fatal("Expected validation state to be cached (even if placeholder)")
-	}
+		return ok && state != nil
+	}, 5*time.Second, 10*time.Millisecond, "Expected validation state to be cached (even if placeholder)")
 	if state.ObjectID != "TEST-001" {
 		t.Errorf("Expected ObjectID TEST-001, got %s", state.ObjectID)
 	}
@@ -583,8 +566,8 @@ func TestAsyncValidation_ConcurrentValidation(t *testing.T) {
 	asyncValidator := validation.NewAsyncValidator(pkgctx.NewSystemContext(), projectRoot, 4, time.Hour) // 4 workers
 
 	validationFunc := func(ctx context.Context, objectID, objectKind, filePath string, content []byte) (*validation.ValidationState, error) {
-		// Simulate validation work
-		time.Sleep(50 * time.Millisecond)
+		// Yield cooperatively so all 4 workers interleave without wall-clock sleeps
+		runtime.Gosched()
 		return &validation.ValidationState{
 			ObjectID:      objectID,
 			ObjectKind:    objectKind,
@@ -668,23 +651,13 @@ func TestAsyncValidation_ProgressChannelFull(t *testing.T) {
 		asyncValidator.Enqueue(fmt.Sprintf("TEST-%03d", i), "backlog_item", testFile, 1)
 	}
 
-	// Don't read from progress channel - let it fill up
-	time.Sleep(100 * time.Millisecond)
-
-	// Validation should still complete even if progress channel is full
+	// Don't read from progress channel - let it fill up and verify all tasks still drain deterministically.
 	// (workers skip sending progress updates when channel is full)
-	_, _, _, queueSize := asyncValidator.GetValidationStats()
-	allStates := asyncValidator.GetAllCachedStates()
-
-	// Tasks should still be processed and cached, even if progress updates are dropped
-	if len(allStates) < numTasks {
-		t.Logf("Note: Some progress updates may have been dropped, but %d/%d states were cached", len(allStates), numTasks)
-	}
-
-	// Queue should be empty (all tasks processed)
-	if queueSize > 0 {
-		t.Logf("Queue still has %d tasks (may be processing)", queueSize)
-	}
+	require.Eventually(t, func() bool {
+		_, _, _, queueSize := asyncValidator.GetValidationStats()
+		allStates := asyncValidator.GetAllCachedStates()
+		return queueSize == 0 && len(allStates) >= numTasks
+	}, 10*time.Second, 10*time.Millisecond, "expected all %d tasks to finish even when progress channel is full", numTasks)
 }
 
 // TestAsyncValidation_ContextCancellation tests behavior when context is cancelled
@@ -698,22 +671,15 @@ func TestAsyncValidation_ContextCancellation(t *testing.T) {
 
 	asyncValidator := validation.NewAsyncValidator(pkgctx.NewSystemContext(), projectRoot, 2, time.Hour)
 
+	started := make(chan struct{}, 5)
 	validationFunc := func(ctx context.Context, objectID, objectKind, filePath string, content []byte) (*validation.ValidationState, error) {
-		// Check if context is cancelled
 		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		case started <- struct{}{}:
 		default:
-			// Simulate work
-			time.Sleep(100 * time.Millisecond)
-			return &validation.ValidationState{
-				ObjectID:      objectID,
-				ObjectKind:    objectKind,
-				FilePath:      filePath,
-				LastValidated: time.Now(),
-				Issues:        []validation.ValidationIssue{},
-			}, nil
 		}
+		// Block until Stop() cancels ctx so cancellation path is deterministically exercised
+		<-ctx.Done()
+		return nil, ctx.Err()
 	}
 	asyncValidator.SetValidationFunc(validationFunc)
 
@@ -728,14 +694,17 @@ func TestAsyncValidation_ContextCancellation(t *testing.T) {
 		asyncValidator.Enqueue(fmt.Sprintf("TEST-%03d", i), "backlog_item", testFile, 1)
 	}
 
-	// Stop validator (cancels context)
-	time.Sleep(200 * time.Millisecond)
+	// Wait deterministically for at least one worker to enter validationFunc before cancelling
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for worker to begin validation before cancellation")
+	}
+
+	// Stop validator (cancels context and synchronously waits for workers to exit)
 	if err := asyncValidator.Stop(); err != nil {
 		t.Fatalf("failed to stop validator: %v", err)
 	}
-
-	// Workers should stop gracefully
-	time.Sleep(500 * time.Millisecond)
 
 	// Some tasks may have completed before stop, some may be incomplete
 	allStates := asyncValidator.GetAllCachedStates()

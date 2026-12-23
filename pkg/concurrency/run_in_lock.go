@@ -43,10 +43,17 @@ const runInLockHoldThreshold = 100 * time.Millisecond
 // RunInLockWithLogger is like RunInLock but logs when the lock is held longer than runInLockHoldThreshold.
 // Use when you want observability for long-held locks without changing the same-goroutine guarantee.
 func RunInLockWithLogger(mu sync.Locker, operation string, logger LockLogger, fn func() error) error {
+	return runInLockWithLoggerClock(mu, operation, logger, time.Now, fn)
+}
+
+func runInLockWithLoggerClock(mu sync.Locker, operation string, logger LockLogger, nowFn func() time.Time, fn func() error) error {
+	if nowFn == nil {
+		nowFn = time.Now
+	}
 	mu.Lock()
-	holdStart := time.Now()
+	holdStart := nowFn()
 	defer func() {
-		holdTime := time.Since(holdStart)
+		holdTime := nowFn().Sub(holdStart)
 		if holdTime > runInLockHoldThreshold && logger != nil {
 			logger.Debug("Lock held for extended period",
 				LockField{Key: "operation", Value: operation},
@@ -59,10 +66,17 @@ func RunInLockWithLogger(mu sync.Locker, operation string, logger LockLogger, fn
 
 // RunInRLockWithLogger is like RunInRLock but logs when the lock is held longer than runInLockHoldThreshold.
 func RunInRLockWithLogger(mu *sync.RWMutex, operation string, logger LockLogger, fn func() error) error {
+	return runInRLockWithLoggerClock(mu, operation, logger, time.Now, fn)
+}
+
+func runInRLockWithLoggerClock(mu *sync.RWMutex, operation string, logger LockLogger, nowFn func() time.Time, fn func() error) error {
+	if nowFn == nil {
+		nowFn = time.Now
+	}
 	mu.RLock()
-	holdStart := time.Now()
+	holdStart := nowFn()
 	defer func() {
-		holdTime := time.Since(holdStart)
+		holdTime := nowFn().Sub(holdStart)
 		if holdTime > runInLockHoldThreshold && logger != nil {
 			logger.Debug("RLock held for extended period",
 				LockField{Key: "operation", Value: operation},

@@ -10,8 +10,10 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/coordination"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage"
+	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	"github.com/zqk-os/zqk/pkg/testkit"
 
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -24,6 +26,18 @@ func setupSnapshotExpandTest(t *testing.T) (string, storage.ObjectStorageProvide
 	t.Helper()
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{Kind: "cmd.system.snapshot_expand"})
 	return proj.Root, proj.FileStorage, func() {}
+}
+
+func drainSnapshotExpandAsyncWork(t *testing.T) {
+	t.Helper()
+	if err := coordination.DrainGlobalCoordinator(5 * time.Second); err != nil {
+		t.Logf("DrainGlobalCoordinator (best-effort): %v", err)
+	}
+	if q := caspkg.GetGlobalListingIndexWriteQueue(); q != nil {
+		if err := q.FlushAll(5 * time.Second); err != nil {
+			t.Logf("FlushAll listing index queue (best-effort): %v", err)
+		}
+	}
 }
 
 // createTestSnapshot creates a minimal test snapshot file using the storage package functions
@@ -111,11 +125,8 @@ func TestSnapshotExpand_WithCoordinator(t *testing.T) {
 		t.Errorf("Expected %d expanded files in backlog directory, got %d. Files: %v", len(testObjects), len(expandedFiles), expandedFiles)
 	}
 
-	// Give async operations time to complete (audit events are async and best-effort)
-	// Note: High-volume events are buffered - low/medium severity events are aggregated
-	// and flushed periodically (default: hourly) or when threshold is exceeded (default: 10 events).
-	// High-severity events are written immediately. Events may not appear immediately in storage.
-	time.Sleep(1000 * time.Millisecond)
+	// Deterministically drain async coordinator and CAS index writes instead of sleeping
+	drainSnapshotExpandAsyncWork(t)
 
 	// Verify audit events were created (best-effort, so log but don't fail)
 	// Events may be buffered and not yet flushed to storage, which is expected behavior.
@@ -181,8 +192,8 @@ func TestSnapshotExpand_ErrorHandling(t *testing.T) {
 		t.Error("Expected error for non-existent snapshot file")
 	}
 
-	// Give async operations time to complete
-	time.Sleep(500 * time.Millisecond)
+	// Deterministically drain async coordinator and CAS index writes
+	drainSnapshotExpandAsyncWork(t)
 
 	// Verify error audit event may have been created (best-effort, so may or may not exist)
 	ctx := pkgctx.NewSystemContext()
@@ -240,8 +251,8 @@ func TestSnapshotExpand_VerifyOnly(t *testing.T) {
 		t.Fatalf("snapshot-expand --verify-only failed: %v", err)
 	}
 
-	// Give async operations time to complete
-	time.Sleep(500 * time.Millisecond)
+	// Deterministically drain async coordinator and CAS index writes
+	drainSnapshotExpandAsyncWork(t)
 
 	// Command should complete successfully
 }

@@ -48,11 +48,12 @@ func TestStreamRegistrySnapshot_RefreshCoalescesWithinInterval(t *testing.T) {
 	if first.IsZero() {
 		t.Fatal("expected lastRefresh after first refresh")
 	}
-	// Intentional sub-interval wait proving refresh() coalesces within the debounce interval.
-	time.Sleep(time.Millisecond)
+	// Backdate lastRefresh within the debounce interval so a non-coalesced refresh would overwrite it.
+	backdated := first.Add(-100 * time.Millisecond)
+	snap.lastRefresh = backdated
 	snap.refresh(tmp, "base_metric")
-	if !snap.lastRefresh.Equal(first) {
-		t.Fatalf("coalesced refresh moved lastRefresh from %v to %v", first, snap.lastRefresh)
+	if !snap.lastRefresh.Equal(backdated) {
+		t.Fatalf("coalesced refresh moved lastRefresh from %v to %v", backdated, snap.lastRefresh)
 	}
 }
 

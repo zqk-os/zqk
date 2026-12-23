@@ -78,7 +78,7 @@ func TestRunExportGate_DetectsProhibitedExtension(t *testing.T) {
 }
 
 func TestRunExportGate_IgnoresGitIgnoredDirectories(t *testing.T) {
-	// CRIT-1790218415870919000-6785ceb2: Untracked gitignored paths do not trip prohibited patterns
+	// Untracked gitignored paths do not trip prohibited patterns
 	tmp := t.TempDir()
 
 	// Initialize git repo in tmp
@@ -119,7 +119,15 @@ func TestLegacyDecommissionQuarantine(t *testing.T) {
 	root := communityCheckoutRoot(t)
 	legacyDir := filepath.Join(root, "scripts", "legacy-decommission")
 	if !fileutil.Exists(legacyDir) {
-		t.Skip("scripts/legacy-decommission is quarantined outside open-core community distribution")
+		// Open-core community distribution intentionally quarantines scripts/legacy-decommission
+		// outside the checkout. Verify that none of the legacy subdirectories leaked into scripts/.
+		for _, sub := range []string{"maintenance", "migrators", "process-realignment"} {
+			leaked := filepath.Join(root, "scripts", sub)
+			if fileutil.Exists(leaked) {
+				t.Errorf("quarantined legacy decommission directory leaked into open-core: %s", leaked)
+			}
+		}
+		return
 	}
 	for _, sub := range []string{"maintenance", "migrators", "process-realignment", "README.md"} {
 		p := filepath.Join(legacyDir, sub)

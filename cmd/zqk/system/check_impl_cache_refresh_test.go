@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 
 	"github.com/zqk-os/zqk/pkg/cliapp"
@@ -213,22 +214,17 @@ func TestObjectIDCache_RefreshAfterCLICreation(t *testing.T) {
 
 	// Force rebuild cache (simulating --refresh-cache). Read can succeed before the ID cache filesystem scan
 	// sees CAS shards — poll rebuild + flush until both objects appear (bounded).
-	rebuildDeadline := time.Now().Add(30 * time.Second)
-	for {
+	require.Eventually(t, func() bool {
+		if flushErr := storagepkg.FlushAllListingIndexesForProjectRoot(projectRoot); flushErr != nil {
+			t.Logf("flush listing indexes (retrying): %v", flushErr)
+		}
 		if err := cache2.BuildCache(context.Background(), projectRoot, true); err != nil {
 			t.Fatalf("Failed to rebuild cache: %v", err)
 		}
 		_, hasCRIT := cache2.Get("CRIT-9002")
 		_, hasBLI := cache2.Get("BLI-9001")
-		if hasCRIT && hasBLI {
-			break
-		}
-		if time.Now().After(rebuildDeadline) {
-			t.Fatalf("cache rebuild did not index CRIT-9002 and BLI-9001 within deadline (crit=%v bli=%v)", hasCRIT, hasBLI)
-		}
-		time.Sleep(50 * time.Millisecond)
-		_ = storagepkg.FlushAllListingIndexesForProjectRoot(projectRoot)
-	}
+		return hasCRIT && hasBLI
+	}, 30*time.Second, 20*time.Millisecond, "cache rebuild did not index CRIT-9002 and BLI-9001 within deadline")
 
 	// Save cache
 	if err := cache2.SaveCache(projectRoot); err != nil {
@@ -389,47 +385,47 @@ func TestBuildObjectIDCacheIfNeeded_RefreshCacheWithFastStillRebuilds(t *testing
 	}
 
 	// CAS / listing visibility can lag storage.Read; cache build scans the tree once (PRE_CHANGE_CHECKLIST §6).
-	_ = storagepkg.FlushAllListingIndexesForProjectRoot(projectRoot)
+	if flushErr := storagepkg.FlushAllListingIndexesForProjectRoot(projectRoot); flushErr != nil {
+		t.Logf("initial flush listing indexes: %v", flushErr)
+	}
 	const cacheWait = 25 * time.Second
-	deadline := time.Now().Add(cacheWait)
-	var got *ObjectIDCache
-	for {
+	require.Eventually(t, func() bool {
 		cache := GetGlobalObjectIDCache()
 		if er := cache.GetEnsureRunner(); er != nil {
 			er.ResetLoaded()
 		}
 		// checkRefs=true, fastMode=true: without handling refresh-cache first, buildObjectIDCacheIfNeeded returned nil.
-		got = buildObjectIDCacheIfNeeded(cmd, cliCtx, projectRoot, true, true, "", nil, goCtx)
+		got := buildObjectIDCacheIfNeeded(cmd, cliCtx, projectRoot, true, true, "", nil, goCtx)
 		if got == nil {
 			t.Fatal("buildObjectIDCacheIfNeeded: expected non-nil cache with --refresh-cache and --fast")
 		}
 		if _, ok := GetGlobalObjectIDCache().Get("CRIT-FAST-REF-001"); ok {
-			return
+			return true
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("CRIT-FAST-REF-001 not in global object-id cache after %v (CAS scan likely raced create)", cacheWait)
+		if flushErr := storagepkg.FlushAllListingIndexesForProjectRoot(projectRoot); flushErr != nil {
+			t.Logf("flush listing indexes (retrying): %v", flushErr)
 		}
-		_ = storagepkg.FlushAllListingIndexesForProjectRoot(projectRoot)
-		time.Sleep(50 * time.Millisecond)
-	}
+		return false
+	}, cacheWait, 20*time.Millisecond, "CRIT-FAST-REF-001 not in global object-id cache after %v (CAS scan likely raced create)", cacheWait)
 }
 
-// waitUntilStorageReadable polls storage.Read until success or timeout. Flushes CAS indexes between attempts with a
-// short backoff (50ms). Use this instead of fixed time.Sleep for write-behind / CAS visibility (see PRE_CHANGE_CHECKLIST section 6).
+// waitUntilStorageReadable polls storage.Read until success or timeout. Flushes CAS indexes between attempts
+// using deterministic bounded polling instead of manual time.Sleep loops.
 func waitUntilStorageReadable(t *testing.T, st storagepkg.ObjectStorageProvider, cliCtx context.Context, secCtx *pkgctx.SecurityContext, projectRoot, objectID string, timeout time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
 	var lastErr error
-	for {
+	ok := waitForConditionWithTimeoutSystem(cliCtx, func() bool {
 		_, lastErr = st.Read(cliCtx, secCtx, objectID)
 		if lastErr == nil {
-			return
+			return true
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("object %s not visible in storage within %v: %v", objectID, timeout, lastErr)
+		if flushErr := storagepkg.FlushAllListingIndexesForProjectRoot(projectRoot); flushErr != nil {
+			t.Logf("flush listing indexes (retrying): %v", flushErr)
 		}
-		time.Sleep(50 * time.Millisecond)
-		_ = storagepkg.FlushAllListingIndexesForProjectRoot(projectRoot)
+		return false
+	}, timeout, 20*time.Millisecond)
+	if !ok {
+		t.Fatalf("object %s not visible in storage within %v: %v", objectID, timeout, lastErr)
 	}
 }
 
@@ -437,18 +433,19 @@ func waitUntilStorageReadable(t *testing.T, st storagepkg.ObjectStorageProvider,
 // storage.Read (e.g. CAS index vs criteria_refs resolution).
 func createWithRetryUntilSuccess(t *testing.T, st storagepkg.ObjectStorageProvider, cliCtx context.Context, secCtx *pkgctx.SecurityContext, projectRoot string, obj map[string]any, timeout time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
 	var lastErr error
-	for {
+	ok := waitForConditionWithTimeoutSystem(cliCtx, func() bool {
 		lastErr = st.Create(cliCtx, secCtx, obj)
 		if lastErr == nil {
-			return
+			return true
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("storage.Create failed after %v: %v", timeout, lastErr)
+		if flushErr := storagepkg.FlushAllListingIndexesForProjectRoot(projectRoot); flushErr != nil {
+			t.Logf("flush listing indexes (retrying): %v", flushErr)
 		}
-		time.Sleep(50 * time.Millisecond)
-		_ = storagepkg.FlushAllListingIndexesForProjectRoot(projectRoot)
+		return false
+	}, timeout, 20*time.Millisecond)
+	if !ok {
+		t.Fatalf("storage.Create failed after %v: %v", timeout, lastErr)
 	}
 }
 
@@ -524,7 +521,12 @@ origin_project: %s
 `, validation.DefaultOriginSystem, validation.DefaultOriginProject)
 	criteriaFile := testkit.WriteTestObjectStandalone(t, projectRoot, criteriaContent)
 
-	time.Sleep(50 * time.Millisecond) // process dir mtime granularity before BuildCache
+	// Explicitly advance process dir mtime before BuildCache instead of relying on wall-clock sleep.
+	processDir := datacell.ProcessPrimaryDir(projectRoot)
+	bumpedTime := time.Now().UTC().Add(2 * time.Second)
+	if err := fileutil.Chtimes(processDir, bumpedTime, bumpedTime); err != nil {
+		t.Fatalf("Failed to advance process dir mtime: %v", err)
+	}
 
 	// Step 2: Build cache - CRIT-9003 should be in cache now
 	cache := NewObjectIDCache()
