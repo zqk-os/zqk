@@ -35,8 +35,32 @@ type FeedSteerMCPWakeResult struct {
 // ProbeFeedSteerMCPWake publishes ActionRequired and queries subscriber count.
 // shared by CLI steer and HTTP serve.
 func ProbeFeedSteerMCPWake(ctx context.Context, tcpAddr, message, agentID, eventID string, logger logging.Logger) FeedSteerMCPWakeResult {
-	pd := NewProxyDaemon(ResolveDaemonTCP(tcpAddr), logger)
+	return ProbeFeedSteerMCPWakeWithTLS(ctx, tcpAddr, ClientTLSOptions{}, "", message, agentID, eventID, logger)
+}
+
+// ProbeFeedSteerMCPWakeWithTLS publishes ActionRequired and queries subscriber count over TCP or mTLS.
+func ProbeFeedSteerMCPWakeWithTLS(
+	ctx context.Context,
+	tcpAddr string,
+	tlsOpts ClientTLSOptions,
+	projectRoot string,
+	message string,
+	agentID string,
+	eventID string,
+	logger logging.Logger,
+) FeedSteerMCPWakeResult {
+	addr := ResolveDaemonTCP(tcpAddr)
 	out := FeedSteerMCPWakeResult{SubscriberCount: -1}
+	if err := ValidateClientDialConfig(addr, tlsOpts); err != nil {
+		out.PublishErr = err
+		out.QueryErr = err
+		return out
+	}
+
+	pd := NewProxyDaemon(addr, logger).WithTLS(tlsOpts)
+	if projectRoot != "" && !tlsOpts.HasClientCert() {
+		pd.SetProjectRoot(projectRoot)
+	}
 
 	pCtx, pCancel := context.WithTimeout(ctx, DefaultFeedSteerMCPProbeTimeout)
 	out.PublishErr = pd.PublishDaemonEvent(pCtx, message, agentID, eventID)
