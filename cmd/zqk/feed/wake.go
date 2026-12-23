@@ -13,6 +13,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -36,6 +37,11 @@ func runFeedWake(cmd *cobra.Command, _ []string) error {
 	p, err := parsePeerEventFlags(cmd, &flags)
 	if err != nil {
 		return err
+	}
+	if !p.noWake && p.mcpTarget.explicit {
+		if err := mcp.ValidateClientDialConfig(p.mcpTarget.tcpAddr, p.mcpTarget.tlsOpts); err != nil {
+			return errfmt.Newf("feed wake").Wrap(err)
+		}
 	}
 
 	// By policy, "wake" is doer-safe (notify-only). We do NOT check DenyPeerSteerIfDoer here.
@@ -72,7 +78,7 @@ func runFeedWake(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	wakePtr, mcpSubscribers := dispatchPeerWake(
+	wakePtr, mcpSubscribers, wakeErr := dispatchPeerWakeWithTarget(
 		cmd.Context(),
 		logger,
 		root,
@@ -82,7 +88,11 @@ func runFeedWake(cmd *cobra.Command, _ []string) error {
 		p.toAgentID,
 		p.noWake,
 		"wake",
+		p.mcpTarget,
 	)
+	if wakeErr != nil {
+		return wakeErr
+	}
 	return formatPeerWakeOutput(cmd, res, wakePtr, awaitID, mcpSubscribers)
 }
 
