@@ -27,6 +27,7 @@ type Engine[T any] struct {
 	spec          AccumulatorSpec
 	acc           Accumulator[T]
 	mu            sync.RWMutex
+	walWG         sync.WaitGroup
 	isReconciling uint32
 	lastUpdated   time.Time
 }
@@ -342,7 +343,7 @@ func (e *Engine[T]) WaitUntilIdle(timeout time.Duration) bool {
 
 // SubscribeWAL starts an incremental background listener on lifecycle_events.wal.
 func (e *Engine[T]) SubscribeWAL(ctx context.Context, updateCh chan<- struct{}) {
-	if e.spec.ProjectRoot == "" {
+	if e == nil || e.spec.ProjectRoot == "" || ctx == nil || ctx.Err() != nil {
 		return
 	}
 
@@ -470,10 +471,26 @@ func (e *Engine[T]) SubscribeWAL(ctx context.Context, updateCh chan<- struct{}) 
 
 // StartBackgroundWALSubscriber helper to launch SubscribeWAL with goroutinelabels tracking.
 func (e *Engine[T]) StartBackgroundWALSubscriber(ctx context.Context, updateCh chan<- struct{}) {
-	goroutinelabels.NewGoroutine(
+	if e == nil {
+		return
+	}
+	StartTrackedWALSubscriber(
+		ctx,
+		&e.walWG,
 		fmt.Sprintf("%s-accumulator-wal-subscriber", e.spec.Name),
 		fmt.Sprintf("subscribing to lifecycle events for %s accumulator", e.spec.Name),
-	).StartSimple(func() {
-		e.SubscribeWAL(ctx, updateCh)
-	})
+		func() {
+			e.SubscribeWAL(ctx, updateCh)
+		},
+	)
+}
+
+// WaitBackgroundWALSubscribers blocks until all background WAL subscriber goroutines
+// launched on this engine have exited. Call after canceling the subscriber context
+// and before closing the lifecycle WAL or cleaning up temporary directories.
+func (e *Engine[T]) WaitBackgroundWALSubscribers() {
+	if e == nil {
+		return
+	}
+	e.walWG.Wait()
 }

@@ -534,7 +534,11 @@ func startScheduler(ctx *cli.Context, cmd *cobra.Command) error {
 	// Start daemon-hosted reactive accumulator WAL subscribers (Section 8 of REACTIVE_MATERIALIZED_VIEW_ACCUMULATOR_PATTERN.md).
 	// Keeps zero-cost projections (.zqk/state/*_lite.json) hot and fresh continuously via O(degree) WAL deltas.
 	if factoryProjectRoot != emptyValue {
-		StartSupervisedAccumulators(startCtx, factoryProjectRoot)
+		supervisedAccumulators := StartSupervisedAccumulators(startCtx, factoryProjectRoot)
+		defer func() {
+			cancel()
+			WaitSupervisedAccumulators(supervisedAccumulators)
+		}()
 	}
 
 	// Start Convergence Engine

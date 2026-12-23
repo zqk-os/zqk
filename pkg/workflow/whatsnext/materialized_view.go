@@ -124,6 +124,7 @@ var (
 // WhatsNextMaterializedView maintains the reactive in-memory execution graph.
 type WhatsNextMaterializedView struct {
 	mu                     sync.RWMutex
+	walWG                  sync.WaitGroup
 	projectRoot            string
 	plans                  map[string]*PlanNode
 	backlogs               map[string]*BacklogNode
@@ -1225,16 +1226,37 @@ func (v *WhatsNextMaterializedView) SubscribeWAL(ctx context.Context, updateCh c
 
 // StartBackgroundWALSubscriber helper to launch SubscribeWAL with proper goroutine tracking.
 func (v *WhatsNextMaterializedView) StartBackgroundWALSubscriber(ctx context.Context, updateCh chan<- struct{}) {
+	if v == nil {
+		return
+	}
 	if v.engine != nil {
 		v.engine.StartBackgroundWALSubscriber(ctx, updateCh)
 		return
 	}
-
-	goroutinelabels.NewGoroutine("whatsnext-wal-subscriber", "subscribing to whats-next lifecycle events").
-		StartSimple(func() {
+	accumulator.StartTrackedWALSubscriber(
+		ctx,
+		&v.walWG,
+		"whatsnext-wal-subscriber",
+		"subscribing to whats-next lifecycle events",
+		func() {
 			v.SubscribeWAL(ctx, updateCh)
-		})
+		},
+	)
 }
+
+// WaitBackgroundWALSubscribers blocks until all background WAL subscriber goroutines
+// started on this whats-next materialized view have exited.
+func (v *WhatsNextMaterializedView) WaitBackgroundWALSubscribers() {
+	if v == nil {
+		return
+	}
+	if v.engine != nil {
+		v.engine.WaitBackgroundWALSubscribers()
+	}
+	v.walWG.Wait()
+}
+
+var _ accumulator.WaitableWALSubscriber = (*WhatsNextMaterializedView)(nil)
 
 func init() {
 	accumulator.RegisterSubscriber("whats_next", func(projectRoot string) accumulator.WALSubscriber {

@@ -11,3 +11,9 @@ import (
 func StartSupervisedAccumulators(ctx context.Context, projectRoot string) []accumulator.WALSubscriber {
 	return accumulator.StartAllSubscribers(ctx, projectRoot)
 }
+
+// WaitSupervisedAccumulators waits deterministically for all supervised accumulator
+// WAL subscribers to exit after their context has been canceled.
+func WaitSupervisedAccumulators(subscribers []accumulator.WALSubscriber) {
+	accumulator.WaitAllSubscribers(subscribers)
+}
