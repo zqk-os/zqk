@@ -54,6 +54,7 @@ The architecture is built on four core pillars:
 - **[Uniform Structured YAML (`-f yaml`) CLI Output Parity ADR](./ADR_STRUCTURED_YAML_CLI_PARITY.md)**: Standardizes `-f json` and `-f yaml` structured output parity across all `zqk` CLI subsystems with identical Go struct schemas, clean stdout, help-golden synchronization, and `-race` verification.
 - **[Platform Executability Probe in Portable `.mcp.json` Launcher ADR](./ADR_PORTABLE_MCP_LAUNCHER_EXEC_PROBE.md)**: Adds `--version >/dev/null 2>&1 </dev/null` executability probes to `portableMCPServeCommand` and `mcp doctor` binary resolution so cross-OS bind mounts fall back cleanly to native `PATH` binaries (GitHub #3151).
 - **[Keystore Entries Authentication Parity Across CLI and MCP ADR](./ADR_KEYSTORE_ENTRIES_AUTH_PARITY.md)**: Unifies canonical CAS `.zqk/process/keystore_entries/` and legacy `.zqk/process/keystore/` scanning with per-entry stamp invalidation, MCP `capabilities.api_key` auth, fail-closed inactive/revoked/expired enforcement, and CAS-safe `updateKeystoreEntry` (GitHub #3152).
+- **[Verified mTLS Client Certificate Authentication for MCP TCP Listeners ADR](./ADR_MCP_MTLS_CLIENT_CERT_AUTH.md)**: Plumbs verified `tls.ConnectionState` peer chains into per-connection `mcpConnectionState` so key-less remote MCP TCP clients authenticate via CA-verified client certificates bound to active kernel accounts (GitHub #3153).
 
 ## CEF Hardening & Modularization ADRs
 

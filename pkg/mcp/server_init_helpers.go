@@ -218,43 +218,10 @@ func (s *Server) handleAuthenticationFlow(ctx context.Context, clientID string, 
 	accountID, _ := clientInfo[clientInfoAccountID].(string)
 
 	// In multiClient (TCP/TLS/mTLS) mode, NEVER trust self-reported clientInfo.name, client_id,
-	// account_id, or process env without verified cryptographic credentials or loopback token proof.
+	// account_id, or process env without verified cryptographic credentials, verified mTLS client
+	// certificates, or loopback token proof.
 	if s.multiClient.Load() {
-		if isTrustedLoopbackAdapter(initParams.ClientInfo.Name, clientID) && s.verifyLoopbackAdapterToken(initParams) {
-			if accountID != emptyValue && accountID != SystemAccountID {
-				return nil, "", &JSONRPCError{
-					Code:    Unauthenticated,
-					Message: "Authentication required: loopback adapter token cannot assume arbitrary account_id without account credentials",
-				}
-			}
-			accountID = SystemAccountID
-			clientInfo[clientInfoAccountID] = accountID
-			return clientInfo, accountID, nil
-		}
-
-		hasExplicitCreds := hasCredentials(clientInfo) ||
-			(initParams.Capabilities != nil && (initParams.Capabilities[clientInfoPassword] != nil ||
-				initParams.Capabilities["secret"] != nil ||
-				initParams.Capabilities["keystore_secret"] != nil ||
-				initParams.Capabilities["api_key"] != nil))
-		if hasExplicitCreds {
-			authedInfo, resolvedAccountID, authErr := s.handleCredentialAuthentication(ctx, clientInfo, initParams)
-			if authErr != nil {
-				return nil, "", authErr
-			}
-			if accountID != emptyValue && accountID != resolvedAccountID {
-				return nil, "", &JSONRPCError{
-					Code:    Unauthenticated,
-					Message: "Authentication failed: supplied account_id does not match authenticated credential",
-				}
-			}
-			return authedInfo, resolvedAccountID, nil
-		}
-
-		return nil, "", &JSONRPCError{
-			Code:    Unauthenticated,
-			Message: "Authentication required: loopback/TCP MCP listener requires verified credentials or mTLS (CRIT-CEF-R15-MCP-LOOPBACK-AUTH-001)",
-		}
+		return s.handleMultiClientAuthenticationFlow(ctx, clientID, accountID, clientInfo, initParams)
 	}
 
 	// Single-client stdio mode: allow process env / registry resolution when account_id not explicitly supplied
