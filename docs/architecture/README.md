@@ -53,9 +53,14 @@ The architecture is built on four core pillars:
 - **[Continuous CAP Loop Lifecycle Governor & Zero-Idle Progression ADR](./ADR_CAP_LOOP_LIFECYCLE_GOVERNOR_AND_ZERO_IDLE_PROGRESSION.md)**: Autonomous CAP loop progression, strict anti-polling discipline, and fail-closed post-merge self-continuation.
 - **[Uniform Structured YAML (`-f yaml`) CLI Output Parity ADR](./ADR_STRUCTURED_YAML_CLI_PARITY.md)**: Standardizes `-f json` and `-f yaml` structured output parity across all `zqk` CLI subsystems with identical Go struct schemas, clean stdout, help-golden synchronization, and `-race` verification.
 - **[Platform Executability Probe in Portable `.mcp.json` Launcher ADR](./ADR_PORTABLE_MCP_LAUNCHER_EXEC_PROBE.md)**: Adds `--version >/dev/null 2>&1 </dev/null` executability probes to `portableMCPServeCommand` and `mcp doctor` binary resolution so cross-OS bind mounts fall back cleanly to native `PATH` binaries (GitHub #3151).
-- **[Keystore Entries Authentication Parity Across CLI and MCP ADR](./ADR_KEYSTORE_ENTRIES_AUTH_PARITY.md)**: Unifies canonical CAS `.zqk/process/keystore_entries/` and legacy `.zqk/process/keystore/` scanning with per-entry stamp invalidation, MCP `capabilities.api_key` auth, fail-closed inactive/revoked/expired enforcement, and CAS-safe `updateKeystoreEntry` (GitHub #3152).
-- **[Verified mTLS Client Certificate Authentication for MCP TCP Listeners ADR](./ADR_MCP_MTLS_CLIENT_CERT_AUTH.md)**: Plumbs verified `tls.ConnectionState` peer chains into per-connection `mcpConnectionState` so key-less remote MCP TCP clients authenticate via CA-verified client certificates bound to active kernel accounts (GitHub #3153).
+
+## Remote Access, Feed & Security ADRs
+
+- **[Keystore Entries Authentication Parity Across CLI and MCP ADR](./ADR_KEYSTORE_ENTRIES_AUTH_PARITY.md)**: Unifies CAS `keystore_entries/` and legacy `keystore/` scanning, per-entry invalidation, MCP `api_key` auth, active/expired checks, and CAS-safe updates (GitHub #3152).
+- **[Verified mTLS Client Certificate Authentication for MCP TCP Listeners ADR](./ADR_MCP_MTLS_CLIENT_CERT_AUTH.md)**: Plumbs verified `tls.ConnectionState` chains into `mcpConnectionState` for CA-verified client-cert auth bound to active kernel accounts (GitHub #3153).
 - **[Append-Only `zqk feed wake` Remote-Seat Auth Contract ADR](./ADR_FEED_WAKE_REMOTE_SEAT_AUTH.md)**: Makes notify-only `zqk feed wake` session-optional and storage-free for key-less and foreign-keystore environments while enforcing fail-closed explicit `ZQK_API_KEY` verification and documenting per-seat API key and MCP TCP mTLS auth for privileged operations (GitHub #3153).
+- **[`mcp ensure --tcp` IDE Config Propagation and Daemon Runtime `.gitignore` Hygiene ADR](./ADR_MCP_ENSURE_TCP_AND_GITIGNORE_HYGIENE.md)**: Fail-closed `--tcp` validation, IDE MCP config sync for custom ports, and `.gitignore` rules for daemon token/PID files (GitHub #3160).
+- **[Safe Stdio MCP Serve Idle-Timeout Default, Diagnostics, and Config Documentation ADR](./ADR_MCP_STDIO_IDLE_TIMEOUT_DEFAULT.md)**: Defaults unset `mcp_server.idle_timeout` to `InfiniteTimeout`, documents `idle_timeout: "0"` in `.zqk/mcp/config.yaml`, logs `[MCP_WARN]` idle shutdowns, and fails closed on invalid durations (GitHub #3161).
 
 ## CEF Hardening & Modularization ADRs
 
