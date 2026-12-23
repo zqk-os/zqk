@@ -68,6 +68,7 @@ func consolidatedSharedStatusOwner(outputDir, pkgSegment string) (domainEnumOwne
 	kernelPkg := enumModuleBasePath + "/domain_kernel"
 	platformPkg := enumModuleBasePath + "/domain_platform"
 	agentPkg := enumModuleBasePath + "/domain_agent"
+	governancePkg := enumModuleBasePath + "/domain_governance"
 	orgPkg := enumModuleBasePath + "/domain_org"
 	owners := map[string]domainEnumOwner{
 		"shared_accounts":                      {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "AccountStatus", ConstPrefix: "AccountStatus"},
@@ -87,6 +88,18 @@ func consolidatedSharedStatusOwner(outputDir, pkgSegment string) (domainEnumOwne
 		"shared_roles":                         {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "RoleStatus", ConstPrefix: "RoleStatus"},
 		"shared_team_configurations":           {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "TeamConfigurationStatus", ConstPrefix: "TeamConfigurationStatus"},
 		"shared_teams":                         {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "TeamStatus", ConstPrefix: "TeamStatus"},
+		"shared_auto_fix_rules":                {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "AutoFixRuleStatus", ConstPrefix: "AutoFixRuleStatus"},
+		"shared_decisions":                     {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "DecisionStatus", ConstPrefix: "DecisionStatus"},
+		"shared_doc_entries":                   {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "DocEntryStatus", ConstPrefix: "DocEntryStatus"},
+		"shared_evolution_managements":         {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "EvolutionManagementStatus", ConstPrefix: "EvolutionManagementStatus"},
+		"shared_glossary_term_relations":       {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "GlossaryTermRelationStatus", ConstPrefix: "GlossaryTermRelationStatus"},
+		"shared_glossary_terms":                {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "GlossaryTermStatus", ConstPrefix: "GlossaryTermStatus"},
+		"shared_impact_analyses":               {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "ImpactAnalysisStatus", ConstPrefix: "ImpactAnalysisStatus"},
+		"shared_lifecycles":                    {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "LifecycleStatus", ConstPrefix: "LifecycleStatus"},
+		"shared_maturation_reports":            {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "MaturationReportStatus", ConstPrefix: "MaturationReportStatus"},
+		"shared_questions":                     {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "QuestionStatus", ConstPrefix: "QuestionStatus"},
+		"shared_test_command_rules":            {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "TestCommandRuleStatus", ConstPrefix: "TestCommandRuleStatus"},
+		"shared_vocabulary_schemes":            {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "VocabularySchemeStatus", ConstPrefix: "VocabularySchemeStatus"},
 		"shared_corporate_initiatives":         {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "CorporateInitiativeStatus", ConstPrefix: "CorporateInitiativeStatus"},
 		"shared_departments":                   {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "DepartmentStatus", ConstPrefix: "DepartmentStatus"},
 		"shared_divisions":                     {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "DivisionStatus", ConstPrefix: "DivisionStatus"},
