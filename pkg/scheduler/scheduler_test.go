@@ -872,9 +872,6 @@ func TestScheduler_TriggerJobByLifecycle(t *testing.T) {
 	}
 
 	cbErr := waitForSchedulerOpCallback(opCB.done, 5*time.Second)
-	if errors.Is(cbErr, context.DeadlineExceeded) {
-		t.Skipf("timeout waiting for lifecycle job execution callback (audit create permission or callback under bundler)")
-	}
 	if cbErr != nil {
 		t.Fatalf("lifecycle job execution failed: %v", cbErr)
 	}
@@ -1024,7 +1021,7 @@ func TestScheduler_OneTimeJob_AutoDisable(t *testing.T) {
 		t.Fatalf("failed to read job after execution: %v", err)
 	}
 	if enabled, ok := updated[objects.FieldKeyEnabled].(bool); ok && enabled {
-		t.Skipf("Expected one-time job to be disabled after execution (permission denied or callback under bundler)")
+		t.Fatalf("expected one-time job %s to be disabled after execution, still enabled", "SCH-006")
 	}
 }
 

@@ -20,11 +20,11 @@ import (
 func TestKernelCritical_indexAndLoaderAgreeForEveryKind(t *testing.T) {
 	idx := loadSpecIndexForKernelCritical()
 	if idx == nil || len(idx.Kinds) == 0 {
-		t.Skip("spec index unavailable from this working directory")
+		t.Fatal("spec index unavailable from this working directory")
 	}
 	loader := GetGlobalSpecLoader()
 	if loader == nil {
-		t.Skip("no global spec loader")
+		t.Fatal("no global spec loader")
 	}
 
 	var diverged []string
@@ -97,7 +97,7 @@ func TestDefaultKernelCriticalForProfile_unresolvedFailsClosed(t *testing.T) {
 func TestKernelCritical_durableKindsAreProtectedOnBothRoutes(t *testing.T) {
 	loader := GetGlobalSpecLoader()
 	if loader == nil {
-		t.Skip("no global spec loader")
+		t.Fatal("no global spec loader")
 	}
 	for _, kind := range []string{
 		KindCriteria, KindBacklogItem, KindMilestone, KindPriorityPlan, KindConvergenceSession,
