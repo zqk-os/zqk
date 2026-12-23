@@ -5,7 +5,7 @@ package extensible_object
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_extensible_objectsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_extensible_objects"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_extensible_objectsenum.Status
+type Status = domain_infraenum.ExtensibleObjectStatus
 
 const (
-	StatusApproved    Status = shared_extensible_objectsenum.StatusApproved
-	StatusArchived    Status = shared_extensible_objectsenum.StatusArchived
-	StatusConceptual  Status = shared_extensible_objectsenum.StatusConceptual
-	StatusError       Status = shared_extensible_objectsenum.StatusError
-	StatusImplemented Status = shared_extensible_objectsenum.StatusImplemented
-	StatusInProgress  Status = shared_extensible_objectsenum.StatusInProgress
-	StatusOriginated  Status = shared_extensible_objectsenum.StatusOriginated
-	StatusProposed    Status = shared_extensible_objectsenum.StatusProposed
+	StatusApproved    Status = domain_infraenum.ExtensibleObjectStatusApproved
+	StatusArchived    Status = domain_infraenum.ExtensibleObjectStatusArchived
+	StatusConceptual  Status = domain_infraenum.ExtensibleObjectStatusConceptual
+	StatusError       Status = domain_infraenum.ExtensibleObjectStatusError
+	StatusImplemented Status = domain_infraenum.ExtensibleObjectStatusImplemented
+	StatusInProgress  Status = domain_infraenum.ExtensibleObjectStatusInProgress
+	StatusOriginated  Status = domain_infraenum.ExtensibleObjectStatusOriginated
+	StatusProposed    Status = domain_infraenum.ExtensibleObjectStatusProposed
 )

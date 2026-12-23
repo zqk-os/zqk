@@ -5,7 +5,7 @@ package display
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_displaysenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_displays"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_displaysenum.Status
+type Status = domain_infraenum.DisplayStatus
 
 const (
-	StatusArchived   Status = shared_displaysenum.StatusArchived
-	StatusConceptual Status = shared_displaysenum.StatusConceptual
-	StatusConfigured Status = shared_displaysenum.StatusConfigured
-	StatusCreated    Status = shared_displaysenum.StatusCreated
-	StatusError      Status = shared_displaysenum.StatusError
-	StatusOriginated Status = shared_displaysenum.StatusOriginated
-	StatusRendered   Status = shared_displaysenum.StatusRendered
-	StatusValidated  Status = shared_displaysenum.StatusValidated
+	StatusArchived   Status = domain_infraenum.DisplayStatusArchived
+	StatusConceptual Status = domain_infraenum.DisplayStatusConceptual
+	StatusConfigured Status = domain_infraenum.DisplayStatusConfigured
+	StatusCreated    Status = domain_infraenum.DisplayStatusCreated
+	StatusError      Status = domain_infraenum.DisplayStatusError
+	StatusOriginated Status = domain_infraenum.DisplayStatusOriginated
+	StatusRendered   Status = domain_infraenum.DisplayStatusRendered
+	StatusValidated  Status = domain_infraenum.DisplayStatusValidated
 )

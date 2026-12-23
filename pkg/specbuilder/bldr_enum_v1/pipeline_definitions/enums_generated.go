@@ -5,7 +5,7 @@ package pipeline_definitions
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_pipeline_definitionsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_pipeline_definitions"
+	domain_deliveryenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_delivery"
 )
 
 type PriorityTier = base_objectenum.PriorityTier
@@ -25,13 +25,13 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_pipeline_definitionsenum.Status
+type Status = domain_deliveryenum.PipelineDefinitionStatus
 
 const (
-	StatusApproved    Status = shared_pipeline_definitionsenum.StatusApproved
-	StatusArchived    Status = shared_pipeline_definitionsenum.StatusArchived
-	StatusError       Status = shared_pipeline_definitionsenum.StatusError
-	StatusImplemented Status = shared_pipeline_definitionsenum.StatusImplemented
-	StatusInProgress  Status = shared_pipeline_definitionsenum.StatusInProgress
-	StatusProposed    Status = shared_pipeline_definitionsenum.StatusProposed
+	StatusApproved    Status = domain_deliveryenum.PipelineDefinitionStatusApproved
+	StatusArchived    Status = domain_deliveryenum.PipelineDefinitionStatusArchived
+	StatusError       Status = domain_deliveryenum.PipelineDefinitionStatusError
+	StatusImplemented Status = domain_deliveryenum.PipelineDefinitionStatusImplemented
+	StatusInProgress  Status = domain_deliveryenum.PipelineDefinitionStatusInProgress
+	StatusProposed    Status = domain_deliveryenum.PipelineDefinitionStatusProposed
 )

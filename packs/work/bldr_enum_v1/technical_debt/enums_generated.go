@@ -5,7 +5,7 @@ package technical_debt
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_technical_debtsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_technical_debts"
+	domain_deliveryenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_delivery"
 )
 
 type DebtType string
@@ -58,17 +58,17 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_technical_debtsenum.Status
+type Status = domain_deliveryenum.TechnicalDebtStatus
 
 const (
-	StatusArchived   Status = shared_technical_debtsenum.StatusArchived
-	StatusConceptual Status = shared_technical_debtsenum.StatusConceptual
-	StatusDeferred   Status = shared_technical_debtsenum.StatusDeferred
-	StatusError      Status = shared_technical_debtsenum.StatusError
-	StatusIdentified Status = shared_technical_debtsenum.StatusIdentified
-	StatusInProgress Status = shared_technical_debtsenum.StatusInProgress
-	StatusOriginated Status = shared_technical_debtsenum.StatusOriginated
-	StatusPlanned    Status = shared_technical_debtsenum.StatusPlanned
-	StatusResolved   Status = shared_technical_debtsenum.StatusResolved
-	StatusVerifying  Status = shared_technical_debtsenum.StatusVerifying
+	StatusArchived   Status = domain_deliveryenum.TechnicalDebtStatusArchived
+	StatusConceptual Status = domain_deliveryenum.TechnicalDebtStatusConceptual
+	StatusDeferred   Status = domain_deliveryenum.TechnicalDebtStatusDeferred
+	StatusError      Status = domain_deliveryenum.TechnicalDebtStatusError
+	StatusIdentified Status = domain_deliveryenum.TechnicalDebtStatusIdentified
+	StatusInProgress Status = domain_deliveryenum.TechnicalDebtStatusInProgress
+	StatusOriginated Status = domain_deliveryenum.TechnicalDebtStatusOriginated
+	StatusPlanned    Status = domain_deliveryenum.TechnicalDebtStatusPlanned
+	StatusResolved   Status = domain_deliveryenum.TechnicalDebtStatusResolved
+	StatusVerifying  Status = domain_deliveryenum.TechnicalDebtStatusVerifying
 )

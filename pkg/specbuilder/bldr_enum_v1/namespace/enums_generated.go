@@ -5,7 +5,7 @@ package namespace
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_namespacesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_namespaces"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type Layer string
@@ -42,12 +42,12 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_namespacesenum.Status
+type Status = domain_infraenum.NamespaceStatus
 
 const (
-	StatusActive     Status = shared_namespacesenum.StatusActive
-	StatusArchived   Status = shared_namespacesenum.StatusArchived
-	StatusConceptual Status = shared_namespacesenum.StatusConceptual
-	StatusDeprecated Status = shared_namespacesenum.StatusDeprecated
-	StatusOriginated Status = shared_namespacesenum.StatusOriginated
+	StatusActive     Status = domain_infraenum.NamespaceStatusActive
+	StatusArchived   Status = domain_infraenum.NamespaceStatusArchived
+	StatusConceptual Status = domain_infraenum.NamespaceStatusConceptual
+	StatusDeprecated Status = domain_infraenum.NamespaceStatusDeprecated
+	StatusOriginated Status = domain_infraenum.NamespaceStatusOriginated
 )
