@@ -63,7 +63,11 @@ func (s *AuditorService) projectRoot() string {
 }
 
 func (s *AuditorService) getIDEPath() string {
-	return filepath.Join(paths.ProjectDataDir, paths.IdesSubdir, "qa_auditor.ide")
+	rel := filepath.Join(paths.ProjectDataDir, paths.IdesSubdir, "qa_auditor.ide")
+	if root := s.projectRoot(); root != "" {
+		return filepath.Join(root, rel)
+	}
+	return rel
 }
 
 func (s *AuditorService) loadIDE() walutil.ReplayCursor {
