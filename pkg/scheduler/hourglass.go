@@ -19,7 +19,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/primaryorch"
 	baseobjectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	riskstatus "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_risk_blockers"
+	domain_infra "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 	"github.com/zqk-os/zqk/pkg/specbuilder/instance_builders"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -462,7 +462,7 @@ func buildMissedDeadlineRiskBlocker(id, taskID, kind, title string) (map[string]
 	b := instance_builders.NewForKind(objects.KindRiskBlocker, objects.DefaultSchemaVersion)
 	b.SetID(id).
 		SetField(objects.FieldKeyTitle, missedDeadlineEscalationTitlePrefix+title).
-		SetStatus(string(riskstatus.StatusOpen)).
+		SetStatus(string(domain_infra.RiskBlockerStatusOpen)).
 		SetField(objects.FieldKeyPriorityTier, string(baseobjectenum.PriorityTierP0)).
 		SetField(objects.FieldKeyRiskType, escalationRiskTypeBlocker).
 		SetField(objects.FieldKeySeverity, escalationSeverityHigh).
@@ -517,7 +517,7 @@ func hasOpenMissedDeadlineEscalation(ctx context.Context, store storage.ObjectSt
 	}
 	for _, obj := range res.Objects {
 		st, _ := obj[objects.FieldKeyStatus].(string)
-		if st == string(riskstatus.StatusArchived) || st == string(riskstatus.StatusImplemented) {
+		if st == string(domain_infra.RiskBlockerStatusArchived) || st == string(domain_infra.RiskBlockerStatusImplemented) {
 			continue
 		}
 		if refsContainID(obj[objects.FieldKeyRelatedObjectRefs], taskID) ||

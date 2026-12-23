@@ -5,7 +5,7 @@ package change_journal_entry
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_change_journal_entriesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_change_journal_entries"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type ChangeType string
@@ -44,16 +44,16 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_change_journal_entriesenum.Status
+type Status = domain_infraenum.ChangeJournalEntryStatus
 
 const (
-	StatusAggregated Status = shared_change_journal_entriesenum.StatusAggregated
-	StatusArchived   Status = shared_change_journal_entriesenum.StatusArchived
-	StatusCompleted  Status = shared_change_journal_entriesenum.StatusCompleted
-	StatusConceptual Status = shared_change_journal_entriesenum.StatusConceptual
-	StatusError      Status = shared_change_journal_entriesenum.StatusError
-	StatusFailed     Status = shared_change_journal_entriesenum.StatusFailed
-	StatusOriginated Status = shared_change_journal_entriesenum.StatusOriginated
-	StatusPending    Status = shared_change_journal_entriesenum.StatusPending
-	StatusReverted   Status = shared_change_journal_entriesenum.StatusReverted
+	StatusAggregated Status = domain_infraenum.ChangeJournalEntryStatusAggregated
+	StatusArchived   Status = domain_infraenum.ChangeJournalEntryStatusArchived
+	StatusCompleted  Status = domain_infraenum.ChangeJournalEntryStatusCompleted
+	StatusConceptual Status = domain_infraenum.ChangeJournalEntryStatusConceptual
+	StatusError      Status = domain_infraenum.ChangeJournalEntryStatusError
+	StatusFailed     Status = domain_infraenum.ChangeJournalEntryStatusFailed
+	StatusOriginated Status = domain_infraenum.ChangeJournalEntryStatusOriginated
+	StatusPending    Status = domain_infraenum.ChangeJournalEntryStatusPending
+	StatusReverted   Status = domain_infraenum.ChangeJournalEntryStatusReverted
 )

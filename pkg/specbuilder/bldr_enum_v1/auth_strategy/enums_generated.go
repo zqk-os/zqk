@@ -5,7 +5,7 @@ package auth_strategy
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_auth_strategiesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_auth_strategies"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,13 +34,13 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_auth_strategiesenum.Status
+type Status = domain_infraenum.AuthStrategyStatus
 
 const (
-	StatusActive     Status = shared_auth_strategiesenum.StatusActive
-	StatusArchived   Status = shared_auth_strategiesenum.StatusArchived
-	StatusConceptual Status = shared_auth_strategiesenum.StatusConceptual
-	StatusDisabled   Status = shared_auth_strategiesenum.StatusDisabled
-	StatusError      Status = shared_auth_strategiesenum.StatusError
-	StatusOriginated Status = shared_auth_strategiesenum.StatusOriginated
+	StatusActive     Status = domain_infraenum.AuthStrategyStatusActive
+	StatusArchived   Status = domain_infraenum.AuthStrategyStatusArchived
+	StatusConceptual Status = domain_infraenum.AuthStrategyStatusConceptual
+	StatusDisabled   Status = domain_infraenum.AuthStrategyStatusDisabled
+	StatusError      Status = domain_infraenum.AuthStrategyStatusError
+	StatusOriginated Status = domain_infraenum.AuthStrategyStatusOriginated
 )

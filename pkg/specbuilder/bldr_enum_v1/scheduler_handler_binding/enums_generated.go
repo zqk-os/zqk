@@ -5,7 +5,7 @@ package scheduler_handler_binding
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_scheduler_handler_bindingsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_scheduler_handler_bindings"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type HandlerKey string
@@ -94,15 +94,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_scheduler_handler_bindingsenum.Status
+type Status = domain_infraenum.SchedulerHandlerBindingStatus
 
 const (
-	StatusApproved    Status = shared_scheduler_handler_bindingsenum.StatusApproved
-	StatusArchived    Status = shared_scheduler_handler_bindingsenum.StatusArchived
-	StatusConceptual  Status = shared_scheduler_handler_bindingsenum.StatusConceptual
-	StatusError       Status = shared_scheduler_handler_bindingsenum.StatusError
-	StatusImplemented Status = shared_scheduler_handler_bindingsenum.StatusImplemented
-	StatusInProgress  Status = shared_scheduler_handler_bindingsenum.StatusInProgress
-	StatusOriginated  Status = shared_scheduler_handler_bindingsenum.StatusOriginated
-	StatusProposed    Status = shared_scheduler_handler_bindingsenum.StatusProposed
+	StatusApproved    Status = domain_infraenum.SchedulerHandlerBindingStatusApproved
+	StatusArchived    Status = domain_infraenum.SchedulerHandlerBindingStatusArchived
+	StatusConceptual  Status = domain_infraenum.SchedulerHandlerBindingStatusConceptual
+	StatusError       Status = domain_infraenum.SchedulerHandlerBindingStatusError
+	StatusImplemented Status = domain_infraenum.SchedulerHandlerBindingStatusImplemented
+	StatusInProgress  Status = domain_infraenum.SchedulerHandlerBindingStatusInProgress
+	StatusOriginated  Status = domain_infraenum.SchedulerHandlerBindingStatusOriginated
+	StatusProposed    Status = domain_infraenum.SchedulerHandlerBindingStatusProposed
 )
