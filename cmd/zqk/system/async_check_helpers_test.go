@@ -30,12 +30,24 @@ func TestInitializeAsyncCheckContext_EnqueuesCachePrewarmTrigger(t *testing.T) {
 		t.Fatalf("initializeAsyncCheckContext: %v", err)
 	}
 	defer func() {
-		for i := 0; i < 50; i++ {
-			if sched := schedulerpkg.GetGlobalScheduler(); sched != nil {
-				sched.Stop()
-				break
+		if sched := schedulerpkg.GetGlobalScheduler(); sched != nil {
+			sched.Stop()
+			return
+		}
+		timer := time.NewTimer(time.Second)
+		defer timer.Stop()
+		ticker := time.NewTicker(20 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-timer.C:
+				return
+			case <-ticker.C:
+				if sched := schedulerpkg.GetGlobalScheduler(); sched != nil {
+					sched.Stop()
+					return
+				}
 			}
-			time.Sleep(20 * time.Millisecond)
 		}
 	}()
 

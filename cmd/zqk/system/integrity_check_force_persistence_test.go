@@ -237,8 +237,8 @@ func TestIntegrityCheck_ForceFixPersistence(t *testing.T) {
 
 	// Test 3: Verify fix persists when checking via full system check
 	t.Run("FullSystemCheck", func(t *testing.T) {
-		// Wait a bit to ensure file system has flushed
-		time.Sleep(100 * time.Millisecond)
+		// Flush listing indexes deterministically instead of sleeping for filesystem settle
+		storage.FlushAllOrFail(t, testRoot)
 
 		// Use checkKindObjects which does a full check (not just integrity)
 		results, err := checkKindObjects(checkCtx, dummyCmd, "backlog_item", []string{"BLI-999"})
@@ -287,7 +287,7 @@ func TestIntegrityCheck_ForceFixPersistence(t *testing.T) {
 	// Test 5: Verify fix persists across multiple check cycles
 	t.Run("MultipleCheckCycles", func(t *testing.T) {
 		for i := 0; i < 3; i++ {
-			time.Sleep(50 * time.Millisecond)
+			storage.FlushAllOrFail(t, testRoot)
 
 			cas, err := fileStorage.GetContentAddressableStorage("backlog_item")
 			if err != nil || cas == nil {
@@ -418,8 +418,8 @@ func TestIntegrityCheck_ForceFixFailureDetection(t *testing.T) {
 		t.Fatal("Expected --force to report fix")
 	}
 
-	// Critical test: Verify the fix actually worked by checking again
-	time.Sleep(100 * time.Millisecond) // Allow file system to flush
+	// Critical test: Verify the fix actually worked by flushing CAS indexes and re-checking
+	storage.FlushAllOrFail(t, testRoot)
 
 	// Resolve path after fix (CAS fix moves file to new hash-named path)
 	var objectPathAfterFix string

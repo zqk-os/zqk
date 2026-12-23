@@ -25,9 +25,16 @@ func TestPrepareCompactCheckOutputData_CASDuplicateIDsTier1(t *testing.T) {
 	if err := fileutil.WriteFile(a, []byte(body), paths.FilePerm644); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(5 * time.Millisecond)
 	if err := fileutil.WriteFile(b, []byte(body), paths.FilePerm644); err != nil {
 		t.Fatal(err)
+	}
+	baseTime := time.Now().UTC().Add(-2 * time.Second)
+	if err := fileutil.Chtimes(a, baseTime, baseTime); err != nil {
+		t.Fatalf("chtimes %s: %v", a, err)
+	}
+	newerTime := baseTime.Add(time.Second)
+	if err := fileutil.Chtimes(b, newerTime, newerTime); err != nil {
+		t.Fatalf("chtimes %s: %v", b, err)
 	}
 
 	cmd := &cobra.Command{Use: "check"}
