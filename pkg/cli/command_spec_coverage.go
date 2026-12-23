@@ -78,7 +78,7 @@ func AnalyzeCommandSpecCoverage(root *cobra.Command, specsDir string) (CommandSp
 		}
 	}
 	for id, relativePath := range specs {
-		if DynamicCommandGroup(id) {
+		if DynamicCommandGroup(id) || AdminCommandGroup(id) {
 			continue
 		}
 		hasLoaded := false
@@ -370,4 +370,12 @@ func EquivalentCommandIDs(id string) []string {
 func DynamicCommandGroup(id string) bool {
 	group, _, _ := strings.Cut(id, "_")
 	return group == "object" || group == "internal" || group == "new"
+}
+
+// AdminCommandGroup reports whether id belongs to a zqk-admin-only command group
+// (healthchk, utility) that is stripped from the standard non-admin zqk binary
+// while remaining spec-backed for zqk-admin and test binaries.
+func AdminCommandGroup(id string) bool {
+	group, _, _ := strings.Cut(id, "_")
+	return group == "healthchk" || group == "utility"
 }

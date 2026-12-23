@@ -13,7 +13,7 @@ import (
 
 // NewSeedDefaultAgentSeatingCmd wires seed-default-agent-seating from the command-spec builder.
 func NewSeedDefaultAgentSeatingCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewSeedDefaultAgentSeatingCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewSystemSeedDefaultAgentSeatingCommandBuilder()
 	cli.RequireSession(cmd, false)
 	cli.RequireStorage(cmd, false)
 	cmd.RunE = runSeedDefaultAgentSeating

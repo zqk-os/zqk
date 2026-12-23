@@ -119,7 +119,7 @@ func newRunCmd() *cobra.Command {
 }
 
 func newStatusCmd() *cobra.Command {
-	// Do not use NewStatusCommandBuilder — that DNA is scheduler status (name collision).
+	// Uses dedicated local CI status command (not scheduler status).
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show Local CI SOURCE_SHA and workdir",

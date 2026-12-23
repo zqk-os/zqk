@@ -5,7 +5,7 @@ package agent_architecture
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_agent_architecturesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_agent_architectures"
+	domain_agentenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_agent"
 )
 
 type AgentType string
@@ -45,14 +45,14 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_agent_architecturesenum.Status
+type Status = domain_agentenum.AgentArchitectureStatus
 
 const (
-	StatusActive         Status = shared_agent_architecturesenum.StatusActive
-	StatusArchived       Status = shared_agent_architecturesenum.StatusArchived
-	StatusConceptual     Status = shared_agent_architecturesenum.StatusConceptual
-	StatusDesign         Status = shared_agent_architecturesenum.StatusDesign
-	StatusError          Status = shared_agent_architecturesenum.StatusError
-	StatusImplementation Status = shared_agent_architecturesenum.StatusImplementation
-	StatusOriginated     Status = shared_agent_architecturesenum.StatusOriginated
+	StatusActive         Status = domain_agentenum.AgentArchitectureStatusActive
+	StatusArchived       Status = domain_agentenum.AgentArchitectureStatusArchived
+	StatusConceptual     Status = domain_agentenum.AgentArchitectureStatusConceptual
+	StatusDesign         Status = domain_agentenum.AgentArchitectureStatusDesign
+	StatusError          Status = domain_agentenum.AgentArchitectureStatusError
+	StatusImplementation Status = domain_agentenum.AgentArchitectureStatusImplementation
+	StatusOriginated     Status = domain_agentenum.AgentArchitectureStatusOriginated
 )

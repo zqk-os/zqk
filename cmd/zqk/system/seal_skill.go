@@ -19,7 +19,8 @@ import (
 
 // NewSealSkillCmd wires seal-skill from the command-spec builder.
 func NewSealSkillCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewSealSkillCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewSystemSealSkillCommandBuilder()
+	cmd.Use = "seal-skill"
 	cmd.RunE = runSealSkill
 	return cmd
 }

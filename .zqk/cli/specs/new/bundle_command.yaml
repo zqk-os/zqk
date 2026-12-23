@@ -1,0 +1,41 @@
+$schema: "../_schemas/command_spec.schema.json"
+
+name: "bundle"
+short: "Write a minimal scenario bundle draft"
+description: |
+  Valid scenario_bundle document; add objects.goals, objects.requirements, etc. as needed.
+  Next: zqk system validate-scenario --file <draft>
+
+args:
+  type: "no_args"
+
+flags:
+  - name: "output"
+    shorthand: "o"
+    type: "string"
+    default: ""
+    description: "Output file path, or '-' for stdout (default: .zqk/drafts/bundle-<timestamp>.yaml)"
+  - name: "name"
+    type: "string"
+    default: "draft-bundle"
+    description: "metadata.name for the bundle"
+  - name: "description"
+    type: "string"
+    default: ""
+    description: "metadata.description (empty uses default help text)"
+
+help:
+  examples:
+    - comment: "Minimal bundle draft"
+      command: "%s new bundle"
+    - comment: "Named bundle metadata"
+      command: '%s new bundle --name my-traceability-bundle --description "Stamp REQ/criteria"'
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true

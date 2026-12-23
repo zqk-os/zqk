@@ -18,7 +18,7 @@ import (
 
 // NewMaterializeAgentChatChannelCmd wires command builder from spec.
 func NewMaterializeAgentChatChannelCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewMaterializeAgentChatChannelCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewSystemMaterializeAgentChatChannelCommandBuilder()
 	cmd.RunE = runMaterializeAgentChatChannel
 	return cmd
 }
