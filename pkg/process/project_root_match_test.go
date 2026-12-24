@@ -11,19 +11,16 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
-func TestCmdLineBelongsToProjectRoot_ExactSiblingAndAncestorIsolation(t *testing.T) {
-	t.Parallel()
+type projectRootMatchCase struct {
+	name           string
+	cmdLine        string
+	requiredSubcmd string
+	projectRoot    string
+	wantMatch      bool
+}
 
-	bin := brand.ExecutableName()
-	envKey := zqkenv.ProjectRoot().Name()
-
-	cases := []struct {
-		name           string
-		cmdLine        string
-		requiredSubcmd string
-		projectRoot    string
-		wantMatch      bool
-	}{
+func exactProjectRootMatchCases(bin, envKey string) []projectRootMatchCase {
+	return []projectRootMatchCase{
 		{
 			name:        "exact binary path under root/bin",
 			cmdLine:     "/tmp/x/proj/bin/" + bin + " scheduler start --foreground",
@@ -60,6 +57,17 @@ func TestCmdLineBelongsToProjectRoot_ExactSiblingAndAncestorIsolation(t *testing
 			projectRoot: "/tmp/x/proj",
 			wantMatch:   true,
 		},
+		{
+			name:        "quoted path with spaces matches exact root",
+			cmdLine:     "/usr/local/bin/" + bin + ` ambient daemon --project-root "/tmp/my workspace/proj"`,
+			projectRoot: "/tmp/my workspace/proj",
+			wantMatch:   true,
+		},
+	}
+}
+
+func isolatedProjectRootRejectCases(bin, envKey string) []projectRootMatchCase {
+	return []projectRootMatchCase{
 		{
 			name:        "sibling prefix binary path must not match",
 			cmdLine:     "/tmp/x/proj-2/bin/" + bin + " scheduler start --foreground",
@@ -122,18 +130,20 @@ func TestCmdLineBelongsToProjectRoot_ExactSiblingAndAncestorIsolation(t *testing
 			wantMatch:   false,
 		},
 		{
-			name:        "quoted path with spaces matches exact root",
-			cmdLine:     "/usr/local/bin/" + bin + ` ambient daemon --project-root "/tmp/my workspace/proj"`,
-			projectRoot: "/tmp/my workspace/proj",
-			wantMatch:   true,
-		},
-		{
 			name:        "quoted sibling path with spaces must not match",
 			cmdLine:     "/usr/local/bin/" + bin + ` ambient daemon --project-root "/tmp/my workspace/proj-2"`,
 			projectRoot: "/tmp/my workspace/proj",
 			wantMatch:   false,
 		},
 	}
+}
+
+func TestCmdLineBelongsToProjectRoot_ExactSiblingAndAncestorIsolation(t *testing.T) {
+	t.Parallel()
+
+	bin := brand.ExecutableName()
+	envKey := zqkenv.ProjectRoot().Name()
+	cases := append(exactProjectRootMatchCases(bin, envKey), isolatedProjectRootRejectCases(bin, envKey)...)
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

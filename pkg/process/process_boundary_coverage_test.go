@@ -46,7 +46,7 @@ func TestProcess_IsParentZqkAndAncestorBoundaries(t *testing.T) {
 
 	// Unset env exercises live ppid lookup path.
 	t.Setenv(zqkenv.IsParentZqk().Key, "")
-	_ = IsParentZqk()
+	t.Logf("IsParentZqk() live lookup = %v", IsParentZqk())
 
 	if got := ParentPID(0); got != 0 {
 		t.Fatalf("expected ParentPID(0)=0, got %d", got)
