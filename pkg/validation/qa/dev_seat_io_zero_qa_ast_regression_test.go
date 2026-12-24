@@ -74,21 +74,6 @@ func collectDevSeatIOProdTargets(t *testing.T, repoRoot string) []string {
 	return targets
 }
 
-func assertZeroBlockingASTFindings(t *testing.T, auditor *ASTAuditor, repoRoot, relPath string) {
-	t.Helper()
-
-	absPath := filepath.Join(repoRoot, filepath.FromSlash(relPath))
-	violations, err := auditor.AuditFile(absPath)
-	if err != nil {
-		t.Fatalf("AuditFile(%s) failed: %v", relPath, err)
-	}
-	for _, v := range violations {
-		if isBlockingASTSeverity(v.Severity) {
-			t.Errorf("unwanted blocking AST finding in %s [%s/%s] %s: %s", relPath, v.Severity, v.Type, v.Pos, v.Message)
-		}
-	}
-}
-
 // TestDevSeatIOZeroQAAST_StaticFloorInvariant recursively audits every non-test .go file
 // across pkg/zqkdev, pkg/seatworker, and pkg/io plus this regression test file itself,
 // asserting zero blocking ASTAuditor findings.
@@ -105,10 +90,7 @@ func TestDevSeatIOZeroQAAST_StaticFloorInvariant(t *testing.T) {
 	auditTargets = append(auditTargets, "pkg/validation/qa/dev_seat_io_zero_qa_ast_regression_test.go")
 	sort.Strings(auditTargets)
 
-	auditor := NewASTAuditor()
-	for _, rel := range auditTargets {
-		assertZeroBlockingASTFindings(t, auditor, repoRoot, rel)
-	}
+	assertZeroBlockingASTFindingsForRelPaths(t, NewASTAuditor(), repoRoot, auditTargets)
 }
 
 // TestDevSeatIOZeroQAAST_OperationalDynamicProof audits all 12 live remediated production
@@ -132,7 +114,7 @@ func TestDevSeatIOZeroQAAST_OperationalDynamicProof(t *testing.T) {
 		if info.Size() == 0 {
 			t.Errorf("unexpected empty production source file: %s", rel)
 		}
-		assertZeroBlockingASTFindings(t, auditor, repoRoot, rel)
+		assertZeroBlockingASTFindingsForFile(t, auditor, absPath, rel)
 	}
 }
 

@@ -24,23 +24,6 @@ func mustValidationRoot(t *testing.T) string {
 	return root
 }
 
-func assertZeroBlockingASTFindings(t *testing.T, auditor *ASTAuditor, validationRoot, absPath string) {
-	t.Helper()
-	relPath, relErr := filepath.Rel(validationRoot, absPath)
-	if relErr != nil {
-		relPath = absPath
-	}
-	violations, auditErr := auditor.AuditFile(absPath)
-	if auditErr != nil {
-		t.Fatalf("AuditFile(%s) failed: %v", relPath, auditErr)
-	}
-	for _, v := range violations {
-		if isBlockingASTSeverity(v.Severity) {
-			t.Errorf("unwanted blocking AST finding in pkg/validation/%s [%s/%s] %s: %s", relPath, v.Severity, v.Type, v.Pos, v.Message)
-		}
-	}
-}
-
 // TestValidationZeroQAAST_StaticFloorInvariant enforces zero blocking ASTAuditor findings
 // across every production .go file recursively under pkg/validation and this regression test file.
 func TestValidationZeroQAAST_StaticFloorInvariant(t *testing.T) {
@@ -61,10 +44,8 @@ func TestValidationZeroQAAST_StaticFloorInvariant(t *testing.T) {
 	auditTargets = append(auditTargets, selfPath)
 	sort.Strings(auditTargets)
 
-	auditor := NewASTAuditor()
-	for _, absPath := range auditTargets {
-		assertZeroBlockingASTFindings(t, auditor, validationRoot, absPath)
-	}
+	repoRoot := filepath.Dir(filepath.Dir(validationRoot))
+	assertZeroBlockingASTFindingsForPaths(t, NewASTAuditor(), repoRoot, auditTargets)
 }
 
 func collectValidationProdGoFiles(t *testing.T, validationRoot string) []string {
@@ -119,7 +100,7 @@ func TestValidationZeroQAAST_OperationalDynamicProof(t *testing.T) {
 
 	auditor := NewASTAuditor()
 	for _, relName := range remediatedFiles {
-		assertZeroBlockingASTFindings(t, auditor, validationRoot, filepath.Join(validationRoot, relName))
+		assertZeroBlockingASTFindingsForFile(t, auditor, filepath.Join(validationRoot, relName), filepath.Join("pkg/validation", relName))
 	}
 }
 

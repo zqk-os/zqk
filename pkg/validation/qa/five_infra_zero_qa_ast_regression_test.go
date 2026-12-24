@@ -65,7 +65,7 @@ func TestFiveInfraZeroQAAST_StaticFloorInvariant(t *testing.T) {
 	auditTargets = append(auditTargets, filepath.Join(repoRoot, "pkg/validation/qa/five_infra_zero_qa_ast_regression_test.go"))
 	sort.Strings(auditTargets)
 
-	assertZeroBlockingASTFindings(t, NewASTAuditor(), repoRoot, auditTargets)
+	assertZeroBlockingASTFindingsForPaths(t, NewASTAuditor(), repoRoot, auditTargets)
 }
 
 // TestFiveInfraZeroQAAST_OperationalDynamicProof audits all 16 live remediated production files
@@ -98,7 +98,7 @@ func TestFiveInfraZeroQAAST_OperationalDynamicProof(t *testing.T) {
 		targets = append(targets, filepath.Join(repoRoot, rel))
 	}
 
-	assertZeroBlockingASTFindings(t, NewASTAuditor(), repoRoot, targets)
+	assertZeroBlockingASTFindingsForPaths(t, NewASTAuditor(), repoRoot, targets)
 }
 
 // TestFiveInfraZeroQAAST_NegativeAdversarialBoundary proves ASTAuditor rules remain fail-closed
@@ -151,25 +151,5 @@ func TestFiveInfraZeroQAAST_NegativeAdversarialBoundary(t *testing.T) {
 			}
 			t.Fatalf("expected blocking %s violation for %s, got %+v", tc.wantType, tc.name, violations)
 		})
-	}
-}
-
-func assertZeroBlockingASTFindings(t *testing.T, auditor *ASTAuditor, repoRoot string, files []string) {
-	t.Helper()
-
-	for _, target := range files {
-		rel, err := filepath.Rel(repoRoot, target)
-		if err != nil {
-			rel = target
-		}
-		violations, err := auditor.AuditFile(target)
-		if err != nil {
-			t.Fatalf("AuditFile(%s) failed: %v", rel, err)
-		}
-		for _, v := range violations {
-			if isBlockingASTSeverity(v.Severity) {
-				t.Errorf("unwanted blocking AST finding in %s [%s/%s] %s: %s", rel, v.Severity, v.Type, v.Pos, v.Message)
-			}
-		}
 	}
 }

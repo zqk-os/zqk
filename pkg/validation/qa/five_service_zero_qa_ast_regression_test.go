@@ -47,7 +47,7 @@ func TestFiveServiceZeroQAAST_StaticFloorInvariant(t *testing.T) {
 	auditTargets = append(auditTargets, "pkg/validation/qa/five_service_zero_qa_ast_regression_test.go")
 	sort.Strings(auditTargets)
 
-	assertZeroBlockingASTFindings(t, repoRoot, auditTargets)
+	assertZeroBlockingASTFindingsForRelPaths(t, NewASTAuditor(), repoRoot, auditTargets)
 }
 
 // TestFiveServiceZeroQAAST_OperationalDynamicProof audits all 16 live remediated
@@ -75,7 +75,7 @@ func TestFiveServiceZeroQAAST_OperationalDynamicProof(t *testing.T) {
 		"pkg/systemservice/cleanup/stale_cas.go",
 	}
 
-	assertZeroBlockingASTFindings(t, repoRoot, remediatedFiles)
+	assertZeroBlockingASTFindingsForRelPaths(t, NewASTAuditor(), repoRoot, remediatedFiles)
 }
 
 // TestFiveServiceZeroQAAST_NegativeAdversarialBoundary proves ASTAuditor rules
@@ -162,23 +162,6 @@ func collectProductionGoFiles(t *testing.T, repoRoot, pkgDir string) []string {
 		t.Fatalf("WalkDir(%s) failed: %v", pkgDir, walkErr)
 	}
 	return files
-}
-
-func assertZeroBlockingASTFindings(t *testing.T, repoRoot string, relPaths []string) {
-	t.Helper()
-	auditor := NewASTAuditor()
-	for _, rel := range relPaths {
-		absPath := filepath.Join(repoRoot, rel)
-		violations, err := auditor.AuditFile(absPath)
-		if err != nil {
-			t.Fatalf("AuditFile(%s) failed: %v", rel, err)
-		}
-		for _, v := range violations {
-			if isBlockingASTSeverity(v.Severity) {
-				t.Errorf("unwanted blocking AST finding in %s [%s/%s] %s: %s", rel, v.Severity, v.Type, v.Pos, v.Message)
-			}
-		}
-	}
 }
 
 func hasBlockingViolationType(violations []Violation, wantType string) bool {
