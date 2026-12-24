@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -138,7 +139,9 @@ func (e *Engine) EvaluateScorecard(ctx context.Context, sc *FileScorecard, autoM
 	}
 
 	if e.inventory != nil {
-		_ = e.inventory.Save()
+		if saveErr := e.inventory.Save(); saveErr != nil {
+			logging.LogSwallowedError(saveErr)
+		}
 	}
 
 	// 3. Compute Diamond Score

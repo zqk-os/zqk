@@ -319,8 +319,7 @@ func evalPredicateDSL(_ context.Context, _ string, obj map[string]any, _ ObjectL
 
 func extractTargetFieldAndValue(obj map[string]any, arg string) (string, any, bool) {
 	field := arg
-	if strings.Contains(arg, ":") {
-		_, f, _ := strings.Cut(arg, ":")
+	if _, f, found := strings.Cut(arg, ":"); found {
 		field = f
 	}
 	field = strings.TrimSpace(field)

@@ -61,7 +61,10 @@ func validateExtraGoTestArgs(args []string) error {
 			continue
 		}
 		stripped := strings.TrimLeft(trimmed, goFlagPrefix)
-		flagName, _, _ := strings.Cut(stripped, goFlagAssignSep)
+		flagName, _, hasAssign := strings.Cut(stripped, goFlagAssignSep)
+		if !hasAssign {
+			flagName = stripped
+		}
 		flagName = strings.ToLower(flagName)
 		if _, blocked := disallowedGoTestFlags[flagName]; blocked {
 			return errfmt.Errorf("disallowed go test flag %q: code-execution and binary-output flags are forbidden", arg)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/zqk-os/zqk/pkg/graph/provider"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -47,7 +48,9 @@ func (e *Engine) MutateSkill(ctx context.Context, skillName string, prompt strin
 		return "", "", fmt.Errorf("failed to get db connection: %w", err)
 	}
 	defer func() {
-		_ = e.dbPool.ReturnConnection(conn)
+		if retErr := e.dbPool.ReturnConnection(conn); retErr != nil {
+			logging.LogSwallowedError(retErr)
+		}
 	}()
 
 	// Fetch parent code

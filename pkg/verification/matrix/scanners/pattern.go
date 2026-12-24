@@ -131,7 +131,9 @@ func (s *PatternScanner) AddRules(rules ...PatternRule) *PatternScanner {
 		return nil
 	}
 	for _, r := range rules {
-		_ = r.Compile()
+		if err := r.Compile(); err != nil {
+			logging.LogSwallowedError(err)
+		}
 		s.rules = append(s.rules, r)
 	}
 	return s
@@ -147,6 +149,82 @@ func (s *PatternScanner) Rules() []PatternRule {
 	return cp
 }
 
+func (s *PatternScanner) failedResult(feedback string, findings []matrix.Finding) matrix.CheckResult {
+	return matrix.CheckResult{
+		CheckID:     s.checkID,
+		Status:      matrix.CheckStatusFailed,
+		Evaluator:   "scanner:" + s.checkID,
+		EvaluatedAt: time.Now().UTC(),
+		Feedback:    feedback,
+		Findings:    findings,
+	}
+}
+
+func isSkippablePatternLine(trimmed string) bool {
+	return trimmed == "" ||
+		strings.HasPrefix(trimmed, "//") ||
+		strings.HasPrefix(trimmed, "#") ||
+		strings.HasPrefix(trimmed, "/*") ||
+		strings.HasPrefix(trimmed, "*") ||
+		strings.HasPrefix(trimmed, "--") ||
+		strings.HasPrefix(trimmed, ";")
+}
+
+func (r PatternRule) appliesToEntry(entry *matrix.FileEntry, line string) bool {
+	if r.Regex == nil {
+		return false
+	}
+	if len(r.TargetClasses) > 0 && !containsFileClass(r.TargetClasses, entry.Class) {
+		return false
+	}
+	if len(r.ExcludeClasses) > 0 && containsFileClass(r.ExcludeClasses, entry.Class) {
+		return false
+	}
+	for _, ign := range r.IgnoreIfContains {
+		if strings.Contains(line, ign) || strings.Contains(entry.Path, ign) {
+			return false
+		}
+	}
+	return true
+}
+
+func containsFileClass(classes []matrix.FileClass, target matrix.FileClass) bool {
+	for _, fc := range classes {
+		if fc == target {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *PatternScanner) matchLine(entry *matrix.FileEntry, line string, lineNum int) []matrix.Finding {
+	var matched []matrix.Finding
+	for _, rule := range s.rules {
+		if !rule.appliesToEntry(entry, line) {
+			continue
+		}
+		if rule.Regex.MatchString(line) {
+			matched = append(matched, matrix.Finding{
+				Line:     lineNum,
+				RuleID:   rule.ID,
+				Message:  rule.Message,
+				Severity: rule.Severity,
+				Category: string(rule.Dimension),
+			})
+		}
+	}
+	return matched
+}
+
+func (s *PatternScanner) summarizeFindings(entryPath string, findings []matrix.Finding) (matrix.CheckStatus, string) {
+	for _, f := range findings {
+		if f.Severity == "error" || f.Severity == "critical" {
+			return matrix.CheckStatusFailed, fmt.Sprintf("Found %d pattern violations in %s.", len(findings), entryPath)
+		}
+	}
+	return matrix.CheckStatusPassed, fmt.Sprintf("All %s pattern checks passed.", s.checkID)
+}
+
 // Run executes all configured pattern rules line-by-line against the target file.
 func (s *PatternScanner) Run(ctx context.Context, repoRoot string, entry *matrix.FileEntry) (matrix.CheckResult, error) {
 	if s == nil {
@@ -157,33 +235,15 @@ func (s *PatternScanner) Run(ctx context.Context, repoRoot string, entry *matrix
 		}, fmt.Errorf("pattern scanner is nil")
 	}
 	if entry == nil {
-		return matrix.CheckResult{
-			CheckID:     s.checkID,
-			Status:      matrix.CheckStatusFailed,
-			Evaluator:   "scanner:" + s.checkID,
-			EvaluatedAt: time.Now().UTC(),
-			Feedback:    "FileEntry is nil",
-		}, fmt.Errorf("file entry is nil")
+		return s.failedResult("FileEntry is nil", nil), fmt.Errorf("file entry is nil")
 	}
 	fullPath, err := safepath.JoinUnderRoot(repoRoot, entry.Path)
 	if err != nil {
-		return matrix.CheckResult{
-			CheckID:     s.checkID,
-			Status:      matrix.CheckStatusFailed,
-			Evaluator:   "scanner:" + s.checkID,
-			EvaluatedAt: time.Now().UTC(),
-			Feedback:    fmt.Sprintf("Invalid file path %q: %v", entry.Path, err),
-		}, err
+		return s.failedResult(fmt.Sprintf("Invalid file path %q: %v", entry.Path, err), nil), err
 	}
 	file, err := fileutil.OpenRead(fullPath)
 	if err != nil {
-		return matrix.CheckResult{
-			CheckID:     s.checkID,
-			Status:      matrix.CheckStatusFailed,
-			Evaluator:   "scanner:" + s.checkID,
-			EvaluatedAt: time.Now().UTC(),
-			Feedback:    fmt.Sprintf("Failed to open file: %v", err),
-		}, err
+		return s.failedResult(fmt.Sprintf("Failed to open file: %v", err), nil), err
 	}
 	defer func() {
 		if closeErr := file.Close(); closeErr != nil {
@@ -198,106 +258,23 @@ func (s *PatternScanner) Run(ctx context.Context, repoRoot string, entry *matrix
 
 	for scanner.Scan() {
 		if ctx != nil {
-			if err := ctx.Err(); err != nil {
-				return matrix.CheckResult{
-					CheckID:     s.checkID,
-					Status:      matrix.CheckStatusFailed,
-					Evaluator:   "scanner:" + s.checkID,
-					EvaluatedAt: time.Now().UTC(),
-					Feedback:    fmt.Sprintf("Scan canceled: %v", err),
-				}, err
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return s.failedResult(fmt.Sprintf("Scan canceled: %v", ctxErr), nil), ctxErr
 			}
 		}
 		lineNum++
 		line := scanner.Text()
-		trimmed := strings.TrimSpace(line)
-
-		// Skip comments and blank lines across all common languages
-		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "#") ||
-			strings.HasPrefix(trimmed, "/*") || strings.HasPrefix(trimmed, "*") ||
-			strings.HasPrefix(trimmed, "--") || strings.HasPrefix(trimmed, ";") ||
-			trimmed == "" {
+		if isSkippablePatternLine(strings.TrimSpace(line)) {
 			continue
 		}
-
-		for _, rule := range s.rules {
-			// Check target classes filter
-			if len(rule.TargetClasses) > 0 {
-				matchedClass := false
-				for _, tc := range rule.TargetClasses {
-					if tc == entry.Class {
-						matchedClass = true
-						break
-					}
-				}
-				if !matchedClass {
-					continue
-				}
-			}
-
-			// Check exclude classes filter
-			if len(rule.ExcludeClasses) > 0 {
-				excluded := false
-				for _, ec := range rule.ExcludeClasses {
-					if ec == entry.Class {
-						excluded = true
-						break
-					}
-				}
-				if excluded {
-					continue
-				}
-			}
-
-			if rule.Regex == nil {
-				continue
-			}
-
-			// Check if line contains any ignored phrases
-			ignored := false
-			for _, ign := range rule.IgnoreIfContains {
-				if strings.Contains(line, ign) || strings.Contains(entry.Path, ign) {
-					ignored = true
-					break
-				}
-			}
-			if ignored {
-				continue
-			}
-
-			if rule.Regex.MatchString(line) {
-				findings = append(findings, matrix.Finding{
-					Line:     lineNum,
-					RuleID:   rule.ID,
-					Message:  rule.Message,
-					Severity: rule.Severity,
-					Category: string(rule.Dimension),
-				})
-			}
-		}
+		findings = append(findings, s.matchLine(entry, line, lineNum)...)
 	}
 
 	if err := scanner.Err(); err != nil {
-		return matrix.CheckResult{
-			CheckID:     s.checkID,
-			Status:      matrix.CheckStatusFailed,
-			Evaluator:   "scanner:" + s.checkID,
-			EvaluatedAt: time.Now().UTC(),
-			Feedback:    fmt.Sprintf("Failed to scan file %s: %v", entry.Path, err),
-			Findings:    findings,
-		}, err
+		return s.failedResult(fmt.Sprintf("Failed to scan file %s: %v", entry.Path, err), findings), err
 	}
 
-	status := matrix.CheckStatusPassed
-	feedback := fmt.Sprintf("All %s pattern checks passed.", s.checkID)
-	for _, f := range findings {
-		if f.Severity == "error" || f.Severity == "critical" {
-			status = matrix.CheckStatusFailed
-			feedback = fmt.Sprintf("Found %d pattern violations in %s.", len(findings), entry.Path)
-			break
-		}
-	}
-
+	status, feedback := s.summarizeFindings(entry.Path, findings)
 	return matrix.CheckResult{
 		CheckID:     s.checkID,
 		Status:      status,

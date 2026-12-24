@@ -79,7 +79,7 @@ func (l *AutoFixRuleLoader) GetRules(projectRoot string, storageProvider storage
 	}
 
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	cfg := l.config
 	if cfg == nil {
 		cfg = &storage.OperationConfig{Timeout: 10 * time.Second}
