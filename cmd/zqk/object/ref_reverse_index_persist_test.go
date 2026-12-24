@@ -136,6 +136,7 @@ func TestRefRemove_DirectAndInvertedClearPersistedReverseReferenceIndex(t *testi
 	defer cleanup()
 
 	seedGroomingPlanFixture(t, provider, secCtx, "PRI-REV-RM-001", "Remove Persist Plan")
+	seedBaselineReverseRefCache(t, tempDir)
 
 	bli1 := plannedBLI("BLI-REV-RM-001", "Remove Direct BLI", map[string]any{
 		objects.FieldKeyPriorityPlanRef: "PRI-REV-RM-001",

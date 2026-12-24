@@ -168,7 +168,15 @@ func TestFlushPendingReverseReferenceIndexPersistForProject_NegativeAndRaceBound
 		t.Fatalf("read-only flush unexpectedly created %s", cachePath)
 	}
 
-	// 2. Timer-fired race boundary: mutation sequence advanced while timer pointer cleared.
+	// 2. Timer-fired race boundary: ready index with mutation sequence advanced while timer pointer cleared.
+	seedDiskReverseRefSnapshot(t, tmpDir, [][2]string{
+		{"BLI-BASE-RACE", "PRI-BASE-RACE"},
+	})
+	BindReverseReferenceIndexProjectRoot(tmpDir)
+	ensureReverseReferenceIndexLoadedForIndex(GetGlobalReverseReferenceIndex(), tmpDir)
+	if !GetGlobalReverseReferenceIndex().IsReady() {
+		t.Fatal("expected seeded reverse-reference index to be ready")
+	}
 	GetGlobalReverseReferenceIndex().AddReference("BLI-RACE-001", "PRI-RACE-001")
 	scheduleReverseReferenceIndexPersist(tmpDir)
 	if old := revRefPersistTimer.Swap(nil); old != nil {

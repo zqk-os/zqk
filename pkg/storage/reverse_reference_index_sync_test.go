@@ -2,6 +2,7 @@ package storage
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -9,21 +10,104 @@ import (
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+const (
+	testRestartPlanID  = "PRI-test-plan-001"
+	testRestartChildID = "BLI-test-child-001"
+)
+
 func resetReverseReferenceIndexSyncForTest(t *testing.T) {
 	t.Helper()
 	if old := revRefPersistTimer.Swap(nil); old != nil {
-		_ = old.Stop()
+		old.Stop()
 	}
 	revRefBoundRoot.Store(emptyValue)
 	GetGlobalReverseReferenceIndex().Clear()
 }
 
-// TestReverseReferenceIndex_CUDPersistsAcrossProcessRestart proves the bugfix:
-// CUD must SaveCache so a fresh process LoadCache sees dependents (membership / promote).
-func TestReverseReferenceIndex_CriteriaRefsUpdateAddsDependent(t *testing.T) {
+func resetReverseRefSyncWithCleanup(t *testing.T) {
+	t.Helper()
 	resetReverseReferenceIndexSyncForTest(t)
 	t.Cleanup(func() { resetReverseReferenceIndexSyncForTest(t) })
-	BindReverseReferenceIndexProjectRoot(t.TempDir())
+}
+
+func setupReverseRefSyncTestDir(t *testing.T) string {
+	t.Helper()
+	resetReverseRefSyncWithCleanup(t)
+	return t.TempDir()
+}
+
+func setupUnreadableReverseRefSyncTest(t *testing.T) string {
+	t.Helper()
+	resetReverseRefSyncWithCleanup(t)
+	return reverseReferenceIndexUnreadableCacheRoot(t)
+}
+
+func clearReverseRefIndexForRoot(root string) {
+	GetGlobalReverseReferenceIndex().Clear()
+	EvictReverseReferenceIndexForProject(root)
+	revRefBoundRoot.Store(emptyValue)
+}
+
+func seedReadyReverseReferenceCacheForTest(t *testing.T, root string) {
+	t.Helper()
+	baseline := NewReverseReferenceIndexForProject(root)
+	baseline.AddReference("BLI-seed-baseline", "PRI-seed-baseline")
+	if err := baseline.SaveCache(root); err != nil {
+		t.Fatalf("seed baseline reverse-ref cache: %v", err)
+	}
+	clearReverseRefIndexForRoot(root)
+}
+
+func setupSeededReverseRefSyncTestDir(t *testing.T) string {
+	t.Helper()
+	tmpDir := setupReverseRefSyncTestDir(t)
+	t.Cleanup(func() {
+		StopReverseReferenceIndexPersistForTest(tmpDir)
+		EvictReverseReferenceIndexForProject(tmpDir)
+	})
+	seedReadyReverseReferenceCacheForTest(t, tmpDir)
+	BindReverseReferenceIndexProjectRoot(tmpDir)
+	return tmpDir
+}
+
+func reloadReverseRefIndexForTest(root string) {
+	clearReverseRefIndexForRoot(root)
+	BindReverseReferenceIndexProjectRoot(root)
+}
+
+func setupSeededPlanChildRef(t *testing.T, planID, childID string) string {
+	t.Helper()
+	tmpDir := setupSeededReverseRefSyncTestDir(t)
+	updateReverseReferenceIndexOnCreate(childID, map[string]any{
+		objects.FieldKeyID:              childID,
+		objects.FieldKeyKind:            objects.KindBacklogItem,
+		objects.FieldKeyPriorityPlanRef: planID,
+		objects.FieldKeySchemaVersion:   objects.DefaultSchemaVersion,
+	})
+	FlushReverseReferenceIndexPersist()
+	return tmpDir
+}
+
+func assertSeededBaselinePreserved(t *testing.T, contextLabel string) {
+	t.Helper()
+	baseDeps := GetGlobalReverseReferenceIndex().GetDependents("PRI-seed-baseline")
+	if len(baseDeps) != 1 || baseDeps[0] != "BLI-seed-baseline" {
+		t.Fatalf("baseline edge lost after %s: got %v, want [BLI-seed-baseline]", contextLabel, baseDeps)
+	}
+}
+
+func evalSymlinksForTest(t *testing.T, dir string) string {
+	t.Helper()
+	evalDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatalf("eval symlinks: %v", err)
+	}
+	return evalDir
+}
+
+// TestReverseReferenceIndex_CriteriaRefsUpdateAddsDependent verifies in-memory criteria_refs updates.
+func TestReverseReferenceIndex_CriteriaRefsUpdateAddsDependent(t *testing.T) {
+	BindReverseReferenceIndexProjectRoot(setupReverseRefSyncTestDir(t))
 
 	bli := "BLI-rev-001"
 	crit := "CRIT-rev-001"
@@ -53,27 +137,18 @@ func TestReverseReferenceIndex_CriteriaRefsUpdateAddsDependent(t *testing.T) {
 	}
 }
 
-func TestReverseReferenceIndex_CUDPersistsAcrossProcessRestart(t *testing.T) {
-	resetReverseReferenceIndexSyncForTest(t)
-	t.Cleanup(func() { resetReverseReferenceIndexSyncForTest(t) })
-
-	tmpDir := t.TempDir()
-	cacheDir := filepath.Join(tmpDir, paths.ProjectDataDir, paths.CacheDir)
-	if err := fileutil.EnsureDir(cacheDir); err != nil {
-		t.Fatalf("mkdir cache: %v", err)
+func assertReloadedPlanDependentState(t *testing.T, root, planID, childID string, wantPresent bool, contextLabel string) {
+	t.Helper()
+	reloadReverseRefIndexForTest(root)
+	deps := GetGlobalReverseReferenceIndex().GetDependents(planID)
+	if slices.Contains(deps, childID) != wantPresent {
+		t.Fatalf("GetDependents(%s) after %s = %v, want %s present=%v", planID, contextLabel, deps, childID, wantPresent)
 	}
+	assertSeededBaselinePreserved(t, contextLabel)
+}
 
-	BindReverseReferenceIndexProjectRoot(tmpDir)
-
-	planID := "PRI-test-plan-001"
-	childID := "BLI-test-child-001"
-	updateReverseReferenceIndexOnCreate(childID, map[string]any{
-		objects.FieldKeyID:              childID,
-		objects.FieldKeyKind:            objects.KindBacklogItem,
-		objects.FieldKeyPriorityPlanRef: planID,
-		objects.FieldKeySchemaVersion:   objects.DefaultSchemaVersion,
-	})
-	FlushReverseReferenceIndexPersist()
+func TestReverseReferenceIndex_CUDPersistsAcrossProcessRestart(t *testing.T) {
+	tmpDir := setupSeededPlanChildRef(t, testRestartPlanID, testRestartChildID)
 
 	cachePath := GetGlobalReverseReferenceIndex().GetCacheFilePath(tmpDir)
 	if _, err := fileutil.Stat(cachePath); err != nil {
@@ -81,58 +156,17 @@ func TestReverseReferenceIndex_CUDPersistsAcrossProcessRestart(t *testing.T) {
 	}
 
 	// Simulate a new CLI process: memory cleared, then load from disk.
-	GetGlobalReverseReferenceIndex().Clear()
-	revRefBoundRoot.Store(emptyValue)
-	BindReverseReferenceIndexProjectRoot(tmpDir)
-
-	deps := GetGlobalReverseReferenceIndex().GetDependents(planID)
-	found := false
-	for _, id := range deps {
-		if id == childID {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("GetDependents(%s) after reload = %v, want %s (stale disk = membership miss)", planID, deps, childID)
-	}
+	assertReloadedPlanDependentState(t, tmpDir, testRestartPlanID, testRestartChildID, true, "CUD reload")
 }
 
 func TestReverseReferenceIndex_DeletePersistsAcrossProcessRestart(t *testing.T) {
-	resetReverseReferenceIndexSyncForTest(t)
-	t.Cleanup(func() { resetReverseReferenceIndexSyncForTest(t) })
+	tmpDir := setupSeededPlanChildRef(t, testRestartPlanID, testRestartChildID)
 
-	tmpDir := t.TempDir()
-	cacheDir := filepath.Join(tmpDir, paths.ProjectDataDir, paths.CacheDir)
-	if err := fileutil.EnsureDir(cacheDir); err != nil {
-		t.Fatalf("mkdir cache: %v", err)
-	}
-
-	planID := "PRI-test-plan-001"
-	childID := "BLI-test-child-001"
-	BindReverseReferenceIndexProjectRoot(tmpDir)
-	updateReverseReferenceIndexOnCreate(childID, map[string]any{
-		objects.FieldKeyID:              childID,
-		objects.FieldKeyKind:            objects.KindBacklogItem,
-		objects.FieldKeyPriorityPlanRef: planID,
-		objects.FieldKeySchemaVersion:   objects.DefaultSchemaVersion,
-	})
+	reloadReverseRefIndexForTest(tmpDir)
+	updateReverseReferenceIndexOnDelete(testRestartChildID)
 	FlushReverseReferenceIndexPersist()
 
-	GetGlobalReverseReferenceIndex().Clear()
-	revRefBoundRoot.Store(emptyValue)
-	BindReverseReferenceIndexProjectRoot(tmpDir)
-	updateReverseReferenceIndexOnDelete(childID)
-	FlushReverseReferenceIndexPersist()
-
-	GetGlobalReverseReferenceIndex().Clear()
-	revRefBoundRoot.Store(emptyValue)
-	BindReverseReferenceIndexProjectRoot(tmpDir)
-	for _, id := range GetGlobalReverseReferenceIndex().GetDependents(planID) {
-		if id == childID {
-			t.Fatalf("deleted %s still listed as a dependent of %s", childID, planID)
-		}
-	}
+	assertReloadedPlanDependentState(t, tmpDir, testRestartPlanID, testRestartChildID, false, "delete reload")
 }
 
 func reverseReferenceIndexUnreadableCacheRoot(t *testing.T) string {
@@ -151,10 +185,7 @@ func reverseReferenceIndexUnreadableCacheRoot(t *testing.T) string {
 }
 
 func TestEnsureReverseReferenceIndexLoaded_LoadErrorLeavesNotReady(t *testing.T) {
-	resetReverseReferenceIndexSyncForTest(t)
-	t.Cleanup(func() { resetReverseReferenceIndexSyncForTest(t) })
-
-	tmpDir := reverseReferenceIndexUnreadableCacheRoot(t)
+	tmpDir := setupUnreadableReverseRefSyncTest(t)
 	BindReverseReferenceIndexProjectRoot(tmpDir)
 	if GetGlobalReverseReferenceIndex().IsReady() {
 		t.Fatal("LoadCache I/O error must leave reverse-ref index not ready (fail-closed)")
@@ -162,10 +193,7 @@ func TestEnsureReverseReferenceIndexLoaded_LoadErrorLeavesNotReady(t *testing.T)
 }
 
 func TestFindDependents_LoadCacheErrorFailsClosed(t *testing.T) {
-	resetReverseReferenceIndexSyncForTest(t)
-	t.Cleanup(func() { resetReverseReferenceIndexSyncForTest(t) })
-
-	tmpDir := reverseReferenceIndexUnreadableCacheRoot(t)
+	tmpDir := setupUnreadableReverseRefSyncTest(t)
 	f := &FileObjectStorage{projectRoot: tmpDir}
 	deps, err := f.findDependents(t.Context(), "BLI-revindex-failclosed", objects.KindBacklogItem)
 	if err == nil {
@@ -179,10 +207,7 @@ func TestFindDependents_LoadCacheErrorFailsClosed(t *testing.T) {
 // TestEnsureReverseReferenceIndexLoaded_MissingCacheLeavesNotReady verifies that when no cache
 // file exists on disk, the index remains not ready rather than failing open as ready-empty (BLI-CEF-R16-REVINDEX-FAILOPEN-001).
 func TestEnsureReverseReferenceIndexLoaded_MissingCacheLeavesNotReady(t *testing.T) {
-	resetReverseReferenceIndexSyncForTest(t)
-	t.Cleanup(func() { resetReverseReferenceIndexSyncForTest(t) })
-
-	tmpDir := t.TempDir()
+	tmpDir := setupReverseRefSyncTestDir(t)
 	BindReverseReferenceIndexProjectRoot(tmpDir)
 	if GetGlobalReverseReferenceIndex().IsReady() {
 		t.Fatal("Missing cache must leave reverse-ref index not ready (must not fail-open as ready-empty)")
@@ -191,10 +216,7 @@ func TestEnsureReverseReferenceIndexLoaded_MissingCacheLeavesNotReady(t *testing
 
 func TestIsProjectRootEquivalent_Symlinks(t *testing.T) {
 	tmpDir := t.TempDir()
-	evalDir, err := filepath.EvalSymlinks(tmpDir)
-	if err != nil {
-		t.Fatalf("eval symlinks: %v", err)
-	}
+	evalDir := evalSymlinksForTest(t, tmpDir)
 
 	if !isProjectRootEquivalent(tmpDir, evalDir) {
 		t.Fatalf("expected %q and %q to be equivalent", tmpDir, evalDir)
@@ -208,14 +230,8 @@ func TestIsProjectRootEquivalent_Symlinks(t *testing.T) {
 }
 
 func TestStopReverseReferenceIndexPersistForTest_SymlinkEquivalence(t *testing.T) {
-	resetReverseReferenceIndexSyncForTest(t)
-	t.Cleanup(func() { resetReverseReferenceIndexSyncForTest(t) })
-
-	tmpDir := t.TempDir()
-	evalDir, err := filepath.EvalSymlinks(tmpDir)
-	if err != nil {
-		t.Fatalf("eval symlinks: %v", err)
-	}
+	tmpDir := setupReverseRefSyncTestDir(t)
+	evalDir := evalSymlinksForTest(t, tmpDir)
 
 	BindReverseReferenceIndexProjectRoot(evalDir)
 	StopReverseReferenceIndexPersistForTest(tmpDir)
@@ -232,13 +248,11 @@ func TestStopReverseReferenceIndexPersistForTest_SymlinkEquivalence(t *testing.T
 }
 
 func TestFlushPendingCachePersists_NoOpWhenNoTimerAndFlushesPending(t *testing.T) {
-	resetReverseReferenceIndexSyncForTest(t)
+	tmpDir := setupReverseRefSyncTestDir(t)
 	t.Cleanup(func() {
-		resetReverseReferenceIndexSyncForTest(t)
 		StopHighVolumeEventCachePersistForTest("")
 	})
 
-	tmpDir := t.TempDir()
 	BindReverseReferenceIndexProjectRoot(tmpDir)
 
 	// No timer armed: FlushPending* must be a no-op and must not write cache files.

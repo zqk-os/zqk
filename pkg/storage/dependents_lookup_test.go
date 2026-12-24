@@ -12,12 +12,14 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+type mockListStorageContext = *pkgctx.StorageContext
+
 type mockStorageForDependents struct {
 	ObjectStorageProvider
 	listFn func(ctx context.Context, filter ListFilter) (*QueryResult, error)
 }
 
-func (m *mockStorageForDependents) List(ctx context.Context, secCtx *pkgctx.SecurityContext, stCtx *pkgctx.StorageContext, filter ListFilter) (*QueryResult, error) {
+func (m *mockStorageForDependents) List(ctx context.Context, secCtx *pkgctx.SecurityContext, stCtx mockListStorageContext, filter ListFilter) (*QueryResult, error) {
 	if m.listFn != nil {
 		return m.listFn(ctx, filter)
 	}
@@ -74,7 +76,9 @@ func TestDependentsForID_WrappedStorageUnwrap(t *testing.T) {
 	// Clear bound root before test
 	revRefBoundRoot.Store("")
 
-	_ = DependentsForID(context.Background(), hybrid, "PRI-TEST-999")
+	if deps := DependentsForID(context.Background(), hybrid, "PRI-TEST-999"); len(deps) != 0 {
+		t.Errorf("expected no dependents for missing plan, got %v", deps)
+	}
 
 	bound := reverseReferenceBoundProjectRoot()
 	if bound != tempDir {
@@ -118,30 +122,32 @@ func makeShockwaveDraftTestCase(id, critID string) map[string]any {
 	}
 }
 
-// TestDependentsForID_FindsDraftPlaneTestCaseBeforeIndexPersisted reproduces the CI race
-// where a fast test/process creates a draft-plane test_case and immediately queries
-// DependentsForID before the 250ms reverse-reference persist debounce fires.
-func TestDependentsForID_FindsDraftPlaneTestCaseBeforeIndexPersisted(t *testing.T) {
-	resetReverseReferenceIndexSyncForTest(t)
-	t.Cleanup(func() { resetReverseReferenceIndexSyncForTest(t) })
-
-	tempDir := t.TempDir()
-	fs := newDependentsTestStorage(t, tempDir)
-	ctx := context.Background()
-	secCtx := pkgctx.NewSystemSecurityContext()
-
-	const critID = "CRIT-FAST-001"
-	const tcID = "TST-FAST-001"
+func seedDraftPlaneCriteriaAndTestCase(t *testing.T, fs *FileObjectStorage, ctx context.Context, secCtx *pkgctx.SecurityContext, critID, tcID string) {
+	t.Helper()
 	if err := fs.Create(ctx, secCtx, makeShockwaveTestCriteria(critID)); err != nil {
 		t.Fatalf("Create criteria: %v", err)
 	}
 	if err := fs.Create(ctx, secCtx, makeShockwaveDraftTestCase(tcID, critID)); err != nil {
 		t.Fatalf("Create draft test_case: %v", err)
 	}
+}
+
+// TestDependentsForID_FindsDraftPlaneTestCaseBeforeIndexPersisted reproduces the CI race
+// where a fast test/process creates a draft-plane test_case and immediately queries
+// DependentsForID before the 250ms reverse-reference persist debounce fires.
+func TestDependentsForID_FindsDraftPlaneTestCaseBeforeIndexPersisted(t *testing.T) {
+	tempDir := setupReverseRefSyncTestDir(t)
+	fs := newDependentsTestStorage(t, tempDir)
+	ctx := context.Background()
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	const critID = "CRIT-FAST-001"
+	const tcID = "TST-FAST-001"
+	seedDraftPlaneCriteriaAndTestCase(t, fs, ctx, secCtx, critID, tcID)
 
 	// Simulate fast execution where the 250ms debounce timer has not fired yet and index is not ready.
 	if old := revRefPersistTimer.Swap(nil); old != nil {
-		_ = old.Stop()
+		old.Stop()
 	}
 
 	deps := DependentsForID(ctx, fs, critID)
@@ -154,10 +160,7 @@ func TestDependentsForID_FindsDraftPlaneTestCaseBeforeIndexPersisted(t *testing.
 // that a fresh storage instance (new process) finds draft-plane dependents even when
 // .zqk/cache/reverse-reference-index.json is absent.
 func TestDependentsForID_FindsDraftPlaneTestCaseAcrossFreshStorageWithoutCache(t *testing.T) {
-	resetReverseReferenceIndexSyncForTest(t)
-	t.Cleanup(func() { resetReverseReferenceIndexSyncForTest(t) })
-
-	tempDir := t.TempDir()
+	tempDir := setupReverseRefSyncTestDir(t)
 	fs1, err := NewFileObjectStorageForTest(tempDir)
 	if err != nil {
 		t.Fatalf("NewFileObjectStorageForTest(1): %v", err)
@@ -167,12 +170,7 @@ func TestDependentsForID_FindsDraftPlaneTestCaseAcrossFreshStorageWithoutCache(t
 
 	const critID = "CRIT-NOCACHE-001"
 	const tcID = "TST-NOCACHE-001"
-	if err := fs1.Create(ctx, secCtx, makeShockwaveTestCriteria(critID)); err != nil {
-		t.Fatalf("Create criteria: %v", err)
-	}
-	if err := fs1.Create(ctx, secCtx, makeShockwaveDraftTestCase(tcID, critID)); err != nil {
-		t.Fatalf("Create draft test_case: %v", err)
-	}
+	seedDraftPlaneCriteriaAndTestCase(t, fs1, ctx, secCtx, critID, tcID)
 	if err := fs1.Close(); err != nil {
 		t.Fatalf("Close fs1: %v", err)
 	}
@@ -180,7 +178,9 @@ func TestDependentsForID_FindsDraftPlaneTestCaseAcrossFreshStorageWithoutCache(t
 	// Simulate a brand-new process with no reverse-reference cache on disk.
 	resetReverseReferenceIndexSyncForTest(t)
 	cachePath := filepath.Join(tempDir, paths.ProjectDataDir, paths.CacheDir, reverseReferenceIndexFile)
-	_ = fileutil.Remove(cachePath)
+	if err := fileutil.Remove(cachePath); err != nil && !fileutil.IsNotExist(err) {
+		t.Fatalf("remove cache: %v", err)
+	}
 
 	fs2 := newDependentsTestStorage(t, tempDir)
 
@@ -208,10 +208,15 @@ func TestDependentsForID_ProjectRootIsolationPreventsCrossRootPollution(t *testi
 	if err := fsA.Create(ctx, secCtx, makeShockwaveDraftTestCase("TST-ISO-A", "CRIT-ISO-A")); err != nil {
 		t.Fatalf("Create TST-ISO-A: %v", err)
 	}
-	FlushReverseReferenceIndexPersist()
+	if err := GetReverseReferenceIndexForProject(rootA).SaveCache(rootA); err != nil {
+		t.Fatalf("SaveCache(rootA): %v", err)
+	}
 	// Ensure global index is marked ready from rootA's cache.
 	GetGlobalReverseReferenceIndex().Clear()
 	ensureReverseReferenceIndexLoaded(rootA)
+	if !GetGlobalReverseReferenceIndex().IsReady() {
+		t.Fatal("expected global reverse-reference index to be ready from rootA cache")
+	}
 
 	fsB := newDependentsTestStorage(t, rootB)
 	if err := fsB.Create(ctx, secCtx, makeShockwaveTestCriteria("CRIT-ISO-B")); err != nil {
