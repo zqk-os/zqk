@@ -74,13 +74,16 @@ func ReadCredentialToken(path string) string {
 	if path == "" {
 		return ""
 	}
-	token, _ := credTokens.Load(path, stampmemo.Of(path), func() (string, error) {
+	token, err := credTokens.Load(path, stampmemo.Of(path), func() (string, error) {
 		data, err := fileutil.ReadFile(path)
 		if err != nil {
-			logging.LogSwallowedError(err)
-			return "", nil
+			return "", err
 		}
 		return strings.TrimSpace(string(data)), nil
 	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return ""
+	}
 	return token
 }

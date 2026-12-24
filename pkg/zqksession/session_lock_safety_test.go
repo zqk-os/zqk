@@ -32,27 +32,37 @@ func TestSessionFileUnderLock_TimeoutReturnsFalseAndDoesNotPoisonCache(t *testin
 	if err != nil {
 		t.Fatalf("NewFileLock failed: %v", err)
 	}
-	defer func() { _ = holder.Close() }()
+	locked := false
+	defer func() {
+		if locked {
+			if unlockErr := holder.Unlock(); unlockErr != nil {
+				t.Errorf("holder.Unlock cleanup failed: %v", unlockErr)
+			}
+		}
+		if closeErr := holder.Close(); closeErr != nil {
+			t.Errorf("holder.Close failed: %v", closeErr)
+		}
+	}()
 
 	if err := holder.Lock(); err != nil {
 		t.Fatalf("holder.Lock failed: %v", err)
 	}
+	locked = true
 
 	// Write must fail closed (return false) on lock timeout instead of falsely succeeding.
 	if ok := writeSessionFileUnderLock(root, "ZQK-OVERWRITE-002"); ok {
-		_ = holder.Unlock()
 		t.Fatalf("expected writeSessionFileUnderLock to return false on lock timeout")
 	}
 
 	// Read on lock timeout must return empty without poisoning persistedIDs cache.
 	if got := readSessionFileUnderLock(root); got != EmptyValue {
-		_ = holder.Unlock()
 		t.Fatalf("expected empty read on lock timeout, got %q", got)
 	}
 
 	if err := holder.Unlock(); err != nil {
 		t.Fatalf("holder.Unlock failed: %v", err)
 	}
+	locked = false
 
 	// Once unlocked, reading must recover the original persisted ID (not a cached empty string).
 	if got := readSessionFileUnderLock(root); got != "ZQK-ORIGINAL-001" {
