@@ -57,8 +57,10 @@ func TestManager_DefensiveClonePreventsMutationAndDataRace(t *testing.T) {
 				if err == nil && c.Properties != nil {
 					c.Properties["scratch"] = Property{Name: "scratch", Required: true}
 				}
-				_ = mgr.ValidateInstance("goal", map[string]any{"id": "G-1"})
-				_ = mgr.Register(Ontology{
+				if valErr := mgr.ValidateInstance("goal", map[string]any{"id": "G-1"}); valErr != nil {
+					t.Errorf("concurrent ValidateInstance failed: %v", valErr)
+				}
+				if regErr := mgr.Register(Ontology{
 					ID: "ont-1",
 					Classes: map[string]Class{
 						"goal": {
@@ -68,7 +70,9 @@ func TestManager_DefensiveClonePreventsMutationAndDataRace(t *testing.T) {
 							},
 						},
 					},
-				})
+				}); regErr != nil {
+					t.Errorf("concurrent Register failed: %v", regErr)
+				}
 			}
 		})
 	}

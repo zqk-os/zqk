@@ -56,8 +56,11 @@ func (a *FitnessAssessor) Compare(ctx context.Context, componentID string, shado
 		return fitness, nil
 	}
 
-	if err := a.store.Update(ctx, nil, report[objects.FieldKeyID].(string), report); err != nil {
-		_ = a.store.Create(ctx, nil, report)
+	reportID := objects.GetString(report, objects.FieldKeyID)
+	if err := a.store.Update(ctx, nil, reportID, report); err != nil {
+		if createErr := a.store.Create(ctx, nil, report); createErr != nil {
+			return fitness, fmt.Errorf("failed to persist maturation report %s: %w", reportID, createErr)
+		}
 	}
 
 	return fitness, nil

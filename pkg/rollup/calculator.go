@@ -33,11 +33,12 @@ func Calculate(children []map[string]any) RollupSummary {
 		status = strings.TrimSpace(status)
 
 		// Check completion / work_done
-		if isStatusComplete(checker, kind, status) {
+		switch {
+		case isStatusComplete(checker, kind, status):
 			summary.CompletedCount++
-		} else if isStatusInProgress(checker, kind, status) {
+		case isStatusInProgress(checker, kind, status):
 			summary.InProgressCount++
-		} else if isStatusHalted(checker, kind, status) {
+		case isStatusHalted(checker, kind, status):
 			summary.HaltedCount++
 		}
 

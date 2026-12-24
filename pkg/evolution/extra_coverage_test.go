@@ -66,7 +66,7 @@ func (s *scoreStore) Update(_ context.Context, _ *storage.SecurityContext, id st
 
 func TestFitnessAssessor_CompareCapsAndMoreShadow(t *testing.T) {
 	t.Parallel()
-	a := NewFitnessAssessor(storage.NewNoopObjectStorage())
+	a := NewFitnessAssessor(storage.NoopObjectStorage{})
 	ctx := context.Background()
 	score, err := a.Compare(ctx, "c1", nil, nil)
 	if err != nil || score != 0.5 {

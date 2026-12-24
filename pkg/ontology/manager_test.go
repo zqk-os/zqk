@@ -1,22 +1,21 @@
-package ontology_test
+package ontology
 
 import (
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/objects"
-	"github.com/zqk-os/zqk/pkg/ontology"
 )
 
 func TestOntologyManager_RegisterAndValidate(t *testing.T) {
-	mgr := ontology.NewManager()
+	mgr := NewManager()
 
-	o := ontology.Ontology{
+	o := Ontology{
 		ID:      "core-1.0",
 		Version: "1.0",
-		Classes: map[string]ontology.Class{
+		Classes: map[string]Class{
 			"Person": {
 				Name: "Person",
-				Properties: map[string]ontology.Property{
+				Properties: map[string]Property{
 					objects.FieldKeyName: {Name: "name", Type: "string", Required: true},
 					"age":                {Name: "age", Type: "int", Required: false},
 				},
@@ -36,7 +35,7 @@ func TestOntologyManager_RegisterAndValidate(t *testing.T) {
 
 	// Invalid instance (missing required 'name')
 	invalidInstance := map[string]any{"age": 30}
-	if err := mgr.ValidateInstance("Person", invalidInstance); err != ontology.ErrInvalidInstance {
+	if err := mgr.ValidateInstance("Person", invalidInstance); err != ErrInvalidInstance {
 		t.Errorf("Expected ErrInvalidInstance, got: %v", err)
 	}
 }
