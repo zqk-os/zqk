@@ -41,14 +41,16 @@ func (vc VectorClock) Compare(other VectorClock) int {
 		}
 	}
 
-	if isLess && isGreater {
+	switch {
+	case isLess && isGreater:
 		return 2 // Concurrent
-	} else if isLess {
+	case isLess:
 		return -1 // vc < other
-	} else if isGreater {
+	case isGreater:
 		return 1 // vc > other
+	default:
+		return 0 // Equal
 	}
-	return 0 // Equal
 }
 
 // Merge merges two vector clocks by taking the maximum timestamp for each node.

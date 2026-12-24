@@ -30,10 +30,17 @@ func TestExtractPackagePathFromRunWrapperCommand(t *testing.T) {
 	}
 }
 
-func TestPackageConcurrencyLimiter_AcquireRelease(t *testing.T) {
+func newTestConcurrencyLimiter(maxWait time.Duration, limits map[string]int) ConcurrencyLimiter {
 	logger := logging.GetLoggerFromProfile("test")
-	limiter := NewConcurrencyLimiter(logger, 2*time.Second)
-	limiter.MergeLimits(map[string]int{"pkg/storage": 1})
+	limiter := NewConcurrencyLimiter(logger, maxWait)
+	if len(limits) > 0 {
+		limiter.MergeLimits(limits)
+	}
+	return limiter
+}
+
+func TestPackageConcurrencyLimiter_AcquireRelease(t *testing.T) {
+	limiter := newTestConcurrencyLimiter(2*time.Second, map[string]int{"pkg/storage": 1})
 
 	ctx := context.Background()
 
@@ -60,9 +67,7 @@ func TestPackageConcurrencyLimiter_AcquireRelease(t *testing.T) {
 }
 
 func TestPackageConcurrencyLimiter_Snapshot(t *testing.T) {
-	logger := logging.GetLoggerFromProfile("test")
-	l := NewConcurrencyLimiter(logger, time.Second)
-	l.MergeLimits(map[string]int{"pkg/a": 2})
+	l := newTestConcurrencyLimiter(time.Second, map[string]int{"pkg/a": 2})
 
 	lim, used := l.Snapshot("pkg/a")
 	if lim != 2 || used != 0 {
@@ -84,9 +89,7 @@ func TestPackageConcurrencyLimiter_Snapshot(t *testing.T) {
 }
 
 func TestPackageConcurrencyLimiter_ShouldLimit(t *testing.T) {
-	logger := logging.GetLoggerFromProfile("test")
-	limiter := NewConcurrencyLimiter(logger, time.Minute)
-	limiter.MergeLimits(map[string]int{"pkg/storage": 1})
+	limiter := newTestConcurrencyLimiter(time.Minute, map[string]int{"pkg/storage": 1})
 
 	if !limiter.ShouldLimit("pkg/storage") {
 		t.Error("ShouldLimit(pkg/storage) want true")
@@ -100,9 +103,7 @@ func TestPackageConcurrencyLimiter_ShouldLimit(t *testing.T) {
 }
 
 func TestPackageConcurrencyLimiter_MergeLimitsZeroRemoves(t *testing.T) {
-	logger := logging.GetLoggerFromProfile("test")
-	limiter := NewConcurrencyLimiter(logger, time.Minute)
-	limiter.MergeLimits(map[string]int{"pkg/storage": 1})
+	limiter := newTestConcurrencyLimiter(time.Minute, map[string]int{"pkg/storage": 1})
 	if !limiter.ShouldLimit("pkg/storage") {
 		t.Fatal("want limit before remove")
 	}
@@ -113,32 +114,27 @@ func TestPackageConcurrencyLimiter_MergeLimitsZeroRemoves(t *testing.T) {
 }
 
 func TestPackageConcurrencyLimiter_MergeLimitsIncreases(t *testing.T) {
-	logger := logging.GetLoggerFromProfile("test")
-	limiter := NewConcurrencyLimiter(logger, time.Second)
-	limiter.MergeLimits(map[string]int{"pkg/a": 2})
-	lim, _ := limiter.Snapshot("pkg/a")
-	if lim != 2 {
-		t.Fatalf("start limit=%d want 2", lim)
+	limiter := newTestConcurrencyLimiter(time.Second, map[string]int{"pkg/a": 2})
+	lim, used := limiter.Snapshot("pkg/a")
+	if lim != 2 || used != 0 {
+		t.Fatalf("start limit=%d inUse=%d want 2,0", lim, used)
 	}
 	limiter.MergeLimits(map[string]int{"pkg/a": 4})
-	lim, _ = limiter.Snapshot("pkg/a")
-	if lim != 4 {
-		t.Fatalf("after increase limit=%d want 4", lim)
+	lim, used = limiter.Snapshot("pkg/a")
+	if lim != 4 || used != 0 {
+		t.Fatalf("after increase limit=%d inUse=%d want 4,0", lim, used)
 	}
 }
 
 func TestPackageConcurrencyLimiter_TrimDotSlashPrefix(t *testing.T) {
-	logger := logging.GetLoggerFromProfile("test")
-	limiter := NewConcurrencyLimiter(logger, time.Second)
-	limiter.MergeLimits(map[string]int{"./pkg/test": 1})
+	limiter := newTestConcurrencyLimiter(time.Second, map[string]int{"./pkg/test": 1})
 	if !limiter.ShouldLimit("pkg/test") {
 		t.Fatal("ShouldLimit(pkg/test) want true after merging ./pkg/test")
 	}
 }
 
 func TestPackageConcurrencyLimiter_EmptyPackagePath(t *testing.T) {
-	logger := logging.GetLoggerFromProfile("test")
-	limiter := NewConcurrencyLimiter(logger, time.Second)
+	limiter := newTestConcurrencyLimiter(time.Second, nil)
 	ctx := context.Background()
 	if err := limiter.Acquire(ctx, ""); err != nil {
 		t.Fatalf("Acquire empty path: %v", err)
@@ -147,9 +143,7 @@ func TestPackageConcurrencyLimiter_EmptyPackagePath(t *testing.T) {
 }
 
 func TestPackageConcurrencyLimiter_MergeLimitsNilNoOp(t *testing.T) {
-	logger := logging.GetLoggerFromProfile("test")
-	limiter := NewConcurrencyLimiter(logger, time.Second)
-	limiter.MergeLimits(map[string]int{"pkg/test": 1})
+	limiter := newTestConcurrencyLimiter(time.Second, map[string]int{"pkg/test": 1})
 	limiter.MergeLimits(nil)
 	if !limiter.ShouldLimit("pkg/test") {
 		t.Fatal("nil merge should leave pkg/test limited")

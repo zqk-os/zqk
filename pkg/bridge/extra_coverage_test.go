@@ -77,9 +77,27 @@ func TestExtraP2PTransferAndConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, _, _ = cr.ResolveState(map[string]any{"k": 1}, VectorClock{"a": 1}, map[string]any{"k": 2}, VectorClock{"a": 2})
-	_, _, _, _ = cr.ResolveState(map[string]any{"k": 2}, VectorClock{"a": 2}, map[string]any{"k": 1}, VectorClock{"a": 1})
-	_ = vcA.Clone()
-	_ = vcA.Merge(vcB)
+	resolvedRemote, _, updatedRemote, err := cr.ResolveState(map[string]any{"k": 1}, VectorClock{"a": 1}, map[string]any{"k": 2}, VectorClock{"a": 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !updatedRemote || resolvedRemote["k"] != 2 {
+		t.Fatalf("expected remote state win, got updated=%v state=%v", updatedRemote, resolvedRemote)
+	}
+	resolvedLocal, _, updatedLocal, err := cr.ResolveState(map[string]any{"k": 2}, VectorClock{"a": 2}, map[string]any{"k": 1}, VectorClock{"a": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updatedLocal || resolvedLocal["k"] != 2 {
+		t.Fatalf("expected local state win, got updated=%v state=%v", updatedLocal, resolvedLocal)
+	}
+	cloned := vcA.Clone()
+	if cloned["a"] != 1 {
+		t.Fatalf("expected cloned clock a=1, got %v", cloned)
+	}
+	merged := vcA.Merge(vcB)
+	if merged["a"] != 1 || merged["b"] != 1 {
+		t.Fatalf("expected merged clock a=1,b=1, got %v", merged)
+	}
 	vcA.Increment("a")
 }
