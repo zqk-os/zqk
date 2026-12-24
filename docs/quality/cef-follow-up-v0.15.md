@@ -89,7 +89,6 @@ Dispositions:
 
 ## Inventory: F-CONC (continued)
 
-| --- | ---: |
 | ID | Recommendation | Disposition | Evidence |
 | --- | --- | --- | --- |
 | F-CONC-009 | Make race tests required across concurrency-sensitive packages | Applied | The `race-hot-packages` job in `.github/workflows/ci.yml` runs `go test -race` and includes `./pkg/storage/...`, `./pkg/scheduler/...`, and `./cmd/zqk/callback/...` alongside the observer, daemon, agent feed, broker, coordination, and MCP packages. Storage lifecycle and change-notification handlers are stored atomically. `Operation.GetStatus` reads operation status under the operation lock. Operation executor shutdown stops new worker registration under `workerMu` before it waits for workers. The trigger-queue test reads events through a synchronized buffer. A race-detector run of `./pkg/storage/` and `./pkg/scheduler/` reported no data races. |

@@ -82,11 +82,12 @@ func defaultDocScrutinyExemptions(cfg *GatesConfig) []string {
 	if cfg != nil {
 		exemptions = append(exemptions, cfg.DocScrutiny.Exemptions...)
 	}
-	// Always exempt releases, archive, internal reports, root catalog, and internal code packages from public doc scrutiny
+	// Always exempt releases, archive, internal reports, gitignored CEF run artifacts, root catalog, and internal code packages from public doc scrutiny
 	return append(exemptions,
 		"docs/releases/*",
 		"docs/archive/*",
 		"docs/reports/*",
+		"docs/quality/cef-runs/*",
 		"docs/guides/README.md",
 		".zqk/process/*",
 		"pkg/*",
