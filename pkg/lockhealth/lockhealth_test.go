@@ -220,7 +220,14 @@ func TestSweep_PreservesHeldFlockEvenIfStale(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open lock file: %v", err)
 	}
-	defer f.Close()
+	closed := false
+	defer func() {
+		if !closed {
+			if closeErr := f.Close(); closeErr != nil {
+				t.Errorf("close lock file: %v", closeErr)
+			}
+		}
+	}()
 
 	if err := syscallutil.FileFlock(f, syscall.LOCK_EX); err != nil {
 		t.Fatalf("acquire flock: %v", err)
@@ -243,7 +250,10 @@ func TestSweep_PreservesHeldFlockEvenIfStale(t *testing.T) {
 	if err := syscallutil.FileFlock(f, syscall.LOCK_UN); err != nil {
 		t.Fatalf("release flock: %v", err)
 	}
-	_ = f.Close()
+	if err := f.Close(); err != nil {
+		t.Fatalf("close lock file: %v", err)
+	}
+	closed = true
 
 	// Second sweep: flock is released. Now stale lock should be swept!
 	rep2, err := SweepAt(dir, 30*time.Second, referenceNow)
