@@ -54,12 +54,14 @@ func TestFileStore_EdgeCases(t *testing.T) {
 
 	// 3. Load legacy raw map format
 	legacyPath := filepath.Join(tempDir, "legacy.json")
-	legacyData := []byte(`{"agent-x:task-y": "invalid_structure_for_doc"}`)
+	legacyData := []byte(`{"schema_version": 123, "agent-x:task-y": "invalid_structure_for_doc"}`)
 	if err := fileutil.WriteFile(legacyPath, legacyData, paths.FilePerm644); err != nil {
 		t.Fatalf("write legacy file: %v", err)
 	}
-	// errLegacy will fail since string cannot unmarshal to time.Duration, so it tests fallback error
-	_, _ = NewFileStore(legacyPath)
+	// errLegacy fails since string cannot unmarshal to time.Duration, exercising the fallback error path
+	if _, err := NewFileStore(legacyPath); err == nil {
+		t.Errorf("expected error loading invalid legacy map format")
+	}
 
 	// 4. Load invalid unmarshalable JSON
 	corruptPath := filepath.Join(tempDir, "corrupt.json")
@@ -82,8 +84,12 @@ func TestRecordCVSSnapshot_Invoke(t *testing.T) {
 		t.Fatalf("NewFileStore failed: %v", err)
 	}
 
-	_ = store.Accumulate("agent-test", "task-test", 12*time.Second)
+	if err := store.Accumulate("agent-test", "task-test", 12*time.Second); err != nil {
+		t.Fatalf("Accumulate failed: %v", err)
+	}
 
 	// RecordCVSSnapshot calls CLI, will attempt exec and return an error or succeed if CLI is available
-	_ = RecordCVSSnapshot(store, "CVS-TEST-001")
+	if err := RecordCVSSnapshot(store, "CVS-TEST-001"); err != nil {
+		t.Logf("RecordCVSSnapshot returned expected test-env error: %v", err)
+	}
 }

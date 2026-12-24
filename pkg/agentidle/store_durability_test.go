@@ -1,6 +1,7 @@
 package agentidle
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -109,5 +110,26 @@ func TestFileStore_ConcurrentAccumulatePreservesTotalAnd0600Perms(t *testing.T) 
 	}
 	if perm := info.Mode().Perm(); perm != paths.FilePerm600 {
 		t.Fatalf("store file perms = %o, want %o", perm, paths.FilePerm600)
+	}
+}
+
+func TestCleanupTempFile_JoinsRemovalFailureExplicitly(t *testing.T) {
+	t.Parallel()
+
+	nonEmptyDir := filepath.Join(t.TempDir(), "nonempty.tmp")
+	if err := fileutil.MkdirAll(nonEmptyDir, paths.DirPerm750); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := fileutil.WriteFile(filepath.Join(nonEmptyDir, "child"), []byte("x"), paths.FilePerm600); err != nil {
+		t.Fatalf("WriteFile child: %v", err)
+	}
+
+	opErr := errors.New("injected save error")
+	joined := cleanupTempFile(nonEmptyDir, opErr)
+	if !errors.Is(joined, opErr) {
+		t.Fatalf("expected joined error to wrap original error, got %v", joined)
+	}
+	if !strings.Contains(joined.Error(), "cleanup tmp idle store file") {
+		t.Fatalf("expected joined error to mention cleanup failure, got %v", joined)
 	}
 }

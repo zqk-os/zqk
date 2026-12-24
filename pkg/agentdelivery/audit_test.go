@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestAgentPromptDeliveriesJSONLPath_emptyRoot(t *testing.T) {
@@ -135,4 +136,23 @@ func hasSubstring(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+func TestAppendDeliveryAuditJSONL_SurfacesWriteErrorExplicitly(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	auditPath := AgentPromptDeliveriesJSONLPath(dir)
+	if err := fileutil.MkdirAll(auditPath, paths.DirPerm755); err != nil {
+		t.Fatalf("MkdirAll blocking audit dir: %v", err)
+	}
+	rec := &DeliveryAuditRecord{
+		ConvergenceSessionID: "conv-err",
+		PrimaryDestination:   "stdout",
+		DeliveredTo:          []string{"stdout"},
+	}
+	if err := appendDeliveryAuditJSONL(dir, rec); err == nil {
+		t.Fatal("expected appendDeliveryAuditJSONL to return explicit error when target path is a directory")
+	}
+	// Best-effort public wrapper must handle the error cleanly without panicking.
+	AppendDeliveryAuditJSONL(dir, rec)
 }
