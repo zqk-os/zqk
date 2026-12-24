@@ -10,12 +10,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
+type listQueryContext = pkgctx.StorageContext
+
 type listStub struct {
 	storage.NoopObjectStorage
 	objs []map[string]any
 }
 
-func (l listStub) List(context.Context, *pkgctx.SecurityContext, *pkgctx.StorageContext, storage.ListFilter) (*storage.QueryResult, error) {
+func (l listStub) List(context.Context, *pkgctx.SecurityContext, *listQueryContext, storage.ListFilter) (*storage.QueryResult, error) {
 	return &storage.QueryResult{Objects: l.objs}, nil
 }
 

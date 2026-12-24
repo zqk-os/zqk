@@ -6,13 +6,28 @@ package hivemind_test
 
 import (
 	"context"
+	"errors"
 	stdsync "sync"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/graph/provider"
 	"github.com/zqk-os/zqk/pkg/hivemind"
+	"github.com/zqk-os/zqk/pkg/infrastructure"
 )
+
+type failingSigner struct{}
+
+func (failingSigner) Sign(_ []byte) (string, error) { return "", errors.New("sign failure") }
+func (failingSigner) PublicKey() string             { return "pub-fail" }
+
+type failingSpine struct {
+	infrastructure.SpinalSpine
+}
+
+func (failingSpine) Publish(_ context.Context, _ infrastructure.Event) error {
+	return errors.New("publish failure")
+}
 
 type shortSigner struct{}
 
@@ -21,10 +36,11 @@ func (shortSigner) PublicKey() string             { return "pub-short" }
 
 type nilResultGraphConn struct {
 	provider.GraphConnection
+	res *provider.QueryResult
 }
 
-func (nilResultGraphConn) ExecuteVectorQuery(_ context.Context, _ provider.VectorQuery) (*provider.QueryResult, error) {
-	return nil, nil
+func (c nilResultGraphConn) ExecuteVectorQuery(_ context.Context, _ provider.VectorQuery) (*provider.QueryResult, error) {
+	return c.res, nil
 }
 
 func TestActivityLog_ShortSignatureNilSpineNegativeNAndConcurrency(t *testing.T) {
@@ -64,11 +80,27 @@ func TestActivityLog_ShortSignatureNilSpineNegativeNAndConcurrency(t *testing.T)
 		goroutinelabels.NewGoroutine("hivemind_activity_race", "concurrent activity log test").WithWaitGroup(&wg).StartSimple(func() {
 			for j := 0; j < 25; j++ {
 				al.Pulse(ctx, "worker", "cat", "msg", nil)
-				_ = al.GetRecent(5)
+				if got := al.GetRecent(5); len(got) == 0 {
+					t.Errorf("expected non-empty recent events during concurrent pulse")
+				}
 			}
 		})
 	}
 	wg.Wait()
+
+	// Exercise nil signer, marshal error, sign error, and spine publish error paths without panicking.
+	unsignedLog := hivemind.NewActivityLog(nil, nil)
+	unsignedLog.Pulse(ctx, "src", "cat", "unsigned msg", nil)
+	if got := unsignedLog.GetRecent(1); len(got) != 1 || got[0].Signature != "" {
+		t.Fatalf("expected 1 unsigned event with nil signer, got %+v", got)
+	}
+
+	errLog := hivemind.NewActivityLog(failingSpine{}, failingSigner{})
+	errLog.Pulse(ctx, "src", "cat", "marshal fail", map[string]any{"bad": make(chan int)})
+	errLog.Pulse(ctx, "src", "cat", "sign fail", map[string]any{"ok": true})
+	if got := errLog.GetRecent(2); len(got) != 2 || got[0].Signature != "" || got[1].Signature != "" {
+		t.Fatalf("expected 2 unsigned events on signer/marshal failure, got %+v", got)
+	}
 }
 
 func TestDynamicQueryRouter_NilGuards(t *testing.T) {
@@ -89,5 +121,13 @@ func TestDynamicQueryRouter_NilGuards(t *testing.T) {
 	res, err := nilRes.RouteHybridQuery(ctx, []float32{1}, 5, hivemind.HybridConstraints{})
 	if err != nil || res != nil {
 		t.Fatalf("expected nil, nil for nil QueryResult; got %v, %v", res, err)
+	}
+
+	noScoreRes := hivemind.NewDynamicQueryRouter(nilResultGraphConn{
+		res: &provider.QueryResult{Rows: []map[string]any{{"id": "row-no-score"}}},
+	}, hivemind.RouterConfig{})
+	got, err := noScoreRes.RouteHybridQuery(ctx, []float32{1}, 5, hivemind.HybridConstraints{})
+	if err != nil || len(got) != 1 || got[0].Score != 0 {
+		t.Fatalf("expected 1 zero-scored result, got %+v, err=%v", got, err)
 	}
 }

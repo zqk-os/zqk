@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -76,7 +77,9 @@ func pruneDiagnosticsCaptures(outputDir, prefix string) {
 	toRemove := keys[:len(keys)-keep]
 	for _, ts := range toRemove {
 		for _, p := range byTS[ts] {
-			_ = fileutil.Remove(p)
+			if err := fileutil.Remove(p); err != nil {
+				logging.LogSwallowedError(err)
+			}
 		}
 	}
 }

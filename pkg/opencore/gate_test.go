@@ -20,14 +20,19 @@ func writeGateFile(t *testing.T, dir, name, content string) {
 	}
 }
 
-func TestRunExportGate_PassOnCleanPayload(t *testing.T) {
+func runGateWithFile(t *testing.T, name, content string, opts GateOptions) *GateReport {
+	t.Helper()
 	tmp := t.TempDir()
-	writeGateFile(t, tmp, "README.md", gateSafeContent)
-
-	report, err := RunExportGate(tmp, GateOptions{})
+	writeGateFile(t, tmp, name, content)
+	report, err := RunExportGate(tmp, opts)
 	if err != nil {
 		t.Fatalf("RunExportGate failed: %v", err)
 	}
+	return report
+}
+
+func TestRunExportGate_PassOnCleanPayload(t *testing.T) {
+	report := runGateWithFile(t, "README.md", gateSafeContent, GateOptions{})
 	if report.Decision != GatePass {
 		t.Fatalf("decision: got %v, want GatePass (reason %s)", report.Decision, report.Reason)
 	}
@@ -40,13 +45,7 @@ func TestRunExportGate_PassOnCleanPayload(t *testing.T) {
 }
 
 func TestRunExportGate_DenyOnSensitiveCredentials(t *testing.T) {
-	tmp := t.TempDir()
-	writeGateFile(t, tmp, "config.env", gateSensitiveContent)
-
-	report, err := RunExportGate(tmp, GateOptions{})
-	if err != nil {
-		t.Fatalf("RunExportGate failed: %v", err)
-	}
+	report := runGateWithFile(t, "config.env", gateSensitiveContent, GateOptions{})
 	if report.Decision != GateDeny {
 		t.Fatalf("decision: got %v, want GateDeny", report.Decision)
 	}
@@ -56,26 +55,14 @@ func TestRunExportGate_DenyOnSensitiveCredentials(t *testing.T) {
 }
 
 func TestRunExportGate_ToleranceAllowsFewViolations(t *testing.T) {
-	tmp := t.TempDir()
-	writeGateFile(t, tmp, "config.env", gateSensitiveContent)
-
-	report, err := RunExportGate(tmp, GateOptions{MaxAllowedViolations: 3})
-	if err != nil {
-		t.Fatalf("RunExportGate failed: %v", err)
-	}
+	report := runGateWithFile(t, "config.env", gateSensitiveContent, GateOptions{MaxAllowedViolations: 3})
 	if report.Decision != GatePass {
 		t.Fatalf("decision: got %v, want GatePass with tolerance=3 (reason %s)", report.Decision, report.Reason)
 	}
 }
 
 func TestRunExportGate_ExcludedFilesDoNotTripGate(t *testing.T) {
-	tmp := t.TempDir()
-	writeGateFile(t, tmp, ".env", gateSensitiveContent)
-
-	report, err := RunExportGate(tmp, GateOptions{ExcludedPatterns: []string{"*.env"}})
-	if err != nil {
-		t.Fatalf("RunExportGate failed: %v", err)
-	}
+	report := runGateWithFile(t, ".env", gateSensitiveContent, GateOptions{ExcludedPatterns: []string{"*.env"}})
 	if report.Decision != GatePass {
 		t.Fatalf("decision: got %v, want GatePass for excluded .env", report.Decision)
 	}
@@ -156,13 +143,7 @@ func writeGateBytes(t *testing.T, dir, name string, content []byte) {
 
 // TestOpenCoreExportGate_FunctionalAcceptance verifies CRIT-1789670649350985000-5aac757f
 func TestOpenCoreExportGate_FunctionalAcceptance(t *testing.T) {
-	tmp := t.TempDir()
-	writeGateFile(t, tmp, "README.md", gateSafeContent)
-
-	report, err := RunExportGate(tmp, GateOptions{})
-	if err != nil {
-		t.Fatalf("RunExportGate failed: %v", err)
-	}
+	report := runGateWithFile(t, "README.md", gateSafeContent, GateOptions{})
 	if report.Decision != GatePass {
 		t.Fatalf("expected GatePass, got %s (reason: %s)", report.Decision, report.Reason)
 	}
@@ -170,18 +151,12 @@ func TestOpenCoreExportGate_FunctionalAcceptance(t *testing.T) {
 
 // TestOpenCoreExportGate_BoundaryAndErrorHandling verifies CRIT-1789670649350986000-2e289d53
 func TestOpenCoreExportGate_BoundaryAndErrorHandling(t *testing.T) {
-	tmp := t.TempDir()
-	writeGateFile(t, tmp, "leak.env", gateSensitiveContent)
-
-	report, err := RunExportGate(tmp, GateOptions{})
-	if err != nil {
-		t.Fatalf("RunExportGate failed: %v", err)
-	}
+	report := runGateWithFile(t, "leak.env", gateSensitiveContent, GateOptions{})
 	if report.Decision != GateDeny {
 		t.Fatalf("expected GateDeny on sensitive credentials, got %s", report.Decision)
 	}
 
-	if _, err := RunExportGate(tmp, GateOptions{MaxAllowedViolations: -1}); err == nil {
+	if _, err := RunExportGate(t.TempDir(), GateOptions{MaxAllowedViolations: -1}); err == nil {
 		t.Fatal("expected error on negative tolerance, got nil")
 	}
 }

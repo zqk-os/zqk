@@ -16,15 +16,19 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
-func TestTypes_ModelsAndToResult(t *testing.T) {
-	t.Parallel()
-
-	meta := ReportMetadata{
+func sampleReportMetadata() ReportMetadata {
+	return ReportMetadata{
 		GeneratedAt: time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC),
 		Environment: "staging",
 		Version:     "v1.2.3",
 		Tags:        map[string]string{"pod": "worker-1"},
 	}
+}
+
+func TestTypes_ModelsAndToResult(t *testing.T) {
+	t.Parallel()
+
+	meta := sampleReportMetadata()
 
 	// 1. MaturationReport
 	mat := MaturationReport{
@@ -46,7 +50,6 @@ func TestTypes_ModelsAndToResult(t *testing.T) {
 		t.Fatalf("unexpected mapMat: %+v", mapMat)
 	}
 
-	// Maturation without details
 	matNoDetails := MaturationReport{ReportType: ReportTypeMaturation}
 	resMatNoDetails := matNoDetails.ToResult(ReportMetadata{GeneratedAt: time.Now().UTC()})
 	if _, ok := resMatNoDetails.Data["details"]; ok {
@@ -68,12 +71,17 @@ func TestTypes_ModelsAndToResult(t *testing.T) {
 	if resVit.ReportType != ReportTypeVitality || resVit.Data["health_score"] != 95 {
 		t.Fatalf("unexpected resVit: %+v", resVit)
 	}
-	// Vitality without details
 	vitNoDetails := VitalityReport{ReportType: ReportTypeVitality}
 	resVitNoDetails := vitNoDetails.ToResult(ReportMetadata{GeneratedAt: time.Now().UTC()})
 	if _, ok := resVitNoDetails.Data["details"]; ok {
 		t.Fatalf("expected no details, got %+v", resVitNoDetails.Data)
 	}
+}
+
+func TestTypes_QASuccessTelemetryAndEmptyMetaToResult(t *testing.T) {
+	t.Parallel()
+
+	meta := sampleReportMetadata()
 
 	// 3. QASuccessReport
 	qa := QASuccessReport{
@@ -190,6 +198,10 @@ func TestOptions_FunctionalAndParsing(t *testing.T) {
 	if parsedValid.Format != FormatJSON || parsedValid.Threshold != 75.5 || !parsedValid.IncludeDetails {
 		t.Fatalf("unexpected parsed values: %+v", parsedValid)
 	}
+}
+
+func TestOptions_ParseFormatsTimesAndNumericTypes(t *testing.T) {
+	t.Parallel()
 
 	// Parse alternate format: empty string, table, text, map
 	for _, fmtStr := range []string{"", "table", "text", "map"} {
@@ -392,6 +404,26 @@ func TestFormatters(t *testing.T) {
 	}
 }
 
+func assertReportMapStatus(t *testing.T, res any, err error, wantStatus string) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := res.(map[string]any)
+	if !ok || m[objects.FieldKeyStatus] != wantStatus {
+		t.Fatalf("expected status %q, got %+v", wantStatus, res)
+	}
+}
+
+func assertCancelledContextRejects(t *testing.T, fn func(context.Context, map[string]any) (any, error)) {
+	t.Helper()
+	cancCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := fn(cancCtx, nil); err == nil {
+		t.Fatal("expected error on cancelled context")
+	}
+}
+
 func TestGenerateMaturationReport_OptionsAndThresholds(t *testing.T) {
 	t.Parallel()
 
@@ -420,13 +452,7 @@ func TestGenerateMaturationReport_OptionsAndThresholds(t *testing.T) {
 		"objects_pending": 10,
 		"threshold":       0.50,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	mDegraded, ok := resDegraded.(map[string]any)
-	if !ok || mDegraded[objects.FieldKeyStatus] != StatusDegraded {
-		t.Fatalf("expected degraded status, got %+v", resDegraded)
-	}
+	assertReportMapStatus(t, resDegraded, err, StatusDegraded)
 
 	// 3. Zero objects edge case
 	resZero, err := GenerateMaturationReport(ctx, map[string]any{
@@ -434,20 +460,10 @@ func TestGenerateMaturationReport_OptionsAndThresholds(t *testing.T) {
 		"objects_draft":   0,
 		"objects_pending": 0,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	mZero, ok := resZero.(map[string]any)
-	if !ok || mZero[objects.FieldKeyStatus] != StatusSuccess {
-		t.Fatalf("expected success for zero total: %+v", resZero)
-	}
+	assertReportMapStatus(t, resZero, err, StatusSuccess)
 
 	// 4. Cancelled context
-	cancCtx, cancel := context.WithCancel(ctx)
-	cancel()
-	if _, err := GenerateMaturationReport(cancCtx, nil); err == nil {
-		t.Fatal("expected error on cancelled context")
-	}
+	assertCancelledContextRejects(t, GenerateMaturationReport)
 
 	// 5. Invalid options error
 	if _, err := GenerateMaturationReport(ctx, map[string]any{"format": "invalid"}); err == nil {
@@ -482,20 +498,10 @@ func TestGenerateVitalityReport_OptionsAndThresholds(t *testing.T) {
 		"health_score": 75,
 		"threshold":    80.0,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	mDegraded, ok := resDegraded.(map[string]any)
-	if !ok || mDegraded[objects.FieldKeyStatus] != StatusDegraded {
-		t.Fatalf("expected degraded status, got %+v", resDegraded)
-	}
+	assertReportMapStatus(t, resDegraded, err, StatusDegraded)
 
 	// 3. Cancelled context
-	cancCtx, cancel := context.WithCancel(ctx)
-	cancel()
-	if _, err := GenerateVitalityReport(cancCtx, nil); err == nil {
-		t.Fatal("expected error on cancelled context")
-	}
+	assertCancelledContextRejects(t, GenerateVitalityReport)
 
 	// 4. Invalid options error
 	if _, err := GenerateVitalityReport(ctx, map[string]any{"threshold": -1.0}); err == nil {
@@ -728,8 +734,8 @@ func TestConcurrentStress_ThreadSafety(t *testing.T) {
 				}
 
 				// TelemetrySummary
-				r1, _ := BuildReportResult(ReportTypeVitality, StatusSuccess, "ok", map[string]any{"health_score": 95})
-				r2, _ := BuildReportResult(ReportTypeMaturation, StatusSuccess, "ok", map[string]any{"objects_matured": 40})
+				r1 := mustBuildReportResult(ReportTypeVitality, map[string]any{"health_score": 95}, workerID, j)
+				r2 := mustBuildReportResult(ReportTypeMaturation, map[string]any{"objects_matured": 40}, workerID, j)
 				sum, err := GenerateTelemetrySummary(ctx, []ReportResult{r1, r2}, WithFormat(FormatMap))
 				if err != nil || sum == nil {
 					panic(fmt.Sprintf("worker %d iteration %d Summary failed: %v", workerID, j, err))
@@ -739,4 +745,12 @@ func TestConcurrentStress_ThreadSafety(t *testing.T) {
 	}
 
 	wg.Wait()
+}
+
+func mustBuildReportResult(rt ReportType, data map[string]any, workerID, iter int) ReportResult {
+	res, err := BuildReportResult(rt, StatusSuccess, "ok", data)
+	if err != nil {
+		panic(fmt.Sprintf("worker %d iteration %d BuildReportResult(%s) failed: %v", workerID, iter, rt, err))
+	}
+	return res
 }

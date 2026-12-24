@@ -60,8 +60,11 @@ func (t *Table[T]) slot(key string) *entry[T] {
 		return existing.(*entry[T])
 	}
 	fresh := &entry[T]{}
-	actual, _ := t.m.LoadOrStore(key, fresh)
-	return actual.(*entry[T])
+	actual, loaded := t.m.LoadOrStore(key, fresh)
+	if loaded {
+		return actual.(*entry[T])
+	}
+	return fresh
 }
 
 // Load returns the retained value while stamp is unchanged. loadFn runs on miss

@@ -18,26 +18,19 @@ func readyBLI() map[string]any {
 	}
 }
 
-func TestEvaluate_holes(t *testing.T) {
-	t.Parallel()
+type evaluateHoleCase struct {
+	name    string
+	mutate  func(map[string]any)
+	ready   bool
+	missing []string
+}
 
-	tests := []struct {
-		name    string
-		mutate  func(map[string]any)
-		ready   bool
-		missing []string
-	}{
+func evaluateHoleCases() []evaluateHoleCase {
+	return []evaluateHoleCase{
+		{name: "complete", mutate: func(map[string]any) {}, ready: true},
 		{
-			name:   "complete",
-			mutate: func(map[string]any) {},
-			ready:  true,
-		},
-		{
-			name: "missing requirement and tspec",
-			mutate: func(bli map[string]any) {
-				delete(bli, objects.FieldKeyRequirementRefs)
-			},
-			ready:   false,
+			name:    "missing requirement and tspec",
+			mutate:  func(bli map[string]any) { delete(bli, objects.FieldKeyRequirementRefs) },
 			missing: []string{"requirement_refs|technical_spec_refs"},
 		},
 		{
@@ -49,19 +42,13 @@ func TestEvaluate_holes(t *testing.T) {
 			ready: true,
 		},
 		{
-			name: "missing criteria",
-			mutate: func(bli map[string]any) {
-				delete(bli, objects.FieldKeyCriteriaRefs)
-			},
-			ready:   false,
+			name:    "missing criteria",
+			mutate:  func(bli map[string]any) { delete(bli, objects.FieldKeyCriteriaRefs) },
 			missing: []string{objects.FieldKeyCriteriaRefs},
 		},
 		{
-			name: "missing effort and scope",
-			mutate: func(bli map[string]any) {
-				delete(bli, objects.FieldKeyEstimatedEffort)
-			},
-			ready:   false,
+			name:    "missing effort and scope",
+			mutate:  func(bli map[string]any) { delete(bli, objects.FieldKeyEstimatedEffort) },
 			missing: []string{objects.FieldKeyEstimatedEffort + "|scope_signal"},
 		},
 		{
@@ -73,11 +60,8 @@ func TestEvaluate_holes(t *testing.T) {
 			ready: true,
 		},
 		{
-			name: "missing persona",
-			mutate: func(bli map[string]any) {
-				delete(bli, objects.FieldKeyPersonaRefs)
-			},
-			ready:   false,
+			name:    "missing persona",
+			mutate:  func(bli map[string]any) { delete(bli, objects.FieldKeyPersonaRefs) },
 			missing: []string{"persona|stakeholders"},
 		},
 		{
@@ -89,11 +73,8 @@ func TestEvaluate_holes(t *testing.T) {
 			ready: true,
 		},
 		{
-			name: "blocked status",
-			mutate: func(bli map[string]any) {
-				bli[objects.FieldKeyStatus] = objects.ObjectStatusBlocked
-			},
-			ready:   false,
+			name:    "blocked status",
+			mutate:  func(bli map[string]any) { bli[objects.FieldKeyStatus] = objects.ObjectStatusBlocked },
 			missing: []string{"unresolved_blocker"},
 		},
 		{
@@ -107,15 +88,14 @@ func TestEvaluate_holes(t *testing.T) {
 			},
 			ready: true,
 		},
-		{
-			name:    "nil object",
-			mutate:  nil,
-			ready:   false,
-			missing: []string{"object"},
-		},
+		{name: "nil object", mutate: nil, missing: []string{"object"}},
 	}
+}
 
-	for _, tt := range tests {
+func TestEvaluate_holes(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range evaluateHoleCases() {
 		t.Run(tt.name, func(t *testing.T) {
 			var bli map[string]any
 			if tt.mutate != nil {

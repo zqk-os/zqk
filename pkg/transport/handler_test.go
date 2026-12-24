@@ -9,36 +9,35 @@ import (
 	"testing"
 )
 
+type sampleHandlerReq struct {
+	Data string `json:"data"`
+}
+
+type sampleHandlerRes struct {
+	Result string `json:"result"`
+}
+
+func invokeJSONPost(h http.HandlerFunc, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("POST", "/test", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h(w, req)
+	return w
+}
+
 func TestNewHTTPHandler_Success(t *testing.T) {
-	type ReqType struct {
-		Data string `json:"data"`
-	}
-	type ResType struct {
-		Result string `json:"result"`
-	}
-
-	opts := Options{
-		HandlerName: "TestHandler",
-	}
-
-	handle := func(req Request[ReqType]) (Response[ResType], error) {
-		return Response[ResType]{
+	handle := func(req Request[sampleHandlerReq]) (Response[sampleHandlerRes], error) {
+		return Response[sampleHandlerRes]{
 			StatusCode: 200,
-			Body: ResType{
+			Body: sampleHandlerRes{
 				Result: req.Payload.Data + "_processed",
 			},
 			Headers: map[string]string{"X-Custom": "Value"},
 		}, nil
 	}
 
-	h := NewHTTPHandler(opts, handle)
-
-	reqBody := `{"data":"hello"}`
-	req := httptest.NewRequest("POST", "/test", bytes.NewBufferString(reqBody))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-
-	h(w, req)
+	h := NewHTTPHandler(Options{HandlerName: "TestHandler"}, handle)
+	w := invokeJSONPost(h, `{"data":"hello"}`)
 
 	if w.Code != http.StatusOK {
 		t.Errorf("expected status %d, got %d", http.StatusOK, w.Code)
@@ -47,7 +46,7 @@ func TestNewHTTPHandler_Success(t *testing.T) {
 		t.Errorf("expected header X-Custom=Value")
 	}
 
-	var resBody ResType
+	var resBody sampleHandlerRes
 	if err := json.NewDecoder(w.Body).Decode(&resBody); err != nil {
 		t.Fatalf("failed to decode response: %v", err)
 	}
@@ -57,30 +56,11 @@ func TestNewHTTPHandler_Success(t *testing.T) {
 }
 
 func TestNewHTTPHandler_DecodeError(t *testing.T) {
-	type ReqType struct {
-		Data string `json:"data"`
-	}
-	type ResType struct {
-		Result string `json:"result"`
-	}
-
-	opts := Options{
-		HandlerName: "TestHandler",
-	}
-
-	handle := func(req Request[ReqType]) (Response[ResType], error) {
-		return Response[ResType]{StatusCode: 200}, nil
-	}
-
-	h := NewHTTPHandler(opts, handle)
-
+	h := NewHTTPHandler(Options{HandlerName: "TestHandler"}, func(_ Request[sampleHandlerReq]) (Response[sampleHandlerRes], error) {
+		return Response[sampleHandlerRes]{StatusCode: 200}, nil
+	})
 	// Invalid JSON
-	reqBody := `{"data":`
-	req := httptest.NewRequest("POST", "/test", bytes.NewBufferString(reqBody))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-
-	h(w, req)
+	w := invokeJSONPost(h, `{"data":`)
 
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("expected status %d, got %d", http.StatusBadRequest, w.Code)

@@ -37,7 +37,7 @@ type cycle231MockStorageProvider struct {
 func (m *cycle231MockStorageProvider) List(
 	ctx context.Context,
 	secCtx *storage.SecurityContext,
-	storageCtx *storage.StorageContext,
+	storageCtx *testStorageContext,
 	filter storage.ListFilter,
 ) (*storage.QueryResult, error) {
 	if m.failKind != "" && m.failKind == filter.Kind {

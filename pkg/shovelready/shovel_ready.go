@@ -48,11 +48,11 @@ func IsReady(bli map[string]any) bool {
 }
 
 func hasEstimatedScope(bli map[string]any) bool {
-	if s, ok := bli[objects.FieldKeyEstimatedEffort].(string); ok && strings.TrimSpace(s) != "" {
+	if strings.TrimSpace(objects.GetString(bli, objects.FieldKeyEstimatedEffort)) != "" {
 		return true
 	}
 	for _, key := range []string{objects.FieldKeyPriorityTier, objects.FieldKeyPriority, "scope", "size"} {
-		if s, ok := bli[key].(string); ok {
+		if s := objects.GetString(bli, key); s != "" {
 			norm := strings.ToLower(strings.TrimSpace(s))
 			switch norm {
 			case "small", "medium", "large", "s", "m", "l",

@@ -33,6 +33,31 @@ type BacklogItemCandidate struct {
 	Raw            map[string]any
 }
 
+func parsePositiveFloat(raw string) (float64, bool) {
+	val, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	return val, err == nil && val > 0
+}
+
+func parseDurationEffort(trimmed string) (float64, bool) {
+	type suffixRule struct {
+		suffix string
+		scale  float64
+	}
+	for _, rule := range []suffixRule{
+		{suffix: "h", scale: 1.0},
+		{suffix: "d", scale: 8.0},
+		{suffix: "m", scale: 1.0 / 60.0},
+	} {
+		if strings.HasSuffix(trimmed, rule.suffix) {
+			if val, ok := parsePositiveFloat(strings.TrimSuffix(trimmed, rule.suffix)); ok {
+				return val * rule.scale, true
+			}
+			return 0, false
+		}
+	}
+	return parsePositiveFloat(trimmed)
+}
+
 // ParseEffortHours parses a duration string or numeric estimate into fractional hours.
 func ParseEffortHours(effort string) float64 {
 	trimmed := strings.ToLower(strings.TrimSpace(effort))
@@ -40,23 +65,8 @@ func ParseEffortHours(effort string) float64 {
 		return 2.0 // Default fallback estimate for small items
 	}
 
-	if strings.HasSuffix(trimmed, "h") {
-		numStr := strings.TrimSpace(strings.TrimSuffix(trimmed, "h"))
-		if val, err := strconv.ParseFloat(numStr, 64); err == nil && val > 0 {
-			return val
-		}
-	} else if strings.HasSuffix(trimmed, "d") {
-		numStr := strings.TrimSpace(strings.TrimSuffix(trimmed, "d"))
-		if val, err := strconv.ParseFloat(numStr, 64); err == nil && val > 0 {
-			return val * 8.0 // 8 hours per day
-		}
-	} else if strings.HasSuffix(trimmed, "m") {
-		numStr := strings.TrimSpace(strings.TrimSuffix(trimmed, "m"))
-		if val, err := strconv.ParseFloat(numStr, 64); err == nil && val > 0 {
-			return val / 60.0
-		}
-	} else if val, err := strconv.ParseFloat(trimmed, 64); err == nil && val > 0 {
-		return val
+	if hours, ok := parseDurationEffort(trimmed); ok {
+		return hours
 	}
 
 	// Keyword fallbacks

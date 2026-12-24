@@ -63,7 +63,9 @@ func TestFeatureFlags_Save(t *testing.T) {
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{Kind: "pkg.featureflags.save"})
 	projectRoot := proj.Root
 	flags := NewFeatureFlags(projectRoot)
-	_ = flags.Load() //nolint:errcheck // Test setup - load errors use default flags
+	if err := flags.Load(); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
 
 	// Test Save with timeout
 	done := make(chan error, 1)

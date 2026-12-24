@@ -109,20 +109,10 @@ func CompileTurnContinue(in TurnContinueInput) TurnContinue {
 	}
 
 	if in.InboxUnacked > 0 {
-		msg := step
-		if msg == "" {
-			msg = defaultInboxContinue
+		if step == "" {
+			step = defaultInboxContinue
 		}
-		msg = joinPolicy(pol, msg)
-		if hint != "" && !strings.Contains(msg, hint) {
-			msg = msg + " Next: " + hint
-		}
-		if n := strings.TrimSpace(in.SteeringNudge); n != "" {
-			msg = msg + n
-		}
-		if in.CapLoopActive {
-			msg = capLoopPreamble + msg
-		}
+		msg := formatContinueMessage(pol, step, hint, in.SteeringNudge, in.CapLoopActive)
 		key := fmt.Sprintf("%s|%s|%s", pol, EventInboxUnacked, hint)
 		return TurnContinue{
 			Continue: true,
@@ -140,37 +130,47 @@ func CompileTurnContinue(in TurnContinueInput) TurnContinue {
 		}
 	}
 
-	msg := joinPolicy(pol, step)
-	if hint != "" && !strings.Contains(msg, hint) {
-		msg = msg + " Next: " + hint
-	}
-	if n := strings.TrimSpace(in.SteeringNudge); n != "" {
-		msg = msg + n
-	}
-	if in.CapLoopActive {
-		msg = capLoopPreamble + msg
-	}
+	msg := formatContinueMessage(pol, step, hint, in.SteeringNudge, in.CapLoopActive)
 	if ev == "" {
 		ev = EventIdle
 	}
 	key := fmt.Sprintf("%s|%s|%s|hg=%d|gc=%d", pol, ev, hint, in.OutboxAwaitingPeerAck, boolInt(gutStop))
-	reason := reasonGuidingKeepWork
-	if in.CapLoopActive {
-		reason = reasonCapKeepWorking
-	}
-	if gutStop {
-		reason = reasonProductDeltaStop
-	} else if hourglass {
-		reason = reasonHourglassKeepWork
-	} else if stripped {
-		reason = reasonRemintHintStrip
-	}
+	reason := resolveContinueReason(in.CapLoopActive, gutStop, hourglass, stripped)
 	return TurnContinue{
 		Continue: true,
 		Message:  msg,
 		Event:    ev,
 		Key:      key,
 		Reason:   reason,
+	}
+}
+
+func formatContinueMessage(policyID, step, hint, steeringNudge string, capLoopActive bool) string {
+	msg := joinPolicy(policyID, step)
+	if hint != "" && !strings.Contains(msg, hint) {
+		msg = msg + " Next: " + hint
+	}
+	if n := strings.TrimSpace(steeringNudge); n != "" {
+		msg = msg + n
+	}
+	if capLoopActive {
+		msg = capLoopPreamble + msg
+	}
+	return msg
+}
+
+func resolveContinueReason(capLoopActive, gutStop, hourglass, stripped bool) string {
+	switch {
+	case gutStop:
+		return reasonProductDeltaStop
+	case hourglass:
+		return reasonHourglassKeepWork
+	case stripped:
+		return reasonRemintHintStrip
+	case capLoopActive:
+		return reasonCapKeepWorking
+	default:
+		return reasonGuidingKeepWork
 	}
 }
 

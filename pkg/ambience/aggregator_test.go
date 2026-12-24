@@ -20,7 +20,9 @@ func TestSignalAggregator(t *testing.T) {
 
 	// Publish 3 events to trigger count flush
 	for i := 0; i < 3; i++ {
-		_ = mesh.Publish(ctx, AmbientEvent{Type: EventFileModified, URI: "file.go"})
+		if err := mesh.Publish(ctx, AmbientEvent{Type: EventFileModified, URI: "file.go"}); err != nil {
+			t.Fatalf("publish failed: %v", err)
+		}
 	}
 
 	select {
@@ -33,7 +35,9 @@ func TestSignalAggregator(t *testing.T) {
 	}
 
 	// Publish 1 event and wait for time flush
-	_ = mesh.Publish(ctx, AmbientEvent{Type: EventFileModified, URI: "file2.go"})
+	if err := mesh.Publish(ctx, AmbientEvent{Type: EventFileModified, URI: "file2.go"}); err != nil {
+		t.Fatalf("publish failed: %v", err)
+	}
 
 	select {
 	case events := <-agg.Aggregated():
@@ -44,5 +48,7 @@ func TestSignalAggregator(t *testing.T) {
 		t.Error("timeout waiting for flush")
 	}
 
-	_ = agg.Stop()
+	if err := agg.Stop(); err != nil {
+		t.Fatalf("stop failed: %v", err)
+	}
 }

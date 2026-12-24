@@ -56,31 +56,29 @@ func TestFormatTableGroupedByScheme_DisambiguatesHomonyms(t *testing.T) {
 	}
 }
 
-// TestListFromStore_PreservesHomonymsAcrossSchemes ensures ListFromStore does not
-// collapse same-code terms that belong to different vocabulary schemes.
-func TestListFromStore_PreservesHomonymsAcrossSchemes(t *testing.T) {
+func seedCEFHomonymStore(t *testing.T) (context.Context, *pkgctx.SecurityContext, *mockStorageProvider) {
+	t.Helper()
 	store := newMockStorageProvider()
 	secCtx := pkgctx.NewSystemSecurityContext()
 	ctx := context.Background()
 
-	acr := Acronym{
-		Code:       "CEF",
-		FullName:   "Community Evaluation Framework",
-		SchemeRef:  KernelAcronymsSchemeID,
-		Category:   "acronym",
-		Definition: "Scorecard.",
-	}
-	arch := Acronym{
-		Code:       "CEF",
-		FullName:   "Capability Enforcement Fence",
-		SchemeRef:  "VOC-KERNEL-ARCHITECTURE",
-		Category:   "architecture",
-		Definition: "Fence.",
-	}
-	require.NoError(t, store.Create(ctx, secCtx, acr.ToGlossaryTerm()))
-	archObj := arch.ToGlossaryTerm()
+	require.NoError(t, store.Create(ctx, secCtx, Acronym{
+		Code: "CEF", FullName: "Community Evaluation Framework",
+		SchemeRef: KernelAcronymsSchemeID, Category: "acronym", Definition: "Scorecard.",
+	}.ToGlossaryTerm()))
+	archObj := Acronym{
+		Code: "CEF", FullName: "Capability Enforcement Fence",
+		SchemeRef: "VOC-KERNEL-ARCHITECTURE", Category: "architecture", Definition: "Fence.",
+	}.ToGlossaryTerm()
 	archObj["id"] = "GLS-ARCH-CEF"
 	require.NoError(t, store.Create(ctx, secCtx, archObj))
+	return ctx, secCtx, store
+}
+
+// TestListFromStore_PreservesHomonymsAcrossSchemes ensures ListFromStore does not
+// collapse same-code terms that belong to different vocabulary schemes.
+func TestListFromStore_PreservesHomonymsAcrossSchemes(t *testing.T) {
+	ctx, secCtx, store := seedCEFHomonymStore(t)
 
 	all, err := ListFromStore(ctx, secCtx, store, "all")
 	require.NoError(t, err)
@@ -126,20 +124,7 @@ func TestFromGlossaryTerm_PreservesNonAcronymSchemeRef(t *testing.T) {
 
 // TestLookupAllInStore_CEFHomonyms returns every scheme-scoped match for a code.
 func TestLookupAllInStore_CEFHomonyms(t *testing.T) {
-	store := newMockStorageProvider()
-	secCtx := pkgctx.NewSystemSecurityContext()
-	ctx := context.Background()
-
-	require.NoError(t, store.Create(ctx, secCtx, Acronym{
-		Code: "CEF", FullName: "Community Evaluation Framework",
-		SchemeRef: KernelAcronymsSchemeID, Category: "acronym", Definition: "Scorecard.",
-	}.ToGlossaryTerm()))
-	archObj := Acronym{
-		Code: "CEF", FullName: "Capability Enforcement Fence",
-		SchemeRef: "VOC-KERNEL-ARCHITECTURE", Category: "architecture", Definition: "Fence.",
-	}.ToGlossaryTerm()
-	archObj["id"] = "GLS-ARCH-CEF"
-	require.NoError(t, store.Create(ctx, secCtx, archObj))
+	ctx, secCtx, store := seedCEFHomonymStore(t)
 
 	hits, err := LookupAllInStore(ctx, secCtx, store, "CEF", "all")
 	require.NoError(t, err)
