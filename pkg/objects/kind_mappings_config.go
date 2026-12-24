@@ -256,7 +256,7 @@ func GetGlobalKindMappingsConfig(backendType ...string) *KindMappingsConfig {
 // SetBackendType sets the current backend type for the config
 // Should only be called during initialization to avoid race conditions
 func (c *KindMappingsConfig) SetBackendType(backendType string) {
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&c.mu, LockNameKindMappingsConfigSetBackendType, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			if c.currentBackend != backendType {
@@ -265,13 +265,15 @@ func (c *KindMappingsConfig) SetBackendType(backendType string) {
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // GetBackendType returns the current backend type
 func (c *KindMappingsConfig) GetBackendType() string {
 	var backendType string
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&c.mu, LockNameKindMappingsConfigGetBackendType, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			if c.currentBackend == emptyValue {
@@ -281,7 +283,9 @@ func (c *KindMappingsConfig) GetBackendType() string {
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return backendType
 }
 
@@ -292,7 +296,7 @@ func (c *KindMappingsConfig) getBackendConfig() BackendConfig {
 	var defaultConfig, backendConfig BackendConfig
 	var kindToDirectory, directoryToKind map[string]string
 	var multiKindDirs map[string]MultiKindConfig
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&c.mu, LockNameKindMappingsConfigGetBackendConfig, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			currentBackend = c.currentBackend
@@ -306,7 +310,9 @@ func (c *KindMappingsConfig) getBackendConfig() BackendConfig {
 			multiKindDirs = c.MultiKindDirs
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	// Try backend-specific config first
 	if len(backendConfig.KindToDirectory) > 0 || len(backendConfig.DirectoryToKind) > 0 || len(backendConfig.MultiKindDirs) > 0 {
@@ -468,62 +474,22 @@ func (c *KindMappingsConfig) GetKindFromDirectory(dirName string) string {
 
 // inferDirectoryFromKind applies inference rules to determine directory from kind
 func (c *KindMappingsConfig) inferDirectoryFromKind(kind string) string {
-	// Sort patterns by priority (lower number = higher priority)
-	patterns := make([]PatternRule, len(c.InferenceRules.DirectoryPatterns))
-	copy(patterns, c.InferenceRules.DirectoryPatterns)
-
-	// Sort by priority (lower number = higher priority)
-	sort.Slice(patterns, func(i, j int) bool {
-		priI := patterns[i].Priority
-		priJ := patterns[j].Priority
-		// If priority is 0 (default), treat as lowest priority
-		if priI == 0 {
-			priI = 1000
-		}
-		if priJ == 0 {
-			priJ = 1000
-		}
-		return priI < priJ
-	})
-
-	eventLogger := logging.NewEventLogger(pkgctx.NewSystemContext())
-
-	for _, rule := range patterns {
-		// Skip rules with conditions that aren't met
-		// Only apply if no explicit mapping exists (already checked above)
-
-		re, err := getCachedRegexp(rule.Pattern)
-		if err != nil {
-			eventLogger.LogWarning(warnRegexCompileMsg,
-				logging.String(logPatternField, rule.Pattern),
-				logging.String(logRuleTypeField, ruleTypeDirPattern),
-				logging.Error(err))
-			continue
-		}
-
-		if re.MatchString(kind) {
-			result := re.ReplaceAllString(kind, rule.Replacement)
-			if result != kind {
-				return result
-			}
-		}
-	}
-
-	// Default: return kind as-is (or could add 's' for plural)
-	return kind
+	return applyInferencePatternRules(kind, c.InferenceRules.DirectoryPatterns, ruleTypeDirPattern)
 }
 
 // inferKindFromDirectory applies inference rules to determine kind from directory
 func (c *KindMappingsConfig) inferKindFromDirectory(dirName string) string {
-	// Sort patterns by priority (lower number = higher priority)
-	patterns := make([]PatternRule, len(c.InferenceRules.KindPatterns))
-	copy(patterns, c.InferenceRules.KindPatterns)
+	return applyInferencePatternRules(dirName, c.InferenceRules.KindPatterns, ruleTypeKindPattern)
+}
 
-	// Sort by priority (lower number = higher priority)
+func applyInferencePatternRules(value string, sourcePatterns []PatternRule, ruleType string) string {
+	patterns := make([]PatternRule, len(sourcePatterns))
+	copy(patterns, sourcePatterns)
+
+	// Sort by priority (lower number = higher priority; 0 defaults to lowest priority)
 	sort.Slice(patterns, func(i, j int) bool {
 		priI := patterns[i].Priority
 		priJ := patterns[j].Priority
-		// If priority is 0 (default), treat as lowest priority
 		if priI == 0 {
 			priI = 1000
 		}
@@ -540,21 +506,20 @@ func (c *KindMappingsConfig) inferKindFromDirectory(dirName string) string {
 		if err != nil {
 			eventLogger.LogWarning(warnRegexCompileMsg,
 				logging.String(logPatternField, rule.Pattern),
-				logging.String(logRuleTypeField, ruleTypeKindPattern),
+				logging.String(logRuleTypeField, ruleType),
 				logging.Error(err))
 			continue
 		}
 
-		if re.MatchString(dirName) {
-			result := re.ReplaceAllString(dirName, rule.Replacement)
-			if result != dirName {
+		if re.MatchString(value) {
+			result := re.ReplaceAllString(value, rule.Replacement)
+			if result != value {
 				return result
 			}
 		}
 	}
 
-	// Default: return directory name as-is
-	return dirName
+	return value
 }
 
 // IsOnDemandKind checks if a kind should be recognized even if directory doesn't exist

@@ -161,7 +161,7 @@ func parseListFilter(filterMap map[string]any) (map[string]any, error) {
 	}
 
 	// Parse sort_by
-	if sortBy, ok := filterMap["sort_by"].(string); ok && sortBy != emptyValue && sortBy != "null" {
+	if sortBy := GetString(filterMap, "sort_by"); sortBy != emptyValue && sortBy != "null" {
 		result["sort_by"] = sortBy
 	}
 
@@ -264,8 +264,8 @@ func evaluateCondition(condition map[string]any, fieldDef map[string]any) bool {
 // applyHashHandler applies hash transformation
 func applyHashHandler(value any, params map[string]any) (any, error) {
 	algorithm := "sha256"
-	if alg, ok := params[FieldKeyAlgorithm].(string); ok && strings.TrimSpace(alg) != "" {
-		algorithm = strings.ToLower(strings.TrimSpace(alg))
+	if alg := strings.TrimSpace(GetString(params, FieldKeyAlgorithm)); alg != "" {
+		algorithm = strings.ToLower(alg)
 	}
 	payload, err := json.Marshal(value)
 	if err != nil {
@@ -297,7 +297,7 @@ func applyRedactHandler(value any, params map[string]any) (any, error) {
 	if !ok {
 		return value, nil
 	}
-	if pattern, ok := params["pattern"].(string); ok && pattern != "" {
+	if pattern := GetString(params, "pattern"); pattern != "" {
 		re, err := regexp.Compile(pattern)
 		if err != nil {
 			return nil, errfmt.Errorf("redact handler pattern %q is invalid: %w", pattern, err)
@@ -335,7 +335,7 @@ func applyReferenceHandler(value any, params map[string]any) (any, error) {
 // applyTimestampHandler applies timestamp normalization
 func applyTimestampHandler(value any, params map[string]any) (any, error) {
 	layout := time.RFC3339
-	if out, ok := params["format"].(string); ok && out != "" {
+	if out := GetString(params, "format"); out != "" {
 		layout = out
 	}
 	var parsed time.Time

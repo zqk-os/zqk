@@ -278,40 +278,36 @@ func (p *ParsedObject) GetField(name string) (any, bool) {
 			return val, true
 		}
 	}
-	// Check typed fields first (faster access)
+	if val, ok := p.getTypedScalarField(name); ok {
+		return val, true
+	}
+	if val, ok := p.getTypedCollectionField(name); ok {
+		return val, true
+	}
+	if val, ok := p.Raw[name]; ok {
+		return val, true
+	}
+	return nil, false
+}
+
+func (p *ParsedObject) getTypedScalarField(name string) (any, bool) {
 	switch name {
 	case FieldKeyID:
-		if p.ID != emptyValue {
-			return p.ID, true
-		}
+		return nonEmptyStringField(p.ID)
 	case FieldKeyKind:
-		if p.Kind != emptyValue {
-			return p.Kind, true
-		}
+		return nonEmptyStringField(p.Kind)
 	case FieldKeyNamespaceID:
-		if p.NamespaceID != emptyValue {
-			return p.NamespaceID, true
-		}
+		return nonEmptyStringField(p.NamespaceID)
 	case FieldKeyStatus:
-		if p.Status != emptyValue {
-			return p.Status, true
-		}
+		return nonEmptyStringField(p.Status)
 	case FieldKeyTitle:
-		if p.Title != emptyValue {
-			return p.Title, true
-		}
+		return nonEmptyStringField(p.Title)
 	case FieldKeyCategory:
-		if p.Category != emptyValue {
-			return p.Category, true
-		}
+		return nonEmptyStringField(p.Category)
 	case FieldKeyPriority:
-		if p.Priority != emptyValue {
-			return p.Priority, true
-		}
+		return nonEmptyStringField(p.Priority)
 	case FieldKeySchemaVersion:
-		if p.SchemaVersion != emptyValue {
-			return p.SchemaVersion, true
-		}
+		return nonEmptyStringField(p.SchemaVersion)
 	case FieldKeyCreatedAt:
 		if !p.CreatedAt.IsZero() {
 			return p.CreatedAt, true
@@ -320,70 +316,56 @@ func (p *ParsedObject) GetField(name string) (any, bool) {
 		if !p.UpdatedAt.IsZero() {
 			return p.UpdatedAt, true
 		}
-	case FieldKeyGoalRefs:
-		if len(p.GoalRefs) > 0 {
-			return p.GoalRefs, true
-		}
-	case FieldKeyMilestoneRefs:
-		if len(p.MilestoneRefs) > 0 {
-			return p.MilestoneRefs, true
-		}
-	case FieldKeyRequirementRefs:
-		if len(p.RequirementRefs) > 0 {
-			return p.RequirementRefs, true
-		}
-	case FieldKeyWorkstreamRefs:
-		if len(p.WorkstreamRefs) > 0 {
-			return p.WorkstreamRefs, true
-		}
-	case FieldKeyBacklogItemRefs:
-		if len(p.BacklogItemRefs) > 0 {
-			return p.BacklogItemRefs, true
-		}
-	case FieldKeyCriteriaRefs:
-		if len(p.CriteriaRefs) > 0 {
-			return p.CriteriaRefs, true
-		}
-	case FieldKeyTestCaseRefs:
-		if len(p.TestCaseRefs) > 0 {
-			return p.TestCaseRefs, true
-		}
-	case FieldKeyDocEntryRefs, FieldKeyDocumentRefs:
-		if len(p.DocEntryRefs) > 0 {
-			return p.DocEntryRefs, true
-		}
-	case FieldKeyStatusHistory:
-		if len(p.StatusHistory) > 0 {
-			return p.StatusHistory, true
-		}
-	case FieldKeyChangeLog:
-		if len(p.ChangeLog) > 0 {
-			return p.ChangeLog, true
-		}
 	case FieldKeyTargetKind:
-		if p.TargetKind != emptyValue {
-			return p.TargetKind, true
-		}
+		return nonEmptyStringField(p.TargetKind)
 	case FieldKeyTargetID:
-		if p.TargetID != emptyValue {
-			return p.TargetID, true
-		}
+		return nonEmptyStringField(p.TargetID)
 	case FieldKeyOperation:
-		if p.Operation != emptyValue {
-			return p.Operation, true
-		}
+		return nonEmptyStringField(p.Operation)
 	case FieldKeySeverity:
-		if p.Severity != emptyValue {
-			return p.Severity, true
-		}
+		return nonEmptyStringField(p.Severity)
 	}
-
-	// Fall back to raw map
-	if val, ok := p.Raw[name]; ok {
-		return val, true
-	}
-
 	return nil, false
+}
+
+func (p *ParsedObject) getTypedCollectionField(name string) (any, bool) {
+	switch name {
+	case FieldKeyGoalRefs:
+		return nonEmptySliceField(p.GoalRefs)
+	case FieldKeyMilestoneRefs:
+		return nonEmptySliceField(p.MilestoneRefs)
+	case FieldKeyRequirementRefs:
+		return nonEmptySliceField(p.RequirementRefs)
+	case FieldKeyWorkstreamRefs:
+		return nonEmptySliceField(p.WorkstreamRefs)
+	case FieldKeyBacklogItemRefs:
+		return nonEmptySliceField(p.BacklogItemRefs)
+	case FieldKeyCriteriaRefs:
+		return nonEmptySliceField(p.CriteriaRefs)
+	case FieldKeyTestCaseRefs:
+		return nonEmptySliceField(p.TestCaseRefs)
+	case FieldKeyDocEntryRefs, FieldKeyDocumentRefs:
+		return nonEmptySliceField(p.DocEntryRefs)
+	case FieldKeyStatusHistory:
+		return nonEmptySliceField(p.StatusHistory)
+	case FieldKeyChangeLog:
+		return nonEmptySliceField(p.ChangeLog)
+	}
+	return nil, false
+}
+
+func nonEmptyStringField(val string) (any, bool) {
+	if val == emptyValue {
+		return nil, false
+	}
+	return val, true
+}
+
+func nonEmptySliceField[T any](items []T) (any, bool) {
+	if len(items) == 0 {
+		return nil, false
+	}
+	return items, true
 }
 
 // ParseObjectMinimal parses only common metadata fields from a map, avoiding expensive
