@@ -572,6 +572,11 @@ func SummarizeUsage(records []UsageRecord) UsageSummary {
 	return SummarizeUsageWithLimit(records, DefaultUsageRecentLimit)
 }
 
+type providerModelKey struct {
+	provider string
+	model    string
+}
+
 // SummarizeUsageWithLimit computes totals, deterministic provider/model rollups, and up to
 // recentLimit most recent records (0 omits recent records).
 func SummarizeUsageWithLimit(records []UsageRecord, recentLimit int) UsageSummary {
@@ -583,66 +588,72 @@ func SummarizeUsageWithLimit(records []UsageRecord, recentLimit int) UsageSummar
 		return summary
 	}
 
-	type pmKey struct {
-		provider string
-		model    string
-	}
-	grouped := make(map[pmKey]*ProviderModelUsage)
-
+	grouped := make(map[providerModelKey]*ProviderModelUsage)
 	for _, rec := range records {
-		totalTokens := recordTotalTokens(rec)
-
-		isSuccess := isUsageSuccess(rec)
-		isError := isUsageError(rec)
-
-		summary.TotalRuns++
-		if isSuccess {
-			summary.SuccessRuns++
-		}
-		if isError {
-			summary.ErrorRuns++
-		}
-		summary.PromptTokens += rec.PromptTokens
-		summary.CompletionTokens += rec.CompletionTokens
-		summary.CacheCreationTokens += rec.CacheCreationTokens
-		summary.CacheReadTokens += rec.CacheReadTokens
-		summary.TotalTokens += totalTokens
-		summary.TotalCostUSD += rec.CostUSD
-		if isUsageRecordUnpriced(rec, totalTokens) {
-			summary.UnpricedRuns++
-			summary.UnpricedTokens += int64(totalTokens)
-		}
-
-		key := pmKey{
-			provider: strings.TrimSpace(rec.Provider),
-			model:    strings.TrimSpace(rec.Model),
-		}
-		bucket, exists := grouped[key]
-		if !exists {
-			bucket = &ProviderModelUsage{
-				Provider: key.provider,
-				Model:    key.model,
-			}
-			grouped[key] = bucket
-		}
-		bucket.TotalRuns++
-		if isSuccess {
-			bucket.SuccessRuns++
-		}
-		if isError {
-			bucket.ErrorRuns++
-		}
-		bucket.PromptTokens += rec.PromptTokens
-		bucket.CompletionTokens += rec.CompletionTokens
-		bucket.CacheCreationTokens += rec.CacheCreationTokens
-		bucket.CacheReadTokens += rec.CacheReadTokens
-		bucket.TotalTokens += totalTokens
-		bucket.TotalCostUSD += rec.CostUSD
+		accumulateUsageRecord(&summary, grouped, rec)
 	}
 
 	summary.TotalCostUSD = roundCostUSD(summary.TotalCostUSD)
 	populateUsageRollups(&summary, records)
+	summary.ByProviderModel = sortProviderModelUsage(grouped)
+	if recentLimit > 0 {
+		summary.Recent = selectRecentUsageRecords(records, recentLimit)
+	}
 
+	return summary
+}
+
+func accumulateUsageRecord(summary *UsageSummary, grouped map[providerModelKey]*ProviderModelUsage, rec UsageRecord) {
+	totalTokens := recordTotalTokens(rec)
+	isSuccess := isUsageSuccess(rec)
+	isError := isUsageError(rec)
+
+	summary.TotalRuns++
+	if isSuccess {
+		summary.SuccessRuns++
+	}
+	if isError {
+		summary.ErrorRuns++
+	}
+	summary.PromptTokens += rec.PromptTokens
+	summary.CompletionTokens += rec.CompletionTokens
+	summary.CacheCreationTokens += rec.CacheCreationTokens
+	summary.CacheReadTokens += rec.CacheReadTokens
+	summary.TotalTokens += totalTokens
+	summary.TotalCostUSD += rec.CostUSD
+	if isUsageRecordUnpriced(rec, totalTokens) {
+		summary.UnpricedRuns++
+		summary.UnpricedTokens += int64(totalTokens)
+	}
+
+	key := providerModelKey{
+		provider: strings.TrimSpace(rec.Provider),
+		model:    strings.TrimSpace(rec.Model),
+	}
+	bucket, exists := grouped[key]
+	if !exists {
+		bucket = &ProviderModelUsage{
+			Provider: key.provider,
+			Model:    key.model,
+		}
+		grouped[key] = bucket
+	}
+	bucket.TotalRuns++
+	if isSuccess {
+		bucket.SuccessRuns++
+	}
+	if isError {
+		bucket.ErrorRuns++
+	}
+	bucket.PromptTokens += rec.PromptTokens
+	bucket.CompletionTokens += rec.CompletionTokens
+	bucket.CacheCreationTokens += rec.CacheCreationTokens
+	bucket.CacheReadTokens += rec.CacheReadTokens
+	bucket.TotalTokens += totalTokens
+	bucket.TotalCostUSD += rec.CostUSD
+}
+
+func sortProviderModelUsage(grouped map[providerModelKey]*ProviderModelUsage) []ProviderModelUsage {
 	byPM := make([]ProviderModelUsage, 0, len(grouped))
 	for _, bucket := range grouped {
 		bucket.TotalCostUSD = roundCostUSD(bucket.TotalCostUSD)
@@ -657,38 +668,36 @@ func SummarizeUsageWithLimit(records []UsageRecord, recentLimit int) UsageSummar
 		}
 		return byPM[i].Model < byPM[j].Model
 	})
-	summary.ByProviderModel = byPM
+	return byPM
+}
 
-	if recentLimit > 0 {
-		type indexedRecord struct {
-			idx int
-			ts  time.Time
-			ok  bool
-			rec UsageRecord
-		}
-		ordered := make([]indexedRecord, len(records))
-		for i, rec := range records {
-			ts, ok := parseUsageTimestamp(rec.Timestamp)
-			ordered[i] = indexedRecord{idx: i, ts: ts, ok: ok, rec: rec}
-		}
-		sort.SliceStable(ordered, func(i, j int) bool {
-			if ordered[i].ok && ordered[j].ok && !ordered[i].ts.Equal(ordered[j].ts) {
-				return ordered[i].ts.After(ordered[j].ts)
-			}
-			if ordered[i].ok != ordered[j].ok {
-				return ordered[i].ok
-			}
-			return ordered[i].idx > ordered[j].idx
-		})
-		capLen := min(recentLimit, len(ordered))
-		recent := make([]UsageRecord, 0, capLen)
-		for i := 0; i < capLen; i++ {
-			recent = append(recent, ordered[i].rec)
-		}
-		summary.Recent = recent
+func selectRecentUsageRecords(records []UsageRecord, recentLimit int) []UsageRecord {
+	type indexedRecord struct {
+		idx int
+		ts  time.Time
+		ok  bool
+		rec UsageRecord
 	}
-
-	return summary
+	ordered := make([]indexedRecord, len(records))
+	for i, rec := range records {
+		ts, ok := parseUsageTimestamp(rec.Timestamp)
+		ordered[i] = indexedRecord{idx: i, ts: ts, ok: ok, rec: rec}
+	}
+	sort.SliceStable(ordered, func(i, j int) bool {
+		if ordered[i].ok && ordered[j].ok && !ordered[i].ts.Equal(ordered[j].ts) {
+			return ordered[i].ts.After(ordered[j].ts)
+		}
+		if ordered[i].ok != ordered[j].ok {
+			return ordered[i].ok
+		}
+		return ordered[i].idx > ordered[j].idx
+	})
+	capLen := min(recentLimit, len(ordered))
+	recent := make([]UsageRecord, 0, capLen)
+	for i := 0; i < capLen; i++ {
+		recent = append(recent, ordered[i].rec)
+	}
+	return recent
 }
 
 func isUsageSuccess(rec UsageRecord) bool {

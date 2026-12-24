@@ -10,6 +10,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -123,17 +124,31 @@ func SpawnCellSwarm(ctx context.Context, opts SpawnOptions) (*SpawnManifest, err
 		sec = pkgctx.NewSystemSecurityContext()
 	}
 
-	// 1. Read team_configuration object
 	teamObj, err := resolveTeamConfigObject(ctx, opts.Storage, sec, projectRoot, teamConfigID)
 	if err != nil {
 		return nil, err
 	}
 
-	// 2. Inspect cell archetype
-	rawCellType, _ := teamObj["cell_type"].(string)
-	cellType := strings.ToLower(strings.TrimSpace(rawCellType))
+	cellType, focusArea, profile, err := resolveCellProfile(teamObj, teamConfigID)
+	if err != nil {
+		return nil, err
+	}
+
+	allocations := parsePersonaAllocations(teamObj)
+	pods := provisionPersonaPods(cellType, focusArea, opts.PriorityPlanID, profile, allocations)
+	planID := attachPriorityPlanToTeam(ctx, opts, sec, teamConfigID)
+	manifest := buildSpawnManifest(teamConfigID, cellType, focusArea, planID, profile, allocations, pods)
+
+	if !opts.DryRun && projectRoot != "" {
+		persistSpawnManifest(projectRoot, manifest)
+	}
+
+	return manifest, nil
+}
+
+func resolveCellProfile(teamObj map[string]any, teamConfigID string) (string, string, CellArchetypeProfile, error) {
+	cellType := strings.ToLower(strings.TrimSpace(objects.GetString(teamObj, "cell_type")))
 	if cellType == "" {
-		// Fallback check in case of nested configuration
 		if nested, ok := teamObj["team_configuration"].(map[string]any); ok {
 			cellType = strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", nested["cell_type"])))
 		}
@@ -141,67 +156,74 @@ func SpawnCellSwarm(ctx context.Context, opts SpawnOptions) (*SpawnManifest, err
 
 	profile, ok := ArchetypeProfiles[cellType]
 	if !ok {
-		return nil, errfmt.Errorf("unsupported cell archetype %q in team_configuration %s: must be neuron, muscle, heart, or lungs", cellType, teamConfigID)
+		return "", "", CellArchetypeProfile{}, errfmt.Errorf("unsupported cell archetype %q in team_configuration %s: must be neuron, muscle, heart, or lungs", cellType, teamConfigID)
 	}
 
-	focusArea, _ := teamObj["focus_area"].(string)
+	focusArea := objects.GetString(teamObj, "focus_area")
 	if strings.TrimSpace(focusArea) == "" {
 		focusArea = profile.FocusArea
 	}
+	return cellType, focusArea, profile, nil
+}
 
-	// 3. Dynamically provision persona pods from persona_allocations
-	allocations := parsePersonaAllocations(teamObj)
-	var pods []PersonaPod
-
+func provisionPersonaPods(cellType, focusArea, planID string, profile CellArchetypeProfile, allocations []parsedAllocation) []PersonaPod {
 	if len(allocations) == 0 {
-		// Default archetype allocation
 		podID := fmt.Sprintf("pod-%s-%s-1", cellType, sanitizeRef(profile.DefaultPersona))
-		pods = append(pods, PersonaPod{
+		return []PersonaPod{{
 			PodID:           podID,
 			PersonaRef:      profile.DefaultPersona,
 			Role:            profile.DefaultRole,
 			FocusArea:       focusArea,
 			Status:          "provisioned",
-			PriorityPlanRef: opts.PriorityPlanID,
+			PriorityPlanRef: planID,
 			Capabilities:    profile.Capabilities,
-		})
-	} else {
-		for _, alloc := range allocations {
-			count := alloc.Count
-			if count <= 0 {
-				count = 1
-			}
-			role := alloc.Role
-			if strings.TrimSpace(role) == "" {
-				role = profile.DefaultRole
-			}
-			for i := 1; i <= count; i++ {
-				podID := fmt.Sprintf("pod-%s-%s-%d", cellType, sanitizeRef(alloc.PersonaRef), i)
-				pods = append(pods, PersonaPod{
-					PodID:           podID,
-					PersonaRef:      alloc.PersonaRef,
-					Role:            role,
-					FocusArea:       focusArea,
-					Status:          "provisioned",
-					PriorityPlanRef: opts.PriorityPlanID,
-					Capabilities:    profile.Capabilities,
-				})
-			}
-		}
+		}}
 	}
 
-	// 4. Attach scoped priority plan if specified
+	var pods []PersonaPod
+	for _, alloc := range allocations {
+		count := alloc.Count
+		if count <= 0 {
+			count = 1
+		}
+		role := alloc.Role
+		if strings.TrimSpace(role) == "" {
+			role = profile.DefaultRole
+		}
+		for i := 1; i <= count; i++ {
+			podID := fmt.Sprintf("pod-%s-%s-%d", cellType, sanitizeRef(alloc.PersonaRef), i)
+			pods = append(pods, PersonaPod{
+				PodID:           podID,
+				PersonaRef:      alloc.PersonaRef,
+				Role:            role,
+				FocusArea:       focusArea,
+				Status:          "provisioned",
+				PriorityPlanRef: planID,
+				Capabilities:    profile.Capabilities,
+			})
+		}
+	}
+	return pods
+}
+
+func attachPriorityPlanToTeam(ctx context.Context, opts SpawnOptions, sec *pkgctx.SecurityContext, teamConfigID string) string {
 	planID := strings.TrimSpace(opts.PriorityPlanID)
-	if planID != "" && opts.Storage != nil && !opts.DryRun {
-		planObj, planErr := opts.Storage.Read(ctx, sec, planID)
-		if planErr == nil && planObj != nil {
-			planObj[objects.FieldKeyTeamConfigurationRef] = teamConfigID
-			_ = opts.Storage.Update(ctx, sec, planID, planObj)
-		}
+	if planID == "" || opts.Storage == nil || opts.DryRun {
+		return planID
 	}
+	planObj, planErr := opts.Storage.Read(ctx, sec, planID)
+	if planErr != nil || planObj == nil {
+		return planID
+	}
+	planObj[objects.FieldKeyTeamConfigurationRef] = teamConfigID
+	if updErr := opts.Storage.Update(ctx, sec, planID, planObj); updErr != nil {
+		logging.LogSwallowedError(updErr)
+	}
+	return planID
+}
 
-	// 5. Build SwarmPackage representation
-	var agentConfigs []pack.AgentConfig
+func buildSpawnManifest(teamConfigID, cellType, focusArea, planID string, profile CellArchetypeProfile, allocations []parsedAllocation, pods []PersonaPod) *SpawnManifest {
+	agentConfigs := make([]pack.AgentConfig, 0, len(pods))
 	for _, p := range pods {
 		agentConfigs = append(agentConfigs, pack.AgentConfig{
 			Name: p.PodID,
@@ -228,7 +250,7 @@ func SpawnCellSwarm(ctx context.Context, opts SpawnOptions) (*SpawnManifest, err
 		Agents: agentConfigs,
 	}
 
-	manifest := &SpawnManifest{
+	return &SpawnManifest{
 		TeamConfigID:         teamConfigID,
 		CellArchetype:        cellType,
 		FocusArea:            focusArea,
@@ -239,22 +261,22 @@ func SpawnCellSwarm(ctx context.Context, opts SpawnOptions) (*SpawnManifest, err
 		CreatedAt:            time.Now().UTC(),
 		PackageManifest:      pkgManifest,
 	}
+}
 
-	// 6. Persist provisioned manifest into state directory
-	if !opts.DryRun && projectRoot != "" {
-		persistPaths := []string{
-			filepath.Join(projectRoot, paths.ProjectDataDir, paths.StateDir, paths.MeshStateSubdir, "spawn-manifest-latest.json"),
-		}
-		data, mErr := json.MarshalIndent(manifest, "", "  ")
-		if mErr == nil {
-			for _, p := range persistPaths {
-				_ = fileutil.MkdirAll(filepath.Dir(p), paths.DirPerm755)
-				_ = fileutil.WriteFile(p, data, paths.FilePerm644)
-			}
-		}
+func persistSpawnManifest(projectRoot string, manifest *SpawnManifest) {
+	persistPath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.StateDir, paths.MeshStateSubdir, "spawn-manifest-latest.json")
+	data, mErr := json.MarshalIndent(manifest, "", "  ")
+	if mErr != nil {
+		logging.LogSwallowedError(mErr)
+		return
 	}
-
-	return manifest, nil
+	if err := fileutil.MkdirAll(filepath.Dir(persistPath), paths.DirPerm755); err != nil {
+		logging.LogSwallowedError(err)
+		return
+	}
+	if err := fileutil.WriteFile(persistPath, data, paths.FilePerm644); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 type parsedAllocation struct {

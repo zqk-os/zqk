@@ -73,7 +73,9 @@ func (d *Dispatcher) Start(ctx context.Context) <-chan TaskResult {
 				if err != nil {
 					return // Context canceled or queue closed
 				}
-				_ = d.neuron.Send(ctx, task)
+				if sendErr := d.neuron.Send(ctx, task); sendErr != nil {
+					logging.LogSwallowedError(sendErr)
+				}
 			}
 		}(ctx)
 	})
