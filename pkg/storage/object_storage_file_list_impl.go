@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/storage/crud"
-
 	"gopkg.in/yaml.v3"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -19,12 +18,19 @@ import (
 	"github.com/zqk-os/zqk/pkg/when"
 )
 
+type listStorageContext = pkgctx.StorageContext
+
+type nonCASParseResult struct {
+	parsed *objects.ParsedObject
+	err    error
+}
+
 func deduplicateObjectListByID(objectList []map[string]any) []map[string]any {
 	finalSeenIDs := make(map[string]bool, len(objectList))
 	deduplicatedList := make([]map[string]any, 0, len(objectList))
 	for _, obj := range objectList {
-		objID, ok := obj[objects.FieldKeyID].(string)
-		if ok && objID != emptyValue {
+		objID := objects.GetString(obj, objects.FieldKeyID)
+		if objID != emptyValue {
 			if !finalSeenIDs[objID] {
 				finalSeenIDs[objID] = true
 				deduplicatedList = append(deduplicatedList, obj)
@@ -43,8 +49,7 @@ func projectAndSetResultObjects(kind string, filter ListFilter, result *QueryRes
 	result.Meta[ConstStreamReturnedCount] = len(objectList)
 }
 
-func (f *FileObjectStorage) ListImpl(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter) (*QueryResult, error) {
-	// Check permission
+func (f *FileObjectStorage) ListImpl(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *listStorageContext, filter ListFilter) (*QueryResult, error) {
 	if err := f.checkPermission(secCtx, "read", filter.Kind); err != nil {
 		return nil, err
 	}
@@ -53,33 +58,30 @@ func (f *FileObjectStorage) ListImpl(ctx context.Context, secCtx *pkgctx.Securit
 	// mutations (CLI/hooks/subagents) immediately invalidate stale list entries.
 	f.refreshCASKindIfStale(filter.Kind)
 
-	// Effective limit for pagination (and list cache key)
 	cacheable := filter.Kind != objects.KindKeystoreEntry
 	effectiveLimit := crud.EffectiveListLimit(&filter, storageCtx)
-	// Skip cache when listing all (limit 0) so results always reflect current storage
 	if cacheable && effectiveLimit > 0 {
 		if cached, ok := GetListCache(f.projectRoot, &filter, effectiveLimit); ok {
 			return cached, nil
 		}
 	}
 
-	// Log only when doing real list work (cache miss or non-cacheable)
 	eventLogger := logging.NewEventLogger(ctx)
 	StorageLog(eventLogger.Logger()).Debug(LogEventStorageListMainOperationStartingDebug).
 		Kind(filter.Kind).
 		Log()
 
-	// Stream-backed kinds: list from stream registry + write-behind only; no CAS index or reads.
 	if StreamStorageEnabledForKind(filter.Kind) {
 		return f.listStreamBackedOnly(ctx, secCtx, storageCtx, filter, effectiveLimit, cacheable, eventLogger)
 	}
-
-	// Check if this kind uses content-addressable storage
-	// Check if this kind uses content-addressable storage
 	if f.usesContentAddressableStorage(filter.Kind) {
 		return f.listCASPath(ctx, secCtx, storageCtx, filter, effectiveLimit, cacheable, eventLogger)
 	}
 
+	return f.listNonCASPath(ctx, secCtx, storageCtx, filter, effectiveLimit, cacheable, eventLogger)
+}
+
+func (f *FileObjectStorage) listNonCASPath(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *listStorageContext, filter ListFilter, effectiveLimit int, cacheable bool, eventLogger *logging.EventLogger) (*QueryResult, error) {
 	kindDir, err := f.resolveKindDir(filter.Kind)
 	if err != nil {
 		return nil, err
@@ -90,401 +92,387 @@ func (f *FileObjectStorage) ListImpl(ctx context.Context, secCtx *pkgctx.Securit
 		String("dir_name", filepath.Base(kindDir)).
 		Log()
 
-	// Check if directory exists
-	if _, err := fileutil.Stat(kindDir); err != nil {
-		if fileutil.IsNotExist(err) {
-			StorageLog(eventLogger.Logger()).Debug(LogEventStorageListMainKindDirMissingDebug).
-				String("kind_dir", kindDir).
-				Log()
-			emptyResult := &QueryResult{
-				Objects: []map[string]any{},
-				Groups:  make(map[string][]map[string]any),
-				Meta:    map[string]any{"total_count": 0},
-			}
-			if cacheable && effectiveLimit > 0 {
-				SetListCache(f.projectRoot, &filter, effectiveLimit, emptyResult)
-			}
-			return emptyResult, nil
+	if _, statErr := fileutil.Stat(kindDir); statErr != nil {
+		if fileutil.IsNotExist(statErr) {
+			return f.emptyNonCASListResult(filter, effectiveLimit, cacheable, kindDir, eventLogger), nil
 		}
-		return nil, errfmt.Newf(ConstStreamFailedToStatKindDirectory).Wrap(err)
+		return nil, errfmt.Newf(ConstStreamFailedToStatKindDirectory).Wrap(statErr)
 	}
 
-	// Get bucketing strategy for this kind to understand storage structure
-	// Skip for system objects that don't need bucketing to avoid circular dependencies
-	var bucketStrategy BucketStrategy
-	if filter.Kind != objects.KindBucketingStrategy && filter.Kind != objects.KindSynonym {
-		registry := f.getBucketStrategyRegistry(ctx)
-		if registry != nil {
-			strategy, err := registry.GetStrategyForKind(ctx, filter.Kind)
-			if err == nil {
-				bucketStrategy = strategy
-			}
-		}
-	}
-
-	// Limit concurrent file-heavy list operations so N jobs don't create N*64 workers (see list_count_concurrency.go)
 	listCtx, releaseSlot, err := AcquireListCountContext(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer releaseSlot()
 
-	// Collect file paths using bucketing strategy to understand storage structure
+	filePaths, err := f.resolveNonCASFilePaths(listCtx, filter, kindDir, eventLogger)
+	if err != nil {
+		return nil, err
+	}
+	if listCtx.Err() != nil {
+		return nil, listCtx.Err()
+	}
+
+	results, err := f.parseNonCASFilesParallel(listCtx, filePaths, filter, eventLogger)
+	if err != nil {
+		return nil, err
+	}
+
+	parsedObjects, seenIDs, err := collectParsedListResults(listCtx, results, len(filePaths), eventLogger)
+	if err != nil {
+		return nil, err
+	}
+
+	parsedObjects = f.mergeNonCASWriteBehind(parsedObjects, seenIDs, filter.Kind)
+	StorageLog(eventLogger.Logger()).Debug(LogEventStorageListMainCollectedParsedSortDebug).
+		Int("object_count", len(parsedObjects)).
+		Int("unique_ids", len(seenIDs)).
+		Log()
+
+	return f.finalizeNonCASListResult(secCtx, storageCtx, filter, effectiveLimit, cacheable, parsedObjects), nil
+}
+
+func (f *FileObjectStorage) emptyNonCASListResult(filter ListFilter, effectiveLimit int, cacheable bool, kindDir string, eventLogger *logging.EventLogger) *QueryResult {
+	StorageLog(eventLogger.Logger()).Debug(LogEventStorageListMainKindDirMissingDebug).
+		String("kind_dir", kindDir).
+		Log()
+	emptyResult := &QueryResult{
+		Objects: []map[string]any{},
+		Groups:  make(map[string][]map[string]any),
+		Meta:    map[string]any{"total_count": 0},
+	}
+	if cacheable && effectiveLimit > 0 {
+		SetListCache(f.projectRoot, &filter, effectiveLimit, emptyResult)
+	}
+	return emptyResult
+}
+
+func (f *FileObjectStorage) resolveNonCASFilePaths(listCtx context.Context, filter ListFilter, kindDir string, eventLogger *logging.EventLogger) ([]string, error) {
+	var bucketStrategy BucketStrategy
+	if filter.Kind != objects.KindBucketingStrategy && filter.Kind != objects.KindSynonym {
+		if registry := f.getBucketStrategyRegistry(listCtx); registry != nil {
+			if strategy, stratErr := registry.GetStrategyForKind(listCtx, filter.Kind); stratErr == nil {
+				bucketStrategy = strategy
+			}
+		}
+	}
+
 	StorageLog(eventLogger.Logger()).Debug(LogEventStorageListMainCollectingFilePathsDebug).
 		Kind(filter.Kind).
 		String("kind_dir", kindDir).
 		String("has_strategy", fmt.Sprintf("%v", bucketStrategy != nil)).
 		Log()
+
 	timeRange := f.extractTimeRangeFromFilters(filter.Filters)
 	filePaths, err := f.collectFilePathsWithStrategy(listCtx, filter.Kind, kindDir, bucketStrategy, timeRange, eventLogger)
 	if err != nil {
 		return nil, errfmt.Newf(ConstStreamFailedToCollectFilePaths).Wrap(err)
 	}
 
-	// Deduplicate file paths (in case same file is found multiple times)
-	// Use absolute paths for reliable deduplication
-	seenPaths := make(map[string]bool)
+	return deduplicateNormalizedPaths(filePaths), nil
+}
+
+func deduplicateNormalizedPaths(filePaths []string) []string {
+	seenPaths := make(map[string]bool, len(filePaths))
 	deduplicatedPaths := make([]string, 0, len(filePaths))
 	for _, path := range filePaths {
-		// Normalize to absolute path for reliable comparison
 		absPath, err := filepath.Abs(path)
 		if err != nil {
-			// If abs fails, use original path
 			absPath = path
 		}
-		// Also normalize separators
 		absPath = filepath.Clean(absPath)
 		if !seenPaths[absPath] {
 			seenPaths[absPath] = true
-			deduplicatedPaths = append(deduplicatedPaths, path) // Keep original path format
+			deduplicatedPaths = append(deduplicatedPaths, path)
 		}
 	}
-	filePaths = deduplicatedPaths
+	return deduplicatedPaths
+}
 
-	// Parse objects once for optimized filtering/sorting
-	// Complex nested structures and lists are extracted as typed fields
-	// Original is preserved on disk, so we modify the map in place
-	// Use parallel reads for better performance with many files
-	var parsedObjects []*objects.ParsedObject
-	// Track seen IDs to deduplicate as we collect (more efficient than post-processing)
-	seenIDs := make(map[string]bool)
-
+func (f *FileObjectStorage) parseNonCASFilesParallel(listCtx context.Context, filePaths []string, filter ListFilter, eventLogger *logging.EventLogger) (<-chan nonCASParseResult, error) {
 	StorageLog(eventLogger.Logger()).Debug(LogEventStorageListMainParallelReadStartDebug).
 		Int("file_count", len(filePaths)).
 		Log()
 
-	// Read and parse files in parallel
-	type parseResult struct {
-		parsed *objects.ParsedObject
-		err    error
-	}
-
-	// Bounded worker pool: fixed number of goroutines (not one per file) to avoid thread
-	// exhaustion when listing many files. Each worker pulls paths from workCh and sends parseResult.
-	// Buffer workCh to len(filePaths) — enqueue-before-workers with a small buffer deadlocks
-	// when file count exceeds the buffer (same failure mode as countWithFilters).
-	// TRACK: follow-up in kernel backlog
 	listMaxWorkers := getListReadWorkers()
-	results := make(chan parseResult, listMaxWorkers*2)
-	workCh := make(chan string, len(filePaths))
+	results := make(chan nonCASParseResult, listMaxWorkers*2)
 	numWorkers := listMaxWorkers
 	if len(filePaths) < numWorkers {
 		numWorkers = len(filePaths)
 	}
-
-	// Check context before starting
-	if listCtx.Err() != nil {
-		return nil, listCtx.Err()
-	}
-
 	if numWorkers == 0 {
-		parsedObjects = make([]*objects.ParsedObject, 0)
 		StorageLog(eventLogger.Logger()).Debug(LogEventStorageListMainNoFilePathsDebug).Log()
 		close(results)
-	} else {
-		// Send all paths to work channel
-		for _, p := range filePaths {
-			select {
-			case <-listCtx.Done():
-				return nil, listCtx.Err()
-			case workCh <- p:
-			}
+		return results, nil
+	}
+
+	workCh := make(chan string, len(filePaths))
+	for _, p := range filePaths {
+		select {
+		case <-listCtx.Done():
+			return nil, listCtx.Err()
+		case workCh <- p:
 		}
-		close(workCh)
+	}
+	close(workCh)
 
-		var listWg sync.WaitGroup
-
-		fileListBud := goroutinelabels.DefaultBudget()
-		for w := 0; w < numWorkers; w++ {
-			parseBuilder := goroutinelabels.NewGoroutine(
-				ConstStreamFileStorageParseFile,
-				ConstStreamListFileWorker,
-			).WithWaitGroup(&listWg)
-			// Keep one essential reader outside the optional parallelism budget.
-			if w > 0 && fileListBud != nil {
-				parseBuilder = parseBuilder.WithBudget(fileListBud)
-			}
-			parseBuilder.StartSimple(func() {
-				for filePathCopy := range workCh {
-					select {
-					case <-listCtx.Done():
-						results <- parseResult{nil, listCtx.Err()}
-						continue
-					default:
-					}
-					if IsObjectDraftPlanePath(f.projectRoot, filePathCopy) {
-						results <- parseResult{nil, nil}
-						continue
-					}
-					obj, err := f.readObjectFileFast(filePathCopy)
-					if err != nil {
-						results <- parseResult{nil, err}
-						continue
-					}
-					parsed, err := objects.ParseObject(obj)
-					if err != nil {
-						parsed = &objects.ParsedObject{Raw: obj}
-					}
-					objKind, hasKind := parsed.GetField(objects.FieldKeyKind)
-					_ = hasKind
-					if objKind == nil {
-						if rawKind := objects.GetString(parsed.Raw, objects.FieldKeyKind); rawKind != "" {
-							objKind = rawKind
-						}
-					}
-					objKindStr, ok := objKind.(string)
-					if ok && objKindStr != filter.Kind {
-						results <- parseResult{nil, nil}
-						continue
-					}
-					matches := f.matchesFiltersParsed(parsed, filter.Filters)
-					if matches {
-						select {
-						case results <- parseResult{parsed, nil}:
-						case <-listCtx.Done():
-							return
-						}
-					} else {
-						select {
-						case results <- parseResult{nil, nil}:
-						case <-listCtx.Done():
-							return
-						}
-					}
-				}
-			})
+	var listWg sync.WaitGroup
+	fileListBud := goroutinelabels.DefaultBudget()
+	for w := 0; w < numWorkers; w++ {
+		parseBuilder := goroutinelabels.NewGoroutine(
+			ConstStreamFileStorageParseFile,
+			ConstStreamListFileWorker,
+		).WithWaitGroup(&listWg)
+		if w > 0 && fileListBud != nil {
+			parseBuilder = parseBuilder.WithBudget(fileListBud)
 		}
-
-		fileCloserBuilder := goroutinelabels.NewGoroutine(ConstStreamFileStorageListResultsCloser, ConstStreamWaitingForListWorkersAndClosingResultsChannel).
-			WithCleanup(func() {
-				close(results)
-			})
-		fileCloserBuilder.StartSimple(func() {
-			listWg.Wait()
-			StorageLog(eventLogger.Logger()).Debug(LogEventStorageListMainWorkersCompletedDebug).Log()
+		parseBuilder.StartSimple(func() {
+			f.runNonCASParseWorker(listCtx, workCh, results, filter)
 		})
 	}
 
+	goroutinelabels.NewGoroutine(ConstStreamFileStorageListResultsCloser, ConstStreamWaitingForListWorkersAndClosingResultsChannel).
+		WithCleanup(func() {
+			close(results)
+		}).
+		StartSimple(func() {
+			listWg.Wait()
+			StorageLog(eventLogger.Logger()).Debug(LogEventStorageListMainWorkersCompletedDebug).Log()
+		})
+
+	return results, nil
+}
+
+func (f *FileObjectStorage) runNonCASParseWorker(listCtx context.Context, workCh <-chan string, results chan<- nonCASParseResult, filter ListFilter) {
+	for filePathCopy := range workCh {
+		select {
+		case <-listCtx.Done():
+			select {
+			case results <- nonCASParseResult{nil, listCtx.Err()}:
+			case <-listCtx.Done():
+				return
+			}
+			continue
+		default:
+		}
+		parsed, err := f.parseSingleNonCASFile(filePathCopy, filter)
+		select {
+		case results <- nonCASParseResult{parsed: parsed, err: err}:
+		case <-listCtx.Done():
+			return
+		}
+	}
+}
+
+func (f *FileObjectStorage) parseSingleNonCASFile(filePath string, filter ListFilter) (*objects.ParsedObject, error) {
+	if IsObjectDraftPlanePath(f.projectRoot, filePath) {
+		return nil, nil
+	}
+	obj, err := f.readObjectFileFast(filePath)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := objects.ParseObject(obj)
+	if err != nil {
+		parsed = &objects.ParsedObject{Raw: obj}
+	}
+	objKind, ok := parsed.GetField(objects.FieldKeyKind)
+	if !ok || objKind == nil {
+		if rawKind := objects.GetString(parsed.Raw, objects.FieldKeyKind); rawKind != emptyValue {
+			objKind = rawKind
+		}
+	}
+	if objKindStr, isStr := objKind.(string); isStr && objKindStr != filter.Kind {
+		return nil, nil
+	}
+	if !f.matchesFiltersParsed(parsed, filter.Filters) {
+		return nil, nil
+	}
+	return parsed, nil
+}
+
+func collectParsedListResults(listCtx context.Context, results <-chan nonCASParseResult, totalFiles int, eventLogger *logging.EventLogger) ([]*objects.ParsedObject, map[string]bool, error) {
 	StorageLog(eventLogger.Logger()).Debug(LogEventStorageListMainCollectingResultsDebug).
-		Int("file_count", len(filePaths)).
+		Int("file_count", totalFiles).
 		Log()
 
-	// Collect results with context cancellation
+	parsedObjects := make([]*objects.ParsedObject, 0)
+	seenIDs := make(map[string]bool)
 	collectedCount := 0
 	for {
 		select {
 		case <-listCtx.Done():
 			StorageLog(eventLogger.Logger()).Warn(LogEventStorageListMainContextCancelledCollectWarn).
 				Int("collected", collectedCount).
-				Int("expected", len(filePaths)).
+				Int("expected", totalFiles).
 				Log()
-			return nil, listCtx.Err()
+			return nil, nil, listCtx.Err()
 		case result, ok := <-results:
 			if !ok {
-				// Channel closed, all results collected
 				StorageLog(eventLogger.Logger()).Debug(LogEventStorageListMainAllResultsCollectedDebug).
 					Int(ConstStreamTotalCollected, collectedCount).
-					Int("total_files", len(filePaths)).
+					Int("total_files", totalFiles).
 					Log()
-				goto done
+				return parsedObjects, seenIDs, nil
 			}
 			collectedCount++
 			if collectedCount%10 == 0 {
 				StorageLog(eventLogger.Logger()).Debug(LogEventStorageListMainCollectingResultsDebug).
 					Int("collected", collectedCount).
-					Int("total_files", len(filePaths)).
+					Int("total_files", totalFiles).
 					Log()
 			}
 			if result.err != nil {
-				// Skip files that can't be read (log error if needed)
 				StorageLog(eventLogger.Logger()).Warn(LogEventStorageListMainFailedReadFileWarn).
 					WithError(result.err).
 					Log()
 				continue
 			}
 			if result.parsed != nil {
-				// Deduplicate by ID as we collect (more efficient)
-				var idStr string
-				objID, hasID := result.parsed.GetField(objects.FieldKeyID)
-				_ = hasID
-				when.When(func() bool { return objID != nil }).Then(func() {
-					if str, ok := objID.(string); ok {
-						idStr = str
-					} else {
-						idStr = fmt.Sprintf("%v", objID)
-					}
-				}).OrElse(func() {
-					if rawID := objects.GetString(result.parsed.Raw, objects.FieldKeyID); rawID != "" {
-						idStr = rawID
-					} else if rawID := result.parsed.Raw[objects.FieldKeyID]; rawID != nil {
-						idStr = fmt.Sprintf("%v", rawID)
-					}
-				}).Run()
-				when.When(func() bool { return idStr != emptyValue }).Then(func() {
-					if !seenIDs[idStr] {
+				idStr := extractParsedObjectID(result.parsed)
+				if idStr == emptyValue || !seenIDs[idStr] {
+					if idStr != emptyValue {
 						seenIDs[idStr] = true
-						parsedObjects = append(parsedObjects, result.parsed)
 					}
-				}).OrElse(func() {
 					parsedObjects = append(parsedObjects, result.parsed)
-				}).Run()
+				}
 			}
 		}
 	}
-done:
+}
 
-	// Write-behind: merge pending create/update into list and exclude pending deletes (non-CAS path)
-	if writeBuf := f.loadWriteBuffer(); writeBuf != nil {
-		deletes := writeBuf.PendingDeletesForKind(filter.Kind)
-		for _, id := range writeBuf.ListPendingIDs(filter.Kind) {
-			if seenIDs[id] {
-				continue
-			}
-			op := writeBuf.GetPending(filter.Kind, id)
-			if op == nil || len(op.Data) == 0 {
-				continue
-			}
-			var obj map[string]any
-			if err := yaml.Unmarshal(op.Data, &obj); err != nil {
-				continue
-			}
-			obj[objects.FieldKeyKind] = filter.Kind
-			parsed, _err_83778971 := objects.ParseObject(obj)
-			if _err_83778971 != nil {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, _err_83778971).Log()
-			}
-			seenIDs[id] = true
-			parsedObjects = append(parsedObjects, parsed)
+func extractParsedObjectID(parsed *objects.ParsedObject) string {
+	objID, ok := parsed.GetField(objects.FieldKeyID)
+	if ok && objID != nil {
+		if str, isStr := objID.(string); isStr {
+			return str
 		}
-		if len(deletes) > 0 {
-			filtered := parsedObjects[:0]
-			for _, p := range parsedObjects {
-				objID, hasID := p.GetField(objects.FieldKeyID)
-				_ = hasID
-				idStr, hasIDStr := objID.(string)
-				_ = hasIDStr
-				if idStr == emptyValue {
-					if raw := objects.GetString(p.Raw, objects.FieldKeyID); raw != "" {
-						idStr = raw
-					}
-				}
-				if idStr != emptyValue && deletes[idStr] {
-					continue
-				}
-				filtered = append(filtered, p)
-			}
-			parsedObjects = filtered
-		}
+		return fmt.Sprintf("%v", objID)
 	}
+	if rawID := objects.GetString(parsed.Raw, objects.FieldKeyID); rawID != emptyValue {
+		return rawID
+	}
+	if rawID := parsed.Raw[objects.FieldKeyID]; rawID != nil {
+		return fmt.Sprintf("%v", rawID)
+	}
+	return emptyValue
+}
 
-	StorageLog(eventLogger.Logger()).Debug(LogEventStorageListMainCollectedParsedSortDebug).
-		Int("object_count", len(parsedObjects)).
-		Int("unique_ids", len(seenIDs)).
-		Log()
+func (f *FileObjectStorage) mergeNonCASWriteBehind(parsedObjects []*objects.ParsedObject, seenIDs map[string]bool, kind string) []*objects.ParsedObject {
+	writeBuf := f.loadWriteBuffer()
+	if writeBuf == nil {
+		return parsedObjects
+	}
+	deletes := writeBuf.PendingDeletesForKind(kind)
+	for _, id := range writeBuf.ListPendingIDs(kind) {
+		if seenIDs[id] {
+			continue
+		}
+		op := writeBuf.GetPending(kind, id)
+		if op == nil || len(op.Data) == 0 {
+			continue
+		}
+		var obj map[string]any
+		if err := yaml.Unmarshal(op.Data, &obj); err != nil {
+			continue
+		}
+		obj[objects.FieldKeyKind] = kind
+		parsed, parseErr := objects.ParseObject(obj)
+		if parseErr != nil {
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, parseErr).Log()
+			parsed = &objects.ParsedObject{Raw: obj}
+		}
+		seenIDs[id] = true
+		parsedObjects = append(parsedObjects, parsed)
+	}
+	if len(deletes) == 0 {
+		return parsedObjects
+	}
+	filtered := parsedObjects[:0]
+	for _, p := range parsedObjects {
+		idStr := extractParsedObjectID(p)
+		if idStr != emptyValue && deletes[idStr] {
+			continue
+		}
+		filtered = append(filtered, p)
+	}
+	return filtered
+}
 
-	// Sort using parsed objects (faster for typed field access)
-	// Sort the parsedObjects slice, which maintains order for both parsed and raw
-	// If no sort is specified, sort by ID for deterministic pagination
+func (f *FileObjectStorage) finalizeNonCASListResult(secCtx *pkgctx.SecurityContext, storageCtx *listStorageContext, filter ListFilter, effectiveLimit int, cacheable bool, parsedObjects []*objects.ParsedObject) *QueryResult {
 	when.When(func() bool { return filter.SortBy != emptyValue }).Then(func() {
 		crud.SortParsedObjectsSlice(parsedObjects, filter.SortBy, filter.SortAsc)
 	}).OrElse(func() {
 		crud.SortParsedObjectsSlice(parsedObjects, objects.FieldKeyID, true)
 	}).Run()
 
-	// Convert parsed objects back to maps for output (restores extracted fields)
 	objectList := make([]map[string]any, len(parsedObjects))
 	for i, parsed := range parsedObjects {
 		objectList[i] = parsed.ToMap()
 	}
-
-	// Final deduplication by ID (safety check - should already be deduplicated above)
 	objectList = deduplicateObjectListByID(objectList)
 
-	// Build result (effectiveLimit computed at start of List)
 	result := &QueryResult{
 		Objects: []map[string]any{},
 		Groups:  make(map[string][]map[string]any),
 		Meta:    map[string]any{"total_count": len(objectList)},
 	}
 
-	// Group if requested (grouping happens before pagination for proper grouping)
 	if filter.GroupBy != emptyValue && storageCtx != nil && storageCtx.EnableGrouping {
-		// Group objects
 		grouped := crud.GroupObjects(objectList, filter.GroupBy, storageCtx.MaxGroupSize)
 		result.Groups = grouped
 		result.Meta["total_groups"] = len(grouped)
-		// For List, we return flat list but preserve grouping in metadata if needed
-		// Convert grouped map to flat list for backward compatibility
 		objectList = crud.FlattenGroups(grouped)
 	}
 
-	// Paginate
 	if filter.Offset > 0 || effectiveLimit > 0 {
-		start := filter.Offset
-		if start > len(objectList) {
-			start = len(objectList)
-		}
-		end := start + effectiveLimit
-		if end > len(objectList) {
-			end = len(objectList)
-		}
-		if effectiveLimit == 0 {
-			end = len(objectList)
-		}
-		objectList = objectList[start:end]
+		objectList = paginateObjectList(objectList, filter.Offset, effectiveLimit)
 	}
 
-	// Apply keystore-specific access control if needed
 	if filter.Kind == objects.KindKeystoreEntry {
-		filteredObjects := []map[string]any{}
-		for _, obj := range objectList {
-			// Check ownership before applying access control
-			entryAccountID, _ := obj[objects.FieldKeyAccountID].(string)
-			userOwnsEntry := entryAccountID != emptyValue && entryAccountID == secCtx.AccountID
-			isAdmin := false
-			for _, role := range secCtx.Roles {
-				if role == "admin" {
-					isAdmin = true
-					break
-				}
-			}
-
-			// Only include entries the user owns, or if they're admin/system
-			if userOwnsEntry || isAdmin || (secCtx != nil && secCtx.AccountID == pkgctx.SystemAccountID) {
-				filtered := f.applyKeystoreAccessControl(obj, secCtx)
-				filteredObjects = append(filteredObjects, filtered)
-			}
-			// Otherwise, skip this entry (user doesn't own it and isn't admin)
-		}
-		objectList = filteredObjects
+		objectList = f.filterKeystoreListObjects(objectList, secCtx)
 	}
 
 	projectAndSetResultObjects(filter.Kind, filter, result, objectList)
 	if cacheable && effectiveLimit > 0 {
 		SetListCache(f.projectRoot, &filter, effectiveLimit, result)
 	}
-	return result, nil
+	return result
 }
 
-// listStreamBackedOnly lists objects for a stream-backed kind using stream registry + write-behind only.
-// No CAS index or CAS reads; avoids all CAS activity for scheduler_job, zqk_session, etc.
+func paginateObjectList(objectList []map[string]any, offset, effectiveLimit int) []map[string]any {
+	start := offset
+	if start > len(objectList) {
+		start = len(objectList)
+	}
+	end := start + effectiveLimit
+	if end > len(objectList) || effectiveLimit == 0 {
+		end = len(objectList)
+	}
+	return objectList[start:end]
+}
+
+func (f *FileObjectStorage) filterKeystoreListObjects(objectList []map[string]any, secCtx *pkgctx.SecurityContext) []map[string]any {
+	filteredObjects := make([]map[string]any, 0, len(objectList))
+	isAdmin := false
+	isSystem := false
+	var accountID string
+	if secCtx != nil {
+		accountID = secCtx.AccountID
+		isSystem = secCtx.AccountID == pkgctx.SystemAccountID
+		for _, role := range secCtx.Roles {
+			if role == "admin" {
+				isAdmin = true
+				break
+			}
+		}
+	}
+	for _, obj := range objectList {
+		entryAccountID := objects.GetString(obj, objects.FieldKeyAccountID)
+		userOwnsEntry := entryAccountID != emptyValue && entryAccountID == accountID
+		if userOwnsEntry || isAdmin || isSystem {
+			filteredObjects = append(filteredObjects, f.applyKeystoreAccessControl(obj, secCtx))
+		}
+	}
+	return filteredObjects
+}
