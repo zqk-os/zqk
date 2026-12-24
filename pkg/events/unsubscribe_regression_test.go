@@ -17,18 +17,18 @@ func TestTopicBus_UnsubscribeRemovesHandlerDeterministically(t *testing.T) {
 		topicA++
 		return nil
 	})
-	_ = bus.Subscribe("alpha", func(_ context.Context, _ string, _ any) error {
+	t.Cleanup(bus.Subscribe("alpha", func(_ context.Context, _ string, _ any) error {
 		topicB++
 		return nil
-	})
+	}))
 	unsubAllA := bus.SubscribeAll(func(_ context.Context, _ string, _ any) error {
 		allA++
 		return nil
 	})
-	_ = bus.SubscribeAll(func(_ context.Context, _ string, _ any) error {
+	t.Cleanup(bus.SubscribeAll(func(_ context.Context, _ string, _ any) error {
 		allB++
 		return nil
-	})
+	}))
 
 	if err := bus.Publish(context.Background(), "alpha", "first"); err != nil {
 		t.Fatalf("first publish failed: %v", err)
@@ -57,9 +57,9 @@ func TestTopicBus_UnsubscribeRemovesHandlerDeterministically(t *testing.T) {
 func TestTopicBus_PublishPropagatesHandlerError(t *testing.T) {
 	bus := NewTopicBus(10)
 	wantErr := errors.New("handler boom")
-	_ = bus.Subscribe("err.topic", func(_ context.Context, _ string, _ any) error {
+	t.Cleanup(bus.Subscribe("err.topic", func(_ context.Context, _ string, _ any) error {
 		return wantErr
-	})
+	}))
 	if err := bus.Publish(context.Background(), "err.topic", nil); !errors.Is(err, wantErr) {
 		t.Fatalf("expected %v, got %v", wantErr, err)
 	}
