@@ -133,7 +133,10 @@ func moduleRootForSpecs() (string, bool) {
 	for {
 		data, err := fileutil.ReadFile(filepath.Join(dir, "go.mod"))
 		if err == nil {
-			line, _, _ := strings.Cut(string(data), "\n")
+			line := string(data)
+			if nlIdx := strings.IndexByte(line, '\n'); nlIdx >= 0 {
+				line = line[:nlIdx]
+			}
 			if strings.TrimSpace(line) == "module github.com/zqk-os/zqk" {
 				return dir, true
 			}

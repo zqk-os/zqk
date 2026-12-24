@@ -199,8 +199,7 @@ type specLoaderLockLogger struct {
 	logger logging.Logger
 }
 
-func (l *specLoaderLockLogger) Debug(msg string, fields ...concurrency.LockField) {
-	// Convert LockField to logging fields
+func lockFieldsToLoggingFields(fields []concurrency.LockField) []logging.Field {
 	logFields := make([]logging.Field, 0, len(fields))
 	for _, f := range fields {
 		// Convert value to appropriate logging field type
@@ -218,6 +217,11 @@ func (l *specLoaderLockLogger) Debug(msg string, fields ...concurrency.LockField
 			logFields = append(logFields, logging.String(f.Key, fmt.Sprintf("%v", v)))
 		}
 	}
+	return logFields
+}
+
+func (l *specLoaderLockLogger) Debug(msg string, fields ...concurrency.LockField) {
+	logFields := lockFieldsToLoggingFields(fields)
 	entry := logging.Fluent(l.logger).Debug(msg)
 	if len(logFields) > 0 {
 		entry = entry.WithFields(logFields...)
@@ -226,24 +230,7 @@ func (l *specLoaderLockLogger) Debug(msg string, fields ...concurrency.LockField
 }
 
 func (l *specLoaderLockLogger) Warn(msg string, fields ...concurrency.LockField) {
-	// Convert LockField to logging fields
-	logFields := make([]logging.Field, 0, len(fields))
-	for _, f := range fields {
-		// Convert value to appropriate logging field type
-		switch v := f.Value.(type) {
-		case string:
-			logFields = append(logFields, logging.String(f.Key, v))
-		case int:
-			logFields = append(logFields, logging.Int(f.Key, v))
-		case int64:
-			logFields = append(logFields, logging.Int(f.Key, int(v)))
-		case error:
-			logFields = append(logFields, logging.Error(v))
-		default:
-			// For other types, convert to string
-			logFields = append(logFields, logging.String(f.Key, fmt.Sprintf("%v", v)))
-		}
-	}
+	logFields := lockFieldsToLoggingFields(fields)
 	entry := logging.Fluent(l.logger).Warn(msg)
 	if len(logFields) > 0 {
 		entry = entry.WithFields(logFields...)
@@ -291,7 +278,7 @@ func (sl *SpecLoader) EnsureReady(ctx context.Context) error {
 
 // doEnsureReady runs once per loader; sets specsDir if empty and preloads base specs.
 func (sl *SpecLoader) doEnsureReady(ctx context.Context) error { //nolint:unparam // ctx for LoadFn signature
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&sl.globalMu,
 		LockNameSpecLoaderEnsureReadyDir,
 		sl.logger,
@@ -301,10 +288,16 @@ func (sl *SpecLoader) doEnsureReady(ctx context.Context) error { //nolint:unpara
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	// Warm base specs so dependency graph and common inheritance are cached
-	_, _ = sl.LoadSpecWithInheritance("base_object.yaml")
-	_, _ = sl.LoadSpecWithInheritance("auditable.yaml")
+	if _, err := sl.LoadSpecWithInheritance("base_object.yaml"); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	if _, err := sl.LoadSpecWithInheritance("auditable.yaml"); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return nil
 }
 
@@ -363,7 +356,10 @@ func (sl *SpecLoader) ValidateTraitContracts(specs []*Spec) []ValidationError {
 			}
 			fieldTraits := ExtractFieldTraits(fieldMap)
 			if len(fieldTraits) > 0 {
-				expandedObjectTraits, _ := validator.traitRegistry.ExpandTraits(spec.ResolvedTraits)
+				expandedObjectTraits, expandErr := validator.traitRegistry.ExpandTraits(spec.ResolvedTraits)
+				if expandErr != nil {
+					logging.LogSwallowedError(expandErr)
+				}
 				fieldTraitErrors := validator.traitRegistry.ValidateTraitsWithContext(fieldTraits, "field", expandedObjectTraits)
 				for _, traitErr := range fieldTraitErrors {
 					allErrors = append(allErrors, ValidationError{
@@ -388,29 +384,36 @@ func (sl *SpecLoader) ValidateTraitContracts(specs []*Spec) []ValidationError {
 	return allErrors
 }
 
+func resolveExtraSpecModuleRoot(specsDir string) (string, bool) {
+	if mod, err := paths.ModuleRootFromPath(specsDir); err == nil && mod != "" {
+		return mod, true
+	}
+	if testRoot := zqkenv.TestRoot().Get(); testRoot != "" && strings.HasPrefix(specsDir, testRoot) {
+		return testRoot, true
+	}
+	if fallback, ok := moduleRootForSpecs(); ok && fallback != "" && strings.HasPrefix(specsDir, fallback) {
+		return fallback, true
+	}
+	return "", false
+}
+
 func (sl *SpecLoader) applicableExtraSpecRoots() []string {
 	all := ExtraSpecRoots()
 	if len(all) == 0 {
 		return nil
 	}
-	mod, err := paths.ModuleRootFromPath(sl.specsDir)
-	if err != nil || mod == "" {
-		if testRoot := zqkenv.TestRoot().Get(); testRoot != "" && strings.HasPrefix(sl.specsDir, testRoot) {
-			mod = testRoot
-		} else if fallback, ok := moduleRootForSpecs(); ok && fallback != "" && strings.HasPrefix(sl.specsDir, fallback) {
-			mod = fallback
-		} else {
-			return nil
-		}
+	mod, ok := resolveExtraSpecModuleRoot(sl.specsDir)
+	if !ok {
+		return nil
 	}
 	var out []string
-	repoRoot, _ := moduleRootForSpecs()
+	repoRoot, hasRepoRoot := moduleRootForSpecs()
 	for _, root := range all {
 		if strings.HasPrefix(root, mod) {
 			out = append(out, root)
 			continue
 		}
-		if repoRoot != "" && mod != repoRoot {
+		if hasRepoRoot && repoRoot != "" && mod != repoRoot {
 			if rel, err := filepath.Rel(repoRoot, root); err == nil && !strings.HasPrefix(rel, "..") {
 				cand := filepath.Join(mod, rel)
 				if info, err := fileutil.Stat(cand); err == nil && info.IsDir() {
@@ -428,9 +431,17 @@ func (sl *SpecLoader) specNameIndex() map[string]string {
 		return nil
 	}
 	roots := sl.applicableExtraSpecRoots()
-	idx, _ := sl.specIndex.Load(specIndexKey(sl.specsDir, roots), specIndexStamp(sl.specsDir, roots), func() (map[string]string, error) {
+	return loadCachedStringMap(&sl.specIndex, specIndexKey(sl.specsDir, roots), specIndexStamp(sl.specsDir, roots), func() (map[string]string, error) {
 		return mergeSpecIndexes(sl.specsDir, roots), nil
 	})
+}
+
+func loadCachedStringMap(table *stampmemo.Table[map[string]string], key string, stamp stampmemo.Stamp, fn func() (map[string]string, error)) map[string]string {
+	idx, err := table.Load(key, stamp, fn)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil
+	}
 	return idx
 }
 
@@ -468,7 +479,7 @@ func (sl *SpecLoader) loadFieldReference(ref string) map[string]any {
 		return nil
 	}
 	cands := sl.fieldRefCandidates(ref)
-	parsed, _ := sl.fieldRefs.Load(ref, stampmemo.OfAll(cands...), func() (map[string]any, error) {
+	parsed, err := sl.fieldRefs.Load(ref, stampmemo.OfAll(cands...), func() (map[string]any, error) {
 		for _, absPath := range cands {
 			data, err := fileutil.ReadFile(absPath)
 			if err != nil {
@@ -481,6 +492,10 @@ func (sl *SpecLoader) loadFieldReference(ref string) map[string]any {
 		}
 		return nil, nil
 	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil
+	}
 	return parsed
 }
 
@@ -582,54 +597,69 @@ func (sl *SpecLoader) loadSpecWithInheritanceRecursive(specFile string, visited 
 		return nil, errfmt.Errorf("failed to read spec file %s: %w", specPath, err)
 	}
 
-	// Validate against JSON schema if $schema is present (optional validation)
-	// Skip when ZQK_SKIP_SPEC_SCHEMA_VALIDATION=1 to avoid deep recursion/hang in generate-builders (GENERATE_BUILDERS_SAMPLE_ANALYSIS.md)
-	var tempSpec struct {
-		Schema string `yaml:"$schema"`
-	}
-	if !config.ValidationSkipSpecSchemaValidation().OrDefault(false) && yaml.Unmarshal(data, &tempSpec) == nil {
-		if schemaRef := tempSpec.Schema; schemaRef != emptyValue {
-			// Try to find schemas directory relative to project root
-			schemasDir := filepath.Join(paths.ProjectDataDir, "cli", "specs", "schemas")
-			// Try to resolve from specsDir
-			if sl.specsDir != emptyValue {
-				dir := sl.specsDir
-				for i := 0; i < 10; i++ { // Limit depth
-					testPath := filepath.Join(dir, "..", "..", "..", paths.ProjectDataDir, "cli", "specs", "schemas")
-					if abs, err := filepath.Abs(testPath); err == nil {
-						if _, err := fileutil.Stat(abs); err == nil {
-							schemasDir = abs
-							break
-						}
-					}
-					parent := filepath.Dir(dir)
-					if parent == dir {
-						break
-					}
-					dir = parent
-				}
-			}
-			validator := yamlspec.NewSchemaValidator(schemasDir)
-			if err := validator.ValidateYAML(specPath, schemaRef); err != nil {
-				// Log warning but don't fail (schema validation is optional for now)
-				// In the future, this could be made strict
-				logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-				logging.Fluent(logger).Warn("Schema validation failed for spec").
-					String("spec_path", specPath).
-					String("schema_ref", schemaRef).
-					WithError(err).
-					Log()
-				// Uncomment to make schema validation strict:
-				// return nil, stdErrors.New(errfmt.Newf("schema validation failed for %s: %w", specPath, err).Build())
-			}
-		}
-	}
+	sl.validateSpecSchemaIfEnabled(specPath, data)
 
 	var spec Spec
 	if err := yaml.Unmarshal(data, &spec); err != nil {
 		return nil, errfmt.Errorf("failed to parse spec file %s: %w", specPath, err)
 	}
 
+	if err := sl.resolveLoadedSpec(&spec, visited, specPath, depth); err != nil {
+		return nil, err
+	}
+
+	return &spec, nil
+}
+
+func (sl *SpecLoader) validateSpecSchemaIfEnabled(specPath string, data []byte) {
+	// Validate against JSON schema if $schema is present (optional validation)
+	// Skip when ZQK_SKIP_SPEC_SCHEMA_VALIDATION=1 to avoid deep recursion/hang in generate-builders (GENERATE_BUILDERS_SAMPLE_ANALYSIS.md)
+	var tempSpec struct {
+		Schema string `yaml:"$schema"`
+	}
+	if config.ValidationSkipSpecSchemaValidation().OrDefault(false) || yaml.Unmarshal(data, &tempSpec) != nil {
+		return
+	}
+	schemaRef := tempSpec.Schema
+	if schemaRef == emptyValue {
+		return
+	}
+	schemasDir := sl.resolveSpecSchemasDir()
+	validator := yamlspec.NewSchemaValidator(schemasDir)
+	if err := validator.ValidateYAML(specPath, schemaRef); err != nil {
+		// Log warning but don't fail (schema validation is optional for now)
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		logging.Fluent(logger).Warn("Schema validation failed for spec").
+			String("spec_path", specPath).
+			String("schema_ref", schemaRef).
+			WithError(err).
+			Log()
+	}
+}
+
+func (sl *SpecLoader) resolveSpecSchemasDir() string {
+	schemasDir := filepath.Join(paths.ProjectDataDir, "cli", "specs", "schemas")
+	if sl.specsDir == emptyValue {
+		return schemasDir
+	}
+	dir := sl.specsDir
+	for i := 0; i < 10; i++ { // Limit depth
+		testPath := filepath.Join(dir, "..", "..", "..", paths.ProjectDataDir, "cli", "specs", "schemas")
+		if abs, err := filepath.Abs(testPath); err == nil {
+			if _, err := fileutil.Stat(abs); err == nil {
+				return abs
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return schemasDir
+}
+
+func (sl *SpecLoader) resolveLoadedSpec(spec *Spec, visited map[string]bool, specPath string, depth int) error {
 	// Normalize "null" extends to empty string (YAML "null" is a valid value but we treat it as no parent)
 	if spec.Extends == "null" {
 		spec.Extends = ""
@@ -638,11 +668,8 @@ func (sl *SpecLoader) loadSpecWithInheritanceRecursive(specFile string, visited 
 	// Initialize resolved fields and traits with current spec's values
 	// ResolvedFields stores the complete field definitions (including type, validation, checklist, etc.)
 	spec.ResolvedFields = make(map[string]any)
-	if spec.Fields != nil {
-		// Fields is a map of field definitions, each containing type, validation, checklist, etc.
-		for k, v := range spec.Fields {
-			spec.ResolvedFields[k] = v
-		}
+	for k, v := range spec.Fields {
+		spec.ResolvedFields[k] = v
 	}
 	spec.ResolvedTraits = make([]string, len(spec.Traits))
 	copy(spec.ResolvedTraits, spec.Traits)
@@ -652,29 +679,28 @@ func (sl *SpecLoader) loadSpecWithInheritanceRecursive(specFile string, visited 
 		parentFile := spec.Extends + ".yaml"
 		parentSpec, err := sl.loadSpecCached(parentFile, visited, depth+1)
 		if err != nil {
-			return nil, errfmt.Errorf("failed to load parent spec %s: %w", parentFile, err)
+			return errfmt.Errorf("failed to load parent spec %s: %w", parentFile, err)
 		}
 
-		mergeResolvedOverlay(&spec, parentSpec)
+		mergeResolvedOverlay(spec, parentSpec)
 		// Do not inherit kernel_critical — profile inference (or this file's explicit value) owns it.
 	}
-	if err := sl.mergeComposes(&spec, depth); err != nil {
-		return nil, err
+	if err := sl.mergeComposes(spec, depth); err != nil {
+		return err
 	}
-	applyTraitExclusions(&spec)
-	sl.resolveFieldReferences(&spec)
+	applyTraitExclusions(spec)
+	sl.resolveFieldReferences(spec)
 
 	if spec.StorageProfile != "" {
 		if _, err := datacell.ParseStorageProfile(spec.StorageProfile); err != nil {
-			return nil, errfmt.Errorf("spec %s: %w", specPath, err)
+			return errfmt.Errorf("spec %s: %w", specPath, err)
 		}
 	}
-	applyKernelCriticalDefaults(&spec)
+	applyKernelCriticalDefaults(spec)
 
 	// Set location reference (prefix: or abs:) so the backing file can be re-used where necessary
 	spec.Location = pathRefForSpecFile(specPath)
-
-	return &spec, nil
+	return nil
 }
 
 // ConvertInstanceVersionToBuilderVersion converts instance schema_version format to builder version format
@@ -990,9 +1016,13 @@ func findSpecsDir() string {
 		wd = ""
 	}
 	testRoot := zqkenv.TestRoot().Get()
-	dir, _ := discoveredSpecsDirs.Load(wd+"\x00"+testRoot, stampmemo.Of(wd), func() (string, error) {
+	dir, loadErr := discoveredSpecsDirs.Load(wd+"\x00"+testRoot, stampmemo.Of(wd), func() (string, error) {
 		return locateSpecsDir(wd, testRoot), nil
 	})
+	if loadErr != nil {
+		logging.LogSwallowedError(loadErr)
+		return ""
+	}
 	return dir
 }
 

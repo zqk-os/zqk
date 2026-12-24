@@ -9,6 +9,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 )
 
@@ -62,9 +63,11 @@ func (sl *SpecLoader) loadSpecCached(specFile string, visited map[string]bool, d
 		return nil, err
 	}
 	if spec != nil && spec.Ontology != emptyValue {
-		_, _ = sl.specsByOntology.Load(spec.Ontology, sl.specStamp(specPath), func() (*Spec, error) {
+		if _, loadErr := sl.specsByOntology.Load(spec.Ontology, sl.specStamp(specPath), func() (*Spec, error) {
 			return spec, nil
-		})
+		}); loadErr != nil {
+			logging.LogSwallowedError(loadErr)
+		}
 	}
 	return spec, nil
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // SpecLoaderMetrics tracks metrics for spec loader lock operations
@@ -139,13 +140,15 @@ func (m *SpecLoaderMetrics) RecordOperation(operation string) {
 // recordOperation records an operation count (thread-safe)
 func (m *SpecLoaderMetrics) recordOperation(operation string) {
 	var counter *atomic.Int64
-	_ = concurrency.RunInRLock(&m.operationMu, func() error {
+	if err := concurrency.RunInRLock(&m.operationMu, func() error {
 		counter = m.operationCounts[operation]
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	if counter == nil {
-		_ = concurrency.RunInLock(&m.operationMu, func() error {
+		if err := concurrency.RunInLock(&m.operationMu, func() error {
 			// Double-check after acquiring write lock
 			counter = m.operationCounts[operation]
 			if counter == nil {
@@ -153,7 +156,9 @@ func (m *SpecLoaderMetrics) recordOperation(operation string) {
 				m.operationCounts[operation] = counter
 			}
 			return nil
-		})
+		}); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	}
 
 	counter.Add(1)
@@ -214,12 +219,14 @@ func (m *SpecLoaderMetrics) GetSnapshot() SpecLoaderMetricsSnapshot {
 	}
 
 	// Copy operation counts
-	_ = concurrency.RunInRLock(&m.operationMu, func() error {
+	if err := concurrency.RunInRLock(&m.operationMu, func() error {
 		for op, counter := range m.operationCounts {
 			snapshot.OperationCounts[op] = counter.Load()
 		}
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	return snapshot
 }
@@ -237,8 +244,10 @@ func (m *SpecLoaderMetrics) Reset() {
 	m.timeoutEvents.Store(0)
 	m.objectsPerSecond.Store(0)
 
-	_ = concurrency.RunInLock(&m.operationMu, func() error {
+	if err := concurrency.RunInLock(&m.operationMu, func() error {
 		m.operationCounts = make(map[string]*atomic.Int64)
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }

@@ -27,10 +27,12 @@ func RegisterStatusAlias(alias, preferred string) {
 	if alias == emptyValue {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(&statusAliasesMu, LockNameStatusNormalizeRegisterAlias, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	if err := concurrency.RunInLockWithLogger(&statusAliasesMu, LockNameStatusNormalizeRegisterAlias, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		statusAliases[alias] = preferred
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func lookupStatusAlias(status string) (string, bool) {
@@ -39,10 +41,12 @@ func lookupStatusAlias(status string) (string, bool) {
 	}
 	var preferred string
 	var ok bool
-	_ = concurrency.RunInRLockWithLogger(&statusAliasesMu, LockNameStatusNormalizeLookup, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	if err := concurrency.RunInRLockWithLogger(&statusAliasesMu, LockNameStatusNormalizeLookup, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		preferred, ok = statusAliases[status]
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return preferred, ok
 }
 

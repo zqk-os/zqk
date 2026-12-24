@@ -259,14 +259,9 @@ func (ll *LifecycleLoader) indexedYAML(dir string) map[string]string {
 	if ll == nil || dir == emptyValue {
 		return nil
 	}
-	idx, err := ll.yamlIndex.Load(dir, paths.DomainTreeStamp(dir), func() (map[string]string, error) {
+	return loadCachedStringMap(&ll.yamlIndex, dir, paths.DomainTreeStamp(dir), func() (map[string]string, error) {
 		return paths.IndexYAMLNames(dir), nil
 	})
-	if err != nil {
-		logging.LogSwallowedError(err)
-		return nil
-	}
-	return idx
 }
 
 // LoadLifecycle loads a lifecycle definition for a given object kind

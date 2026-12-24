@@ -154,160 +154,177 @@ func buildSpecIndexFromSpecsDir(specsDir string, skipFailedSpecs bool) (*SpecInd
 
 	config := GetGlobalKindMappingsConfig()
 	for _, base := range ontologies {
-		if base == "_placeholder" {
-			continue
-		}
-		if config != nil && config.ShouldSkipSpec(base) {
-			continue
-		}
-
-		name := base + ".yaml"
-		spec, err := loader.LoadSpecWithInheritance(name)
+		kindSummary, ok, err := buildSpecKindSummary(loader, config, base, skipFailedSpecs)
 		if err != nil {
-			if !skipFailedSpecs {
-				return nil, errfmt.Errorf("load spec %s: %w", name, err)
-			}
-			continue
+			return nil, err
 		}
-		if spec == nil {
-			if !skipFailedSpecs {
-				return nil, errfmt.Errorf("load spec %s: empty spec", name)
-			}
-			continue
-		}
-
-		kind := spec.Ontology
-		if kind == emptyValue {
-			kind = base
-		}
-
-		fields := make([]SpecFieldSummary, 0, len(spec.ResolvedFields))
-		for fieldName, raw := range spec.ResolvedFields {
-			fieldMap, ok := raw.(map[string]any)
-			if !ok {
-				continue
-			}
-
-			const (
-				specKeyType         = "type"
-				specKeySemanticType = "semantic_type"
-				specKeyTraits       = "traits"
-				specKeyRequired     = "required"
-				specKeyValidation   = "validation"
-				specKeyEnum         = "enum"
-			)
-
-			traits := extractStringSlice(fieldMap[specKeyTraits])
-
-			summary := SpecFieldSummary{
-				Name:         fieldName,
-				Type:         asString(fieldMap[specKeyType]),
-				SemanticType: asString(fieldMap[specKeySemanticType]),
-				Traits:       traits,
-				Required:     asBool(fieldMap[specKeyRequired]),
-			}
-
-			if v, ok := fieldMap[specKeyValidation].(map[string]any); ok {
-				if ev, okEnum := v[specKeyEnum].([]any); okEnum {
-					for _, rawEnum := range ev {
-						if s, ok := rawEnum.(string); ok && s != emptyValue {
-							summary.EnumValues = append(summary.EnumValues, s)
-						}
-					}
-				}
-
-				// Numeric and range hints.
-				if isNumericType(summary.Type, summary.SemanticType) {
-					summary.Numeric = true
-				}
-				if minVal, ok := asFloat(v["min"]); ok {
-					summary.MinValue = minVal
-				}
-				if maxVal, ok := asFloat(v["max"]); ok {
-					summary.MaxValue = maxVal
-				}
-
-				// Length constraints (min/max/display_length).
-				if lengthMap, okLen := v["length"].(map[string]any); okLen {
-					if minLen, ok := asInt(lengthMap["min"]); ok {
-						summary.MinLength = minLen
-					}
-					if maxLen, ok := asInt(lengthMap["max"]); ok {
-						summary.MaxLength = maxLen
-					}
-				}
-				if minLen, ok := asInt(v["min_length"]); ok {
-					summary.MinLength = minLen
-				}
-				if maxLen, ok := asInt(v["max_length"]); ok {
-					summary.MaxLength = maxLen
-				}
-				if dl, ok := asInt(v["display_length"]); ok {
-					summary.DisplayLength = dl
-				}
-
-				// Pattern and format hints.
-				if p, ok := v["pattern"].(string); ok && p != emptyValue {
-					summary.Pattern = p
-				}
-				if f, ok := v[FieldKeyFormat].(string); ok && f != emptyValue {
-					summary.Format = normalizeFormatHint(f)
-				}
-			}
-
-			// Heuristic: treat *_ref and *_refs as reference fields.
-			if strings.HasSuffix(fieldName, "_ref") || strings.HasSuffix(fieldName, "_refs") {
-				summary.IsRef = true
-			}
-			if role, ok := EdgeRoleFromFieldDef(fieldMap); ok {
-				summary.EdgeRole = string(role)
-			}
-
-			// Trait-derived flags: groupable/filterable/sortable.
-			if hasTrait(traits, "groupable") {
-				summary.Groupable = true
-			}
-			if hasTrait(traits, "filterable") {
-				summary.Filterable = true
-			}
-			if hasTrait(traits, "sortable") {
-				summary.Sortable = true
-			}
-
-			// Time/date hints from semantic_type when format not explicitly set.
-			if summary.SemanticType != emptyValue && summary.Format == emptyValue {
-				if isDateLike(summary.SemanticType) {
-					summary.DateLike = true
-					// Default date format hint.
-					summary.Format = "YYYY-MM-DD"
-				}
-				if isTimeLike(summary.SemanticType) {
-					summary.TimeLike = true
-					if summary.Format == emptyValue {
-						// Default timestamp format hint.
-						summary.Format = "RFC3339"
-					}
-				}
-			}
-
-			fields = append(fields, summary)
-		}
-
-		sort.Slice(fields, func(i, j int) bool {
-			return fields[i].Name < fields[j].Name
-		})
-
-		index.Kinds[kind] = SpecKindSummary{
-			Kind:           kind,
-			Fields:         fields,
-			StorageProfile: spec.StorageProfile,
-			KernelCritical: cloneBoolPtr(spec.KernelCritical),
+		if ok {
+			index.Kinds[kindSummary.Kind] = kindSummary
 		}
 	}
 
 	index.BuilderSpecCacheRevision = loader.SpecCacheRevision()
 
 	return index, nil
+}
+
+func buildSpecKindSummary(loader *SpecLoader, config *KindMappingsConfig, base string, skipFailedSpecs bool) (SpecKindSummary, bool, error) {
+	if base == "_placeholder" {
+		return SpecKindSummary{}, false, nil
+	}
+	if config != nil && config.ShouldSkipSpec(base) {
+		return SpecKindSummary{}, false, nil
+	}
+
+	name := base + ".yaml"
+	spec, err := loader.LoadSpecWithInheritance(name)
+	if err != nil {
+		if !skipFailedSpecs {
+			return SpecKindSummary{}, false, errfmt.Errorf("load spec %s: %w", name, err)
+		}
+		return SpecKindSummary{}, false, nil
+	}
+	if spec == nil {
+		if !skipFailedSpecs {
+			return SpecKindSummary{}, false, errfmt.Errorf("load spec %s: empty spec", name)
+		}
+		return SpecKindSummary{}, false, nil
+	}
+
+	kind := spec.Ontology
+	if kind == emptyValue {
+		kind = base
+	}
+
+	return SpecKindSummary{
+		Kind:           kind,
+		Fields:         buildSpecFieldSummaries(spec.ResolvedFields),
+		StorageProfile: spec.StorageProfile,
+		KernelCritical: cloneBoolPtr(spec.KernelCritical),
+	}, true, nil
+}
+
+func buildSpecFieldSummaries(resolvedFields map[string]any) []SpecFieldSummary {
+	fields := make([]SpecFieldSummary, 0, len(resolvedFields))
+	for fieldName, raw := range resolvedFields {
+		fieldMap, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		fields = append(fields, buildSpecFieldSummary(fieldName, fieldMap))
+	}
+	sort.Slice(fields, func(i, j int) bool {
+		return fields[i].Name < fields[j].Name
+	})
+	return fields
+}
+
+func buildSpecFieldSummary(fieldName string, fieldMap map[string]any) SpecFieldSummary {
+	const (
+		specKeyType         = "type"
+		specKeySemanticType = "semantic_type"
+		specKeyTraits       = "traits"
+		specKeyRequired     = "required"
+		specKeyValidation   = "validation"
+	)
+
+	traits := extractStringSlice(fieldMap[specKeyTraits])
+	summary := SpecFieldSummary{
+		Name:         fieldName,
+		Type:         asString(fieldMap[specKeyType]),
+		SemanticType: asString(fieldMap[specKeySemanticType]),
+		Traits:       traits,
+		Required:     asBool(fieldMap[specKeyRequired]),
+	}
+
+	if v, ok := fieldMap[specKeyValidation].(map[string]any); ok {
+		applySpecValidationSummary(&summary, v)
+	}
+
+	// Heuristic: treat *_ref and *_refs as reference fields.
+	if strings.HasSuffix(fieldName, "_ref") || strings.HasSuffix(fieldName, "_refs") {
+		summary.IsRef = true
+	}
+	if role, ok := EdgeRoleFromFieldDef(fieldMap); ok {
+		summary.EdgeRole = string(role)
+	}
+
+	// Trait-derived flags: groupable/filterable/sortable.
+	summary.Groupable = hasTrait(traits, "groupable")
+	summary.Filterable = hasTrait(traits, "filterable")
+	summary.Sortable = hasTrait(traits, "sortable")
+
+	// Time/date hints from semantic_type when format not explicitly set.
+	applySpecSemanticTimeHints(&summary)
+
+	return summary
+}
+
+func applySpecValidationSummary(summary *SpecFieldSummary, v map[string]any) {
+	const specKeyEnum = "enum"
+	if ev, okEnum := v[specKeyEnum].([]any); okEnum {
+		for _, rawEnum := range ev {
+			if s, ok := rawEnum.(string); ok && s != emptyValue {
+				summary.EnumValues = append(summary.EnumValues, s)
+			}
+		}
+	}
+
+	// Numeric and range hints.
+	if isNumericType(summary.Type, summary.SemanticType) {
+		summary.Numeric = true
+	}
+	if minVal, ok := asFloat(v["min"]); ok {
+		summary.MinValue = minVal
+	}
+	if maxVal, ok := asFloat(v["max"]); ok {
+		summary.MaxValue = maxVal
+	}
+
+	// Length constraints (min/max/display_length).
+	if lengthMap, okLen := v["length"].(map[string]any); okLen {
+		if minLen, ok := asInt(lengthMap["min"]); ok {
+			summary.MinLength = minLen
+		}
+		if maxLen, ok := asInt(lengthMap["max"]); ok {
+			summary.MaxLength = maxLen
+		}
+	}
+	if minLen, ok := asInt(v["min_length"]); ok {
+		summary.MinLength = minLen
+	}
+	if maxLen, ok := asInt(v["max_length"]); ok {
+		summary.MaxLength = maxLen
+	}
+	if dl, ok := asInt(v["display_length"]); ok {
+		summary.DisplayLength = dl
+	}
+
+	// Pattern and format hints.
+	if p := GetString(v, "pattern"); p != emptyValue {
+		summary.Pattern = p
+	}
+	if f := GetString(v, FieldKeyFormat); f != emptyValue {
+		summary.Format = normalizeFormatHint(f)
+	}
+}
+
+func applySpecSemanticTimeHints(summary *SpecFieldSummary) {
+	if summary.SemanticType == emptyValue || summary.Format != emptyValue {
+		return
+	}
+	if isDateLike(summary.SemanticType) {
+		summary.DateLike = true
+		// Default date format hint.
+		summary.Format = "YYYY-MM-DD"
+	}
+	if isTimeLike(summary.SemanticType) {
+		summary.TimeLike = true
+		if summary.Format == emptyValue {
+			// Default timestamp format hint.
+			summary.Format = "RFC3339"
+		}
+	}
 }
 
 // WriteSpecIndex writes the index as JSON to the given path, creating parent dirs as needed.
