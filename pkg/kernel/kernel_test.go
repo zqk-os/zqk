@@ -44,6 +44,10 @@ func (m *MockStorage) Shutdown(ctx context.Context) error {
 	return nil
 }
 
+func newTestKernelWithSecurityContext(mockServer *MockMCPServer) (*kernel.Kernel, *pkgctx.SecurityContext) {
+	return kernel.NewKernel(&MockStorage{}, mockServer), pkgctx.NewSystemSecurityContext()
+}
+
 func TestKernel_ExecuteMCPTool(t *testing.T) {
 	mockServer := &MockMCPServer{
 		CallToolFunc: func(ctx context.Context, params *mcp.ToolCallParams) (*mcp.ToolCallResult, error) {
@@ -60,10 +64,7 @@ func TestKernel_ExecuteMCPTool(t *testing.T) {
 			}, nil
 		},
 	}
-	mockStorage := &MockStorage{}
-
-	k := kernel.NewKernel(mockStorage, mockServer)
-	secCtx := pkgctx.NewSystemSecurityContext()
+	k, secCtx := newTestKernelWithSecurityContext(mockServer)
 
 	res, err := k.ExecuteMCPTool(context.Background(), secCtx, "test_tool", map[string]any{"arg1": "val1"})
 	if err != nil {
@@ -88,10 +89,7 @@ func TestKernel_ListMCPTools(t *testing.T) {
 			}, nil
 		},
 	}
-	mockStorage := &MockStorage{}
-
-	k := kernel.NewKernel(mockStorage, mockServer)
-	secCtx := pkgctx.NewSystemSecurityContext()
+	k, secCtx := newTestKernelWithSecurityContext(mockServer)
 
 	res, err := k.ListMCPTools(context.Background(), secCtx)
 	if err != nil {
