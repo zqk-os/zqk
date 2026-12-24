@@ -2,9 +2,11 @@ package agentdelivery
 
 import (
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -45,11 +47,18 @@ func AgentPromptDeliveriesJSONLPath(projectRoot string) string {
 	return filepath.Join(projectRoot, paths.ProjectDataDir, paths.LogsDir, paths.SchedulerJobLogsSubdir, AgentPromptDeliveriesJSONLFile)
 }
 
-// AppendDeliveryAuditJSONL appends one JSON line for a delivery audit record. Best-effort; errors are ignored.
+// AppendDeliveryAuditJSONL appends one JSON line for a delivery audit record.
+// Best-effort: failures are logged via the system logger rather than failing the delivery path.
 // Uses the same flock pattern as scheduler agent_prompt_runs.jsonl writers.
 func AppendDeliveryAuditJSONL(projectRoot string, rec *DeliveryAuditRecord) {
+	if err := appendDeliveryAuditJSONL(projectRoot, rec); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func appendDeliveryAuditJSONL(projectRoot string, rec *DeliveryAuditRecord) (retErr error) {
 	if rec == nil {
-		return
+		return nil
 	}
 	rec2 := *rec
 	rec2.Timestamp = zqktime.NowRFC3339UTC()
@@ -57,26 +66,36 @@ func AppendDeliveryAuditJSONL(projectRoot string, rec *DeliveryAuditRecord) {
 
 	data, err := json.Marshal(rec2)
 	if err != nil {
-		return
+		return err
 	}
 	line := append(data, '\n')
 
 	path := AgentPromptDeliveriesJSONLPath(projectRoot)
 	if err := fileutil.MkdirAll(filepath.Dir(path), paths.DirPerm755); err != nil {
-		return
+		return err
 	}
 	lock, err := storagepkg.NewFileLock(path + paths.LockFileSuffix)
 	if err != nil {
-		return
+		return err
 	}
-	defer func() { _ = lock.Close() }()
-	_ = lock.WithLockTimeout(auditJSONLFileLockTimeout, func() error {
+	defer func() {
+		if closeErr := lock.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, closeErr)
+		}
+	}()
+	return lock.WithLockTimeout(auditJSONLFileLockTimeout, func() (writeErr error) {
 		f, err := fileutil.OpenFile(path, fileutil.O_WRONLY|fileutil.O_CREATE|fileutil.O_APPEND, paths.FilePerm644)
 		if err != nil {
-			return nil
+			return err
 		}
-		defer f.Close()
-		_, _ = f.Write(line)
+		defer func() {
+			if closeErr := f.Close(); closeErr != nil {
+				writeErr = errors.Join(writeErr, closeErr)
+			}
+		}()
+		if _, err := f.Write(line); err != nil {
+			return err
+		}
 		return nil
 	})
 }

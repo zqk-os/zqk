@@ -61,7 +61,10 @@ func TestHTTPDeliverer_Deliver(t *testing.T) {
 		if ct := r.Header.Get("Content-Type"); ct != "application/json" {
 			t.Errorf("Content-Type: %q", ct)
 		}
-		b, _ := io.ReadAll(r.Body)
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read body: %v", err)
+		}
 		gotBody = string(b)
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -94,58 +97,44 @@ func TestHTTPDeliverer_Deliver(t *testing.T) {
 	}
 }
 
-func TestHTTPDeliverer_EmptyURL(t *testing.T) {
-	t.Parallel()
-	_, err := (HTTPDeliverer{}).Deliver(context.Background(), Prompt{Markdown: []byte("x")})
+func assertHTTPDeliverURLError(t *testing.T, rawURL, wantSubstr string) {
+	t.Helper()
+	_, err := (HTTPDeliverer{URL: rawURL}).Deliver(context.Background(), Prompt{Markdown: []byte("x")})
 	if err == nil {
 		t.Fatal("want error")
 	}
-	if !strings.Contains(err.Error(), "empty URL") {
+	if !strings.Contains(err.Error(), wantSubstr) {
 		t.Fatalf("err: %v", err)
 	}
+}
+
+func TestHTTPDeliverer_EmptyURL(t *testing.T) {
+	t.Parallel()
+	assertHTTPDeliverURLError(t, "", "empty URL")
 }
 
 func TestHTTPDeliverer_WhitespaceOnlyURL(t *testing.T) {
 	t.Parallel()
-	d := HTTPDeliverer{URL: "  \t "}
-	_, err := d.Deliver(context.Background(), Prompt{Markdown: []byte("x")})
-	if err == nil {
-		t.Fatal("want error")
-	}
-	if !strings.Contains(err.Error(), "empty URL") {
-		t.Fatalf("err: %v", err)
-	}
+	assertHTTPDeliverURLError(t, "  \t ", "empty URL")
 }
 
 func TestHTTPDeliverer_UnsupportedScheme(t *testing.T) {
 	t.Parallel()
-	d := HTTPDeliverer{URL: "ftp://example.com/hook"}
-	_, err := d.Deliver(context.Background(), Prompt{Markdown: []byte("x")})
-	if err == nil {
-		t.Fatal("want error")
-	}
-	if !strings.Contains(err.Error(), "unsupported scheme") {
-		t.Fatalf("err: %v", err)
-	}
+	assertHTTPDeliverURLError(t, "ftp://example.com/hook", "unsupported scheme")
 }
 
 func TestHTTPDeliverer_MissingScheme(t *testing.T) {
 	t.Parallel()
-	d := HTTPDeliverer{URL: "example.com/path"}
-	_, err := d.Deliver(context.Background(), Prompt{Markdown: []byte("x")})
-	if err == nil {
-		t.Fatal("want error")
-	}
-	if !strings.Contains(err.Error(), "missing scheme") {
-		t.Fatalf("err: %v", err)
-	}
+	assertHTTPDeliverURLError(t, "example.com/path", "missing scheme")
 }
 
 func TestHTTPDeliverer_Non2xxReturnsErrorAndStatus(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
-		_, _ = w.Write([]byte("no"))
+		if _, err := w.Write([]byte("no")); err != nil {
+			t.Errorf("write body: %v", err)
+		}
 	}))
 	defer srv.Close()
 
@@ -165,12 +154,18 @@ func TestHTTPDeliverer_Non2xxReturnsErrorAndStatus(t *testing.T) {
 	}
 }
 
-func TestHTTPDeliverer_CustomClient(t *testing.T) {
-	t.Parallel()
+func newStatusOKTestServer(t *testing.T) *httptest.Server {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestHTTPDeliverer_CustomClient(t *testing.T) {
+	t.Parallel()
+	srv := newStatusOKTestServer(t)
 
 	d := HTTPDeliverer{URL: srv.URL, Client: srv.Client()}
 	_, err := d.Deliver(context.Background(), Prompt{Markdown: []byte("body"), SessionID: "id", Format: "agent-prompt"})
@@ -181,10 +176,7 @@ func TestHTTPDeliverer_CustomClient(t *testing.T) {
 
 func TestHTTPDeliverer_URLTrimSpace(t *testing.T) {
 	t.Parallel()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
+	srv := newStatusOKTestServer(t)
 
 	d := HTTPDeliverer{URL: "  " + srv.URL + "  "}
 	_, err := d.Deliver(context.Background(), Prompt{Markdown: []byte("z")})
@@ -234,6 +226,29 @@ func TestHTTPDeliverer_Bearer(t *testing.T) {
 	}
 }
 
+func readDeliveryAuditLines(t *testing.T, dir string) []string {
+	t.Helper()
+	path := AgentPromptDeliveriesJSONLPath(dir)
+	b, err := fileutil.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trimmed := strings.TrimSpace(string(b))
+	if trimmed == "" {
+		return nil
+	}
+	return strings.Split(trimmed, "\n")
+}
+
+func unmarshalDeliveryAuditRecord(t *testing.T, line string) DeliveryAuditRecord {
+	t.Helper()
+	var got DeliveryAuditRecord
+	if err := json.Unmarshal([]byte(line), &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
 func TestAppendDeliveryAuditJSONL(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -246,15 +261,11 @@ func TestAppendDeliveryAuditJSONL(t *testing.T) {
 		MarkdownBytes:        3,
 	}
 	AppendDeliveryAuditJSONL(dir, rec)
-	path := AgentPromptDeliveriesJSONLPath(dir)
-	b, err := fileutil.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
+	lines := readDeliveryAuditLines(t, dir)
+	if len(lines) != 1 {
+		t.Fatalf("want 1 line, got %d", len(lines))
 	}
-	var got DeliveryAuditRecord
-	if err := json.Unmarshal([]byte(strings.TrimSpace(string(b))), &got); err != nil {
-		t.Fatal(err)
-	}
+	got := unmarshalDeliveryAuditRecord(t, lines[0])
 	if got.EventType != EventTypeAgentPromptDelivery {
 		t.Fatalf("EventType: %v", got.EventType)
 	}
@@ -295,22 +306,12 @@ func TestAppendDeliveryAuditJSONL_AppendsSecondLine(t *testing.T) {
 		DeliveredTo:          []string{"stdout"},
 		MarkdownBytes:        2,
 	})
-	path := AgentPromptDeliveriesJSONLPath(dir)
-	b, err := fileutil.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	lines := readDeliveryAuditLines(t, dir)
 	if len(lines) != 2 {
-		t.Fatalf("want 2 lines, got %d: %q", len(lines), string(b))
+		t.Fatalf("want 2 lines, got %d: %q", len(lines), strings.Join(lines, "\n"))
 	}
-	var first, second DeliveryAuditRecord
-	if err := json.Unmarshal([]byte(lines[0]), &first); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal([]byte(lines[1]), &second); err != nil {
-		t.Fatal(err)
-	}
+	first := unmarshalDeliveryAuditRecord(t, lines[0])
+	second := unmarshalDeliveryAuditRecord(t, lines[1])
 	if first.ConvergenceSessionID != "a" || second.ConvergenceSessionID != "b" {
 		t.Fatalf("ids: %v %v", first.ConvergenceSessionID, second.ConvergenceSessionID)
 	}
