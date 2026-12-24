@@ -199,7 +199,9 @@ func TestExtended_EnvelopeTickDispatch_RetryPID(t *testing.T) {
 	}
 	defer func() { _ = sp.Shutdown(ctx) }()
 
+	defer WithGlobalSchedulerRollback()()
 	sched := NewScheduler(sp, objects.GetGlobalSpecLoader(), objects.GetGlobalLifecycleLoader()).(*Scheduler)
+	defer sched.Stop()
 
 	// 1. Static dispatch helpers
 	_ = envelopeTickDispatchJobTypeAllowed(JobTypeCachePrewarm, false, nil)

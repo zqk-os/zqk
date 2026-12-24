@@ -154,7 +154,9 @@ func TestReleaseCoverageExtraEnvelopeTickDispatch(t *testing.T) {
 			t.Logf("create scheduler job %s: %v", jobType, err)
 		}
 	}
+	defer WithGlobalSchedulerRollback()()
 	sched := NewScheduler(store, nil, nil).(*Scheduler)
+	defer sched.Stop()
 
 	if out := sched.DispatchEnvelopeTickResolvedJobs(ctx, nil, []string{"lifecycle_check"}); out.Evaluated {
 		t.Fatal("dispatch without envelope job was evaluated")
