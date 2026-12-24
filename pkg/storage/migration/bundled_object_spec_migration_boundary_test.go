@@ -16,29 +16,41 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/testenvroot"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-func TestBundledObjectSpecMigration_DuplicateStemAndUpdateBoundaries(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "dup-stem-migration")
-	specsDir := filepath.Join(root, paths.ProcessInternalObjectSpecsDir)
-	nestedDir := filepath.Join(specsDir, "nested")
-	require.NoError(t, fileutil.MkdirAll(nestedDir, paths.DirPerm755))
+type migrationTestEnv struct {
+	root     string
+	specsDir string
+	store    storage.ObjectStorageProvider
+}
 
-	store, err := storage.NewFileObjectStorageForTest(root)
+func newMigrationTestStore(t *testing.T, subdir string) migrationTestEnv {
+	t.Helper()
+	repoRoot, err := paths.ModuleRootFromPath(".")
+	require.NoError(t, err)
+
+	root := filepath.Join(t.TempDir(), subdir)
+	require.NoError(t, testenvroot.BootstrapRoot(root, repoRoot))
+
+	store, err := storage.GetGlobalStorageProviderCache().GetOrCreate(pkgctx.NewSystemContext(), root)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		assert.NoError(t, store.Shutdown(context.Background()))
-		opts := storage.TempProjectTeardown(root, store)
+		opts := storage.TempProjectTeardown(root, nil)
 		assert.NoError(t, storage.RunProjectTestTeardown(opts))
 	})
 
-	// Clear copied repo specs so this test exercises only our deterministic duplicate-stem fixtures in <1s.
-	copiedEntries, err := fileutil.ReadDir(specsDir)
-	require.NoError(t, err)
-	for _, ent := range copiedEntries {
-		require.NoError(t, fileutil.RemoveAll(filepath.Join(specsDir, ent.Name())))
-	}
+	// Clear copied repo specs so tests exercise only deterministic local fixtures in <1s.
+	specsDir := filepath.Join(root, paths.ProcessInternalObjectSpecsDir)
+	require.NoError(t, fileutil.RemoveAll(specsDir))
+	require.NoError(t, fileutil.MkdirAll(specsDir, paths.DirPerm755))
+	return migrationTestEnv{root: root, specsDir: specsDir, store: store}
+}
+
+func TestBundledObjectSpecMigration_DuplicateStemAndUpdateBoundaries(t *testing.T) {
+	env := newMigrationTestStore(t, "dup-stem-migration")
+	nestedDir := filepath.Join(env.specsDir, "nested")
 	require.NoError(t, fileutil.MkdirAll(nestedDir, paths.DirPerm755))
 
 	// Duplicate stem across nested + flat paths must update cleanly without unknown-field or status self-transition errors.
@@ -47,29 +59,29 @@ func TestBundledObjectSpecMigration_DuplicateStemAndUpdateBoundaries(t *testing.
 	noOntologyYAML := "description: Helper fragment without ontology key.\n"
 
 	require.NoError(t, fileutil.WriteFile(filepath.Join(nestedDir, "dup_kind.yaml"), []byte(nestedYAML), paths.FilePerm644))
-	require.NoError(t, fileutil.WriteFile(filepath.Join(specsDir, "dup_kind.yaml"), []byte(flatYAML), paths.FilePerm644))
-	require.NoError(t, fileutil.WriteFile(filepath.Join(specsDir, "_ignored.yaml"), []byte(flatYAML), paths.FilePerm644))
-	require.NoError(t, fileutil.WriteFile(filepath.Join(specsDir, "notes.txt"), []byte("ignore non-yaml"), paths.FilePerm644))
-	require.NoError(t, fileutil.WriteFile(filepath.Join(specsDir, "no_ontology.yaml"), []byte(noOntologyYAML), paths.FilePerm644))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(env.specsDir, "dup_kind.yaml"), []byte(flatYAML), paths.FilePerm644))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(env.specsDir, "_ignored.yaml"), []byte(flatYAML), paths.FilePerm644))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(env.specsDir, "notes.txt"), []byte("ignore non-yaml"), paths.FilePerm644))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(env.specsDir, "no_ontology.yaml"), []byte(noOntologyYAML), paths.FilePerm644))
 
 	ctx := pkgctx.NewSystemContext()
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	stats, err := EnsureBundledObjectSpecsMigrated(ctx, root, logger)
+	stats, err := EnsureBundledObjectSpecsMigrated(ctx, env.root, logger)
 	require.NoError(t, err)
 	assert.Equal(t, 0, stats.Errors)
 	assert.GreaterOrEqual(t, stats.Created, 1)
 	assert.GreaterOrEqual(t, stats.Updated, 1)
 
 	// Removing the earlier flat copy leaves nested/dup_kind.yaml (written last in WalkDir lexical order) so re-running skips idempotently.
-	require.NoError(t, fileutil.Remove(filepath.Join(specsDir, "dup_kind.yaml")))
-	stats2, err := EnsureBundledObjectSpecsMigrated(ctx, root, logger)
+	require.NoError(t, fileutil.Remove(filepath.Join(env.specsDir, "dup_kind.yaml")))
+	stats2, err := EnsureBundledObjectSpecsMigrated(ctx, env.root, logger)
 	require.NoError(t, err)
 	assert.Equal(t, 0, stats2.Errors)
 	assert.GreaterOrEqual(t, stats2.Skipped, 1)
 
 	// promoteBundledObjectSpecLeaveStatus is a no-op when object is already at target leave status.
 	secCtx := pkgctx.NewSystemSecurityContext()
-	require.NoError(t, promoteBundledObjectSpecLeaveStatus(ctx, store, secCtx, ObjectSpecIDForStem("dup_kind"), objects.ObjectStatusImplemented))
+	require.NoError(t, promoteBundledObjectSpecLeaveStatus(ctx, env.store, secCtx, ObjectSpecIDForStem("dup_kind"), objects.ObjectStatusImplemented))
 }
 
 func TestBundledObjectSpecMigration_NegativeAdversarialBoundaries(t *testing.T) {
@@ -86,21 +98,10 @@ func TestBundledObjectSpecMigration_NegativeAdversarialBoundaries(t *testing.T) 
 	assert.Equal(t, BundledObjectSpecMigrationStats{}, emptyStats)
 
 	// 2. Directory containing only malformed/unreadable YAML returns non-nil firstErr.
-	badRoot := filepath.Join(t.TempDir(), "bad-specs")
-	store, err := storage.NewFileObjectStorageForTest(badRoot)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		assert.NoError(t, store.Shutdown(context.Background()))
-		opts := storage.TempProjectTeardown(badRoot, store)
-		assert.NoError(t, storage.RunProjectTestTeardown(opts))
-	})
-
-	badSpecsDir := filepath.Join(badRoot, paths.ProcessInternalObjectSpecsDir)
-	require.NoError(t, fileutil.RemoveAll(badSpecsDir))
-	require.NoError(t, fileutil.MkdirAll(badSpecsDir, paths.DirPerm755))
-	require.NoError(t, fileutil.WriteFile(filepath.Join(badSpecsDir, "corrupt.yaml"), []byte(":\t:[\n"), paths.FilePerm644))
+	badEnv := newMigrationTestStore(t, "bad-specs")
+	require.NoError(t, fileutil.WriteFile(filepath.Join(badEnv.specsDir, "corrupt.yaml"), []byte(":\t:[\n"), paths.FilePerm644))
 	if os.Geteuid() != 0 {
-		noReadPath := filepath.Join(badSpecsDir, "unreadable.yaml")
+		noReadPath := filepath.Join(badEnv.specsDir, "unreadable.yaml")
 		require.NoError(t, fileutil.WriteFile(noReadPath, []byte("ontology: x\n"), paths.FilePerm644))
 		require.NoError(t, fileutil.Chmod(noReadPath, 0o000))
 		t.Cleanup(func() {
@@ -108,7 +109,7 @@ func TestBundledObjectSpecMigration_NegativeAdversarialBoundaries(t *testing.T) 
 		})
 	}
 
-	badStats, badErr := EnsureBundledObjectSpecsMigrated(ctx, badRoot, logger)
+	badStats, badErr := EnsureBundledObjectSpecsMigrated(ctx, badEnv.root, logger)
 	require.Error(t, badErr)
 	assert.GreaterOrEqual(t, badStats.Errors, 1)
 
@@ -119,22 +120,12 @@ func TestBundledObjectSpecMigration_NegativeAdversarialBoundaries(t *testing.T) 
 	require.Error(t, statErr)
 
 	if os.Geteuid() != 0 {
-		unreadableDirRoot := filepath.Join(t.TempDir(), "unreadable-specs")
-		uStore, uErr := storage.NewFileObjectStorageForTest(unreadableDirRoot)
-		require.NoError(t, uErr)
+		unreadableEnv := newMigrationTestStore(t, "unreadable-specs")
+		require.NoError(t, fileutil.Chmod(unreadableEnv.specsDir, 0o000))
 		t.Cleanup(func() {
-			assert.NoError(t, uStore.Shutdown(context.Background()))
-			opts := storage.TempProjectTeardown(unreadableDirRoot, uStore)
-			assert.NoError(t, storage.RunProjectTestTeardown(opts))
+			assert.NoError(t, fileutil.Chmod(unreadableEnv.specsDir, paths.DirPerm755))
 		})
-		uSpecsDir := filepath.Join(unreadableDirRoot, paths.ProcessInternalObjectSpecsDir)
-		require.NoError(t, fileutil.RemoveAll(uSpecsDir))
-		require.NoError(t, fileutil.MkdirAll(uSpecsDir, paths.DirPerm755))
-		require.NoError(t, fileutil.Chmod(uSpecsDir, 0o000))
-		t.Cleanup(func() {
-			assert.NoError(t, fileutil.Chmod(uSpecsDir, paths.DirPerm755))
-		})
-		_, walkErr := EnsureBundledObjectSpecsMigrated(ctx, unreadableDirRoot, logger)
+		_, walkErr := EnsureBundledObjectSpecsMigrated(ctx, unreadableEnv.root, logger)
 		require.Error(t, walkErr)
 	}
 }
