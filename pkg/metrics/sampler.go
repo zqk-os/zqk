@@ -29,10 +29,10 @@ func inferAggregationObjectKind(cfgKind string, events []map[string]any) string 
 		return cfgKind
 	}
 	for _, ev := range events {
-		if k, ok := ev[objects.FieldKeyKind].(string); ok && k != emptyValue {
+		if k := objects.GetString(ev, objects.FieldKeyKind); k != emptyValue {
 			return k
 		}
-		if k, ok := ev[objects.FieldKeyTargetKind].(string); ok && k != emptyValue {
+		if k := objects.GetString(ev, objects.FieldKeyTargetKind); k != emptyValue {
 			return k
 		}
 	}
@@ -165,12 +165,17 @@ func NewSampler(config *SamplerConfig, storageProvider storage.ObjectStorageProv
 	return s, nil
 }
 
+type batchEvictCandidate struct {
+	key       string
+	createdAt time.Time
+}
+
 // Sample adds an event to the sampler batch
 // Returns true if the batch was flushed (full or timeout)
 func (s *Sampler) Sample(event map[string]any) (bool, error) {
-	kind, _ := event[objects.FieldKeyKind].(string)
+	kind := objects.GetString(event, objects.FieldKeyKind)
 	if kind == emptyValue {
-		kind, _ = event[objects.FieldKeyTargetKind].(string)
+		kind = objects.GetString(event, objects.FieldKeyTargetKind)
 	}
 	if kind == emptyValue {
 		kind = s.config.ObjectKind
@@ -179,23 +184,39 @@ func (s *Sampler) Sample(event map[string]any) (bool, error) {
 		return false, nil
 	}
 	if !s.config.Enabled {
-		// Sampling disabled - create metric immediately
 		return s.createMetricImmediately(event)
 	}
 
-	// Determine batch key
 	batchKey := s.getBatchKey(event)
-
-	var batch *SamplerBatch
-	var exists bool
-	var evictCandidates []struct {
-		key       string
-		createdAt time.Time
+	batch, err := s.getOrCreateBatch(batchKey)
+	if err != nil {
+		return false, err
 	}
+
+	eventCount, err := s.appendEventToBatch(batch, event)
+	if err != nil {
+		return false, err
+	}
+
+	if eventCount >= s.config.BatchSize {
+		if err := s.flushBatch(batchKey); err != nil {
+			return false, errfmt.Newf("failed to flush batch").Wrap(err)
+		}
+		return true, nil
+	}
+
+	return false, nil
+}
+
+func (s *Sampler) getOrCreateBatch(batchKey string) (*SamplerBatch, error) {
+	var batch *SamplerBatch
+	var evictCandidates []batchEvictCandidate
 	var batchCount int
-	_ = concurrency.RunInLockWithLogger(
+
+	if lockErr := concurrency.RunInLockWithLogger(
 		&s.mu, LockNameSamplerGetOrCreateBatch, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
+			var exists bool
 			batch, exists = s.batches[batchKey]
 			if !exists {
 				batch = &SamplerBatch{
@@ -207,23 +228,19 @@ func (s *Sampler) Sample(event map[string]any) (bool, error) {
 			}
 			batchCount = len(s.batches)
 			if batchCount > maxSamplerBatchKeys {
-				evictCandidates = make([]struct {
-					key       string
-					createdAt time.Time
-				}, 0, batchCount-1)
+				evictCandidates = make([]batchEvictCandidate, 0, batchCount-1)
 				for k, b := range s.batches {
 					if k == batchKey {
 						continue
 					}
-					evictCandidates = append(evictCandidates, struct {
-						key       string
-						createdAt time.Time
-					}{key: k, createdAt: b.CreatedAt})
+					evictCandidates = append(evictCandidates, batchEvictCandidate{key: k, createdAt: b.CreatedAt})
 				}
 			}
 			return nil
 		},
-	)
+	); lockErr != nil {
+		return nil, lockErr
+	}
 
 	// Evict oldest batches (by CreatedAt) when over cap so s.batches stays bounded (avoids memory leak).
 	if len(evictCandidates) > 0 {
@@ -233,15 +250,20 @@ func (s *Sampler) Sample(event map[string]any) (bool, error) {
 				return evictCandidates[i].createdAt.Before(evictCandidates[j].createdAt)
 			})
 			for i := 0; i < n && i < len(evictCandidates); i++ {
-				_ = s.flushBatch(evictCandidates[i].key) // best effort
+				if flushErr := s.flushBatch(evictCandidates[i].key); flushErr != nil {
+					logging.LogSwallowedError(flushErr)
+				}
 			}
 		}
 	}
 
-	// Add event to batch
+	return batch, nil
+}
+
+func (s *Sampler) appendEventToBatch(batch *SamplerBatch, event map[string]any) (int, error) {
 	now := time.Now().UTC()
 	var eventCount int
-	_ = concurrency.RunInLockWithLogger(
+	if lockErr := concurrency.RunInLockWithLogger(
 		&batch.mu, LockNameSamplerBatchAddEvent, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			if len(batch.Events) == 0 {
@@ -252,32 +274,24 @@ func (s *Sampler) Sample(event map[string]any) (bool, error) {
 			eventCount = len(batch.Events)
 			return nil
 		},
-	)
-
-	// Check if batch is full
-	if eventCount >= s.config.BatchSize {
-		// Flush batch
-		if err := s.flushBatch(batchKey); err != nil {
-			return false, errfmt.Newf("failed to flush batch").Wrap(err)
-		}
-		return true, nil
+	); lockErr != nil {
+		return 0, lockErr
 	}
-
-	return false, nil
+	return eventCount, nil
 }
 
 // getBatchKey returns the key for the batch this event belongs to
 func (s *Sampler) getBatchKey(event map[string]any) string {
 	if s.config.GroupByObjectID {
 		// Use object ID as batch key
-		if objectID, ok := event["object_id"].(string); ok && objectID != emptyValue {
+		if objectID := objects.GetString(event, "object_id"); objectID != emptyValue {
 			return objectID
 		}
-		if targetID, ok := event[objects.FieldKeyTargetID].(string); ok && targetID != emptyValue {
+		if targetID := objects.GetString(event, objects.FieldKeyTargetID); targetID != emptyValue {
 			return targetID
 		}
 		// Fallback to kind if object ID not available
-		if kind, ok := event[objects.FieldKeyKind].(string); ok {
+		if kind := objects.GetString(event, objects.FieldKeyKind); kind != emptyValue {
 			return kind
 		}
 	}
@@ -289,7 +303,7 @@ func (s *Sampler) getBatchKey(event map[string]any) string {
 func (s *Sampler) flushBatch(batchKey string) error {
 	var batch *SamplerBatch
 	var exists bool
-	_ = concurrency.RunInLockWithLogger(
+	if lockErr := concurrency.RunInLockWithLogger(
 		&s.mu, LockNameSamplerFlushBatchGet, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			if batch, exists = s.batches[batchKey]; exists {
@@ -297,14 +311,16 @@ func (s *Sampler) flushBatch(batchKey string) error {
 			}
 			return nil
 		},
-	)
+	); lockErr != nil {
+		return lockErr
+	}
 	if !exists {
 		return nil // Batch already flushed or doesn't exist
 	}
 
 	var events []map[string]any
 	var firstSeen, lastSeen time.Time
-	_ = concurrency.RunInLockWithLogger(
+	if lockErr := concurrency.RunInLockWithLogger(
 		&batch.mu, LockNameSamplerFlushBatchCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			events = batch.Events
@@ -312,7 +328,9 @@ func (s *Sampler) flushBatch(batchKey string) error {
 			lastSeen = batch.LastSeen
 			return nil
 		},
-	)
+	); lockErr != nil {
+		return lockErr
+	}
 
 	if len(events) == 0 {
 		return nil // Empty batch, nothing to do
@@ -353,8 +371,6 @@ func (s *Sampler) flushBatch(batchKey string) error {
 }
 
 // aggregateEvents aggregates a batch of events
-//
-//nolint:unparam // Always returns nil error - function is designed to always succeed
 func (s *Sampler) aggregateEvents(events []map[string]any, _ *AggregationConfig) (map[string]any, error) {
 	// For now, use the aggregator's Aggregate method
 	// In the future, we could optimize this for in-memory aggregation
@@ -389,8 +405,6 @@ func (s *Sampler) aggregateEvents(events []map[string]any, _ *AggregationConfig)
 }
 
 // createMetricObject persists a sampled batch as a base_metric (same goroutine as flush).
-//
-//nolint:unparam // Return value is intentionally unused - function creates metric object but doesn't use the ID
 func (s *Sampler) createMetricObject(
 	ctx context.Context,
 	config *AggregationConfig,
@@ -456,7 +470,9 @@ func (s *Sampler) flushTickerLoop() {
 		case <-s.ctx.Done():
 			return
 		case <-s.flushTicker.C:
-			_ = s.FlushAll() //nolint:errcheck // Periodic flush - errors are non-critical
+			if err := s.FlushAll(); err != nil {
+				logging.LogSwallowedError(err)
+			}
 		}
 	}
 }
@@ -464,7 +480,7 @@ func (s *Sampler) flushTickerLoop() {
 // FlushAll flushes all pending batches
 func (s *Sampler) FlushAll() error {
 	var batchKeys []string
-	_ = concurrency.RunInLockWithLogger(
+	if lockErr := concurrency.RunInLockWithLogger(
 		&s.mu, LockNameSamplerFlushAllCopyKeys, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			batchKeys = make([]string, 0, len(s.batches))
@@ -473,7 +489,9 @@ func (s *Sampler) FlushAll() error {
 			}
 			return nil
 		},
-	)
+	); lockErr != nil {
+		return lockErr
+	}
 
 	var errors []error
 	for _, key := range batchKeys {
@@ -501,38 +519,44 @@ func (s *Sampler) Stop() error {
 // GetBatchCount returns the number of active batches
 func (s *Sampler) GetBatchCount() int {
 	var count int
-	_ = concurrency.RunInRLockWithLogger(
+	if lockErr := concurrency.RunInRLockWithLogger(
 		&s.mu, LockNameSamplerGetBatchCount, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			count = len(s.batches)
 			return nil
 		},
-	)
+	); lockErr != nil {
+		logging.LogSwallowedError(lockErr)
+	}
 	return count
 }
 
 // GetTotalPendingEvents returns the total number of events in all batches
 func (s *Sampler) GetTotalPendingEvents() int {
 	var batchesCopy map[string]*SamplerBatch
-	_ = concurrency.RunInRLockWithLogger(
+	if lockErr := concurrency.RunInRLockWithLogger(
 		&s.mu, LockNameSamplerGetTotalEventsCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			batchesCopy = make(map[string]*SamplerBatch, len(s.batches))
 			maps.Copy(batchesCopy, s.batches)
 			return nil
 		},
-	)
+	); lockErr != nil {
+		logging.LogSwallowedError(lockErr)
+	}
 
 	total := 0
 	for _, batch := range batchesCopy {
 		var eventCount int
-		_ = concurrency.RunInLockWithLogger(
+		if lockErr := concurrency.RunInLockWithLogger(
 			&batch.mu, LockNameSamplerBatchGetEventCount, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 			func() error {
 				eventCount = len(batch.Events)
 				return nil
 			},
-		)
+		); lockErr != nil {
+			logging.LogSwallowedError(lockErr)
+		}
 		total += eventCount
 	}
 	return total
