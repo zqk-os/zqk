@@ -241,6 +241,33 @@ func TestRunner_LoadOperationTimeout(t *testing.T) {
 	}
 }
 
+func startBlockedRunnerLoad(t *testing.T, name string, cfg LoaderTimeoutConfig, loadErr error, opts ...RunnerOption) (*Runner, func(), <-chan error) {
+	t.Helper()
+	started := make(chan struct{})
+	release := make(chan struct{})
+
+	loadFn := func(ctx context.Context) error {
+		close(started)
+		<-release
+		return loadErr
+	}
+
+	allOpts := append([]RunnerOption{WithTimeoutConfig(cfg)}, opts...)
+	r := NewRunner(name, loadFn, allOpts...)
+
+	done := make(chan error, 1)
+	goroutinelabels.NewGoroutine("test_"+name, "starts blocked load").StartSimple(func() {
+		done <- r.Load(context.Background())
+	})
+	<-started
+
+	var once sync.Once
+	releaseFn := func() {
+		once.Do(func() { close(release) })
+	}
+	return r, releaseFn, done
+}
+
 func TestRunner_WaitForCompletionTimeout(t *testing.T) {
 	cfg := LoaderTimeoutConfig{
 		WaitForCompletion: 40 * time.Millisecond,
@@ -248,24 +275,8 @@ func TestRunner_WaitForCompletionTimeout(t *testing.T) {
 		LoadOperation:     500 * time.Millisecond,
 	}
 
-	started := make(chan struct{})
-	release := make(chan struct{})
-
-	loadFn := func(ctx context.Context) error {
-		close(started)
-		<-release
-		return nil
-	}
-
 	cb := &mockCallback{}
-	r := NewRunner("wait_timeout_runner", loadFn, WithTimeoutConfig(cfg), WithCallback(cb))
-
-	// Goroutine 1 starts load
-	goroutinelabels.NewGoroutine("test_runner_wait_timeout", "starts long load").StartSimple(func() {
-		_ = r.Load(context.Background())
-	})
-
-	<-started
+	r, release, loadDone := startBlockedRunnerLoad(t, "wait_timeout_runner", cfg, nil, WithCallback(cb))
 
 	// Goroutine 2 enters waitForCompletion and times out
 	err := r.Load(context.Background())
@@ -281,7 +292,10 @@ func TestRunner_WaitForCompletionTimeout(t *testing.T) {
 	}
 
 	// Clean up goroutine 1
-	close(release)
+	release()
+	if bgErr := <-loadDone; bgErr != nil {
+		t.Fatalf("background load failed unexpectedly: %v", bgErr)
+	}
 }
 
 func TestRunner_WaitForCompletion_ContextCancelled(t *testing.T) {
@@ -290,22 +304,7 @@ func TestRunner_WaitForCompletion_ContextCancelled(t *testing.T) {
 		PublishChannel:    100 * time.Millisecond,
 	}
 
-	started := make(chan struct{})
-	release := make(chan struct{})
-
-	loadFn := func(ctx context.Context) error {
-		close(started)
-		<-release
-		return nil
-	}
-
-	r := NewRunner("wait_cancel_runner", loadFn, WithTimeoutConfig(cfg))
-
-	goroutinelabels.NewGoroutine("test_runner_wait_cancel", "starts load").StartSimple(func() {
-		_ = r.Load(context.Background())
-	})
-
-	<-started
+	r, release, loadDone := startBlockedRunnerLoad(t, "wait_cancel_runner", cfg, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // cancel immediately
@@ -315,7 +314,10 @@ func TestRunner_WaitForCompletion_ContextCancelled(t *testing.T) {
 		t.Fatalf("expected context.Canceled, got %v", err)
 	}
 
-	close(release)
+	release()
+	if bgErr := <-loadDone; bgErr != nil {
+		t.Fatalf("background load failed unexpectedly: %v", bgErr)
+	}
 }
 
 func TestRunner_WaitForCompletion_PublishChannelTimeout(t *testing.T) {
@@ -395,29 +397,13 @@ func TestRunner_WaitForCompletion_PropagatesLoadErrorToWaiters(t *testing.T) {
 		PublishChannel:    100 * time.Millisecond,
 	}
 
-	started := make(chan struct{})
-	release := make(chan struct{})
 	expectedErr := errors.New("underlying load failed")
-
-	loadFn := func(ctx context.Context) error {
-		close(started)
-		<-release
-		return expectedErr
-	}
-
 	cb := &mockCallback{}
-	r := NewRunner("error_prop_runner", loadFn, WithTimeoutConfig(cfg), WithCallback(cb))
+	r, release, loadDone := startBlockedRunnerLoad(t, "error_prop_runner", cfg, expectedErr, WithCallback(cb))
 
 	var waitErr error
 	var wg sync.WaitGroup
 	wg.Add(1)
-
-	// Goroutine 1 starts load
-	goroutinelabels.NewGoroutine("test_error_prop_loader", "runs load function").StartSimple(func() {
-		_ = r.Load(context.Background())
-	})
-
-	<-started
 
 	// Goroutine 2 waits for completion
 	goroutinelabels.NewGoroutine("test_error_prop_waiter", "waits for completion").StartSimple(func() {
@@ -427,9 +413,12 @@ func TestRunner_WaitForCompletion_PropagatesLoadErrorToWaiters(t *testing.T) {
 
 	// Wait deterministically until goroutine 2 enters waitForCompletion.
 	waitForRunnerWaiters(t, r, 1)
-	close(release)
+	release()
 	wg.Wait()
 
+	if bgErr := <-loadDone; !errors.Is(bgErr, expectedErr) {
+		t.Fatalf("expected background load to return expectedErr, got %v", bgErr)
+	}
 	if !errors.Is(waitErr, expectedErr) {
 		t.Fatalf("expected waiter to receive expectedErr, got %v", waitErr)
 	}

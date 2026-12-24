@@ -23,7 +23,10 @@ func (m *mockSpine) Publish(_ context.Context, event infrastructure.Event) error
 func TestActivityLog_SignedPulse(t *testing.T) {
 	ctx := context.Background()
 	spine := &mockSpine{}
-	signer, _ := crypto.GenerateKeypair()
+	signer, err := crypto.GenerateKeypair()
+	if err != nil {
+		t.Fatalf("GenerateKeypair failed: %v", err)
+	}
 
 	log := hivemind.NewActivityLog(spine, signer)
 

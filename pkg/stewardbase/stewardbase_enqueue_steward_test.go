@@ -49,10 +49,14 @@ func stewardQueueFilePath(projectRoot string) string {
 	return filepath.Join(projectRoot, paths.ProjectDataDir, paths.LogsDir, "datacell", "steward_enqueue.jsonl")
 }
 
+func newStewardTestEnv(t *testing.T) (context.Context, string) {
+	t.Helper()
+	return context.Background(), t.TempDir()
+}
+
 func TestEnqueueStewardMaintenance_UnknownStorageProfileRejection(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	tmpDir := t.TempDir()
+	ctx, tmpDir := newStewardTestEnv(t)
 
 	testProfiles := []datacell.StorageProfile{
 		"",
@@ -195,8 +199,7 @@ func TestEnqueueStewardMaintenance_DetailTruncation(t *testing.T) {
 
 func TestEnqueueStewardMaintenance_LoggerEmission(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	tmpDir := t.TempDir()
+	ctx, tmpDir := newStewardTestEnv(t)
 
 	var buf bytes.Buffer
 	logger := logging.NewLogger(&buf, logging.InfoLevel, logging.NewJSONFormatter(ctx))
@@ -228,8 +231,7 @@ func TestEnqueueStewardMaintenance_LoggerEmission(t *testing.T) {
 
 func TestEnqueueStewardMaintenance_NilLoggerAndRecordSchema(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	tmpDir := t.TempDir()
+	ctx, tmpDir := newStewardTestEnv(t)
 
 	op := datacell.MaintenanceOp{
 		Name:   "op_nil_logger",
@@ -320,8 +322,7 @@ func TestAppendStewardEnqueueRecord_FilesystemBlockError(t *testing.T) {
 
 func TestEnqueueStewardMaintenance_ConcurrentQueueWrites(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	tmpDir := t.TempDir()
+	ctx, tmpDir := newStewardTestEnv(t)
 
 	const workerCount = 15
 	var wg sync.WaitGroup
