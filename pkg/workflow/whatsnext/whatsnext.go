@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/interactionpolicy"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/objects/koi"
 	observerpkg "github.com/zqk-os/zqk/pkg/observer"
@@ -56,7 +57,7 @@ func HasNonStarterStrategicObjects(ctx context.Context, sp StrategicObjectLister
 		return false
 	}
 	secCtx := resolveWhatsNextSecurityContext(ctx)
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	checks := []struct {
 		kind      string
@@ -162,35 +163,62 @@ func EvaluateSearchCompliance(projectRoot string) *interceptor.ComplianceSteerin
 }
 
 func resolvePriorityPlanForWhatsNext(ctx context.Context, sp storage.ObjectStorageProvider, explicit string, personaIDs []string) (planID string, summ *WhatsNextPriorityPlan, activePlans []WhatsNextPriorityPlan) {
-	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
-
 	// 1. Explicit plan request always wins — no work check needed.
 	if explicit != emptyValue {
-		obj, err := sp.Read(ctx, secCtx, explicit)
-		if err == nil && obj != nil && hasPersonaMatch(obj, personaIDs) {
-			pID, pSumm := summarizePriorityPlan(obj)
+		if pID, pSumm, ok := resolveExplicitWhatsNextPlan(ctx, sp, explicit, personaIDs); ok {
 			return pID, pSumm, nil
-		}
-		res, lerr := sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
-			ById(objects.KindPriorityPlan, explicit).
-			IncludeFields(objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyActiveOrder, objects.FieldKeyPersonaRefs).
-			Build())
-		if lerr != nil || len(res.Objects) == 0 {
-			res, lerr = sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
-				ById(objects.KindStrategicPlan, explicit).
-				IncludeFields(objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyActiveOrder, objects.FieldKeyPersonaRefs).
-				Build())
-		}
-		if lerr == nil && len(res.Objects) > 0 {
-			if hasPersonaMatch(res.Objects[0], personaIDs) {
-				pID, pSumm := summarizePriorityPlan(res.Objects[0])
-				return pID, pSumm, nil
-			}
 		}
 	}
 
 	// 2. Collect all candidate plans (operational + strategic).
+	candidates, hasNonStarter := collectWhatsNextPlanCandidates(ctx, sp, explicit, personaIDs)
+
+	// 3. Fallback to the hardcoded default starter plan only when no real plans or user strategic objects exist
+	// (preserving paused-starter resolution on fresh greenfield projects).
+	if len(candidates) == 0 {
+		if !hasNonStarter {
+			pID, pSumm := fallbackStarterPlan(ctx, sp, personaIDs)
+			return pID, pSumm, nil
+		}
+		return "", nil, nil
+	}
+
+	candidates = preferSeatedPlansWithOpenWork(ctx, sp, candidates, personaIDs)
+
+	// 4. Score candidates: prefer shovel-ready execution plans over grooming megas.
+	return scoreAndSelectWhatsNextPlan(ctx, sp, candidates, personaIDs)
+}
+
+func resolveExplicitWhatsNextPlan(ctx context.Context, sp storage.ObjectStorageProvider, explicit string, personaIDs []string) (string, *WhatsNextPriorityPlan, bool) {
+	secCtx := pkgctx.NewSystemSecurityContext()
+	storageCtx := pkgctx.GetStorageContext()
+
+	obj, err := sp.Read(ctx, secCtx, explicit)
+	if err == nil && obj != nil && hasPersonaMatch(obj, personaIDs) {
+		pID, pSumm := summarizePriorityPlan(obj)
+		return pID, pSumm, true
+	}
+	res, lerr := sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
+		ById(objects.KindPriorityPlan, explicit).
+		IncludeFields(objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyActiveOrder, objects.FieldKeyPersonaRefs).
+		Build())
+	if lerr != nil || len(res.Objects) == 0 {
+		res, lerr = sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
+			ById(objects.KindStrategicPlan, explicit).
+			IncludeFields(objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyActiveOrder, objects.FieldKeyPersonaRefs).
+			Build())
+	}
+	if lerr == nil && len(res.Objects) > 0 && hasPersonaMatch(res.Objects[0], personaIDs) {
+		pID, pSumm := summarizePriorityPlan(res.Objects[0])
+		return pID, pSumm, true
+	}
+	return "", nil, false
+}
+
+func collectWhatsNextPlanCandidates(ctx context.Context, sp storage.ObjectStorageProvider, explicit string, personaIDs []string) ([]map[string]any, bool) {
+	secCtx := pkgctx.NewSystemSecurityContext()
+	storageCtx := pkgctx.GetStorageContext()
+
 	// Shared with CLI whats-next so grooming next-columns appear in ambient.
 	// TRACK: follow-up in kernel backlog
 	planStatuses := objects.PlanWhatsNextCandidateStatuses()
@@ -212,30 +240,7 @@ func resolvePriorityPlanForWhatsNext(ctx context.Context, sp storage.ObjectStora
 	}
 
 	hasNonStarter := explicit != defaultAlphaPriorityPlanID && HasNonStarterStrategicObjects(ctx, sp)
-	filterStarter := func(items []map[string]any) []map[string]any {
-		if explicit == defaultAlphaPriorityPlanID {
-			return items
-		}
-		if !hasNonStarter {
-			for _, obj := range items {
-				if koi.ID(obj) != defaultAlphaPriorityPlanID {
-					hasNonStarter = true
-					break
-				}
-			}
-		}
-		if !hasNonStarter {
-			return items
-		}
-		realOnly := make([]map[string]any, 0, len(items))
-		for _, obj := range items {
-			if koi.ID(obj) != defaultAlphaPriorityPlanID {
-				realOnly = append(realOnly, obj)
-			}
-		}
-		return realOnly
-	}
-	candidates = filterStarter(candidates)
+	candidates, hasNonStarter = filterStarterPlanCandidates(candidates, explicit, hasNonStarter)
 
 	// Also try a broad list in case status filtering missed some
 	if len(candidates) == 0 {
@@ -253,7 +258,7 @@ func resolvePriorityPlanForWhatsNext(ctx context.Context, sp storage.ObjectStora
 				}
 			}
 		}
-		candidates = filterStarter(candidates)
+		candidates, hasNonStarter = filterStarterPlanCandidates(candidates, explicit, hasNonStarter)
 	}
 
 	filtered := candidates[:0]
@@ -262,27 +267,49 @@ func resolvePriorityPlanForWhatsNext(ctx context.Context, sp storage.ObjectStora
 			filtered = append(filtered, obj)
 		}
 	}
-	candidates = filterStarter(filtered)
+	return filterStarterPlanCandidates(filtered, explicit, hasNonStarter)
+}
 
-	// 3. Fallback to the hardcoded default starter plan only when no real plans or user strategic objects exist
-	// (preserving paused-starter resolution on fresh greenfield projects).
-	if len(candidates) == 0 {
-		if !hasNonStarter {
-			if obj, err := sp.Read(ctx, secCtx, defaultAlphaPriorityPlanID); err == nil && obj != nil && hasPersonaMatch(obj, personaIDs) {
-				if !koi.IsStatus(obj, objects.ObjectStatusComplete) && !koi.IsStatus(obj, objects.ObjectStatusArchived) {
-					if planHasWork(ctx, sp, defaultAlphaPriorityPlanID) {
-						pID, pSumm := summarizePriorityPlan(obj)
-						return pID, pSumm, nil
-					}
-				}
+func filterStarterPlanCandidates(items []map[string]any, explicit string, hasNonStarter bool) ([]map[string]any, bool) {
+	if explicit == defaultAlphaPriorityPlanID {
+		return items, hasNonStarter
+	}
+	if !hasNonStarter {
+		for _, obj := range items {
+			if koi.ID(obj) != defaultAlphaPriorityPlanID {
+				hasNonStarter = true
+				break
 			}
 		}
-		return "", nil, nil
 	}
+	if !hasNonStarter {
+		return items, false
+	}
+	realOnly := make([]map[string]any, 0, len(items))
+	for _, obj := range items {
+		if koi.ID(obj) != defaultAlphaPriorityPlanID {
+			realOnly = append(realOnly, obj)
+		}
+	}
+	return realOnly, true
+}
 
-	candidates = preferSeatedPlansWithOpenWork(ctx, sp, candidates, personaIDs)
+func fallbackStarterPlan(ctx context.Context, sp storage.ObjectStorageProvider, personaIDs []string) (string, *WhatsNextPriorityPlan) {
+	secCtx := pkgctx.NewSystemSecurityContext()
+	obj, err := sp.Read(ctx, secCtx, defaultAlphaPriorityPlanID)
+	if err != nil || obj == nil || !hasPersonaMatch(obj, personaIDs) {
+		return "", nil
+	}
+	if koi.IsStatus(obj, objects.ObjectStatusComplete) || koi.IsStatus(obj, objects.ObjectStatusArchived) {
+		return "", nil
+	}
+	if !planHasWork(ctx, sp, defaultAlphaPriorityPlanID) {
+		return "", nil
+	}
+	return summarizePriorityPlan(obj)
+}
 
-	// 4. Score candidates: prefer shovel-ready execution plans over grooming megas.
+func scoreAndSelectWhatsNextPlan(ctx context.Context, sp storage.ObjectStorageProvider, candidates []map[string]any, personaIDs []string) (string, *WhatsNextPriorityPlan, []WhatsNextPriorityPlan) {
 	// When any in_progress/active plan has open (non-terminal) BLIs, do not let
 	// grooming/prioritizing umbrella plans win solely on historical link count.
 	executionReady := false
@@ -298,7 +325,10 @@ func resolvePriorityPlanForWhatsNext(ctx context.Context, sp storage.ObjectStora
 		}
 	}
 
-	var bestPlan map[string]any
+	var (
+		bestPlan    map[string]any
+		activePlans []WhatsNextPriorityPlan
+	)
 	bestScore := -1
 
 	for _, obj := range candidates {
@@ -413,7 +443,7 @@ func preferSeatedPlansWithOpenWork(ctx context.Context, sp storage.ObjectStorage
 // personaIDs filters BLIs (unassigned stays eligible). Empty filter counts all open children.
 func countOpenLinkedBLIs(ctx context.Context, sp storage.ObjectStorageProvider, planID string, personaIDs []string) int {
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	countOpen := func(objs []map[string]any) int {
 		count := 0
@@ -453,7 +483,7 @@ func countOpenLinkedBLIs(ctx context.Context, sp storage.ObjectStorageProvider, 
 // Retained for callers/tests that need total membership; scoring uses countOpenLinkedBLIs.
 func countLinkedBLIs(ctx context.Context, sp storage.ObjectStorageProvider, planID string) int {
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	res, err := sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
 		ForPlan(objects.KindBacklogItem, planID).
@@ -475,7 +505,7 @@ func summarizePriorityPlan(obj map[string]any) (string, *WhatsNextPriorityPlan) 
 
 func countBacklogByStatus(ctx context.Context, sp storage.ObjectStorageProvider, primaryPlanID string, activePlanIDs []string, personaIDs []string) map[string]int {
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	planIDSet := make(map[string]bool)
 	if primaryPlanID != emptyValue {
@@ -589,7 +619,7 @@ func GetAgentPersonaIDs(ctx context.Context, sp PersonaLister, explicitPersonaID
 	}
 
 	sysSecCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	res, err := sp.List(ctx, sysSecCtx, storageCtx, storage.DefaultQueryFactory.
 		NotArchived(objects.KindPersona).
 		IncludeFields(objects.FieldKeyID, objects.FieldKeyRole, objects.FieldKeyStatus).
@@ -659,7 +689,7 @@ func hasPersonaMatch(obj map[string]any, personaIDs []string) bool {
 
 func listActiveOrPausedConvergenceSessions(ctx context.Context, sp storage.ObjectStorageProvider) []WhatsNextCVSRow {
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	res, err := sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
 		Builder(objects.KindConvergenceSession).
 		StatusIn("active", "paused").
@@ -831,30 +861,37 @@ func Execute(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot 
 	rows := listActiveOrPausedConvergenceSessions(ctx, sp)
 	out.ConvergenceSessionsActive = rows
 
-	if !req.SkipMeasure {
-		if req.SessionID != emptyValue {
-			out.MeasureSessionID = &req.SessionID
-		} else {
-			def := pickDefaultMeasureSessionID(rows)
-			if def != emptyValue {
-				out.MeasureSessionID = &def
-			}
-		}
+	populateConvergenceMeasure(projectRoot, req, rows, &out)
+	populateTelemetryAndTips(projectRoot, &out)
+	populateAmbienceAndReadiness(ctx, sp, projectRoot, req, planID, activePlans, &out)
 
-		if out.MeasureSessionID != nil && *out.MeasureSessionID != emptyValue {
-			measure, err := runSchedulerConvergenceMeasureJSON(projectRoot, *out.MeasureSessionID)
-			if err != nil {
-				out.MeasureError = err.Error()
-			} else {
-				out.MeasureCompressed = compressWhatsNextMeasure(measure)
-			}
-		} else {
-			out.MeasureSkipReason = "no --session-id and no active/paused convergence_session"
-		}
-	} else {
+	return &out, nil
+}
+
+func populateConvergenceMeasure(projectRoot string, req *QueryRequest, rows []WhatsNextCVSRow, out *WhatsNextOut) {
+	if req.SkipMeasure {
 		out.MeasureSkipReason = "skipped via --skip-measure"
+		return
+	}
+	if req.SessionID != emptyValue {
+		out.MeasureSessionID = &req.SessionID
+	} else if def := pickDefaultMeasureSessionID(rows); def != emptyValue {
+		out.MeasureSessionID = &def
 	}
 
+	if out.MeasureSessionID == nil || *out.MeasureSessionID == emptyValue {
+		out.MeasureSkipReason = "no --session-id and no active/paused convergence_session"
+		return
+	}
+	measure, err := runSchedulerConvergenceMeasureJSON(projectRoot, *out.MeasureSessionID)
+	if err != nil {
+		out.MeasureError = err.Error()
+		return
+	}
+	out.MeasureCompressed = compressWhatsNextMeasure(measure)
+}
+
+func populateTelemetryAndTips(projectRoot string, out *WhatsNextOut) {
 	out.ObserverTips = getObserverTips()
 	if sig := EvaluateSearchCompliance(projectRoot); sig != nil {
 		out.SearchCompliance = sig
@@ -873,7 +910,9 @@ func Execute(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot 
 		// Peek only — AdvanceCAPStage runs after stage delivery evidence.
 		out.AgentInstruction = SelectCAPInstruction(projectRoot, out.BacklogCountsByStatus)
 	}
+}
 
+func populateAmbienceAndReadiness(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot string, req *QueryRequest, planID string, activePlans []WhatsNextPriorityPlan, out *WhatsNextOut) {
 	amb := LoadKernelAmbience(projectRoot)
 	var ambientPlanIDs []string
 	for _, p := range activePlans {
@@ -899,7 +938,11 @@ func Execute(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot 
 	}
 
 	// Materialized View: Probe zero-cost projection and trigger async background recovery if disrupted
-	if lite, _ := GetOrRecoverPayload(ctx, sp, projectRoot, DefaultStalenessTolerance); lite != nil {
+	lite, recoverErr := GetOrRecoverPayload(ctx, sp, projectRoot, DefaultStalenessTolerance)
+	if recoverErr != nil {
+		logging.LogSwallowedError(recoverErr)
+	}
+	if lite != nil {
 		out.MaterializedViewStale = lite.Stale
 		out.MaterializedViewRecovering = lite.Recovering
 		out.MaterializedViewDegradedReason = lite.DegradedReason
@@ -910,6 +953,4 @@ func Execute(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot 
 		out.PipelineFeedback = feedback
 		out.PipelineConvergenceCue = EvaluatePipelineConvergenceCue(feedback)
 	}
-
-	return &out, nil
 }
