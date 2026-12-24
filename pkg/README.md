@@ -120,7 +120,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [kindsynonyms](./kindsynonyms/) | `github.com/zqk-os/zqk/pkg/kindsynonyms` | 2+3 | 3 | - | ❌ - | Synonym mapping, alias resolution, and plural-to-singular kind translation. |
 | [librarypack](./librarypack/) | `github.com/zqk-os/zqk/pkg/librarypack` | 1+1 | 1 | - | ❌ - | Reusable component library pack registering shared traits and behaviors. |
 | [license](./license/) | `github.com/zqk-os/zqk/pkg/license` | 1+3 | 3 | - | ❌ - | Open-source license compliance, copyright header verification, and SPDX tracking. |
-| [lifecycle](./lifecycle/) | `github.com/zqk-os/zqk/pkg/lifecycle` | 16+33 | 33 | - | ❌ - | Kernel object lifecycle state machine, phase transitions, and validation rules. |
+| [lifecycle](./lifecycle/) | `github.com/zqk-os/zqk/pkg/lifecycle` | 16+34 | 34 | - | ❌ - | Kernel object lifecycle state machine, phase transitions, and validation rules. |
 | [liveness](./liveness/) | `github.com/zqk-os/zqk/pkg/liveness` | 3+4 | 4 | - | ❌ - | Liveness component and domain abstractions for ZQK Core. |
 | [llm](./llm/) | `github.com/zqk-os/zqk/pkg/llm` | 23+24 | 24 | semanticcache | ❌ - | LLM client abstractions, prompt completion handlers, and model provider routing. |
 | [loader](./loader/) | `github.com/zqk-os/zqk/pkg/loader` | 3+4 | 4 | - | ✅ [README](./loader/README.md) | Abstract **component loader** pattern: shared state as atomics, callback on state change, configurable timeouts (default config... |
@@ -162,7 +162,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [pipelinepack](./pipelinepack/) | `github.com/zqk-os/zqk/pkg/pipelinepack` | 1+1 | 1 | - | ❌ - | Pipeline and task workflow step pack. |
 | [pm](./pm/) | `github.com/zqk-os/zqk/pkg/pm` | 2+5 | 5 | - | ❌ - | Program and project management models, milestones, and deliverables. |
 | [policy](./policy/) | `github.com/zqk-os/zqk/pkg/policy` | 2+3 | 3 | - | ❌ - | Kernel policy definitions, enforcement hooks, and rule evaluation. |
-| [policyinterrupt](./policyinterrupt/) | `github.com/zqk-os/zqk/pkg/policyinterrupt` | 1+3 | 3 | - | ❌ - | Emergency policy interrupts, execution halting, and safety interlocks. |
+| [policyinterrupt](./policyinterrupt/) | `github.com/zqk-os/zqk/pkg/policyinterrupt` | 1+4 | 4 | - | ❌ - | Emergency policy interrupts, execution halting, and safety interlocks. |
 | [precommit](./precommit/) | `github.com/zqk-os/zqk/pkg/precommit` | 1+6 | 6 | - | ❌ - | Types and logic for the pre-commit hook that reads background-check results. Category files are written by scheduler jobs (lint... |
 | [predicate](./predicate/) | `github.com/zqk-os/zqk/pkg/predicate` | 2+4 | 4 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [primaryorch](./primaryorch/) | `github.com/zqk-os/zqk/pkg/primaryorch` | 5+10 | 10 | - | ❌ - | Primary agent orchestration engine, session coordination, and run tracking. |
@@ -250,7 +250,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [verification](./verification/) | `github.com/zqk-os/zqk/pkg/verification` | 1+4 | 4 | matrix | ❌ - | Formal verification of kernel constraints, schemas, and invariants. |
 | [vet](./vet/) | `github.com/zqk-os/zqk/pkg/vet` | 24+27 | 27 | - | ❌ - | Code quality vetting, static analysis rules, and repository linting. |
 | [vocabularypack](./vocabularypack/) | `github.com/zqk-os/zqk/pkg/vocabularypack` | 1+2 | 2 | - | ❌ - | Canonical domain terminology and glossary definitions pack. |
-| [walutil](./walutil/) | `github.com/zqk-os/zqk/pkg/walutil` | 3+5 | 5 | - | ❌ - | Walutil component and domain abstractions for ZQK Core. |
+| [walutil](./walutil/) | `github.com/zqk-os/zqk/pkg/walutil` | 3+6 | 6 | - | ❌ - | Walutil component and domain abstractions for ZQK Core. |
 | [when](./when/) | `github.com/zqk-os/zqk/pkg/when` | 5+6 | 6 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [workflow](./workflow/) | `github.com/zqk-os/zqk/pkg/workflow` | 2+3 | 3 | batchdag, whatsnext | ❌ - | Workflow execution engine, what's next recommendation, and step evaluation. |
 | [workflowpack](./workflowpack/) | `github.com/zqk-os/zqk/pkg/workflowpack` | 1+2 | 2 | - | ❌ - | Standard workflow step execution and sequence pack. |

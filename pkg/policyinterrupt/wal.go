@@ -84,6 +84,12 @@ type checkpoint struct {
 	LastCompactedSeq int64 `json:"last_compacted_seq"`
 }
 
+var (
+	renameWALFn  = fileutil.Rename
+	marshalAckFn = json.Marshal
+	replayAckFn  = ReplayFrom[AckRecord]
+)
+
 func newWAL[T any](projectRoot, filename string) (*walutil.JSONLineWAL[T], error) {
 	return walutil.OpenJSONLineWAL[T](projectRoot, filename, policyInterruptWALCheckpointExt, maxWALLineSize)
 }
@@ -155,7 +161,7 @@ func LoadAcksIncremental(projectRoot string) (state map[string]AckState, err err
 	state = make(map[string]AckState)
 	maxSeq := ck.LastReplayedSeq
 	now := time.Now().UTC()
-	err = ReplayFrom[AckRecord](aw.Path(), 0, parseAck, func(rec *AckRecord) error {
+	err = replayAckFn(aw.Path(), 0, parseAck, func(rec *AckRecord) error {
 		if rec.Seq > maxSeq {
 			maxSeq = rec.Seq
 		}
@@ -255,7 +261,7 @@ func CompactAckWAL(projectRoot string) (err error) {
 		rec := latest[k]
 		rec.Seq = newSeq
 		newSeq++
-		line, err := json.Marshal(rec)
+		line, err := marshalAckFn(rec)
 		if err != nil {
 			return err
 		}
@@ -275,7 +281,7 @@ func CompactAckWAL(projectRoot string) (err error) {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := fileutil.Rename(tmp, walPath); err != nil {
+	if err := renameWALFn(tmp, walPath); err != nil {
 		return err
 	}
 	renamed = true
