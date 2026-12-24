@@ -413,19 +413,48 @@ func statusReactiveUpdates(kind, currentStatus, triggerKind, fromState, toState 
 	return shockwaveUpdatesFromTransitions(lc.Transitions, currentStatus, triggerKind, toState)
 }
 
-func commitStatusReactive(ctx context.Context, logger *logging.EventLogger, provider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, ev DependencyRefEvent, kind, currentStatus string, updates map[string]any) {
-	if !reserveDependencyEvent(ev) {
-		return
-	}
+func withTrustedDependencyBreakGlass(ctx context.Context, ev DependencyRefEvent, fromState, toState, reason string) context.Context {
 	trustedCtx := pkgctx.WithTrustedLifecycleEvent(pkgctx.WithAllowCoreObjectDelete(ctx), pkgctx.TrustedLifecycleEvent{
 		EventID:   ev.EventID,
 		Version:   ev.Version,
 		TargetID:  ev.TargetID,
 		TriggerID: ev.TriggerID,
-		FromState: ev.FromState,
-		ToState:   ev.ToState,
+		FromState: fromState,
+		ToState:   toState,
 	})
-	trustedCtx = pkgctx.WithLifecycleBreakGlass(trustedCtx, "status_reactive propagation verified transition")
+	return pkgctx.WithLifecycleBreakGlass(trustedCtx, reason)
+}
+
+func flushAndPropagateDependencyTransition(
+	ctx context.Context,
+	logger *logging.EventLogger,
+	provider storage.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	projectRoot, kind, targetID, currentStatus, newStatus, flushFailMsg string,
+) {
+	if projectRoot == emptyValue {
+		return
+	}
+	if flushErr := storage.FlushListingIndexForProjectRoot(projectRoot, kind); flushErr != nil {
+		logging.FluentEvent(logger).Debug(flushFailMsg).
+			String("target_id", targetID).
+			String("kind", kind).
+			WithError(flushErr).
+			Log()
+	}
+	if newStatus == currentStatus {
+		return
+	}
+	if updatedObj, readErr := provider.Read(ctx, secCtx, targetID); readErr == nil && updatedObj != nil {
+		ApplyDependencyRefEvents(ctx, logger, provider, projectRoot, kind, targetID, currentStatus, newStatus, updatedObj)
+	}
+}
+
+func commitStatusReactive(ctx context.Context, logger *logging.EventLogger, provider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, ev DependencyRefEvent, kind, currentStatus string, updates map[string]any) {
+	if !reserveDependencyEvent(ev) {
+		return
+	}
+	trustedCtx := withTrustedDependencyBreakGlass(ctx, ev, ev.FromState, ev.ToState, "status_reactive propagation verified transition")
 	if err := provider.Update(trustedCtx, secCtx, ev.TargetID, updates); err != nil {
 		releaseDependencyEvent(ev)
 		logging.FluentEvent(logger).Warn("dependency propagation: status_reactive update failed").
@@ -436,30 +465,16 @@ func commitStatusReactive(ctx context.Context, logger *logging.EventLogger, prov
 			Log()
 		return
 	}
-	if ev.ProjectRoot != emptyValue {
-		if flushErr := storage.FlushListingIndexForProjectRoot(ev.ProjectRoot, kind); flushErr != nil {
-			logging.FluentEvent(logger).Debug("dependency propagation: flush status_reactive CAS index failed").
-				String("target_id", ev.TargetID).
-				String("kind", kind).
-				WithError(flushErr).
-				Log()
-		}
-	}
+	newStatus := fmt.Sprint(updates[objects.FieldKeyStatus])
 	logging.FluentEvent(logger).Debug("dependency propagation: status_reactive applied").
 		String("event_id", ev.EventID).
 		String("target_id", ev.TargetID).
 		String("trigger_id", ev.TriggerID).
 		String("kind", kind).
 		String("from", currentStatus).
-		String("to", fmt.Sprint(updates[objects.FieldKeyStatus])).
+		String("to", newStatus).
 		Log()
-
-	newStatus := fmt.Sprint(updates[objects.FieldKeyStatus])
-	if newStatus != currentStatus && ev.ProjectRoot != emptyValue {
-		if updatedObj, readErr := provider.Read(ctx, secCtx, ev.TargetID); readErr == nil && updatedObj != nil {
-			ApplyDependencyRefEvents(ctx, logger, provider, ev.ProjectRoot, kind, ev.TargetID, currentStatus, newStatus, updatedObj)
-		}
-	}
+	flushAndPropagateDependencyTransition(ctx, logger, provider, secCtx, ev.ProjectRoot, kind, ev.TargetID, currentStatus, newStatus, "dependency propagation: flush status_reactive CAS index failed")
 }
 
 // MaybeExecutionLockPlan locks an active/grooming/halted plan when all linked
@@ -639,15 +654,7 @@ func applyOpenCountableLastChild(
 		return true
 	}
 	EmitTrustedRemainingOpenDrained(ev.ProjectRoot, ev.TargetID)
-	trustedCtx := pkgctx.WithTrustedLifecycleEvent(pkgctx.WithAllowCoreObjectDelete(ctx), pkgctx.TrustedLifecycleEvent{
-		EventID:   ev.EventID,
-		Version:   ev.Version,
-		TargetID:  ev.TargetID,
-		TriggerID: ev.TriggerID,
-		FromState: ev.FromState,
-		ToState:   ev.ToState,
-	})
-	trustedCtx = pkgctx.WithLifecycleBreakGlass(trustedCtx, "lifecycle shockwave last-child complete")
+	trustedCtx := withTrustedDependencyBreakGlass(ctx, ev, ev.FromState, ev.ToState, "lifecycle shockwave last-child complete")
 	if err := provider.Update(trustedCtx, secCtx, ev.TargetID, updates); err != nil {
 		releaseDependencyEvent(ev)
 		logging.FluentEvent(logger).Debug("dependency propagation: last-child complete update failed").
@@ -659,28 +666,16 @@ func applyOpenCountableLastChild(
 			Log()
 		return true
 	}
-	if flushErr := storage.FlushListingIndexForProjectRoot(ev.ProjectRoot, kind); flushErr != nil {
-		logging.FluentEvent(logger).Debug("dependency propagation: flush last-child CAS index failed").
-			String("target_id", ev.TargetID).
-			String("kind", kind).
-			WithError(flushErr).
-			Log()
-	}
+	newStatus := fmt.Sprint(updates[objects.FieldKeyStatus])
 	logging.FluentEvent(logger).Debug("dependency propagation: open_countable last-child complete applied").
 		String("event_id", ev.EventID).
 		String("target_id", ev.TargetID).
 		String("trigger_id", ev.TriggerID).
 		String("kind", kind).
 		String("from", currentStatus).
-		String("to", fmt.Sprint(updates[objects.FieldKeyStatus])).
+		String("to", newStatus).
 		Log()
-
-	newStatus := fmt.Sprint(updates[objects.FieldKeyStatus])
-	if newStatus != currentStatus && ev.ProjectRoot != emptyValue {
-		if updatedObj, readErr := provider.Read(ctx, secCtx, ev.TargetID); readErr == nil && updatedObj != nil {
-			ApplyDependencyRefEvents(ctx, logger, provider, ev.ProjectRoot, kind, ev.TargetID, currentStatus, newStatus, updatedObj)
-		}
-	}
+	flushAndPropagateDependencyTransition(ctx, logger, provider, secCtx, ev.ProjectRoot, kind, ev.TargetID, currentStatus, newStatus, "dependency propagation: flush last-child CAS index failed")
 	return true
 }
 
@@ -824,40 +819,12 @@ func ApplyPlanChildMembershipRemoved(
 			Log()
 		return
 	}
-
-	if !handled {
-		if parentRole == objects.LifecycleRoleShovelReady {
-			// Shovel-ready (active) plan is not execution-locked, so remaining_open_count was unseeded.
-			// Count remaining non-terminal children from storage.
-			memberFilter := storage.ListFilter{
-				Kind:    objects.KindBacklogItem,
-				Filters: map[string]any{objects.FieldKeyPriorityPlanRef: planID},
-			}
-			storageCtx := pkgctx.NewStorageContext()
-			res, listErr := provider.List(ctx, secCtx, storageCtx, memberFilter)
-			if listErr == nil && res != nil {
-				openCount := 0
-				for _, obj := range res.Objects {
-					objID, _ := obj[objects.FieldKeyID].(string)
-					if objID == childID {
-						continue
-					}
-					objStatus, _ := obj[objects.FieldKeyStatus].(string)
-					objKind, _ := obj[objects.FieldKeyKind].(string)
-					if statusChecker.Role(objKind, objStatus) != objects.LifecycleRoleTerminal {
-						openCount++
-					}
-				}
-				remaining = openCount
-				handled = true
-			}
-		}
+	if !handled && parentRole == objects.LifecycleRoleShovelReady {
+		remaining, handled = countOpenPlanChildrenExcluding(ctx, provider, secCtx, statusChecker, planID, childID)
 	}
-
 	if !handled {
 		return
 	}
-
 	if remaining > 0 {
 		logging.FluentEvent(logger).Debug("dependency propagation: remaining_open_count decremented").
 			String("target_id", planID).
@@ -867,45 +834,74 @@ func ApplyPlanChildMembershipRemoved(
 		return
 	}
 
-	// remaining == 0: Evaluate transition kind-agnostically based on parent lifecycle status role!
-	loader := objects.GetGlobalLifecycleLoader()
+	applyDrainedPlanMembershipTransition(ctx, logger, provider, secCtx, ev, kind, status, parentRole, options)
+}
 
+func countOpenPlanChildrenExcluding(
+	ctx context.Context,
+	provider storage.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	statusChecker objects.IStatusChecker,
+	planID, excludeChildID string,
+) (int, bool) {
+	// Shovel-ready (active) plan is not execution-locked, so remaining_open_count was unseeded.
+	// Count remaining non-terminal children from storage.
+	memberFilter := storage.ListFilter{
+		Kind:    objects.KindBacklogItem,
+		Filters: map[string]any{objects.FieldKeyPriorityPlanRef: planID},
+	}
+	res, listErr := provider.List(ctx, secCtx, pkgctx.GetStorageContext(), memberFilter)
+	if listErr != nil || res == nil {
+		return 0, false
+	}
+	openCount := 0
+	for _, obj := range res.Objects {
+		objID, _ := obj[objects.FieldKeyID].(string)
+		if objID == excludeChildID {
+			continue
+		}
+		objStatus, _ := obj[objects.FieldKeyStatus].(string)
+		objKind, _ := obj[objects.FieldKeyKind].(string)
+		if statusChecker.Role(objKind, objStatus) != objects.LifecycleRoleTerminal {
+			openCount++
+		}
+	}
+	return openCount, true
+}
+
+func firstStatusForLifecycleRole(loader *objects.LifecycleLoader, kind, role, fallback string) string {
+	if loader != nil {
+		statuses, err := loader.StatusesForRole(kind, role)
+		if err != nil {
+			logging.LogSwallowedError(err)
+		} else if len(statuses) > 0 {
+			return statuses[0]
+		}
+	}
+	return fallback
+}
+
+func applyDrainedPlanMembershipTransition(
+	ctx context.Context,
+	logger *logging.EventLogger,
+	provider storage.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	ev DependencyRefEvent,
+	kind, status, parentRole string,
+	options MembershipRemovedOptions,
+) {
+	loader := objects.GetGlobalLifecycleLoader()
 	switch parentRole {
 	case objects.LifecycleRoleShovelReady:
-		// Parent was shovel-ready (e.g. "active"), but all open items were removed.
-		// Demote to grooming role!
-		var targetStatus string
-		if loader != nil {
-			groomingStatuses, _ := loader.StatusesForRole(kind, objects.LifecycleRoleGrooming)
-			if len(groomingStatuses) > 0 {
-				targetStatus = groomingStatuses[0]
-			}
-		}
-		if targetStatus == "" {
-			targetStatus = statusGrooming
-		}
-
+		targetStatus := firstStatusForLifecycleRole(loader, kind, objects.LifecycleRoleGrooming, statusGrooming)
 		updates := map[string]any{
 			objects.FieldKeyStatus: targetStatus,
 		}
 		applyRoleTransitionSideEffects(kind, parentRole, objects.LifecycleRoleGrooming, updates)
 		commitMembershipTransition(ctx, logger, provider, secCtx, ev, kind, status, targetStatus, updates)
-
 	case objects.LifecycleRoleExecutionLocked:
-		// Parent was execution-locked (e.g. "in_progress").
 		if options.Park {
-			// Park requested: transition to halted role (e.g. "paused")
-			var targetStatus string
-			if loader != nil {
-				haltedStatuses, _ := loader.StatusesForRole(kind, objects.LifecycleRoleHalted)
-				if len(haltedStatuses) > 0 {
-					targetStatus = haltedStatuses[0]
-				}
-			}
-			if targetStatus == "" {
-				targetStatus = statusPaused
-			}
-
+			targetStatus := firstStatusForLifecycleRole(loader, kind, objects.LifecycleRoleHalted, statusPaused)
 			updates := map[string]any{
 				objects.FieldKeyStatus:             targetStatus,
 				objects.FieldKeyRemainingOpenCount: 0,
@@ -913,15 +909,13 @@ func ApplyPlanChildMembershipRemoved(
 			applyRoleTransitionSideEffects(kind, parentRole, objects.LifecycleRoleHalted, updates)
 			commitMembershipTransition(ctx, logger, provider, secCtx, ev, kind, status, targetStatus, updates)
 		} else {
-			// Auto-complete to terminal
 			_ = applyOpenCountableLastChild(ctx, logger, provider, secCtx, ev, kind, status)
 		}
-
 	default:
 		logging.FluentEvent(logger).Debug("dependency propagation: membership removed for plan in role").
-			String("target_id", planID).
+			String("target_id", ev.TargetID).
 			String("role", parentRole).
-			Int("remaining", remaining).
+			Int("remaining", 0).
 			Log()
 	}
 }
@@ -945,15 +939,7 @@ func commitMembershipTransition(
 	if !reserveDependencyEvent(ev) {
 		return
 	}
-	trustedCtx := pkgctx.WithTrustedLifecycleEvent(pkgctx.WithAllowCoreObjectDelete(ctx), pkgctx.TrustedLifecycleEvent{
-		EventID:   ev.EventID,
-		Version:   ev.Version,
-		TargetID:  ev.TargetID,
-		TriggerID: ev.TriggerID,
-		FromState: currentStatus,
-		ToState:   targetStatus,
-	})
-	trustedCtx = pkgctx.WithLifecycleBreakGlass(trustedCtx, "lifecycle shockwave membership removed transition")
+	trustedCtx := withTrustedDependencyBreakGlass(ctx, ev, currentStatus, targetStatus, "lifecycle shockwave membership removed transition")
 	if err := provider.Update(trustedCtx, secCtx, ev.TargetID, updates); err != nil {
 		releaseDependencyEvent(ev)
 		logging.FluentEvent(logger).Warn("dependency propagation: membership transition update failed").
@@ -965,27 +951,13 @@ func commitMembershipTransition(
 			Log()
 		return
 	}
-	if ev.ProjectRoot != emptyValue {
-		if flushErr := storage.FlushListingIndexForProjectRoot(ev.ProjectRoot, kind); flushErr != nil {
-			logging.FluentEvent(logger).Debug("dependency propagation: flush CAS index failed").
-				String("target_id", ev.TargetID).
-				String("kind", kind).
-				WithError(flushErr).
-				Log()
-		}
-	}
 	logging.FluentEvent(logger).Info("dependency propagation: membership removed transition applied").
 		String("target_id", ev.TargetID).
 		String("kind", kind).
 		String("from", currentStatus).
 		String("to", targetStatus).
 		Log()
-
-	if targetStatus != currentStatus && ev.ProjectRoot != emptyValue {
-		if updatedObj, readErr := provider.Read(ctx, secCtx, ev.TargetID); readErr == nil && updatedObj != nil {
-			ApplyDependencyRefEvents(ctx, logger, provider, ev.ProjectRoot, kind, ev.TargetID, currentStatus, targetStatus, updatedObj)
-		}
-	}
+	flushAndPropagateDependencyTransition(ctx, logger, provider, secCtx, ev.ProjectRoot, kind, ev.TargetID, currentStatus, targetStatus, "dependency propagation: flush CAS index failed")
 }
 
 func reserveDependencyEvent(ev DependencyRefEvent) bool {
@@ -1035,7 +1007,7 @@ func planLinkedBacklogLockScan(ctx context.Context, provider storage.ObjectStora
 		return false, false, nil
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	result, err := provider.List(ctx, secCtx, storageCtx, storage.ListFilter{
 		Kind:    objects.KindBacklogItem,
 		Filters: map[string]any{objects.FieldKeyPriorityPlanRef: planID},
@@ -1254,14 +1226,18 @@ func emitDependencyRefEvent(coord coordination.EventCoordinator, ctx context.Con
 	if syncCoord, ok := coord.(interface {
 		EmitOperationalSync(context.Context, *coordination.EventContext) error
 	}); ok {
-		_ = syncCoord.EmitOperationalSync(ctx, eventCtx) //nolint:errcheck // best-effort lifecycle hook
+		if err := syncCoord.EmitOperationalSync(ctx, eventCtx); err != nil {
+			logging.LogSwallowedError(err)
+		}
 		return
 	}
-	_ = coord.Emit(ctx, eventCtx) //nolint:errcheck // best-effort
+	if err := coord.Emit(ctx, eventCtx); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func resolveObjectKind(objectData map[string]any, defaultKind string) string {
-	if k, ok := objectData[objects.FieldKeyKind].(string); ok && k != emptyValue {
+	if k := objects.GetString(objectData, objects.FieldKeyKind); k != emptyValue {
 		return k
 	}
 	return defaultKind

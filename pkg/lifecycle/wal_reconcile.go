@@ -112,115 +112,142 @@ func CanReconcileWALMismatch(projectRoot, kind, objectID, filePath string) (WALR
 		return WALReconcileEligibility{Reason: "active CAS file path is required"}, nil
 	}
 
+	content, casModTime, reject := loadAndVerifyReconcileCASFile(resolvedPath, kind, objectID)
+	if reject != nil {
+		return *reject, nil
+	}
+
+	casStatus, reject := parseAndValidateReconcileCASStatus(projectRoot, resolvedPath, kind, objectID, content, casModTime)
+	if reject != nil {
+		return *reject, nil
+	}
+
+	return evaluateWALTransitionEligibility(projectRoot, resolvedPath, kind, objectID, casStatus, casModTime)
+}
+
+func loadAndVerifyReconcileCASFile(resolvedPath, kind, objectID string) ([]byte, time.Time, *WALReconcileEligibility) {
 	info, err := fileutil.Stat(resolvedPath)
 	if err != nil {
-		return WALReconcileEligibility{
+		return nil, time.Time{}, &WALReconcileEligibility{
 			Reason:           fmt.Sprintf("CAS file unavailable: %v", err),
 			ResolvedFilePath: resolvedPath,
-		}, nil
+		}
 	}
 	if info.IsDir() {
-		return WALReconcileEligibility{
+		return nil, time.Time{}, &WALReconcileEligibility{
 			Reason:           "CAS path points to a directory, not an object file",
 			ResolvedFilePath: resolvedPath,
-		}, nil
+		}
 	}
 	casModTime := info.ModTime().UTC()
 
 	content, err := fileutil.ReadFile(resolvedPath)
 	if err != nil {
-		return WALReconcileEligibility{
+		return nil, time.Time{}, &WALReconcileEligibility{
 			Reason:           fmt.Sprintf("failed to read CAS file: %v", err),
 			ResolvedFilePath: resolvedPath,
-		}, nil
+		}
 	}
 	if len(content) == 0 {
-		return WALReconcileEligibility{
+		return nil, time.Time{}, &WALReconcileEligibility{
 			Reason:           "CAS file is empty",
 			ResolvedFilePath: resolvedPath,
-		}, nil
+		}
 	}
 
 	// Verify content-hash integrity for hash-addressed CAS blobs and active CAS index alignment.
 	contentHash := storage.CalculateSHA256Hash(content)
 	fileHashFromName := extractHexHashFromFilename(filepath.Base(resolvedPath))
 	if fileHashFromName != emptyValue && !strings.EqualFold(contentHash, fileHashFromName) {
-		return WALReconcileEligibility{
+		return nil, time.Time{}, &WALReconcileEligibility{
 			Reason:           "CAS file content hash does not match filename hash (corrupted or tampered blob)",
 			ResolvedFilePath: resolvedPath,
-		}, nil
+		}
 	}
 	if casDir := findCASIndexDir(resolvedPath, kind); casDir != emptyValue {
-		cas := storage.NewContentAddressableStorage(casDir, kind)
+		cas := storage.OpenContentAddressableStorage(casDir, kind)
 		indexedHash, idxErr := cas.GetHashForID(objectID)
 		if idxErr != nil || strings.TrimSpace(indexedHash) == emptyValue {
 			logging.LogSwallowedError(idxErr)
-			return WALReconcileEligibility{
+			return nil, time.Time{}, &WALReconcileEligibility{
 				Reason:           "object is not mapped in the active CAS index",
 				ResolvedFilePath: resolvedPath,
-			}, nil
+			}
 		}
 		if !strings.EqualFold(indexedHash, contentHash) {
-			return WALReconcileEligibility{
+			return nil, time.Time{}, &WALReconcileEligibility{
 				Reason:           "CAS file hash does not match active CAS index hash (stale or corrupted blob)",
 				ResolvedFilePath: resolvedPath,
-			}, nil
+			}
 		}
 	}
+	return content, casModTime, nil
+}
 
+func parseAndValidateReconcileCASStatus(
+	projectRoot, resolvedPath, kind, objectID string,
+	content []byte,
+	casModTime time.Time,
+) (string, *WALReconcileEligibility) {
 	// Parse YAML strictly and verify identity fields to reject corrupted objects.
 	var doc map[string]any
 	if err := yaml.Unmarshal(content, &doc); err != nil || len(doc) == 0 {
 		logging.LogSwallowedError(err)
-		return WALReconcileEligibility{
+		return emptyValue, &WALReconcileEligibility{
 			Reason:           "CAS file is not valid YAML",
 			ResolvedFilePath: resolvedPath,
-		}, nil
+		}
 	}
 
 	yamlID, _ := doc[objects.FieldKeyID].(string)
 	if strings.TrimSpace(yamlID) != objectID {
-		return WALReconcileEligibility{
+		return emptyValue, &WALReconcileEligibility{
 			Reason:           fmt.Sprintf("CAS object id %q does not match expected id %q", strings.TrimSpace(yamlID), objectID),
 			ResolvedFilePath: resolvedPath,
-		}, nil
+		}
 	}
-	if yamlKind, ok := doc[objects.FieldKeyKind].(string); ok && strings.TrimSpace(yamlKind) != emptyValue {
-		if !strings.EqualFold(strings.TrimSpace(yamlKind), kind) {
-			return WALReconcileEligibility{
-				Reason:           fmt.Sprintf("CAS object kind %q does not match expected kind %q", strings.TrimSpace(yamlKind), kind),
+	if yamlKind := strings.TrimSpace(objects.GetString(doc, objects.FieldKeyKind)); yamlKind != emptyValue {
+		if !strings.EqualFold(yamlKind, kind) {
+			return emptyValue, &WALReconcileEligibility{
+				Reason:           fmt.Sprintf("CAS object kind %q does not match expected kind %q", yamlKind, kind),
 				ResolvedFilePath: resolvedPath,
-			}, nil
+			}
 		}
 	}
 
 	rawStatus, ok := doc[objects.FieldKeyStatus].(string)
 	casStatus := strings.TrimSpace(rawStatus)
 	if !ok || casStatus == emptyValue {
-		return WALReconcileEligibility{
+		return emptyValue, &WALReconcileEligibility{
 			Reason:           "CAS object has missing or non-string status",
 			ResolvedFilePath: resolvedPath,
-		}, nil
+		}
 	}
 
 	validStatus, err := isValidSchemaStatusForKind(projectRoot, kind, casStatus)
 	if err != nil {
-		return WALReconcileEligibility{
+		return emptyValue, &WALReconcileEligibility{
 			Reason:           fmt.Sprintf("unable to verify schema lifecycle for kind %q: %v", kind, err),
 			CASStatus:        casStatus,
 			CASModTime:       casModTime,
 			ResolvedFilePath: resolvedPath,
-		}, nil
+		}
 	}
 	if !validStatus {
-		return WALReconcileEligibility{
+		return emptyValue, &WALReconcileEligibility{
 			Reason:           fmt.Sprintf("CAS status %q is not a valid schema status for kind %q", casStatus, kind),
 			CASStatus:        casStatus,
 			CASModTime:       casModTime,
 			ResolvedFilePath: resolvedPath,
-		}, nil
+		}
 	}
+	return casStatus, nil
+}
 
+func evaluateWALTransitionEligibility(
+	projectRoot, resolvedPath, kind, objectID, casStatus string,
+	casModTime time.Time,
+) (WALReconcileEligibility, error) {
 	// Re-read the WAL fresh before checking mismatch & timestamp ordering.
 	InvalidateWALStatusCache(projectRoot)
 	walState, found, err := LookupLatestWALState(projectRoot, kind, objectID)

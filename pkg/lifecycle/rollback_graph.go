@@ -41,7 +41,7 @@ func StatusRelevantRefs(ctx context.Context, provider storage.ObjectStorageProvi
 		ctx = pkgctx.NewSystemContext()
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	filter := storage.ListFilter{
 		Kind:    objects.KindBacklogItem,
 		Filters: map[string]any{objects.FieldKeyPriorityPlanRef: req.ID},
