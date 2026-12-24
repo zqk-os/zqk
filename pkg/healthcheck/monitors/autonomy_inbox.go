@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/zqk-os/zqk/pkg/healthcheck"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -27,6 +28,7 @@ func (m *autonomyInboxMonitor) Run(ctx context.Context, projectRoot string) (*he
 	if info, err := fileutil.Stat(inboxDir); err == nil && info.IsDir() {
 		entries, readErr := fileutil.ReadDir(inboxDir)
 		if readErr != nil {
+			logging.LogSwallowedError(readErr)
 			return &healthcheck.Result{
 				Status:  statusDegraded,
 				Summary: "failed to read autonomy inbox directory",
