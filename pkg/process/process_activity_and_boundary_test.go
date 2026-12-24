@@ -60,6 +60,41 @@ func TestCheckContextActivityAndFormat_ActiveAndCanceled(t *testing.T) {
 	if gotFmt != "" {
 		t.Fatalf("format on canceled context = %q, want empty", gotFmt)
 	}
+
+	flagErr := errors.New("missing format flag")
+	gotFmt, err = CheckContextActivityAndFormat(t.Context(), stubFormatFlags{err: flagErr})
+	if !errors.Is(err, flagErr) {
+		t.Fatalf("CheckContextActivityAndFormat(flag error) err = %v, want %v", err, flagErr)
+	}
+	if gotFmt != "" {
+		t.Fatalf("format on flag error = %q, want empty", gotFmt)
+	}
+}
+
+func TestIsParentNameZqk_MatchingAndExeSuffix(t *testing.T) {
+	t.Parallel()
+
+	if isParentNameZqk("", "zqk") {
+		t.Fatal("expected empty parent name to return false")
+	}
+	if !isParentNameZqk("ZQK.EXE", "zqk") {
+		t.Fatal("expected uppercase .exe parent name to match")
+	}
+	if !isParentNameZqk("custom-bin", "custom-bin") {
+		t.Fatal("expected exact match with our executable name")
+	}
+	if !isParentNameZqk("zqk-scheduler", "") {
+		t.Fatal("expected role symlink prefix to match fallback brand executable name")
+	}
+	if isParentNameZqk("bash", "zqk") {
+		t.Fatal("expected unrelated shell parent name to return false")
+	}
+	if got := stripExeSuffix("tool.EXE"); got != "tool" {
+		t.Fatalf("stripExeSuffix(tool.EXE) = %q, want %q", got, "tool")
+	}
+	if got := stripExeSuffix(".exe"); got != ".exe" {
+		t.Fatalf("stripExeSuffix(.exe) = %q, want %q", got, ".exe")
+	}
 }
 
 func TestDisconnectTimeoutMonitor_NestedRefCounting(t *testing.T) {
