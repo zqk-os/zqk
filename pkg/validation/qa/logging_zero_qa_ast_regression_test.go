@@ -5,10 +5,10 @@
 package qa
 
 import (
-	"fmt"
 	"io/fs"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -34,7 +34,9 @@ func loggingQABuildOversizedFunc(bodyLines int) string {
 	var b strings.Builder
 	b.WriteString("package loggingneg\n\nfunc oversizedLoggingTarget(seed int) int {\n\tacc := seed\n")
 	for i := 0; i < bodyLines; i++ {
-		b.WriteString(fmt.Sprintf("\tacc += %d\n", i%7))
+		b.WriteString("\tacc += ")
+		b.WriteString(strconv.Itoa(i % 7))
+		b.WriteString("\n")
 	}
 	b.WriteString("\treturn acc\n}\n")
 	return b.String()
