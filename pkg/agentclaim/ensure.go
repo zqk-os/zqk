@@ -9,6 +9,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -47,14 +48,22 @@ func firstUnclaimedFallback(ctx context.Context, sp storage.ObjectStorageProvide
 	return firstMatchingATK(ctx, sp, sec, true)
 }
 
-func firstMatchingATK(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext, fallbackOnly bool) (string, error) {
+func ensureStorageAndSecurity(sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) (*pkgctx.SecurityContext, error) {
 	if sp == nil {
-		return "", errfmt.Errorf("storage unavailable")
+		return nil, errfmt.Errorf("storage unavailable")
 	}
 	if sec == nil {
 		sec = pkgctx.NewSystemSecurityContext()
 	}
-	res, err := sp.List(ctx, sec, pkgctx.NewStorageContext(), storage.ListFilter{
+	return sec, nil
+}
+
+func firstMatchingATK(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext, fallbackOnly bool) (string, error) {
+	sec, err := ensureStorageAndSecurity(sp, sec)
+	if err != nil {
+		return "", err
+	}
+	res, err := sp.List(ctx, sec, pkgctx.GetStorageContext(), storage.ListFilter{
 		Kind: objects.KindAgentTask,
 		Filters: map[string]any{
 			objects.FieldKeyStatus: map[string]any{
@@ -158,7 +167,9 @@ func ReclaimOrMintFallback(ctx context.Context, sp storage.ObjectStorageProvider
 		res, cerr := TryClaim(ctx, sp, sec, id, claimant)
 		if cerr == nil && res.Claimed {
 			armFallbackCheckin(projectRoot, id, claimant)
-			_ = writeFallbackStamp(projectRoot, claimant, id)
+			if wErr := writeFallbackStamp(projectRoot, claimant, id); wErr != nil {
+				logging.LogSwallowedError(wErr)
+			}
 			return id, false, nil
 		}
 	}
@@ -174,7 +185,9 @@ func ReclaimOrMintFallback(ctx context.Context, sp storage.ObjectStorageProvider
 		return "", true, errfmt.Errorf("fallback %s not held after mint (held by %s)", id, res.ClaimedBy)
 	}
 	armFallbackCheckin(projectRoot, id, claimant)
-	_ = writeFallbackStamp(projectRoot, claimant, id)
+	if wErr := writeFallbackStamp(projectRoot, claimant, id); wErr != nil {
+		logging.LogSwallowedError(wErr)
+	}
 	return id, true, nil
 }
 
@@ -182,12 +195,14 @@ func armFallbackCheckin(projectRoot, taskID, claimant string) {
 	if projectRoot == "" || taskID == "" {
 		return
 	}
-	_ = ArmCheckin(projectRoot, taskID, claimant, objects.KindAgentTask, DefaultCheckinCadence)
+	if err := ArmCheckin(projectRoot, taskID, claimant, objects.KindAgentTask, DefaultCheckinCadence); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func fallbackAssigneePersonaRef(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) string {
 	if sp != nil {
-		if res, err := sp.List(ctx, sec, pkgctx.NewStorageContext(), storage.ListFilter{
+		if res, err := sp.List(ctx, sec, pkgctx.GetStorageContext(), storage.ListFilter{
 			Kind:   objects.KindPersona,
 			Fields: []string{objects.FieldKeyID},
 			Limit:  1,
@@ -201,11 +216,9 @@ func fallbackAssigneePersonaRef(ctx context.Context, sp storage.ObjectStoragePro
 }
 
 func mintFallbackATK(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext, claimant string) (string, error) {
-	if sp == nil {
-		return "", errfmt.Errorf("storage unavailable")
-	}
-	if sec == nil {
-		sec = pkgctx.NewSystemSecurityContext()
+	sec, err := ensureStorageAndSecurity(sp, sec)
+	if err != nil {
+		return "", err
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	personaRef := fallbackAssigneePersonaRef(ctx, sp, sec)
@@ -229,11 +242,13 @@ func mintFallbackATK(ctx context.Context, sp storage.ObjectStorageProvider, sec 
 		return "", errfmt.Errorf("minted fallback ATK has no id")
 	}
 	if objects.StringField(obj, objects.FieldKeyStatus) != objects.ObjectStatusApproved {
-		_ = sp.Update(ctx, sec, id, map[string]any{
+		if uErr := sp.Update(ctx, sec, id, map[string]any{
 			objects.FieldKeyStatus:             objects.ObjectStatusApproved,
 			objects.FieldKeyEstimatedEffort:    fallbackEffort,
 			objects.FieldKeyAssigneePersonaRef: personaRef,
-		})
+		}); uErr != nil {
+			logging.LogSwallowedError(uErr)
+		}
 	}
 	return id, nil
 }

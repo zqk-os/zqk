@@ -127,7 +127,7 @@ func LoadPrivateKeyStrict(keyPath string) (*ecdsa.PrivateKey, string, error) {
 	if err != nil {
 		return nil, emptyValue, errfmt.Newf("read private key %s", resolved).Wrap(err)
 	}
-	block, _ := pem.Decode(data)
+	block := decodeFirstPEMBlock(data)
 	if block == nil {
 		return nil, emptyValue, errfmt.Errorf("invalid private key %s: no PEM block found", resolved)
 	}
@@ -386,8 +386,8 @@ func lookupAccountRolesFromDisk(projectRoot, accountID string) []string {
 func extractRolesFromObject(obj map[string]any) []string {
 	var roles []string
 	for _, key := range []string{"role", "role_id"} {
-		if s, ok := obj[key].(string); ok && strings.TrimSpace(s) != emptyValue {
-			roles = append(roles, strings.TrimSpace(s))
+		if s := strings.TrimSpace(objects.StringField(obj, key)); s != emptyValue {
+			roles = append(roles, s)
 		}
 	}
 	for _, key := range []string{"roles", "role_ids"} {
@@ -487,8 +487,16 @@ func loadTrustedPublicKeysFromGitRef(ctx context.Context, projectRoot, gitRef st
 	return collector.keys, nil
 }
 
+func decodeFirstPEMBlock(data []byte) *pem.Block {
+	block, rest := pem.Decode(data)
+	if block == nil || len(rest) == len(data) {
+		return nil
+	}
+	return block
+}
+
 func parsePublicKeyBytes(data []byte) (string, error) {
-	block, _ := pem.Decode(data)
+	block := decodeFirstPEMBlock(data)
 	if block != nil && block.Type == "PUBLIC KEY" {
 		pubInterface, err := x509.ParsePKIXPublicKey(block.Bytes)
 		if err != nil {
