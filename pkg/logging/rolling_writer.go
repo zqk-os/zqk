@@ -97,21 +97,23 @@ func (f *RollingWriterFactory) createSimpleWriter(filePath string) (RollingWrite
 	return &simpleFileWriter{file: file}, nil
 }
 
-// createSizeBasedWriter creates a size-based rolling writer
-func (f *RollingWriterFactory) createSizeBasedWriter(filePath string, policy RollingPolicy) (RollingWriter, error) {
-	config := SizeBasedRollingConfig{
-		MaxSize:  policy.MaxSize,
-		MaxFiles: policy.MaxFiles,
-	}
-
-	// Apply defaults
+func normalizeSizeBasedRollingConfig(config SizeBasedRollingConfig) SizeBasedRollingConfig {
+	defaults := DefaultRollingPolicy()
 	if config.MaxSize <= 0 {
-		config.MaxSize = DefaultRollingPolicy().MaxSize
+		config.MaxSize = defaults.MaxSize
 	}
 	if config.MaxFiles <= 0 {
-		config.MaxFiles = DefaultRollingPolicy().MaxFiles
+		config.MaxFiles = defaults.MaxFiles
 	}
+	return config
+}
 
+// createSizeBasedWriter creates a size-based rolling writer
+func (f *RollingWriterFactory) createSizeBasedWriter(filePath string, policy RollingPolicy) (RollingWriter, error) {
+	config := normalizeSizeBasedRollingConfig(SizeBasedRollingConfig{
+		MaxSize:  policy.MaxSize,
+		MaxFiles: policy.MaxFiles,
+	})
 	return NewSizeBasedRollingWriter(filePath, config)
 }
 
@@ -219,7 +221,7 @@ func (w *simpleFileWriter) Write(p []byte) (n int, err error) {
 
 func (w *simpleFileWriter) Close() error {
 	var file *fileutil.File
-	_ = concurrency.WithLockCtx(
+	if err := concurrency.WithLockCtx(
 		&w.mu,
 		pkgctx.NewSystemContext(),
 		"simple_file_writer_close",
@@ -228,7 +230,9 @@ func (w *simpleFileWriter) Close() error {
 			w.file = nil
 			return nil
 		},
-	)
+	); err != nil {
+		return err
+	}
 	if file != nil {
 		return file.Close()
 	}
@@ -237,7 +241,7 @@ func (w *simpleFileWriter) Close() error {
 
 func (w *simpleFileWriter) Sync() error {
 	var file *fileutil.File
-	_ = concurrency.WithLockCtx(
+	if err := concurrency.WithLockCtx(
 		&w.mu,
 		pkgctx.NewSystemContext(),
 		"simple_file_writer_sync",
@@ -245,7 +249,9 @@ func (w *simpleFileWriter) Sync() error {
 			file = w.file
 			return nil
 		},
-	)
+	); err != nil {
+		return err
+	}
 	if file != nil {
 		return file.Sync()
 	}
@@ -271,12 +277,7 @@ type SizeBasedRollingWriter struct {
 
 // NewSizeBasedRollingWriter creates a new size-based rolling writer
 func NewSizeBasedRollingWriter(basePath string, config SizeBasedRollingConfig) (*SizeBasedRollingWriter, error) {
-	if config.MaxSize <= 0 {
-		config.MaxSize = DefaultRollingPolicy().MaxSize
-	}
-	if config.MaxFiles <= 0 {
-		config.MaxFiles = DefaultRollingPolicy().MaxFiles
-	}
+	config = normalizeSizeBasedRollingConfig(config)
 
 	// Create directory if needed
 	if err := fileutil.EnsureDir(filepath.Dir(basePath)); err != nil {
@@ -292,7 +293,7 @@ func NewSizeBasedRollingWriter(basePath string, config SizeBasedRollingConfig) (
 	// Get current file size
 	stat, err := f.Stat()
 	if err != nil {
-		_ = f.Close()
+		recordInternalLoggingError(f.Close())
 		return nil, errfmt.Newf("failed to stat log file").Wrap(err)
 	}
 
@@ -328,7 +329,7 @@ func (rtw *SizeBasedRollingWriter) Write(p []byte) (n int, err error) {
 				}
 			} else if fileutil.IsNotExist(statErr) {
 				if rtw.currentFile != nil {
-					_ = rtw.currentFile.Close()
+					recordInternalLoggingError(rtw.currentFile.Close())
 				}
 				f, openErr := fileutil.OpenFile(rtw.basePath, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_APPEND, paths.FilePerm600)
 				if openErr != nil {
@@ -460,7 +461,7 @@ func (rtw *SizeBasedRollingWriter) cleanupOldFilesLocked() error {
 // Close implements io.Closer interface
 func (rtw *SizeBasedRollingWriter) Close() error {
 	var file *fileutil.File
-	_ = concurrency.WithLockCtx(
+	if err := concurrency.WithLockCtx(
 		&rtw.mu,
 		pkgctx.NewSystemContext(),
 		"rolling_writer_close",
@@ -469,7 +470,9 @@ func (rtw *SizeBasedRollingWriter) Close() error {
 			rtw.currentFile = nil
 			return nil
 		},
-	)
+	); err != nil {
+		return err
+	}
 
 	if file != nil {
 		return file.Close()
@@ -481,7 +484,7 @@ func (rtw *SizeBasedRollingWriter) Close() error {
 // Sync flushes the current file to disk
 func (rtw *SizeBasedRollingWriter) Sync() error {
 	var file *fileutil.File
-	_ = concurrency.WithLockCtx(
+	if err := concurrency.WithLockCtx(
 		&rtw.mu,
 		pkgctx.NewSystemContext(),
 		"rolling_writer_sync",
@@ -489,7 +492,9 @@ func (rtw *SizeBasedRollingWriter) Sync() error {
 			file = rtw.currentFile
 			return nil
 		},
-	)
+	); err != nil {
+		return err
+	}
 
 	if file != nil {
 		return file.Sync()

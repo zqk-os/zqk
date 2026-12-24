@@ -61,7 +61,7 @@ func (f *sharedBufferedFlusher) loop() {
 	defer ticker.Stop()
 	for range ticker.C {
 		for _, w := range f.snapshot() {
-			_ = w.Flush()
+			recordInternalLoggingError(w.Flush())
 		}
 	}
 }

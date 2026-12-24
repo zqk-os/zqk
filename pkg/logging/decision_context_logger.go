@@ -1,7 +1,6 @@
 package logging
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -105,21 +104,7 @@ func (dcl *decisionContextLogger) log(level LogLevel, msg string, err error, fie
 	}
 
 	// Get existing router destinations
-	var routerDests []*destination
-	if dcl.router != nil {
-		_ = concurrency.WithRLockCtx(
-			&dcl.router.mu,
-			pkgctx.NewSystemContext(),
-			"decision_context_logger_get_router_destinations",
-			func() error {
-				routerDests = make([]*destination, 0, len(dcl.router.destinations))
-				for _, dest := range dcl.router.destinations {
-					routerDests = append(routerDests, dest)
-				}
-				return nil
-			},
-		)
-	}
+	routerDests := dcl.router.snapshotDestinations("decision_context_logger_get_router_destinations")
 
 	sanitizedMsg := SanitizeLogValue(msg)
 	sanitizedErr := SanitizeLogError(err)
@@ -189,156 +174,147 @@ func destinationCacheKey(name string, destConfig *pkgctx.LogDestination) string 
 	return name
 }
 
-func (dcl *decisionContextLogger) getOrCreateDestination(name string, destConfig *pkgctx.LogDestination) *destination {
+func (dcl *decisionContextLogger) lookupCachedDestination(cacheKey string) (*destination, bool) {
 	destMu, destCache := dcl.destStore()
-	cacheKey := destinationCacheKey(name, destConfig)
-	// Check cache first
 	var cached *destination
 	var exists bool
-	_ = concurrency.WithRLockCtx(
+	recordInternalLoggingError(concurrency.WithRLockCtx(
 		destMu,
 		pkgctx.NewSystemContext(),
 		"decision_logger_get_dest_check",
 		func() error {
-			var ok bool
-			cached, ok = (*destCache)[cacheKey]
-			exists = ok
+			cached, exists = (*destCache)[cacheKey]
 			return nil
 		},
-	)
+	))
+	return cached, exists
+}
 
-	if exists {
-		return cached
-	}
-
-	// Create new destination (I/O outside lock)
-	var dest *destination
-	// Determine writer based on destination type
-	if destConfig.FilePath != emptyValue {
-		// File destination - create file and destination with rolling policy
-		var writer io.Writer
-		var closer io.Closer
-
-		// Get rolling policy from destination config (if available)
-		var policy *RollingPolicy
-		if destConfig.RollingPolicy != nil {
-			// Convert from pkg/context.RollingPolicy to pkg/logging.RollingPolicy
-			policy = &RollingPolicy{
-				Strategy:    destConfig.RollingPolicy.Strategy,
-				MaxSize:     destConfig.RollingPolicy.MaxSize,
-				MaxFiles:    destConfig.RollingPolicy.MaxFiles,
-				MaxAge:      destConfig.RollingPolicy.MaxAge,
-				RotateEvery: destConfig.RollingPolicy.RotateEvery,
-			}
-		} else {
-			// Use default rolling policy for file destinations
-			defaultPolicy := DefaultRollingPolicy()
-			policy = &defaultPolicy
-		}
-
-		// Create rolling writer
-		factory := NewRollingWriterFactory()
-		rollingWriter, err := factory.CreateWriter(destConfig.FilePath, *policy)
-		if err != nil {
-			return nil
-		}
-
-		// Wrap with buffered writer to minimize I/O context switches
-		bufferedConfig := DefaultBufferedWriterConfig()
-		bufferedWriter := NewBufferedWriter(rollingWriter, bufferedConfig)
-
-		writer = bufferedWriter
-		closer = rollingWriter // Close the underlying rolling writer, buffered writer will flush
-
-		// Determine formatter based on config
-		var formatter Formatter
-		ctx := dcl.effectiveContext()
-		switch destConfig.Formatter {
-		case "json":
-			formatter = NewJSONFormatter(ctx)
-		case "text":
-			formatter = NewTextFormatter(ctx)
-		case "compact":
-			formatter = NewCompactFormatter(ctx)
-		default:
-			formatter = NewJSONFormatter(ctx) // Default to JSON for file destinations
-		}
-
-		dest = &destination{
-			name:         name,
-			writer:       writer,
-			buffered:     bufferedWriter,
-			level:        LogLevel(destConfig.Level),
-			formatter:    formatter,
-			closer:       closer,
-			writeMu:      sync.Mutex{},
-			useBuffering: true, // File destinations use buffering
-		}
-	} else if destConfig.Writer != emptyValue {
-		// Stdio destination
-		var writer io.Writer
-		switch destConfig.Writer {
-		case "stdout":
-			writer = os.Stdout
-		case "stderr":
-			writer = os.Stderr
-		default:
-			return nil
-		}
-
-		// Determine formatter
-		ctx := dcl.effectiveContext()
-		var formatter Formatter
-		switch destConfig.Formatter {
-		case "json":
-			formatter = NewJSONFormatter(ctx)
-		case "text":
-			formatter = NewTextFormatter(ctx)
-		case "compact":
-			formatter = NewCompactFormatter(ctx)
-		default:
-			formatter = NewTextFormatter(ctx) // Default to text for stdio
-		}
-
-		dest = &destination{
-			name:      name,
-			writer:    writer,
-			level:     LogLevel(destConfig.Level),
-			formatter: formatter,
-		}
-	} else {
-		// No destination configured (or MCP channel destination which is handled separately)
-		return nil
-	}
-
-	// Copy-in: Update cache with lock
+func (dcl *decisionContextLogger) cacheDestination(cacheKey string, dest *destination) (*destination, bool) {
+	destMu, destCache := dcl.destStore()
 	var cachedAfterCreate *destination
 	var existsAfterCreate bool
-	_ = concurrency.WithLockCtx(
+	recordInternalLoggingError(concurrency.WithLockCtx(
 		destMu,
 		pkgctx.NewSystemContext(),
 		"decision_logger_get_dest_cache",
 		func() error {
-			// Double-check cache after acquiring write lock
-			var ok bool
-			cachedAfterCreate, ok = (*destCache)[cacheKey]
-			existsAfterCreate = ok
+			cachedAfterCreate, existsAfterCreate = (*destCache)[cacheKey]
 			if !existsAfterCreate {
-				// Initialize cache if needed
 				if *destCache == nil {
 					*destCache = make(map[string]*destination)
 				}
-				// Cache the destination
 				(*destCache)[cacheKey] = dest
 			}
 			return nil
 		},
-	)
+	))
+	return cachedAfterCreate, existsAfterCreate
+}
 
-	if existsAfterCreate {
-		// Another goroutine created it - close our writer if it's a file
-		if dest != nil && dest.closer != nil {
-			LogSwallowedError(dest.closer.Close()) //nolint:gosec // duplicate writer created by another goroutine is discarded
+func selectDecisionFormatter(ctx context.Context, format string, defaultJSON bool) Formatter {
+	switch format {
+	case "json":
+		return NewJSONFormatter(ctx)
+	case "text":
+		return NewTextFormatter(ctx)
+	case "compact":
+		return NewCompactFormatter(ctx)
+	default:
+		if defaultJSON {
+			return NewJSONFormatter(ctx)
+		}
+		return NewTextFormatter(ctx)
+	}
+}
+
+func toLoggingRollingPolicy(cfg *pkgctx.RollingPolicy) RollingPolicy {
+	if cfg == nil {
+		return DefaultRollingPolicy()
+	}
+	return RollingPolicy{
+		Strategy:    cfg.Strategy,
+		MaxSize:     cfg.MaxSize,
+		MaxFiles:    cfg.MaxFiles,
+		MaxAge:      cfg.MaxAge,
+		RotateEvery: cfg.RotateEvery,
+	}
+}
+
+func (dcl *decisionContextLogger) buildFileDestination(name string, destConfig *pkgctx.LogDestination) *destination {
+	policy := toLoggingRollingPolicy(destConfig.RollingPolicy)
+	factory := NewRollingWriterFactory()
+	rollingWriter, err := factory.CreateWriter(destConfig.FilePath, policy)
+	if err != nil {
+		return nil
+	}
+
+	// Wrap with buffered writer to minimize I/O context switches.
+	bufferedWriter := NewBufferedWriter(rollingWriter, DefaultBufferedWriterConfig())
+	formatter := selectDecisionFormatter(dcl.effectiveContext(), destConfig.Formatter, true)
+
+	return &destination{
+		name:         name,
+		writer:       bufferedWriter,
+		buffered:     bufferedWriter,
+		level:        LogLevel(destConfig.Level),
+		formatter:    formatter,
+		closer:       rollingWriter,
+		writeMu:      sync.Mutex{},
+		useBuffering: true,
+	}
+}
+
+func (dcl *decisionContextLogger) buildStdioDestination(name string, destConfig *pkgctx.LogDestination) *destination {
+	var writer io.Writer
+	switch destConfig.Writer {
+	case "stdout":
+		writer = os.Stdout
+	case "stderr":
+		writer = os.Stderr
+	default:
+		return nil
+	}
+
+	formatter := selectDecisionFormatter(dcl.effectiveContext(), destConfig.Formatter, false)
+	return &destination{
+		name:      name,
+		writer:    writer,
+		level:     LogLevel(destConfig.Level),
+		formatter: formatter,
+	}
+}
+
+func (dcl *decisionContextLogger) buildDestination(name string, destConfig *pkgctx.LogDestination) *destination {
+	if destConfig == nil {
+		return nil
+	}
+	if destConfig.FilePath != emptyValue {
+		return dcl.buildFileDestination(name, destConfig)
+	}
+	if destConfig.Writer != emptyValue {
+		return dcl.buildStdioDestination(name, destConfig)
+	}
+	// No destination configured (or MCP channel destination which is handled separately).
+	return nil
+}
+
+func (dcl *decisionContextLogger) getOrCreateDestination(name string, destConfig *pkgctx.LogDestination) *destination {
+	cacheKey := destinationCacheKey(name, destConfig)
+	if cached, exists := dcl.lookupCachedDestination(cacheKey); exists {
+		return cached
+	}
+
+	// Create new destination outside lock to keep I/O non-blocking.
+	dest := dcl.buildDestination(name, destConfig)
+	if dest == nil {
+		return nil
+	}
+
+	if cachedAfterCreate, existsAfterCreate := dcl.cacheDestination(cacheKey, dest); existsAfterCreate {
+		// Another goroutine created it - close our duplicate writer if present.
+		if dest.closer != nil {
+			recordInternalLoggingError(dest.closer.Close())
 		}
 		return cachedAfterCreate
 	}
@@ -356,33 +332,13 @@ func (dcl *decisionContextLogger) writeToDestination(dest *destination, entry *L
 	}
 
 	// For file destinations, add newline for JSONL format (one JSON object per line)
-	// This makes the file easier to parse and ensures each entry is on its own line
-	// However, if the formatter already added a newline (e.g., TextFormatter), don't add another
-	var toWrite []byte
+	// unless the formatter already appended one. Stdout/stderr writes are passed through as-is.
+	toWrite := formatted
 	if !isStdout(dest.writer) && !isStderr(dest.writer) {
-		// File destination - ensure newline for JSONL format
-		if len(formatted) > 0 && formatted[len(formatted)-1] == '\n' {
-			// Formatter already includes newline - use as-is
-			toWrite = formatted
-		} else {
-			// Formatter doesn't include newline (e.g., JSONFormatter) - add one
-			toWrite = append(bytes.Clone(formatted), '\n')
-		}
-	} else {
-		// Stdout/stderr - write without newline (may be part of structured output)
-		toWrite = formatted
+		toWrite = ensureTrailingNewline(formatted)
 	}
 
-	// Write to destination with level-aware buffering
-	if dest.buffered != nil {
-		// Use level-aware write for immediate flush on error/fatal
-		//nolint:errcheck // Intentional error ignored
-		_, _ = dest.buffered.WriteWithLevel(toWrite, entry.Level)
-	} else {
-		// Direct write for non-buffered destinations (stdio, etc.)
-		//nolint:errcheck // Intentional error ignored
-		_, _ = dest.writer.Write(toWrite)
-	}
+	writeDestinationBytes(dest.buffered, dest.writer, toWrite, entry.Level)
 }
 
 func (dcl *decisionContextLogger) Debug(msg string, fields ...Field) {
@@ -457,7 +413,7 @@ func (dcl *decisionContextLogger) Close() error {
 	}
 	destMu, destCache := dcl.destStore()
 	var destinationsCopy map[string]*destination
-	_ = concurrency.WithLockCtx(
+	if err := concurrency.WithLockCtx(
 		destMu,
 		pkgctx.NewSystemContext(),
 		"decision_logger_close_copy",
@@ -466,7 +422,9 @@ func (dcl *decisionContextLogger) Close() error {
 			maps.Copy(destinationsCopy, *destCache)
 			return nil
 		},
-	)
+	); err != nil {
+		return err
+	}
 
 	// Close destinations outside lock to avoid holding lock during I/O
 	var errs []error
