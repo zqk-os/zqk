@@ -104,7 +104,7 @@ func (gv *GoValidator) validateCustomRules(ctx stdcontext.Context, kind string, 
 	errs := validateFromComposedDefinition(ctx, kind, gv, obj, options)
 
 	// Delegate owner_ref prototype/test detection to authcred layer.
-	if ownerRef, ok := obj[objects.FieldKeyOwnerRef].(string); ok && ownerRef != "" {
+	if ownerRef := objects.GetString(obj, objects.FieldKeyOwnerRef); ownerRef != "" {
 		if err := authcred.ValidateOwnerRefProduction(ownerRef); err != nil {
 			validationErr := ValidationError{
 				Field:   objects.FieldKeyOwnerRef,
@@ -152,7 +152,7 @@ func (gv *GoValidator) validateDynamicRules(kind string, status string, currentS
 
 	for _, rule := range rules {
 		// Filter by transition_from if specified
-		if transitionFrom, ok := rule[objects.FieldKeyTransitionFrom].(string); ok && transitionFrom != "" {
+		if transitionFrom := objects.GetString(rule, objects.FieldKeyTransitionFrom); transitionFrom != "" {
 			if currentState != "" && !strings.EqualFold(currentState, transitionFrom) {
 				continue
 			}

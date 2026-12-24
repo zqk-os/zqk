@@ -122,12 +122,16 @@ func (c *PathsConfig) FindPath(pathKey string) string {
 	if err != nil {
 		return ""
 	}
-	found, _ := resolvedFindPaths.Load(wd+"\x00"+pathKey, stampmemo.Of(wd), func() (string, error) {
+	found, loadErr := resolvedFindPaths.Load(wd+"\x00"+pathKey, stampmemo.Of(wd), func() (string, error) {
 		if foundPath := c.findPathInRelativePaths(pathKey, path); foundPath != emptyValue {
 			return foundPath, nil
 		}
 		return c.findPathByWalkingUp(pathKey, path), nil
 	})
+	if loadErr != nil {
+		logging.LogSwallowedError(loadErr)
+		return ""
+	}
 	return found
 }
 

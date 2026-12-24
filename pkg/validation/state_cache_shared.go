@@ -72,8 +72,7 @@ func EnsureValidationCacheReady(projectRoot string) error {
 	if cache == nil {
 		return nil
 	}
-	total, _, _ := cache.Count()
-	if total == 0 {
+	if cache.entryCount() == 0 {
 		return nil
 	}
 	return cache.Save()

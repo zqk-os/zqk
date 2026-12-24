@@ -3,13 +3,16 @@ package validation
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"runtime/debug"
 	"sort"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/appledouble"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -57,9 +60,16 @@ func binaryBuildIdentifier(exe string) string {
 	// Fallback: fast hash of first 64KB of executable (covers binary header + build-id)
 	f, err := fileutil.OpenFile(exe, fileutil.O_RDONLY, 0)
 	if err == nil {
-		defer func() { _ = f.Close() }()
+		defer func() {
+			if closeErr := f.Close(); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
+		}()
 		buf := make([]byte, 64*1024)
-		n, _ := f.Read(buf)
+		n, readErr := f.Read(buf)
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			logging.LogSwallowedError(readErr)
+		}
 		if n > 0 {
 			h := sha256.Sum256(buf[:n])
 			return hex.EncodeToString(h[:8])

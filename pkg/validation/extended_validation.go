@@ -197,92 +197,88 @@ func (r *ExtendedValidationRegistry) Validate(ctx context.Context, obj map[strin
 	objectID, _ := obj[objects.FieldKeyID].(string)
 	startTime := time.Now()
 
-	// Emit validation started event
-	startEvent := ValidationEvent{
+	publishValidationEvent(bus, options, ValidationEvent{
 		Type:      ValidationEventStarted,
 		Kind:      kind,
 		ObjectID:  objectID,
 		Timestamp: startTime,
-	}
-	if bus != nil {
-		bus.Publish(startEvent)
-	}
-	if options != nil && options.OnValidationEvent != nil {
-		options.OnValidationEvent(startEvent)
-	}
+	})
 
-	var errs []ValidationError
+	errs := executeExtendedHandlers(ctx, handlers, pool, obj, options)
 
-	if len(handlers) == 1 {
-		// Fast path: single handler executes directly on current goroutine
-		errs = handlers[0].Validate(ctx, obj, options)
-	} else {
-		// Multi-handler path: execute concurrently bounded by validation pool
-		var wg sync.WaitGroup
-		var errsMu sync.Mutex
-
-		for _, h := range handlers {
-			select {
-			case <-ctx.Done():
-				errsMu.Lock()
-				errs = append(errs, ValidationError{
-					Field:   objects.FieldKeyID,
-					Message: ctx.Err().Error(),
-					Rule:    "context_canceled",
-				})
-				errsMu.Unlock()
-			default:
-			}
-
-			handler := h
-			goroutinelabels.NewGoroutine("extended_validation_handler", "running extended validation handler").
-				WithContext(ctx).
-				WithWaitGroup(&wg).
-				StartSimple(func() {
-					// Acquire pool slot
-					if pool != nil && pool.sem != nil {
-						select {
-						case pool.sem <- struct{}{}:
-							defer func() { <-pool.sem }()
-						case <-ctx.Done():
-							return
-						}
-					}
-
-					subErrs := handler.Validate(ctx, obj, options)
-					if len(subErrs) > 0 {
-						errsMu.Lock()
-						errs = append(errs, subErrs...)
-						errsMu.Unlock()
-					}
-				})
-		}
-		wg.Wait()
-	}
-
-	duration := time.Since(startTime)
-	var finalType ValidationEventType
+	finalType := ValidationEventPassed
 	if len(errs) > 0 {
 		finalType = ValidationEventFailed
-	} else {
-		finalType = ValidationEventPassed
 	}
 
-	completedEvent := ValidationEvent{
+	publishValidationEvent(bus, options, ValidationEvent{
 		Type:      finalType,
 		Kind:      kind,
 		ObjectID:  objectID,
 		Timestamp: time.Now(),
-		Duration:  duration,
+		Duration:  time.Since(startTime),
 		Errors:    errs,
-	}
+	})
+
+	return errs
+}
+
+func publishValidationEvent(bus *ValidationEventBus, options *ValidationOptions, event ValidationEvent) {
 	if bus != nil {
-		bus.Publish(completedEvent)
+		bus.Publish(event)
 	}
 	if options != nil && options.OnValidationEvent != nil {
-		options.OnValidationEvent(completedEvent)
+		options.OnValidationEvent(event)
+	}
+}
+
+func executeExtendedHandlers(ctx context.Context, handlers []ExtendedValidationHandler, pool *ValidationPool, obj map[string]any, options *ValidationOptions) []ValidationError {
+	if len(handlers) == 1 {
+		// Fast path: single handler executes directly on current goroutine
+		return handlers[0].Validate(ctx, obj, options)
 	}
 
+	// Multi-handler path: execute concurrently bounded by validation pool
+	var errs []ValidationError
+	var wg sync.WaitGroup
+	var errsMu sync.Mutex
+
+	for _, h := range handlers {
+		select {
+		case <-ctx.Done():
+			errsMu.Lock()
+			errs = append(errs, ValidationError{
+				Field:   objects.FieldKeyID,
+				Message: ctx.Err().Error(),
+				Rule:    "context_canceled",
+			})
+			errsMu.Unlock()
+		default:
+		}
+
+		handler := h
+		goroutinelabels.NewGoroutine("extended_validation_handler", "running extended validation handler").
+			WithContext(ctx).
+			WithWaitGroup(&wg).
+			StartSimple(func() {
+				if pool != nil && pool.sem != nil {
+					select {
+					case pool.sem <- struct{}{}:
+						defer func() { <-pool.sem }()
+					case <-ctx.Done():
+						return
+					}
+				}
+
+				subErrs := handler.Validate(ctx, obj, options)
+				if len(subErrs) > 0 {
+					errsMu.Lock()
+					errs = append(errs, subErrs...)
+					errsMu.Unlock()
+				}
+			})
+	}
+	wg.Wait()
 	return errs
 }
 
@@ -361,128 +357,140 @@ func (h *UniversalQualityValidationHandler) Validate(ctx context.Context, obj ma
 	if obj == nil {
 		return nil
 	}
-	var errs []ValidationError
 	kind := strings.ToLower(strings.TrimSpace(objects.GetString(obj, objects.FieldKeyKind)))
 
-	// 1. Criteria / Object category validation using spec-defined enum
+	var errs []ValidationError
+	errs = append(errs, validateUniversalCategory(kind, obj)...)
+	errs = append(errs, validateUniversalTitle(kind, obj)...)
+	errs = append(errs, validateUniversalDescription(kind, obj)...)
+	if kind == objects.KindCriteria {
+		errs = append(errs, validateCriteriaCompleteness(obj)...)
+	}
+	return errs
+}
+
+func validateUniversalCategory(kind string, obj map[string]any) []ValidationError {
 	cat := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyCategory))
 	validEnums := GetSpecEnumValues(kind, objects.FieldKeyCategory)
-	if len(validEnums) > 0 {
-		if cat == "" {
-			if kind == objects.KindCriteria {
-				errs = append(errs, ValidationError{
-					Field:   objects.FieldKeyCategory,
-					Message: fmt.Sprintf("criteria requires category (%s)", strings.Join(validEnums, "|")),
-					Rule:    "criteria_category_required",
-				})
-			}
-		} else {
-			isValid := false
-			for _, e := range validEnums {
-				if strings.EqualFold(cat, e) {
-					isValid = true
-					break
-				}
-			}
-			if !isValid {
-				errs = append(errs, ValidationError{
-					Field:   objects.FieldKeyCategory,
-					Message: fmt.Sprintf("%s category %q is invalid; must be one of: %s", kind, cat, strings.Join(validEnums, ", ")),
-					Rule:    "criteria_category_valid_enum",
-				})
-			}
+	if len(validEnums) == 0 {
+		return nil
+	}
+	if cat == "" {
+		if kind == objects.KindCriteria {
+			return []ValidationError{{
+				Field:   objects.FieldKeyCategory,
+				Message: fmt.Sprintf("criteria requires category (%s)", strings.Join(validEnums, "|")),
+				Rule:    "criteria_category_required",
+			}}
+		}
+		return nil
+	}
+	for _, e := range validEnums {
+		if strings.EqualFold(cat, e) {
+			return nil
 		}
 	}
+	return []ValidationError{{
+		Field:   objects.FieldKeyCategory,
+		Message: fmt.Sprintf("%s category %q is invalid; must be one of: %s", kind, cat, strings.Join(validEnums, ", ")),
+		Rule:    "criteria_category_valid_enum",
+	}}
+}
 
-	// 2. Title validation (min 5 chars, single-line, non-placeholder)
+func validateUniversalTitle(kind string, obj map[string]any) []ValidationError {
 	title := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyTitle))
-	if kind == objects.KindCriteria && title == "" {
-		errs = append(errs, ValidationError{
-			Field:   objects.FieldKeyTitle,
-			Message: "criteria requires a non-empty title",
-			Rule:    "criteria_title_required",
-		})
-	} else if title != "" {
-		if len(title) < 5 {
-			errs = append(errs, ValidationError{
+	if title == "" {
+		if kind == objects.KindCriteria {
+			return []ValidationError{{
 				Field:   objects.FieldKeyTitle,
-				Message: fmt.Sprintf("title %q is too short (min 5 characters)", title),
-				Rule:    "criteria_title_min_length",
-			})
-		} else if strings.Contains(title, "\n") {
-			errs = append(errs, ValidationError{
-				Field:   objects.FieldKeyTitle,
-				Message: "title must be single line",
-				Rule:    "criteria_title_single_line",
-			})
-		} else {
-			lowerTitle := strings.ToLower(title)
-			if lowerTitle == "required" || lowerTitle == "todo" || lowerTitle == "title" || lowerTitle == "placeholder" {
-				errs = append(errs, ValidationError{
-					Field:   objects.FieldKeyTitle,
-					Message: fmt.Sprintf("title cannot be placeholder %q", title),
-					Rule:    "criteria_title_non_placeholder",
-				})
-			}
+				Message: "criteria requires a non-empty title",
+				Rule:    "criteria_title_required",
+			}}
 		}
+		return nil
 	}
+	if len(title) < 5 {
+		return []ValidationError{{
+			Field:   objects.FieldKeyTitle,
+			Message: fmt.Sprintf("title %q is too short (min 5 characters)", title),
+			Rule:    "criteria_title_min_length",
+		}}
+	}
+	if strings.Contains(title, "\n") {
+		return []ValidationError{{
+			Field:   objects.FieldKeyTitle,
+			Message: "title must be single line",
+			Rule:    "criteria_title_single_line",
+		}}
+	}
+	lowerTitle := strings.ToLower(title)
+	if lowerTitle == "required" || lowerTitle == "todo" || lowerTitle == "title" || lowerTitle == "placeholder" {
+		return []ValidationError{{
+			Field:   objects.FieldKeyTitle,
+			Message: fmt.Sprintf("title cannot be placeholder %q", title),
+			Rule:    "criteria_title_non_placeholder",
+		}}
+	}
+	return nil
+}
 
-	// 3. Description validation (min 10 chars, non-placeholder)
+func validateUniversalDescription(kind string, obj map[string]any) []ValidationError {
 	desc := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyDescription))
 	if kind == objects.KindCriteria && desc == "" {
-		errs = append(errs, ValidationError{
+		return []ValidationError{{
 			Field:   objects.FieldKeyDescription,
 			Message: "criteria requires a non-empty description (min 10 characters)",
 			Rule:    "criteria_description_required",
-		})
-	} else if desc != "" && len(desc) < 10 {
-		errs = append(errs, ValidationError{
+		}}
+	}
+	if desc != "" && len(desc) < 10 {
+		return []ValidationError{{
 			Field:   objects.FieldKeyDescription,
 			Message: "description is too short (min 10 characters)",
 			Rule:    "criteria_description_min_length",
+		}}
+	}
+	return nil
+}
+
+func validateCriteriaCompleteness(obj map[string]any) []ValidationError {
+	var errs []ValidationError
+	vals := stringSliceField(obj[objects.FieldKeyCompletenessValidation])
+	isRefactor := IsRefactorCriterion(obj)
+	hasMeasuredDelta := false
+
+	for _, v := range vals {
+		vTrim := strings.TrimSpace(v)
+		if vTrim == "" {
+			continue
+		}
+
+		// Validate that predicate expression conforms to Kernel Predicate DSL grammar
+		if err := predicate.ValidatePredicateSyntax(vTrim); err != nil {
+			// Allow legacy measured delta prose fallback if it contains explicit assertion keywords
+			vLower := strings.ToLower(vTrim)
+			if !strings.Contains(vLower, "assert") && !strings.Contains(vLower, "measure") && !strings.Contains(vLower, "count") {
+				errs = append(errs, ValidationError{
+					Field:   objects.FieldKeyCompletenessValidation,
+					Message: fmt.Sprintf("completeness_validation predicate %q does not conform to Kernel Predicate DSL: %v", vTrim, err),
+					Rule:    "criteria_completeness_dsl_syntax",
+				})
+			}
+		}
+
+		// Check for measured delta assertion (canonical AST/metric/execution or legacy assertion)
+		if HasMeasuredDeltaAssertion(vTrim) {
+			hasMeasuredDelta = true
+		}
+	}
+
+	if isRefactor && !hasMeasuredDelta {
+		errs = append(errs, ValidationError{
+			Field:   objects.FieldKeyCompletenessValidation,
+			Message: MsgCriteriaRefactorMeasuredDeltas,
+			Rule:    RuleCriteriaRefactorMeasuredDeltas,
 		})
 	}
-
-	// 4. Criteria completeness validation using unified Kernel Predicate DSL
-	if kind == objects.KindCriteria {
-		vals := stringSliceField(obj[objects.FieldKeyCompletenessValidation])
-		isRefactor := IsRefactorCriterion(obj)
-		hasMeasuredDelta := false
-
-		for _, v := range vals {
-			vTrim := strings.TrimSpace(v)
-			if vTrim == "" {
-				continue
-			}
-
-			// Validate that predicate expression conforms to Kernel Predicate DSL grammar
-			if err := predicate.ValidatePredicateSyntax(vTrim); err != nil {
-				// Allow legacy measured delta prose fallback if it contains explicit assertion keywords
-				vLower := strings.ToLower(vTrim)
-				if !strings.Contains(vLower, "assert") && !strings.Contains(vLower, "measure") && !strings.Contains(vLower, "count") {
-					errs = append(errs, ValidationError{
-						Field:   objects.FieldKeyCompletenessValidation,
-						Message: fmt.Sprintf("completeness_validation predicate %q does not conform to Kernel Predicate DSL: %v", vTrim, err),
-						Rule:    "criteria_completeness_dsl_syntax",
-					})
-				}
-			}
-
-			// Check for measured delta assertion (canonical AST/metric/execution or legacy assertion)
-			if HasMeasuredDeltaAssertion(vTrim) {
-				hasMeasuredDelta = true
-			}
-		}
-
-		if isRefactor && !hasMeasuredDelta {
-			errs = append(errs, ValidationError{
-				Field:   objects.FieldKeyCompletenessValidation,
-				Message: MsgCriteriaRefactorMeasuredDeltas,
-				Rule:    RuleCriteriaRefactorMeasuredDeltas,
-			})
-		}
-	}
-
 	return errs
 }
 
