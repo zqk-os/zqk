@@ -83,7 +83,9 @@ func NewGenerateSpecIndexCmd() *cobra.Command {
 			String("global_spec_cache_revision", strconv.FormatUint(idx.GlobalSpecCacheRevision, 10)).
 			Log()
 
-		_ = InvalidateDescriptorReadModelCache(root)
+		if invErr := InvalidateDescriptorReadModelCache(root); invErr != nil {
+			logging.LogSwallowedError(invErr)
+		}
 
 		return nil
 	})

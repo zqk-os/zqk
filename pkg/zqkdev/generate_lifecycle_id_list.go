@@ -57,6 +57,32 @@ func NewGenerateLifecycleIDListCmd() *cobra.Command {
 	return cmd
 }
 
+// lifecycleStorageFactoryProvider creates a StorageFactory for lifecycle ID listing.
+// Injectable for tests and DI wiring.
+var lifecycleStorageFactoryProvider = storage.NewStorageFactory
+
+func resolveLifecycleStorage(cmd *cobra.Command, projectRoot string) (storage.ObjectStorageProvider, func(), error) {
+	if cmd != nil {
+		if provider, ok := cli.GetStorageProvider(cmd.Context()).(storage.ObjectStorageProvider); ok && provider != nil {
+			return provider, func() {}, nil
+		}
+	}
+	factory, err := lifecycleStorageFactoryProvider(pkgctx.NewSystemContext(), projectRoot)
+	if err != nil {
+		return nil, nil, errfmt.Newf("failed to create storage factory").Wrap(err)
+	}
+	fileStorage := factory.GetStorage()
+	if fileStorage == nil {
+		return nil, nil, errfmt.Errorf("storage provider is nil")
+	}
+	cleanup := func() {
+		if shutdownErr := fileStorage.Shutdown(context.Background()); shutdownErr != nil {
+			logging.LogSwallowedError(shutdownErr)
+		}
+	}
+	return fileStorage, cleanup, nil
+}
+
 // runGenerateLifecycleIDList generates the lifecycle ID list file
 func runGenerateLifecycleIDList(cmd *cobra.Command, outputFile string) error {
 	projectRoot := ProjectRootOrResolve("")
@@ -72,15 +98,12 @@ func runGenerateLifecycleIDList(cmd *cobra.Command, outputFile string) error {
 		outputFile = filepath.Join(migrationsDir, "lifecycle_ids_to_migrate.yaml")
 	}
 
-	// Create storage provider
-	factory, err := storage.NewStorageFactory(pkgctx.NewSystemContext(), projectRoot)
+	// Resolve storage provider via context or injectable factory
+	fileStorage, cleanupStorage, err := resolveLifecycleStorage(cmd, projectRoot)
 	if err != nil {
-		return errfmt.Newf("failed to create storage factory").Wrap(err)
+		return err
 	}
-	fileStorage := factory.GetStorage()
-	if fileStorage != nil {
-		defer func() { _ = fileStorage.Shutdown(context.Background()) }()
-	}
+	defer cleanupStorage()
 
 	// List all lifecycle objects
 	ctx := pkgctx.NewSystemContext()
@@ -89,7 +112,7 @@ func runGenerateLifecycleIDList(cmd *cobra.Command, outputFile string) error {
 		Filters: make(map[string]any),
 	}
 
-	result, err := fileStorage.List(ctx, pkgctx.NewSystemSecurityContext(), pkgctx.NewStorageContext(), filter)
+	result, err := fileStorage.List(ctx, pkgctx.NewSystemSecurityContext(), pkgctx.GetStorageContext(), filter)
 	if err != nil {
 		return errfmt.Newf("failed to list lifecycle objects").Wrap(err)
 	}

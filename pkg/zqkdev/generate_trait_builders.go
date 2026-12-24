@@ -47,85 +47,7 @@ func NewGenerateTraitBuildersCmd() *cobra.Command {
 	}
 	cli.RequireSession(cmd, false) // no storage/session; codegen only
 	cli.BindAsyncProgress(cmd, func(cmd *cobra.Command, args []string) error {
-		logger := cmdLogger(cmd)
-
-		// Default traits directory
-		if traitsDir == EmptyValue {
-			traitsDir = paths.ProcessInternalTraitsDir
-		}
-
-		// Default output directory
-		if outputDir == EmptyValue {
-			outputDir = "pkg/specbuilder/trait_builders"
-		}
-
-		// Ensure output directory exists
-		if err := fileutil.MkdirAll(outputDir, paths.DirPerm755); err != nil {
-			return errfmt.Newf("failed to create output directory").Wrap(err)
-		}
-
-		// Find all YAML files
-		entries, err := fileutil.ReadDir(traitsDir)
-		if err != nil {
-			return errfmt.Newf("failed to read traits directory").Wrap(err)
-		}
-
-		logging.Fluent(logger).Info("Starting trait builder generation").Log()
-		skipped := 0
-		var traitSkips atomic.Int32
-
-		// Build GenerateItems, filtering skips up front
-		var items []GenerateItem
-		for _, entry := range entries {
-			if entry.IsDir() {
-				continue
-			}
-
-			// Skip macOS AppleDouble/resource-fork files (._*)
-			if appledouble.SkipNameInReadDir(entry.Name()) {
-				continue
-			}
-
-			if !strings.HasSuffix(entry.Name(), ".yaml") && !strings.HasSuffix(entry.Name(), ".yml") {
-				continue
-			}
-			if objects.IsHashedFilename(entry.Name()) {
-				continue
-			}
-
-			traitPath := filepath.Join(traitsDir, entry.Name())
-
-			// Check if output file already exists (unless overwrite is set)
-			baseName := strings.TrimSuffix(entry.Name(), ".yaml")
-			baseName = strings.TrimSuffix(baseName, ".yml")
-			// Output file is now in sibling directory: ../bldr_trait_v1/{trait_name}_builder.go
-			parentDir := filepath.Dir(outputDir)
-			outputFile := filepath.Join(parentDir, "bldr_trait_v1", fmt.Sprintf("%s_builder.go", baseName))
-
-			if !overwrite {
-				if _, err := fileutil.Stat(outputFile); err == nil {
-					logging.Fluent(logger).Debug(fmt.Sprintf("Skipping %s (builder already exists, use --overwrite to replace)", entry.Name())).Log()
-					skipped++
-					continue
-				}
-			}
-
-			items = append(items, GenerateItem{YAMLPath: traitPath, BaseName: baseName})
-		}
-
-		// Concurrent generation with bounded errgroup
-		result := ConcurrentGenerate(cmd.Context(), items, func(_ context.Context, item GenerateItem) error {
-			if err := trait_builders.GenerateBuilderFromYAML(item.YAMLPath, outputDir); err != nil {
-				if strings.Contains(err.Error(), "status") {
-					traitSkips.Add(1)
-					return nil
-				}
-				return err
-			}
-			return nil
-		})
-
-		return logSummaryAndCheckErrors(logger, result.Generated, skipped+int(traitSkips.Load()), result.Errors)
+		return runGenerateTraitBuilders(cmd, traitsDir, outputDir, overwrite)
 	})
 
 	// Apply help builder to command
@@ -133,4 +55,95 @@ func NewGenerateTraitBuildersCmd() *cobra.Command {
 
 	AddBuilderFlags(cmd, &traitsDir, "traits-dir", paths.ProcessInternalTraitsDir, "Directory containing YAML trait files", &outputDir, "pkg/specbuilder/trait_builders", &overwrite)
 	return cmd
+}
+
+func runGenerateTraitBuilders(cmd *cobra.Command, traitsDir, outputDir string, overwrite bool) error {
+	logger := cmdLogger(cmd)
+
+	// Default traits directory
+	if traitsDir == EmptyValue {
+		traitsDir = paths.ProcessInternalTraitsDir
+	}
+
+	// Default output directory
+	if outputDir == EmptyValue {
+		outputDir = "pkg/specbuilder/trait_builders"
+	}
+
+	// Ensure output directory exists
+	if err := fileutil.MkdirAll(outputDir, paths.DirPerm755); err != nil {
+		return errfmt.Newf("failed to create output directory").Wrap(err)
+	}
+
+	items, skipped, err := collectTraitGenerateItems(traitsDir, outputDir, overwrite, logger)
+	if err != nil {
+		return err
+	}
+
+	var traitSkips atomic.Int32
+	// Concurrent generation with bounded errgroup
+	result := ConcurrentGenerate(cmd.Context(), items, func(_ context.Context, item GenerateItem) error {
+		if err := trait_builders.GenerateBuilderFromYAML(item.YAMLPath, outputDir); err != nil {
+			if strings.Contains(err.Error(), "status") {
+				traitSkips.Add(1)
+				return nil
+			}
+			return err
+		}
+		return nil
+	})
+
+	return logSummaryAndCheckErrors(logger, result.Generated, skipped+int(traitSkips.Load()), result.Errors)
+}
+
+func collectTraitGenerateItems(traitsDir, outputDir string, overwrite bool, logger logging.Logger) ([]GenerateItem, int, error) {
+	// Find all YAML files
+	entries, err := fileutil.ReadDir(traitsDir)
+	if err != nil {
+		return nil, 0, errfmt.Newf("failed to read traits directory").Wrap(err)
+	}
+
+	logging.Fluent(logger).Info("Starting trait builder generation").Log()
+	skipped := 0
+
+	// Build GenerateItems, filtering skips up front
+	var items []GenerateItem
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+
+		// Skip macOS AppleDouble/resource-fork files (._*)
+		if appledouble.SkipNameInReadDir(entry.Name()) {
+			continue
+		}
+
+		if !strings.HasSuffix(entry.Name(), ".yaml") && !strings.HasSuffix(entry.Name(), ".yml") {
+			continue
+		}
+		if objects.IsHashedFilename(entry.Name()) {
+			continue
+		}
+
+		traitPath := filepath.Join(traitsDir, entry.Name())
+
+		// Check if output file already exists (unless overwrite is set)
+		baseName := strings.TrimSuffix(entry.Name(), ".yaml")
+		baseName = strings.TrimSuffix(baseName, ".yml")
+		// Output file is now in sibling directory: ../bldr_trait_v1/{trait_name}_builder.go
+		parentDir := filepath.Dir(outputDir)
+		outputFile := filepath.Join(parentDir, "bldr_trait_v1", fmt.Sprintf("%s_builder.go", baseName))
+
+		if !overwrite {
+			if _, err := fileutil.Stat(outputFile); err == nil {
+				logging.Fluent(logger).Debug(fmt.Sprintf("Skipping %s (builder already exists, use --overwrite to replace)", entry.Name())).Log()
+				skipped++
+				continue
+			}
+		}
+
+		items = append(items, GenerateItem{YAMLPath: traitPath, BaseName: baseName})
+	}
+
+	return items, skipped, nil
 }

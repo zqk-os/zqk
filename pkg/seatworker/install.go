@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
@@ -58,8 +59,22 @@ func sanitizeSeat(seat string) string {
 
 func xmlText(s string) string {
 	var b strings.Builder
-	_ = xml.EscapeText(&b, []byte(s))
+	if err := xml.EscapeText(&b, []byte(s)); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return b.String()
+}
+
+func runBestEffortCmd(ctx context.Context, name string, args ...string) {
+	if err := execwrap.CommandContext(ctx, name, args...).Run(); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func removeBestEffort(path string) {
+	if err := fileutil.Remove(path); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // Install writes and loads per-seat supervisor units for agentapi/mcp seats.
@@ -201,7 +216,9 @@ func installOneForGOOS(ctx context.Context, goos, root, rootID, bin, seat, perso
 		return errfmt.Newf("mesh log dir").Wrap(err)
 	}
 	// Migrate: boot out legacy seat-only label so last-install-wins zombies die.
-	_ = removeLegacySeatUnitForGOOS(ctx, goos, seat, writeOnly)
+	if err := removeLegacySeatUnitForGOOS(ctx, goos, seat, writeOnly); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	switch goos {
 	case "darwin":
 		plist := darwinPlist(root, rootID, bin, seat, persona, poll, execNC, logDir)
@@ -234,7 +251,7 @@ func installOneForGOOS(ctx context.Context, goos, root, rootID, bin, seat, perso
 		if writeOnly {
 			return nil
 		}
-		_ = execwrap.CommandContext(ctx, "systemctl", "--user", "daemon-reload").Run()
+		runBestEffortCmd(ctx, "systemctl", "--user", "daemon-reload")
 		if err := execwrap.CommandContext(ctx, "systemctl", "--user", "enable", "--now", label+".service").Run(); err != nil {
 			return errfmt.Newf("systemctl enable --now").Wrap(err)
 		}
@@ -257,22 +274,22 @@ func removeLegacySeatUnitForGOOS(ctx context.Context, goos, seat string, writeOn
 			return err
 		}
 		if writeOnly {
-			_ = fileutil.Remove(path)
+			removeBestEffort(path)
 			return nil
 		}
 		domain := "gui/" + strconv.Itoa(os.Getuid())
-		_ = execwrap.CommandContext(ctx, "launchctl", "bootout", domain+"/"+legacy).Run()
-		_ = execwrap.CommandContext(ctx, "launchctl", "unload", path).Run()
-		_ = fileutil.Remove(path)
+		runBestEffortCmd(ctx, "launchctl", "bootout", domain+"/"+legacy)
+		runBestEffortCmd(ctx, "launchctl", "unload", path)
+		removeBestEffort(path)
 	case "linux":
 		path, err := linuxUnitPath(legacy)
 		if err != nil {
 			return err
 		}
 		if !writeOnly {
-			_ = execwrap.CommandContext(ctx, "systemctl", "--user", "disable", "--now", legacy+".service").Run()
+			runBestEffortCmd(ctx, "systemctl", "--user", "disable", "--now", legacy+".service")
 		}
-		_ = fileutil.Remove(path)
+		removeBestEffort(path)
 	}
 	return nil
 }
@@ -317,7 +334,10 @@ func programArgsXML(bin, seat, persona string, poll int, execNC bool) string {
 
 func darwinPlist(root, rootID, bin, seat, persona string, poll int, execNC bool, logDir string) string {
 	label := UnitLabel(rootID, seat)
-	home, _ := fileutil.UserHomeDir()
+	home, err := fileutil.UserHomeDir()
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
 	pathEnv := zqkenv.OSPath().Get()
 	if pathEnv == "" {
 		pathEnv = "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -404,8 +424,8 @@ WantedBy=default.target
 
 func loadDarwin(ctx context.Context, label, plist string) error {
 	domain := "gui/" + strconv.Itoa(os.Getuid())
-	_ = execwrap.CommandContext(ctx, "launchctl", "bootout", domain+"/"+label).Run()
-	_ = execwrap.CommandContext(ctx, "launchctl", "unload", plist).Run()
+	runBestEffortCmd(ctx, "launchctl", "bootout", domain+"/"+label)
+	runBestEffortCmd(ctx, "launchctl", "unload", plist)
 	var last error
 	for i := 0; i < loadAttempts; i++ {
 		if i > 0 {
