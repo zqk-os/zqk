@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -55,7 +56,11 @@ func ReadDecisionLog(projectRoot string) ([]DecisionLogEntry, error) {
 		}
 		return nil, err
 	}
-	defer func() { _ = f.Close() }()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
 
 	var entries []DecisionLogEntry
 	scanner := bufio.NewScanner(f)

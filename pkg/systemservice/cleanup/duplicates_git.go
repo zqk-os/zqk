@@ -93,7 +93,7 @@ func parsePorcelainStatus(raw string) map[string]string {
 }
 
 // SelectKeeperCASPath chooses the authoritative keeper path among duplicate CAS blobs.
-func SelectKeeperCASPath(candidatePaths []string, objectID string, cas *storage.ContentAddressableStorage, projectRoot string) string {
+func SelectKeeperCASPath(candidatePaths []string, objectID string, cas CASIndexProvider, projectRoot string) string {
 	if len(candidatePaths) == 0 {
 		return ""
 	}
@@ -111,7 +111,7 @@ func SelectKeeperCASPath(candidatePaths []string, objectID string, cas *storage.
 	return chooseNewestPath(candidatePaths)
 }
 
-func findIndexedCASPath(candidatePaths []string, objectID string, cas *storage.ContentAddressableStorage) string {
+func findIndexedCASPath(candidatePaths []string, objectID string, cas CASIndexProvider) string {
 	if cas == nil {
 		return ""
 	}
@@ -198,7 +198,7 @@ func chooseNewestPath(candidatePaths []string) string {
 }
 
 // ReconcileCASIndexMapping updates the CAS and listing indexes to point objectID at keepFilePath.
-func ReconcileCASIndexMapping(cas *storage.ContentAddressableStorage, kind, objectID, keepFilePath string) error {
+func ReconcileCASIndexMapping(cas CASIndexProvider, kind, objectID, keepFilePath string) error {
 	base := filepath.Base(keepFilePath)
 	if !strings.HasSuffix(base, ".yaml") || len(base) != 69 {
 		return errfmt.Errorf("cannot extract hash from filename: %s", base)
@@ -225,7 +225,8 @@ func ReconcileCASIndexMapping(cas *storage.ContentAddressableStorage, kind, obje
 	if writeQueue == nil {
 		return errfmt.Errorf("CAS listing index write queue is unavailable")
 	}
-	done, err := writeQueue.EnqueueUpdateWithCallback(kind, objectID, hash, cas)
+	rawCAS, _ := cas.(*storage.ContentAddressableStorage)
+	done, err := writeQueue.EnqueueUpdateWithCallback(kind, objectID, hash, rawCAS)
 	if err != nil {
 		return err
 	}
@@ -244,15 +245,7 @@ func CleanupHashDuplicatesForKind(ctx *DuplicatesContext, kind, kindDir string, 
 		return 0, 0, nil
 	}
 	logger := resolveLogger(ctx.Logger)
-	var cas *storage.ContentAddressableStorage
-	if ctx.ProjectRoot != "" {
-		if c, ok := GetCachedCASForKind(context.Background(), ctx.ProjectRoot, kind); ok { // Background: request-or-shutdown derived
-			cas = c
-		}
-	}
-	if cas == nil {
-		cas = storage.NewContentAddressableStorage(kindDir, kind)
-	}
+	cas := resolveCASForKind(context.Background(), ctx.ProjectRoot, kindDir, kind) // Background: request-or-shutdown derived
 
 	for objectID, candidatePaths := range duplicates {
 		if len(candidatePaths) <= 1 {

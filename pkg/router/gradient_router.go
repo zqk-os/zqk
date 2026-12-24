@@ -121,7 +121,7 @@ func NewGradientRouter(env *TimeoutEnvelope, scope *ToolScope) *GradientRouter {
 	if env == nil {
 		env = NewTimeoutEnvelope()
 	}
-	pipe, _ := buildRoutingPipeline(nil)
+	pipe := buildRoutingPipeline(nil)
 	gr := &GradientRouter{
 		modelRouter:     NewModelRouter(env),
 		toolRouter:      NewToolRouter(scope),
@@ -429,7 +429,7 @@ func (r *GradientRouter) Stats() RouterStats {
 }
 
 // buildRoutingPipeline constructs the stage pipeline for L7 command & tool routing.
-func buildRoutingPipeline(logger logging.Logger) (*pipeline.Pipeline, error) {
+func buildRoutingPipeline(logger logging.Logger) *pipeline.Pipeline {
 	b := pipeline.NewBuilder(PipelineKindGradientRouter, logger).
 		WithProfile(string(pkgctx.ProfileSystem)).
 		AddStage(StageFunnelFilter, stageFunnelFilter).
@@ -438,7 +438,7 @@ func buildRoutingPipeline(logger logging.Logger) (*pipeline.Pipeline, error) {
 		AddStage(StageSpecializedToolSelector, stageSpecializedToolSelector).
 		AddStage(StageExternalFallback, stageExternalFallback)
 
-	return b.Build(), nil
+	return b.Build()
 }
 
 // stageFunnelFilter validates command syntax, extracts executables, and handles unsupported flags or stream pipes.

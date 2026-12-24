@@ -109,7 +109,7 @@ func relinkOrPruneIndexMapping(projectRoot, kind, objectID string, logger loggin
 		return
 	}
 	kindDir := datacell.CellCASPrimaryDir(projectRoot, dirName)
-	index := storage.NewContentAddressableStorage(kindDir, kind).GetIndex()
+	index := openCASForKind(kindDir, kind).GetIndex()
 	if index == nil {
 		return
 	}

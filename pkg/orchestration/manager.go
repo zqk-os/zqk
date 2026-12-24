@@ -84,18 +84,7 @@ func (m *Manager) ProcessIntent(ctx context.Context, intent RawIntent) (ref Capa
 	}
 
 	// 3. Synthesis
-	var testCaseRefs []string
-	if tc, ok := intent.Payload["test_cases"].([]string); ok {
-		testCaseRefs = tc
-	} else if tc, ok := intent.Payload["test_cases"].([]any); ok {
-		for _, t := range tc {
-			if ts, ok := t.(string); ok {
-				testCaseRefs = append(testCaseRefs, ts)
-			}
-		}
-	} else if tc, ok := intent.Payload["test_case"].(string); ok {
-		testCaseRefs = append(testCaseRefs, tc)
-	}
+	testCaseRefs := extractTestCaseRefs(intent.Payload)
 
 	capID := fmt.Sprintf("CAP-%s", strings.ToUpper(intent.Signature))
 	capTitle := fmt.Sprintf(LogFmtSynthesized, intent.Signature)
@@ -128,4 +117,28 @@ func (m *Manager) ProcessIntent(ctx context.Context, intent RawIntent) (ref Capa
 		ID:   newCap[objects.FieldKeyID].(string),
 		Kind: newCap[objects.FieldKeyKind].(string),
 	}, nil
+}
+
+func extractTestCaseRefs(payload map[string]any) []string {
+	if payload == nil {
+		return nil
+	}
+	switch tc := payload["test_cases"].(type) {
+	case []string:
+		return tc
+	case []any:
+		var refs []string
+		for _, item := range tc {
+			if ts, ok := item.(string); ok {
+				refs = append(refs, ts)
+			}
+		}
+		return refs
+	}
+	if raw, exists := payload["test_case"]; exists {
+		if tc, ok := raw.(string); ok {
+			return []string{tc}
+		}
+	}
+	return nil
 }

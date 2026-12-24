@@ -10,6 +10,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/graph/provider"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -141,7 +142,9 @@ func (g *GossipSyncer) listen(ctx context.Context, conn *net.UDPConn) {
 		case <-ctx.Done():
 			return
 		default:
-			_ = conn.SetReadDeadline(time.Now().Add(1 * time.Second))
+			if err := conn.SetReadDeadline(time.Now().Add(1 * time.Second)); err != nil {
+				logging.LogSwallowedError(err)
+			}
 			n, _, err := conn.ReadFromUDP(buf)
 			if err != nil {
 				if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
@@ -195,12 +198,18 @@ func (g *GossipSyncer) validateWithGraph(ctx context.Context, event SyncEvent) {
 	if err != nil {
 		return
 	}
-	defer func() { _ = g.graphPool.ReturnConnection(conn) }()
+	defer func() {
+		if returnErr := g.graphPool.ReturnConnection(conn); returnErr != nil {
+			logging.LogSwallowedError(returnErr)
+		}
+	}()
 
 	// Just a simple ping or check (e.g. MATCH (n {id: $id}) RETURN n)
-	_, _ = conn.ExecuteQuery(ctx, provider.Query{
+	if _, queryErr := conn.ExecuteQuery(ctx, provider.Query{
 		Language: provider.QueryLanguageCypher,
 		Query:    "MATCH (n) WHERE n.id = $id RETURN count(n)",
 		Params:   map[string]any{objects.FieldKeyID: event.ItemID},
-	})
+	}); queryErr != nil {
+		logging.LogSwallowedError(queryErr)
+	}
 }
