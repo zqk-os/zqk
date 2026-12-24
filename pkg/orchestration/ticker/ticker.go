@@ -3,6 +3,7 @@ package ticker
 import (
 	"context"
 	"fmt"
+	"io"
 	"path/filepath"
 	"sort"
 	"sync"
@@ -94,15 +95,19 @@ func (t *ActivityTicker) Display(nextUpdate time.Duration) {
 	}
 	defer f.Close()
 
-	if _, err := fmt.Fprintf(f, orchestration.LogFmtHiveAgentsActive, len(status)); err != nil {
+	writeStatusReport(f, status, nextUpdate)
+}
+
+func writeStatusReport(w io.Writer, status []ActiveAgent, nextUpdate time.Duration) {
+	if _, err := fmt.Fprintf(w, orchestration.LogFmtHiveAgentsActive, len(status)); err != nil {
 		logging.NewEventLogger(pkgctx.NewSystemContext()).LogError(fmt.Sprintf(orchestration.ErrMsgWriteTickerLog, err), err)
 	}
 	for _, agent := range status {
-		if _, err := fmt.Fprintf(f, "   - %s: %s\n", agent.Persona, agent.Workstream); err != nil {
+		if _, err := fmt.Fprintf(w, "   - %s: %s\n", agent.Persona, agent.Workstream); err != nil {
 			logging.NewEventLogger(pkgctx.NewSystemContext()).LogError(fmt.Sprintf(orchestration.ErrMsgWriteAgentActivity, err), err)
 		}
 	}
-	if _, err := fmt.Fprintf(f, orchestration.LogFmtNextUpdate, nextUpdate.String()); err != nil {
+	if _, err := fmt.Fprintf(w, orchestration.LogFmtNextUpdate, nextUpdate.String()); err != nil {
 		logging.NewEventLogger(pkgctx.NewSystemContext()).LogError(fmt.Sprintf(orchestration.ErrMsgWriteNextUpdate, err), err)
 	}
 }
