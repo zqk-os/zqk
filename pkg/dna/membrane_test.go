@@ -13,6 +13,15 @@ type mockEntity struct {
 	Content    string `yaml:"content"`
 }
 
+func mustTestURN(t *testing.T, cell, kind, id string) URN {
+	t.Helper()
+	urn, err := NewURN(cell, kind, id)
+	if err != nil {
+		t.Fatalf("NewURN(%q, %q, %q) failed: %v", cell, kind, id, err)
+	}
+	return urn
+}
+
 func TestMetaSchemaValidation(t *testing.T) {
 	ctx := context.Background()
 
@@ -33,7 +42,7 @@ func TestMetaSchemaValidation(t *testing.T) {
 		return nil
 	})
 
-	urn, _ := NewURN("kernel", "mock_entity", "MCK-001")
+	urn := mustTestURN(t, "kernel", "mock_entity", "MCK-001")
 	base := NewBaseObject(urn, "2.0.0")
 
 	// Valid entity
@@ -105,6 +114,17 @@ func TestSchemaRegistry(t *testing.T) {
 	// Non-existent kind
 	if _, ok := GetSchema("non_existent_kind"); ok {
 		t.Errorf("expected non-existent schema to return false")
+	}
+
+	// Nil and empty TargetKind rejections
+	if err := RegisterSchema(nil); err == nil {
+		t.Errorf("expected error registering nil schema")
+	}
+	if err := RegisterSchema(&MetaSchema{}); err == nil {
+		t.Errorf("expected error registering schema with empty target_kind")
+	}
+	if _, ok := schema.GetField("non_existent_field"); ok {
+		t.Errorf("expected GetField to return false for unknown field")
 	}
 }
 
@@ -362,7 +382,7 @@ func TestDNACoreInterfaceAndMetaSpecs(t *testing.T) {
 	}
 
 	// 2. Verify TraitMetaSpec
-	traitURN, _ := NewURN("spec", "trait_meta_spec", "occupiable")
+	traitURN := mustTestURN(t, "spec", "trait_meta_spec", "occupiable")
 	trait := TraitMetaSpec{
 		BaseObject:  NewBaseObject(traitURN, "urn:zqk:spec:kernel:trait_meta_spec"),
 		Name:        "occupiable",

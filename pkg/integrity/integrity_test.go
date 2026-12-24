@@ -131,8 +131,9 @@ func TestValidateTDE_missingTaskBody(t *testing.T) {
 
 // --- Workspace Observation Heuristics Tests ---
 
-func TestCollectEvidence_nilArgs(t *testing.T) {
-	evidence, err := integrity.CollectWorkspaceEvidence(emptyDirPath, nil)
+func assertCollectWorkspaceEvidence(t *testing.T, dir string, hints []integrity.EvidenceHint) {
+	t.Helper()
+	evidence, err := integrity.CollectWorkspaceEvidence(dir, hints)
 	if err != nil {
 		t.Fatalf(errCollectMsgFmt, err)
 	}
@@ -141,14 +142,12 @@ func TestCollectEvidence_nilArgs(t *testing.T) {
 	}
 }
 
+func TestCollectEvidence_nilArgs(t *testing.T) {
+	assertCollectWorkspaceEvidence(t, emptyDirPath, nil)
+}
+
 func TestCollectEvidence_includesExpectedKeys(t *testing.T) {
-	evidence, err := integrity.CollectWorkspaceEvidence("/tmp/zqk-test", []integrity.EvidenceHint{
+	assertCollectWorkspaceEvidence(t, "/tmp/zqk-test", []integrity.EvidenceHint{
 		{Kind: dirExistHintValue},
 	})
-	if err != nil {
-		t.Fatalf(errCollectMsgFmt, err)
-	}
-	if evidence == nil {
-		t.Fatal(errNilEvidence)
-	}
 }

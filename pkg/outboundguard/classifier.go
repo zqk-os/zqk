@@ -104,16 +104,7 @@ func ClassifyCommandLine(commandLine, cwd, projectRoot string, denylist *Denylis
 
 func classifySegment(seg parsedSegment, cwd, projectRoot string, denylist *Denylist, depth int) []ClassifiedCommand {
 	if depth > 8 {
-		return []ClassifiedCommand{
-			{
-				CommandWord:       "shell",
-				DestinationClass:  DestPublic,
-				Kind:              KindPublish,
-				Unparseable:       true,
-				UnparseableReason: "wrapper nesting depth exceeded",
-				ReasonCode:        ReasonUnparseableCommand,
-			},
-		}
+		return unparseableClassified("shell", "wrapper nesting depth exceeded", ReasonUnparseableCommand)
 	}
 
 	tokens := unwrapLeadingWrappers(seg.tokens)
@@ -125,46 +116,8 @@ func classifySegment(seg parsedSegment, cwd, projectRoot string, denylist *Denyl
 
 	// Unwrap shell -c wrappers (bash -c "...", sh -c "...", zsh -lc "...").
 	if isShellInterpreter(cmdWord) {
-		if inner, isDashC, dynamicErr := extractShellDashCScript(tokens); isDashC {
-			if dynamicErr != "" {
-				return []ClassifiedCommand{
-					{
-						CommandWord:       cmdWord,
-						DestinationClass:  DestPublic,
-						Kind:              KindPublish,
-						Unparseable:       true,
-						UnparseableReason: dynamicErr,
-						ReasonCode:        ReasonDynamicContent,
-					},
-				}
-			}
-			innerSegs, parseErr := splitShellSegments(inner)
-			if parseErr != "" {
-				return []ClassifiedCommand{
-					{
-						CommandWord:       cmdWord,
-						DestinationClass:  DestPublic,
-						Kind:              KindPublish,
-						Unparseable:       true,
-						UnparseableReason: parseErr,
-						ReasonCode:        ReasonUnparseableCommand,
-					},
-				}
-			}
-			var out []ClassifiedCommand
-			for _, iseg := range innerSegs {
-				if seg.hasPipedStdin {
-					iseg.hasPipedStdin = true
-				}
-				if len(seg.heredocs) > 0 && len(iseg.heredocs) == 0 {
-					iseg.heredocs = seg.heredocs
-				}
-				if len(seg.herestrings) > 0 && len(iseg.herestrings) == 0 {
-					iseg.herestrings = seg.herestrings
-				}
-				out = append(out, classifySegment(iseg, cwd, projectRoot, denylist, depth+1)...)
-			}
-			return out
+		if unwrapped, ok := classifyShellDashC(cmdWord, seg, tokens, cwd, projectRoot, denylist, depth); ok {
+			return unwrapped
 		}
 	}
 
@@ -204,6 +157,47 @@ func classifySegment(seg parsedSegment, cwd, projectRoot string, denylist *Denyl
 	}
 
 	return []ClassifiedCommand{cc}
+}
+
+func unparseableClassified(cmdWord, reason, reasonCode string) []ClassifiedCommand {
+	return []ClassifiedCommand{
+		{
+			CommandWord:       cmdWord,
+			DestinationClass:  DestPublic,
+			Kind:              KindPublish,
+			Unparseable:       true,
+			UnparseableReason: reason,
+			ReasonCode:        reasonCode,
+		},
+	}
+}
+
+func classifyShellDashC(cmdWord string, seg parsedSegment, tokens []shellToken, cwd, projectRoot string, denylist *Denylist, depth int) ([]ClassifiedCommand, bool) {
+	inner, isDashC, dynamicErr := extractShellDashCScript(tokens)
+	if !isDashC {
+		return nil, false
+	}
+	if dynamicErr != "" {
+		return unparseableClassified(cmdWord, dynamicErr, ReasonDynamicContent), true
+	}
+	innerSegs, parseErr := splitShellSegments(inner)
+	if parseErr != "" {
+		return unparseableClassified(cmdWord, parseErr, ReasonUnparseableCommand), true
+	}
+	var out []ClassifiedCommand
+	for _, iseg := range innerSegs {
+		if seg.hasPipedStdin {
+			iseg.hasPipedStdin = true
+		}
+		if len(seg.heredocs) > 0 && len(iseg.heredocs) == 0 {
+			iseg.heredocs = seg.heredocs
+		}
+		if len(seg.herestrings) > 0 && len(iseg.herestrings) == 0 {
+			iseg.herestrings = seg.herestrings
+		}
+		out = append(out, classifySegment(iseg, cwd, projectRoot, denylist, depth+1)...)
+	}
+	return out, true
 }
 
 func classifyExecutable(cc *ClassifiedCommand, cwd, projectRoot string) {
@@ -373,26 +367,12 @@ func classifyGit(cc *ClassifiedCommand, args []string, cwd, projectRoot string) 
 	for idx < len(args) {
 		a := args[idx]
 		if a == "-C" && idx+1 < len(args) {
-			dir := args[idx+1]
-			if filepath.IsAbs(dir) {
-				effectiveDir = dir
-			} else if effectiveDir != "" {
-				effectiveDir = filepath.Join(effectiveDir, dir)
-			} else {
-				effectiveDir = dir
-			}
+			effectiveDir = resolveGitDir(effectiveDir, args[idx+1])
 			idx += 2
 			continue
 		}
 		if strings.HasPrefix(a, "-C") && len(a) > 2 {
-			dir := a[2:]
-			if filepath.IsAbs(dir) {
-				effectiveDir = dir
-			} else if effectiveDir != "" {
-				effectiveDir = filepath.Join(effectiveDir, dir)
-			} else {
-				effectiveDir = dir
-			}
+			effectiveDir = resolveGitDir(effectiveDir, a[2:])
 			idx++
 			continue
 		}
@@ -453,6 +433,15 @@ func classifyGit(cc *ClassifiedCommand, args []string, cwd, projectRoot string) 
 		return
 	}
 	cc.Destination = resolveGitRemoteURL(effectiveDir, projectRoot, remote)
+}
+
+func resolveGitDir(effectiveDir, dir string) string {
+	switch {
+	case filepath.IsAbs(dir), effectiveDir == "":
+		return dir
+	default:
+		return filepath.Join(effectiveDir, dir)
+	}
 }
 
 func looksLikeGitURL(s string) bool {
@@ -880,287 +869,293 @@ func extractShellDashCScript(tokens []shellToken) (script string, isDashC bool, 
 // splitShellSegments splits a shell command line into pipeline/list segments while tracking
 // quotes, dynamic expansions, heredocs, and herestrings.
 func splitShellSegments(input string) ([]parsedSegment, string) {
-	var segments []parsedSegment
-	var cur parsedSegment
-	var pendingHeredocs []*heredocBlock
+	p := &shellSegmentParser{input: input, n: len(input)}
+	return p.parse()
+}
 
-	n := len(input)
-	i := 0
-	nextHasPipedStdin := false
+type shellSegmentParser struct {
+	input             string
+	n                 int
+	i                 int
+	segments          []parsedSegment
+	cur               parsedSegment
+	pendingHeredocs   []*heredocBlock
+	nextHasPipedStdin bool
+}
 
-	flushSegment := func() {
-		if len(cur.tokens) > 0 || len(cur.heredocs) > 0 || len(cur.herestrings) > 0 {
-			segments = append(segments, cur)
-		}
-		cur = parsedSegment{hasPipedStdin: nextHasPipedStdin}
-		nextHasPipedStdin = false
+func (p *shellSegmentParser) flushSegment() {
+	if len(p.cur.tokens) > 0 || len(p.cur.heredocs) > 0 || len(p.cur.herestrings) > 0 {
+		p.segments = append(p.segments, p.cur)
 	}
+	p.cur = parsedSegment{hasPipedStdin: p.nextHasPipedStdin}
+	p.nextHasPipedStdin = false
+}
 
-	readPendingHeredocBodies := func() string {
-		for _, hd := range pendingHeredocs {
-			var bodyLines []string
-			foundEnd := false
-			for i < n {
-				lineEnd := strings.IndexByte(input[i:], '\n')
-				var line string
-				if lineEnd < 0 {
-					line = input[i:]
-					i = n
-				} else {
-					line = input[i : i+lineEnd]
-					i += lineEnd + 1
-				}
-				cmpLine := line
-				if hd.stripTabs {
-					cmpLine = strings.TrimLeft(line, "\t")
-				}
-				if strings.TrimRight(cmpLine, "\r") == hd.delimiter {
-					foundEnd = true
-					break
-				}
-				bodyLines = append(bodyLines, line)
+func (p *shellSegmentParser) readPendingHeredocBodies() string {
+	for _, hd := range p.pendingHeredocs {
+		var bodyLines []string
+		foundEnd := false
+		for p.i < p.n {
+			lineEnd := strings.IndexByte(p.input[p.i:], '\n')
+			var line string
+			if lineEnd < 0 {
+				line = p.input[p.i:]
+				p.i = p.n
+			} else {
+				line = p.input[p.i : p.i+lineEnd]
+				p.i += lineEnd + 1
 			}
-			if !foundEnd {
-				return "unterminated heredoc delimiter: " + hd.delimiter
+			cmpLine := line
+			if hd.stripTabs {
+				cmpLine = strings.TrimLeft(line, "\t")
 			}
-			hd.body = strings.Join(bodyLines, "\n")
-			cur.heredocs = append(cur.heredocs, *hd)
+			if strings.TrimRight(cmpLine, "\r") == hd.delimiter {
+				foundEnd = true
+				break
+			}
+			bodyLines = append(bodyLines, line)
 		}
-		pendingHeredocs = nil
+		if !foundEnd {
+			return "unterminated heredoc delimiter: " + hd.delimiter
+		}
+		hd.body = strings.Join(bodyLines, "\n")
+		p.cur.heredocs = append(p.cur.heredocs, *hd)
+	}
+	p.pendingHeredocs = nil
+	return ""
+}
+
+func (p *shellSegmentParser) consumeHereRedirect() string {
+	if p.i+2 < p.n && p.input[p.i+2] == '<' {
+		p.i += 3
+		for p.i < p.n && (p.input[p.i] == ' ' || p.input[p.i] == '\t') {
+			p.i++
+		}
+		tok, nextIdx, errMsg := readShellToken(p.input, p.i)
+		if errMsg != "" {
+			return errMsg
+		}
+		p.i = nextIdx
+		p.cur.herestrings = append(p.cur.herestrings, herestringBlock{
+			value:               tok.value,
+			hasDynamicExpansion: tok.hasDynamicExpansion,
+		})
 		return ""
 	}
 
-	for i < n {
-		ch := input[i]
+	p.i += 2
+	stripTabs := false
+	if p.i < p.n && p.input[p.i] == '-' {
+		stripTabs = true
+		p.i++
+	}
+	for p.i < p.n && (p.input[p.i] == ' ' || p.input[p.i] == '\t') {
+		p.i++
+	}
+	delimTok, nextIdx, errMsg := readShellToken(p.input, p.i)
+	if errMsg != "" {
+		return errMsg
+	}
+	if delimTok.value == "" {
+		return "missing heredoc delimiter"
+	}
+	p.i = nextIdx
+	quoted := strings.ContainsAny(delimTok.raw, `'"\`)
+	p.pendingHeredocs = append(p.pendingHeredocs, &heredocBlock{
+		delimiter: delimTok.value,
+		stripTabs: stripTabs,
+		quoted:    quoted,
+	})
+	return ""
+}
 
-		// Skip horizontal whitespace.
-		if ch == ' ' || ch == '\t' || ch == '\r' {
-			i++
-			continue
-		}
+func (p *shellSegmentParser) parse() ([]parsedSegment, string) {
+	for p.i < p.n {
+		ch := p.input[p.i]
 
-		// Newline terminates command segment and consumes any pending heredoc bodies.
-		if ch == '\n' {
-			i++
-			if len(pendingHeredocs) > 0 {
-				if errMsg := readPendingHeredocBodies(); errMsg != "" {
+		switch {
+		case ch == ' ' || ch == '\t' || ch == '\r':
+			p.i++
+		case ch == '\n':
+			p.i++
+			if len(p.pendingHeredocs) > 0 {
+				if errMsg := p.readPendingHeredocBodies(); errMsg != "" {
 					return nil, errMsg
 				}
 			}
-			flushSegment()
-			continue
-		}
-
-		// Comment until newline.
-		if ch == '#' {
-			for i < n && input[i] != '\n' {
-				i++
+			p.flushSegment()
+		case ch == '#':
+			for p.i < p.n && p.input[p.i] != '\n' {
+				p.i++
 			}
-			continue
-		}
-
-		// List & pipeline operators.
-		if ch == ';' {
-			i++
-			flushSegment()
-			continue
-		}
-		if ch == '&' && i+1 < n && input[i+1] == '&' {
-			i += 2
-			flushSegment()
-			continue
-		}
-		if ch == '|' {
-			if i+1 < n && input[i+1] == '|' {
-				i += 2
-				flushSegment()
+		case ch == ';':
+			p.i++
+			p.flushSegment()
+		case ch == '&' && p.i+1 < p.n && p.input[p.i+1] == '&':
+			p.i += 2
+			p.flushSegment()
+		case ch == '|':
+			if p.i+1 < p.n && p.input[p.i+1] == '|' {
+				p.i += 2
+				p.flushSegment()
 				continue
 			}
-			i++
-			nextHasPipedStdin = true
-			flushSegment()
-			continue
-		}
-
-		// Herestring (<<<) and Heredoc (<< / <<-).
-		if ch == '<' && i+1 < n && input[i+1] == '<' {
-			if i+2 < n && input[i+2] == '<' {
-				i += 3
-				for i < n && (input[i] == ' ' || input[i] == '\t') {
-					i++
-				}
-				tok, nextIdx, errMsg := readShellToken(input, i)
-				if errMsg != "" {
-					return nil, errMsg
-				}
-				i = nextIdx
-				cur.herestrings = append(cur.herestrings, herestringBlock{
-					value:               tok.value,
-					hasDynamicExpansion: tok.hasDynamicExpansion,
-				})
-				continue
+			p.i++
+			p.nextHasPipedStdin = true
+			p.flushSegment()
+		case ch == '<' && p.i+1 < p.n && p.input[p.i+1] == '<':
+			if errMsg := p.consumeHereRedirect(); errMsg != "" {
+				return nil, errMsg
 			}
-
-			i += 2
-			stripTabs := false
-			if i < n && input[i] == '-' {
-				stripTabs = true
-				i++
-			}
-			for i < n && (input[i] == ' ' || input[i] == '\t') {
-				i++
-			}
-			delimTok, nextIdx, errMsg := readShellToken(input, i)
+		default:
+			tok, nextIdx, errMsg := readShellToken(p.input, p.i)
 			if errMsg != "" {
 				return nil, errMsg
 			}
-			if delimTok.value == "" {
-				return nil, "missing heredoc delimiter"
-			}
-			i = nextIdx
-			quoted := strings.ContainsAny(delimTok.raw, `'"\`)
-			pendingHeredocs = append(pendingHeredocs, &heredocBlock{
-				delimiter: delimTok.value,
-				stripTabs: stripTabs,
-				quoted:    quoted,
-			})
-			continue
+			p.i = nextIdx
+			p.cur.tokens = append(p.cur.tokens, tok)
 		}
-
-		tok, nextIdx, errMsg := readShellToken(input, i)
-		if errMsg != "" {
-			return nil, errMsg
-		}
-		i = nextIdx
-		cur.tokens = append(cur.tokens, tok)
 	}
 
-	if len(pendingHeredocs) > 0 {
-		return nil, "unterminated heredoc delimiter: " + pendingHeredocs[0].delimiter
+	if len(p.pendingHeredocs) > 0 {
+		return nil, "unterminated heredoc delimiter: " + p.pendingHeredocs[0].delimiter
 	}
-	flushSegment()
-	return segments, ""
+	p.flushSegment()
+	return p.segments, ""
+}
+
+type shellTokenReader struct {
+	input      string
+	n          int
+	i          int
+	val        strings.Builder
+	raw        strings.Builder
+	inSingle   bool
+	inDouble   bool
+	sawSingle  bool
+	sawOther   bool
+	hasDynamic bool
 }
 
 func readShellToken(input string, start int) (shellToken, int, string) {
-	n := len(input)
-	i := start
-	var val strings.Builder
-	var raw strings.Builder
-	inSingle := false
-	inDouble := false
-	sawSingle := false
-	sawOther := false
-	hasDynamic := false
+	r := &shellTokenReader{input: input, n: len(input), i: start}
+	return r.read()
+}
 
-	for i < n {
-		ch := input[i]
-
-		if inSingle {
-			raw.WriteByte(ch)
-			if ch == '\'' {
-				inSingle = false
-				i++
-				continue
+func (r *shellTokenReader) read() (shellToken, int, string) {
+	for r.i < r.n {
+		switch {
+		case r.inSingle:
+			r.stepSingleQuote()
+		case r.inDouble:
+			r.stepDoubleQuote()
+		default:
+			if r.isTerminator() {
+				return r.finish()
 			}
-			val.WriteByte(ch)
-			i++
-			continue
+			r.stepUnquoted()
 		}
-
-		if inDouble {
-			raw.WriteByte(ch)
-			if ch == '"' {
-				inDouble = false
-				i++
-				continue
-			}
-			if ch == '\\' && i+1 < n {
-				next := input[i+1]
-				raw.WriteByte(next)
-				if next == '"' || next == '\\' || next == '$' || next == '`' {
-					val.WriteByte(next)
-				} else {
-					val.WriteByte(ch)
-					val.WriteByte(next)
-				}
-				i += 2
-				continue
-			}
-			if ch == '$' && isShellExpansionStart(input, i) {
-				hasDynamic = true
-			}
-			if ch == '`' {
-				hasDynamic = true
-			}
-			val.WriteByte(ch)
-			i++
-			continue
-		}
-
-		// Outside quotes: token terminators.
-		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == ';' || ch == '|' {
-			break
-		}
-		if ch == '&' && i+1 < n && input[i+1] == '&' {
-			break
-		}
-		if ch == '<' && i+1 < n && input[i+1] == '<' {
-			break
-		}
-
-		if ch == '\'' {
-			sawSingle = true
-			inSingle = true
-			raw.WriteByte(ch)
-			i++
-			continue
-		}
-		if ch == '"' {
-			sawOther = true
-			inDouble = true
-			raw.WriteByte(ch)
-			i++
-			continue
-		}
-		if ch == '\\' {
-			sawOther = true
-			raw.WriteByte(ch)
-			if i+1 < n {
-				raw.WriteByte(input[i+1])
-				val.WriteByte(input[i+1])
-				i += 2
-				continue
-			}
-			i++
-			continue
-		}
-
-		sawOther = true
-		if ch == '$' && isShellExpansionStart(input, i) {
-			hasDynamic = true
-		}
-		if ch == '`' {
-			hasDynamic = true
-		}
-		raw.WriteByte(ch)
-		val.WriteByte(ch)
-		i++
 	}
+	return r.finish()
+}
 
-	if inSingle {
-		return shellToken{}, i, "unclosed single quote"
+func (r *shellTokenReader) stepSingleQuote() {
+	ch := r.input[r.i]
+	r.raw.WriteByte(ch)
+	if ch == '\'' {
+		r.inSingle = false
+		r.i++
+		return
 	}
-	if inDouble {
-		return shellToken{}, i, "unclosed double quote"
-	}
+	r.val.WriteByte(ch)
+	r.i++
+}
 
+func (r *shellTokenReader) stepDoubleQuote() {
+	ch := r.input[r.i]
+	r.raw.WriteByte(ch)
+	if ch == '"' {
+		r.inDouble = false
+		r.i++
+		return
+	}
+	if ch == '\\' && r.i+1 < r.n {
+		next := r.input[r.i+1]
+		r.raw.WriteByte(next)
+		if next == '"' || next == '\\' || next == '$' || next == '`' {
+			r.val.WriteByte(next)
+		} else {
+			r.val.WriteByte(ch)
+			r.val.WriteByte(next)
+		}
+		r.i += 2
+		return
+	}
+	if (ch == '$' && isShellExpansionStart(r.input, r.i)) || ch == '`' {
+		r.hasDynamic = true
+	}
+	r.val.WriteByte(ch)
+	r.i++
+}
+
+func (r *shellTokenReader) isTerminator() bool {
+	ch := r.input[r.i]
+	if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == ';' || ch == '|' {
+		return true
+	}
+	if ch == '&' && r.i+1 < r.n && r.input[r.i+1] == '&' {
+		return true
+	}
+	return ch == '<' && r.i+1 < r.n && r.input[r.i+1] == '<'
+}
+
+func (r *shellTokenReader) stepUnquoted() {
+	ch := r.input[r.i]
+	switch ch {
+	case '\'':
+		r.sawSingle = true
+		r.inSingle = true
+		r.raw.WriteByte(ch)
+		r.i++
+	case '"':
+		r.sawOther = true
+		r.inDouble = true
+		r.raw.WriteByte(ch)
+		r.i++
+	case '\\':
+		r.sawOther = true
+		r.raw.WriteByte(ch)
+		if r.i+1 < r.n {
+			r.raw.WriteByte(r.input[r.i+1])
+			r.val.WriteByte(r.input[r.i+1])
+			r.i += 2
+			return
+		}
+		r.i++
+	default:
+		r.sawOther = true
+		if (ch == '$' && isShellExpansionStart(r.input, r.i)) || ch == '`' {
+			r.hasDynamic = true
+		}
+		r.raw.WriteByte(ch)
+		r.val.WriteByte(ch)
+		r.i++
+	}
+}
+
+func (r *shellTokenReader) finish() (shellToken, int, string) {
+	if r.inSingle {
+		return shellToken{}, r.i, "unclosed single quote"
+	}
+	if r.inDouble {
+		return shellToken{}, r.i, "unclosed double quote"
+	}
 	return shellToken{
-		raw:                 raw.String(),
-		value:               val.String(),
-		singleQuoted:        sawSingle && !sawOther,
-		hasDynamicExpansion: hasDynamic,
-	}, i, ""
+		raw:                 r.raw.String(),
+		value:               r.val.String(),
+		singleQuoted:        r.sawSingle && !r.sawOther,
+		hasDynamicExpansion: r.hasDynamic,
+	}, r.i, ""
 }
 
 // isShellExpansionStart reports whether input[pos] == '$' initiates a shell variable or command substitution.

@@ -1,6 +1,7 @@
 package outboundguard
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -49,7 +50,7 @@ func RecordAudit(projectRoot string, entry AuditEntry) error {
 		entry.CommandWord = "unknown"
 	}
 
-	return fileutil.WithJSONLine(AuditLogPath(projectRoot), entry, func(lineBuf []byte) error {
+	return fileutil.WithJSONLine(AuditLogPath(projectRoot), entry, func(lineBuf []byte) (retErr error) {
 
 		auditLogMu.Lock()
 		defer auditLogMu.Unlock()
@@ -58,7 +59,9 @@ func RecordAudit(projectRoot string, entry AuditEntry) error {
 		if err != nil {
 			return err
 		}
-		defer func() { _ = f.Close() }()
+		defer func() {
+			retErr = errors.Join(retErr, f.Close())
+		}()
 
 		_, err = f.Write(lineBuf)
 		return err

@@ -8,16 +8,20 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+func writePrecommitTestFile(t *testing.T, targetPath string, content []byte) {
+	t.Helper()
+	if err := fileutil.MkdirAll(filepath.Dir(targetPath), paths.DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteFile(targetPath, content, paths.FilePerm600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReadAggregated_CorruptJSON(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	dir := CategoryDir(root)
-	if err := fileutil.MkdirAll(dir, paths.DirPerm755); err != nil {
-		t.Fatal(err)
-	}
-	if err := fileutil.WriteFile(AggregatedPath(root), []byte("{corrupt"), paths.FilePerm600); err != nil {
-		t.Fatal(err)
-	}
+	writePrecommitTestFile(t, AggregatedPath(root), []byte("{corrupt"))
 	if _, err := ReadAggregated(root); err == nil {
 		t.Fatal("expected unmarshal error for corrupt results.json")
 	}
@@ -28,13 +32,7 @@ func TestAggregate_SkipsCorruptCategoryAndRejectsFileDir(t *testing.T) {
 
 	// Corrupt category file is skipped cleanly during Aggregate.
 	root := t.TempDir()
-	dir := CategoryDir(root)
-	if err := fileutil.MkdirAll(dir, paths.DirPerm755); err != nil {
-		t.Fatal(err)
-	}
-	if err := fileutil.WriteFile(CategoryPath(root, "corrupt"), []byte("not-json"), paths.FilePerm600); err != nil {
-		t.Fatal(err)
-	}
+	writePrecommitTestFile(t, CategoryPath(root, "corrupt"), []byte("not-json"))
 	got, err := Aggregate(root)
 	if err != nil {
 		t.Fatalf("Aggregate with corrupt category failed: %v", err)
@@ -45,12 +43,7 @@ func TestAggregate_SkipsCorruptCategoryAndRejectsFileDir(t *testing.T) {
 
 	// Non-directory path at CategoryDir causes Aggregate and Clear to return ReadDir error.
 	badRoot := t.TempDir()
-	if err := fileutil.MkdirAll(filepath.Join(badRoot, paths.ProjectDataDir), paths.DirPerm755); err != nil {
-		t.Fatal(err)
-	}
-	if err := fileutil.WriteFile(CategoryDir(badRoot), []byte("i am a file"), paths.FilePerm600); err != nil {
-		t.Fatal(err)
-	}
+	writePrecommitTestFile(t, CategoryDir(badRoot), []byte("i am a file"))
 	if _, err := Aggregate(badRoot); err == nil {
 		t.Fatal("expected Aggregate error when CategoryDir is a regular file")
 	}
