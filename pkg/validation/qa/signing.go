@@ -187,7 +187,8 @@ func GetAuditorPublicKeyHex(keyPath string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read auditor key file: %w", err)
 	}
-	block, _ := pem.Decode(data)
+	block, rest := pem.Decode(data)
+	_ = rest
 	if block == nil {
 		return "", fmt.Errorf("failed to decode PEM block from auditor key")
 	}
