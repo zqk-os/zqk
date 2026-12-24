@@ -3,6 +3,7 @@ package config
 import (
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -13,7 +14,7 @@ var legacyProjectYAML stampmemo.Table[map[string]any]
 
 func legacyProjectConfig(projectRoot string) map[string]any {
 	files := paths.ProjectYAMLConfigPaths(projectRoot)
-	cfg, _ := legacyProjectYAML.Load(projectRoot, stampmemo.OfAll(files...), func() (map[string]any, error) {
+	cfg, err := legacyProjectYAML.Load(projectRoot, stampmemo.OfAll(files...), func() (map[string]any, error) {
 		for _, p := range files {
 			data, err := fileutil.ReadFile(p)
 			if err != nil {
@@ -27,6 +28,9 @@ func legacyProjectConfig(projectRoot string) map[string]any {
 		}
 		return nil, nil
 	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return cfg
 }
 

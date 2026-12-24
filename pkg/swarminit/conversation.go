@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // ProbeConversationViaAgentAPI calls agentapi get-conversation-metadata.
@@ -145,7 +146,9 @@ func DiscoverLSHTTP(ctx context.Context, agentapiBin string, pid int) string {
 		probe.Env = append(os.Environ(), "ANTIGRAVITY_LS_ADDRESS="+ls)
 		var stdout, stderr bytes.Buffer
 		probe.Stdout, probe.Stderr = &stdout, &stderr
-		_ = probe.Run()
+		if probeErr := probe.Run(); probeErr != nil {
+			logging.LogSwallowedError(probeErr)
+		}
 		blob := strings.ToLower(stdout.String() + stderr.String())
 		if strings.Contains(blob, "error reading server preface") || strings.Contains(blob, "connection reset by peer") {
 			continue

@@ -183,7 +183,7 @@ func ParseToleranceFromMap(m map[string]any, kind string) (ParsedKindTolerance, 
 		out.ProtectStatuses = DefaultProtectStatuses()
 		return out, nil
 	}
-	if s, ok := m["archive_after"].(string); ok && s != emptyPath {
+	if s := mapString(m, "archive_after"); s != emptyPath {
 		d, err := ParseDuration(s)
 		if err != nil {
 			return out, errfmt.Errorf("kind %q archive_after: %w", kind, err)
@@ -191,7 +191,7 @@ func ParseToleranceFromMap(m map[string]any, kind string) (ParsedKindTolerance, 
 		out.ArchiveAfter = d
 		out.ArchiveEnabled = d > 0
 	}
-	if s, ok := m["cleanup_after"].(string); ok && s != emptyPath {
+	if s := mapString(m, "cleanup_after"); s != emptyPath {
 		d, err := ParseDuration(s)
 		if err != nil {
 			return out, errfmt.Errorf("kind %q cleanup_after: %w", kind, err)
@@ -221,4 +221,12 @@ func ParseToleranceFromMap(m map[string]any, kind string) (ParsedKindTolerance, 
 		out.ProtectStatuses = DefaultProtectStatuses()
 	}
 	return out, nil
+}
+
+func mapString(m map[string]any, key string) string {
+	if m == nil {
+		return emptyPath
+	}
+	s, _ := m[key].(string)
+	return s
 }

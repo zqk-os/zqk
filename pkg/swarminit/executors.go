@@ -8,6 +8,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -228,10 +229,16 @@ func execCommsCheck(ctx context.Context, env *Env, stage Stage) (Result, error) 
 		return Result{}, err
 	}
 	var targets []string
-	cfgTargets, _ := asList(stage.Config["seats"])
-	for _, v := range cfgTargets {
-		if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
-			targets = append(targets, strings.TrimSpace(s))
+	if rawSeats, ok := stage.Config["seats"]; ok && rawSeats != nil {
+		cfgTargets, listErr := asList(rawSeats)
+		if listErr != nil {
+			logging.LogSwallowedError(listErr)
+		} else {
+			for _, v := range cfgTargets {
+				if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+					targets = append(targets, strings.TrimSpace(s))
+				}
+			}
 		}
 	}
 	if len(targets) == 0 {

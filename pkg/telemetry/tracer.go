@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // TraceContext holds distributed tracing identifiers compliant with W3C Trace Context spec.
@@ -42,16 +43,19 @@ func GetTraceContext(ctx context.Context) TraceContext {
 
 // NewTraceContext generates a fresh root trace context.
 func NewTraceContext() TraceContext {
-	traceBytes := make([]byte, 16)
-	spanBytes := make([]byte, 8)
-	_, _ = rand.Read(traceBytes)
-	_, _ = rand.Read(spanBytes)
-
 	return TraceContext{
-		TraceID: hex.EncodeToString(traceBytes),
-		SpanID:  hex.EncodeToString(spanBytes),
+		TraceID: randomHexBytes(16),
+		SpanID:  randomHexBytes(8),
 		Sampled: true,
 	}
+}
+
+func randomHexBytes(n int) string {
+	buf := make([]byte, n)
+	if _, err := rand.Read(buf); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	return hex.EncodeToString(buf)
 }
 
 // FormatTraceparent formats the context into a W3C traceparent header: 00-{trace_id}-{span_id}-{flags}.
@@ -102,11 +106,9 @@ func ParseTraceparent(header string) (TraceContext, error) {
 
 // ChildSpan generates a new child TraceContext linked to this context as parent.
 func (tc TraceContext) ChildSpan() TraceContext {
-	childBytes := make([]byte, 8)
-	_, _ = rand.Read(childBytes)
 	return TraceContext{
 		TraceID:      tc.TraceID,
-		SpanID:       hex.EncodeToString(childBytes),
+		SpanID:       randomHexBytes(8),
 		ParentSpanID: tc.SpanID,
 		Sampled:      tc.Sampled,
 	}

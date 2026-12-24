@@ -7,6 +7,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -218,9 +219,12 @@ func LoadForRoot(root string) *ZqkConfig {
 	if root == "" {
 		return &ZqkConfig{}
 	}
-	cfg, _ := rootConfigs.Load(root, configStamp(root), func() (*ZqkConfig, error) {
+	cfg, err := rootConfigs.Load(root, configStamp(root), func() (*ZqkConfig, error) {
 		return readConfigForRoot(root), nil
 	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
 	if cfg == nil {
 		return &ZqkConfig{}
 	}
@@ -253,9 +257,7 @@ func readConfigForRoot(root string) *ZqkConfig {
 			defaultPath = rootDefault
 		}
 	}
-	if data, err := fileutil.ReadFile(defaultPath); err == nil {
-		_ = yaml.Unmarshal(data, cfg)
-	}
+	mergeYAMLConfigFile(defaultPath, cfg)
 
 	// 2. Load environment-specific overrides: config/zqk-{env}.yaml
 	envName := strings.TrimSpace(zqkenv.ZqkEnv().Get())
@@ -270,9 +272,7 @@ func readConfigForRoot(root string) *ZqkConfig {
 				envPath = rootEnv
 			}
 		}
-		if data, err := fileutil.ReadFile(envPath); err == nil {
-			_ = yaml.Unmarshal(data, cfg)
-		}
+		mergeYAMLConfigFile(envPath, cfg)
 	}
 
 	// 3. Load local overrides: config/zqk-local.yaml (fallback: zqk-local.yaml at root)
@@ -283,9 +283,17 @@ func readConfigForRoot(root string) *ZqkConfig {
 			localPath = rootLocal
 		}
 	}
-	if data, err := fileutil.ReadFile(localPath); err == nil {
-		_ = yaml.Unmarshal(data, cfg)
-	}
+	mergeYAMLConfigFile(localPath, cfg)
 
 	return cfg
+}
+
+func mergeYAMLConfigFile(path string, cfg *ZqkConfig) {
+	data, err := fileutil.ReadFile(path)
+	if err != nil {
+		return
+	}
+	if err := yaml.Unmarshal(data, cfg); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }

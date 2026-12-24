@@ -74,11 +74,12 @@ var sensitiveKeyPattern = regexp.MustCompile(`(?i)(api[_-]?key|secret|token|pass
 func sanitizeLine(line string) string {
 	// Look for key=value or key: value pairs
 	var sep string
-	if strings.Contains(line, "=") {
+	switch {
+	case strings.Contains(line, "="):
 		sep = "="
-	} else if strings.Contains(line, ": ") {
+	case strings.Contains(line, ": "):
 		sep = ": "
-	} else {
+	default:
 		return line
 	}
 
