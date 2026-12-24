@@ -175,6 +175,10 @@ func SweepAt(root string, threshold time.Duration, referenceNow time.Time) (Repo
 // If the lock is held, unlinking the file path is forbidden because detaching
 // the inode under a live holder breaks cross-process mutual exclusion.
 func isFlockHeld(path string) bool {
+	return isFlockHeldWith(path, syscallutil.FileFlock)
+}
+
+func isFlockHeldWith(path string, flockFn func(*os.File, int) error) bool {
 	if runtime.GOOS == "windows" {
 		return false
 	}
@@ -193,11 +197,14 @@ func isFlockHeld(path string) bool {
 	}
 	defer f.Close()
 
-	if err := syscallutil.FileFlock(f, syscallutil.LockEx|syscallutil.LockNB); err != nil {
+	if err := flockFn(f, syscallutil.LockEx|syscallutil.LockNB); err != nil {
 		// Could not acquire exclusive non-blocking lock: another process holds it.
 		return true
 	}
-	_ = syscallutil.FileFlock(f, syscallutil.LockUn)
+	if unlockErr := flockFn(f, syscallutil.LockUn); unlockErr != nil {
+		// Fail-closed: if releasing our probe lock fails, treat lock as held so we do not unlink.
+		return true
+	}
 	return false
 }
 

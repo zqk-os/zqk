@@ -30,7 +30,10 @@ func readCPUTicks() (idle, total uint64, ok bool) {
 	if err != nil {
 		return 0, 0, false
 	}
-	line, _, _ := bytes.Cut(data, []byte("\n"))
+	line := data
+	if idx := bytes.IndexByte(data, '\n'); idx >= 0 {
+		line = data[:idx]
+	}
 	fields := bytes.Fields(line)
 	if len(fields) < 5 || string(fields[0]) != "cpu" {
 		return 0, 0, false
