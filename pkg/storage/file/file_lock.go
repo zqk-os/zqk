@@ -1,8 +1,11 @@
 package file
 
 import (
+	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -490,6 +493,38 @@ func (fl *FileLock) TryLock() (bool, error) {
 	return acquired, nil
 }
 
+const (
+	initialLockRetryBackoff = 5 * time.Millisecond
+	maxLockRetryBackoff     = 100 * time.Millisecond
+)
+
+// jitteredLockBackoff applies equal jitter in [backoff/2, backoff]
+// capped at remaining so concurrent processes break lock-step convoys without overshooting deadline.
+func jitteredLockBackoff(backoff, remaining time.Duration) time.Duration {
+	if remaining <= 0 {
+		return 0
+	}
+	sleep := backoff
+	if half := backoff / 2; half > 0 {
+		var buf [8]byte
+		if _, err := rand.Read(buf[:]); err != nil {
+			logging.LogSwallowedError(err)
+			sleep = half
+		} else {
+			jitter := binary.LittleEndian.Uint64(buf[:]) % uint64(half+1)
+			if jitter <= math.MaxInt64 {
+				sleep = half + time.Duration(jitter)
+			} else {
+				sleep = half
+			}
+		}
+	}
+	if sleep > remaining {
+		return remaining
+	}
+	return sleep
+}
+
 // LockWithTimeout attempts to acquire a lock with a timeout
 // Returns an error if the lock cannot be acquired within the timeout
 // If EarlyBailoutThreshold is configured and exceeded, returns an error suggesting early bailout
@@ -497,8 +532,7 @@ func (fl *FileLock) LockWithTimeout(timeout time.Duration) error {
 	start, metrics := fl.initLockMetrics()
 
 	deadline := time.Now().Add(timeout)
-	backoff := 5 * time.Millisecond
-	maxBackoff := 100 * time.Millisecond
+	backoff := initialLockRetryBackoff
 
 	for {
 		acquired, err := fl.TryLock()
@@ -526,7 +560,8 @@ func (fl *FileLock) LockWithTimeout(timeout time.Duration) error {
 			return errfmt.Errorf(ConstMiscEarlyBailoutLockContentionDetectedAfterV, elapsed, fl.config.EarlyBailoutThreshold)
 		}
 
-		if time.Now().After(deadline) {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
 			waitTime := time.Since(start)
 			if fl.config.EnableMetrics {
 				metrics.RecordTimeout(waitTime)
@@ -534,10 +569,10 @@ func (fl *FileLock) LockWithTimeout(timeout time.Duration) error {
 			return errfmt.Errorf(ConstMiscTimeoutWaitingForFileLockAfterV, timeout)
 		}
 
-		time.Sleep(backoff)
+		time.Sleep(jitteredLockBackoff(backoff, remaining))
 		backoff *= 2
-		if backoff > maxBackoff {
-			backoff = maxBackoff
+		if backoff > maxLockRetryBackoff {
+			backoff = maxLockRetryBackoff
 		}
 	}
 }
