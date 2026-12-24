@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"time"
@@ -467,11 +468,14 @@ func Touch(
 			logging.LogSwallowedError(touchErr)
 			return touchErr
 		}
-		if currentTitle := objects.GetString(existing, objects.FieldKeyTitle); currentTitle != EmptyValue {
+		currentTitle := objects.GetString(existing, objects.FieldKeyTitle)
+		currentStatus := objects.GetString(existing, objects.FieldKeyStatus)
+		switch {
+		case currentTitle != EmptyValue:
 			updates[objects.FieldKeyTitle] = currentTitle
-		} else if currentStatus := objects.GetString(existing, objects.FieldKeyStatus); currentStatus != EmptyValue {
+		case currentStatus != EmptyValue:
 			updates[objects.FieldKeyStatus] = currentStatus
-		} else {
+		default:
 			touchErr := fmt.Errorf("touch zqk_session %s: session has no title or status to refresh", sessionID)
 			logging.LogSwallowedError(touchErr)
 			return touchErr
@@ -485,6 +489,30 @@ func Touch(
 		return touchErr
 	}
 	return nil
+}
+
+func closeFileLock(c io.Closer) {
+	if c == nil {
+		return
+	}
+	if err := c.Close(); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func shouldRefreshSessionTouch(data []byte, readErr error) bool {
+	if readErr != nil {
+		return true
+	}
+	lastValue := strings.TrimSpace(string(data))
+	if lastValue == EmptyValue {
+		return true
+	}
+	last, parseErr := time.Parse(time.RFC3339, lastValue)
+	if parseErr != nil {
+		return true
+	}
+	return time.Since(last) >= sessionTouchThrottleWindow
 }
 
 // TouchIfNotThrottled touches a session at most once per throttle window.
@@ -503,31 +531,23 @@ func TouchIfNotThrottled(
 	if err != nil {
 		return Touch(ctx, projectRoot, sessionID, title, accountID, sp)
 	}
-	defer func() { _ = fl.Close() }()
+	defer closeFileLock(fl)
 
 	var shouldTouch bool
-	_ = fl.WithLock(func() error {
+	if lockErr := fl.WithLock(func() error {
 		touchPath := lastSessionTouchPath(projectRoot)
-		data, err := fileutil.ReadFile(touchPath)
-		if err != nil {
-			shouldTouch = true
-		} else {
-			lastValue := strings.TrimSpace(string(data))
-			if lastValue == EmptyValue {
-				shouldTouch = true
-			} else if last, parseErr := time.Parse(time.RFC3339, lastValue); parseErr != nil {
-				shouldTouch = true
-			} else if time.Since(last) >= sessionTouchThrottleWindow {
-				shouldTouch = true
-			}
+		data, readErr := fileutil.ReadFile(touchPath)
+		shouldTouch = shouldRefreshSessionTouch(data, readErr)
+		if !shouldTouch {
+			return nil
 		}
-		if shouldTouch {
-			if err := fileutil.MkdirAll(filepath.Dir(touchPath), paths.DirPerm755); err == nil {
-				_ = fileutil.WriteSecureFile(touchPath, []byte(zqktime.NowRFC3339UTC()+"\n"))
-			}
+		if mkErr := fileutil.MkdirAll(filepath.Dir(touchPath), paths.DirPerm755); mkErr != nil {
+			return mkErr
 		}
-		return nil
-	})
+		return fileutil.WriteSecureFile(touchPath, []byte(zqktime.NowRFC3339UTC()+"\n"))
+	}); lockErr != nil {
+		logging.LogSwallowedError(lockErr)
+	}
 	if shouldTouch {
 		return Touch(ctx, projectRoot, sessionID, title, accountID, sp)
 	}
@@ -561,12 +581,12 @@ func readSessionFileUnderLock(projectRoot string) string {
 	if projectRoot == EmptyValue {
 		return EmptyValue
 	}
-	id, _ := persistedIDs.Load(projectRoot, stampmemo.Of(sessionStatePath(projectRoot)), func() (string, error) {
+	id, err := persistedIDs.Load(projectRoot, stampmemo.Of(sessionStatePath(projectRoot)), func() (string, error) {
 		fl, err := storage.NewFileLock(sessionLockPath(projectRoot))
 		if err != nil {
 			return EmptyValue, err
 		}
-		defer func() { _ = fl.Close() }()
+		defer closeFileLock(fl)
 		var sessionID string
 		lockErr := fl.WithLockTimeout(sessionFileLockTimeout, func() error {
 			data, err := fileutil.ReadFile(sessionStatePath(projectRoot))
@@ -581,6 +601,10 @@ func readSessionFileUnderLock(projectRoot string) string {
 		}
 		return sessionID, nil
 	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return EmptyValue
+	}
 	return id
 }
 
@@ -596,7 +620,7 @@ func writeSessionFileUnderLock(projectRoot, sessionID string) bool {
 	if err != nil {
 		return false
 	}
-	defer func() { _ = fl.Close() }()
+	defer closeFileLock(fl)
 
 	lockErr := fl.WithLockTimeout(sessionFileLockTimeout, func() error {
 		return fileutil.WriteSecureFile(sessionStatePath(projectRoot), []byte(sessionID+"\n"))
@@ -613,13 +637,18 @@ func clearSessionFileUnderLock(projectRoot string) {
 	}
 	fl, err := storage.NewFileLock(sessionLockPath(projectRoot))
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return
 	}
-	defer func() { _ = fl.Close() }()
-	_ = fl.WithLockTimeout(sessionFileLockTimeout, func() error {
-		_ = fileutil.Remove(sessionStatePath(projectRoot))
+	defer closeFileLock(fl)
+	if lockErr := fl.WithLockTimeout(sessionFileLockTimeout, func() error {
+		if rmErr := fileutil.Remove(sessionStatePath(projectRoot)); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+			return rmErr
+		}
 		return nil
-	})
+	}); lockErr != nil {
+		logging.LogSwallowedError(lockErr)
+	}
 	persistedIDs.Delete(projectRoot)
 }
 
@@ -669,9 +698,13 @@ var idleTimeouts stampmemo.Table[time.Duration] // keyed by projectRoot; stamp i
 // GetIdleTimeout reads the configured session idle timeout.
 func GetIdleTimeout(projectRoot string) time.Duration {
 	files := paths.ProjectYAMLConfigPaths(projectRoot)
-	d, _ := idleTimeouts.Load(projectRoot, stampmemo.OfAll(files...), func() (time.Duration, error) {
+	d, err := idleTimeouts.Load(projectRoot, stampmemo.OfAll(files...), func() (time.Duration, error) {
 		return readIdleTimeout(files), nil
 	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return defaultIdleTimeout
+	}
 	if d <= 0 {
 		return defaultIdleTimeout
 	}
