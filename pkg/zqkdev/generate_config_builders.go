@@ -62,78 +62,7 @@ func NewGenerateConfigBuildersCmd() *cobra.Command {
 	}
 	cli.RequireSession(cmd, false) // no storage/session; codegen only
 	cli.BindAsyncProgress(cmd, func(cmd *cobra.Command, args []string) error {
-		logger := cmdLogger(cmd)
-
-		// Default configs directory — see doc comment on NewGenerateConfigBuildersCmd.
-		if configsDir == EmptyValue {
-			configsDir = paths.ProcessInternalConfigsDir
-		}
-
-		// Default output directory
-		if outputDir == EmptyValue {
-			outputDir = "pkg/specbuilder/config_builders"
-		}
-
-		// Ensure output directory exists
-		if err := fileutil.MkdirAll(outputDir, paths.DirPerm755); err != nil {
-			return errfmt.Newf("failed to create output directory").Wrap(err)
-		}
-
-		// Find all *_config.yaml files
-		entries, err := fileutil.ReadDir(configsDir)
-		if err != nil {
-			return errfmt.Newf("failed to read configs directory").Wrap(err)
-		}
-
-		logging.Fluent(logger).Info("Starting config builder generation").Log()
-		skipped := 0
-
-		// Build GenerateItems, filtering skips up front
-		var items []GenerateItem
-		for _, entry := range entries {
-			if entry.IsDir() {
-				continue
-			}
-
-			// Skip macOS AppleDouble/resource-fork files (._*)
-			if appledouble.SkipNameInReadDir(entry.Name()) {
-				continue
-			}
-
-			// Only process *_config.yaml files
-			if !strings.HasSuffix(entry.Name(), "_config.yaml") && !strings.HasSuffix(entry.Name(), "_config.yml") {
-				continue
-			}
-			if objects.IsHashedFilename(entry.Name()) {
-				continue
-			}
-
-			configPath := filepath.Join(configsDir, entry.Name())
-
-			// Check if output file already exists (unless overwrite is set)
-			baseName := strings.TrimSuffix(entry.Name(), ".yaml")
-			baseName = strings.TrimSuffix(baseName, ".yml")
-			// Output file is now in sibling directory: ../bldr_config_v1/{file_name}_builder.go
-			parentDir := filepath.Dir(outputDir)
-			outputFile := filepath.Join(parentDir, "bldr_config_v1", fmt.Sprintf("%s_builder.go", baseName))
-
-			if !overwrite {
-				if _, err := fileutil.Stat(outputFile); err == nil {
-					logging.Fluent(logger).Debug(fmt.Sprintf("Skipping %s (builder already exists, use --overwrite to replace)", entry.Name())).Log()
-					skipped++
-					continue
-				}
-			}
-
-			items = append(items, GenerateItem{YAMLPath: configPath, BaseName: baseName})
-		}
-
-		// Concurrent generation with bounded errgroup
-		result := ConcurrentGenerate(cmd.Context(), items, func(_ context.Context, item GenerateItem) error {
-			return config_builders.GenerateBuilderFromYAML(item.YAMLPath, outputDir)
-		})
-
-		return logSummaryAndCheckErrors(logger, result.Generated, skipped, result.Errors)
+		return runGenerateConfigBuilders(cmd, configsDir, outputDir, overwrite)
 	})
 
 	// Apply help builder to command
@@ -141,4 +70,88 @@ func NewGenerateConfigBuildersCmd() *cobra.Command {
 
 	AddBuilderFlags(cmd, &configsDir, "configs-dir", paths.ProcessInternalConfigsDir, "Directory containing *_config.yaml files", &outputDir, "pkg/specbuilder/config_builders", &overwrite)
 	return cmd
+}
+
+func runGenerateConfigBuilders(cmd *cobra.Command, configsDir, outputDir string, overwrite bool) error {
+	logger := cmdLogger(cmd)
+
+	// Default configs directory — see doc comment on NewGenerateConfigBuildersCmd.
+	if configsDir == EmptyValue {
+		configsDir = paths.ProcessInternalConfigsDir
+	}
+
+	// Default output directory
+	if outputDir == EmptyValue {
+		outputDir = "pkg/specbuilder/config_builders"
+	}
+
+	// Ensure output directory exists
+	if err := fileutil.MkdirAll(outputDir, paths.DirPerm755); err != nil {
+		return errfmt.Newf("failed to create output directory").Wrap(err)
+	}
+
+	items, skipped, err := collectConfigGenerateItems(configsDir, outputDir, overwrite, logger)
+	if err != nil {
+		return err
+	}
+
+	// Concurrent generation with bounded errgroup
+	result := ConcurrentGenerate(cmd.Context(), items, func(_ context.Context, item GenerateItem) error {
+		return config_builders.GenerateBuilderFromYAML(item.YAMLPath, outputDir)
+	})
+
+	return logSummaryAndCheckErrors(logger, result.Generated, skipped, result.Errors)
+}
+
+func collectConfigGenerateItems(configsDir, outputDir string, overwrite bool, logger logging.Logger) ([]GenerateItem, int, error) {
+	// Find all *_config.yaml files
+	entries, err := fileutil.ReadDir(configsDir)
+	if err != nil {
+		return nil, 0, errfmt.Newf("failed to read configs directory").Wrap(err)
+	}
+
+	logging.Fluent(logger).Info("Starting config builder generation").Log()
+	skipped := 0
+
+	// Build GenerateItems, filtering skips up front
+	var items []GenerateItem
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+
+		// Skip macOS AppleDouble/resource-fork files (._*)
+		if appledouble.SkipNameInReadDir(entry.Name()) {
+			continue
+		}
+
+		// Only process *_config.yaml files
+		if !strings.HasSuffix(entry.Name(), "_config.yaml") && !strings.HasSuffix(entry.Name(), "_config.yml") {
+			continue
+		}
+		if objects.IsHashedFilename(entry.Name()) {
+			continue
+		}
+
+		configPath := filepath.Join(configsDir, entry.Name())
+
+		// Check if output file already exists (unless overwrite is set)
+		baseName := strings.TrimSuffix(entry.Name(), ".yaml")
+		baseName = strings.TrimSuffix(baseName, ".yml")
+		// Output file is now in sibling directory: ../bldr_config_v1/{file_name}_builder.go
+		parentDir := filepath.Dir(outputDir)
+		outputFile := filepath.Join(parentDir, "bldr_config_v1", fmt.Sprintf("%s_builder.go", baseName))
+
+		if !overwrite {
+			if _, err := fileutil.Stat(outputFile); err == nil {
+				logging.Fluent(logger).Debug(fmt.Sprintf("Skipping %s (builder already exists, use --overwrite to replace)", entry.Name())).Log()
+				skipped++
+				continue
+			}
+		}
+
+		items = append(items, GenerateItem{YAMLPath: configPath, BaseName: baseName})
+	}
+
+	return items, skipped, nil
 }

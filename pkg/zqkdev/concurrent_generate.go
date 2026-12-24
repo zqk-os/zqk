@@ -120,7 +120,9 @@ func ConcurrentGenerate(ctx context.Context, items []GenerateItem, fn GenerateFu
 	}
 
 	// Wait for all workers; since individual funcs return nil, this won't error.
-	_ = eg.Wait()
+	if err := eg.Wait(); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	sort.Slice(errorDetails, func(i, j int) bool {
 		return errorDetails[i].Path < errorDetails[j].Path

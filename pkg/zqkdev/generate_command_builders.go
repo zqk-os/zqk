@@ -52,105 +52,7 @@ func NewGenerateCommandBuildersCmd() *cobra.Command {
 	}
 	cli.RequireSession(cmd, false) // no storage/session; codegen only
 	cli.BindAsyncProgress(cmd, func(cmd *cobra.Command, args []string) error {
-		logger := cmdLogger(cmd)
-
-		projectRoot := cli.ResolveProjectRoot(".")
-		if specsDir == EmptyValue {
-			specsDir = filepath.Join(projectRoot, defaultCLISpecsDirRel)
-		}
-		if outputDir == "" {
-			outputDir = filepath.Join(projectRoot, "pkg/cli")
-		}
-
-		if err := fileutil.MkdirAll(outputDir, paths.DirPerm755); err != nil {
-			return errfmt.Newf("failed to create output directory").Wrap(err)
-		}
-
-		var yamlFiles []string
-		err := filepath.Walk(specsDir, func(path string, info fileutil.FileInfo, err error) error {
-			if err != nil {
-				return err
-			}
-			if info.IsDir() {
-				return nil
-			}
-			if strings.Contains(path, "/scheduler/convergence/") || strings.Contains(path, "\\scheduler\\convergence\\") {
-				return nil
-			}
-			if appledouble.SkipPathInTreeWalk(path) {
-				return nil
-			}
-			if strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml") {
-				yamlFiles = append(yamlFiles, path)
-			}
-			return nil
-		})
-		if err != nil {
-			return errfmt.Newf("failed to walk specs directory").Wrap(err)
-		}
-
-		logging.Fluent(logger).Info("Starting command builder generation").
-			String("specs_dir", specsDir).
-			Bool("include_process_command_specs", includeProcessCommandSpecs).
-			Log()
-		var generated, skipped, errors int
-
-		for _, yamlPath := range yamlFiles {
-			relPath, err := filepath.Rel(specsDir, yamlPath)
-			if err != nil {
-				logging.Fluent(logger).Error(fmt.Sprintf("Failed to get relative path for %s", yamlPath), err).Log()
-				errors++
-				continue
-			}
-
-			data, err := fileutil.ReadFile(yamlPath)
-			if err != nil {
-				logging.Fluent(logger).Error(fmt.Sprintf("Failed to read %s", yamlPath), err).Log()
-				errors++
-				continue
-			}
-
-			var tempSpec map[string]any
-			if err := yaml.Unmarshal(data, &tempSpec); err != nil {
-				logging.Fluent(logger).Error(fmt.Sprintf("Failed to parse YAML %s", yamlPath), err).Log()
-				errors++
-				continue
-			}
-
-			if clipkg.IsProcessCommandSpecCAS(tempSpec) && !includeProcessCommandSpecs {
-				logging.Fluent(logger).Info(fmt.Sprintf("Skipping process CAS command_spec %s (pass --include-process-command-specs to generate)", relPath)).Log()
-				skipped++
-				continue
-			}
-
-			baseName := clipkg.ResolveCommandBuilderName(tempSpec, yamlPath)
-			if baseName == "" || clipkg.IsNumericCASCommandStem(baseName) {
-				logging.Fluent(logger).Error(fmt.Sprintf("Refusing numeric/empty builder name for %s", relPath), errfmt.Errorf("unusable command builder stem")).Log()
-				errors++
-				continue
-			}
-
-			outputFile := filepath.Join(outputDir, "bldr_cli_cmd_v1", fmt.Sprintf("%s_command_builder.go", baseName))
-
-			if !overwrite {
-				if _, err := fileutil.Stat(outputFile); err == nil {
-					logging.Fluent(logger).Debug(fmt.Sprintf("Skipping %s (builder already exists, use --overwrite to replace)", relPath)).Log()
-					skipped++
-					continue
-				}
-			}
-
-			if err := clipkg.GenerateCommandBuilderFromYAML(yamlPath, outputDir); err != nil {
-				logging.Fluent(logger).Error(fmt.Sprintf("Failed to generate command builder for %s", relPath), err).Log()
-				errors++
-				continue
-			}
-
-			logging.Fluent(logger).Debug(fmt.Sprintf("Generated command builder for %s -> %s", relPath, baseName)).Log()
-			generated++
-		}
-
-		return logSummaryAndCheckErrors(logger, generated, skipped, errors)
+		return runGenerateCommandBuilders(cmd, specsDir, outputDir, overwrite, includeProcessCommandSpecs)
 	})
 
 	helpBuilder.ApplyToCommand(cmd)
@@ -162,4 +64,122 @@ func NewGenerateCommandBuildersCmd() *cobra.Command {
 
 	cli.AddCommonFlags(cmd)
 	return cmd
+}
+
+type commandBuilderOutcome int
+
+const (
+	commandBuilderGenerated commandBuilderOutcome = iota
+	commandBuilderSkipped
+	commandBuilderError
+)
+
+func runGenerateCommandBuilders(cmd *cobra.Command, specsDir, outputDir string, overwrite, includeProcessCommandSpecs bool) error {
+	logger := cmdLogger(cmd)
+
+	projectRoot := cli.ResolveProjectRoot(".")
+	if specsDir == EmptyValue {
+		specsDir = filepath.Join(projectRoot, defaultCLISpecsDirRel)
+	}
+	if outputDir == "" {
+		outputDir = filepath.Join(projectRoot, "pkg/cli")
+	}
+
+	if err := fileutil.MkdirAll(outputDir, paths.DirPerm755); err != nil {
+		return errfmt.Newf("failed to create output directory").Wrap(err)
+	}
+
+	yamlFiles, err := collectCommandSpecYAMLFiles(specsDir)
+	if err != nil {
+		return errfmt.Newf("failed to walk specs directory").Wrap(err)
+	}
+
+	logging.Fluent(logger).Info("Starting command builder generation").
+		String("specs_dir", specsDir).
+		Bool("include_process_command_specs", includeProcessCommandSpecs).
+		Log()
+
+	var generated, skipped, errors int
+	for _, yamlPath := range yamlFiles {
+		switch generateCommandBuilderForYAML(logger, specsDir, yamlPath, outputDir, overwrite, includeProcessCommandSpecs) {
+		case commandBuilderGenerated:
+			generated++
+		case commandBuilderSkipped:
+			skipped++
+		case commandBuilderError:
+			errors++
+		}
+	}
+
+	return logSummaryAndCheckErrors(logger, generated, skipped, errors)
+}
+
+func collectCommandSpecYAMLFiles(specsDir string) ([]string, error) {
+	var yamlFiles []string
+	err := filepath.Walk(specsDir, func(path string, info fileutil.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			return nil
+		}
+		if strings.Contains(path, "/scheduler/convergence/") || strings.Contains(path, "\\scheduler\\convergence\\") {
+			return nil
+		}
+		if appledouble.SkipPathInTreeWalk(path) {
+			return nil
+		}
+		if strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml") {
+			yamlFiles = append(yamlFiles, path)
+		}
+		return nil
+	})
+	return yamlFiles, err
+}
+
+func generateCommandBuilderForYAML(logger logging.Logger, specsDir, yamlPath, outputDir string, overwrite, includeProcessCommandSpecs bool) commandBuilderOutcome {
+	relPath, err := filepath.Rel(specsDir, yamlPath)
+	if err != nil {
+		logging.Fluent(logger).Error(fmt.Sprintf("Failed to get relative path for %s", yamlPath), err).Log()
+		return commandBuilderError
+	}
+
+	data, err := fileutil.ReadFile(yamlPath)
+	if err != nil {
+		logging.Fluent(logger).Error(fmt.Sprintf("Failed to read %s", yamlPath), err).Log()
+		return commandBuilderError
+	}
+
+	var tempSpec map[string]any
+	if err := yaml.Unmarshal(data, &tempSpec); err != nil {
+		logging.Fluent(logger).Error(fmt.Sprintf("Failed to parse YAML %s", yamlPath), err).Log()
+		return commandBuilderError
+	}
+
+	if clipkg.IsProcessCommandSpecCAS(tempSpec) && !includeProcessCommandSpecs {
+		logging.Fluent(logger).Info(fmt.Sprintf("Skipping process CAS command_spec %s (pass --include-process-command-specs to generate)", relPath)).Log()
+		return commandBuilderSkipped
+	}
+
+	baseName := clipkg.ResolveCommandBuilderName(tempSpec, yamlPath)
+	if baseName == "" || clipkg.IsNumericCASCommandStem(baseName) {
+		logging.Fluent(logger).Error(fmt.Sprintf("Refusing numeric/empty builder name for %s", relPath), errfmt.Errorf("unusable command builder stem")).Log()
+		return commandBuilderError
+	}
+
+	outputFile := filepath.Join(outputDir, "bldr_cli_cmd_v1", fmt.Sprintf("%s_command_builder.go", baseName))
+	if !overwrite {
+		if _, err := fileutil.Stat(outputFile); err == nil {
+			logging.Fluent(logger).Debug(fmt.Sprintf("Skipping %s (builder already exists, use --overwrite to replace)", relPath)).Log()
+			return commandBuilderSkipped
+		}
+	}
+
+	if err := clipkg.GenerateCommandBuilderFromYAML(yamlPath, outputDir); err != nil {
+		logging.Fluent(logger).Error(fmt.Sprintf("Failed to generate command builder for %s", relPath), err).Log()
+		return commandBuilderError
+	}
+
+	logging.Fluent(logger).Debug(fmt.Sprintf("Generated command builder for %s -> %s", relPath, baseName)).Log()
+	return commandBuilderGenerated
 }
