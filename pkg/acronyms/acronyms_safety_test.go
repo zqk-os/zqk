@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/zqk-os/zqk/pkg/objects"
 )
 
 func TestFindClosest_EmptyAndWhitespaceQueryReturnsNil(t *testing.T) {
@@ -59,7 +61,10 @@ func TestLookupAndListAll_CloneRelatedRefs(t *testing.T) {
 			break
 		}
 	}
-	third, _ := Lookup("BLI")
+	third, found := Lookup("BLI")
+	if !found {
+		t.Fatal("expected BLI to remain in registry after ListAll")
+	}
 	if third.RelatedRefs[0] != origRef {
 		t.Fatalf("ListAll leaked internal RelatedRefs slice: got %q, want %q", third.RelatedRefs[0], origRef)
 	}
@@ -80,5 +85,34 @@ func TestSyncToKernel_CanceledContextFailsClosed(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatalf("expected 0 synced on canceled context, got %d", n)
+	}
+}
+
+func TestListSchemeIDsFromStore_NilAndCustomScheme(t *testing.T) {
+	t.Parallel()
+
+	fallback := ListSchemeIDsFromStore(context.Background(), nil, nil)
+	if len(fallback) < len(CanonicalVocabularySchemeIDs) {
+		t.Fatalf("expected at least %d canonical schemes, got %v", len(CanonicalVocabularySchemeIDs), fallback)
+	}
+
+	sp := newMockStorageProvider()
+	if err := sp.Create(context.Background(), nil, map[string]any{
+		objects.FieldKeyID:   "VOC-CUSTOM-EXTRA",
+		objects.FieldKeyKind: objects.KindVocabularyScheme,
+	}); err != nil {
+		t.Fatalf("Create custom scheme: %v", err)
+	}
+
+	got := ListSchemeIDsFromStore(nil, nil, sp) //nolint:staticcheck // testing nil context guard
+	found := false
+	for _, id := range got {
+		if id == "VOC-CUSTOM-EXTRA" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected VOC-CUSTOM-EXTRA in %v", got)
 	}
 }

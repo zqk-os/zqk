@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/metricsrecording"
 )
 
 func TestSignalAggregator_NilMeshAndNonPositiveWindow(t *testing.T) {
@@ -86,4 +88,23 @@ func TestFSEventsEngine_NilMeshAndNilContext(t *testing.T) {
 	if err := engine.Stop(); err != nil {
 		t.Fatalf("Stop failed: %v", err)
 	}
+}
+
+func TestInMemoryEventMesh_EventSourcingMarkdownAndPayloads(t *testing.T) {
+	metricsrecording.EnterAllowAsyncAuditMetricsEvents()
+	defer metricsrecording.LeaveAllowAsyncAuditMetricsEvents()
+
+	mesh := NewInMemoryEventMesh()
+	mesh.EnableEventSourcing(t.TempDir(), pkgctx.NewSystemSecurityContext())
+
+	events := []AmbientEvent{
+		{ID: "e-md", Type: EventFileModified, URI: "docs/guide.md", Timestamp: time.Now().Unix(), Payload: []byte(`{"ok":true}`)},
+		{ID: "e-yaml", Type: EventFileModified, URI: "spec.yaml", Timestamp: time.Now().Unix(), Payload: []byte("raw-non-json")},
+	}
+	for _, ev := range events {
+		if err := mesh.Publish(context.Background(), ev); err != nil {
+			t.Fatalf("Publish(%s) failed: %v", ev.ID, err)
+		}
+	}
+	mesh.WaitForAudits()
 }

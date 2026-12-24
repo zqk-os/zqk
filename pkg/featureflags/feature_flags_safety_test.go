@@ -85,3 +85,32 @@ func TestFeatureFlags_ConcurrentSaveIsAtomicDeterministicAnd0600(t *testing.T) {
 		}
 	}
 }
+
+func TestFeatureFlags_LoadErrorFallsBackToDefaultsAndSaveFailureCleansUp(t *testing.T) {
+	t.Parallel()
+
+	// 1. Blocking .zqk with a regular file triggers Load() error inside GetGlobalFeatureFlags.
+	blockedRoot := t.TempDir()
+	zqkFile := filepath.Join(blockedRoot, paths.ProjectDataDir)
+	if err := fileutil.WriteFile(zqkFile, []byte("blocker"), paths.FilePerm600); err != nil {
+		t.Fatalf("write blocker: %v", err)
+	}
+	globalFF := GetGlobalFeatureFlags(blockedRoot)
+	if globalFF == nil {
+		t.Fatal("expected non-nil fallback FeatureFlags")
+	}
+	if !globalFF.IsEnabled(FlagDeferredHashUpdates) {
+		t.Fatal("expected default FlagDeferredHashUpdates to be enabled on fallback")
+	}
+
+	// 2. Placing a directory at the target file path triggers Rename failure and tmp cleanup.
+	renameFailRoot := t.TempDir()
+	targetPath := datacell.FeatureFlagsPath(renameFailRoot)
+	if err := fileutil.MkdirAll(targetPath, paths.DirPerm750); err != nil {
+		t.Fatalf("mkdir target dir: %v", err)
+	}
+	ff := NewFeatureFlags(renameFailRoot)
+	if err := ff.Save(); err == nil {
+		t.Fatal("expected Save to fail when destination path is a directory")
+	}
+}

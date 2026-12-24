@@ -62,6 +62,24 @@ func (m *InMemoryEventMesh) EnableEventSourcing(projectRoot string, secCtx *pkgc
 	m.secCtx = secCtx
 }
 
+func (m *InMemoryEventMesh) runRLock(fn func()) {
+	if err := concurrency.RunInRLock(&m.mu, func() error {
+		fn()
+		return nil
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func (m *InMemoryEventMesh) runLock(fn func()) {
+	if err := concurrency.RunInLock(&m.mu, func() error {
+		fn()
+		return nil
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 // Publish broadcasts an event to all subscribers interested in its type.
 func (m *InMemoryEventMesh) Publish(ctx context.Context, event AmbientEvent) error {
 	if ctx == nil {
@@ -72,14 +90,13 @@ func (m *InMemoryEventMesh) Publish(ctx context.Context, event AmbientEvent) err
 	}
 
 	var channels []chan AmbientEvent
-	_ = concurrency.RunInRLock(&m.mu, func() error {
+	m.runRLock(func() {
 		subs, ok := m.subscribers[event.Type]
 		if !ok {
-			return nil
+			return
 		}
 		channels = make([]chan AmbientEvent, len(subs))
 		copy(channels, subs)
-		return nil
 	})
 
 	for _, ch := range channels {
@@ -92,10 +109,9 @@ func (m *InMemoryEventMesh) Publish(ctx context.Context, event AmbientEvent) err
 
 	var root string
 	var sCtx *pkgctx.SecurityContext
-	_ = concurrency.RunInRLock(&m.mu, func() error {
+	m.runRLock(func() {
 		root = m.projectRoot
 		sCtx = m.secCtx
-		return nil
 	})
 
 	if root != "" && sCtx != nil && metricsrecording.AsyncAuditMetricsEventsEnabled() {
@@ -143,7 +159,9 @@ func (m *InMemoryEventMesh) Publish(ctx context.Context, event AmbientEvent) err
 				CreatedAt:  time.Unix(event.Timestamp, 0).Format(time.RFC3339),
 			}
 
-			_ = storage.CreateAuditEventWithBuilder(context.Background(), root, sCtx, nil, opts)
+			if err := storage.CreateAuditEventWithBuilder(context.Background(), root, sCtx, nil, opts); err != nil {
+				logging.LogSwallowedError(err)
+			}
 		}
 		metricsrecording.DispatchAsyncAuditMetricsEvent(func(run func()) {
 			goroutinelabels.NewGoroutine("ambient_audit", "emit audit for ambient event").StartSimple(run)
@@ -171,17 +189,16 @@ func (m *InMemoryEventMesh) Subscribe(ctx context.Context, types []EventType) (<
 		uniqueTypes = append(uniqueTypes, t)
 	}
 
-	_ = concurrency.RunInLock(&m.mu, func() error {
+	m.runLock(func() {
 		for _, t := range uniqueTypes {
 			m.subscribers[t] = append(m.subscribers[t], ch)
 		}
-		return nil
 	})
 
 	// Managed background cleanup per concurrency guidelines
 	concurrency.RunWithMaxWait(func() {
 		<-ctx.Done()
-		_ = concurrency.RunInLock(&m.mu, func() error {
+		m.runLock(func() {
 			for _, t := range uniqueTypes {
 				subs := m.subscribers[t]
 				for i, sub := range subs {
@@ -191,7 +208,6 @@ func (m *InMemoryEventMesh) Subscribe(ctx context.Context, types []EventType) (<
 					}
 				}
 			}
-			return nil
 		})
 	}, 0)
 
