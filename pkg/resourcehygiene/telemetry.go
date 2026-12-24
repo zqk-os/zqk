@@ -73,7 +73,10 @@ func InspectIOResources(ctx context.Context, projectRoot string) (*IOResourceTel
 		OrphanedProcesses: []string{},
 	}
 
-	openFDs, maxFDs, _ := GetProcessFDUsage()
+	openFDs, maxFDs, fdErr := GetProcessFDUsage()
+	if fdErr != nil {
+		logging.LogSwallowedError(fdErr)
+	}
 	report.OpenFileDescriptors = openFDs
 	report.MaxFileDescriptors = maxFDs
 
@@ -82,121 +85,15 @@ func InspectIOResources(ctx context.Context, projectRoot string) (*IOResourceTel
 		return report, nil
 	}
 
-	snap, _ := operational.RunFilesystemProjectSnapshot(ctx, projectRoot, operational.FSSnapshotScopeZqk)
-	if snap != nil {
-		report.TotalZqkFiles = snap.TotalFiles
-		report.TotalZqkBytes = snap.TotalBytes
-		if snap.Volume != nil {
-			report.VolumeTotalBytes = snap.Volume.TotalBytes
-			report.VolumeAvailableBytes = snap.Volume.AvailableBytes
-		}
-		for child, st := range snap.ZqkByChild {
-			if st != nil {
-				report.ZqkChildren[child] = ChildFolderUsage{
-					Files: st.Files,
-					Bytes: st.Bytes,
-				}
-			}
-		}
-	}
+	populateFilesystemSnapshot(ctx, projectRoot, report)
 
 	zqkDir := filepath.Join(projectRoot, paths.ProjectDataDir)
-	lockCutoff := now.Add(-DefaultLockStaleAge)
-	tempCutoff := now.Add(-DefaultTempOrphanAge)
+	scanZQKHygieneAnomalies(projectRoot, zqkDir, now, report)
 
-	_ = walkZQKHygieneFiles(zqkDir, func(path string, d fs.DirEntry) error {
-		name := d.Name()
-		if IsLockFileName(name) {
-			slashPath := filepath.ToSlash(path)
-			if strings.Contains(slashPath, "/state/daemon_locks/") {
-				// Local daemon locks are managed by singleton flock; however, a daemon lock
-				// whose recorded project_root belongs to another project (#1455) is a foreign
-				// copied lock and must be flagged in Layer 4 hygiene telemetry.
-				if isForeign, _, errForeign := singleton.IsForeignLockFile(path, projectRoot); errForeign == nil && isForeign {
-					relPath := path
-					if rel, relErr := filepath.Rel(projectRoot, path); relErr == nil {
-						relPath = rel
-					}
-					report.StaleLockPaths = append(report.StaleLockPaths, relPath)
-					report.ForeignLockPaths = append(report.ForeignLockPaths, relPath)
-				}
-				return nil
-			}
-			// Scheduler job & state locks intentionally preserve durable POSIX flock inodes
-			// across runs (see TestJobLock_FlockDurabilityAndInodePreservation); only flag
-			// them when lock metadata proves a dead PID left them behind (#1316).
-			isDurableSchedulerFlock := strings.Contains(slashPath, "/scheduler/locks/") ||
-				strings.Contains(slashPath, "/scheduler/state/locks/")
-			if info, errStat := d.Info(); errStat == nil {
-				staleCutoff := lockCutoff
-				if name == ".cas_sweep.lock" {
-					casSweepCutoff := now.Add(-15 * time.Second)
-					if casSweepCutoff.Before(staleCutoff) {
-						staleCutoff = casSweepCutoff
-					}
-				}
-
-				meta, readErr := file.ReadLockMetadata(path)
-				isDeadProcess := false
-				if readErr == nil && meta != nil && meta.PID > 0 {
-					if !syscallutil.IsProcessAlive(meta.PID) {
-						isDeadProcess = true
-					}
-				}
-
-				lockTime := info.ModTime()
-				if meta != nil && !meta.CreatedAt.IsZero() {
-					lockTime = meta.CreatedAt
-				}
-				isAged := lockTime.Before(staleCutoff)
-				if isDurableSchedulerFlock && !isDeadProcess {
-					return nil
-				}
-
-				if isDeadProcess || isAged {
-					// Verify whether the lock is held by a live process before declaring it stale
-					fileHandle, errOpen := fileutil.OpenFile(path, fileutil.O_RDWR, paths.FilePerm600)
-					if errOpen != nil {
-						logging.LogSwallowedError(errOpen)
-						return nil
-					}
-					flockErr := syscallutil.FileFlock(fileHandle, syscallutil.LockEx|syscallutil.LockNB)
-					if flockErr != nil && !isDeadProcess {
-						// Actively held by a live process: not stale!
-						_ = fileHandle.Close()
-						return nil
-					}
-					_ = syscallutil.FileFlock(fileHandle, syscallutil.LockUn)
-					_ = fileHandle.Close()
-
-					rel, relErr := filepath.Rel(projectRoot, path)
-					if relErr == nil {
-						report.StaleLockPaths = append(report.StaleLockPaths, rel)
-					} else {
-						report.StaleLockPaths = append(report.StaleLockPaths, path)
-					}
-				}
-			}
-		} else if IsTempFileName(name) {
-			if info, errStat := d.Info(); errStat == nil {
-				if info.ModTime().Before(tempCutoff) {
-					rel, relErr := filepath.Rel(projectRoot, path)
-					if relErr == nil {
-						report.OrphanedTempPaths = append(report.OrphanedTempPaths, rel)
-					} else {
-						report.OrphanedTempPaths = append(report.OrphanedTempPaths, path)
-					}
-				}
-			}
-		}
-		return nil
-	})
-
-	report.StaleLocksCount = len(report.StaleLockPaths)
-	report.ForeignLocksCount = len(report.ForeignLockPaths)
-	report.OrphanedTempCount = len(report.OrphanedTempPaths)
-
-	cnt, orphanProcs, _ := ReapOrphanedProcesses(projectRoot, true)
+	cnt, orphanProcs, reapErr := ReapOrphanedProcesses(projectRoot, true)
+	if reapErr != nil {
+		logging.LogSwallowedError(reapErr)
+	}
 	report.OrphanedProcessCount = cnt
 	if len(orphanProcs) > 0 {
 		report.OrphanedProcesses = orphanProcs
@@ -207,4 +104,149 @@ func InspectIOResources(ctx context.Context, projectRoot string) (*IOResourceTel
 	}
 
 	return report, nil
+}
+
+func populateFilesystemSnapshot(ctx context.Context, projectRoot string, report *IOResourceTelemetry) {
+	snap, snapErr := operational.RunFilesystemProjectSnapshot(ctx, projectRoot, operational.FSSnapshotScopeZqk)
+	if snapErr != nil {
+		logging.LogSwallowedError(snapErr)
+	}
+	if snap == nil {
+		return
+	}
+	report.TotalZqkFiles = snap.TotalFiles
+	report.TotalZqkBytes = snap.TotalBytes
+	if snap.Volume != nil {
+		report.VolumeTotalBytes = snap.Volume.TotalBytes
+		report.VolumeAvailableBytes = snap.Volume.AvailableBytes
+	}
+	for child, st := range snap.ZqkByChild {
+		if st != nil {
+			report.ZqkChildren[child] = ChildFolderUsage{
+				Files: st.Files,
+				Bytes: st.Bytes,
+			}
+		}
+	}
+}
+
+func scanZQKHygieneAnomalies(projectRoot, zqkDir string, now time.Time, report *IOResourceTelemetry) {
+	lockCutoff := now.Add(-DefaultLockStaleAge)
+	tempCutoff := now.Add(-DefaultTempOrphanAge)
+
+	walkErr := walkZQKHygieneFiles(zqkDir, func(path string, d fs.DirEntry) error {
+		name := d.Name()
+		if IsLockFileName(name) {
+			inspectLockFileAnomaly(projectRoot, path, d, now, lockCutoff, report)
+			return nil
+		}
+		if IsTempFileName(name) {
+			inspectTempFileAnomaly(projectRoot, path, d, tempCutoff, report)
+		}
+		return nil
+	})
+	if walkErr != nil {
+		logging.LogSwallowedError(walkErr)
+	}
+
+	report.StaleLocksCount = len(report.StaleLockPaths)
+	report.ForeignLocksCount = len(report.ForeignLockPaths)
+	report.OrphanedTempCount = len(report.OrphanedTempPaths)
+}
+
+func inspectLockFileAnomaly(
+	projectRoot, path string,
+	d fs.DirEntry,
+	now, lockCutoff time.Time,
+	report *IOResourceTelemetry,
+) {
+	slashPath := filepath.ToSlash(path)
+	if strings.Contains(slashPath, "/state/daemon_locks/") {
+		// Local daemon locks are managed by singleton flock; however, a daemon lock
+		// whose recorded project_root belongs to another project (#1455) is a foreign
+		// copied lock and must be flagged in Layer 4 hygiene telemetry.
+		if isForeign, _, errForeign := singleton.IsForeignLockFile(path, projectRoot); errForeign == nil && isForeign {
+			relPath := relativeReapPath(projectRoot, path)
+			report.StaleLockPaths = append(report.StaleLockPaths, relPath)
+			report.ForeignLockPaths = append(report.ForeignLockPaths, relPath)
+		}
+		return
+	}
+
+	// Scheduler job & state locks intentionally preserve durable POSIX flock inodes
+	// across runs (see TestJobLock_FlockDurabilityAndInodePreservation); only flag
+	// them when lock metadata proves a dead PID left them behind (#1316).
+	isDurableSchedulerFlock := strings.Contains(slashPath, "/scheduler/locks/") ||
+		strings.Contains(slashPath, "/scheduler/state/locks/")
+	info, ok := statDirEntryBestEffort(d)
+	if !ok {
+		return
+	}
+
+	staleCutoff := lockStaleCutoff(d.Name(), now, lockCutoff)
+	isDeadProcess, isAged := evaluateLockStaleness(path, info, staleCutoff)
+	if isDurableSchedulerFlock && !isDeadProcess {
+		return
+	}
+	if !isDeadProcess && !isAged {
+		return
+	}
+	if !isLockUnheldOrDead(path, isDeadProcess) {
+		return
+	}
+	report.StaleLockPaths = append(report.StaleLockPaths, relativeReapPath(projectRoot, path))
+}
+
+func lockStaleCutoff(name string, now, defaultCutoff time.Time) time.Time {
+	if name == ".cas_sweep.lock" {
+		casSweepCutoff := now.Add(-15 * time.Second)
+		if casSweepCutoff.Before(defaultCutoff) {
+			return casSweepCutoff
+		}
+	}
+	return defaultCutoff
+}
+
+func evaluateLockStaleness(path string, info fs.FileInfo, staleCutoff time.Time) (bool, bool) {
+	meta, readErr := file.ReadLockMetadata(path)
+	isDeadProcess := readErr == nil && meta != nil && meta.PID > 0 && !syscallutil.IsProcessAlive(meta.PID)
+
+	lockTime := info.ModTime()
+	if meta != nil && !meta.CreatedAt.IsZero() {
+		lockTime = meta.CreatedAt
+	}
+	return isDeadProcess, lockTime.Before(staleCutoff)
+}
+
+func isLockUnheldOrDead(path string, isDeadProcess bool) bool {
+	// Verify whether the lock is held by a live process before declaring it stale.
+	fileHandle, errOpen := fileutil.OpenFile(path, fileutil.O_RDWR, paths.FilePerm600)
+	if errOpen != nil {
+		logging.LogSwallowedError(errOpen)
+		return false
+	}
+	flockErr := syscallutil.FileFlock(fileHandle, syscallutil.LockEx|syscallutil.LockNB)
+	if flockErr != nil && !isDeadProcess {
+		// Actively held by a live process: not stale!
+		closeCloserBestEffort(fileHandle)
+		return false
+	}
+	if unlockErr := syscallutil.FileFlock(fileHandle, syscallutil.LockUn); unlockErr != nil {
+		logging.LogSwallowedError(unlockErr)
+	}
+	closeCloserBestEffort(fileHandle)
+	return true
+}
+
+func inspectTempFileAnomaly(
+	projectRoot, path string,
+	d fs.DirEntry,
+	tempCutoff time.Time,
+	report *IOResourceTelemetry,
+) {
+	info, ok := statDirEntryBestEffort(d)
+	if !ok || !info.ModTime().Before(tempCutoff) {
+		return
+	}
+	report.OrphanedTempPaths = append(report.OrphanedTempPaths, relativeReapPath(projectRoot, path))
 }
