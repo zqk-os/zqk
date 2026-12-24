@@ -63,7 +63,9 @@ func TestRegisterChecker(t *testing.T) {
 	RegisterChecker(mock)
 
 	ctx := context.Background()
-	_ = CheckEvolveEntitlement(ctx, 10)
+	if err := CheckEvolveEntitlement(ctx, 10); err != nil {
+		t.Fatalf("expected mock checker to allow limit 10, got: %v", err)
+	}
 
 	if !mock.called {
 		t.Error("expected mock checker to be called")

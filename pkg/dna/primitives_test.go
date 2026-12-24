@@ -87,7 +87,7 @@ func TestURNFormattingAndParsing(t *testing.T) {
 }
 
 func TestBaseObjectValidation(t *testing.T) {
-	urn, _ := NewURN("cell1", "backlog_item", "BLI-1")
+	urn := mustTestURN(t, "cell1", "backlog_item", "BLI-1")
 	valid := BaseObject{
 		URN:       urn,
 		Kind:      "backlog_item",
@@ -100,7 +100,7 @@ func TestBaseObjectValidation(t *testing.T) {
 		t.Fatalf("expected valid BaseObject, got error: %v", err)
 	}
 
-	epicURN, _ := NewURN("cell1", "epic", "EPI-1")
+	epicURN := mustTestURN(t, "cell1", "epic", "EPI-1")
 	mismatch := BaseObject{
 		URN:  epicURN,
 		Kind: "backlog_item",

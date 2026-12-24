@@ -26,7 +26,9 @@ func TestAuditStream_PublishAndSubscribe(t *testing.T) {
 		t.Fatalf("Failed to change working directory: %v", err)
 	}
 	defer func() {
-		_ = fileutil.Chdir(originalWd)
+		if chdirErr := fileutil.Chdir(originalWd); chdirErr != nil {
+			t.Errorf("Failed to restore working directory: %v", chdirErr)
+		}
 	}()
 
 	stream := NewAuditStream()

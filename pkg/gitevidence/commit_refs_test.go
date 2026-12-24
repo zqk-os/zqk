@@ -77,7 +77,9 @@ func TestValidateBacklogCommitHashesWithPlan(t *testing.T) {
 	// Commits citing (Cycle 121) where plan YAML has title: 'Cycle 121: ...'
 	cyclePlan := "PRI-CYCLE-TEST-121"
 	planDir := filepath.Join(root, paths.ProcessPriorityPlansDir)
-	_ = fileutil.EnsureDir(planDir)
+	if err := fileutil.EnsureDir(planDir); err != nil {
+		t.Fatalf("ensure plan dir: %v", err)
+	}
 	planYAML := "id: " + cyclePlan + "\ntitle: 'Cycle 121: Community Provider Rate Limiting'\n"
 	writeAndCommit(t, root, filepath.Join(paths.ProcessPriorityPlansDir, "cycle121.yaml"), planYAML, "chore: plan")
 	writeAndCommit(t, root, "pkg/work/cycle_work.go", "package work\n", "feat(community): rate limiting (Cycle 121) (#1095)")
@@ -180,19 +182,16 @@ func run(t *testing.T, dir string, name string, args ...string) string {
 	return string(out)
 }
 
-// TestGoMod_NoRedundantReplaces verifies that go.mod contains 0 redundant or no-op replace directives (BLI-CEF-R17-GOMOD-REPLACES-001).
-func TestGoMod_NoRedundantReplaces(t *testing.T) {
+func findRepoRoot(t *testing.T) string {
+	t.Helper()
 	wd, err := fileutil.Getwd()
 	if err != nil {
 		t.Fatalf("getwd: %v", err)
 	}
 	dir := wd
-	var goModPath string
 	for {
-		candidate := filepath.Join(dir, "go.mod")
-		if _, err := fileutil.Stat(candidate); err == nil {
-			goModPath = candidate
-			break
+		if _, err := fileutil.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -200,16 +199,24 @@ func TestGoMod_NoRedundantReplaces(t *testing.T) {
 		}
 		dir = parent
 	}
-	if goModPath == "" {
-		t.Skip("no go.mod found")
-	}
+	t.Skip("no repo root found")
+	return ""
+}
 
-	content, err := fileutil.ReadFile(goModPath)
+func readRepoFile(t *testing.T, relParts ...string) string {
+	t.Helper()
+	rootDir := findRepoRoot(t)
+	fullPath := filepath.Join(append([]string{rootDir}, relParts...)...)
+	content, err := fileutil.ReadFile(fullPath)
 	if err != nil {
-		t.Fatalf("read go.mod: %v", err)
+		t.Fatalf("read %s: %v", filepath.Join(relParts...), err)
 	}
+	return string(content)
+}
 
-	lines := strings.Split(string(content), "\n")
+// TestGoMod_NoRedundantReplaces verifies that go.mod contains 0 redundant or no-op replace directives (BLI-CEF-R17-GOMOD-REPLACES-001).
+func TestGoMod_NoRedundantReplaces(t *testing.T) {
+	lines := strings.Split(readRepoFile(t, "go.mod"), "\n")
 	var replaceCount int
 	for _, l := range lines {
 		l = strings.TrimSpace(l)
@@ -225,35 +232,7 @@ func TestGoMod_NoRedundantReplaces(t *testing.T) {
 // TestReadmePrefersCommunityFirstRunOverStudioPack verifies that README.md highlights COMMUNITY_FIRST_RUN.md
 // as the primary onboarding entry point (BLI-CEF-R18-COMMUNITY-FIRST-001, CRIT-CEF-R2-USA-COMMUNITY-FIRST-A).
 func TestReadmePrefersCommunityFirstRunOverStudioPack(t *testing.T) {
-	wd, err := fileutil.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
-	dir := wd
-	var rootDir string
-	for {
-		if _, err := fileutil.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			rootDir = dir
-			break
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
-	}
-	if rootDir == "" {
-		t.Skip("no repo root found")
-	}
-
-	readmePath := filepath.Join(rootDir, "README.md")
-
-	content, err := fileutil.ReadFile(readmePath)
-	if err != nil {
-		t.Fatalf("read README.md: %v", err)
-	}
-
-	s := string(content)
+	s := readRepoFile(t, "README.md")
 	if !strings.Contains(s, "COMMUNITY_FIRST_RUN.md") {
 		t.Fatal("README.md must link to COMMUNITY_FIRST_RUN.md in the Quickstart section")
 	}
@@ -297,35 +276,7 @@ func TestValidateBranchAncestorOfTrunk(t *testing.T) {
 // TestReadmeLeadsWithStrangerUsablePath verifies that README.md opens with quickstart instructions
 // rather than internal kernel jargon (BLI-CEF-R18-DOC-JARGON-001, CRIT-CEF-R2-DOC-JARGON-A).
 func TestReadmeLeadsWithStrangerUsablePath(t *testing.T) {
-	wd, err := fileutil.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
-	dir := wd
-	var rootDir string
-	for {
-		if _, err := fileutil.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			rootDir = dir
-			break
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
-	}
-	if rootDir == "" {
-		t.Skip("no repo root found")
-	}
-
-	readmePath := filepath.Join(rootDir, "README.md")
-
-	content, err := fileutil.ReadFile(readmePath)
-	if err != nil {
-		t.Fatalf("read README.md: %v", err)
-	}
-
-	s := string(content)
+	s := readRepoFile(t, "README.md")
 	quickstartIdx := strings.Index(s, "Quickstart")
 	if quickstartIdx == -1 {
 		t.Fatal("README.md must have a Quickstart section")
@@ -339,33 +290,7 @@ func TestReadmeLeadsWithStrangerUsablePath(t *testing.T) {
 // explicitly identify degraded mode rather than misleading users that degraded/stub output is healthy
 // (BLI-CEF-R18-DEGRADED-LABELS-001, CRIT-CEF-R18-DEGRADED-LABELS-001, REQ-CEF-OBS-002).
 func TestDegradedAndStubResultsAreExplicitlyLabeled(t *testing.T) {
-	wd, err := fileutil.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
-	dir := wd
-	var rootDir string
-	for {
-		if _, err := fileutil.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			rootDir = dir
-			break
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
-	}
-	if rootDir == "" {
-		t.Skip("no repo root found")
-	}
-
-	tutorialPath := filepath.Join(rootDir, "docs", "onboarding", "FIRST_RUN_OBJECT_TUTORIAL.md")
-	content, err := fileutil.ReadFile(tutorialPath)
-	if err != nil {
-		t.Fatalf("read FIRST_RUN_OBJECT_TUTORIAL.md: %v", err)
-	}
-	s := string(content)
+	s := readRepoFile(t, "docs", "onboarding", "FIRST_RUN_OBJECT_TUTORIAL.md")
 	if strings.Contains(s, "re-run with `--allow-degraded`") {
 		t.Fatal("tutorial must not teach re-running with --allow-degraded as the default remedy")
 	}
@@ -377,27 +302,7 @@ func TestDegradedAndStubResultsAreExplicitlyLabeled(t *testing.T) {
 // TestSBOMGenerationAndDependencyReviewPath verifies that SBOM workflow and dependency review configurations exist
 // (BLI-CEF-R18-SBOM-001, CRIT-CEF-R2-SUP-SBOM-A, REQ-CEF-R2-SUP-SBOM).
 func TestSBOMGenerationAndDependencyReviewPath(t *testing.T) {
-	wd, err := fileutil.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
-	dir := wd
-	var rootDir string
-	for {
-		if _, err := fileutil.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			rootDir = dir
-			break
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
-	}
-	if rootDir == "" {
-		t.Skip("no repo root found")
-	}
-
+	rootDir := findRepoRoot(t)
 	sbomWorkflowPath := filepath.Join(rootDir, ".github", "workflows", "sbom.yml")
 	if _, err := fileutil.Stat(sbomWorkflowPath); err != nil {
 		t.Fatalf("missing .github/workflows/sbom.yml: %v", err)

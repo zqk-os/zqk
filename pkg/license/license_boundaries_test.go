@@ -9,7 +9,10 @@ import (
 )
 
 func TestElevationCycle307_LicenseBoundaries(t *testing.T) {
-	pub, _ := generateTestKeys(t)
+	pub, priv := generateTestKeys(t)
+	if len(priv) == 0 {
+		t.Fatal("expected non-empty private test key")
+	}
 	validator := NewValidator(pub)
 
 	// 1. HasFeature false branch

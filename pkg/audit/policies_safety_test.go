@@ -45,7 +45,9 @@ func TestPolicyEngineConcurrencyAndNilGuards(t *testing.T) {
 		goroutinelabels.NewGoroutine("test_policy_validate", "concurrent policy validation").
 			WithWaitGroup(&wg).
 			StartSimple(func() {
-				_ = engine.Validate(context.Background(), AuditRecord{ID: "r3"})
+				if err := engine.Validate(context.Background(), AuditRecord{ID: "r3"}); err != nil {
+					t.Errorf("concurrent Validate failed: %v", err)
+				}
 			})
 	}
 	wg.Wait()
