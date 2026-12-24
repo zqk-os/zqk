@@ -8,13 +8,33 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
+type parseFilterStringCase struct {
+	name      string
+	input     string
+	wantField string
+	wantValue any
+}
+
+func runParseFilterStringCases(t *testing.T, tests []parseFilterStringCase) {
+	t.Helper()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			field, value, err := ParseFilterString(tt.input)
+			if err != nil {
+				t.Fatalf("unexpected error for %q: %v", tt.input, err)
+			}
+			if field != tt.wantField {
+				t.Errorf("field = %q, want %q", field, tt.wantField)
+			}
+			if !reflect.DeepEqual(value, tt.wantValue) {
+				t.Errorf("value = %#v, want %#v", value, tt.wantValue)
+			}
+		})
+	}
+}
+
 func TestParseFilterString_Equality(t *testing.T) {
-	tests := []struct {
-		name      string
-		input     string
-		wantField string
-		wantValue any
-	}{
+	tests := []parseFilterStringCase{
 		{
 			name:      "simple equality",
 			input:     "status=active",
@@ -71,29 +91,11 @@ func TestParseFilterString_Equality(t *testing.T) {
 		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			field, value, err := ParseFilterString(tt.input)
-			if err != nil {
-				t.Fatalf("unexpected error for %q: %v", tt.input, err)
-			}
-			if field != tt.wantField {
-				t.Errorf("field = %q, want %q", field, tt.wantField)
-			}
-			if !reflect.DeepEqual(value, tt.wantValue) {
-				t.Errorf("value = %#v, want %#v", value, tt.wantValue)
-			}
-		})
-	}
+	runParseFilterStringCases(t, tests)
 }
 
 func TestParseFilterString_NotEqual(t *testing.T) {
-	tests := []struct {
-		name      string
-		input     string
-		wantField string
-		wantValue any
-	}{
+	tests := []parseFilterStringCase{
 		{
 			name:      "simple not-equal",
 			input:     "status!=complete",
@@ -114,20 +116,7 @@ func TestParseFilterString_NotEqual(t *testing.T) {
 		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			field, value, err := ParseFilterString(tt.input)
-			if err != nil {
-				t.Fatalf("unexpected error for %q: %v", tt.input, err)
-			}
-			if field != tt.wantField {
-				t.Errorf("field = %q, want %q", field, tt.wantField)
-			}
-			if !reflect.DeepEqual(value, tt.wantValue) {
-				t.Errorf("value = %#v, want %#v", value, tt.wantValue)
-			}
-		})
-	}
+	runParseFilterStringCases(t, tests)
 }
 
 func TestParseFilterString_InvalidSyntax(t *testing.T) {

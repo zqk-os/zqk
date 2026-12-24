@@ -10,6 +10,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/utils/syscallutil"
 )
 
 func TestSweepAt_RejectsWhitespaceAndUncleanFilesystemRoots(t *testing.T) {
@@ -83,7 +84,9 @@ func TestSweepAt_UnreadableLockFileFailsClosedAndPreserves(t *testing.T) {
 		t.Fatalf("chmod 0000: %v", err)
 	}
 	t.Cleanup(func() {
-		_ = fileutil.Chmod(unreadable, paths.FilePerm600)
+		if err := fileutil.Chmod(unreadable, paths.FilePerm600); err != nil {
+			t.Errorf("restore unreadable lock permissions: %v", err)
+		}
 	})
 
 	rep, err := SweepAt(dir, 30*time.Second, referenceNow)
@@ -97,4 +100,24 @@ func TestSweepAt_UnreadableLockFileFailsClosedAndPreserves(t *testing.T) {
 		t.Fatalf("expected 1 preserved active, got %d", rep.Stats.PreservedActive)
 	}
 	mustExist(t, unreadable)
+}
+
+func TestIsFlockHeldWith_UnlockFailureFailsClosed(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX flock semantics not supported on windows")
+	}
+
+	dir := t.TempDir()
+	lockPath := writeLockFile(t, dir, "unlock_err.lock", referenceNow.Add(-2*time.Hour))
+
+	held := isFlockHeldWith(lockPath, func(_ *os.File, how int) error {
+		if how == syscallutil.LockUn {
+			return errors.New("synthetic unlock failure")
+		}
+		return nil
+	})
+	if !held {
+		t.Fatal("expected unlock failure during flock probe to fail closed as held")
+	}
 }
