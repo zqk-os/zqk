@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -71,7 +72,9 @@ func recordStewardMetricsEnqueue(projectRoot string, rec StewardEnqueueRecord) {
 	if rec.Detail != "" {
 		row.Detail = truncateStewardMetricDetail(rec.Detail)
 	}
-	_ = appendStewardMetricsJSONL(projectRoot, row)
+	if err := appendStewardMetricsJSONL(projectRoot, row); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func recordStewardMetricsDrain(projectRoot, envelopeTickJobID string, drainedRecords, parseErrors int) {
@@ -90,5 +93,7 @@ func recordStewardMetricsDrain(projectRoot, envelopeTickJobID string, drainedRec
 	if envelopeTickJobID != "" {
 		row.DataCellEnvelopeTickJobID = envelopeTickJobID
 	}
-	_ = appendStewardMetricsJSONL(projectRoot, row)
+	if err := appendStewardMetricsJSONL(projectRoot, row); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }

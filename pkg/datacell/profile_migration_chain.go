@@ -21,8 +21,14 @@ func OperatorProfileMigrationChain() []StorageProfile {
 func ValidateMigrationOrder() error {
 	chain := OperatorProfileMigrationChain()
 	for i := 0; i < len(chain)-1; i++ {
-		from, _ := ContractForProfile(chain[i])
-		to, _ := ContractForProfile(chain[i+1])
+		from, ok := ContractForProfile(chain[i])
+		if !ok {
+			return fmt.Errorf("migration step %s -> %s: missing contract for %s", chain[i], chain[i+1], chain[i])
+		}
+		to, ok := ContractForProfile(chain[i+1])
+		if !ok {
+			return fmt.Errorf("migration step %s -> %s: missing contract for %s", chain[i], chain[i+1], chain[i+1])
+		}
 		if from.MigrationMode == to.MigrationMode {
 			return fmt.Errorf("migration step %s -> %s: MigrationMode unchanged (%s)", chain[i], chain[i+1], from.MigrationMode)
 		}

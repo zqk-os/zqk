@@ -9,6 +9,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -138,43 +139,11 @@ type Artifact struct {
 
 // Run loads the recipe and executes stages in order.
 func Run(ctx context.Context, opts Options) (Artifact, error) {
-	env := opts.Env
-	if env == nil {
-		env = &Env{}
-	}
-	if strings.TrimSpace(env.ProjectRoot) == "" {
-		return Artifact{}, errfmt.Errorf("project root is required")
-	}
-	if env.GetObject == nil {
-		return Artifact{}, errfmt.Errorf("object getter is required")
-	}
-	reg := opts.Registry
-	if reg == nil {
-		reg = DefaultRegistry()
-	}
-
-	pipelineID := strings.TrimSpace(opts.PipelineID)
-	workflowID := strings.TrimSpace(opts.WorkflowID)
-	if pipelineID == "" && workflowID == "" {
-		return Artifact{}, errfmt.Errorf("require --pipeline or --workflow")
-	}
-	if pipelineID == "" {
-		wf, err := env.GetObject(ctx, workflowID)
-		if err != nil {
-			return Artifact{}, errfmt.Newf("get workflow %s", workflowID).Wrap(err)
-		}
-		ref, err := PipelineRefFromWorkflow(wf)
-		if err != nil {
-			return Artifact{}, err
-		}
-		pipelineID = ref
-	}
-
-	obj, err := env.GetObject(ctx, pipelineID)
+	env, reg, err := prepareRunEnv(opts)
 	if err != nil {
-		return Artifact{}, errfmt.Newf("get pipeline %s", pipelineID).Wrap(err)
+		return Artifact{}, err
 	}
-	recipe, err := ParseRecipe(obj)
+	recipe, workflowID, err := loadRunRecipe(ctx, env, opts)
 	if err != nil {
 		return Artifact{}, err
 	}
@@ -194,76 +163,17 @@ func Run(ctx context.Context, opts Options) (Artifact, error) {
 	inWindow := skipUntil == ""
 	for _, st := range recipe.Stages {
 		if !inWindow {
-			if st.ID == skipUntil {
-				inWindow = true
-			} else {
+			if st.ID != skipUntil {
 				art.Stages = append(art.Stages, StageRecord{
 					ID: st.ID, Executor: st.Executor, Status: stageStatusSkip, SkipWhy: "before --from" + "-stage",
 				})
 				continue
 			}
+			inWindow = true
 		}
-		fn, lookupErr := reg.Lookup(st.Executor)
-		if lookupErr != nil {
-			art.OK = false
-			rec := StageRecord{ID: st.ID, Executor: st.Executor, Status: stageStatusFail, Error: lookupErr.Error()}
-			art.Stages = append(art.Stages, rec)
-			art.FinishedAt = env.now().UTC().Format(time.RFC3339)
-			_ = writeArtifact(env.ProjectRoot, &art)
-			return art, lookupErr
-		}
-		res, execErr := fn(ctx, env, st)
-		rec := StageRecord{ID: st.ID, Executor: st.Executor, Evidence: res.Evidence}
-		switch {
-		case execErr != nil:
-			rec.Status = stageStatusFail
-			rec.Error = execErr.Error()
-			art.Stages = append(art.Stages, rec)
-			handled, runErr := applyOnFail(&art, st, rec)
-			art.FinishedAt = env.now().UTC().Format(time.RFC3339)
-			_ = writeArtifact(env.ProjectRoot, &art)
-			if !handled {
-				return art, execErr
-			}
-			if runErr != nil {
-				return art, runErr
-			}
-			if art.HumanGate != "" {
-				return art, nil
-			}
-		case res.Skipped:
-			rec.Status = stageStatusSkip
-			rec.SkipWhy = res.SkipWhy
-			if res.Human != "" {
-				rec.Status = stageStatusGate
-				art.HumanGate = st.ID
-			}
-			art.Stages = append(art.Stages, rec)
-			if rec.Status == stageStatusGate {
-				art.OK = false
-				art.FinishedAt = env.now().UTC().Format(time.RFC3339)
-				_ = writeArtifact(env.ProjectRoot, &art)
-				return art, nil
-			}
-		case !res.OK:
-			rec.Status = stageStatusFail
-			rec.Error = "pass predicate not met"
-			art.Stages = append(art.Stages, rec)
-			handled, runErr := applyOnFail(&art, st, rec)
-			art.FinishedAt = env.now().UTC().Format(time.RFC3339)
-			_ = writeArtifact(env.ProjectRoot, &art)
-			if !handled {
-				return art, errfmt.Errorf("stage %s failed", st.ID)
-			}
-			if runErr != nil {
-				return art, runErr
-			}
-			if art.HumanGate != "" {
-				return art, nil
-			}
-		default:
-			rec.Status = stageStatusPass
-			art.Stages = append(art.Stages, rec)
+		stop, stageErr := executeRunStage(ctx, env, reg, &art, st)
+		if stop {
+			return art, stageErr
 		}
 	}
 
@@ -272,6 +182,117 @@ func Run(ctx context.Context, opts Options) (Artifact, error) {
 		return art, err
 	}
 	return art, nil
+}
+
+func prepareRunEnv(opts Options) (*Env, *Registry, error) {
+	env := opts.Env
+	if env == nil {
+		env = &Env{}
+	}
+	if strings.TrimSpace(env.ProjectRoot) == "" {
+		return nil, nil, errfmt.Errorf("project root is required")
+	}
+	if env.GetObject == nil {
+		return nil, nil, errfmt.Errorf("object getter is required")
+	}
+	reg := opts.Registry
+	if reg == nil {
+		reg = DefaultRegistry()
+	}
+	return env, reg, nil
+}
+
+func loadRunRecipe(ctx context.Context, env *Env, opts Options) (Recipe, string, error) {
+	pipelineID := strings.TrimSpace(opts.PipelineID)
+	workflowID := strings.TrimSpace(opts.WorkflowID)
+	if pipelineID == "" && workflowID == "" {
+		return Recipe{}, "", errfmt.Errorf("require --pipeline or --workflow")
+	}
+	if pipelineID == "" {
+		wf, err := env.GetObject(ctx, workflowID)
+		if err != nil {
+			return Recipe{}, "", errfmt.Newf("get workflow %s", workflowID).Wrap(err)
+		}
+		ref, err := PipelineRefFromWorkflow(wf)
+		if err != nil {
+			return Recipe{}, "", err
+		}
+		pipelineID = ref
+	}
+	obj, err := env.GetObject(ctx, pipelineID)
+	if err != nil {
+		return Recipe{}, "", errfmt.Newf("get pipeline %s", pipelineID).Wrap(err)
+	}
+	recipe, err := ParseRecipe(obj)
+	if err != nil {
+		return Recipe{}, "", err
+	}
+	return recipe, workflowID, nil
+}
+
+func executeRunStage(ctx context.Context, env *Env, reg *Registry, art *Artifact, st Stage) (bool, error) {
+	fn, lookupErr := reg.Lookup(st.Executor)
+	if lookupErr != nil {
+		art.OK = false
+		art.Stages = append(art.Stages, StageRecord{ID: st.ID, Executor: st.Executor, Status: stageStatusFail, Error: lookupErr.Error()})
+		finalizeAndLogArtifact(env, art)
+		return true, lookupErr
+	}
+	res, execErr := fn(ctx, env, st)
+	rec := StageRecord{ID: st.ID, Executor: st.Executor, Evidence: res.Evidence}
+	switch {
+	case execErr != nil:
+		return handleStageFailure(env, art, st, rec, execErr.Error(), execErr)
+	case res.Skipped:
+		return handleStageSkip(env, art, st, rec, res)
+	case !res.OK:
+		return handleStageFailure(env, art, st, rec, "pass predicate not met", errfmt.Errorf("stage %s failed", st.ID))
+	default:
+		rec.Status = stageStatusPass
+		art.Stages = append(art.Stages, rec)
+		return false, nil
+	}
+}
+
+func handleStageFailure(env *Env, art *Artifact, st Stage, rec StageRecord, recErr string, unhandledErr error) (bool, error) {
+	rec.Status = stageStatusFail
+	rec.Error = recErr
+	art.Stages = append(art.Stages, rec)
+	handled, runErr := applyOnFail(art, st, rec)
+	finalizeAndLogArtifact(env, art)
+	if !handled {
+		return true, unhandledErr
+	}
+	if runErr != nil {
+		return true, runErr
+	}
+	if art.HumanGate != "" {
+		return true, nil
+	}
+	return false, nil
+}
+
+func handleStageSkip(env *Env, art *Artifact, st Stage, rec StageRecord, res Result) (bool, error) {
+	rec.Status = stageStatusSkip
+	rec.SkipWhy = res.SkipWhy
+	if res.Human != "" {
+		rec.Status = stageStatusGate
+		art.HumanGate = st.ID
+	}
+	art.Stages = append(art.Stages, rec)
+	if rec.Status == stageStatusGate {
+		art.OK = false
+		finalizeAndLogArtifact(env, art)
+		return true, nil
+	}
+	return false, nil
+}
+
+func finalizeAndLogArtifact(env *Env, art *Artifact) {
+	art.FinishedAt = env.now().UTC().Format(time.RFC3339)
+	if err := writeArtifact(env.ProjectRoot, art); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func applyOnFail(art *Artifact, st Stage, rec StageRecord) (handled bool, err error) {

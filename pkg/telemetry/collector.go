@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -237,7 +238,9 @@ func postDiagnosticEvents(ctx context.Context, client *http.Client, targetURL st
 		return fmt.Errorf("telemetry: export request failed: %w", err)
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	if _, copyErr := io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20)); copyErr != nil {
+		logging.LogSwallowedError(copyErr)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("telemetry: export endpoint returned status %d", resp.StatusCode)
 	}

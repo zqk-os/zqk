@@ -104,17 +104,7 @@ func (h *InMemoryHook) OnSpanEnd(ctx context.Context, err error) {
 	}
 
 	concurrency.DoLocked(&h.mu, func() {
-		capLimit := h.capacity
-		if capLimit <= 0 {
-			capLimit = 1024
-			h.capacity = capLimit
-		}
-		if len(h.spans) >= capLimit {
-			copy(h.spans, h.spans[1:])
-			h.spans[len(h.spans)-1] = record
-			return
-		}
-		h.spans = append(h.spans, record)
+		h.spans = appendRingRecord(h.spans, h.resolvedCapacityLocked(), record)
 	})
 }
 
@@ -130,18 +120,24 @@ func (h *InMemoryHook) RecordMetric(ctx context.Context, name string, value floa
 		Timestamp: time.Now().UTC(),
 	}
 	concurrency.DoLocked(&h.mu, func() {
-		capLimit := h.capacity
-		if capLimit <= 0 {
-			capLimit = 1024
-			h.capacity = capLimit
-		}
-		if len(h.metrics) >= capLimit {
-			copy(h.metrics, h.metrics[1:])
-			h.metrics[len(h.metrics)-1] = record
-			return
-		}
-		h.metrics = append(h.metrics, record)
+		h.metrics = appendRingRecord(h.metrics, h.resolvedCapacityLocked(), record)
 	})
+}
+
+func (h *InMemoryHook) resolvedCapacityLocked() int {
+	if h.capacity <= 0 {
+		h.capacity = 1024
+	}
+	return h.capacity
+}
+
+func appendRingRecord[T any](buf []T, limit int, record T) []T {
+	if len(buf) >= limit {
+		copy(buf, buf[1:])
+		buf[len(buf)-1] = record
+		return buf
+	}
+	return append(buf, record)
 }
 
 // GetRecentSpans returns a snapshot of recorded spans.
