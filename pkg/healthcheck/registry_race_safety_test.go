@@ -2,6 +2,7 @@ package healthcheck
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -28,25 +29,39 @@ func TestDefaultRegistryImpl_ConcurrentBindAndRunRaceFree(t *testing.T) {
 	reg := NewRegistry(rootA)
 	reg.Register(stubOKMonitor{id: "stub-1"})
 
+	errCh := make(chan error, 80)
 	var wg sync.WaitGroup
 	wg.Add(2)
 	goroutinelabels.NewGoroutine("healthcheck_bind_worker", "rebind project root").StartSimple(func() {
 		defer wg.Done()
 		for i := 0; i < 40; i++ {
-			if i%2 == 0 {
-				_ = reg.BindProjectRoot(rootA)
-			} else {
-				_ = reg.BindProjectRoot(rootB)
+			target := rootA
+			if i%2 != 0 {
+				target = rootB
+			}
+			if err := reg.BindProjectRoot(target); err != nil {
+				errCh <- err
 			}
 		}
 	})
 	goroutinelabels.NewGoroutine("healthcheck_run_worker", "run monitor concurrently").StartSimple(func() {
 		defer wg.Done()
 		for i := 0; i < 40; i++ {
-			_, _ = reg.Run(context.Background(), "", "stub-1")
+			res, err := reg.Run(context.Background(), "", "stub-1")
+			if err != nil {
+				errCh <- err
+				continue
+			}
+			if res == nil || res.Status != statusOK {
+				errCh <- errors.New("unexpected monitor result during concurrent run")
+			}
 		}
 	})
 	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent bind/run error: %v", err)
+	}
 }
 
 func TestDefaultRegistryImpl_SetEnabledRollsBackOnSaveFailure(t *testing.T) {
