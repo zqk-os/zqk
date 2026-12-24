@@ -11,20 +11,11 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
-	"github.com/zqk-os/zqk/pkg/storage"
 )
-
-type nilQueryResultStorage struct {
-	storage.NoopObjectStorage
-}
-
-func (nilQueryResultStorage) List(context.Context, *pkgctx.SecurityContext, *pkgctx.StorageContext, storage.ListFilter) (*storage.QueryResult, error) {
-	return nil, nil
-}
 
 func TestLoadRulesFromStorage_NilQueryResult(t *testing.T) {
 	t.Parallel()
-	rules, err := loadRulesFromStorage(context.Background(), nilQueryResultStorage{}, pkgctx.NewSystemSecurityContext())
+	rules, err := loadRulesFromStorage(context.Background(), &stubObjectStorage{nilResult: true}, pkgctx.NewSystemSecurityContext())
 	if err != nil || rules != nil {
 		t.Fatalf("expected nil, nil for nil QueryResult; got %v, %v", rules, err)
 	}

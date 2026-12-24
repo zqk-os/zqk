@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/migration/parser"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -68,7 +69,7 @@ func CheckRegistration(obj *parser.ParsedObject, kind string) []Issue {
 	}
 
 	idValidator := validation.GetIDValidator()
-	_ = idValidator.LoadPatterns() //nolint:errcheck // defaults if load fails
+	logging.LogSwallowedError(idValidator.LoadPatterns())
 	valid, err := idValidator.ValidateID(obj.ID, kind)
 	if err != nil {
 		issues = append(issues, Issue{
@@ -179,8 +180,8 @@ func CheckLifecycleWithLoader(obj *parser.ParsedObject, kind string, lifecycleLo
 				Message:  fmt.Sprintf("Invalid lifecycle status '%s' for kind '%s'", status, kind),
 			}
 			if obj.ID != emptyValue {
-				suggested, _ := lifecycleLoader.GetOriginStatus(kind)
-				if suggested == emptyValue {
+				suggested, originErr := lifecycleLoader.GetOriginStatus(kind)
+				if originErr != nil || suggested == emptyValue {
 					if lc, loadErr := lifecycleLoader.LoadLifecycle(kind); loadErr == nil && len(lc.Statuses) > 0 {
 						suggested = lc.Statuses[0].Value
 					}

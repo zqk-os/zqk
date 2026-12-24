@@ -10,6 +10,9 @@ import (
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
 )
 
+// listScope aliases pkgctx.StorageContext so test stubs implement storagepkg.ObjectStorageProvider cleanly.
+type listScope = pkgctx.StorageContext
+
 type mockStorageForTelemetry struct {
 	storagepkg.ObjectStorageProvider
 	objectsByKind map[string][]map[string]any
@@ -18,7 +21,7 @@ type mockStorageForTelemetry struct {
 func (m *mockStorageForTelemetry) List(
 	_ context.Context,
 	_ *pkgctx.SecurityContext,
-	_ *pkgctx.StorageContext,
+	_ *listScope,
 	filter storagepkg.ListFilter,
 ) (*storagepkg.QueryResult, error) {
 	items := m.objectsByKind[filter.Kind]

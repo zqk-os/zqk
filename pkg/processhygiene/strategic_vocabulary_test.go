@@ -32,13 +32,15 @@ func TestStrategicKindStatusVocabulary(t *testing.T) {
 	findLifecyclePath := func(fileName string) string {
 		for _, dir := range []string{lifecyclesDir, packLifecyclesDir} {
 			var found string
-			_ = filepath.WalkDir(dir, func(p string, d fileutil.DirEntry, err error) error {
+			if err := filepath.WalkDir(dir, func(p string, d fileutil.DirEntry, err error) error {
 				if err == nil && !d.IsDir() && d.Name() == fileName {
 					found = p
 					return filepath.SkipAll
 				}
 				return nil
-			})
+			}); err != nil && !fileutil.IsNotExist(err) {
+				t.Errorf("WalkDir %s: %v", dir, err)
+			}
 			if found != "" {
 				return found
 			}

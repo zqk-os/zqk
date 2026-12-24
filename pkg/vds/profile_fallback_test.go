@@ -100,7 +100,10 @@ func TestEnsureSpineProfile_And_InitSpineProfileFile(t *testing.T) {
 	if createdNoForce {
 		t.Fatal("expected created=false with force=false")
 	}
-	modData, _ := fileutil.ReadFile(path)
+	modData, err := fileutil.ReadFile(path)
+	if err != nil {
+		t.Fatalf("failed to read modified spine profile: %v", err)
+	}
 	if string(modData) != customContent {
 		t.Fatal("file was unexpectedly overwritten with force=false")
 	}
@@ -113,7 +116,10 @@ func TestEnsureSpineProfile_And_InitSpineProfileFile(t *testing.T) {
 	if !createdForce {
 		t.Fatal("expected created=true with force=true")
 	}
-	restoredData, _ := fileutil.ReadFile(path)
+	restoredData, err := fileutil.ReadFile(path)
+	if err != nil {
+		t.Fatalf("failed to read restored spine profile: %v", err)
+	}
 	if string(restoredData) != DefaultEmbeddedSpineProfileYAML {
 		t.Fatal("file was not restored to DefaultEmbeddedSpineProfileYAML with force=true")
 	}

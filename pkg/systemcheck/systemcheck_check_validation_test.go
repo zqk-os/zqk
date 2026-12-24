@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -18,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
-	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/migration/parser"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -52,7 +50,7 @@ type mockStorageWithError struct {
 func (m *mockStorageWithError) List(
 	_ context.Context,
 	_ *pkgctx.SecurityContext,
-	_ *pkgctx.StorageContext,
+	_ *listScope,
 	filter storagepkg.ListFilter,
 ) (*storagepkg.QueryResult, error) {
 	if filter.Kind == m.failKind {
@@ -196,14 +194,20 @@ func TestExtractObjectStatus_AndWithExtractedStatus(t *testing.T) {
 	require.Len(t, callbackIssues, 1)
 }
 
-func TestCheckLifecycle_MockValidatorRules(t *testing.T) {
+func overrideGlobalValidator(t *testing.T, v validation.Validator) *validation.ValidatorRegistry {
+	t.Helper()
 	reg := validation.GetGlobalRegistry()
 	origValidator := reg.Get("go")
 	t.Cleanup(func() {
 		reg.Register("go", origValidator)
 		reg.Register("default", origValidator)
 	})
+	reg.Register("go", v)
+	reg.Register("default", v)
+	return reg
+}
 
+func TestCheckLifecycle_MockValidatorRules(t *testing.T) {
 	mockVal := &mockLifecycleValidator{
 		result: &validation.ValidationResult{
 			Errors: []validation.ValidationError{
@@ -220,8 +224,7 @@ func TestCheckLifecycle_MockValidatorRules(t *testing.T) {
 			},
 		},
 	}
-	reg.Register("go", mockVal)
-	reg.Register("default", mockVal)
+	overrideGlobalValidator(t, mockVal)
 
 	obj := &parser.ParsedObject{
 		ID:   "POL-DEFAULT-500",
@@ -239,18 +242,10 @@ func TestCheckLifecycle_MockValidatorRules(t *testing.T) {
 }
 
 func TestCheckLifecycle_ValidatorErrorsAndNil(t *testing.T) {
-	reg := validation.GetGlobalRegistry()
-	origValidator := reg.Get("go")
-	t.Cleanup(func() {
-		reg.Register("go", origValidator)
-		reg.Register("default", origValidator)
-	})
-
 	mockValErr := &mockLifecycleValidator{
 		err: fmt.Errorf("unexpected validation engine error"),
 	}
-	reg.Register("go", mockValErr)
-	reg.Register("default", mockValErr)
+	reg := overrideGlobalValidator(t, mockValErr)
 
 	obj := &parser.ParsedObject{
 		ID:   "POL-DEFAULT-501",
@@ -454,10 +449,7 @@ func TestDetermineValidationPriority_CachedIssuesTiers(t *testing.T) {
 }
 
 func TestViolationResolver_AllCategoriesAndSuggestions(t *testing.T) {
-	root := setupTestSpecDir(t)
-	loader := objects.NewSpecLoader(filepath.Join(root, paths.ProcessInternalObjectSpecsDir))
-	logger := logging.NewLogger(io.Discard, logging.InfoLevel, logging.NewTextFormatter(pkgctx.NewSystemContext()))
-	resolver := NewViolationResolver(root, loader, logger)
+	_, resolver := newTestViolationResolver(t)
 
 	result := &CheckResult{
 		ObjectID:   "SMP-1",
@@ -490,10 +482,7 @@ func TestViolationResolver_AllCategoriesAndSuggestions(t *testing.T) {
 }
 
 func TestViolationResolver_FilterResolvableViolations_Variations(t *testing.T) {
-	root := setupTestSpecDir(t)
-	loader := objects.NewSpecLoader(filepath.Join(root, paths.ProcessInternalObjectSpecsDir))
-	logger := logging.NewLogger(io.Discard, logging.InfoLevel, logging.NewTextFormatter(pkgctx.NewSystemContext()))
-	resolver := NewViolationResolver(root, loader, logger)
+	_, resolver := newTestViolationResolver(t)
 
 	snapshot := &CheckSnapshot{
 		Metadata: CheckSnapshotMetadata{
@@ -590,10 +579,7 @@ func TestCollectTPMFeedbackTelemetry_ZeroAnomalies(t *testing.T) {
 }
 
 func TestSystemCheck_ConcurrentValidationAndResolution(t *testing.T) {
-	root := setupTestSpecDir(t)
-	loader := objects.NewSpecLoader(filepath.Join(root, paths.ProcessInternalObjectSpecsDir))
-	logger := logging.NewLogger(io.Discard, logging.InfoLevel, logging.NewTextFormatter(pkgctx.NewSystemContext()))
-	resolver := NewViolationResolver(root, loader, logger)
+	_, resolver := newTestViolationResolver(t)
 
 	var wg sync.WaitGroup
 	concurrencyCount := 10

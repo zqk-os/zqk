@@ -25,7 +25,7 @@ func loadRulesFromStorage(
 	provider storage.ObjectStorageProvider,
 	secCtx *pkgctx.SecurityContext,
 ) ([]Rule, error) {
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	qr, err := provider.List(ctx, secCtx, storageCtx, storage.ListFilter{
 		Kind:  kindProcessHygieneRule,
 		Limit: 0,
