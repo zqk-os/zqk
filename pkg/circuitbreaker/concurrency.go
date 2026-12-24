@@ -71,46 +71,55 @@ func NewConcurrencyLimiter(logger logging.Logger, maxWait time.Duration) Concurr
 	return limiter
 }
 
+func (l *MapConcurrencyLimiter) withLockLogged(operation string, fn func()) {
+	err := concurrency.RunInLockWithLogger(
+		&l.mu,
+		operation,
+		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	)
+	logging.LogSwallowedError(err)
+}
+
 // MergeLimits upserts per-package caps. Value <= 0 removes the limit when the semaphore is empty.
 // If capacity changes and the semaphore has no in-flight tokens, the channel is recreated.
 func (l *MapConcurrencyLimiter) MergeLimits(next map[string]int) {
 	if l == nil || len(next) == 0 {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&l.mu, "SchedulerPackageLimiterGetSem", logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			for path, v := range next {
-				pp := strings.TrimPrefix(strings.TrimSpace(path), "./")
-				if pp == "" {
-					continue
-				}
-				if v <= 0 {
-					delete(l.limits, pp)
-					if sem, ok := l.sems[pp]; ok {
-						sem.limit = defaultMaxConcurrentPerPackage
-						sem.wakeWaiters()
-					}
-					continue
-				}
-				if v > 32 {
-					v = 32
-				}
-				prev, had := l.limits[pp]
-				l.limits[pp] = v
-				if !had {
-					// wait for getOrCreateSem
-				} else if prev == v {
-					continue
-				}
+	l.withLockLogged("SchedulerPackageLimiterGetSem", func() {
+		for path, v := range next {
+			pp := strings.TrimPrefix(strings.TrimSpace(path), "./")
+			if pp == "" {
+				continue
+			}
+			if v <= 0 {
+				delete(l.limits, pp)
 				if sem, ok := l.sems[pp]; ok {
-					sem.limit = v
+					sem.limit = defaultMaxConcurrentPerPackage
 					sem.wakeWaiters()
 				}
+				continue
 			}
-			return nil
-		},
-	)
+			if v > 32 {
+				v = 32
+			}
+			prev, had := l.limits[pp]
+			l.limits[pp] = v
+			if !had {
+				// wait for getOrCreateSem
+			} else if prev == v {
+				continue
+			}
+			if sem, ok := l.sems[pp]; ok {
+				sem.limit = v
+				sem.wakeWaiters()
+			}
+		}
+	})
 }
 
 // getOrCreateSem returns the semaphore state for the package path, creating it if needed.
@@ -174,29 +183,25 @@ func (l *MapConcurrencyLimiter) Acquire(ctx context.Context, packagePath string)
 	case <-waitCh:
 		return nil
 	case <-acquireCtx.Done():
-		_ = concurrency.RunInLockWithLogger(
-			&l.mu, "SchedulerPackageLimiterCancel", logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				sem := l.sems[packagePath]
-				if sem == nil {
-					return nil
-				}
-				for i, w := range sem.waiters {
-					if w == waitCh {
-						copy(sem.waiters[i:], sem.waiters[i+1:])
-						sem.waiters[len(sem.waiters)-1] = nil
-						sem.waiters = sem.waiters[:len(sem.waiters)-1]
-						if len(sem.waiters) == 0 {
-							sem.waiters = nil
-						}
-						return nil
+		l.withLockLogged("SchedulerPackageLimiterCancel", func() {
+			sem := l.sems[packagePath]
+			if sem == nil {
+				return
+			}
+			for i, w := range sem.waiters {
+				if w == waitCh {
+					copy(sem.waiters[i:], sem.waiters[i+1:])
+					sem.waiters[len(sem.waiters)-1] = nil
+					sem.waiters = sem.waiters[:len(sem.waiters)-1]
+					if len(sem.waiters) == 0 {
+						sem.waiters = nil
 					}
+					return
 				}
-				// If not in waiters, it was already granted. We must release it.
-				sem.releaseAndWake()
-				return nil
-			},
-		)
+			}
+			// If not in waiters, it was already granted. We must release it.
+			sem.releaseAndWake()
+		})
 		return errfmt.Errorf("timed out waiting for package concurrency slot for %q (max wait %v): %w", packagePath, l.maxWait, acquireCtx.Err())
 	}
 }
@@ -213,13 +218,9 @@ func (l *MapConcurrencyLimiter) Release(packagePath string) {
 	if l == nil || packagePath == "" {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&l.mu, "SchedulerPackageLimiterReleaseRead", logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			l.releaseSemLocked(packagePath)
-			return nil
-		},
-	)
+	l.withLockLogged("SchedulerPackageLimiterReleaseRead", func() {
+		l.releaseSemLocked(packagePath)
+	})
 }
 
 // ExtractPackagePathFromRunWrapperCommand returns the Go package path from a run_wrapper job's
@@ -256,20 +257,16 @@ func (l *MapConcurrencyLimiter) Snapshot(packagePath string) (limit int, inUse i
 	if l == nil || packagePath == "" {
 		return 0, 0
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&l.mu, "SchedulerPackageLimiterSnapshot", logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if sem, ok := l.sems[packagePath]; ok && sem != nil {
-				inUse = sem.inUse
-				limit = sem.limit
-				return nil
-			}
-			if n, ok := l.limits[packagePath]; ok && n > 0 {
-				limit = n
-			}
-			return nil
-		},
-	)
+	l.withLockLogged("SchedulerPackageLimiterSnapshot", func() {
+		if sem, ok := l.sems[packagePath]; ok && sem != nil {
+			inUse = sem.inUse
+			limit = sem.limit
+			return
+		}
+		if n, ok := l.limits[packagePath]; ok && n > 0 {
+			limit = n
+		}
+	})
 	return limit, inUse
 }
 
@@ -279,13 +276,9 @@ func (l *MapConcurrencyLimiter) ShouldLimit(packagePath string) bool {
 		return false
 	}
 	var result bool
-	_ = concurrency.RunInLockWithLogger(
-		&l.mu, "SchedulerPackageLimiterShouldLimit", logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			n, ok := l.limits[packagePath]
-			result = ok && n > 0
-			return nil
-		},
-	)
+	l.withLockLogged("SchedulerPackageLimiterShouldLimit", func() {
+		n, ok := l.limits[packagePath]
+		result = ok && n > 0
+	})
 	return result
 }

@@ -31,7 +31,9 @@ func TestTPMRateLimiter_Cancel(t *testing.T) {
 	rl := NewTPMRateLimiter(600)
 
 	ctx := context.Background()
-	_ = rl.Wait(ctx, 600) // Empty the bucket
+	if err := rl.Wait(ctx, 600); err != nil {
+		t.Fatalf("failed to drain bucket: %v", err)
+	}
 
 	cancelCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancel()
