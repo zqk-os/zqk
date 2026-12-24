@@ -5,6 +5,8 @@ import (
 	"go/token"
 	"strconv"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // CheckPathsAndPerms scans Go source files for hardcoded paths and magic permission numbers.
@@ -95,7 +97,11 @@ func inspectCallExprPerms(call *ast.CallExpr, rel string, fset *token.FileSet) *
 }
 
 func inspectStringLiteralPath(lit *ast.BasicLit, rel string, fset *token.FileSet, forbiddenList []string) *Finding {
-	val, _ := strconv.Unquote(lit.Value)
+	val, err := strconv.Unquote(lit.Value)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil
+	}
 	for _, fp := range forbiddenList {
 		prefix := strings.TrimSuffix(fp, "/") + "/"
 		if val == fp || strings.HasPrefix(val, prefix) {

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/eval"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -338,7 +339,7 @@ func detectEvalReportKind(raw map[string]any) string {
 	if _, hasAllPass := raw["all_parity_pass"]; hasAllPass {
 		return "parity_report"
 	}
-	if kind, ok := raw["kind"].(string); ok && kind == evalParityRecordKind {
+	if objects.GetString(raw, "kind") == evalParityRecordKind {
 		return "parity_gate_record"
 	}
 	if _, hasObjID := raw["object_id"]; hasObjID {
