@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
@@ -208,6 +209,7 @@ func TestAdapter_LoopbackInitializeSendsExplicitDaemonToken(t *testing.T) {
 func startLoopbackAuthServer(t *testing.T, token string) (string, *mcp.Server) {
 	t.Helper()
 	s := mcp.NewServer()
+	s.SetCliInitializationContext(&pkgctx.CliInitializationContext{ProjectRoot: t.TempDir()})
 	s.SetLoopbackToken(token)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

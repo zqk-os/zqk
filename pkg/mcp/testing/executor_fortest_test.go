@@ -3,13 +3,11 @@ package testing
 import (
 	"context"
 	"testing"
-
-	"github.com/zqk-os/zqk/pkg/mcp"
 )
 
 func TestExecutorForTest_Coverage(t *testing.T) {
 	t.Parallel()
-	server := mcp.NewServer()
+	server := newIsolatedTestServer(t)
 	executor := NewScenarioExecutor(server)
 
 	// Test SetContextForTest

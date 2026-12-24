@@ -25,7 +25,7 @@ func TestInteractiveCreationAllKinds(t *testing.T) {
 	testRoot := proj.Root
 
 	// Create MCP server
-	server := mcp.NewServer()
+	server := newIsolatedTestServerWithRoot(t, testRoot)
 
 	// Setup security context (admin for full access)
 	secCtx := &pkgctx.SecurityContext{
@@ -113,7 +113,7 @@ func TestInteractiveCreationFromFile(t *testing.T) {
 	testRoot := proj.Root
 
 	// Create MCP server
-	server := mcp.NewServer()
+	server := newIsolatedTestServerWithRoot(t, testRoot)
 
 	// Setup security context
 	secCtx := &pkgctx.SecurityContext{

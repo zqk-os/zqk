@@ -10,7 +10,7 @@ import (
 // TestExecutor_RegexMatching tests regex pattern matching in validation
 func TestExecutor_RegexMatching(t *testing.T) {
 	t.Parallel()
-	server := mcp.NewServer()
+	server := newIsolatedTestServer(t)
 	executor := NewScenarioExecutor(server)
 
 	step := &TestStep{
@@ -42,7 +42,7 @@ func TestExecutor_RegexMatching(t *testing.T) {
 // TestExecutor_RegexMatching_Fail tests regex pattern matching failures
 func TestExecutor_RegexMatching_Fail(t *testing.T) {
 	t.Parallel()
-	server := mcp.NewServer()
+	server := newIsolatedTestServer(t)
 	executor := NewScenarioExecutor(server)
 
 	step := &TestStep{
@@ -71,7 +71,7 @@ func TestExecutor_RegexMatching_Fail(t *testing.T) {
 // TestExecutor_ErrorValidation tests error detail validation
 func TestExecutor_ErrorValidation(t *testing.T) {
 	t.Parallel()
-	server := mcp.NewServer()
+	server := newIsolatedTestServer(t)
 	executor := NewScenarioExecutor(server)
 
 	step := &TestStep{
@@ -103,7 +103,7 @@ func TestExecutor_ErrorValidation(t *testing.T) {
 // TestExecutor_ErrorValidation_Code tests error code validation
 func TestExecutor_ErrorValidation_Code(t *testing.T) {
 	t.Parallel()
-	server := mcp.NewServer()
+	server := newIsolatedTestServer(t)
 	executor := NewScenarioExecutor(server)
 
 	code := -32602 // InvalidParams
@@ -138,7 +138,7 @@ func TestExecutor_ErrorValidation_Code(t *testing.T) {
 // TestExecutor_DeepEquality tests deep equality comparison
 func TestExecutor_DeepEquality(t *testing.T) {
 	t.Parallel()
-	server := mcp.NewServer()
+	server := newIsolatedTestServer(t)
 	executor := NewScenarioExecutor(server)
 
 	step := &TestStep{
@@ -171,7 +171,7 @@ func TestExecutor_DeepEquality(t *testing.T) {
 // TestExecutor_DeepEquality_Fail tests deep equality comparison failures
 func TestExecutor_DeepEquality_Fail(t *testing.T) {
 	t.Parallel()
-	server := mcp.NewServer()
+	server := newIsolatedTestServer(t)
 	executor := NewScenarioExecutor(server)
 
 	step := &TestStep{
