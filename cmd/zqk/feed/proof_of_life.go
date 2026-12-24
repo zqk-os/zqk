@@ -32,6 +32,10 @@ func runFeedProofOfLife(cmd *cobra.Command, _ []string) error {
 			return err
 		}
 
+		if err := validateAndAuthorizeCallerSeat(proc, p.agentID); err != nil {
+			return err
+		}
+
 		persona, err := resolveAndValidatePersona(proc, p.personaRef, "proof-of-life")
 		if err != nil {
 			return err

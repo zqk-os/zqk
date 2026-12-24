@@ -116,6 +116,11 @@ func parseBridgeChannelPost(w http.ResponseWriter, r *http.Request, spec bridgeP
 }
 
 func (s *Server) handleBridgeIngress(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.BridgeSecurity == nil && !isHTTPAuthVerified(r) {
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
 	channel, body, ok := parseBridgeChannelPost(w, r, bridgeIngressPostSpec)
 	if !ok {
 		return

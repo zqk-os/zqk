@@ -259,6 +259,8 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	}
 }
 
+type httpAuthVerifiedKey struct{}
+
 func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := s.validateCSRFAndHeaders(r); err != nil {
@@ -270,18 +272,39 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		tok := strings.TrimSpace(s.cfg.Token)
-		if tok != "" {
-			got := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer"))
-			if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(tok)) != 1 {
-				writeErr(w, http.StatusUnauthorized, "unauthorized")
-				return
-			}
-		} else {
+		if tok == "" {
 			writeErr(w, http.StatusUnauthorized, "unauthorized: bearer token required")
 			return
 		}
-		next(w, r)
+		got, ok := parseBearerToken(r.Header.Get("Authorization"))
+		if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(tok)) != 1 {
+			writeErr(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		ctx := context.WithValue(r.Context(), httpAuthVerifiedKey{}, true)
+		next(w, r.WithContext(ctx))
 	}
+}
+
+func parseBearerToken(header string) (string, bool) {
+	trimmed := strings.TrimSpace(header)
+	scheme, token, hasSep := strings.Cut(trimmed, " ")
+	if !hasSep || !strings.EqualFold(scheme, "Bearer") {
+		return "", false
+	}
+	token = strings.TrimSpace(token)
+	if token == "" || strings.ContainsAny(token, " \t\r\n") {
+		return "", false
+	}
+	return token, true
+}
+
+func isHTTPAuthVerified(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	verified, _ := r.Context().Value(httpAuthVerifiedKey{}).(bool)
+	return verified
 }
 
 func (s *Server) validateCSRFAndHeaders(r *http.Request) error {
@@ -608,6 +631,10 @@ func (s *Server) handlePending(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := validateSafeField("agent_id", agentID); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := agentfeed.ValidateCallerAgentID(agentID); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}

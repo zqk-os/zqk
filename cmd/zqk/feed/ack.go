@@ -38,7 +38,7 @@ func runFeedAck(cmd *cobra.Command, args []string) error {
 		if personaRef == "" {
 			return errfmt.Errorf("--persona-ref is required")
 		}
-		if err := agentfeed.ValidateCallerAgentID(agentID); err != nil {
+		if err := validateAndAuthorizeCallerSeat(proc, agentID); err != nil {
 			return err
 		}
 		if err := agentfeed.ValidateFeedEventID(inReplyTo); err != nil {

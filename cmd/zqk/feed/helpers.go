@@ -9,6 +9,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -29,10 +30,63 @@ func requireProjectRoot(proc *cli.Processor) (string, error) {
 	return root, nil
 }
 
-// withFeedRoot wraps cli.WithProcessor and extracts the verified project root and a fresh FlagBag.
+// requireAuthenticatedFeedProcessor verifies that proc carries a non-guest authenticated SecurityContext.
+func requireAuthenticatedFeedProcessor(proc *cli.Processor) (*pkgctx.SecurityContext, error) {
+	if proc == nil {
+		return nil, agentfeed.ErrFeedUnauthenticated
+	}
+	sec := proc.SecurityContext()
+	if sec == nil {
+		return nil, agentfeed.ErrFeedUnauthenticated
+	}
+	if err := agentfeed.ValidateAuthenticatedFeedCaller(sec.AccountID, sec.Roles); err != nil {
+		return nil, err
+	}
+	return sec, nil
+}
+
+// authorizeFeedSeatForProcessor enforces fail-closed authentication and seat ownership.
+func authorizeFeedSeatForProcessor(proc *cli.Processor, targetAgentID string) error {
+	sec, err := requireAuthenticatedFeedProcessor(proc)
+	if err != nil {
+		return err
+	}
+	return agentfeed.AuthorizeFeedSeat(sec.AccountID, sec.Roles, sec.Permissions, targetAgentID)
+}
+
+// validateAndAuthorizeCallerSeat validates agentID syntax/reserved identities and enforces seat ownership.
+func validateAndAuthorizeCallerSeat(proc *cli.Processor, agentID string) error {
+	if err := agentfeed.ValidateCallerAgentID(agentID); err != nil {
+		return err
+	}
+	return authorizeFeedSeatForProcessor(proc, agentID)
+}
+
+// requireAuthorizedAgentID requires a non-empty --agent-id and enforces seat ownership.
+func requireAuthorizedAgentID(proc *cli.Processor, agentID string) error {
+	if strings.TrimSpace(agentID) == "" {
+		return errfmt.Errorf("--agent-id is required")
+	}
+	return authorizeFeedSeatForProcessor(proc, agentID)
+}
+
+// authorizeFeedTailForProcessor enforces fail-closed authentication and seat-scoped tail filtering.
+func authorizeFeedTailForProcessor(proc *cli.Processor, agentID, toAgentID string) error {
+	sec, err := requireAuthenticatedFeedProcessor(proc)
+	if err != nil {
+		return err
+	}
+	return agentfeed.AuthorizeFeedTail(sec.AccountID, sec.Roles, sec.Permissions, agentID, toAgentID)
+}
+
+// withFeedRoot wraps cli.WithProcessor, enforces a verified authenticated identity,
+// and extracts the verified project root and a fresh FlagBag.
 func withFeedRoot(fn func(cmd *cobra.Command, proc *cli.Processor, root string, flags *clipkg.FlagBag) error) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		return cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
+			if _, err := requireAuthenticatedFeedProcessor(proc); err != nil {
+				return err
+			}
 			root, err := requireProjectRoot(proc)
 			if err != nil {
 				return err

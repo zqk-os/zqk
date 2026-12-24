@@ -31,14 +31,10 @@ func HandleChatInject(ctx context.Context, server *Server, args map[string]any, 
 		projectRoot = cwd
 	}
 
-	// Resolve agent identity. Prefer explicit agent_id from the caller (the
-	// IDE agent knows its own name), fall back to the MCP session's AccountID.
-	agentID, _ := args[objects.FieldKeyAgentID].(string)
-	if agentID == "" && server != nil {
-		agentID = server.GetCallerAccountID()
-	}
-	if agentID == "" {
-		agentID = "unknown"
+	// Fail-closed: require a verified authenticated identity authorized for the target seat.
+	agentID, _, err := requireAuthenticatedFeedCallerFromArgs(ctx, server, args)
+	if err != nil {
+		return nil, err
 	}
 
 	// Session ID from the MCP session object (e.g. MCP-001).

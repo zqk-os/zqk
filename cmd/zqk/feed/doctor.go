@@ -28,6 +28,9 @@ var communityDefaultSeatingIDs = []string{
 
 func runFeedDoctor(cmd *cobra.Command, _ []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
+		if _, err := requireAuthenticatedFeedProcessor(proc); err != nil {
+			return err
+		}
 		refresh, err := cmd.Flags().GetBool("refresh-seats")
 		if err != nil {
 			return err
