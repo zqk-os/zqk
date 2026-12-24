@@ -87,18 +87,13 @@ func TestPrototypeRejection_EmptyAndWhitespace(t *testing.T) {
 	}
 }
 
-func TestPrototypeRejection_CaseInsensitiveACC(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		ref       string
-		expectErr bool
-	}{
-		{"acc-1785920548450214016-x-proto-y", true},     // lowercase acc, proto suffix
-		{"ACC-1785920548450214016-z-test-user", true},   // uppercase ACC, test suffix
-		{"Acc-1785920548450214016-x-Prototype-y", true}, // mixed case, Prototype suffix
-		{"acc-1785920548450214015-deadbeef1234", false}, // lowercase acc, valid hex
-		{"Acc-999", false}, // mixed case, valid standard
-	}
+type ownerRefProductionCase struct {
+	ref       string
+	expectErr bool
+}
+
+func assertOwnerRefProductionCases(t *testing.T, tests []ownerRefProductionCase) {
+	t.Helper()
 	for _, tt := range tests {
 		t.Run(tt.ref, func(t *testing.T) {
 			err := ValidateOwnerRefProduction(tt.ref)
@@ -110,24 +105,23 @@ func TestPrototypeRejection_CaseInsensitiveACC(t *testing.T) {
 	}
 }
 
+func TestPrototypeRejection_CaseInsensitiveACC(t *testing.T) {
+	t.Parallel()
+	assertOwnerRefProductionCases(t, []ownerRefProductionCase{
+		{"acc-1785920548450214016-x-proto-y", true},     // lowercase acc, proto suffix
+		{"ACC-1785920548450214016-z-test-user", true},   // uppercase ACC, test suffix
+		{"Acc-1785920548450214016-x-Prototype-y", true}, // mixed case, Prototype suffix
+		{"acc-1785920548450214015-deadbeef1234", false}, // lowercase acc, valid hex
+		{"Acc-999", false}, // mixed case, valid standard
+	})
+}
+
 func TestPrototypeRejection_BoundaryCases(t *testing.T) {
 	t.Parallel()
-	tests := []struct {
-		ref       string
-		expectErr bool
-	}{
+	assertOwnerRefProductionCases(t, []ownerRefProductionCase{
 		{"ACC-1234-", false},                // trailing dash, no meaningful suffix
 		{"ACC-5", false},                    // too short for meaningful detection
 		{"1785920548450214015-proto", true}, // non-ACC prefix => not proto detected by IsPrototypeAccount
 		{"acc-abcd-proto-env", true},        // lowercase with proto
-	}
-	for _, tt := range tests {
-		t.Run(tt.ref, func(t *testing.T) {
-			err := ValidateOwnerRefProduction(tt.ref)
-			hasErr := err != nil
-			if hasErr != tt.expectErr {
-				t.Errorf("ValidateOwnerRefProduction(%q) error = %v; want error=%v", tt.ref, err, tt.expectErr)
-			}
-		})
-	}
+	})
 }
