@@ -29,11 +29,16 @@ func appendStreamEventsJSONL(t *testing.T, projectRoot string, events ...StreamE
 	}
 	f, err := fileutil.OpenFile(eventsPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, paths.FilePerm600)
 	require.NoError(t, err)
-	defer func() {
-		_ = f.Close()
-	}()
 	_, err = f.WriteString(b.String())
 	require.NoError(t, err)
+	require.NoError(t, f.Close())
+}
+
+func mustInterpretStream(t *testing.T, root string) *StreamInterpretResult {
+	t.Helper()
+	res, err := InterpretStream(context.Background(), root, StreamInterpreterOptions{})
+	require.NoError(t, err)
+	return res
 }
 
 type spyDetector struct {
@@ -402,4 +407,251 @@ func TestStreamTee_To_StreamInterpreter_EndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 4, res.EventsScanned)
 	assert.Len(t, res.ActiveRecommendations, 2)
+}
+
+type issue3259MatrixCase struct {
+	name          string
+	event         StreamEventRecord
+	wantError     string
+	wantCmdFailed bool
+}
+
+func issue3259StaticMatrixCases() []issue3259MatrixCase {
+	return []issue3259MatrixCase{
+		{
+			name:          "continuation continue with reason",
+			event:         StreamEventRecord{StreamEventCommon: StreamEventCommon{Hook: StreamHookContinuation, Decision: "continue", Reason: "x"}},
+			wantError:     "",
+			wantCmdFailed: false,
+		},
+		{
+			name:          "continuation block with reason",
+			event:         StreamEventRecord{StreamEventCommon: StreamEventCommon{Hook: StreamHookContinuation, Decision: "block", Reason: "Active plan in progress"}},
+			wantError:     "",
+			wantCmdFailed: false,
+		},
+		{
+			name:          "session_start block with reason",
+			event:         StreamEventRecord{StreamEventCommon: StreamEventCommon{Hook: StreamHookSessionStart, Decision: "block", Reason: "onboarding required"}},
+			wantError:     "",
+			wantCmdFailed: false,
+		},
+		{
+			name:          "pre_edit deny with reason",
+			event:         StreamEventRecord{StreamEventCommon: StreamEventCommon{Hook: StreamHookPreEdit, Decision: "deny", Reason: "protected yaml"}},
+			wantError:     "",
+			wantCmdFailed: false,
+		},
+		{
+			name:          "session_end deny with reason",
+			event:         StreamEventRecord{StreamEventCommon: StreamEventCommon{Hook: "session_end", Decision: "deny", Reason: "cleanup deferred"}},
+			wantError:     "",
+			wantCmdFailed: false,
+		},
+		{
+			name:          "stop block with reason",
+			event:         StreamEventRecord{StreamEventCommon: StreamEventCommon{Hook: "stop", Decision: "block", Reason: "CAP loop active"}},
+			wantError:     "",
+			wantCmdFailed: false,
+		},
+		{
+			name:          "pre_subagent deny with reason",
+			event:         StreamEventRecord{StreamEventCommon: StreamEventCommon{Hook: "pre_subagent", Decision: "deny", Reason: "missing context hash"}},
+			wantError:     "",
+			wantCmdFailed: false,
+		},
+		{
+			name:          "pre_compact block with reason",
+			event:         StreamEventRecord{StreamEventCommon: StreamEventCommon{Hook: "pre_compact", Decision: "block", Reason: "compact skipped"}},
+			wantError:     "",
+			wantCmdFailed: false,
+		},
+		{
+			name:          "context_refresh deny with reason",
+			event:         StreamEventRecord{StreamEventCommon: StreamEventCommon{Hook: "context_refresh", Decision: "deny", Reason: "fresh cache"}},
+			wantError:     "",
+			wantCmdFailed: false,
+		},
+		{
+			name:          "pre_command policy deny with reason and zero exit code",
+			event:         StreamEventRecord{StreamEventCommon: StreamEventCommon{Hook: StreamHookPreCommand, CommandLine: "rm -rf /", Decision: "deny", Reason: "destructive command blocked"}},
+			wantError:     "",
+			wantCmdFailed: false,
+		},
+		{
+			name:          "pre_command policy deny without reason",
+			event:         StreamEventRecord{StreamEventCommon: StreamEventCommon{Hook: StreamHookPreCommand, CommandLine: "git push --force", Decision: "deny"}},
+			wantError:     "",
+			wantCmdFailed: false,
+		},
+		{
+			name:          "bare policy decision without command execution failure",
+			event:         StreamEventRecord{Command: "zqk object list", StreamEventCommon: StreamEventCommon{Decision: "deny", Reason: "policy blocked"}},
+			wantError:     "policy blocked",
+			wantCmdFailed: false,
+		},
+		{
+			name:          "post_command real failure with non-zero exit code",
+			event:         StreamEventRecord{Command: "go test ./...", ExitCode: 1, Status: "error", Error: "exit status 1", StreamEventCommon: StreamEventCommon{Hook: "post_command"}},
+			wantError:     "exit status 1",
+			wantCmdFailed: true,
+		},
+		{
+			name:          "post hook real failure with failed status",
+			event:         StreamEventRecord{Command: "zqk system check", Status: "failed", StreamEventCommon: StreamEventCommon{Hook: "post"}},
+			wantError:     "",
+			wantCmdFailed: true,
+		},
+		{
+			name:          "post_command explicit command execution error",
+			event:         StreamEventRecord{Command: "go build ./...", Error: "compile error", StreamEventCommon: StreamEventCommon{Hook: "post_command"}},
+			wantError:     "compile error",
+			wantCmdFailed: true,
+		},
+	}
+}
+
+type issue3259ReplayCase struct {
+	name   string
+	events []StreamEventRecord
+}
+
+func issue3259NegativeReplayCases() []issue3259ReplayCase {
+	capReason := "Active CAP loop (PRI-126): do not stop; continue executing remaining BLIs before lifecycle timeout"
+	return []issue3259ReplayCase{
+		{
+			name: "three continuation continue events with reason x",
+			events: []StreamEventRecord{
+				{Seq: 1, StreamEventCommon: StreamEventCommon{Hook: StreamHookContinuation, Decision: "continue", Reason: "x"}},
+				{Seq: 2, StreamEventCommon: StreamEventCommon{Hook: StreamHookContinuation, Decision: "continue", Reason: "x"}},
+				{Seq: 3, StreamEventCommon: StreamEventCommon{Hook: StreamHookContinuation, Decision: "continue", Reason: "x"}},
+			},
+		},
+		{
+			name: "three continuation continue events with real CAP stop-hook reason",
+			events: []StreamEventRecord{
+				{Seq: 1, StreamEventCommon: StreamEventCommon{Hook: StreamHookContinuation, Decision: "continue", Reason: capReason}},
+				{Seq: 2, StreamEventCommon: StreamEventCommon{Hook: StreamHookContinuation, Decision: "continue", Reason: capReason}},
+				{Seq: 3, StreamEventCommon: StreamEventCommon{Hook: StreamHookContinuation, Decision: "continue", Reason: capReason}},
+			},
+		},
+		{
+			name: "alternating continuation continue and allow",
+			events: []StreamEventRecord{
+				{Seq: 1, StreamEventCommon: StreamEventCommon{Hook: StreamHookContinuation, Decision: "continue", Reason: "keep going"}},
+				{Seq: 2, StreamEventCommon: StreamEventCommon{Hook: StreamHookContinuation, Decision: "allow"}},
+				{Seq: 3, StreamEventCommon: StreamEventCommon{Hook: StreamHookContinuation, Decision: "continue", Reason: "keep going"}},
+				{Seq: 4, StreamEventCommon: StreamEventCommon{Hook: StreamHookContinuation, Decision: "allow"}},
+				{Seq: 5, StreamEventCommon: StreamEventCommon{Hook: StreamHookContinuation, Decision: "continue", Reason: "keep going"}},
+				{Seq: 6, StreamEventCommon: StreamEventCommon{Hook: StreamHookContinuation, Decision: "allow"}},
+			},
+		},
+		{
+			name: "three session_start block events with reason",
+			events: []StreamEventRecord{
+				{Seq: 1, StreamEventCommon: StreamEventCommon{Hook: StreamHookSessionStart, Decision: "block", Reason: "missing onboarding"}},
+				{Seq: 2, StreamEventCommon: StreamEventCommon{Hook: StreamHookSessionStart, Decision: "block", Reason: "missing onboarding"}},
+				{Seq: 3, StreamEventCommon: StreamEventCommon{Hook: StreamHookSessionStart, Decision: "block", Reason: "missing onboarding"}},
+			},
+		},
+		{
+			name: "three pre_command deny events with reason and exit_code 0",
+			events: []StreamEventRecord{
+				{Seq: 1, ExitCode: 0, StreamEventCommon: StreamEventCommon{Hook: StreamHookPreCommand, CommandLine: "git push --force", Decision: "deny", Reason: "force push prohibited"}},
+				{Seq: 2, ExitCode: 0, StreamEventCommon: StreamEventCommon{Hook: StreamHookPreCommand, CommandLine: "git push --force", Decision: "deny", Reason: "force push prohibited"}},
+				{Seq: 3, ExitCode: 0, StreamEventCommon: StreamEventCommon{Hook: StreamHookPreCommand, CommandLine: "git push --force", Decision: "deny", Reason: "force push prohibited"}},
+			},
+		},
+		{
+			name: "three pre_command deny events without reason and exit_code 0",
+			events: []StreamEventRecord{
+				{Seq: 1, ExitCode: 0, StreamEventCommon: StreamEventCommon{Hook: StreamHookPreCommand, CommandLine: "rm -rf /tmp/x", Decision: "deny"}},
+				{Seq: 2, ExitCode: 0, StreamEventCommon: StreamEventCommon{Hook: StreamHookPreCommand, CommandLine: "rm -rf /tmp/x", Decision: "deny"}},
+				{Seq: 3, ExitCode: 0, StreamEventCommon: StreamEventCommon{Hook: StreamHookPreCommand, CommandLine: "rm -rf /tmp/x", Decision: "deny"}},
+			},
+		},
+		{
+			name: "other lifecycle hooks denied or blocked",
+			events: []StreamEventRecord{
+				{Seq: 1, StreamEventCommon: StreamEventCommon{Hook: StreamHookPreEdit, Decision: "deny", Reason: "CAS YAML immutable"}},
+				{Seq: 2, StreamEventCommon: StreamEventCommon{Hook: "stop", Decision: "block", Reason: "work pending"}},
+				{Seq: 3, StreamEventCommon: StreamEventCommon{Hook: "session_end", Decision: "deny", Reason: "flush pending"}},
+				{Seq: 4, StreamEventCommon: StreamEventCommon{Hook: "pre_subagent", Decision: "deny", Reason: "context required"}},
+				{Seq: 5, StreamEventCommon: StreamEventCommon{Hook: "pre_compact", Decision: "block", Reason: "defer compact"}},
+				{Seq: 6, StreamEventCommon: StreamEventCommon{Hook: "context_refresh", Decision: "deny", Reason: "unchanged"}},
+			},
+		},
+	}
+}
+
+func TestStreamInterpreter_Issue3259(t *testing.T) {
+	t.Parallel()
+
+	t.Run("static floor: lifecycle hooks and policy decisions excluded from command failure", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range issue3259StaticMatrixCases() {
+			normalized := normalizeStreamEventRecord(tc.event)
+			assert.Equal(t, tc.wantError, normalized.Error, "case %q normalized.Error mismatch", tc.name)
+			assert.Equal(t, tc.wantCmdFailed, isGeneralCommandFailure(normalized), "case %q isGeneralCommandFailure mismatch", tc.name)
+		}
+	})
+
+	t.Run("operational proof: real command failures emit repeated_command_failure with hook context", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		appendStreamEventsJSONL(t, root,
+			StreamEventRecord{
+				Seq:      1,
+				Command:  "go test ./pkg/observer",
+				ExitCode: 1,
+				Status:   "error",
+				Error:    "FAIL pkg/observer",
+				StreamEventCommon: StreamEventCommon{
+					Hook: "post_command",
+				},
+			},
+			StreamEventRecord{
+				Seq:      2,
+				Command:  "go test ./pkg/observer",
+				ExitCode: 1,
+				Status:   "error",
+				Error:    "FAIL pkg/observer",
+				StreamEventCommon: StreamEventCommon{
+					Hook: "post_command",
+				},
+			},
+		)
+
+		res := mustInterpretStream(t, root)
+		require.Len(t, res.ActiveRecommendations, 1)
+		rec := res.ActiveRecommendations[0]
+		assert.Equal(t, 2, res.EventsScanned)
+		assert.Equal(t, PatternRepeatedCommandFailure, rec.PatternID)
+		assert.Equal(t, 2, rec.Occurrences)
+		assert.Equal(t, []int64{1, 2}, rec.EvidenceSeqs)
+		assert.Contains(t, rec.Why, `on hook "post_command"`)
+
+		// Empty hook falls back cleanly without emitting an empty hook quote.
+		noHookRoot := t.TempDir()
+		appendStreamEventsJSONL(t, noHookRoot,
+			StreamEventRecord{Seq: 1, Command: "go test ./pkg/observer", ExitCode: 1, Status: "error"},
+			StreamEventRecord{Seq: 2, Command: "go test ./pkg/observer", ExitCode: 1, Status: "failed"},
+		)
+		noHookRes := mustInterpretStream(t, noHookRoot)
+		require.Len(t, noHookRes.ActiveRecommendations, 1)
+		assert.Equal(t, PatternRepeatedCommandFailure, noHookRes.ActiveRecommendations[0].PatternID)
+		assert.NotContains(t, noHookRes.ActiveRecommendations[0].Why, `on hook ""`)
+	})
+
+	t.Run("negative adversarial: lifecycle hooks and pre_command denials produce zero recommendations", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range issue3259NegativeReplayCases() {
+			root := t.TempDir()
+			appendStreamEventsJSONL(t, root, tc.events...)
+			res := mustInterpretStream(t, root)
+			assert.Equal(t, len(tc.events), res.EventsScanned, "case %q", tc.name)
+			assert.Empty(t, res.Recommendations, "case %q must emit 0 recommendations", tc.name)
+			assert.Empty(t, res.ActiveRecommendations, "case %q must emit 0 active recommendations", tc.name)
+		}
+	})
 }

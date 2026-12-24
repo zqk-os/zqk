@@ -60,7 +60,7 @@ func TestReleaseCoverageExtraInterpretObserverStream(t *testing.T) {
 		observerEventLine(t, StreamEventRecord{Seq: 5, Command: "zqk object promote BLI-3 --to done", Error: "lifecycle precondition failed"}),
 		observerEventLine(t, StreamEventRecord{Seq: 6, Command: "zqk object update BLI-3", StreamEventCommon: StreamEventCommon{Reason: "invalid transition", Decision: "deny"}}),
 		observerEventLine(t, StreamEventRecord{Seq: 7, Command: "zqk object list", ExitCode: 2, StreamEventCommon: StreamEventCommon{TargetPath: "objects"}}),
-		observerEventLine(t, StreamEventRecord{Seq: 8, Command: "zqk object list", StreamEventCommon: StreamEventCommon{Decision: "blocked"}}),
+		observerEventLine(t, StreamEventRecord{Seq: 8, Command: "zqk object list", Status: "failed", StreamEventCommon: StreamEventCommon{Hook: "post_command"}}),
 		observerEventLine(t, StreamEventRecord{Seq: 9, Command: "zqk object promote BLI-4 --to=done"}),
 	)
 
@@ -98,6 +98,11 @@ func TestReleaseCoverageExtraInterpretObserverStream(t *testing.T) {
 		t.Fatalf("second pass scanned %v events, err %v", again, err)
 	}
 
+	assertReleaseCoverageAcceptanceAndPromotion(t, ctx, root)
+}
+
+func assertReleaseCoverageAcceptanceAndPromotion(t *testing.T, ctx context.Context, root string) {
+	t.Helper()
 	accepted, promoted, err := MarkRecommendationAccepted(root, PatternBarePromoteLoop, 2)
 	if err != nil || accepted == nil || !accepted.Accepted || promoted {
 		t.Fatalf("first acceptance = %+v, promoted %v, err %v", accepted, promoted, err)
@@ -232,6 +237,11 @@ func TestReleaseCoverageExtraStreamCursorAndIncrementalRead(t *testing.T) {
 		t.Fatal("directory event stream was interpreted")
 	}
 
+	assertReleaseCoverageIncrementalReads(t)
+}
+
+func assertReleaseCoverageIncrementalReads(t *testing.T) {
+	t.Helper()
 	events := filepath.Join(t.TempDir(), "events.jsonl")
 	first := observerEventLine(t, StreamEventRecord{Seq: 1, Command: "one"})
 	second := observerEventLine(t, StreamEventRecord{Seq: 2, Command: "two"})
