@@ -352,3 +352,146 @@ func waitMapFromChan(t *testing.T, ch <-chan map[string]any, desc string) map[st
 		return nil
 	}
 }
+
+type blockedChangeNotificationFixture struct {
+	release   func()
+	completed *atomic.Bool
+}
+
+func startBlockedChangeNotification(t *testing.T, op, id string) *blockedChangeNotificationFixture {
+	t.Helper()
+	prevHandler := GetChangeNotificationHandler()
+	started := make(chan struct{})
+	releaseCh := make(chan struct{})
+	var (
+		startOnce   sync.Once
+		releaseOnce sync.Once
+		completed   atomic.Bool
+	)
+	closeRelease := func() { releaseOnce.Do(func() { close(releaseCh) }) }
+	t.Cleanup(func() {
+		closeRelease()
+		WaitChangeNotificationsForTest(changeNotifyRaceTimeout)
+		SetChangeNotificationHandler(prevHandler)
+	})
+
+	SetChangeNotificationHandler(func(_ context.Context, _, _, gotID string, _ map[string]any) error {
+		if gotID != id {
+			return nil
+		}
+		startOnce.Do(func() { close(started) })
+		<-releaseCh
+		completed.Store(true)
+		return nil
+	})
+
+	executeChangeNotificationWithHashes(
+		context.Background(),
+		op,
+		objects.KindBacklogItem,
+		id,
+		"",
+		"",
+		newNestedObjectFixture(id, "active"),
+	)
+
+	select {
+	case <-started:
+	case <-time.After(changeNotifyRaceTimeout):
+		t.Fatalf("timed out waiting for async changeNotificationHandler %s to start", id)
+	}
+
+	return &blockedChangeNotificationFixture{
+		release:   closeRelease,
+		completed: &completed,
+	}
+}
+
+func assertBlockedUntilRelease[T any](t *testing.T, label string, release func(), fn func() T) T {
+	t.Helper()
+	started := make(chan struct{})
+	resCh := make(chan T, 1)
+	goroutinelabels.NewGoroutine("storage_race_test", label).StartSimple(func() {
+		close(started)
+		resCh <- fn()
+	})
+	select {
+	case <-started:
+	case <-time.After(changeNotifyRaceTimeout):
+		t.Fatalf("timed out waiting for %s goroutine to start", label)
+	}
+	select {
+	case got := <-resCh:
+		t.Fatalf("%s returned early (%v) before blocked handler was released", label, got)
+	default:
+	}
+	release()
+	select {
+	case res := <-resCh:
+		return res
+	case <-time.After(changeNotifyRaceTimeout):
+		t.Fatalf("timed out waiting for %s to complete after handler release", label)
+		var zero T
+		return zero
+	}
+}
+
+// TestWaitChangeNotificationsForTest_DrainsInFlightHandler verifies that
+// WaitChangeNotificationsForTest blocks while an async changeNotificationHandler is in flight
+// and returns true only after the handler finishes.
+func TestWaitChangeNotificationsForTest_DrainsInFlightHandler(t *testing.T) {
+	fix := startBlockedChangeNotification(t, OpCreate, "BLI-DRAIN-INFLIGHT-1")
+
+	drained := assertBlockedUntilRelease(t, "wait-change-notifications-inflight", fix.release, func() bool {
+		return WaitChangeNotificationsForTest(5 * time.Second)
+	})
+	if !drained {
+		t.Fatal("expected WaitChangeNotificationsForTest to return true after handler release")
+	}
+	if !fix.completed.Load() {
+		t.Fatal("expected changeNotificationHandler post-work completion flag to be set after drain")
+	}
+}
+
+// TestWaitChangeNotificationsForTest_TeardownDrainsBeforeReturn verifies that
+// RunProjectTestTeardown drains any in-flight async changeNotificationHandler before returning.
+func TestWaitChangeNotificationsForTest_TeardownDrainsBeforeReturn(t *testing.T) {
+	testRoot := t.TempDir()
+	fix := startBlockedChangeNotification(t, OpCreate, "BLI-TEARDOWN-DRAIN-1")
+
+	teardownErr := assertBlockedUntilRelease(t, "run-project-teardown-drain", fix.release, func() error {
+		return RunProjectTestTeardown(TempProjectTeardown(testRoot, nil))
+	})
+	if teardownErr != nil {
+		t.Fatalf("RunProjectTestTeardown returned unexpected error: %v", teardownErr)
+	}
+	if !fix.completed.Load() {
+		t.Fatal("expected changeNotificationHandler completion flag to be true when RunProjectTestTeardown returned")
+	}
+}
+
+// TestWaitChangeNotificationsForTest_NegativeTimeoutBoundary verifies the fail-closed bounded wait
+// when a handler remains blocked past the timeout, and verifies subsequent drain succeeds without
+// deadlock or WaitGroup reuse panic once released.
+func TestWaitChangeNotificationsForTest_NegativeTimeoutBoundary(t *testing.T) {
+	fix := startBlockedChangeNotification(t, OpUpdate, "BLI-TIMEOUT-BOUNDARY-1")
+
+	if drained := WaitChangeNotificationsForTest(25 * time.Millisecond); drained {
+		t.Fatal("expected WaitChangeNotificationsForTest to return false when handler exceeds timeout")
+	}
+	if fix.completed.Load() {
+		t.Fatal("expected blocked handler not to have completed before release")
+	}
+
+	fix.release()
+
+	if drained := WaitChangeNotificationsForTest(5 * time.Second); !drained {
+		t.Fatal("expected WaitChangeNotificationsForTest to return true after blocked handler was released")
+	}
+	if !fix.completed.Load() {
+		t.Fatal("expected handler completion flag to be set after release and drain")
+	}
+	if drained := WaitChangeNotificationsForTest(0); !drained {
+		t.Fatal("expected WaitChangeNotificationsForTest(0) with default timeout to return true when idle")
+	}
+}
