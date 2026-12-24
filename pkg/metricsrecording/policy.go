@@ -12,6 +12,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/config"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -32,14 +33,20 @@ var allowAsyncAuditMetricsEventsRef int32
 var asyncAuditMetricsEventsWG sync.WaitGroup
 
 func init() {
-	if !testing.Testing() {
+	initAsyncAuditMetricsEventsEnv(testing.Testing(), os.LookupEnv, os.Setenv)
+}
+
+func initAsyncAuditMetricsEventsEnv(isTest bool, lookupEnv func(string) (string, bool), setEnv func(string, string) error) {
+	if !isTest {
 		return
 	}
 	key := AsyncAuditMetricsEventsEnv()
-	if _, set := os.LookupEnv(key); set {
+	if _, set := lookupEnv(key); set {
 		return
 	}
-	_ = os.Setenv(key, "0")
+	if err := setEnv(key, "0"); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // AsyncAuditMetricsEventsEnv returns the environment variable that controls

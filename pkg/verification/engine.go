@@ -75,7 +75,7 @@ func (s *CommandExitCodeStrategy) Verify(ctx context.Context, secCtx *storage.Se
 
 	// Propagate task ID and target artifacts to command environment
 	env := os.Environ()
-	if taskID, ok := step["task_id"].(string); ok && taskID != "" {
+	if taskID := objects.GetString(step, "task_id"); taskID != "" {
 		env = append(env, zqkenv.TaskID().Name()+"="+taskID)
 	}
 	if arts, ok := step[objects.FieldKeyArtifacts]; ok {

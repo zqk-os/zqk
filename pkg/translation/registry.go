@@ -26,27 +26,23 @@ func Register(t Translator) {
 	if t == nil {
 		return
 	}
-	_ = concurrency.RunInLock(&registryMu, func() error {
+	concurrency.DoLocked(&registryMu, func() {
 		key := t.SourceFormat()
 		if key == emptyValue {
-			return nil
+			return
 		}
 		if registry.translators == nil {
 			registry.translators = make(map[string]Translator)
 		}
 		registry.translators[key] = t
-		return nil
 	})
 }
 
 // Get returns the translator for the given format key, or nil if none.
 func Get(formatKey string) Translator {
-	var t Translator
-	_ = concurrency.RunInRLock(&registryMu, func() error {
-		t = registry.translators[formatKey]
-		return nil
+	return concurrency.WithRLocked(&registryMu, func() Translator {
+		return registry.translators[formatKey]
 	})
-	return t
 }
 
 // TranslateByFormat looks up the translator for formatKey and runs Translate.

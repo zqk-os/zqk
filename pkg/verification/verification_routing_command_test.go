@@ -30,7 +30,7 @@ type cycle237MockStorage struct {
 	countErr    error
 }
 
-func (m *cycle237MockStorage) Query(ctx context.Context, secCtx *storage.SecurityContext, sCtx *storage.StorageContext, q storage.Query) (*storage.QueryResult, error) {
+func (m *cycle237MockStorage) Query(ctx context.Context, secCtx *storage.SecurityContext, sCtx *testQueryContext, q storage.Query) (*storage.QueryResult, error) {
 	if m.queryErr != nil {
 		return nil, m.queryErr
 	}
