@@ -37,6 +37,7 @@ func TestParseAffectedVulnerabilitiesSingularAndPlural(t *testing.T) {
 		{"zero", "Your code is affected by 0 vulnerabilities.", 0},
 		{"singular", "Your code is affected by 1 vulnerability from 1 module.", 1},
 		{"plural", "Your code is affected by 4 vulnerabilities from 2 modules.", 4},
+		{"overflow", "Your code is affected by 99999999999999999999999999999 vulnerabilities.", 0},
 	}
 	for _, tc := range tests {
 		if got := parseAffectedVulnerabilities(tc.output); got != tc.want {

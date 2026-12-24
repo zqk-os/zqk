@@ -48,8 +48,12 @@ func TestTopicBus_SubscribeAll(t *testing.T) {
 		return nil
 	})
 
-	_ = bus.Publish(context.Background(), "topic.one", 1)
-	_ = bus.Publish(context.Background(), "topic.two", 2)
+	if err := bus.Publish(context.Background(), "topic.one", 1); err != nil {
+		t.Fatalf("Publish topic.one failed: %v", err)
+	}
+	if err := bus.Publish(context.Background(), "topic.two", 2); err != nil {
+		t.Fatalf("Publish topic.two failed: %v", err)
+	}
 
 	if count != 2 {
 		t.Fatalf("expected count 2, got %d", count)
