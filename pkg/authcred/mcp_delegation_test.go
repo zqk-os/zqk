@@ -16,18 +16,40 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
-func TestMCPDelegationToken_RoundTripAndValidation(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv(zqkenv.OSHome().Name(), home)
+func setupDelegationProject(t *testing.T) string {
+	t.Helper()
+	project := t.TempDir()
+	require.NoError(t, fileutil.EnsureDir(paths.ProjectDataDirPath(project)))
+	_, err := EnsureProjectID(project)
+	require.NoError(t, err)
+	return project
+}
 
-	projectA := t.TempDir()
-	require.NoError(t, fileutil.EnsureDir(paths.ProjectDataDirPath(projectA)))
-	_, err := EnsureProjectID(projectA)
+func mintExpiredDelegationToken(t *testing.T, projectRoot, accountID string) string {
+	t.Helper()
+	key, err := LoadCredentialSigningKey()
 	require.NoError(t, err)
-	projectB := t.TempDir()
-	require.NoError(t, fileutil.EnsureDir(paths.ProjectDataDirPath(projectB)))
-	_, err = EnsureProjectID(projectB)
+	past := time.Now().UTC().Add(-10 * time.Minute)
+	expiredPayload := MCPDelegationToken{
+		Version:         MCPDelegationTokenVersion,
+		AccountID:       accountID,
+		ProjectID:       ReadProjectID(projectRoot),
+		ProjectRootHash: ProjectRootHash(projectRoot),
+		IssuedAt:        past.Format(time.RFC3339),
+		ExpiresAt:       past.Add(time.Minute).Format(time.RFC3339),
+	}
+	rawBytes, err := json.Marshal(expiredPayload)
 	require.NoError(t, err)
+	b64 := base64.RawURLEncoding.EncodeToString(rawBytes)
+	sig := base64.RawURLEncoding.EncodeToString(computeDelegationMAC(key, b64))
+	return MCPDelegationTokenPrefix + b64 + "." + sig
+}
+
+func TestMCPDelegationToken_RoundTripAndValidation(t *testing.T) {
+	t.Setenv(zqkenv.OSHome().Name(), t.TempDir())
+
+	projectA := setupDelegationProject(t)
+	projectB := setupDelegationProject(t)
 
 	secCtx := &pkgctx.SecurityContext{
 		AccountID:   "ACC-AGENT-VIEWER",
@@ -87,23 +109,8 @@ func TestMCPDelegationToken_RoundTripAndValidation(t *testing.T) {
 	})
 
 	t.Run("rejects_expired_token", func(t *testing.T) {
-		key, err := LoadCredentialSigningKey()
-		require.NoError(t, err)
-		past := time.Now().UTC().Add(-10 * time.Minute)
-		expiredPayload := MCPDelegationToken{
-			Version:         MCPDelegationTokenVersion,
-			AccountID:       "ACC-AGENT-VIEWER",
-			ProjectID:       ReadProjectID(projectA),
-			ProjectRootHash: ProjectRootHash(projectA),
-			IssuedAt:        past.Format(time.RFC3339),
-			ExpiresAt:       past.Add(time.Minute).Format(time.RFC3339),
-		}
-		rawBytes, err := json.Marshal(expiredPayload)
-		require.NoError(t, err)
-		b64 := base64.RawURLEncoding.EncodeToString(rawBytes)
-		sig := base64.RawURLEncoding.EncodeToString(computeDelegationMAC(key, b64))
-		expiredTok := MCPDelegationTokenPrefix + b64 + "." + sig
-		_, err = VerifyMCPDelegationToken(expiredTok, projectA)
+		expiredTok := mintExpiredDelegationToken(t, projectA, "ACC-AGENT-VIEWER")
+		_, err := VerifyMCPDelegationToken(expiredTok, projectA)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "expired")
 	})
