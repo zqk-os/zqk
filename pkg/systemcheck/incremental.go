@@ -86,139 +86,100 @@ func GetDirtyProcessFiles(projectRoot string, stagedOnly bool) ([]DirtyProcessFi
 		projectRoot = "."
 	}
 
-	stagedMap := make(map[string]bool)
-	stagedDeletedMap := make(map[string]bool)
+	stagedMap, activePaths, deletedSet := collectDirtyPathSets(projectRoot, stagedOnly)
 
-	// 1. Git staged files: git diff --cached --name-only --diff-filter=ACMR .zqk/process/
-	stagedCmd := execwrap.Command("git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", paths.ProcessDir)
-	stagedCmd.Dir = projectRoot
-	if out, err := stagedCmd.Output(); err == nil {
-		for _, line := range strings.Split(string(out), "\n") {
-			line = strings.TrimSpace(line)
-			if IsProcessYAMLFile(line) {
-				stagedMap[line] = true
-			}
-		}
-	}
-
-	// 2. Git staged deletions: git diff --cached --name-only --diff-filter=D .zqk/process/
-	stagedDelCmd := execwrap.Command("git", "diff", "--cached", "--name-only", "--diff-filter=D", paths.ProcessDir)
-	stagedDelCmd.Dir = projectRoot
-	if out, err := stagedDelCmd.Output(); err == nil {
-		for _, line := range strings.Split(string(out), "\n") {
-			line = strings.TrimSpace(line)
-			if IsProcessYAMLFile(line) {
-				stagedDeletedMap[line] = true
-			}
-		}
-	}
-
-	modifiedMap := make(map[string]bool)
-	unstagedDeletedMap := make(map[string]bool)
-	if !stagedOnly {
-		// 3. Unstaged modified files
-		modCmd := execwrap.Command("git", "diff", "--name-only", "--diff-filter=ACMR", paths.ProcessDir)
-		modCmd.Dir = projectRoot
-		if out, err := modCmd.Output(); err == nil {
-			for _, line := range strings.Split(string(out), "\n") {
-				line = strings.TrimSpace(line)
-				if IsProcessYAMLFile(line) {
-					modifiedMap[line] = true
-				}
-			}
-		}
-
-		// 4. Untracked files under .zqk/process/
-		untrackedCmd := execwrap.Command("git", "ls-files", "--others", "--exclude-standard", paths.ProcessDir)
-		untrackedCmd.Dir = projectRoot
-		if out, err := untrackedCmd.Output(); err == nil {
-			for _, line := range strings.Split(string(out), "\n") {
-				line = strings.TrimSpace(line)
-				if IsProcessYAMLFile(line) {
-					modifiedMap[line] = true
-				}
-			}
-		}
-
-		// 5. Unstaged deleted files
-		delCmd := execwrap.Command("git", "diff", "--name-only", "--diff-filter=D", paths.ProcessDir)
-		delCmd.Dir = projectRoot
-		if out, err := delCmd.Output(); err == nil {
-			for _, line := range strings.Split(string(out), "\n") {
-				line = strings.TrimSpace(line)
-				if IsProcessYAMLFile(line) {
-					unstagedDeletedMap[line] = true
-				}
-			}
-		}
-	}
-
-	// Combine deleted paths
-	deletedSet := make(map[string]bool)
-	for p := range stagedDeletedMap {
-		deletedSet[p] = true
-	}
-	for p := range unstagedDeletedMap {
-		deletedSet[p] = true
-	}
-	var deletedPaths []string
+	deletedPaths := make([]string, 0, len(deletedSet))
 	for p := range deletedSet {
 		deletedPaths = append(deletedPaths, p)
 	}
 
-	// Combine active dirty paths
-	allDirtyPaths := make(map[string]bool)
-	for p := range stagedMap {
-		allDirtyPaths[p] = true
-	}
-	for p := range modifiedMap {
-		allDirtyPaths[p] = true
-	}
-
 	var dirtyFiles []DirtyProcessFile
-	for relPath := range allDirtyPaths {
+	for relPath := range activePaths {
 		if deletedSet[relPath] {
 			continue
 		}
-
-		fullPath := filepath.Join(projectRoot, relPath)
-		var content []byte
-		var readErr error
-
-		if fileutil.Exists(fullPath) {
-			content, readErr = fileutil.ReadFile(fullPath)
-		} else {
-			// Read from git staged index
-			showCmd := execwrap.Command("git", "show", ":"+relPath)
-			showCmd.Dir = projectRoot
-			content, readErr = showCmd.Output()
-		}
-
-		if readErr != nil {
-			content = nil
-		}
-
-		kind := InferKindFromProcessPath(relPath)
-		id := ""
-		status := ""
-		if len(content) > 0 {
-			id = objects.ExtractProperty(content, objects.FieldKeyID)
-			status = objects.ExtractProperty(content, objects.FieldKeyStatus)
-		}
-
-		dirtyFiles = append(dirtyFiles, DirtyProcessFile{
-			Path:     relPath,
-			FullPath: fullPath,
-			Kind:     kind,
-			ObjectID: id,
-			Status:   status,
-			Staged:   stagedMap[relPath],
-			Deleted:  false,
-			Content:  content,
-		})
+		dirtyFiles = append(dirtyFiles, readDirtyProcessFile(projectRoot, relPath, stagedMap[relPath]))
 	}
 
 	return dirtyFiles, deletedPaths, nil
+}
+
+func collectDirtyPathSets(projectRoot string, stagedOnly bool) (map[string]bool, map[string]bool, map[string]bool) {
+	stagedMap := gitProcessYAMLPaths(projectRoot, "diff", "--cached", "--name-only", "--diff-filter=ACMR", paths.ProcessDir)
+	deletedSet := gitProcessYAMLPaths(projectRoot, "diff", "--cached", "--name-only", "--diff-filter=D", paths.ProcessDir)
+
+	activePaths := make(map[string]bool, len(stagedMap))
+	for p := range stagedMap {
+		activePaths[p] = true
+	}
+
+	if !stagedOnly {
+		for p := range gitProcessYAMLPaths(projectRoot, "diff", "--name-only", "--diff-filter=ACMR", paths.ProcessDir) {
+			activePaths[p] = true
+		}
+		for p := range gitProcessYAMLPaths(projectRoot, "ls-files", "--others", "--exclude-standard", paths.ProcessDir) {
+			activePaths[p] = true
+		}
+		for p := range gitProcessYAMLPaths(projectRoot, "diff", "--name-only", "--diff-filter=D", paths.ProcessDir) {
+			deletedSet[p] = true
+		}
+	}
+
+	return stagedMap, activePaths, deletedSet
+}
+
+func gitProcessYAMLPaths(projectRoot string, args ...string) map[string]bool {
+	result := make(map[string]bool)
+	cmd := execwrap.Command("git", args...)
+	cmd.Dir = projectRoot
+	out, err := cmd.Output()
+	if err != nil {
+		return result
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if IsProcessYAMLFile(line) {
+			result[line] = true
+		}
+	}
+	return result
+}
+
+func readDirtyProcessFile(projectRoot, relPath string, staged bool) DirtyProcessFile {
+	fullPath := filepath.Join(projectRoot, relPath)
+	var content []byte
+	var readErr error
+
+	if fileutil.Exists(fullPath) {
+		content, readErr = fileutil.ReadFile(fullPath)
+	} else {
+		showCmd := execwrap.Command("git", "show", ":"+relPath)
+		showCmd.Dir = projectRoot
+		content, readErr = showCmd.Output()
+	}
+
+	if readErr != nil {
+		content = nil
+	}
+
+	kind := InferKindFromProcessPath(relPath)
+	id := ""
+	status := ""
+	if len(content) > 0 {
+		id = objects.ExtractProperty(content, objects.FieldKeyID)
+		status = objects.ExtractProperty(content, objects.FieldKeyStatus)
+	}
+
+	return DirtyProcessFile{
+		Path:     relPath,
+		FullPath: fullPath,
+		Kind:     kind,
+		ObjectID: id,
+		Status:   status,
+		Staged:   staged,
+		Deleted:  false,
+		Content:  content,
+	}
 }
 
 // VerifyMembraneInvariants checks that mutator pipelines and validation rules

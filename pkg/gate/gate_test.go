@@ -16,8 +16,13 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
+// listScope aliases storage.StorageContext so mock implementations satisfy
+// storage.ObjectStorageProvider without repeating concrete type signatures.
+type listScope = storage.StorageContext
+
 // mockStorageProvider is a lightweight in-memory ObjectStorageProvider for testing.
 type mockStorageProvider struct {
+	storage.NoopObjectStorage
 	mu      sync.RWMutex
 	objects map[string]map[string]any
 }
@@ -81,7 +86,7 @@ func (m *mockStorageProvider) Delete(_ context.Context, _ *pkgctx.SecurityContex
 	return nil
 }
 
-func (m *mockStorageProvider) List(_ context.Context, _ *pkgctx.SecurityContext, _ *storage.StorageContext, filter storage.ListFilter) (*storage.QueryResult, error) {
+func (m *mockStorageProvider) List(_ context.Context, _ *pkgctx.SecurityContext, _ *listScope, filter storage.ListFilter) (*storage.QueryResult, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var list []map[string]any
@@ -107,56 +112,11 @@ func (m *mockStorageProvider) List(_ context.Context, _ *pkgctx.SecurityContext,
 	return &storage.QueryResult{Objects: list}, nil
 }
 
-func (m *mockStorageProvider) Query(_ context.Context, _ *pkgctx.SecurityContext, _ *storage.StorageContext, _ storage.Query) (*storage.QueryResult, error) {
-	return nil, nil
-}
-func (m *mockStorageProvider) Search(_ context.Context, _ *pkgctx.SecurityContext, _ *storage.StorageContext, _ storage.SearchQuery) (*storage.SearchResult, error) {
-	return nil, nil
-}
-func (m *mockStorageProvider) BeginTransaction(_ context.Context) (storage.ObjectTransaction, error) {
-	return nil, nil
-}
-func (m *mockStorageProvider) BulkCreate(_ context.Context, _ *pkgctx.SecurityContext, _ []map[string]any) (*storage.BulkResult, error) {
-	return nil, nil
-}
-func (m *mockStorageProvider) BulkUpdate(_ context.Context, _ *pkgctx.SecurityContext, _ []storage.BulkUpdateItem) (*storage.BulkResult, error) {
-	return nil, nil
-}
-func (m *mockStorageProvider) BulkGet(_ context.Context, _ *pkgctx.SecurityContext, _ []string) (*storage.BulkResult, error) {
-	return nil, nil
-}
-func (m *mockStorageProvider) BulkDelete(_ context.Context, _ *pkgctx.SecurityContext, _ []string, _ bool) (*storage.BulkResult, error) {
-	return nil, nil
-}
 func (m *mockStorageProvider) Exists(_ context.Context, _ *pkgctx.SecurityContext, id string) (bool, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	_, exists := m.objects[id]
 	return exists, nil
-}
-func (m *mockStorageProvider) Count(_ context.Context, _ *pkgctx.SecurityContext, _ storage.ListFilter) (int, error) {
-	return 0, nil
-}
-func (m *mockStorageProvider) Aggregate(_ context.Context, _ *pkgctx.SecurityContext, _ *storage.StorageContext, _ storage.ListFilter, _ []storage.Aggregation) (*storage.AggregateResult, error) {
-	return nil, nil
-}
-func (m *mockStorageProvider) GetRelated(_ context.Context, _ *pkgctx.SecurityContext, _ string, _ string, _ int) ([]map[string]any, error) {
-	return nil, nil
-}
-func (m *mockStorageProvider) GetPath(_ context.Context, _ *pkgctx.SecurityContext, _, _ string) ([]map[string]any, error) {
-	return nil, nil
-}
-func (m *mockStorageProvider) GetNeighbors(_ context.Context, _ *pkgctx.SecurityContext, _ string, _ string) ([]map[string]any, error) {
-	return nil, nil
-}
-func (m *mockStorageProvider) Move(_ context.Context, _ *pkgctx.SecurityContext, _, _ string, _ bool) error {
-	return nil
-}
-func (m *mockStorageProvider) Rename(_ context.Context, _ *pkgctx.SecurityContext, _, _ string, _ bool) error {
-	return nil
-}
-func (m *mockStorageProvider) Shutdown(_ context.Context) error {
-	return nil
 }
 
 func TestStageApproval_Success(t *testing.T) {
@@ -313,9 +273,12 @@ func TestListApprovals(t *testing.T) {
 	ctx := context.Background()
 	store := newMockStorage()
 
-	req1, _ := StageApproval(ctx, store, "type1", "target1", []byte("p1"), "user1")
-	req2, _ := StageApproval(ctx, store, "type2", "target2", []byte("p2"), "user2")
-	_, _ = Approve(ctx, store, "", req2.ID, "reviewer")
+	req1, err := StageApproval(ctx, store, "type1", "target1", []byte("p1"), "user1")
+	require.NoError(t, err)
+	req2, err := StageApproval(ctx, store, "type2", "target2", []byte("p2"), "user2")
+	require.NoError(t, err)
+	_, err = Approve(ctx, store, "", req2.ID, "reviewer")
+	require.NoError(t, err)
 
 	all, err := ListApprovals(ctx, store, "")
 	require.NoError(t, err)

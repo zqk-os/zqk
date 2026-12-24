@@ -2,7 +2,6 @@ package processhygiene
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"testing"
 
@@ -12,80 +11,43 @@ import (
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-var errStubStorage = errors.New("stub storage")
+// listScope aliases pkgctx.StorageContext so test stubs implement storage.ObjectStorageProvider cleanly.
+type listScope = pkgctx.StorageContext
 
 // stubObjectStorage implements [storage.ObjectStorageProvider] with a configurable List for tests.
 type stubObjectStorage struct {
-	listObjs []map[string]any
+	storage.NoopObjectStorage
+	listObjs  []map[string]any
+	listErr   error
+	nilResult bool
 }
 
-func (s *stubObjectStorage) List(ctx context.Context, secCtx *storage.SecurityContext, storageCtx *pkgctx.StorageContext, filter storage.ListFilter) (*storage.QueryResult, error) {
+func (s *stubObjectStorage) List(_ context.Context, _ *storage.SecurityContext, _ *listScope, filter storage.ListFilter) (*storage.QueryResult, error) {
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
+	if s.nilResult {
+		return nil, nil
+	}
 	if filter.Kind != kindProcessHygieneRule {
 		return &storage.QueryResult{}, nil
 	}
 	return &storage.QueryResult{Objects: s.listObjs}, nil
 }
 
-func (*stubObjectStorage) Create(context.Context, *storage.SecurityContext, map[string]any) error {
-	return errStubStorage
-}
-
-func (*stubObjectStorage) GenerateID(ctx context.Context, kind string) (string, error) {
-	return "MOCK-123", nil
-}
-func (*stubObjectStorage) Read(context.Context, *storage.SecurityContext, string) (map[string]any, error) {
-	return nil, errStubStorage
-}
-func (*stubObjectStorage) Update(context.Context, *storage.SecurityContext, string, map[string]any) error {
-	return errStubStorage
-}
-func (*stubObjectStorage) Delete(context.Context, *storage.SecurityContext, string, bool) error {
-	return errStubStorage
-}
-func (*stubObjectStorage) Query(context.Context, *storage.SecurityContext, *pkgctx.StorageContext, storage.Query) (*storage.QueryResult, error) {
-	return nil, errStubStorage
-}
-func (*stubObjectStorage) Search(context.Context, *storage.SecurityContext, *pkgctx.StorageContext, storage.SearchQuery) (*storage.SearchResult, error) {
-	return nil, errStubStorage
-}
-func (*stubObjectStorage) BeginTransaction(context.Context) (storage.ObjectTransaction, error) {
-	return nil, errStubStorage
-}
-func (*stubObjectStorage) BulkCreate(context.Context, *storage.SecurityContext, []map[string]any) (*storage.BulkResult, error) {
-	return nil, errStubStorage
-}
-func (*stubObjectStorage) BulkUpdate(context.Context, *storage.SecurityContext, []storage.BulkUpdateItem) (*storage.BulkResult, error) {
-	return nil, errStubStorage
-}
-func (*stubObjectStorage) BulkGet(context.Context, *storage.SecurityContext, []string) (*storage.BulkResult, error) {
-	return nil, errStubStorage
-}
-func (*stubObjectStorage) BulkDelete(context.Context, *storage.SecurityContext, []string, bool) (*storage.BulkResult, error) {
-	return nil, errStubStorage
-}
-func (*stubObjectStorage) Exists(context.Context, *storage.SecurityContext, string) (bool, error) {
-	return false, errStubStorage
-}
-func (*stubObjectStorage) Count(context.Context, *storage.SecurityContext, storage.ListFilter) (int, error) {
-	return 0, errStubStorage
-}
-func (s *stubObjectStorage) Aggregate(context.Context, *storage.SecurityContext, *pkgctx.StorageContext, storage.ListFilter, []storage.Aggregation) (*storage.AggregateResult, error) {
-	return nil, errStubStorage
-}
-func (*stubObjectStorage) GetRelated(context.Context, *storage.SecurityContext, string, string, int) ([]map[string]any, error) {
-	return nil, errStubStorage
-}
-func (*stubObjectStorage) GetPath(context.Context, *storage.SecurityContext, string, string) ([]map[string]any, error) {
-	return nil, errStubStorage
-}
-func (*stubObjectStorage) GetNeighbors(context.Context, *storage.SecurityContext, string, string) ([]map[string]any, error) {
-	return nil, errStubStorage
-}
-func (*stubObjectStorage) Move(context.Context, *storage.SecurityContext, string, string, bool) error {
-	return errStubStorage
-}
-func (*stubObjectStorage) Rename(context.Context, *storage.SecurityContext, string, string, bool) error {
-	return errStubStorage
+func resolveRulesWithStubStorage(t *testing.T, listObjs []map[string]any) ([]Rule, string) {
+	t.Helper()
+	rules, src, err := ResolveRulesWithOptions(ResolveRulesOptions{
+		ProjectRoot:     t.TempDir(),
+		RulesFile:       "",
+		StorageProvider: &stubObjectStorage{listObjs: listObjs},
+		SecCtx:          pkgctx.NewSystemSecurityContext(),
+		ListCtx:         context.Background(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rules, src
 }
 
 func TestLoadRulesFromStorage_SkipDisabledAndSortOrder(t *testing.T) {
@@ -118,24 +80,12 @@ func TestLoadRulesFromStorage_SkipDisabledAndSortOrder(t *testing.T) {
 }
 
 func TestResolveRulesWithOptions_StorageNonEmpty(t *testing.T) {
-	ctx := context.Background()
-	sec := pkgctx.NewSystemSecurityContext()
-	st := &stubObjectStorage{listObjs: []map[string]any{
+	rules, src := resolveRulesWithStubStorage(t, []map[string]any{
 		{
 			objects.FieldKeyRuleID: "stor_only", objects.FieldKeyMatchField: objects.FieldKeyTitle,
 			objects.FieldKeyMatchEquals: "hello", objects.FieldKeyEnabled: true,
 		},
-	}}
-	rules, src, err := ResolveRulesWithOptions(ResolveRulesOptions{
-		ProjectRoot:     t.TempDir(),
-		RulesFile:       "",
-		StorageProvider: st,
-		SecCtx:          sec,
-		ListCtx:         ctx,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	if src != "storage:process_hygiene_rule" {
 		t.Fatalf("src: %q", src)
 	}
@@ -145,19 +95,7 @@ func TestResolveRulesWithOptions_StorageNonEmpty(t *testing.T) {
 }
 
 func TestResolveRulesWithOptions_StorageEmptyFallsBackToEmbedded(t *testing.T) {
-	ctx := context.Background()
-	sec := pkgctx.NewSystemSecurityContext()
-	st := &stubObjectStorage{listObjs: nil}
-	rules, src, err := ResolveRulesWithOptions(ResolveRulesOptions{
-		ProjectRoot:     t.TempDir(),
-		RulesFile:       "",
-		StorageProvider: st,
-		SecCtx:          sec,
-		ListCtx:         ctx,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	rules, src := resolveRulesWithStubStorage(t, nil)
 	if src != "embedded:default_rules.yaml" {
 		t.Fatalf("want embedded fallback, got src %q", src)
 	}
@@ -204,5 +142,3 @@ func TestResolveRulesWithOptions_RulesFileOverrides(t *testing.T) {
 		t.Fatalf("got %+v", rules)
 	}
 }
-
-func (s *stubObjectStorage) Shutdown(context.Context) error { return nil }

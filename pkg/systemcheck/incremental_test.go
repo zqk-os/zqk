@@ -38,6 +38,16 @@ func TestVerifyMembraneInvariants(t *testing.T) {
 	}
 }
 
+func assertSingleIntegrityViolation(t *testing.T, dirty []systemcheck.DirtyProcessFile, wantSubstr string) {
+	t.Helper()
+	results := systemcheck.VerifyDirtyCASMembrane(".", dirty, nil)
+	require.Len(t, results, 1)
+	require.Len(t, results[0].Issues, 1)
+	assert.Equal(t, 1, results[0].Issues[0].Tier)
+	assert.Equal(t, "integrity", results[0].Issues[0].Category)
+	assert.Contains(t, results[0].Issues[0].Message, wantSubstr)
+}
+
 func TestVerifyDirtyCASMembrane_HashMismatch(t *testing.T) {
 	content := []byte("id: BLI-TEST-001\nkind: backlog_item\ntitle: Test Item\nstatus: planned\n")
 	fakeHash := "0000000000000000000000000000000000000000000000000000000000000000"
@@ -52,12 +62,7 @@ func TestVerifyDirtyCASMembrane_HashMismatch(t *testing.T) {
 		},
 	}
 
-	results := systemcheck.VerifyDirtyCASMembrane(".", dirty, nil)
-	require.Len(t, results, 1)
-	require.Len(t, results[0].Issues, 1)
-	assert.Equal(t, 1, results[0].Issues[0].Tier)
-	assert.Equal(t, "integrity", results[0].Issues[0].Category)
-	assert.Contains(t, results[0].Issues[0].Message, "CAS Membrane Violation: Hash mismatch")
+	assertSingleIntegrityViolation(t, dirty, "CAS Membrane Violation: Hash mismatch")
 }
 
 func TestVerifyDirtyCASMembrane_ConceptualProhibited(t *testing.T) {
@@ -74,12 +79,7 @@ func TestVerifyDirtyCASMembrane_ConceptualProhibited(t *testing.T) {
 		},
 	}
 
-	results := systemcheck.VerifyDirtyCASMembrane(".", dirty, nil)
-	require.Len(t, results, 1)
-	require.Len(t, results[0].Issues, 1)
-	assert.Equal(t, 1, results[0].Issues[0].Tier)
-	assert.Equal(t, "integrity", results[0].Issues[0].Category)
-	assert.Contains(t, results[0].Issues[0].Message, "Preliminary status (conceptual) detected")
+	assertSingleIntegrityViolation(t, dirty, "Preliminary status (conceptual) detected")
 }
 
 func TestVerifyDirtyCASMembrane_Valid(t *testing.T) {
