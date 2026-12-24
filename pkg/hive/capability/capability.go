@@ -95,13 +95,15 @@ func (r *defaultRegistry) List() []Capability {
 		return nil
 	}
 	var list []Capability
-	_ = concurrency.RunInRLock(&r.mu, func() error {
+	if err := concurrency.RunInRLock(&r.mu, func() error {
 		list = make([]Capability, 0, len(r.capabilities))
 		for _, c := range r.capabilities {
 			list = append(list, c)
 		}
 		return nil
-	})
+	}); err != nil {
+		return nil
+	}
 	slices.SortFunc(list, func(a, b Capability) int {
 		return cmp.Compare(a.Name(), b.Name())
 	})
