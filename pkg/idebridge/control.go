@@ -83,7 +83,9 @@ func AppendRequest(projectRoot, command, requestID string, args []any) (string, 
 		return "", errfmt.Errorf("idebridge: open control jsonl: %w", err)
 	}
 	if _, err := f.Write(line); err != nil {
-		_ = f.Close()
+		if closeErr := f.Close(); closeErr != nil {
+			return "", errfmt.Errorf("idebridge: write control jsonl: %w (close failed: %v)", err, closeErr)
+		}
 		return "", errfmt.Errorf("idebridge: write control jsonl: %w", err)
 	}
 	if err := f.Close(); err != nil {

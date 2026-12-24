@@ -100,13 +100,14 @@ func LoadReferenceFile(filePath string) (*ReferenceFile, error) {
 	// Validate format
 	if refFile.Format == emptyRefFormatValue {
 		// Try to infer format
-		if len(refFile.Operations) > 0 {
+		switch {
+		case len(refFile.Operations) > 0:
 			refFile.Format = formatOperations
-		} else if len(refFile.Data) > 0 {
+		case len(refFile.Data) > 0:
 			refFile.Format = formatData
-		} else if refFile.Template != nil {
+		case refFile.Template != nil:
 			refFile.Format = formatTemplate
-		} else {
+		default:
 			return nil, errors.New(errUnknownFormat)
 		}
 	}

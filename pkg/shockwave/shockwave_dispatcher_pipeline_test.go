@@ -197,13 +197,20 @@ func TestCycle209_Dispatcher_RoutesFiltering_ZeroResults(t *testing.T) {
 	}
 }
 
-func TestCycle209_Dispatcher_TiersParsingAndDefaults(t *testing.T) {
-	disp := NewGatewayDispatcher(logging.GetLoggerFromProfile("system"), 4)
+func startCycle209Dispatcher(t *testing.T, logger logging.Logger, workers int) (*GatewayDispatcher, context.Context) {
+	t.Helper()
+	disp := NewGatewayDispatcher(logger, workers)
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
 	disp.Start(ctx)
-	defer disp.Stop()
+	t.Cleanup(func() {
+		disp.Stop()
+		cancel()
+	})
+	return disp, ctx
+}
+
+func TestCycle209_Dispatcher_TiersParsingAndDefaults(t *testing.T) {
+	disp, ctx := startCycle209Dispatcher(t, logging.GetLoggerFromProfile("system"), 4)
 
 	n1 := &cycle209Node{}
 	n2 := &cycle209Node{}
@@ -248,12 +255,7 @@ func TestCycle209_Dispatcher_TiersParsingAndDefaults(t *testing.T) {
 }
 
 func TestCycle209_Dispatcher_ReduceStrategy_TimeoutsAndRequireAll(t *testing.T) {
-	disp := NewGatewayDispatcher(nil, 4)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	disp.Start(ctx)
-	defer disp.Stop()
+	disp, ctx := startCycle209Dispatcher(t, nil, 4)
 
 	slowNode := &cycle209Node{delay: 200 * time.Millisecond}
 	disp.RegisterNode("slow-node", slowNode)
@@ -299,12 +301,7 @@ func TestCycle209_Dispatcher_ReduceStrategy_TimeoutsAndRequireAll(t *testing.T) 
 }
 
 func TestCycle209_Dispatcher_ReduceStrategy_NodeFailureBranching(t *testing.T) {
-	disp := NewGatewayDispatcher(logging.GetLoggerFromProfile("system"), 4)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	disp.Start(ctx)
-	defer disp.Stop()
+	disp, ctx := startCycle209Dispatcher(t, logging.GetLoggerFromProfile("system"), 4)
 
 	errNode := &cycle209Node{deliverErr: errors.New("simulated delivery crash")}
 	okNode := &cycle209Node{}

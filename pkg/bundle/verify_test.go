@@ -152,10 +152,15 @@ func TestRegistry_VerifyInstalled_EmptyWorkspace(t *testing.T) {
 	assert.Empty(t, audit.Bundles)
 }
 
+func newTestBundleRegistry(t *testing.T) (string, *Registry) {
+	t.Helper()
+	root := t.TempDir()
+	return root, NewRegistry(root)
+}
+
 func TestRegistry_VerifyInstalled_ValidInstalledBundlesSorted(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	reg := NewRegistry(root)
+	_, reg := newTestBundleRegistry(t)
 
 	require.NoError(t, reg.Install(&LanguageBundleManifest{
 		SchemaVersion: "2.0.0",
@@ -190,8 +195,7 @@ func TestRegistry_VerifyInstalled_ValidInstalledBundlesSorted(t *testing.T) {
 
 func TestRegistry_VerifyInstalled_DetectsCorruptMissingMismatchAndSymlinkPacks(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	reg := NewRegistry(root)
+	root, reg := newTestBundleRegistry(t)
 
 	// 1. Valid bundle
 	require.NoError(t, reg.Install(&LanguageBundleManifest{

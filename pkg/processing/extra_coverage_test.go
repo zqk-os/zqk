@@ -64,7 +64,7 @@ func TestExpandTemplate_Variables(t *testing.T) {
 
 func TestProcessReferenceFile_DryRunAndOps(t *testing.T) {
 	t.Parallel()
-	p := NewProcessor(storage.NewNoopObjectStorage(), "test")
+	p := NewProcessor(storage.NoopObjectStorage{}, "test")
 	ctx := context.Background()
 	if _, err := p.ProcessReferenceFile(ctx, &ReferenceFile{Format: "nope"}, false); err == nil {
 		t.Fatal("unsupported")
@@ -116,7 +116,7 @@ func TestProcessReferenceFile_DryRunAndOps(t *testing.T) {
 
 type listOK struct{ storage.NoopObjectStorage }
 
-func (listOK) List(context.Context, *pkgctx.SecurityContext, *pkgctx.StorageContext, storage.ListFilter) (*storage.QueryResult, error) {
+func (listOK) List(context.Context, *pkgctx.SecurityContext, *queryStorageCtx, storage.ListFilter) (*storage.QueryResult, error) {
 	return &storage.QueryResult{}, nil
 }
 
@@ -190,7 +190,7 @@ func TestProcess_CRUDAndBulkAndHardFail(t *testing.T) {
 	if err == nil {
 		t.Fatal("hard fail")
 	}
-	_, err = NewProcessor(storage.NewNoopObjectStorage(), "test").ProcessReferenceFile(ctx, &ReferenceFile{
+	_, err = NewProcessor(storage.NoopObjectStorage{}, "test").ProcessReferenceFile(ctx, &ReferenceFile{
 		Format: formatData,
 		Data:   []map[string]any{{"id": "x"}},
 	}, false)

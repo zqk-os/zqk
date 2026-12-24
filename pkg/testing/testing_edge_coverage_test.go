@@ -53,7 +53,11 @@ func TestEdgeCoverage_CopyDirErrorPaths(t *testing.T) {
 		t.Fatalf("write secretFile: %v", err)
 	}
 	if err := fileutil.Chmod(secretFile, 0o000); err == nil {
-		t.Cleanup(func() { _ = fileutil.Chmod(secretFile, 0o600) })
+		t.Cleanup(func() {
+			if chmodErr := fileutil.Chmod(secretFile, 0o600); chmodErr != nil {
+				t.Logf("cleanup chmod failed: %v", chmodErr)
+			}
+		})
 		if err := CopyDir(unreadableSrc, filepath.Join(tmp, "unreadable-dst")); err == nil {
 			t.Fatalf("expected error copying unreadable file")
 		}
@@ -79,8 +83,8 @@ func TestEdgeCoverage_FindProjectRootAndCopyHelpers(t *testing.T) {
 
 	// 2. GetProjectRootForIntegration skips when outside repo, and SnapshotTestHelper fallback.
 	t.Run("GetProjectRootForIntegration skips outside repo", func(t *testing.T) {
-		_ = GetProjectRootForIntegration(t)
-		t.Fatalf("expected GetProjectRootForIntegration to skip")
+		root := GetProjectRootForIntegration(t)
+		t.Fatalf("expected GetProjectRootForIntegration to skip, got %q", root)
 	})
 	if got := (&SnapshotTestHelper{OriginalRoot: "/orig"}).GetProjectRoot(); got != "/orig" {
 		t.Fatalf("expected OriginalRoot fallback, got %q", got)
@@ -146,18 +150,22 @@ func TestEdgeCoverage_SetupTestEnvironmentErrorAndBootstrapCLI(t *testing.T) {
 	}
 
 	// copySpecFilesToTest with empty/missing specs dir exercises no-op/error branches.
-	_ = copySpecFilesToTest(t.TempDir(), t.TempDir())
+	if err := copySpecFilesToTest(t.TempDir(), t.TempDir()); err != nil {
+		t.Logf("copySpecFilesToTest returned expected missing-specs error: %v", err)
+	}
 
 	// CopySpecsToTestRoot and CopyKindSynonymsToTestRoot happy paths from repo root.
 	specsDst := t.TempDir()
 	if err := CopySpecsToTestRoot(specsDst); err != nil {
 		t.Fatalf("CopySpecsToTestRoot: %v", err)
 	}
-	_ = CopyKindSynonymsToTestRoot(specsDst)
+	if err := CopyKindSynonymsToTestRoot(specsDst); err != nil {
+		t.Logf("CopyKindSynonymsToTestRoot returned: %v", err)
+	}
 
 	// SetupScenarioTestEnvironment skips when scenario dir does not exist.
 	t.Run("SetupScenarioTestEnvironment skips missing scenario", func(t *testing.T) {
-		_ = SetupScenarioTestEnvironment(t, "nonexistent-scenario-edge-cov-xyz")
-		t.Fatalf("expected skip for missing scenario")
+		env := SetupScenarioTestEnvironment(t, "nonexistent-scenario-edge-cov-xyz")
+		t.Fatalf("expected skip for missing scenario, got %+v", env)
 	})
 }

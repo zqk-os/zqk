@@ -1,6 +1,7 @@
 package testing
 
 import (
+	"errors"
 	"io"
 	"path/filepath"
 	"testing"
@@ -132,7 +133,9 @@ func CopyDir(src, dst string) error {
 		}
 
 		if _, err := io.Copy(dstFile, srcFile); err != nil {
-			_ = dstFile.Close()
+			if closeErr := dstFile.Close(); closeErr != nil {
+				return errors.Join(err, closeErr)
+			}
 			return err
 		}
 		if err := dstFile.Close(); err != nil {

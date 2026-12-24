@@ -60,25 +60,7 @@ func TestRegistry_EdgeCasesAndSecurityGuards(t *testing.T) {
 	}
 
 	// Install two valid manifests (including agent directive) and test sorted ListInstalled + skips
-	bundlesDir := filepath.Join(root, paths.ProjectDataDir, "bundles")
-	if err := fileutil.MkdirAll(bundlesDir, paths.DirPerm755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-	// Non-directory file inside .zqk/bundles should be skipped
-	if err := fileutil.WriteFile(filepath.Join(bundlesDir, "README.txt"), []byte("ignore"), paths.FilePerm644); err != nil {
-		t.Fatalf("WriteFile README.txt: %v", err)
-	}
-	// Directory without bundle.yaml or bundle.json should be skipped
-	if err := fileutil.MkdirAll(filepath.Join(bundlesDir, "empty-dir"), paths.DirPerm755); err != nil {
-		t.Fatalf("MkdirAll empty-dir: %v", err)
-	}
-	// Corrupted bundle.yaml should be skipped
-	if err := fileutil.MkdirAll(filepath.Join(bundlesDir, "corrupt-dir"), paths.DirPerm755); err != nil {
-		t.Fatalf("MkdirAll corrupt-dir: %v", err)
-	}
-	if err := fileutil.WriteFile(filepath.Join(bundlesDir, "corrupt-dir", "bundle.yaml"), []byte("{{{corrupt"), paths.FilePerm644); err != nil {
-		t.Fatalf("WriteFile corrupt bundle.yaml: %v", err)
-	}
+	seedBundleDirNoise(t, root)
 
 	packB := &LanguageBundleManifest{
 		SchemaVersion: "1.0",
@@ -129,5 +111,28 @@ func TestRegistry_EdgeCasesAndSecurityGuards(t *testing.T) {
 	}
 	if _, err := reg.Get("alpha-lang"); err == nil {
 		t.Fatal("expected alpha-lang to be removed")
+	}
+}
+
+func seedBundleDirNoise(t *testing.T, root string) {
+	t.Helper()
+	bundlesDir := filepath.Join(root, paths.ProjectDataDir, "bundles")
+	if err := fileutil.MkdirAll(bundlesDir, paths.DirPerm755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	// Non-directory file inside .zqk/bundles should be skipped
+	if err := fileutil.WriteFile(filepath.Join(bundlesDir, "README.txt"), []byte("ignore"), paths.FilePerm644); err != nil {
+		t.Fatalf("WriteFile README.txt: %v", err)
+	}
+	// Directory without bundle.yaml or bundle.json should be skipped
+	if err := fileutil.MkdirAll(filepath.Join(bundlesDir, "empty-dir"), paths.DirPerm755); err != nil {
+		t.Fatalf("MkdirAll empty-dir: %v", err)
+	}
+	// Corrupted bundle.yaml should be skipped
+	if err := fileutil.MkdirAll(filepath.Join(bundlesDir, "corrupt-dir"), paths.DirPerm755); err != nil {
+		t.Fatalf("MkdirAll corrupt-dir: %v", err)
+	}
+	if err := fileutil.WriteFile(filepath.Join(bundlesDir, "corrupt-dir", "bundle.yaml"), []byte("{{{corrupt"), paths.FilePerm644); err != nil {
+		t.Fatalf("WriteFile corrupt bundle.yaml: %v", err)
 	}
 }

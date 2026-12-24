@@ -93,6 +93,20 @@ func TestRegistry_MustRegister(t *testing.T) {
 	}
 }
 
+func withEmptyRegistry(t *testing.T, fn func()) {
+	t.Helper()
+	regMu.Lock()
+	saved := regMap
+	regMap = make(map[string]PredicateFunc)
+	regMu.Unlock()
+	defer func() {
+		regMu.Lock()
+		regMap = saved
+		regMu.Unlock()
+	}()
+	fn()
+}
+
 func TestRegistry_Names(t *testing.T) {
 	names := Names()
 	if len(names) == 0 {
@@ -105,20 +119,12 @@ func TestRegistry_Names(t *testing.T) {
 	}
 
 	// Test empty registry behavior by temporarily swapping regMap
-	regMu.Lock()
-	saved := regMap
-	regMap = make(map[string]PredicateFunc)
-	regMu.Unlock()
-
-	emptyNames := Names()
-	if len(emptyNames) != 0 {
-		t.Fatalf("expected 0 names in empty registry, got %d", len(emptyNames))
-	}
-
-	// Restore
-	regMu.Lock()
-	regMap = saved
-	regMu.Unlock()
+	withEmptyRegistry(t, func() {
+		emptyNames := Names()
+		if len(emptyNames) != 0 {
+			t.Fatalf("expected 0 names in empty registry, got %d", len(emptyNames))
+		}
+	})
 }
 
 func TestRegistry_Concurrency(t *testing.T) {
@@ -263,21 +269,13 @@ func TestVerify_UnregisteredPredicateEmptyAndPopulated(t *testing.T) {
 	}
 
 	// Empty registry case (temporarily isolate registry)
-	regMu.Lock()
-	saved := regMap
-	regMap = make(map[string]PredicateFunc)
-	regMu.Unlock()
-
-	repEmpty := Verify(context.Background(), unregReq)
-	cEmpty := repEmpty.Results[0].Criteria[0]
-	if !cEmpty.Skipped || cEmpty.Detail != detailRegEmpty {
-		t.Fatalf("expected detailRegEmpty in empty registry, got: %+v", cEmpty)
-	}
-
-	// Restore
-	regMu.Lock()
-	regMap = saved
-	regMu.Unlock()
+	withEmptyRegistry(t, func() {
+		repEmpty := Verify(context.Background(), unregReq)
+		cEmpty := repEmpty.Results[0].Criteria[0]
+		if !cEmpty.Skipped || cEmpty.Detail != detailRegEmpty {
+			t.Fatalf("expected detailRegEmpty in empty registry, got: %+v", cEmpty)
+		}
+	})
 }
 
 func TestVerify_PredicateFailureAndErrorTypes(t *testing.T) {

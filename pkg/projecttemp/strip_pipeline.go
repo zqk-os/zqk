@@ -73,8 +73,12 @@ func stageStripZQKLayout() pipeline.StageFunc {
 		if !ok || root == emptyValue {
 			return nil, nil
 		}
-		_ = fileutil.RemoveAll(datacell.ProcessPrimaryDir(root))          //nolint:errcheck // best-effort teardown
-		_ = fileutil.RemoveAll(filepath.Join(root, paths.ProjectDataDir)) //nolint:errcheck // best-effort teardown
+		if err := fileutil.RemoveAll(datacell.ProcessPrimaryDir(root)); err != nil {
+			return nil, err
+		}
+		if err := fileutil.RemoveAll(filepath.Join(root, paths.ProjectDataDir)); err != nil {
+			return nil, err
+		}
 		return nil, nil
 	}
 }

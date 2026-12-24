@@ -295,118 +295,51 @@ func TestDecodePointer(t *testing.T) {
 }
 
 func TestIsNilOrZero(t *testing.T) {
-	// Untyped nil
-	if !IsNilOrZero(nil) {
-		t.Fatal("expected IsNilOrZero(nil) to be true")
-	}
-
-	// Typed nil pointer
-	var nilIntPtr *int
-	if !IsNilOrZero(nilIntPtr) {
-		t.Fatal("expected IsNilOrZero(nilIntPtr) to be true")
-	}
-
-	// Typed nil struct pointer
-	var nilStructPtr *sampleStruct
-	if !IsNilOrZero(nilStructPtr) {
-		t.Fatal("expected IsNilOrZero(nilStructPtr) to be true")
-	}
-
-	// Nil slice
-	var nilSlice []string
-	if !IsNilOrZero(nilSlice) {
-		t.Fatal("expected IsNilOrZero(nilSlice) to be true")
-	}
-
-	// Nil map
-	var nilMap map[string]int
-	if !IsNilOrZero(nilMap) {
-		t.Fatal("expected IsNilOrZero(nilMap) to be true")
-	}
-
-	// Nil channel
-	var nilChan chan int
-	if !IsNilOrZero(nilChan) {
-		t.Fatal("expected IsNilOrZero(nilChan) to be true")
-	}
-
-	// Nil func
-	var nilFunc func()
-	if !IsNilOrZero(nilFunc) {
-		t.Fatal("expected IsNilOrZero(nilFunc) to be true")
-	}
-
-	// Non-nil empty slice (should be false: allocated, not nil)
-	emptySlice := []string{}
-	if IsNilOrZero(emptySlice) {
-		t.Fatal("expected IsNilOrZero(emptySlice) to be false")
-	}
-
-	// Non-nil populated slice
-	populatedSlice := []string{"data"}
-	if IsNilOrZero(populatedSlice) {
-		t.Fatal("expected IsNilOrZero(populatedSlice) to be false")
-	}
-
-	// Non-nil empty map (should be false)
-	emptyMap := map[string]int{}
-	if IsNilOrZero(emptyMap) {
-		t.Fatal("expected IsNilOrZero(emptyMap) to be false")
-	}
-
-	// Non-nil channel
-	activeChan := make(chan int)
-	if IsNilOrZero(activeChan) {
-		t.Fatal("expected IsNilOrZero(activeChan) to be false")
-	}
-
-	// Non-nil func
-	activeFunc := func() {}
-	if IsNilOrZero(activeFunc) {
-		t.Fatal("expected IsNilOrZero(activeFunc) to be false")
-	}
-
-	// Zero primitives
-	if !IsNilOrZero(0) {
-		t.Fatal("expected IsNilOrZero(0) to be true")
-	}
-	if !IsNilOrZero(int64(0)) {
-		t.Fatal("expected IsNilOrZero(int64(0)) to be true")
-	}
-	if !IsNilOrZero(uint(0)) {
-		t.Fatal("expected IsNilOrZero(uint(0)) to be true")
-	}
-	if !IsNilOrZero(0.0) {
-		t.Fatal("expected IsNilOrZero(0.0) to be true")
-	}
-	if !IsNilOrZero("") {
-		t.Fatal("expected IsNilOrZero(\"\") to be true")
-	}
-	if !IsNilOrZero(false) {
-		t.Fatal("expected IsNilOrZero(false) to be true")
-	}
-	if !IsNilOrZero(sampleStruct{}) {
-		t.Fatal("expected IsNilOrZero(emptyStruct) to be true")
-	}
-
-	// Non-zero values
-	if IsNilOrZero(42) {
-		t.Fatal("expected IsNilOrZero(42) to be false")
-	}
-	if IsNilOrZero("non-empty") {
-		t.Fatal("expected IsNilOrZero(\"non-empty\") to be false")
-	}
-	if IsNilOrZero(true) {
-		t.Fatal("expected IsNilOrZero(true) to be false")
-	}
-	if IsNilOrZero(sampleStruct{Name: "test"}) {
-		t.Fatal("expected IsNilOrZero(populatedStruct) to be false")
-	}
-
-	// Allocated non-nil pointer pointing to zero value (pointer itself is non-nil/non-zero)
+	var (
+		nilIntPtr    *int
+		nilStructPtr *sampleStruct
+		nilSlice     []string
+		nilMap       map[string]int
+		nilChan      chan int
+		nilFunc      func()
+	)
 	zeroInt := 0
-	if IsNilOrZero(&zeroInt) {
-		t.Fatal("expected allocated pointer to zero int to be false (pointer itself is non-nil)")
+
+	cases := []struct {
+		name string
+		val  any
+		want bool
+	}{
+		{name: "untyped nil", val: nil, want: true},
+		{name: "typed nil int pointer", val: nilIntPtr, want: true},
+		{name: "typed nil struct pointer", val: nilStructPtr, want: true},
+		{name: "nil slice", val: nilSlice, want: true},
+		{name: "nil map", val: nilMap, want: true},
+		{name: "nil chan", val: nilChan, want: true},
+		{name: "nil func", val: nilFunc, want: true},
+		{name: "allocated empty slice", val: []string{}, want: false},
+		{name: "populated slice", val: []string{"data"}, want: false},
+		{name: "allocated empty map", val: map[string]int{}, want: false},
+		{name: "active chan", val: make(chan int), want: false},
+		{name: "active func", val: func() {}, want: false},
+		{name: "zero int", val: 0, want: true},
+		{name: "zero int64", val: int64(0), want: true},
+		{name: "zero uint", val: uint(0), want: true},
+		{name: "zero float64", val: 0.0, want: true},
+		{name: "empty string", val: "", want: true},
+		{name: "false bool", val: false, want: true},
+		{name: "empty struct", val: sampleStruct{}, want: true},
+		{name: "non-zero int", val: 42, want: false},
+		{name: "non-empty string", val: "non-empty", want: false},
+		{name: "true bool", val: true, want: false},
+		{name: "populated struct", val: sampleStruct{Name: "test"}, want: false},
+		{name: "allocated pointer to zero int", val: &zeroInt, want: false},
+	}
+
+	for _, tc := range cases {
+		if got := IsNilOrZero(tc.val); got != tc.want {
+			t.Fatalf("IsNilOrZero(%s) = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 
