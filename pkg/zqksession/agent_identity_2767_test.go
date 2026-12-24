@@ -53,17 +53,22 @@ func (s *inMemorySessionStorage) Update(_ context.Context, _ *storage.SecurityCo
 	return nil
 }
 
+func setAgentSessionEnv(t *testing.T, sessionID, agentID, hostSessionID, parentSessionID, persona string) {
+	t.Helper()
+	t.Setenv(zqkenv.SessionID().Name(), sessionID)
+	t.Setenv(zqkenv.AgentID().Name(), agentID)
+	t.Setenv(zqkenv.HostSessionID().Name(), hostSessionID)
+	t.Setenv(zqkenv.ParentSessionID().Name(), parentSessionID)
+	t.Setenv(zqkenv.Persona().Name(), persona)
+}
+
 func TestAgentProcessSessions_IsolatedPerProcessAndPopulatesHostSession(t *testing.T) {
 	tmp := t.TempDir()
 	sp := newInMemorySessionStorage()
 	ctx := context.Background()
 
 	// 1. Human session uses shared state file.
-	t.Setenv(zqkenv.SessionID().Name(), "")
-	t.Setenv(zqkenv.AgentID().Name(), "")
-	t.Setenv(zqkenv.HostSessionID().Name(), "")
-	t.Setenv(zqkenv.ParentSessionID().Name(), "")
-	t.Setenv(zqkenv.Persona().Name(), "")
+	setAgentSessionEnv(t, "", "", "", "", "")
 
 	humanSID := StartCLISession(ctx, tmp, "human-cli", "ACC-HUMAN-1", sp)
 	if humanSID == "" {
@@ -261,11 +266,7 @@ func TestAgentWorkerSessions_ResolveProvisionedSeatAccount(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. StartCLISession for an agent_worker with ACC-SYSTEM resolves matching seat account.
-	t.Setenv(zqkenv.SessionID().Name(), "")
-	t.Setenv(zqkenv.AgentID().Name(), "cursor-tpm")
-	t.Setenv(zqkenv.HostSessionID().Name(), "")
-	t.Setenv(zqkenv.ParentSessionID().Name(), "")
-	t.Setenv(zqkenv.Persona().Name(), "PER-COMMUNITY-TPM")
+	setAgentSessionEnv(t, "", "cursor-tpm", "", "", "PER-COMMUNITY-TPM")
 
 	cliSID := StartCLISession(ctx, tmp, "tpm-cli", pkgctx.SystemAccountID, sp)
 	cliObj, err := sp.Read(ctx, pkgctx.NewSystemSecurityContext(), cliSID)

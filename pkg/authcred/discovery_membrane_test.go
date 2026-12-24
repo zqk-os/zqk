@@ -43,7 +43,10 @@ func TestFilterKindsForDiscovery(t *testing.T) {
 	if !slicesEqual(got, []string{objects.KindAgentTask, objects.KindBacklogItem}) {
 		t.Fatalf("doer filtered=%v", got)
 	}
-	gotAll, _ := FilterKindsForDiscovery(doer, all, true)
+	gotAll, laneAll := FilterKindsForDiscovery(doer, all, true)
+	if laneAll != DiscoveryLaneDoer {
+		t.Fatalf("lane=%s", laneAll)
+	}
 	if !slicesEqual(gotAll, all) {
 		t.Fatalf("--all-kinds should pass through: %v", gotAll)
 	}
