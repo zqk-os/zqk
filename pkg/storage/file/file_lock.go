@@ -1,9 +1,11 @@
 package file
 
 import (
+	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"math/rand/v2"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -496,7 +498,7 @@ const (
 	maxLockRetryBackoff     = 100 * time.Millisecond
 )
 
-// jitteredLockBackoff applies non-cryptographic equal jitter in [backoff/2, backoff]
+// jitteredLockBackoff applies equal jitter in [backoff/2, backoff]
 // capped at remaining so concurrent processes break lock-step convoys without overshooting deadline.
 func jitteredLockBackoff(backoff, remaining time.Duration) time.Duration {
 	if remaining <= 0 {
@@ -504,7 +506,18 @@ func jitteredLockBackoff(backoff, remaining time.Duration) time.Duration {
 	}
 	sleep := backoff
 	if half := backoff / 2; half > 0 {
-		sleep = half + time.Duration(rand.Int64N(int64(half)+1))
+		var buf [8]byte
+		if _, err := rand.Read(buf[:]); err != nil {
+			logging.LogSwallowedError(err)
+			sleep = half
+		} else {
+			jitter := binary.LittleEndian.Uint64(buf[:]) % uint64(half+1)
+			if jitter <= math.MaxInt64 {
+				sleep = half + time.Duration(jitter)
+			} else {
+				sleep = half
+			}
+		}
 	}
 	if sleep > remaining {
 		return remaining
