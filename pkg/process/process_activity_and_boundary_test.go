@@ -419,11 +419,27 @@ func TestWakeLease_ExpiryAndActiveConversationBoundaries(t *testing.T) {
 	}
 }
 
+func newWakeLeaseTestEnv(t *testing.T) (string, time.Time) {
+	t.Helper()
+	return t.TempDir(), time.Now().UTC()
+}
+
+func newActiveWakeLease(projectRoot string, pid int, convID, startTime string, now time.Time) WakeLease {
+	return WakeLease{
+		SchemaVersion:  WakeLeaseSchemaVersion,
+		PID:            pid,
+		ProjectRoot:    projectRoot,
+		ConversationID: convID,
+		StartTime:      startTime,
+		StartedAt:      now.Format(time.RFC3339Nano),
+		ExpiresAt:      now.Add(5 * time.Minute).Format(time.RFC3339Nano),
+	}
+}
+
 func TestActiveConversationLease_PruneRemoveErrorFailsClosed(t *testing.T) {
 	t.Parallel()
 
-	root := t.TempDir()
-	now := time.Now().UTC()
+	root, now := newWakeLeaseTestEnv(t)
 	leasesDir := paths.WakeLeasesDir(root)
 	if err := fileutil.EnsureDir(leasesDir); err != nil {
 		t.Fatalf("ensure leases dir: %v", err)
@@ -446,15 +462,7 @@ func TestActiveConversationLease_PruneRemoveErrorFailsClosed(t *testing.T) {
 		if err := fileutil.WriteSecureFile(filepath.Join(blockerDir, "keep.txt"), []byte("x")); err != nil {
 			t.Fatalf("write blocker child: %v", err)
 		}
-		raw, err := json.Marshal(WakeLease{
-			SchemaVersion:  WakeLeaseSchemaVersion,
-			PID:            tc.pid,
-			ProjectRoot:    CanonicalProjectRoot(root),
-			ConversationID: tc.conv,
-			StartTime:      "T-OLD",
-			StartedAt:      now.Format(time.RFC3339Nano),
-			ExpiresAt:      now.Add(5 * time.Minute).Format(time.RFC3339Nano),
-		})
+		raw, err := json.Marshal(newActiveWakeLease(CanonicalProjectRoot(root), tc.pid, tc.conv, "T-OLD", now))
 		if err != nil {
 			t.Fatalf("marshal alias lease: %v", err)
 		}
@@ -474,21 +482,13 @@ func TestActiveConversationLease_PruneRemoveErrorFailsClosed(t *testing.T) {
 func TestWakeLease_ConcurrentRaceClean(t *testing.T) {
 	t.Parallel()
 
-	root := t.TempDir()
-	now := time.Now().UTC()
+	root, now := newWakeLeaseTestEnv(t)
 	errCh := make(chan error, 16)
 
 	wg := goroutinelabels.StartTestGoroutines(t, 4, "wake_lease_race", "concurrent wake lease lifecycle", func(id int) {
 		pid := 70000 + id
 		conv := "conv-race-" + string(rune('a'+id))
-		if _, err := WriteWakeLease(root, WakeLease{
-			PID:            pid,
-			ProjectRoot:    root,
-			ConversationID: conv,
-			StartTime:      "T-RACE",
-			StartedAt:      now.Format(time.RFC3339Nano),
-			ExpiresAt:      now.Add(5 * time.Minute).Format(time.RFC3339Nano),
-		}); err != nil {
+		if _, err := WriteWakeLease(root, newActiveWakeLease(root, pid, conv, "T-RACE", now)); err != nil {
 			errCh <- err
 			return
 		}

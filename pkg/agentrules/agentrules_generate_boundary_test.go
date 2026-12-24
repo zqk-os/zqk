@@ -56,11 +56,30 @@ func TestGenerateRules_EmptyProjectRootResolution(t *testing.T) {
 	assert.Equal(t, []string{".cursorrules"}, resNested.Written)
 }
 
+func setupDirWithCursorRules(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, fileutil.WriteSecureFile(filepath.Join(dir, ".cursorrules"), []byte("existing")))
+	return dir
+}
+
+func runRulesGenerateCmd(t *testing.T, root string, args ...string) (string, error) {
+	t.Helper()
+	cmd := bldr.NewRulesGenerateCommandBuilder()
+	buf := &bytes.Buffer{}
+	cmd.SetOut(buf)
+	cmd.SetErr(buf)
+	cli.SetContext(cmd, cli.ContextForProjectRoot(root))
+	cmd.SetContext(pkgctx.WithCommandOutputWriter(t.Context(), buf))
+	cmd.SetArgs(args)
+	err := cmd.Execute()
+	return buf.String(), err
+}
+
 func TestGenerateRules_DryRunExistingFilesAndUnknownHost(t *testing.T) {
 	t.Parallel()
 
-	tmpDir := t.TempDir()
-	require.NoError(t, fileutil.WriteSecureFile(filepath.Join(tmpDir, ".cursorrules"), []byte("existing")))
+	tmpDir := setupDirWithCursorRules(t)
 
 	// DryRun without Force marks existing as skipped and missing as written.
 	res, err := agentrules.GenerateRules(tmpDir, agentrules.RulesGenerateOptions{
@@ -123,46 +142,27 @@ func TestGenerateRules_FailClosedUnwritableTargets(t *testing.T) {
 func TestRunRulesGenerate_DryRunSkippedAndErrorPaths(t *testing.T) {
 	t.Parallel()
 
-	tmpDir := t.TempDir()
-	require.NoError(t, fileutil.WriteSecureFile(filepath.Join(tmpDir, ".cursorrules"), []byte("existing")))
+	tmpDir := setupDirWithCursorRules(t)
 
 	// 1. Dry-run with one existing file and one new file covers both [WOULD WRITE] and [WOULD SKIP].
-	dryCmd := bldr.NewRulesGenerateCommandBuilder()
-	dryBuf := &bytes.Buffer{}
-	dryCmd.SetOut(dryBuf)
-	dryCmd.SetErr(dryBuf)
-	cli.SetContext(dryCmd, cli.ContextForProjectRoot(tmpDir))
-	dryCmd.SetContext(pkgctx.WithCommandOutputWriter(t.Context(), dryBuf))
-	dryCmd.SetArgs([]string{"--host", "cursor,claude", "--dry-run"})
-	require.NoError(t, dryCmd.Execute())
-	assert.Contains(t, dryBuf.String(), "[WOULD WRITE]")
-	assert.Contains(t, dryBuf.String(), "[WOULD SKIP]")
+	dryOut, err := runRulesGenerateCmd(t, tmpDir, "--host", "cursor,claude", "--dry-run")
+	require.NoError(t, err)
+	assert.Contains(t, dryOut, "[WOULD WRITE]")
+	assert.Contains(t, dryOut, "[WOULD SKIP]")
 	assert.NoFileExists(t, filepath.Join(tmpDir, "CLAUDE.md"))
 
 	// 2. Real run with one existing file and one new file covers both Wrote and Skipped branches.
-	runCmd := bldr.NewRulesGenerateCommandBuilder()
-	runBuf := &bytes.Buffer{}
-	runCmd.SetOut(runBuf)
-	runCmd.SetErr(runBuf)
-	cli.SetContext(runCmd, cli.ContextForProjectRoot(tmpDir))
-	runCmd.SetContext(pkgctx.WithCommandOutputWriter(t.Context(), runBuf))
-	runCmd.SetArgs([]string{"--host", "cursor,claude"})
-	require.NoError(t, runCmd.Execute())
-	assert.Contains(t, runBuf.String(), "Wrote CLAUDE.md")
-	assert.Contains(t, runBuf.String(), "Skipped .cursorrules")
+	runOut, err := runRulesGenerateCmd(t, tmpDir, "--host", "cursor,claude")
+	require.NoError(t, err)
+	assert.Contains(t, runOut, "Wrote CLAUDE.md")
+	assert.Contains(t, runOut, "Skipped .cursorrules")
 	assert.FileExists(t, filepath.Join(tmpDir, "CLAUDE.md"))
 
 	// 3. GenerateRules failure propagates cleanly through RunRulesGenerate.
 	blockedDir := t.TempDir()
 	require.NoError(t, fileutil.WriteSecureFile(filepath.Join(blockedDir, ".agents"), []byte("blocker")))
-	failCmd := bldr.NewRulesGenerateCommandBuilder()
-	failBuf := &bytes.Buffer{}
-	failCmd.SetOut(failBuf)
-	failCmd.SetErr(failBuf)
-	cli.SetContext(failCmd, cli.ContextForProjectRoot(blockedDir))
-	failCmd.SetContext(pkgctx.WithCommandOutputWriter(t.Context(), failBuf))
-	failCmd.SetArgs([]string{"--host", "agents"})
-	require.Error(t, failCmd.Execute())
+	_, err = runRulesGenerateCmd(t, blockedDir, "--host", "agents")
+	require.Error(t, err)
 }
 
 func TestRunRulesGenerate_MissingFlagsAndFallbackRoot(t *testing.T) {
