@@ -59,8 +59,12 @@ func TestReadLoadAvgAndCPUTicks(t *testing.T) {
 	if tickOK && total < idle {
 		t.Fatalf("ticks idle=%d total=%d", idle, total)
 	}
-	_ = CurrentLevel()
-	_ = CurrentLevelExcluding(1)
+	if lvl := CurrentLevel(); lvl < LevelHeadroom || lvl > LevelStarve {
+		t.Fatalf("unexpected CurrentLevel: %v", lvl)
+	}
+	if lvl := CurrentLevelExcluding(1); lvl < LevelHeadroom || lvl > LevelStarve {
+		t.Fatalf("unexpected CurrentLevelExcluding(1): %v", lvl)
+	}
 }
 
 func TestOSSamplerCachesActiveSampler(t *testing.T) {
