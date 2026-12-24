@@ -46,9 +46,13 @@ func FuzzKernelCASMutation(f *testing.F) {
 		}
 
 		// Execute against reconcile index pipeline
-		_ = kernelcas.RunReconcileIndex(context.Background(), nil, m)
+		if err := kernelcas.RunReconcileIndex(context.Background(), nil, m); err != nil && err.Error() == "" {
+			t.Fatal("RunReconcileIndex returned an error with an empty message")
+		}
 
 		// Execute against erase pipeline
-		_ = kernelcas.RunErase(context.Background(), nil, m)
+		if err := kernelcas.RunErase(context.Background(), nil, m); err != nil && err.Error() == "" {
+			t.Fatal("RunErase returned an error with an empty message")
+		}
 	})
 }

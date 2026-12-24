@@ -93,7 +93,13 @@ func ValidateEvidence(repoRoot string, ev Evidence) error {
 		return fmt.Errorf("closure evidence requires a non-empty bundle_command_fingerprint")
 	}
 
-	// 1. Check bundle log on disk and enforce containment within repoRoot
+	if err := validateBundleLogPath(repoRoot, logPath); err != nil {
+		return err
+	}
+	return verifyGreenHealthRecord(repoRoot, jobID, fingerprint)
+}
+
+func validateBundleLogPath(repoRoot, logPath string) error {
 	absRoot, err := filepath.Abs(repoRoot)
 	if err != nil {
 		return fmt.Errorf("invalid repo root %q: %w", repoRoot, err)
@@ -130,8 +136,10 @@ func ValidateEvidence(repoRoot string, ev Evidence) error {
 	if err != nil || relLog == ".." || strings.HasPrefix(relLog, ".."+string(filepath.Separator)) || filepath.IsAbs(relLog) {
 		return fmt.Errorf("bundle log %q escapes repository root", logPath)
 	}
+	return nil
+}
 
-	// 2. Read and verify health.jsonl
+func verifyGreenHealthRecord(repoRoot, jobID, fingerprint string) error {
 	healthPath := filepath.Join(repoRoot, paths.ProjectDataDir, paths.SchedulerLogsDir, paths.SchedulerCVSSubdir, paths.SchedulerTestBundlesSubdir, "health.jsonl")
 	healthFile, err := fileutil.Open(healthPath)
 	if err != nil {

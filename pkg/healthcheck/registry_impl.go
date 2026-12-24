@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -43,7 +44,7 @@ func NewRegistry(projectRoot string) *DefaultRegistryImpl {
 		enabled:     make(map[string]bool),
 	}
 	if projectRoot != emptyValue {
-		_ = r.loadConfig()
+		logging.LogSwallowedError(r.loadConfig())
 	}
 	return r
 }
