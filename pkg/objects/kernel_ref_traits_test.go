@@ -1,7 +1,6 @@
 package objects
 
 import (
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,15 +10,21 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-func TestKernelRefSpecsDeclareReferenceGroup(t *testing.T) {
-	t.Parallel()
-	specsDir := objectSpecsDirForTest(t)
-	entries, err := os.ReadDir(specsDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+var canonicalKernelSpecSubdirs = []string{"kernel", "platform"}
+
+type kernelRefSpecAudit struct {
+	banned            []string
+	missingGroup      []string
+	listedIndividuals []string
+	sensitiveQuery    []string
+	scanned           int
+}
+
+func auditKernelRefSpecs(t *testing.T, specsDir string) kernelRefSpecAudit {
+	t.Helper()
 	queryIndividuals := map[string]struct{}{}
 	for _, tname := range kernelRefQueryTraitIndividuals {
 		if tname == "readable" {
@@ -27,66 +32,139 @@ func TestKernelRefSpecsDeclareReferenceGroup(t *testing.T) {
 		}
 		queryIndividuals[tname] = struct{}{}
 	}
-	var missingGroup, listedIndividuals, sensitiveQuery, banned []string
-	for _, ent := range entries {
-		if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".yaml") {
-			continue
-		}
-		raw, err := fileutil.ReadFile(filepath.Clean(filepath.Join(specsDir, ent.Name()))) // #nosec G304
+	var out kernelRefSpecAudit
+	for _, sub := range canonicalKernelSpecSubdirs {
+		subDir := filepath.Join(specsDir, sub)
+		entries, err := os.ReadDir(subDir)
 		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
 			t.Fatal(err)
 		}
-		var spec Spec
-		if err := yaml.Unmarshal(raw, &spec); err != nil {
-			t.Fatalf("%s: %v", ent.Name(), err)
-		}
-		for fname, fdef := range spec.Fields {
-			if _, bannedName := nonKernelRefFieldNames[fname]; bannedName {
-				banned = append(banned, ent.Name()+":"+fname)
+		for _, ent := range entries {
+			if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".yaml") {
 				continue
 			}
-			if !IsKernelObjectRefField(fname) {
-				continue
-			}
-			fieldMap, _ := fdef.(map[string]any)
-			traits := ExtractFieldTraits(fieldMap)
-			sensitive := FieldChecklistSecurityIsSensitive(fieldSecurity(fieldMap))
-			hasGroup := false
-			hasQuery := false
-			for _, tr := range traits {
-				if tr == TraitFieldReferenceGroup {
-					hasGroup = true
-				}
-				if _, ok := queryIndividuals[tr]; ok {
-					hasQuery = true
-				}
-			}
-			key := ent.Name() + ":" + fname
-			if sensitive {
-				if hasGroup || hasQuery {
-					sensitiveQuery = append(sensitiveQuery, key)
-				}
-				continue
-			}
-			if !hasGroup {
-				missingGroup = append(missingGroup, key)
-			}
-			if hasQuery {
-				listedIndividuals = append(listedIndividuals, key)
-			}
+			out.scanned++
+			auditKernelRefSpecFile(t, filepath.Join(subDir, ent.Name()), filepath.Join(sub, ent.Name()), queryIndividuals, &out)
 		}
 	}
-	if len(banned) > 0 {
-		t.Errorf("non-kernel _ref suffixes still in object_specs: %s", strings.Join(banned, ", "))
+	return out
+}
+
+func auditKernelRefSpecFile(t *testing.T, fullPath, label string, queryIndividuals map[string]struct{}, out *kernelRefSpecAudit) {
+	t.Helper()
+	raw, err := fileutil.ReadFile(filepath.Clean(fullPath)) // #nosec G304
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(missingGroup) > 0 {
-		t.Errorf("kernel refs missing %s: %s", TraitFieldReferenceGroup, strings.Join(missingGroup, ", "))
+	var spec Spec
+	if err := yaml.Unmarshal(raw, &spec); err != nil {
+		t.Fatalf("%s: %v", label, err)
 	}
-	if len(listedIndividuals) > 0 {
-		t.Errorf("kernel refs list query traits instead of %s: %s", TraitFieldReferenceGroup, strings.Join(listedIndividuals, ", "))
+	for fname, fdef := range spec.Fields {
+		if _, bannedName := nonKernelRefFieldNames[fname]; bannedName {
+			out.banned = append(out.banned, label+":"+fname)
+			continue
+		}
+		if !IsKernelObjectRefField(fname) {
+			continue
+		}
+		fieldMap, _ := fdef.(map[string]any)
+		traits := ExtractFieldTraits(fieldMap)
+		sensitive := FieldChecklistSecurityIsSensitive(fieldSecurity(fieldMap))
+		hasGroup, hasQuery := false, false
+		for _, tr := range traits {
+			if tr == TraitFieldReferenceGroup {
+				hasGroup = true
+			}
+			if _, ok := queryIndividuals[tr]; ok {
+				hasQuery = true
+			}
+		}
+		key := label + ":" + fname
+		if sensitive {
+			if hasGroup || hasQuery {
+				out.sensitiveQuery = append(out.sensitiveQuery, key)
+			}
+			continue
+		}
+		if !hasGroup {
+			out.missingGroup = append(out.missingGroup, key)
+		}
+		if hasQuery {
+			out.listedIndividuals = append(out.listedIndividuals, key)
+		}
 	}
-	if len(sensitiveQuery) > 0 {
-		t.Errorf("sensitive refs must not be queryable via %s: %s", TraitFieldReferenceGroup, strings.Join(sensitiveQuery, ", "))
+}
+
+func TestKernelRefSpecsDeclareReferenceGroup(t *testing.T) {
+	t.Parallel()
+	specsDir := objectSpecsDirForTest(t)
+	res := auditKernelRefSpecs(t, specsDir)
+	if res.scanned == 0 {
+		t.Fatalf("expected canonical kernel/platform specs under %s, scanned 0", specsDir)
+	}
+	if len(res.banned) > 0 {
+		t.Errorf("non-kernel _ref suffixes still in object_specs: %s", strings.Join(res.banned, ", "))
+	}
+	if len(res.missingGroup) > 0 {
+		t.Errorf("kernel refs missing %s: %s", TraitFieldReferenceGroup, strings.Join(res.missingGroup, ", "))
+	}
+	if len(res.listedIndividuals) > 0 {
+		t.Errorf("kernel refs list query traits instead of %s: %s", TraitFieldReferenceGroup, strings.Join(res.listedIndividuals, ", "))
+	}
+	if len(res.sensitiveQuery) > 0 {
+		t.Errorf("sensitive refs must not be queryable via %s: %s", TraitFieldReferenceGroup, strings.Join(res.sensitiveQuery, ", "))
+	}
+}
+
+func TestKernelRefSpecsDeclareReferenceGroup_HermeticIgnoresUntrackedFlatSpecs(t *testing.T) {
+	t.Parallel()
+	tmpSpecs := filepath.Join(t.TempDir(), paths.ProcessInternalObjectSpecsDir)
+	kernelDir := filepath.Join(tmpSpecs, "kernel")
+	extraSubDir := filepath.Join(tmpSpecs, "extra_pack")
+	if err := fileutil.MkdirAll(kernelDir, paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir kernel: %v", err)
+	}
+	if err := fileutil.MkdirAll(extraSubDir, paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir extra_pack: %v", err)
+	}
+
+	validKernelSpec := "schema_version: 2.0.0\nontology: sample_kernel\nfields:\n  goal_refs:\n    traits:\n      - field_reference_group\n  owner_ref:\n    checklist:\n      security: sensitive\n    traits:\n      - readable\n"
+	if err := fileutil.WriteFile(filepath.Join(kernelDir, "sample_kernel.yaml"), []byte(validKernelSpec), paths.FilePerm644); err != nil {
+		t.Fatalf("write valid kernel spec: %v", err)
+	}
+
+	// Simulate untracked synced flat specs in live workspace .zqk/specs/objects/ and non-canonical subdirs.
+	pollutedFlat := "schema_version: 2.0.0\nontology: glossary_term\nfields:\n  scheme_ref:\n    traits:\n      - field_reference_group\n      - filterable\n      - groupable\n  branch_ref:\n    traits:\n      - readable\n"
+	if err := fileutil.WriteFile(filepath.Join(tmpSpecs, "glossary_term.yaml"), []byte(pollutedFlat), paths.FilePerm644); err != nil {
+		t.Fatalf("write flat polluted spec: %v", err)
+	}
+	if err := fileutil.WriteFile(filepath.Join(extraSubDir, "nested_pack.yaml"), []byte(pollutedFlat), paths.FilePerm644); err != nil {
+		t.Fatalf("write nested polluted spec: %v", err)
+	}
+
+	clean := auditKernelRefSpecs(t, tmpSpecs)
+	if clean.scanned != 1 {
+		t.Fatalf("expected 1 canonical kernel spec scanned, got %d", clean.scanned)
+	}
+	if len(clean.banned) != 0 || len(clean.missingGroup) != 0 || len(clean.listedIndividuals) != 0 || len(clean.sensitiveQuery) != 0 {
+		t.Fatalf("expected zero violations when only untracked flat/extra specs are polluted, got %+v", clean)
+	}
+
+	// Negative boundary: violations inside canonical kernel/ must be caught fail-closed.
+	badKernelSpec := "schema_version: 2.0.0\nontology: bad_kernel\nfields:\n  branch_ref:\n    traits:\n      - readable\n  goal_refs:\n    traits:\n      - readable\n  parent_ref:\n    traits:\n      - field_reference_group\n      - filterable\n  secret_ref:\n    checklist:\n      security: sensitive\n    traits:\n      - field_reference_group\n"
+	if err := fileutil.WriteFile(filepath.Join(kernelDir, "bad_kernel.yaml"), []byte(badKernelSpec), paths.FilePerm644); err != nil {
+		t.Fatalf("write bad kernel spec: %v", err)
+	}
+	bad := auditKernelRefSpecs(t, tmpSpecs)
+	if bad.scanned != 2 {
+		t.Fatalf("expected 2 canonical specs scanned, got %d", bad.scanned)
+	}
+	if len(bad.banned) != 1 || len(bad.missingGroup) != 1 || len(bad.listedIndividuals) != 1 || len(bad.sensitiveQuery) != 1 {
+		t.Fatalf("expected all 4 violation classes caught, got %+v", bad)
 	}
 }
 
