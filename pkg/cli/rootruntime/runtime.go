@@ -253,6 +253,9 @@ func DrainBeforeExit(timeout time.Duration, hookWait func(), stderr io.Writer) {
 			WithError(drainErr).
 			Log()
 	}
+	// DrainAll can apply write-behind updates that re-arm the debounced reverse-reference
+	// persist timer; flush any newly dirtied snapshot before exit (no-op when clean).
+	storage.FlushPendingReverseReferenceIndexPersist()
 	if darwinErr := filecas.DrainDarwinSyncQueueContext(drainCtx); darwinErr != nil {
 		logging.Fluent(logging.NewLogger(stderr, logging.WarnLevel, logging.NewTextFormatter(drainCtx))).
 			Warn("darwin CAS sync queue drain completed with warnings").
