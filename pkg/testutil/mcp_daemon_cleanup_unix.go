@@ -4,7 +4,8 @@ package testutil
 
 import "syscall"
 
-func reapIfDirectChild(pid int) {
+func reapIfDirectChild(pid int) bool {
 	var ws syscall.WaitStatus
-	_, _ = syscall.Wait4(pid, &ws, syscall.WNOHANG, nil)
+	reapedPID, err := syscall.Wait4(pid, &ws, syscall.WNOHANG, nil)
+	return err == nil && reapedPID == pid
 }

@@ -73,14 +73,16 @@ func FingerprintLifecyclePreconditions(projectRoot, kind string) (string, error)
 	data, err := fileutil.ReadFile(lcPath) //nolint:gosec // project-local lifecycle
 	if err != nil && fileutil.IsNotExist(err) {
 		targetFile := kind + "_lifecycle.yaml"
-		_ = filepath.WalkDir(lcBase, func(p string, d fileutil.DirEntry, wErr error) error {
+		if walkErr := filepath.WalkDir(lcBase, func(p string, d fileutil.DirEntry, wErr error) error {
 			if wErr == nil && d != nil && !d.IsDir() && d.Name() == targetFile {
 				lcPath = p
 				data, err = fileutil.ReadFile(lcPath)
 				return filepath.SkipAll
 			}
 			return nil
-		})
+		}); walkErr != nil && !fileutil.IsNotExist(walkErr) {
+			return "", walkErr
+		}
 	}
 	if err != nil {
 		if fileutil.IsNotExist(err) {
@@ -210,7 +212,7 @@ func HasDispatchIdentity(obj map[string]any) bool {
 	if obj == nil {
 		return false
 	}
-	if s, ok := obj[objects.FieldKeyTeamConfigurationRef].(string); ok && strings.TrimSpace(s) != "" {
+	if strings.TrimSpace(objects.GetString(obj, objects.FieldKeyTeamConfigurationRef)) != "" {
 		return true
 	}
 	switch v := obj[objects.FieldKeyPersonaRefs].(type) {

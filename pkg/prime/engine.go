@@ -66,15 +66,9 @@ func (e *Engine) Prime(ctx context.Context, opts PrimeOptions) (*PrimeResult, er
 	}
 	start := time.Now()
 
-	root := e.projectRoot
-	if opts.ProjectRoot != "" {
-		root = filepath.Clean(opts.ProjectRoot)
-		if abs, err := filepath.Abs(root); err == nil {
-			root = abs
-		}
-	}
-	if root == "" {
-		return nil, errors.New(errEmptyProjectRoot)
+	root, err := e.resolvePrimeRoot(opts)
+	if err != nil {
+		return nil, err
 	}
 
 	maxDuration := e.maxDuration
@@ -86,39 +80,28 @@ func (e *Engine) Prime(ctx context.Context, opts PrimeOptions) (*PrimeResult, er
 	var initialGitStatus string
 	isGitRepo := isGitRepository(root)
 	if isGitRepo && opts.Verify {
-		var err error
 		initialGitStatus, err = runGitStatus(root)
 		if err != nil {
 			return nil, fmt.Errorf(errGitStatusFailed, err)
 		}
 	}
 
-	// Step 2: Ensure internal .zqk directories exist (never touching external files)
-	zqkDir := filepath.Join(root, paths.ProjectDataDir)
-	cacheDir := filepath.Join(zqkDir, paths.CacheDir)
-	lockDir := filepath.Join(zqkDir, LockDir)
-	stateDir := filepath.Join(zqkDir, paths.StateDir)
-
-	if err := fileutil.MkdirAll(cacheDir, paths.DirPerm755); err != nil {
-		return nil, fmt.Errorf("failed to ensure cache dir: %w", err)
+	// Step 2: Ensure internal .zqk directories exist and acquire lock
+	cacheDir, lockDir, err := ensurePrimeDirs(root)
+	if err != nil {
+		return nil, err
 	}
-	if err := fileutil.MkdirAll(lockDir, paths.DirPerm755); err != nil {
-		return nil, fmt.Errorf("failed to ensure lock dir: %w", err)
-	}
-	if err := fileutil.MkdirAll(stateDir, paths.DirPerm755); err != nil {
-		return nil, fmt.Errorf("failed to ensure state dir: %w", err)
-	}
-
-	// Acquire prime lock inside .zqk/lock/ (cleaned up via defer)
 	lockFilePath := filepath.Join(lockDir, PrimeLockFile)
 	if err := fileutil.WriteFile(lockFilePath, []byte(fmt.Sprintf("%d\n", time.Now().UnixNano())), paths.FilePerm644); err != nil {
 		return nil, fmt.Errorf("failed to acquire prime lock: %w", err)
 	}
 	defer func() {
-		_ = fileutil.Remove(lockFilePath)
+		if removeErr := fileutil.Remove(lockFilePath); removeErr != nil && !fileutil.IsNotExist(removeErr) {
+			logging.LogSwallowedError(removeErr)
+		}
 	}()
 
-	// Step 3: Collect files for indexing (respecting .gitignore, ignoring vendor, node_modules, .git, .zqk)
+	// Step 3 & 4: Collect files and build persistent trigram index
 	searchOpts := search.SearchOptions{
 		Path:          root,
 		IncludeHidden: false,
@@ -128,13 +111,79 @@ func (e *Engine) Prime(ctx context.Context, opts PrimeOptions) (*PrimeResult, er
 		return nil, fmt.Errorf("failed to collect project files: %w", err)
 	}
 
-	// Step 4: Build persistent trigram index
 	searchEngine := search.NewEngine(root)
 	if err := searchEngine.BuildTrigramIndex(searchOpts); err != nil {
 		return nil, fmt.Errorf(errBuildTrigramFailed, err)
 	}
 
 	// Step 5: Extract AST symbols from Go source files
+	symbolRecords, stats, totalLines, err := scanAndExtractASTSymbols(ctx, root, files)
+	if err != nil {
+		return nil, err
+	}
+
+	// Step 6: Persist AST symbol cache and prime manifest
+	astIndexPath, err := persistPrimeArtifacts(cacheDir, root, len(files), totalLines, stats, symbolRecords, start)
+	if err != nil {
+		return nil, err
+	}
+
+	// Step 7 & 8: Verify zero git modification and no orphaned state outside .zqk/
+	if err := verifyPrimeBoundaries(root, isGitRepo, opts.Verify, initialGitStatus); err != nil {
+		return nil, err
+	}
+
+	elapsed := time.Since(start)
+	return &PrimeResult{
+		ProjectRoot:           root,
+		FilesScanned:          len(files),
+		LinesIndexed:          totalLines,
+		SymbolStats:           stats,
+		TrigramIndexPath:      searchEngine.CachePath(),
+		ASTIndexPath:          astIndexPath,
+		Duration:              elapsed,
+		DurationFormatted:     elapsed.Round(time.Millisecond).String(),
+		TargetDurationMet:     elapsed < maxDuration,
+		GitUnmodifiedVerified: true,
+		OrphanedStateVerified: true,
+		Success:               true,
+		Message:               msgPrimeSuccess,
+	}, nil
+}
+
+func (e *Engine) resolvePrimeRoot(opts PrimeOptions) (string, error) {
+	root := e.projectRoot
+	if opts.ProjectRoot != "" {
+		root = filepath.Clean(opts.ProjectRoot)
+		if abs, err := filepath.Abs(root); err == nil {
+			root = abs
+		}
+	}
+	if root == "" {
+		return "", errors.New(errEmptyProjectRoot)
+	}
+	return root, nil
+}
+
+func ensurePrimeDirs(root string) (cacheDir, lockDir string, err error) {
+	zqkDir := filepath.Join(root, paths.ProjectDataDir)
+	cacheDir = filepath.Join(zqkDir, paths.CacheDir)
+	lockDir = filepath.Join(zqkDir, LockDir)
+	stateDir := filepath.Join(zqkDir, paths.StateDir)
+
+	if err := fileutil.MkdirAll(cacheDir, paths.DirPerm755); err != nil {
+		return "", "", fmt.Errorf("failed to ensure cache dir: %w", err)
+	}
+	if err := fileutil.MkdirAll(lockDir, paths.DirPerm755); err != nil {
+		return "", "", fmt.Errorf("failed to ensure lock dir: %w", err)
+	}
+	if err := fileutil.MkdirAll(stateDir, paths.DirPerm755); err != nil {
+		return "", "", fmt.Errorf("failed to ensure state dir: %w", err)
+	}
+	return cacheDir, lockDir, nil
+}
+
+func scanAndExtractASTSymbols(ctx context.Context, root string, files []string) ([]ASTSymbolRecord, ASTSymbolStats, int, error) {
 	var (
 		symbolRecords []ASTSymbolRecord
 		stats         ASTSymbolStats
@@ -145,7 +194,7 @@ func (e *Engine) Prime(ctx context.Context, opts PrimeOptions) (*PrimeResult, er
 	for _, file := range files {
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, ASTSymbolStats{}, 0, ctx.Err()
 		default:
 		}
 
@@ -177,88 +226,74 @@ func (e *Engine) Prime(ctx context.Context, opts PrimeOptions) (*PrimeResult, er
 
 		fileRecords, fileStats := extractASTSymbols(fset, fileNode, relPath)
 		symbolRecords = append(symbolRecords, fileRecords...)
-		stats.Structs += fileStats.Structs
-		stats.Interfaces += fileStats.Interfaces
-		stats.Functions += fileStats.Functions
-		stats.Methods += fileStats.Methods
-		stats.Types += fileStats.Types
-		stats.Constants += fileStats.Constants
-		stats.Variables += fileStats.Variables
-		stats.Total += fileStats.Total
+		mergeASTSymbolStats(&stats, fileStats)
 	}
+	return symbolRecords, stats, totalLines, nil
+}
 
-	// Step 6: Persist AST symbol cache into .zqk/cache/ast_symbols.json
+func mergeASTSymbolStats(dst *ASTSymbolStats, src ASTSymbolStats) {
+	dst.Structs += src.Structs
+	dst.Interfaces += src.Interfaces
+	dst.Functions += src.Functions
+	dst.Methods += src.Methods
+	dst.Types += src.Types
+	dst.Constants += src.Constants
+	dst.Variables += src.Variables
+	dst.Total += src.Total
+}
+
+func persistPrimeArtifacts(
+	cacheDir, root string,
+	fileCount, totalLines int,
+	stats ASTSymbolStats,
+	symbolRecords []ASTSymbolRecord,
+	start time.Time,
+) (string, error) {
 	astIndexPath := filepath.Join(cacheDir, ASTSymbolsCacheFile)
 	indexData := ASTIndexData{
 		GeneratedAt: time.Now().UTC(),
 		ProjectRoot: root,
-		FileCount:   len(files),
+		FileCount:   fileCount,
 		LineCount:   totalLines,
 		Stats:       stats,
 		Symbols:     symbolRecords,
 	}
 	indexBytes, err := json.MarshalIndent(indexData, "", "  ")
 	if err != nil {
-		return nil, fmt.Errorf(errSaveASTIndexFailed, err)
+		return "", fmt.Errorf(errSaveASTIndexFailed, err)
 	}
 	if err := fileutil.WriteFile(astIndexPath, indexBytes, paths.FilePerm644); err != nil {
-		return nil, fmt.Errorf(errSaveASTIndexFailed, err)
+		return "", fmt.Errorf(errSaveASTIndexFailed, err)
 	}
 
-	// Persist prime manifest
 	manifestPath := filepath.Join(cacheDir, PrimeManifestFile)
-	manifestBytes, _ := json.MarshalIndent(map[string]interface{}{
+	manifestBytes, err := json.MarshalIndent(map[string]interface{}{
 		"primed_at":     time.Now().UTC().Format(time.RFC3339),
-		"files_scanned": len(files),
+		"files_scanned": fileCount,
 		"lines_indexed": totalLines,
 		"symbols_total": stats.Total,
 		"duration_ms":   time.Since(start).Milliseconds(),
 	}, "", "  ")
-	if err := fileutil.WriteFile(manifestPath, manifestBytes, paths.FilePerm644); err != nil {
-		return nil, fmt.Errorf(errSaveManifestFailed, err)
+	if err != nil {
+		return "", fmt.Errorf(errSaveManifestFailed, err)
 	}
+	if err := fileutil.WriteFile(manifestPath, manifestBytes, paths.FilePerm644); err != nil {
+		return "", fmt.Errorf(errSaveManifestFailed, err)
+	}
+	return astIndexPath, nil
+}
 
-	// Step 7: Negative Adversarial Boundary & Zero Git Modification Verification
-	gitVerified := true
-	if isGitRepo && opts.Verify {
+func verifyPrimeBoundaries(root string, isGitRepo, verify bool, initialGitStatus string) error {
+	if isGitRepo && verify {
 		currentGitStatus, err := runGitStatus(root)
 		if err != nil {
-			return nil, fmt.Errorf(errGitStatusFailed, err)
+			return fmt.Errorf(errGitStatusFailed, err)
 		}
-		if currentGitStatus != initialGitStatus {
-			// Check if any tracked file changed
-			if hasTrackedFileModifications(initialGitStatus, currentGitStatus) {
-				return nil, errors.New(errTrackedFilesModified)
-			}
+		if currentGitStatus != initialGitStatus && hasTrackedFileModifications(initialGitStatus, currentGitStatus) {
+			return errors.New(errTrackedFilesModified)
 		}
 	}
-
-	// Step 8: Verify no orphaned lock or temporary files outside .zqk/
-	orphanedVerified := true
-	if err := verifyNoOrphanedStateOutsideZqk(root); err != nil {
-		return nil, err
-	}
-
-	elapsed := time.Since(start)
-	targetMet := elapsed < maxDuration
-
-	result := &PrimeResult{
-		ProjectRoot:           root,
-		FilesScanned:          len(files),
-		LinesIndexed:          totalLines,
-		SymbolStats:           stats,
-		TrigramIndexPath:      searchEngine.CachePath(),
-		ASTIndexPath:          astIndexPath,
-		Duration:              elapsed,
-		DurationFormatted:     elapsed.Round(time.Millisecond).String(),
-		TargetDurationMet:     targetMet,
-		GitUnmodifiedVerified: gitVerified,
-		OrphanedStateVerified: orphanedVerified,
-		Success:               true,
-		Message:               msgPrimeSuccess,
-	}
-
-	return result, nil
+	return verifyNoOrphanedStateOutsideZqk(root)
 }
 
 // extractASTSymbols walks a parsed Go file node and categorizes all structural declarations.
@@ -271,99 +306,100 @@ func extractASTSymbols(fset *token.FileSet, node *ast.File, filePath string) ([]
 	for _, decl := range node.Decls {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
-			pos := fset.Position(d.Pos())
-			if d.Recv != nil && len(d.Recv.List) > 0 {
-				recvName := extractReceiverName(d.Recv)
-				records = append(records, ASTSymbolRecord{
-					File:     filePath,
-					Line:     pos.Line,
-					Kind:     KindMethod,
-					Name:     d.Name.Name,
-					Receiver: recvName,
-				})
-				stats.Methods++
-			} else {
-				records = append(records, ASTSymbolRecord{
-					File: filePath,
-					Line: pos.Line,
-					Kind: KindFunc,
-					Name: d.Name.Name,
-				})
-				stats.Functions++
-			}
-			stats.Total++
-
+			records = append(records, extractFuncDeclSymbol(fset, d, filePath, &stats))
 		case *ast.GenDecl:
-			switch d.Tok {
-			case token.TYPE:
-				for _, spec := range d.Specs {
-					ts, ok := spec.(*ast.TypeSpec)
-					if !ok {
-						continue
-					}
-					pos := fset.Position(ts.Pos())
-					kind := KindType
-					switch ts.Type.(type) {
-					case *ast.StructType:
-						kind = KindStruct
-						stats.Structs++
-					case *ast.InterfaceType:
-						kind = KindInterface
-						stats.Interfaces++
-					default:
-						stats.Types++
-					}
-					records = append(records, ASTSymbolRecord{
-						File: filePath,
-						Line: pos.Line,
-						Kind: kind,
-						Name: ts.Name.Name,
-					})
-					stats.Total++
-				}
-
-			case token.CONST:
-				for _, spec := range d.Specs {
-					vs, ok := spec.(*ast.ValueSpec)
-					if !ok {
-						continue
-					}
-					pos := fset.Position(vs.Pos())
-					for _, nameIdent := range vs.Names {
-						records = append(records, ASTSymbolRecord{
-							File: filePath,
-							Line: pos.Line,
-							Kind: KindConst,
-							Name: nameIdent.Name,
-						})
-						stats.Constants++
-						stats.Total++
-					}
-				}
-
-			case token.VAR:
-				for _, spec := range d.Specs {
-					vs, ok := spec.(*ast.ValueSpec)
-					if !ok {
-						continue
-					}
-					pos := fset.Position(vs.Pos())
-					for _, nameIdent := range vs.Names {
-						records = append(records, ASTSymbolRecord{
-							File: filePath,
-							Line: pos.Line,
-							Kind: KindVar,
-							Name: nameIdent.Name,
-						})
-						stats.Variables++
-						stats.Total++
-					}
-				}
-			}
+			records = append(records, extractGenDeclSymbols(fset, d, filePath, &stats)...)
 		}
 	}
 
 	return records, stats
+}
+
+func extractFuncDeclSymbol(fset *token.FileSet, d *ast.FuncDecl, filePath string, stats *ASTSymbolStats) ASTSymbolRecord {
+	pos := fset.Position(d.Pos())
+	stats.Total++
+	if d.Recv != nil && len(d.Recv.List) > 0 {
+		stats.Methods++
+		return ASTSymbolRecord{
+			File:     filePath,
+			Line:     pos.Line,
+			Kind:     KindMethod,
+			Name:     d.Name.Name,
+			Receiver: extractReceiverName(d.Recv),
+		}
+	}
+	stats.Functions++
+	return ASTSymbolRecord{
+		File: filePath,
+		Line: pos.Line,
+		Kind: KindFunc,
+		Name: d.Name.Name,
+	}
+}
+
+func extractGenDeclSymbols(fset *token.FileSet, d *ast.GenDecl, filePath string, stats *ASTSymbolStats) []ASTSymbolRecord {
+	switch d.Tok {
+	case token.TYPE:
+		return extractTypeDeclSymbols(fset, d.Specs, filePath, stats)
+	case token.CONST:
+		return extractValueDeclSymbols(fset, d.Specs, filePath, KindConst, &stats.Constants, &stats.Total)
+	case token.VAR:
+		return extractValueDeclSymbols(fset, d.Specs, filePath, KindVar, &stats.Variables, &stats.Total)
+	default:
+		return nil
+	}
+}
+
+func extractTypeDeclSymbols(fset *token.FileSet, specs []ast.Spec, filePath string, stats *ASTSymbolStats) []ASTSymbolRecord {
+	var records []ASTSymbolRecord
+	for _, spec := range specs {
+		ts, ok := spec.(*ast.TypeSpec)
+		if !ok {
+			continue
+		}
+		pos := fset.Position(ts.Pos())
+		kind := KindType
+		switch ts.Type.(type) {
+		case *ast.StructType:
+			kind = KindStruct
+			stats.Structs++
+		case *ast.InterfaceType:
+			kind = KindInterface
+			stats.Interfaces++
+		default:
+			stats.Types++
+		}
+		records = append(records, ASTSymbolRecord{
+			File: filePath,
+			Line: pos.Line,
+			Kind: kind,
+			Name: ts.Name.Name,
+		})
+		stats.Total++
+	}
+	return records
+}
+
+func extractValueDeclSymbols(fset *token.FileSet, specs []ast.Spec, filePath, kind string, counter, total *int) []ASTSymbolRecord {
+	var records []ASTSymbolRecord
+	for _, spec := range specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+		pos := fset.Position(vs.Pos())
+		for _, nameIdent := range vs.Names {
+			records = append(records, ASTSymbolRecord{
+				File: filePath,
+				Line: pos.Line,
+				Kind: kind,
+				Name: nameIdent.Name,
+			})
+			*counter++
+			*total++
+		}
+	}
+	return records
 }
 
 // extractReceiverName resolves clean receiver type name from AST FieldList.

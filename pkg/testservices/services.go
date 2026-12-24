@@ -23,8 +23,16 @@ import (
 var startServiceLocks sync.Map // containerName -> *sync.Mutex
 
 func lockStartService(containerName string) *sync.Mutex {
-	v, _ := startServiceLocks.LoadOrStore(containerName, &sync.Mutex{})
-	return v.(*sync.Mutex)
+	mu := &sync.Mutex{}
+	v, loaded := startServiceLocks.LoadOrStore(containerName, mu)
+	if !loaded {
+		return mu
+	}
+	existing, ok := v.(*sync.Mutex)
+	if !ok {
+		return mu
+	}
+	return existing
 }
 
 // ServiceManager manages test services (e.g., MemGraph)
@@ -98,7 +106,9 @@ func (sm *ServiceManager) StartService(ctx context.Context, config ServiceConfig
 	}
 
 	// Clear stale same-name containers (Created/Exited) that block --name reuse.
-	_ = execwrap.CommandContext(ctx, "docker", "rm", "-f", config.ContainerName).Run() //nolint:gosec // test container name from config
+	if rmErr := execwrap.CommandContext(ctx, "docker", "rm", "-f", config.ContainerName).Run(); rmErr != nil { //nolint:gosec // test container name from config
+		sm.log("Stale container cleanup for %s returned: %v", config.ContainerName, rmErr)
+	}
 
 	// Build docker run command
 	args := BuildDockerRunArgs(config.ContainerName, config.Image, config.Ports, config.Environment)
@@ -115,8 +125,9 @@ func (sm *ServiceManager) StartService(ctx context.Context, config ServiceConfig
 	sm.log("Waiting for service %s to be healthy", config.Name)
 	if err := sm.waitForHealthy(ctx, config); err != nil {
 		// Clean up on failure
-		//nolint:errcheck // Service cleanup - error acceptable
-		_ = sm.StopService(ctx, config.ContainerName)
+		if stopErr := sm.StopService(ctx, config.ContainerName); stopErr != nil {
+			sm.log("Cleanup stop for %s failed: %v", config.ContainerName, stopErr)
+		}
 		return errfmt.Newf("service failed health check").Wrap(err)
 	}
 
@@ -140,8 +151,9 @@ func (sm *ServiceManager) StopService(ctx context.Context, containerName string)
 	// Remove container
 	sm.log("Removing test service container: %s", containerName)
 	cmd = execwrap.CommandContext(ctx, "docker", "rm", containerName)
-	//nolint:errcheck // Intentional error ignored
-	_ = cmd.Run() // Ignore error if container already removed
+	if rmErr := cmd.Run(); rmErr != nil {
+		sm.log("Removing container %s returned: %v", containerName, rmErr)
+	}
 
 	return nil
 }

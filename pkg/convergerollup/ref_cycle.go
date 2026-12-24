@@ -54,6 +54,9 @@ func DetectCVSRefCycle(root string, refsFor func(id string) ([]string, error), m
 		}
 		return nil, false, anyTruncated
 	}
-	c, found, _ := dfs(nil, root, 0)
+	c, found, truncated := dfs(nil, root, 0)
+	if truncated && !found {
+		return nil, false
+	}
 	return c, found
 }
