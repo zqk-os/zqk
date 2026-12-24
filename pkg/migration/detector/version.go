@@ -154,54 +154,45 @@ func ParseVersionConstraint(constraintStr string) (*VersionConstraint, error) {
 	// Handle >=, <=, >, <, =
 	parts := strings.Fields(constraintStr)
 	for _, part := range parts {
-		if strings.HasPrefix(part, ">=") {
-			versionStr := strings.TrimPrefix(part, ">=")
-			version, err := ParseVersion(versionStr)
-			if err != nil {
-				return nil, err
-			}
-			vc.MinVersion = version
-		} else if strings.HasPrefix(part, "<=") {
-			versionStr := strings.TrimPrefix(part, "<=")
-			version, err := ParseVersion(versionStr)
-			if err != nil {
-				return nil, err
-			}
-			vc.MaxVersion = version
-		} else if strings.HasPrefix(part, ">") {
-			versionStr := strings.TrimPrefix(part, ">")
-			version, err := ParseVersion(versionStr)
-			if err != nil {
-				return nil, err
-			}
-			// > means >= next patch version
-			version.Patch++
-			vc.MinVersion = version
-		} else if strings.HasPrefix(part, "<") {
-			versionStr := strings.TrimPrefix(part, "<")
-			version, err := ParseVersion(versionStr)
-			if err != nil {
-				return nil, err
-			}
-			vc.MaxVersion = version
-		} else if strings.HasPrefix(part, "=") {
-			versionStr := strings.TrimPrefix(part, "=")
-			version, err := ParseVersion(versionStr)
-			if err != nil {
-				return nil, err
-			}
-			vc.ExactVersions = append(vc.ExactVersions, version)
-		} else {
-			// Assume it's a version string
-			version, err := ParseVersion(part)
-			if err != nil {
-				return nil, err
-			}
-			vc.ExactVersions = append(vc.ExactVersions, version)
+		if err := applyVersionConstraintPart(vc, part); err != nil {
+			return nil, err
 		}
 	}
 
 	return vc, nil
+}
+
+func applyVersionConstraintPart(vc *VersionConstraint, part string) error {
+	switch {
+	case strings.HasPrefix(part, ">="):
+		return assignConstraintVersion(strings.TrimPrefix(part, ">="), func(v *Version) { vc.MinVersion = v })
+	case strings.HasPrefix(part, "<="):
+		return assignConstraintVersion(strings.TrimPrefix(part, "<="), func(v *Version) { vc.MaxVersion = v })
+	case strings.HasPrefix(part, ">"):
+		return assignConstraintVersion(strings.TrimPrefix(part, ">"), func(v *Version) {
+			v.Patch++
+			vc.MinVersion = v
+		})
+	case strings.HasPrefix(part, "<"):
+		return assignConstraintVersion(strings.TrimPrefix(part, "<"), func(v *Version) { vc.MaxVersion = v })
+	case strings.HasPrefix(part, "="):
+		return assignConstraintVersion(strings.TrimPrefix(part, "="), func(v *Version) {
+			vc.ExactVersions = append(vc.ExactVersions, v)
+		})
+	default:
+		return assignConstraintVersion(part, func(v *Version) {
+			vc.ExactVersions = append(vc.ExactVersions, v)
+		})
+	}
+}
+
+func assignConstraintVersion(versionStr string, apply func(*Version)) error {
+	version, err := ParseVersion(versionStr)
+	if err != nil {
+		return err
+	}
+	apply(version)
+	return nil
 }
 
 // Matches checks if a version matches the constraint

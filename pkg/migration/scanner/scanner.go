@@ -63,98 +63,17 @@ func (s *YAMLScanner) Scan() ([]*YAMLFile, error) {
 	cleanRoot := filepath.Clean(strings.TrimSpace(s.rootPath))
 	var files []*YAMLFile
 
-	err := filepath.WalkDir(cleanRoot, func(path string, d fileutil.DirEntry, err error) error {
-		if err != nil {
-			if fileutil.IsNotExist(err) {
-				return nil
-			}
-			return err
-		}
-
-		// Skip symlinks to prevent escaping rootPath
-		if d.Type()&fs.ModeSymlink != 0 {
-			return nil
-		}
-
-		// Skip directories
-		if d.IsDir() {
-			if path == cleanRoot {
-				return nil
-			}
-			// Check if directory should be excluded
-			baseName := filepath.Base(path)
-			for _, excludeDir := range s.excludeDirs {
-				if baseName == excludeDir {
-					return filepath.SkipDir
-				}
-			}
-			return nil
-		}
-
-		if appledouble.SkipPathInTreeWalk(path) {
-			return nil
-		}
-
-		// Check if file is YAML
-		if !strings.HasSuffix(strings.ToLower(path), ".yaml") &&
-			!strings.HasSuffix(strings.ToLower(path), ".yml") {
-			return nil
-		}
-
-		// Check exclude patterns
-		relPath, err := filepath.Rel(cleanRoot, path)
+	err := filepath.WalkDir(cleanRoot, func(path string, d fileutil.DirEntry, walkErr error) error {
+		file, dirAction, err := s.visitWalkEntry(cleanRoot, path, d, walkErr)
 		if err != nil {
 			return err
 		}
-
-		if s.shouldExclude(relPath) {
-			return nil
+		if dirAction != nil {
+			return dirAction
 		}
-
-		// Extract object type from directory
-		objectType := s.inferObjectType(path)
-
-		// Try filename-based extraction first (fast, no file I/O)
-		// Most objects have IDs that match their filename (e.g., "BLI-001.yaml" -> "BLI-001")
-		objectID := s.extractObjectID(d.Name())
-
-		// Check if this is a hash-based filename (CAS file)
-		// Hash-based files have 64-character hex filenames (e.g., "219aef63504016ef2996f1808a781bd6b959d946d19d1c80f7ac74b80ee4d109.yaml")
-		// In this case, we need to read the file to get the actual object ID
-		isHashBasedFile := len(objectID) == 64 && s.isHexString(objectID)
-
-		// Only read file if:
-		// 1. Filename extraction failed (empty ID)
-		// 2. Object type is "account" (accounts use "account:username" format, not filename-based)
-		// 3. Filename is a hash (CAS file - hash-based storage)
-		// This avoids reading/parsing 616 files during cache building - only reads ~2 account files + CAS files
-		objectKind := objectType // Default: kind from directory
-		if objectID == emptyValue || objectType == objects.KindAccount || isHashBasedFile {
-			// Need to read file for ID (account format, missing ID in filename, or CAS hash-based file)
-			fileID, fileKind := s.extractIDAndKindFromFile(path)
-			if fileID != emptyValue {
-				objectID = fileID
-			}
-			if fileKind != emptyValue {
-				objectKind = fileKind
-			}
+		if file != nil {
+			files = append(files, file)
 		}
-
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-
-		file := &YAMLFile{
-			Path:       path,
-			ObjectType: objectType,
-			ObjectID:   objectID,
-			Kind:       objectKind,
-			Size:       info.Size(),
-			ModTime:    info.ModTime().Unix(),
-		}
-
-		files = append(files, file)
 		return nil
 	})
 
@@ -163,6 +82,87 @@ func (s *YAMLScanner) Scan() ([]*YAMLFile, error) {
 	}
 
 	return files, nil
+}
+
+func (s *YAMLScanner) isExcludedDirName(baseName string) bool {
+	for _, excludeDir := range s.excludeDirs {
+		if baseName == excludeDir {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *YAMLScanner) visitWalkEntry(cleanRoot, path string, d fileutil.DirEntry, err error) (*YAMLFile, error, error) {
+	if err != nil {
+		if fileutil.IsNotExist(err) {
+			return nil, nil, nil
+		}
+		return nil, nil, err
+	}
+
+	// Skip symlinks to prevent escaping rootPath
+	if d.Type()&fs.ModeSymlink != 0 {
+		return nil, nil, nil
+	}
+
+	if d.IsDir() {
+		if path != cleanRoot && s.isExcludedDirName(filepath.Base(path)) {
+			return nil, filepath.SkipDir, nil
+		}
+		return nil, nil, nil
+	}
+
+	if appledouble.SkipPathInTreeWalk(path) {
+		return nil, nil, nil
+	}
+
+	lowerPath := strings.ToLower(path)
+	if !strings.HasSuffix(lowerPath, ".yaml") && !strings.HasSuffix(lowerPath, ".yml") {
+		return nil, nil, nil
+	}
+
+	relPath, err := filepath.Rel(cleanRoot, path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if s.shouldExclude(relPath) {
+		return nil, nil, nil
+	}
+
+	return s.buildYAMLFile(path, d)
+}
+
+func (s *YAMLScanner) buildYAMLFile(path string, d fileutil.DirEntry) (*YAMLFile, error, error) {
+	objectType := s.inferObjectType(path)
+	objectID := s.extractObjectID(d.Name())
+	isHashBasedFile := len(objectID) == 64 && s.isHexString(objectID)
+
+	// Only read file if filename extraction failed, account kind, or CAS hash-based filename.
+	objectKind := objectType
+	if objectID == emptyValue || objectType == objects.KindAccount || isHashBasedFile {
+		fileID, fileKind := s.extractIDAndKindFromFile(path)
+		if fileID != emptyValue {
+			objectID = fileID
+		}
+		if fileKind != emptyValue {
+			objectKind = fileKind
+		}
+	}
+
+	info, err := d.Info()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return &YAMLFile{
+		Path:       path,
+		ObjectType: objectType,
+		ObjectID:   objectID,
+		Kind:       objectKind,
+		Size:       info.Size(),
+		ModTime:    info.ModTime().Unix(),
+	}, nil, nil
 }
 
 // shouldExclude checks if a file path should be excluded
