@@ -325,8 +325,11 @@ func HandlePrepareContext(ctx context.Context, server *Server, args map[string]a
 }
 
 // HandleFeedRead reads pending agent-feed correspondence for a seat directly in-process.
-func HandleFeedRead(_ context.Context, server *Server, args map[string]any) (any, error) {
-	agentID := resolveCoreToolAgentID(server, args)
+func HandleFeedRead(ctx context.Context, server *Server, args map[string]any) (any, error) {
+	agentID, _, err := requireAuthenticatedFeedCallerFromArgs(ctx, server, args)
+	if err != nil {
+		return nil, err
+	}
 	if agentID == emptyValue {
 		return nil, NewElicitationError(
 			"Missing required parameter: agent_id",
@@ -363,6 +366,11 @@ func HandleFeedRead(_ context.Context, server *Server, args map[string]any) (any
 
 // HandleFeedWake sends a doer-safe wake signal via `feed wake`.
 func HandleFeedWake(ctx context.Context, server *Server, args map[string]any) (any, error) {
+	agentID, _, err := requireAuthenticatedFeedCallerFromArgs(ctx, server, args)
+	if err != nil {
+		return nil, err
+	}
+
 	message, _ := args["message"].(string)
 	message = strings.TrimSpace(message)
 	if message == emptyValue {
@@ -375,12 +383,10 @@ func HandleFeedWake(ctx context.Context, server *Server, args map[string]any) (a
 	}
 
 	cmdArgs := map[string]any{
-		"_command_path":        GetCommandPath("feed wake"),
-		"message":              message,
-		objects.FieldKeyFormat: coreToolFormatArg(args, workflowFormatJSON),
-	}
-	if agentID := resolveCoreToolAgentID(server, args); agentID != emptyValue {
-		cmdArgs[objects.FieldKeyAgentID] = agentID
+		"_command_path":         GetCommandPath("feed wake"),
+		"message":               message,
+		objects.FieldKeyFormat:  coreToolFormatArg(args, workflowFormatJSON),
+		objects.FieldKeyAgentID: agentID,
 	}
 	if toAgentID, ok := args["to_agent_id"].(string); ok && strings.TrimSpace(toAgentID) != emptyValue {
 		cmdArgs["to_agent_id"] = strings.TrimSpace(toAgentID)
@@ -551,15 +557,6 @@ func coreToolFormatArg(args map[string]any, fallback string) string {
 		return strings.TrimSpace(f)
 	}
 	return fallback
-}
-
-func resolveCoreToolAgentID(server *Server, args map[string]any) string {
-	agentID, _ := args[objects.FieldKeyAgentID].(string)
-	agentID = strings.TrimSpace(agentID)
-	if agentID == emptyValue && server != nil {
-		agentID = strings.TrimSpace(server.GetCallerAccountID())
-	}
-	return agentID
 }
 
 func resolveCoreToolProjectRoot(server *Server) string {

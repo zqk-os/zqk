@@ -32,6 +32,7 @@ help:
     - "columns"
 
 common_flags: false
+requires_session: true
 subcommands:
   - name: steer
     spec_ref: feed/steer_command.yaml

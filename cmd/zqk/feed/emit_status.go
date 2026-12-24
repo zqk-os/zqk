@@ -32,7 +32,7 @@ func runFeedEmitStatus(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
-		if err := agentfeed.ValidateCallerAgentID(p.agentID); err != nil {
+		if err := validateAndAuthorizeCallerSeat(proc, p.agentID); err != nil {
 			return err
 		}
 

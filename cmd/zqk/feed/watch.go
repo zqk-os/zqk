@@ -81,8 +81,8 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 		if err := flags.Err(); err != nil {
 			return err
 		}
-		if agentID == "" {
-			return errfmt.Errorf("--agent-id is required")
+		if err := requireAuthorizedAgentID(proc, agentID); err != nil {
+			return err
 		}
 
 		logger := logging.GetLoggerFromProfile(proc.Context().Profile)

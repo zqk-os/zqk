@@ -27,8 +27,8 @@ func runFeedPending(cmd *cobra.Command, args []string) error {
 		if err := flags.Err(); err != nil {
 			return err
 		}
-		if agentID == "" {
-			return errfmt.Errorf("--agent-id is required")
+		if err := requireAuthorizedAgentID(proc, agentID); err != nil {
+			return err
 		}
 		snap, err := agentfeed.LoadCorrespondence(root, agentfeed.Seat{
 			AgentID:    agentID,

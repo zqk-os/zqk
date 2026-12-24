@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/objects"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -27,6 +28,7 @@ func TestHandleChatInject_usesSharedWriter(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	ctx = pkgctx.WithSecurityContext(ctx, pkgctx.NewSecurityContext("ACC-AGENT-IDE-TEST", []string{"developer"}, []string{"read:*", "write:agent_task"}))
 
 	out, err := HandleChatInject(ctx, nil, map[string]any{
 		"message":               "hello mesh",
@@ -79,7 +81,8 @@ func TestHandleChatInject_disabledFeed(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	_, err := HandleChatInject(context.Background(), nil, map[string]any{
+	authCtx := pkgctx.WithSecurityContext(context.Background(), pkgctx.NewSecurityContext("ACC-AGENT-IDE-TEST", []string{"developer"}, []string{"read:*", "write:agent_task"}))
+	_, err := HandleChatInject(authCtx, nil, map[string]any{
 		"message": "x",
 	}, root)
 	if err == nil {

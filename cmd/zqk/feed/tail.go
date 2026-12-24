@@ -85,6 +85,9 @@ func runFeedTail(cmd *cobra.Command, args []string) error {
 		if err := flags.Err(); err != nil {
 			return tailUsageError(err)
 		}
+		if err := authorizeFeedTailForProcessor(proc, filter.AgentID, filter.ToAgentID); err != nil {
+			return err
+		}
 
 		if follow {
 			return runFeedTailFollow(cmd, proc, root, agentfeed.FollowFilter{

@@ -105,7 +105,8 @@ func TestHandleObserverRequestGuidance(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 
-	res, err := HandleObserverRequestGuidance(context.Background(), root, map[string]any{
+	authCtx := pkgctx.WithSecurityContext(context.Background(), pkgctx.NewSecurityContext("ACC-AGENT-SWARM-1", []string{"developer"}, []string{"read:*", "write:agent_task"}))
+	res, err := HandleObserverRequestGuidance(authCtx, root, map[string]any{
 		"query":   "Where should I write the CEF evaluation findings?",
 		"task_id": "BLI-TEST-001",
 		"context": "Attempted to create eval_finding kind and got an error",
