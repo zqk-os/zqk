@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // ValidCriteriaCategories lists canonical criteria categories according to criteria.yaml spec.
@@ -133,16 +135,23 @@ func ExtractFieldRestrictions(spec *Spec, kind, fieldName string) *FieldValueRes
 
 	// 3. Fallback for canonical fields if spec not found or didn't supply enum
 	if len(restr.EnumValues) == 0 {
-		if (kind == KindCriteria || strings.EqualFold(kind, "criteria")) && fieldName == FieldKeyCategory {
-			restr.EnumValues = ValidCriteriaCategories
-		} else if fieldName == FieldKeyPriorityTier {
-			restr.EnumValues = ValidPriorityTiers
-		} else if fieldName == FieldKeyModelTier {
-			restr.EnumValues = ValidModelTiers
-		}
+		restr.EnumValues = fallbackEnumValues(kind, fieldName)
 	}
 
 	return restr
+}
+
+func fallbackEnumValues(kind, fieldName string) []string {
+	if (kind == KindCriteria || strings.EqualFold(kind, "criteria")) && fieldName == FieldKeyCategory {
+		return ValidCriteriaCategories
+	}
+	if fieldName == FieldKeyPriorityTier {
+		return ValidPriorityTiers
+	}
+	if fieldName == FieldKeyModelTier {
+		return ValidModelTiers
+	}
+	return nil
 }
 
 // ValidateFieldValue validates a single field value against the restriction.
@@ -224,7 +233,11 @@ func ValidateObjectFieldRestrictions(spec *Spec, kind string, updates map[string
 
 	if spec == nil {
 		if loader := GetGlobalSpecLoader(); loader != nil {
-			spec, _ = loader.LoadSpecWithInheritance(kind + ".yaml")
+			var loadErr error
+			spec, loadErr = loader.LoadSpecWithInheritance(kind + ".yaml")
+			if loadErr != nil {
+				logging.LogSwallowedError(loadErr)
+			}
 		}
 	}
 
