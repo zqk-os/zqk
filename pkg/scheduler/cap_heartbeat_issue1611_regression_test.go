@@ -15,6 +15,7 @@ package scheduler
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,6 +34,150 @@ import (
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+const capHeartbeatCronMaxWindow = 6 * time.Minute
+
+type capHeartbeatTestFixture struct {
+	sched  *Scheduler
+	ctx    context.Context
+	secCtx *pkgctx.SecurityContext
+}
+
+// validateAdvancedCronNextRun verifies nextRunAt strictly advances past any
+// previous next_run_at and past the pre-update timestamp, while remaining within
+// maxInterval of the post-update timestamp. Anchoring to pre/post-update bounds
+// prevents false failures when post-update index flushes cross a cron boundary.
+func validateAdvancedCronNextRun(nextRunAt, pastNext, beforeUpdate, afterUpdate time.Time, maxInterval time.Duration) error {
+	if nextRunAt.IsZero() {
+		return fmt.Errorf("next_run_at must not be zero")
+	}
+	if beforeUpdate.IsZero() || afterUpdate.IsZero() {
+		return fmt.Errorf("beforeUpdate (%v) and afterUpdate (%v) must be non-zero", beforeUpdate, afterUpdate)
+	}
+	if afterUpdate.Before(beforeUpdate) {
+		return fmt.Errorf("afterUpdate (%v) precedes beforeUpdate (%v)", afterUpdate, beforeUpdate)
+	}
+	if maxInterval <= 0 {
+		return fmt.Errorf("maxInterval must be positive, got %v", maxInterval)
+	}
+	if !pastNext.IsZero() && !nextRunAt.After(pastNext) {
+		return fmt.Errorf("next_run_at %v did not advance strictly past previous next_run_at %v", nextRunAt, pastNext)
+	}
+	if !nextRunAt.After(beforeUpdate) {
+		return fmt.Errorf("next_run_at %v did not advance strictly past pre-update baseline %v", nextRunAt, beforeUpdate)
+	}
+	upperBound := afterUpdate.Add(maxInterval)
+	if nextRunAt.After(upperBound) {
+		return fmt.Errorf("next_run_at %v exceeds upper bound %v (afterUpdate=%v + maxInterval=%v)", nextRunAt, upperBound, afterUpdate, maxInterval)
+	}
+	return nil
+}
+
+func flushListingIndexKindForTest(t *testing.T, kind string, timeout time.Duration, fatalOnErr bool) {
+	t.Helper()
+	if err := caspkg.GetGlobalListingIndexWriteQueue().FlushKind(kind, timeout); err != nil {
+		if fatalOnErr {
+			t.Fatalf("FlushKind(%s): %v", kind, err)
+		}
+		t.Logf("cleanup FlushKind(%s): %v", kind, err)
+	}
+}
+
+func setupCapHeartbeatTestFixture(t *testing.T, includeAuditCleanup bool, loadJobs bool) capHeartbeatTestFixture {
+	t.Helper()
+	sched, _, cleanup := setupTestScheduler(t)
+	t.Cleanup(cleanup)
+	t.Cleanup(func() {
+		flushListingIndexKindForTest(t, "scheduler_job", 2*time.Second, false)
+		if includeAuditCleanup {
+			flushListingIndexKindForTest(t, "audit_event", 2*time.Second, false)
+		}
+	})
+
+	ctx := pkgctx.NewSystemContext()
+	secCtx := pkgctx.NewSystemSecurityContext()
+	if _, err := EnsureCapHeartbeatJob(ctx, secCtx, sched.storage, sched.projectRoot); err != nil {
+		t.Fatalf("EnsureCapHeartbeatJob: %v", err)
+	}
+	flushListingIndexKindForTest(t, "scheduler_job", 5*time.Second, true)
+
+	if loadJobs {
+		if err := sched.loadAndScheduleJobs(ctx, false); err != nil {
+			t.Fatalf("loadAndScheduleJobs: %v", err)
+		}
+	}
+	return capHeartbeatTestFixture{
+		sched:  sched,
+		ctx:    ctx,
+		secCtx: secCtx,
+	}
+}
+
+func mustLiveCapHeartbeatJobForTest(t *testing.T, sched *Scheduler) *ScheduledJob {
+	t.Helper()
+	sched.jobsMu.RLock()
+	job := sched.jobs[CapHeartbeatJobID]
+	sched.jobsMu.RUnlock()
+	if job == nil {
+		t.Fatalf("expected %s in live scheduler jobs map", CapHeartbeatJobID)
+	}
+	return job
+}
+
+func mustReadPersistedNextRunAtForTest(t *testing.T, f capHeartbeatTestFixture, jobID string) (map[string]any, time.Time) {
+	t.Helper()
+	updated, err := f.sched.storage.Read(f.ctx, f.secCtx, jobID)
+	if err != nil {
+		t.Fatalf("Read(%s): %v", jobID, err)
+	}
+	nextRunStr, ok := updated[objects.FieldKeyNextRunAt].(string)
+	if !ok || nextRunStr == emptyValue {
+		t.Fatalf("expected next_run_at string in storage for %s, got %#v", jobID, updated[objects.FieldKeyNextRunAt])
+	}
+	nextRunAt, err := time.Parse(time.RFC3339, nextRunStr)
+	if err != nil {
+		t.Fatalf("parse next_run_at %q: %v", nextRunStr, err)
+	}
+	return updated, nextRunAt
+}
+
+func assertArmedCronEntryForTest(t *testing.T, sched *Scheduler, job *ScheduledJob, contextLabel string) {
+	t.Helper()
+	if job.CronEntryID == 0 || !sched.cron.Entry(job.CronEntryID).Valid() {
+		t.Fatalf("%s: expected %s to have a valid armed cron entry, got CronEntryID=%d", contextLabel, job.ID, job.CronEntryID)
+	}
+}
+
+func updateAndFlushJobInStorageForTest(t *testing.T, f capHeartbeatTestFixture, job *ScheduledJob) time.Time {
+	t.Helper()
+	f.sched.updateJobInStorage(f.ctx, job)
+	afterUpdate := time.Now().UTC()
+	flushListingIndexKindForTest(t, "scheduler_job", 2*time.Second, true)
+	return afterUpdate
+}
+
+func assertLiveJobArmedWithValidNextRunForTest(t *testing.T, sched *Scheduler, beforeUpdate, afterUpdate time.Time, label string) *ScheduledJob {
+	t.Helper()
+	liveJob, ok := sched.lookupJobInCache(CapHeartbeatJobID)
+	if !ok || liveJob == nil {
+		t.Fatalf("%s: expected %s in scheduler cache", label, CapHeartbeatJobID)
+	}
+	assertArmedCronEntryForTest(t, sched, liveJob, label)
+	if liveJob.NextRunAt == nil {
+		t.Fatalf("%s: expected non-nil NextRunAt for %s", label, CapHeartbeatJobID)
+	}
+	if err := validateAdvancedCronNextRun(*liveJob.NextRunAt, time.Time{}, beforeUpdate, afterUpdate, capHeartbeatCronMaxWindow); err != nil {
+		t.Fatalf("%s: invalid NextRunAt: %v", label, err)
+	}
+	return liveJob
+}
+
+func setupDeadPIDTestEnv(t *testing.T) (string, int, JobStateRegistryInterface) {
+	t.Helper()
+	tmpDir := t.TempDir()
+	deadPID := findDeadPIDForTest(t)
+	return tmpDir, deadPID, NewJobStateRegistry(tmpDir)
+}
+
 // findDeadPIDForTest returns a positive PID that is not currently alive on this host.
 func findDeadPIDForTest(t *testing.T) int {
 	t.Helper()
@@ -45,11 +190,104 @@ func findDeadPIDForTest(t *testing.T) int {
 	return 0
 }
 
+type advancedCronNextRunCase struct {
+	name         string
+	nextRunAt    time.Time
+	pastNext     time.Time
+	beforeUpdate time.Time
+	afterUpdate  time.Time
+	maxInterval  time.Duration
+	wantErr      bool
+}
+
+func runValidateAdvancedCronNextRunCases(t *testing.T, cases []advancedCronNextRunCase) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := validateAdvancedCronNextRun(tc.nextRunAt, tc.pastNext, tc.beforeUpdate, tc.afterUpdate, tc.maxInterval)
+			if tc.wantErr && err == nil {
+				t.Fatalf("expected error for %s, got nil", tc.name)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("expected nil error for %s, got %v", tc.name, err)
+			}
+		})
+	}
+}
+
+type cronBoundaryFixture struct {
+	before time.Time
+	past   time.Time
+	next   time.Time
+	after  time.Time
+}
+
+func defaultCronBoundaryFixture() cronBoundaryFixture {
+	return cronBoundaryFixture{
+		before: time.Date(2026, 12, 24, 2, 29, 59, 539661903, time.UTC),
+		past:   time.Date(2026, 12, 24, 2, 24, 59, 539661903, time.UTC),
+		next:   time.Date(2026, 12, 24, 2, 30, 0, 0, time.UTC),
+		after:  time.Date(2026, 12, 24, 2, 30, 2, 100000000, time.UTC),
+	}
+}
+
+func TestValidateAdvancedCronNextRun_PositiveBoundaryCases(t *testing.T) {
+	t.Parallel()
+
+	bf := defaultCronBoundaryFixture()
+	midBefore := time.Date(2026, 12, 24, 2, 26, 10, 0, time.UTC)
+	exactBoundaryStart := time.Date(2026, 12, 24, 2, 30, 0, 0, time.UTC)
+
+	runValidateAdvancedCronNextRunCases(t, []advancedCronNextRunCase{
+		{
+			name:         "boundary_rollover_passes_even_when_flush_crosses_boundary",
+			nextRunAt:    bf.next,
+			pastNext:     bf.past,
+			beforeUpdate: bf.before,
+			afterUpdate:  bf.after,
+			maxInterval:  capHeartbeatCronMaxWindow,
+		},
+		{
+			name:         "mid_window_advancement_passes",
+			nextRunAt:    bf.next,
+			pastNext:     midBefore.Add(-5 * time.Minute),
+			beforeUpdate: midBefore,
+			afterUpdate:  midBefore.Add(50 * time.Millisecond),
+			maxInterval:  capHeartbeatCronMaxWindow,
+		},
+		{
+			name:         "exact_boundary_start_advances_to_next_slot",
+			nextRunAt:    time.Date(2026, 12, 24, 2, 35, 0, 0, time.UTC),
+			pastNext:     exactBoundaryStart.Add(-5 * time.Minute),
+			beforeUpdate: exactBoundaryStart,
+			afterUpdate:  exactBoundaryStart.Add(500 * time.Millisecond),
+			maxInterval:  capHeartbeatCronMaxWindow,
+		},
+	})
+}
+
+func TestValidateAdvancedCronNextRun_NegativeAdversarialCases(t *testing.T) {
+	t.Parallel()
+
+	bf := defaultCronBoundaryFixture()
+	runValidateAdvancedCronNextRunCases(t, []advancedCronNextRunCase{
+		{name: "zero_next_run_at", nextRunAt: time.Time{}, pastNext: bf.past, beforeUpdate: bf.before, afterUpdate: bf.after, maxInterval: capHeartbeatCronMaxWindow, wantErr: true},
+		{name: "equal_to_past_next", nextRunAt: bf.past, pastNext: bf.past, beforeUpdate: bf.before, afterUpdate: bf.after, maxInterval: capHeartbeatCronMaxWindow, wantErr: true},
+		{name: "earlier_than_past_next", nextRunAt: bf.past.Add(-time.Minute), pastNext: bf.past, beforeUpdate: bf.before, afterUpdate: bf.after, maxInterval: capHeartbeatCronMaxWindow, wantErr: true},
+		{name: "stale_next_before_pre_update_baseline", nextRunAt: bf.before.Add(-time.Second), pastNext: bf.past, beforeUpdate: bf.before, afterUpdate: bf.after, maxInterval: capHeartbeatCronMaxWindow, wantErr: true},
+		{name: "equal_to_pre_update_baseline", nextRunAt: bf.before, pastNext: bf.past, beforeUpdate: bf.before, afterUpdate: bf.after, maxInterval: capHeartbeatCronMaxWindow, wantErr: true},
+		{name: "exceeds_max_interval_upper_bound", nextRunAt: bf.after.Add(capHeartbeatCronMaxWindow + time.Second), pastNext: bf.past, beforeUpdate: bf.before, afterUpdate: bf.after, maxInterval: capHeartbeatCronMaxWindow, wantErr: true},
+		{name: "non_positive_max_interval", nextRunAt: bf.next, pastNext: bf.past, beforeUpdate: bf.before, afterUpdate: bf.after, maxInterval: 0, wantErr: true},
+		{name: "inverted_update_window", nextRunAt: bf.next, pastNext: bf.past, beforeUpdate: bf.after, afterUpdate: bf.before, maxInterval: capHeartbeatCronMaxWindow, wantErr: true},
+		{name: "zero_baseline", nextRunAt: bf.next, pastNext: bf.past, beforeUpdate: time.Time{}, afterUpdate: bf.after, maxInterval: capHeartbeatCronMaxWindow, wantErr: true},
+	})
+}
+
 func TestPolicyEngine_ReconcilesOrphanedLeaseFromDeadPID(t *testing.T) {
 	t.Parallel()
 
-	tmpDir := t.TempDir()
-	deadPID := findDeadPIDForTest(t)
+	tmpDir, deadPID, reg := setupDeadPIDTestEnv(t)
 
 	now := time.Now().UTC()
 	startedAt := now.Add(-5 * time.Minute)
@@ -83,15 +321,15 @@ func TestPolicyEngine_ReconcilesOrphanedLeaseFromDeadPID(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reg := NewJobStateRegistry(tmpDir)
 	pe := NewPolicyEngine(reg, tmpDir, nil)
-
-	decision, err := pe.(*PolicyEngine).Evaluate(CapHeartbeatJobID, &ScheduledJob{
+	evalJob := &ScheduledJob{
 		ID:                CapHeartbeatJobID,
 		JobType:           JobTypeCapHeartbeat,
 		TriggerType:       TriggerTypeTimer,
 		MaxRuntimeSeconds: DefaultCapHeartbeatMaxRuntimeSeconds,
-	})
+	}
+
+	decision, err := pe.(*PolicyEngine).Evaluate(CapHeartbeatJobID, evalJob)
 	if err != nil {
 		t.Fatalf("Evaluate failed: %v", err)
 	}
@@ -104,12 +342,7 @@ func TestPolicyEngine_ReconcilesOrphanedLeaseFromDeadPID(t *testing.T) {
 	if _, err := reg.RegisterExecutionWithLease(CapHeartbeatJobID, "exec-live-pid", os.Getpid(), 120); err != nil {
 		t.Fatalf("RegisterExecutionWithLease failed: %v", err)
 	}
-	liveDecision, err := pe.(*PolicyEngine).Evaluate(CapHeartbeatJobID, &ScheduledJob{
-		ID:                CapHeartbeatJobID,
-		JobType:           JobTypeCapHeartbeat,
-		TriggerType:       TriggerTypeTimer,
-		MaxRuntimeSeconds: DefaultCapHeartbeatMaxRuntimeSeconds,
-	})
+	liveDecision, err := pe.(*PolicyEngine).Evaluate(CapHeartbeatJobID, evalJob)
 	if err != nil {
 		t.Fatalf("Evaluate (live PID) failed: %v", err)
 	}
@@ -122,9 +355,7 @@ func TestPolicyEngine_ReconcilesOrphanedLeaseFromDeadPID(t *testing.T) {
 func TestScheduler_ReconcileOrphanedInProgressStatesOnStart(t *testing.T) {
 	t.Parallel()
 
-	tmpDir := t.TempDir()
-	deadPID := findDeadPIDForTest(t)
-	reg := NewJobStateRegistry(tmpDir)
+	tmpDir, deadPID, reg := setupDeadPIDTestEnv(t)
 
 	// Orphaned lease from dead daemon PID (even just started < 5s ago, e.g. immediate daemon recycle).
 	if _, err := reg.RegisterExecutionWithLease(CapHeartbeatJobID, "exec-dead-recycle", deadPID, 3600); err != nil {
@@ -139,8 +370,7 @@ func TestScheduler_ReconcileOrphanedInProgressStatesOnStart(t *testing.T) {
 		projectRoot:   tmpDir,
 		stateRegistry: reg,
 	}
-	reconciled := s.reconcileOrphanedInProgressStatesOnStart()
-	if reconciled != 1 {
+	if reconciled := s.reconcileOrphanedInProgressStatesOnStart(); reconciled != 1 {
 		t.Fatalf("expected 1 orphaned in_progress state reconciled, got %d", reconciled)
 	}
 
@@ -162,23 +392,11 @@ func TestScheduler_ReconcileOrphanedInProgressStatesOnStart(t *testing.T) {
 }
 
 func TestScheduler_UpdateJobInStorage_FiveFieldCronFallbackAdvancesNextRunAt(t *testing.T) {
-	sched, _, cleanup := setupTestScheduler(t)
-	t.Cleanup(cleanup)
-	t.Cleanup(func() {
-		_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 2*time.Second) //nolint:errcheck
-		_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("audit_event", 2*time.Second)   //nolint:errcheck
-	})
+	f := setupCapHeartbeatTestFixture(t, true, false)
 
-	ctx := pkgctx.NewSystemContext()
-	secCtx := pkgctx.NewSystemSecurityContext()
-
-	if _, err := EnsureCapHeartbeatJob(ctx, secCtx, sched.storage, sched.projectRoot); err != nil {
-		t.Fatalf("EnsureCapHeartbeatJob: %v", err)
-	}
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 5*time.Second) //nolint:errcheck
-
-	pastRun := time.Now().UTC().Add(-10 * time.Minute)
-	pastNext := time.Now().UTC().Add(-5 * time.Minute)
+	beforeUpdate := time.Now().UTC()
+	pastRun := beforeUpdate.Add(-10 * time.Minute)
+	pastNext := beforeUpdate.Add(-5 * time.Minute)
 	job := &ScheduledJob{
 		ID:           CapHeartbeatJobID,
 		JobType:      JobTypeCapHeartbeat,
@@ -190,45 +408,19 @@ func TestScheduler_UpdateJobInStorage_FiveFieldCronFallbackAdvancesNextRunAt(t *
 		NextRunAt:    &pastNext,
 	}
 
-	sched.updateJobInStorage(ctx, job)
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 2*time.Second) //nolint:errcheck
+	afterUpdate := updateAndFlushJobInStorageForTest(t, f, job)
 
-	updated, err := sched.storage.Read(ctx, secCtx, CapHeartbeatJobID)
-	if err != nil {
-		t.Fatalf("Read(%s): %v", CapHeartbeatJobID, err)
-	}
-	nextRunStr, ok := updated[objects.FieldKeyNextRunAt].(string)
-	if !ok || nextRunStr == emptyValue {
-		t.Fatalf("expected next_run_at string in storage, got %#v", updated[objects.FieldKeyNextRunAt])
-	}
-	nextRunAt, err := time.Parse(time.RFC3339, nextRunStr)
-	if err != nil {
-		t.Fatalf("parse next_run_at %q: %v", nextRunStr, err)
-	}
-	if !nextRunAt.After(time.Now().UTC().Add(-time.Second)) {
-		t.Fatalf("expected next_run_at to advance into future for 5-field cron fallback, got %v (pastNext was %v)", nextRunAt, pastNext)
+	_, nextRunAt := mustReadPersistedNextRunAtForTest(t, f, CapHeartbeatJobID)
+	if err := validateAdvancedCronNextRun(nextRunAt, pastNext, beforeUpdate, afterUpdate, capHeartbeatCronMaxWindow); err != nil {
+		t.Fatalf("5-field cron fallback next_run_at invalid: %v", err)
 	}
 }
 
 func TestCapHeartbeat_Issue1611_SkippedBusyAdvancesAndNextTickDispatches(t *testing.T) {
-	sched, _, cleanup := setupTestScheduler(t)
-	t.Cleanup(cleanup)
-	t.Cleanup(func() {
-		_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 2*time.Second) //nolint:errcheck
-		_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("audit_event", 2*time.Second)   //nolint:errcheck
-	})
+	f := setupCapHeartbeatTestFixture(t, true, true)
+	root := f.sched.projectRoot
 
-	ctx := pkgctx.NewSystemContext()
-	secCtx := pkgctx.NewSystemSecurityContext()
-	root := sched.projectRoot
-
-	// 1. Seed SCH-cap-heartbeat and verify max_runtime_seconds is bounded.
-	if _, err := EnsureCapHeartbeatJob(ctx, secCtx, sched.storage, root); err != nil {
-		t.Fatalf("EnsureCapHeartbeatJob: %v", err)
-	}
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 5*time.Second) //nolint:errcheck
-
-	rawJob, err := sched.storage.Read(ctx, secCtx, CapHeartbeatJobID)
+	rawJob, err := f.sched.storage.Read(f.ctx, f.secCtx, CapHeartbeatJobID)
 	if err != nil {
 		t.Fatalf("Read(%s): %v", CapHeartbeatJobID, err)
 	}
@@ -236,15 +428,11 @@ func TestCapHeartbeat_Issue1611_SkippedBusyAdvancesAndNextTickDispatches(t *test
 		t.Fatalf("expected %s to be seeded on %s, got %#v", objects.FieldKeyMaxRuntimeSeconds, CapHeartbeatJobID, gotMax)
 	}
 
-	if err := sched.loadAndScheduleJobs(ctx, false); err != nil {
-		t.Fatalf("loadAndScheduleJobs: %v", err)
-	}
-	job, ok := sched.lookupJobInCache(CapHeartbeatJobID)
+	job, ok := f.sched.lookupJobInCache(CapHeartbeatJobID)
 	if !ok || job == nil {
 		t.Fatalf("expected %s in scheduler cache", CapHeartbeatJobID)
 	}
 
-	// 2. Arm CAP gate and write a recent continuation timestamp (1m16s ago < 2m idle threshold).
 	startCapGateForTest(t, root, community.CAPGateStartOptions{
 		Vendor:       "claude",
 		AgentID:      "tpm",
@@ -254,68 +442,53 @@ func TestCapHeartbeat_Issue1611_SkippedBusyAdvancesAndNextTickDispatches(t *test
 	writeContinuationBudgetForTest(t, root, beat1Now.Add(-(time.Minute + 16*time.Second)))
 
 	dispatched := 0
-	handler := NewCapHeartbeatHandler(sched.storage, root, sched.logger)
+	handler := NewCapHeartbeatHandler(f.sched.storage, root, f.sched.logger)
 	handler.now = func() time.Time { return beat1Now }
 	handler.wakeFn = func(_ context.Context, _ string, _ primaryorch.Binding, _ primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
 		dispatched++
 		return primaryorch.WakeResult{DeliveredTo: "test-seat"}, nil
 	}
 
-	// 3. Beat 1: executeJob hits skipped_busy.
-	sched.executeJob(ctx, job, handler)
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 2*time.Second) //nolint:errcheck
+	// Beat 1: executeJob hits skipped_busy and advances next_run_at cleanly.
+	beforeBeat1 := time.Now().UTC()
+	f.sched.executeJob(f.ctx, job, handler)
+	afterBeat1 := time.Now().UTC()
+	flushListingIndexKindForTest(t, "scheduler_job", 2*time.Second, true)
 
 	ev1 := readCapHeartbeatEvidenceForTest(t, root)
-	if ev1.Outcome != CAPHeartbeatOutcomeSkippedBusy {
-		t.Fatalf("beat 1: expected outcome %q, got %q (reason=%q)", CAPHeartbeatOutcomeSkippedBusy, ev1.Outcome, ev1.Reason)
+	if ev1.Outcome != CAPHeartbeatOutcomeSkippedBusy || dispatched != 0 {
+		t.Fatalf("beat 1: expected outcome=%q dispatched=0, got outcome=%q reason=%q dispatched=%d",
+			CAPHeartbeatOutcomeSkippedBusy, ev1.Outcome, ev1.Reason, dispatched)
 	}
-	if dispatched != 0 {
-		t.Fatalf("beat 1: expected 0 dispatches during skipped_busy, got %d", dispatched)
+	afterBeat1Obj, nextRun1 := mustReadPersistedNextRunAtForTest(t, f, CapHeartbeatJobID)
+	if _, ok := afterBeat1Obj[objects.FieldKeyLastRunAt].(string); !ok {
+		t.Fatalf("beat 1: expected last_run_at persisted, got %#v", afterBeat1Obj[objects.FieldKeyLastRunAt])
 	}
-
-	// Assert last_run_at and next_run_at advanced and stateRegistry is clean.
-	afterBeat1, err := sched.storage.Read(ctx, secCtx, CapHeartbeatJobID)
-	if err != nil {
-		t.Fatalf("Read after beat 1: %v", err)
+	if err := validateAdvancedCronNextRun(nextRun1, time.Time{}, beforeBeat1, afterBeat1, capHeartbeatCronMaxWindow); err != nil {
+		t.Fatalf("beat 1: invalid next_run_at: %v", err)
 	}
-	if _, ok := afterBeat1[objects.FieldKeyLastRunAt].(string); !ok {
-		t.Fatalf("beat 1: expected last_run_at persisted, got %#v", afterBeat1[objects.FieldKeyLastRunAt])
-	}
-	nextRun1Str, ok := afterBeat1[objects.FieldKeyNextRunAt].(string)
-	if !ok {
-		t.Fatalf("beat 1: expected next_run_at persisted, got %#v", afterBeat1[objects.FieldKeyNextRunAt])
-	}
-	nextRun1, err := time.Parse(time.RFC3339, nextRun1Str)
-	if err != nil || !nextRun1.After(time.Now().UTC().Add(-time.Second)) {
-		t.Fatalf("beat 1: expected future next_run_at, got %q (err=%v)", nextRun1Str, err)
-	}
-	if st, err := sched.stateRegistry.GetExecutionState(CapHeartbeatJobID); err != nil || st != nil {
+	if st, err := f.sched.stateRegistry.GetExecutionState(CapHeartbeatJobID); err != nil || st != nil {
 		t.Fatalf("beat 1: expected clean execution state after skipped_busy, got st=%+v err=%v", st, err)
 	}
 
-	// 4. Simulate an interrupted next beat leaving an orphaned 1-hour lease from a dead daemon PID,
-	//    followed by daemon restart reconciliation + advancing past the idle threshold.
+	// Simulate an interrupted next beat leaving an orphaned dead-PID lease, then reconcile and dispatch Beat 2.
 	deadPID := findDeadPIDForTest(t)
-	if _, err := sched.stateRegistry.RegisterExecutionWithLease(CapHeartbeatJobID, "exec-orphaned-0655", deadPID, 3600); err != nil {
+	if _, err := f.sched.stateRegistry.RegisterExecutionWithLease(CapHeartbeatJobID, "exec-orphaned-0655", deadPID, 3600); err != nil {
 		t.Fatalf("RegisterExecutionWithLease (orphan): %v", err)
 	}
-	if reconciled := sched.reconcileOrphanedInProgressStatesOnStart(); reconciled != 1 {
+	if reconciled := f.sched.reconcileOrphanedInProgressStatesOnStart(); reconciled != 1 {
 		t.Fatalf("expected startup reconciliation to clear orphaned dead-PID lease, reconciled=%d", reconciled)
 	}
 
 	beat2Now := beat1Now.Add(5 * time.Minute)
 	handler.now = func() time.Time { return beat2Now }
-
-	// 5. Beat 2: executeJob must dispatch cleanly now that the seat is idle.
-	sched.executeJob(ctx, job, handler)
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 2*time.Second) //nolint:errcheck
+	f.sched.executeJob(f.ctx, job, handler)
+	flushListingIndexKindForTest(t, "scheduler_job", 2*time.Second, true)
 
 	ev2 := readCapHeartbeatEvidenceForTest(t, root)
-	if ev2.Outcome != CAPHeartbeatOutcomeDispatched {
-		t.Fatalf("beat 2: expected outcome %q, got %q (reason=%q)", CAPHeartbeatOutcomeDispatched, ev2.Outcome, ev2.Reason)
-	}
-	if dispatched != 1 {
-		t.Fatalf("beat 2: expected 1 dispatch after idle threshold passed, got %d", dispatched)
+	if ev2.Outcome != CAPHeartbeatOutcomeDispatched || dispatched != 1 {
+		t.Fatalf("beat 2: expected outcome=%q dispatched=1, got outcome=%q reason=%q dispatched=%d",
+			CAPHeartbeatOutcomeDispatched, ev2.Outcome, ev2.Reason, dispatched)
 	}
 }
 
@@ -328,31 +501,8 @@ func (h *blockingFuncJobHandler) Execute(ctx context.Context, job *ScheduledJob)
 }
 
 func TestCapHeartbeat_Issue1611_CronRearmedAndRunningClearedAfterMidRunReload(t *testing.T) {
-	sched, _, cleanup := setupTestScheduler(t)
-	t.Cleanup(cleanup)
-	t.Cleanup(func() {
-		_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 2*time.Second) //nolint:errcheck
-		_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("audit_event", 2*time.Second)   //nolint:errcheck
-	})
-
-	ctx := pkgctx.NewSystemContext()
-	secCtx := pkgctx.NewSystemSecurityContext()
-	root := sched.projectRoot
-
-	if _, err := EnsureCapHeartbeatJob(ctx, secCtx, sched.storage, root); err != nil {
-		t.Fatalf("EnsureCapHeartbeatJob: %v", err)
-	}
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 5*time.Second) //nolint:errcheck
-
-	if err := sched.loadAndScheduleJobs(ctx, false); err != nil {
-		t.Fatalf("loadAndScheduleJobs: %v", err)
-	}
-	sched.jobsMu.RLock()
-	jobBeforeReload := sched.jobs[CapHeartbeatJobID]
-	sched.jobsMu.RUnlock()
-	if jobBeforeReload == nil {
-		t.Fatalf("expected %s in live scheduler jobs map", CapHeartbeatJobID)
-	}
+	f := setupCapHeartbeatTestFixture(t, true, true)
+	jobBeforeReload := mustLiveCapHeartbeatJobForTest(t, f.sched)
 
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -367,186 +517,112 @@ func TestCapHeartbeat_Issue1611_CronRearmedAndRunningClearedAfterMidRunReload(t 
 
 	goroutinelabels.NewGoroutine("test_cap_heartbeat_1611_midrun", "run cap heartbeat job across reload").StartSimple(func() {
 		defer close(done)
-		sched.executeJob(ctx, jobBeforeReload, handler)
+		f.sched.executeJob(f.ctx, jobBeforeReload, handler)
 	})
 
 	<-entered
 
 	// Trigger ReloadJobs while SCH-cap-heartbeat is mid-run (simulating watchJobChanges during a multi-second run).
-	if err := sched.ReloadJobs(ctx); err != nil {
+	if err := f.sched.ReloadJobs(f.ctx); err != nil {
 		close(release)
 		<-done
 		t.Fatalf("ReloadJobs mid-run: %v", err)
 	}
 
 	// Release the in-flight run and wait for executeJob to finish completely.
+	beforeUpdate := time.Now().UTC()
 	close(release)
 	<-done
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 2*time.Second) //nolint:errcheck
+	afterUpdate := time.Now().UTC()
+	flushListingIndexKindForTest(t, "scheduler_job", 2*time.Second, true)
 
-	liveJob, ok := sched.lookupJobInCache(CapHeartbeatJobID)
-	if !ok || liveJob == nil {
-		t.Fatalf("expected %s to remain in scheduler cache after mid-run ReloadJobs", CapHeartbeatJobID)
-	}
+	liveJob := assertLiveJobArmedWithValidNextRunForTest(t, f.sched, beforeUpdate, afterUpdate, "mid-run reload")
 	if liveJob.IsRunning() {
 		t.Fatalf("expected live %s Running=false after in-flight run completed (must not stay zombie true)", CapHeartbeatJobID)
 	}
-	if liveJob.CronEntryID == 0 || !sched.cron.Entry(liveJob.CronEntryID).Valid() {
-		t.Fatalf("expected live %s to have a valid armed cron entry, got CronEntryID=%d", CapHeartbeatJobID, liveJob.CronEntryID)
-	}
-	if liveJob.NextRunAt == nil || !liveJob.NextRunAt.After(time.Now().UTC().Add(-time.Second)) {
-		t.Fatalf("expected live %s NextRunAt in the future, got %v", CapHeartbeatJobID, liveJob.NextRunAt)
-	}
-	if sched.conflictMgr.HasRunningJob(CapHeartbeatJobID) {
+	if f.sched.conflictMgr.HasRunningJob(CapHeartbeatJobID) {
 		t.Fatalf("expected conflictMgr to have unregistered %s after completion", CapHeartbeatJobID)
 	}
 }
 
 func TestCapHeartbeat_Issue1611_UpdateJobInStorageRearmsDroppedCronEntry(t *testing.T) {
-	sched, _, cleanup := setupTestScheduler(t)
-	t.Cleanup(cleanup)
-	t.Cleanup(func() {
-		_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 2*time.Second) //nolint:errcheck
-	})
+	f := setupCapHeartbeatTestFixture(t, false, true)
 
-	ctx := pkgctx.NewSystemContext()
-	secCtx := pkgctx.NewSystemSecurityContext()
-	root := sched.projectRoot
-
-	if _, err := EnsureCapHeartbeatJob(ctx, secCtx, sched.storage, root); err != nil {
-		t.Fatalf("EnsureCapHeartbeatJob: %v", err)
-	}
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 5*time.Second) //nolint:errcheck
-
-	if err := sched.loadAndScheduleJobs(ctx, false); err != nil {
-		t.Fatalf("loadAndScheduleJobs: %v", err)
-	}
-	sched.jobsMu.Lock()
-	job := sched.jobs[CapHeartbeatJobID]
+	f.sched.jobsMu.Lock()
+	job := f.sched.jobs[CapHeartbeatJobID]
 	if job == nil {
-		sched.jobsMu.Unlock()
+		f.sched.jobsMu.Unlock()
 		t.Fatalf("expected %s in cache", CapHeartbeatJobID)
 	}
 	// Simulate a dropped cron entry before updateJobInStorage runs.
 	if job.CronEntryID != 0 {
-		sched.cron.Remove(job.CronEntryID)
+		f.sched.cron.Remove(job.CronEntryID)
 		job.CronEntryID = 0
 	}
-	sched.jobsMu.Unlock()
+	f.sched.jobsMu.Unlock()
 
-	now := time.Now().UTC()
-	job.LastRunAt = &now
-	sched.updateJobInStorage(ctx, job)
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 2*time.Second) //nolint:errcheck
-
-	liveJob, ok := sched.lookupJobInCache(CapHeartbeatJobID)
-	if !ok || liveJob == nil {
-		t.Fatalf("expected %s in cache after updateJobInStorage", CapHeartbeatJobID)
-	}
-	if liveJob.CronEntryID == 0 || !sched.cron.Entry(liveJob.CronEntryID).Valid() {
-		t.Fatalf("expected updateJobInStorage to re-arm dropped cron entry, got CronEntryID=%d", liveJob.CronEntryID)
-	}
-	if liveJob.NextRunAt == nil || !liveJob.NextRunAt.After(now.Add(-time.Second)) {
-		t.Fatalf("expected future NextRunAt after re-arm, got %v", liveJob.NextRunAt)
-	}
+	beforeUpdate := time.Now().UTC()
+	job.LastRunAt = &beforeUpdate
+	afterUpdate := updateAndFlushJobInStorageForTest(t, f, job)
+	assertLiveJobArmedWithValidNextRunForTest(t, f.sched, beforeUpdate, afterUpdate, "updateJobInStorage re-arm")
 }
 
 func TestCapHeartbeat_Issue1611_AdmitJobFromStorageSchedulesTimerJob(t *testing.T) {
-	sched, _, cleanup := setupTestScheduler(t)
-	t.Cleanup(cleanup)
-	t.Cleanup(func() {
-		_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 2*time.Second) //nolint:errcheck
-	})
+	f := setupCapHeartbeatTestFixture(t, false, false)
 
-	ctx := pkgctx.NewSystemContext()
-	secCtx := pkgctx.NewSystemSecurityContext()
-	root := sched.projectRoot
-
-	if _, err := EnsureCapHeartbeatJob(ctx, secCtx, sched.storage, root); err != nil {
-		t.Fatalf("EnsureCapHeartbeatJob: %v", err)
-	}
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 5*time.Second) //nolint:errcheck
-
-	if admitted := sched.AdmitJobFromStorage(ctx, CapHeartbeatJobID); !admitted {
+	if admitted := f.sched.AdmitJobFromStorage(f.ctx, CapHeartbeatJobID); !admitted {
 		t.Fatalf("expected AdmitJobFromStorage(%s) to succeed", CapHeartbeatJobID)
 	}
-	job, ok := sched.lookupJobInCache(CapHeartbeatJobID)
+	job, ok := f.sched.lookupJobInCache(CapHeartbeatJobID)
 	if !ok || job == nil {
 		t.Fatalf("expected %s in cache after AdmitJobFromStorage", CapHeartbeatJobID)
 	}
-	if job.CronEntryID == 0 || !sched.cron.Entry(job.CronEntryID).Valid() {
-		t.Fatalf("expected admitted timer job %s to be armed in cron, got CronEntryID=%d", CapHeartbeatJobID, job.CronEntryID)
-	}
+	assertArmedCronEntryForTest(t, f.sched, job, "AdmitJobFromStorage")
 }
 
 func TestScheduler_Issue1611_ReconcileStaleTimerJobsAutoRearmsStuckJob(t *testing.T) {
-	sched, _, cleanup := setupTestScheduler(t)
-	t.Cleanup(cleanup)
-	t.Cleanup(func() {
-		_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 2*time.Second) //nolint:errcheck
-	})
-
-	ctx := pkgctx.NewSystemContext()
-	secCtx := pkgctx.NewSystemSecurityContext()
-	root := sched.projectRoot
-
-	if _, err := EnsureCapHeartbeatJob(ctx, secCtx, sched.storage, root); err != nil {
-		t.Fatalf("EnsureCapHeartbeatJob: %v", err)
-	}
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 5*time.Second) //nolint:errcheck
-
-	if err := sched.loadAndScheduleJobs(ctx, false); err != nil {
-		t.Fatalf("loadAndScheduleJobs: %v", err)
-	}
-	sched.jobsMu.RLock()
-	job := sched.jobs[CapHeartbeatJobID]
-	sched.jobsMu.RUnlock()
-	if job == nil {
-		t.Fatalf("expected %s in live scheduler jobs map", CapHeartbeatJobID)
-	}
+	f := setupCapHeartbeatTestFixture(t, false, true)
+	job := mustLiveCapHeartbeatJobForTest(t, f.sched)
 
 	// Case 1: Live in-flight runner must NOT be disturbed even if NextRunAt is in the past.
-	now := time.Now().UTC()
-	stalePast := now.Add(-20 * time.Minute)
+	beforeReconcile := time.Now().UTC()
+	stalePast := beforeReconcile.Add(-20 * time.Minute)
 	job.NextRunAt = &stalePast
 	job.Running = true
-	sched.conflictMgr.RegisterRunning(job)
-	if rearmed := sched.reconcileStaleTimerJobs(ctx, now); rearmed != 0 {
+	f.sched.conflictMgr.RegisterRunning(job)
+	if rearmed := f.sched.reconcileStaleTimerJobs(f.ctx, beforeReconcile); rearmed != 0 {
 		t.Fatalf("expected live in-flight runner to be skipped by reconciler, got rearmed=%d", rearmed)
 	}
-	sched.conflictMgr.UnregisterRunning(job)
+	f.sched.conflictMgr.UnregisterRunning(job)
 
 	// Case 2: No live runner + stale next_run_at in the past + dropped cron entry + zombie Running flag.
 	if job.CronEntryID != 0 {
-		sched.cron.Remove(job.CronEntryID)
+		f.sched.cron.Remove(job.CronEntryID)
 		job.CronEntryID = 0
 	}
 	job.NextRunAt = &stalePast
 	job.Running = true
 
-	rearmed := sched.reconcileStaleTimerJobs(ctx, now)
+	rearmed := f.sched.reconcileStaleTimerJobs(f.ctx, beforeReconcile)
+	afterReconcile := time.Now().UTC()
 	if rearmed != 1 {
 		t.Fatalf("expected reconcileStaleTimerJobs to re-arm 1 stuck job, got %d", rearmed)
 	}
 	if job.IsRunning() {
 		t.Fatalf("expected zombie Running flag to be cleared on re-arm")
 	}
-	if job.CronEntryID == 0 || !sched.cron.Entry(job.CronEntryID).Valid() {
-		t.Fatalf("expected stuck job to be re-armed in cron, got CronEntryID=%d", job.CronEntryID)
+	assertArmedCronEntryForTest(t, f.sched, job, "reconcileStaleTimerJobs")
+	if job.NextRunAt == nil {
+		t.Fatalf("expected non-nil NextRunAt after re-arm")
 	}
-	if job.NextRunAt == nil || !job.NextRunAt.After(now.Add(-time.Second)) {
-		t.Fatalf("expected fresh future NextRunAt after re-arm, got %v", job.NextRunAt)
+	if err := validateAdvancedCronNextRun(*job.NextRunAt, stalePast, beforeReconcile, afterReconcile, capHeartbeatCronMaxWindow); err != nil {
+		t.Fatalf("expected fresh future NextRunAt after re-arm: %v", err)
 	}
 
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 2*time.Second) //nolint:errcheck
-	raw, err := sched.storage.Read(ctx, secCtx, CapHeartbeatJobID)
-	if err != nil {
-		t.Fatalf("Read(%s): %v", CapHeartbeatJobID, err)
-	}
-	persistedNextStr, _ := raw[objects.FieldKeyNextRunAt].(string)
-	persistedNext, err := time.Parse(time.RFC3339, persistedNextStr)
-	if err != nil || !persistedNext.After(now.Add(-time.Second)) {
-		t.Fatalf("expected persisted next_run_at to be in the future, got %q (err=%v)", persistedNextStr, err)
+	flushListingIndexKindForTest(t, "scheduler_job", 2*time.Second, true)
+	_, persistedNext := mustReadPersistedNextRunAtForTest(t, f, CapHeartbeatJobID)
+	if err := validateAdvancedCronNextRun(persistedNext, stalePast, beforeReconcile, afterReconcile, capHeartbeatCronMaxWindow); err != nil {
+		t.Fatalf("expected persisted next_run_at to be valid future slot: %v", err)
 	}
 }
 
@@ -586,7 +662,10 @@ func TestLastJobStartedAtFromDiagnostics_AndEstimateCronInterval(t *testing.T) {
 	if !found {
 		t.Fatalf("expected LastJobStartedAtFromDiagnostics to find %s", CapHeartbeatJobID)
 	}
-	want, _ := time.Parse(time.RFC3339, t2)
+	want, err := time.Parse(time.RFC3339, t2)
+	if err != nil {
+		t.Fatalf("parse t2 %q: %v", t2, err)
+	}
 	if !got.Equal(want) {
 		t.Fatalf("expected latest start %v, got %v", want, got)
 	}
