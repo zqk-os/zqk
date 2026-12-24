@@ -2,6 +2,7 @@ package agentidle
 
 import (
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"sync"
 	"time"
@@ -108,20 +109,24 @@ func (fs *FileStore) saveLocked() error {
 
 	tmpFile := fs.filePath + ".tmp"
 	if err := fileutil.WriteFile(tmpFile, data, paths.FilePerm600); err != nil {
-		_ = fileutil.Remove(tmpFile)
-		return errfmt.Newf("failed to write tmp idle store file").Wrap(err)
+		return cleanupTempFile(tmpFile, errfmt.Newf("failed to write tmp idle store file").Wrap(err))
 	}
 	if err := fileutil.Chmod(tmpFile, paths.FilePerm600); err != nil {
-		_ = fileutil.Remove(tmpFile)
-		return errfmt.Newf("failed to chmod tmp idle store file").Wrap(err)
+		return cleanupTempFile(tmpFile, errfmt.Newf("failed to chmod tmp idle store file").Wrap(err))
 	}
 
 	if err := fileutil.Rename(tmpFile, fs.filePath); err != nil {
-		_ = fileutil.Remove(tmpFile)
-		return errfmt.Newf("failed to rename idle store file").Wrap(err)
+		return cleanupTempFile(tmpFile, errfmt.Newf("failed to rename idle store file").Wrap(err))
 	}
 
 	return nil
+}
+
+func cleanupTempFile(path string, opErr error) error {
+	if rmErr := fileutil.Remove(path); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+		return errors.Join(opErr, errfmt.Newf("failed to cleanup tmp idle store file %s", path).Wrap(rmErr))
+	}
+	return opErr
 }
 
 // Accumulate adds idle time to the specified agent/task binding atomically.

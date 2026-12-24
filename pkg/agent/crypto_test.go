@@ -10,11 +10,26 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
-func TestCryptoGenerateAndVerifyStamp(t *testing.T) {
+func mustGenerateTestKeyPair(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
+	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("failed to generate ed25519 key: %v", err)
 	}
+	return pub, priv
+}
+
+func mustGenerateTestPublicKey(t *testing.T) ed25519.PublicKey {
+	t.Helper()
+	pub, priv := mustGenerateTestKeyPair(t)
+	if len(priv) != ed25519.PrivateKeySize {
+		t.Fatalf("unexpected private key length %d", len(priv))
+	}
+	return pub
+}
+
+func TestCryptoGenerateAndVerifyStamp(t *testing.T) {
+	pub, priv := mustGenerateTestKeyPair(t)
 
 	claims := jwt.MapClaims{
 		"sub": "agent-007",
@@ -49,10 +64,7 @@ func TestGetAuthorizedPublicKey_FailClosed(t *testing.T) {
 }
 
 func TestGetAuthorizedPublicKey_Success(t *testing.T) {
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatalf("failed to generate key: %v", err)
-	}
+	pub := mustGenerateTestPublicKey(t)
 	keyB64 := base64.StdEncoding.EncodeToString(pub)
 	t.Setenv(zqkenv.AgentPubKey().Key, keyB64)
 
@@ -81,7 +93,7 @@ func TestGetAuthorizedPublicKey_InvalidErrors(t *testing.T) {
 }
 
 func TestVerifyStamp_Invalid(t *testing.T) {
-	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	pub := mustGenerateTestPublicKey(t)
 	if _, err := VerifyStamp("not-a-valid-jwt-token", pub); err == nil {
 		t.Fatal("expected error when verifying invalid stamp")
 	}

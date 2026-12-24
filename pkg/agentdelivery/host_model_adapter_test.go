@@ -152,21 +152,11 @@ func TestSubagentDeliverer_ModelRoutingViaTierAndExplicitOverride(t *testing.T) 
 
 	t.Run("tier_resolved_for_explicit_claude_code_host", func(t *testing.T) {
 		t.Parallel()
-		var captured agentdelivery.SubagentInvocation
-		invoker := agentdelivery.SubagentInvokerFunc(func(ctx context.Context, invocation agentdelivery.SubagentInvocation) (agentdelivery.Result, error) {
-			captured = invocation
-			return agentdelivery.Result{DeliveredTo: "claude_code:ok"}, nil
-		})
-		deliverer := agentdelivery.NewSubagentDeliverer(invoker)
-
-		_, err := deliverer.Deliver(context.Background(), agentdelivery.Prompt{
+		captured := deliverWithCapturingInvoker(t, "claude_code:ok", agentdelivery.Prompt{
 			Markdown: []byte("# Implement feature"),
 			Host:     "claude_code",
 			Tier:     router.TierStandard,
 		})
-		if err != nil {
-			t.Fatalf("unexpected deliver error: %v", err)
-		}
 		if captured.Model != "sonnet" {
 			t.Fatalf("expected claude_code standard tier -> sonnet, got %q", captured.Model)
 		}
@@ -180,24 +170,28 @@ func TestSubagentDeliverer_ModelRoutingViaTierAndExplicitOverride(t *testing.T) 
 
 	t.Run("explicit_model_overrides_tier", func(t *testing.T) {
 		t.Parallel()
-		var captured agentdelivery.SubagentInvocation
-		invoker := agentdelivery.SubagentInvokerFunc(func(ctx context.Context, invocation agentdelivery.SubagentInvocation) (agentdelivery.Result, error) {
-			captured = invocation
-			return agentdelivery.Result{DeliveredTo: "claude_code:ok"}, nil
-		})
-		deliverer := agentdelivery.NewSubagentDeliverer(invoker)
-
-		_, err := deliverer.Deliver(context.Background(), agentdelivery.Prompt{
+		captured := deliverWithCapturingInvoker(t, "claude_code:ok", agentdelivery.Prompt{
 			Markdown: []byte("# Override test"),
 			Host:     "claude_code",
 			Tier:     router.TierFast,
 			Model:    "opus",
 		})
-		if err != nil {
-			t.Fatalf("unexpected deliver error: %v", err)
-		}
 		if captured.Model != "opus" {
 			t.Fatalf("expected explicit model override opus, got %q", captured.Model)
 		}
 	})
+}
+
+func deliverWithCapturingInvoker(t *testing.T, deliveredTo string, prompt agentdelivery.Prompt) agentdelivery.SubagentInvocation {
+	t.Helper()
+	var captured agentdelivery.SubagentInvocation
+	invoker := agentdelivery.SubagentInvokerFunc(func(ctx context.Context, invocation agentdelivery.SubagentInvocation) (agentdelivery.Result, error) {
+		captured = invocation
+		return agentdelivery.Result{DeliveredTo: deliveredTo}, nil
+	})
+	deliverer := agentdelivery.NewSubagentDeliverer(invoker)
+	if _, err := deliverer.Deliver(context.Background(), prompt); err != nil {
+		t.Fatalf("unexpected deliver error: %v", err)
+	}
+	return captured
 }
