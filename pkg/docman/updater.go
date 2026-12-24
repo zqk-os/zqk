@@ -29,7 +29,7 @@ func (r *Registry) UpdateExistingEntries(ctx context.Context, profile string) (i
 	filter := storage.ListFilter{
 		Kind: kindDocEntry,
 	}
-	results, err := r.storageProvider.List(ctx, secCtx, pkgctx.NewStorageContext(), filter)
+	results, err := r.storageProvider.List(ctx, secCtx, pkgctx.GetStorageContext(), filter)
 	if err != nil {
 		return 0, errfmt.Errorf(errListDocEntriesFmt, err)
 	}

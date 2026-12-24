@@ -44,13 +44,15 @@ func NewCommitIntegrationService(
 
 // SetLogger sets the logger for the integration service
 func (cis *CommitIntegrationService) SetLogger(logger *logging.EventLogger) {
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&cis.mu, LockNameGitIntegrationSetLogger, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			cis.logger = logger
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // LinkCommitToWorkItems links a commit to work items based on extracted references
@@ -165,43 +167,70 @@ func (cis *CommitIntegrationService) linkCommitToWorkItemsSync(ctx context.Conte
 
 // createCodeReference creates a code reference for a file change
 func (cis *CommitIntegrationService) createCodeReference(ctx context.Context, commit *Commit, fileChange FileChange) (map[string]any, error) {
-	// Generate ID following pattern: COD-\d{3,} (e.g., COD-100, COD-123456)
-	// Use a numeric suffix based on commit hash and file path hash
-	// Use uint64 to avoid overflow issues
+	codeRefID := buildCodeReferenceID(commit.Hash, fileChange.Path)
+	codeRef := buildCodeReferenceObject(codeRefID, commit, fileChange)
+
+	exists, err := cis.storage.Exists(ctx, cis.secCtx, codeRefID)
+	if err != nil {
+		return nil, errfmt.Newf("failed to check if code reference exists").Wrap(err)
+	}
+
+	if !exists {
+		if err := cis.storage.Create(ctx, cis.secCtx, codeRef); err != nil {
+			return nil, errfmt.Newf("failed to create code reference").Wrap(err)
+		}
+		// Promote code reference from conceptual to originated (CAS membrane crossed)
+		if err := cis.storage.Update(ctx, cis.secCtx, codeRefID, map[string]any{objects.FieldKeyStatus: objects.ObjectStatusOriginated}); err != nil {
+			return nil, errfmt.Newf("promote code reference %s", codeRefID).Wrap(err)
+		}
+		return codeRef, nil
+	}
+
+	// Update existing code reference (merge references)
+	existing, err := cis.storage.Read(ctx, cis.secCtx, codeRefID)
+	if err != nil {
+		return nil, errfmt.Newf("failed to read existing code reference").Wrap(err)
+	}
+
+	updates := mergeCodeReferenceUpdates(existing, commit)
+	if len(updates) > 0 {
+		if err := cis.storage.Update(ctx, cis.secCtx, codeRefID, updates); err != nil {
+			return nil, errfmt.Newf("failed to update code reference").Wrap(err)
+		}
+	}
+
+	return codeRef, nil
+}
+
+// buildCodeReferenceID computes a deterministic COD-\d{3,} ID from commit hash and file path.
+func buildCodeReferenceID(commitHash, filePath string) string {
 	pathHash := uint64(0)
-	for i := 0; i < len(fileChange.Path); i++ {
-		pathHash = pathHash*31 + uint64(fileChange.Path[i])
+	for i := 0; i < len(filePath); i++ {
+		pathHash = pathHash*31 + uint64(filePath[i])
 	}
 
-	// Combine commit hash and path hash for unique numeric ID
 	commitHashNum := uint64(0)
-	for i := 0; i < len(commit.Hash); i++ {
-		commitHashNum = commitHashNum*31 + uint64(commit.Hash[i])
+	for i := 0; i < len(commitHash); i++ {
+		commitHashNum = commitHashNum*31 + uint64(commitHash[i])
 	}
 
-	// Generate numeric ID (at least 3 digits, pattern: ^[A-Z]+-\d{3,}$)
-	// Use modulo to keep it in a reasonable range, ensure minimum 3 digits
-	// Range: 100-999996 (always at least 3 digits)
+	// Range: 100-999996 (always at least 3 digits, pattern: ^[A-Z]+-\d{3,}$)
 	combinedHash := (pathHash + commitHashNum) % 999897
-	combinedHash += 100 // Ensure minimum 100 (3 digits)
-	codeRefID := fmt.Sprintf("COD-%d", combinedHash)
+	combinedHash += 100
+	return fmt.Sprintf("COD-%d", combinedHash)
+}
 
+func buildCodeReferenceObject(codeRefID string, commit *Commit, fileChange FileChange) map[string]any {
 	codeRef := map[string]any{
 		objects.FieldKeyID:            codeRefID,
 		objects.FieldKeyKind:          objects.KindCodeReference,
 		objects.FieldKeyTitle:         fmt.Sprintf("Code reference: %s in %s", fileChange.Path, commit.ShortHash),
 		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-		// code_reference extends base_object, whose statuses are proposed, in_progress,
-		// implemented, approved, archived, error. "active" is not among them, so both the create
-		// and the promote below failed validation ("lifecycle status unknown") and
-		// commit-to-work-item linking never worked at all.
-		//
-		// proposed is stated here because it is what actually gets stored: the create path enters
-		// the draft plane at proposed whatever this field asks for. Naming anything else would
-		// describe a status the object never holds.
+		// code_reference extends base_object; create enters the draft plane at conceptual
+		// before promote updates it to originated.
 		objects.FieldKeyStatus:       objects.ObjectStatusConceptual,
 		objects.FieldKeyFilePath:     fileChange.Path,
-		objects.FieldKeyLineStart:    float64(1), // For now, we'll use 1 as default
+		objects.FieldKeyLineStart:    float64(1),
 		objects.FieldKeyLineEnd:      float64(fileChange.LinesAdded + fileChange.LinesRemoved),
 		objects.FieldKeyCommitHash:   commit.Hash,
 		objects.FieldKeyCommitDate:   commit.Date.Format(time.RFC3339),
@@ -212,81 +241,40 @@ func (cis *CommitIntegrationService) createCodeReference(ctx context.Context, co
 		objects.FieldKeyLinesRemoved: float64(fileChange.LinesRemoved),
 	}
 
-	// Add work item references
-	if len(commit.BacklogItemRefs) > 0 {
-		codeRef[objects.FieldKeyBacklogItemRefs] = commit.BacklogItemRefs
-	}
-	if len(commit.MilestoneRefs) > 0 {
-		codeRef[objects.FieldKeyMilestoneRefs] = commit.MilestoneRefs
-	}
-	if len(commit.GoalRefs) > 0 {
-		codeRef[objects.FieldKeyGoalRefs] = commit.GoalRefs
-	}
-	if len(commit.WorkstreamRefs) > 0 {
-		codeRef[objects.FieldKeyWorkstreamRefs] = commit.WorkstreamRefs
-	}
-	if len(commit.RequirementRefs) > 0 {
-		codeRef[objects.FieldKeyRequirementRefs] = commit.RequirementRefs
-	}
-
-	// Check if code reference already exists
-	exists, err := cis.storage.Exists(ctx, cis.secCtx, codeRefID)
-	if err != nil {
-		return nil, errfmt.Newf("failed to check if code reference exists").Wrap(err)
-	}
-
-	if !exists {
-		// Create new code reference
-		if err := cis.storage.Create(ctx, cis.secCtx, codeRef); err != nil {
-			return nil, errfmt.Newf("failed to create code reference").Wrap(err)
-		}
-		// Promote code reference from conceptual to originated (CAS membrane crossed)
-		if err := cis.storage.Update(ctx, cis.secCtx, codeRefID, map[string]any{objects.FieldKeyStatus: objects.ObjectStatusOriginated}); err != nil {
-			return nil, errfmt.Newf("promote code reference %s", codeRefID).Wrap(err)
-		}
-	} else {
-		// Update existing code reference (merge references)
-		existing, err := cis.storage.Read(ctx, cis.secCtx, codeRefID)
-		if err != nil {
-			return nil, errfmt.Newf("failed to read existing code reference").Wrap(err)
-		}
-
-		// Merge work item references
-		updates := map[string]any{}
-		if backlogRefs, ok := existing[objects.FieldKeyBacklogItemRefs].([]any); ok {
-			updates[objects.FieldKeyBacklogItemRefs] = mergeStringLists(backlogRefs, commit.BacklogItemRefs)
-		} else if len(commit.BacklogItemRefs) > 0 {
-			updates[objects.FieldKeyBacklogItemRefs] = commit.BacklogItemRefs
-		}
-		if milestoneRefs, ok := existing[objects.FieldKeyMilestoneRefs].([]any); ok {
-			updates[objects.FieldKeyMilestoneRefs] = mergeStringLists(milestoneRefs, commit.MilestoneRefs)
-		} else if len(commit.MilestoneRefs) > 0 {
-			updates[objects.FieldKeyMilestoneRefs] = commit.MilestoneRefs
-		}
-		if goalRefs, ok := existing[objects.FieldKeyGoalRefs].([]any); ok {
-			updates[objects.FieldKeyGoalRefs] = mergeStringLists(goalRefs, commit.GoalRefs)
-		} else if len(commit.GoalRefs) > 0 {
-			updates[objects.FieldKeyGoalRefs] = commit.GoalRefs
-		}
-		if workstreamRefs, ok := existing[objects.FieldKeyWorkstreamRefs].([]any); ok {
-			updates[objects.FieldKeyWorkstreamRefs] = mergeStringLists(workstreamRefs, commit.WorkstreamRefs)
-		} else if len(commit.WorkstreamRefs) > 0 {
-			updates[objects.FieldKeyWorkstreamRefs] = commit.WorkstreamRefs
-		}
-		if requirementRefs, ok := existing[objects.FieldKeyRequirementRefs].([]any); ok {
-			updates[objects.FieldKeyRequirementRefs] = mergeStringLists(requirementRefs, commit.RequirementRefs)
-		} else if len(commit.RequirementRefs) > 0 {
-			updates[objects.FieldKeyRequirementRefs] = commit.RequirementRefs
-		}
-
-		if len(updates) > 0 {
-			if err := cis.storage.Update(ctx, cis.secCtx, codeRefID, updates); err != nil {
-				return nil, errfmt.Newf("failed to update code reference").Wrap(err)
-			}
+	for _, field := range commitWorkItemRefFields(commit) {
+		if len(field.refs) > 0 {
+			codeRef[field.key] = field.refs
 		}
 	}
 
-	return codeRef, nil
+	return codeRef
+}
+
+type workItemRefField struct {
+	key  string
+	refs []string
+}
+
+func commitWorkItemRefFields(commit *Commit) []workItemRefField {
+	return []workItemRefField{
+		{key: objects.FieldKeyBacklogItemRefs, refs: commit.BacklogItemRefs},
+		{key: objects.FieldKeyMilestoneRefs, refs: commit.MilestoneRefs},
+		{key: objects.FieldKeyGoalRefs, refs: commit.GoalRefs},
+		{key: objects.FieldKeyWorkstreamRefs, refs: commit.WorkstreamRefs},
+		{key: objects.FieldKeyRequirementRefs, refs: commit.RequirementRefs},
+	}
+}
+
+func mergeCodeReferenceUpdates(existing map[string]any, commit *Commit) map[string]any {
+	updates := map[string]any{}
+	for _, field := range commitWorkItemRefFields(commit) {
+		if existingRefs, ok := existing[field.key].([]any); ok {
+			updates[field.key] = mergeStringLists(existingRefs, field.refs)
+		} else if len(field.refs) > 0 {
+			updates[field.key] = field.refs
+		}
+	}
+	return updates
 }
 
 // updateWorkItemsWithCommit updates backlog items to reference the commit.

@@ -45,7 +45,7 @@ func (r *Registry) GetExistingEntries(ctx context.Context, profile string) (exis
 
 	// Create security context
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	// List all existing doc_entry objects
 	filter := storage.ListFilter{
@@ -64,8 +64,7 @@ func (r *Registry) GetExistingEntries(ctx context.Context, profile string) (exis
 				// Extract max ID
 				if strings.HasPrefix(id, "DOC-") {
 					var idNum int
-					_, _ = fmt.Sscanf(id, "DOC-%d", &idNum)
-					if idNum > maxID {
+					if n, scanErr := fmt.Sscanf(id, "DOC-%d", &idNum); scanErr == nil && n == 1 && idNum > maxID {
 						maxID = idNum
 					}
 				}
@@ -390,6 +389,11 @@ func (r *Registry) registerFiles(ctx context.Context, profile string, files []*M
 	return registered, skipped, nil
 }
 
+// StorageFactoryProvider constructs a StorageFactory for a project root.
+type StorageFactoryProvider func(ctx context.Context, projectRoot string) (*storage.StorageFactory, error)
+
+var defaultStorageFactoryProvider StorageFactoryProvider = storage.NewStorageFactory
+
 // RegisterShippedDocs registers shipped documentation (architecture, best-practices, onboarding)
 // during system init into the kernel doc_entry graph, skipping archive trees.
 // Fails closed if any shipped markdown file in those trees fails to register or lacks a doc_entry.
@@ -398,7 +402,7 @@ func RegisterShippedDocs(ctx context.Context, projectRoot string, logger logging
 		return 0, 0, errfmt.Errorf("project root cannot be empty")
 	}
 
-	factory, err := storage.NewStorageFactory(ctx, projectRoot)
+	factory, err := defaultStorageFactoryProvider(ctx, projectRoot)
 	if err != nil {
 		return 0, 0, errfmt.Errorf("failed to initialize storage factory for docman: %w", err)
 	}

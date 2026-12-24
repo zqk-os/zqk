@@ -174,31 +174,38 @@ func (p *Parser) extractStatus(content string) string {
 	return docStatusActive
 }
 
+type archCategoryRule struct {
+	keywords []string
+	category string
+}
+
+var archCategoryRules = []archCategoryRule{
+	{keywords: []string{"validation"}, category: "validation"},
+	{keywords: []string{"graph", "graph-backend"}, category: "graph-backend"},
+	{keywords: []string{"storage"}, category: "storage"},
+	{keywords: []string{"cli"}, category: "cli"},
+	{keywords: []string{"migration"}, category: "migration"},
+	{keywords: []string{"audit"}, category: "audit"},
+	{keywords: []string{"check"}, category: "check"},
+}
+
+func determineArchitectureCategory(pathLower string) string {
+	for _, rule := range archCategoryRules {
+		for _, kw := range rule.keywords {
+			if strings.Contains(pathLower, kw) {
+				return rule.category
+			}
+		}
+	}
+	return "architecture"
+}
+
 // determineGroupAndCategory determines group and category from file path
 func (p *Parser) determineGroupAndCategory(filePath string) (group, category string) {
 	pathLower := strings.ToLower(filePath)
 
 	if strings.Contains(pathLower, "architecture") {
-		group := "architecture"
-		var category string
-		if strings.Contains(pathLower, "validation") {
-			category = "validation"
-		} else if strings.Contains(pathLower, "graph") || strings.Contains(pathLower, "graph-backend") {
-			category = "graph-backend"
-		} else if strings.Contains(pathLower, "storage") {
-			category = "storage"
-		} else if strings.Contains(pathLower, "cli") {
-			category = "cli"
-		} else if strings.Contains(pathLower, "migration") {
-			category = "migration"
-		} else if strings.Contains(pathLower, "audit") {
-			category = "audit"
-		} else if strings.Contains(pathLower, "check") {
-			category = "check"
-		} else {
-			category = "architecture"
-		}
-		return group, category
+		return "architecture", determineArchitectureCategory(pathLower)
 	}
 
 	if strings.Contains(pathLower, "onboarding") {

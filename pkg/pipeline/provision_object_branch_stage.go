@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
-
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
@@ -32,30 +32,10 @@ type ProvisionObjectBranchOptions struct {
 // and enforces strict pre-flight branch execution locks based on payload IDs.
 func ProvisionObjectBranchStage(opts ProvisionObjectBranchOptions) StageFunc {
 	return func(ctx *Context, payload any) (any, error) {
-		// Extract target ID from payload
-		var targetID string
-		switch p := payload.(type) {
-		case *Envelope:
-			if strID, ok := p.Payload.(string); ok {
-				targetID = strID
-			} else if mapPayload, ok := p.Payload.(map[string]any); ok {
-				if id, ok := mapPayload[objects.FieldKeyID].(string); ok {
-					targetID = id
-				}
-			}
-		case map[string]any:
-			if id, ok := p[objects.FieldKeyID].(string); ok {
-				targetID = id
-			}
-		case string:
-			targetID = p
-		}
-
+		targetID := extractProvisionTargetID(payload)
 		if targetID == "" {
 			return nil, fmt.Errorf("ProvisionObjectBranchStage: could not extract target object ID from payload")
 		}
-
-		lowerID := strings.ToLower(targetID)
 
 		// 1. Try to acquire the execution lock if TryLock is provided
 		if opts.TryLock != nil {
@@ -66,89 +46,110 @@ func ProvisionObjectBranchStage(opts ProvisionObjectBranchOptions) StageFunc {
 			if !acquired {
 				return nil, fmt.Errorf("ProvisionObjectBranchStage: branch execution lock for %s is already held by another process", targetID)
 			}
-			// Store the release function in the context context so it can be called by ReleaseObjectBranchStage
+			// Store the release function in the context so it can be called by ReleaseObjectBranchStage
 			ctx.Ctx = context.WithValue(ctx.Ctx, lockContextKey, release)
 		}
 
 		baseAnchor, err := resolveBaseAnchor(ctx.Ctx, opts.ObjectReader, targetID)
 		if err != nil {
-			// Release lock if error occurs
-			if lockVal := ctx.Ctx.Value(lockContextKey); lockVal != nil {
-				if release, ok := lockVal.(func() error); ok {
-					_ = release()
-				}
-			}
+			releaseBranchLock(ctx.Ctx)
 			return nil, fmt.Errorf("ProvisionObjectBranchStage: failed to resolve base anchor: %w", err)
 		}
 
-		var branchName string
-		if strings.HasPrefix(lowerID, "tsk-") || strings.HasPrefix(lowerID, "bli-") || strings.HasPrefix(lowerID, "hot-") {
-			prefix := strings.Split(lowerID, "-")[0]
-			branchName = fmt.Sprintf("%s/%s", prefix, lowerID)
-		} else {
-			branchName = fmt.Sprintf("task/tsk-%s", lowerID)
-			lowerID = "tsk-" + lowerID
-		}
+		branchName, worktreeSlug := formatObjectBranchName(targetID)
 
 		// 2. Fetch latest from origin to ensure we know about remote branches
 		fetchCmd := execwrap.CommandContext(ctx.Ctx, "git", "fetch", "origin")
 		fetchCmd.Dir = opts.ProjectRoot
-		_ = fetchCmd.Run() // Ignore errors, it might be an offline environment
-
-		worktreeDir := filepath.Join(opts.ProjectRoot, "..", fmt.Sprintf("zqk-%s", lowerID))
-
-		// 3. Check if branch exists locally or remotely
-		branchExists := false
-		checkCmd := execwrap.CommandContext(ctx.Ctx, "git", "show-ref", "--verify", "--quiet", "refs/heads/"+branchName)
-		checkCmd.Dir = opts.ProjectRoot
-		if err := checkCmd.Run(); err == nil {
-			branchExists = true
-		} else {
-			// Check remote
-			checkRemCmd := execwrap.CommandContext(ctx.Ctx, "git", "show-ref", "--verify", "--quiet", "refs/remotes/origin/"+branchName)
-			checkRemCmd.Dir = opts.ProjectRoot
-			if err := checkRemCmd.Run(); err == nil {
-				branchExists = true
-			}
+		if fetchErr := fetchCmd.Run(); fetchErr != nil {
+			logging.LogSwallowedError(fetchErr) // Offline environments may not have a reachable origin
 		}
 
-		// 4. Provision worktree
-		var cmd *exec.Cmd
-		if branchExists {
-			// Branch exists, just check it out
-			cmd = execwrap.CommandContext(ctx.Ctx, "git", "worktree", "add", worktreeDir, branchName)
-		} else {
-			// Branch does not exist, create new from baseAnchor
-			cmd = execwrap.CommandContext(ctx.Ctx, "git", "worktree", "add", worktreeDir, "-b", branchName, baseAnchor)
+		worktreeDir := filepath.Join(opts.ProjectRoot, "..", fmt.Sprintf("zqk-%s", worktreeSlug))
+
+		// 3. Provision worktree for existing or new branch
+		if err := provisionObjectWorktree(ctx.Ctx, opts.ProjectRoot, worktreeDir, branchName, baseAnchor); err != nil {
+			releaseBranchLock(ctx.Ctx)
+			return nil, err
 		}
 
-		cmd.Dir = opts.ProjectRoot
-		if output, err := cmd.CombinedOutput(); err != nil {
-			if !strings.Contains(string(output), "already exists") {
-				// Release lock if error occurs
-				if lockVal := ctx.Ctx.Value(lockContextKey); lockVal != nil {
-					if release, ok := lockVal.(func() error); ok {
-						_ = release()
-					}
-				}
-				return nil, fmt.Errorf("ProvisionObjectBranchStage: failed to provision worktree %s (branch %s, anchor %s): %s, %v", worktreeDir, branchName, baseAnchor, string(output), err)
-			}
+		if bootstrapErr := paths.BootstrapWorktreeSettings(worktreeDir, opts.ProjectRoot); bootstrapErr != nil {
+			logging.LogSwallowedError(bootstrapErr)
 		}
-
-		_ = paths.BootstrapWorktreeSettings(worktreeDir, opts.ProjectRoot)
 
 		return payload, nil
+	}
+}
+
+func extractProvisionTargetID(payload any) string {
+	switch p := payload.(type) {
+	case *Envelope:
+		if strID, ok := p.Payload.(string); ok {
+			return strID
+		}
+		if mapPayload, ok := p.Payload.(map[string]any); ok {
+			return objects.GetString(mapPayload, objects.FieldKeyID)
+		}
+	case map[string]any:
+		return objects.GetString(p, objects.FieldKeyID)
+	case string:
+		return p
+	}
+	return ""
+}
+
+func formatObjectBranchName(targetID string) (branchName, worktreeSlug string) {
+	lowerID := strings.ToLower(targetID)
+	if strings.HasPrefix(lowerID, "tsk-") || strings.HasPrefix(lowerID, "bli-") || strings.HasPrefix(lowerID, "hot-") {
+		prefix := strings.Split(lowerID, "-")[0]
+		return fmt.Sprintf("%s/%s", prefix, lowerID), lowerID
+	}
+	return fmt.Sprintf("task/tsk-%s", lowerID), "tsk-" + lowerID
+}
+
+func branchExistsInRepo(ctx context.Context, projectRoot, branchName string) bool {
+	for _, ref := range []string{"refs/heads/" + branchName, "refs/remotes/origin/" + branchName} {
+		checkCmd := execwrap.CommandContext(ctx, "git", "show-ref", "--verify", "--quiet", ref)
+		checkCmd.Dir = projectRoot
+		if err := checkCmd.Run(); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func provisionObjectWorktree(ctx context.Context, projectRoot, worktreeDir, branchName, baseAnchor string) error {
+	var cmd *exec.Cmd
+	if branchExistsInRepo(ctx, projectRoot, branchName) {
+		cmd = execwrap.CommandContext(ctx, "git", "worktree", "add", worktreeDir, branchName)
+	} else {
+		cmd = execwrap.CommandContext(ctx, "git", "worktree", "add", worktreeDir, "-b", branchName, baseAnchor)
+	}
+	cmd.Dir = projectRoot
+	if output, err := cmd.CombinedOutput(); err != nil && !strings.Contains(string(output), "already exists") {
+		return fmt.Errorf("ProvisionObjectBranchStage: failed to provision worktree %s (branch %s, anchor %s): %s, %v", worktreeDir, branchName, baseAnchor, string(output), err)
+	}
+	return nil
+}
+
+func releaseBranchLock(ctx context.Context) {
+	lockVal := ctx.Value(lockContextKey)
+	if lockVal == nil {
+		return
+	}
+	release, ok := lockVal.(func() error)
+	if !ok {
+		return
+	}
+	if releaseErr := release(); releaseErr != nil {
+		logging.LogSwallowedError(releaseErr)
 	}
 }
 
 // ReleaseObjectBranchStage returns a StageFunc that releases the branch execution lock stored in the context
 func ReleaseObjectBranchStage() StageFunc {
 	return func(ctx *Context, payload any) (any, error) {
-		if lockVal := ctx.Ctx.Value(lockContextKey); lockVal != nil {
-			if release, ok := lockVal.(func() error); ok {
-				_ = release()
-			}
-		}
+		releaseBranchLock(ctx.Ctx)
 		return payload, nil
 	}
 }
@@ -170,29 +171,33 @@ func resolveBaseAnchor(ctx context.Context, reader func(context.Context, string)
 			return "", err
 		}
 
-		kind, _ := obj[objects.FieldKeyKind].(string)
+		kind := objects.GetString(obj, objects.FieldKeyKind)
 
 		if kind == "hotfix" {
 			return "main", nil
 		}
 
 		if kind == "priority_plan" {
-			status, _ := obj[objects.FieldKeyStatus].(string)
-			if isTerminal, _ := objects.GetGlobalLifecycleLoader().IsTerminalStatusForKind("priority_plan", status); isTerminal {
+			status := objects.GetString(obj, objects.FieldKeyStatus)
+			isTerminal, termErr := objects.GetGlobalLifecycleLoader().IsTerminalStatusForKind("priority_plan", status)
+			if termErr != nil {
+				logging.LogSwallowedError(termErr)
+			}
+			if isTerminal {
 				return "main", nil
 			}
 			return fmt.Sprintf("integration/%s", strings.ToLower(currentID)), nil
 		}
 
-		if priorityPlanRef, ok := obj[objects.FieldKeyPriorityPlanRef].(string); ok && priorityPlanRef != "" {
+		if priorityPlanRef := objects.GetString(obj, objects.FieldKeyPriorityPlanRef); priorityPlanRef != "" {
 			currentID = priorityPlanRef
 			continue
 		}
-		if workstreamRef, ok := obj[objects.FieldKeyWorkstreamRef].(string); ok && workstreamRef != "" {
+		if workstreamRef := objects.GetString(obj, objects.FieldKeyWorkstreamRef); workstreamRef != "" {
 			currentID = workstreamRef
 			continue
 		}
-		if backlogItemRef, ok := obj[objects.FieldKeyBacklogItemRef].(string); ok && backlogItemRef != "" {
+		if backlogItemRef := objects.GetString(obj, objects.FieldKeyBacklogItemRef); backlogItemRef != "" {
 			currentID = backlogItemRef
 			continue
 		}
