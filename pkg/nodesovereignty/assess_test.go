@@ -27,50 +27,97 @@ func TestAssess_okWhenAligned(t *testing.T) {
 	}
 }
 
-func TestAssess_mcpPinHijack(t *testing.T) {
-	base := filepath.Join(fileutil.TempDir(), fmt.Sprintf("zqk-nodesov-mcp-hijack-%d", os.Getpid()))
-	_ = fileutil.RemoveAll(base)
-	t.Cleanup(func() { _ = fileutil.RemoveAll(base) })
-	home := filepath.Join(base, "home")
-	seated := filepath.Join(base, "seated")
-	other := filepath.Join(base, "other")
-	for _, d := range []string{home, seated, other} {
-		if err := fileutil.MkdirAll(d, paths.DirPerm755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("HOME", home)
-	t.Setenv("CLAUDECODE", "")
-	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "")
-	t.Setenv("CURSOR_TRACE_ID", "")
-	t.Setenv("CURSOR_AGENT", "")
-	t.Setenv("CURSOR_SESSION_ID", "")
-	t.Setenv("ANTIGRAVITY_AGENT", "")
-	t.Setenv("ANTIGRAVITY_SESSION_ID", "")
-	t.Setenv("GEMINI_CLI", "")
-	t.Setenv(zqkenv.ProjectRoot().Name(), seated)
-	cursor := filepath.Join(home, ".cursor")
-	if err := fileutil.MkdirAll(cursor, paths.DirPerm755); err != nil {
+func writeTestMCPJSON(t *testing.T, path, pinnedRoot string) {
+	t.Helper()
+	if err := fileutil.MkdirAll(filepath.Dir(path), paths.DirPerm755); err != nil {
 		t.Fatal(err)
 	}
 	doc := map[string]any{
 		"mcpServers": map[string]any{
 			"zqk": map[string]any{
-				"env": map[string]any{"ZQK_PROJECT_ROOT": other},
+				"type": "stdio",
+				"env":  map[string]any{zqkenv.ProjectRoot().Name(): pinnedRoot},
 			},
 		},
 	}
-	b, _ := json.Marshal(doc)
-	if err := fileutil.WriteFile(filepath.Join(cursor, "mcp.json"), b, paths.FilePerm644); err != nil {
+	b, err := json.Marshal(doc)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if err := fileutil.WriteFile(path, b, paths.FilePerm644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setupIsolatedSovereigntyEnv(t *testing.T, prefix string, chdirSeated bool) (home, seated, other string) {
+	t.Helper()
+	base := filepath.Join(fileutil.TempDir(), fmt.Sprintf("%s-%d", prefix, os.Getpid()))
+	if err := fileutil.RemoveAll(base); err != nil {
+		t.Fatalf("clean stale base dir: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := fileutil.RemoveAll(base); err != nil {
+			t.Errorf("cleanup %s: %v", base, err)
+		}
+	})
+	home = filepath.Join(base, "home")
+	seated = filepath.Join(base, "seated")
+	other = filepath.Join(base, "other")
+	for _, d := range []string{home, seated, other} {
+		if err := fileutil.MkdirAll(d, paths.DirPerm755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if resolved, err := filepath.EvalSymlinks(seated); err == nil {
+		seated = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(other); err == nil {
+		other = resolved
+	}
+	t.Setenv("HOME", home)
+	for _, k := range []string{
+		"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT",
+		"CURSOR_TRACE_ID", "CURSOR_AGENT", "CURSOR_SESSION_ID",
+		"ANTIGRAVITY_AGENT", "ANTIGRAVITY_SESSION_ID", "GEMINI_CLI",
+	} {
+		t.Setenv(k, "")
+	}
+	if chdirSeated {
+		origWd, err := fileutil.Getwd()
+		if err != nil {
+			t.Fatalf("getwd: %v", err)
+		}
+		t.Cleanup(func() {
+			if err := fileutil.Chdir(origWd); err != nil {
+				t.Errorf("restore cwd: %v", err)
+			}
+		})
+		if err := fileutil.Chdir(seated); err != nil {
+			t.Fatalf("chdir seated: %v", err)
+		}
+	}
+	return home, seated, other
+}
+
+func assertCursorGlobalPinHijacked(t *testing.T, prefix string, chdirSeated bool, hostEnvKey, wantHost string) {
+	t.Helper()
+	home, seated, other := setupIsolatedSovereigntyEnv(t, prefix, chdirSeated)
+	if hostEnvKey != "" {
+		t.Setenv(hostEnvKey, "1")
+	}
+	t.Setenv(zqkenv.ProjectRoot().Name(), seated)
+	writeTestMCPJSON(t, filepath.Join(home, ".cursor", "mcp.json"), other)
 	rep := nodesovereignty.Assess(seated)
-	if rep.Severity != nodesovereignty.SeverityHijacked {
-		t.Fatalf("want hijacked got %+v", rep)
+	if wantHost != "" && rep.ActiveHost != wantHost {
+		t.Fatalf("want active_host=%s got %q", wantHost, rep.ActiveHost)
 	}
-	if rep.ATTN == "" {
-		t.Fatal("expected ATTN")
+	if rep.Severity != nodesovereignty.SeverityHijacked || rep.ATTN == "" {
+		t.Fatalf("want hijacked with ATTN, got %+v", rep)
 	}
+}
+
+func TestAssess_mcpPinHijack(t *testing.T) {
+	assertCursorGlobalPinHijacked(t, "zqk-nodesov-mcp-hijack", false, "", "")
 }
 
 func TestRecordHopAndRefuse(t *testing.T) {
@@ -90,9 +137,9 @@ func TestRecordHopAndRefuse(t *testing.T) {
 	}
 	// Force-write hop state if feed blocked RecordHop early — RecordHop writes state before feed
 	if !nodesovereignty.HasRecentHop(to, time.Hour) {
-		// Retry after ensuring feed config exists is heavy; write state via second RecordHop
-		// with Skip — instead recreate minimal state
-		_ = fileutil.MkdirAll(filepath.Join(to, paths.ProjectDataDir, paths.StateDir, "node_sovereignty"), paths.DirPerm755)
+		if err := fileutil.MkdirAll(filepath.Join(to, paths.ProjectDataDir, paths.StateDir, "node_sovereignty"), paths.DirPerm755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := nodesovereignty.RecordHop(from, to, "test", "unit"); err != nil {
 		t.Log(err)
@@ -105,141 +152,62 @@ func TestRecordHopAndRefuse(t *testing.T) {
 	}
 }
 
+func assertHostIgnoresUnrelatedCursorPin(t *testing.T, suffix, envKey, wantHost string, checkInfoConflict bool) {
+	t.Helper()
+	home, seated, other := setupIsolatedSovereigntyEnv(t, "zqk-nodesov-1336-"+suffix, true)
+	t.Setenv(envKey, "1")
+	t.Setenv(zqkenv.ProjectRoot().Name(), seated)
+
+	writeTestMCPJSON(t, filepath.Join(seated, ".mcp.json"), seated)
+	writeTestMCPJSON(t, filepath.Join(home, ".cursor", "mcp.json"), other)
+
+	rep := nodesovereignty.Assess(seated)
+	if rep.ActiveHost != wantHost {
+		t.Fatalf("want active_host=%s got %q", wantHost, rep.ActiveHost)
+	}
+	if rep.Severity != nodesovereignty.SeverityOK {
+		t.Fatalf("%s session with valid .mcp.json must NOT be hijacked by ~/.cursor/mcp.json: %+v", wantHost, rep)
+	}
+	if rep.ATTN != "" {
+		t.Fatalf("expected empty ATTN, got %q", rep.ATTN)
+	}
+	if !checkInfoConflict {
+		return
+	}
+	for _, c := range rep.Conflicts {
+		if c.Code == "other_host_global_mcp_pin" && c.Severity == nodesovereignty.SeverityInfo {
+			return
+		}
+	}
+	t.Fatalf("expected advisory info conflict for unrelated cursor global pin, got %+v", rep.Conflicts)
+}
+
 func TestAssess_HostScopedSovereignty_1336(t *testing.T) {
-	writeMCPJSON := func(t *testing.T, path, pinnedRoot string) {
-		t.Helper()
-		if err := fileutil.MkdirAll(filepath.Dir(path), paths.DirPerm755); err != nil {
-			t.Fatal(err)
-		}
-		doc := map[string]any{
-			"mcpServers": map[string]any{
-				"zqk": map[string]any{
-					"type": "stdio",
-					"env":  map[string]any{zqkenv.ProjectRoot().Name(): pinnedRoot},
-				},
-			},
-		}
-		b, err := json.Marshal(doc)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := fileutil.WriteFile(path, b, paths.FilePerm644); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	makeEnv := func(t *testing.T, suffix string) (home, seated, other string) {
-		t.Helper()
-		base := filepath.Join(fileutil.TempDir(), fmt.Sprintf("zqk-nodesov-1336-%s-%d", suffix, os.Getpid()))
-		_ = fileutil.RemoveAll(base)
-		t.Cleanup(func() { _ = fileutil.RemoveAll(base) })
-		home = filepath.Join(base, "home")
-		seated = filepath.Join(base, "seated")
-		other = filepath.Join(base, "other")
-		for _, d := range []string{home, seated, other} {
-			if err := fileutil.MkdirAll(d, paths.DirPerm755); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if resolved, err := filepath.EvalSymlinks(seated); err == nil {
-			seated = resolved
-		}
-		if resolved, err := filepath.EvalSymlinks(other); err == nil {
-			other = resolved
-		}
-		t.Setenv("HOME", home)
-		t.Setenv("CLAUDECODE", "")
-		t.Setenv("CLAUDE_CODE_ENTRYPOINT", "")
-		t.Setenv("CURSOR_TRACE_ID", "")
-		t.Setenv("CURSOR_AGENT", "")
-		t.Setenv("CURSOR_SESSION_ID", "")
-		t.Setenv("ANTIGRAVITY_AGENT", "")
-		t.Setenv("ANTIGRAVITY_SESSION_ID", "")
-		t.Setenv("GEMINI_CLI", "")
-		origWd, err := fileutil.Getwd()
-		if err == nil {
-			t.Cleanup(func() { _ = fileutil.Chdir(origWd) })
-			_ = fileutil.Chdir(seated)
-		}
-		return home, seated, other
-	}
-
 	t.Run("claude_code_ignores_unrelated_cursor_global_pin", func(t *testing.T) {
-		home, seated, other := makeEnv(t, "claude-ok")
-		t.Setenv("CLAUDECODE", "1")
-		t.Setenv(zqkenv.ProjectRoot().Name(), seated)
-
-		// Valid project .mcp.json for seated root
-		writeMCPJSON(t, filepath.Join(seated, ".mcp.json"), seated)
-		// Unrelated host ~/.cursor/mcp.json pins another project
-		writeMCPJSON(t, filepath.Join(home, ".cursor", "mcp.json"), other)
-
-		rep := nodesovereignty.Assess(seated)
-		if rep.ActiveHost != nodesovereignty.HostClaudeCode {
-			t.Fatalf("want active_host=%s got %q", nodesovereignty.HostClaudeCode, rep.ActiveHost)
-		}
-		if rep.Severity != nodesovereignty.SeverityOK {
-			t.Fatalf("claude code session with valid .mcp.json must NOT be hijacked by ~/.cursor/mcp.json: %+v", rep)
-		}
-		if rep.ATTN != "" {
-			t.Fatalf("expected empty ATTN, got %q", rep.ATTN)
-		}
-		foundInfo := false
-		for _, c := range rep.Conflicts {
-			if c.Code == "other_host_global_mcp_pin" && c.Severity == nodesovereignty.SeverityInfo {
-				foundInfo = true
-			}
-		}
-		if !foundInfo {
-			t.Fatalf("expected advisory info conflict for unrelated cursor global pin, got %+v", rep.Conflicts)
-		}
+		assertHostIgnoresUnrelatedCursorPin(t, "claude-ok", "CLAUDECODE", nodesovereignty.HostClaudeCode, true)
 	})
 
 	t.Run("antigravity_ignores_unrelated_cursor_global_pin", func(t *testing.T) {
-		home, seated, other := makeEnv(t, "antigravity-ok")
-		t.Setenv("ANTIGRAVITY_AGENT", "1")
-		t.Setenv(zqkenv.ProjectRoot().Name(), seated)
-
-		// Valid project-local .mcp.json for seated root
-		writeMCPJSON(t, filepath.Join(seated, ".mcp.json"), seated)
-		// Unrelated host ~/.cursor/mcp.json pins another project
-		writeMCPJSON(t, filepath.Join(home, ".cursor", "mcp.json"), other)
-
-		rep := nodesovereignty.Assess(seated)
-		if rep.ActiveHost != nodesovereignty.HostAntigravity {
-			t.Fatalf("want active_host=%s got %q", nodesovereignty.HostAntigravity, rep.ActiveHost)
-		}
-		if rep.Severity != nodesovereignty.SeverityOK {
-			t.Fatalf("antigravity session with project-local .mcp.json must NOT be hijacked by ~/.cursor/mcp.json: %+v", rep)
-		}
-		if rep.ATTN != "" {
-			t.Fatalf("expected empty ATTN, got %q", rep.ATTN)
-		}
+		assertHostIgnoresUnrelatedCursorPin(t, "antigravity-ok", "ANTIGRAVITY_AGENT", nodesovereignty.HostAntigravity, false)
 	})
 
 	t.Run("claude_code_own_mcp_json_mismatch_is_hijacked", func(t *testing.T) {
-		_, seated, other := makeEnv(t, "claude-own-hijack")
+		_, seated, other := setupIsolatedSovereigntyEnv(t, "zqk-nodesov-1336-claude-own-hijack", true)
 		t.Setenv("CLAUDECODE", "1")
 		t.Setenv(zqkenv.ProjectRoot().Name(), seated)
-
-		// Project .mcp.json pins another project
-		writeMCPJSON(t, filepath.Join(seated, ".mcp.json"), other)
+		writeTestMCPJSON(t, filepath.Join(seated, ".mcp.json"), other)
 
 		rep := nodesovereignty.Assess(seated)
-		if rep.Severity != nodesovereignty.SeverityHijacked {
-			t.Fatalf("want hijacked when own .mcp.json pins another root, got %+v", rep)
-		}
-		if rep.ATTN == "" {
-			t.Fatal("expected ATTN on hijack")
+		if rep.Severity != nodesovereignty.SeverityHijacked || rep.ATTN == "" {
+			t.Fatalf("want hijacked with ATTN when own .mcp.json pins another root, got %+v", rep)
 		}
 	})
 
 	t.Run("claude_code_env_mismatch_is_hijacked", func(t *testing.T) {
-		_, seated, other := makeEnv(t, "claude-env-hijack")
+		_, seated, other := setupIsolatedSovereigntyEnv(t, "zqk-nodesov-1336-claude-env-hijack", true)
 		t.Setenv("CLAUDECODE", "1")
 		t.Setenv(zqkenv.ProjectRoot().Name(), other)
-
-		writeMCPJSON(t, filepath.Join(seated, ".mcp.json"), seated)
+		writeTestMCPJSON(t, filepath.Join(seated, ".mcp.json"), seated)
 
 		rep := nodesovereignty.Assess(seated)
 		if rep.Severity != nodesovereignty.SeverityHijacked {
@@ -248,21 +216,18 @@ func TestAssess_HostScopedSovereignty_1336(t *testing.T) {
 	})
 
 	t.Run("cursor_session_global_pin_mismatch_is_hijacked", func(t *testing.T) {
-		home, seated, other := makeEnv(t, "cursor-hijack")
+		assertCursorGlobalPinHijacked(t, "zqk-nodesov-1336-cursor-hijack", true, "CURSOR_AGENT", nodesovereignty.HostCursor)
+	})
+
+	t.Run("cursor_workspace_mcp_json_mismatch_is_hijacked", func(t *testing.T) {
+		_, seated, other := setupIsolatedSovereigntyEnv(t, "zqk-nodesov-1336-cursor-ws-hijack", true)
 		t.Setenv("CURSOR_AGENT", "1")
 		t.Setenv(zqkenv.ProjectRoot().Name(), seated)
-
-		writeMCPJSON(t, filepath.Join(home, ".cursor", "mcp.json"), other)
+		writeTestMCPJSON(t, filepath.Join(seated, ".cursor", "mcp.json"), other)
 
 		rep := nodesovereignty.Assess(seated)
-		if rep.ActiveHost != nodesovereignty.HostCursor {
-			t.Fatalf("want active_host=%s got %q", nodesovereignty.HostCursor, rep.ActiveHost)
-		}
 		if rep.Severity != nodesovereignty.SeverityHijacked {
-			t.Fatalf("want hijacked in cursor session when ~/.cursor/mcp.json pins another root, got %+v", rep)
-		}
-		if rep.ATTN == "" {
-			t.Fatal("expected ATTN on cursor hijack")
+			t.Fatalf("want hijacked on workspace .cursor/mcp.json mismatch, got %+v", rep)
 		}
 	})
 }

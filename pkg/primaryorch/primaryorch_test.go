@@ -100,12 +100,14 @@ func TestWakePrimary_UnknownAdapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := map[string]string{objects.FieldKeyAgentID: "x", "adapter": "telepathy"}
-	raw, _ := json.Marshal(cfg)
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := fileutil.WriteFile(p, raw, paths.FilePerm600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := WakePrimary(context.Background(), root, WakeRequest{Message: "x"})
-	if err == nil {
+	if _, err := WakePrimary(context.Background(), root, WakeRequest{Message: "x"}); err == nil {
 		t.Fatal("expected error")
 	}
 }

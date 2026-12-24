@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -29,11 +30,13 @@ func MaybeWakeOnPlanBacklogError(ctx context.Context, projectRoot string, kind, 
 	id, _ := obj[objects.FieldKeyID].(string)
 	title, _ := obj[objects.FieldKeyTitle].(string)
 	msg := fmt.Sprintf("Plan BLI entered error — investigate (promote-first). bli=%s title=%s", id, title)
-	_, _ = WakePrimary(ctx, projectRoot, WakeRequest{
+	if _, err := WakePrimary(ctx, projectRoot, WakeRequest{
 		TaskID:  id,
 		Persona: PersonaTPM,
 		PlanID:  planID,
 		Message: msg,
 		TopBLIs: []BacklogBrief{{ID: id, Title: title, Tier: objects.StringField(obj, objects.FieldKeyPriorityTier)}},
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }

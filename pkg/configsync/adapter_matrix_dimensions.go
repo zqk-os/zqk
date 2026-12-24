@@ -129,7 +129,7 @@ func collectKnownPolicyIDs(projectRoot string) (map[string]bool, bool) {
 			continue
 		}
 		hasAnyDir = true
-		_ = filepath.WalkDir(dir, func(path string, d fileutil.DirEntry, walkErr error) error {
+		if walkErr := filepath.WalkDir(dir, func(path string, d fileutil.DirEntry, walkErr error) error {
 			if walkErr != nil || d.IsDir() {
 				logging.LogSwallowedError(walkErr)
 				return nil
@@ -150,7 +150,9 @@ func collectKnownPolicyIDs(projectRoot string) (map[string]bool, bool) {
 				known[strings.TrimSpace(meta.ID)] = true
 			}
 			return nil
-		})
+		}); walkErr != nil {
+			logging.LogSwallowedError(walkErr)
+		}
 	}
 
 	return known, hasAnyDir

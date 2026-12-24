@@ -101,9 +101,19 @@ func (v *CommandTimeoutsValidator) Validate(ctx context.Context, projectRoot str
 		return nil, fmt.Errorf("parse %s: %w", relPath, err)
 	}
 
-	var findings []Finding
+	findings := v.findShadowedOrDuplicateRules(relPath, rules)
+	if v.rootCmd == nil {
+		return findings, nil
+	}
 
-	// 1. Shadowed & duplicate pattern detection (first-match-wins substring order).
+	cmdEntries := collectCommandTreeEntries(v.rootCmd)
+	findings = append(findings, v.findOrphanTimeoutRules(relPath, rules, cmdEntries)...)
+	findings = append(findings, v.findMissingRequiredTimeoutRules(relPath, rules, cmdEntries)...)
+	return findings, nil
+}
+
+func (v *CommandTimeoutsValidator) findShadowedOrDuplicateRules(relPath string, rules []parsedTimeoutRule) []Finding {
+	var findings []Finding
 	for j := 0; j < len(rules); j++ {
 		pat := rules[j].pattern
 		if pat == "" {
@@ -140,49 +150,42 @@ func (v *CommandTimeoutsValidator) Validate(ctx context.Context, projectRoot str
 			}
 		}
 	}
+	return findings
+}
 
-	if v.rootCmd == nil {
-		return findings, nil
-	}
-
-	cmdEntries := collectCommandTreeEntries(v.rootCmd)
-
-	// 2. Orphan pattern detection: each rule pattern must match at least one command in the tree.
+func (v *CommandTimeoutsValidator) findOrphanTimeoutRules(relPath string, rules []parsedTimeoutRule, cmdEntries []commandTreeEntry) []Finding {
+	var findings []Finding
 	for _, rule := range rules {
-		if rule.pattern == "" {
+		if rule.pattern == "" || patternMatchesAnyCommand(rule.pattern, cmdEntries) {
 			continue
 		}
-		if !patternMatchesAnyCommand(rule.pattern, cmdEntries) {
-			findings = append(findings, Finding{
-				Validator: v.Name(),
-				Kind:      FindingOrphan,
-				File:      relPath,
-				Line:      rule.line,
-				Entry:     rule.pattern,
-				Message:   fmt.Sprintf("timeout rule pattern %q matches no command in the live CLI command tree", rule.pattern),
-				Severity:  SeverityError,
-			})
-		}
+		findings = append(findings, Finding{
+			Validator: v.Name(),
+			Kind:      FindingOrphan,
+			File:      relPath,
+			Line:      rule.line,
+			Entry:     rule.pattern,
+			Message:   fmt.Sprintf("timeout rule pattern %q matches no command in the live CLI command tree", rule.pattern),
+			Severity:  SeverityError,
+		})
 	}
+	return findings
+}
 
-	// 3. Missing required timeout rule detection for model/network/long-scan commands.
+func (v *CommandTimeoutsValidator) findMissingRequiredTimeoutRules(relPath string, rules []parsedTimeoutRule, cmdEntries []commandTreeEntry) []Finding {
 	builtinPatterns := clipkg.BuiltinCommandTimeoutPatterns()
 	requiredSet := make(map[string]string) // normalized command path -> reason
 	for _, req := range v.requiredCommands {
-		trimmed := strings.TrimSpace(req)
-		if trimmed != "" {
+		if trimmed := strings.TrimSpace(req); trimmed != "" {
 			requiredSet[trimmed] = "declared model/network/long-scan policy"
 		}
 	}
-	for _, entry := range cmdEntries {
-		if entry.timeoutClass != "" {
-			requiredSet[entry.path] = fmt.Sprintf("command annotation %s=%s", AnnotationTimeoutClass, entry.timeoutClass)
-		}
-	}
-
 	cmdPathSet := make(map[string]bool, len(cmdEntries))
 	for _, entry := range cmdEntries {
 		cmdPathSet[entry.path] = true
+		if entry.timeoutClass != "" {
+			requiredSet[entry.path] = fmt.Sprintf("command annotation %s=%s", AnnotationTimeoutClass, entry.timeoutClass)
+		}
 	}
 
 	sortedRequired := make([]string, 0, len(requiredSet))
@@ -193,36 +196,36 @@ func (v *CommandTimeoutsValidator) Validate(ctx context.Context, projectRoot str
 	}
 	sort.Strings(sortedRequired)
 
+	var findings []Finding
 	for _, cmdPath := range sortedRequired {
 		normalizedSample := "zqk " + cmdPath + " "
-		covered := false
-		for _, rule := range rules {
-			if rule.pattern != "" && strings.Contains(normalizedSample, rule.pattern) {
-				covered = true
-				break
-			}
+		if isTimeoutCommandCovered(normalizedSample, rules, builtinPatterns) {
+			continue
 		}
-		if !covered {
-			for _, bp := range builtinPatterns {
-				if bp != "" && strings.Contains(normalizedSample, bp) {
-					covered = true
-					break
-				}
-			}
-		}
-		if !covered {
-			findings = append(findings, Finding{
-				Validator: v.Name(),
-				Kind:      FindingMissing,
-				File:      relPath,
-				Entry:     cmdPath,
-				Message:   fmt.Sprintf("command %q (%s) has no timeout rule in %s and no built-in default in pkg/cli", cmdPath, requiredSet[cmdPath], relPath),
-				Severity:  SeverityError,
-			})
+		findings = append(findings, Finding{
+			Validator: v.Name(),
+			Kind:      FindingMissing,
+			File:      relPath,
+			Entry:     cmdPath,
+			Message:   fmt.Sprintf("command %q (%s) has no timeout rule in %s and no built-in default in pkg/cli", cmdPath, requiredSet[cmdPath], relPath),
+			Severity:  SeverityError,
+		})
+	}
+	return findings
+}
+
+func isTimeoutCommandCovered(normalizedSample string, rules []parsedTimeoutRule, builtinPatterns []string) bool {
+	for _, rule := range rules {
+		if rule.pattern != "" && strings.Contains(normalizedSample, rule.pattern) {
+			return true
 		}
 	}
-
-	return findings, nil
+	for _, bp := range builtinPatterns {
+		if bp != "" && strings.Contains(normalizedSample, bp) {
+			return true
+		}
+	}
+	return false
 }
 
 func parseTimeoutRulesWithLines(data []byte) ([]parsedTimeoutRule, error) {

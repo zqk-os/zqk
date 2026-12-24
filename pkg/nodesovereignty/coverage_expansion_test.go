@@ -39,6 +39,33 @@ func TestNodeSovereignty_NormalizeAndProbeHelpers(t *testing.T) {
 	}
 }
 
+func withStubIDEPinAdapters(t *testing.T, adapters ...IDEPinAdapter) {
+	t.Helper()
+	idePinAdaptersMu.Lock()
+	orig := append([]IDEPinAdapter(nil), idePinAdapters...)
+	idePinAdapters = append([]IDEPinAdapter(nil), adapters...)
+	idePinAdaptersMu.Unlock()
+	t.Cleanup(func() {
+		idePinAdaptersMu.Lock()
+		idePinAdapters = orig
+		idePinAdaptersMu.Unlock()
+	})
+}
+
+func makeNonTestTempDir(t *testing.T, pattern string) string {
+	t.Helper()
+	dir, err := fileutil.MkdirTemp("", pattern)
+	if err != nil {
+		t.Fatalf("MkdirTemp(%s): %v", pattern, err)
+	}
+	t.Cleanup(func() {
+		if err := fileutil.RemoveAll(dir); err != nil {
+			t.Errorf("cleanup %s: %v", dir, err)
+		}
+	})
+	return dir
+}
+
 func TestNodeSovereignty_DetectGlobalMCPPinsWithAdapter(t *testing.T) {
 	tmpDir := t.TempDir()
 	cfgFile := filepath.Join(tmpDir, "mcp.json")
@@ -47,21 +74,13 @@ func TestNodeSovereignty_DetectGlobalMCPPinsWithAdapter(t *testing.T) {
 	}
 	pinnedRoot := filepath.Join(tmpDir, "pinned-kernel")
 
-	idePinAdaptersMu.Lock()
-	orig := append([]IDEPinAdapter(nil), idePinAdapters...)
-	idePinAdapters = []IDEPinAdapter{
+	withStubIDEPinAdapters(t,
 		&stubIDEPinAdapter{vendor: "stub-a", cfgPath: cfgFile, isGlobal: true, pin: pinnedRoot},
 		// Duplicate path should be deduplicated.
 		&stubIDEPinAdapter{vendor: "stub-dup", cfgPath: cfgFile, isGlobal: true, pin: pinnedRoot},
 		// Empty path should be skipped.
 		&stubIDEPinAdapter{vendor: "stub-empty", cfgPath: "", isGlobal: false, pin: ""},
-	}
-	idePinAdaptersMu.Unlock()
-	t.Cleanup(func() {
-		idePinAdaptersMu.Lock()
-		idePinAdapters = orig
-		idePinAdaptersMu.Unlock()
-	})
+	)
 
 	t.Setenv("HOME", tmpDir)
 	pins := detectAllGlobalMCPPins()
@@ -203,21 +222,26 @@ func TestNodeSovereignty_RefuseCrossRootMutateAndMCPPinAdapters(t *testing.T) {
 	if err := RefuseGlobalMCPPinRewrite(sessRoot, "/anywhere/mcp.json", adapterEmptyPin); err != nil {
 		t.Fatalf("expected nil when existing pin is empty, got %v", err)
 	}
+	// Empty project root with existing pin -> fail-closed error.
+	if err := RefuseGlobalMCPPinRewrite("   ", "/anywhere/mcp.json", adapterGlobal); err == nil {
+		t.Fatalf("expected fail-closed error when projectRoot is empty")
+	}
+	// Registered adapter auto-detection + refusal when rewriting away from foreign pin without hop.
+	unhoppedRoot := filepath.Join(t.TempDir(), "unhopped")
+	withStubIDEPinAdapters(t, adapterGlobal)
+	if err := RefuseGlobalMCPPinRewrite(unhoppedRoot, "/anywhere/mcp.json"); err == nil {
+		t.Fatalf("expected refusal when rewriting global pin to different unhopped root")
+	}
+	// Matching existing pin -> nil.
+	if err := RefuseGlobalMCPPinRewrite(otherRoot, "/anywhere/mcp.json", adapterGlobal); err != nil {
+		t.Fatalf("expected nil when pin matches projectRoot, got %v", err)
+	}
 }
 
 func TestNodeSovereignty_AssessForHostGlobalProbeAndHostDetection(t *testing.T) {
 	// Use a temp dir whose path does NOT contain Go's "Test..." segment so shouldProbeGlobalMCP returns true.
-	probeRoot, err := fileutil.MkdirTemp("", "ns-probe-*")
-	if err != nil {
-		t.Fatalf("MkdirTemp: %v", err)
-	}
-	t.Cleanup(func() { _ = fileutil.RemoveAll(probeRoot) })
-
-	fakeHome, err := fileutil.MkdirTemp("", "ns-home-*")
-	if err != nil {
-		t.Fatalf("MkdirTemp home: %v", err)
-	}
-	t.Cleanup(func() { _ = fileutil.RemoveAll(fakeHome) })
+	probeRoot := makeNonTestTempDir(t, "ns-probe-*")
+	fakeHome := makeNonTestTempDir(t, "ns-home-*")
 	t.Setenv("HOME", fakeHome)
 
 	cursorCfg := filepath.Join(fakeHome, "cursor-mcp.json")
@@ -230,18 +254,10 @@ func TestNodeSovereignty_AssessForHostGlobalProbeAndHostDetection(t *testing.T) 
 	}
 	foreignRoot := filepath.Join(fakeHome, "foreign-kernel")
 
-	idePinAdaptersMu.Lock()
-	orig := append([]IDEPinAdapter(nil), idePinAdapters...)
-	idePinAdapters = []IDEPinAdapter{
+	withStubIDEPinAdapters(t,
 		&stubIDEPinAdapter{vendor: HostCursor, cfgPath: cursorCfg, isGlobal: true, pin: foreignRoot},
 		&stubIDEPinAdapter{vendor: "other-ide", cfgPath: otherCfg, isGlobal: true, pin: foreignRoot},
-	}
-	idePinAdaptersMu.Unlock()
-	t.Cleanup(func() {
-		idePinAdaptersMu.Lock()
-		idePinAdapters = orig
-		idePinAdaptersMu.Unlock()
-	})
+	)
 
 	t.Setenv(zqkenv.ProjectRoot().Name(), "")
 
