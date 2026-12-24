@@ -60,6 +60,12 @@ func (s *Scheduler) Stop() {
 
 	s.stopMetricsAndPools()
 	s.waitForLifecycleBackground()
+	if s.projectRoot != emptyValue {
+		// Re-close job log writers after draining triggered pools and lifecycle/fallback
+		// goroutines so no writer re-opened during final executeJob writes remains open
+		// before storage shutdown or test TempDir cleanup.
+		CloseAllJobLogWriters(s.projectRoot)
+	}
 	s.drainAndShutdownStorage(stopTime, wasRunning)
 
 	// Update state via callback (not defer) for predictable execution order

@@ -860,24 +860,37 @@ func (s *Scheduler) TriggerJob(ctx context.Context, jobID string) error {
 		return nil
 	}
 
-	// Fallback when scheduler not started (e.g. tests): run in a single goroutine
+	// Fallback when scheduler not started (e.g. tests): run in a single tracked goroutine
+	// so Scheduler.Stop() deterministically drains it before storage/TempDir teardown.
+	s.startFallbackTriggeredJob(jobCtx, cancel, job, handler)
+	return nil
+}
+
+// startFallbackTriggeredJob executes a manually triggered job outside the worker pool
+// (used when the scheduler daemon has not been started) and tracks it in lifecycleBackground
+// so Stop() joins the goroutine before shutting down storage or removing test temp dirs.
+func (s *Scheduler) startFallbackTriggeredJob(jobCtx context.Context, cancel context.CancelFunc, job *ScheduledJob, handler JobHandler) {
 	fallbackJobID := ""
 	if job != nil {
 		fallbackJobID = job.ID
+		job = job.cloneSnapshot()
 	}
 	fallbackBuilder := goroutinelabels.NewGoroutine("scheduler_job_executor", fmt.Sprintf("executing job %s triggered by event", fallbackJobID))
 	if goroutinelabels.DefaultBudget() != nil {
 		fallbackBuilder = fallbackBuilder.WithBudget(goroutinelabels.DefaultBudget())
 	}
-	if job != nil {
-		job = job.cloneSnapshot()
-	}
-	fallbackBuilder.StartWithContext(jobCtx, func(execCtx context.Context) error {
-		defer cancel()
-		s.executeJob(execCtx, job, handler)
-		return nil
-	})
-	return nil
+	// Use WithPreCleanup so both cancel() and lifecycleBackground.done() run on every
+	// goroutine exit path, including early return if jobCtx is already cancelled or on panic.
+	s.lifecycleBackground.begin()
+	fallbackBuilder.
+		WithPreCleanup(func() {
+			cancel()
+			s.lifecycleBackground.done()
+		}).
+		StartWithContext(jobCtx, func(execCtx context.Context) error {
+			s.executeJob(execCtx, job, handler)
+			return nil
+		})
 }
 
 // TriggerJobByEvent triggers a job based on an event (for event trigger_type)

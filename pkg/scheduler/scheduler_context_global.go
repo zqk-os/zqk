@@ -411,7 +411,8 @@ type Scheduler struct {
 	// cronStartOnce ensures cron.Start runs once per Scheduler lifetime (initial load schedules timers before immediate jobs submit).
 	cronStartOnce sync.Once
 
-	// lifecycleBackground tracks asynchronous lifecycle handlers started by TriggerJobByLifecycle.
+	// lifecycleBackground tracks asynchronous lifecycle handlers started by TriggerJobByLifecycle
+	// and fallback TriggerJob goroutines started when triggered pools are inactive.
 	lifecycleBackground lifecycleBackgroundTracker
 
 	// TestHookLoadSchedulingPhase is invoked during loadAndScheduleJobs at phase boundaries (tests only; nil in production).
