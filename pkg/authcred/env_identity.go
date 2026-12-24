@@ -57,18 +57,19 @@ func lookupAccountIDForIssuedToken(projectRoot, digestHex string) (string, bool)
 // report the exact same per-seat account identity (#2813).
 func ResolveActiveAccountFromEnv(projectRoot string) (string, bool) {
 	if input := strings.TrimSpace(zqkenv.APIKey().Get()); input != "" && projectRoot != "" {
-		if LooksLikeSessionToken(input) {
+		switch {
+		case LooksLikeSessionToken(input):
 			if accID, ok := resolvePresentedSessionAccount(projectRoot); ok {
 				return accID, true
 			}
-		} else if LooksLikeIssuedAPIKey(input) {
+		case LooksLikeIssuedAPIKey(input):
 			digest := NormalizeCredentialHash(HashIdentity(input))
 			if accID, ok := lookupAccountIDForIssuedToken(projectRoot, digest); ok {
 				return accID, true
 			}
-		} else if strings.HasPrefix(input, "ACC-") {
-			if canonicalID, ok := LookupAccountIDInIndex(projectRoot, input); ok {
-				return canonicalID, true
+		case strings.HasPrefix(input, "ACC-"):
+			if accID, ok := LookupAccountIDInIndex(projectRoot, input); ok {
+				return accID, true
 			}
 		}
 	}
