@@ -176,7 +176,9 @@ func TestCopyPackSubdirYAML_Variations(t *testing.T) {
 		t.Fatalf("failed to create empty pack dir: %v", err)
 	}
 
-	copyPackSubdirYAML(testRoot, projectRoot, "specs", paths.ProcessInternalObjectSpecsDir)
+	if err := copyPackSubdirYAML(testRoot, projectRoot, "specs", paths.ProcessInternalObjectSpecsDir); err != nil {
+		t.Fatalf("copyPackSubdirYAML failed: %v", err)
+	}
 
 	copiedFile := filepath.Join(testRoot, paths.ProcessInternalObjectSpecsDir, "test_pack", "spec1.yaml")
 	if _, err := fileutil.Stat(copiedFile); err != nil {
