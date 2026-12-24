@@ -133,21 +133,9 @@ func NewCacheInvalidationContext(ids []string, projectRoot, reason string) *Cach
 
 // WithContext sets the Go context for cancellation/timeout
 func (c *CacheInvalidationContext) WithContext(ctx context.Context) *CacheInvalidationContext {
-	if c == nil {
-		return nil
+	if c != nil {
+		setLockedContext(&c.mu, &c.ctx, ctx)
 	}
-	if ctx == nil {
-		ctx = NewSystemContext()
-	}
-	_ = concurrency.WithLockCtx(
-		&c.mu,
-		NewSystemContext(),
-		"cache_invalidation_context_set_context",
-		func() error {
-			c.ctx = ctx
-			return nil
-		},
-	)
 	return c
 }
 
@@ -156,17 +144,7 @@ func (c *CacheInvalidationContext) GetState() ContextState {
 	if c == nil {
 		return StatePending
 	}
-	var state ContextState
-	_ = concurrency.WithRLockCtx(
-		&c.mu,
-		NewSystemContext(),
-		"cache_invalidation_context_get_state",
-		func() error {
-			state = c.state
-			return nil
-		},
-	)
-	return state
+	return getLockedState(&c.mu, &c.state)
 }
 
 // SetState sets the state (implements ProcessableContext)
@@ -174,15 +152,7 @@ func (c *CacheInvalidationContext) SetState(state ContextState) {
 	if c == nil {
 		return
 	}
-	_ = concurrency.WithLockCtx(
-		&c.mu,
-		NewSystemContext(),
-		"cache_invalidation_context_set_state",
-		func() error {
-			c.state = state
-			return nil
-		},
-	)
+	setLockedState(&c.mu, &c.state, state)
 }
 
 // GetContext returns the Go context (implements ProcessableContext)
@@ -190,17 +160,7 @@ func (c *CacheInvalidationContext) GetContext() context.Context {
 	if c == nil {
 		return nil
 	}
-	var ctx context.Context
-	_ = concurrency.WithRLockCtx(
-		&c.mu,
-		NewSystemContext(),
-		"cache_invalidation_context_get_context",
-		func() error {
-			ctx = c.ctx
-			return nil
-		},
-	)
-	return ctx
+	return getLockedContext(&c.mu, &c.ctx)
 }
 
 // CacheFreshnessContext carries cache freshness validation metadata
@@ -254,21 +214,9 @@ func (c *CacheFreshnessContext) WithAffectedKinds(kinds []string) *CacheFreshnes
 
 // WithContext sets the Go context for cancellation/timeout
 func (c *CacheFreshnessContext) WithContext(ctx context.Context) *CacheFreshnessContext {
-	if c == nil {
-		return nil
+	if c != nil {
+		setLockedContext(&c.mu, &c.ctx, ctx)
 	}
-	if ctx == nil {
-		ctx = NewSystemContext()
-	}
-	_ = concurrency.WithLockCtx(
-		&c.mu,
-		NewSystemContext(),
-		"cache_freshness_context_set_context",
-		func() error {
-			c.ctx = ctx
-			return nil
-		},
-	)
 	return c
 }
 
@@ -277,17 +225,7 @@ func (c *CacheFreshnessContext) GetState() ContextState {
 	if c == nil {
 		return StatePending
 	}
-	var state ContextState
-	_ = concurrency.WithRLockCtx(
-		&c.mu,
-		NewSystemContext(),
-		"cache_freshness_context_get_state",
-		func() error {
-			state = c.state
-			return nil
-		},
-	)
-	return state
+	return getLockedState(&c.mu, &c.state)
 }
 
 // SetState sets the state (implements ProcessableContext)
@@ -295,15 +233,7 @@ func (c *CacheFreshnessContext) SetState(state ContextState) {
 	if c == nil {
 		return
 	}
-	_ = concurrency.WithLockCtx(
-		&c.mu,
-		NewSystemContext(),
-		"cache_freshness_context_set_state",
-		func() error {
-			c.state = state
-			return nil
-		},
-	)
+	setLockedState(&c.mu, &c.state, state)
 }
 
 // GetContext returns the Go context (implements ProcessableContext)
@@ -311,17 +241,34 @@ func (c *CacheFreshnessContext) GetContext() context.Context {
 	if c == nil {
 		return nil
 	}
-	var ctx context.Context
-	_ = concurrency.WithRLockCtx(
-		&c.mu,
-		NewSystemContext(),
-		"cache_freshness_context_get_context",
-		func() error {
-			ctx = c.ctx
-			return nil
-		},
-	)
-	return ctx
+	return getLockedContext(&c.mu, &c.ctx)
+}
+
+func setLockedContext(mu *sync.RWMutex, dst *context.Context, ctx context.Context) {
+	if ctx == nil {
+		ctx = NewSystemContext()
+	}
+	concurrency.DoLocked(mu, func() {
+		*dst = ctx
+	})
+}
+
+func getLockedContext(mu *sync.RWMutex, src *context.Context) context.Context {
+	return concurrency.WithRLocked(mu, func() context.Context {
+		return *src
+	})
+}
+
+func getLockedState(mu *sync.RWMutex, src *ContextState) ContextState {
+	return concurrency.WithRLocked(mu, func() ContextState {
+		return *src
+	})
+}
+
+func setLockedState(mu *sync.RWMutex, dst *ContextState, state ContextState) {
+	concurrency.DoLocked(mu, func() {
+		*dst = state
+	})
 }
 
 // cacheContextKey is the key type for cache context in context.Context

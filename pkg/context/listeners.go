@@ -69,80 +69,54 @@ var globalRegistry = &ContextListenerRegistry{
 // RegisterListener registers a listener for a specific context state
 // Listeners are executed in priority order (lower priority = executed first)
 func RegisterListener(state ContextState, listener ContextListener, config ListenerConfig) {
-	_ = concurrency.WithLockCtx(
-		&globalRegistry.mu,
-		NewSystemContext(),
-		"context_listener_register",
-		func() error {
-			if globalRegistry.listeners[state] == nil {
-				globalRegistry.listeners[state] = make([]registeredListener, 0)
-			}
+	concurrency.DoLocked(&globalRegistry.mu, func() {
+		if globalRegistry.listeners[state] == nil {
+			globalRegistry.listeners[state] = make([]registeredListener, 0)
+		}
 
-			globalRegistry.listeners[state] = append(globalRegistry.listeners[state], registeredListener{
-				listener: listener,
-				config:   config,
-			})
+		globalRegistry.listeners[state] = append(globalRegistry.listeners[state], registeredListener{
+			listener: listener,
+			config:   config,
+		})
 
-			// Sort by priority (lower priority = higher priority)
-			// Simple insertion sort for small lists
-			listeners := globalRegistry.listeners[state]
-			for i := len(listeners) - 1; i > 0; i-- {
-				if listeners[i].config.Priority < listeners[i-1].config.Priority {
-					listeners[i], listeners[i-1] = listeners[i-1], listeners[i]
-				} else {
-					break
-				}
+		// Sort by priority (lower priority = higher priority)
+		// Simple insertion sort for small lists
+		listeners := globalRegistry.listeners[state]
+		for i := len(listeners) - 1; i > 0; i-- {
+			if listeners[i].config.Priority < listeners[i-1].config.Priority {
+				listeners[i], listeners[i-1] = listeners[i-1], listeners[i]
+			} else {
+				break
 			}
-			return nil
-		},
-	)
+		}
+	})
 }
 
 // GetListeners returns all listeners registered for a state
 func GetListeners(state ContextState) []registeredListener {
-	var result []registeredListener
-	_ = concurrency.WithRLockCtx(
-		&globalRegistry.mu,
-		NewSystemContext(),
-		"context_listener_get",
-		func() error {
-			listeners := globalRegistry.listeners[state]
-			if listeners == nil {
-				result = []registeredListener{}
-				return nil
-			}
+	return concurrency.WithRLocked(&globalRegistry.mu, func() []registeredListener {
+		listeners := globalRegistry.listeners[state]
+		if listeners == nil {
+			return []registeredListener{}
+		}
 
-			// Return a copy to prevent external modification
-			result = make([]registeredListener, len(listeners))
-			copy(result, listeners)
-			return nil
-		},
-	)
-	return result
+		// Return a copy to prevent external modification
+		result := make([]registeredListener, len(listeners))
+		copy(result, listeners)
+		return result
+	})
 }
 
 // ClearListeners removes all listeners for a state (useful for testing)
 func ClearListeners(state ContextState) {
-	_ = concurrency.WithLockCtx(
-		&globalRegistry.mu,
-		NewSystemContext(),
-		"context_listener_clear",
-		func() error {
-			delete(globalRegistry.listeners, state)
-			return nil
-		},
-	)
+	concurrency.DoLocked(&globalRegistry.mu, func() {
+		delete(globalRegistry.listeners, state)
+	})
 }
 
 // ClearAllListeners removes all registered listeners (useful for testing)
 func ClearAllListeners() {
-	_ = concurrency.WithLockCtx(
-		&globalRegistry.mu,
-		NewSystemContext(),
-		"context_listener_clear_all",
-		func() error {
-			globalRegistry.listeners = make(map[ContextState][]registeredListener)
-			return nil
-		},
-	)
+	concurrency.DoLocked(&globalRegistry.mu, func() {
+		globalRegistry.listeners = make(map[ContextState][]registeredListener)
+	})
 }

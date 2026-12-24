@@ -163,9 +163,8 @@ func (gm *GoroutineManager) Start(config GoroutineConfig, fn func(ctx context.Co
 	tracked := NewTrackedGoroutine(id, config, ctx, cancel)
 
 	// Register goroutine
-	_ = concurrency.RunInLock(&gm.mu, func() error {
+	concurrency.DoLocked(&gm.mu, func() {
 		gm.goroutines[id] = tracked
-		return nil
 	})
 
 	gm.activeCount.Add(1)
@@ -182,13 +181,9 @@ func (gm *GoroutineManager) Start(config GoroutineConfig, fn func(ctx context.Co
 	}
 
 	// Update status to running
-	_ = concurrency.RunInLockWithLogger(
-		tracked.Mu(), LockNameGoroutineManagerSetRunning, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			tracked.Status = StatusRunning
-			return nil
-		},
-	)
+	doInLockLogged(tracked.Mu(), LockNameGoroutineManagerSetRunning, func() {
+		tracked.Status = StatusRunning
+	})
 
 	// Start goroutine
 	goroutinelabels.NewGoroutine(config.Name, config.Purpose).
@@ -210,10 +205,8 @@ func (gm *GoroutineManager) Start(config GoroutineConfig, fn func(ctx context.Co
 			// gm.shutdownCtx is cancelled (e.g., when called from Shutdown())
 			tracked, exists := gm.lookupTracked(id)
 			if exists && tracked != nil {
-				var status GoroutineStatus
-				_ = concurrency.RunInRLock(tracked.Mu(), func() error {
-					status = tracked.Status
-					return nil
+				status := concurrency.WithRLocked(tracked.Mu(), func() GoroutineStatus {
+					return tracked.Status
 				})
 				if status == StatusRunning {
 					// Normal completion - stopGoroutine wasn't called by error/panic handler
@@ -229,29 +222,52 @@ func (gm *GoroutineManager) Start(config GoroutineConfig, fn func(ctx context.Co
 	return id, ctx, nil
 }
 
+func doInLockLogged(mu sync.Locker, operation string, fn func()) {
+	if err := concurrency.RunInLockWithLogger(
+		mu,
+		operation,
+		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func doInRLockLogged(mu *sync.RWMutex, operation string, fn func()) {
+	if err := concurrency.RunInRLockWithLogger(
+		mu,
+		operation,
+		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 func (gm *GoroutineManager) lookupTracked(id string) (*TrackedGoroutine, bool) {
 	var tracked *TrackedGoroutine
 	var exists bool
-	_ = concurrency.RunInRLockWithLogger(
-		&gm.mu, LockNameGoroutineManagerPostcleanupCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			tracked, exists = gm.goroutines[id]
-			return nil
-		},
-	)
+	doInRLockLogged(&gm.mu, LockNameGoroutineManagerPostcleanupCheck, func() {
+		tracked, exists = gm.goroutines[id]
+	})
 	return tracked, exists
 }
 
 func drainTrackedResources(tracked *TrackedGoroutine) []Resource {
-	var resources []Resource
-	_ = concurrency.RunInLock(tracked.Mu(), func() error {
-		if len(tracked.Resources) > 0 {
-			resources = tracked.Resources
-			tracked.Resources = nil
+	return concurrency.WithLocked(tracked.Mu(), func() []Resource {
+		if len(tracked.Resources) == 0 {
+			return nil
 		}
-		return nil
+		resources := tracked.Resources
+		tracked.Resources = nil
+		return resources
 	})
-	return resources
 }
 
 // Stop stops a specific goroutine by ID
@@ -339,29 +355,21 @@ func (gm *GoroutineManager) Shutdown() error {
 			// Timeout - mark remaining as leaked
 			var goroutinesCopy map[string]*TrackedGoroutine
 			var shutdownTimeout time.Duration
-			_ = concurrency.RunInRLockWithLogger(
-				&gm.mu, LockNameGoroutineManagerShutdownTimeoutCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					goroutinesCopy = make(map[string]*TrackedGoroutine)
-					for k, v := range gm.goroutines {
-						goroutinesCopy[k] = v
-					}
-					shutdownTimeout = gm.shutdownTimeout
-					return nil
-				},
-			)
+			doInRLockLogged(&gm.mu, LockNameGoroutineManagerShutdownTimeoutCopy, func() {
+				goroutinesCopy = make(map[string]*TrackedGoroutine)
+				for k, v := range gm.goroutines {
+					goroutinesCopy[k] = v
+				}
+				shutdownTimeout = gm.shutdownTimeout
+			})
 			for id, tracked := range goroutinesCopy {
 				var wasMarkedLeaked bool
-				_ = concurrency.RunInLockWithLogger(
-					tracked.Mu(), LockNameGoroutineManagerMarkLeaked, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-					func() error {
-						if tracked.Status == StatusRunning || tracked.Status == StatusStopping {
-							tracked.Status = StatusLeaked
-							wasMarkedLeaked = true
-						}
-						return nil
-					},
-				)
+				doInLockLogged(tracked.Mu(), LockNameGoroutineManagerMarkLeaked, func() {
+					if tracked.Status == StatusRunning || tracked.Status == StatusStopping {
+						tracked.Status = StatusLeaked
+						wasMarkedLeaked = true
+					}
+				})
 				if wasMarkedLeaked {
 					gm.emitGoroutineEvent(id, "leaked", tracked, errfmt.Errorf("goroutine did not stop within %v", shutdownTimeout))
 					// Notify test channel if set (non-blocking)
@@ -393,17 +401,13 @@ func (gm *GoroutineManager) stopGoroutine(id string, err error, onStop func(stri
 
 	// Use context.Background() for lock acquisition to ensure it works even if
 	// gm.shutdownCtx is cancelled (e.g., when called from Shutdown())
-	_ = concurrency.RunInLockWithLogger(
-		tracked.Mu(), LockNameGoroutineManagerStopCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if tracked.Status == StatusStopped || tracked.Status == StatusError {
-				alreadyStopped = true
-				return nil
-			}
-			tracked.Status = StatusStopping
-			return nil
-		},
-	)
+	doInLockLogged(tracked.Mu(), LockNameGoroutineManagerStopCheck, func() {
+		if tracked.Status == StatusStopped || tracked.Status == StatusError {
+			alreadyStopped = true
+			return
+		}
+		tracked.Status = StatusStopping
+	})
 
 	if alreadyStopped {
 		return
@@ -412,26 +416,24 @@ func (gm *GoroutineManager) stopGoroutine(id string, err error, onStop func(stri
 	// Atomically claim and cleanup resources at most once across Stop/stopGoroutine.
 	for _, resource := range drainTrackedResources(tracked) {
 		if resource.CleanupFunc != nil {
-			_ = resource.CleanupFunc() // Best effort
+			if cleanupErr := resource.CleanupFunc(); cleanupErr != nil {
+				logging.LogSwallowedError(cleanupErr)
+			}
 		}
 	}
 
 	// Use context.Background() for lock acquisition to ensure it works even if
 	// gm.shutdownCtx is cancelled (e.g., when called from Shutdown())
-	_ = concurrency.RunInLockWithLogger(
-		tracked.Mu(), LockNameGoroutineManagerStopUpdate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			tracked.StopTime = &now
-			tracked.Error = err
-			if err != nil {
-				tracked.Status = StatusError
-				gm.totalErrors.Add(1)
-			} else {
-				tracked.Status = StatusStopped
-			}
-			return nil
-		},
-	)
+	doInLockLogged(tracked.Mu(), LockNameGoroutineManagerStopUpdate, func() {
+		tracked.StopTime = &now
+		tracked.Error = err
+		if err != nil {
+			tracked.Status = StatusError
+			gm.totalErrors.Add(1)
+		} else {
+			tracked.Status = StatusStopped
+		}
+	})
 
 	gm.activeCount.Add(-1)
 	gm.totalStopped.Add(1)
@@ -456,7 +458,7 @@ func (gm *GoroutineManager) emitGoroutineEvent(id, eventType string, tracked *Tr
 	var duration time.Duration
 	var status string
 	var metadata map[string]any
-	_ = concurrency.RunInRLock(tracked.Mu(), func() error {
+	concurrency.DoRLocked(tracked.Mu(), func() {
 		duration = time.Since(tracked.StartTime)
 		if tracked.StopTime != nil {
 			duration = tracked.StopTime.Sub(tracked.StartTime)
@@ -494,7 +496,6 @@ func (gm *GoroutineManager) emitGoroutineEvent(id, eventType string, tracked *Tr
 		for k, v := range tracked.Metadata {
 			metadata[k] = v
 		}
-		return nil
 	})
 
 	eventCtx := coordination.NewEventContext(id, "goroutine_lifecycle", eventType).
@@ -522,7 +523,9 @@ func (gm *GoroutineManager) emitGoroutineEvent(id, eventType string, tracked *Tr
 		eventCtx.Status = "error"
 	}
 
-	_ = gm.coordinator.Emit(gm.shutdownCtx, eventCtx) //nolint:errcheck // Best effort
+	if emitErr := gm.coordinator.Emit(gm.shutdownCtx, eventCtx); emitErr != nil {
+		logging.LogSwallowedError(emitErr)
+	}
 }
 
 // GetGoroutine returns information about a specific goroutine
@@ -536,15 +539,13 @@ func (gm *GoroutineManager) GetGoroutine(id string) (*TrackedGoroutine, error) {
 
 // ListGoroutines returns all tracked goroutines
 func (gm *GoroutineManager) ListGoroutines() []*TrackedGoroutine {
-	var result []*TrackedGoroutine
-	_ = concurrency.RunInRLock(&gm.mu, func() error {
-		result = make([]*TrackedGoroutine, 0, len(gm.goroutines))
+	return concurrency.WithRLocked(&gm.mu, func() []*TrackedGoroutine {
+		result := make([]*TrackedGoroutine, 0, len(gm.goroutines))
 		for _, tracked := range gm.goroutines {
 			result = append(result, tracked)
 		}
-		return nil
+		return result
 	})
-	return result
 }
 
 // ActiveCount returns the number of currently active goroutines
@@ -570,16 +571,12 @@ func (gm *GoroutineManager) TotalErrors() int64 {
 // DetectLeaks detects goroutines that should have stopped but are still running
 func (gm *GoroutineManager) DetectLeaks() []*TrackedGoroutine {
 	var goroutinesCopy map[string]*TrackedGoroutine
-	_ = concurrency.RunInRLockWithLogger(
-		&gm.mu, LockNameGoroutineManagerDetectLeaksCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			goroutinesCopy = make(map[string]*TrackedGoroutine)
-			for k, v := range gm.goroutines {
-				goroutinesCopy[k] = v
-			}
-			return nil
-		},
-	)
+	doInRLockLogged(&gm.mu, LockNameGoroutineManagerDetectLeaksCopy, func() {
+		goroutinesCopy = make(map[string]*TrackedGoroutine)
+		for k, v := range gm.goroutines {
+			goroutinesCopy[k] = v
+		}
+	})
 
 	leaks := make([]*TrackedGoroutine, 0)
 	now := time.Now()
@@ -587,14 +584,10 @@ func (gm *GoroutineManager) DetectLeaks() []*TrackedGoroutine {
 	for _, tracked := range goroutinesCopy {
 		var status GoroutineStatus
 		var startTime time.Time
-		_ = concurrency.RunInRLockWithLogger(
-			tracked.Mu(), LockNameGoroutineManagerLeakCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				status = tracked.Status
-				startTime = tracked.StartTime
-				return nil
-			},
-		)
+		doInRLockLogged(tracked.Mu(), LockNameGoroutineManagerLeakCheck, func() {
+			status = tracked.Status
+			startTime = tracked.StartTime
+		})
 
 		// Consider a goroutine leaked if:
 		// 1. It's been running for more than 1 hour (configurable threshold)
@@ -611,37 +604,25 @@ func (gm *GoroutineManager) DetectLeaks() []*TrackedGoroutine {
 
 // SetMaxGoroutines sets the maximum number of concurrent goroutines
 func (gm *GoroutineManager) SetMaxGoroutines(max int) {
-	_ = concurrency.RunInLockWithLogger(
-		&gm.mu, LockNameGoroutineManagerSetMax, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			gm.maxGoroutines = max
-			return nil
-		},
-	)
+	doInLockLogged(&gm.mu, LockNameGoroutineManagerSetMax, func() {
+		gm.maxGoroutines = max
+	})
 }
 
 // SetShutdownTimeout sets the timeout for graceful shutdown
 func (gm *GoroutineManager) SetShutdownTimeout(timeout time.Duration) {
-	_ = concurrency.RunInLockWithLogger(
-		&gm.mu, LockNameGoroutineManagerSetShutdownTimeout, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			gm.shutdownTimeout = timeout
-			return nil
-		},
-	)
+	doInLockLogged(&gm.mu, LockNameGoroutineManagerSetShutdownTimeout, func() {
+		gm.shutdownTimeout = timeout
+	})
 }
 
 // SetLeakNotificationChannel sets a channel to receive notifications when goroutines are marked as leaked
 // This is primarily for testing to enable deterministic, event-driven leak detection
 // The channel receives goroutine IDs when StatusLeaked is set
 func (gm *GoroutineManager) SetLeakNotificationChannel(ch chan string) {
-	_ = concurrency.RunInLockWithLogger(
-		&gm.mu, LockNameGoroutineManagerSetLeakChannel, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			gm.leakNotificationChan = ch
-			return nil
-		},
-	)
+	doInLockLogged(&gm.mu, LockNameGoroutineManagerSetLeakChannel, func() {
+		gm.leakNotificationChan = ch
+	})
 }
 
 // generateGoroutineID generates a unique ID for a goroutine
@@ -655,17 +636,13 @@ func generateGoroutineID(name string) string {
 func (gm *GoroutineManager) GetRuntimeStats() map[string]any {
 	var goroutinesCopy map[string]*TrackedGoroutine
 	var maxGoroutines int
-	_ = concurrency.RunInRLockWithLogger(
-		&gm.mu, LockNameGoroutineManagerGetStatsCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			goroutinesCopy = make(map[string]*TrackedGoroutine)
-			for k, v := range gm.goroutines {
-				goroutinesCopy[k] = v
-			}
-			maxGoroutines = gm.maxGoroutines
-			return nil
-		},
-	)
+	doInRLockLogged(&gm.mu, LockNameGoroutineManagerGetStatsCopy, func() {
+		goroutinesCopy = make(map[string]*TrackedGoroutine)
+		for k, v := range gm.goroutines {
+			goroutinesCopy[k] = v
+		}
+		maxGoroutines = gm.maxGoroutines
+	})
 
 	stats := map[string]any{
 		"active_count":   gm.ActiveCount(),
@@ -682,14 +659,10 @@ func (gm *GoroutineManager) GetRuntimeStats() map[string]any {
 	for _, tracked := range goroutinesCopy {
 		var status string
 		var category string
-		_ = concurrency.RunInRLockWithLogger(
-			tracked.Mu(), LockNameGoroutineManagerStatsRead, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				status = string(tracked.Status)
-				category = tracked.Category
-				return nil
-			},
-		)
+		doInRLockLogged(tracked.Mu(), LockNameGoroutineManagerStatsRead, func() {
+			status = string(tracked.Status)
+			category = tracked.Category
+		})
 
 		statusCounts[status]++
 		categoryCounts[category]++
