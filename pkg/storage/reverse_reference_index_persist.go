@@ -23,67 +23,78 @@ func readOptionalCacheData(cachePath string) ([]byte, bool, error) {
 	return data, true, nil
 }
 
-func (r *ReverseReferenceIndex) LoadCache(projectRoot string) (bool, error) {
+type reverseReferenceCacheData struct {
+	Metadata *ReverseReferenceIndexMetadata `json:"metadata"`
+	Index    map[string][]string            `json:"index"`
+}
+
+func readAndValidateReverseReferenceCache(cachePath, projectRoot string) (*reverseReferenceCacheData, int64, int64, bool, error) {
+	if cachePath == emptyValue {
+		return nil, 0, 0, false, nil
+	}
+	info, err := fileutil.Stat(cachePath)
+	if fileutil.IsNotExist(err) {
+		return nil, 0, 0, false, nil
+	}
+	if err != nil {
+		return nil, 0, 0, false, errfmt.Newf(ConstMiscFailedToReadCacheFile).Wrap(err)
+	}
+
+	data, ok, err := readOptionalCacheData(cachePath)
+	if err != nil || !ok {
+		return nil, 0, 0, false, err
+	}
+
+	var cacheData reverseReferenceCacheData
+	if err := json.Unmarshal(data, &cacheData); err != nil {
+		// Cache file is corrupted - fail closed so callers preserve existing state or rebuild.
+		logging.LogSwallowedError(err)
+		return nil, 0, 0, false, nil
+	}
+	if cacheData.Metadata == nil {
+		return nil, 0, 0, false, nil
+	}
+	if !isProjectRootEquivalent(cacheData.Metadata.ProjectRoot, projectRoot) {
+		return nil, 0, 0, false, nil
+	}
+	if cacheData.Metadata.Version != reverseReferenceIndexVersion {
+		return nil, 0, 0, false, nil
+	}
+	return &cacheData, info.ModTime().UnixNano(), info.Size(), true, nil
+}
+
+func (r *ReverseReferenceIndex) loadCacheFromDisk(projectRoot string, replace bool) (bool, error) {
 	cachePath := r.getCacheFilePath(projectRoot)
 	r.deferredLoad.Store(false)
 
-	data, ok, err := readOptionalCacheData(cachePath)
+	cacheData, modTimeUnixNano, fileSize, ok, err := readAndValidateReverseReferenceCache(cachePath, projectRoot)
 	if err != nil || !ok {
 		return false, err
 	}
 
-	// Parse cache file
-	var cacheData struct {
-		Metadata *ReverseReferenceIndexMetadata `json:"metadata"`
-		Index    map[string][]string            `json:"index"`
-	}
-	if err := json.Unmarshal(data, &cacheData); err != nil {
-		// Cache file is corrupted - will be rebuilt
-		logging.LogSwallowedError(err)
-		return false, nil
-	}
-
-	// Validate cache metadata
-	if cacheData.Metadata == nil {
-		// Invalid cache - will be rebuilt
-		return false, nil
-	}
-
-	// Check if project root matches
-	if !isProjectRootEquivalent(cacheData.Metadata.ProjectRoot, projectRoot) {
-		// Different project - cache is invalid
-		return false, nil
-	}
-
-	// Check version compatibility
-	if cacheData.Metadata.Version != reverseReferenceIndexVersion {
-		// Version mismatch - cache is invalid
-		return false, nil
-	}
-
-	// Cache is valid - load it (after I/O operations)
+	// Cache is valid - apply under write lock (after I/O operations)
 	var entryCount int
 	var errLock = r.withWriteLock(
 		locknames.LockNameReverseReferenceIndexLoad,
 		func() error {
-			if r.index == nil {
-				r.index = make(map[string][]string)
-			}
-			if r.forwardIndex == nil {
+			if replace {
+				r.index = make(map[string][]string, len(cacheData.Index))
 				r.forwardIndex = make(map[string][]string)
+			} else {
+				r.initMapsLocked()
 			}
-			if cacheData.Index != nil {
-				for referencedID, deps := range cacheData.Index {
-					for _, dep := range deps {
-						r.addReferenceLocked(dep, referencedID)
-					}
+			for referencedID, deps := range cacheData.Index {
+				for _, dep := range deps {
+					r.addReferenceLocked(dep, referencedID)
 				}
 			}
 			r.metadata = cacheData.Metadata
 			if r.projectRoot == emptyValue && projectRoot != emptyValue {
 				r.projectRoot = filepath.Clean(projectRoot)
+				r.projectRootAtomic.Store(r.projectRoot)
 			}
 			r.cacheDir = filepath.Dir(cachePath)
+			r.setCacheFingerprint(modTimeUnixNano, fileSize)
 			r.isReady.Store(true)
 			entryCount = len(r.index)
 			return nil
@@ -99,6 +110,14 @@ func (r *ReverseReferenceIndex) LoadCache(projectRoot string) (bool, error) {
 		Log()
 
 	return true, nil
+}
+
+func (r *ReverseReferenceIndex) LoadCache(projectRoot string) (bool, error) {
+	return r.loadCacheFromDisk(projectRoot, false)
+}
+
+func (r *ReverseReferenceIndex) reloadCacheFromDisk(projectRoot string) (bool, error) {
+	return r.loadCacheFromDisk(projectRoot, true)
 }
 
 // SaveCache saves the cache to disk
@@ -171,6 +190,9 @@ func (r *ReverseReferenceIndex) SaveCache(projectRoot string) error {
 
 	if err := fileutil.WriteDurableStandardFile(cachePath, data); err != nil {
 		return errfmt.Newf(ConstMiscFailedToWriteCacheFile).Wrap(err)
+	}
+	if info, statErr := fileutil.Stat(cachePath); statErr == nil {
+		r.setCacheFingerprint(info.ModTime().UnixNano(), info.Size())
 	}
 
 	StorageLog(newReverseRefIndexLockLogger()).Debug(LogEventStorageReverseRefIndexSavedDebug).
