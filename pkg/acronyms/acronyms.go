@@ -146,12 +146,16 @@ func (a Acronym) ToGlossaryTerm() map[string]any {
 	if scheme == "" {
 		scheme = KernelAcronymsSchemeID
 	}
-	hints, _ := json.Marshal(map[string]any{
+	hints, err := json.Marshal(map[string]any{
 		"acronym":      a.Code,
 		"scheme_ref":   scheme,
 		"full_name":    a.FullName,
 		"related_refs": a.RelatedRefs,
 	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+		hints = []byte("{}")
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	return map[string]any{
 		objects.FieldKeyID:            fmt.Sprintf("GLS-ACRONYM-%s", a.Code),
@@ -191,7 +195,7 @@ func FromGlossaryTerm(obj map[string]any) (Acronym, bool) {
 	var relatedRefs []string
 	var hintScheme string
 
-	if hintsStr, ok := obj["machine_hints"].(string); ok && hintsStr != "" {
+	if hintsStr := objects.GetString(obj, "machine_hints"); hintsStr != "" {
 		var hints map[string]any
 		if err := json.Unmarshal([]byte(hintsStr), &hints); err == nil {
 			if refs, ok := hints["related_refs"].([]any); ok {
@@ -201,18 +205,18 @@ func FromGlossaryTerm(obj map[string]any) (Acronym, bool) {
 					}
 				}
 			}
-			if fn, ok := hints["full_name"].(string); ok && fn != "" {
+			if fn := objects.GetString(hints, "full_name"); fn != "" {
 				fullName = fn
 			}
-			if c, ok := hints["acronym"].(string); ok && c != "" {
+			if c := objects.GetString(hints, "acronym"); c != "" {
 				code = c
 			}
 			if code == "" {
-				if cmdName, ok := hints["command_name"].(string); ok && cmdName != "" {
+				if cmdName := objects.GetString(hints, "command_name"); cmdName != "" {
 					code = cmdName
 				}
 			}
-			if sr, ok := hints["scheme_ref"].(string); ok && sr != "" {
+			if sr := objects.GetString(hints, "scheme_ref"); sr != "" {
 				hintScheme = sr
 			}
 		}
@@ -295,6 +299,13 @@ func populateFallbackSeed() {
 // CanonicalSeedTerms returns the canonical bootstrap acronym definitions.
 // These serve as initial seed data and offline fallback when kernel storage is uninitialized.
 func CanonicalSeedTerms() []Acronym {
+	out := append([]Acronym(nil), canonicalWorkAndOrgSeedTerms()...)
+	out = append(out, canonicalQueryAndStorageSeedTerms()...)
+	out = append(out, canonicalGovernanceAndQualitySeedTerms()...)
+	return out
+}
+
+func canonicalWorkAndOrgSeedTerms() []Acronym {
 	return []Acronym{
 		{
 			Code:        "BLI",
@@ -359,6 +370,11 @@ func CanonicalSeedTerms() []Acronym {
 			Context:     "operational",
 			RelatedRefs: []string{"PER", "ACC", "TCFG"},
 		},
+	}
+}
+
+func canonicalQueryAndStorageSeedTerms() []Acronym {
+	return []Acronym{
 		{
 			Code:        "CVS",
 			FullName:    "Convergence Session",
@@ -422,6 +438,11 @@ func CanonicalSeedTerms() []Acronym {
 			Context:     "operational",
 			RelatedRefs: []string{"CAS", "ZQL"},
 		},
+	}
+}
+
+func canonicalGovernanceAndQualitySeedTerms() []Acronym {
+	return []Acronym{
 		{
 			Code:        "CAP",
 			FullName:    "Continuous Autonomous Protocol",
@@ -859,7 +880,9 @@ func SyncToKernel(ctx context.Context, secCtx *pkgctx.SecurityContext, store sto
 	if err := store.Create(ctx, secCtx, schemeObj); err != nil {
 		delete(schemeObj, objects.FieldKeyCreatedAt)
 		delete(schemeObj, objects.FieldKeyUpdatedAt)
-		_ = store.Update(ctx, secCtx, KernelAcronymsSchemeID, schemeObj)
+		if updateErr := store.Update(ctx, secCtx, KernelAcronymsSchemeID, schemeObj); updateErr != nil {
+			logging.LogSwallowedError(updateErr)
+		}
 	}
 
 	synced := 0

@@ -16,7 +16,9 @@ func TestFeatureFlags_AuditEventCreation(t *testing.T) {
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{Kind: "pkg.featureflags.audit"})
 	projectRoot := proj.Root
 	flags := NewFeatureFlags(projectRoot)
-	_ = flags.Load() //nolint:errcheck // Test setup - load errors use default flags
+	if err := flags.Load(); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
 
 	// Test that SetEnabled completes quickly even if audit logging is slow
 	done := make(chan error, 1)

@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // FSEventsEngine implements AnticipatoryEngine for file system events.
@@ -72,7 +73,9 @@ func (e *FSEventsEngine) loop(ctx context.Context, ch <-chan AmbientEvent) {
 			}
 			// Just a simple prediction logic for now
 			// In a real system this would parse AST or update Semantic Graph
-			_, _ = e.PredictIntent(ev)
+			if _, err := e.PredictIntent(ev); err != nil {
+				logging.LogSwallowedError(err)
+			}
 			e.processedEvents.Add(1)
 		}
 	}

@@ -26,40 +26,57 @@ func TestStrategicReadinessView_NilGuards(t *testing.T) {
 	assert.Error(t, nilView.ScanFromStorageWithSecurity(context.Background(), nil, nil))
 	assert.NotPanics(t, func() {
 		nilView.ApplyLifecycleEvent(&lifecycle.LifecycleEvent{EventType: lifecycle.EventTypeStatusTransition})
+		nilView.StartBackgroundWALSubscriber(context.Background(), nil)
+		nilView.WaitBackgroundWALSubscribers()
 	})
+	assert.Equal(t, "Core_kernel 2.0", titleCaseWords("core_kernel 2.0"))
+	assert.Equal(t, "ALPHA-Beta", titleCaseWords("ALPHA-beta"))
+	assert.False(t, titleCaseSeparator('A'))
+	assert.False(t, titleCaseSeparator('5'))
+	assert.False(t, titleCaseSeparator('é'))
+	assert.True(t, titleCaseSeparator(' '))
 
 	view := NewStrategicReadinessView(t.TempDir())
 	assert.Error(t, view.ScanFromStorageWithSecurity(context.Background(), nil, nil))
 }
 
-func TestStrategicReadinessView_DeepCloneAndDeterministicOrder(t *testing.T) {
-	view := NewStrategicReadinessView(t.TempDir())
-	view.engine = nil // exercise direct atomic save path as well
+func seedRequirementsForSafetyTest(view *StrategicReadinessView, nodes ...*RequirementReadinessNode) {
 	view.mu.Lock()
-	view.requirements["REQ-Z"] = &RequirementReadinessNode{
-		ID:           "REQ-Z",
-		Title:        "Storage lock z",
-		Domain:       "storage",
-		Status:       objects.ObjectStatusActive,
-		CriteriaRefs: []string{"CRIT-Z"},
-	}
-	view.requirements["REQ-A"] = &RequirementReadinessNode{
-		ID:           "REQ-A",
-		Title:        "Storage lock a",
-		Domain:       "storage",
-		Status:       objects.ObjectStatusActive,
-		CriteriaRefs: []string{"CRIT-A"},
-	}
-	view.requirements["REQ-M"] = &RequirementReadinessNode{
-		ID:           "REQ-M",
-		Title:        "Storage lock m",
-		Domain:       "storage",
-		Status:       objects.ObjectStatusActive,
-		CriteriaRefs: []string{"CRIT-M"},
+	defer view.mu.Unlock()
+	for _, node := range nodes {
+		view.requirements[node.ID] = node
 	}
 	view.evaluateAllPredicatesLocked()
 	view.clusterAndSynthesizeLocked()
-	view.mu.Unlock()
+}
+
+func TestStrategicReadinessView_DeepCloneAndDeterministicOrder(t *testing.T) {
+	view := NewStrategicReadinessView(t.TempDir())
+	view.engine = nil // exercise direct atomic save path as well
+	seedRequirementsForSafetyTest(
+		view,
+		&RequirementReadinessNode{
+			ID:           "REQ-Z",
+			Title:        "Storage lock z",
+			Domain:       "storage",
+			Status:       objects.ObjectStatusActive,
+			CriteriaRefs: []string{"CRIT-Z"},
+		},
+		&RequirementReadinessNode{
+			ID:           "REQ-A",
+			Title:        "Storage lock a",
+			Domain:       "storage",
+			Status:       objects.ObjectStatusActive,
+			CriteriaRefs: []string{"CRIT-A"},
+		},
+		&RequirementReadinessNode{
+			ID:           "REQ-M",
+			Title:        "Storage lock m",
+			Domain:       "storage",
+			Status:       objects.ObjectStatusActive,
+			CriteriaRefs: []string{"CRIT-M"},
+		},
+	)
 
 	for i := 0; i < 20; i++ {
 		view.mu.Lock()
@@ -93,17 +110,13 @@ func TestStrategicReadinessView_DeepCloneAndDeterministicOrder(t *testing.T) {
 
 func TestStrategicReadinessView_ConcurrentCheckAndApplyRaceFree(t *testing.T) {
 	view := NewStrategicReadinessView(t.TempDir())
-	view.mu.Lock()
-	view.requirements["REQ-1"] = &RequirementReadinessNode{
+	seedRequirementsForSafetyTest(view, &RequirementReadinessNode{
 		ID:           "REQ-1",
 		Title:        "Storage concurrency",
 		Domain:       "storage",
 		Status:       objects.ObjectStatusActive,
 		CriteriaRefs: []string{"CRIT-1"},
-	}
-	view.evaluateAllPredicatesLocked()
-	view.clusterAndSynthesizeLocked()
-	view.mu.Unlock()
+	})
 
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -114,7 +127,9 @@ func TestStrategicReadinessView_ConcurrentCheckAndApplyRaceFree(t *testing.T) {
 			if len(cands) > 0 && len(cands[0].RequirementIDs) > 0 {
 				cands[0].RequirementIDs[0] = "LOCAL-EDIT"
 			}
-			_ = view.GetSnapshot()
+			if snap := view.GetSnapshot(); snap == nil {
+				t.Errorf("expected non-nil snapshot during concurrent read")
+			}
 		}
 	})
 	goroutinelabels.NewGoroutine("tpm_test", "writer").StartSimple(func() {

@@ -78,9 +78,9 @@ func TestStrategicReadinessPredicates(t *testing.T) {
 	}
 
 	planStatuses["PRI-001"] = objects.ObjectStatusComplete
-	isFueled, _, _ = EvaluatePhiFuel("REQ-TEST-001", reqToBLIs, bliToPlan, planStatuses)
-	if isFueled {
-		t.Errorf("expected Phi_fuel to be false when plan is already complete")
+	isFueled, planID, bliID = EvaluatePhiFuel("REQ-TEST-001", reqToBLIs, bliToPlan, planStatuses)
+	if isFueled || planID != "" || bliID != "" {
+		t.Errorf("expected Phi_fuel to be false with empty refs when plan is already complete, got isFueled=%v, plan=%q, bli=%q", isFueled, planID, bliID)
 	}
 }
 
@@ -227,6 +227,8 @@ func TestStrategicReadinessDomainClusteringAndSynthesisTrigger(t *testing.T) {
 	}
 }
 
+type testStorageContext = storage.StorageContext
+
 // Mock storage provider for ScanFromStorage verification
 type mockTPMStorageProvider struct {
 	storage.ObjectStorageProvider
@@ -236,7 +238,7 @@ type mockTPMStorageProvider struct {
 	requirements []map[string]any
 }
 
-func (m *mockTPMStorageProvider) List(ctx context.Context, secCtx *storage.SecurityContext, storageCtx *storage.StorageContext, filter storage.ListFilter) (*storage.QueryResult, error) {
+func (m *mockTPMStorageProvider) List(ctx context.Context, secCtx *storage.SecurityContext, storageCtx *testStorageContext, filter storage.ListFilter) (*storage.QueryResult, error) {
 	var objs []map[string]any
 	switch filter.Kind {
 	case objects.KindPriorityPlan:
@@ -392,15 +394,13 @@ func TestStrategicReadinessAccumulatorInterfaceAndCircuitBreaker(t *testing.T) {
 	}
 }
 
-func TestStrategicReadinessView_DualFormatDeserialization(t *testing.T) {
-	tempDir := t.TempDir()
-
+func writeLegacyFlatReadinessFile(t *testing.T, tempDir string) {
+	t.Helper()
 	litePath := StrategicReadinessLiteFilePath(tempDir)
 	if err := fileutil.MkdirAll(filepath.Dir(litePath), paths.DirPerm755); err != nil {
 		t.Fatalf("mkdir state: %v", err)
 	}
 
-	// 1. Test loading legacy flat JSON format
 	legacyTimestamp := time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC)
 	legacyFlat := map[string]any{
 		objects.FieldKeySchemaVersion: "1.0.0",
@@ -429,39 +429,43 @@ func TestStrategicReadinessView_DualFormatDeserialization(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal legacy flat: %v", err)
 	}
-
 	if err := fileutil.WriteFile(litePath, legacyFlatJSON, paths.FilePerm644); err != nil {
 		t.Fatalf("write legacy flat file: %v", err)
 	}
+}
 
-	// Test with engine attached
-	viewWithEngine := NewStrategicReadinessView(tempDir)
-	loaded, err := viewWithEngine.LoadFromLiteFile()
+func assertDualFormatViewLoaded(t *testing.T, view *StrategicReadinessView, expectedReqs int, label string) {
+	t.Helper()
+	loaded, err := view.LoadFromLiteFile()
 	if err != nil {
-		t.Fatalf("LoadFromLiteFile (with engine) failed on legacy flat JSON: %v", err)
+		t.Fatalf("LoadFromLiteFile (%s) failed: %v", label, err)
 	}
 	if !loaded {
-		t.Fatal("expected LoadFromLiteFile to return true")
+		t.Fatalf("expected LoadFromLiteFile (%s) to return true", label)
 	}
-	if len(viewWithEngine.domainClusters) != 1 || viewWithEngine.domainClusters["architecture"] == nil {
-		t.Errorf("expected architecture cluster loaded from flat JSON, got %v", viewWithEngine.domainClusters)
+	cluster := view.domainClusters["architecture"]
+	if len(view.domainClusters) != 1 || cluster == nil {
+		t.Errorf("expected architecture cluster loaded (%s), got %v", label, view.domainClusters)
+		return
 	}
+	if expectedReqs > 0 && cluster.TotalRequirements != expectedReqs {
+		t.Errorf("expected architecture cluster with %d requirements (%s), got %v", expectedReqs, label, cluster)
+	}
+}
+
+func TestStrategicReadinessView_DualFormatDeserialization(t *testing.T) {
+	tempDir := t.TempDir()
+	writeLegacyFlatReadinessFile(t, tempDir)
+
+	// 1. Load legacy flat JSON format (with engine and fallback mode)
+	viewWithEngine := NewStrategicReadinessView(tempDir)
+	assertDualFormatViewLoaded(t, viewWithEngine, 0, "with engine on flat JSON")
 	if viewWithEngine.planStatuses["PRI-DUAL-001"] != "in_progress" {
 		t.Errorf("expected plan status 'in_progress', got %q", viewWithEngine.planStatuses["PRI-DUAL-001"])
 	}
 
-	// Test with nil engine (fallback mode)
 	viewFallback := &StrategicReadinessView{projectRoot: tempDir}
-	loadedFallback, err := viewFallback.LoadFromLiteFile()
-	if err != nil {
-		t.Fatalf("LoadFromLiteFile (fallback) failed on legacy flat JSON: %v", err)
-	}
-	if !loadedFallback {
-		t.Fatal("expected fallback LoadFromLiteFile to return true")
-	}
-	if len(viewFallback.domainClusters) != 1 || viewFallback.domainClusters["architecture"] == nil {
-		t.Errorf("expected architecture cluster loaded in fallback from flat JSON")
-	}
+	assertDualFormatViewLoaded(t, viewFallback, 0, "fallback on flat JSON")
 
 	// 2. Save via viewWithEngine to migrate file to canonical Envelope format
 	if err := viewWithEngine.SaveToLiteFile(); err != nil {
@@ -470,27 +474,8 @@ func TestStrategicReadinessView_DualFormatDeserialization(t *testing.T) {
 
 	// 3. Load migrated Envelope format in clean views
 	viewMigrated := NewStrategicReadinessView(tempDir)
-	loadedMigrated, err := viewMigrated.LoadFromLiteFile()
-	if err != nil {
-		t.Fatalf("LoadFromLiteFile failed on migrated envelope: %v", err)
-	}
-	if !loadedMigrated {
-		t.Fatal("expected LoadFromLiteFile on migrated envelope to return true")
-	}
-	if len(viewMigrated.domainClusters) != 1 || viewMigrated.domainClusters["architecture"].TotalRequirements != 5 {
-		t.Errorf("expected architecture cluster with 5 requirements, got %v", viewMigrated.domainClusters["architecture"])
-	}
+	assertDualFormatViewLoaded(t, viewMigrated, 5, "migrated envelope")
 
-	// Also verify fallback view reads canonical envelope correctly
 	viewFallbackEnv := &StrategicReadinessView{projectRoot: tempDir}
-	loadedFallbackEnv, err := viewFallbackEnv.LoadFromLiteFile()
-	if err != nil {
-		t.Fatalf("LoadFromLiteFile (fallback) failed on envelope JSON: %v", err)
-	}
-	if !loadedFallbackEnv {
-		t.Fatal("expected fallback LoadFromLiteFile to return true on envelope")
-	}
-	if len(viewFallbackEnv.domainClusters) != 1 || viewFallbackEnv.domainClusters["architecture"].TotalRequirements != 5 {
-		t.Errorf("expected architecture cluster with 5 requirements in fallback")
-	}
+	assertDualFormatViewLoaded(t, viewFallbackEnv, 5, "fallback on envelope JSON")
 }

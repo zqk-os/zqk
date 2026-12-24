@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/accumulator"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -125,7 +126,10 @@ func NewStrategicReadinessView(projectRoot string) *StrategicReadinessView {
 		StoragePath:        StrategicReadinessLiteFilePath(projectRoot),
 		StalenessTolerance: 5 * time.Minute,
 	}
-	eng, _ := accumulator.NewEngine[*StrategicReadinessLitePayload](spec, view)
+	eng, err := accumulator.NewEngine[*StrategicReadinessLitePayload](spec, view)
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
 	view.engine = eng
 	return view
 }
@@ -507,7 +511,26 @@ func (v *StrategicReadinessView) ScanFromStorageWithSecurity(ctx context.Context
 	v.mu.Lock()
 	defer v.mu.Unlock()
 
-	// 1. Load priority plans (non-archived)
+	if err := v.scanPriorityPlansLocked(ctx, sp, secCtx); err != nil {
+		return err
+	}
+	if err := v.scanBacklogItemsLocked(ctx, sp, secCtx); err != nil {
+		return err
+	}
+	if err := v.scanTestCasesLocked(ctx, sp, secCtx); err != nil {
+		return err
+	}
+	if err := v.scanRequirementsLocked(ctx, sp, secCtx); err != nil {
+		return err
+	}
+
+	v.evaluateAllPredicatesLocked()
+	v.clusterAndSynthesizeLocked()
+	v.lastUpdated = time.Now()
+	return nil
+}
+
+func (v *StrategicReadinessView) scanPriorityPlansLocked(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *storage.SecurityContext) error {
 	planRes, err := sp.List(ctx, secCtx, nil, storage.DefaultQueryFactory.
 		NotArchived(objects.KindPriorityPlan).
 		IncludeFields(objects.FieldKeyID, objects.FieldKeyStatus).
@@ -517,14 +540,16 @@ func (v *StrategicReadinessView) ScanFromStorageWithSecurity(ctx context.Context
 	}
 	v.planStatuses = make(map[string]string, len(planRes.Objects))
 	for _, p := range planRes.Objects {
-		id, _ := p[objects.FieldKeyID].(string)
-		status, _ := p[objects.FieldKeyStatus].(string)
+		id := objects.GetString(p, objects.FieldKeyID)
+		status := objects.GetString(p, objects.FieldKeyStatus)
 		if id != "" {
 			v.planStatuses[id] = status
 		}
 	}
+	return nil
+}
 
-	// 2. Load backlog items (non-archived)
+func (v *StrategicReadinessView) scanBacklogItemsLocked(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *storage.SecurityContext) error {
 	bliRes, err := sp.List(ctx, secCtx, nil, storage.DefaultQueryFactory.
 		NotArchived(objects.KindBacklogItem).
 		IncludeFields(objects.FieldKeyID, objects.FieldKeyPriorityPlanRef, objects.FieldKeyRequirementRefs).
@@ -535,18 +560,19 @@ func (v *StrategicReadinessView) ScanFromStorageWithSecurity(ctx context.Context
 	v.reqToBLIs = make(map[string][]string)
 	v.bliToPlan = make(map[string]string)
 	for _, b := range bliRes.Objects {
-		bID, _ := b[objects.FieldKeyID].(string)
-		pRef, _ := b[objects.FieldKeyPriorityPlanRef].(string)
+		bID := objects.GetString(b, objects.FieldKeyID)
+		pRef := objects.GetString(b, objects.FieldKeyPriorityPlanRef)
 		if bID != "" && pRef != "" {
 			v.bliToPlan[bID] = pRef
 		}
-		reqRefs := lifecycle.StringRefsFromAny(b[objects.FieldKeyRequirementRefs])
-		for _, rID := range reqRefs {
+		for _, rID := range lifecycle.StringRefsFromAny(b[objects.FieldKeyRequirementRefs]) {
 			v.reqToBLIs[rID] = append(v.reqToBLIs[rID], bID)
 		}
 	}
+	return nil
+}
 
-	// 3. Load test cases (non-archived)
+func (v *StrategicReadinessView) scanTestCasesLocked(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *storage.SecurityContext) error {
 	tcRes, err := sp.List(ctx, secCtx, nil, storage.DefaultQueryFactory.
 		NotArchived(objects.KindTestCase).
 		IncludeFields(objects.FieldKeyID, objects.FieldKeyCriteriaRefs).
@@ -556,14 +582,15 @@ func (v *StrategicReadinessView) ScanFromStorageWithSecurity(ctx context.Context
 	}
 	v.critToTests = make(map[string][]string)
 	for _, tc := range tcRes.Objects {
-		tcID, _ := tc[objects.FieldKeyID].(string)
-		cRefs := lifecycle.StringRefsFromAny(tc[objects.FieldKeyCriteriaRefs])
-		for _, cID := range cRefs {
+		tcID := objects.GetString(tc, objects.FieldKeyID)
+		for _, cID := range lifecycle.StringRefsFromAny(tc[objects.FieldKeyCriteriaRefs]) {
 			v.critToTests[cID] = append(v.critToTests[cID], tcID)
 		}
 	}
+	return nil
+}
 
-	// 4. Load requirements (non-archived)
+func (v *StrategicReadinessView) scanRequirementsLocked(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *storage.SecurityContext) error {
 	reqRes, err := sp.List(ctx, secCtx, nil, storage.DefaultQueryFactory.
 		NotArchived(objects.KindRequirement).
 		IncludeFields(objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyCriteriaRefs).
@@ -575,29 +602,23 @@ func (v *StrategicReadinessView) ScanFromStorageWithSecurity(ctx context.Context
 	v.critToReqs = make(map[string][]string)
 
 	for _, r := range reqRes.Objects {
-		rID, _ := r[objects.FieldKeyID].(string)
-		title, _ := r[objects.FieldKeyTitle].(string)
-		status, _ := r[objects.FieldKeyStatus].(string)
+		rID := objects.GetString(r, objects.FieldKeyID)
+		title := objects.GetString(r, objects.FieldKeyTitle)
+		status := objects.GetString(r, objects.FieldKeyStatus)
 		cRefs := lifecycle.StringRefsFromAny(r[objects.FieldKeyCriteriaRefs])
 
 		for _, cID := range cRefs {
 			v.critToReqs[cID] = append(v.critToReqs[cID], rID)
 		}
 
-		node := &RequirementReadinessNode{
+		v.requirements[rID] = &RequirementReadinessNode{
 			ID:           rID,
 			Title:        title,
 			Domain:       DetectDomain(rID, title),
 			Status:       status,
 			CriteriaRefs: cRefs,
 		}
-		v.requirements[rID] = node
 	}
-
-	// 5. Evaluate predicates across all requirements
-	v.evaluateAllPredicatesLocked()
-	v.clusterAndSynthesizeLocked()
-	v.lastUpdated = time.Now()
 	return nil
 }
 
@@ -788,12 +809,7 @@ func (v *StrategicReadinessView) CheckRunwayReplenishment() (bool, []*SynthesisC
 
 // GetSnapshot returns a copy of the materialized payload.
 func (v *StrategicReadinessView) GetSnapshot() *StrategicReadinessLitePayload {
-	if v == nil {
-		return nil
-	}
-	v.mu.RLock()
-	defer v.mu.RUnlock()
-	return v.buildPayloadLocked()
+	return v.BuildPayload()
 }
 
 // SubscribeWAL starts a background listener on the lifecycle WAL for continuous incremental updates.
@@ -803,7 +819,9 @@ func (v *StrategicReadinessView) SubscribeWAL(ctx context.Context, updateCh chan
 		return
 	}
 	lifecycle.PollLifecycleWAL(ctx, v.projectRoot, 200*time.Millisecond, v.ApplyLifecycleEvent, func() {
-		_ = v.SaveToLiteFile()
+		if err := v.SaveToLiteFile(); err != nil {
+			logging.LogSwallowedError(err)
+		}
 		if updateCh != nil {
 			select {
 			case updateCh <- struct{}{}:
@@ -866,7 +884,9 @@ func EvaluateAndReplenishRunway(ctx context.Context, sp storage.ObjectStoragePro
 		if scanErr := view.ScanFromStorageWithSecurity(ctx, sp, secCtx); scanErr != nil {
 			return nil, nil, fmt.Errorf("scan strategic readiness from storage: %w", scanErr)
 		}
-		_ = view.SaveToLiteFile()
+		if saveErr := view.SaveToLiteFile(); saveErr != nil {
+			logging.LogSwallowedError(saveErr)
+		}
 	}
 	depleted, candidates := view.CheckRunwayReplenishment()
 	snap := view.GetSnapshot()

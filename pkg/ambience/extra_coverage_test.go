@@ -7,15 +7,32 @@ import (
 	"time"
 )
 
-func TestSignalAggregator_FlushOnCountAndStop(t *testing.T) {
-	t.Parallel()
+func startTestSignalAggregator(t *testing.T, window time.Duration, maxCount int) (context.Context, *InMemoryEventMesh, *SignalAggregator) {
+	t.Helper()
 	mesh := NewInMemoryEventMesh()
-	agg := NewSignalAggregator(mesh, 50*time.Millisecond, 2)
+	agg := NewSignalAggregator(mesh, window, maxCount)
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(cancel)
 	if err := agg.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
+	return ctx, mesh, agg
+}
+
+func awaitAggregatedBatch(t *testing.T, agg *SignalAggregator, label string) []AmbientEvent {
+	t.Helper()
+	select {
+	case got := <-agg.Aggregated():
+		return got
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timeout waiting for %s", label)
+		return nil
+	}
+}
+
+func TestSignalAggregator_FlushOnCountAndStop(t *testing.T) {
+	t.Parallel()
+	ctx, mesh, agg := startTestSignalAggregator(t, 50*time.Millisecond, 2)
 	if err := agg.Start(ctx); err != nil {
 		t.Fatal("second start")
 	}
@@ -26,13 +43,9 @@ func TestSignalAggregator_FlushOnCountAndStop(t *testing.T) {
 	if err := mesh.Publish(ctx, AmbientEvent{Type: EventFileModified, URI: "b.go", Timestamp: time.Now().Unix()}); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case got := <-agg.Aggregated():
-		if len(got) < 2 {
-			t.Fatalf("flush count: %+v", got)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timeout waiting for aggregate flush")
+	got := awaitAggregatedBatch(t, agg, "aggregate flush")
+	if len(got) < 2 {
+		t.Fatalf("flush count: %+v", got)
 	}
 	if _, err := agg.PredictIntent(ev); err != nil {
 		t.Fatal(err)
@@ -44,25 +57,17 @@ func TestSignalAggregator_FlushOnCountAndStop(t *testing.T) {
 
 func TestSignalAggregator_FlushOnWindow(t *testing.T) {
 	t.Parallel()
-	mesh := NewInMemoryEventMesh()
-	agg := NewSignalAggregator(mesh, 20*time.Millisecond, 99)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	if err := agg.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
+	ctx, mesh, agg := startTestSignalAggregator(t, 20*time.Millisecond, 99)
 	if err := mesh.Publish(ctx, AmbientEvent{Type: EventFocusChanged, URI: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case got := <-agg.Aggregated():
-		if len(got) != 1 {
-			t.Fatalf("window flush: %+v", got)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timeout window flush")
+	got := awaitAggregatedBatch(t, agg, "window flush")
+	if len(got) != 1 {
+		t.Fatalf("window flush: %+v", got)
 	}
-	_ = agg.Stop()
+	if err := agg.Stop(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestInMemoryEventMesh_CanceledAndSourcing(t *testing.T) {
