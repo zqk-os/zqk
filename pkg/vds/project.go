@@ -214,19 +214,20 @@ func writeOrCheckOne(ctx context.Context, opt ProjectOptions, prov VendorProvide
 
 	existing, readErr := fileutil.ReadFile(outPath)
 	if check {
-		if readErr != nil {
+		switch {
+		case readErr != nil:
 			res.Differs = true
 			res.CheckOK = false
 			if !write {
 				return res, errfmt.Errorf("vds project --check: missing or unreadable %s (provider %s)", outPath, prov.ID)
 			}
-		} else if !bytes.Equal(normalizeNewlines(existing), normalizeNewlines(want)) {
+		case !bytes.Equal(normalizeNewlines(existing), normalizeNewlines(want)):
 			res.Differs = true
 			res.CheckOK = false
 			if !write {
 				return res, errfmt.Errorf("vds project --check: drift for provider %s (%s); run with --write", prov.ID, outPath)
 			}
-		} else {
+		default:
 			res.CheckOK = true
 			res.Differs = false
 			if !write {

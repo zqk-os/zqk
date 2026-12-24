@@ -147,134 +147,140 @@ func evaluateChunk(ctx context.Context, ch Chunk, spine *SpineProfile, doneVals 
 		WaiverRef:    ch.WaiverRef,
 	}
 
-	var checks []CheckItem
-	pass := true
-	fail := func(id, detail string) {
-		pass = false
-		checks = append(checks, CheckItem{ID: id, OK: false, Detail: detail})
-	}
-	ok := func(id, detail string) {
-		checks = append(checks, CheckItem{ID: id, OK: true, Detail: detail})
-	}
-
-	if strings.TrimSpace(ch.ChunkID) == "" {
-		fail("chunk_id", "required")
-	} else {
-		ok("chunk_id", ch.ChunkID)
-	}
-	if !KnownStage(ch.Stage) {
-		fail("stage", "must be one of: "+strings.Join(StageIDs, ", "))
-	} else {
-		ok("stage", ch.Stage)
-	}
-	if strings.TrimSpace(ch.Claim) == "" {
-		fail("claim", "required — one independently verifiable sentence")
-	} else {
-		ok("claim", truncate(ch.Claim, 80))
-	}
-	if strings.TrimSpace(ch.RubricRef) == "" {
-		fail("rubric_ref", "required — criteria id, matrix row, or rubric anchor")
-	} else {
-		ok("rubric_ref", ch.RubricRef)
-	}
-	if len(ch.DSLChecks) == 0 {
-		fail("dsl_checks", "required — at least one machine predicate")
-	} else {
-		ok("dsl_checks", strings.Join(ch.DSLChecks, "; "))
-	}
-	if len(ch.EvidenceRefs) == 0 {
-		fail("evidence_refs", "required — re-runnable footprints (ids, job ids, log paths)")
-	} else {
-		ok("evidence_refs", strings.Join(ch.EvidenceRefs, "; "))
-	}
-
-	// Stage gate cell (yes/na)
-	gateOK, gateDetail := stageGateOK(ch, doneVals)
-	if !gateOK {
-		fail("stage_gate", gateDetail)
-	} else {
-		ok("stage_gate", gateDetail)
-	}
-
+	checks, pass := validateChunkContract(ch, doneVals)
 	waiver := strings.TrimSpace(ch.WaiverRef) != ""
 	iv := strings.ToLower(strings.TrimSpace(ch.IndependentVerify))
 
-	// Predicates — this command is the independent verifier (fluent re-run).
-	predPass := true
-	evidenceOnly := false
-	for _, p := range ch.DSLChecks {
-		pr := EvalPredicate(ctx, p, ch, opt)
-		if pr.Skipped && pr.OK && !opt.RunCommands {
-			if isDeferredCommandPredicate(pr.Predicate) {
-				pr.OK = false
-				pr.Detail = pr.Detail + " (cannot pass vds evaluate while run_commands=false)"
-				if !waiver {
-					predPass = false
-				}
-			} else if isEvidenceOnlyCommandPredicate(pr.Predicate) {
-				evidenceOnly = true
-			}
-		} else if pr.Skipped && !pr.OK {
-			if !waiver {
-				predPass = false
-			}
-		} else if !pr.OK {
-			predPass = false
-		}
-		cr.Predicates = append(cr.Predicates, pr)
-	}
+	preds, predPass, evidenceOnly := evaluateChunkPredicates(ctx, ch, opt, waiver)
+	cr.Predicates = preds
+
 	if len(ch.DSLChecks) > 0 {
 		switch {
 		case !predPass && !waiver:
-			fail("predicates", "one or more dsl_checks failed — see predicates[]")
+			pass = false
+			checks = append(checks, CheckItem{ID: "predicates", OK: false, Detail: "one or more dsl_checks failed — see predicates[]"})
 		case evidenceOnly && !waiver:
-			ok("predicates", "command-based dsl_checks matched evidence only (run_commands=false)")
+			checks = append(checks, CheckItem{ID: "predicates", OK: true, Detail: "command-based dsl_checks matched evidence only (run_commands=false)"})
 		default:
-			ok("predicates", "all dsl_checks passed (or waived)")
+			checks = append(checks, CheckItem{ID: "predicates", OK: true, Detail: "all dsl_checks passed (or waived)"})
 		}
 	}
 
-	switch {
-	case waiver:
-		ok("independent_verify", "human waiver_ref="+ch.WaiverRef)
-	case !predPass:
-		fail("independent_verify", "cannot verify while dsl_checks fail")
-	case iv == "yes":
-		ok("independent_verify", "yes — confirmed by this evaluate run")
-	case iv == "" || iv == "pending" || iv == "no":
-		// Evaluate run itself satisfies independent verification when predicates pass.
-		ok("independent_verify", "verified_by_this_run — persist independent_verify=yes on the chunk")
-	default:
-		fail("independent_verify", "invalid value "+iv+" (use yes|no|pending or waiver_ref)")
+	ivCheck, ivPass := evaluateIndependentVerify(ch.WaiverRef, iv, waiver, predPass)
+	checks = append(checks, ivCheck)
+	if !ivPass {
+		pass = false
 	}
 
-	if !pass || (!predPass && !waiver) {
-		cr.Verdict = VerdictFail
-		cr.NextActions = suggestNext(ch, cr.Predicates, opt)
-	} else if waiver {
-		cr.Verdict = VerdictWaived
-	} else if evidenceOnly {
-		cr.Verdict = VerdictPassEvidenceOnly
-		cr.NextActions = append(cr.NextActions, "Re-run with --run-commands to execute command-based predicates for chunk "+ch.ChunkID)
-	} else {
-		cr.Verdict = VerdictPass
-		if iv != "yes" {
-			cr.NextActions = append(cr.NextActions, "Persist independent_verify=yes for chunk "+ch.ChunkID)
-		}
-	}
+	resolveChunkVerdict(ch, &cr, pass, predPass, waiver, evidenceOnly, iv, opt)
 	_ = spine // reserved for future contract validation
 	cr.Checklist = checks
 	return cr
 }
 
+func validateChunkContract(ch Chunk, doneVals []string) ([]CheckItem, bool) {
+	var checks []CheckItem
+	pass := true
+	record := func(id string, ok bool, okDetail, failDetail string) {
+		if !ok {
+			pass = false
+			checks = append(checks, CheckItem{ID: id, OK: false, Detail: failDetail})
+			return
+		}
+		checks = append(checks, CheckItem{ID: id, OK: true, Detail: okDetail})
+	}
+
+	record("chunk_id", strings.TrimSpace(ch.ChunkID) != "", ch.ChunkID, "required")
+	record("stage", KnownStage(ch.Stage), ch.Stage, "must be one of: "+strings.Join(StageIDs, ", "))
+	record("claim", strings.TrimSpace(ch.Claim) != "", truncate(ch.Claim, 80), "required — one independently verifiable sentence")
+	record("rubric_ref", strings.TrimSpace(ch.RubricRef) != "", ch.RubricRef, "required — criteria id, matrix row, or rubric anchor")
+	record("dsl_checks", len(ch.DSLChecks) > 0, strings.Join(ch.DSLChecks, "; "), "required — at least one machine predicate")
+	record("evidence_refs", len(ch.EvidenceRefs) > 0, strings.Join(ch.EvidenceRefs, "; "), "required — re-runnable footprints (ids, job ids, log paths)")
+
+	gateOK, gateDetail := stageGateOK(ch, doneVals)
+	record("stage_gate", gateOK, gateDetail, gateDetail)
+	return checks, pass
+}
+
+func evaluateChunkPredicates(ctx context.Context, ch Chunk, opt EvalOptions, waiver bool) ([]PredicateResult, bool, bool) {
+	preds := make([]PredicateResult, 0, len(ch.DSLChecks))
+	predPass := true
+	evidenceOnly := false
+	for _, p := range ch.DSLChecks {
+		pr := EvalPredicate(ctx, p, ch, opt)
+		switch {
+		case pr.Skipped && pr.OK && !opt.RunCommands:
+			switch {
+			case isDeferredCommandPredicate(pr.Predicate):
+				pr.OK = false
+				pr.Detail = pr.Detail + " (cannot pass vds evaluate while run_commands=false)"
+				if !waiver {
+					predPass = false
+				}
+			case isEvidenceOnlyCommandPredicate(pr.Predicate):
+				evidenceOnly = true
+			}
+		case pr.Skipped && !pr.OK:
+			if !waiver {
+				predPass = false
+			}
+		case !pr.OK:
+			predPass = false
+		}
+		preds = append(preds, pr)
+	}
+	return preds, predPass, evidenceOnly
+}
+
+func evaluateIndependentVerify(waiverRef, iv string, waiver, predPass bool) (CheckItem, bool) {
+	switch {
+	case waiver:
+		return CheckItem{ID: "independent_verify", OK: true, Detail: "human waiver_ref=" + waiverRef}, true
+	case !predPass:
+		return CheckItem{ID: "independent_verify", OK: false, Detail: "cannot verify while dsl_checks fail"}, false
+	case iv == "yes":
+		return CheckItem{ID: "independent_verify", OK: true, Detail: "yes — confirmed by this evaluate run"}, true
+	case iv == "" || iv == "pending" || iv == "no":
+		// Evaluate run itself satisfies independent verification when predicates pass.
+		return CheckItem{ID: "independent_verify", OK: true, Detail: "verified_by_this_run — persist independent_verify=yes on the chunk"}, true
+	default:
+		return CheckItem{ID: "independent_verify", OK: false, Detail: "invalid value " + iv + " (use yes|no|pending or waiver_ref)"}, false
+	}
+}
+
+func resolveChunkVerdict(ch Chunk, cr *ChunkResult, pass, predPass, waiver, evidenceOnly bool, iv string, opt EvalOptions) {
+	switch {
+	case !pass || (!predPass && !waiver):
+		cr.Verdict = VerdictFail
+		cr.NextActions = suggestNext(ch, cr.Predicates, opt)
+	case waiver:
+		cr.Verdict = VerdictWaived
+	case evidenceOnly:
+		cr.Verdict = VerdictPassEvidenceOnly
+		cr.NextActions = append(cr.NextActions, "Re-run with --run-commands to execute command-based predicates for chunk "+ch.ChunkID)
+	default:
+		cr.Verdict = VerdictPass
+		if iv != "yes" {
+			cr.NextActions = append(cr.NextActions, "Persist independent_verify=yes for chunk "+ch.ChunkID)
+		}
+	}
+}
+
+func predicateName(pred string) string {
+	trimmed := strings.TrimSpace(pred)
+	name, _, found := strings.Cut(trimmed, ":")
+	if !found {
+		return trimmed
+	}
+	return strings.TrimSpace(name)
+}
+
 func isDeferredCommandPredicate(pred string) bool {
-	name, _, _ := strings.Cut(strings.TrimSpace(pred), ":")
-	return strings.TrimSpace(name) == "command_exit_code"
+	return predicateName(pred) == "command_exit_code"
 }
 
 func isEvidenceOnlyCommandPredicate(pred string) bool {
-	name, _, _ := strings.Cut(strings.TrimSpace(pred), ":")
-	switch strings.TrimSpace(name) {
+	switch predicateName(pred) {
 	case "tests_ok_per_customization", "security_gate_ok_or_na", "performance_gate_ok_or_na":
 		return true
 	default:

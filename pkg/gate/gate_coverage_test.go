@@ -153,7 +153,8 @@ func TestGate_StateTransitionGuards_And_PayloadContentMismatch(t *testing.T) {
 
 func TestListApprovals_IncludesDraftPlaneApprovals(t *testing.T) {
 	ctx := context.Background()
-	testRoot, fos, _ := storage.SetupTestingFactoryCompleteTestEnvironmentForTest(t)
+	testRoot, fos, secCtx := storage.SetupTestingFactoryCompleteTestEnvironmentForTest(t)
+	require.NotNil(t, secCtx)
 
 	staged, err := StageApproval(ctx, fos, "release", "v0.11.11", []byte("v0.11.11"), "tpm")
 	require.NoError(t, err)

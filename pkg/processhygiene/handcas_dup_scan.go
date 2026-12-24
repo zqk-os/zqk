@@ -51,7 +51,7 @@ func ScanObjectsForDupIDs(objectList []map[string]any) []Finding {
 		}
 		idCounts[id]++
 		if idKinds[id] == emptyValue {
-			if k, ok := obj[objects.FieldKeyKind].(string); ok && strings.TrimSpace(k) != emptyValue {
+			if k := objects.GetString(obj, objects.FieldKeyKind); strings.TrimSpace(k) != emptyValue {
 				idKinds[id] = k
 			}
 		}

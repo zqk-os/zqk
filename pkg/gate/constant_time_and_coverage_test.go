@@ -35,10 +35,14 @@ func TestApprovalRequest_ToMapAndFromMapBranches(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestStageApproval_ValidationAndDefaultActor(t *testing.T) {
+func newParallelGateTestEnv(t *testing.T) (context.Context, *mockStorageProvider) {
+	t.Helper()
 	t.Parallel()
-	ctx := context.Background()
-	store := newMockStorage()
+	return context.Background(), newMockStorage()
+}
+
+func TestStageApproval_ValidationAndDefaultActor(t *testing.T) {
+	ctx, store := newParallelGateTestEnv(t)
 
 	_, err := StageApproval(ctx, store, "", "target", []byte("x"), "actor")
 	require.Error(t, err)
@@ -57,9 +61,7 @@ func TestStageApproval_ValidationAndDefaultActor(t *testing.T) {
 }
 
 func TestVerifyApproval_HashFallbackAndConstantTimeMismatch(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	store := newMockStorage()
+	ctx, store := newParallelGateTestEnv(t)
 
 	payload := []byte("exact-payload")
 	staged, err := StageApproval(ctx, store, "deploy", "prod", payload, "tpm")

@@ -12,6 +12,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/storage/audit"
@@ -20,8 +21,19 @@ import (
 // GenerateApprovalID creates a unique approval identifier.
 func GenerateApprovalID() string {
 	b := make([]byte, 4)
-	_, _ = rand.Read(b)
+	_, err := rand.Read(b)
+	logging.LogSwallowedError(err)
 	return fmt.Sprintf("APR-%d-%s", time.Now().UnixNano(), hex.EncodeToString(b))
+}
+
+func validateStoreAndApprovalID(store storage.ObjectStorageProvider, approvalID string) error {
+	if store == nil {
+		return errfmt.Errorf("storage provider is required")
+	}
+	if approvalID == "" {
+		return errfmt.Errorf("approval ID is required")
+	}
+	return nil
 }
 
 // ComputePayloadDigest returns the hex SHA256 digest of payloadBytes.
@@ -88,11 +100,8 @@ func GetApproval(
 	store storage.ObjectStorageProvider,
 	approvalID string,
 ) (*ApprovalRequest, error) {
-	if store == nil {
-		return nil, errfmt.Errorf("storage provider is required")
-	}
-	if approvalID == "" {
-		return nil, errfmt.Errorf("approval ID is required")
+	if err := validateStoreAndApprovalID(store, approvalID); err != nil {
+		return nil, err
 	}
 
 	secCtx := pkgctx.NewSystemSecurityContext()
@@ -113,11 +122,8 @@ func Approve(
 	approvalID string,
 	reviewer string,
 ) (*ApprovalRequest, error) {
-	if store == nil {
-		return nil, errfmt.Errorf("storage provider is required")
-	}
-	if approvalID == "" {
-		return nil, errfmt.Errorf("approval ID is required")
+	if err := validateStoreAndApprovalID(store, approvalID); err != nil {
+		return nil, err
 	}
 	if reviewer == "" {
 		return nil, errfmt.Errorf("reviewer is required for approval")
@@ -182,11 +188,8 @@ func Reject(
 	reviewer string,
 	reason string,
 ) (*ApprovalRequest, error) {
-	if store == nil {
-		return nil, errfmt.Errorf("storage provider is required")
-	}
-	if approvalID == "" {
-		return nil, errfmt.Errorf("approval ID is required")
+	if err := validateStoreAndApprovalID(store, approvalID); err != nil {
+		return nil, err
 	}
 	if reviewer == "" {
 		return nil, errfmt.Errorf("reviewer is required for rejection")
@@ -357,14 +360,14 @@ func recordAuditLedger(
 	metadata map[string]any,
 ) {
 	if projectRoot != "" {
-		_ = storage.CreateAuditEventWithBuilder(ctx, projectRoot, secCtx, store, &storage.AuditEventOptions{
+		logging.LogSwallowedError(storage.CreateAuditEventWithBuilder(ctx, projectRoot, secCtx, store, &storage.AuditEventOptions{
 			EventType:  eventType,
 			Operation:  operation,
 			Severity:   audit.SeverityHigh,
 			TargetKind: KindApprovalRequest,
 			CreatedBy:  actor,
 			Metadata:   metadata,
-		})
+		}))
 		return
 	}
 
@@ -380,5 +383,5 @@ func recordAuditLedger(
 		objects.FieldKeyCreatedAt: CurrentTimestamp(),
 		objects.FieldKeyMetadata:  metadata,
 	}
-	_ = store.Create(ctx, secCtx, auditObj)
+	logging.LogSwallowedError(store.Create(ctx, secCtx, auditObj))
 }

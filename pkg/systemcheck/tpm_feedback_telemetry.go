@@ -35,7 +35,7 @@ func CollectTPMFeedbackTelemetry(ctx context.Context, sp storagepkg.ObjectStorag
 	}
 
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	telemetry := &TPMFeedbackTelemetry{
 		MeasuredAt:           time.Now().UTC(),
