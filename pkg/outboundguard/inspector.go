@@ -49,7 +49,7 @@ type EvaluationResult struct {
 // EvaluateCommand inspects a shell command line and enforces the project denylist,
 // canonical secret patterns, and fail-closed invariants.
 func EvaluateCommand(req EvaluationRequest) *EvaluationResult {
-	dl, loadErr, policyID := resolveDenylistAndPolicy(req.Denylist, req.ProjectRoot)
+	dl, policyID, loadErr := resolveDenylistAndPolicy(req.Denylist, req.ProjectRoot)
 
 	// Classify segments even if denylist failed to load so purely local commands stay unaffected.
 	segments := ClassifyCommandLine(req.CommandLine, req.Cwd, req.ProjectRoot, dl)
@@ -79,7 +79,7 @@ func EvaluateCommand(req EvaluationRequest) *EvaluationResult {
 	return res
 }
 
-func resolveDenylistAndPolicy(dl *Denylist, projectRoot string) (*Denylist, error, string) {
+func resolveDenylistAndPolicy(dl *Denylist, projectRoot string) (*Denylist, string, error) {
 	var loadErr error
 	if dl == nil {
 		dl, loadErr = LoadDenylist(projectRoot)
@@ -88,7 +88,7 @@ func resolveDenylistAndPolicy(dl *Denylist, projectRoot string) (*Denylist, erro
 	if dl != nil && dl.PolicyID != "" {
 		policyID = dl.PolicyID
 	}
-	return dl, loadErr, policyID
+	return dl, policyID, loadErr
 }
 
 func localAllowedResult(cmdWord, policyID string) *EvaluationResult {
@@ -168,7 +168,7 @@ func evaluateOutboundSegments(segments []ClassifiedCommand, dl *Denylist, policy
 // EvaluateWebTool evaluates a non-shell web search or web fetch tool call (e.g. WebSearch, WebFetch)
 // against `any`-scoped denylist rules and canonical secret patterns.
 func EvaluateWebTool(toolName, destination, payload, projectRoot string, dl *Denylist, recordAudit bool) *EvaluationResult {
-	dl, loadErr, policyID := resolveDenylistAndPolicy(dl, projectRoot)
+	dl, policyID, loadErr := resolveDenylistAndPolicy(dl, projectRoot)
 
 	if loadErr != nil || dl == nil {
 		res := denylistUnavailableResult(projectRoot, toolName, KindQuery, policyID)
