@@ -12,6 +12,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -79,10 +80,10 @@ func CleanLegacyLaunchAgentsForRoot(projectRoot string) ([]string, error) {
 				continue
 			}
 
-			_ = execwrap.Command("launchctl", "bootout", "gui/"+uid+"/"+label).Run()
-			_ = execwrap.Command("launchctl", "bootout", "gui/"+uid, plistPath).Run()
-			_ = execwrap.Command("launchctl", "unload", "-w", plistPath).Run()
-			_ = fileutil.Remove(plistPath)
+			bootoutAndUnloadLaunchAgentForLabel(uid, label, plistPath)
+			if rmErr := fileutil.Remove(plistPath); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+				logging.LogSwallowedError(rmErr)
+			}
 			cleaned = append(cleaned, label)
 		}
 	}
@@ -107,9 +108,15 @@ func plistWorkingDirectoryHint(plistPath string) string {
 }
 
 func bootoutAndUnloadLaunchAgentForLabel(uid, label, plistPath string) {
-	_ = execwrap.Command("launchctl", "bootout", "gui/"+uid+"/"+label).Run()
-	_ = execwrap.Command("launchctl", "bootout", "gui/"+uid, plistPath).Run()
-	_ = execwrap.Command("launchctl", "unload", "-w", plistPath).Run()
+	if err := execwrap.Command("launchctl", "bootout", "gui/"+uid+"/"+label).Run(); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	if err := execwrap.Command("launchctl", "bootout", "gui/"+uid, plistPath).Run(); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	if err := execwrap.Command("launchctl", "unload", "-w", plistPath).Run(); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // InstallOverseerLaunchAgent writes a project-scoped LaunchAgent plist (com.zqk.overseer.<root_hash>)
@@ -146,7 +153,9 @@ func InstallOverseerLaunchAgent(projectRoot, binaryPath string) (*LaunchAgentSta
 	}
 
 	logsDir := filepath.Join(absRoot, paths.ProjectDataDir, paths.LogsDir)
-	_ = fileutil.MkdirAll(logsDir, paths.DirPerm755)
+	if mkdirErr := fileutil.MkdirAll(logsDir, paths.DirPerm755); mkdirErr != nil {
+		logging.LogSwallowedError(mkdirErr)
+	}
 
 	plistBody := overseerLaunchdPlistBody(absRoot, bin)
 
@@ -198,7 +207,9 @@ func UninstallOverseerLaunchAgentForRoot(projectRoot string) error {
 	uid := currentUID()
 
 	bootoutAndUnloadLaunchAgentForLabel(uid, label, plistPath)
-	_ = fileutil.Remove(plistPath)
+	if rmErr := fileutil.Remove(plistPath); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+		logging.LogSwallowedError(rmErr)
+	}
 	return nil
 }
 
@@ -248,7 +259,10 @@ func StatusOverseerLaunchAgentForRoot(projectRoot string) (*LaunchAgentStatus, e
 // ACC-* value cannot fail closed every scheduler job.
 func overseerLaunchdPlistBody(absRoot, bin string) string {
 	label := OverseerUnitLabel(absRoot)
-	home, _ := fileutil.UserHomeDir()
+	home, homeErr := fileutil.UserHomeDir()
+	if homeErr != nil {
+		logging.LogSwallowedError(homeErr)
+	}
 	envPath := zqkenv.OSPath().Get()
 	if envPath == "" {
 		envPath = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"

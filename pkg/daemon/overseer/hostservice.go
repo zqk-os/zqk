@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/brand"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
 	"github.com/zqk-os/zqk/pkg/service"
@@ -28,7 +29,10 @@ func OverseerServiceSpec(absRoot, binaryPath string) service.ServiceSpec {
 	if envPath == "" {
 		envPath = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 	}
-	home, _ := fileutil.UserHomeDir()
+	home, homeErr := fileutil.UserHomeDir()
+	if homeErr != nil {
+		logging.LogSwallowedError(homeErr)
+	}
 
 	stdoutLog, stderrLog := overseerLaunchdLogPaths(absRoot)
 
@@ -155,7 +159,9 @@ func ShouldCleanLegacyPlistForRoot(label, plistWorkingDir, targetAbsRoot string)
 
 func escapePlistText(s string) string {
 	var b strings.Builder
-	_ = xml.EscapeText(&b, []byte(s))
+	if err := xml.EscapeText(&b, []byte(s)); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return b.String()
 }
 
@@ -176,7 +182,10 @@ func GenerateLaunchdPlist(absRoot, exePath string) string {
 	label := OverseerUnitLabel(absRoot)
 	stdout := filepath.Join(absRoot, paths.ProjectDataDir, paths.LogsDir, "overseer.stdout.log")
 	stderr := filepath.Join(absRoot, paths.ProjectDataDir, paths.LogsDir, "overseer.stderr.log")
-	home, _ := fileutil.UserHomeDir()
+	home, homeErr := fileutil.UserHomeDir()
+	if homeErr != nil {
+		logging.LogSwallowedError(homeErr)
+	}
 
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

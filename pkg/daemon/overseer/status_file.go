@@ -226,6 +226,23 @@ func ProbeOverseerStatus(ctx context.Context, projectRoot, target string) Overse
 	}
 
 	// 1. Live IPC socket probe
+	res, ipcErr, ok := probeOverseerViaIPC(ctx, projectRoot, target)
+	if ok {
+		return res
+	}
+
+	ipcDenied := IsInspectionDeniedError(ipcErr)
+
+	// 2. Fresh overseer heartbeat/status file inside the project directory
+	if hbRes, hbOK := probeOverseerViaHeartbeat(projectRoot, target, ipcDenied, ipcErr); hbOK {
+		return hbRes
+	}
+
+	// 3. Check overseer singleton lockfile & OS inspection permissions
+	return probeOverseerViaLockfile(projectRoot, ipcDenied, ipcErr)
+}
+
+func probeOverseerViaIPC(ctx context.Context, projectRoot, target string) (OverseerProbeResult, error, bool) {
 	client := NewIPCClient(SocketPath(projectRoot))
 	reqCtx, cancel := context.WithTimeout(ctx, defaultOverseerProbeTimeout)
 	probeHooksMu.RLock()
@@ -234,51 +251,55 @@ func ProbeOverseerStatus(ctx context.Context, projectRoot, target string) Overse
 	resp, ipcErr := sendFn(reqCtx, client, IPCRequest{Action: "status", Target: target})
 	cancel()
 
-	if ipcErr == nil && resp != nil {
-		if resp.Success {
-			return OverseerProbeResult{
-				State:   OverseerStateRunning,
-				Source:  "ipc",
-				Daemons: resp.Daemons,
-			}
-		}
+	if ipcErr != nil || resp == nil {
+		return OverseerProbeResult{}, ipcErr, false
+	}
+	if resp.Success {
 		return OverseerProbeResult{
-			State:    OverseerStateRunning,
-			Source:   "ipc",
-			IPCError: resp.Error,
-		}
+			State:   OverseerStateRunning,
+			Source:  "ipc",
+			Daemons: resp.Daemons,
+		}, nil, true
 	}
+	return OverseerProbeResult{
+		State:    OverseerStateRunning,
+		Source:   "ipc",
+		IPCError: resp.Error,
+	}, nil, true
+}
 
-	ipcDenied := IsInspectionDeniedError(ipcErr)
-
-	// 2. Fresh overseer heartbeat/status file inside the project directory
-	if snap, snapErr := ReadOverseerStatusFile(projectRoot); snapErr == nil && snap != nil &&
-		!singleton.IsForeignLock(snap.ProjectRoot, projectRoot) &&
-		snap.IsFresh(time.Now(), DefaultStatusFileMaxAge) {
-		procState, procErr := ProbeProcess(snap.OverseerPID)
-		if procState != ProcessStateDead {
-			daemons := filterSnapshotDaemons(snap.Daemons, target)
-			denied := ipcDenied || procState == ProcessStateUnverifiable
-			var reason string
-			switch {
-			case ipcDenied && ipcErr != nil:
-				reason = ipcErr.Error()
-			case procState == ProcessStateUnverifiable && procErr != nil:
-				reason = procErr.Error()
-			}
-			return OverseerProbeResult{
-				State:            OverseerStateRunning,
-				Source:           "heartbeat_file",
-				OverseerPID:      snap.OverseerPID,
-				Daemons:          daemons,
-				InspectionDenied: denied,
-				InspectionReason: reason,
-				HeartbeatUpdated: snap.UpdatedAt,
-			}
-		}
+func probeOverseerViaHeartbeat(projectRoot, target string, ipcDenied bool, ipcErr error) (OverseerProbeResult, bool) {
+	snap, snapErr := ReadOverseerStatusFile(projectRoot)
+	if snapErr != nil || snap == nil ||
+		singleton.IsForeignLock(snap.ProjectRoot, projectRoot) ||
+		!snap.IsFresh(time.Now(), DefaultStatusFileMaxAge) {
+		return OverseerProbeResult{}, false
 	}
+	procState, procErr := ProbeProcess(snap.OverseerPID)
+	if procState == ProcessStateDead {
+		return OverseerProbeResult{}, false
+	}
+	daemons := filterSnapshotDaemons(snap.Daemons, target)
+	denied := ipcDenied || procState == ProcessStateUnverifiable
+	var reason string
+	switch {
+	case ipcDenied && ipcErr != nil:
+		reason = ipcErr.Error()
+	case procState == ProcessStateUnverifiable && procErr != nil:
+		reason = procErr.Error()
+	}
+	return OverseerProbeResult{
+		State:            OverseerStateRunning,
+		Source:           "heartbeat_file",
+		OverseerPID:      snap.OverseerPID,
+		Daemons:          daemons,
+		InspectionDenied: denied,
+		InspectionReason: reason,
+		HeartbeatUpdated: snap.UpdatedAt,
+	}, true
+}
 
-	// 3. Check overseer singleton lockfile & OS inspection permissions
+func probeOverseerViaLockfile(projectRoot string, ipcDenied bool, ipcErr error) OverseerProbeResult {
 	lockPath := singleton.LockFilePath(projectRoot, "overseer")
 	meta, metaErr := singleton.ReadLockMetadata(lockPath)
 	if metaErr != nil || (meta != nil && singleton.IsForeignLock(meta.ProjectRoot, projectRoot)) {

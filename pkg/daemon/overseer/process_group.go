@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"golang.org/x/sys/unix"
 )
 
@@ -141,7 +142,9 @@ func (m *ProcessGroupManager) TerminateGroup(ctx context.Context, targetPgid int
 	}
 
 	// 1. Send SIGTERM
-	_ = m.SignalGroup(pgid, syscall.SIGTERM)
+	if termErr := m.SignalGroup(pgid, syscall.SIGTERM); termErr != nil {
+		logging.LogSwallowedError(termErr)
+	}
 
 	// 2. Poll for termination up to gracePeriod with context awareness
 	ticker := time.NewTicker(25 * time.Millisecond)
@@ -157,7 +160,9 @@ func (m *ProcessGroupManager) TerminateGroup(ctx context.Context, targetPgid int
 
 		select {
 		case <-ctx.Done():
-			_ = m.SignalGroup(pgid, syscall.SIGKILL)
+			if killErr := m.SignalGroup(pgid, syscall.SIGKILL); killErr != nil {
+				logging.LogSwallowedError(killErr)
+			}
 			return ctx.Err()
 		case <-graceTimer.C:
 			// Grace period expired, force kill with SIGKILL

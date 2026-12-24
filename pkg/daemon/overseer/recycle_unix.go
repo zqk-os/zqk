@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"golang.org/x/sys/unix"
 )
 
@@ -32,12 +33,16 @@ func terminateSinglePID(ctx context.Context, pid int, grace time.Duration) error
 			return nil
 		}
 		if time.Now().After(deadline) {
-			_ = unix.Kill(pid, unix.SIGKILL)
+			if killErr := unix.Kill(pid, unix.SIGKILL); killErr != nil && killErr != unix.ESRCH && killErr != unix.EPERM {
+				logging.LogSwallowedError(killErr)
+			}
 			return nil
 		}
 		select {
 		case <-ctx.Done():
-			_ = unix.Kill(pid, unix.SIGKILL)
+			if killErr := unix.Kill(pid, unix.SIGKILL); killErr != nil && killErr != unix.ESRCH && killErr != unix.EPERM {
+				logging.LogSwallowedError(killErr)
+			}
 			return ctx.Err()
 		case <-ticker.C:
 		}
