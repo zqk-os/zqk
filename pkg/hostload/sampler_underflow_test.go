@@ -12,7 +12,10 @@ func TestOSSampler_GuardsIdleTickUnderflowAndClampsToUnitInterval(t *testing.T) 
 	now := time.Now()
 
 	// Seed baseline ticks.
-	_ = s.snapshotFromSample(now, 8, 0.5, true, 500, 1000, true)
+	seed := s.snapshotFromSample(now, 8, 0.5, true, 500, 1000, true)
+	if seed.IdleFraction != -1.0 {
+		t.Fatalf("expected initial seed IdleFraction=-1.0, got %v", seed.IdleFraction)
+	}
 
 	// Non-monotonic idle regression (idle < prevIdle while total > prevTot) must NOT underflow uint64.
 	snap := s.snapshotFromSample(now.Add(time.Second), 8, 0.5, true, 400, 1200, true)
