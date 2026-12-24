@@ -3,6 +3,7 @@ package mcpkeepalive
 import (
 	"bytes"
 	"encoding/xml"
+	"io"
 	"path/filepath"
 	"strings"
 
@@ -10,10 +11,29 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
+type plistTextBuffer interface {
+	io.Writer
+	String() string
+}
+
+var plistFallbackEscaper = strings.NewReplacer(
+	"&", "&amp;",
+	"<", "&lt;",
+	">", "&gt;",
+	`"`, "&#34;",
+	`'`, "&#39;",
+)
+
+func escapePlistTextInto(buf plistTextBuffer, s string) string {
+	if err := xml.EscapeText(buf, []byte(s)); err != nil {
+		return plistFallbackEscaper.Replace(s)
+	}
+	return buf.String()
+}
+
 func escapePlistText(s string) string {
 	var buf bytes.Buffer
-	_ = xml.EscapeText(&buf, []byte(s))
-	return buf.String()
+	return escapePlistTextInto(&buf, s)
 }
 
 const (

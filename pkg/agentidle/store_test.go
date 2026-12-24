@@ -11,14 +11,18 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-func TestFileStore_Accumulate(t *testing.T) {
-	tempDir := t.TempDir()
-	storePath := filepath.Join(tempDir, "idle.json")
-
+func newTestFileStore(t *testing.T) (*FileStore, string) {
+	t.Helper()
+	storePath := filepath.Join(t.TempDir(), "idle.json")
 	store, err := NewFileStore(storePath)
 	require.NoError(t, err)
+	return store, storePath
+}
 
-	err = store.Accumulate("agent-1", "task-a", 5*time.Second)
+func TestFileStore_Accumulate(t *testing.T) {
+	store, _ := newTestFileStore(t)
+
+	err := store.Accumulate("agent-1", "task-a", 5*time.Second)
 	require.NoError(t, err)
 
 	err = store.Accumulate("agent-1", "task-a", 3*time.Second)
@@ -37,12 +41,8 @@ func TestFileStore_Accumulate(t *testing.T) {
 }
 
 func TestFileStore_RestartSafe(t *testing.T) {
-	tempDir := t.TempDir()
-	storePath := filepath.Join(tempDir, "idle.json")
-
-	store1, err := NewFileStore(storePath)
-	require.NoError(t, err)
-	err = store1.Accumulate("agent-1", "task-a", 15*time.Second)
+	store1, storePath := newTestFileStore(t)
+	err := store1.Accumulate("agent-1", "task-a", 15*time.Second)
 	require.NoError(t, err)
 
 	// Create a new store instance pointing to the same file (simulating restart)
@@ -55,13 +55,9 @@ func TestFileStore_RestartSafe(t *testing.T) {
 }
 
 func TestFileStore_PermissionsAndSchema(t *testing.T) {
-	tempDir := t.TempDir()
-	storePath := filepath.Join(tempDir, "idle.json")
+	store, storePath := newTestFileStore(t)
 
-	store, err := NewFileStore(storePath)
-	require.NoError(t, err)
-
-	err = store.Accumulate("agent-1", "task-a", 10*time.Second)
+	err := store.Accumulate("agent-1", "task-a", 10*time.Second)
 	require.NoError(t, err)
 
 	info, err := fileutil.Stat(storePath)
