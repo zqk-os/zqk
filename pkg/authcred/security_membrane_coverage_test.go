@@ -118,7 +118,7 @@ func TestSessionTokenValidatorAndPresentedCredential(t *testing.T) {
 	assert.Contains(t, err.Error(), "missing token")
 }
 
-func TestResolveSeatAccountFromAgentEnv_AndDelegationClaims(t *testing.T) {
+func TestResolveSeatAccountFromAgentEnv_HermeticIndex(t *testing.T) {
 	root := t.TempDir()
 
 	// Seed a hermetic account index mapping ACC-AGENT-WORKER-A.
@@ -147,8 +147,10 @@ func TestResolveSeatAccountFromAgentEnv_AndDelegationClaims(t *testing.T) {
 	t.Setenv("ZQK_AGENT_ID", "unregistered-worker")
 	_, ok = ResolveSeatAccountFromAgentEnv(root)
 	assert.False(t, ok)
+}
 
-	// Delegation claims adversarial matrix.
+func TestValidateDelegationClaims_AdversarialMatrix(t *testing.T) {
+	root := t.TempDir()
 	projectID, err := EnsureProjectID(root)
 	require.NoError(t, err)
 	assert.True(t, IsValidProjectID(projectID))
@@ -201,6 +203,10 @@ func TestResolveSeatAccountFromAgentEnv_AndDelegationClaims(t *testing.T) {
 	require.Error(t, err)
 	_, _, err = splitMCPDelegationToken(MCPDelegationTokenPrefix + "onlyonepart")
 	require.Error(t, err)
+}
+
+func TestSigningKeyRotation_EnvelopeAndMCPDelegationBoundaries(t *testing.T) {
+	root := t.TempDir()
 
 	// CheckCredentialFilePermissions and IsBareAccountToken boundaries.
 	credFile := filepath.Join(root, "creds")
@@ -208,7 +214,7 @@ func TestResolveSeatAccountFromAgentEnv_AndDelegationClaims(t *testing.T) {
 	require.NoError(t, fileutil.WriteFile(credFile, []byte("ACC-TEST\n"), paths.FilePerm600))
 	require.NoError(t, CheckCredentialFilePermissions(credFile))
 	require.NoError(t, os.Chmod(credFile, 0o660))
-	err = CheckCredentialFilePermissions(credFile)
+	err := CheckCredentialFilePermissions(credFile)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unsafe writable permissions")
 
