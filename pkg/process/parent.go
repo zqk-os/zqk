@@ -140,20 +140,27 @@ func IsParentZqk() bool {
 	if ppid <= 0 {
 		return false
 	}
-	parentName := ParentProcessName(ppid)
+	return isParentNameZqk(ParentProcessName(ppid), ourExecutableBaseName())
+}
+
+func stripExeSuffix(name string) string {
+	if len(name) > 4 && strings.EqualFold(name[len(name)-4:], ".exe") {
+		return name[:len(name)-4]
+	}
+	return name
+}
+
+func isParentNameZqk(parentName, ourName string) bool {
 	if parentName == emptyValue {
 		return false
 	}
-	parentBase := strings.TrimSpace(strings.ToLower(parentName))
-	if len(parentBase) > 4 && strings.EqualFold(parentBase[len(parentBase)-4:], ".exe") {
-		parentBase = parentBase[:len(parentBase)-4]
-	}
-	ourName := strings.TrimSpace(strings.ToLower(ourExecutableBaseName()))
-	if parentBase == ourName || brand.IsProductExecutable(parentBase) {
+	parentBase := stripExeSuffix(strings.TrimSpace(strings.ToLower(parentName)))
+	ourLower := strings.TrimSpace(strings.ToLower(ourName))
+	if parentBase == ourLower || brand.IsProductExecutable(parentBase) {
 		return true
 	}
 	// Role symlinks (zqk-mcp-daemon, zqk-scheduler, …) are still the brand binary.
-	brandPrefix := ourName
+	brandPrefix := ourLower
 	if brandPrefix == emptyValue {
 		brandPrefix = brand.ExecutableName()
 	}
@@ -165,11 +172,7 @@ func ourExecutableBaseName() string {
 	if err != nil {
 		return brand.ExecutableName()
 	}
-	base := filepath.Base(exe)
-	if len(base) > 4 && strings.EqualFold(base[len(base)-4:], ".exe") {
-		base = base[:len(base)-4]
-	}
-	return base
+	return stripExeSuffix(filepath.Base(exe))
 }
 
 // CheckContextActivity rejects a canceled context and records meaningful activity.
@@ -186,6 +189,9 @@ func CheckContextActivityAndFormat(ctx context.Context, flags interface{ GetStri
 	if err := CheckContextActivity(ctx); err != nil {
 		return "", err
 	}
-	format, _ := flags.GetString("format")
+	format, err := flags.GetString("format")
+	if err != nil {
+		return "", err
+	}
 	return format, nil
 }
