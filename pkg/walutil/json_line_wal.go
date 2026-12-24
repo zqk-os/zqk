@@ -46,16 +46,20 @@ type JSONLineWAL[T any] struct {
 	nextSeq int64
 }
 
-// OpenJSONLineWAL creates or opens a WAL under projectRoot/.zqk/wal/<filename>.
-// The checkpoint path is <walPath><checkpointExt>.
-func OpenJSONLineWAL[T any](projectRoot, filename, checkpointExt string, maxLineSize int) (*JSONLineWAL[T], error) {
-	return OpenJSONLineWALWithNextSeqFunc[T](projectRoot, filename, checkpointExt, maxLineSize, func(walPath, _ string) (int64, error) {
+func defaultNextSeqFunc(maxLineSize int) func(walPath, ckPath string) (int64, error) {
+	return func(walPath, _ string) (int64, error) {
 		lastSeq, err := ReadLastSeqFromJSONLines(walPath, maxLineSize)
 		if err != nil {
 			return 1, err
 		}
 		return lastSeq + 1, nil
-	})
+	}
+}
+
+// OpenJSONLineWAL creates or opens a WAL under projectRoot/.zqk/wal/<filename>.
+// The checkpoint path is <walPath><checkpointExt>.
+func OpenJSONLineWAL[T any](projectRoot, filename, checkpointExt string, maxLineSize int) (*JSONLineWAL[T], error) {
+	return OpenJSONLineWALWithNextSeqFunc[T](projectRoot, filename, checkpointExt, maxLineSize, defaultNextSeqFunc(maxLineSize))
 }
 
 // OpenJSONLineWALWithNextSeqFunc is like OpenJSONLineWAL but allows callers to customize nextSeq.
@@ -130,25 +134,17 @@ func openJSONLineWALWithNextSeqAndSyncDir[T any](
 	}
 	if pathWasMissing {
 		if err := syncDir(dir); err != nil {
-			_ = f.Close()
-			return nil, errfmt.Errorf(errSyncWALDirFmt, err)
+			return nil, errors.Join(errfmt.Errorf(errSyncWALDirFmt, err), f.Close())
 		}
 	}
 
 	w := &JSONLineWAL[T]{file: f, bw: bufio.NewWriter(f), path: path, ckPath: ckPath}
 	if nextSeqFn == nil {
-		nextSeqFn = func(walPath, _ string) (int64, error) {
-			lastSeq, err := ReadLastSeqFromJSONLines(walPath, maxLineSize)
-			if err != nil {
-				return 1, err
-			}
-			return lastSeq + 1, nil
-		}
+		nextSeqFn = defaultNextSeqFunc(maxLineSize)
 	}
 	nextSeq, err := nextSeqFn(path, ckPath)
 	if err != nil {
-		_ = f.Close()
-		return nil, err
+		return nil, errors.Join(err, f.Close())
 	}
 	if nextSeq < 1 {
 		nextSeq = 1

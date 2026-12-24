@@ -69,20 +69,30 @@ func TestParentProcessName(t *testing.T) {
 	}
 
 	// Non-existent PID
-	_ = ParentProcessName(99999999)
+	if got := ParentProcessName(99999999); got != "" {
+		t.Fatalf("expected empty name for nonexistent pid, got %q", got)
+	}
 }
 
 func TestIsParentZqk(t *testing.T) {
 	// Test env override
-	_ = zqkenv.IsParentZqk().Set("1")
-	defer func() { _ = zqkenv.IsParentZqk().Unset() }()
+	if err := zqkenv.IsParentZqk().Set("1"); err != nil {
+		t.Fatalf("set %s: %v", zqkenv.IsParentZqk().Name(), err)
+	}
+	t.Cleanup(func() {
+		if err := zqkenv.IsParentZqk().Unset(); err != nil {
+			t.Errorf("unset %s: %v", zqkenv.IsParentZqk().Name(), err)
+		}
+	})
 
 	if !IsParentZqk() {
 		t.Fatal("expected IsParentZqk to be true when env var is 1")
 	}
 
-	_ = zqkenv.IsParentZqk().Unset()
-	_ = IsParentZqk()
+	if err := zqkenv.IsParentZqk().Unset(); err != nil {
+		t.Fatalf("unset %s: %v", zqkenv.IsParentZqk().Name(), err)
+	}
+	t.Logf("IsParentZqk() without override = %v", IsParentZqk())
 }
 
 func TestOurExecutableBaseName(t *testing.T) {

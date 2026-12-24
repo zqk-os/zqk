@@ -9,47 +9,42 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-func TestJoinUnderRoot_RejectsNonExistentTargetUnderEscapingSymlinkDir(t *testing.T) {
-	t.Parallel()
+func assertEscapingSymlinkRejected(t *testing.T, linkName, outsideChild string, elemCases [][]string) {
+	t.Helper()
 
 	root := t.TempDir()
 	outside := t.TempDir()
+	target := outside
+	if outsideChild != "" {
+		target = filepath.Join(outside, outsideChild)
+	}
 
-	// Create symlink inside root pointing to outside directory
-	linkDir := filepath.Join(root, "escape_dir")
-	if err := fileutil.Symlink(outside, linkDir); err != nil {
+	linkPath := filepath.Join(root, linkName)
+	if err := fileutil.Symlink(target, linkPath); err != nil {
 		t.Fatalf("symlink failed: %v", err)
 	}
 
-	// Non-existent direct child and nested child under symlinked dir must be rejected
-	for _, elems := range [][]string{
-		{"escape_dir", "newfile.txt"},
-		{"escape_dir", "nested", "deeper", "pwned.yaml"},
-	} {
+	for _, elems := range elemCases {
 		if got, err := safepath.JoinUnderRoot(root, elems...); err == nil {
-			t.Fatalf("expected JoinUnderRoot(%q, %v) to reject non-existent path under escaping symlink, got %q", root, elems, got)
+			t.Fatalf("expected JoinUnderRoot(%q, %v) to reject escaping symlink path, got %q", root, elems, got)
 		}
 	}
 }
 
+func TestJoinUnderRoot_RejectsNonExistentTargetUnderEscapingSymlinkDir(t *testing.T) {
+	t.Parallel()
+	assertEscapingSymlinkRejected(t, "escape_dir", "", [][]string{
+		{"escape_dir", "newfile.txt"},
+		{"escape_dir", "nested", "deeper", "pwned.yaml"},
+	})
+}
+
 func TestJoinUnderRoot_RejectsDanglingSymlinkEscapingRoot(t *testing.T) {
 	t.Parallel()
-
-	root := t.TempDir()
-	outside := t.TempDir()
-
-	// Dangling symlink pointing to non-existent file outside root
-	dangling := filepath.Join(root, "dangling_escape")
-	if err := fileutil.Symlink(filepath.Join(outside, "does_not_exist.txt"), dangling); err != nil {
-		t.Fatalf("symlink failed: %v", err)
-	}
-
-	if got, err := safepath.JoinUnderRoot(root, "dangling_escape"); err == nil {
-		t.Fatalf("expected JoinUnderRoot to reject dangling symlink escaping root, got %q", got)
-	}
-	if got, err := safepath.JoinUnderRoot(root, "dangling_escape", "sub.txt"); err == nil {
-		t.Fatalf("expected JoinUnderRoot to reject path under dangling symlink escaping root, got %q", got)
-	}
+	assertEscapingSymlinkRejected(t, "dangling_escape", "does_not_exist.txt", [][]string{
+		{"dangling_escape"},
+		{"dangling_escape", "sub.txt"},
+	})
 }
 
 func TestJoinUnderRoot_AllowsNonExistentTargetUnderInternalSymlinkDir(t *testing.T) {
