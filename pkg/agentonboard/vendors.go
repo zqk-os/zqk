@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -191,7 +192,9 @@ func isOllamaRunningOrConfigured() bool {
 	}
 	conn, err := net.DialTimeout("tcp", "127.0.0.1:11434", 40*time.Millisecond)
 	if err == nil {
-		_ = conn.Close()
+		if closeErr := conn.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
 		return true
 	}
 	return false

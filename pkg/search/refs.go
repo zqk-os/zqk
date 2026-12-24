@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -100,15 +101,22 @@ func (e *Engine) searchRefs(ctx context.Context, targetRoot string, opts SearchO
 // filterFilesWithTrigramIndex narrows candidate files to those containing all trigrams of query.
 func (e *Engine) filterFilesWithTrigramIndex(files []string, query string, opts SearchOptions) []string {
 	var idx *TrigramIndex
+	var idxErr error
 	if len(files) > trigramCacheThreshold {
-		idx, _ = e.LoadOrBuildIndex(opts)
+		idx, idxErr = e.LoadOrBuildIndex(opts)
 	} else {
-		idx, _ = BuildIndex(files)
+		idx, idxErr = BuildIndex(files)
 	}
+	if idxErr != nil {
+		logging.LogSwallowedError(idxErr)
+	}
+	return narrowFilesByTrigramCandidates(idx, query, files)
+}
+
+func narrowFilesByTrigramCandidates(idx *TrigramIndex, query string, files []string) []string {
 	if idx == nil {
 		return files
 	}
-
 	candidates := idx.FilterCandidates(query)
 	candidateMap := make(map[string]bool, len(candidates))
 	for _, c := range candidates {
@@ -117,12 +125,11 @@ func (e *Engine) filterFilesWithTrigramIndex(files []string, query string, opts 
 			candidateMap[abs] = true
 		}
 	}
-
 	filtered := make([]string, 0, len(candidates))
 	for _, f := range files {
 		cleanF := filepath.Clean(f)
-		absF, _ := filepath.Abs(f)
-		if candidateMap[cleanF] || candidateMap[absF] {
+		absF, absErr := filepath.Abs(f)
+		if candidateMap[cleanF] || (absErr == nil && candidateMap[absF]) {
 			filtered = append(filtered, f)
 		}
 	}
@@ -441,132 +448,146 @@ func maskPythonNonCodeLines(lines [][]byte) [][]byte {
 	return out
 }
 
+type cLikeMaskState struct {
+	inBlockComment bool
+	inHTMLComment  bool
+	inRawBacktick  bool
+	isGo           bool
+	isRust         bool
+	isVue          bool
+}
+
 func maskCLikeNonCodeLines(ext string, lines [][]byte) [][]byte {
 	out := make([][]byte, len(lines))
-	inBlockComment := false
-	inHTMLComment := false
-	inRawBacktick := false
-	isGo := ext == ".go"
-	isRust := ext == ".rs"
-	isVue := ext == ".vue"
-
+	state := cLikeMaskState{
+		isGo:   ext == ".go",
+		isRust: ext == ".rs",
+		isVue:  ext == ".vue",
+	}
 	for idx, raw := range lines {
-		buf := make([]byte, len(raw))
-		copy(buf, raw)
-		n := len(buf)
-
-		for i := 0; i < n; {
-			if inBlockComment {
-				if i+1 < n && buf[i] == '*' && buf[i+1] == '/' {
-					buf[i], buf[i+1] = ' ', ' '
-					inBlockComment = false
-					i += 2
-					continue
-				}
-				buf[i] = ' '
-				i++
-				continue
-			}
-			if inHTMLComment {
-				if i+2 < n && buf[i] == '-' && buf[i+1] == '-' && buf[i+2] == '>' {
-					buf[i], buf[i+1], buf[i+2] = ' ', ' ', ' '
-					inHTMLComment = false
-					i += 3
-					continue
-				}
-				buf[i] = ' '
-				i++
-				continue
-			}
-			if inRawBacktick {
-				c := buf[i]
-				buf[i] = ' '
-				i++
-				if c == '`' {
-					inRawBacktick = false
-				}
-				continue
-			}
-
-			ch := buf[i]
-			if ch == '/' && i+1 < n && buf[i+1] == '/' {
-				for j := i; j < n; j++ {
-					buf[j] = ' '
-				}
-				break
-			}
-			if ch == '/' && i+1 < n && buf[i+1] == '*' {
-				buf[i], buf[i+1] = ' ', ' '
-				inBlockComment = true
-				i += 2
-				continue
-			}
-			if isVue && ch == '<' && i+3 < n && buf[i+1] == '!' && buf[i+2] == '-' && buf[i+3] == '-' {
-				buf[i], buf[i+1], buf[i+2], buf[i+3] = ' ', ' ', ' ', ' '
-				inHTMLComment = true
-				i += 4
-				continue
-			}
-			if isGo && ch == '`' {
-				buf[i] = ' '
-				inRawBacktick = true
-				i++
-				continue
-			}
-			if ch == '"' {
-				buf[i] = ' '
-				i++
-				for i < n {
-					if buf[i] == '\\' && i+1 < n {
-						buf[i], buf[i+1] = ' ', ' '
-						i += 2
-						continue
-					}
-					c := buf[i]
-					buf[i] = ' '
-					i++
-					if c == '"' {
-						break
-					}
-				}
-				continue
-			}
-			if ch == '\'' {
-				if isRust {
-					// Distinguish Rust char literals ('a', '\n') from lifetimes ('a, 'static).
-					if i+2 < n && buf[i+1] != '\\' && buf[i+2] == '\'' {
-						buf[i], buf[i+1], buf[i+2] = ' ', ' ', ' '
-						i += 3
-						continue
-					}
-					if i+3 < n && buf[i+1] == '\\' && buf[i+3] == '\'' {
-						buf[i], buf[i+1], buf[i+2], buf[i+3] = ' ', ' ', ' ', ' '
-						i += 4
-						continue
-					}
-					i++
-					continue
-				}
-				buf[i] = ' '
-				i++
-				for i < n {
-					if buf[i] == '\\' && i+1 < n {
-						buf[i], buf[i+1] = ' ', ' '
-						i += 2
-						continue
-					}
-					c := buf[i]
-					buf[i] = ' '
-					i++
-					if c == '\'' {
-						break
-					}
-				}
-				continue
-			}
-			i++
-		}
-		out[idx] = buf
+		out[idx] = maskCLikeLine(raw, &state)
 	}
 	return out
+}
+
+func maskCLikeLine(raw []byte, state *cLikeMaskState) []byte {
+	buf := make([]byte, len(raw))
+	copy(buf, raw)
+	n := len(buf)
+
+	for i := 0; i < n; {
+		if next, handled := advanceCLikeActiveState(buf, i, n, state); handled {
+			if next < 0 {
+				break
+			}
+			i = next
+			continue
+		}
+		if next, handled := startCLikeDelimiter(buf, i, n, state); handled {
+			if next < 0 {
+				break
+			}
+			i = next
+			continue
+		}
+		i++
+	}
+	return buf
+}
+
+func advanceCLikeActiveState(buf []byte, i, n int, state *cLikeMaskState) (int, bool) {
+	if state.inBlockComment {
+		if i+1 < n && buf[i] == '*' && buf[i+1] == '/' {
+			buf[i], buf[i+1] = ' ', ' '
+			state.inBlockComment = false
+			return i + 2, true
+		}
+		buf[i] = ' '
+		return i + 1, true
+	}
+	if state.inHTMLComment {
+		if i+2 < n && buf[i] == '-' && buf[i+1] == '-' && buf[i+2] == '>' {
+			buf[i], buf[i+1], buf[i+2] = ' ', ' ', ' '
+			state.inHTMLComment = false
+			return i + 3, true
+		}
+		buf[i] = ' '
+		return i + 1, true
+	}
+	if state.inRawBacktick {
+		c := buf[i]
+		buf[i] = ' '
+		if c == '`' {
+			state.inRawBacktick = false
+		}
+		return i + 1, true
+	}
+	return 0, false
+}
+
+func startCLikeDelimiter(buf []byte, i, n int, state *cLikeMaskState) (int, bool) {
+	ch := buf[i]
+	if ch == '/' && i+1 < n && buf[i+1] == '/' {
+		for j := i; j < n; j++ {
+			buf[j] = ' '
+		}
+		return -1, true
+	}
+	if ch == '/' && i+1 < n && buf[i+1] == '*' {
+		buf[i], buf[i+1] = ' ', ' '
+		state.inBlockComment = true
+		return i + 2, true
+	}
+	if state.isVue && ch == '<' && i+3 < n && buf[i+1] == '!' && buf[i+2] == '-' && buf[i+3] == '-' {
+		buf[i], buf[i+1], buf[i+2], buf[i+3] = ' ', ' ', ' ', ' '
+		state.inHTMLComment = true
+		return i + 4, true
+	}
+	if state.isGo && ch == '`' {
+		buf[i] = ' '
+		state.inRawBacktick = true
+		return i + 1, true
+	}
+	if ch == '"' {
+		return maskEscapedQuotedSpan(buf, i, n, '"'), true
+	}
+	if ch == '\'' {
+		if state.isRust {
+			return maskRustCharOrLifetime(buf, i, n), true
+		}
+		return maskEscapedQuotedSpan(buf, i, n, '\''), true
+	}
+	return 0, false
+}
+
+func maskEscapedQuotedSpan(buf []byte, i, n int, quote byte) int {
+	buf[i] = ' '
+	i++
+	for i < n {
+		if buf[i] == '\\' && i+1 < n {
+			buf[i], buf[i+1] = ' ', ' '
+			i += 2
+			continue
+		}
+		c := buf[i]
+		buf[i] = ' '
+		i++
+		if c == quote {
+			break
+		}
+	}
+	return i
+}
+
+func maskRustCharOrLifetime(buf []byte, i, n int) int {
+	// Distinguish Rust char literals ('a', '\n') from lifetimes ('a, 'static).
+	if i+2 < n && buf[i+1] != '\\' && buf[i+2] == '\'' {
+		buf[i], buf[i+1], buf[i+2] = ' ', ' ', ' '
+		return i + 3
+	}
+	if i+3 < n && buf[i+1] == '\\' && buf[i+3] == '\'' {
+		buf[i], buf[i+1], buf[i+2], buf[i+3] = ' ', ' ', ' ', ' '
+		return i + 4
+	}
+	return i + 1
 }

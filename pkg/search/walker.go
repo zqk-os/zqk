@@ -208,30 +208,7 @@ func collectFilesWithMeta(root string, opts SearchOptions) ([]collectedFile, err
 	}
 
 	if !info.IsDir() {
-		if !info.Mode().IsRegular() {
-			return nil, nil
-		}
-		if !matchesIncludePattern(root, opts.IncludePatterns) {
-			return nil, nil
-		}
-		if matchesExcludePattern(root, opts.ExcludePatterns) {
-			return nil, nil
-		}
-		if !MatchExtension(root, opts.FileExtensions) {
-			return nil, nil
-		}
-		if IsBinaryFile(root) {
-			return nil, nil
-		}
-		return []collectedFile{
-			{
-				path: root,
-				meta: IndexedFileMeta{
-					ModTimeUnixNano: info.ModTime().UnixNano(),
-					Size:            info.Size(),
-				},
-			},
-		}, nil
+		return collectSingleFileWithMeta(root, info, opts), nil
 	}
 
 	var gitIgnore *gitIgnoreMatcher
@@ -241,95 +218,138 @@ func collectFilesWithMeta(root string, opts SearchOptions) ([]collectedFile, err
 
 	var files []collectedFile
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			logging.LogSwallowedError(err)
-			return nil // Skip unreadable paths without terminating walk
-		}
-
-		if d.IsDir() {
-			if path == root {
-				return nil
-			}
-			relDir, relErr := filepath.Rel(root, path)
-			if relErr != nil {
-				relDir = d.Name()
-			}
-			if shouldSkipDirForOptions(d.Name(), relDir, opts) {
-				return filepath.SkipDir
-			}
-			if gitIgnore.hasRules() && gitIgnore.IsIgnored(relDir, true) {
-				return filepath.SkipDir
-			}
-			if gitIgnore != nil {
-				gitIgnore.loadNestedGitIgnore(path, relDir)
-			}
-			return nil
-		}
-
-		if !d.Type().IsRegular() {
-			return nil
-		}
-
-		name := d.Name()
-		if !opts.IncludeHidden && strings.HasPrefix(name, ".") {
-			return nil
-		}
-
-		if gitIgnore.hasRules() || len(opts.ExcludePatterns) > 0 || len(opts.IncludePatterns) > 0 {
-			relPath, relErr := filepath.Rel(root, path)
-			if relErr != nil {
-				relPath = path
-			}
-			if gitIgnore.hasRules() && gitIgnore.IsIgnored(relPath, false) {
-				return nil
-			}
-			if len(opts.IncludePatterns) > 0 && !matchesIncludePattern(relPath, opts.IncludePatterns) {
-				return nil
-			}
-			if len(opts.ExcludePatterns) > 0 && matchesExcludePattern(relPath, opts.ExcludePatterns) {
-				return nil
-			}
-		}
-
-		// Skip internal index and cache dump files
-		if strings.HasSuffix(name, "_cache.json") || strings.HasSuffix(name, ".cache.json") || strings.HasSuffix(name, ".idx") {
-			return nil
-		}
-		// Skip known root/intermediate compiled binaries with no extension
-		if name == "zqk" || name == "zqk-mcp" || name == "zqk_local" || name == "split-pri-214-by-theme" || name == "seed_brand_assets_to_glossary" {
-			return nil
-		}
-
-		if !MatchExtension(path, opts.FileExtensions) {
-			return nil
-		}
-
-		entryInfo, statErr := d.Info()
-		if statErr != nil {
-			logging.LogSwallowedError(statErr)
-			return nil
-		}
-		// Skip oversized files (>2MB) to prevent memory exhaustion and I/O stalls
-		if entryInfo.Size() > maxCollectedFileBytes {
-			return nil
-		}
-		// Skip executable files with no extension (compiled Mach-O/ELF binaries)
-		if filepath.Ext(name) == "" && entryInfo.Mode()&execFilePermMask != 0 {
-			return nil
-		}
-
-		files = append(files, collectedFile{
-			path: path,
-			meta: IndexedFileMeta{
-				ModTimeUnixNano: entryInfo.ModTime().UnixNano(),
-				Size:            entryInfo.Size(),
-			},
-		})
-		return nil
+		return walkCollectFileEntry(root, path, d, err, opts, gitIgnore, &files)
 	})
-
 	if err != nil {
 		return nil, err
 	}
 	return files, nil
+}
+
+func collectSingleFileWithMeta(root string, info fs.FileInfo, opts SearchOptions) []collectedFile {
+	if !info.Mode().IsRegular() {
+		return nil
+	}
+	if !matchesIncludePattern(root, opts.IncludePatterns) {
+		return nil
+	}
+	if matchesExcludePattern(root, opts.ExcludePatterns) {
+		return nil
+	}
+	if !MatchExtension(root, opts.FileExtensions) {
+		return nil
+	}
+	if IsBinaryFile(root) {
+		return nil
+	}
+	return []collectedFile{
+		{
+			path: root,
+			meta: IndexedFileMeta{
+				ModTimeUnixNano: info.ModTime().UnixNano(),
+				Size:            info.Size(),
+			},
+		},
+	}
+}
+
+func walkCollectFileEntry(
+	root, path string,
+	d fs.DirEntry,
+	err error,
+	opts SearchOptions,
+	gitIgnore *gitIgnoreMatcher,
+	files *[]collectedFile,
+) error {
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil // Skip unreadable paths without terminating walk
+	}
+
+	if d.IsDir() {
+		if path == root {
+			return nil
+		}
+		relDir, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			relDir = d.Name()
+		}
+		if shouldSkipDirForOptions(d.Name(), relDir, opts) {
+			return filepath.SkipDir
+		}
+		if gitIgnore.hasRules() && gitIgnore.IsIgnored(relDir, true) {
+			return filepath.SkipDir
+		}
+		if gitIgnore != nil {
+			gitIgnore.loadNestedGitIgnore(path, relDir)
+		}
+		return nil
+	}
+
+	if !d.Type().IsRegular() {
+		return nil
+	}
+
+	name := d.Name()
+	if !opts.IncludeHidden && strings.HasPrefix(name, ".") {
+		return nil
+	}
+
+	if !matchesWalkerFileFilters(root, path, opts, gitIgnore) {
+		return nil
+	}
+	if isSkippedInternalSearchArtifact(name) || !MatchExtension(path, opts.FileExtensions) {
+		return nil
+	}
+
+	entryInfo, statErr := d.Info()
+	if statErr != nil {
+		logging.LogSwallowedError(statErr)
+		return nil
+	}
+	// Skip oversized files (>2MB) to prevent memory exhaustion and I/O stalls
+	if entryInfo.Size() > maxCollectedFileBytes {
+		return nil
+	}
+	// Skip executable files with no extension (compiled Mach-O/ELF binaries)
+	if filepath.Ext(name) == "" && entryInfo.Mode()&execFilePermMask != 0 {
+		return nil
+	}
+
+	*files = append(*files, collectedFile{
+		path: path,
+		meta: IndexedFileMeta{
+			ModTimeUnixNano: entryInfo.ModTime().UnixNano(),
+			Size:            entryInfo.Size(),
+		},
+	})
+	return nil
+}
+
+func matchesWalkerFileFilters(root, path string, opts SearchOptions, gitIgnore *gitIgnoreMatcher) bool {
+	if !gitIgnore.hasRules() && len(opts.ExcludePatterns) == 0 && len(opts.IncludePatterns) == 0 {
+		return true
+	}
+	relPath, relErr := filepath.Rel(root, path)
+	if relErr != nil {
+		relPath = path
+	}
+	if gitIgnore.hasRules() && gitIgnore.IsIgnored(relPath, false) {
+		return false
+	}
+	if len(opts.IncludePatterns) > 0 && !matchesIncludePattern(relPath, opts.IncludePatterns) {
+		return false
+	}
+	if len(opts.ExcludePatterns) > 0 && matchesExcludePattern(relPath, opts.ExcludePatterns) {
+		return false
+	}
+	return true
+}
+
+func isSkippedInternalSearchArtifact(name string) bool {
+	if strings.HasSuffix(name, "_cache.json") || strings.HasSuffix(name, ".cache.json") || strings.HasSuffix(name, ".idx") {
+		return true
+	}
+	// Skip known root/intermediate compiled binaries with no extension
+	return name == "zqk" || name == "zqk-mcp" || name == "zqk_local" || name == "split-pri-214-by-theme" || name == "seed_brand_assets_to_glossary"
 }
