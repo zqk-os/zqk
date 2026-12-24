@@ -51,28 +51,26 @@ func lookupAccountIDForIssuedToken(projectRoot, digestHex string) (string, bool)
 	return "", false
 }
 
-func resolveAccountFromAPIKeyInput(projectRoot, input string) (string, bool) {
-	switch {
-	case LooksLikeSessionToken(input):
-		return resolvePresentedSessionAccount(projectRoot)
-	case LooksLikeIssuedAPIKey(input):
-		digest := NormalizeCredentialHash(HashIdentity(input))
-		return lookupAccountIDForIssuedToken(projectRoot, digest)
-	case strings.HasPrefix(input, "ACC-"):
-		return LookupAccountIDInIndex(projectRoot, input)
-	default:
-		return "", false
-	}
-}
-
 // ResolveActiveAccountFromEnv resolves an explicit caller account identity from
 // environment variables (ZQK_API_KEY, ZQK_ACCOUNT_ID, or ZQK_AGENT_ID seat mapping)
 // so commands that bypass session middleware (whoami, pre-edit hooks)
 // report the exact same per-seat account identity (#2813).
 func ResolveActiveAccountFromEnv(projectRoot string) (string, bool) {
 	if input := strings.TrimSpace(zqkenv.APIKey().Get()); input != "" && projectRoot != "" {
-		if accID, ok := resolveAccountFromAPIKeyInput(projectRoot, input); ok {
-			return accID, true
+		switch {
+		case LooksLikeSessionToken(input):
+			if accID, ok := resolvePresentedSessionAccount(projectRoot); ok {
+				return accID, true
+			}
+		case LooksLikeIssuedAPIKey(input):
+			digest := NormalizeCredentialHash(HashIdentity(input))
+			if accID, ok := lookupAccountIDForIssuedToken(projectRoot, digest); ok {
+				return accID, true
+			}
+		case strings.HasPrefix(input, "ACC-"):
+			if accID, ok := LookupAccountIDInIndex(projectRoot, input); ok {
+				return accID, true
+			}
 		}
 	}
 
