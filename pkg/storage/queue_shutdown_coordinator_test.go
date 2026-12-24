@@ -15,6 +15,33 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
+const auditEventBufferPeriodicFlushFunc = "github.com/zqk-os/zqk/pkg/storage.(*AuditEventBuffer).periodicFlush"
+
+// storageTestGoleakOptions returns goleak options for external package storage_test
+// that tolerate the lazily initialized process-wide AuditEventBuffer periodicFlush singleton.
+func storageTestGoleakOptions(extra ...goleak.Option) []goleak.Option {
+	opts := make([]goleak.Option, 0, len(extra)+1)
+	opts = append(opts, goleak.IgnoreTopFunction(auditEventBufferPeriodicFlushFunc))
+	opts = append(opts, extra...)
+	return opts
+}
+
+func drainAllWithSystemTimeout(coordinator *storage.QueueShutdownCoordinator, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(pkgctx.NewSystemContext(), timeout)
+	defer cancel()
+	return coordinator.DrainAll(ctx)
+}
+
+func assertInitiateShutdownSucceeds(t *testing.T, coordinator *storage.QueueShutdownCoordinator) {
+	t.Helper()
+	if err := coordinator.InitiateShutdown(); err != nil {
+		t.Fatalf("InitiateShutdown failed: %v", err)
+	}
+	if !coordinator.IsShutdownInitiated() {
+		t.Error("Expected shutdown to be initiated")
+	}
+}
+
 func TestQueueShutdownCoordinator_InitiateShutdown(t *testing.T) {
 	coordinator := storage.NewQueueShutdownCoordinatorForTest(nil, true)
 
@@ -24,14 +51,7 @@ func TestQueueShutdownCoordinator_InitiateShutdown(t *testing.T) {
 	coordinator.RegisterQueue(queue1)
 	coordinator.RegisterQueue(queue2)
 
-	err := coordinator.InitiateShutdown()
-	if err != nil {
-		t.Fatalf("InitiateShutdown failed: %v", err)
-	}
-
-	if !coordinator.IsShutdownInitiated() {
-		t.Error("Expected shutdown to be initiated")
-	}
+	assertInitiateShutdownSucceeds(t, coordinator)
 
 	if queue1.InitiateCalled.Load() != 1 {
 		t.Error("Expected queue1.InitiateShutdown to be called once")
@@ -40,8 +60,7 @@ func TestQueueShutdownCoordinator_InitiateShutdown(t *testing.T) {
 		t.Error("Expected queue2.InitiateShutdown to be called once")
 	}
 
-	err = coordinator.InitiateShutdown()
-	if err != nil {
+	if err := coordinator.InitiateShutdown(); err != nil {
 		t.Fatalf("Second InitiateShutdown should be idempotent: %v", err)
 	}
 	if queue1.InitiateCalled.Load() != 1 {
@@ -50,8 +69,7 @@ func TestQueueShutdownCoordinator_InitiateShutdown(t *testing.T) {
 }
 
 func TestQueueShutdownCoordinator_DrainAll(t *testing.T) {
-	currentLeaks := goleak.IgnoreCurrent()
-	defer goleak.VerifyNone(t, currentLeaks)
+	defer goleak.VerifyNone(t, storageTestGoleakOptions(goleak.IgnoreCurrent())...)
 	coordinator := storage.NewQueueShutdownCoordinatorForTest(nil, true)
 
 	queue1 := storage.NewMockQueueShutdownHandler("queue1", false)
@@ -62,11 +80,7 @@ func TestQueueShutdownCoordinator_DrainAll(t *testing.T) {
 	coordinator.RegisterQueue(queue1)
 	coordinator.RegisterQueue(queue2)
 
-	ctx, cancel := context.WithTimeout(pkgctx.NewSystemContext(), 5*time.Second)
-	defer cancel()
-
-	err := coordinator.DrainAll(ctx)
-	if err != nil {
+	if err := drainAllWithSystemTimeout(coordinator, 5*time.Second); err != nil {
 		t.Fatalf("DrainAll failed: %v", err)
 	}
 
@@ -86,8 +100,7 @@ func TestQueueShutdownCoordinator_DrainAll(t *testing.T) {
 }
 
 func TestQueueShutdownCoordinator_DrainAll_Timeout(t *testing.T) {
-	currentLeaks := goleak.IgnoreCurrent()
-	defer goleak.VerifyNone(t, currentLeaks)
+	defer goleak.VerifyNone(t, storageTestGoleakOptions(goleak.IgnoreCurrent())...)
 	coordinator := storage.NewQueueShutdownCoordinatorForTest(&storage.ShutdownConfig{
 		Timeout:       50 * time.Millisecond,
 		ForceShutdown: true,
@@ -101,11 +114,7 @@ func TestQueueShutdownCoordinator_DrainAll_Timeout(t *testing.T) {
 
 	coordinator.RegisterQueue(slowQueue)
 
-	ctx, cancel := context.WithTimeout(pkgctx.NewSystemContext(), 500*time.Millisecond)
-	defer cancel()
-
-	err := coordinator.DrainAll(ctx)
-	if err != nil {
+	if err := drainAllWithSystemTimeout(coordinator, 500*time.Millisecond); err != nil {
 		t.Logf("DrainAll returned error (expected with timeout): %v", err)
 	}
 
@@ -117,8 +126,7 @@ func TestQueueShutdownCoordinator_DrainAll_Timeout(t *testing.T) {
 // TestQueueShutdownCoordinator_DrainAll_ContextCancelled verifies BLI-CEF-CON-002:
 // cancellation stops DrainAll immediately and does not leak goroutines.
 func TestQueueShutdownCoordinator_DrainAll_ContextCancelled(t *testing.T) {
-	currentLeaks := goleak.IgnoreCurrent()
-	defer goleak.VerifyNone(t, currentLeaks)
+	defer goleak.VerifyNone(t, storageTestGoleakOptions(goleak.IgnoreCurrent())...)
 	coordinator := storage.NewQueueShutdownCoordinatorForTest(nil, true)
 
 	queue := storage.NewMockQueueShutdownHandler("cancelled_queue", false)
@@ -128,8 +136,7 @@ func TestQueueShutdownCoordinator_DrainAll_ContextCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(pkgctx.NewSystemContext())
 	cancel() // Cancel before DrainAll starts
 
-	err := coordinator.DrainAll(ctx)
-	if err == nil {
+	if err := coordinator.DrainAll(ctx); err == nil {
 		t.Error("expected error when context is pre-cancelled")
 	}
 }
@@ -148,11 +155,7 @@ func TestQueueShutdownCoordinator_DrainAll_CriticalQueues(t *testing.T) {
 
 	coordinator.RegisterQueue(criticalQueue)
 
-	ctx, cancel := context.WithTimeout(pkgctx.NewSystemContext(), 200*time.Millisecond)
-	defer cancel()
-
-	err := coordinator.DrainAll(ctx)
-	if err != nil {
+	if err := drainAllWithSystemTimeout(coordinator, 200*time.Millisecond); err != nil {
 		t.Logf("DrainAll returned error (may be expected): %v", err)
 	}
 
@@ -181,11 +184,7 @@ drainLoopDone:
 func TestQueueShutdownCoordinator_EmptyQueues(t *testing.T) {
 	coordinator := storage.NewQueueShutdownCoordinatorForTest(nil, true)
 
-	ctx, cancel := context.WithTimeout(pkgctx.NewSystemContext(), 5*time.Second)
-	defer cancel()
-
-	err := coordinator.DrainAll(ctx)
-	if err != nil {
+	if err := drainAllWithSystemTimeout(coordinator, 5*time.Second); err != nil {
 		t.Fatalf("DrainAll with no queues should succeed: %v", err)
 	}
 }
@@ -218,8 +217,7 @@ func TestQueueShutdownCoordinator_InitiateShutdown_Error(t *testing.T) {
 
 	coordinator.RegisterQueue(errorQueue)
 
-	err := coordinator.InitiateShutdown()
-	if err != nil {
+	if err := coordinator.InitiateShutdown(); err != nil {
 		t.Fatalf("InitiateShutdown should not fail on queue error: %v", err)
 	}
 
@@ -237,11 +235,7 @@ func TestQueueShutdownCoordinator_DrainAll_Error(t *testing.T) {
 
 	coordinator.RegisterQueue(errorQueue)
 
-	ctx, cancel := context.WithTimeout(pkgctx.NewSystemContext(), 5*time.Second)
-	defer cancel()
-
-	err := coordinator.DrainAll(ctx)
-	if err != nil {
+	if err := drainAllWithSystemTimeout(coordinator, 5*time.Second); err != nil {
 		t.Logf("DrainAll returned error (may be expected): %v", err)
 	}
 
@@ -278,14 +272,7 @@ func TestQueueShutdownCoordinator_IsShutdownInitiated(t *testing.T) {
 		t.Error("Expected shutdown not to be initiated initially")
 	}
 
-	err := coordinator.InitiateShutdown()
-	if err != nil {
-		t.Fatalf("InitiateShutdown failed: %v", err)
-	}
-
-	if !coordinator.IsShutdownInitiated() {
-		t.Error("Expected shutdown to be initiated")
-	}
+	assertInitiateShutdownSucceeds(t, coordinator)
 }
 
 func TestQueueShutdownCoordinator_EmptyDrain(t *testing.T) {
