@@ -37,7 +37,9 @@ func TestExtraRunWrappersAndCommitCtx(t *testing.T) {
 	if err := RunErase(ctx, nil, &Mutation{Kind: "audit_event", ID: "AUD-1", Intent: IntentEraseLogical, Reason: "extra", CommitFn: okCommit}); err != nil {
 		t.Fatal(err)
 	}
-	_ = ListCriticalKinds()
+	if kinds := ListCriticalKinds(); len(kinds) == 0 {
+		t.Fatal("expected non-empty critical kinds")
+	}
 	if IsCommit(nilContext) {
 		t.Fatal("nil ctx")
 	}
@@ -108,5 +110,7 @@ func TestExtraRunWrappersAndCommitCtx(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected unlink error")
 	}
-	_ = RunCreate(ctx, nil, &Mutation{Kind: "audit_event", Intent: ""})
+	if err := RunCreate(ctx, nil, &Mutation{Kind: "audit_event", Intent: ""}); err == nil {
+		t.Fatal("expected CommitFn required error")
+	}
 }
