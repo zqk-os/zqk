@@ -8,6 +8,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 )
 
+type rankedProgressStatus struct {
+	value         string
+	percent       float64
+	index         int
+	explicit      bool
+	recoveryReady bool
+}
+
 // NextProgressLifecycleStatus returns the next valid lifecycle transition that
 // advances the primary progress path. It never chooses parking, archive,
 // failure, or system-managed statuses; callers must use explicit lifecycle
@@ -30,16 +38,8 @@ func NextProgressLifecycleStatus(kind, currentStatus string) (string, error) {
 		canonicalCurrent = currentStatus
 	}
 
-	currentIdx := -1
-	var currentMeta Status
-	for i, status := range lifecycle.Statuses {
-		if status.Value == canonicalCurrent {
-			currentIdx = i
-			currentMeta = status
-			break
-		}
-	}
-	if currentIdx < 0 {
+	currentMeta, found := findLifecycleStatusMeta(lifecycle.Statuses, canonicalCurrent)
+	if !found {
 		return "", errfmt.Errorf(
 			"cannot derive auto-status: current status %q not in lifecycle for kind %q",
 			canonicalCurrent,
@@ -49,14 +49,36 @@ func NextProgressLifecycleStatus(kind, currentStatus string) (string, error) {
 
 	currentPercent := LifecycleProgressPercent(canonicalCurrent, lifecycle.PercentComplete)
 	allowRecovery := currentMeta.System || currentMeta.Role == LifecycleRoleHalted
-	type rankedStatus struct {
-		value         string
-		percent       float64
-		index         int
-		explicit      bool
-		recoveryReady bool
+	candidates := collectProgressCandidates(loader, lifecycle, kind, canonicalCurrent, currentPercent, allowRecovery)
+	candidates = filterAndRankProgressCandidates(candidates, allowRecovery)
+	if len(candidates) > 0 {
+		return candidates[0].value, nil
 	}
-	candidates := make([]rankedStatus, 0, len(lifecycle.Statuses))
+
+	return "", errfmt.Errorf(
+		"no progress transition from %q for kind %q; --auto-status never selects archive, parking, failure, or system statuses; use object park or demote for non-progress transitions",
+		canonicalCurrent,
+		kind,
+	)
+}
+
+func findLifecycleStatusMeta(statuses []Status, target string) (Status, bool) {
+	for _, status := range statuses {
+		if status.Value == target {
+			return status, true
+		}
+	}
+	return Status{}, false
+}
+
+func collectProgressCandidates(
+	loader *LifecycleLoader,
+	lifecycle *Lifecycle,
+	kind, canonicalCurrent string,
+	currentPercent float64,
+	allowRecovery bool,
+) []rankedProgressStatus {
+	candidates := make([]rankedProgressStatus, 0, len(lifecycle.Statuses))
 	for i, candidate := range lifecycle.Statuses {
 		if candidate.Value == canonicalCurrent || IsNonProgressLifecycleStatus(candidate.Value, candidate) {
 			continue
@@ -69,7 +91,7 @@ func NextProgressLifecycleStatus(kind, currentStatus string) (string, error) {
 		if !allowRecovery && percent <= currentPercent {
 			continue
 		}
-		candidates = append(candidates, rankedStatus{
+		candidates = append(candidates, rankedProgressStatus{
 			value:         candidate.Value,
 			percent:       percent,
 			index:         i,
@@ -77,6 +99,10 @@ func NextProgressLifecycleStatus(kind, currentStatus string) (string, error) {
 			recoveryReady: candidate.Role == LifecycleRoleShovelReady || candidate.Role == LifecycleRoleExecutionLocked,
 		})
 	}
+	return candidates
+}
+
+func filterAndRankProgressCandidates(candidates []rankedProgressStatus, allowRecovery bool) []rankedProgressStatus {
 	if allowRecovery {
 		hasReadyCandidate := false
 		for _, candidate := range candidates {
@@ -104,15 +130,7 @@ func NextProgressLifecycleStatus(kind, currentStatus string) (string, error) {
 		}
 		return candidates[i].percent < candidates[j].percent
 	})
-	if len(candidates) > 0 {
-		return candidates[0].value, nil
-	}
-
-	return "", errfmt.Errorf(
-		"no progress transition from %q for kind %q; --auto-status never selects archive, parking, failure, or system statuses; use object park or demote for non-progress transitions",
-		canonicalCurrent,
-		kind,
-	)
+	return candidates
 }
 
 func hasExplicitLifecycleTransition(lifecycle *Lifecycle, from, to string) bool {

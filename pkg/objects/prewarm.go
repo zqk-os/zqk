@@ -6,6 +6,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
 
@@ -27,7 +28,9 @@ func InitializeKindMapperForProjectRoot(projectRoot string) {
 	specsDir := filepath.Join(projectRoot, paths.ProcessInternalObjectSpecsDir)
 	if mapper := GetGlobalKindMapper(); mapper != nil {
 		mapper.SetDirectories(processDir, specsDir)
-		_ = mapper.Initialize() //nolint:errcheck // best-effort synchronous kind-mapper warmup
+		if err := mapper.Initialize(); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	}
 }
 
@@ -52,11 +55,15 @@ func PrewarmGlobalsForProjectRoot(projectRoot string) {
 		loader := GetGlobalSpecLoader()
 		if mapper := GetGlobalKindMapper(); mapper != nil {
 			for _, kind := range mapper.GetAllKinds() {
-				_, _ = loader.LoadSpecWithInheritance(kind + ".yaml")
+				if _, err := loader.LoadSpecWithInheritance(kind + ".yaml"); err != nil {
+					logging.LogSwallowedError(err)
+				}
 			}
 		}
 		if fr := GetGlobalFieldRegistry(); fr != nil {
-			_ = fr.LoadFields()
+			if err := fr.LoadFields(); err != nil {
+				logging.LogSwallowedError(err)
+			}
 		}
 	})
 }
