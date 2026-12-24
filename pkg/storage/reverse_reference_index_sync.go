@@ -9,6 +9,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // Reverse-ref disk sync: CUD used to update memory only, so the next CLI process
@@ -204,6 +205,50 @@ func ensureReverseReferenceIndexLoadedForIndex(index *ReverseReferenceIndex, pro
 			String("op", "load_cache_missing").
 			Log()
 		return
+	}
+}
+
+func reloadReverseReferenceIndexIfDiskChanged(index *ReverseReferenceIndex, projectRoot string) {
+	if index == nil || projectRoot == emptyValue {
+		return
+	}
+	if !index.IsReady() {
+		ensureReverseReferenceIndexLoadedForIndex(index, projectRoot)
+		return
+	}
+	if !index.cacheFingerprintValid.Load() {
+		return
+	}
+	cachePath := index.getCacheFilePath(projectRoot)
+	if cachePath == emptyValue {
+		return
+	}
+	info, err := fileutil.Stat(cachePath)
+	if err != nil {
+		// Fail closed: missing or unreadable cache on disk must not wipe in-memory state.
+		return
+	}
+	if index.matchesCacheFingerprint(info.ModTime().UnixNano(), info.Size()) {
+		return
+	}
+
+	index.reloadMu.Lock()
+	defer index.reloadMu.Unlock()
+
+	info, err = fileutil.Stat(cachePath)
+	if err != nil || !index.cacheFingerprintValid.Load() {
+		return
+	}
+	if index.matchesCacheFingerprint(info.ModTime().UnixNano(), info.Size()) {
+		return
+	}
+
+	if _, reloadErr := index.reloadCacheFromDisk(projectRoot); reloadErr != nil {
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		StorageLog(logger).Warn(LogEventStorageReverseRefIndexLoadedDebug).
+			WithError(reloadErr).
+			String("op", "reload_cache_on_disk_change").
+			Log()
 	}
 }
 

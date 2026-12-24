@@ -165,7 +165,7 @@ func loadReverseReferenceIndicesBeforeMutation(indices []*ReverseReferenceIndex,
 			continue
 		}
 		if loadRoot != emptyValue {
-			ensureReverseReferenceIndexLoadedForIndex(index, loadRoot)
+			reloadReverseReferenceIndexIfDiskChanged(index, loadRoot)
 		} else {
 			index.loadDeferredReverseReferenceIndex()
 		}

@@ -46,6 +46,12 @@ type ReverseReferenceIndex struct {
 	deferredLoad   atomic.Bool
 	deferredRoot   atomic.Value // string
 	deferredLoadMu sync.Mutex
+
+	projectRootAtomic     atomic.Value // string
+	cacheModTimeUnixNano  atomic.Int64
+	cacheFileSize         atomic.Int64
+	cacheFingerprintValid atomic.Bool
+	reloadMu              sync.Mutex
 }
 
 // Global cache instance and project-scoped registry
@@ -115,13 +121,15 @@ func NewReverseReferenceIndexForProject(projectRoot string) *ReverseReferenceInd
 	if projectRoot == "" {
 		normalized = ""
 	}
-	return &ReverseReferenceIndex{
+	idx := &ReverseReferenceIndex{
 		index:        make(map[string][]string),
 		forwardIndex: make(map[string][]string),
 		metadata:     nil,
 		cacheDir:     "",
 		projectRoot:  normalized,
 	}
+	idx.projectRootAtomic.Store(normalized)
+	return idx
 }
 
 // ProjectRoot returns the project root directory associated with this index instance.
@@ -141,7 +149,47 @@ func (r *ReverseReferenceIndex) setProjectRoot(projectRoot string) {
 	}
 	r.mu.Lock()
 	r.projectRoot = normalized
+	r.projectRootAtomic.Store(normalized)
 	r.mu.Unlock()
+}
+
+func (r *ReverseReferenceIndex) projectRootFast() string {
+	if r == nil {
+		return emptyValue
+	}
+	if v := r.projectRootAtomic.Load(); v != nil {
+		if root, ok := v.(string); ok {
+			return root
+		}
+	}
+	return emptyValue
+}
+
+func (r *ReverseReferenceIndex) setCacheFingerprint(modTimeUnixNano, size int64) {
+	r.cacheModTimeUnixNano.Store(modTimeUnixNano)
+	r.cacheFileSize.Store(size)
+	r.cacheFingerprintValid.Store(true)
+}
+
+func (r *ReverseReferenceIndex) clearCacheFingerprint() {
+	r.cacheFingerprintValid.Store(false)
+	r.cacheModTimeUnixNano.Store(0)
+	r.cacheFileSize.Store(0)
+}
+
+func (r *ReverseReferenceIndex) matchesCacheFingerprint(modTimeUnixNano, size int64) bool {
+	return r.cacheFingerprintValid.Load() &&
+		r.cacheModTimeUnixNano.Load() == modTimeUnixNano &&
+		r.cacheFileSize.Load() == size
+}
+
+func (r *ReverseReferenceIndex) refreshIfDiskCacheChanged() {
+	if r == nil || !r.isReady.Load() {
+		return
+	}
+	if root := r.projectRootFast(); root != emptyValue {
+		reloadReverseReferenceIndexIfDiskChanged(r, root)
+	}
 }
 
 // IsReady returns true if the index has been successfully loaded from cache or built from scan.
@@ -225,6 +273,7 @@ func (r *ReverseReferenceIndex) withWriteLock(lockName string, op func() error) 
 // ReferencedIDCount returns the total count of referenced IDs tracked in the index.
 func (r *ReverseReferenceIndex) ReferencedIDCount() int {
 	r.loadDeferredReverseReferenceIndex()
+	r.refreshIfDiskCacheChanged()
 	var count int
 	if err := r.withReadLock(locknames.LockNameReverseReferenceIndexReferencedIDCount, func() error {
 		if r.index != nil {
@@ -244,6 +293,7 @@ func (r *ReverseReferenceIndex) GetDependentsWithContext(ctx stdcontext.Context,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	r.refreshIfDiskCacheChanged()
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	var dependents []string
 	err := concurrency.WithRLockTimeout(
@@ -486,6 +536,7 @@ func (r *ReverseReferenceIndex) Clear() {
 		r.index = make(map[string][]string)
 		r.forwardIndex = make(map[string][]string)
 		r.metadata = nil
+		r.clearCacheFingerprint()
 		r.isReady.Store(false)
 		return nil
 	}); err != nil {
@@ -503,6 +554,7 @@ func (r *ReverseReferenceIndex) BuildFromScan(projectRoot, processDir string, ki
 		r.mu.Lock()
 		if r.projectRoot == emptyValue {
 			r.projectRoot = filepath.Clean(projectRoot)
+			r.projectRootAtomic.Store(r.projectRoot)
 		}
 		r.mu.Unlock()
 	}
@@ -602,6 +654,7 @@ func (r *ReverseReferenceIndex) GetReferencedObjectIDs(objectID string) []string
 	if objectID == emptyValue {
 		return nil
 	}
+	r.refreshIfDiskCacheChanged()
 	var refs []string
 	if err := r.withReadLock(locknames.LockNameReverseReferenceIndexGetReferencedIDs, func() error {
 		if r.forwardIndex == nil {
