@@ -3,6 +3,7 @@ package testrunner
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -23,6 +24,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/validation/qa"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -342,6 +344,9 @@ func markCriterionComplete(
 	}
 	currentCritStatus, _ := critObj[objects.FieldKeyStatus].(string)
 	if currentCritStatus == objects.ObjectStatusComplete || currentCritStatus == objects.ObjectStatusArchived {
+		if currentCritStatus == objects.ObjectStatusComplete {
+			resolveCriterionDisparityInterrupt(projectRoot, testCaseID, critID)
+		}
 		return nil
 	}
 	updates := map[string]any{
@@ -350,6 +355,7 @@ func markCriterionComplete(
 	if updateErr := sp.Update(trustedCtx, secCtx, critID, updates); updateErr != nil {
 		return updateErr
 	}
+	resolveCriterionDisparityInterrupt(projectRoot, testCaseID, critID)
 	if wal, walErr := lifecycle.GetOrCreateLifecycleWAL(projectRoot); walErr == nil && wal != nil {
 		if appErr := lifecycle.AppendCriterionSatisfied(wal, critID, map[string]string{
 			"test_case_id": testCaseID,
@@ -361,6 +367,16 @@ func markCriterionComplete(
 		}
 	}
 	return nil
+}
+
+func resolveCriterionDisparityInterrupt(projectRoot, testCaseID, critID string) {
+	if strings.TrimSpace(projectRoot) == "" || strings.TrimSpace(critID) == "" {
+		return
+	}
+	reason := fmt.Sprintf("test_runner_verified:%s", strings.TrimSpace(testCaseID))
+	if err := qa.ResolveDisparityInterrupt(projectRoot, critID, reason); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func emitCriterionCompletionShockwaves(
@@ -450,6 +466,80 @@ func captureTestRunRollbackSnapshot(
 	}
 }
 
+func subprocessBaseEnv() []string {
+	return []string{
+		"ZQK_JOB_ID=kernel-testrunner",
+		"ZQK_ALLOW_FOREGROUND_GO_TEST=1",
+		"ZQK_TEST_ALLOW_FOREGROUND_GO_TEST=1",
+		zqkenv.AllowForegroundGoTest().Name() + "=1",
+		zqkenv.InTest().Name() + "=1",
+	}
+}
+
+func startSubprocessWithFallback(
+	ctx context.Context,
+	inv CriterionInvocation,
+	shell, tmpDir string,
+	stdoutBuf, stderrBuf *bytes.Buffer,
+) (*exec.Cmd, error) {
+	buildCmd := func(useShellFallback bool) *exec.Cmd {
+		var c *exec.Cmd
+		switch {
+		case !useShellFallback && inv.DirectExecution && len(inv.Args) > 0:
+			c = execwrap.CommandContext(ctx, inv.Args[0], inv.Args[1:]...)
+		case useShellFallback:
+			c = execwrap.CommandContext(ctx, shell, "-c", formatCommand(inv.Args))
+		default:
+			c = execwrap.CommandContext(ctx, shell, "-c", inv.Command)
+		}
+		if inv.Dir != "" {
+			c.Dir = inv.Dir
+		}
+		setupIsolatedCommandEnv(c, tmpDir, subprocessBaseEnv(), inv.Env)
+		c.Stdout, c.Stderr = stdoutBuf, stderrBuf
+		return c
+	}
+
+	cmd := buildCmd(false)
+	err := cmd.Start()
+	if err != nil && inv.DirectExecution && len(inv.Args) > 0 && isExecFormatError(err) {
+		// Executable text without a shebang was previously run by the shell.
+		// Quote every argument so the fallback cannot interpret shell syntax.
+		cmd = buildCmd(true)
+		err = cmd.Start()
+	}
+	return cmd, err
+}
+
+func startSubprocessWatchdogs(ctx context.Context, pgid int, done <-chan struct{}) func() {
+	goroutinelabels.NewGoroutine("testrunner.signal_teardown", "teardown process group on context cancellation").StartSimple(func() {
+		select {
+		case <-ctx.Done():
+			if err := killProcessGroup(pgid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+				logging.LogSwallowedError(err)
+			}
+			time.Sleep(50 * time.Millisecond)
+			if err := killProcessGroup(pgid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+				logging.LogSwallowedError(err)
+			}
+		case <-done:
+		}
+	})
+
+	activityTicker := time.NewTicker(time.Second)
+	goroutinelabels.NewGoroutine("testrunner.activity_ticker", "keep process watchdog alive during test execution").StartSimple(func() {
+		for {
+			select {
+			case <-activityTicker.C:
+				process.TouchMeaningfulActivity()
+			case <-done:
+				return
+			}
+		}
+	})
+	return activityTicker.Stop
+}
+
 // ExecuteSubprocess executes a test invocation in an isolated subprocess with PGID and TMPDIR sandboxing.
 func ExecuteSubprocess(ctx context.Context, inv CriterionInvocation) CriterionRunResult {
 	start := time.Now()
@@ -471,87 +561,25 @@ func ExecuteSubprocess(ctx context.Context, inv CriterionInvocation) CriterionRu
 		shell = "sh"
 	}
 
-	var cmd *exec.Cmd
-	if inv.DirectExecution && len(inv.Args) > 0 {
-		cmd = execwrap.CommandContext(ctx, inv.Args[0], inv.Args[1:]...)
-	} else {
-		cmd = execwrap.CommandContext(ctx, shell, "-c", inv.Command)
-	}
-	if inv.Dir != "" {
-		cmd.Dir = inv.Dir
-	}
-
 	// Provision ephemeral TMPDIR and configure PGID isolation and sandbox environment
 	tmpDir, cleanup := createEphemeralTmpDir("zqk-testcase-")
 	defer cleanup()
 
-	setupIsolatedCommandEnv(cmd, tmpDir, []string{
-		"ZQK_JOB_ID=kernel-testrunner",
-		"ZQK_ALLOW_FOREGROUND_GO_TEST=1",
-		"ZQK_TEST_ALLOW_FOREGROUND_GO_TEST=1",
-		zqkenv.AllowForegroundGoTest().Name() + "=1",
-		zqkenv.InTest().Name() + "=1",
-	}, inv.Env)
-
 	var stdoutBuf, stderrBuf bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdoutBuf, &stderrBuf
-
-	if err := cmd.Start(); err != nil {
-		if inv.DirectExecution && len(inv.Args) > 0 && isExecFormatError(err) {
-			// Executable text without a shebang was previously run by the shell.
-			// Quote every argument so the fallback cannot interpret shell syntax.
-			cmd = execwrap.CommandContext(ctx, shell, "-c", formatCommand(inv.Args))
-			if inv.Dir != "" {
-				cmd.Dir = inv.Dir
-			}
-			setupIsolatedCommandEnv(cmd, tmpDir, []string{
-				"ZQK_JOB_ID=kernel-testrunner",
-				"ZQK_ALLOW_FOREGROUND_GO_TEST=1",
-				"ZQK_TEST_ALLOW_FOREGROUND_GO_TEST=1",
-				zqkenv.AllowForegroundGoTest().Name() + "=1",
-				zqkenv.InTest().Name() + "=1",
-			}, inv.Env)
-			cmd.Stdout, cmd.Stderr = &stdoutBuf, &stderrBuf
-			err = cmd.Start()
-		}
-		if err != nil {
-			res.Duration = time.Since(start)
-			res.ExitCode = 1
-			res.Error = fmt.Sprintf("path_or_id command %q failed to start: %v", inv.Command, err)
-			res.Passed = false
-			return res
-		}
+	cmd, err := startSubprocessWithFallback(ctx, inv, shell, tmpDir, &stdoutBuf, &stderrBuf)
+	if err != nil {
+		res.Duration = time.Since(start)
+		res.ExitCode = 1
+		res.Error = fmt.Sprintf("path_or_id command %q failed to start: %v", inv.Command, err)
+		res.Passed = false
+		return res
 	}
 
 	// BLI-TESTCASE-SANDBOX-PGID-001: Recursive Signal Teardown (SIGTERM -> SIGKILL) on context cancellation
-	pid := cmd.Process.Pid
-	pgid := -pid
-
 	done := make(chan struct{})
 	defer close(done)
-
-	goroutinelabels.NewGoroutine("testrunner.signal_teardown", "teardown process group on context cancellation").StartSimple(func() {
-		select {
-		case <-ctx.Done():
-			_ = killProcessGroup(pgid, syscall.SIGTERM)
-			time.Sleep(50 * time.Millisecond)
-			_ = killProcessGroup(pgid, syscall.SIGKILL)
-		case <-done:
-		}
-	})
-
-	activityTicker := time.NewTicker(time.Second)
-	defer activityTicker.Stop()
-	goroutinelabels.NewGoroutine("testrunner.activity_ticker", "keep process watchdog alive during test execution").StartSimple(func() {
-		for {
-			select {
-			case <-activityTicker.C:
-				process.TouchMeaningfulActivity()
-			case <-done:
-				return
-			}
-		}
-	})
+	stopWatchdogs := startSubprocessWatchdogs(ctx, -cmd.Process.Pid, done)
+	defer stopWatchdogs()
 
 	waitErr := cmd.Wait()
 	res.Duration = time.Since(start)
@@ -899,7 +927,9 @@ func createEphemeralTmpDir(prefix string) (string, func()) {
 		return "", func() {}
 	}
 	return tmpDir, func() {
-		_ = fileutil.RemoveAll(tmpDir)
+		if rmErr := fileutil.RemoveAll(tmpDir); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+			logging.LogSwallowedError(rmErr)
+		}
 	}
 }
 

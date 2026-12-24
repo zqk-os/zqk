@@ -3,6 +3,7 @@ package policyinterrupt
 import (
 	"bufio"
 	"encoding/json"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -400,6 +401,54 @@ func LoadLatestCriticalUnacked(projectRoot string, acks map[string]AckState) (*I
 		return nil, err
 	}
 	return latest, nil
+}
+
+// HasPendingCriticalInterrupt reports whether an unacknowledged, non-expired
+// critical interrupt exists for (profile, dedupeKey) without creating WAL files
+// when none exist on disk.
+func HasPendingCriticalInterrupt(projectRoot, profile, dedupeKey string) (bool, error) {
+	root := strings.TrimSpace(projectRoot)
+	key := strings.TrimSpace(dedupeKey)
+	if root == emptyValue || key == emptyValue {
+		return false, nil
+	}
+	walDir := filepath.Join(root, paths.ProjectDataDir, paths.WalDir)
+	interruptWALPath := filepath.Join(walDir, policyInterruptWALFileName)
+	if _, err := fileutil.Stat(interruptWALPath); err != nil {
+		if fileutil.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+
+	now := time.Now().UTC()
+	targetProfile := defaultProfile(strings.TrimSpace(profile))
+	acks := make(map[string]AckState)
+	ackWALPath := filepath.Join(walDir, policyInterruptAckWALFileName)
+	if _, err := fileutil.Stat(ackWALPath); err == nil {
+		if err := replayAckFn(ackWALPath, 0, parseAck, func(rec *AckRecord) error {
+			applyAckRecord(acks, rec, now)
+			return nil
+		}); err != nil {
+			return false, err
+		}
+	} else if !fileutil.IsNotExist(err) {
+		return false, err
+	}
+
+	pending := false
+	if err := ReplayFrom[InterruptRecord](interruptWALPath, 0, parseInterrupt, func(rec *InterruptRecord) error {
+		if !isCriticalUnackedEligible(rec, acks, now) {
+			return nil
+		}
+		if rec.Profile == targetProfile && rec.DedupeKey == key {
+			pending = true
+		}
+		return nil
+	}); err != nil {
+		return false, err
+	}
+	return pending, nil
 }
 
 // LoadCriticalUnacked returns critical, ack-required interrupts that are not yet acknowledged.
