@@ -9,6 +9,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -105,16 +106,7 @@ func LoadMatrixRegistry(projectRoot, registryRel string) (*MatrixRegistry, error
 	data, err := fileutil.ReadFile(p)
 	if err != nil {
 		if fileutil.IsNotExist(err) && isDefault {
-			defaultReg := MatrixRegistry{
-				SchemaVersion: "2.0.0",
-				DefaultName:   "",
-				Matrices:      make(map[string]MatrixRegistryEntry),
-			}
-			raw, _ := yaml.Marshal(defaultReg)
-			if dirErr := fileutil.EnsureDir(filepath.Dir(p)); dirErr == nil {
-				_ = fileutil.WriteFileAtomic(p, raw, paths.FilePerm600)
-			}
-			return &defaultReg, nil
+			return initDefaultMatrixRegistry(p), nil
 		}
 		return nil, errfmt.Newf("matrix registry").Wrap(err)
 	}
@@ -126,6 +118,27 @@ func LoadMatrixRegistry(projectRoot, registryRel string) (*MatrixRegistry, error
 		r.Matrices = make(map[string]MatrixRegistryEntry)
 	}
 	return &r, nil
+}
+
+func initDefaultMatrixRegistry(p string) *MatrixRegistry {
+	defaultReg := MatrixRegistry{
+		SchemaVersion: "2.0.0",
+		DefaultName:   "",
+		Matrices:      make(map[string]MatrixRegistryEntry),
+	}
+	raw, marshalErr := yaml.Marshal(defaultReg)
+	if marshalErr != nil {
+		logging.LogSwallowedError(marshalErr)
+		return &defaultReg
+	}
+	if dirErr := fileutil.EnsureDir(filepath.Dir(p)); dirErr != nil {
+		logging.LogSwallowedError(dirErr)
+		return &defaultReg
+	}
+	if writeErr := fileutil.WriteFileAtomic(p, raw, paths.FilePerm600); writeErr != nil {
+		logging.LogSwallowedError(writeErr)
+	}
+	return &defaultReg
 }
 
 // Resolve returns the named entry with csv/profile paths joined to projectRoot when relative.

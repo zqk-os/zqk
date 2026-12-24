@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
-
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -38,7 +38,9 @@ func LoadCache(path string) *DiscoveryCache {
 
 	data, err := fileutil.ReadFile(filepath.Clean(path)) // #nosec G304
 	if err == nil {
-		_ = json.Unmarshal(data, &c.entries)
+		if unmarshalErr := json.Unmarshal(data, &c.entries); unmarshalErr != nil {
+			logging.LogSwallowedError(unmarshalErr)
+		}
 	}
 	return c
 }

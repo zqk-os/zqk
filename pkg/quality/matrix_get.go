@@ -92,26 +92,17 @@ func FormatMatrixGetResultCSV(res *MatrixGetResult) ([]byte, error) {
 	return out, nil
 }
 
-// QueryMatrixCSV loads the CSV and returns rows matching filters.
-// filters: AND of exact column=value (after trim). Empty map applies no column filters.
-// globPattern: if non-empty, applies filepath.Match to file_path column when present.
-// goOnly: if true and file_path column exists, keep only rows ending in .go.
-// cvsID: if non-empty, sessionRefCol must be set and rows must match that column exactly.
-// limit: if > 0, stop after this many matching rows.
-// columns: if non-empty (after trim), output only those CSV columns in that order; filters still apply to full row data.
-func QueryMatrixCSV(csvPath, profilePath, matrixName string, filters map[string]string, globPattern string, goOnly bool, cvsID string, sessionRefCol string, limit int, columns []string) (*MatrixGetResult, error) {
-	cr, err := openMatrixCSV(csvPath)
-	if err != nil {
-		return nil, err
-	}
-	defer cr.Close()
+type matrixQueryFilter struct {
+	filePathIdx int
+	globPat     string
+	goOnly      bool
+	cvs         string
+	refCol      string
+	refIdx      int
+	filters     map[string]string
+}
 
-	var (
-		r      = cr.reader
-		header = cr.header
-		colIdx = cr.colIdx
-	)
-
+func newMatrixQueryFilter(colIdx map[string]int, filters map[string]string, globPattern string, goOnly bool, cvsID string, sessionRefCol string) (*matrixQueryFilter, error) {
 	filePathIdx := -1
 	if i, ok := colIdx[objects.FieldKeyFilePath]; ok {
 		filePathIdx = i
@@ -137,69 +128,92 @@ func QueryMatrixCSV(csvPath, profilePath, matrixName string, filters map[string]
 			return nil, errfmt.Errorf("csv has no column %q for --cvs-id", refCol)
 		}
 	}
+	return &matrixQueryFilter{
+		filePathIdx: filePathIdx,
+		globPat:     globPat,
+		goOnly:      goOnly,
+		cvs:         cvs,
+		refCol:      refCol,
+		refIdx:      refIdx,
+		filters:     filters,
+	}, nil
+}
+
+func (f *matrixQueryFilter) matches(rec []string, row map[string]string) bool {
+	if f.goOnly && f.filePathIdx >= 0 {
+		fp := row[objects.FieldKeyFilePath]
+		if !strings.HasSuffix(strings.ToLower(fp), ".go") {
+			return false
+		}
+	}
+	if f.globPat != "" && f.filePathIdx >= 0 {
+		fp := filepath.ToSlash(row[objects.FieldKeyFilePath])
+		ok, err := filepath.Match(f.globPat, fp)
+		if err != nil || !ok {
+			return false
+		}
+	}
+	if f.cvs != "" {
+		if f.refIdx >= len(rec) || strings.TrimSpace(rec[f.refIdx]) != f.cvs {
+			return false
+		}
+	}
+	for col, want := range f.filters {
+		got, ok := row[strings.TrimSpace(col)]
+		if !ok || got != strings.TrimSpace(want) {
+			return false
+		}
+	}
+	return true
+}
+
+func csvRecordToRow(header, rec []string) map[string]string {
+	row := make(map[string]string, len(header))
+	for i, name := range header {
+		if i < len(rec) {
+			row[name] = strings.TrimSpace(rec[i])
+		} else {
+			row[name] = ""
+		}
+	}
+	return row
+}
+
+// QueryMatrixCSV loads the CSV and returns rows matching filters.
+// filters: AND of exact column=value (after trim). Empty map applies no column filters.
+// globPattern: if non-empty, applies filepath.Match to file_path column when present.
+// goOnly: if true and file_path column exists, keep only rows ending in .go.
+// cvsID: if non-empty, sessionRefCol must be set and rows must match that column exactly.
+// limit: if > 0, stop after this many matching rows.
+// columns: if non-empty (after trim), output only those CSV columns in that order; filters still apply to full row data.
+func QueryMatrixCSV(csvPath, profilePath, matrixName string, filters map[string]string, globPattern string, goOnly bool, cvsID string, sessionRefCol string, limit int, columns []string) (*MatrixGetResult, error) {
+	cr, err := openMatrixCSV(csvPath)
+	if err != nil {
+		return nil, err
+	}
+	defer cr.Close()
+
+	qf, err := newMatrixQueryFilter(cr.colIdx, filters, globPattern, goOnly, cvsID, sessionRefCol)
+	if err != nil {
+		return nil, err
+	}
 
 	var out []map[string]string
 	for {
-		rec, err := r.Read()
+		rec, err := cr.reader.Read()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			return nil, err
 		}
-		for len(rec) < len(header) {
+		for len(rec) < len(cr.header) {
 			rec = append(rec, "")
 		}
-		row := make(map[string]string, len(header))
-		for i, name := range header {
-			if i < len(rec) {
-				row[name] = strings.TrimSpace(rec[i])
-			} else {
-				row[name] = ""
-			}
-		}
-
-		if goOnly && filePathIdx >= 0 {
-			fp := row[objects.FieldKeyFilePath]
-			if !strings.HasSuffix(strings.ToLower(fp), ".go") {
-				continue
-			}
-		}
-
-		if globPat != "" && filePathIdx >= 0 {
-			fp := filepath.ToSlash(row[objects.FieldKeyFilePath])
-			ok, err := filepath.Match(globPat, fp)
-			if err != nil || !ok {
-				continue
-			}
-		}
-
-		if cvs != "" {
-			if refIdx >= len(rec) {
-				continue
-			}
-			if strings.TrimSpace(rec[refIdx]) != cvs {
-				continue
-			}
-		}
-
-		skip := false
-		for col, want := range filters {
-			c := strings.TrimSpace(col)
-			got, ok := row[c]
-			if !ok {
-				skip = true
-				break
-			}
-			if got != strings.TrimSpace(want) {
-				skip = true
-				break
-			}
-		}
-		if skip {
+		row := csvRecordToRow(cr.header, rec)
+		if !qf.matches(rec, row) {
 			continue
 		}
-
 		out = append(out, row)
 		if limit > 0 && len(out) >= limit {
 			break
@@ -210,8 +224,8 @@ func QueryMatrixCSV(csvPath, profilePath, matrixName string, filters map[string]
 		MatrixName:       matrixName,
 		CSVPath:          filepath.Clean(csvPath),
 		ProfilePath:      filepath.Clean(profilePath),
-		SessionRefColumn: refCol,
-		Header:           header,
+		SessionRefColumn: qf.refCol,
+		Header:           cr.header,
 		Rows:             out,
 		RowCount:         len(out),
 	}

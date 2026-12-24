@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"hash"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -154,8 +155,9 @@ func HashPackageContents(projectRoot, packageID string) (string, error) {
 
 	pkgAbs := filepath.Join(root, filepath.FromSlash(packageID))
 	h := sha256.New()
-	_, _ = h.Write([]byte(packageID))
-	_, _ = h.Write([]byte{0})
+	if err := writeHashParts(h, []byte(packageID), []byte{0}); err != nil {
+		return "", errfmt.Newf("failed hashing package id %s", packageID).Wrap(err)
+	}
 
 	info, err := fileutil.Stat(pkgAbs)
 	if err != nil || info == nil || !info.IsDir() {
@@ -196,12 +198,20 @@ func HashPackageContents(projectRoot, packageID string) (string, error) {
 		if readErr != nil {
 			continue
 		}
-		_, _ = h.Write([]byte(rel))
-		_, _ = h.Write([]byte{0})
-		_, _ = h.Write(content)
-		_, _ = h.Write([]byte{0})
+		if err := writeHashParts(h, []byte(rel), []byte{0}, content, []byte{0}); err != nil {
+			return "", errfmt.Newf("failed hashing package file %s", rel).Wrap(err)
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func writeHashParts(h hash.Hash, parts ...[]byte) error {
+	for _, part := range parts {
+		if _, err := h.Write(part); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RunSelection is the set of packages to execute versus skip via receipt hits.
