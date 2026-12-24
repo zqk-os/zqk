@@ -30,31 +30,41 @@ func TestCommandWithTimeout(t *testing.T) {
 	}
 }
 
-func TestRunWithTimeout_Success(t *testing.T) {
-	stdout, stderr, timedOut, err := RunWithTimeout(context.Background(), 5*time.Second, "echo", "hello timeout")
+func assertTimeoutRunOutput(t *testing.T, stdout, stderr string, timedOut bool, err error, checkStderr bool, wantStdout string) {
+	t.Helper()
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 	}
 	if timedOut {
 		t.Fatal("expected timedOut to be false")
 	}
-	if stderr != "" {
+	if checkStderr && stderr != "" {
 		t.Fatalf("expected empty stderr, got: %q", stderr)
 	}
-	if stdout != "hello timeout\n" {
-		t.Fatalf("expected 'hello timeout\\n', got: %q", stdout)
+	if stdout != wantStdout {
+		t.Fatalf("expected %q, got: %q", wantStdout, stdout)
 	}
 }
 
-func TestRunWithTimeout_Expires(t *testing.T) {
-	// sleep for 10 seconds with a 100ms timeout
-	_, _, timedOut, err := RunWithTimeout(context.Background(), 100*time.Millisecond, "sleep", "10")
+func assertTimeoutExpired(t *testing.T, timedOut bool, err error) {
+	t.Helper()
 	if !timedOut {
 		t.Fatal("expected timedOut to be true")
 	}
 	if err != context.DeadlineExceeded {
 		t.Fatalf("expected context.DeadlineExceeded, got: %v", err)
 	}
+}
+
+func TestRunWithTimeout_Success(t *testing.T) {
+	stdout, stderr, timedOut, err := RunWithTimeout(context.Background(), 5*time.Second, "echo", "hello timeout")
+	assertTimeoutRunOutput(t, stdout, stderr, timedOut, err, true, "hello timeout\n")
+}
+
+func TestRunWithTimeout_Expires(t *testing.T) {
+	// sleep for 10 seconds with a 100ms timeout
+	_, _, timedOut, err := RunWithTimeout(context.Background(), 100*time.Millisecond, "sleep", "10")
+	assertTimeoutExpired(t, timedOut, err)
 }
 
 func TestCommandContextWithGroup(t *testing.T) {
@@ -75,42 +85,18 @@ func TestCommandContextWithGroup(t *testing.T) {
 
 func TestRunWithTimeoutGroup_Success(t *testing.T) {
 	stdout, stderr, timedOut, err := RunWithTimeoutGroup(context.Background(), 5*time.Second, "echo", "hello group")
-	if err != nil {
-		t.Fatalf("expected no error, got: %v", err)
-	}
-	if timedOut {
-		t.Fatal("expected timedOut to be false")
-	}
-	if stderr != "" {
-		t.Fatalf("expected empty stderr, got: %q", stderr)
-	}
-	if stdout != "hello group\n" {
-		t.Fatalf("expected 'hello group\\n', got: %q", stdout)
-	}
+	assertTimeoutRunOutput(t, stdout, stderr, timedOut, err, true, "hello group\n")
 }
 
 func TestRunWithTimeoutGroup_Expires(t *testing.T) {
 	// sleep for 10 seconds with 100ms timeout in process group
 	_, _, timedOut, err := RunWithTimeoutGroup(context.Background(), 100*time.Millisecond, "sleep", "10")
-	if !timedOut {
-		t.Fatal("expected timedOut to be true")
-	}
-	if err != context.DeadlineExceeded {
-		t.Fatalf("expected context.DeadlineExceeded, got: %v", err)
-	}
+	assertTimeoutExpired(t, timedOut, err)
 }
 
 func TestRunWithTimeoutGroup_ZeroTimeout(t *testing.T) {
-	stdout, _, timedOut, err := RunWithTimeoutGroup(context.Background(), 0, "echo", "no timeout")
-	if err != nil {
-		t.Fatalf("expected no error, got: %v", err)
-	}
-	if timedOut {
-		t.Fatal("expected timedOut to be false")
-	}
-	if stdout != "no timeout\n" {
-		t.Fatalf("expected 'no timeout\\n', got: %q", stdout)
-	}
+	stdout, stderr, timedOut, err := RunWithTimeoutGroup(context.Background(), 0, "echo", "no timeout")
+	assertTimeoutRunOutput(t, stdout, stderr, timedOut, err, false, "no timeout\n")
 }
 
 func TestRunWithTimeoutGroup_CommandError(t *testing.T) {

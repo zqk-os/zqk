@@ -50,14 +50,34 @@ func (m *Metabolizer) StatePath() string {
 	return filepath.Join(root, paths.ProjectDataDir, "steer", "state.json")
 }
 
-// Metabolize parses natural language intent, adjusts vector weights/ranks and scheduler weights,
-// persists state, and dispatches the 'steering.applied' event.
-func (m *Metabolizer) Metabolize(ctx context.Context, intentText string) (*SteeringOutcome, error) {
+func (m *Metabolizer) prepareCall(ctx context.Context) (context.Context, error) {
 	if m == nil {
 		return nil, errors.New("metabolizer is nil")
 	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	return ctx, nil
+}
+
+func (m *Metabolizer) persistAndPublish(ctx context.Context, outcome *SteeringOutcome) (*SteeringOutcome, error) {
+	if err := m.saveState(outcome); err != nil {
+		return nil, err
+	}
+	if m.bus != nil {
+		if err := m.bus.Publish(ctx, EventSteeringApplied, outcome); err != nil {
+			return nil, err
+		}
+	}
+	return outcome, nil
+}
+
+// Metabolize parses natural language intent, adjusts vector weights/ranks and scheduler weights,
+// persists state, and dispatches the 'steering.applied' event.
+func (m *Metabolizer) Metabolize(ctx context.Context, intentText string) (*SteeringOutcome, error) {
+	ctx, err := m.prepareCall(ctx)
+	if err != nil {
+		return nil, err
 	}
 	intent := ParseIntent(intentText)
 
@@ -125,33 +145,23 @@ func (m *Metabolizer) Metabolize(ctx context.Context, intentText string) (*Steer
 		IsReset:          false,
 	}
 
-	// Persist state
-	if err := m.saveState(outcome); err != nil {
-		return nil, err
-	}
-
-	// Dispatch steering.applied event
-	if m.bus != nil {
-		_ = m.bus.Publish(ctx, EventSteeringApplied, outcome)
-	}
-
-	return outcome, nil
+	return m.persistAndPublish(ctx, outcome)
 }
 
 // Reset restores vector weights, ranks, and scheduler offsets to baseline defaults.
 func (m *Metabolizer) Reset(ctx context.Context) (*SteeringOutcome, error) {
-	if m == nil {
-		return nil, errors.New("metabolizer is nil")
-	}
-	if ctx == nil {
-		ctx = context.Background()
+	ctx, err := m.prepareCall(ctx)
+	if err != nil {
+		return nil, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	// Re-seed registry to default state
 	newReg := vector.NewRegistry(m.projectRoot, m.bus)
-	_ = newReg.Save()
+	if err := newReg.Save(); err != nil {
+		return nil, err
+	}
 	m.registry = newReg
 
 	outcome := &SteeringOutcome{
@@ -166,13 +176,7 @@ func (m *Metabolizer) Reset(ctx context.Context) (*SteeringOutcome, error) {
 		IsReset:          true,
 	}
 
-	_ = m.saveState(outcome)
-
-	if m.bus != nil {
-		_ = m.bus.Publish(ctx, EventSteeringApplied, outcome)
-	}
-
-	return outcome, nil
+	return m.persistAndPublish(ctx, outcome)
 }
 
 func (m *Metabolizer) saveState(outcome *SteeringOutcome) error {

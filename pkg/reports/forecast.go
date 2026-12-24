@@ -150,20 +150,18 @@ type ForecastResult struct {
 	ProvisionalReason string         `json:"provisional_reason,omitempty" yaml:"provisional_reason,omitempty"`
 }
 
-// RunMonteCarloForecast runs a deterministic Monte Carlo throughput simulation
-// over historical per-period completion counts.
-func RunMonteCarloForecast(cfg ForecastConfig, samples []int) (ForecastResult, error) {
+func validateForecastInputs(cfg *ForecastConfig, samples []int) error {
 	if cfg.Remaining < 0 {
-		return ForecastResult{}, fmt.Errorf("remaining count must be >= 0 (got %d)", cfg.Remaining)
+		return fmt.Errorf("remaining count must be >= 0 (got %d)", cfg.Remaining)
 	}
 	if cfg.Growth <= 0 || math.IsNaN(cfg.Growth) || math.IsInf(cfg.Growth, 0) {
-		return ForecastResult{}, fmt.Errorf("growth factor must be > 0 (got %v)", cfg.Growth)
+		return fmt.Errorf("growth factor must be > 0 (got %v)", cfg.Growth)
 	}
 	if cfg.Simulations <= 0 {
-		return ForecastResult{}, fmt.Errorf("simulations must be > 0 (got %d)", cfg.Simulations)
+		return fmt.Errorf("simulations must be > 0 (got %d)", cfg.Simulations)
 	}
 	if cfg.MinSamples <= 0 {
-		return ForecastResult{}, fmt.Errorf("min-samples must be >= 1 (got %d)", cfg.MinSamples)
+		return fmt.Errorf("min-samples must be >= 1 (got %d)", cfg.MinSamples)
 	}
 	if cfg.Period == "" {
 		cfg.Period = DefaultForecastPeriod
@@ -172,20 +170,53 @@ func RunMonteCarloForecast(cfg ForecastConfig, samples []int) (ForecastResult, e
 		cfg.Unit = DefaultForecastUnit
 	}
 	if len(samples) == 0 {
-		return ForecastResult{}, errors.New("no throughput history samples available; complete some work items or supply --csv <path>")
+		return errors.New("no throughput history samples available; complete some work items or supply --csv <path>")
 	}
 
 	positiveCount := 0
 	for i, s := range samples {
 		if s < 0 {
-			return ForecastResult{}, fmt.Errorf("throughput sample at index %d is negative (%d); all samples must be >= 0", i, s)
+			return fmt.Errorf("throughput sample at index %d is negative (%d); all samples must be >= 0", i, s)
 		}
 		if s > 0 {
 			positiveCount++
 		}
 	}
 	if positiveCount == 0 {
-		return ForecastResult{}, errors.New("all historical throughput samples are zero; cannot forecast completion without positive throughput")
+		return errors.New("all historical throughput samples are zero; cannot forecast completion without positive throughput")
+	}
+	return nil
+}
+
+func simulateForecastDurations(adjusted int, cfg ForecastConfig, samples []int) ([]int, error) {
+	// Deterministic PCG PRNG seeded from cfg.Seed.
+	s1 := uint64(cfg.Seed) //nolint:gosec // intentional deterministic bit-pattern seed conversion
+	s2 := s1 ^ pcgStreamMix
+	rng := rand.New(rand.NewPCG(s1, s2)) //nolint:gosec // deterministic Monte Carlo simulation requires seeded PRNG
+
+	durations := make([]int, cfg.Simulations)
+	nSamples := len(samples)
+	for i := 0; i < cfg.Simulations; i++ {
+		rem := adjusted
+		periods := 0
+		for rem > 0 {
+			rem -= samples[rng.IntN(nSamples)]
+			periods++
+			if periods >= maxSimulationPeriods {
+				return nil, fmt.Errorf("simulation exceeded %d periods without converging", maxSimulationPeriods)
+			}
+		}
+		durations[i] = periods
+	}
+	sort.Ints(durations)
+	return durations, nil
+}
+
+// RunMonteCarloForecast runs a deterministic Monte Carlo throughput simulation
+// over historical per-period completion counts.
+func RunMonteCarloForecast(cfg ForecastConfig, samples []int) (ForecastResult, error) {
+	if err := validateForecastInputs(&cfg, samples); err != nil {
+		return ForecastResult{}, err
 	}
 
 	stats := ComputeSampleStats(samples)
@@ -222,27 +253,10 @@ func RunMonteCarloForecast(cfg ForecastConfig, samples []int) (ForecastResult, e
 		return res, nil
 	}
 
-	// Deterministic PCG PRNG seeded from cfg.Seed.
-	s1 := uint64(cfg.Seed) //nolint:gosec // intentional deterministic bit-pattern seed conversion
-	s2 := s1 ^ pcgStreamMix
-	rng := rand.New(rand.NewPCG(s1, s2)) //nolint:gosec // deterministic Monte Carlo simulation requires seeded PRNG
-
-	durations := make([]int, cfg.Simulations)
-	nSamples := len(samples)
-	for i := 0; i < cfg.Simulations; i++ {
-		rem := adjusted
-		periods := 0
-		for rem > 0 {
-			rem -= samples[rng.IntN(nSamples)]
-			periods++
-			if periods >= maxSimulationPeriods {
-				return ForecastResult{}, fmt.Errorf("simulation exceeded %d periods without converging", maxSimulationPeriods)
-			}
-		}
-		durations[i] = periods
+	durations, err := simulateForecastDurations(adjusted, cfg, samples)
+	if err != nil {
+		return ForecastResult{}, err
 	}
-
-	sort.Ints(durations)
 	res.P50Periods = nearestRankPercentile(durations, 50)
 	res.P85Periods = nearestRankPercentile(durations, 85)
 	res.P95Periods = nearestRankPercentile(durations, 95)

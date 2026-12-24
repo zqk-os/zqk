@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/coordination"
 	"github.com/zqk-os/zqk/pkg/diagnostics"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // ProgressHeartbeatInterval is the maximum time the user can go without a progress message.
@@ -65,6 +66,26 @@ func runProgressHeartbeat(
 	runProgressHeartbeatWithTicks(ctx, helper, operationType, state, ticker.C, nil)
 }
 
+func formatHeartbeatMessage(operationType, stage, message string) string {
+	switch {
+	case stage != emptyProgressValue && message != emptyProgressValue:
+		return fmt.Sprintf(messageOpStage, operationType, stage, message)
+	case message != emptyProgressValue:
+		return fmt.Sprintf(messageOpDetail, operationType, message)
+	case stage != emptyProgressValue:
+		return fmt.Sprintf(messageOpDetail, operationType, stage)
+	default:
+		return fmt.Sprintf(messageOpPrefix, operationType)
+	}
+}
+
+func logProgressEmitError(phase string, err error) {
+	if err == nil {
+		return
+	}
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Debug(fmt.Sprintf("dispatch progress %s emit failed: %v", phase, err)).Log()
+}
+
 func runProgressHeartbeatWithTicks(
 	ctx context.Context,
 	helper *coordination.ProgressHelper,
@@ -79,17 +100,8 @@ func runProgressHeartbeatWithTicks(
 			return
 		case <-ticks:
 			stage, message := state.get()
-			msg := fmt.Sprintf(messageOpPrefix, operationType)
-			if stage != emptyProgressValue || message != emptyProgressValue {
-				if stage != emptyProgressValue && message != emptyProgressValue {
-					msg = fmt.Sprintf(messageOpStage, operationType, stage, message)
-				} else if message != emptyProgressValue {
-					msg = fmt.Sprintf(messageOpDetail, operationType, message)
-				} else {
-					msg = fmt.Sprintf(messageOpDetail, operationType, stage)
-				}
-			}
-			_ = helper.EmitStatusChange(ctx, statusStarted, statusInProgress, msg, nil)
+			msg := formatHeartbeatMessage(operationType, stage, message)
+			logProgressEmitError("heartbeat", helper.EmitStatusChange(ctx, statusStarted, statusInProgress, msg, nil))
 			if onTick != nil {
 				onTick()
 			}
@@ -117,7 +129,7 @@ func runWithProgress(
 	var state progressState
 	progressFn := func(stage, message string) {
 		state.set(stage, message)
-		_ = helper.EmitStatusChange(ctx, statusStarted, stage, message, nil)
+		logProgressEmitError("status_change", helper.EmitStatusChange(ctx, statusStarted, stage, message, nil))
 	}
 	ctxWithProgress := pkgctx.WithValidationProgress(ctx, progressFn)
 
@@ -139,12 +151,12 @@ func runWithProgress(
 	if err != nil {
 		var exitCoder interface{ ExitCode() int }
 		if errors.As(err, &exitCoder) && exitCoder.ExitCode() == 3 {
-			_ = helper.EmitCompletion(ctxWithProgress, duration, "Complete with warnings", nil)
+			logProgressEmitError("completion_with_warnings", helper.EmitCompletion(ctxWithProgress, duration, "Complete with warnings", nil))
 			return err
 		}
-		_ = helper.EmitError(ctxWithProgress, err, errorMessage, nil)
+		logProgressEmitError("error", helper.EmitError(ctxWithProgress, err, errorMessage, nil))
 		return err
 	}
-	_ = helper.EmitCompletion(ctxWithProgress, duration, completeMessage, nil)
+	logProgressEmitError("completion", helper.EmitCompletion(ctxWithProgress, duration, completeMessage, nil))
 	return nil
 }
