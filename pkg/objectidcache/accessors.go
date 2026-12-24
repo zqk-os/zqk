@@ -4,9 +4,6 @@ import (
 	stdcontext "context"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
@@ -15,19 +12,11 @@ func (c *ObjectIDCache) SnapshotStats() (entryCount int, mapsNil bool) {
 	if c == nil {
 		return 0, true
 	}
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithRLockTimeout(
-		&c.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameObjectIDCacheTryLoadCount,
-		func() error {
-			mapsNil = c.byKind == nil
-			entryCount = len(c.idToKind)
-			return nil
-		},
-	)
+	c.withSystemLockOrLog(LockNameObjectIDCacheTryLoadCount, false, func() error {
+		mapsNil = c.byKind == nil
+		entryCount = len(c.idToKind)
+		return nil
+	})
 	return entryCount, mapsNil
 }
 
@@ -37,21 +26,13 @@ func (c *ObjectIDCache) CollectIDs() []string {
 		return nil
 	}
 	var ids []string
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithRLockTimeout(
-		&c.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameObjectIDCacheTryLoadCount,
-		func() error {
-			ids = make([]string, 0, len(c.idToKind))
-			for id := range c.idToKind {
-				ids = append(ids, id)
-			}
-			return nil
-		},
-	)
+	c.withSystemLockOrLog(LockNameObjectIDCacheTryLoadCount, false, func() error {
+		ids = make([]string, 0, len(c.idToKind))
+		for id := range c.idToKind {
+			ids = append(ids, id)
+		}
+		return nil
+	})
 	return ids
 }
 
@@ -61,18 +42,10 @@ func (c *ObjectIDCache) KindBucketCount(kind string) int {
 		return 0
 	}
 	var n int
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithRLockTimeout(
-		&c.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameObjectIDCacheCountKind,
-		func() error {
-			n = len(c.byKind[kind])
-			return nil
-		},
-	)
+	c.withSystemLockOrLog(LockNameObjectIDCacheCountKind, false, func() error {
+		n = len(c.byKind[kind])
+		return nil
+	})
 	return n
 }
 
@@ -81,22 +54,14 @@ func (c *ObjectIDCache) ForEachEntry(fn func(*ObjectIDCacheEntry)) {
 	if c == nil || fn == nil {
 		return
 	}
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithRLockTimeout(
-		&c.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameHashRegistryCollectModified,
-		func() error {
-			for kind, list := range c.byKind {
-				for i := range list {
-					fn(c.entryFromBucket(kind, &list[i]))
-				}
+	c.withSystemLockOrLog(LockNameHashRegistryCollectModified, false, func() error {
+		for kind, list := range c.byKind {
+			for i := range list {
+				fn(c.entryFromBucket(kind, &list[i]))
 			}
-			return nil
-		},
-	)
+		}
+		return nil
+	})
 }
 
 const LockNameHashRegistryCollectModified = "hash_registry_collect_modified"

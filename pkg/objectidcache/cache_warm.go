@@ -239,9 +239,7 @@ func TryLoadObjectIDCacheOnly(projectRoot string) bool {
 	}
 	// Best effort: load or build reverse reference index so findDependents can use it.
 	// Prefer synchronous build using kinds from the cache we just loaded (avoids racing teardown on temp roots).
-	revIndex := storage.GetGlobalReverseReferenceIndex()
-	revLoaded, _ := revIndex.LoadCache(projectRoot)
-	if !revLoaded {
+	if !loadReverseReferenceIndexOrLog(projectRoot) {
 		kinds := cache.kindNamesForReverseReferenceScan()
 		processDir := datacell.ProcessPrimaryDir(projectRoot)
 		if err := ensureReverseReferenceIndexSync(projectRoot, processDir, kinds); err != nil {
@@ -249,19 +247,12 @@ func TryLoadObjectIDCacheOnly(projectRoot string) bool {
 		}
 	}
 	var entryCount int
-	_ = concurrency.WithRLockTimeout(
-		&cache.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))),
-		LockNameObjectIDCacheTryLoadCount,
-		func() error {
-			if cache.byKind != nil {
-				entryCount = len(cache.idToKind)
-			}
-			return nil
-		},
-	)
+	cache.withSystemLockOrLog(LockNameObjectIDCacheTryLoadCount, false, func() error {
+		if cache.byKind != nil {
+			entryCount = len(cache.idToKind)
+		}
+		return nil
+	})
 	return entryCount > 0
 }
 
@@ -366,13 +357,22 @@ func tryBuildAndSaveReverseReferenceIndexSync(projectRoot string, discoveryTimeo
 // reverseReferenceIndexDiscoveryTimeout bounds kind discovery when building the reverse reference index; BuildFromScan then runs synchronously.
 const reverseReferenceIndexDiscoveryTimeout = 30 * time.Second
 
+func loadReverseReferenceIndexOrLog(projectRoot string) bool {
+	revIndex := storage.GetGlobalReverseReferenceIndex()
+	revLoaded, revErr := revIndex.LoadCache(projectRoot)
+	if revErr != nil {
+		logging.LogSwallowedError(revErr)
+	}
+	return revLoaded
+}
+
 // ensureReverseReferenceIndexSync builds and saves the reverse index when missing, using kinds from the object ID
 // cache when non-empty so BuildFromScan does not depend on a separate discovery pass.
 func ensureReverseReferenceIndexSync(projectRoot, processDir string, kinds []string) error {
-	revIndex := storage.GetGlobalReverseReferenceIndex()
-	if revLoaded, _ := revIndex.LoadCache(projectRoot); revLoaded {
+	if loadReverseReferenceIndexOrLog(projectRoot) {
 		return nil
 	}
+	revIndex := storage.GetGlobalReverseReferenceIndex()
 	if len(kinds) == 0 {
 		if tryBuildAndSaveReverseReferenceIndexSync(projectRoot, reverseReferenceIndexDiscoveryTimeout) {
 			return nil
@@ -500,42 +500,68 @@ func warmCASIndexesFromCacheUntilShutdown(ctx stdcontext.Context, projectRoot st
 	if storageProvider == nil {
 		return
 	}
-
-	// If we created the storage provider just for warming, shut it down so WAL handles
-	// don't keep TempDir trees from being removed.
 	if createdStorageProvider {
-		shutdownTimeout := flushTimeout
-		if shutdownTimeout == 0 {
-			// Warm path is best-effort; use a bounded timeout to avoid test hangs.
-			shutdownTimeout = 20 * time.Second
-		}
-		shutdown = func() {
-			shutdownCtx, cancel := stdcontext.WithTimeout(stdcontext.Background(), shutdownTimeout)
-			defer cancel()
-
-			if fileStorage, ok := storageProvider.(*storage.FileObjectStorage); ok {
-				_ = fileStorage.Shutdown(shutdownCtx)
-				return
-			}
-			type shutdownable interface {
-				Shutdown(stdcontext.Context) error
-			}
-			if s, ok := storageProvider.(shutdownable); ok {
-				_ = s.Shutdown(shutdownCtx)
-			}
-		}
+		shutdown = buildStorageShutdownFunc(storageProvider, flushTimeout)
 	}
 
 	fileStorage := storage.UnwrapToFileObjectStorage(storageProvider)
 	if fileStorage == nil {
 		return
 	}
-	entries := cache.GetAll()
 
-	// Build id->filePath per kind from the existing object ID cache only. We never scan directories
-	// or read files here—warming uses only pre-existing cache data. Cache load already rejects
-	// any cache with missing FilePath, so we always have paths after load or build.
-	byKind := make(map[string]map[string]string) // kind -> id -> filePath
+	byKind := collectWarmPathsByKind(projectRoot, cache)
+	if ctx != nil && ctx.Err() != nil {
+		return
+	}
+	preInitKindMapperForWarm(ctx, byKind)
+
+	cache.notifyCacheProgress("warming", fmt.Sprintf("Merging CAS indexes for %d kinds...", len(byKind)))
+	process.TouchMeaningfulActivity()
+
+	mergeCASIndexesInParallel(ctx, fileStorage, byKind)
+	process.TouchMeaningfulActivity()
+
+	if ctx != nil && ctx.Err() != nil {
+		return
+	}
+	flushWarmedCASIndexes(projectRoot, cache, flushTimeout)
+	return shutdown
+}
+
+type casIndexPathWarmer interface {
+	EnsureCASIndexFromPaths(kind string, idToPath map[string]string) error
+}
+
+func buildStorageShutdownFunc(storageProvider storage.ObjectStorageProvider, flushTimeout time.Duration) func() {
+	shutdownTimeout := flushTimeout
+	if shutdownTimeout == 0 {
+		// Warm path is best-effort; use a bounded timeout to avoid test hangs.
+		shutdownTimeout = 20 * time.Second
+	}
+	return func() {
+		shutdownCtx, cancel := stdcontext.WithTimeout(stdcontext.Background(), shutdownTimeout)
+		defer cancel()
+
+		if fileStorage, ok := storageProvider.(*storage.FileObjectStorage); ok {
+			if err := fileStorage.Shutdown(shutdownCtx); err != nil {
+				logging.LogSwallowedError(err)
+			}
+			return
+		}
+		type shutdownable interface {
+			Shutdown(stdcontext.Context) error
+		}
+		if s, ok := storageProvider.(shutdownable); ok {
+			if err := s.Shutdown(shutdownCtx); err != nil {
+				logging.LogSwallowedError(err)
+			}
+		}
+	}
+}
+
+func collectWarmPathsByKind(projectRoot string, cache *ObjectIDCache) map[string]map[string]string {
+	entries := cache.GetAll()
+	byKind := make(map[string]map[string]string)
 	for _, entry := range entries {
 		if entry == nil || entry.FilePath == emptyValue || entry.ID == emptyValue || entry.Kind == emptyValue {
 			continue
@@ -548,27 +574,21 @@ func warmCASIndexesFromCacheUntilShutdown(ctx stdcontext.Context, projectRoot st
 		}
 		byKind[entry.Kind][entry.ID] = entry.FilePath
 	}
+	return byKind
+}
 
-	// Ensure kind mapper is ready via component loader pattern (timeouts, telemetry).
-	// Then pre-initialize per-kind so warm workers get cache hits and don't trigger Initialize() under lock.
-	if ctx != nil && ctx.Err() != nil {
-		return
-	}
+func preInitKindMapperForWarm(ctx stdcontext.Context, byKind map[string]map[string]string) {
 	if err := objects.GetGlobalKindMapper().EnsureReady(ctx); err != nil {
 		kmLogger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 		logging.Fluent(kmLogger).Debug("Kind mapper EnsureReady failed, continuing with per-kind pre-init").
 			WithError(err).
 			Log()
 	}
-	// Pre-initialize each kind so later warm workers hit cache (no Initialize() under lock).
-	preInitWorkers := warmWorkerCap()
-	numKinds := len(byKind)
-	preInitQueueSize := min(numKinds, 256)
 	poolCtx := ctx
 	if poolCtx == nil {
 		poolCtx = stdcontext.Background()
 	}
-	poolPre := goroutinelabels.NewPool(goroutinelabels.DefaultBudget(), "warm_preinit", "pre-initialize kind mapper", preInitWorkers, preInitQueueSize)
+	poolPre := goroutinelabels.NewPool(goroutinelabels.DefaultBudget(), "warm_preinit", "pre-initialize kind mapper", warmWorkerCap(), min(len(byKind), 256))
 	poolPre.Start(poolCtx)
 	var preInitWg sync.WaitGroup
 	for kind := range byKind {
@@ -577,22 +597,30 @@ func warmCASIndexesFromCacheUntilShutdown(ctx stdcontext.Context, projectRoot st
 		}
 		k := kind
 		preInitWg.Add(1)
-		_ = poolPre.Submit(poolCtx, func(stdcontext.Context) error {
+		if err := poolPre.Submit(poolCtx, func(stdcontext.Context) error {
 			defer preInitWg.Done()
-			_ = objects.GetDirectoryFromKind(k)
+			if dir := objects.GetDirectoryFromKind(k); dir == emptyValue {
+				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+					Debug("No directory mapping for kind during cache warm pre-init").
+					String("kind", k).
+					Log()
+			}
 			return nil
-		})
+		}); err != nil {
+			preInitWg.Done()
+			logging.LogSwallowedError(err)
+		}
 	}
 	preInitWg.Wait()
 	poolPre.Stop()
+}
 
-	cache.notifyCacheProgress("warming", fmt.Sprintf("Merging CAS indexes for %d kinds...", numKinds))
-	process.TouchMeaningfulActivity()
-
-	// Warm CAS indexes from cache only (one merge per kind; no per-file disk reads).
-	warmWorkers := warmWorkerCap()
-	warmQueueSize := min(numKinds, 256)
-	poolWarm := goroutinelabels.NewPool(goroutinelabels.DefaultBudget(), "warm_cas", "warming CAS index", warmWorkers, warmQueueSize)
+func mergeCASIndexesInParallel(ctx stdcontext.Context, warmer casIndexPathWarmer, byKind map[string]map[string]string) {
+	poolCtx := ctx
+	if poolCtx == nil {
+		poolCtx = stdcontext.Background()
+	}
+	poolWarm := goroutinelabels.NewPool(goroutinelabels.DefaultBudget(), "warm_cas", "warming CAS index", warmWorkerCap(), min(len(byKind), 256))
 	poolWarm.Start(poolCtx)
 	var warmWg sync.WaitGroup
 	var warmTouch atomic.Uint64
@@ -602,27 +630,28 @@ func warmCASIndexesFromCacheUntilShutdown(ctx stdcontext.Context, projectRoot st
 		}
 		k, paths := kind, idToPath
 		warmWg.Add(1)
-		_ = poolWarm.Submit(poolCtx, func(taskCtx stdcontext.Context) error {
+		if err := poolWarm.Submit(poolCtx, func(taskCtx stdcontext.Context) error {
 			defer warmWg.Done()
 			if taskCtx != nil && taskCtx.Err() != nil {
 				return nil
 			}
-			_ = fileStorage.EnsureCASIndexFromPaths(k, paths)
-			// Heartbeat every few kinds so interactive idle watchdog does not cancel mid-warm.
+			if err := warmer.EnsureCASIndexFromPaths(k, paths); err != nil {
+				logging.LogSwallowedError(err)
+			}
 			if warmTouch.Add(1)%4 == 0 {
 				process.TouchMeaningfulActivity()
 			}
 			return nil
-		})
+		}); err != nil {
+			warmWg.Done()
+			logging.LogSwallowedError(err)
+		}
 	}
 	warmWg.Wait()
 	poolWarm.Stop()
-	process.TouchMeaningfulActivity()
+}
 
-	if ctx != nil && ctx.Err() != nil {
-		return
-	}
-	// Bounded total flush so many kinds don't cause N×timeout wait (was 5s per kind → minutes)
+func flushWarmedCASIndexes(projectRoot string, cache *ObjectIDCache, flushTimeout time.Duration) {
 	if flushTimeout == 0 {
 		flushTimeout = 60 * time.Second
 	}
@@ -635,14 +664,31 @@ func warmCASIndexesFromCacheUntilShutdown(ctx stdcontext.Context, projectRoot st
 	process.TouchMeaningfulActivity()
 	cache.notifyCacheProgress("warming", "CAS indexes warmed")
 	logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem)).Info("CAS indexes warmed")
-	return shutdown
 }
 
-// getStorageProviderForCache gets a storage provider for cache coordination events
+// CacheStorageFactoryProvider constructs a StorageFactory for cache warming.
+type CacheStorageFactoryProvider func(ctx stdcontext.Context, projectRoot string) (*storage.StorageFactory, error)
+
+var (
+	cacheStorageFactoryMu       sync.RWMutex
+	cacheStorageFactoryProvider CacheStorageFactoryProvider = storage.NewStorageFactory
+)
+
+func getCacheStorageFactoryProvider() CacheStorageFactoryProvider {
+	cacheStorageFactoryMu.RLock()
+	fn := cacheStorageFactoryProvider
+	cacheStorageFactoryMu.RUnlock()
+	if fn == nil {
+		return storage.NewStorageFactory
+	}
+	return fn
+}
+
+// GetStorageProviderForCache gets a storage provider for cache coordination events
 // Returns nil if unavailable (best effort - coordination is optional)
 func GetStorageProviderForCache(projectRoot string) storage.ObjectStorageProvider {
 	stdctx := pkgctx.NewSystemContext()
-	storageFactory, err := storage.NewStorageFactory(stdctx, projectRoot)
+	storageFactory, err := getCacheStorageFactoryProvider()(stdctx, projectRoot)
 	if err != nil || storageFactory == nil {
 		return nil
 	}
