@@ -2,7 +2,6 @@ package filecas
 
 import (
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -32,32 +31,27 @@ func (q *stubIndexQueue) makeDone(err error) <-chan error {
 	return ch
 }
 
-func (q *stubIndexQueue) EnqueueUpdateWithOperationCallbackAndCreatedAt(string, string, string, string, string, *ContentAddressableStorage, concurrency.OperationCallback) (<-chan error, error) {
+func (q *stubIndexQueue) enqueueUpdate() (<-chan error, error) {
 	if q.enqErr != nil {
 		return nil, q.enqErr
 	}
 	return q.makeDone(q.doneErr), nil
+}
+
+func (q *stubIndexQueue) EnqueueUpdateWithOperationCallbackAndCreatedAt(string, string, string, string, string, *ContentAddressableStorage, concurrency.OperationCallback) (<-chan error, error) {
+	return q.enqueueUpdate()
 }
 
 func (q *stubIndexQueue) EnqueueUpdateWithOperationCallback(string, string, string, string, *ContentAddressableStorage, concurrency.OperationCallback) (<-chan error, error) {
-	if q.enqErr != nil {
-		return nil, q.enqErr
-	}
-	return q.makeDone(q.doneErr), nil
+	return q.enqueueUpdate()
 }
 
 func (q *stubIndexQueue) EnqueueUpdateWithCallback(string, string, string, *ContentAddressableStorage) (<-chan error, error) {
-	if q.enqErr != nil {
-		return nil, q.enqErr
-	}
-	return q.makeDone(q.doneErr), nil
+	return q.enqueueUpdate()
 }
 
 func (q *stubIndexQueue) EnqueueInternal(string, string, string, string, string, *ContentAddressableStorage, concurrency.OperationCallback, bool, bool) (<-chan error, error) {
-	if q.enqErr != nil {
-		return nil, q.enqErr
-	}
-	return q.makeDone(q.doneErr), nil
+	return q.enqueueUpdate()
 }
 
 func (q *stubIndexQueue) EnqueueRemove(string, string, *ContentAddressableStorage) (<-chan error, error) {
@@ -133,14 +127,21 @@ func casMustMkdir(t *testing.T, dir string) {
 
 func casMustChmodReadOnly(t *testing.T, dir string) {
 	t.Helper()
-	if err := os.Chmod(dir, 0o500); err != nil {
+	if err := fileutil.Chmod(dir, 0o500); err != nil {
 		t.Fatalf("chmod 0500 %s: %v", dir, err)
 	}
 	t.Cleanup(func() {
-		if err := os.Chmod(dir, 0o700); err != nil && !os.IsNotExist(err) {
+		if err := fileutil.Chmod(dir, 0o700); err != nil && !fileutil.IsNotExist(err) {
 			t.Errorf("restore chmod %s: %v", dir, err)
 		}
 	})
+}
+
+func newGoalBoundaryCAS(t *testing.T) (string, *ContentAddressableStorage) {
+	t.Helper()
+	saveCASGlobals(t)
+	kindDir := t.TempDir()
+	return kindDir, NewContentAddressableStorage(kindDir, "goal", &stubIndexQueue{})
 }
 
 func saveCASGlobals(t *testing.T) {
@@ -202,12 +203,40 @@ func TestBoundary_NoopMetricsAndSafeFallbacks(t *testing.T) {
 	if err := h.Release(); err != nil {
 		t.Fatalf("noop Release: %v", err)
 	}
+
+	var nilCAS *ContentAddressableStorage
+	if nilCAS.GetIndex() != nil {
+		t.Fatal("expected nil GetIndex on nil CAS")
+	}
+	nilCAS.HealIndexMappingAsync("G-NIL", strings.Repeat("0", 64))
+	if err := nilCAS.EnsureIndexPopulated(); err != nil {
+		t.Fatalf("nil EnsureIndexPopulated: %v", err)
+	}
+	if err := ensureExactlyOneLiveCASBlob("", "", ""); err != nil {
+		t.Fatalf("empty ensureExactlyOneLiveCASBlob: %v", err)
+	}
+	if got := findCASBlobByFilename("", ""); got != "" {
+		t.Fatalf("expected empty findCASBlobByFilename, got %q", got)
+	}
+	if got := listLiveCASBlobsForObjectID("", ""); len(got) != 0 {
+		t.Fatalf("expected empty listLiveCASBlobsForObjectID, got %v", got)
+	}
+	if got := copyBlob(nil); got != nil {
+		t.Fatalf("expected nil copyBlob(nil), got %v", got)
+	}
+
+	healDir := t.TempDir()
+	healCAS := NewContentAddressableStorage(healDir, "goal", &stubIndexQueue{})
+	SetSkipIndexUpdateWait(true)
+	healCAS.HealIndexMappingAsync("G-HEAL", strings.Repeat("a", 64), "2026-12")
+	SetSkipIndexUpdateWait(false)
+	if err := healCAS.EnsureIndexPopulated(); err != nil {
+		t.Fatalf("EnsureIndexPopulated already populated: %v", err)
+	}
 }
 
 func TestBoundary_WriteFileWithSyncIntegrityAndErrors(t *testing.T) {
-	saveCASGlobals(t)
-	kindDir := t.TempDir()
-	cas := NewContentAddressableStorage(kindDir, "goal", &stubIndexQueue{})
+	kindDir, cas := newGoalBoundaryCAS(t)
 
 	// Parent path is a regular file -> MkdirAll fails closed.
 	blocker := filepath.Join(kindDir, "blocker")
@@ -319,10 +348,8 @@ func TestBoundary_CreateQueuePathsAndSkipWait(t *testing.T) {
 }
 
 func TestBoundary_ReadCorruptionBucketsAndMissing(t *testing.T) {
-	saveCASGlobals(t)
+	kindDir, cas := newGoalBoundaryCAS(t)
 	ClearCASBlobCache()
-	kindDir := t.TempDir()
-	cas := NewContentAddressableStorage(kindDir, "goal", &stubIndexQueue{})
 
 	// Non-"not found" error from GetHashForID (empty ID).
 	if _, err := cas.Read(""); err == nil {
@@ -453,11 +480,8 @@ func TestBoundary_DeleteAndBatchDeleteErrors(t *testing.T) {
 }
 
 func TestBoundary_UpdateNewExistingMigrationAndRollback(t *testing.T) {
-	saveCASGlobals(t)
+	kindDir, cas := newGoalBoundaryCAS(t)
 	casIndexUpdateWaitTimeout = 20 * time.Millisecond
-
-	kindDir := t.TempDir()
-	cas := NewContentAddressableStorage(kindDir, "goal", &stubIndexQueue{})
 
 	if err := cas.Update("G-1", nil); err == nil {
 		t.Fatal("expected error updating with empty payload")
@@ -538,9 +562,7 @@ func TestBoundary_UpdateNewExistingMigrationAndRollback(t *testing.T) {
 }
 
 func TestBoundary_UpdateWithIDChangeAndPostWriteRepair(t *testing.T) {
-	saveCASGlobals(t)
-	kindDir := t.TempDir()
-	cas := NewContentAddressableStorage(kindDir, "goal", &stubIndexQueue{})
+	_, cas := newGoalBoundaryCAS(t)
 
 	if err := cas.UpdateWithIDChange("OLD", "NEW", nil); err == nil {
 		t.Fatal("expected error for empty data in UpdateWithIDChange")
