@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/resourcehygiene"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
@@ -47,135 +48,186 @@ func (m *UIModel) RefreshHealth() {
 		return
 	}
 
-	// 1. Initialize Action Center items from Tray manifest + native scheduler bindings
-	if len(m.ActionItems) == 0 {
-		trayEntries, _ := tray.Load(m.ProjectRoot)
-		keyMap := []string{"c", "a", "w", "d", "p", "m", "s", "b"}
-		keyIdx := 0
+	m.ensureActionItems()
+	m.refreshActionItemStatuses()
 
-		// Priority well-known actions
-		defaultActions := []struct {
-			name  string
-			desc  string
-			jobID string
-		}{
-			{"Quick Cache Check", "Trigger non-blocking validation scan via scheduler", schedulerpkg.DefaultCachePrewarmJobID},
-			{"Auto-Fix Batch", "Execute batch remediation of auto-fixable issues", "SCH-autofix-run"},
-			{"Workflow What's Next", "Run autonomous priority plan discovery", "SCH-cap-orchestrator"},
-			{"Regression Test Suite", "Run full regression test matrix via scheduler", "SCH-passive-test-sweeper"},
-			{"Events Aggregation", "Aggregate events and flush journal buffers", schedulerpkg.SchedulerEventsAggregationJobID},
-			{"Maintenance WAL Cycle", "Trigger storage maintenance & WAL retention cycle", schedulerpkg.MaintenanceWALTriggerJobID},
-		}
+	violations, t1, t2, t3, autoFixCount, updatedTime := m.loadValidationCacheViolations()
+	m.HealthViolations = violations
 
-		var items []ActionCenterItem
-		for _, da := range defaultActions {
-			key := ""
-			if keyIdx < len(keyMap) {
-				key = keyMap[keyIdx]
-				keyIdx++
-			}
-			items = append(items, ActionCenterItem{
-				Key:         key,
-				Name:        da.name,
-				Description: da.desc,
-				JobID:       da.jobID,
-			})
-		}
+	cacheValid := !updatedTime.IsZero()
+	freshness := formatCacheFreshness(updatedTime, cacheValid)
+	status := resolveHealthOverallStatus(t1, t2, t3, cacheValid)
 
-		// Also incorporate custom entries from user tray if any
-		for _, te := range trayEntries {
-			if te.IsDefault {
-				continue
-			}
-			if keyIdx >= len(keyMap) {
-				break
-			}
-			items = append(items, ActionCenterItem{
-				Key:         keyMap[keyIdx],
-				Name:        te.Name,
-				Description: te.Description,
-				JobID:       "SCH-tray-" + te.Name,
-			})
-			keyIdx++
-		}
-		m.ActionItems = items
+	staleLocks, staleLocksKnown, openFDs, maxFDs, storFiles, storSizeStr := m.resolveHygieneStats()
+	daemonRows, overseerRunning, overseerState, daemonsRunning, daemonsTotal := m.probeOverseerHealth()
+	m.DaemonHealth = daemonRows
+
+	m.HealthSummary = HealthSummary{
+		LastChecked:      updatedTime,
+		CheckFreshness:   freshness,
+		OverallStatus:    status,
+		TotalViolations:  len(violations),
+		Tier1Count:       t1,
+		Tier2Count:       t2,
+		Tier3Count:       t3,
+		AutoFixableCount: autoFixCount,
+		StaleLocksCount:  staleLocks,
+		StaleLocksKnown:  staleLocksKnown,
+		StorageFiles:     storFiles,
+		StorageSizeStr:   storSizeStr,
+		OpenFileDesc:     openFDs,
+		MaxFileDesc:      maxFDs,
+		OverseerRunning:  overseerRunning,
+		OverseerState:    overseerState,
+		DaemonsRunning:   daemonsRunning,
+		DaemonsTotal:     daemonsTotal,
+	}
+}
+
+func (m *UIModel) ensureActionItems() {
+	if len(m.ActionItems) > 0 {
+		return
+	}
+	trayEntries, trayErr := tray.Load(m.ProjectRoot)
+	if trayErr != nil {
+		logging.LogSwallowedError(trayErr)
+	}
+	keyMap := []string{"c", "a", "w", "d", "p", "m", "s", "b"}
+	keyIdx := 0
+
+	defaultActions := []struct {
+		name  string
+		desc  string
+		jobID string
+	}{
+		{"Quick Cache Check", "Trigger non-blocking validation scan via scheduler", schedulerpkg.DefaultCachePrewarmJobID},
+		{"Auto-Fix Batch", "Execute batch remediation of auto-fixable issues", "SCH-autofix-run"},
+		{"Workflow What's Next", "Run autonomous priority plan discovery", "SCH-cap-orchestrator"},
+		{"Regression Test Suite", "Run full regression test matrix via scheduler", "SCH-passive-test-sweeper"},
+		{"Events Aggregation", "Aggregate events and flush journal buffers", schedulerpkg.SchedulerEventsAggregationJobID},
+		{"Maintenance WAL Cycle", "Trigger storage maintenance & WAL retention cycle", schedulerpkg.MaintenanceWALTriggerJobID},
 	}
 
-	// 1b. Update live status of triggered Action Center items
+	var items []ActionCenterItem
+	for _, da := range defaultActions {
+		key := ""
+		if keyIdx < len(keyMap) {
+			key = keyMap[keyIdx]
+			keyIdx++
+		}
+		items = append(items, ActionCenterItem{
+			Key:         key,
+			Name:        da.name,
+			Description: da.desc,
+			JobID:       da.jobID,
+		})
+	}
+
+	for _, te := range trayEntries {
+		if te.IsDefault {
+			continue
+		}
+		if keyIdx >= len(keyMap) {
+			break
+		}
+		items = append(items, ActionCenterItem{
+			Key:         keyMap[keyIdx],
+			Name:        te.Name,
+			Description: te.Description,
+			JobID:       "SCH-tray-" + te.Name,
+		})
+		keyIdx++
+	}
+	m.ActionItems = items
+}
+
+func (m *UIModel) refreshActionItemStatuses() {
 	for i := range m.ActionItems {
 		item := &m.ActionItems[i]
 		if !item.IsTriggered {
 			continue
 		}
-
-		// Check if still in trigger queue
-		inQueue := false
-		tq := schedulerpkg.NewJobTriggerQueue(m.ProjectRoot)
-		if pending, pErr := tq.PeekTriggerRequests(); pErr == nil {
-			for _, pr := range pending {
-				if pr.JobID == item.JobID {
-					inQueue = true
-					break
-				}
-			}
-		}
-
-		if inQueue {
+		if m.isJobEnqueued(item.JobID) {
 			item.Status = "enqueued"
 			continue
 		}
-
-		// Dequeued by scheduler — inspect scheduler diagnostics log for outcome
-		statusFound := false
-		diagPath := filepath.Join(m.ProjectRoot, paths.ProjectDataDir, paths.SchedulerDir, "diagnostics.jsonl")
-		if data, dErr := fileutil.ReadFile(diagPath); dErr == nil && len(data) > 0 {
-			scanData := data
-			if len(scanData) > 262144 {
-				scanData = scanData[len(scanData)-262144:]
-			}
-			lines := strings.Split(string(scanData), "\n")
-			for j := len(lines) - 1; j >= 0; j-- {
-				line := strings.TrimSpace(lines[j])
-				if line == "" || !strings.Contains(line, item.JobID) {
-					continue
-				}
-				var ev struct {
-					Status      string `json:"status"`
-					EventType   string `json:"event_type"`
-					JobID       string `json:"job_id"`
-					OperationID string `json:"operation_id"`
-				}
-				if json.Unmarshal([]byte(line), &ev) == nil {
-					match := ev.JobID == item.JobID || strings.Contains(ev.OperationID, item.JobID) || strings.Contains(line, item.JobID)
-					if match {
-						if ev.Status == "completed" || ev.EventType == "scheduler_job_completed" {
-							item.Status = "completed"
-							statusFound = true
-							break
-						} else if ev.Status == "failed" || ev.EventType == "scheduler_job_failed" {
-							item.Status = "failed"
-							statusFound = true
-							break
-						} else if ev.Status == "started" || ev.EventType == "scheduler_job_started" || ev.EventType == "trigger_queue_processing" {
-							item.Status = "processing"
-							statusFound = true
-							break
-						}
-					}
-				}
-			}
+		if st, ok := m.lookupJobDiagnosticStatus(item.JobID); ok {
+			item.Status = st
+			continue
 		}
-
-		if !statusFound {
-			if !item.TriggeredAt.IsZero() && time.Since(item.TriggeredAt) < 3*time.Second {
-				item.Status = "processing"
-			} else {
-				item.Status = "completed"
-			}
+		if !item.TriggeredAt.IsZero() && time.Since(item.TriggeredAt) < 3*time.Second {
+			item.Status = "processing"
+		} else {
+			item.Status = "completed"
 		}
 	}
+}
 
-	// 2. Read validation_cache.json snapshot (< 3ms, zero validation overhead)
+func (m *UIModel) isJobEnqueued(jobID string) bool {
+	tq := schedulerpkg.NewJobTriggerQueue(m.ProjectRoot)
+	pending, pErr := tq.PeekTriggerRequests()
+	if pErr != nil {
+		return false
+	}
+	for _, pr := range pending {
+		if pr.JobID == jobID {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *UIModel) lookupJobDiagnosticStatus(jobID string) (string, bool) {
+	diagPath := filepath.Join(m.ProjectRoot, paths.ProjectDataDir, paths.SchedulerDir, "diagnostics.jsonl")
+	data, dErr := fileutil.ReadFile(diagPath)
+	if dErr != nil || len(data) == 0 {
+		return "", false
+	}
+	const maxDiagTailBytes = 262144
+	scanData := data
+	if len(scanData) > maxDiagTailBytes {
+		scanData = scanData[len(scanData)-maxDiagTailBytes:]
+	}
+	lines := strings.Split(string(scanData), "\n")
+	for j := len(lines) - 1; j >= 0; j-- {
+		line := strings.TrimSpace(lines[j])
+		if line == "" || !strings.Contains(line, jobID) {
+			continue
+		}
+		var ev struct {
+			Status      string `json:"status"`
+			EventType   string `json:"event_type"`
+			JobID       string `json:"job_id"`
+			OperationID string `json:"operation_id"`
+		}
+		if json.Unmarshal([]byte(line), &ev) != nil {
+			continue
+		}
+		match := ev.JobID == jobID || strings.Contains(ev.OperationID, jobID) || strings.Contains(line, jobID)
+		if !match {
+			continue
+		}
+		if st, ok := classifyDiagEventStatus(ev.Status, ev.EventType); ok {
+			return st, true
+		}
+	}
+	return "", false
+}
+
+func classifyDiagEventStatus(evStatus, evType string) (string, bool) {
+	if evStatus == "completed" || evType == "scheduler_job_completed" {
+		return "completed", true
+	}
+	if evStatus == "failed" || evType == "scheduler_job_failed" {
+		return "failed", true
+	}
+	if evStatus == "started" || evType == "scheduler_job_started" || evType == "trigger_queue_processing" {
+		return "processing", true
+	}
+	return "", false
+}
+
+func (m *UIModel) loadValidationCacheViolations() ([]HealthViolationRow, int, int, int, int, time.Time) {
 	cachePath := filepath.Join(m.ProjectRoot, paths.ProjectDataDir, paths.CacheDir, paths.ValidationCacheFile)
 	data, err := fileutil.ReadFile(cachePath)
 	var violations []HealthViolationRow
@@ -247,38 +299,43 @@ func (m *UIModel) RefreshHealth() {
 		}
 	}
 
-	// Sort violations: Tier 1 first, then Tier 2, then Tier 3
 	sort.Slice(violations, func(i, j int) bool {
 		if violations[i].Tier != violations[j].Tier {
 			return violations[i].Tier < violations[j].Tier
 		}
 		return violations[i].ObjectID < violations[j].ObjectID
 	})
-	m.HealthViolations = violations
+	return violations, t1, t2, t3, autoFixCount, updatedTime
+}
 
-	// Freshness calculation
-	cacheValid := !updatedTime.IsZero()
-	freshness := "N/A"
-	if cacheValid {
-		age := time.Since(updatedTime)
-		if age > 15*time.Minute {
-			freshness = fmt.Sprintf("STALE (%dm ago)", int(age.Minutes()))
-		} else {
-			freshness = fmt.Sprintf("FRESH (%dm ago)", int(age.Minutes()))
-		}
+func formatCacheFreshness(updatedTime time.Time, cacheValid bool) string {
+	if !cacheValid {
+		return "N/A"
 	}
+	age := time.Since(updatedTime)
+	if age > 15*time.Minute {
+		return fmt.Sprintf("STALE (%dm ago)", int(age.Minutes()))
+	}
+	return fmt.Sprintf("FRESH (%dm ago)", int(age.Minutes()))
+}
 
-	status := "UNKNOWN"
+func resolveHealthOverallStatus(t1, t2, t3 int, cacheValid bool) string {
 	if t1 > 0 {
-		status = "BLOCKED"
-	} else if t2 > 0 {
-		status = "ATTENTION"
-	} else if t3 > 0 {
-		status = "NOTICE"
-	} else if cacheValid {
-		status = "HEALTHY"
+		return "BLOCKED"
 	}
+	if t2 > 0 {
+		return "ATTENTION"
+	}
+	if t3 > 0 {
+		return "NOTICE"
+	}
+	if cacheValid {
+		return "HEALTHY"
+	}
+	return "UNKNOWN"
+}
 
+func (m *UIModel) resolveHygieneStats() (int, bool, int, int, int, string) {
 	staleLocks := -1
 	staleLocksKnown := false
 	openFDs := -1
@@ -296,21 +353,24 @@ func (m *UIModel) RefreshHealth() {
 		if strings.TrimSpace(h.StorageSizeStr) != "" {
 			storSizeStr = h.StorageSizeStr
 		}
-	} else {
-		if m.TSDB != nil && strings.TrimSpace(m.TSDB.HygieneStats.StorageSizeStr) != "" {
-			storFiles = m.TSDB.HygieneStats.TotalStorageFiles
-			storSizeStr = m.TSDB.HygieneStats.StorageSizeStr
-		}
-		fdHooksMu.RLock()
-		fdProbe := probeProcessFDUsage
-		fdHooksMu.RUnlock()
-		if curOpen, curMax, fdErr := fdProbe(); fdErr == nil && curOpen >= 0 && curMax > 0 {
-			openFDs = curOpen
-			maxFDs = curMax
-		}
+		return staleLocks, staleLocksKnown, openFDs, maxFDs, storFiles, storSizeStr
 	}
 
-	// 3. Query Daemon Process Group Overseer & Managed Daemons (< 5ms)
+	if m.TSDB != nil && strings.TrimSpace(m.TSDB.HygieneStats.StorageSizeStr) != "" {
+		storFiles = m.TSDB.HygieneStats.TotalStorageFiles
+		storSizeStr = m.TSDB.HygieneStats.StorageSizeStr
+	}
+	fdHooksMu.RLock()
+	fdProbe := probeProcessFDUsage
+	fdHooksMu.RUnlock()
+	if curOpen, curMax, fdErr := fdProbe(); fdErr == nil && curOpen >= 0 && curMax > 0 {
+		openFDs = curOpen
+		maxFDs = curMax
+	}
+	return staleLocks, staleLocksKnown, openFDs, maxFDs, storFiles, storSizeStr
+}
+
+func (m *UIModel) probeOverseerHealth() ([]DaemonHealthRow, bool, string, int, int) {
 	var daemonRows []DaemonHealthRow
 	overseerRunning := false
 	var overseerState string
@@ -347,11 +407,9 @@ func (m *UIModel) RefreshHealth() {
 			}
 		}
 	case overseer.OverseerStateUnverifiable:
-		overseerRunning = false
 		overseerState = "UNKNOWN"
 		daemonRows, daemonsTotal = loadRegistryDaemonRows(m.ProjectRoot, "unknown", "UNKNOWN", "N/A")
 	default:
-		overseerRunning = false
 		overseerState = "STANDBY"
 		daemonRows, daemonsTotal = loadRegistryDaemonRows(m.ProjectRoot, string(overseer.ActualStateStopped), "STOPPED", "--")
 	}
@@ -359,28 +417,7 @@ func (m *UIModel) RefreshHealth() {
 	sort.Slice(daemonRows, func(i, j int) bool {
 		return daemonRows[i].Name < daemonRows[j].Name
 	})
-	m.DaemonHealth = daemonRows
-
-	m.HealthSummary = HealthSummary{
-		LastChecked:      updatedTime,
-		CheckFreshness:   freshness,
-		OverallStatus:    status,
-		TotalViolations:  len(violations),
-		Tier1Count:       t1,
-		Tier2Count:       t2,
-		Tier3Count:       t3,
-		AutoFixableCount: autoFixCount,
-		StaleLocksCount:  staleLocks,
-		StaleLocksKnown:  staleLocksKnown,
-		StorageFiles:     storFiles,
-		StorageSizeStr:   storSizeStr,
-		OpenFileDesc:     openFDs,
-		MaxFileDesc:      maxFDs,
-		OverseerRunning:  overseerRunning,
-		OverseerState:    overseerState,
-		DaemonsRunning:   daemonsRunning,
-		DaemonsTotal:     daemonsTotal,
-	}
+	return daemonRows, overseerRunning, overseerState, daemonsRunning, daemonsTotal
 }
 
 func formatDaemonStatus(d overseer.DaemonStatus) (string, string) {

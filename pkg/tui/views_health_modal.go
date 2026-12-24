@@ -113,43 +113,62 @@ func renderHealthTab(b *strings.Builder, m *UIModel) {
 		w = 80
 	}
 
-	hs := m.HealthSummary
+	renderHealthVitalsPanel(b, m, w)
+	renderOverseerDaemonSection(b, m, w)
+	renderActionCenterSection(b, m, w)
+	renderHealthViolationsSection(b, m, w)
+}
 
-	// 1. Health & Integrity Vitals Card (TDS Panel)
+func resolveFreshnessBadge(freshnessVal string) string {
+	if strings.HasPrefix(freshnessVal, "FRESH") {
+		return tds.Badge("OK")
+	}
+	if strings.HasPrefix(freshnessVal, "STALE") {
+		return tds.Badge("WARN")
+	}
+	if freshnessVal == "N/A" || freshnessVal == "NO SNAPSHOT" {
+		return tds.Badge("N/A")
+	}
+	return tds.Badge("UNKNOWN")
+}
+
+func resolveIntegrityBadge(integrityStatus string) string {
+	switch integrityStatus {
+	case "HEALTHY":
+		return tds.Badge("HEALTHY")
+	case "BLOCKED":
+		return tds.Badge("FAIL")
+	case "ATTENTION":
+		return tds.Badge("WARN")
+	case "NOTICE":
+		return tds.Badge("NOTICE")
+	default:
+		return tds.Badge("UNKNOWN")
+	}
+}
+
+func isOverseerUnknownState(hs HealthSummary) bool {
+	return !hs.OverseerRunning &&
+		(strings.EqualFold(hs.OverseerState, "UNKNOWN") ||
+			strings.EqualFold(hs.OverseerState, string(overseer.OverseerStateUnverifiable)))
+}
+
+func renderHealthVitalsPanel(b *strings.Builder, m *UIModel, w int) {
+	hs := m.HealthSummary
 	integrityStatus := strings.TrimSpace(hs.OverallStatus)
 	if integrityStatus == "" {
 		integrityStatus = "UNKNOWN"
-	}
-	statusBadge := tds.Badge("UNKNOWN")
-	switch integrityStatus {
-	case "HEALTHY":
-		statusBadge = tds.Badge("HEALTHY")
-	case "BLOCKED":
-		statusBadge = tds.Badge("FAIL")
-	case "ATTENTION":
-		statusBadge = tds.Badge("WARN")
-	case "NOTICE":
-		statusBadge = tds.Badge("NOTICE")
 	}
 
 	freshnessVal := strings.TrimSpace(hs.CheckFreshness)
 	if freshnessVal == "" {
 		freshnessVal = "N/A"
 	}
-	freshBadge := tds.Badge("UNKNOWN")
-	if strings.HasPrefix(freshnessVal, "FRESH") {
-		freshBadge = tds.Badge("OK")
-	} else if strings.HasPrefix(freshnessVal, "STALE") {
-		freshBadge = tds.Badge("WARN")
-	} else if freshnessVal == "N/A" || freshnessVal == "NO SNAPSHOT" {
-		freshBadge = tds.Badge("N/A")
-	}
 
-	overseerUnknown := !hs.OverseerRunning && (strings.EqualFold(hs.OverseerState, "UNKNOWN") || strings.EqualFold(hs.OverseerState, string(overseer.OverseerStateUnverifiable)))
 	overseerValue := fmt.Sprintf("%d/%d running", hs.DaemonsRunning, hs.DaemonsTotal)
 	overseerBadge := tds.Badge("ACTIVE")
 	if !hs.OverseerRunning {
-		if overseerUnknown {
+		if isOverseerUnknownState(hs) {
 			overseerValue = "UNKNOWN"
 			overseerBadge = tds.Badge("UNKNOWN")
 		} else {
@@ -182,8 +201,8 @@ func renderHealthTab(b *strings.Builder, m *UIModel) {
 	}
 
 	row1 := []tds.StatItem{
-		{Label: "Kernel Integrity", Value: integrityStatus, Extra: statusBadge},
-		{Label: "Validation Cache", Value: freshnessVal, Extra: freshBadge},
+		{Label: "Kernel Integrity", Value: integrityStatus, Extra: resolveIntegrityBadge(integrityStatus)},
+		{Label: "Validation Cache", Value: freshnessVal, Extra: resolveFreshnessBadge(freshnessVal)},
 		{Label: "Active Violations", Value: violationsValue, Extra: violationsExtra},
 	}
 	row2 := []tds.StatItem{
@@ -207,105 +226,112 @@ func renderHealthTab(b *strings.Builder, m *UIModel) {
 	}
 	b.WriteString(tds.Panel("Kernel Integrity Radar & System Health", panelLines, w, tds.BorderRounded))
 	b.WriteString("\n")
+}
 
-	// 2. Process Group Overseer & Managed Daemons Section
-	if len(m.DaemonHealth) > 0 {
-		overseerHeader := "⚡ PROCESS GROUP OVERSEER & DAEMONS"
-		if hs.OverseerRunning {
-			overseerHeader += " [OVERSEER ACTIVE]"
-		} else if overseerUnknown {
-			overseerHeader += " [OVERSEER UNKNOWN]"
-		} else {
-			overseerHeader += " [OVERSEER STANDBY]"
-		}
-		b.WriteString(tds.SectionDivider(overseerHeader, w))
-
-		dTable := tds.NewTable(w).
-			AddColumn("DAEMON", tds.AlignLeft, 14, 0.16).
-			AddColumn("DESIRED", tds.AlignCenter, 10, 0.12).
-			AddColumn("ACTUAL", tds.AlignCenter, 10, 0.12).
-			AddColumn("PID", tds.AlignCenter, 8, 0.10).
-			AddColumn("PGID", tds.AlignCenter, 8, 0.10).
-			AddColumn("RESTARTS", tds.AlignCenter, 10, 0.12).
-			AddColumn("UPTIME", tds.AlignCenter, 12, 0.14).
-			AddColumn("STATUS", tds.AlignCenter, 10, 0.14)
-
-		for _, d := range m.DaemonHealth {
-			stBadge := dim(d.Status)
-			switch d.Status {
-			case "HEALTHY", "RUNNING":
-				stBadge = greenBold(d.Status)
-			case "BACKOFF", "UNKNOWN":
-				stBadge = yellowBold(d.Status)
-			case "CRASHED", "FAIL":
-				stBadge = redBold(d.Status)
-			}
-
-			pidStr := "--"
-			if d.PID > 0 {
-				pidStr = fmt.Sprintf("%d", d.PID)
-			}
-			pgidStr := "--"
-			if d.PGID > 0 {
-				pgidStr = fmt.Sprintf("%d", d.PGID)
-			}
-			uptimeStr := d.Uptime
-			if strings.TrimSpace(uptimeStr) == "" {
-				uptimeStr = "N/A"
-			}
-
-			dTable.AddRow(
-				cyanBold(d.Name),
-				d.DesiredState,
-				d.ActualState,
-				pidStr,
-				pgidStr,
-				fmt.Sprintf("%d", d.RestartCount),
-				uptimeStr,
-				stBadge,
-			)
-		}
-		b.WriteString(dTable.Render())
-		b.WriteString("\n")
+func resolveOverseerHeader(hs HealthSummary) string {
+	const prefix = "⚡ PROCESS GROUP OVERSEER & DAEMONS"
+	if hs.OverseerRunning {
+		return prefix + " [OVERSEER ACTIVE]"
 	}
-
-	// 3. Action Center Card (Tray-Backed Scheduler Triggers)
-	if len(m.ActionItems) > 0 {
-		b.WriteString(tds.SectionDivider("⚡ ACTION CENTER (Press key to trigger background scheduler job)", w))
-		var actionLines []string
-		for _, item := range m.ActionItems {
-			keyBadge := whiteBold(fmt.Sprintf("[%s]", strings.ToUpper(item.Key)))
-			nameStr := cyanBold(item.Name)
-			stStr := dim(item.JobID)
-			if item.IsTriggered {
-				switch item.Status {
-				case "completed", "processed":
-					stStr = greenBold("✓ PROCESSED")
-				case "processing":
-					stStr = yellowBold("⚡ PROCESSING")
-				case "failed":
-					stStr = redBold("✗ FAILED")
-				default:
-					stStr = cyanBold("⏳ ENQUEUED")
-				}
-			}
-			actionLines = append(actionLines, fmt.Sprintf("  %s %-24s %-40s %s", keyBadge, nameStr, item.Description, stStr))
-		}
-		// Print top 4-6 actions
-		limit := 4
-		if m.Height >= 40 {
-			limit = 6
-		}
-		if len(actionLines) < limit {
-			limit = len(actionLines)
-		}
-		for i := 0; i < limit; i++ {
-			b.WriteString(actionLines[i] + "\n")
-		}
-		b.WriteString("\n")
+	if isOverseerUnknownState(hs) {
+		return prefix + " [OVERSEER UNKNOWN]"
 	}
+	return prefix + " [OVERSEER STANDBY]"
+}
 
-	// 3. Active Violations & Integrity Warnings Table
+func renderOverseerDaemonSection(b *strings.Builder, m *UIModel, w int) {
+	if len(m.DaemonHealth) == 0 {
+		return
+	}
+	b.WriteString(tds.SectionDivider(resolveOverseerHeader(m.HealthSummary), w))
+
+	dTable := tds.NewTable(w).
+		AddColumn("DAEMON", tds.AlignLeft, 14, 0.16).
+		AddColumn("DESIRED", tds.AlignCenter, 10, 0.12).
+		AddColumn("ACTUAL", tds.AlignCenter, 10, 0.12).
+		AddColumn("PID", tds.AlignCenter, 8, 0.10).
+		AddColumn("PGID", tds.AlignCenter, 8, 0.10).
+		AddColumn("RESTARTS", tds.AlignCenter, 10, 0.12).
+		AddColumn("UPTIME", tds.AlignCenter, 12, 0.14).
+		AddColumn("STATUS", tds.AlignCenter, 10, 0.14)
+
+	for _, d := range m.DaemonHealth {
+		stBadge := dim(d.Status)
+		switch d.Status {
+		case "HEALTHY", "RUNNING":
+			stBadge = greenBold(d.Status)
+		case "BACKOFF", "UNKNOWN":
+			stBadge = yellowBold(d.Status)
+		case "CRASHED", "FAIL":
+			stBadge = redBold(d.Status)
+		}
+
+		pidStr := "--"
+		if d.PID > 0 {
+			pidStr = fmt.Sprintf("%d", d.PID)
+		}
+		pgidStr := "--"
+		if d.PGID > 0 {
+			pgidStr = fmt.Sprintf("%d", d.PGID)
+		}
+		uptimeStr := d.Uptime
+		if strings.TrimSpace(uptimeStr) == "" {
+			uptimeStr = "N/A"
+		}
+
+		dTable.AddRow(
+			cyanBold(d.Name),
+			d.DesiredState,
+			d.ActualState,
+			pidStr,
+			pgidStr,
+			fmt.Sprintf("%d", d.RestartCount),
+			uptimeStr,
+			stBadge,
+		)
+	}
+	b.WriteString(dTable.Render())
+	b.WriteString("\n")
+}
+
+func renderActionCenterSection(b *strings.Builder, m *UIModel, w int) {
+	if len(m.ActionItems) == 0 {
+		return
+	}
+	b.WriteString(tds.SectionDivider("⚡ ACTION CENTER (Press key to trigger background scheduler job)", w))
+	var actionLines []string
+	for _, item := range m.ActionItems {
+		keyBadge := whiteBold(fmt.Sprintf("[%s]", strings.ToUpper(item.Key)))
+		nameStr := cyanBold(item.Name)
+		stStr := dim(item.JobID)
+		if item.IsTriggered {
+			switch item.Status {
+			case "completed", "processed":
+				stStr = greenBold("✓ PROCESSED")
+			case "processing":
+				stStr = yellowBold("⚡ PROCESSING")
+			case "failed":
+				stStr = redBold("✗ FAILED")
+			default:
+				stStr = cyanBold("⏳ ENQUEUED")
+			}
+		}
+		actionLines = append(actionLines, fmt.Sprintf("  %s %-24s %-40s %s", keyBadge, nameStr, item.Description, stStr))
+	}
+	limit := 4
+	if m.Height >= 40 {
+		limit = 6
+	}
+	if len(actionLines) < limit {
+		limit = len(actionLines)
+	}
+	for i := 0; i < limit; i++ {
+		b.WriteString(actionLines[i] + "\n")
+	}
+	b.WriteString("\n")
+}
+
+func renderHealthViolationsSection(b *strings.Builder, m *UIModel, w int) {
 	violations := m.GetVisibleHealthViolations()
 	if len(violations) == 0 {
 		b.WriteString(tds.SectionDivider("ACTIVE VIOLATIONS & INTEGRITY WARNINGS", w))
@@ -337,8 +363,7 @@ func renderHealthTab(b *strings.Builder, m *UIModel) {
 		availRows = 3
 	}
 
-	total := len(violations)
-	start, end := computeVisibleWindow(m.SelectedIndex, availRows, total)
+	start, end := computeVisibleWindow(m.SelectedIndex, availRows, len(violations))
 	visible := violations[start:end]
 
 	for i, v := range visible {
@@ -358,14 +383,7 @@ func renderHealthTab(b *strings.Builder, m *UIModel) {
 
 		actualIdx := start + i
 		idCell := tds.RowCursor(actualIdx == m.SelectedIndex, v.ObjectID)
-
-		vTable.AddRow(
-			tierStr,
-			sevBadge,
-			v.Kind,
-			idCell,
-			v.Message,
-		)
+		vTable.AddRow(tierStr, sevBadge, v.Kind, idCell, v.Message)
 	}
 
 	b.WriteString(vTable.Render())
