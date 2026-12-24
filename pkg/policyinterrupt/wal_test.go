@@ -77,7 +77,10 @@ func TestGate_LoadLatestCriticalUnacked(t *testing.T) {
 	if err := AppendAck(projectRoot, AckRecord{Profile: "policy", DedupeKey: dedupe, AckedBy: "account:x"}); err != nil {
 		t.Fatalf("AppendAck: %v", err)
 	}
-	acks2, _ := LoadAcksIncremental(projectRoot)
+	acks2, err := LoadAcksIncremental(projectRoot)
+	if err != nil {
+		t.Fatalf("LoadAcksIncremental 2: %v", err)
+	}
 	latest2, err := LoadLatestCriticalUnacked(projectRoot, acks2)
 	if err != nil {
 		t.Fatalf("LoadLatestCriticalUnacked 2: %v", err)
