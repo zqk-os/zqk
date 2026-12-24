@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -112,5 +114,37 @@ func TestAsyncHandler_CapacityLimit(t *testing.T) {
 	wg.Wait()
 	if err == nil {
 		t.Fatalf("expected error due to capacity limit")
+	}
+}
+
+func TestAsyncHandler_DeterministicTimeout(t *testing.T) {
+	t.Parallel()
+
+	blockCh := make(chan struct{})
+	t.Cleanup(func() {
+		close(blockCh)
+	})
+
+	ah := NewAsyncHandler(HandlerFunc(func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		<-blockCh
+		return map[string]any{"ok": true}, nil
+	}), AsyncHandlerConfig{
+		MaxConcurrent: 2,
+		Timeout:       40 * time.Millisecond,
+	})
+
+	res, err := ah.Handle(context.Background(), "blocked.method", nil)
+	if res != nil {
+		t.Fatalf("expected nil result on timeout, got %#v", res)
+	}
+	var rpcErr *JSONRPCError
+	if !errors.As(err, &rpcErr) {
+		t.Fatalf("expected *JSONRPCError on timeout, got %T: %v", err, err)
+	}
+	if rpcErr.Code != ServerError {
+		t.Errorf("expected JSON-RPC error code %d, got %d", ServerError, rpcErr.Code)
+	}
+	if !strings.Contains(rpcErr.Message, "Operation timed out") {
+		t.Errorf("expected timeout message, got %q", rpcErr.Message)
 	}
 }
