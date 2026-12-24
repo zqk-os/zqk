@@ -39,9 +39,58 @@ func (d *GoDiscoverer) Discover(ctx context.Context, projectRoot, relPath string
 		return nil, err
 	}
 
-	// 1. Extract build tags from file comments
+	fileTags := extractGoBuildTags(node.Comments)
+	pkgName := node.Name.Name
+	pkgTarget := resolveGoPackageTarget(relPath)
+
+	var targets []DiscoveredTarget
+	for _, decl := range node.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name == nil {
+			continue
+		}
+
+		name := fn.Name.Name
+		isTest := strings.HasPrefix(name, "Test")
+		isBenchmark := strings.HasPrefix(name, "Benchmark")
+		isExample := strings.HasPrefix(name, "Example")
+		if !isTest && !isBenchmark && !isExample {
+			continue
+		}
+
+		criteriaRefs, reqRefs, fnTags := extractGoFuncMetadata(fn.Doc, fileTags)
+		execCmd := fmt.Sprintf("go test -run '^%s$' %s", name, pkgTarget)
+		if isBenchmark {
+			execCmd = fmt.Sprintf("go test -bench '^%s$' -run '^$' %s", name, pkgTarget)
+		}
+
+		targets = append(targets, DiscoveredTarget{
+			Path:             relPath,
+			Language:         "go",
+			Package:          pkgName,
+			Function:         name,
+			Line:             fset.Position(fn.Pos()).Line,
+			Tags:             fnTags,
+			CriteriaRefs:     criteriaRefs,
+			RequirementRefs:  reqRefs,
+			ExecutionCommand: execCmd,
+		})
+	}
+
+	return targets, nil
+}
+
+func resolveGoPackageTarget(relPath string) string {
+	relDir := filepath.Dir(relPath)
+	if relDir == "." || relDir == "" {
+		return "."
+	}
+	return "./" + relDir
+}
+
+func extractGoBuildTags(comments []*ast.CommentGroup) []string {
 	var fileTags []string
-	for _, commentGroup := range node.Comments {
+	for _, commentGroup := range comments {
 		for _, c := range commentGroup.List {
 			text := strings.TrimSpace(c.Text)
 			if strings.HasPrefix(text, "//go:build ") {
@@ -53,90 +102,38 @@ func (d *GoDiscoverer) Discover(ctx context.Context, projectRoot, relPath string
 			}
 		}
 	}
+	return fileTags
+}
 
-	pkgName := node.Name.Name
-	relDir := filepath.Dir(relPath)
-	if relDir == "." {
-		relDir = ""
+func extractGoFuncMetadata(doc *ast.CommentGroup, fileTags []string) ([]string, []string, []string) {
+	var criteriaRefs []string
+	var reqRefs []string
+	fnTags := append([]string(nil), fileTags...)
+
+	if doc == nil {
+		return criteriaRefs, reqRefs, fnTags
 	}
-
-	var targets []DiscoveredTarget
-
-	// 2. Iterate AST declarations
-	for _, decl := range node.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Name == nil {
-			continue
+	for _, comment := range doc.List {
+		txt := comment.Text
+		criteriaRefs = appendCommaSeparatedMatches(criteriaRefs, critRegex, txt)
+		reqRefs = appendCommaSeparatedMatches(reqRefs, reqRegex, txt)
+		if m := tagRegex.FindStringSubmatch(txt); len(m) > 1 {
+			fnTags = append(fnTags, strings.TrimSpace(m[1]))
 		}
-
-		name := fn.Name.Name
-		isTest := strings.HasPrefix(name, "Test")
-		isBenchmark := strings.HasPrefix(name, "Benchmark")
-		isExample := strings.HasPrefix(name, "Example")
-
-		if !isTest && !isBenchmark && !isExample {
-			continue
-		}
-
-		line := fset.Position(fn.Pos()).Line
-
-		// Extract doc comment metadata
-		var criteriaRefs []string
-		var reqRefs []string
-		var fnTags []string
-		fnTags = append(fnTags, fileTags...)
-
-		if fn.Doc != nil {
-			for _, comment := range fn.Doc.List {
-				txt := comment.Text
-				if m := critRegex.FindStringSubmatch(txt); len(m) > 1 {
-					parts := strings.Split(m[1], ",")
-					for _, p := range parts {
-						p = strings.TrimSpace(p)
-						if p != "" {
-							criteriaRefs = append(criteriaRefs, p)
-						}
-					}
-				}
-				if m := reqRegex.FindStringSubmatch(txt); len(m) > 1 {
-					parts := strings.Split(m[1], ",")
-					for _, p := range parts {
-						p = strings.TrimSpace(p)
-						if p != "" {
-							reqRefs = append(reqRefs, p)
-						}
-					}
-				}
-				if m := tagRegex.FindStringSubmatch(txt); len(m) > 1 {
-					fnTags = append(fnTags, strings.TrimSpace(m[1]))
-				}
-			}
-		}
-
-		pkgTarget := "./" + relDir
-		if relDir == "" {
-			pkgTarget = "."
-		}
-
-		execCmd := fmt.Sprintf("go test -run '^%s$' %s", name, pkgTarget)
-		if isBenchmark {
-			execCmd = fmt.Sprintf("go test -bench '^%s$' -run '^$' %s", name, pkgTarget)
-		}
-
-		target := DiscoveredTarget{
-			Path:             relPath,
-			Language:         "go",
-			Package:          pkgName,
-			Function:         name,
-			Line:             line,
-			Tags:             fnTags,
-			CriteriaRefs:     criteriaRefs,
-			RequirementRefs:  reqRefs,
-			ExecutionCommand: execCmd,
-		}
-
-		targets = append(targets, target)
 	}
+	return criteriaRefs, reqRefs, fnTags
+}
 
-	return targets, nil
+func appendCommaSeparatedMatches(dst []string, re *regexp.Regexp, txt string) []string {
+	m := re.FindStringSubmatch(txt)
+	if len(m) <= 1 {
+		return dst
+	}
+	for _, p := range strings.Split(m[1], ",") {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			dst = append(dst, p)
+		}
+	}
+	return dst
 }

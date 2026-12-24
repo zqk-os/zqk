@@ -47,12 +47,42 @@ func (e *Engine) Discover(ctx context.Context, opts DiscoveryOptions) ([]Discove
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	root := strings.TrimSpace(opts.ProjectRoot)
+	cleanRoot, canonicalRoot, err := resolveDiscoveryRoot(opts.ProjectRoot)
+	if err != nil {
+		return nil, err
+	}
+
+	workers := resolveDiscoveryWorkers(opts.Workers)
+	cache := openDiscoveryCache(cleanRoot, opts)
+
+	// 1. Gather all candidate files
+	candidates, err := e.collectCandidateFiles(cleanRoot, canonicalRoot, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	// 2. Process files through worker pool
+	allTargets, err := e.runDiscoveryWorkers(ctx, cleanRoot, candidates, opts, cache, workers)
+	if err != nil {
+		return nil, err
+	}
+
+	if cache != nil {
+		if saveErr := cache.Save(); saveErr != nil {
+			logging.LogSwallowedError(saveErr)
+		}
+	}
+
+	return allTargets, nil
+}
+
+func resolveDiscoveryRoot(projectRoot string) (string, string, error) {
+	root := strings.TrimSpace(projectRoot)
 	if root == "" {
 		var err error
 		root, err = fileutil.Getwd()
 		if err != nil {
-			return nil, errfmt.Newf("failed to determine project root").Wrap(err)
+			return "", "", errfmt.Newf("failed to determine project root").Wrap(err)
 		}
 	}
 	cleanRoot := filepath.Clean(root)
@@ -62,31 +92,39 @@ func (e *Engine) Discover(ctx context.Context, opts DiscoveryOptions) ([]Discove
 	if err != nil {
 		canonicalRoot = cleanRoot
 	}
+	return cleanRoot, canonicalRoot, nil
+}
 
-	workers := opts.Workers
-	if workers <= 0 {
-		workers = runtime.NumCPU()
-		if workers < 2 {
-			workers = 2
-		}
+func resolveDiscoveryWorkers(requested int) int {
+	if requested > 0 {
+		return requested
 	}
-
-	var cache *DiscoveryCache
-	if opts.Incremental {
-		cachePath := opts.CachePath
-		if cachePath == "" {
-			cachePath = filepath.Join(cleanRoot, paths.ProjectDataDir, paths.CacheDir, "test_discovery.json")
-		}
-		cache = LoadCache(cachePath)
+	workers := runtime.NumCPU()
+	if workers < 2 {
+		return 2
 	}
+	return workers
+}
 
-	// 1. Gather all candidate files
-	candidates, err := e.collectCandidateFiles(cleanRoot, canonicalRoot, opts)
-	if err != nil {
-		return nil, err
+func openDiscoveryCache(cleanRoot string, opts DiscoveryOptions) *DiscoveryCache {
+	if !opts.Incremental {
+		return nil
 	}
+	cachePath := opts.CachePath
+	if cachePath == "" {
+		cachePath = filepath.Join(cleanRoot, paths.ProjectDataDir, paths.CacheDir, "test_discovery.json")
+	}
+	return LoadCache(cachePath)
+}
 
-	// 2. Process files through worker pool
+func (e *Engine) runDiscoveryWorkers(
+	ctx context.Context,
+	cleanRoot string,
+	candidates []fileCandidate,
+	opts DiscoveryOptions,
+	cache *DiscoveryCache,
+	workers int,
+) ([]DiscoveredTarget, error) {
 	taskCh := make(chan fileCandidate, len(candidates))
 	for _, c := range candidates {
 		taskCh <- c
@@ -113,41 +151,10 @@ func (e *Engine) Discover(ctx context.Context, opts DiscoveryOptions) ([]Discove
 				default:
 				}
 
-				// Check cache
-				if cache != nil {
-					if targets, ok := cache.Get(t.relPath, t.info.ModTime(), nil); ok {
-						mu.Lock()
-						allTargets = append(allTargets, targets...)
-						mu.Unlock()
-						continue
-					}
-				}
-
-				// Read file statically
-				content, err := fileutil.ReadFile(t.absPath)
-				if err != nil {
+				fileTargets, ok := e.discoverFileTargets(ctx, cleanRoot, t, opts, cache)
+				if !ok {
 					continue
 				}
-
-				// Dispatch to matching discoverer
-				var fileTargets []DiscoveredTarget
-				for _, d := range e.discoverers {
-					if len(opts.Languages) > 0 && !containsString(opts.Languages, d.Language()) {
-						continue
-					}
-					if d.CanHandle(t.relPath) {
-						found, err := d.Discover(ctx, cleanRoot, t.relPath, content)
-						if err != nil {
-							continue
-						}
-						fileTargets = append(fileTargets, found...)
-					}
-				}
-
-				if cache != nil {
-					cache.Set(t.relPath, t.info.ModTime(), content, fileTargets)
-				}
-
 				mu.Lock()
 				allTargets = append(allTargets, fileTargets...)
 				mu.Unlock()
@@ -168,12 +175,45 @@ func (e *Engine) Discover(ctx context.Context, opts DiscoveryOptions) ([]Discove
 	if firstErr != nil {
 		return nil, firstErr
 	}
+	return allTargets, nil
+}
 
+func (e *Engine) discoverFileTargets(
+	ctx context.Context,
+	cleanRoot string,
+	t fileCandidate,
+	opts DiscoveryOptions,
+	cache *DiscoveryCache,
+) ([]DiscoveredTarget, bool) {
 	if cache != nil {
-		_ = cache.Save()
+		if targets, ok := cache.Get(t.relPath, t.info.ModTime(), nil); ok {
+			return targets, true
+		}
 	}
 
-	return allTargets, nil
+	content, err := fileutil.ReadFile(t.absPath)
+	if err != nil {
+		return nil, false
+	}
+
+	var fileTargets []DiscoveredTarget
+	for _, d := range e.discoverers {
+		if len(opts.Languages) > 0 && !containsString(opts.Languages, d.Language()) {
+			continue
+		}
+		if d.CanHandle(t.relPath) {
+			found, err := d.Discover(ctx, cleanRoot, t.relPath, content)
+			if err != nil {
+				continue
+			}
+			fileTargets = append(fileTargets, found...)
+		}
+	}
+
+	if cache != nil {
+		cache.Set(t.relPath, t.info.ModTime(), content, fileTargets)
+	}
+	return fileTargets, true
 }
 
 type fileCandidate struct {
@@ -272,20 +312,7 @@ func (e *Engine) GenerateTestCaseObject(target DiscoveredTarget, projectRoot str
 	h := sha256.Sum256([]byte(rawID))
 	tcID := fmt.Sprintf("TST-%s-%s", strings.ToUpper(target.Language), hex.EncodeToString(h[:4]))
 
-	category := "unit"
-	for _, tag := range target.Tags {
-		lower := strings.ToLower(tag)
-		if strings.Contains(lower, "integration") {
-			category = "integration"
-			break
-		} else if strings.Contains(lower, "e2e") {
-			category = "e2e"
-			break
-		} else if strings.Contains(lower, "benchmark") || strings.Contains(lower, "perf") {
-			category = "performance"
-			break
-		}
-	}
+	category := classifyTestCategory(target.Tags)
 
 	now := time.Now().UTC().Format(time.RFC3339)
 
@@ -309,6 +336,21 @@ func (e *Engine) GenerateTestCaseObject(target DiscoveredTarget, projectRoot str
 	}
 
 	return tcObj, nil
+}
+
+func classifyTestCategory(tags []string) string {
+	for _, tag := range tags {
+		lower := strings.ToLower(tag)
+		switch {
+		case strings.Contains(lower, "integration"):
+			return "integration"
+		case strings.Contains(lower, "e2e"):
+			return "e2e"
+		case strings.Contains(lower, "benchmark") || strings.Contains(lower, "perf"):
+			return "performance"
+		}
+	}
+	return "unit"
 }
 
 func isPathWithinRoot(targetPath, rootPath string) bool {
