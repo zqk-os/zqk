@@ -246,47 +246,12 @@ type WalkFieldKeyFixResult struct {
 
 // WalkAndFixFieldKeyLiterals lists Go files via git, applies FixFieldKeyLiteralsInFile, optionally writes.
 func WalkAndFixFieldKeyLiterals(cfg WalkFieldKeyFixConfig) (*WalkFieldKeyFixResult, error) {
-	res := &WalkFieldKeyFixResult{}
-	if strings.TrimSpace(cfg.RepoRoot) == "" {
-		return nil, errfmt.Errorf("RepoRoot is empty")
-	}
-	absRoot, err := filepath.Abs(cfg.RepoRoot)
-	if err != nil {
-		return nil, errfmt.Newf("resolve RepoRoot").Wrap(err)
-	}
-	fkPath := cfg.FieldKeysPath
-	if fkPath == "" {
-		var err error
-		fkPath, err = paths.ObjectsFieldKeysGoPath(cfg.RepoRoot)
-		if err != nil {
-			return nil, errfmt.Newf("field_keys path").Wrap(err)
-		}
-	}
-	fkSrc, err := fileutil.ReadFile(fkPath)
-	if err != nil {
-		return nil, errfmt.Newf("read field_keys.go").Wrap(err)
-	}
-	wireToConst, err := LoadFieldKeyWireToConstName(fkSrc)
+	absRoot, wireToConst, files, err := resolveFieldKeyFixInputs(cfg)
 	if err != nil {
 		return nil, err
 	}
 
-	var files []string
-	if len(cfg.FilePaths) > 0 {
-		for _, p := range cfg.FilePaths {
-			p = filepath.ToSlash(strings.TrimSpace(p))
-			if p == "" {
-				continue
-			}
-			files = append(files, p)
-		}
-	} else {
-		files, err = gitListGoFiles(cfg.RepoRoot)
-		if err != nil {
-			return nil, err
-		}
-	}
-
+	res := &WalkFieldKeyFixResult{}
 	for _, rel := range files {
 		rel = filepath.ToSlash(rel)
 		if !ShouldScanFieldKeyLiteralPath(rel) {
@@ -295,60 +260,104 @@ func WalkAndFixFieldKeyLiterals(cfg WalkFieldKeyFixConfig) (*WalkFieldKeyFixResu
 		if !cfg.IncludeTests && strings.HasSuffix(rel, "_test.go") {
 			continue
 		}
-		if len(cfg.PathPrefixes) > 0 {
-			var match bool
-			for _, pre := range cfg.PathPrefixes {
-				pre = filepath.ToSlash(strings.TrimSuffix(strings.TrimSpace(pre), "/"))
-				if pre == "" {
-					continue
-				}
-				if rel == pre || strings.HasPrefix(rel, pre+"/") {
-					match = true
-					break
-				}
-			}
-			if !match {
-				continue
-			}
-		}
-		abs := filepath.Join(absRoot, filepath.FromSlash(rel))
-		relCheck, relErr := filepath.Rel(absRoot, abs)
-		if relErr != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) || filepath.IsAbs(relCheck) {
-			res.Errors = append(res.Errors, fmt.Sprintf("%s: path escapes repo root", rel))
+		if len(cfg.PathPrefixes) > 0 && !matchesAnyPathPrefix(rel, cfg.PathPrefixes) {
 			continue
 		}
-		src, err := fileutil.ReadFile(abs)
-		if err != nil {
-			res.Errors = append(res.Errors, fmt.Sprintf("%s: read: %v", rel, err))
-			continue
-		}
-		if isGeneratedSource(src) {
-			continue
-		}
-		res.FilesScanned++
-		newSrc, n, err := FixFieldKeyLiteralsInFile(abs, src, wireToConst, "")
-		if err != nil {
-			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", rel, err))
-			continue
-		}
-		if n == 0 {
-			continue
-		}
-		res.TotalFixes += n
-		if cfg.Write {
-			mode := fileutil.FileMode(paths.FilePerm600)
-			if fi, statErr := fileutil.Stat(abs); statErr == nil {
-				mode = fi.Mode() & 0o777
-			}
-			if err := fileutil.WriteFile(abs, newSrc, mode); err != nil {
-				res.Errors = append(res.Errors, fmt.Sprintf("%s: write: %v", rel, err))
-				continue
-			}
-		}
-		res.FilesChanged++
-		res.ChangedPaths = append(res.ChangedPaths, rel)
+		fixSingleFieldKeyFile(absRoot, rel, wireToConst, cfg.Write, res)
 	}
 	return res, nil
+}
+
+func resolveFieldKeyFixInputs(cfg WalkFieldKeyFixConfig) (string, map[string]string, []string, error) {
+	if strings.TrimSpace(cfg.RepoRoot) == "" {
+		return "", nil, nil, errfmt.Errorf("RepoRoot is empty")
+	}
+	absRoot, err := filepath.Abs(cfg.RepoRoot)
+	if err != nil {
+		return "", nil, nil, errfmt.Newf("resolve RepoRoot").Wrap(err)
+	}
+	fkPath := cfg.FieldKeysPath
+	if fkPath == "" {
+		fkPath, err = paths.ObjectsFieldKeysGoPath(cfg.RepoRoot)
+		if err != nil {
+			return "", nil, nil, errfmt.Newf("field_keys path").Wrap(err)
+		}
+	}
+	fkSrc, err := fileutil.ReadFile(fkPath)
+	if err != nil {
+		return "", nil, nil, errfmt.Newf("read field_keys.go").Wrap(err)
+	}
+	wireToConst, err := LoadFieldKeyWireToConstName(fkSrc)
+	if err != nil {
+		return "", nil, nil, err
+	}
+
+	var files []string
+	if len(cfg.FilePaths) > 0 {
+		for _, p := range cfg.FilePaths {
+			if p = filepath.ToSlash(strings.TrimSpace(p)); p != "" {
+				files = append(files, p)
+			}
+		}
+	} else {
+		files, err = gitListGoFiles(cfg.RepoRoot)
+		if err != nil {
+			return "", nil, nil, err
+		}
+	}
+	return absRoot, wireToConst, files, nil
+}
+
+func matchesAnyPathPrefix(rel string, prefixes []string) bool {
+	for _, pre := range prefixes {
+		pre = filepath.ToSlash(strings.TrimSuffix(strings.TrimSpace(pre), "/"))
+		if pre == "" {
+			continue
+		}
+		if rel == pre || strings.HasPrefix(rel, pre+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func fixSingleFieldKeyFile(absRoot, rel string, wireToConst map[string]string, write bool, res *WalkFieldKeyFixResult) {
+	abs := filepath.Join(absRoot, filepath.FromSlash(rel))
+	relCheck, relErr := filepath.Rel(absRoot, abs)
+	if relErr != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) || filepath.IsAbs(relCheck) {
+		res.Errors = append(res.Errors, fmt.Sprintf("%s: path escapes repo root", rel))
+		return
+	}
+	src, err := fileutil.ReadFile(abs)
+	if err != nil {
+		res.Errors = append(res.Errors, fmt.Sprintf("%s: read: %v", rel, err))
+		return
+	}
+	if isGeneratedSource(src) {
+		return
+	}
+	res.FilesScanned++
+	newSrc, n, err := FixFieldKeyLiteralsInFile(abs, src, wireToConst, "")
+	if err != nil {
+		res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", rel, err))
+		return
+	}
+	if n == 0 {
+		return
+	}
+	res.TotalFixes += n
+	if write {
+		mode := fileutil.FileMode(paths.FilePerm600)
+		if fi, statErr := fileutil.Stat(abs); statErr == nil {
+			mode = fi.Mode() & 0o777
+		}
+		if err := fileutil.WriteFile(abs, newSrc, mode); err != nil {
+			res.Errors = append(res.Errors, fmt.Sprintf("%s: write: %v", rel, err))
+			return
+		}
+	}
+	res.FilesChanged++
+	res.ChangedPaths = append(res.ChangedPaths, rel)
 }
 
 func gitListGoFiles(repoRoot string) ([]string, error) {

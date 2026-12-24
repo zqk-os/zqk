@@ -54,7 +54,8 @@ func getStorePathMutex(path string) *sync.RWMutex {
 	if existing, ok := storePathLocks.Load(key); ok {
 		return existing.(*sync.RWMutex)
 	}
-	actual, _ := storePathLocks.LoadOrStore(key, &sync.RWMutex{})
+	actual, loaded := storePathLocks.LoadOrStore(key, &sync.RWMutex{})
+	_ = loaded
 	return actual.(*sync.RWMutex)
 }
 

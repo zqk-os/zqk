@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // BufferedSpine wraps a SpinalSpine with an internal ring buffer to prevent blocking.
@@ -54,7 +55,9 @@ func (s *BufferedSpine) start() {
 					}
 					// Attempt to publish to the inner spine with a timeout
 					publishCtx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
-					_ = s.inner.Publish(publishCtx, event)
+					if err := s.inner.Publish(publishCtx, event); err != nil {
+						logging.LogSwallowedError(err)
+					}
 					cancel()
 				}
 			}

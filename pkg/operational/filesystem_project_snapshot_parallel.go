@@ -130,9 +130,13 @@ func runFilesystemProjectSnapshotParallel(ctx context.Context, rootAbs string, s
 	if err != nil {
 		return err
 	}
+	if includeRootFiles {
+		if err := collectRootLevelSnapshotFiles(ctx, rootAbs, snap); err != nil {
+			return err
+		}
+	}
 
-	workers := parallelFSSnapshotWorkers()
-	sem := make(chan struct{}, workers)
+	sem := make(chan struct{}, parallelFSSnapshotWorkers())
 	var wg sync.WaitGroup
 	var mergeMu sync.Mutex
 	var firstErr error
@@ -148,34 +152,6 @@ func runFilesystemProjectSnapshotParallel(ctx context.Context, rootAbs string, s
 		errMu.Unlock()
 	}
 
-	if includeRootFiles {
-		entries, err := fileutil.ReadDir(rootAbs)
-		if err != nil {
-			return errfmt.Newf("read project root").Wrap(err)
-		}
-		for _, e := range entries {
-			if e.IsDir() {
-				continue
-			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			default:
-			}
-			li, err := fileutil.Lstat(filepath.Join(rootAbs, e.Name()))
-			if err != nil {
-				continue
-			}
-			if li.Mode()&fileutil.ModeSymlink != 0 || !li.Mode().IsRegular() {
-				continue
-			}
-			path := filepath.Join(rootAbs, e.Name())
-			seg := newFsSegAgg()
-			addRegularFileToSeg(rootAbs, seg, path, e, li)
-			mergeSegIntoSnapshot(snap, seg)
-		}
-	}
-
 	for _, topPath := range walkRoots {
 		select {
 		case <-ctx.Done():
@@ -184,70 +160,98 @@ func runFilesystemProjectSnapshotParallel(ctx context.Context, rootAbs string, s
 		default:
 		}
 
+		dirPath := topPath
 		wg.Add(1)
 		goroutinelabels.NewGoroutine("operational", "snapshot parallel subtree").StartSimple(func() {
-			func(dirPath string) {
-				defer wg.Done()
-				select {
-				case sem <- struct{}{}:
-				case <-ctx.Done():
-					setErr(ctx.Err())
-					return
-				}
-				defer func() { <-sem }()
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				setErr(ctx.Err())
+				return
+			}
+			defer func() { <-sem }()
 
-				seg := newFsSegAgg()
-				walkErr := filepath.WalkDir(dirPath, func(path string, d fs.DirEntry, walkErr error) error {
-					if walkErr != nil {
-						return walkErr
-					}
-					select {
-					case <-ctx.Done():
-						return ctx.Err()
-					default:
-					}
-
-					if d.IsDir() {
-						if path == dirPath {
-							return nil
-						}
-						if li, err := fileutil.Lstat(path); err == nil && li.Mode()&fileutil.ModeSymlink != 0 {
-							return filepath.SkipDir
-						}
-						if _, skip := DefaultFilesystemSnapshotSkipDirs[d.Name()]; skip {
-							return filepath.SkipDir
-						}
-						return nil
-					}
-
-					if appledouble.SkipPathInTreeWalk(path) {
-						return nil
-					}
-
-					li, err := fileutil.Lstat(path)
-					if err != nil {
-						logging.LogSwallowedError(err)
-						return nil
-					}
-					if li.Mode()&fileutil.ModeSymlink != 0 || !li.Mode().IsRegular() {
-						return nil
-					}
-					addRegularFileToSeg(rootAbs, seg, path, d, li)
-					return nil
-				})
-				if walkErr != nil {
-					setErr(walkErr)
-					return
-				}
-
-				mergeMu.Lock()
-				mergeSegIntoSnapshot(snap, seg)
-				mergeMu.Unlock()
-			}(topPath)
+			seg, walkErr := walkSnapshotSubtree(ctx, rootAbs, dirPath)
+			if walkErr != nil {
+				setErr(walkErr)
+				return
+			}
+			mergeMu.Lock()
+			mergeSegIntoSnapshot(snap, seg)
+			mergeMu.Unlock()
 		})
 	}
 
 waitWorkers:
 	wg.Wait()
 	return firstErr
+}
+
+func collectRootLevelSnapshotFiles(ctx context.Context, rootAbs string, snap *FilesystemProjectSnapshot) error {
+	entries, err := fileutil.ReadDir(rootAbs)
+	if err != nil {
+		return errfmt.Newf("read project root").Wrap(err)
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+		path := filepath.Join(rootAbs, e.Name())
+		li, err := fileutil.Lstat(path)
+		if err != nil || li.Mode()&fileutil.ModeSymlink != 0 || !li.Mode().IsRegular() {
+			continue
+		}
+		seg := newFsSegAgg()
+		addRegularFileToSeg(rootAbs, seg, path, e, li)
+		mergeSegIntoSnapshot(snap, seg)
+	}
+	return nil
+}
+
+func walkSnapshotSubtree(ctx context.Context, rootAbs, dirPath string) (*fsSegAgg, error) {
+	seg := newFsSegAgg()
+	err := filepath.WalkDir(dirPath, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+
+		if d.IsDir() {
+			if path == dirPath {
+				return nil
+			}
+			if li, err := fileutil.Lstat(path); err == nil && li.Mode()&fileutil.ModeSymlink != 0 {
+				return filepath.SkipDir
+			}
+			if _, skip := DefaultFilesystemSnapshotSkipDirs[d.Name()]; skip {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if appledouble.SkipPathInTreeWalk(path) {
+			return nil
+		}
+
+		li, err := fileutil.Lstat(path)
+		if err != nil {
+			logging.LogSwallowedError(err)
+			return nil
+		}
+		if li.Mode()&fileutil.ModeSymlink != 0 || !li.Mode().IsRegular() {
+			return nil
+		}
+		addRegularFileToSeg(rootAbs, seg, path, d, li)
+		return nil
+	})
+	return seg, err
 }

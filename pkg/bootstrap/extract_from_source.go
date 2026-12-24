@@ -41,6 +41,27 @@ func extractFilesFromSource(projectRoot string, logger logging.Logger, force boo
 		return errfmt.Newf("failed to create target _internal").Wrap(err)
 	}
 
+	if err := copyRequiredBootstrapConfigs(sourceDir, targetDir, logger, force); err != nil {
+		return err
+	}
+	if err := copyBootstrapSpecs(sourceDir, targetDir, logger, force); err != nil {
+		return errfmt.Newf("failed to copy bootstrap specs").Wrap(err)
+	}
+	if err := copyBootstrapLifecycles(sourceDir, targetDir, logger, force); err != nil {
+		return errfmt.Newf("failed to copy bootstrap lifecycles").Wrap(err)
+	}
+
+	if err := copyOptionalBootstrapTrees(sourceRoot, projectRoot, logger, force); err != nil {
+		return err
+	}
+
+	logging.Fluent(logger).Info("Bootstrap files extracted successfully").
+		ProjectRoot(projectRoot).
+		Log()
+	return nil
+}
+
+func copyRequiredBootstrapConfigs(sourceDir, targetDir string, logger logging.Logger, force bool) error {
 	// Required config files to copy (root of _internal or under configs/)
 	requiredFiles := []string{
 		"id_prefixes_config.yaml",
@@ -74,70 +95,73 @@ func extractFilesFromSource(projectRoot string, logger logging.Logger, force boo
 			Dest(targetPath).
 			Log()
 	}
+	return nil
+}
 
-	if err := copyBootstrapSpecs(sourceDir, targetDir, logger, force); err != nil {
-		return errfmt.Newf("failed to copy bootstrap specs").Wrap(err)
+func copyOptionalBootstrapTrees(sourceRoot, projectRoot string, logger logging.Logger, force bool) error {
+	type bootstrapTreeSpec struct {
+		src           string
+		dst           string
+		createErrDesc string
+		copyErrDesc   string
+		copiedDebug   string
 	}
-	if err := copyBootstrapLifecycles(sourceDir, targetDir, logger, force); err != nil {
-		return errfmt.Newf("failed to copy bootstrap lifecycles").Wrap(err)
+	trees := []bootstrapTreeSpec{
+		{
+			src:           filepath.Join(sourceRoot, paths.CLICommandSpecsDir),
+			dst:           filepath.Join(projectRoot, paths.CLICommandSpecsDir),
+			createErrDesc: paths.CLICommandSpecsDir,
+			copyErrDesc:   paths.CLICommandSpecsDir,
+			copiedDebug:   "Copied CLI specs",
+		},
+		{
+			src:           filepath.Join(sourceRoot, "scripts", "default_policies"),
+			dst:           filepath.Join(projectRoot, "scripts", "default_policies"),
+			createErrDesc: "scripts/default_policies",
+			copyErrDesc:   "scripts/default_policies",
+		},
+		{
+			src:           filepath.Join(sourceRoot, "scripts", "default_personas"),
+			dst:           filepath.Join(projectRoot, "scripts", "default_personas"),
+			createErrDesc: "scripts/default_personas",
+			copyErrDesc:   "scripts/default_personas",
+		},
+		{
+			src:           filepath.Join(sourceRoot, "scripts", "default_agent_skills"),
+			dst:           filepath.Join(projectRoot, "scripts", "default_agent_skills"),
+			createErrDesc: "scripts/default_agent_skills",
+			copyErrDesc:   "scripts/default_agent_skills",
+		},
+		{
+			src:           filepath.Join(sourceRoot, "scripts", "default_prompt_templates"),
+			dst:           filepath.Join(projectRoot, "scripts", "default_prompt_templates"),
+			createErrDesc: "scripts/default_prompt_templates",
+			copyErrDesc:   "scripts/default_prompt_templates",
+		},
+		{
+			src:           filepath.Join(sourceRoot, "packs", "code-eval", "templates"),
+			dst:           filepath.Join(projectRoot, paths.ProcessDir, "prompt_templates"),
+			createErrDesc: "seed prompt templates directory",
+			copyErrDesc:   "seed prompt templates",
+		},
 	}
-
-	// Copy CLI specs so command specs and schemas are available
-	sourceCLISpecs := filepath.Join(sourceRoot, paths.CLICommandSpecsDir)
-	targetCLISpecs := filepath.Join(projectRoot, paths.CLICommandSpecsDir)
-	if info, err := fileutil.Stat(sourceCLISpecs); err == nil && info.IsDir() {
-		if err := fileutil.EnsureDir(targetCLISpecs); err != nil {
-			return errfmt.Newf("failed to create target .zqk/cli/specs").Wrap(err)
+	for _, spec := range trees {
+		info, err := fileutil.Stat(spec.src)
+		if err != nil || !info.IsDir() {
+			continue
 		}
-		if err := copyDirRecursive(sourceCLISpecs, targetCLISpecs, force, logger); err != nil {
-			return errfmt.Newf("failed to copy .zqk/cli/specs").Wrap(err)
+		if err := fileutil.EnsureDir(spec.dst); err != nil {
+			return errfmt.Newf("failed to create target %s", spec.createErrDesc).Wrap(err)
 		}
-		logging.Fluent(logger).Debug("Copied CLI specs").
-			Dest(targetCLISpecs).
-			Log()
-	}
-
-	// Default policy pack templates for SeedDefaultPolicyPack
-	sourcePolicies := filepath.Join(sourceRoot, "scripts", "default_policies")
-	targetPolicies := filepath.Join(projectRoot, "scripts", "default_policies")
-	if info, err := fileutil.Stat(sourcePolicies); err == nil && info.IsDir() {
-		if err := fileutil.EnsureDir(targetPolicies); err != nil {
-			return errfmt.Newf("failed to create target scripts/default_policies").Wrap(err)
+		if err := copyDirRecursive(spec.src, spec.dst, force, logger); err != nil {
+			return errfmt.Newf("failed to copy %s", spec.copyErrDesc).Wrap(err)
 		}
-		if err := copyDirRecursive(sourcePolicies, targetPolicies, force, logger); err != nil {
-			return errfmt.Newf("failed to copy scripts/default_policies").Wrap(err)
+		if spec.copiedDebug != "" {
+			logging.Fluent(logger).Debug(spec.copiedDebug).
+				Dest(spec.dst).
+				Log()
 		}
 	}
-
-	// Default personas + agent_skills + prompt_templates for init seeding (feed/chat/CAP out of the gate)
-	for _, rel := range []string{"scripts/default_personas", "scripts/default_agent_skills", "scripts/default_prompt_templates"} {
-		src := filepath.Join(sourceRoot, filepath.FromSlash(rel))
-		dst := filepath.Join(projectRoot, filepath.FromSlash(rel))
-		if info, err := fileutil.Stat(src); err == nil && info.IsDir() {
-			if err := fileutil.EnsureDir(dst); err != nil {
-				return errfmt.Newf("failed to create target %s", rel).Wrap(err)
-			}
-			if err := copyDirRecursive(src, dst, force, logger); err != nil {
-				return errfmt.Newf("failed to copy %s", rel).Wrap(err)
-			}
-		}
-	}
-
-	// Default seed prompt templates (CEF evaluation templates)
-	sourceTemplates := filepath.Join(sourceRoot, "packs", "code-eval", "templates")
-	targetTemplates := filepath.Join(projectRoot, paths.ProcessDir, "prompt_templates")
-	if info, err := fileutil.Stat(sourceTemplates); err == nil && info.IsDir() {
-		if err := fileutil.EnsureDir(targetTemplates); err != nil {
-			return errfmt.Newf("failed to create target seed prompt templates directory").Wrap(err)
-		}
-		if err := copyDirRecursive(sourceTemplates, targetTemplates, force, logger); err != nil {
-			return errfmt.Newf("failed to copy seed prompt templates").Wrap(err)
-		}
-	}
-
-	logging.Fluent(logger).Info("Bootstrap files extracted successfully").
-		ProjectRoot(projectRoot).
-		Log()
 	return nil
 }
 

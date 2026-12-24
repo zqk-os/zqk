@@ -304,6 +304,11 @@ type digestUsageRecord struct {
 	Error            string  `json:"error"`
 }
 
+type llmSpendProviderKey struct {
+	provider string
+	model    string
+}
+
 func collectLLMSpendDigest(projectRoot string, cutoff time.Time) (LLMSpendDigest, []string) {
 	ledgerPath := paths.LLMUsageLedgerPath(projectRoot)
 	out := LLMSpendDigest{
@@ -323,11 +328,7 @@ func collectLLMSpendDigest(projectRoot string, cutoff time.Time) (LLMSpendDigest
 	}
 
 	out.Available = true
-	type pmKey struct {
-		provider string
-		model    string
-	}
-	grouped := make(map[pmKey]*LLMSpendProviderStat)
+	grouped := make(map[llmSpendProviderKey]*LLMSpendProviderStat)
 
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	scanner.Buffer(make([]byte, 0, digestLedgerInitialScanBufBytes), digestLedgerMaxScanLineBytes)
@@ -347,48 +348,7 @@ func collectLLMSpendDigest(projectRoot string, cutoff time.Time) (LLMSpendDigest
 				continue
 			}
 		}
-
-		totalTokens := rec.TotalTokens
-		if totalTokens == 0 && (rec.PromptTokens > 0 || rec.CompletionTokens > 0) {
-			totalTokens = rec.PromptTokens + rec.CompletionTokens
-		}
-
-		isSuccess := isDigestUsageSuccess(rec)
-		isErr := isDigestUsageError(rec)
-
-		out.TotalRuns++
-		if isSuccess {
-			out.SuccessRuns++
-		}
-		if isErr {
-			out.ErrorRuns++
-		}
-		out.PromptTokens += rec.PromptTokens
-		out.CompletionTokens += rec.CompletionTokens
-		out.TotalTokens += totalTokens
-		out.TotalCostUSD += rec.CostUSD
-
-		key := pmKey{
-			provider: strings.TrimSpace(rec.Provider),
-			model:    strings.TrimSpace(rec.Model),
-		}
-		bucket, ok := grouped[key]
-		if !ok {
-			bucket = &LLMSpendProviderStat{
-				Provider: key.provider,
-				Model:    key.model,
-			}
-			grouped[key] = bucket
-		}
-		bucket.TotalRuns++
-		if isSuccess {
-			bucket.SuccessRuns++
-		}
-		if isErr {
-			bucket.ErrorRuns++
-		}
-		bucket.TotalTokens += totalTokens
-		bucket.TotalCostUSD += rec.CostUSD
+		accumulateLLMSpendRecord(&out, grouped, rec)
 	}
 	if err := scanner.Err(); err != nil {
 		return out, []string{fmt.Sprintf("LLM spend ledger scan error: %v", err)}
@@ -398,30 +358,78 @@ func collectLLMSpendDigest(projectRoot string, cutoff time.Time) (LLMSpendDigest
 	if out.TotalRuns > 0 {
 		out.ErrorRatePct = roundPct(float64(out.ErrorRuns) * 100.0 / float64(out.TotalRuns))
 	}
-
-	if len(grouped) > 0 {
-		stats := make([]LLMSpendProviderStat, 0, len(grouped))
-		for _, bucket := range grouped {
-			bucket.TotalCostUSD = roundDigestCostUSD(bucket.TotalCostUSD)
-			stats = append(stats, *bucket)
-		}
-		sort.Slice(stats, func(i, j int) bool {
-			if stats[i].TotalTokens != stats[j].TotalTokens {
-				return stats[i].TotalTokens > stats[j].TotalTokens
-			}
-			if stats[i].Provider != stats[j].Provider {
-				return stats[i].Provider < stats[j].Provider
-			}
-			return stats[i].Model < stats[j].Model
-		})
-		out.ByProviderModel = stats
-	}
+	out.ByProviderModel = sortLLMSpendProviderStats(grouped)
 
 	var warns []string
 	if out.MalformedLines > 0 {
 		warns = append(warns, fmt.Sprintf("LLM spend ledger skipped %d malformed JSONL line(s)", out.MalformedLines))
 	}
 	return out, warns
+}
+
+func accumulateLLMSpendRecord(out *LLMSpendDigest, grouped map[llmSpendProviderKey]*LLMSpendProviderStat, rec digestUsageRecord) {
+	totalTokens := rec.TotalTokens
+	if totalTokens == 0 && (rec.PromptTokens > 0 || rec.CompletionTokens > 0) {
+		totalTokens = rec.PromptTokens + rec.CompletionTokens
+	}
+
+	isSuccess := isDigestUsageSuccess(rec)
+	isErr := isDigestUsageError(rec)
+
+	out.TotalRuns++
+	if isSuccess {
+		out.SuccessRuns++
+	}
+	if isErr {
+		out.ErrorRuns++
+	}
+	out.PromptTokens += rec.PromptTokens
+	out.CompletionTokens += rec.CompletionTokens
+	out.TotalTokens += totalTokens
+	out.TotalCostUSD += rec.CostUSD
+
+	key := llmSpendProviderKey{
+		provider: strings.TrimSpace(rec.Provider),
+		model:    strings.TrimSpace(rec.Model),
+	}
+	bucket, ok := grouped[key]
+	if !ok {
+		bucket = &LLMSpendProviderStat{
+			Provider: key.provider,
+			Model:    key.model,
+		}
+		grouped[key] = bucket
+	}
+	bucket.TotalRuns++
+	if isSuccess {
+		bucket.SuccessRuns++
+	}
+	if isErr {
+		bucket.ErrorRuns++
+	}
+	bucket.TotalTokens += totalTokens
+	bucket.TotalCostUSD += rec.CostUSD
+}
+
+func sortLLMSpendProviderStats(grouped map[llmSpendProviderKey]*LLMSpendProviderStat) []LLMSpendProviderStat {
+	if len(grouped) == 0 {
+		return nil
+	}
+	stats := make([]LLMSpendProviderStat, 0, len(grouped))
+	for _, bucket := range grouped {
+		bucket.TotalCostUSD = roundDigestCostUSD(bucket.TotalCostUSD)
+		stats = append(stats, *bucket)
+	}
+	sort.Slice(stats, func(i, j int) bool {
+		if stats[i].TotalTokens != stats[j].TotalTokens {
+			return stats[i].TotalTokens > stats[j].TotalTokens
+		}
+		if stats[i].Provider != stats[j].Provider {
+			return stats[i].Provider < stats[j].Provider
+		}
+		return stats[i].Model < stats[j].Model
+	})
+	return stats
 }
 
 func evaluateDigestHealth(d *HealthDigest, warnings []string) (string, []string) {
