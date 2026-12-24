@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -155,19 +156,24 @@ func verifyChecksumsSignatureFailClosedSubtests(t *testing.T, root string) {
 	funcDef := extractVerifyChecksumsFunc(t, root)
 	validChecksums := []byte("abc  zqk_0.15.3_linux_amd64.tar.gz\n")
 
+	// Materialize one immutable fake cosign executable before spawning parallel subtests so no
+	// goroutine holds a write FD to an executable while sibling subtests fork (prevents Linux ETXTBSY).
+	sharedBinDir := filepath.Join(t.TempDir(), "cosign-bin")
+	sharedFakeCosign := writeFailClosedFakeCosign(t, sharedBinDir)
+
 	t.Run("missing_pem_fails_closed", func(t *testing.T) {
 		t.Parallel()
-		assertVerifyChecksumsFailure(t, funcDef, validChecksums, true, false, false, cosignTagIdentity, "certificate file")
+		assertVerifyChecksumsFailure(t, sharedBinDir, sharedFakeCosign, funcDef, validChecksums, true, false, false, cosignTagIdentity, "certificate file")
 	})
 
 	t.Run("missing_sig_fails_closed", func(t *testing.T) {
 		t.Parallel()
-		assertVerifyChecksumsFailure(t, funcDef, validChecksums, false, true, false, cosignTagIdentity, "signature file")
+		assertVerifyChecksumsFailure(t, sharedBinDir, sharedFakeCosign, funcDef, validChecksums, false, true, false, cosignTagIdentity, "signature file")
 	})
 
 	t.Run("tampered_checksums_fails_closed", func(t *testing.T) {
 		t.Parallel()
-		assertVerifyChecksumsFailure(t, funcDef, validChecksums, true, true, true, cosignTagIdentity, "cosign signature verification failed")
+		assertVerifyChecksumsFailure(t, sharedBinDir, sharedFakeCosign, funcDef, validChecksums, true, true, true, cosignTagIdentity, "cosign signature verification failed")
 	})
 
 	t.Run("mismatched_oidc_certificate_identity_fails_closed", func(t *testing.T) {
@@ -179,7 +185,7 @@ func verifyChecksumsSignatureFailClosedSubtests(t *testing.T, root string) {
 			"https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/tags/latest",
 		}
 		for _, badIdentity := range badIdentities {
-			assertVerifyChecksumsFailure(t, funcDef, validChecksums, true, true, false, badIdentity, "cosign signature verification failed")
+			assertVerifyChecksumsFailure(t, sharedBinDir, sharedFakeCosign, funcDef, validChecksums, true, true, false, badIdentity, "cosign signature verification failed")
 		}
 	})
 
@@ -201,12 +207,25 @@ func verifyChecksumsSignatureFailClosedSubtests(t *testing.T, root string) {
 
 	t.Run("valid_signed_checksums_pass_for_tag_and_main_identities", func(t *testing.T) {
 		t.Parallel()
-		verifyValidChecksumsIdentities(t, funcDef, validChecksums)
+		verifyValidChecksumsIdentities(t, sharedBinDir, sharedFakeCosign, funcDef, validChecksums)
 	})
 
 	t.Run("fake_cosign_rejects_invalid_subcommand_and_flags", func(t *testing.T) {
 		t.Parallel()
-		verifyFakeCosignRejectsInvalidInvocations(t, validChecksums)
+		verifyFakeCosignRejectsInvalidInvocations(t, sharedBinDir, sharedFakeCosign, validChecksums)
+	})
+
+	t.Run("shared_fake_cosign_passes_without_args_log_env", func(t *testing.T) {
+		t.Parallel()
+		fix := setupFakeCosignFixture(t, sharedBinDir, sharedFakeCosign, validChecksums, true, true)
+		out, err := runVerifyChecksumsScript(t, funcDef, fix.checksumsFile, []string{
+			"PATH=" + fix.binDir + ":" + os.Getenv("PATH"),
+			"ZQK_REQUIRE_COSIGN=1",
+			"TEST_COSIGN_CERT_IDENTITY=" + cosignTagIdentity,
+		})
+		require.NoError(t, err, "expected verification pass without TEST_COSIGN_ARGS_LOG, got: %s", string(out))
+		_, statErr := fileutil.Stat(fix.argsLog)
+		assert.ErrorIs(t, statErr, os.ErrNotExist, "args log should not be created when TEST_COSIGN_ARGS_LOG is unset")
 	})
 }
 
@@ -217,25 +236,23 @@ type fakeCosignFixture struct {
 	checksumsFile string
 }
 
-func setupFakeCosignFixture(t *testing.T, content []byte, writeSig, writePem bool) fakeCosignFixture {
+func setupFakeCosignFixture(t *testing.T, sharedBinDir, sharedFakeCosign string, content []byte, writeSig, writePem bool) fakeCosignFixture {
 	t.Helper()
 	tmpDir := t.TempDir()
-	binDir := filepath.Join(tmpDir, "bin")
 	argsLog := filepath.Join(tmpDir, "cosign-args.log")
-	fakeCosign := writeFailClosedFakeCosign(t, binDir, argsLog)
 	checksumsFile := filepath.Join(tmpDir, "checksums.txt")
 	writeSignedChecksumsFixture(t, checksumsFile, content, writeSig, writePem)
 	return fakeCosignFixture{
-		binDir:        binDir,
+		binDir:        sharedBinDir,
 		argsLog:       argsLog,
-		fakeCosign:    fakeCosign,
+		fakeCosign:    sharedFakeCosign,
 		checksumsFile: checksumsFile,
 	}
 }
 
-func assertVerifyChecksumsFailure(t *testing.T, funcDef string, content []byte, writeSig, writePem, tamper bool, identity, wantErr string) {
+func assertVerifyChecksumsFailure(t *testing.T, sharedBinDir, sharedFakeCosign, funcDef string, content []byte, writeSig, writePem, tamper bool, identity, wantErr string) {
 	t.Helper()
-	fix := setupFakeCosignFixture(t, content, writeSig, writePem)
+	fix := setupFakeCosignFixture(t, sharedBinDir, sharedFakeCosign, content, writeSig, writePem)
 	if tamper {
 		require.NoError(t, fileutil.WriteStandardFile(fix.checksumsFile, []byte("deadbeef  zqk_0.15.3_linux_amd64.tar.gz\n")))
 	}
@@ -244,20 +261,22 @@ func assertVerifyChecksumsFailure(t *testing.T, funcDef string, content []byte, 
 		"PATH=" + fix.binDir + ":" + os.Getenv("PATH"),
 		"ZQK_REQUIRE_COSIGN=1",
 		"TEST_COSIGN_CERT_IDENTITY=" + identity,
+		"TEST_COSIGN_ARGS_LOG=" + fix.argsLog,
 	})
 	require.Error(t, err, "expected failure containing %q for identity %q", wantErr, identity)
 	assert.Contains(t, string(out), wantErr)
 }
 
-func verifyValidChecksumsIdentities(t *testing.T, funcDef string, validChecksums []byte) {
+func verifyValidChecksumsIdentities(t *testing.T, sharedBinDir, sharedFakeCosign, funcDef string, validChecksums []byte) {
 	t.Helper()
 	for _, identity := range []string{cosignTagIdentity, cosignMainIdentity} {
-		fix := setupFakeCosignFixture(t, validChecksums, true, true)
+		fix := setupFakeCosignFixture(t, sharedBinDir, sharedFakeCosign, validChecksums, true, true)
 
 		out, err := runVerifyChecksumsScript(t, funcDef, fix.checksumsFile, []string{
 			"PATH=" + fix.binDir + ":" + os.Getenv("PATH"),
 			"ZQK_REQUIRE_COSIGN=1",
 			"TEST_COSIGN_CERT_IDENTITY=" + identity,
+			"TEST_COSIGN_ARGS_LOG=" + fix.argsLog,
 		})
 		require.NoError(t, err, "expected verification pass for %q, got: %s", identity, string(out))
 
@@ -272,9 +291,9 @@ func verifyValidChecksumsIdentities(t *testing.T, funcDef string, validChecksums
 	}
 }
 
-func verifyFakeCosignRejectsInvalidInvocations(t *testing.T, validChecksums []byte) {
+func verifyFakeCosignRejectsInvalidInvocations(t *testing.T, sharedBinDir, sharedFakeCosign string, validChecksums []byte) {
 	t.Helper()
-	fix := setupFakeCosignFixture(t, validChecksums, true, true)
+	fix := setupFakeCosignFixture(t, sharedBinDir, sharedFakeCosign, validChecksums, true, true)
 
 	cases := []struct {
 		name     string
@@ -298,7 +317,10 @@ func verifyFakeCosignRejectsInvalidInvocations(t *testing.T, validChecksums []by
 		},
 	}
 
-	env := append(os.Environ(), "TEST_COSIGN_CERT_IDENTITY="+cosignTagIdentity)
+	env := append(os.Environ(),
+		"TEST_COSIGN_CERT_IDENTITY="+cosignTagIdentity,
+		"TEST_COSIGN_ARGS_LOG="+fix.argsLog,
+	)
 	for _, tc := range cases {
 		out, err := runManagedCommandETXTBSYSafe(t, env, fix.fakeCosign, tc.args...)
 		require.Error(t, err, "case %s must fail closed (output: %s)", tc.name, string(out))
@@ -334,7 +356,9 @@ func writeSignedChecksumsFixture(t *testing.T, checksumsFile string, content []b
 }
 
 const failClosedFakeCosignBody = `
-printf '%s\n' "$@" > "$args_log"
+if [ -n "${TEST_COSIGN_ARGS_LOG:-}" ]; then
+  printf '%s\n' "$@" > "$TEST_COSIGN_ARGS_LOG"
+fi
 
 if [ "$#" -lt 1 ] || [ "$1" != "verify-blob" ]; then
   echo "cosign: unsupported subcommand: ${1:-<missing>}" >&2
@@ -451,11 +475,18 @@ fi
 exit 0
 `
 
-func writeFailClosedFakeCosign(t *testing.T, binDir, argsLog string) string {
+// cosignExecMu synchronizes executable script creation (WLock) against subprocess forks (RLock)
+// so no goroutine can hold an open write FD to an executable while another goroutine forks on Linux.
+var cosignExecMu sync.RWMutex
+
+func writeFailClosedFakeCosign(t *testing.T, binDir string) string {
 	t.Helper()
+	cosignExecMu.Lock()
+	defer cosignExecMu.Unlock()
+
 	require.NoError(t, fileutil.EnsureDir(binDir))
 	fakeCosign := filepath.Join(binDir, "cosign")
-	script := "#!/bin/sh\nset -eu\nargs_log=\"" + argsLog + "\"\n" + failClosedFakeCosignBody
+	script := "#!/bin/sh\nset -eu\n" + failClosedFakeCosignBody
 	// Atomic temp-file write + fsync + close + rename avoids partially written executables.
 	require.NoError(t, fileutil.WriteDurableExecutableFile(fakeCosign, []byte(script)))
 	return fakeCosign
@@ -468,8 +499,8 @@ func isETXTBSYFailure(out []byte, err error) bool {
 	return errors.Is(err, syscall.ETXTBSY) || strings.Contains(string(out), "Text file busy")
 }
 
-// runManagedCommandETXTBSYSafe retries transient Linux ETXTBSY exec races that occur when
-// a parallel subtest forks while a sibling goroutine holds a freshly created script's write FD.
+// runManagedCommandETXTBSYSafe holds cosignExecMu.RLock across fork/exec (preventing concurrent
+// write-FD inheritance) and retains bounded retry fallback for transient Linux ETXTBSY races.
 func runManagedCommandETXTBSYSafe(t *testing.T, env []string, name string, args ...string) ([]byte, error) {
 	t.Helper()
 	const maxAttempts = 6
@@ -478,9 +509,11 @@ func runManagedCommandETXTBSYSafe(t *testing.T, env []string, name string, args 
 		err error
 	)
 	for attempt := 0; attempt < maxAttempts; attempt++ {
+		cosignExecMu.RLock()
 		cmd := testkit.ManagedCommand(t, context.Background(), name, args...)
 		cmd.Env = env
 		out, err = cmd.CombinedOutput()
+		cosignExecMu.RUnlock()
 		if !isETXTBSYFailure(out, err) {
 			return out, err
 		}
