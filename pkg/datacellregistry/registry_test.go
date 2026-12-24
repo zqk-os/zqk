@@ -149,13 +149,75 @@ func TestHighVolumeStreamSpecProfileMismatchesFromIndex_edges(t *testing.T) {
 	})
 }
 
-func TestHighVolumeStreamSpecProfileMismatches_repo(t *testing.T) {
-	t.Parallel()
+func loadRepoDescriptors(t *testing.T) (string, []datacell.CellKindDescriptor) {
+	t.Helper()
 	root := findProjectRoot(t)
 	desc, err := LoadDataCellDescriptors(root)
 	if err != nil {
 		t.Fatalf("LoadDataCellDescriptors: %v", err)
 	}
+	return root, desc
+}
+
+func runSyntheticStewardshipDrift(t *testing.T, specFile, specYAML, hvYAML string) []string {
+	t.Helper()
+	tmp := t.TempDir()
+	specsDir := filepath.Join(tmp, paths.ProcessInternalObjectSpecsDir)
+	if err := fileutil.MkdirAll(specsDir, paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir specs: %v", err)
+	}
+	if err := fileutil.WriteFile(filepath.Join(specsDir, specFile), []byte(specYAML), paths.FilePerm644); err != nil {
+		t.Fatalf("write spec: %v", err)
+	}
+	if _, err := objects.RefreshMaterializedSpecIndex(tmp); err != nil {
+		t.Fatalf("RefreshMaterializedSpecIndex: %v", err)
+	}
+	cfgDir := filepath.Join(tmp, paths.ProcessInternalConfigsDir)
+	if err := fileutil.MkdirAll(cfgDir, paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir configs: %v", err)
+	}
+	if err := fileutil.WriteFile(filepath.Join(cfgDir, paths.HighVolumeKindsConfigFile), []byte(hvYAML), paths.FilePerm644); err != nil {
+		t.Fatalf("write high_volume_kinds: %v", err)
+	}
+	drift, err := HighVolumeStreamStewardshipDrift(tmp)
+	if err != nil {
+		t.Fatalf("HighVolumeStreamStewardshipDrift: %v", err)
+	}
+	return drift
+}
+
+func loadRepoReadModel(t *testing.T) (string, *datacell.DescriptorReadModel) {
+	t.Helper()
+	root := findProjectRoot(t)
+	rm, err := LoadDescriptorReadModel(root)
+	if err != nil {
+		t.Fatalf("LoadDescriptorReadModel: %v", err)
+	}
+	return root, rm
+}
+
+func loadRepoReadModelRevision(t *testing.T) (string, uint64) {
+	t.Helper()
+	root, rm := loadRepoReadModel(t)
+	rev := rm.BuiltAtSpecCacheRevision()
+	if rev == 0 {
+		t.Skip("spec_index has no revision fields")
+	}
+	return root, rev
+}
+
+func mustDescriptorReadModelForProject(t *testing.T, root string, rev uint64) *datacell.DescriptorReadModel {
+	t.Helper()
+	rm, err := DescriptorReadModelForProject(root, rev)
+	if err != nil {
+		t.Fatalf("DescriptorReadModelForProject: %v", err)
+	}
+	return rm
+}
+
+func TestHighVolumeStreamSpecProfileMismatches_repo(t *testing.T) {
+	t.Parallel()
+	root, desc := loadRepoDescriptors(t)
 	stream := datacell.FilterDescriptorsByStorageProfile(desc, datacell.ProfileStream, false)
 	if len(stream) < 2 {
 		t.Fatalf("need at least 2 stream kinds in spec index, got %d", len(stream))
@@ -236,11 +298,6 @@ func TestStreamKindNamesFromHighVolumeConfig_missingFile(t *testing.T) {
 // is empty when high_volume_kinds stream entries match spec_index (storage_profile stream).
 // Do not parallelize: [objects.RefreshMaterializedSpecIndex] uses the global spec loader.
 func TestHighVolumeStreamStewardshipDrift_synthetic_aligned(t *testing.T) {
-	tmp := t.TempDir()
-	specsDir := filepath.Join(tmp, paths.ProcessInternalObjectSpecsDir)
-	if err := fileutil.MkdirAll(specsDir, paths.DirPerm755); err != nil {
-		t.Fatalf("mkdir specs: %v", err)
-	}
 	specYAML := `ontology: hv_stream
 schema_version: "2.0.0"
 visibility: internal
@@ -249,27 +306,11 @@ fields:
   id:
     type: string
 `
-	if err := fileutil.WriteFile(filepath.Join(specsDir, "hv_stream.yaml"), []byte(specYAML), paths.FilePerm644); err != nil {
-		t.Fatalf("write spec: %v", err)
-	}
-	if _, err := objects.RefreshMaterializedSpecIndex(tmp); err != nil {
-		t.Fatalf("RefreshMaterializedSpecIndex: %v", err)
-	}
-	cfgDir := filepath.Join(tmp, paths.ProcessInternalConfigsDir)
-	if err := fileutil.MkdirAll(cfgDir, paths.DirPerm755); err != nil {
-		t.Fatalf("mkdir configs: %v", err)
-	}
 	hv := `kinds:
   - kind: hv_stream
     storage: stream
 `
-	if err := fileutil.WriteFile(filepath.Join(cfgDir, paths.HighVolumeKindsConfigFile), []byte(hv), paths.FilePerm644); err != nil {
-		t.Fatalf("write high_volume_kinds: %v", err)
-	}
-	drift, err := HighVolumeStreamStewardshipDrift(tmp)
-	if err != nil {
-		t.Fatalf("HighVolumeStreamStewardshipDrift: %v", err)
-	}
+	drift := runSyntheticStewardshipDrift(t, "hv_stream.yaml", specYAML, hv)
 	if len(drift) != 0 {
 		t.Fatalf("want no drift, got %v", drift)
 	}
@@ -278,11 +319,6 @@ fields:
 // TestHighVolumeStreamStewardshipDrift_synthetic_missingKind reports a kind listed for stream in
 // high_volume_kinds.yaml but absent from the materialized spec index.
 func TestHighVolumeStreamStewardshipDrift_synthetic_missingKind(t *testing.T) {
-	tmp := t.TempDir()
-	specsDir := filepath.Join(tmp, paths.ProcessInternalObjectSpecsDir)
-	if err := fileutil.MkdirAll(specsDir, paths.DirPerm755); err != nil {
-		t.Fatalf("mkdir specs: %v", err)
-	}
 	specYAML := `ontology: hv_stream
 schema_version: "2.0.0"
 visibility: internal
@@ -291,29 +327,13 @@ fields:
   id:
     type: string
 `
-	if err := fileutil.WriteFile(filepath.Join(specsDir, "hv_stream.yaml"), []byte(specYAML), paths.FilePerm644); err != nil {
-		t.Fatalf("write spec: %v", err)
-	}
-	if _, err := objects.RefreshMaterializedSpecIndex(tmp); err != nil {
-		t.Fatalf("RefreshMaterializedSpecIndex: %v", err)
-	}
-	cfgDir := filepath.Join(tmp, paths.ProcessInternalConfigsDir)
-	if err := fileutil.MkdirAll(cfgDir, paths.DirPerm755); err != nil {
-		t.Fatalf("mkdir configs: %v", err)
-	}
 	hv := `kinds:
   - kind: hv_stream
     storage: stream
   - kind: only_in_yaml
     storage: stream
 `
-	if err := fileutil.WriteFile(filepath.Join(cfgDir, paths.HighVolumeKindsConfigFile), []byte(hv), paths.FilePerm644); err != nil {
-		t.Fatalf("write high_volume_kinds: %v", err)
-	}
-	drift, err := HighVolumeStreamStewardshipDrift(tmp)
-	if err != nil {
-		t.Fatalf("HighVolumeStreamStewardshipDrift: %v", err)
-	}
+	drift := runSyntheticStewardshipDrift(t, "hv_stream.yaml", specYAML, hv)
 	if len(drift) != 1 {
 		t.Fatalf("want 1 drift line, got %d: %v", len(drift), drift)
 	}
@@ -326,11 +346,6 @@ fields:
 // TestHighVolumeStreamStewardshipDrift_synthetic_wrongProfile reports a kind listed for stream in
 // high_volume_kinds.yaml whose materialized spec_index storage_profile is not stream.
 func TestHighVolumeStreamStewardshipDrift_synthetic_wrongProfile(t *testing.T) {
-	tmp := t.TempDir()
-	specsDir := filepath.Join(tmp, paths.ProcessInternalObjectSpecsDir)
-	if err := fileutil.MkdirAll(specsDir, paths.DirPerm755); err != nil {
-		t.Fatalf("mkdir specs: %v", err)
-	}
 	specYAML := `ontology: hv_cas
 schema_version: "2.0.0"
 visibility: internal
@@ -339,27 +354,11 @@ fields:
   id:
     type: string
 `
-	if err := fileutil.WriteFile(filepath.Join(specsDir, "hv_cas.yaml"), []byte(specYAML), paths.FilePerm644); err != nil {
-		t.Fatalf("write spec: %v", err)
-	}
-	if _, err := objects.RefreshMaterializedSpecIndex(tmp); err != nil {
-		t.Fatalf("RefreshMaterializedSpecIndex: %v", err)
-	}
-	cfgDir := filepath.Join(tmp, paths.ProcessInternalConfigsDir)
-	if err := fileutil.MkdirAll(cfgDir, paths.DirPerm755); err != nil {
-		t.Fatalf("mkdir configs: %v", err)
-	}
 	hv := `kinds:
   - kind: hv_cas
     storage: stream
 `
-	if err := fileutil.WriteFile(filepath.Join(cfgDir, paths.HighVolumeKindsConfigFile), []byte(hv), paths.FilePerm644); err != nil {
-		t.Fatalf("write high_volume_kinds: %v", err)
-	}
-	drift, err := HighVolumeStreamStewardshipDrift(tmp)
-	if err != nil {
-		t.Fatalf("HighVolumeStreamStewardshipDrift: %v", err)
-	}
+	drift := runSyntheticStewardshipDrift(t, "hv_cas.yaml", specYAML, hv)
 	if len(drift) != 1 {
 		t.Fatalf("want 1 drift line, got %d: %v", len(drift), drift)
 	}
@@ -383,11 +382,7 @@ func TestHighVolumeStreamStewardshipDrift_repo(t *testing.T) {
 
 func TestLoadDataCellDescriptors_repo(t *testing.T) {
 	t.Parallel()
-	root := findProjectRoot(t)
-	desc, err := LoadDataCellDescriptors(root)
-	if err != nil {
-		t.Fatalf("LoadDataCellDescriptors: %v", err)
-	}
+	_, desc := loadRepoDescriptors(t)
 	if len(desc) < 5 {
 		t.Fatalf("expected several kinds from repo spec index, got %d", len(desc))
 	}
@@ -399,11 +394,7 @@ func TestLoadDataCellDescriptors_repo(t *testing.T) {
 
 func TestLoadDescriptorReadModel_repo(t *testing.T) {
 	t.Parallel()
-	root := findProjectRoot(t)
-	rm, err := LoadDescriptorReadModel(root)
-	if err != nil {
-		t.Fatalf("LoadDescriptorReadModel: %v", err)
-	}
+	_, rm := loadRepoReadModel(t)
 	if len(rm.Descriptors()) < 5 {
 		t.Fatalf("expected several kinds, got %d", len(rm.Descriptors()))
 	}
@@ -411,24 +402,10 @@ func TestLoadDescriptorReadModel_repo(t *testing.T) {
 
 func TestInvalidateDescriptorReadModelCache(t *testing.T) {
 	// Uses package-level projectDescriptorCaches; do not parallelize with other cache tests.
-	root := findProjectRoot(t)
-	rm, err := LoadDescriptorReadModel(root)
-	if err != nil {
-		t.Fatalf("LoadDescriptorReadModel: %v", err)
-	}
-	rev := rm.BuiltAtSpecCacheRevision()
-	if rev == 0 {
-		t.Skip("spec_index has no revision fields")
-	}
-	a, err := DescriptorReadModelForProject(root, rev)
-	if err != nil {
-		t.Fatalf("DescriptorReadModelForProject: %v", err)
-	}
+	root, rev := loadRepoReadModelRevision(t)
+	a := mustDescriptorReadModelForProject(t, root, rev)
 	InvalidateDescriptorReadModelCache(root)
-	b, err := DescriptorReadModelForProject(root, rev)
-	if err != nil {
-		t.Fatalf("DescriptorReadModelForProject after invalidate: %v", err)
-	}
+	b := mustDescriptorReadModelForProject(t, root, rev)
 	if a == b {
 		t.Fatal("expected new snapshot after InvalidateDescriptorReadModelCache")
 	}
@@ -437,26 +414,12 @@ func TestInvalidateDescriptorReadModelCache(t *testing.T) {
 func TestInvalidateDescriptorReadModelCache_equivalentProjectRoots(t *testing.T) {
 	// Package-level cache; do not parallelize with other cache tests.
 	// InvalidateDescriptorReadModelCache keys by filepath.Abs; trailing "/." must clear the same entry.
-	root := findProjectRoot(t)
-	rm, err := LoadDescriptorReadModel(root)
-	if err != nil {
-		t.Fatalf("LoadDescriptorReadModel: %v", err)
-	}
-	rev := rm.BuiltAtSpecCacheRevision()
-	if rev == 0 {
-		t.Skip("spec_index has no revision fields")
-	}
-	a, err := DescriptorReadModelForProject(root, rev)
-	if err != nil {
-		t.Fatalf("DescriptorReadModelForProject: %v", err)
-	}
+	root, rev := loadRepoReadModelRevision(t)
+	a := mustDescriptorReadModelForProject(t, root, rev)
 	// Path forms that resolve to the same directory (Abs) must share one cache key.
 	equivRoot := root + string(filepath.Separator) + "."
 	InvalidateDescriptorReadModelCache(equivRoot)
-	b, err := DescriptorReadModelForProject(root, rev)
-	if err != nil {
-		t.Fatalf("DescriptorReadModelForProject after invalidate via equivalent root: %v", err)
-	}
+	b := mustDescriptorReadModelForProject(t, root, rev)
 	if a == b {
 		t.Fatalf("expected cache cleared when invalidating equivalent root %q (canonical %q)", equivRoot, root)
 	}
@@ -464,23 +427,9 @@ func TestInvalidateDescriptorReadModelCache_equivalentProjectRoots(t *testing.T)
 
 func TestDescriptorReadModelForProject_cacheHit(t *testing.T) {
 	// Uses package-level projectDescriptorCaches; do not parallelize with TestInvalidateDescriptorReadModelCache.
-	root := findProjectRoot(t)
-	rm, err := LoadDescriptorReadModel(root)
-	if err != nil {
-		t.Fatalf("LoadDescriptorReadModel: %v", err)
-	}
-	rev := rm.BuiltAtSpecCacheRevision()
-	if rev == 0 {
-		t.Skip("spec_index has no builder/global revision fields")
-	}
-	a, err := DescriptorReadModelForProject(root, rev)
-	if err != nil {
-		t.Fatalf("DescriptorReadModelForProject: %v", err)
-	}
-	b, err := DescriptorReadModelForProject(root, rev)
-	if err != nil {
-		t.Fatalf("DescriptorReadModelForProject: %v", err)
-	}
+	root, rev := loadRepoReadModelRevision(t)
+	a := mustDescriptorReadModelForProject(t, root, rev)
+	b := mustDescriptorReadModelForProject(t, root, rev)
 	if a != b {
 		t.Fatal("expected same cached DescriptorReadModel instance")
 	}

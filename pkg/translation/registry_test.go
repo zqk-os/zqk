@@ -10,6 +10,24 @@ const (
 	unknownFormatName = "unknown_format"
 )
 
+func assertRegistryFormatTranslates(t *testing.T, format string, raw []byte, minSpecs int) {
+	t.Helper()
+	tr := Get(format)
+	if tr == nil {
+		t.Fatalf("Get(%q) should return a translator", format)
+	}
+	result, err := tr.Translate(raw, nil)
+	if err != nil {
+		t.Fatalf("Translate(%q): %v", format, err)
+	}
+	if result == nil || len(result.Objects) == 0 {
+		t.Fatalf("Translate(%q) should produce domain_registry", format)
+	}
+	if len(result.Specs) < minSpecs {
+		t.Errorf("Translate(%q): expected at least %d specs, got %d", format, minSpecs, len(result.Specs))
+	}
+}
+
 func TestRegistry_GetAndTranslate(t *testing.T) {
 	t.Parallel()
 	// CRIT-7642: at least one format translator implemented and testable.
@@ -42,55 +60,33 @@ func TestRegistry_GetAndTranslate(t *testing.T) {
 		}
 	})
 	t.Run("cypher", func(t *testing.T) {
-		tr := Get(FormatCypher)
-		if tr == nil {
-			t.Fatal("Get(\"cypher\") should return a translator")
-		}
-		result, err := tr.Translate([]byte("CREATE CONSTRAINT IF NOT EXISTS FOR (o:Organization) REQUIRE o.id IS UNIQUE;"), nil)
-		if err != nil {
-			t.Fatalf("Translate: %v", err)
-		}
-		if result == nil || len(result.Objects) == 0 {
-			t.Fatal("Translate should produce at least one object (domain_registry)")
-		}
-		if len(result.Specs) == 0 {
-			t.Error("Translate should produce at least one spec")
-		}
+		assertRegistryFormatTranslates(
+			t,
+			FormatCypher,
+			[]byte("CREATE CONSTRAINT IF NOT EXISTS FOR (o:Organization) REQUIRE o.id IS UNIQUE;"),
+			1,
+		)
 	})
 	t.Run("json_schema", func(t *testing.T) {
-		tr := Get(FormatJSONSchema)
-		if tr == nil {
-			t.Fatal("Get(\"json_schema\") should return a translator")
-		}
-		raw := []byte(`{"$schema":"http://json-schema.org/draft-07/schema#","definitions":{"Organization":{"type":"object","title":"Org"},"Division":{"type":"object"}}}`)
-		result, err := tr.Translate(raw, nil)
-		if err != nil {
-			t.Fatalf("Translate: %v", err)
-		}
-		if result == nil || len(result.Objects) == 0 {
-			t.Fatal("Translate should produce domain_registry")
-		}
-		if len(result.Specs) < 2 {
-			t.Errorf("expected at least 2 specs, got %d", len(result.Specs))
-		}
+		assertRegistryFormatTranslates(
+			t,
+			FormatJSONSchema,
+			[]byte(`{"$schema":"http://json-schema.org/draft-07/schema#","definitions":{"Organization":{"type":"object","title":"Org"},"Division":{"type":"object"}}}`),
+			2,
+		)
 	})
 	t.Run("openapi", func(t *testing.T) {
-		tr := Get(FormatOpenAPI)
-		if tr == nil {
-			t.Fatal("Get(\"openapi\") should return a translator")
-		}
-		raw := []byte("openapi: 3.0.0\ncomponents:\n  schemas:\n    Organization:\n      type: object\n      title: Org\n    Division:\n      type: object\n")
-		result, err := tr.Translate(raw, nil)
-		if err != nil {
-			t.Fatalf("Translate: %v", err)
-		}
-		if result == nil || len(result.Objects) == 0 {
-			t.Fatal("Translate should produce domain_registry")
-		}
-		if len(result.Specs) < 2 {
-			t.Errorf("expected at least 2 specs, got %d", len(result.Specs))
-		}
+		assertRegistryFormatTranslates(
+			t,
+			FormatOpenAPI,
+			[]byte("openapi: 3.0.0\ncomponents:\n  schemas:\n    Organization:\n      type: object\n      title: Org\n    Division:\n      type: object\n"),
+			2,
+		)
 	})
+}
+
+func TestRegistry_UnknownAndEmptyFormat(t *testing.T) {
+	t.Parallel()
 	t.Run("unknown_format", func(t *testing.T) {
 		tr := Get(FormatUnknown)
 		if tr != nil {
@@ -110,52 +106,34 @@ func TestRegistry_GetAndTranslate(t *testing.T) {
 	t.Run("register_empty_key", func(t *testing.T) {
 		Register(&dummyEmptyTranslator{})
 	})
-	t.Run("json_schema_edge_cases", func(t *testing.T) {
-		tr := Get(FormatJSONSchema)
-		// Empty input
-		res, err := tr.Translate(nil, nil)
-		if err != nil || len(res.Objects) != 0 {
-			t.Errorf("expected empty result for nil input, got %+v, %v", res, err)
-		}
-		// Invalid JSON
-		res, err = tr.Translate([]byte("{invalid-json"), nil)
-		if err != nil || len(res.Objects) != 0 {
-			t.Errorf("expected empty result for invalid JSON, got %+v, %v", res, err)
-		}
-		// Empty definitions
-		res, err = tr.Translate([]byte(`{"definitions":{}}`), nil)
-		if err != nil || len(res.Objects) != 0 {
-			t.Errorf("expected empty result for empty definitions, got %+v, %v", res, err)
-		}
-	})
-	t.Run("openapi_edge_cases", func(t *testing.T) {
-		tr := Get(FormatOpenAPI)
-		// Empty input
-		res, err := tr.Translate(nil, nil)
-		if err != nil || len(res.Objects) != 0 {
-			t.Errorf("expected empty result for nil input, got %+v, %v", res, err)
-		}
-		// Invalid JSON object
-		res, err = tr.Translate([]byte(`{"components": invalid}`), nil)
-		if err != nil || len(res.Objects) != 0 {
-			t.Errorf("expected empty result for invalid JSON, got %+v, %v", res, err)
-		}
-		// Invalid YAML
-		res, err = tr.Translate([]byte(":\ninvalid: ["), nil)
-		if err != nil || len(res.Objects) != 0 {
-			t.Errorf("expected empty result for invalid YAML, got %+v, %v", res, err)
-		}
-		// Empty schemas
-		res, err = tr.Translate([]byte("openapi: 3.0.0\ncomponents:\n  schemas: {}\n"), nil)
-		if err != nil || len(res.Objects) != 0 {
-			t.Errorf("expected empty result for empty schemas, got %+v, %v", res, err)
-		}
-		// Definitions fallback in JSON
-		rawJSON := []byte(`{"definitions":{"Legacy":{"type":"object"}}}`)
-		res, err = tr.Translate(rawJSON, nil)
-		if err != nil || len(res.Objects) == 0 {
-			t.Errorf("expected translated objects from definitions fallback, got %+v, %v", res, err)
-		}
+}
+
+func TestRegistry_FormatEdgeCases(t *testing.T) {
+	t.Parallel()
+	emptyCases := []struct {
+		name   string
+		format string
+		raw    []byte
+	}{
+		{"json_schema_nil", FormatJSONSchema, nil},
+		{"json_schema_invalid", FormatJSONSchema, []byte("{invalid-json")},
+		{"json_schema_empty_defs", FormatJSONSchema, []byte(`{"definitions":{}}`)},
+		{"openapi_nil", FormatOpenAPI, nil},
+		{"openapi_invalid_json", FormatOpenAPI, []byte(`{"components": invalid}`)},
+		{"openapi_invalid_yaml", FormatOpenAPI, []byte(":\ninvalid: [")},
+		{"openapi_empty_schemas", FormatOpenAPI, []byte("openapi: 3.0.0\ncomponents:\n  schemas: {}\n")},
+	}
+	for _, tc := range emptyCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := Get(tc.format)
+			res, err := tr.Translate(tc.raw, nil)
+			if err != nil || len(res.Objects) != 0 {
+				t.Errorf("expected empty result for %s, got %+v, %v", tc.name, res, err)
+			}
+		})
+	}
+	t.Run("openapi_definitions_fallback_json", func(t *testing.T) {
+		assertRegistryFormatTranslates(t, FormatOpenAPI, []byte(`{"definitions":{"Legacy":{"type":"object"}}}`), 1)
 	})
 }
 

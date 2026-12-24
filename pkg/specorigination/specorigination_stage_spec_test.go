@@ -105,8 +105,7 @@ namespaces:
 	return root
 }
 
-// helper to install a mock admin binary in sibling directory
-func installMockAdminScript(t *testing.T, scriptBody string) (string, func()) {
+func resolvedTestExecutableDir(t *testing.T) string {
 	t.Helper()
 	exe, err := fileutil.Executable()
 	if err != nil {
@@ -116,8 +115,13 @@ func installMockAdminScript(t *testing.T, scriptBody string) (string, func()) {
 	if err != nil {
 		t.Fatalf("EvalSymlinks error: %v", err)
 	}
+	return filepath.Dir(exe)
+}
 
-	adminPath := filepath.Join(filepath.Dir(exe), adminBinaryName)
+// helper to install a mock admin binary in sibling directory
+func installMockAdminScript(t *testing.T, scriptBody string) (string, func()) {
+	t.Helper()
+	adminPath := filepath.Join(resolvedTestExecutableDir(t), adminBinaryName)
 	if err := fileutil.WriteFile(adminPath, []byte(scriptBody), 0o755); err != nil {
 		t.Fatalf("failed to write mock admin binary: %v", err)
 	}
@@ -303,17 +307,8 @@ func TestCycle212_AdminTriggerBinaryCandidates_Variations(t *testing.T) {
 }
 
 func TestCycle212_ResolveAdminTriggerBinary_CandidateFiltering(t *testing.T) {
-	exe, err := fileutil.Executable()
-	if err != nil {
-		t.Fatalf("fileutil.Executable error: %v", err)
-	}
-	exe, err = filepath.EvalSymlinks(exe)
-	if err != nil {
-		t.Fatalf("EvalSymlinks error: %v", err)
-	}
-
 	// 1. Candidate is a directory -> skipped
-	dirCandidate := filepath.Join(filepath.Dir(exe), adminBinaryName)
+	dirCandidate := filepath.Join(resolvedTestExecutableDir(t), adminBinaryName)
 	if err := fileutil.MkdirAll(dirCandidate, paths.DirPerm755); err != nil {
 		t.Fatalf("failed to create dir candidate: %v", err)
 	}
@@ -748,6 +743,29 @@ func TestCycle212_StageTrigger_Success(t *testing.T) {
 	}
 }
 
+func assertStageTriggerFailsWithMockAdmin(t *testing.T, root, scriptBody, wantErrSubstr string) {
+	t.Helper()
+	_, cleanup := installMockAdminScript(t, scriptBody)
+	defer cleanup()
+
+	st := &State{
+		Opts: Options{
+			ProjectRoot:  root,
+			Ontology:     "trig_fail",
+			DryRun:       false,
+			ApplyTrigger: true,
+		},
+	}
+
+	_, err := stageTrigger(nil, st)
+	if err == nil {
+		t.Fatal("expected stageTrigger error when mock admin fails")
+	}
+	if !strings.Contains(err.Error(), wantErrSubstr) {
+		t.Errorf("expected error message to contain %q, got: %v", wantErrSubstr, err)
+	}
+}
+
 func TestCycle212_StageTrigger_Failures(t *testing.T) {
 	root := setupCycle212TestRepo(t, "trig_fail", "zqk:trig", []string{"TRG-"})
 	bldrDir := filepath.Join(root, "pkg", "specbuilder", "bldr_v2")
@@ -756,47 +774,11 @@ func TestCycle212_StageTrigger_Failures(t *testing.T) {
 	}
 
 	t.Run("mock admin exits with error output", func(t *testing.T) {
-		_, cleanup := installMockAdminScript(t, "#!/bin/sh\necho 'simulated admin error'\nexit 1\n")
-		defer cleanup()
-
-		st := &State{
-			Opts: Options{
-				ProjectRoot:  root,
-				Ontology:     "trig_fail",
-				DryRun:       false,
-				ApplyTrigger: true,
-			},
-		}
-
-		_, err := stageTrigger(nil, st)
-		if err == nil {
-			t.Fatal("expected stageTrigger error when mock admin fails")
-		}
-		if !strings.Contains(err.Error(), "simulated admin error") {
-			t.Errorf("expected error message to contain simulated admin error, got: %v", err)
-		}
+		assertStageTriggerFailsWithMockAdmin(t, root, "#!/bin/sh\necho 'simulated admin error'\nexit 1\n", "simulated admin error")
 	})
 
 	t.Run("mock admin exits silently with error", func(t *testing.T) {
-		_, cleanup := installMockAdminScript(t, "#!/bin/sh\nexit 2\n")
-		defer cleanup()
-
-		st := &State{
-			Opts: Options{
-				ProjectRoot:  root,
-				Ontology:     "trig_fail",
-				DryRun:       false,
-				ApplyTrigger: true,
-			},
-		}
-
-		_, err := stageTrigger(nil, st)
-		if err == nil {
-			t.Fatal("expected stageTrigger error when mock admin fails")
-		}
-		if !strings.Contains(err.Error(), "spec origination trigger step") {
-			t.Errorf("expected step failure error, got: %v", err)
-		}
+		assertStageTriggerFailsWithMockAdmin(t, root, "#!/bin/sh\nexit 2\n", "spec origination trigger step")
 	})
 
 	t.Run("generateSpecBuilder fails on missing ontology", func(t *testing.T) {

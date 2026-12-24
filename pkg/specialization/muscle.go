@@ -63,7 +63,9 @@ func (h *MuscleHandler) handleBacklogProposal(ctx context.Context, event infrast
 				Payload:  clonedPayload,
 			}
 			if h.spine != nil {
-				_ = h.spine.Publish(ctx, execEvent)
+				if err := h.spine.Publish(ctx, execEvent); err != nil {
+					return err
+				}
 			}
 		}
 	}
