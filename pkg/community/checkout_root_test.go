@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // communityCheckoutRoot returns the Go module that contains the test sources.
@@ -59,4 +61,33 @@ func preserveGoBuildCaches(t *testing.T) {
 	if strings.TrimSpace(buildCache) != "" {
 		t.Setenv("GOCACHE", buildCache)
 	}
+}
+
+// packageCommunityScriptPath returns the absolute path to scripts/package-community.sh
+// inside the checkout under test, failing the test if the script is missing.
+func packageCommunityScriptPath(t *testing.T, root string) string {
+	t.Helper()
+	scriptPath := filepath.Join(root, "scripts", "package-community.sh")
+	if !fileutil.Exists(scriptPath) {
+		t.Fatalf("package-community.sh not found at %s", scriptPath)
+	}
+	return scriptPath
+}
+
+// runPackageCommunityDry runs scripts/package-community.sh <version> --dry with
+// ZQK_DIST_DIR and ZQK_SKIP_BOOTSTRAP_ARCHIVE=1 so tests never mutate tracked
+// pkg/bootstrap/archive files.
+func runPackageCommunityDry(t *testing.T, root, version, distDir string, extraEnv ...string) []byte {
+	t.Helper()
+	scriptPath := packageCommunityScriptPath(t, root)
+	cmd := execwrap.Command("bash", scriptPath, version, "--dry")
+	cmd.Dir = root
+	env := append(cmd.Environ(), "ZQK_DIST_DIR="+distDir, "ZQK_SKIP_BOOTSTRAP_ARCHIVE=1")
+	env = append(env, extraEnv...)
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("package-community.sh %s --dry failed: %v\nOutput:\n%s", version, err, string(out))
+	}
+	return out
 }

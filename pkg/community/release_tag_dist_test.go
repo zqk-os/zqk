@@ -17,21 +17,8 @@ func TestReleaseTagDistribution_FunctionalAcceptance(t *testing.T) {
 		t.Skip("skipping in -short mode")
 	}
 	root := communityCheckoutRoot(t)
-	scriptPath := filepath.Join(root, "scripts", "package-community.sh")
-	if !fileutil.Exists(scriptPath) {
-		t.Fatalf("package-community.sh not found at %s", scriptPath)
-	}
-
 	distDir := filepath.Join(t.TempDir(), "dist-community")
-	testVersion := "v0.0.0-test"
-
-	cmd := execwrap.Command("bash", scriptPath, testVersion, "--dry")
-	cmd.Dir = root
-	cmd.Env = append(cmd.Environ(), "ZQK_DIST_DIR="+distDir)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("package-community.sh --dry failed: %v\nOutput:\n%s", err, string(out))
-	}
+	runPackageCommunityDry(t, root, "v0.0.0-test", distDir)
 
 	// Verify all expected platform archives exist
 	expectedArchives := []string{
@@ -80,10 +67,7 @@ func TestReleaseTagDistribution_FunctionalAcceptance(t *testing.T) {
 // invalid tag format rejection, and fail-closed behavior on missing or corrupted arguments.
 func TestReleaseTagDistribution_BoundaryAndErrorHandling(t *testing.T) {
 	root := communityCheckoutRoot(t)
-	scriptPath := filepath.Join(root, "scripts", "package-community.sh")
-	if !fileutil.Exists(scriptPath) {
-		t.Fatalf("package-community.sh not found at %s", scriptPath)
-	}
+	scriptPath := packageCommunityScriptPath(t, root)
 
 	invalidVersions := []string{
 		"invalid-tag",
@@ -102,6 +86,7 @@ func TestReleaseTagDistribution_BoundaryAndErrorHandling(t *testing.T) {
 		}
 		cmd := execwrap.Command("bash", args...)
 		cmd.Dir = root
+		cmd.Env = append(cmd.Environ(), "ZQK_SKIP_BOOTSTRAP_ARCHIVE=1")
 		out, err := cmd.CombinedOutput()
 		if err == nil {
 			t.Errorf("expected error for invalid tag '%s', but command succeeded:\n%s", invalid, string(out))
@@ -131,17 +116,8 @@ func TestReleaseTagDistribution_IntegrationAndConformance(t *testing.T) {
 		return
 	}
 
-	pkgScript := filepath.Join(root, "scripts", "package-community.sh")
-	if !fileutil.Exists(pkgScript) {
-		t.Fatalf("package-community.sh not found at %s", pkgScript)
-	}
 	distDir := filepath.Join(t.TempDir(), "dist-conformance")
-	cmd := execwrap.Command("bash", pkgScript, "v0.0.0-test", "--dry")
-	cmd.Dir = root
-	cmd.Env = append(cmd.Environ(), "ZQK_DIST_DIR="+distDir)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("package-community.sh --dry failed: %v\nOutput:\n%s", err, string(out))
-	}
+	runPackageCommunityDry(t, root, "v0.0.0-test", distDir)
 	formulaBytes, err := fileutil.ReadFile(filepath.Join(distDir, "Formula", "zqk.rb"))
 	if err != nil {
 		t.Fatalf("read generated Formula/zqk.rb: %v", err)

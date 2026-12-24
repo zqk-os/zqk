@@ -16,21 +16,9 @@ func TestChangeLogReleaseNotes_FunctionalAcceptance(t *testing.T) {
 		t.Skip("skipping in -short mode")
 	}
 	root := communityCheckoutRoot(t)
-	scriptPath := filepath.Join(root, "scripts", "package-community.sh")
-	if !fileutil.Exists(scriptPath) {
-		t.Fatalf("package-community.sh missing at %s", scriptPath)
-	}
-
 	distDir := filepath.Join(t.TempDir(), "dist-community")
 	testVersion := "v0.0.0-test"
-
-	cmd := execwrap.Command("bash", scriptPath, testVersion, "--dry")
-	cmd.Dir = root
-	cmd.Env = append(cmd.Environ(), "ZQK_DIST_DIR="+distDir)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("package-community.sh --dry failed: %v\nOutput:\n%s", err, string(out))
-	}
+	runPackageCommunityDry(t, root, testVersion, distDir)
 
 	// 1. Verify CHANGELOG.md exists and contains version and highlights
 	changelogPath := filepath.Join(distDir, "CHANGELOG.md")
@@ -71,14 +59,12 @@ func TestChangeLogReleaseNotes_FunctionalAcceptance(t *testing.T) {
 // if required environment or arguments are invalid.
 func TestChangeLogReleaseNotes_BoundaryAndErrorHandling(t *testing.T) {
 	root := communityCheckoutRoot(t)
-	scriptPath := filepath.Join(root, "scripts", "package-community.sh")
-	if !fileutil.Exists(scriptPath) {
-		t.Fatalf("package-community.sh missing at %s", scriptPath)
-	}
+	scriptPath := packageCommunityScriptPath(t, root)
 
 	// Test with invalid version string
 	cmd := execwrap.Command("bash", scriptPath, "invalid-semver", "--dry")
 	cmd.Dir = root
+	cmd.Env = append(cmd.Environ(), "ZQK_SKIP_BOOTSTRAP_ARCHIVE=1")
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		t.Errorf("expected packaging to fail with invalid-semver, but succeeded:\n%s", string(out))
@@ -106,17 +92,8 @@ func TestChangeLogReleaseNotes_IntegrationAndConformance(t *testing.T) {
 		return
 	}
 
-	pkgScript := filepath.Join(root, "scripts", "package-community.sh")
-	if !fileutil.Exists(pkgScript) {
-		t.Fatalf("package-community.sh missing at %s", pkgScript)
-	}
 	distDir := filepath.Join(t.TempDir(), "dist-notes-conformance")
-	cmd := execwrap.Command("bash", pkgScript, "v0.0.0-test", "--dry")
-	cmd.Dir = root
-	cmd.Env = append(cmd.Environ(), "ZQK_DIST_DIR="+distDir)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("package-community.sh --dry failed: %v\nOutput:\n%s", err, string(out))
-	}
+	runPackageCommunityDry(t, root, "v0.0.0-test", distDir)
 	for _, artifact := range []string{"checksums.txt", "CHANGELOG.md", "RELEASE_NOTES.md"} {
 		if !fileutil.Exists(filepath.Join(distDir, artifact)) {
 			t.Errorf("expected generated release artifact %s in %s", artifact, distDir)

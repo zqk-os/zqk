@@ -54,8 +54,14 @@ BINARIES=(
 echo "🔨 Building ZQK Community Edition ${VERSION} (commit ${GIT_COMMIT})"
 echo ""
 
-# Ensure bootstrap archive is built if script exists
-if [ -f "${REPO_ROOT}/scripts/build-bootstrap-archive.sh" ]; then
+# Ensure bootstrap archive is built if script exists (unless explicitly skipped in hermetic tests)
+if [ "${ZQK_SKIP_BOOTSTRAP_ARCHIVE:-0}" = "1" ]; then
+  if [ ! -f "${REPO_ROOT}/pkg/bootstrap/archive/bootstrap.tar.gz" ]; then
+    echo "Error: ZQK_SKIP_BOOTSTRAP_ARCHIVE=1 requires existing ${REPO_ROOT}/pkg/bootstrap/archive/bootstrap.tar.gz" >&2
+    exit 1
+  fi
+  echo "  📦 Skipping bootstrap archive rebuild (ZQK_SKIP_BOOTSTRAP_ARCHIVE=1; using existing archive)"
+elif [ -f "${REPO_ROOT}/scripts/build-bootstrap-archive.sh" ]; then
   echo "  📦 Generating bootstrap archive..."
   bash "${REPO_ROOT}/scripts/build-bootstrap-archive.sh" "${REPO_ROOT}"
 fi
