@@ -10,14 +10,24 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
-func TestKeepAliveWriteReadRemove(t *testing.T) {
-	t.Parallel()
+func newTestKeepAlive(t *testing.T, port string) (string, *KeepAlive) {
+	t.Helper()
 	root := t.TempDir()
-	ka := New(root, "7100")
+	return root, New(root, port)
+}
 
+func newWrittenTestKeepAlive(t *testing.T, port string) *KeepAlive {
+	t.Helper()
+	_, ka := newTestKeepAlive(t, port)
 	if err := ka.Write(); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
+	return ka
+}
+
+func TestKeepAliveWriteReadRemove(t *testing.T) {
+	t.Parallel()
+	ka := newWrittenTestKeepAlive(t, "7100")
 
 	ts, err := ka.Read()
 	if err != nil {
@@ -40,8 +50,7 @@ func TestKeepAliveWriteReadRemove(t *testing.T) {
 
 func TestKeepAlivePathNaming(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	ka := New(root, "7100")
+	root, ka := newTestKeepAlive(t, "7100")
 	wantDir := filepath.Join(root, paths.ProjectDataDir, "mcp")
 	if filepath.Dir(ka.Path()) != wantDir {
 		t.Fatalf("Path() dir = %q, want %q", filepath.Dir(ka.Path()), wantDir)
@@ -53,11 +62,7 @@ func TestKeepAlivePathNaming(t *testing.T) {
 
 func TestFreshness(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	ka := New(root, "7100")
-	if err := ka.Write(); err != nil {
-		t.Fatalf("Write: %v", err)
-	}
+	ka := newWrittenTestKeepAlive(t, "7100")
 	if !ka.IsFresh(DefaultStaleAfter) {
 		t.Fatal("fresh keep-alive reported stale")
 	}
