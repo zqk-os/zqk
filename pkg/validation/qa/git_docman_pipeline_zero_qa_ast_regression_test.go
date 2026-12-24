@@ -73,23 +73,6 @@ func collectGitDocmanPipelineProdTargets(t *testing.T, repoRoot string) []string
 	return targets
 }
 
-func assertZeroBlockingASTFindings(t *testing.T, auditor *ASTAuditor, repoRoot string, relPaths []string) {
-	t.Helper()
-
-	for _, rel := range relPaths {
-		absPath := filepath.Join(repoRoot, filepath.FromSlash(rel))
-		violations, err := auditor.AuditFile(absPath)
-		if err != nil {
-			t.Fatalf("AuditFile(%s) failed: %v", rel, err)
-		}
-		for _, v := range violations {
-			if isBlockingASTSeverity(v.Severity) {
-				t.Errorf("unwanted blocking AST finding in %s [%s/%s] %s: %s", rel, v.Severity, v.Type, v.Pos, v.Message)
-			}
-		}
-	}
-}
-
 // TestGitDocmanPipelineZeroQAAST_StaticFloorInvariant enforces zero blocking ASTAuditor findings
 // recursively across every non-test .go file in pkg/git, pkg/docman, pkg/pipeline, and this test file.
 func TestGitDocmanPipelineZeroQAAST_StaticFloorInvariant(t *testing.T) {
@@ -105,7 +88,7 @@ func TestGitDocmanPipelineZeroQAAST_StaticFloorInvariant(t *testing.T) {
 	auditTargets = append(auditTargets, gitDocmanPipelineTestFilePath)
 	sort.Strings(auditTargets)
 
-	assertZeroBlockingASTFindings(t, NewASTAuditor(), repoRoot, auditTargets)
+	assertZeroBlockingASTFindingsForRelPaths(t, NewASTAuditor(), repoRoot, auditTargets)
 }
 
 // TestGitDocmanPipelineZeroQAAST_OperationalDynamicProof audits all 11 live remediated production
@@ -125,7 +108,7 @@ func TestGitDocmanPipelineZeroQAAST_OperationalDynamicProof(t *testing.T) {
 		}
 	}
 
-	assertZeroBlockingASTFindings(t, NewASTAuditor(), repoRoot, gitDocmanPipelineRemediatedFiles)
+	assertZeroBlockingASTFindingsForRelPaths(t, NewASTAuditor(), repoRoot, gitDocmanPipelineRemediatedFiles)
 }
 
 // TestGitDocmanPipelineZeroQAAST_NegativeAdversarialBoundary proves ASTAuditor rules remain
