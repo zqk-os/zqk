@@ -2,7 +2,6 @@ package walutil
 
 import (
 	"bufio"
-	"encoding/json"
 	"errors"
 	"math"
 	"os"
@@ -341,22 +340,12 @@ func TestReplayFromCursor_EdgeCases(t *testing.T) {
 	}
 
 	var delivered []int64
-	parseFn := func(b []byte) (*map[string]any, error) {
-		var m map[string]any
-		if uerr := json.Unmarshal(b, &m); uerr != nil {
-			return nil, uerr
-		}
-		return &m, nil
-	}
-	extractFn := func(m *map[string]any) int64 {
-		return int64((*m)["seq"].(float64))
-	}
 
 	stats, err := ReplayFromCursor[map[string]any](
 		walPath, 0, ReplayCursor{},
-		parseFn, extractFn,
+		parseTestJSONMap, extractTestJSONMapSeq,
 		func(m *map[string]any) error {
-			delivered = append(delivered, extractFn(m))
+			delivered = append(delivered, extractTestJSONMapSeq(m))
 			return nil
 		},
 	)
@@ -370,7 +359,7 @@ func TestReplayFromCursor_EdgeCases(t *testing.T) {
 	// Test cursor seek bounds fallback (negative offset and offset > size)
 	negStats, err := ReplayFromCursor[map[string]any](
 		walPath, 0, ReplayCursor{Offset: -10},
-		parseFn, extractFn,
+		parseTestJSONMap, extractTestJSONMapSeq,
 		func(*map[string]any) error { return nil },
 	)
 	if err != nil {
@@ -388,13 +377,6 @@ func TestReplayFromCursor_EdgeCases(t *testing.T) {
 		t.Fatalf("failed to write custom WAL: %v", err)
 	}
 
-	customParse := func(b []byte) (*map[string]any, error) {
-		var m map[string]any
-		if uerr := json.Unmarshal(b, &m); uerr != nil {
-			return nil, uerr
-		}
-		return &m, nil
-	}
 	customExtract := func(m *map[string]any) int64 {
 		return int64((*m)["_s"].(float64))
 	}
@@ -402,7 +384,7 @@ func TestReplayFromCursor_EdgeCases(t *testing.T) {
 	var customDelivered []int64
 	cStats, err := ReplayFromCursor[map[string]any](
 		customPath, 0, ReplayCursor{Seq: 2},
-		customParse, customExtract,
+		parseTestJSONMap, customExtract,
 		func(m *map[string]any) error {
 			customDelivered = append(customDelivered, customExtract(m))
 			return nil
