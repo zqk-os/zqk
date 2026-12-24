@@ -59,15 +59,50 @@ func TestRegistry_Extensibility(t *testing.T) {
 	assert.Contains(t, findings[0].String(), "config/custom.yaml:12")
 }
 
+func newCanceledContext() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}
+
+func assertValidatorCanceled(t *testing.T, v Validator) {
+	t.Helper()
+	_, err := v.Validate(newCanceledContext(), t.TempDir())
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func validateFindings(t *testing.T, v Validator, dir string) []Finding {
+	t.Helper()
+	findings, err := v.Validate(context.Background(), dir)
+	require.NoError(t, err)
+	return findings
+}
+
+func validateExactFindings(t *testing.T, v Validator, dir string, count int) []Finding {
+	t.Helper()
+	findings := validateFindings(t, v, dir)
+	require.Len(t, findings, count)
+	return findings
+}
+
+func validateEmptyFindings(t *testing.T, v Validator, dir string) {
+	t.Helper()
+	assert.Empty(t, validateFindings(t, v, dir))
+}
+
+func assertOptionalAndRequiredMissing(t *testing.T, optionalV, requiredV Validator) {
+	t.Helper()
+	validateEmptyFindings(t, optionalV, t.TempDir())
+	findings := validateExactFindings(t, requiredV, t.TempDir(), 1)
+	assert.Equal(t, FindingMissing, findings[0].Kind)
+}
+
 func TestRegistry_ContextCanceled(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
 	reg := NewRegistry()
 	reg.Register(customStubValidator{name: "canceled_check"})
-	_, err := reg.RunAll(ctx, t.TempDir())
+	_, err := reg.RunAll(newCanceledContext(), t.TempDir())
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
@@ -110,11 +145,7 @@ rules:
 	writeFileInTemp(t, tmp, filepath.Join(paths.ConfigDir, paths.CommandTimeoutsConfigFile), timeoutsYAML)
 
 	v := NewCommandTimeoutsValidator(buildTestRootCommand(), []string{"system check"}, true)
-	findings, err := v.Validate(context.Background(), tmp)
-	require.NoError(t, err)
-	require.Len(t, findings, 1)
-
-	f := findings[0]
+	f := validateExactFindings(t, v, tmp, 1)[0]
 	assert.Equal(t, FindingOrphan, f.Kind)
 	assert.Equal(t, SeverityError, f.Severity)
 	assert.Equal(t, "config/command_timeouts.yaml", f.File)
@@ -139,9 +170,7 @@ rules:
 	writeFileInTemp(t, tmp, filepath.Join(paths.ConfigDir, paths.CommandTimeoutsConfigFile), timeoutsYAML)
 
 	v := NewCommandTimeoutsValidator(buildTestRootCommand(), []string{}, true)
-	findings, err := v.Validate(context.Background(), tmp)
-	require.NoError(t, err)
-	require.Len(t, findings, 2)
+	findings := validateExactFindings(t, v, tmp, 2)
 
 	// "zgrep" at line 5 is shadowed by earlier substring pattern "grep" at line 3.
 	assert.Equal(t, FindingShadowed, findings[0].Kind)
@@ -181,11 +210,7 @@ rules:
 	root.AddCommand(modelCmd)
 
 	v := NewCommandTimeoutsValidator(root, []string{"system check"}, true)
-	findings, err := v.Validate(context.Background(), tmp)
-	require.NoError(t, err)
-	require.Len(t, findings, 1)
-
-	f := findings[0]
+	f := validateExactFindings(t, v, tmp, 1)[0]
 	assert.Equal(t, FindingMissing, f.Kind)
 	assert.Equal(t, SeverityError, f.Severity)
 	assert.Equal(t, "ask-llm", f.Entry)
@@ -196,11 +221,9 @@ func TestCommandTimeoutsValidator_MissingFileWhenRequired(t *testing.T) {
 	t.Parallel()
 
 	v := NewCommandTimeoutsValidator(buildTestRootCommand(), []string{}, true)
-	findings, err := v.Validate(context.Background(), t.TempDir())
-	require.NoError(t, err)
-	require.Len(t, findings, 1)
-	assert.Equal(t, FindingMissing, findings[0].Kind)
-	assert.Equal(t, SeverityError, findings[0].Severity)
+	f := validateExactFindings(t, v, t.TempDir(), 1)[0]
+	assert.Equal(t, FindingMissing, f.Kind)
+	assert.Equal(t, SeverityError, f.Severity)
 }
 
 func TestSchedulerJobTypesValidator_OrphanMissingAndDuplicate(t *testing.T) {
@@ -250,12 +273,10 @@ llm:
 	writeFileInTemp(t, tmp, filepath.Join(paths.ConfigDir, paths.ZqkConfigFileName), cfgYAML)
 
 	v := NewProviderPresetsValidator()
-	findings, err := v.Validate(context.Background(), tmp)
-	require.NoError(t, err)
-	require.Len(t, findings, 1)
-	assert.Equal(t, FindingOrphan, findings[0].Kind)
-	assert.Equal(t, 4, findings[0].Line)
-	assert.Equal(t, "unknown-ghost-provider", findings[0].Entry)
+	f := validateExactFindings(t, v, tmp, 1)[0]
+	assert.Equal(t, FindingOrphan, f.Kind)
+	assert.Equal(t, 4, f.Line)
+	assert.Equal(t, "unknown-ghost-provider", f.Entry)
 }
 
 func TestMatrixDimensionsValidator_WithAndWithoutPolicies(t *testing.T) {
@@ -263,9 +284,7 @@ func TestMatrixDimensionsValidator_WithAndWithoutPolicies(t *testing.T) {
 
 	// Empty project with no policy dir -> 0 warnings, 0 errors.
 	v := NewMatrixDimensionsValidator(false)
-	findings, err := v.Validate(context.Background(), t.TempDir())
-	require.NoError(t, err)
-	assert.Empty(t, findings)
+	validateEmptyFindings(t, v, t.TempDir())
 
 	// Project with scripts/default_policies containing all 6 matrix policies -> 0 findings.
 	tmp := t.TempDir()
@@ -279,9 +298,7 @@ func TestMatrixDimensionsValidator_WithAndWithoutPolicies(t *testing.T) {
 	} {
 		writeFileInTemp(t, tmp, filepath.Join("scripts", "default_policies", strings.ToLower(id)+".yaml"), "id: "+id+"\n")
 	}
-	findings, err = v.Validate(context.Background(), tmp)
-	require.NoError(t, err)
-	assert.Empty(t, findings)
+	validateEmptyFindings(t, v, tmp)
 }
 
 func TestCommandHelpValidator_UnregisteredGroupAndMissingShort(t *testing.T) {
@@ -292,9 +309,7 @@ func TestCommandHelpValidator_UnregisteredGroupAndMissingShort(t *testing.T) {
 	root.AddCommand(&cobra.Command{Use: "no-help"})
 
 	v := NewCommandHelpValidator(root)
-	findings, err := v.Validate(context.Background(), t.TempDir())
-	require.NoError(t, err)
-	require.Len(t, findings, 2)
+	findings := validateExactFindings(t, v, t.TempDir(), 2)
 
 	// Cobra sorts subcommands alphabetically: "no-help" before "orphan-group".
 	assert.Equal(t, FindingMissing, findings[0].Kind)
@@ -317,9 +332,7 @@ func TestMCPExposureValidator_OrphanAndShadowed(t *testing.T) {
 	writeFileInTemp(t, tmp, relMCP, mcpYAML)
 
 	v := NewMCPExposureValidator(buildTestRootCommand(), true)
-	findings, err := v.Validate(context.Background(), tmp)
-	require.NoError(t, err)
-	require.Len(t, findings, 2)
+	findings := validateExactFindings(t, v, tmp, 2)
 
 	assert.Equal(t, FindingShadowed, findings[0].Kind)
 	assert.Equal(t, 4, findings[0].Line)
@@ -422,14 +435,8 @@ func TestYAMLHelpers_ErrorAndBoundaryPaths(t *testing.T) {
 func TestCommandHelpValidator_CollisionsGroupsNilAndCanceled(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err := NewCommandHelpValidator(buildTestRootCommand()).Validate(ctx, t.TempDir())
-	require.ErrorIs(t, err, context.Canceled)
-
-	findings, err := NewCommandHelpValidator(nil).Validate(context.Background(), t.TempDir())
-	require.NoError(t, err)
-	assert.Empty(t, findings)
+	assertValidatorCanceled(t, NewCommandHelpValidator(buildTestRootCommand()))
+	validateEmptyFindings(t, NewCommandHelpValidator(nil), t.TempDir())
 
 	root := &cobra.Command{Use: "zqk"}
 	root.AddGroup(&cobra.Group{ID: "core", Title: "Core"})
@@ -454,8 +461,7 @@ func TestCommandHelpValidator_CollisionsGroupsNilAndCanceled(t *testing.T) {
 	// Hidden command with no Short/Long should produce zero missing-help findings.
 	root.AddCommand(&cobra.Command{Use: "secret", Hidden: true})
 
-	findings, err = NewCommandHelpValidator(root).Validate(context.Background(), t.TempDir())
-	require.NoError(t, err)
+	findings := validateFindings(t, NewCommandHelpValidator(root), t.TempDir())
 
 	var sawDupName, sawNameAlias, sawAliasName, sawAliasAlias bool
 	for _, f := range findings {
@@ -516,32 +522,25 @@ func TestCommandSpecsValidator_BaselineMissingAndOrphan(t *testing.T) {
 func TestCommandTimeoutsValidator_PlaceholdersBuiltinsAndFailClosed(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err := NewCommandTimeoutsValidator(nil, nil, false).Validate(ctx, t.TempDir())
-	require.ErrorIs(t, err, context.Canceled)
+	assertValidatorCanceled(t, NewCommandTimeoutsValidator(nil, nil, false))
 
 	// Optional missing file returns nil, nil; default required commands populated when nil.
 	vDefault := NewCommandTimeoutsValidator(nil, nil, false)
 	assert.Equal(t, DefaultRequiredTimeoutCommands(), vDefault.requiredCommands)
-	findings, err := vDefault.Validate(context.Background(), t.TempDir())
-	require.NoError(t, err)
-	assert.Empty(t, findings)
+	validateEmptyFindings(t, vDefault, t.TempDir())
 
 	// Invalid YAML returns parse error.
 	tmpBad := t.TempDir()
 	relTimeouts := filepath.Join(paths.ConfigDir, paths.CommandTimeoutsConfigFile)
 	writeFileInTemp(t, tmpBad, relTimeouts, "rules: [broken\n")
-	_, err = NewCommandTimeoutsValidator(nil, []string{}, true).Validate(context.Background(), tmpBad)
+	_, err := NewCommandTimeoutsValidator(nil, []string{}, true).Validate(context.Background(), tmpBad)
 	require.Error(t, err)
 
 	// Empty YAML / non-sequence rules / non-mapping items / empty pattern / nil rootCmd.
 	tmpEdge := t.TempDir()
 	writeFileInTemp(t, tmpEdge, relTimeouts, "rules:\n  - not_a_map\n  - pattern: \"\"\n  - pattern: \"foo\"\n  - pattern: \"foo\"\n")
-	findings, err = NewCommandTimeoutsValidator(nil, []string{}, true).Validate(context.Background(), tmpEdge)
-	require.NoError(t, err)
-	require.Len(t, findings, 1)
-	assert.Equal(t, FindingShadowed, findings[0].Kind)
+	edgeFindings := validateExactFindings(t, NewCommandTimeoutsValidator(nil, []string{}, true), tmpEdge, 1)
+	assert.Equal(t, FindingShadowed, edgeFindings[0].Kind)
 
 	// Full tree with aliases, subcommand matching rootName, AnnotationRequiresTimeoutRule,
 	// builtin coverage, and <arg> placeholder patterns.
@@ -582,8 +581,7 @@ func TestCommandTimeoutsValidator_PlaceholdersBuiltinsAndFailClosed(t *testing.T
 	writeFileInTemp(t, tmpFull, relTimeouts, timeoutsYAML)
 
 	vFull := NewCommandTimeoutsValidator(root, []string{builtinCmdPath, "   "}, true)
-	findings, err = vFull.Validate(context.Background(), tmpFull)
-	require.NoError(t, err)
+	findings := validateFindings(t, vFull, tmpFull)
 	var orphans []string
 	var missing []string
 	for _, f := range findings {
@@ -610,11 +608,8 @@ func TestCommandTimeoutsValidator_PlaceholdersBuiltinsAndFailClosed(t *testing.T
 func TestMatrixDimensionsValidator_CanceledAndPartialPolicies(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
 	v := NewMatrixDimensionsValidator(true)
-	_, err := v.Validate(ctx, t.TempDir())
-	require.ErrorIs(t, err, context.Canceled)
+	assertValidatorCanceled(t, v)
 
 	tmp := t.TempDir()
 	// Create scripts/default_policies with 1 valid policy, 1 non-yaml file, 1 subdir, and 1 malformed yaml.
@@ -625,9 +620,7 @@ func TestMatrixDimensionsValidator_CanceledAndPartialPolicies(t *testing.T) {
 	// Also populate .zqk/process/policies with a second policy.
 	writeFileInTemp(t, tmp, filepath.Join(paths.ProcessDir, "policies", "p2.yml"), "id: POL-CODE-EFFPERF-001\n")
 
-	findings, err := v.Validate(context.Background(), tmp)
-	require.NoError(t, err)
-	assert.Len(t, findings, 4)
+	findings := validateExactFindings(t, v, tmp, 4)
 	for _, f := range findings {
 		assert.Equal(t, FindingMissing, f.Kind)
 		assert.Equal(t, SeverityWarn, f.Severity)
@@ -637,34 +630,21 @@ func TestMatrixDimensionsValidator_CanceledAndPartialPolicies(t *testing.T) {
 func TestMCPExposureValidator_EdgeAndErrorPaths(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err := NewMCPExposureValidator(nil, false).Validate(ctx, t.TempDir())
-	require.ErrorIs(t, err, context.Canceled)
-
-	// Missing file: optional vs required.
-	findings, err := NewMCPExposureValidator(nil, false).Validate(context.Background(), t.TempDir())
-	require.NoError(t, err)
-	assert.Empty(t, findings)
-	findings, err = NewMCPExposureValidator(nil, true).Validate(context.Background(), t.TempDir())
-	require.NoError(t, err)
-	require.Len(t, findings, 1)
-	assert.Equal(t, FindingMissing, findings[0].Kind)
+	assertValidatorCanceled(t, NewMCPExposureValidator(nil, false))
+	assertOptionalAndRequiredMissing(t, NewMCPExposureValidator(nil, false), NewMCPExposureValidator(nil, true))
 
 	relMCP := filepath.Join(paths.ProjectDataDir, paths.MCPDir, paths.MCPConfigFile)
 
 	// Invalid YAML -> error.
 	tmpBad := t.TempDir()
 	writeFileInTemp(t, tmpBad, relMCP, "mcp_server: [broken\n")
-	_, err = NewMCPExposureValidator(nil, true).Validate(context.Background(), tmpBad)
+	_, err := NewMCPExposureValidator(nil, true).Validate(context.Background(), tmpBad)
 	require.Error(t, err)
 
 	// Empty exposed_commands -> nil, nil.
 	tmpEmpty := t.TempDir()
 	writeFileInTemp(t, tmpEmpty, relMCP, "mcp_server:\n  enabled: true\n")
-	findings, err = NewMCPExposureValidator(buildTestRootCommand(), true).Validate(context.Background(), tmpEmpty)
-	require.NoError(t, err)
-	assert.Empty(t, findings)
+	validateEmptyFindings(t, NewMCPExposureValidator(buildTestRootCommand(), true), tmpEmpty)
 
 	// Duplicate, global "*" wildcard, orphan prefix wildcard, alias match, and nil rootCmd.
 	tmpCases := t.TempDir()
@@ -675,12 +655,10 @@ func TestMCPExposureValidator_EdgeAndErrorPaths(t *testing.T) {
     - "*"
     - "missing *"
 `)
-	findingsNilRoot, err := NewMCPExposureValidator(nil, true).Validate(context.Background(), tmpCases)
-	require.NoError(t, err)
-	require.Len(t, findingsNilRoot, 2) // duplicate "zgrep" + "*" shadowing "missing *"
+	// duplicate "zgrep" + "*" shadowing "missing *"
+	validateExactFindings(t, NewMCPExposureValidator(nil, true), tmpCases, 2)
 
-	findingsWithRoot, err := NewMCPExposureValidator(buildTestRootCommand(), true).Validate(context.Background(), tmpCases)
-	require.NoError(t, err)
+	findingsWithRoot := validateFindings(t, NewMCPExposureValidator(buildTestRootCommand(), true), tmpCases)
 	var sawDup, sawStarShadow, sawOrphanPrefix bool
 	for _, f := range findingsWithRoot {
 		switch {
@@ -701,79 +679,54 @@ func TestProviderPresetsValidator_EdgeAndErrorPaths(t *testing.T) {
 	t.Parallel()
 
 	v := NewProviderPresetsValidator()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err := v.Validate(ctx, t.TempDir())
-	require.ErrorIs(t, err, context.Canceled)
+	assertValidatorCanceled(t, v)
 
 	// No config/zqk.yaml -> 0 findings.
-	findings, err := v.Validate(context.Background(), t.TempDir())
-	require.NoError(t, err)
-	assert.Empty(t, findings)
+	validateEmptyFindings(t, v, t.TempDir())
 
 	// Directory in place of config/zqk.yaml -> read error.
 	tmpDirErr := t.TempDir()
 	require.NoError(t, fileutil.EnsureDir(filepath.Join(tmpDirErr, paths.ConfigDir, paths.ZqkConfigFileName)))
-	_, err = v.Validate(context.Background(), tmpDirErr)
+	_, err := v.Validate(context.Background(), tmpDirErr)
 	require.Error(t, err)
 
 	// Malformed YAML in config/zqk.yaml -> graceful 0 findings.
 	tmpBadYAML := t.TempDir()
 	writeFileInTemp(t, tmpBadYAML, filepath.Join(paths.ConfigDir, paths.ZqkConfigFileName), "::broken: [yaml\n")
-	findings, err = v.Validate(context.Background(), tmpBadYAML)
-	require.NoError(t, err)
-	assert.Empty(t, findings)
+	validateEmptyFindings(t, v, tmpBadYAML)
 
 	// Known provider + non-scalar engine -> 0 findings; unknown engine -> FindingOrphan.
 	tmpValid := t.TempDir()
 	writeFileInTemp(t, tmpValid, filepath.Join(paths.ConfigDir, paths.ZqkConfigFileName), "llm:\n  provider: ollama\n  engine: [a, b]\n")
-	findings, err = v.Validate(context.Background(), tmpValid)
-	require.NoError(t, err)
-	assert.Empty(t, findings)
+	validateEmptyFindings(t, v, tmpValid)
 
 	tmpBadEngine := t.TempDir()
 	writeFileInTemp(t, tmpBadEngine, filepath.Join(paths.ConfigDir, paths.ZqkConfigFileName), "llm:\n  engine: ghost-engine\n")
-	findings, err = v.Validate(context.Background(), tmpBadEngine)
-	require.NoError(t, err)
-	require.Len(t, findings, 1)
-	assert.Equal(t, FindingOrphan, findings[0].Kind)
-	assert.Equal(t, "ghost-engine", findings[0].Entry)
+	f := validateExactFindings(t, v, tmpBadEngine, 1)[0]
+	assert.Equal(t, FindingOrphan, f.Kind)
+	assert.Equal(t, "ghost-engine", f.Entry)
 }
 
 func TestSchedulerJobTypesValidator_EdgeAndCompletePaths(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err := NewSchedulerJobTypesValidator(false).Validate(ctx, t.TempDir())
-	require.ErrorIs(t, err, context.Canceled)
-
-	// Missing file: optional vs required.
-	findings, err := NewSchedulerJobTypesValidator(false).Validate(context.Background(), t.TempDir())
-	require.NoError(t, err)
-	assert.Empty(t, findings)
-	findings, err = NewSchedulerJobTypesValidator(true).Validate(context.Background(), t.TempDir())
-	require.NoError(t, err)
-	require.Len(t, findings, 1)
-	assert.Equal(t, FindingMissing, findings[0].Kind)
+	assertValidatorCanceled(t, NewSchedulerJobTypesValidator(false))
+	assertOptionalAndRequiredMissing(t, NewSchedulerJobTypesValidator(false), NewSchedulerJobTypesValidator(true))
 
 	relSpec := filepath.Join(paths.ProcessInternalObjectSpecsDir, "kernel", "scheduler_job.yaml")
 
 	// Invalid YAML -> parse error.
 	tmpBad := t.TempDir()
 	writeFileInTemp(t, tmpBad, relSpec, "fields: [broken\n")
-	_, err = NewSchedulerJobTypesValidator(true).Validate(context.Background(), tmpBad)
+	_, err := NewSchedulerJobTypesValidator(true).Validate(context.Background(), tmpBad)
 	require.Error(t, err)
 
 	// Empty YAML / missing enum -> reports all compiled job types as missing.
 	tmpEmpty := t.TempDir()
 	writeFileInTemp(t, tmpEmpty, relSpec, "fields:\n  job_type: {}\n")
-	findings, err = NewSchedulerJobTypesValidator(true).Validate(context.Background(), tmpEmpty)
-	require.NoError(t, err)
 	compiled := extractCompiledJobTypeEnum()
 	require.NotEmpty(t, compiled)
-	assert.Len(t, findings, len(compiled))
+	validateExactFindings(t, NewSchedulerJobTypesValidator(true), tmpEmpty, len(compiled))
 
 	// All compiled job types present -> 0 findings.
 	var sb strings.Builder
@@ -783,7 +736,5 @@ func TestSchedulerJobTypesValidator_EdgeAndCompletePaths(t *testing.T) {
 	}
 	tmpMatch := t.TempDir()
 	writeFileInTemp(t, tmpMatch, relSpec, sb.String())
-	findings, err = NewSchedulerJobTypesValidator(true).Validate(context.Background(), tmpMatch)
-	require.NoError(t, err)
-	assert.Empty(t, findings)
+	validateEmptyFindings(t, NewSchedulerJobTypesValidator(true), tmpMatch)
 }

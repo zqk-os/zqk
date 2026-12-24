@@ -405,94 +405,120 @@ type AntigravityAdapter struct {
 
 func (AntigravityAdapter) Name() string { return AdapterAntigravity }
 
+type antigravityConnParams struct {
+	lsAddr string
+	csrf   string
+	convID string
+	pid    int
+}
+
+func (p *antigravityConnParams) incomplete() bool {
+	return p.lsAddr == "" || p.csrf == "" || p.convID == "" || p.pid <= 0
+}
+
+func applyPeerSeatEntry(p *antigravityConnParams, seat peerSeatEntry) {
+	if p.lsAddr == "" {
+		p.lsAddr = strings.TrimSpace(seat.LSAddress)
+	}
+	if p.csrf == "" {
+		p.csrf = strings.TrimSpace(seat.CSRFToken)
+	}
+	if p.convID == "" {
+		p.convID = strings.TrimSpace(seat.Conversation)
+	}
+	if p.pid <= 0 && seat.PID > 0 {
+		p.pid = seat.PID
+	}
+}
+
+func resolveAntigravityConnParams(projectRoot string, b Binding) (antigravityConnParams, error) {
+	params := antigravityConnParams{
+		lsAddr: strings.TrimSpace(zqkenv.Get("ANTIGRAVITY_LS_ADDRESS").OrDefault(b.LSAddress)),
+		csrf:   strings.TrimSpace(zqkenv.Get("ANTIGRAVITY_CSRF_TOKEN").OrDefault(b.CSRFToken)),
+		convID: strings.TrimSpace(zqkenv.Get("ANTIGRAVITY_CONVERSATION_ID").OrDefault(b.ConversationID)),
+		pid:    b.PID,
+	}
+	if pidStr := strings.TrimSpace(zqkenv.Get("ANTIGRAVITY_PID").OrDefault("")); pidStr != "" {
+		if parsed, err := strconv.Atoi(pidStr); err == nil && parsed > 0 {
+			params.pid = parsed
+		}
+	}
+
+	if params.incomplete() {
+		fillAntigravityParamsFromPeerSeats(projectRoot, b.AgentID, &params)
+	}
+	if params.convID == "" {
+		params.convID = strings.TrimSpace(zqkenv.Get("AGY_CONVERSATION_ID").OrDefault(""))
+	}
+
+	if params.lsAddr == "" {
+		return antigravityConnParams{}, errfmt.Errorf("primaryorch: antigravity adapter: missing LS address (set ANTIGRAVITY_LS_ADDRESS or ls_address in binding)")
+	}
+	if params.csrf == "" {
+		return antigravityConnParams{}, errfmt.Errorf("primaryorch: antigravity adapter: missing CSRF token (set ANTIGRAVITY_CSRF_TOKEN or csrf_token in binding)")
+	}
+	if params.convID == "" {
+		return antigravityConnParams{}, errfmt.Errorf("primaryorch: antigravity adapter: missing conversation ID (set ANTIGRAVITY_CONVERSATION_ID or conversation_id in binding)")
+	}
+	return params, nil
+}
+
+func fillAntigravityParamsFromPeerSeats(projectRoot, agentID string, params *antigravityConnParams) {
+	peerSeats := loadPeerSeatsConfig(projectRoot)
+	if seat, ok := peerSeats[agentID]; ok {
+		applyPeerSeatEntry(params, seat)
+	}
+	if !params.incomplete() {
+		return
+	}
+	seatKeys := make([]string, 0, len(peerSeats))
+	for k := range peerSeats {
+		seatKeys = append(seatKeys, k)
+	}
+	sort.Strings(seatKeys)
+	for _, k := range seatKeys {
+		applyPeerSeatEntry(params, peerSeats[k])
+	}
+}
+
+func resolveAntigravityBinary(customBin string) (string, error) {
+	if customBin == "" {
+		return resolveAgentAPIBin()
+	}
+	if p := findExecutable(customBin); p == "" {
+		return "", errfmt.Errorf("primaryorch: antigravity adapter: agentapi executable not found: %s", customBin)
+	}
+	return customBin, nil
+}
+
+func buildAntigravityWakeCmd(ctx context.Context, projectRoot, agentapiBin string, params antigravityConnParams, msg string) *exec.Cmd {
+	args := antigravityWakeArgs(agentapiBin, params.convID, msg)
+	cmd := execwrap.CommandContext(ctx, agentapiBin, args...)
+	if projectRoot != "" {
+		cmd.Dir = projectRoot
+	}
+	cmd.Env = append(os.Environ(),
+		"ANTIGRAVITY_LS_ADDRESS="+params.lsAddr,
+		"ANTIGRAVITY_CSRF_TOKEN="+params.csrf,
+		"ANTIGRAVITY_CONVERSATION_ID="+params.convID,
+	)
+	if params.pid > 0 {
+		cmd.Env = append(cmd.Env, fmt.Sprintf("ANTIGRAVITY_PID=%d", params.pid))
+	}
+	return cmd
+}
+
 func (a AntigravityAdapter) Wake(ctx context.Context, projectRoot string, b Binding, req WakeRequest) (WakeResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	// 1. Resolve connection parameters: LS address, CSRF token, conversation ID, PID.
-	lsAddr := strings.TrimSpace(zqkenv.Get("ANTIGRAVITY_LS_ADDRESS").OrDefault(b.LSAddress))
-	csrf := strings.TrimSpace(zqkenv.Get("ANTIGRAVITY_CSRF_TOKEN").OrDefault(b.CSRFToken))
-	convID := strings.TrimSpace(zqkenv.Get("ANTIGRAVITY_CONVERSATION_ID").OrDefault(b.ConversationID))
-
-	pid := b.PID
-	if pidStr := strings.TrimSpace(zqkenv.Get("ANTIGRAVITY_PID").OrDefault("")); pidStr != "" {
-		if parsed, err := strconv.Atoi(pidStr); err == nil && parsed > 0 {
-			pid = parsed
-		}
+	params, err := resolveAntigravityConnParams(projectRoot, b)
+	if err != nil {
+		return WakeResult{}, err
 	}
-
-	// Fallback to peer_seats.json if any parameters are still missing.
-	if lsAddr == "" || csrf == "" || convID == "" || pid <= 0 {
-		peerSeats := loadPeerSeatsConfig(projectRoot)
-		// Try matching seat by b.AgentID
-		if seat, ok := peerSeats[b.AgentID]; ok {
-			if lsAddr == "" {
-				lsAddr = strings.TrimSpace(seat.LSAddress)
-			}
-			if csrf == "" {
-				csrf = strings.TrimSpace(seat.CSRFToken)
-			}
-			if convID == "" {
-				convID = strings.TrimSpace(seat.Conversation)
-			}
-			if pid <= 0 && seat.PID > 0 {
-				pid = seat.PID
-			}
-		}
-		// If still missing, check any seat with non-empty fields in deterministic order
-		if convID == "" || pid <= 0 || lsAddr == "" || csrf == "" {
-			seatKeys := make([]string, 0, len(peerSeats))
-			for k := range peerSeats {
-				seatKeys = append(seatKeys, k)
-			}
-			sort.Strings(seatKeys)
-			for _, k := range seatKeys {
-				seat := peerSeats[k]
-				if convID == "" && strings.TrimSpace(seat.Conversation) != "" {
-					convID = strings.TrimSpace(seat.Conversation)
-				}
-				if pid <= 0 && seat.PID > 0 {
-					pid = seat.PID
-				}
-				if lsAddr == "" && strings.TrimSpace(seat.LSAddress) != "" {
-					lsAddr = strings.TrimSpace(seat.LSAddress)
-				}
-				if csrf == "" && strings.TrimSpace(seat.CSRFToken) != "" {
-					csrf = strings.TrimSpace(seat.CSRFToken)
-				}
-			}
-		}
-	}
-
-	// Fallback to AGY_CONVERSATION_ID env var if convID is still empty
-	if convID == "" {
-		convID = strings.TrimSpace(zqkenv.Get("AGY_CONVERSATION_ID").OrDefault(""))
-	}
-
-	// Validate required parameters
-	if lsAddr == "" {
-		return WakeResult{}, errfmt.Errorf("primaryorch: antigravity adapter: missing LS address (set ANTIGRAVITY_LS_ADDRESS or ls_address in binding)")
-	}
-	if csrf == "" {
-		return WakeResult{}, errfmt.Errorf("primaryorch: antigravity adapter: missing CSRF token (set ANTIGRAVITY_CSRF_TOKEN or csrf_token in binding)")
-	}
-	if convID == "" {
-		return WakeResult{}, errfmt.Errorf("primaryorch: antigravity adapter: missing conversation ID (set ANTIGRAVITY_CONVERSATION_ID or conversation_id in binding)")
-	}
-
-	// 2. Resolve agentapi executable
-	agentapiBin := a.AgentAPIBin
-	if agentapiBin == "" {
-		var err error
-		agentapiBin, err = resolveAgentAPIBin()
-		if err != nil {
-			return WakeResult{}, err
-		}
-	} else {
-		// Verify custom bin exists
-		if p := findExecutable(agentapiBin); p == "" {
-			return WakeResult{}, errfmt.Errorf("primaryorch: antigravity adapter: agentapi executable not found: %s", agentapiBin)
-		}
+	agentapiBin, err := resolveAntigravityBinary(a.AgentAPIBin)
+	if err != nil {
+		return WakeResult{}, err
 	}
 
 	msg := req.Message
@@ -500,28 +526,13 @@ func (a AntigravityAdapter) Wake(ctx context.Context, projectRoot string, b Bind
 		msg = defaultWakeMessage(req)
 	}
 
-	// 3. Dispatch wake via agentapi send-message (or agy --conversation <id> --print <msg>)
-	args := antigravityWakeArgs(agentapiBin, convID, msg)
-	cmd := execwrap.CommandContext(ctx, agentapiBin, args...)
-	if projectRoot != "" {
-		cmd.Dir = projectRoot
-	}
-	cmd.Env = os.Environ()
-	cmd.Env = append(cmd.Env,
-		"ANTIGRAVITY_LS_ADDRESS="+lsAddr,
-		"ANTIGRAVITY_CSRF_TOKEN="+csrf,
-		"ANTIGRAVITY_CONVERSATION_ID="+convID,
-	)
-	if pid > 0 {
-		cmd.Env = append(cmd.Env, fmt.Sprintf("ANTIGRAVITY_PID=%d", pid))
-	}
-
-	out, skipped, activePID, err := runLeasedWakeCommand(ctx, projectRoot, convID, b.AgentID, AdapterAntigravity, cmd)
+	cmd := buildAntigravityWakeCmd(ctx, projectRoot, agentapiBin, params, msg)
+	out, skipped, activePID, err := runLeasedWakeCommand(ctx, projectRoot, params.convID, b.AgentID, AdapterAntigravity, cmd)
 	if skipped {
 		return WakeResult{
 			AgentID:     b.AgentID,
 			Adapter:     AdapterAntigravity,
-			DeliveredTo: fmt.Sprintf("antigravity:%s:deduped(pid=%d)", convID, activePID),
+			DeliveredTo: fmt.Sprintf("antigravity:%s:deduped(pid=%d)", params.convID, activePID),
 			Skipped:     true,
 			SkipReason:  wakeSkipReasonActiveLease,
 		}, nil
@@ -536,7 +547,7 @@ func (a AntigravityAdapter) Wake(ctx context.Context, projectRoot string, b Bind
 	return WakeResult{
 		AgentID:     b.AgentID,
 		Adapter:     AdapterAntigravity,
-		DeliveredTo: "antigravity:" + convID,
+		DeliveredTo: "antigravity:" + params.convID,
 	}, nil
 }
 
