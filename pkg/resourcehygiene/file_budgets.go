@@ -354,8 +354,9 @@ func processBudgetWalkEntry(st *dirBudgetWalkState, path string, d fs.DirEntry, 
 	}
 
 	// 3. Enforce single-file size cap (e.g., logs/log-events-human.log).
-	// Streams use atomic JSONL-aware metric compaction below instead of raw line truncation.
-	if !st.isStreamsDir && st.pol.MaxFileBytes > 0 && size > st.pol.MaxFileBytes && d.Type().IsRegular() && isLogFile(path, name) {
+	// Streams use atomic JSONL-aware metric compaction below instead of raw line truncation,
+	// and non-tail-truncatable structured documents (such as .json snapshots) must never be tail-sliced.
+	if !st.isStreamsDir && st.pol.MaxFileBytes > 0 && size > st.pol.MaxFileBytes && d.Type().IsRegular() && isLogFile(path, name) && isTailTruncatableLogFile(name) {
 		freed := truncateFileToTailBudget(path, st.pol.MaxFileBytes, st.dryRun)
 		if freed > 0 {
 			st.reclaimedFiles++
@@ -495,13 +496,16 @@ func truncateFileToTailBudget(path string, maxBytes int64, dryRun bool) int64 {
 		return 0
 	}
 	if !dryRun {
-		_ = fileutil.WriteFile(path, kept, paths.FilePerm600)
+		if writeErr := fileutil.WriteFile(path, kept, paths.FilePerm600); writeErr != nil {
+			logging.LogSwallowedError(writeErr)
+			return 0
+		}
 	}
 	return freed
 }
 
 func measureDirFootprint(root string) (files int64, totalBytes int64) {
-	_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+	if walkErr := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			logging.LogSwallowedError(err)
 			return nil
@@ -511,6 +515,8 @@ func measureDirFootprint(root string) (files int64, totalBytes int64) {
 			totalBytes += info.Size()
 		}
 		return nil
-	})
+	}); walkErr != nil {
+		logging.LogSwallowedError(walkErr)
+	}
 	return files, totalBytes
 }
