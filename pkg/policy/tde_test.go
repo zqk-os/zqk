@@ -48,8 +48,18 @@ func TestTrustDomainEnvelope_SignAndVerify(t *testing.T) {
 	}
 }
 
+func mustSignTDE(t *testing.T, tde *TrustDomainEnvelope, signer crypto.Signer) {
+	t.Helper()
+	if err := tde.Sign(signer); err != nil {
+		t.Fatalf("failed to sign TDE: %v", err)
+	}
+}
+
 func TestTrustDomainEnvelope_NeurologicalGovernance(t *testing.T) {
-	signer, _ := crypto.GenerateKeypair()
+	signer, err := crypto.GenerateKeypair()
+	if err != nil {
+		t.Fatalf("failed to generate keypair: %v", err)
+	}
 
 	tde := &TrustDomainEnvelope{
 		ID:                "TDE-123",
@@ -61,7 +71,7 @@ func TestTrustDomainEnvelope_NeurologicalGovernance(t *testing.T) {
 	}
 
 	// Missing Neurological Governance
-	_ = tde.Sign(signer)
+	mustSignTDE(t, tde, signer)
 	if err := tde.Verify(); err == nil {
 		t.Fatalf("expected failure when Neurological governance is missing")
 	}
@@ -71,7 +81,7 @@ func TestTrustDomainEnvelope_NeurologicalGovernance(t *testing.T) {
 		Confidence:     0.5,
 		DecisionBranch: "test_branch",
 	}
-	_ = tde.Sign(signer)
+	mustSignTDE(t, tde, signer)
 	if err := tde.Verify(); err == nil {
 		t.Fatalf("expected failure due to low confidence")
 	}
@@ -81,7 +91,7 @@ func TestTrustDomainEnvelope_NeurologicalGovernance(t *testing.T) {
 		Confidence:     0.95,
 		DecisionBranch: "",
 	}
-	_ = tde.Sign(signer)
+	mustSignTDE(t, tde, signer)
 	if err := tde.Verify(); err == nil {
 		t.Fatalf("expected failure due to missing DecisionBranch")
 	}
@@ -91,7 +101,7 @@ func TestTrustDomainEnvelope_NeurologicalGovernance(t *testing.T) {
 		Confidence:     0.95,
 		DecisionBranch: "test_branch",
 	}
-	_ = tde.Sign(signer)
+	mustSignTDE(t, tde, signer)
 	if err := tde.Verify(); err != nil {
 		t.Fatalf("expected success with valid Neurological governance, got: %v", err)
 	}
