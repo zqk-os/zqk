@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 type Action string
@@ -68,11 +70,17 @@ func FromMap(m map[string]any) (Mutation, error) {
 
 func BuildIDKey(taskID string, mut *Mutation) string {
 	// JSON marshal maps to sorted keys implicitly in Go
-	b, _ := json.Marshal(mut)
+	b, err := json.Marshal(mut)
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return "ik::" + taskID + "::" + fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
 func (m *Mutation) ResultHashHint() string {
-	b, _ := json.Marshal(m)
+	b, err := json.Marshal(m)
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }

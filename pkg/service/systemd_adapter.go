@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -96,17 +97,27 @@ func quoteSystemdArg(s string) string {
 	return clean
 }
 
+func systemdDescription(spec ServiceSpec) string {
+	if spec.DisplayName != "" {
+		return sanitizeSystemdLine(spec.DisplayName)
+	}
+	if spec.Description != "" {
+		return sanitizeSystemdLine(spec.Description)
+	}
+	return sanitizeSystemdLine(spec.ID)
+}
+
+func (a *SystemdAdapter) runSystemctlBestEffort(ctx context.Context, args ...string) {
+	if _, err := a.runCmd(ctx, "systemctl", a.systemctlArgs(args...)...); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 // UnitContent generates the standard systemd unit file content.
 func (a *SystemdAdapter) UnitContent(spec ServiceSpec) string {
 	var b strings.Builder
 	b.WriteString("[Unit]\n")
-	if spec.DisplayName != "" {
-		fmt.Fprintf(&b, "Description=%s\n", sanitizeSystemdLine(spec.DisplayName))
-	} else if spec.Description != "" {
-		fmt.Fprintf(&b, "Description=%s\n", sanitizeSystemdLine(spec.Description))
-	} else {
-		fmt.Fprintf(&b, "Description=%s\n", sanitizeSystemdLine(spec.ID))
-	}
+	fmt.Fprintf(&b, "Description=%s\n", systemdDescription(spec))
 	b.WriteString("After=network.target\n\n")
 
 	b.WriteString("[Service]\n")
@@ -189,11 +200,11 @@ func (a *SystemdAdapter) Install(ctx context.Context, spec ServiceSpec) error {
 	}
 
 	if a.IsAvailable() {
-		_, _ = a.runCmd(ctx, "systemctl", a.systemctlArgs("daemon-reload")...)
+		a.runSystemctlBestEffort(ctx, "daemon-reload")
 		if spec.RunAtLoad {
-			_, _ = a.runCmd(ctx, "systemctl", a.systemctlArgs("enable", "--now", a.unitName(spec.ID))...)
+			a.runSystemctlBestEffort(ctx, "enable", "--now", a.unitName(spec.ID))
 		} else {
-			_, _ = a.runCmd(ctx, "systemctl", a.systemctlArgs("enable", a.unitName(spec.ID))...)
+			a.runSystemctlBestEffort(ctx, "enable", a.unitName(spec.ID))
 		}
 	}
 
@@ -223,8 +234,8 @@ func (a *SystemdAdapter) Uninstall(ctx context.Context, id string) error {
 	}
 	unitFile, err := a.serviceUnitFile(id)
 	if a.IsAvailable() {
-		_, _ = a.runCmd(ctx, "systemctl", a.systemctlArgs("disable", "--now", a.unitName(id))...)
-		_, _ = a.runCmd(ctx, "systemctl", a.systemctlArgs("daemon-reload")...)
+		a.runSystemctlBestEffort(ctx, "disable", "--now", a.unitName(id))
+		a.runSystemctlBestEffort(ctx, "daemon-reload")
 	}
 	if err != nil {
 		return err
@@ -312,14 +323,16 @@ func (a *SystemdAdapter) CleanupLegacy(ctx context.Context, legacyIDs []string) 
 
 		unitPath := filepath.Join(dir, entry.Name())
 		if a.IsAvailable() {
-			_, _ = a.runCmd(ctx, "systemctl", a.systemctlArgs("disable", "--now", entry.Name())...)
+			a.runSystemctlBestEffort(ctx, "disable", "--now", entry.Name())
 		}
-		_ = fileutil.Remove(unitPath)
+		if err := fileutil.Remove(unitPath); err != nil && !os.IsNotExist(err) {
+			logging.LogSwallowedError(err)
+		}
 		cleaned = append(cleaned, rawName)
 	}
 
 	if a.IsAvailable() && len(cleaned) > 0 {
-		_, _ = a.runCmd(ctx, "systemctl", a.systemctlArgs("daemon-reload")...)
+		a.runSystemctlBestEffort(ctx, "daemon-reload")
 	}
 
 	return cleaned, nil

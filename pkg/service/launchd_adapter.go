@@ -74,8 +74,23 @@ func (a *LaunchdAdapter) runCmd(ctx context.Context, name string, args ...string
 
 func escapePlistText(s string) string {
 	var b strings.Builder
-	_ = xml.EscapeText(&b, []byte(s))
+	if err := xml.EscapeText(&b, []byte(s)); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return b.String()
+}
+
+func (a *LaunchdAdapter) unloadService(ctx context.Context, uid, label, plistPath string) {
+	cmds := [][]string{
+		{"bootout", "gui/" + uid + "/" + label},
+		{"bootout", "gui/" + uid, plistPath},
+		{"unload", "-w", plistPath},
+	}
+	for _, args := range cmds {
+		if _, err := a.runCmd(ctx, "launchctl", args...); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
 }
 
 // PlistContent generates the XML plist definition for a ServiceSpec.
@@ -165,9 +180,7 @@ func (a *LaunchdAdapter) Install(ctx context.Context, spec ServiceSpec) error {
 
 	if a.IsAvailable() {
 		uid := strconv.Itoa(os.Getuid())
-		_, _ = a.runCmd(ctx, "launchctl", "bootout", "gui/"+uid+"/"+spec.ID)
-		_, _ = a.runCmd(ctx, "launchctl", "bootout", "gui/"+uid, plistPath)
-		_, _ = a.runCmd(ctx, "launchctl", "unload", "-w", plistPath)
+		a.unloadService(ctx, uid, spec.ID, plistPath)
 
 		if _, err := a.runCmd(ctx, "launchctl", "bootstrap", "gui/"+uid, plistPath); err != nil {
 			if _, err2 := a.runCmd(ctx, "launchctl", "load", "-w", plistPath); err2 != nil {
@@ -195,9 +208,7 @@ func (a *LaunchdAdapter) Uninstall(ctx context.Context, id string) error {
 
 	if a.IsAvailable() {
 		uid := strconv.Itoa(os.Getuid())
-		_, _ = a.runCmd(ctx, "launchctl", "bootout", "gui/"+uid+"/"+id)
-		_, _ = a.runCmd(ctx, "launchctl", "bootout", "gui/"+uid, plistPath)
-		_, _ = a.runCmd(ctx, "launchctl", "unload", "-w", plistPath)
+		a.unloadService(ctx, uid, id, plistPath)
 	}
 
 	if _, err := fileutil.Stat(plistPath); os.IsNotExist(err) {
@@ -306,11 +317,11 @@ func (a *LaunchdAdapter) CleanupLegacy(ctx context.Context, legacyIDs []string) 
 
 		plistPath := filepath.Join(dir, entry.Name())
 		if a.IsAvailable() {
-			_, _ = a.runCmd(ctx, "launchctl", "bootout", "gui/"+uid+"/"+label)
-			_, _ = a.runCmd(ctx, "launchctl", "bootout", "gui/"+uid, plistPath)
-			_, _ = a.runCmd(ctx, "launchctl", "unload", "-w", plistPath)
+			a.unloadService(ctx, uid, label, plistPath)
 		}
-		_ = fileutil.Remove(plistPath)
+		if err := fileutil.Remove(plistPath); err != nil && !os.IsNotExist(err) {
+			logging.LogSwallowedError(err)
+		}
 		cleaned = append(cleaned, label)
 	}
 
