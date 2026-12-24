@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -17,19 +18,14 @@ import (
 func setupProvenanceSessionProject(t *testing.T) (string, storage.ObjectStorageProvider) {
 	t.Helper()
 	t.Setenv(zqkenv.OSHome().Name(), t.TempDir())
-	projectRoot := t.TempDir()
-	t.Setenv(zqkenv.ProjectRoot().Name(), projectRoot)
-	if err := storage.EnsurePathAliasCacheReady(projectRoot); err != nil {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:                     "zqksession_provenance",
+		SkipSetupTestEnvironment: true,
+	})
+	if err := storage.EnsurePathAliasCacheReady(proj.Root); err != nil {
 		t.Fatalf("EnsurePathAliasCacheReady: %v", err)
 	}
-	sp, err := storage.NewFileObjectStorageForTest(projectRoot)
-	if err != nil {
-		t.Fatalf("NewFileObjectStorageForTest: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(projectRoot, sp))
-	})
-	return projectRoot, sp
+	return proj.Root, proj.FileStorage
 }
 
 func waitNextRFC3339Second(t *testing.T, prevUpdated string) {
