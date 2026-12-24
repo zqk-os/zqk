@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
 
 // counterExtractor is a deterministic pluggable extractor for registry tests.
@@ -208,16 +210,17 @@ func TestRegistryRunConcurrent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	ctx := context.Background()
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
-		go func() {
+		goroutinelabels.NewGoroutine("test_registry_run_concurrent", "exercise concurrent diagnostic extractor runs").StartSimple(func() {
 			defer wg.Done()
-			rep := reg.Run(context.Background(), nil)
+			rep := reg.Run(ctx, nil)
 			if len(rep.Results) != 4 {
 				t.Errorf("want 4 results, got %d", len(rep.Results))
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }
