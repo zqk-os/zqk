@@ -13,6 +13,7 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -25,21 +26,54 @@ func CheckCommandSpecs(projectRoot string, cfg *GatesConfig, rootCmd any) ([]Fin
 	return checkCommandSpecsWithCache(projectRoot, cfg, rootCmd, nil)
 }
 
-func checkCommandSpecsWithCache(projectRoot string, cfg *GatesConfig, rootCmd any, cache *RepoScanCache) ([]Finding, error) {
-	var findings []Finding
+type commandSpecIndex struct {
+	knownSpecs        map[string]string
+	knownSpecsByName  map[string]string
+	specMapsByCanonID map[string]map[string]any
+	specMapsByName    map[string]map[string]any
+}
 
+func newCommandSpecIndex() *commandSpecIndex {
+	return &commandSpecIndex{
+		knownSpecs:        make(map[string]string),
+		knownSpecsByName:  make(map[string]string),
+		specMapsByCanonID: make(map[string]map[string]any),
+		specMapsByName:    make(map[string]map[string]any),
+	}
+}
+
+func checkCommandSpecsWithCache(projectRoot string, cfg *GatesConfig, rootCmd any, cache *RepoScanCache) ([]Finding, error) {
 	specsDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.CLISpecsDir)
 	if fi, err := fileutil.Stat(specsDir); err != nil || !fi.IsDir() {
 		logging.LogSwallowedError(err)
-		return findings, nil
+		return nil, nil
 	}
 
-	knownSpecs := make(map[string]string)                // canonical ID -> relative path
-	knownSpecsByName := make(map[string]string)          // spec "name" -> relative path
-	specMapsByCanonID := make(map[string]map[string]any) // canonical ID -> parsed spec map
-	specMapsByName := make(map[string]map[string]any)    // spec "name" -> parsed spec map
+	idx, findings, err := walkAndIndexCommandSpecs(projectRoot, specsDir, cache)
+	if err != nil {
+		return nil, err
+	}
 
-	// 1. Walk and validate specs in .zqk/cli/specs
+	baselinePath := filepath.Join(projectRoot, paths.ProjectDataDir, "cli", "command_spec_coverage_baseline.json")
+	seenMissingCmds := make(map[string]bool)
+
+	if cmd, ok := rootCmd.(*cobra.Command); ok && cmd != nil {
+		if dynamicFindings, handled := checkDynamicCommandSpecCoverage(cmd, specsDir, baselinePath, idx, seenMissingCmds); handled {
+			findings = append(findings, dynamicFindings...)
+			return findings, nil
+		}
+	}
+
+	baselineMap := loadCommandSpecBaselineMap(projectRoot, baselinePath, cache)
+	rootFindings := scanRootCommandsASTWithCache(projectRoot, idx.knownSpecs, idx.knownSpecsByName, baselineMap, seenMissingCmds, cache)
+	findings = append(findings, rootFindings...)
+	return findings, nil
+}
+
+func walkAndIndexCommandSpecs(projectRoot, specsDir string, cache *RepoScanCache) (*commandSpecIndex, []Finding, error) {
+	idx := newCommandSpecIndex()
+	var findings []Finding
+
 	err := filepath.WalkDir(specsDir, func(path string, d fileutil.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -55,13 +89,12 @@ func checkCommandSpecsWithCache(projectRoot string, cfg *GatesConfig, rootCmd an
 		if ext != ".yaml" && ext != ".yml" {
 			return nil
 		}
-
 		// scheduler/convergence/*.yaml are sub-spec fragments for convergence_command.yaml
 		if strings.Contains(path, "/scheduler/convergence/") || strings.Contains(path, "\\scheduler\\convergence\\") {
 			return nil
 		}
 
-		rel, _ := filepath.Rel(projectRoot, path)
+		rel := relPathOrFallback(projectRoot, path)
 		data, err := cachedReadFile(projectRoot, path, cache)
 		if err != nil {
 			findings = append(findings, Finding{
@@ -86,100 +119,106 @@ func checkCommandSpecsWithCache(projectRoot string, cfg *GatesConfig, rootCmd an
 			return nil
 		}
 
-		schemaFindings := validateCommandSpecMap(rel, specMap)
-		findings = append(findings, schemaFindings...)
-
-		relToSpecs, _ := filepath.Rel(specsDir, path)
-		canonicalID := canonicalCommandSpecID(relToSpecs)
-		knownSpecs[canonicalID] = rel
-		specMapsByCanonID[canonicalID] = specMap
-		name, _ := specMap["name"].(string)
-		nameFields := strings.Fields(name)
-		if len(nameFields) > 0 {
-			dir := filepath.Dir(relToSpecs)
-			firstWord := nameFields[0]
-			if dir == "." || dir == "" {
-				knownSpecsByName[firstWord] = rel
-				specMapsByName[firstWord] = specMap
-				canonName := canonicalCommandIDString(name)
-				knownSpecsByName[canonName] = rel
-				specMapsByName[canonName] = specMap
-			} else {
-				scopedWord := canonicalCommandIDString(filepath.ToSlash(dir) + " " + firstWord)
-				knownSpecsByName[scopedWord] = rel
-				specMapsByName[scopedWord] = specMap
-				canonScoped := canonicalCommandIDString(filepath.ToSlash(dir) + " " + name)
-				knownSpecsByName[canonScoped] = rel
-				specMapsByName[canonScoped] = specMap
-			}
-		}
-
+		findings = append(findings, validateCommandSpecMap(rel, specMap)...)
+		relToSpecs := relPathOrFallback(specsDir, path)
+		indexCommandSpec(idx, rel, relToSpecs, specMap)
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	return idx, findings, nil
+}
+
+func indexCommandSpec(idx *commandSpecIndex, rel, relToSpecs string, specMap map[string]any) {
+	canonicalID := canonicalCommandSpecID(relToSpecs)
+	idx.knownSpecs[canonicalID] = rel
+	idx.specMapsByCanonID[canonicalID] = specMap
+
+	name := objects.GetString(specMap, "name")
+	nameFields := strings.Fields(name)
+	if len(nameFields) == 0 {
+		return
 	}
 
-	baselinePath := filepath.Join(projectRoot, paths.ProjectDataDir, "cli", "command_spec_coverage_baseline.json")
-
-	seenMissingCmds := make(map[string]bool)
-
-	// 2. If dynamic RootCommand is available, use canonical AnalyzeCommandSpecCoverage
-	if cmd, ok := rootCmd.(*cobra.Command); ok && cmd != nil {
-		coverage, err := clipkg.AnalyzeCommandSpecCoverage(cmd, specsDir)
-		if err == nil {
-			if baseline, err := clipkg.LoadCommandSpecCoverageBaseline(baselinePath); err == nil {
-				coverage = clipkg.ApplyCommandSpecCoverageBaseline(coverage, baseline, baselinePath)
-			}
-			for _, missingCmd := range coverage.NewCommandsWithoutSpecs {
-				seenMissingCmds[missingCmd] = true
-				seenMissingCmds[canonicalCommandIDString(missingCmd)] = true
-				findings = append(findings, Finding{
-					CheckID:  "command_spec/missing",
-					Suite:    "hygiene",
-					Severity: SeverityError,
-					File:     filepath.Join(paths.ProjectDataDir, paths.CLISpecsDir),
-					Message:  fmt.Sprintf("command %q lacks a declarative specification in .zqk/cli/specs/ (un-baselined command drift)", missingCmd),
-				})
-			}
-			for _, missingSpec := range coverage.NewSpecsWithoutCommands {
-				findings = append(findings, Finding{
-					CheckID:  "command_spec/orphaned",
-					Suite:    "hygiene",
-					Severity: SeverityError,
-					File:     missingSpec,
-					Message:  fmt.Sprintf("command spec %q has no matching active CLI command (un-baselined spec drift)", missingSpec),
-				})
-			}
-
-			// Validate flag and annotation parity for loaded commands against specs
-			parityFindings := verifyCommandTreeParity(cmd, specMapsByCanonID, specMapsByName, knownSpecs)
-			findings = append(findings, parityFindings...)
-
-			return findings, nil
-		}
+	dir := filepath.Dir(relToSpecs)
+	firstWord := nameFields[0]
+	if dir == "." || dir == "" {
+		idx.knownSpecsByName[firstWord] = rel
+		idx.specMapsByName[firstWord] = specMap
+		canonName := canonicalCommandIDString(name)
+		idx.knownSpecsByName[canonName] = rel
+		idx.specMapsByName[canonName] = specMap
+		return
 	}
 
-	// 3. Fallback: Load historical baseline
+	scopedWord := canonicalCommandIDString(filepath.ToSlash(dir) + " " + firstWord)
+	idx.knownSpecsByName[scopedWord] = rel
+	idx.specMapsByName[scopedWord] = specMap
+	canonScoped := canonicalCommandIDString(filepath.ToSlash(dir) + " " + name)
+	idx.knownSpecsByName[canonScoped] = rel
+	idx.specMapsByName[canonScoped] = specMap
+}
+
+func checkDynamicCommandSpecCoverage(
+	cmd *cobra.Command,
+	specsDir, baselinePath string,
+	idx *commandSpecIndex,
+	seenMissingCmds map[string]bool,
+) ([]Finding, bool) {
+	coverage, err := clipkg.AnalyzeCommandSpecCoverage(cmd, specsDir)
+	if err != nil {
+		return nil, false
+	}
+	if baseline, err := clipkg.LoadCommandSpecCoverageBaseline(baselinePath); err == nil {
+		coverage = clipkg.ApplyCommandSpecCoverageBaseline(coverage, baseline, baselinePath)
+	}
+
+	var findings []Finding
+	for _, missingCmd := range coverage.NewCommandsWithoutSpecs {
+		seenMissingCmds[missingCmd] = true
+		seenMissingCmds[canonicalCommandIDString(missingCmd)] = true
+		findings = append(findings, Finding{
+			CheckID:  "command_spec/missing",
+			Suite:    "hygiene",
+			Severity: SeverityError,
+			File:     filepath.Join(paths.ProjectDataDir, paths.CLISpecsDir),
+			Message:  fmt.Sprintf("command %q lacks a declarative specification in .zqk/cli/specs/ (un-baselined command drift)", missingCmd),
+		})
+	}
+	for _, missingSpec := range coverage.NewSpecsWithoutCommands {
+		findings = append(findings, Finding{
+			CheckID:  "command_spec/orphaned",
+			Suite:    "hygiene",
+			Severity: SeverityError,
+			File:     missingSpec,
+			Message:  fmt.Sprintf("command spec %q has no matching active CLI command (un-baselined spec drift)", missingSpec),
+		})
+	}
+
+	parityFindings := verifyCommandTreeParity(cmd, idx.specMapsByCanonID, idx.specMapsByName, idx.knownSpecs)
+	findings = append(findings, parityFindings...)
+	return findings, true
+}
+
+func loadCommandSpecBaselineMap(projectRoot, baselinePath string, cache *RepoScanCache) map[string]bool {
 	baselineMap := make(map[string]bool)
-	if baselineData, err := cachedReadFile(projectRoot, baselinePath, cache); err == nil {
-		var baseline struct {
-			CommandsWithoutSpecs []string `json:"commands_without_specs"`
-			SpecsWithoutCommands []string `json:"specs_without_commands"`
-		}
-		if err := json.Unmarshal(baselineData, &baseline); err == nil {
-			for _, cmd := range baseline.CommandsWithoutSpecs {
-				baselineMap[cmd] = true
-				baselineMap[canonicalCommandIDString(cmd)] = true
-			}
-		}
+	baselineData, err := cachedReadFile(projectRoot, baselinePath, cache)
+	if err != nil {
+		return baselineMap
 	}
-
-	// Scan cmd/zqk/app/root_commands.go for root CLI commands
-	rootFindings := scanRootCommandsASTWithCache(projectRoot, knownSpecs, knownSpecsByName, baselineMap, seenMissingCmds, cache)
-	findings = append(findings, rootFindings...)
-
-	return findings, nil
+	var baseline struct {
+		CommandsWithoutSpecs []string `json:"commands_without_specs"`
+		SpecsWithoutCommands []string `json:"specs_without_commands"`
+	}
+	if err := json.Unmarshal(baselineData, &baseline); err != nil {
+		return baselineMap
+	}
+	for _, cmd := range baseline.CommandsWithoutSpecs {
+		baselineMap[cmd] = true
+		baselineMap[canonicalCommandIDString(cmd)] = true
+	}
+	return baselineMap
 }
 
 func scanRootCommandsASTWithCache(
@@ -402,9 +441,9 @@ func canonicalCommandIDString(s string) string {
 func validateCommandSpecMap(rel string, specMap map[string]any) []Finding {
 	var findings []Finding
 
-	name, _ := specMap["name"].(string)
-	short, _ := specMap["short"].(string)
-	desc, _ := specMap["description"].(string)
+	name := objects.GetString(specMap, "name")
+	short := objects.GetString(specMap, "short")
+	desc := objects.GetString(specMap, "description")
 
 	if strings.TrimSpace(name) == "" {
 		findings = append(findings, Finding{
@@ -425,103 +464,116 @@ func validateCommandSpecMap(rel string, specMap map[string]any) []Finding {
 		})
 	}
 
-	// Validate flags structure
-	if rawFlags, exists := specMap["flags"]; exists && rawFlags != nil {
-		if flagsList, ok := rawFlags.([]any); ok {
-			for i, item := range flagsList {
-				flagMap, ok := item.(map[string]any)
-				if !ok {
-					findings = append(findings, Finding{
-						CheckID:  "command_spec/flags",
-						Suite:    "hygiene",
-						Severity: SeverityError,
-						File:     rel,
-						Message:  fmt.Sprintf("command spec %q flag at index %d must be an object", name, i),
-					})
-					continue
-				}
-				flagName, _ := flagMap["name"].(string)
-				flagType, _ := flagMap["type"].(string)
-				flagDesc, _ := flagMap["description"].(string)
+	findings = append(findings, validateCommandSpecFlags(rel, name, specMap["flags"])...)
+	findings = append(findings, validateCommandSpecArgs(rel, name, specMap["args"])...)
+	findings = append(findings, validateCommandSpecTraits(rel, name, specMap["required_traits"])...)
+	return findings
+}
 
-				if strings.TrimSpace(flagName) == "" {
-					findings = append(findings, Finding{
-						CheckID:  "command_spec/flags",
-						Suite:    "hygiene",
-						Severity: SeverityError,
-						File:     rel,
-						Message:  fmt.Sprintf("command spec %q flag at index %d missing required 'name'", name, i),
-					})
-				}
-				if strings.TrimSpace(flagType) == "" {
-					findings = append(findings, Finding{
-						CheckID:  "command_spec/flags",
-						Suite:    "hygiene",
-						Severity: SeverityError,
-						File:     rel,
-						Message:  fmt.Sprintf("command spec %q flag %q missing required 'type'", name, flagName),
-					})
-				}
-				if strings.TrimSpace(flagDesc) == "" {
-					findings = append(findings, Finding{
-						CheckID:  "command_spec/flags",
-						Suite:    "hygiene",
-						Severity: SeverityError,
-						File:     rel,
-						Message:  fmt.Sprintf("command spec %q flag %q missing required 'description'", name, flagName),
-					})
-				}
-				if sh, ok := flagMap["shorthand"].(string); ok && len(sh) > 1 {
-					findings = append(findings, Finding{
-						CheckID:  "command_spec/flags",
-						Suite:    "hygiene",
-						Severity: SeverityError,
-						File:     rel,
-						Message:  fmt.Sprintf("command spec %q flag %q shorthand %q must be a single character", name, flagName, sh),
-					})
-				}
-			}
+func validateCommandSpecFlags(rel, name string, rawFlags any) []Finding {
+	flagsList, ok := rawFlags.([]any)
+	if !ok {
+		return nil
+	}
+	var findings []Finding
+	for i, item := range flagsList {
+		flagMap, ok := item.(map[string]any)
+		if !ok {
+			findings = append(findings, Finding{
+				CheckID:  "command_spec/flags",
+				Suite:    "hygiene",
+				Severity: SeverityError,
+				File:     rel,
+				Message:  fmt.Sprintf("command spec %q flag at index %d must be an object", name, i),
+			})
+			continue
+		}
+		flagName := objects.GetString(flagMap, "name")
+		flagType := objects.GetString(flagMap, "type")
+		flagDesc := objects.GetString(flagMap, "description")
+
+		if strings.TrimSpace(flagName) == "" {
+			findings = append(findings, Finding{
+				CheckID:  "command_spec/flags",
+				Suite:    "hygiene",
+				Severity: SeverityError,
+				File:     rel,
+				Message:  fmt.Sprintf("command spec %q flag at index %d missing required 'name'", name, i),
+			})
+		}
+		if strings.TrimSpace(flagType) == "" {
+			findings = append(findings, Finding{
+				CheckID:  "command_spec/flags",
+				Suite:    "hygiene",
+				Severity: SeverityError,
+				File:     rel,
+				Message:  fmt.Sprintf("command spec %q flag %q missing required 'type'", name, flagName),
+			})
+		}
+		if strings.TrimSpace(flagDesc) == "" {
+			findings = append(findings, Finding{
+				CheckID:  "command_spec/flags",
+				Suite:    "hygiene",
+				Severity: SeverityError,
+				File:     rel,
+				Message:  fmt.Sprintf("command spec %q flag %q missing required 'description'", name, flagName),
+			})
+		}
+		if sh := objects.GetString(flagMap, "shorthand"); len(sh) > 1 {
+			findings = append(findings, Finding{
+				CheckID:  "command_spec/flags",
+				Suite:    "hygiene",
+				Severity: SeverityError,
+				File:     rel,
+				Message:  fmt.Sprintf("command spec %q flag %q shorthand %q must be a single character", name, flagName, sh),
+			})
 		}
 	}
+	return findings
+}
 
-	// Validate args declaration
-	if rawArgs, exists := specMap["args"]; exists && rawArgs != nil {
-		if argsMap, ok := rawArgs.(map[string]any); ok {
-			if argType, ok := argsMap["type"].(string); ok {
-				validTypes := map[string]bool{
-					"exact": true, "minimum": true, "maximum": true, "range": true, "no_args": true,
-					"none": true, "arbitrary": true, "arbitrary_args": true, "any": true,
-				}
-				if !validTypes[argType] {
-					findings = append(findings, Finding{
-						CheckID:  "command_spec/args",
-						Suite:    "hygiene",
-						Severity: SeverityError,
-						File:     rel,
-						Message:  fmt.Sprintf("command spec %q has invalid args type %q", name, argType),
-					})
-				}
-			}
+func validateCommandSpecArgs(rel, name string, rawArgs any) []Finding {
+	argsMap, ok := rawArgs.(map[string]any)
+	if !ok {
+		return nil
+	}
+	argType, ok := argsMap["type"].(string)
+	if !ok {
+		return nil
+	}
+	validTypes := map[string]bool{
+		"exact": true, "minimum": true, "maximum": true, "range": true, "no_args": true,
+		"none": true, "arbitrary": true, "arbitrary_args": true, "any": true,
+	}
+	if validTypes[argType] {
+		return nil
+	}
+	return []Finding{{
+		CheckID:  "command_spec/args",
+		Suite:    "hygiene",
+		Severity: SeverityError,
+		File:     rel,
+		Message:  fmt.Sprintf("command spec %q has invalid args type %q", name, argType),
+	}}
+}
+
+func validateCommandSpecTraits(rel, name string, rawTraits any) []Finding {
+	traitsList, ok := rawTraits.([]any)
+	if !ok {
+		return nil
+	}
+	var findings []Finding
+	for i, t := range traitsList {
+		if tStr, ok := t.(string); !ok || strings.TrimSpace(tStr) == "" {
+			findings = append(findings, Finding{
+				CheckID:  "command_spec/traits",
+				Suite:    "hygiene",
+				Severity: SeverityError,
+				File:     rel,
+				Message:  fmt.Sprintf("command spec %q required_traits[%d] must be a non-empty string", name, i),
+			})
 		}
 	}
-
-	// Validate required traits
-	if rawTraits, exists := specMap["required_traits"]; exists && rawTraits != nil {
-		if traitsList, ok := rawTraits.([]any); ok {
-			for i, t := range traitsList {
-				if tStr, ok := t.(string); !ok || strings.TrimSpace(tStr) == "" {
-					findings = append(findings, Finding{
-						CheckID:  "command_spec/traits",
-						Suite:    "hygiene",
-						Severity: SeverityError,
-						File:     rel,
-						Message:  fmt.Sprintf("command spec %q required_traits[%d] must be a non-empty string", name, i),
-					})
-				}
-			}
-		}
-	}
-
 	return findings
 }
 

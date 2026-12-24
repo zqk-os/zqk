@@ -68,26 +68,13 @@ func getGitIgnoredPaths(targetDir string) map[string]bool {
 
 // RunExportGate audits targetDir recursively against open-core distribution policies.
 func RunExportGate(targetDir string, extraProhibited []string) (*ExportGateResult, error) {
-	if targetDir == "" {
-		targetDir = "."
-	}
-
-	absDir, err := filepath.Abs(targetDir)
+	absDir, err := resolveExportGateDir(targetDir)
 	if err != nil {
-		return nil, fmt.Errorf("failed to resolve target directory: %w", err)
-	}
-
-	info, err := fileutil.Stat(absDir)
-	if err != nil {
-		return nil, fmt.Errorf("target directory does not exist: %w", err)
-	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("target path is not a directory: %s", absDir)
+		return nil, err
 	}
 
 	prohibited := append([]string{}, DefaultProhibitedPatterns...)
 	prohibited = append(prohibited, extraProhibited...)
-
 	ignoredPaths := getGitIgnoredPaths(absDir)
 
 	result := &ExportGateResult{
@@ -97,78 +84,8 @@ func RunExportGate(targetDir string, extraProhibited []string) (*ExportGateResul
 	}
 
 	err = filepath.WalkDir(absDir, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-
-		rel, relErr := filepath.Rel(absDir, path)
-		if relErr != nil {
-			return relErr
-		}
-
-		if rel == "." {
-			return nil
-		}
-
-		normRel := filepath.ToSlash(rel)
-
-		// Skip gitignored paths (e.g. untracked local .cursor or scratch dirs)
-		if ignoredPaths[normRel] {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		// Also check if any parent directory is in ignoredPaths
-		for ign := range ignoredPaths {
-			if strings.HasPrefix(normRel, ign+"/") {
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-		}
-
-		// Skip standard git metadata
-		if d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules" || d.Name() == "vendor") {
-			return filepath.SkipDir
-		}
-
-		// Check prohibited path patterns
-		for _, pat := range prohibited {
-			if strings.Contains(normRel, pat) {
-				result.Violations = append(result.Violations, Violation{
-					Path:    normRel,
-					Rule:    "POL-OPENCORE-PROHIBITED-PATH",
-					Message: fmt.Sprintf("Prohibited pattern '%s' detected in community release payload", pat),
-				})
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				break
-			}
-		}
-
-		if !d.IsDir() {
-			result.FilesAudited++
-
-			// Check prohibited extensions
-			lower := strings.ToLower(d.Name())
-			for _, ext := range DefaultProhibitedExtensions {
-				if strings.HasSuffix(lower, ext) {
-					result.Violations = append(result.Violations, Violation{
-						Path:    normRel,
-						Rule:    "POL-OPENCORE-PROHIBITED-EXTENSION",
-						Message: fmt.Sprintf("Prohibited file extension '%s' detected", ext),
-					})
-					break
-				}
-			}
-		}
-
-		return nil
+		return auditExportGateEntry(absDir, path, d, walkErr, ignoredPaths, prohibited, result)
 	})
-
 	if err != nil {
 		return nil, fmt.Errorf("error walking target tree: %w", err)
 	}
@@ -178,4 +95,113 @@ func RunExportGate(targetDir string, extraProhibited []string) (*ExportGateResul
 	}
 
 	return result, nil
+}
+
+func resolveExportGateDir(targetDir string) (string, error) {
+	if targetDir == "" {
+		targetDir = "."
+	}
+	absDir, err := filepath.Abs(targetDir)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve target directory: %w", err)
+	}
+	info, err := fileutil.Stat(absDir)
+	if err != nil {
+		return "", fmt.Errorf("target directory does not exist: %w", err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("target path is not a directory: %s", absDir)
+	}
+	return absDir, nil
+}
+
+func auditExportGateEntry(
+	absDir, path string,
+	d fs.DirEntry,
+	walkErr error,
+	ignoredPaths map[string]bool,
+	prohibited []string,
+	result *ExportGateResult,
+) error {
+	if walkErr != nil {
+		return walkErr
+	}
+
+	rel, relErr := filepath.Rel(absDir, path)
+	if relErr != nil {
+		return relErr
+	}
+	if rel == "." {
+		return nil
+	}
+
+	normRel := filepath.ToSlash(rel)
+	if isExportPathIgnored(normRel, ignoredPaths) {
+		if d.IsDir() {
+			return filepath.SkipDir
+		}
+		return nil
+	}
+
+	if d.IsDir() && isSkippedExportDir(d.Name()) {
+		return filepath.SkipDir
+	}
+
+	if v, matched := findProhibitedPathViolation(normRel, prohibited); matched {
+		result.Violations = append(result.Violations, v)
+		if d.IsDir() {
+			return filepath.SkipDir
+		}
+	}
+
+	if !d.IsDir() {
+		result.FilesAudited++
+		if v, matched := findProhibitedExtensionViolation(normRel, d.Name()); matched {
+			result.Violations = append(result.Violations, v)
+		}
+	}
+	return nil
+}
+
+func isExportPathIgnored(normRel string, ignoredPaths map[string]bool) bool {
+	if ignoredPaths[normRel] {
+		return true
+	}
+	for ign := range ignoredPaths {
+		if strings.HasPrefix(normRel, ign+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func isSkippedExportDir(name string) bool {
+	return name == ".git" || name == "node_modules" || name == "vendor"
+}
+
+func findProhibitedPathViolation(normRel string, prohibited []string) (Violation, bool) {
+	for _, pat := range prohibited {
+		if strings.Contains(normRel, pat) {
+			return Violation{
+				Path:    normRel,
+				Rule:    "POL-OPENCORE-PROHIBITED-PATH",
+				Message: fmt.Sprintf("Prohibited pattern '%s' detected in community release payload", pat),
+			}, true
+		}
+	}
+	return Violation{}, false
+}
+
+func findProhibitedExtensionViolation(normRel, fileName string) (Violation, bool) {
+	lower := strings.ToLower(fileName)
+	for _, ext := range DefaultProhibitedExtensions {
+		if strings.HasSuffix(lower, ext) {
+			return Violation{
+				Path:    normRel,
+				Rule:    "POL-OPENCORE-PROHIBITED-EXTENSION",
+				Message: fmt.Sprintf("Prohibited file extension '%s' detected", ext),
+			}, true
+		}
+	}
+	return Violation{}, false
 }

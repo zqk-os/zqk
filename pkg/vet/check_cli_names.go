@@ -111,8 +111,8 @@ func firstCanonicalCLIHit(s string) (bool, string) {
 			return false, ""
 		}
 		if i > 0 {
-			prev, _ := utf8.DecodeLastRuneInString(rest[:i])
-			if unicode.IsLetter(prev) || unicode.IsDigit(prev) || prev == '_' || prev == '-' {
+			prev, size := utf8.DecodeLastRuneInString(rest[:i])
+			if size > 0 && (unicode.IsLetter(prev) || unicode.IsDigit(prev) || prev == '_' || prev == '-') {
 				rest = rest[i+len(needle):]
 				continue
 			}
