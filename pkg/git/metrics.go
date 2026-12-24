@@ -32,119 +32,119 @@ type OperationMetrics struct {
 
 var globalMetrics = &OperationMetrics{}
 
+func withGlobalMetricsRLock(opName string, fn func()) {
+	if err := concurrency.RunInRLockWithLogger(
+		&globalMetrics.mu, opName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func withGlobalMetricsLock(opName string, fn func()) {
+	if err := concurrency.RunInLockWithLogger(
+		&globalMetrics.mu, opName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 // GetMetrics returns the global operation metrics
 func GetMetrics() *OperationMetrics {
 	var metrics *OperationMetrics
-	_ = concurrency.RunInRLockWithLogger(
-		&globalMetrics.mu, LockNameGitMetricsGet, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			// Return a copy to avoid race conditions
-			metrics = &OperationMetrics{
-				CommitsAnalyzed:   globalMetrics.CommitsAnalyzed,
-				CommitsLinked:     globalMetrics.CommitsLinked,
-				CommitsFailed:     globalMetrics.CommitsFailed,
-				TotalAnalysisTime: globalMetrics.TotalAnalysisTime,
-				TotalLinkingTime:  globalMetrics.TotalLinkingTime,
-				AvgAnalysisTime:   globalMetrics.AvgAnalysisTime,
-				AvgLinkingTime:    globalMetrics.AvgLinkingTime,
-				RetryCount:        globalMetrics.RetryCount,
-				TimeoutCount:      globalMetrics.TimeoutCount,
-			}
-			return nil
-		},
-	)
+	withGlobalMetricsRLock(LockNameGitMetricsGet, func() {
+		// Return a copy to avoid race conditions
+		metrics = &OperationMetrics{
+			CommitsAnalyzed:   globalMetrics.CommitsAnalyzed,
+			CommitsLinked:     globalMetrics.CommitsLinked,
+			CommitsFailed:     globalMetrics.CommitsFailed,
+			TotalAnalysisTime: globalMetrics.TotalAnalysisTime,
+			TotalLinkingTime:  globalMetrics.TotalLinkingTime,
+			AvgAnalysisTime:   globalMetrics.AvgAnalysisTime,
+			AvgLinkingTime:    globalMetrics.AvgLinkingTime,
+			RetryCount:        globalMetrics.RetryCount,
+			TimeoutCount:      globalMetrics.TimeoutCount,
+		}
+	})
 	return metrics
 }
 
 // RecordAnalysis records metrics for a commit analysis operation
 func RecordAnalysis(duration time.Duration, success bool) {
-	_ = concurrency.RunInLockWithLogger(
-		&globalMetrics.mu, LockNameGitMetricsRecordAnalysis, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			globalMetrics.CommitsAnalyzed++
-			globalMetrics.TotalAnalysisTime += duration
+	withGlobalMetricsLock(LockNameGitMetricsRecordAnalysis, func() {
+		globalMetrics.CommitsAnalyzed++
+		globalMetrics.TotalAnalysisTime += duration
 
-			// Update average (exponential moving average)
-			if globalMetrics.CommitsAnalyzed == 1 {
-				globalMetrics.AvgAnalysisTime = duration
-			} else {
-				//nolint:gocritic // Documenting EMA formula for clarity
-				globalMetrics.AvgAnalysisTime = time.Duration(
-					float64(globalMetrics.AvgAnalysisTime)*0.9 + float64(duration)*0.1)
-			}
+		// Update average (exponential moving average)
+		if globalMetrics.CommitsAnalyzed == 1 {
+			globalMetrics.AvgAnalysisTime = duration
+		} else {
+			//nolint:gocritic // Documenting EMA formula for clarity
+			globalMetrics.AvgAnalysisTime = time.Duration(
+				float64(globalMetrics.AvgAnalysisTime)*0.9 + float64(duration)*0.1)
+		}
 
-			if !success {
-				globalMetrics.CommitsFailed++
-			}
-			return nil
-		},
-	)
+		if !success {
+			globalMetrics.CommitsFailed++
+		}
+	})
 }
 
 // RecordLinking records metrics for a commit linking operation
 func RecordLinking(duration time.Duration, success bool) {
-	_ = concurrency.RunInLockWithLogger(
-		&globalMetrics.mu, LockNameGitMetricsRecordLinking, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if success {
-				globalMetrics.CommitsLinked++
-			} else {
-				globalMetrics.CommitsFailed++
-			}
+	withGlobalMetricsLock(LockNameGitMetricsRecordLinking, func() {
+		if success {
+			globalMetrics.CommitsLinked++
+		} else {
+			globalMetrics.CommitsFailed++
+		}
 
-			globalMetrics.TotalLinkingTime += duration
+		globalMetrics.TotalLinkingTime += duration
 
-			// Update average (exponential moving average)
-			totalOps := globalMetrics.CommitsLinked + globalMetrics.CommitsFailed
-			if totalOps == 1 {
-				globalMetrics.AvgLinkingTime = duration
-			} else {
-				//nolint:gocritic // Documenting EMA formula for clarity
-				globalMetrics.AvgLinkingTime = time.Duration(
-					float64(globalMetrics.AvgLinkingTime)*0.9 + float64(duration)*0.1)
-			}
-			return nil
-		},
-	)
+		// Update average (exponential moving average)
+		totalOps := globalMetrics.CommitsLinked + globalMetrics.CommitsFailed
+		if totalOps == 1 {
+			globalMetrics.AvgLinkingTime = duration
+		} else {
+			//nolint:gocritic // Documenting EMA formula for clarity
+			globalMetrics.AvgLinkingTime = time.Duration(
+				float64(globalMetrics.AvgLinkingTime)*0.9 + float64(duration)*0.1)
+		}
+	})
 }
 
 // RecordRetry records a retry operation
 func RecordRetry() {
-	_ = concurrency.RunInLockWithLogger(
-		&globalMetrics.mu, LockNameGitMetricsRecordRetry, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			globalMetrics.RetryCount++
-			return nil
-		},
-	)
+	withGlobalMetricsLock(LockNameGitMetricsRecordRetry, func() {
+		globalMetrics.RetryCount++
+	})
 }
 
 // RecordTimeout records a timeout
 func RecordTimeout() {
-	_ = concurrency.RunInLockWithLogger(
-		&globalMetrics.mu, LockNameGitMetricsRecordTimeout, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			globalMetrics.TimeoutCount++
-			return nil
-		},
-	)
+	withGlobalMetricsLock(LockNameGitMetricsRecordTimeout, func() {
+		globalMetrics.TimeoutCount++
+	})
 }
 
 // ResetMetrics resets all metrics (useful for testing)
 func ResetMetrics() {
-	_ = concurrency.RunInLockWithLogger(
-		&globalMetrics.mu, LockNameGitMetricsReset, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			globalMetrics.CommitsAnalyzed = 0
-			globalMetrics.CommitsLinked = 0
-			globalMetrics.CommitsFailed = 0
-			globalMetrics.TotalAnalysisTime = 0
-			globalMetrics.TotalLinkingTime = 0
-			globalMetrics.AvgAnalysisTime = 0
-			globalMetrics.AvgLinkingTime = 0
-			globalMetrics.RetryCount = 0
-			globalMetrics.TimeoutCount = 0
-			return nil
-		},
-	)
+	withGlobalMetricsLock(LockNameGitMetricsReset, func() {
+		globalMetrics.CommitsAnalyzed = 0
+		globalMetrics.CommitsLinked = 0
+		globalMetrics.CommitsFailed = 0
+		globalMetrics.TotalAnalysisTime = 0
+		globalMetrics.TotalLinkingTime = 0
+		globalMetrics.AvgAnalysisTime = 0
+		globalMetrics.AvgLinkingTime = 0
+		globalMetrics.RetryCount = 0
+		globalMetrics.TimeoutCount = 0
+	})
 }

@@ -56,11 +56,12 @@ func (a *Allocator) Allocate(candidates []ContextNode) []ContextNode {
 	var backfill []ContextNode
 
 	for _, c := range candidates {
-		if c.IsCore {
+		switch {
+		case c.IsCore:
 			core = append(core, c)
-		} else if mandatoryIDs[c.ID] {
+		case mandatoryIDs[c.ID]:
 			mandatory = append(mandatory, c)
-		} else {
+		default:
 			backfill = append(backfill, c)
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // IdleDetector defines an interface for detecting if an agent process is idle.
@@ -70,9 +71,13 @@ func IdlePreventionMiddleware(agentID string, opts IdlePreventionOptions, next S
 						idle, err := localOpts.Detector.IsIdle(ctx, agentID)
 						if err == nil && idle {
 							// Attempt to wake up the agent
-							_ = localOpts.Responder.Engage(ctx, agentID, localOpts.WakeupMessage)
+							if engageErr := localOpts.Responder.Engage(ctx, agentID, localOpts.WakeupMessage); engageErr != nil {
+								logging.LogSwallowedError(engageErr)
+							}
 							// Optimistically mark as active to prevent spam
-							_ = localOpts.Detector.MarkActive(ctx, agentID)
+							if markErr := localOpts.Detector.MarkActive(ctx, agentID); markErr != nil {
+								logging.LogSwallowedError(markErr)
+							}
 						}
 					}
 				}

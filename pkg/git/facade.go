@@ -306,32 +306,25 @@ func (f *Facade) Archive(ctx context.Context, ref string, subpath string, out io
 
 // PushRefSpec pushes a specific refspec to a remote.
 func (f *Facade) PushRefSpec(ctx context.Context, remote string, refSpec string) error {
-	if err := validateGitPositionalArg("remote", remote); err != nil {
-		return err
-	}
-	if err := validateGitPositionalArg("refSpec", refSpec); err != nil {
-		return err
-	}
-	cmd := execwrap.CommandContext(ctx, gitCommandName, "push", "--", remote, refSpec)
-	cmd.Dir = f.repoPath
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return errfmt.Errorf("git push %s %s (%s): %w", remote, refSpec, strings.TrimSpace(string(out)), err)
-	}
-	return nil
+	return f.runRemoteRefSpecCmd(ctx, "push", remote, refSpec)
 }
 
 // FetchRefSpec fetches a specific refspec from a remote.
 func (f *Facade) FetchRefSpec(ctx context.Context, remote string, refSpec string) error {
+	return f.runRemoteRefSpecCmd(ctx, "fetch", remote, refSpec)
+}
+
+func (f *Facade) runRemoteRefSpecCmd(ctx context.Context, verb, remote, refSpec string) error {
 	if err := validateGitPositionalArg("remote", remote); err != nil {
 		return err
 	}
 	if err := validateGitPositionalArg("refSpec", refSpec); err != nil {
 		return err
 	}
-	cmd := execwrap.CommandContext(ctx, gitCommandName, "fetch", "--", remote, refSpec)
+	cmd := execwrap.CommandContext(ctx, gitCommandName, verb, "--", remote, refSpec)
 	cmd.Dir = f.repoPath
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return errfmt.Errorf("git fetch %s %s (%s): %w", remote, refSpec, strings.TrimSpace(string(out)), err)
+		return errfmt.Errorf("git %s %s %s (%s): %w", verb, remote, refSpec, strings.TrimSpace(string(out)), err)
 	}
 	return nil
 }
