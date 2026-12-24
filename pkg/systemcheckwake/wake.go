@@ -242,98 +242,99 @@ func Notify(opts NotifyOpts) Result {
 		return res
 	}
 
-	feedWake := derefBool(cfg.FeedWake, true)
-	pulse := derefBool(cfg.PulseHuman, true)
-
-	if feedWake {
-		var appendRes agentfeed.AppendEventResult
-		var appendErr error
-		appendRes, appendErr = agentfeed.AppendEvent(agentfeed.AppendEventInput{
-			ProjectRoot: root,
-			Message:     msg,
-			AgentID:     FromAgentID,
-			ToAgentID:   to,
-			Sender:      agentfeed.FeedSenderHumanSteer,
-			EventType:   agentfeed.FeedEventTypeSteering,
-			SelfACK:     true,
-		})
-		if appendErr != nil {
-			res.Error = appendErr.Error()
-			if opts.Logger != nil {
-				logging.Fluent(opts.Logger).Warn("system check --notify: feed append failed").
-					WithError(appendErr).
-					Log()
-			}
-		} else {
-			res.EventID = appendRes.EventID
-			// POL-AGENT-ORCH-HOURGLASS-001: directed notify must register await (no CLI flag here).
-			if aw, aerr := agentfeed.RegisterPeerAckAwait(root, agentfeed.PeerAckAwaitInput{
-				EventID:     appendRes.EventID,
-				FromAgentID: FromAgentID,
-				ToAgentID:   to,
-				Action:      agentfeed.AwaitActionWake,
-				WakeMessage: agentfeed.PeerAckPasteStub(appendRes.EventID),
-			}); aerr != nil {
-				if res.Error == "" {
-					res.Error = aerr.Error()
-				}
-				if opts.Logger != nil {
-					logging.Fluent(opts.Logger).Warn("system check --notify: peer-ack await register failed").
-						WithError(aerr).
-						Log()
-				}
-			} else if opts.Logger != nil {
-				logging.Fluent(opts.Logger).Info("system check --notify: peer-ack await registered").
-					String("await_id", aw.ID).
-					String("event_id", appendRes.EventID).
-					Log()
-			}
-		}
-
-		mcpIPC := false
-		mcpProbed := false
-		var mcpSubs int
-		if opts.Logger == nil {
-			opts.Logger = logging.GetLoggerFromProfile("system")
-		}
-		probe := mcp.ProbeFeedSteerMCPWake(ctx, "", msg, FromAgentID, res.EventID, opts.Logger)
-		mcpIPC = probe.IPCDelivered
-		mcpProbed = probe.SubscribersProbed
-		mcpSubs = probe.SubscriberCount
-
-		wake := agentfeed.WakePeerOpts(ctx, agentfeed.WakePeerOptions{
-			ProjectRoot:          root,
-			Message:              msg,
-			InReplyTo:            res.EventID,
-			FromAgentID:          FromAgentID,
-			DeliveryMode:         datacell.DeliveryModeNotify,
-			ToAgentID:            to,
-			MCPIPCDelivered:      mcpIPC,
-			MCPSubscribersProbed: mcpProbed,
-			MCPSubscriberCount:   mcpSubs,
-		})
-		res.PeerWakeLive = wake.Live
-		res.PeerWakeTransport = wake.Transport
-		res.IdeBridgeQueued = wake.IdeBridgeQueued
-		if wake.Error != "" && res.Error == "" {
-			res.Error = wake.Error
-		}
-		if opts.Logger != nil {
-			logging.Fluent(opts.Logger).Info("system check --notify: wake attempted").
-				String("to_agent_id", to).
-				String("transport", wake.Transport).
-				Bool("live", wake.Live).
-				String("reasons", formatReasons(reasons)).
-				Log()
-		}
+	if derefBool(cfg.FeedWake, true) {
+		dispatchFeedWake(ctx, opts, root, to, msg, reasons, &res)
 	}
 
-	if pulse && !res.IdeBridgeQueued {
+	if derefBool(cfg.PulseHuman, true) && !res.IdeBridgeQueued {
 		if idebridge.QueueProofOfLife(root, msg) {
 			res.IdeBridgeQueued = true
 		}
 	}
 	return res
+}
+
+func dispatchFeedWake(ctx context.Context, opts NotifyOpts, root, to, msg string, reasons []TripReason, res *Result) {
+	appendRes, appendErr := agentfeed.AppendEvent(agentfeed.AppendEventInput{
+		ProjectRoot: root,
+		Message:     msg,
+		AgentID:     FromAgentID,
+		ToAgentID:   to,
+		Sender:      agentfeed.FeedSenderHumanSteer,
+		EventType:   agentfeed.FeedEventTypeSteering,
+		SelfACK:     true,
+	})
+	if appendErr != nil {
+		res.Error = appendErr.Error()
+		if opts.Logger != nil {
+			logging.Fluent(opts.Logger).Warn("system check --notify: feed append failed").
+				WithError(appendErr).
+				Log()
+		}
+	} else {
+		res.EventID = appendRes.EventID
+		registerNotifyPeerAckAwait(root, to, appendRes.EventID, opts.Logger, res)
+	}
+
+	logger := opts.Logger
+	if logger == nil {
+		logger = logging.GetLoggerFromProfile("system")
+	}
+	probe := mcp.ProbeFeedSteerMCPWake(ctx, "", msg, FromAgentID, res.EventID, logger)
+
+	wake := agentfeed.WakePeerOpts(ctx, agentfeed.WakePeerOptions{
+		ProjectRoot:          root,
+		Message:              msg,
+		InReplyTo:            res.EventID,
+		FromAgentID:          FromAgentID,
+		DeliveryMode:         datacell.DeliveryModeNotify,
+		ToAgentID:            to,
+		MCPIPCDelivered:      probe.IPCDelivered,
+		MCPSubscribersProbed: probe.SubscribersProbed,
+		MCPSubscriberCount:   probe.SubscriberCount,
+	})
+	res.PeerWakeLive = wake.Live
+	res.PeerWakeTransport = wake.Transport
+	res.IdeBridgeQueued = wake.IdeBridgeQueued
+	if wake.Error != "" && res.Error == "" {
+		res.Error = wake.Error
+	}
+	if logger != nil {
+		logging.Fluent(logger).Info("system check --notify: wake attempted").
+			String("to_agent_id", to).
+			String("transport", wake.Transport).
+			Bool("live", wake.Live).
+			String("reasons", formatReasons(reasons)).
+			Log()
+	}
+}
+
+func registerNotifyPeerAckAwait(root, to, eventID string, logger logging.Logger, res *Result) {
+	// POL-AGENT-ORCH-HOURGLASS-001: directed notify must register await (no CLI flag here).
+	aw, aerr := agentfeed.RegisterPeerAckAwait(root, agentfeed.PeerAckAwaitInput{
+		EventID:     eventID,
+		FromAgentID: FromAgentID,
+		ToAgentID:   to,
+		Action:      agentfeed.AwaitActionWake,
+		WakeMessage: agentfeed.PeerAckPasteStub(eventID),
+	})
+	if aerr != nil {
+		if res.Error == "" {
+			res.Error = aerr.Error()
+		}
+		if logger != nil {
+			logging.Fluent(logger).Warn("system check --notify: peer-ack await register failed").
+				WithError(aerr).
+				Log()
+		}
+		return
+	}
+	if logger != nil {
+		logging.Fluent(logger).Info("system check --notify: peer-ack await registered").
+			String("await_id", aw.ID).
+			String("event_id", eventID).
+			Log()
+	}
 }
 
 func formatReasons(reasons []TripReason) string {

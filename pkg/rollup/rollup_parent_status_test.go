@@ -82,7 +82,7 @@ func newAdvStorageStub() *advStorageStub {
 	}
 }
 
-func (s *advStorageStub) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storCtx *pkgctx.StorageContext, filter storage.ListFilter) (*storage.QueryResult, error) {
+func (s *advStorageStub) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storCtx *listQueryContext, filter storage.ListFilter) (*storage.QueryResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.listCalls++

@@ -15,7 +15,7 @@ func FetchChildrenForParent(ctx context.Context, secCtx *pkgctx.SecurityContext,
 		return nil, nil
 	}
 
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	seen := make(map[string]struct{})
 	var children []map[string]any
 

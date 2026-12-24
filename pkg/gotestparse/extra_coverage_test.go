@@ -9,7 +9,12 @@ import (
 func TestParseGoTestOutput_ExtraEdgeCases(t *testing.T) {
 	t.Parallel()
 
-	// 1. Test GetFailedTestsByPackage and GetFailedTestNames with package prefixes
+	t.Run("FailedNamesAndByPackage", testExtraFailedNamesAndByPackage)
+	t.Run("DataRaceEdgeCases", testExtraDataRaceEdgeCases)
+	t.Run("FailureBoundaryAndFallback", testExtraFailureBoundaryAndFallback)
+}
+
+func testExtraFailedNamesAndByPackage(t *testing.T) {
 	summary := &TestRunSummary{
 		FailedTestList: []TestResult{
 			{
@@ -46,8 +51,9 @@ func TestParseGoTestOutput_ExtraEdgeCases(t *testing.T) {
 	if len(byPkg[""]) != 1 || byPkg[""][0].TestName != "TestBare" {
 		t.Fatalf("unexpected bare package failures: %v", byPkg[""])
 	}
+}
 
-	// 2. Data race with existing failed test match
+func testExtraDataRaceEdgeCases(t *testing.T) {
 	raceOutput := `=== RUN   TestRace
 WARNING: DATA RACE
 Write at 0x0001 by goroutine 7:
@@ -74,7 +80,6 @@ Found 1 data race(s)
 		t.Fatalf("expected test result HasDataRace=true, got %+v", res.FailedTestList)
 	}
 
-	// 3. Data race when inRaceBlock extends to end of file without delimiter
 	unclosedRaceOutput := `=== RUN   TestUnclosedRace
 --- FAIL: TestUnclosedRace (0.01s)
 WARNING: DATA RACE
@@ -88,8 +93,9 @@ Write at 0x0001 by goroutine 1:
 	if !resUnclosed.HasDataRace {
 		t.Fatalf("expected HasDataRace=true for unclosed race")
 	}
+}
 
-	// 5. In-failure block ending via goBoundaryPackageOK or statusFail
+func testExtraFailureBoundaryAndFallback(t *testing.T) {
 	failBoundaryOutput := `=== RUN   TestFailBoundary
 --- FAIL: TestFailBoundary (0.02s)
     some log line
@@ -104,17 +110,14 @@ ok  pkg/other 0.10s
 		t.Fatalf("expected 1 failed test, got %d", len(resBoundary.FailedTestList))
 	}
 
-	// 6. applyPackageResultLineFallback with nil summary
 	applyPackageResultLineFallback(nil, "ok pkg 0.1s")
 
-	// 7. applyPackageResultLineFallback with non-matching lines and empty lines
 	fallbackSummary := &TestRunSummary{}
 	applyPackageResultLineFallback(fallbackSummary, "\n   \n--- not a pkg line\nsome random text\n")
 	if fallbackSummary.TotalTests != 0 {
 		t.Fatalf("expected 0 total tests from non-matching fallback, got %d", fallbackSummary.TotalTests)
 	}
 
-	// 8. Duration accumulation from package pass line
 	pkgPassOutput := `=== RUN   TestOne
 --- PASS: TestOne (0.01s)
 PASS

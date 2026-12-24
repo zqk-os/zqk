@@ -100,7 +100,22 @@ func (m *mockStorageProvider) Delete(_ context.Context, _ *pkgctx.SecurityContex
 	return nil
 }
 
-func (m *mockStorageProvider) List(_ context.Context, _ *pkgctx.SecurityContext, _ *pkgctx.StorageContext, filter storage.ListFilter) (*storage.QueryResult, error) {
+type testStorageContext = pkgctx.StorageContext
+
+func newFailingListStorageProvider() *mockStorageProvider {
+	sp := newMockStorageProvider()
+	sp.failList = true
+	return sp
+}
+
+func newFailingCreateStorageProvider(createErr error) *mockStorageProvider {
+	sp := newMockStorageProvider()
+	sp.failCreate = true
+	sp.createErr = createErr
+	return sp
+}
+
+func (m *mockStorageProvider) List(_ context.Context, _ *pkgctx.SecurityContext, _ *testStorageContext, filter storage.ListFilter) (*storage.QueryResult, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if m.failList {
@@ -119,7 +134,7 @@ func (m *mockStorageProvider) List(_ context.Context, _ *pkgctx.SecurityContext,
 	return &storage.QueryResult{Objects: results}, nil
 }
 
-func (m *mockStorageProvider) Query(_ context.Context, _ *pkgctx.SecurityContext, _ *pkgctx.StorageContext, _ storage.Query) (*storage.QueryResult, error) {
+func (m *mockStorageProvider) Query(_ context.Context, _ *pkgctx.SecurityContext, _ *testStorageContext, _ storage.Query) (*storage.QueryResult, error) {
 	return &storage.QueryResult{}, nil
 }
 
@@ -559,8 +574,7 @@ func TestFindClosestInStore_Scenarios(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Store List error falls back to FindClosest(query)
-	spErr := newMockStorageProvider()
-	spErr.failList = true
+	spErr := newFailingListStorageProvider()
 	resFallback, err := FindClosestInStore(ctx, nil, spErr, "BL", "")
 	if err != nil || len(resFallback) == 0 {
 		t.Errorf("expected fallback suggestions on store list error: %v, %v", err, resFallback)
@@ -609,8 +623,7 @@ func TestLoadFromKernel_Scenarios(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Error on list failure
-	spErr := newMockStorageProvider()
-	spErr.failList = true
+	spErr := newFailingListStorageProvider()
 	if err := LoadFromKernel(ctx, nil, spErr); err == nil {
 		t.Error("expected error from LoadFromKernel when List fails")
 	}
@@ -705,11 +718,9 @@ func TestSyncToKernel_AllScenarios(t *testing.T) {
 
 func testSyncToKernel_CreateFallbackToUpdate(t *testing.T) {
 	ctx := context.Background()
-	sp := newMockStorageProvider()
 	// Pre-populate scheme and all terms so Create fails on all of them
 	// but Update succeeds.
-	sp.failCreate = true
-	sp.createErr = errors.New("already exists")
+	sp := newFailingCreateStorageProvider(errors.New("already exists"))
 
 	// Pre-create the items in map so Update doesn't return not found
 	sp.items[KernelAcronymsSchemeID] = map[string]any{"id": KernelAcronymsSchemeID}
@@ -725,8 +736,7 @@ func testSyncToKernel_CreateFallbackToUpdate(t *testing.T) {
 
 func testSyncToKernel_UpdateFailure(t *testing.T) {
 	ctx := context.Background()
-	sp := newMockStorageProvider()
-	sp.failCreate = true
+	sp := newFailingCreateStorageProvider(nil)
 	sp.failUpdate = true
 	sp.updateErr = errors.New("fatal update failure")
 
