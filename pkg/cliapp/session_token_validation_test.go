@@ -160,6 +160,8 @@ type sessionSecurityCase struct {
 }
 
 func sessionObjectRejectionCases(now time.Time) []sessionSecurityCase {
+	// Intentionally outside the zqk_session lifecycle to verify case-insensitive revoked rejection.
+	revokedStatus := "ReVoKeD"
 	return []sessionSecurityCase{
 		{name: "nil_object", obj: nil, wantError: "session not found"},
 		{
@@ -184,12 +186,12 @@ func sessionObjectRejectionCases(now time.Time) []sessionSecurityCase {
 		},
 		{
 			name:      "status_revoked_case_insensitive",
-			obj:       map[string]any{objects.FieldKeyKind: objects.KindZqkSession, objects.FieldKeyAccountID: "ACC-1", objects.FieldKeyStatus: "ReVoKeD"},
+			obj:       map[string]any{objects.FieldKeyKind: objects.KindZqkSession, objects.FieldKeyAccountID: "ACC-1", objects.FieldKeyStatus: revokedStatus},
 			wantError: "session is revoked",
 		},
 		{
 			name:      "status_completed_not_active",
-			obj:       map[string]any{objects.FieldKeyKind: objects.KindZqkSession, objects.FieldKeyAccountID: "ACC-1", objects.FieldKeyStatus: "completed"},
+			obj:       map[string]any{objects.FieldKeyKind: objects.KindZqkSession, objects.FieldKeyAccountID: "ACC-1", objects.FieldKeyStatus: zqksession.StatusCompleted},
 			wantError: "session is not active",
 		},
 		{
