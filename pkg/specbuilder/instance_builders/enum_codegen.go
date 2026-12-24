@@ -31,6 +31,7 @@ const (
 	enumCodegenFieldKeyEnum       = "enum"
 	enumCodegenFileExtYAML        = ".yaml"
 	enumCodegenFileExtYML         = ".yml"
+	specAncestorSearchMaxDepth    = 6
 )
 
 type enumSpec struct {
@@ -677,19 +678,34 @@ func findSpecPath(currentDir, ontology string) string {
 			return hit
 		}
 	}
+	if hit, bounded := findSpecInAncestors(currentDir, filename); hit != "" {
+		return hit
+	} else if bounded {
+		return filepath.Join(currentDir, filename)
+	}
 	if specsDir := objects.FindSpecsDir(); specsDir != "" && specsDir != currentDir && specsDir != parentDir {
 		if hit := specInDir(specsDir, filename); hit != "" {
 			return hit
 		}
 	}
-	// Also search in modular packs: packs/*/specs/<filename>
-	dir := currentDir
-	for i := 0; i < 6; i++ {
-		candidate := filepath.Join(dir, "packs")
-		if info, err := fileutil.Stat(candidate); err == nil && info.IsDir() {
-			if matches, err := filepath.Glob(filepath.Join(candidate, "*", "specs", filename)); err == nil && len(matches) > 0 {
-				return matches[0]
-			}
+	return filepath.Join(currentDir, filename)
+}
+
+func findSpecInAncestors(startDir, filename string) (string, bool) {
+	dir := startDir
+	if absDir, err := filepath.Abs(startDir); err == nil {
+		dir = absDir
+	}
+	for i := 0; i < specAncestorSearchMaxDepth; i++ {
+		if hit := findPackSpecInDir(dir, filename); hit != "" {
+			return hit, true
+		}
+		specsDir := filepath.Join(dir, paths.ProcessInternalObjectSpecsDir)
+		if hit := specInDir(specsDir, filename); hit != "" {
+			return hit, true
+		}
+		if _, err := fileutil.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return "", true
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -697,7 +713,20 @@ func findSpecPath(currentDir, ontology string) string {
 		}
 		dir = parent
 	}
-	return filepath.Join(currentDir, filename)
+	return "", false
+}
+
+func findPackSpecInDir(dir, filename string) string {
+	candidate := filepath.Join(dir, "packs")
+	info, err := fileutil.Stat(candidate)
+	if err != nil || !info.IsDir() {
+		return ""
+	}
+	matches, err := filepath.Glob(filepath.Join(candidate, "*", "specs", filename))
+	if err != nil || len(matches) == 0 {
+		return ""
+	}
+	return matches[0]
 }
 
 func specInDir(dir, filename string) string {
