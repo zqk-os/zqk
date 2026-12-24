@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -133,7 +134,11 @@ func scanLifecycleWALStatuses(walPath string) (map[string]WALObjectState, error)
 		}
 		return nil, err
 	}
-	defer func() { _ = f.Close() }()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
 
 	states := make(map[string]WALObjectState)
 	scanner := bufio.NewScanner(f)

@@ -126,6 +126,239 @@ func isRepairParkTarget(lifecycle *objects.Lifecycle, to string) bool {
 	return objects.IsRepairParkStatus(to) && lifecycleNamesStatus(lifecycle, to)
 }
 
+type pendingMembraneID struct {
+	id       string
+	required bool
+}
+
+type membraneHopPlanner struct {
+	ctx              context.Context
+	secCtx           *pkgctx.SecurityContext
+	reader           ObjectReadUpdater
+	lifecycles       LifecycleLookup
+	dependents       func(string) []string
+	toStatus         string
+	seedSet          map[string]bool
+	archiveCoSeeds   map[string]bool
+	loaded           map[string]map[string]any
+	seen             map[string]bool
+	requiredSeen     map[string]bool
+	queue            []pendingMembraneID
+	lineageParentIDs map[string]bool
+	policy           objects.ShockwavePolicy
+	seedKind         string
+}
+
+func newMembraneHopPlanner(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	reader ObjectReadUpdater,
+	lifecycles LifecycleLookup,
+	dependents func(string) []string,
+	seedIDs []string,
+	toStatus string,
+) *membraneHopPlanner {
+	p := &membraneHopPlanner{
+		ctx:              ctx,
+		secCtx:           secCtx,
+		reader:           reader,
+		lifecycles:       lifecycles,
+		dependents:       dependents,
+		toStatus:         toStatus,
+		seedSet:          make(map[string]bool, len(seedIDs)),
+		archiveCoSeeds:   make(map[string]bool),
+		loaded:           make(map[string]map[string]any, len(seedIDs)),
+		seen:             make(map[string]bool, len(seedIDs)),
+		requiredSeen:     make(map[string]bool, len(seedIDs)),
+		queue:            make([]pendingMembraneID, 0, len(seedIDs)),
+		lineageParentIDs: make(map[string]bool),
+	}
+	for _, id := range seedIDs {
+		p.seedSet[strings.TrimSpace(id)] = true
+		p.enqueue(id, true)
+	}
+	return p
+}
+
+func (p *membraneHopPlanner) enqueue(id string, required bool) {
+	id = strings.TrimSpace(id)
+	if id == emptyValue {
+		return
+	}
+	if p.seen[id] {
+		if required && !p.requiredSeen[id] {
+			p.requiredSeen[id] = true
+			p.queue = append(p.queue, pendingMembraneID{id: id, required: true})
+		}
+		return
+	}
+	p.seen[id] = true
+	p.requiredSeen[id] = required
+	p.queue = append(p.queue, pendingMembraneID{id: id, required: required})
+}
+
+func (p *membraneHopPlanner) blocked(id, reason string) error {
+	cluster := make([]string, 0, len(p.loaded))
+	for existing := range p.loaded {
+		cluster = append(cluster, existing)
+	}
+	if id != emptyValue && !slices.Contains(cluster, id) {
+		cluster = append(cluster, id)
+	}
+	slices.Sort(cluster)
+	return &MembraneHopBlockedError{
+		BlockingID: id,
+		Reason:     reason,
+		ClusterIDs: cluster,
+		ToStatus:   p.toStatus,
+	}
+}
+
+// maybeCoSeedCompleteArchivePlan co-seeds complete parent priority plans referenced
+// by BLIs pulled in via a shared REQ/CRIT cluster during an archive walk so
+// rejectArchivedBacklogUnderLivePlan does not freeze a complete<->complete deadlock.
+func (p *membraneHopPlanner) maybeCoSeedCompleteArchivePlan(kind string, obj map[string]any) {
+	if !strings.EqualFold(p.toStatus, objects.ObjectStatusArchived) ||
+		!strings.EqualFold(kind, objects.KindBacklogItem) {
+		return
+	}
+	planRef := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyPriorityPlanRef))
+	if planRef == emptyValue {
+		return
+	}
+	planObj := p.loaded[planRef]
+	if planObj == nil && p.reader != nil {
+		if got, err := p.reader.Read(p.ctx, p.secCtx, planRef); err == nil && got != nil {
+			planObj = got
+			p.loaded[planRef] = got
+		}
+	}
+	if planObj == nil {
+		return
+	}
+	planSt, _ := planObj[objects.FieldKeyStatus].(string)
+	planSt = strings.ToLower(strings.TrimSpace(planSt))
+	if planSt == objects.ObjectStatusComplete || planSt == objects.ObjectStatusCompleted {
+		p.archiveCoSeeds[planRef] = true
+		p.seedSet[planRef] = true
+		p.enqueue(planRef, true)
+	}
+}
+
+func (p *membraneHopPlanner) walkCluster() error {
+	for i := 0; i < len(p.queue); i++ {
+		item := p.queue[i]
+		if _, already := p.loaded[item.id]; already {
+			continue
+		}
+		obj, err := p.reader.Read(p.ctx, p.secCtx, item.id)
+		if err != nil || obj == nil {
+			if item.required {
+				return p.blocked(item.id, fmt.Sprintf("failed to read: %v", err))
+			}
+			continue
+		}
+		p.loaded[item.id] = obj
+		kind, _ := obj[objects.FieldKeyKind].(string)
+		kind = strings.TrimSpace(kind)
+		from, _ := obj[objects.FieldKeyStatus].(string)
+		from = strings.ToLower(strings.TrimSpace(from))
+
+		if p.seedSet[item.id] {
+			lc, lifeErr := p.lifecycles.LoadLifecycle(kind)
+			if lifeErr != nil || lc == nil {
+				return p.blocked(item.id, fmt.Sprintf("no lifecycle for kind %q: %v", kind, lifeErr))
+			}
+			next := ResolveShockwavePolicy(lc, from, p.toStatus)
+			if p.policy.Mode != emptyValue && next.Mode != emptyValue && !strings.EqualFold(p.policy.Mode, next.Mode) {
+				return p.blocked(item.id, fmt.Sprintf("mixed shockwave modes in one hop (%s vs %s)", p.policy.Mode, next.Mode))
+			}
+			p.policy = objects.MergeShockwavePolicy(p.policy, next)
+			if p.seedKind == emptyValue {
+				p.seedKind = kind
+			}
+		}
+		if p.policy.Mode == emptyValue {
+			p.policy = ResolveShockwavePolicy(nil, from, p.toStatus)
+		}
+
+		p.maybeCoSeedCompleteArchivePlan(kind, obj)
+		noteLineageParents(obj, p.policy, p.lineageParentIDs, p.seedSet)
+		expandShockwave(item.id, kind, obj, p.policy, p.seedSet[item.id], p.dependents, p.enqueue)
+	}
+
+	p.policy = objects.FillShockwavePolicyDefaults(p.policy)
+	if p.policy.Mode == emptyValue || p.policy.Mode == objects.ShockwaveModeNone {
+		p.policy.Mode = objects.ShockwaveModeCluster
+		p.policy = objects.FillShockwavePolicyDefaults(p.policy)
+	}
+	return nil
+}
+
+func (p *membraneHopPlanner) buildMembers(fallbackSeedID string) ([]MembraneMember, error) {
+	ids := make([]string, 0, len(p.loaded))
+	for id := range p.loaded {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+
+	members := make([]MembraneMember, 0, len(ids))
+	for _, id := range ids {
+		obj := p.loaded[id]
+		kind, _ := obj[objects.FieldKeyKind].(string)
+		kind = strings.TrimSpace(kind)
+		if p.archiveCoSeeds[id] {
+			p.seedSet[id] = true
+		}
+		if !includeAsMember(id, kind, p.seedSet, p.seedKind, p.policy) {
+			if !p.seedSet[id] && (p.policy.IsLineageKind(kind) || p.policy.Mode == objects.ShockwaveModeShared) {
+				p.lineageParentIDs[id] = true
+			}
+			continue
+		}
+		from, _ := obj[objects.FieldKeyStatus].(string)
+		from = strings.ToLower(strings.TrimSpace(from))
+		member := MembraneMember{ID: id, Kind: kind, From: from, To: p.toStatus}
+		if from == p.toStatus {
+			member.Skip = true
+			members = append(members, member)
+			continue
+		}
+		lc, lifeErr := p.lifecycles.LoadLifecycle(kind)
+		if lifeErr != nil || lc == nil {
+			return nil, p.blocked(id, fmt.Sprintf("no lifecycle for kind %q: %v", kind, lifeErr))
+		}
+		if !TransitionAllowed(lc, from, p.toStatus) {
+			return nil, p.blocked(id, fmt.Sprintf("no lifecycle edge from %q to %q", from, p.toStatus))
+		}
+		member.ClearFields = objects.TransitionClearFields(lc, from, p.toStatus)
+		if kind == objects.KindPriorityPlan && (p.toStatus == objects.ObjectStatusArchived || p.toStatus == objects.ObjectStatusCancelled) {
+			if !slices.Contains(member.ClearFields, objects.FieldKeyActiveOrder) {
+				member.ClearFields = append(member.ClearFields, objects.FieldKeyActiveOrder)
+			}
+			delete(obj, objects.FieldKeyActiveOrder)
+		}
+		members = append(members, member)
+	}
+	if len(members) == 0 {
+		return nil, p.blocked(fallbackSeedID, "shockwave set contained no hoppable objects")
+	}
+	slices.SortFunc(members, compareMembraneMembers)
+	return members, nil
+}
+
+func (p *membraneHopPlanner) buildLineageParentRollups() []LineageParentRollup {
+	parents := make([]LineageParentRollup, 0, len(p.lineageParentIDs))
+	for id := range p.lineageParentIDs {
+		if p.seedSet[id] {
+			continue
+		}
+		parents = append(parents, buildLineageRollup(p.ctx, p.secCtx, p.reader, p.dependents, p.loaded, id, p.toStatus))
+	}
+	slices.SortFunc(parents, func(a, b LineageParentRollup) int { return strings.Compare(a.ID, b.ID) })
+	return parents
+}
+
 // PlanStageMembraneHop walks the shockwave set declared on the seed's lifecycle
 // membrane. Cluster mode stops at lineage trunks (child→parent). Prune mode
 // cascades reverse dependents (branch cut) and does not walk parent pointers.
@@ -152,202 +385,26 @@ func PlanStageMembraneHop(
 		dependents = func(string) []string { return nil }
 	}
 
-	seedSet := make(map[string]bool, len(seedIDs))
-	for _, id := range seedIDs {
-		seedSet[strings.TrimSpace(id)] = true
-	}
-	// Complete sibling plans discovered from BLI.priority_plan_ref during an
-	// archive walk. Applied into seedSet before includeAsMember so lineage
-	// kinds hop even if they were loaded before the co-seed mark.
-	archiveCoSeeds := make(map[string]bool)
-
-	type pendingID struct {
-		id       string
-		required bool
-	}
-	loaded := make(map[string]map[string]any, len(seedIDs))
-	seen := make(map[string]bool, len(seedIDs))
-	requiredSeen := make(map[string]bool, len(seedIDs))
-	queue := make([]pendingID, 0, len(seedIDs))
-	enqueue := func(id string, required bool) {
-		id = strings.TrimSpace(id)
-		if id == emptyValue {
-			return
-		}
-		if seen[id] {
-			if required && !requiredSeen[id] {
-				requiredSeen[id] = true
-				queue = append(queue, pendingID{id: id, required: true})
-			}
-			return
-		}
-		seen[id] = true
-		requiredSeen[id] = required
-		queue = append(queue, pendingID{id: id, required: required})
-	}
-	for _, id := range seedIDs {
-		enqueue(id, true)
-	}
-
-	blocked := func(id, reason string) error {
-		cluster := make([]string, 0, len(loaded))
-		for existing := range loaded {
-			cluster = append(cluster, existing)
-		}
-		if id != emptyValue && !slices.Contains(cluster, id) {
-			cluster = append(cluster, id)
-		}
-		slices.Sort(cluster)
-		return &MembraneHopBlockedError{
-			BlockingID: id,
-			Reason:     reason,
-			ClusterIDs: cluster,
-			ToStatus:   toStatus,
-		}
-	}
-
-	var policy objects.ShockwavePolicy
-	var seedKind string
-	lineageParentIDs := make(map[string]bool)
-
-	for i := 0; i < len(queue); i++ {
-		item := queue[i]
-		if _, already := loaded[item.id]; already {
-			continue
-		}
-		obj, err := reader.Read(ctx, secCtx, item.id)
-		if err != nil || obj == nil {
-			if item.required {
-				return nil, blocked(item.id, fmt.Sprintf("failed to read: %v", err))
-			}
-			continue
-		}
-		loaded[item.id] = obj
-		kind, _ := obj[objects.FieldKeyKind].(string)
-		kind = strings.TrimSpace(kind)
-		from, _ := obj[objects.FieldKeyStatus].(string)
-		from = strings.ToLower(strings.TrimSpace(from))
-
-		if seedSet[item.id] {
-			lc, lifeErr := lifecycles.LoadLifecycle(kind)
-			if lifeErr != nil || lc == nil {
-				return nil, blocked(item.id, fmt.Sprintf("no lifecycle for kind %q: %v", kind, lifeErr))
-			}
-			next := ResolveShockwavePolicy(lc, from, toStatus)
-			if policy.Mode != emptyValue && next.Mode != emptyValue && !strings.EqualFold(policy.Mode, next.Mode) {
-				return nil, blocked(item.id, fmt.Sprintf("mixed shockwave modes in one hop (%s vs %s)", policy.Mode, next.Mode))
-			}
-			policy = objects.MergeShockwavePolicy(policy, next)
-			if seedKind == emptyValue {
-				seedKind = kind
-			}
-		}
-
-		if policy.Mode == emptyValue {
-			policy = ResolveShockwavePolicy(nil, from, toStatus)
-		}
-
-		// Archive burrito: BLIs pulled in via a shared REQ/CRIT cluster may still
-		// point at a *different* complete priority_plan. Co-seed only complete
-		// parents (not live, not already-archived) so includeAsMember admits the
-		// lineage kind and rejectArchivedBacklogUnderLivePlan does not freeze a
-		// complete↔complete deadlock. Live parents still fail closed; archived
-		// parents stay lineage trunks.
-		// Dual-complete PRI archive membrane resolution.
-		if strings.EqualFold(toStatus, objects.ObjectStatusArchived) &&
-			strings.EqualFold(kind, objects.KindBacklogItem) {
-			if planRef := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyPriorityPlanRef)); planRef != emptyValue {
-				planObj := loaded[planRef]
-				if planObj == nil && reader != nil {
-					if got, err := reader.Read(ctx, secCtx, planRef); err == nil && got != nil {
-						planObj = got
-						loaded[planRef] = got
-					}
-				}
-				if planObj != nil {
-					planSt, _ := planObj[objects.FieldKeyStatus].(string)
-					planSt = strings.ToLower(strings.TrimSpace(planSt))
-					if planSt == objects.ObjectStatusComplete || planSt == objects.ObjectStatusCompleted {
-						archiveCoSeeds[planRef] = true
-						seedSet[planRef] = true
-						enqueue(planRef, true)
-					}
-				}
-			}
-		}
-
-		noteLineageParents(obj, policy, lineageParentIDs, seedSet)
-		expandShockwave(item.id, kind, obj, policy, seedSet[item.id], dependents, enqueue)
-	}
-
-	policy = objects.FillShockwavePolicyDefaults(policy)
-	if policy.Mode == emptyValue || policy.Mode == objects.ShockwaveModeNone {
-		policy.Mode = objects.ShockwaveModeCluster
-		policy = objects.FillShockwavePolicyDefaults(policy)
-	}
-
-	ids := make([]string, 0, len(loaded))
-	for id := range loaded {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	members := make([]MembraneMember, 0, len(ids))
-	for _, id := range ids {
-		obj := loaded[id]
-		kind, _ := obj[objects.FieldKeyKind].(string)
-		kind = strings.TrimSpace(kind)
-		if archiveCoSeeds[id] {
-			seedSet[id] = true
-		}
-		if !includeAsMember(id, kind, seedSet, seedKind, policy) {
-			if !seedSet[id] && (policy.IsLineageKind(kind) || policy.Mode == objects.ShockwaveModeShared) {
-				lineageParentIDs[id] = true
-			}
-			continue
-		}
-		from, _ := obj[objects.FieldKeyStatus].(string)
-		from = strings.ToLower(strings.TrimSpace(from))
-		member := MembraneMember{ID: id, Kind: kind, From: from, To: toStatus}
-		if from == toStatus {
-			member.Skip = true
-			members = append(members, member)
-			continue
-		}
-		lc, lifeErr := lifecycles.LoadLifecycle(kind)
-		if lifeErr != nil || lc == nil {
-			return nil, blocked(id, fmt.Sprintf("no lifecycle for kind %q: %v", kind, lifeErr))
-		}
-		if !TransitionAllowed(lc, from, toStatus) {
-			return nil, blocked(id, fmt.Sprintf("no lifecycle edge from %q to %q", from, toStatus))
-		}
-		member.ClearFields = objects.TransitionClearFields(lc, from, toStatus)
-		if kind == objects.KindPriorityPlan && (toStatus == objects.ObjectStatusArchived || toStatus == objects.ObjectStatusCancelled) {
-			if !slices.Contains(member.ClearFields, objects.FieldKeyActiveOrder) {
-				member.ClearFields = append(member.ClearFields, objects.FieldKeyActiveOrder)
-			}
-			delete(obj, objects.FieldKeyActiveOrder)
-		}
-		members = append(members, member)
-	}
-	if len(members) == 0 {
-		return nil, blocked(seedIDs[0], "shockwave set contained no hoppable objects")
-	}
-	slices.SortFunc(members, compareMembraneMembers)
-	if err := rejectSharedLaneIfLive(ctx, secCtx, reader, dependents, loaded, seedSet, policy, toStatus, blocked); err != nil {
+	planner := newMembraneHopPlanner(ctx, secCtx, reader, lifecycles, dependents, seedIDs, toStatus)
+	if err := planner.walkCluster(); err != nil {
 		return nil, err
 	}
-	if err := rejectArchivedBacklogUnderLivePlan(ctx, secCtx, reader, loaded, members, toStatus, blocked); err != nil {
+	members, err := planner.buildMembers(seedIDs[0])
+	if err != nil {
 		return nil, err
 	}
-	parents := make([]LineageParentRollup, 0, len(lineageParentIDs))
-	for id := range lineageParentIDs {
-		if seedSet[id] {
-			continue
-		}
-		parents = append(parents, buildLineageRollup(ctx, secCtx, reader, dependents, loaded, id, toStatus))
+	if err := rejectSharedLaneIfLive(ctx, secCtx, reader, dependents, planner.loaded, planner.seedSet, planner.policy, toStatus, planner.blocked); err != nil {
+		return nil, err
 	}
-	slices.SortFunc(parents, func(a, b LineageParentRollup) int { return strings.Compare(a.ID, b.ID) })
-	return &MembraneHopPlan{To: toStatus, Policy: policy, Members: members, LineageParents: parents}, nil
+	if err := rejectArchivedBacklogUnderLivePlan(ctx, secCtx, reader, planner.loaded, members, toStatus, planner.blocked); err != nil {
+		return nil, err
+	}
+	return &MembraneHopPlan{
+		To:             toStatus,
+		Policy:         planner.policy,
+		Members:        members,
+		LineageParents: planner.buildLineageParentRollups(),
+	}, nil
 }
 
 func includeAsMember(id, kind string, seedSet map[string]bool, seedKind string, p objects.ShockwavePolicy) bool {

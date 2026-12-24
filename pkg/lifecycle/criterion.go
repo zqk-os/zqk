@@ -27,7 +27,9 @@ func appendAndSyncCriterionSatisfied(projectRoot, criterion string, scope map[st
 	if err != nil {
 		return
 	}
-	_ = AppendCriterionSatisfied(wal, criterion, scope)
+	if appendErr := AppendCriterionSatisfied(wal, criterion, scope); appendErr != nil {
+		logging.LogSwallowedError(appendErr)
+	}
 	if syncErr := wal.Sync(); syncErr != nil {
 		logging.LogSwallowedError(syncErr)
 	}
@@ -82,7 +84,7 @@ func forEachObjectContainingCriterion(ctx context.Context, projectRoot, criterio
 		return
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	filter := storage.ListFilter{
 		Kind: kind,
 		Filters: map[string]any{
@@ -246,7 +248,7 @@ func StringRefsFromAny(v any) []string {
 
 func collectBacklogItemsForMilestone(ctx context.Context, provider storage.ObjectStorageProvider, milestoneID string) map[string]map[string]any {
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	seen := make(map[string]map[string]any)
 	filters := []storage.ListFilter{
 		{
