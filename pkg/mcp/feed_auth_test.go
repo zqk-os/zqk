@@ -26,21 +26,9 @@ func TestFeedAuth_MCPChatAndFeedToolsFailClosed(t *testing.T) {
 		ContractSchemaVersion: "1",
 	}))
 	eventsPath := datacell.AgentChatChannelEventsJSONLPath(root)
-	countRows := func() int {
-		data, err := fileutil.ReadFile(eventsPath)
-		if fileutil.IsNotExist(err) {
-			return 0
-		}
-		require.NoError(t, err)
-		trimmed := strings.TrimSpace(string(data))
-		if trimmed == "" {
-			return 0
-		}
-		return len(strings.Split(trimmed, "\n"))
-	}
 
 	t.Run("negative_adversarial_boundary_unauthenticated_and_guest_rejected", func(t *testing.T) {
-		before := countRows()
+		before := countMCPFeedRows(t, eventsPath)
 		unauthSrv := NewServer()
 		unauthSrv.SetProjectRoot(root)
 		guestCtx := pkgctx.WithSecurityContext(context.Background(), pkgctx.NewGuestSecurityContext())
@@ -72,14 +60,12 @@ func TestFeedAuth_MCPChatAndFeedToolsFailClosed(t *testing.T) {
 		_, err = multiSrv.handleObserverRequestGuidanceTool(context.Background(), map[string]any{"query": "multiclient hijack"})
 		require.Error(t, err)
 
-		assert.Equal(t, before, countRows(), "unauthenticated MCP calls must not append feed rows")
+		assert.Equal(t, before, countMCPFeedRows(t, eventsPath), "unauthenticated MCP calls must not append feed rows")
 	})
 
 	t.Run("negative_adversarial_boundary_cross_seat_and_reserved_id_rejected", func(t *testing.T) {
-		before := countRows()
-		srv := NewServer()
-		srv.SetProjectRoot(root)
-		workerACtx := pkgctx.WithSecurityContext(context.Background(), pkgctx.NewSecurityContext("ACC-AGENT-WORKER-A", []string{"developer"}, []string{"read:backlog_item", "write:agent_task"}))
+		before := countMCPFeedRows(t, eventsPath)
+		srv, workerACtx := newMCPFeedAuthWorkerFixture(root)
 
 		_, err := HandleChatInject(workerACtx, srv, map[string]any{"message": "impersonate", objects.FieldKeyAgentID: "worker-b"}, root)
 		require.Error(t, err)
@@ -90,13 +76,11 @@ func TestFeedAuth_MCPChatAndFeedToolsFailClosed(t *testing.T) {
 		_, err = HandleChatInject(workerACtx, srv, map[string]any{"message": "spoof kernel", objects.FieldKeyAgentID: "kernel"}, root)
 		require.Error(t, err)
 
-		assert.Equal(t, before, countRows(), "cross-seat and reserved-id MCP calls must not append feed rows")
+		assert.Equal(t, before, countMCPFeedRows(t, eventsPath), "cross-seat and reserved-id MCP calls must not append feed rows")
 	})
 
 	t.Run("operational_dynamic_authenticated_seat_can_read_own_feed_and_request_guidance", func(t *testing.T) {
-		srv := NewServer()
-		srv.SetProjectRoot(root)
-		workerACtx := pkgctx.WithSecurityContext(context.Background(), pkgctx.NewSecurityContext("ACC-AGENT-WORKER-A", []string{"developer"}, []string{"read:backlog_item", "write:agent_task"}))
+		srv, workerACtx := newMCPFeedAuthWorkerFixture(root)
 
 		readOut, err := HandleFeedRead(workerACtx, srv, map[string]any{objects.FieldKeyAgentID: "worker-a", "limit": 5})
 		require.NoError(t, err)
@@ -108,6 +92,30 @@ func TestFeedAuth_MCPChatAndFeedToolsFailClosed(t *testing.T) {
 		guidance, err := srv.handleObserverRequestGuidanceTool(workerACtx, map[string]any{"query": "Where do docs go?"})
 		require.NoError(t, err)
 		assert.Contains(t, guidance, "Observer Coach Guidance")
-		assert.GreaterOrEqual(t, countRows(), 1)
+		assert.GreaterOrEqual(t, countMCPFeedRows(t, eventsPath), 1)
 	})
+}
+
+func newMCPFeedAuthWorkerFixture(root string) (*Server, context.Context) {
+	srv := NewServer()
+	srv.SetProjectRoot(root)
+	workerACtx := pkgctx.WithSecurityContext(
+		context.Background(),
+		pkgctx.NewSecurityContext("ACC-AGENT-WORKER-A", []string{"developer"}, []string{"read:backlog_item", "write:agent_task"}),
+	)
+	return srv, workerACtx
+}
+
+func countMCPFeedRows(t *testing.T, eventsPath string) int {
+	t.Helper()
+	data, err := fileutil.ReadFile(eventsPath)
+	if fileutil.IsNotExist(err) {
+		return 0
+	}
+	require.NoError(t, err)
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" {
+		return 0
+	}
+	return len(strings.Split(trimmed, "\n"))
 }
