@@ -228,7 +228,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [teleology](./teleology/) | `github.com/zqk-os/zqk/pkg/teleology` | 2+4 | 4 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [testdiscovery](./testdiscovery/) | `github.com/zqk-os/zqk/pkg/testdiscovery` | 13+15 | 15 | - | ❌ - | Automated discovery of unit, integration, and criteria-linked test targets across Go, Python, and TypeScript. |
 | [testdrive](./testdrive/) | `github.com/zqk-os/zqk/pkg/testdrive` | 3+2 | 2 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
-| [testenvroot](./testenvroot/) | `github.com/zqk-os/zqk/pkg/testenvroot` | 4+7 | 7 | - | ❌ - | A minimal test project layout (.zqk/process + test-settings) without importing pkg/testing (import-cycle hygiene for packages l... |
+| [testenvroot](./testenvroot/) | `github.com/zqk-os/zqk/pkg/testenvroot` | 4+8 | 8 | - | ❌ - | A minimal test project layout (.zqk/process + test-settings) without importing pkg/testing (import-cycle hygiene for packages l... |
 | [testing](./testing/) | `github.com/zqk-os/zqk/pkg/testing` | 11+4 | 4 | - | ✅ [README](./testing/README.md) | This package provides test configuration support to isolate test data from actual project data. |
 | [testkit](./testkit/) | `github.com/zqk-os/zqk/pkg/testkit` | 19+23 | 23 | dummy_policy, managedcmd | ❌ - | Reusable test helpers intended for extraction into a shared Go testing library later. It composes storage/CAS/audit teardown us... |
 | [testpackageconcurrency](./testpackageconcurrency/) | `github.com/zqk-os/zqk/pkg/testpackageconcurrency` | 1+3 | 3 | - | ❌ - | Concurrency test fixtures, race detection harnesses, and synchronization benchmarks. |
