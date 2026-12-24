@@ -250,18 +250,26 @@ func (m *MemoryAdjacencyEngine) DetectCycles(ctx context.Context) ([][]dna.URN, 
 	}
 	sort.Strings(nodes)
 
-	var dfs func(nodeStr string)
-	dfs = func(nodeStr string) {
+	var dfs func(nodeStr string) error
+	dfs = func(nodeStr string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		visited[nodeStr] = true
 		recStack[nodeStr] = true
 
-		u, _ := dna.ParseURN(nodeStr)
+		u, err := dna.ParseURN(nodeStr)
+		if err != nil {
+			return errfmt.Errorf("failed to parse URN %q during cycle detection: %w", nodeStr, err)
+		}
 		currentPath = append(currentPath, u)
 
 		for _, edge := range m.outbound[nodeStr] {
 			tgtStr := edge.Target.String()
 			if !visited[tgtStr] {
-				dfs(tgtStr)
+				if err := dfs(tgtStr); err != nil {
+					return err
+				}
 			} else if recStack[tgtStr] {
 				// Cycle detected: extract subslice
 				cycleStart := -1
@@ -281,11 +289,14 @@ func (m *MemoryAdjacencyEngine) DetectCycles(ctx context.Context) ([][]dna.URN, 
 
 		recStack[nodeStr] = false
 		currentPath = currentPath[:len(currentPath)-1]
+		return nil
 	}
 
 	for _, n := range nodes {
 		if !visited[n] {
-			dfs(n)
+			if err := dfs(n); err != nil {
+				return nil, err
+			}
 		}
 	}
 

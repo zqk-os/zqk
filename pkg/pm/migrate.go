@@ -75,25 +75,20 @@ func MigrateLegacyBacklogItem(rawData []byte) (*BacklogItem, error) {
 	return ConvertLegacyBacklogItem(&legacy, rawData)
 }
 
-// ConvertLegacyBacklogItem converts a decoded LegacyBacklogItem struct into a cellular BacklogItem.
-func ConvertLegacyBacklogItem(legacy *LegacyBacklogItem, rawPayload []byte) (*BacklogItem, error) {
+func validateLegacyBacklogItem(legacy *LegacyBacklogItem) error {
 	if legacy == nil {
-		return nil, errfmt.Errorf("legacy backlog item cannot be nil")
+		return errfmt.Errorf("legacy backlog item cannot be nil")
 	}
 	if strings.TrimSpace(legacy.ID) == "" {
-		return nil, errfmt.Errorf("legacy backlog item missing id")
+		return errfmt.Errorf("legacy backlog item missing id")
 	}
 	if strings.TrimSpace(legacy.Title) == "" {
-		return nil, errfmt.Errorf("legacy backlog item missing title")
+		return errfmt.Errorf("legacy backlog item missing title")
 	}
+	return nil
+}
 
-	cellID := ExtractCellID(legacy.NamespaceID)
-	urn, err := dna.NewURN(cellID, "backlog_item", legacy.ID)
-	if err != nil {
-		return nil, errfmt.Errorf("failed to construct cellular URN for migrated item: %w", err)
-	}
-
-	now := time.Now().UTC()
+func buildMigratedBaseObject(legacy *LegacyBacklogItem, urn dna.URN, now time.Time) dna.BaseObject {
 	createdAt := now
 	if legacy.CreatedAt != nil && !legacy.CreatedAt.IsZero() {
 		createdAt = legacy.CreatedAt.UTC()
@@ -110,7 +105,7 @@ func ConvertLegacyBacklogItem(legacy *LegacyBacklogItem, rawPayload []byte) (*Ba
 		plane = dna.PlaneDraft
 	}
 
-	base := dna.BaseObject{
+	return dna.BaseObject{
 		URN:       urn,
 		Kind:      "backlog_item",
 		SchemaRef: "2.0.0",
@@ -119,8 +114,9 @@ func ConvertLegacyBacklogItem(legacy *LegacyBacklogItem, rawPayload []byte) (*Ba
 		CreatedAt: createdAt,
 		UpdatedAt: updatedAt,
 	}
+}
 
-	// Synthesize Provenance block
+func buildMigratedProvenance(legacy *LegacyBacklogItem, rawPayload []byte, now time.Time) dna.Provenance {
 	agentID := strings.TrimSpace(legacy.CreatedBy)
 	if agentID == "" {
 		agentID = strings.TrimSpace(legacy.UpdatedBy)
@@ -132,7 +128,7 @@ func ConvertLegacyBacklogItem(legacy *LegacyBacklogItem, rawPayload []byte) (*Ba
 	payloadHashBytes := sha256.Sum256(rawPayload)
 	payloadHash := hex.EncodeToString(payloadHashBytes[:])
 
-	prov := dna.Provenance{
+	return dna.Provenance{
 		ParentHash: DefaultGenesisParentHash,
 		AgentID:    agentID,
 		Hash:       payloadHash,
@@ -143,7 +139,9 @@ func ConvertLegacyBacklogItem(legacy *LegacyBacklogItem, rawPayload []byte) (*Ba
 			"legacy_namespace": legacy.NamespaceID,
 		},
 	}
+}
 
+func buildMigratedLifecycle(rawStatus string) dna.Lifecycle {
 	allowedTransitions := map[string][]string{
 		"conceptual":  {"originated", "archived"},
 		"originated":  {"exploring", "archived"},
@@ -155,27 +153,44 @@ func ConvertLegacyBacklogItem(legacy *LegacyBacklogItem, rawPayload []byte) (*Ba
 		"archived":    {},
 	}
 
-	status := strings.TrimSpace(legacy.Status)
+	status := strings.TrimSpace(rawStatus)
 	if status == "" {
 		status = "planned"
 	}
+	return dna.NewLifecycle(status, allowedTransitions)
+}
 
-	lc := dna.NewLifecycle(status, allowedTransitions)
+func cloneStringSlice(s []string) []string {
+	if len(s) == 0 {
+		return make([]string, 0)
+	}
+	return slices.Clone(s)
+}
 
-	// Ensure slice fields are non-nil and defensively cloned from caller input.
-	cloneSlice := func(s []string) []string {
-		if len(s) == 0 {
-			return make([]string, 0)
-		}
-		return slices.Clone(s)
+func cloneTimePtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
 	}
-	cloneTimePtr := func(t *time.Time) *time.Time {
-		if t == nil {
-			return nil
-		}
-		cp := *t
-		return &cp
+	cp := *t
+	return &cp
+}
+
+// ConvertLegacyBacklogItem converts a decoded LegacyBacklogItem struct into a cellular BacklogItem.
+func ConvertLegacyBacklogItem(legacy *LegacyBacklogItem, rawPayload []byte) (*BacklogItem, error) {
+	if err := validateLegacyBacklogItem(legacy); err != nil {
+		return nil, err
 	}
+
+	cellID := ExtractCellID(legacy.NamespaceID)
+	urn, err := dna.NewURN(cellID, "backlog_item", legacy.ID)
+	if err != nil {
+		return nil, errfmt.Errorf("failed to construct cellular URN for migrated item: %w", err)
+	}
+
+	now := time.Now().UTC()
+	base := buildMigratedBaseObject(legacy, urn, now)
+	prov := buildMigratedProvenance(legacy, rawPayload, now)
+	lc := buildMigratedLifecycle(legacy.Status)
 
 	return &BacklogItem{
 		BaseObject:               base,
@@ -191,13 +206,13 @@ func ConvertLegacyBacklogItem(legacy *LegacyBacklogItem, rawPayload []byte) (*Ba
 		ActualEffort:             legacy.ActualEffort,
 		StartedAt:                cloneTimePtr(legacy.StartedAt),
 		CompletedAt:              cloneTimePtr(legacy.CompletedAt),
-		CommitHashes:             cloneSlice(legacy.CommitHashes),
-		RequirementRefs:          cloneSlice(legacy.RequirementRefs),
-		CriteriaRefs:             cloneSlice(legacy.CriteriaRefs),
-		MilestoneRefs:            cloneSlice(legacy.MilestoneRefs),
-		WorkstreamRefs:           cloneSlice(legacy.WorkstreamRefs),
-		PersonaRefs:              cloneSlice(legacy.PersonaRefs),
+		CommitHashes:             cloneStringSlice(legacy.CommitHashes),
+		RequirementRefs:          cloneStringSlice(legacy.RequirementRefs),
+		CriteriaRefs:             cloneStringSlice(legacy.CriteriaRefs),
+		MilestoneRefs:            cloneStringSlice(legacy.MilestoneRefs),
+		WorkstreamRefs:           cloneStringSlice(legacy.WorkstreamRefs),
+		PersonaRefs:              cloneStringSlice(legacy.PersonaRefs),
 		PriorityPlanRef:          legacy.PriorityPlanRef,
-		GoalRefs:                 cloneSlice(legacy.GoalRefs),
+		GoalRefs:                 cloneStringSlice(legacy.GoalRefs),
 	}, nil
 }
