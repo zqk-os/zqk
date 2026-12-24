@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -117,6 +118,23 @@ func (q *CheckinWriteQueue) worker() {
 	}
 }
 
+func (q *CheckinWriteQueue) dropIfTombstoned(path string) bool {
+	if q.tombstones == nil {
+		return false
+	}
+	if _, ok := q.tombstones[path]; !ok {
+		return false
+	}
+	delete(q.flushing, path)
+	return true
+}
+
+func removeTombstonedTimer(path string) {
+	if err := fileutil.Remove(path); err != nil && !fileutil.IsNotExist(err) {
+		logging.LogSwallowedError(err)
+	}
+}
+
 func (q *CheckinWriteQueue) flush() {
 	q.mu.Lock()
 	if len(q.items) == 0 {
@@ -143,25 +161,21 @@ func (q *CheckinWriteQueue) flush() {
 			q.mu.Unlock()
 			continue
 		}
-		if q.tombstones != nil {
-			if _, ok := q.tombstones[path]; ok {
-				delete(q.flushing, path)
-				q.mu.Unlock()
-				_ = fileutil.Remove(path)
-				continue
-			}
+		if q.dropIfTombstoned(path) {
+			q.mu.Unlock()
+			removeTombstonedTimer(path)
+			continue
 		}
 		q.mu.Unlock()
 
-		_ = q.writeDirect(req.projectRoot, req.timer)
+		if err := q.writeDirect(req.projectRoot, req.timer); err != nil {
+			logging.LogSwallowedError(err)
+		}
 		q.mu.Lock()
-		if q.tombstones != nil {
-			if _, ok := q.tombstones[path]; ok {
-				delete(q.flushing, path)
-				q.mu.Unlock()
-				_ = fileutil.Remove(path)
-				continue
-			}
+		if q.dropIfTombstoned(path) {
+			q.mu.Unlock()
+			removeTombstonedTimer(path)
+			continue
 		}
 		delete(q.flushing, path)
 		q.mu.Unlock()

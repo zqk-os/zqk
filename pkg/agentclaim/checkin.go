@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -115,13 +116,62 @@ func ArmCheckin(projectRoot, taskID, holder, kind string, cadence time.Duration)
 		ArmedAt:        now.Format(time.RFC3339),
 	}
 	walCache.Store(walCacheKey(projectRoot, taskID), timer)
-	if data, err := json.Marshal(timer); err == nil {
-		walPath := fallbackWALPath(projectRoot, taskID)
-		_ = fileutil.MkdirAll(filepath.Dir(walPath), paths.DirPerm755)
-		_ = fileutil.WriteFile(walPath, data, paths.FilePerm644)
+	persistFallbackWAL(projectRoot, taskID, timer)
+	if err := UpsertSeatClaim(projectRoot, holder, taskID); err != nil {
+		logging.LogSwallowedError(err)
 	}
-	_ = UpsertSeatClaim(projectRoot, holder, taskID)
 	return writeCheckin(projectRoot, timer)
+}
+
+func persistFallbackWAL(projectRoot, taskID string, timer *CheckinTimer) {
+	data, err := json.Marshal(timer)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return
+	}
+	walPath := fallbackWALPath(projectRoot, taskID)
+	if err := fileutil.MkdirAll(filepath.Dir(walPath), paths.DirPerm755); err != nil {
+		logging.LogSwallowedError(err)
+		return
+	}
+	if err := fileutil.WriteFile(walPath, data, paths.FilePerm644); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func loadFallbackWALTimer(projectRoot, taskID string) *CheckinTimer {
+	if cachedRaw, ok := walCache.Load(walCacheKey(projectRoot, taskID)); ok {
+		if cached, ok := cachedRaw.(*CheckinTimer); ok {
+			return cached
+		}
+	}
+	walData, walErr := fileutil.ReadFile(fallbackWALPath(projectRoot, taskID))
+	if walErr != nil {
+		return nil
+	}
+	var wTimer CheckinTimer
+	if json.Unmarshal(walData, &wTimer) != nil {
+		return nil
+	}
+	return &wTimer
+}
+
+func resolveTimerForRenew(projectRoot, taskID string) (*CheckinTimer, error) {
+	timer, err := LoadCheckin(projectRoot, taskID)
+	if err == nil {
+		if timer != nil {
+			timer.DegradedMode = false
+		}
+		return timer, nil
+	}
+	// Explicit graceful degradation path: if kernel storage is unresponsive,
+	// read from local WAL/cache and flag degraded mode.
+	cachedTimer := loadFallbackWALTimer(projectRoot, taskID)
+	if cachedTimer == nil {
+		return nil, err
+	}
+	cachedTimer.DegradedMode = true
+	return cachedTimer, nil
 }
 
 // RenewCheckin records a progress signal and reopens the window.
@@ -130,57 +180,26 @@ func ArmCheckin(projectRoot, taskID, holder, kind string, cadence time.Duration)
 // tasks nobody armed (a claim taken before this existed, or work driven without a claim),
 // and failing there would turn a missing timer into a failed lifecycle transition.
 func RenewCheckin(projectRoot, taskID string) error {
-	timer, err := LoadCheckin(projectRoot, taskID)
-	if err != nil {
-		// Explicit graceful degradation path ()
-		// If kernel storage is unresponsive, back off, read from local WAL/cache, and flag degraded mode.
-		var cachedTimer *CheckinTimer
-		if cachedRaw, ok := walCache.Load(walCacheKey(projectRoot, taskID)); ok {
-			cachedTimer = cachedRaw.(*CheckinTimer)
-		} else {
-			if walData, walErr := fileutil.ReadFile(fallbackWALPath(projectRoot, taskID)); walErr == nil {
-				var wTimer CheckinTimer
-				if json.Unmarshal(walData, &wTimer) == nil {
-					cachedTimer = &wTimer
+	return updateCheckinTimer(
+		func() (*CheckinTimer, error) { return resolveTimerForRenew(projectRoot, taskID) },
+		func(timer *CheckinTimer, now time.Time) {
+			if timer.DegradedMode {
+				backoff := timer.Cadence() * 2
+				if backoff > time.Hour {
+					backoff = time.Hour
 				}
+				timer.ExpiresAt = now.Add(backoff).Format(time.RFC3339)
+			} else {
+				timer.ExpiresAt = now.Add(timer.Cadence()).Format(time.RFC3339)
 			}
-		}
-
-		if cachedTimer != nil {
-			timer = cachedTimer
-			timer.DegradedMode = true
-		} else {
-			return err
-		}
-	} else if timer == nil {
-		return nil
-	} else {
-		timer.DegradedMode = false
-	}
-
-	now := time.Now().UTC()
-	if timer.DegradedMode {
-		backoff := timer.Cadence() * 2
-		if backoff > time.Hour {
-			backoff = time.Hour
-		}
-		timer.ExpiresAt = now.Add(backoff).Format(time.RFC3339)
-	} else {
-		timer.ExpiresAt = now.Add(timer.Cadence()).Format(time.RFC3339)
-	}
-
-	timer.LastCheckinAt = now.Format(time.RFC3339)
-	timer.Misses = 0
-
-	// Save to WAL cache (memory and disk)
-	walCache.Store(walCacheKey(projectRoot, taskID), timer)
-	if data, mErr := json.Marshal(timer); mErr == nil {
-		walPath := fallbackWALPath(projectRoot, taskID)
-		_ = fileutil.MkdirAll(filepath.Dir(walPath), paths.DirPerm755)
-		_ = fileutil.WriteFile(walPath, data, paths.FilePerm644)
-	}
-
-	return writeCheckin(projectRoot, timer)
+			timer.LastCheckinAt = now.Format(time.RFC3339)
+			timer.Misses = 0
+			// Save to WAL cache (memory and disk)
+			walCache.Store(walCacheKey(projectRoot, taskID), timer)
+			persistFallbackWAL(projectRoot, taskID, timer)
+		},
+		func(timer *CheckinTimer) error { return writeCheckin(projectRoot, timer) },
+	)
 }
 
 func rearmTimerExpiry(timer *CheckinTimer, maxBackoff time.Duration) {
@@ -259,17 +278,21 @@ func ClearCheckin(projectRoot, taskID string) error {
 		return nil
 	}
 	path := CheckinTimerPath(projectRoot, taskID)
+	claimant := ""
 	if timer, err := LoadCheckin(projectRoot, taskID); err == nil && timer != nil {
-		_ = RemoveSeatClaim(projectRoot, timer.ClaimedBy, taskID)
-	} else {
-		_ = RemoveSeatClaim(projectRoot, "", taskID)
+		claimant = timer.ClaimedBy
+	}
+	if err := RemoveSeatClaim(projectRoot, claimant, taskID); err != nil {
+		logging.LogSwallowedError(err)
 	}
 	if q := globalQueue; q != nil {
 		q.Tombstone(path)
 	}
 
 	walCache.Delete(walCacheKey(projectRoot, taskID))
-	_ = fileutil.Remove(fallbackWALPath(projectRoot, taskID))
+	if err := removeTimerFile(fallbackWALPath(projectRoot, taskID)); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	return removeTimerFile(path)
 }

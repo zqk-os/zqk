@@ -11,6 +11,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/handslapper"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -97,7 +98,9 @@ func UpsertSeatClaim(projectRoot, claimant, taskID string) error {
 	path := SeatClaimIndexPath(projectRoot, claimant)
 	idx := SeatClaimIndex{Schema: SeatClaimSchema, Claimant: claimant}
 	if data, err := fileutil.ReadFile(path); err == nil {
-		_ = json.Unmarshal(data, &idx)
+		if uErr := json.Unmarshal(data, &idx); uErr != nil {
+			logging.LogSwallowedError(uErr)
+		}
 	}
 	idx.Schema = SeatClaimSchema
 	idx.Claimant = claimant
@@ -174,7 +177,9 @@ func removeTaskFromAllSeatIndexes(projectRoot, taskID string) error {
 		if json.Unmarshal(data, &idx) != nil {
 			continue
 		}
-		_ = RemoveSeatClaim(projectRoot, idx.Claimant, taskID)
+		if rErr := RemoveSeatClaim(projectRoot, idx.Claimant, taskID); rErr != nil {
+			logging.LogSwallowedError(rErr)
+		}
 	}
 	return nil
 }
@@ -351,7 +356,9 @@ func interruptAssigned(dec *GateDecision, projectRoot, claimant, taskID, reason 
 	if dec == nil || taskID == "" {
 		return false
 	}
-	_ = UpsertSeatClaim(projectRoot, claimant, taskID)
+	if err := UpsertSeatClaim(projectRoot, claimant, taskID); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	dec.Allowed = false
 	dec.Reason = reason
 	dec.AutoAssignedID = taskID

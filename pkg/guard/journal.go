@@ -12,6 +12,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -52,7 +53,7 @@ func readJournalHeadLocked(journalPath string) (string, error) {
 		}
 		return emptyValue, errfmt.Newf("guard journal: open %s", journalPath).Wrap(err)
 	}
-	defer func() { _ = f.Close() }()
+	defer closeJournalFile(f)
 
 	scanner := newJournalScanner(f)
 	lastHash := storage.StreamChainGenesisHash
@@ -122,7 +123,7 @@ func AppendJournalEntry(projectRoot, eventType, signer string, payload map[strin
 		if err != nil {
 			return emptyValue, errfmt.Newf("guard journal: open for append %s", journalPath).Wrap(err)
 		}
-		defer func() { _ = f.Close() }()
+		defer closeJournalFile(f)
 		if _, err := f.Write(raw); err != nil {
 			return emptyValue, errfmt.Newf("guard journal: append %s", journalPath).Wrap(err)
 		}
@@ -142,7 +143,7 @@ func ReadJournalEntries(projectRoot string) ([]map[string]any, error) {
 			}
 			return nil, errfmt.Newf("guard journal: open %s", journalPath).Wrap(err)
 		}
-		defer func() { _ = f.Close() }()
+		defer closeJournalFile(f)
 
 		scanner := newJournalScanner(f)
 		var entries []map[string]any
@@ -162,6 +163,12 @@ func ReadJournalEntries(projectRoot string) ([]map[string]any, error) {
 		}
 		return entries, nil
 	})
+}
+
+func closeJournalFile(f io.Closer) {
+	if err := f.Close(); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func newJournalScanner(f io.Reader) *bufio.Scanner {

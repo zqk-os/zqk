@@ -5,7 +5,6 @@ import (
 	"crypto/subtle"
 	"crypto/x509"
 	"encoding/hex"
-	"encoding/pem"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -42,7 +41,7 @@ func LoadEd25519PrivateKeyFile(keyPath string) (ed25519.PrivateKey, error) {
 }
 
 func parseEd25519PrivateKeyBytes(data []byte, source string) (ed25519.PrivateKey, error) {
-	if block, _ := pem.Decode(data); block != nil {
+	if block := decodeFirstPEMBlock(data); block != nil {
 		parsed, parseErr := x509.ParsePKCS8PrivateKey(block.Bytes)
 		if parseErr != nil {
 			return nil, errfmt.Newf("parse PKCS8 ed25519 private key %s", source).Wrap(parseErr)
