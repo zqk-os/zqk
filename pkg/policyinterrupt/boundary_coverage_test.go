@@ -15,6 +15,12 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+func newTestWALFixture(t *testing.T) (root, past, future string) {
+	t.Helper()
+	now := time.Now().UTC()
+	return t.TempDir(), now.Add(-time.Hour).Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339)
+}
+
 func TestPolicyInterruptWAL_ErrorAndCompactionBoundaries(t *testing.T) {
 	// Empty project root fails closed across all WAL entrypoints.
 	require.Error(t, AppendInterrupt("", InterruptRecord{DedupeKey: "k1"}))
@@ -41,9 +47,7 @@ func TestPolicyInterruptWAL_ErrorAndCompactionBoundaries(t *testing.T) {
 	require.NoError(t, CompactAckWAL(emptyRoot))
 
 	// CompactAckWAL drops expired acks, keeps latest per (profile, dedupe_key), and advances checkpoint.
-	root := t.TempDir()
-	past := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
-	future := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
+	root, past, future := newTestWALFixture(t)
 
 	require.NoError(t, AppendAck(root, AckRecord{DedupeKey: "live-key", AckedBy: "agent-1", ExpiresAtRFC3339: future}))
 	require.NoError(t, AppendAck(root, AckRecord{DedupeKey: "live-key", AckedBy: "agent-2", ExpiresAtRFC3339: future}))
@@ -67,9 +71,7 @@ func TestPolicyInterruptWAL_ErrorAndCompactionBoundaries(t *testing.T) {
 func TestPolicyInterruptCriticalUnacked_LimitAndEligibilityBoundaries(t *testing.T) {
 	t.Parallel()
 
-	root := t.TempDir()
-	past := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
-	future := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
+	root, past, future := newTestWALFixture(t)
 
 	// Append mixed records: non-critical, ack not required, expired, acked, and three eligible criticals.
 	require.NoError(t, AppendInterrupt(root, InterruptRecord{Severity: SeverityHigh, AckRequired: true, DedupeKey: "warn-1"}))
@@ -97,10 +99,12 @@ func TestPolicyInterruptCriticalUnacked_LimitAndEligibilityBoundaries(t *testing
 	require.NotNil(t, latest)
 	assert.Equal(t, "crit-3", latest.DedupeKey)
 
-	// Direct eligibility boundary check for empty dedupe key and default profile fill.
+	// Direct eligibility boundary check for empty dedupe key, malformed expiry, and default profile fill.
 	emptyKeyRec := &InterruptRecord{Severity: SeverityCritical, AckRequired: true}
 	assert.False(t, isCriticalUnackedEligible(emptyKeyRec, acks, time.Now().UTC()))
 	assert.Equal(t, defaultPolicyProfile, emptyKeyRec.Profile)
+	malformedExpiryRec := &InterruptRecord{Severity: SeverityCritical, AckRequired: true, DedupeKey: "bad-exp", ExpiresAtRFC3339: "not-a-timestamp"}
+	assert.True(t, isCriticalUnackedEligible(malformedExpiryRec, acks, time.Now().UTC()))
 
 	// Oversized records fail closed in AppendInterrupt and AppendAck.
 	huge := strings.Repeat("x", maxWALLineSize+128)
@@ -119,6 +123,8 @@ func TestPolicyInterruptCriticalUnacked_LimitAndEligibilityBoundaries(t *testing
 	ckWalDir := filepath.Join(ckBlockRoot, paths.ProjectDataDir, paths.WalDir)
 	require.NoError(t, fileutil.MkdirAll(filepath.Join(ckWalDir, policyInterruptAckWALFileName+policyInterruptWALCheckpointExt), paths.DirPerm755))
 	require.Error(t, CompactAckWAL(ckBlockRoot))
+	_, err = LoadAcksIncremental(ckBlockRoot)
+	require.Error(t, err)
 }
 
 func TestPolicyInterruptWAL_ReplayAndRenameFailureSeams(t *testing.T) {
@@ -150,7 +156,7 @@ func TestPolicyInterruptWAL_ReplayAndRenameFailureSeams(t *testing.T) {
 	_, statErr := os.Stat(tmpPath)
 	assert.True(t, os.IsNotExist(statErr))
 
-	// LoadAcksIncremental propagates replay errors cleanly.
+	// LoadAcksIncremental and CompactAckWAL both propagate replay errors fail-closed.
 	origReplay := replayAckFn
 	t.Cleanup(func() {
 		replayAckFn = origReplay
@@ -161,6 +167,8 @@ func TestPolicyInterruptWAL_ReplayAndRenameFailureSeams(t *testing.T) {
 	}
 	_, err = LoadAcksIncremental(renameRoot)
 	require.ErrorIs(t, err, replayErr)
+	require.ErrorIs(t, CompactAckWAL(renameRoot), replayErr)
+	replayAckFn = origReplay
 
 	// CompactAckWAL propagates record marshal errors cleanly and removes temp file.
 	origMarshal := marshalAckFn
