@@ -265,10 +265,13 @@ func TestCycle147_Adjacency_PlaneResolver_ResolutionAndErrors(t *testing.T) {
 	assert.Equal(t, dna.PlanePromoted, plane)
 }
 
-func TestCycle147_PlaneBoundaryEnforcer_ResolutionFailures(t *testing.T) {
-	ctx := context.Background()
+func newCycle147PlaneEnforcer() (context.Context, *kernel.PlaneMapResolver, *kernel.PlaneBoundaryEnforcer) {
 	resolver := kernel.NewPlaneMapResolver()
-	enforcer := kernel.NewPlaneBoundaryEnforcer(resolver)
+	return context.Background(), resolver, kernel.NewPlaneBoundaryEnforcer(resolver)
+}
+
+func TestCycle147_PlaneBoundaryEnforcer_ResolutionFailures(t *testing.T) {
+	ctx, resolver, enforcer := newCycle147PlaneEnforcer()
 
 	uSrc := makeCycle147URN(t, "cell", "node", "src-1")
 	uTgt := makeCycle147URN(t, "cell", "node", "tgt-1")
@@ -292,9 +295,7 @@ func TestCycle147_PlaneBoundaryEnforcer_ResolutionFailures(t *testing.T) {
 }
 
 func TestCycle147_PlaneBoundaryEnforcer_ApoptoticAndCausalRules(t *testing.T) {
-	ctx := context.Background()
-	resolver := kernel.NewPlaneMapResolver()
-	enforcer := kernel.NewPlaneBoundaryEnforcer(resolver)
+	ctx, resolver, enforcer := newCycle147PlaneEnforcer()
 
 	uDraft := makeCycle147URN(t, "cell", "node", "draft")
 	uStaged := makeCycle147URN(t, "cell", "node", "staged")

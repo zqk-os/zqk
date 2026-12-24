@@ -2,21 +2,33 @@ package kernel_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/dna"
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/kernel"
 )
+
+func mustNewURN(t *testing.T, cell, kind, id string) dna.URN {
+	t.Helper()
+	u, err := dna.NewURN(cell, kind, id)
+	if err != nil {
+		t.Fatalf("dna.NewURN(%q, %q, %q) failed: %v", cell, kind, id, err)
+	}
+	return u
+}
 
 func TestAdjacencyEngine_BasicGraphOperations(t *testing.T) {
 	ctx := context.Background()
 	engine := kernel.NewMemoryAdjacencyEngine(nil)
 
-	uA, _ := dna.NewURN("kernel", "node", "A")
-	uB, _ := dna.NewURN("kernel", "node", "B")
-	uC, _ := dna.NewURN("kernel", "node", "C")
+	uA := mustNewURN(t, "kernel", "node", "A")
+	uB := mustNewURN(t, "kernel", "node", "B")
+	uC := mustNewURN(t, "kernel", "node", "C")
 
 	// Add A -> B
 	edgeAB := kernel.Edge{
@@ -71,7 +83,10 @@ func TestAdjacencyEngine_BasicGraphOperations(t *testing.T) {
 	if err := engine.RemoveEdge(ctx, uA, uB, "causal"); err != nil {
 		t.Fatalf("RemoveEdge failed: %v", err)
 	}
-	outAAfter, _ := engine.GetOutbound(ctx, uA)
+	outAAfter, err := engine.GetOutbound(ctx, uA)
+	if err != nil {
+		t.Fatalf("GetOutbound A after remove failed: %v", err)
+	}
 	if len(outAAfter) != 0 {
 		t.Errorf("expected 0 outbound edges after remove, got %d", len(outAAfter))
 	}
@@ -81,14 +96,21 @@ func TestAdjacencyEngine_CycleDetection(t *testing.T) {
 	ctx := context.Background()
 	engine := kernel.NewMemoryAdjacencyEngine(nil)
 
-	u1, _ := dna.NewURN("cell", "task", "1")
-	u2, _ := dna.NewURN("cell", "task", "2")
-	u3, _ := dna.NewURN("cell", "task", "3")
+	u1 := mustNewURN(t, "cell", "task", "1")
+	u2 := mustNewURN(t, "cell", "task", "2")
+	u3 := mustNewURN(t, "cell", "task", "3")
 
 	// Build 1 -> 2 -> 3 -> 1
-	_ = engine.AddEdge(ctx, kernel.Edge{Source: u1, Target: u2, Kind: "depends_on"})
-	_ = engine.AddEdge(ctx, kernel.Edge{Source: u2, Target: u3, Kind: "depends_on"})
-	_ = engine.AddEdge(ctx, kernel.Edge{Source: u3, Target: u1, Kind: "depends_on"})
+	cycleEdges := []kernel.Edge{
+		{Source: u1, Target: u2, Kind: "depends_on"},
+		{Source: u2, Target: u3, Kind: "depends_on"},
+		{Source: u3, Target: u1, Kind: "depends_on"},
+	}
+	for _, edge := range cycleEdges {
+		if err := engine.AddEdge(ctx, edge); err != nil {
+			t.Fatalf("AddEdge(%s -> %s) failed: %v", edge.Source, edge.Target, err)
+		}
+	}
 
 	hasCycle, err := engine.HasCycle(ctx)
 	if err != nil {
@@ -107,16 +129,64 @@ func TestAdjacencyEngine_CycleDetection(t *testing.T) {
 	}
 }
 
+func TestAdjacencyEngine_DetectCyclesFailClosed(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("malformed root URN fails closed", func(t *testing.T) {
+		engine := kernel.NewMemoryAdjacencyEngine(nil)
+		badSrc := dna.URN{Cell: "bad cell!"}
+		goodTgt := mustNewURN(t, "cell", "task", "good-target")
+		if err := engine.AddEdge(ctx, kernel.Edge{Source: badSrc, Target: goodTgt, Kind: "depends_on"}); err != nil {
+			t.Fatalf("AddEdge failed: %v", err)
+		}
+		if _, err := engine.DetectCycles(ctx); err == nil || !strings.Contains(err.Error(), "failed to parse URN") {
+			t.Fatalf("expected parse URN error from DetectCycles, got %v", err)
+		}
+		if _, err := engine.HasCycle(ctx); err == nil || !strings.Contains(err.Error(), "failed to parse URN") {
+			t.Fatalf("expected parse URN error from HasCycle, got %v", err)
+		}
+	})
+
+	t.Run("malformed nested target URN fails closed", func(t *testing.T) {
+		engine := kernel.NewMemoryAdjacencyEngine(nil)
+		goodSrc := mustNewURN(t, "cell", "task", "good-source")
+		badTgt := dna.URN{Cell: "bad target!"}
+		if err := engine.AddEdge(ctx, kernel.Edge{Source: goodSrc, Target: badTgt, Kind: "depends_on"}); err != nil {
+			t.Fatalf("AddEdge failed: %v", err)
+		}
+		if _, err := engine.DetectCycles(ctx); err == nil || !strings.Contains(err.Error(), "failed to parse URN") {
+			t.Fatalf("expected parse URN error on nested target, got %v", err)
+		}
+	})
+
+	t.Run("canceled context fails closed", func(t *testing.T) {
+		engine := kernel.NewMemoryAdjacencyEngine(nil)
+		u1 := mustNewURN(t, "cell", "task", "ctx-1")
+		u2 := mustNewURN(t, "cell", "task", "ctx-2")
+		if err := engine.AddEdge(ctx, kernel.Edge{Source: u1, Target: u2, Kind: "depends_on"}); err != nil {
+			t.Fatalf("AddEdge failed: %v", err)
+		}
+		canceledCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		if _, err := engine.DetectCycles(canceledCtx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled from DetectCycles, got %v", err)
+		}
+		if _, err := engine.HasCycle(canceledCtx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled from HasCycle, got %v", err)
+		}
+	})
+}
+
 func TestPlaneBoundaryEnforcer(t *testing.T) {
 	ctx := context.Background()
 	resolver := kernel.NewPlaneMapResolver()
 	enforcer := kernel.NewPlaneBoundaryEnforcer(resolver)
 	engine := kernel.NewMemoryAdjacencyEngine(enforcer)
 
-	uDraft, _ := dna.NewURN("cell", "item", "draft-1")
-	uStaged, _ := dna.NewURN("cell", "item", "staged-1")
-	uPromoted, _ := dna.NewURN("cell", "item", "promoted-1")
-	uApoptotic, _ := dna.NewURN("cell", "item", "apoptotic-1")
+	uDraft := mustNewURN(t, "cell", "item", "draft-1")
+	uStaged := mustNewURN(t, "cell", "item", "staged-1")
+	uPromoted := mustNewURN(t, "cell", "item", "promoted-1")
+	uApoptotic := mustNewURN(t, "cell", "item", "apoptotic-1")
 
 	resolver.SetPlane(uDraft, dna.PlaneDraft)
 	resolver.SetPlane(uStaged, dna.PlaneStaged)
@@ -179,30 +249,55 @@ func TestPlaneIsolation(t *testing.T) {
 }
 
 func TestAdjacencyEngine_Concurrency(t *testing.T) {
-	ctx := context.Background()
+	workerCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	engine := kernel.NewMemoryAdjacencyEngine(nil)
 
 	const workerCount = 10
 	const edgesPerWorker = 50
 
 	var wg sync.WaitGroup
-	wg.Add(workerCount)
+	errCh := make(chan error, workerCount)
 
 	for w := 0; w < workerCount; w++ {
-		go func(workerID int) {
-			defer wg.Done()
-			for i := 0; i < edgesPerWorker; i++ {
-				uSrc, _ := dna.NewURN("cell", "worker", fmt.Sprintf("node-%d-%d", workerID, i))
-				uTgt, _ := dna.NewURN("cell", "worker", fmt.Sprintf("node-%d-%d", workerID, i+1))
-				_ = engine.AddEdge(ctx, kernel.Edge{
-					Source: uSrc,
-					Target: uTgt,
-					Kind:   "concurrency_test",
-				})
-				_, _ = engine.GetOutbound(ctx, uSrc)
-			}
-		}(w)
+		workerID := w
+		goroutinelabels.NewGoroutine("adjacency_concurrency_worker", "concurrent adjacency graph stress").
+			WithWaitGroup(&wg).
+			WithErrorHandler(func(err error) {
+				errCh <- err
+				cancel()
+			}).
+			StartWithContext(workerCtx, func(ctx context.Context) error {
+				for i := 0; i < edgesPerWorker; i++ {
+					if err := ctx.Err(); err != nil {
+						return err
+					}
+					uSrc, err := dna.NewURN("cell", "worker", fmt.Sprintf("node-%d-%d", workerID, i))
+					if err != nil {
+						return err
+					}
+					uTgt, err := dna.NewURN("cell", "worker", fmt.Sprintf("node-%d-%d", workerID, i+1))
+					if err != nil {
+						return err
+					}
+					if err := engine.AddEdge(ctx, kernel.Edge{
+						Source: uSrc,
+						Target: uTgt,
+						Kind:   "concurrency_test",
+					}); err != nil {
+						return err
+					}
+					if _, err := engine.GetOutbound(ctx, uSrc); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
 	}
 
 	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent adjacency worker failed: %v", err)
+	}
 }
