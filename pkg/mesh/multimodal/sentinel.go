@@ -50,16 +50,25 @@ func checkInterceptionResult(isValid bool, err error) error {
 	return nil
 }
 
+func runSentinelCheck(
+	ctx context.Context,
+	analyze func(context.Context, string, []byte) (bool, string, error),
+	script string,
+	mediaData []byte,
+) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	isValid, _, err := analyze(ctx, script, mediaData)
+	return checkInterceptionResult(isValid, err)
+}
+
 // InterceptVideoGeneration is the core hook invoked during video render cycles.
 func (s *VideoSentinel) InterceptVideoGeneration(ctx context.Context, jobID string, script string, frameData []byte) error {
 	if s == nil || s.client == nil {
 		return context.Canceled
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	isValid, _, err := s.client.AnalyzeVideo(ctx, script, frameData)
-	return checkInterceptionResult(isValid, err)
+	return runSentinelCheck(ctx, s.client.AnalyzeVideo, script, frameData)
 }
 
 // AudioSentinel handles audio-specific interception.
@@ -72,11 +81,7 @@ func (s *AudioSentinel) InterceptAudioGeneration(ctx context.Context, jobID stri
 	if s == nil || s.client == nil {
 		return context.Canceled
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	isValid, _, err := s.client.AnalyzeAudio(ctx, script, audioData)
-	return checkInterceptionResult(isValid, err)
+	return runSentinelCheck(ctx, s.client.AnalyzeAudio, script, audioData)
 }
 
 // SentinelManager consolidates the functionality of all sentinels.

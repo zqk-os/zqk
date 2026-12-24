@@ -85,20 +85,33 @@ func BuildDuplicatesResult(ctx *DuplicatesContext, totalDeleted, totalSkipped in
 	return res
 }
 
+// CASIndexProvider exposes the CAS index used for duplicate keeper selection and index reconciliation.
+type CASIndexProvider interface {
+	GetIndex() *storage.IDIndex
+}
+
+// casStoreFactory is the injectable CAS storage provider used when no cached CAS instance is available.
+var casStoreFactory = storage.NewContentAddressableStorage
+
+func openCASForKind(kindDir, kind string) *storage.ContentAddressableStorage {
+	return casStoreFactory(kindDir, kind)
+}
+
+func resolveCASForKind(ctx context.Context, projectRoot, kindDir, kind string) *storage.ContentAddressableStorage {
+	if projectRoot != "" {
+		if c, ok := GetCachedCASForKind(ctx, projectRoot, kind); ok {
+			return c
+		}
+	}
+	return openCASForKind(kindDir, kind)
+}
+
 // PrimaryFromCASIndex builds objectID -> primary hash file path from the CAS index.
 func PrimaryFromCASIndex(ctx context.Context, dirPath, kind, projectRoot string) (map[string]string, error) {
 	if strings.TrimSpace(dirPath) == "" || strings.TrimSpace(kind) == "" {
 		return nil, nil
 	}
-	var cas *storage.ContentAddressableStorage
-	if projectRoot != "" {
-		if c, ok := GetCachedCASForKind(ctx, projectRoot, kind); ok {
-			cas = c
-		}
-	}
-	if cas == nil {
-		cas = storage.NewContentAddressableStorage(dirPath, kind)
-	}
+	cas := resolveCASForKind(ctx, projectRoot, dirPath, kind)
 	ids, err := cas.ListIDs()
 	if err != nil {
 		return nil, err

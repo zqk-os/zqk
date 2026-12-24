@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -121,7 +122,11 @@ func SummarizeDecisions(projectRoot string) (RouterStats, error) {
 		}
 		return stats, err
 	}
-	defer func() { _ = f.Close() }()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, decisionScannerInitBuf), decisionScannerMaxBufSize)
@@ -169,27 +174,7 @@ func SummarizeDecisions(projectRoot string) (RouterStats, error) {
 	}
 
 	if len(fallenThroughCounts) > 0 {
-		cat := DefaultCatalogue()
-		fallen := make([]FallenThroughCommandStat, 0, len(fallenThroughCounts))
-		for word, count := range fallenThroughCounts {
-			item := FallenThroughCommandStat{
-				CommandWord:      word,
-				Count:            count,
-				SuggestedCommand: NoZQKEquivalent,
-			}
-			if rule, ok := cat.MatchCommandWord(word); ok {
-				item.SuggestedCommand = rule.ZQKCommand
-				item.RuleID = rule.ID
-			}
-			fallen = append(fallen, item)
-		}
-		sort.Slice(fallen, func(i, j int) bool {
-			if fallen[i].Count != fallen[j].Count {
-				return fallen[i].Count > fallen[j].Count
-			}
-			return fallen[i].CommandWord < fallen[j].CommandWord
-		})
-		stats.FallenThroughCommands = fallen
+		stats.FallenThroughCommands = buildFallenThroughStats(fallenThroughCounts)
 	}
 
 	if seqs := DetectSequenceSuggestions(entries); len(seqs) > 0 {
@@ -197,4 +182,28 @@ func SummarizeDecisions(projectRoot string) (RouterStats, error) {
 	}
 
 	return stats, nil
+}
+
+func buildFallenThroughStats(fallenThroughCounts map[string]uint64) []FallenThroughCommandStat {
+	cat := DefaultCatalogue()
+	fallen := make([]FallenThroughCommandStat, 0, len(fallenThroughCounts))
+	for word, count := range fallenThroughCounts {
+		item := FallenThroughCommandStat{
+			CommandWord:      word,
+			Count:            count,
+			SuggestedCommand: NoZQKEquivalent,
+		}
+		if rule, ok := cat.MatchCommandWord(word); ok {
+			item.SuggestedCommand = rule.ZQKCommand
+			item.RuleID = rule.ID
+		}
+		fallen = append(fallen, item)
+	}
+	sort.Slice(fallen, func(i, j int) bool {
+		if fallen[i].Count != fallen[j].Count {
+			return fallen[i].Count > fallen[j].Count
+		}
+		return fallen[i].CommandWord < fallen[j].CommandWord
+	})
+	return fallen
 }

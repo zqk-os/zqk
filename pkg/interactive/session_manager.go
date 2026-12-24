@@ -44,20 +44,40 @@ func NewInteractiveSessionManager(timeout time.Duration) *InteractiveSessionMana
 	}
 }
 
+func runLocked(mu sync.Locker, op string, fn func()) {
+	if err := concurrency.RunInLockWithLogger(
+		mu, op, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func runRLocked(mu *sync.RWMutex, op string, fn func()) {
+	if err := concurrency.RunInRLockWithLogger(
+		mu, op, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 // GenerateSessionID generates a unique session ID
 func (ism *InteractiveSessionManager) GenerateSessionID() string {
 	if ism == nil {
 		return fmt.Sprintf("interactive-%d-0", time.Now().UnixNano())
 	}
 	var counter int64
-	_ = concurrency.RunInLockWithLogger(
-		&ism.counterMu, LockNameSessionManagerGenerateId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			ism.sessionCounter++
-			counter = ism.sessionCounter
-			return nil
-		},
-	)
+	runLocked(&ism.counterMu, LockNameSessionManagerGenerateId, func() {
+		ism.sessionCounter++
+		counter = ism.sessionCounter
+	})
 	return fmt.Sprintf("interactive-%d-%d", time.Now().UnixNano(), counter)
 }
 
@@ -73,25 +93,21 @@ func (ism *InteractiveSessionManager) CreateSessionWithBuilder(kind string, loop
 	}
 	sessionID := ism.GenerateSessionID()
 
-	_ = concurrency.RunInLockWithLogger(
-		&ism.mu, LockNameSessionManagerCreate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if ism.sessions == nil {
-				ism.sessions = make(map[string]*InteractiveSessionState)
-			}
-			now := time.Now()
-			ism.sessions[sessionID] = &InteractiveSessionState{
-				SessionID:     sessionID,
-				Kind:          kind,
-				LoopState:     loopState,
-				Builder:       builder,
-				SchemaVersion: schemaVersion,
-				CreatedAt:     now,
-				LastUpdatedAt: now,
-			}
-			return nil
-		},
-	)
+	runLocked(&ism.mu, LockNameSessionManagerCreate, func() {
+		if ism.sessions == nil {
+			ism.sessions = make(map[string]*InteractiveSessionState)
+		}
+		now := time.Now()
+		ism.sessions[sessionID] = &InteractiveSessionState{
+			SessionID:     sessionID,
+			Kind:          kind,
+			LoopState:     loopState,
+			Builder:       builder,
+			SchemaVersion: schemaVersion,
+			CreatedAt:     now,
+			LastUpdatedAt: now,
+		}
+	})
 	return sessionID
 }
 
@@ -101,21 +117,17 @@ func (ism *InteractiveSessionManager) GetSession(sessionID string) (*Interactive
 		return nil, false
 	}
 	var snapshot *InteractiveSessionState
-	_ = concurrency.RunInRLockWithLogger(
-		&ism.mu, LockNameSessionManagerGet, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			session, exists := ism.sessions[sessionID]
-			if !exists || session == nil {
-				return nil
-			}
-			if time.Since(session.LastUpdatedAt) > ism.timeout {
-				return nil
-			}
-			cp := *session
-			snapshot = &cp
-			return nil
-		},
-	)
+	runRLocked(&ism.mu, LockNameSessionManagerGet, func() {
+		session, exists := ism.sessions[sessionID]
+		if !exists || session == nil {
+			return
+		}
+		if time.Since(session.LastUpdatedAt) > ism.timeout {
+			return
+		}
+		cp := *session
+		snapshot = &cp
+	})
 
 	if snapshot == nil {
 		return nil, false
@@ -164,13 +176,9 @@ func (ism *InteractiveSessionManager) DeleteSession(sessionID string) {
 	if ism == nil {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&ism.mu, LockNameSessionManagerDelete, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			delete(ism.sessions, sessionID)
-			return nil
-		},
-	)
+	runLocked(&ism.mu, LockNameSessionManagerDelete, func() {
+		delete(ism.sessions, sessionID)
+	})
 }
 
 // CleanupExpiredSessions removes expired sessions
@@ -180,22 +188,18 @@ func (ism *InteractiveSessionManager) CleanupExpiredSessions() int {
 	}
 	var count int
 	var timeout time.Duration
-	_ = concurrency.RunInLockWithLogger(
-		&ism.mu, LockNameSessionManagerCleanup, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			now := time.Now()
-			timeout = ism.timeout
-			count = 0
+	runLocked(&ism.mu, LockNameSessionManagerCleanup, func() {
+		now := time.Now()
+		timeout = ism.timeout
+		count = 0
 
-			for sessionID, session := range ism.sessions {
-				if session == nil || now.Sub(session.LastUpdatedAt) > timeout {
-					delete(ism.sessions, sessionID)
-					count++
-				}
+		for sessionID, session := range ism.sessions {
+			if session == nil || now.Sub(session.LastUpdatedAt) > timeout {
+				delete(ism.sessions, sessionID)
+				count++
 			}
-			return nil
-		},
-	)
+		}
+	})
 
 	return count
 }

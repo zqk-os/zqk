@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
-
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -107,7 +107,9 @@ func (p *WorktreePool) Release(ctx context.Context, handleID string) error {
 	}
 
 	delete(p.allocations, handleID)
-	_ = fileutil.RemoveAll(handle.Path)
+	if err := fileutil.RemoveAll(handle.Path); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return nil
 }
 
@@ -130,7 +132,9 @@ func (p *WorktreePool) Close() error {
 
 		p.closed = true
 		for id, handle := range p.allocations {
-			_ = fileutil.RemoveAll(handle.Path)
+			if err := fileutil.RemoveAll(handle.Path); err != nil {
+				logging.LogSwallowedError(err)
+			}
 			delete(p.allocations, id)
 		}
 		return nil

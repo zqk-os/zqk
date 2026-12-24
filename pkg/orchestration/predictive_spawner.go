@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/graph/provider"
+	"github.com/zqk-os/zqk/pkg/objects"
 )
 
 // PredictiveSpawner is a heuristic engine that consumes ambient events
@@ -33,7 +34,8 @@ type AmbientEvent struct {
 func (p *PredictiveSpawner) IngestEvent(ctx context.Context, event AmbientEvent) error {
 	// Heuristic 1: If a user creates a new Go file, generate a test stub and run code quality vet.
 	if event.Type == "FILE_CREATED" {
-		if fileStr, ok := event.Payload["filepath"].(string); ok && strings.HasSuffix(fileStr, ".go") && !strings.HasSuffix(fileStr, "_test.go") {
+		fileStr := objects.GetString(event.Payload, "filepath")
+		if strings.HasSuffix(fileStr, ".go") && !strings.HasSuffix(fileStr, "_test.go") {
 			return p.handleNewGoFile(ctx, fileStr)
 		}
 	}
