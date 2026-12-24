@@ -1,10 +1,13 @@
 package policy
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -29,13 +32,50 @@ func runWithResolvedRoot(opts RunOptions, fn func(root string) (*Result, error))
 	return fn(root)
 }
 
+// resolveScopedFile computes the relative, slash-normalized, and full path for a file under root.
+func resolveScopedFile(root, file string) (rel, normalized, fullPath string) {
+	rel, err := filepath.Rel(root, file)
+	if err != nil {
+		rel = file
+	}
+	normalized = filepath.ToSlash(rel)
+	fullPath = file
+	if !filepath.IsAbs(fullPath) {
+		fullPath = filepath.Join(root, file)
+	}
+	return rel, normalized, fullPath
+}
+
+// scanFileLines streams a file line-by-line (1-indexed), logging any close or scan errors.
+func scanFileLines(fullPath string, onLine func(lineNum int, line string)) {
+	f, openErr := fileutil.Open(fullPath)
+	if openErr != nil {
+		return
+	}
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
+
+	scanner := bufio.NewScanner(f)
+	lineNum := 0
+	for scanner.Scan() {
+		lineNum++
+		onLine(lineNum, scanner.Text())
+	}
+	if scanErr := scanner.Err(); scanErr != nil {
+		logging.LogSwallowedError(scanErr)
+	}
+}
+
 // Result represents the outcome of a policy gate execution.
 type Result struct {
-	GateName   string   `json:"gate_name"`
-	Passed     bool     `json:"passed"`
-	Message    string   `json:"message"`
-	Violations []string `json:"violations,omitempty"`
-	Warnings   []string `json:"warnings,omitempty"`
+	GateName   string   `json:"gate_name" yaml:"gate_name"`
+	Passed     bool     `json:"passed" yaml:"passed"`
+	Message    string   `json:"message" yaml:"message"`
+	Violations []string `json:"violations,omitempty" yaml:"violations,omitempty"`
+	Warnings   []string `json:"warnings,omitempty" yaml:"warnings,omitempty"`
 }
 
 // RunOptions configures policy gate execution.
