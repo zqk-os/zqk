@@ -114,13 +114,17 @@ func (ClaudeCodeAdapter) wakeViaAgentFeed(projectRoot string, b Binding, msg str
 		return WakeResult{}, errfmt.Newf("primaryorch: claude_code agent_feed mkdir").Wrap(err)
 	}
 
+	eventID, err := newClaudeWakeEventID()
+	if err != nil {
+		return WakeResult{}, err
+	}
 	event := map[string]any{
 		claudeFeedFieldTime:       time.Now().UTC().Format(time.RFC3339),
 		claudeFeedFieldSender:     wakeEventSender,
 		objects.FieldKeyAgentID:   claudeFeedKernelAgentID,
 		objects.FieldKeySessionID: strings.TrimSpace(b.SessionID),
 		claudeFeedFieldMessage:    msg,
-		claudeFeedFieldEventID:    newClaudeWakeEventID(),
+		claudeFeedFieldEventID:    eventID,
 		objects.FieldKeyEventType: claudeFeedEventTypeWake,
 	}
 	if to := strings.TrimSpace(b.AgentID); to != "" {
@@ -155,10 +159,12 @@ func (ClaudeCodeAdapter) wakeViaAgentFeed(projectRoot string, b Binding, msg str
 	}, nil
 }
 
-func newClaudeWakeEventID() string {
+func newClaudeWakeEventID() (string, error) {
 	var b [4]byte
-	_, _ = rand.Read(b[:])
-	return fmt.Sprintf("AFE-%d-%s", time.Now().UTC().UnixNano(), hex.EncodeToString(b[:]))
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", errfmt.Newf("primaryorch: claude_code event id entropy").Wrap(err)
+	}
+	return fmt.Sprintf("AFE-%d-%s", time.Now().UTC().UnixNano(), hex.EncodeToString(b[:])), nil
 }
 
 func (a ClaudeCodeAdapter) wakeHeadless(ctx context.Context, projectRoot string, b Binding, msg string) (WakeResult, error) {

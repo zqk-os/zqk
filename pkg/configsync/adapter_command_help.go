@@ -90,7 +90,9 @@ func (v *CommandHelpValidator) Validate(ctx context.Context, _ string) ([]Findin
 			}
 
 			for _, alias := range sub.Aliases {
-				if seenNames[alias] {
+				owner, aliasExists := seenAliases[alias]
+				switch {
+				case seenNames[alias]:
 					findings = append(findings, Finding{
 						Validator: v.Name(),
 						Kind:      FindingShadowed,
@@ -98,7 +100,7 @@ func (v *CommandHelpValidator) Validate(ctx context.Context, _ string) ([]Findin
 						Message:   fmt.Sprintf("alias %q on %q collides with subcommand %q under %q", alias, cmdPath, alias, parent.CommandPath()),
 						Severity:  SeverityWarn,
 					})
-				} else if owner, exists := seenAliases[alias]; exists {
+				case aliasExists:
 					findings = append(findings, Finding{
 						Validator: v.Name(),
 						Kind:      FindingShadowed,
@@ -106,7 +108,7 @@ func (v *CommandHelpValidator) Validate(ctx context.Context, _ string) ([]Findin
 						Message:   fmt.Sprintf("alias %q on %q collides with alias on %q under %q", alias, cmdPath, owner, parent.CommandPath()),
 						Severity:  SeverityWarn,
 					})
-				} else {
+				default:
 					seenAliases[alias] = name
 				}
 			}

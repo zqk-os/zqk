@@ -72,7 +72,9 @@ func TestPrimaryOrchBindingAndHelpersEdgePaths(t *testing.T) {
 	if !strings.Contains(msg, "task=TSK-1") || !strings.Contains(msg, "persona=tpm") {
 		t.Fatalf("defaultWakeMessage = %q", msg)
 	}
+}
 
+func TestPrimaryOrchAntigravityAndAdapterEdgePaths(t *testing.T) {
 	// loadPeerSeatsConfig edge cases: empty root, missing file, invalid JSON.
 	if got := loadPeerSeatsConfig(""); got != nil {
 		t.Fatalf("loadPeerSeatsConfig('') = %v, want nil", got)
@@ -128,6 +130,10 @@ func TestPrimaryOrchBindingAndHelpersEdgePaths(t *testing.T) {
 	}
 
 	// AgentChatAdapter.Wake error paths: mkdir failure when .zqk is a file, and open failure when events.jsonl is a directory.
+	fileRoot := t.TempDir()
+	if err := fileutil.WriteFile(filepath.Join(fileRoot, paths.ProjectDataDir), []byte("x"), paths.FilePerm600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
 	if _, err := (AgentChatAdapter{}).Wake(context.Background(), fileRoot, Binding{AgentID: "peer-1"}, WakeRequest{Message: "hi"}); err == nil {
 		t.Fatalf("expected AgentChatAdapter.Wake mkdir error when .zqk is a file")
 	}
