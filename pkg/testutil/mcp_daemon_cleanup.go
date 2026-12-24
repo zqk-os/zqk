@@ -1,6 +1,7 @@
 package testutil
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -73,7 +74,9 @@ func StopMCPDaemonsUnderRoot(t testing.TB, projectRoot string) []int {
 				stopped = append(stopped, pid)
 			}
 		}
-		_ = fileutil.Remove(pidFile)
+		if rmErr := fileutil.Remove(pidFile); rmErr != nil && !os.IsNotExist(rmErr) {
+			t.Logf("cleanup: failed to remove PID file %s: %v", pidFile, rmErr)
+		}
 	}
 
 	return stopped
@@ -99,12 +102,16 @@ func TerminateProcessAndWait(t testing.TB, pid int, grace time.Duration) bool {
 		return false
 	}
 
-	_ = proc.Signal(syscall.SIGTERM)
+	if sigErr := proc.Signal(syscall.SIGTERM); sigErr != nil && !errors.Is(sigErr, os.ErrProcessDone) {
+		t.Logf("cleanup: SIGTERM to PID %d returned: %v", pid, sigErr)
+	}
 	if waitForProcessExit(pid, grace) {
 		return true
 	}
 
-	_ = proc.Kill()
+	if killErr := proc.Kill(); killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
+		t.Logf("cleanup: SIGKILL to PID %d returned: %v", pid, killErr)
+	}
 	if !waitForProcessExit(pid, mcpCleanupKillTimeout) {
 		t.Errorf("leaked process PID %d did not exit after SIGTERM and SIGKILL", pid)
 		return false
@@ -118,8 +125,7 @@ func waitForProcessExit(pid int, timeout time.Duration) bool {
 		// Reap if pid happens to be a direct child of the test process (e.g.
 		// in-process runEnsure calling Start without Wait) so a zombie does not
 		// report alive to signal 0; ECHILD is expected for detached grandchildren.
-		reapIfDirectChild(pid)
-		if !ProcessAlive(pid) {
+		if reapIfDirectChild(pid) || !ProcessAlive(pid) {
 			return true
 		}
 		if time.Now().After(deadline) {

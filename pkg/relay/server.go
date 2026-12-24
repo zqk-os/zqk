@@ -121,12 +121,18 @@ func (s *RelayServer) Start() error {
 				slog.Info("[Sovereign Relay] Shutting down gracefully...")
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
-				_ = srv.Shutdown(ctx)
-				_ = s.Close()
+				if err := srv.Shutdown(ctx); err != nil {
+					slog.Warn("[Sovereign Relay] HTTP server shutdown error", "err", err)
+				}
+				if err := s.Close(); err != nil {
+					slog.Warn("[Sovereign Relay] Server close error", "err", err)
+				}
 			case <-s.ctx.Done():
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
-				_ = srv.Shutdown(ctx)
+				if err := srv.Shutdown(ctx); err != nil {
+					slog.Warn("[Sovereign Relay] HTTP server shutdown error", "err", err)
+				}
 			case <-stopWatcher:
 			}
 		})

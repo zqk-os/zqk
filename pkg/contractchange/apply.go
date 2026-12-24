@@ -89,14 +89,18 @@ func ApplyPending(ctx context.Context, projectRoot string, provider storage.Obje
 	}
 	res.EventsConsumed = len(consumed)
 	if projectRoot != "" && len(res.Demoted) > 0 {
-		_ = storage.FlushListingIndexForProjectRoot(projectRoot, objects.KindPriorityPlan)
+		if flushErr := storage.FlushListingIndexForProjectRoot(projectRoot, objects.KindPriorityPlan); flushErr != nil {
+			logging.Fluent(logger).Warn("contractchange: flush listing index failed").
+				WithError(flushErr).
+				Log()
+		}
 	}
 	return res, nil
 }
 
 func listPriorityPlansNeedingDemote(ctx context.Context, provider storage.ObjectStorageProvider) ([]string, error) {
 	sec := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	filter := storage.ListFilter{Kind: objects.KindPriorityPlan}
 	result, err := provider.List(ctx, sec, storageCtx, filter)
 	if err != nil {

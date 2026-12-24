@@ -48,18 +48,26 @@ func ComputeRollupStatus(
 	children []ChildSessionInput,
 ) (status RollupStatus, blockers []Blocker, readyForParentCompletion bool, recommendedNext string) {
 	readyBundles := tb.ReadyForSessionCompletion
-	delta := strings.TrimSpace(tb.DeltaAssessment)
-	failing := tb.FailingFingerprintsNow
-	if failing == nil {
-		failing = []string{}
-	}
-	hard := false
+	blockers, hard := collectRollupBlockers(tb, fieldKeyGateExit, zqkEnvGateExit, matrixPending, matrixErr, children)
+	status, blockers = classifyRollupStatus(hard, readyBundles, blockers)
+	readyForParentCompletion = status == RollupStatusSatisfied && readyBundles
+	recommendedNext = BuildRecommendedNextAction(status, blockers, tb, readyBundles)
+	return status, blockers, readyForParentCompletion, recommendedNext
+}
 
-	if len(failing) > 0 {
+func collectRollupBlockers(
+	tb TestBundleInput,
+	fieldKeyGateExit, zqkEnvGateExit int,
+	matrixPending *int,
+	matrixErr string,
+	children []ChildSessionInput,
+) (blockers []Blocker, hard bool) {
+	delta := strings.TrimSpace(tb.DeltaAssessment)
+	if len(tb.FailingFingerprintsNow) > 0 {
 		hard = true
 		blockers = append(blockers, Blocker{
 			Code:   "test_bundles_failing",
-			Detail: fmt.Sprintf("%d fingerprint(s) latest bad", len(failing)),
+			Detail: fmt.Sprintf("%d fingerprint(s) latest bad", len(tb.FailingFingerprintsNow)),
 		})
 	}
 	if delta == "trending_away" {
@@ -93,6 +101,13 @@ func ComputeRollupStatus(
 		})
 	}
 
+	childBlockers, childHard := collectChildRollupBlockers(children)
+	blockers = append(blockers, childBlockers...)
+	hard = hard || childHard
+	return blockers, hard
+}
+
+func collectChildRollupBlockers(children []ChildSessionInput) (blockers []Blocker, hard bool) {
 	for i := range children {
 		ch := &children[i]
 		if ch.Status == objects.ObjectStatusError {
@@ -108,37 +123,36 @@ func ComputeRollupStatus(
 			}
 		}
 	}
+	return blockers, hard
+}
 
-	if hard {
-		status = RollupStatusBlocked
-	} else if !readyBundles {
+func classifyRollupStatus(hard, readyBundles bool, blockers []Blocker) (RollupStatus, []Blocker) {
+	switch {
+	case hard:
+		return RollupStatusBlocked, blockers
+	case !readyBundles:
 		if len(blockers) == 0 {
 			blockers = append(blockers, Blocker{
 				Code:   "bundle_gate_not_ready",
 				Detail: "ready_for_session_completion is false (see surfaces.test_bundles)",
 			})
 		}
-		status = RollupStatusPartial
-	} else if len(blockers) > 0 {
-		onlySoft := true
-		for _, b := range blockers {
-			if b.Code != "matrix_rows_pending" && b.Code != "child_session" {
-				onlySoft = false
-				break
-			}
+		return RollupStatusPartial, blockers
+	case len(blockers) > 0:
+		if onlySoftRollupBlockers(blockers) {
+			return RollupStatusReadyForReview, blockers
 		}
-		if onlySoft {
-			status = RollupStatusReadyForReview
-		} else {
-			status = RollupStatusPartial
-		}
-	} else {
-		status = RollupStatusSatisfied
+		return RollupStatusPartial, blockers
+	default:
+		return RollupStatusSatisfied, blockers
 	}
+}
 
-	readyForParentCompletion = status == RollupStatusSatisfied && readyBundles
-
-	recommendedNext = BuildRecommendedNextAction(status, blockers, tb, readyBundles)
-
-	return status, blockers, readyForParentCompletion, recommendedNext
+func onlySoftRollupBlockers(blockers []Blocker) bool {
+	for _, b := range blockers {
+		if b.Code != "matrix_rows_pending" && b.Code != "child_session" {
+			return false
+		}
+	}
+	return true
 }

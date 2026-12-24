@@ -2,6 +2,7 @@ package zqkenv
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strings"
@@ -161,7 +162,13 @@ func initGoEnv() {
 // ZQK_MCP_ACCOUNT_ID on the server process pollutes in-process CLI. Mark ourselves
 // as parent-zqk so nested ExecuteContext skips the child idle watchdog.
 func ScrubDaemonProcessEnv() {
-	_ = ParentPID().Unset()
-	_ = MCPAccountID().Unset()
-	_ = IsParentZqk().Set("1")
+	if err := ParentPID().Unset(); err != nil {
+		slog.Warn("zqkenv: failed to unset parent pid env", "key", ParentPID().Name(), "err", err)
+	}
+	if err := MCPAccountID().Unset(); err != nil {
+		slog.Warn("zqkenv: failed to unset mcp account id env", "key", MCPAccountID().Name(), "err", err)
+	}
+	if err := IsParentZqk().Set("1"); err != nil {
+		slog.Warn("zqkenv: failed to set parent zqk env", "key", IsParentZqk().Name(), "err", err)
+	}
 }
