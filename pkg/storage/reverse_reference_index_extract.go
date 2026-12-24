@@ -214,17 +214,6 @@ func updateReverseReferenceIndexOnDeleteForProject(projectRoot, objectID string)
 		index.RemoveObject(objectID)
 	}
 	if shouldPersist {
-		// A missing or incomplete cache leaves the index not ready. Persisting that
-		// in-memory state would write an authoritative empty or partial cache, which
-		// a later load would treat as ready. Leave the cache absent so lookups stay
-		// fail-closed until a full rebuild.
-		targetRoot := resolveReverseReferenceProjectRoot(projectRoot)
-		if targetRoot == emptyValue || !resolveReverseReferenceIndexForSave(targetRoot).IsReady() {
-			if pending := revRefPersistTimer.Swap(nil); pending != nil && !pending.Stop() {
-				revRefPersistWg.Wait()
-			}
-			return
-		}
 		afterReverseReferenceIndexMutationForProject(projectRoot)
 	}
 }

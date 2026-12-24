@@ -253,7 +253,14 @@ func persistReverseReferenceIndexSnapshot(root string, force bool) error {
 	if !force && revRefPersistedSeq.Load() >= targetSeq {
 		return nil
 	}
-	if err := resolveReverseReferenceIndexForSave(root).SaveCache(root); err != nil {
+	idx := resolveReverseReferenceIndexForSave(root)
+	if idx == nil || !idx.IsReady() {
+		if revRefPersistedSeq.Load() < targetSeq {
+			revRefPersistedSeq.Store(targetSeq)
+		}
+		return nil
+	}
+	if err := idx.SaveCache(root); err != nil {
 		logReverseReferenceSaveErr(err)
 		return err
 	}
@@ -343,6 +350,17 @@ func FlushPendingReverseReferenceIndexPersist() {
 func afterReverseReferenceIndexMutationForProject(projectRoot string) {
 	root := resolveReverseReferenceProjectRoot(projectRoot)
 	if root == emptyValue || isTestProjectRootUnbound(root) {
+		return
+	}
+	// A missing or incomplete cache leaves the index not ready. Persisting that
+	// in-memory state would write an authoritative partial cache, which a later
+	// load would treat as ready. Leave the cache absent so lookups stay fail-closed
+	// until a full rebuild.
+	idx := resolveReverseReferenceIndexForSave(root)
+	if idx == nil || !idx.IsReady() {
+		if pending := revRefPersistTimer.Swap(nil); pending != nil && !pending.Stop() {
+			revRefPersistWg.Wait()
+		}
 		return
 	}
 	scheduleReverseReferenceIndexPersist(root)

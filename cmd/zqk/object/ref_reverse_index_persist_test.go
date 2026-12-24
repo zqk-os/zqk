@@ -13,6 +13,7 @@ import (
 
 func seedBaselineReverseRefCache(t *testing.T, root string) {
 	t.Helper()
+	storage.BindReverseReferenceIndexProjectRoot(root)
 	baseline := storage.NewReverseReferenceIndexForProject(root)
 	baseline.AddReference("BLI-SEED-OTHER", "PRI-SEED-OTHER")
 	if err := baseline.SaveCache(root); err != nil {
@@ -21,6 +22,9 @@ func seedBaselineReverseRefCache(t *testing.T, root string) {
 	storage.GetGlobalReverseReferenceIndex().Clear()
 	storage.EvictReverseReferenceIndexForProject(root)
 	storage.BindReverseReferenceIndexProjectRoot(root)
+	if seedDeps := loadFreshDiskDependents(t, root, "PRI-SEED-OTHER"); !slices.Contains(seedDeps, "BLI-SEED-OTHER") {
+		t.Fatalf("seeded baseline reverse-ref cache missing BLI-SEED-OTHER for PRI-SEED-OTHER: %v", seedDeps)
+	}
 }
 
 func loadFreshDiskDependents(t *testing.T, root, targetID string) []string {
@@ -136,6 +140,7 @@ func TestRefRemove_DirectAndInvertedClearPersistedReverseReferenceIndex(t *testi
 	defer cleanup()
 
 	seedGroomingPlanFixture(t, provider, secCtx, "PRI-REV-RM-001", "Remove Persist Plan")
+	seedBaselineReverseRefCache(t, tempDir)
 
 	bli1 := plannedBLI("BLI-REV-RM-001", "Remove Direct BLI", map[string]any{
 		objects.FieldKeyPriorityPlanRef: "PRI-REV-RM-001",
