@@ -198,11 +198,26 @@ func TestSweep_UnreadableDirectoryFailsClosed(t *testing.T) {
 	}
 }
 
-func TestSweep_ScannedVsCollateralPreservation(t *testing.T) {
+func newParallelSweepEnv(t *testing.T) (string, time.Time) {
+	t.Helper()
 	t.Parallel()
+	return t.TempDir(), referenceNow
+}
 
-	dir := t.TempDir()
-	now := referenceNow
+func mustSweepAt(t *testing.T, dir string, threshold time.Duration, now time.Time) Report {
+	t.Helper()
+	rep, err := SweepAt(dir, threshold, now)
+	if err != nil {
+		t.Fatalf("SweepAt failed: %v", err)
+	}
+	if rep.Err != nil {
+		t.Fatalf("report error: %v", rep.Err)
+	}
+	return rep
+}
+
+func TestSweep_ScannedVsCollateralPreservation(t *testing.T) {
+	dir, now := newParallelSweepEnv(t)
 
 	// Collateral files of various types (should never be swept)
 	collateralFiles := []string{
@@ -229,13 +244,7 @@ func TestSweep_ScannedVsCollateralPreservation(t *testing.T) {
 	activeLock := createTestLock(t, dir, "active.lock", 10*time.Second, now)
 	exactBoundaryLock := createTestLock(t, dir, "boundary.lock", 30*time.Second, now)
 
-	rep, err := SweepAt(dir, 30*time.Second, now)
-	if err != nil {
-		t.Fatalf("SweepAt failed: %v", err)
-	}
-	if rep.Err != nil {
-		t.Fatalf("report error: %v", rep.Err)
-	}
+	rep := mustSweepAt(t, dir, 30*time.Second, now)
 
 	totalExpectedScanned := len(collateralFiles) + 3
 	if rep.Stats.ScannedFiles != totalExpectedScanned {
@@ -261,10 +270,7 @@ func TestSweep_DanglingSymlinkHandledGracefully(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink creation requires admin privileges on Windows")
 	}
-	t.Parallel()
-
-	dir := t.TempDir()
-	now := referenceNow
+	dir, now := newParallelSweepEnv(t)
 
 	// Create a dangling symlink ending in .lock
 	danglingSymlink := filepath.Join(dir, "dangling_pointer.lock")
@@ -277,13 +283,7 @@ func TestSweep_DanglingSymlinkHandledGracefully(t *testing.T) {
 	staleLock := createTestLock(t, dir, "stale_entry.lock", 2*time.Hour, now)
 	activeLock := createTestLock(t, dir, "active_entry.lock", 10*time.Second, now)
 
-	rep, err := SweepAt(dir, 30*time.Second, now)
-	if err != nil {
-		t.Fatalf("SweepAt failed: %v", err)
-	}
-	if rep.Err != nil {
-		t.Fatalf("unexpected report error: %v", rep.Err)
-	}
+	rep := mustSweepAt(t, dir, 30*time.Second, now)
 
 	// 3 entries scanned: danglingSymlink (statErr != nil, skipped), staleLock (removed), activeLock (preserved)
 	if rep.Stats.ScannedFiles != 3 {
@@ -404,10 +404,7 @@ func TestOwnerVerifiedDead_Validation(t *testing.T) {
 }
 
 func TestSweep_ConcurrentSweepsSafety(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	now := referenceNow
+	dir, now := newParallelSweepEnv(t)
 	threshold := 10 * time.Second
 
 	// Seed directory with multiple lock files

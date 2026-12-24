@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/coordination"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 const (
@@ -231,7 +232,7 @@ func Apply[T, U any](
 			},
 		}
 
-		_ = config.coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Async, best-effort
+		logging.LogSwallowedError(config.coordinator.Emit(ctx, eventCtx))
 	}
 
 	return From(value, err)

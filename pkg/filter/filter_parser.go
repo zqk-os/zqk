@@ -180,7 +180,7 @@ func ValidateFilterFields(kind string, filters map[string]any) error {
 	if registry == nil {
 		return nil
 	}
-	_ = registry.LoadFields()
+	logging.LogSwallowedError(registry.LoadFields())
 	kindFields, err := registry.GetFieldsForKind(kind)
 	if err != nil || kindFields == nil || len(kindFields.AllFields) == 0 {
 		logging.LogSwallowedError(err)
