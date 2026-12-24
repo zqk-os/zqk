@@ -19,8 +19,12 @@ const reverseReferencePersistDebounce = 250 * time.Millisecond
 
 var (
 	revRefBoundRoot    atomic.Value // string
+	revRefPendingRoot  atomic.Value // string
 	revRefPersistTimer atomic.Pointer[time.Timer]
 	revRefPersistWg    sync.WaitGroup
+	revRefMutationSeq  atomic.Uint64
+	revRefPersistedSeq atomic.Uint64
+	revRefFlushMu      sync.Mutex
 
 	unboundTestRootsMu sync.RWMutex
 	unboundTestRoots   = make(map[string]struct{})
@@ -96,6 +100,10 @@ func BindReverseReferenceIndexProjectRoot(projectRoot string) {
 	unmarkTestProjectRootUnbound(projectRoot)
 	prevBound := reverseReferenceBoundProjectRoot()
 	revRefBoundRoot.Store(projectRoot)
+	if revRefPersistTimer.Load() == nil && !isProjectRootEquivalent(prevBound, projectRoot) {
+		revRefPersistedSeq.Store(revRefMutationSeq.Load())
+		revRefPendingRoot.Store(emptyValue)
+	}
 	globalIndex := GetGlobalReverseReferenceIndex()
 	if prevGlobal := globalIndex.ProjectRoot(); prevGlobal != emptyValue && !isProjectRootEquivalent(prevGlobal, projectRoot) {
 		globalIndex.Clear()
@@ -206,6 +214,55 @@ func resolveReverseReferenceProjectRoot(projectRoot string) string {
 	return projectRoot
 }
 
+func logReverseReferenceSaveErr(err error) {
+	if err == nil {
+		return
+	}
+	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	StorageLog(logger).Debug(LogEventStorageReverseRefIndexSavedDebug).
+		WithError(err).
+		String("op", "save_cache").
+		Log()
+}
+
+func resolveReverseReferenceIndexForSave(root string) *ReverseReferenceIndex {
+	bound := reverseReferenceBoundProjectRoot()
+	if bound != emptyValue && isProjectRootEquivalent(bound, root) {
+		return GetGlobalReverseReferenceIndex()
+	}
+	return GetReverseReferenceIndexForProject(root)
+}
+
+func resolveFlushTargetRoot(projectRoot string) string {
+	if projectRoot != emptyValue {
+		return projectRoot
+	}
+	if pending, ok := revRefPendingRoot.Load().(string); ok && pending != emptyValue {
+		return pending
+	}
+	return reverseReferenceBoundProjectRoot()
+}
+
+func persistReverseReferenceIndexSnapshot(root string, force bool) error {
+	if root == emptyValue || isTestProjectRootUnbound(root) {
+		return nil
+	}
+	revRefFlushMu.Lock()
+	defer revRefFlushMu.Unlock()
+	targetSeq := revRefMutationSeq.Load()
+	if !force && revRefPersistedSeq.Load() >= targetSeq {
+		return nil
+	}
+	if err := resolveReverseReferenceIndexForSave(root).SaveCache(root); err != nil {
+		logReverseReferenceSaveErr(err)
+		return err
+	}
+	if revRefPersistedSeq.Load() < targetSeq {
+		revRefPersistedSeq.Store(targetSeq)
+	}
+	return nil
+}
+
 // scheduleReverseReferenceIndexPersist debounces SaveCache so burst CUD does not rewrite
 // the JSON file on every single object write.
 func scheduleReverseReferenceIndexPersist(projectRoot string) {
@@ -213,6 +270,8 @@ func scheduleReverseReferenceIndexPersist(projectRoot string) {
 	if root == emptyValue || isTestProjectRootUnbound(root) {
 		return
 	}
+	revRefPendingRoot.Store(root)
+	revRefMutationSeq.Add(1)
 	timerReady := make(chan *time.Timer, 1)
 	t := time.AfterFunc(reverseReferencePersistDebounce, func() {
 		revRefPersistWg.Add(1)
@@ -222,24 +281,20 @@ func scheduleReverseReferenceIndexPersist(projectRoot string) {
 		timerReady <- readyT // put it back for any other readers, though there should be none
 		// Only clear if we are still the scheduled timer; a newer AfterFunc must stay.
 		revRefPersistTimer.CompareAndSwap(readyT, nil)
-		if reverseReferenceBoundProjectRoot() == emptyValue || !isProjectRootEquivalent(reverseReferenceBoundProjectRoot(), root) {
+		bound := reverseReferenceBoundProjectRoot()
+		if bound == emptyValue || !isProjectRootEquivalent(bound, root) {
 			return
 		}
 		if isTestProjectRootUnbound(root) {
 			return
 		}
-		index := GetGlobalReverseReferenceIndex()
-		if err := index.SaveCache(root); err != nil {
-			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-			StorageLog(logger).Debug(LogEventStorageReverseRefIndexSavedDebug).
-				WithError(err).
-				String("op", "save_cache").
-				Log()
+		if err := persistReverseReferenceIndexSnapshot(root, false); err != nil {
+			logReverseReferenceSaveErr(err)
 		}
 	})
 	timerReady <- t
 	if old := revRefPersistTimer.Swap(t); old != nil {
-		_ = old.Stop()
+		old.Stop()
 	}
 }
 
@@ -249,43 +304,47 @@ func FlushReverseReferenceIndexPersist() {
 	if root == emptyValue || isTestProjectRootUnbound(root) {
 		return
 	}
-	index := GetGlobalReverseReferenceIndex()
-	old := revRefPersistTimer.Swap(nil)
-	if old != nil {
-		if old.Stop() {
-			_ = index.SaveCache(root)
-		} else {
-			revRefPersistWg.Wait()
-		}
-		return
+	if old := revRefPersistTimer.Swap(nil); old != nil {
+		old.Stop()
 	}
-	_ = index.SaveCache(root)
+	revRefPersistWg.Wait()
+	if err := persistReverseReferenceIndexSnapshot(root, true); err != nil {
+		logReverseReferenceSaveErr(err)
+	}
+}
+
+// FlushPendingReverseReferenceIndexPersistForProject flushes only when a reverse-reference
+// mutation is pending persistence for projectRoot (or the bound root when empty), keeping
+// read-only paths side-effect free while eliminating timer-firing races.
+func FlushPendingReverseReferenceIndexPersistForProject(projectRoot string) error {
+	if old := revRefPersistTimer.Swap(nil); old != nil {
+		old.Stop()
+	}
+	revRefPersistWg.Wait()
+	if revRefPersistedSeq.Load() >= revRefMutationSeq.Load() {
+		return nil
+	}
+	root := resolveFlushTargetRoot(projectRoot)
+	if root == emptyValue || isTestProjectRootUnbound(root) {
+		revRefPersistedSeq.Store(revRefMutationSeq.Load())
+		return nil
+	}
+	return persistReverseReferenceIndexSnapshot(root, false)
 }
 
 // FlushPendingReverseReferenceIndexPersist flushes only when a debounced save is pending
 // (or waits if a timer callback is already in flight), so read-only paths stay side-effect free.
 func FlushPendingReverseReferenceIndexPersist() {
-	old := revRefPersistTimer.Swap(nil)
-	if old == nil {
-		revRefPersistWg.Wait()
-		return
+	if err := FlushPendingReverseReferenceIndexPersistForProject(emptyValue); err != nil {
+		logReverseReferenceSaveErr(err)
 	}
-	if old.Stop() {
-		root := reverseReferenceBoundProjectRoot()
-		if root != emptyValue && !isTestProjectRootUnbound(root) {
-			_ = GetGlobalReverseReferenceIndex().SaveCache(root)
-		}
-		return
-	}
-	revRefPersistWg.Wait()
 }
 
-func afterReverseReferenceIndexMutation() {
-	root := reverseReferenceBoundProjectRoot()
+func afterReverseReferenceIndexMutationForProject(projectRoot string) {
+	root := resolveReverseReferenceProjectRoot(projectRoot)
 	if root == emptyValue || isTestProjectRootUnbound(root) {
 		return
 	}
-	ensureReverseReferenceIndexLoaded(root)
 	scheduleReverseReferenceIndexPersist(root)
 }
 
@@ -326,7 +385,9 @@ func StopReverseReferenceIndexPersistForTest(projectRoot string) {
 	}
 	reverseReferenceSaveMu.Unlock()
 	if old := revRefPersistTimer.Swap(nil); old != nil {
-		_ = old.Stop()
+		old.Stop()
 	}
 	revRefPersistWg.Wait()
+	revRefPersistedSeq.Store(revRefMutationSeq.Load())
+	revRefPendingRoot.Store(emptyValue)
 }
