@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -80,7 +81,9 @@ func EvaluateLLMSpendWindow(projectRoot string, window time.Duration, now time.T
 		return nil
 	}
 	defer func() {
-		_ = f.Close()
+		if closeErr := f.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
 	}()
 
 	cutoff := now.Add(-window)
