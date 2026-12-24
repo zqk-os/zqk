@@ -3,6 +3,7 @@ package storage
 import (
 	stdcontext "context"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,6 +25,20 @@ const (
 	reverseReferenceIndexFile    = "reverse-reference-index.json"
 	reverseReferenceIndexVersion = "1.0"
 )
+
+type reverseRefDeltaKind uint8
+
+const (
+	reverseRefDeltaAdd reverseRefDeltaKind = iota
+	reverseRefDeltaRemove
+	reverseRefDeltaRemoveObject
+)
+
+type reverseRefDelta struct {
+	kind         reverseRefDeltaKind
+	objectID     string
+	referencedID string
+}
 
 // ReverseReferenceIndexMetadata holds metadata about the reverse reference index cache
 type ReverseReferenceIndexMetadata struct {
@@ -52,6 +67,11 @@ type ReverseReferenceIndex struct {
 	cacheFileSize         atomic.Int64
 	cacheFingerprintValid atomic.Bool
 	reloadMu              sync.Mutex
+	loadMu                sync.Mutex
+
+	replaceEpoch uint64
+	activeMerges int
+	mergeDeltas  []reverseRefDelta
 }
 
 // Global cache instance and project-scoped registry
@@ -346,6 +366,11 @@ func (r *ReverseReferenceIndex) AddReference(objectID, referencedID string) {
 	err := r.withWriteLock(locknames.LockNameReverseReferenceIndexAddReference, func() error {
 		r.initMapsLocked()
 		r.addReferenceLocked(objectID, referencedID)
+		r.recordMergeDeltaLocked(reverseRefDelta{
+			kind:         reverseRefDeltaAdd,
+			objectID:     objectID,
+			referencedID: referencedID,
+		})
 		return nil
 	})
 	if err != nil {
@@ -364,6 +389,11 @@ func (r *ReverseReferenceIndex) RemoveReference(objectID, referencedID string) {
 			return nil
 		}
 		r.removeReferenceLocked(objectID, referencedID)
+		r.recordMergeDeltaLocked(reverseRefDelta{
+			kind:         reverseRefDeltaRemove,
+			objectID:     objectID,
+			referencedID: referencedID,
+		})
 		return nil
 	})
 	if err != nil {
@@ -381,45 +411,51 @@ func (r *ReverseReferenceIndex) RemoveObject(objectID string) {
 		if r.index == nil {
 			return nil
 		}
-
-		// Objects that reference the deleted object are recorded as its dependents.
-		// Drop the deleted object from those objects' forward references.
-		incoming := append([]string(nil), r.index[objectID]...)
-
-		if r.forwardIndex != nil {
-			refs := r.forwardIndex[objectID]
-			for _, referencedID := range refs {
-				r.removeDependentLocked(referencedID, objectID)
-			}
-			delete(r.forwardIndex, objectID)
-			for _, dependentID := range incoming {
-				r.removeForwardReferenceLocked(dependentID, objectID)
-			}
-		} else {
-			// Fallback: full scan only if forward index structure was not initialized
-			for referencedID, deps := range r.index {
-				found := false
-				for _, dep := range deps {
-					if dep == objectID {
-						found = true
-						break
-					}
-				}
-				if !found {
-					continue
-				}
-				r.removeDependentLocked(referencedID, objectID)
-			}
-		}
-
-		// The deleted object's own reverse-reference entry lists objects that
-		// referenced it. Those references point at an object that no longer exists.
-		delete(r.index, objectID)
+		r.removeObjectLocked(objectID)
+		r.recordMergeDeltaLocked(reverseRefDelta{
+			kind:     reverseRefDeltaRemoveObject,
+			objectID: objectID,
+		})
 		return nil
 	})
 	if err != nil {
 		logging.LogSwallowedError(err)
 	}
+}
+
+// removeObjectLocked removes all incoming and outgoing references for objectID.
+// Must be called with the write lock held.
+func (r *ReverseReferenceIndex) removeObjectLocked(objectID string) {
+	if r.index == nil {
+		return
+	}
+
+	// Objects that reference the deleted object are recorded as its dependents.
+	// Drop the deleted object from those objects' forward references.
+	incoming := append([]string(nil), r.index[objectID]...)
+
+	if r.forwardIndex != nil {
+		refs := r.forwardIndex[objectID]
+		for _, referencedID := range refs {
+			r.removeDependentLocked(referencedID, objectID)
+		}
+		delete(r.forwardIndex, objectID)
+		for _, dependentID := range incoming {
+			r.removeForwardReferenceLocked(dependentID, objectID)
+		}
+	} else {
+		// Fallback: full scan only if forward index structure was not initialized
+		for referencedID, deps := range r.index {
+			if !slices.Contains(deps, objectID) {
+				continue
+			}
+			r.removeDependentLocked(referencedID, objectID)
+		}
+	}
+
+	// The deleted object's own reverse-reference entry lists objects that
+	// referenced it. Those references point at an object that no longer exists.
+	delete(r.index, objectID)
 }
 
 // UpdateReferences updates references for an object (removes old refs, adds new refs)
@@ -434,12 +470,22 @@ func (r *ReverseReferenceIndex) UpdateReferences(objectID string, oldRefs, newRe
 		for _, oldRef := range oldRefs {
 			if oldRef != emptyValue {
 				r.removeReferenceLocked(objectID, oldRef)
+				r.recordMergeDeltaLocked(reverseRefDelta{
+					kind:         reverseRefDeltaRemove,
+					objectID:     objectID,
+					referencedID: oldRef,
+				})
 			}
 		}
 
 		for _, newRef := range newRefs {
 			if newRef != emptyValue {
 				r.addReferenceLocked(objectID, newRef)
+				r.recordMergeDeltaLocked(reverseRefDelta{
+					kind:         reverseRefDeltaAdd,
+					objectID:     objectID,
+					referencedID: newRef,
+				})
 			}
 		}
 		return nil
@@ -498,34 +544,57 @@ func (r *ReverseReferenceIndex) removeReferenceLocked(objectID, referencedID str
 	r.removeForwardReferenceLocked(objectID, referencedID)
 }
 
-// addReferenceLocked adds a reference (must be called with lock held)
+// addReferenceLocked adds a reference (must be called with lock held).
+// Slices stored in index and forwardIndex are treated as immutable so shallow map
+// snapshots (maps.Clone) taken by SaveCache or off-lock merge remain race-free.
 func (r *ReverseReferenceIndex) addReferenceLocked(objectID, referencedID string) {
 	deps := r.index[referencedID]
-	// Check if already exists
-	alreadyDep := false
-	for _, dep := range deps {
-		if dep == objectID {
-			alreadyDep = true
-			break
-		}
-	}
-	if !alreadyDep {
-		r.index[referencedID] = append(deps, objectID)
+	if !slices.Contains(deps, objectID) {
+		r.index[referencedID] = append(slices.Clip(deps), objectID)
 	}
 
 	if r.forwardIndex == nil {
 		r.forwardIndex = make(map[string][]string)
 	}
 	refs := r.forwardIndex[objectID]
-	alreadyRef := false
-	for _, ref := range refs {
-		if ref == referencedID {
-			alreadyRef = true
-			break
-		}
+	if !slices.Contains(refs, referencedID) {
+		r.forwardIndex[objectID] = append(slices.Clip(refs), referencedID)
 	}
-	if !alreadyRef {
-		r.forwardIndex[objectID] = append(refs, referencedID)
+}
+
+func (r *ReverseReferenceIndex) recordMergeDeltaLocked(delta reverseRefDelta) {
+	if r.activeMerges > 0 {
+		r.mergeDeltas = append(r.mergeDeltas, delta)
+	}
+}
+
+func (r *ReverseReferenceIndex) markFullReplacementLocked() {
+	r.replaceEpoch++
+	r.mergeDeltas = nil
+}
+
+func (r *ReverseReferenceIndex) releaseActiveMergeLocked() {
+	if r.activeMerges > 0 {
+		r.activeMerges--
+	}
+	if r.activeMerges == 0 {
+		r.mergeDeltas = nil
+	}
+}
+
+func (r *ReverseReferenceIndex) applyMergeDeltasLocked(deltas []reverseRefDelta) {
+	for _, delta := range deltas {
+		switch delta.kind {
+		case reverseRefDeltaAdd:
+			r.initMapsLocked()
+			r.addReferenceLocked(delta.objectID, delta.referencedID)
+		case reverseRefDeltaRemove:
+			if r.index != nil {
+				r.removeReferenceLocked(delta.objectID, delta.referencedID)
+			}
+		case reverseRefDeltaRemoveObject:
+			r.removeObjectLocked(delta.objectID)
+		}
 	}
 }
 
@@ -536,6 +605,7 @@ func (r *ReverseReferenceIndex) Clear() {
 		r.index = make(map[string][]string)
 		r.forwardIndex = make(map[string][]string)
 		r.metadata = nil
+		r.markFullReplacementLocked()
 		r.clearCacheFingerprint()
 		r.isReady.Store(false)
 		return nil
@@ -634,6 +704,7 @@ func (r *ReverseReferenceIndex) BuildFromScan(projectRoot, processDir string, ki
 	if err := r.withWriteLock(locknames.LockNameReverseReferenceIndexClear, func() error {
 		r.index = scanReverse
 		r.forwardIndex = scanForward
+		r.markFullReplacementLocked()
 		return nil
 	}); err != nil {
 		return err
