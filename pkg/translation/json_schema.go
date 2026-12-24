@@ -58,7 +58,9 @@ func (t *jsonSchemaTranslator) Translate(raw []byte, opts *TranslateOptions) (*T
 		}
 		names = append(names, name)
 		var node jsonSchemaNode
-		_ = json.Unmarshal(def, &node)
+		if err := json.Unmarshal(def, &node); err != nil {
+			logging.LogSwallowedError(err)
+		}
 		meta[name] = struct{ Title, Desc string }{Title: node.Title, Desc: node.Description}
 	}
 	return withSortedDomainNames(names, result, func(names []string) (*TranslateResult, error) {

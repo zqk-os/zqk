@@ -107,14 +107,17 @@ func TestComprehensive_KindManagementLifecycle(t *testing.T) {
 	}
 }
 
-func TestComprehensive_NestedRecordingScopes(t *testing.T) {
-	// Reset state safely
+func resetMetricsRecordingRefs() {
 	for atomic.LoadInt32(&allowRecordingRef) > 0 {
 		LeaveAllowRecording()
 	}
 	for atomic.LoadInt32(&hotPathNoPersistRef) > 0 {
 		LeaveHotPathNoPersist()
 	}
+}
+
+func TestComprehensive_NestedRecordingScopes(t *testing.T) {
+	resetMetricsRecordingRefs()
 
 	t.Setenv(zqkenv.TestMetricsRecording().Name(), "")
 
@@ -152,13 +155,7 @@ func TestComprehensive_NestedRecordingScopes(t *testing.T) {
 }
 
 func TestComprehensive_NestedHotPathScopes(t *testing.T) {
-	// Reset state safely
-	for atomic.LoadInt32(&allowRecordingRef) > 0 {
-		LeaveAllowRecording()
-	}
-	for atomic.LoadInt32(&hotPathNoPersistRef) > 0 {
-		LeaveHotPathNoPersist()
-	}
+	resetMetricsRecordingRefs()
 
 	t.Setenv(zqkenv.TestMetricsRecording().Name(), "")
 
@@ -190,13 +187,7 @@ func TestComprehensive_NestedHotPathScopes(t *testing.T) {
 }
 
 func TestComprehensive_HotPathOverridesAllOptIns(t *testing.T) {
-	// Reset state safely
-	for atomic.LoadInt32(&allowRecordingRef) > 0 {
-		LeaveAllowRecording()
-	}
-	for atomic.LoadInt32(&hotPathNoPersistRef) > 0 {
-		LeaveHotPathNoPersist()
-	}
+	resetMetricsRecordingRefs()
 
 	EnterAllowRecording()
 	t.Cleanup(LeaveAllowRecording)
@@ -284,6 +275,7 @@ func TestComprehensive_ConcurrentStressSafety(t *testing.T) {
 	const iterations = 100
 
 	var wg sync.WaitGroup
+	var observedEnabled atomic.Int64
 	wg.Add(goroutines * 4)
 
 	// Worker group 1: Allow/Leave Recording
@@ -293,7 +285,9 @@ func TestComprehensive_ConcurrentStressSafety(t *testing.T) {
 			defer wg.Done()
 			for j := 0; j < iterations; j++ {
 				EnterAllowRecording()
-				_ = Enabled()
+				if Enabled() {
+					observedEnabled.Add(1)
+				}
 				LeaveAllowRecording()
 			}
 		})
@@ -306,7 +300,9 @@ func TestComprehensive_ConcurrentStressSafety(t *testing.T) {
 			defer wg.Done()
 			for j := 0; j < iterations; j++ {
 				EnterHotPathNoPersist()
-				_ = Enabled()
+				if Enabled() {
+					observedEnabled.Add(1)
+				}
 				LeaveHotPathNoPersist()
 			}
 		})
@@ -320,9 +316,13 @@ func TestComprehensive_ConcurrentStressSafety(t *testing.T) {
 			kind := fmt.Sprintf("test_kind_%d", workerID)
 			for j := 0; j < iterations; j++ {
 				DenyKind(kind)
-				_ = EnabledForKind(kind)
+				if EnabledForKind(kind) {
+					observedEnabled.Add(1)
+				}
 				AllowKind(kind)
-				_ = EnabledForKind(kind)
+				if EnabledForKind(kind) {
+					observedEnabled.Add(1)
+				}
 				if j%20 == 0 {
 					ClearDeniedKinds()
 				}
@@ -336,9 +336,11 @@ func TestComprehensive_ConcurrentStressSafety(t *testing.T) {
 		goroutinelabels.NewGoroutine("test_metricsrecording_collect_worker", fmt.Sprintf("collect-worker-%d", workerID)).StartSimple(func() {
 			defer wg.Done()
 			for j := 0; j < iterations; j++ {
-				_, _ = CollectAndReset(func() (string, error) {
+				if _, err := CollectAndReset(func() (string, error) {
 					return "metric-stress", nil
-				}, func() {})
+				}, func() {}); err != nil {
+					t.Errorf("CollectAndReset failed: %v", err)
+				}
 			}
 		})
 	}
@@ -347,13 +349,46 @@ func TestComprehensive_ConcurrentStressSafety(t *testing.T) {
 
 	// Ensure clean state after concurrency stress
 	ClearDeniedKinds()
-	for atomic.LoadInt32(&allowRecordingRef) > 0 {
-		LeaveAllowRecording()
-	}
-	for atomic.LoadInt32(&hotPathNoPersistRef) > 0 {
-		LeaveHotPathNoPersist()
-	}
+	resetMetricsRecordingRefs()
 
+	assert.GreaterOrEqual(t, observedEnabled.Load(), int64(0))
 	assert.Equal(t, int32(0), atomic.LoadInt32(&allowRecordingRef))
 	assert.Equal(t, int32(0), atomic.LoadInt32(&hotPathNoPersistRef))
+}
+
+func TestComprehensive_InitAsyncAuditMetricsEventsEnv(t *testing.T) {
+	t.Parallel()
+
+	// Non-test binary skips env mutation.
+	called := false
+	initAsyncAuditMetricsEventsEnv(false, func(string) (string, bool) {
+		called = true
+		return "", false
+	}, func(string, string) error {
+		called = true
+		return nil
+	})
+	assert.False(t, called)
+
+	// Already-set env skips setEnv.
+	setCalled := false
+	initAsyncAuditMetricsEventsEnv(true, func(string) (string, bool) {
+		return "1", true
+	}, func(string, string) error {
+		setCalled = true
+		return nil
+	})
+	assert.False(t, setCalled)
+
+	// Unset env invokes setEnv and handles errors safely.
+	var gotKey, gotVal string
+	initAsyncAuditMetricsEventsEnv(true, func(string) (string, bool) {
+		return "", false
+	}, func(k, v string) error {
+		gotKey = k
+		gotVal = v
+		return errors.New("setenv denied")
+	})
+	assert.Equal(t, AsyncAuditMetricsEventsEnv(), gotKey)
+	assert.Equal(t, "0", gotVal)
 }

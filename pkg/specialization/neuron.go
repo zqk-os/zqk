@@ -69,7 +69,9 @@ func (h *NeuronHandler) handleConvergenceUpdate(ctx context.Context, event infra
 				Op:       "propose",
 				Payload:  inf,
 			}
-			_ = h.spine.Publish(ctx, infEvent)
+			if err := h.spine.Publish(ctx, infEvent); err != nil {
+				return err
+			}
 		}
 	}
 

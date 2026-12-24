@@ -43,17 +43,22 @@ func TestParseTurtleClasses(t *testing.T) {
 	for _, c := range classes {
 		byName[c.LocalName] = c
 	}
-	if c := byName[turtleOrganizationID]; c.Label != turtleOrganizationLabel {
-		t.Errorf("organization label = %q, want Organization", c.Label)
-	} else if c.Comment != turtleOrganizationDescription {
-		t.Errorf("organization comment = %q, want An organizational entity", c.Comment)
+	org := byName[turtleOrganizationID]
+	if org.Label != turtleOrganizationLabel {
+		t.Errorf("organization label = %q, want Organization", org.Label)
 	}
-	if c := byName[turtleDivisionID]; c.Label != turtleDivisionLabel {
-		t.Errorf("division label = %q, want Division", c.Label)
-	} else if c.Comment != turtleDivisionDescription {
-		t.Errorf("division comment = %q, want A division within an organization", c.Comment)
-	} else if c.SubClassOf != turtleOrganizationID {
-		t.Errorf("division sub_class_of = %q, want organization", c.SubClassOf)
+	if org.Comment != turtleOrganizationDescription {
+		t.Errorf("organization comment = %q, want An organizational entity", org.Comment)
+	}
+	div := byName[turtleDivisionID]
+	if div.Label != turtleDivisionLabel {
+		t.Errorf("division label = %q, want Division", div.Label)
+	}
+	if div.Comment != turtleDivisionDescription {
+		t.Errorf("division comment = %q, want A division within an organization", div.Comment)
+	}
+	if div.SubClassOf != turtleOrganizationID {
+		t.Errorf("division sub_class_of = %q, want organization", div.SubClassOf)
 	}
 }
 

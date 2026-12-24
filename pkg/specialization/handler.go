@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/zqk-os/zqk/pkg/infrastructure"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
@@ -52,6 +53,8 @@ func (r *Registry) EngageAll(ctx context.Context, store storage.ObjectStoragePro
 // DisengageAll stops all registered handlers.
 func (r *Registry) DisengageAll() {
 	for _, h := range r.handlers {
-		_ = h.Stop()
+		if err := h.Stop(); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	}
 }

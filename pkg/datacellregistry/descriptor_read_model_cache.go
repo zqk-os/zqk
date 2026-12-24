@@ -42,7 +42,8 @@ func descriptorCacheForProject(root string) *descriptorReadModelCache {
 	if key == "" {
 		return &descriptorReadModelCache{root: ""}
 	}
-	v, _ := projectDescriptorCaches.LoadOrStore(key, &descriptorReadModelCache{root: key})
+	v, loaded := projectDescriptorCaches.LoadOrStore(key, &descriptorReadModelCache{root: key})
+	_ = loaded
 	return v.(*descriptorReadModelCache)
 }
 

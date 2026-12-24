@@ -32,7 +32,9 @@ func (m *mockSpine) Publish(ctx context.Context, event infrastructure.Event) err
 	m.mu.RUnlock()
 
 	for _, h := range handlers {
-		_ = h(ctx, event)
+		if err := h(ctx, event); err != nil {
+			return err
+		}
 	}
 
 	if m.events != nil {

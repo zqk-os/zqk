@@ -50,7 +50,9 @@ type subscribingHandler struct {
 }
 
 func (h *subscribingHandler) Initialize(ctx context.Context, store storage.ObjectStorageProvider, spine infrastructure.SpinalSpine) error {
-	_ = h.mockHandler.Initialize(ctx, store, spine)
+	if err := h.mockHandler.Initialize(ctx, store, spine); err != nil {
+		return err
+	}
 	return h.spine.Subscribe(ctx, "test-kind", h.handleEvent)
 }
 

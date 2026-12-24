@@ -38,50 +38,13 @@ func (t *rdfOwlTranslator) Translate(raw []byte, opts *TranslateOptions) (*Trans
 		return result, nil
 	}
 
-	text := strings.TrimSpace(string(raw))
-	var classes []TurtleClass
-
-	// Try JSON-LD first when content looks like JSON (CRIT-7642: JSON-LD parsing for .jsonld files).
-	if strings.HasPrefix(text, JSONPrefixObject) || strings.HasPrefix(text, JSONPrefixArray) {
-		if jsonClasses, err := parseJSONLDClasses(raw); err == nil && len(jsonClasses) > 0 {
-			classes = jsonClasses
-		}
-	}
-	// Fall back to Turtle when not JSON-LD or no classes found in JSON-LD.
-	if len(classes) == 0 && (strings.Contains(text, TurtleMarkerClass) || strings.Contains(text, TurtleMarkerLabel)) {
-		classes = parseTurtleClasses(raw)
-	}
-	// BLI-712: try RDF/XML when content looks like XML and Turtle/JSON-LD did not produce classes.
-	if len(classes) == 0 && (strings.Contains(text, RDFXMLMarkerClass) || strings.Contains(text, RDFXMLMarkerRoot)) {
-		classes = parseRDFXMLClasses(raw)
-	}
+	classes := parseRDFOWLClasses(raw)
 	if len(classes) == 0 {
 		result.Objects = []TranslatedObject{}
 		return result, nil
 	}
 
-	// Build domains list for domain_registry: id, namespace, optional title/description/sub_class_of.
-	domains := make([]map[string]any, 0, len(classes))
-	for _, c := range classes {
-		slug := c.LocalName
-		if slug == emptyValue {
-			continue
-		}
-		entry := map[string]any{
-			objects.FieldKeyID: slug,
-			KeyNamespace:       fmt.Sprintf(NamespacePatternDomain, slug),
-		}
-		if c.Label != emptyValue {
-			entry[KeyTitle] = c.Label
-		}
-		if c.Comment != emptyValue {
-			entry[KeyDescription] = c.Comment
-		}
-		if c.SubClassOf != emptyValue {
-			entry[KeySubClassOf] = c.SubClassOf
-		}
-		domains = append(domains, entry)
-	}
+	domains := buildRDFOWLDomains(classes)
 	if len(domains) == 0 {
 		result.Objects = []TranslatedObject{}
 		return result, nil
@@ -105,9 +68,61 @@ func (t *rdfOwlTranslator) Translate(raw []byte, opts *TranslateOptions) (*Trans
 	result.Objects = []TranslatedObject{
 		{Kind: DomainRegistryKind, Data: reg},
 	}
+	result.Specs = buildRDFOWLSpecs(classes)
 
+	return result, nil
+}
+
+func parseRDFOWLClasses(raw []byte) []TurtleClass {
+	text := strings.TrimSpace(string(raw))
+	var classes []TurtleClass
+
+	// Try JSON-LD first when content looks like JSON (CRIT-7642: JSON-LD parsing for .jsonld files).
+	if strings.HasPrefix(text, JSONPrefixObject) || strings.HasPrefix(text, JSONPrefixArray) {
+		if jsonClasses, err := parseJSONLDClasses(raw); err == nil && len(jsonClasses) > 0 {
+			classes = jsonClasses
+		}
+	}
+	// Fall back to Turtle when not JSON-LD or no classes found in JSON-LD.
+	if len(classes) == 0 && (strings.Contains(text, TurtleMarkerClass) || strings.Contains(text, TurtleMarkerLabel)) {
+		classes = parseTurtleClasses(raw)
+	}
+	// BLI-712: try RDF/XML when content looks like XML and Turtle/JSON-LD did not produce classes.
+	if len(classes) == 0 && (strings.Contains(text, RDFXMLMarkerClass) || strings.Contains(text, RDFXMLMarkerRoot)) {
+		classes = parseRDFXMLClasses(raw)
+	}
+	return classes
+}
+
+func buildRDFOWLDomains(classes []TurtleClass) []map[string]any {
+	// Build domains list for domain_registry: id, namespace, optional title/description/sub_class_of.
+	domains := make([]map[string]any, 0, len(classes))
+	for _, c := range classes {
+		slug := c.LocalName
+		if slug == emptyValue {
+			continue
+		}
+		entry := map[string]any{
+			objects.FieldKeyID: slug,
+			KeyNamespace:       fmt.Sprintf(NamespacePatternDomain, slug),
+		}
+		if c.Label != emptyValue {
+			entry[KeyTitle] = c.Label
+		}
+		if c.Comment != emptyValue {
+			entry[KeyDescription] = c.Comment
+		}
+		if c.SubClassOf != emptyValue {
+			entry[KeySubClassOf] = c.SubClassOf
+		}
+		domains = append(domains, entry)
+	}
+	return domains
+}
+
+func buildRDFOWLSpecs(classes []TurtleClass) []map[string]any {
 	// Object-spec-like output: one spec-like map per class for downstream spec generation.
-	result.Specs = make([]map[string]any, 0, len(classes))
+	specs := make([]map[string]any, 0, len(classes))
 	for _, c := range classes {
 		if c.LocalName == emptyValue {
 			continue
@@ -128,8 +143,7 @@ func (t *rdfOwlTranslator) Translate(raw []byte, opts *TranslateOptions) (*Trans
 		if c.Label != emptyValue {
 			spec[KeyTitle] = c.Label
 		}
-		result.Specs = append(result.Specs, spec)
+		specs = append(specs, spec)
 	}
-
-	return result, nil
+	return specs
 }
