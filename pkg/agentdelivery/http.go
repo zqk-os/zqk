@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -131,27 +132,49 @@ var (
 	apiSpecHTTPShared httpDoer
 )
 
+func defaultHTTPDeliveryAPISpec() specbuilder.APISpec {
+	return specbuilder.APISpec{
+		Name:    "agentdelivery-http",
+		Timeout: 30 * time.Second,
+		RetryPolicy: specbuilder.RetryPolicy{
+			MaxRetries: 2,
+			Backoff:    time.Second,
+		},
+	}
+}
+
+func buildDefaultAPISpecHTTPClient(
+	primary func(specbuilder.APISpec) (specbuilder.APIClient, error),
+	fallback func(specbuilder.APISpec) (specbuilder.APIClient, error),
+) httpDoer {
+	spec := defaultHTTPDeliveryAPISpec()
+	client, err := primary(spec)
+	if err == nil && client != nil {
+		return client
+	}
+	fallbackClient, fallbackErr := fallback(spec)
+	if fallbackErr == nil && fallbackClient != nil {
+		return fallbackClient
+	}
+	return &http.Client{Timeout: spec.Timeout}
+}
+
 func sharedAPISpecHTTPClient() httpDoer {
 	apiSpecHTTPOnce.Do(func() {
-		spec := specbuilder.APISpec{
-			Name:    "agentdelivery-http",
-			Timeout: 30 * time.Second,
-			RetryPolicy: specbuilder.RetryPolicy{
-				MaxRetries: 2,
-				Backoff:    time.Second,
+		apiSpecHTTPShared = buildDefaultAPISpecHTTPClient(
+			func(spec specbuilder.APISpec) (specbuilder.APIClient, error) {
+				// Telemetry only: resiliency retries re-POST without GetBody and break
+				// bytes.Reader bodies (ContentLength with Body length 0).
+				return specbuilder.NewBuilder().
+					WithSpec(spec).
+					WithTelemetry(true).
+					WithResiliency(false).
+					Build()
 			},
-		}
-		// Telemetry only: resiliency retries re-POST without GetBody and break
-		// bytes.Reader bodies (ContentLength with Body length 0).
-		client, err := specbuilder.NewBuilder().
-			WithSpec(spec).
-			WithTelemetry(true).
-			WithResiliency(false).
-			Build()
-		if err != nil || client == nil {
-			client, _ = specbuilder.NewBuilder().WithSpec(spec).Build()
-		}
-		apiSpecHTTPShared = client
+			func(spec specbuilder.APISpec) (specbuilder.APIClient, error) {
+				return specbuilder.NewBuilder().WithSpec(spec).Build()
+			},
+		)
 	})
 	return apiSpecHTTPShared
 }
@@ -159,12 +182,21 @@ func sharedAPISpecHTTPClient() httpDoer {
 const maxHTTPDiscardBytes = 64 * 1024
 
 func finishHTTPDelivery(endpoint string, resp *http.Response) (Result, error) {
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxHTTPDiscardBytes))
-	tag := "http:" + endpoint
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return Result{DeliveredTo: tag, HTTPStatusCode: resp.StatusCode},
-			errfmt.Errorf("agentdelivery: http status %d", resp.StatusCode)
+	var drainErr error
+	if _, err := io.Copy(io.Discard, io.LimitReader(resp.Body, maxHTTPDiscardBytes)); err != nil {
+		drainErr = errfmt.Newf("agentdelivery: drain http response body").Wrap(err)
 	}
-	return Result{DeliveredTo: tag, HTTPStatusCode: resp.StatusCode}, nil
+	var closeErr error
+	if err := resp.Body.Close(); err != nil {
+		closeErr = errfmt.Newf("agentdelivery: close http response body").Wrap(err)
+	}
+	tag := "http:" + endpoint
+	res := Result{DeliveredTo: tag, HTTPStatusCode: resp.StatusCode}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return res, errors.Join(errfmt.Errorf("agentdelivery: http status %d", resp.StatusCode), drainErr, closeErr)
+	}
+	if err := errors.Join(drainErr, closeErr); err != nil {
+		return res, err
+	}
+	return res, nil
 }
