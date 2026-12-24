@@ -9,15 +9,22 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
-func TestResolveCredentialPath_isolatedTestRootDoesNotUseHome(t *testing.T) {
+func seedHomeCredentialsFile(t *testing.T, content string) string {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv(zqkenv.OSHome().Name(), home)
 	if err := fileutil.EnsureDir(filepath.Join(home, paths.ProjectDataDir)); err != nil {
 		t.Fatal(err)
 	}
-	if err := fileutil.WriteSecureFile(filepath.Join(home, paths.ProjectDataDir, "credentials"), []byte("ACC-HOME\n")); err != nil {
+	homeCred := filepath.Join(home, paths.ProjectDataDir, "credentials")
+	if err := fileutil.WriteSecureFile(homeCred, []byte(content)); err != nil {
 		t.Fatal(err)
 	}
+	return homeCred
+}
+
+func TestResolveCredentialPath_isolatedTestRootDoesNotUseHome(t *testing.T) {
+	seedHomeCredentialsFile(t, "ACC-HOME\n")
 	isolate := t.TempDir()
 	t.Setenv(zqkenv.TestRoot().Name(), isolate)
 	got := ResolveCredentialPath(t.TempDir())
@@ -28,15 +35,7 @@ func TestResolveCredentialPath_isolatedTestRootDoesNotUseHome(t *testing.T) {
 }
 
 func TestResolveCredentialPath_liveTestRootFallsBackToHome(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv(zqkenv.OSHome().Name(), home)
-	if err := fileutil.EnsureDir(filepath.Join(home, paths.ProjectDataDir)); err != nil {
-		t.Fatal(err)
-	}
-	homeCred := filepath.Join(home, paths.ProjectDataDir, "credentials")
-	if err := fileutil.WriteSecureFile(homeCred, []byte("ACC-HOME\n")); err != nil {
-		t.Fatal(err)
-	}
+	homeCred := seedHomeCredentialsFile(t, "ACC-HOME\n")
 	project := t.TempDir()
 	t.Setenv(zqkenv.TestRoot().Name(), project)
 	got := ResolveCredentialPath(project)

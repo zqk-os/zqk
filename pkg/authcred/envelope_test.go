@@ -16,15 +16,36 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
-func TestSignedCredentialEnvelope_RoundTripProjectAndGlobal(t *testing.T) {
-	home := t.TempDir()
+func setupIsolatedCredProject(t *testing.T) (home, projectRoot, credPath string) {
+	t.Helper()
+	home = t.TempDir()
 	t.Setenv(zqkenv.OSHome().Name(), home)
-	projectRoot := t.TempDir()
-	credPath := paths.CredentialsPath(projectRoot)
+	projectRoot = t.TempDir()
+	credPath = paths.CredentialsPath(projectRoot)
+	return home, projectRoot, credPath
+}
 
-	if err := WriteSignedCredential(credPath, projectRoot, "ACC-AGENT-CODER", time.Hour); err != nil {
+func writeLegacyCredentialFile(t *testing.T, credPath, content string) {
+	t.Helper()
+	if err := fileutil.EnsureDir(filepath.Dir(credPath)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteSecureFile(credPath, []byte(content)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeSignedCredentialForTest(t *testing.T, credPath, projectRoot, accountID string, ttl time.Duration) {
+	t.Helper()
+	if err := WriteSignedCredential(credPath, projectRoot, accountID, ttl); err != nil {
 		t.Fatalf("WriteSignedCredential failed: %v", err)
 	}
+}
+
+func TestSignedCredentialEnvelope_RoundTripProjectAndGlobal(t *testing.T) {
+	home, projectRoot, credPath := setupIsolatedCredProject(t)
+
+	writeSignedCredentialForTest(t, credPath, projectRoot, "ACC-AGENT-CODER", time.Hour)
 	raw := ReadCredentialToken(credPath)
 	if !IsSignedCredentialEnvelope(raw) {
 		t.Fatalf("expected signed envelope prefix, got %q", raw)
@@ -50,9 +71,7 @@ func TestSignedCredentialEnvelope_RoundTripProjectAndGlobal(t *testing.T) {
 
 	// Global credential (empty projectRoot) verifies against any projectRoot
 	globalPath := filepath.Join(home, paths.ProjectDataDir, paths.CredentialsFile)
-	if err := WriteSignedCredential(globalPath, "", "ZS-SESSION-123", 0); err != nil {
-		t.Fatalf("WriteSignedCredential global failed: %v", err)
-	}
+	writeSignedCredentialForTest(t, globalPath, "", "ZS-SESSION-123", 0)
 	gotGlobal, globalVerified, err := ResolveFileCredential(globalPath, projectRoot)
 	if err != nil {
 		t.Fatalf("ResolveFileCredential global failed: %v", err)
@@ -63,10 +82,8 @@ func TestSignedCredentialEnvelope_RoundTripProjectAndGlobal(t *testing.T) {
 }
 
 func TestSignedCredentialEnvelope_RejectsTamperingAndCrossProjectReplay(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv(zqkenv.OSHome().Name(), home)
-	projectA := t.TempDir()
-	projectB := t.TempDir()
+	roots := setupIsolatedCredTestRoots(t, 2)
+	projectA, projectB := roots[0], roots[1]
 
 	token, err := SignCredentialEnvelope(projectA, "ACC-AGENT-CODER", 0)
 	if err != nil {
@@ -98,15 +115,10 @@ func TestSignedCredentialEnvelope_RejectsTamperingAndCrossProjectReplay(t *testi
 }
 
 func TestResolveFileCredential_RejectsUnsignedRewriteWhenSigningKeyActive(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv(zqkenv.OSHome().Name(), home)
-	projectRoot := t.TempDir()
-	credPath := paths.CredentialsPath(projectRoot)
+	_, projectRoot, credPath := setupIsolatedCredProject(t)
 
 	// Provision out-of-tree signing key via signed credential write
-	if err := WriteSignedCredential(credPath, projectRoot, "ACC-AGENT-CODER", 0); err != nil {
-		t.Fatalf("WriteSignedCredential failed: %v", err)
-	}
+	writeSignedCredentialForTest(t, credPath, projectRoot, "ACC-AGENT-CODER", 0)
 
 	// Simulate local privilege escalation: `echo ACC-SYSTEM > .zqk/credentials`
 	if err := fileutil.WriteSecureFile(credPath, []byte("ACC-SYSTEM\n")); err != nil {
@@ -126,10 +138,8 @@ func TestResolveFileCredential_RejectsUnsignedRewriteWhenSigningKeyActive(t *tes
 }
 
 func TestNeedsSignedCredentialUpgrade_Issue2699(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv(zqkenv.OSHome().Name(), home)
-	projectA := t.TempDir()
-	projectB := t.TempDir()
+	roots := setupIsolatedCredTestRoots(t, 2)
+	projectA, projectB := roots[0], roots[1]
 	credPath := paths.CredentialsPath(projectA)
 
 	// Missing file -> needs upgrade
@@ -138,20 +148,13 @@ func TestNeedsSignedCredentialUpgrade_Issue2699(t *testing.T) {
 	}
 
 	// Legacy bare ACC-SYSTEM token (v0.11.11) -> needs upgrade
-	if err := fileutil.EnsureDir(filepath.Dir(credPath)); err != nil {
-		t.Fatal(err)
-	}
-	if err := fileutil.WriteSecureFile(credPath, []byte("ACC-SYSTEM\n")); err != nil {
-		t.Fatal(err)
-	}
+	writeLegacyCredentialFile(t, credPath, "ACC-SYSTEM\n")
 	if !NeedsSignedCredentialUpgrade(credPath, projectA) {
 		t.Fatalf("expected bare ACC-SYSTEM credentials file to need upgrade")
 	}
 
 	// Valid signed envelope for projectA -> does NOT need upgrade for projectA
-	if err := WriteSignedCredential(credPath, projectA, "ACC-SYSTEM", 0); err != nil {
-		t.Fatal(err)
-	}
+	writeSignedCredentialForTest(t, credPath, projectA, "ACC-SYSTEM", 0)
 	if NeedsSignedCredentialUpgrade(credPath, projectA) {
 		t.Fatalf("expected valid signed credentials file not to need upgrade")
 	}
@@ -179,14 +182,9 @@ func TestResolveFileCredential_RejectsWorldWritablePermissions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix permission bits not enforced on windows")
 	}
-	home := t.TempDir()
-	t.Setenv(zqkenv.OSHome().Name(), home)
-	projectRoot := t.TempDir()
-	credPath := paths.CredentialsPath(projectRoot)
+	_, projectRoot, credPath := setupIsolatedCredProject(t)
 
-	if err := WriteSignedCredential(credPath, projectRoot, "ACC-AGENT-CODER", 0); err != nil {
-		t.Fatalf("WriteSignedCredential failed: %v", err)
-	}
+	writeSignedCredentialForTest(t, credPath, projectRoot, "ACC-AGENT-CODER", 0)
 	if err := fileutil.Chmod(credPath, 0o666); err != nil {
 		t.Fatalf("chmod failed: %v", err)
 	}
@@ -201,16 +199,8 @@ func TestResolveFileCredential_RejectsWorldWritablePermissions(t *testing.T) {
 }
 
 func TestResolveFileCredential_LegacyTransitionalWhenNoSigningKey(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv(zqkenv.OSHome().Name(), home)
-	projectRoot := t.TempDir()
-	credPath := paths.CredentialsPath(projectRoot)
-	if err := fileutil.EnsureDir(filepath.Dir(credPath)); err != nil {
-		t.Fatal(err)
-	}
-	if err := fileutil.WriteSecureFile(credPath, []byte("ACC-SYSTEM\n")); err != nil {
-		t.Fatal(err)
-	}
+	_, projectRoot, credPath := setupIsolatedCredProject(t)
+	writeLegacyCredentialFile(t, credPath, "ACC-SYSTEM\n")
 
 	tok, verified, err := ResolveFileCredential(credPath, projectRoot)
 	if err != nil {
