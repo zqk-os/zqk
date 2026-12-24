@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -119,26 +120,27 @@ func TestPolicyEngine_Validate_Concurrent(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for i := 0; i < 20; i++ {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			action := "allowed"
-			wantErr := false
-			if idx%2 == 0 {
-				action = "forbidden"
-				wantErr = true
-			}
-			rec := AuditRecord{
-				ID:        fmt.Sprintf("rec-conc-%d", idx),
-				Action:    action,
-				Target:    "node",
-				Timestamp: time.Now().Format(time.RFC3339),
-			}
-			err := engine.Validate(context.Background(), rec)
-			if (err != nil) != wantErr {
-				t.Errorf("worker %d: unexpected validation result: %v", idx, err)
-			}
-		}(i)
+		idx := i
+		goroutinelabels.NewGoroutine("test_policy_validate_concurrent", "concurrent policy evaluation").
+			WithWaitGroup(&wg).
+			StartSimple(func() {
+				action := "allowed"
+				wantErr := false
+				if idx%2 == 0 {
+					action = "forbidden"
+					wantErr = true
+				}
+				rec := AuditRecord{
+					ID:        fmt.Sprintf("rec-conc-%d", idx),
+					Action:    action,
+					Target:    "node",
+					Timestamp: time.Now().Format(time.RFC3339),
+				}
+				err := engine.Validate(context.Background(), rec)
+				if (err != nil) != wantErr {
+					t.Errorf("worker %d: unexpected validation result: %v", idx, err)
+				}
+			})
 	}
 	wg.Wait()
 }
@@ -303,37 +305,38 @@ func TestAuditStream_ConcurrentPublishAndSubscribe(t *testing.T) {
 
 	// Concurrently subscribe and drain
 	for i := 0; i < 5; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			ch := stream.Subscribe(ctx)
-			for {
-				select {
-				case _, ok := <-ch:
-					if !ok {
+		goroutinelabels.NewGoroutine("test_audit_stream_subscribe", "concurrent stream subscriber").
+			WithWaitGroup(&wg).
+			StartSimple(func() {
+				ch := stream.Subscribe(ctx)
+				for {
+					select {
+					case _, ok := <-ch:
+						if !ok {
+							return
+						}
+					case <-ctx.Done():
 						return
 					}
-				case <-ctx.Done():
-					return
 				}
-			}
-		}()
+			})
 	}
 
 	// Concurrently publish
 	for i := 0; i < 10; i++ {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			for j := 0; j < 10; j++ {
-				stream.Publish(ctx, AuditRecord{
-					ID:        fmt.Sprintf("conc-%d-%d", idx, j),
-					Action:    "publish",
-					Target:    "target",
-					Timestamp: time.Now().Format(time.RFC3339),
-				})
-			}
-		}(i)
+		idx := i
+		goroutinelabels.NewGoroutine("test_audit_stream_publish", "concurrent stream publisher").
+			WithWaitGroup(&wg).
+			StartSimple(func() {
+				for j := 0; j < 10; j++ {
+					stream.Publish(ctx, AuditRecord{
+						ID:        fmt.Sprintf("conc-%d-%d", idx, j),
+						Action:    "publish",
+						Target:    "target",
+						Timestamp: time.Now().Format(time.RFC3339),
+					})
+				}
+			})
 	}
 
 	wg.Wait()

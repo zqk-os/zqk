@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/security/secretpatterns"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -48,87 +49,94 @@ type EvaluationResult struct {
 // EvaluateCommand inspects a shell command line and enforces the project denylist,
 // canonical secret patterns, and fail-closed invariants.
 func EvaluateCommand(req EvaluationRequest) *EvaluationResult {
-	dl := req.Denylist
-	var loadErr error
-	if dl == nil {
-		dl, loadErr = LoadDenylist(req.ProjectRoot)
-	}
-
-	policyID := DefaultPolicyID
-	if dl != nil && dl.PolicyID != "" {
-		policyID = dl.PolicyID
-	}
+	dl, loadErr, policyID := resolveDenylistAndPolicy(req.Denylist, req.ProjectRoot)
 
 	// Classify segments even if denylist failed to load so purely local commands stay unaffected.
 	segments := ClassifyCommandLine(req.CommandLine, req.Cwd, req.ProjectRoot, dl)
 	if len(segments) == 0 {
-		return &EvaluationResult{
-			Allowed:          true,
-			DestinationClass: DestLocal,
-			CommandWord:      "none",
-			Kind:             KindNone,
-			PolicyID:         policyID,
-			ReasonCode:       ReasonAllowedLocal,
-		}
+		return localAllowedResult("none", policyID)
 	}
 
-	// If any segment is unparseable, fail closed immediately.
-	for _, seg := range segments {
-		if seg.Unparseable {
-			res := &EvaluationResult{
-				Allowed:          false,
-				DestinationClass: DestPublic,
-				CommandWord:      seg.CommandWord,
-				Kind:             seg.Kind,
-				PolicyID:         policyID,
-				MatchedLabels:    []string{seg.ReasonCode},
-				ReasonCode:       seg.ReasonCode,
-			}
-			recordIfEnabled(req, res)
-			return res
-		}
-	}
-
-	// Check if all segments are local.
-	hasOutbound := false
-	for _, seg := range segments {
-		if seg.DestinationClass != DestLocal {
-			hasOutbound = true
-			break
-		}
-	}
-	if !hasOutbound {
-		return &EvaluationResult{
-			Allowed:          true,
-			DestinationClass: DestLocal,
-			CommandWord:      segments[0].CommandWord,
-			Kind:             KindNone,
-			PolicyID:         policyID,
-			ReasonCode:       ReasonAllowedLocal,
-		}
-	}
-
-	// Fail closed for outbound calls when the denylist is missing or invalid.
-	if loadErr != nil || dl == nil {
-		reason := ReasonDenylistInvalid
-		if !DenylistExists(req.ProjectRoot) {
-			reason = ReasonDenylistMissing
-		}
-		firstOutbound := firstOutboundSegment(segments)
-		res := &EvaluationResult{
-			Allowed:          false,
-			DestinationClass: DestPublic,
-			CommandWord:      firstOutbound.CommandWord,
-			Kind:             firstOutbound.Kind,
-			PolicyID:         policyID,
-			MatchedLabels:    []string{reason},
-			ReasonCode:       reason,
-		}
+	if res := firstUnparseableResult(segments, policyID); res != nil {
 		recordIfEnabled(req, res)
 		return res
 	}
 
-	// Evaluate every outbound segment; block if any public segment fails inspection.
+	if !hasOutboundSegment(segments) {
+		return localAllowedResult(segments[0].CommandWord, policyID)
+	}
+
+	// Fail closed for outbound calls when the denylist is missing or invalid.
+	if loadErr != nil || dl == nil {
+		firstOutbound := firstOutboundSegment(segments)
+		res := denylistUnavailableResult(req.ProjectRoot, firstOutbound.CommandWord, firstOutbound.Kind, policyID)
+		recordIfEnabled(req, res)
+		return res
+	}
+
+	res := evaluateOutboundSegments(segments, dl, policyID)
+	recordIfEnabled(req, res)
+	return res
+}
+
+func resolveDenylistAndPolicy(dl *Denylist, projectRoot string) (*Denylist, error, string) {
+	var loadErr error
+	if dl == nil {
+		dl, loadErr = LoadDenylist(projectRoot)
+	}
+	policyID := DefaultPolicyID
+	if dl != nil && dl.PolicyID != "" {
+		policyID = dl.PolicyID
+	}
+	return dl, loadErr, policyID
+}
+
+func localAllowedResult(cmdWord, policyID string) *EvaluationResult {
+	return &EvaluationResult{
+		Allowed:          true,
+		DestinationClass: DestLocal,
+		CommandWord:      cmdWord,
+		Kind:             KindNone,
+		PolicyID:         policyID,
+		ReasonCode:       ReasonAllowedLocal,
+	}
+}
+
+func firstUnparseableResult(segments []ClassifiedCommand, policyID string) *EvaluationResult {
+	for _, seg := range segments {
+		if seg.Unparseable {
+			return blockedPublicResult(seg, policyID, seg.ReasonCode, seg.ReasonCode)
+		}
+	}
+	return nil
+}
+
+func hasOutboundSegment(segments []ClassifiedCommand) bool {
+	for _, seg := range segments {
+		if seg.DestinationClass != DestLocal {
+			return true
+		}
+	}
+	return false
+}
+
+func denylistUnavailableResult(projectRoot, cmdWord string, kind OutboundKind, policyID string) *EvaluationResult {
+	reason := ReasonDenylistInvalid
+	if !DenylistExists(projectRoot) {
+		reason = ReasonDenylistMissing
+	}
+	return &EvaluationResult{
+		Allowed:          false,
+		DestinationClass: DestPublic,
+		CommandWord:      cmdWord,
+		Kind:             kind,
+		PolicyID:         policyID,
+		MatchedLabels:    []string{reason},
+		ReasonCode:       reason,
+	}
+}
+
+func evaluateOutboundSegments(segments []ClassifiedCommand, dl *Denylist, policyID string) *EvaluationResult {
 	var lastOutbound ClassifiedCommand
 	for _, seg := range segments {
 		if seg.DestinationClass == DestLocal {
@@ -138,10 +146,7 @@ func EvaluateCommand(req EvaluationRequest) *EvaluationResult {
 		if seg.DestinationClass == DestPrivate {
 			continue
 		}
-
-		segRes := inspectPublicSegment(seg, dl, policyID)
-		if !segRes.Allowed {
-			recordIfEnabled(req, segRes)
+		if segRes := inspectPublicSegment(seg, dl, policyID); !segRes.Allowed {
 			return segRes
 		}
 	}
@@ -150,7 +155,7 @@ func EvaluateCommand(req EvaluationRequest) *EvaluationResult {
 	if lastOutbound.DestinationClass == DestPrivate {
 		reason = ReasonAllowedPrivate
 	}
-	res := &EvaluationResult{
+	return &EvaluationResult{
 		Allowed:          true,
 		DestinationClass: lastOutbound.DestinationClass,
 		CommandWord:      lastOutbound.CommandWord,
@@ -158,39 +163,16 @@ func EvaluateCommand(req EvaluationRequest) *EvaluationResult {
 		PolicyID:         policyID,
 		ReasonCode:       reason,
 	}
-	recordIfEnabled(req, res)
-	return res
 }
 
 // EvaluateWebTool evaluates a non-shell web search or web fetch tool call (e.g. WebSearch, WebFetch)
 // against `any`-scoped denylist rules and canonical secret patterns.
 func EvaluateWebTool(toolName, destination, payload, projectRoot string, dl *Denylist, recordAudit bool) *EvaluationResult {
-	var loadErr error
-	if dl == nil {
-		dl, loadErr = LoadDenylist(projectRoot)
-	}
-	policyID := DefaultPolicyID
-	if dl != nil && dl.PolicyID != "" {
-		policyID = dl.PolicyID
-	}
+	dl, loadErr, policyID := resolveDenylistAndPolicy(dl, projectRoot)
 
 	if loadErr != nil || dl == nil {
-		reason := ReasonDenylistInvalid
-		if !DenylistExists(projectRoot) {
-			reason = ReasonDenylistMissing
-		}
-		res := &EvaluationResult{
-			Allowed:          false,
-			DestinationClass: DestPublic,
-			CommandWord:      toolName,
-			Kind:             KindQuery,
-			PolicyID:         policyID,
-			MatchedLabels:    []string{reason},
-			ReasonCode:       reason,
-		}
-		if recordAudit {
-			_ = RecordAudit(projectRoot, auditEntryFromResult(res))
-		}
+		res := denylistUnavailableResult(projectRoot, toolName, KindQuery, policyID)
+		recordAuditDecision(projectRoot, recordAudit, res)
 		return res
 	}
 
@@ -203,9 +185,7 @@ func EvaluateWebTool(toolName, destination, payload, projectRoot string, dl *Den
 			PolicyID:         policyID,
 			ReasonCode:       ReasonAllowedPrivate,
 		}
-		if recordAudit {
-			_ = RecordAudit(projectRoot, auditEntryFromResult(res))
-		}
+		recordAuditDecision(projectRoot, recordAudit, res)
 		return res
 	}
 
@@ -224,9 +204,7 @@ func EvaluateWebTool(toolName, destination, payload, projectRoot string, dl *Den
 			MatchedLabels:    labels,
 			ReasonCode:       reasonCode,
 		}
-		if recordAudit {
-			_ = RecordAudit(projectRoot, auditEntryFromResult(res))
-		}
+		recordAuditDecision(projectRoot, recordAudit, res)
 		return res
 	}
 
@@ -238,9 +216,7 @@ func EvaluateWebTool(toolName, destination, payload, projectRoot string, dl *Den
 		PolicyID:         policyID,
 		ReasonCode:       ReasonAllowedClean,
 	}
-	if recordAudit {
-		_ = RecordAudit(projectRoot, auditEntryFromResult(res))
-	}
+	recordAuditDecision(projectRoot, recordAudit, res)
 	return res
 }
 
@@ -253,52 +229,38 @@ func firstOutboundSegment(segments []ClassifiedCommand) ClassifiedCommand {
 	return segments[0]
 }
 
-func inspectPublicSegment(seg ClassifiedCommand, dl *Denylist, policyID string) *EvaluationResult {
-	// 1. Fail closed if any token contains dynamic variable or command substitution.
+func blockedPublicResult(seg ClassifiedCommand, policyID, reasonCode string, labels ...string) *EvaluationResult {
+	return &EvaluationResult{
+		Allowed:          false,
+		DestinationClass: DestPublic,
+		CommandWord:      seg.CommandWord,
+		Kind:             seg.Kind,
+		PolicyID:         policyID,
+		MatchedLabels:    labels,
+		ReasonCode:       reasonCode,
+	}
+}
+
+func hasDynamicExpansion(seg ClassifiedCommand) bool {
 	for _, tok := range seg.Tokens {
 		if tok.hasDynamicExpansion {
-			return &EvaluationResult{
-				Allowed:          false,
-				DestinationClass: DestPublic,
-				CommandWord:      seg.CommandWord,
-				Kind:             seg.Kind,
-				PolicyID:         policyID,
-				MatchedLabels:    []string{ReasonDynamicContent},
-				ReasonCode:       ReasonDynamicContent,
-			}
+			return true
 		}
 	}
-
-	// 2. Fail closed on dynamic expansions inside unquoted heredocs or herestrings.
 	for _, hd := range seg.Heredocs {
 		if !hd.quoted && containsUnescapedShellExpansion(hd.body) {
-			return &EvaluationResult{
-				Allowed:          false,
-				DestinationClass: DestPublic,
-				CommandWord:      seg.CommandWord,
-				Kind:             seg.Kind,
-				PolicyID:         policyID,
-				MatchedLabels:    []string{ReasonDynamicContent},
-				ReasonCode:       ReasonDynamicContent,
-			}
+			return true
 		}
 	}
 	for _, hs := range seg.Herestrings {
 		if hs.hasDynamicExpansion {
-			return &EvaluationResult{
-				Allowed:          false,
-				DestinationClass: DestPublic,
-				CommandWord:      seg.CommandWord,
-				Kind:             seg.Kind,
-				PolicyID:         policyID,
-				MatchedLabels:    []string{ReasonDynamicContent},
-				ReasonCode:       ReasonDynamicContent,
-			}
+			return true
 		}
 	}
+	return false
+}
 
-	// 3. Collect payload sources: inline args, resolved destination, heredocs, herestrings, and body files.
-	var contentBuf strings.Builder
+func appendSegmentInlineContent(seg ClassifiedCommand, contentBuf *strings.Builder) {
 	for _, a := range seg.Args {
 		contentBuf.WriteString(a)
 		contentBuf.WriteByte('\n')
@@ -315,23 +277,9 @@ func inspectPublicSegment(seg ClassifiedCommand, dl *Denylist, policyID string) 
 		contentBuf.WriteString(hs.value)
 		contentBuf.WriteByte('\n')
 	}
+}
 
-	fileRefs, readsStdin := extractPayloadFileRefs(seg.CommandWord, seg.Args)
-
-	// Fail closed if the outbound command reads stdin from a pipe (not a statically known heredoc/herestring).
-	if readsStdin && seg.HasPipedStdin && len(seg.Heredocs) == 0 && len(seg.Herestrings) == 0 {
-		return &EvaluationResult{
-			Allowed:          false,
-			DestinationClass: DestPublic,
-			CommandWord:      seg.CommandWord,
-			Kind:             seg.Kind,
-			PolicyID:         policyID,
-			MatchedLabels:    []string{ReasonDynamicContent},
-			ReasonCode:       ReasonDynamicContent,
-		}
-	}
-
-	// 4. Read and validate all referenced payload/body files (fail closed on missing/unreadable/binary).
+func appendPayloadFiles(seg ClassifiedCommand, fileRefs []string, policyID string, contentBuf *strings.Builder) *EvaluationResult {
 	for _, ref := range fileRefs {
 		fullPath := ref
 		if !filepath.IsAbs(fullPath) && seg.EffectiveWorkingDir != "" {
@@ -339,43 +287,43 @@ func inspectPublicSegment(seg ClassifiedCommand, dl *Denylist, policyID string) 
 		}
 		data, err := fileutil.ReadFile(fullPath)
 		if err != nil {
-			return &EvaluationResult{
-				Allowed:          false,
-				DestinationClass: DestPublic,
-				CommandWord:      seg.CommandWord,
-				Kind:             seg.Kind,
-				PolicyID:         policyID,
-				MatchedLabels:    []string{ReasonUnreadableFile},
-				ReasonCode:       ReasonUnreadableFile,
-			}
+			return blockedPublicResult(seg, policyID, ReasonUnreadableFile, ReasonUnreadableFile)
 		}
 		if isLikelyBinary(data) {
-			return &EvaluationResult{
-				Allowed:          false,
-				DestinationClass: DestPublic,
-				CommandWord:      seg.CommandWord,
-				Kind:             seg.Kind,
-				PolicyID:         policyID,
-				MatchedLabels:    []string{ReasonBinaryFile},
-				ReasonCode:       ReasonBinaryFile,
-			}
+			return blockedPublicResult(seg, policyID, ReasonBinaryFile, ReasonBinaryFile)
 		}
 		contentBuf.Write(data)
 		contentBuf.WriteByte('\n')
 	}
+	return nil
+}
 
-	// 5. Scan aggregated payload against denylist rules (scoped by Kind) and canonical secret patterns.
+func inspectPublicSegment(seg ClassifiedCommand, dl *Denylist, policyID string) *EvaluationResult {
+	// 1. Fail closed if any token, unquoted heredoc, or herestring contains dynamic expansion.
+	if hasDynamicExpansion(seg) {
+		return blockedPublicResult(seg, policyID, ReasonDynamicContent, ReasonDynamicContent)
+	}
+
+	// 2. Collect payload sources: inline args, resolved destination, heredocs, herestrings, and body files.
+	var contentBuf strings.Builder
+	appendSegmentInlineContent(seg, &contentBuf)
+
+	fileRefs, readsStdin := extractPayloadFileRefs(seg.CommandWord, seg.Args)
+
+	// Fail closed if the outbound command reads stdin from a pipe (not a statically known heredoc/herestring).
+	if readsStdin && seg.HasPipedStdin && len(seg.Heredocs) == 0 && len(seg.Herestrings) == 0 {
+		return blockedPublicResult(seg, policyID, ReasonDynamicContent, ReasonDynamicContent)
+	}
+
+	// 3. Read and validate all referenced payload/body files (fail closed on missing/unreadable/binary).
+	if blocked := appendPayloadFiles(seg, fileRefs, policyID, &contentBuf); blocked != nil {
+		return blocked
+	}
+
+	// 4. Scan aggregated payload against denylist rules (scoped by Kind) and canonical secret patterns.
 	labels, reasonCode := scanContentForLabels(contentBuf.String(), seg.Kind, dl)
 	if len(labels) > 0 {
-		return &EvaluationResult{
-			Allowed:          false,
-			DestinationClass: DestPublic,
-			CommandWord:      seg.CommandWord,
-			Kind:             seg.Kind,
-			PolicyID:         policyID,
-			MatchedLabels:    labels,
-			ReasonCode:       reasonCode,
-		}
+		return blockedPublicResult(seg, policyID, reasonCode, labels...)
 	}
 
 	return &EvaluationResult{
@@ -445,106 +393,111 @@ func extractPayloadFileRefs(cmdWord string, args []string) (files []string, read
 
 	switch cmdWord {
 	case "gh", "glab":
-		for i := 1; i < len(args); i++ {
-			a := args[i]
-			switch {
-			case a == "--body-file" || a == "--notes-file" || a == "--input":
-				if i+1 < len(args) {
-					addRef(args[i+1])
-					i++
-				}
-			case strings.HasPrefix(a, "--body-file="):
-				addRef(strings.TrimPrefix(a, "--body-file="))
-			case strings.HasPrefix(a, "--notes-file="):
-				addRef(strings.TrimPrefix(a, "--notes-file="))
-			case strings.HasPrefix(a, "--input="):
-				addRef(strings.TrimPrefix(a, "--input="))
-			case a == "-F":
-				if i+1 < len(args) {
-					val := args[i+1]
-					i++
-					// `gh api -F key=@file` vs `gh issue create -F body.md`
-					if eq := strings.IndexByte(val, '='); eq >= 0 {
-						rhs := val[eq+1:]
-						if strings.HasPrefix(rhs, "@") {
-							addRef(rhs[1:])
-						}
-					} else {
-						addRef(val)
-					}
-				}
-			case strings.HasPrefix(a, "-F") && len(a) > 2 && !strings.HasPrefix(a, "--"):
-				val := a[2:]
-				if eq := strings.IndexByte(val, '='); eq >= 0 {
-					rhs := val[eq+1:]
-					if strings.HasPrefix(rhs, "@") {
-						addRef(rhs[1:])
-					}
-				} else {
-					addRef(val)
-				}
-			}
-		}
-
+		extractForgePayloadFileRefs(args, addRef)
 	case "curl":
-		for i := 1; i < len(args); i++ {
-			a := args[i]
-			switch {
-			case a == "-d" || a == "--data" || a == "--data-binary" || a == "--data-urlencode" || a == "--data-ascii" || a == "--json":
-				if i+1 < len(args) {
-					val := args[i+1]
-					i++
-					if strings.HasPrefix(val, "@") {
-						addRef(val[1:])
-					}
-				}
-			case strings.HasPrefix(a, "-d@"):
-				addRef(strings.TrimPrefix(a, "-d@"))
-			case strings.HasPrefix(a, "--data=@"):
-				addRef(strings.TrimPrefix(a, "--data=@"))
-			case strings.HasPrefix(a, "--data-binary=@"):
-				addRef(strings.TrimPrefix(a, "--data-binary=@"))
-			case strings.HasPrefix(a, "--data-urlencode=@"):
-				addRef(strings.TrimPrefix(a, "--data-urlencode=@"))
-			case strings.HasPrefix(a, "--data-ascii=@"):
-				addRef(strings.TrimPrefix(a, "--data-ascii=@"))
-			case strings.HasPrefix(a, "--json=@"):
-				addRef(strings.TrimPrefix(a, "--json=@"))
-			case a == "-T" || a == "--upload-file":
-				if i+1 < len(args) {
-					addRef(args[i+1])
-					i++
-				}
-			case strings.HasPrefix(a, "--upload-file="):
-				addRef(strings.TrimPrefix(a, "--upload-file="))
-			case a == "-F" || a == "--form":
-				if i+1 < len(args) {
-					extractCurlFormFileRef(args[i+1], addRef)
-					i++
-				}
-			case strings.HasPrefix(a, "--form="):
-				extractCurlFormFileRef(strings.TrimPrefix(a, "--form="), addRef)
-			}
-		}
-
+		extractCurlPayloadFileRefs(args, addRef)
 	case "wget":
-		for i := 1; i < len(args); i++ {
-			a := args[i]
-			switch {
-			case a == "--post-file" || a == "--body-file":
-				if i+1 < len(args) {
-					addRef(args[i+1])
-					i++
-				}
-			case strings.HasPrefix(a, "--post-file="):
-				addRef(strings.TrimPrefix(a, "--post-file="))
-			case strings.HasPrefix(a, "--body-file="):
-				addRef(strings.TrimPrefix(a, "--body-file="))
-			}
-		}
+		extractWgetPayloadFileRefs(args, addRef)
 	}
 
 	return files, readsStdin
+}
+
+func extractForgePayloadFileRefs(args []string, addRef func(string)) {
+	for i := 1; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--body-file" || a == "--notes-file" || a == "--input":
+			if i+1 < len(args) {
+				addRef(args[i+1])
+				i++
+			}
+		case strings.HasPrefix(a, "--body-file="):
+			addRef(strings.TrimPrefix(a, "--body-file="))
+		case strings.HasPrefix(a, "--notes-file="):
+			addRef(strings.TrimPrefix(a, "--notes-file="))
+		case strings.HasPrefix(a, "--input="):
+			addRef(strings.TrimPrefix(a, "--input="))
+		case a == "-F":
+			if i+1 < len(args) {
+				addForgeFieldRef(args[i+1], addRef)
+				i++
+			}
+		case strings.HasPrefix(a, "-F") && len(a) > 2 && !strings.HasPrefix(a, "--"):
+			addForgeFieldRef(a[2:], addRef)
+		}
+	}
+}
+
+func addForgeFieldRef(val string, addRef func(string)) {
+	// `gh api -F key=@file` vs `gh issue create -F body.md`
+	if eq := strings.IndexByte(val, '='); eq >= 0 {
+		rhs := val[eq+1:]
+		if strings.HasPrefix(rhs, "@") {
+			addRef(rhs[1:])
+		}
+		return
+	}
+	addRef(val)
+}
+
+func extractCurlPayloadFileRefs(args []string, addRef func(string)) {
+	for i := 1; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-d" || a == "--data" || a == "--data-binary" || a == "--data-urlencode" || a == "--data-ascii" || a == "--json":
+			if i+1 < len(args) {
+				val := args[i+1]
+				i++
+				if strings.HasPrefix(val, "@") {
+					addRef(val[1:])
+				}
+			}
+		case strings.HasPrefix(a, "-d@"):
+			addRef(strings.TrimPrefix(a, "-d@"))
+		case strings.HasPrefix(a, "--data=@"):
+			addRef(strings.TrimPrefix(a, "--data=@"))
+		case strings.HasPrefix(a, "--data-binary=@"):
+			addRef(strings.TrimPrefix(a, "--data-binary=@"))
+		case strings.HasPrefix(a, "--data-urlencode=@"):
+			addRef(strings.TrimPrefix(a, "--data-urlencode=@"))
+		case strings.HasPrefix(a, "--data-ascii=@"):
+			addRef(strings.TrimPrefix(a, "--data-ascii=@"))
+		case strings.HasPrefix(a, "--json=@"):
+			addRef(strings.TrimPrefix(a, "--json=@"))
+		case a == "-T" || a == "--upload-file":
+			if i+1 < len(args) {
+				addRef(args[i+1])
+				i++
+			}
+		case strings.HasPrefix(a, "--upload-file="):
+			addRef(strings.TrimPrefix(a, "--upload-file="))
+		case a == "-F" || a == "--form":
+			if i+1 < len(args) {
+				extractCurlFormFileRef(args[i+1], addRef)
+				i++
+			}
+		case strings.HasPrefix(a, "--form="):
+			extractCurlFormFileRef(strings.TrimPrefix(a, "--form="), addRef)
+		}
+	}
+}
+
+func extractWgetPayloadFileRefs(args []string, addRef func(string)) {
+	for i := 1; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--post-file" || a == "--body-file":
+			if i+1 < len(args) {
+				addRef(args[i+1])
+				i++
+			}
+		case strings.HasPrefix(a, "--post-file="):
+			addRef(strings.TrimPrefix(a, "--post-file="))
+		case strings.HasPrefix(a, "--body-file="):
+			addRef(strings.TrimPrefix(a, "--body-file="))
+		}
+	}
 }
 
 func extractCurlFormFileRef(val string, addRef func(string)) {
@@ -577,10 +530,16 @@ func isLikelyBinary(data []byte) bool {
 }
 
 func recordIfEnabled(req EvaluationRequest, res *EvaluationResult) {
-	if !req.RecordAudit || res == nil {
+	recordAuditDecision(req.ProjectRoot, req.RecordAudit, res)
+}
+
+func recordAuditDecision(projectRoot string, enabled bool, res *EvaluationResult) {
+	if !enabled || res == nil {
 		return
 	}
-	_ = RecordAudit(req.ProjectRoot, auditEntryFromResult(res))
+	if err := RecordAudit(projectRoot, auditEntryFromResult(res)); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func auditEntryFromResult(res *EvaluationResult) AuditEntry {

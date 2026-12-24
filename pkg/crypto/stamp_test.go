@@ -52,7 +52,10 @@ func TestVerifyStamp_InvalidKey(t *testing.T) {
 	}
 
 	// Generate a different key
-	pub2, _, _ := ed25519.GenerateKey(nil)
+	pub2, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatalf("failed to generate second key: %v", err)
+	}
 	pubHex2 := hex.EncodeToString(pub2)
 
 	_, err = VerifyStamp(stamp, pubHex2)

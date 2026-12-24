@@ -190,10 +190,13 @@ func TestSettlementEngine_NegativeAdversarialBoundaries(t *testing.T) {
 	testConcurrentProposalThreadSafety(t)
 }
 
-func testQuorumAndEpochRejection(t *testing.T) {
+func newTestSettlementHarness(peers int) (*ConsensusLedger, *SettlementEngine, context.Context) {
 	ledger := NewConsensusLedger()
-	engine := NewSettlementEngine(ledger, 3)
-	ctx := context.Background()
+	return ledger, NewSettlementEngine(ledger, peers), context.Background()
+}
+
+func testQuorumAndEpochRejection(t *testing.T) {
+	ledger, engine, ctx := newTestSettlementHarness(3)
 
 	// 1. Quorum shortfall (only 1 vote approved out of 3 total peers)
 	shortfallProposal := &SettlementProposal{
@@ -229,9 +232,7 @@ func testQuorumAndEpochRejection(t *testing.T) {
 }
 
 func testBrokenChainAndHashMismatchRejection(t *testing.T) {
-	ledger := NewConsensusLedger()
-	engine := NewSettlementEngine(ledger, 3)
-	ctx := context.Background()
+	_, engine, ctx := newTestSettlementHarness(3)
 
 	validGenesis := &SettlementProposal{
 		Index:        0,
@@ -265,9 +266,7 @@ func testBrokenChainAndHashMismatchRejection(t *testing.T) {
 }
 
 func testConcurrentProposalThreadSafety(t *testing.T) {
-	ledger := NewConsensusLedger()
-	engine := NewSettlementEngine(ledger, 10)
-	ctx := context.Background()
+	_, engine, ctx := newTestSettlementHarness(10)
 
 	var wg sync.WaitGroup
 	for i := 0; i < 20; i++ {
@@ -283,7 +282,9 @@ func testConcurrentProposalThreadSafety(t *testing.T) {
 				Payload:   []byte("ping"),
 				EmittedAt: time.Now().UTC(),
 			}
-			_ = engine.EmitShockwave(ctx, ev)
+			if err := engine.EmitShockwave(ctx, ev); err != nil {
+				t.Errorf("concurrent EmitShockwave failed: %v", err)
+			}
 		})
 	}
 	wg.Wait()
