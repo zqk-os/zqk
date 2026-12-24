@@ -8,6 +8,7 @@ import (
 	stdtesting "testing"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -20,7 +21,7 @@ func TestMain(m *stdtesting.M) {
 	exitCode := m.Run()
 	if exitCode == 0 {
 		if leakErr := checkNestedProjectDataDirLeak(hadNestedDataDir, fileutil.Exists(paths.ProjectDataDir)); leakErr != nil {
-			fmt.Fprintln(os.Stderr, leakErr)
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error("nested project data dir leak detected", leakErr).Log()
 			os.Exit(1)
 		}
 	}
@@ -104,7 +105,7 @@ func TestCheckNestedProjectDataDirLeak_FailClosed(t *stdtesting.T) {
 func TestHermeticServerIsolation_NoNestedDataDirInPackageCWD(t *stdtesting.T) {
 	t.Parallel()
 
-	cwd, err := os.Getwd()
+	cwd, err := fileutil.Getwd()
 	if err != nil {
 		t.Fatalf("resolve package cwd: %v", err)
 	}

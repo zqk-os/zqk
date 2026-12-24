@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -18,7 +20,7 @@ func TestMain(m *testing.M) {
 	status := m.Run()
 	if status == 0 {
 		if err := detectNestedProjectDataDirLeak(existedBefore, fileutil.Exists(paths.ProjectDataDir)); err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error("nested project data dir leak detected", err).Log()
 			os.Exit(1)
 		}
 	}
@@ -53,7 +55,7 @@ func TestDetectNestedProjectDataDirLeak_FailClosed(t *testing.T) {
 }
 
 func TestStartLoopbackAuthServer_IsolatesProjectRoot(t *testing.T) {
-	cwd, err := os.Getwd()
+	cwd, err := fileutil.Getwd()
 	if err != nil {
 		t.Fatalf("resolve package cwd: %v", err)
 	}
