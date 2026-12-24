@@ -152,7 +152,11 @@ func scanFileForSecrets(filePath, root string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = f.Close() }()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
 
 	rel, err := filepath.Rel(root, filePath)
 	if err != nil {

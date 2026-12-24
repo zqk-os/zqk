@@ -1,7 +1,6 @@
 package policy
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"os"
@@ -9,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/git"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -31,119 +31,14 @@ func (g *GoroutinesGate) Run(ctx context.Context, opts RunOptions) (*Result, err
 	return runWithResolvedRoot(opts, func(root string) (*Result, error) {
 		var violations []string
 		var warnings []string
-		var filesToScan []string
 
-		if len(opts.Files) > 0 {
-			for _, f := range opts.Files {
-				if strings.HasSuffix(f, ".go") {
-					filesToScan = append(filesToScan, f)
-				}
-			}
-		} else if opts.Scope == "staged" {
-			filesToScan = getStagedGoFiles(root)
-		} else {
-			dirs := []string{
-				filepath.Join(root, "cmd"),
-				filepath.Join(root, "pkg"),
-				filepath.Join(root, "internal"),
-			}
-			for _, dir := range dirs {
-				if _, err := fileutil.Stat(dir); fileutil.IsNotExist(err) {
-					continue
-				}
-				_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, walkErr error) error {
-					if walkErr != nil || d.IsDir() {
-						logging.LogSwallowedError(walkErr)
-						return nil
-					}
-					if strings.HasSuffix(path, ".go") {
-						filesToScan = append(filesToScan, path)
-					}
-					return nil
-				})
-			}
-		}
+		filesToScan := resolveGoroutinesFilesToScan(root, opts)
+		strict := len(opts.Files) > 0 || opts.Scope == "staged"
 
 		for _, file := range filesToScan {
-			rel, err := filepath.Rel(root, file)
-			if err != nil {
-				rel = file
-			}
-			normalizedRel := filepath.ToSlash(rel)
-
-			if strings.HasPrefix(normalizedRel, "pkg/goroutinelabels/") ||
-				strings.HasPrefix(normalizedRel, "scripts/") ||
-				strings.HasPrefix(normalizedRel, "internal/testing/") {
-				continue
-			}
-
-			fullPath := file
-			if !filepath.IsAbs(fullPath) {
-				fullPath = filepath.Join(root, file)
-			}
-
-			f, openErr := fileutil.Open(fullPath)
-			if openErr != nil {
-				continue
-			}
-
-			scanner := bufio.NewScanner(f)
-			lineNum := 0
-			inBlockComment := false
-
-			for scanner.Scan() {
-				lineNum++
-				line := scanner.Text()
-				trimmed := strings.TrimSpace(line)
-
-				if strings.HasPrefix(trimmed, "/*") {
-					inBlockComment = true
-				}
-				if inBlockComment {
-					if strings.Contains(trimmed, "*/") {
-						inBlockComment = false
-					}
-					continue
-				}
-
-				if strings.HasPrefix(trimmed, "//") {
-					continue // skip line comments
-				}
-
-				// Exclude command invocations in strings/docs (e.g. "go install", "go build", "go test", "go get", "go mod")
-				if strings.HasPrefix(trimmed, "go install") ||
-					strings.HasPrefix(trimmed, "go build") ||
-					strings.HasPrefix(trimmed, "go test") ||
-					strings.HasPrefix(trimmed, "go get") ||
-					strings.HasPrefix(trimmed, "go run") ||
-					strings.HasPrefix(trimmed, "go vet") ||
-					strings.HasPrefix(trimmed, "go mod") {
-					continue
-				}
-
-				if rawGoRegex.MatchString(line) {
-					if !strings.Contains(line, "goroutinelabels") && !strings.Contains(line, "nolint:goroutine") {
-						msg := fmt.Sprintf("%s:%d: bare goroutine spawn detected (use goroutinelabels or concurrency pool): %s", rel, lineNum, trimmed)
-						// If running repo-wide without explicit files or staged scope, treat existing debt as warnings
-						if len(opts.Files) == 0 && opts.Scope != "staged" {
-							warnings = append(warnings, msg)
-						} else {
-							violations = append(violations, msg)
-						}
-					}
-				} else if errgroupGoRegex.MatchString(line) {
-					if !strings.Contains(line, "goroutinelabels") && !strings.Contains(line, "nolint:goroutine") {
-						msg := fmt.Sprintf("%s:%d: unmonitored errgroup .Go spawn detected (use goroutinelabels or concurrency pool): %s", rel, lineNum, trimmed)
-						// If running repo-wide without explicit files or staged scope, treat existing debt as warnings
-						if len(opts.Files) == 0 && opts.Scope != "staged" {
-							warnings = append(warnings, msg)
-						} else {
-							violations = append(violations, msg)
-						}
-					}
-				}
-			}
-			_ = f.Close()
+			fileViolations, fileWarnings := scanGoroutinesFile(root, file, strict)
+			violations = append(violations, fileViolations...)
+			warnings = append(warnings, fileWarnings...)
 		}
 
 		if len(violations) > 0 {
@@ -165,11 +60,135 @@ func (g *GoroutinesGate) Run(ctx context.Context, opts RunOptions) (*Result, err
 	})
 }
 
+func resolveGoroutinesFilesToScan(root string, opts RunOptions) []string {
+	if len(opts.Files) > 0 {
+		return filterGoFiles(opts.Files)
+	}
+	if opts.Scope == "staged" {
+		return getStagedGoFiles(root)
+	}
+	return walkRepoGoFiles(root)
+}
+
+func filterGoFiles(files []string) []string {
+	var goFiles []string
+	for _, f := range files {
+		if strings.HasSuffix(f, ".go") {
+			goFiles = append(goFiles, f)
+		}
+	}
+	return goFiles
+}
+
+func walkRepoGoFiles(root string) []string {
+	dirs := []string{
+		filepath.Join(root, "cmd"),
+		filepath.Join(root, "pkg"),
+		filepath.Join(root, "internal"),
+	}
+	var files []string
+	for _, dir := range dirs {
+		if _, err := fileutil.Stat(dir); fileutil.IsNotExist(err) {
+			continue
+		}
+		walkErr := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				logging.LogSwallowedError(err)
+				return nil
+			}
+			if strings.HasSuffix(path, ".go") {
+				files = append(files, path)
+			}
+			return nil
+		})
+		if walkErr != nil {
+			logging.LogSwallowedError(walkErr)
+		}
+	}
+	return files
+}
+
+func scanGoroutinesFile(root, file string, strict bool) ([]string, []string) {
+	rel, normalizedRel, fullPath := resolveScopedFile(root, file)
+	if strings.HasPrefix(normalizedRel, "pkg/goroutinelabels/") ||
+		strings.HasPrefix(normalizedRel, "scripts/") ||
+		strings.HasPrefix(normalizedRel, "internal/testing/") {
+		return nil, nil
+	}
+
+	var violations []string
+	var warnings []string
+	inBlockComment := false
+
+	scanFileLines(fullPath, func(lineNum int, line string) {
+		trimmed := strings.TrimSpace(line)
+
+		if strings.HasPrefix(trimmed, "/*") {
+			inBlockComment = true
+		}
+		if inBlockComment {
+			if strings.Contains(trimmed, "*/") {
+				inBlockComment = false
+			}
+			return
+		}
+
+		if strings.HasPrefix(trimmed, "//") || isGoCommandSnippet(trimmed) {
+			return
+		}
+
+		msg := detectGoroutineViolation(rel, lineNum, line, trimmed)
+		if msg == "" {
+			return
+		}
+		if strict {
+			violations = append(violations, msg)
+		} else {
+			warnings = append(warnings, msg)
+		}
+	})
+	return violations, warnings
+}
+
+func isGoCommandSnippet(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "go install") ||
+		strings.HasPrefix(trimmed, "go build") ||
+		strings.HasPrefix(trimmed, "go test") ||
+		strings.HasPrefix(trimmed, "go get") ||
+		strings.HasPrefix(trimmed, "go run") ||
+		strings.HasPrefix(trimmed, "go vet") ||
+		strings.HasPrefix(trimmed, "go mod")
+}
+
+func detectGoroutineViolation(rel string, lineNum int, line, trimmed string) string {
+	if strings.Contains(line, "goroutinelabels") || strings.Contains(line, "nolint:goroutine") {
+		return ""
+	}
+	if rawGoRegex.MatchString(line) {
+		return fmt.Sprintf("%s:%d: bare goroutine spawn detected (use goroutinelabels or concurrency pool): %s", rel, lineNum, trimmed)
+	}
+	if errgroupGoRegex.MatchString(line) {
+		return fmt.Sprintf("%s:%d: unmonitored errgroup .Go spawn detected (use goroutinelabels or concurrency pool): %s", rel, lineNum, trimmed)
+	}
+	return ""
+}
+
 func getStagedGoFiles(root string) []string {
-	out, err := fileutil.ReadFile(filepath.Join(root, ".git", "index"))
-	if err != nil && out == nil {
+	if _, err := fileutil.Stat(filepath.Join(root, ".git")); err != nil {
 		return nil
 	}
-	// Fallback to git command if possible
-	return nil
+	out, err := git.NewFacade(root).Diff("--cached", "--name-only", "--diff-filter=ACMR", "--", "*.go")
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil
+	}
+	var files []string
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || !strings.HasSuffix(trimmed, ".go") {
+			continue
+		}
+		files = append(files, filepath.Join(root, filepath.FromSlash(trimmed)))
+	}
+	return files
 }
