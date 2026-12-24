@@ -172,8 +172,8 @@ func isZQKModuleDir(dir string) bool {
 	if err != nil {
 		return false
 	}
-	line, _, _ := strings.Cut(string(data), "\n")
-	return strings.TrimSpace(line) == "module github.com/zqk-os/zqk"
+	firstLine := strings.SplitN(string(data), "\n", 2)[0]
+	return strings.TrimSpace(firstLine) == "module github.com/zqk-os/zqk"
 }
 
 // VerifyPackInRepo locates the module root starting from startDir and verifies all pack files.
