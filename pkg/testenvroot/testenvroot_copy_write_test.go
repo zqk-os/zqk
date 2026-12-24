@@ -119,17 +119,18 @@ func TestRepoWriteGuard_UnwatchedAndModifications(t *testing.T) {
 	}
 }
 
-func TestRepoWriteGuard_UnreadableSubdirDuringWalk(t *testing.T) {
-	t.Parallel()
+func newTestAndProjectRoots(t *testing.T) (string, string) {
+	t.Helper()
+	return t.TempDir(), t.TempDir()
+}
 
-	repo := t.TempDir()
-	procDir := filepath.Join(repo, paths.ProcessDir)
-	subDir := filepath.Join(procDir, "unreadable")
+func makeUnreadableYAMLSubdir(t *testing.T, parentDir string) string {
+	t.Helper()
+	subDir := filepath.Join(parentDir, "unreadable")
 	if err := fileutil.MkdirAll(subDir, paths.DirPerm755); err != nil {
 		t.Fatalf("failed to create unreadable dir: %v", err)
 	}
-	testFile := filepath.Join(subDir, "item.yaml")
-	if err := fileutil.WriteFile(testFile, []byte("a: 1\n"), paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(subDir, "item.yaml"), []byte("a: 1\n"), paths.FilePerm644); err != nil {
 		t.Fatalf("failed to write test file: %v", err)
 	}
 	if err := fileutil.Chmod(subDir, 0000); err != nil {
@@ -140,6 +141,15 @@ func TestRepoWriteGuard_UnreadableSubdirDuringWalk(t *testing.T) {
 			t.Logf("cleanup chmod failed: %v", err)
 		}
 	})
+	return subDir
+}
+
+func TestRepoWriteGuard_UnreadableSubdirDuringWalk(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	procDir := filepath.Join(repo, paths.ProcessDir)
+	makeUnreadableYAMLSubdir(t, procDir)
 
 	snap, err := SnapshotRepoState(repo)
 	if err != nil {
@@ -153,8 +163,7 @@ func TestRepoWriteGuard_UnreadableSubdirDuringWalk(t *testing.T) {
 func TestCopyPackSubdirYAML_Variations(t *testing.T) {
 	t.Parallel()
 
-	testRoot := t.TempDir()
-	projectRoot := t.TempDir()
+	testRoot, projectRoot := newTestAndProjectRoots(t)
 	packsDir := filepath.Join(projectRoot, "packs")
 	packSpecs := filepath.Join(packsDir, "test_pack", "specs")
 	if err := fileutil.MkdirAll(packSpecs, paths.DirPerm755); err != nil {
@@ -205,8 +214,7 @@ func TestCopyObjectSpecsAndLifecycles_ErrorBranches(t *testing.T) {
 	t.Parallel()
 
 	// CopyObjectSpecsFromProject error
-	testRoot := t.TempDir()
-	projectRoot := t.TempDir()
+	testRoot, projectRoot := newTestAndProjectRoots(t)
 	srcSpecs := filepath.Join(projectRoot, paths.ProcessInternalObjectSpecsDir)
 	if err := fileutil.MkdirAll(srcSpecs, paths.DirPerm755); err != nil {
 		t.Fatalf("failed to make srcSpecs: %v", err)
@@ -250,8 +258,7 @@ func TestCopyObjectSpecsAndLifecycles_ErrorBranches(t *testing.T) {
 func TestCopySpecIndexFromProject_TargetDirError(t *testing.T) {
 	t.Parallel()
 
-	testRoot := t.TempDir()
-	projectRoot := t.TempDir()
+	testRoot, projectRoot := newTestAndProjectRoots(t)
 	srcIndexDir := filepath.Join(projectRoot, paths.ProcessInternalDir)
 	if err := fileutil.MkdirAll(srcIndexDir, paths.DirPerm755); err != nil {
 		t.Fatalf("failed to make srcIndexDir: %v", err)
@@ -275,21 +282,7 @@ func TestCopyYAMLFiles_WalkErrors(t *testing.T) {
 
 	// Permission error during Walk
 	src := t.TempDir()
-	subDir := filepath.Join(src, "unreadable")
-	if err := fileutil.MkdirAll(subDir, paths.DirPerm755); err != nil {
-		t.Fatalf("failed to create subDir: %v", err)
-	}
-	if err := fileutil.WriteFile(filepath.Join(subDir, "item.yaml"), []byte("val: 1\n"), paths.FilePerm644); err != nil {
-		t.Fatalf("failed to write item.yaml: %v", err)
-	}
-	if err := fileutil.Chmod(subDir, 0000); err != nil {
-		t.Fatalf("failed to chmod subDir: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := fileutil.Chmod(subDir, paths.DirPerm755); err != nil {
-			t.Logf("cleanup chmod failed: %v", err)
-		}
-	})
+	makeUnreadableYAMLSubdir(t, src)
 
 	dst := t.TempDir()
 	if err := copyYAMLFiles(src, dst); err == nil {

@@ -272,8 +272,8 @@ func captureProcessInfo(filePath string) error {
 				return
 			}
 			fmt.Fprintf(writer, "=== %s ===\n", section)
-			if _, writeErr := file.Write(output); writeErr != nil {
-				_, _ = writer.WriteString(writeErr.Error() + "\n")
+			if _, writeErr := writer.Write(output); writeErr != nil {
+				fmt.Fprintf(writer, "%s\n", writeErr.Error())
 			}
 			fmt.Fprintf(writer, "\n")
 		}

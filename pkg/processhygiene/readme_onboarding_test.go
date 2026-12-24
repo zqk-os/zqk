@@ -8,7 +8,8 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-func TestReadmeLeadsWithStrangerUsablePath(t *testing.T) {
+func readRepoReadme(t *testing.T) string {
+	t.Helper()
 	cwd, err := fileutil.Getwd()
 	if err != nil {
 		t.Fatalf("failed to get working directory: %v", err)
@@ -31,8 +32,11 @@ func TestReadmeLeadsWithStrangerUsablePath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("missing README.md: %v", err)
 	}
+	return string(readmeBytes)
+}
 
-	readmeText := string(readmeBytes)
+func TestReadmeLeadsWithStrangerUsablePath(t *testing.T) {
+	readmeText := readRepoReadme(t)
 
 	// Verify Community First-Run is prominent near top
 	if !strings.Contains(readmeText, "COMMUNITY_FIRST_RUN.md") {
@@ -53,30 +57,7 @@ func TestReadmeLeadsWithStrangerUsablePath(t *testing.T) {
 }
 
 func TestReadmePrefersCommunityFirstRunOverStudioPack(t *testing.T) {
-	cwd, err := fileutil.Getwd()
-	if err != nil {
-		t.Fatalf("failed to get working directory: %v", err)
-	}
-
-	repoRoot := cwd
-	for {
-		if _, err := fileutil.Stat(filepath.Join(repoRoot, "go.mod")); err == nil {
-			break
-		}
-		parent := filepath.Dir(repoRoot)
-		if parent == repoRoot {
-			t.Fatal("could not locate repo root containing go.mod")
-		}
-		repoRoot = parent
-	}
-
-	readmePath := filepath.Join(repoRoot, "README.md")
-	readmeBytes, err := fileutil.ReadFile(readmePath)
-	if err != nil {
-		t.Fatalf("missing README.md: %v", err)
-	}
-
-	readmeText := string(readmeBytes)
+	readmeText := readRepoReadme(t)
 	commIdx := strings.Index(readmeText, "COMMUNITY_FIRST_RUN.md")
 	studioIdx := strings.Index(readmeText, "AI_AGENT_ONBOARDING.md")
 

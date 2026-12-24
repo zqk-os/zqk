@@ -95,10 +95,18 @@ func TestGlobalChecker_ConcurrentRegisterAndChecksRaceFree(t *testing.T) {
 				} else {
 					RegisterChecker(&EnterpriseChecker{})
 				}
-				_ = CurrentCheckerForTest()
-				_ = CheckEvolveEntitlement(ctx, 2)
-				_ = CheckMeshEntitlement(ctx)
-				_ = CheckEntitlementBundle(ctx, BundleElevatedObject)
+				if c := CurrentCheckerForTest(); c == nil {
+					t.Errorf("expected non-nil active checker")
+				}
+				if err := CheckEvolveEntitlement(ctx, 2); err != nil {
+					t.Errorf("limit 2 must always be allowed: %v", err)
+				}
+				if err := CheckMeshEntitlement(ctx); err != nil && err.Error() == "" {
+					t.Errorf("expected non-empty mesh entitlement error")
+				}
+				if err := CheckEntitlementBundle(ctx, BundleElevatedObject); err != nil && err.Error() == "" {
+					t.Errorf("expected non-empty bundle entitlement error")
+				}
 			}
 		})
 	}

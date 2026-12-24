@@ -116,13 +116,22 @@ func predASTSemanticMatch(pred, arg string, opt EvalOptions) PredicateResult {
 		fullPath = filepath.Join(opt.ProjectRoot, targetPath)
 	}
 
-	foundSymbol := false
-	hasRawPanic := false
+	hasRawPanic, foundSymbol, err := scanASTTree(fullPath, symbol)
+	if err != nil {
+		return PredicateResult{Predicate: pred, OK: false, Detail: "AST scan failed: " + err.Error()}
+	}
 
+	return evaluateASTConstraint(pred, targetPath, constraint, symbol, hasRawPanic, foundSymbol)
+}
+
+func scanASTTree(fullPath, symbol string) (bool, bool, error) {
+	hasRawPanic := false
+	foundSymbol := false
 	fset := token.NewFileSet()
-	err := filepath.WalkDir(fullPath, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d == nil {
-			logging.LogSwallowedError(err)
+
+	err := filepath.WalkDir(fullPath, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d == nil {
+			logging.LogSwallowedError(walkErr)
 			return nil
 		}
 		if d.IsDir() {
@@ -141,44 +150,48 @@ func predASTSemanticMatch(pred, arg string, opt EvalOptions) PredicateResult {
 			return nil
 		}
 
-		ast.Inspect(node, func(n ast.Node) bool {
-			if n == nil {
-				return false
-			}
-
-			// Check for raw panic
-			if call, ok := n.(*ast.CallExpr); ok {
-				if ident, ok := call.Fun.(*ast.Ident); ok && ident.Name == "panic" {
-					hasRawPanic = true
-				}
-			}
-
-			// Check for symbol
-			if symbol != "" {
-				switch x := n.(type) {
-				case *ast.Ident:
-					if x.Name == symbol {
-						foundSymbol = true
-					}
-				case *ast.TypeSpec:
-					if x.Name.Name == symbol {
-						foundSymbol = true
-					}
-				case *ast.FuncDecl:
-					if x.Name.Name == symbol {
-						foundSymbol = true
-					}
-				}
-			}
-			return true
-		})
+		fileHasPanic, fileFoundSymbol := inspectASTFile(node, symbol)
+		hasRawPanic = hasRawPanic || fileHasPanic
+		foundSymbol = foundSymbol || fileFoundSymbol
 		return nil
 	})
+	return hasRawPanic, foundSymbol, err
+}
 
-	if err != nil {
-		return PredicateResult{Predicate: pred, OK: false, Detail: "AST scan failed: " + err.Error()}
-	}
+func inspectASTFile(node *ast.File, symbol string) (bool, bool) {
+	hasRawPanic := false
+	foundSymbol := false
+	ast.Inspect(node, func(n ast.Node) bool {
+		if n == nil {
+			return false
+		}
+		if call, ok := n.(*ast.CallExpr); ok {
+			if ident, ok := call.Fun.(*ast.Ident); ok && ident.Name == "panic" {
+				hasRawPanic = true
+			}
+		}
+		if symbol != "" {
+			switch x := n.(type) {
+			case *ast.Ident:
+				if x.Name == symbol {
+					foundSymbol = true
+				}
+			case *ast.TypeSpec:
+				if x.Name.Name == symbol {
+					foundSymbol = true
+				}
+			case *ast.FuncDecl:
+				if x.Name.Name == symbol {
+					foundSymbol = true
+				}
+			}
+		}
+		return true
+	})
+	return hasRawPanic, foundSymbol
+}
 
+func evaluateASTConstraint(pred, targetPath, constraint, symbol string, hasRawPanic, foundSymbol bool) PredicateResult {
 	switch constraint {
 	case "no_raw_panics":
 		if hasRawPanic {

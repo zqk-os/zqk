@@ -48,7 +48,10 @@ func (p *Provenance) Attest(agentRef any, payload []byte) {
 
 // ComputeDigest calculates a deterministic SHA-256 hash of the provenance block.
 func (p Provenance) ComputeDigest() string {
-	payload, _ := json.Marshal(p)
+	payload, err := json.Marshal(p)
+	if err != nil {
+		payload = []byte(p.ParentHash + "|" + p.Actor() + "|" + p.Signature + "|" + p.Hash)
+	}
 	hash := sha256.Sum256(payload)
 	return hex.EncodeToString(hash[:])
 }

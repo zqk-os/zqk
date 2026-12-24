@@ -135,13 +135,14 @@ func SynthesizeNegativeHypothesis(attempt int, diag *FailureDiagnostic, triedApp
 		Attempt: attempt,
 	}
 
-	if triedApproach != "" {
+	switch {
+	case triedApproach != "":
 		hyp.HypothesisSummary = fmt.Sprintf("Approach in attempt %d was invalidated.", attempt)
 		hyp.InvalidatedApproach = triedApproach
-	} else if diag != nil && diag.FailureAnchor != "" {
+	case diag != nil && diag.FailureAnchor != "":
 		hyp.HypothesisSummary = fmt.Sprintf("Hypothesis around %s failed verification.", diag.FailureAnchor)
 		hyp.InvalidatedApproach = fmt.Sprintf("Prior implementation at %s resulted in error during %s phase.", diag.FailureAnchor, diag.Phase)
-	} else {
+	default:
 		hyp.HypothesisSummary = fmt.Sprintf("Prior attempt %d failed verification.", attempt)
 		hyp.InvalidatedApproach = "The preceding implementation strategy did not satisfy the verification contract."
 	}

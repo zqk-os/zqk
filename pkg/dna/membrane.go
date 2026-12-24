@@ -206,7 +206,7 @@ func BaseEntityMetaSchema() *MetaSchema {
 }
 
 func init() {
-	_ = RegisterSchema(BaseEntityMetaSchema())
+	schemaStore[KindBaseEntity] = BaseEntityMetaSchema()
 }
 
 // RegisterSchema adds a schema to the global registry.

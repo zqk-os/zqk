@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/graph/provider"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 const (
@@ -65,51 +66,64 @@ func (l *graphStateLocker) Lock(ctx context.Context, resourceID string, lockTTL 
 	}
 }
 
-func (l *graphStateLocker) tryAcquire(ctx context.Context, resourceID string, lockTTL time.Duration) (bool, error) {
-	conn, err := l.pool.GetConnection(ctx)
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = l.pool.ReturnConnection(conn) }()
-
-	now := time.Now().UnixNano()
-	expiresAt := time.Now().Add(lockTTL).UnixNano()
-
-	query := provider.Query{
-		Language: provider.QueryLanguageCypher,
-		Query:    queryAcquireLock,
-		Params: map[string]any{
-			"resourceID": resourceID,
-			"ownerID":    l.ownerID,
-			"now":        now,
-			"expiresAt":  expiresAt,
-		},
-	}
-
-	result, err := conn.ExecuteQuery(ctx, query)
-	if err != nil {
-		return false, err
-	}
-
-	return result.ExtractBooleanField("acquired")
-}
-
-func (l *graphStateLocker) release(ctx context.Context, resourceID string) error {
+func (l *graphStateLocker) withConnection(ctx context.Context, fn func(provider.GraphConnection) error) (err error) {
 	conn, err := l.pool.GetConnection(ctx)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = l.pool.ReturnConnection(conn) }()
+	defer func() {
+		if retErr := l.pool.ReturnConnection(conn); retErr != nil {
+			if err == nil {
+				err = retErr
+			} else {
+				logging.LogSwallowedError(retErr)
+			}
+		}
+	}()
+	return fn(conn)
+}
 
-	query := provider.Query{
-		Language: provider.QueryLanguageCypher,
-		Query:    queryReleaseLock,
-		Params: map[string]any{
-			"resourceID": resourceID,
-			"ownerID":    l.ownerID,
-		},
-	}
+func (l *graphStateLocker) tryAcquire(ctx context.Context, resourceID string, lockTTL time.Duration) (bool, error) {
+	var acquired bool
+	err := l.withConnection(ctx, func(conn provider.GraphConnection) error {
+		now := time.Now().UnixNano()
+		expiresAt := time.Now().Add(lockTTL).UnixNano()
 
-	_, err = conn.ExecuteQuery(ctx, query)
-	return err
+		query := provider.Query{
+			Language: provider.QueryLanguageCypher,
+			Query:    queryAcquireLock,
+			Params: map[string]any{
+				"resourceID": resourceID,
+				"ownerID":    l.ownerID,
+				"now":        now,
+				"expiresAt":  expiresAt,
+			},
+		}
+
+		result, execErr := conn.ExecuteQuery(ctx, query)
+		if execErr != nil {
+			return execErr
+		}
+
+		var extractErr error
+		acquired, extractErr = result.ExtractBooleanField("acquired")
+		return extractErr
+	})
+	return acquired, err
+}
+
+func (l *graphStateLocker) release(ctx context.Context, resourceID string) error {
+	return l.withConnection(ctx, func(conn provider.GraphConnection) error {
+		query := provider.Query{
+			Language: provider.QueryLanguageCypher,
+			Query:    queryReleaseLock,
+			Params: map[string]any{
+				"resourceID": resourceID,
+				"ownerID":    l.ownerID,
+			},
+		}
+
+		_, err := conn.ExecuteQuery(ctx, query)
+		return err
+	})
 }

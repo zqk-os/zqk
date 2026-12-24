@@ -138,38 +138,29 @@ func TestValidateAnyNonemptyPredicate(t *testing.T) {
 	}
 }
 
+func assertSplitPredicatesCount(t *testing.T, expr string, want int) []string {
+	t.Helper()
+	preds, err := SplitPredicates(expr)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(preds) != want {
+		t.Fatalf("expected %d predicates, got %d: %v", want, len(preds), preds)
+	}
+	return preds
+}
+
 func TestSplitPredicates_QuotingAndDelimiters(t *testing.T) {
 	t.Run("quotes and semicolons", func(t *testing.T) {
-		expr := `field_matches:summary:'first;second'; standard_checks_pass; "quoted;semi"`
-		preds, err := SplitPredicates(expr)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(preds) != 3 {
-			t.Fatalf("expected 3 predicates, got %d: %v", len(preds), preds)
-		}
+		assertSplitPredicatesCount(t, `field_matches:summary:'first;second'; standard_checks_pass; "quoted;semi"`, 3)
 	})
 
 	t.Run("quotes and commas", func(t *testing.T) {
-		expr := "`backtick,comma`, standard_checks_pass, \"double,comma\""
-		preds, err := SplitPredicates(expr)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(preds) != 3 {
-			t.Fatalf("expected 3 predicates, got %d: %v", len(preds), preds)
-		}
+		assertSplitPredicatesCount(t, "`backtick,comma`, standard_checks_pass, \"double,comma\"", 3)
 	})
 
 	t.Run("any_nonempty preserved comma", func(t *testing.T) {
-		expr := "any_nonempty:workstream_ref,milestone_ref; standard_checks_pass"
-		preds, err := SplitPredicates(expr)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(preds) != 2 {
-			t.Fatalf("expected 2 predicates, got %d: %v", len(preds), preds)
-		}
+		preds := assertSplitPredicatesCount(t, "any_nonempty:workstream_ref,milestone_ref; standard_checks_pass", 2)
 		if preds[0] != "any_nonempty:workstream_ref,milestone_ref" {
 			t.Fatalf("unexpected first predicate: %q", preds[0])
 		}
@@ -363,6 +354,7 @@ func TestStem_ComprehensiveCoverage(t *testing.T) {
 		{"parties", "parti"},
 		{"grass", "grass"},
 		{"tasks", "task"},
+		{"feed", "feed"},
 		{"exceeded", "exceed"},
 		{"jumped", "jump"},
 		{"walking", "walk"},
@@ -400,6 +392,9 @@ func TestExtractSalientStems_EdgeCases(t *testing.T) {
 		}
 		if stems := ExtractSalientStems("the a an and or must shall", 10); stems != nil {
 			t.Fatalf("expected nil stems for stop words, got %v", stems)
+		}
+		if stems := ExtractSalientStems("ties", 10); stems != nil {
+			t.Fatalf("expected nil stems when stemmed length < 3, got %v", stems)
 		}
 	})
 
@@ -448,9 +443,9 @@ func TestVerifyTitleBodyCohesion_Branches(t *testing.T) {
 	}
 
 	// Test high threshold
-	okHigh, _ := VerifyTitleBodyCohesion(title, body, 100)
-	if okHigh {
-		t.Fatal("expected cohesion failure with threshold 100")
+	okHigh, sharedHigh := VerifyTitleBodyCohesion(title, body, 100)
+	if okHigh || len(sharedHigh) >= 100 {
+		t.Fatalf("expected cohesion failure with threshold 100, got ok=%v shared=%v", okHigh, sharedHigh)
 	}
 }
 
@@ -483,8 +478,8 @@ func TestConcurrentPredicateEvaluation(t *testing.T) {
 					t.Errorf("worker %d iteration %d compile failed", workerID, j)
 					return
 				}
-				overlap, _ := CalculateTitleBodyOverlap("Predicate Subsystem", "The predicate subsystem validates AST syntax", 10)
-				if overlap <= 0 {
+				overlap, shared := CalculateTitleBodyOverlap("Predicate Subsystem", "The predicate subsystem validates AST syntax", 10)
+				if overlap <= 0 || len(shared) == 0 {
 					t.Errorf("worker %d iteration %d overlap failed", workerID, j)
 					return
 				}
@@ -577,7 +572,10 @@ func TestTruthTableEvaluation_HeterogeneousObjects(t *testing.T) {
 }
 
 func evaluateSimpleObjectPredicate(pred string, obj map[string]any) bool {
-	name, arg, _ := strings.Cut(pred, ":")
+	name, arg, found := strings.Cut(pred, ":")
+	if !found {
+		return true
+	}
 	switch name {
 	case "field_nonempty":
 		val, exists := obj[arg]

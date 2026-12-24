@@ -125,4 +125,7 @@ func TestRunProgressHeartbeat(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for ticker heartbeat exit")
 	}
+
+	logProgressEmitError("unit_test", nil)
+	logProgressEmitError("unit_test", errors.New("synthetic telemetry error"))
 }

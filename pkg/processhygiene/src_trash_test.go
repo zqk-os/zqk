@@ -49,7 +49,8 @@ func TestNoSrcTrash(t *testing.T) {
 			s.Init(file, src, nil, scanner.ScanComments)
 
 			for {
-				_, tok, _ := s.Scan()
+				_, tok, lit := s.Scan()
+				_ = lit
 				if tok == token.EOF {
 					break
 				}

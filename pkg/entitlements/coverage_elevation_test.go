@@ -8,12 +8,72 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/license"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+func resetGlobalCheckerForTest(t *testing.T) {
+	t.Helper()
+	priorChecker := CurrentCheckerForTest()
+	t.Cleanup(func() {
+		RegisterChecker(priorChecker)
+	})
+	RegisterChecker(&CommunityChecker{})
+}
+
+func setupLicenseTestEnv(t *testing.T, withHome bool) string {
+	t.Helper()
+	priorChecker := CurrentCheckerForTest()
+	priorKey := DefaultPublicKeyHex
+	t.Cleanup(func() {
+		RegisterChecker(priorChecker)
+		DefaultPublicKeyHex = priorKey
+	})
+	t.Setenv(brand.DefaultEnvPrefix+"_LICENSE_KEY", "")
+	home := ""
+	if withHome {
+		home = t.TempDir()
+	}
+	t.Setenv("HOME", home)
+	RegisterChecker(&CommunityChecker{})
+	return home
+}
+
+func writeLicenseJWT(t *testing.T, dir, content string) {
+	t.Helper()
+	if err := fileutil.MkdirAll(dir, paths.DirPerm755); err != nil {
+		t.Fatalf("failed to create license dir %s: %v", dir, err)
+	}
+	if err := fileutil.WriteFile(filepath.Join(dir, "license.jwt"), []byte(content), paths.FilePerm600); err != nil {
+		t.Fatalf("failed to write license file: %v", err)
+	}
+}
+
+func assertEnterpriseFeaturesLoaded(t *testing.T, want []string) {
+	t.Helper()
+	activeChecker := CurrentCheckerForTest()
+	entChecker, ok := activeChecker.(*EnterpriseChecker)
+	if !ok {
+		t.Fatalf("expected EnterpriseChecker after loading valid cryptographic license, got %T", activeChecker)
+	}
+	if len(entChecker.Features) != len(want) {
+		t.Fatalf("unexpected features loaded in EnterpriseChecker: got %v, want %v", entChecker.Features, want)
+	}
+	for i, w := range want {
+		if entChecker.Features[i] != w {
+			t.Fatalf("unexpected feature[%d]: got %q, want %q", i, entChecker.Features[i], w)
+		}
+	}
+}
+
+func assertCommunityCheckerActive(t *testing.T, reason string) {
+	t.Helper()
+	if _, ok := CurrentCheckerForTest().(*CommunityChecker); !ok {
+		t.Fatalf("expected CommunityChecker (%s), got %T", reason, CurrentCheckerForTest())
+	}
+}
 
 func generateEntitlementTestKeys(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 	pub, priv, err := ed25519.GenerateKey(nil)
@@ -51,140 +111,55 @@ func TestEntitlementTiersAndConstants(t *testing.T) {
 	}
 }
 
-func TestLoadLicense_ValidCryptoToken_StateDir(t *testing.T) {
-	priorChecker := CurrentCheckerForTest()
-	priorKey := DefaultPublicKeyHex
-	t.Cleanup(func() {
-		RegisterChecker(priorChecker)
-		DefaultPublicKeyHex = priorKey
-	})
-	t.Setenv(brand.DefaultEnvPrefix+"_LICENSE_KEY", "")
-
+func setupSignedLicenseTestEnv(t *testing.T) (string, ed25519.PrivateKey) {
+	t.Helper()
+	home := setupLicenseTestEnv(t, true)
 	pub, priv := generateEntitlementTestKeys(t)
 	DefaultPublicKeyHex = hex.EncodeToString(pub)
+	return home, priv
+}
 
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-
-	stateDir := filepath.Join(home, paths.ProjectStateDir)
-	if err := fileutil.MkdirAll(stateDir, paths.DirPerm755); err != nil {
-		t.Fatalf("failed to create state dir: %v", err)
-	}
-
+func TestLoadLicense_ValidCryptoToken_StateDir(t *testing.T) {
+	home, priv := setupSignedLicenseTestEnv(t)
 	tokenStr := createSignedLicenseToken(t, priv, []string{"mesh", "unbounded_evolve"}, time.Now().Add(24*time.Hour))
-	if err := fileutil.WriteFile(filepath.Join(stateDir, "license.jwt"), []byte(tokenStr), paths.FilePerm600); err != nil {
-		t.Fatalf("failed to write license file: %v", err)
-	}
+	writeLicenseJWT(t, filepath.Join(home, paths.ProjectStateDir), tokenStr)
 
-	RegisterChecker(&CommunityChecker{})
 	LoadLicense()
-
-	activeChecker := CurrentCheckerForTest()
-	entChecker, ok := activeChecker.(*EnterpriseChecker)
-	if !ok {
-		t.Fatalf("expected EnterpriseChecker after loading valid cryptographic license, got %T", activeChecker)
-	}
-	if len(entChecker.Features) != 2 || entChecker.Features[0] != "mesh" || entChecker.Features[1] != "unbounded_evolve" {
-		t.Fatalf("unexpected features loaded in EnterpriseChecker: %v", entChecker.Features)
-	}
+	assertEnterpriseFeaturesLoaded(t, []string{"mesh", "unbounded_evolve"})
 }
 
 func TestLoadLicense_ValidCryptoToken_FallbackDataDir(t *testing.T) {
-	priorChecker := CurrentCheckerForTest()
-	priorKey := DefaultPublicKeyHex
-	t.Cleanup(func() {
-		RegisterChecker(priorChecker)
-		DefaultPublicKeyHex = priorKey
-	})
-	t.Setenv(brand.DefaultEnvPrefix+"_LICENSE_KEY", "")
-
-	pub, priv := generateEntitlementTestKeys(t)
-	DefaultPublicKeyHex = hex.EncodeToString(pub)
-
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-
+	home, priv := setupSignedLicenseTestEnv(t)
 	// Do NOT create license in ProjectStateDir; create only in ProjectDataDir (~/.zqk/license.jwt)
-	dataDir := filepath.Join(home, paths.ProjectDataDir)
-	if err := fileutil.MkdirAll(dataDir, paths.DirPerm755); err != nil {
-		t.Fatalf("failed to create data dir: %v", err)
-	}
-
 	tokenStr := createSignedLicenseToken(t, priv, []string{"enterprise_all"}, time.Now().Add(12*time.Hour))
-	if err := fileutil.WriteFile(filepath.Join(dataDir, "license.jwt"), []byte(tokenStr), paths.FilePerm600); err != nil {
-		t.Fatalf("failed to write license file to dataDir: %v", err)
-	}
+	writeLicenseJWT(t, filepath.Join(home, paths.ProjectDataDir), tokenStr)
 
-	RegisterChecker(&CommunityChecker{})
 	LoadLicense()
-
-	activeChecker := CurrentCheckerForTest()
-	entChecker, ok := activeChecker.(*EnterpriseChecker)
-	if !ok {
-		t.Fatalf("expected fallback dataDir to load EnterpriseChecker, got %T", activeChecker)
-	}
-	if len(entChecker.Features) != 1 || entChecker.Features[0] != "enterprise_all" {
-		t.Fatalf("unexpected features: %v", entChecker.Features)
-	}
+	assertEnterpriseFeaturesLoaded(t, []string{"enterprise_all"})
 }
 
 func TestLoadLicense_InvalidHexPublicKey(t *testing.T) {
-	priorChecker := CurrentCheckerForTest()
-	priorKey := DefaultPublicKeyHex
-	t.Cleanup(func() {
-		RegisterChecker(priorChecker)
-		DefaultPublicKeyHex = priorKey
-	})
-	t.Setenv(brand.DefaultEnvPrefix+"_LICENSE_KEY", "")
-
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	stateDir := filepath.Join(home, paths.ProjectStateDir)
-	require.NoError(t, fileutil.MkdirAll(stateDir, paths.DirPerm755))
-	require.NoError(t, fileutil.WriteFile(filepath.Join(stateDir, "license.jwt"), []byte("some-jwt-token"), paths.FilePerm600))
+	home := setupLicenseTestEnv(t, true)
+	writeLicenseJWT(t, filepath.Join(home, paths.ProjectStateDir), "some-jwt-token")
 
 	// Corrupt the public key hex string
 	DefaultPublicKeyHex = "not-a-valid-hex-key"
 
-	RegisterChecker(&CommunityChecker{})
 	LoadLicense()
-
 	// Should safely return without upgrading
-	if _, ok := CurrentCheckerForTest().(*CommunityChecker); !ok {
-		t.Fatalf("expected CommunityChecker to remain active on invalid pubkey hex, got %T", CurrentCheckerForTest())
-	}
+	assertCommunityCheckerActive(t, "invalid pubkey hex")
 }
 
 func TestLoadLicense_NoLicenseFiles(t *testing.T) {
-	priorChecker := CurrentCheckerForTest()
-	t.Cleanup(func() {
-		RegisterChecker(priorChecker)
-	})
-	t.Setenv(brand.DefaultEnvPrefix+"_LICENSE_KEY", "")
+	setupLicenseTestEnv(t, true)
 
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-
-	RegisterChecker(&CommunityChecker{})
 	LoadLicense()
-
-	if _, ok := CurrentCheckerForTest().(*CommunityChecker); !ok {
-		t.Fatalf("expected CommunityChecker to remain when no license files exist, got %T", CurrentCheckerForTest())
-	}
+	assertCommunityCheckerActive(t, "no license files exist")
 }
 
 func TestLoadLicense_UserHomeDirError(t *testing.T) {
-	priorChecker := CurrentCheckerForTest()
-	t.Cleanup(func() {
-		RegisterChecker(priorChecker)
-	})
-	t.Setenv(brand.DefaultEnvPrefix+"_LICENSE_KEY", "")
+	setupLicenseTestEnv(t, false)
 
-	t.Setenv("HOME", "")
-	RegisterChecker(&CommunityChecker{})
 	LoadLicense()
-
-	if _, ok := CurrentCheckerForTest().(*CommunityChecker); !ok {
-		t.Fatalf("expected CommunityChecker when HOME is empty, got %T", CurrentCheckerForTest())
-	}
+	assertCommunityCheckerActive(t, "HOME is empty")
 }

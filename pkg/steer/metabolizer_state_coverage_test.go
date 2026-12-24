@@ -2,19 +2,26 @@ package steer
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/zqk-os/zqk/pkg/events"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+func newTestMetabolizer(t *testing.T) (*Metabolizer, string) {
+	t.Helper()
+	tmpDir := t.TempDir()
+	return NewMetabolizer(tmpDir, nil, nil), tmpDir
+}
+
 func TestMetabolizer_DefaultDependenciesAndStatePathFallback(t *testing.T) {
 	t.Parallel()
 
-	tmpDir := t.TempDir()
-	m := NewMetabolizer(tmpDir, nil, nil)
+	m, tmpDir := newTestMetabolizer(t)
 	if m.registry == nil {
 		t.Fatal("expected NewMetabolizer to initialize default registry when nil")
 	}
@@ -36,8 +43,7 @@ func TestMetabolizer_DefaultDependenciesAndStatePathFallback(t *testing.T) {
 func TestMetabolizer_LoadStateRoundTripAndErrors(t *testing.T) {
 	t.Parallel()
 
-	tmpDir := t.TempDir()
-	m := NewMetabolizer(tmpDir, nil, nil)
+	m, _ := newTestMetabolizer(t)
 
 	// 1. Missing state file returns error
 	if _, err := m.LoadState(); err == nil {
@@ -95,5 +101,27 @@ func TestMetabolizer_SaveStateUnwritableDirectoryError(t *testing.T) {
 	m := NewMetabolizer(tmpDir, nil, nil)
 	if _, err := m.Metabolize(context.Background(), "boost velocity"); err == nil {
 		t.Fatal("expected Metabolize to fail when state directory cannot be created")
+	}
+	if _, err := m.Reset(context.Background()); err == nil {
+		t.Fatal("expected Reset to fail when state directory cannot be created")
+	}
+}
+
+func TestMetabolizer_PublishErrorPropagates(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	bus := events.NewTopicBus(4)
+	pubErr := errors.New("subscriber rejected steering event")
+	bus.Subscribe(EventSteeringApplied, func(context.Context, string, any) error {
+		return pubErr
+	})
+
+	m := NewMetabolizer(tmpDir, nil, bus)
+	if _, err := m.Metabolize(context.Background(), "boost security"); !errors.Is(err, pubErr) {
+		t.Fatalf("expected Metabolize to propagate publish error %v, got %v", pubErr, err)
+	}
+	if _, err := m.Reset(context.Background()); !errors.Is(err, pubErr) {
+		t.Fatalf("expected Reset to propagate publish error %v, got %v", pubErr, err)
 	}
 }
