@@ -76,9 +76,7 @@ func TestCASRecovery_AllBoundaryAndAdversarialPaths(t *testing.T) {
 	_, err = ValidateCASIndex(root, "unknown_kind_xyz")
 	require.Error(t, err)
 
-	kindDir := datacell.CellCASPrimaryDir(root, "goals")
-	require.NoError(t, fileutil.MkdirAll(kindDir, paths.DirPerm755))
-	casStore := filecas.NewContentAddressableStorage(kindDir, "goal")
+	_, casStore := openTestKindCASStore(t, root, "goals", "goal")
 
 	// Object not in index -> skipped, no error.
 	res, err := RecoverCASObject(context.Background(), root, "GOAL-MISSING-IDX", "goal", nil, casStore)
@@ -104,9 +102,7 @@ func TestCASRecovery_AllBoundaryAndAdversarialPaths(t *testing.T) {
 func TestCASRecovery_IDBasedRecreateAndRemoval(t *testing.T) {
 	root := t.TempDir()
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	kindDir := datacell.CellCASPrimaryDir(root, "goals")
-	require.NoError(t, fileutil.MkdirAll(kindDir, paths.DirPerm755))
-	casStore := filecas.NewContentAddressableStorage(kindDir, "goal")
+	kindDir, casStore := openTestKindCASStore(t, root, "goals", "goal")
 
 	// 1. Corrupt ID-based YAML fails closed.
 	corruptHash := hashHex([]byte("corrupt-expected"))
@@ -191,8 +187,7 @@ func TestCASCorruptionRepair_AndDuplicateInventory_Boundaries(t *testing.T) {
 	_, err = RepairCASHFilenameMismatch(context.Background(), root, "goal", "G1", badExtPath, nil)
 	require.Error(t, err)
 
-	kindDir := datacell.CellCASPrimaryDir(root, "goals")
-	require.NoError(t, fileutil.MkdirAll(kindDir, paths.DirPerm755))
+	kindDir := makeTestKindDir(t, root, "goals")
 	badHashPath := filepath.Join(kindDir, hashHex([]byte("wrong-name"))+".yaml")
 	require.NoError(t, fileutil.WriteFile(badHashPath, []byte("id: G1\nkind: goal\n"), paths.FilePerm644))
 
@@ -232,6 +227,9 @@ func TestCASDuplicateInventory_AndQuarantineBoundaries(t *testing.T) {
 	root := t.TempDir()
 	var nilCtx context.Context
 	// InventoryCASDuplicateIDs & QuarantineCASDuplicateLosers boundaries.
+	require.Empty(t, DefaultCASDuplicateQuarantineDir(""))
+	require.NotEmpty(t, DefaultCASDuplicateQuarantineDir(root))
+	require.Nil(t, CASDuplicateIDInventoryPtr(CASDuplicateIDInventory{}))
 	require.Equal(t, 0, InventoryCASDuplicateIDs(nilCtx, "").DuplicateCount)
 	require.Equal(t, 0, InventoryCASDuplicateIDs(nilCtx, t.TempDir()).DuplicateCount)
 	require.Empty(t, pickNewestCASPath([]string{filepath.Join(root, "does-not-exist.yaml")}))
@@ -262,6 +260,7 @@ func TestCASDuplicateInventory_AndQuarantineBoundaries(t *testing.T) {
 
 	inv := InventoryCASDuplicateIDs(context.Background(), dupRoot)
 	require.Equal(t, 3, inv.DuplicateCount)
+	require.NotNil(t, CASDuplicateIDInventoryPtr(inv))
 	require.Equal(t, "goals", inv.Hits[0].Dir)
 	require.Equal(t, "GOAL-DUP-A", inv.Hits[0].ObjectID)
 	require.Equal(t, "GOAL-DUP-B", inv.Hits[1].ObjectID)
@@ -360,14 +359,25 @@ func TestCASOrphanGuard_Membrane_AndLiveResolve_Boundaries(t *testing.T) {
 	require.False(t, ShouldUseObjectDraftPlane("goal", ""))
 	require.False(t, ShouldUseObjectDraftPlane(objects.KindAuditEvent, "draft"))
 
-	// ResolveLiveCASFilePathFromKindDir empty args & missing blob on disk.
-	_, ok := ResolveLiveCASFilePathFromKindDir("", "goal", "G1")
+	// ResolveLiveCASFilePath & CachePathNeedsCASResolve boundaries.
+	_, ok := ResolveLiveCASFilePath("", "goal", "G1")
+	require.False(t, ok)
+	_, ok = ResolveLiveCASFilePath(nonGit, "unknown_kind_xyz", "G1")
+	require.False(t, ok)
+	require.True(t, CachePathNeedsCASResolve(""))
+	_, ok = ResolveLiveCASFilePathFromKindDir("", "goal", "G1")
 	require.False(t, ok)
 	liveDir := t.TempDir()
-	liveCAS := filecas.NewContentAddressableStorage(liveDir, "goal")
+	liveCAS := openTestCASStore(t, liveDir, "goal")
 	require.NoError(t, liveCAS.GetIndex().SetMapping("G-GHOST", hashHex([]byte("missing"))))
 	_, ok = ResolveLiveCASFilePathFromKindDir(liveDir, "goal", "G-GHOST")
 	require.False(t, ok)
+	liveHash, livePath := writeCASTestHashFile(t, liveDir, "id: G-LIVE\nkind: goal\n")
+	require.NoError(t, liveCAS.GetIndex().SetMapping("G-LIVE", liveHash))
+	resolvedPath, ok := ResolveLiveCASFilePathFromKindDir(liveDir, "goal", "G-LIVE")
+	require.True(t, ok)
+	require.Equal(t, livePath, resolvedPath)
+	require.False(t, CachePathNeedsCASResolve(livePath))
 }
 
 func TestCASMetrics_RecorderErrorsAndCollectorFallbacks(t *testing.T) {
@@ -433,11 +443,21 @@ func TestCASMetrics_RecorderErrorsAndCollectorFallbacks(t *testing.T) {
 	_, err = NewCASMetricsCollector(storeCreateErr).CollectMetrics(context.Background(), secCtx, now.Add(-time.Minute), now)
 	require.Error(t, err)
 
-	// CASMetricsAsyncCollector Disable/Enable/Stop idempotency.
-	asyncCollector := NewCASMetricsAsyncCollector(storeOK)
+	// CASMetricsAsyncCollector Disable/Enable/callback/Stop idempotency.
+	collections, metricsCount := collector.GetCASCollectorStats()
+	require.GreaterOrEqual(t, collections, int64(1))
+	require.GreaterOrEqual(t, metricsCount, int64(1))
+	asyncCollector := NewObjectStorageMetricsAsyncCollector(storeOK)
 	asyncCollector.Disable()
 	require.NoError(t, asyncCollector.CollectMetricsAsync(context.Background(), secCtx, now.Add(-time.Minute), now, nil))
 	asyncCollector.Enable()
+	cbCh := make(chan string, 1)
+	require.NoError(t, asyncCollector.CollectMetricsAsync(context.Background(), secCtx, now.Add(-time.Minute), now, func(metricID string, cbErr error) {
+		if cbErr == nil {
+			cbCh <- metricID
+		}
+	}))
+	require.Equal(t, "CMD-GEN-1", <-cbCh)
 	asyncCollector.Stop()
 	asyncCollector.Stop()
 }
