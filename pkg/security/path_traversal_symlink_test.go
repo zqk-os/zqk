@@ -8,21 +8,28 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+func setupEscapingSymlinkTest(t *testing.T, linkName, outsideSubpath string) (*Sandbox, string) {
+	t.Helper()
+	root := t.TempDir()
+	outside := t.TempDir()
+	target := outside
+	if outsideSubpath != "" {
+		target = filepath.Join(outside, outsideSubpath)
+	}
+	linkPath := filepath.Join(root, linkName)
+	if err := fileutil.Symlink(target, linkPath); err != nil {
+		t.Fatalf("symlink failed: %v", err)
+	}
+	return NewSandbox(root), linkPath
+}
+
 func TestSandbox_ValidatePath_RejectsNonExistentUnderEscapingSymlink(t *testing.T) {
 	t.Parallel()
 
-	root := t.TempDir()
-	outside := t.TempDir()
-
-	escapeLink := filepath.Join(root, "escape")
-	if err := fileutil.Symlink(outside, escapeLink); err != nil {
-		t.Fatalf("symlink failed: %v", err)
-	}
-
-	sb := NewSandbox(root)
+	sb, escapeLink := setupEscapingSymlinkTest(t, "escape", "")
 	for _, candidate := range []string{
-		filepath.Join(root, "escape", "newfile.txt"),
-		filepath.Join(root, "escape", "sub", "deep.txt"),
+		filepath.Join(escapeLink, "newfile.txt"),
+		filepath.Join(escapeLink, "sub", "deep.txt"),
 	} {
 		if got, err := sb.ValidatePath(candidate); err == nil {
 			t.Fatalf("expected Sandbox.ValidatePath(%q) to deny non-existent child under escaping symlink, got %q", candidate, got)
@@ -33,15 +40,7 @@ func TestSandbox_ValidatePath_RejectsNonExistentUnderEscapingSymlink(t *testing.
 func TestSandbox_ValidatePath_RejectsDanglingSymlinkEscapingRoot(t *testing.T) {
 	t.Parallel()
 
-	root := t.TempDir()
-	outside := t.TempDir()
-
-	dangling := filepath.Join(root, "dangling")
-	if err := fileutil.Symlink(filepath.Join(outside, "future.txt"), dangling); err != nil {
-		t.Fatalf("symlink failed: %v", err)
-	}
-
-	sb := NewSandbox(root)
+	sb, dangling := setupEscapingSymlinkTest(t, "dangling", "future.txt")
 	if got, err := sb.ValidatePath(dangling); err == nil {
 		t.Fatalf("expected Sandbox.ValidatePath to deny dangling symlink escaping root, got %q", got)
 	}

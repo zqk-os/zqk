@@ -29,6 +29,12 @@ func (cb *DefaultCircuitBreaker) withLock(fn func(now time.Time) error) error {
 	return fn(time.Now())
 }
 
+func (cb *DefaultCircuitBreaker) doLocked(fn func(now time.Time)) {
+	cb.mu.Lock()
+	defer cb.mu.Unlock()
+	fn(time.Now())
+}
+
 // AllowRequest checks if a request is allowed based on the circuit state.
 func (cb *DefaultCircuitBreaker) AllowRequest() error {
 	return cb.withLock(func(now time.Time) error {
@@ -56,18 +62,17 @@ func (cb *DefaultCircuitBreaker) AllowRequest() error {
 
 // RecordSuccess marks the circuit as successful, closing it.
 func (cb *DefaultCircuitBreaker) RecordSuccess() {
-	_ = cb.withLock(func(_ time.Time) error {
+	cb.doLocked(func(_ time.Time) {
 		cb.state = "closed"
 		cb.failureCount = 0
 		cb.halfOpenAllowed = false
-		return nil
 	})
 }
 
 // RecordFailure marks a failure, potentially opening the circuit.
 // Decays failures older than 30s sliding window (K:F-L-RELIABILITY-003).
 func (cb *DefaultCircuitBreaker) RecordFailure() {
-	_ = cb.withLock(func(now time.Time) error {
+	cb.doLocked(func(now time.Time) {
 		if !cb.lastFailure.IsZero() && now.Sub(cb.lastFailure) > 30*time.Second {
 			cb.failureCount = 0
 		}
@@ -80,6 +85,5 @@ func (cb *DefaultCircuitBreaker) RecordFailure() {
 			cb.state = "open"
 			cb.halfOpenAllowed = false
 		}
-		return nil
 	})
 }
