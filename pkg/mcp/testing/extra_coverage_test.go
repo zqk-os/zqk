@@ -133,7 +133,7 @@ func TestExtraProcessorsAndRegistry(t *stdtesting.T) {
 
 func TestExtraExecutorSkipCleanupAndWriter(t *stdtesting.T) {
 	t.Parallel()
-	server := mcp.NewServer()
+	server := newIsolatedTestServer(t)
 	mcp.RegisterCommonTools(server)
 	ex := NewScenarioExecutor(server)
 	ex.SetResponseProcessor(NewNoOpResponseProcessorConfig())
