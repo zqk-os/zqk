@@ -13,7 +13,19 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
-func TestLookupBoundAccount_UncoveredBranches(t *testing.T) {
+func seedAccountIndexForTest(t *testing.T, mappingsJSON string) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := fileutil.EnsureDir(paths.AccountsDirPath(root)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteStandardFile(paths.AccountIndexPath(root), []byte(mappingsJSON)); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func TestLookupBoundAccount_EmptyAndMissingIndex(t *testing.T) {
 	// Empty project root or account ID
 	if _, err := LookupBoundAccount("", "ACC-TEST"); err == nil {
 		t.Fatal("expected error for empty project root")
@@ -36,34 +48,23 @@ func TestLookupBoundAccount_UncoveredBranches(t *testing.T) {
 	}
 
 	// Index present, but account not in index
-	idxRoot := t.TempDir()
-	accDir := paths.AccountsDirPath(idxRoot)
-	if err := fileutil.EnsureDir(accDir); err != nil {
-		t.Fatal(err)
-	}
-	if err := fileutil.WriteStandardFile(paths.AccountIndexPath(idxRoot), []byte(`{"mappings":{"ACC-OTHER":"hash123"}}`)); err != nil {
-		t.Fatal(err)
-	}
-	// DefaultSwarmWorkerAccount should resolve even if not in mappings
+	idxRoot := seedAccountIndexForTest(t, `{"mappings":{"ACC-OTHER":"hash123"}}`)
 	worker2, err := LookupBoundAccount(idxRoot, DefaultSwarmWorkerAccount)
 	if err != nil || worker2.ID != DefaultSwarmWorkerAccount {
 		t.Fatalf("expected worker resolve, got %+v, err=%v", worker2, err)
 	}
-	// Other account not in mappings fails
 	if _, err := LookupBoundAccount(idxRoot, "ACC-MISSING"); err == nil {
 		t.Fatal("expected error for missing account in index")
 	}
-
-	// Account in index, but CAS YAML missing
 	if _, err := LookupBoundAccount(idxRoot, "ACC-OTHER"); err == nil {
 		t.Fatal("expected error when CAS YAML is missing")
 	}
+}
 
+func TestLookupBoundAccount_IndexEntriesAndYAML(t *testing.T) {
 	// Account in index, CAS YAML corrupted
 	corruptHash := "corrupthash001"
-	if err := fileutil.WriteStandardFile(paths.AccountIndexPath(idxRoot), []byte(`{"mappings":{"ACC-CORRUPT":"`+corruptHash+`"}}`)); err != nil {
-		t.Fatal(err)
-	}
+	idxRoot := seedAccountIndexForTest(t, `{"mappings":{"ACC-CORRUPT":"`+corruptHash+`"}}`)
 	if err := fileutil.WriteStandardFile(paths.AccountYAMLPath(idxRoot, corruptHash), []byte("invalid: yaml: [")); err != nil {
 		t.Fatal(err)
 	}
@@ -135,14 +136,7 @@ func TestHasAccountInIndex_UncoveredBranches(t *testing.T) {
 		t.Fatal("expected false when index is missing")
 	}
 
-	idxRoot := t.TempDir()
-	accDir := paths.AccountsDirPath(idxRoot)
-	if err := fileutil.EnsureDir(accDir); err != nil {
-		t.Fatal(err)
-	}
-	if err := fileutil.WriteStandardFile(paths.AccountIndexPath(idxRoot), []byte(`{"mappings":{"ACC-EXISTS":"hash"}}`)); err != nil {
-		t.Fatal(err)
-	}
+	idxRoot := seedAccountIndexForTest(t, `{"mappings":{"ACC-EXISTS":"hash"}}`)
 	if !HasAccountInIndex(idxRoot, "ACC-EXISTS") {
 		t.Fatal("expected true for ACC-EXISTS")
 	}
@@ -181,7 +175,7 @@ func TestListAuthStrategyRecords_UncoveredBranches(t *testing.T) {
 	}
 }
 
-func TestCasListingCache_UncoveredBranches(t *testing.T) {
+func TestCasListingCache_IndexAndLookup(t *testing.T) {
 	// loadListingIndex with missing file
 	if _, err := loadListingIndex("/non/existent/index.json"); err == nil {
 		t.Fatal("expected error for non-existent file")
@@ -253,6 +247,14 @@ func TestCasListingCache_UncoveredBranches(t *testing.T) {
 	if hash, ok := casHash(tmp, "obj3", idxPath); !ok || hash != "validhash" {
 		t.Fatalf("expected casHash true with validhash, got %q, %v", hash, ok)
 	}
+}
+
+func TestCasListingCache_YAMLAndWalk(t *testing.T) {
+	tmp := t.TempDir()
+	idxPath := filepath.Join(tmp, "index.json")
+	if err := fileutil.WriteStandardFile(idxPath, []byte(`{"mappings":{"obj3":"validhash"}}`)); err != nil {
+		t.Fatal(err)
+	}
 
 	// casYAML
 	if _, ok := casYAML(tmp, "obj3", idxPath, ""); ok {
@@ -261,12 +263,10 @@ func TestCasListingCache_UncoveredBranches(t *testing.T) {
 	if _, ok := casYAML(tmp, "nonexistent", idxPath, tmp); ok {
 		t.Fatal("expected false for missing obj in casYAML")
 	}
-	// yaml file missing on disk (stamp == 0)
 	if _, ok := casYAML(tmp, "obj3", idxPath, tmp); ok {
 		t.Fatal("expected false when yaml file does not exist on disk")
 	}
 
-	// create yaml file on disk
 	yamlPath := filepath.Join(tmp, "validhash.yaml")
 	yamlContent := []byte("id: obj3\nname: test\n")
 	if err := fileutil.WriteStandardFile(yamlPath, yamlContent); err != nil {
@@ -276,7 +276,6 @@ func TestCasListingCache_UncoveredBranches(t *testing.T) {
 	if !ok || string(raw) != string(yamlContent) {
 		t.Fatalf("expected casYAML to return yamlContent, got ok=%v, content=%q", ok, string(raw))
 	}
-	// Second call should hit the memory cache (hit.raw, true)
 	raw2, ok2 := casYAML(tmp, "obj3", idxPath, tmp)
 	if !ok2 || string(raw2) != string(yamlContent) {
 		t.Fatalf("expected cached casYAML to return yamlContent, got ok=%v", ok2)
@@ -294,30 +293,21 @@ func TestCasListingCache_UncoveredBranches(t *testing.T) {
 	WalkAccountYAML("", func(id string, raw []byte) bool { return true })
 	WalkAccountYAML("root", nil)
 
-	walkRoot := t.TempDir()
-	walkAccDir := paths.AccountsDirPath(walkRoot)
-	if err := fileutil.EnsureDir(walkAccDir); err != nil {
-		t.Fatal(err)
-	}
-	// Index with non-ACC item, ACC item with missing YAML, and two valid ACC items
 	hash1, hash2 := "walkhash001", "walkhash002"
-	if err := fileutil.WriteStandardFile(paths.AccountYAMLPath(walkRoot, hash1), []byte("id: ACC-WALK-1\n")); err != nil {
-		t.Fatal(err)
-	}
-	if err := fileutil.WriteStandardFile(paths.AccountYAMLPath(walkRoot, hash2), []byte("id: ACC-WALK-2\n")); err != nil {
-		t.Fatal(err)
-	}
 	walkIdx := `{"mappings":{
 		"NON-ACC":"somehash",
 		"ACC-MISSING":"missinghash",
 		"ACC-WALK-1":"` + hash1 + `",
 		"ACC-WALK-2":"` + hash2 + `"
 	}}`
-	if err := fileutil.WriteStandardFile(paths.AccountIndexPath(walkRoot), []byte(walkIdx)); err != nil {
+	walkRoot := seedAccountIndexForTest(t, walkIdx)
+	if err := fileutil.WriteStandardFile(paths.AccountYAMLPath(walkRoot, hash1), []byte("id: ACC-WALK-1\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteStandardFile(paths.AccountYAMLPath(walkRoot, hash2), []byte("id: ACC-WALK-2\n")); err != nil {
 		t.Fatal(err)
 	}
 
-	// Test early termination in WalkAccountYAML
 	count := 0
 	WalkAccountYAML(walkRoot, func(id string, raw []byte) bool {
 		count++
@@ -676,17 +666,20 @@ func TestPrototypeRejection_UncoveredBranches(t *testing.T) {
 	}
 }
 
-func TestResolve_UncoveredBranches(t *testing.T) {
-	// SanitizeDigest
+func writeKeystoreFixture(t *testing.T, ksDir, name, body string) {
+	t.Helper()
+	if err := fileutil.WriteStandardFile(filepath.Join(ksDir, name), []byte(body)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestResolve_DigestAndDetection(t *testing.T) {
 	if got := SanitizeDigest(""); got != "" {
 		t.Fatalf("expected empty string, got %q", got)
 	}
-	sanitized := SanitizeDigest("sha256:abcd1234efgh")
-	if sanitized != "sha256:abcd1234efgh" {
-		t.Fatalf("unexpected sanitized string: %q", sanitized)
+	if got := SanitizeDigest("sha256:abcd1234efgh"); got != "sha256:abcd1234efgh" {
+		t.Fatalf("unexpected sanitized string: %q", got)
 	}
-
-	// NormalizeCredentialHash
 	if got := NormalizeCredentialHash("sha256:11223344"); got != "11223344" {
 		t.Fatalf("expected 11223344, got %q", got)
 	}
@@ -696,8 +689,6 @@ func TestResolve_UncoveredBranches(t *testing.T) {
 	if got := NormalizeCredentialHash("plainhash"); got != "plainhash" {
 		t.Fatalf("expected plainhash, got %q", got)
 	}
-
-	// ResolveAPIKey
 	if _, err := ResolveAPIKey("root", ""); err == nil {
 		t.Fatal("expected error for empty rawKey")
 	}
@@ -705,7 +696,17 @@ func TestResolve_UncoveredBranches(t *testing.T) {
 		t.Fatal("expected error for empty projectRoot")
 	}
 
-	// Setup keystore dir for ResolveAPIKey tests
+	for _, nonKey := range []string{"", "   ", "account:someuser", "ACC-USER-1", "ZS-session-id", "ZQK-synonym-session"} {
+		if LooksLikeIssuedAPIKey(nonKey) {
+			t.Fatalf("expected false for %q", nonKey)
+		}
+	}
+	if !LooksLikeIssuedAPIKey("custom_secret_key_123") {
+		t.Fatal("expected true for custom secret key")
+	}
+}
+
+func TestResolve_APIKeyFilteringAndMatch(t *testing.T) {
 	tmp := t.TempDir()
 	ksDir := paths.KeystoreDirPath(tmp)
 	if err := fileutil.EnsureDir(ksDir); err != nil {
@@ -714,85 +715,24 @@ func TestResolve_UncoveredBranches(t *testing.T) {
 
 	rawValid := APIKeyPrefix + "valid-token"
 	validHash := HashAPIKey(rawValid)
-
-	// Entry with wrong key type
-	wrongType := `account_id: ACC-WRONG-TYPE
-credential_hash: ` + validHash + `
-id: KEY-WRONG
-key_type: certificate
-status: active
-`
-	if err := fileutil.WriteStandardFile(filepath.Join(ksDir, "wrong_type.yaml"), []byte(wrongType)); err != nil {
-		t.Fatal(err)
-	}
-
-	// Entry revoked
-	revoked := `account_id: ACC-REVOKED
-credential_hash: ` + validHash + `
-id: KEY-REVOKED
-key_type: api_key
-revoked: true
-status: active
-`
-	if err := fileutil.WriteStandardFile(filepath.Join(ksDir, "revoked.yaml"), []byte(revoked)); err != nil {
-		t.Fatal(err)
-	}
-
-	// Entry expired
-	expired := `account_id: ACC-EXPIRED
-credential_hash: ` + validHash + `
-id: KEY-EXPIRED
-key_type: api_key
-expires_at: "2020-01-01T00:00:00Z"
-status: active
-`
-	if err := fileutil.WriteStandardFile(filepath.Join(ksDir, "expired.yaml"), []byte(expired)); err != nil {
-		t.Fatal(err)
-	}
-
 	rawUnparseable := APIKeyPrefix + "unparseable-token"
 	unparseableHash := HashAPIKey(rawUnparseable)
-	unparseableExp := `account_id: ACC-UNPARSEABLE-EXP
-credential_hash: ` + unparseableHash + `
-id: KEY-UNPARSEABLE
-key_type: api_key
-expires_at: "not-a-date"
-status: active
-`
-	if err := fileutil.WriteStandardFile(filepath.Join(ksDir, "unparseable.yaml"), []byte(unparseableExp)); err != nil {
-		t.Fatal(err)
-	}
 
-	// Entry with empty account_id
-	emptyAcc := `account_id: ""
-credential_hash: ` + validHash + `
-id: KEY-EMPTY-ACC
-key_type: api_key
-status: active
-`
-	if err := fileutil.WriteStandardFile(filepath.Join(ksDir, "empty_acc.yaml"), []byte(emptyAcc)); err != nil {
-		t.Fatal(err)
-	}
+	writeKeystoreFixture(t, ksDir, "wrong_type.yaml", "account_id: ACC-WRONG-TYPE\ncredential_hash: "+validHash+"\nid: KEY-WRONG\nkey_type: certificate\nstatus: active\n")
+	writeKeystoreFixture(t, ksDir, "revoked.yaml", "account_id: ACC-REVOKED\ncredential_hash: "+validHash+"\nid: KEY-REVOKED\nkey_type: api_key\nrevoked: true\nstatus: active\n")
+	writeKeystoreFixture(t, ksDir, "expired.yaml", "account_id: ACC-EXPIRED\ncredential_hash: "+validHash+"\nid: KEY-EXPIRED\nkey_type: api_key\nexpires_at: \"2020-01-01T00:00:00Z\"\nstatus: active\n")
+	writeKeystoreFixture(t, ksDir, "unparseable.yaml", "account_id: ACC-UNPARSEABLE-EXP\ncredential_hash: "+unparseableHash+"\nid: KEY-UNPARSEABLE\nkey_type: api_key\nexpires_at: \"not-a-date\"\nstatus: active\n")
+	writeKeystoreFixture(t, ksDir, "empty_acc.yaml", "account_id: \"\"\ncredential_hash: "+validHash+"\nid: KEY-EMPTY-ACC\nkey_type: api_key\nstatus: active\n")
 
-	// None of the above should match as valid
 	InvalidateKeystore(tmp)
 	if _, err := ResolveAPIKey(tmp, "wrong-key"); err == nil {
 		t.Fatal("expected error for wrong key")
 	}
 
-	// Valid entry with personal_access_token key_type and future expiration
 	futureExp := time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339)
-	validPAT := `account_id: ACC-PAT-MATCH
-credential_hash: ` + validHash + `
-id: KEY-PAT-MATCH
-key_type: personal_access_token
-expires_at: "` + futureExp + `"
-status: active
-`
-	if err := fileutil.WriteStandardFile(filepath.Join(ksDir, "valid_pat.yaml"), []byte(validPAT)); err != nil {
-		t.Fatal(err)
-	}
+	writeKeystoreFixture(t, ksDir, "valid_pat.yaml", "account_id: ACC-PAT-MATCH\ncredential_hash: "+validHash+"\nid: KEY-PAT-MATCH\nkey_type: personal_access_token\nexpires_at: \""+futureExp+"\"\nstatus: active\n")
 	InvalidateKeystore(tmp)
+
 	match, err := ResolveAPIKey(tmp, rawValid)
 	if err != nil {
 		t.Fatalf("expected match, got %v", err)
@@ -808,33 +748,9 @@ status: active
 	if matchUnparseable.AccountID != "ACC-UNPARSEABLE-EXP" || matchUnparseable.KeyID != "KEY-UNPARSEABLE" {
 		t.Fatalf("unexpected matchUnparseable: %+v", matchUnparseable)
 	}
-
-	// LooksLikeIssuedAPIKey
-	if LooksLikeIssuedAPIKey("") {
-		t.Fatal("expected false for empty key")
-	}
-	if LooksLikeIssuedAPIKey("   ") {
-		t.Fatal("expected false for whitespace key")
-	}
-	if LooksLikeIssuedAPIKey("account:someuser") {
-		t.Fatal("expected false for account: prefix")
-	}
-	if LooksLikeIssuedAPIKey("ACC-USER-1") {
-		t.Fatal("expected false for ACC- prefix")
-	}
-	if LooksLikeIssuedAPIKey("ZS-session-id") {
-		t.Fatal("expected false for ZS- prefix")
-	}
-	if LooksLikeIssuedAPIKey("ZQK-synonym-session") {
-		t.Fatal("expected false for ZQK- prefix")
-	}
-	if !LooksLikeIssuedAPIKey("custom_secret_key_123") {
-		t.Fatal("expected true for custom secret key")
-	}
 }
 
-func TestSeatAccount_UncoveredBranches(t *testing.T) {
-	// CanonicalAccountID
+func TestSeatAccount_CanonicalAndGuardBranches(t *testing.T) {
 	if got := CanonicalAccountID("root", ""); got != "" {
 		t.Fatalf("expected empty for empty ref, got %q", got)
 	}
@@ -847,25 +763,18 @@ func TestSeatAccount_UncoveredBranches(t *testing.T) {
 	if got := CanonicalAccountID("", "account:user"); got != "" {
 		t.Fatalf("expected empty for empty project root, got %q", got)
 	}
-
-	// ResolveSeatAccount
 	if got := ResolveSeatAccount("", "some-role"); got != DefaultSwarmWorkerAccount {
 		t.Fatalf("expected DefaultSwarmWorkerAccount for empty project root, got %q", got)
 	}
-
-	// AccountCASPath
 	if got := AccountCASPath("", "ACC-1"); got != "" {
 		t.Fatalf("expected empty for empty project root, got %q", got)
 	}
 	if got := AccountCASPath("root", "NOT-ACC-1"); got != "" {
 		t.Fatalf("expected empty for non-ACC id, got %q", got)
 	}
-	tmpRoot := t.TempDir()
-	if got := AccountCASPath(tmpRoot, "ACC-MISSING"); got != "" {
+	if got := AccountCASPath(t.TempDir(), "ACC-MISSING"); got != "" {
 		t.Fatalf("expected empty for missing account in index, got %q", got)
 	}
-
-	// findPlannerAccount with nil dir
 	if got := findPlannerAccount(nil, "ref"); got != "" {
 		t.Fatalf("expected empty for nil dir, got %q", got)
 	}
@@ -881,73 +790,59 @@ func TestSeatAccount_UncoveredBranches(t *testing.T) {
 	if got := findPlannerAccount(dirNoAcc, "planner_no_acc"); got != "" {
 		t.Fatalf("expected empty for planner role without matching account, got %q", got)
 	}
-
-	// findAccountForPersona with empty
 	if got := findAccountForPersona("root", ""); got != "" {
 		t.Fatalf("expected empty for empty persona, got %q", got)
 	}
-
-	// findAccountForRole with empty
 	if got := findAccountForRole("root", ""); got != "" {
 		t.Fatalf("expected empty for empty role, got %q", got)
 	}
-
-	// findAccountForUsername with empty
 	if got := findAccountForUsername("root", ""); got != "" {
 		t.Fatalf("expected empty for empty username, got %q", got)
 	}
+}
 
-	// Accounts in disk directory with inactive status, persona array match
-	accDir := paths.AccountsDirPath(tmpRoot)
-	if err := fileutil.EnsureDir(accDir); err != nil {
-		t.Fatal(err)
-	}
+func TestSeatAccount_DiskAccountLookupAndCorruptIndexFailClosed(t *testing.T) {
 	hash1, hash2, hash3 := "acchash001", "acchash002", "acchash003"
-	// Inactive account
-	if err := fileutil.WriteStandardFile(paths.AccountYAMLPath(tmpRoot, hash1), []byte("id: ACC-INACTIVE\nstatus: retired\nusername: user_inactive\n")); err != nil {
-		t.Fatal(err)
-	}
-	// Implemented account (active status synonym)
-	if err := fileutil.WriteStandardFile(paths.AccountYAMLPath(tmpRoot, hash2), []byte("id: ACC-IMPL\nstatus: implemented\npersona: PersonaImpl\nroles:\n  - tester\nusername: user_impl\n")); err != nil {
-		t.Fatal(err)
-	}
-	// Account with PersonaRefs array
-	if err := fileutil.WriteStandardFile(paths.AccountYAMLPath(tmpRoot, hash3), []byte("id: ACC-REFS\nstatus: active\npersona_refs:\n  - PER-ARRAY-1\n  - PER-ARRAY-2\nusername: user_refs\n")); err != nil {
-		t.Fatal(err)
-	}
-
 	idxContent := `{"mappings":{
 		"ACC-INACTIVE":"` + hash1 + `",
 		"ACC-IMPL":"` + hash2 + `",
 		"ACC-REFS":"` + hash3 + `"
 	}}`
-	if err := fileutil.WriteStandardFile(paths.AccountIndexPath(tmpRoot), []byte(idxContent)); err != nil {
+	tmpRoot := seedAccountIndexForTest(t, idxContent)
+	if err := fileutil.WriteStandardFile(paths.AccountYAMLPath(tmpRoot, hash1), []byte("id: ACC-INACTIVE\nstatus: retired\nusername: user_inactive\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteStandardFile(paths.AccountYAMLPath(tmpRoot, hash2), []byte("id: ACC-IMPL\nstatus: implemented\npersona: PersonaImpl\nroles:\n  - tester\nusername: user_impl\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteStandardFile(paths.AccountYAMLPath(tmpRoot, hash3), []byte("id: ACC-REFS\nstatus: active\npersona_refs:\n  - PER-ARRAY-1\n  - PER-ARRAY-2\nusername: user_refs\n")); err != nil {
 		t.Fatal(err)
 	}
 
-	// Inactive should not be found
 	if got := findAccountForUsername(tmpRoot, "user_inactive"); got != "" {
 		t.Fatalf("expected inactive account not found, got %q", got)
 	}
-	// Implemented should be found
 	if got := findAccountForUsername(tmpRoot, "user_impl"); got != "ACC-IMPL" {
 		t.Fatalf("expected ACC-IMPL, got %q", got)
 	}
 	if got := findAccountForPersona(tmpRoot, "PersonaImpl"); got != "ACC-IMPL" {
 		t.Fatalf("expected ACC-IMPL for PersonaImpl, got %q", got)
 	}
-	// PersonaRefs array match
 	if got := findAccountForPersona(tmpRoot, "PER-ARRAY-2"); got != "ACC-REFS" {
 		t.Fatalf("expected ACC-REFS for PER-ARRAY-2, got %q", got)
 	}
-	// Role match on acc.Roles
 	if got := findAccountForRole(tmpRoot, "tester"); got != "ACC-IMPL" {
 		t.Fatalf("expected ACC-IMPL for tester role, got %q", got)
 	}
+
+	// Corrupt .account.index must fail closed without returning cached accounts.
+	corruptRoot := seedAccountIndexForTest(t, "{invalid-json")
+	if got := loadActiveAccounts(corruptRoot); len(got) != 0 {
+		t.Fatalf("expected empty accounts on corrupt index, got %+v", got)
+	}
 }
 
-func TestSeatDirectory_UncoveredBranches(t *testing.T) {
-	// DiskDirectory with empty root
+func TestSeatDirectory_RecordParsingAndLabels(t *testing.T) {
 	emptyDir := DiskDirectory{Root: ""}
 	if emptyDir.Roles() != nil {
 		t.Fatal("expected nil roles for empty Root")
@@ -956,7 +851,6 @@ func TestSeatDirectory_UncoveredBranches(t *testing.T) {
 		t.Fatal("expected nil accounts for empty Root")
 	}
 
-	// MemoryDirectory
 	mem := MemoryDirectory{
 		RoleList:    []RoleRecord{{ID: "ROL-1", RoleID: "role_1"}},
 		AccountList: []AccountRecord{{ID: "ACC-1", Username: "user1"}},
@@ -968,7 +862,6 @@ func TestSeatDirectory_UncoveredBranches(t *testing.T) {
 		t.Fatalf("unexpected Accounts: %+v", mem.Accounts())
 	}
 
-	// parseRoleFile
 	if _, ok := parseRoleFile([]byte("invalid: yaml: [")); ok {
 		t.Fatal("expected false for invalid yaml")
 	}
@@ -980,7 +873,6 @@ func TestSeatDirectory_UncoveredBranches(t *testing.T) {
 		t.Fatalf("expected parsed role with ID only, got %+v", rec)
 	}
 
-	// GrantsPlanner
 	plannerPerms := []string{
 		PermissionAgentOrchestrate,
 		"write:*",
@@ -994,58 +886,38 @@ func TestSeatDirectory_UncoveredBranches(t *testing.T) {
 			t.Fatalf("expected GrantsPlanner true for %s", p)
 		}
 	}
-	nonPlannerRole := RoleRecord{Permissions: []string{"read:*", "write:code"}}
-	if nonPlannerRole.GrantsPlanner() {
+	if (RoleRecord{Permissions: []string{"read:*", "write:code"}}).GrantsPlanner() {
 		t.Fatal("expected GrantsPlanner false for non-planner perms")
 	}
 
-	// stringCollector
 	sc := newStringCollector(4, true)
-	sc.Add("")
-	sc.Add("   ")
-	sc.Add("Label1")
-	sc.Add("label1") // duplicate when lower=true
-	sc.Add("Label2")
-	res := sc.Result()
-	if len(res) != 2 || res[0] != "label1" || res[1] != "label2" {
+	for _, item := range []string{"", "   ", "Label1", "label1", "Label2"} {
+		sc.Add(item)
+	}
+	if res := sc.Result(); len(res) != 2 || res[0] != "label1" || res[1] != "label2" {
 		t.Fatalf("unexpected stringCollector result: %v", res)
 	}
 
-	// RoleRecord.Labels and Matches
 	roleRec := RoleRecord{
 		ID:      "ROL-TEST-001",
 		RoleID:  "role-test-canonical",
 		Aliases: []string{"test_alias_1", "test_alias_2"},
 	}
-	labels := roleRec.Labels()
-	if len(labels) < 4 {
+	if labels := roleRec.Labels(); len(labels) < 4 {
 		t.Fatalf("unexpected labels: %v", labels)
 	}
-	if roleRec.Matches("") {
-		t.Fatal("expected Matches false for empty string")
+	if roleRec.Matches("") || roleRec.Matches("   ") || roleRec.Matches("unknown_label") {
+		t.Fatal("expected Matches false for empty/unknown labels")
 	}
-	if roleRec.Matches("   ") {
-		t.Fatal("expected Matches false for whitespace string")
+	if !roleRec.Matches("TEST-001") || !roleRec.Matches("test_alias_2") {
+		t.Fatal("expected Matches true for trimmed ROL- prefix and alias")
 	}
-	if !roleRec.Matches("TEST-001") { // trimmed ROL- prefix
-		t.Fatal("expected Matches true for trimmed ROL- prefix")
+	if !roleRec.MatchesAny([]string{"unknown", "test_alias_1"}) || roleRec.MatchesAny([]string{"unknown", "other"}) {
+		t.Fatal("unexpected MatchesAny results")
 	}
-	if !roleRec.Matches("test_alias_2") {
-		t.Fatal("expected Matches true for alias")
-	}
-	if roleRec.Matches("unknown_label") {
-		t.Fatal("expected Matches false for unknown label")
-	}
+}
 
-	// MatchesAny
-	if roleRec.MatchesAny([]string{"unknown", "test_alias_1"}) != true {
-		t.Fatal("expected MatchesAny true")
-	}
-	if roleRec.MatchesAny([]string{"unknown", "other"}) != false {
-		t.Fatal("expected MatchesAny false")
-	}
-
-	// accountBindsRef
+func TestSeatDirectory_AccountBindingAndPlanner(t *testing.T) {
 	accRec := AccountRecord{
 		ID:          "ACC-BIND-001",
 		Username:    "bind_user",
@@ -1054,84 +926,56 @@ func TestSeatDirectory_UncoveredBranches(t *testing.T) {
 		PersonaRefs: []string{"PER-EXTRA-A", "PER-EXTRA-B"},
 		Roles:       []string{"planner_role"},
 	}
-	if accountBindsRef(accRec, "") {
-		t.Fatal("expected false for empty ref")
+	if accountBindsRef(accRec, "") || accountBindsRef(accRec, "NON-MATCHING-REF") {
+		t.Fatal("expected false for empty/non-matching ref")
 	}
-	if !accountBindsRef(accRec, "acc-bind-001") {
-		t.Fatal("expected true for case-insensitive ID match")
-	}
-	if !accountBindsRef(accRec, "BIND_USER") {
-		t.Fatal("expected true for case-insensitive username match")
-	}
-	if !accountBindsRef(accRec, "PER-BIND-REF") {
-		t.Fatal("expected true for persona ref match")
-	}
-	if !accountBindsRef(accRec, "Bind Persona") {
-		t.Fatal("expected true for persona match")
-	}
-	if !accountBindsRef(accRec, "PER-EXTRA-B") {
-		t.Fatal("expected true for PersonaRefs item match")
-	}
-	if accountBindsRef(accRec, "NON-MATCHING-REF") {
-		t.Fatal("expected false for non-matching ref")
+	for _, ref := range []string{"acc-bind-001", "BIND_USER", "PER-BIND-REF", "Bind Persona", "PER-EXTRA-B"} {
+		if !accountBindsRef(accRec, ref) {
+			t.Fatalf("expected accountBindsRef true for %q", ref)
+		}
 	}
 
-	// accountIsPlanner
 	if accountIsPlanner(nil, accRec) {
 		t.Fatal("expected false for nil dir")
 	}
 
-	plannerRoleRec := RoleRecord{
-		ID:          "ROL-PLAN-001",
-		RoleID:      "planner_role",
-		Permissions: []string{PermissionAgentOrchestrate},
-	}
 	plannerDir := MemoryDirectory{
-		RoleList:    []RoleRecord{plannerRoleRec},
+		RoleList: []RoleRecord{{
+			ID:          "ROL-PLAN-001",
+			RoleID:      "planner_role",
+			Permissions: []string{PermissionAgentOrchestrate},
+		}},
 		AccountList: []AccountRecord{accRec},
 	}
 	if !accountIsPlanner(plannerDir, accRec) {
 		t.Fatal("expected true for planner account")
 	}
-
-	// IsPlannerSeatRef
-	if IsPlannerSeatRef(nil, "ref") {
-		t.Fatal("expected false for nil dir")
+	if IsPlannerSeatRef(nil, "ref") || IsPlannerSeatRef(plannerDir, "") || IsPlannerSeatRef(plannerDir, "NON-EXISTENT") {
+		t.Fatal("expected false for invalid/missing planner seat refs")
 	}
-	if IsPlannerSeatRef(plannerDir, "") {
-		t.Fatal("expected false for empty ref")
-	}
-	if !IsPlannerSeatRef(plannerDir, "ROL-PLAN-001") {
-		t.Fatal("expected true for planner role ref")
-	}
-	if !IsPlannerSeatRef(plannerDir, "ACC-BIND-001") {
-		t.Fatal("expected true for planner account ref")
-	}
-	if IsPlannerSeatRef(plannerDir, "NON-EXISTENT") {
-		t.Fatal("expected false for non-existent ref")
+	if !IsPlannerSeatRef(plannerDir, "ROL-PLAN-001") || !IsPlannerSeatRef(plannerDir, "ACC-BIND-001") {
+		t.Fatal("expected true for planner role and account refs")
 	}
 
-	// PermissionsForAssignedRoles
 	if perms := PermissionsForAssignedRoles(nil, []string{"role"}); perms != nil {
 		t.Fatal("expected nil for nil dir")
 	}
-	perms := PermissionsForAssignedRoles(plannerDir, []string{"planner_role"})
-	if len(perms) != 1 || perms[0] != PermissionAgentOrchestrate {
+	if perms := PermissionsForAssignedRoles(plannerDir, []string{"planner_role"}); len(perms) != 1 || perms[0] != PermissionAgentOrchestrate {
 		t.Fatalf("unexpected perms: %v", perms)
 	}
 	if perms := PermissionsForAssignedRoles(plannerDir, []string{"unknown_role"}); len(perms) != 0 {
 		t.Fatalf("expected empty perms, got %v", perms)
 	}
+}
 
-	// collectRoleRecords fallback when role index is missing
+func TestSeatDirectory_DiskRoleFallbackAndFailClosed(t *testing.T) {
 	diskRoot := t.TempDir()
 	roleDir := paths.RolesDirPath(diskRoot)
 	if err := fileutil.EnsureDir(roleDir); err != nil {
 		t.Fatal(err)
 	}
-	// Add roles directly to dir without .role.index
 	roleBody1 := "id: ROL-FALLBACK-1\nrole_id: fallback_1\nstatus: active\n"
-	roleBody2 := "id: ROL-FALLBACK-2\nrole_id: fallback_2\nstatus: retired\n" // inactive
+	roleBody2 := "id: ROL-FALLBACK-2\nrole_id: fallback_2\nstatus: retired\n"
 	if err := fileutil.WriteStandardFile(filepath.Join(roleDir, "role1.yaml"), []byte(roleBody1)); err != nil {
 		t.Fatal(err)
 	}
@@ -1142,6 +986,24 @@ func TestSeatDirectory_UncoveredBranches(t *testing.T) {
 	loadedRoles := diskDir.Roles()
 	if len(loadedRoles) != 1 || loadedRoles[0].ID != "ROL-FALLBACK-1" {
 		t.Fatalf("expected only active fallback role, got %+v", loadedRoles)
+	}
+
+	// Missing roles dir fails closed with nil roles.
+	if got := NewDiskSeatDirectory(t.TempDir()).Roles(); len(got) != 0 {
+		t.Fatalf("expected empty roles for missing roles dir, got %+v", got)
+	}
+
+	// Corrupt .role.index with valid role dir falls back; with blocked dir fails closed.
+	blockedRoot := t.TempDir()
+	blockedRolesDir := paths.RolesDirPath(blockedRoot)
+	if err := fileutil.EnsureDir(filepath.Dir(blockedRolesDir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteStandardFile(blockedRolesDir, []byte("not-a-dir")); err != nil {
+		t.Fatal(err)
+	}
+	if got := NewDiskSeatDirectory(blockedRoot).Roles(); len(got) != 0 {
+		t.Fatalf("expected empty roles when roles path is blocked by file, got %+v", got)
 	}
 }
 

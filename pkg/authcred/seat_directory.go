@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
@@ -101,15 +102,24 @@ func loadRoleRecords(projectRoot string) []RoleRecord {
 	}
 	stamp := stampmemo.Of(paths.RoleIndexPath(projectRoot))
 	if stamp == 0 {
-		return collectRoleRecords(projectRoot)
+		recs, err := collectRoleRecords(projectRoot)
+		if err != nil {
+			logging.LogSwallowedError(err)
+			return nil
+		}
+		return recs
 	}
-	recs, _ := roleRecords.Load(projectRoot, stamp, func() ([]RoleRecord, error) {
-		return collectRoleRecords(projectRoot), nil
+	recs, err := roleRecords.Load(projectRoot, stamp, func() ([]RoleRecord, error) {
+		return collectRoleRecords(projectRoot)
 	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil
+	}
 	return slices.Clone(recs)
 }
 
-func collectRoleRecords(projectRoot string) []RoleRecord {
+func collectRoleRecords(projectRoot string) ([]RoleRecord, error) {
 	rolesDir := paths.RolesDirPath(projectRoot)
 	indexPath := paths.RoleIndexPath(projectRoot)
 	seen := map[string]struct{}{}
@@ -147,13 +157,15 @@ func collectRoleRecords(projectRoot string) []RoleRecord {
 	}
 
 	if !indexLoaded {
-		_ = forEachYAMLFile(rolesDir, func(_ string, data []byte) {
+		if err := forEachYAMLFile(rolesDir, func(_ string, data []byte) {
 			if rec, ok := parseRoleFile(data); ok {
 				appendRole(rec)
 			}
-		})
+		}); err != nil {
+			return nil, err
+		}
 	}
-	return out
+	return out, nil
 }
 
 func parseRoleFile(raw []byte) (RoleRecord, bool) {

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
@@ -172,19 +173,23 @@ func loadActiveAccounts(projectRoot string) []accountPersonaFields {
 	}
 	stamp := stampmemo.Of(paths.AccountIndexPath(projectRoot))
 	if stamp == 0 {
-		return collectActiveAccounts(projectRoot)
+		return nil
 	}
-	accs, _ := activeAccounts.Load(projectRoot, stamp, func() ([]accountPersonaFields, error) {
-		return collectActiveAccounts(projectRoot), nil
+	accs, err := activeAccounts.Load(projectRoot, stamp, func() ([]accountPersonaFields, error) {
+		return collectActiveAccounts(projectRoot)
 	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil
+	}
 	return slices.Clone(accs)
 }
 
-func collectActiveAccounts(projectRoot string) []accountPersonaFields {
+func collectActiveAccounts(projectRoot string) ([]accountPersonaFields, error) {
 	indexPath := paths.AccountIndexPath(projectRoot)
 	mappings := casMappings(projectRoot, indexPath)
 	if mappings == nil {
-		return nil
+		return nil, errListingIndex
 	}
 	accountsDir := paths.AccountsDirPath(projectRoot)
 	out := make([]accountPersonaFields, 0, len(mappings))
@@ -208,5 +213,5 @@ func collectActiveAccounts(projectRoot string) []accountPersonaFields {
 		}
 		out = append(out, acc)
 	}
-	return out
+	return out, nil
 }
