@@ -43,6 +43,14 @@ func mustCloseTestWAL(t *testing.T, w *ObjectWAL) {
 	require.NoError(t, w.Close())
 }
 
+func openTestObjectWAL(t *testing.T) (string, *ObjectWAL) {
+	t.Helper()
+	root := t.TempDir()
+	w, err := NewObjectWAL(root)
+	require.NoError(t, err)
+	return root, w
+}
+
 func TestValidateRecordSize_BoundaryAndAdversarial(t *testing.T) {
 	require.NoError(t, ValidateRecordSize("create", "goal", "G-1", nil))
 	require.NoError(t, ValidateRecordSize("create", "goal", "G-1", []byte("id: G-1\n")))
@@ -120,9 +128,7 @@ func TestCompactEncoding_AdversarialPayloads(t *testing.T) {
 }
 
 func TestObjectWAL_ClosedAndOversizedBoundaries(t *testing.T) {
-	root := t.TempDir()
-	w, err := NewObjectWAL(root)
-	require.NoError(t, err)
+	_, w := openTestObjectWAL(t)
 
 	tooLongID := strings.Repeat("x", validation.MaxObjectIDLength+10)
 	require.Error(t, w.Append(&WALRecord{Op: "create", Kind: "goal", ID: tooLongID}))
@@ -258,9 +264,7 @@ func TestCompactWAL_AndCompactInPlace_FailClosed(t *testing.T) {
 	mustCloseTestWAL(t, w1)
 
 	// CompactInPlace and ReopenAfterCompact return reopenErr when path becomes a directory.
-	reopenFailRoot := t.TempDir()
-	w2, err := NewObjectWAL(reopenFailRoot)
-	require.NoError(t, err)
+	_, w2 := openTestObjectWAL(t)
 	mustCloseTestWAL(t, w2)
 	require.NoError(t, fileutil.RemoveFile(w2.GetPath()))
 	require.NoError(t, fileutil.MkdirAll(w2.GetPath(), paths.DirPerm755))
@@ -270,9 +274,7 @@ func TestCompactWAL_AndCompactInPlace_FailClosed(t *testing.T) {
 
 func TestReplayWALChunk_AndCheckpointWait_FailClosed(t *testing.T) {
 	// ReplayWALChunk with v2 batch skipping applied seq and failing on callback error.
-	root := t.TempDir()
-	w, err := NewObjectWAL(root)
-	require.NoError(t, err)
+	root, w := openTestObjectWAL(t)
 	require.NoError(t, w.AppendBatchWithSync([]*WALRecord{
 		{Op: "create", Kind: "goal", ID: "G1"},
 		{Op: "update", Kind: "goal", ID: "G2"},

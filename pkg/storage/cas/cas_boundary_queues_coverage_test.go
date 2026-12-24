@@ -20,6 +20,29 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+// casStoreProvider is the test DI factory for opening a ContentAddressableStorage
+// instance without coupling individual test cases to a concrete constructor call.
+var casStoreProvider = filecas.NewContentAddressableStorage
+
+func makeTestKindDir(t *testing.T, root, kindDirName string) string {
+	t.Helper()
+	kindDir := datacell.CellCASPrimaryDir(root, kindDirName)
+	require.NoError(t, fileutil.MkdirAll(kindDir, paths.DirPerm755))
+	return kindDir
+}
+
+func openTestCASStore(t *testing.T, kindDir, kind string) *filecas.ContentAddressableStorage {
+	t.Helper()
+	require.NoError(t, fileutil.MkdirAll(kindDir, paths.DirPerm755))
+	return casStoreProvider(kindDir, kind)
+}
+
+func openTestKindCASStore(t *testing.T, root, kindDirName, kind string) (string, *filecas.ContentAddressableStorage) {
+	t.Helper()
+	kindDir := makeTestKindDir(t, root, kindDirName)
+	return kindDir, casStoreProvider(kindDir, kind)
+}
+
 func writeCASTestHashFile(t *testing.T, dir, content string) (string, string) {
 	t.Helper()
 	require.NoError(t, fileutil.MkdirAll(dir, paths.DirPerm755))
@@ -195,6 +218,77 @@ func TestCASOrphanCleanupQueue_ProcessBatchFailureAndDrafts(t *testing.T) {
 	require.NoError(t, qDrafts.Drain(drainCtx))
 }
 
+type stubOrphanCASFacade struct{}
+
+func (stubOrphanCASFacade) GetContentAddressableStorage(_ string) (*filecas.ContentAddressableStorage, error) {
+	return nil, errors.New("unused in orphan boundary test")
+}
+
+func (stubOrphanCASFacade) Create(_ context.Context, _ *pkgctx.SecurityContext, _ map[string]any) error {
+	return nil
+}
+
+func TestCASOrphanCleanupQueue_CoordinatorAuditAndRetryBoundaries(t *testing.T) {
+	root := t.TempDir()
+	q := makeManualOrphanQueue(t, 8)
+	q.SetProjectRoot(root)
+	q.SetStorage(stubOrphanCASFacade{})
+	require.Equal(t, root, q.GetProjectRoot())
+	require.NotNil(t, q.GetStorage())
+
+	// 1. Non-nil event callback + storage emits coordinator event on multi-file batch.
+	prevCb := GetOrphanCleanupEventCallbackForTest()
+	t.Cleanup(func() { SetOrphanCleanupEventCallback(prevCb) })
+	cbDone := make(chan string, 1)
+	SetOrphanCleanupEventCallback(func(_ context.Context, _ string, _ CASFacade, _, _, status string, batchSize, successCount, _ int, _ time.Duration, _ []string) {
+		if batchSize == 2 && successCount == 2 {
+			cbDone <- status
+		}
+	})
+	f1 := filepath.Join(root, "orphan-a.txt")
+	f2 := filepath.Join(root, "orphan-b.txt")
+	require.NoError(t, fileutil.WriteFile(f1, []byte("a"), paths.FilePerm644))
+	require.NoError(t, fileutil.WriteFile(f2, []byte("b"), paths.FilePerm644))
+	q.processBatch([]*orphanCleanupRequest{{filePath: f1}, {filePath: f2}})
+	require.Equal(t, "complete", <-cbDone)
+
+	// 2. Nil event callback falls back to audit creator for multi-file batch.
+	prevAudit := GetAuditCreator()
+	t.Cleanup(func() { SetAuditCreator(prevAudit) })
+	SetOrphanCleanupEventCallback(nil)
+	var auditCalls atomic.Int32
+	SetAuditCreator(func(_ context.Context, _ *pkgctx.SecurityContext, _ string, _ CASFacade, batchSize, _, _ int, _ int64, _ []string) {
+		if batchSize == 2 {
+			auditCalls.Add(1)
+		}
+	})
+	f3 := filepath.Join(root, "orphan-c.txt")
+	f4 := filepath.Join(root, "orphan-d.txt")
+	require.NoError(t, fileutil.WriteFile(f3, []byte("c"), paths.FilePerm644))
+	require.NoError(t, fileutil.WriteFile(f4, []byte("d"), paths.FilePerm644))
+	q.processBatch([]*orphanCleanupRequest{{filePath: f3}, {filePath: f4}})
+	require.Equal(t, int32(1), auditCalls.Load())
+
+	// 3. Failed cleanup below max retries schedules async requeue into q.queue.
+	if os.Geteuid() != 0 {
+		roDir := filepath.Join(t.TempDir(), "ro-retry")
+		require.NoError(t, fileutil.MkdirAll(roDir, paths.DirPerm755))
+		roFile := filepath.Join(roDir, "locked.txt")
+		require.NoError(t, fileutil.WriteFile(roFile, []byte("x"), paths.FilePerm644))
+		require.NoError(t, os.Chmod(roDir, 0o500))
+		t.Cleanup(func() {
+			if chErr := os.Chmod(roDir, paths.DirPerm755); chErr != nil {
+				t.Errorf("restore ro-retry perms: %v", chErr)
+			}
+		})
+		qRetry := makeManualOrphanQueue(t, 4)
+		qRetry.processBatch([]*orphanCleanupRequest{{filePath: roFile, retries: 0}})
+		require.Eventually(t, func() bool {
+			return len(qRetry.queue) == 1
+		}, 3*time.Second, 20*time.Millisecond)
+	}
+}
+
 type stubComparableBatchListener struct{ count atomic.Int32 }
 
 func (s *stubComparableBatchListener) OnListingIndexBatchEvent(_ context.Context, _ string, _ CASFacade, _ string, _ int, _ time.Duration, _ string, _ error) {
@@ -209,7 +303,10 @@ func TestListingIndexWriteQueue_BoundariesAndFailClosed(t *testing.T) {
 		SetListingIndexWriteQueueFactory(nil)
 	})
 	root := t.TempDir()
+	otherRoot := t.TempDir()
+	require.Same(t, GetListingIndexWriteQueueForProjectRoot(otherRoot), GetListingIndexWriteQueueForProjectRoot(otherRoot))
 	require.NoError(t, FlushKindListingIndexForProjectRootWithTimeout(root, "goal", time.Second))
+	require.NoError(t, FlushAllListingIndexesForProjectRootWithTimeout(otherRoot, time.Second))
 	RemoveListingIndexWriteQueueForProjectRoot(root)
 	// Acquiring a retired root returns a shut-down queue.
 	retiredQ := GetListingIndexWriteQueueForProjectRoot(root)
@@ -248,9 +345,7 @@ func TestListingIndexWriteQueue_BoundariesAndFailClosed(t *testing.T) {
 	require.Nil(t, q.getListeners())
 
 	// Pre-cancelled & pre-expired contexts fail closed before enqueue.
-	kindDir := datacell.CellCASPrimaryDir(root, "goals")
-	require.NoError(t, fileutil.MkdirAll(kindDir, paths.DirPerm755))
-	casStore := filecas.NewContentAddressableStorage(kindDir, "goal")
+	kindDir, casStore := openTestKindCASStore(t, root, "goals", "goal")
 
 	cancelledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -309,10 +404,15 @@ func TestListingIndexWriteQueue_FullChannelAndFlushTimeouts(t *testing.T) {
 	// FlushKindContext hits timeout when pendingItems never drains.
 	require.Error(t, q.FlushKindContext(context.Background(), "goal", 20*time.Millisecond))
 
-	// FlushKindContext respects caller deadline earlier than timeout.
+	// FlushKindContext respects caller deadline earlier than timeout and pre-cancelled context.
 	shortCtx, shortCancel := context.WithTimeout(context.Background(), 15*time.Millisecond)
 	defer shortCancel()
 	require.Error(t, q.FlushKindContext(shortCtx, "goal", 5*time.Second))
+	preCancelCtx, preCancel := context.WithCancel(context.Background())
+	preCancel()
+	require.Error(t, q.FlushKindContext(preCancelCtx, "goal", 5*time.Second))
+	require.Equal(t, int64(1), q.GetPendingCount())
+	require.NotEmpty(t, q.GetQueueStats())
 
 	// Full channel + caller context deadline exceeded.
 	dlCtx, dlCancel := context.WithTimeout(context.Background(), 15*time.Millisecond)
@@ -439,8 +539,7 @@ func TestCASPendingVisibilityCache_DumpAndSaveFailClosed(t *testing.T) {
 	require.NoError(t, dumpCache.PublishPending("GOOD-OBJ", "goal", goodHash, "aa"))
 
 	require.NoError(t, dumpCache.DumpPendingToDurableIndexes(nil))
-	kindDir := datacell.CellCASPrimaryDir(dumpRoot, "goals")
-	casStore := filecas.NewContentAddressableStorage(kindDir, "goal")
+	_, casStore := openTestKindCASStore(t, dumpRoot, "goals", "goal")
 	callCount := 0
 	dumpErr := dumpCache.DumpPendingToDurableIndexes(func(kind string) (*filecas.ContentAddressableStorage, error) {
 		callCount++
