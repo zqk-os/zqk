@@ -116,12 +116,12 @@ func collectActiveAgentTasks(ctx context.Context, sp storage.ObjectStorageProvid
 				status, _ := obj[objects.FieldKeyStatus].(string)
 				id, _ := obj[objects.FieldKeyID].(string)
 				updatedAtStr, _ := obj[objects.FieldKeyUpdatedAt].(string)
-				modTime, _ := parseCAPStatusTimestamp(updatedAtStr)
+				modTime, hasModTime := parseCAPStatusTimestamp(updatedAtStr)
 				if isStalePendingVerification(status, modTime, now) {
 					continue
 				}
 				activeAgents = append(activeAgents, fmt.Sprintf("%s [%s] - %s", id, status, title))
-				if !modTime.IsZero() && modTime.After(latestModTime) {
+				if hasModTime && !modTime.IsZero() && modTime.After(latestModTime) {
 					latestModTime = modTime
 				}
 			}
