@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"os/exec"
 	"sync"
@@ -11,7 +10,9 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // SupervisorAdapter manages services directly as child processes (suitable for containers/CI/tests).
@@ -72,7 +73,9 @@ func (s *SupervisorAdapter) Install(ctx context.Context, spec ServiceSpec) error
 		goroutinelabels.NewGoroutine("supervisor_run_at_load", "starting service on load").
 			AsControlPlane().
 			StartSimple(func() {
-				_ = s.Start(context.Background(), spec.ID)
+				if err := s.Start(context.Background(), spec.ID); err != nil {
+					logging.LogSwallowedError(err)
+				}
 			})
 	}
 
@@ -80,7 +83,9 @@ func (s *SupervisorAdapter) Install(ctx context.Context, spec ServiceSpec) error
 }
 
 func (s *SupervisorAdapter) Uninstall(ctx context.Context, id string) error {
-	_ = s.Stop(ctx, id)
+	if err := s.Stop(ctx, id); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -157,7 +162,9 @@ func (s *SupervisorAdapter) startLocked(id string) error {
 	goroutinelabels.NewGoroutine("supervisor_proc_wait", "monitoring supervised process exit").
 		AsControlPlane().
 		StartSimple(func() {
-			_ = cmd.Wait()
+			if err := cmd.Wait(); err != nil {
+				logging.LogSwallowedError(err)
+			}
 			close(proc.done)
 			s.mu.Lock()
 			defer s.mu.Unlock()
@@ -186,14 +193,18 @@ func (s *SupervisorAdapter) Stop(ctx context.Context, id string) error {
 
 	proc.cancel()
 	if proc.process != nil {
-		_ = proc.process.Signal(syscall.SIGTERM)
+		if err := proc.process.Signal(syscall.SIGTERM); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	}
 
 	return nil
 }
 
 func (s *SupervisorAdapter) Restart(ctx context.Context, id string) error {
-	_ = s.Stop(ctx, id)
+	if err := s.Stop(ctx, id); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return s.Start(ctx, id)
 }
 

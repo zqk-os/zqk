@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -65,7 +66,10 @@ func (e *ZQLExecutor) WithObjectResolver(resolver ExistingObjectResolver) *ZQLEx
 				}
 			}
 			if resolver != nil {
-				if obj, ok, _ := resolver(ctx, id); ok && obj != nil {
+				obj, ok, err := resolver(ctx, id)
+				if err != nil {
+					logging.LogSwallowedError(err)
+				} else if ok && obj != nil {
 					if s, has := obj["status"].(string); has {
 						return s, true
 					}
@@ -98,16 +102,7 @@ func (e *ZQLExecutor) Execute(ctx context.Context, program *ZQLProgram) (*ZQLExe
 	}
 
 	txID := fmt.Sprintf("tx-%d-%s", time.Now().UnixNano(), randomHex(4))
-	isolationMode := IsolationStagedSnapshot
-
-	// Check if BEGIN statement specifies isolation mode
-	for _, s := range program.Statements {
-		if s.NodeType == StmtBeginTransaction && s.IsolationLevel != "" {
-			isolationMode = s.IsolationLevel
-			break
-		}
-	}
-
+	isolationMode := resolveProgramIsolation(program)
 	tx := NewTransaction(txID, isolationMode)
 	bindings := make(map[string]any)
 
@@ -122,129 +117,12 @@ func (e *ZQLExecutor) Execute(ctx context.Context, program *ZQLProgram) (*ZQLExe
 		return receipt, err
 	}
 
-	// Track explicit transaction boundaries so truncated/uncommitted BEGIN blocks
-	// and nested BEGIN statements fail closed (#1971).
-	hasBegin := false
-	hasCommit := false
-
-	// Process statements
-	for _, stmt := range program.Statements {
-		select {
-		case <-ctx.Done():
-			_ = tx.Rollback(ctx)
-			receipt.Error = ctx.Err().Error()
-			return receipt, ctx.Err()
-		default:
-		}
-
-		switch stmt.NodeType {
-		case StmtBeginTransaction:
-			if hasBegin {
-				_ = tx.Rollback(ctx)
-				err := fmt.Errorf("nested BEGIN transaction is not allowed")
-				receipt.Error = err.Error()
-				receipt.Committed = false
-				return receipt, err
-			}
-			hasBegin = true
-
-		case StmtCommitTransaction:
-			if hasCommit {
-				_ = tx.Rollback(ctx)
-				err := fmt.Errorf("duplicate COMMIT statement in transaction")
-				receipt.Error = err.Error()
-				receipt.Committed = false
-				return receipt, err
-			}
-			hasCommit = true
-
-		case StmtRollbackTransaction:
-			_ = tx.Rollback(ctx)
-			receipt.Receipts = tx.Receipts()
-			receipt.Committed = false
-			return receipt, nil
-
-		case StmtLet:
-			// Resolve expression
-			val, err := e.resolveExpression(stmt.Expression, bindings)
-			if err != nil {
-				_ = tx.Rollback(ctx)
-				receipt.Error = err.Error()
-				return receipt, err
-			}
-			bindings[stmt.VariableName] = val
-
-			// If expression was an UPSERT, also stage the mutation
-			if stmt.Upsert != nil {
-				mut, err := e.buildMutation(stmt.Upsert, bindings)
-				if err != nil {
-					_ = tx.Rollback(ctx)
-					receipt.Error = err.Error()
-					return receipt, err
-				}
-				if err := tx.Stage(mut); err != nil {
-					_ = tx.Rollback(ctx)
-					receipt.Error = err.Error()
-					return receipt, err
-				}
-				// Bind ID to variable if not already bound
-				if objMap, ok := val.(map[string]any); ok {
-					objMap["id"] = mut.TargetID
-					objMap["kind"] = mut.TargetKind
-					bindings[stmt.VariableName] = objMap
-				}
-			}
-
-		case StmtUpsert:
-			if stmt.Upsert != nil {
-				mut, err := e.buildMutation(stmt.Upsert, bindings)
-				if err != nil {
-					_ = tx.Rollback(ctx)
-					receipt.Error = err.Error()
-					return receipt, err
-				}
-				if err := tx.Stage(mut); err != nil {
-					_ = tx.Rollback(ctx)
-					receipt.Error = err.Error()
-					return receipt, err
-				}
-				if stmt.Upsert.BindAs != "" {
-					bindings[stmt.Upsert.BindAs] = map[string]any{
-						"id":   mut.TargetID,
-						"kind": mut.TargetKind,
-					}
-				}
-			}
-
-		case StmtDelete:
-			idVal, err := e.resolveExpression(stmt.DeleteID, bindings)
-			if err != nil {
-				_ = tx.Rollback(ctx)
-				receipt.Error = err.Error()
-				return receipt, err
-			}
-			idStr := fmt.Sprintf("%v", idVal)
-			mut := Mutation{
-				Action:      ActionRemoveEdge, // or delete
-				TargetKind:  stmt.DeleteKind,
-				TargetID:    idStr,
-				SafetyClass: SafetyDestructive,
-			}
-			if err := tx.Stage(mut); err != nil {
-				_ = tx.Rollback(ctx)
-				receipt.Error = err.Error()
-				return receipt, err
-			}
-		}
+	rolledBack, err := e.executeStatements(ctx, tx, program, bindings, receipt)
+	if err != nil {
+		return failExecution(ctx, tx, receipt, err)
 	}
-
-	if hasBegin && !hasCommit {
-		_ = tx.Rollback(ctx)
-		err := fmt.Errorf("unterminated transaction: BEGIN without matching COMMIT")
-		receipt.Error = err.Error()
-		receipt.Receipts = tx.Receipts()
-		receipt.Committed = false
-		return receipt, err
+	if rolledBack {
+		return receipt, nil
 	}
 
 	// Execute transaction through TransactionEngine with preflight validator
@@ -260,23 +138,171 @@ func (e *ZQLExecutor) Execute(ctx context.Context, program *ZQLProgram) (*ZQLExe
 	return receipt, nil
 }
 
-func (e *ZQLExecutor) buildMutation(u *UpsertExpr, bindings map[string]any) (Mutation, error) {
-	// Generate or resolve ID
-	targetID := ""
+func resolveProgramIsolation(program *ZQLProgram) IsolationMode {
+	for _, s := range program.Statements {
+		if s.NodeType == StmtBeginTransaction && s.IsolationLevel != "" {
+			return s.IsolationLevel
+		}
+	}
+	return IsolationStagedSnapshot
+}
+
+func rollbackTxWithLog(ctx context.Context, tx *Transaction) {
+	if err := tx.Rollback(ctx); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func failExecution(ctx context.Context, tx *Transaction, receipt *ZQLExecutionReceipt, err error) (*ZQLExecutionReceipt, error) {
+	rollbackTxWithLog(ctx, tx)
+	receipt.Error = err.Error()
+	receipt.Receipts = tx.Receipts()
+	receipt.Committed = false
+	return receipt, err
+}
+
+func (e *ZQLExecutor) executeStatements(
+	ctx context.Context,
+	tx *Transaction,
+	program *ZQLProgram,
+	bindings map[string]any,
+	receipt *ZQLExecutionReceipt,
+) (bool, error) {
+	// Track explicit transaction boundaries so truncated/uncommitted BEGIN blocks
+	// and nested BEGIN statements fail closed (#1971).
+	hasBegin := false
+	hasCommit := false
+
+	for _, stmt := range program.Statements {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+
+		switch stmt.NodeType {
+		case StmtBeginTransaction:
+			if hasBegin {
+				return false, fmt.Errorf("nested BEGIN transaction is not allowed")
+			}
+			hasBegin = true
+
+		case StmtCommitTransaction:
+			if hasCommit {
+				return false, fmt.Errorf("duplicate COMMIT statement in transaction")
+			}
+			hasCommit = true
+
+		case StmtRollbackTransaction:
+			rollbackTxWithLog(ctx, tx)
+			receipt.Receipts = tx.Receipts()
+			receipt.Committed = false
+			return true, nil
+
+		case StmtLet:
+			if err := e.execLetStatement(stmt, tx, bindings); err != nil {
+				return false, err
+			}
+
+		case StmtUpsert:
+			if err := e.execUpsertStatement(stmt, tx, bindings); err != nil {
+				return false, err
+			}
+
+		case StmtDelete:
+			if err := e.execDeleteStatement(stmt, tx, bindings); err != nil {
+				return false, err
+			}
+		}
+	}
+
+	if hasBegin && !hasCommit {
+		return false, fmt.Errorf("unterminated transaction: BEGIN without matching COMMIT")
+	}
+	return false, nil
+}
+
+func (e *ZQLExecutor) stageOptionalUpsert(u *UpsertExpr, tx *Transaction, bindings map[string]any) (*Mutation, error) {
+	if u == nil {
+		return nil, nil
+	}
+	mut, err := e.buildMutation(u, bindings)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Stage(mut); err != nil {
+		return nil, err
+	}
+	return &mut, nil
+}
+
+func (e *ZQLExecutor) execLetStatement(stmt Statement, tx *Transaction, bindings map[string]any) error {
+	val, err := e.resolveExpression(stmt.Expression, bindings)
+	if err != nil {
+		return err
+	}
+	bindings[stmt.VariableName] = val
+
+	mut, err := e.stageOptionalUpsert(stmt.Upsert, tx, bindings)
+	if err != nil {
+		return err
+	}
+	if mut != nil {
+		if objMap, ok := val.(map[string]any); ok {
+			objMap["id"] = mut.TargetID
+			objMap["kind"] = mut.TargetKind
+			bindings[stmt.VariableName] = objMap
+		}
+	}
+	return nil
+}
+
+func (e *ZQLExecutor) execUpsertStatement(stmt Statement, tx *Transaction, bindings map[string]any) error {
+	if mut, err := e.stageOptionalUpsert(stmt.Upsert, tx, bindings); err != nil {
+		return err
+	} else if mut != nil && stmt.Upsert.BindAs != "" {
+		bindings[stmt.Upsert.BindAs] = map[string]any{
+			"id":   mut.TargetID,
+			"kind": mut.TargetKind,
+		}
+	}
+	return nil
+}
+
+func (e *ZQLExecutor) execDeleteStatement(stmt Statement, tx *Transaction, bindings map[string]any) error {
+	idVal, err := e.resolveExpression(stmt.DeleteID, bindings)
+	if err != nil {
+		return err
+	}
+	mut := Mutation{
+		Action:      ActionRemoveEdge,
+		TargetKind:  stmt.DeleteKind,
+		TargetID:    fmt.Sprintf("%v", idVal),
+		SafetyClass: SafetyDestructive,
+	}
+	return tx.Stage(mut)
+}
+
+func (e *ZQLExecutor) resolveUpsertTargetID(u *UpsertExpr, bindings map[string]any) (string, error) {
 	if u.ID != nil {
 		idVal, err := e.resolveExpression(u.ID, bindings)
 		if err != nil {
-			return Mutation{}, err
+			return "", err
 		}
-		targetID = fmt.Sprintf("%v", idVal)
-	} else if idExpr, ok := u.Payload.Fields["id"]; ok {
+		return fmt.Sprintf("%v", idVal), nil
+	}
+	if idExpr, ok := u.Payload.Fields["id"]; ok {
 		idVal, err := e.resolveExpression(idExpr, bindings)
 		if err != nil {
-			return Mutation{}, err
+			return "", err
 		}
-		targetID = fmt.Sprintf("%v", idVal)
-	} else {
-		targetID = generateIDForKind(u.Kind)
+		return fmt.Sprintf("%v", idVal), nil
+	}
+	return generateIDForKind(u.Kind), nil
+}
+
+func (e *ZQLExecutor) buildMutation(u *UpsertExpr, bindings map[string]any) (Mutation, error) {
+	targetID, err := e.resolveUpsertTargetID(u, bindings)
+	if err != nil {
+		return Mutation{}, err
 	}
 
 	fields := make(map[string]any, len(u.Payload.Fields))
@@ -294,7 +320,10 @@ func (e *ZQLExecutor) buildMutation(u *UpsertExpr, bindings map[string]any) (Mut
 	action := ActionCreateNode
 	// If node exists in objectResolver or engine, treat as update
 	if e.objectResolver != nil {
-		if existing, exists, _ := e.objectResolver(context.Background(), targetID); exists && existing != nil {
+		existing, exists, err := e.objectResolver(context.Background(), targetID)
+		if err != nil {
+			logging.LogSwallowedError(err)
+		} else if exists && existing != nil {
 			action = ActionUpdateNode
 			e.engine.Seed(targetID, existing)
 		}
@@ -451,7 +480,9 @@ func generateIDForKind(kind string) string {
 
 func randomHex(bytes int) string {
 	b := make([]byte, bytes)
-	_, _ = rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return hex.EncodeToString(b)
 }
 
