@@ -135,21 +135,7 @@ func validateFloatType(value any) bool {
 // validateNumberType validates number type (permissive - accepts all numeric types)
 // "number" should accept all numeric types that can appear from YAML/JSON decoding
 func validateNumberType(value any) bool {
-	if value == nil {
-		return false
-	}
-
-	val := reflect.ValueOf(value)
-	switch val.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return true
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		return true
-	case reflect.Float32, reflect.Float64:
-		return true
-	default:
-		return false
-	}
+	return validateIntegerType(value)
 }
 
 // validateBooleanType validates boolean type

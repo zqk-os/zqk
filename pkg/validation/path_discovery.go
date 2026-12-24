@@ -3,6 +3,7 @@ package validation
 import (
 	"strconv"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -39,8 +40,12 @@ func rememberDiscoveredPath(relativePath string, isDir bool, loadFn func() strin
 		return loadFn()
 	}
 	key := wd + "\x00" + relativePath + "\x00" + strconv.FormatBool(isDir)
-	path, _ := discoveredPaths.Load(key, stampmemo.Of(wd), func() (string, error) {
+	path, loadErr := discoveredPaths.Load(key, stampmemo.Of(wd), func() (string, error) {
 		return loadFn(), nil
 	})
+	if loadErr != nil {
+		logging.LogSwallowedError(loadErr)
+		return loadFn()
+	}
 	return path
 }

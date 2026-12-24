@@ -136,148 +136,9 @@ func (c *ValidationStateCache) Load() error {
 		LockOpValidationCacheLoad,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
-			if c.suppressLoadUntilSave {
-				return nil
-			}
-			// Create cache directory if it doesn't exist (I/O inside lock - should be refactored)
-			if err := fileutil.MkdirAll(filepath.Dir(c.cacheFile), paths.DirPerm755); err != nil {
-				return errfmt.Newf(ErrMsgCreateCacheDir).Wrap(err)
-			}
-
-			// Check if cache file exists
-			if _, err := fileutil.Stat(c.cacheFile); fileutil.IsNotExist(err) {
-				// Cache doesn't exist yet, start with empty cache
-				return nil
-			}
-
-			data, err := fileutil.ReadFile(c.cacheFile)
-			if err != nil {
-				return errfmt.Newf(ErrMsgReadCacheFile).Wrap(err)
-			}
-
-			// Detect format: v2 has by_kind (object or array per kind), legacy has states
-			var legacy struct {
-				States       []*ValidationState         `json:"states"`
-				Version      string                     `json:"version"`
-				CodeChecksum string                     `json:"code_checksum,omitempty"`
-				Updated      time.Time                  `json:"updated"`
-				ByKindRaw    map[string]json.RawMessage `json:"by_kind"`
-			}
-			if err := json.Unmarshal(data, &legacy); err != nil {
-				logging.LogSwallowedError(err)
-				return nil
-			}
-
-			currentChecksum := computeValidationCodeChecksum(c.projectRoot)
-			// Empty checksum is unknown generation: drop it. Matching
-			// NoSourceCodeAvailableChecksum is kept only when we still cannot
-			// fingerprint (no executable, no source).
-			if currentChecksum != NoSourceCodeAvailableChecksum && legacy.CodeChecksum != currentChecksum {
-				// Do not leave a poison on-disk file: empty Save() later can hit the
-				// empty-overwrite guard and preserve stale Tier-1 hits across processes.
-				// TRACK: follow-up in kernel backlog
-				c.cache = make(map[string]*ValidationState)
-				discardStaleFile = true
-				return nil
-			}
-
-			if len(legacy.ByKindRaw) > 0 {
-				var capped bool
-				for kind, raw := range legacy.ByKindRaw {
-					if capped {
-						break
-					}
-					if !ShouldCacheValidationState(kind) {
-						continue
-					}
-					// Try new format: { "path_prefix": "...", "entries": [...] }
-					var bucket kindBucket
-					if err := json.Unmarshal(raw, &bucket); err == nil && len(bucket.Entries) > 0 {
-						prefix := bucket.PathPrefix
-						if prefix != emptyValue && !strings.HasSuffix(prefix, pathSeparator) {
-							prefix += pathSeparator
-						}
-						for i := range bucket.Entries {
-							if len(c.cache) >= MaxValidationCacheEntries {
-								capped = true
-								break
-							}
-							e := &bucket.Entries[i]
-							if e.ID == emptyValue || len(e.ID) > MaxObjectIDLength {
-								continue
-							}
-							relPath := e.Path
-							if prefix != emptyValue {
-								relPath = prefix + e.Path
-							}
-							fullPath := relPath
-							if c.projectRoot != emptyValue && relPath != emptyValue && !filepath.IsAbs(relPath) {
-								fullPath = filepath.Join(c.projectRoot, relPath)
-							}
-							c.cache[e.ID] = &ValidationState{
-								ObjectID:      e.ID,
-								ObjectKind:    kind,
-								FilePath:      fullPath,
-								LastValidated: e.LastValidated,
-								Checksum:      e.Checksum,
-								ValidatedBy:   e.ValidatedBy,
-								Issues:        e.Issues,
-								Metadata:      e.Metadata,
-							}
-						}
-						if capped {
-							break
-						}
-						continue
-					}
-					// Legacy: array of entries with full relative path
-					var entries []validationStateEntry
-					if err := json.Unmarshal(raw, &entries); err != nil {
-						continue
-					}
-					for i := range entries {
-						if len(c.cache) >= MaxValidationCacheEntries {
-							capped = true
-							break
-						}
-						e := &entries[i]
-						if e.ID == emptyValue || len(e.ID) > MaxObjectIDLength {
-							continue
-						}
-						fullPath := e.Path
-						if c.projectRoot != emptyValue && e.Path != emptyValue && !filepath.IsAbs(e.Path) {
-							fullPath = filepath.Join(c.projectRoot, e.Path)
-						}
-						c.cache[e.ID] = &ValidationState{
-							ObjectID:      e.ID,
-							ObjectKind:    kind,
-							FilePath:      fullPath,
-							LastValidated: e.LastValidated,
-							Checksum:      e.Checksum,
-							ValidatedBy:   e.ValidatedBy,
-							Issues:        e.Issues,
-							Metadata:      e.Metadata,
-						}
-					}
-					if capped {
-						break
-					}
-				}
-			} else if len(legacy.States) > 0 {
-				for _, state := range legacy.States {
-					if len(c.cache) >= MaxValidationCacheEntries {
-						break
-					}
-					if state != nil && state.ObjectID != emptyValue && len(state.ObjectID) <= MaxObjectIDLength && ShouldCacheValidationState(state.ObjectKind) {
-						c.cache[state.ObjectID] = state
-					}
-				}
-			}
-
-			if !legacy.Updated.IsZero() {
-				c.loadedUpdated = legacy.Updated
-			}
-			return nil
+			var err error
+			discardStaleFile, err = c.loadFromDiskLocked()
+			return err
 		},
 	); err != nil {
 		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
@@ -285,17 +146,139 @@ func (c *ValidationStateCache) Load() error {
 		// Preserve historical soft-fail: empty in-memory cache, caller continues.
 	}
 	if discardStaleFile {
-		if remErr := fileutil.Remove(c.cacheFile); remErr != nil && !fileutil.IsNotExist(remErr) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-				Error(ErrMsgRemoveCacheFile, remErr).Log()
-		}
-		lockFile := c.cacheFile + paths.LockFileSuffix
-		if remErr := fileutil.Remove(lockFile); remErr != nil && !fileutil.IsNotExist(remErr) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-				Error(ErrMsgRemoveLockFile, remErr).Log()
-		}
+		c.removeStaleCacheFiles()
 	}
 	return nil
+}
+
+func (c *ValidationStateCache) loadFromDiskLocked() (bool, error) {
+	if c.suppressLoadUntilSave {
+		return false, nil
+	}
+	if err := fileutil.MkdirAll(filepath.Dir(c.cacheFile), paths.DirPerm755); err != nil {
+		return false, errfmt.Newf(ErrMsgCreateCacheDir).Wrap(err)
+	}
+	if _, err := fileutil.Stat(c.cacheFile); fileutil.IsNotExist(err) {
+		return false, nil
+	}
+	data, err := fileutil.ReadFile(c.cacheFile)
+	if err != nil {
+		return false, errfmt.Newf(ErrMsgReadCacheFile).Wrap(err)
+	}
+
+	var legacy struct {
+		States       []*ValidationState         `json:"states"`
+		Version      string                     `json:"version"`
+		CodeChecksum string                     `json:"code_checksum,omitempty"`
+		Updated      time.Time                  `json:"updated"`
+		ByKindRaw    map[string]json.RawMessage `json:"by_kind"`
+	}
+	if err := json.Unmarshal(data, &legacy); err != nil {
+		logging.LogSwallowedError(err)
+		return false, nil
+	}
+
+	currentChecksum := computeValidationCodeChecksum(c.projectRoot)
+	if currentChecksum != NoSourceCodeAvailableChecksum && legacy.CodeChecksum != currentChecksum {
+		c.cache = make(map[string]*ValidationState)
+		return true, nil
+	}
+
+	if len(legacy.ByKindRaw) > 0 {
+		c.loadByKindRawLocked(legacy.ByKindRaw)
+	} else if len(legacy.States) > 0 {
+		c.loadLegacyStatesLocked(legacy.States)
+	}
+
+	if !legacy.Updated.IsZero() {
+		c.loadedUpdated = legacy.Updated
+	}
+	return false, nil
+}
+
+func (c *ValidationStateCache) loadByKindRawLocked(byKindRaw map[string]json.RawMessage) {
+	for kind, raw := range byKindRaw {
+		if len(c.cache) >= MaxValidationCacheEntries {
+			break
+		}
+		if !ShouldCacheValidationState(kind) {
+			continue
+		}
+		// Try new format: { "path_prefix": "...", "entries": [...] }
+		var bucket kindBucket
+		if err := json.Unmarshal(raw, &bucket); err == nil && len(bucket.Entries) > 0 {
+			prefix := bucket.PathPrefix
+			if prefix != emptyValue && !strings.HasSuffix(prefix, pathSeparator) {
+				prefix += pathSeparator
+			}
+			if c.loadKindEntriesLocked(kind, prefix, bucket.Entries) {
+				break
+			}
+			continue
+		}
+		// Legacy: array of entries with full relative path
+		var entries []validationStateEntry
+		if err := json.Unmarshal(raw, &entries); err != nil {
+			continue
+		}
+		if c.loadKindEntriesLocked(kind, emptyValue, entries) {
+			break
+		}
+	}
+}
+
+func (c *ValidationStateCache) loadKindEntriesLocked(kind, prefix string, entries []validationStateEntry) bool {
+	for i := range entries {
+		if len(c.cache) >= MaxValidationCacheEntries {
+			return true
+		}
+		e := &entries[i]
+		if e.ID == emptyValue || len(e.ID) > MaxObjectIDLength {
+			continue
+		}
+		relPath := e.Path
+		if prefix != emptyValue {
+			relPath = prefix + e.Path
+		}
+		fullPath := relPath
+		if c.projectRoot != emptyValue && relPath != emptyValue && !filepath.IsAbs(relPath) {
+			fullPath = filepath.Join(c.projectRoot, relPath)
+		}
+		c.cache[e.ID] = &ValidationState{
+			ObjectID:      e.ID,
+			ObjectKind:    kind,
+			FilePath:      fullPath,
+			LastValidated: e.LastValidated,
+			Checksum:      e.Checksum,
+			ValidatedBy:   e.ValidatedBy,
+			Issues:        e.Issues,
+			Metadata:      e.Metadata,
+		}
+	}
+	return false
+}
+
+func (c *ValidationStateCache) loadLegacyStatesLocked(states []*ValidationState) {
+	for _, state := range states {
+		if len(c.cache) >= MaxValidationCacheEntries {
+			break
+		}
+		if state != nil && state.ObjectID != emptyValue && len(state.ObjectID) <= MaxObjectIDLength && ShouldCacheValidationState(state.ObjectKind) {
+			c.cache[state.ObjectID] = state
+		}
+	}
+}
+
+func (c *ValidationStateCache) removeStaleCacheFiles() {
+	if remErr := fileutil.Remove(c.cacheFile); remErr != nil && !fileutil.IsNotExist(remErr) {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Error(ErrMsgRemoveCacheFile, remErr).Log()
+	}
+	lockFile := c.cacheFile + paths.LockFileSuffix
+	if remErr := fileutil.Remove(lockFile); remErr != nil && !fileutil.IsNotExist(remErr) {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Error(ErrMsgRemoveLockFile, remErr).Log()
+	}
 }
 
 func commonPathPrefix(paths []string) string {
@@ -340,14 +323,76 @@ func (c *ValidationStateCache) Save() error {
 	c.saveMu.Lock()
 	defer c.saveMu.Unlock()
 
-	// Acquire outer lock, build by_kind with path prefix + suffix-only paths, release lock
+	byKind, err := c.snapshotByKindForSave()
+	if err != nil {
+		return err
+	}
+	if len(byKind) == 0 && !c.shouldForceReplaceDisk() {
+		return nil
+	}
+
+	if err := fileutil.MkdirAll(filepath.Dir(c.cacheFile), paths.DirPerm755); err != nil {
+		return errfmt.Newf(ErrMsgCreateCacheDir).Wrap(err)
+	}
+
+	cacheData := validationCacheFileV2{
+		Version:      ValidationCacheVersion,
+		CodeChecksum: computeValidationCodeChecksum(c.projectRoot),
+		Updated:      time.Now(),
+		ByKind:       byKind,
+	}
+
+	data, err := json.Marshal(cacheData)
+	if err != nil {
+		return errfmt.Newf(ErrMsgMarshalCache).Wrap(err)
+	}
+
+	// Write to temporary file first, outside the lock, to minimize lock duration
+	tmpFileName := fmt.Sprintf("%s.%d", c.cacheFile+paths.TmpFileSuffix, time.Now().UnixNano())
+	if err := fileutil.WriteFile(tmpFileName, data, paths.FilePerm600); err != nil {
+		return errfmt.Newf(ErrMsgWriteCacheFile).Wrap(err)
+	}
+	defer func() {
+		if rmErr := fileutil.Remove(tmpFileName); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+			logging.LogSwallowedError(rmErr)
+		}
+	}()
+
+	lockFile := c.cacheFile + paths.LockFileSuffix
+	file, err := c.acquireSaveFileLock(lockFile)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if unlockErr := syscallutil.FileFlock(file, syscallutil.LockUn); unlockErr != nil {
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+				Error(ErrMsgReleaseLock, unlockErr).Log()
+		}
+		if closeErr := file.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
+
+	if c.shouldSkipSaveLocked(byKind) {
+		return nil
+	}
+
+	// Rename temp file (atomic write) inside the lock
+	if err := fileutil.Rename(tmpFileName, c.cacheFile); err != nil {
+		return errfmt.Newf(ErrMsgRenameCacheFile).Wrap(err)
+	}
+
+	c.markSavedState(cacheData.Updated)
+	return nil
+}
+
+func (c *ValidationStateCache) snapshotByKindForSave() (map[string]kindBucket, error) {
 	var byKind map[string]kindBucket
 	if err := concurrency.RunInRLockWithLogger(
 		&c.mu,
 		LockOpValidationCacheSaveCopy,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
-			// Group by kind and normalize paths to forward-slash relative
 			kindPaths := make(map[string][]string)
 			kindEntries := make(map[string][]validationStateEntry)
 			for _, state := range c.cache {
@@ -373,11 +418,9 @@ func (c *ValidationStateCache) Save() error {
 			}
 			byKind = make(map[string]kindBucket)
 			for kind, entries := range kindEntries {
-				paths := kindPaths[kind]
-				prefix := commonPathPrefix(paths)
-				suffixOnly := prefix != emptyValue
-				for i := range entries {
-					if suffixOnly {
+				prefix := commonPathPrefix(kindPaths[kind])
+				if prefix != emptyValue {
+					for i := range entries {
 						entries[i].Path = strings.TrimPrefix(entries[i].Path, prefix)
 					}
 				}
@@ -389,105 +432,65 @@ func (c *ValidationStateCache) Save() error {
 			return nil
 		},
 	); err != nil {
-		// Do not fall through and write a nil/empty by_kind — that truncates a
-		// populated on-disk cache and breaks the system-check warm path.
 		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
 			Error(ErrMsgLockFailedSave, err).Log()
-		return errfmt.Errorf(ErrMsgLockFailedSave, err)
+		return nil, errfmt.Errorf(ErrMsgLockFailedSave, err)
 	}
 	if byKind == nil {
 		byKind = make(map[string]kindBucket)
 	}
+	return byKind, nil
+}
 
-	if len(byKind) == 0 {
-		var forceReplace bool
-		_ = concurrency.RunInRLockWithLogger(
-			&c.mu,
-			LockOpValidationCacheSaveCopy,
-			logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				forceReplace = c.replaceDiskOnNextSave
-				return nil
-			},
-		)
-		if !forceReplace {
+func (c *ValidationStateCache) shouldForceReplaceDisk() bool {
+	var forceReplace bool
+	if err := concurrency.RunInRLockWithLogger(
+		&c.mu,
+		LockOpValidationCacheSaveCopy,
+		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			forceReplace = c.replaceDiskOnNextSave
 			return nil
-		}
+		},
+	); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Error(ErrMsgLockFailedSave, err).Log()
 	}
+	return forceReplace
+}
 
-	if err := fileutil.MkdirAll(filepath.Dir(c.cacheFile), paths.DirPerm755); err != nil {
-		return errfmt.Newf(ErrMsgCreateCacheDir).Wrap(err)
-	}
-
-	codeChecksum := computeValidationCodeChecksum(c.projectRoot)
-	cacheData := validationCacheFileV2{
-		Version:      ValidationCacheVersion,
-		CodeChecksum: codeChecksum,
-		Updated:      time.Now(),
-		ByKind:       byKind,
-	}
-
-	data, err := json.Marshal(cacheData)
-	if err != nil {
-		return errfmt.Newf(ErrMsgMarshalCache).Wrap(err)
-	}
-
-	// Write to temporary file first, outside the lock, to minimize lock duration
-	tmpFileName := fmt.Sprintf("%s.%d", c.cacheFile+paths.TmpFileSuffix, time.Now().UnixNano())
-	if err := fileutil.WriteFile(tmpFileName, data, paths.FilePerm600); err != nil {
-		return errfmt.Newf(ErrMsgWriteCacheFile).Wrap(err)
-	}
-	defer func() {
-		_ = fileutil.Remove(tmpFileName) // clean up if unused; ignore error if renamed
-	}()
-
-	// Use file locking to prevent concurrent writes from multiple processes
-	lockFile := c.cacheFile + paths.LockFileSuffix
-
-	// Check for stale locks (locks held by dead/hung processes)
-	// If lock file exists and is older than 30 seconds, it's likely stale
-	// Note: On Unix, locks are automatically released when a process dies,
-	// but if a process hangs, the lock remains. We detect stale locks by checking
-	// the lock file's modification time.
+func (c *ValidationStateCache) acquireSaveFileLock(lockFile string) (*fileutil.File, error) {
 	staleLockTimeout := 30 * time.Second
-	if stat, err := fileutil.Stat(lockFile); err == nil {
-		if time.Since(stat.ModTime()) > staleLockTimeout {
-			// Lock file is old - likely from a hung process
-			// Try to remove it (safe if process is dead, harmless if process is alive)
-			// The actual lock is held by the file descriptor, not the file itself,
-			// so removing the file won't break an active lock, but it will allow
-			// us to create a new one if the process is truly dead.
-			if err := fileutil.Remove(lockFile); err != nil {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgRemoveStaleLock, err).Log()
-			}
+	if stat, err := fileutil.Stat(lockFile); err == nil && time.Since(stat.ModTime()) > staleLockTimeout {
+		if rmErr := fileutil.Remove(lockFile); rmErr != nil {
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+				Error(ErrMsgRemoveStaleLock, rmErr).Log()
 		}
 	}
 
 	file, err := fileutil.OpenFile(lockFile, fileutil.O_CREATE|fileutil.O_RDWR, paths.FilePerm644)
 	if err != nil {
-		return errfmt.Newf(ErrMsgOpenLockFile).Wrap(err)
+		return nil, errfmt.Newf(ErrMsgOpenLockFile).Wrap(err)
 	}
-	defer file.Close()
 
-	// Bounded retry on LOCK_NB contention. Stale-lock break is attempted mid-loop.
-	// TRACK: follow-up in kernel backlog
 	acquireStart := time.Now()
-	maxRetries := 50 // Increased maxRetries to 5 seconds to reduce warn-spam
+	maxRetries := 50 // 5 seconds total to reduce warn-spam
 	lockAcquired := false
 	for i := 0; i < maxRetries; i++ {
-		err = syscallutil.FileFlock(file, syscallutil.LockEx|syscallutil.LockNB)
-		if err == nil {
+		if flockErr := syscallutil.FileFlock(file, syscallutil.LockEx|syscallutil.LockNB); flockErr == nil {
 			lockAcquired = true
 			break
 		}
 		if i == 5 {
 			if stat, statErr := fileutil.Stat(lockFile); statErr == nil && time.Since(stat.ModTime()) > staleLockTimeout {
-				_ = file.Close()
-				if rmErr := fileutil.Remove(lockFile); rmErr != nil {
-					logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgRemoveStaleLock, rmErr).Log()
+				if closeErr := file.Close(); closeErr != nil {
+					logging.LogSwallowedError(closeErr)
 				}
-				file2, err2 := fileutil.OpenFile(lockFile, fileutil.O_CREATE|fileutil.O_RDWR, paths.FilePerm644)
-				if err2 == nil {
+				if rmErr := fileutil.Remove(lockFile); rmErr != nil {
+					logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+						Error(ErrMsgRemoveStaleLock, rmErr).Log()
+				}
+				if file2, err2 := fileutil.OpenFile(lockFile, fileutil.O_CREATE|fileutil.O_RDWR, paths.FilePerm644); err2 == nil {
 					file = file2
 				}
 			}
@@ -503,72 +506,56 @@ func (c *ValidationStateCache) Save() error {
 			Log()
 	}
 	if !lockAcquired {
-		return errfmt.Errorf(ErrMsgCacheLocked)
+		if closeErr := file.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+		return nil, errfmt.Errorf(ErrMsgCacheLocked)
 	}
 	now := time.Now()
 	if err := fileutil.Chtimes(lockFile, now, now); err != nil {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgUpdateLockTimestamp, err).Log()
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Error(ErrMsgUpdateLockTimestamp, err).Log()
 	}
-	defer func() {
-		if err := syscallutil.FileFlock(file, syscallutil.LockUn); err != nil {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+	return file, nil
+}
 
-				// Do not overwrite a populated cache with an empty one (e.g. process with no validation
-				// state wins the lock and truncates the file that another process had filled).
-				Error(ErrMsgReleaseLock, err).Log()
-		}
-	}()
-
+func (c *ValidationStateCache) shouldSkipSaveLocked(byKind map[string]kindBucket) bool {
 	if len(byKind) == 0 {
-		var forceReplace bool
-		_ = concurrency.RunInRLockWithLogger(
-			&c.mu,
-			LockOpValidationCacheSaveCopy,
-			logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				forceReplace = c.replaceDiskOnNextSave
-				return nil
-			},
-		)
-		if !forceReplace {
-			return nil
-		}
-	} else if shrinkGuardSkipSave(c.cacheFile, byKind) {
-		// Refuse to replace a large on-disk warm cache with a tiny in-memory
-		// snapshot (classic dual-cache race before AsyncValidator shared the
-		// singleton). Empty writes are already guarded above.
+		return !c.shouldForceReplaceDisk()
+	}
+	if shrinkGuardSkipSave(c.cacheFile, byKind) {
 		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Warn(
 			"Skipping validation cache save: in-memory snapshot would shrink on-disk warm cache").
 			ProjectRoot(c.projectRoot).
 			Log()
-		return nil
-	} else if staleGenerationSkipSave(c) {
+		return true
+	}
+	if staleGenerationSkipSave(c) {
 		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Warn(
 			"Skipping validation cache save: on-disk generation is newer than this instance's Load").
 			ProjectRoot(c.projectRoot).
 			Log()
-		return nil
+		return true
 	}
+	return false
+}
 
-	// Rename temp file (atomic write) inside the lock
-	if err := fileutil.Rename(tmpFileName, c.cacheFile); err != nil {
-		return errfmt.Newf(ErrMsgRenameCacheFile).Wrap(err)
-	}
-
-	_ = concurrency.RunInLockWithLogger(
+func (c *ValidationStateCache) markSavedState(updated time.Time) {
+	if err := concurrency.RunInLockWithLogger(
 		&c.mu,
 		LockOpValidationCacheSaveCopy,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
-			c.loadedUpdated = cacheData.Updated
+			c.loadedUpdated = updated
 			c.replaceDiskOnNextSave = false
 			c.suppressLoadUntilSave = false
 			c.dirty = false
 			return nil
 		},
-	)
-
-	return nil
+	); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Error(ErrMsgLockFailedSave, err).Log()
+	}
 }
 
 // Get retrieves validation state for an object
@@ -719,7 +706,7 @@ func (c *ValidationStateCache) Set(state *ValidationState) {
 // IsDirty reports whether the cache has unsaved modifications (invalidations or updates).
 func (c *ValidationStateCache) IsDirty() bool {
 	var dirty bool
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&c.mu,
 		LockOpValidationCacheGet,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -727,13 +714,16 @@ func (c *ValidationStateCache) IsDirty() bool {
 			dirty = c.dirty
 			return nil
 		},
-	)
+	); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Error(ErrMsgLockFailedGet, err).Log()
+	}
 	return dirty
 }
 
 // MarkDirty marks the cache dirty and optionally invalidates specific object IDs from memory.
 func (c *ValidationStateCache) MarkDirty(objectIDs ...string) {
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&c.mu,
 		LockOpValidationCacheInvalidate,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -746,7 +736,10 @@ func (c *ValidationStateCache) MarkDirty(objectIDs ...string) {
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Error(ErrMsgLockFailedInvalidate, err).Log()
+	}
 }
 
 func (c *ValidationStateCache) Invalidate(objectID string) bool {
@@ -970,6 +963,23 @@ func (c *ValidationStateCache) GetByTier(tier int) []*ValidationState {
 	return results
 }
 
+func (c *ValidationStateCache) entryCount() int {
+	var count int
+	if err := concurrency.RunInRLockWithLogger(
+		&c.mu,
+		LockOpValidationCacheCount,
+		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			count = len(c.cache)
+			return nil
+		},
+	); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Error(ErrMsgLockFailedCount, err).Log()
+	}
+	return count
+}
+
 // Count returns statistics about the cache
 func (c *ValidationStateCache) Count() (total, stale, withIssues int) {
 	var totalCount, staleCount, withIssuesCount int
@@ -1100,7 +1110,7 @@ func staleGenerationSkipSave(c *ValidationStateCache) bool {
 	var forceReplace bool
 	var loadedUpdated time.Time
 	var cacheFile string
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&c.mu,
 		LockOpValidationCacheSaveCopy,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -1110,7 +1120,10 @@ func staleGenerationSkipSave(c *ValidationStateCache) bool {
 			cacheFile = c.cacheFile
 			return nil
 		},
-	)
+	); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Error(ErrMsgLockFailedSave, err).Log()
+	}
 	if forceReplace {
 		return false
 	}

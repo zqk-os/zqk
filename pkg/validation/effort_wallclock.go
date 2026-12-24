@@ -118,13 +118,20 @@ func effortWallSpanHours(obj map[string]any) (wallH float64, ok bool, inverted b
 	return end.Sub(start).Hours(), true, false
 }
 
-// FormatEffortHours formats a non-negative hour count as an effort string (e.g. "32h").
-func FormatEffortHours(hours float64) string {
+func formatEffortHoursEdge(hours float64) (string, bool) {
 	if math.IsNaN(hours) || math.IsInf(hours, 0) || hours <= 0 {
-		return "0h"
+		return "0h", true
 	}
 	if hours >= float64(math.MaxInt) {
-		return fmt.Sprintf("%.2fh", hours)
+		return fmt.Sprintf("%.2fh", hours), true
+	}
+	return "", false
+}
+
+// FormatEffortHours formats a non-negative hour count as an effort string (e.g. "32h").
+func FormatEffortHours(hours float64) string {
+	if edge, ok := formatEffortHoursEdge(hours); ok {
+		return edge
 	}
 	// Prefer whole hours when within 1 minute of an integer.
 	rounded := float64(int(hours + 1e-9))
@@ -136,11 +143,8 @@ func FormatEffortHours(hours float64) string {
 
 // formatEffortHoursFloor formats a wall-clock span conservatively (never above wall).
 func formatEffortHoursFloor(hours float64) string {
-	if math.IsNaN(hours) || math.IsInf(hours, 0) || hours <= 0 {
-		return "0h"
-	}
-	if hours >= float64(math.MaxInt) {
-		return fmt.Sprintf("%.2fh", hours)
+	if edge, ok := formatEffortHoursEdge(hours); ok {
+		return edge
 	}
 	whole := int(hours) // toward zero for positive spans
 	if whole == 0 && hours > 0 {

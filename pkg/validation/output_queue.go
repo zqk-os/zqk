@@ -281,7 +281,9 @@ func (h *WriterOutputHandler) Flush() error {
 // Close closes the writer
 func (h *WriterOutputHandler) Close() error {
 	if h.buf != nil {
-		_ = h.buf.Flush() // Flush before closing
+		if flushErr := h.buf.Flush(); flushErr != nil {
+			logging.LogSwallowedError(flushErr)
+		}
 	}
 	// CRITICAL: Do NOT close standard streams owned by the process
 	if h.writer == os.Stdout || h.writer == os.Stderr || h.writer == os.Stdin {

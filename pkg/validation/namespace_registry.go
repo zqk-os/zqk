@@ -155,9 +155,13 @@ func loadSpecNamespaceOverlays(specsDir string) map[string]string {
 	}
 	files := listNamespaceSpecFiles(specsDir)
 	stamp := stampmemo.OfAll(append([]string{specsDir}, files...)...)
-	overlays, _ := specNamespaceOverlays.Load(specsDir, stamp, func() (map[string]string, error) {
+	overlays, loadErr := specNamespaceOverlays.Load(specsDir, stamp, func() (map[string]string, error) {
 		return readSpecNamespaceOverlays(files), nil
 	})
+	if loadErr != nil {
+		logging.LogSwallowedError(loadErr)
+		return map[string]string{}
+	}
 	return cloneStringMap(overlays)
 }
 
@@ -313,16 +317,12 @@ func namespaceFromSpecFile(specPath, kind string) string {
 	return inferNamespaceFromKindConfig(objectKind)
 }
 
-// inferNamespaceFromKind infers the default namespace for a given object kind
-// Uses namespaces configuration instead of hardcoded patterns
-// Checks registered namespaces first, then falls back to config inference
-func (nr *NamespaceRegistry) inferNamespaceFromKind(kind string) string {
-	// Check registered namespaces first (runtime registrations take precedence)
+func (nr *NamespaceRegistry) lookupRegisteredNamespace(kind, lockName, caller string) (string, bool) {
 	var namespace string
 	var found bool
 	if err := concurrency.RunInRLockWithLogger(
 		&nr.mu,
-		LockNameNamespaceRegistryInferFromKind,
+		lockName,
 		lockLoggerSystem(),
 		func() error {
 			var ok bool
@@ -331,10 +331,18 @@ func (nr *NamespaceRegistry) inferNamespaceFromKind(kind string) string {
 			return nil
 		},
 	); err != nil {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error("lock failed in inferNamespaceFromKind: %v\n", err).Log()
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Error("lock failed in "+caller+": %v\n", err).Log()
 	}
+	return namespace, found
+}
 
-	if found {
+// inferNamespaceFromKind infers the default namespace for a given object kind
+// Uses namespaces configuration instead of hardcoded patterns
+// Checks registered namespaces first, then falls back to config inference
+func (nr *NamespaceRegistry) inferNamespaceFromKind(kind string) string {
+	// Check registered namespaces first (runtime registrations take precedence)
+	if namespace, found := nr.lookupRegisteredNamespace(kind, LockNameNamespaceRegistryInferFromKind, "inferNamespaceFromKind"); found {
 		return namespace
 	}
 
@@ -408,23 +416,7 @@ func (nr *NamespaceRegistry) GetNamespaceForKind(kind string) string {
 		}
 	}
 
-	var namespace string
-	var found bool
-	if err := concurrency.RunInRLockWithLogger(
-		&nr.mu,
-		LockNameNamespaceRegistryGetForKind,
-		lockLoggerSystem(),
-		func() error {
-			var ok bool
-			namespace, ok = nr.kindToNamespace[kind]
-			found = ok
-			return nil
-		},
-	); err != nil {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error("lock failed in GetNamespaceForKind: %v\n", err).Log()
-	}
-
-	if found {
+	if namespace, found := nr.lookupRegisteredNamespace(kind, LockNameNamespaceRegistryGetForKind, "GetNamespaceForKind"); found {
 		return namespace
 	}
 

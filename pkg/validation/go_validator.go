@@ -138,30 +138,8 @@ func (gv *GoValidator) Validate(ctx context.Context, obj map[string]any, kind st
 	// Cross-object priority enum coercion and parity (GH-928)
 	NormalizePriority(kind, obj)
 
-	if title, _ := obj[objects.FieldKeyTitle].(string); isDocumentationTitleProse(title) {
-		result.Errors = append(result.Errors, ValidationError{
-			Field:   objects.FieldKeyTitle,
-			Message: fmt.Sprintf("title must not be documentation placeholder %q — set a real human-readable title", strings.TrimSpace(title)),
-			Rule:    "title_not_documentation_prose",
-		})
-	}
-
+	gv.validateTitleAndPriorityPlanRefs(obj, kind, result)
 	gv.validatePropertyShapes(spec, obj, kind, options, result)
-
-	if kind == objects.KindPriorityPlan || (kind == "" && objects.GetString(obj, objects.FieldKeyKind) == objects.KindPriorityPlan) {
-		if reqRefsVal, hasReqRefs := obj[objects.FieldKeyRequirementRefs]; hasReqRefs && reqRefsVal != nil {
-			switch rv := reqRefsVal.(type) {
-			case []string, []any, string:
-				// valid reference list or single ref
-			default:
-				result.Errors = append(result.Errors, ValidationError{
-					Field:   objects.FieldKeyRequirementRefs,
-					Message: fmt.Sprintf("requirement_refs must be a list of references, got %T", rv),
-					Rule:    "invalid_type",
-				})
-			}
-		}
-	}
 
 	if options.StrictMode {
 		result.Errors = append(result.Errors, gv.validateUnknownFieldsWithOptions(kind, obj, spec, options)...)
@@ -180,16 +158,7 @@ func (gv *GoValidator) Validate(ctx context.Context, obj map[string]any, kind st
 		result.Errors = append(result.Errors, crossPlaneErrors...)
 	}
 
-	for fieldName, fieldValue := range obj {
-		if spec != nil && spec.ResolvedFields != nil {
-			if _, inSpec := spec.ResolvedFields[fieldName]; inSpec {
-				continue
-			}
-		}
-		if refErr := gv.validateReferenceConstraint(fieldName, fieldValue, nil); refErr != nil {
-			result.Errors = append(result.Errors, *refErr)
-		}
-	}
+	gv.validateExtraReferenceConstraints(spec, obj, result)
 
 	objectID, _ := obj[objects.FieldKeyID].(string)
 	result.Warnings = append(result.Warnings, applyWorkEnvelopeWallClockPolicy(
@@ -216,6 +185,44 @@ func (gv *GoValidator) Validate(ctx context.Context, obj map[string]any, kind st
 	}
 
 	return result, nil
+}
+
+func (gv *GoValidator) validateTitleAndPriorityPlanRefs(obj map[string]any, kind string, result *ValidationResult) {
+	if title, _ := obj[objects.FieldKeyTitle].(string); isDocumentationTitleProse(title) {
+		result.Errors = append(result.Errors, ValidationError{
+			Field:   objects.FieldKeyTitle,
+			Message: fmt.Sprintf("title must not be documentation placeholder %q — set a real human-readable title", strings.TrimSpace(title)),
+			Rule:    "title_not_documentation_prose",
+		})
+	}
+
+	if kind == objects.KindPriorityPlan || (kind == "" && objects.GetString(obj, objects.FieldKeyKind) == objects.KindPriorityPlan) {
+		if reqRefsVal, hasReqRefs := obj[objects.FieldKeyRequirementRefs]; hasReqRefs && reqRefsVal != nil {
+			switch rv := reqRefsVal.(type) {
+			case []string, []any, string:
+				// valid reference list or single ref
+			default:
+				result.Errors = append(result.Errors, ValidationError{
+					Field:   objects.FieldKeyRequirementRefs,
+					Message: fmt.Sprintf("requirement_refs must be a list of references, got %T", rv),
+					Rule:    "invalid_type",
+				})
+			}
+		}
+	}
+}
+
+func (gv *GoValidator) validateExtraReferenceConstraints(spec *objects.Spec, obj map[string]any, result *ValidationResult) {
+	for fieldName, fieldValue := range obj {
+		if spec != nil && spec.ResolvedFields != nil {
+			if _, inSpec := spec.ResolvedFields[fieldName]; inSpec {
+				continue
+			}
+		}
+		if refErr := gv.validateReferenceConstraint(fieldName, fieldValue, nil); refErr != nil {
+			result.Errors = append(result.Errors, *refErr)
+		}
+	}
 }
 
 func (gv *GoValidator) loadSpecForValidation(obj map[string]any, kind string) (*objects.Spec, error) {
