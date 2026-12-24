@@ -2,6 +2,7 @@ package mcpkeepalive
 
 import (
 	"encoding/xml"
+	"errors"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -10,6 +11,25 @@ import (
 
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+type failingPlistBuffer struct{}
+
+func (failingPlistBuffer) Write([]byte) (int, error) {
+	return 0, errors.New("injected buffer write failure")
+}
+
+func (failingPlistBuffer) String() string {
+	return ""
+}
+
+func TestEscapePlistTextInto_HandlesWriterErrorExplicitly(t *testing.T) {
+	t.Parallel()
+	got := escapePlistTextInto(failingPlistBuffer{}, `a&b<c>"d"'e'`)
+	want := `a&amp;b&lt;c&gt;&#34;d&#34;&#39;e&#39;`
+	if got != want {
+		t.Fatalf("escapePlistTextInto fallback = %q, want %q", got, want)
+	}
+}
 
 func TestLaunchAgentTemplate_EscapesXMLCharacters(t *testing.T) {
 	t.Parallel()
