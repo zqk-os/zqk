@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/orchestration"
 	"github.com/zqk-os/zqk/pkg/orchestration/ticker"
@@ -26,28 +25,20 @@ func (m *mockOrchestrator) ProcessIntent(ctx context.Context, intent orchestrati
 }
 
 func TestSynthesisService(t *testing.T) {
-	tmpDir := t.TempDir()
-	wal, _ := lifecycle.GetOrCreateLifecycleWAL(tmpDir)
+	wal, err := lifecycle.GetOrCreateLifecycleWAL(t.TempDir())
+	if err != nil {
+		t.Fatalf("GetOrCreateLifecycleWAL: %v", err)
+	}
 	orchestrator := &mockOrchestrator{called: make(chan struct{}, 1)}
 	tck := ticker.NewActivityTicker()
 	svc := NewSynthesisService(wal, orchestrator, tck)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	// Append intent event
-	_ = wal.Append(&lifecycle.LifecycleEvent{
-		EventType: "intent_submission",
+	seedWALEvents(t, wal, &lifecycle.LifecycleEvent{
+		EventType: orchestration.LogKeyIntentSubmission,
 		ID:        "INTENT-1",
 	})
-	_ = wal.Sync()
 
-	// Run service
-	runDone := make(chan struct{})
-	goroutinelabels.NewGoroutine("test.synthesis_service", "run synthesis service").StartSimple(func() {
-		defer close(runDone)
-		_ = svc.Run(ctx)
-	})
+	cancel, errCh := startCancelableService(t, svc, "run synthesis service")
 
 	select {
 	case <-orchestrator.called:
@@ -55,9 +46,5 @@ func TestSynthesisService(t *testing.T) {
 		t.Fatal("timed out waiting for synthesis service to process intent")
 	}
 	cancel()
-	select {
-	case <-runDone:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for synthesis service to stop")
-	}
+	awaitServiceStop(t, errCh, 2*time.Second, context.Canceled)
 }
