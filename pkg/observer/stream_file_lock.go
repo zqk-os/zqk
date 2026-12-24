@@ -9,6 +9,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	filelock "github.com/zqk-os/zqk/pkg/storage/file"
 )
@@ -51,7 +52,9 @@ func lockObserverStreamFiles(eventPaths ...string) (func(), error) {
 	locks := make([]filelock.LockHandle, 0, len(pathsToLock))
 	release := func() {
 		for i := len(locks) - 1; i >= 0; i-- {
-			_ = locks[i].Release()
+			if err := locks[i].Release(); err != nil {
+				logging.LogSwallowedError(err)
+			}
 		}
 	}
 	strategy := filelock.NewAutoCleanupStrategy()

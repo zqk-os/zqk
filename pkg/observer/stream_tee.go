@@ -316,7 +316,11 @@ func (t *StreamTee) ensureWriterInitialized() {
 	if err != nil {
 		return
 	}
-	defer func() { _ = f.Close() }()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, streamTeeScannerInitBytes), streamTeeScannerMaxBytes)
@@ -384,8 +388,7 @@ func (t *StreamTee) writeBatch(batch []StreamEvent) {
 			t.writeErrors.Add(1)
 			continue
 		}
-		_, _ = buf.Write(line)
-		_ = buf.WriteByte('\n')
+		appendJSONLine(&buf, line)
 		t.lineCount++
 		t.written.Add(1)
 		t.lastSeq.Store(scrubbed.Seq)
@@ -456,7 +459,9 @@ func (t *StreamTee) pruneEventsFile(now time.Time) error {
 		kept = append(kept, retainedLine{raw: cp, ts: meta.Timestamp})
 	}
 	scanErr := scanner.Err()
-	_ = f.Close()
+	if closeErr := f.Close(); closeErr != nil {
+		logging.LogSwallowedError(closeErr)
+	}
 	if scanErr != nil {
 		return scanErr
 	}
@@ -473,8 +478,7 @@ func (t *StreamTee) pruneEventsFile(now time.Time) error {
 		if newOldest.IsZero() && !item.ts.IsZero() {
 			newOldest = item.ts
 		}
-		_, _ = out.Write(item.raw)
-		_ = out.WriteByte('\n')
+		appendJSONLine(&out, item.raw)
 	}
 
 	if err := fileutil.WriteDurableSecureFile(t.eventsPath, out.Bytes()); err != nil {
@@ -612,7 +616,7 @@ func isStreamObserverConfigured(projectRoot string) bool {
 
 	ffPath := datacell.FeatureFlagsPath(trimmedRoot)
 	if stamp := stampmemo.Of(ffPath); stamp != 0 {
-		enabled, _ := featureFlagStreamObserverMemo.Load(ffPath, stamp, func() (bool, error) {
+		enabled, loadErr := featureFlagStreamObserverMemo.Load(ffPath, stamp, func() (bool, error) {
 			data, err := fileutil.ReadFile(ffPath)
 			if err != nil {
 				logging.LogSwallowedError(err)
@@ -632,6 +636,9 @@ func isStreamObserverConfigured(projectRoot string) bool {
 			}
 			return false, nil
 		})
+		if loadErr != nil {
+			logging.LogSwallowedError(loadErr)
+		}
 		if enabled {
 			return true
 		}
@@ -737,7 +744,9 @@ func FlushDefaultStreamTee(timeout time.Duration) {
 		defer cancel()
 	}
 	for _, tee := range tees {
-		_ = tee.Flush(ctx)
+		if err := tee.Flush(ctx); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	}
 }
 
@@ -747,6 +756,17 @@ func CloseDefaultStreamTee() {
 		return
 	}
 	for _, tee := range snapshotDefaultStreamTees(true) {
-		_ = tee.Close()
+		if err := tee.Close(); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
+}
+
+func appendJSONLine(buf *bytes.Buffer, line []byte) {
+	if _, err := buf.Write(line); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	if err := buf.WriteByte('\n'); err != nil {
+		logging.LogSwallowedError(err)
 	}
 }

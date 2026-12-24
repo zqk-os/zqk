@@ -49,47 +49,15 @@ func (se *SemanticEnhancer) Enhance(ctx context.Context, result *ExtractResult) 
 
 	process.TouchMeaningfulActivity()
 	logger := logging.NewEventLogger(pkgctx.NewSystemContext())
-	includeTests := zqkenv.ObserverIncludeTests().BoolOrDefault(false)
-
-	// Filter eligible entities first to know total count
-	var eligibleIndices []int
-	for i := range result.Entities {
-		ent := &result.Entities[i]
-		if !includeTests {
-			base := filepath.Base(ent.File)
-			if strings.HasSuffix(ent.File, "_test.go") || strings.HasPrefix(base, "mock_") || strings.HasSuffix(ent.File, "_mock.go") {
-				continue
-			}
-		}
-		kind := ent.Kind
-		if kind == "function" || kind == "method" || kind == "type" || kind == "interface" || kind == "struct" {
-			eligibleIndices = append(eligibleIndices, i)
-		}
-	}
+	eligibleIndices := filterEligibleSemanticEntities(result.Entities, zqkenv.ObserverIncludeTests().BoolOrDefault(false))
 	totalEligible := len(eligibleIndices)
 	if totalEligible == 0 {
 		return nil
 	}
 
-	pulseDone := make(chan struct{})
-	defer close(pulseDone)
-	goroutinelabels.NewGoroutine("observer_semantic_pulse", "touch meaningful activity during semantic enhancement").
-		StartWithContext(ctx, func(pulseCtx context.Context) error {
-			ticker := time.NewTicker(2 * time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-pulseCtx.Done():
-					return nil
-				case <-pulseDone:
-					return nil
-				case <-ticker.C:
-					process.TouchMeaningfulActivity()
-				}
-			}
-		})
+	stopPulse := startSemanticActivityPulse(ctx)
+	defer stopPulse()
 
-	// Limit concurrency: configurable via ZQK_OBSERVER_CONCURRENCY, default 6
 	concurrencyLimit := zqkenv.ObserverConcurrency().IntOrDefault(6)
 	if concurrencyLimit <= 0 {
 		concurrencyLimit = 6
@@ -115,47 +83,12 @@ func (se *SemanticEnhancer) Enhance(ctx context.Context, result *ExtractResult) 
 				defer wg.Done()
 				defer func() { <-sem }() // Release token
 
-				entity := &result.Entities[targetIdx]
-
-				// Generate Intent
-				codeContext := fmt.Sprintf("File: %s\nSignature: %s\nCalls: %s\nDependsOn: %s",
-					entity.File,
-					entity.Signature,
-					strings.Join(entity.Calls, ", "),
-					strings.Join(entity.DependsOn, ", "),
-				)
-
-				skipIntent := zqkenv.ObserverSkipIntent().BoolOrDefault(false)
-				var intent string
-				if !skipIntent {
-					var err error
-					intent, err = se.client.GenerateIntent(ctx, codeContext)
-					if err != nil {
-						logging.FluentEvent(logger).Debug("Intent generation failed, proceeding with direct embedding").
-							String("entity", entity.Name).
-							WithError(err).
-							Log()
-					} else {
-						entity.Intent = intent
-					}
-				}
-
-				// Generate Embedding
-				embedText := entity.Signature
-				if intent != "" {
-					embedText = fmt.Sprintf("%s\n%s", entity.Signature, intent)
-				} else if doc, ok := entity.Metadata["doc"]; ok && doc != "" {
-					embedText = fmt.Sprintf("%s\n%s", entity.Signature, doc)
-				}
-				embedding, err := se.client.GenerateEmbedding(ctx, embedText)
-				if err != nil {
+				if err := se.enhanceSingleEntity(ctx, logger, &result.Entities[targetIdx]); err != nil {
 					mu.Lock()
-					errs = append(errs, errfmt.Newf("failed to generate embedding for %s", entity.Name).Wrap(err))
+					errs = append(errs, err)
 					mu.Unlock()
 					return
 				}
-				entity.Embedding = embedding
-
 				done := completed.Add(1)
 				process.TouchMeaningfulActivity()
 				if done%25 == 0 || int(done) == totalEligible {
@@ -167,6 +100,88 @@ func (se *SemanticEnhancer) Enhance(ctx context.Context, result *ExtractResult) 
 			})
 	}
 
+	if err := waitSemanticWorkers(ctx, &wg); err != nil {
+		return err
+	}
+
+	return evaluateSemanticErrors(logger, errs, totalEligible)
+}
+
+func filterEligibleSemanticEntities(entities []Entity, includeTests bool) []int {
+	var eligible []int
+	for i := range entities {
+		ent := &entities[i]
+		if !includeTests {
+			base := filepath.Base(ent.File)
+			if strings.HasSuffix(ent.File, "_test.go") || strings.HasPrefix(base, "mock_") || strings.HasSuffix(ent.File, "_mock.go") {
+				continue
+			}
+		}
+		switch ent.Kind {
+		case "function", "method", "type", "interface", "struct":
+			eligible = append(eligible, i)
+		}
+	}
+	return eligible
+}
+
+func startSemanticActivityPulse(ctx context.Context) func() {
+	pulseDone := make(chan struct{})
+	goroutinelabels.NewGoroutine("observer_semantic_pulse", "touch meaningful activity during semantic enhancement").
+		StartWithContext(ctx, func(pulseCtx context.Context) error {
+			ticker := time.NewTicker(2 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-pulseCtx.Done():
+					return nil
+				case <-pulseDone:
+					return nil
+				case <-ticker.C:
+					process.TouchMeaningfulActivity()
+				}
+			}
+		})
+	return func() { close(pulseDone) }
+}
+
+func (se *SemanticEnhancer) enhanceSingleEntity(ctx context.Context, logger *logging.EventLogger, entity *Entity) error {
+	codeContext := fmt.Sprintf("File: %s\nSignature: %s\nCalls: %s\nDependsOn: %s",
+		entity.File,
+		entity.Signature,
+		strings.Join(entity.Calls, ", "),
+		strings.Join(entity.DependsOn, ", "),
+	)
+
+	var intent string
+	if !zqkenv.ObserverSkipIntent().BoolOrDefault(false) {
+		var err error
+		intent, err = se.client.GenerateIntent(ctx, codeContext)
+		if err != nil {
+			logging.FluentEvent(logger).Debug("Intent generation failed, proceeding with direct embedding").
+				String("entity", entity.Name).
+				WithError(err).
+				Log()
+		} else {
+			entity.Intent = intent
+		}
+	}
+
+	embedText := entity.Signature
+	if intent != "" {
+		embedText = fmt.Sprintf("%s\n%s", entity.Signature, intent)
+	} else if doc, ok := entity.Metadata["doc"]; ok && doc != "" {
+		embedText = fmt.Sprintf("%s\n%s", entity.Signature, doc)
+	}
+	embedding, err := se.client.GenerateEmbedding(ctx, embedText)
+	if err != nil {
+		return errfmt.Newf("failed to generate embedding for %s", entity.Name).Wrap(err)
+	}
+	entity.Embedding = embedding
+	return nil
+}
+
+func waitSemanticWorkers(ctx context.Context, wg *sync.WaitGroup) error {
 	waitDone := make(chan struct{})
 	goroutinelabels.NewGoroutine("observer", "wait_semantic_enhance").
 		StartSimple(func() {
@@ -176,21 +191,24 @@ func (se *SemanticEnhancer) Enhance(ctx context.Context, result *ExtractResult) 
 
 	select {
 	case <-waitDone:
+		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
 
-	// Fail closed only if significant failure rate (>50% failed) or if nothing succeeded
-	if len(errs) > 0 {
-		if len(errs) == totalEligible || len(errs) > totalEligible/2 {
-			return errfmt.Errorf("encountered %d errors during semantic enhancement (total eligible %d), first error: %v", len(errs), totalEligible, errs[0])
-		}
-		logging.FluentEvent(logger).Warn("Some entities failed semantic enhancement, continuing with partial").
-			Int("failed_count", len(errs)).
-			Int("total", totalEligible).
-			WithError(errs[0]).
-			Log()
+func evaluateSemanticErrors(logger *logging.EventLogger, errs []error, totalEligible int) error {
+	if len(errs) == 0 {
+		return nil
 	}
-
+	// Fail closed only if significant failure rate (>50% failed) or if nothing succeeded
+	if len(errs) == totalEligible || len(errs) > totalEligible/2 {
+		return errfmt.Errorf("encountered %d errors during semantic enhancement (total eligible %d), first error: %v", len(errs), totalEligible, errs[0])
+	}
+	logging.FluentEvent(logger).Warn("Some entities failed semantic enhancement, continuing with partial").
+		Int("failed_count", len(errs)).
+		Int("total", totalEligible).
+		WithError(errs[0]).
+		Log()
 	return nil
 }

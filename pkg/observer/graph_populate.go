@@ -134,6 +134,98 @@ func collectFileAndPackageNodes(entities []Entity) (map[string]provider.Node, ma
 	return fileNodes, packageNodes
 }
 
+func buildEntityNode(e *Entity, extractID string) provider.Node {
+	node := EntityToNode(e)
+	if extractID != emptyValue {
+		if node.Properties == nil {
+			node.Properties = make(map[string]any)
+		}
+		node.Properties["extract_id"] = extractID
+	}
+	return node
+}
+
+func buildEntityEdges(e *Entity, nodeID string, indices *entityIndices) []provider.Edge {
+	fid := FileID(e.File)
+	edges := []provider.Edge{{
+		FromID:     fid,
+		ToID:       nodeID,
+		Type:       EdgeContains,
+		Properties: map[string]any{},
+	}}
+	for _, imp := range e.Imports {
+		edges = append(edges, provider.Edge{
+			FromID:     fid,
+			ToID:       PackageID(imp),
+			Type:       EdgeImports,
+			Properties: map[string]any{},
+		})
+	}
+	if typ := indices.methodTarget(e); typ != nil {
+		edges = append(edges, provider.Edge{
+			FromID:     nodeID,
+			ToID:       EntityID(typ),
+			Type:       EdgeMethodOf,
+			Properties: map[string]any{},
+		})
+	}
+	for _, call := range e.Calls {
+		if target := indices.firstTargetByName(call); target != nil {
+			edges = append(edges, provider.Edge{
+				FromID:     nodeID,
+				ToID:       EntityID(target),
+				Type:       EdgeCalls,
+				Properties: map[string]any{},
+			})
+		}
+	}
+	for _, dep := range e.DependsOn {
+		if target := indices.firstTargetByName(dep); target != nil {
+			edges = append(edges, provider.Edge{
+				FromID:     nodeID,
+				ToID:       EntityID(target),
+				Type:       EdgeDependsOn,
+				Properties: map[string]any{},
+			})
+		}
+	}
+	return edges
+}
+
+func writeGraphNodeMap(ctx context.Context, conn GraphWriter, nodes map[string]provider.Node, label string, out *PopulateResult) {
+	for _, n := range nodes {
+		if err := conn.CreateNode(ctx, n); err != nil {
+			out.Errors = append(out.Errors, fmt.Sprintf("create %s node %s: %v", label, n.ID, err))
+			continue
+		}
+		out.NodesCreated++
+	}
+}
+
+func writeEntityNodesAndEdges(ctx context.Context, conn GraphWriter, nodes []provider.Node, edges []provider.Edge, out *PopulateResult) error {
+	for _, n := range nodes {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := conn.CreateNode(ctx, n); err != nil {
+			out.Errors = append(out.Errors, fmt.Sprintf("create entity node %s: %v", n.ID, err))
+			continue
+		}
+		out.NodesCreated++
+	}
+	for _, ed := range edges {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := conn.CreateEdge(ctx, ed); err != nil {
+			out.Errors = append(out.Errors, fmt.Sprintf("create edge %s %s->%s: %v", ed.Type, ed.FromID, ed.ToID, err))
+			continue
+		}
+		out.EdgesCreated++
+	}
+	return nil
+}
+
 // Populate takes the output of ExtractDirectory (or any ExtractResult) and writes the graph.
 // It creates CodeEntity and SourceFile nodes and CONTAINS / METHOD_OF edges.
 // Versioning: pass extractID (e.g. run id or timestamp) to tag this batch; stored in node properties.
@@ -156,203 +248,50 @@ func Populate(ctx context.Context, conn GraphWriter, result *ExtractResult, extr
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
-		node := EntityToNode(e)
-		if extractID != emptyValue {
-			if node.Properties == nil {
-				node.Properties = make(map[string]any)
-			}
-			node.Properties["extract_id"] = extractID
-		}
+		node := buildEntityNode(e, extractID)
 		nodes = append(nodes, node)
-
-		fid := FileID(e.File)
-		edges = append(edges, provider.Edge{
-			FromID:     fid,
-			ToID:       node.ID,
-			Type:       EdgeContains,
-			Properties: map[string]any{},
-		})
-
-		for _, imp := range e.Imports {
-			edges = append(edges, provider.Edge{
-				FromID:     fid,
-				ToID:       PackageID(imp),
-				Type:       EdgeImports,
-				Properties: map[string]any{},
-			})
-		}
-
-		if typ := indices.methodTarget(e); typ != nil {
-			edges = append(edges, provider.Edge{
-				FromID:     node.ID,
-				ToID:       EntityID(typ),
-				Type:       EdgeMethodOf,
-				Properties: map[string]any{},
-			})
-		}
-
-		for _, call := range e.Calls {
-			if target := indices.firstTargetByName(call); target != nil {
-				edges = append(edges, provider.Edge{
-					FromID:     node.ID,
-					ToID:       EntityID(target),
-					Type:       EdgeCalls,
-					Properties: map[string]any{},
-				})
-			}
-		}
-
-		for _, dep := range e.DependsOn {
-			if target := indices.firstTargetByName(dep); target != nil {
-				edges = append(edges, provider.Edge{
-					FromID:     node.ID,
-					ToID:       EntityID(target),
-					Type:       EdgeDependsOn,
-					Properties: map[string]any{},
-				})
-			}
-		}
+		edges = append(edges, buildEntityEdges(e, node.ID, &indices)...)
 	}
 
-	// Create package nodes
-	for _, n := range packageNodes {
-		if err := conn.CreateNode(ctx, n); err != nil {
-			out.Errors = append(out.Errors, fmt.Sprintf("create package node %s: %v", n.ID, err))
-			continue
-		}
-		out.NodesCreated++
-	}
-	// Create file nodes
-	for _, n := range fileNodes {
-		if err := conn.CreateNode(ctx, n); err != nil {
-			out.Errors = append(out.Errors, fmt.Sprintf("create file node %s: %v", n.ID, err))
-			continue
-		}
-		out.NodesCreated++
-	}
-	// Create entity nodes
-	for _, n := range nodes {
-		if ctx.Err() != nil {
-			return out, ctx.Err()
-		}
-		if err := conn.CreateNode(ctx, n); err != nil {
-			out.Errors = append(out.Errors, fmt.Sprintf("create entity node %s: %v", n.ID, err))
-			continue
-		}
-		out.NodesCreated++
-	}
-	// Create edges
-	for _, ed := range edges {
-		if ctx.Err() != nil {
-			return out, ctx.Err()
-		}
-		if err := conn.CreateEdge(ctx, ed); err != nil {
-			out.Errors = append(out.Errors, fmt.Sprintf("create edge %s %s->%s: %v", ed.Type, ed.FromID, ed.ToID, err))
-			continue
-		}
-		out.EdgesCreated++
+	writeGraphNodeMap(ctx, conn, packageNodes, "package", out)
+	writeGraphNodeMap(ctx, conn, fileNodes, "file", out)
+	if err := writeEntityNodesAndEdges(ctx, conn, nodes, edges, out); err != nil {
+		return out, err
 	}
 
 	return out, nil
 }
 
-// PopulateBatch uses ExecuteBatch when the connection supports it, for better performance.
-// Falls back to Populate when batch is not supported or fails. Requires a full GraphConnection.
-func PopulateBatch(ctx context.Context, conn interface {
-	GraphWriter
-	ExecuteBatch(ctx context.Context, operations []provider.Operation) (*provider.BatchResult, error)
-}, result *ExtractResult, extractID string) (*PopulateResult, error) {
-	if result == nil || conn == nil {
-		return &PopulateResult{}, nil
-	}
-	indices := buildEntityIndices(result.Entities)
-	fileNodes, packageNodes := collectFileAndPackageNodes(result.Entities)
-	var ops []provider.Operation
+func buildPopulateBatchOps(entities []Entity, extractID string) (ops []provider.Operation, totalNodes, totalEdges int) {
+	indices := buildEntityIndices(entities)
+	fileNodes, packageNodes := collectFileAndPackageNodes(entities)
 
-	// 1) Create package nodes
 	for _, n := range packageNodes {
 		ops = append(ops, provider.Operation{Type: "create_node", Data: n})
 	}
-
-	// 2) Create file nodes
 	for _, n := range fileNodes {
 		ops = append(ops, provider.Operation{Type: "create_node", Data: n})
 	}
-
-	// 3) Create entity nodes
-	for i := range result.Entities {
-		e := &result.Entities[i]
-		node := EntityToNode(e)
-		if extractID != emptyValue {
-			if node.Properties == nil {
-				node.Properties = make(map[string]any)
-			}
-			node.Properties["extract_id"] = extractID
-		}
+	for i := range entities {
+		node := buildEntityNode(&entities[i], extractID)
 		ops = append(ops, provider.Operation{Type: "create_node", Data: node})
 	}
-
-	// 4) Create edges
-	edgesCreated := 0
-	for i := range result.Entities {
-		e := &result.Entities[i]
-
-		// CONTAINS (File -> Entity)
-		ops = append(ops, provider.Operation{
-			Type: "create_edge",
-			Data: provider.Edge{
-				FromID: FileID(e.File), ToID: EntityID(e), Type: EdgeContains, Properties: map[string]any{},
-			},
-		})
-		edgesCreated++
-
-		// IMPORTS (File -> Package)
-		for _, imp := range e.Imports {
-			ops = append(ops, provider.Operation{
-				Type: "create_edge",
-				Data: provider.Edge{
-					FromID: FileID(e.File), ToID: PackageID(imp), Type: EdgeImports, Properties: map[string]any{},
-				},
-			})
-			edgesCreated++
-		}
-
-		if typ := indices.methodTarget(e); typ != nil {
-			ops = append(ops, provider.Operation{
-				Type: "create_edge",
-				Data: provider.Edge{
-					FromID: EntityID(e), ToID: EntityID(typ), Type: EdgeMethodOf, Properties: map[string]any{},
-				},
-			})
-			edgesCreated++
-		}
-
-		// CALLS
-		for _, call := range e.Calls {
-			if target := indices.firstTargetByName(call); target != nil {
-				ops = append(ops, provider.Operation{
-					Type: "create_edge",
-					Data: provider.Edge{
-						FromID: EntityID(e), ToID: EntityID(target), Type: EdgeCalls, Properties: map[string]any{},
-					},
-				})
-				edgesCreated++
-			}
-		}
-
-		// DEPENDS_ON
-		for _, dep := range e.DependsOn {
-			if target := indices.firstTargetByName(dep); target != nil {
-				ops = append(ops, provider.Operation{
-					Type: "create_edge",
-					Data: provider.Edge{
-						FromID: EntityID(e), ToID: EntityID(target), Type: EdgeDependsOn, Properties: map[string]any{},
-					},
-				})
-				edgesCreated++
-			}
+	for i := range entities {
+		e := &entities[i]
+		for _, edge := range buildEntityEdges(e, EntityID(e), &indices) {
+			ops = append(ops, provider.Operation{Type: "create_edge", Data: edge})
+			totalEdges++
 		}
 	}
+	totalNodes = len(packageNodes) + len(fileNodes) + len(entities)
+	return ops, totalNodes, totalEdges
+}
+
+type batchExecutor interface {
+	ExecuteBatch(ctx context.Context, operations []provider.Operation) (*provider.BatchResult, error)
+}
+
+func executePopulateBatchChunks(ctx context.Context, conn batchExecutor, ops []provider.Operation) ([][]string, bool) {
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 8) // Limit concurrent MemGraph batch executions
 	batchSize := 2500
@@ -361,8 +300,6 @@ func PopulateBatch(ctx context.Context, conn interface {
 
 	var processed int32
 	var fallbackNeeded int32
-
-	// Lock-free slice for parallel batch error collection
 	chunkErrors := make([][]string, numChunks)
 
 	for chunkIdx := 0; chunkIdx < numChunks; chunkIdx++ {
@@ -375,27 +312,21 @@ func PopulateBatch(ctx context.Context, conn interface {
 		chunkIdx := chunkIdx
 
 		sem <- struct{}{}
-
 		goroutinelabels.NewGoroutine("graph_populator", "batch insert").
 			WithContext(ctx).
 			WithWaitGroup(&wg).
-			WithPreCleanup(func() {
-				<-sem
-			}).
+			WithPreCleanup(func() { <-sem }).
 			WithErrorHandler(func(err error) {
 				if err != nil {
 					atomic.StoreInt32(&fallbackNeeded, 1)
 				}
 			}).
-			WithPanicHandler(func(r interface{}) {
-				atomic.StoreInt32(&fallbackNeeded, 1)
-			}).
+			WithPanicHandler(func(r interface{}) { atomic.StoreInt32(&fallbackNeeded, 1) }).
 			StartWithContext(ctx, func(ctx context.Context) error {
 				batchRes, batchErr := conn.ExecuteBatch(ctx, chunk)
 				if batchErr != nil {
 					return batchErr
 				}
-
 				var errs []string
 				for _, e := range batchRes.Errors {
 					errs = append(errs, e.Error())
@@ -425,19 +356,35 @@ func PopulateBatch(ctx context.Context, conn interface {
 		atomic.StoreInt32(&fallbackNeeded, 1)
 	}
 
-	if atomic.LoadInt32(&fallbackNeeded) == 1 {
+	return chunkErrors, atomic.LoadInt32(&fallbackNeeded) == 1
+}
+
+// PopulateBatch uses ExecuteBatch when the connection supports it, for better performance.
+// Falls back to Populate when batch is not supported or fails. Requires a full GraphConnection.
+func PopulateBatch(ctx context.Context, conn interface {
+	GraphWriter
+	ExecuteBatch(ctx context.Context, operations []provider.Operation) (*provider.BatchResult, error)
+}, result *ExtractResult, extractID string) (*PopulateResult, error) {
+	if result == nil || conn == nil {
+		return &PopulateResult{}, nil
+	}
+
+	ops, totalNodes, totalEdges := buildPopulateBatchOps(result.Entities, extractID)
+	chunkErrors, fallback := executePopulateBatchChunks(ctx, conn, ops)
+	if fallback {
 		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("Populate batch failed, falling back...").Log()
 		return Populate(ctx, conn, result, extractID)
 	}
 
-	out := &PopulateResult{}
+	out := &PopulateResult{
+		NodesCreated: totalNodes,
+		EdgesCreated: totalEdges,
+	}
 	for _, errs := range chunkErrors {
 		out.Errors = append(out.Errors, errs...)
 	}
 
 	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info("Graph population complete.").Log()
-	out.NodesCreated = len(packageNodes) + len(fileNodes) + len(result.Entities)
-	out.EdgesCreated = edgesCreated
 	return out, nil
 }
 
