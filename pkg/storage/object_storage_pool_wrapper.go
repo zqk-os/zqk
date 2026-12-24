@@ -25,6 +25,11 @@ func NewPoolAwareGraphStorage(pool provider.ConnectionPool, projectRoot string) 
 	}
 }
 
+// GetPoolAwareGraphStorage returns a pool-aware graph storage wrapper for the given connection pool and project root.
+func GetPoolAwareGraphStorage(pool provider.ConnectionPool, projectRoot string) *PoolAwareGraphStorage {
+	return NewPoolAwareGraphStorage(pool, projectRoot)
+}
+
 func (p *PoolAwareGraphStorage) GetPool() provider.ConnectionPool {
 	return p.pool
 }

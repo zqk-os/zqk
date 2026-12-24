@@ -2,9 +2,11 @@ package internal
 
 import (
 	"fmt"
+
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
 )
@@ -44,9 +46,14 @@ func runInternalSchedulerGuard(cmd *cobra.Command, _ []string) error { // args r
 		return nil
 	}
 	_, running, allowDegraded := cli.EvaluateCommandSchedulerState(cmd, resolveProjectRootForSchedulerGuard, schedulerRunningChecker)
-	block, _ := evaluateSchedulerGuard(req, running, allowDegraded)
+	block, warn := evaluateSchedulerGuard(req, running, allowDegraded)
 	if block {
 		return errfmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("scheduler daemon is not running; internal command %q requires scheduler-backed maintenance/caches. Start it with 'zqk scheduler start' or re-run with --allow-degraded", cmd.Name())))
+	}
+	if warn {
+		logging.Fluent(logging.GetLoggerFromProfile(internalProfileSystem)).Warn("Scheduler daemon is not running; internal command running in degraded mode").
+			Command(cmd.Name()).
+			Log()
 	}
 	return nil
 }

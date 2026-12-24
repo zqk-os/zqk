@@ -27,17 +27,7 @@ func listObjectSpecsForAll(cmd *cobra.Command, proc *cli.Processor, storageProvi
 		// Apply filters
 		filtered := make([]map[string]any, 0)
 		for _, obj := range result.Objects {
-			shouldInclude := false
-			if allObjects {
-				shouldInclude = true
-			} else if builtInOnly {
-				shouldInclude = storage.IsBuiltIn(obj)
-			} else if internalOnly {
-				shouldInclude = isInternalObject(obj)
-			} else {
-				shouldInclude = true
-			}
-			if shouldInclude {
+			if shouldIncludeObjectWithFallback(obj, builtInOnly, internalOnly, allObjects, nil) {
 				filtered = append(filtered, obj)
 			}
 		}
@@ -109,7 +99,7 @@ func ScanObjectSpecsFromFiles(projectRoot string) (*storage.QueryResult, error) 
 
 		id := strings.TrimSuffix(info.Name(), filepath.Ext(info.Name()))
 		title := fmt.Sprintf("%s Specification", ontology)
-		if desc, ok := specDef[objects.FieldKeyDescription].(string); ok && desc != emptyValue {
+		if desc := objects.GetString(specDef, objects.FieldKeyDescription); desc != emptyValue {
 			lines := strings.Split(desc, "\n")
 			if len(lines) > 0 && strings.TrimSpace(lines[0]) != emptyValue {
 				trimmedTitle := strings.TrimSpace(lines[0])
@@ -137,17 +127,7 @@ func ScanObjectSpecsFromFiles(projectRoot string) (*storage.QueryResult, error) 
 			obj[objects.FieldKeyVisibility] = visibility
 		}
 
-		isBuiltIn := strings.Contains(path, "/built-in/")
-		visibility, _ := specDef[objects.FieldKeyVisibility].(string)
-		isInternal := visibility == internalSourceInternal
-
-		if isBuiltIn {
-			obj[internalSourceType] = internalSourceBuiltIn
-		} else if isInternal {
-			obj[internalSourceType] = internalSourceInternal
-		} else {
-			obj[internalSourceType] = internalSourcePublic
-		}
+		obj[internalSourceType] = resolveObjectSpecSourceType(path, specDef)
 
 		specObjects = append(specObjects, obj)
 		return nil

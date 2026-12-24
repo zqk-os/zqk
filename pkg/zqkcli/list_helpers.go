@@ -174,7 +174,7 @@ func isInternalObject(obj map[string]any) bool {
 
 	// Check for explicit internal metadata/visibility on the object itself
 	if metadata, ok := obj[objects.FieldKeyMetadata].(map[string]any); ok {
-		if visibility, ok := metadata[objects.FieldKeyVisibility].(string); ok && visibility == internalSourceInternal {
+		if objects.GetString(metadata, objects.FieldKeyVisibility) == internalSourceInternal {
 			return true
 		}
 		// Check for explicit internal flag
@@ -213,14 +213,14 @@ func getStorageProvider(projectRoot string) (storage.ObjectStorageProvider, erro
 		if err != nil {
 			// If graph connection fails, fall back to file storage
 			// This allows the system to work even if graph is temporarily unavailable
-			return storage.NewFileObjectStorage(projectRoot)
+			return storage.GetFileObjectStorage(projectRoot)
 		}
 
 		// Return pool-aware graph storage wrapper
-		return storage.NewPoolAwareGraphStorage(pool, projectRoot), nil
+		return storage.GetPoolAwareGraphStorage(pool, projectRoot), nil
 	}
 	// Use file-based storage
-	return storage.NewFileObjectStorage(projectRoot)
+	return storage.GetFileObjectStorage(projectRoot)
 }
 
 // queryStorageInternalKind queries storage for all objects of a given internal kind.

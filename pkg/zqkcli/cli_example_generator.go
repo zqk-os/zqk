@@ -216,15 +216,16 @@ func (g *CLIExampleGenerator) generateDefaultValue(fieldName string, fieldDef ma
 		if validation, ok := fieldDef["validation"].(map[string]any); ok {
 			if pattern, ok := validation["pattern"].(string); ok {
 				// Generate example based on pattern
-				if strings.Contains(pattern, "COMP-") {
+				switch {
+				case strings.Contains(pattern, "COMP-"):
 					return "COMP-001", nil
-				} else if strings.Contains(pattern, "BLI-") {
+				case strings.Contains(pattern, "BLI-"):
 					return "BLI-001", nil
-				} else if strings.Contains(pattern, "^[A-Z]+-\\d") {
+				case strings.Contains(pattern, "^[A-Z]+-\\d"):
 					// Generic ID pattern - use kind prefix
-					prefix := strings.ToUpper(kind[:3])
-					if len(kind) < 3 {
-						prefix = strings.ToUpper(kind)
+					prefix := strings.ToUpper(kind)
+					if len(kind) >= 3 {
+						prefix = strings.ToUpper(kind[:3])
 					}
 					return fmt.Sprintf("%s-001", prefix), nil
 				}
