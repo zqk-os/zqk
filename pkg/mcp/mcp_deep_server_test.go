@@ -3150,10 +3150,14 @@ func TestCoverageElevation_AsyncHandlerAndClientDeep(t *testing.T) {
 		}
 		return map[string]any{"ok": true}, nil
 	}
-	ah := NewAsyncHandler(HandlerFunc(handlerMock), AsyncHandlerConfig{MaxConcurrent: 2, Timeout: 50 * time.Millisecond})
-	_, _ = ah.GetAsyncHandlerStats()
+	ah := NewAsyncHandler(HandlerFunc(handlerMock), AsyncHandlerConfig{MaxConcurrent: 2, Timeout: 2 * time.Second})
+	if active, total := ah.GetAsyncHandlerStats(); active != 0 || total != 0 {
+		t.Errorf("expected initial stats (0, 0), got (%d, %d)", active, total)
+	}
 	var nilAH *AsyncHandler
-	_, _ = nilAH.GetAsyncHandlerStats()
+	if active, total := nilAH.GetAsyncHandlerStats(); active != 0 || total != 0 {
+		t.Errorf("expected nil stats (0, 0), got (%d, %d)", active, total)
+	}
 	if nilAH.GetActiveOperations() != 0 {
 		t.Error("expected 0 for nil active operations")
 	}
@@ -3195,15 +3199,21 @@ func TestCoverageElevation_AsyncHandlerAndClientDeep(t *testing.T) {
 	// 2. OperationTracker
 	ot := NewOperationTracker()
 	_, cancelOp := ot.StartOperation("op-1", "test_method", nil)
-	_ = ot.GetOperationCount()
+	if count := ot.GetOperationCount(); count != 1 {
+		t.Errorf("expected 1 active op count, got %d", count)
+	}
 	ops := ot.GetOperations()
 	if len(ops) != 1 {
 		t.Errorf("expected 1 op, got %d", len(ops))
 	}
 	cancelOp()
-	_ = ot.CancelOperation("nonexistent")
+	if ot.CancelOperation("nonexistent") {
+		t.Error("expected CancelOperation(nonexistent) to return false")
+	}
 	_, cancelOp2 := ot.StartOperation("op-2", "test_method2", nil)
-	_ = ot.CancelOperation("op-2")
+	if !ot.CancelOperation("op-2") {
+		t.Error("expected CancelOperation(op-2) to return true")
+	}
 	cancelOp2()
 
 	// 3. Client sandbox log
