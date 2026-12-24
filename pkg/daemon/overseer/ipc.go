@@ -12,6 +12,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -76,13 +77,17 @@ func (s *IPCServer) Start() error {
 	}
 
 	// Remove stale socket if exists
-	_ = fileutil.Remove(s.socketPath)
+	if rmErr := fileutil.Remove(s.socketPath); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+		logging.LogSwallowedError(rmErr)
+	}
 
 	l, err := net.Listen("unix", s.socketPath)
 	if err != nil {
 		return paths.WrapUnixSocketBindError(s.socketPath, err)
 	}
-	_ = fileutil.Chmod(s.socketPath, paths.FilePerm600)
+	if chmodErr := fileutil.Chmod(s.socketPath, paths.FilePerm600); chmodErr != nil {
+		logging.LogSwallowedError(chmodErr)
+	}
 	s.listener = l
 
 	goroutinelabels.NewGoroutine("overseer_ipc_serve", "listen and accept overseer IPC connections").
@@ -102,9 +107,13 @@ func (s *IPCServer) Stop() error {
 	}
 
 	if s.listener != nil {
-		_ = s.listener.Close()
+		if closeErr := s.listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			logging.LogSwallowedError(closeErr)
+		}
 	}
-	_ = fileutil.Remove(s.socketPath)
+	if rmErr := fileutil.Remove(s.socketPath); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+		logging.LogSwallowedError(rmErr)
+	}
 	s.mu.Unlock()
 
 	// Wait for active client connections to finish with a capped deadline
@@ -152,7 +161,9 @@ func (s *IPCServer) serve() {
 
 func (s *IPCServer) handleConnection(conn net.Conn) {
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	scanner := bufio.NewScanner(conn)
 	if !scanner.Scan() {
@@ -161,15 +172,19 @@ func (s *IPCServer) handleConnection(conn net.Conn) {
 
 	var req IPCRequest
 	if err := json.Unmarshal(scanner.Bytes(), &req); err != nil {
-		_ = json.NewEncoder(conn).Encode(IPCResponse{
+		if encErr := json.NewEncoder(conn).Encode(IPCResponse{
 			Success: false,
 			Error:   "invalid request envelope: " + err.Error(),
-		})
+		}); encErr != nil {
+			logging.LogSwallowedError(encErr)
+		}
 		return
 	}
 
 	resp := s.executeRequest(req)
-	_ = json.NewEncoder(conn).Encode(resp)
+	if encErr := json.NewEncoder(conn).Encode(resp); encErr != nil {
+		logging.LogSwallowedError(encErr)
+	}
 }
 
 func (s *IPCServer) executeRequest(req IPCRequest) IPCResponse {
@@ -178,112 +193,114 @@ func (s *IPCServer) executeRequest(req IPCRequest) IPCResponse {
 
 	switch req.Action {
 	case "status":
-		if req.Target != "" {
-			st, err := s.supervisor.GetStatus(req.Target)
-			if err != nil {
-				return IPCResponse{Success: false, Error: err.Error()}
-			}
-			return IPCResponse{Success: true, Daemons: []DaemonStatus{*st}}
-		}
-		return IPCResponse{Success: true, Daemons: s.supervisor.GetAllStatuses()}
-
+		return s.handleStatusRequest(req.Target)
 	case "start", "enable":
-		if req.Target == "" {
-			return IPCResponse{Success: false, Error: "missing target daemon name"}
-		}
-		if _, ok := s.supervisor.registry.Get(req.Target); !ok {
-			return IPCResponse{Success: false, Error: "unknown daemon: " + req.Target}
-		}
-		if err := s.supervisor.Enable(ctx, req.Target); err != nil {
-			return IPCResponse{Success: false, Error: err.Error()}
-		}
-		st, _ := s.supervisor.GetStatus(req.Target)
-		var list []DaemonStatus
-		if st != nil {
-			list = []DaemonStatus{*st}
-		}
-		return IPCResponse{Success: true, Daemons: list}
-
+		return s.handleLifecycleAction(ctx, req.Target, s.supervisor.Enable)
 	case "stop", "disable":
-		if req.Target == "" {
-			return IPCResponse{Success: false, Error: "missing target daemon name"}
-		}
-		if _, ok := s.supervisor.registry.Get(req.Target); !ok {
-			return IPCResponse{Success: false, Error: "unknown daemon: " + req.Target}
-		}
-		if err := s.supervisor.Disable(ctx, req.Target); err != nil {
-			return IPCResponse{Success: false, Error: err.Error()}
-		}
-		st, _ := s.supervisor.GetStatus(req.Target)
-		var list []DaemonStatus
-		if st != nil {
-			list = []DaemonStatus{*st}
-		}
-		return IPCResponse{Success: true, Daemons: list}
-
+		return s.handleLifecycleAction(ctx, req.Target, s.supervisor.Disable)
 	case "restart":
-		if req.Target == "" {
-			if err := s.supervisor.RestartAll(ctx); err != nil {
-				return IPCResponse{Success: false, Error: err.Error()}
-			}
-			return IPCResponse{Success: true, Daemons: s.supervisor.GetAllStatuses()}
-		}
-		if _, ok := s.supervisor.registry.Get(req.Target); !ok {
-			return IPCResponse{Success: false, Error: "unknown daemon: " + req.Target}
-		}
-		if err := s.supervisor.Restart(ctx, req.Target); err != nil {
-			return IPCResponse{Success: false, Error: err.Error()}
-		}
-		st, _ := s.supervisor.GetStatus(req.Target)
-		var list []DaemonStatus
-		if st != nil {
-			list = []DaemonStatus{*st}
-		}
-		return IPCResponse{Success: true, Daemons: list}
-
+		return s.handleRestartRequest(ctx, req.Target)
 	case "shutdown":
-		s.mu.Lock()
-		handler := s.onShutdown
-		s.mu.Unlock()
-		if handler != nil {
-			goroutinelabels.NewGoroutine("overseer_ipc_shutdown", "trigger graceful overseer shutdown from IPC").
-				StartSimple(handler)
-		} else {
-			goroutinelabels.NewGoroutine("overseer_ipc_shutdown_sup", "stop supervisor on IPC shutdown").
-				StartSimple(func() {
-					stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
-					defer stopCancel()
-					_ = s.supervisor.Stop(stopCtx)
-				})
-		}
-		return IPCResponse{Success: true}
-
+		return s.handleShutdownRequest()
 	case "add":
-		if req.Spec == nil || req.Spec.Name == "" {
-			return IPCResponse{Success: false, Error: "missing daemon specification or name"}
-		}
-		if err := s.supervisor.AddDaemon(ctx, req.Spec); err != nil {
-			return IPCResponse{Success: false, Error: err.Error()}
-		}
-		st, _ := s.supervisor.GetStatus(req.Spec.Name)
-		var list []DaemonStatus
-		if st != nil {
-			list = []DaemonStatus{*st}
-		}
-		return IPCResponse{Success: true, Daemons: list}
-
+		return s.handleAddRequest(ctx, req.Spec)
 	case "remove":
-		if req.Target == "" {
-			return IPCResponse{Success: false, Error: "missing target daemon name"}
-		}
-		if err := s.supervisor.RemoveDaemon(ctx, req.Target); err != nil {
-			return IPCResponse{Success: false, Error: err.Error()}
-		}
-		return IPCResponse{Success: true}
-
+		return s.handleRemoveRequest(ctx, req.Target)
 	default:
 		return IPCResponse{Success: false, Error: "unknown action: " + req.Action}
 	}
+}
+
+func (s *IPCServer) singleDaemonSuccessResponse(name string) IPCResponse {
+	st, err := s.supervisor.GetStatus(name)
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
+	var list []DaemonStatus
+	if st != nil {
+		list = []DaemonStatus{*st}
+	}
+	return IPCResponse{Success: true, Daemons: list}
+}
+
+func (s *IPCServer) handleStatusRequest(target string) IPCResponse {
+	if target != "" {
+		st, err := s.supervisor.GetStatus(target)
+		if err != nil {
+			return IPCResponse{Success: false, Error: err.Error()}
+		}
+		return IPCResponse{Success: true, Daemons: []DaemonStatus{*st}}
+	}
+	return IPCResponse{Success: true, Daemons: s.supervisor.GetAllStatuses()}
+}
+
+func (s *IPCServer) handleLifecycleAction(ctx context.Context, target string, action func(context.Context, string) error) IPCResponse {
+	if target == "" {
+		return IPCResponse{Success: false, Error: "missing target daemon name"}
+	}
+	if _, ok := s.supervisor.registry.Get(target); !ok {
+		return IPCResponse{Success: false, Error: "unknown daemon: " + target}
+	}
+	if err := action(ctx, target); err != nil {
+		return IPCResponse{Success: false, Error: err.Error()}
+	}
+	return s.singleDaemonSuccessResponse(target)
+}
+
+func (s *IPCServer) handleRestartRequest(ctx context.Context, target string) IPCResponse {
+	if target == "" {
+		if err := s.supervisor.RestartAll(ctx); err != nil {
+			return IPCResponse{Success: false, Error: err.Error()}
+		}
+		return IPCResponse{Success: true, Daemons: s.supervisor.GetAllStatuses()}
+	}
+	if _, ok := s.supervisor.registry.Get(target); !ok {
+		return IPCResponse{Success: false, Error: "unknown daemon: " + target}
+	}
+	if err := s.supervisor.Restart(ctx, target); err != nil {
+		return IPCResponse{Success: false, Error: err.Error()}
+	}
+	return s.singleDaemonSuccessResponse(target)
+}
+
+func (s *IPCServer) handleShutdownRequest() IPCResponse {
+	s.mu.Lock()
+	handler := s.onShutdown
+	s.mu.Unlock()
+	if handler != nil {
+		goroutinelabels.NewGoroutine("overseer_ipc_shutdown", "trigger graceful overseer shutdown from IPC").
+			StartSimple(handler)
+	} else {
+		goroutinelabels.NewGoroutine("overseer_ipc_shutdown_sup", "stop supervisor on IPC shutdown").
+			StartSimple(func() {
+				stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer stopCancel()
+				if err := s.supervisor.Stop(stopCtx); err != nil {
+					logging.LogSwallowedError(err)
+				}
+			})
+	}
+	return IPCResponse{Success: true}
+}
+
+func (s *IPCServer) handleAddRequest(ctx context.Context, spec *DaemonSpec) IPCResponse {
+	if spec == nil || spec.Name == "" {
+		return IPCResponse{Success: false, Error: "missing daemon specification or name"}
+	}
+	if err := s.supervisor.AddDaemon(ctx, spec); err != nil {
+		return IPCResponse{Success: false, Error: err.Error()}
+	}
+	return s.singleDaemonSuccessResponse(spec.Name)
+}
+
+func (s *IPCServer) handleRemoveRequest(ctx context.Context, target string) IPCResponse {
+	if target == "" {
+		return IPCResponse{Success: false, Error: "missing target daemon name"}
+	}
+	if err := s.supervisor.RemoveDaemon(ctx, target); err != nil {
+		return IPCResponse{Success: false, Error: err.Error()}
+	}
+	return IPCResponse{Success: true}
 }
 
 // IPCClient facilitates communication with a running Overseer IPCServer.

@@ -10,6 +10,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -94,43 +95,10 @@ func RecycleProjectDaemons(ctx context.Context, opts RecycleOptions) (*RecycleRe
 	client := NewIPCClient(SocketPath(projectRoot))
 
 	// 1. Gracefully stop running project-scoped overseer first so it stops its managed children.
-	overseerRunning, overseerPID, _ := singleton.IsDaemonRunning(projectRoot, "overseer")
-	if client.IsRunning() {
-		reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		_, _ = client.Send(reqCtx, IPCRequest{Action: "shutdown"})
-		cancel()
-		if !waitForDaemonLockRelease(ctx, projectRoot, "overseer", grace) && overseerPID > 1 && overseerPID != selfPID {
-			_ = stopPIDFn(ctx, overseerPID, grace)
-			_ = waitForDaemonLockRelease(ctx, projectRoot, "overseer", grace)
-		}
-		result.StoppedDaemons = append(result.StoppedDaemons, "overseer")
-	} else if overseerRunning && overseerPID > 1 && overseerPID != selfPID {
-		_ = stopPIDFn(ctx, overseerPID, grace)
-		_ = waitForDaemonLockRelease(ctx, projectRoot, "overseer", grace)
-		result.StoppedDaemons = append(result.StoppedDaemons, "overseer")
-	}
+	stopProjectOverseer(ctx, projectRoot, selfPID, grace, client, stopPIDFn, result)
 
 	// 2. Stop any remaining standalone/unsupervised daemons holding project-local singleton locks.
-	activePIDs, err := singleton.ActiveDaemonPIDs(projectRoot)
-	if err == nil && len(activePIDs) > 0 {
-		names := make([]string, 0, len(activePIDs))
-		for name := range activePIDs {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-
-		for _, name := range names {
-			pid := activePIDs[name]
-			if pid <= 1 || pid == selfPID {
-				continue
-			}
-			_ = stopPIDFn(ctx, pid, grace)
-			_ = waitForDaemonLockRelease(ctx, projectRoot, name, grace)
-			if !containsString(result.StoppedDaemons, name) {
-				result.StoppedDaemons = append(result.StoppedDaemons, name)
-			}
-		}
-	}
+	stopStandaloneDaemons(ctx, projectRoot, selfPID, grace, stopPIDFn, result)
 
 	if opts.StopOnly {
 		return result, nil
@@ -150,31 +118,112 @@ func RecycleProjectDaemons(ctx context.Context, opts RecycleOptions) (*RecycleRe
 
 	// When using the real detached starter, wait briefly for the IPC socket so we can return live status.
 	if !customStarter {
-		deadline := time.Now().Add(startTimeout)
-		ticker := time.NewTicker(recyclePollInterval)
-		defer ticker.Stop()
-		for time.Now().Before(deadline) {
-			if client.IsRunning() {
-				reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-				resp, sendErr := client.Send(reqCtx, IPCRequest{Action: "status"})
-				cancel()
-				if sendErr == nil && resp != nil && resp.Success {
-					for i := range resp.Daemons {
-						EnrichDaemonStatus(projectRoot, &resp.Daemons[i], currentBin)
-					}
-					result.Daemons = resp.Daemons
-				}
-				break
-			}
-			select {
-			case <-ctx.Done():
-				return result, nil
-			case <-ticker.C:
-			}
-		}
+		waitForOverseerReady(ctx, projectRoot, startTimeout, client, currentBin, result)
 	}
 
 	return result, nil
+}
+
+func stopProjectOverseer(
+	ctx context.Context,
+	projectRoot string,
+	selfPID int,
+	grace time.Duration,
+	client *IPCClient,
+	stopPIDFn func(context.Context, int, time.Duration) error,
+	result *RecycleResult,
+) {
+	overseerRunning, overseerPID, runErr := singleton.IsDaemonRunning(projectRoot, "overseer")
+	if runErr != nil {
+		logging.LogSwallowedError(runErr)
+	}
+	if client.IsRunning() {
+		reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		if _, sendErr := client.Send(reqCtx, IPCRequest{Action: "shutdown"}); sendErr != nil {
+			logging.LogSwallowedError(sendErr)
+		}
+		cancel()
+		if !waitForDaemonLockRelease(ctx, projectRoot, "overseer", grace) && overseerPID > 1 && overseerPID != selfPID {
+			if stopErr := stopPIDFn(ctx, overseerPID, grace); stopErr != nil {
+				logging.LogSwallowedError(stopErr)
+			}
+			waitForDaemonLockRelease(ctx, projectRoot, "overseer", grace)
+		}
+		result.StoppedDaemons = append(result.StoppedDaemons, "overseer")
+		return
+	}
+	if overseerRunning && overseerPID > 1 && overseerPID != selfPID {
+		if stopErr := stopPIDFn(ctx, overseerPID, grace); stopErr != nil {
+			logging.LogSwallowedError(stopErr)
+		}
+		waitForDaemonLockRelease(ctx, projectRoot, "overseer", grace)
+		result.StoppedDaemons = append(result.StoppedDaemons, "overseer")
+	}
+}
+
+func stopStandaloneDaemons(
+	ctx context.Context,
+	projectRoot string,
+	selfPID int,
+	grace time.Duration,
+	stopPIDFn func(context.Context, int, time.Duration) error,
+	result *RecycleResult,
+) {
+	activePIDs, err := singleton.ActiveDaemonPIDs(projectRoot)
+	if err != nil || len(activePIDs) == 0 {
+		return
+	}
+	names := make([]string, 0, len(activePIDs))
+	for name := range activePIDs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		pid := activePIDs[name]
+		if pid <= 1 || pid == selfPID {
+			continue
+		}
+		if stopErr := stopPIDFn(ctx, pid, grace); stopErr != nil {
+			logging.LogSwallowedError(stopErr)
+		}
+		waitForDaemonLockRelease(ctx, projectRoot, name, grace)
+		if !containsString(result.StoppedDaemons, name) {
+			result.StoppedDaemons = append(result.StoppedDaemons, name)
+		}
+	}
+}
+
+func waitForOverseerReady(
+	ctx context.Context,
+	projectRoot string,
+	startTimeout time.Duration,
+	client *IPCClient,
+	currentBin BinaryFingerprint,
+	result *RecycleResult,
+) {
+	deadline := time.Now().Add(startTimeout)
+	ticker := time.NewTicker(recyclePollInterval)
+	defer ticker.Stop()
+	for time.Now().Before(deadline) {
+		if client.IsRunning() {
+			reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			resp, sendErr := client.Send(reqCtx, IPCRequest{Action: "status"})
+			cancel()
+			if sendErr == nil && resp != nil && resp.Success {
+				for i := range resp.Daemons {
+					EnrichDaemonStatus(projectRoot, &resp.Daemons[i], currentBin)
+				}
+				result.Daemons = resp.Daemons
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 func waitForDaemonLockRelease(ctx context.Context, projectRoot, daemonName string, timeout time.Duration) bool {
@@ -220,13 +269,21 @@ func startDetachedOverseer(_ context.Context, projectRoot, binaryPath string) (i
 	if err != nil {
 		return 0, errfmt.Newf("open %s", os.DevNull).Wrap(err)
 	}
-	defer func() { _ = devNull.Close() }()
+	defer func() {
+		if closeErr := devNull.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
 
 	logFile, err := openOverseerLogFile(projectRoot)
 	if err != nil {
 		logFile = devNull
 	} else {
-		defer func() { _ = logFile.Close() }()
+		defer func() {
+			if closeErr := logFile.Close(); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
+		}()
 	}
 
 	env := append(os.Environ(),
@@ -245,6 +302,8 @@ func startDetachedOverseer(_ context.Context, projectRoot, binaryPath string) (i
 		return 0, errfmt.Newf("spawn detached overseer %s", binaryPath).Wrap(err)
 	}
 	pid := proc.Pid
-	_ = proc.Release()
+	if relErr := proc.Release(); relErr != nil {
+		logging.LogSwallowedError(relErr)
+	}
 	return pid, nil
 }

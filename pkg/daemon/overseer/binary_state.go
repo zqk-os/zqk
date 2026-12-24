@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -88,7 +89,9 @@ func FingerprintExecutable(exePath, buildVersion string) BinaryFingerprint {
 		if _, copyErr := io.Copy(h, f); copyErr == nil {
 			fp.SHA256 = hex.EncodeToString(h.Sum(nil))
 		}
-		_ = f.Close()
+		if closeErr := f.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
 	}
 
 	return fp
@@ -133,7 +136,11 @@ func ReadLockStartedAt(projectRoot, daemonName string) time.Time {
 	if err != nil {
 		return time.Time{}
 	}
-	defer func() { _ = f.Close() }()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
 
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
@@ -179,60 +186,14 @@ func EnrichDaemonStatusWithOptions(projectRoot string, status *DaemonStatus, cur
 	startCmd := paths.CLIUsage("daemon", "start")
 
 	if status.ActualState == ActualStateRunning {
-		hasSupervisedMetadata := status.Supervised ||
-			status.PGID > 0 ||
-			status.BinaryPath != "" ||
-			status.BinaryVersion != "" ||
-			status.BinaryMtime != 0 ||
-			status.BinarySHA256 != ""
-		if !hasSupervisedMetadata {
-			status.Supervised = false
-			if !overseerUnverifiable && status.DesiredState == DesiredStateEnabled && status.Hint == "" {
-				status.Hint = unsupervisedAdoptHint()
-			}
-			return
-		}
-		status.Supervised = true
-		recorded := BinaryFingerprint{
-			Path:    status.BinaryPath,
-			Version: status.BinaryVersion,
-			Mtime:   status.BinaryMtime,
-			SHA256:  status.BinarySHA256,
-		}
-		if IsBinaryStale(recorded, status.StartedAt, current) {
-			status.StaleBinary = true
-			if status.Hint == "" {
-				status.Hint = fmt.Sprintf("Running on stale binary; run '%s' or '%s' to upgrade.", recycleCmd, restartCmd)
-			}
-		}
+		enrichRunningDaemonStatus(status, current, overseerUnverifiable, recycleCmd, restartCmd)
 		return
 	}
 
 	// Not actively supervised via live IPC: check project-local singleton lock.
 	running, pid, err := singleton.IsDaemonRunning(projectRoot, status.Name)
 	if err != nil || !running {
-		status.Supervised = false
-		// Check if a lock file names a PID whose liveness cannot be verified due to EPERM/sandbox.
-		lockPath := singleton.LockFilePath(projectRoot, status.Name)
-		if meta, metaErr := singleton.ReadLockMetadata(lockPath); metaErr == nil && meta != nil &&
-			meta.PID > 0 && !singleton.IsForeignLock(meta.ProjectRoot, projectRoot) {
-			if procState, _ := ProbeProcess(meta.PID); procState == ProcessStateUnverifiable {
-				status.ActualState = ActualStateUnknown
-				status.PID = meta.PID
-				status.Hint = fmt.Sprintf("pid %d recorded in the lock file; liveness not checkable here", meta.PID)
-				return
-			}
-		}
-		if overseerUnverifiable {
-			status.ActualState = ActualStateUnknown
-			if status.Hint == "" {
-				status.Hint = "Cannot inspect daemon state from this environment (overseer unreachable)."
-			}
-			return
-		}
-		if IsRunningActualState(status.ActualState) && status.DesiredState == DesiredStateEnabled && status.Hint == "" {
-			status.Hint = unsupervisedAdoptHint()
-		}
+		enrichStoppedOrUnverifiableDaemonStatus(projectRoot, status, overseerUnverifiable)
 		return
 	}
 
@@ -264,5 +225,63 @@ func EnrichDaemonStatusWithOptions(projectRoot string, status *DaemonStatus, cur
 		status.Hint = fmt.Sprintf("Running outside overseer on a stale binary; adopt and upgrade with '%s' (or '%s').", recycleCmd, runCmd)
 	} else {
 		status.Hint = fmt.Sprintf("Running outside overseer; adopt with '%s', '%s', or '%s'.", recycleCmd, startCmd, runCmd)
+	}
+}
+
+func enrichRunningDaemonStatus(status *DaemonStatus, current BinaryFingerprint, overseerUnverifiable bool, recycleCmd, restartCmd string) {
+	hasSupervisedMetadata := status.Supervised ||
+		status.PGID > 0 ||
+		status.BinaryPath != "" ||
+		status.BinaryVersion != "" ||
+		status.BinaryMtime != 0 ||
+		status.BinarySHA256 != ""
+	if !hasSupervisedMetadata {
+		status.Supervised = false
+		if !overseerUnverifiable && status.DesiredState == DesiredStateEnabled && status.Hint == "" {
+			status.Hint = unsupervisedAdoptHint()
+		}
+		return
+	}
+	status.Supervised = true
+	recorded := BinaryFingerprint{
+		Path:    status.BinaryPath,
+		Version: status.BinaryVersion,
+		Mtime:   status.BinaryMtime,
+		SHA256:  status.BinarySHA256,
+	}
+	if IsBinaryStale(recorded, status.StartedAt, current) {
+		status.StaleBinary = true
+		if status.Hint == "" {
+			status.Hint = fmt.Sprintf("Running on stale binary; run '%s' or '%s' to upgrade.", recycleCmd, restartCmd)
+		}
+	}
+}
+
+func enrichStoppedOrUnverifiableDaemonStatus(projectRoot string, status *DaemonStatus, overseerUnverifiable bool) {
+	status.Supervised = false
+	// Check if a lock file names a PID whose liveness cannot be verified due to EPERM/sandbox.
+	lockPath := singleton.LockFilePath(projectRoot, status.Name)
+	if meta, metaErr := singleton.ReadLockMetadata(lockPath); metaErr == nil && meta != nil &&
+		meta.PID > 0 && !singleton.IsForeignLock(meta.ProjectRoot, projectRoot) {
+		procState, probeErr := ProbeProcess(meta.PID)
+		if procState == ProcessStateUnverifiable {
+			status.ActualState = ActualStateUnknown
+			status.PID = meta.PID
+			status.Hint = fmt.Sprintf("pid %d recorded in the lock file; liveness not checkable here", meta.PID)
+			return
+		}
+		if probeErr != nil && procState != ProcessStateDead {
+			logging.LogSwallowedError(probeErr)
+		}
+	}
+	if overseerUnverifiable {
+		status.ActualState = ActualStateUnknown
+		if status.Hint == "" {
+			status.Hint = "Cannot inspect daemon state from this environment (overseer unreachable)."
+		}
+		return
+	}
+	if IsRunningActualState(status.ActualState) && status.DesiredState == DesiredStateEnabled && status.Hint == "" {
+		status.Hint = unsupervisedAdoptHint()
 	}
 }
