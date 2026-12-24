@@ -38,7 +38,9 @@ func TestStateLocking(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to acquire lock after release: %v", err)
 	}
-	_ = release2()
+	if err := release2(); err != nil {
+		t.Fatalf("Failed to release lock: %v", err)
+	}
 
 	// Test 2: Orphan Lock Cleanup (Timeout gracefully)
 	release3, err := locker.Lock(ctx, resourceID, 100*time.Millisecond, 1*time.Second)
@@ -65,7 +67,9 @@ func TestStateLocking(t *testing.T) {
 		case <-orphanPoll.C:
 		}
 	}
-	_ = release4()
+	if err := release4(); err != nil {
+		t.Fatalf("Failed to release lock: %v", err)
+	}
 
 	// Test 3: Concurrent Access
 	var wg sync.WaitGroup
@@ -92,7 +96,9 @@ func TestStateLocking(t *testing.T) {
 				runtime.Gosched()
 				counter = curr + 1
 
-				_ = release()
+				if relErr := release(); relErr != nil {
+					t.Errorf("Failed to release lock: %v", relErr)
+				}
 			}
 		})
 	}
@@ -140,7 +146,9 @@ func TestFencedStateLocking(t *testing.T) {
 	if locker.ValidateFence(resourceID, token1) {
 		t.Fatalf("expected token %d to be invalid after expiration", token1)
 	}
-	_ = release()
+	if err := release(); err != nil {
+		t.Fatalf("Failed to release expired lock: %v", err)
+	}
 
 	// 3. Acquire new lease - must receive strictly greater monotonic token
 	release2, token2, err := locker.LockWithFence(ctx, resourceID, 200*time.Millisecond, 500*time.Millisecond)

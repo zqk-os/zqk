@@ -59,6 +59,30 @@ func Tokenize(text string) []string {
 	return tokens
 }
 
+type stemSuffixRule struct {
+	suffix string
+	minLen int
+	trim   int
+}
+
+var derivationalSuffixRules = []stemSuffixRule{
+	{suffix: "ational", minLen: 8, trim: 7},
+	{suffix: "tional", minLen: 7, trim: 6},
+	{suffix: "ation", minLen: 6, trim: 5},
+	{suffix: "tion", minLen: 6, trim: 3}, // "connection" -> "connect"
+	{suffix: "sion", minLen: 6, trim: 3},
+	{suffix: "izer", minLen: 6, trim: 4},
+	{suffix: "iser", minLen: 6, trim: 4},
+	{suffix: "alism", minLen: 7, trim: 5},
+	{suffix: "ality", minLen: 7, trim: 5},
+	{suffix: "ment", minLen: 6, trim: 4},
+	{suffix: "ness", minLen: 6, trim: 4},
+	{suffix: "able", minLen: 6, trim: 4},
+	{suffix: "ible", minLen: 6, trim: 4},
+	{suffix: "ate", minLen: 6, trim: 3},
+	{suffix: "at", minLen: 5, trim: 2},
+}
+
 // Stem applies a deterministic, simplified Porter-style stemmer to normalize words.
 func Stem(w string) string {
 	w = strings.ToLower(strings.TrimSpace(w))
@@ -67,49 +91,34 @@ func Stem(w string) string {
 	}
 
 	// Step 1: plural and past tense endings
-	if strings.HasSuffix(w, "sses") {
+	switch {
+	case strings.HasSuffix(w, "sses"):
 		w = w[:len(w)-2]
-	} else if strings.HasSuffix(w, "ies") {
+	case strings.HasSuffix(w, "ies"):
 		w = w[:len(w)-2]
-	} else if strings.HasSuffix(w, "ss") {
+	case strings.HasSuffix(w, "ss"):
 		// keep ss
-	} else if strings.HasSuffix(w, "s") && len(w) > 3 {
+	case strings.HasSuffix(w, "s") && len(w) > 3:
 		w = w[:len(w)-1]
 	}
 
-	if strings.HasSuffix(w, "eed") {
+	switch {
+	case strings.HasSuffix(w, "eed"):
 		if len(w) > 4 {
 			w = w[:len(w)-1]
 		}
-	} else if strings.HasSuffix(w, "ed") && len(w) > 4 {
+	case strings.HasSuffix(w, "ed") && len(w) > 4:
 		w = w[:len(w)-2]
-	} else if strings.HasSuffix(w, "ing") && len(w) > 5 {
+	case strings.HasSuffix(w, "ing") && len(w) > 5:
 		w = w[:len(w)-3]
 	}
 
 	// Step 2: derivational suffixes
-	if strings.HasSuffix(w, "ational") && len(w) > 8 {
-		w = w[:len(w)-7]
-	} else if strings.HasSuffix(w, "tional") && len(w) > 7 {
-		w = w[:len(w)-6]
-	} else if strings.HasSuffix(w, "ation") && len(w) > 6 {
-		w = w[:len(w)-5]
-	} else if (strings.HasSuffix(w, "tion") || strings.HasSuffix(w, "sion")) && len(w) > 6 {
-		w = w[:len(w)-3] // "connection" -> "connect"
-	} else if (strings.HasSuffix(w, "izer") || strings.HasSuffix(w, "iser")) && len(w) > 6 {
-		w = w[:len(w)-4]
-	} else if (strings.HasSuffix(w, "alism") || strings.HasSuffix(w, "ality")) && len(w) > 7 {
-		w = w[:len(w)-5]
-	} else if strings.HasSuffix(w, "ment") && len(w) > 6 {
-		w = w[:len(w)-4]
-	} else if strings.HasSuffix(w, "ness") && len(w) > 6 {
-		w = w[:len(w)-4]
-	} else if (strings.HasSuffix(w, "able") || strings.HasSuffix(w, "ible")) && len(w) > 6 {
-		w = w[:len(w)-4]
-	} else if strings.HasSuffix(w, "ate") && len(w) > 6 {
-		w = w[:len(w)-3]
-	} else if strings.HasSuffix(w, "at") && len(w) > 5 {
-		w = w[:len(w)-2]
+	for _, rule := range derivationalSuffixRules {
+		if strings.HasSuffix(w, rule.suffix) && len(w) > rule.minLen {
+			w = w[:len(w)-rule.trim]
+			break
+		}
 	}
 
 	if strings.HasSuffix(w, "ic") && len(w) > 5 {
