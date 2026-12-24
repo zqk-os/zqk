@@ -84,13 +84,52 @@ type checkpoint struct {
 	LastCompactedSeq int64 `json:"last_compacted_seq"`
 }
 
+var (
+	renameWALFn  = fileutil.Rename
+	marshalAckFn = json.Marshal
+	replayAckFn  = ReplayFrom[AckRecord]
+)
+
 func newWAL[T any](projectRoot, filename string) (*walutil.JSONLineWAL[T], error) {
 	return walutil.OpenJSONLineWAL[T](projectRoot, filename, policyInterruptWALCheckpointExt, maxWALLineSize)
 }
 
+func withWAL[T any](projectRoot, filename string, fn func(*walutil.JSONLineWAL[T]) error) (err error) {
+	w, err := newWAL[T](projectRoot, filename)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := w.Close(); closeErr != nil && err == nil {
+			err = closeErr
+		}
+	}()
+	return fn(w)
+}
+
+func defaultProfile(profile string) string {
+	if profile == emptyValue {
+		return defaultPolicyProfile
+	}
+	return profile
+}
+
+func isExpiredRFC3339(expiresAt string, now time.Time) (time.Time, bool, bool) {
+	if expiresAt == emptyValue {
+		return time.Time{}, false, false
+	}
+	t, err := time.Parse(time.RFC3339, expiresAt)
+	if err != nil {
+		return time.Time{}, false, false
+	}
+	return t, true, now.After(t)
+}
+
 func readCheckpoint(path string) checkpoint {
 	var ck checkpoint
-	_ = walutil.ReadJSONFile(path, &ck)
+	if err := walutil.ReadJSONFile(path, &ck); err != nil {
+		return checkpoint{}
+	}
 	return ck
 }
 
@@ -138,110 +177,60 @@ func ackKey(profile, dedupeKey string) string {
 	return strings.TrimSpace(profile) + ackKeySeparator + strings.TrimSpace(dedupeKey)
 }
 
+func applyAckRecord(state map[string]AckState, rec *AckRecord, now time.Time) {
+	k := ackKey(rec.Profile, rec.DedupeKey)
+	st := AckState{AckedAt: rec.Ts, AckedBy: rec.AckedBy}
+	if t, ok, expired := isExpiredRFC3339(rec.ExpiresAtRFC3339, now); ok {
+		if expired {
+			delete(state, k)
+			return
+		}
+		st.ExpiresAt = t
+		st.HasExpiry = true
+	}
+	state[k] = st
+}
+
+func collectLatestLiveAck(latest map[string]AckRecord, rec *AckRecord, now time.Time) {
+	if _, _, expired := isExpiredRFC3339(rec.ExpiresAtRFC3339, now); expired {
+		return
+	}
+	k := ackKey(rec.Profile, rec.DedupeKey)
+	if prev, ok := latest[k]; !ok || rec.Seq > prev.Seq {
+		latest[k] = *rec
+	}
+}
+
 // LoadAcksIncremental loads ack state by replaying the ack WAL from the checkpoint.
 // It returns the in-memory map plus the updated checkpoint it wrote.
-func LoadAcksIncremental(projectRoot string) (state map[string]AckState, err error) {
-	aw, err := newWAL[AckRecord](projectRoot, policyInterruptAckWALFileName)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if closeErr := aw.Close(); closeErr != nil && err == nil {
-			err = closeErr
-		}
-	}()
-
-	ck := readCheckpoint(aw.CheckpointPath())
-	state = make(map[string]AckState)
-	maxSeq := ck.LastReplayedSeq
-	now := time.Now().UTC()
-	err = ReplayFrom[AckRecord](aw.Path(), 0, parseAck, func(rec *AckRecord) error {
-		if rec.Seq > maxSeq {
-			maxSeq = rec.Seq
-		}
-		k := ackKey(rec.Profile, rec.DedupeKey)
-		st := AckState{AckedAt: rec.Ts, AckedBy: rec.AckedBy}
-		if rec.ExpiresAtRFC3339 != emptyValue {
-			if t, e := time.Parse(time.RFC3339, rec.ExpiresAtRFC3339); e == nil {
-				st.ExpiresAt = t
-				st.HasExpiry = true
-				if now.After(t) {
-					delete(state, k)
-					return nil
-				}
+func LoadAcksIncremental(projectRoot string) (map[string]AckState, error) {
+	state := make(map[string]AckState)
+	err := withWAL[AckRecord](projectRoot, policyInterruptAckWALFileName, func(aw *walutil.JSONLineWAL[AckRecord]) error {
+		ck := readCheckpoint(aw.CheckpointPath())
+		maxSeq := ck.LastReplayedSeq
+		now := time.Now().UTC()
+		if err := replayAckFn(aw.Path(), 0, parseAck, func(rec *AckRecord) error {
+			if rec.Seq > maxSeq {
+				maxSeq = rec.Seq
 			}
+			applyAckRecord(state, rec, now)
+			return nil
+		}); err != nil {
+			return err
 		}
-		state[k] = st
+		if maxSeq > ck.LastReplayedSeq {
+			ck.LastReplayedSeq = max(maxSeq, ck.LastCompactedSeq)
+			return writeCheckpointAtomic(aw.CheckpointPath(), ck)
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
-	}
-	if maxSeq > ck.LastReplayedSeq {
-		ck.LastReplayedSeq = maxSeq
-		if ck.LastCompactedSeq > ck.LastReplayedSeq {
-			ck.LastReplayedSeq = ck.LastCompactedSeq
-		}
-		_ = writeCheckpointAtomic(aw.CheckpointPath(), ck)
 	}
 	return state, nil
 }
 
-// CompactAckWAL compacts the ack WAL by rewriting it to one record per live (profile,dedupe_key).
-// Expired records are dropped.
-func CompactAckWAL(projectRoot string) (err error) {
-	aw, err := newWAL[AckRecord](projectRoot, policyInterruptAckWALFileName)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if closeErr := aw.Close(); closeErr != nil && err == nil {
-			err = closeErr
-		}
-	}()
-
-	ck := readCheckpoint(aw.CheckpointPath())
-	latest := make(map[string]AckRecord)
-	var maxSeq int64
-	now := time.Now().UTC()
-	_ = ReplayFrom[AckRecord](aw.Path(), 0, parseAck, func(rec *AckRecord) error {
-		if rec.Seq > maxSeq {
-			maxSeq = rec.Seq
-		}
-		if rec.ExpiresAtRFC3339 != emptyValue {
-			if t, e := time.Parse(time.RFC3339, rec.ExpiresAtRFC3339); e == nil && now.After(t) {
-				return nil
-			}
-		}
-		k := ackKey(rec.Profile, rec.DedupeKey)
-		if prev, ok := latest[k]; !ok || rec.Seq > prev.Seq {
-			latest[k] = *rec
-		}
-		return nil
-	})
-
-	// Capture paths and close the WAL handle before renaming over aw.Path()
-	// so open descriptors do not block atomic replacement on Windows or flush stale buffers.
-	walPath := aw.Path()
-	ckPath := aw.CheckpointPath()
-	if err := aw.Close(); err != nil {
-		return err
-	}
-
-	// Rewrite WAL atomically
-	tmp := walPath + tmpFileSuffix
-	f, err := fileutil.OpenFile(tmp, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_TRUNC, walFilePerm)
-	if err != nil {
-		return err
-	}
-	renamed := false
-	defer func() {
-		_ = f.Close()
-		if !renamed {
-			_ = fileutil.Remove(tmp)
-		}
-	}()
-	bw := bufio.NewWriter(f)
+func writeCompactedAckRecords(bw *bufio.Writer, latest map[string]AckRecord) error {
 	keys := make([]string, 0, len(latest))
 	for k := range latest {
 		keys = append(keys, k)
@@ -255,7 +244,7 @@ func CompactAckWAL(projectRoot string) (err error) {
 		rec := latest[k]
 		rec.Seq = newSeq
 		newSeq++
-		line, err := json.Marshal(rec)
+		line, err := marshalAckFn(rec)
 		if err != nil {
 			return err
 		}
@@ -266,91 +255,118 @@ func CompactAckWAL(projectRoot string) (err error) {
 			return err
 		}
 	}
-	if err := bw.Flush(); err != nil {
+	return nil
+}
+
+func writeCompactedAckWAL(walPath string, latest map[string]AckRecord) (err error) {
+	tmp := walPath + tmpFileSuffix
+	f, err := fileutil.OpenFile(tmp, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_TRUNC, walFilePerm)
+	if err != nil {
 		return err
 	}
-	if err := f.Sync(); err != nil {
+	closed := false
+	renamed := false
+	defer func() {
+		if !closed {
+			if closeErr := f.Close(); closeErr != nil && err == nil {
+				err = closeErr
+			}
+		}
+		if !renamed {
+			if removeErr := fileutil.Remove(tmp); removeErr != nil && !fileutil.IsNotExist(removeErr) && err == nil {
+				err = removeErr
+			}
+		}
+	}()
+	bw := bufio.NewWriter(f)
+	if err := writeCompactedAckRecords(bw, latest); err != nil {
 		return err
 	}
-	if err := f.Close(); err != nil {
+	closed = true
+	if err := walutil.CloseAfterFlush(bw, f); err != nil {
 		return err
 	}
-	if err := fileutil.Rename(tmp, walPath); err != nil {
+	if err := renameWALFn(tmp, walPath); err != nil {
 		return err
 	}
 	renamed = true
+	return nil
+}
+
+// CompactAckWAL compacts the ack WAL by rewriting it to one record per live (profile,dedupe_key).
+// Expired records are dropped.
+func CompactAckWAL(projectRoot string) error {
+	var (
+		ck      checkpoint
+		maxSeq  int64
+		walPath string
+		ckPath  string
+	)
+	latest := make(map[string]AckRecord)
+	// Capture paths and close the WAL handle before renaming over walPath
+	// so open descriptors do not block atomic replacement on Windows or flush stale buffers.
+	if err := withWAL[AckRecord](projectRoot, policyInterruptAckWALFileName, func(aw *walutil.JSONLineWAL[AckRecord]) error {
+		ck = readCheckpoint(aw.CheckpointPath())
+		walPath = aw.Path()
+		ckPath = aw.CheckpointPath()
+		now := time.Now().UTC()
+		return replayAckFn(walPath, 0, parseAck, func(rec *AckRecord) error {
+			if rec.Seq > maxSeq {
+				maxSeq = rec.Seq
+			}
+			collectLatestLiveAck(latest, rec, now)
+			return nil
+		})
+	}); err != nil {
+		return err
+	}
+
+	if err := writeCompactedAckWAL(walPath, latest); err != nil {
+		return err
+	}
 
 	if maxSeq > 0 {
 		ck.LastCompactedSeq = maxSeq
 		// Reset replay checkpoint to 0 so next LoadAcksIncremental replays the compacted WAL.
 		// LoadAcksIncremental will then advance LastReplayedSeq to the new (small) max seq.
 		ck.LastReplayedSeq = 0
-		if err := writeCheckpointAtomic(ckPath, ck); err != nil {
-			return err
-		}
+		return writeCheckpointAtomic(ckPath, ck)
 	}
 	return nil
 }
 
+func appendWALRecord[T any](projectRoot, filename string, assign func(seq int64, ts time.Time) T) error {
+	return withWAL[T](projectRoot, filename, func(w *walutil.JSONLineWAL[T]) error {
+		if err := w.Append(assign, maxWALLineSize); err != nil {
+			return err
+		}
+		return w.Sync()
+	})
+}
+
 // AppendInterrupt appends a policy interrupt record and syncs it to disk.
-func AppendInterrupt(projectRoot string, rec InterruptRecord) (err error) {
-	w, err := newWAL[InterruptRecord](projectRoot, policyInterruptWALFileName)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if closeErr := w.Close(); closeErr != nil && err == nil {
-			err = closeErr
-		}
-	}()
-	if err := w.Append(func(seq int64, ts time.Time) InterruptRecord {
-		rec.Seq = seq
-		rec.Ts = ts
-		if rec.Profile == emptyValue {
-			rec.Profile = defaultPolicyProfile
-		}
+func AppendInterrupt(projectRoot string, rec InterruptRecord) error {
+	return appendWALRecord(projectRoot, policyInterruptWALFileName, func(seq int64, ts time.Time) InterruptRecord {
+		rec.Seq, rec.Ts, rec.Profile = seq, ts, defaultProfile(rec.Profile)
 		return rec
-	}, maxWALLineSize); err != nil {
-		return err
-	}
-	return w.Sync()
+	})
 }
 
 // AppendAck appends an ack record and syncs it to disk.
-func AppendAck(projectRoot string, rec AckRecord) (err error) {
-	w, err := newWAL[AckRecord](projectRoot, policyInterruptAckWALFileName)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if closeErr := w.Close(); closeErr != nil && err == nil {
-			err = closeErr
-		}
-	}()
-	if err := w.Append(func(seq int64, ts time.Time) AckRecord {
-		rec.Seq = seq
-		rec.Ts = ts
-		if rec.Profile == emptyValue {
-			rec.Profile = defaultPolicyProfile
-		}
+func AppendAck(projectRoot string, rec AckRecord) error {
+	return appendWALRecord(projectRoot, policyInterruptAckWALFileName, func(seq int64, ts time.Time) AckRecord {
+		rec.Seq, rec.Ts, rec.Profile = seq, ts, defaultProfile(rec.Profile)
 		return rec
-	}, maxWALLineSize); err != nil {
-		return err
-	}
-	return w.Sync()
+	})
 }
 
 func isCriticalUnackedEligible(rec *InterruptRecord, acks map[string]AckState, now time.Time) bool {
-	if rec.Profile == emptyValue {
-		rec.Profile = defaultPolicyProfile
-	}
+	rec.Profile = defaultProfile(rec.Profile)
 	if rec.Severity != SeverityCritical || !rec.AckRequired || rec.DedupeKey == emptyValue {
 		return false
 	}
-	if rec.ExpiresAtRFC3339 != emptyValue {
-		if t, e := time.Parse(time.RFC3339, rec.ExpiresAtRFC3339); e == nil && now.After(t) {
-			return false
-		}
+	if _, _, expired := isExpiredRFC3339(rec.ExpiresAtRFC3339, now); expired {
+		return false
 	}
 	if _, ok := acks[ackKey(rec.Profile, rec.DedupeKey)]; ok {
 		return false
@@ -358,19 +374,12 @@ func isCriticalUnackedEligible(rec *InterruptRecord, acks map[string]AckState, n
 	return true
 }
 
-func replayPolicyInterruptWAL(projectRoot string, fn func(rec *InterruptRecord, now time.Time) error) (err error) {
-	iw, err := newWAL[InterruptRecord](projectRoot, policyInterruptWALFileName)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if closeErr := iw.Close(); closeErr != nil && err == nil {
-			err = closeErr
-		}
-	}()
-	now := time.Now().UTC()
-	return ReplayFrom[InterruptRecord](iw.Path(), 0, parseInterrupt, func(rec *InterruptRecord) error {
-		return fn(rec, now)
+func replayPolicyInterruptWAL(projectRoot string, fn func(rec *InterruptRecord, now time.Time) error) error {
+	return withWAL[InterruptRecord](projectRoot, policyInterruptWALFileName, func(iw *walutil.JSONLineWAL[InterruptRecord]) error {
+		now := time.Now().UTC()
+		return ReplayFrom[InterruptRecord](iw.Path(), 0, parseInterrupt, func(rec *InterruptRecord) error {
+			return fn(rec, now)
+		})
 	})
 }
 

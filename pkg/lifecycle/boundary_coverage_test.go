@@ -187,11 +187,14 @@ func TestHasCompleteLinkedMilestoneForRequirement_Boundaries(t *testing.T) {
 	}))
 }
 
-func TestCriterionProgressAndTestCaseEmission_Boundaries(t *testing.T) {
+func newParallelBoundaryEnv(t *testing.T) (context.Context, string) {
+	t.Helper()
 	t.Parallel()
+	return context.Background(), t.TempDir()
+}
 
-	ctx := context.Background()
-	root := t.TempDir()
+func TestCriterionProgressAndTestCaseEmission_Boundaries(t *testing.T) {
+	ctx, root := newParallelBoundaryEnv(t)
 	provider := newMockStorageProvider()
 
 	openCnt, totalCnt, allTerm := EvaluateTestCaseCriteriaProgress(ctx, nil, nil)
@@ -267,10 +270,7 @@ func (w *boundaryCallbackWaker) Wake(_ context.Context, _ *LifecycleEvent) error
 }
 
 func TestListenerWakersDedupAndOccupancyLock_Boundaries(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	root := t.TempDir()
+	ctx, root := newParallelBoundaryEnv(t)
 	wal, err := NewLifecycleEventWAL(root)
 	require.NoError(t, err)
 
