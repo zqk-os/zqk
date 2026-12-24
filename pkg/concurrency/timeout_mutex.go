@@ -76,11 +76,93 @@ type LockField struct {
 	Value any
 }
 
+var lockOperationOverheads = map[string]time.Duration{
+	"cache_get":     lockOverhead10ms,
+	"cache_set":     lockOverhead20ms,
+	"cache_save":    lockOverhead100ms,
+	"cache_getall":  lockOverhead50ms,
+	"hash_registry": lockOverhead50ms,
+	// Hash registry cache get/set: under load many goroutines contend; need headroom so we don't fail and create new registries
+	"hash_registry_cache_get": lockOverhead300ms,
+	"hash_registry_cache_set": lockOverhead300ms,
+	"progress_update":         lockOverhead5ms,
+	"validator_start":         lockOverhead100ms,
+	"validator_stop":          lockOverhead200ms,
+	"validator_read":          lockOverhead10ms,
+	"queue_dequeue":           lockOverhead5ms,
+	// Spec loader operations (higher overhead due to file I/O and inheritance resolution)
+	"spec_loader_check_cache":                  lockOverhead50ms,
+	"spec_loader_cache_after_load":             lockOverhead100ms,
+	"spec_loader_get_ontology_check_cache":     lockOverhead50ms,
+	"spec_loader_get_ontology_cache":           lockOverhead100ms,
+	"spec_loader_invalidate":                   lockOverhead50ms,
+	"spec_loader_invalidate_parent":            lockOverhead50ms,
+	"spec_loader_resolve_invalidate":           lockOverhead50ms,
+	"spec_loader_resolve_invalidate_auditable": lockOverhead50ms,
+	"spec_loader_clear_cache_shard":            lockOverhead200ms,
+	"spec_loader_set_builder_registry":         lockOverhead100ms,
+	"spec_loader_get_registry":                 lockOverhead100ms,
+	"spec_loader_resolve_get_registry":         lockOverhead100ms,
+	"callback_processor_initialize":            lockOverhead100ms,
+	"callback_processor_shutdown":              lockOverhead300ms,
+	"callback_queue_stop_processing":           lockOverhead300ms,
+	"callback_processor_enqueue":               lockOverhead50ms,
+	// Callback queue operations contend heavily when many producers enqueue at once.
+	// The default 61ms budget drops entries under race-detector and CI scheduling delay.
+	"callback_queue_enqueue":            callbackQueueLockTimeout,
+	"callback_queue_dequeue":            callbackQueueLockTimeout,
+	"callback_queue_size":               callbackQueueLockTimeout,
+	"callback_queue_start_processing":   callbackQueueLockTimeout,
+	"callback_queue_recreate_stopch":    callbackQueueLockTimeout,
+	"callback_processor_process_direct": 2 * time.Second,
+	"concurrent_test":                   500 * time.Millisecond,
+	lockOperationDefault:                lockOverhead50ms,
+}
+
+func scaleTimeoutByContention(timeout time.Duration, contentionRate float64) time.Duration {
+	switch {
+	case contentionRate > lockTimeoutContentionHigh:
+		return timeout * 3
+	case contentionRate > lockTimeoutContentionModerate:
+		return timeout * 2
+	case contentionRate > lockTimeoutContentionLowModerate:
+		return timeout * 3 / 2
+	default:
+		return timeout
+	}
+}
+
+func scaleTimeoutByTimeoutRate(timeout time.Duration, timeoutRate float64) time.Duration {
+	switch {
+	case timeoutRate > lockTimeoutRateVeryHigh:
+		return timeout * 4
+	case timeoutRate > lockTimeoutRateHigh:
+		return timeout * 2
+	case timeoutRate > lockTimeoutRateModerate:
+		return timeout * 3 / 2
+	default:
+		return timeout
+	}
+}
+
+func maxLockTimeout(operation string, contentionRate float64) time.Duration {
+	if !strings.HasPrefix(operation, "spec_loader") {
+		return lockMaxTimeoutDefault
+	}
+	switch {
+	case contentionRate > lockTimeoutContentionHigh:
+		return lockMaxTimeoutSpecExtreme // 2 minutes for extreme contention
+	case contentionRate > lockTimeoutContentionModerate:
+		return lockMaxTimeoutSpecHighContention // 90 seconds for high contention
+	default:
+		return lockMaxTimeoutSpecBase // Base max for spec loading operations
+	}
+}
+
 // calculateLockTimeout calculates timeout based on work size and baseline rate from metrics
 // Now uses contention and timeout rates to dynamically adjust timeouts
 // If metrics is nil, uses conservative defaults
 func calculateLockTimeout(metrics LockMetrics, workSize int, operation string) time.Duration {
-	// Get baseline rate from metrics
 	var objectsPerSecond float64
 	var contentionRate float64
 	var timeoutRate float64
@@ -93,122 +175,32 @@ func calculateLockTimeout(metrics LockMetrics, workSize int, operation string) t
 		maxWaitTime = metrics.GetMaxWaitTime()
 	}
 
-	// If no baseline yet, use conservative estimate
 	if objectsPerSecond == 0 {
 		objectsPerSecond = 100.0 // Conservative: 100 objects/sec
 	}
 
-	// Calculate expected time for work
-	// For lock operations, workSize is typically 1 (single operation)
-	// But we account for potential contention
 	expectedTime := time.Duration(float64(workSize) / objectsPerSecond * float64(time.Second))
 
-	// Add 10% margin + operation-specific overhead
-	overhead := map[string]time.Duration{
-		"cache_get":     lockOverhead10ms,
-		"cache_set":     lockOverhead20ms,
-		"cache_save":    lockOverhead100ms,
-		"cache_getall":  lockOverhead50ms,
-		"hash_registry": lockOverhead50ms,
-		// Hash registry cache get/set: under load many goroutines contend; need headroom so we don't fail and create new registries
-		"hash_registry_cache_get": lockOverhead300ms,
-		"hash_registry_cache_set": lockOverhead300ms,
-		"progress_update":         lockOverhead5ms,
-		"validator_start":         lockOverhead100ms,
-		"validator_stop":          lockOverhead200ms,
-		"validator_read":          lockOverhead10ms,
-		"queue_dequeue":           lockOverhead5ms,
-		// Spec loader operations (higher overhead due to file I/O and inheritance resolution)
-		"spec_loader_check_cache":                  lockOverhead50ms,
-		"spec_loader_cache_after_load":             lockOverhead100ms,
-		"spec_loader_get_ontology_check_cache":     lockOverhead50ms,
-		"spec_loader_get_ontology_cache":           lockOverhead100ms,
-		"spec_loader_invalidate":                   lockOverhead50ms,
-		"spec_loader_invalidate_parent":            lockOverhead50ms,
-		"spec_loader_resolve_invalidate":           lockOverhead50ms,
-		"spec_loader_resolve_invalidate_auditable": lockOverhead50ms,
-		"spec_loader_clear_cache_shard":            lockOverhead200ms,
-		"spec_loader_set_builder_registry":         lockOverhead100ms,
-		"spec_loader_get_registry":                 lockOverhead100ms,
-		"spec_loader_resolve_get_registry":         lockOverhead100ms,
-		"callback_processor_initialize":            lockOverhead100ms,
-		"callback_processor_shutdown":              lockOverhead300ms,
-		"callback_queue_stop_processing":           lockOverhead300ms,
-		"callback_processor_enqueue":               lockOverhead50ms,
-		// Callback queue operations contend heavily when many producers enqueue at once.
-		// The default 61ms budget drops entries under race-detector and CI scheduling delay.
-		"callback_queue_enqueue":            callbackQueueLockTimeout,
-		"callback_queue_dequeue":            callbackQueueLockTimeout,
-		"callback_queue_size":               callbackQueueLockTimeout,
-		"callback_queue_start_processing":   callbackQueueLockTimeout,
-		"callback_queue_recreate_stopch":    callbackQueueLockTimeout,
-		"callback_processor_process_direct": 2 * time.Second,
-		"concurrent_test":                   500 * time.Millisecond,
-		lockOperationDefault:                lockOverhead50ms,
-	}
-
-	opOverhead, ok := overhead[operation]
+	opOverhead, ok := lockOperationOverheads[operation]
 	if !ok {
-		opOverhead = overhead[lockOperationDefault]
+		opOverhead = lockOperationOverheads[lockOperationDefault]
 	}
 
 	timeout := expectedTime*lockTimeoutMarginNumerator/lockTimeoutMarginDenominator + opOverhead
+	timeout = scaleTimeoutByContention(timeout, contentionRate)
+	timeout = scaleTimeoutByTimeoutRate(timeout, timeoutRate)
 
-	// DYNAMIC ADJUSTMENT: Increase timeout based on contention and timeout rates
-	// If contention is high, we need longer timeouts to avoid premature failures
-	if contentionRate > lockTimeoutContentionHigh {
-		// High contention (>30%) - increase timeout by 3x
-		timeout *= 3
-	} else if contentionRate > lockTimeoutContentionModerate {
-		// Moderate contention (>10%) - increase timeout by 2x
-		timeout *= 2
-	} else if contentionRate > lockTimeoutContentionLowModerate {
-		// Low-moderate contention (>5%) - increase timeout by 1.5x
-		timeout = timeout * 3 / 2
-	}
-
-	// If timeout rate is high, timeouts are too short - increase them
-	if timeoutRate > lockTimeoutRateVeryHigh {
-		// Very high timeout rate (>20%) - increase timeout by 4x
-		timeout *= 4
-	} else if timeoutRate > lockTimeoutRateHigh {
-		// High timeout rate (>10%) - increase timeout by 2x
-		timeout *= 2
-	} else if timeoutRate > lockTimeoutRateModerate {
-		// Moderate timeout rate (>5%) - increase timeout by 1.5x
-		timeout = timeout * 3 / 2
-	}
-
-	// Use max wait time as a baseline if it's significantly higher than calculated timeout
-	// This ensures we don't set timeouts shorter than what we've observed
 	if maxWaitTime > timeout*2 {
-		// Max wait time is much higher - use it as baseline with 50% margin
 		timeout = maxWaitTime * 3 / 2
 	}
 
-	// Clamp to reasonable bounds
-	minTimeout := lockMinTimeout
-	// Increase max timeout for spec loading operations (file I/O and inheritance resolution can be slow)
-	// Under heavy contention (e.g., 88k+ files, multiple goroutines loading specs), 60s may be insufficient
-	// Use dynamic max based on contention
-	maxTimeout := lockMaxTimeoutDefault
-	if strings.HasPrefix(operation, "spec_loader") {
-		maxTimeout = lockMaxTimeoutSpecBase // Base max for spec loading operations
-		// Increase max timeout further if contention is high
-		if contentionRate > lockTimeoutContentionHigh {
-			maxTimeout = lockMaxTimeoutSpecExtreme // 2 minutes for extreme contention
-		} else if contentionRate > lockTimeoutContentionModerate {
-			maxTimeout = lockMaxTimeoutSpecHighContention // 90 seconds for high contention
-		}
-	}
-
-	if timeout < minTimeout {
-		timeout = minTimeout
+	maxTimeout := maxLockTimeout(operation, contentionRate)
+	if timeout < lockMinTimeout {
+		return lockMinTimeout
 	}
 	if timeout > maxTimeout {
-		timeout = maxTimeout
+		return maxTimeout
 	}
-
 	return timeout
 }
 

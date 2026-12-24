@@ -20,28 +20,42 @@ func DoRLocked(mu *sync.RWMutex, fn func()) {
 
 // WithLocked runs fn while holding mu and returns the value produced by fn.
 func WithLocked[T any](mu sync.Locker, fn func() T) T {
-	mu.Lock()
-	defer mu.Unlock()
-	return fn()
+	var out T
+	DoLocked(mu, func() {
+		out = fn()
+	})
+	return out
 }
 
 // WithLocked2 runs fn while holding mu and returns both values produced by fn.
 func WithLocked2[A, B any](mu sync.Locker, fn func() (A, B)) (A, B) {
-	mu.Lock()
-	defer mu.Unlock()
-	return fn()
+	var (
+		first  A
+		second B
+	)
+	DoLocked(mu, func() {
+		first, second = fn()
+	})
+	return first, second
 }
 
 // WithRLocked2 runs fn while holding the read lock of mu and returns both values produced by fn.
 func WithRLocked2[A, B any](mu *sync.RWMutex, fn func() (A, B)) (A, B) {
-	mu.RLock()
-	defer mu.RUnlock()
-	return fn()
+	var (
+		first  A
+		second B
+	)
+	DoRLocked(mu, func() {
+		first, second = fn()
+	})
+	return first, second
 }
 
 // WithRLocked runs fn while holding the read lock of mu and returns the value produced by fn.
 func WithRLocked[T any](mu *sync.RWMutex, fn func() T) T {
-	mu.RLock()
-	defer mu.RUnlock()
-	return fn()
+	var out T
+	DoRLocked(mu, func() {
+		out = fn()
+	})
+	return out
 }

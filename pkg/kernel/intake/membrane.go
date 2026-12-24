@@ -49,13 +49,20 @@ func NewIntakeMembrane(opts ...Option) *IntakeMembrane {
 	return m
 }
 
-// ProcessIntake executes the two-stage intake membrane pipeline.
-func (m *IntakeMembrane) ProcessIntake(requests []IntakeRequest) (*IntakeSynthesisResult, error) {
+func (m *IntakeMembrane) validateRequestsInput(requests []IntakeRequest) error {
 	if m == nil {
-		return nil, fmt.Errorf("intake membrane is nil")
+		return fmt.Errorf("intake membrane is nil")
 	}
 	if len(requests) == 0 {
-		return nil, ErrEmptyIntakeRequests
+		return ErrEmptyIntakeRequests
+	}
+	return nil
+}
+
+// ProcessIntake executes the two-stage intake membrane pipeline.
+func (m *IntakeMembrane) ProcessIntake(requests []IntakeRequest) (*IntakeSynthesisResult, error) {
+	if err := m.validateRequestsInput(requests); err != nil {
+		return nil, err
 	}
 
 	// Validate operational scopes
@@ -107,11 +114,8 @@ func (m *IntakeMembrane) ProcessIntake(requests []IntakeRequest) (*IntakeSynthes
 
 // ClusterRequests groups requests based on domain and text token Jaccard similarity.
 func (m *IntakeMembrane) ClusterRequests(requests []IntakeRequest) ([]*ClusteredWorkstream, error) {
-	if m == nil {
-		return nil, fmt.Errorf("intake membrane is nil")
-	}
-	if len(requests) == 0 {
-		return nil, ErrEmptyIntakeRequests
+	if err := m.validateRequestsInput(requests); err != nil {
+		return nil, err
 	}
 
 	// Tokenize each request

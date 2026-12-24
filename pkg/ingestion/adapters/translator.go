@@ -53,21 +53,9 @@ func (t *AgentTranslator) Translate(ctx context.Context, externalData []byte, fo
 		parsed = make(map[string]any)
 	}
 
-	if parsed == nil {
-		parsed = make(map[string]any)
-	}
-
 	// Determine kind based on structure heuristics
 	if _, ok := parsed[objects.FieldKeyKind]; !ok {
-		if _, hasRules := parsed["rules"]; hasRules {
-			parsed[objects.FieldKeyKind] = "policy"
-		} else if _, hasInst := parsed[objects.FieldKeyInstructions]; hasInst {
-			parsed[objects.FieldKeyKind] = "tool_spec"
-		} else if _, hasSkills := parsed[objects.FieldKeySkills]; hasSkills {
-			parsed[objects.FieldKeyKind] = "tool_spec"
-		} else {
-			parsed[objects.FieldKeyKind] = "tool_spec" // fallback
-		}
+		parsed[objects.FieldKeyKind] = inferTranslatedKind(parsed)
 	}
 
 	// Generate stable ID based on source name
@@ -78,4 +66,11 @@ func (t *AgentTranslator) Translate(ctx context.Context, externalData []byte, fo
 	}
 
 	return parsed, nil
+}
+
+func inferTranslatedKind(parsed map[string]any) string {
+	if _, hasRules := parsed["rules"]; hasRules {
+		return "policy"
+	}
+	return "tool_spec"
 }

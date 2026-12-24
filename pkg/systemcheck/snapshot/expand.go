@@ -73,7 +73,9 @@ func ExpandCheckSnapshotBackground(snapshotPath, outputPath string, logger loggi
 
 				processedCount++
 				if processedCount%1000 == 0 {
-					_ = outFile.Sync()
+					if syncErr := outFile.Sync(); syncErr != nil {
+						logging.Fluent(logger).Warn("Failed periodic sync of expanded check snapshot").WithError(syncErr).Log()
+					}
 				}
 			}
 		}
@@ -85,7 +87,9 @@ func ExpandCheckSnapshotBackground(snapshotPath, outputPath string, logger loggi
 		}
 	}
 
-	_ = outFile.Sync()
+	if syncErr := outFile.Sync(); syncErr != nil {
+		return errfmt.Newf("failed to sync expanded snapshot output").Wrap(syncErr)
+	}
 
 	logging.Fluent(logger).Info("Expanded check snapshot").
 		String("input", snapshotPath).

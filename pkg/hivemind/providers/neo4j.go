@@ -90,7 +90,7 @@ func (s *MemGraphMemoryStore) FindObjectsMissingVectors(ctx context.Context, bat
 	}
 	var ids []string
 	for _, row := range res.Rows {
-		if id, ok := row["id"].(string); ok && id != "" {
+		if id := objects.GetString(row, objects.FieldKeyID); id != "" {
 			ids = append(ids, id)
 		}
 	}
@@ -171,71 +171,70 @@ func (s *MemGraphMemoryStore) QueryHybrid(ctx context.Context, query string, lim
 		depth = 1
 	}
 
-	// Refactored to first query SystemObject indices to bound the domain,
-	// and explicitly constrain the secondary vector search to chunks belonging
-	// only to those parent objects, eliminating Cartesian memory bloat.
-
-	var queryStr string
-	filterProps := make(map[string]any)
-
-	if constraints.Kind != "" {
-		queryStr = fmt.Sprintf(`
-MATCH (macro:SystemObject {kind: $kind})
-MATCH (c)-[:PART_OF|DEPENDS_ON*1..%d]->(macro)
-WITH c, macro, vector.similarity(c.embedding, $vector) AS score
-ORDER BY score DESC LIMIT %d
-RETURN c.id AS chunk_id, macro.id AS parent_id, properties(macro) AS parent_props, score
-`, depth, limit)
-		filterProps[objects.FieldKeyKind] = constraints.Kind
-	} else {
-		queryStr = fmt.Sprintf(`
-MATCH (macro:SystemObject)
-MATCH (c)-[:PART_OF|DEPENDS_ON*1..%d]->(macro)
-WITH c, macro, vector.similarity(c.embedding, $vector) AS score
-ORDER BY score DESC LIMIT %d
-RETURN c.id AS chunk_id, macro.id AS parent_id, properties(macro) AS parent_props, score
-`, depth, limit)
+	vq := buildHybridVectorQuery(query, limit, depth, constraints.Kind)
+	res, err := s.graphConn.ExecuteVectorQuery(ctx, vq)
+	if err != nil {
+		return nil, fmt.Errorf("failed to execute hybrid query: %w", err)
+	}
+	if res == nil || len(res.Rows) == 0 {
+		return nil, nil
 	}
 
-	// Pass the NLP query so a potential interceptor/embedding service could generate $vector
-	filterProps["nlp_query"] = query
+	return aggregateHybridRows(res.Rows), nil
+}
 
-	vq := provider.VectorQuery{
+func buildHybridVectorQuery(query string, limit, depth int, kind string) provider.VectorQuery {
+	// Query SystemObject indices first to bound the domain, and constrain the
+	// secondary vector search to chunks belonging only to those parent objects.
+	filterProps := map[string]any{
+		"nlp_query": query,
+	}
+	macroPattern := "MATCH (macro:SystemObject)"
+	if kind != "" {
+		macroPattern = "MATCH (macro:SystemObject {kind: $kind})"
+		filterProps[objects.FieldKeyKind] = kind
+	}
+	queryStr := fmt.Sprintf(`
+%s
+MATCH (c)-[:PART_OF|DEPENDS_ON*1..%d]->(macro)
+WITH c, macro, vector.similarity(c.embedding, $vector) AS score
+ORDER BY score DESC LIMIT %d
+RETURN c.id AS chunk_id, macro.id AS parent_id, properties(macro) AS parent_props, score
+`, macroPattern, depth, limit)
+
+	return provider.VectorQuery{
 		Query: queryStr,
 		Limit: limit,
 		Filter: provider.NodeFilter{
 			Properties: filterProps,
 		},
 	}
+}
 
-	res, err := s.graphConn.ExecuteVectorQuery(ctx, vq)
-	if err != nil {
-		return nil, fmt.Errorf("failed to execute hybrid query: %w", err)
+func parseHybridRowScore(row map[string]any, chunkID string) float32 {
+	switch s := row[objects.FieldKeyScore].(type) {
+	case float64:
+		return float32(s)
+	case float32:
+		return s
+	default:
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Warn(fmt.Sprintf("Failed to parse score for chunk %s: %v", chunkID, row[objects.FieldKeyScore])).Log()
+		return 0
 	}
+}
 
-	if res == nil || len(res.Rows) == 0 {
-		return nil, nil
-	}
-
+func aggregateHybridRows(rows []map[string]any) []hivemind.MemoryResult {
 	macroMap := make(map[string]*hivemind.MemoryResult)
 
-	for _, row := range res.Rows {
-		chunkID, _ := row["chunk_id"].(string)
-		parentID, ok := row["parent_id"].(string)
-		if !ok || parentID == "" {
+	for _, row := range rows {
+		chunkID := objects.GetString(row, "chunk_id")
+		parentID := objects.GetString(row, "parent_id")
+		if parentID == "" {
 			parentID = chunkID
 		}
 
 		parentProps, _ := row["parent_props"].(map[string]any)
-		var score float32
-		if s, ok := row[objects.FieldKeyScore].(float64); ok {
-			score = float32(s)
-		} else if s, ok := row[objects.FieldKeyScore].(float32); ok {
-			score = s
-		} else {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Warn(fmt.Sprintf("Failed to parse score for chunk %s: %v", chunkID, row[objects.FieldKeyScore])).Log()
-		}
-
+		score := parseHybridRowScore(row, chunkID)
 		chunkMetadata := map[string]any{
 			objects.FieldKeyID: chunkID,
 		}
@@ -250,16 +249,16 @@ RETURN c.id AS chunk_id, macro.id AS parent_id, properties(macro) AS parent_prop
 					"chunks":     []any{chunkMetadata},
 				},
 			}
-		} else {
-			if score > macro.Score {
-				macro.Score = score
-			}
-			chunks := macro.Metadata["chunks"].([]any)
-			macro.Metadata["chunks"] = append(chunks, chunkMetadata)
+			continue
 		}
+		if score > macro.Score {
+			macro.Score = score
+		}
+		chunks := macro.Metadata["chunks"].([]any)
+		macro.Metadata["chunks"] = append(chunks, chunkMetadata)
 	}
 
-	var finalResults []hivemind.MemoryResult
+	finalResults := make([]hivemind.MemoryResult, 0, len(macroMap))
 	for _, macro := range macroMap {
 		finalResults = append(finalResults, *macro)
 	}
@@ -271,7 +270,7 @@ RETURN c.id AS chunk_id, macro.id AS parent_id, properties(macro) AS parent_prop
 		return finalResults[i].ID < finalResults[j].ID
 	})
 
-	return finalResults, nil
+	return finalResults
 }
 
 // Upsert adds or updates the vector embedding for a given object ID.
