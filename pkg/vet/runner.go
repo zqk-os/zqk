@@ -67,6 +67,8 @@ func (r *Runner) Run(opts RunOptions) (*Report, error) {
 			suite = "docs"
 		case "config_sync":
 			findings, err = CheckConfigSync(r.Root, r.Config, r.RootCommand)
+		case suiteQAAST:
+			findings, err = CheckQAAST(r.Root, opts.Files)
 		default:
 			return nil, fmt.Errorf("unknown vet suite: %s", suite)
 		}
