@@ -170,58 +170,60 @@ func ParseTier(tier string) TierMask {
 	}
 }
 
-// Dispatch parses a shockwave_router object and physically routes the
-// semantic payload to multiple simulated nodes asynchronously via the Neuron.
-// It aggregates the result (Reduce phase) and returns the collected data.
-func (g *GatewayDispatcher) Dispatch(ctx context.Context, routerObj map[string]interface{}, payload interface{}) ([]interface{}, error) {
-	// Extract kind
+type parsedRouterSpec struct {
+	routes     []interface{}
+	timeout    time.Duration
+	requireAll bool
+}
+
+func parseShockwaveRouterSpec(routerObj map[string]interface{}) (parsedRouterSpec, error) {
 	kind, _ := routerObj[objects.FieldKeyKind].(string)
 	if kind != "shockwave_router" {
-		return nil, fmt.Errorf("expected kind 'shockwave_router', got %s", kind)
+		return parsedRouterSpec{}, fmt.Errorf("expected kind 'shockwave_router', got %s", kind)
 	}
 
-	// Parse spec
 	specAny, ok := routerObj[objects.FieldKeySpec]
 	if !ok {
-		return nil, fmt.Errorf("missing spec in shockwave_router")
+		return parsedRouterSpec{}, fmt.Errorf("missing spec in shockwave_router")
 	}
 
 	specMap, ok := specAny.(map[string]interface{})
 	if !ok {
-		return nil, fmt.Errorf("spec is not a map")
+		return parsedRouterSpec{}, fmt.Errorf("spec is not a map")
 	}
 
 	routesAny, ok := specMap["routes"]
 	if !ok {
-		return nil, fmt.Errorf("missing routes in spec")
+		return parsedRouterSpec{}, fmt.Errorf("missing routes in spec")
 	}
 
 	routesList, ok := routesAny.([]interface{})
 	if !ok {
-		return nil, fmt.Errorf("routes is not a list")
+		return parsedRouterSpec{}, fmt.Errorf("routes is not a list")
 	}
 
-	// Parse ReduceStrategy (optional)
-	timeout := time.Second * 5 // Default timeout
-	requireAll := false
+	spec := parsedRouterSpec{
+		routes:  routesList,
+		timeout: time.Second * 5,
+	}
 	if rsAny, ok := specMap[objects.FieldKeyReduceStrategy]; ok {
 		if rsMap, ok := rsAny.(map[string]interface{}); ok {
 			if ra, ok := rsMap["require_all"].(bool); ok {
-				requireAll = ra
+				spec.requireAll = ra
 			}
 			switch tm := rsMap[objects.FieldKeyTimeoutMs].(type) {
 			case float64:
-				timeout = time.Duration(tm) * time.Millisecond
+				spec.timeout = time.Duration(tm) * time.Millisecond
 			case int:
-				timeout = time.Duration(tm) * time.Millisecond
+				spec.timeout = time.Duration(tm) * time.Millisecond
 			}
 		}
 	}
+	return spec, nil
+}
 
-	resultsChan := make(chan DeliveryResult, len(routesList))
+func (g *GatewayDispatcher) submitRoutes(ctx context.Context, routesList []interface{}, payload interface{}, resultsChan chan DeliveryResult) int {
 	expectedResults := 0
-
-	// Submit tasks to Neuron
 	for _, routeAny := range routesList {
 		routeMap, ok := routeAny.(map[string]interface{})
 		if !ok {
@@ -241,7 +243,6 @@ func (g *GatewayDispatcher) Dispatch(ctx context.Context, routerObj map[string]i
 				}
 			}
 		} else {
-			// If no tiers specified, default to full routing
 			mask = ^TierMask(0)
 		}
 
@@ -252,8 +253,7 @@ func (g *GatewayDispatcher) Dispatch(ctx context.Context, routerObj map[string]i
 			ResultChan: resultsChan,
 		}
 
-		err := g.neuron.Send(ctx, task)
-		if err != nil {
+		if err := g.neuron.Send(ctx, task); err != nil {
 			if g.logger != nil {
 				logging.Fluent(g.logger).Error("Failed to submit routing task to neuron", err).Log()
 			}
@@ -261,10 +261,11 @@ func (g *GatewayDispatcher) Dispatch(ctx context.Context, routerObj map[string]i
 			expectedResults++
 		}
 	}
+	return expectedResults
+}
 
-	// Reduce phase: aggregate results
+func (g *GatewayDispatcher) reduceDeliveryResults(ctx context.Context, resultsChan <-chan DeliveryResult, expectedResults int, timeout time.Duration, requireAll bool) ([]interface{}, error) {
 	var aggregated []interface{}
-
 	if expectedResults == 0 {
 		return aggregated, nil
 	}
@@ -296,6 +297,20 @@ func (g *GatewayDispatcher) Dispatch(ctx context.Context, routerObj map[string]i
 	}
 
 	return aggregated, nil
+}
+
+// Dispatch parses a shockwave_router object and physically routes the
+// semantic payload to multiple simulated nodes asynchronously via the Neuron.
+// It aggregates the result (Reduce phase) and returns the collected data.
+func (g *GatewayDispatcher) Dispatch(ctx context.Context, routerObj map[string]interface{}, payload interface{}) ([]interface{}, error) {
+	spec, err := parseShockwaveRouterSpec(routerObj)
+	if err != nil {
+		return nil, err
+	}
+
+	resultsChan := make(chan DeliveryResult, len(spec.routes))
+	expectedResults := g.submitRoutes(ctx, spec.routes, payload, resultsChan)
+	return g.reduceDeliveryResults(ctx, resultsChan, expectedResults, spec.timeout, spec.requireAll)
 }
 
 // Reviewed and verified for Shockwave MVP

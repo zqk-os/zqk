@@ -28,7 +28,9 @@ func TestInProcessWarmCreateBenchmark(t *testing.T) {
 		objects.FieldKeyStatus:        objects.ObjectStatusProposed,
 		objects.FieldKeyID:            fmt.Sprintf("BLI-warmup-%d", time.Now().UnixNano()),
 	}
-	_ = store.Create(opCtx, secCtx, warmupObj)
+	if err := store.Create(opCtx, secCtx, warmupObj); err != nil {
+		t.Fatalf("warmup create failed: %v", err)
+	}
 
 	// Benchmark N=10 warm creates
 	var durMs []float64

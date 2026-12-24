@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -638,7 +639,8 @@ func TestBootstrapAndIntegrationHelpers(t *testing.T) {
 
 	t.Run("capture stdout", func(t *testing.T) {
 		output := CaptureStdout(t, func() {
-			fmt.Print("cycle226 stdout verification")
+			_, err := os.Stdout.WriteString("cycle226 stdout verification")
+			require.NoError(t, err)
 		})
 		assert.Equal(t, "cycle226 stdout verification", output)
 	})

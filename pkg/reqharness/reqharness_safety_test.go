@@ -2,6 +2,7 @@ package reqharness
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -26,12 +27,14 @@ func TestVerify_WhitespaceIDAndClaimFailClosed(t *testing.T) {
 	t.Parallel()
 
 	const pred = "safety_ws:AlwaysPass"
-	_ = RegisterPredicate(pred, func(ctx context.Context) error {
+	if err := RegisterPredicate(pred, func(ctx context.Context) error {
 		if ctx == nil {
 			t.Error("expected non-nil context in predicate")
 		}
 		return nil
-	})
+	}); err != nil && !strings.Contains(err.Error(), "already registered") {
+		t.Fatalf("RegisterPredicate(%q) unexpected error: %v", pred, err)
+	}
 
 	// Test nil ctx normalization + whitespace-only ID and Claim rejection.
 	var nilCtx context.Context

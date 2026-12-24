@@ -48,10 +48,46 @@ func TestBindOrPark_EmptyInputs(t *testing.T) {
 	}
 }
 
+func makeActiveReqs(count int) []Ownership {
+	reqs := make([]Ownership, count)
+	for i := range count {
+		reqs[i] = Ownership{
+			ID:     fmt.Sprintf("req-%d", i+1),
+			Kind:   "req",
+			Status: "active",
+		}
+	}
+	return reqs
+}
+
+func makeActiveBLIs(count int) []Ownership {
+	blis := make([]Ownership, count)
+	for i := range count {
+		blis[i] = Ownership{
+			ID:     fmt.Sprintf("bli-%d", i+1),
+			Kind:   "backlog_item",
+			Status: "active",
+		}
+	}
+	return blis
+}
+
+func assertBindOrParkCounts(t *testing.T, reqs, blis []Ownership, wantBound, wantParked int) ([]Ownership, []Ownership) {
+	t.Helper()
+	b := NewBinder()
+	bound, parked := b.BindOrPark(reqs, blis)
+	if len(bound) != wantBound {
+		t.Fatalf("expected %d bound, got %d", wantBound, len(bound))
+	}
+	if len(parked) != wantParked {
+		t.Fatalf("expected %d parked, got %d", wantParked, len(parked))
+	}
+	return bound, parked
+}
+
 func TestBindOrPark_NonActiveStatusesIgnored(t *testing.T) {
 	t.Parallel()
 
-	b := NewBinder()
 	nonActiveStatuses := []string{
 		"draft",
 		"in_progress",
@@ -72,42 +108,20 @@ func TestBindOrPark_NonActiveStatusesIgnored(t *testing.T) {
 		})
 	}
 
-	blis := []Ownership{
-		{ID: "bli-1", Kind: "backlog_item", Status: "active"},
-		{ID: "bli-2", Kind: "backlog_item", Status: "active"},
-	}
-
-	bound, parked := b.BindOrPark(reqs, blis)
-	if len(bound) != 0 {
-		t.Fatalf("expected 0 bound for non-active reqs, got %d", len(bound))
-	}
-	if len(parked) != 0 {
-		t.Fatalf("expected 0 parked for non-active reqs, got %d", len(parked))
-	}
+	assertBindOrParkCounts(t, reqs, makeActiveBLIs(2), 0, 0)
 }
 
 func TestBindOrPark_ExactMatch(t *testing.T) {
 	t.Parallel()
 
-	b := NewBinder()
-	reqs := []Ownership{
-		{ID: "req-1", Kind: "req", Status: "active"},
-		{ID: "req-2", Kind: "req", Status: "active"},
-		{ID: "req-3", Kind: "req", Status: "active"},
-	}
+	reqs := makeActiveReqs(3)
 	blis := []Ownership{
 		{ID: "bli-1", Kind: "backlog_item", Status: "active"},
 		{ID: "bli-2", Kind: "backlog_item", Status: "in_progress"},
 		{ID: "bli-3", Kind: "backlog_item", Status: "active"},
 	}
 
-	bound, parked := b.BindOrPark(reqs, blis)
-	if len(bound) != 3 {
-		t.Fatalf("expected 3 bound, got %d", len(bound))
-	}
-	if len(parked) != 0 {
-		t.Fatalf("expected 0 parked, got %d", len(parked))
-	}
+	bound, _ := assertBindOrParkCounts(t, reqs, blis, 3, 0)
 
 	for i, r := range bound {
 		if r.ID != reqs[i].ID {
@@ -122,26 +136,7 @@ func TestBindOrPark_ExactMatch(t *testing.T) {
 func TestBindOrPark_MoreRequirementsThanBLIs(t *testing.T) {
 	t.Parallel()
 
-	b := NewBinder()
-	reqs := []Ownership{
-		{ID: "req-1", Kind: "req", Status: "active"},
-		{ID: "req-2", Kind: "req", Status: "active"},
-		{ID: "req-3", Kind: "req", Status: "active"},
-		{ID: "req-4", Kind: "req", Status: "active"},
-		{ID: "req-5", Kind: "req", Status: "active"},
-	}
-	blis := []Ownership{
-		{ID: "bli-1", Kind: "backlog_item", Status: "active"},
-		{ID: "bli-2", Kind: "backlog_item", Status: "active"},
-	}
-
-	bound, parked := b.BindOrPark(reqs, blis)
-	if len(bound) != 2 {
-		t.Fatalf("expected 2 bound, got %d", len(bound))
-	}
-	if len(parked) != 3 {
-		t.Fatalf("expected 3 parked, got %d", len(parked))
-	}
+	bound, parked := assertBindOrParkCounts(t, makeActiveReqs(5), makeActiveBLIs(2), 2, 3)
 
 	// Verify bound items
 	if bound[0].ID != "req-1" || bound[1].ID != "req-2" {
@@ -166,44 +161,13 @@ func TestBindOrPark_MoreRequirementsThanBLIs(t *testing.T) {
 func TestBindOrPark_FewerRequirementsThanBLIs(t *testing.T) {
 	t.Parallel()
 
-	b := NewBinder()
-	reqs := []Ownership{
-		{ID: "req-1", Kind: "req", Status: "active"},
-		{ID: "req-2", Kind: "req", Status: "active"},
-	}
-	blis := []Ownership{
-		{ID: "bli-1", Kind: "backlog_item", Status: "active"},
-		{ID: "bli-2", Kind: "backlog_item", Status: "active"},
-		{ID: "bli-3", Kind: "backlog_item", Status: "active"},
-		{ID: "bli-4", Kind: "backlog_item", Status: "active"},
-	}
-
-	bound, parked := b.BindOrPark(reqs, blis)
-	if len(bound) != 2 {
-		t.Fatalf("expected 2 bound, got %d", len(bound))
-	}
-	if len(parked) != 0 {
-		t.Fatalf("expected 0 parked, got %d", len(parked))
-	}
+	assertBindOrParkCounts(t, makeActiveReqs(2), makeActiveBLIs(4), 2, 0)
 }
 
 func TestBindOrPark_ZeroBLIs(t *testing.T) {
 	t.Parallel()
 
-	b := NewBinder()
-	reqs := []Ownership{
-		{ID: "req-1", Kind: "req", Status: "active"},
-		{ID: "req-2", Kind: "req", Status: "active"},
-		{ID: "req-3", Kind: "req", Status: "active"},
-	}
-
-	bound, parked := b.BindOrPark(reqs, nil)
-	if len(bound) != 0 {
-		t.Fatalf("expected 0 bound, got %d", len(bound))
-	}
-	if len(parked) != 3 {
-		t.Fatalf("expected 3 parked, got %d", len(parked))
-	}
+	_, parked := assertBindOrParkCounts(t, makeActiveReqs(3), nil, 0, 3)
 	for i, p := range parked {
 		if p.Status != "parked" {
 			t.Errorf("parked[%d] status: expected parked, got %s", i, p.Status)

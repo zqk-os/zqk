@@ -34,14 +34,14 @@ func (m *MockHandler) Handle(ctx context.Context, payload interface{}, targetTie
 	return payload.(string) + suffix, nil
 }
 
-func TestNeuron_DispatchSplit(t *testing.T) {
+func runNeuronAndCollectTwo(t *testing.T, configure func(*Neuron)) []interface{} {
+	t.Helper()
 	logger := logging.GetLoggerFromProfile("system")
 	neuron := NewNeuron(PropagationRules{
 		MaxDepth:    3,
 		TargetTiers: TierSecurity | TierSyntax,
 	}, logger)
-
-	neuron.RegisterSplitter(&MockSplitter{})
+	configure(neuron)
 	neuron.RegisterHandler(&MockHandler{})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -49,14 +49,13 @@ func TestNeuron_DispatchSplit(t *testing.T) {
 
 	neuron.Start(ctx)
 
-	err := neuron.Send(ctx, "payload")
-	if err != nil {
+	if err := neuron.Send(ctx, "payload"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Read results
 	var results []interface{}
 	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
 
 	for len(results) < 2 {
 		select {
@@ -71,9 +70,15 @@ func TestNeuron_DispatchSplit(t *testing.T) {
 	if len(results) != 2 {
 		t.Errorf("expected 2 results, got %d", len(results))
 	}
+	return results
+}
+
+func TestNeuron_DispatchSplit(t *testing.T) {
+	results := runNeuronAndCollectTwo(t, func(n *Neuron) {
+		n.RegisterSplitter(&MockSplitter{})
+	})
 
 	// Because processing is async, the order might not be guaranteed
-	// But let's check contents
 	found1 := false
 	found2 := false
 	for _, r := range results {
@@ -92,41 +97,9 @@ func TestNeuron_DispatchSplit(t *testing.T) {
 }
 
 func TestNeuron_DispatchDuplicate(t *testing.T) {
-	logger := logging.GetLoggerFromProfile("system")
-	neuron := NewNeuron(PropagationRules{
-		MaxDepth:    3,
-		TargetTiers: TierSecurity | TierSyntax,
-	}, logger)
-
-	neuron.RegisterDuplicator(&MockDuplicator{})
-	neuron.RegisterHandler(&MockHandler{})
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	neuron.Start(ctx)
-
-	err := neuron.Send(ctx, "payload")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	var results []interface{}
-	timer := time.NewTimer(time.Second)
-
-	for len(results) < 2 {
-		select {
-		case res := <-neuron.Receive():
-			results = append(results, res)
-		case <-timer.C:
-			t.Fatalf("timeout waiting for results")
-		}
-	}
-	neuron.Stop()
-
-	if len(results) != 2 {
-		t.Errorf("expected 2 results, got %d", len(results))
-	}
+	results := runNeuronAndCollectTwo(t, func(n *Neuron) {
+		n.RegisterDuplicator(&MockDuplicator{})
+	})
 
 	if results[0].(string) != "payload_processed_security" || results[1].(string) != "payload_processed_security" {
 		t.Errorf("unexpected results: %v", results)

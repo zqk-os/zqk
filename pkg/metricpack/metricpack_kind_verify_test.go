@@ -272,9 +272,13 @@ func TestConcurrentAccess(t *testing.T) {
 					if err := ValidateKind(k); err != nil {
 						t.Errorf("unexpected ValidateKind error: %v", err)
 					}
-					_, _ = SpecPath("", k)
+					if specPath, err := SpecPath("", k); err != nil || specPath == "" {
+						t.Errorf("unexpected SpecPath(%s): path=%q err=%v", k, specPath, err)
+					}
 					if HasLifecycle(k) {
-						_, _ = LifecyclePath("", k)
+						if lcPath, err := LifecyclePath("", k); err != nil || lcPath == "" {
+							t.Errorf("unexpected LifecyclePath(%s): path=%q err=%v", k, lcPath, err)
+						}
 					}
 				}
 			})

@@ -249,19 +249,22 @@ func TestResolveStatic_HighConcurrencySafety(t *testing.T) {
 
 	const workers = 32
 	const iterations = 500
+	runParallelAliasWorkers("aliases_concurrency_test", workers, func() {
+		runConcurrentWorker(t, tab, iterations)
+	})
+}
 
+func runParallelAliasWorkers(label string, workers int, work func()) {
 	var wg sync.WaitGroup
 	wg.Add(workers)
-
 	for i := 0; i < workers; i++ {
 		workerID := i
-		goroutinelabels.NewGoroutine("aliases_concurrency_test", fmt.Sprintf("worker-%d", workerID)).
+		goroutinelabels.NewGoroutine(label, fmt.Sprintf("worker-%d", workerID)).
 			StartSimple(func() {
 				defer wg.Done()
-				runConcurrentWorker(t, tab, iterations)
+				work()
 			})
 	}
-
 	wg.Wait()
 }
 
@@ -302,20 +305,9 @@ func TestTable_HighConcurrencySafety(t *testing.T) {
 
 	const workers = 32
 	const iterations = 500
-
-	var wg sync.WaitGroup
-	wg.Add(workers)
-
-	for i := 0; i < workers; i++ {
-		workerID := i
-		goroutinelabels.NewGoroutine("table_concurrency_test", fmt.Sprintf("worker-%d", workerID)).
-			StartSimple(func() {
-				defer wg.Done()
-				runTableConcurrentWorker(t, tbl, iterations)
-			})
-	}
-
-	wg.Wait()
+	runParallelAliasWorkers("table_concurrency_test", workers, func() {
+		runTableConcurrentWorker(t, tbl, iterations)
+	})
 }
 
 func runTableConcurrentWorker(t *testing.T, tbl *Table, iterations int) {

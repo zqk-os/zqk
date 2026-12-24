@@ -32,6 +32,12 @@ const (
 	emptyValue                  = ""
 )
 
+// queryStorageCtx aliases pkgctx.StorageContext for query-options passing across
+// Processor internals and tests without coupling to a concrete storage provider.
+type queryStorageCtx = pkgctx.StorageContext
+
+var defaultQueryStorageContext = pkgctx.NewStorageContext
+
 // Processor processes reference files and executes operations
 type Processor struct {
 	storageProvider storage.ObjectStorageProvider
@@ -63,30 +69,82 @@ func (p *Processor) ProcessReferenceFile(ctx context.Context, refFile *Reference
 	logger := logging.GetLoggerFromProfile(p.profile)
 
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	queryCtx := defaultQueryStorageContext()
 
 	switch refFile.Format {
 	case formatOperations:
-		return p.processOperations(ctx, refFile.Operations, secCtx, storageCtx, dryRun, logger)
+		return p.processOperations(ctx, refFile.Operations, secCtx, queryCtx, dryRun, logger)
 	case formatData:
-		return p.processData(ctx, refFile.Data, secCtx, storageCtx, dryRun, logger)
+		return p.processData(ctx, refFile.Data, secCtx, dryRun)
 	case formatTemplate:
 		if refFile.Template == nil {
 			return nil, errfmt.Errorf("template reference file has nil template")
 		}
-		// Expand template first
 		expanded, err := refFile.Template.ExpandTemplate()
 		if err != nil {
 			return nil, errfmt.Errorf(errProcessExpandTemplateFmt, err)
 		}
-		return p.processData(ctx, expanded, secCtx, storageCtx, dryRun, logger)
+		return p.processData(ctx, expanded, secCtx, dryRun)
 	default:
 		return nil, errfmt.Errorf(errUnsupportedFmt, refFile.Format)
 	}
 }
 
+func (p *Processor) executeOperation(ctx context.Context, op Operation, secCtx *pkgctx.SecurityContext, queryCtx *queryStorageCtx) (string, error) {
+	switch op.Type {
+	case opTypeCreate:
+		if err := p.storageProvider.Create(ctx, secCtx, op.Object); err != nil {
+			return emptyValue, err
+		}
+		if id, ok := op.Object[objectIDKey].(string); ok {
+			return id, nil
+		}
+		return emptyValue, nil
+	case opTypeUpdate:
+		if op.ID == emptyValue {
+			return emptyValue, errors.New(errUpdateNeedsID)
+		}
+		existing, err := p.storageProvider.Read(ctx, secCtx, op.ID)
+		if err != nil {
+			return emptyValue, err
+		}
+		merged := mergeMaps(existing, op.Updates)
+		if err := p.storageProvider.Update(ctx, secCtx, op.ID, merged); err != nil {
+			return emptyValue, err
+		}
+		return op.ID, nil
+	case opTypeDelete:
+		if op.ID == emptyValue {
+			return emptyValue, errors.New(errDeleteNeedsID)
+		}
+		if err := p.storageProvider.Delete(ctx, secCtx, op.ID, false); err != nil {
+			return emptyValue, err
+		}
+		return op.ID, nil
+	case opTypeGet:
+		if op.ID == emptyValue {
+			return emptyValue, errors.New(errGetNeedsID)
+		}
+		if _, err := p.storageProvider.Read(ctx, secCtx, op.ID); err != nil {
+			return emptyValue, err
+		}
+		return op.ID, nil
+	case opTypeList:
+		filter := storage.ListFilter{
+			Kind:    op.Kind,
+			Filters: op.Filter,
+		}
+		if _, err := p.storageProvider.List(ctx, secCtx, queryCtx, filter); err != nil {
+			return emptyValue, err
+		}
+		return emptyValue, nil
+	default:
+		return emptyValue, errfmt.Errorf(errUnknownOpFmt, op.Type)
+	}
+}
+
 // processOperations processes a list of operations
-func (p *Processor) processOperations(ctx context.Context, operations []Operation, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, dryRun bool, logger logging.Logger) (*ProcessingResult, error) {
+func (p *Processor) processOperations(ctx context.Context, operations []Operation, secCtx *pkgctx.SecurityContext, queryCtx *queryStorageCtx, dryRun bool, logger logging.Logger) (*ProcessingResult, error) {
 	result := &ProcessingResult{
 		Operations: make([]OperationResult, 0),
 	}
@@ -109,67 +167,7 @@ func (p *Processor) processOperations(ctx context.Context, operations []Operatio
 			continue
 		}
 
-		var err error
-		switch op.Type {
-		case opTypeCreate:
-			err = p.storageProvider.Create(ctx, secCtx, op.Object)
-			if err == nil {
-				opResult.Status = statusSuccess
-				if id, ok := op.Object[objectIDKey].(string); ok {
-					opResult.ObjectID = id
-				}
-			}
-		case opTypeUpdate:
-			if op.ID == emptyValue {
-				err = errors.New(errUpdateNeedsID)
-			} else {
-				// Read existing object
-				existing, readErr := p.storageProvider.Read(ctx, secCtx, op.ID)
-				if readErr != nil {
-					err = readErr
-				} else {
-					// Merge updates
-					merged := mergeMaps(existing, op.Updates)
-					err = p.storageProvider.Update(ctx, secCtx, op.ID, merged)
-					if err == nil {
-						opResult.Status = statusSuccess
-						opResult.ObjectID = op.ID
-					}
-				}
-			}
-		case opTypeDelete:
-			if op.ID == emptyValue {
-				err = errors.New(errDeleteNeedsID)
-			} else {
-				err = p.storageProvider.Delete(ctx, secCtx, op.ID, false)
-				if err == nil {
-					opResult.Status = statusSuccess
-					opResult.ObjectID = op.ID
-				}
-			}
-		case opTypeGet:
-			if op.ID == emptyValue {
-				err = errors.New(errGetNeedsID)
-			} else {
-				_, err = p.storageProvider.Read(ctx, secCtx, op.ID)
-				if err == nil {
-					opResult.Status = statusSuccess
-					opResult.ObjectID = op.ID
-				}
-			}
-		case opTypeList:
-			filter := storage.ListFilter{
-				Kind:    op.Kind,
-				Filters: op.Filter,
-			}
-			_, err = p.storageProvider.List(ctx, secCtx, storageCtx, filter)
-			if err == nil {
-				opResult.Status = statusSuccess
-			}
-		default:
-			err = errfmt.Errorf(errUnknownOpFmt, op.Type)
-		}
-
+		objectID, err := p.executeOperation(ctx, op, secCtx, queryCtx)
 		if err != nil {
 			opResult.Status = statusError
 			opResult.Error = err.Error()
@@ -190,6 +188,8 @@ func (p *Processor) processOperations(ctx context.Context, operations []Operatio
 				return result, errfmt.Errorf(errOpFailedFmt, i, err)
 			}
 		} else {
+			opResult.Status = statusSuccess
+			opResult.ObjectID = objectID
 			result.SuccessCount++
 		}
 
@@ -200,7 +200,7 @@ func (p *Processor) processOperations(ctx context.Context, operations []Operatio
 }
 
 // processData processes a list of data items (assumes all are creates)
-func (p *Processor) processData(ctx context.Context, data []map[string]any, secCtx *pkgctx.SecurityContext, _ *pkgctx.StorageContext, dryRun bool, _ logging.Logger) (*ProcessingResult, error) {
+func (p *Processor) processData(ctx context.Context, data []map[string]any, secCtx *pkgctx.SecurityContext, dryRun bool) (*ProcessingResult, error) {
 	if dryRun {
 		result := &ProcessingResult{
 			Operations: make([]OperationResult, 0),
