@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zqk-os/zqk/pkg/execwrap"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -20,19 +19,8 @@ func TestMultiPlatformPackaging_FunctionalAcceptance(t *testing.T) {
 	}
 
 	root := communityCheckoutRoot(t)
-	pkgScript := filepath.Join(root, "scripts", "package-community.sh")
-	if !fileutil.Exists(pkgScript) {
-		t.Fatalf("package-community.sh not found at %s", pkgScript)
-	}
-
 	distDir := t.TempDir()
-	cmd := execwrap.Command("bash", pkgScript, "v0.1.0-test", "--dry")
-	cmd.Dir = root
-	cmd.Env = append(cmd.Environ(), "ZQK_DIST_DIR="+distDir)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("package-community.sh --dry failed: %v\nOutput:\n%s", err, string(out))
-	}
+	runPackageCommunityDry(t, root, "v0.1.0-test", distDir)
 
 	// 1. Verify 4 platform archives exist
 	for _, p := range SupportedPlatforms {
@@ -85,9 +73,15 @@ func TestMultiPlatformPackaging_BoundaryAndErrorHandling(t *testing.T) {
 	if _, err := tw.Write(body); err != nil {
 		t.Fatalf("write body: %v", err)
 	}
-	_ = tw.Close()
-	_ = gw.Close()
-	_ = f.Close()
+	if err := tw.Close(); err != nil {
+		t.Fatalf("close tar writer: %v", err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatalf("close gzip writer: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close archive file: %v", err)
+	}
 
 	hash, err := ComputeFileSHA256(testTar)
 	if err != nil || len(hash) != 64 {

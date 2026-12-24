@@ -75,19 +75,8 @@ func TestQuickstartSmoke_FunctionalAcceptance(t *testing.T) {
 	testutil.IsolateHome(t)
 
 	root := communityCheckoutRoot(t)
-	pkgScript := filepath.Join(root, "scripts", "package-community.sh")
-	if !fileutil.Exists(pkgScript) {
-		t.Fatalf("package-community.sh not found at %s", pkgScript)
-	}
-
 	distDir := t.TempDir()
-	cmd := execwrap.Command("bash", pkgScript, "v2.9.5", "--dry")
-	cmd.Dir = root
-	cmd.Env = append(cmd.Environ(), "ZQK_DIST_DIR="+distDir)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("package-community.sh --dry failed: %v\nOutput:\n%s", err, string(out))
-	}
+	runPackageCommunityDry(t, root, "v2.9.5", distDir)
 
 	// Unpack host architecture release tarball
 	archiveName := FormatArchiveName("2.9.5", runtime.GOOS, runtime.GOARCH)

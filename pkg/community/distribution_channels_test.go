@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -18,19 +17,8 @@ func TestDistributionChannels_FunctionalAcceptance(t *testing.T) {
 	}
 
 	root := communityCheckoutRoot(t)
-	pkgScript := filepath.Join(root, "scripts", "package-community.sh")
-	if !fileutil.Exists(pkgScript) {
-		t.Fatalf("package-community.sh not found at %s", pkgScript)
-	}
-
 	distDir := t.TempDir()
-	cmd := execwrap.Command("bash", pkgScript, "v0.1.0-test", "--dry")
-	cmd.Dir = root
-	cmd.Env = append(cmd.Environ(), "ZQK_DIST_DIR="+distDir)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("package-community.sh --dry failed: %v\nOutput:\n%s", err, string(out))
-	}
+	runPackageCommunityDry(t, root, "v0.1.0-test", distDir)
 
 	// 1. Verify all 4 platform tarballs exist
 	for _, p := range SupportedPlatforms {
