@@ -65,167 +65,34 @@ type TestRunSummary struct {
 	DataRaceIncidents []DataRaceIncident
 }
 
+type testOutputParser struct {
+	summary        *TestRunSummary
+	currentTest    *TestResult
+	inFailureBlock bool
+	failureLines   []string
+	activeTestName string
+	inRaceBlock    bool
+	raceLines      []string
+}
+
 // ParseGoTestOutput parses go test output and extracts test results.
-//
-//nolint:gocyclo // Test output parsing requires multiple pattern matching branches
 func ParseGoTestOutput(output string) (*TestRunSummary, error) {
-	summary := &TestRunSummary{
-		FailedTestList:  []TestResult{},
-		PassedTestList:  []TestResult{},
-		SkippedTestList: []TestResult{},
+	p := &testOutputParser{
+		summary: &TestRunSummary{
+			FailedTestList:  []TestResult{},
+			PassedTestList:  []TestResult{},
+			SkippedTestList: []TestResult{},
+		},
 	}
 
 	scanner := bufio.NewScanner(strings.NewReader(output))
 	scanner.Buffer(make([]byte, 0, scannerInitBufSize), scannerMaxBufSize)
 
-	var currentTest *TestResult
-	var inFailureBlock bool
-	var failureLines []string
-	var activeTestName string
-	var inRaceBlock bool
-	var raceLines []string
-
 	for scanner.Scan() {
-		line := scanner.Text()
-
-		if match := packagePassPattern.FindStringSubmatch(line); match != nil {
-			duration, err := time.ParseDuration(match[2] + goDurationSuffix)
-			if err == nil {
-				summary.Duration += duration
-			}
-		}
-
-		if match := runPattern.FindStringSubmatch(line); match != nil {
-			activeTestName = match[1]
-		}
-
-		if match := foundRacePattern.FindStringSubmatch(line); match != nil {
-			summary.HasDataRace = true
-		}
-
-		if strings.Contains(line, "WARNING: DATA RACE") {
-			inRaceBlock = true
-			summary.HasDataRace = true
-			raceLines = []string{line}
-		} else if inRaceBlock {
-			raceLines = append(raceLines, line)
-			if strings.TrimSpace(line) == "==================" && len(raceLines) > 2 {
-				incident := DataRaceIncident{
-					TestName:    activeTestName,
-					Description: "WARNING: DATA RACE",
-					Details:     strings.Join(raceLines, "\n"),
-				}
-				summary.DataRaceIncidents = append(summary.DataRaceIncidents, incident)
-				summary.DataRaceCount++
-				if currentTest != nil {
-					currentTest.HasDataRace = true
-				} else {
-					for i := range summary.FailedTestList {
-						if summary.FailedTestList[i].TestName == activeTestName {
-							summary.FailedTestList[i].HasDataRace = true
-						}
-					}
-				}
-				inRaceBlock = false
-				raceLines = nil
-			}
-		}
-
-		if match := failPattern.FindStringSubmatch(line); match != nil {
-			testName := match[1]
-			pkg := ""
-			test := testName
-			if parts := strings.Split(testName, "."); len(parts) >= 2 {
-				pkg = strings.Join(parts[:len(parts)-1], ".")
-				test = parts[len(parts)-1]
-			}
-			hasRace := false
-			for _, inc := range summary.DataRaceIncidents {
-				if inc.TestName == test || inc.TestName == testName {
-					hasRace = true
-					break
-				}
-			}
-			currentTest = &TestResult{
-				PackagePath: pkg,
-				TestName:    test,
-				Status:      statusFail,
-				HasDataRace: hasRace,
-			}
-			inFailureBlock = true
-			failureLines = []string{}
-
-			summary.FailedTestList = append(summary.FailedTestList, *currentTest)
-			summary.TotalTests++
-			summary.FailedCount++
-		} else if match := passPattern.FindStringSubmatch(line); match != nil {
-			testName := match[1]
-			duration, err := time.ParseDuration(match[2] + goDurationSuffix)
-			if err != nil {
-				duration = 0
-			}
-			pkg := ""
-			test := testName
-			if parts := strings.Split(testName, "."); len(parts) >= 2 {
-				pkg = strings.Join(parts[:len(parts)-1], ".")
-				test = parts[len(parts)-1]
-			}
-			summary.PassedTestList = append(summary.PassedTestList, TestResult{
-				PackagePath: pkg,
-				TestName:    test,
-				Status:      statusPass,
-				Duration:    duration,
-			})
-			summary.TotalTests++
-			summary.PassedCount++
-			inFailureBlock = false
-		} else if match := skipPattern.FindStringSubmatch(line); match != nil {
-			testName := match[1]
-			pkg := ""
-			test := testName
-			if parts := strings.Split(testName, "."); len(parts) >= 2 {
-				pkg = strings.Join(parts[:len(parts)-1], ".")
-				test = parts[len(parts)-1]
-			}
-			summary.SkippedTestList = append(summary.SkippedTestList, TestResult{
-				PackagePath: pkg,
-				TestName:    test,
-				Status:      statusSkip,
-			})
-			summary.TotalTests++
-			summary.SkippedCount++
-			inFailureBlock = false
-		} else if inFailureBlock && currentTest != nil {
-			failureLines = append(failureLines, line)
-			if strings.HasPrefix(strings.TrimSpace(line), goBoundaryTestPrefix) ||
-				strings.HasPrefix(strings.TrimSpace(line), goBoundaryPackageOK) ||
-				strings.HasPrefix(strings.TrimSpace(line), statusFail) {
-				if len(summary.FailedTestList) > 0 {
-					lastIdx := len(summary.FailedTestList) - 1
-					summary.FailedTestList[lastIdx].Error = strings.Join(failureLines, goFailureJoinSeparator)
-				}
-				inFailureBlock = false
-			}
-		}
+		p.processLine(scanner.Text())
 	}
 
-	if inRaceBlock && len(raceLines) > 0 {
-		incident := DataRaceIncident{
-			TestName:    activeTestName,
-			Description: "WARNING: DATA RACE",
-			Details:     strings.Join(raceLines, "\n"),
-		}
-		summary.DataRaceIncidents = append(summary.DataRaceIncidents, incident)
-		summary.DataRaceCount++
-		if currentTest != nil {
-			currentTest.HasDataRace = true
-		}
-	}
-
-	if inFailureBlock && len(failureLines) > 0 && len(summary.FailedTestList) > 0 {
-		lastIdx := len(summary.FailedTestList) - 1
-		summary.FailedTestList[lastIdx].Error = strings.Join(failureLines, goFailureJoinSeparator)
-	}
+	p.finalize()
 
 	if err := scanner.Err(); err != nil {
 		return nil, errfmt.Errorf(errParseOutputFmt, err)
@@ -234,11 +101,175 @@ func ParseGoTestOutput(output string) (*TestRunSummary, error) {
 	// Non-verbose `go test` often omits --- PASS lines and only prints `ok  <import>  0.05s` or `(cached)`.
 	// Those lines were used for duration above but did not increment per-test counts — synthesize package-level
 	// counts so scheduler test_summary / chat snippets are not all zeros on green runs.
-	if summary.TotalTests == 0 {
-		applyPackageResultLineFallback(summary, output)
+	if p.summary.TotalTests == 0 {
+		applyPackageResultLineFallback(p.summary, output)
 	}
 
-	return summary, nil
+	return p.summary, nil
+}
+
+func (p *testOutputParser) processLine(line string) {
+	if match := packagePassPattern.FindStringSubmatch(line); match != nil {
+		if duration, err := time.ParseDuration(match[2] + goDurationSuffix); err == nil {
+			p.summary.Duration += duration
+		}
+	}
+
+	if match := runPattern.FindStringSubmatch(line); match != nil {
+		p.activeTestName = match[1]
+	}
+
+	if foundRacePattern.FindStringSubmatch(line) != nil {
+		p.summary.HasDataRace = true
+	}
+
+	p.processRaceLine(line)
+	p.processTestOutcomeLine(line)
+}
+
+func (p *testOutputParser) processRaceLine(line string) {
+	if strings.Contains(line, "WARNING: DATA RACE") {
+		p.inRaceBlock = true
+		p.summary.HasDataRace = true
+		p.raceLines = []string{line}
+		return
+	}
+	if !p.inRaceBlock {
+		return
+	}
+	p.raceLines = append(p.raceLines, line)
+	if strings.TrimSpace(line) == "==================" && len(p.raceLines) > 2 {
+		p.recordRaceIncident(true)
+		p.inRaceBlock = false
+		p.raceLines = nil
+	}
+}
+
+func (p *testOutputParser) recordRaceIncident(backfillFailed bool) {
+	incident := DataRaceIncident{
+		TestName:    p.activeTestName,
+		Description: "WARNING: DATA RACE",
+		Details:     strings.Join(p.raceLines, "\n"),
+	}
+	p.summary.DataRaceIncidents = append(p.summary.DataRaceIncidents, incident)
+	p.summary.DataRaceCount++
+	if p.currentTest != nil {
+		p.currentTest.HasDataRace = true
+		return
+	}
+	if !backfillFailed {
+		return
+	}
+	for i := range p.summary.FailedTestList {
+		if p.summary.FailedTestList[i].TestName == p.activeTestName {
+			p.summary.FailedTestList[i].HasDataRace = true
+		}
+	}
+}
+
+func (p *testOutputParser) processTestOutcomeLine(line string) {
+	if match := failPattern.FindStringSubmatch(line); match != nil {
+		p.recordFailure(match[1])
+		return
+	}
+	if match := passPattern.FindStringSubmatch(line); match != nil {
+		p.recordPass(match[1], match[2])
+		return
+	}
+	if match := skipPattern.FindStringSubmatch(line); match != nil {
+		p.recordSkip(match[1])
+		return
+	}
+	if p.inFailureBlock && p.currentTest != nil {
+		p.appendFailureLine(line)
+	}
+}
+
+func (p *testOutputParser) recordFailure(testName string) {
+	pkg, test := splitPackageAndTest(testName)
+	hasRace := false
+	for _, inc := range p.summary.DataRaceIncidents {
+		if inc.TestName == test || inc.TestName == testName {
+			hasRace = true
+			break
+		}
+	}
+	p.currentTest = &TestResult{
+		PackagePath: pkg,
+		TestName:    test,
+		Status:      statusFail,
+		HasDataRace: hasRace,
+	}
+	p.inFailureBlock = true
+	p.failureLines = []string{}
+
+	p.summary.FailedTestList = append(p.summary.FailedTestList, *p.currentTest)
+	p.summary.TotalTests++
+	p.summary.FailedCount++
+}
+
+func (p *testOutputParser) recordPass(testName, rawSeconds string) {
+	duration, err := time.ParseDuration(rawSeconds + goDurationSuffix)
+	if err != nil {
+		duration = 0
+	}
+	pkg, test := splitPackageAndTest(testName)
+	p.summary.PassedTestList = append(p.summary.PassedTestList, TestResult{
+		PackagePath: pkg,
+		TestName:    test,
+		Status:      statusPass,
+		Duration:    duration,
+	})
+	p.summary.TotalTests++
+	p.summary.PassedCount++
+	p.inFailureBlock = false
+}
+
+func (p *testOutputParser) recordSkip(testName string) {
+	pkg, test := splitPackageAndTest(testName)
+	p.summary.SkippedTestList = append(p.summary.SkippedTestList, TestResult{
+		PackagePath: pkg,
+		TestName:    test,
+		Status:      statusSkip,
+	})
+	p.summary.TotalTests++
+	p.summary.SkippedCount++
+	p.inFailureBlock = false
+}
+
+func (p *testOutputParser) appendFailureLine(line string) {
+	p.failureLines = append(p.failureLines, line)
+	trimmed := strings.TrimSpace(line)
+	if strings.HasPrefix(trimmed, goBoundaryTestPrefix) ||
+		strings.HasPrefix(trimmed, goBoundaryPackageOK) ||
+		strings.HasPrefix(trimmed, statusFail) {
+		p.flushFailureLines()
+		p.inFailureBlock = false
+	}
+}
+
+func (p *testOutputParser) flushFailureLines() {
+	if len(p.summary.FailedTestList) > 0 {
+		lastIdx := len(p.summary.FailedTestList) - 1
+		p.summary.FailedTestList[lastIdx].Error = strings.Join(p.failureLines, goFailureJoinSeparator)
+	}
+}
+
+func (p *testOutputParser) finalize() {
+	if p.inRaceBlock && len(p.raceLines) > 0 {
+		p.recordRaceIncident(false)
+	}
+	if p.inFailureBlock && len(p.failureLines) > 0 {
+		p.flushFailureLines()
+	}
+}
+
+func splitPackageAndTest(testName string) (pkg, test string) {
+	parts := strings.Split(testName, ".")
+	if len(parts) < 2 {
+		return "", testName
+	}
+	return strings.Join(parts[:len(parts)-1], "."), parts[len(parts)-1]
 }
 
 // rePackageResultOK matches `ok  	import/path	0.05s` or `...	(cached)` (non-verbose package pass).

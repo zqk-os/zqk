@@ -7,12 +7,15 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
+func staleTestTimestamps() (time.Time, string, string) {
+	now := time.Now()
+	return now, now.Add(-24 * time.Hour).Format(time.RFC3339), now.Add(-10 * time.Minute).Format(time.RFC3339)
+}
+
 func TestStaleInProgressAmbient(t *testing.T) {
 	t.Parallel()
 
-	now := time.Now()
-	oldTime := now.Add(-24 * time.Hour).Format(time.RFC3339)
-	recentTime := now.Add(-10 * time.Minute).Format(time.RFC3339)
+	now, oldTime, recentTime := staleTestTimestamps()
 
 	blis := []map[string]any{
 		{
@@ -79,9 +82,7 @@ func TestStaleInProgressAmbient(t *testing.T) {
 func TestDetectStaleAgentTasks(t *testing.T) {
 	t.Parallel()
 
-	now := time.Now()
-	oldTime := now.Add(-24 * time.Hour).Format(time.RFC3339)
-	recentTime := now.Add(-10 * time.Minute).Format(time.RFC3339)
+	now, oldTime, recentTime := staleTestTimestamps()
 
 	tasks := []map[string]any{
 		{

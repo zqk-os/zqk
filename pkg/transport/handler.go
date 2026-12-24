@@ -62,36 +62,13 @@ func NewHTTPHandler[Req any, Res any](opts Options, handle Handler[Req, Res]) ht
 					logging.PathField(r.URL.Path),
 				)
 			}
-			if opts.OnError != nil {
-				opts.OnError(w, r, err)
-			} else {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-			}
+			respondHTTPError(w, r, opts, err, http.StatusInternalServerError, err.Error())
 			return
 		}
 
-		var payload Req
-		if r.Body != nil && r.ContentLength != 0 {
-			limitedBody := http.MaxBytesReader(w, r.Body, maxBodyBytes)
-			if err := json.NewDecoder(limitedBody).Decode(&payload); err != nil && err != io.EOF {
-				if opts.Logger != nil {
-					opts.Logger.Warn("Failed to parse request body",
-						logging.HandlerField(opts.HandlerName),
-						logging.ErrorTextField(err.Error()),
-					)
-				}
-				if opts.OnError != nil {
-					opts.OnError(w, r, err)
-				} else {
-					var maxBytesErr *http.MaxBytesError
-					if errors.As(err, &maxBytesErr) {
-						http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)
-					} else {
-						http.Error(w, "Invalid payload", http.StatusBadRequest)
-					}
-				}
-				return
-			}
+		payload, ok := decodeRequestPayload[Req](w, r, opts, maxBodyBytes)
+		if !ok {
+			return
 		}
 
 		req := Request[Req]{
@@ -108,41 +85,83 @@ func NewHTTPHandler[Req any, Res any](opts Options, handle Handler[Req, Res]) ht
 			statusCode = http.StatusOK
 		}
 
-		// Telemetry
-		if opts.Logger != nil {
-			fields := []logging.Field{
-				logging.HandlerField(opts.HandlerName),
-				logging.MethodField(r.Method),
-				logging.PathField(r.URL.Path),
-				logging.ElapsedStringField(time.Since(start).String()),
-			}
-
-			if err != nil {
-				opts.Logger.Error("Request failed", err, fields...)
-			} else {
-				fields = append(fields, logging.StatusIntField(statusCode))
-				opts.Logger.Debug("Request completed", fields...)
-			}
-		}
+		logHandlerTelemetry(opts, r, start, statusCode, err)
 
 		if err != nil {
-			if opts.OnError != nil {
-				opts.OnError(w, r, err)
-			} else {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-			}
+			respondHTTPError(w, r, opts, err, http.StatusInternalServerError, err.Error())
 			return
 		}
 
-		w.Header().Set("Content-Type", "application/json")
-		for k, v := range res.Headers {
-			w.Header().Set(k, v)
+		writeJSONResponse(w, opts, statusCode, res)
+	}
+}
+
+func decodeRequestPayload[Req any](w http.ResponseWriter, r *http.Request, opts Options, maxBodyBytes int64) (Req, bool) {
+	var payload Req
+	if r.Body == nil || r.ContentLength == 0 {
+		return payload, true
+	}
+	limitedBody := http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	if err := json.NewDecoder(limitedBody).Decode(&payload); err != nil && err != io.EOF {
+		if opts.Logger != nil {
+			opts.Logger.Warn("Failed to parse request body",
+				logging.HandlerField(opts.HandlerName),
+				logging.ErrorTextField(err.Error()),
+			)
 		}
+		var maxBytesErr *http.MaxBytesError
+		status := http.StatusBadRequest
+		msg := "Invalid payload"
+		if errors.As(err, &maxBytesErr) {
+			status = http.StatusRequestEntityTooLarge
+			msg = "Request body too large"
+		}
+		respondHTTPError(w, r, opts, err, status, msg)
+		return payload, false
+	}
+	return payload, true
+}
 
-		w.WriteHeader(statusCode)
+func logHandlerTelemetry(opts Options, r *http.Request, start time.Time, statusCode int, err error) {
+	if opts.Logger == nil {
+		return
+	}
+	fields := []logging.Field{
+		logging.HandlerField(opts.HandlerName),
+		logging.MethodField(r.Method),
+		logging.PathField(r.URL.Path),
+		logging.ElapsedStringField(time.Since(start).String()),
+	}
+	if err != nil {
+		opts.Logger.Error("Request failed", err, fields...)
+		return
+	}
+	fields = append(fields, logging.StatusIntField(statusCode))
+	opts.Logger.Debug("Request completed", fields...)
+}
 
-		// If the response body is not nil-like, encode it.
-		// For Res=any, we just encode. If it's a map or struct, it serializes properly.
-		_ = json.NewEncoder(w).Encode(res.Body)
+func respondHTTPError(w http.ResponseWriter, r *http.Request, opts Options, err error, status int, msg string) {
+	if opts.OnError != nil {
+		opts.OnError(w, r, err)
+		return
+	}
+	http.Error(w, msg, status)
+}
+
+func writeJSONResponse[Res any](w http.ResponseWriter, opts Options, statusCode int, res Response[Res]) {
+	w.Header().Set("Content-Type", "application/json")
+	for k, v := range res.Headers {
+		w.Header().Set(k, v)
+	}
+
+	w.WriteHeader(statusCode)
+
+	// If the response body is not nil-like, encode it.
+	// For Res=any, we just encode. If it's a map or struct, it serializes properly.
+	if encodeErr := json.NewEncoder(w).Encode(res.Body); encodeErr != nil && opts.Logger != nil {
+		opts.Logger.Warn("Failed to encode response body",
+			logging.HandlerField(opts.HandlerName),
+			logging.ErrorTextField(encodeErr.Error()),
+		)
 	}
 }
