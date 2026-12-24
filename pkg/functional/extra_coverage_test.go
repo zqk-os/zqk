@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestExtraResultMapsAndApply(t *testing.T) {
+func TestExtraResultCombinators(t *testing.T) {
 	ok := Ok(7)
 	if !ok.IsOk() || ok.IsErr() || ok.Unwrap() != 7 || ok.UnwrapOr(0) != 7 {
 		t.Fatal("ok result")
@@ -60,6 +60,15 @@ func TestExtraResultMapsAndApply(t *testing.T) {
 		t.Fatal("orelseget fail")
 	}
 
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected unwrap panic")
+		}
+	}()
+	fail.Unwrap()
+}
+
+func TestExtraApplyDoAndGet(t *testing.T) {
 	ctx := context.Background()
 	applied := Apply(ctx, 2, func(n int) (int, error) { return n + 1, nil }, WithoutMetrics(), WithOperationType("add"))
 	if applied.Unwrap() != 3 {
@@ -110,7 +119,9 @@ func TestExtraResultMapsAndApply(t *testing.T) {
 	}
 
 	WithCoordinator(nil)(defaultApplyConfig())
+}
 
+func TestExtraMapHelpersAndWhen(t *testing.T) {
 	if MapGetPtr(map[string]*int(nil), "a") != nil || MapHasPtr(map[string]*int(nil), "a") {
 		t.Fatal("nil ptr map")
 	}
@@ -132,10 +143,4 @@ func TestExtraResultMapsAndApply(t *testing.T) {
 		t.Fatal("values")
 	}
 	When(func() bool { return true })
-	defer func() {
-		if recover() == nil {
-			t.Fatal("expected unwrap panic")
-		}
-	}()
-	fail.Unwrap()
 }
