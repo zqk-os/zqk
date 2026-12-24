@@ -33,27 +33,24 @@ func Demote(ctx context.Context, opt Options) error {
 				abs = filepath.Join(base, target)
 			}
 			if dirExists(abs) {
-				_, _ = git(ctx, root, "worktree", "remove", "--force", abs)
-				_ = fileutil.RemoveAll(abs)
+				removeWorktreeBestEffort(ctx, git, root, abs)
 			}
 		}
-		_ = fileutil.Remove(workdir)
+		removeFileBestEffort(workdir)
 	case err == nil && st.IsDir():
-		_, _ = git(ctx, root, "worktree", "remove", "--force", workdir)
-		_ = fileutil.RemoveAll(workdir)
+		removeWorktreeBestEffort(ctx, git, root, workdir)
 	}
 
 	trees := treesDir(base)
 	if entries, rerr := fileutil.ReadDir(trees); rerr == nil {
 		for _, e := range entries {
 			p := filepath.Join(trees, e.Name())
-			_, _ = git(ctx, root, "worktree", "remove", "--force", p)
-			_ = fileutil.RemoveAll(p)
+			removeWorktreeBestEffort(ctx, git, root, p)
 		}
 	}
 
 	for _, name := range []string{paths.LocalCISourceSHAFile, paths.LocalCIPromotedAtFile, paths.LocalCICurrentEnvFile} {
-		_ = fileutil.Remove(filepath.Join(base, name))
+		removeFileBestEffort(filepath.Join(base, name))
 	}
 	return nil
 }
