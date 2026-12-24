@@ -116,7 +116,9 @@ func TestRegistry_RunSingleMonitor(t *testing.T) {
 	// Disabled monitor
 	m1 := &mockMonitor{id: "m1", name: "Monitor 1", result: &healthcheck.Result{Status: objects.ObjectStatusOk, Summary: "all good"}}
 	r.Register(m1)
-	_ = r.SetEnabled("m1", false)
+	if err := r.SetEnabled("m1", false); err != nil {
+		t.Fatalf("SetEnabled(false) failed: %v", err)
+	}
 
 	res, err := r.Run(context.Background(), "", "m1")
 	if err != nil {
@@ -127,7 +129,9 @@ func TestRegistry_RunSingleMonitor(t *testing.T) {
 	}
 
 	// Re-enable and run
-	_ = r.SetEnabled("m1", true)
+	if err := r.SetEnabled("m1", true); err != nil {
+		t.Fatalf("SetEnabled(true) failed: %v", err)
+	}
 	res, err = r.Run(context.Background(), "", "m1")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
