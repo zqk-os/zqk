@@ -124,7 +124,7 @@ func reverseReferenceIndicesForMutation(projectRoot string) ([]*ReverseReference
 	if shouldUpdateGlobal {
 		indices = append(indices, GetGlobalReverseReferenceIndex())
 	}
-	shouldPersist := projectRoot == emptyValue || (boundRoot != emptyValue && isProjectRootEquivalent(boundRoot, projectRoot))
+	shouldPersist := projectRoot == emptyValue || !isTestProjectRootUnbound(projectRoot)
 	return indices, shouldPersist
 }
 
@@ -146,21 +146,27 @@ func updateReverseReferenceIndexOnCreateForProject(projectRoot, objectID string,
 		}
 	}
 	if shouldPersist {
-		afterReverseReferenceIndexMutation()
+		afterReverseReferenceIndexMutationForProject(projectRoot)
 	}
 }
 
 // prepareReverseReferenceIndexMutation selects the indexes affected by a mutation,
-// loads any deferred index, and extracts the object's reference IDs.
+// ensures any persisted on-disk snapshot is loaded before mutating, and extracts the object's reference IDs.
 func prepareReverseReferenceIndexMutation(projectRoot string, obj map[string]any) ([]*ReverseReferenceIndex, bool, []string) {
 	indices, shouldPersist := reverseReferenceIndicesForMutation(projectRoot)
-	loadDeferredReverseReferenceIndices(indices, projectRoot)
+	loadReverseReferenceIndicesBeforeMutation(indices, projectRoot)
 	return indices, shouldPersist, extractReferenceIDsFromObject(obj)
 }
 
-func loadDeferredReverseReferenceIndices(indices []*ReverseReferenceIndex, _ string) {
+func loadReverseReferenceIndicesBeforeMutation(indices []*ReverseReferenceIndex, projectRoot string) {
+	loadRoot := resolveReverseReferenceProjectRoot(projectRoot)
 	for _, index := range indices {
-		if index != nil {
+		if index == nil {
+			continue
+		}
+		if loadRoot != emptyValue {
+			ensureReverseReferenceIndexLoadedForIndex(index, loadRoot)
+		} else {
 			index.loadDeferredReverseReferenceIndex()
 		}
 	}
@@ -176,7 +182,7 @@ func updateReverseReferenceIndexOnUpdateForProject(projectRoot, objectID string,
 		return
 	}
 	indices, shouldPersist := reverseReferenceIndicesForMutation(projectRoot)
-	loadDeferredReverseReferenceIndices(indices, projectRoot)
+	loadReverseReferenceIndicesBeforeMutation(indices, projectRoot)
 	var oldRefIDs []string
 	if oldObj != nil {
 		oldRefIDs = extractReferenceIDsFromObject(oldObj)
@@ -189,7 +195,7 @@ func updateReverseReferenceIndexOnUpdateForProject(projectRoot, objectID string,
 		index.UpdateReferences(objectID, oldRefIDs, newRefIDs)
 	}
 	if shouldPersist {
-		afterReverseReferenceIndexMutation()
+		afterReverseReferenceIndexMutationForProject(projectRoot)
 	}
 }
 
@@ -203,16 +209,8 @@ func updateReverseReferenceIndexOnDeleteForProject(projectRoot, objectID string)
 		return
 	}
 	indices, shouldPersist := reverseReferenceIndicesForMutation(projectRoot)
-	loadRoot := projectRoot
-	if loadRoot == emptyValue {
-		loadRoot = reverseReferenceBoundProjectRoot()
-	}
+	loadReverseReferenceIndicesBeforeMutation(indices, projectRoot)
 	for _, index := range indices {
-		// Load the persisted index before removing the object. Loading afterward
-		// merges the on-disk entries back in and restores the deleted object.
-		if loadRoot != emptyValue {
-			ensureReverseReferenceIndexLoadedForIndex(index, loadRoot)
-		}
 		index.RemoveObject(objectID)
 	}
 	if shouldPersist {
@@ -220,13 +218,14 @@ func updateReverseReferenceIndexOnDeleteForProject(projectRoot, objectID string)
 		// in-memory state would write an authoritative empty or partial cache, which
 		// a later load would treat as ready. Leave the cache absent so lookups stay
 		// fail-closed until a full rebuild.
-		if !GetGlobalReverseReferenceIndex().IsReady() {
+		targetRoot := resolveReverseReferenceProjectRoot(projectRoot)
+		if targetRoot == emptyValue || !resolveReverseReferenceIndexForSave(targetRoot).IsReady() {
 			if pending := revRefPersistTimer.Swap(nil); pending != nil && !pending.Stop() {
 				revRefPersistWg.Wait()
 			}
 			return
 		}
-		afterReverseReferenceIndexMutation()
+		afterReverseReferenceIndexMutationForProject(projectRoot)
 	}
 }
 
@@ -249,6 +248,6 @@ func updateReverseReferenceIndexOnIDChangeForProject(projectRoot, oldID, newID s
 		}
 	}
 	if shouldPersist {
-		afterReverseReferenceIndexMutation()
+		afterReverseReferenceIndexMutationForProject(projectRoot)
 	}
 }

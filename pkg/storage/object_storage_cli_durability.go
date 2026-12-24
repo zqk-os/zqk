@@ -98,6 +98,9 @@ func (f *FileObjectStorage) EnsureCLIObjectMutationVisible(ctx context.Context, 
 		if err := q.FlushAll(15 * time.Second); err != nil {
 			return errfmt.Errorf(ConstStreamFailedToFlushAllCasIndexesVal, err)
 		}
+		if err := FlushPendingReverseReferenceIndexPersistForProject(f.projectRoot); err != nil {
+			return errfmt.Errorf("flush reverse-reference index: %w", err)
+		}
 		return nil
 	}
 	for _, k := range flushKinds {
@@ -113,19 +116,14 @@ func (f *FileObjectStorage) EnsureCLIObjectMutationVisible(ctx context.Context, 
 			InvalidateStreamRegistryCacheForKind(f.projectRoot, k)
 		}
 	}
+	if err := FlushPendingReverseReferenceIndexPersistForProject(f.projectRoot); err != nil {
+		return errfmt.Errorf("flush reverse-reference index: %w", err)
+	}
 	return nil
 }
 
-// EnsureCLIObjectMutationVisibleForProvider runs EnsureCLIObjectMutationVisible for *FileObjectStorage;
-// otherwise falls back to WAL checkpoint stabilization and per-root CAS flush (best effort).
-func EnsureCLIObjectMutationVisibleForProvider(ctx context.Context, provider ObjectStorageProvider, projectRoot string, flushKinds []string) error {
-	if projectRoot == emptyValue {
-		return nil
-	}
-
-	// Try to get underlying providers based on the flushKinds.
+func unwrapProvidersForMutationFlush(provider ObjectStorageProvider, flushKinds []string) []ObjectStorageProvider {
 	providersToFlush := []ObjectStorageProvider{provider}
-
 	for i := 0; i < 10; i++ {
 		var nextProviders []ObjectStorageProvider
 		changed := false
@@ -150,7 +148,6 @@ func EnsureCLIObjectMutationVisibleForProvider(ctx context.Context, provider Obj
 				changed = true
 				continue
 			case *HybridObjectStorage:
-				// Typically FileObjectStorage is secondary, but could be primary. We flush both if they match.
 				nextProviders = append(nextProviders, v.GetPrimary(), v.GetSecondary())
 				changed = true
 				continue
@@ -158,22 +155,30 @@ func EnsureCLIObjectMutationVisibleForProvider(ctx context.Context, provider Obj
 				factory := v.GetStorageFactory()
 				for _, k := range flushKinds {
 					if k != emptyValue {
-						sp := factory.GetStorageForKind(k)
-						nextProviders = append(nextProviders, sp)
+						nextProviders = append(nextProviders, factory.GetStorageForKind(k))
 					}
 				}
 				changed = true
 				continue
 			}
-
 			nextProviders = append(nextProviders, p)
 		}
-
 		providersToFlush = nextProviders
 		if !changed {
 			break
 		}
 	}
+	return providersToFlush
+}
+
+// EnsureCLIObjectMutationVisibleForProvider runs EnsureCLIObjectMutationVisible for *FileObjectStorage;
+// otherwise falls back to WAL checkpoint stabilization and per-root CAS flush (best effort).
+func EnsureCLIObjectMutationVisibleForProvider(ctx context.Context, provider ObjectStorageProvider, projectRoot string, flushKinds []string) error {
+	if projectRoot == emptyValue {
+		return nil
+	}
+
+	providersToFlush := unwrapProvidersForMutationFlush(provider, flushKinds)
 
 	flushedFileStorage := false
 	for _, p := range providersToFlush {
@@ -192,6 +197,9 @@ func EnsureCLIObjectMutationVisibleForProvider(ctx context.Context, provider Obj
 	// local in-memory write buffer state. If the scheduler daemon is not running, there is
 	// no WAL processing worker to wait for, so we bypass to prevent hanging.
 	if !isSchedulerRunning(projectRoot) {
+		if err := FlushPendingReverseReferenceIndexPersistForProject(projectRoot); err != nil {
+			return errfmt.Errorf("flush reverse-reference index: %w", err)
+		}
 		return nil
 	}
 
@@ -216,6 +224,9 @@ func EnsureCLIObjectMutationVisibleForProvider(ctx context.Context, provider Obj
 	}
 	if err := postFlushDarwinCASVisibilityIfNeeded(ctx, projectRoot, flushKinds); err != nil {
 		return err
+	}
+	if err := FlushPendingReverseReferenceIndexPersistForProject(projectRoot); err != nil {
+		return errfmt.Errorf("flush reverse-reference index: %w", err)
 	}
 	return nil
 }
