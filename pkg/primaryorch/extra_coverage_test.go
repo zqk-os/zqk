@@ -94,5 +94,7 @@ func TestExtraInboxNoopSanitizeAndLoadErrors(t *testing.T) {
 	MaybeWakeOnPlanBacklogError(ctx, root, "goal", "planned", objects.ObjectStatusError, nil)
 	MaybeWakeOnPlanBacklogError(ctx, root, objects.KindBacklogItem, objects.ObjectStatusError, objects.ObjectStatusError, map[string]any{})
 	MaybeWakeOnPlanBacklogError(ctx, root, objects.KindBacklogItem, "planned", objects.ObjectStatusError, map[string]any{objects.FieldKeyID: "BLI-x"})
-	_, _ = WakePrimary(ctx, root, WakeRequest{Message: "via binding"})
+	if _, err := WakePrimary(ctx, root, WakeRequest{Message: "via binding"}); err != nil {
+		t.Fatalf("WakePrimary via binding: %v", err)
+	}
 }
