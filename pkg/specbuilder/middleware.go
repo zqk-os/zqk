@@ -88,8 +88,12 @@ func drainAndCloseBody(resp *http.Response) {
 	if resp == nil || resp.Body == nil {
 		return
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxRetryDrainBytes))
-	_ = resp.Body.Close()
+	if _, err := io.Copy(io.Discard, io.LimitReader(resp.Body, maxRetryDrainBytes)); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	if err := resp.Body.Close(); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func (r *resiliencyTransport) RoundTrip(req *http.Request) (*http.Response, error) {

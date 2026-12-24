@@ -219,219 +219,228 @@ func analyzeFile(path string, info fileutil.FileInfo, walkErr error, opts Option
 	return nil
 }
 
+type astInspector struct {
+	parsed                   *ast.File
+	fset                     *token.FileSet
+	path                     string
+	isTest                   bool
+	constantsGo              bool
+	kindnamesGo              bool
+	minRank                  int
+	kindSet                  map[string]struct{}
+	out                      *[]Finding
+	repeatedStringCandidates *[]stringOccur
+	stringCounts             map[string]int
+}
+
+func (s *astInspector) emit(f Finding) {
+	if riskRank(f.Risk) >= s.minRank {
+		*s.out = append(*s.out, f)
+	}
+}
+
 func inspectAST(parsed *ast.File, fset *token.FileSet, path string, isTest, constantsGo, kindnamesGo bool, minRank int, kindSet map[string]struct{}, out *[]Finding, repeatedStringCandidates *[]stringOccur, stringCounts map[string]int) {
-	ast.Inspect(parsed, func(n ast.Node) bool {
-		if n == nil {
-			return true
-		}
-		bl, ok := n.(*ast.BasicLit)
-		if !ok {
-			return true
-		}
-		// Path is innermost-first: path[0] is the smallest enclosing node, path[len-1] is *ast.File.
-		pathNodes, ok := astutil.PathEnclosingInterval(parsed, bl.Pos(), bl.End())
-		if !ok || len(pathNodes) < 2 {
-			return true
-		}
-		if hasImportAncestor(pathNodes) {
-			return true
-		}
-		pos := fset.Position(bl.Pos())
+	ins := &astInspector{
+		parsed:                   parsed,
+		fset:                     fset,
+		path:                     path,
+		isTest:                   isTest,
+		constantsGo:              constantsGo,
+		kindnamesGo:              kindnamesGo,
+		minRank:                  minRank,
+		kindSet:                  kindSet,
+		out:                      out,
+		repeatedStringCandidates: repeatedStringCandidates,
+		stringCounts:             stringCounts,
+	}
+	ast.Inspect(parsed, ins.inspectNode)
+}
 
-		if bl.Kind == token.INT || bl.Kind == token.FLOAT || bl.Kind == token.IMAG {
-			if isMagicNumberLiteral(pathNodes, bl.Value) {
-				risk := RiskLow
-				if isTest {
-					risk = RiskLow
-				}
-				f := Finding{
-					File: path, Line: pos.Line, Column: pos.Column,
-					Risk: risk, Category: CategoryMagicNumberLiteral, Literal: bl.Value,
-					Hint: "consider named constants for repeated or domain-significant numeric literals",
-				}
-				if riskRank(f.Risk) >= minRank {
-					*out = append(*out, f)
-				}
-			}
-			return true
-		}
-		if bl.Kind != token.STRING {
-			return true
-		}
-		val, err := strconv.Unquote(bl.Value)
-		if err != nil {
-			return true
-		}
-
-		// Schema version literals (prefer objects.DefaultSchemaVersion); compare via constant to avoid a probe literal here.
-		if val == objects.DefaultSchemaVersion && !constantsGo {
-			f := Finding{
-				File: path, Line: pos.Line, Column: pos.Column,
-				Risk:     RiskHigh,
-				Category: CategorySchemaVersionLiteral,
-				Literal:  val,
-				Hint:     "prefer objects.DefaultSchemaVersion or a single spec-backed constant",
-			}
-			if isTest {
-				f.Risk = RiskMedium
-			}
-			if riskRank(f.Risk) >= minRank {
-				*out = append(*out, f)
-			}
-			return true
-		}
-
-		compareOrCase := kindLiteralInCompareOrCase(pathNodes)
-
-		// Object status literals in compare/case tend to drift from centralized constants.
-		// Catch both known status values and custom per-kind statuses when the comparison
-		// clearly involves a status-like field/expression.
-		if isStatusLiteralInStatusCompare(pathNodes, bl, val) && !constantsGo {
-			risk := RiskHigh
-			if isTest {
-				risk = RiskMedium
-			}
-			f := Finding{
-				File: path, Line: pos.Line, Column: pos.Column,
-				Risk: risk, Category: CategoryObjectStatusCompare, Literal: val,
-				Hint: "prefer pkg/objects ObjectStatus* constants for lifecycle status comparisons",
-			}
-			if riskRank(f.Risk) >= minRank {
-				*out = append(*out, f)
-			}
-			return true
-		}
-
-		// Kind literals from spec ontology: highest drift when used in compare/switch case.
-		if _, known := kindSet[val]; known {
-			// Canonical definitions live in pkg/kindnames/kinds.go and pkg/objects/constants.go; do not flag those barrels.
-			if constantsGo || kindnamesGo {
-				return true
-			}
-			// Data-catalog files intentionally hold large mapping/fixture tables.
-			// Keep compare/switch signals, but skip assignment-only noise there.
-			if !compareOrCase && IsDataCatalogPath(path) {
-				return true
-			}
-			// Specbuilder builder trees intentionally carry kind literals from spec/codegen shape.
-			// Keep compare/switch signals, but skip assignment-only noise in these directories.
-			if !compareOrCase && isSpecbuilderBuilderPath(path) {
-				return true
-			}
-			cat := CategoryKindLiteralAssign
-			risk := RiskMedium
-			if compareOrCase {
-				cat = CategoryKindLiteralCompare
-				risk = RiskCritical
-				if isTest {
-					risk = RiskHigh
-				}
-			} else if isTest {
-				risk = RiskLow
-			}
-
-			f := Finding{
-				File: path, Line: pos.Line, Column: pos.Column,
-				Risk: risk, Category: cat, Literal: val,
-				Hint: "prefer kind from registry/spec cache or pkg/objects Kind* constant where generated",
-			}
-			if riskRank(f.Risk) >= minRank {
-				*out = append(*out, f)
-			}
-			return true
-		}
-
-		// System field keys as map indices — spelling must match spec.
-		if _, isSysField := SystemObjectFieldKeys[val]; isSysField && isMapIndexKey(pathNodes, bl) {
-			risk := RiskMedium
-			if isTest {
-				risk = RiskLow
-			}
-			f := Finding{
-				File: path, Line: pos.Line, Column: pos.Column,
-				Risk: risk, Category: CategorySystemFieldKey, Literal: val,
-				Hint: "consider a shared constant for object field keys if repeated; keys must match spec",
-			}
-			if riskRank(f.Risk) >= minRank {
-				*out = append(*out, f)
-			}
-		}
-
-		// Health/registry monitor IDs passed to .Run(..., ..., "monitor_id") should be constants.
-		if isRegistryRunMonitorIDLiteral(pathNodes, bl) {
-			f := Finding{
-				File: path, Line: pos.Line, Column: pos.Column,
-				Risk: RiskLow, Category: CategoryRegistryRunMonitorID, Literal: val,
-				Hint: "prefer a named monitor-id constant instead of inline string in registry .Run call",
-			}
-			if riskRank(f.Risk) >= minRank {
-				*out = append(*out, f)
-			}
-			return true
-		}
-		if isExecCommandLiteral(pathNodes, bl) {
-			f := Finding{
-				File: path, Line: pos.Line, Column: pos.Column,
-				Risk: RiskLow, Category: CategoryExecCommandLiteral, Literal: val,
-				Hint: "prefer command/arg constants for exec.Command/CommandContext literals in reusable command paths",
-			}
-			if riskRank(f.Risk) >= minRank {
-				*out = append(*out, f)
-			}
-			return true
-		}
-		if isCobraFlagLiteral(pathNodes, bl) {
-			f := Finding{
-				File: path, Line: pos.Line, Column: pos.Column,
-				Risk: RiskLow, Category: CategoryCobraFlagLiteral, Literal: val,
-				Hint: "prefer constants for CLI flag names/help strings when repeated or policy-sensitive",
-			}
-			if riskRank(f.Risk) >= minRank {
-				*out = append(*out, f)
-			}
-			return true
-		}
-		if isListFilterStatusLiteral(pathNodes, bl) {
-			f := Finding{
-				File: path, Line: pos.Line, Column: pos.Column,
-				Risk: RiskLow, Category: CategoryListFilterStatus, Literal: val,
-				Hint: "prefer named status constants in storage.ListFilter maps",
-			}
-			if riskRank(f.Risk) >= minRank {
-				*out = append(*out, f)
-			}
-			return true
-		}
-		if isListFilterSortByLiteral(pathNodes, bl) {
-			f := Finding{
-				File: path, Line: pos.Line, Column: pos.Column,
-				Risk: RiskLow, Category: CategoryListFilterSortBy, Literal: val,
-				Hint: "prefer named constants for storage.ListFilter SortBy fields",
-			}
-			if riskRank(f.Risk) >= minRank {
-				*out = append(*out, f)
-			}
-			return true
-		}
-		if isFilepathJoinSegmentLiteral(pathNodes, bl) {
-			f := Finding{
-				File: path, Line: pos.Line, Column: pos.Column,
-				Risk: RiskLow, Category: CategoryFilepathJoinSegment, Literal: val,
-				Hint: "prefer paths package constants or local consts for filepath.Join path segments",
-			}
-			if riskRank(f.Risk) >= minRank {
-				*out = append(*out, f)
-			}
-			return true
-		}
-
-		if shouldTrackRepeatedStringLiteral(pathNodes, val) {
-			*repeatedStringCandidates = append(*repeatedStringCandidates, stringOccur{val: val, pos: pos})
-			stringCounts[val]++
-		}
-
+func (s *astInspector) inspectNode(n ast.Node) bool {
+	if n == nil {
 		return true
+	}
+	bl, ok := n.(*ast.BasicLit)
+	if !ok {
+		return true
+	}
+	// Path is innermost-first: path[0] is the smallest enclosing node, path[len-1] is *ast.File.
+	pathNodes, ok := astutil.PathEnclosingInterval(s.parsed, bl.Pos(), bl.End())
+	if !ok || len(pathNodes) < 2 || hasImportAncestor(pathNodes) {
+		return true
+	}
+	pos := s.fset.Position(bl.Pos())
+
+	if bl.Kind == token.INT || bl.Kind == token.FLOAT || bl.Kind == token.IMAG {
+		s.inspectNumericLit(pathNodes, bl, pos)
+		return true
+	}
+	if bl.Kind != token.STRING {
+		return true
+	}
+	val, err := strconv.Unquote(bl.Value)
+	if err != nil {
+		return true
+	}
+	s.inspectStringLit(pathNodes, bl, val, pos)
+	return true
+}
+
+func (s *astInspector) inspectNumericLit(pathNodes []ast.Node, bl *ast.BasicLit, pos token.Position) {
+	if !isMagicNumberLiteral(pathNodes, bl.Value) {
+		return
+	}
+	s.emit(Finding{
+		File: s.path, Line: pos.Line, Column: pos.Column,
+		Risk: RiskLow, Category: CategoryMagicNumberLiteral, Literal: bl.Value,
+		Hint: "consider named constants for repeated or domain-significant numeric literals",
 	})
+}
+
+func (s *astInspector) inspectStringLit(pathNodes []ast.Node, bl *ast.BasicLit, val string, pos token.Position) {
+	if s.inspectDomainStringLit(pathNodes, bl, val, pos) {
+		return
+	}
+	// System field keys as map indices — spelling must match spec.
+	if _, isSysField := SystemObjectFieldKeys[val]; isSysField && isMapIndexKey(pathNodes, bl) {
+		risk := RiskMedium
+		if s.isTest {
+			risk = RiskLow
+		}
+		s.emit(Finding{
+			File: s.path, Line: pos.Line, Column: pos.Column,
+			Risk: risk, Category: CategorySystemFieldKey, Literal: val,
+			Hint: "consider a shared constant for object field keys if repeated; keys must match spec",
+		})
+	}
+	if s.inspectCallOrFilterStringLit(pathNodes, bl, val, pos) {
+		return
+	}
+	if shouldTrackRepeatedStringLiteral(pathNodes, val) {
+		*s.repeatedStringCandidates = append(*s.repeatedStringCandidates, stringOccur{val: val, pos: pos})
+		s.stringCounts[val]++
+	}
+}
+
+func (s *astInspector) inspectDomainStringLit(pathNodes []ast.Node, bl *ast.BasicLit, val string, pos token.Position) bool {
+	// Schema version literals (prefer objects.DefaultSchemaVersion); compare via constant to avoid a probe literal here.
+	if val == objects.DefaultSchemaVersion && !s.constantsGo {
+		risk := RiskHigh
+		if s.isTest {
+			risk = RiskMedium
+		}
+		s.emit(Finding{
+			File: s.path, Line: pos.Line, Column: pos.Column,
+			Risk:     risk,
+			Category: CategorySchemaVersionLiteral,
+			Literal:  val,
+			Hint:     "prefer objects.DefaultSchemaVersion or a single spec-backed constant",
+		})
+		return true
+	}
+
+	// Object status literals in compare/case tend to drift from centralized constants.
+	if isStatusLiteralInStatusCompare(pathNodes, bl, val) && !s.constantsGo {
+		risk := RiskHigh
+		if s.isTest {
+			risk = RiskMedium
+		}
+		s.emit(Finding{
+			File: s.path, Line: pos.Line, Column: pos.Column,
+			Risk: risk, Category: CategoryObjectStatusCompare, Literal: val,
+			Hint: "prefer pkg/objects ObjectStatus* constants for lifecycle status comparisons",
+		})
+		return true
+	}
+
+	// Kind literals from spec ontology: highest drift when used in compare/switch case.
+	if _, known := s.kindSet[val]; known {
+		s.inspectKindLit(pathNodes, val, pos)
+		return true
+	}
+	return false
+}
+
+func (s *astInspector) inspectKindLit(pathNodes []ast.Node, val string, pos token.Position) {
+	// Canonical definitions live in pkg/kindnames/kinds.go and pkg/objects/constants.go; do not flag those barrels.
+	if s.constantsGo || s.kindnamesGo {
+		return
+	}
+	compareOrCase := kindLiteralInCompareOrCase(pathNodes)
+	// Data-catalog files and specbuilder builder trees intentionally hold large mapping/fixture tables.
+	// Keep compare/switch signals, but skip assignment-only noise there.
+	if !compareOrCase && (IsDataCatalogPath(s.path) || isSpecbuilderBuilderPath(s.path)) {
+		return
+	}
+	cat := CategoryKindLiteralAssign
+	risk := RiskMedium
+	if compareOrCase {
+		cat = CategoryKindLiteralCompare
+		risk = RiskCritical
+		if s.isTest {
+			risk = RiskHigh
+		}
+	} else if s.isTest {
+		risk = RiskLow
+	}
+	s.emit(Finding{
+		File: s.path, Line: pos.Line, Column: pos.Column,
+		Risk: risk, Category: cat, Literal: val,
+		Hint: "prefer kind from registry/spec cache or pkg/objects Kind* constant where generated",
+	})
+}
+
+type callStringRule struct {
+	match    func([]ast.Node, *ast.BasicLit) bool
+	category string
+	hint     string
+}
+
+var callStringRules = []callStringRule{
+	{
+		match:    isRegistryRunMonitorIDLiteral,
+		category: CategoryRegistryRunMonitorID,
+		hint:     "prefer a named monitor-id constant instead of inline string in registry .Run call",
+	},
+	{
+		match:    isExecCommandLiteral,
+		category: CategoryExecCommandLiteral,
+		hint:     "prefer command/arg constants for exec.Command/CommandContext literals in reusable command paths",
+	},
+	{
+		match:    isCobraFlagLiteral,
+		category: CategoryCobraFlagLiteral,
+		hint:     "prefer constants for CLI flag names/help strings when repeated or policy-sensitive",
+	},
+	{
+		match:    isListFilterStatusLiteral,
+		category: CategoryListFilterStatus,
+		hint:     "prefer named status constants in storage.ListFilter maps",
+	},
+	{
+		match:    isListFilterSortByLiteral,
+		category: CategoryListFilterSortBy,
+		hint:     "prefer named constants for storage.ListFilter SortBy fields",
+	},
+	{
+		match:    isFilepathJoinSegmentLiteral,
+		category: CategoryFilepathJoinSegment,
+		hint:     "prefer paths package constants or local consts for filepath.Join path segments",
+	},
+}
+
+func (s *astInspector) inspectCallOrFilterStringLit(pathNodes []ast.Node, bl *ast.BasicLit, val string, pos token.Position) bool {
+	for _, rule := range callStringRules {
+		if rule.match(pathNodes, bl) {
+			s.emit(Finding{
+				File: s.path, Line: pos.Line, Column: pos.Column,
+				Risk: RiskLow, Category: rule.category, Literal: val,
+				Hint: rule.hint,
+			})
+			return true
+		}
+	}
+	return false
 }
 
 // BuildReport wraps findings with summary counts and per-file rollups.

@@ -41,7 +41,7 @@ func (r *SemanticReconciler) listObjects(ctx context.Context, secCtx *pkgctx.Sec
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	listResult, err := r.store.List(ctx, secCtx, pkgctx.NewStorageContext(), filter)
+	listResult, err := r.store.List(ctx, secCtx, pkgctx.GetStorageContext(), filter)
 	if err != nil {
 		return nil, nil, errfmt.Newf("failed to list %s", desc).Wrap(err)
 	}

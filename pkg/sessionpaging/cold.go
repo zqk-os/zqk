@@ -101,7 +101,9 @@ func EvictHotToCold(hot *Store, cold *ColdStore, sessionID, pageID string) ([]by
 		logging.LogSwallowedError(err)
 		return payload, nil
 	}
-	_ = fileutil.Remove(path)
+	if remErr := fileutil.Remove(path); remErr != nil {
+		logging.LogSwallowedError(remErr)
+	}
 	return payload, nil
 }
 

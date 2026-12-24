@@ -112,100 +112,19 @@ func Run(ctx context.Context, storageProvider storage.ObjectStorageProvider, sec
 		KindsWithDisparity: nil,
 	}
 
-	// 1) Disk count per top-level dir.
-	// Stream-backed dirs (audit/, metrics/, etc.) can hold tens of thousands of YAML files
-	// across nested monthly subdirs. Walking them is expensive (10-30s) and not actionable
-	// because their authoritative count comes from stream storage, not disk. Skip the walk
-	// for those dirs; disparity for them is annotated as expected in the report.
 	streamBackedDirSet := make(map[string]bool, len(opts.StreamBackedDirs))
 	for _, d := range opts.StreamBackedDirs {
 		streamBackedDirSet[d] = true
 	}
 
-	entries, err := fileutil.ReadDir(processDir)
-	if err != nil {
-		return nil, errfmt.Errorf("read %s: %w", paths.ProcessDir, err)
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		dirName := e.Name()
-		if dirName == internalDirName {
-			// Schema/config plane is not instance inventory. Hermetic tests seed
-			// specs/lifecycles here; counting them as TotalDisk invents disparity.
-			continue
-		}
-		if streamBackedDirSet[dirName] {
-			// DiskCountByDir stays 0: stream storage is authoritative; the disk walk would be
-			// expensive (10–30 s for tens-of-thousands of monthly-bucketed files) and the count
-			// is not used for disparity. A fast YAML count is stored separately in
-			// LegacyStreamBackedByDir so operators can see how many files remain for cleanup.
-			report.DiskCountByDir[dirName] = 0
-			dirPath := filepath.Join(processDir, dirName)
-			if n := countYAMLFilesInDir(dirPath); n > 0 {
-				if report.LegacyStreamBackedByDir == nil {
-					report.LegacyStreamBackedByDir = make(map[string]int)
-				}
-				report.LegacyStreamBackedByDir[dirName] = n
-			}
-			continue
-		}
-		dirPath := filepath.Join(processDir, dirName)
-		var count int
-		err := filepath.Walk(dirPath, func(path string, info fileutil.FileInfo, err error) error {
-			if err != nil {
-				if fileutil.IsNotExist(err) {
-					return nil // skip deleted/missing file (TOCTOU or concurrent delete)
-				}
-				return err
-			}
-			if info.Mode().IsRegular() && strings.HasSuffix(info.Name(), yamlExt) {
-				if appledouble.SkipPathInTreeWalk(path) {
-					return nil
-				}
-				count++
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, errfmt.Errorf(errWalkDirFmt, dirPath, err)
-		}
-		report.DiskCountByDir[dirName] = count
-		report.TotalDisk += count
+	// 1) Disk count per top-level dir.
+	if err := populateDiskCounts(processDir, streamBackedDirSet, report); err != nil {
+		return nil, err
 	}
 
 	// 2) Object count per kind: use cache when provided (fast); otherwise storage.Count per kind (slow on large repos).
-	if len(opts.ObjectCountByKindFromCache) > 0 {
-		for kind, n := range opts.ObjectCountByKindFromCache {
-			report.ObjectCountByKind[kind] = n
-			report.TotalObject += n
-			dir := objects.GetDirectoryFromKind(kind)
-			if dir != emptyValue {
-				report.ObjectCountByDir[dir] += n
-			}
-		}
-	} else {
-		registry := objects.GetGlobalFieldRegistry()
-		if err := registry.LoadFields(); err != nil {
-			return nil, errfmt.Errorf(errLoadFieldRegistryFmt, err)
-		}
-		allKinds, err := registry.GetAllKinds()
-		if err != nil {
-			return nil, errfmt.Errorf(errGetAllKindsFmt, err)
-		}
-		for _, kind := range allKinds {
-			n, err := storageProvider.Count(ctx, secCtx, storage.ListFilter{Kind: kind})
-			if err != nil {
-				continue
-			}
-			report.ObjectCountByKind[kind] = n
-			report.TotalObject += n
-			dir := objects.GetDirectoryFromKind(kind)
-			if dir != emptyValue {
-				report.ObjectCountByDir[dir] += n
-			}
-		}
+	if err := populateObjectCounts(ctx, storageProvider, secCtx, opts, report); err != nil {
+		return nil, err
 	}
 
 	// 3) Optional internal count (subprocess)
@@ -218,6 +137,104 @@ func Run(ctx context.Context, storageProvider storage.ObjectStorageProvider, sec
 	}
 
 	// 4) Disparity by dir: disk - object (for dirs we have both)
+	computeDisparitiesAndAlerts(opts, streamBackedDirSet, report)
+	return report, nil
+}
+
+// populateDiskCounts counts YAML files per top-level process directory.
+// Stream-backed dirs (audit/, metrics/, etc.) skip the full walk because their authoritative
+// count comes from stream storage, storing only a fast legacy YAML count for cleanup visibility.
+func populateDiskCounts(processDir string, streamBackedDirSet map[string]bool, report *CongruenceReport) error {
+	entries, err := fileutil.ReadDir(processDir)
+	if err != nil {
+		return errfmt.Errorf("read %s: %w", paths.ProcessDir, err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		dirName := e.Name()
+		if dirName == internalDirName {
+			// Schema/config plane is not instance inventory. Hermetic tests seed
+			// specs/lifecycles here; counting them as TotalDisk invents disparity.
+			continue
+		}
+		dirPath := filepath.Join(processDir, dirName)
+		if streamBackedDirSet[dirName] {
+			report.DiskCountByDir[dirName] = 0
+			if n := countYAMLFilesInDir(dirPath); n > 0 {
+				if report.LegacyStreamBackedByDir == nil {
+					report.LegacyStreamBackedByDir = make(map[string]int)
+				}
+				report.LegacyStreamBackedByDir[dirName] = n
+			}
+			continue
+		}
+		count, err := walkProcessDirYAMLCount(dirPath)
+		if err != nil {
+			return errfmt.Errorf(errWalkDirFmt, dirPath, err)
+		}
+		report.DiskCountByDir[dirName] = count
+		report.TotalDisk += count
+	}
+	return nil
+}
+
+func walkProcessDirYAMLCount(dirPath string) (int, error) {
+	var count int
+	err := filepath.Walk(dirPath, func(path string, info fileutil.FileInfo, err error) error {
+		if err != nil {
+			if fileutil.IsNotExist(err) {
+				return nil // skip deleted/missing file (TOCTOU or concurrent delete)
+			}
+			return err
+		}
+		if info.Mode().IsRegular() && strings.HasSuffix(info.Name(), yamlExt) {
+			if appledouble.SkipPathInTreeWalk(path) {
+				return nil
+			}
+			count++
+		}
+		return nil
+	})
+	return count, err
+}
+
+func populateObjectCounts(ctx context.Context, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, opts RunOptions, report *CongruenceReport) error {
+	recordKindCount := func(kind string, n int) {
+		report.ObjectCountByKind[kind] = n
+		report.TotalObject += n
+		if dir := objects.GetDirectoryFromKind(kind); dir != emptyValue {
+			report.ObjectCountByDir[dir] += n
+		}
+	}
+
+	if len(opts.ObjectCountByKindFromCache) > 0 {
+		for kind, n := range opts.ObjectCountByKindFromCache {
+			recordKindCount(kind, n)
+		}
+		return nil
+	}
+
+	registry := objects.GetGlobalFieldRegistry()
+	if err := registry.LoadFields(); err != nil {
+		return errfmt.Errorf(errLoadFieldRegistryFmt, err)
+	}
+	allKinds, err := registry.GetAllKinds()
+	if err != nil {
+		return errfmt.Errorf(errGetAllKindsFmt, err)
+	}
+	for _, kind := range allKinds {
+		n, err := storageProvider.Count(ctx, secCtx, storage.ListFilter{Kind: kind})
+		if err != nil {
+			continue
+		}
+		recordKindCount(kind, n)
+	}
+	return nil
+}
+
+func computeDisparitiesAndAlerts(opts RunOptions, streamBackedDirSet map[string]bool, report *CongruenceReport) {
 	threshold := opts.DisparityThreshold
 	if threshold <= 0 {
 		threshold = DisparityAlertThreshold
@@ -248,8 +265,6 @@ func Run(ctx context.Context, storageProvider storage.ObjectStorageProvider, sec
 	}
 	sort.Strings(report.KindsWithDisparity)
 	sort.Strings(report.StrayDirs)
-
-	return report, nil
 }
 
 // countYAMLFilesInDir recursively counts .yaml files under dir without reading their content.

@@ -55,7 +55,9 @@ func Install(src, projectRoot string) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("pack record: %s is already recorded", vp.manifest.Name)
 	}
 	if err := writeVerified(dest, vp); err != nil {
-		_ = fileutil.RemoveAll(dest)
+		if remErr := fileutil.RemoveAll(dest); remErr != nil {
+			logging.LogSwallowedError(remErr)
+		}
 		return Manifest{}, err
 	}
 	if err := register(dest); err != nil {
