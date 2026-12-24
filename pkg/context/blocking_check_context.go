@@ -3,8 +3,6 @@ package context
 import (
 	"context"
 	"sync"
-
-	"github.com/zqk-os/zqk/pkg/concurrency"
 )
 
 // BlockingCheckContext carries metadata for checking blocking issues before write operations
@@ -63,30 +61,12 @@ func (b *BlockingCheckContext) WithContext(ctx context.Context) *BlockingCheckCo
 
 // GetState returns the current state (implements ProcessableContext)
 func (b *BlockingCheckContext) GetState() ContextState {
-	var state ContextState
-	_ = concurrency.WithRLockCtx(
-		&b.mu,
-		NewSystemContext(),
-		"blocking_check_context_get_state",
-		func() error {
-			state = b.state
-			return nil
-		},
-	)
-	return state
+	return getLockedState(&b.mu, &b.state)
 }
 
 // SetState sets the state (implements ProcessableContext)
 func (b *BlockingCheckContext) SetState(state ContextState) {
-	_ = concurrency.WithLockCtx(
-		&b.mu,
-		NewSystemContext(),
-		"blocking_check_context_set_state",
-		func() error {
-			b.state = state
-			return nil
-		},
-	)
+	setLockedState(&b.mu, &b.state, state)
 }
 
 // GetContext returns the Go context (implements ProcessableContext)

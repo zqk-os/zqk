@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/coordination"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 const (
@@ -184,7 +185,9 @@ func StartWorkerPool(
 		if err != nil {
 			// Stop already started workers
 			for _, startedID := range workerIDs {
-				_ = manager.Stop(startedID) // Best effort
+				if stopErr := manager.Stop(startedID); stopErr != nil {
+					logging.LogSwallowedError(stopErr)
+				}
 			}
 			return nil, errfmt.Errorf(errStartWorkerFmt, workerID, err)
 		}
@@ -224,7 +227,9 @@ func EmitEventAsync(
 		goroutinelabels.NewGoroutine(goroutineEventEmitter, fmt.Sprintf("emitting %s event", eventCtx.OperationType)).
 			StartSimple(func() {
 				// Use system context for background event emission
-				_ = coordinator.Emit(pkgctx.NewSystemContext(), eventCtx) //nolint:errcheck // Best effort
+				if emitErr := coordinator.Emit(pkgctx.NewSystemContext(), eventCtx); emitErr != nil {
+					logging.LogSwallowedError(emitErr)
+				}
 			})
 		return nil
 	}

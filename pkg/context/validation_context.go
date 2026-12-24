@@ -4,8 +4,6 @@ import (
 	"context"
 	"sync"
 	"time"
-
-	"github.com/zqk-os/zqk/pkg/concurrency"
 )
 
 // ValidationContext groups all validation-related state and configuration
@@ -153,18 +151,7 @@ func (v *ValidationContext) WithContext(ctx context.Context) *ValidationContext 
 	if v == nil {
 		return nil
 	}
-	if ctx == nil {
-		ctx = NewSystemContext()
-	}
-	_ = concurrency.WithLockCtx(
-		&v.mu,
-		NewSystemContext(),
-		"validation_context_set_context",
-		func() error {
-			v.ctx = ctx
-			return nil
-		},
-	)
+	setLockedContext(&v.mu, &v.ctx, ctx)
 	return v
 }
 
@@ -173,17 +160,7 @@ func (v *ValidationContext) GetContext() context.Context {
 	if v == nil {
 		return nil
 	}
-	var ctx context.Context
-	_ = concurrency.WithRLockCtx(
-		&v.mu,
-		NewSystemContext(),
-		"validation_context_get_context",
-		func() error {
-			ctx = v.ctx
-			return nil
-		},
-	)
-	return ctx
+	return getLockedContext(&v.mu, &v.ctx)
 }
 
 // IsTierEnabled checks if a tier is enabled for validation
@@ -250,17 +227,7 @@ func (v *ValidationContext) GetState() ContextState {
 	if v == nil {
 		return StatePending
 	}
-	var state ContextState
-	_ = concurrency.WithRLockCtx(
-		&v.mu,
-		NewSystemContext(),
-		"validation_context_get_state",
-		func() error {
-			state = v.state
-			return nil
-		},
-	)
-	return state
+	return getLockedState(&v.mu, &v.state)
 }
 
 // SetState sets the current state
@@ -268,15 +235,7 @@ func (v *ValidationContext) SetState(state ContextState) {
 	if v == nil {
 		return
 	}
-	_ = concurrency.WithLockCtx(
-		&v.mu,
-		NewSystemContext(),
-		"validation_context_set_state",
-		func() error {
-			v.state = state
-			return nil
-		},
-	)
+	setLockedState(&v.mu, &v.state, state)
 }
 
 // Validate performs validation on this context
