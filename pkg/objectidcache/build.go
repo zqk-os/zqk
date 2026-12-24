@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -60,17 +59,10 @@ func tryLoadExistingCache(ctx *CacheBuildContext) (bool, error) {
 	// entries unnecessarily. The mtime check has a 1-second tolerance.
 	// CRITICAL: Get entry count before cleanup to detect if cleanup is too aggressive
 	var entryCountBeforeCleanup int
-	_ = concurrency.WithRLockTimeout(
-		&ctx.Cache.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(ctx.Logger),
-		LockNameCacheBuildGetCountBefore,
-		func() error {
-			entryCountBeforeCleanup = len(ctx.Cache.idToKind)
-			return nil
-		},
-	)
+	ctx.Cache.withSystemLockOrLog(LockNameCacheBuildGetCountBefore, false, func() error {
+		entryCountBeforeCleanup = len(ctx.Cache.idToKind)
+		return nil
+	})
 
 	staleCount := ctx.Cache.ValidateAndCleanStale()
 	if staleCount > 0 {
@@ -96,17 +88,10 @@ func tryLoadExistingCache(ctx *CacheBuildContext) (bool, error) {
 	}
 
 	var entryCount int
-	_ = concurrency.WithRLockTimeout(
-		&ctx.Cache.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(ctx.Logger),
-		LockNameCacheBuildGetCountAfter,
-		func() error {
-			entryCount = len(ctx.Cache.idToKind)
-			return nil
-		},
-	)
+	ctx.Cache.withSystemLockOrLog(LockNameCacheBuildGetCountAfter, false, func() error {
+		entryCount = len(ctx.Cache.idToKind)
+		return nil
+	})
 
 	if entryCount > 0 {
 		logging.Fluent(ctx.Logger).Debug("Using cached object ID cache").
@@ -125,26 +110,19 @@ func tryLoadExistingCache(ctx *CacheBuildContext) (bool, error) {
 
 // clearCacheForRebuild clears the cache before rebuilding and sets processDir for the build.
 func clearCacheForRebuild(ctx *CacheBuildContext, kinds []string) {
-	_ = concurrency.WithLockTimeout(
-		&ctx.Cache.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(ctx.Logger),
-		LockNameCacheBuildClear,
-		func() error {
-			ctx.Cache.byKind = make(map[string][]KindBucketEntry)
-			for _, kind := range kinds {
-				if !storage.IsHighVolumeKindForCache(kind) && kind != objects.KindBaseMetric {
-					ctx.Cache.byKind[kind] = []KindBucketEntry{}
-				}
+	ctx.Cache.withSystemLockOrLog(LockNameCacheBuildClear, true, func() error {
+		ctx.Cache.byKind = make(map[string][]KindBucketEntry)
+		for _, kind := range kinds {
+			if !storage.IsHighVolumeKindForCache(kind) && kind != objects.KindBaseMetric {
+				ctx.Cache.byKind[kind] = []KindBucketEntry{}
 			}
-			ctx.Cache.idToKind = make(map[string]string)
-			ctx.Cache.idToIndex = make(map[string]int)
-			ctx.Cache.countByKind = nil
-			ctx.Cache.processDir = datacell.ProcessPrimaryDir(ctx.ProjectRoot)
-			return nil
-		},
-	)
+		}
+		ctx.Cache.idToKind = make(map[string]string)
+		ctx.Cache.idToIndex = make(map[string]int)
+		ctx.Cache.countByKind = nil
+		ctx.Cache.processDir = datacell.ProcessPrimaryDir(ctx.ProjectRoot)
+		return nil
+	})
 	storage.InvalidateListCache()
 }
 

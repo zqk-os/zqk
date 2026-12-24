@@ -130,29 +130,22 @@ func (c *ObjectIDCache) ClearInMemoryCache(projectRoot string) {
 	if c == nil {
 		return
 	}
-	root, logger, ok := resolveProjectRootWithLogger(projectRoot)
+	root, _, ok := resolveProjectRootWithLogger(projectRoot)
 	if !ok {
 		return
 	}
-	_ = concurrency.WithLockTimeout(
-		&c.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameObjectIDCacheClearInMemory,
-		func() error {
-			meta := c.metadata
-			if meta != nil && meta.ProjectRoot == root {
-				c.byKind = make(map[string][]KindBucketEntry)
-				c.idToKind = make(map[string]string)
-				c.idToIndex = make(map[string]int)
-				c.metadata = nil
-				c.countByKind = nil
-				c.processDir = ""
-			}
-			return nil
-		},
-	)
+	c.withSystemLockOrLog(LockNameObjectIDCacheClearInMemory, true, func() error {
+		meta := c.metadata
+		if meta != nil && meta.ProjectRoot == root {
+			c.byKind = make(map[string][]KindBucketEntry)
+			c.idToKind = make(map[string]string)
+			c.idToIndex = make(map[string]int)
+			c.metadata = nil
+			c.countByKind = nil
+			c.processDir = ""
+		}
+		return nil
+	})
 	if r := c.getEnsureRunner(); r != nil {
 		r.ResetLoaded()
 	}
@@ -353,7 +346,7 @@ func drainObjectIDCachePending(projectRoot string) {
 				continue
 			}
 			if kind == emptyValue {
-				kind, _ = parseReferenceID(e.ID)
+				kind = parseReferenceKind(e.ID)
 			}
 			if !storage.IsHighVolumeKindForCache(kind) {
 				if err := cache.Update(e.ID, kind, path); err == nil {
@@ -377,12 +370,12 @@ func InvalidateObjectIDCache(id string) {
 	cache := GetGlobalObjectIDCache()
 
 	// Get entry before invalidating (for audit event)
-	entry, _ := cache.Get(id)
+	entry, exists := cache.Get(id)
 
 	cache.Invalidate(id)
 
 	// Create audit event for cache invalidation
-	if entry != nil {
+	if exists && entry != nil {
 		// Only audit if entry existed (don't audit no-ops)
 		emitCacheAudit("cache_invalidation", id, entry.Kind, entry.FilePath, "Cache entry invalidated due to object deletion", "low", "human")
 	}
@@ -431,18 +424,10 @@ func InvalidateObjectIDCacheKind(kind string) {
 
 	// Count entries before invalidation (for audit event)
 	var count int
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithRLockTimeout(
-		&cache.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameObjectIDCacheCountKind,
-		func() error {
-			count = len(cache.byKind[kind])
-			return nil
-		},
-	)
+	cache.withSystemLockOrLog(LockNameObjectIDCacheCountKind, false, func() error {
+		count = len(cache.byKind[kind])
+		return nil
+	})
 
 	cache.InvalidateKind(kind)
 	storage.InvalidateListCacheForKind(kind)
@@ -735,7 +720,9 @@ func TeardownObjectIDCacheTestRoot(projectRoot string) {
 	caspkg.RemoveListingIndexWriteQueueForProjectRoot(projectRoot)
 	if provider, ok := storage.GetGlobalStorageProviderCache().Get(projectRoot); ok && provider != nil {
 		shutdownCtx, cancel := stdcontext.WithTimeout(stdcontext.Background(), 2*time.Second)
-		_ = provider.Shutdown(shutdownCtx)
+		if err := provider.Shutdown(shutdownCtx); err != nil {
+			logging.LogSwallowedError(err)
+		}
 		cancel()
 		storage.GetGlobalStorageProviderCache().Delete(projectRoot)
 	}

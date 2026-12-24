@@ -6,6 +6,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
+// parseReferenceKind extracts the kind portion from a cache/pending id.
+func parseReferenceKind(refID string) string {
+	kind, _ := parseReferenceID(refID)
+	return kind
+}
+
 // parseReferenceID extracts kind from a cache/pending id. Mirrors cmd/zqk/system.parseReferenceID
 // for drainObjectIDCachePending without importing the CLI package.
 func parseReferenceID(refID string) (refKind string, actualRefID string) {
