@@ -55,18 +55,9 @@ func (iq *indexQueue) startWorker() {
 		if len(iq.queue) > 0 && !iq.isClosedOrClosing() && (iq.ctx == nil || iq.ctx.Err() == nil) {
 			iq.wakeWorkerIfNeeded()
 		}
-		// Note: wg.Done() is called by goroutinelabels.WithWaitGroup() on goroutine exit
 	}()
 
-	// Emit worker start event via coordinator/listeners
-	iq.dispatchBatchEvent(
-		ConstStreamCasIndexWorkerLifecycle,
-		fmt.Sprintf(ConstStreamEmittingWorkerStartEventForStr, iq.kind),
-		0,
-		0,
-		"start",
-		nil,
-	)
+	iq.emitWorkerLifecycle("start")
 
 	batch := make([]*indexUpdateRequest, 0, iq.batchSize)
 	batchTicker := time.NewTicker(iq.timeout)
@@ -76,141 +67,122 @@ func (iq *indexQueue) startWorker() {
 	defer idleTicker.Stop()
 
 	lastWorkTime := time.Now()
-
 	for {
 		select {
 		case <-iq.ctx.Done():
-			// Drain any remaining items in the queue without blocking
-			doneDraining := false
-			for !doneDraining {
-				select {
-				case req, ok := <-iq.queue:
-					if !ok {
-						doneDraining = true
-					} else {
-						batch = append(batch, req)
-					}
-				default:
-					doneDraining = true
-				}
-			}
-
-			// Process any remaining items in batch before shutdown
-			if len(batch) > 0 {
-				err := iq.processBatch(batch)
-				if err != nil {
-					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToProcessFinalBatchForStrDuringShutdownValN, iq.kind, err), nil).Log()
-				}
-				for _, req := range batch {
-					signalIndexUpdateCompletion(req, err)
-				}
-				iq.pendingItems.Add(int64(-len(batch)))
-			}
-			// Emit worker stop event
-			iq.dispatchBatchEvent(
-				ConstStreamCasIndexWorkerLifecycle,
-				fmt.Sprintf(ConstStreamEmittingWorkerShutdownEventForStr, iq.kind),
-				0,
-				0,
-				"shutdown",
-				nil,
-			)
+			batch = iq.drainRemainingRequests(batch)
+			iq.flushShutdownBatch(batch)
 			return
-
 		case req, ok := <-iq.queue:
 			if !ok {
-				// Channel closed - shutdown initiated
-				if len(batch) > 0 {
-					err := iq.processBatch(batch)
-					if err != nil {
-						logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToProcessFinalBatchForStrDuringShutdownValN, iq.kind, err), nil).Log()
-					}
-					for _, req := range batch {
-						signalIndexUpdateCompletion(req, err)
-					}
-					iq.pendingItems.Add(int64(-len(batch)))
-				}
-				// Emit worker stop event
-				iq.dispatchBatchEvent(
-					ConstStreamCasIndexWorkerLifecycle,
-					fmt.Sprintf(ConstStreamEmittingWorkerShutdownEventForStr, iq.kind),
-					0,
-					0,
-					"shutdown",
-					nil,
-				)
+				iq.flushShutdownBatch(batch)
 				return
 			}
-			// New work arrived - reset idle timer
 			lastWorkTime = time.Now()
 			idleTicker.Stop()
 			idleTicker.Reset(casIndexIdleTimeout)
-
-			batch = append(batch, req)
-			if len(batch) >= iq.batchSize {
-				// Batch is full - process immediately
-				err := iq.processBatch(batch)
-				// Signal completion
-				for _, req := range batch {
-					signalIndexUpdateCompletion(req, err)
-				}
-				iq.pendingItems.Add(int64(-len(batch)))
-				batch = batch[:0] // Reset batch
-				batchTicker.Stop()
-				batchTicker.Reset(iq.timeout)
-			}
-
+			batch = iq.appendAndMaybeFlushBatch(batch, req, batchTicker)
 		case <-batchTicker.C:
-			// Batch timeout reached - process current batch
-			// CRITICAL: Check context FIRST - it may have been cancelled while we were waiting
 			if iq.ctx.Err() != nil {
 				continue
 			}
 			if len(batch) > 0 {
 				lastWorkTime = time.Now()
-				err := iq.processBatch(batch)
-				// Signal completion
-				for _, req := range batch {
-					signalIndexUpdateCompletion(req, err)
-				}
-				iq.pendingItems.Add(int64(-len(batch)))
-				batch = batch[:0] // Reset batch
+				batch = iq.flushBatchAndReset(batch)
 			}
-
 		case <-idleTicker.C:
-			// Idle timeout reached - check if we should shut down
-			// CRITICAL: Check context FIRST - it may have been cancelled while we were waiting
 			if iq.ctx.Err() != nil {
 				continue
 			}
-			queueSize := len(iq.queue)
-			if queueSize == 0 && len(batch) == 0 {
-				// Queue is empty and no batch pending - check if we've been idle long enough
-				idleDuration := time.Since(lastWorkTime)
-				if idleDuration >= casIndexIdleTimeout {
-					// Been idle long enough - shut down worker (on-demand pattern)
-					// Worker will wake up again when new work arrives (via wakeWorkerIfNeeded)
-					iq.dispatchBatchEvent(
-						ConstStreamCasIndexWorkerLifecycle,
-						fmt.Sprintf(ConstStreamEmittingWorkerShutdownEventForStr, iq.kind),
-						0,
-						0,
-						"shutdown",
-						nil,
-					)
-					return // Exit worker goroutine
-				}
-				// Not idle long enough yet - reset timer
-				idleTicker.Stop()
-				idleTicker.Reset(casIndexIdleTimeout - idleDuration)
-			} else {
-				// There's work - reset idle timer
-				lastWorkTime = time.Now()
-				idleTicker.Stop()
-				idleTicker.Reset(casIndexIdleTimeout)
+			if iq.handleIdleTicker(len(batch), &lastWorkTime, idleTicker) {
+				iq.emitWorkerLifecycle("shutdown")
+				return
 			}
 		}
 	}
+}
+
+func (iq *indexQueue) emitWorkerLifecycle(status string) {
+	eventFmt := ConstStreamEmittingWorkerShutdownEventForStr
+	if status == "start" {
+		eventFmt = ConstStreamEmittingWorkerStartEventForStr
+	}
+	iq.dispatchBatchEvent(
+		ConstStreamCasIndexWorkerLifecycle,
+		fmt.Sprintf(eventFmt, iq.kind),
+		0,
+		0,
+		status,
+		nil,
+	)
+}
+
+func (iq *indexQueue) drainRemainingRequests(batch []*indexUpdateRequest) []*indexUpdateRequest {
+	for {
+		select {
+		case req, ok := <-iq.queue:
+			if !ok {
+				return batch
+			}
+			batch = append(batch, req)
+		default:
+			return batch
+		}
+	}
+}
+
+func (iq *indexQueue) flushShutdownBatch(batch []*indexUpdateRequest) {
+	if len(batch) > 0 {
+		err := iq.processBatch(batch)
+		if err != nil {
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToProcessFinalBatchForStrDuringShutdownValN, iq.kind, err), nil).Log()
+		}
+		for _, req := range batch {
+			signalIndexUpdateCompletion(req, err)
+		}
+		iq.pendingItems.Add(int64(-len(batch)))
+	}
+	iq.emitWorkerLifecycle("shutdown")
+}
+
+func (iq *indexQueue) appendAndMaybeFlushBatch(
+	batch []*indexUpdateRequest,
+	req *indexUpdateRequest,
+	batchTicker *time.Ticker,
+) []*indexUpdateRequest {
+	batch = append(batch, req)
+	if len(batch) < iq.batchSize {
+		return batch
+	}
+	batch = iq.flushBatchAndReset(batch)
+	batchTicker.Stop()
+	batchTicker.Reset(iq.timeout)
+	return batch
+}
+
+func (iq *indexQueue) flushBatchAndReset(batch []*indexUpdateRequest) []*indexUpdateRequest {
+	err := iq.processBatch(batch)
+	for _, req := range batch {
+		signalIndexUpdateCompletion(req, err)
+	}
+	iq.pendingItems.Add(int64(-len(batch)))
+	return batch[:0]
+}
+
+func (iq *indexQueue) handleIdleTicker(batchLen int, lastWorkTime *time.Time, idleTicker *time.Ticker) bool {
+	if len(iq.queue) == 0 && batchLen == 0 {
+		idleDuration := time.Since(*lastWorkTime)
+		if idleDuration >= casIndexIdleTimeout {
+			return true
+		}
+		idleTicker.Stop()
+		idleTicker.Reset(casIndexIdleTimeout - idleDuration)
+		return false
+	}
+	*lastWorkTime = time.Now()
+	idleTicker.Stop()
+	idleTicker.Reset(casIndexIdleTimeout)
+	return false
 }
 
 // processBatch processes a batch of index updates
@@ -230,7 +202,6 @@ func (iq *indexQueue) processBatch(batch []*indexUpdateRequest) error {
 	startTime := time.Now()
 	batchSize := len(batch)
 
-	// Emit batch start event via coordinator/listeners (async, non-blocking)
 	iq.dispatchBatchEvent(
 		ConstStreamListingIndexBatchEvent,
 		fmt.Sprintf(ConstStreamEmittingBatchStartEventForStrSizeInt, iq.kind, batchSize),
@@ -240,24 +211,12 @@ func (iq *indexQueue) processBatch(batch []*indexUpdateRequest) error {
 		nil,
 	)
 
-	// Emit worker lifecycle event (start) if this is the first batch after wake
-	// Note: We could track this more precisely, but for now we emit on first batch
-
-	// Record metrics: batch processing start
 	metrics := GetObjectStorageMetrics()
 	metrics.BatchesProcessed.Add(1)
 	metrics.TotalUpdatesBatched.Add(int64(batchSize))
 	iq.processedTotal.Add(int64(batchSize))
 
-	// Snapshot CAS pointer under lock (transactional pattern).
-	var cas *filecas.ContentAddressableStorage
-	if err := concurrency.RunInRLock(&iq.mu, func() error {
-		cas = iq.cas
-		return nil
-	}); err != nil {
-		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToSnapshotCasPointerValN, err), nil).Log()
-	}
-
+	cas := iq.snapshotCAS()
 	if cas == nil || cas.GetIndex() == nil {
 		err := fmt.Errorf("cas instance or index is nil for kind %s", iq.kind)
 		iq.dispatchBatchEvent(
@@ -271,95 +230,146 @@ func (iq *indexQueue) processBatch(batch []*indexUpdateRequest) error {
 		return err
 	}
 
-	// Merge batch into in-memory index under lock. Hold idx.mu only for the brief merge/copy.
-	// Do NOT hold the CAS index file lock here so that single delete (RemoveMapping) can
-	// acquire it while we do merge + validation; we acquire the file lock only for the save.
-	// so that Read/GetHash (RLock) are not blocked by slow loadLocked (ReadFile + Unmarshal).
-	// We do not reload from disk here: we preserve in-memory state and apply the batch, then
-	// save; the on-disk index is updated from this process's view (same as before).
-	reloaded := false
-	var mappingsCopy, bucketKeysCopy, createdAtsCopy map[string]string
-	if err := concurrency.RunInLock(&cas.GetIndex().Mu, func() error {
-		// Preserve in-memory mappings and bucket keys (source of truth for this process)
-		preservedMappings := make(map[string]string, len(cas.GetIndex().Mappings))
-		if cas.GetIndex().Mappings != nil {
-			maps.Copy(preservedMappings, cas.GetIndex().Mappings)
+	mappingsCopy, bucketKeysCopy, createdAtsCopy := iq.mergeBatchInMemory(cas, batch, metrics)
+	mappingsCopy, bucketKeysCopy, createdAtsCopy = iq.validateBatchMappings(cas, batch, mappingsCopy, bucketKeysCopy, createdAtsCopy, metrics)
+
+	lockHandle, lockErr := iq.acquireIndexFileLock(cas.GetIndex().FilePath, metrics)
+	if lockErr != nil {
+		return lockErr
+	}
+	defer func() {
+		if err := lockHandle.Release(); err != nil {
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToReleaseCasIndexLockForStrValN, iq.kind, err), nil).Log()
+		}
+	}()
+
+	var reloaded bool
+	mappingsCopy, bucketKeysCopy, createdAtsCopy, reloaded = iq.mergeDiskIndexUnderLock(cas, batch, mappingsCopy, bucketKeysCopy, createdAtsCopy)
+
+	saveStart := time.Now()
+	err := cas.GetIndex().SaveMappingsLocked(mappingsCopy, bucketKeysCopy, createdAtsCopy)
+	duration := time.Since(startTime)
+	saveDuration := time.Since(saveStart)
+
+	if err == nil {
+		reconcilePendingVisibilityAfterDurableSave(cas.GetIndex().FilePath, batch, mappingsCopy)
+	}
+
+	recordBatchSaveMetrics(metrics, err, duration, saveDuration, reloaded)
+
+	status := "complete"
+	if err != nil {
+		status = "error"
+	}
+	iq.dispatchBatchEvent(
+		ConstStreamListingIndexBatchEvent,
+		fmt.Sprintf(ConstStreamEmittingBatchStrEventForStrSizeInt, status, iq.kind, batchSize),
+		batchSize,
+		duration,
+		status,
+		err,
+	)
+
+	return err
+}
+
+func (iq *indexQueue) snapshotCAS() CASIndexTarget {
+	var cas CASIndexTarget
+	if err := concurrency.RunInRLock(&iq.mu, func() error {
+		cas = iq.cas
+		return nil
+	}); err != nil {
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToSnapshotCasPointerValN, err), nil).Log()
+	}
+	return normalizeCASIndexTarget(cas)
+}
+
+func (iq *indexQueue) mergeBatchInMemory(
+	cas CASIndexTarget,
+	batch []*indexUpdateRequest,
+	metrics *CASMetrics,
+) (mappingsCopy, bucketKeysCopy, createdAtsCopy map[string]string) {
+	idx := cas.GetIndex()
+	if err := concurrency.RunInLock(&idx.Mu, func() error {
+		preservedMappings := make(map[string]string, len(idx.Mappings))
+		if idx.Mappings != nil {
+			maps.Copy(preservedMappings, idx.Mappings)
 		}
 		var preservedBucketKeys map[string]string
-		if len(cas.GetIndex().BucketKeys) > 0 {
-			preservedBucketKeys = make(map[string]string, len(cas.GetIndex().BucketKeys))
-			maps.Copy(preservedBucketKeys, cas.GetIndex().BucketKeys)
+		if len(idx.BucketKeys) > 0 {
+			preservedBucketKeys = make(map[string]string, len(idx.BucketKeys))
+			maps.Copy(preservedBucketKeys, idx.BucketKeys)
 		}
 
-		// Use preserved state (no disk reload while holding lock — avoids blocking single delete/Read)
-		cas.GetIndex().Mappings = preservedMappings
-		if preservedBucketKeys != nil {
-			cas.GetIndex().BucketKeys = preservedBucketKeys
-		} else {
-			cas.GetIndex().BucketKeys = nil
+		idx.Mappings = preservedMappings
+		idx.BucketKeys = preservedBucketKeys
+		if idx.CreatedAt != nil {
+			createdAtPreserved := make(map[string]string, len(idx.CreatedAt))
+			maps.Copy(createdAtPreserved, idx.CreatedAt)
+			idx.CreatedAt = createdAtPreserved
 		}
 
-		// Preserve and merge CreatedAt (for high-volume kinds)
-		if cas.GetIndex().CreatedAt != nil {
-			createdAtPreserved := make(map[string]string, len(cas.GetIndex().CreatedAt))
-			maps.Copy(createdAtPreserved, cas.GetIndex().CreatedAt)
-			cas.GetIndex().CreatedAt = createdAtPreserved
-		}
-
-		adds := int64(0)
-		for _, req := range batch {
-			if !req.remove {
-				cas.GetIndex().Mappings[req.objectID] = req.hash
-				adds++
-				if req.bucketKey != emptyValue {
-					if cas.GetIndex().BucketKeys == nil {
-						cas.GetIndex().BucketKeys = make(map[string]string)
-					}
-					cas.GetIndex().BucketKeys[req.objectID] = req.bucketKey
-				}
-				if req.createdAt != emptyValue {
-					if cas.GetIndex().CreatedAt == nil {
-						cas.GetIndex().CreatedAt = make(map[string]string)
-					}
-					cas.GetIndex().CreatedAt[req.objectID] = req.createdAt
-				}
-			} else {
-				delete(cas.GetIndex().Mappings, req.objectID)
-				if cas.GetIndex().BucketKeys != nil {
-					delete(cas.GetIndex().BucketKeys, req.objectID)
-				}
-				if cas.GetIndex().CreatedAt != nil {
-					delete(cas.GetIndex().CreatedAt, req.objectID)
-				}
-			}
-		}
+		adds := applyBatchMutationsToIndex(idx, batch)
 		metrics.IndexEntriesAdded.Add(adds)
 
-		// Copy mappings, bucket keys, and created_at for save while still holding idx.mu
-		mappingsCopy = make(map[string]string, len(cas.GetIndex().Mappings))
-		maps.Copy(mappingsCopy, cas.GetIndex().Mappings)
-		if len(cas.GetIndex().BucketKeys) > 0 {
-			bucketKeysCopy = make(map[string]string, len(cas.GetIndex().BucketKeys))
-			maps.Copy(bucketKeysCopy, cas.GetIndex().BucketKeys)
+		mappingsCopy = make(map[string]string, len(idx.Mappings))
+		maps.Copy(mappingsCopy, idx.Mappings)
+		if len(idx.BucketKeys) > 0 {
+			bucketKeysCopy = make(map[string]string, len(idx.BucketKeys))
+			maps.Copy(bucketKeysCopy, idx.BucketKeys)
 		}
-		if len(cas.GetIndex().CreatedAt) > 0 {
-			createdAtsCopy = make(map[string]string, len(cas.GetIndex().CreatedAt))
-			maps.Copy(createdAtsCopy, cas.GetIndex().CreatedAt)
+		if len(idx.CreatedAt) > 0 {
+			createdAtsCopy = make(map[string]string, len(idx.CreatedAt))
+			maps.Copy(createdAtsCopy, idx.CreatedAt)
 		}
 		return nil
 	}); err != nil {
 		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToMergeBatchIntoInMemoryIndexValN, err), nil).Log()
 	}
+	return mappingsCopy, bucketKeysCopy, createdAtsCopy
+}
 
-	// Validate mappings before save: remove entries pointing to non-existent files.
-	// This prevents stale entries from being persisted (e.g., files deleted externally).
-	// See core-backlog for root cause analysis.
-	//
-	// Uses ValidationStrategy pattern to allow sync (default) or async validation.
-	// See core-backlog for strategy abstraction design.
+func applyBatchMutationsToIndex(idx *filecas.IDIndex, batch []*indexUpdateRequest) int64 {
+	var adds int64
+	for _, req := range batch {
+		if !req.remove {
+			idx.Mappings[req.objectID] = req.hash
+			adds++
+			if req.bucketKey != emptyValue {
+				if idx.BucketKeys == nil {
+					idx.BucketKeys = make(map[string]string)
+				}
+				idx.BucketKeys[req.objectID] = req.bucketKey
+			}
+			if req.createdAt != emptyValue {
+				if idx.CreatedAt == nil {
+					idx.CreatedAt = make(map[string]string)
+				}
+				idx.CreatedAt[req.objectID] = req.createdAt
+			}
+			continue
+		}
+		delete(idx.Mappings, req.objectID)
+		if idx.BucketKeys != nil {
+			delete(idx.BucketKeys, req.objectID)
+		}
+		if idx.CreatedAt != nil {
+			delete(idx.CreatedAt, req.objectID)
+		}
+	}
+	return adds
+}
+
+func (iq *indexQueue) validateBatchMappings(
+	cas CASIndexTarget,
+	batch []*indexUpdateRequest,
+	mappingsCopy, bucketKeysCopy, createdAtsCopy map[string]string,
+	metrics *CASMetrics,
+) (map[string]string, map[string]string, map[string]string) {
 	validationStart := time.Now()
 	strategy := GlobalValidationRegistry.GetStrategy(iq.kind)
 	mappingsCopy, bucketKeysCopy, staleCount := strategy.ValidateMappings(cas.GetKindDir(), mappingsCopy, bucketKeysCopy)
+
 	// In-flight batch adds are authoritative: async cache lag must not omit them from the
 	// process view before cross-process merge (re-apply after reload is a second belt).
 	for _, req := range batch {
@@ -379,7 +389,6 @@ func (iq *indexQueue) processBatch(batch []*indexUpdateRequest) error {
 			}
 		}
 	}
-	// Keep only created_at for IDs still in mappings (stale entries were removed by validation)
 	if createdAtsCopy != nil && len(mappingsCopy) < len(createdAtsCopy) {
 		filtered := make(map[string]string, len(mappingsCopy))
 		for id := range mappingsCopy {
@@ -391,7 +400,6 @@ func (iq *indexQueue) processBatch(batch []*indexUpdateRequest) error {
 	}
 	validationDuration := time.Since(validationStart)
 
-	// Record metrics for both global CAS metrics and per-kind validation metrics
 	metrics.StaleValidationTimeNs.Add(int64(validationDuration))
 	if staleCount > 0 {
 		metrics.StaleEntriesRemoved.Add(int64(staleCount))
@@ -399,208 +407,174 @@ func (iq *indexQueue) processBatch(batch []*indexUpdateRequest) error {
 	kindMetrics := GlobalGetValidationMetrics(iq.kind)
 	kindMetrics.RecordValidation(int64(validationDuration), len(mappingsCopy)+staleCount, staleCount)
 
-	// Acquire CAS index file lock only for the save so single delete (RemoveMapping) can
-	// acquire it while we do merge + validation instead of blocking for the full batch.
+	return mappingsCopy, bucketKeysCopy, createdAtsCopy
+}
+
+func (iq *indexQueue) acquireIndexFileLock(indexFilePath string, metrics *CASMetrics) (file_pkg.LockHandle, error) {
 	lockStart := time.Now()
-	lockPath := cas.GetIndex().FilePath + ".lock"
+	lockPath := indexFilePath + ".lock"
 	lockStrategy := file_pkg.NewAutoCleanupStrategy()
 	lockHandle, lockErr := lockStrategy.AcquireLock(lockPath, 30*time.Second)
 	if lockErr != nil {
 		metrics.RecordIndexFileLock(false, time.Since(lockStart))
-		return errfmt.Newf(ConstStreamFailedToAcquireCasIndexLockForSave).Wrap(lockErr)
+		return nil, errfmt.Newf(ConstStreamFailedToAcquireCasIndexLockForSave).Wrap(lockErr)
 	}
 	metrics.RecordIndexFileLock(true, time.Since(lockStart))
-	defer func() {
-		if err := lockHandle.Release(); err != nil {
-			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToReleaseCasIndexLockForStrValN, iq.kind, err), nil).Log()
-		}
-	}()
+	return lockHandle, nil
+}
 
-	// Cross-process merge: each short-lived CLI process has a partial in-memory index.
-	// Saving only that view clobbers peer creates (parallel `zqk object create`). Under the
-	// file lock, reload disk and overlay this process's mappings (process wins on conflict).
-	if err := concurrency.RunInLock(&cas.GetIndex().Mu, func() error {
+func (iq *indexQueue) mergeDiskIndexUnderLock(
+	cas CASIndexTarget,
+	batch []*indexUpdateRequest,
+	mappingsCopy, bucketKeysCopy, createdAtsCopy map[string]string,
+) (map[string]string, map[string]string, map[string]string, bool) {
+	reloaded := false
+	idx := cas.GetIndex()
+	if err := concurrency.RunInLock(&idx.Mu, func() error {
 		processMaps := mappingsCopy
 		processBuckets := bucketKeysCopy
 		processCreated := createdAtsCopy
-		if loadErr := cas.GetIndex().LoadLocked(); loadErr != nil {
-			// No disk yet / unreadable: keep process view.
+		if loadErr := idx.LoadLocked(); loadErr != nil {
 			logging.LogSwallowedError(loadErr)
 			return nil
 		}
 		reloaded = true
-		// Disk-preferred merge: a full process overlay clobbered healed indexes when a
-		// long-lived process (scheduler / system check) held stale in-memory mappings.
-		// TRACK: follow-up in kernel backlog
-		mergedMaps := filecas.MergeCASIndexMaps(cas.GetKindDir(), cas.GetIndex().Mappings, processMaps)
-		// Re-apply this batch after disk merge so ValidateMappings cache-lag drops cannot
-		// omit in-flight creates from the durable save (adds are authoritative for this batch).
-		for _, req := range batch {
-			if req == nil {
-				continue
-			}
-			if req.remove {
-				delete(mergedMaps, req.objectID)
-				continue
-			}
+		mergedMaps := filecas.MergeCASIndexMaps(cas.GetKindDir(), idx.Mappings, processMaps)
+		applyBatchOverlayToMapping(mergedMaps, batch, func(req *indexUpdateRequest) (string, bool) {
 			if req.objectID != emptyValue && req.hash != emptyValue {
-				mergedMaps[req.objectID] = req.hash
+				return req.hash, true
 			}
-		}
-		var mergedBuckets map[string]string
-		if len(cas.GetIndex().BucketKeys) > 0 || len(processBuckets) > 0 {
-			mergedBuckets = make(map[string]string)
-			if cas.GetIndex().BucketKeys != nil {
-				maps.Copy(mergedBuckets, cas.GetIndex().BucketKeys)
-			}
-			for id, k := range processBuckets {
-				mergedBuckets[id] = k
-			}
-			for _, req := range batch {
-				if req == nil {
-					continue
-				}
-				if req.remove {
-					delete(mergedBuckets, req.objectID)
-					continue
-				}
-				if req.bucketKey != emptyValue {
-					mergedBuckets[req.objectID] = req.bucketKey
-				}
-			}
-		}
-		var mergedCreated map[string]string
-		if len(cas.GetIndex().CreatedAt) > 0 || len(processCreated) > 0 {
-			mergedCreated = make(map[string]string)
-			if cas.GetIndex().CreatedAt != nil {
-				maps.Copy(mergedCreated, cas.GetIndex().CreatedAt)
-			}
-			for id, t := range processCreated {
-				mergedCreated[id] = t
-			}
-			for _, req := range batch {
-				if req == nil {
-					continue
-				}
-				if req.remove {
-					delete(mergedCreated, req.objectID)
-					continue
-				}
-				if req.createdAt != emptyValue {
-					mergedCreated[req.objectID] = req.createdAt
-				}
-			}
-		}
-		if mergedMaps != nil {
-			mappingsCopy = make(map[string]string, len(mergedMaps))
-			maps.Copy(mappingsCopy, mergedMaps)
-		}
-		if mergedBuckets != nil {
-			bucketKeysCopy = make(map[string]string, len(mergedBuckets))
-			maps.Copy(bucketKeysCopy, mergedBuckets)
-		}
-		if mergedCreated != nil {
-			createdAtsCopy = make(map[string]string, len(mergedCreated))
-			maps.Copy(createdAtsCopy, mergedCreated)
-		}
-		cas.GetIndex().Mappings = mergedMaps
-		cas.GetIndex().BucketKeys = mergedBuckets
-		cas.GetIndex().CreatedAt = mergedCreated
+			return "", false
+		})
+
+		mergedBuckets := mergeAuxiliaryMapWithBatch(idx.BucketKeys, processBuckets, batch, func(req *indexUpdateRequest) (string, bool) {
+			return req.bucketKey, req.bucketKey != emptyValue
+		})
+		mergedCreated := mergeAuxiliaryMapWithBatch(idx.CreatedAt, processCreated, batch, func(req *indexUpdateRequest) (string, bool) {
+			return req.createdAt, req.createdAt != emptyValue
+		})
+
+		mappingsCopy = cloneOptionalMap(mergedMaps, mappingsCopy)
+		bucketKeysCopy = cloneOptionalMap(mergedBuckets, bucketKeysCopy)
+		createdAtsCopy = cloneOptionalMap(mergedCreated, createdAtsCopy)
+		idx.Mappings = mergedMaps
+		idx.BucketKeys = mergedBuckets
+		idx.CreatedAt = mergedCreated
 		return nil
 	}); err != nil {
 		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToMergeBatchIntoInMemoryIndexValN, err), nil).Log()
 	}
+	return mappingsCopy, bucketKeysCopy, createdAtsCopy, reloaded
+}
 
-	// Save index ONCE with all updates (atomic)
-	// NOTE: saveMappingsLocked requires the index file lock already be held.
-	saveStart := time.Now()
-	err := cas.GetIndex().SaveMappingsLocked(mappingsCopy, bucketKeysCopy, createdAtsCopy)
-	duration := time.Since(startTime)
-	saveDuration := time.Since(saveStart)
-
-	// Normal create/update path persists the index via this queue, not filecas.IDIndex.SetMapping.
-	// Evict pending only after durable save succeeds (ADR-CAS-PENDING-VISIBILITY-LAYER §3).
-	if err == nil {
-		for _, req := range batch {
-			if req == nil {
-				continue
-			}
-			if req.remove {
-				if pendingCache := GetCASPendingVisibilityCache(ProjectRootFromCASIndexPath(cas.GetIndex().FilePath)); pendingCache != nil {
-					_ = pendingCache.EvictPending(req.objectID) //nolint:errcheck // best-effort; durable remove is source of truth
-				}
-				continue
-			}
-			// Only confirm when this save actually retained the mapping (not stripped as "stale").
-			if mappingsCopy != nil && mappingsCopy[req.objectID] == req.hash {
-				ConfirmPendingAfterDurableMapping(cas.GetIndex().FilePath, req.objectID, req.hash)
-			}
+func applyBatchOverlayToMapping(
+	target map[string]string,
+	batch []*indexUpdateRequest,
+	extract func(req *indexUpdateRequest) (string, bool),
+) {
+	for _, req := range batch {
+		if req == nil {
+			continue
+		}
+		if req.remove {
+			delete(target, req.objectID)
+			continue
+		}
+		if val, ok := extract(req); ok {
+			target[req.objectID] = val
 		}
 	}
+}
 
-	// Record metrics: batch processing completion
+func mergeAuxiliaryMapWithBatch(
+	diskMap, processMap map[string]string,
+	batch []*indexUpdateRequest,
+	extract func(req *indexUpdateRequest) (string, bool),
+) map[string]string {
+	if len(diskMap) == 0 && len(processMap) == 0 {
+		return nil
+	}
+	merged := make(map[string]string)
+	if diskMap != nil {
+		maps.Copy(merged, diskMap)
+	}
+	for id, v := range processMap {
+		merged[id] = v
+	}
+	applyBatchOverlayToMapping(merged, batch, extract)
+	return merged
+}
+
+func cloneOptionalMap(src, fallback map[string]string) map[string]string {
+	if src == nil {
+		return fallback
+	}
+	out := make(map[string]string, len(src))
+	maps.Copy(out, src)
+	return out
+}
+
+func reconcilePendingVisibilityAfterDurableSave(
+	indexFilePath string,
+	batch []*indexUpdateRequest,
+	mappingsCopy map[string]string,
+) {
+	for _, req := range batch {
+		if req == nil {
+			continue
+		}
+		if req.remove {
+			if pendingCache := GetCASPendingVisibilityCache(ProjectRootFromCASIndexPath(indexFilePath)); pendingCache != nil {
+				if evictErr := pendingCache.EvictPending(req.objectID); evictErr != nil {
+					logging.LogSwallowedError(evictErr)
+				}
+			}
+			continue
+		}
+		if mappingsCopy != nil && mappingsCopy[req.objectID] == req.hash {
+			ConfirmPendingAfterDurableMapping(indexFilePath, req.objectID, req.hash)
+		}
+	}
+}
+
+func recordBatchSaveMetrics(metrics *CASMetrics, err error, duration, saveDuration time.Duration, reloaded bool) {
 	batchDurationNs := int64(duration)
 	if err != nil {
 		metrics.BatchProcessingFailures.Add(1)
 		metrics.IndexFailures.Add(1)
 	} else {
-		// Record successful batch save
 		metrics.IndexSaves.Add(1)
 		saveDurationNs := int64(saveDuration)
 		metrics.TotalIndexTime.Add(saveDurationNs)
 		metrics.TotalBatchProcessingTime.Add(batchDurationNs)
+		updateAtomicMax(&metrics.MaxIndexTime, saveDurationNs)
+		updateAtomicMax(&metrics.MaxBatchProcessingTime, batchDurationNs)
 
-		// Update max index time
-		for {
-			current := metrics.MaxIndexTime.Load()
-			if saveDurationNs <= current {
-				break
-			}
-			if metrics.MaxIndexTime.CompareAndSwap(current, saveDurationNs) {
-				break
-			}
-		}
-
-		// Update max batch processing time
-		for {
-			current := metrics.MaxBatchProcessingTime.Load()
-			if batchDurationNs <= current {
-				break
-			}
-			if metrics.MaxBatchProcessingTime.CompareAndSwap(current, batchDurationNs) {
-				break
-			}
-		}
-
-		// Update average batch size (simple moving average)
 		batches := metrics.BatchesProcessed.Load()
 		if batches > 0 {
 			totalUpdates := metrics.TotalUpdatesBatched.Load()
-			avgSize := totalUpdates / batches
-			metrics.AverageBatchSize.Store(avgSize)
+			metrics.AverageBatchSize.Store(totalUpdates / batches)
 		}
 	}
 
-	// Record reload metric if index was reloaded
 	if reloaded {
 		metrics.IndexReloadsDuringSetMapping.Add(1)
 	}
+}
 
-	// Emit batch completion event via coordinator/listeners (async, non-blocking)
-	status := "complete"
-	if err != nil {
-		status = "error"
+func updateAtomicMax(target interface {
+	Load() int64
+	CompareAndSwap(old, new int64) bool
+}, candidate int64) {
+	for {
+		current := target.Load()
+		if candidate <= current {
+			return
+		}
+		if target.CompareAndSwap(current, candidate) {
+			return
+		}
 	}
-	iq.dispatchBatchEvent(
-		ConstStreamListingIndexBatchEvent,
-		fmt.Sprintf(ConstStreamEmittingBatchStrEventForStrSizeInt, status, iq.kind, batchSize),
-		batchSize,
-		duration,
-		status,
-		err,
-	)
-
-	return err
 }
 
 // signalIndexUpdateCompletion signals completion of an index update request

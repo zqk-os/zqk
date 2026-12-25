@@ -162,13 +162,33 @@ type indexUpdateRequest struct {
 	startedAt   time.Time
 }
 
+// CASIndexTarget defines the CAS capabilities required by ListingIndexWriteQueue workers.
+type CASIndexTarget interface {
+	GetKindDir() string
+	GetIndex() *filecas.IDIndex
+}
+
+// CASStoreTarget aliases filecas.ContentAddressableStorage so ListingIndexWriteQueue
+// satisfies filecas.IndexWriteQueue while decoupling concrete package-qualified parameters.
+type CASStoreTarget = filecas.ContentAddressableStorage
+
+func normalizeCASIndexTarget(cas CASIndexTarget) CASIndexTarget {
+	if cas == nil {
+		return nil
+	}
+	if raw, ok := cas.(*filecas.ContentAddressableStorage); ok && raw == nil {
+		return nil
+	}
+	return cas
+}
+
 // indexQueue manages batched writes for a single kind's CAS index
 // Implements the "On-Demand Worker" pattern (wake-on-work with idle shutdown)
 type indexQueue struct {
 	parentQueue      *ListingIndexWriteQueue
 	kind             string
 	queue            chan *indexUpdateRequest
-	cas              *filecas.ContentAddressableStorage
+	cas              CASIndexTarget
 	batchSize        int
 	timeout          time.Duration
 	workerRunning    atomic.Int32 // Atomic flag to track if worker is currently running
@@ -338,7 +358,9 @@ func SetListingIndexWriteQueueFactoryToPerProjectRoot() {
 			}
 			if _, retired := retiredProjectRoots[projectRoot]; retired {
 				newQ := NewListingIndexWriteQueueForTest()
-				_ = newQ.Shutdown()
+				if shutdownErr := newQ.Shutdown(); shutdownErr != nil {
+					logging.LogSwallowedError(shutdownErr)
+				}
 				q = newQ
 				return nil
 			}
@@ -375,14 +397,18 @@ func RemoveListingIndexWriteQueueForProjectRoot(projectRoot string) {
 
 // ResetListingIndexWriteQueuesForTesting drains and removes all queues and clears retired roots.
 func ResetListingIndexWriteQueuesForTesting() {
-	_ = concurrency.RunInLock(&perProjectRootQueuesMu, func() error {
+	if err := concurrency.RunInLock(&perProjectRootQueuesMu, func() error {
 		for root, q := range perProjectRootQueues {
-			_ = q.Shutdown()
+			if shutdownErr := q.Shutdown(); shutdownErr != nil {
+				logging.LogSwallowedError(shutdownErr)
+			}
 			delete(perProjectRootQueues, root)
 		}
 		clear(retiredProjectRoots)
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // NewListingIndexWriteQueue creates a new CAS index write queue (not registered with shutdown coordinator).
