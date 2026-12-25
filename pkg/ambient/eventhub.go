@@ -10,6 +10,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -139,7 +140,7 @@ func (h *eventHubImpl) Publish(ctx context.Context, event Event) error {
 			targetURI := ""
 
 			if payloadMap, ok := event.Payload.(map[string]any); ok {
-				if filePath, ok := payloadMap["file"].(string); ok && filePath != "" {
+				if filePath := objects.GetString(payloadMap, "file"); filePath != "" {
 					if strings.HasSuffix(filePath, ".md") {
 						targetKind = objects.KindDocEntry
 						targetURI = filePath
@@ -168,7 +169,9 @@ func (h *eventHubImpl) Publish(ctx context.Context, event Event) error {
 				CreatedAt:  event.Timestamp.Format(time.RFC3339),
 			}
 
-			_ = storage.CreateAuditEventWithBuilder(context.Background(), root, sCtx, nil, opts)
+			if auditErr := storage.CreateAuditEventWithBuilder(context.Background(), root, sCtx, nil, opts); auditErr != nil {
+				logging.LogSwallowedError(auditErr)
+			}
 		}
 		metricsrecording.DispatchAsyncAuditMetricsEvent(func(run func()) {
 			goroutinelabels.NewGoroutine("ambient_audit", "emit audit for ambient event").StartSimple(run)

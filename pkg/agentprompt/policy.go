@@ -20,14 +20,22 @@ type PolicyEnforcement struct {
 
 const maxFallbackPolicies = 10
 
-// LoadActivePolicies fetches all active policy objects from the Knowledge Kernel.
-// Prefer LoadBoundPolicies for task prompts — the full catalog must not be inlined.
-func LoadActivePolicies(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext) (*PolicyEnforcement, error) {
+func preparePolicyContext(ctx context.Context, sp storage.ObjectStorageProvider) (context.Context, bool) {
 	if sp == nil {
-		return &PolicyEnforcement{}, nil
+		return ctx, false
 	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	return ctx, true
+}
+
+// LoadActivePolicies fetches all active policy objects from the Knowledge Kernel.
+// Prefer LoadBoundPolicies for task prompts — the full catalog must not be inlined.
+func LoadActivePolicies(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext) (*PolicyEnforcement, error) {
+	var ok bool
+	if ctx, ok = preparePolicyContext(ctx, sp); !ok {
+		return &PolicyEnforcement{}, nil
 	}
 	storageCtx := &pkgctx.StorageContext{}
 	filter := storage.ListFilter{
@@ -50,11 +58,9 @@ func LoadActivePolicies(ctx context.Context, sp storage.ObjectStorageProvider, s
 
 // LoadBoundPolicies loads standing + persona-bound policies by ID (not the whole catalog).
 func LoadBoundPolicies(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, personaID string) (*PolicyEnforcement, error) {
-	if sp == nil {
+	var ok bool
+	if ctx, ok = preparePolicyContext(ctx, sp); !ok {
 		return &PolicyEnforcement{}, nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	var ids []string
 	if pid := strings.TrimSpace(personaID); pid != "" && strings.HasPrefix(strings.ToUpper(pid), "PER-") {

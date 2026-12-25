@@ -443,17 +443,17 @@ func (s *AmbientIntentStream) EvaluateRunwayDepth() (float64, WatermarkThreshold
 
 	pending := s.ring.Size()
 	depth := float64(pending) / float64(agents)
+	return depth, classifyRunwayThreshold(depth, crit, warn)
+}
 
-	var threshold WatermarkThreshold
+func classifyRunwayThreshold(depth, crit, warn float64) WatermarkThreshold {
 	if depth <= crit {
-		threshold = WatermarkThresholdCritical
-	} else if depth <= warn {
-		threshold = WatermarkThresholdWarning
-	} else {
-		threshold = WatermarkThresholdNominal
+		return WatermarkThresholdCritical
 	}
-
-	return depth, threshold
+	if depth <= warn {
+		return WatermarkThresholdWarning
+	}
+	return WatermarkThresholdNominal
 }
 
 // Snapshot returns a point-in-time SwarmRunwaySnapshot.

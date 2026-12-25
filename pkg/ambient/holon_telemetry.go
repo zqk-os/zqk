@@ -481,15 +481,22 @@ func LoadTelemetryStateFile(filePath string) (*MiddleBrainTelemetrySnapshot, err
 	return &snap, nil
 }
 
-// EmitTelemetryToChannel emits a telemetry snapshot to a channel non-blockingly.
-// Returns ErrNilTelemetryChannel if ch is nil, ErrNilTelemetrySnapshot if snap is nil,
-// and ErrTelemetryChannelFull if the channel buffer is exhausted.
-func EmitTelemetryToChannel(ctx context.Context, ch chan<- *MiddleBrainTelemetrySnapshot, snap *MiddleBrainTelemetrySnapshot) error {
+func validateTelemetryEmitArgs(ch chan<- *MiddleBrainTelemetrySnapshot, snap *MiddleBrainTelemetrySnapshot) error {
 	if ch == nil {
 		return ErrNilTelemetryChannel
 	}
 	if snap == nil {
 		return ErrNilTelemetrySnapshot
+	}
+	return nil
+}
+
+// EmitTelemetryToChannel emits a telemetry snapshot to a channel non-blockingly.
+// Returns ErrNilTelemetryChannel if ch is nil, ErrNilTelemetrySnapshot if snap is nil,
+// and ErrTelemetryChannelFull if the channel buffer is exhausted.
+func EmitTelemetryToChannel(ctx context.Context, ch chan<- *MiddleBrainTelemetrySnapshot, snap *MiddleBrainTelemetrySnapshot) error {
+	if err := validateTelemetryEmitArgs(ch, snap); err != nil {
+		return err
 	}
 	if ctx != nil && ctx.Err() != nil {
 		return ctx.Err()
@@ -505,11 +512,8 @@ func EmitTelemetryToChannel(ctx context.Context, ch chan<- *MiddleBrainTelemetry
 
 // EmitTelemetryWithTimeout attempts to emit a snapshot to a channel with a bounded timeout before failing closed.
 func EmitTelemetryWithTimeout(ctx context.Context, ch chan<- *MiddleBrainTelemetrySnapshot, snap *MiddleBrainTelemetrySnapshot, timeout time.Duration) error {
-	if ch == nil {
-		return ErrNilTelemetryChannel
-	}
-	if snap == nil {
-		return ErrNilTelemetrySnapshot
+	if err := validateTelemetryEmitArgs(ch, snap); err != nil {
+		return err
 	}
 	if timeout <= 0 {
 		return EmitTelemetryToChannel(ctx, ch, snap)

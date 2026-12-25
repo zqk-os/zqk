@@ -9,6 +9,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -49,7 +50,11 @@ func (WorktreeBuildCheck) Verify(ctx context.Context, worktreeRoot string) error
 	if err != nil {
 		return errfmt.Newf("worktree build check: create temp dir").Wrap(err)
 	}
-	defer func() { _ = fileutil.RemoveAll(tmpDir) }()
+	defer func() {
+		if rmErr := fileutil.RemoveAll(tmpDir); rmErr != nil {
+			logging.LogSwallowedError(rmErr)
+		}
+	}()
 
 	outBin := filepath.Join(tmpDir, "worktree-build-check")
 	cmd := execwrap.CommandContext(timeoutCtx, goTool, goBuildVerb, goOutputFlag, outBin, pkg)

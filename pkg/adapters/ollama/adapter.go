@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/llm"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -167,7 +168,9 @@ func localListening() bool {
 		if err != nil {
 			continue
 		}
-		_ = conn.Close()
+		if closeErr := conn.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
 		return true
 	}
 	return false

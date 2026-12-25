@@ -106,7 +106,9 @@ func (d *AutoMergeDaemon) verifyAndMerge(ctx context.Context, pr PR) error {
 		return errfmt.Newf("git worktree add failed").Wrap(err)
 	}
 	defer func() {
-		_ = d.execFn(context.Background(), gitCmd, "worktree", "remove", "--force", tmpDir).Run()
+		if rmErr := d.execFn(context.Background(), gitCmd, "worktree", "remove", "--force", tmpDir).Run(); rmErr != nil {
+			logging.LogSwallowedError(rmErr)
+		}
 	}()
 
 	// Build all in worktree

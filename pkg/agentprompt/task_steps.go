@@ -73,13 +73,20 @@ func FormatTaskStepsPromptSectionWithConstraints(stepsRaw any, workClass WorkCla
 		if !workClass.IsCode() {
 			return ""
 		}
-		if NormalizePromptHost(host) == HostClaudeCode {
-			exe := brand.ExecutableName()
-			verifyStep := fmt.Sprintf("Run the project's test and lint suite (or `%s test discover` / `%s test run`) to confirm zero regressions and acceptance criteria pass.", exe, exe)
-			if IsGoProject(projectRoot) {
-				verifyStep = fmt.Sprintf("Run the Go test and lint suite (e.g. `go test ./...` or `%s test run`) to confirm zero regressions and acceptance criteria pass.", exe)
-			}
-			return strings.TrimSpace(fmt.Sprintf(`## Mandatory Execution Steps (Mutation Evidence Required)
+		return formatDefaultCodeTaskSteps(host, projectRoot)
+	}
+
+	return formatExplicitTaskSteps(steps, workClass)
+}
+
+func formatDefaultCodeTaskSteps(host, projectRoot string) string {
+	if NormalizePromptHost(host) == HostClaudeCode {
+		exe := brand.ExecutableName()
+		verifyStep := fmt.Sprintf("Run the project's test and lint suite (or `%s test discover` / `%s test run`) to confirm zero regressions and acceptance criteria pass.", exe, exe)
+		if IsGoProject(projectRoot) {
+			verifyStep = fmt.Sprintf("Run the Go test and lint suite (e.g. `go test ./...` or `%s test run`) to confirm zero regressions and acceptance criteria pass.", exe)
+		}
+		return strings.TrimSpace(fmt.Sprintf(`## Mandatory Execution Steps (Mutation Evidence Required)
 Execute following steps in order to avoid read-looping and ensure mutation evidence:
 1. **Scope & Existing Test Inspection**
    - Read target file(s) and existing tests to verify baseline behavior.
@@ -89,9 +96,9 @@ Execute following steps in order to avoid read-looping and ensure mutation evide
    - %s
 4. **Completion & Mutation Evidence Summary**
    - Provide concise completion summary referencing the modified paths.`, verifyStep))
-		}
-		// Synthesize mandatory execution steps for coding tasks without explicit task_steps
-		return strings.TrimSpace(`## Mandatory Execution Steps (Mutation Evidence Required)
+	}
+	// Synthesize mandatory execution steps for coding tasks without explicit task_steps
+	return strings.TrimSpace(`## Mandatory Execution Steps (Mutation Evidence Required)
 Execute following steps in order to avoid read-looping and ensure mutation evidence:
 1. **Scope & Existing Test Inspection**
    - Read target file(s) and existing tests to verify baseline behavior.
@@ -101,8 +108,9 @@ Execute following steps in order to avoid read-looping and ensure mutation evide
    - Run tests to confirm zero regressions and acceptance criteria pass.
 4. **Completion & Mutation Evidence Summary**
    - Provide concise completion summary referencing the modified paths.`)
-	}
+}
 
+func formatExplicitTaskSteps(steps []map[string]any, workClass WorkClass) string {
 	var sb strings.Builder
 	sb.WriteString("## Sequenced Task Steps (Mandatory Execution Order)\n")
 	if workClass.IsCode() {

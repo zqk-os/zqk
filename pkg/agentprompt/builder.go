@@ -186,20 +186,7 @@ func BuildTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secC
 // ContextSizeReport (Issue #2757) and block attribution list (Issue #2718 --explain).
 func BuildTaskPromptWithStats(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, projectRoot string, opts TaskPromptOptions) (string, ContextSizeReport, []ContextBlockAttribution, error) {
 	if opts.Layer == PromptLayerPersist {
-		env, err := BuildTaskEnvelope(ctx, sp, secCtx, projectRoot, opts)
-		if err != nil {
-			return "", ContextSizeReport{}, nil, err
-		}
-		rep := ContextSizeReport{
-			TotalChars:      len(env.Description),
-			EstimatedTokens: len(env.Description) / 4,
-			Parts: []ContextPartSize{{
-				Name:            "persist_envelope",
-				Chars:           len(env.Description),
-				EstimatedTokens: len(env.Description) / 4,
-			}},
-		}
-		return env.Description, rep, nil, nil
+		return buildPersistLayerPrompt(ctx, sp, secCtx, projectRoot, opts)
 	}
 
 	personaID := resolvePersonaID(opts)
@@ -208,129 +195,181 @@ func BuildTaskPromptWithStats(ctx context.Context, sp storage.ObjectStorageProvi
 		opts.WorkClass = WorkClassReadOnly
 	}
 
-	// 0. Optional explicit PROMPT-* template composition (fail-closed on missing/non-active/archived).
-	var promptTemplateSection string
-	templateID := strings.TrimSpace(opts.PromptTemplateID)
-	if templateID != "" {
-		tplTitle, tplBody, tplErr := LoadActivePromptTemplate(ctx, sp, secCtx, templateID)
-		if tplErr != nil {
-			return "", ContextSizeReport{}, nil, tplErr
-		}
-		promptTemplateSection = FormatPromptTemplateSection(templateID, tplTitle, tplBody)
+	promptTemplateSection, templateID, err := loadPromptTemplateSection(ctx, sp, secCtx, opts.PromptTemplateID)
+	if err != nil {
+		return "", ContextSizeReport{}, nil, err
 	}
 
-	// 1. Bound policies (standing + persona) — expanded with active catalog in broad scope.
+	policySection, policyIDs := loadPromptPolicySection(ctx, sp, secCtx, personaID, scope, opts)
+	feedbackSection := loadPromptFeedbackSection(ctx, sp, secCtx, scope)
+
+	skillSection, skillIDs, err := loadPromptSkillSection(ctx, sp, secCtx, personaID, projectRoot, scope, opts)
+	if err != nil {
+		return "", ContextSizeReport{}, nil, err
+	}
+
+	resolvedHost := ResolvePromptHost(opts.Host, projectRoot)
+	ambientSection := loadPromptAmbientSection(ctx, projectRoot, resolvedHost, scope, opts)
+	contextHash := resolvePromptContextHash(opts, personaID, scope, resolvedHost, policyIDs)
+	budget := resolvePromptBudget(opts.TokenBudget)
+
+	coreHeaderPayload := buildCoreHeaderPayload(ctx, sp, secCtx, personaID, scope, resolvedHost, contextHash, opts)
+	footerPayload := buildStandingMandatesFooter(ctx, sp, secCtx, resolvedHost, opts)
+
+	candidates, attributions := assemblePromptCandidates(
+		coreHeaderPayload,
+		footerPayload,
+		promptTemplateSection,
+		templateID,
+		policySection,
+		policyIDs,
+		feedbackSection,
+		skillSection,
+		skillIDs,
+		ambientSection,
+		scope,
+		projectRoot,
+		opts,
+	)
+
+	if err := validateStrictCoreTokenBudget(candidates, opts); err != nil {
+		return "", ContextSizeReport{EstimatedTokens: sumCoreCandidateTokens(candidates)}, attributions, err
+	}
+
+	return allocateAndBuildPromptOutput(candidates, attributions, budget, opts)
+}
+
+func buildPersistLayerPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, projectRoot string, opts TaskPromptOptions) (string, ContextSizeReport, []ContextBlockAttribution, error) {
+	env, err := BuildTaskEnvelope(ctx, sp, secCtx, projectRoot, opts)
+	if err != nil {
+		return "", ContextSizeReport{}, nil, err
+	}
+	rep := ContextSizeReport{
+		TotalChars:      len(env.Description),
+		EstimatedTokens: len(env.Description) / 4,
+		Parts: []ContextPartSize{{
+			Name:            "persist_envelope",
+			Chars:           len(env.Description),
+			EstimatedTokens: len(env.Description) / 4,
+		}},
+	}
+	return env.Description, rep, nil, nil
+}
+
+func loadPromptTemplateSection(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, rawTemplateID string) (string, string, error) {
+	templateID := strings.TrimSpace(rawTemplateID)
+	if templateID == "" {
+		return "", "", nil
+	}
+	tplTitle, tplBody, tplErr := LoadActivePromptTemplate(ctx, sp, secCtx, templateID)
+	if tplErr != nil {
+		return "", "", tplErr
+	}
+	return FormatPromptTemplateSection(templateID, tplTitle, tplBody), templateID, nil
+}
+
+func loadPromptPolicySection(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, personaID string, scope ContextScope, opts TaskPromptOptions) (string, []string) {
 	policiesEnv, err := LoadBoundPolicies(ctx, sp, secCtx, personaID)
 	if scope == ContextScopeBroad && sp != nil {
 		if activeEnv, activeErr := LoadActivePolicies(ctx, sp, secCtx); activeErr == nil && activeEnv != nil {
 			policiesEnv = mergePolicyEnforcements(policiesEnv, activeEnv)
 		}
 	}
-	var policySection string
-	var policyIDs []string
-	if err == nil && policiesEnv != nil {
-		policiesEnv = policiesEnv.FilterForWorkClass(opts.WorkClass)
-		policyIDs = collectPolicyIDs(policiesEnv)
-		if opts.InlineBodies {
-			policySection = policiesEnv.GeneratePromptSectionBodies()
-		} else {
-			policySection = policiesEnv.GeneratePromptSectionRefs()
-		}
+	if err != nil || policiesEnv == nil {
+		return "", nil
 	}
-
-	// 2. Fetch Autonomous Feedback (omitted in narrow scope to keep tightly scoped tasks lean)
-	var feedbackSection string
-	if scope != ContextScopeNarrow {
-		feedbackEnv, err := LoadAutonomousFeedback(ctx, sp, secCtx)
-		if err == nil && feedbackEnv != nil {
-			feedbackSection = feedbackEnv.GeneratePromptSection()
-		}
+	policiesEnv = policiesEnv.FilterForWorkClass(opts.WorkClass)
+	policyIDs := collectPolicyIDs(policiesEnv)
+	if opts.InlineBodies {
+		return policiesEnv.GeneratePromptSectionBodies(), policyIDs
 	}
+	return policiesEnv.GeneratePromptSectionRefs(), policyIDs
+}
 
-	// 3. Fetch Relevant Skills (persona-linked ASK-* + orchestration-boot + keyword match)
-	var skillSection string
+func loadPromptFeedbackSection(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, scope ContextScope) string {
+	if scope == ContextScopeNarrow {
+		return ""
+	}
+	feedbackEnv, err := LoadAutonomousFeedback(ctx, sp, secCtx)
+	if err != nil || feedbackEnv == nil {
+		return ""
+	}
+	return feedbackEnv.GeneratePromptSection()
+}
+
+func renderSkillEnforcementSection(skillEnforcement *SkillEnforcement, opts TaskPromptOptions) string {
+	if opts.WorkClass.IsReadOnly() && len(skillEnforcement.RelevantSkills) == 0 {
+		return ""
+	}
+	if opts.InlineBodies {
+		return skillEnforcement.GeneratePromptSectionOpts(0)
+	}
+	if len(skillEnforcement.LinkedSkillIDs) > 0 {
+		return skillEnforcement.GeneratePromptSectionWithLinkedBodies(defaultLinkedSkillRunes)
+	}
+	return skillEnforcement.GeneratePromptSectionRefs()
+}
+
+func loadPromptSkillSection(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, personaID, projectRoot string, scope ContextScope, opts TaskPromptOptions) (string, []string, error) {
+	if scope == ContextScopeNarrow && personaID == "" {
+		return "", nil, nil
+	}
+	skillEnforcement, err := LoadRelevantSkillsOpts(ctx, sp, secCtx, skillLoadOpts(opts, personaID, projectRoot))
+	if err != nil {
+		return "", nil, fmt.Errorf("skill seal verification failed (fail-closed): %w", err)
+	}
+	if skillEnforcement == nil {
+		return "", nil, nil
+	}
+	skillEnforcement = skillEnforcement.FilterForWorkClass(opts.WorkClass)
 	var skillIDs []string
-	if scope != ContextScopeNarrow || personaID != "" {
-		skillEnforcement, err := LoadRelevantSkillsOpts(ctx, sp, secCtx, skillLoadOpts(opts, personaID, projectRoot))
-		if err != nil {
-			return "", ContextSizeReport{}, nil, fmt.Errorf("skill seal verification failed (fail-closed): %w", err)
-		}
-		if skillEnforcement != nil {
-			skillEnforcement = skillEnforcement.FilterForWorkClass(opts.WorkClass)
-			for _, sk := range skillEnforcement.RelevantSkills {
-				if id := strings.TrimSpace(objects.GetString(sk, objects.FieldKeyID)); id != "" {
-					skillIDs = append(skillIDs, id)
-				}
-			}
-			if !opts.WorkClass.IsReadOnly() || len(skillEnforcement.RelevantSkills) > 0 {
-				if opts.InlineBodies {
-					skillSection = skillEnforcement.GeneratePromptSectionOpts(0)
-				} else if len(skillEnforcement.LinkedSkillIDs) > 0 {
-					skillSection = skillEnforcement.GeneratePromptSectionWithLinkedBodies(defaultLinkedSkillRunes)
-				} else {
-					skillSection = skillEnforcement.GeneratePromptSectionRefs()
-				}
-			}
+	for _, sk := range skillEnforcement.RelevantSkills {
+		if id := strings.TrimSpace(objects.GetString(sk, objects.FieldKeyID)); id != "" {
+			skillIDs = append(skillIDs, id)
 		}
 	}
+	return renderSkillEnforcementSection(skillEnforcement, opts), skillIDs, nil
+}
 
-	resolvedHost := ResolvePromptHost(opts.Host, projectRoot)
-
-	// 4. Observer: tool access for mutating code tasks in standard/broad scope; omitted for non-code work classes or narrow scope.
-	var ambientSection string
-	if !opts.WorkClass.IsNonCode() && scope != ContextScopeNarrow {
-		if opts.IncludeObserver && projectRoot != "" {
-			if resolvedHost == HostClaudeCode {
-				ambientSection = ObserverToolAccessSectionForHost(resolvedHost, projectRoot)
-			} else {
-				ambientSection = RelevantObserverSection(ctx, projectRoot, opts.TaskTitle, opts.PlanTitle)
-			}
-		} else {
-			ambientSection = ObserverToolAccessSectionForHost(resolvedHost, projectRoot)
-		}
+func loadPromptAmbientSection(ctx context.Context, projectRoot, resolvedHost string, scope ContextScope, opts TaskPromptOptions) string {
+	if opts.WorkClass.IsNonCode() || scope == ContextScopeNarrow {
+		return ""
 	}
-
-	contextHash := strings.TrimSpace(opts.ContextHash)
-	if contextHash == "" {
-		contextHash = ComputeContextHash(ContextHashInput{
-			TaskID:           opts.PlanID,
-			TaskTitle:        opts.TaskTitle,
-			Scope:            scope,
-			PersonaID:        personaID,
-			TargetAgent:      opts.TargetAgent,
-			Host:             resolvedHost,
-			WorkClass:        opts.WorkClass,
-			RecommendedTier:  opts.RecommendedTier,
-			RecommendedModel: opts.RecommendedModel,
-			PolicyIDs:        policyIDs,
-		})
+	if opts.IncludeObserver && projectRoot != "" && resolvedHost != HostClaudeCode {
+		return RelevantObserverSection(ctx, projectRoot, opts.TaskTitle, opts.PlanTitle)
 	}
+	return ObserverToolAccessSectionForHost(resolvedHost, projectRoot)
+}
 
-	budget := opts.TokenBudget
-	if budget <= 0 {
-		if envVal := config.LLMContextWindowSize().OrDefault(0); envVal > 0 {
-			budget = envVal
-		} else {
-			budget = 32768
-		}
+func resolvePromptContextHash(opts TaskPromptOptions, personaID string, scope ContextScope, resolvedHost string, policyIDs []string) string {
+	if contextHash := strings.TrimSpace(opts.ContextHash); contextHash != "" {
+		return contextHash
 	}
+	return ComputeContextHash(ContextHashInput{
+		TaskID:           opts.PlanID,
+		TaskTitle:        opts.TaskTitle,
+		Scope:            scope,
+		PersonaID:        personaID,
+		TargetAgent:      opts.TargetAgent,
+		Host:             resolvedHost,
+		WorkClass:        opts.WorkClass,
+		RecommendedTier:  opts.RecommendedTier,
+		RecommendedModel: opts.RecommendedModel,
+		PolicyIDs:        policyIDs,
+	})
+}
 
-	var candidates []pipeline.ContextNode
-	var attributions []ContextBlockAttribution
-
-	addAttr := func(id, source string, prec BlockPrecedence, included bool, reason string, payload string) {
-		attributions = append(attributions, ContextBlockAttribution{
-			ID:              id,
-			Source:          source,
-			Precedence:      prec,
-			Included:        included,
-			Reason:          reason,
-			Chars:           len(payload),
-			EstimatedTokens: len(payload) / 4,
-		})
+func resolvePromptBudget(tokenBudget int) int {
+	if tokenBudget > 0 {
+		return tokenBudget
 	}
+	if envVal := config.LLMContextWindowSize().OrDefault(0); envVal > 0 {
+		return envVal
+	}
+	return 32768
+}
 
-	// Core task specifics are always included
+func buildCoreHeaderPayload(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, personaID string, scope ContextScope, resolvedHost, contextHash string, opts TaskPromptOptions) string {
 	var coreSb strings.Builder
 	coreSb.WriteString("# Orchestration Context\n")
 	fmt.Fprintf(&coreSb, "%s %s\n", ContextHashPrefix, contextHash)
@@ -375,16 +414,45 @@ func BuildTaskPromptWithStats(ctx context.Context, sp storage.ObjectStorageProvi
 		}
 	}
 	coreSb.WriteString("\n")
-	coreHeaderPayload := coreSb.String()
+	return coreSb.String()
+}
 
-	candidates = append(candidates, pipeline.ContextNode{
-		ID:      "core_header",
-		Tokens:  len(coreHeaderPayload) / 4,
-		Weight:  1.0,
-		IsCore:  true,
-		Payload: coreHeaderPayload,
-	})
-	addAttr("core_header", "kernel:orchestration_header", PrecedenceAdvisory, true, "core session, persona, and routing metadata", coreHeaderPayload)
+func assemblePromptCandidates(
+	coreHeaderPayload, footerPayload, promptTemplateSection, templateID, policySection string,
+	policyIDs []string,
+	feedbackSection, skillSection string,
+	skillIDs []string,
+	ambientSection string,
+	scope ContextScope,
+	projectRoot string,
+	opts TaskPromptOptions,
+) ([]pipeline.ContextNode, []ContextBlockAttribution) {
+	var candidates []pipeline.ContextNode
+	var attributions []ContextBlockAttribution
+
+	addAttr := func(id, source string, prec BlockPrecedence, included bool, reason string, payload string) {
+		attributions = append(attributions, ContextBlockAttribution{
+			ID:              id,
+			Source:          source,
+			Precedence:      prec,
+			Included:        included,
+			Reason:          reason,
+			Chars:           len(payload),
+			EstimatedTokens: len(payload) / 4,
+		})
+	}
+	addCandidate := func(id, source string, prec BlockPrecedence, weight float64, isCore bool, reason, payload string) {
+		candidates = append(candidates, pipeline.ContextNode{
+			ID:      id,
+			Tokens:  len(payload) / 4,
+			Weight:  weight,
+			IsCore:  isCore,
+			Payload: payload,
+		})
+		addAttr(id, source, prec, true, reason, payload)
+	}
+
+	addCandidate("core_header", "kernel:orchestration_header", PrecedenceAdvisory, 1.0, true, "core session, persona, and routing metadata", coreHeaderPayload)
 
 	precedenceSection := BuildPrecedenceSection(opts.Constraints) + "\n"
 	precLevel := PrecedenceAdvisory
@@ -393,100 +461,47 @@ func BuildTaskPromptWithStats(ctx context.Context, sp storage.ObjectStorageProvi
 		precLevel = PrecedenceOverride
 		precReason = "active structured seat constraints override conflicting role mandates"
 	}
-	candidates = append(candidates, pipeline.ContextNode{
-		ID:      "precedence",
-		Tokens:  len(precedenceSection) / 4,
-		Weight:  0.98,
-		IsCore:  true,
-		Payload: precedenceSection,
-	})
-	addAttr("precedence", "kernel:seat_constraints", precLevel, true, precReason, precedenceSection)
+	addCandidate("precedence", "kernel:seat_constraints", precLevel, 0.98, true, precReason, precedenceSection)
 
 	if baseStandards := BuildBaseStandardsSection(scope, opts.WorkClass, projectRoot); baseStandards != "" {
-		payload := baseStandards + "\n"
-		candidates = append(candidates, pipeline.ContextNode{
-			ID:      "base_standards",
-			Tokens:  len(payload) / 4,
-			Weight:  0.96,
-			IsCore:  true,
-			Payload: payload,
-		})
-		addAttr("base_standards", "kernel:base_standards", PrecedenceMerge, true, fmt.Sprintf("scoped for work_class=%s scope=%s", opts.WorkClass, scope), payload)
+		addCandidate("base_standards", "kernel:base_standards", PrecedenceMerge, 0.96, true, fmt.Sprintf("scoped for work_class=%s scope=%s", opts.WorkClass, scope), baseStandards+"\n")
 	} else {
 		addAttr("base_standards", "kernel:base_standards", PrecedenceMerge, false, "omitted for work class/project", "")
 	}
 
 	if promptTemplateSection != "" {
-		payload := promptTemplateSection + "\n"
-		candidates = append(candidates, pipeline.ContextNode{
-			ID:      "prompt_template",
-			Tokens:  len(payload) / 4,
-			Weight:  1.0,
-			IsCore:  true,
-			Payload: payload,
-		})
-		addAttr("prompt_template", "kernel:prompt_template("+templateID+")", PrecedenceMerge, true, "explicit active prompt_template composition", payload)
+		addCandidate("prompt_template", "kernel:prompt_template("+templateID+")", PrecedenceMerge, 1.0, true, "explicit active prompt_template composition", promptTemplateSection+"\n")
 	}
 
 	if policySection != "" {
-		payload := policySection + "\n"
-		candidates = append(candidates, pipeline.ContextNode{
-			ID:      "policies",
-			Tokens:  len(payload) / 4,
-			Weight:  0.8,
-			Payload: payload,
-		})
-		addAttr("policies", "kernel:policies("+strings.Join(policyIDs, ",")+")", PrecedenceMerge, true, fmt.Sprintf("%d policy/policies matched work_class=%s", len(policyIDs), opts.WorkClass), payload)
+		addCandidate("policies", "kernel:policies("+strings.Join(policyIDs, ",")+")", PrecedenceMerge, 0.8, false, fmt.Sprintf("%d policy/policies matched work_class=%s", len(policyIDs), opts.WorkClass), policySection+"\n")
 	} else {
 		addAttr("policies", "kernel:policies", PrecedenceMerge, false, "no policies matched work class", "")
 	}
 	if feedbackSection != "" {
-		payload := feedbackSection + "\n"
-		candidates = append(candidates, pipeline.ContextNode{
-			ID:      "feedback",
-			Tokens:  len(payload) / 4,
-			Weight:  0.9,
-			Payload: payload,
-		})
-		addAttr("feedback", "kernel:autonomous_feedback", PrecedenceAdvisory, true, "active feedback for standard/broad scope", payload)
+		addCandidate("feedback", "kernel:autonomous_feedback", PrecedenceAdvisory, 0.9, false, "active feedback for standard/broad scope", feedbackSection+"\n")
 	} else {
 		addAttr("feedback", "kernel:autonomous_feedback", PrecedenceAdvisory, false, "omitted in narrow scope or no active feedback", "")
 	}
 	if skillSection != "" {
-		payload := skillSection + "\n"
-		candidates = append(candidates, pipeline.ContextNode{
-			ID:      "skills",
-			Tokens:  len(payload) / 4,
-			Weight:  0.85,
-			Payload: payload,
-		})
-		addAttr("skills", "kernel:agent_skills("+strings.Join(skillIDs, ",")+")", PrecedenceMerge, true, fmt.Sprintf("%d skill(s) matched (linked first)", len(skillIDs)), payload)
+		addCandidate("skills", "kernel:agent_skills("+strings.Join(skillIDs, ",")+")", PrecedenceMerge, 0.85, false, fmt.Sprintf("%d skill(s) matched (linked first)", len(skillIDs)), skillSection+"\n")
 	} else {
 		addAttr("skills", "kernel:agent_skills", PrecedenceMerge, false, "no skills matched scope/persona", "")
 	}
 	if ambientSection != "" {
-		payload := ambientSection + "\n"
-		candidates = append(candidates, pipeline.ContextNode{
-			ID:      "ambient",
-			Tokens:  len(payload) / 4,
-			Weight:  0.7,
-			Payload: payload,
-		})
-		addAttr("ambient", "kernel:observer", PrecedenceAdvisory, true, "code search observer for coding work class", payload)
+		addCandidate("ambient", "kernel:observer", PrecedenceAdvisory, 0.7, false, "code search observer for coding work class", ambientSection+"\n")
 	} else {
 		addAttr("ambient", "kernel:observer", PrecedenceAdvisory, false, fmt.Sprintf("omitted for work_class=%s scope=%s", opts.WorkClass, scope), "")
 	}
 	if opts.UpstreamDeliverables != "" {
-		payload := opts.UpstreamDeliverables + "\n"
-		candidates = append(candidates, pipeline.ContextNode{
-			ID:      "upstream_deliverables",
-			Tokens:  len(payload) / 4,
-			Weight:  0.95,
-			Payload: payload,
-		})
-		addAttr("upstream_deliverables", "kernel:dependencies", PrecedenceMerge, true, "verified upstream task deliverables", payload)
+		addCandidate("upstream_deliverables", "kernel:dependencies", PrecedenceMerge, 0.95, false, "verified upstream task deliverables", opts.UpstreamDeliverables+"\n")
 	}
 
+	addCandidate("core_footer", "kernel:task_mandates", PrecedenceMerge, 1.0, true, "standing mandates and delegated task steps", footerPayload)
+	return candidates, attributions
+}
+
+func buildStandingMandatesFooter(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, resolvedHost string, opts TaskPromptOptions) string {
 	var footerSb strings.Builder
 	footerSb.WriteString("## Standing mandates\n")
 	footerSb.WriteString(paths.RewriteCanonicalCLIInvocations("Resolve referenced policy, skill, and object bodies with `zqk object get <ID>`. Do not copy them into the task object.\n"))
@@ -544,29 +559,31 @@ func BuildTaskPromptWithStats(ctx context.Context, sp storage.ObjectStorageProvi
 		footerSb.WriteString(opts.TaskSteps)
 		footerSb.WriteString("\n")
 	}
-	footerPayload := footerSb.String()
+	return footerSb.String()
+}
 
-	candidates = append(candidates, pipeline.ContextNode{
-		ID:      "core_footer",
-		Tokens:  len(footerPayload) / 4,
-		Weight:  1.0,
-		IsCore:  true,
-		Payload: footerPayload,
-	})
-	addAttr("core_footer", "kernel:task_mandates", PrecedenceMerge, true, "standing mandates and delegated task steps", footerPayload)
-
-	if opts.StrictTokenBudget && opts.TokenBudget > 0 {
-		coreTokens := 0
-		for _, c := range candidates {
-			if c.IsCore {
-				coreTokens += c.Tokens
-			}
-		}
-		if coreTokens > opts.TokenBudget {
-			return "", ContextSizeReport{EstimatedTokens: coreTokens}, attributions, fmt.Errorf("prompt token budget overflow (fail-closed): core context requires %d tokens, exceeding ceiling %d", coreTokens, opts.TokenBudget)
+func sumCoreCandidateTokens(candidates []pipeline.ContextNode) int {
+	coreTokens := 0
+	for _, c := range candidates {
+		if c.IsCore {
+			coreTokens += c.Tokens
 		}
 	}
+	return coreTokens
+}
 
+func validateStrictCoreTokenBudget(candidates []pipeline.ContextNode, opts TaskPromptOptions) error {
+	if !opts.StrictTokenBudget || opts.TokenBudget <= 0 {
+		return nil
+	}
+	coreTokens := sumCoreCandidateTokens(candidates)
+	if coreTokens > opts.TokenBudget {
+		return fmt.Errorf("prompt token budget overflow (fail-closed): core context requires %d tokens, exceeding ceiling %d", coreTokens, opts.TokenBudget)
+	}
+	return nil
+}
+
+func allocateAndBuildPromptOutput(candidates []pipeline.ContextNode, attributions []ContextBlockAttribution, budget int, opts TaskPromptOptions) (string, ContextSizeReport, []ContextBlockAttribution, error) {
 	selected := pipeline.NewAllocator(budget).Allocate(candidates)
 	var sb strings.Builder
 	sizeReport := ContextSizeReport{
@@ -705,7 +722,7 @@ func BuildSentinelPrompt(ctx context.Context, sp storage.ObjectStorageProvider, 
 	// priority plan + backlog summary injected via StateJSON. Adding them again bloats
 	// small-context models and causes repetition in the directive output.
 
-	if policiesEnv, _ := LoadActivePolicies(ctx, sp, secCtx); policiesEnv != nil {
+	if policiesEnv, err := LoadActivePolicies(ctx, sp, secCtx); err == nil && policiesEnv != nil {
 		if policyContent := policiesEnv.GeneratePromptSection(); policyContent != "" {
 			candidates = append(candidates, pipeline.ContextNode{
 				ID:      "sentinel:policies",
@@ -762,7 +779,7 @@ func compactStateJSON(raw string) string {
 func loadKernelSection(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext,
 	kind, status, header string, formatter func(map[string]any) string) string {
 
-	result, err := sp.List(ctx, secCtx, pkgctx.NewStorageContext(), storage.ListFilter{
+	result, err := sp.List(ctx, secCtx, pkgctx.GetStorageContext(), storage.ListFilter{
 		Kind:    kind,
 		Filters: map[string]any{objects.FieldKeyStatus: status},
 		Limit:   10,
