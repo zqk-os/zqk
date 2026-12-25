@@ -41,9 +41,8 @@ func RegisterStrategy(strategy Strategy) error {
 // Returns nil if strategy not found
 func GetStrategy(name string) Strategy {
 	var strategy Strategy
-	_ = concurrency.RunInRLockOrLog(&strategiesLock, locknames.LockNameIdGenerationGetStrategy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runInRLockLogged(&strategiesLock, locknames.LockNameIdGenerationGetStrategy, func() {
 		strategy = strategies[name]
-		return nil
 	})
 	return strategy
 }
@@ -51,11 +50,10 @@ func GetStrategy(name string) Strategy {
 // GetDefaultStrategy returns the default sequential strategy
 func GetDefaultStrategy() Strategy {
 	var strategy Strategy
-	_ = concurrency.RunInRLockOrLog(&strategiesLock, locknames.LockNameIdGenerationGetDefaultStrategy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runInRLockLogged(&strategiesLock, locknames.LockNameIdGenerationGetDefaultStrategy, func() {
 		if s, ok := strategies["sequential"]; ok {
 			strategy = s
 		}
-		return nil
 	})
 	return strategy
 }
@@ -63,13 +61,12 @@ func GetDefaultStrategy() Strategy {
 // ListStrategies returns all registered strategy names
 func ListStrategies() []string {
 	var names []string
-	_ = concurrency.RunInRLockOrLog(&strategiesLock, locknames.LockNameIdGenerationListStrategies, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runInRLockLogged(&strategiesLock, locknames.LockNameIdGenerationListStrategies, func() {
 		names = make([]string, 0, len(strategies))
 		for name := range strategies {
 			names = append(names, name)
 		}
 		slices.Sort(names)
-		return nil
 	})
 	return names
 }

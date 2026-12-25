@@ -7,7 +7,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -72,59 +71,47 @@ func NewIDQueue(ctx context.Context, kindDir, kind, prefix string, minDigits, st
 	// Pre-fill synchronously so no goroutine holds kindDir files after QueueManager.Stop() / test TempDir cleanup.
 	// (Async initial refill raced Stop(): TempDir RemoveAll "directory not empty" on darwin.)
 	initCtx, cancelInit := context.WithTimeout(ctx, 30*time.Second)
-	var err_swallow_3 = queue.Refill(initCtx)
-	if err_swallow_3 != nil {
-		logging.LogSwallowedError(
-
-			// Pop removes and returns an ID from the queue
-			// Returns error if queue is empty (should trigger refill)
-			// This method signals consumption activity - if queue drops below threshold,
-			// the manager's worker will detect it during its next check cycle
-			err_swallow_3)
+	if err := queue.Refill(initCtx); err != nil {
+		logging.LogSwallowedError(err)
 	}
 	cancelInit()
 
 	return queue
 }
 
+// Pop removes and returns an ID from the queue
+// Returns error if queue is empty (should trigger refill)
+// This method signals consumption activity - if queue drops below threshold,
+// the manager's worker will detect it during its next check cycle
 func (q *IDQueue) Pop() (string, error) {
 	var id string
 	var err error
-	_ = concurrency.RunInLockOrLog(
-		&q.mu, locknames.LockNameIdQueuePop, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if len(q.ids) == 0 {
-				err = errfmt.Errorf("queue empty")
-				return nil
-			}
+	runInLockLogged(&q.mu, locknames.LockNameIdQueuePop, func() {
+		if len(q.ids) == 0 {
+			err = errfmt.Errorf("queue empty")
+			return
+		}
 
-			// Pop from front (FIFO) and clear backing slot to avoid retaining popped strings
-			id = q.ids[0]
-			q.ids[0] = ""
-			q.ids = q.ids[1:]
+		// Pop from front (FIFO) and clear backing slot to avoid retaining popped strings
+		id = q.ids[0]
+		q.ids[0] = ""
+		q.ids = q.ids[1:]
 
-			// Note: We don't wake worker here because:
-			// 1. Worker checks queues periodically (1 second interval)
-			// 2. Worker will detect low queue on next check
-			// 3. This avoids overhead of atomic operations on every Pop()
-			// 4. Worker stays active as long as any queue needs refill
-
-			return nil
-		},
-	)
+		// Note: We don't wake worker here because:
+		// 1. Worker checks queues periodically (1 second interval)
+		// 2. Worker will detect low queue on next check
+		// 3. This avoids overhead of atomic operations on every Pop()
+		// 4. Worker stays active as long as any queue needs refill
+	})
 	return id, err
 }
 
 // Size returns the current queue size
 func (q *IDQueue) Size() int {
 	var size int
-	_ = concurrency.RunInRLockOrLog(
-		&q.mu, locknames.LockNameIdQueueSize, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			size = len(q.ids)
-			return nil
-		},
-	)
+	runInRLockLogged(&q.mu, locknames.LockNameIdQueueSize, func() {
+		size = len(q.ids)
+	})
 	return size
 }
 
@@ -138,16 +125,12 @@ func (q *IDQueue) NeedsRefill() bool {
 func (q *IDQueue) Refill(ctx context.Context) error {
 	var needed int
 	var generator *BatchIDGenerator
-	_ = concurrency.RunInLockOrLog(
-		&q.mu, locknames.LockNameIdQueueRefillCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			// Calculate how many IDs to generate (fill to maxSize)
-			currentSize := len(q.ids)
-			needed = q.maxSize - currentSize
-			generator = q.generator
-			return nil
-		},
-	)
+	runInLockLogged(&q.mu, locknames.LockNameIdQueueRefillCheck, func() {
+		// Calculate how many IDs to generate (fill to maxSize)
+		currentSize := len(q.ids)
+		needed = q.maxSize - currentSize
+		generator = q.generator
+	})
 
 	return q.refillFromGenerator(generator, needed, nil, false)
 }
@@ -165,34 +148,26 @@ func (q *IDQueue) ForceRefill(ctx context.Context) error {
 
 	var needed int
 	var generator *BatchIDGenerator
-	_ = concurrency.RunInLockOrLog(
-		&q.mu, locknames.LockNameIdQueueForceRefillClear, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			// Target a full buffer; ignore current contents until generate succeeds.
-			needed = q.maxSize
-			generator = q.generator
-			return nil
-		},
-	)
+	runInLockLogged(&q.mu, locknames.LockNameIdQueueForceRefillClear, func() {
+		// Target a full buffer; ignore current contents until generate succeeds.
+		needed = q.maxSize
+		generator = q.generator
+	})
 	return q.refillFromGenerator(generator, needed, ctx, true)
 }
 
 // GetStats returns queue statistics
 func (q *IDQueue) GetStats() QueueStats {
 	var stats QueueStats
-	_ = concurrency.RunInRLockOrLog(
-		&q.mu, locknames.LockNameIdQueueGetStats, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			stats = QueueStats{
-				CurrentSize: len(q.ids),
-				MaxSize:     q.maxSize,
-				MinSize:     q.minSize,
-				LastRefill:  q.lastRefill,
-				RefillCount: q.refillCount,
-			}
-			return nil
-		},
-	)
+	runInRLockLogged(&q.mu, locknames.LockNameIdQueueGetStats, func() {
+		stats = QueueStats{
+			CurrentSize: len(q.ids),
+			MaxSize:     q.maxSize,
+			MinSize:     q.minSize,
+			LastRefill:  q.lastRefill,
+			RefillCount: q.refillCount,
+		}
+	})
 	return stats
 }
 
@@ -270,40 +245,30 @@ func (qm *QueueManager) GetOrCreateQueue(kindDir, kind, prefix string, minDigits
 	// Fast path: check if queue exists
 	var queue *IDQueue
 	var exists bool
-	_ = concurrency.RunInRLockOrLog(
-		&qm.mu, locknames.LockNameIdQueueManagerGetFast, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var ok bool
-			queue, ok = qm.queues[key]
-			exists = ok
-			return nil
-		},
-	)
+	runInRLockLogged(&qm.mu, locknames.LockNameIdQueueManagerGetFast, func() {
+		queue, exists = qm.queues[key]
+	})
 
 	if exists {
 		return queue
 	}
 
 	// Slow path: create new queue
-	_ = concurrency.RunInLockOrLog(
-		&qm.mu, locknames.LockNameIdQueueManagerGetCreate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			// Double-check after acquiring write lock
-			if existingQueue, ok := qm.queues[key]; ok {
-				queue = existingQueue
-				return nil
-			}
+	runInLockLogged(&qm.mu, locknames.LockNameIdQueueManagerGetCreate, func() {
+		// Double-check after acquiring write lock
+		if existingQueue, ok := qm.queues[key]; ok {
+			queue = existingQueue
+			return
+		}
 
-			// Create new queue (pre-fills in background)
-			queue = NewIDQueue(qm.ctx, kindDir, kind, prefix, minDigits, startAt, bufferSize)
-			qm.queues[key] = queue
+		// Create new queue (pre-fills in background)
+		queue = NewIDQueue(qm.ctx, kindDir, kind, prefix, minDigits, startAt, bufferSize)
+		qm.queues[key] = queue
 
-			// Wake worker if needed (on-demand pattern)
-			// Worker will check this queue and refill if needed
-			qm.wakeWorkerIfNeeded()
-			return nil
-		},
-	)
+		// Wake worker if needed (on-demand pattern)
+		// Worker will check this queue and refill if needed
+		qm.wakeWorkerIfNeeded()
+	})
 
 	return queue
 }
@@ -384,45 +349,34 @@ func (qm *QueueManager) startBackgroundWorker() {
 		})
 }
 
+func (qm *QueueManager) snapshotQueues(lockName string) []*IDQueue {
+	var queues []*IDQueue
+	runInRLockLogged(&qm.mu, lockName, func() {
+		queues = make([]*IDQueue, 0, len(qm.queues))
+		for _, queue := range qm.queues {
+			queues = append(queues, queue)
+		}
+	})
+	return queues
+}
+
 // hasQueuesNeedingRefill checks if any queues need refill (without actually refilling)
 func (qm *QueueManager) hasQueuesNeedingRefill() bool {
-	var needsRefill bool
-	var queues []*IDQueue
-	_ = concurrency.RunInRLockOrLog(
-		&qm.mu, locknames.LockNameIdQueueManagerHasQueuesNeedingRefill, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			queues = make([]*IDQueue, 0, len(qm.queues))
-			for _, queue := range qm.queues {
-				queues = append(queues, queue)
-			}
-			return nil
-		},
-	)
+	queues := qm.snapshotQueues(locknames.LockNameIdQueueManagerHasQueuesNeedingRefill)
 
 	// Check queues outside lock
 	for _, queue := range queues {
 		if queue.NeedsRefill() {
-			needsRefill = true
-			break
+			return true
 		}
 	}
-	return needsRefill
+	return false
 }
 
 // refillQueues checks all queues and refills those that need it
 // Returns true if any refill work was performed
 func (qm *QueueManager) refillQueues() bool {
-	var queues []*IDQueue
-	_ = concurrency.RunInRLockOrLog(
-		&qm.mu, locknames.LockNameIdQueueManagerRefillCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			queues = make([]*IDQueue, 0, len(qm.queues))
-			for _, queue := range qm.queues {
-				queues = append(queues, queue)
-			}
-			return nil
-		},
-	)
+	queues := qm.snapshotQueues(locknames.LockNameIdQueueManagerRefillCopy)
 
 	if len(queues) == 0 {
 		return false
@@ -546,17 +500,7 @@ func (qm *QueueManager) Drain(ctx context.Context) error {
 
 // IsDrained returns true if no queues need refill and worker is stopped
 func (qm *QueueManager) IsDrained() bool {
-	var queues []*IDQueue
-	_ = concurrency.RunInRLockOrLog(
-		&qm.mu, locknames.LockNameIdQueueManagerIsDrained, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			queues = make([]*IDQueue, 0, len(qm.queues))
-			for _, queue := range qm.queues {
-				queues = append(queues, queue)
-			}
-			return nil
-		},
-	)
+	queues := qm.snapshotQueues(locknames.LockNameIdQueueManagerIsDrained)
 
 	// Check queues outside lock
 	for _, queue := range queues {
@@ -569,17 +513,7 @@ func (qm *QueueManager) IsDrained() bool {
 
 // GetPendingCount returns the number of queues needing refill
 func (qm *QueueManager) GetPendingCount() int64 {
-	var queues []*IDQueue
-	_ = concurrency.RunInRLockOrLog(
-		&qm.mu, locknames.LockNameIdQueueManagerGetPendingCount, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			queues = make([]*IDQueue, 0, len(qm.queues))
-			for _, queue := range qm.queues {
-				queues = append(queues, queue)
-			}
-			return nil
-		},
-	)
+	queues := qm.snapshotQueues(locknames.LockNameIdQueueManagerGetPendingCount)
 
 	// Count queues needing refill outside lock
 	var count int64
@@ -637,41 +571,29 @@ var (
 // SetIDQueueEventCallback sets the callback for emitting lifecycle events
 // This should be called by the CLI layer to wire up coordinator integration
 func SetIDQueueEventCallback(callback IDQueueEventCallback) {
-	_ = concurrency.RunInLockOrLog(
-		&globalIDQueueCallbackMu, locknames.LockNameIdQueueSetCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			globalIDQueueEventCallback = callback
-			return nil
-		},
-	)
+	runInLockLogged(&globalIDQueueCallbackMu, locknames.LockNameIdQueueSetCallback, func() {
+		globalIDQueueEventCallback = callback
+	})
 }
 
 // getIDQueueEventCallback returns the current callback (if set)
 func getIDQueueEventCallback() IDQueueEventCallback {
 	var callback IDQueueEventCallback
-	_ = concurrency.RunInRLockOrLog(
-		&globalIDQueueCallbackMu, locknames.LockNameIdQueueGetCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			callback = globalIDQueueEventCallback
-			return nil
-		},
-	)
+	runInRLockLogged(&globalIDQueueCallbackMu, locknames.LockNameIdQueueGetCallback, func() {
+		callback = globalIDQueueEventCallback
+	})
 	return callback
 }
 
 // GetQueueStats returns statistics for all queues
 func (qm *QueueManager) GetQueueStats() map[string]QueueStats {
 	var queues map[string]*IDQueue
-	_ = concurrency.RunInRLockOrLog(
-		&qm.mu, locknames.LockNameIdQueueManagerGetStats, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			queues = make(map[string]*IDQueue)
-			for key, queue := range qm.queues {
-				queues[key] = queue
-			}
-			return nil
-		},
-	)
+	runInRLockLogged(&qm.mu, locknames.LockNameIdQueueManagerGetStats, func() {
+		queues = make(map[string]*IDQueue)
+		for key, queue := range qm.queues {
+			queues[key] = queue
+		}
+	})
 
 	// Get stats for each queue outside lock
 	stats := make(map[string]QueueStats)
