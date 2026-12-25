@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/studio"
 	"github.com/zqk-os/zqk/pkg/tui"
 )
@@ -47,6 +48,11 @@ func NewUICmd() *cobra.Command {
 					return fmt.Errorf("invalid --port %d: must be <= 65535", port)
 				}
 				server := studio.NewServer(projectRoot)
+				defer func() {
+					cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cleanupCancel()
+					logging.LogSwallowedError(server.Shutdown(cleanupCtx))
+				}()
 
 				if cmd.Flags().Changed("port") {
 					if err := server.Start(fmt.Sprintf("127.0.0.1:%d", port)); err != nil {
