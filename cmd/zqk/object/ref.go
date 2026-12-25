@@ -271,7 +271,7 @@ func tryAddInvertedRef(cmd *cobra.Command, proc *cli.Processor, source refSource
 		return false, nil
 	}
 	if !storage.IsDraftPlaneOnly(proc.ProjectRoot(), targetKind, targetID) && storage.IsDraftPlaneOnly(proc.ProjectRoot(), source.kind, source.id) {
-		return true, cli.Guard(cmd).Err(errfmt.Errorf("association denied: CAS object %s (%s) cannot reference draft-plane object %s (%s); cross-plane references prohibited", targetID, targetKind, source.id, source.kind)).Return()
+		return true, cli.Guard(cmd).Err(formatCrossPlaneRefError(targetID, targetKind, source.id, source.kind, source.obj)).Return()
 	}
 
 	statusRole := objects.GetGlobalStatusChecker()
@@ -329,7 +329,7 @@ func applyDirectRefTarget(cmd *cobra.Command, proc *cli.Processor, source refSou
 	}
 
 	if !storage.IsDraftPlaneOnly(proc.ProjectRoot(), source.kind, source.id) && storage.IsDraftPlaneOnly(proc.ProjectRoot(), targetKind, targetID) {
-		return "", cli.Guard(cmd).Err(errfmt.Errorf("association denied: CAS object %s (%s) cannot reference draft-plane object %s (%s); cross-plane references prohibited", source.id, source.kind, targetID, targetKind)).Return()
+		return "", cli.Guard(cmd).Err(formatCrossPlaneRefError(source.id, source.kind, targetID, targetKind, targetObj)).Return()
 	}
 
 	var associatedLivePlanID string
