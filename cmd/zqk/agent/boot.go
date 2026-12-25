@@ -267,87 +267,17 @@ func AssembleBootDirective(
 		personaRef = defaultBootPersonaRef
 	}
 
-	// 1. Resolve TPM boot prompt_template (fail-closed if explicit & missing; graceful fallback if default & unseeded).
-	bootTmpl, err := agentprompt.ResolvePromptTemplate(ctx, sp, sec, in.TemplateID, in.TemplateExplicit)
+	// 1. Resolve TPM boot and worker fan-out prompt_templates.
+	bootTmpl, fanoutTmpl, warnings, err := resolveBootTemplates(ctx, sec, sp, in)
 	if err != nil {
 		return nil, err
-	}
-	var warnings []string
-	if bootTmpl.Warning != "" {
-		warnings = append(warnings, bootTmpl.Warning)
-	}
-
-	// Resolve worker fan-out prompt_template (graceful fallback with warning if unseeded).
-	fanoutTmpl, err := agentprompt.ResolvePromptTemplate(ctx, sp, sec, agentprompt.FanoutSubagentWorkerTemplateID, false)
-	if err != nil {
-		return nil, err
-	}
-	if fanoutTmpl.Warning != "" {
-		warnings = append(warnings, fanoutTmpl.Warning)
 	}
 
 	// 2. Resolve live kernel state: whats-next + open BLIs + feed pending.
-	wnOut, wnErr := whatsnext.Execute(ctx, sp, in.ProjectRoot, &whatsnext.QueryRequest{
-		PriorityPlanID:    strings.TrimSpace(in.PlanID),
-		SkipMeasure:       true,
-		AgentID:           strings.TrimSpace(in.AgentID),
-		SkipPersonaFilter: true,
-	})
-	if wnErr != nil {
-		warnings = append(warnings, fmt.Sprintf("whats-next degraded: %v", wnErr))
-		wnOut = &whatsnext.WhatsNextOut{BacklogCountsByStatus: map[string]int{}}
-	}
-
-	activePlanID := ""
-	activePlanLabel := "no active priority plan"
-	if wnOut.PriorityPlan != nil && wnOut.PriorityPlan.ID != "" {
-		activePlanID = wnOut.PriorityPlan.ID
-		activePlanLabel = fmt.Sprintf("%s (%s, status=%s)", wnOut.PriorityPlan.ID, wnOut.PriorityPlan.Title, wnOut.PriorityPlan.Status)
-	}
-
-	openBLIs := listOpenPlanBLIs(ctx, sec, sp, activePlanID)
-
-	feedLimit := in.FeedLimit
-	if feedLimit <= 0 {
-		feedLimit = defaultFeedPendingLimit
-	}
-	feedSummary := loadBootFeedSummary(in.ProjectRoot, in.AgentID, personaRef, feedLimit, &warnings)
-
-	liveState := BootLiveState{
-		ActivePlan:                wnOut.PriorityPlan,
-		ActivePlans:               wnOut.ActivePlans,
-		RunwayDepth:               wnOut.RunwayDepth,
-		BacklogCountsByStatus:     wnOut.BacklogCountsByStatus,
-		OpenBLIs:                  openBLIs,
-		AgentInstruction:          wnOut.AgentInstruction,
-		PackagingCue:              wnOut.PackagingCue,
-		StrategicReplenishmentCue: wnOut.StrategicReplenishmentCue,
-		FeedPending:               feedSummary,
-	}
+	liveState, activePlanLabel := loadBootLiveState(ctx, sec, sp, in, personaRef, &warnings)
 
 	// 3. Compose prepare-context with persona, skills, active policies, and model routing.
-	bootDesc := fmt.Sprintf(
-		"One-signal TPM boot directive for %s (runway_depth=%d, open_blis=%d, pending_inbox=%d). Coordinate atomic subagent fan-out via %s while honoring %s.",
-		activePlanLabel,
-		wnOut.RunwayDepth,
-		len(openBLIs),
-		feedSummary.InboxUnackedCount,
-		agentprompt.FanoutSubagentWorkerTemplateID,
-		paths.CLIInvocation(agentprompt.PreSubagentHookSubcommand),
-	)
-
-	prepared, err := AssemblePreparedContext(ctx, sec, sp, PreparedContextInput{
-		Persona:          personaRef,
-		Description:      bootDesc,
-		ProjectRoot:      in.ProjectRoot,
-		Depth:            1,
-		IncludeTDD:       true,
-		Host:             strings.TrimSpace(in.Host),
-		Tier:             strings.TrimSpace(in.Tier),
-		Model:            strings.TrimSpace(in.Model),
-		Scope:            agentprompt.NormalizeContextScope(string(in.Scope)),
-		SkipAuditPersist: true,
-	})
+	prepared, err := assembleBootPreparedContext(ctx, sec, sp, in, personaRef, activePlanLabel, liveState)
 	if err != nil {
 		return nil, err
 	}
@@ -362,7 +292,7 @@ func AssembleBootDirective(
 
 	// 4. Build model routing policy and structured subagent fan-out manifest.
 	routingPolicy := buildBootModelRoutingPolicy(resolvedHost)
-	fanOutManifest := buildSubagentFanOutManifest(resolvedHost, fanoutTmpl, openBLIs, routingPolicy)
+	fanOutManifest := buildSubagentFanOutManifest(resolvedHost, fanoutTmpl, liveState.OpenBLIs, routingPolicy)
 
 	// 5. Render composite agent-prompt directive.
 	bootPrompt := renderBootPrompt(bootTmpl, personaRef, resolvedHost, recommendedTier, recommendedModel, liveState, fanOutManifest, warnings, prepared.Prompt)
@@ -385,6 +315,112 @@ func AssembleBootDirective(
 		RootID:           hostservice.RootID(in.ProjectRoot),
 		NodeSovereignty:  nodesovereignty.Assess(in.ProjectRoot),
 	}, nil
+}
+
+func resolveBootTemplates(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	in BootInput,
+) (bootTmpl, fanoutTmpl agentprompt.PromptTemplateResolution, warnings []string, err error) {
+	// Resolve TPM boot prompt_template (fail-closed if explicit & missing; graceful fallback if default & unseeded).
+	bootTmpl, err = agentprompt.ResolvePromptTemplate(ctx, sp, sec, in.TemplateID, in.TemplateExplicit)
+	if err != nil {
+		return agentprompt.PromptTemplateResolution{}, agentprompt.PromptTemplateResolution{}, nil, err
+	}
+	if bootTmpl.Warning != "" {
+		warnings = append(warnings, bootTmpl.Warning)
+	}
+
+	// Resolve worker fan-out prompt_template (graceful fallback with warning if unseeded).
+	fanoutTmpl, err = agentprompt.ResolvePromptTemplate(ctx, sp, sec, agentprompt.FanoutSubagentWorkerTemplateID, false)
+	if err != nil {
+		return agentprompt.PromptTemplateResolution{}, agentprompt.PromptTemplateResolution{}, nil, err
+	}
+	if fanoutTmpl.Warning != "" {
+		warnings = append(warnings, fanoutTmpl.Warning)
+	}
+	return bootTmpl, fanoutTmpl, warnings, nil
+}
+
+func loadBootLiveState(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	in BootInput,
+	personaRef string,
+	warnings *[]string,
+) (BootLiveState, string) {
+	wnOut, wnErr := whatsnext.Execute(ctx, sp, in.ProjectRoot, &whatsnext.QueryRequest{
+		PriorityPlanID:    strings.TrimSpace(in.PlanID),
+		SkipMeasure:       true,
+		AgentID:           strings.TrimSpace(in.AgentID),
+		SkipPersonaFilter: true,
+	})
+	if wnErr != nil {
+		*warnings = append(*warnings, fmt.Sprintf("whats-next degraded: %v", wnErr))
+		wnOut = &whatsnext.WhatsNextOut{BacklogCountsByStatus: map[string]int{}}
+	}
+
+	activePlanID := ""
+	activePlanLabel := "no active priority plan"
+	if wnOut.PriorityPlan != nil && wnOut.PriorityPlan.ID != "" {
+		activePlanID = wnOut.PriorityPlan.ID
+		activePlanLabel = fmt.Sprintf("%s (%s, status=%s)", wnOut.PriorityPlan.ID, wnOut.PriorityPlan.Title, wnOut.PriorityPlan.Status)
+	}
+
+	openBLIs := listOpenPlanBLIs(ctx, sec, sp, activePlanID)
+
+	feedLimit := in.FeedLimit
+	if feedLimit <= 0 {
+		feedLimit = defaultFeedPendingLimit
+	}
+	feedSummary := loadBootFeedSummary(in.ProjectRoot, in.AgentID, personaRef, feedLimit, warnings)
+
+	return BootLiveState{
+		ActivePlan:                wnOut.PriorityPlan,
+		ActivePlans:               wnOut.ActivePlans,
+		RunwayDepth:               wnOut.RunwayDepth,
+		BacklogCountsByStatus:     wnOut.BacklogCountsByStatus,
+		OpenBLIs:                  openBLIs,
+		AgentInstruction:          wnOut.AgentInstruction,
+		PackagingCue:              wnOut.PackagingCue,
+		StrategicReplenishmentCue: wnOut.StrategicReplenishmentCue,
+		FeedPending:               feedSummary,
+	}, activePlanLabel
+}
+
+func assembleBootPreparedContext(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	in BootInput,
+	personaRef string,
+	activePlanLabel string,
+	liveState BootLiveState,
+) (PreparedContext, error) {
+	bootDesc := fmt.Sprintf(
+		"One-signal TPM boot directive for %s (runway_depth=%d, open_blis=%d, pending_inbox=%d). Coordinate atomic subagent fan-out via %s while honoring %s.",
+		activePlanLabel,
+		liveState.RunwayDepth,
+		len(liveState.OpenBLIs),
+		liveState.FeedPending.InboxUnackedCount,
+		agentprompt.FanoutSubagentWorkerTemplateID,
+		paths.CLIInvocation(agentprompt.PreSubagentHookSubcommand),
+	)
+
+	return AssemblePreparedContext(ctx, sec, sp, PreparedContextInput{
+		Persona:          personaRef,
+		Description:      bootDesc,
+		ProjectRoot:      in.ProjectRoot,
+		Depth:            1,
+		IncludeTDD:       true,
+		Host:             strings.TrimSpace(in.Host),
+		Tier:             strings.TrimSpace(in.Tier),
+		Model:            strings.TrimSpace(in.Model),
+		Scope:            agentprompt.NormalizeContextScope(string(in.Scope)),
+		SkipAuditPersist: true,
+	})
 }
 
 func loadBootFeedSummary(projectRoot, agentID, personaRef string, limit int, warnings *[]string) BootFeedSummary {
@@ -417,7 +453,7 @@ func listOpenPlanBLIs(ctx context.Context, _ *pkgctx.SecurityContext, sp storage
 		return []BootOpenBLI{}
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := &pkgctx.StorageContext{}
 	qb := storage.DefaultQueryFactory.
 		NotArchived(objects.KindBacklogItem).
 		AndFilter(objects.FieldKeyPriorityPlanRef, planID)

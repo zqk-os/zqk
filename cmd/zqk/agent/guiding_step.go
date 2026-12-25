@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -21,12 +22,13 @@ func NewGuidingStepCmd() *cobra.Command {
 
 func runAgentGuidingStep(cmd *cobra.Command, _ []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
-		event, _ := cmd.Flags().GetString("event")
-		shell, _ := cmd.Flags().GetString("shell")
-		personaRef, _ := cmd.Flags().GetString("persona-ref")
-		event = strings.TrimSpace(event)
-		shell = strings.TrimSpace(shell)
-		personaRef = strings.TrimSpace(personaRef)
+		var flags clipkg.FlagBag
+		event := strings.TrimSpace(flags.String(cmd, "event"))
+		shell := strings.TrimSpace(flags.String(cmd, "shell"))
+		personaRef := strings.TrimSpace(flags.String(cmd, "persona-ref"))
+		if err := flags.Err(); err != nil {
+			return err
+		}
 
 		resolved, unmatchedShell := resolveGuidingEvent(event, shell)
 		if unmatchedShell {

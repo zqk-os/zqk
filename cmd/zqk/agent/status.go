@@ -47,7 +47,7 @@ func NewStatusCmd() *cobra.Command {
 
 func runStatus(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		_ = proc.OperationContext() // Keep context init
+		ctx, sec, sp := procStorageTuple(proc)
 
 		budget := goroutinelabels.DefaultBudget()
 		if budget == nil {
@@ -55,7 +55,6 @@ func runStatus(cmd *cobra.Command, args []string) error {
 			goroutinelabels.SetDefaultBudget(budget)
 		}
 
-		ctx, sec, sp := procStorageTuple(proc)
 		now := time.Now().UTC()
 		activeAgents, latestModTime := collectActiveAgentTasks(ctx, sp, now)
 		stalledPlans := collectStalledPlans(ctx, sp, activeAgents)
@@ -99,7 +98,7 @@ func collectActiveAgentTasks(ctx context.Context, sp storage.ObjectStorageProvid
 	var activeAgents []string
 	var latestModTime time.Time
 	if sp != nil {
-		result, err := sp.List(ctx, pkgctx.NewSystemSecurityContext(), pkgctx.NewStorageContext(), storage.ListFilter{
+		result, err := sp.List(ctx, pkgctx.NewSystemSecurityContext(), &pkgctx.StorageContext{}, storage.ListFilter{
 			Kind: objects.KindAgentTask,
 			Filters: map[string]any{
 				objects.FieldKeyStatus: map[string]any{"$in": []string{
@@ -137,7 +136,7 @@ func collectStalledPlans(ctx context.Context, sp storage.ObjectStorageProvider, 
 	if sp == nil || activeWorkerCount(activeAgents) > 0 {
 		return nil
 	}
-	planRes, err := sp.List(ctx, pkgctx.NewSystemSecurityContext(), pkgctx.NewStorageContext(), storage.ListFilter{
+	planRes, err := sp.List(ctx, pkgctx.NewSystemSecurityContext(), &pkgctx.StorageContext{}, storage.ListFilter{
 		Kind: objects.KindPriorityPlan,
 		Filters: map[string]any{
 			objects.FieldKeyStatus: objects.ObjectStatusInProgress,

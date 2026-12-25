@@ -11,6 +11,7 @@ import (
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -20,7 +21,10 @@ func NewAgentNewCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewAgentNewCommandBuilder()
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		personaName := args[0]
-		description, _ := cmd.Flags().GetString("description")
+		description, err := cmd.Flags().GetString("description")
+		if err != nil {
+			return err
+		}
 		return runAgentNew(cmd, personaName, description)
 	}
 
@@ -39,7 +43,17 @@ func runAgentNew(cmd *cobra.Command, personaName, description string) error {
 	if err != nil {
 		return errfmt.Newf("failed to begin transaction").Wrap(err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	committed := false
+	defer func() {
+		if !committed {
+			if rbErr := tx.Rollback(ctx); rbErr != nil {
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).
+					Warn("agent new transaction rollback failed").
+					WithError(rbErr).
+					Log()
+			}
+		}
+	}()
 
 	ts := time.Now().UnixNano()
 
@@ -91,6 +105,7 @@ func runAgentNew(cmd *cobra.Command, personaName, description string) error {
 	if err := tx.Commit(ctx); err != nil {
 		return errfmt.Newf("failed to commit transaction").Wrap(err)
 	}
+	committed = true
 
 	// Leave proposed via a manual one-hop (proposed → approved). A raw status
 	// Update still validates the lifecycle *edge*, but object promote also

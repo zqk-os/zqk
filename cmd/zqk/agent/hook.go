@@ -16,6 +16,7 @@ import (
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/router"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/swarm"
@@ -176,8 +177,8 @@ func extractTemplateIDFromArgs(args map[string]any, fallback string) string {
 		return ""
 	}
 	for _, key := range []string{"template", "template_id", "prompt_template", "PromptTemplate"} {
-		if val, ok := args[key].(string); ok && strings.TrimSpace(val) != "" {
-			return strings.TrimSpace(val)
+		if val := strings.TrimSpace(objects.GetString(args, key)); val != "" {
+			return val
 		}
 	}
 	return ""
@@ -274,27 +275,8 @@ func runPreSubagentHookWithOpts(ctx context.Context, sec *pkgctx.SecurityContext
 	}
 
 	// Case 1: Antigravity direct Prompt string in Args
-	if rawPrompt, ok := hookIn.ToolCall.Args["Prompt"].(string); ok && strings.TrimSpace(rawPrompt) != "" {
-		subType, _ := hookIn.ToolCall.Args["Role"].(string)
-		hOpts := hydratePromptOpts{
-			vendor:       vendor,
-			subagentType: subType,
-			hostModel:    extractHostModelFromArgs(hookIn.ToolCall.Args),
-			constraints:  agentprompt.ParseSeatConstraints(hookIn.ToolCall.Args),
-			templateID:   extractTemplateIDFromArgs(hookIn.ToolCall.Args, hookOpts.templateID),
-			maxTokens:    hookOpts.maxTokens,
-		}
-		enriched, changed, failErr := hydrateSinglePromptStrict(ctx, sec, sp, projectRoot, rawPrompt, hOpts)
-		if failErr != nil {
-			return emitHookDecisionWithReason(out, "deny", failErr.Error(), nil)
-		}
-		if changed {
-			overwrite := map[string]any{
-				"Prompt": enriched,
-			}
-			return emitHookDecision(out, "allow", overwrite)
-		}
-		return emitHookDecision(out, "allow", nil)
+	if rawPrompt := objects.GetString(hookIn.ToolCall.Args, "Prompt"); strings.TrimSpace(rawPrompt) != "" {
+		return handleAntigravityDirectPrompt(ctx, sec, sp, projectRoot, vendor, hookOpts, hookIn.ToolCall.Args, rawPrompt, out)
 	}
 
 	// Case 2: Subagents slice in Args
@@ -302,7 +284,46 @@ func runPreSubagentHookWithOpts(ctx context.Context, sec *pkgctx.SecurityContext
 	if !ok {
 		return emitHookDecision(out, "allow", nil)
 	}
+	return handleAntigravitySubagentsList(ctx, sec, sp, projectRoot, vendor, hookOpts, rawSubagents, out)
+}
 
+func handleAntigravityDirectPrompt(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	projectRoot, vendor string,
+	hookOpts preSubagentHookOpts,
+	args map[string]any,
+	rawPrompt string,
+	out io.Writer,
+) error {
+	hOpts := hydratePromptOpts{
+		vendor:       vendor,
+		subagentType: objects.GetString(args, "Role"),
+		hostModel:    extractHostModelFromArgs(args),
+		constraints:  agentprompt.ParseSeatConstraints(args),
+		templateID:   extractTemplateIDFromArgs(args, hookOpts.templateID),
+		maxTokens:    hookOpts.maxTokens,
+	}
+	enriched, changed, failErr := hydrateSinglePromptStrict(ctx, sec, sp, projectRoot, rawPrompt, hOpts)
+	if failErr != nil {
+		return emitHookDecisionWithReason(out, "deny", failErr.Error(), nil)
+	}
+	if changed {
+		return emitHookDecision(out, "allow", map[string]any{"Prompt": enriched})
+	}
+	return emitHookDecision(out, "allow", nil)
+}
+
+func handleAntigravitySubagentsList(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	projectRoot, vendor string,
+	hookOpts preSubagentHookOpts,
+	rawSubagents any,
+	out io.Writer,
+) error {
 	subagentsJSON, err := json.Marshal(rawSubagents)
 	if err != nil {
 		return emitHookDecision(out, "allow", nil)
@@ -315,11 +336,10 @@ func runPreSubagentHookWithOpts(ctx context.Context, sec *pkgctx.SecurityContext
 
 	modified := false
 	for i, sub := range subagents {
-		prompt, _ := sub["Prompt"].(string)
-		subType, _ := sub["Role"].(string)
+		prompt := objects.GetString(sub, "Prompt")
 		hOpts := hydratePromptOpts{
 			vendor:       vendor,
-			subagentType: subType,
+			subagentType: objects.GetString(sub, "Role"),
 			hostModel:    extractHostModelFromArgs(sub),
 			constraints:  agentprompt.ParseSeatConstraints(sub),
 			templateID:   extractTemplateIDFromArgs(sub, hookOpts.templateID),
@@ -339,10 +359,7 @@ func runPreSubagentHookWithOpts(ctx context.Context, sec *pkgctx.SecurityContext
 		return emitHookDecision(out, "allow", nil)
 	}
 
-	overwrite := map[string]any{
-		"Subagents": subagents,
-	}
-	return emitHookDecision(out, "allow", overwrite)
+	return emitHookDecision(out, "allow", map[string]any{"Subagents": subagents})
 }
 
 func extractHostModelFromArgs(args map[string]any) string {
@@ -350,8 +367,8 @@ func extractHostModelFromArgs(args map[string]any) string {
 		return ""
 	}
 	for _, key := range []string{"model", "Model"} {
-		if m, ok := args[key].(string); ok && strings.TrimSpace(m) != "" {
-			return strings.TrimSpace(m)
+		if m := strings.TrimSpace(objects.GetString(args, key)); m != "" {
+			return m
 		}
 	}
 	return ""
@@ -513,7 +530,10 @@ func runPreSubagentHookExplainWithOpts(ctx context.Context, sec *pkgctx.Security
 }
 
 func hydrateSinglePromptWithOpts(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, prompt string, opts hydratePromptOpts) (string, bool) {
-	enriched, changed, _ := hydrateSinglePromptStrict(ctx, sec, sp, projectRoot, prompt, opts)
+	enriched, changed, err := hydrateSinglePromptStrict(ctx, sec, sp, projectRoot, prompt, opts)
+	if err != nil {
+		return prompt, false
+	}
 	return enriched, changed
 }
 
@@ -622,9 +642,9 @@ func runCursorPreSubagentHook(ctx context.Context, sec *pkgctx.SecurityContext, 
 	}
 
 	promptKey := "prompt"
-	rawPrompt, _ := hookIn.ToolInput["prompt"].(string)
+	rawPrompt := objects.GetString(hookIn.ToolInput, "prompt")
 	if strings.TrimSpace(rawPrompt) == "" {
-		if alt, ok := hookIn.ToolInput["Prompt"].(string); ok && strings.TrimSpace(alt) != "" {
+		if alt := objects.GetString(hookIn.ToolInput, "Prompt"); strings.TrimSpace(alt) != "" {
 			rawPrompt = alt
 			promptKey = "Prompt"
 		}
@@ -699,7 +719,12 @@ func recordHookSubagentAttribution(projectRoot, vendor, sessionID, subagentType,
 		attr.KernelObjectID = extractKernelTaskID(rawPrompt)
 	}
 	if attr.ContextHash != "" || attr.Persona != "" || attr.KernelObjectID != "" || attr.SubagentType != "" {
-		_ = swarm.AppendSubagentAttribution(projectRoot, attr)
+		if err := swarm.AppendSubagentAttribution(projectRoot, attr); err != nil {
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).
+				Warn("failed to record hook subagent attribution").
+				WithError(err).
+				Log()
+		}
 	}
 }
 
