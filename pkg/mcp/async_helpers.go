@@ -5,12 +5,33 @@ import (
 	"runtime/debug"
 	"sync"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
-	"github.com/zqk-os/zqk/pkg/logging"
 )
+
+func appendParallelExecError(mu *sync.Mutex, lockName string, errs *[]error, err error) {
+	withWave4SystemLock(mu, lockName, func() {
+		*errs = append(*errs, err)
+	})
+}
+
+func firstParallelExecError(mu *sync.Mutex, lockName string, errs *[]error) error {
+	var firstErr error
+	withWave4SystemLock(mu, lockName, func() {
+		if len(*errs) > 0 {
+			firstErr = (*errs)[0]
+		}
+	})
+	return firstErr
+}
+
+func allParallelExecErrors(mu *sync.Mutex, lockName string, errs *[]error) []error {
+	var out []error
+	withWave4SystemLock(mu, lockName, func() {
+		out = *errs
+	})
+	return out
+}
 
 // ParallelExecutor executes multiple functions in parallel and waits for all to complete
 // Returns the first error encountered, if any
@@ -34,22 +55,10 @@ func (pe *ParallelExecutor) Execute(fn func() error) {
 		WithPanicHandler(func(r any) {
 			stackTrace := string(debug.Stack())
 			panicErr := errfmt.Errorf("panic in parallel executor: %v\n\nStack trace:\n%s", r, stackTrace)
-			_ = concurrency.RunInLockWithLogger(
-				&pe.mu, LockNameParallelExecutorPanic, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					pe.errors = append(pe.errors, panicErr)
-					return nil
-				},
-			)
+			appendParallelExecError(&pe.mu, LockNameParallelExecutorPanic, &pe.errors, panicErr)
 		}).
 		WithErrorHandler(func(err error) {
-			_ = concurrency.RunInLockWithLogger(
-				&pe.mu, LockNameParallelExecutorError, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					pe.errors = append(pe.errors, err)
-					return nil
-				},
-			)
+			appendParallelExecError(&pe.mu, LockNameParallelExecutorError, &pe.errors, err)
 		}).
 		Start(func() error {
 			return fn()
@@ -59,30 +68,12 @@ func (pe *ParallelExecutor) Execute(fn func() error) {
 // Wait waits for all parallel operations to complete and returns the first error
 func (pe *ParallelExecutor) Wait() error {
 	pe.wg.Wait()
-	var firstErr error
-	_ = concurrency.RunInLockWithLogger(
-		&pe.mu, LockNameParallelExecutorWait, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if len(pe.errors) > 0 {
-				firstErr = pe.errors[0]
-			}
-			return nil
-		},
-	)
-	return firstErr
+	return firstParallelExecError(&pe.mu, LockNameParallelExecutorWait, &pe.errors)
 }
 
 // AllErrors returns all errors encountered during parallel execution
 func (pe *ParallelExecutor) AllErrors() []error {
-	var errors []error
-	_ = concurrency.RunInLockWithLogger(
-		&pe.mu, LockNameParallelExecutorAllErrors, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			errors = pe.errors
-			return nil
-		},
-	)
-	return errors
+	return allParallelExecErrors(&pe.mu, LockNameParallelExecutorAllErrors, &pe.errors)
 }
 
 // ParallelExecutorWithContext executes multiple functions in parallel with context cancellation
@@ -108,23 +99,11 @@ func (pec *ParallelExecutorWithContext) Execute(fn func(context.Context) error) 
 		WithPanicHandler(func(r any) {
 			stackTrace := string(debug.Stack())
 			panicErr := errfmt.Errorf("panic in parallel executor with context: %v\n\nStack trace:\n%s", r, stackTrace)
-			_ = concurrency.RunInLockWithLogger(
-				&pec.mu, LockNameParallelExecutorCtxPanic, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					pec.errors = append(pec.errors, panicErr)
-					return nil
-				},
-			)
+			appendParallelExecError(&pec.mu, LockNameParallelExecutorCtxPanic, &pec.errors, panicErr)
 		}).
 		StartSimple(func() {
 			if err := fn(pec.ctx); err != nil {
-				_ = concurrency.RunInLockWithLogger(
-					&pec.mu, LockNameParallelExecutorCtxError, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-					func() error {
-						pec.errors = append(pec.errors, err)
-						return nil
-					},
-				)
+				appendParallelExecError(&pec.mu, LockNameParallelExecutorCtxError, &pec.errors, err)
 			}
 		})
 }
@@ -132,30 +111,12 @@ func (pec *ParallelExecutorWithContext) Execute(fn func(context.Context) error) 
 // Wait waits for all parallel operations to complete and returns the first error
 func (pec *ParallelExecutorWithContext) Wait() error {
 	pec.wg.Wait()
-	var firstErr error
-	_ = concurrency.RunInLockWithLogger(
-		&pec.mu, LockNameParallelExecutorCtxWait, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if len(pec.errors) > 0 {
-				firstErr = pec.errors[0]
-			}
-			return nil
-		},
-	)
-	return firstErr
+	return firstParallelExecError(&pec.mu, LockNameParallelExecutorCtxWait, &pec.errors)
 }
 
 // AllErrors returns all errors encountered during parallel execution
 func (pec *ParallelExecutorWithContext) AllErrors() []error {
-	var errors []error
-	_ = concurrency.RunInLockWithLogger(
-		&pec.mu, LockNameParallelExecutorCtxAllErrors, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			errors = pec.errors
-			return nil
-		},
-	)
-	return errors
+	return allParallelExecErrors(&pec.mu, LockNameParallelExecutorCtxAllErrors, &pec.errors)
 }
 
 // AsyncResult represents the result of an async operation

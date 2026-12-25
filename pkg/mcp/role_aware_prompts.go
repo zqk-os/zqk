@@ -87,127 +87,128 @@ func (g *RoleAwarePromptGenerator) GenerateWelcomeMessage() (baseMessage, quickS
 	return guidance.WelcomeMessage, guidance.WelcomeQuickStart
 }
 
+func (g *RoleAwarePromptGenerator) appendBigPictureStrategicSections(parts []string, isCoder bool) []string {
+	if isCoder {
+		return parts
+	}
+
+	parts = append(parts, "## Project Mission and Vision\n")
+	if g.context.Mission != nil {
+		parts = append(parts,
+			fmt.Sprintf("**Mission (%s)**: %s\n", g.context.Mission.ID, g.context.Mission.Title),
+			fmt.Sprintf("%s\n", g.context.Mission.Statement))
+	}
+	if g.context.Vision != nil {
+		parts = append(parts,
+			fmt.Sprintf("\n**Vision (%s)**: %s\n", g.context.Vision.ID, g.context.Vision.Title),
+			fmt.Sprintf("%s\n", g.context.Vision.Statement))
+	}
+
+	if g.context.Strategy != nil {
+		parts = append(parts, "\n## Current Strategic Context\n")
+		if len(g.context.Strategy.Goals) > 0 {
+			parts = append(parts, "**Active Goals**:\n")
+			for _, goal := range g.context.Strategy.Goals {
+				parts = append(parts, fmt.Sprintf("- %s: %s\n", goal.ID, goal.Title))
+			}
+		}
+		if len(g.context.Strategy.Workstreams) > 0 {
+			parts = append(parts, "\n**Active Workstreams**:\n")
+			for _, ws := range g.context.Strategy.Workstreams {
+				parts = append(parts, fmt.Sprintf("- %s (%s): %s [%s]\n", ws.ID, ws.Priority, ws.Title, ws.Status))
+			}
+		}
+	}
+
+	if g.context.CurrentState != nil && len(g.context.CurrentState.ActivePriorityPlans) > 0 {
+		parts = append(parts, "\n## Active Priority Plans\n")
+		for _, pp := range g.context.CurrentState.ActivePriorityPlans {
+			parts = append(parts, fmt.Sprintf("- %s (%s): %s [%s]\n", pp.ID, pp.Priority, pp.Title, pp.Status))
+		}
+	}
+
+	return parts
+}
+
+func (g *RoleAwarePromptGenerator) appendBigPictureWorkflowPolicies(parts []string) []string {
+	if g.context.Workflows == nil {
+		return parts
+	}
+
+	parts = append(parts, "\n## Workflow Policies - CRITICAL FOR EXECUTION\n")
+	if g.context.Workflows.GitBranchPolicy != nil {
+		parts = append(parts,
+			fmt.Sprintf("### %s: %s\n", g.context.Workflows.GitBranchPolicy.ID, g.context.Workflows.GitBranchPolicy.Title),
+			fmt.Sprintf("**Type**: %s\n", g.context.Workflows.GitBranchPolicy.PolicyType),
+			formatPolicyBody(g.context.Workflows.GitBranchPolicy.Body))
+	}
+	if g.context.Workflows.PRPolicy != nil {
+		parts = append(parts,
+			fmt.Sprintf("\n### %s: %s\n", g.context.Workflows.PRPolicy.ID, g.context.Workflows.PRPolicy.Title),
+			fmt.Sprintf("**Type**: %s\n", g.context.Workflows.PRPolicy.PolicyType),
+			formatPolicyBody(g.context.Workflows.PRPolicy.Body))
+	}
+	if g.context.Workflows.CommitPolicy != nil {
+		parts = append(parts,
+			fmt.Sprintf("\n### %s: %s\n", g.context.Workflows.CommitPolicy.ID, g.context.Workflows.CommitPolicy.Title),
+			formatPolicyBody(g.context.Workflows.CommitPolicy.Body))
+	}
+	return parts
+}
+
+func (g *RoleAwarePromptGenerator) appendBigPictureCodePolicies(parts []string) []string {
+	if g.role != "developer" && g.role != "admin" {
+		return parts
+	}
+	if g.context.Policies == nil || len(g.context.Policies.Code) == 0 {
+		return parts
+	}
+
+	parts = append(parts, "\n## Code Quality Policies\n")
+	for _, policy := range g.context.Policies.Code[:minInt(5, len(g.context.Policies.Code))] {
+		parts = append(parts, fmt.Sprintf("- **%s**: %s (%s)\n", policy.ID, policy.Title, policy.PolicyType))
+	}
+	return parts
+}
+
 // GenerateBigPicturePrompt generates a comprehensive "big picture" prompt
 func (g *RoleAwarePromptGenerator) GenerateBigPicturePrompt() string {
 	var parts []string
 
-	// Determine persona
 	personaLower := strings.ToLower(g.assigneePersona)
 	isCoder := strings.Contains(personaLower, "coder") || strings.Contains(personaLower, "backend") || strings.Contains(personaLower, "frontend")
 	isTPM := strings.Contains(personaLower, "tpm") || strings.Contains(personaLower, "orchestrator")
 	isObserver := strings.Contains(personaLower, "observer")
 	isIA := strings.Contains(personaLower, "architect") || strings.Contains(personaLower, "ia")
 
-	// If Coder, truncate Layer 1 entirely
-	if !isCoder {
-		// Mission and Vision
-		parts = append(parts, "## Project Mission and Vision\n")
-		if g.context.Mission != nil {
-			parts = append(parts,
-				fmt.Sprintf("**Mission (%s)**: %s\n", g.context.Mission.ID, g.context.Mission.Title),
-				fmt.Sprintf("%s\n", g.context.Mission.Statement))
-		}
-		if g.context.Vision != nil {
-			parts = append(parts,
-				fmt.Sprintf("\n**Vision (%s)**: %s\n", g.context.Vision.ID, g.context.Vision.Title),
-				fmt.Sprintf("%s\n", g.context.Vision.Statement))
-		}
+	parts = g.appendBigPictureStrategicSections(parts, isCoder)
 
-		// Current Strategic Context
-		if g.context.Strategy != nil {
-			parts = append(parts, "\n## Current Strategic Context\n")
-
-			if len(g.context.Strategy.Goals) > 0 {
-				parts = append(parts, "**Active Goals**:\n")
-				for _, goal := range g.context.Strategy.Goals {
-					parts = append(parts, fmt.Sprintf("- %s: %s\n", goal.ID, goal.Title))
-				}
-			}
-
-			if len(g.context.Strategy.Workstreams) > 0 {
-				parts = append(parts, "\n**Active Workstreams**:\n")
-				for _, ws := range g.context.Strategy.Workstreams {
-					parts = append(parts, fmt.Sprintf("- %s (%s): %s [%s]\n", ws.ID, ws.Priority, ws.Title, ws.Status))
-				}
-			}
-		}
-	}
-
-	// Current Priority Plans (TPM gets maximum priority, but also standard for others unless Coder)
-	if !isCoder {
-		if g.context.CurrentState != nil && len(g.context.CurrentState.ActivePriorityPlans) > 0 {
-			parts = append(parts, "\n## Active Priority Plans\n")
-			for _, pp := range g.context.CurrentState.ActivePriorityPlans {
-				parts = append(parts, fmt.Sprintf("- %s (%s): %s [%s]\n", pp.ID, pp.Priority, pp.Title, pp.Status))
-			}
-		}
-	}
-
-	// TPM Dependency Graph Expansion (Mocked expansion or placeholder for dependency logic)
 	if isTPM {
 		parts = append(parts, "\n## Dependency Graph\n")
 		parts = append(parts, "**Focus**: Ensure dependencies and risk blockers are resolved. Maximize structural overview.\n")
 	}
 
-	// Observer Metrics Expansion
 	if isObserver {
 		parts = append(parts, "\n## Observer Operational Metrics\n")
-		// Programmatically pull leading/trailing metrics here
 		parts = append(parts, g.pullObserverMetrics())
 	}
 
-	// Workflow Policies (Critical for execution)
-	if g.context.Workflows != nil {
-		parts = append(parts, "\n## Workflow Policies - CRITICAL FOR EXECUTION\n")
+	parts = g.appendBigPictureWorkflowPolicies(parts)
 
-		if g.context.Workflows.GitBranchPolicy != nil {
-			parts = append(parts,
-				fmt.Sprintf("### %s: %s\n", g.context.Workflows.GitBranchPolicy.ID, g.context.Workflows.GitBranchPolicy.Title),
-				fmt.Sprintf("**Type**: %s\n", g.context.Workflows.GitBranchPolicy.PolicyType),
-				formatPolicyBody(g.context.Workflows.GitBranchPolicy.Body))
-		}
-
-		if g.context.Workflows.PRPolicy != nil {
-			parts = append(parts,
-				fmt.Sprintf("\n### %s: %s\n", g.context.Workflows.PRPolicy.ID, g.context.Workflows.PRPolicy.Title),
-				fmt.Sprintf("**Type**: %s\n", g.context.Workflows.PRPolicy.PolicyType),
-				formatPolicyBody(g.context.Workflows.PRPolicy.Body))
-		}
-
-		if g.context.Workflows.CommitPolicy != nil {
-			parts = append(parts,
-				fmt.Sprintf("\n### %s: %s\n", g.context.Workflows.CommitPolicy.ID, g.context.Workflows.CommitPolicy.Title),
-				formatPolicyBody(g.context.Workflows.CommitPolicy.Body))
-		}
-	}
-
-	// Lifecycle Understanding
 	if !isCoder && g.context.Lifecycles != nil && len(g.context.Lifecycles.ObjectKinds) > 0 {
 		enumerator := NewLifecycleEnumerator(g.context.Lifecycles)
-		lifecycleOverview := enumerator.FormatLifecycleOverview()
-		if lifecycleOverview != emptyValue {
+		if lifecycleOverview := enumerator.FormatLifecycleOverview(); lifecycleOverview != emptyValue {
 			parts = append(parts, "\n", lifecycleOverview)
 		}
 	}
 
-	// IA Ontology injection
 	if isIA {
 		parts = append(parts, "\n## Information Architecture (Ontology)\n")
 		parts = append(parts, "**Focus**: Maintain taxonomy, specs, definitions, and rule objects.\n")
 	}
 
-	// Role-Specific Guidance
 	parts = append(parts, g.generateRoleSpecificGuidance())
-
-	// Code Quality Policies (for developers)
-	if g.role == "developer" || g.role == "admin" {
-		if g.context.Policies != nil && len(g.context.Policies.Code) > 0 {
-			parts = append(parts, "\n## Code Quality Policies\n")
-			for _, policy := range g.context.Policies.Code[:minInt(5, len(g.context.Policies.Code))] { // Top 5
-				parts = append(parts, fmt.Sprintf("- **%s**: %s (%s)\n", policy.ID, policy.Title, policy.PolicyType))
-			}
-		}
-	}
+	parts = g.appendBigPictureCodePolicies(parts)
 
 	return strings.Join(parts, "")
 }
@@ -223,7 +224,7 @@ func (g *RoleAwarePromptGenerator) pullObserverMetrics() string {
 	if secCtx == nil {
 		secCtx = pkgctx.NewSystemSecurityContext()
 	}
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	var metricsOutput []string
 
@@ -447,15 +448,16 @@ func (g *RoleAwarePromptGenerator) generatePermissionsFromRoleObjects() string {
 		otherPerms := []string{}
 
 		for _, perm := range guidance.Permissions {
-			if strings.HasPrefix(perm, "read:") {
+			switch {
+			case strings.HasPrefix(perm, "read:"):
 				readPerms = append(readPerms, perm)
-			} else if strings.HasPrefix(perm, "write:") {
+			case strings.HasPrefix(perm, "write:"):
 				writePerms = append(writePerms, perm)
-			} else if strings.HasPrefix(perm, "delete:") {
+			case strings.HasPrefix(perm, "delete:"):
 				deletePerms = append(deletePerms, perm)
-			} else if strings.HasPrefix(perm, "execute:") {
+			case strings.HasPrefix(perm, "execute:"):
 				executePerms = append(executePerms, perm)
-			} else {
+			default:
 				otherPerms = append(otherPerms, perm)
 			}
 		}

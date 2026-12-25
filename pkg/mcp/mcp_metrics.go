@@ -4,11 +4,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
-
-	"github.com/zqk-os/zqk/pkg/concurrency"
-	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // MCPMetrics tracks comprehensive metrics for MCP protocol operations
@@ -150,58 +145,50 @@ func NewSizeHistogram(maxSamples int) *SizeHistogram {
 func (h *DurationHistogram) RecordDuration(duration time.Duration) {
 	ns := duration.Nanoseconds()
 
-	_ = concurrency.RunInLockWithLogger(
-		&h.mu, LockNameDurationHistogramRecord, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			h.Count++
-			h.Total += ns
+	withWave4SystemLock(&h.mu, LockNameDurationHistogramRecord, func() {
+		h.Count++
+		h.Total += ns
 
-			if ns < h.Min {
-				h.Min = ns
-			}
-			if ns > h.Max {
-				h.Max = ns
-			}
+		if ns < h.Min {
+			h.Min = ns
+		}
+		if ns > h.Max {
+			h.Max = ns
+		}
 
-			// Store sample for percentile calculation
-			if len(h.samples) < h.maxSamples {
-				h.samples = append(h.samples, ns)
-			} else {
-				// Replace random sample (simple round-robin)
-				idx := int(h.Count-1) % h.maxSamples
-				h.samples[idx] = ns
-			}
+		// Store sample for percentile calculation
+		if len(h.samples) < h.maxSamples {
+			h.samples = append(h.samples, ns)
+		} else {
+			// Replace random sample (simple round-robin)
+			idx := int(h.Count-1) % h.maxSamples
+			h.samples[idx] = ns
+		}
 
-			// Calculate approximate percentiles
-			if len(h.samples) > 0 {
-				h.calculatePercentiles()
-			}
-			return nil
-		},
-	)
+		// Calculate approximate percentiles
+		if len(h.samples) > 0 {
+			h.calculatePercentiles()
+		}
+	})
 }
 
 // RecordSize records a size measurement
 func (h *SizeHistogram) RecordSize(size int64) {
-	_ = concurrency.RunInLockWithLogger(
-		&h.mu, LockNameSizeHistogramRecord, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			h.Count++
-			h.Total += size
+	withWave4SystemLock(&h.mu, LockNameSizeHistogramRecord, func() {
+		h.Count++
+		h.Total += size
 
-			if size < h.Min {
-				h.Min = size
-			}
-			if size > h.Max {
-				h.Max = size
-			}
+		if size < h.Min {
+			h.Min = size
+		}
+		if size > h.Max {
+			h.Max = size
+		}
 
-			if len(h.samples) < h.maxSamples {
-				h.samples = append(h.samples, size)
-			}
-			return nil
-		},
-	)
+		if len(h.samples) < h.maxSamples {
+			h.samples = append(h.samples, size)
+		}
+	})
 }
 
 // calculatePercentiles calculates approximate percentiles
@@ -238,27 +225,23 @@ func (h *DurationHistogram) calculatePercentiles() {
 // GetStats returns histogram statistics
 func (h *DurationHistogram) GetStats() DurationStats {
 	var stats DurationStats
-	_ = concurrency.RunInRLockWithLogger(
-		&h.mu, LockNameDurationHistogramGetStats, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			avg := int64(0)
-			if h.Count > 0 {
-				avg = h.Total / h.Count
-			}
+	withWave4SystemRLock(&h.mu, LockNameDurationHistogramGetStats, func() {
+		avg := int64(0)
+		if h.Count > 0 {
+			avg = h.Total / h.Count
+		}
 
-			stats = DurationStats{
-				Count:   h.Count,
-				Total:   time.Duration(h.Total),
-				Average: time.Duration(avg),
-				Min:     time.Duration(h.Min),
-				Max:     time.Duration(h.Max),
-				P50:     time.Duration(h.P50),
-				P95:     time.Duration(h.P95),
-				P99:     time.Duration(h.P99),
-			}
-			return nil
-		},
-	)
+		stats = DurationStats{
+			Count:   h.Count,
+			Total:   time.Duration(h.Total),
+			Average: time.Duration(avg),
+			Min:     time.Duration(h.Min),
+			Max:     time.Duration(h.Max),
+			P50:     time.Duration(h.P50),
+			P95:     time.Duration(h.P95),
+			P99:     time.Duration(h.P99),
+		}
+	})
 	return stats
 }
 
@@ -308,18 +291,14 @@ func (m *MCPMetrics) RecordToolCall(toolName string, duration time.Duration, err
 
 	// Record per-tool metrics
 	var toolMetrics *ToolMetrics
-	_ = concurrency.RunInLockWithLogger(
-		&m.mu, LockNameMcpMetricsRecordToolGet, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var exists bool
-			toolMetrics, exists = m.ToolCallByTool[toolName]
-			if !exists {
-				toolMetrics = &ToolMetrics{}
-				m.ToolCallByTool[toolName] = toolMetrics
-			}
-			return nil
-		},
-	)
+	withWave4SystemLock(&m.mu, LockNameMcpMetricsRecordToolGet, func() {
+		var exists bool
+		toolMetrics, exists = m.ToolCallByTool[toolName]
+		if !exists {
+			toolMetrics = &ToolMetrics{}
+			m.ToolCallByTool[toolName] = toolMetrics
+		}
+	})
 
 	// Update tool metrics lock-free
 	toolMetrics.CallCount.Add(1)
@@ -332,15 +311,11 @@ func (m *MCPMetrics) RecordToolCall(toolName string, duration time.Duration, err
 
 // RegisterUncalledToolMetrics initializes a ToolMetrics entry for a registered tool before any calls occur.
 func (m *MCPMetrics) RegisterUncalledToolMetrics(toolName string) {
-	_ = concurrency.RunInLockWithLogger(
-		&m.mu, LockNameMcpMetricsRecordToolGet, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if _, exists := m.ToolCallByTool[toolName]; !exists {
-				m.ToolCallByTool[toolName] = &ToolMetrics{}
-			}
-			return nil
-		},
-	)
+	withWave4SystemLock(&m.mu, LockNameMcpMetricsRecordToolGet, func() {
+		if _, exists := m.ToolCallByTool[toolName]; !exists {
+			m.ToolCallByTool[toolName] = &ToolMetrics{}
+		}
+	})
 }
 
 // RecordResourcesList records a resources/list operation
@@ -444,16 +419,12 @@ func (m *MCPMetrics) RecordConcurrentOperation(delta int64) {
 func (m *MCPMetrics) GetSnapshot() MetricsSnapshot {
 	var toolMetrics map[string]ToolMetricsSnapshot
 	var toolCallByTool map[string]*ToolMetrics
-	_ = concurrency.RunInRLockWithLogger(
-		&m.mu, LockNameMcpMetricsGetSnapshotCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			toolCallByTool = make(map[string]*ToolMetrics)
-			for name, tm := range m.ToolCallByTool {
-				toolCallByTool[name] = tm
-			}
-			return nil
-		},
-	)
+	withWave4SystemRLock(&m.mu, LockNameMcpMetricsGetSnapshotCopy, func() {
+		toolCallByTool = make(map[string]*ToolMetrics)
+		for name, tm := range m.ToolCallByTool {
+			toolCallByTool[name] = tm
+		}
+	})
 
 	// Get per-tool metrics lock-free
 	toolMetrics = make(map[string]ToolMetricsSnapshot)
@@ -644,54 +615,50 @@ type ConcurrencyMetrics struct {
 
 // Reset resets all metrics (useful for testing)
 func (m *MCPMetrics) Reset() {
-	_ = concurrency.RunInLockWithLogger(
-		&m.mu, LockNameMcpMetricsReset, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			m.InitializeErrors.Store(0)
-			m.ShutdownCount.Store(0)
-			m.ToolsListCount.Store(0)
-			m.ToolsListErrors.Store(0)
-			m.ToolCallCount.Store(0)
-			m.ToolCallErrors.Store(0)
-			m.ResourcesListCount.Store(0)
-			m.ResourcesListErrors.Store(0)
-			m.ResourceGetCount.Store(0)
-			m.ResourceGetErrors.Store(0)
-			m.PromptsListCount.Store(0)
-			m.PromptsListErrors.Store(0)
-			m.PromptGetCount.Store(0)
-			m.PromptGetErrors.Store(0)
-			m.RootsListCount.Store(0)
-			m.RootsListErrors.Store(0)
-			m.LogMessageCount.Store(0)
-			m.LogMessageDropped.Store(0)
-			m.EventCount.Store(0)
-			m.MessageCount.Store(0)
-			m.AsyncToolCallCount.Store(0)
-			m.AsyncToolCallErrors.Store(0)
-			m.BatchToolCallCount.Store(0)
-			m.BatchToolCallErrors.Store(0)
-			m.QueueDepth.Store(0)
-			m.QueueDropped.Store(0)
-			m.QueueSent.Store(0)
-			m.QueueErrors.Store(0)
-			m.ConcurrentOperations.Store(0)
-			m.MaxConcurrentOps.Store(0)
+	withWave4SystemLock(&m.mu, LockNameMcpMetricsReset, func() {
+		m.InitializeErrors.Store(0)
+		m.ShutdownCount.Store(0)
+		m.ToolsListCount.Store(0)
+		m.ToolsListErrors.Store(0)
+		m.ToolCallCount.Store(0)
+		m.ToolCallErrors.Store(0)
+		m.ResourcesListCount.Store(0)
+		m.ResourcesListErrors.Store(0)
+		m.ResourceGetCount.Store(0)
+		m.ResourceGetErrors.Store(0)
+		m.PromptsListCount.Store(0)
+		m.PromptsListErrors.Store(0)
+		m.PromptGetCount.Store(0)
+		m.PromptGetErrors.Store(0)
+		m.RootsListCount.Store(0)
+		m.RootsListErrors.Store(0)
+		m.LogMessageCount.Store(0)
+		m.LogMessageDropped.Store(0)
+		m.EventCount.Store(0)
+		m.MessageCount.Store(0)
+		m.AsyncToolCallCount.Store(0)
+		m.AsyncToolCallErrors.Store(0)
+		m.BatchToolCallCount.Store(0)
+		m.BatchToolCallErrors.Store(0)
+		m.QueueDepth.Store(0)
+		m.QueueDropped.Store(0)
+		m.QueueSent.Store(0)
+		m.QueueErrors.Store(0)
+		m.ConcurrentOperations.Store(0)
+		m.MaxConcurrentOps.Store(0)
 
-			m.ToolCallByTool = make(map[string]*ToolMetrics)
+		m.ToolCallByTool = make(map[string]*ToolMetrics)
 
-			// Reset histograms
-			m.InitializeDuration = NewDurationHistogram(1000)
-			m.ShutdownDuration = NewDurationHistogram(100)
-			m.ToolsListDuration = NewDurationHistogram(1000)
-			m.ToolCallDuration = NewDurationHistogram(10000)
-			m.ResourcesListDuration = NewDurationHistogram(1000)
-			m.ResourceGetDuration = NewDurationHistogram(10000)
-			m.PromptsListDuration = NewDurationHistogram(1000)
-			m.PromptGetDuration = NewDurationHistogram(1000)
-			m.RootsListDuration = NewDurationHistogram(1000)
-			m.BatchToolCallSize = NewSizeHistogram(1000)
-			return nil
-		},
-	)
+		// Reset histograms
+		m.InitializeDuration = NewDurationHistogram(1000)
+		m.ShutdownDuration = NewDurationHistogram(100)
+		m.ToolsListDuration = NewDurationHistogram(1000)
+		m.ToolCallDuration = NewDurationHistogram(10000)
+		m.ResourcesListDuration = NewDurationHistogram(1000)
+		m.ResourceGetDuration = NewDurationHistogram(10000)
+		m.PromptsListDuration = NewDurationHistogram(1000)
+		m.PromptGetDuration = NewDurationHistogram(1000)
+		m.RootsListDuration = NewDurationHistogram(1000)
+		m.BatchToolCallSize = NewSizeHistogram(1000)
+	})
 }
