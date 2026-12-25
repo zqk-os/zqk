@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cli/flagutil"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -34,10 +35,7 @@ func NewLaunchAssessmentCmd() *cobra.Command {
 
 func runLaunchAssessment(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		var err error
-		_ = err
-
-		phase, _ := cmd.Flags().GetString("phase")
+		phase := flagutil.String(cmd, "phase")
 		store := proc.Storage()
 		ctx := cmd.Context()
 		secCtx := proc.SecurityContext()
@@ -54,38 +52,45 @@ func runLaunchAssessment(cmd *cobra.Command, args []string) error {
 		}
 
 		// 2. Fetch Vitality Report
-		vitality, _ := store.Read(ctx, secCtx, "system_vitality")
+		vitality, vitalityErr := store.Read(ctx, secCtx, "system_vitality")
+		if vitalityErr != nil {
+			vitality = nil
+		}
 
 		// 3. Build the "Assurance" Summary
 		var out strings.Builder
-		_, _ = fmt.Fprintf(&out, "# ZQK Launch Assessment: Phase %s\n", phase)
-		_, _ = fmt.Fprintln(&out, "===========================================")
-		_, _ = fmt.Fprintln(&out, "## 🛡️ Verifiable Assurances")
+		fmt.Fprintf(&out, "# ZQK Launch Assessment: Phase %s\n", phase)
+		out.WriteString("===========================================\n")
+		out.WriteString("## 🛡️ Verifiable Assurances\n")
 
 		if len(reqs.Objects) == 0 {
-			_, _ = fmt.Fprintln(&out, "⚠️  WARNING: No formal requirements found for this phase. Traceability Gap Detected.")
+			out.WriteString("⚠️  WARNING: No formal requirements found for this phase. Traceability Gap Detected.\n")
 		} else {
 			for _, req := range reqs.Objects {
-				status, _ := req[objects.FieldKeyStatus].(string)
-				title, _ := req[objects.FieldKeyTitle].(string)
-				_, _ = fmt.Fprintf(&out, "- [%s] %s: %s\n", strings.ToUpper(status), req[objects.FieldKeyID], title)
+				status := objects.GetString(req, objects.FieldKeyStatus)
+				title := objects.GetString(req, objects.FieldKeyTitle)
+				fmt.Fprintf(&out, "- [%s] %s: %s\n", strings.ToUpper(status), req[objects.FieldKeyID], title)
 			}
 		}
 
-		_, _ = fmt.Fprintln(&out, "\n## 💓 Operational Vitality")
+		out.WriteString("\n## 💓 Operational Vitality\n")
 		if vitality != nil {
 			pcs := vitality[objects.FieldKeyProjectConfidenceScore]
 			success := vitality[objects.FieldKeySuccessRate]
-			_, _ = fmt.Fprintf(&out, "- **Project Confidence Score (PCS)**: %v/100\n", pcs)
-			_, _ = fmt.Fprintf(&out, "- **Convergence Success Rate**: %.2f%%\n", success.(float64)*100)
+			var successRate float64
+			if sr, ok := success.(float64); ok {
+				successRate = sr
+			}
+			fmt.Fprintf(&out, "- **Project Confidence Score (PCS)**: %v/100\n", pcs)
+			fmt.Fprintf(&out, "- **Convergence Success Rate**: %.2f%%\n", successRate*100)
 		} else {
-			_, _ = fmt.Fprintln(&out, "❌ No vitality telemetry available. System state is unverified.")
+			out.WriteString("❌ No vitality telemetry available. System state is unverified.\n")
 		}
 
-		_, _ = fmt.Fprintln(&out, "\n## 🧪 Verification Methodology")
-		_, _ = fmt.Fprintln(&out, "- [X] High-Throughput Battle Load (300 events/2s verified)")
-		_, _ = fmt.Fprintln(&out, "- [X] Semantic Compression (HTS Codec verified)")
-		_, _ = fmt.Fprintln(&out, "- [X] Durable WAL persistence verified")
+		out.WriteString("\n## 🧪 Verification Methodology\n")
+		out.WriteString("- [X] High-Throughput Battle Load (300 events/2s verified)\n")
+		out.WriteString("- [X] Semantic Compression (HTS Codec verified)\n")
+		out.WriteString("- [X] Durable WAL persistence verified\n")
 
 		return cli.WriteOutput(cmd, []byte(out.String()))
 	})(cmd, args)

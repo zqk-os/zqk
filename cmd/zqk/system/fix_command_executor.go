@@ -109,7 +109,13 @@ func NewFixCommandExecutor(projectRoot string, workers int) *FixCommandExecutor 
 	logger := logging.GetLoggerFromDecisionContext(decisionCtx, projectRoot)
 
 	// Create storage factory for placeholder resolution
-	storageFactory, _ := storage.NewStorageFactory(ctx, projectRoot) //nolint:errcheck // Best effort - continue with nil if factory creation fails
+	storageFactory, sfErr := wave3StorageFactoryProvider(ctx, projectRoot)
+	if sfErr != nil {
+		logging.Fluent(logger).Debug("Failed to create storage factory for fix executor (continuing without storage)").
+			WithError(sfErr).
+			Log()
+		storageFactory = nil
+	}
 	var storageProvider storage.ObjectStorageProvider
 	if storageFactory != nil {
 		storageProvider = storageFactory.GetStorage()
@@ -129,118 +135,101 @@ func NewFixCommandExecutor(projectRoot string, workers int) *FixCommandExecutor 
 	}
 }
 
-// SetTimeouts configures timeout values for worker stop
-func (fce *FixCommandExecutor) SetTimeouts(workerStopTimeout time.Duration) {
-	_ = concurrency.WithLockTimeout(
+func (fce *FixCommandExecutor) withWriteLock(lockName string, fn func() error) {
+	if err := concurrency.WithLockTimeout(
 		&fce.mu,
 		pkgctx.NewSystemContext(),
 		nil,
 		logging.NewLockLoggerAdapter(fce.logger),
-		LockNameFixExecutorSetTimeouts,
-		func() error {
-			if workerStopTimeout > 0 {
-				fce.workerStopTimeout = workerStopTimeout
-			}
-			return nil
-		},
-	)
+		lockName,
+		fn,
+	); err != nil {
+		logging.Fluent(fce.logger).Warn("Fix command executor write lock acquisition failed").
+			String("lock_name", lockName).
+			WithError(err).
+			Log()
+	}
+}
+
+func (fce *FixCommandExecutor) withReadLock(lockName string, fn func() error) {
+	if err := concurrency.WithRLockTimeout(
+		&fce.mu,
+		pkgctx.NewSystemContext(),
+		nil,
+		logging.NewLockLoggerAdapter(fce.logger),
+		lockName,
+		fn,
+	); err != nil {
+		logging.Fluent(fce.logger).Warn("Fix command executor read lock acquisition failed").
+			String("lock_name", lockName).
+			WithError(err).
+			Log()
+	}
+}
+
+// SetTimeouts configures timeout values for worker stop
+func (fce *FixCommandExecutor) SetTimeouts(workerStopTimeout time.Duration) {
+	fce.withWriteLock(LockNameFixExecutorSetTimeouts, func() error {
+		if workerStopTimeout > 0 {
+			fce.workerStopTimeout = workerStopTimeout
+		}
+		return nil
+	})
 }
 
 // SetProgressCallback sets the callback for progress updates
 func (fce *FixCommandExecutor) SetProgressCallback(callback ProgressCallback) {
-	_ = concurrency.WithLockTimeout(
-		&fce.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(fce.logger),
-		LockNameFixExecutorSetProgressCallback,
-		func() error {
-			fce.progressCallback = callback
-			return nil
-		},
-	)
+	fce.withWriteLock(LockNameFixExecutorSetProgressCallback, func() error {
+		fce.progressCallback = callback
+		return nil
+	})
 }
 
 // SetErrorCallback sets the callback for error notifications
 func (fce *FixCommandExecutor) SetErrorCallback(callback ErrorCallback) {
-	_ = concurrency.WithLockTimeout(
-		&fce.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(fce.logger),
-		LockNameFixExecutorSetErrorCallback,
-		func() error {
-			fce.errorCallback = callback
-			return nil
-		},
-	)
+	fce.withWriteLock(LockNameFixExecutorSetErrorCallback, func() error {
+		fce.errorCallback = callback
+		return nil
+	})
 }
 
 // SetCompletionCallback sets the callback for completion notifications
 func (fce *FixCommandExecutor) SetCompletionCallback(callback CompletionCallback) {
-	_ = concurrency.WithLockTimeout(
-		&fce.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(fce.logger),
-		LockNameFixExecutorSetCompletionCallback,
-		func() error {
-			fce.completionCallback = callback
-			return nil
-		},
-	)
+	fce.withWriteLock(LockNameFixExecutorSetCompletionCallback, func() error {
+		fce.completionCallback = callback
+		return nil
+	})
 }
 
 // SetApprovalCallback sets the callback for approval requests
 // If set, requiresApproval is automatically set to true
 func (fce *FixCommandExecutor) SetApprovalCallback(callback ApprovalCallback) {
-	_ = concurrency.WithLockTimeout(
-		&fce.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(fce.logger),
-		LockNameFixExecutorSetApprovalCallback,
-		func() error {
-			fce.approvalCallback = callback
-			fce.requiresApproval = true
-			return nil
-		},
-	)
+	fce.withWriteLock(LockNameFixExecutorSetApprovalCallback, func() error {
+		fce.approvalCallback = callback
+		fce.requiresApproval = true
+		return nil
+	})
 }
 
 // SetRequiresApproval configures whether approval is required before execution
 func (fce *FixCommandExecutor) SetRequiresApproval(requires bool) {
-	_ = concurrency.WithLockTimeout(
-		&fce.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(fce.logger),
-		LockNameFixExecutorSetRequiresApproval,
-		func() error {
-			fce.requiresApproval = requires
-			return nil
-		},
-	)
+	fce.withWriteLock(LockNameFixExecutorSetRequiresApproval, func() error {
+		fce.requiresApproval = requires
+		return nil
+	})
 }
 
 // Start starts the fix command executor workers
 func (fce *FixCommandExecutor) Start() error {
 	var alreadyRunning bool
-	_ = concurrency.WithLockTimeout(
-		&fce.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(fce.logger),
-		LockNameFixExecutorStart,
-		func() error {
-			if fce.running {
-				alreadyRunning = true
-				return nil
-			}
-			fce.running = true
+	fce.withWriteLock(LockNameFixExecutorStart, func() error {
+		if fce.running {
+			alreadyRunning = true
 			return nil
-		},
-	)
+		}
+		fce.running = true
+		return nil
+	})
 
 	if alreadyRunning {
 		return ErrFixExecutorAlreadyRunning
@@ -266,23 +255,16 @@ func (fce *FixCommandExecutor) Start() error {
 func (fce *FixCommandExecutor) Stop() error {
 	var workerTimeout time.Duration
 	var wasRunning bool
-	_ = concurrency.WithLockTimeout(
-		&fce.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(fce.logger),
-		LockNameFixExecutorStop,
-		func() error {
-			if !fce.running {
-				return nil
-			}
-			wasRunning = true
-			fce.cancel()
-			fce.running = false
-			workerTimeout = fce.workerStopTimeout
+	fce.withWriteLock(LockNameFixExecutorStop, func() error {
+		if !fce.running {
 			return nil
-		},
-	)
+		}
+		wasRunning = true
+		fce.cancel()
+		fce.running = false
+		workerTimeout = fce.workerStopTimeout
+		return nil
+	})
 
 	if !wasRunning {
 		return nil
@@ -316,17 +298,10 @@ func (fce *FixCommandExecutor) Stop() error {
 // Enqueue adds a fix command task to the queue
 func (fce *FixCommandExecutor) Enqueue(task *FixCommandTask) error {
 	var running bool
-	_ = concurrency.WithRLockTimeout(
-		&fce.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(fce.logger),
-		LockNameFixExecutorEnqueue,
-		func() error {
-			running = fce.running
-			return nil
-		},
-	)
+	fce.withReadLock(LockNameFixExecutorEnqueue, func() error {
+		running = fce.running
+		return nil
+	})
 
 	if !running {
 		return ErrFixExecutorNotRunning
@@ -428,7 +403,7 @@ func (fce *FixCommandExecutor) processTask(task *FixCommandTask) {
 // resolvePlaceholders resolves placeholders in the fix command using field resolver
 func (fce *FixCommandExecutor) resolvePlaceholders(task *FixCommandTask) (string, error) {
 	// Parse placeholder from command
-	placeholder, _ := parsePlaceholderFromCommand(task.FixCommand)
+	placeholder := wave3FirstString(parsePlaceholderFromCommand(task.FixCommand))
 	if placeholder == emptyValue {
 		// No placeholder, return command as-is
 		return task.FixCommand, nil
@@ -479,17 +454,10 @@ func (fce *FixCommandExecutor) resolvePlaceholders(task *FixCommandTask) (string
 // requestApproval requests approval before executing a fix command
 func (fce *FixCommandExecutor) requestApproval(task *FixCommandTask) (bool, error) {
 	var callback ApprovalCallback
-	_ = concurrency.WithRLockTimeout(
-		&fce.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(fce.logger),
-		LockNameFixExecutorRequestApproval,
-		func() error {
-			callback = fce.approvalCallback
-			return nil
-		},
-	)
+	fce.withReadLock(LockNameFixExecutorRequestApproval, func() error {
+		callback = fce.approvalCallback
+		return nil
+	})
 
 	if callback == nil {
 		// No approval callback set - default to approved if approval is required but no callback
@@ -513,33 +481,19 @@ func (fce *FixCommandExecutor) executeCommand(task *FixCommandTask) error {
 
 func (fce *FixCommandExecutor) getErrorCallback() ErrorCallback {
 	var callback ErrorCallback
-	_ = concurrency.WithRLockTimeout(
-		&fce.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(fce.logger),
-		LockNameFixExecutorGetErrorCallback,
-		func() error {
-			callback = fce.errorCallback
-			return nil
-		},
-	)
+	fce.withReadLock(LockNameFixExecutorGetErrorCallback, func() error {
+		callback = fce.errorCallback
+		return nil
+	})
 	return callback
 }
 
 func (fce *FixCommandExecutor) getCompletionCallback() CompletionCallback {
 	var callback CompletionCallback
-	_ = concurrency.WithRLockTimeout(
-		&fce.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(fce.logger),
-		LockNameFixExecutorGetCompletionCallback,
-		func() error {
-			callback = fce.completionCallback
-			return nil
-		},
-	)
+	fce.withReadLock(LockNameFixExecutorGetCompletionCallback, func() error {
+		callback = fce.completionCallback
+		return nil
+	})
 	return callback
 }
 

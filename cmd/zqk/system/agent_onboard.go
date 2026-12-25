@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/agentonboard"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	"github.com/zqk-os/zqk/pkg/cli/flagutil"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -35,20 +36,20 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 		if root == emptyValue {
 			return errfmt.Errorf("project root not found")
 		}
-		dryRun, _ := cmd.Flags().GetBool("dry-run")
-		apply, _ := cmd.Flags().GetBool("apply")
+		dryRun := flagutil.Bool(cmd, "dry-run")
+		apply := flagutil.Bool(cmd, "apply")
 		if !apply {
 			dryRun = true
 		}
-		detectOnly, _ := cmd.Flags().GetBool("detect-only")
-		skipSeat, _ := cmd.Flags().GetBool("skip-seat")
-		skipPrime, _ := cmd.Flags().GetBool("skip-prime")
-		skipSpecsSync, _ := cmd.Flags().GetBool("skip-specs-sync")
-		allVendors, _ := cmd.Flags().GetBool("all-vendors")
-		headless, _ := cmd.Flags().GetBool("headless")
-		force, _ := cmd.Flags().GetBool("force")
-		vendorsRaw, _ := cmd.Flags().GetString("vendors")
-		seatsRaw, _ := cmd.Flags().GetString("seats")
+		detectOnly := flagutil.Bool(cmd, "detect-only")
+		skipSeat := flagutil.Bool(cmd, "skip-seat")
+		skipPrime := flagutil.Bool(cmd, "skip-prime")
+		skipSpecsSync := flagutil.Bool(cmd, "skip-specs-sync")
+		allVendors := flagutil.Bool(cmd, "all-vendors")
+		headless := flagutil.Bool(cmd, "headless")
+		force := flagutil.Bool(cmd, "force")
+		vendorsRaw := flagutil.String(cmd, "vendors")
+		seatsRaw := flagutil.String(cmd, "seats")
 
 		logger := logging.GetLoggerFromProfile(proc.Context().Profile)
 		sec := proc.SecurityContext()
@@ -98,7 +99,9 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 			}
 			provisionOnboardPerSeatAccounts(cmd, root, proc, seatsRaw, logger, res)
 			if sp := proc.Storage(); sp != nil {
-				_ = WarmTestDashboard(context.Background(), root, sp)
+				if warmErr := WarmTestDashboard(context.Background(), root, sp); warmErr != nil {
+					logging.Fluent(logger).Debug("Failed to warm test dashboard during agent-onboard (non-critical)").WithError(warmErr).Log()
+				}
 			}
 		}
 		// Dry-run and apply both report scoped ACC-AGENT-<SEAT> accounts under ROL-AGENT-SEAT
@@ -180,7 +183,9 @@ func syncBuiltinsForOnboard(projectRoot string, dryRun bool) (*agentonboard.Buil
 }
 
 func renderAgentOnboardSummary(cmd *cobra.Command, res *agentonboard.Result) {
-	_ = cli.WriteOutput(cmd, []byte(formatAgentOnboardSummary(res)))
+	if err := cli.WriteOutput(cmd, []byte(formatAgentOnboardSummary(res))); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile("")).Warn("Failed to write agent-onboard summary").WithError(err).Log()
+	}
 }
 
 func formatAgentOnboardSummary(res *agentonboard.Result) string {
@@ -188,19 +193,31 @@ func formatAgentOnboardSummary(res *agentonboard.Result) string {
 	buf.WriteString("🤖 ZQK Agent Onboard & Environment Sync\n")
 	buf.WriteString("======================================\n\n")
 
-	// 1. Detected Hosts
+	writeOnboardDetectedHostsSection(&buf, res)
+	writeOnboardPrimeWorkspaceSection(&buf, res)
+	writeOnboardSpecsAndBuiltinsSection(&buf, res)
+	writeOnboardSeatingSection(&buf, res)
+	writeOnboardPerSeatAccountsSection(&buf, res)
+	writeOnboardDaemonsAndHooksSection(&buf)
+	writeOnboardConnectGuideSection(&buf)
+
+	return buf.String()
+}
+
+func writeOnboardDetectedHostsSection(buf *strings.Builder, res *agentonboard.Result) {
 	buf.WriteString("✓ Detected Agent Hosts:\n")
 	if detectStage, ok := res.Stages[agentonboard.StageDetect]; ok {
 		if detected, ok := detectStage.Detail["detected"].([]agentonboard.DetectedVendor); ok && len(detected) > 0 {
 			for _, v := range detected {
-				fmt.Fprintf(&buf, "  • %s (markers: %s)\n", v.DisplayName, strings.Join(v.Markers, ", "))
+				fmt.Fprintf(buf, "  • %s (markers: %s)\n", v.DisplayName, strings.Join(v.Markers, ", "))
 			}
 		} else {
 			buf.WriteString("  • Generic / Headless environment (.agents/AGENTS.md active)\n")
 		}
 	}
+}
 
-	// 2. Primed Directives & Workspace
+func writeOnboardPrimeWorkspaceSection(buf *strings.Builder, res *agentonboard.Result) {
 	isDryRun := false
 	if primeStage, ok := res.Stages[agentonboard.StagePrimeWorkspace]; ok {
 		if dr, ok := primeStage.Detail["dry_run"].(bool); ok {
@@ -212,136 +229,149 @@ func formatAgentOnboardSummary(res *agentonboard.Result) string {
 	} else {
 		buf.WriteString("\n✓ Primed Workspace & Kernel Directives:\n")
 	}
-	if primeStage, ok := res.Stages[agentonboard.StagePrimeWorkspace]; ok {
-		overwrittenSet := map[string]bool{}
-		if ov, ok := primeStage.Detail["overwritten"].([]string); ok {
-			for _, f := range ov {
-				overwrittenSet[f] = true
-			}
-		}
-		if actions, ok := primeStage.Detail["file_actions"].([]map[string]string); ok && len(actions) > 0 && isDryRun {
-			for _, a := range actions {
-				switch a["action"] {
-				case "would_create":
-					fmt.Fprintf(&buf, "  • Would create %s\n", a["path"])
-				case "would_overwrite":
-					fmt.Fprintf(&buf, "  • Would overwrite %s\n", a["path"])
-				case "unchanged":
-					fmt.Fprintf(&buf, "  • Unchanged %s\n", a["path"])
-				}
-			}
-		} else if files, ok := primeStage.Detail["files"].([]string); ok && len(files) > 0 {
-			for _, f := range files {
-				if overwrittenSet[f] {
-					fmt.Fprintf(&buf, "  • Overwrote %s (backup saved to %s.bak)\n", f, f)
-				} else if isDryRun {
-					fmt.Fprintf(&buf, "  • Would sync %s\n", f)
-				} else {
-					fmt.Fprintf(&buf, "  • Synced %s\n", f)
-				}
-			}
-		}
-		if pruned, ok := primeStage.Detail["skills_pruned"].([]string); ok && len(pruned) > 0 {
-			for _, p := range pruned {
-				if isDryRun {
-					fmt.Fprintf(&buf, "  • Would prune skill directory %s\n", p)
-				} else {
-					fmt.Fprintf(&buf, "  • Pruned skill directory %s (backup saved under %s/backups/agent-onboard/%s)\n", p, paths.ProjectDataDir, p)
-				}
-			}
-		}
-		if skipped, ok := primeStage.Detail["skipped"].([]string); ok && len(skipped) > 0 && !isDryRun {
-			fmt.Fprintf(&buf, "  • Existing vendor configs preserved (%s)\n", strings.Join(skipped, ", "))
-		}
-	} else {
+	primeStage, ok := res.Stages[agentonboard.StagePrimeWorkspace]
+	if !ok {
 		buf.WriteString("  • Directives synced into .agents/AGENTS.md\n")
+		return
 	}
+
+	overwrittenSet := map[string]bool{}
+	if ov, ok := primeStage.Detail["overwritten"].([]string); ok {
+		for _, f := range ov {
+			overwrittenSet[f] = true
+		}
+	}
+	if actions, ok := primeStage.Detail["file_actions"].([]map[string]string); ok && len(actions) > 0 && isDryRun {
+		for _, a := range actions {
+			switch a["action"] {
+			case "would_create":
+				fmt.Fprintf(buf, "  • Would create %s\n", a["path"])
+			case "would_overwrite":
+				fmt.Fprintf(buf, "  • Would overwrite %s\n", a["path"])
+			case "unchanged":
+				fmt.Fprintf(buf, "  • Unchanged %s\n", a["path"])
+			}
+		}
+	} else if files, ok := primeStage.Detail["files"].([]string); ok && len(files) > 0 {
+		for _, f := range files {
+			switch {
+			case overwrittenSet[f]:
+				fmt.Fprintf(buf, "  • Overwrote %s (backup saved to %s.bak)\n", f, f)
+			case isDryRun:
+				fmt.Fprintf(buf, "  • Would sync %s\n", f)
+			default:
+				fmt.Fprintf(buf, "  • Synced %s\n", f)
+			}
+		}
+	}
+	if pruned, ok := primeStage.Detail["skills_pruned"].([]string); ok && len(pruned) > 0 {
+		for _, p := range pruned {
+			if isDryRun {
+				fmt.Fprintf(buf, "  • Would prune skill directory %s\n", p)
+			} else {
+				fmt.Fprintf(buf, "  • Pruned skill directory %s (backup saved under %s/backups/agent-onboard/%s)\n", p, paths.ProjectDataDir, p)
+			}
+		}
+	}
+	if skipped, ok := primeStage.Detail["skipped"].([]string); ok && len(skipped) > 0 && !isDryRun {
+		fmt.Fprintf(buf, "  • Existing vendor configs preserved (%s)\n", strings.Join(skipped, ", "))
+	}
+}
+
+func writeOnboardSpecsAndBuiltinsSection(buf *strings.Builder, res *agentonboard.Result) {
 	if specsStage, ok := res.Stages[agentonboard.StageSpecsSync]; ok && specsStage.Status == agentonboard.StageSkipped {
 		reason, _ := specsStage.Detail["reason"].(string)
-		fmt.Fprintf(&buf, "  • Built-in spec sync skipped (%s)\n", reason)
+		fmt.Fprintf(buf, "  • Built-in spec sync skipped (%s)\n", reason)
 	}
 	if res.SpecsSync != nil && len(res.SpecsSync.Updated) > 0 {
-		fmt.Fprintf(&buf, "  • Refreshed %d built-in spec file(s) from binary (%s)\n", len(res.SpecsSync.Updated), paths.ProcessInternalDir)
+		fmt.Fprintf(buf, "  • Refreshed %d built-in spec file(s) from binary (%s)\n", len(res.SpecsSync.Updated), paths.ProcessInternalDir)
 	}
 	if res.SpecsSync != nil && res.SpecsSync.DryRun && len(res.SpecsSync.Outdated) > 0 {
-		fmt.Fprintf(&buf, "  • Dry-run: apply would update %d built-in spec file(s), including tracked files under %s and %s\n",
+		fmt.Fprintf(buf, "  • Dry-run: apply would update %d built-in spec file(s), including tracked files under %s and %s\n",
 			len(res.SpecsSync.Outdated), paths.ProcessInternalDir, paths.CLICommandSpecsDir)
 	}
 	if res.BuiltinsSync != nil {
 		if len(res.BuiltinsSync.PoliciesBackfilled) > 0 {
-			fmt.Fprintf(&buf, "  • Backfilled %d missing built-in policy object(s)\n", len(res.BuiltinsSync.PoliciesBackfilled))
+			fmt.Fprintf(buf, "  • Backfilled %d missing built-in policy object(s)\n", len(res.BuiltinsSync.PoliciesBackfilled))
 		}
 		if len(res.BuiltinsSync.PromptsBackfilled) > 0 {
-			fmt.Fprintf(&buf, "  • Backfilled %d missing built-in prompt template(s)\n", len(res.BuiltinsSync.PromptsBackfilled))
+			fmt.Fprintf(buf, "  • Backfilled %d missing built-in prompt template(s)\n", len(res.BuiltinsSync.PromptsBackfilled))
 		}
 		if len(res.BuiltinsSync.JobsUpdated) > 0 {
-			fmt.Fprintf(&buf, "  • Refreshed %d stale built-in scheduler job(s)\n", len(res.BuiltinsSync.JobsUpdated))
+			fmt.Fprintf(buf, "  • Refreshed %d stale built-in scheduler job(s)\n", len(res.BuiltinsSync.JobsUpdated))
 		}
 		missingTotal := len(res.BuiltinsSync.PoliciesMissing) + len(res.BuiltinsSync.PromptsMissing) + len(res.BuiltinsSync.JobsOutdated)
 		if missingTotal > 0 {
-			fmt.Fprintf(&buf, "  • Dry-run detected %d missing/stale built-in kernel object(s) (run '%s' or re-run without --dry-run)\n",
+			fmt.Fprintf(buf, "  • Dry-run detected %d missing/stale built-in kernel object(s) (run '%s' or re-run without --dry-run)\n",
 				missingTotal, paths.CLIUsage("sync", "all"))
 		}
 	}
 	if len(res.Warnings) > 0 {
 		buf.WriteString("\n⚠️  Directive Freshness Warnings:\n")
 		for _, w := range res.Warnings {
-			fmt.Fprintf(&buf, "  • %s\n", w)
+			fmt.Fprintf(buf, "  • %s\n", w)
 		}
 	}
+}
 
-	// 3. Seating & Personas
-	if seatStage, ok := res.Stages[agentonboard.StageSeat]; ok {
-		buf.WriteString("\n✓ Agent Seating & Roles:\n")
-		created := 0
-		if c, ok := seatStage.Detail["created"].(int); ok {
-			created = c
-		}
-		if created > 0 {
-			fmt.Fprintf(&buf, "  • Seeded %d default personas (System Architect, Code Craftsman, QA Verification)\n", created)
-		} else {
-			buf.WriteString("  • Default personas and agent seating active\n")
-		}
+func writeOnboardSeatingSection(buf *strings.Builder, res *agentonboard.Result) {
+	seatStage, ok := res.Stages[agentonboard.StageSeat]
+	if !ok {
+		return
 	}
+	buf.WriteString("\n✓ Agent Seating & Roles:\n")
+	created := 0
+	if c, ok := seatStage.Detail["created"].(int); ok {
+		created = c
+	}
+	if created > 0 {
+		fmt.Fprintf(buf, "  • Seeded %d default personas (System Architect, Code Craftsman, QA Verification)\n", created)
+	} else {
+		buf.WriteString("  • Default personas and agent seating active\n")
+	}
+}
 
-	// 3b. Scoped per-seat accounts (CRIT static floor: dry-run reports ACC-AGENT-* / no write:*)
-	if seatAccStage, ok := res.Stages[stagePerSeatAccounts]; ok {
-		seatAccDryRun := false
-		if dr, ok := seatAccStage.Detail["dry_run"].(bool); ok {
-			seatAccDryRun = dr
-		}
-		if seatAccDryRun {
-			buf.WriteString("\n✓ Scoped Per-Seat Agent Accounts Preview (--dry-run):\n")
-		} else {
-			buf.WriteString("\n✓ Scoped Per-Seat Agent Accounts:\n")
-		}
-		roleID, _ := seatAccStage.Detail["role_id"].(string)
-		if roleID == emptyValue {
-			roleID = defaultAgentSeatRoleID
-		}
-		fmt.Fprintf(&buf, "  • Role %s (no write:* grant)\n", roleID)
-		if accounts, ok := seatAccStage.Detail["accounts"].([]map[string]string); ok {
-			for _, acc := range accounts {
-				accountID := acc["account_id"]
-				seatName := acc["seat_name"]
-				if seatAccDryRun {
-					fmt.Fprintf(&buf, "  • Would provision %s for seat %s under %s\n", accountID, seatName, roleID)
-				} else {
-					fmt.Fprintf(&buf, "  • Provisioned %s for seat %s under %s\n", accountID, seatName, roleID)
-				}
-			}
-		} else if accountIDs, ok := seatAccStage.Detail["account_ids"].([]string); ok {
-			for _, accountID := range accountIDs {
-				if seatAccDryRun {
-					fmt.Fprintf(&buf, "  • Would provision %s under %s\n", accountID, roleID)
-				} else {
-					fmt.Fprintf(&buf, "  • Provisioned %s under %s\n", accountID, roleID)
-				}
+func writeOnboardPerSeatAccountsSection(buf *strings.Builder, res *agentonboard.Result) {
+	seatAccStage, ok := res.Stages[stagePerSeatAccounts]
+	if !ok {
+		return
+	}
+	seatAccDryRun := false
+	if dr, ok := seatAccStage.Detail["dry_run"].(bool); ok {
+		seatAccDryRun = dr
+	}
+	if seatAccDryRun {
+		buf.WriteString("\n✓ Scoped Per-Seat Agent Accounts Preview (--dry-run):\n")
+	} else {
+		buf.WriteString("\n✓ Scoped Per-Seat Agent Accounts:\n")
+	}
+	roleID, _ := seatAccStage.Detail["role_id"].(string)
+	if roleID == emptyValue {
+		roleID = defaultAgentSeatRoleID
+	}
+	fmt.Fprintf(buf, "  • Role %s (no write:* grant)\n", roleID)
+	if accounts, ok := seatAccStage.Detail["accounts"].([]map[string]string); ok {
+		for _, acc := range accounts {
+			accountID := acc["account_id"]
+			seatName := acc["seat_name"]
+			if seatAccDryRun {
+				fmt.Fprintf(buf, "  • Would provision %s for seat %s under %s\n", accountID, seatName, roleID)
+			} else {
+				fmt.Fprintf(buf, "  • Provisioned %s for seat %s under %s\n", accountID, seatName, roleID)
 			}
 		}
+	} else if accountIDs, ok := seatAccStage.Detail["account_ids"].([]string); ok {
+		for _, accountID := range accountIDs {
+			if seatAccDryRun {
+				fmt.Fprintf(buf, "  • Would provision %s under %s\n", accountID, roleID)
+			} else {
+				fmt.Fprintf(buf, "  • Provisioned %s under %s\n", accountID, roleID)
+			}
+		}
 	}
+}
 
-	// 4. Daemons & Hooks
+func writeOnboardDaemonsAndHooksSection(buf *strings.Builder) {
 	buf.WriteString("\n✓ System Daemons & Hooks:\n")
 	gitDir := filepath.Join(cli.ResolveProjectRoot("."), ".git")
 	if _, err := fileutil.Stat(gitDir); err == nil {
@@ -366,33 +396,32 @@ func formatAgentOnboardSummary(res *agentonboard.Result) string {
 			if hasPush {
 				buf.WriteString("  • Git pre-push hook: active\n")
 			} else {
-				fmt.Fprintf(&buf, "  ⚠️  Git pre-push hook: NOT configured in .git/hooks/pre-push (run '%s')\n", paths.CLIInvocation("system sync-git-hooks"))
+				fmt.Fprintf(buf, "  ⚠️  Git pre-push hook: NOT configured in .git/hooks/pre-push (run '%s')\n", paths.CLIInvocation("system sync-git-hooks"))
 			}
 		}
 	} else {
 		buf.WriteString("  • Git hooks: repository not detected (.git missing)\n")
 	}
-	fmt.Fprintf(&buf, "  • Overseer daemon registry: configured (start unified supervision with '%s')\n", paths.CLIUsage("daemon", "run"))
+	fmt.Fprintf(buf, "  • Overseer daemon registry: configured (start unified supervision with '%s')\n", paths.CLIUsage("daemon", "run"))
+}
 
-	// 5. Connect Your AI Agent
+func writeOnboardConnectGuideSection(buf *strings.Builder) {
 	cmdName := paths.CLICommandName
 	buf.WriteString("\n🔌 Connect Your AI Agent (Seating Guide):\n")
 	buf.WriteString("  • Cursor:             Pre-configured! Reads .agents/AGENTS.md and .cursor/mcp.json.\n")
-	fmt.Fprintf(&buf, "  • Claude Desktop:     Run '%s mcp install' then restart Claude.\n", cmdName)
-	fmt.Fprintf(&buf, "  • Claude Code (CLI):  .mcp.json is already configured. Start 'claude' in the project and approve the '%s' server.\n", cmdName)
+	fmt.Fprintf(buf, "  • Claude Desktop:     Run '%s mcp install' then restart Claude.\n", cmdName)
+	fmt.Fprintf(buf, "  • Claude Code (CLI):  .mcp.json is already configured. Start 'claude' in the project and approve the '%s' server.\n", cmdName)
 	buf.WriteString("  • Windsurf (Cascade): Pre-configured! Reads .windsurfrules and mcp_config.json.\n")
 	buf.WriteString("  • Cline / Roo Code:   Pre-configured! Reads .clinerules and cline_mcp_settings.json.\n")
 	buf.WriteString("  • Gemini/Antigravity: Native workspace integration via .agents/AGENTS.md.\n")
-	fmt.Fprintf(&buf, "  • Hermes / OpenClaw:  Direct CLI ('%s workflow whats-next') or TCP ('%s mcp proxy --tcp 127.0.0.1:7777').\n", cmdName, cmdName)
+	fmt.Fprintf(buf, "  • Hermes / OpenClaw:  Direct CLI ('%s workflow whats-next') or TCP ('%s mcp proxy --tcp 127.0.0.1:7777').\n", cmdName, cmdName)
 
 	buf.WriteString("\n⚡ Recommended Agent Tooling:\n")
-	fmt.Fprintf(&buf, "  • Fast In-Process Code Search: Run '%s grep <pattern>' (trigram-indexed + AST search; token-budgeted compact via -f compact --max-tokens 2000, or -f json for structured parsing)\n", cmdName)
+	fmt.Fprintf(buf, "  • Fast In-Process Code Search: Run '%s grep <pattern>' (trigram-indexed + AST search; token-budgeted compact via -f compact --max-tokens 2000, or -f json for structured parsing)\n", cmdName)
 
 	buf.WriteString("\n💬 Prompt your AI agent to begin:\n")
-	fmt.Fprintf(&buf, "   \"You are paired with the ZQK Knowledge Kernel. Run '%s do' to claim and execute work.\"\n\n", cmdName)
-	fmt.Fprintf(&buf, "Or run directly in terminal: %s do\n", cmdName)
-	fmt.Fprintf(&buf, "Launch Visual Web Studio:    %s ui -w\n", cmdName)
+	fmt.Fprintf(buf, "   \"You are paired with the ZQK Knowledge Kernel. Run '%s do' to claim and execute work.\"\n\n", cmdName)
+	fmt.Fprintf(buf, "Or run directly in terminal: %s do\n", cmdName)
+	fmt.Fprintf(buf, "Launch Visual Web Studio:    %s ui -w\n", cmdName)
 	buf.WriteString("\nDetailed Guide: docs/onboarding/AI_AGENT_ONBOARDING.md\n")
-
-	return buf.String()
 }
