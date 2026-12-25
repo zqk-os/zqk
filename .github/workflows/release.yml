@@ -344,6 +344,11 @@ jobs:
 
       - name: Deploy Canonical Documentation Portal to docs.zqk.dev
         env:
-          DOCS_PAT: ${{ secrets.RELEASE_PUBLISH_TOKEN || secrets.DOCS_DEPLOY_TOKEN || secrets.GITHUB_TOKEN }}
+          DOCS_PAT: ${{ secrets.RELEASE_PUBLISH_TOKEN || secrets.DOCS_DEPLOY_TOKEN }}
         run: |
+          set -euo pipefail
+          if [ -z "${DOCS_PAT:-}" ]; then
+            echo "::error::Missing cross-repository docs deploy token: configure repository secret RELEASE_PUBLISH_TOKEN (or legacy DOCS_DEPLOY_TOKEN) with contents: write on zqk-os/zqk-docs and zqk-os/homebrew-tap. See docs/guides/RELEASE_OPERATIONS.md." >&2
+            exit 1
+          fi
           ./scripts/open-core/docs-portal/deploy-docs-portal.sh
