@@ -93,7 +93,7 @@ func (h *CapOrchestratorHandler) markStageEntered(stage, planID string) {
 		h.clearCAPStageQuarantine()
 	}
 	ctx := context.Background() // Background: request-or-shutdown derived
-	_ = h.refreshPendingBoundCVS(ctx, &pending)
+	h.refreshPendingBoundCVS(ctx, &pending)
 	if pending.CvsID == "" {
 		if cvsID, focus := h.resolveBoundCVS(ctx, planID); cvsID != "" {
 			pending.CvsID = cvsID
@@ -109,9 +109,16 @@ func (h *CapOrchestratorHandler) markStageEntered(stage, planID string) {
 	h.writeStateFile(CapStagePendingFile, pending)
 }
 
+func (h *CapOrchestratorHandler) removeStateFilePair(name string, removeFn func(string) error) {
+	for _, p := range []string{h.capStatePath(name), h.legacyCapStatePath(name)} {
+		if err := removeFn(p); err != nil && !fileutil.IsNotExist(err) {
+			logging.LogSwallowedError(err)
+		}
+	}
+}
+
 func (h *CapOrchestratorHandler) clearGroomingPlannedZeroLatch() {
-	_ = fileutil.Remove(h.capStatePath(capGroomingPlannedZeroFile))
-	_ = fileutil.Remove(h.legacyCapStatePath(capGroomingPlannedZeroFile))
+	h.removeStateFilePair(capGroomingPlannedZeroFile, fileutil.Remove)
 }
 
 // groomingPlannedZeroExhausted is true after N cap_stage_grooming ticks with
@@ -185,8 +192,7 @@ func (h *CapOrchestratorHandler) capStageQuarantineRetryReady(pending CapStagePe
 }
 
 func (h *CapOrchestratorHandler) clearCAPStageQuarantine() {
-	_ = fileutil.RemoveFile(h.capStatePath(capQuarantineFile))
-	_ = fileutil.RemoveFile(h.legacyCapStatePath(capQuarantineFile))
+	h.removeStateFilePair(capQuarantineFile, fileutil.RemoveFile)
 }
 
 func (h *CapOrchestratorHandler) capStageQuarantineActive(pending CapStagePending) bool {
@@ -221,13 +227,6 @@ func (h *CapOrchestratorHandler) readPendingStage() (CapStagePending, error) {
 		return CapStagePending{}, err
 	}
 	switch v := raw.(type) {
-	case map[string]any:
-		b, _ := json.Marshal(v)
-		var p CapStagePending
-		if err := json.Unmarshal(b, &p); err != nil {
-			return CapStagePending{}, err
-		}
-		return p, nil
 	case string:
 		var p CapStagePending
 		if err := json.Unmarshal([]byte(v), &p); err != nil {
@@ -276,7 +275,7 @@ func (h *CapOrchestratorHandler) liveCVSOrEmpty(ctx context.Context, cvsID strin
 func (h *CapOrchestratorHandler) resolveBoundCVS(ctx context.Context, planID string) (cvsID, focusChild string) {
 	secCtx := pkgctx.NewSystemSecurityContext()
 
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	if planID != "" {
 		if obj, err := h.storage.Read(ctx, secCtx, planID); err == nil {
 			for _, ref := range relatedStringRefs(obj[objects.FieldKeyRelatedObjectRefs]) {
@@ -450,13 +449,17 @@ func reviewResultStaleReason(m map[string]any, now time.Time, maxAge time.Durati
 }
 
 func (h *CapOrchestratorHandler) groomingDeliveryComplete(ctx context.Context) (bool, string) {
-	if ok, detail := h.verifiedStageReceipt(ctx, "cap_stage_grooming"); ok {
+	ok, detail := h.verifiedStageReceipt(ctx, "cap_stage_grooming")
+	if ok {
 		return true, ""
-	} else if detail != "" && strings.Contains(detail, "unverified") {
+	}
+	switch {
+	case detail == "":
+	case strings.Contains(detail, "unverified"):
 		// Prior-cycle receipt still labeled grooming with stale artifact_ids must not
 		// permanently hold the stage — fall through to fresh plan/BLI mutations.
 		h.logger.Info("cap_grooming_stale_receipt_ignored", logging.String("reason", detail))
-	} else if detail != "" && !strings.Contains(detail, "missing") {
+	case !strings.Contains(detail, "missing"):
 		return false, detail
 	}
 	pending, err := h.readPendingStage()
@@ -483,7 +486,7 @@ func (h *CapOrchestratorHandler) groomingDeliveryComplete(ctx context.Context) (
 
 func (h *CapOrchestratorHandler) listGroomingArtifactsSince(ctx context.Context, since time.Time) ([]string, bool) {
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	var ids []string
 	store := h.capEvidenceStorage()
 
@@ -544,27 +547,33 @@ func parseFlexibleTime(raw string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("unparseable time %q", raw)
 }
 
+func (h *CapOrchestratorHandler) stageEnteredAt(stage string) time.Time {
+	pending, err := h.readPendingStage()
+	if err != nil || pending.Stage != stage || pending.EnteredAt == "" {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339, pending.EnteredAt)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
 func (h *CapOrchestratorHandler) dispatchDeliveryComplete(ctx context.Context, stage string) (bool, string) {
 	if ok, detail := h.verifiedStageReceipt(ctx, stage); ok {
 		return true, ""
 	} else if detail != "" && strings.Contains(detail, "unverified") {
 		return false, detail
 	}
-	pending, _ := h.readPendingStage()
+	since := h.stageEnteredAt(stage)
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	// prefer CAS file evidence for CAP gates; graph List can lag /
 	// omit status so design/orchestrating never advances despite implemented ATKs on disk.
 	store := h.capEvidenceStorage()
 	res, err := store.List(ctx, secCtx, storageCtx, storagepkg.ListFilter{Kind: objects.KindAgentTask})
 	if err != nil || res == nil {
 		return false, "unable to list agent_task for dispatch evidence"
-	}
-	var since time.Time
-	if pending.Stage == stage && pending.EnteredAt != "" {
-		if t, err := time.Parse(time.RFC3339, pending.EnteredAt); err == nil {
-			since = t
-		}
 	}
 	// CRIT-CAPH-003: require terminal ATK outcomes or BLI advances — not open ATKs alone.
 	// agent_task terminal is `implemented` (not `completed`); see objects lifecycle tests.
@@ -610,7 +619,7 @@ func (h *CapOrchestratorHandler) capEvidenceStorage() storagepkg.ObjectStoragePr
 		return h.storage
 	}
 	if h.projectRoot != "" {
-		if fs, err := storagepkg.NewFileObjectStorage(h.projectRoot, &storagepkg.FileObjectStorageOptions{SkipGlobalWiring: true}); err == nil && fs != nil {
+		if fs, err := storagepkg.GetFileObjectStorage(h.projectRoot, &storagepkg.FileObjectStorageOptions{SkipGlobalWiring: true}); err == nil && fs != nil {
 			return fs
 		}
 	}
@@ -635,13 +644,7 @@ func (h *CapOrchestratorHandler) verifiedStageReceipt(ctx context.Context, stage
 	if !ok || len(arts) == 0 {
 		return false, "receipt unverified: artifact_ids missing or empty"
 	}
-	pending, _ := h.readPendingStage()
-	var since time.Time
-	if pending.Stage == stage && pending.EnteredAt != "" {
-		if t, err := time.Parse(time.RFC3339, pending.EnteredAt); err == nil {
-			since = t
-		}
-	}
+	since := h.stageEnteredAt(stage)
 	secCtx := pkgctx.NewSystemSecurityContext()
 	for _, a := range arts {
 		id, _ := a.(string)
@@ -700,7 +703,10 @@ func (h *CapOrchestratorHandler) stateFileFresh(name, maxAgeHint string) bool {
 }
 
 func (h *CapOrchestratorHandler) readPendingAndResolveBoundCVS(ctx context.Context) (CapStagePending, string, string) {
-	pending, _ := h.readPendingStage()
+	pending, err := h.readPendingStage()
+	if err != nil && !strings.Contains(err.Error(), "not found") {
+		logging.LogSwallowedError(err)
+	}
 	if h.refreshPendingBoundCVS(ctx, &pending) {
 		h.writeStateFile(CapStagePendingFile, pending)
 	}
@@ -861,14 +867,18 @@ func (h *CapOrchestratorHandler) maybeWakeOnStageHold(stage, reason string) {
 	eventPath := datacell.AgentChatChannelEventsJSONLPath(h.projectRoot)
 	if err := fileutil.MkdirAll(filepath.Dir(eventPath), paths.DirPerm755); err == nil {
 		if f, err := fileutil.OpenFile(eventPath, fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm644); err == nil {
-			_ = json.NewEncoder(f).Encode(map[string]any{
+			if encErr := json.NewEncoder(f).Encode(map[string]any{
 				"timestamp": now.Format(time.RFC3339),
 				"sender":    "cap_orchestrator",
 				"message":   msg,
 				"stage":     stage,
 				"plan_id":   planID,
-			})
-			_ = f.Close()
+			}); encErr != nil {
+				logging.LogSwallowedError(encErr)
+			}
+			if closeErr := f.Close(); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
 		}
 	}
 	h.writeStateFile(capHoldWakeFile, capHoldWakeState{
@@ -880,7 +890,9 @@ func (h *CapOrchestratorHandler) maybeWakeOnStageHold(stage, reason string) {
 
 func (h *CapOrchestratorHandler) writeStateFile(name string, data any) {
 	stateDir := h.capStateDir()
-	_ = fileutil.EnsureDir(stateDir)
+	if err := fileutil.EnsureDir(stateDir); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	filePath := filepath.Join(stateDir, name)
 
 	var dataBytes []byte
