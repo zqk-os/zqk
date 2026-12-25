@@ -115,15 +115,18 @@ func resolveKindDirectoryFromContext(ctx *cli.Context, kind string) (string, str
 func inferKindFromID(id string) string {
 	// Use configurable validator
 	idValidator := validation.GetIDValidator()
-	//nolint:errcheck // Load if not already loaded - error is non-critical
-	_ = idValidator.LoadPatterns() // Load if not already loaded
+	if err := idValidator.LoadPatterns(); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Debug("ID validator pattern load returned non-critical error").
+			WithError(err).
+			Log()
+	}
 	return idValidator.InferKindFromID(id)
 }
 func findObjectByID(projectRoot, id string) (filePath, kind string) {
 	// Prefer storage path resolution (uses spec bucketing and CAS index).
 	if kind := inferKindFromID(id); kind != emptyValue {
 		ctx := pkgctx.NewSystemContext()
-		factory, err := storage.NewStorageFactory(ctx, projectRoot)
+		factory, err := openWave9StorageFactory(ctx, projectRoot)
 		if err == nil {
 			sp := factory.GetStorage()
 			if f, ok := sp.(*storage.FileObjectStorage); ok {

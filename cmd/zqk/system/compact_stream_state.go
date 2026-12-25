@@ -23,61 +23,65 @@ func NewCompactStreamStateCmd() *cobra.Command {
 	return cmd
 }
 
+type compactStreamKindResult struct {
+	Kind         string `json:"kind"`
+	RegistryOK   bool   `json:"registry_compacted"`
+	FilesRemoved int    `json:"segment_files_removed"`
+	BytesFreed   int64  `json:"bytes_freed,omitempty"`
+	GCErrors     int    `json:"gc_errors,omitempty"`
+	Error        string `json:"error,omitempty"`
+}
+
 func runCompactStreamState(cmd *cobra.Command, args []string) error {
 	ctx := cli.GetContext(cmd)
 	if ctx == nil {
 		return errfmt.Errorf("failed to get context")
 	}
-	kind, _ := cmd.Flags().GetString("kind")
-	kind = strings.TrimSpace(kind)
-	all, _ := cmd.Flags().GetBool("all")
-
-	if kind == emptyValue && !all {
-		return errfmt.Errorf("--kind <kind> or --all is required")
-	}
-	if kind != emptyValue && all {
-		return errfmt.Errorf("--kind and --all are mutually exclusive")
-	}
+	logger := logging.GetLoggerFromProfile(ctx.Profile)
 
 	projectRoot := ProjectRootOrResolve("")
 	if projectRoot == emptyValue {
 		return errfmt.Errorf("project root not found")
 	}
 
-	if kind != emptyValue && !all {
-		if k, ok := cli.KindCanonicalFromPRERun(cli.KindAnnotKeysSystem, cmd); ok {
-			kind = k
-		} else {
-			var err error
-			kind, err = objects.ResolveAndValidateKindForProject(projectRoot, kind)
-			if err != nil {
-				return err
-			}
-		}
+	kinds, err := resolveCompactStreamTargetKinds(cmd, projectRoot, logger)
+	if err != nil {
+		return err
 	}
 
-	logger := logging.GetLoggerFromProfile(ctx.Profile)
+	results, firstErr := executeCompactStreamStateForKinds(projectRoot, kinds, logger)
+	return emitCompactStreamStateResults(cmd, projectRoot, results, logger, firstErr)
+}
 
-	var kinds []string
+func resolveCompactStreamTargetKinds(cmd *cobra.Command, projectRoot string, logger logging.Logger) ([]string, error) {
+	kind := strings.TrimSpace(wave9OptionalStringFlag(cmd, "kind", logger))
+	all := wave9OptionalBoolFlag(cmd, "all", logger)
+
+	if kind == emptyValue && !all {
+		return nil, errfmt.Errorf("--kind <kind> or --all is required")
+	}
+	if kind != emptyValue && all {
+		return nil, errfmt.Errorf("--kind and --all are mutually exclusive")
+	}
 	if all {
-		kinds = storagepkg.StreamStorageEnabledKindsList()
-	} else {
-		kinds = []string{kind}
+		return storagepkg.StreamStorageEnabledKindsList(), nil
 	}
+	if k, ok := cli.KindCanonicalFromPRERun(cli.KindAnnotKeysSystem, cmd); ok {
+		return []string{k}, nil
+	}
+	resolved, err := objects.ResolveAndValidateKindForProject(projectRoot, kind)
+	if err != nil {
+		return nil, err
+	}
+	return []string{resolved}, nil
+}
 
-	type kindResult struct {
-		Kind         string `json:"kind"`
-		RegistryOK   bool   `json:"registry_compacted"`
-		FilesRemoved int    `json:"segment_files_removed"`
-		BytesFreed   int64  `json:"bytes_freed,omitempty"`
-		GCErrors     int    `json:"gc_errors,omitempty"`
-		Error        string `json:"error,omitempty"`
-	}
-	results := make([]kindResult, 0, len(kinds))
+func executeCompactStreamStateForKinds(projectRoot string, kinds []string, logger logging.Logger) ([]compactStreamKindResult, error) {
+	results := make([]compactStreamKindResult, 0, len(kinds))
 	var firstErr error
 
 	for _, k := range kinds {
-		r := kindResult{Kind: k}
+		r := compactStreamKindResult{Kind: k}
 
 		if err := storagepkg.CompactStreamRegistryForKind(projectRoot, k); err != nil {
 			r.Error = err.Error()
@@ -104,7 +108,16 @@ func runCompactStreamState(cmd *cobra.Command, args []string) error {
 		}
 		results = append(results, r)
 	}
+	return results, firstErr
+}
 
+func emitCompactStreamStateResults(
+	cmd *cobra.Command,
+	projectRoot string,
+	results []compactStreamKindResult,
+	logger logging.Logger,
+	firstErr error,
+) error {
 	switch cli.GetFormat(cmd) {
 	case cli.FormatJSON, cli.FormatJSONL, cli.FormatYAML:
 		output := map[string]any{

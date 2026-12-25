@@ -41,8 +41,8 @@ type objectHygieneScanResult struct {
 
 func runObjectHygieneScan(cmd *cobra.Command, _ []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
-		rulesFile, _ := cmd.Flags().GetString("rules-file")
-		emitEvents, _ := cmd.Flags().GetBool("emit-events")
+		rulesFile := wave9OptionalStringFlag(cmd, "rules-file", proc.Logger())
+		emitEvents := wave9OptionalBoolFlag(cmd, "emit-events", proc.Logger())
 
 		projectRoot, err := requireProjectRoot(proc)
 		if err != nil {
@@ -73,7 +73,7 @@ func runObjectHygieneScan(cmd *cobra.Command, _ []string) error {
 			return errfmt.Newf("load rules").Wrap(err)
 		}
 
-		storageCtx := pkgctx.NewStorageContext()
+		storageCtx := pkgctx.GetStorageContext()
 
 		fr := objects.GetGlobalFieldRegistry()
 		if err := fr.LoadFields(); err != nil {
@@ -199,7 +199,9 @@ func emitObjectHygieneScanEvent(
 				String("error", err.Error()).
 				Log()
 		}
-	} else {
-		_ = globalCoordinator.Emit(ctx, eventCtx) //nolint:errcheck // best-effort
+	} else if err := globalCoordinator.Emit(ctx, eventCtx); err != nil {
+		logging.Fluent(log).Debug("object-hygiene-scan: emit event failed").
+			String("error", err.Error()).
+			Log()
 	}
 }

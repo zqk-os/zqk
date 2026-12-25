@@ -142,9 +142,19 @@ func RunRepairCASCorruptionViaPipeline(
 	stageLogger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 
 	if stopScheduler {
-		_ = runSchedulerStopBestEffort(projectRoot)
+		if stopErr := runSchedulerStopBestEffort(projectRoot); stopErr != nil {
+			logging.Fluent(stageLogger).Debug("Best-effort scheduler stop before CAS corruption repair returned error").
+				WithError(stopErr).
+				Log()
+		}
 		if restartOnExit {
-			defer func() { _ = runSchedulerStartBestEffort(projectRoot) }()
+			defer func() {
+				if startErr := runSchedulerStartBestEffort(projectRoot); startErr != nil {
+					logging.Fluent(stageLogger).Warn("Best-effort scheduler restart after CAS corruption repair returned error").
+						WithError(startErr).
+						Log()
+				}
+			}()
 		}
 	}
 
@@ -168,159 +178,164 @@ func RunRepairCASCorruptionViaPipeline(
 	pl := pipeline.NewBuilder(pipelineKindRepairCASCorruption, stageLogger).
 		WithProfile(string(pkgctx.ProfileSystem)).
 		WithMetricsConfig(&pipeline.MetricsConfig{Sink: noopMetricsSink{}, Strategy: pipeline.NoopBucketing{}}).
-		AddStage("INGEST", func(pctx *pipeline.Context, in any) (any, error) {
-			p, ok := nildecode.DecodeNonNilPayload[*repairCASCorruptionPipelinePayload](in)
-			if !ok {
-				return nil, errfmt.Errorf("INGEST expected *repairCASCorruptionPipelinePayload, got %T", in)
-			}
-
-			// Resolve defaults.
-			if p.inputFile == emptyValue {
-				p.inputFile = filepath.Join(p.projectRoot, paths.ProjectDataDir, "system-health", "tier1-cas-corruption.tsv")
-			}
-			if !filepath.IsAbs(p.inputFile) {
-				p.inputFile = filepath.Join(p.projectRoot, p.inputFile)
-			}
-
-			if p.quarantineDir == emptyValue {
-				p.quarantineDir = filepath.Join(p.projectRoot, paths.ProjectDataDir, paths.SystemHealthDir, paths.QuarantineDir)
-			}
-			if !filepath.IsAbs(p.quarantineDir) {
-				p.quarantineDir = filepath.Join(p.projectRoot, p.quarantineDir)
-			}
-
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			pctx.Outcome[repairCASOutcomeKeyInputFile] = p.inputFile
-			pctx.Outcome[repairCASOutcomeKeyQuarantineDir] = p.quarantineDir
-			pctx.Outcome[repairCASOutcomeKeyDryRun] = p.dryRun
-			pctx.Outcome[repairCASOutcomeKeyIngestDone] = true
-			return p, nil
-		}).
-		AddStage("NORMALIZE", func(pctx *pipeline.Context, in any) (any, error) {
-			p, ok := nildecode.DecodeNonNilPayload[*repairCASCorruptionPipelinePayload](in)
-			if !ok {
-				return nil, errfmt.Errorf("NORMALIZE expected *repairCASCorruptionPipelinePayload, got %T", in)
-			}
-
-			f, err := fileutil.Open(p.inputFile)
-			if err != nil {
-				return nil, errfmt.Newf("repair-cas-corruption: failed to open input file").Wrap(err)
-			}
-			defer f.Close()
-
-			scanner := bufio.NewScanner(f)
-			// TSV lines can be large (long absolute paths + messages).
-			scanner.Buffer(make([]byte, 0, repairCASTSVScannerInitBufCap), repairCASTSVScannerMaxBufCap)
-
-			lineNo := 0
-			for scanner.Scan() {
-				lineNo++
-				line := strings.TrimSpace(scanner.Text())
-				if lineNo == 1 && isRepairCASCorruptionTSVHeader(line) {
-					continue
-				}
-				if line == emptyValue {
-					continue
-				}
-
-				p.processed++
-				row, ok := parseRepairCASCorruptionTSVLine(line)
-				if !ok {
-					p.parseFailed++
-					continue
-				}
-				if !filepath.IsAbs(row.FilePath) {
-					row.FilePath = filepath.Join(p.projectRoot, row.FilePath)
-				}
-				p.rows = append(p.rows, row)
-			}
-
-			if err := scanner.Err(); err != nil {
-				return nil, errfmt.Newf("repair-cas-corruption: failed to read input file").Wrap(err)
-			}
-
-			p.failed = p.parseFailed // initialize total failed with parse failures
-
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			pctx.Outcome[repairCASOutcomeKeyProcessedLines] = p.processed
-			pctx.Outcome[repairCASOutcomeKeyParsedRows] = len(p.rows)
-			pctx.Outcome[repairCASOutcomeKeyParseFailed] = p.parseFailed
-			pctx.Outcome[repairCASOutcomeKeyNormalizeDone] = true
-			return p, nil
-		}).
-		AddStage("DECIDE", func(pctx *pipeline.Context, in any) (any, error) {
-			p, ok := nildecode.DecodeNonNilPayload[*repairCASCorruptionPipelinePayload](in)
-			if !ok {
-				return nil, errfmt.Errorf("DECIDE expected *repairCASCorruptionPipelinePayload, got %T", in)
-			}
-
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			pctx.Outcome[repairCASOutcomeKeyCommitRows] = len(p.rows)
-			pctx.Outcome[repairCASOutcomeKeyDryRun] = p.dryRun
-			pctx.Outcome[repairCASOutcomeKeyDecideDone] = true
-			return p, nil
-		}).
-		AddStage("COMMIT", func(pctx *pipeline.Context, in any) (any, error) {
-			p, ok := nildecode.DecodeNonNilPayload[*repairCASCorruptionPipelinePayload](in)
-			if !ok {
-				return nil, errfmt.Errorf("COMMIT expected *repairCASCorruptionPipelinePayload, got %T", in)
-			}
-
-			ctx := pkgctx.NewSystemContext()
-			fixed, skipped, repairFailed := executeRepairCASCorruptionCore(
-				ctx,
-				p.projectRoot,
-				p.rows,
-				p.dryRun,
-				p.quarantineDir,
-				p.eventLogger,
-			)
-
-			p.fixed = fixed
-			p.skipped = skipped
-			p.repairFailed = repairFailed
-			p.failed = p.parseFailed + p.repairFailed
-
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			pctx.Outcome[objects.FieldKeyFixed] = p.fixed
-			pctx.Outcome[objects.FieldKeySkipped] = p.skipped
-			pctx.Outcome[repairCASOutcomeKeyRepairFailed] = p.repairFailed
-			pctx.Outcome[repairCASOutcomeKeyCommitDone] = true
-			return p, nil
-		}).
-		AddStage("FINALIZE", func(pctx *pipeline.Context, in any) (any, error) {
-			p, ok := nildecode.DecodeNonNilPayload[*repairCASCorruptionPipelinePayload](in)
-			if !ok {
-				return nil, errfmt.Errorf("FINALIZE expected *repairCASCorruptionPipelinePayload, got %T", in)
-			}
-
-			if p.eventLogger != nil {
-				logging.FluentEvent(p.eventLogger).Info("CAS corruption repair completed").
-					Int("processed", p.processed).
-					Int("fixed", p.fixed).
-					Int("skipped", p.skipped).
-					Int("failed", p.failed).
-					Bool("dry_run", p.dryRun).
-					String("elapsed", time.Since(p.startTime).String()).
-					Log()
-			}
-
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			pctx.Outcome[repairCASOutcomeKeyFinalizeDone] = true
-			return p, nil
-		}).
+		AddStage("INGEST", ingestRepairCASCorruptionStage).
+		AddStage("NORMALIZE", normalizeRepairCASCorruptionStage).
+		AddStage("DECIDE", decideRepairCASCorruptionStage).
+		AddStage("COMMIT", commitRepairCASCorruptionStage).
+		AddStage("FINALIZE", finalizeRepairCASCorruptionStage).
 		Build()
 
 	_, err := pl.RunWithContext(baseCtx, payload)
 	return err
+}
+
+func ensureRepairCASOutcome(pctx *pipeline.Context) {
+	if pctx.Outcome == nil {
+		pctx.Outcome = make(map[string]any)
+	}
+}
+
+func ingestRepairCASCorruptionStage(pctx *pipeline.Context, in any) (any, error) {
+	p, ok := nildecode.DecodeNonNilPayload[*repairCASCorruptionPipelinePayload](in)
+	if !ok {
+		return nil, errfmt.Errorf("INGEST expected *repairCASCorruptionPipelinePayload, got %T", in)
+	}
+
+	if p.inputFile == emptyValue {
+		p.inputFile = filepath.Join(p.projectRoot, paths.ProjectDataDir, "system-health", "tier1-cas-corruption.tsv")
+	}
+	if !filepath.IsAbs(p.inputFile) {
+		p.inputFile = filepath.Join(p.projectRoot, p.inputFile)
+	}
+
+	if p.quarantineDir == emptyValue {
+		p.quarantineDir = filepath.Join(p.projectRoot, paths.ProjectDataDir, paths.SystemHealthDir, paths.QuarantineDir)
+	}
+	if !filepath.IsAbs(p.quarantineDir) {
+		p.quarantineDir = filepath.Join(p.projectRoot, p.quarantineDir)
+	}
+
+	ensureRepairCASOutcome(pctx)
+	pctx.Outcome[repairCASOutcomeKeyInputFile] = p.inputFile
+	pctx.Outcome[repairCASOutcomeKeyQuarantineDir] = p.quarantineDir
+	pctx.Outcome[repairCASOutcomeKeyDryRun] = p.dryRun
+	pctx.Outcome[repairCASOutcomeKeyIngestDone] = true
+	return p, nil
+}
+
+func normalizeRepairCASCorruptionStage(pctx *pipeline.Context, in any) (any, error) {
+	p, ok := nildecode.DecodeNonNilPayload[*repairCASCorruptionPipelinePayload](in)
+	if !ok {
+		return nil, errfmt.Errorf("NORMALIZE expected *repairCASCorruptionPipelinePayload, got %T", in)
+	}
+
+	f, err := fileutil.Open(p.inputFile)
+	if err != nil {
+		return nil, errfmt.Newf("repair-cas-corruption: failed to open input file").Wrap(err)
+	}
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	// TSV lines can be large (long absolute paths + messages).
+	scanner.Buffer(make([]byte, 0, repairCASTSVScannerInitBufCap), repairCASTSVScannerMaxBufCap)
+
+	lineNo := 0
+	for scanner.Scan() {
+		lineNo++
+		line := strings.TrimSpace(scanner.Text())
+		if lineNo == 1 && isRepairCASCorruptionTSVHeader(line) {
+			continue
+		}
+		if line == emptyValue {
+			continue
+		}
+
+		p.processed++
+		row, parsed := parseRepairCASCorruptionTSVLine(line)
+		if !parsed {
+			p.parseFailed++
+			continue
+		}
+		if !filepath.IsAbs(row.FilePath) {
+			row.FilePath = filepath.Join(p.projectRoot, row.FilePath)
+		}
+		p.rows = append(p.rows, row)
+	}
+
+	if err := scanner.Err(); err != nil {
+		return nil, errfmt.Newf("repair-cas-corruption: failed to read input file").Wrap(err)
+	}
+
+	p.failed = p.parseFailed // initialize total failed with parse failures
+
+	ensureRepairCASOutcome(pctx)
+	pctx.Outcome[repairCASOutcomeKeyProcessedLines] = p.processed
+	pctx.Outcome[repairCASOutcomeKeyParsedRows] = len(p.rows)
+	pctx.Outcome[repairCASOutcomeKeyParseFailed] = p.parseFailed
+	pctx.Outcome[repairCASOutcomeKeyNormalizeDone] = true
+	return p, nil
+}
+
+func decideRepairCASCorruptionStage(pctx *pipeline.Context, in any) (any, error) {
+	p, ok := nildecode.DecodeNonNilPayload[*repairCASCorruptionPipelinePayload](in)
+	if !ok {
+		return nil, errfmt.Errorf("DECIDE expected *repairCASCorruptionPipelinePayload, got %T", in)
+	}
+
+	ensureRepairCASOutcome(pctx)
+	pctx.Outcome[repairCASOutcomeKeyCommitRows] = len(p.rows)
+	pctx.Outcome[repairCASOutcomeKeyDryRun] = p.dryRun
+	pctx.Outcome[repairCASOutcomeKeyDecideDone] = true
+	return p, nil
+}
+
+func commitRepairCASCorruptionStage(pctx *pipeline.Context, in any) (any, error) {
+	p, ok := nildecode.DecodeNonNilPayload[*repairCASCorruptionPipelinePayload](in)
+	if !ok {
+		return nil, errfmt.Errorf("COMMIT expected *repairCASCorruptionPipelinePayload, got %T", in)
+	}
+
+	ctx := pkgctx.NewSystemContext()
+	fixed, skipped, repairFailed := executeRepairCASCorruptionCore(
+		ctx,
+		p.projectRoot,
+		p.rows,
+		p.dryRun,
+		p.quarantineDir,
+		p.eventLogger,
+	)
+
+	p.fixed = fixed
+	p.skipped = skipped
+	p.repairFailed = repairFailed
+	p.failed = p.parseFailed + p.repairFailed
+
+	ensureRepairCASOutcome(pctx)
+	pctx.Outcome[objects.FieldKeyFixed] = p.fixed
+	pctx.Outcome[objects.FieldKeySkipped] = p.skipped
+	pctx.Outcome[repairCASOutcomeKeyRepairFailed] = p.repairFailed
+	pctx.Outcome[repairCASOutcomeKeyCommitDone] = true
+	return p, nil
+}
+
+func finalizeRepairCASCorruptionStage(pctx *pipeline.Context, in any) (any, error) {
+	p, ok := nildecode.DecodeNonNilPayload[*repairCASCorruptionPipelinePayload](in)
+	if !ok {
+		return nil, errfmt.Errorf("FINALIZE expected *repairCASCorruptionPipelinePayload, got %T", in)
+	}
+
+	if p.eventLogger != nil {
+		logging.FluentEvent(p.eventLogger).Info("CAS corruption repair completed").
+			Int("processed", p.processed).
+			Int("fixed", p.fixed).
+			Int("skipped", p.skipped).
+			Int("failed", p.failed).
+			Bool("dry_run", p.dryRun).
+			String("elapsed", time.Since(p.startTime).String()).
+			Log()
+	}
+
+	ensureRepairCASOutcome(pctx)
+	pctx.Outcome[repairCASOutcomeKeyFinalizeDone] = true
+	return p, nil
 }

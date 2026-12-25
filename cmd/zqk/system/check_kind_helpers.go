@@ -179,8 +179,8 @@ func setupRegistryForFile(checkCtx *CheckKindContext, filePath string, actualKin
 
 // createDeferredChecksPtr creates a pointer to deferred checks if in fix mode
 func createDeferredChecksPtr(checkCtx *CheckKindContext) *[]deferredHashCheck {
-	autoFix, _ := checkCtx.Cmd.Flags().GetBool("auto-fix")
-	force, _ := checkCtx.Cmd.Flags().GetBool("force")
+	autoFix := wave9OptionalBoolFlag(checkCtx.Cmd, "auto-fix", checkCtx.Logger)
+	force := wave9OptionalBoolFlag(checkCtx.Cmd, "force", checkCtx.Logger)
 	if autoFix || force {
 		deferredChecks := []deferredHashCheck{}
 		return &deferredChecks

@@ -5,6 +5,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/datacell"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -75,75 +76,74 @@ func extractFieldsFromCorruptedYAML(filePath string) (map[string]any, string, er
 	}
 
 	lines := strings.Split(string(data), "\n")
-
-	// Find body field
-	bodyStartIdx := -1
-	for i, line := range lines {
-		if strings.TrimSpace(line) == "body:" || strings.HasPrefix(strings.TrimSpace(line), "body:") {
-			bodyStartIdx = i
-			break
-		}
+	bodyStartIdx := findCorruptedYAMLBodyStart(lines)
+	if bodyStartIdx == -1 {
+		instance, extractedKind := parseCorruptedYAMLWithoutBody(data)
+		return instance, extractedKind, nil
 	}
 
 	instance := make(map[string]any)
-
-	if bodyStartIdx == -1 {
-		// No body field - try to parse normally (might work if corruption is elsewhere)
-		if err := yaml.Unmarshal(data, &instance); err == nil {
-			// Successfully parsed - extract kind
-			extractedKind := ""
-			if k, ok := instance[objects.FieldKeyKind].(string); ok {
-				extractedKind = k
-			}
-			return instance, extractedKind, nil
-		}
-		// Committed git conflict markers (<<<<<<< / ======= / >>>>>>>) make yaml.v3
-		// fail closed; drop marker lines and retry so last duplicate key wins.
-		stripped := stripGitConflictMarkerLines(data)
-		if len(stripped) != len(data) {
-			instance = make(map[string]any)
-			if err := yaml.Unmarshal(stripped, &instance); err == nil {
-				extractedKind := ""
-				if k, ok := instance[objects.FieldKeyKind].(string); ok {
-					extractedKind = k
-				}
-				return instance, extractedKind, nil
-			}
-		}
-		// Still corrupted, return empty instance
-		return instance, "", nil
-	}
-
-	// Parse metadata (everything before body)
 	if bodyStartIdx > 0 {
-		metadataYAML := strings.Join(lines[:bodyStartIdx], "\n")
-		var metadata map[string]any
-		if err := yaml.Unmarshal([]byte(metadataYAML), &metadata); err == nil {
-			// Copy metadata fields to instance
-			maps.Copy(instance, metadata)
-		} else {
-			// Even metadata parsing failed - try to extract key fields manually
-			// Look for common fields like id, kind, schema_version in the first part
-			for _, line := range lines[:bodyStartIdx] {
-				line = strings.TrimSpace(line)
-				if strings.HasPrefix(line, "id:") {
-					if parts := strings.SplitN(line, ":", 2); len(parts) == 2 {
-						instance[objects.FieldKeyID] = strings.Trim(strings.TrimSpace(parts[1]), `"'`)
-					}
-				} else if strings.HasPrefix(line, "kind:") {
-					if parts := strings.SplitN(line, ":", 2); len(parts) == 2 {
-						instance[objects.FieldKeyKind] = strings.Trim(strings.TrimSpace(parts[1]), `"'`)
-					}
-				} else if strings.HasPrefix(line, "schema_version:") {
-					if parts := strings.SplitN(line, ":", 2); len(parts) == 2 {
-						instance[objects.FieldKeySchemaVersion] = strings.Trim(strings.TrimSpace(parts[1]), `"'`)
-					}
-				}
-			}
+		populateCorruptedYAMLMetadata(lines[:bodyStartIdx], instance)
+	}
+	instance[objects.FieldKeyBody] = extractCorruptedYAMLBody(lines, bodyStartIdx)
+	return instance, objects.GetString(instance, objects.FieldKeyKind), nil
+}
+
+func findCorruptedYAMLBodyStart(lines []string) int {
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "body:" || strings.HasPrefix(trimmed, "body:") {
+			return i
 		}
 	}
+	return -1
+}
 
-	// Extract body content manually
+func parseCorruptedYAMLWithoutBody(data []byte) (map[string]any, string) {
+	instance := make(map[string]any)
+	if err := yaml.Unmarshal(data, &instance); err == nil {
+		return instance, objects.GetString(instance, objects.FieldKeyKind)
+	}
+	// Committed git conflict markers (<<<<<<< / ======= / >>>>>>>) make yaml.v3
+	// fail closed; drop marker lines and retry so last duplicate key wins.
+	stripped := stripGitConflictMarkerLines(data)
+	if len(stripped) != len(data) {
+		instance = make(map[string]any)
+		if err := yaml.Unmarshal(stripped, &instance); err == nil {
+			return instance, objects.GetString(instance, objects.FieldKeyKind)
+		}
+	}
+	return instance, ""
+}
+
+func populateCorruptedYAMLMetadata(metadataLines []string, instance map[string]any) {
+	metadataYAML := strings.Join(metadataLines, "\n")
+	var metadata map[string]any
+	if err := yaml.Unmarshal([]byte(metadataYAML), &metadata); err == nil {
+		maps.Copy(instance, metadata)
+		return
+	}
+	// Even metadata parsing failed - try to extract key fields manually.
+	for _, line := range metadataLines {
+		trimmed := strings.TrimSpace(line)
+		parts := strings.SplitN(trimmed, ":", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		val := strings.Trim(strings.TrimSpace(parts[1]), `"'`)
+		switch parts[0] {
+		case "id":
+			instance[objects.FieldKeyID] = val
+		case "kind":
+			instance[objects.FieldKeyKind] = val
+		case "schema_version":
+			instance[objects.FieldKeySchemaVersion] = val
+		}
+	}
+}
+
+func extractCorruptedYAMLBody(lines []string, bodyStartIdx int) string {
 	bodyLines := []string{}
 	inBody := false
 	bodyIndent := 0
@@ -157,40 +157,24 @@ func extractFieldsFromCorruptedYAML(filePath string) (map[string]any, string, er
 			bodyIndent = len(line) - len(strings.TrimLeft(line, " \t"))
 			continue
 		}
-
-		if inBody {
-			// Skip the pipe indicator line itself (literal block scalar marker)
-			if trimmed == "|" {
-				continue
-			}
-
-			// Check if we've hit the next top-level field (same or less indentation)
-			if trimmed != emptyValue && !strings.HasPrefix(trimmed, "|") {
-				currentIndent := len(line) - len(strings.TrimLeft(line, " \t"))
-				if currentIndent <= bodyIndent && strings.Contains(trimmed, ":") {
-					// This looks like a new field, stop here
-					break
-				}
-			}
-
-			// Include the line in body content
-			bodyLines = append(bodyLines, line)
+		if !inBody {
+			continue
 		}
+		// Skip the pipe indicator line itself (literal block scalar marker).
+		if trimmed == "|" {
+			continue
+		}
+		// Check if we've hit the next top-level field (same or less indentation).
+		if trimmed != emptyValue && !strings.HasPrefix(trimmed, "|") {
+			currentIndent := len(line) - len(strings.TrimLeft(line, " \t"))
+			if currentIndent <= bodyIndent && strings.Contains(trimmed, ":") {
+				break
+			}
+		}
+		bodyLines = append(bodyLines, line)
 	}
 
-	// Join body lines and clean up
-	bodyContent := strings.Join(bodyLines, "\n")
-	bodyContent = strings.TrimRight(bodyContent, "\n\r ")
-
-	instance[objects.FieldKeyBody] = bodyContent
-
-	// Extract kind
-	extractedKind := ""
-	if k, ok := instance[objects.FieldKeyKind].(string); ok {
-		extractedKind = k
-	}
-
-	return instance, extractedKind, nil
+	return strings.TrimRight(strings.Join(bodyLines, "\n"), "\n\r ")
 }
 
 // findObjectFileByID finds the file containing an object with the given ID
@@ -204,7 +188,7 @@ func findObjectFileByID(projectRoot, objectID string) (string, error) {
 
 	for _, dir := range searchDirs {
 		var foundPath string
-		_ = walkYAMLFiles(dir, func(path string, info fileutil.FileInfo) error {
+		walkErr := walkYAMLFiles(dir, func(path string, info fileutil.FileInfo) error {
 			// Quick check: does filename contain the ID?
 			if strings.Contains(filepath.Base(path), objectID) {
 				// Read file and check ID field
@@ -216,7 +200,7 @@ func findObjectFileByID(projectRoot, objectID string) (string, error) {
 				// Try to parse (even if corrupted, we might be able to read the ID)
 				var obj map[string]any
 				if yaml.Unmarshal(data, &obj) == nil {
-					if id, ok := obj[objects.FieldKeyID].(string); ok && id == objectID {
+					if objects.GetString(obj, objects.FieldKeyID) == objectID {
 						foundPath = path
 						return filepath.SkipAll // Found it
 					}
@@ -234,6 +218,9 @@ func findObjectFileByID(projectRoot, objectID string) (string, error) {
 
 		if foundPath != emptyValue {
 			return foundPath, nil
+		}
+		if walkErr != nil && !errors.Is(walkErr, filepath.SkipAll) {
+			return "", walkErr
 		}
 		if err != nil {
 			return "", err

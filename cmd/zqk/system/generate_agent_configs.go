@@ -26,9 +26,9 @@ func runGenerateAgentConfigs(cmd *cobra.Command, _ []string) error {
 		if root == emptyValue {
 			return errfmt.Errorf("project root is required")
 		}
-		allVendors, _ := cmd.Flags().GetBool("all-vendors")
-		dryRun, _ := cmd.Flags().GetBool("dry-run")
-		force, _ := cmd.Flags().GetBool("force")
+		allVendors := wave9OptionalBoolFlag(cmd, "all-vendors", proc.Logger())
+		dryRun := wave9OptionalBoolFlag(cmd, "dry-run", proc.Logger())
+		force := wave9OptionalBoolFlag(cmd, "force", proc.Logger())
 
 		detected := agentonboard.DetectVendors(root)
 		vendors := agentonboard.VendorsToPrime(detected, allVendors)
