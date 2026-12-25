@@ -64,7 +64,7 @@ func (h *PeerAckTimeoutAuditHandler) Execute(ctx context.Context, job *Scheduled
 			ackAgent = "kernel-timeout"
 		}
 
-		_, _ = agentfeed.AppendEvent(agentfeed.AppendEventInput{
+		if _, err := agentfeed.AppendEvent(agentfeed.AppendEventInput{
 			ProjectRoot: h.projectRoot,
 			Message:     "PEER_ACK_TIMEOUT — auto-clearing stale wait",
 			AgentID:     ackAgent,
@@ -73,7 +73,12 @@ func (h *PeerAckTimeoutAuditHandler) Execute(ctx context.Context, job *Scheduled
 			EventType:   agentfeed.FeedEventTypePeerAck,
 			InReplyTo:   ex.EventID,
 			SelfACK:     false,
-		})
+		}); err != nil {
+			SLog(h.logger).Debug("Failed to append peer_ack_timeout event").
+				String("event_id", ex.EventID).
+				WithError(err).
+				Log()
+		}
 
 		if ex.Action == agentfeed.AwaitActionWake && ex.FromAgentID != "" {
 			b := byCaller[ex.FromAgentID]
@@ -96,14 +101,19 @@ func (h *PeerAckTimeoutAuditHandler) Execute(ctx context.Context, job *Scheduled
 		} else {
 			msg = "ATTN " + fromID + " — peer-ack timeout expired for " + fmt.Sprintf("%d", n) + " awaits (e.g. " + sample + "); ack inbox once, do not remint steers. Check whats-next."
 		}
-		_, _ = agentfeed.AppendEvent(agentfeed.AppendEventInput{
+		if _, err := agentfeed.AppendEvent(agentfeed.AppendEventInput{
 			ProjectRoot: h.projectRoot,
 			Message:     msg,
 			AgentID:     agentfeed.FeedKernelAgentID,
 			ToAgentID:   fromID,
 			Sender:      agentfeed.FeedSenderMeshStatus,
 			EventType:   agentfeed.FeedEventTypeWake,
-		})
+		}); err != nil {
+			SLog(h.logger).Debug("Failed to append peer_ack_timeout wake event").
+				String("to_agent", fromID).
+				WithError(err).
+				Log()
+		}
 		// One membrane wake + one IDE inject per caller per audit tick.
 		// TRACK: POL-AGENT-MESH-WAKE-001 / POL-AGENT-ORCH-HOURGLASS-001
 		wakeRes := agentfeed.WakePeerOpts(ctx, agentfeed.WakePeerOptions{
@@ -114,7 +124,11 @@ func (h *PeerAckTimeoutAuditHandler) Execute(ctx context.Context, job *Scheduled
 			DeliveryMode: "notify",
 		})
 		if !wakeRes.IdeBridgeQueued {
-			_ = idebridge.QueueWakeAttn(h.projectRoot, msg)
+			if queued := idebridge.QueueWakeAttn(h.projectRoot, msg); !queued {
+				SLog(h.logger).Debug("Failed to queue IDE wake attn").
+					String("to_agent", fromID).
+					Log()
+			}
 		}
 	}
 

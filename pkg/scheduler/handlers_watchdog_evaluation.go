@@ -88,7 +88,11 @@ func (h *WatchdogEvaluationHandler) executeWatchdogEvaluationCore(ctx context.Co
 				Int("matched_count", len(resList.Objects)).
 				Log()
 
-			out, _ := json.Marshal(resList.Objects)
+			out, marshalErr := json.Marshal(resList.Objects)
+			if marshalErr != nil {
+				SLog(h.logger).Warn("watchdog_payload_marshal_failed").WithError(marshalErr).Log()
+				continue
+			}
 
 			if notifyTargetRef != "" {
 				auditEvt := map[string]any{

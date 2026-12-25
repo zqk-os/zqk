@@ -238,7 +238,9 @@ func (cc *CoordinationChannel) WatchEvents(ctx context.Context) error {
 			fsEvents = watcher.Events
 			fsErrs = watcher.Errors
 		} else {
-			_ = watcher.Close()
+			if closeErr := watcher.Close(); closeErr != nil {
+				SLog(logger).Debug("Failed to close fsnotify watcher after add error").WithError(closeErr).Log()
+			}
 		}
 	}
 	cc.mu.RLock()

@@ -469,6 +469,15 @@ func (h *CachePrewarmHandler) prewarmSystemFieldsRegistry(ctx context.Context) e
 	return nil
 }
 
+func (h *CachePrewarmHandler) activeProjectRoot(ctx context.Context) (string, bool) {
+	select {
+	case <-ctx.Done():
+		return "", false
+	default:
+	}
+	return h.getProjectRoot(), true
+}
+
 // prewarmJobTypeViewCache builds a derived job_type view cache for fast grouping/listing operations.
 // It is derived from:
 //   - scheduler_job.yaml enum values via SpecLoader
@@ -476,13 +485,10 @@ func (h *CachePrewarmHandler) prewarmSystemFieldsRegistry(ctx context.Context) e
 //
 // Best-effort: errors are logged and do not fail the cache prewarm job.
 func (h *CachePrewarmHandler) prewarmJobTypeViewCache(ctx context.Context) error {
-	select {
-	case <-ctx.Done():
+	projectRoot, ok := h.activeProjectRoot(ctx)
+	if !ok {
 		return nil
-	default:
 	}
-
-	projectRoot := h.getProjectRoot()
 	if strings.TrimSpace(projectRoot) == emptyValue {
 		projectRoot = inferProjectRootFromSpecsDir()
 	}
@@ -525,16 +531,9 @@ func inferProjectRootFromSpecsDir() string {
 // prewarmPathAliasCache populates the path alias cache (project structure + stream aliases + doc_entry paths)
 // so any path resolves via prefix:/abs:/web: at runtime. Runs refresh async with heartbeat; tier waits for completion.
 // Context cancellation aborts the refresh; OnHeartbeat logs progress.
-//
-//nolint:unparam // Always returns nil error - function is designed to always succeed (best-effort)
 func (h *CachePrewarmHandler) prewarmPathAliasCache(ctx context.Context) error {
-	select {
-	case <-ctx.Done():
-		return nil
-	default:
-	}
-	projectRoot := h.getProjectRoot()
-	if projectRoot == emptyValue {
+	projectRoot, ok := h.activeProjectRoot(ctx)
+	if !ok || projectRoot == emptyValue {
 		return nil
 	}
 	opts := &storagepkg.PathCacheRefreshOptions{

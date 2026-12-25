@@ -32,6 +32,154 @@ type changeJournalAggPayload struct {
 	Result              *storagepkg.ChangeJournalAggregationResult
 }
 
+func parseChangeJournalAggConfig(job *ScheduledJob) (batchSize int, windowDuration, deleteAfterDuration time.Duration) {
+	batchSize = storagepkg.DefaultBatchSize
+	windowDuration = 7 * 24 * time.Hour
+	deleteAfterDuration = 30 * 24 * time.Hour
+	if job == nil || job.EnvironmentVariables == nil {
+		return batchSize, windowDuration, deleteAfterDuration
+	}
+	if s, ok := job.EnvironmentVariables[EnvKeyBatchSize]; ok && s != emptyValue {
+		if n, err := strconv.Atoi(s); err == nil && n > 0 {
+			batchSize = n
+		}
+	}
+	if s, ok := job.EnvironmentVariables[EnvKeyAggregationWindow]; ok && s != emptyValue {
+		// Strict ParseDuration only: bare numbers are not interpreted as hours (ambiguous).
+		if d, err := time.ParseDuration(s); err == nil {
+			windowDuration = d
+		}
+	}
+	retentionStr := job.EnvironmentVariables[EnvKeyRetentionDuration]
+	if retentionStr == emptyValue {
+		retentionStr = job.EnvironmentVariables[EnvKeyDeleteAfterDays]
+	}
+	if retentionStr != emptyValue {
+		if d, ok := parseDurationOrHoursSuffix(retentionStr); ok {
+			deleteAfterDuration = d
+		}
+	}
+	return batchSize, windowDuration, deleteAfterDuration
+}
+
+func ingestChangeJournalAggStage(pctx *pipeline.Context, payload any, h *ChangeJournalAggregationHandler) (any, error) {
+	in, ok := decodeScheduledJobPayload(payload, func(p *changeJournalAggPayload) *ScheduledJob { return p.Job })
+	if !ok {
+		return nil, errfmt.Errorf("INGEST expected *changeJournalAggPayload with Job, got %T", payload)
+	}
+	batchSize, windowDuration, deleteAfterDuration := parseChangeJournalAggConfig(in.Job)
+	windowEnd := time.Now().UTC()
+	windowStart := windowEnd.Add(-windowDuration)
+	in.BatchSize = batchSize
+	in.WindowStart = windowStart
+	in.WindowEnd = windowEnd
+	in.DeleteAfterDuration = deleteAfterDuration
+	in.Service = storagepkg.NewChangeJournalAggregationServiceWithBatchSize(h.storage, batchSize)
+	in.SecCtx = pkgctx.NewSystemSecurityContext()
+	in.StorageCtx = pkgctx.GetStorageContext()
+	if pctx.Outcome != nil {
+		pctx.Outcome[pipeline.OutcomeKeyIngestJobID] = in.Job.ID
+		pctx.Outcome[pipeline.OutcomeKeyIngestWindowStart] = windowStart.Format(time.RFC3339)
+		pctx.Outcome[pipeline.OutcomeKeyIngestWindowEnd] = windowEnd.Format(time.RFC3339)
+	}
+	return payload, nil
+}
+
+func normalizeChangeJournalAggStage(ctx context.Context, pctx *pipeline.Context, payload any, h *ChangeJournalAggregationHandler, logger logging.Logger) (any, error) {
+	in, ok := nildecode.DecodeNonNilPayload[*changeJournalAggPayload](payload)
+	if !ok {
+		return nil, errfmt.Errorf("NORMALIZE expected *changeJournalAggPayload, got %T", payload)
+	}
+	if err := h.preExecutionHealthCheck(ctx, in.Job, "change_journal_aggregation_metric"); err != nil {
+		ChangeJournalAggregationPipelineLog(logger).Warn(LogEventChangeJournalPipelinePreExecHealthFailed).
+			WithFields(jobLogFieldsWithErr(in.Job, err)...).
+			Log()
+	}
+	metricCount, countErr := h.storage.Count(ctx, in.SecCtx, storagepkg.ListFilter{Kind: "change_journal_aggregation_metric"})
+	if countErr == nil && metricCount >= MaxAggregationObjectCountPerKind {
+		ChangeJournalAggregationPipelineLog(logger).Warn(LogEventChangeJournalPipelineObjectCountAggressiveCleanup).
+			JobID(in.Job.ID).
+			Int("current_count", metricCount).
+			Int("limit", MaxAggregationObjectCountPerKind).
+			Log()
+		cutoff := time.Now().UTC().Add(-(in.DeleteAfterDuration / 2))
+		if oldIDs, qErr := in.Service.QueryOldAggregatedEntries(ctx, in.SecCtx, in.StorageCtx, cutoff); qErr == nil && len(oldIDs) > 0 {
+			deleted, err := in.Service.CleanupAggregatedEntries(ctx, in.SecCtx, oldIDs, false)
+			if err != nil {
+				ChangeJournalAggregationPipelineLog(logger).Warn(LogEventChangeJournalPipelineCleanupFailed).
+					JobID(in.Job.ID).
+					WithError(err).
+					Log()
+			}
+			ChangeJournalAggregationPipelineLog(logger).Info(LogEventChangeJournalPipelineAggressiveCleanupCompleted).
+				JobID(in.Job.ID).
+				Int("deleted_count", deleted).
+				Log()
+		}
+	}
+	result, err := in.Service.AggregateChangeJournalEntries(ctx, in.SecCtx, in.StorageCtx, in.WindowStart, in.WindowEnd)
+	if err != nil {
+		return nil, err
+	}
+	in.Result = result
+	if pctx.Outcome != nil {
+		if result != nil {
+			pctx.Outcome[pipeline.OutcomeKeyNormalizeEntryCount] = result.EntryCount
+			pctx.Outcome[pipeline.OutcomeKeyNormalizeMetricsCreated] = result.MetricsCreated
+			pctx.Outcome[pipeline.OutcomeKeyNormalizeMetricID] = result.MetricID
+		} else {
+			pctx.Outcome[pipeline.OutcomeKeyNormalizeEntryCount] = 0
+		}
+	}
+	return in, nil
+}
+
+func cleanupChangeJournalEntryIDs(ctx context.Context, in *changeJournalAggPayload, ids []string, logger logging.Logger) {
+	if len(ids) == 0 {
+		return
+	}
+	if _, err := in.Service.CleanupAggregatedEntries(ctx, in.SecCtx, ids, false); err != nil {
+		ChangeJournalAggregationPipelineLog(logger).Warn(LogEventChangeJournalPipelineCleanupFailed).
+			JobID(in.Job.ID).
+			WithError(err).
+			Log()
+	}
+}
+
+func commitChangeJournalAggStage(ctx context.Context, pctx *pipeline.Context, payload any, logger logging.Logger) (any, error) {
+	in, ok := nildecode.DecodeNonNilPayload[*changeJournalAggPayload](payload)
+	if !ok {
+		return nil, errfmt.Errorf("COMMIT expected *changeJournalAggPayload, got %T", payload)
+	}
+	if in.Result != nil && len(in.Result.EntriesProcessed) > 0 && in.Job.EnvironmentVariables != nil {
+		if s, ok := in.Job.EnvironmentVariables[EnvKeyDeleteEnabled]; ok && s == "true" {
+			cleanupChangeJournalEntryIDs(ctx, in, in.Result.EntriesProcessed, logger)
+		}
+	}
+	if in.DeleteAfterDuration > 0 {
+		cutoff := time.Now().UTC().Add(-in.DeleteAfterDuration)
+		if oldIDs, err := in.Service.QueryOldAggregatedEntries(ctx, in.SecCtx, in.StorageCtx, cutoff); err == nil {
+			cleanupChangeJournalEntryIDs(ctx, in, oldIDs, logger)
+		}
+	}
+	if pctx.Outcome != nil {
+		pctx.Outcome[pipeline.OutcomeKeyCommitDone] = true
+	}
+	return in, nil
+}
+
+func finalizeChangeJournalAggStage(pctx *pipeline.Context, payload any) (any, error) {
+	in, ok := nildecode.DecodeNonNilPayload[*changeJournalAggPayload](payload)
+	if !ok {
+		return payload, nil
+	}
+	if pctx.Outcome != nil && in.Result != nil {
+		pctx.Outcome[pipeline.OutcomeKeyFinalizeEntryCount] = in.Result.EntryCount
+		pctx.Outcome[pipeline.OutcomeKeyFinalizeMetricID] = in.Result.MetricID
+	}
+	return payload, nil
+}
+
 // RunChangeJournalAggregationViaPipeline runs change journal aggregation through the standardized pipeline
 // (INGEST → NORMALIZE → COMMIT → FINALIZE). Returns the aggregation result and any error.
 // Caller is responsible for error handling (e.g. hash mismatch vs fatal).
@@ -52,167 +200,20 @@ func RunChangeJournalAggregationViaPipeline(
 		WithMetricsConfig(pipeline.DefaultMetricsConfig(logger)).
 		WithProfile(string(pkgctx.ProfileSystem)).
 		AddStage("INGEST", func(pctx *pipeline.Context, payload any) (any, error) {
-			in, ok := decodeScheduledJobPayload(payload, func(p *changeJournalAggPayload) *ScheduledJob { return p.Job })
-			if !ok {
-				return nil, errfmt.Errorf("INGEST expected *changeJournalAggPayload with Job, got %T", payload)
-			}
-			job := in.Job
-			// Parse config from job
-			batchSize := storagepkg.DefaultBatchSize
-			if job.EnvironmentVariables != nil {
-				if s, ok := job.EnvironmentVariables[EnvKeyBatchSize]; ok && s != emptyValue {
-					if n, err := strconv.Atoi(s); err == nil && n > 0 {
-						batchSize = n
-					}
-				}
-			}
-			windowDuration := 7 * 24 * time.Hour
-			deleteAfterDuration := 30 * 24 * time.Hour
-			if job.EnvironmentVariables != nil {
-				if s, ok := job.EnvironmentVariables[EnvKeyAggregationWindow]; ok && s != emptyValue {
-					// Strict ParseDuration only: bare numbers are not interpreted as hours (ambiguous).
-					if d, err := time.ParseDuration(s); err == nil {
-						windowDuration = d
-					}
-				}
-				var retentionStr string
-				if s, ok := job.EnvironmentVariables[EnvKeyRetentionDuration]; ok && s != emptyValue {
-					retentionStr = s
-				} else if s, ok := job.EnvironmentVariables[EnvKeyDeleteAfterDays]; ok && s != emptyValue {
-					retentionStr = s
-				}
-				if retentionStr != emptyValue {
-					if d, ok := parseDurationOrHoursSuffix(retentionStr); ok {
-						deleteAfterDuration = d
-					}
-				}
-			}
-			windowEnd := time.Now().UTC()
-			windowStart := windowEnd.Add(-windowDuration)
-			service := storagepkg.NewChangeJournalAggregationServiceWithBatchSize(h.storage, batchSize)
-			secCtx := pkgctx.NewSystemSecurityContext()
-			storageCtx := pkgctx.NewStorageContext()
-
-			in.Job = job
-			in.BatchSize = batchSize
-			in.WindowStart = windowStart
-			in.WindowEnd = windowEnd
-			in.DeleteAfterDuration = deleteAfterDuration
-			in.Service = service
-			in.SecCtx = secCtx
-			in.StorageCtx = storageCtx
-
-			if pctx.Outcome != nil {
-				pctx.Outcome[pipeline.OutcomeKeyIngestJobID] = job.ID
-				pctx.Outcome[pipeline.OutcomeKeyIngestWindowStart] = windowStart.Format(time.RFC3339)
-				pctx.Outcome[pipeline.OutcomeKeyIngestWindowEnd] = windowEnd.Format(time.RFC3339)
-			}
-			return payload, nil
+			return ingestChangeJournalAggStage(pctx, payload, h)
 		}).
 		AddStage("NORMALIZE", func(pctx *pipeline.Context, payload any) (any, error) {
-			in, ok := nildecode.DecodeNonNilPayload[*changeJournalAggPayload](payload)
-			if !ok {
-				return nil, errfmt.Errorf("NORMALIZE expected *changeJournalAggPayload, got %T", payload)
-			}
-			// Health check (advisory)
-			if err := h.preExecutionHealthCheck(ctx, in.Job, "change_journal_aggregation_metric"); err != nil {
-				ChangeJournalAggregationPipelineLog(logger).Warn(LogEventChangeJournalPipelinePreExecHealthFailed).
-					WithFields(jobLogFieldsWithErr(in.Job, err)...).
-					Log()
-			}
-			// Enforce 3k limit: aggressive cleanup if at or above limit
-			metricFilter := storagepkg.ListFilter{Kind: "change_journal_aggregation_metric"}
-			metricCount, countErr := h.storage.Count(ctx, in.SecCtx, metricFilter)
-			if countErr == nil && metricCount >= MaxAggregationObjectCountPerKind {
-				ChangeJournalAggregationPipelineLog(logger).Warn(LogEventChangeJournalPipelineObjectCountAggressiveCleanup).
-					JobID(in.Job.ID).
-					Int("current_count", metricCount).
-					Int("limit", MaxAggregationObjectCountPerKind).
-					Log()
-				aggressiveRetention := in.DeleteAfterDuration / 2
-				cutoff := time.Now().UTC().Add(-aggressiveRetention)
-				oldIDs, qErr := in.Service.QueryOldAggregatedEntries(ctx, in.SecCtx, in.StorageCtx, cutoff)
-				if qErr == nil && len(oldIDs) > 0 {
-					deleted, err := in.Service.CleanupAggregatedEntries(ctx, in.SecCtx, oldIDs, false)
-					if err != nil {
-						ChangeJournalAggregationPipelineLog(logger).Warn(LogEventChangeJournalPipelineCleanupFailed).
-							JobID(in.Job.ID).
-							WithError(err).
-							Log()
-					}
-					ChangeJournalAggregationPipelineLog(logger).Info(LogEventChangeJournalPipelineAggressiveCleanupCompleted).
-						JobID(in.Job.ID).
-						Int("deleted_count", deleted).
-						Log()
-				}
-			}
-			result, err := in.Service.AggregateChangeJournalEntries(ctx, in.SecCtx, in.StorageCtx, in.WindowStart, in.WindowEnd)
-			if err != nil {
-				return nil, err
-			}
-			in.Result = result
-			if pctx.Outcome != nil {
-				if result != nil {
-					pctx.Outcome[pipeline.OutcomeKeyNormalizeEntryCount] = result.EntryCount
-					pctx.Outcome[pipeline.OutcomeKeyNormalizeMetricsCreated] = result.MetricsCreated
-					pctx.Outcome[pipeline.OutcomeKeyNormalizeMetricID] = result.MetricID
-				} else {
-					pctx.Outcome[pipeline.OutcomeKeyNormalizeEntryCount] = 0
-				}
-			}
-			return in, nil
+			return normalizeChangeJournalAggStage(ctx, pctx, payload, h, logger)
 		}).
 		AddStage("COMMIT", func(pctx *pipeline.Context, payload any) (any, error) {
-			in, ok := nildecode.DecodeNonNilPayload[*changeJournalAggPayload](payload)
-			if !ok {
-				return nil, errfmt.Errorf("COMMIT expected *changeJournalAggPayload, got %T", payload)
-			}
-			// Optional: delete just-aggregated entries if DELETE_ENABLED
-			if in.Result != nil && len(in.Result.EntriesProcessed) > 0 && in.Job.EnvironmentVariables != nil {
-				if s, ok := in.Job.EnvironmentVariables[EnvKeyDeleteEnabled]; ok && s == "true" {
-					if _, err := in.Service.CleanupAggregatedEntries(ctx, in.SecCtx, in.Result.EntriesProcessed, false); err != nil {
-						ChangeJournalAggregationPipelineLog(logger).Warn(LogEventChangeJournalPipelineCleanupFailed).
-							JobID(in.Job.ID).
-							WithError(err).
-							Log()
-					}
-				}
-			}
-			// Cleanup old aggregated entries (metrics) by retention
-			if in.DeleteAfterDuration > 0 {
-				cutoff := time.Now().UTC().Add(-in.DeleteAfterDuration)
-				oldIDs, err := in.Service.QueryOldAggregatedEntries(ctx, in.SecCtx, in.StorageCtx, cutoff)
-				if err == nil && len(oldIDs) > 0 {
-					if _, err := in.Service.CleanupAggregatedEntries(ctx, in.SecCtx, oldIDs, false); err != nil {
-						ChangeJournalAggregationPipelineLog(logger).Warn(LogEventChangeJournalPipelineCleanupFailed).
-							JobID(in.Job.ID).
-							WithError(err).
-							Log()
-					}
-				}
-			}
-			if pctx.Outcome != nil {
-				pctx.Outcome[pipeline.OutcomeKeyCommitDone] = true
-			}
-			return in, nil
+			return commitChangeJournalAggStage(ctx, pctx, payload, logger)
 		}).
-		AddStage("FINALIZE", func(pctx *pipeline.Context, payload any) (any, error) {
-			in, ok := nildecode.DecodeNonNilPayload[*changeJournalAggPayload](payload)
-			if !ok {
-				return payload, nil
-			}
-			if pctx.Outcome != nil && in.Result != nil {
-				pctx.Outcome[pipeline.OutcomeKeyFinalizeEntryCount] = in.Result.EntryCount
-				pctx.Outcome[pipeline.OutcomeKeyFinalizeMetricID] = in.Result.MetricID
-			}
-			return payload, nil
-		}).
+		AddStage("FINALIZE", finalizeChangeJournalAggStage).
 		Build()
 
 	initial := &changeJournalAggPayload{Job: job}
 	pctx := &pipeline.Context{Ctx: ctx, Outcome: make(map[string]any)}
-	_, err := pl.Run(pctx, initial)
-	if err != nil {
+	if _, err := pl.Run(pctx, initial); err != nil {
 		return initial.Result, err
 	}
 	return initial.Result, nil

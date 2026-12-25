@@ -28,7 +28,12 @@ func (h *LogRotatorHandler) Execute(ctx context.Context, job *ScheduledJob) erro
 
 	// Stream Segment Garbage Collection
 	for _, kind := range storage.StreamStorageEnabledKindsList() {
-		_ = storage.CompactStreamRegistryForKind(h.projectRoot, kind)
+		if err := storage.CompactStreamRegistryForKind(h.projectRoot, kind); err != nil {
+			SLog(h.logger).Warn("Failed to compact stream registry for kind").
+				String("kind", kind).
+				WithError(err).
+				Log()
+		}
 	}
 	storage.GCOrphanedStreamSegmentsForAllKinds(h.projectRoot)
 

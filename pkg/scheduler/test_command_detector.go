@@ -186,7 +186,7 @@ func LoadTestCommandDetectorFromStorage(storage storagepkg.ObjectStorageProvider
 	}
 	ctx := pkgctx.NewSystemContext()
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	result, err := storage.List(ctx, secCtx, storageCtx, storagepkg.ListFilter{
 		Kind:    objects.KindTestCommandRule,

@@ -78,7 +78,9 @@ func (c *MockCmd) Start() error {
 		return c.StartFn()
 	}
 	if c.Stdout != nil && len(c.OutputBytes) > 0 {
-		_, _ = c.Stdout.Write(c.OutputBytes)
+		if _, err := c.Stdout.Write(c.OutputBytes); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -94,14 +96,18 @@ func (c *MockCmd) Run() error {
 	if c.RunFn != nil {
 		// Prefer RunFn; still deliver OutputBytes once for callers that capture stdout.
 		if c.Stdout != nil && len(c.OutputBytes) > 0 {
-			_, _ = c.Stdout.Write(c.OutputBytes)
+			if _, err := c.Stdout.Write(c.OutputBytes); err != nil {
+				return err
+			}
 		}
 		return c.RunFn()
 	}
 	// Do not call Start() here — Start also writes OutputBytes, and a double write
 	// breaks json.Unmarshal on the combined buffer (trailing top-level value).
 	if c.Stdout != nil && len(c.OutputBytes) > 0 {
-		_, _ = c.Stdout.Write(c.OutputBytes)
+		if _, err := c.Stdout.Write(c.OutputBytes); err != nil {
+			return err
+		}
 	}
 	return c.Wait()
 }

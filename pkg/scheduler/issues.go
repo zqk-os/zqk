@@ -94,7 +94,10 @@ func ReportIssue(projectRoot, jobID, jobType, errMsg string) {
 	withIssuesContext(projectRoot, func(path string, now time.Time) {
 		entry := Issue{JobID: jobID, JobType: jobType, Error: errMsg, At: now.Format(time.RFC3339)}
 
-		payload, _ := loadIssuesPayloadLocked(path)
+		payload, loadErr := loadIssuesPayloadLocked(path)
+		if loadErr != nil && !fileutil.IsNotExist(loadErr) {
+			wave5LogBestEffortErr("Failed to load existing issues payload", loadErr)
+		}
 		if payload == nil {
 			payload = &IssuesPayload{}
 		}
@@ -128,7 +131,10 @@ func ClearIssuesIfOk(projectRoot string) {
 		}
 		cutoff := now.Add(-issuesClearAfter)
 
-		healthReport, _ := compareIssuesToBundleHealthUnsafe(projectRoot, 0, payload)
+		healthReport, healthErr := compareIssuesToBundleHealthUnsafe(projectRoot, 0, payload)
+		if healthErr != nil {
+			wave5LogBestEffortErr("Failed to compare issues to bundle health", healthErr)
+		}
 
 		var remaining []Issue
 		for _, i := range payload.Issues {

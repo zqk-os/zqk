@@ -87,8 +87,7 @@ func extractGoTestPackageArg(command string, commandArgs []string) string {
 func parseGoTestTimeoutSeconds(cmdStr string, fallback int) int {
 	if m := goTestTimeoutRe.FindStringSubmatch(cmdStr); len(m) == 2 {
 		var sec int
-		_, _ = fmt.Sscanf(m[1], "%d", &sec)
-		if sec > 0 {
+		if _, err := fmt.Sscanf(m[1], "%d", &sec); err == nil && sec > 0 {
 			// Slightly under job max so go test exits before SIGKILL (same spirit as test_failures_rerun).
 			if sec > 120 {
 				return sec - 60
@@ -260,10 +259,10 @@ func gatherTestOutputForParsing(streamedToFiles bool, projectRoot, jobID string,
 		stderrPath := JobStderrFilePath(projectRoot, jobID)
 		const perStream = maxBytesToReadForTestParse / 2
 		var testOutput string
-		if b, _ := readLastBytesFromFile(stdoutPath, perStream); len(b) > 0 {
+		if b, err := readLastBytesFromFile(stdoutPath, perStream); err == nil && len(b) > 0 {
 			testOutput = string(b)
 		}
-		if b, _ := readLastBytesFromFile(stderrPath, perStream); len(b) > 0 {
+		if b, err := readLastBytesFromFile(stderrPath, perStream); err == nil && len(b) > 0 {
 			if testOutput != emptyValue {
 				testOutput += "\n" + string(b)
 			} else {

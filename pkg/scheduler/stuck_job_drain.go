@@ -74,7 +74,11 @@ func (s *Scheduler) DrainStuckStartedJobs(ctx context.Context, staleAfter time.D
 	}
 	if root := s.getProjectRoot(); root != emptyValue {
 		if cache.GetMetadata() == nil {
-			_ = cache.LoadCache(root) //nolint:errcheck // best-effort warm
+			if err := cache.LoadCache(root); err != nil {
+				SchedulerTriggerQueueLog(s.logger).Debug("Failed to warm activity cache before stuck-job drain").
+					WithError(err).
+					Log()
+			}
 		}
 	}
 
@@ -92,7 +96,10 @@ func (s *Scheduler) DrainStuckStartedJobs(ctx context.Context, staleAfter time.D
 			continue
 		}
 
-		job, _ := s.GetJob(jobID)
+		job, ok := s.GetJob(jobID)
+		if !ok {
+			job = nil
+		}
 		occupied := s.isJobOccupied(job)
 		threshold := stuckDrainThresholdForJob(job, occupied, staleAfter)
 		if age < threshold {
@@ -161,7 +168,12 @@ func (s *Scheduler) drainStuckJobAudit(ctx context.Context, jobID string, job *S
 	if s.stateRegistry != nil {
 		if st, err := s.stateRegistry.GetExecutionState(jobID); err == nil && st != nil &&
 			(st.State == jobExecutionStateInProgress || st.State == jobExecutionStateDeferred) {
-			_ = s.stateRegistry.CompleteExecution(jobID, st.ExecutionID, "failed_"+stuckDrainReason)
+			if compErr := s.stateRegistry.CompleteExecution(jobID, st.ExecutionID, "failed_"+stuckDrainReason); compErr != nil {
+				SchedulerTriggerQueueLog(s.logger).Debug("Failed to complete stuck execution state during drain").
+					JobID(jobID).
+					WithError(compErr).
+					Log()
+			}
 		}
 	}
 
