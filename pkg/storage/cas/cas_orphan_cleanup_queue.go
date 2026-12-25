@@ -89,6 +89,8 @@ type CASOrphanCleanupQueue struct {
 	queue          chan *orphanCleanupRequest
 	workerRunning  int32        // Atomic flag to track if worker is currently running
 	manualDrain    int32        // Atomic flag: tests that dequeue requests themselves disable the background worker
+	closed         atomic.Bool  // Atomic flag set on shutdown/drain before canceling ctx
+	lifecycleMu    sync.RWMutex // Serializes EnqueueCleanup/startWorker against Shutdown/Drain WaitGroup wait
 	enqueuedTotal  atomic.Int64 // Atomic counter for total enqueued cleanup operations
 	processedTotal atomic.Int64 // Atomic counter for total processed cleanup operations
 	ctx            context.Context
@@ -180,6 +182,12 @@ func (q *CASOrphanCleanupQueue) EnqueueCleanup(filePath string) error {
 	req := &orphanCleanupRequest{
 		filePath: filePath,
 		retries:  0,
+	}
+
+	q.lifecycleMu.RLock()
+	defer q.lifecycleMu.RUnlock()
+	if q.closed.Load() || (q.ctx != nil && q.ctx.Err() != nil) {
+		return errfmt.Errorf(ConstStreamShutdownInProgressCannotEnqueueCleanupOperation)
 	}
 
 	// Non-blocking send (channel is buffered)
@@ -467,10 +475,19 @@ func (q *CASOrphanCleanupQueue) cleanupFile(filePath string) error {
 // Use orphan_cleanup_complete event type (validated event type from audit_event spec)
 // This is a batch completion event, so use the complete variant
 
+func (q *CASOrphanCleanupQueue) beginShutdown() {
+	q.lifecycleMu.Lock()
+	q.closed.Store(true)
+	if q.cancel != nil {
+		q.cancel()
+	}
+	q.lifecycleMu.Unlock()
+}
+
 // Shutdown gracefully shuts down the cleanup queue
 // Processes any remaining items before stopping
 func (q *CASOrphanCleanupQueue) Shutdown() {
-	q.cancel()
+	q.beginShutdown()
 
 	// Wait for worker to finish with deterministic timeout
 	shutdownTimeout := 30 * time.Second
@@ -504,7 +521,7 @@ func (q *CASOrphanCleanupQueue) Shutdown() {
 // Stops accepting new operations
 func (q *CASOrphanCleanupQueue) InitiateShutdown() error {
 	// Cancel context to stop accepting new work
-	q.cancel()
+	q.beginShutdown()
 	return nil
 }
 
@@ -512,7 +529,7 @@ func (q *CASOrphanCleanupQueue) InitiateShutdown() error {
 // Processes all pending operations
 func (q *CASOrphanCleanupQueue) Drain(ctx context.Context) error {
 	// Cancel our context to stop accepting new work
-	q.cancel()
+	q.beginShutdown()
 
 	// Wait for worker to finish processing with deterministic timeout
 	done := make(chan struct{})
