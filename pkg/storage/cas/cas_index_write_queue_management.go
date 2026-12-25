@@ -101,6 +101,7 @@ func (q *ListingIndexWriteQueue) getOrCreateQueue(kind string, cas CASIndexTarge
 			parentQueue: q,
 			kind:        kind,
 			queue:       make(chan *indexUpdateRequest, 1000), // Buffered channel for high concurrency
+			flushReqCh:  make(chan struct{}, 1),
 			closingCh:   make(chan struct{}),
 			cas:         normalizedCAS,
 			batchSize:   casIndexBatchSize,

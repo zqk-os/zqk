@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
+	"github.com/zqk-os/zqk/pkg/storage/crud"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
 )
@@ -269,6 +270,10 @@ func (f *FileObjectStorage) registerCreatedObjectHash(ctx context.Context, id, k
 	hash := CalculateSHA256Hash(data)
 	filename := filepath.Base(filePath)
 	hashRegistry.SetHash(filename, hash)
+	if crud.DeferListingIndexFlushForBulkCreate(ctx, kind) {
+		hashRegistry.SaveAsync()
+		return
+	}
 	if err := f.saveHashRegistryWithRetry(hashRegistry, id, filename, hash); err != nil {
 		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 		StorageLog(logger).Warn(LogEventStorageObjectCreateHashRegistrySaveRetryExceeded).
@@ -349,14 +354,17 @@ func (f *FileObjectStorage) finalizeObjectCreation(ctx context.Context, id, kind
 		}
 	}
 
-	// Touch process directory to ensure cache staleness detection works
-	if err := f.touchProcessDirectory(); err != nil {
-		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-		StorageLog(logger).Debug(LogEventStorageObjectCreateTouchProcessDirFailed).
-			ObjectID(id).
-			Kind(kind).
-			WithError(err).
-			Log()
+	// Touch process directory to ensure cache staleness detection works.
+	// During bulk defer-flush seeding, skip per-object directory utimes churn.
+	if !crud.DeferListingIndexFlushForBulkCreate(ctx, kind) {
+		if err := f.touchProcessDirectory(); err != nil {
+			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+			StorageLog(logger).Debug(LogEventStorageObjectCreateTouchProcessDirFailed).
+				ObjectID(id).
+				Kind(kind).
+				WithError(err).
+				Log()
+		}
 	}
 
 	// Validate workflow constraints for workstream creation (after ID is known)

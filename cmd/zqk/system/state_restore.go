@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
@@ -69,17 +68,8 @@ func NewStateRestoreCmd() *cobra.Command {
 	return cmd
 }
 
-var activeStateRestoreSkipWaitCount atomic.Int32
-
 func acquireSkipIndexUpdateWait() func() {
-	if activeStateRestoreSkipWaitCount.Add(1) == 1 {
-		storage.SetSkipIndexUpdateWait(true)
-	}
-	return func() {
-		if activeStateRestoreSkipWaitCount.Add(-1) == 0 {
-			storage.SetSkipIndexUpdateWait(false)
-		}
-	}
+	return storage.AcquireSkipIndexUpdateWait()
 }
 
 func runStateRestore(cmd *cobra.Command, args []string) error {

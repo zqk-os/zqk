@@ -269,7 +269,7 @@ func (f *FileObjectStorage) prepareObjectPath(id, kind string) (string, error) {
 // checkObjectExists checks if object already exists (stream registry, CAS, or file-based).
 // For stream-backed kinds, only the stream registry is authoritative so Create can succeed when the ID
 // exists only in legacy CAS/file and not in the stream (e.g. ensure-retention-jobs creating fixed-ID jobs).
-func (f *FileObjectStorage) checkObjectExists(id, kind, filePath string) error {
+func (f *FileObjectStorage) checkObjectExists(ctx context.Context, id, kind, filePath string) error {
 	// Check for blocking issues before write operations (except for automated kinds)
 	// Note: This requires context, but we'll pass it through the main Create method
 	// For now, we'll skip this check here and do it in validateObjectBeforeCreation
@@ -291,7 +291,20 @@ func (f *FileObjectStorage) checkObjectExists(id, kind, filePath string) error {
 	if f.usesContentAddressableStorage(kind) {
 		cas, err := f.getContentAddressableStorage(kind)
 		if err == nil {
-			_, hashErr := cas.GetHashForID(id)
+			var hashErr error
+			if crud.DeferListingIndexFlushForBulkCreate(ctx, kind) {
+				idx := cas.GetIndex()
+				if idx != nil && idx.Len() == 0 {
+					logging.LogSwallowedError(cas.EnsureIndexPopulated())
+				}
+				if idx != nil {
+					_, hashErr = idx.GetHash(id)
+				} else {
+					_, hashErr = cas.GetHashForID(id)
+				}
+			} else {
+				_, hashErr = cas.GetHashForID(id)
+			}
 			if hashErr == nil {
 				_, pathErr := cas.GetFilePathForID(id)
 				if pathErr == nil {

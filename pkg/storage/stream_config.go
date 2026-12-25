@@ -184,7 +184,7 @@ func findHighVolumeKindsConfig() string {
 	}
 	highVolumeConfigPath.mu.Lock()
 	defer highVolumeConfigPath.mu.Unlock()
-	if highVolumeConfigPath.loaded && highVolumeConfigPath.cwd == wd {
+	if highVolumeConfigPath.loaded && highVolumeConfigPath.cwd == wd && highVolumeConfigPath.path != emptyValue {
 		return highVolumeConfigPath.path
 	}
 	found := paths.FirstExistingFromCwd(highVolumeKindsConfigRelPath())

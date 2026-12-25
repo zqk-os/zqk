@@ -23,6 +23,11 @@ func CasPublishSyncFileOS(f *fileutil.File) error {
 	return nil
 }
 
+// CasPublishSyncFileCoalescedOS delegates to synchronous CasPublishSyncFileOS on non-darwin platforms.
+func CasPublishSyncFileCoalescedOS(f *fileutil.File) error {
+	return CasPublishSyncFileOS(f)
+}
+
 // CasPublishSyncDirOS fsyncs the parent directory so the published directory
 // entry is durable (POSIX crash consistency for Linux/Windows release targets).
 func CasPublishSyncDirOS(dirPath string) error {

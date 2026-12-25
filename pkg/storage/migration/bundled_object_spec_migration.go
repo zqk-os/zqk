@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -20,8 +21,11 @@ import (
 	objectSpecEnum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/object_spec"
 	"github.com/zqk-os/zqk/pkg/specbuilder/instance_builders"
 	"github.com/zqk-os/zqk/pkg/storage"
+	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+const bundledSpecIndexFlushTimeout = 30 * time.Second
 
 // BundledObjectSpecMigrationStats summarizes EnsureBundledObjectSpecsMigrated (REQ-035 / CRIT-9035).
 type BundledObjectSpecMigrationStats struct {
@@ -32,12 +36,15 @@ type BundledObjectSpecMigrationStats struct {
 }
 
 type bundledSpecMigrator struct {
-	store       storage.ObjectStorageProvider
-	secCtx      *pkgctx.SecurityContext
-	projectRoot string
-	logger      logging.Logger
-	stats       BundledObjectSpecMigrationStats
-	firstErr    error
+	store        storage.ObjectStorageProvider
+	secCtx       *pkgctx.SecurityContext
+	projectRoot  string
+	logger       logging.Logger
+	existingByID map[string]map[string]any
+	orderedIDs   []string
+	wantedByID   map[string]map[string]any
+	stats        BundledObjectSpecMigrationStats
+	firstErr     error
 }
 
 // EnsureBundledObjectSpecsMigrated loads YAML files under .zqk/specs/objects and
@@ -65,17 +72,42 @@ func EnsureBundledObjectSpecsMigrated(ctx context.Context, projectRoot string, l
 		return stats, errfmt.Errorf(storage.ConstMiscStorageProviderIsNil)
 	}
 
-	migrateCtx := pkgctx.WithPromoteOnCreate(storage.WithSyncCreateForKind(ctx, objects.KindObjectSpec))
+	releaseSkipWait := storage.AcquireSkipIndexUpdateWait()
+	defer releaseSkipWait()
+
+	secCtx := pkgctx.NewSystemSecurityContext()
+	migrateCtx := pkgctx.WithPromoteOnCreate(
+		storage.WithDeferAuditEvents(
+			storage.WithBulkCreateDeferFlushAll(
+				storage.WithSyncCreateForKind(ctx, objects.KindObjectSpec),
+			),
+		),
+	)
+	existingByID := preloadExistingObjectSpecs(ctx, store, secCtx)
 	m := &bundledSpecMigrator{
-		store:       store,
-		secCtx:      pkgctx.NewSystemSecurityContext(),
-		projectRoot: projectRoot,
-		logger:      logger,
+		store:        store,
+		secCtx:       secCtx,
+		projectRoot:  projectRoot,
+		logger:       logger,
+		existingByID: existingByID,
+		wantedByID:   make(map[string]map[string]any, 128),
 	}
 
 	walkErr := filepath.WalkDir(specsDir, func(path string, d fileutil.DirEntry, walkErr error) error {
-		return m.walkEntry(ctx, migrateCtx, path, d, walkErr)
+		return m.collectWalkEntry(path, d, walkErr)
 	})
+	for _, id := range m.orderedIDs {
+		m.upsertBundledSpec(ctx, migrateCtx, m.wantedByID[id])
+	}
+	if m.stats.Created > 0 || m.stats.Updated > 0 {
+		if flushErr := caspkg.GetListingIndexWriteQueueForProjectRoot(projectRoot).FlushKindContext(ctx, objects.KindObjectSpec, bundledSpecIndexFlushTimeout); flushErr != nil {
+			return m.stats, errfmt.Newf("flush object_spec listing index after bundled spec migration").Wrap(flushErr)
+		}
+		if pendingErr := storage.FlushObjectIDCachePending(projectRoot); pendingErr != nil {
+			logging.LogSwallowedError(pendingErr)
+		}
+		storage.FlushPendingAuditEvents(ctx, projectRoot, store, secCtx)
+	}
 	if walkErr != nil {
 		return m.stats, walkErr
 	}
@@ -120,7 +152,7 @@ func (m *bundledSpecMigrator) recordFailure(logEvent string, isPath bool, key st
 	entry.ObjectID(key).WithError(cause).Log()
 }
 
-func (m *bundledSpecMigrator) walkEntry(ctx, migrateCtx context.Context, path string, d fileutil.DirEntry, walkErr error) error {
+func (m *bundledSpecMigrator) collectWalkEntry(path string, d fileutil.DirEntry, walkErr error) error {
 	if walkErr != nil {
 		return walkErr
 	}
@@ -143,12 +175,45 @@ func (m *bundledSpecMigrator) walkEntry(ctx, migrateCtx context.Context, path st
 		return nil
 	}
 
-	m.upsertBundledSpec(ctx, migrateCtx, want)
+	// Deduplicate by deterministic spec ID in lexical walk order (later entry wins,
+	// matching the final state of sequential Create+Update without redundant CAS churn).
+	id := objects.GetString(want, objects.FieldKeyID)
+	if _, seen := m.wantedByID[id]; !seen {
+		m.orderedIDs = append(m.orderedIDs, id)
+	}
+	m.wantedByID[id] = want
 	return nil
+}
+
+func preloadExistingObjectSpecs(ctx context.Context, store storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext) map[string]map[string]any {
+	qr, err := store.List(ctx, secCtx, pkgctx.GetStorageContext(), storage.ListFilter{Kind: objects.KindObjectSpec})
+	if err != nil || qr == nil {
+		return nil
+	}
+	existing := make(map[string]map[string]any, len(qr.Objects))
+	for _, obj := range qr.Objects {
+		if id := objects.GetString(obj, objects.FieldKeyID); id != "" {
+			existing[id] = obj
+		}
+	}
+	return existing
 }
 
 func (m *bundledSpecMigrator) upsertBundledSpec(ctx, migrateCtx context.Context, want map[string]any) {
 	id := objects.GetString(want, objects.FieldKeyID)
+	if m.existingByID != nil {
+		existing, ok := m.existingByID[id]
+		if !ok {
+			m.createBundledSpec(migrateCtx, id, want)
+			return
+		}
+		if bundledObjectSpecMatches(existing, want) {
+			m.stats.Skipped++
+			return
+		}
+		m.updateBundledSpec(migrateCtx, id, existing, want)
+		return
+	}
 	existing, rerr := m.store.Read(ctx, m.secCtx, id)
 	if rerr != nil {
 		if !errors.Is(rerr, storage.ErrObjectNotFound) && !isNotFoundErr(rerr) {
@@ -181,6 +246,9 @@ func (m *bundledSpecMigrator) createBundledSpec(migrateCtx context.Context, id s
 			return
 		}
 		want[objects.FieldKeyStatus] = leaveStatus
+	}
+	if m.existingByID != nil {
+		m.existingByID[id] = want
 	}
 	m.stats.Created++
 }

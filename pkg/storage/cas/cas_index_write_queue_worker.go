@@ -66,6 +66,7 @@ func (iq *indexQueue) startWorker() {
 	idleTicker := time.NewTicker(casIndexIdleTimeout)
 	defer idleTicker.Stop()
 
+	const bulkIndexFlushGrace = 500 * time.Millisecond
 	lastWorkTime := time.Now()
 	for {
 		select {
@@ -82,11 +83,25 @@ func (iq *indexQueue) startWorker() {
 			idleTicker.Stop()
 			idleTicker.Reset(casIndexIdleTimeout)
 			batch = iq.appendAndMaybeFlushBatch(batch, req, batchTicker)
+		case <-iq.flushReqCh:
+			if iq.ctx.Err() != nil {
+				continue
+			}
+			batch = iq.drainRemainingRequests(batch)
+			if len(batch) > 0 {
+				lastWorkTime = time.Now()
+				batch = iq.flushBatchAndReset(batch)
+			}
 		case <-batchTicker.C:
 			if iq.ctx.Err() != nil {
 				continue
 			}
 			if len(batch) > 0 {
+				// During ref-counted bulk seeding/restore, coalesce partial batches until
+				// batchSize, explicit FlushKindContext (flushReqCh), or bulkIndexFlushGrace.
+				if filecas.GetSkipIndexUpdateWait() && len(batch) < iq.batchSize && time.Since(lastWorkTime) < bulkIndexFlushGrace {
+					continue
+				}
 				lastWorkTime = time.Now()
 				batch = iq.flushBatchAndReset(batch)
 			}
@@ -519,21 +534,29 @@ func reconcilePendingVisibilityAfterDurableSave(
 	batch []*indexUpdateRequest,
 	mappingsCopy map[string]string,
 ) {
+	var removeIDs []string
+	confirmed := make(map[string]string, len(batch))
 	for _, req := range batch {
 		if req == nil {
 			continue
 		}
 		if req.remove {
-			if pendingCache := GetCASPendingVisibilityCache(ProjectRootFromCASIndexPath(indexFilePath)); pendingCache != nil {
-				if evictErr := pendingCache.EvictPending(req.objectID); evictErr != nil {
-					logging.LogSwallowedError(evictErr)
-				}
-			}
+			removeIDs = append(removeIDs, req.objectID)
 			continue
 		}
 		if mappingsCopy != nil && mappingsCopy[req.objectID] == req.hash {
-			ConfirmPendingAfterDurableMapping(indexFilePath, req.objectID, req.hash)
+			confirmed[req.objectID] = req.hash
 		}
+	}
+	if len(removeIDs) > 0 {
+		if pendingCache := GetCASPendingVisibilityCache(ProjectRootFromCASIndexPath(indexFilePath)); pendingCache != nil {
+			if evictErr := pendingCache.EvictPendingBatch(removeIDs); evictErr != nil {
+				logging.LogSwallowedError(evictErr)
+			}
+		}
+	}
+	if len(confirmed) > 0 {
+		ConfirmPendingBatchAfterDurableMapping(indexFilePath, confirmed)
 	}
 }
 

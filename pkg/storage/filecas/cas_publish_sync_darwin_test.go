@@ -237,3 +237,37 @@ func TestDrainDarwinSyncQueueContext_ConcurrentPublishAndDrain(t *testing.T) {
 		t.Fatalf("final DrainDarwinSyncQueue failed: %v", err)
 	}
 }
+
+func TestCasPublishSyncDirOS_CoalescesAndHonorsStrictAndMissingDir(t *testing.T) {
+	dir := t.TempDir()
+
+	// Async coalesced path must succeed and drain cleanly.
+	for range 10 {
+		if err := CasPublishSyncDirOS(dir); err != nil {
+			t.Fatalf("CasPublishSyncDirOS async: %v", err)
+		}
+	}
+	if err := DrainDarwinSyncQueue(2 * time.Second); err != nil {
+		t.Fatalf("DrainDarwinSyncQueue after dir syncs: %v", err)
+	}
+	if !IsDarwinSyncQueueDrained() {
+		t.Fatalf("expected darwin sync queue drained, pending=%d", DarwinSyncQueuePendingCount())
+	}
+
+	// Strict durability mode must execute synchronously without error.
+	SetDarwinStrictSync(true)
+	defer SetDarwinStrictSync(false)
+	if err := CasPublishSyncDirOS(dir); err != nil {
+		t.Fatalf("CasPublishSyncDirOS strict: %v", err)
+	}
+
+	// Missing directory must fail closed in both modes.
+	missingDir := filepath.Join(dir, "does-not-exist")
+	if err := CasPublishSyncDirOS(missingDir); err == nil {
+		t.Fatal("expected strict CasPublishSyncDirOS on missing dir to fail closed")
+	}
+	SetDarwinStrictSync(false)
+	if err := CasPublishSyncDirOS(missingDir); err == nil {
+		t.Fatal("expected async CasPublishSyncDirOS on missing dir to fail closed")
+	}
+}

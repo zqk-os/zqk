@@ -173,6 +173,9 @@ func attachStreamChainFields(segmentPath string, record map[string]any) (streamC
 
 // commitStreamChainTip updates the in-memory and on-disk tip after a record is appended.
 // Caller must hold streamMutexForKind(kind).
+// The .tip sidecar is a rebuildable cache (loadStreamChainTipLocked falls back to scanning
+// the durable segment file on miss/staleness), so we write via atomic temp+rename without
+// per-record F_FULLFSYNC to avoid stalling bulk stream appends on macOS APFS.
 func commitStreamChainTip(segmentPath string, tip streamChainTip) {
 	streamChainCacheMu.Lock()
 	streamChainCache[segmentPath] = tip
@@ -181,11 +184,47 @@ func commitStreamChainTip(segmentPath string, tip streamChainTip) {
 	if data, err := json.Marshal(tip); err == nil {
 		tipPath := streamChainTipPath(segmentPath)
 		if mkErr := fileutil.EnsureDir(filepath.Dir(tipPath)); mkErr == nil {
-			if writeErr := fileutil.WriteFileAtomic(tipPath, data, paths.FilePerm600); writeErr != nil {
+			if writeErr := writeStreamChainTipAtomic(tipPath, data); writeErr != nil {
 				logging.LogSwallowedError(writeErr)
 			}
 		}
 	}
+}
+
+func writeStreamChainTipAtomic(tipPath string, data []byte) error {
+	dir := filepath.Dir(tipPath)
+	tmp, err := fileutil.CreateTemp(dir, "."+filepath.Base(tipPath)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	closed := false
+	renamed := false
+	defer func() {
+		if !closed {
+			logging.LogSwallowedError(tmp.Close())
+		}
+		if !renamed {
+			if rmErr := fileutil.RemoveFile(tmpPath); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+				logging.LogSwallowedError(rmErr)
+			}
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		return err
+	}
+	if err := tmp.Chmod(paths.FilePerm600); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	closed = true
+	if err := fileutil.Rename(tmpPath, tipPath); err != nil {
+		return err
+	}
+	renamed = true
+	return nil
 }
 
 // removeStreamChainTip evicts the cached chain tip and best-effort unlinks the

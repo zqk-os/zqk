@@ -12,6 +12,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/storage/crud"
+	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -157,5 +159,82 @@ func TestFileObjectStorage_Create_HonestContextCancellationUnderContention(t *te
 		if readObj[objects.FieldKeyID] != id {
 			t.Errorf("expected ID %s, got %v", id, readObj[objects.FieldKeyID])
 		}
+	}
+}
+
+func TestWithBulkCreateDeferFlushAll_DefersAllKindsWhileDefaultIsSynchronous(t *testing.T) {
+	t.Parallel()
+
+	kinds := []string{
+		objects.KindObjectSpec,
+		objects.KindDocEntry,
+		objects.KindPolicy,
+		objects.KindPersona,
+		objects.KindAgentSkill,
+		objects.KindPromptTemplate,
+		objects.KindBacklogItem,
+		objects.KindSchedulerJob,
+		objects.KindAuditEvent,
+	}
+
+	baseCtx := context.Background()
+	for _, kind := range kinds {
+		if crud.DeferListingIndexFlushForBulkCreate(baseCtx, kind) {
+			t.Fatalf("default context must not defer listing-index flush for %s", kind)
+		}
+	}
+	var nilCtx context.Context
+	if crud.DeferListingIndexFlushForBulkCreate(nilCtx, objects.KindObjectSpec) {
+		t.Fatal("nil context must not defer listing-index flush")
+	}
+
+	scopedCtx := crud.WithBulkCreateDeferFlush(baseCtx)
+	if !crud.DeferListingIndexFlushForBulkCreate(scopedCtx, objects.KindSchedulerJob) {
+		t.Fatal("WithBulkCreateDeferFlush must defer scheduler_job")
+	}
+	if !crud.DeferListingIndexFlushForBulkCreate(scopedCtx, objects.KindAuditEvent) {
+		t.Fatal("WithBulkCreateDeferFlush must defer audit_event")
+	}
+	if crud.DeferListingIndexFlushForBulkCreate(scopedCtx, objects.KindObjectSpec) {
+		t.Fatal("WithBulkCreateDeferFlush must remain scoped to scheduler_job and audit_event")
+	}
+
+	allCtx := crud.WithBulkCreateDeferFlushAll(baseCtx)
+	for _, kind := range kinds {
+		if !crud.DeferListingIndexFlushForBulkCreate(allCtx, kind) {
+			t.Fatalf("WithBulkCreateDeferFlushAll must defer listing-index flush for %s", kind)
+		}
+	}
+	if !storage.DeferListingIndexFlushForBulkCreate(storage.WithBulkCreateDeferFlushAll(baseCtx), objects.KindDocEntry) {
+		t.Fatal("storage facade WithBulkCreateDeferFlushAll must defer listing-index flush for doc_entry")
+	}
+}
+
+func TestAcquireSkipIndexUpdateWait_RefCountedAndIdempotentRelease(t *testing.T) {
+	if filecas.GetSkipIndexUpdateWait() {
+		t.Fatalf("expected skip-index-update-wait to start false")
+	}
+
+	release1 := storage.AcquireSkipIndexUpdateWait()
+	if !filecas.GetSkipIndexUpdateWait() {
+		t.Fatal("expected skip-index-update-wait to be true after first acquire")
+	}
+
+	release2 := storage.AcquireSkipIndexUpdateWait()
+	if !filecas.GetSkipIndexUpdateWait() {
+		t.Fatal("expected skip-index-update-wait to remain true after nested acquire")
+	}
+
+	// Idempotent double-release of release1 must not drop release2's guard.
+	release1()
+	release1()
+	if !filecas.GetSkipIndexUpdateWait() {
+		t.Fatal("expected skip-index-update-wait to remain true while second guard is active")
+	}
+
+	release2()
+	release2()
+	if filecas.GetSkipIndexUpdateWait() {
+		t.Fatal("expected skip-index-update-wait to return false after all guards released")
 	}
 }

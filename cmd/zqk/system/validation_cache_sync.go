@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 
@@ -93,6 +94,10 @@ func InvalidateValidationCacheForCacheContext(projectRoot string, cacheCtx *pkgc
 
 	// Incremental cache repopulation: enqueue affected objects for async validation
 	// so the validation state cache is repopulated without a full system check.
+	// Skip background per-object validation storms during bulk seeding/restore.
+	if filecas.GetSkipIndexUpdateWait() {
+		return
+	}
 	// For update/create we enqueue the new object; for delete we only invalidate.
 	switch cacheCtx.Operation {
 	case pkgctx.CacheOperationUpdate, pkgctx.CacheOperationInvalidateAndUpdate:

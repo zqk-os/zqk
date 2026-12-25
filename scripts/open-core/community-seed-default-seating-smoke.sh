@@ -21,16 +21,23 @@ if [[ -z "$ROOT" ]]; then
 fi
 ROOT=$(CDPATH= cd -- "$ROOT" && pwd)
 
+resolve_bin() {
+  [ -n "${1:-}" ] || return 1
+  [ -x "$1" ] || return 1
+  # Absolute path so chdir cannot break relative ZQK_BIN.
+  (CDPATH= cd -- "$(dirname -- "$1")" && printf '%s/%s\n' "$(pwd)" "$(basename -- "$1")")
+}
+
 ZQK=""
-if [[ -n "${ZQK_BIN:-}" ]] && [[ -x "${ZQK_BIN}" ]]; then
-  ZQK="${ZQK_BIN}"
+if [[ -n "${ZQK_BIN:-}" ]]; then
+  ZQK="$(resolve_bin "$ZQK_BIN" || true)"
 fi
 if [[ -z "$ZQK" ]]; then
   for cand in "$ROOT/bin/zqk" "$ROOT/bin/zqk-community"; do
-    if [[ -x "$cand" ]]; then
-      ZQK=$cand
+    if ZQK="$(resolve_bin "$cand" 2>/dev/null)"; then
       break
     fi
+    ZQK=""
   done
 fi
 if [[ -z "$ZQK" ]]; then

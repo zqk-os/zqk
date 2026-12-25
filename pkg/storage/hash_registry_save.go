@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	"github.com/zqk-os/zqk/pkg/storage/locknames"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -114,14 +115,24 @@ func (hr *HashRegistry) shutdownSaveWorker(batch []*saveRequest, batchTimer, idl
 	hr.emitBatchEvent("shutdown", 0, 0, 0, nil)
 }
 
+const bulkSaveBatchTimeout = 250 * time.Millisecond
+
+func (hr *HashRegistry) effectiveBatchTimeout(base time.Duration) time.Duration {
+	if hr.batchTimeout == 0 && filecas.GetSkipIndexUpdateWait() {
+		return bulkSaveBatchTimeout
+	}
+	return base
+}
+
 func (hr *HashRegistry) enqueueBatchSaveRequest(req *saveRequest, batch []*saveRequest, batchTimer, idleTimer *time.Timer, batchTimeout time.Duration) []*saveRequest {
-	resetTimerSafe(batchTimer, batchTimeout)
+	effTimeout := hr.effectiveBatchTimeout(batchTimeout)
+	resetTimerSafe(batchTimer, effTimeout)
 	resetTimerSafe(idleTimer, hashRegistryIdleTimeout)
 	batch = append(batch, req)
 	if len(batch) >= saveBatchSize {
 		hr.processBatch(batch)
 		batch = batch[:0]
-		resetTimerSafe(batchTimer, batchTimeout)
+		resetTimerSafe(batchTimer, effTimeout)
 	}
 	return batch
 }
@@ -291,14 +302,6 @@ func touchOpenDirBestEffort(dirPath string) {
 }
 
 func (hr *HashRegistry) prepareAndRenameHashRegistry(dirPath, tmpFile string) error {
-	if err := fileutil.MkdirAll(dirPath, paths.DirPerm755); err != nil {
-		return errfmt.Newf(ErrMsgEnsureDirBeforeRename).Wrap(err)
-	}
-	touchOpenDirBestEffort(dirPath)
-	if _, err := fileutil.Stat(dirPath); err != nil {
-		return errfmt.Newf(ErrMsgDirNotAccessible).Wrap(err)
-	}
-
 	retryConfig := &RetryConfig{
 		MaxAttempts:   3,
 		InitialDelay:  10 * time.Millisecond,
@@ -310,10 +313,6 @@ func (hr *HashRegistry) prepareAndRenameHashRegistry(dirPath, tmpFile string) er
 		if mkdirErr := fileutil.MkdirAll(dirPath, paths.DirPerm755); mkdirErr != nil {
 			return errfmt.Newf(ErrMsgEnsureDirHashReg).Wrap(mkdirErr)
 		}
-		touchOpenDirBestEffort(dirPath)
-		if _, statErr := fileutil.Stat(dirPath); statErr != nil {
-			return errfmt.Newf(ErrMsgDirNotAccessible).Wrap(statErr)
-		}
 		if _, statErr := fileutil.Stat(tmpFile); statErr != nil {
 			return errfmt.Newf(ErrMsgTempFileNotExist).Wrap(statErr)
 		}
@@ -322,6 +321,7 @@ func (hr *HashRegistry) prepareAndRenameHashRegistry(dirPath, tmpFile string) er
 				removeTempFileBestEffort(tmpFile)
 				return errfmt.Newf(ErrMsgRenameTempFile).Wrap(err)
 			}
+			touchOpenDirBestEffort(dirPath)
 			return errfmt.Newf(ErrMsgRenameNotFoundRetry).Wrap(err)
 		}
 		return nil
