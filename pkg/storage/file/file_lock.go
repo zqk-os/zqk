@@ -290,7 +290,6 @@ func (fl *FileLock) writeOwnershipMetadata() {
 		logging.LogSwallowedError(err)
 		return
 	}
-	logging.LogSwallowedError(fl.file.Sync())
 }
 
 func (fl *FileLock) clearOwnershipMetadata() {
@@ -301,7 +300,6 @@ func (fl *FileLock) clearOwnershipMetadata() {
 		logging.LogSwallowedError(err)
 		return
 	}
-	logging.LogSwallowedError(fl.file.Sync())
 }
 
 func (fl *FileLock) recordLockAcquired(start time.Time, metrics *FileLockMetrics) {

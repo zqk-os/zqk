@@ -94,6 +94,13 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 
 	probe := probeNextPromoteStatus(tc, proc, target, probeOrder, explicitArchiveTarget, &diag)
 	if probe.bestStatus == target.currentStatus {
+		if toStatus != "" {
+			if path, remaining := probeRemainingPathBlockers(tc, proc, target, toStatus, probe.rejectionByStatus); len(remaining) > 0 {
+				diag.TargetStatus = toStatus
+				diag.TargetPath = path
+				diag.RemainingPathFailures = remaining
+			}
+		}
 		return fmt.Errorf("%s", formatStuckPromote(target.id, diag, probe.rejectedOrder, probe.rejectionByStatus))
 	}
 	bestStatus := probe.bestStatus
@@ -140,12 +147,14 @@ func newPromoteValidationOptions(
 	ctx context.Context,
 	secCtx *pkgctx.SecurityContext,
 	sp storage.ObjectStorageProvider,
+	projectRoot string,
 	currentState string,
 ) *validation.ValidationOptions {
 	valOptions := &validation.ValidationOptions{
 		CurrentState:          currentState,
 		ValidateLifecycle:     true,
 		ValidateSemanticTypes: true,
+		ProjectRoot:           projectRoot,
 	}
 	valOptions.ObjectLookup = func(targetID string) (map[string]any, error) {
 		return sp.Read(ctx, secCtx, targetID)
@@ -159,6 +168,11 @@ func newPromoteValidationOptions(
 	}
 	valOptions.DependentsLookup = func(targetID string) []string {
 		return storage.DependentsForID(ctx, sp, targetID)
+	}
+	if projectRoot != "" {
+		valOptions.IsDraftPlaneOnly = func(targetID string) bool {
+			return storage.IsDraftPlaneOnly(projectRoot, "", targetID)
+		}
 	}
 	return valOptions
 }
@@ -186,7 +200,7 @@ func recoverUndefinedPromoteStatus(cmd *cobra.Command, proc *cli.Processor, tc *
 		koi.SetStatus(candidateObj, candidate)
 		stampProvisionalMembraneTimestamps(candidateObj, tc.secCtx)
 
-		valOptions := newPromoteValidationOptions(tc.ctx, tc.secCtx, proc.Storage(), candidate)
+		valOptions := newPromoteValidationOptions(tc.ctx, tc.secCtx, proc.Storage(), proc.ProjectRoot(), candidate)
 		valResult, valErr := tc.env.validator.Validate(tc.ctx, candidateObj, target.kind, valOptions)
 		if valErr == nil && valResult != nil && valResult.IsValid {
 			blockingConfig := storage.GetGlobalBlockingCheckConfig()
@@ -247,7 +261,7 @@ func buildPromoteProbeOrder(target *loadedLifecycleTarget, toStatus string, expl
 				diag.SkippedNonProgress = append(diag.SkippedNonProgress, swp.value)
 				continue
 			}
-			if swp.percent <= currentPercent && !isSuccessLifecycleTerminal(swp.value) && !archiveHop {
+			if swp.percent <= currentPercent && !isSuccessLifecycleTerminalStatus(swp.value, lifecycleStatusByValue(target.lifecycle, swp.value)) && !archiveHop {
 				diag.SkippedByPercent = append(diag.SkippedByPercent, fmt.Sprintf(
 					"%s (percent_complete %.0f <= current %.0f)", swp.value, swp.percent, currentPercent))
 				continue
@@ -314,7 +328,7 @@ func probeNextPromoteStatus(
 		}
 		stampProvisionalMembraneTimestamps(candidateObj, tc.secCtx)
 
-		valOptions := newPromoteValidationOptions(tc.ctx, tc.secCtx, proc.Storage(), target.currentStatus)
+		valOptions := newPromoteValidationOptions(tc.ctx, tc.secCtx, proc.Storage(), proc.ProjectRoot(), target.currentStatus)
 		valResult, valErr := tc.env.validator.Validate(tc.ctx, candidateObj, target.kind, valOptions)
 		if valErr == nil && valResult != nil && valResult.IsValid {
 			blockingConfig := storage.GetGlobalBlockingCheckConfig()
@@ -503,6 +517,9 @@ type promoteStuckDiag struct {
 	SkippedByPercent       []string
 	SkippedNonProgress     []string
 	ProbeOrder             []string
+	TargetStatus           string
+	TargetPath             []string
+	RemainingPathFailures  []promotePathHopFailure
 }
 
 // formatStuckPromote explains why promote could not move, including graph/percent filters.
@@ -577,6 +594,7 @@ func formatStuckPromote(id string, diag promoteStuckDiag, rejectedOrder []string
 		status := rejectedOrder[i]
 		fmt.Fprintf(&b, "\n    - %s: %s", status, rejectionByStatus[status])
 	}
+	appendRemainingPathFailures(&b, diag)
 	b.WriteString(paths.RewriteCanonicalCLIInvocations("\n  Tip: satisfy the validation/preconditions above, then re-run: zqk object promote ") + id)
 	return b.String()
 }

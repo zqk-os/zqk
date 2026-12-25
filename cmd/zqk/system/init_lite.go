@@ -87,6 +87,7 @@ features:
 logging:
   profile: human
   level: info
+  error_log_output: combined
 `, cliCmd, cliCmd, cliCmd, config.SystemProfileLite, projectName, config.SystemProfileLite)
 }
 

@@ -234,6 +234,130 @@ func emitJITGuidanceTip(cmd *cobra.Command, kind string) {
 	}
 }
 
+func isStructuredOutputFormat(format cli.OutputFormat) bool {
+	switch format {
+	case cli.FormatJSON, cli.FormatYAML, cli.FormatJSONL, cli.FormatJSONRPC, cli.FormatStream:
+		return true
+	default:
+		return false
+	}
+}
+
+func hasNonEmptyRefField(objData map[string]any, keys ...string) bool {
+	if objData == nil {
+		return false
+	}
+	for _, key := range keys {
+		switch v := objData[key].(type) {
+		case string:
+			if strings.TrimSpace(v) != emptyValue {
+				return true
+			}
+		case []string:
+			for _, item := range v {
+				if strings.TrimSpace(item) != emptyValue {
+					return true
+				}
+			}
+		case []any:
+			for _, item := range v {
+				if s, ok := item.(string); ok && strings.TrimSpace(s) != emptyValue {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func resolveHintTargetID(id string, objData map[string]any) string {
+	targetID := strings.TrimSpace(id)
+	if targetID == emptyValue {
+		targetID = strings.TrimSpace(objects.GetString(objData, objects.FieldKeyID))
+	}
+	if targetID == emptyValue {
+		return "<id>"
+	}
+	return targetID
+}
+
+const (
+	hintPlaceholderDescription          = "<describe this object>"
+	hintPlaceholderQuestionText         = "<your question>"
+	hintPlaceholderDebtType             = "maintainability"
+	hintPlaceholderImpactAssessment     = "medium"
+	hintPlaceholderTargetResolutionDate = "YYYY-MM-DD"
+)
+
+func appendMissingFieldUpdate(
+	objData map[string]any,
+	targetID, fieldKey, placeholder string,
+	missing, commands *[]string,
+) {
+	if strings.TrimSpace(objects.GetString(objData, fieldKey)) != emptyValue {
+		return
+	}
+	*missing = append(*missing, fieldKey)
+	*commands = append(*commands, fmt.Sprintf(`%s %s --field %s=%q`, paths.CLIUsage("object", "update"), targetID, fieldKey, placeholder))
+}
+
+func firstPromotionMissingGuidance(kind, id string, objData map[string]any) (missing []string, commands []string) {
+	switch kind {
+	case objects.KindGoal, objects.KindRequirement, objects.KindBacklogItem,
+		objects.KindMilestone, objects.KindPriorityPlan, objects.KindCriteria,
+		objects.KindQuestion, objects.KindTechnicalDebt, objects.KindDecision,
+		objects.KindEpic, objects.KindRoadmap, objects.KindTestCase:
+	default:
+		return nil, nil
+	}
+	targetID := resolveHintTargetID(id, objData)
+	appendMissingFieldUpdate(objData, targetID, objects.FieldKeyDescription, hintPlaceholderDescription, &missing, &commands)
+	switch kind {
+	case objects.KindRequirement:
+		if !hasNonEmptyRefField(objData, objects.FieldKeyCriteriaRefs) {
+			missing = append(missing, objects.FieldKeyCriteriaRefs)
+			commands = append(commands, fmt.Sprintf("%s %s <CRIT-id> (or %s %s)",
+				paths.CLIUsage("object", "ref", "add"), targetID,
+				paths.CLIUsage("workflow", "gen-trace-pipeline"), targetID))
+		}
+	case objects.KindBacklogItem:
+		if !hasNonEmptyRefField(objData, "goal_ref", objects.FieldKeyGoalRefs, "requirement_ref", objects.FieldKeyRequirementRefs) {
+			missing = append(missing, "goal_ref or requirement_refs")
+			commands = append(commands, fmt.Sprintf("%s %s <GOAL-id-or-REQ-id>", paths.CLIUsage("object", "ref", "add"), targetID))
+		}
+	case objects.KindQuestion:
+		appendMissingFieldUpdate(objData, targetID, objects.FieldKeyQuestionText, hintPlaceholderQuestionText, &missing, &commands)
+	case objects.KindTechnicalDebt:
+		appendMissingFieldUpdate(objData, targetID, objects.FieldKeyDebtType, hintPlaceholderDebtType, &missing, &commands)
+		appendMissingFieldUpdate(objData, targetID, objects.FieldKeyImpactAssessment, hintPlaceholderImpactAssessment, &missing, &commands)
+		appendMissingFieldUpdate(objData, targetID, objects.FieldKeyTargetResolutionDate, hintPlaceholderTargetResolutionDate, &missing, &commands)
+	}
+	return missing, commands
+}
+
+func emitFirstPromotionReadinessHint(cmd *cobra.Command, kind, id string, objData map[string]any, wantCAS bool) {
+	if cmd == nil || wantCAS {
+		return
+	}
+	if cli.IsQuiet(cmd) || getBoolFlagSafe(cmd, cli.FlagQuiet) || isStructuredOutputFormat(cli.GetFormat(cmd)) {
+		return
+	}
+	missing, commands := firstPromotionMissingGuidance(kind, id, objData)
+	if len(missing) == 0 {
+		return
+	}
+	targetID := resolveHintTargetID(id, objData)
+	var sb strings.Builder
+	sb.WriteString("Next (" + kind + " " + targetID + " — missing for first promotion: " + strings.Join(missing, ", ") + "):\n")
+	for _, c := range commands {
+		sb.WriteString("  " + c + "\n")
+	}
+	sb.WriteString("  " + paths.CLIUsage("object", "promote") + " " + targetID + "\n")
+	if _, err := fmt.Fprint(cmd.ErrOrStderr(), sb.String()); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 func ensureRelationalFlags(cmd *cobra.Command) {
 	if cmd == nil || cmd.Flags() == nil {
 		return

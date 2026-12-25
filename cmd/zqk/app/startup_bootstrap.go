@@ -34,6 +34,7 @@ import (
 	_ "github.com/zqk-os/zqk/pkg/specbuilder/bldr_v2"
 	"github.com/zqk-os/zqk/pkg/specbuilder/builders"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -415,6 +416,9 @@ func handleCacheOperation(cacheCtx *pkgctx.CacheContext) error {
 
 func handleChangeNotification(ctx context.Context, operation, kind, id string, objectData map[string]any) error {
 	if operation != storage.OpCreate && operation != storage.OpUpdate && operation != storage.OpDelete {
+		return nil
+	}
+	if filecas.GetSkipIndexUpdateWait() {
 		return nil
 	}
 	projectRoot := cli.ResolveProjectRoot(".")

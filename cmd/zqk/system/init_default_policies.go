@@ -18,10 +18,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-const defaultPoliciesRelDir = "scripts/default_policies"
+const (
+	defaultPoliciesRelDir   = "scripts/default_policies"
+	seedPackIndexFlushLimit = 30 * time.Second
+)
 
 // SeedDefaultPolicyPack creates curated default policy objects after greenfield init
 // (core-backlog / core-backlog).
@@ -35,6 +39,28 @@ func SeedDefaultPolicyPack(projectRoot string, logger logging.Logger) (created i
 		return 0, err
 	}
 	defer func() { wave9ShutdownBestEffort(ctx, sp, logger, "seed_default_policy_pack") }()
+
+	releaseSkipWait := storage.AcquireSkipIndexUpdateWait()
+	defer releaseSkipWait()
+
+	created, err = seedDefaultPolicyPackWithStorage(ctx, projectRoot, sp, secCtx, logger)
+	if created > 0 {
+		if flushErr := caspkg.GetListingIndexWriteQueueForProjectRoot(projectRoot).FlushKindContext(ctx, objects.KindPolicy, seedPackIndexFlushLimit); flushErr != nil {
+			return created, errfmt.Newf("flush policy listing index after seeding default policy pack").Wrap(flushErr)
+		}
+		storage.FlushPendingAuditEvents(ctx, projectRoot, sp, secCtx)
+	}
+	return created, err
+}
+
+func seedDefaultPolicyPackWithStorage(
+	ctx context.Context,
+	projectRoot string,
+	sp storage.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	logger logging.Logger,
+) (created int, err error) {
+	bulkCtx := storage.WithDeferAuditEvents(storage.WithBulkCreateDeferFlushAll(ctx))
 
 	existingTitles, lerr := listExistingPolicyTitles(ctx, sp, secCtx)
 	if lerr != nil {
@@ -96,7 +122,7 @@ func SeedDefaultPolicyPack(projectRoot string, logger logging.Logger) (created i
 				continue
 			}
 		}
-		if cerr := sp.Create(ctx, secCtx, obj); cerr != nil {
+		if cerr := sp.Create(bulkCtx, secCtx, obj); cerr != nil {
 			errLower := strings.ToLower(cerr.Error())
 			if strings.Contains(errLower, "already exists") || strings.Contains(errLower, "duplicate") {
 				continue

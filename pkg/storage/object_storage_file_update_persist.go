@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage/crud"
 	"github.com/zqk-os/zqk/pkg/storage/locknames"
 	"github.com/zqk-os/zqk/pkg/when"
 	"github.com/zqk-os/zqk/pkg/zqktime"
@@ -144,7 +145,7 @@ func (f *FileObjectStorage) materializeDraftPlaneUpdateToCAS(ctx context.Context
 	if err := f.deleteObjectDraftPlane(p.kind, p.id); err != nil {
 		return errfmt.Newf("object draft plane: remove after CAS materialize").Wrap(err)
 	}
-	if f.projectRoot != emptyValue {
+	if f.projectRoot != emptyValue && !crud.DeferListingIndexFlushForBulkCreate(ctx, p.kind) {
 		if flushErr := caspkg.GetListingIndexWriteQueueForProjectRoot(f.projectRoot).FlushKindContext(ctx, p.kind, IndexFlushAfterCreateTimeout); flushErr != nil {
 			StorageLog(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
 				Warn(LogEventStorageObjectCreateListingIndexFlushFailed).

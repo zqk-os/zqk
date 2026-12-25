@@ -4,12 +4,12 @@
 package storage
 
 import (
-	"io"
 	"os/exec"
 	"path/filepath"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/projecttemp"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -24,41 +24,7 @@ func RunIsolatedCLICommand(binaryPath string, args []string, scenarioDir string)
 
 // copyScenarioTreeForTest copies a directory tree from src to dst (same behavior as pkg/testing.CopyDir).
 func copyScenarioTreeForTest(src, dst string) error {
-	return filepath.WalkDir(src, func(path string, d fileutil.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		relPath, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
-		}
-		targetPath := filepath.Join(dst, relPath)
-		if d.IsDir() {
-			return fileutil.EnsureDir(targetPath)
-		}
-		srcFile, err := fileutil.Open(path)
-		if err != nil {
-			return err
-		}
-		defer srcFile.Close()
-		if err := fileutil.EnsureDir(filepath.Dir(targetPath)); err != nil {
-			return err
-		}
-		dstFile, err := fileutil.Create(targetPath)
-		if err != nil {
-			return err
-		}
-		defer dstFile.Close()
-		if _, err := io.Copy(dstFile, srcFile); err != nil {
-			return err
-		}
-		if fi, statErr := fileutil.Stat(path); statErr == nil {
-			if chmodErr := fileutil.Chmod(targetPath, fi.Mode()); chmodErr != nil {
-				return chmodErr
-			}
-		}
-		return nil
-	})
+	return safepath.CopyDir(src, dst)
 }
 
 // scenarioTestEnv mirrors pkg/testing.ScenarioTestEnvironment for isolated test-scenarios copies.

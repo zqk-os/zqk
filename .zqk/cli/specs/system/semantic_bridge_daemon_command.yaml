@@ -1,4 +1,6 @@
 $schema: ../_schemas/command_spec.schema.json
 name: semantic-bridge-daemon
-short: Generated spec for semantic-bridge-daemon
-description: Generated spec for semantic-bridge-daemon
+short: Run the Semantic Bridge Daemon to index kernel objects into MemGraph
+description: |-
+    Runs a foreground daemon that listens to the lifecycle WAL and indexes
+    kernel objects into MemGraph with LLM embeddings under .zqk/semantic_index.

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/zqk-os/zqk/packs/decision/bldr_lifecycle_v1"
+	releasebldr "github.com/zqk-os/zqk/packs/release/bldr_lifecycle_v1"
 	workbldr "github.com/zqk-os/zqk/packs/work/bldr_lifecycle_v1"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
@@ -181,5 +182,82 @@ func TestQuestionAndDecisionPromoteProgression_GH2705(t *testing.T) {
 	// Non-terminal approved (e.g. persona/agent_task shovel_ready) must NOT allow archive hop.
 	if promoteAllowsArchiveHopForStatus(objects.ObjectStatusApproved, objects.Status{Value: objects.ObjectStatusApproved, Terminal: false}, objects.ObjectStatusArchived) {
 		t.Fatal("non-terminal approved must not allow promote --to archived")
+	}
+}
+
+func TestReleasePromoteProgression_WorkDoneTerminal(t *testing.T) {
+	t.Parallel()
+
+	rLC := releasebldr.NewReleaseLifecycleBuilder().Build()
+	if rLC == nil {
+		t.Fatal("build release lifecycle: nil")
+	}
+	releasedMeta := lifecycleStatusByValue(rLC, "released")
+	if !releasedMeta.Terminal || !releasedMeta.WorkDone {
+		t.Fatalf("expected release/released to have Terminal=true and WorkDone=true, got %+v", releasedMeta)
+	}
+	if isNonProgressLifecycleProbeCandidate("released", releasedMeta) {
+		t.Fatal("expected release/released to remain probeable for promote")
+	}
+	if !promoteAllowsArchiveHopForStatus("released", releasedMeta, objects.ObjectStatusArchived) {
+		t.Fatal("expected release/released to allow explicit --to archived")
+	}
+
+	sorted := []statusWithPercent{
+		{value: objects.ObjectStatusConceptual, percent: 0},
+		{value: objects.ObjectStatusError, percent: 0},
+		{value: objects.ObjectStatusOriginated, percent: 5},
+		{value: objects.ObjectStatusPlanned, percent: 10},
+		{value: objects.ObjectStatusInProgress, percent: 50},
+		{value: "released", percent: 100},
+		{value: objects.ObjectStatusCancelled, percent: 100},
+		{value: objects.ObjectStatusArchived, percent: 100},
+	}
+	target := &loadedLifecycleTarget{
+		id:             "REL-test",
+		kind:           objects.KindRelease,
+		currentStatus:  objects.ObjectStatusInProgress,
+		lifecycle:      rLC,
+		sortedStatuses: sorted,
+		statuses:       []string{objects.ObjectStatusConceptual, objects.ObjectStatusError, objects.ObjectStatusOriginated, objects.ObjectStatusPlanned, objects.ObjectStatusInProgress, "released", objects.ObjectStatusCancelled, objects.ObjectStatusArchived},
+		currentIdx:     4,
+	}
+
+	probeOrder, diag, err := buildPromoteProbeOrder(target, "released", false)
+	if err != nil {
+		t.Fatalf("buildPromoteProbeOrder(in_progress -> released): %v", err)
+	}
+	if len(probeOrder) != 1 || probeOrder[0] != "released" {
+		t.Fatalf("probeOrder = %v, want [released] (skipped=%v)", probeOrder, diag.SkippedNonProgress)
+	}
+	for _, skipped := range diag.SkippedNonProgress {
+		if skipped == "released" {
+			t.Fatalf("released must not be reported in SkippedNonProgress: %v", diag.SkippedNonProgress)
+		}
+	}
+
+	// From terminal released: explicit --to archived is allowed; bare promote yields archive hint.
+	releasedTarget := &loadedLifecycleTarget{
+		id:             "REL-test",
+		kind:           objects.KindRelease,
+		currentStatus:  "released",
+		lifecycle:      rLC,
+		sortedStatuses: sorted,
+		statuses:       target.statuses,
+		currentIdx:     5,
+	}
+	archiveOrder, _, err := buildPromoteProbeOrder(releasedTarget, objects.ObjectStatusArchived, true)
+	if err != nil {
+		t.Fatalf("buildPromoteProbeOrder(released -> archived): %v", err)
+	}
+	if len(archiveOrder) != 1 || archiveOrder[0] != objects.ObjectStatusArchived {
+		t.Fatalf("archiveOrder = %v, want [archived]", archiveOrder)
+	}
+	hints := buildNoTransitionFixHints(releasedTarget, "released")
+	if len(hints) == 0 || hints[0] == "" {
+		t.Fatalf("expected non-empty fix hints from terminal released, got %v", hints)
+	}
+	if got := hints[0]; got != "to archive explicitly, run: zqk object promote REL-test --to archived" {
+		t.Fatalf("expected archive fix hint from released, got %q", got)
 	}
 }

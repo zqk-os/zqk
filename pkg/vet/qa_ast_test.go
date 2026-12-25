@@ -177,6 +177,31 @@ func TestQAAST_OperationalDynamicProof(t *testing.T) {
 		assertQAASTPasses(t, root, []string{"pkg/clean/clean.go"})
 	})
 
+	t.Run("directory_and_recursive_targets_audit_nested_and_skip_ignored_dirs", func(t *testing.T) {
+		root := t.TempDir()
+		cleanSrc := "package clean\n\nfunc ok() int {\n\treturn 1\n}\n"
+		badSrc := "package bad\n\nfunc spawn() {\n\tgo " + "func() {}()\n}\n"
+
+		writeTempGoFile(t, root, "subpkg/clean.go", cleanSrc)
+		writeTempGoFile(t, root, "subpkg/vendor/ignored.go", badSrc)
+		writeTempGoFile(t, root, "subpkg/testdata/ignored.go", badSrc)
+		writeTempGoFile(t, root, "subpkg/.zqk/ignored.go", badSrc)
+		writeTempGoFile(t, root, "subpkg/.git/ignored.go", badSrc)
+
+		assertQAASTPasses(t, root, []string{"subpkg"})
+		assertQAASTPasses(t, root, []string{"./subpkg/..."})
+
+		writeTempGoFile(t, root, "subpkg/nested/bad.go", badSrc)
+		for _, target := range []string{"subpkg", "./subpkg/...", "..."} {
+			findings, err := CheckQAAST(root, []string{target, "subpkg/nested/bad.go"})
+			require.NoError(t, err, "target=%s", target)
+			require.Len(t, findings, 1, "target=%s should catch exactly one nested violation", target)
+			assert.Equal(t, "subpkg/nested/bad.go", findings[0].File)
+			assert.Equal(t, 4, findings[0].Line)
+			assert.Equal(t, "qa_ast/concurrency_violation", findings[0].CheckID)
+		}
+	})
+
 	for _, tc := range qaASTViolationCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -247,10 +272,19 @@ func TestQAAST_NegativeAdversarialBoundaries(t *testing.T) {
 		assertQAASTError(t, NewRunner(root, nil), []string{"does_not_exist.go"}, "qa_ast audit does_not_exist.go")
 	})
 
+	t.Run("missing_or_file_recursive_target_fails_closed", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, fileutil.WriteFile(filepath.Join(root, "README.md"), []byte("# doc\n"), fileutil.StandardFilePerm))
+		runner := NewRunner(root, nil)
+		assertQAASTError(t, runner, []string{"missing_dir/..."}, "qa_ast target missing_dir/...")
+		assertQAASTError(t, runner, []string{"README.md/..."}, "is not a directory")
+	})
+
 	t.Run("empty_and_non_go_files_ignored", func(t *testing.T) {
 		root := t.TempDir()
 		require.NoError(t, fileutil.WriteFile(filepath.Join(root, "README.md"), []byte("# doc\n"), fileutil.StandardFilePerm))
+		require.NoError(t, fileutil.WriteFile(filepath.Join(root, "config.yaml"), []byte("k: v\n"), fileutil.StandardFilePerm))
 		assertQAASTPasses(t, root, nil)
-		assertQAASTPasses(t, root, []string{"", "   ", "README.md", "missing.yaml"})
+		assertQAASTPasses(t, root, []string{"", "   ", "README.md", "config.yaml", "missing.yaml"})
 	})
 }

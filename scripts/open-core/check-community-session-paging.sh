@@ -15,13 +15,23 @@ fail() { say "FAIL: $*"; FAIL=1; }
 say "# community session paging (v0.1 kernel-as-SSOT + local hot pages)"
 say "root=$ROOT"
 
+resolve_bin() {
+  [ -n "${1:-}" ] || return 1
+  [ -x "$1" ] || return 1
+  # Absolute path so chdir into the stranger cell cannot break relative ZQK_BIN.
+  (CDPATH= cd -- "$(dirname -- "$1")" && printf '%s/%s\n' "$(pwd)" "$(basename -- "$1")")
+}
+
 ZQK=""
-if [ -n "${ZQK_BIN:-}" ] && [ -x "${ZQK_BIN}" ]; then
-  ZQK="${ZQK_BIN}"
+if [ -n "${ZQK_BIN:-}" ]; then
+  ZQK=$(resolve_bin "$ZQK_BIN" || true)
 fi
 if [ -z "$ZQK" ]; then
   for cand in "$ROOT/bin/zqk-community" "$ROOT/bin/zqk"; do
-    [ -x "$cand" ] && ZQK=$cand && break
+    if ZQK=$(resolve_bin "$cand" 2>/dev/null); then
+      break
+    fi
+    ZQK=""
   done
 fi
 [ -n "$ZQK" ] || { fail "missing bin/zqk under $ROOT"; exit 1; }

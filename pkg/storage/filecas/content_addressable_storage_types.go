@@ -107,6 +107,9 @@ func (cas *ContentAddressableStorage) GetIndex() *IDIndex {
 }
 
 func (cas *ContentAddressableStorage) SetIndexMappingInMemory(objectID, hash string, bucketKey ...string) {
+	if cas == nil || cas.index == nil {
+		return
+	}
 	cas.clearNegativeMiss(objectID)
 	logging.LogSwallowedError(concurrency.RunInLockOrLog(&cas.index.Mu, locknames.LockNameCasSetIndexMappingMemory, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		if cas.index.Mappings == nil {
@@ -151,6 +154,9 @@ func (cas *ContentAddressableStorage) HealIndexMappingAsync(objectID, hash strin
 // Same-process reads (e.g. GetHashForID, Read) then see the removal before the write-queue
 // worker persists it. Persistence is still done by the queue so disk stays consistent.
 func (cas *ContentAddressableStorage) removeIndexMappingInMemory(objectID string) {
+	if cas == nil || cas.index == nil {
+		return
+	}
 	cas.clearNegativeMiss(objectID)
 	logging.LogSwallowedError(concurrency.RunInLockOrLog(&cas.index.Mu, locknames.LockNameCasRemoveIndexMappingMemory, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		delete(cas.index.Mappings, objectID)
@@ -515,6 +521,20 @@ func casIndexFileInfoMatches(a, b fileutil.FileInfo) bool {
 func (idx *IDIndex) RefreshIfChanged() bool {
 	if idx == nil || idx.FilePath == emptyValue {
 		return false
+	}
+	// While a ref-counted bulk seeding/restore guard is active, this process is
+	// actively populating idx.Mappings in memory ahead of asynchronous queue flushes.
+	// Reloading an older disk snapshot mid-batch would discard unflushed in-memory
+	// mappings and trigger unnecessary directory scans.
+	if GetSkipIndexUpdateWait() {
+		var alreadyLoaded bool
+		logging.LogSwallowedError(concurrency.RunInRLockWithLogger(&idx.Mu, locknames.LockNameListingIndexListIds, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+			alreadyLoaded = idx.hasLoadedDisk || len(idx.Mappings) > 0
+			return nil
+		}))
+		if alreadyLoaded {
+			return false
+		}
 	}
 	info, statErr := fileutil.Stat(idx.FilePath)
 	if fileutil.IsNotExist(statErr) {

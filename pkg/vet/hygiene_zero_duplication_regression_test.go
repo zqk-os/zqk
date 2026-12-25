@@ -125,6 +125,15 @@ func loadRepoHygieneConfig(t *testing.T) (string, *GatesConfig) {
 func TestRepoHygieneZeroDuplication_StaticFloorInvariant(t *testing.T) {
 	repoRoot, cfg := loadRepoHygieneConfig(t)
 
+	retiredExemptions := []string{
+		"cmd/zqk/validate/*",
+		"cmd/zqk/system/verify_completion.go",
+		"pkg/testing/*",
+	}
+	for _, retired := range retiredExemptions {
+		assert.NotContains(t, cfg.Hygiene.DupExemptions, retired, "legacy dup_exemption %q must remain retired from config/gates.yaml", retired)
+	}
+
 	findings, err := CheckDuplication(repoRoot, nil, cfg)
 	require.NoError(t, err)
 	assert.Empty(t, findings, "expected zero repo-wide hygiene/duplication warnings")
@@ -185,4 +194,47 @@ func TestRepoHygieneZeroDuplication_NegativeAdversarialBoundary(t *testing.T) {
 			assert.Contains(t, findings[0].Message, tc.wantSubstring)
 		})
 	}
+
+	t.Run("retired_exemptions_detected_by_repo_config", func(t *testing.T) {
+		_, repoCfg := loadRepoHygieneConfig(t)
+		dupBody := `
+func dupCheck(flag bool, items []string) []string {
+	out := make([]string, 0, len(items))
+	count := 0
+	for _, item := range items {
+		if item != "" {
+			out = append(out, item)
+			count++
+		}
+	}
+	if flag && count > 0 {
+		out = append(out, "extra")
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+`
+		fixtureFiles := map[string]string{
+			"cmd/zqk/validate/dup_a.go":           "package validate\n" + dupBody,
+			"cmd/zqk/system/verify_completion.go": "package system\n" + dupBody,
+			"pkg/testing/dup_a.go":                "package testing\n" + dupBody,
+			"pkg/testing/dup_b.go":                "package testing\n" + dupBody,
+		}
+		root := t.TempDir()
+		relPaths := make([]string, 0, len(fixtureFiles))
+		for relPath, src := range fixtureFiles {
+			writeTempGoFile(t, root, relPath, src)
+			relPaths = append(relPaths, relPath)
+		}
+
+		findings, err := CheckDuplication(root, relPaths, repoCfg)
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, len(findings), 2, "expected repo config to detect duplication across retired exemption paths")
+		for _, f := range findings {
+			assert.Equal(t, "hygiene/duplication", f.CheckID)
+			assert.Equal(t, SeverityWarn, f.Severity)
+		}
+	})
 }

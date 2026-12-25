@@ -171,6 +171,7 @@ var IsExpectedMissingErr = crud.IsExpectedMissingErr
 var ErrObjectNotFound = crud.ErrObjectNotFound
 
 var WithBulkCreateDeferFlush = crud.WithBulkCreateDeferFlush
+var WithBulkCreateDeferFlushAll = crud.WithBulkCreateDeferFlushAll
 var DeferListingIndexFlushForBulkCreate = crud.DeferListingIndexFlushForBulkCreate
 var WithSyncCreateForSchedulerJob = crud.WithSyncCreateForSchedulerJob
 var WithSyncCreateForKind = crud.WithSyncCreateForKind
@@ -227,6 +228,7 @@ var NewContentAddressableStorage = crud.NewContentAddressableStorage
 var OpenContentAddressableStorage = crud.NewContentAddressableStorage
 var NewContentAddressableStorageWithIndex = crud.NewContentAddressableStorageWithIndex
 var SetSkipIndexUpdateWait = crud.SetSkipIndexUpdateWait
+var AcquireSkipIndexUpdateWait = crud.AcquireSkipIndexUpdateWait
 var removeOrphanCASFilesForObjectID = crud.RemoveOrphanCASFilesForObjectID
 var removeOrphanCASFilesForObjectIDs = crud.RemoveOrphanCASFilesForObjectIDs
 var ComputeUpdatesMap = crud.ComputeUpdatesMap

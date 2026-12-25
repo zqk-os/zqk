@@ -112,7 +112,8 @@ find "$STAGING" \( \
 	\) -type f -delete 2>/dev/null || true
 
 # Seed impermeability scrub (community archive): drop CAP/MMORCH/orchestrate/TPM
-# operator ontology before embed. Fragments align with pkg/bootstrap/community_denylist.go.
+# operator ontology and ghost/admin-only CLI specs before embed.
+# Fragments align with pkg/bootstrap/community_denylist.go.
 SEED_DENY_FRAGMENTS='
 print_cursor_paste_applescript
 print_ide_paste_applescript
@@ -126,12 +127,27 @@ mmorch
 orchestrate_command
 orchestrate_batch
 tpm_orchestration
+/agent/orchestrate
+cli_specs/healthchk
+cli_specs/utility
+cli_specs/system/validate/
+cli_specs/mcp/svc/
+cli_specs/daemon/service_cleanup_legacy
+cli_specs/daemon/service_install
+cli_specs/daemon/service_status
+cli_specs/daemon/service_uninstall
+cli_specs/graph/join_command
+cli_specs/new/object_spec_kind
+cli_specs/new/root_command
+cli_specs/root/version_command
+cli_specs/vendor/cursor/cursor_command
+cli_specs/vendor/vendor_command
 '
 for frag in $SEED_DENY_FRAGMENTS; do
-	find "$STAGING" -type f -iname "*${frag}*" -print -delete 2>/dev/null || true
+	find "$STAGING" -type f -ipath "*${frag}*" -print -delete 2>/dev/null || true
 done
-# Path-shaped orchestrate under agent/ (basename may not include a denylist fragment).
-rm -f "$STAGING/cli_specs/agent/orchestrate_command.yaml" 2>/dev/null || true
+# Remove directories emptied by denylist scrubbing (e.g. cli_specs/healthchk, cli_specs/system/validate).
+find "$STAGING" -depth -type d -empty -delete 2>/dev/null || true
 
 # A commit-derived default makes committing the archive invalidate it immediately
 # when HEAD advances. Release builders may override this standard fixed epoch.

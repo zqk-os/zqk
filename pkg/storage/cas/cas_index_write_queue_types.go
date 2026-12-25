@@ -188,6 +188,7 @@ type indexQueue struct {
 	parentQueue      *ListingIndexWriteQueue
 	kind             string
 	queue            chan *indexUpdateRequest
+	flushReqCh       chan struct{}
 	cas              CASIndexTarget
 	batchSize        int
 	timeout          time.Duration
@@ -227,6 +228,16 @@ func (iq *indexQueue) beginClosing() {
 	iq.closingOnce.Do(func() {
 		close(ch)
 	})
+}
+
+func (iq *indexQueue) requestFlush() {
+	if iq == nil || iq.flushReqCh == nil {
+		return
+	}
+	select {
+	case iq.flushReqCh <- struct{}{}:
+	default:
+	}
 }
 
 // isClosedOrClosing reports whether Shutdown has begun or finished closing the

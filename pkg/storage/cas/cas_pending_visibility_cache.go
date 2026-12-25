@@ -237,6 +237,76 @@ func (c *CASPendingVisibilityCache) EvictPending(objectID string) error {
 	})
 }
 
+// hasNoPendingWorkFast reports whether pending visibility eviction can be skipped cleanly
+// during ref-counted bulk seeding/restore when no in-memory entries exist and no pending file
+// has been created on disk.
+func (c *CASPendingVisibilityCache) hasNoPendingWorkFast() bool {
+	if c == nil || !filecas.IsBulkSeedingSkipWaitActive() {
+		return false
+	}
+	c.mu.RLock()
+	empty := len(c.inMemory) == 0
+	c.mu.RUnlock()
+	if !empty {
+		return false
+	}
+	_, err := fileutil.Stat(c.filePath)
+	return fileutil.IsNotExist(err)
+}
+
+// EvictPendingBatch removes multiple IDs from the pending visibility layer in one lock/write cycle.
+func (c *CASPendingVisibilityCache) EvictPendingBatch(objectIDs []string) error {
+	if c == nil || len(objectIDs) == 0 || c.hasNoPendingWorkFast() {
+		return nil
+	}
+	return c.withPendingFileLock(func() error {
+		return concurrency.RunInLockWithLogger(&c.mu, locknames.LockNameListingIndexSave, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+			c.loadFromDiskLocked()
+			changed := false
+			for _, id := range objectIDs {
+				if id == "" {
+					continue
+				}
+				if _, exists := c.inMemory[id]; exists {
+					delete(c.inMemory, id)
+					changed = true
+				}
+			}
+			if !changed {
+				return nil
+			}
+			return c.saveToDiskLocked()
+		})
+	})
+}
+
+// EvictPendingBatchIfHash removes pending entries whose advertised hash still matches confirmed
+// in a single lock/write cycle instead of one file lock + rename per object.
+func (c *CASPendingVisibilityCache) EvictPendingBatchIfHash(confirmed map[string]string) error {
+	if c == nil || len(confirmed) == 0 || c.hasNoPendingWorkFast() {
+		return nil
+	}
+	return c.withPendingFileLock(func() error {
+		return concurrency.RunInLockWithLogger(&c.mu, locknames.LockNameListingIndexSave, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+			c.loadFromDiskLocked()
+			changed := false
+			for id, hash := range confirmed {
+				if id == "" || hash == "" {
+					continue
+				}
+				if entry, exists := c.inMemory[id]; exists && entry.Hash == hash {
+					delete(c.inMemory, id)
+					changed = true
+				}
+			}
+			if !changed {
+				return nil
+			}
+			return c.saveToDiskLocked()
+		})
+	})
+}
+
 // EvictPendingIfHash removes a pending entry only when it still advertises hash.
 // Used after durable SetMapping confirms id→hash so a newer in-flight PublishPending
 // (concurrent update) is not clobbered.
@@ -288,6 +358,19 @@ func ConfirmPendingAfterDurableMapping(indexPath, objectID, hash string) {
 	if objectID == "" || hash == "" || indexPath == "" {
 		return
 	}
+	ConfirmPendingBatchAfterDurableMapping(indexPath, map[string]string{objectID: hash})
+}
+
+// ConfirmPendingBatchAfterDurableMapping verifies on-disk index mappings once for an entire
+// batch and evicts all confirmed pending entries in a single lock/write cycle.
+func ConfirmPendingBatchAfterDurableMapping(indexPath string, want map[string]string) {
+	if indexPath == "" || len(want) == 0 {
+		return
+	}
+	pendingCache := GetCASPendingVisibilityCache(ProjectRootFromCASIndexPath(indexPath))
+	if pendingCache == nil || pendingCache.hasNoPendingWorkFast() {
+		return
+	}
 	data, err := fileutil.ReadFile(indexPath)
 	if err != nil {
 		return
@@ -298,14 +381,19 @@ func ConfirmPendingAfterDurableMapping(indexPath, objectID, hash string) {
 	if err := json.Unmarshal(data, &idx); err != nil || idx.Mappings == nil {
 		return
 	}
-	if got, ok := idx.Mappings[objectID]; !ok || got != hash {
+	confirmed := make(map[string]string, len(want))
+	for objectID, hash := range want {
+		if objectID == "" || hash == "" {
+			continue
+		}
+		if got, ok := idx.Mappings[objectID]; ok && got == hash {
+			confirmed[objectID] = hash
+		}
+	}
+	if len(confirmed) == 0 {
 		return
 	}
-	pendingCache := GetCASPendingVisibilityCache(ProjectRootFromCASIndexPath(indexPath))
-	if pendingCache == nil {
-		return
-	}
-	if evictErr := pendingCache.EvictPendingIfHash(objectID, hash); evictErr != nil {
+	if evictErr := pendingCache.EvictPendingBatchIfHash(confirmed); evictErr != nil {
 		logging.LogSwallowedError(evictErr)
 	}
 }

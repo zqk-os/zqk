@@ -549,14 +549,18 @@ type releaseWorkflowTriggerDoc struct {
 	} `yaml:"on"`
 }
 
-func verifyReleaseWorkflowInstallerIdentityAlignment(t *testing.T, root string) {
+func loadReleaseWorkflowYAML(t *testing.T, root string, out any) string {
 	t.Helper()
 	wfBytes, err := fileutil.ReadFile(filepath.Join(root, ".github", "workflows", "release.yml"))
 	require.NoError(t, err)
-	wfContent := string(wfBytes)
+	require.NoError(t, yaml.Unmarshal(wfBytes, out), "release.yml must parse as valid YAML")
+	return string(wfBytes)
+}
 
+func verifyReleaseWorkflowInstallerIdentityAlignment(t *testing.T, root string) {
+	t.Helper()
 	var wf releaseWorkflowTriggerDoc
-	require.NoError(t, yaml.Unmarshal(wfBytes, &wf), "release.yml must parse as valid YAML")
+	wfContent := loadReleaseWorkflowYAML(t, root, &wf)
 	assert.Contains(t, wf.On.Push.Tags, "v*", "release.yml push trigger must match v* tags")
 	assert.NotNil(t, wf.On.WorkflowDispatch, "release.yml must declare workflow_dispatch trigger")
 	assert.Contains(t, wfContent, `if [ "${REF}" != "refs/heads/main" ]; then`, "release.yml must restrict workflow_dispatch to refs/heads/main")
@@ -719,4 +723,135 @@ func TestActionsLockAndWorkflowSHAPinning(t *testing.T) {
 	assert.Contains(t, verifyContent, "actions.lock")
 	assert.Contains(t, verifyContent, `sha(?:1-[0-9a-f]{40}|256-[0-9a-f]{64})`)
 	assert.Contains(t, verifyContent, `".github/workflows/**"`)
+}
+
+type releaseWorkflowStepDoc struct {
+	Name            string            `yaml:"name"`
+	Env             map[string]string `yaml:"env"`
+	Run             string            `yaml:"run"`
+	ContinueOnError bool              `yaml:"continue-on-error"`
+}
+
+type releaseWorkflowJobsDoc struct {
+	Jobs map[string]struct {
+		Steps []releaseWorkflowStepDoc `yaml:"steps"`
+	} `yaml:"jobs"`
+}
+
+func loadDocsPortalDeployStep(t *testing.T, root string) releaseWorkflowStepDoc {
+	t.Helper()
+	var wf releaseWorkflowJobsDoc
+	_ = loadReleaseWorkflowYAML(t, root, &wf)
+
+	job, ok := wf.Jobs["docs-portal"]
+	require.True(t, ok, "release.yml must declare docs-portal job")
+
+	for _, step := range job.Steps {
+		if step.Name == "Deploy Canonical Documentation Portal to docs.zqk.dev" {
+			return step
+		}
+	}
+	t.Fatal("release.yml docs-portal job missing 'Deploy Canonical Documentation Portal to docs.zqk.dev' step")
+	return releaseWorkflowStepDoc{}
+}
+
+func setupDocsDeployStepFixture(t *testing.T, scriptBody string) (string, string) {
+	t.Helper()
+	workDir := t.TempDir()
+	scriptDir := filepath.Join(workDir, "scripts", "open-core", "docs-portal")
+	require.NoError(t, fileutil.EnsureDir(scriptDir))
+	markerPath := filepath.Join(workDir, "deploy-invoked.marker")
+	scriptPath := filepath.Join(scriptDir, "deploy-docs-portal.sh")
+	require.NoError(t, fileutil.WriteDurableExecutableFile(scriptPath, []byte(scriptBody)))
+	return workDir, markerPath
+}
+
+func runDocsDeployStepScript(t *testing.T, workDir, runScript string, envOverrides []string) ([]byte, error) {
+	t.Helper()
+	cmd := testkit.ManagedCommand(t, context.Background(), "bash", "-c", runScript)
+	cmd.Dir = workDir
+	baseEnv := make([]string, 0, len(os.Environ())+len(envOverrides))
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "DOCS_PAT=") {
+			continue
+		}
+		baseEnv = append(baseEnv, kv)
+	}
+	cmd.Env = append(baseEnv, envOverrides...)
+	return cmd.CombinedOutput()
+}
+
+func TestReleaseWorkflow_DocsPortalDeployTokenFailClosedContract(t *testing.T) {
+	t.Parallel()
+	root := findModuleRoot(t)
+	step := loadDocsPortalDeployStep(t, root)
+
+	t.Run("static_floor_env_and_runbook_alignment", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, step.ContinueOnError, "docs-portal deploy step must never set continue-on-error (F-SUP-005)")
+		assert.Equal(t, "${{ secrets.RELEASE_PUBLISH_TOKEN || secrets.DOCS_DEPLOY_TOKEN }}", strings.TrimSpace(step.Env["DOCS_PAT"]),
+			"DOCS_PAT must resolve cross-repo secrets directly without GITHUB_TOKEN fallback")
+		assert.NotContains(t, step.Env["DOCS_PAT"], "GITHUB_TOKEN",
+			"DOCS_PAT must not fall back to GITHUB_TOKEN for cross-repo zqk-docs push")
+		assert.Contains(t, step.Run, "./scripts/open-core/docs-portal/deploy-docs-portal.sh")
+
+		runbookBytes, err := fileutil.ReadFile(filepath.Join(root, "docs", "guides", "RELEASE_OPERATIONS.md"))
+		require.NoError(t, err, "docs/guides/RELEASE_OPERATIONS.md must exist")
+		runbook := string(runbookBytes)
+		assert.Contains(t, runbook, "RELEASE_PUBLISH_TOKEN")
+		assert.Contains(t, runbook, "zqk-os/zqk-docs")
+		assert.Contains(t, runbook, "zqk-os/homebrew-tap")
+	})
+
+	t.Run("operational_proof_missing_token_fails_closed_with_actionable_diagnostic", func(t *testing.T) {
+		t.Parallel()
+		workDir, markerPath := setupDocsDeployStepFixture(t, "#!/usr/bin/env bash\nset -euo pipefail\ntouch \""+filepath.Join(".", "deploy-invoked.marker")+"\"\n")
+
+		out, err := runDocsDeployStepScript(t, workDir, step.Run, []string{"DOCS_PAT="})
+		require.Error(t, err, "missing DOCS_PAT must fail closed (exit 1)")
+		var exitErr *exec.ExitError
+		require.True(t, errors.As(err, &exitErr), "expected exec.ExitError, got %T: %v", err, err)
+		assert.Equal(t, 1, exitErr.ExitCode(), "missing DOCS_PAT must exit 1")
+
+		output := string(out)
+		for _, want := range []string{
+			"::error::",
+			"RELEASE_PUBLISH_TOKEN",
+			"DOCS_DEPLOY_TOKEN",
+			"contents: write",
+			"zqk-os/zqk-docs",
+			"zqk-os/homebrew-tap",
+			"docs/guides/RELEASE_OPERATIONS.md",
+		} {
+			assert.Contains(t, output, want)
+		}
+		_, statErr := fileutil.Stat(markerPath)
+		assert.ErrorIs(t, statErr, os.ErrNotExist, "deploy script must not run when DOCS_PAT is unset")
+	})
+
+	t.Run("operational_proof_valid_token_invokes_deploy_without_secret_leak", func(t *testing.T) {
+		t.Parallel()
+		const sentinelSecret = "plan230-sentinel-token-do-not-leak-987654321"
+		workDir, markerPath := setupDocsDeployStepFixture(t, "#!/usr/bin/env bash\nset -euo pipefail\nif [ -z \"${DOCS_PAT:-}\" ]; then exit 2; fi\necho \"deploy-ok\" > deploy-invoked.marker\n")
+
+		out, err := runDocsDeployStepScript(t, workDir, step.Run, []string{"DOCS_PAT=" + sentinelSecret})
+		require.NoError(t, err, "valid DOCS_PAT must invoke deploy script cleanly; output: %s", string(out))
+		assert.NotContains(t, string(out), sentinelSecret, "deploy step must never print raw secret values")
+		_, statErr := fileutil.Stat(markerPath)
+		assert.NoError(t, statErr, "deploy script must execute when DOCS_PAT is set")
+	})
+
+	t.Run("negative_adversarial_boundary_never_swallows_error_or_leaks_secret", func(t *testing.T) {
+		t.Parallel()
+		for _, forbidden := range []string{"exit 0", "|| true", "|| echo", "echo \"${DOCS_PAT}", "echo \"$DOCS_PAT", "printf '%s' \"${DOCS_PAT}"} {
+			assert.NotContains(t, step.Run, forbidden, "release.yml docs deploy step must not contain %q (F-SUP-005 / secret hygiene)", forbidden)
+		}
+
+		const sentinelSecret = "plan230-negative-sentinel-token-123456789"
+		workDir, _ := setupDocsDeployStepFixture(t, "#!/usr/bin/env bash\nset -euo pipefail\necho \"simulated remote push failure\" >&2\nexit 1\n")
+
+		out, err := runDocsDeployStepScript(t, workDir, step.Run, []string{"DOCS_PAT=" + sentinelSecret})
+		require.Error(t, err, "deploy script failure must propagate fail-closed (F-SUP-005)")
+		assert.NotContains(t, string(out), sentinelSecret, "failed deploy step must never leak raw secret values")
+	})
 }

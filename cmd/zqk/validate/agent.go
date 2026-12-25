@@ -196,13 +196,7 @@ func queueBackgroundTestDiscover(cmd *cobra.Command, projectRoot string) {
 
 func gitDiffNameOnly(projectRoot string, extraArgs ...string) (string, error) {
 	args := append([]string{"diff", "--name-only"}, extraArgs...)
-	cmd := execwrap.Command("git", args...)
-	cmd.Dir = projectRoot
-	out, err := cmd.Output()
-	if err != nil {
-		return "", err
-	}
-	return string(out), nil
+	return execwrap.OutputInDir(projectRoot, "git", args...)
 }
 
 func appendUniqueGoFiles(projectRoot string, lines []string, seen map[string]bool, changed []string) []string {

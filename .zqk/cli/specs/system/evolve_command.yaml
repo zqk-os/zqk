@@ -4,3 +4,32 @@ short: Run autonomous schema, ontology, and codebase evolution cycles
 description: |-
     Executes automated schema updates, dialect migrations, and architectural
     ontology evolution cycles.
+flags:
+  - name: max-complexity
+    type: int
+    default: 15
+    description: Cyclomatic complexity threshold for AST candidates
+  - name: limit
+    type: int
+    default: 3
+    description: Maximum number of evolution candidates to process
+  - name: dry-run
+    type: bool
+    default: false
+    description: Preview evolution candidates without dispatching agents
+  - name: systems-only
+    type: bool
+    default: false
+    description: Scan only system and ontology drift candidates
+  - name: brand-only
+    type: bool
+    default: false
+    description: Scan only legacy branding drift candidates
+  - name: autonomous
+    type: bool
+    default: false
+    description: Trigger autonomous skill recombination after healing cycle
+  - name: output-path
+    type: string
+    default: ""
+    description: Custom directory for evolution handoff prompts

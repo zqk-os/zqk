@@ -214,7 +214,7 @@ func buildForwardProbeOrder(target *loadedLifecycleTarget) []string {
 			if isNonProgressLifecycleProbeCandidate(swp.value, lifecycleStatusByValue(target.lifecycle, swp.value)) {
 				continue
 			}
-			if swp.percent <= currentPercent && !isSuccessLifecycleTerminal(swp.value) {
+			if swp.percent <= currentPercent && !isSuccessLifecycleTerminalStatus(swp.value, lifecycleStatusByValue(target.lifecycle, swp.value)) {
 				continue
 			}
 			probeOrder = append(probeOrder, swp.value)

@@ -69,8 +69,24 @@ func TestBundledObjectSpecMigration_DuplicateStemAndUpdateBoundaries(t *testing.
 	stats, err := EnsureBundledObjectSpecsMigrated(ctx, env.root, logger)
 	require.NoError(t, err)
 	assert.Equal(t, 0, stats.Errors)
-	assert.GreaterOrEqual(t, stats.Created, 1)
-	assert.GreaterOrEqual(t, stats.Updated, 1)
+	assert.Equal(t, 1, stats.Created)
+	assert.Equal(t, 0, stats.Updated)
+
+	// Re-running with both duplicate files present must be strictly idempotent (zero update churn).
+	statsIdem, err := EnsureBundledObjectSpecsMigrated(ctx, env.root, logger)
+	require.NoError(t, err)
+	assert.Equal(t, 0, statsIdem.Errors)
+	assert.Equal(t, 0, statsIdem.Created)
+	assert.Equal(t, 0, statsIdem.Updated)
+	assert.Equal(t, 1, statsIdem.Skipped)
+
+	// Modifying the winning lexical spec file must update cleanly without unknown-field or status self-transition errors.
+	updatedNestedYAML := "ontology: dup_kind\ndescription: Nested bundled specification entry revised.\nschema_version: \"" + objects.DefaultSchemaVersion + "\"\nvisibility: internal\n"
+	require.NoError(t, fileutil.WriteFile(filepath.Join(nestedDir, "dup_kind.yaml"), []byte(updatedNestedYAML), paths.FilePerm644))
+	statsUpd, err := EnsureBundledObjectSpecsMigrated(ctx, env.root, logger)
+	require.NoError(t, err)
+	assert.Equal(t, 0, statsUpd.Errors)
+	assert.GreaterOrEqual(t, statsUpd.Updated, 1)
 
 	// Removing the earlier flat copy leaves nested/dup_kind.yaml (written last in WalkDir lexical order) so re-running skips idempotently.
 	require.NoError(t, fileutil.Remove(filepath.Join(env.specsDir, "dup_kind.yaml")))

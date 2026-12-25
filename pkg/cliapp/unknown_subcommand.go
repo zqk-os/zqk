@@ -29,18 +29,21 @@ func (e *UnknownSubcommandError) Error() string {
 	return sb.String()
 }
 
-// ValidateUnknownSubcommand checks whether args target a non-runnable command
-// group with an unrecognized subcommand token, including when --help / -h or
-// the `help` subcommand is used.
+// ValidateUnknownSubcommand checks whether args target a command with an
+// unrecognized subcommand token, including when --help / -h or the `help`
+// subcommand is used (both for non-runnable groups and runnable commands like
+// `zqk system validate no-such-thing --help`).
 //
 // Cobra's built-in legacyArgs only validates unknown subcommands on the root
-// command (`!cmd.HasParent()`), causing subcommand groups like `zqk system
-// no-such-command --help` to silently print group help and exit 0.
+// command (`!cmd.HasParent()`), causing subcommands and groups like `zqk system
+// no-such-command --help` or `zqk system validate no-such-thing --help` to
+// silently print parent help and exit 0.
 func ValidateUnknownSubcommand(root *cobra.Command, args []string) error {
 	if root == nil || len(args) == 0 {
 		return nil
 	}
 
+	helpRequested := false
 	targetArgs := args
 	switch args[0] {
 	case "__complete", "__completeNoDesc":
@@ -49,6 +52,7 @@ func ValidateUnknownSubcommand(root *cobra.Command, args []string) error {
 		if len(args) == 1 {
 			return nil
 		}
+		helpRequested = true
 		targetArgs = args[1:]
 	}
 
@@ -56,7 +60,13 @@ func ValidateUnknownSubcommand(root *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if cmd == nil || !cmd.HasSubCommands() || cmd.Runnable() {
+	if cmd == nil {
+		return nil
+	}
+	if !helpRequested {
+		helpRequested = hasHelpFlag(remaining)
+	}
+	if !helpRequested && (!cmd.HasSubCommands() || cmd.Runnable()) {
 		return nil
 	}
 
@@ -69,8 +79,58 @@ func ValidateUnknownSubcommand(root *cobra.Command, args []string) error {
 	return &UnknownSubcommandError{
 		Command:     cmd,
 		Unknown:     unknown,
-		Suggestions: suggestSubcommands(cmd, unknown),
+		Suggestions: buildUnknownSubcommandSuggestions(cmd, unknown),
 	}
+}
+
+func hasHelpFlag(args []string) bool {
+	for _, s := range args {
+		if s == "--" {
+			return false
+		}
+		if s == "-h" || s == "--help" {
+			return true
+		}
+	}
+	return false
+}
+
+func buildUnknownSubcommandSuggestions(cmd *cobra.Command, unknown string) []string {
+	suggestions := suggestSubcommands(cmd, unknown)
+	for _, moved := range suggestMovedValidateSubcommand(cmd, unknown) {
+		already := false
+		for _, s := range suggestions {
+			if s == moved {
+				already = true
+				break
+			}
+		}
+		if !already {
+			suggestions = append(suggestions, moved)
+		}
+	}
+	return suggestions
+}
+
+func suggestMovedValidateSubcommand(cmd *cobra.Command, unknown string) []string {
+	if cmd == nil || cmd.Parent() == nil || cmd.Root() == nil || cmd.Name() != "validate" {
+		return nil
+	}
+	root := cmd.Root()
+	if cmd.Parent() == root {
+		return nil
+	}
+	for _, topCmd := range root.Commands() {
+		if topCmd.Name() != "validate" || topCmd == cmd {
+			continue
+		}
+		for _, sub := range topCmd.Commands() {
+			if sub.Name() == unknown || sub.HasAlias(unknown) {
+				return []string{fmt.Sprintf("%s validate %s", root.Name(), unknown)}
+			}
+		}
+	}
+	return nil
 }
 
 // extractPositionalArgs strips known flags (and their values) from remaining

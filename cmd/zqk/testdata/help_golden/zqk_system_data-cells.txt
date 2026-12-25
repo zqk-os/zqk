@@ -1,4 +1,8 @@
-Generated spec for data-cells
+Inspects the spec index to report each object kind's data-cell ID, storage
+
+profile, read/write/integrity modes, primary path, and operational envelope.
+
+Supports --json, --json-envelope, --envelope-policy-dry-run, and --kind.
 
 Usage:
   zqk system data-cells [flags]

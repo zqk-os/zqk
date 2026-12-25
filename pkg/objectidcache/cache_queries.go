@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
+	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -402,6 +403,13 @@ func UpdateObjectIDCache(id, kind, filePath string) error {
 		return err
 	}
 
+	// During ref-counted bulk seeding/restore (GetSkipIndexUpdateWait), avoid emitting
+	// per-object cache_update audit events and defer disk persistence until end-of-phase flush.
+	if filecas.GetSkipIndexUpdateWait() {
+		persistCacheChanges(cache, emptyValue, "Failed to save cache after update")
+		return nil
+	}
+
 	// Create audit event for cache update (skip audit_event to prevent recursive storms)
 	operation := "Cache entry updated for new object"
 	if existed {
@@ -548,7 +556,7 @@ func persistCacheChanges(cache *ObjectIDCache, explicitProjectRoot, contextMsg s
 		persistFirstAt.Store(first)
 	}
 	elapsed := now.Sub(time.Unix(0, first))
-	if elapsed >= cachePersistMaxDelay {
+	if elapsed >= cachePersistMaxDelay && !filecas.GetSkipIndexUpdateWait() {
 		persistMu.Unlock()
 		flushPendingObjectIDCachePersist()
 		return

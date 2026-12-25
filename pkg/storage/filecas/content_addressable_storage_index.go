@@ -163,9 +163,17 @@ func (idx *IDIndex) saveMappingsNoLock(mappings, bucketKeys, createdAts map[stri
 		return errfmt.Newf(ConstMiscFailedToCreateTempIndexFile).Wrap(err)
 	}
 	tmpName := tmpFile.Name()
+	tmpClosed := false
+	tmpRenamed := false
 	defer func() {
-		logging.LogSwallowedError(tmpFile.Close())
-		logging.LogSwallowedError(fileutil.RemoveFile(tmpName))
+		if !tmpClosed {
+			logging.LogSwallowedError(tmpFile.Close())
+		}
+		if !tmpRenamed {
+			if rmErr := fileutil.RemoveFile(tmpName); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+				logging.LogSwallowedError(rmErr)
+			}
+		}
 	}()
 
 	if err := fileutil.Chmod(tmpName, paths.FilePerm644); err != nil && !fileutil.IsNotExist(err) {
@@ -187,12 +195,14 @@ func (idx *IDIndex) saveMappingsNoLock(mappings, bucketKeys, createdAts map[stri
 		metrics.RecordIndexSave(time.Since(saveStart), err, len(mappings))
 		return errfmt.Newf(ConstMiscFailedToCloseTempIndex).Wrap(err)
 	}
+	tmpClosed = true
 
 	// Atomic replace (POSIX): readers should never observe a partial index file.
 	if err := fileutil.RenameFile(tmpName, idx.FilePath); err != nil {
 		metrics.RecordIndexSave(time.Since(saveStart), err, len(mappings))
 		return errfmt.Newf(ConstMiscFailedToRenameTempIndexIntoPlace).Wrap(err)
 	}
+	tmpRenamed = true
 	// Best-effort: remove abandoned sibling temps from killed mid-write processes.
 	// TRACK: follow-up in kernel backlog
 	cleanupStaleCASIndexTempFiles(dir, filepath.Base(idx.FilePath), tmpName)
@@ -205,6 +215,24 @@ func (idx *IDIndex) saveMappingsNoLock(mappings, bucketKeys, createdAts map[stri
 
 	metrics.RecordIndexSave(time.Since(saveStart), nil, len(mappings))
 	return nil
+}
+
+// KnownHashesSet returns a snapshot set of all content hashes currently mapped in memory.
+// Used by last-resort directory scans to avoid re-opening and peeking already-indexed CAS files.
+func (idx *IDIndex) KnownHashesSet() map[string]struct{} {
+	var hashes map[string]struct{}
+	if err := concurrency.RunInRLockOrLog(&idx.Mu, locknames.LockNameListingIndexGetHash, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		hashes = make(map[string]struct{}, len(idx.Mappings))
+		for _, h := range idx.Mappings {
+			if h != emptyValue {
+				hashes[h] = struct{}{}
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil
+	}
+	return hashes
 }
 
 // GetHash returns the hash for a given object ID

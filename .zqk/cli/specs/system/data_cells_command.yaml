@@ -1,4 +1,7 @@
 $schema: ../_schemas/command_spec.schema.json
 name: data-cells
-short: Generated spec for data-cells
-description: Generated spec for data-cells
+short: List object kind data cells and storage profiles from the spec index
+description: |-
+    Inspects the spec index to report each object kind's data-cell ID, storage
+    profile, read/write/integrity modes, primary path, and operational envelope.
+    Supports --json, --json-envelope, --envelope-policy-dry-run, and --kind.

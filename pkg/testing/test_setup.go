@@ -8,9 +8,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
 	"bytes"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -372,46 +370,22 @@ func MustBootstrapScenarioRootForCLI(t *testing.T, scenarioRoot string) {
 // Use for read-only fixture copy or `go build` without walking from os.Getwd.
 func ModuleRootFromGoEnv(t *testing.T) string {
 	t.Helper()
-	out, err := exec.Command("go", "env", "GOMOD").Output()
-	if err != nil {
-		t.Fatalf("go env GOMOD: %v", err)
-	}
-	modPath := strings.TrimSpace(string(out))
-	if modPath == "" || modPath == "/dev/null" {
-		t.Skip("no module root (GOMOD empty or not in module context)")
-	}
-	return filepath.Dir(modPath)
+	return storagetesting.ModuleRootFromGoEnv(t)
 }
 
 // findProjectRoot attempts to find the project root by walking up from current directory
 func findProjectRoot() string {
-	wd, err := fileutil.Getwd()
-	if err != nil {
-		return ""
-	}
-
-	dir := wd
-	for {
-		// Check for project root markers
+	return fileutil.WalkUpFromCwd(func(dir string) (string, bool) {
 		if _, err := fileutil.Stat(filepath.Join(dir, paths.ProcessInternalObjectSpecsDir)); err == nil {
-			return dir
+			return dir, true
 		}
 		if _, err := fileutil.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			// Check if this looks like our project
 			if _, err := fileutil.Stat(datacell.ProcessPrimaryDir(dir)); err == nil {
-				return dir
+				return dir, true
 			}
 		}
-
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			// Reached root
-			break
-		}
-		dir = parent
-	}
-
-	return ""
+		return "", false
+	})
 }
 
 // CaptureStdout runs fn with os.Stdout redirected to a pipe, then returns the captured output.

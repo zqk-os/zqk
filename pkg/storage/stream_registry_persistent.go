@@ -186,6 +186,73 @@ func appendStreamLocationToRegistryInternal(projectRoot, kind, id, loc string) e
 	return nil
 }
 
+// StreamLocationEntry represents one id->location record for BatchAppendStreamLocationsToRegistry.
+type StreamLocationEntry struct {
+	ID  string
+	Loc string
+}
+
+// BatchAppendStreamLocationsToRegistry appends multiple id->location entries per registry shard
+// in one lock and one file open/write/close per shard.
+func BatchAppendStreamLocationsToRegistry(projectRoot, kind string, entries []StreamLocationEntry) error {
+	if projectRoot == emptyValue || kind == emptyValue || len(entries) == 0 {
+		return nil
+	}
+	stateDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.StateDir)
+	if err := fileutil.MkdirAll(stateDir, paths.DirPerm755); err != nil {
+		return errfmt.Newf(ConstStreamStreamRegistryMkdir).Wrap(err)
+	}
+
+	pathOrder := make([]string, 0, 1)
+	byPath := make(map[string][]StreamLocationEntry, 1)
+	for _, e := range entries {
+		if e.ID == emptyValue || e.Loc == emptyValue {
+			continue
+		}
+		regPath := GetRegistryPathForID(projectRoot, kind, e.ID)
+		if _, exists := byPath[regPath]; !exists {
+			pathOrder = append(pathOrder, regPath)
+		}
+		byPath[regPath] = append(byPath[regPath], e)
+	}
+	if len(pathOrder) == 0 {
+		return nil
+	}
+
+	streamRegistryMu.Lock()
+	defer streamRegistryMu.Unlock()
+
+	for _, regPath := range pathOrder {
+		group := byPath[regPath]
+		var buf bytes.Buffer
+		for _, e := range group {
+			line, err := json.Marshal(map[string]string{objects.FieldKeyID: e.ID, "loc": e.Loc})
+			if err != nil {
+				return err
+			}
+			buf.Write(line)
+			buf.WriteByte('\n')
+		}
+		f, err := fileutil.OpenFile(regPath, fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm600)
+		if err != nil {
+			return errfmt.Newf(ConstStreamStreamRegistryOpen).Wrap(err)
+		}
+		_, writeErr := f.Write(buf.Bytes())
+		closeErr := f.Close()
+		if writeErr != nil {
+			logging.LogSwallowedError(closeErr)
+			return errfmt.Newf(ConstStreamStreamRegistryWrite).Wrap(writeErr)
+		}
+		if closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+		for _, e := range group {
+			mergeAppendIntoRegistryCacheLocked(projectRoot, kind, e.ID, e.Loc)
+		}
+	}
+	return nil
+}
+
 // AddStreamDeletedID appends an ID to the kind's stream-deleted set.
 // Call from Delete when doing a soft-delete for stream-backed object (no file to remove).
 // List and getStreamLocationFromPersistentRegistry exclude these IDs.

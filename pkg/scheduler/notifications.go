@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
@@ -17,7 +18,11 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
-var stdoutIsTerminal = isTerminal(os.Stdout)
+var stdoutIsTerminal atomic.Bool
+
+func init() {
+	stdoutIsTerminal.Store(isTerminal(os.Stdout))
+}
 
 // NotificationPriority represents the priority/urgency of a notification
 type NotificationPriority string
@@ -138,8 +143,11 @@ func (nd *NotificationDisplay) logNotification(notif *JobNotification) {
 
 // displayTerminalNotification displays a prominent terminal notification
 func (nd *NotificationDisplay) displayTerminalNotification(notif *JobNotification) {
+	if nd == nil || notif == nil {
+		return
+	}
 	// Check if we're in a TTY (interactive terminal)
-	if !stdoutIsTerminal {
+	if !stdoutIsTerminal.Load() {
 		// Not a TTY - just log, don't display fancy formatting
 		return
 	}

@@ -5,3 +5,4 @@ package filecas
 // perform both operations synchronously. Tests may replace these hooks.
 var CasPublishSyncFile = CasPublishSyncFileOS
 var CasPublishSyncDir = CasPublishSyncDirOS
+var CasPublishSyncFileCoalesced = CasPublishSyncFileCoalescedOS

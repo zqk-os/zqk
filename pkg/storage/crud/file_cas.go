@@ -80,3 +80,7 @@ func NewContentAddressableStorageWithIndex(idx *IDIndex) *ContentAddressableStor
 func SetSkipIndexUpdateWait(skip bool) {
 	filecas.SetSkipIndexUpdateWait(skip)
 }
+
+func AcquireSkipIndexUpdateWait() func() {
+	return filecas.AcquireSkipIndexUpdateWait()
+}

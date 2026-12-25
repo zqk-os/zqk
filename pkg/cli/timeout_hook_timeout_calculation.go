@@ -62,6 +62,12 @@ const (
 	systemResourceHygieneCommandFragment     = "system resource-hygiene"
 	systemResourceHygieneDefaultTimeout      = 3 * time.Minute
 	systemResourceHygieneDefaultIdleShutdown = 3 * time.Minute
+
+	// feedServeCommandFragment identifies `zqk feed serve` (and `zqk agent feed serve`)
+	// invocations so they never fall back to the 10s idle watchdog or 2m childMaxTimeout cap.
+	feedServeCommandFragment     = "feed serve"
+	feedServeDefaultTimeout      = 4 * time.Hour
+	feedServeDefaultIdleShutdown = 4 * time.Hour
 )
 
 // builtinCommandTimeoutRules provides compiled-in fallback rules for long-running
@@ -152,6 +158,13 @@ var builtinCommandTimeoutRules = []builtinCommandTimeoutRule{
 		timeout:               4 * time.Hour,
 		idleShutdown:          1 * time.Hour,
 		childMaxTimeoutExempt: true,
+	},
+	{
+		fragment:                        feedServeCommandFragment,
+		timeout:                         feedServeDefaultTimeout,
+		idleShutdown:                    feedServeDefaultIdleShutdown,
+		childMaxTimeoutExempt:           true,
+		childMaxTimeoutExemptIfExplicit: true,
 	},
 }
 
