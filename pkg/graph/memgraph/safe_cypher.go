@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/graph"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // safeCypher validates dynamic Cypher identifiers before formatting.
@@ -21,7 +22,9 @@ func safeCypher(format string, args ...any) string {
 				parts := strings.Split(s, ":")
 				for _, p := range parts {
 					if p != "" {
-						_ = graph.ValidateCypherIdentifier(p) // panic inside if we wanted, but ValidateCypherIdentifier returns err.
+						if err := graph.ValidateCypherIdentifier(p); err != nil {
+							logging.LogSwallowedError(err)
+						}
 					}
 				}
 			}

@@ -3,6 +3,7 @@ package provider
 import (
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/observability"
 )
 
@@ -18,6 +19,16 @@ func (p *BasePool) getPoolMetricsRecorder() observability.Recorder {
 		return recorder
 	}
 	return observability.GetDefaultRecorder("graph_pool")
+}
+
+func (p *BasePool) recordPoolMetric(name string, builder observability.Builder) {
+	recorder := p.getPoolMetricsRecorder()
+	if recorder == nil || !recorder.IsEnabled() {
+		return
+	}
+	if err := recorder.Record(name, builder); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // buildPoolWaitMetric builds a metric for pool wait operations

@@ -268,18 +268,38 @@ func (m *DefaultMetricsCollector) shouldSample() bool {
 	return time.Now().UnixNano()%100 < int64(m.config.SampleRate*100)
 }
 
+func (m *DefaultMetricsCollector) runInLock(lockName string, fn func()) {
+	if err := concurrency.RunInLockWithLogger(
+		&m.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func (m *DefaultMetricsCollector) runInRLock(lockName string, fn func()) {
+	if err := concurrency.RunInRLockWithLogger(
+		&m.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 // Stop stops async recording (call before shutdown)
 func (m *DefaultMetricsCollector) Stop() {
 	if atomic.CompareAndSwapInt32(&m.running, 1, 0) {
 		var stopCh chan struct{}
-		_ = concurrency.RunInLockWithLogger(
-			&m.mu, LockNameMetricsCollectorUpdateConfig, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				stopCh = m.stopChan
-				m.stopChan = nil
-				return nil
-			},
-		)
+		m.runInLock(LockNameMetricsCollectorUpdateConfig, func() {
+			stopCh = m.stopChan
+			m.stopChan = nil
+		})
 		if stopCh != nil {
 			close(stopCh)
 		}
@@ -300,28 +320,24 @@ func (m *DefaultMetricsCollector) UpdateConfig(config *MetricsConfig) {
 	var oldAsync bool
 	var startAsync bool
 	var stopCh chan struct{}
-	_ = concurrency.RunInLockWithLogger(
-		&m.mu, LockNameMetricsCollectorUpdateConfig, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			oldAsync = m.config.AsyncRecording
-			m.config = *config
-			if config.Enabled && config.AsyncRecording && !oldAsync {
-				if m.recordChan == nil {
-					bufSize := config.BufferSize
-					if bufSize <= 0 {
-						bufSize = 1000
-					}
-					m.recordChan = make(chan func(), bufSize)
+	m.runInLock(LockNameMetricsCollectorUpdateConfig, func() {
+		oldAsync = m.config.AsyncRecording
+		m.config = *config
+		if config.Enabled && config.AsyncRecording && !oldAsync {
+			if m.recordChan == nil {
+				bufSize := config.BufferSize
+				if bufSize <= 0 {
+					bufSize = 1000
 				}
-				// Always allocate a fresh stop channel so restarting after Stop()
-				// never reuses a closed channel.
-				m.stopChan = make(chan struct{})
-				stopCh = m.stopChan
-				startAsync = true
+				m.recordChan = make(chan func(), bufSize)
 			}
-			return nil
-		},
-	)
+			// Always allocate a fresh stop channel so restarting after Stop()
+			// never reuses a closed channel.
+			m.stopChan = make(chan struct{})
+			stopCh = m.stopChan
+			startAsync = true
+		}
+	})
 
 	// Restart async recorder if needed
 	if startAsync {
@@ -351,44 +367,40 @@ func (m *DefaultMetricsCollector) RecordOperation(operation string, duration tim
 	}
 
 	m.recordAsync(func() {
-		_ = concurrency.RunInLockWithLogger(
-			&m.mu, LockNameMetricsCollectorRecordOperation, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				op, exists := m.operations[operation]
-				if !exists {
-					op = &OperationMetrics{
-						Operation:   operation,
-						MinDuration: duration,
-						MaxDuration: duration,
-					}
-					m.operations[operation] = op
+		m.runInLock(LockNameMetricsCollectorRecordOperation, func() {
+			op, exists := m.operations[operation]
+			if !exists {
+				op = &OperationMetrics{
+					Operation:   operation,
+					MinDuration: duration,
+					MaxDuration: duration,
 				}
+				m.operations[operation] = op
+			}
 
-				op.Count++
-				op.TotalDuration += duration
+			op.Count++
+			op.TotalDuration += duration
 
-				if duration < op.MinDuration || op.MinDuration == 0 {
-					op.MinDuration = duration
-				}
-				if duration > op.MaxDuration {
-					op.MaxDuration = duration
-				}
+			if duration < op.MinDuration || op.MinDuration == 0 {
+				op.MinDuration = duration
+			}
+			if duration > op.MaxDuration {
+				op.MaxDuration = duration
+			}
 
-				if err != nil {
-					op.FailureCount++
-					op.LastError = err
-					op.LastErrorTime = time.Now()
-				} else {
-					op.SuccessCount++
-				}
+			if err != nil {
+				op.FailureCount++
+				op.LastError = err
+				op.LastErrorTime = time.Now()
+			} else {
+				op.SuccessCount++
+			}
 
-				op.AvgDuration = op.TotalDuration / time.Duration(op.Count)
-				if op.Count > 0 {
-					op.ErrorRate = float64(op.FailureCount) / float64(op.Count) * 100
-				}
-				return nil
-			},
-		)
+			op.AvgDuration = op.TotalDuration / time.Duration(op.Count)
+			if op.Count > 0 {
+				op.ErrorRate = float64(op.FailureCount) / float64(op.Count) * 100
+			}
+		})
 	})
 }
 
@@ -398,28 +410,24 @@ func (m *DefaultMetricsCollector) RecordRetry(operation string, attempt int, err
 	}
 
 	m.recordAsync(func() {
-		_ = concurrency.RunInLockWithLogger(
-			&m.mu, LockNameMetricsCollectorRecordRetry, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				retry, exists := m.retries[operation]
-				if !exists {
-					retry = &RetryMetrics{Operation: operation}
-					m.retries[operation] = retry
-				}
+		m.runInLock(LockNameMetricsCollectorRecordRetry, func() {
+			retry, exists := m.retries[operation]
+			if !exists {
+				retry = &RetryMetrics{Operation: operation}
+				m.retries[operation] = retry
+			}
 
-				retry.TotalRetries++
-				if attempt > retry.MaxAttempts {
-					retry.MaxAttempts = attempt
-				}
+			retry.TotalRetries++
+			if attempt > retry.MaxAttempts {
+				retry.MaxAttempts = attempt
+			}
 
-				if err == nil {
-					retry.SuccessfulRetries++
-				} else {
-					retry.FailedRetries++
-				}
-				return nil
-			},
-		)
+			if err == nil {
+				retry.SuccessfulRetries++
+			} else {
+				retry.FailedRetries++
+			}
+		})
 	})
 }
 
@@ -429,16 +437,12 @@ func (m *DefaultMetricsCollector) RecordConnectionAcquired(duration time.Duratio
 	}
 
 	m.recordAsync(func() {
-		_ = concurrency.RunInLockWithLogger(
-			&m.mu, LockNameMetricsCollectorRecordConnAcquired, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				m.connections.TotalAcquired++
-				m.connections.AcquireDuration += duration
-				m.connections.AvgAcquireTime = m.connections.AcquireDuration / time.Duration(m.connections.TotalAcquired)
-				m.connections.ActiveConnections++
-				return nil
-			},
-		)
+		m.runInLock(LockNameMetricsCollectorRecordConnAcquired, func() {
+			m.connections.TotalAcquired++
+			m.connections.AcquireDuration += duration
+			m.connections.AvgAcquireTime = m.connections.AcquireDuration / time.Duration(m.connections.TotalAcquired)
+			m.connections.ActiveConnections++
+		})
 	})
 }
 
@@ -448,16 +452,12 @@ func (m *DefaultMetricsCollector) RecordConnectionReleased() {
 	}
 
 	m.recordAsync(func() {
-		_ = concurrency.RunInLockWithLogger(
-			&m.mu, LockNameMetricsCollectorRecordConnReleased, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				m.connections.TotalReleased++
-				if m.connections.ActiveConnections > 0 {
-					m.connections.ActiveConnections--
-				}
-				return nil
-			},
-		)
+		m.runInLock(LockNameMetricsCollectorRecordConnReleased, func() {
+			m.connections.TotalReleased++
+			if m.connections.ActiveConnections > 0 {
+				m.connections.ActiveConnections--
+			}
+		})
 	})
 }
 
@@ -468,15 +468,11 @@ func (m *DefaultMetricsCollector) RecordConnectionError(err error) {
 	}
 
 	m.recordAsync(func() {
-		_ = concurrency.RunInLockWithLogger(
-			&m.mu, LockNameMetricsCollectorRecordConnError, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				if err != nil {
-					m.connections.AcquireErrors++
-				}
-				return nil
-			},
-		)
+		m.runInLock(LockNameMetricsCollectorRecordConnError, func() {
+			if err != nil {
+				m.connections.AcquireErrors++
+			}
+		})
 	})
 }
 
@@ -487,14 +483,10 @@ func (m *DefaultMetricsCollector) RecordTransactionStarted() {
 	}
 
 	m.recordAsync(func() {
-		_ = concurrency.RunInLockWithLogger(
-			&m.mu, LockNameMetricsCollectorRecordTxStarted, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				m.transactions.TotalStarted++
-				m.transactions.OpenTransactions++
-				return nil
-			},
-		)
+		m.runInLock(LockNameMetricsCollectorRecordTxStarted, func() {
+			m.transactions.TotalStarted++
+			m.transactions.OpenTransactions++
+		})
 	})
 }
 
@@ -505,18 +497,14 @@ func (m *DefaultMetricsCollector) RecordTransactionCommitted(duration time.Durat
 	}
 
 	m.recordAsync(func() {
-		_ = concurrency.RunInLockWithLogger(
-			&m.mu, LockNameMetricsCollectorRecordTxCommitted, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				m.transactions.TotalCommitted++
-				m.transactions.CommitDuration += duration
-				m.transactions.AvgCommitTime = m.transactions.CommitDuration / time.Duration(m.transactions.TotalCommitted)
-				if m.transactions.OpenTransactions > 0 {
-					m.transactions.OpenTransactions--
-				}
-				return nil
-			},
-		)
+		m.runInLock(LockNameMetricsCollectorRecordTxCommitted, func() {
+			m.transactions.TotalCommitted++
+			m.transactions.CommitDuration += duration
+			m.transactions.AvgCommitTime = m.transactions.CommitDuration / time.Duration(m.transactions.TotalCommitted)
+			if m.transactions.OpenTransactions > 0 {
+				m.transactions.OpenTransactions--
+			}
+		})
 	})
 }
 
@@ -527,18 +515,14 @@ func (m *DefaultMetricsCollector) RecordTransactionRolledBack(duration time.Dura
 	}
 
 	m.recordAsync(func() {
-		_ = concurrency.RunInLockWithLogger(
-			&m.mu, LockNameMetricsCollectorRecordTxRolledBack, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				m.transactions.TotalRolledBack++
-				m.transactions.RollbackDuration += duration
-				m.transactions.AvgRollbackTime = m.transactions.RollbackDuration / time.Duration(m.transactions.TotalRolledBack)
-				if m.transactions.OpenTransactions > 0 {
-					m.transactions.OpenTransactions--
-				}
-				return nil
-			},
-		)
+		m.runInLock(LockNameMetricsCollectorRecordTxRolledBack, func() {
+			m.transactions.TotalRolledBack++
+			m.transactions.RollbackDuration += duration
+			m.transactions.AvgRollbackTime = m.transactions.RollbackDuration / time.Duration(m.transactions.TotalRolledBack)
+			if m.transactions.OpenTransactions > 0 {
+				m.transactions.OpenTransactions--
+			}
+		})
 	})
 }
 
@@ -549,13 +533,9 @@ func (m *DefaultMetricsCollector) RecordTransactionError(err error) {
 	}
 
 	m.recordAsync(func() {
-		_ = concurrency.RunInLockWithLogger(
-			&m.mu, LockNameMetricsCollectorRecordTxError, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				m.transactions.TransactionErrors++
-				return nil
-			},
-		)
+		m.runInLock(LockNameMetricsCollectorRecordTxError, func() {
+			m.transactions.TransactionErrors++
+		})
 	})
 }
 
@@ -565,18 +545,14 @@ func (m *DefaultMetricsCollector) RecordPoolWait(duration time.Duration) {
 	}
 
 	m.recordAsync(func() {
-		_ = concurrency.RunInLockWithLogger(
-			&m.mu, LockNameMetricsCollectorRecordPoolWait, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				m.pool.TotalWaits++
-				m.pool.TotalWaitTime += duration
-				m.pool.AvgWaitTime = m.pool.TotalWaitTime / time.Duration(m.pool.TotalWaits)
-				if duration > m.pool.MaxWaitTime {
-					m.pool.MaxWaitTime = duration
-				}
-				return nil
-			},
-		)
+		m.runInLock(LockNameMetricsCollectorRecordPoolWait, func() {
+			m.pool.TotalWaits++
+			m.pool.TotalWaitTime += duration
+			m.pool.AvgWaitTime = m.pool.TotalWaitTime / time.Duration(m.pool.TotalWaits)
+			if duration > m.pool.MaxWaitTime {
+				m.pool.MaxWaitTime = duration
+			}
+		})
 	})
 }
 
@@ -587,19 +563,15 @@ func (m *DefaultMetricsCollector) RecordPoolSizeChange(active, idle, maxSize int
 	}
 
 	m.recordAsync(func() {
-		_ = concurrency.RunInLockWithLogger(
-			&m.mu, LockNameMetricsCollectorRecordPoolSize, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				m.pool.CurrentActive = active
-				m.pool.CurrentIdle = idle
-				m.pool.MaxSize = maxSize
-				m.pool.PoolSizeChanges++
-				if maxSize > 0 {
-					m.pool.UtilizationRate = float64(active) / float64(maxSize) * 100
-				}
-				return nil
-			},
-		)
+		m.runInLock(LockNameMetricsCollectorRecordPoolSize, func() {
+			m.pool.CurrentActive = active
+			m.pool.CurrentIdle = idle
+			m.pool.MaxSize = maxSize
+			m.pool.PoolSizeChanges++
+			if maxSize > 0 {
+				m.pool.UtilizationRate = float64(active) / float64(maxSize) * 100
+			}
+		})
 	})
 }
 
@@ -609,33 +581,29 @@ func (m *DefaultMetricsCollector) RecordQuery(operation string, duration time.Du
 	}
 
 	m.recordAsync(func() {
-		_ = concurrency.RunInLockWithLogger(
-			&m.mu, LockNameMetricsCollectorRecordQuery, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				query, exists := m.queries[operation]
-				if !exists {
-					query = &QueryMetrics{Query: operation}
-					m.queries[operation] = query
-				}
+		m.runInLock(LockNameMetricsCollectorRecordQuery, func() {
+			query, exists := m.queries[operation]
+			if !exists {
+				query = &QueryMetrics{Query: operation}
+				m.queries[operation] = query
+			}
 
-				query.Count++
-				query.TotalDuration += duration
-				query.AvgDuration = query.TotalDuration / time.Duration(query.Count)
-				query.TotalRows += int64(rowsAffected)
-				query.AvgRows = float64(query.TotalRows) / float64(query.Count)
+			query.Count++
+			query.TotalDuration += duration
+			query.AvgDuration = query.TotalDuration / time.Duration(query.Count)
+			query.TotalRows += int64(rowsAffected)
+			query.AvgRows = float64(query.TotalRows) / float64(query.Count)
 
-				if err != nil {
-					query.FailureCount++
-				} else {
-					query.SuccessCount++
-				}
+			if err != nil {
+				query.FailureCount++
+			} else {
+				query.SuccessCount++
+			}
 
-				if query.Count > 0 {
-					query.ErrorRate = float64(query.FailureCount) / float64(query.Count) * 100
-				}
-				return nil
-			},
-		)
+			if query.Count > 0 {
+				query.ErrorRate = float64(query.FailureCount) / float64(query.Count) * 100
+			}
+		})
 	})
 }
 
@@ -645,26 +613,22 @@ func (m *DefaultMetricsCollector) RecordBatch(batchSize int, duration time.Durat
 	}
 
 	m.recordAsync(func() {
-		_ = concurrency.RunInLockWithLogger(
-			&m.mu, LockNameMetricsCollectorRecordQuery, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				m.batch.TotalBatches++
-				m.batch.TotalItems += int64(batchSize)
-				m.batch.TotalChunks += int64(chunkCount)
-				m.batch.TotalDuration += duration
-				if fallbackSingle {
-					m.batch.FallbackSingleCount++
-				}
-				if err != nil {
-					m.batch.FailureCount++
-				}
-				if m.batch.TotalBatches > 0 {
-					m.batch.AvgBatchSize = float64(m.batch.TotalItems) / float64(m.batch.TotalBatches)
-					m.batch.AvgDuration = m.batch.TotalDuration / time.Duration(m.batch.TotalBatches)
-				}
-				return nil
-			},
-		)
+		m.runInLock(LockNameMetricsCollectorRecordQuery, func() {
+			m.batch.TotalBatches++
+			m.batch.TotalItems += int64(batchSize)
+			m.batch.TotalChunks += int64(chunkCount)
+			m.batch.TotalDuration += duration
+			if fallbackSingle {
+				m.batch.FallbackSingleCount++
+			}
+			if err != nil {
+				m.batch.FailureCount++
+			}
+			if m.batch.TotalBatches > 0 {
+				m.batch.AvgBatchSize = float64(m.batch.TotalItems) / float64(m.batch.TotalBatches)
+				m.batch.AvgDuration = m.batch.TotalDuration / time.Duration(m.batch.TotalBatches)
+			}
+		})
 	})
 }
 
@@ -675,90 +639,78 @@ func (m *DefaultMetricsCollector) RecordHealthCheck(duration time.Duration, heal
 	}
 
 	m.recordAsync(func() {
-		_ = concurrency.RunInLockWithLogger(
-			&m.mu, LockNameMetricsCollectorRecordHealth, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				m.health.TotalChecks++
-				m.health.AvgCheckTime = (m.health.AvgCheckTime*time.Duration(m.health.TotalChecks-1) + duration) / time.Duration(m.health.TotalChecks)
-				m.health.LastCheckTime = time.Now()
-				m.health.LastCheckHealthy = healthy
+		m.runInLock(LockNameMetricsCollectorRecordHealth, func() {
+			m.health.TotalChecks++
+			m.health.AvgCheckTime = (m.health.AvgCheckTime*time.Duration(m.health.TotalChecks-1) + duration) / time.Duration(m.health.TotalChecks)
+			m.health.LastCheckTime = time.Now()
+			m.health.LastCheckHealthy = healthy
 
-				if healthy {
-					m.health.HealthyChecks++
-					m.health.ConsecutiveFailures = 0
-				} else {
-					m.health.UnhealthyChecks++
-					m.health.ConsecutiveFailures++
-				}
-				return nil
-			},
-		)
+			if healthy {
+				m.health.HealthyChecks++
+				m.health.ConsecutiveFailures = 0
+			} else {
+				m.health.UnhealthyChecks++
+				m.health.ConsecutiveFailures++
+			}
+		})
 	})
 }
 
 func (m *DefaultMetricsCollector) GetMetrics() MetricsSnapshot {
 	var snapshot MetricsSnapshot
-	_ = concurrency.RunInRLockWithLogger(
-		&m.mu, LockNameMetricsCollectorGetMetrics, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			operations := make(map[string]OperationMetrics)
-			for k, v := range m.operations {
-				operations[k] = *v
-			}
+	m.runInRLock(LockNameMetricsCollectorGetMetrics, func() {
+		operations := make(map[string]OperationMetrics)
+		for k, v := range m.operations {
+			operations[k] = *v
+		}
 
-			retries := make(map[string]RetryMetrics)
-			for k, v := range m.retries {
-				retries[k] = *v
-			}
+		retries := make(map[string]RetryMetrics)
+		for k, v := range m.retries {
+			retries[k] = *v
+		}
 
-			queries := make(map[string]QueryMetrics)
-			for k, v := range m.queries {
-				queries[k] = *v
-			}
+		queries := make(map[string]QueryMetrics)
+		for k, v := range m.queries {
+			queries[k] = *v
+		}
 
-			var totalOps int64
-			for _, op := range m.operations {
-				totalOps += op.Count
-			}
+		var totalOps int64
+		for _, op := range m.operations {
+			totalOps += op.Count
+		}
 
-			var totalRetries int64
-			for _, retry := range m.retries {
-				totalRetries += retry.TotalRetries
-			}
+		var totalRetries int64
+		for _, retry := range m.retries {
+			totalRetries += retry.TotalRetries
+		}
 
-			snapshot = MetricsSnapshot{
-				Timestamp:       time.Now(),
-				Operations:      operations,
-				TotalOperations: totalOps,
-				Retries:         retries,
-				TotalRetries:    totalRetries,
-				Connections:     m.connections,
-				Transactions:    m.transactions,
-				Pool:            m.pool,
-				Queries:         queries,
-				Batch:           m.batch,
-				Health:          m.health,
-			}
-			return nil
-		},
-	)
+		snapshot = MetricsSnapshot{
+			Timestamp:       time.Now(),
+			Operations:      operations,
+			TotalOperations: totalOps,
+			Retries:         retries,
+			TotalRetries:    totalRetries,
+			Connections:     m.connections,
+			Transactions:    m.transactions,
+			Pool:            m.pool,
+			Queries:         queries,
+			Batch:           m.batch,
+			Health:          m.health,
+		}
+	})
 	return snapshot
 }
 
 // Reset clears all metrics (useful for testing or periodic resets)
 func (m *DefaultMetricsCollector) Reset() {
-	_ = concurrency.RunInLockWithLogger(
-		&m.mu, LockNameMetricsCollectorReset, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			m.operations = make(map[string]*OperationMetrics)
-			m.retries = make(map[string]*RetryMetrics)
-			m.queries = make(map[string]*QueryMetrics)
-			m.connections = ConnectionMetrics{}
-			m.transactions = TransactionMetrics{}
-			m.pool = PoolMetrics{}
-			m.health = HealthMetrics{}
-			m.startTime = time.Now()
-			return nil
-		},
-	)
+	m.runInLock(LockNameMetricsCollectorReset, func() {
+		m.operations = make(map[string]*OperationMetrics)
+		m.retries = make(map[string]*RetryMetrics)
+		m.queries = make(map[string]*QueryMetrics)
+		m.connections = ConnectionMetrics{}
+		m.transactions = TransactionMetrics{}
+		m.pool = PoolMetrics{}
+		m.health = HealthMetrics{}
+		m.startTime = time.Now()
+	})
 }
