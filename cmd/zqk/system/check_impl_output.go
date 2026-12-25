@@ -31,107 +31,65 @@ import (
 	"github.com/zqk-os/zqk/pkg/when"
 )
 
-func outputResults(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, buffer *AuditEventBuffer, staleCASResult *StaleCASCleanupResult, runIssues *ValidationRunIssues) error {
-	autoFix, _ := cmd.Flags().GetBool("auto-fix")
-	if autoFix && cmd != nil {
-		// Check if scheduler batching is enabled (default: true for batches >= 10 issues)
-		useScheduler, _ := cmd.Flags().GetBool("auto-fix-scheduler")
-		if useScheduler {
-			autoFixableCount := 0
-			for _, r := range results {
-				for _, issue := range r.Issues {
-					if IsIssueFixableForBatch(issue) {
-						autoFixableCount++
-					}
-				}
-			}
-			if autoFixableCount >= 10 { // validationAutoFixBatchThreshold is 10
-				// Disable file deletion in detectOrphanedFiles because auto-fixes are processed asynchronously in the background.
-				// Deleting them now would cause a race condition with background scheduler jobs.
-				autoFix = false
-			}
-		}
+func checkBoolFlag(cmd *cobra.Command, name string) bool {
+	if cmd == nil || cmd.Flags().Lookup(name) == nil {
+		return false
 	}
+	v, err := cmd.Flags().GetBool(name)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return false
+	}
+	return v
+}
+
+func checkStringFlag(cmd *cobra.Command, name string) string {
+	if cmd == nil || cmd.Flags().Lookup(name) == nil {
+		return ""
+	}
+	v, err := cmd.Flags().GetString(name)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return ""
+	}
+	return v
+}
+
+func checkIntFlag(cmd *cobra.Command, name string) int {
+	if cmd == nil || cmd.Flags().Lookup(name) == nil {
+		return 0
+	}
+	v, err := cmd.Flags().GetInt(name)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return 0
+	}
+	return v
+}
+
+func outputResults(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, buffer *AuditEventBuffer, staleCASResult *StaleCASCleanupResult, runIssues *ValidationRunIssues) error {
+	autoFix := resolveEffectiveAutoFix(cmd, results)
 	opCtx := commandContextOrBackground(cmd)
 	if err := opCtx.Err(); err != nil {
 		return err
 	}
-	var orphanErr error
-	results, orphanErr = detectOrphanedFilesWithContext(opCtx, cmd, ctx.ProjectRoot, results, autoFix)
-	if orphanErr != nil {
-		return orphanErr
-	}
-	results = appendTrackedKeystoreResults(cmd, ctx.ProjectRoot, results)
-	results = appendCredentialsIntegrityResults(cmd, ctx.ProjectRoot, results)
-	var agentIDErr error
-	results, agentIDErr = appendAgentIdentityCheckResultsWithContext(opCtx, cmd, ctx.ProjectRoot, results)
-	if agentIDErr != nil {
-		return agentIDErr
-	}
-	results = appendBuiltinSpecsFreshnessResults(cmd, ctx.ProjectRoot, results)
-
-	if layer, err := cmd.Flags().GetInt("layer"); err == nil && layer >= 0 && layer <= 3 {
-		results = filterResultsByLayer(results, layer)
+	var err error
+	results, err = enrichOutputResults(opCtx, cmd, ctx, results, autoFix)
+	if err != nil {
+		return err
 	}
 
 	// Full-kernel live green ⇒ pending AUTOFIX-*.json are stale snapshots; clear before
 	// summaries so JSON/YAML/table do not keep reporting pending_autofix_batches blockers.
 	maybeClearStaleAutofixBatchesAfterLiveGreen(cmd, ctx.ProjectRoot, results)
 
-	format := cli.GetFormat(cmd)
-	if format == "ids" {
-		var ids []string
-		for _, r := range results {
-			ids = append(ids, r.ObjectID)
-		}
-		delim, _ := cmd.Flags().GetString("delimiter")
-		if delim == "" {
-			delim = "\n"
-		} else {
-			delim = strings.ReplaceAll(delim, "\\n", "\n")
-			delim = strings.ReplaceAll(delim, "\\t", "\t")
-			delim = strings.ReplaceAll(delim, "\\r", "\r")
-		}
-		output := strings.Join(ids, delim)
-		if len(ids) > 0 {
-			if strings.HasSuffix(delim, "\n") {
-				output += delim
-			} else {
-				output += "\n"
-			}
-		}
-		return cli.WriteOutput(cmd, []byte(output))
+	if cli.GetFormat(cmd) == "ids" {
+		return outputResultsIDs(cmd, results)
 	}
 
-	unresolvableOnly, _ := cmd.Flags().GetBool("unresolvable-only")
-	if unresolvableOnly {
-		specLoader := objects.NewSpecLoader(ctx.ProjectRoot)
-		logger := logging.GetLoggerFromProfile(ctx.Profile)
-		resolver := NewViolationResolver(ctx.ProjectRoot, specLoader, logger)
-
-		snapshot := &CheckSnapshot{
-			Results: results,
-		}
-		filteredSnapshot, err := resolver.FilterResolvableViolations(snapshot)
-		if err != nil {
-			return errfmt.Newf("failed to filter resolvable violations").Wrap(err)
-		}
-		results = filteredSnapshot.Results
-	}
-	dispatchTo, _ := cmd.Flags().GetString("dispatch-to")
-	if dispatchTo != "" {
-		if err := dispatchViolationsToInbox(ctx.ProjectRoot, results, dispatchTo); err != nil {
-			logger := logging.GetLoggerFromProfile(ctx.Profile)
-			logging.Fluent(logger).Warn("Failed to dispatch violations to inbox").
-				WithError(err).
-				Log()
-		}
-	}
-
-	if cmd != nil {
-		if autoRemedy, _ := cmd.Flags().GetBool("auto-remedy"); autoRemedy {
-			applyAutoRemedyWALReconciliation(ProjectRootOrResolve(ctx.ProjectRoot), results)
-		}
+	results, err = applyPostCheckResultActions(cmd, ctx, results)
+	if err != nil {
+		return err
 	}
 
 	outputCtx, err := initializeOutputResultsContext(cmd, ctx, buffer)
@@ -145,6 +103,103 @@ func outputResults(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, 
 		outputCtx.RunIssues = runIssues
 	}
 
+	return renderCheckOutputAndEvaluate(cmd, ctx, results, outputCtx)
+}
+
+func resolveEffectiveAutoFix(cmd *cobra.Command, results []CheckResult) bool {
+	autoFix := checkBoolFlag(cmd, "auto-fix")
+	if !autoFix || cmd == nil || !checkBoolFlag(cmd, "auto-fix-scheduler") {
+		return autoFix
+	}
+	autoFixableCount := 0
+	for _, r := range results {
+		for _, issue := range r.Issues {
+			if IsIssueFixableForBatch(issue) {
+				autoFixableCount++
+			}
+		}
+	}
+	if autoFixableCount >= 10 { // validationAutoFixBatchThreshold is 10
+		// Disable file deletion in detectOrphanedFiles because auto-fixes are processed asynchronously in the background.
+		// Deleting them now would cause a race condition with background scheduler jobs.
+		return false
+	}
+	return autoFix
+}
+
+func enrichOutputResults(opCtx context.Context, cmd *cobra.Command, ctx *cli.Context, results []CheckResult, autoFix bool) ([]CheckResult, error) {
+	results, orphanErr := detectOrphanedFilesWithContext(opCtx, cmd, ctx.ProjectRoot, results, autoFix)
+	if orphanErr != nil {
+		return nil, orphanErr
+	}
+	results = appendTrackedKeystoreResults(cmd, ctx.ProjectRoot, results)
+	results = appendCredentialsIntegrityResults(cmd, ctx.ProjectRoot, results)
+	results, agentIDErr := appendAgentIdentityCheckResultsWithContext(opCtx, cmd, ctx.ProjectRoot, results)
+	if agentIDErr != nil {
+		return nil, agentIDErr
+	}
+	results = appendBuiltinSpecsFreshnessResults(cmd, ctx.ProjectRoot, results)
+
+	if layer, err := cmd.Flags().GetInt("layer"); err == nil && layer >= 0 && layer <= 3 {
+		results = filterResultsByLayer(results, layer)
+	}
+	return results, nil
+}
+
+func outputResultsIDs(cmd *cobra.Command, results []CheckResult) error {
+	ids := make([]string, 0, len(results))
+	for _, r := range results {
+		ids = append(ids, r.ObjectID)
+	}
+	delim := checkStringFlag(cmd, "delimiter")
+	if delim == "" {
+		delim = "\n"
+	} else {
+		delim = strings.ReplaceAll(delim, "\\n", "\n")
+		delim = strings.ReplaceAll(delim, "\\t", "\t")
+		delim = strings.ReplaceAll(delim, "\\r", "\r")
+	}
+	output := strings.Join(ids, delim)
+	if len(ids) > 0 {
+		if strings.HasSuffix(delim, "\n") {
+			output += delim
+		} else {
+			output += "\n"
+		}
+	}
+	return cli.WriteOutput(cmd, []byte(output))
+}
+
+func applyPostCheckResultActions(cmd *cobra.Command, ctx *cli.Context, results []CheckResult) ([]CheckResult, error) {
+	if checkBoolFlag(cmd, "unresolvable-only") {
+		specLoader := objects.NewSpecLoader(ctx.ProjectRoot)
+		logger := logging.GetLoggerFromProfile(ctx.Profile)
+		resolver := NewViolationResolver(ctx.ProjectRoot, specLoader, logger)
+
+		snapshot := &CheckSnapshot{
+			Results: results,
+		}
+		filteredSnapshot, err := resolver.FilterResolvableViolations(snapshot)
+		if err != nil {
+			return nil, errfmt.Newf("failed to filter resolvable violations").Wrap(err)
+		}
+		results = filteredSnapshot.Results
+	}
+	if dispatchTo := checkStringFlag(cmd, "dispatch-to"); dispatchTo != "" {
+		if err := dispatchViolationsToInbox(ctx.ProjectRoot, results, dispatchTo); err != nil {
+			logger := logging.GetLoggerFromProfile(ctx.Profile)
+			logging.Fluent(logger).Warn("Failed to dispatch violations to inbox").
+				WithError(err).
+				Log()
+		}
+	}
+	if checkBoolFlag(cmd, "auto-remedy") {
+		applyAutoRemedyWALReconciliation(ProjectRootOrResolve(ctx.ProjectRoot), results)
+	}
+	return results, nil
+}
+
+func renderCheckOutputAndEvaluate(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, outputCtx *OutputResultsContext) error {
 	// Write Tier 1 failing IDs for fast re-check (--write-failing-ids)
 	if err := writeFailingIDsToFile(cmd, results); err != nil {
 		logger := logging.GetLoggerFromProfile(ctx.Profile)
@@ -164,39 +219,35 @@ func outputResults(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, 
 		return err
 	}
 
-	// Handle table format (returns early if handled; includes "Validation run issues" when runIssues set)
-	if err := handleTableFormat(cmd, ctx, results, outputCtx); err != nil {
-		return err
-	}
-	// If table format was handled, return early to avoid calling handleLegacyFormat
-	// which would also output table format
-	if outputCtx.Format == cli.FormatTable || outputCtx.FormatStr == "table" {
-		return evaluateSystemCheckPristine(results, outputCtx.RunIssues, ctx.ProjectRoot, outputResultsOptions(outputCtx))
-	}
-
-	// Handle streaming formats
-	if err := handleStreamingFormat(cmd, ctx, results, outputCtx); err != nil {
-		return err
-	}
-	// If streaming format was handled, return early
-	if outputCtx.Handler != nil && outputCtx.Handler.IsStreaming() {
-		return evaluateSystemCheckPristine(results, outputCtx.RunIssues, ctx.ProjectRoot, outputResultsOptions(outputCtx))
-	}
-
-	// Handle non-streaming formats with handlers
-	if err := handleNonStreamingFormat(cmd, results, outputCtx); err != nil {
-		return err
-	}
-	// If non-streaming format handler was used, return early
-	if outputCtx.Handler != nil && !outputCtx.Handler.IsStreaming() {
-		return evaluateSystemCheckPristine(results, outputCtx.RunIssues, ctx.ProjectRoot, outputResultsOptions(outputCtx))
-	}
-
-	// Fallback to legacy format handlers (only if no handler was used)
-	if err := handleLegacyFormat(cmd, ctx, results, outputCtx); err != nil {
+	if err := dispatchFormattedCheckOutput(cmd, ctx, results, outputCtx); err != nil {
 		return err
 	}
 	return evaluateSystemCheckPristine(results, outputCtx.RunIssues, ctx.ProjectRoot, outputResultsOptions(outputCtx))
+}
+
+func dispatchFormattedCheckOutput(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, outputCtx *OutputResultsContext) error {
+	if err := handleTableFormat(cmd, ctx, results, outputCtx); err != nil {
+		return err
+	}
+	if outputCtx.Format == cli.FormatTable || outputCtx.FormatStr == "table" {
+		return nil
+	}
+
+	if err := handleStreamingFormat(cmd, ctx, results, outputCtx); err != nil {
+		return err
+	}
+	if outputCtx.Handler != nil && outputCtx.Handler.IsStreaming() {
+		return nil
+	}
+
+	if err := handleNonStreamingFormat(cmd, results, outputCtx); err != nil {
+		return err
+	}
+	if outputCtx.Handler != nil && !outputCtx.Handler.IsStreaming() {
+		return nil
+	}
+
+	return handleLegacyFormat(cmd, ctx, results, outputCtx)
 }
 
 // countUnprocessedAutofixBatches returns the number of AUTOFIX-*.json files under .zqk/autofix/
@@ -243,7 +294,9 @@ func clearUnprocessedAutofixBatchesWhenGreen(projectRoot string) {
 		}
 		name := e.Name()
 		if strings.HasPrefix(name, "AUTOFIX-") && strings.HasSuffix(name, ".json") {
-			_ = fileutil.Remove(filepath.Join(autofixDir, name))
+			if err := fileutil.Remove(filepath.Join(autofixDir, name)); err != nil {
+				logging.LogSwallowedError(err)
+			}
 		}
 	}
 }
@@ -279,7 +332,9 @@ func maybePersistSystemCheckCache(cmd *cobra.Command, projectRoot string, result
 		return
 	}
 	cachePath := filepath.Join(logDir, "system-check.json")
-	_ = fileutil.WriteFile(cachePath, append(data, '\n'), paths.FilePerm644)
+	if err := fileutil.WriteStandardFile(cachePath, append(data, '\n')); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // compactCheckEntry is one object in the compact JSON cache: id, path (normalized), issues. Kind is the bucket key.
@@ -290,41 +345,37 @@ type compactCheckEntry struct {
 	AutoFixed []string `json:"auto_fixed,omitempty"`
 }
 
-// PrepareCompactCheckOutputData returns output data for JSON format: summary + results_by_kind (bucketed, paths normalized).
-// Used by the format handler so the written cache (e.g. .zqk/pre-commit/system-check.json) is compact.
-func PrepareCompactCheckOutputData(cmd *cobra.Command, results []CheckResult, bufferCount int, bufferSummary map[string]int, projectRoot string) any {
-	summary := struct {
-		TotalObjects          int                                  `json:"total_objects"`
-		PublicObjects         int                                  `json:"public_objects"`
-		InternalObjects       int                                  `json:"internal_objects"`
-		TotalIssues           int                                  `json:"total_issues"`
-		BlockingIssues        int                                  `json:"blocking_issues"`
-		PublicBlocking        int                                  `json:"public_blocking"`
-		InternalBlocking      int                                  `json:"internal_blocking"`
-		Warnings              int                                  `json:"warnings"`
-		PublicWarnings        int                                  `json:"public_warnings"`
-		InternalWarnings      int                                  `json:"internal_warnings"`
-		Informational         int                                  `json:"informational"`
-		PublicInformational   int                                  `json:"public_informational"`
-		InternalInformational int                                  `json:"internal_informational"`
-		Recommendations       int                                  `json:"recommendations"`
-		ErrorStatusObjects    int                                  `json:"error_status_objects"`
-		AutoFixed             int                                  `json:"auto_fixed"`
-		GhostRefCount         int                                  `json:"ghost_ref_count,omitempty"`
-		PendingAutofixBatches int                                  `json:"pending_autofix_batches,omitempty"`
-		AuditEventsBuffered   int                                  `json:"audit_events_buffered,omitempty"`
-		AuditEventsSummary    map[string]int                       `json:"audit_events_summary,omitempty"`
-		IOResourceTelemetry   *resourcehygiene.IOResourceTelemetry `json:"io_resource_telemetry,omitempty"`
-	}{}
-	summary.TotalObjects = len(results)
-	opCtx := commandContextOrBackground(cmd)
-	if projectRoot != emptyValue {
-		if ioTel, err := resourcehygiene.InspectIOResources(opCtx, projectRoot); err == nil {
-			summary.IOResourceTelemetry = ioTel
-		}
-	}
-	var casDupInv caspkg.CASDuplicateIDInventory
-	results, casDupInv, _ = appendOutputCASAndReverseRefInventories(cmd, projectRoot, results)
+type compactCheckSummary struct {
+	TotalObjects          int                                  `json:"total_objects"`
+	PublicObjects         int                                  `json:"public_objects"`
+	InternalObjects       int                                  `json:"internal_objects"`
+	TotalIssues           int                                  `json:"total_issues"`
+	BlockingIssues        int                                  `json:"blocking_issues"`
+	PublicBlocking        int                                  `json:"public_blocking"`
+	InternalBlocking      int                                  `json:"internal_blocking"`
+	Warnings              int                                  `json:"warnings"`
+	PublicWarnings        int                                  `json:"public_warnings"`
+	InternalWarnings      int                                  `json:"internal_warnings"`
+	Informational         int                                  `json:"informational"`
+	PublicInformational   int                                  `json:"public_informational"`
+	InternalInformational int                                  `json:"internal_informational"`
+	Recommendations       int                                  `json:"recommendations"`
+	ErrorStatusObjects    int                                  `json:"error_status_objects"`
+	AutoFixed             int                                  `json:"auto_fixed"`
+	GhostRefCount         int                                  `json:"ghost_ref_count,omitempty"`
+	PendingAutofixBatches int                                  `json:"pending_autofix_batches,omitempty"`
+	AuditEventsBuffered   int                                  `json:"audit_events_buffered,omitempty"`
+	AuditEventsSummary    map[string]int                       `json:"audit_events_summary,omitempty"`
+	IOResourceTelemetry   *resourcehygiene.IOResourceTelemetry `json:"io_resource_telemetry,omitempty"`
+}
+
+func appendOutputCASInventory(cmd *cobra.Command, projectRoot string, results []CheckResult) ([]CheckResult, caspkg.CASDuplicateIDInventory) {
+	updated, casDupInv, revOrphanInv := appendOutputCASAndReverseRefInventories(cmd, projectRoot, results)
+	_ = revOrphanInv
+	return updated, casDupInv
+}
+
+func tallyCompactSummary(results []CheckResult, summary *compactCheckSummary) {
 	internalByKind := make(map[string]bool, 32)
 	for _, result := range results {
 		isInternal, seen := internalByKind[result.ObjectKind]
@@ -357,6 +408,36 @@ func PrepareCompactCheckOutputData(cmd *cobra.Command, results []CheckResult, bu
 			}
 		}
 	}
+}
+
+func buildCompactCheckMessage(partial bool, bufferCount int) string {
+	switch {
+	case partial && bufferCount > 0:
+		return checkFastPartialVerdict + ". " + fmt.Sprintf("Note: %d audit event(s) are being buffered and will be written/flushed after this operation completes.", bufferCount)
+	case partial:
+		return checkFastPartialVerdict
+	case bufferCount > 0:
+		return fmt.Sprintf("Note: %d audit event(s) are being buffered and will be written/flushed after this operation completes. Run the command again to see final audit event counts.", bufferCount)
+	default:
+		return ""
+	}
+}
+
+// PrepareCompactCheckOutputData returns output data for JSON format: summary + results_by_kind (bucketed, paths normalized).
+// Used by the format handler so the written cache (e.g. .zqk/pre-commit/system-check.json) is compact.
+func PrepareCompactCheckOutputData(cmd *cobra.Command, results []CheckResult, bufferCount int, bufferSummary map[string]int, projectRoot string) any {
+	summary := compactCheckSummary{
+		TotalObjects: len(results),
+	}
+	opCtx := commandContextOrBackground(cmd)
+	if projectRoot != emptyValue {
+		if ioTel, err := resourcehygiene.InspectIOResources(opCtx, projectRoot); err == nil {
+			summary.IOResourceTelemetry = ioTel
+		}
+	}
+	results, casDupInv := appendOutputCASInventory(cmd, projectRoot, results)
+	tallyCompactSummary(results, &summary)
+
 	if bufferCount > 0 {
 		summary.AuditEventsBuffered = bufferCount
 		summary.AuditEventsSummary = bufferSummary
@@ -375,15 +456,6 @@ func PrepareCompactCheckOutputData(cmd *cobra.Command, results []CheckResult, bu
 		summary.TotalIssues += n
 	}
 	partial := checkFastModeEnabled(cmd)
-	msg := ""
-	switch {
-	case partial && bufferCount > 0:
-		msg = checkFastPartialVerdict + ". " + fmt.Sprintf("Note: %d audit event(s) are being buffered and will be written/flushed after this operation completes.", bufferCount)
-	case partial:
-		msg = checkFastPartialVerdict
-	case bufferCount > 0:
-		msg = fmt.Sprintf("Note: %d audit event(s) are being buffered and will be written/flushed after this operation completes. Run the command again to see final audit event counts.", bufferCount)
-	}
 	return struct {
 		Summary          interface{}                        `json:"summary"`
 		ResultsByKind    map[string][]compactCheckEntry     `json:"results_by_kind"`
@@ -397,7 +469,7 @@ func PrepareCompactCheckOutputData(cmd *cobra.Command, results []CheckResult, bu
 		ObjectDraftPlane: objectDraftPlaneInventoryPtr(draftInv),
 		CASDuplicateIDs:  caspkg.CASDuplicateIDInventoryPtr(casDupInv),
 		PartialCheck:     partial,
-		Message:          msg,
+		Message:          buildCompactCheckMessage(partial, bufferCount),
 	}
 }
 
@@ -524,7 +596,7 @@ func outputYAML(cmd *cobra.Command, results []CheckResult, bufferCount int, buff
 	// Calculate summary statistics
 	output.Summary.TotalObjects = len(results)
 	var casDupInv caspkg.CASDuplicateIDInventory
-	results, casDupInv, _ = appendOutputCASAndReverseRefInventories(cmd, projectRoot, results)
+	results, casDupInv = appendOutputCASInventory(cmd, projectRoot, results)
 	for _, result := range results {
 		output.Summary.AutoFixed += len(result.AutoFixed)
 		for _, issue := range result.Issues {
@@ -569,7 +641,7 @@ func outputTable(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, bu
 
 	projectRoot := resolveProjectRootFromCommand(cmd)
 
-	tierFilter, _ := cmd.Flags().GetInt("tier")
+	tierFilter := checkIntFlag(cmd, "tier")
 	tierFilterActive := tierFilter > 0
 	terminalWidth := getTerminalWidth()
 
@@ -816,7 +888,10 @@ func preliminaryCASIssue(r CheckResult) (Issue, bool) {
 	if r.ObjectKind == objects.KindAgentInstruction && strings.EqualFold(strings.TrimSpace(r.Status), objects.ObjectStatusProposed) {
 		return Issue{}, false
 	}
-	isPreliminary, _ := objects.GetGlobalLifecycleLoader().IsPreliminaryStatusForKind(r.ObjectKind, r.Status)
+	isPreliminary, err := objects.GetGlobalLifecycleLoader().IsPreliminaryStatusForKind(r.ObjectKind, r.Status)
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
 	if !isPreliminary {
 		return Issue{}, false
 	}
@@ -875,25 +950,27 @@ func outputResultsOptions(outputCtx *OutputResultsContext) SystemCheckOptions {
 	}
 }
 
-func evaluateSystemCheckPristine(results []CheckResult, runIssues *ValidationRunIssues, projectRoot string, opts ...SystemCheckOptions) error {
-	layer0Count := 0
-	tier1Count := 0
-	warningsCount := 0
-	var errorStatusIDs []string
+type pristineTally struct {
+	layer0Count    int
+	tier1Count     int
+	warningsCount  int
+	errorStatusIDs []string
+}
 
+func tallyPristineResults(results []CheckResult) pristineTally {
+	var tally pristineTally
 	statusMemo := newKindStatusMemo()
 	for _, r := range results {
-		status := strings.ToLower(r.Status)
-		status = strings.ReplaceAll(status, " ", "_")
+		status := strings.ReplaceAll(strings.ToLower(r.Status), " ", "_")
 		if status == "error" || status == "failed" {
-			tier1Count++
+			tally.tier1Count++
 			if id := strings.TrimSpace(r.ObjectID); id != "" {
-				errorStatusIDs = append(errorStatusIDs, id)
+				tally.errorStatusIDs = append(tally.errorStatusIDs, id)
 			}
 		}
 
 		if _, isPreliminary := statusMemo.preliminaryCASIssue(r); isPreliminary {
-			layer0Count++
+			tally.layer0Count++
 		}
 
 		autoFixedRemaining := len(r.AutoFixed)
@@ -902,58 +979,78 @@ func evaluateSystemCheckPristine(results []CheckResult, runIssues *ValidationRun
 				autoFixedRemaining--
 				continue
 			}
-			if issue.Category == categoryIntegrity || issue.Category == categoryRegistration {
-				layer0Count++
-			} else if issue.Tier == 1 {
-				tier1Count++
-			} else if issue.Tier > 1 {
-				warningsCount++
+			switch {
+			case issue.Category == categoryIntegrity || issue.Category == categoryRegistration:
+				tally.layer0Count++
+			case issue.Tier == 1:
+				tally.tier1Count++
+			case issue.Tier > 1:
+				tally.warningsCount++
 			}
 		}
 	}
+	return tally
+}
 
+func detectPristineRunIssues(runIssues *ValidationRunIssues, projectRoot string) (bool, string) {
 	hasRunIssues := false
 	runIssueMsg := ""
 	if runIssues != nil {
-		if runIssues.ForceComplete {
+		switch {
+		case runIssues.ForceComplete:
 			hasRunIssues = true
 			runIssueMsg = "validation run was force-completed"
-		} else if runIssues.WorkerStopTimedOut {
+		case runIssues.WorkerStopTimedOut:
 			hasRunIssues = true
 			runIssueMsg = "validation worker stop timed out"
-		} else if runIssues.CacheSaveTimedOut {
+		case runIssues.CacheSaveTimedOut:
 			hasRunIssues = true
 			runIssueMsg = "validation cache save timed out"
 		}
 	}
-
-	unprocessedBatches := countUnprocessedAutofixBatches(projectRoot)
-	if unprocessedBatches > 0 {
+	if unprocessedBatches := countUnprocessedAutofixBatches(projectRoot); unprocessedBatches > 0 {
 		hasRunIssues = true
 		runIssueMsg = fmt.Sprintf("%d unprocessed autofix batch(es) pending", unprocessedBatches)
 	}
+	return hasRunIssues, runIssueMsg
+}
 
-	if layer0Count > 0 {
+func shouldIgnorePristineWarnings(opts []SystemCheckOptions) bool {
+	if len(opts) == 0 {
+		return false
+	}
+	if opts[0].IgnoreWarnings {
+		return true
+	}
+	fl := strings.ToLower(strings.TrimSpace(opts[0].FailLevel))
+	return fl == "error" || fl == "blocking"
+}
+
+func evaluateSystemCheckPristine(results []CheckResult, runIssues *ValidationRunIssues, projectRoot string, opts ...SystemCheckOptions) error {
+	tally := tallyPristineResults(results)
+	hasRunIssues, runIssueMsg := detectPristineRunIssues(runIssues, projectRoot)
+
+	if tally.layer0Count > 0 {
 		return &SystemCheckError{
 			ExitCodeVal:   2,
-			Message:       fmt.Sprintf("system check failed with exit code 2: %d Layer 0 CAS & integrity blocker(s) found", layer0Count),
-			Layer0Count:   layer0Count,
-			Tier1Count:    tier1Count,
-			WarningsCount: warningsCount,
+			Message:       fmt.Sprintf("system check failed with exit code 2: %d Layer 0 CAS & integrity blocker(s) found", tally.layer0Count),
+			Layer0Count:   tally.layer0Count,
+			Tier1Count:    tally.tier1Count,
+			WarningsCount: tally.warningsCount,
 		}
 	}
 
-	if tier1Count > 0 {
-		msg := fmt.Sprintf("system check failed with exit code 1: %d Tier 1 blocking violation(s) found", tier1Count)
-		if len(errorStatusIDs) > 0 {
-			msg += fmt.Sprintf("; error-status: %s", strings.Join(errorStatusIDs, ", "))
+	if tally.tier1Count > 0 {
+		msg := fmt.Sprintf("system check failed with exit code 1: %d Tier 1 blocking violation(s) found", tally.tier1Count)
+		if len(tally.errorStatusIDs) > 0 {
+			msg += fmt.Sprintf("; error-status: %s", strings.Join(tally.errorStatusIDs, ", "))
 		}
 		return &SystemCheckError{
 			ExitCodeVal:   1,
 			Message:       msg,
 			Layer0Count:   0,
-			Tier1Count:    tier1Count,
-			WarningsCount: warningsCount,
+			Tier1Count:    tally.tier1Count,
+			WarningsCount: tally.warningsCount,
 		}
 	}
 
@@ -964,25 +1061,11 @@ func evaluateSystemCheckPristine(results []CheckResult, runIssues *ValidationRun
 		}
 	}
 
-	shouldIgnoreWarnings := false
-	if len(opts) > 0 {
-		if opts[0].IgnoreWarnings {
-			shouldIgnoreWarnings = true
-		}
-		fl := strings.ToLower(strings.TrimSpace(opts[0].FailLevel))
-		if fl == "error" || fl == "blocking" {
-			shouldIgnoreWarnings = true
-		}
-	}
-
-	if warningsCount > 0 {
-		if shouldIgnoreWarnings {
-			return nil
-		}
+	if tally.warningsCount > 0 && !shouldIgnorePristineWarnings(opts) {
 		return &SystemCheckError{
 			ExitCodeVal:   3,
-			Message:       fmt.Sprintf("system check failed with exit code 3: %d non-blocking warning(s) found", warningsCount),
-			WarningsCount: warningsCount,
+			Message:       fmt.Sprintf("system check failed with exit code 3: %d non-blocking warning(s) found", tally.warningsCount),
+			WarningsCount: tally.warningsCount,
 		}
 	}
 
@@ -1081,7 +1164,7 @@ func writeRemedySummaryWithContext(buf *strings.Builder, ctx context.Context, cm
 		return
 	}
 
-	autoRemedy, _ := cmd.Flags().GetBool("auto-remedy")
+	autoRemedy := checkBoolFlag(cmd, "auto-remedy")
 	if autoRemedy {
 		report, err := engine.Apply(ctx, plans)
 		if err == nil && report != nil && report.TotalApplied > 0 {

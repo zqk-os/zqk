@@ -16,10 +16,10 @@ import (
 	"github.com/zqk-os/zqk/pkg/config"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
-	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/vds"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -27,25 +27,39 @@ import (
 
 // NewInitCmd creates a new init command
 func NewInitCmd() *cobra.Command {
-	var (
-		projectName           string
-		template              string
-		force                 bool
-		snapshotPath          string
-		answerFilePath        string
-		legacy                bool
-		merge                 bool
-		wipe                  bool
-		discover              bool
-		withMaintenanceJobs   bool
-		withOnboardingRoadmap bool
-		simple                bool
-		advanced              bool
-		importOntology        string
-		seedPath              string
-		seedConflictPolicy    string
-	)
+	initCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemInitCommandBuilder(), &cobra.Command{
+		Use: "init",
+	})
+	configureInitFlags(initCmd)
+	cli.RequireSession(initCmd, false)
+	cli.RequireStorage(initCmd, false)
+	cli.RequireSchedulerCheck(initCmd, false)
 
+	initCmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		return dispatchInitCmd(cmd)
+	}
+
+	applyInitHelp(initCmd)
+	return initCmd
+}
+
+func configureInitFlags(initCmd *cobra.Command) {
+	initCmd.Flags().Bool("rules-only", false, "Generate only multi-host IDE rules without creating full kernel directory structure")
+	initCmd.Flags().Bool("lite", false, "Zero-bloat zgrep-first setup (trigram index, compliance telemetry, IDE rules) without seeding .zqk/process CAS")
+	initCmd.Flags().Bool("with-mcp", false, "With --lite, also wire ZQK MCP server configuration for detected IDEs (Cursor, Claude Code, Windsurf, Cline)")
+	initCmd.Flags().Bool("with-hooks", false, "With --lite, install non-destructive PreToolUse zgrep compliance hook (.agents/hooks.json) for Day-1 Pilot ROI telemetry")
+	if initCmd.Flags().Lookup(cli.FlagDryRun) == nil {
+		initCmd.Flags().Bool(cli.FlagDryRun, false, "Preview initialization actions without creating or modifying files")
+	}
+	if initCmd.Flags().Lookup("seed") == nil {
+		initCmd.Flags().String("seed", "", "Seed the initialized kernel from a portable compressed snapshot (.csnap) and run agent-onboard host projection")
+	}
+	if initCmd.Flags().Lookup("on-conflict") == nil {
+		initCmd.Flags().String("on-conflict", string(storage.ConflictPolicyOverwrite), "Conflict policy when applying --seed objects: skip, overwrite, or error")
+	}
+}
+
+func applyInitHelp(initCmd *cobra.Command) {
 	helpBuilder := clipkg.DynamicHelpBuilder(
 		"Initialize a new ZQK project",
 		"Initialize a new ZQK project in the current directory.",
@@ -73,101 +87,106 @@ func NewInitCmd() *cobra.Command {
 		AddExample("Greenfield with maintenance jobs", "%s init --with-maintenance-jobs").
 		AddExample("Greenfield with onboarding curriculum", "%s init --with-onboarding-roadmap").
 		ExcludeCommonFlags()
-
-	initCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemInitCommandBuilder(), &cobra.Command{
-		Use: "init",
-	})
-	initCmd.Flags().Bool("rules-only", false, "Generate only multi-host IDE rules without creating full kernel directory structure")
-	initCmd.Flags().Bool("lite", false, "Zero-bloat zgrep-first setup (trigram index, compliance telemetry, IDE rules) without seeding .zqk/process CAS")
-	initCmd.Flags().Bool("with-mcp", false, "With --lite, also wire ZQK MCP server configuration for detected IDEs (Cursor, Claude Code, Windsurf, Cline)")
-	initCmd.Flags().Bool("with-hooks", false, "With --lite, install non-destructive PreToolUse zgrep compliance hook (.agents/hooks.json) for Day-1 Pilot ROI telemetry")
-	if initCmd.Flags().Lookup(cli.FlagDryRun) == nil {
-		initCmd.Flags().Bool(cli.FlagDryRun, false, "Preview initialization actions without creating or modifying files")
-	}
-	if initCmd.Flags().Lookup("seed") == nil {
-		initCmd.Flags().String("seed", "", "Seed the initialized kernel from a portable compressed snapshot (.csnap) and run agent-onboard host projection")
-	}
-	if initCmd.Flags().Lookup("on-conflict") == nil {
-		initCmd.Flags().String("on-conflict", string(storage.ConflictPolicyOverwrite), "Conflict policy when applying --seed objects: skip, overwrite, or error")
-	}
-	cli.RequireSession(initCmd, false)
-	cli.RequireStorage(initCmd, false)
-	cli.RequireSchedulerCheck(initCmd, false)
-
-	initCmd.RunE = func(cmd *cobra.Command, args []string) error {
-		if cli.IsDryRun(cmd) {
-			return renderInitDryRun(cmd)
-		}
-		var earlyFlags clipkg.FlagBag
-		liteMode := earlyFlags.Bool(cmd, "lite")
-		rulesOnly := earlyFlags.Bool(cmd, "rules-only")
-		if err := earlyFlags.Err(); err != nil {
-			return err
-		}
-		if liteMode {
-			forceFlag := earlyFlags.Bool(cmd, "force")
-			withMCP := earlyFlags.Bool(cmd, "with-mcp")
-			withHooks := earlyFlags.Bool(cmd, "with-hooks")
-			if err := earlyFlags.Err(); err != nil {
-				return err
-			}
-			root := determineProjectRoot()
-			if root == emptyValue {
-				cwd, err := fileutil.Getwd()
-				if err != nil {
-					return errfmt.Newf("failed to get current directory").Wrap(err)
-				}
-				root = cwd
-			}
-			return runLiteInit(cmd, root, forceFlag, withMCP, withHooks)
-		}
-		if rulesOnly {
-			force, _ := cmd.Flags().GetBool("force")
-			root, _ := cli.ResolveCommandProjectRoot(cmd)
-			if root == "" {
-				root = paths.FindNearestProjectRoot(".")
-			}
-			res, err := agentrules.GenerateRules(root, agentrules.RulesGenerateOptions{
-				Hosts: []string{"all"},
-				Force: force,
-			})
-			if err != nil {
-				return err
-			}
-			cmd.Printf("Generated multi-host IDE rules in %s\n", root)
-			for _, file := range res.Written {
-				cmd.Printf("  ✓ Wrote %s\n", file)
-			}
-			for _, file := range res.Skipped {
-				cmd.Printf("  ⚠️ Skipped %s (already exists, use --force to overwrite)\n", file)
-			}
-			return nil
-		}
-
-		projectName, _ = cmd.Flags().GetString("project-name")
-		template, _ = cmd.Flags().GetString("template")
-		force, _ = cmd.Flags().GetBool("force")
-		snapshotPath, _ = cmd.Flags().GetString("from-snapshot")
-		answerFilePath, _ = cmd.Flags().GetString("answer-file")
-		legacy, _ = cmd.Flags().GetBool("legacy")
-		merge, _ = cmd.Flags().GetBool("merge")
-		wipe, _ = cmd.Flags().GetBool("wipe")
-		discover, _ = cmd.Flags().GetBool("discover")
-		withMaintenanceJobs, _ = cmd.Flags().GetBool("with-maintenance-jobs")
-		withOnboardingRoadmap, _ = cmd.Flags().GetBool("with-onboarding-roadmap")
-		simple, _ = cmd.Flags().GetBool("simple")
-		advanced, _ = cmd.Flags().GetBool("advanced")
-		importOntology, _ = cmd.Flags().GetString("import-ontology")
-		seedPath, _ = cmd.Flags().GetString("seed")
-		seedConflictPolicy, _ = cmd.Flags().GetString("on-conflict")
-		noStarter := resolveInitNoStarter(cmd)
-		return runInit(cmd, projectName, template, force, snapshotPath, answerFilePath, legacy, merge, wipe, discover, withMaintenanceJobs, withOnboardingRoadmap, simple, advanced, importOntology, seedPath, seedConflictPolicy, noStarter)
-	}
-
-	// Apply help builder to command
 	helpBuilder.ApplyToCommand(initCmd)
+}
 
-	return initCmd
+func dispatchInitCmd(cmd *cobra.Command) error {
+	if cli.IsDryRun(cmd) {
+		return renderInitDryRun(cmd)
+	}
+	var earlyFlags clipkg.FlagBag
+	liteMode := earlyFlags.Bool(cmd, "lite")
+	rulesOnly := earlyFlags.Bool(cmd, "rules-only")
+	if err := earlyFlags.Err(); err != nil {
+		return err
+	}
+	if liteMode {
+		return executeLiteInit(cmd, &earlyFlags)
+	}
+	if rulesOnly {
+		return executeRulesOnlyInit(cmd, &earlyFlags)
+	}
+	return executeStandardInit(cmd)
+}
+
+func resolveInitRootOrCwd() (string, error) {
+	root := determineProjectRoot()
+	if root != emptyValue {
+		return root, nil
+	}
+	cwd, err := fileutil.Getwd()
+	if err != nil {
+		return "", errfmt.Newf("failed to get current directory").Wrap(err)
+	}
+	return cwd, nil
+}
+
+func executeLiteInit(cmd *cobra.Command, earlyFlags *clipkg.FlagBag) error {
+	forceFlag := earlyFlags.Bool(cmd, "force")
+	withMCP := earlyFlags.Bool(cmd, "with-mcp")
+	withHooks := earlyFlags.Bool(cmd, "with-hooks")
+	if err := earlyFlags.Err(); err != nil {
+		return err
+	}
+	root, err := resolveInitRootOrCwd()
+	if err != nil {
+		return err
+	}
+	return runLiteInit(cmd, root, forceFlag, withMCP, withHooks)
+}
+
+func executeRulesOnlyInit(cmd *cobra.Command, earlyFlags *clipkg.FlagBag) error {
+	force := earlyFlags.Bool(cmd, "force")
+	if err := earlyFlags.Err(); err != nil {
+		return err
+	}
+	root, err := cli.ResolveCommandProjectRoot(cmd)
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
+	if root == "" {
+		root = paths.FindNearestProjectRoot(".")
+	}
+	res, err := agentrules.GenerateRules(root, agentrules.RulesGenerateOptions{
+		Hosts: []string{"all"},
+		Force: force,
+	})
+	if err != nil {
+		return err
+	}
+	cmd.Printf("Generated multi-host IDE rules in %s\n", root)
+	for _, file := range res.Written {
+		cmd.Printf("  ✓ Wrote %s\n", file)
+	}
+	for _, file := range res.Skipped {
+		cmd.Printf("  ⚠️ Skipped %s (already exists, use --force to overwrite)\n", file)
+	}
+	return nil
+}
+
+func executeStandardInit(cmd *cobra.Command) error {
+	var flags clipkg.FlagBag
+	projectName := flags.String(cmd, "project-name")
+	template := flags.String(cmd, "template")
+	force := flags.Bool(cmd, "force")
+	snapshotPath := flags.String(cmd, "from-snapshot")
+	answerFilePath := flags.String(cmd, "answer-file")
+	legacy := flags.Bool(cmd, "legacy")
+	merge := flags.Bool(cmd, "merge")
+	wipe := flags.Bool(cmd, "wipe")
+	discover := flags.Bool(cmd, "discover")
+	withMaintenanceJobs := flags.Bool(cmd, "with-maintenance-jobs")
+	withOnboardingRoadmap := flags.Bool(cmd, "with-onboarding-roadmap")
+	simple := flags.Bool(cmd, "simple")
+	advanced := flags.Bool(cmd, "advanced")
+	importOntology := flags.String(cmd, "import-ontology")
+	seedPath := flags.String(cmd, "seed")
+	seedConflictPolicy := flags.String(cmd, "on-conflict")
+	if err := flags.Err(); err != nil {
+		return err
+	}
+	noStarter := resolveInitNoStarter(cmd)
+	return runInit(cmd, projectName, template, force, snapshotPath, answerFilePath, legacy, merge, wipe, discover, withMaintenanceJobs, withOnboardingRoadmap, simple, advanced, importOntology, seedPath, seedConflictPolicy, noStarter)
 }
 
 func resolveInitNoStarter(cmd *cobra.Command) bool {
@@ -184,14 +203,17 @@ func resolveInitNoStarter(cmd *cobra.Command) bool {
 
 // Helper functions are defined here and shared with init_impl.go
 
+func optionalInitStringFlag(cmd *cobra.Command, name string) (string, error) {
+	if cmd == nil || cmd.Flags().Lookup(name) == nil {
+		return "", nil
+	}
+	return cmd.Flags().GetString(name)
+}
+
 func renderInitDryRun(cmd *cobra.Command) error {
-	root := determineProjectRoot()
-	if root == emptyValue {
-		cwd, err := fileutil.Getwd()
-		if err != nil {
-			return errfmt.Newf("failed to get current directory").Wrap(err)
-		}
-		root = cwd
+	root, err := resolveInitRootOrCwd()
+	if err != nil {
+		return err
 	}
 	if err := paths.ValidateProjectRootNesting(root); err != nil {
 		return errfmt.Errorf("cannot initialize project: %w", err)
@@ -207,9 +229,15 @@ func renderInitDryRun(cmd *cobra.Command) error {
 	} else {
 		fmt.Fprintln(out, "  • Starter spine: would seed *-STARTER-COMMUNITY-001 onboarding objects")
 	}
-	seedPath, _ := cmd.Flags().GetString("seed")
+	seedPath, err := optionalInitStringFlag(cmd, "seed")
+	if err != nil {
+		return err
+	}
 	if strings.TrimSpace(seedPath) != emptyValue {
-		rawPolicy, _ := cmd.Flags().GetString("on-conflict")
+		rawPolicy, err := optionalInitStringFlag(cmd, "on-conflict")
+		if err != nil {
+			return err
+		}
 		policy, err := storage.ParseConflictPolicy(rawPolicy)
 		if err != nil {
 			return err
@@ -285,7 +313,7 @@ func writeProjectConfigFiles(projectDataDir, projectName, template string, force
 	if err := fileutil.MkdirAll(filepath.Dir(canonicalPath), paths.DirPerm755); err != nil {
 		return err
 	}
-	return fileutil.WriteFile(canonicalPath, []byte(content), paths.FilePerm644) //nolint:gosec // Config - 0600 acceptable
+	return fileutil.WriteStandardFile(canonicalPath, []byte(content))
 }
 
 // writeMCPConfigFile writes a default MCP configuration to .zqk/mcp/config.yaml
@@ -340,7 +368,7 @@ updated_at: %s
 	if err := fileutil.MkdirAll(accountsDir, paths.DirPerm755); err != nil {
 		return err
 	}
-	cas := filecas.NewContentAddressableStorage(accountsDir, objects.KindAccount)
+	cas := storage.OpenContentAddressableStorage(accountsDir, objects.KindAccount)
 
 	// Clean up and migrate legacy unindexed files (system.yaml or {id}.yaml) if present.
 	legacyNames := []string{"system.yaml", accID + ".yaml"}
@@ -498,7 +526,7 @@ func updateGitignore(gitignorePath string) error {
 		gitignoreContent += m + "\n"
 	}
 
-	return fileutil.WriteFile(gitignorePath, []byte(gitignoreContent), paths.FilePerm644) //nolint:gosec // Gitignore files - 0600 is acceptable
+	return fileutil.WriteStandardFile(gitignorePath, []byte(gitignoreContent))
 }
 
 func endsWithNewline(s string) bool {
