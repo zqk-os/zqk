@@ -27,11 +27,8 @@ func initEntityCypherQuery(kind string) (string, map[string]any) {
 	return fmt.Sprintf(ConstStreamMatchNStrEntity, toLabel(kind)), make(map[string]any)
 }
 
-// List lists objects with filtering, sorting, pagination, and grouping
-// List retrieves objects matching the filter criteria
-//
-//nolint:gocyclo // Function orchestrates query building and result processing; complexity reduced via helper methods
-func (g *GraphObjectStorage) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter) (*QueryResult, error) { //nolint:gocritic // Interface requires value semantics for ListFilter
+// List retrieves objects matching the filter criteria with filtering, sorting, pagination, and grouping.
+func (g *GraphObjectStorage) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, filter ListFilter) (*QueryResult, error) {
 	var out *QueryResult
 	err := g.runReadQuery(ctx, secCtx, filter.Kind, func(qCtx context.Context) error {
 		query, params := g.buildListQuery(&filter, storageCtx, secCtx)
@@ -47,7 +44,7 @@ func (g *GraphObjectStorage) List(ctx context.Context, secCtx *pkgctx.SecurityCo
 }
 
 // buildListQuery builds the complete Cypher query for listing objects
-func (g *GraphObjectStorage) buildListQuery(filter *ListFilter, storageCtx *pkgctx.StorageContext, secCtx *pkgctx.SecurityContext) (query string, params map[string]any) {
+func (g *GraphObjectStorage) buildListQuery(filter *ListFilter, storageCtx *StorageContext, secCtx *pkgctx.SecurityContext) (query string, params map[string]any) {
 	query, params = initEntityCypherQuery(filter.Kind)
 
 	// Inject namespace_id if restricted by security context
@@ -115,7 +112,7 @@ func (g *GraphObjectStorage) addFiltersToQuery(query string, filter *ListFilter,
 // calculateEffectiveLimit returns the effective list limit.
 // When filter.Limit is 0, return 0. When filter.Limit > 0 (explicit), return it unchanged;
 // MaxPageSize is not applied to explicit limits.
-func (g *GraphObjectStorage) calculateEffectiveLimit(filter *ListFilter, _ *pkgctx.StorageContext) int {
+func (g *GraphObjectStorage) calculateEffectiveLimit(filter *ListFilter, _ *StorageContext) int {
 	if filter == nil {
 		return 0
 	}
@@ -126,7 +123,7 @@ func (g *GraphObjectStorage) calculateEffectiveLimit(filter *ListFilter, _ *pkgc
 }
 
 // addGroupingAndReturnToQuery adds WITH, RETURN, and ORDER BY clauses
-func (g *GraphObjectStorage) addGroupingAndReturnToQuery(query string, filter *ListFilter, storageCtx *pkgctx.StorageContext) string {
+func (g *GraphObjectStorage) addGroupingAndReturnToQuery(query string, filter *ListFilter, storageCtx *StorageContext) string {
 	if filter.GroupBy != emptyValue && storageCtx.EnableGrouping {
 		groupKeyExpr := fmt.Sprintf("n.%s", filter.GroupBy)
 		if filter.GroupBy == "created_at" || filter.GroupBy == "updated_at" {
@@ -253,7 +250,7 @@ func (g *GraphObjectStorage) extractNodeFromRow(row map[string]any) *provider.No
 }
 
 // buildListResult builds the final QueryResult with grouping if needed
-func (g *GraphObjectStorage) buildListResult(objectList []map[string]any, filter *ListFilter, storageCtx *pkgctx.StorageContext) *QueryResult {
+func (g *GraphObjectStorage) buildListResult(objectList []map[string]any, filter *ListFilter, storageCtx *StorageContext) *QueryResult {
 	result := &QueryResult{
 		Groups: make(map[string][]map[string]any),
 		Meta:   map[string]any{"total_count": len(objectList)},
@@ -289,7 +286,7 @@ func (g *GraphObjectStorage) flattenGroups(groups map[string][]map[string]any) [
 }
 
 // Query executes a custom query (Cypher or Vector for graph backend)
-func (g *GraphObjectStorage) Query(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, query Query) (*QueryResult, error) {
+func (g *GraphObjectStorage) Query(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, query Query) (*QueryResult, error) {
 	ctx, cancel := pkgctx.EnforceTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if query.Type != QueryTypeCypher && query.Type != QueryTypeVector && query.Type != QueryTypeHierarchicalVector {

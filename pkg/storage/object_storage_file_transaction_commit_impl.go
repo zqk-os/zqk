@@ -7,7 +7,6 @@ import (
 	"maps"
 	"path/filepath"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/kernelcas"
@@ -31,19 +30,18 @@ func (tx *FileObjectTransaction) commitStageWriteBehindBatchWAL(ctx context.Cont
 	}
 
 	var appendErr error
-	_ = concurrency.RunInLockOrLog(&f.walMu, locknames.LockNameCommitBatchWal, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageLock(&f.walMu, locknames.LockNameCommitBatchWal, func() {
 		activeWAL := f.loadWAL()
 		if activeWAL == nil {
 			appendErr = errfmt.Errorf("WAL closed during commit")
-			return nil
+			return
 		}
 		if err := activeWAL.AppendBatch(recs); err != nil {
 			appendErr = err
 			logging.LogSwallowedError(err)
-			return nil
+			return
 		}
 		appendErr = activeWAL.Sync()
-		return nil
 	})
 	if failedAppend := appendErr; failedAppend != nil {
 		logging.LogSwallowedError(failedAppend)
@@ -131,10 +129,8 @@ func (tx *FileObjectTransaction) commitStageApplyAllDeletesBatch(ctx context.Con
 			for _, op := range ops {
 				ids = append(ids, op.id)
 				f.removeStreamLocation(op.id, kind)
-				var _err_83884841 = RemoveStreamBackedCurrentState(f.projectRoot, kind, op.id)
-				if //nolint:errcheck // best-effort overlay cleanup
-				_err_83884841 != nil {
-					logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, _err_83884841).Log()
+				if overlayErr := RemoveStreamBackedCurrentState(f.projectRoot, kind, op.id); overlayErr != nil {
+					logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, overlayErr).Log()
 				}
 			}
 			if err := BatchAddStreamDeletedIDs(f.projectRoot, kind, ids); err != nil {
@@ -204,7 +200,9 @@ func (tx *FileObjectTransaction) commitStageApplyAllDeletesBatch(ctx context.Con
 							hashRegistry.DeleteHash(op.id + config.YAMLExtension)
 							hashRegistry.DeleteHash(op.id + config.YAMLAltExtension)
 						}
-						_ = tx.storage.saveHashRegistry(hashRegistry)
+						if saveErr := tx.storage.saveHashRegistry(hashRegistry); saveErr != nil {
+							logging.LogSwallowedError(saveErr)
+						}
 					}
 				}
 			}
@@ -220,7 +218,7 @@ func (tx *FileObjectTransaction) commitStageApplyPerOpMixed(ctx context.Context,
 		switch op.opType {
 		case OpCreate:
 			if err := tx.storage.Create(ctx, secCtx, op.obj); err != nil {
-				_ = tx.Rollback(ctx)
+				tx.rollbackAndLog(ctx)
 				return nil, errfmt.Errorf(ConstStreamFailedToCreateObjectStrErr, op.id, err)
 			}
 			tx.applied = append(tx.applied, appliedTxOp{opType: OpCreate, id: op.id})
@@ -230,7 +228,7 @@ func (tx *FileObjectTransaction) commitStageApplyPerOpMixed(ctx context.Context,
 				prevObj = maps.Clone(existing)
 			}
 			if err := tx.storage.Update(ctx, secCtx, op.id, op.updates); err != nil {
-				_ = tx.Rollback(ctx)
+				tx.rollbackAndLog(ctx)
 				return nil, errfmt.Errorf(ConstStreamFailedToUpdateObjectStrErr, op.id, err)
 			}
 			tx.applied = append(tx.applied, appliedTxOp{opType: OpUpdate, id: op.id, prevObj: prevObj})
@@ -317,35 +315,49 @@ func (f *FileObjectStorage) prepareBatchWALRecords(ctx context.Context, secCtx *
 	return recs, nil
 }
 
+func (tx *FileObjectTransaction) rollbackAndLog(ctx context.Context) {
+	if err := tx.Rollback(ctx); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func prepareRollbackRestoreMap(prevObj map[string]any) map[string]any {
+	restore := maps.Clone(prevObj)
+	for k, v := range restore {
+		if s, ok := v.(string); ok && s == "" {
+			delete(restore, k)
+		}
+	}
+	// Strip immutable/auto-managed provenance metadata so rollback restoration
+	// never collides with provenance guards or updated_at optimistic checks.
+	delete(restore, objects.FieldKeyUpdatedAt)
+	delete(restore, objects.FieldKeyUpdatedBy)
+	delete(restore, objects.FieldKeyCreatedAt)
+	delete(restore, objects.FieldKeyCreatedBy)
+	delete(restore, "cas_address")
+	delete(restore, "hash")
+	return restore
+}
+
 func (tx *FileObjectTransaction) rollbackApplied(ctx context.Context, secCtx *pkgctx.SecurityContext) {
 	cliCtx := pkgctx.WithAllowCoreObjectDelete(kernelcas.WithCommit(WithCLIOperation(ctx)))
 	for i := len(tx.applied) - 1; i >= 0; i-- {
 		act := tx.applied[i]
+		var rbErr error
 		switch act.opType {
 		case OpCreate:
-			_ = tx.storage.Delete(cliCtx, secCtx, act.id, false)
+			rbErr = tx.storage.Delete(cliCtx, secCtx, act.id, false)
 		case OpUpdate:
 			if act.prevObj != nil {
-				restore := maps.Clone(act.prevObj)
-				for k, v := range restore {
-					if s, ok := v.(string); ok && s == "" {
-						delete(restore, k)
-					}
-				}
-				// Strip immutable/auto-managed provenance metadata so rollback restoration
-				// never collides with provenance guards or updated_at optimistic checks.
-				delete(restore, objects.FieldKeyUpdatedAt)
-				delete(restore, objects.FieldKeyUpdatedBy)
-				delete(restore, objects.FieldKeyCreatedAt)
-				delete(restore, objects.FieldKeyCreatedBy)
-				delete(restore, "cas_address")
-				delete(restore, "hash")
-				_ = tx.storage.Update(cliCtx, secCtx, act.id, restore)
+				rbErr = tx.storage.Update(cliCtx, secCtx, act.id, prepareRollbackRestoreMap(act.prevObj))
 			}
 		case OpDelete:
 			if act.prevObj != nil {
-				_ = tx.storage.Create(cliCtx, secCtx, act.prevObj)
+				rbErr = tx.storage.Create(cliCtx, secCtx, act.prevObj)
 			}
+		}
+		if rbErr != nil {
+			logging.LogSwallowedError(rbErr)
 		}
 	}
 	tx.applied = nil

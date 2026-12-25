@@ -17,6 +17,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage/crud"
 	"github.com/zqk-os/zqk/pkg/when"
@@ -57,19 +58,9 @@ func tdeInboxFilePath(projectRoot, id string, now time.Time) (string, bool) {
 	return filepath.Join(inboxPath, filename), true
 }
 
-func (f *FileObjectStorage) prepareFileObjectUpdate(ctx context.Context, secCtx *pkgctx.SecurityContext, id string, updates map[string]any) (*fileObjectUpdatePrep, error) {
-	// Infer kind from ID first (more reliable than reading from file)
-	if err := f.idValidator.LoadPatterns(); err != nil {
-		return nil, errfmt.Newf(ErrMsgLoadIDPatterns).Wrap(err)
-	}
-	kind := f.idValidator.InferKindFromID(id)
-	if kind == emptyValue {
-		return nil, errfmt.Errorf(ErrMsgInferKindFailed, id)
-	}
-
+func (f *FileObjectStorage) loadExistingObjectForUpdate(ctx context.Context, secCtx *pkgctx.SecurityContext, id, kind string, updates map[string]any) (map[string]any, error) {
 	// For keystore_entry, we need to read with system context to get all fields
-	// (including credential_hash which is required for validation)
-	// Access control will be applied when the updated object is read later
+	// (including credential_hash which is required for validation).
 	var existing map[string]any
 	var err error
 	keystoreDir := objects.GetDirectoryFromKind(objects.KindKeystoreEntry)
@@ -81,192 +72,169 @@ func (f *FileObjectStorage) prepareFileObjectUpdate(ctx context.Context, secCtx 
 	}).OrElse(func() {
 		existing, err = f.Read(ctx, secCtx, id)
 	}).Run()
-	if err != nil {
-		if !crud.LiveCASBlobUnreadable(err) {
-			return nil, err
-		}
-		// Unparseable live blob (committed conflict markers, truncated YAML):
-		// merge-with-current is impossible. Treat the update map as the full replacement
-		// when it carries the same id (repair-yaml / --file rewrite).
-		updateID, _ := updates[objects.FieldKeyID].(string)
-		if strings.TrimSpace(updateID) != id {
-			return nil, err
-		}
-		existing = maps.Clone(updates)
-		if existing == nil {
-			existing = make(map[string]any)
-		}
+	if err == nil {
+		return existing, nil
 	}
-
-	// Ensure kind matches inferred kind (not ontology from file)
-	existing[objects.FieldKeyKind] = kind
-
-	// Capture previous state for change journal BEFORE merging updates
-	previousStateForJournal := make(map[string]any)
-	maps.Copy(previousStateForJournal, existing)
-
-	// Check for blocking issues before write operations (except for automated kinds)
-	if err := f.checkForBlockingIssuesBeforeWrite(ctx, OpUpdate, kind, id); err != nil {
+	if !crud.LiveCASBlobUnreadable(err) {
 		return nil, err
 	}
-
-	// Check permission
-	if err := f.checkPermission(secCtx, "write", kind); err != nil {
+	// Unparseable live blob (committed conflict markers, truncated YAML):
+	// merge-with-current is impossible. Treat the update map as the full replacement
+	// when it carries the same id (repair-yaml / --file rewrite).
+	if strings.TrimSpace(objects.GetString(updates, objects.FieldKeyID)) != id {
 		return nil, err
 	}
+	replaced := maps.Clone(updates)
+	if replaced == nil {
+		replaced = make(map[string]any)
+	}
+	return replaced, nil
+}
 
-	// For keystore_entry, verify user owns the entry or is admin
-	if keystoreDir != emptyValue && objects.GetDirectoryFromKind(kind) == keystoreDir {
-		entryAccountID, _ := existing[objects.FieldKeyAccountID].(string)
-		isAdmin := slices.Contains(secCtx.Roles, "admin")
-		if !isAdmin && entryAccountID != secCtx.AccountID {
-			return nil, errfmt.Errorf(ErrMsgPermUpdateKeystore)
+func validateKeystoreUpdatePermissions(secCtx *pkgctx.SecurityContext, kind string, existing, updates map[string]any) error {
+	keystoreDir := objects.GetDirectoryFromKind(objects.KindKeystoreEntry)
+	if keystoreDir == emptyValue || objects.GetDirectoryFromKind(kind) != keystoreDir {
+		return nil
+	}
+	entryAccountID := objects.GetString(existing, objects.FieldKeyAccountID)
+	if !slices.Contains(secCtx.Roles, "admin") && entryAccountID != secCtx.AccountID {
+		return errfmt.Errorf(ErrMsgPermUpdateKeystore)
+	}
+	// Prevent non-system users from updating credential_hash or salt.
+	if secCtx != nil && secCtx.AccountID != pkgctx.SystemAccountID {
+		if _, hasHash := updates[objects.FieldKeyCredentialHash]; hasHash {
+			return errfmt.Errorf(ErrMsgPermUpdateCredHash)
 		}
-		// Prevent non-system users from updating credential_hash or salt
-		if secCtx != nil && secCtx.AccountID != pkgctx.SystemAccountID {
-			if _, hasHash := updates[objects.FieldKeyCredentialHash]; hasHash {
-				return nil, errfmt.Errorf(ErrMsgPermUpdateCredHash)
-			}
-			if _, hasSalt := updates[objects.FieldKeySalt]; hasSalt {
-				return nil, errfmt.Errorf(ErrMsgPermUpdateSalt)
-			}
+		if _, hasSalt := updates[objects.FieldKeySalt]; hasSalt {
+			return errfmt.Errorf(ErrMsgPermUpdateSalt)
+		}
+	}
+	return nil
+}
+
+func (f *FileObjectStorage) resolveLifecycleLoader() *objects.LifecycleLoader {
+	if loader := f.GetLifecycleLoader(); loader != nil {
+		return loader
+	}
+	return objects.GetGlobalLifecycleLoader()
+}
+
+func (f *FileObjectStorage) validateAndApplyLifecycleTransitionForUpdate(ctx context.Context, secCtx *pkgctx.SecurityContext, kind, id string, existing, updates map[string]any) error {
+	s := objects.GetString(updates, objects.FieldKeyStatus)
+	if s == emptyValue {
+		return nil
+	}
+	canonical, canonErr := canonicalizePersistedLifecycleStatus(f.GetLifecycleLoader(), kind, s)
+	if canonErr != nil {
+		return canonErr
+	}
+	updates[objects.FieldKeyStatus] = canonical
+
+	existingStatus := objects.GetString(existing, objects.FieldKeyStatus)
+	loader := f.resolveLifecycleLoader()
+	if existingStatus != "" {
+		if canonExisting, err := canonicalizePersistedLifecycleStatus(f.GetLifecycleLoader(), kind, existingStatus); err == nil {
+			existingStatus = canonExisting
+		}
+	} else if loader != nil {
+		if origin, err := loader.GetOriginStatus(kind); err == nil {
+			existingStatus = origin
 		}
 	}
 
-	// Normalize status (kind-aware). Unknown lifecycle values fail closed.
-	if s := objects.GetString(updates, objects.FieldKeyStatus); s != emptyValue {
-		canonical, canonErr := canonicalizePersistedLifecycleStatus(f.GetLifecycleLoader(), kind, s)
-		if canonErr != nil {
-			return nil, canonErr
+	if existingStatus != "" && canonical != existingStatus && !pkgctx.HasLifecycleBreakGlass(ctx) && loader != nil {
+		valid, transErr := loader.IsValidTransition(kind, existingStatus, canonical)
+		if transErr != nil || !valid {
+			allowedTargets, allowedErr := loader.GetAllowedTransitions(kind, existingStatus)
+			allowedDesc := "no allowed transition targets (terminal status)"
+			if allowedErr == nil && len(allowedTargets) > 0 {
+				allowedDesc = fmt.Sprintf("allowed transition target(s): [%s]", strings.Join(allowedTargets, ", "))
+			}
+			return errfmt.Errorf("illegal lifecycle status transition for %s %q: cannot transition from %q to %q (current status is %q; %s)", kind, id, existingStatus, canonical, existingStatus, allowedDesc)
 		}
-		updates[objects.FieldKeyStatus] = canonical
+	}
+	return checkVerificationOutcomeAuthority(kind, secCtx, canonical)
+}
+
+func applyOccupiableAndTDEGuards(projectRoot string, secCtx *pkgctx.SecurityContext, kind, id string, existing, updates map[string]any) {
+	hasOccupiable, traitErr := objects.KindHasTrait(kind, objects.TraitOccupiable)
+	if traitErr != nil {
+		logging.LogSwallowedError(traitErr)
+	}
+	if hasOccupiable && objects.GetString(updates, objects.FieldKeyStatus) == objects.ObjectStatusInProgress {
+		claimedBy := objects.GetString(updates, objects.FieldKeyClaimedBy)
+		if claimedBy == "" {
+			claimedBy = objects.GetString(existing, objects.FieldKeyClaimedBy)
+		}
+		claimedAt := objects.GetString(updates, objects.FieldKeyClaimedAt)
+		if claimedAt == "" {
+			claimedAt = objects.GetString(existing, objects.FieldKeyClaimedAt)
+		}
+		if claimedBy != "" && claimedAt == "" {
+			updates[objects.FieldKeyClaimedAt] = time.Now().UTC().Format(time.RFC3339)
+		}
 	}
 
-	// Enforce directed lifecycle status transitions unless elevated break-glass mode is active
-	if newStatus := objects.GetString(updates, objects.FieldKeyStatus); newStatus != "" {
-		existingStatus := objects.GetString(existing, objects.FieldKeyStatus)
-		if existingStatus != "" {
-			if canonExisting, err := canonicalizePersistedLifecycleStatus(f.GetLifecycleLoader(), kind, existingStatus); err == nil {
-				existingStatus = canonExisting
-			}
+	statusVal := objects.GetString(updates, objects.FieldKeyStatus)
+	if statusVal == "" || (kind != "test_case" && kind != "criteria" && kind != "convergence_session") {
+		return
+	}
+	if !objects.GetGlobalStatusChecker().IsTerminal(kind, statusVal) || statusVal == "archived" {
+		return
+	}
+	if secCtx != nil && (slices.Contains(secCtx.Roles, "scheduler") || secCtx.AccountID == pkgctx.SystemAccountID) {
+		return
+	}
+
+	switch kind {
+	case "criteria":
+		updates[objects.FieldKeyStatus] = "awaiting_verification"
+	case "convergence_session", "test_case":
+		if cur := objects.GetString(existing, objects.FieldKeyStatus); cur != "" {
+			updates[objects.FieldKeyStatus] = cur
 		} else {
-			loader := f.GetLifecycleLoader()
-			if loader == nil {
-				loader = objects.GetGlobalLifecycleLoader()
-			}
-			if loader != nil {
-				if origin, err := loader.GetOriginStatus(kind); err == nil {
-					existingStatus = origin
-				}
-			}
+			updates[objects.FieldKeyStatus] = objects.ObjectStatusDraft
 		}
-
-		if existingStatus != "" && newStatus != existingStatus && !pkgctx.HasLifecycleBreakGlass(ctx) {
-			loader := f.GetLifecycleLoader()
-			if loader == nil {
-				loader = objects.GetGlobalLifecycleLoader()
-			}
-			if loader != nil {
-				valid, transErr := loader.IsValidTransition(kind, existingStatus, newStatus)
-				if transErr != nil || !valid {
-					allowedTargets, _ := loader.GetAllowedTransitions(kind, existingStatus)
-					var allowedDesc string
-					if len(allowedTargets) > 0 {
-						allowedDesc = fmt.Sprintf("allowed transition target(s): [%s]", strings.Join(allowedTargets, ", "))
-					} else {
-						allowedDesc = "no allowed transition targets (terminal status)"
-					}
-					return nil, errfmt.Errorf("illegal lifecycle status transition for %s %q: cannot transition from %q to %q (current status is %q; %s)", kind, id, existingStatus, newStatus, existingStatus, allowedDesc)
-				}
-			}
-		}
+	default:
+		updates[objects.FieldKeyStatus] = "pending_verification"
 	}
-
-	if s := objects.GetString(updates, objects.FieldKeyStatus); s != "" {
-		if err := checkVerificationOutcomeAuthority(kind, secCtx, s); err != nil {
-			return nil, err
-		}
+	if tdePath, ok := tdeInboxFilePath(projectRoot, id, time.Now().UTC()); ok {
+		writeTDEStatusOverrideFile(tdePath, id, statusVal)
 	}
+}
 
-	// For occupiable kinds transitioning to in_progress: if claimed_by is present but claimed_at is missing, stamp claimed_at.
-	if hasOccupiable, _ := objects.KindHasTrait(kind, objects.TraitOccupiable); hasOccupiable {
-		newStatus := objects.GetString(updates, objects.FieldKeyStatus)
-		if newStatus == objects.ObjectStatusInProgress {
-			claimedBy := objects.GetString(updates, objects.FieldKeyClaimedBy)
-			if claimedBy == "" {
-				claimedBy = objects.GetString(existing, objects.FieldKeyClaimedBy)
-			}
-			claimedAt := objects.GetString(updates, objects.FieldKeyClaimedAt)
-			if claimedAt == "" {
-				claimedAt = objects.GetString(existing, objects.FieldKeyClaimedAt)
-			}
-			if claimedBy != "" && claimedAt == "" {
-				updates[objects.FieldKeyClaimedAt] = time.Now().UTC().Format(time.RFC3339)
-			}
-		}
+func writeTDEStatusOverrideFile(tdePath, id, statusVal string) {
+	tdePayload := map[string]string{
+		"id":               id,
+		"action":           "status_override",
+		"requested_status": statusVal,
 	}
-
-	// --- TDE Verification Override Enforcement ---
-	if statusVal, ok := updates[objects.FieldKeyStatus].(string); ok && (kind == "test_case" || kind == "criteria" || kind == "convergence_session") {
-		if objects.GetGlobalStatusChecker().IsTerminal(kind, statusVal) && statusVal != "archived" {
-			isScheduler := false
-			if secCtx != nil {
-				isScheduler = slices.Contains(secCtx.Roles, "scheduler") || secCtx.AccountID == pkgctx.SystemAccountID
-			}
-
-			if !isScheduler {
-				switch kind {
-				case "criteria":
-					updates[objects.FieldKeyStatus] = "awaiting_verification"
-				case "convergence_session":
-					if cur := objects.GetString(existing, objects.FieldKeyStatus); cur != "" {
-						updates[objects.FieldKeyStatus] = cur
-					} else {
-						updates[objects.FieldKeyStatus] = objects.ObjectStatusDraft
-					}
-				case "test_case":
-					// test_case has no verification-hold status (pending_verification is agent_task).
-					// Refuse the terminal hop by keeping the current legal status.
-					if cur := objects.GetString(existing, objects.FieldKeyStatus); cur != "" {
-						updates[objects.FieldKeyStatus] = cur
-					} else {
-						updates[objects.FieldKeyStatus] = objects.ObjectStatusDraft
-					}
-				default:
-					updates[objects.FieldKeyStatus] = "pending_verification"
-				}
-				if tdePath, ok := tdeInboxFilePath(f.projectRoot, id, time.Now().UTC()); ok {
-					_ = fileutil.EnsureDir(filepath.Dir(tdePath))
-					tdePayload := map[string]string{
-						"id":               id,
-						"action":           "status_override",
-						"requested_status": statusVal,
-					}
-					if tdeData, err := json.Marshal(tdePayload); err == nil {
-						_ = fileutil.WriteFileAtomic(tdePath, tdeData, paths.FilePerm644)
-					}
-				}
-			}
-		}
+	if dirErr := fileutil.EnsureDir(filepath.Dir(tdePath)); dirErr != nil {
+		logging.LogSwallowedError(dirErr)
+		return
 	}
-	// ---------------------------------------------
+	tdeData, marshalErr := json.Marshal(tdePayload)
+	if marshalErr != nil {
+		logging.LogSwallowedError(marshalErr)
+		return
+	}
+	if writeErr := fileutil.WriteFileAtomic(tdePath, tdeData, paths.FilePerm644); writeErr != nil {
+		logging.LogSwallowedError(writeErr)
+	}
+}
 
-	// Optimistic locking: check updated_at if provided in updates
-	// Note: We check this early, but for true concurrency safety, we should re-check
-	// right before writing. For now, this provides basic optimistic locking.
+func validateOptimisticLockAndProvenance(ctx context.Context, existing, updates map[string]any) (string, error) {
 	var expectedUpdatedAt string
 	if _, hasExpected := updates[FieldKeyExpectedUpdatedAt]; hasExpected {
 		expectedUpdatedAt = objects.GetString(updates, FieldKeyExpectedUpdatedAt)
 		delete(updates, FieldKeyExpectedUpdatedAt)
 		if expectedUpdatedAt != "" {
-			actualUpdatedAt, _ := existing[objects.FieldKeyUpdatedAt].(string)
-			if actualUpdatedAt != expectedUpdatedAt {
-				return nil, ErrVersionConflict
+			if objects.GetString(existing, objects.FieldKeyUpdatedAt) != expectedUpdatedAt {
+				return "", ErrVersionConflict
 			}
 		}
 	}
 
-	// Restrict manual mutation of system provenance fields unless elevated break-glass mode is active
 	if !pkgctx.HasLifecycleBreakGlass(ctx) {
 		provenanceFields := []string{
 			objects.FieldKeyCreatedAt,
@@ -277,63 +245,97 @@ func (f *FileObjectStorage) prepareFileObjectUpdate(ctx context.Context, secCtx 
 			"hash",
 		}
 		var violating []string
-		for _, f := range provenanceFields {
-			if newVal, has := updates[f]; has {
-				if existingVal, exists := existing[f]; exists && reflect.DeepEqual(newVal, existingVal) {
-					delete(updates, f)
+		for _, field := range provenanceFields {
+			if newVal, has := updates[field]; has {
+				if existingVal, exists := existing[field]; exists && reflect.DeepEqual(newVal, existingVal) {
+					delete(updates, field)
 					continue
 				}
-				violating = append(violating, f)
+				violating = append(violating, field)
 			}
 		}
 		if len(violating) > 0 {
-			return nil, errfmt.Errorf("manual mutation of system provenance field(s) [%s] is restricted; provenance fields are system-computed and immutable", strings.Join(violating, ", "))
+			return "", errfmt.Errorf("manual mutation of system provenance field(s) [%s] is restricted; provenance fields are system-computed and immutable", strings.Join(violating, ", "))
 		}
 	}
+	return expectedUpdatedAt, nil
+}
 
-	// Check if this is a built-in object and user has admin role
+func (f *FileObjectStorage) validateNewObjectIDForUpdate(ctx context.Context, secCtx *pkgctx.SecurityContext, kind, id string, updates map[string]any) (string, bool, error) {
+	newID := objects.GetString(updates, objects.FieldKeyID)
+	if newID == "" || newID == id {
+		return "", false, nil
+	}
+	if err := f.idValidator.LoadPatterns(); err != nil {
+		return "", false, errfmt.Newf(ErrMsgLoadIDPatterns).Wrap(err)
+	}
+	valid, err := f.idValidator.ValidateID(newID, kind)
+	if err != nil {
+		return "", false, errfmt.Newf(ErrMsgValidateNewID).Wrap(err)
+	}
+	if !valid {
+		return "", false, formatInvalidIDFormatError(f.idValidator, kind, newID)
+	}
+	_, err = f.Read(ctx, secCtx, newID)
+	if err == nil {
+		return "", false, errfmt.Errorf(ErrMsgObjectExistsFmt, newID)
+	}
+	errStr := err.Error()
+	if !errors.Is(err, ErrObjectNotFound) && !strings.Contains(errStr, "not found") && !strings.Contains(errStr, "ID not found") {
+		return "", false, errfmt.Newf(ErrMsgCheckNewIDExists).Wrap(err)
+	}
+	return newID, true, nil
+}
+
+func (f *FileObjectStorage) prepareFileObjectUpdate(ctx context.Context, secCtx *pkgctx.SecurityContext, id string, updates map[string]any) (*fileObjectUpdatePrep, error) {
+	if err := f.idValidator.LoadPatterns(); err != nil {
+		return nil, errfmt.Newf(ErrMsgLoadIDPatterns).Wrap(err)
+	}
+	kind := f.idValidator.InferKindFromID(id)
+	if kind == emptyValue {
+		return nil, errfmt.Errorf(ErrMsgInferKindFailed, id)
+	}
+
+	existing, err := f.loadExistingObjectForUpdate(ctx, secCtx, id, kind, updates)
+	if err != nil {
+		return nil, err
+	}
+	existing[objects.FieldKeyKind] = kind
+
+	previousStateForJournal := make(map[string]any)
+	maps.Copy(previousStateForJournal, existing)
+
+	if err := f.checkForBlockingIssuesBeforeWrite(ctx, OpUpdate, kind, id); err != nil {
+		return nil, err
+	}
+	if err := f.checkPermission(secCtx, "write", kind); err != nil {
+		return nil, err
+	}
+	if err := validateKeystoreUpdatePermissions(secCtx, kind, existing, updates); err != nil {
+		return nil, err
+	}
+	if err := f.validateAndApplyLifecycleTransitionForUpdate(ctx, secCtx, kind, id, existing, updates); err != nil {
+		return nil, err
+	}
+
+	applyOccupiableAndTDEGuards(f.projectRoot, secCtx, kind, id, existing, updates)
+
+	expectedUpdatedAt, err := validateOptimisticLockAndProvenance(ctx, existing, updates)
+	if err != nil {
+		return nil, err
+	}
+
 	isBuiltIn := IsBuiltIn(existing)
 	hasAdminRole := slices.Contains(secCtx.Roles, "admin")
-
-	// Load spec for the kind to enforce spec-driven update modes
 	spec := f.loadSpecForKind(kind)
-
-	// Apply update field coercions (e.g. priority enum parity, criteria category alias) before restriction validation
 	objects.CoerceUpdateFields(kind, updates)
-
-	// Validate value-restricted spec fields (enums, format regex, numeric range bounds)
 	if err := objects.ValidateObjectFieldRestrictions(spec, kind, updates); err != nil {
 		return nil, errfmt.Errorf("validation failed: %w", err)
 	}
 
-	var newID string
-	var idUpdated bool
-	if newIDValue := objects.GetString(updates, objects.FieldKeyID); newIDValue != "" && newIDValue != id {
-		newID = newIDValue
-		idUpdated = true
-
-		// Validate new ID format
-		if err := f.idValidator.LoadPatterns(); err != nil {
-			return nil, errfmt.Newf(ErrMsgLoadIDPatterns).Wrap(err)
-		}
-		valid, err := f.idValidator.ValidateID(newID, kind)
-		if err != nil {
-			return nil, errfmt.Newf(ErrMsgValidateNewID).Wrap(err)
-		}
-		if !valid {
-			return nil, formatInvalidIDFormatError(f.idValidator, kind, newID)
-		}
-
-		// Check if new ID already exists
-		_, err = f.Read(ctx, secCtx, newID)
-		if err == nil {
-			return nil, errfmt.Errorf(ErrMsgObjectExistsFmt, newID)
-		}
-		// For CAS objects, Read might return different error formats
-		errStr := err.Error()
-		if !errors.Is(err, ErrObjectNotFound) && !strings.Contains(errStr, "not found") && !strings.Contains(errStr, "ID not found") {
-			return nil, errfmt.Newf(ErrMsgCheckNewIDExists).Wrap(err)
-		}
+	newID, idUpdated, err := f.validateNewObjectIDForUpdate(ctx, secCtx, kind, id, updates)
+	if err != nil {
+		return nil, err
 	}
 
 	return &fileObjectUpdatePrep{
