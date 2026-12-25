@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/resourcehygiene"
@@ -84,6 +85,14 @@ type WakeupBusReport struct {
 // 1. Clears stale .lock files in .zqk/lock/ whose lease heartbeat has expired.
 // 2. Cleans orphaned temporary files (*.tmp) in .zqk/metrics/ and .zqk/process/.
 // 3. Validates CAS membrane integrity and alerts on orphan objects.
+func nonArchivedStatusFilter() map[string]any {
+	return map[string]any{
+		objects.FieldKeyStatus: map[string]any{
+			"$ne": objects.ObjectStatusArchived,
+		},
+	}
+}
+
 func RunHygieneSweep(ctx context.Context, projectRoot string, store storage.ObjectStorageProvider, sec *pkgctx.SecurityContext, lockMaxAge time.Duration, dryRun bool) (HygieneSweepReport, error) {
 	report := HygieneSweepReport{
 		MembraneHealthy:  true,
@@ -99,7 +108,20 @@ func RunHygieneSweep(ctx context.Context, projectRoot string, store storage.Obje
 		lockMaxAge = DefaultLockStaleHeartbeatAge
 	}
 
-	// 1. Clear stale .lock files in .zqk/lock/ (and scheduler locks if present)
+	clearStaleLocks(projectRoot, lockMaxAge, dryRun, &report)
+	cleanTempFiles(projectRoot, dryRun, &report)
+
+	if store != nil {
+		if sec == nil {
+			sec = pkgctx.NewSystemSecurityContext()
+		}
+		auditKernelMembrane(ctx, projectRoot, store, sec, &report)
+	}
+
+	return report, nil
+}
+
+func clearStaleLocks(projectRoot string, lockMaxAge time.Duration, dryRun bool, report *HygieneSweepReport) {
 	lockDirs := []string{
 		filepath.Join(projectRoot, paths.ProjectDataDir, paths.LockDir),
 		filepath.Join(projectRoot, paths.ProjectDataDir, paths.SchedulerDir, paths.SchedulerLocksDir),
@@ -128,116 +150,99 @@ func RunHygieneSweep(ctx context.Context, projectRoot string, store storage.Obje
 			}
 		}
 	}
+}
 
-	// 2. Clean orphaned temporary files (*.tmp) in .zqk/metrics/ and .zqk/process/
+func cleanTempFiles(projectRoot string, dryRun bool, report *HygieneSweepReport) {
 	cleanDirs := []string{
 		filepath.Join(projectRoot, paths.ProjectDataDir, "metrics"),
 		filepath.Join(projectRoot, paths.ProjectDataDir, paths.ProcessDir),
 	}
-	for _, dir := range cleanDirs {
-		if !fileutil.Exists(dir) {
-			continue
+	var cleanDir func(curr string)
+	cleanDir = func(curr string) {
+		entries, err := fileutil.ReadDir(curr)
+		if err != nil {
+			return
 		}
-		var cleanDir func(curr string)
-		cleanDir = func(curr string) {
-			entries, err := fileutil.ReadDir(curr)
-			if err != nil {
-				return
+		for _, e := range entries {
+			full := filepath.Join(curr, e.Name())
+			if e.IsDir() {
+				cleanDir(full)
+				continue
 			}
-			for _, e := range entries {
-				full := filepath.Join(curr, e.Name())
-				if e.IsDir() {
-					cleanDir(full)
-					continue
-				}
-				name := e.Name()
-				if strings.HasSuffix(name, ".tmp") || strings.Contains(name, ".tmp.") || resourcehygiene.IsTempFileName(name) {
-					report.TempFilesCleaned++
-					report.CleanedTempPaths = append(report.CleanedTempPaths, full)
-					if !dryRun {
-						_ = fileutil.Remove(full)
+			name := e.Name()
+			if strings.HasSuffix(name, ".tmp") || strings.Contains(name, ".tmp.") || resourcehygiene.IsTempFileName(name) {
+				report.TempFilesCleaned++
+				report.CleanedTempPaths = append(report.CleanedTempPaths, full)
+				if !dryRun {
+					if remErr := fileutil.Remove(full); remErr != nil {
+						logging.LogSwallowedError(remErr)
 					}
 				}
 			}
 		}
-		cleanDir(dir)
 	}
-
-	// 3. Validate CAS membrane integrity and alert on orphan objects
-	if store != nil {
-		if sec == nil {
-			sec = pkgctx.NewSystemSecurityContext()
+	for _, dir := range cleanDirs {
+		if fileutil.Exists(dir) {
+			cleanDir(dir)
 		}
+	}
+}
 
-		// Check kernel integrity and membrane coverage
-		integrityReport, intErr := integrity.BuildKernelIntegrityReport(ctx, projectRoot, store, sec)
-		if intErr != nil {
-			report.MembraneHealthy = false
-			report.OrphanAlerts = append(report.OrphanAlerts, fmt.Sprintf("CAS integrity inspection error: %v", intErr))
-		} else if !integrityReport.MembraneHealthy {
-			report.MembraneHealthy = false
-			if len(integrityReport.MembraneCoverageGaps) > 0 {
-				report.OrphanAlerts = append(report.OrphanAlerts, fmt.Sprintf("Membrane coverage gaps: %s", strings.Join(integrityReport.MembraneCoverageGaps, ", ")))
-			}
-		}
-
-		// Scan dangling references
-		danglingHits := integrity.ScanDanglingRefs(ctx, sec, store, 50)
-		for _, hit := range danglingHits {
-			report.OrphanAlerts = append(report.OrphanAlerts, fmt.Sprintf("Dangling reference in %s (%s): %s -> missing %s", hit.ObjectID, hit.ObjectKind, hit.Field, hit.MissingRef))
-		}
-
-		// Detect orphan backlog items without parent goal or plan reference
-		resBLI, errBLI := store.List(ctx, sec, nil, storage.ListFilter{
-			Kind: objects.KindBacklogItem,
-			Filters: map[string]any{
-				objects.FieldKeyStatus: map[string]any{
-					"$ne": objects.ObjectStatusArchived,
-				},
-			},
-			Fields: []string{objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyGoalRefs, "goal_ref", objects.FieldKeyPriorityPlanRef},
-			Limit:  5000,
-		})
-		if errBLI == nil && resBLI != nil {
-			for _, obj := range resBLI.Objects {
-				id, _ := obj[objects.FieldKeyID].(string)
-				gRefs := extractGoalRefs(obj)
-				planRef, _ := obj[objects.FieldKeyPriorityPlanRef].(string)
-				if len(gRefs) == 0 && strings.TrimSpace(planRef) == "" {
-					report.OrphanAlerts = append(report.OrphanAlerts, fmt.Sprintf("Orphan backlog_item %s: no goal_refs or priority_plan_ref assigned", id))
-				}
-			}
-		}
-
-		// Detect orphan criteria without requirement reference
-		resCrit, errCrit := store.List(ctx, sec, nil, storage.ListFilter{
-			Kind: objects.KindCriteria,
-			Filters: map[string]any{
-				objects.FieldKeyStatus: map[string]any{
-					"$ne": objects.ObjectStatusArchived,
-				},
-			},
-			Fields: []string{objects.FieldKeyID, objects.FieldKeyRequirementRefs, "requirement_ref"},
-			Limit:  5000,
-		})
-		if errCrit == nil && resCrit != nil {
-			for _, obj := range resCrit.Objects {
-				id, _ := obj[objects.FieldKeyID].(string)
-				reqRef, _ := obj["requirement_ref"].(string)
-				reqRefs := parseStringSlice(obj[objects.FieldKeyRequirementRefs])
-				if strings.TrimSpace(reqRef) == "" && len(reqRefs) == 0 {
-					report.OrphanAlerts = append(report.OrphanAlerts, fmt.Sprintf("Orphan criteria %s: missing requirement_refs", id))
-				}
-			}
-		}
-
-		report.OrphanObjectCount = len(report.OrphanAlerts)
-		if report.OrphanObjectCount > 0 {
-			report.MembraneHealthy = false
+func auditKernelMembrane(ctx context.Context, projectRoot string, store storage.ObjectStorageProvider, sec *pkgctx.SecurityContext, report *HygieneSweepReport) {
+	integrityReport, intErr := integrity.BuildKernelIntegrityReport(ctx, projectRoot, store, sec)
+	if intErr != nil {
+		report.MembraneHealthy = false
+		report.OrphanAlerts = append(report.OrphanAlerts, fmt.Sprintf("CAS integrity inspection error: %v", intErr))
+	} else if !integrityReport.MembraneHealthy {
+		report.MembraneHealthy = false
+		if len(integrityReport.MembraneCoverageGaps) > 0 {
+			report.OrphanAlerts = append(report.OrphanAlerts, fmt.Sprintf("Membrane coverage gaps: %s", strings.Join(integrityReport.MembraneCoverageGaps, ", ")))
 		}
 	}
 
-	return report, nil
+	danglingHits := integrity.ScanDanglingRefs(ctx, sec, store, 50)
+	for _, hit := range danglingHits {
+		report.OrphanAlerts = append(report.OrphanAlerts, fmt.Sprintf("Dangling reference in %s (%s): %s -> missing %s", hit.ObjectID, hit.ObjectKind, hit.Field, hit.MissingRef))
+	}
+
+	resBLI, errBLI := store.List(ctx, sec, nil, storage.ListFilter{
+		Kind:    objects.KindBacklogItem,
+		Filters: nonArchivedStatusFilter(),
+		Fields:  []string{objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyGoalRefs, "goal_ref", objects.FieldKeyPriorityPlanRef},
+		Limit:   5000,
+	})
+	if errBLI == nil && resBLI != nil {
+		for _, obj := range resBLI.Objects {
+			id := objects.GetString(obj, objects.FieldKeyID)
+			gRefs := extractGoalRefs(obj)
+			planRef := objects.GetString(obj, objects.FieldKeyPriorityPlanRef)
+			if len(gRefs) == 0 && strings.TrimSpace(planRef) == "" {
+				report.OrphanAlerts = append(report.OrphanAlerts, fmt.Sprintf("Orphan backlog_item %s: no goal_refs or priority_plan_ref assigned", id))
+			}
+		}
+	}
+
+	resCrit, errCrit := store.List(ctx, sec, nil, storage.ListFilter{
+		Kind:    objects.KindCriteria,
+		Filters: nonArchivedStatusFilter(),
+		Fields:  []string{objects.FieldKeyID, objects.FieldKeyRequirementRefs, "requirement_ref"},
+		Limit:   5000,
+	})
+	if errCrit == nil && resCrit != nil {
+		for _, obj := range resCrit.Objects {
+			id := objects.GetString(obj, objects.FieldKeyID)
+			reqRef := objects.GetString(obj, "requirement_ref")
+			reqRefs := parseStringSlice(obj[objects.FieldKeyRequirementRefs])
+			if strings.TrimSpace(reqRef) == "" && len(reqRefs) == 0 {
+				report.OrphanAlerts = append(report.OrphanAlerts, fmt.Sprintf("Orphan criteria %s: missing requirement_refs", id))
+			}
+		}
+	}
+
+	report.OrphanObjectCount = len(report.OrphanAlerts)
+	if report.OrphanObjectCount > 0 {
+		report.MembraneHealthy = false
+	}
 }
 
 // RunAlignmentPulse recalculates the strategic alignment score and persists the snapshot to
@@ -258,92 +263,104 @@ func RunAlignmentPulse(ctx context.Context, projectRoot string, store storage.Ob
 		sec = pkgctx.NewSystemSecurityContext()
 	}
 
-	// 1. List active backlog items
 	listResult, err := store.List(ctx, sec, nil, storage.ListFilter{
-		Kind: objects.KindBacklogItem,
-		Filters: map[string]any{
-			objects.FieldKeyStatus: map[string]any{
-				"$ne": objects.ObjectStatusArchived,
-			},
-		},
-		Fields: []string{objects.FieldKeyID, objects.FieldKeyStatus, objects.FieldKeyGoalRefs, "goal_ref", objects.FieldKeyRequirementRefs, "requirement_ref"},
-		Limit:  10000,
+		Kind:    objects.KindBacklogItem,
+		Filters: nonArchivedStatusFilter(),
+		Fields:  []string{objects.FieldKeyID, objects.FieldKeyStatus, objects.FieldKeyGoalRefs, "goal_ref", objects.FieldKeyRequirementRefs, "requirement_ref"},
+		Limit:   10000,
 	})
 	if err != nil {
 		return report, errfmt.Newf("list backlog_item for alignment").Wrap(err)
 	}
 
-	// 2. List visions + goals for active-set scoring (#2862)
-	visionList, _ := store.List(ctx, sec, nil, storage.ListFilter{
-		Kind: objects.KindVision,
-		Filters: map[string]any{
-			objects.FieldKeyStatus: map[string]any{
-				"$ne": objects.ObjectStatusArchived,
-			},
-		},
-		Fields: []string{objects.FieldKeyID, objects.FieldKeyStatus},
-		Limit:  5000,
+	activeVision, scoringGoals, reqToGoalRefs := loadAlignmentContext(ctx, store, sec)
+	total := len(listResult.Objects)
+	withCount, parkedCount, gapCount := countAlignmentItems(listResult.Objects, scoringGoals, reqToGoalRefs)
+
+	scorable := withCount + gapCount
+	coveragePct := 100.0
+	if scorable > 0 {
+		coveragePct = math.Round((100.0*float64(withCount)/float64(scorable))*100) / 100
+	}
+
+	report.AlignmentScore = coveragePct
+	report.GoalsCount = len(scoringGoals)
+	report.ItemsWithGoals = withCount
+	report.ItemsWithoutGoals = gapCount
+	report.ItemsParked = parkedCount
+	report.ActiveVision = activeVision
+
+	if err := persistAlignmentSnapshot(report, total, withCount, gapCount, parkedCount, scorable, coveragePct, dryRun); err != nil {
+		return report, err
+	}
+	return report, nil
+}
+
+func loadAlignmentContext(ctx context.Context, store storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) (string, map[string]bool, map[string][]string) {
+	visionList, vErr := store.List(ctx, sec, nil, storage.ListFilter{
+		Kind:    objects.KindVision,
+		Filters: nonArchivedStatusFilter(),
+		Fields:  []string{objects.FieldKeyID, objects.FieldKeyStatus},
+		Limit:   5000,
 	})
+	if vErr != nil {
+		logging.LogSwallowedError(vErr)
+	}
 	visions := strategicalign.VisionInfos(visionList == nil, func() []map[string]any {
 		return visionList.Objects
 	})
 	activeVision := strategicalign.ActiveVisionID(visions)
 
-	goalList, _ := store.List(ctx, sec, nil, storage.ListFilter{
-		Kind: objects.KindGoal,
-		Filters: map[string]any{
-			objects.FieldKeyStatus: map[string]any{
-				"$ne": objects.ObjectStatusArchived,
-			},
-		},
-		Fields: []string{objects.FieldKeyID, objects.FieldKeyStatus, objects.FieldKeyVisionRef},
-		Limit:  5000,
+	goalList, gErr := store.List(ctx, sec, nil, storage.ListFilter{
+		Kind:    objects.KindGoal,
+		Filters: nonArchivedStatusFilter(),
+		Fields:  []string{objects.FieldKeyID, objects.FieldKeyStatus, objects.FieldKeyVisionRef},
+		Limit:   5000,
 	})
+	if gErr != nil {
+		logging.LogSwallowedError(gErr)
+	}
 	var goals []strategicalign.GoalInfo
 	if goalList != nil {
 		for _, obj := range goalList.Objects {
-			id, _ := obj[objects.FieldKeyID].(string)
-			st, _ := obj[objects.FieldKeyStatus].(string)
-			vref, _ := obj[objects.FieldKeyVisionRef].(string)
-			goals = append(goals, strategicalign.GoalInfo{ID: id, Status: st, VisionRef: vref})
+			goals = append(goals, strategicalign.GoalInfo{
+				ID:        objects.GetString(obj, objects.FieldKeyID),
+				Status:    objects.GetString(obj, objects.FieldKeyStatus),
+				VisionRef: objects.GetString(obj, objects.FieldKeyVisionRef),
+			})
 		}
 	}
 	scoringGoals := strategicalign.ScoringGoalIDs(goals, strategicalign.Options{})
-	goalsCount := len(scoringGoals)
 
-	// 2b. Pre-fetch requirements for transitive goal resolution (GH-981)
-	reqList, _ := store.List(ctx, sec, nil, storage.ListFilter{
-		Kind: objects.KindRequirement,
-		Filters: map[string]any{
-			objects.FieldKeyStatus: map[string]any{
-				"$ne": objects.ObjectStatusArchived,
-			},
-		},
-		Fields: []string{objects.FieldKeyID, objects.FieldKeyGoalRefs, "goal_ref"},
-		Limit:  10000,
+	reqList, rErr := store.List(ctx, sec, nil, storage.ListFilter{
+		Kind:    objects.KindRequirement,
+		Filters: nonArchivedStatusFilter(),
+		Fields:  []string{objects.FieldKeyID, objects.FieldKeyGoalRefs, "goal_ref"},
+		Limit:   10000,
 	})
+	if rErr != nil {
+		logging.LogSwallowedError(rErr)
+	}
 	reqToGoalRefs := make(map[string][]string)
 	if reqList != nil {
 		for _, robj := range reqList.Objects {
-			if rid, ok := robj[objects.FieldKeyID].(string); ok && rid != "" {
-				g := objects.ExtractGoalRefs(robj)
-				if len(g) > 0 {
+			if rid := objects.GetString(robj, objects.FieldKeyID); rid != "" {
+				if g := objects.ExtractGoalRefs(robj); len(g) > 0 {
 					reqToGoalRefs[rid] = g
 				}
 			}
 		}
 	}
+	return activeVision, scoringGoals, reqToGoalRefs
+}
 
-	total := len(listResult.Objects)
-	withCount := 0
-	parkedCount := 0
-	gapCount := 0
-	for _, obj := range listResult.Objects {
+func countAlignmentItems(items []map[string]any, scoringGoals map[string]bool, reqToGoalRefs map[string][]string) (withCount, parkedCount, gapCount int) {
+	for _, obj := range items {
 		grefs := objects.ExtractGoalRefs(obj)
 		if len(grefs) == 0 {
 			reqRefs := parseStringSlice(obj[objects.FieldKeyRequirementRefs])
-			if singleReq, ok := obj["requirement_ref"].(string); ok && strings.TrimSpace(singleReq) != "" {
-				reqRefs = append(reqRefs, strings.TrimSpace(singleReq))
+			if singleReq := strings.TrimSpace(objects.GetString(obj, "requirement_ref")); singleReq != "" {
+				reqRefs = append(reqRefs, singleReq)
 			}
 			for _, rID := range reqRefs {
 				if parentGoals, ok := reqToGoalRefs[rID]; ok && len(parentGoals) > 0 {
@@ -365,23 +382,13 @@ func RunAlignmentPulse(ctx context.Context, projectRoot string, store storage.Ob
 			gapCount++
 		}
 	}
+	return withCount, parkedCount, gapCount
+}
 
-	scorable := withCount + gapCount
-	var coveragePct float64
-	if scorable > 0 {
-		coveragePct = math.Round((100.0*float64(withCount)/float64(scorable))*100) / 100
-	} else {
-		coveragePct = 100.0
+func persistAlignmentSnapshot(report AlignmentPulseReport, total, withCount, gapCount, parkedCount, scorable int, coveragePct float64, dryRun bool) error {
+	if dryRun {
+		return nil
 	}
-
-	report.AlignmentScore = coveragePct
-	report.GoalsCount = goalsCount
-	report.ItemsWithGoals = withCount
-	report.ItemsWithoutGoals = gapCount
-	report.ItemsParked = parkedCount
-	report.ActiveVision = activeVision
-
-	// 3. Persist alignment snapshot into .zqk/state/ambient/align-latest.json
 	snapshot := map[string]any{
 		"alignment": map[string]any{
 			"goal_work": map[string]any{
@@ -395,26 +402,23 @@ func RunAlignmentPulse(ctx context.Context, projectRoot string, store storage.Ob
 			"alignment_score": coveragePct,
 		},
 		"alignment_score": coveragePct,
-		"goals_count":     goalsCount,
-		"active_vision":   activeVision,
+		"goals_count":     report.GoalsCount,
+		"active_vision":   report.ActiveVision,
 		"measured_at":     time.Now().UTC().Format(time.RFC3339),
 	}
 
-	if !dryRun {
-		cacheDir := filepath.Dir(report.CachePath)
-		if mkErr := fileutil.MkdirAll(cacheDir, paths.DirPerm755); mkErr != nil {
-			return report, errfmt.Newf("create ambient alignment directory").Wrap(mkErr)
-		}
-		data, mErr := json.MarshalIndent(snapshot, "", "  ")
-		if mErr != nil {
-			return report, errfmt.Newf("marshal ambient alignment snapshot").Wrap(mErr)
-		}
-		if wErr := fileutil.WriteFile(report.CachePath, data, paths.FilePerm644); wErr != nil {
-			return report, errfmt.Newf("write ambient alignment snapshot").Wrap(wErr)
-		}
+	cacheDir := filepath.Dir(report.CachePath)
+	if mkErr := fileutil.MkdirAll(cacheDir, paths.DirPerm755); mkErr != nil {
+		return errfmt.Newf("create ambient alignment directory").Wrap(mkErr)
 	}
-
-	return report, nil
+	data, mErr := json.MarshalIndent(snapshot, "", "  ")
+	if mErr != nil {
+		return errfmt.Newf("marshal ambient alignment snapshot").Wrap(mErr)
+	}
+	if wErr := fileutil.WriteFile(report.CachePath, data, paths.FilePerm644); wErr != nil {
+		return errfmt.Newf("write ambient alignment snapshot").Wrap(wErr)
+	}
+	return nil
 }
 
 // RunWakeupBus checks for unblocked work items and pending approvals, then dispatches a deterministic
@@ -509,7 +513,9 @@ func RunWakeupBus(ctx context.Context, projectRoot string, store storage.ObjectS
 		}
 
 		// Broadcast peer wake signal to active mesh seats
-		_ = agentfeed.WakePeer(ctx, projectRoot, report.Message)
+		if wakeRes := agentfeed.WakePeer(ctx, projectRoot, report.Message); wakeRes.Error != "" {
+			logging.LogSwallowedError(errfmt.Errorf("wake peer: %s", wakeRes.Error))
+		}
 	} else {
 		report.WakeupDispatched = true
 		report.EventID = "dry-run-wake-event"

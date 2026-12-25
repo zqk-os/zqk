@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
 	"github.com/zqk-os/zqk/pkg/llm"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -81,7 +82,9 @@ func writeLLMTrace(rec llmTraceRecord) {
 		return
 	}
 	defer f.Close()
-	_, _ = f.WriteString(formatLLMTrace(rec))
+	if _, err := f.WriteString(formatLLMTrace(rec)); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func sanitizeTraceID(id string) string {

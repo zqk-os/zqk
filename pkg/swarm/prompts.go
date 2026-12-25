@@ -449,8 +449,8 @@ func ResolvePromptTemplate(ctx context.Context, sp storage.ObjectStorageProvider
 	if err != nil || obj == nil {
 		return fallback
 	}
-	if body, ok := obj[objects.FieldKeyPromptBody].(string); ok && strings.TrimSpace(body) != "" {
-		return strings.TrimSpace(body)
+	if body := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyPromptBody)); body != "" {
+		return body
 	}
 	return fallback
 }

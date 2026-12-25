@@ -8,6 +8,7 @@ import (
 	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/swarm/pack"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -72,26 +73,9 @@ func (e *MetabolismEngine) Ingest(opts IngestionOptions) (*MetabolicDigest, erro
 	}
 
 	// 1. Immune Membrane & Verification Gate
-	var manifest *pack.SwarmPackage
-	var err error
-	if opts.VerifySeal {
-		manifest, err = pack.VerifyPackIntegrity(opts.PackDir, opts.PublicKey)
-		if err != nil {
-			return nil, fmt.Errorf("immune membrane rejected pack: %w", err)
-		}
-	} else {
-		manifestPath := filepath.Join(opts.PackDir, "swarm.yaml")
-		manifest, err = pack.LoadManifestFile(manifestPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to load swarm manifest: %w", err)
-		}
-	}
-
-	contentDigest := ""
-	if manifest.Integrity != nil {
-		contentDigest = manifest.Integrity.ContentDigest
-	} else {
-		contentDigest, _ = pack.ComputePackDigest(opts.PackDir)
+	manifest, contentDigest, err := loadAndVerifyManifest(opts)
+	if err != nil {
+		return nil, err
 	}
 
 	// 2. Receptor Saturation & Idempotency Gate
@@ -108,76 +92,199 @@ func (e *MetabolismEngine) Ingest(opts IngestionOptions) (*MetabolicDigest, erro
 	// 3. Dual-Stream Exhaust Setup
 	router, err := NewDualStreamRouter(opts.OutputDir, nil)
 	if err != nil {
-		_ = e.receptors.Release(urn.String(), lease.LeaseID)
+		e.releaseLeaseLogged(urn.String(), lease.LeaseID)
 		return nil, fmt.Errorf("failed to initialize dual-stream exhaust: %w", err)
 	}
 
 	// 4. Ingest Prompt Templates from packDir/templates/
-	var templates []PromptTemplateObject
-	templatesDir := filepath.Join(opts.PackDir, "templates")
-	if fileutil.Exists(templatesDir) {
-		err := filepath.Walk(templatesDir, func(path string, info fileutil.FileInfo, walkErr error) error {
-			if walkErr != nil || info.IsDir() {
-				return walkErr
-			}
-			ext := strings.ToLower(filepath.Ext(path))
-			if ext != ".yaml" && ext != ".yml" && ext != ".md" {
-				return nil
-			}
-
-			content, readErr := fileutil.ReadFile(path)
-			if readErr != nil {
-				return readErr
-			}
-
-			baseName := strings.TrimSuffix(filepath.Base(path), ext)
-			cleanBaseName := strings.ToUpper(strings.ReplaceAll(baseName, "-", "_"))
-			cleanName := strings.ToUpper(strings.ReplaceAll(manifest.Name, "-", "_"))
-			tplID := fmt.Sprintf("TPL-%s-%s", cleanName, cleanBaseName)
-
-			tplObj := PromptTemplateObject{
-				ID:       tplID,
-				Kind:     "prompt_template",
-				Title:    fmt.Sprintf("Prompt Template for %s", baseName),
-				Template: string(content),
-				Metadata: map[string]string{
-					"pack_urn": urn.String(),
-					"file":     filepath.Base(path),
-				},
-			}
-			templates = append(templates, tplObj)
-			return nil
-		})
-		if err != nil {
-			_ = e.receptors.Release(urn.String(), lease.LeaseID)
-			return nil, fmt.Errorf("failed to ingest prompt templates: %w", err)
-		}
+	templates, err := ingestPackTemplates(opts.PackDir, manifest.Name, urn.String())
+	if err != nil {
+		e.releaseLeaseLogged(urn.String(), lease.LeaseID)
+		return nil, fmt.Errorf("failed to ingest prompt templates: %w", err)
 	}
 
 	// 5. Synthesize Ontological Graph Lineage
+	kernelObjects := synthesizeMetabolicGraph(opts, manifest, templates)
+
+	return &MetabolicDigest{
+		URN:             urn,
+		Lease:           lease,
+		Manifest:        manifest,
+		PromptTemplates: templates,
+		KernelObjects:   kernelObjects,
+		Router:          router,
+	}, nil
+}
+
+func (e *MetabolismEngine) releaseLeaseLogged(urn, leaseID string) {
+	if relErr := e.receptors.Release(urn, leaseID); relErr != nil {
+		logging.LogSwallowedError(relErr)
+	}
+}
+
+func loadAndVerifyManifest(opts IngestionOptions) (*pack.SwarmPackage, string, error) {
+	var manifest *pack.SwarmPackage
+	var err error
+	if opts.VerifySeal {
+		manifest, err = pack.VerifyPackIntegrity(opts.PackDir, opts.PublicKey)
+		if err != nil {
+			return nil, "", fmt.Errorf("immune membrane rejected pack: %w", err)
+		}
+	} else {
+		manifestPath := filepath.Join(opts.PackDir, "swarm.yaml")
+		manifest, err = pack.LoadManifestFile(manifestPath)
+		if err != nil {
+			return nil, "", fmt.Errorf("failed to load swarm manifest: %w", err)
+		}
+	}
+
+	if manifest.Integrity != nil {
+		return manifest, manifest.Integrity.ContentDigest, nil
+	}
+	digest, digestErr := pack.ComputePackDigest(opts.PackDir)
+	if digestErr != nil {
+		logging.LogSwallowedError(digestErr)
+	}
+	return manifest, digest, nil
+}
+
+func ingestPackTemplates(packDir, packName, urnStr string) ([]PromptTemplateObject, error) {
+	templatesDir := filepath.Join(packDir, "templates")
+	if !fileutil.Exists(templatesDir) {
+		return nil, nil
+	}
+	var templates []PromptTemplateObject
+	cleanName := strings.ToUpper(strings.ReplaceAll(packName, "-", "_"))
+	err := filepath.Walk(templatesDir, func(path string, info fileutil.FileInfo, walkErr error) error {
+		if walkErr != nil || info.IsDir() {
+			return walkErr
+		}
+		ext := strings.ToLower(filepath.Ext(path))
+		if ext != ".yaml" && ext != ".yml" && ext != ".md" {
+			return nil
+		}
+
+		content, readErr := fileutil.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+
+		baseName := strings.TrimSuffix(filepath.Base(path), ext)
+		cleanBaseName := strings.ToUpper(strings.ReplaceAll(baseName, "-", "_"))
+		tplObj := PromptTemplateObject{
+			ID:       fmt.Sprintf("TPL-%s-%s", cleanName, cleanBaseName),
+			Kind:     "prompt_template",
+			Title:    fmt.Sprintf("Prompt Template for %s", baseName),
+			Template: string(content),
+			Metadata: map[string]string{
+				"pack_urn": urnStr,
+				"file":     filepath.Base(path),
+			},
+		}
+		templates = append(templates, tplObj)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return templates, nil
+}
+
+func synthesizeMetabolicGraph(opts IngestionOptions, manifest *pack.SwarmPackage, templates []PromptTemplateObject) []map[string]any {
 	cleanName := strings.ToUpper(strings.ReplaceAll(manifest.Name, "-", "_"))
 	goalID := fmt.Sprintf("GOAL-%s", cleanName)
 	milestoneID := fmt.Sprintf("MIL-%s", cleanName)
 	planID := fmt.Sprintf("PRI-%s", cleanName)
 	cvsID := fmt.Sprintf("CVS-%s", cleanName)
+	wsID := fmt.Sprintf("WS-%s", cleanName)
+
+	effectiveParams := collectEffectiveParams(manifest.Parameters, opts.Parameters)
+	goalMetric, goalTarget, goalDesc := resolveGoalSettings(manifest, opts.Parameters)
+
+	ownerRef := opts.AccountID
+	if ownerRef == "" {
+		ownerRef = pkgctx.SystemAccountID
+	}
 
 	var kernelObjects []map[string]any
+	kernelObjects = append(kernelObjects, map[string]any{
+		objects.FieldKeyID:          wsID,
+		objects.FieldKeyKind:        "workstream",
+		objects.FieldKeyTitle:       fmt.Sprintf("Workstream: %s", manifest.Name),
+		objects.FieldKeyDescription: manifest.Description,
+		"category":                  "feature",
+		"owner_ref":                 ownerRef,
+		"entry_point":               filepath.Join(opts.PackDir, "swarm.yaml"),
+		objects.FieldKeyStatus:      objects.ObjectStatusActive,
+	})
+	kernelObjects = append(kernelObjects, map[string]any{
+		objects.FieldKeyID:          goalID,
+		objects.FieldKeyKind:        "goal",
+		objects.FieldKeyTitle:       fmt.Sprintf("Swarm Goal: %s", manifest.Name),
+		objects.FieldKeyDescription: goalDesc,
+		"metric":                    goalMetric,
+		"target":                    goalTarget,
+		objects.FieldKeyStatus:      objects.ObjectStatusActive,
+	})
 
+	taskObjs, allCritIDs, allReqIDs := synthesizeTaskObjects(manifest, cleanName, goalID, milestoneID, planID, templates, effectiveParams)
+	kernelObjects = append(kernelObjects, taskObjs...)
+
+	kernelObjects = append(kernelObjects, map[string]any{
+		objects.FieldKeyID:           milestoneID,
+		objects.FieldKeyKind:         "milestone",
+		objects.FieldKeyTitle:        fmt.Sprintf("Milestone: %s Execution", manifest.Name),
+		objects.FieldKeyDescription:  fmt.Sprintf("Execute all tasks and evaluations declared by %s v%s", manifest.Name, manifest.Version),
+		objects.FieldKeyGoalRefs:     []string{goalID},
+		objects.FieldKeyCriteriaRefs: allCritIDs,
+		objects.FieldKeyStatus:       objects.ObjectStatusNotStarted,
+	})
+
+	priObj := map[string]any{
+		objects.FieldKeyID:             planID,
+		objects.FieldKeyKind:           "priority_plan",
+		objects.FieldKeyTitle:          fmt.Sprintf("Execution Plan: %s", manifest.Name),
+		objects.FieldKeyDescription:    manifest.Description,
+		objects.FieldKeyWorkstreamRefs: []string{wsID},
+		objects.FieldKeyStatus:         objects.ObjectStatusGrooming,
+	}
+	teamObjs := synthesizeTeamObjects(manifest, cleanName, priObj)
+	kernelObjects = append(kernelObjects, teamObjs...)
+	kernelObjects = append(kernelObjects, priObj)
+
+	kernelObjects = append(kernelObjects, map[string]any{
+		objects.FieldKeyID:              cvsID,
+		objects.FieldKeyKind:            "convergence_session",
+		objects.FieldKeyTitle:           fmt.Sprintf("Closed-Loop Convergence for %s", manifest.Name),
+		"current_phase":                 "c1_scope",
+		"outcome_character":             "pending",
+		objects.FieldKeyRequirementRefs: allReqIDs,
+		objects.FieldKeyStatus:          objects.ObjectStatusActive,
+	})
+
+	return kernelObjects
+}
+
+func collectEffectiveParams(defs map[string]pack.ParameterDef, overrides map[string]interface{}) map[string]string {
 	effectiveParams := make(map[string]string)
-	for k, def := range manifest.Parameters {
+	for k, def := range defs {
 		if def.Default != nil {
 			effectiveParams[k] = fmt.Sprintf("%v", def.Default)
 		}
 	}
-	for k, v := range opts.Parameters {
+	for k, v := range overrides {
 		if v != nil {
 			effectiveParams[k] = fmt.Sprintf("%v", v)
 		}
 	}
+	return effectiveParams
+}
 
-	goalMetric := "completion_rate"
-	goalTarget := "100"
-	goalDesc := manifest.Description
+func resolveGoalSettings(manifest *pack.SwarmPackage, params map[string]interface{}) (goalMetric, goalTarget, goalDesc string) {
+	goalMetric = "completion_rate"
+	goalTarget = "100"
+	goalDesc = manifest.Description
+
 	if manifest.Goal != nil {
 		if manifest.Goal.Metric != "" {
 			goalMetric = manifest.Goal.Metric
@@ -188,54 +295,28 @@ func (e *MetabolismEngine) Ingest(opts IngestionOptions) (*MetabolicDigest, erro
 		if manifest.Goal.Description != "" {
 			goalDesc = manifest.Goal.Description
 		}
-	} else if b, ok := opts.Parameters["baseline"].(float64); ok && b > 0 {
-		goalMetric = "quality_score"
-		goalTarget = fmt.Sprintf("%.1f", b)
-	} else if metric, ok := opts.Parameters["goal_metric"].(string); ok && metric != "" {
-		goalMetric = metric
-		if target, ok := opts.Parameters["goal_target"].(string); ok && target != "" {
+		return goalMetric, goalTarget, goalDesc
+	}
+
+	if b, ok := params["baseline"].(float64); ok && b > 0 {
+		return "quality_score", fmt.Sprintf("%.1f", b), goalDesc
+	}
+	if metric := objects.GetString(params, "goal_metric"); metric != "" {
+		if target := objects.GetString(params, "goal_target"); target != "" {
 			goalTarget = target
 		}
-	} else if b, ok := opts.Parameters["baseline"]; ok && b != nil {
-		goalMetric = "quality_score"
-		goalTarget = fmt.Sprintf("%v", b)
+		return metric, goalTarget, goalDesc
 	}
-
-	// Layer 0: Workstream (Gantt execution lane for the swarm)
-	wsID := fmt.Sprintf("WS-%s", cleanName)
-	ownerRef := opts.AccountID
-	if ownerRef == "" {
-		ownerRef = pkgctx.SystemAccountID
+	if b, ok := params["baseline"]; ok && b != nil {
+		return "quality_score", fmt.Sprintf("%v", b), goalDesc
 	}
-	entryPoint := filepath.Join(opts.PackDir, "swarm.yaml")
-	wsObj := map[string]any{
-		objects.FieldKeyID:          wsID,
-		objects.FieldKeyKind:        "workstream",
-		objects.FieldKeyTitle:       fmt.Sprintf("Workstream: %s", manifest.Name),
-		objects.FieldKeyDescription: manifest.Description,
-		"category":                  "feature",
-		"owner_ref":                 ownerRef,
-		"entry_point":               entryPoint,
-		objects.FieldKeyStatus:      objects.ObjectStatusActive,
-	}
-	kernelObjects = append(kernelObjects, wsObj)
+	return goalMetric, goalTarget, goalDesc
+}
 
-	// Layer 1: Goal
-	goalObj := map[string]any{
-		objects.FieldKeyID:          goalID,
-		objects.FieldKeyKind:        "goal",
-		objects.FieldKeyTitle:       fmt.Sprintf("Swarm Goal: %s", manifest.Name),
-		objects.FieldKeyDescription: goalDesc,
-		"metric":                    goalMetric,
-		"target":                    goalTarget,
-		objects.FieldKeyStatus:      objects.ObjectStatusActive,
-	}
-	kernelObjects = append(kernelObjects, goalObj)
+func synthesizeTaskObjects(manifest *pack.SwarmPackage, cleanName, goalID, milestoneID, planID string, templates []PromptTemplateObject, effectiveParams map[string]string) ([]map[string]any, []string, []string) {
+	var kernelObjects []map[string]any
+	var allCritIDs, allReqIDs []string
 
-	var allCritIDs []string
-	var allReqIDs []string
-
-	// Layer 2-4: For each task, synthesize Criteria (3-Fold) -> Req -> Test Case -> Backlog Item
 	for _, task := range manifest.Tasks {
 		taskClean := strings.ToUpper(strings.ReplaceAll(task.ID, "-", "_"))
 		reqID := fmt.Sprintf("REQ-%s-%s", cleanName, taskClean)
@@ -248,66 +329,34 @@ func (e *MetabolismEngine) Ingest(opts IngestionOptions) (*MetabolicDigest, erro
 		allCritIDs = append(allCritIDs, critInvID, critDynID, critAdvID)
 		allReqIDs = append(allReqIDs, reqID)
 
-		// Criteria 1: Invariant & Documentation (POL-DOC-001)
-		critInv := map[string]any{
-			objects.FieldKeyID:          critInvID,
-			objects.FieldKeyKind:        "criteria",
-			objects.FieldKeyTitle:       fmt.Sprintf("State Invariant for %s", task.ID),
-			objects.FieldKeyDescription: fmt.Sprintf("Specification schema and output structure are strictly valid for %s, with documentation recorded in doc_entry knowledge base.", task.ID),
-			objects.FieldKeyCategory:    "acceptance",
-			objects.FieldKeyStatus:      objects.ObjectStatusAwaitingVerification,
-		}
-		// Criteria 2: Dynamic
-		critDyn := map[string]any{
-			objects.FieldKeyID:          critDynID,
-			objects.FieldKeyKind:        "criteria",
-			objects.FieldKeyTitle:       fmt.Sprintf("Dynamic Execution for %s", task.ID),
-			objects.FieldKeyDescription: fmt.Sprintf("Agent task executes successfully and generates verifiable observations for %s", task.ID),
-			objects.FieldKeyCategory:    "acceptance",
-			objects.FieldKeyStatus:      objects.ObjectStatusAwaitingVerification,
-		}
-		// Criteria 3: Adversarial
-		critAdv := map[string]any{
-			objects.FieldKeyID:          critAdvID,
-			objects.FieldKeyKind:        "criteria",
-			objects.FieldKeyTitle:       fmt.Sprintf("Adversarial Boundary for %s", task.ID),
-			objects.FieldKeyDescription: fmt.Sprintf("Non-conforming outputs or membrane transgressions fail closed for %s", task.ID),
-			objects.FieldKeyCategory:    "acceptance",
-			objects.FieldKeyStatus:      objects.ObjectStatusAwaitingVerification,
-		}
-		kernelObjects = append(kernelObjects, critInv, critDyn, critAdv)
-
-		// Requirement (persisted after criteria so criteria_refs exist)
-		reqObj := map[string]any{
-			objects.FieldKeyID:           reqID,
-			objects.FieldKeyKind:         "requirement",
-			objects.FieldKeyTitle:        task.Title,
-			objects.FieldKeyDescription:  fmt.Sprintf("Satisfy specification for task %s (%s)", task.ID, task.Title),
-			objects.FieldKeyGoalRefs:     []string{goalID},
-			objects.FieldKeyCriteriaRefs: []string{critInvID, critDynID, critAdvID},
-			objects.FieldKeyStatus:       objects.ObjectStatusProposed,
-		}
-		kernelObjects = append(kernelObjects, reqObj)
-
-		// Test Case
-		tstObj := map[string]any{
-			objects.FieldKeyID:              tstID,
-			objects.FieldKeyKind:            "test_case",
-			objects.FieldKeyTitle:           fmt.Sprintf("Automated Confirmation for %s", task.ID),
-			objects.FieldKeyPathOrID:        fmt.Sprintf("packs/%s/tasks/%s", manifest.Name, task.ID),
-			objects.FieldKeyCriteriaRefs:    []string{critInvID, critDynID, critAdvID},
-			objects.FieldKeyRequirementRefs: []string{reqID},
-			objects.FieldKeyBacklogItemRefs: []string{bliID},
-			objects.FieldKeyGoalRefs:        []string{goalID},
-			objects.FieldKeyStatus:          objects.ObjectStatusDraft,
-		}
-		kernelObjects = append(kernelObjects, tstObj)
-
-		// Match template for task using explicit refs, manifest mappings, or convention fallbacks
-		matchedTemplate := resolveTaskTemplate(task, manifest, templates)
+		kernelObjects = append(kernelObjects,
+			newTaskCriteriaObj(critInvID, fmt.Sprintf("State Invariant for %s", task.ID), fmt.Sprintf("Specification schema and output structure are strictly valid for %s, with documentation recorded in doc_entry knowledge base.", task.ID)),
+			newTaskCriteriaObj(critDynID, fmt.Sprintf("Dynamic Execution for %s", task.ID), fmt.Sprintf("Agent task executes successfully and generates verifiable observations for %s", task.ID)),
+			newTaskCriteriaObj(critAdvID, fmt.Sprintf("Adversarial Boundary for %s", task.ID), fmt.Sprintf("Non-conforming outputs or membrane transgressions fail closed for %s", task.ID)),
+			map[string]any{
+				objects.FieldKeyID:           reqID,
+				objects.FieldKeyKind:         "requirement",
+				objects.FieldKeyTitle:        task.Title,
+				objects.FieldKeyDescription:  fmt.Sprintf("Satisfy specification for task %s (%s)", task.ID, task.Title),
+				objects.FieldKeyGoalRefs:     []string{goalID},
+				objects.FieldKeyCriteriaRefs: []string{critInvID, critDynID, critAdvID},
+				objects.FieldKeyStatus:       objects.ObjectStatusProposed,
+			},
+			map[string]any{
+				objects.FieldKeyID:              tstID,
+				objects.FieldKeyKind:            "test_case",
+				objects.FieldKeyTitle:           fmt.Sprintf("Automated Confirmation for %s", task.ID),
+				objects.FieldKeyPathOrID:        fmt.Sprintf("packs/%s/tasks/%s", manifest.Name, task.ID),
+				objects.FieldKeyCriteriaRefs:    []string{critInvID, critDynID, critAdvID},
+				objects.FieldKeyRequirementRefs: []string{reqID},
+				objects.FieldKeyBacklogItemRefs: []string{bliID},
+				objects.FieldKeyGoalRefs:        []string{goalID},
+				objects.FieldKeyStatus:          objects.ObjectStatusDraft,
+			},
+		)
 
 		bliDesc := fmt.Sprintf("Execute agent task %s in alignment with role %s", task.ID, task.Role)
-		if matchedTemplate != "" {
+		if matchedTemplate := resolveTaskTemplate(task, manifest, templates); matchedTemplate != "" {
 			rendered := matchedTemplate
 			for k, v := range effectiveParams {
 				rendered = strings.ReplaceAll(rendered, "{{"+k+"}}", v)
@@ -315,7 +364,6 @@ func (e *MetabolismEngine) Ingest(opts IngestionOptions) (*MetabolicDigest, erro
 			bliDesc = rendered
 		}
 
-		// Backlog Item (child owns priority_plan_ref)
 		bliObj := map[string]any{
 			objects.FieldKeyID:              bliID,
 			objects.FieldKeyKind:            "backlog_item",
@@ -330,50 +378,46 @@ func (e *MetabolismEngine) Ingest(opts IngestionOptions) (*MetabolicDigest, erro
 			objects.FieldKeyPriorityPlanRef: planID,
 			objects.FieldKeyStatus:          objects.ObjectStatusPlanned,
 		}
-		var taskPersonas []string
-		for _, a := range manifest.Agents {
-			if a.Role == task.Role && a.Name != "" {
-				pRef := a.Name
-				if !strings.HasPrefix(pRef, "PER-") {
-					pRef = fmt.Sprintf("PER-%s-%s", cleanName, strings.ToUpper(strings.ReplaceAll(a.Role, "-", "_")))
-				}
-				taskPersonas = append(taskPersonas, pRef)
-			}
-		}
-		if len(taskPersonas) > 0 {
+		if taskPersonas := resolveTaskPersonas(manifest.Agents, cleanName, task.Role); len(taskPersonas) > 0 {
 			bliObj[objects.FieldKeyPersonaRefs] = taskPersonas
 		}
 		kernelObjects = append(kernelObjects, bliObj)
 	}
+	return kernelObjects, allCritIDs, allReqIDs
+}
 
-	// Milestone
-	mlsObj := map[string]any{
-		objects.FieldKeyID:           milestoneID,
-		objects.FieldKeyKind:         "milestone",
-		objects.FieldKeyTitle:        fmt.Sprintf("Milestone: %s Execution", manifest.Name),
-		objects.FieldKeyDescription:  fmt.Sprintf("Execute all tasks and evaluations declared by %s v%s", manifest.Name, manifest.Version),
-		objects.FieldKeyGoalRefs:     []string{goalID},
-		objects.FieldKeyCriteriaRefs: allCritIDs,
-		objects.FieldKeyStatus:       objects.ObjectStatusNotStarted,
+func newTaskCriteriaObj(id, title, desc string) map[string]any {
+	return map[string]any{
+		objects.FieldKeyID:          id,
+		objects.FieldKeyKind:        "criteria",
+		objects.FieldKeyTitle:       title,
+		objects.FieldKeyDescription: desc,
+		objects.FieldKeyCategory:    "acceptance",
+		objects.FieldKeyStatus:      objects.ObjectStatusAwaitingVerification,
 	}
-	kernelObjects = append(kernelObjects, mlsObj)
+}
 
-	// Layer 5: Priority Plan (membership is child-owned via backlog_item.priority_plan_ref)
-	priObj := map[string]any{
-		objects.FieldKeyID:             planID,
-		objects.FieldKeyKind:           "priority_plan",
-		objects.FieldKeyTitle:          fmt.Sprintf("Execution Plan: %s", manifest.Name),
-		objects.FieldKeyDescription:    manifest.Description,
-		objects.FieldKeyWorkstreamRefs: []string{wsID},
-		objects.FieldKeyStatus:         objects.ObjectStatusGrooming,
+func resolveTaskPersonas(agents []pack.AgentConfig, cleanName, role string) []string {
+	var taskPersonas []string
+	for _, a := range agents {
+		if a.Role == role && a.Name != "" {
+			pRef := a.Name
+			if !strings.HasPrefix(pRef, "PER-") {
+				pRef = fmt.Sprintf("PER-%s-%s", cleanName, strings.ToUpper(strings.ReplaceAll(a.Role, "-", "_")))
+			}
+			taskPersonas = append(taskPersonas, pRef)
+		}
 	}
+	return taskPersonas
+}
 
-	// Team configuration and persona dispatch wiring (supports ad-hoc personas or reusable team configurations)
+func synthesizeTeamObjects(manifest *pack.SwarmPackage, cleanName string, priObj map[string]any) []map[string]any {
+	var kernelObjects []map[string]any
 	var personaRefs []string
 
-	tcfgID := ""
-	if manifest.TeamConfiguration != nil {
-		tcfgID = manifest.TeamConfiguration.ID
+	switch {
+	case manifest.TeamConfiguration != nil:
+		tcfgID := manifest.TeamConfiguration.ID
 		if tcfgID == "" {
 			tcfgID = fmt.Sprintf("TCFG-%s", cleanName)
 		}
@@ -388,7 +432,7 @@ func (e *MetabolismEngine) Ingest(opts IngestionOptions) (*MetabolicDigest, erro
 				personaRefs = append(personaRefs, alloc.PersonaRef)
 			}
 		}
-		tcfgObj := map[string]any{
+		kernelObjects = append(kernelObjects, map[string]any{
 			objects.FieldKeyID:                 tcfgID,
 			objects.FieldKeyKind:               "team_configuration",
 			objects.FieldKeyTitle:              fmt.Sprintf("Team Archetype for %s", manifest.Name),
@@ -396,11 +440,11 @@ func (e *MetabolismEngine) Ingest(opts IngestionOptions) (*MetabolicDigest, erro
 			"focus_area":                       manifest.TeamConfiguration.FocusArea,
 			objects.FieldKeyPersonaAllocations: allocations,
 			objects.FieldKeyStatus:             objects.ObjectStatusApproved,
-		}
-		kernelObjects = append(kernelObjects, tcfgObj)
+		})
 		priObj[objects.FieldKeyTeamConfigurationRef] = tcfgID
-	} else if len(manifest.Agents) > 0 || manifest.TeamConfigurationRef != "" {
-		tcfgID = manifest.TeamConfigurationRef
+
+	case len(manifest.Agents) > 0 || manifest.TeamConfigurationRef != "":
+		tcfgID := manifest.TeamConfigurationRef
 		if tcfgID == "" {
 			tcfgID = fmt.Sprintf("TCFG-%s", cleanName)
 		}
@@ -416,7 +460,7 @@ func (e *MetabolismEngine) Ingest(opts IngestionOptions) (*MetabolicDigest, erro
 				"count":       1,
 			})
 			personaRefs = append(personaRefs, pRef)
-			personaObj := map[string]any{
+			kernelObjects = append(kernelObjects, map[string]any{
 				objects.FieldKeyID:                pRef,
 				objects.FieldKeyKind:              objects.KindPersona,
 				objects.FieldKeyTitle:             a.Name,
@@ -425,10 +469,9 @@ func (e *MetabolismEngine) Ingest(opts IngestionOptions) (*MetabolicDigest, erro
 				"system_prompt":                   a.SystemPrompt,
 				objects.FieldKeyRelatedObjectRefs: a.Skills,
 				objects.FieldKeyStatus:            objects.ObjectStatusApproved,
-			}
-			kernelObjects = append(kernelObjects, personaObj)
+			})
 		}
-		tcfgObj := map[string]any{
+		kernelObjects = append(kernelObjects, map[string]any{
 			objects.FieldKeyID:                 tcfgID,
 			objects.FieldKeyKind:               "team_configuration",
 			objects.FieldKeyTitle:              fmt.Sprintf("Team Archetype for %s", manifest.Name),
@@ -436,12 +479,10 @@ func (e *MetabolismEngine) Ingest(opts IngestionOptions) (*MetabolicDigest, erro
 			"focus_area":                       manifest.Name,
 			objects.FieldKeyPersonaAllocations: allocations,
 			objects.FieldKeyStatus:             objects.ObjectStatusApproved,
-		}
-		kernelObjects = append(kernelObjects, tcfgObj)
+		})
 		priObj[objects.FieldKeyTeamConfigurationRef] = tcfgID
 	}
 
-	// Ensure persona_refs contains unique configured persona refs, falling back to defaults if empty
 	var validPersonaRefs []string
 	seenPersonas := make(map[string]bool)
 	for _, p := range personaRefs {
@@ -455,28 +496,7 @@ func (e *MetabolismEngine) Ingest(opts IngestionOptions) (*MetabolicDigest, erro
 	}
 	priObj[objects.FieldKeyPersonaRefs] = validPersonaRefs
 
-	kernelObjects = append(kernelObjects, priObj)
-
-	// Closed-Loop Convergence Session
-	cvsObj := map[string]any{
-		objects.FieldKeyID:              cvsID,
-		objects.FieldKeyKind:            "convergence_session",
-		objects.FieldKeyTitle:           fmt.Sprintf("Closed-Loop Convergence for %s", manifest.Name),
-		"current_phase":                 "c1_scope",
-		"outcome_character":             "pending",
-		objects.FieldKeyRequirementRefs: allReqIDs,
-		objects.FieldKeyStatus:          objects.ObjectStatusActive,
-	}
-	kernelObjects = append(kernelObjects, cvsObj)
-
-	return &MetabolicDigest{
-		URN:             urn,
-		Lease:           lease,
-		Manifest:        manifest,
-		PromptTemplates: templates,
-		KernelObjects:   kernelObjects,
-		Router:          router,
-	}, nil
+	return kernelObjects
 }
 
 // CompleteIngestion marks the lease closed with the terminal outcome.
@@ -551,20 +571,21 @@ func resolveTaskTemplate(task pack.TaskConfig, manifest *pack.SwarmPackage, temp
 	for _, pfx := range []string{"1-", "2-", "3-", "4-", "5-"} {
 		taskKey = strings.TrimPrefix(taskKey, pfx)
 	}
-	if task.ID == "wave-1-preflight" || strings.Contains(taskKey, "preflight") {
+	switch {
+	case task.ID == "wave-1-preflight" || strings.Contains(taskKey, "preflight"):
 		for _, t := range templates {
 			if strings.Contains(strings.ToLower(t.Metadata["file"]), "kickoff") {
 				return t.Template
 			}
 		}
-	} else if strings.HasSuffix(taskKey, "-critique") {
+	case strings.HasSuffix(taskKey, "-critique"):
 		stem := strings.TrimSuffix(taskKey, "-critique")
 		for _, t := range templates {
 			if strings.Contains(strings.ToLower(t.Metadata["file"]), stem+"-adv") {
 				return t.Template
 			}
 		}
-	} else {
+	default:
 		for _, t := range templates {
 			if strings.Contains(strings.ToLower(t.Metadata["file"]), taskKey+"-spec") {
 				return t.Template

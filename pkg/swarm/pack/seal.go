@@ -120,7 +120,9 @@ func ComputePackDigest(packDir string) (string, error) {
 	hasher := sha256.New()
 	for _, fh := range hashes {
 		entry := fmt.Sprintf("%s:%s\n", fh.relPath, fh.hash)
-		_, _ = io.WriteString(hasher, entry)
+		if _, err := io.WriteString(hasher, entry); err != nil {
+			return "", fmt.Errorf("failed to hash pack entry %q: %w", fh.relPath, err)
+		}
 	}
 	rootDigest := hex.EncodeToString(hasher.Sum(nil))
 	return "sha256:" + rootDigest, nil

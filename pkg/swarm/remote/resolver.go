@@ -143,7 +143,9 @@ func Resolve(ctx context.Context, target string, opts ResolveOptions) (string, e
 	}
 
 	if opts.Force && fileutil.Exists(destDir) {
-		_ = fileutil.RemoveAll(destDir)
+		if err := fileutil.RemoveAll(destDir); err != nil {
+			return "", errfmt.Newf("failed to clear existing swarm cache %s", destDir).Wrap(err)
+		}
 	}
 
 	if err := fileutil.MkdirAll(filepath.Dir(destDir), paths.DirPerm755); err != nil {
