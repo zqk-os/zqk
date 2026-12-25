@@ -19,6 +19,12 @@ const (
 	primeBannerDivider = "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 )
 
+var (
+	primeGetwd       = fileutil.Getwd
+	primeMarshalJSON = json.MarshalIndent
+	primeMarshalYAML = yaml.Marshal
+)
+
 // NewPrimeCmd creates the 'zqk prime' command for fast brownfield repository priming.
 func NewPrimeCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewPrimeCommandBuilder(), &cobra.Command{
@@ -66,7 +72,7 @@ func runPrimeExecution(cmd *cobra.Command, args []string) error {
 	}
 
 	if targetDir == "" {
-		cwd, err := fileutil.Getwd()
+		cwd, err := primeGetwd()
 		if err != nil {
 			return fmt.Errorf("failed to determine working directory: %w", err)
 		}
@@ -97,7 +103,7 @@ func runPrimeExecution(cmd *cobra.Command, args []string) error {
 
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case primepkg.FormatJSON:
-		data, mErr := json.MarshalIndent(result, "", "  ")
+		data, mErr := primeMarshalJSON(result, "", "  ")
 		if mErr != nil {
 			return mErr
 		}
@@ -105,7 +111,7 @@ func runPrimeExecution(cmd *cobra.Command, args []string) error {
 		_, err := cmd.OutOrStdout().Write(data)
 		return err
 	case "yaml", "yml":
-		data, mErr := yaml.Marshal(result)
+		data, mErr := primeMarshalYAML(result)
 		if mErr != nil {
 			return mErr
 		}
