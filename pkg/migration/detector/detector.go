@@ -36,8 +36,10 @@ type BinaryDetector struct {
 
 // NewBinaryDetector creates a new binary detector
 func NewBinaryDetector() *BinaryDetector {
-	//nolint:errcheck // Executable path - error acceptable
-	execPath, _ := fileutil.Executable()
+	execPath, err := fileutil.Executable()
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
 	baseName := brand.ExecutableName()
 	if baseName == "" {
 		baseName = "zqk"

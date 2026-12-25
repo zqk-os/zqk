@@ -173,12 +173,12 @@ func (p *YAMLParser) ExtractEmbeddingText(obj *ParsedObject) string {
 	}
 
 	// Add context
-	if context, ok := obj.Properties[objects.FieldKeyContext].(string); ok && context != emptyValue {
+	if context := objects.GetString(obj.Properties, objects.FieldKeyContext); context != emptyValue {
 		parts = append(parts, context)
 	}
 
 	// Add description
-	if desc, ok := obj.Properties[objects.FieldKeyDescription].(string); ok && desc != emptyValue {
+	if desc := objects.GetString(obj.Properties, objects.FieldKeyDescription); desc != emptyValue {
 		parts = append(parts, desc)
 	}
 
@@ -187,10 +187,5 @@ func (p *YAMLParser) ExtractEmbeddingText(obj *ParsedObject) string {
 
 // getString safely extracts a string value from a map
 func getString(data map[string]any, key string) string {
-	if val, ok := data[key]; ok {
-		if str, ok := val.(string); ok {
-			return str
-		}
-	}
-	return ""
+	return objects.GetString(data, key)
 }

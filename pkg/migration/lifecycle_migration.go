@@ -42,10 +42,8 @@ type lifecycleMigrationHelper struct {
 	logger          logging.Logger
 }
 
-// migrateLifecycleFile migrates a single lifecycle file to a lifecycle object
-// This is extracted from migrate_lifecycles.go to be reusable
-//
-//nolint:unparam // force is reserved for future CLI/automation; current call sites pass false.
+// migrateLifecycleFile migrates a single lifecycle file to a lifecycle object.
+// This is extracted from migrate_lifecycles.go to be reusable.
 func (h *lifecycleMigrationHelper) migrateLifecycleFile(
 	ctx context.Context,
 	lifecyclePath string,
@@ -56,58 +54,25 @@ func (h *lifecycleMigrationHelper) migrateLifecycleFile(
 ) error {
 	secCtx := pkgctx.NewSystemSecurityContext()
 
-	// Load lifecycle file
 	lifecycle, err := objects.LoadLifecycleFile(lifecyclePath)
 	if err != nil {
 		return err
 	}
-
-	// Validate that object_type is set (either from file or parameter)
 	if lifecycle.ObjectType == emptyValue && objectType == emptyValue {
 		return errfmt.Errorf("object_type is required but not found in file or filename")
 	}
-
-	// Use object_type from file if available, otherwise use filename
 	if lifecycle.ObjectType != emptyValue {
 		objectType = lifecycle.ObjectType
 	}
 
-	// Generate lifecycle object ID
 	lifecycleID := fmt.Sprintf("LIFECYCLE-%s-%s", objectType, version)
-
-	// Check if object already exists
 	if !force {
-		// Retry on ID patterns loading error (race condition during concurrent operations)
-		var err error
-		maxRetries := 5
-		retryDelay := 50 * time.Millisecond
-		for retry := 0; retry < maxRetries; retry++ {
-			_, err = h.storageProvider.Read(ctx, secCtx, lifecycleID)
-			if err == nil {
-				logging.Fluent(h.logger).Debug("Lifecycle object already exists, skipping").
-					ObjectID(lifecycleID).
-					String("object_type", objectType).
-					Log()
-				return nil
-			}
-			// If error is "not found", that's expected (object doesn't exist yet)
-			if err == storage.ErrObjectNotFound || strings.Contains(err.Error(), "not found") {
-				break // Object doesn't exist, proceed with creation
-			}
-			// Retry on ID patterns loading error
-			if strings.Contains(err.Error(), "ID patterns are currently loading") {
-				if retry < maxRetries-1 {
-					time.Sleep(retryDelay)
-					retryDelay *= 2 // Exponential backoff
-					continue
-				}
-			}
-			// Other errors - fail
-			logging.Fluent(h.logger).Error("Failed to check if lifecycle object exists", err).
-				ObjectID(lifecycleID).
-				String("object_type", objectType).
-				Log()
-			return errfmt.Newf("failed to check if lifecycle object exists").Wrap(err)
+		exists, err := h.checkLifecycleExistsWithRetry(ctx, secCtx, lifecycleID, objectType)
+		if err != nil {
+			return err
+		}
+		if exists {
+			return nil
 		}
 	}
 
@@ -120,13 +85,55 @@ func (h *lifecycleMigrationHelper) migrateLifecycleFile(
 		return nil
 	}
 
-	// Convert lifecycle struct to object map using instance builder
 	lifecycleObj, err := h.lifecycleToObject(lifecycle, objectType, version)
 	if err != nil {
 		return errfmt.Newf("failed to convert lifecycle to object").Wrap(err)
 	}
+	return h.persistLifecycleObject(ctx, secCtx, lifecycleObj, lifecycleID, objectType, force)
+}
 
-	// Create lifecycle object
+func (h *lifecycleMigrationHelper) checkLifecycleExistsWithRetry(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	lifecycleID string,
+	objectType string,
+) (bool, error) {
+	const maxRetries = 5
+	retryDelay := 50 * time.Millisecond
+	for retry := 0; retry < maxRetries; retry++ {
+		_, err := h.storageProvider.Read(ctx, secCtx, lifecycleID)
+		if err == nil {
+			logging.Fluent(h.logger).Debug("Lifecycle object already exists, skipping").
+				ObjectID(lifecycleID).
+				String("object_type", objectType).
+				Log()
+			return true, nil
+		}
+		if err == storage.ErrObjectNotFound || strings.Contains(err.Error(), "not found") {
+			return false, nil
+		}
+		if strings.Contains(err.Error(), "ID patterns are currently loading") && retry < maxRetries-1 {
+			time.Sleep(retryDelay)
+			retryDelay *= 2
+			continue
+		}
+		logging.Fluent(h.logger).Error("Failed to check if lifecycle object exists", err).
+			ObjectID(lifecycleID).
+			String("object_type", objectType).
+			Log()
+		return false, errfmt.Newf("failed to check if lifecycle object exists").Wrap(err)
+	}
+	return false, nil
+}
+
+func (h *lifecycleMigrationHelper) persistLifecycleObject(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	lifecycleObj map[string]any,
+	lifecycleID string,
+	objectType string,
+	force bool,
+) error {
 	if err := h.storageProvider.Create(ctx, secCtx, lifecycleObj); err != nil {
 		if err == storage.ErrObjectExists {
 			if force {
@@ -134,9 +141,8 @@ func (h *lifecycleMigrationHelper) migrateLifecycleFile(
 					ObjectID(lifecycleID).
 					String("object_type", objectType).
 					Log()
-				return nil
 			}
-			return nil // Skip existing objects
+			return nil
 		}
 		return errfmt.Newf("failed to create lifecycle object").Wrap(err)
 	}
@@ -145,7 +151,6 @@ func (h *lifecycleMigrationHelper) migrateLifecycleFile(
 		ObjectID(lifecycleID).
 		String("object_type", objectType).
 		Log()
-
 	return nil
 }
 
@@ -225,121 +230,114 @@ func (h *lifecycleMigrationHelper) lifecycleToObject(lifecycle *objects.Lifecycl
 	builder := instance_builders.NewForKind(objects.KindLifecycle, objects.DefaultSchemaVersion)
 
 	// Set ID using standardized format: LIFECYCLE-{ABBR}-001
-	// This matches the pattern ^[A-Z]+-\d{3,}$ for validation
 	abbreviation := getObjectTypeAbbreviation(objectType)
-	lifecycleID := fmt.Sprintf("LIFECYCLE-%s-001", abbreviation)
-	builder.SetID(lifecycleID)
-
-	// Set title (required by base_object) - derive from object_type
+	builder.SetID(fmt.Sprintf("LIFECYCLE-%s-001", abbreviation))
 	builder.SetField(objects.FieldKeyTitle, objects.DeriveLifecycleTitle(objectType))
-
-	// Set status (required by base_object) - lifecycle objects default to "approved"
-	// Find initial status from lifecycle statuses if available
-	status := "approved"
-	if len(lifecycle.Statuses) > 0 {
-		for _, s := range lifecycle.Statuses {
-			if s.Origin {
-				status = s.Value
-				break
-			}
-		}
-	}
-	builder.SetStatus(status)
-
-	// Set object_type and source_type
+	builder.SetStatus(initialLifecycleStatus(lifecycle))
 	builder.SetField(objects.FieldKeyObjectType, objectType).
 		SetField(objects.FieldKeySourceType, string(lifecycleEnum.SourceTypeBuiltIn))
 
-	// Set extends if present
 	if lifecycle.Extends != emptyValue {
 		builder.SetField(objects.FieldKeyExtends, lifecycle.Extends)
 	}
-
-	// Convert status_mapping
 	if len(lifecycle.StatusMapping) > 0 {
-		statusMapping := make(map[string]any)
+		statusMapping := make(map[string]any, len(lifecycle.StatusMapping))
 		for k, v := range lifecycle.StatusMapping {
 			statusMapping[k] = v
 		}
 		builder.SetField(objects.FieldKeyStatusMapping, statusMapping)
 	}
-
-	// Convert statuses ([]objects.Status -> []any)
 	if len(lifecycle.Statuses) > 0 {
-		statuses := make([]any, len(lifecycle.Statuses))
-		for i, status := range lifecycle.Statuses {
-			statusMap := map[string]any{
-				lifecycleMigKeyValue:    status.Value,
-				objects.FieldKeyDisplay: status.Display,
-			}
-			if status.Origin {
-				statusMap[lifecycleMigKeyOrigin] = status.Origin
-			}
-			if status.Terminal {
-				statusMap[lifecycleMigKeyTerminal] = status.Terminal
-			}
-			if status.Archive {
-				statusMap[lifecycleMigKeyArchive] = status.Archive
-			}
-			if status.System {
-				statusMap[lifecycleMigKeySystem] = status.System
-			}
-			if len(status.Preconditions) > 0 {
-				statusMap[lifecycleMigKeyPreconditions] = status.Preconditions
-			}
-			if status.Description != emptyValue {
-				statusMap[objects.FieldKeyDescription] = status.Description
-			}
-			statuses[i] = statusMap
-		}
-		// Use SetField directly since statuses is []any (array of objects), not []string
-		builder.SetField(objects.FieldKeyStatuses, statuses)
+		builder.SetField(objects.FieldKeyStatuses, buildLifecycleStatusMaps(lifecycle.Statuses))
 	}
-
-	// Convert transitions ([]objects.Transition -> []any)
 	if len(lifecycle.Transitions) > 0 {
-		transitions := make([]any, len(lifecycle.Transitions))
-		for i, transition := range lifecycle.Transitions {
-			transitionMap := map[string]any{
-				lifecycleMigKeyFrom:         transition.From,
-				lifecycleMigKeyTo:           transition.To,
-				objects.FieldKeyDescription: transition.Description,
-				lifecycleMigKeyManual:       transition.Manual,
-				lifecycleMigKeyAuto:         transition.Auto,
-			}
-			if len(transition.Preconditions) > 0 {
-				transitionMap[lifecycleMigKeyPreconditions] = transition.Preconditions
-			}
-			if len(transition.Postconditions) > 0 {
-				transitionMap[lifecycleMigKeyPostconditions] = transition.Postconditions
-			}
-			transitions[i] = transitionMap
-		}
-		// Use SetField directly since transitions is []any (array of objects), not []string
-		builder.SetField(objects.FieldKeyTransitions, transitions)
+		builder.SetField(objects.FieldKeyTransitions, buildLifecycleTransitionMaps(lifecycle.Transitions))
 	}
-
-	// Convert percent_complete
-	if lifecycle.PercentComplete.Method != emptyValue || len(lifecycle.PercentComplete.DefaultByStatus) > 0 || len(lifecycle.PercentComplete.MilestoneBased) > 0 {
-		percentComplete := map[string]any{
-			lifecycleMigKeyMethod: lifecycle.PercentComplete.Method,
-		}
-		if len(lifecycle.PercentComplete.DefaultByStatus) > 0 {
-			percentComplete[lifecycleMigKeyDefaultByStatus] = lifecycle.PercentComplete.DefaultByStatus
-		}
-		if len(lifecycle.PercentComplete.MilestoneBased) > 0 {
-			percentComplete[lifecycleMigKeyMilestoneBased] = lifecycle.PercentComplete.MilestoneBased
-		}
+	if percentComplete, ok := buildLifecyclePercentCompleteMap(lifecycle.PercentComplete); ok {
 		builder.SetField(objects.FieldKeyPercentComplete, percentComplete)
 	}
 
-	// Build the object
 	obj, err := builder.Build()
 	if err != nil {
 		return nil, errfmt.Newf("failed to build lifecycle object").Wrap(err)
 	}
-
 	return obj, nil
+}
+
+func initialLifecycleStatus(lifecycle *objects.Lifecycle) string {
+	for _, s := range lifecycle.Statuses {
+		if s.Origin {
+			return s.Value
+		}
+	}
+	return "approved"
+}
+
+func buildLifecycleStatusMaps(statuses []objects.Status) []any {
+	out := make([]any, len(statuses))
+	for i, status := range statuses {
+		statusMap := map[string]any{
+			lifecycleMigKeyValue:    status.Value,
+			objects.FieldKeyDisplay: status.Display,
+		}
+		if status.Origin {
+			statusMap[lifecycleMigKeyOrigin] = status.Origin
+		}
+		if status.Terminal {
+			statusMap[lifecycleMigKeyTerminal] = status.Terminal
+		}
+		if status.Archive {
+			statusMap[lifecycleMigKeyArchive] = status.Archive
+		}
+		if status.System {
+			statusMap[lifecycleMigKeySystem] = status.System
+		}
+		if len(status.Preconditions) > 0 {
+			statusMap[lifecycleMigKeyPreconditions] = status.Preconditions
+		}
+		if status.Description != emptyValue {
+			statusMap[objects.FieldKeyDescription] = status.Description
+		}
+		out[i] = statusMap
+	}
+	return out
+}
+
+func buildLifecycleTransitionMaps(transitions []objects.Transition) []any {
+	out := make([]any, len(transitions))
+	for i, transition := range transitions {
+		transitionMap := map[string]any{
+			lifecycleMigKeyFrom:         transition.From,
+			lifecycleMigKeyTo:           transition.To,
+			objects.FieldKeyDescription: transition.Description,
+			lifecycleMigKeyManual:       transition.Manual,
+			lifecycleMigKeyAuto:         transition.Auto,
+		}
+		if len(transition.Preconditions) > 0 {
+			transitionMap[lifecycleMigKeyPreconditions] = transition.Preconditions
+		}
+		if len(transition.Postconditions) > 0 {
+			transitionMap[lifecycleMigKeyPostconditions] = transition.Postconditions
+		}
+		out[i] = transitionMap
+	}
+	return out
+}
+
+func buildLifecyclePercentCompleteMap(pc objects.PercentCompleteConfig) (map[string]any, bool) {
+	if pc.Method == emptyValue && len(pc.DefaultByStatus) == 0 && len(pc.MilestoneBased) == 0 {
+		return nil, false
+	}
+	out := map[string]any{
+		lifecycleMigKeyMethod: pc.Method,
+	}
+	if len(pc.DefaultByStatus) > 0 {
+		out[lifecycleMigKeyDefaultByStatus] = pc.DefaultByStatus
+	}
+	if len(pc.MilestoneBased) > 0 {
+		out[lifecycleMigKeyMilestoneBased] = pc.MilestoneBased
+	}
+	return out, true
 }
 
 // transformLifecycleID transforms a lifecycle object's ID from old format to new format

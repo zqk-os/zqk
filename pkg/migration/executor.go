@@ -57,7 +57,45 @@ func (e *Executor) Drain() {
 // Execute executes a migration spec
 func (e *Executor) Execute(ctx context.Context, spec *Spec, options ExecutionOptions) (*ExecutionResult, error) {
 	startTime := time.Now()
-	result := &ExecutionResult{
+	result := newExecutionResult(spec, startTime)
+	operationID := fmt.Sprintf("migration_%s_%d", spec.ID, startTime.Unix())
+
+	e.emitExecuteEvent(ctx, spec.ID, operationID, "start", map[string]any{
+		"spec_name":        spec.Name,
+		"steps_total":      len(spec.Steps),
+		"dry_run":          spec.Options.DryRun,
+		"force":            spec.Options.Force,
+		"snapshot_enabled": spec.SnapshotCompatible,
+	}, nil, 0)
+
+	applyExecutionOptions(spec, options)
+	if err := e.validatePrerequisites(ctx, spec); err != nil {
+		return nil, errfmt.Newf("prerequisites not met").Wrap(err)
+	}
+	if err := e.runPreMigrationSnapshot(ctx, spec, result); err != nil {
+		return nil, errfmt.Newf("failed to create pre-migration snapshot").Wrap(err)
+	}
+
+	stepOutputs, err := e.executeAllSteps(ctx, spec, options, result, operationID, startTime)
+	if err != nil {
+		return result, err
+	}
+
+	if err := e.runValidation(ctx, spec, stepOutputs); err != nil {
+		e.recordFailureResult(ctx, spec, result, operationID, startTime, objects.ObjectStatusValidationFailed, "validation_failed", map[string]any{
+			"steps_completed": result.StepsCompleted,
+			"steps_total":     len(spec.Steps),
+		}, err)
+		return result, errfmt.Newf("validation failed").Wrap(err)
+	}
+
+	e.runPostMigrationSnapshot(ctx, spec, result)
+	e.completeMigrationResult(ctx, spec, result, operationID, startTime, options)
+	return result, nil
+}
+
+func newExecutionResult(spec *Spec, startTime time.Time) *ExecutionResult {
+	return &ExecutionResult{
 		MigrationID:      spec.ID,
 		Status:           objects.ObjectStatusRunning,
 		StepsTotal:       len(spec.Steps),
@@ -66,112 +104,76 @@ func (e *Executor) Execute(ctx context.Context, spec *Spec, options ExecutionOpt
 		StepResults:      make([]StepResult, 0),
 		StartedAt:        startTime,
 	}
+}
 
-	// Emit migration start event via coordinator
-	operationID := fmt.Sprintf("migration_%s_%d", spec.ID, startTime.Unix())
-	emitMigrationEventViaCoordinator(
-		ctx,
-		e.projectRoot,
-		e.storageProvider,
-		operationID,
-		"migration_execute",
-		"start",
-		spec.ID,
-		map[string]any{
-			"spec_name":        spec.Name,
-			"steps_total":      len(spec.Steps),
-			"dry_run":          spec.Options.DryRun,
-			"force":            spec.Options.Force,
-			"snapshot_enabled": spec.SnapshotCompatible,
-		},
-		nil,
-		0,
-		"human",
-	)
-
-	// Override spec options with command-line options
+func applyExecutionOptions(spec *Spec, options ExecutionOptions) {
 	if options.DryRun != nil {
 		spec.Options.DryRun = *options.DryRun
 	}
 	if options.Force != nil {
 		spec.Options.Force = *options.Force
 	}
+}
 
-	// Validate prerequisites
-	if err := e.validatePrerequisites(ctx, spec); err != nil {
-		return nil, errfmt.Newf("prerequisites not met").Wrap(err)
+func (e *Executor) emitExecuteEvent(ctx context.Context, migrationID, operationID, status string, metadata map[string]any, err error, duration time.Duration) {
+	emitMigrationEventViaCoordinator(ctx, e.projectRoot, e.storageProvider, operationID, "migration_execute", status, migrationID, metadata, err, duration, "human")
+}
+
+func (e *Executor) emitSnapshotEvent(ctx context.Context, migrationID, opSuffix, snapshotType, status, snapshotID, preSnapshotID string, err error) {
+	opID := fmt.Sprintf("migration_%s_%s_%d", migrationID, opSuffix, time.Now().Unix())
+	meta := map[string]any{"snapshot_type": snapshotType}
+	if snapshotID != emptyValue {
+		meta[objects.FieldKeySnapshotID] = snapshotID
 	}
-
-	// Create pre-migration snapshot if required
-	if spec.SnapshotCompatible && spec.PreMigrationSnapshot != nil && spec.PreMigrationSnapshot.AutoCreate {
-		snapshotID, err := e.createPreMigrationSnapshot(ctx, spec)
-		if err != nil {
-			return nil, errfmt.Newf("failed to create pre-migration snapshot").Wrap(err)
-		}
-		result.PreSnapshotID = snapshotID
-		logging.Fluent(e.logger).Info("Created pre-migration snapshot").
-			String("migration_id", spec.ID).
-			String("snapshot_id", snapshotID).
-			Log()
-
-		// Emit snapshot creation event via coordinator
-		snapshotOperationID := fmt.Sprintf("migration_%s_snapshot_pre_%d", spec.ID, time.Now().Unix())
-		emitMigrationEventViaCoordinator(
-			ctx,
-			e.projectRoot,
-			e.storageProvider,
-			snapshotOperationID,
-			"migration_snapshot",
-			"created",
-			spec.ID,
-			map[string]any{
-				objects.FieldKeySnapshotID: snapshotID,
-				"snapshot_type":            "pre_migration",
-			},
-			nil,
-			0,
-			"human",
-		)
+	if preSnapshotID != emptyValue {
+		meta["pre_snapshot_id"] = preSnapshotID
 	}
+	emitMigrationEventViaCoordinator(ctx, e.projectRoot, e.storageProvider, opID, "migration_snapshot", status, migrationID, meta, err, 0, "human")
+}
 
-	// Execute steps
+func (e *Executor) runPreMigrationSnapshot(ctx context.Context, spec *Spec, result *ExecutionResult) error {
+	if !spec.SnapshotCompatible || spec.PreMigrationSnapshot == nil || !spec.PreMigrationSnapshot.AutoCreate {
+		return nil
+	}
+	snapshotID, err := e.createPreMigrationSnapshot(ctx, spec)
+	if err != nil {
+		return err
+	}
+	result.PreSnapshotID = snapshotID
+	logging.Fluent(e.logger).Info("Created pre-migration snapshot").
+		String("migration_id", spec.ID).
+		String("snapshot_id", snapshotID).
+		Log()
+	e.emitSnapshotEvent(ctx, spec.ID, "snapshot_pre", "pre_migration", "created", snapshotID, "", nil)
+	return nil
+}
+
+func (e *Executor) runPostMigrationSnapshot(ctx context.Context, spec *Spec, result *ExecutionResult) {
+	if !spec.SnapshotCompatible || spec.PostMigrationSnapshot == nil || !spec.PostMigrationSnapshot.AutoCreate {
+		return
+	}
+	snapshotID, err := e.createPostMigrationSnapshot(ctx, spec, result.PreSnapshotID)
+	if err != nil {
+		logging.Fluent(e.logger).Warn("Failed to create post-migration snapshot").WithError(err).Log()
+		e.emitSnapshotEvent(ctx, spec.ID, "snapshot_post", "post_migration", "failed", "", "", err)
+		return
+	}
+	result.PostSnapshotID = snapshotID
+	logging.Fluent(e.logger).Info("Created post-migration snapshot").
+		String("migration_id", spec.ID).
+		String("snapshot_id", snapshotID).
+		Log()
+	e.emitSnapshotEvent(ctx, spec.ID, "snapshot_post", "post_migration", "created", snapshotID, result.PreSnapshotID, nil)
+}
+
+func (e *Executor) executeAllSteps(ctx context.Context, spec *Spec, options ExecutionOptions, result *ExecutionResult, operationID string, startTime time.Time) (map[string]any, error) {
 	stepOutputs := make(map[string]any)
 	for i, step := range spec.Steps {
 		stepStartTime := time.Now()
 		stepResult := e.executeStep(ctx, spec, &step, stepOutputs, options)
 		stepDuration := time.Since(stepStartTime)
 		result.StepResults = append(result.StepResults, stepResult)
-
-		// Emit step completion event via coordinator
-		stepOperationID := fmt.Sprintf("migration_%s_step_%s_%d", spec.ID, step.ID, stepStartTime.Unix())
-		stepMetadata := map[string]any{
-			"step_id":     step.ID,
-			"step_type":   step.Type,
-			"step_index":  i + 1,
-			"steps_total": len(spec.Steps),
-		}
-		if stepResult.Metadata != nil {
-			for k, v := range stepResult.Metadata {
-				stepMetadata[k] = v
-			}
-		}
-		stepStatus := objects.ObjectStatusComplete
-		if stepResult.Error != nil {
-			stepStatus = objects.ObjectStatusError
-		}
-		emitMigrationEventViaCoordinator(
-			ctx,
-			e.projectRoot,
-			e.storageProvider,
-			stepOperationID,
-			"migration_step",
-			stepStatus,
-			spec.ID,
-			stepMetadata,
-			stepResult.Error,
-			stepDuration,
-			"human",
-		)
+		e.emitStepEvent(ctx, spec, step, i, stepStartTime, stepResult, stepDuration)
 
 		if stepResult.Error != nil {
 			if spec.Options.ContinueOnError {
@@ -181,159 +183,85 @@ func (e *Executor) Execute(ctx context.Context, spec *Spec, options ExecutionOpt
 					Log()
 				continue
 			}
-			result.Status = objects.ObjectStatusFailed
-			result.CompletedAt = time.Now()
-			result.Duration = result.CompletedAt.Sub(startTime)
-
-			// Emit migration failure event via coordinator
-			emitMigrationEventViaCoordinator(
-				ctx,
-				e.projectRoot,
-				e.storageProvider,
-				operationID,
-				"migration_execute",
-				"failed",
-				spec.ID,
-				map[string]any{
-					"steps_completed": result.StepsCompleted,
-					"steps_total":     len(spec.Steps),
-					"failed_step":     step.ID,
-				},
-				stepResult.Error,
-				result.Duration,
-				"human",
-			)
-
-			return result, errfmt.Errorf("step %s failed: %w", step.ID, stepResult.Error)
-		}
-
-		// Store step output for dependent steps
-		stepOutputs[step.ID] = stepResult.Output
-		result.StepsCompleted = i + 1
-
-		// Create checkpoint if configured
-		if step.Checkpoint != nil && stepResult.Metadata != nil {
-			if count, ok := stepResult.Metadata["count"].(int); ok {
-				if count > 0 && step.Checkpoint.Interval > 0 && count%step.Checkpoint.Interval == 0 {
-					logging.Fluent(e.logger).Info("Checkpoint reached").
-						String("step_id", step.ID).
-						Count(count).
-						Log()
-					if step.Checkpoint.Snapshot {
-						checkpointID, err := e.createCheckpointSnapshot(ctx, spec, step, count)
-						if err != nil {
-							logging.Fluent(e.logger).Warn("Failed to create checkpoint snapshot").
-								String("step_id", step.ID).
-								Count(count).
-								WithError(err).
-								Log()
-							emitMigrationEventViaCoordinator(ctx, e.projectRoot, e.storageProvider,
-								fmt.Sprintf("migration_%s_checkpoint_%s_%d", spec.ID, step.ID, time.Now().Unix()),
-								"migration_checkpoint", "failed", spec.ID,
-								map[string]any{"step_id": step.ID, "count": count}, err, 0, "human")
-						} else {
-							logging.Fluent(e.logger).Info("Created checkpoint snapshot").
-								String("step_id", step.ID).
-								Count(count).
-								String("checkpoint_id", checkpointID).
-								Log()
-							emitMigrationEventViaCoordinator(ctx, e.projectRoot, e.storageProvider,
-								fmt.Sprintf("migration_%s_checkpoint_%s_%d", spec.ID, step.ID, time.Now().Unix()),
-								"migration_checkpoint", "created", spec.ID,
-								map[string]any{"step_id": step.ID, "count": count, "checkpoint_id": checkpointID}, nil, 0, "human")
-						}
-					}
-				}
-			}
-		}
-	}
-
-	// Run validation
-	if err := e.runValidation(ctx, spec, stepOutputs); err != nil {
-		result.Status = objects.ObjectStatusValidationFailed
-		result.CompletedAt = time.Now()
-		result.Duration = result.CompletedAt.Sub(startTime)
-
-		// Emit validation failure event via coordinator
-		emitMigrationEventViaCoordinator(
-			ctx,
-			e.projectRoot,
-			e.storageProvider,
-			operationID,
-			"migration_execute",
-			"validation_failed",
-			spec.ID,
-			map[string]any{
+			e.recordFailureResult(ctx, spec, result, operationID, startTime, objects.ObjectStatusFailed, "failed", map[string]any{
 				"steps_completed": result.StepsCompleted,
 				"steps_total":     len(spec.Steps),
-			},
-			err,
-			result.Duration,
-			"human",
-		)
-
-		return result, errfmt.Newf("validation failed").Wrap(err)
-	}
-
-	// Create post-migration snapshot if required
-	if spec.SnapshotCompatible && spec.PostMigrationSnapshot != nil && spec.PostMigrationSnapshot.AutoCreate {
-		snapshotID, err := e.createPostMigrationSnapshot(ctx, spec, result.PreSnapshotID)
-		if err != nil {
-			logging.Fluent(e.logger).Warn("Failed to create post-migration snapshot").
-				WithError(err).
-				Log()
-
-			// Emit snapshot creation failure event via coordinator
-			snapshotOperationID := fmt.Sprintf("migration_%s_snapshot_post_%d", spec.ID, time.Now().Unix())
-			emitMigrationEventViaCoordinator(
-				ctx,
-				e.projectRoot,
-				e.storageProvider,
-				snapshotOperationID,
-				"migration_snapshot",
-				"failed",
-				spec.ID,
-				map[string]any{
-					"snapshot_type": "post_migration",
-				},
-				err,
-				0,
-				"human",
-			)
-		} else {
-			result.PostSnapshotID = snapshotID
-			logging.Fluent(e.logger).Info("Created post-migration snapshot").
-				String("migration_id", spec.ID).
-				String("snapshot_id", snapshotID).
-				Log()
-
-			// Emit snapshot creation event via coordinator
-			snapshotOperationID := fmt.Sprintf("migration_%s_snapshot_post_%d", spec.ID, time.Now().Unix())
-			emitMigrationEventViaCoordinator(
-				ctx,
-				e.projectRoot,
-				e.storageProvider,
-				snapshotOperationID,
-				"migration_snapshot",
-				"created",
-				spec.ID,
-				map[string]any{
-					objects.FieldKeySnapshotID: snapshotID,
-					"snapshot_type":            "post_migration",
-					"pre_snapshot_id":          result.PreSnapshotID,
-				},
-				nil,
-				0,
-				"human",
-			)
+				"failed_step":     step.ID,
+			}, stepResult.Error)
+			return nil, errfmt.Errorf("step %s failed: %w", step.ID, stepResult.Error)
 		}
-	}
 
+		stepOutputs[step.ID] = stepResult.Output
+		result.StepsCompleted = i + 1
+		e.handleStepCheckpoint(ctx, spec, step, stepResult)
+	}
+	return stepOutputs, nil
+}
+
+func (e *Executor) emitStepEvent(ctx context.Context, spec *Spec, step Step, idx int, stepStartTime time.Time, stepResult StepResult, stepDuration time.Duration) {
+	stepOperationID := fmt.Sprintf("migration_%s_step_%s_%d", spec.ID, step.ID, stepStartTime.Unix())
+	stepMetadata := map[string]any{
+		"step_id":     step.ID,
+		"step_type":   step.Type,
+		"step_index":  idx + 1,
+		"steps_total": len(spec.Steps),
+	}
+	for k, v := range stepResult.Metadata {
+		stepMetadata[k] = v
+	}
+	stepStatus := objects.ObjectStatusComplete
+	if stepResult.Error != nil {
+		stepStatus = objects.ObjectStatusError
+	}
+	emitMigrationEventViaCoordinator(ctx, e.projectRoot, e.storageProvider, stepOperationID, "migration_step", stepStatus, spec.ID, stepMetadata, stepResult.Error, stepDuration, "human")
+}
+
+func (e *Executor) handleStepCheckpoint(ctx context.Context, spec *Spec, step Step, stepResult StepResult) {
+	if step.Checkpoint == nil || stepResult.Metadata == nil {
+		return
+	}
+	count, ok := stepResult.Metadata["count"].(int)
+	if !ok || count <= 0 || step.Checkpoint.Interval <= 0 || count%step.Checkpoint.Interval != 0 {
+		return
+	}
+	logging.Fluent(e.logger).Info("Checkpoint reached").
+		String("step_id", step.ID).
+		Count(count).
+		Log()
+	if !step.Checkpoint.Snapshot {
+		return
+	}
+	checkpointID, err := e.createCheckpointSnapshot(ctx, spec, step, count)
+	checkpointOpID := fmt.Sprintf("migration_%s_checkpoint_%s_%d", spec.ID, step.ID, time.Now().Unix())
+	if err != nil {
+		logging.Fluent(e.logger).Warn("Failed to create checkpoint snapshot").
+			String("step_id", step.ID).
+			Count(count).
+			WithError(err).
+			Log()
+		emitMigrationEventViaCoordinator(ctx, e.projectRoot, e.storageProvider, checkpointOpID, "migration_checkpoint", "failed", spec.ID, map[string]any{"step_id": step.ID, "count": count}, err, 0, "human")
+		return
+	}
+	logging.Fluent(e.logger).Info("Created checkpoint snapshot").
+		String("step_id", step.ID).
+		Count(count).
+		String("checkpoint_id", checkpointID).
+		Log()
+	emitMigrationEventViaCoordinator(ctx, e.projectRoot, e.storageProvider, checkpointOpID, "migration_checkpoint", "created", spec.ID, map[string]any{"step_id": step.ID, "count": count, "checkpoint_id": checkpointID}, nil, 0, "human")
+}
+
+func (e *Executor) recordFailureResult(ctx context.Context, spec *Spec, result *ExecutionResult, operationID string, startTime time.Time, resultStatus, eventStatus string, meta map[string]any, err error) {
+	result.Status = resultStatus
+	result.CompletedAt = time.Now()
+	result.Duration = result.CompletedAt.Sub(startTime)
+	e.emitExecuteEvent(ctx, spec.ID, operationID, eventStatus, meta, err, result.Duration)
+}
+
+func (e *Executor) completeMigrationResult(ctx context.Context, spec *Spec, result *ExecutionResult, operationID string, startTime time.Time, options ExecutionOptions) {
 	result.Status = objects.ObjectStatusCompleted
 	result.CompletedAt = time.Now()
 	result.Duration = result.CompletedAt.Sub(startTime)
 
-	// Record in migration history when actually applied (not dry run)
 	if (options.DryRun == nil || !*options.DryRun) && e.projectRoot != emptyValue {
 		if err := RecordSuccess(e.projectRoot, spec.ID); err != nil {
 			logging.Fluent(e.logger).Warn("Failed to record migration in history").
@@ -343,8 +271,7 @@ func (e *Executor) Execute(ctx context.Context, spec *Spec, options ExecutionOpt
 		}
 	}
 
-	// Emit migration completion event via coordinator
-	completionMetadata := map[string]any{
+	e.emitExecuteEvent(ctx, spec.ID, operationID, "completed", map[string]any{
 		"steps_completed":  result.StepsCompleted,
 		"steps_total":      result.StepsTotal,
 		"objects_created":  result.ObjectsCreated,
@@ -352,22 +279,7 @@ func (e *Executor) Execute(ctx context.Context, spec *Spec, options ExecutionOpt
 		"objects_deleted":  result.ObjectsDeleted,
 		"pre_snapshot_id":  result.PreSnapshotID,
 		"post_snapshot_id": result.PostSnapshotID,
-	}
-	emitMigrationEventViaCoordinator(
-		ctx,
-		e.projectRoot,
-		e.storageProvider,
-		operationID,
-		"migration_execute",
-		"completed",
-		spec.ID,
-		completionMetadata,
-		nil,
-		result.Duration,
-		"human",
-	)
-
-	return result, nil
+	}, nil, result.Duration)
 }
 
 // ExecutionOptions provides options for migration execution
@@ -378,9 +290,12 @@ type ExecutionOptions struct {
 
 // validatePrerequisites validates all prerequisites are met before running the migration.
 // Supports prerequisite types: kind (must be in kind mapper), directory (exists or must not exist).
-//
-//nolint:unparam // ctx reserved for future use (e.g. timeout, cancellation during kind init).
 func (e *Executor) validatePrerequisites(ctx context.Context, spec *Spec) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	if len(spec.Prerequisites) == 0 {
 		return nil
 	}

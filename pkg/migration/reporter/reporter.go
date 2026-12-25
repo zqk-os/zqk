@@ -225,13 +225,20 @@ func sanitizeMarkdownCell(s string) string {
 	return strings.ReplaceAll(strutil.FlattenNewlines(s), "|", `\|`)
 }
 
-// GenerateJSON generates a JSON report
-func (r *Reporter) GenerateJSON(outputPath string) error {
+func (r *Reporter) validateReportOutputPath(outputPath string) error {
 	if !r.ready() {
 		return errfmt.Errorf("reporter is nil or uninitialized")
 	}
 	if strings.TrimSpace(outputPath) == "" {
 		return errfmt.Errorf("output path is required")
+	}
+	return nil
+}
+
+// GenerateJSON generates a JSON report
+func (r *Reporter) GenerateJSON(outputPath string) error {
+	if err := r.validateReportOutputPath(outputPath); err != nil {
+		return err
 	}
 	data, err := json.MarshalIndent(r.report, "", "  ")
 	if err != nil {
@@ -247,11 +254,8 @@ func (r *Reporter) GenerateJSON(outputPath string) error {
 
 // GenerateMarkdown generates a markdown report
 func (r *Reporter) GenerateMarkdown(outputPath string) error {
-	if !r.ready() {
-		return errfmt.Errorf("reporter is nil or uninitialized")
-	}
-	if strings.TrimSpace(outputPath) == "" {
-		return errfmt.Errorf("output path is required")
+	if err := r.validateReportOutputPath(outputPath); err != nil {
+		return err
 	}
 	var report strings.Builder
 
