@@ -112,11 +112,7 @@ func (a *ThroughputAggregator) RecordWorkerSample(ctx context.Context, workerID 
 		return errEmptyWorkerID
 	}
 
-	clockFn := a.clock
-	if clockFn == nil {
-		clockFn = time.Now
-	}
-	now := clockFn()
+	now := a.now()
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -140,6 +136,13 @@ func (a *ThroughputAggregator) RecordWorkerSample(ctx context.Context, workerID 
 	a.lastActivity[workerID] = now
 
 	return nil
+}
+
+func (a *ThroughputAggregator) now() time.Time {
+	if a != nil && a.clock != nil {
+		return a.clock()
+	}
+	return time.Now()
 }
 
 func (a *ThroughputAggregator) withRLock(fn func()) {
@@ -168,7 +171,7 @@ func (a *ThroughputAggregator) Workers() []string {
 func (a *ThroughputAggregator) Snapshot() ThroughputSnapshot {
 	var snap ThroughputSnapshot
 	a.withRLock(func() {
-		now := a.clock()
+		now := a.now()
 		cutoff := now.Add(-a.window)
 
 		windowTokens := 0
@@ -223,7 +226,7 @@ func (a *ThroughputAggregator) Snapshot() ThroughputSnapshot {
 func (a *ThroughputAggregator) WorkerDetails() []WorkerThroughput {
 	var details []WorkerThroughput
 	a.withRLock(func() {
-		now := a.clock()
+		now := a.now()
 		details = make([]WorkerThroughput, 0, len(a.workerTokens))
 
 		for w, total := range a.workerTokens {
