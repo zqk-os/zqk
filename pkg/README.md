@@ -89,7 +89,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [fitness](./fitness/) | `github.com/zqk-os/zqk/pkg/fitness` | 4+3 | 3 | - | ❌ - | Architecture fitness functions and automated compliance scoring. |
 | [functional](./functional/) | `github.com/zqk-os/zqk/pkg/functional` | 3+3 | 3 | - | ✅ [README](./functional/README.md) | A fluent, functional-style Go API for monadic error handling, safe map operations, and telemetry-integrated execution with auto... |
 | [gantt](./gantt/) | `github.com/zqk-os/zqk/pkg/gantt` | 2+5 | 5 | - | ❌ - | Gantt timeline generation, SVG visual rendering, and roadmap scheduling displays. |
-| [gate](./gate/) | `github.com/zqk-os/zqk/pkg/gate` | 3+5 | 5 | - | ❌ - | Gate component and domain abstractions for ZQK Core. |
+| [gate](./gate/) | `github.com/zqk-os/zqk/pkg/gate` | 3+6 | 6 | - | ❌ - | Gate component and domain abstractions for ZQK Core. |
 | [git](./git/) | `github.com/zqk-os/zqk/pkg/git` | 7+13 | 13 | - | ❌ - | Git operations wrapper, branch inspection, worktree management, and status reporting. |
 | [gitconstants](./gitconstants/) | `github.com/zqk-os/zqk/pkg/gitconstants` | 1+1 | 1 | - | ❌ - | Centralized Git command, subcommand, flag, and option constant definitions. |
 | [gitevidence](./gitevidence/) | `github.com/zqk-os/zqk/pkg/gitevidence` | 1+5 | 5 | - | ❌ - | Git commit evidence verification, trunk tip freshness, and branch validation gates. |
@@ -176,7 +176,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [quick](./quick/) | `github.com/zqk-os/zqk/pkg/quick` | 1+2 | 2 | - | ❌ - | Parsing and helpers for one-click creation of system objects from text or files. |
 | [refactor](./refactor/) | `github.com/zqk-os/zqk/pkg/refactor` | 8+2 | 2 | - | ❌ - | Refactor component and domain abstractions for ZQK Core. |
 | [relay](./relay/) | `github.com/zqk-os/zqk/pkg/relay` | 2+4 | 4 | - | ❌ - | Message relay, inter-process communication, and agent event forwarding. |
-| [releasegate](./releasegate/) | `github.com/zqk-os/zqk/pkg/releasegate` | 8+15 | 15 | - | ❌ - | Verification gates and multi-platform compilation tests for release candidates. |
+| [releasegate](./releasegate/) | `github.com/zqk-os/zqk/pkg/releasegate` | 8+16 | 16 | - | ❌ - | Verification gates and multi-platform compilation tests for release candidates. |
 | [releasepack](./releasepack/) | `github.com/zqk-os/zqk/pkg/releasepack` | 1+2 | 2 | - | ❌ - | Release gates, artifact generation, and deployment pack. |
 | [reports](./reports/) | `github.com/zqk-os/zqk/pkg/reports` | 5+4 | 4 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [reqharness](./reqharness/) | `github.com/zqk-os/zqk/pkg/reqharness` | 1+3 | 3 | - | ❌ - | The test-requirements verification harness. It closes the loop between a requirement (kernel object shape: id, claim, test_crit... |
@@ -201,7 +201,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [shovelready](./shovelready/) | `github.com/zqk-os/zqk/pkg/shovelready` | 5+4 | 4 | - | ❌ - | Shovel-ready work discovery, execution scoring, and backlog ranking. |
 | [skill](./skill/) | `github.com/zqk-os/zqk/pkg/skill` | 6+13 | 13 | - | ❌ - | Agent skill model definitions, capability declarations, and tool bindings. |
 | [skills](./skills/) | `github.com/zqk-os/zqk/pkg/skills` | 0+0 | 0 | breeding, mutation | ✅ [README](./skills/README.md) | This package tree (pkg/skills) implements autonomous agent skill maintenance, fitness-driven evolution, and generative synthesi... |
-| [specbuilder](./specbuilder/) | `github.com/zqk-os/zqk/pkg/specbuilder` | 3+5 | 5 | adapters, api_builders, +21 more | ✅ [README](./specbuilder/README.md) | This package provides the core infrastructure for the Spec-Driven Builder Pattern, a reusable pattern for generating artifacts... |
+| [specbuilder](./specbuilder/) | `github.com/zqk-os/zqk/pkg/specbuilder` | 3+6 | 6 | adapters, api_builders, +21 more | ✅ [README](./specbuilder/README.md) | This package provides the core infrastructure for the Spec-Driven Builder Pattern, a reusable pattern for generating artifacts... |
 | [specialization](./specialization/) | `github.com/zqk-os/zqk/pkg/specialization` | 6+6 | 6 | - | ✅ [README](./specialization/README.md) | pkg/specialization governs horizontal node segregation, component filtering, and side-effect sandboxing within ZQK swarm deploy... |
 | [specorigination](./specorigination/) | `github.com/zqk-os/zqk/pkg/specorigination` | 6+7 | 7 | - | ❌ - | Stable stage names for spec origination pipelines. Wire these with pkg/pipeline.Builder.AddStage using pipeline kind PipelineKi... |
 | [stampmemo](./stampmemo/) | `github.com/zqk-os/zqk/pkg/stampmemo` | 6+3 | 3 | - | ❌ - | A stamp-invalidated memo: the key is a stable identity, the stamp is the generation. There is no size limit, LRU, or TTL. Maps... |
