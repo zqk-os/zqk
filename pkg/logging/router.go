@@ -1,7 +1,6 @@
 package logging
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -41,6 +40,34 @@ func NewLogRouter() *LogRouter {
 	}
 }
 
+func writeDestinationBytes(buffered *BufferedWriter, writer io.Writer, data []byte, level LogLevel) {
+	if buffered != nil {
+		writeBufferedBestEffort(buffered, data, level)
+		return
+	}
+	writeBestEffort(writer, data)
+}
+
+func (lr *LogRouter) snapshotDestinations(opName string) []*destination {
+	if lr == nil {
+		return nil
+	}
+	var destinations []*destination
+	recordInternalLoggingError(concurrency.WithRLockCtx(
+		&lr.mu,
+		pkgctx.NewSystemContext(),
+		opName,
+		func() error {
+			destinations = make([]*destination, 0, len(lr.destinations))
+			for _, dest := range lr.destinations {
+				destinations = append(destinations, dest)
+			}
+			return nil
+		},
+	))
+	return destinations
+}
+
 // AddDestination adds a destination to the router
 // CRITICAL FIX: Check if destination exists first (with read lock) to avoid unnecessary write lock contention
 // This prevents deadlocks when multiple goroutines try to add the same destination concurrently
@@ -50,7 +77,7 @@ func (lr *LogRouter) AddDestination(name string, writer io.Writer, level LogLeve
 	var existingDest *destination
 	var exists bool
 	var existingLevel LogLevel
-	_ = concurrency.WithRLockCtx(
+	recordInternalLoggingError(concurrency.WithRLockCtx(
 		&lr.mu,
 		pkgctx.NewSystemContext(),
 		"log_router_add_dest_check",
@@ -68,12 +95,12 @@ func (lr *LogRouter) AddDestination(name string, writer io.Writer, level LogLeve
 			}
 			return nil
 		},
-	)
+	))
 
 	if exists {
 		// If new level is more permissive (lower value), update the destination
 		if level < existingLevel {
-			_ = concurrency.WithLockCtx(
+			recordInternalLoggingError(concurrency.WithLockCtx(
 				&lr.mu,
 				pkgctx.NewSystemContext(),
 				"log_router_add_dest_update",
@@ -93,13 +120,13 @@ func (lr *LogRouter) AddDestination(name string, writer io.Writer, level LogLeve
 					}
 					return nil
 				},
-			)
+			))
 		}
 		return
 	}
 
 	// Slow path: Destination doesn't exist, need to add it (write lock)
-	_ = concurrency.WithLockCtx(
+	recordInternalLoggingError(concurrency.WithLockCtx(
 		&lr.mu,
 		pkgctx.NewSystemContext(),
 		"log_router_add_dest",
@@ -115,7 +142,7 @@ func (lr *LogRouter) AddDestination(name string, writer io.Writer, level LogLeve
 			}
 			return nil
 		},
-	)
+	))
 }
 
 // AddFileDestination adds a file destination
@@ -129,14 +156,16 @@ func (lr *LogRouter) AddFileDestination(name, filePath string, level LogLevel, f
 func (lr *LogRouter) AddFileDestinationWithPolicy(name, filePath string, level LogLevel, formatter Formatter, policy *RollingPolicy) error {
 	// Fast path: Check if destination already exists (read lock)
 	var exists bool
-	_ = concurrency.WithRLock(
+	if err := concurrency.WithRLock(
 		&lr.mu,
 		"log_router_check_destination",
 		func() error {
 			_, exists = lr.destinations[name]
 			return nil
 		},
-	)
+	); err != nil {
+		return err
+	}
 	if exists {
 		return nil // Destination already exists, no need to add
 	}
@@ -191,13 +220,13 @@ func (lr *LogRouter) AddFileDestinationWithPolicy(name, filePath string, level L
 		},
 	)
 	if err != nil {
-		_ = bufferedWriter.Close()
+		recordInternalLoggingError(bufferedWriter.Close())
 		return err
 	}
 
 	if existsAfterIO {
 		// Another goroutine added it — Close unregisters the unused shared flusher entry.
-		_ = bufferedWriter.Close()
+		recordInternalLoggingError(bufferedWriter.Close())
 		return nil
 	}
 
@@ -218,7 +247,7 @@ func (lr *LogRouter) AddStderrDestination(level LogLevel, formatter Formatter) {
 func (lr *LogRouter) RemoveDestination(name string) {
 	var buffered *BufferedWriter
 	var closer io.Closer
-	_ = concurrency.WithLock(
+	recordInternalLoggingError(concurrency.WithLock(
 		&lr.mu,
 		"log_router_remove_destination",
 		func() error {
@@ -231,12 +260,12 @@ func (lr *LogRouter) RemoveDestination(name string) {
 			delete(lr.destinations, name)
 			return nil
 		},
-	)
+	))
 	if buffered != nil {
-		_ = buffered.Close()
+		recordInternalLoggingError(buffered.Close())
 	}
 	if closer != nil {
-		_ = closer.Close()
+		recordInternalLoggingError(closer.Close())
 	}
 }
 
@@ -254,7 +283,7 @@ func (lr *LogRouter) GetLoggerWithLoggingContext(loggingCtx *pkgctx.LoggingConte
 // Close closes all destinations that need closing (e.g., files)
 func (lr *LogRouter) Close() error {
 	var destinationsCopy map[string]*destination
-	_ = concurrency.WithLockCtx(
+	if err := concurrency.WithLockCtx(
 		&lr.mu,
 		pkgctx.NewSystemContext(),
 		"log_router_close_copy",
@@ -263,7 +292,9 @@ func (lr *LogRouter) Close() error {
 			maps.Copy(destinationsCopy, lr.destinations)
 			return nil
 		},
-	)
+	); err != nil {
+		return err
+	}
 
 	// Close destinations outside lock to avoid holding lock during I/O
 	var errs []error
@@ -302,23 +333,146 @@ type routerLogger struct {
 	ctx        context.Context
 }
 
+type destinationSnapshot struct {
+	dest      *destination
+	name      string
+	level     LogLevel
+	writer    io.Writer
+	buffered  *BufferedWriter
+	formatter Formatter
+}
+
+func snapshotDestinationState(dest *destination) destinationSnapshot {
+	dest.mu.RLock()
+	defer dest.mu.RUnlock()
+	return destinationSnapshot{
+		dest:      dest,
+		name:      dest.name,
+		level:     dest.level,
+		writer:    dest.writer,
+		buffered:  dest.buffered,
+		formatter: dest.formatter,
+	}
+}
+
+func (rl *routerLogger) shouldSuppressStdioDestination(level LogLevel, destName string) bool {
+	if rl.loggingCtx != nil {
+		profile := rl.loggingCtx.Profile
+		if profile == pkgctx.ProfileSystem || profile == pkgctx.ProfileMCP {
+			return true
+		}
+		if level != DebugLevel {
+			return false
+		}
+		if rl.loggingCtx.ShouldSuppressDebugToStdout() {
+			return true
+		}
+		return profile != pkgctx.ProfileAIAgent && profile != pkgctx.ProfileDebug
+	}
+
+	if destName == "stdio_system" || destName == "stdio_mcp" ||
+		destName == "system" || destName == "mcp" ||
+		strings.HasSuffix(destName, "_system") || strings.HasSuffix(destName, "_mcp") {
+		return true
+	}
+	if level != DebugLevel {
+		return false
+	}
+	allowsDebugOnStdout := destName == "stdio_ai-agent" || destName == "stdio_debug" ||
+		destName == "ai-agent" || destName == "debug" ||
+		strings.HasSuffix(destName, "_ai-agent") || strings.HasSuffix(destName, "_debug")
+	return !allowsDebugOnStdout
+}
+
+func (rl *routerLogger) writeRouterFormatFallback(level LogLevel, destWriter io.Writer, sanitizedMsg string, formatErr error) {
+	// Suppress fallback output to stdio while MCP server is actively serving so JSON-RPC stays clean.
+	if isMCPServerServing() && (isStdout(destWriter) || isStderr(destWriter)) {
+		return
+	}
+
+	// Never write fallback messages to stdout; use stderr for stdio destinations and destWriter for files.
+	fallbackWriter := io.Writer(os.Stderr)
+	if !isStdout(destWriter) && !isStderr(destWriter) {
+		fallbackWriter = destWriter
+	}
+
+	fallbackMsg := fmt.Sprintf("[%s] %s: %s (formatting error: %v)\n", level.String(), getCurrentTime().Format("2006-01-02T15:04:05Z07:00"), sanitizedMsg, SanitizeLogError(formatErr))
+	writeBestEffort(fallbackWriter, []byte(fallbackMsg))
+}
+
+func (rl *routerLogger) selectRouterWriter(level LogLevel, destWriter io.Writer) io.Writer {
+	if shouldSuppressStdioForMCPProtocol(destWriter) {
+		return nil
+	}
+	writer := selectWriterForLogLevel(level, destWriter)
+	if writer == nil {
+		return nil
+	}
+	if level == DebugLevel && isStdout(writer) && rl.loggingCtx != nil {
+		profile := rl.loggingCtx.Profile
+		if rl.loggingCtx.ShouldSuppressDebugToStdout() ||
+			(profile != pkgctx.ProfileAIAgent && profile != pkgctx.ProfileDebug) {
+			return os.Stderr
+		}
+	}
+	return writer
+}
+
+func writeRouterEntry(level LogLevel, snap destinationSnapshot, writer io.Writer, formatted []byte) {
+	if !isStdout(snap.writer) && !isStderr(snap.writer) {
+		toWrite := ensureTrailingNewline(formatted)
+		recordInternalLoggingError(concurrency.WithLockCtx(
+			&snap.dest.writeMu,
+			pkgctx.NewSystemContext(),
+			"log_router_write_file",
+			func() error {
+				writeDestinationBytes(snap.buffered, writer, toWrite, level)
+				return nil
+			},
+		))
+		return
+	}
+
+	// For stdout/stderr, write without buffering or extra newline to ensure immediate output.
+	writeBestEffort(writer, formatted)
+}
+
+func (rl *routerLogger) logToDestination(snap destinationSnapshot, level LogLevel, sanitizedMsg string, sanitizedErr error, entryFields map[string]any, entryCtx context.Context) {
+	if level < snap.level {
+		return
+	}
+	if (isStdout(snap.writer) || isStderr(snap.writer)) && rl.shouldSuppressStdioDestination(level, snap.name) {
+		return
+	}
+
+	entry := &LogEntry{
+		Timestamp: getCurrentTime(),
+		Level:     level,
+		Message:   sanitizedMsg,
+		Fields:    maps.Clone(entryFields),
+		Error:     sanitizedErr,
+		Context:   entryCtx,
+	}
+
+	formatted, formatErr := snap.formatter.Format(entry)
+	if formatErr != nil {
+		rl.writeRouterFormatFallback(level, snap.writer, sanitizedMsg, formatErr)
+		return
+	}
+
+	writer := rl.selectRouterWriter(level, snap.writer)
+	if writer == nil {
+		return
+	}
+
+	writeRouterEntry(level, snap, writer, formatted)
+}
+
 func (rl *routerLogger) log(level LogLevel, msg string, err error, fields ...Field) {
 	if rl == nil || rl.router == nil {
 		return
 	}
-	var destinations []*destination
-	_ = concurrency.WithRLockCtx(
-		&rl.router.mu,
-		pkgctx.NewSystemContext(),
-		"router_logger_log_copy",
-		func() error {
-			destinations = make([]*destination, 0, len(rl.router.destinations))
-			for _, dest := range rl.router.destinations {
-				destinations = append(destinations, dest)
-			}
-			return nil
-		},
-	)
+	destinations := rl.router.snapshotDestinations("router_logger_log_copy")
 	if len(destinations) == 0 {
 		return
 	}
@@ -331,174 +485,9 @@ func (rl *routerLogger) log(level LogLevel, msg string, err error, fields ...Fie
 		entryCtx = pkgctx.NewSystemContext()
 	}
 
-	// Route to each destination that accepts this level
 	for _, dest := range destinations {
-		dest.mu.RLock()
-		destLevel := dest.level
-		destWriter := dest.writer
-		destBuffered := dest.buffered
-		destFormatter := dest.formatter
-		destName := dest.name
-		dest.mu.RUnlock()
-
-		if level < destLevel {
-			continue // Skip if below threshold
-		}
-
-		// CRITICAL: Skip stdio destinations when LoggingContext says to suppress (prevents terminal pollution)
-		// System/MCP: never write to stdio at any level (file only) so background events (e.g. orphan_cleanup_batch,
-		// scheduler, generate-builders completion) don't flood the terminal during build-all or when tailing the main log.
-		// Debug: same rules as before (debug logs only to stdio for ai-agent/debug profiles).
-		isStdio := isStdout(destWriter) || isStderr(destWriter)
-		if isStdio {
-			// Use LoggingContext if available (preferred method)
-			if rl.loggingCtx != nil {
-				profile := rl.loggingCtx.Profile
-				// System and MCP profiles: never write to stdio at any level (file-only; build/scheduler logs stay in files)
-				if (profile == pkgctx.ProfileSystem || profile == pkgctx.ProfileMCP) && isStdio {
-					continue
-				}
-				// For other profiles, only apply debug-specific suppression below
-				if level == DebugLevel {
-					if rl.loggingCtx.ShouldSuppressDebugToStdout() {
-						continue
-					}
-					if profile != pkgctx.ProfileAIAgent && profile != pkgctx.ProfileDebug {
-						continue
-					}
-				}
-			} else {
-				// Fallback: Check destination name for backward compatibility
-				if destName == "stdio_system" || destName == "stdio_mcp" ||
-					destName == "system" || destName == "mcp" ||
-					strings.HasSuffix(destName, "_system") || strings.HasSuffix(destName, "_mcp") {
-					continue
-				}
-				if level == DebugLevel {
-					allowsDebugOnStdout := destName == "stdio_ai-agent" || destName == "stdio_debug" ||
-						destName == "ai-agent" || destName == "debug" ||
-						strings.HasSuffix(destName, "_ai-agent") || strings.HasSuffix(destName, "_debug")
-					if !allowsDebugOnStdout {
-						continue
-					}
-				}
-			}
-		}
-
-		// Create entry
-		entry := &LogEntry{
-			Timestamp: getCurrentTime(),
-			Level:     level,
-			Message:   sanitizedMsg,
-			Fields:    maps.Clone(entryFields),
-			Error:     sanitizedErr,
-			Context:   entryCtx,
-		}
-
-		// Format and write
-		formatted, formatErr := destFormatter.Format(entry)
-		if formatErr != nil {
-			// CRITICAL: If MCP server is actively serving, suppress fallback output to stdout/stderr only
-			// File destinations should still receive fallback output to preserve debugging context
-			// IDE may merge stderr into stdout for stdio-based MCP, so even stderr output
-			// would pollute the JSON-RPC protocol stream. We must suppress stdio output.
-			if isMCPServerServing() && (isStdout(destWriter) || isStderr(destWriter)) {
-				// MCP server is actively serving and destination is stdout/stderr - suppress fallback output
-				// The JSON-RPC protocol stream on stdout must remain completely clean
-				// File destinations will still receive formatted output (if formatter succeeds)
-				continue
-			}
-
-			// For subprocesses, use stderr for fallback (subprocess stderr is captured separately)
-			// Fallback - ALWAYS use stderr for fallback to prevent stdout pollution
-			// CRITICAL: This is the last line of defense - if JSON formatting fails, we must not pollute stdout
-			//
-			// ALWAYS use stderr for fallback - never write fallback messages to stdout
-			// This ensures that even if the destination was incorrectly configured, fallback messages
-			// won't pollute stdout (which is reserved for JSON-RPC protocol in MCP mode)
-			//
-			// Additional safety: If the destination's writer is stdout, we MUST use stderr for fallback
-			// This prevents any possibility of fallback messages appearing on stdout
-			var fallbackWriter io.Writer = os.Stderr
-			if isStdout(destWriter) {
-				// Destination is configured for stdout - force fallback to stderr
-				fallbackWriter = os.Stderr
-			} else if !isStdout(destWriter) && !isStderr(destWriter) {
-				// Destination is a file - use it directly for fallback
-				// destWriter is io.Writer, which is compatible with fmt.Fprintf
-				fallbackWriter = destWriter
-			}
-
-			// Include the formatting error in the fallback message for debugging
-			// Note: Using fmt.Sprintf + Write instead of fmt.Fprintf to comply with POL-CODE-007
-			// This is an emergency fallback when the logging framework itself fails
-			fallbackMsg := fmt.Sprintf("[%s] %s: %s (formatting error: %v)\n", level.String(), getCurrentTime().Format("2006-01-02T15:04:05Z07:00"), sanitizedMsg, SanitizeLogError(formatErr))
-			_, _ = fallbackWriter.Write([]byte(fallbackMsg))
-			continue
-		}
-
-		// Protect MCP protocol stream - suppress stdio output automatically
-		if shouldSuppressStdioForMCPProtocol(destWriter) {
-			continue
-		}
-
-		// Select appropriate writer with automatic protection for debug logs and MCP protocol
-		writer := selectWriterForLogLevel(level, destWriter)
-		if writer == nil {
-			continue // Suppressed to protect MCP protocol stream
-		}
-
-		// Additional profile-based checks for debug logs
-		if level == DebugLevel && isStdout(writer) && rl.loggingCtx != nil {
-			profile := rl.loggingCtx.Profile
-			if profile == pkgctx.ProfileSystem || profile == pkgctx.ProfileMCP ||
-				rl.loggingCtx.ShouldSuppressDebugToStdout() {
-				writer = os.Stderr
-			} else if profile != pkgctx.ProfileAIAgent && profile != pkgctx.ProfileDebug {
-				writer = os.Stderr
-			}
-		}
-
-		// For file destinations, serialize writes to prevent corruption from concurrent writes
-		// Use the destination's mutex if it's a file (not stdout/stderr)
-		if !isStdout(destWriter) && !isStderr(destWriter) {
-			// Add newline for JSONL format (one JSON object per line)
-			// This makes the file easier to parse and ensures each entry is on its own line
-			// However, if the formatter already added a newline (e.g., TextFormatter), don't add another
-			var toWrite []byte
-			if len(formatted) > 0 && formatted[len(formatted)-1] == '\n' {
-				// Formatter already includes newline - use as-is
-				toWrite = formatted
-			} else {
-				// Formatter doesn't include newline (e.g., JSONFormatter) - add one
-				toWrite = append(bytes.Clone(formatted), '\n')
-			}
-
-			// Use timeout wrapper for writeMu to prevent deadlocks
-			_ = concurrency.WithLockCtx(
-				&dest.writeMu,
-				pkgctx.NewSystemContext(),
-				"log_router_write_file",
-				func() error {
-					// Use buffered writer with level-aware flushing if available
-					if destBuffered != nil {
-						// Write with level awareness - will auto-flush on error/fatal
-						//nolint:errcheck // Intentional error ignored
-						_, _ = destBuffered.WriteWithLevel(toWrite, level)
-					} else {
-						// Fallback to direct write (shouldn't happen for file destinations)
-						//nolint:errcheck // Intentional error ignored
-						_, _ = writer.Write(toWrite)
-					}
-					return nil
-				},
-			)
-		} else {
-			// For stdout/stderr, write without newline (may be part of structured output)
-			// No buffering for stdio to ensure immediate output
-			//nolint:errcheck // Intentional error ignored
-			_, _ = writer.Write(formatted)
-		}
+		snap := snapshotDestinationState(dest)
+		rl.logToDestination(snap, level, sanitizedMsg, sanitizedErr, entryFields, entryCtx)
 	}
 }
 

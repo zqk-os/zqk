@@ -1,6 +1,7 @@
 package logging
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -18,6 +20,42 @@ import (
 )
 
 const emptyValue = ""
+
+var internalLoggingErrorCount atomic.Uint64
+
+// recordInternalLoggingError tracks best-effort I/O, flush, close, or lock errors
+// occurring inside pkg/logging itself without re-entering the logging pipeline
+// (which would risk deadlock or infinite recursion when a sink fails).
+func recordInternalLoggingError(err error) {
+	if err != nil {
+		internalLoggingErrorCount.Add(1)
+	}
+}
+
+func writeBestEffort(w io.Writer, data []byte) {
+	if w == nil {
+		return
+	}
+	if _, err := w.Write(data); err != nil {
+		recordInternalLoggingError(err)
+	}
+}
+
+func writeBufferedBestEffort(bw *BufferedWriter, data []byte, level LogLevel) {
+	if bw == nil {
+		return
+	}
+	if _, err := bw.WriteWithLevel(data, level); err != nil {
+		recordInternalLoggingError(err)
+	}
+}
+
+func ensureTrailingNewline(formatted []byte) []byte {
+	if len(formatted) > 0 && formatted[len(formatted)-1] == '\n' {
+		return formatted
+	}
+	return append(bytes.Clone(formatted), '\n')
+}
 
 // isMCPServerServing checks if the MCP server is actively serving requests
 // Uses the MCPServerContext object following the context pattern
@@ -311,7 +349,7 @@ func (l *logger) log(level LogLevel, msg string, err error, fields ...Field) {
 		// Note: Using fmt.Sprintf + Write instead of fmt.Fprintf to comply with POL-CODE-007
 		// This is an emergency fallback when the logging framework itself fails
 		fallbackMsg := fmt.Sprintf("[%s] %s: %s (formatting error: %v)\n", level.String(), zqktime.NowRFC3339UTC(), msg, err)
-		_, _ = fallbackWriter.Write([]byte(fallbackMsg))
+		writeBestEffort(fallbackWriter, []byte(fallbackMsg))
 		return
 	}
 
@@ -325,11 +363,9 @@ func (l *logger) log(level LogLevel, msg string, err error, fields ...Field) {
 	// Buffered writers will handle level-aware flushing automatically
 	when.When(func() bool { _, ok := writer.(*BufferedWriter); return ok }).Then(func() {
 		buffered := writer.(*BufferedWriter)
-		//nolint:errcheck // Intentional error ignored
-		_, _ = buffered.WriteWithLevel(formatted, level)
+		writeBufferedBestEffort(buffered, formatted, level)
 	}).OrElse(func() {
-		//nolint:errcheck // Intentional error ignored
-		_, _ = writer.Write(formatted)
+		writeBestEffort(writer, formatted)
 	}).Run()
 }
 
