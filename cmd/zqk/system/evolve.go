@@ -14,9 +14,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/agentdelivery"
 	"github.com/zqk-os/zqk/pkg/agentprompt"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/concurrency"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/entitlements"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/evolution"
@@ -60,18 +62,35 @@ func NewEvolveCmd() *cobra.Command {
 
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		// Map builder-managed flags back to options struct
-		opts.MaxComplexity, _ = cmd.Flags().GetInt("max-complexity")
-		opts.Limit, _ = cmd.Flags().GetInt("limit")
-		opts.DryRun, _ = cmd.Flags().GetBool("dry-run")
-		opts.SystemsOnly, _ = cmd.Flags().GetBool("systems-only")
-		opts.BrandOnly, _ = cmd.Flags().GetBool("brand-only")
-		opts.Autonomous, _ = cmd.Flags().GetBool("autonomous")
-		opts.OutputPath, _ = cmd.Flags().GetString("output-path")
+		var flags clipkg.FlagBag
+		opts.MaxComplexity = flags.Int(cmd, "max-complexity")
+		opts.Limit = flags.Int(cmd, "limit")
+		opts.DryRun = flags.Bool(cmd, "dry-run")
+		opts.SystemsOnly = flags.Bool(cmd, "systems-only")
+		opts.BrandOnly = flags.Bool(cmd, "brand-only")
+		opts.Autonomous = flags.Bool(cmd, "autonomous")
+		opts.OutputPath = flags.String(cmd, "output-path")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 
 		return runEvolve(cmd, opts)
 	}
 
 	return cmd
+}
+
+type evolveSkillSections struct {
+	ast   string
+	arch  string
+	brand string
+}
+
+func writeEvolveOutput(cmd *cobra.Command, format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	if err := cli.WriteOutput(cmd, []byte(msg)); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func runEvolve(cmd *cobra.Command, opts *EvolveOptions) error {
@@ -82,198 +101,199 @@ func runEvolve(cmd *cobra.Command, opts *EvolveOptions) error {
 	ctx := proc.OperationContext()
 	sp := proc.Storage()
 	secCtx := proc.SecurityContext()
-	projectRoot := proc.ProjectRoot()
 
 	if err := entitlements.CheckEvolveEntitlement(ctx, opts.Limit); err != nil {
 		return cli.Guard(cmd).Err(err).Return()
 	}
 
-	var candidates []EvolutionCandidate
-
-	// 1. Branding Drift Analysis (Purge legacy brands)
-	if opts.BrandOnly || (!opts.SystemsOnly) {
-		_ = cli.WriteOutput(cmd, []byte("Scanning for legacy branding references (nexus-os, nexos, workstream-os)...\n"))
-
-		legacyPatterns := []string{"nexus-os", "nexos", "NexOS", "nex-os", "workstream-os"}
-		patternStr := strings.Join(legacyPatterns, "|")
-
-		// Use grep to find branding drift
-		grepCmd := execwrap.CommandContext(ctx, "grep", "-rEil", patternStr, ".")
-		grepCmd.Dir = projectRoot
-		output, _ := grepCmd.CombinedOutput()
-
-		files := strings.Split(string(output), "\n")
-		brandingStart := len(candidates)
-		for _, file := range files {
-			f := strings.TrimSpace(file)
-			if f == "" || strings.HasPrefix(f, ".git/") || strings.HasPrefix(f, "bin/") || strings.Contains(f, filepath.Join(paths.ProjectDataDir, paths.CacheDir)) {
-				continue
-			}
-			candidates = append(candidates, EvolutionCandidate{
-				Name:     filepath.Base(f),
-				Kind:     "file_branding",
-				Location: f,
-				Reason:   "Legacy branding reference detected",
-			})
-		}
-		// grep returns matches in directory traversal order, which differs across
-		// filesystems. Sort branding candidates by the name shown in the output,
-		// with the location as a tie-breaker, so a selection limit chooses the
-		// same files on every platform.
-		sort.SliceStable(candidates[brandingStart:], func(i, j int) bool {
-			left := candidates[brandingStart+i]
-			right := candidates[brandingStart+j]
-			if left.Name != right.Name {
-				return left.Name < right.Name
-			}
-			return left.Location < right.Location
-		})
-	}
-
-	// 2. System Object Drift Analysis
-	if opts.SystemsOnly || (!opts.BrandOnly) {
-		_ = cli.WriteOutput(cmd, []byte("Analyzing system objects for environment drift and stale paths...\n"))
-
-		jobFilter := storage.ListFilter{Kind: objects.KindSchedulerJob, Limit: 0}
-		jobs, err := sp.List(ctx, secCtx, proc.StorageContext(), jobFilter)
-		if err == nil {
-			for _, job := range jobs.Objects {
-				id, _ := job[objects.FieldKeyID].(string)
-				title, _ := job[objects.FieldKeyTitle].(string)
-				workingDir, _ := job[objects.FieldKeyWorkingDirectory].(string)
-
-				if workingDir != "" && workingDir != projectRoot && !strings.HasPrefix(workingDir, projectRoot) {
-					candidates = append(candidates, EvolutionCandidate{
-						ID:     id,
-						Name:   title,
-						Kind:   objects.KindSchedulerJob,
-						Reason: fmt.Sprintf("Stale working directory: %s (Project Root: %s)", workingDir, projectRoot),
-					})
-				}
-			}
-		}
-	}
-
-	// 3. AST Complexity Analysis
-	if !opts.SystemsOnly && !opts.BrandOnly {
-		_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Scanning codebase for AST entities with complexity > %d...\n", opts.MaxComplexity)))
-		ext := observer.GoExtractor{}
-		extractResult, err := observer.ExtractFromDir(ctx, nil, projectRoot, []observer.Extractor{ext})
-		if err != nil {
-			_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Warning: AST scan failed: %v\n", err)))
-		} else {
-			for _, ent := range extractResult.Entities {
-				if ent.Complexity > opts.MaxComplexity {
-					candidates = append(candidates, EvolutionCandidate{
-						Name:       ent.Name,
-						Kind:       ent.Kind,
-						Location:   fmt.Sprintf("%s:%d", ent.File, ent.Line),
-						Complexity: ent.Complexity,
-						Reason:     fmt.Sprintf("High cyclomatic complexity (%d > %d)", ent.Complexity, opts.MaxComplexity),
-						Context:    ent.Signature,
-					})
-				}
-			}
-		}
-	}
-
+	candidates := collectEvolveCandidates(ctx, cmd, proc, opts)
 	if len(candidates) == 0 {
-		_ = cli.WriteOutput(cmd, []byte("No evolution candidates found. The kernel is in a state of high structural integrity.\n"))
+		writeEvolveOutput(cmd, "No evolution candidates found. The kernel is in a state of high structural integrity.\n")
 		return nil
 	}
 
-	// Apply selection limit
-	_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Found %d total evolution candidates. Selection limit: %d.\n\n", len(candidates), opts.Limit)))
+	writeEvolveOutput(cmd, "Found %d total evolution candidates. Selection limit: %d.\n\n", len(candidates), opts.Limit)
 	if len(candidates) > opts.Limit {
 		candidates = candidates[:opts.Limit]
 	}
 
 	for _, c := range candidates {
-		_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("📍 Candidate: %s (%s)\n   Reason: %s\n\n", c.Name, c.Kind, c.Reason)))
+		writeEvolveOutput(cmd, "📍 Candidate: %s (%s)\n   Reason: %s\n\n", c.Name, c.Kind, c.Reason)
 	}
 
 	if opts.DryRun {
-		_ = cli.WriteOutput(cmd, []byte("Dry run complete. No agents dispatched.\n"))
+		writeEvolveOutput(cmd, "Dry run complete. No agents dispatched.\n")
 		return nil
 	}
 
-	// 4. Dispatch Healing Cycle
+	var mu sync.Mutex
+	evolutionHandoffDir, err := dispatchEvolveHealingCycle(ctx, cmd, proc, opts, candidates, &mu)
+	if err != nil {
+		return err
+	}
+
+	recordEvolutionCycle(ctx, sp, secCtx, opts.MaxComplexity, len(candidates))
+	reportEvolutionCompletion(ctx, cmd, &mu, proc, opts, len(candidates), evolutionHandoffDir)
+	return nil
+}
+
+func collectEvolveCandidates(ctx context.Context, cmd *cobra.Command, proc *cli.Processor, opts *EvolveOptions) []EvolutionCandidate {
+	var candidates []EvolutionCandidate
+	projectRoot := proc.ProjectRoot()
+
+	if opts.BrandOnly || !opts.SystemsOnly {
+		candidates = append(candidates, scanBrandingDriftCandidates(ctx, cmd, projectRoot)...)
+	}
+	if opts.SystemsOnly || !opts.BrandOnly {
+		candidates = append(candidates, scanSystemDriftCandidates(ctx, cmd, proc)...)
+	}
+	if !opts.SystemsOnly && !opts.BrandOnly {
+		candidates = append(candidates, scanASTComplexityCandidates(ctx, cmd, projectRoot, opts.MaxComplexity)...)
+	}
+	return candidates
+}
+
+func scanBrandingDriftCandidates(ctx context.Context, cmd *cobra.Command, projectRoot string) []EvolutionCandidate {
+	writeEvolveOutput(cmd, "Scanning for legacy branding references (nexus-os, nexos, workstream-os)...\n")
+
+	legacyPatterns := []string{"nexus-os", "nexos", "NexOS", "nex-os", "workstream-os"}
+	patternStr := strings.Join(legacyPatterns, "|")
+
+	grepCmd := execwrap.CommandContext(ctx, "grep", "-rEil", patternStr, ".")
+	grepCmd.Dir = projectRoot
+	output, grepErr := grepCmd.CombinedOutput()
+	if grepErr != nil && len(output) == 0 {
+		logging.LogSwallowedError(grepErr)
+	}
+
+	var candidates []EvolutionCandidate
+	for _, file := range strings.Split(string(output), "\n") {
+		f := strings.TrimSpace(file)
+		if f == "" || strings.HasPrefix(f, ".git/") || strings.HasPrefix(f, "bin/") || strings.Contains(f, filepath.Join(paths.ProjectDataDir, paths.CacheDir)) {
+			continue
+		}
+		candidates = append(candidates, EvolutionCandidate{
+			Name:     filepath.Base(f),
+			Kind:     "file_branding",
+			Location: f,
+			Reason:   "Legacy branding reference detected",
+		})
+	}
+	// grep returns matches in directory traversal order, which differs across
+	// filesystems. Sort branding candidates by the name shown in the output,
+	// with the location as a tie-breaker, so a selection limit chooses the
+	// same files on every platform.
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].Name != candidates[j].Name {
+			return candidates[i].Name < candidates[j].Name
+		}
+		return candidates[i].Location < candidates[j].Location
+	})
+	return candidates
+}
+
+func scanSystemDriftCandidates(ctx context.Context, cmd *cobra.Command, proc *cli.Processor) []EvolutionCandidate {
+	writeEvolveOutput(cmd, "Analyzing system objects for environment drift and stale paths...\n")
+
+	jobFilter := storage.ListFilter{Kind: objects.KindSchedulerJob, Limit: 0}
+	jobs, err := proc.Storage().List(ctx, proc.SecurityContext(), proc.StorageContext(), jobFilter)
+	if err != nil {
+		return nil
+	}
+
+	projectRoot := proc.ProjectRoot()
+	var candidates []EvolutionCandidate
+	for _, job := range jobs.Objects {
+		id := objects.GetString(job, objects.FieldKeyID)
+		title := objects.GetString(job, objects.FieldKeyTitle)
+		workingDir := objects.GetString(job, objects.FieldKeyWorkingDirectory)
+
+		if workingDir != "" && workingDir != projectRoot && !strings.HasPrefix(workingDir, projectRoot) {
+			candidates = append(candidates, EvolutionCandidate{
+				ID:     id,
+				Name:   title,
+				Kind:   objects.KindSchedulerJob,
+				Reason: fmt.Sprintf("Stale working directory: %s (Project Root: %s)", workingDir, projectRoot),
+			})
+		}
+	}
+	return candidates
+}
+
+func scanASTComplexityCandidates(ctx context.Context, cmd *cobra.Command, projectRoot string, maxComplexity int) []EvolutionCandidate {
+	writeEvolveOutput(cmd, "Scanning codebase for AST entities with complexity > %d...\n", maxComplexity)
+	ext := observer.GoExtractor{}
+	extractResult, err := observer.ExtractFromDir(ctx, nil, projectRoot, []observer.Extractor{ext})
+	if err != nil {
+		writeEvolveOutput(cmd, "Warning: AST scan failed: %v\n", err)
+		return nil
+	}
+
+	var candidates []EvolutionCandidate
+	for _, ent := range extractResult.Entities {
+		if ent.Complexity > maxComplexity {
+			candidates = append(candidates, EvolutionCandidate{
+				Name:       ent.Name,
+				Kind:       ent.Kind,
+				Location:   fmt.Sprintf("%s:%d", ent.File, ent.Line),
+				Complexity: ent.Complexity,
+				Reason:     fmt.Sprintf("High cyclomatic complexity (%d > %d)", ent.Complexity, maxComplexity),
+				Context:    ent.Signature,
+			})
+		}
+	}
+	return candidates
+}
+
+func loadSkillSectionOrEmpty(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, query string) string {
+	skill, err := agentprompt.LoadRelevantSkills(ctx, sp, secCtx, query)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return ""
+	}
+	if skill == nil {
+		return ""
+	}
+	return skill.GeneratePromptSection()
+}
+
+func dispatchEvolveHealingCycle(ctx context.Context, cmd *cobra.Command, proc *cli.Processor, opts *EvolveOptions, candidates []EvolutionCandidate, mu *sync.Mutex) (string, error) {
+	projectRoot := proc.ProjectRoot()
+	sp := proc.Storage()
+	secCtx := proc.SecurityContext()
+
 	evolutionHandoffDir := opts.OutputPath
 	if evolutionHandoffDir == "" {
 		evolutionHandoffDir = filepath.Join(projectRoot, paths.ProjectDataDir, paths.LogsDir, "evolution")
 	}
 
-	// Load Policy Enforcement Layer
 	policyEnforcement, err := agentprompt.LoadActivePolicies(ctx, sp, secCtx)
 	if err != nil {
-		return errfmt.Newf("failed to load policies for evolution cycle").Wrap(err)
+		return "", errfmt.Newf("failed to load policies for evolution cycle").Wrap(err)
 	}
 	policySection := policyEnforcement.GeneratePromptSection()
 
-	// Load specialized skills
-	astSkill, _ := agentprompt.LoadRelevantSkills(ctx, sp, secCtx, "Go AST Expert Refactoring")
-	archSkill, _ := agentprompt.LoadRelevantSkills(ctx, sp, secCtx, "System Architect Healing")
-	brandSkill, _ := agentprompt.LoadRelevantSkills(ctx, sp, secCtx, "Brand Specialist Cleanup")
+	skills := evolveSkillSections{
+		ast:   loadSkillSectionOrEmpty(ctx, sp, secCtx, "Go AST Expert Refactoring"),
+		arch:  loadSkillSectionOrEmpty(ctx, sp, secCtx, "System Architect Healing"),
+		brand: loadSkillSectionOrEmpty(ctx, sp, secCtx, "Brand Specialist Cleanup"),
+	}
 
-	var mu sync.Mutex
+	lockLogger := logging.GetLockLoggerFromProfile(proc.Context().Profile)
 	pool := goroutinelabels.NewPool(goroutinelabels.DefaultBudget(), "evolution_engine", "performing autonomous healing", len(candidates), len(candidates))
 	pool.Start(ctx)
 
 	for _, cand := range candidates {
 		cand := cand
-		_ = pool.Submit(ctx, func(workerCtx context.Context) error {
-			_ = concurrency.RunInLockWithLogger(&mu, locknames.LockNameEvolutionOutput, logging.GetLockLoggerFromProfile(proc.Context().Profile), func() error {
-				_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("🚀 Evolving: %s (%s)...\n", cand.Name, cand.Kind)))
+		if submitErr := pool.Submit(ctx, func(workerCtx context.Context) error {
+			if lockErr := concurrency.RunInLockWithLogger(mu, locknames.LockNameEvolutionOutput, lockLogger, func() error {
+				writeEvolveOutput(cmd, "🚀 Evolving: %s (%s)...\n", cand.Name, cand.Kind)
 				return nil
-			})
-
-			var promptMarkdown string
-			var skillSection string
-
-			switch cand.Kind {
-			case "file_branding":
-				if brandSkill != nil {
-					skillSection = brandSkill.GeneratePromptSection()
-				}
-				promptMarkdown = fmt.Sprintf("# Evolution Context: Branding Cleanup\n"+
-					"Target File: `%s` \n"+
-					"Defect: %s\n\n"+
-					"%s\n%s\n"+
-					"## Cleanup Goal\n"+
-					"- Replace all legacy project names (nexus-os, nexos, workstream-os) with the current brand: **ZQK (Zen Quantum Kernel)**.\n"+
-					"- Prefer using brand-aware abstractions (e.g. from `pkg/brand` if in code) to enable future white-labeling.\n"+
-					"- Ensure all internal documentation and tool references are consistent.\n",
-					cand.Location, cand.Reason, policySection, skillSection)
-			case objects.KindSchedulerJob:
-				if archSkill != nil {
-					skillSection = archSkill.GeneratePromptSection()
-				}
-				promptMarkdown = fmt.Sprintf("# Evolution Context: System Object Healing\n"+
-					"Target Object: %s (%s)\n"+
-					"ID: %s\n"+
-					"Defect: %s\n\n"+
-					"%s\n%s\n"+
-					"## Healing Goal\n"+
-					"- Update the scheduler_job object to align with the current project root: `%s`.\n"+
-					"- Repair any stale paths in metadata (logs, fingerprints).\n"+
-					"- Ensure the job is enabled and ready for execution in the current environment.\n",
-					cand.Name, cand.Kind, cand.ID, cand.Reason, policySection, skillSection, projectRoot)
-			default:
-				if astSkill != nil {
-					skillSection = astSkill.GeneratePromptSection()
-				}
-				promptMarkdown = fmt.Sprintf("# Evolution Context: Autonomous Refactoring\n"+
-					"Target Entity: %s (%s)\n"+
-					"Location: `%s` \n"+
-					"Defect: %s\n\n"+
-					"%s\n%s\n"+
-					"## Refactoring Goal\n"+
-					"- Reduce the cyclomatic complexity below %d.\n"+
-					"- Maintain strict structural integrity using AST-based manipulation.\n"+
-					"- Follow the 'Mandatory AST-Based Go Refactoring' policy.\n",
-					cand.Name, cand.Kind, cand.Location, cand.Reason, policySection, skillSection, opts.MaxComplexity)
+			}); lockErr != nil {
+				logging.LogSwallowedError(lockErr)
 			}
 
+			promptMarkdown := buildEvolutionPrompt(cand, projectRoot, policySection, opts.MaxComplexity, skills)
 			prompt := agentdelivery.Prompt{
 				Markdown: []byte(promptMarkdown),
 				Format:   "agent-prompt",
@@ -284,62 +304,111 @@ func runEvolve(cmd *cobra.Command, opts *EvolveOptions) error {
 				return err
 			}
 			return fileutil.WriteSecureFile(prompt.DestPath, prompt.Markdown)
-		})
+		}); submitErr != nil {
+			logging.LogSwallowedError(submitErr)
+		}
 	}
 
 	pool.Stop()
+	return evolutionHandoffDir, nil
+}
 
-	// 5. Track evolution cycle in the Kernel
+func buildEvolutionPrompt(cand EvolutionCandidate, projectRoot, policySection string, maxComplexity int, skills evolveSkillSections) string {
+	switch cand.Kind {
+	case "file_branding":
+		return fmt.Sprintf("# Evolution Context: Branding Cleanup\n"+
+			"Target File: `%s` \n"+
+			"Defect: %s\n\n"+
+			"%s\n%s\n"+
+			"## Cleanup Goal\n"+
+			"- Replace all legacy project names (nexus-os, nexos, workstream-os) with the current brand: **ZQK (Zen Quantum Kernel)**.\n"+
+			"- Prefer using brand-aware abstractions (e.g. from `pkg/brand` if in code) to enable future white-labeling.\n"+
+			"- Ensure all internal documentation and tool references are consistent.\n",
+			cand.Location, cand.Reason, policySection, skills.brand)
+	case objects.KindSchedulerJob:
+		return fmt.Sprintf("# Evolution Context: System Object Healing\n"+
+			"Target Object: %s (%s)\n"+
+			"ID: %s\n"+
+			"Defect: %s\n\n"+
+			"%s\n%s\n"+
+			"## Healing Goal\n"+
+			"- Update the scheduler_job object to align with the current project root: `%s`.\n"+
+			"- Repair any stale paths in metadata (logs, fingerprints).\n"+
+			"- Ensure the job is enabled and ready for execution in the current environment.\n",
+			cand.Name, cand.Kind, cand.ID, cand.Reason, policySection, skills.arch, projectRoot)
+	default:
+		return fmt.Sprintf("# Evolution Context: Autonomous Refactoring\n"+
+			"Target Entity: %s (%s)\n"+
+			"Location: `%s` \n"+
+			"Defect: %s\n\n"+
+			"%s\n%s\n"+
+			"## Refactoring Goal\n"+
+			"- Reduce the cyclomatic complexity below %d.\n"+
+			"- Maintain strict structural integrity using AST-based manipulation.\n"+
+			"- Follow the 'Mandatory AST-Based Go Refactoring' policy.\n",
+			cand.Name, cand.Kind, cand.Location, cand.Reason, policySection, skills.ast, maxComplexity)
+	}
+}
+
+func recordEvolutionCycle(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, maxComplexity, candidateCount int) {
 	evolutionEntry := map[string]any{
 		objects.FieldKeyID:                  fmt.Sprintf("EVOL-%d", time.Now().Unix()),
 		objects.FieldKeyKind:                objects.KindEvolutionManagement,
 		objects.FieldKeyTitle:               fmt.Sprintf("Evolution Cycle: %s", zqktime.NowRFC3339UTC()),
 		objects.FieldKeyStrategy:            "adaptive",
 		objects.FieldKeyPeriod:              time.Now().UTC().Format("2006-01-02"),
-		objects.FieldKeyDescription:         fmt.Sprintf("Autonomous healing cycle targeting complexity > %d. Processed %d candidates.", opts.MaxComplexity, len(candidates)),
-		objects.FieldKeyAdaptiveAdjustments: []string{fmt.Sprintf("Processed %d candidates", len(candidates))},
+		objects.FieldKeyDescription:         fmt.Sprintf("Autonomous healing cycle targeting complexity > %d. Processed %d candidates.", maxComplexity, candidateCount),
+		objects.FieldKeyAdaptiveAdjustments: []string{fmt.Sprintf("Processed %d candidates", candidateCount)},
 		// complete, not implemented: the evolution_management lifecycle is
 		// planning/active/complete/archived/error. "implemented" belongs to other kinds, so every
 		// cycle record written here was rejected — silently, because the error is discarded.
 		objects.FieldKeyStatus: objects.ObjectStatusComplete,
 	}
-	_ = sp.Create(ctx, secCtx, evolutionEntry)
+	if err := sp.Create(ctx, secCtx, evolutionEntry); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
 
-	_ = concurrency.RunInLockWithLogger(&mu, locknames.LockNameEvolutionOutput, logging.GetLockLoggerFromProfile(proc.Context().Profile), func() error {
-		_ = cli.WriteOutput(cmd, []byte("\nEvolution cycle complete.\n"))
-		_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("  - Candidates processed: %d\n", len(candidates))))
-		_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("  - Prompts delivered to: %s\n", evolutionHandoffDir)))
-		_ = cli.WriteOutput(cmd, []byte("  - Next step: specialized sub-agents (Coder, System Architect, Brand Specialist) should process the evolution log.\n"))
+func reportEvolutionCompletion(ctx context.Context, cmd *cobra.Command, mu *sync.Mutex, proc *cli.Processor, opts *EvolveOptions, candidateCount int, handoffDir string) {
+	lockLogger := logging.GetLockLoggerFromProfile(proc.Context().Profile)
+	if lockErr := concurrency.RunInLockWithLogger(mu, locknames.LockNameEvolutionOutput, lockLogger, func() error {
+		writeEvolveOutput(cmd, "\nEvolution cycle complete.\n")
+		writeEvolveOutput(cmd, "  - Candidates processed: %d\n", candidateCount)
+		writeEvolveOutput(cmd, "  - Prompts delivered to: %s\n", handoffDir)
+		writeEvolveOutput(cmd, "  - Next step: specialized sub-agents (Coder, System Architect, Brand Specialist) should process the evolution log.\n")
 
 		if opts.Autonomous {
-			_ = cli.WriteOutput(cmd, []byte("\n[AUTONOMOUS] Autonomous evolution active. Triggering skill recombination...\n"))
-			composer := evolution.NewAutonomousSkillComposer()
-
-			// Placeholder skill A and B for testing the composer invocation
-			skillA := map[string]any{
-				objects.FieldKeyKind:         "skill",
-				objects.FieldKeyName:         "System Architect Healing",
-				objects.FieldKeyDescription:  "Heals system objects.",
-				objects.FieldKeyInstructions: "Fix stale paths and structural issues.",
-			}
-			skillB := map[string]any{
-				objects.FieldKeyKind:         "skill",
-				objects.FieldKeyName:         "Brand Specialist Cleanup",
-				objects.FieldKeyDescription:  "Cleans up legacy branding.",
-				objects.FieldKeyInstructions: "Remove old brand names.",
-			}
-
-			recombined, err := composer.Recombine(ctx, skillA, skillB)
-			if err != nil {
-				_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("[AUTONOMOUS] Skill recombination failed: %v\n", err)))
-			} else {
-				_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("[AUTONOMOUS] Successfully recombined into new skill: %s\n", recombined[objects.FieldKeyName])))
-				// In a full implementation, we would save this back to the object store
-			}
+			runAutonomousSkillRecombination(ctx, cmd)
 		}
-
 		return nil
-	})
+	}); lockErr != nil {
+		logging.LogSwallowedError(lockErr)
+	}
+}
 
-	return nil
+func runAutonomousSkillRecombination(ctx context.Context, cmd *cobra.Command) {
+	writeEvolveOutput(cmd, "\n[AUTONOMOUS] Autonomous evolution active. Triggering skill recombination...\n")
+	composer := evolution.NewAutonomousSkillComposer()
+
+	// Placeholder skill A and B for testing the composer invocation
+	skillA := map[string]any{
+		objects.FieldKeyKind:         "skill",
+		objects.FieldKeyName:         "System Architect Healing",
+		objects.FieldKeyDescription:  "Heals system objects.",
+		objects.FieldKeyInstructions: "Fix stale paths and structural issues.",
+	}
+	skillB := map[string]any{
+		objects.FieldKeyKind:         "skill",
+		objects.FieldKeyName:         "Brand Specialist Cleanup",
+		objects.FieldKeyDescription:  "Cleans up legacy branding.",
+		objects.FieldKeyInstructions: "Remove old brand names.",
+	}
+
+	recombined, err := composer.Recombine(ctx, skillA, skillB)
+	if err != nil {
+		writeEvolveOutput(cmd, "[AUTONOMOUS] Skill recombination failed: %v\n", err)
+		return
+	}
+	writeEvolveOutput(cmd, "[AUTONOMOUS] Successfully recombined into new skill: %s\n", recombined[objects.FieldKeyName])
+	// In a full implementation, we would save this back to the object store
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/appledouble"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -34,20 +35,25 @@ type UpdateSpecsFlags struct {
 	ReplacedBy     string
 }
 
-// parseUpdateSpecsFlags parses all flags for update-specs command
+// parseUpdateSpecsFlags parses all flags for update-specs command.
 func parseUpdateSpecsFlags(cmd *cobra.Command) *UpdateSpecsFlags {
-	flags := &UpdateSpecsFlags{}
-	flags.DryRun, _ = cmd.Flags().GetBool("dry-run")
-	flags.TraitGroups, _ = cmd.Flags().GetBool("trait-groups")
-	flags.Files, _ = cmd.Flags().GetStringSlice("files")
-	flags.Validate, _ = cmd.Flags().GetBool("validate")
-	flags.Verbose, _ = cmd.Flags().GetBool("verbose")
-	flags.FieldName, _ = cmd.Flags().GetString("field")
-	flags.Operation, _ = cmd.Flags().GetString("operation")
-	flags.BreakingChange, _ = cmd.Flags().GetBool("breaking-change")
-	flags.Reason, _ = cmd.Flags().GetString("reason")
-	flags.MigrationNotes, _ = cmd.Flags().GetString("migration-notes")
-	flags.ReplacedBy, _ = cmd.Flags().GetString("replaced-by")
+	var bag clipkg.FlagBag
+	flags := &UpdateSpecsFlags{
+		DryRun:         bag.Bool(cmd, "dry-run"),
+		TraitGroups:    bag.Bool(cmd, "trait-groups"),
+		Files:          bag.StringSlice(cmd, "files"),
+		Validate:       bag.Bool(cmd, "validate"),
+		Verbose:        bag.Bool(cmd, "verbose"),
+		FieldName:      bag.String(cmd, "field"),
+		Operation:      bag.String(cmd, "operation"),
+		BreakingChange: bag.Bool(cmd, "breaking-change"),
+		Reason:         bag.String(cmd, "reason"),
+		MigrationNotes: bag.String(cmd, "migration-notes"),
+		ReplacedBy:     bag.String(cmd, "replaced-by"),
+	}
+	if err := bag.Err(); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return flags
 }
 
@@ -151,47 +157,53 @@ func processSpecFiles(filesToProcess []string, traitGroups bool, logger logging.
 	return updates
 }
 
+func writeSpecUpdateMessage(out io.Writer, format string, args ...any) {
+	if _, err := fmt.Fprintf(out, format, args...); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 // showUpdatePreview shows a preview of what will be updated
 func showUpdatePreview(updates []specUpdate, out io.Writer) {
 	if len(updates) == 0 {
-		_, _ = fmt.Fprintf(out, "✅ No updates needed\n")
+		writeSpecUpdateMessage(out, "✅ No updates needed\n")
 		return
 	}
 
-	_, _ = fmt.Fprintf(out, "\n📋 Found %d spec(s) to update:\n\n", len(updates))
+	writeSpecUpdateMessage(out, "\n📋 Found %d spec(s) to update:\n\n", len(updates))
 	for _, update := range updates {
 		filename := filepath.Base(update.filepath)
 		specName := update.specName
 		if specName == emptyValue {
 			specName = filename
 		}
-		_, _ = fmt.Fprintf(out, "  📄 %s (%s)\n", filename, specName)
+		writeSpecUpdateMessage(out, "  📄 %s (%s)\n", filename, specName)
 		for _, change := range update.changes {
-			_, _ = fmt.Fprintf(out, "    ✓ %s\n", change)
+			writeSpecUpdateMessage(out, "    ✓ %s\n", change)
 		}
 	}
 }
 
 // handleDryRunMode handles dry-run mode output
 func handleDryRunMode(updates []specUpdate, verbose bool, out io.Writer) {
-	_, _ = fmt.Fprintf(out, "\n🔍 Dry-run mode: no changes applied\n")
+	writeSpecUpdateMessage(out, "\n🔍 Dry-run mode: no changes applied\n")
 	if !verbose {
 		return
 	}
 
-	_, _ = fmt.Fprintf(out, "\n📊 Detailed changes:\n")
+	writeSpecUpdateMessage(out, "\n📊 Detailed changes:\n")
 	for _, update := range updates {
-		_, _ = fmt.Fprintf(out, "\n--- %s ---\n", filepath.Base(update.filepath))
+		writeSpecUpdateMessage(out, "\n--- %s ---\n", filepath.Base(update.filepath))
 		showDiff(out, update.oldContent, update.content)
 	}
 }
 
 // applyUpdates applies all updates to files
 func applyUpdates(updates []specUpdate, logger logging.Logger, verbose bool, out io.Writer) (int, error) {
-	_, _ = fmt.Fprintf(out, "\n🔄 Applying updates...\n")
+	writeSpecUpdateMessage(out, "\n🔄 Applying updates...\n")
 	updated := 0
 	for _, update := range updates {
-		if err := fileutil.WriteFile(update.filepath, []byte(update.content), paths.FilePerm644); err != nil { //nolint:gosec // Spec files - 0600 is acceptable
+		if err := fileutil.WriteStandardFile(update.filepath, []byte(update.content)); err != nil {
 			logging.Fluent(logger).Error("Failed to write file", err).
 				File(update.filepath).
 				Log()
@@ -199,7 +211,7 @@ func applyUpdates(updates []specUpdate, logger logging.Logger, verbose bool, out
 		}
 		updated++
 		if verbose {
-			_, _ = fmt.Fprintf(out, "  ✅ Updated: %s\n", filepath.Base(update.filepath))
+			writeSpecUpdateMessage(out, "  ✅ Updated: %s\n", filepath.Base(update.filepath))
 		}
 	}
 	return updated, nil
@@ -211,10 +223,10 @@ func handleValidation(validate bool, updates []specUpdate, projectRoot string, l
 		return nil
 	}
 
-	_, _ = fmt.Fprintf(out, "\n🔍 Validating updated specs...\n")
+	writeSpecUpdateMessage(out, "\n🔍 Validating updated specs...\n")
 	if err := validateUpdatedSpecs(updates, projectRoot, logger); err != nil {
 		return errfmt.Newf("validation failed").Wrap(err)
 	}
-	_, _ = fmt.Fprintf(out, "✅ All updated specs passed validation\n")
+	writeSpecUpdateMessage(out, "✅ All updated specs passed validation\n")
 	return nil
 }
