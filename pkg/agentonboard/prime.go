@@ -604,7 +604,7 @@ func mergeAgentHooksJSON(existing []byte) ([]byte, bool, error) {
 // WriteVendorConfigs writes BootPayloadFor each vendor's config paths.
 // Existing hand-edited or legacy files are preserved unless force is true; unmodified
 // generated files with freshness markers are auto-refreshed when the template changes.
-// JSON hook files (.claude/settings.json, .agents/hooks.json) are always merged non-destructively.
+// JSON hook files (.claude/settings.json, .agents/hooks.json, .grok/hooks/cap-stop.json) are always merged non-destructively.
 func WriteVendorConfigs(projectRoot string, vendors []Vendor, dryRun, force bool) (WriteResult, error) {
 	var out WriteResult
 	writeVendorBaseConfigs(projectRoot, vendors, dryRun, force, &out)
@@ -629,6 +629,12 @@ func WriteVendorConfigs(projectRoot string, vendors []Vendor, dryRun, force bool
 		)
 		if err != nil {
 			return out, err
+		}
+	}
+
+	if hasVendorID(vendors, VendorGrokBuild) {
+		if grokErr := writeGrokBuildStopHook(projectRoot, dryRun, force, &out); grokErr != nil {
+			return out, grokErr
 		}
 	}
 
