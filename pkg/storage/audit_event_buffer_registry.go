@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // AuditEventBufferRegistry manages scoped AuditEventBuffer instances.
@@ -48,7 +49,9 @@ func (r *AuditEventBufferRegistry) Unregister(projectRoot string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if buf, ok := r.buffers[projectRoot]; ok {
-		_ = buf.Flush()
+		if flushErr := buf.Flush(); flushErr != nil {
+			logging.LogSwallowedError(flushErr)
+		}
 		buf.cancel()
 		delete(r.buffers, projectRoot)
 	}

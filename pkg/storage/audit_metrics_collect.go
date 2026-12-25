@@ -25,93 +25,16 @@ func (c *AuditMetricsCollector) CollectMetrics(
 	if !metricsrecording.Enabled() {
 		return "", nil
 	}
-	snapshot := c.GetSnapshot()
-	dur := snapshot.DurationSeconds()
-
-	// Create metric object
-	title := fmt.Sprintf(DescAuditMetricsTitleFmt,
-		snapshot.EventsCreated,
-		zqktime.FormatLayoutUTC(windowStart, zqktime.LayoutDateTimeSpace),
-		zqktime.FormatLayoutUTC(windowEnd, zqktime.LayoutDateTimeSpace))
-
-	now, windowStartStr, windowEndStr := zqktime.WindowStrings(windowStart, windowEnd)
-
-	// Get instance builder schema version from registry
-	// NOTE: We create a fresh builder instance for each use to avoid concurrent map writes.
-	// Builders from the registry are singleton instances with stateful fields maps that are not thread-safe.
-	schemaVersion, err := instance_builders.SchemaVersionForKind(objects.KindCommandMetric)
-	if err != nil {
-		return "", errfmt.Newf(ErrMsgGetLatestSchemaFmt).Wrap(err)
-	}
-
-	builder := instance_builders.NewForKind(objects.KindCommandMetric, schemaVersion)
-
-	// Generate ID for the metric (required by builder.Build())
-	// Uses thread-safe batch generator (via generateID) for consistency with other ID generation
-	// Note: If CAS is enabled for command_metric, timestamp-based IDs would be used instead
 	st := c.getStorage()
-	var generatedID string
-	if fileStorage, ok := st.(*FileObjectStorage); ok {
-		if !fileStorage.usesContentAddressableStorage(objects.KindCommandMetric) {
-			id, err := fileStorage.generateID(ctx, objects.KindCommandMetric)
-			if err == nil {
-				generatedID = id
-			}
-		}
-	}
-	metricID := audit.ChooseMetricID(generatedID, PrefixCommand, now)
-
-	// Build command metric using instance builder
-	// NOTE: This is conceptually wrong - command_metric is for command execution metrics,
-	// not audit event metrics. The audit-specific fields are stored as metadata.
-	builder.SetID(metricID).
-		SetField(MetricFieldTitle, title).
-		SetField(MetricFieldMetricType, StorageMetricTypeSystem).
-		SetField(MetricFieldSource, AuditSystemMetricSource).
-		SetField(MetricFieldTags, []string{StorageMetricTagSystem, StorageMetricTagAudit, StorageMetricTagEvents}).
-		SetField(MetricFieldCollectionCount, snapshot.EventsCreated).
-		SetField(MetricFieldFirstSeen, windowStartStr).
-		SetField(MetricFieldLastSeen, windowEndStr)
-	// Builder automatically handles: status, namespace_id, origin_project, origin_system, audit fields
-	// Note: Audit fields (created_at, updated_at, created_by, updated_by) and metric defaults
-	// (namespace_id, origin_project, origin_system, status) are automatically set by builder.Build()
-
-	// Set command metric fields (using audit metrics as approximations)
-	// These fields don't perfectly match audit metrics, but we're using command_metric
-	// as a temporary solution. Ideally, this should use a dedicated audit_metric type.
-	builder.SetField(objects.FieldKeyCommand, ValueAuditEventCollection).
-		SetField(objects.FieldKeyNormalizedCmd, ValueAuditEventCollection).
-		SetField(objects.FieldKeyInvocationCount, int(snapshot.EventsCreated)).
-		SetField(objects.FieldKeySuccessCount, int(snapshot.SuccessCount())).
-		SetField(objects.FieldKeyFailureCount, int(snapshot.EventsFailed)).
-		SetField(objects.FieldKeyAvgDurationSeconds, dur.Avg)
-
-	builder.SetField(objects.FieldKeySlowestDurationSeconds, dur.Slowest)
-	builder.SetField(objects.FieldKeyFastestDurationSeconds, dur.Fastest)
-	builder.SetField(objects.FieldKeyBaselineDurationSeconds, dur.Baseline)
-
-	builder.SetField(objects.FieldKeyErrorRate, snapshot.FailureRate()).
-		SetField(objects.FieldKeyTimeoutRate, 0.0).
-		SetField(objects.FieldKeyTimeoutCount, 0)
-
-	// Build the instance
-	metricObj, err := builder.Build()
+	metricObj, err := c.buildCommandMetricObject(ctx, st, windowStart, windowEnd)
 	if err != nil {
-		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-		StorageLog(logger).Warn(LogEventStorageMetricsCommandBuildFailed).
-			WithError(err).
-			Log()
-		return "", errfmt.Newf(ErrMsgBuildCommandMetric).Wrap(err)
+		return "", err
 	}
-
-	audit.AttachCommandMetricMetadata(metricObj, snapshot, windowEnd.Sub(windowStart).Seconds())
-
 	if st == nil {
 		return "", errfmt.Errorf(ErrMsgStorageNotConfigured)
 	}
 
 	// Create metric asynchronously (non-blocking) using goroutine pattern
-	// This ensures metrics creation never blocks the calling goroutine
 	metricIDChan := make(chan string, 1)
 	errChan := make(chan error, 1)
 
@@ -121,19 +44,76 @@ func (c *AuditMetricsCollector) CollectMetrics(
 				errChan <- errfmt.Newf(ErrMsgCreateMetricObject).Wrap(err)
 				return nil
 			}
-
-			// Return ID
 			id, ok := metricObj[objects.FieldKeyID].(string)
 			if !ok {
 				errChan <- errfmt.Errorf(ErrMsgMetricIDNotSet)
 				return nil
 			}
-
 			metricIDChan <- id
 			return nil
 		})
 
 	return audit.AwaitCreate(ctx, DefaultAuditMetricTimeout, errfmt.Errorf(ErrMsgMetricTimeout, DefaultAuditMetricTimeout), metricIDChan, errChan)
+}
+
+func (c *AuditMetricsCollector) buildCommandMetricObject(
+	ctx context.Context,
+	st ObjectStorageProvider,
+	windowStart, windowEnd time.Time,
+) (map[string]any, error) {
+	snapshot := c.GetSnapshot()
+	dur := snapshot.DurationSeconds()
+	title := fmt.Sprintf(DescAuditMetricsTitleFmt,
+		snapshot.EventsCreated,
+		zqktime.FormatLayoutUTC(windowStart, zqktime.LayoutDateTimeSpace),
+		zqktime.FormatLayoutUTC(windowEnd, zqktime.LayoutDateTimeSpace))
+	now, windowStartStr, windowEndStr := zqktime.WindowStrings(windowStart, windowEnd)
+
+	schemaVersion, err := instance_builders.SchemaVersionForKind(objects.KindCommandMetric)
+	if err != nil {
+		return nil, errfmt.Newf(ErrMsgGetLatestSchemaFmt).Wrap(err)
+	}
+
+	builder := instance_builders.NewForKind(objects.KindCommandMetric, schemaVersion)
+	var generatedID string
+	if fileStorage, ok := st.(*FileObjectStorage); ok && !fileStorage.usesContentAddressableStorage(objects.KindCommandMetric) {
+		if id, genErr := fileStorage.generateID(ctx, objects.KindCommandMetric); genErr == nil {
+			generatedID = id
+		}
+	}
+	metricID := audit.ChooseMetricID(generatedID, PrefixCommand, now)
+
+	builder.SetID(metricID).
+		SetField(MetricFieldTitle, title).
+		SetField(MetricFieldMetricType, StorageMetricTypeSystem).
+		SetField(MetricFieldSource, AuditSystemMetricSource).
+		SetField(MetricFieldTags, []string{StorageMetricTagSystem, StorageMetricTagAudit, StorageMetricTagEvents}).
+		SetField(MetricFieldCollectionCount, snapshot.EventsCreated).
+		SetField(MetricFieldFirstSeen, windowStartStr).
+		SetField(MetricFieldLastSeen, windowEndStr).
+		SetField(objects.FieldKeyCommand, ValueAuditEventCollection).
+		SetField(objects.FieldKeyNormalizedCmd, ValueAuditEventCollection).
+		SetField(objects.FieldKeyInvocationCount, int(snapshot.EventsCreated)).
+		SetField(objects.FieldKeySuccessCount, int(snapshot.SuccessCount())).
+		SetField(objects.FieldKeyFailureCount, int(snapshot.EventsFailed)).
+		SetField(objects.FieldKeyAvgDurationSeconds, dur.Avg).
+		SetField(objects.FieldKeySlowestDurationSeconds, dur.Slowest).
+		SetField(objects.FieldKeyFastestDurationSeconds, dur.Fastest).
+		SetField(objects.FieldKeyBaselineDurationSeconds, dur.Baseline).
+		SetField(objects.FieldKeyErrorRate, snapshot.FailureRate()).
+		SetField(objects.FieldKeyTimeoutRate, 0.0).
+		SetField(objects.FieldKeyTimeoutCount, 0)
+
+	metricObj, err := builder.Build()
+	if err != nil {
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		StorageLog(logger).Warn(LogEventStorageMetricsCommandBuildFailed).
+			WithError(err).
+			Log()
+		return nil, errfmt.Newf(ErrMsgBuildCommandMetric).Wrap(err)
+	}
+	audit.AttachCommandMetricMetadata(metricObj, snapshot, windowEnd.Sub(windowStart).Seconds())
+	return metricObj, nil
 }
 
 // CollectAndReset collects metrics and resets the metrics counter

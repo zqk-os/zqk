@@ -38,7 +38,7 @@ func (s *ChangeJournalCompactionService) GetCompactionStats() (compactionsRun, e
 func (s *ChangeJournalCompactionService) CompactWindow(
 	ctx context.Context,
 	secCtx *pkgctx.SecurityContext,
-	storageCtx *pkgctx.StorageContext,
+	storageCtx *StorageContext,
 	windowStart, windowEnd time.Time,
 	outputDir string,
 ) (*CompactionResult, error) {

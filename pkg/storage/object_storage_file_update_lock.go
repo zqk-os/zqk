@@ -129,7 +129,9 @@ func (f *FileObjectStorage) refreshCASIndexBeforeUpdate(id string) {
 	if f.idValidator == nil || f.casCache == nil {
 		return
 	}
-	_ = f.idValidator.LoadPatterns()
+	if loadErr := f.idValidator.LoadPatterns(); loadErr != nil {
+		logging.LogSwallowedError(loadErr)
+	}
 	kind := f.idValidator.InferKindFromID(id)
 	if kind == emptyValue {
 		return

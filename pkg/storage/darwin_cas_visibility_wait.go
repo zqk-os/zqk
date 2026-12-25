@@ -19,7 +19,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
-	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -86,7 +85,7 @@ func darwinWaitCASKindVisible(ctx context.Context, projectRoot, kind string, dea
 			return errfmt.Errorf(ConstMiscStatCasIndexKindSW, kind, err)
 		}
 
-		cas := filecas.NewContentAddressableStorage(kindDir, kind, q)
+		cas := openWave6CASStore(kindDir, kind, q)
 		all, err := cas.GetAllMappings()
 		if err != nil {
 			return errfmt.Errorf(ConstMiscCasMappingsKindSW, kind, err)

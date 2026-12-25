@@ -162,28 +162,9 @@ func (f *FileObjectStorage) collectFilePathsWithStrategy(ctx context.Context, ki
 	}
 
 	// Use global cache provider if registered and no time range filter.
-	// Guard against cross-project contamination: only use cached paths that belong
-	// under this storage's kindDir (globalCacheProvider is a process-wide singleton
-	// and may be anchored to a different projectRoot in multi-project or test runs).
-	if timeRange == nil && globalCacheProvider != nil {
-		cachedPaths := globalCacheProvider.GetFilePathsForKind(kind)
-		if len(cachedPaths) > 0 {
-			cleanKindDir := filepath.Clean(kindDir)
-			kindDirPrefix := cleanKindDir + string(fileutil.PathSeparator)
-			scopedPaths := make([]string, 0, len(cachedPaths))
-			for _, p := range cachedPaths {
-				if strings.HasPrefix(filepath.Clean(p), kindDirPrefix) {
-					scopedPaths = append(scopedPaths, p)
-				}
-			}
-			if len(scopedPaths) > 0 {
-				StorageLog(eventLogger.Logger()).Debug("list_collection_using_objectidcache").
-					String("kind", kind).
-					Int("count", len(scopedPaths)).
-					Log()
-				filePaths = append(filePaths, scopedPaths...)
-				return filePaths, nil
-			}
+	if timeRange == nil {
+		if scopedPaths, ok := collectCachedFilePathsForKindDir(kind, kindDir, eventLogger); ok {
+			return scopedPaths, nil
 		}
 	}
 
@@ -231,30 +212,57 @@ func (f *FileObjectStorage) collectFilePathsWithStrategy(ctx context.Context, ki
 			}
 		}
 	} else {
-		// Flat storage - read files directly from kind directory
-		entries, err := fileutil.ReadDir(kindDir)
-		if err != nil {
-			if fileutil.IsNotExist(err) {
-				return []string{}, nil
-			}
-			return nil, errfmt.Newf(ConstStreamFailedToReadDirectory).Wrap(err)
-		}
-
-		for _, entry := range entries {
-			if entry.IsDir() {
-				continue
-			}
-			if appledouble.SkipNameInReadDir(entry.Name()) {
-				continue
-			}
-			config := GetStorageConfig()
-			if !strings.HasSuffix(entry.Name(), config.YAMLExtension) && !strings.HasSuffix(entry.Name(), config.YAMLAltExtension) {
-				continue
-			}
-			filePaths = append(filePaths, filepath.Join(kindDir, entry.Name()))
-		}
+		return collectFlatDirYAMLFilePaths(kindDir)
 	}
 
+	return filePaths, nil
+}
+
+func collectCachedFilePathsForKindDir(kind, kindDir string, eventLogger *logging.EventLogger) ([]string, bool) {
+	if globalCacheProvider == nil {
+		return nil, false
+	}
+	cachedPaths := globalCacheProvider.GetFilePathsForKind(kind)
+	if len(cachedPaths) == 0 {
+		return nil, false
+	}
+	cleanKindDir := filepath.Clean(kindDir)
+	kindDirPrefix := cleanKindDir + string(fileutil.PathSeparator)
+	scopedPaths := make([]string, 0, len(cachedPaths))
+	for _, p := range cachedPaths {
+		if strings.HasPrefix(filepath.Clean(p), kindDirPrefix) {
+			scopedPaths = append(scopedPaths, p)
+		}
+	}
+	if len(scopedPaths) == 0 {
+		return nil, false
+	}
+	StorageLog(eventLogger.Logger()).Debug("list_collection_using_objectidcache").
+		String("kind", kind).
+		Int("count", len(scopedPaths)).
+		Log()
+	return scopedPaths, true
+}
+
+func collectFlatDirYAMLFilePaths(kindDir string) ([]string, error) {
+	entries, err := fileutil.ReadDir(kindDir)
+	if err != nil {
+		if fileutil.IsNotExist(err) {
+			return []string{}, nil
+		}
+		return nil, errfmt.Newf(ConstStreamFailedToReadDirectory).Wrap(err)
+	}
+	config := GetStorageConfig()
+	filePaths := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || appledouble.SkipNameInReadDir(entry.Name()) {
+			continue
+		}
+		if !strings.HasSuffix(entry.Name(), config.YAMLExtension) && !strings.HasSuffix(entry.Name(), config.YAMLAltExtension) {
+			continue
+		}
+		filePaths = append(filePaths, filepath.Join(kindDir, entry.Name()))
+	}
 	return filePaths, nil
 }
 

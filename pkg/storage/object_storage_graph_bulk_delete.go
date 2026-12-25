@@ -67,7 +67,9 @@ func (g *GraphObjectStorage) BulkDelete(ctx context.Context, secCtx *pkgctx.Secu
 	}
 
 	if len(leafIDs) > 0 {
-		_ = g.ensureEntityIDIndex(ctx)
+		if idxErr := g.ensureEntityIDIndex(ctx); idxErr != nil {
+			logging.LogSwallowedError(idxErr)
+		}
 		if err := g.bulkDetachDeleteByIDs(ctx, leafIDs, idIndex, result); err != nil {
 			return result, err
 		}

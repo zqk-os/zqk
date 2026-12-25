@@ -12,9 +12,7 @@ import (
 )
 
 // Aggregate performs aggregations on objects matching the filter using Cypher
-//
-//nolint:gocyclo // Function orchestrates query building and execution; complexity reduced via helper methods
-func (g *GraphObjectStorage) Aggregate(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter, aggregations []Aggregation) (*AggregateResult, error) { //nolint:gocritic // Interface requires value semantics for ListFilter
+func (g *GraphObjectStorage) Aggregate(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, filter ListFilter, aggregations []Aggregation) (*AggregateResult, error) {
 	var out *AggregateResult
 	err := g.runReadQuery(ctx, secCtx, filter.Kind, func(qCtx context.Context) error {
 		if err := g.validateAggregations(aggregations); err != nil {

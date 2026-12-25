@@ -56,23 +56,21 @@ func (g *GraphObjectStorage) validateObject(ctx context.Context, obj map[string]
 		if useMockGraph {
 			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 			StorageLog(logger).Warn("spec validation invalid in mock graph mode, proceeding with write").Log()
-		} else if currentState == "" {
-			// Per user directive: don't fail 'create' unless vital info missing.
-			// Invalid create statuses are coerced to lifecycle origin before validate.
-			var errorMessages []string
-			for _, validationErr := range result.Errors {
-				errorMessages = append(errorMessages, fmt.Sprintf("%s: %s", validationErr.Field, validationErr.Message))
-			}
-			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-			StorageLog(logger).Warn("schema validation errors downgraded to warnings during creation").
-				String("errors", strings.Join(errorMessages, "; ")).
-				Log()
 		} else {
 			var errorMessages []string
 			for _, validationErr := range result.Errors {
 				errorMessages = append(errorMessages, fmt.Sprintf("%s: %s", validationErr.Field, validationErr.Message))
 			}
-			return errfmt.Errorf(ConstStreamValidationErrorsStr, strings.Join(errorMessages, "; "))
+			if currentState == "" {
+				// Per user directive: don't fail 'create' unless vital info missing.
+				// Invalid create statuses are coerced to lifecycle origin before validate.
+				logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+				StorageLog(logger).Warn("schema validation errors downgraded to warnings during creation").
+					String("errors", strings.Join(errorMessages, "; ")).
+					Log()
+			} else {
+				return errfmt.Errorf(ConstStreamValidationErrorsStr, strings.Join(errorMessages, "; "))
+			}
 		}
 	}
 

@@ -242,7 +242,7 @@ func hasDraftPlaneRoot(projectRoot string) bool {
 
 func appendCASDependentsForKind(ctx context.Context, sp ObjectStorageProvider, secCtx *pkgctx.SecurityContext, id, candKind string, seen map[string]struct{}, out []string, revIndex *ReverseReferenceIndex) []string {
 	fields := candidateKindReferenceFields(candKind)
-	res, err := sp.List(ctx, secCtx, pkgctx.NewStorageContext(), ListFilter{
+	res, err := sp.List(ctx, secCtx, pkgctx.GetStorageContext(), ListFilter{
 		Kind: candKind,
 		Filters: map[string]any{
 			objects.FieldKeyStatus: map[string]any{

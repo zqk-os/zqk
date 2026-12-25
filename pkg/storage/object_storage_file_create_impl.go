@@ -39,11 +39,46 @@ func (f *FileObjectStorage) Create(ctx context.Context, secCtx *pkgctx.SecurityC
 	}
 
 	startTime := time.Now()
+	prepared, err := f.prepareObjectForCreateCommit(ctx, secCtx, obj)
+	if err != nil {
+		return err
+	}
 
-	// Track persistence layer path - always log entry for visibility
+	// Pre-commit deadline check: fail cleanly before any durable write is applied.
+	return withAtomicCommit(ctx, func(ctx context.Context) error {
+		return f.commitPreparedObjectCreate(ctx, secCtx, obj, prepared, startTime)
+	})
+}
+
+type preparedObjectCreate struct {
+	id            string
+	kind          string
+	filePath      string
+	data          []byte
+	useDraftPlane bool
+	stepStart     time.Time
+}
+
+func (f *FileObjectStorage) logCreatePersistenceStep(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	step PersistenceStep,
+	objMeta, stepMeta map[string]any,
+	duration time.Duration,
+	stepErr error,
+) {
+	if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, step, objMeta, stepMeta, duration, stepErr); err != nil && !IsExpectedMissingErr(err) {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
+	}
+}
+
+func (f *FileObjectStorage) prepareObjectForCreateCommit(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	obj map[string]any,
+) (*preparedObjectCreate, error) {
 	kind, _ := obj[objects.FieldKeyKind].(string)
 	id, _ := obj[objects.FieldKeyID].(string)
-
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	if f.projectRoot == emptyValue {
 		StorageLog(logger).Warn(LogEventStorageObjectCreateEmptyProjectRoot).
@@ -51,248 +86,162 @@ func (f *FileObjectStorage) Create(ctx context.Context, secCtx *pkgctx.SecurityC
 			ObjectID(id).
 			Log()
 	}
-	if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepEntry, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, 0, nil); err != nil && !IsExpectedMissingErr(err) {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-
-			// Normalize status (kind-aware) so we accept variants and persist the preferred value for this kind
-			Error(ErrMsgSwallowedError, err).Log()
-	}
+	f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepEntry, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, 0, nil)
 
 	if s := objects.GetString(obj, objects.FieldKeyStatus); s != emptyValue {
 		canonical, canonErr := canonicalizePersistedLifecycleStatus(f.GetLifecycleLoader(), kind, s)
 		if canonErr != nil {
-			return canonErr
+			return nil, canonErr
 		}
 		obj[objects.FieldKeyStatus] = canonical
 	}
 
-	// Validate and prepare object
 	stepStart := time.Now()
-	var err error
-	kind, err = f.validateAndPrepareObjectForCreation(ctx, obj, secCtx)
+	kind, err := f.validateAndPrepareObjectForCreation(ctx, obj, secCtx)
 	if err != nil {
-		StorageLog(logger).Error(LogEventStorageObjectCreateValidatePrepareFailed, err).
-			Kind(kind).
-			ObjectID(id).
-			Log()
-		if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepValidateAndPrepare, map[string]any{objects.FieldKeyKind: kind}, nil, time.Since(stepStart), err); err != nil && !IsExpectedMissingErr(err) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-		}
-		return err
+		StorageLog(logger).Error(LogEventStorageObjectCreateValidatePrepareFailed, err).Kind(kind).ObjectID(id).Log()
+		f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepValidateAndPrepare, map[string]any{objects.FieldKeyKind: kind}, nil, time.Since(stepStart), err)
+		return nil, err
 	}
-	if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepValidateAndPrepare, map[string]any{objects.FieldKeyKind: kind}, nil, time.Since(stepStart), nil); err != nil && !IsExpectedMissingErr(err) {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-
-			// Ensure object has valid ID
-			Error(ErrMsgSwallowedError, err).Log()
-	}
+	f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepValidateAndPrepare, map[string]any{objects.FieldKeyKind: kind}, nil, time.Since(stepStart), nil)
 
 	id, err = f.ensureObjectID(ctx, obj, kind)
 	if err != nil {
-		StorageLog(logger).Error(LogEventStorageObjectCreateEnsureObjectIDFailed, err).
-			Kind(kind).
-			ObjectID(id).
-			Log()
-		if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepEnsureID, map[string]any{objects.FieldKeyKind: kind}, nil, time.Since(stepStart), err); err != nil && !IsExpectedMissingErr(err) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-		}
-		return err
+		StorageLog(logger).Error(LogEventStorageObjectCreateEnsureObjectIDFailed, err).Kind(kind).ObjectID(id).Log()
+		f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepEnsureID, map[string]any{objects.FieldKeyKind: kind}, nil, time.Since(stepStart), err)
+		return nil, err
 	}
-	if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepEnsureID, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(stepStart), nil); err != nil && !IsExpectedMissingErr(err) {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-
-			// Prepare file path and directory
-			Error(ErrMsgSwallowedError, err).Log()
-	}
+	f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepEnsureID, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(stepStart), nil)
 
 	filePath, err := f.prepareObjectPath(id, kind)
 	if err != nil {
-		StorageLog(logger).Error(LogEventStorageObjectCreatePreparePathFailed, err).
-			Kind(kind).
-			ObjectID(id).
-			Log()
-		if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepPreparePath, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(stepStart), err); err != nil && !IsExpectedMissingErr(err) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-		}
-		return err
+		StorageLog(logger).Error(LogEventStorageObjectCreatePreparePathFailed, err).Kind(kind).ObjectID(id).Log()
+		f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepPreparePath, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(stepStart), err)
+		return nil, err
 	}
-	if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepPreparePath, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id, objects.FieldKeyFilePath: filePath}, nil, time.Since(stepStart), nil); err != nil && !IsExpectedMissingErr(err) {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+	f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepPreparePath, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id, objects.FieldKeyFilePath: filePath}, nil, time.Since(stepStart), nil)
 
-			// Check if object already exists
-			Error(ErrMsgSwallowedError, err).Log()
-	}
+	return f.validateAndMarshalCreateObject(ctx, secCtx, obj, id, kind, filePath, stepStart)
+}
 
+func (f *FileObjectStorage) validateAndMarshalCreateObject(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	obj map[string]any,
+	id, kind, filePath string,
+	stepStart time.Time,
+) (*preparedObjectCreate, error) {
 	if err := f.checkObjectExists(id, kind, filePath); err != nil {
-		if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepCheckExists, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(stepStart), err); err != nil && !IsExpectedMissingErr(err) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-		}
-		return err
+		f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepCheckExists, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(stepStart), err)
+		return nil, err
 	}
-	if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepCheckExists, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(stepStart), nil); err != nil && !IsExpectedMissingErr(err) {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-
-			// Validate object before writing
-			Error(ErrMsgSwallowedError, err).Log()
-	}
+	f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepCheckExists, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(stepStart), nil)
 
 	if err := f.validateObjectBeforeCreation(ctx, obj, kind, secCtx); err != nil {
-		if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepValidateBeforeWriteStep, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(stepStart), err); err != nil && !IsExpectedMissingErr(err) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-		}
-		return err
+		f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepValidateBeforeWriteStep, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(stepStart), err)
+		return nil, err
 	}
-	if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepValidateBeforeWriteStep, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(stepStart), nil); err != nil && !IsExpectedMissingErr(err) {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-
-			// Marshal object to YAML
-			Error(ErrMsgSwallowedError, err).Log()
-	}
+	f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepValidateBeforeWriteStep, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(stepStart), nil)
 
 	data, err := f.marshalObjectForCreation(obj, filePath)
 	if err != nil {
-		if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepMarshal, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(stepStart), err); err != nil && !IsExpectedMissingErr(err) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-		}
-		return err
+		f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepMarshal, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(stepStart), err)
+		return nil, err
 	}
 	if !StreamStorageEnabledForKind(kind) {
 		if err := wal.ValidateRecordSize(OpCreate, kind, id, data); err != nil {
-			if trackErr := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepMarshal, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id, "data_size": len(data)}, nil, time.Since(stepStart), err); trackErr != nil && !IsExpectedMissingErr(trackErr) {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, trackErr).Log()
-			}
-			return err
+			f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepMarshal, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id, "data_size": len(data)}, nil, time.Since(stepStart), err)
+			return nil, err
 		}
 	}
-	if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepMarshal, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id, "data_size": len(data)}, nil, time.Since(stepStart), nil); err != nil && !IsExpectedMissingErr(err) {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+	f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepMarshal, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id, "data_size": len(data)}, nil, time.Since(stepStart), nil)
 
-			// Write-behind path (Option B): enqueue to WAL + buffer and return; worker persists in background.
-			// Skip for scheduler_job when WithSyncCreateForSchedulerJob(ctx), or for any kind when WithSyncCreateForKind(ctx, kind).
-			// Lock order: walMu before ObjectWriteBuffer.mu (see LOCK_ORDERING.md).
-			Error(ErrMsgSwallowedError, err).Log()
-	}
-
-	// Create never uses write-behind. Buffer ACK without durable YAML is the repair_draft ghost
-	// factory (CLI create→get under scheduler/test load). Sync write + visibility proof only.
-
-	// Decide draft plane from the live object map (post-metadata), not a re-unmarshal of YAML.
-	// Incomplete criteria park off CAS unless --promote, which hits the membrane.
 	useDraftPlane := caspkg.UseObjectDraftPlane(kind, obj, pkgctx.GetPromoteOnCreate(ctx))
 	if StreamStorageEnabledForKind(kind) {
 		useDraftPlane = false
 	}
 	if useDraftPlane {
 		if err := f.errIfDraftCreateWouldDualPlane(id, kind); err != nil {
-			return err
+			return nil, err
 		}
 	}
+	return &preparedObjectCreate{
+		id:            id,
+		kind:          kind,
+		filePath:      filePath,
+		data:          data,
+		useDraftPlane: useDraftPlane,
+		stepStart:     stepStart,
+	}, nil
+}
 
-	// Pre-commit deadline check: fail cleanly before any durable write is applied.
-	return withAtomicCommit(ctx, func(ctx context.Context) error {
+func (f *FileObjectStorage) commitPreparedObjectCreate(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	obj map[string]any,
+	p *preparedObjectCreate,
+	startTime time.Time,
+) error {
+	writeMeta := map[string]any{objects.FieldKeyKind: p.kind, objects.FieldKeyID: p.id, "uses_cas": f.usesContentAddressableStorage(p.kind)}
+	if err := f.writeObjectToStorage(ctx, p.id, p.kind, p.filePath, p.data, secCtx, p.useDraftPlane); err != nil {
+		f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepWriteToStorage, writeMeta, nil, time.Since(p.stepStart), err)
+		return err
+	}
+	f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepWriteToStorage, writeMeta, nil, time.Since(p.stepStart), nil)
 
-		// Write object to storage (CAS or file-based)
-		if err := f.writeObjectToStorage(ctx, id, kind, filePath, data, secCtx, useDraftPlane); err != nil {
-			if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepWriteToStorage, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id, "uses_cas": f.usesContentAddressableStorage(kind)}, nil, time.Since(stepStart), err); err != nil && !IsExpectedMissingErr(err) {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-			}
-			return err
+	if p.useDraftPlane && !f.objectDraftPlaneExists(p.kind, p.id) {
+		path := f.objectDraftPlanePath(p.kind, p.id)
+		_, statErr := fileutil.Stat(path)
+		return errfmt.Errorf("create: draft-plane write reported success but file missing for %s (path=%s): %w", p.id, path, statErr)
+	}
+	if !p.useDraftPlane && f.usesContentAddressableStorage(p.kind) && !StreamStorageEnabledForKind(p.kind) && f.projectRoot != emptyValue && !crud.DeferListingIndexFlushForBulkCreate(ctx, p.kind) {
+		stepFlush := time.Now()
+		flushErr := caspkg.GetListingIndexWriteQueueForProjectRoot(f.projectRoot).FlushKindContext(ctx, p.kind, IndexFlushAfterCreateTimeout)
+		f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepIndexFlush, map[string]any{objects.FieldKeyKind: p.kind, objects.FieldKeyID: p.id}, nil, time.Since(stepFlush), flushErr)
+		if flushErr != nil {
+			StorageLog(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+				Warn(LogEventStorageObjectCreateListingIndexFlushFailed).
+				Kind(p.kind).
+				ObjectID(p.id).
+				WithError(flushErr).
+				Log()
 		}
-		if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepWriteToStorage, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id, "uses_cas": f.usesContentAddressableStorage(kind)}, nil, time.Since(stepStart), nil); err != nil && !IsExpectedMissingErr(err) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+	}
+	if StreamStorageEnabledForKind(p.kind) {
+		f.InvalidateCachesForKind(p.kind)
+	}
 
-				// Flush per-kind listing index so List() sees the new object (same or other process).
-				// Skip when stream storage was used (no index update). During bulk create, flush is deferred.
-				Error(ErrMsgSwallowedError, err).Log()
-		}
+	if proofErr := f.proveCreateVisibility(ctx, secCtx, p.id, p.kind, p.useDraftPlane); proofErr != nil {
+		f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepExit, map[string]any{objects.FieldKeyKind: p.kind, objects.FieldKeyID: p.id}, map[string]any{"success": false}, time.Since(startTime), proofErr)
+		return proofErr
+	}
 
-		if useDraftPlane && !f.objectDraftPlaneExists(kind, id) {
-			path := f.objectDraftPlanePath(kind, id)
-			_, statErr := fileutil.Stat(path)
-			return errfmt.Errorf("create: draft-plane write reported success but file missing for %s (path=%s): %w", id, path, statErr)
-		}
-		if !useDraftPlane && f.usesContentAddressableStorage(kind) && !StreamStorageEnabledForKind(kind) && f.projectRoot != emptyValue && !crud.DeferListingIndexFlushForBulkCreate(ctx, kind) {
-			stepFlush := time.Now()
-			flushErr := caspkg.GetListingIndexWriteQueueForProjectRoot(f.projectRoot).FlushKindContext(ctx, kind, IndexFlushAfterCreateTimeout)
-			if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepIndexFlush, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(stepFlush), flushErr); err != nil && !IsExpectedMissingErr(err) {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-			}
-			if flushErr != nil {
-				StorageLog(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-					Warn(LogEventStorageObjectCreateListingIndexFlushFailed).
-					Kind(kind).
-					ObjectID(id).
-					WithError(flushErr).
-					Log()
-			}
-		}
-		// Invalidate list cache for stream-backed kinds so List() sees the new object (same as Update path).
-		if StreamStorageEnabledForKind(kind) {
-			f.InvalidateCachesForKind(kind)
-		}
+	finalErr := f.finalizeObjectCreation(ctx, p.id, p.kind, p.filePath, secCtx)
+	if finalErr != nil {
+		f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepFinalize, map[string]any{objects.FieldKeyKind: p.kind, objects.FieldKeyID: p.id}, nil, time.Since(p.stepStart), finalErr)
+		f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepExit, map[string]any{objects.FieldKeyKind: p.kind, objects.FieldKeyID: p.id}, map[string]any{"success": false}, time.Since(startTime), finalErr)
+		return finalErr
+	}
+	f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepFinalize, map[string]any{objects.FieldKeyKind: p.kind, objects.FieldKeyID: p.id}, nil, time.Since(p.stepStart), nil)
 
-		// Visibility proof BEFORE audit/journal/notifications — those side effects contend on CAS
-		// indexes / pending visibility and were racing create→get under parallel CLI + scheduler tests.
-		totalDuration := time.Since(startTime)
-		if proofErr := f.proveCreateVisibility(ctx, secCtx, id, kind, useDraftPlane); proofErr != nil {
-			if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepExit, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, map[string]any{"success": false}, totalDuration, proofErr); err != nil && !IsExpectedMissingErr(err) {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-			}
-			return proofErr
-		}
+	updateReverseReferenceIndexOnCreateForProject(f.projectRoot, p.id, obj)
 
-		// Perform post-creation operations (after durable proof)
-		finalErr := f.finalizeObjectCreation(ctx, id, kind, filePath, secCtx)
-		if finalErr != nil {
-			if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepFinalize, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(stepStart), finalErr); err != nil && !IsExpectedMissingErr(err) {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+	actualPath := f.resolveActualObjectFilePath(p.id, p.kind, p.filePath)
+	if p.useDraftPlane {
+		actualPath = f.objectDraftPlanePath(p.kind, p.id)
+	}
+	if err := createChangeJournalEntry(ctx, f.projectRoot, p.id, p.kind, actualPath, OpCreate, nil, obj, secCtx, f); err != nil && !IsExpectedMissingErr(err) {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
+	}
 
-					// Always log exit (even if fast) - critical for understanding flow
-					Error(ErrMsgSwallowedError, err).Log()
-			}
+	executeChangeNotificationWithPath(ctx, OpCreate, p.kind, p.id, actualPath, obj)
+	f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepExit, map[string]any{objects.FieldKeyKind: p.kind, objects.FieldKeyID: p.id}, map[string]any{"success": true}, time.Since(startTime), nil)
 
-			if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepExit, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, map[string]any{"success": false}, time.Since(startTime), finalErr); err != nil && !IsExpectedMissingErr(err) {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-			}
-			return finalErr
-		}
-		if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepFinalize, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(stepStart), nil); err != nil && !IsExpectedMissingErr(err) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-
-				// Update reverse reference index (best effort - don't fail create if this fails)
-				Error(ErrMsgSwallowedError, err).Log()
-		}
-
-		updateReverseReferenceIndexOnCreateForProject(f.projectRoot, id, obj)
-
-		actualPath := f.resolveActualObjectFilePath(id, kind, filePath)
-		if useDraftPlane {
-			actualPath = f.objectDraftPlanePath(kind, id)
-		}
-
-		// Create change journal entry for creation
-		if err := createChangeJournalEntry(ctx, f.projectRoot, id, kind, actualPath, OpCreate, nil, obj, secCtx, f); err != nil && !IsExpectedMissingErr(err) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-
-				// BLI-643: Notify subscribers of object creation (best-effort)
-				Error(ErrMsgSwallowedError, err).Log()
-		}
-
-		executeChangeNotificationWithPath(ctx, OpCreate, kind, id, actualPath, obj)
-
-		// Always log exit (even if fast) - critical for understanding flow
-		if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepExit, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, map[string]any{"success": true}, time.Since(startTime), nil); err != nil && !IsExpectedMissingErr(err) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-				Error(ErrMsgSwallowedError, err).Log()
-		}
-		// Fail closed: a successful Create must leave lifecycle status on the caller's map.
-		// Empty status + nil return was observed with repair_draft ghosts (metadata never applied).
-		if objects.GetString(obj, objects.FieldKeyStatus) == emptyValue {
-			return errfmt.Errorf("create invariant violated: status empty after persist for %s", id)
-		}
-		process.TouchMeaningfulActivity()
-		return nil
-	})
+	if objects.GetString(obj, objects.FieldKeyStatus) == emptyValue {
+		return errfmt.Errorf("create invariant violated: status empty after persist for %s", p.id)
+	}
+	process.TouchMeaningfulActivity()
+	return nil
 }
 
 // proveCreateVisibility fail-closes create→get: draft plane via Stat+ReadFile (not Read, which

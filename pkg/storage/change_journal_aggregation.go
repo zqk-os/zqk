@@ -51,7 +51,7 @@ func (s *ChangeJournalAggregationService) GetAggregationStats() (aggregationsRun
 func (s *ChangeJournalAggregationService) AggregateChangeJournalEntries(
 	ctx context.Context,
 	secCtx *pkgctx.SecurityContext,
-	storageCtx *pkgctx.StorageContext,
+	storageCtx *StorageContext,
 	windowStart, windowEnd time.Time,
 ) (*ChangeJournalAggregationResult, error) {
 	s.aggregationsRunTotal.Add(1)

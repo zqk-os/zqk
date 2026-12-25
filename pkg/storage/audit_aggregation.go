@@ -55,7 +55,7 @@ func NewAuditAggregationServiceWithBatchSize(storage ObjectStorageProvider, batc
 func (s *AuditAggregationService) queryAuditEventsInWindow(
 	ctx context.Context,
 	secCtx *pkgctx.SecurityContext,
-	storageCtx *pkgctx.StorageContext,
+	storageCtx *StorageContext,
 	windowStart, windowEnd time.Time,
 ) ([]map[string]any, error) {
 	// Legacy implementation - get all events without batching

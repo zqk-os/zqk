@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/graph/provider"
+	"github.com/zqk-os/zqk/pkg/logging"
 	pkgobjects "github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -16,7 +17,9 @@ func (g *GraphObjectStorage) EnsureSpecDerivedIndexes(ctx context.Context) error
 	if g == nil || g.conn == nil {
 		return nil
 	}
-	_ = g.ensureEntityIDIndex(ctx)
+	if idxErr := g.ensureEntityIDIndex(ctx); idxErr != nil {
+		logging.LogSwallowedError(idxErr)
+	}
 
 	kinds := []string{}
 	if g.projectRoot != "" {

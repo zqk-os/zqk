@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 
@@ -92,7 +93,9 @@ func init() {
 				Metadata:   metadata,
 				CreatedBy:  createdBy,
 			}
-			_ = CreateAuditEventWithBuilder(ctx, projectRoot, secCtx, provider, options)
+			if auditErr := CreateAuditEventWithBuilder(ctx, projectRoot, secCtx, provider, options); auditErr != nil {
+				logging.LogSwallowedError(auditErr)
+			}
 		}
 	})
 }

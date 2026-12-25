@@ -5,35 +5,38 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
+var comprehensiveTestCommonKinds = []string{
+	objects.KindBacklogItem, objects.KindGoal, objects.KindMilestone, objects.KindComponent, objects.KindPriorityPlan,
+	objects.KindRequirement, objects.KindCriteria, objects.KindTestCase, objects.KindRoadmap, objects.KindDecision,
+	objects.KindAccount, objects.KindWorkstream, objects.KindRelease, objects.KindRole, objects.KindMission, objects.KindVision,
+}
+
+func loadCommonTestLifecycles(visit func(kind string, lifecycle *objects.Lifecycle)) {
+	lifecycleLoader := objects.NewLifecycleLoader("")
+	for _, kind := range comprehensiveTestCommonKinds {
+		lifecycle, err := lifecycleLoader.LoadLifecycle(kind)
+		if err == nil && lifecycle != nil {
+			visit(kind, lifecycle)
+		}
+	}
+}
+
 func initializeStatusCache() {
 	statusCacheOnce.Do(func() {
 		statusCache = make(map[string]string)
 
-		// Load from lifecycle loader (original read)
-		lifecycleLoader := objects.NewLifecycleLoader("")
-
-		// Try to load lifecycle for common kinds
-		commonKinds := []string{
-			objects.KindBacklogItem, objects.KindGoal, objects.KindMilestone, objects.KindComponent, objects.KindPriorityPlan,
-			objects.KindRequirement, objects.KindCriteria, objects.KindTestCase, objects.KindRoadmap, objects.KindDecision,
-			objects.KindAccount, objects.KindWorkstream, objects.KindRelease, objects.KindRole, objects.KindMission, objects.KindVision,
-		}
-
-		for _, kind := range commonKinds {
-			lifecycle, err := lifecycleLoader.LoadLifecycle(kind)
-			if err == nil && lifecycle != nil {
-				// Find initial status from lifecycle definition
-				for _, status := range lifecycle.Statuses {
-					if status.Origin {
-						statusCache[kind] = status.Value
-						break
-					}
-				}
-				if _, exists := statusCache[kind]; !exists && len(lifecycle.Statuses) > 0 {
-					statusCache[kind] = lifecycle.Statuses[0].Value
+		loadCommonTestLifecycles(func(kind string, lifecycle *objects.Lifecycle) {
+			// Find initial status from lifecycle definition
+			for _, status := range lifecycle.Statuses {
+				if status.Origin {
+					statusCache[kind] = status.Value
+					break
 				}
 			}
-		}
+			if _, exists := statusCache[kind]; !exists && len(lifecycle.Statuses) > 0 {
+				statusCache[kind] = lifecycle.Statuses[0].Value
+			}
+		})
 
 		// Fallback for built-in objects (immutable without admin intervention)
 		// Built-ins may have different statuses than regular objects
@@ -120,29 +123,16 @@ func initializeValidStatusesCache() {
 	validStatusesCacheOnce.Do(func() {
 		validStatusesCache = make(map[string][]string)
 
-		// Load from lifecycle loader (original read)
-		lifecycleLoader := objects.NewLifecycleLoader("")
-
-		// Try to load lifecycle for common kinds
-		commonKinds := []string{
-			objects.KindBacklogItem, objects.KindGoal, objects.KindMilestone, objects.KindComponent, objects.KindPriorityPlan,
-			objects.KindRequirement, objects.KindCriteria, objects.KindTestCase, objects.KindRoadmap, objects.KindDecision,
-			objects.KindAccount, objects.KindWorkstream, objects.KindRelease, objects.KindRole, objects.KindMission, objects.KindVision,
-		}
-
-		for _, kind := range commonKinds {
-			lifecycle, err := lifecycleLoader.LoadLifecycle(kind)
-			if err == nil && lifecycle != nil {
-				// Extract all valid statuses from lifecycle definition
-				statuses := make([]string, 0, len(lifecycle.Statuses))
-				for _, status := range lifecycle.Statuses {
-					statuses = append(statuses, status.Value)
-				}
-				if len(statuses) > 0 {
-					validStatusesCache[kind] = statuses
-				}
+		loadCommonTestLifecycles(func(kind string, lifecycle *objects.Lifecycle) {
+			// Extract all valid statuses from lifecycle definition
+			statuses := make([]string, 0, len(lifecycle.Statuses))
+			for _, status := range lifecycle.Statuses {
+				statuses = append(statuses, status.Value)
 			}
-		}
+			if len(statuses) > 0 {
+				validStatusesCache[kind] = statuses
+			}
+		})
 
 		// Fallback for built-in objects (immutable without admin intervention)
 		// Built-ins may have different statuses than regular objects

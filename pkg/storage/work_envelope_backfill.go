@@ -65,7 +65,7 @@ func BackfillWorkEnvelopeCompletedAt(
 	}
 	kinds := effortAwareKindNames()
 	out.Kinds = kinds
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	for _, kind := range kinds {
 		res, err := store.List(ctx, sec, storageCtx, ListFilter{Kind: kind})
 		if err != nil {

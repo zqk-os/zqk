@@ -74,10 +74,12 @@ func (b *AuditEventBuffer) Flush() error {
 
 		groupStartTime := time.Now()
 		var groupToFlush *AggregationGroup
-		_ = concurrency.RunInLock(&b.mu, func() error {
+		if lockErr := concurrency.RunInLock(&b.mu, func() error {
 			groupToFlush = audit.ExtractGroup(b.buffer, key)
 			return nil
-		})
+		}); lockErr != nil {
+			logging.LogSwallowedError(lockErr)
+		}
 
 		if !audit.ShouldFlushGroup(groupToFlush) {
 			continue
