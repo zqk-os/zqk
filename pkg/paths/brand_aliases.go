@@ -63,7 +63,7 @@ func settingsCandidates(projectRoot string) []string {
 
 func parsedBrandSettings(projectRoot string) []brandSettingsAliasesFile {
 	cands := settingsCandidates(projectRoot)
-	list, _ := parsedBrandFiles.Load(projectRoot, stampmemo.OfAll(cands...), func() ([]brandSettingsAliasesFile, error) {
+	list, err := parsedBrandFiles.Load(projectRoot, stampmemo.OfAll(cands...), func() ([]brandSettingsAliasesFile, error) {
 		var out []brandSettingsAliasesFile
 		for _, path := range cands {
 			data, err := fileutil.ReadFile(path)
@@ -78,6 +78,10 @@ func parsedBrandSettings(projectRoot string) []brandSettingsAliasesFile {
 		}
 		return out, nil
 	})
+	if err != nil {
+		fileutil.ObserveSwallowedError(err)
+		return nil
+	}
 	return list
 }
 

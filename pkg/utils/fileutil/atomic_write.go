@@ -19,20 +19,20 @@ func WriteFileAtomic(targetPath string, data []byte, perm FileMode) error {
 	renamed := false
 	defer func() {
 		if !renamed {
-			_ = Remove(tmpPath)
+			removeQuietly(tmpPath)
 		}
 	}()
 
 	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
+		closeQuietly(f)
 		return fmt.Errorf("write temp file: %w", err)
 	}
 	if err := f.Chmod(perm); err != nil {
-		_ = f.Close()
+		closeQuietly(f)
 		return fmt.Errorf("chmod temp file: %w", err)
 	}
 	if err := f.Sync(); err != nil {
-		_ = f.Close()
+		closeQuietly(f)
 		return fmt.Errorf("sync temp file: %w", err)
 	}
 	if err := f.Close(); err != nil {

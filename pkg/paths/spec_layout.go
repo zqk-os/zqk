@@ -148,9 +148,13 @@ func FindDomainFile(dir, fileName string) string {
 		return ""
 	}
 	cands := existingDomainPathCandidates(dir, fileName)
-	hit, _ := domainFiles.Load(key, stampmemo.OfAll(cands...), func() (string, error) {
+	hit, err := domainFiles.Load(key, stampmemo.OfAll(cands...), func() (string, error) {
 		return stampmemo.FirstExisting(cands), nil
 	})
+	if err != nil {
+		fileutil.ObserveSwallowedError(err)
+		hit = ""
+	}
 	if hit != "" {
 		domainFileLastHitPaths.Store(key, hit)
 	} else {

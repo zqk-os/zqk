@@ -639,13 +639,14 @@ func (p *Parser) parseEdgePattern() (EdgePattern, error) {
 			return edge, err
 		}
 
-		if p.current().Type == TokenArrowR {
+		switch p.current().Type {
+		case TokenArrowR:
 			p.advance() // consume ->
 			edge.Direction = DirectionOutgoing
-		} else if p.current().Type == TokenMinus {
+		case TokenMinus:
 			p.advance() // consume -
 			edge.Direction = DirectionUndirected
-		} else {
+		default:
 			return edge, fmt.Errorf("%s: line %d, column %d: expected '->' or '-' after ']', got %q",
 				ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)
 		}
@@ -680,16 +681,22 @@ func (p *Parser) parseEdgeSpec(edge *EdgePattern) error {
 		maxD := 16
 
 		if p.current().Type == TokenNumber {
-			minD, _ = strconv.Atoi(p.current().Value)
+			parsedMin, err := p.parseEdgeDepthNumber("min")
+			if err != nil {
+				return err
+			}
+			minD = parsedMin
 			maxD = minD
-			p.advance()
 		}
 
 		if p.current().Type == TokenDotDot {
 			p.advance() // consume ..
 			if p.current().Type == TokenNumber {
-				maxD, _ = strconv.Atoi(p.current().Value)
-				p.advance()
+				parsedMax, err := p.parseEdgeDepthNumber("max")
+				if err != nil {
+					return err
+				}
+				maxD = parsedMax
 			} else {
 				maxD = 16
 			}
@@ -705,6 +712,17 @@ func (p *Parser) parseEdgeSpec(edge *EdgePattern) error {
 	}
 
 	return nil
+}
+
+func (p *Parser) parseEdgeDepthNumber(bound string) (int, error) {
+	tok := p.current()
+	depth, err := strconv.Atoi(tok.Value)
+	if err != nil {
+		return 0, fmt.Errorf("%s: line %d, column %d: invalid %s depth %q: %w",
+			ErrCodeZPARQLInvalidDepthRange, tok.Line, tok.Column, bound, tok.Value, err)
+	}
+	p.advance()
+	return depth, nil
 }
 
 func (p *Parser) parseBooleanExpr() (Expr, error) {
@@ -943,57 +961,8 @@ func (p *Parser) parseProjectionItem() (ProjectionItem, error) {
 		return item, nil
 	}
 
-	// Check if aggregate function
-	cur := p.current()
-	if cur.Type == TokenCount || cur.Type == TokenCollect || cur.Type == TokenMin || cur.Type == TokenMax {
-		item.Aggregate = strings.ToUpper(cur.Value)
-		p.advance()
-		_, err := p.expect(TokenLParen, "'(' after aggregate function")
-		if err != nil {
-			return item, err
-		}
-
-		if p.current().Type == TokenStar {
-			item.Expression = "*"
-			p.advance()
-		} else if p.peek().Type == TokenDot {
-			prop, err := p.parsePropertyRef()
-			if err != nil {
-				return item, err
-			}
-			item.Variable = prop.Variable
-			item.Property = prop.Field
-			item.Expression = fmt.Sprintf("%s.%s", prop.Variable, prop.Field)
-		} else if p.current().Type == TokenIdent {
-			item.Variable = p.current().Value
-			item.Expression = item.Variable
-			p.advance()
-		}
-
-		_, err = p.expect(TokenRParen, "')' to close aggregate function")
-		if err != nil {
-			return item, err
-		}
-	} else if isScalarLiteralToken(cur.Type) {
-		if err := p.parseLiteralProjection(&item); err != nil {
-			return item, err
-		}
-	} else if p.peek().Type == TokenDot {
-		// Property reference
-		prop, err := p.parsePropertyRef()
-		if err != nil {
-			return item, err
-		}
-		item.Variable = prop.Variable
-		item.Property = prop.Field
-		item.Expression = fmt.Sprintf("%s.%s", prop.Variable, prop.Field)
-	} else if cur.Type == TokenIdent {
-		item.Variable = cur.Value
-		item.Expression = cur.Value
-		p.advance()
-	} else {
-		return item, fmt.Errorf("%s: line %d, column %d: invalid projection expression %q",
-			ErrCodeZPARQLSyntaxError, cur.Line, cur.Column, cur.Value)
+	if err := p.parseProjectionTarget(&item); err != nil {
+		return item, err
 	}
 
 	// Optional AS alias
@@ -1007,6 +976,66 @@ func (p *Parser) parseProjectionItem() (ProjectionItem, error) {
 	}
 
 	return item, nil
+}
+
+func (p *Parser) parseProjectionTarget(item *ProjectionItem) error {
+	cur := p.current()
+	switch {
+	case isAggregateToken(cur.Type):
+		return p.parseAggregateProjection(item, cur)
+	case isScalarLiteralToken(cur.Type):
+		return p.parseLiteralProjection(item)
+	case p.peek().Type == TokenDot:
+		return p.parsePropertyProjection(item)
+	case cur.Type == TokenIdent:
+		item.Variable = cur.Value
+		item.Expression = cur.Value
+		p.advance()
+		return nil
+	default:
+		return fmt.Errorf("%s: line %d, column %d: invalid projection expression %q",
+			ErrCodeZPARQLSyntaxError, cur.Line, cur.Column, cur.Value)
+	}
+}
+
+func isAggregateToken(tt TokenType) bool {
+	return tt == TokenCount || tt == TokenCollect || tt == TokenMin || tt == TokenMax
+}
+
+func (p *Parser) parseAggregateProjection(item *ProjectionItem, cur Token) error {
+	item.Aggregate = strings.ToUpper(cur.Value)
+	p.advance()
+	if _, err := p.expect(TokenLParen, "'(' after aggregate function"); err != nil {
+		return err
+	}
+
+	switch {
+	case p.current().Type == TokenStar:
+		item.Expression = "*"
+		p.advance()
+	case p.peek().Type == TokenDot:
+		if err := p.parsePropertyProjection(item); err != nil {
+			return err
+		}
+	case p.current().Type == TokenIdent:
+		item.Variable = p.current().Value
+		item.Expression = item.Variable
+		p.advance()
+	}
+
+	_, err := p.expect(TokenRParen, "')' to close aggregate function")
+	return err
+}
+
+func (p *Parser) parsePropertyProjection(item *ProjectionItem) error {
+	prop, err := p.parsePropertyRef()
+	if err != nil {
+		return err
+	}
+	item.Variable = prop.Variable
+	item.Property = prop.Field
+	item.Expression = fmt.Sprintf("%s.%s", prop.Variable, prop.Field)
+	return nil
 }
 
 func isScalarLiteralToken(tt TokenType) bool {

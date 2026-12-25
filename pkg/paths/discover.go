@@ -58,7 +58,7 @@ func FirstExistingFromCwd(rel string) string {
 	if err != nil {
 		return ""
 	}
-	hit, _ := discoveredFromCwd.Load(wd+"\x00"+rel, stampmemo.Of(wd), func() (string, error) {
+	hit, loadErr := discoveredFromCwd.Load(wd+"\x00"+rel, stampmemo.Of(wd), func() (string, error) {
 		dir := wd
 		for {
 			candidate := filepath.Join(dir, rel)
@@ -72,6 +72,10 @@ func FirstExistingFromCwd(rel string) string {
 			dir = parent
 		}
 	})
+	if loadErr != nil {
+		fileutil.ObserveSwallowedError(loadErr)
+		return ""
+	}
 	return hit
 }
 

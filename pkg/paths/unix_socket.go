@@ -91,8 +91,12 @@ func EnsureUnixSocketDir(sockPath string) error {
 	}
 	if IsShortRuntimeSocketPath(sockPath) {
 		userDir := filepath.Dir(dir)
-		_ = os.Chmod(userDir, DirPerm700)
-		_ = os.Chmod(dir, DirPerm700)
+		if err := os.Chmod(userDir, DirPerm700); err != nil {
+			return err
+		}
+		if err := os.Chmod(dir, DirPerm700); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/safepath"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // pathCacheSnapshot is an immutable snapshot of the alias map for one project root.
@@ -77,6 +78,24 @@ const (
 	PathAliasAuthStrategies = "auth_strategies"
 )
 
+func withPathAliasWriteLock(fn func()) {
+	if err := concurrency.RunInLock(&pathAliasMu, func() error {
+		fn()
+		return nil
+	}); err != nil {
+		fileutil.ObserveSwallowedError(err)
+	}
+}
+
+func withPathAliasReadLock(fn func()) {
+	if err := concurrency.RunInRLock(&pathAliasMu, func() error {
+		fn()
+		return nil
+	}); err != nil {
+		fileutil.ObserveSwallowedError(err)
+	}
+}
+
 // copySnapshot returns a mutable copy of the current alias map for projectRoot. Must be called while holding pathAliasMu.
 func copySnapshot(projectRoot string) map[string]string {
 	snap := pathAliasCache[projectRoot]
@@ -92,13 +111,12 @@ func replacePathCache(projectRoot string, aliases map[string]string) {
 	if projectRoot == emptyPathValue {
 		return
 	}
-	_ = concurrency.RunInLock(&pathAliasMu, func() error {
+	withPathAliasWriteLock(func() {
 		cleaned := make(map[string]string, len(aliases))
 		for k, v := range aliases {
 			cleaned[k] = filepath.Clean(v)
 		}
 		pathAliasCache[projectRoot] = &pathCacheSnapshot{aliases: cleaned, builtAt: time.Now()}
-		return nil
 	})
 }
 
@@ -114,13 +132,12 @@ func BuildPathAliasCache(projectRoot string, aliases map[string]string) {
 	if projectRoot == emptyPathValue || len(aliases) == 0 {
 		return
 	}
-	_ = concurrency.RunInLock(&pathAliasMu, func() error {
+	withPathAliasWriteLock(func() {
 		merged := copySnapshot(projectRoot)
 		for k, v := range aliases {
 			merged[k] = filepath.Clean(v)
 		}
 		pathAliasCache[projectRoot] = &pathCacheSnapshot{aliases: merged, builtAt: time.Now()}
-		return nil
 	})
 }
 
@@ -130,11 +147,10 @@ func AddPathAlias(projectRoot, alias, relPath string) {
 	if projectRoot == emptyPathValue || alias == emptyPathValue {
 		return
 	}
-	_ = concurrency.RunInLock(&pathAliasMu, func() error {
+	withPathAliasWriteLock(func() {
 		merged := copySnapshot(projectRoot)
 		merged[alias] = filepath.Clean(relPath)
 		pathAliasCache[projectRoot] = &pathCacheSnapshot{aliases: merged, builtAt: time.Now()}
-		return nil
 	})
 }
 
@@ -144,11 +160,10 @@ func RemovePathAlias(projectRoot, alias string) {
 	if projectRoot == emptyPathValue || alias == emptyPathValue {
 		return
 	}
-	_ = concurrency.RunInLock(&pathAliasMu, func() error {
+	withPathAliasWriteLock(func() {
 		merged := copySnapshot(projectRoot)
 		delete(merged, alias)
 		pathAliasCache[projectRoot] = &pathCacheSnapshot{aliases: merged, builtAt: time.Now()}
-		return nil
 	})
 }
 
@@ -158,10 +173,9 @@ func IsPathCacheBuilt(projectRoot string) bool {
 		return false
 	}
 	var ok bool
-	_ = concurrency.RunInRLock(&pathAliasMu, func() error {
+	withPathAliasReadLock(func() {
 		snap := pathAliasCache[projectRoot]
 		ok = snap != nil && len(snap.aliases) > 0
-		return nil
 	})
 	return ok
 }
@@ -175,12 +189,11 @@ func IsPathCacheStale(projectRoot string, checkDirs []string) bool {
 	}
 	var builtAt time.Time
 	var snap *pathCacheSnapshot
-	_ = concurrency.RunInRLock(&pathAliasMu, func() error {
+	withPathAliasReadLock(func() {
 		snap = pathAliasCache[projectRoot]
 		if snap != nil {
 			builtAt = snap.builtAt
 		}
-		return nil
 	})
 	if snap == nil {
 		return true
@@ -229,8 +242,7 @@ func ResolvePath(projectRoot, pathRef string) string {
 }
 
 func resolvePrefix(projectRoot, alias string) string {
-	s, _ := resolvePrefixStrict(projectRoot, alias)
-	if s != emptyValue {
+	if s, err := resolvePrefixStrict(projectRoot, alias); err == nil && s != emptyValue {
 		return s
 	}
 	if p, err := safepath.JoinUnderRoot(projectRoot, filepath.Clean(alias)); err == nil {
@@ -263,7 +275,7 @@ func ResolvePathStrict(projectRoot, pathRef string) (string, error) {
 
 func resolvePrefixStrict(projectRoot, alias string) (string, error) {
 	var rel string
-	_ = concurrency.RunInRLock(&pathAliasMu, func() error {
+	withPathAliasReadLock(func() {
 		snap := pathAliasCache[projectRoot]
 		if snap != nil && snap.aliases != nil {
 			rel = snap.aliases[alias]
@@ -278,7 +290,6 @@ func resolvePrefixStrict(projectRoot, alias string) (string, error) {
 				}
 			}
 		}
-		return nil
 	})
 	if rel != emptyValue {
 		if p, err := safepath.JoinUnderRoot(projectRoot, rel); err == nil {
@@ -334,12 +345,11 @@ func GetPathAlias(projectRoot, alias string) string {
 		return ""
 	}
 	var rel string
-	_ = concurrency.RunInRLock(&pathAliasMu, func() error {
+	withPathAliasReadLock(func() {
 		snap := pathAliasCache[projectRoot]
 		if snap != nil && snap.aliases != nil {
 			rel = snap.aliases[alias]
 		}
-		return nil
 	})
 	return rel
 }

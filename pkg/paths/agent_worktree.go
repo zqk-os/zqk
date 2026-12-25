@@ -245,7 +245,9 @@ func AssumeUnchangedWorktreeConfig(worktreeDir string) {
 	relConfig := WorktreeLocalConfigRel()
 	cmd := execwrap.Command("git", "update-index", "--assume-unchanged", relConfig)
 	cmd.Dir = worktreeDir
-	_ = cmd.Run()
+	if err := cmd.Run(); err != nil {
+		fileutil.ObserveSwallowedError(err)
+	}
 }
 
 // BootstrapWorktreeSettings binds worktreeDir to seatedProjectRoot by calling BootstrapWorktreeConfig.
