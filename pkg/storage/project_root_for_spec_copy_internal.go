@@ -4,42 +4,22 @@
 package storage
 
 import (
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storagetesting"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-// moduleRootFromGoEnv returns the directory containing go.mod for the current module (`go env GOMOD`).
-// Duplicates pkg/testing.ModuleRootFromGoEnv so this file does not import pkg/testing (import-cycle hygiene).
 func moduleRootFromGoEnv(t *testing.T) string {
 	t.Helper()
-	out, err := exec.Command("go", "env", "GOMOD").Output()
-	if err != nil {
-		t.Fatalf("go env GOMOD: %v", err)
-	}
-	modPath := strings.TrimSpace(string(out))
-	if modPath == "" || modPath == "/dev/null" {
-		t.Skip("no module root (GOMOD empty or not in module context)")
-	}
-	return filepath.Dir(modPath)
+	return storagetesting.ModuleRootFromGoEnv(t)
 }
 
-// moduleRootFromGoEnvTB is like [moduleRootFromGoEnv] but fails the benchmark on missing GOMOD (no Skip).
 func moduleRootFromGoEnvTB(tb testing.TB) string {
 	tb.Helper()
-	out, err := exec.Command("go", "env", "GOMOD").Output()
-	if err != nil {
-		tb.Fatalf("go env GOMOD: %v", err)
-	}
-	modPath := strings.TrimSpace(string(out))
-	if modPath == "" || modPath == "/dev/null" {
-		tb.Fatal("no module root (GOMOD empty or not in module context)")
-	}
-	return filepath.Dir(modPath)
+	return storagetesting.RequireModuleRootFromGoEnv(tb)
 }
 
 // projectRootForSpecCopy returns the module root when it contains .zqk/specs/objects.

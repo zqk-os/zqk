@@ -130,13 +130,11 @@ func collectDirtyPathSets(projectRoot string, stagedOnly bool) (map[string]bool,
 
 func gitProcessYAMLPaths(projectRoot string, args ...string) map[string]bool {
 	result := make(map[string]bool)
-	cmd := execwrap.Command("git", args...)
-	cmd.Dir = projectRoot
-	out, err := cmd.Output()
+	out, err := execwrap.OutputInDir(projectRoot, "git", args...)
 	if err != nil {
 		return result
 	}
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
 		if IsProcessYAMLFile(line) {
 			result[line] = true

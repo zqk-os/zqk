@@ -80,3 +80,24 @@ func WithJSONLine(path string, v any, fn func(line []byte) error) error {
 	}
 	return fn(line)
 }
+
+// WalkUpFromCwd walks upward from the current working directory, invoking match on each directory.
+// When match returns a result and true, WalkUpFromCwd returns that result.
+func WalkUpFromCwd(match func(dir string) (string, bool)) string {
+	wd, err := Getwd()
+	if err != nil {
+		return ""
+	}
+	dir := wd
+	for {
+		if result, ok := match(dir); ok {
+			return result
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return ""
+}

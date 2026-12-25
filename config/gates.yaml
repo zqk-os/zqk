@@ -12,9 +12,6 @@ hygiene:
     - "*_test.go"
     - "vendor/*"
     - "*/testdata/*"
-    - "cmd/zqk/validate/*"
-    - "cmd/zqk/system/verify_completion.go"
-    - "pkg/testing/*"
     - "pkg/specbuilder/*"
   check_cli_names: true
   check_subprocess_hygiene: true

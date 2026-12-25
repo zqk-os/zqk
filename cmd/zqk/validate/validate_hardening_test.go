@@ -67,7 +67,7 @@ func TestAssembleTree_DeterministicGoalOrder(t *testing.T) {
 		objects.FieldKeyStatus: objects.ObjectStatusActive,
 	}
 	entities := &treeEntities{
-		goals: []map[string]any{
+		Goals: []map[string]any{
 			{objects.FieldKeyID: "GOAL-Z", objects.FieldKeyTitle: "Z", objects.FieldKeyPriorityPlanRef: "PRI-1"},
 			{objects.FieldKeyID: "GOAL-A", objects.FieldKeyTitle: "A", objects.FieldKeyPriorityPlanRef: "PRI-1"},
 			{objects.FieldKeyID: "GOAL-M", objects.FieldKeyTitle: "M", objects.FieldKeyPriorityPlanRef: "PRI-1"},
