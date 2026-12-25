@@ -103,11 +103,7 @@ func (r *VersionedAPISpecGenBuilderRegistry) GetLatestVersion(fileName string) (
 	latestVersion := ""
 	var maxMajor, maxMinor, maxPatch = -1, -1, -1
 
-	versions := make([]string, 0, len(r.builders[fileName]))
-	for version := range r.builders[fileName] {
-		versions = append(versions, version)
-	}
-	slices.Sort(versions)
+	versions := sortedMapKeys(r.builders[fileName])
 
 	for _, version := range versions {
 		// Parse semantic version (format "v1_0_0" -> major=1, minor=0, patch=0)
@@ -133,35 +129,37 @@ func (r *VersionedAPISpecGenBuilderRegistry) GetLatestVersion(fileName string) (
 	return latestVersion, nil
 }
 
-// GetAllFileNames returns all api_spec file names with builders
-func (r *VersionedAPISpecGenBuilderRegistry) GetAllFileNames() []string {
+func (r *VersionedAPISpecGenBuilderRegistry) readStrings(fn func() []string) []string {
 	if r == nil {
 		return nil
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	fileNames := make([]string, 0, len(r.builders))
-	for fileName := range r.builders {
-		fileNames = append(fileNames, fileName)
-	}
-	slices.Sort(fileNames)
-	return fileNames
+	return fn()
+}
+
+// GetAllFileNames returns all api_spec file names with builders
+func (r *VersionedAPISpecGenBuilderRegistry) GetAllFileNames() []string {
+	return r.readStrings(func() []string {
+		return sortedMapKeys(r.builders)
+	})
 }
 
 // GetVersions returns all versions for a file name
 func (r *VersionedAPISpecGenBuilderRegistry) GetVersions(fileName string) []string {
-	if r == nil {
-		return nil
+	return r.readStrings(func() []string {
+		if r.builders[fileName] == nil {
+			return nil
+		}
+		return sortedMapKeys(r.builders[fileName])
+	})
+}
+
+func sortedMapKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if r.builders[fileName] == nil {
-		return nil
-	}
-	versions := make([]string, 0, len(r.builders[fileName]))
-	for version := range r.builders[fileName] {
-		versions = append(versions, version)
-	}
-	slices.Sort(versions)
-	return versions
+	slices.Sort(keys)
+	return keys
 }

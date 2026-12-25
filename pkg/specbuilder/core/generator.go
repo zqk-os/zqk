@@ -1,7 +1,6 @@
 package core
 
 import (
-	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -73,7 +72,7 @@ func (bg *BaseGenerator[S, T]) GenerateFromSpecs(specs []S) ([]T, error) {
 	}
 	artifacts := make([]T, len(specs))
 
-	g, _ := errgroup.WithContext(context.Background())
+	var g errgroup.Group
 	g.SetLimit(8)
 
 	for i, spec := range specs {
@@ -141,7 +140,7 @@ func (bg *BaseGenerator[S, T]) GenerateAndWriteFromSpecs(specs []S) error {
 		}
 	}
 
-	g, _ := errgroup.WithContext(context.Background())
+	var g errgroup.Group
 	g.SetLimit(8)
 
 	for i, spec := range specs {

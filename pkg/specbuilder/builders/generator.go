@@ -1,7 +1,6 @@
 package builders
 
 import (
-	"context"
 	"path/filepath"
 
 	"golang.org/x/sync/errgroup"
@@ -32,20 +31,9 @@ func NewSpecGenerator(outputDir string) *SpecGenerator {
 
 // GenerateSpec generates a spec file for a specific ontology and version
 func (sg *SpecGenerator) GenerateSpec(ontology, version string) error {
-	builder, err := sg.registry.GetBuilder(ontology, version)
-	if err != nil {
-		return errfmt.Errorf("failed to get builder for %s@%s: %w", ontology, version, err)
-	}
-
-	spec := builder.Build()
 	filename := ontology + sbcore.FileExtYAML
 	filePath := filepath.Join(sg.outputDir, filename)
-
-	if err := sg.writer.WriteToFile(spec, filePath); err != nil {
-		return errfmt.Newf("failed to write spec file").Wrap(err)
-	}
-
-	return nil
+	return sg.GenerateSpecAtVersion(ontology, version, filePath)
 }
 
 // GenerateLatestSpec generates the latest version of a spec
@@ -66,7 +54,7 @@ func (sg *SpecGenerator) GenerateAllSpecs() error {
 
 	ontologies := sg.registry.GetAllOntologies()
 
-	g, _ := errgroup.WithContext(context.Background())
+	var g errgroup.Group
 	g.SetLimit(8)
 
 	for _, ontology := range ontologies {

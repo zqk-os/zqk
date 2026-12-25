@@ -85,11 +85,7 @@ func (r *VersionedRoutingRuleBuilderRegistry) GetLatestVersion(fileName string) 
 		return "", errfmt.Errorf("no builders found for file: %s", fileName)
 	}
 
-	versions := make([]string, 0, len(byVersion))
-	for version := range byVersion {
-		versions = append(versions, version)
-	}
-	slices.Sort(versions)
+	versions := sortedMapKeys(byVersion)
 
 	// Find highest semantic version
 	latestVersion := ""
@@ -119,35 +115,37 @@ func (r *VersionedRoutingRuleBuilderRegistry) GetLatestVersion(fileName string) 
 	return latestVersion, nil
 }
 
-// GetAllFileNames returns all file names with builders in deterministic sorted order
-func (r *VersionedRoutingRuleBuilderRegistry) GetAllFileNames() []string {
+func (r *VersionedRoutingRuleBuilderRegistry) readStrings(fn func() []string) []string {
 	if r == nil {
 		return nil
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	fileNames := make([]string, 0, len(r.builders))
-	for fileName := range r.builders {
-		fileNames = append(fileNames, fileName)
-	}
-	slices.Sort(fileNames)
-	return fileNames
+	return fn()
+}
+
+// GetAllFileNames returns all file names with builders in deterministic sorted order
+func (r *VersionedRoutingRuleBuilderRegistry) GetAllFileNames() []string {
+	return r.readStrings(func() []string {
+		return sortedMapKeys(r.builders)
+	})
 }
 
 // GetVersions returns all versions for a file name in deterministic sorted order
 func (r *VersionedRoutingRuleBuilderRegistry) GetVersions(fileName string) []string {
-	if r == nil {
-		return nil
+	return r.readStrings(func() []string {
+		if r.builders[fileName] == nil {
+			return nil
+		}
+		return sortedMapKeys(r.builders[fileName])
+	})
+}
+
+func sortedMapKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if r.builders[fileName] == nil {
-		return nil
-	}
-	versions := make([]string, 0, len(r.builders[fileName]))
-	for version := range r.builders[fileName] {
-		versions = append(versions, version)
-	}
-	slices.Sort(versions)
-	return versions
+	slices.Sort(keys)
+	return keys
 }

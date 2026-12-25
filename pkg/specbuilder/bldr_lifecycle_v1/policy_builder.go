@@ -43,7 +43,11 @@ func NewPolicyLifecycleBuilder() *PolicyLifecycleBuilder {
 
 // addPolicyLifecycleData adds the policy lifecycle statuses and transitions
 func (b *PolicyLifecycleBuilder) addPolicyLifecycleData() {
+	b.addPolicyLifecycleDataPart1()
+	b.addPolicyLifecycleDataPart2()
+}
 
+func (b *PolicyLifecycleBuilder) addPolicyLifecycleDataPart1() {
 	b.AddStatus(objects.Status{
 		Value:       "conceptual",
 		Display:     "Conceptual",
@@ -86,7 +90,6 @@ func (b *PolicyLifecycleBuilder) addPolicyLifecycleData() {
 		Terminal:    true,
 		Description: "policy status 'archived' (Archived): ended; no further normal execution transitions expected. Flags: terminal.",
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "conceptual",
 		To:          "originated",
@@ -94,7 +97,6 @@ func (b *PolicyLifecycleBuilder) addPolicyLifecycleData() {
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "originated",
 		To:          "draft",
@@ -102,7 +104,6 @@ func (b *PolicyLifecycleBuilder) addPolicyLifecycleData() {
 		Manual:      true,
 		Auto:        true,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "draft",
 		To:          "under_review",
@@ -110,7 +111,6 @@ func (b *PolicyLifecycleBuilder) addPolicyLifecycleData() {
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "under_review",
 		To:          "active",
@@ -118,7 +118,9 @@ func (b *PolicyLifecycleBuilder) addPolicyLifecycleData() {
 		Manual:      true,
 		Auto:        false,
 	})
+}
 
+func (b *PolicyLifecycleBuilder) addPolicyLifecycleDataPart2() {
 	b.AddTransition(objects.Transition{
 		From:        "active",
 		To:          "under_review",
@@ -126,7 +128,6 @@ func (b *PolicyLifecycleBuilder) addPolicyLifecycleData() {
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "active",
 		To:          "deprecated",
@@ -134,7 +135,6 @@ func (b *PolicyLifecycleBuilder) addPolicyLifecycleData() {
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "active",
 		To:          "superseded",
@@ -142,7 +142,6 @@ func (b *PolicyLifecycleBuilder) addPolicyLifecycleData() {
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "under_review",
 		To:          "active",
@@ -150,7 +149,6 @@ func (b *PolicyLifecycleBuilder) addPolicyLifecycleData() {
 		Manual:      false,
 		Auto:        true,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "*",
 		To:          "archived",

@@ -9,6 +9,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -53,7 +54,7 @@ func (yw *YAMLWriter[T]) Write(artifact T, writer io.Writer) error {
 	encoder.SetIndent(indent)
 
 	if err := encoder.Encode(artifact); err != nil {
-		_ = encoder.Close()
+		logging.LogSwallowedError(encoder.Close())
 		return errfmt.Newf("failed to encode to YAML").Wrap(err)
 	}
 	if err := encoder.Close(); err != nil {

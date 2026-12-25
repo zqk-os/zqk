@@ -81,10 +81,9 @@ func NewBaseInstanceBuilder(kind, schemaVersion string, fieldOrder []string, spe
 
 // SetField sets a field value (thread-safe).
 func (b *BaseInstanceBuilder) SetField(fieldName string, value any) InstanceBuilder {
-	_ = concurrency.RunInLock(&b.mu, func() error {
-		b.fields[fieldName] = value
-		return nil
-	})
+	b.mu.Lock()
+	b.fields[fieldName] = value
+	b.mu.Unlock()
 	return b
 }
 
@@ -135,12 +134,10 @@ func (b *BaseInstanceBuilder) GetSchemaVersion() string {
 // This is useful for inspecting the builder state or passing to systems that need event maps
 // (e.g., buffer aggregation checks). For a complete instance, use Build() instead.
 func (b *BaseInstanceBuilder) ToEventMap() map[string]any {
-	var eventMap map[string]any
-	_ = concurrency.RunInRLock(&b.mu, func() error {
-		eventMap = make(map[string]any)
-		maps.Copy(eventMap, b.fields)
-		return nil
-	})
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	eventMap := make(map[string]any, len(b.fields))
+	maps.Copy(eventMap, b.fields)
 	return eventMap
 }
 
@@ -219,7 +216,7 @@ func (b *BaseInstanceBuilder) BuildRequiredTemplateJSON() (string, error) {
 func (b *BaseInstanceBuilder) Build() (map[string]any, error) {
 	var fieldsCopy map[string]any
 	err := concurrency.RunInLock(&b.mu, func() error {
-		if id, ok := b.fields[objects.FieldKeyID].(string); !ok || id == emptyValue {
+		if objects.GetString(b.fields, objects.FieldKeyID) == emptyValue {
 			return errfmt.Errorf("id is required")
 		}
 		fieldsCopy = make(map[string]any)
@@ -460,17 +457,18 @@ func splitSequenceLine(line string) []string {
 			continue
 		}
 
-		if r == '\\' {
+		switch r {
+		case '\\':
 			escaped = true
 			// Only skip backslash if next char is pipe (for escaping)
 			if i+1 < len(line) && line[i+1] == '|' {
 				continue // Skip backslash, next iteration will handle the escaped pipe
 			}
 			current.WriteRune(r)
-		} else if r == '|' {
+		case '|':
 			values = append(values, current.String())
 			current.Reset()
-		} else {
+		default:
 			current.WriteRune(r)
 		}
 	}

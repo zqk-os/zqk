@@ -33,6 +33,11 @@ func NewObjectSpecBuilder() *ObjectSpecBuilder {
 
 // addObjectSpecFields adds the object_spec fields
 func (b *ObjectSpecBuilder) addObjectSpecFields() {
+	b.addObjectSpecFieldsPart1()
+	b.addObjectSpecFieldsPart2()
+}
+
+func (b *ObjectSpecBuilder) addObjectSpecFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("completeness_validation", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system").
@@ -89,6 +94,9 @@ func (b *ObjectSpecBuilder) addObjectSpecFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("OSPEC-001"))
+}
+
+func (b *ObjectSpecBuilder) addObjectSpecFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("ontology", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system").

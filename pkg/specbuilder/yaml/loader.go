@@ -83,30 +83,45 @@ func LoadYAMLSpec[S core.Spec](filePath string) (S, error) {
 	return loader.LoadSpec(filePath)
 }
 
-// LoadSpec loads a single spec from a YAML file with schema validation
-func (sl *YAMLSpecLoader[S]) LoadSpec(filePath string) (S, error) {
-	var spec S
-
+func (sl *YAMLSpecLoader[S]) readAndValidateFile(filePath, warnMsg, listKey string) ([]byte, error) {
 	data, err := fileutil.ReadFile(filePath)
 	if err != nil {
-		return spec, errfmt.Newf("failed to read spec file").Wrap(err)
+		return nil, errfmt.Newf("failed to read spec file").Wrap(err)
 	}
 
-	// Validate against JSON schema if enabled
 	if sl.validateSchema {
 		validator := sl.getSchemaValidator()
 		if err := validator.ValidateYAMLWithAutoSchema(filePath); err != nil {
 			// Log warning but don't fail (schema validation is optional for now)
-			// In the future, this could be made strict
-			// For now, we'll log but continue
 			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-			logging.Fluent(logger).Warn("Schema validation failed for YAML spec").
-				String("file_path", filePath).
-				WithError(err).
-				Log()
-			// Uncomment to make schema validation strict:
-			// return spec, errfmt.Newf("schema validation failed").Wrap(err)
+			entry := logging.Fluent(logger).Warn(warnMsg).
+				String("file_path", filePath)
+			if listKey != emptyValue {
+				entry = entry.String("list_key", listKey)
+			}
+			entry.WithError(err).Log()
 		}
+	}
+
+	return data, nil
+}
+
+func validateSpecSlice[S core.Spec](specs []S) error {
+	for i, spec := range specs {
+		if err := spec.Validate(); err != nil {
+			return errfmt.Errorf("spec %d validation failed: %w", i, err)
+		}
+	}
+	return nil
+}
+
+// LoadSpec loads a single spec from a YAML file with schema validation
+func (sl *YAMLSpecLoader[S]) LoadSpec(filePath string) (S, error) {
+	var spec S
+
+	data, err := sl.readAndValidateFile(filePath, "Schema validation failed for YAML spec", emptyValue)
+	if err != nil {
+		return spec, err
 	}
 
 	if err := yaml.Unmarshal(data, &spec); err != nil {
@@ -129,22 +144,9 @@ func LoadYAMLSpecs[S core.Spec](filePath string) ([]S, error) {
 
 // LoadSpecs loads multiple specs from a YAML file containing a list
 func (sl *YAMLSpecLoader[S]) LoadSpecs(filePath string) ([]S, error) {
-	data, err := fileutil.ReadFile(filePath)
+	data, err := sl.readAndValidateFile(filePath, "Schema validation failed for YAML specs", emptyValue)
 	if err != nil {
-		return nil, errfmt.Newf("failed to read spec file").Wrap(err)
-	}
-
-	// Validate against JSON schema if enabled
-	if sl.validateSchema {
-		validator := sl.getSchemaValidator()
-		if err := validator.ValidateYAMLWithAutoSchema(filePath); err != nil {
-			// Log warning but don't fail (schema validation is optional for now)
-			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-			logging.Fluent(logger).Warn("Schema validation failed for YAML specs").
-				String("file_path", filePath).
-				WithError(err).
-				Log()
-		}
+		return nil, err
 	}
 
 	var specs []S
@@ -152,11 +154,8 @@ func (sl *YAMLSpecLoader[S]) LoadSpecs(filePath string) ([]S, error) {
 		return nil, errfmt.Newf("failed to parse YAML").Wrap(err)
 	}
 
-	// Validate all specs
-	for i, spec := range specs {
-		if err := spec.Validate(); err != nil {
-			return nil, errfmt.Errorf("spec %d validation failed: %w", i, err)
-		}
+	if err := validateSpecSlice(specs); err != nil {
+		return nil, err
 	}
 
 	return specs, nil
@@ -171,23 +170,9 @@ func LoadYAMLSpecList[S core.Spec](filePath string, listKey string) ([]S, error)
 
 // LoadSpecList loads specs from a YAML file with a "specs" or "scenarios" key
 func (sl *YAMLSpecLoader[S]) LoadSpecList(filePath string, listKey string) ([]S, error) {
-	data, err := fileutil.ReadFile(filePath)
+	data, err := sl.readAndValidateFile(filePath, "Schema validation failed for YAML spec list", listKey)
 	if err != nil {
-		return nil, errfmt.Newf("failed to read spec file").Wrap(err)
-	}
-
-	// Validate against JSON schema if enabled
-	if sl.validateSchema {
-		validator := sl.getSchemaValidator()
-		if err := validator.ValidateYAMLWithAutoSchema(filePath); err != nil {
-			// Log warning but don't fail (schema validation is optional for now)
-			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-			logging.Fluent(logger).Warn("Schema validation failed for YAML spec list").
-				String("file_path", filePath).
-				String("list_key", listKey).
-				WithError(err).
-				Log()
-		}
+		return nil, err
 	}
 
 	var wrapper map[string]any
@@ -211,11 +196,8 @@ func (sl *YAMLSpecLoader[S]) LoadSpecList(filePath string, listKey string) ([]S,
 		return nil, errfmt.Newf("failed to parse spec list").Wrap(err)
 	}
 
-	// Validate all specs
-	for i, spec := range specs {
-		if err := spec.Validate(); err != nil {
-			return nil, errfmt.Errorf("spec %d validation failed: %w", i, err)
-		}
+	if err := validateSpecSlice(specs); err != nil {
+		return nil, err
 	}
 
 	return specs, nil

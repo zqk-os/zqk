@@ -34,6 +34,12 @@ func NewCertificateBuilder() *CertificateBuilder {
 
 // addCertificateFields adds the certificate fields
 func (b *CertificateBuilder) addCertificateFields() {
+	b.addCertificateFieldsPart1()
+	b.addCertificateFieldsPart2()
+	b.addCertificateFieldsPart3()
+}
+
+func (b *CertificateBuilder) addCertificateFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("credential_type", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation").
@@ -88,6 +94,9 @@ func (b *CertificateBuilder) addCertificateFields() {
 		WithPermissions("rwx").
 		WithSemanticType("timestamp").
 		WithProfileCode("CERT-005"))
+}
+
+func (b *CertificateBuilder) addCertificateFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("holder_ref", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation/certification service").
@@ -140,6 +149,9 @@ func (b *CertificateBuilder) addCertificateFields() {
 		WithPermissions("rwx").
 		WithSemanticType("timestamp").
 		WithProfileCode("CERT-004"))
+}
+
+func (b *CertificateBuilder) addCertificateFieldsPart3() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("issuer_id", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation").

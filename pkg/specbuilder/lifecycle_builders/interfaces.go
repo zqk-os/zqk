@@ -84,11 +84,7 @@ func (r *VersionedLifecycleBuilderRegistry) GetLatestVersion(objectType string) 
 		return "", errfmt.Errorf("no builders found for object type: %s", objectType)
 	}
 
-	versions := make([]string, 0, len(byVersion))
-	for version := range byVersion {
-		versions = append(versions, version)
-	}
-	slices.Sort(versions)
+	versions := sortedMapKeys(byVersion)
 
 	// Find highest semantic version
 	latestVersion := ""
@@ -118,35 +114,37 @@ func (r *VersionedLifecycleBuilderRegistry) GetLatestVersion(objectType string) 
 	return latestVersion, nil
 }
 
-// GetAllObjectTypes returns all object types with builders in deterministic sorted order
-func (r *VersionedLifecycleBuilderRegistry) GetAllObjectTypes() []string {
+func (r *VersionedLifecycleBuilderRegistry) readStrings(fn func() []string) []string {
 	if r == nil {
 		return nil
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	objectTypes := make([]string, 0, len(r.builders))
-	for objectType := range r.builders {
-		objectTypes = append(objectTypes, objectType)
-	}
-	slices.Sort(objectTypes)
-	return objectTypes
+	return fn()
+}
+
+// GetAllObjectTypes returns all object types with builders in deterministic sorted order
+func (r *VersionedLifecycleBuilderRegistry) GetAllObjectTypes() []string {
+	return r.readStrings(func() []string {
+		return sortedMapKeys(r.builders)
+	})
 }
 
 // GetVersions returns all versions for an object type in deterministic sorted order
 func (r *VersionedLifecycleBuilderRegistry) GetVersions(objectType string) []string {
-	if r == nil {
-		return nil
+	return r.readStrings(func() []string {
+		if r.builders[objectType] == nil {
+			return nil
+		}
+		return sortedMapKeys(r.builders[objectType])
+	})
+}
+
+func sortedMapKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if r.builders[objectType] == nil {
-		return nil
-	}
-	versions := make([]string, 0, len(r.builders[objectType]))
-	for version := range r.builders[objectType] {
-		versions = append(versions, version)
-	}
-	slices.Sort(versions)
-	return versions
+	slices.Sort(keys)
+	return keys
 }

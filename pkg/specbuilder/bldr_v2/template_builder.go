@@ -33,6 +33,11 @@ func NewTemplateBuilder() *TemplateBuilder {
 
 // addTemplateFields adds the template fields
 func (b *TemplateBuilder) addTemplateFields() {
+	b.addTemplateFieldsPart1()
+	b.addTemplateFieldsPart2()
+}
+
+func (b *TemplateBuilder) addTemplateFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("category", "enum").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner.").
@@ -94,6 +99,9 @@ func (b *TemplateBuilder) addTemplateFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("TPL-002"))
+}
+
+func (b *TemplateBuilder) addTemplateFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("outputs", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner.").

@@ -45,7 +45,12 @@ func NewConvergenceSessionLifecycleBuilder() *ConvergenceSessionLifecycleBuilder
 
 // addConvergenceSessionLifecycleData adds the convergence_session lifecycle statuses and transitions
 func (b *ConvergenceSessionLifecycleBuilder) addConvergenceSessionLifecycleData() {
+	b.addConvergenceSessionLifecycleDataPart1()
+	b.addConvergenceSessionLifecycleDataPart2()
+	b.addConvergenceSessionLifecycleDataPart3()
+}
 
+func (b *ConvergenceSessionLifecycleBuilder) addConvergenceSessionLifecycleDataPart1() {
 	b.AddStatus(objects.Status{
 		Value:       "conceptual",
 		Display:     "Conceptual",
@@ -104,7 +109,6 @@ func (b *ConvergenceSessionLifecycleBuilder) addConvergenceSessionLifecycleData(
 		System:      true,
 		Description: "Session object incoherent or validation-failed; halt ticks until the contract/evidence is repaired.",
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "conceptual",
 		To:          "originated",
@@ -112,7 +116,6 @@ func (b *ConvergenceSessionLifecycleBuilder) addConvergenceSessionLifecycleData(
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "originated",
 		To:          "draft",
@@ -120,7 +123,9 @@ func (b *ConvergenceSessionLifecycleBuilder) addConvergenceSessionLifecycleData(
 		Manual:      true,
 		Auto:        true,
 	})
+}
 
+func (b *ConvergenceSessionLifecycleBuilder) addConvergenceSessionLifecycleDataPart2() {
 	b.AddTransition(objects.Transition{
 		From:        "draft",
 		To:          "active",
@@ -133,7 +138,6 @@ func (b *ConvergenceSessionLifecycleBuilder) addConvergenceSessionLifecycleData(
 			"current_phase is set",
 		},
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "draft",
 		To:          "abandoned",
@@ -141,7 +145,6 @@ func (b *ConvergenceSessionLifecycleBuilder) addConvergenceSessionLifecycleData(
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "active",
 		To:          "paused",
@@ -149,7 +152,6 @@ func (b *ConvergenceSessionLifecycleBuilder) addConvergenceSessionLifecycleData(
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "active",
 		To:          "completed",
@@ -157,7 +159,6 @@ func (b *ConvergenceSessionLifecycleBuilder) addConvergenceSessionLifecycleData(
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "active",
 		To:          "abandoned",
@@ -165,7 +166,6 @@ func (b *ConvergenceSessionLifecycleBuilder) addConvergenceSessionLifecycleData(
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "active",
 		To:          "escalated",
@@ -173,7 +173,6 @@ func (b *ConvergenceSessionLifecycleBuilder) addConvergenceSessionLifecycleData(
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "escalated",
 		To:          "active",
@@ -181,7 +180,6 @@ func (b *ConvergenceSessionLifecycleBuilder) addConvergenceSessionLifecycleData(
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "escalated",
 		To:          "completed",
@@ -189,7 +187,6 @@ func (b *ConvergenceSessionLifecycleBuilder) addConvergenceSessionLifecycleData(
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "escalated",
 		To:          "abandoned",
@@ -197,7 +194,6 @@ func (b *ConvergenceSessionLifecycleBuilder) addConvergenceSessionLifecycleData(
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "paused",
 		To:          "active",
@@ -205,7 +201,9 @@ func (b *ConvergenceSessionLifecycleBuilder) addConvergenceSessionLifecycleData(
 		Manual:      true,
 		Auto:        false,
 	})
+}
 
+func (b *ConvergenceSessionLifecycleBuilder) addConvergenceSessionLifecycleDataPart3() {
 	b.AddTransition(objects.Transition{
 		From:        "paused",
 		To:          "abandoned",
@@ -213,7 +211,6 @@ func (b *ConvergenceSessionLifecycleBuilder) addConvergenceSessionLifecycleData(
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "*",
 		To:          "error",
@@ -221,7 +218,6 @@ func (b *ConvergenceSessionLifecycleBuilder) addConvergenceSessionLifecycleData(
 		Manual:      false,
 		Auto:        true,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "*",
 		To:          "archived",

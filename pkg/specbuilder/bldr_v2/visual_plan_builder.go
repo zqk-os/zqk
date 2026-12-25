@@ -34,6 +34,11 @@ func NewVisualPlanBuilder() *VisualPlanBuilder {
 
 // addVisualPlanFields adds the visual_plan fields
 func (b *VisualPlanBuilder) addVisualPlanFields() {
+	b.addVisualPlanFieldsPart1()
+	b.addVisualPlanFieldsPart2()
+}
+
+func (b *VisualPlanBuilder) addVisualPlanFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("marketing_vision", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("creative director.").
@@ -88,6 +93,9 @@ func (b *VisualPlanBuilder) addVisualPlanFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("VPL-002"))
+}
+
+func (b *VisualPlanBuilder) addVisualPlanFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("scenes", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("creative director.").

@@ -1,8 +1,6 @@
 package config_builders
 
 import (
-	"context"
-
 	"golang.org/x/sync/errgroup"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -76,7 +74,7 @@ func (cg *ConfigGenerator) GenerateAllConfigs() error {
 
 	fileNames := cg.registry.GetAllFileNames()
 
-	g, _ := errgroup.WithContext(context.Background())
+	var g errgroup.Group
 	g.SetLimit(8)
 
 	for _, fileName := range fileNames {

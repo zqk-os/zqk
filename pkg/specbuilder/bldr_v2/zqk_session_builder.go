@@ -32,6 +32,14 @@ func NewZqkSessionBuilder() *ZqkSessionBuilder {
 
 // addZqkSessionFields adds the zqk_session fields
 func (b *ZqkSessionBuilder) addZqkSessionFields() {
+	b.addZqkSessionFieldsPart1()
+	b.addZqkSessionFieldsPart2()
+	b.addZqkSessionFieldsPart3()
+	b.addZqkSessionFieldsPart4()
+	b.addZqkSessionFieldsPart5()
+}
+
+func (b *ZqkSessionBuilder) addZqkSessionFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("account_id", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system").
@@ -100,6 +108,9 @@ func (b *ZqkSessionBuilder) addZqkSessionFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("ZQK-002"))
+}
+
+func (b *ZqkSessionBuilder) addZqkSessionFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("session_type", "enum").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system").
@@ -152,6 +163,9 @@ func (b *ZqkSessionBuilder) addZqkSessionFields() {
 		WithPermissions("r-x").
 		WithSemanticType("reference").
 		WithProfileCode("ZQK-005"))
+}
+
+func (b *ZqkSessionBuilder) addZqkSessionFieldsPart3() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("agent_id", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system").
@@ -226,6 +240,9 @@ func (b *ZqkSessionBuilder) addZqkSessionFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("ZQK-008"))
+}
+
+func (b *ZqkSessionBuilder) addZqkSessionFieldsPart4() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("provider", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system").
@@ -299,6 +316,9 @@ func (b *ZqkSessionBuilder) addZqkSessionFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("ZQK-011"))
+}
+
+func (b *ZqkSessionBuilder) addZqkSessionFieldsPart5() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("host_session_id", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system").

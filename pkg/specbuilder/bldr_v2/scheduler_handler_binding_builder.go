@@ -33,6 +33,13 @@ func NewSchedulerHandlerBindingBuilder() *SchedulerHandlerBindingBuilder {
 
 // addSchedulerHandlerBindingFields adds the scheduler_handler_binding fields
 func (b *SchedulerHandlerBindingBuilder) addSchedulerHandlerBindingFields() {
+	b.addSchedulerHandlerBindingFieldsPart1()
+	b.addSchedulerHandlerBindingFieldsPart2()
+	b.addSchedulerHandlerBindingFieldsPart3()
+	b.addSchedulerHandlerBindingFieldsPart4()
+}
+
+func (b *SchedulerHandlerBindingBuilder) addSchedulerHandlerBindingFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("enabled", "boolean").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").
@@ -60,6 +67,9 @@ func (b *SchedulerHandlerBindingBuilder) addSchedulerHandlerBindingFields() {
 		WithPermissions("rwx").
 		WithSemanticType("state").
 		WithProfileCode("SHB-003"))
+}
+
+func (b *SchedulerHandlerBindingBuilder) addSchedulerHandlerBindingFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("handler_key", "enum").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").
@@ -113,6 +123,9 @@ func (b *SchedulerHandlerBindingBuilder) addSchedulerHandlerBindingFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("SHB-002"))
+}
+
+func (b *SchedulerHandlerBindingBuilder) addSchedulerHandlerBindingFieldsPart3() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("job_type", "enum").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").
@@ -168,6 +181,9 @@ func (b *SchedulerHandlerBindingBuilder) addSchedulerHandlerBindingFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("SHB-001"))
+}
+
+func (b *SchedulerHandlerBindingBuilder) addSchedulerHandlerBindingFieldsPart4() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("notes", "text").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").

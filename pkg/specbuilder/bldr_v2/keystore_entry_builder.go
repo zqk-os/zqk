@@ -32,6 +32,14 @@ func NewKeystoreEntryBuilder() *KeystoreEntryBuilder {
 
 // addKeystoreEntryFields adds the keystore_entry fields
 func (b *KeystoreEntryBuilder) addKeystoreEntryFields() {
+	b.addKeystoreEntryFieldsPart1()
+	b.addKeystoreEntryFieldsPart2()
+	b.addKeystoreEntryFieldsPart3()
+	b.addKeystoreEntryFieldsPart4()
+	b.addKeystoreEntryFieldsPart5()
+}
+
+func (b *KeystoreEntryBuilder) addKeystoreEntryFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("account_id", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin or account owner").
@@ -85,6 +93,9 @@ func (b *KeystoreEntryBuilder) addKeystoreEntryFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("KEY-003"))
+}
+
+func (b *KeystoreEntryBuilder) addKeystoreEntryFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("description", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin or account owner").
@@ -136,6 +147,9 @@ func (b *KeystoreEntryBuilder) addKeystoreEntryFields() {
 		WithPermissions("rwx").
 		WithSemanticType("timestamp").
 		WithProfileCode("KEY-005"))
+}
+
+func (b *KeystoreEntryBuilder) addKeystoreEntryFieldsPart3() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("key_type", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin or account owner").
@@ -192,6 +206,9 @@ func (b *KeystoreEntryBuilder) addKeystoreEntryFields() {
 		WithPermissions("r-x").
 		WithSemanticType("timestamp").
 		WithProfileCode("KEY-006"))
+}
+
+func (b *KeystoreEntryBuilder) addKeystoreEntryFieldsPart4() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("revoked", "boolean").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin or account owner").
@@ -243,6 +260,9 @@ func (b *KeystoreEntryBuilder) addKeystoreEntryFields() {
 		WithPermissions("rwx").
 		WithSemanticType("timestamp").
 		WithProfileCode("KEY-008"))
+}
+
+func (b *KeystoreEntryBuilder) addKeystoreEntryFieldsPart5() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("salt", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation/auth service only").

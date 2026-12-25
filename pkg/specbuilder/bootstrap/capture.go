@@ -298,6 +298,17 @@ func LoadFromFile(filePath string) (*BootstrapCapture, error) {
 		Traits:      make(map[string][]byte),
 	}
 
+	prefixTargets := []struct {
+		prefix string
+		dest   map[string][]byte
+	}{
+		{prefix: "object_specs/", dest: capture.ObjectSpecs},
+		{prefix: "lifecycles/", dest: capture.Lifecycles},
+		{prefix: "profile_specs/", dest: capture.Profiles},
+		{prefix: "configs/", dest: capture.Configs},
+		{prefix: "traits/", dest: capture.Traits},
+	}
+
 	// Decode files and categorize them
 	for path, encoded := range serializable.Files {
 		content, err := decodeBase64(encoded)
@@ -306,21 +317,11 @@ func LoadFromFile(filePath string) (*BootstrapCapture, error) {
 		}
 
 		// Categorize based on prefix
-		if strings.HasPrefix(path, "object_specs/") {
-			filename := strings.TrimPrefix(path, "object_specs/")
-			capture.ObjectSpecs[filename] = content
-		} else if strings.HasPrefix(path, "lifecycles/") {
-			filename := strings.TrimPrefix(path, "lifecycles/")
-			capture.Lifecycles[filename] = content
-		} else if strings.HasPrefix(path, "profile_specs/") {
-			filename := strings.TrimPrefix(path, "profile_specs/")
-			capture.Profiles[filename] = content
-		} else if strings.HasPrefix(path, "configs/") {
-			filename := strings.TrimPrefix(path, "configs/")
-			capture.Configs[filename] = content
-		} else if strings.HasPrefix(path, "traits/") {
-			filename := strings.TrimPrefix(path, "traits/")
-			capture.Traits[filename] = content
+		for _, target := range prefixTargets {
+			if filename, ok := strings.CutPrefix(path, target.prefix); ok {
+				target.dest[filename] = content
+				break
+			}
 		}
 	}
 

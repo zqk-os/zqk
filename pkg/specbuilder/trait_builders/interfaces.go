@@ -83,11 +83,7 @@ func (r *VersionedTraitBuilderRegistry) GetLatestVersion(name string) (string, e
 	latestVersion := ""
 	var maxMajor, maxMinor, maxPatch = -1, -1, -1
 
-	versions := make([]string, 0, len(r.builders[name]))
-	for version := range r.builders[name] {
-		versions = append(versions, version)
-	}
-	slices.Sort(versions)
+	versions := sortedMapKeys(r.builders[name])
 
 	for _, version := range versions {
 		// Parse semantic version (format "v1_0_0" -> major=1, minor=0, patch=0)
@@ -113,35 +109,37 @@ func (r *VersionedTraitBuilderRegistry) GetLatestVersion(name string) (string, e
 	return latestVersion, nil
 }
 
-// GetAllNames returns all trait names with builders
-func (r *VersionedTraitBuilderRegistry) GetAllNames() []string {
+func (r *VersionedTraitBuilderRegistry) readStrings(fn func() []string) []string {
 	if r == nil {
 		return nil
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	names := make([]string, 0, len(r.builders))
-	for name := range r.builders {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
+	return fn()
+}
+
+// GetAllNames returns all trait names with builders
+func (r *VersionedTraitBuilderRegistry) GetAllNames() []string {
+	return r.readStrings(func() []string {
+		return sortedMapKeys(r.builders)
+	})
 }
 
 // GetVersions returns all versions for a trait name
 func (r *VersionedTraitBuilderRegistry) GetVersions(name string) []string {
-	if r == nil {
-		return nil
+	return r.readStrings(func() []string {
+		if r.builders[name] == nil {
+			return nil
+		}
+		return sortedMapKeys(r.builders[name])
+	})
+}
+
+func sortedMapKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if r.builders[name] == nil {
-		return nil
-	}
-	versions := make([]string, 0, len(r.builders[name]))
-	for version := range r.builders[name] {
-		versions = append(versions, version)
-	}
-	slices.Sort(versions)
-	return versions
+	slices.Sort(keys)
+	return keys
 }

@@ -33,6 +33,12 @@ func NewChangeJournalEntryBuilder() *ChangeJournalEntryBuilder {
 
 // addChangeJournalEntryFields adds the change_journal_entry fields
 func (b *ChangeJournalEntryBuilder) addChangeJournalEntryFields() {
+	b.addChangeJournalEntryFieldsPart1()
+	b.addChangeJournalEntryFieldsPart2()
+	b.addChangeJournalEntryFieldsPart3()
+}
+
+func (b *ChangeJournalEntryBuilder) addChangeJournalEntryFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("change_type", "enum").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation.").
@@ -95,6 +101,9 @@ func (b *ChangeJournalEntryBuilder) addChangeJournalEntryFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("CJE-005"))
+}
+
+func (b *ChangeJournalEntryBuilder) addChangeJournalEntryFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("diff_summary", "text").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation.").
@@ -150,6 +159,9 @@ func (b *ChangeJournalEntryBuilder) addChangeJournalEntryFields() {
 		WithPermissions("r-x").
 		WithSemanticType("reference").
 		WithProfileCode("CJE-001"))
+}
+
+func (b *ChangeJournalEntryBuilder) addChangeJournalEntryFieldsPart3() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("previous_state", "object").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation.").

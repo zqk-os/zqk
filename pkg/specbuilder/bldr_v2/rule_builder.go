@@ -33,6 +33,12 @@ func NewRuleBuilder() *RuleBuilder {
 
 // addRuleFields adds the rule fields
 func (b *RuleBuilder) addRuleFields() {
+	b.addRuleFieldsPart1()
+	b.addRuleFieldsPart2()
+	b.addRuleFieldsPart3()
+}
+
+func (b *RuleBuilder) addRuleFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("body", "text").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner/executive.").
@@ -88,6 +94,9 @@ func (b *RuleBuilder) addRuleFields() {
 		WithPermissions("r-x").
 		WithSemanticType("reference").
 		WithProfileCode("RUL-004"))
+}
+
+func (b *RuleBuilder) addRuleFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("scope", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner/executive.").
@@ -148,6 +157,9 @@ func (b *RuleBuilder) addRuleFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("RUL-003"))
+}
+
+func (b *RuleBuilder) addRuleFieldsPart3() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("workstream_refs", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner.").

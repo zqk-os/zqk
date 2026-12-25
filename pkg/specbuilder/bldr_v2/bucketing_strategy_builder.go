@@ -32,6 +32,12 @@ func NewBucketingStrategyBuilder() *BucketingStrategyBuilder {
 
 // addBucketingStrategyFields adds the bucketing_strategy fields
 func (b *BucketingStrategyBuilder) addBucketingStrategyFields() {
+	b.addBucketingStrategyFieldsPart1()
+	b.addBucketingStrategyFieldsPart2()
+	b.addBucketingStrategyFieldsPart3()
+}
+
+func (b *BucketingStrategyBuilder) addBucketingStrategyFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("applies_to", "array").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system architect").
@@ -84,6 +90,9 @@ func (b *BucketingStrategyBuilder) addBucketingStrategyFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("BST-007"))
+}
+
+func (b *BucketingStrategyBuilder) addBucketingStrategyFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("enabled", "boolean").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system architect").
@@ -156,6 +165,9 @@ func (b *BucketingStrategyBuilder) addBucketingStrategyFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("BST-004"))
+}
+
+func (b *BucketingStrategyBuilder) addBucketingStrategyFieldsPart3() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("retention_tolerance", "object").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system architect").

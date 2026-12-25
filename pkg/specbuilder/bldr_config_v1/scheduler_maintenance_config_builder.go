@@ -23,118 +23,119 @@ func NewSchedulerMaintenanceConfigBuilder() *SchedulerMaintenanceConfigBuilder {
 	}
 
 	// Configure the config
-	builder.
-		SetConfig(map[string]any{
-			"created_at": "2026-07-01 18:00:00 +0000 UTC",
-			"created_by": objects.DefaultSystemAccountID,
-			"jobs_paused_schedule_exempt_job_ids": []any{
-				"SCH-evag",
-				"SCH-cache-prewarm",
-				"SCH-retention-tolerance",
-				"SCH-audit-event-aggregation",
-				"SCH-cap-orchestrator",
-				"SCH-autofix-process-pending",
-				"SCH-scheduler-job-retention",
-				"SCH-passive-test-sweeper",
-				"SCH-resource-hygiene",
-			},
-			"required_jobs": []any{
-				map[string]any{
-					objects.FieldKeyID:      "SCH-val",
-					objects.FieldKeyJobType: "object_validation",
-					"template_file":         "scripts/scheduler_jobs/object_validation_sch_val.yaml",
-				},
-				map[string]any{
-					objects.FieldKeyID:      "SCH-evag",
-					objects.FieldKeyJobType: "scheduler_events_aggregation",
-					"template_file":         "scripts/scheduler_jobs/scheduler_events_aggregation_schevag.yaml",
-				},
-				map[string]any{
-					objects.FieldKeyID:      "SCH-cache-prewarm",
-					objects.FieldKeyJobType: "cache_prewarm",
-					"template_file":         "scripts/scheduler_jobs/cache_prewarm.yaml",
-				},
-				map[string]any{
-					objects.FieldKeyID:      "SCH-retention-tolerance",
-					objects.FieldKeyJobType: "retention_tolerance",
-					"template_file":         "scripts/scheduler_jobs/retention_tolerance_catchall.yaml",
-				},
-				map[string]any{
-					objects.FieldKeyID:      "SCH-audit-event-aggregation",
-					objects.FieldKeyJobType: "audit_event_aggregation",
-					"template_file":         "scripts/scheduler_jobs/audit_event_aggregation_default.yaml",
-				},
-				map[string]any{
-					objects.FieldKeyID:      "SCH-passive-test-sweeper",
-					objects.FieldKeyJobType: "passive_test_sweeper",
-					"template_file":         "scripts/scheduler_jobs/passive_test_sweeper.yaml",
-				},
-				map[string]any{
-					objects.FieldKeyID:      "SCH-maintenance-wal",
-					objects.FieldKeyJobType: "maintenance",
-					"template_file":         "scripts/scheduler_jobs/maintenance_wal_trigger.yaml",
-				},
-				map[string]any{
-					objects.FieldKeyID:      "SCH-objcount-report",
-					objects.FieldKeyJobType: "run_wrapper",
-					"template_file":         "scripts/scheduler_jobs/object_count_report_hourly.yaml",
-				},
-				map[string]any{
-					objects.FieldKeyID:      "SCH-improvement-report",
-					objects.FieldKeyJobType: "run_wrapper",
-					"template_file":         "scripts/scheduler_jobs/improvement_report_hourly.yaml",
-				},
-				map[string]any{
-					objects.FieldKeyID:      "SCH-autofix-batch-cleanup",
-					objects.FieldKeyJobType: "autofix_batch_cleanup",
-					"template_file":         "scripts/scheduler_jobs/autofix_batch_cleanup_hourly.yaml",
-				},
-				map[string]any{
-					objects.FieldKeyID:      "SCH-autofix-run",
-					objects.FieldKeyJobType: "run_wrapper",
-					"template_file":         "scripts/scheduler_jobs/autofix_run_periodic.yaml",
-				},
-				map[string]any{
-					objects.FieldKeyID:      "SCH-autofix-process-pending",
-					objects.FieldKeyJobType: "run_wrapper",
-					"template_file":         "scripts/scheduler_jobs/autofix_process_pending.yaml",
-				},
-				map[string]any{
-					objects.FieldKeyID:      "SCH-cleanup",
-					objects.FieldKeyJobType: "cleanup",
-					"template_file":         "scripts/scheduler_jobs/cleanup_on_demand.yaml",
-				},
-				map[string]any{
-					objects.FieldKeyID:      "SCH-convergence-overseer-record",
-					objects.FieldKeyJobType: "run_wrapper",
-					"template_file":         "scripts/scheduler_jobs/convergence_overseer_record_daily.yaml",
-				},
-				map[string]any{
-					objects.FieldKeyID:      "SCH-dce-tick",
-					objects.FieldKeyJobType: "data_cell_envelope_tick",
-					"template_file":         "scripts/scheduler_jobs/data_cell_envelope_tick_six_hourly.yaml",
-				},
-				map[string]any{
-					objects.FieldKeyID:      "SCH-cap-orchestrator",
-					objects.FieldKeyJobType: "cap_orchestrator",
-					"template_file":         "scripts/scheduler_jobs/cap_orchestrator.yaml",
-				},
-				map[string]any{
-					objects.FieldKeyID:      "SCH-scheduler-job-retention",
-					objects.FieldKeyJobType: "scheduler_job_retention",
-					"template_file":         "scripts/scheduler_jobs/retention_scheduler_job_daily.yaml",
-				},
-				map[string]any{
-					objects.FieldKeyID:      "SCH-resource-hygiene",
-					objects.FieldKeyJobType: "run_wrapper",
-					"template_file":         "scripts/scheduler_jobs/resource_hygiene_periodic.yaml",
-				},
-			},
-			"updated_at": "2026-07-03 18:00:00 +0000 UTC",
-			"updated_by": objects.DefaultSystemAccountID,
-		})
+	builder.SetConfig(schedulerMaintenanceConfigData)
 
 	return builder
+}
+
+var schedulerMaintenanceConfigData = map[string]any{
+	"created_at": "2026-07-01 18:00:00 +0000 UTC",
+	"created_by": objects.DefaultSystemAccountID,
+	"jobs_paused_schedule_exempt_job_ids": []any{
+		"SCH-evag",
+		"SCH-cache-prewarm",
+		"SCH-retention-tolerance",
+		"SCH-audit-event-aggregation",
+		"SCH-cap-orchestrator",
+		"SCH-autofix-process-pending",
+		"SCH-scheduler-job-retention",
+		"SCH-passive-test-sweeper",
+		"SCH-resource-hygiene",
+	},
+	"required_jobs": []any{
+		map[string]any{
+			objects.FieldKeyID:      "SCH-val",
+			objects.FieldKeyJobType: "object_validation",
+			"template_file":         "scripts/scheduler_jobs/object_validation_sch_val.yaml",
+		},
+		map[string]any{
+			objects.FieldKeyID:      "SCH-evag",
+			objects.FieldKeyJobType: "scheduler_events_aggregation",
+			"template_file":         "scripts/scheduler_jobs/scheduler_events_aggregation_schevag.yaml",
+		},
+		map[string]any{
+			objects.FieldKeyID:      "SCH-cache-prewarm",
+			objects.FieldKeyJobType: "cache_prewarm",
+			"template_file":         "scripts/scheduler_jobs/cache_prewarm.yaml",
+		},
+		map[string]any{
+			objects.FieldKeyID:      "SCH-retention-tolerance",
+			objects.FieldKeyJobType: "retention_tolerance",
+			"template_file":         "scripts/scheduler_jobs/retention_tolerance_catchall.yaml",
+		},
+		map[string]any{
+			objects.FieldKeyID:      "SCH-audit-event-aggregation",
+			objects.FieldKeyJobType: "audit_event_aggregation",
+			"template_file":         "scripts/scheduler_jobs/audit_event_aggregation_default.yaml",
+		},
+		map[string]any{
+			objects.FieldKeyID:      "SCH-passive-test-sweeper",
+			objects.FieldKeyJobType: "passive_test_sweeper",
+			"template_file":         "scripts/scheduler_jobs/passive_test_sweeper.yaml",
+		},
+		map[string]any{
+			objects.FieldKeyID:      "SCH-maintenance-wal",
+			objects.FieldKeyJobType: "maintenance",
+			"template_file":         "scripts/scheduler_jobs/maintenance_wal_trigger.yaml",
+		},
+		map[string]any{
+			objects.FieldKeyID:      "SCH-objcount-report",
+			objects.FieldKeyJobType: "run_wrapper",
+			"template_file":         "scripts/scheduler_jobs/object_count_report_hourly.yaml",
+		},
+		map[string]any{
+			objects.FieldKeyID:      "SCH-improvement-report",
+			objects.FieldKeyJobType: "run_wrapper",
+			"template_file":         "scripts/scheduler_jobs/improvement_report_hourly.yaml",
+		},
+		map[string]any{
+			objects.FieldKeyID:      "SCH-autofix-batch-cleanup",
+			objects.FieldKeyJobType: "autofix_batch_cleanup",
+			"template_file":         "scripts/scheduler_jobs/autofix_batch_cleanup_hourly.yaml",
+		},
+		map[string]any{
+			objects.FieldKeyID:      "SCH-autofix-run",
+			objects.FieldKeyJobType: "run_wrapper",
+			"template_file":         "scripts/scheduler_jobs/autofix_run_periodic.yaml",
+		},
+		map[string]any{
+			objects.FieldKeyID:      "SCH-autofix-process-pending",
+			objects.FieldKeyJobType: "run_wrapper",
+			"template_file":         "scripts/scheduler_jobs/autofix_process_pending.yaml",
+		},
+		map[string]any{
+			objects.FieldKeyID:      "SCH-cleanup",
+			objects.FieldKeyJobType: "cleanup",
+			"template_file":         "scripts/scheduler_jobs/cleanup_on_demand.yaml",
+		},
+		map[string]any{
+			objects.FieldKeyID:      "SCH-convergence-overseer-record",
+			objects.FieldKeyJobType: "run_wrapper",
+			"template_file":         "scripts/scheduler_jobs/convergence_overseer_record_daily.yaml",
+		},
+		map[string]any{
+			objects.FieldKeyID:      "SCH-dce-tick",
+			objects.FieldKeyJobType: "data_cell_envelope_tick",
+			"template_file":         "scripts/scheduler_jobs/data_cell_envelope_tick_six_hourly.yaml",
+		},
+		map[string]any{
+			objects.FieldKeyID:      "SCH-cap-orchestrator",
+			objects.FieldKeyJobType: "cap_orchestrator",
+			"template_file":         "scripts/scheduler_jobs/cap_orchestrator.yaml",
+		},
+		map[string]any{
+			objects.FieldKeyID:      "SCH-scheduler-job-retention",
+			objects.FieldKeyJobType: "scheduler_job_retention",
+			"template_file":         "scripts/scheduler_jobs/retention_scheduler_job_daily.yaml",
+		},
+		map[string]any{
+			objects.FieldKeyID:      "SCH-resource-hygiene",
+			objects.FieldKeyJobType: "run_wrapper",
+			"template_file":         "scripts/scheduler_jobs/resource_hygiene_periodic.yaml",
+		},
+	},
+	"updated_at": "2026-07-03 18:00:00 +0000 UTC",
+	"updated_by": objects.DefaultSystemAccountID,
 }
 
 func init() {

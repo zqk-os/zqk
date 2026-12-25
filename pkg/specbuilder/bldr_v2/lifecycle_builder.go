@@ -33,6 +33,13 @@ func NewLifecycleBuilder() *LifecycleBuilder {
 
 // addLifecycleFields adds the lifecycle fields
 func (b *LifecycleBuilder) addLifecycleFields() {
+	b.addLifecycleFieldsPart1()
+	b.addLifecycleFieldsPart2()
+	b.addLifecycleFieldsPart3()
+	b.addLifecycleFieldsPart4()
+}
+
+func (b *LifecycleBuilder) addLifecycleFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("extends", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system architect").
@@ -91,6 +98,9 @@ func (b *LifecycleBuilder) addLifecycleFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("LIFECYCLE-000"))
+}
+
+func (b *LifecycleBuilder) addLifecycleFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("object_type", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system").
@@ -149,6 +159,9 @@ func (b *LifecycleBuilder) addLifecycleFields() {
 		WithPermissions("r-x").
 		WithSemanticType("expression").
 		WithProfileCode("LIFECYCLE-007"))
+}
+
+func (b *LifecycleBuilder) addLifecycleFieldsPart3() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("source_type", "enum").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system").
@@ -210,6 +223,9 @@ func (b *LifecycleBuilder) addLifecycleFields() {
 		WithPermissions("r-x").
 		WithSemanticType("expression").
 		WithProfileCode("LIFECYCLE-004"))
+}
+
+func (b *LifecycleBuilder) addLifecycleFieldsPart4() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("statuses", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system architect").

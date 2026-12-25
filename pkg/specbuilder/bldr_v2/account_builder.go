@@ -33,6 +33,14 @@ func NewAccountBuilder() *AccountBuilder {
 
 // addAccountFields adds the account fields
 func (b *AccountBuilder) addAccountFields() {
+	b.addAccountFieldsPart1()
+	b.addAccountFieldsPart2()
+	b.addAccountFieldsPart3()
+	b.addAccountFieldsPart4()
+	b.addAccountFieldsPart5()
+}
+
+func (b *AccountBuilder) addAccountFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("display_name", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("account owner.").
@@ -91,6 +99,9 @@ func (b *AccountBuilder) addAccountFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("ACC-004"))
+}
+
+func (b *AccountBuilder) addAccountFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("id", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation/admin").
@@ -149,6 +160,9 @@ func (b *AccountBuilder) addAccountFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("ACC-006"))
+}
+
+func (b *AccountBuilder) addAccountFieldsPart3() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("persona_refs", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").
@@ -204,6 +218,9 @@ func (b *AccountBuilder) addAccountFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("ACC-007"))
+}
+
+func (b *AccountBuilder) addAccountFieldsPart4() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("roles", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").
@@ -260,6 +277,9 @@ func (b *AccountBuilder) addAccountFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("ACC-005"))
+}
+
+func (b *AccountBuilder) addAccountFieldsPart5() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("username", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").
