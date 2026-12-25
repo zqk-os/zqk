@@ -189,7 +189,10 @@ func TestInitPerformanceContract_NegativeBoundary_UnwritableCASAndCancelledFlush
 	})
 
 	t.Run("cancelled_context_in_bundled_spec_migration_fails_closed", func(t *testing.T) {
-		root := filepath.Join(t.TempDir(), "cancelled-spec-mig")
+		proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+			Kind: "cancelled_spec_mig",
+		})
+		root := proj.Root
 		specsDir := filepath.Join(root, paths.ProcessInternalObjectSpecsDir)
 		if err := fileutil.MkdirAll(specsDir, paths.DirPerm755); err != nil {
 			t.Fatalf("mkdir specs: %v", err)
@@ -199,16 +202,6 @@ func TestInitPerformanceContract_NegativeBoundary_UnwritableCASAndCancelledFlush
 		if err := fileutil.WriteFile(specPath, []byte(content), paths.FilePerm644); err != nil {
 			t.Fatalf("write spec fixture: %v", err)
 		}
-
-		store, err := storage.NewFileObjectStorageForTest(root)
-		if err != nil {
-			t.Fatalf("NewFileObjectStorageForTest: %v", err)
-		}
-		t.Cleanup(func() {
-			if teardownErr := storage.RunProjectTestTeardown(storage.TempProjectTeardown(root, store)); teardownErr != nil {
-				t.Logf("teardown: %v", teardownErr)
-			}
-		})
 
 		cancelledCtx, cancel := context.WithCancel(pkgctx.NewSystemContext())
 		cancel()
