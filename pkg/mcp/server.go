@@ -13,9 +13,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -473,13 +471,9 @@ func (s *Server) SetStorageProvider(provider StorageProvider) {
 // Note: If the clientID already has a role prefix (from generation), it returns it as-is
 func (s *Server) getClientIDWithRole() string {
 	var clientID string
-	_ = concurrency.RunInRLockWithLogger(
-		&s.clientIDMu, LockNameMcpServerGetClientId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			clientID = s.clientID
-			return nil
-		},
-	)
+	runInSystemRLock(&s.clientIDMu, LockNameMcpServerGetClientId, func() {
+		clientID = s.clientID
+	})
 
 	if clientID == emptyValue {
 		return ""
@@ -531,10 +525,9 @@ func (s *Server) GetCallerAccountID() string {
 
 // SetTraceWriter sets the trace writer for the server
 func (s *Server) SetTraceWriter(w io.Writer) {
-	_ = concurrency.RunInLock(&s.traceWriterMu, func() error {
-		s.traceWriter = w
-		return nil
-	})
+	s.traceWriterMu.Lock()
+	defer s.traceWriterMu.Unlock()
+	s.traceWriter = w
 }
 
 // SetConfig sets the MCP server configuration and applies resource URI scheme rules
@@ -796,13 +789,9 @@ func (s *Server) getClientEventContext() *ClientEventContext {
 // GetCurrentSessionID returns the current MCP session object ID (e.g. MCP-001), or empty if none.
 func (s *Server) GetCurrentSessionID() string {
 	var id string
-	_ = concurrency.RunInRLockWithLogger(
-		&s.currentSessionIDMu, LockNameMcpServerGetCurrentSessionId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			id = s.currentSessionID
-			return nil
-		},
-	)
+	runInSystemRLock(&s.currentSessionIDMu, LockNameMcpServerGetCurrentSessionId, func() {
+		id = s.currentSessionID
+	})
 	return id
 }
 
@@ -811,32 +800,20 @@ func (s *Server) SetCurrentSessionID(sessionID string) {
 	if sessionID == emptyValue {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&s.currentSessionIDMu, LockNameMcpServerSetCurrentSessionId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			s.currentSessionID = sessionID
-			return nil
-		},
-	)
+	runInSystemLock(&s.currentSessionIDMu, LockNameMcpServerSetCurrentSessionId, func() {
+		s.currentSessionID = sessionID
+	})
 }
 
 // ClearCurrentSessionID clears the current MCP session object ID. Call on disconnect so retention can archive/delete the session.
 func (s *Server) ClearCurrentSessionID() {
-	_ = concurrency.RunInLockWithLogger(
-		&s.currentSessionIDMu, LockNameMcpServerClearCurrentSessionId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			s.currentSessionID = emptyValue
-			return nil
-		},
-	)
-	_ = concurrency.RunInLockWithLogger(
-		&s.sessionActivityMu, LockNameMcpServerSessionActivity, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			s.sessionLastActivityAt = time.Time{}
-			s.sessionLastPersistAt = time.Time{}
-			return nil
-		},
-	)
+	runInSystemLock(&s.currentSessionIDMu, LockNameMcpServerClearCurrentSessionId, func() {
+		s.currentSessionID = emptyValue
+	})
+	runInSystemLock(&s.sessionActivityMu, LockNameMcpServerSessionActivity, func() {
+		s.sessionLastActivityAt = time.Time{}
+		s.sessionLastPersistAt = time.Time{}
+	})
 }
 
 // recordClientEvent records a client sequence event for metrics
@@ -848,13 +825,15 @@ func (s *Server) recordClientEvent(sequenceID, clientID, eventType string, field
 	// Record asynchronously to avoid blocking
 	// CRITICAL: Use process group manager to track this goroutine
 	// This ensures it can be controlled during shutdown
-	_, _ = s.processGroupManager.SpawnGoroutine(
+	s.processGroupManager.SpawnGoroutine(
 		fmt.Sprintf("metrics-record-%s-%s", clientID, eventType),
 		"Metrics Recorder",
 		fmt.Sprintf("Records %s event for client %s", eventType, clientID),
 		false, // Not critical - can be cancelled during shutdown
 		func(ctx context.Context) {
-			_ = store.RecordEvent(sequenceID, clientID, eventType, fields) //nolint:errcheck // Metrics recording errors are non-critical
+			if err := store.RecordEvent(sequenceID, clientID, eventType, fields); err != nil {
+				s.traceLogf("[MCP_DEBUG] best-effort client metrics event recording failed: event=%s client_id=%s err=%v", eventType, clientID, err)
+			}
 		},
 	)
 }
@@ -862,31 +841,23 @@ func (s *Server) recordClientEvent(sequenceID, clientID, eventType string, field
 // GetConnectedClients returns a list of all currently connected client IDs
 func (s *Server) GetConnectedClients() []string {
 	var clients []string
-	_ = concurrency.RunInRLockWithLogger(
-		&s.clientsMu, "mcp_server_get_connected_clients", logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			clients = make([]string, 0, len(s.clients))
-			for id := range s.clients {
-				clients = append(clients, id)
-			}
-			return nil
-		},
-	)
+	runInSystemRLock(&s.clientsMu, "mcp_server_get_connected_clients", func() {
+		clients = make([]string, 0, len(s.clients))
+		for id := range s.clients {
+			clients = append(clients, id)
+		}
+	})
 	return clients
 }
 
 // SendNotificationToClient sends a notification event directly to a specific connected client
 func (s *Server) SendNotificationToClient(clientID string, method string, params any) error {
 	var conn *ClientConnection
-	_ = concurrency.RunInRLockWithLogger(
-		&s.clientsMu, "mcp_server_send_notification", logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if c, ok := s.clients[clientID]; ok {
-				conn = c
-			}
-			return nil
-		},
-	)
+	runInSystemRLock(&s.clientsMu, "mcp_server_send_notification", func() {
+		if c, ok := s.clients[clientID]; ok {
+			conn = c
+		}
+	})
 
 	if conn == nil {
 		return fmt.Errorf("client %s not connected", clientID)

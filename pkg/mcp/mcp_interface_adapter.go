@@ -55,6 +55,35 @@ func (a *MCPServerAdapter) SetCoordinator(coordinator EventCoordinator) {
 	a.coordinator = coordinator
 }
 
+func (a *MCPServerAdapter) emitCoordinatorEvent(ctx context.Context, eventCtx any) {
+	if a.coordinator == nil {
+		return
+	}
+	if err := a.coordinator.Emit(ctx, eventCtx); err != nil && a.Server != nil {
+		a.traceLogf("[MCP_DEBUG] best-effort coordinator event emit failed: %v", err)
+	}
+}
+
+func (a *MCPServerAdapter) emitInitializeEvent(ctx context.Context, operationID, stage string, duration time.Duration, err error) {
+	if a.coordinator == nil {
+		return
+	}
+	a.emitCoordinatorEvent(ctx, BuildMCPEventContext(operationID, "mcp_initialize", stage, duration, err))
+}
+
+func (a *MCPServerAdapter) emitToolCallEvent(ctx context.Context, operationID, toolName string, duration time.Duration, err error) {
+	if a.coordinator == nil {
+		return
+	}
+	a.emitCoordinatorEvent(ctx, BuildMCPToolCallEventContext(operationID, toolName, duration, err))
+}
+
+func (a *MCPServerAdapter) waitParallelBatch(operation string, executor *ParallelExecutor) {
+	if err := executor.Wait(); err != nil && a.Server != nil {
+		a.traceLogf("[MCP_DEBUG] parallel batch %s completed with errors: %v", operation, err)
+	}
+}
+
 // Ensure MCPServerAdapter implements the interfaces
 var _ MCPServer = (*MCPServerAdapter)(nil)
 var _ MCPAsyncServer = (*MCPServerAdapter)(nil) // GetMetricsSnapshot is implemented below
@@ -73,30 +102,21 @@ func (a *MCPServerAdapter) Initialize(ctx context.Context, params *InitializePar
 		a.metrics.RecordInitialize(duration, err)
 
 		// Emit via coordinator if available
-		if a.coordinator != nil {
-			eventCtx := BuildMCPEventContext(operationID, "mcp_initialize", "complete", duration, err)
-			_ = a.coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Async, best-effort
-		}
+		a.emitInitializeEvent(ctx, operationID, "complete", duration, err)
 	}()
 
 	paramsJSON, err := json.Marshal(params)
 	if err != nil {
 		duration := time.Since(start)
 		a.metrics.RecordInitialize(duration, err)
-		if a.coordinator != nil {
-			eventCtx := BuildMCPEventContext(operationID, "mcp_initialize", "error", duration, err)
-			_ = a.coordinator.Emit(ctx, eventCtx) //nolint:errcheck // best-effort telemetry event emission; caller handles primary error
-		}
+		a.emitInitializeEvent(ctx, operationID, "error", duration, err)
 		return nil, err
 	}
 	result, err := a.handleInitialize(ctx, "initialize", paramsJSON)
 	if err != nil {
 		duration := time.Since(start)
 		a.metrics.RecordInitialize(duration, err)
-		if a.coordinator != nil {
-			eventCtx := BuildMCPEventContext(operationID, "mcp_initialize", "error", duration, err)
-			_ = a.coordinator.Emit(ctx, eventCtx) //nolint:errcheck // best-effort telemetry event emission; caller handles primary error
-		}
+		a.emitInitializeEvent(ctx, operationID, "error", duration, err)
 		return nil, err
 	}
 	if result == nil {
@@ -199,30 +219,21 @@ func (a *MCPServerAdapter) CallTool(ctx context.Context, params *ToolCallParams)
 		a.metrics.RecordToolCall(toolName, duration, err)
 
 		// Emit via coordinator if available
-		if a.coordinator != nil {
-			eventCtx := BuildMCPToolCallEventContext(operationID, toolName, duration, err)
-			_ = a.coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Async, best-effort
-		}
+		a.emitToolCallEvent(ctx, operationID, toolName, duration, err)
 	}()
 
 	paramsJSON, err := json.Marshal(params)
 	if err != nil {
 		duration := time.Since(start)
 		a.metrics.RecordToolCall(toolName, duration, err)
-		if a.coordinator != nil {
-			eventCtx := BuildMCPToolCallEventContext(operationID, toolName, duration, err)
-			_ = a.coordinator.Emit(ctx, eventCtx) //nolint:errcheck // best-effort telemetry event emission; caller handles primary error
-		}
+		a.emitToolCallEvent(ctx, operationID, toolName, duration, err)
 		return nil, err
 	}
 	result, err := a.handleToolsCall(ctx, "tools/call", paramsJSON)
 	if err != nil {
 		duration := time.Since(start)
 		a.metrics.RecordToolCall(toolName, duration, err)
-		if a.coordinator != nil {
-			eventCtx := BuildMCPToolCallEventContext(operationID, toolName, duration, err)
-			_ = a.coordinator.Emit(ctx, eventCtx) //nolint:errcheck // best-effort telemetry event emission; caller handles primary error
-		}
+		a.emitToolCallEvent(ctx, operationID, toolName, duration, err)
 		return nil, err
 	}
 	switch v := result.(type) {
@@ -555,9 +566,9 @@ func (a *MCPServerAdapter) CallToolsBatch(ctx context.Context, params []*ToolCal
 						return err
 					})
 				}
-				_ = executor.Wait() //nolint:errcheck // Best effort - executor cleanup
+				a.waitParallelBatch("tool_call_telemetry", executor)
 				eventCtx.EventData.MetricsData["error_count"] = int(errorCount.Load())
-				_ = a.coordinator.Emit(ctx, eventCtx) //nolint:errcheck // best-effort batch telemetry event emission after stream completion
+				a.emitCoordinatorEvent(ctx, eventCtx)
 			}
 
 			close(resultChan)
@@ -583,7 +594,7 @@ func (a *MCPServerAdapter) CallToolsBatch(ctx context.Context, params []*ToolCal
 				})
 			}
 
-			_ = executor.Wait() //nolint:errcheck // Best effort - executor cleanup
+			a.waitParallelBatch("tool_call", executor)
 			a.metrics.RecordBatchToolCall(len(params), int(errorCount.Load()))
 		})
 
@@ -618,7 +629,7 @@ func (a *MCPServerAdapter) GetResourcesBatch(ctx context.Context, params []*Reso
 				})
 			}
 
-			_ = executor.Wait() //nolint:errcheck // Best effort - executor cleanup
+			a.waitParallelBatch("resource_get", executor)
 		})
 
 	return resultChan

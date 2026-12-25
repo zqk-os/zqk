@@ -13,7 +13,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -95,21 +94,17 @@ func (mp *MessageProcessor) ProcessMessage(ctx context.Context, msg []byte, form
 func (mp *MessageProcessor) doProcessMessage(ctx context.Context, msg []byte, format *MessageFormat, writer *bufio.Writer, baseCtx context.Context, operationTracker *OperationTracker) error {
 	// Update transport state (thread-safe).
 	// dials (feed steer PublishDaemonEvent) must not steal IDE's transportWriter.
-	_ = concurrency.RunInLockWithLogger(
-		&mp.server.transportMu, LockNameMcpMessageProcessorUpdateTransport, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if mp.server.multiClient.Load() {
-				if mp.server.transportWriter == nil {
-					mp.server.transportFormat = format
-					mp.server.transportWriter = writer
-				}
-				return nil
+	runInSystemLock(&mp.server.transportMu, LockNameMcpMessageProcessorUpdateTransport, func() {
+		if mp.server.multiClient.Load() {
+			if mp.server.transportWriter == nil {
+				mp.server.transportFormat = format
+				mp.server.transportWriter = writer
 			}
-			mp.server.transportFormat = format
-			mp.server.transportWriter = writer
-			return nil
-		},
-	)
+			return
+		}
+		mp.server.transportFormat = format
+		mp.server.transportWriter = writer
+	})
 
 	// Update client connection (thread-safe)
 	mp.updateClientConnection(writer, format)
@@ -155,13 +150,7 @@ func (mp *MessageProcessor) updateClientConnection(writer *bufio.Writer, format 
 		currentClientID = mp.connState.getClientID()
 	}
 	if currentClientID == emptyValue {
-		_ = concurrency.RunInRLockWithLogger(
-			&mp.server.clientIDMu, LockNameMcpMessageProcessorUpdateClientConnection, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				currentClientID = mp.server.clientID
-				return nil
-			},
-		)
+		currentClientID = mp.readServerClientID(LockNameMcpMessageProcessorUpdateClientConnection)
 	}
 
 	if currentClientID == emptyValue {
@@ -174,40 +163,44 @@ func (mp *MessageProcessor) updateClientConnection(writer *bufio.Writer, format 
 		return
 	}
 
-	_ = concurrency.RunInLockWithLogger(
-		&mp.server.clientsMu, LockNameMcpMessageProcessorUpdateClientConnectionWrite, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			// Final shutdown check after acquiring write lock
-			if mp.server.isShuttingDown() {
-				return nil
-			}
+	runInSystemLock(&mp.server.clientsMu, LockNameMcpMessageProcessorUpdateClientConnectionWrite, func() {
+		// Final shutdown check after acquiring write lock
+		if mp.server.isShuttingDown() {
+			return
+		}
 
-			if client, exists := mp.server.clients[currentClientID]; exists {
-				// Multi-client TCP shares one Server.clientID. Always bind Writer to the
-				// connection currently processing a message so reconnect after EOF works.
-				// Responses still route only when queue.Writer matches this connection
-				// (queueForConnectionWriter) so a brief ephemeral dial cannot enqueue onto
-				// IDE's socket. TRACK: remove when
-				// per-connection Server isolates client identity.
-				if mp.server.multiClient.Load() && client.Writer != nil && client.Writer != writer {
-					mp.server.traceLogf("[MCP_DEBUG] multi-client: rebinding Writer for client_id=%s (reconnect or peer dial)", currentClientID)
-				}
-				client.Writer = writer
-				client.Format = format
-				client.LastSeen = time.Now()
-				if mp.connState != nil {
-					if connSec := mp.connState.getSecurityContext(); connSec != nil {
-						client.SecCtx = connSec
-					}
-				}
-				mp.ensureClientQueue(client, writer, format)
-			} else {
-				// Register new client connection
-				mp.registerNewClient(currentClientID, writer, format)
+		if client, exists := mp.server.clients[currentClientID]; exists {
+			// Multi-client TCP shares one Server.clientID. Always bind Writer to the
+			// connection currently processing a message so reconnect after EOF works.
+			// Responses still route only when queue.Writer matches this connection
+			// (queueForConnectionWriter) so a brief ephemeral dial cannot enqueue onto
+			// IDE's socket. TRACK: remove when
+			// per-connection Server isolates client identity.
+			if mp.server.multiClient.Load() && client.Writer != nil && client.Writer != writer {
+				mp.server.traceLogf("[MCP_DEBUG] multi-client: rebinding Writer for client_id=%s (reconnect or peer dial)", currentClientID)
 			}
-			return nil
-		},
-	)
+			client.Writer = writer
+			client.Format = format
+			client.LastSeen = time.Now()
+			if mp.connState != nil {
+				if connSec := mp.connState.getSecurityContext(); connSec != nil {
+					client.SecCtx = connSec
+				}
+			}
+			mp.ensureClientQueue(client, writer, format)
+		} else {
+			// Register new client connection
+			mp.registerNewClient(currentClientID, writer, format)
+		}
+	})
+}
+
+func (mp *MessageProcessor) readServerClientID(lockName string) string {
+	var clientID string
+	runInSystemRLock(&mp.server.clientIDMu, lockName, func() {
+		clientID = mp.server.clientID
+	})
+	return clientID
 }
 
 // ensureClientQueue ensures a client has a live message queue bound to writer.
@@ -259,7 +252,10 @@ func (mp *MessageProcessor) registerNewClient(clientID string, writer *bufio.Wri
 // CRITICAL: Must use message queue to prevent interleaving with other writes
 func (mp *MessageProcessor) handleParseError(parseErr error, format *MessageFormat, writer *bufio.Writer) error {
 	resp := NewErrorResponse(nil, ParseError, "Parse error", nil)
-	data, _ := resp.Marshal() //nolint:errcheck // static JSON-RPC ParseError response marshaling cannot fail
+	data, err := resp.Marshal()
+	if err != nil {
+		return errfmt.Newf("failed to marshal parse error response").Wrap(err)
+	}
 
 	queue := mp.queueForConnectionWriter(writer, format)
 	if queue != nil {
@@ -294,6 +290,25 @@ func (mp *MessageProcessor) handleParseError(parseErr error, format *MessageForm
 	return nil // Continue serving after parse error
 }
 
+func (mp *MessageProcessor) recoverHandlerPanic(kind, method string, requestID any, r any) error {
+	stackTrace := string(debug.Stack())
+	panicErr := errfmt.Errorf("panic in %s handler: %v\n\nStack trace:\n%s", kind, r, stackTrace)
+	mp.server.traceLogf("[MCP_ERROR] ✗ PANIC in %s handler: method=%s, error=%v", kind, method, panicErr)
+	fields := map[string]any{
+		objects.FieldKeyMethod: method,
+		"panic":                fmt.Sprintf("%v", r),
+		"stack_trace":          stackTrace,
+		logMapKeyComponent:     "mcp_server",
+	}
+	if requestID != nil {
+		fields["request_id"] = requestID
+	}
+	if logErr := mp.server.SendLogError(fmt.Sprintf("Panic in %s handler", kind), fields); logErr != nil {
+		mp.server.traceLogf("[MCP_DEBUG] best-effort panic log emission failed: method=%s err=%v", method, logErr)
+	}
+	return panicErr
+}
+
 // handleNotification handles a notification (no response)
 func (mp *MessageProcessor) handleNotification(ctx context.Context, req *JSONRPCRequest) error {
 	// CRITICAL: Do NOT call SendLogDebug here - it queues a log notification
@@ -313,17 +328,7 @@ func (mp *MessageProcessor) handleNotification(ctx context.Context, req *JSONRPC
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
-				stackTrace := string(debug.Stack())
-				panicErr := errfmt.Errorf("panic in notification handler: %v\n\nStack trace:\n%s", r, stackTrace)
-				mp.server.traceLogf("[MCP_ERROR] ✗ PANIC in notification handler: method=%s, error=%v", req.Method, panicErr)
-				_ = mp.server.SendLogError("Panic in notification handler", //nolint:errcheck // best-effort client log emission during panic recovery
-					map[string]any{
-						objects.FieldKeyMethod: req.Method,
-						"panic":                fmt.Sprintf("%v", r),
-						"stack_trace":          stackTrace,
-						logMapKeyComponent:     "mcp_server",
-					})
-				err = panicErr
+				err = mp.recoverHandlerPanic("notification", req.Method, nil, r)
 			}
 		}()
 		_, err = mp.handler.Handle(mp.attachConnectionContext(ctx), req.Method, req.Params)
@@ -346,13 +351,7 @@ func (mp *MessageProcessor) handleNotification(ctx context.Context, req *JSONRPC
 	return nil
 }
 
-// handleRequest handles a request (needs response)
-func (mp *MessageProcessor) handleRequest(ctx context.Context, req *JSONRPCRequest, format *MessageFormat, writer *bufio.Writer, operationTracker *OperationTracker) error {
-	// CRITICAL: Do NOT call SendLogDebug here - it queues a log notification
-	// that can interleave with the response write, causing JSON parsing errors
-	// Use traceLogf instead (doesn't go through message queue)
-	mp.server.traceLogf("[MCP_DEBUG] Request received: method=%s id=%v", req.Method, req.ID)
-
+func (mp *MessageProcessor) checkRequestGuards(req *JSONRPCRequest, format *MessageFormat, writer *bufio.Writer) (bool, error) {
 	// BLI-645: rate limit check before handling
 	if rl := mp.server.GetRateLimiter(); rl != nil {
 		perAccount := false
@@ -367,7 +366,7 @@ func (mp *MessageProcessor) handleRequest(ctx context.Context, req *JSONRPCReque
 		}
 		if !rl.Allow(key) {
 			resp := NewErrorResponse(req.ID, RateLimitExceeded, "rate limit exceeded", map[string]any{"retry_after_seconds": 60})
-			return mp.sendResponse(resp, format, writer, nil)
+			return true, mp.sendResponse(resp, format, writer, nil)
 		}
 	}
 
@@ -379,10 +378,13 @@ func (mp *MessageProcessor) handleRequest(ctx context.Context, req *JSONRPCReque
 		allowedPreAuth := req.Method == "initialize" || req.Method == "ping" || req.Method == "shutdown" || (!isTLS && req.Method == "events/list")
 		if !allowedPreAuth {
 			resp := NewErrorResponse(req.ID, Unauthenticated, "Authentication required: loopback/TCP MCP requests must authenticate via initialize before calling tools or accessing kernel resources (CRIT-CEF-R15-MCP-LOOPBACK-AUTH-001)", nil)
-			return mp.sendResponse(resp, format, writer, nil)
+			return true, mp.sendResponse(resp, format, writer, nil)
 		}
 	}
+	return false, nil
+}
 
+func (mp *MessageProcessor) prepareRequestContext(ctx context.Context, req *JSONRPCRequest) context.Context {
 	// Extract actor context from _meta only in single-client/unauthenticated stdio mode.
 	// In multiClient mode, authenticated connections must never escalate via request _meta.
 	if mp.server == nil || !mp.server.multiClient.Load() {
@@ -392,120 +394,116 @@ func (mp *MessageProcessor) handleRequest(ctx context.Context, req *JSONRPCReque
 	if req.ID != nil {
 		ctx = context.WithValue(ctx, mcpRequestIDKey{}, req.ID)
 	}
+	return ctx
+}
 
-	// Execute handler with panic recovery
-	var result any
-	var err error
+func (mp *MessageProcessor) invokeRequestHandler(ctx context.Context, req *JSONRPCRequest) (result any, err error, skipResponse bool) {
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
-				stackTrace := string(debug.Stack())
-				panicErr := errfmt.Errorf("panic in request handler: %v\n\nStack trace:\n%s", r, stackTrace)
-				mp.server.traceLogf("[MCP_ERROR] ✗ PANIC in request handler: method=%s, error=%v", req.Method, panicErr)
-				_ = mp.server.SendLogError("Panic in request handler", //nolint:errcheck // best-effort client log emission during panic recovery
-					map[string]any{
-						objects.FieldKeyMethod: req.Method,
-						"request_id":           req.ID,
-						"panic":                fmt.Sprintf("%v", r),
-						"stack_trace":          stackTrace,
-						logMapKeyComponent:     "mcp_server",
-					})
-				err = panicErr
+				err = mp.recoverHandlerPanic("request", req.Method, req.ID, r)
 			}
 		}()
 		result, err = mp.handler.Handle(ctx, req.Method, req.Params)
 	}()
 
-	// Handle special error types
-	if err != nil {
-		var elicitationErr *ElicitationError
-		if errors.As(err, &elicitationErr) {
-			_ = mp.handleElicitationError(req, elicitationErr)
-			// Convert ElicitationError to JSONRPCError so buildResponse sends it to the client
-			err = &JSONRPCError{
-				Code:    InvalidParams,
-				Message: elicitationErr.Message,
-				Data: map[string]any{
-					objects.FieldKeyParameters: elicitationErr.Parameters,
-					"data":                     elicitationErr.Data,
-					"error_type":               "elicitation",
-				},
-			}
-		} else {
-			var sentinel *NotificationSentinel
-			if errors.As(err, &sentinel) {
-				// Shouldn't happen for requests, but handle gracefully
-				return nil
-			}
+	if err == nil {
+		return result, nil, false
+	}
+
+	var elicitationErr *ElicitationError
+	if errors.As(err, &elicitationErr) {
+		if elicitErr := mp.handleElicitationError(req, elicitationErr); elicitErr != nil {
+			mp.server.traceLogf("[MCP_DEBUG] elicitation tracking error: method=%s err=%v", req.Method, elicitErr)
 		}
+		// Convert ElicitationError to JSONRPCError so buildResponse sends it to the client
+		return result, &JSONRPCError{
+			Code:    InvalidParams,
+			Message: elicitationErr.Message,
+			Data: map[string]any{
+				objects.FieldKeyParameters: elicitationErr.Parameters,
+				"data":                     elicitationErr.Data,
+				"error_type":               "elicitation",
+			},
+		}, false
+	}
+
+	var sentinel *NotificationSentinel
+	if errors.As(err, &sentinel) {
+		// Shouldn't happen for requests, but handle gracefully
+		return nil, nil, true
+	}
+	return result, err, false
+}
+
+func (mp *MessageProcessor) buildInitializeWriteCallback(writer *bufio.Writer, format *MessageFormat) func() {
+	mp.authenticated.Store(true)
+	// IMPORTANT: Ensure client connection/queue is created now that clientID is set!
+	mp.updateClientConnection(writer, format)
+
+	clientID := mp.server.getClientIDWithRole()
+	if clientID == emptyValue {
+		clientID = mp.readServerClientID(LockNameMcpMessageProcessorGetClientIdFallback)
+	}
+	toolCount := mp.server.getToolCount()
+	promptCount := mp.server.getPromptCount()
+
+	return func() {
+		if mp.isServerShutdown() {
+			return
+		}
+		// CRITICAL: Small delay to ensure flush is fully complete
+		// bufio.Writer.Flush() may return before OS-level write completes
+		time.Sleep(10 * time.Millisecond)
+		if mp.isServerShutdown() {
+			return
+		}
+		// CRITICAL: Do NOT send log notifications from callback - they can interleave with responses.
+		// Use traceLogf instead (doesn't go through message queue, doesn't pollute stdout).
+		mp.server.traceLogf("[MCP_DEBUG] Server initialization complete: initialized=%v tools_count=%d", mp.server.initialized.Load(), toolCount)
+		if clientID != emptyValue {
+			mp.server.traceLogf("[MCP_INFO] Client initialized and ready: client_id=%s tools=%d prompts=%d", clientID, toolCount, promptCount)
+		}
+	}
+}
+
+func (mp *MessageProcessor) isServerShutdown() bool {
+	if mp.server.shutdownFlag.Load() == 1 {
+		return true
+	}
+	select {
+	case <-mp.server.shutdownCtx.Done():
+		return true
+	default:
+		return false
+	}
+}
+
+// handleRequest handles a request (needs response)
+func (mp *MessageProcessor) handleRequest(ctx context.Context, req *JSONRPCRequest, format *MessageFormat, writer *bufio.Writer, operationTracker *OperationTracker) error {
+	// CRITICAL: Do NOT call SendLogDebug here - it queues a log notification
+	// that can interleave with the response write, causing JSON parsing errors
+	// Use traceLogf instead (doesn't go through message queue)
+	mp.server.traceLogf("[MCP_DEBUG] Request received: method=%s id=%v", req.Method, req.ID)
+
+	if handled, guardErr := mp.checkRequestGuards(req, format, writer); handled {
+		return guardErr
+	}
+
+	reqCtx := mp.prepareRequestContext(ctx, req)
+	result, err, skipResponse := mp.invokeRequestHandler(reqCtx, req)
+	if skipResponse {
+		return nil
 	}
 
 	// Build and send response
 	resp := mp.buildResponse(req, result, err)
 
-	// Set up callback for initialize response to send log notifications after write
-	var onWriteComplete func()
+	// Set up callback for initialize response after write.
 	// Do not claim "ready" after auth elicitation errors (IDE shows green, zero tools).
+	var onWriteComplete func()
 	if req.Method == "initialize" && err == nil {
-		mp.authenticated.Store(true)
-		// IMPORTANT: Ensure client connection/queue is created now that clientID is set!
-		mp.updateClientConnection(writer, format)
-
-		// Capture values for callback
-		clientID := mp.server.getClientIDWithRole()
-		if clientID == emptyValue {
-			_ = concurrency.RunInRLockWithLogger(
-				&mp.server.clientIDMu, LockNameMcpMessageProcessorGetClientIdFallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					clientID = mp.server.clientID
-					return nil
-				},
-			)
-		}
-		toolCount := mp.server.getToolCount()
-		promptCount := mp.server.getPromptCount()
-
-		onWriteComplete = func() {
-			// Check shutdown before sending log
-			if mp.server.shutdownFlag.Load() == 1 {
-				return
-			}
-			select {
-			case <-mp.server.shutdownCtx.Done():
-				return
-			default:
-			}
-
-			// CRITICAL: Small delay to ensure flush is fully complete
-			// bufio.Writer.Flush() may return before OS-level write completes
-			// This ensures the response is fully written before we enqueue log notifications
-			time.Sleep(10 * time.Millisecond)
-
-			// Check shutdown again after delay
-			if mp.server.shutdownFlag.Load() == 1 {
-				return
-			}
-			select {
-			case <-mp.server.shutdownCtx.Done():
-				return
-			default:
-			}
-
-			// CRITICAL: Do NOT send log notifications from callback - they can interleave with responses
-			// Even with the delay, if other responses are already queued, log notifications
-			// will be written between them, causing JSON parsing errors
-			// Use traceLogf instead (doesn't go through message queue, doesn't pollute stdout)
-			mp.server.traceLogf("[MCP_DEBUG] Server initialization complete: initialized=%v tools_count=%d", mp.server.initialized.Load(), toolCount)
-
-			if clientID != emptyValue {
-				mp.server.traceLogf("[MCP_INFO] Client initialized and ready: client_id=%s tools=%d prompts=%d", clientID, toolCount, promptCount)
-			}
-
-			// NOTE: Log notifications via SendLogDebug/SendLogInfo are disabled to prevent interleaving
-			// These were causing "},"level":"... errors when interleaving with responses
-			// If log notifications are needed, they should be sent via a separate mechanism
-			// that doesn't use the same message queue as responses
-		}
+		onWriteComplete = mp.buildInitializeWriteCallback(writer, format)
 	}
 
 	return mp.sendResponse(resp, format, writer, onWriteComplete)
@@ -593,14 +591,7 @@ func (mp *MessageProcessor) queueForConnectionWriter(writer *bufio.Writer, forma
 	if q := mp.server.getWriterQueue(writer); q != nil {
 		return q
 	}
-	var currentClientID string
-	_ = concurrency.RunInRLockWithLogger(
-		&mp.server.clientIDMu, LockNameMcpMessageProcessorGetClientIdParseError, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			currentClientID = mp.server.clientID
-			return nil
-		},
-	)
+	currentClientID := mp.readServerClientID(LockNameMcpMessageProcessorGetClientIdParseError)
 	if currentClientID != emptyValue {
 		client, exists := mp.server.findClientByID(currentClientID)
 		if exists && client.Queue != nil && client.Writer == writer && client.Queue.IsActive() {
