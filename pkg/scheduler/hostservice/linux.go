@@ -7,12 +7,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/zqk-os/zqk/pkg/execwrap"
-	"github.com/zqk-os/zqk/pkg/zqkenv"
-
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 // LinuxAdapter manages systemd --user units for per-root scheduler daemons.
@@ -41,8 +41,14 @@ var systemctlOutput = func(args ...string) ([]byte, error) {
 	return execwrap.Command("systemctl", args...).CombinedOutput()
 }
 
+func runSystemctlBestEffort(args ...string) {
+	if err := systemctlCmd(args...); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 func (LinuxAdapter) unitPath(e Entry) string {
-	home, _ := fileutil.UserHomeDir()
+	home := resolveUserHomeDir()
 	return filepath.Join(home, ".config", "systemd", "user", e.UnitLabel+".service")
 }
 
@@ -86,7 +92,7 @@ WantedBy=default.target
 	if (isHostServiceLiveDisabled() || runtime.GOOS != "linux") && systemctlRunner == nil {
 		return nil
 	}
-	_ = systemctlCmd("--user", "daemon-reload")
+	runSystemctlBestEffort("--user", "daemon-reload")
 	if err := systemctlCmd("--user", "enable", "--now", e.UnitLabel+".service"); err != nil {
 		return errfmt.Newf("systemctl enable --now").Wrap(err)
 	}
@@ -95,12 +101,12 @@ WantedBy=default.target
 
 func (a LinuxAdapter) Uninstall(e Entry) error {
 	if (isHostServiceLiveDisabled() || runtime.GOOS != "linux") && systemctlRunner == nil {
-		_ = fileutil.Remove(a.unitPath(e))
+		removeFileBestEffort(a.unitPath(e))
 		return nil
 	}
-	_ = systemctlCmd("--user", "disable", "--now", e.UnitLabel+".service")
-	_ = fileutil.Remove(a.unitPath(e))
-	_ = systemctlCmd("--user", "daemon-reload")
+	runSystemctlBestEffort("--user", "disable", "--now", e.UnitLabel+".service")
+	removeFileBestEffort(a.unitPath(e))
+	runSystemctlBestEffort("--user", "daemon-reload")
 	return nil
 }
 
@@ -122,7 +128,7 @@ func (a LinuxAdapter) Stop(e Entry) error {
 		return nil
 	}
 	// stop + disable so Restart=on-failure cannot race and desired_state=disabled sticks.
-	_ = systemctlCmd("--user", "stop", e.UnitLabel+".service")
+	runSystemctlBestEffort("--user", "stop", e.UnitLabel+".service")
 	if err := systemctlCmd("--user", "disable", e.UnitLabel+".service"); err != nil {
 		return errfmt.Newf("systemctl disable").Wrap(err)
 	}

@@ -14,9 +14,37 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+func resolveUserHomeDir() string {
+	home, err := fileutil.UserHomeDir()
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return ""
+	}
+	return home
+}
+
+func removeFileBestEffort(path string) {
+	if err := fileutil.Remove(path); err != nil && !fileutil.IsNotExist(err) {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func symlinkBestEffort(target, link string) {
+	if err := fileutil.Symlink(target, link); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func runAdapterOpBestEffort(op func(Entry) error, e Entry) {
+	if err := op(e); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
 
 const (
 	DesiredStateEnabled  = "enabled"
@@ -284,23 +312,7 @@ func EnsureAllServiceRoleSymlinks(projectRoot string, targetBin ...string) error
 
 	// If the target binary lives outside binDir, create projectRoot/bin/<brand> symlink
 	baseInBin := filepath.Join(binDir, brand.ExecutableName())
-	if absTarget != baseInBin {
-		if fi, err := fileutil.Lstat(baseInBin); err != nil {
-			_ = fileutil.Symlink(absTarget, baseInBin)
-		} else if fi.Mode()&fileutil.ModeSymlink != 0 {
-			cur, readErr := fileutil.Readlink(baseInBin)
-			if readErr == nil {
-				curAbs := cur
-				if !filepath.IsAbs(curAbs) {
-					curAbs = filepath.Join(binDir, cur)
-				}
-				if resolved, evalErr := filepath.EvalSymlinks(curAbs); evalErr == nil && resolved != absTarget {
-					_ = fileutil.Remove(baseInBin)
-					_ = fileutil.Symlink(absTarget, baseInBin)
-				}
-			}
-		}
-	}
+	ensureBaseBinarySymlink(binDir, baseInBin, absTarget)
 
 	effectiveTarget := absTarget
 	if fileutil.Exists(baseInBin) {
@@ -314,6 +326,32 @@ func EnsureAllServiceRoleSymlinks(projectRoot string, targetBin ...string) error
 		}
 	}
 	return firstErr
+}
+
+func ensureBaseBinarySymlink(binDir, baseInBin, absTarget string) {
+	if absTarget == baseInBin {
+		return
+	}
+	fi, err := fileutil.Lstat(baseInBin)
+	if err != nil {
+		symlinkBestEffort(absTarget, baseInBin)
+		return
+	}
+	if fi.Mode()&fileutil.ModeSymlink == 0 {
+		return
+	}
+	cur, readErr := fileutil.Readlink(baseInBin)
+	if readErr != nil {
+		return
+	}
+	curAbs := cur
+	if !filepath.IsAbs(curAbs) {
+		curAbs = filepath.Join(binDir, cur)
+	}
+	if resolved, evalErr := filepath.EvalSymlinks(curAbs); evalErr == nil && resolved != absTarget {
+		removeFileBestEffort(baseInBin)
+		symlinkBestEffort(absTarget, baseInBin)
+	}
 }
 
 // UpsertEntry inserts or replaces an entry by RootID.
@@ -475,15 +513,15 @@ func Rebind(rootID, newAbs string) (Entry, error) {
 	abs = filepath.Clean(abs)
 	return mutateRegistryEntry(rootID, func(e *Entry) error {
 		adapter := NewAdapter()
-		_ = adapter.Stop(*e)
-		_ = adapter.Uninstall(*e)
+		runAdapterOpBestEffort(adapter.Stop, *e)
+		runAdapterOpBestEffort(adapter.Uninstall, *e)
 		e.AbsRoot = abs
 		e.BinaryRef = ResolveServiceDaemonBinary(abs)
 		if err := adapter.Install(*e); err != nil {
 			return err
 		}
 		if e.DesiredState == DesiredStateEnabled {
-			_ = adapter.Start(*e)
+			runAdapterOpBestEffort(adapter.Start, *e)
 		}
 		return nil
 	})
@@ -503,8 +541,8 @@ func GC() (removed []Entry, err error) {
 			missing = true
 		}
 		if e.DesiredState == DesiredStateAbsent || missing {
-			_ = adapter.Stop(e)
-			_ = adapter.Uninstall(e)
+			runAdapterOpBestEffort(adapter.Stop, e)
+			runAdapterOpBestEffort(adapter.Uninstall, e)
 			removed = append(removed, e)
 			continue
 		}
@@ -543,7 +581,7 @@ func UninstallRoot(rootIDOrPath string) error {
 		return errfmt.Errorf("no host service registry entry for %q", rootIDOrPath)
 	}
 	adapter := NewAdapter()
-	_ = adapter.Stop(e)
+	runAdapterOpBestEffort(adapter.Stop, e)
 	if err := adapter.Uninstall(e); err != nil {
 		return err
 	}
