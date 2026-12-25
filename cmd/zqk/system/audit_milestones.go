@@ -1,7 +1,9 @@
 package system
 
 import (
+	"context"
 	"fmt"
+	"strings"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
@@ -60,7 +62,6 @@ func runAuditMilestones(cmd *cobra.Command, fix bool, defaultMilestoneID string)
 	}
 
 	return withSystemStorageContext(cmd, func(sess *SystemStorageSession) error {
-		// List backlog items
 		listResult, err := sess.List(cmd.Context(), storage.DefaultQueryFactory.
 			NotArchived(objects.KindBacklogItem).
 			IncludeFields(objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyMilestoneRefs).
@@ -71,68 +72,16 @@ func runAuditMilestones(cmd *cobra.Command, fix bool, defaultMilestoneID string)
 			return errfmt.Newf("list backlog_item").Wrap(err)
 		}
 
-		var unlinked []map[string]any
-		var linked int
-
-		for _, obj := range listResult.Objects {
-			hasMilestone := false
-
-			if refsRaw, ok := obj[objects.FieldKeyMilestoneRefs]; ok && refsRaw != nil {
-				if refs, ok := refsRaw.([]any); ok && len(refs) > 0 {
-					hasMilestone = true
-				} else if refsStr, ok := refsRaw.([]string); ok && len(refsStr) > 0 {
-					hasMilestone = true
-				}
-			}
-
-			if !hasMilestone {
-				unlinked = append(unlinked, obj)
-			} else {
-				linked++
-			}
-		}
-
+		unlinked, linked := wave5PartitionMilestoneItems(listResult.Objects)
 		total := len(listResult.Objects)
 		unlinkedCount := len(unlinked)
 
 		var fixedCount int
 		if fix && unlinkedCount > 0 {
-			for _, obj := range unlinked {
-				id, ok := obj[objects.FieldKeyID].(string)
-				if !ok {
-					continue
-				}
-
-				// Add the default milestone
-				updates := map[string]any{
-					objects.FieldKeyMilestoneRefs: []string{defaultMilestoneID},
-				}
-
-				errUpdate := sess.Update(cmd.Context(), id, updates)
-				if errUpdate != nil {
-					logging.Fluent(logging.GetLoggerFromProfile(sess.Ctx.Profile)).Error("failed to fix milestone association", errUpdate).Log()
-				} else {
-					fixedCount++
-				}
-			}
+			fixedCount = wave5FixUnlinkedMilestones(cmd.Context(), sess, unlinked, defaultMilestoneID)
 		}
 
-		result := map[string]any{
-			"total_backlog_items": total,
-			"linked_items":        linked,
-			"unlinked_items":      unlinkedCount,
-		}
-
-		if fix {
-			result["fixed_items"] = fixedCount
-		} else if unlinkedCount > 0 {
-			// Output up to 20 unlinked items
-			limit := unlinkedCount
-			if limit > 20 {
-				limit = 20
-			}
-			result["unlinked_sample"] = unlinked[:limit]
-		}
+		result := wave5BuildMilestoneAuditResult(total, linked, unlinkedCount, fixedCount, fix, unlinked)
 
 		switch cli.GetFormat(cmd) {
 		case cli.FormatJSON, cli.FormatJSONL, cli.FormatYAML:
@@ -142,30 +91,85 @@ func runAuditMilestones(cmd *cobra.Command, fix bool, defaultMilestoneID string)
 			}
 			return nil
 		default:
-			// Default human readable output
-			_ = cli.WriteOutput(cmd, []byte("Milestone Association Audit\n"))
-			_ = cli.WriteOutput(cmd, []byte("===========================\n"))
-			_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Total Backlog Items: %d\n", total)))
-			_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Linked Items:        %d\n", linked)))
-			_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Unlinked Items:      %d\n", unlinkedCount)))
-			if fix {
-				_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Fixed Items:         %d\n", fixedCount)))
-			} else if unlinkedCount > 0 {
-				_ = cli.WriteOutput(cmd, []byte("\nUnlinked Sample:\n"))
-				limit := unlinkedCount
-				if limit > 20 {
-					limit = 20
-				}
-				for i := 0; i < limit; i++ {
-					id, _ := unlinked[i][objects.FieldKeyID].(string)
-					title, _ := unlinked[i][objects.FieldKeyTitle].(string)
-					_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("  - %s: %s\n", id, title)))
-				}
-				if unlinkedCount > 20 {
-					_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("  ... and %d more\n", unlinkedCount-20)))
-				}
-			}
-			return nil
+			return wave5WriteAuditMilestonesText(cmd, total, linked, unlinkedCount, fixedCount, fix, unlinked)
 		}
 	})
+}
+
+func wave5PartitionMilestoneItems(objs []map[string]any) (unlinked []map[string]any, linked int) {
+	for _, obj := range objs {
+		hasMilestone := false
+		if refsRaw, ok := obj[objects.FieldKeyMilestoneRefs]; ok && refsRaw != nil {
+			switch refs := refsRaw.(type) {
+			case []any:
+				hasMilestone = len(refs) > 0
+			case []string:
+				hasMilestone = len(refs) > 0
+			}
+		}
+		if !hasMilestone {
+			unlinked = append(unlinked, obj)
+		} else {
+			linked++
+		}
+	}
+	return unlinked, linked
+}
+
+func wave5FixUnlinkedMilestones(ctx context.Context, sess *SystemStorageSession, unlinked []map[string]any, defaultMilestoneID string) int {
+	fixedCount := 0
+	for _, obj := range unlinked {
+		id := objects.GetString(obj, objects.FieldKeyID)
+		if id == emptyValue {
+			continue
+		}
+		updates := map[string]any{
+			objects.FieldKeyMilestoneRefs: []string{defaultMilestoneID},
+		}
+		if errUpdate := sess.Update(ctx, id, updates); errUpdate != nil {
+			logging.Fluent(logging.GetLoggerFromProfile(sess.Ctx.Profile)).Error("failed to fix milestone association", errUpdate).Log()
+		} else {
+			fixedCount++
+		}
+	}
+	return fixedCount
+}
+
+func wave5BuildMilestoneAuditResult(total, linked, unlinkedCount, fixedCount int, fix bool, unlinked []map[string]any) map[string]any {
+	result := map[string]any{
+		"total_backlog_items": total,
+		"linked_items":        linked,
+		"unlinked_items":      unlinkedCount,
+	}
+	if fix {
+		result["fixed_items"] = fixedCount
+	} else if unlinkedCount > 0 {
+		limit := min(unlinkedCount, 20)
+		result["unlinked_sample"] = unlinked[:limit]
+	}
+	return result
+}
+
+func wave5WriteAuditMilestonesText(cmd *cobra.Command, total, linked, unlinkedCount, fixedCount int, fix bool, unlinked []map[string]any) error {
+	var b strings.Builder
+	b.WriteString("Milestone Association Audit\n")
+	b.WriteString("===========================\n")
+	fmt.Fprintf(&b, "Total Backlog Items: %d\n", total)
+	fmt.Fprintf(&b, "Linked Items:        %d\n", linked)
+	fmt.Fprintf(&b, "Unlinked Items:      %d\n", unlinkedCount)
+	if fix {
+		fmt.Fprintf(&b, "Fixed Items:         %d\n", fixedCount)
+	} else if unlinkedCount > 0 {
+		b.WriteString("\nUnlinked Sample:\n")
+		limit := min(unlinkedCount, 20)
+		for i := 0; i < limit; i++ {
+			id := objects.GetString(unlinked[i], objects.FieldKeyID)
+			title := objects.GetString(unlinked[i], objects.FieldKeyTitle)
+			fmt.Fprintf(&b, "  - %s: %s\n", id, title)
+		}
+		if unlinkedCount > 20 {
+			fmt.Fprintf(&b, "  ... and %d more\n", unlinkedCount-20)
+		}
+	}
+	return cli.WriteOutput(cmd, []byte(b.String()))
 }
