@@ -234,41 +234,23 @@ func testBundleHealthSummaryFooter(projectRoot string) string {
 	return formatTestBundleHealthSummaryFooter(s, ok)
 }
 
+type wave7DataCellsOptions struct {
+	jsonOut              bool
+	jsonEnvelope         bool
+	envelopePolicyDryRun bool
+	kindFilter           string
+}
+
 func runDataCells(cmd *cobra.Command, _ []string) error {
 	root := ProjectRootOrResolve("")
 	if root == "" {
 		return errfmt.Errorf("project root not found; run from repo or pass --project-root")
 	}
-	jsonOut, err := cmd.Flags().GetBool("json")
+	opts, err := wave7ParseDataCellsOptions(cmd, root)
 	if err != nil {
 		return err
 	}
-	jsonEnvelope, err := cmd.Flags().GetBool("json-envelope")
-	if err != nil {
-		return err
-	}
-	envelopePolicyDryRun, err := cmd.Flags().GetBool("envelope-policy-dry-run")
-	if err != nil {
-		return err
-	}
-	kindFilter, err := cmd.Flags().GetString("kind")
-	if err != nil {
-		return err
-	}
-	kindFilter = strings.TrimSpace(kindFilter)
-	if k, ok := cli.KindCanonicalFromPRERun(cli.KindAnnotKeysSystem, cmd); ok {
-		kindFilter = k
-	} else if kindFilter != "" {
-		var vErr error
-		kindFilter, vErr = objects.ResolveAndValidateKindForProject(root, kindFilter)
-		if vErr != nil {
-			return vErr
-		}
-	}
-	if err := validateDataCellsFlags(jsonOut, jsonEnvelope, envelopePolicyDryRun, kindFilter != ""); err != nil {
-		return err
-	}
-	if envelopePolicyDryRun {
+	if opts.envelopePolicyDryRun {
 		reps, dryErr := schedulerpkg.DryRunDataCellEnvelopePoliciesForKnownProfiles(root)
 		if dryErr != nil {
 			return dryErr
@@ -279,6 +261,46 @@ func runDataCells(cmd *cobra.Command, _ []string) error {
 		}
 		return cli.WriteOutput(cmd, append(b, '\n'))
 	}
+	desc, specLoadDur, err := wave7LoadFilteredDataCellDescriptors(root, opts.kindFilter)
+	if err != nil {
+		return err
+	}
+	if opts.jsonOut {
+		return wave7RenderDataCellsJSON(cmd, root, desc, opts, specLoadDur)
+	}
+	return wave7RenderDataCellsTable(cmd, root, desc, opts.kindFilter, specLoadDur)
+}
+
+func wave7ParseDataCellsOptions(cmd *cobra.Command, root string) (wave7DataCellsOptions, error) {
+	var flags clipkg.FlagBag
+	jsonOut := flags.Bool(cmd, "json")
+	jsonEnvelope := flags.Bool(cmd, "json-envelope")
+	envelopePolicyDryRun := flags.Bool(cmd, "envelope-policy-dry-run")
+	kindFilter := flags.StringTrimmed(cmd, "kind")
+	if err := flags.Err(); err != nil {
+		return wave7DataCellsOptions{}, err
+	}
+	if k, ok := cli.KindCanonicalFromPRERun(cli.KindAnnotKeysSystem, cmd); ok {
+		kindFilter = k
+	} else if kindFilter != "" {
+		var vErr error
+		kindFilter, vErr = objects.ResolveAndValidateKindForProject(root, kindFilter)
+		if vErr != nil {
+			return wave7DataCellsOptions{}, vErr
+		}
+	}
+	if err := validateDataCellsFlags(jsonOut, jsonEnvelope, envelopePolicyDryRun, kindFilter != ""); err != nil {
+		return wave7DataCellsOptions{}, err
+	}
+	return wave7DataCellsOptions{
+		jsonOut:              jsonOut,
+		jsonEnvelope:         jsonEnvelope,
+		envelopePolicyDryRun: envelopePolicyDryRun,
+		kindFilter:           kindFilter,
+	}, nil
+}
+
+func wave7LoadFilteredDataCellDescriptors(root, kindFilter string) ([]datacell.CellKindDescriptor, time.Duration, error) {
 	tSpec := time.Now()
 	currentRev := objects.GetGlobalSpecLoader().SpecCacheRevision()
 	var desc []datacell.CellKindDescriptor
@@ -286,76 +308,79 @@ func runDataCells(cmd *cobra.Command, _ []string) error {
 		var loadErr error
 		desc, loadErr = datacellregistry.LoadDataCellDescriptors(root)
 		if loadErr != nil {
-			return loadErr
+			return nil, 0, loadErr
 		}
 	} else {
 		rm, loadErr := datacellregistry.DescriptorReadModelForProject(root, currentRev)
 		if loadErr != nil {
-			return loadErr
+			return nil, 0, loadErr
 		}
 		desc = rm.Descriptors()
 	}
 	specLoadDur := time.Since(tSpec)
+	filtered, err := filterDataCellsByKind(desc, kindFilter)
+	if err != nil {
+		return nil, 0, err
+	}
+	return filtered, specLoadDur, nil
+}
 
-	desc, err = filterDataCellsByKind(desc, kindFilter)
+func wave7RenderDataCellsJSON(cmd *cobra.Command, root string, desc []datacell.CellKindDescriptor, opts wave7DataCellsOptions, specLoadDur time.Duration) error {
+	buildStart := time.Now()
+	var streamSummaryDur time.Duration
+	rows := buildDataCellJSONRows(root, desc)
+	var payload any = rows
+	if opts.jsonEnvelope {
+		env := dataCellsJSONEnvelope{Cells: rows}
+		tss := time.Now()
+		if s, ok := loadTestBundleHealthSummary(root); ok {
+			env.TestBundleHealthSummary = &s
+		}
+		if drift, err := datacellregistry.HighVolumeStreamStewardshipDrift(root); err != nil {
+			return errfmt.Newf("stream stewardship drift").Wrap(err)
+		} else if len(drift) > 0 {
+			env.StreamStewardshipDrift = drift
+		}
+		acc, accErr := datacell.ReadAgentChatChannelConfig(root)
+		if accErr != nil {
+			return errfmt.Newf("agent chat channel config").Wrap(accErr)
+		}
+		rp := datacell.RuntimeOrganismMembraneReadPaths(root).AllRuntimePaths()
+		_, statErr := fileutil.Stat(rp.AgentChatChannelConfig)
+		effectiveEvents := datacell.EffectiveAgentChatChannelEventsJSONLPath(root, acc)
+		env.AgentChatChannel = &agentChatChannelPilotSummary{
+			ConfigPath:              rp.AgentChatChannelConfig,
+			EventsJSONLPath:         effectiveEvents,
+			SchemaVersion:           acc.SchemaVersion,
+			Enabled:                 acc.Enabled,
+			DeliveryMode:            acc.DeliveryMode,
+			FeedID:                  acc.FeedID,
+			MaterializedAt:          acc.MaterializedAt,
+			ContractSchemaVersion:   acc.ContractSchemaVersion,
+			EventsJSONLPathOverride: acc.EventsJSONLPathOverride,
+			ConfigFileExists:        statErr == nil,
+		}
+		if feedSum := loadAgentFeedBindingsSummary(cli.CommandContextOr(cmd, context.Background()), root); feedSum != nil { // Background: request-or-shutdown derived
+			env.AgentFeedBindings = feedSum
+		}
+		env.StewardCoordinator = &stewardCoordinatorSliceSummary{
+			StewardEnqueueJSONLPath: rp.StewardEnqueue,
+			StewardMetricsJSONLPath: rp.StewardMetrics,
+		}
+		streamSummaryDur = time.Since(tss)
+		payload = env
+	}
+	b, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return err
 	}
+	buildDur := time.Since(buildStart) - streamSummaryDur
+	emitDataCellsStageMetrics(root, specLoadDur, buildDur, streamSummaryDur, opts.kindFilter)
+	return cli.WriteOutput(cmd, append(b, '\n'))
+}
 
+func wave7RenderDataCellsTable(cmd *cobra.Command, root string, desc []datacell.CellKindDescriptor, kindFilter string, specLoadDur time.Duration) error {
 	buildStart := time.Now()
-	var streamSummaryDur time.Duration
-
-	if jsonOut {
-		rows := buildDataCellJSONRows(root, desc)
-		var payload any = rows
-		if jsonEnvelope {
-			env := dataCellsJSONEnvelope{Cells: rows}
-			tss := time.Now()
-			if s, ok := loadTestBundleHealthSummary(root); ok {
-				env.TestBundleHealthSummary = &s
-			}
-			if drift, err := datacellregistry.HighVolumeStreamStewardshipDrift(root); err != nil {
-				return errfmt.Newf("stream stewardship drift").Wrap(err)
-			} else if len(drift) > 0 {
-				env.StreamStewardshipDrift = drift
-			}
-			acc, accErr := datacell.ReadAgentChatChannelConfig(root)
-			if accErr != nil {
-				return errfmt.Newf("agent chat channel config").Wrap(accErr)
-			}
-			rp := datacell.RuntimeOrganismMembraneReadPaths(root).AllRuntimePaths()
-			_, statErr := fileutil.Stat(rp.AgentChatChannelConfig)
-			effectiveEvents := datacell.EffectiveAgentChatChannelEventsJSONLPath(root, acc)
-			env.AgentChatChannel = &agentChatChannelPilotSummary{
-				ConfigPath:              rp.AgentChatChannelConfig,
-				EventsJSONLPath:         effectiveEvents,
-				SchemaVersion:           acc.SchemaVersion,
-				Enabled:                 acc.Enabled,
-				DeliveryMode:            acc.DeliveryMode,
-				FeedID:                  acc.FeedID,
-				MaterializedAt:          acc.MaterializedAt,
-				ContractSchemaVersion:   acc.ContractSchemaVersion,
-				EventsJSONLPathOverride: acc.EventsJSONLPathOverride,
-				ConfigFileExists:        statErr == nil,
-			}
-			if feedSum := loadAgentFeedBindingsSummary(cli.CommandContextOr(cmd, context.Background()), root); feedSum != nil { // Background: request-or-shutdown derived
-				env.AgentFeedBindings = feedSum
-			}
-			env.StewardCoordinator = &stewardCoordinatorSliceSummary{
-				StewardEnqueueJSONLPath: rp.StewardEnqueue,
-				StewardMetricsJSONLPath: rp.StewardMetrics,
-			}
-			streamSummaryDur = time.Since(tss)
-			payload = env
-		}
-		b, err := json.MarshalIndent(payload, "", "  ")
-		if err != nil {
-			return err
-		}
-		buildDur := time.Since(buildStart) - streamSummaryDur
-		emitDataCellsStageMetrics(root, specLoadDur, buildDur, streamSummaryDur, kindFilter)
-		return cli.WriteOutput(cmd, append(b, '\n'))
-	}
 	var b strings.Builder
 	if kindFilter != "" {
 		fmt.Fprintf(&b, "Data cells (from spec index; filtered to kind %q; v1: cell_id = kind):\n\n", kindFilter)
@@ -363,8 +388,7 @@ func runDataCells(cmd *cobra.Command, _ []string) error {
 		fmt.Fprintf(&b, "Data cells (from spec index; v1: cell_id = kind):\n\n")
 	}
 	fmt.Fprintf(&b, "%-40s %-36s %-16s %-34s %s\n", "KIND", "CELL_ID", "STORAGE_PROFILE", "PROFILE_CONTRACT", "PRIMARY_PATH")
-	var withProfileContracts int
-	var withoutStorageProfile int
+	var withProfileContracts, withoutStorageProfile int
 	for _, d := range desc {
 		sp := d.StorageProfileWire
 		if sp == "" {
@@ -393,7 +417,7 @@ func runDataCells(cmd *cobra.Command, _ []string) error {
 	}
 	tBundle := time.Now()
 	bundleSum, bundleOK := loadTestBundleHealthSummary(root)
-	streamSummaryDur = time.Since(tBundle)
+	streamSummaryDur := time.Since(tBundle)
 	if hint := formatTestBundleHealthSummaryFooter(bundleSum, bundleOK); hint != "" {
 		fmt.Fprint(&b, hint)
 	} else {
@@ -444,6 +468,8 @@ func primaryPathForDescriptor(projectRoot string, d datacell.CellKindDescriptor)
 	}
 }
 
+var wave7DataCellsStorageFactoryProvider = storagpkg.NewStorageFactory
+
 func loadAgentFeedBindingsSummary(ctx context.Context, projectRoot string) *agentFeedBindingsSummary {
 	if ctx == nil {
 		ctx = context.Background() // Background: request-or-shutdown derived
@@ -453,7 +479,7 @@ func loadAgentFeedBindingsSummary(ctx context.Context, projectRoot string) *agen
 	var sp storagpkg.ObjectStorageProvider
 	var err error
 	if storagpkg.IsTestOrTempProjectRoot(projectRoot) {
-		sp, err = storagpkg.NewFileObjectStorageForTest(projectRoot)
+		sp, err = storagpkg.GetFileObjectStorageForTest(projectRoot)
 		if err == nil {
 			defer func() {
 				if shutdownErr := sp.Shutdown(context.Background()); shutdownErr != nil { // Background: request-or-shutdown derived
@@ -463,17 +489,21 @@ func loadAgentFeedBindingsSummary(ctx context.Context, projectRoot string) *agen
 		}
 	} else {
 		var factory *storagpkg.StorageFactory
-		factory, err = storagpkg.NewStorageFactory(ctx, projectRoot)
+		factory, err = wave7DataCellsStorageFactoryProvider(ctx, projectRoot)
 		if factory != nil {
 			sp = factory.GetStorageForKind(objects.KindAgentFeed)
-			defer func() { _ = sp.Shutdown(context.Background()) }() // Background: request-or-shutdown derived
+			if sp != nil {
+				defer func() {
+					logging.LogSwallowedError(sp.Shutdown(context.Background())) // Background: request-or-shutdown derived
+				}()
+			}
 		}
 	}
 	if err != nil {
 		return nil
 	}
 	sec := pkgctx.NewSystemSecurityContext()
-	stx := pkgctx.NewStorageContext()
+	stx := pkgctx.GetStorageContext()
 	total, err := sp.Count(ctx, sec, storagpkg.ListFilter{Kind: objects.KindAgentFeed})
 	if err != nil {
 		return nil

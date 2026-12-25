@@ -46,7 +46,7 @@ func ResolveFixCommandPlaceholder(
 	filter := parseQueryHintToFilter(targetKind, queryHint)
 
 	// Query storage provider
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	result, queryErr := storageProvider.List(ctx, secCtx, storageCtx, filter)
 	if queryErr != nil {
 		return fixCommand, false, nil, errfmt.Errorf("failed to query %s objects: %w", targetKind, queryErr)
@@ -55,29 +55,33 @@ func ResolveFixCommandPlaceholder(
 	// Extract candidate IDs
 	candidates = make([]string, 0, len(result.Objects))
 	for _, obj := range result.Objects {
-		if id, ok := obj[objects.FieldKeyID].(string); ok {
+		if id := objects.GetString(obj, objects.FieldKeyID); id != "" {
 			candidates = append(candidates, id)
 		}
 	}
 
-	// Apply boolean filter chain resolution
-	// If exactly one match: resolve to that ID
-	// If multiple matches: could use best match logic or leave as placeholder
-	// If no matches: leave as placeholder (or generate create command)
+	// Apply candidate count resolution:
+	// - Exactly one match: resolve to that ID
+	// - Multiple matches: leave as placeholder
+	// - No matches: leave as placeholder
 	if len(candidates) == 1 {
-		// Unique match found - resolve placeholder
 		resolvedCommand = replacePlaceholderInCommand(fixCommand, placeholder, candidates[0])
 		return resolvedCommand, true, candidates, nil
-	} else if len(candidates) > 1 {
-		// Multiple matches - for now, leave as placeholder
-		// TODO: Could implement "best match" logic using additional criteria
-		// (e.g., most recent, closest title match, etc.)
-		return fixCommand, false, candidates, nil
-	} else {
-		// No matches - leave as placeholder
-		// TODO: Could generate a create command here if appropriate
-		return fixCommand, false, nil, nil
 	}
+	if len(candidates) > 1 {
+		return fixCommand, false, candidates, nil
+	}
+	return fixCommand, false, nil, nil
+}
+
+var wave7PlaceholderKindPrefixes = []struct {
+	prefix string
+	kind   string
+}{
+	{prefix: "<MILESTONE_ID", kind: objects.KindMilestone},
+	{prefix: "<PRIORITY_PLAN_ID", kind: objects.KindPriorityPlan},
+	{prefix: "<WORKSTREAM_ID", kind: objects.KindWorkstream},
+	{prefix: "<GOAL_ID", kind: objects.KindGoal},
 }
 
 // parsePlaceholderFromCommand extracts the placeholder and target kind from a fix command
@@ -102,16 +106,11 @@ func parsePlaceholderFromCommand(command string) (placeholder, targetKind string
 	// Extract target kind from placeholder
 	// Format: <MILESTONE_ID:...> -> "milestone"
 	// Format: <PRIORITY_PLAN_ID:...> -> "priority_plan"
-	if strings.HasPrefix(placeholder, "<MILESTONE_ID") {
-		targetKind = objects.KindMilestone
-	} else if strings.HasPrefix(placeholder, "<PRIORITY_PLAN_ID") {
-		targetKind = objects.KindPriorityPlan
-	} else if strings.HasPrefix(placeholder, "<WORKSTREAM_ID") {
-		targetKind = objects.KindWorkstream
-	} else if strings.HasPrefix(placeholder, "<GOAL_ID") {
-		targetKind = objects.KindGoal
-	} else {
-		targetKind = ""
+	for _, entry := range wave7PlaceholderKindPrefixes {
+		if strings.HasPrefix(placeholder, entry.prefix) {
+			targetKind = entry.kind
+			break
+		}
 	}
 
 	return placeholder, targetKind

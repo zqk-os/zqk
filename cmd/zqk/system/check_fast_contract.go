@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // replace --fast with CAS-hash attestation
@@ -19,6 +20,18 @@ const (
 	checkFastPartialVerdict = "PARTIAL CHECK (refs skipped): reference integrity not verified — not an authoritative kernel-health verdict"
 )
 
+func wave7FastContractBoolFlag(cmd *cobra.Command, name string) bool {
+	if cmd == nil || cmd.Flags().Lookup(name) == nil {
+		return false
+	}
+	val, err := cmd.Flags().GetBool(name)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return false
+	}
+	return val
+}
+
 // refuseReducedSurfaceWithMutatingFlags upgrades a reduced surface to a full
 // ref-checking run when --auto-fix or --force is set, instead of erroring.
 // Mutation still requires the full surface; callers that pass --fast --auto-fix
@@ -27,8 +40,8 @@ func refuseReducedSurfaceWithMutatingFlags(cmd *cobra.Command) error {
 	if cmd == nil {
 		return nil
 	}
-	autoFix, _ := cmd.Flags().GetBool(checkFlagAutoFix)
-	force, _ := cmd.Flags().GetBool(checkFlagForce)
+	autoFix := wave7FastContractBoolFlag(cmd, checkFlagAutoFix)
+	force := wave7FastContractBoolFlag(cmd, checkFlagForce)
 	if !autoFix && !force {
 		return nil
 	}
@@ -39,10 +52,10 @@ func refuseReducedSurfaceWithMutatingFlags(cmd *cobra.Command) error {
 	fmt.Fprintf(cmd.ErrOrStderr(), "warning: --fast or --check-refs=false cannot be combined with mutation flags (--auto-fix/--force). Upgrading to full reference integrity check.\n")
 
 	if cmd.Flags().Lookup(checkFlagFast) != nil {
-		_ = cmd.Flags().Set(checkFlagFast, "false")
+		logging.LogSwallowedError(cmd.Flags().Set(checkFlagFast, "false"))
 	}
 	if cmd.Flags().Lookup(checkFlagCheckRefs) != nil {
-		_ = cmd.Flags().Set(checkFlagCheckRefs, "true")
+		logging.LogSwallowedError(cmd.Flags().Set(checkFlagCheckRefs, "true"))
 	}
 	return nil
 }
@@ -57,15 +70,13 @@ func checkRefsReduced(cmd *cobra.Command) bool {
 	if cmd == nil {
 		return false
 	}
-	fast, _ := cmd.Flags().GetBool(checkFlagFast)
-	if fast {
+	if wave7FastContractBoolFlag(cmd, checkFlagFast) {
 		return true
 	}
 	if cmd.Flags().Lookup(checkFlagCheckRefs) == nil {
 		return false
 	}
-	checkRefs, _ := cmd.Flags().GetBool(checkFlagCheckRefs)
-	return !checkRefs
+	return !wave7FastContractBoolFlag(cmd, checkFlagCheckRefs)
 }
 
 func checkFastModeEnabled(cmd *cobra.Command) bool {

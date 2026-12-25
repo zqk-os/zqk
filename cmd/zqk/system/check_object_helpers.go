@@ -194,10 +194,7 @@ func logValidationPhaseStart(checkCtx *CheckObjectContext, phase string) {
 	if checkCtx.Kind != objects.KindAuditEvent && checkCtx.Kind != objects.KindDocEntry {
 		return
 	}
-	verbose := false
-	if checkCtx.Cmd != nil {
-		verbose, _ = checkCtx.Cmd.Flags().GetBool("verbose") //nolint:errcheck // optional Cobra flag; false default is safe
-	}
+	verbose := wave7ObjectHelperOptionalBoolFlag(checkCtx.Cmd, "verbose")
 	sysLogger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	when.When(func() bool {
 		return (phase == "instance_validation" || phase == "reference_integrity" || phase == "integrity") && verbose
@@ -329,13 +326,25 @@ func performAllChecks(checkCtx *CheckObjectContext, objMap map[string]any) Check
 	return result
 }
 
+func wave7ObjectHelperOptionalBoolFlag(cmd *cobra.Command, name string) bool {
+	if cmd == nil || cmd.Flags().Lookup(name) == nil {
+		return false
+	}
+	val, err := cmd.Flags().GetBool(name)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return false
+	}
+	return val
+}
+
 // shouldCheckReferences determines if reference checking should be performed
 func shouldCheckReferences(cmd *cobra.Command) bool {
 	if cmd == nil {
 		return true // Default to checking refs when no command (e.g. background validation)
 	}
-	fastMode, _ := cmd.Flags().GetBool("fast")
-	checkRefs, _ := cmd.Flags().GetBool("check-refs")
+	fastMode := wave7ObjectHelperOptionalBoolFlag(cmd, "fast")
+	checkRefs := wave7ObjectHelperOptionalBoolFlag(cmd, "check-refs")
 	return checkRefs && !fastMode
 }
 
@@ -344,8 +353,8 @@ func shouldAutoFix(cmd *cobra.Command) bool {
 	if cmd == nil {
 		return false // Never auto-fix when no command (e.g. background validation)
 	}
-	autoFix, _ := cmd.Flags().GetBool("auto-fix")
-	force, _ := cmd.Flags().GetBool("force")
+	autoFix := wave7ObjectHelperOptionalBoolFlag(cmd, "auto-fix")
+	force := wave7ObjectHelperOptionalBoolFlag(cmd, "force")
 
 	return autoFix || force
 }

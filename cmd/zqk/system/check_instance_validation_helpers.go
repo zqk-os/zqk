@@ -7,6 +7,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/migration/parser"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -24,20 +25,22 @@ func storageProviderForInstanceValidation(projectRoot string) storage.ObjectStor
 		return nil
 	}
 	if storage.IsTestOrTempProjectRoot(projectRoot) {
-		f, err := storage.NewFileObjectStorageForTest(projectRoot)
+		f, err := storage.GetFileObjectStorageForTest(projectRoot)
 		if f != nil {
-			defer func() { _ = f.Shutdown(context.Background()) }() // Background: request-or-shutdown derived
+			defer func() {
+				logging.LogSwallowedError(f.Shutdown(context.Background())) // Background: request-or-shutdown derived
+			}()
 		}
 		if err != nil {
 			return nil
 		}
 		return f
 	}
-	storageFactory, err := storage.NewStorageFactory(pkgctx.NewSystemContext(), projectRoot)
+	storageProvider, err := createSystemStorageProvider(pkgctx.NewSystemContext(), projectRoot)
 	if err != nil {
 		return nil
 	}
-	return storageFactory.GetStorage()
+	return storageProvider
 }
 
 // InstanceValidationContext groups state for instance validation
@@ -196,8 +199,6 @@ func performValidation(valCtx *InstanceValidationContext) (*validation.Validatio
 // When projectRoot and storageProvider are set, auto_fix_rule objects are consulted first; if a matching
 // rule exists its fix_command_template (with placeholders substituted) is used; otherwise generateFixCommand is used.
 func convertValidationResultsToIssues(result *validation.ValidationResult, err error, objID, kind string, objMap map[string]any, projectRoot string, storageProvider storage.ObjectStorageProvider) []Issue {
-	var issues []Issue
-
 	if err != nil {
 		return []Issue{
 			{
@@ -209,152 +210,150 @@ func convertValidationResultsToIssues(result *validation.ValidationResult, err e
 	}
 
 	loader := GetAutoFixRuleLoader()
-	for _, validationError := range result.Errors {
-		tier := 2 // Default to warning
-		category := "instance_validation"
-		if validationError.Rule == "required" || validationError.Rule == objects.KindLifecycle || validationError.Rule == "no_draft_plane_refs_from_cas" {
-			tier = 1 // Blocking for required fields, lifecycle violations, and cross-plane references
-		}
-		// Elevate unanchored backlog_item goal/req references to Layer 0 fail-closed validation blocker
-		if kind == objects.KindBacklogItem && (validationError.Field == "goal_refs/requirement_refs" || validationError.Rule == "bli_hierarchical_chain" || (strings.Contains(validationError.Field, "goal_refs") && strings.Contains(validationError.Field, "requirement_refs"))) {
-			tier = 1
-			category = categoryIntegrity
-		}
+	issues := wave7ConvertValidationErrors(result.Errors, loader, objID, kind, objMap, projectRoot, storageProvider)
+	issues = append(issues, wave7ConvertValidationWarnings(result.Warnings, loader, objID, kind, objMap, projectRoot, storageProvider)...)
+	return issues
+}
 
+func wave7ConvertValidationErrors(
+	errs []validation.ValidationError,
+	loader *AutoFixRuleLoader,
+	objID, kind string,
+	objMap map[string]any,
+	projectRoot string,
+	storageProvider storage.ObjectStorageProvider,
+) []Issue {
+	issues := make([]Issue, 0, len(errs))
+	for _, validationError := range errs {
+		tier, category := wave7ResolveValidationErrorTierAndCategory(kind, validationError)
 		issue := Issue{
 			Tier:     tier,
 			Category: category,
 			Message:  fmt.Sprintf("%s: %s", validationError.Field, validationError.Message),
 		}
-
-		// Try auto_fix_rule lookup first when storage is available; else use generated fix command
-		fixCmd := ""
-		if projectRoot != emptyValue && storageProvider != nil {
-			fixCmd, _ = loader.GetFixCommand(projectRoot, storageProvider, kind, "instance_validation", tier, validationError.Rule, validationError.Message, objID, validationError.Field, objMap)
-		}
-		if fixCmd == emptyValue {
-			fixCmd = generateFixCommand(objID, kind, validationError.Field, validationError.Message, validationError.Rule, objMap)
-		}
+		fixCmd := wave7LookupOrGenerateFixCommand(loader, projectRoot, storageProvider, objID, kind, "instance_validation", tier, validationError.Rule, validationError.Message, validationError.Field, objMap)
 		if fixCmd != emptyValue {
 			issue.FixCommand = fixCmd
 			issue.AutoFixable = true
 		} else {
-			// Mark errors as auto-fixable if they can be fixed via spec-based fixes
-			// (type coercion, pattern fixes, enum fixes, defaults for required fields, etc.)
-			// Check both Rule field and message content for better detection
-			msgLower := strings.ToLower(validationError.Message)
-			ruleLower := strings.ToLower(validationError.Rule)
-
-			// Tier 1: Required fields can be auto-fixed with defaults
-			if tier == 1 {
-				if ruleLower == "required" || ruleLower == "mincount" || ruleLower == "min_count" {
-					// Check if message indicates a required field that can have a default
-					if strings.Contains(msgLower, "required") || strings.Contains(msgLower, "is required") || strings.Contains(msgLower, "mincount") {
-						issue.AutoFixable = true
-					}
-				}
-			}
-
-			// Tier 2: Type coercion, pattern fixes, enum fixes, length constraints
-			if tier == 2 {
-
-				// Check rule type first (most reliable)
-				// Also check lowercase version in case Rule has different casing
-				switch ruleLower {
-				case "type", "datatype", "pattern", "enum", "in", "mincount", "min_count", "minlength", "min_length", "maxlength", "max_length", "intra_object_duplicate_ref", "duplicate_reference":
-					issue.AutoFixable = true
-				}
-
-				// Also check message content for patterns that indicate fixability
-				// This is a fallback in case Rule field isn't set correctly
-				// Always check message content to catch all fixable issues
-				// Use separate if statements to ensure we check all patterns
-				if strings.Contains(msgLower, "duplicate reference") {
-					issue.AutoFixable = true
-				}
-				if strings.Contains(msgLower, "pattern") || strings.Contains(msgLower, "does not match") {
-					issue.AutoFixable = true
-				}
-				if strings.Contains(msgLower, "datatype") || (strings.Contains(msgLower, "invalid type") && strings.Contains(msgLower, "expected")) || (strings.Contains(msgLower, "expected") && strings.Contains(msgLower, "got")) {
-					issue.AutoFixable = true
-				}
-				if strings.Contains(msgLower, "enum") || strings.Contains(msgLower, "invalid value") || strings.Contains(msgLower, "must be one of") {
-					issue.AutoFixable = true
-				}
-				if strings.Contains(msgLower, "required") && (strings.Contains(msgLower, "is required") || strings.Contains(msgLower, "mincount")) {
-					// Required field issues can sometimes be fixed with defaults
-					issue.AutoFixable = true
-				}
-				if strings.Contains(msgLower, "too short") || strings.Contains(msgLower, "minimum length") || strings.Contains(msgLower, "requires at least") {
-					// min_length violations can be fixed by padding (strings or arrays)
-					issue.AutoFixable = true
-				}
-				if strings.Contains(msgLower, "too long") || strings.Contains(msgLower, "maximum length") || strings.Contains(msgLower, "exceeds maximum") {
-					// max_length violations can be fixed by truncation (strings or arrays)
-					issue.AutoFixable = true
-				}
-				if strings.Contains(msgLower, "items") && (strings.Contains(msgLower, "requires at least") || strings.Contains(msgLower, "exceeds maximum")) {
-					// Array/list length violations
-					issue.AutoFixable = true
-				}
-				// Model tier enum violations are only auto-fixable for known legacy tiers
-				// (via router.ParseModelTierCompat); unknown values must remain flagged
-				// and not be marked auto_fixable or batched for auto-fix.
-				if validationError.Field == objects.FieldKeyModelTier && isEnumValidationError(ruleLower, msgLower) {
-					issue.AutoFixable = canAutoFixModelTier(objMap)
-				}
-			}
+			issue.AutoFixable = wave7IsValidationErrorAutoFixable(tier, validationError, objMap)
 		}
-
 		issues = append(issues, issue)
 	}
+	return issues
+}
 
-	for _, validationWarning := range result.Warnings {
-		// Skip display_length warnings by default (suppressed - display_length is for UI formatting, not data validation)
-		// Users can opt-in by setting ValidateDisplayLength=true in ValidationOptions
+func wave7ResolveValidationErrorTierAndCategory(kind string, validationError validation.ValidationError) (int, string) {
+	tier := 2
+	category := "instance_validation"
+	if validationError.Rule == "required" || validationError.Rule == objects.KindLifecycle || validationError.Rule == "no_draft_plane_refs_from_cas" {
+		tier = 1
+	}
+	if kind == objects.KindBacklogItem && (validationError.Field == "goal_refs/requirement_refs" || validationError.Rule == "bli_hierarchical_chain" || (strings.Contains(validationError.Field, "goal_refs") && strings.Contains(validationError.Field, "requirement_refs"))) {
+		tier = 1
+		category = categoryIntegrity
+	}
+	return tier, category
+}
+
+func wave7IsValidationErrorAutoFixable(tier int, validationError validation.ValidationError, objMap map[string]any) bool {
+	msgLower := strings.ToLower(validationError.Message)
+	ruleLower := strings.ToLower(validationError.Rule)
+	if tier == 1 {
+		if ruleLower == "required" || ruleLower == "mincount" || ruleLower == "min_count" {
+			return strings.Contains(msgLower, "required") || strings.Contains(msgLower, "is required") || strings.Contains(msgLower, "mincount")
+		}
+		return false
+	}
+	if tier != 2 {
+		return false
+	}
+	if validationError.Field == objects.FieldKeyModelTier && isEnumValidationError(ruleLower, msgLower) {
+		return canAutoFixModelTier(objMap)
+	}
+	switch ruleLower {
+	case "type", "datatype", "pattern", "enum", "in", "mincount", "min_count", "minlength", "min_length", "maxlength", "max_length", "intra_object_duplicate_ref", "duplicate_reference":
+		return true
+	}
+	return wave7MessageIndicatesAutoFixable(msgLower)
+}
+
+func wave7MessageIndicatesAutoFixable(msgLower string) bool {
+	if strings.Contains(msgLower, "duplicate reference") ||
+		strings.Contains(msgLower, "pattern") || strings.Contains(msgLower, "does not match") ||
+		strings.Contains(msgLower, "datatype") ||
+		(strings.Contains(msgLower, "invalid type") && strings.Contains(msgLower, "expected")) ||
+		(strings.Contains(msgLower, "expected") && strings.Contains(msgLower, "got")) ||
+		strings.Contains(msgLower, "enum") || strings.Contains(msgLower, "invalid value") || strings.Contains(msgLower, "must be one of") {
+		return true
+	}
+	if strings.Contains(msgLower, "required") && (strings.Contains(msgLower, "is required") || strings.Contains(msgLower, "mincount")) {
+		return true
+	}
+	if strings.Contains(msgLower, "too short") || strings.Contains(msgLower, "minimum length") || strings.Contains(msgLower, "requires at least") ||
+		strings.Contains(msgLower, "too long") || strings.Contains(msgLower, "maximum length") || strings.Contains(msgLower, "exceeds maximum") {
+		return true
+	}
+	return strings.Contains(msgLower, "items") && (strings.Contains(msgLower, "requires at least") || strings.Contains(msgLower, "exceeds maximum"))
+}
+
+func wave7ConvertValidationWarnings(
+	warnings []validation.ValidationWarning,
+	loader *AutoFixRuleLoader,
+	objID, kind string,
+	objMap map[string]any,
+	projectRoot string,
+	storageProvider storage.ObjectStorageProvider,
+) []Issue {
+	var issues []Issue
+	for _, validationWarning := range warnings {
 		ruleLower := strings.ToLower(validationWarning.Rule)
 		if ruleLower == "display_length" {
-			continue // Suppress display_length warnings by default
+			continue
 		}
-
 		issue := Issue{
 			Tier:     3,
 			Category: "instance_validation",
 			Message:  fmt.Sprintf("%s: %s", validationWarning.Field, validationWarning.Message),
 		}
-
-		// Try auto_fix_rule lookup first when storage is available; else use generated fix command
-		fixCmd := ""
-		if projectRoot != emptyValue && storageProvider != nil {
-			fixCmd, _ = loader.GetFixCommand(projectRoot, storageProvider, kind, "instance_validation", 3, validationWarning.Rule, validationWarning.Message, objID, validationWarning.Field, objMap)
-		}
-		if fixCmd == emptyValue {
-			fixCmd = generateFixCommand(objID, kind, validationWarning.Field, validationWarning.Message, validationWarning.Rule, objMap)
-		}
+		fixCmd := wave7LookupOrGenerateFixCommand(loader, projectRoot, storageProvider, objID, kind, "instance_validation", 3, validationWarning.Rule, validationWarning.Message, validationWarning.Field, objMap)
 		if fixCmd != emptyValue {
 			issue.FixCommand = fixCmd
-			// Mark tier 3 warnings as auto-fixable if they have fix commands.
-			// Wall-clock clamp is gated: FixCommand stays advisory for humans;
-			// AutoFixable only when completed_at makes the span definitive.
-			// avoid autofix shrinking in-progress effort.
 			if isWallClockClampWarning(validationWarning.Rule, issue.Message) {
 				issue.AutoFixable = wallClockClampSafeToAutoFix(objMap)
 			} else {
 				issue.AutoFixable = true
 			}
 		} else {
-			// Even without fix commands, some tier 3 issues can be auto-fixed
-			// (e.g., type coercion, length constraints)
 			switch ruleLower {
 			case "semantic_type", "min_length", "minlength", "max_length", "maxlength":
 				issue.AutoFixable = true
 			}
 		}
-
 		issues = append(issues, issue)
 	}
-
 	return issues
+}
+
+func wave7LookupOrGenerateFixCommand(
+	loader *AutoFixRuleLoader,
+	projectRoot string,
+	storageProvider storage.ObjectStorageProvider,
+	objID, kind, category string,
+	tier int,
+	rule, message, field string,
+	objMap map[string]any,
+) string {
+	fixCmd := ""
+	if projectRoot != emptyValue && storageProvider != nil {
+		if resolved, found := loader.GetFixCommand(projectRoot, storageProvider, kind, category, tier, rule, message, objID, field, objMap); found {
+			fixCmd = resolved
+		}
+	}
+	if fixCmd == emptyValue {
+		fixCmd = generateFixCommand(objID, kind, field, message, rule, objMap)
+	}
+	return fixCmd
 }
 
 func isEnumValidationError(ruleLower, msgLower string) bool {

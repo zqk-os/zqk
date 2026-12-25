@@ -428,7 +428,7 @@ func forceExitIfValidationStuck(vpc *ValidationProgressContext, validator *valid
 	logging.Fluent(vpc.Logger).Error("Validation stuck - forcing immediate process exit", err).
 		Log()
 	goroutinelabels.NewGoroutine("system", "force validator stop on stuck").StartSimple(func() {
-		_ = validator.Stop()
+		logging.LogSwallowedError(validator.Stop())
 	})
 	//nolint:gocritic // Intentional: stuck detector must not wait on deferred cleanup
 	os.Exit(1)
@@ -445,7 +445,7 @@ func showValidationProgressWithMetrics(cmd *cobra.Command, ctx *cli.Context, val
 	if !vpc.SuppressProgress {
 		// Clarify that we're validating objects from .zqk/process/ (object ID cache), not all system objects
 		// Object ID cache excludes .zqk/ objects (audit_event, metrics, etc.) for performance
-		_ = outputQueue.EnqueueStderr(fmt.Sprintf("Validating %d objects (from %s/ via object ID cache)...\n", totalTasks, paths.ProcessDir), true) //nolint:errcheck // best-effort progress message enqueue to stderr
+		logging.LogSwallowedError(outputQueue.EnqueueStderr(fmt.Sprintf("Validating %d objects (from %s/ via object ID cache)...\n", totalTasks, paths.ProcessDir), true))
 	}
 
 	// Use command context for timeout to enable proper cancellation
@@ -492,314 +492,23 @@ func showValidationProgressWithMetrics(cmd *cobra.Command, ctx *cli.Context, val
 func discoverObjectsParallel(ctx stdcontext.Context, projectRoot string, operationID string, kinds []string, targetIDs []string, logger logging.Logger, storageProvider storage.ObjectStorageProvider, profile string) (<-chan []scannedFile, func() []scannedFile) {
 	startTime := time.Now()
 	filesChan := make(chan []scannedFile, len(kinds))
-	maxConcurrent := calculateMaxConcurrentWorkers(len(kinds))
-	sem := make(chan struct{}, maxConcurrent)
+	sem := make(chan struct{}, calculateMaxConcurrentWorkers(len(kinds)))
 
 	var wg sync.WaitGroup
-
-	// Periodic progress emission during discovery (best-effort).
-	// This gives early feedback even before validation starts.
 	var totalFound int64
-	progressDone := make(chan struct{})
 
-	// Channel to stream files as they're discovered (for concurrent validation)
-	streamChan := make(chan []scannedFile, 100)
+	streamChan, wrappedFilesChan := wave7StartDiscoveryCounterStream(ctx, filesChan, len(kinds), &totalFound)
 
-	// Create a wrapper channel that updates totalFound as files are sent
-	// This ensures progress shows actual file counts during discovery
-	// Also streams files to streamChan for concurrent validation
-	wrappedFilesChan := make(chan []scannedFile, len(kinds))
-	counterBuilder := goroutinelabels.NewGoroutine("discovery_counter_updater", "updating discovery file counter").
-		WithContext(ctx).
-		AsControlPlane()
-	counterBuilder.StartSimple(func() {
-		defer close(wrappedFilesChan)
-		defer close(streamChan)
-		for files := range filesChan {
-			atomic.AddInt64(&totalFound, int64(len(files)))
-			// Stream files immediately for concurrent validation
-			select {
-			case streamChan <- files:
-			case <-ctx.Done():
-				return
-			}
-			// Also forward to wrappedFilesChan for collection
-			select {
-			case wrappedFilesChan <- files:
-			case <-ctx.Done():
-				return
-			}
-		}
-	})
-
-	// Stop discovery progress ticker when discovery completes
 	discoveryComplete := make(chan struct{})
 	var discoveryCompleteOnce sync.Once
-	var lastCount int64
-	lastCountChangeTime := startTime // Initialize to start time
-	lastProgressEmitTime := startTime
-	tickerBud := goroutinelabels.DefaultBudget()
-	tickerBuilder := goroutinelabels.NewGoroutine("discovery_progress_ticker", "emitting periodic discovery progress").
-		WithContext(ctx).
-		WithCleanup(func() { close(progressDone) })
-	if tickerBud != nil {
-		tickerBuilder = tickerBuilder.WithBudget(tickerBud)
-	}
-	tickerBuilder.StartSimple(func() {
-		t := time.NewTicker(1 * time.Second) // Check more frequently (every 1s) for faster early completion
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-discoveryComplete:
-				// Discovery completed - stop emitting progress
-				return
-			case <-t.C:
-				currentCount := atomic.LoadInt64(&totalFound)
-				now := time.Now()
+	progressDone := wave7StartDiscoveryProgressTicker(ctx, projectRoot, operationID, profile, startTime, storageProvider, logger, &totalFound, discoveryComplete, &discoveryCompleteOnce)
 
-				// Check if count has changed
-				if currentCount != lastCount {
-					lastCount = currentCount
-					lastCountChangeTime = now
-				}
+	wave7LaunchDiscoveryKindWorkers(ctx, projectRoot, operationID, profile, kinds, targetIDs, logger, storageProvider, sem, filesChan, &wg)
+	wave7AwaitDiscoveryCompletion(ctx, &wg, discoveryComplete, &totalFound, logger)
 
-				// If count hasn't changed for 3 seconds, signal early completion
-				// Reduced from 5s to 3s for faster response, and checking every 1s instead of 2s
-				// This prevents waiting unnecessarily when all files are found
-				if lastCount > 0 && now.Sub(lastCountChangeTime) >= 3*time.Second {
-					logging.Fluent(logger).Debug("Discovery count stable - signaling early completion").
-						Int("stable_count", int(lastCount)).
-						String("stable_duration", now.Sub(lastCountChangeTime).String()).
-						Log()
-					discoveryCompleteOnce.Do(func() {
-						close(discoveryComplete)
-					})
-					return
-				}
-
-				// Emit progress every 2 seconds (not every tick)
-				if now.Sub(lastProgressEmitTime) >= 2*time.Second {
-					lastProgressEmitTime = now
-					emitDiscoveryProgressEventViaCoordinator(
-						ctx,
-						projectRoot,
-						storageProvider,
-						operationID, // Use system_check operation ID for unified coordination
-						"",          // overall
-						int(currentCount),
-						time.Since(startTime),
-						profile,
-					)
-				}
-			}
-		}
-	})
-
-	// Process each kind in parallel (with bounded concurrency)
-	for _, kind := range kinds {
-		k := kind // Capture loop variable
-		var semAcquired int32
-
-		discoverBud := goroutinelabels.DefaultBudget()
-		discoverBuilder := goroutinelabels.NewGoroutine(fmt.Sprintf("discover_kind_%s", k), fmt.Sprintf("discovering objects of kind %s", k)).
-			WithWaitGroup(&wg).
-			WithContext(ctx).
-			WithPreCleanup(func() {
-				releaseDiscoverySemaphoreIfAcquired(&semAcquired, sem)
-			}).
-			WithErrorHandler(func(err error) {
-				if err != nil && err != stdcontext.Canceled {
-					logging.Fluent(logger).Debug("Error during discovery for kind").
-						Kind(k).
-						WithError(err).
-						Log()
-				}
-			})
-		if discoverBud != nil {
-			discoverBuilder = discoverBuilder.WithBudget(discoverBud)
-		}
-		discoverBuilder.StartSimple(func() {
-			kindStart := time.Now()
-			// Add per-kind timeout (30 seconds) to prevent one slow kind from blocking all discovery
-			kindCtx, kindCancel := stdcontext.WithTimeout(ctx, 30*time.Second)
-			defer kindCancel()
-
-			// Acquire semaphore with timeout to prevent blocking indefinitely
-			// If we can't acquire within 1 second, skip this kind (others are stuck)
-			semTimer := time.NewTimer(1 * time.Second)
-			select {
-			case sem <- struct{}{}:
-				if !semTimer.Stop() {
-					select {
-					case <-semTimer.C:
-					default:
-					}
-				}
-				// Acquired semaphore - proceed with discovery
-				atomic.StoreInt32(&semAcquired, 1)
-			case <-kindCtx.Done():
-				if !semTimer.Stop() {
-					select {
-					case <-semTimer.C:
-					default:
-					}
-				}
-				// Context cancelled before we could start
-				logging.Fluent(logger).Debug("Kind discovery cancelled before semaphore acquisition").
-					Kind(k).
-					WithError(kindCtx.Err()).
-					Log()
-				return
-			case <-semTimer.C:
-				// Can't acquire semaphore - likely all slots taken by stuck goroutines
-				logging.Fluent(logger).Warn("Kind discovery skipped - semaphore unavailable (other kinds may be stuck)").
-					Kind(k).
-					Log()
-				return
-			}
-
-			// Scan kind and emit a per-kind progress snapshot.
-			// Write to filesChan - wrapper goroutine will update counter and forward to wrappedFilesChan
-			err := processKindForDiscovery(projectRoot, k, targetIDs, logger, filesChan, sem, kindCtx, storageProvider, profile)
-			kindDuration := time.Since(kindStart)
-
-			if err != nil && err != stdcontext.Canceled && err != stdcontext.DeadlineExceeded {
-				logging.Fluent(logger).Debug("Error during kind discovery").
-					Kind(k).
-					WithError(err).
-					ElapsedString(kindDuration.String()).
-					Log()
-			}
-
-			// Log if kind took a long time or timed out
-			if kindDuration > 20*time.Second {
-				when.When(func() bool { return err == stdcontext.DeadlineExceeded }).Then(func() {
-					logging.Fluent(logger).Warn("Kind discovery timed out").
-						Kind(k).
-						ElapsedString(kindDuration.String()).
-						Log()
-				}).OrElse(func() {
-					logging.Fluent(logger).Info("Kind discovery took longer than expected").
-						Kind(k).
-						ElapsedString(kindDuration.String()).
-						Log()
-				}).Run()
-			}
-
-			emitDiscoveryProgressEventViaCoordinator(
-				ctx,
-				projectRoot,
-				storageProvider,
-				operationID, // Use system_check operation ID for unified coordination
-				k,
-				-1, // unknown at this level; overall counter is updated when results are collected
-				kindDuration,
-				profile,
-			)
-		})
-	}
-
-	// Wait for all goroutines to complete OR early completion signal
-	// CRITICAL: Use shorter timeout (45 seconds) and proceed immediately after timeout
-	// Also check for early completion when count stabilizes (no change for 5s)
-	timeout := 45 * time.Second
-	waitDone := make(chan struct{})
-
-	// Start wait in goroutine, but don't block on it
-	waitBuilder := goroutinelabels.NewGoroutine("discover_wait_group", "waiting for discovery wait group").
-		WithContext(ctx).
-		AsControlPlane().
-		WithCleanup(func() {
-			close(waitDone)
-		})
-	waitBuilder.StartSimple(func() {
-		wg.Wait()
-	})
-
-	// Wait with timeout OR early completion signal - proceed immediately when count stabilizes
-	discTimer := time.NewTimer(timeout)
-	select {
-	case <-waitDone:
-		discTimer.Stop()
-		// All goroutines completed normally
-		logging.Fluent(logger).Debug("Discovery completed - all goroutines finished").
-			Int("total_found", int(atomic.LoadInt64(&totalFound))).
-			Log()
-	case <-discoveryComplete:
-		discTimer.Stop()
-		// Count stabilized - proceed with results found so far
-		logging.Fluent(logger).Debug("Discovery count stabilized - proceeding with results found so far").
-			Int("total_found", int(atomic.LoadInt64(&totalFound))).
-			DiagNote("Some kinds may still be running in background - proceeding with files found so far").
-			Log()
-	case <-discTimer.C:
-		// Timeout - proceed immediately with partial results
-		// Don't wait for wg.Wait() - stuck goroutines will continue in background
-		logging.Fluent(logger).Warn("Discovery timeout - proceeding with partial results immediately").
-			Timeout(timeout.String()).
-			Int("total_found_so_far", int(atomic.LoadInt64(&totalFound))).
-			DiagNote("Some kinds may still be running in background - proceeding with files found so far").
-			Log()
-	case <-ctx.Done():
-		discTimer.Stop()
-		// Context cancelled
-		logging.Fluent(logger).Debug("Discovery cancelled while waiting").
-			WithError(ctx.Err()).
-			Log()
-	}
-
-	// Close channel to signal discovery completion (even if some goroutines are still running)
-	// This allows collection to proceed with partial results
-	// CRITICAL: Close filesChan to unblock wrapper goroutine, even if discovery goroutines are stuck
 	close(filesChan)
+	allFiles := wave7CollectDiscoveryFiles(ctx, wrappedFilesChan, &totalFound, logger)
 
-	// Collect results from wrapped channel with timeout
-	// Note: totalFound is already updated by the wrapper goroutine as files are discovered
-	// The wrapper goroutine reads from filesChan and forwards to wrappedFilesChan
-	// If wrapper is stuck, we'll timeout and proceed with empty results (files already counted in totalFound)
-	collectionTimeout := 10 * time.Second
-	collectionDone := make(chan []scannedFile, 1)
-
-	collectBuilder := goroutinelabels.NewGoroutine("discovery_collect_results", "collecting discovery results").
-		WithContext(ctx).
-		AsControlPlane()
-	collectBuilder.StartSimple(func() {
-		allFiles := collectDiscoveryResults(wrappedFilesChan)
-		collectionDone <- allFiles
-	})
-
-	var allFiles []scannedFile
-	collectTimer := time.NewTimer(collectionTimeout)
-	select {
-	case allFiles = <-collectionDone:
-		collectTimer.Stop()
-		// Collection completed successfully
-		logging.Fluent(logger).Debug("Discovery result collection completed").
-			Int("files_collected", len(allFiles)).
-			Int("total_found_counter", int(atomic.LoadInt64(&totalFound))).
-			Log()
-	case <-collectTimer.C:
-		// Collection timeout - wrapper goroutine may be stuck
-		// Use the counter value as estimate (files were already counted as they were discovered)
-		logging.Fluent(logger).Warn("Discovery result collection timeout - wrapper goroutine may be stuck").
-			Timeout(collectionTimeout.String()).
-			Int("total_found_counter", int(atomic.LoadInt64(&totalFound))).
-			DiagNote("Proceeding with empty file list - files were already counted during discovery").
-			Log()
-		allFiles = []scannedFile{}
-		// Close wrappedFilesChan to unblock wrapper if it's waiting
-		// This is safe because we're not reading from it anymore
-		select {
-		case <-wrappedFilesChan:
-			// Drain any remaining items
-		default:
-		}
-	}
-
-	// Stop discovery progress ticker now that discovery is complete
-	// Use sync.Once to prevent double-close panic (ticker may have already closed it)
 	discoveryCompleteOnce.Do(func() {
 		close(discoveryComplete)
 	})
@@ -807,20 +516,243 @@ func discoverObjectsParallel(ctx stdcontext.Context, projectRoot string, operati
 	case <-progressDone:
 	default:
 	}
-	duration := time.Since(startTime)
 
-	// Emit completion event via coordinator
 	emitDiscoveryCompletionEventViaCoordinator(
 		ctx, projectRoot, storageProvider,
-		kinds, "", // targetKind empty for multi-kind discovery
-		len(allFiles), duration, profile)
+		kinds, "",
+		len(allFiles), time.Since(startTime), profile)
 
-	// Return streaming channel and a function to collect final results
-	collectFinalResults := func() []scannedFile {
-		return allFiles
+	return streamChan, func() []scannedFile { return allFiles }
+}
+
+func wave7StartDiscoveryCounterStream(ctx stdcontext.Context, filesChan <-chan []scannedFile, kindCount int, totalFound *int64) (chan []scannedFile, chan []scannedFile) {
+	streamChan := make(chan []scannedFile, 100)
+	wrappedFilesChan := make(chan []scannedFile, kindCount)
+	counterBuilder := goroutinelabels.NewGoroutine("discovery_counter_updater", "updating discovery file counter").
+		WithContext(ctx).
+		AsControlPlane()
+	counterBuilder.StartSimple(func() {
+		defer close(wrappedFilesChan)
+		defer close(streamChan)
+		for files := range filesChan {
+			atomic.AddInt64(totalFound, int64(len(files)))
+			select {
+			case streamChan <- files:
+			case <-ctx.Done():
+				return
+			}
+			select {
+			case wrappedFilesChan <- files:
+			case <-ctx.Done():
+				return
+			}
+		}
+	})
+	return streamChan, wrappedFilesChan
+}
+
+func wave7StartDiscoveryProgressTicker(
+	ctx stdcontext.Context,
+	projectRoot, operationID, profile string,
+	startTime time.Time,
+	storageProvider storage.ObjectStorageProvider,
+	logger logging.Logger,
+	totalFound *int64,
+	discoveryComplete chan struct{},
+	discoveryCompleteOnce *sync.Once,
+) <-chan struct{} {
+	progressDone := make(chan struct{})
+	tickerBuilder := goroutinelabels.NewGoroutine("discovery_progress_ticker", "emitting periodic discovery progress").
+		WithContext(ctx).
+		WithCleanup(func() { close(progressDone) })
+	if tickerBud := goroutinelabels.DefaultBudget(); tickerBud != nil {
+		tickerBuilder = tickerBuilder.WithBudget(tickerBud)
+	}
+	tickerBuilder.StartSimple(func() {
+		t := time.NewTicker(1 * time.Second)
+		defer t.Stop()
+		var lastCount int64
+		lastCountChangeTime := startTime
+		lastProgressEmitTime := startTime
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-discoveryComplete:
+				return
+			case <-t.C:
+				currentCount := atomic.LoadInt64(totalFound)
+				now := time.Now()
+				if currentCount != lastCount {
+					lastCount = currentCount
+					lastCountChangeTime = now
+				}
+				if lastCount > 0 && now.Sub(lastCountChangeTime) >= 3*time.Second {
+					logging.Fluent(logger).Debug("Discovery count stable - signaling early completion").
+						Int("stable_count", int(lastCount)).
+						String("stable_duration", now.Sub(lastCountChangeTime).String()).
+						Log()
+					discoveryCompleteOnce.Do(func() { close(discoveryComplete) })
+					return
+				}
+				if now.Sub(lastProgressEmitTime) >= 2*time.Second {
+					lastProgressEmitTime = now
+					emitDiscoveryProgressEventViaCoordinator(
+						ctx, projectRoot, storageProvider, operationID, "", int(currentCount), time.Since(startTime), profile,
+					)
+				}
+			}
+		}
+	})
+	return progressDone
+}
+
+func wave7LaunchDiscoveryKindWorkers(
+	ctx stdcontext.Context,
+	projectRoot, operationID, profile string,
+	kinds, targetIDs []string,
+	logger logging.Logger,
+	storageProvider storage.ObjectStorageProvider,
+	sem chan struct{},
+	filesChan chan<- []scannedFile,
+	wg *sync.WaitGroup,
+) {
+	for _, kind := range kinds {
+		k := kind
+		var semAcquired int32
+		discoverBuilder := goroutinelabels.NewGoroutine(fmt.Sprintf("discover_kind_%s", k), fmt.Sprintf("discovering objects of kind %s", k)).
+			WithWaitGroup(wg).
+			WithContext(ctx).
+			WithPreCleanup(func() { releaseDiscoverySemaphoreIfAcquired(&semAcquired, sem) }).
+			WithErrorHandler(func(err error) {
+				if err != nil && err != stdcontext.Canceled {
+					logging.Fluent(logger).Debug("Error during discovery for kind").Kind(k).WithError(err).Log()
+				}
+			})
+		if discoverBud := goroutinelabels.DefaultBudget(); discoverBud != nil {
+			discoverBuilder = discoverBuilder.WithBudget(discoverBud)
+		}
+		discoverBuilder.StartSimple(func() {
+			wave7RunDiscoveryKindWorker(ctx, projectRoot, operationID, profile, k, targetIDs, logger, storageProvider, sem, &semAcquired, filesChan)
+		})
+	}
+}
+
+func wave7RunDiscoveryKindWorker(
+	ctx stdcontext.Context,
+	projectRoot, operationID, profile, kind string,
+	targetIDs []string,
+	logger logging.Logger,
+	storageProvider storage.ObjectStorageProvider,
+	sem chan struct{},
+	semAcquired *int32,
+	filesChan chan<- []scannedFile,
+) {
+	kindStart := time.Now()
+	kindCtx, kindCancel := stdcontext.WithTimeout(ctx, 30*time.Second)
+	defer kindCancel()
+
+	semTimer := time.NewTimer(1 * time.Second)
+	select {
+	case sem <- struct{}{}:
+		wave7StopTimer(semTimer)
+		atomic.StoreInt32(semAcquired, 1)
+	case <-kindCtx.Done():
+		wave7StopTimer(semTimer)
+		logging.Fluent(logger).Debug("Kind discovery cancelled before semaphore acquisition").
+			Kind(kind).WithError(kindCtx.Err()).Log()
+		return
+	case <-semTimer.C:
+		logging.Fluent(logger).Warn("Kind discovery skipped - semaphore unavailable (other kinds may be stuck)").
+			Kind(kind).Log()
+		return
 	}
 
-	return streamChan, collectFinalResults
+	err := processKindForDiscovery(projectRoot, kind, targetIDs, logger, filesChan, sem, kindCtx, storageProvider, profile)
+	kindDuration := time.Since(kindStart)
+	if err != nil && err != stdcontext.Canceled && err != stdcontext.DeadlineExceeded {
+		logging.Fluent(logger).Debug("Error during kind discovery").
+			Kind(kind).WithError(err).ElapsedString(kindDuration.String()).Log()
+	}
+	if kindDuration > 20*time.Second {
+		when.When(func() bool { return err == stdcontext.DeadlineExceeded }).Then(func() {
+			logging.Fluent(logger).Warn("Kind discovery timed out").Kind(kind).ElapsedString(kindDuration.String()).Log()
+		}).OrElse(func() {
+			logging.Fluent(logger).Info("Kind discovery took longer than expected").Kind(kind).ElapsedString(kindDuration.String()).Log()
+		}).Run()
+	}
+	emitDiscoveryProgressEventViaCoordinator(ctx, projectRoot, storageProvider, operationID, kind, -1, kindDuration, profile)
+}
+
+func wave7StopTimer(t *time.Timer) {
+	if !t.Stop() {
+		select {
+		case <-t.C:
+		default:
+		}
+	}
+}
+
+func wave7AwaitDiscoveryCompletion(ctx stdcontext.Context, wg *sync.WaitGroup, discoveryComplete <-chan struct{}, totalFound *int64, logger logging.Logger) {
+	timeout := 45 * time.Second
+	waitDone := make(chan struct{})
+	waitBuilder := goroutinelabels.NewGoroutine("discover_wait_group", "waiting for discovery wait group").
+		WithContext(ctx).
+		AsControlPlane().
+		WithCleanup(func() { close(waitDone) })
+	waitBuilder.StartSimple(func() { wg.Wait() })
+
+	discTimer := time.NewTimer(timeout)
+	select {
+	case <-waitDone:
+		discTimer.Stop()
+		logging.Fluent(logger).Debug("Discovery completed - all goroutines finished").
+			Int("total_found", int(atomic.LoadInt64(totalFound))).Log()
+	case <-discoveryComplete:
+		discTimer.Stop()
+		logging.Fluent(logger).Debug("Discovery count stabilized - proceeding with results found so far").
+			Int("total_found", int(atomic.LoadInt64(totalFound))).
+			DiagNote("Some kinds may still be running in background - proceeding with files found so far").Log()
+	case <-discTimer.C:
+		logging.Fluent(logger).Warn("Discovery timeout - proceeding with partial results immediately").
+			Timeout(timeout.String()).
+			Int("total_found_so_far", int(atomic.LoadInt64(totalFound))).
+			DiagNote("Some kinds may still be running in background - proceeding with files found so far").Log()
+	case <-ctx.Done():
+		discTimer.Stop()
+		logging.Fluent(logger).Debug("Discovery cancelled while waiting").WithError(ctx.Err()).Log()
+	}
+}
+
+func wave7CollectDiscoveryFiles(ctx stdcontext.Context, wrappedFilesChan <-chan []scannedFile, totalFound *int64, logger logging.Logger) []scannedFile {
+	collectionTimeout := 10 * time.Second
+	collectionDone := make(chan []scannedFile, 1)
+	collectBuilder := goroutinelabels.NewGoroutine("discovery_collect_results", "collecting discovery results").
+		WithContext(ctx).
+		AsControlPlane()
+	collectBuilder.StartSimple(func() {
+		collectionDone <- collectDiscoveryResults(wrappedFilesChan)
+	})
+
+	collectTimer := time.NewTimer(collectionTimeout)
+	select {
+	case allFiles := <-collectionDone:
+		collectTimer.Stop()
+		logging.Fluent(logger).Debug("Discovery result collection completed").
+			Int("files_collected", len(allFiles)).
+			Int("total_found_counter", int(atomic.LoadInt64(totalFound))).Log()
+		return allFiles
+	case <-collectTimer.C:
+		logging.Fluent(logger).Warn("Discovery result collection timeout - wrapper goroutine may be stuck").
+			Timeout(collectionTimeout.String()).
+			Int("total_found_counter", int(atomic.LoadInt64(totalFound))).
+			DiagNote("Proceeding with empty file list - files were already counted during discovery").Log()
+		select {
+		case <-wrappedFilesChan:
+		default:
+		}
+		return []scannedFile{}
+	}
 }
 
 func releaseDiscoverySemaphoreIfAcquired(semAcquired *int32, sem chan struct{}) {
@@ -835,17 +767,16 @@ func releaseDiscoverySemaphoreIfAcquired(semAcquired *int32, sem chan struct{}) 
 // Use when cache is populated for this project so discovery is O(cache) in-memory instead of O(kinds × list/scan).
 // Kinds are processed in parallel so the enqueue consumer gets batches sooner and validation can start earlier.
 // Returns same shape as discoverObjectsParallel: stream of []scannedFile and collectFinalResults.
-func discoverFromCache(ctx stdcontext.Context, projectRoot, operationID string, kinds, targetIDs []string, cache *ObjectIDCache, logger logging.Logger, storageProvider storage.ObjectStorageProvider, profile string) (<-chan []scannedFile, func() []scannedFile) {
+func discoverFromCache(ctx stdcontext.Context, projectRoot, operationID string, kinds, targetIDs []string, cache *ObjectIDCache, _ logging.Logger, storageProvider storage.ObjectStorageProvider, profile string) (<-chan []scannedFile, func() []scannedFile) {
 	streamChan := make(chan []scannedFile, len(kinds)+1)
 	collectChan := make(chan []scannedFile, len(kinds))
 	allFilesChan := make(chan []scannedFile, 1)
 	startTime := time.Now()
-	targetSet := make(map[string]bool)
+	targetSet := make(map[string]bool, len(targetIDs))
 	for _, id := range targetIDs {
 		targetSet[id] = true
 	}
 
-	maxConcurrent := calculateMaxConcurrentWorkers(len(kinds))
 	kindsCh := make(chan string, len(kinds))
 	for _, k := range kinds {
 		kindsCh <- k
@@ -854,109 +785,12 @@ func discoverFromCache(ctx stdcontext.Context, projectRoot, operationID string, 
 
 	var totalDiscovered int64
 	progressDone := make(chan struct{})
-	progressBuilder := goroutinelabels.NewGoroutine("discover_cache_progress_heartbeat", "emitting discovery progress from cache").
-		AsControlPlane().
-		WithContext(ctx)
-	progressBuilder.StartSimple(func() {
-		ticker := time.NewTicker(500 * time.Millisecond)
-		defer ticker.Stop()
-		lastCount := int64(0)
-		lastEmitTime := time.Now()
+	wave7StartCacheProgressHeartbeat(ctx, projectRoot, operationID, profile, startTime, storageProvider, &totalDiscovered, progressDone)
 
-		for {
-			select {
-			case <-progressDone:
-				return
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				currentCount := atomic.LoadInt64(&totalDiscovered)
-				now := time.Now()
-				if currentCount != lastCount || now.Sub(lastEmitTime) >= 2*time.Second {
-					lastCount = currentCount
-					lastEmitTime = now
-					emitDiscoveryProgressEventViaCoordinator(
-						ctx,
-						projectRoot,
-						storageProvider,
-						operationID,
-						"",
-						int(currentCount),
-						time.Since(startTime),
-						profile,
-					)
-				}
-			}
-		}
-	})
-
+	maxConcurrent := calculateMaxConcurrentWorkers(len(kinds))
 	var workerWg sync.WaitGroup
-	for i := 0; i < maxConcurrent; i++ {
-		workerID := i
-		cacheBuilder := goroutinelabels.NewGoroutine(fmt.Sprintf("discover_cache_worker_%d", workerID), "discovery from cache worker").
-			WithContext(ctx).
-			WithWaitGroup(&workerWg)
-		if cacheBud := goroutinelabels.DefaultBudget(); cacheBud != nil {
-			cacheBuilder = cacheBuilder.WithBudget(cacheBud)
-		}
-		cacheBuilder.StartSimple(func() {
-			for kind := range kindsCh {
-				if ctx != nil && ctx.Err() != nil {
-					return
-				}
-				entries := cache.GetEntriesByKind(kind)
-				if len(entries) == 0 {
-					continue
-				}
-				files := make([]scannedFile, 0, len(entries))
-				for _, e := range entries {
-					if e == nil || e.ID == emptyValue || e.Kind == emptyValue {
-						continue
-					}
-					if e.FilePath == emptyValue {
-						continue
-					}
-					if len(targetSet) > 0 && !targetSet[e.ID] {
-						continue
-					}
-					path := e.FilePath
-					// Draft-plane objects reside outside the CAS membrane and belong to the
-					// object draft plane summary, not in-membrane Layer 0-3 validation.
-					if storage.IsObjectDraftPlanePath(projectRoot, path) {
-						continue
-					}
-					// Object-id-cache often lags CAS hash renames (path still names the
-					// deleted blob). Re-resolve via listing index before enqueueing so
-					// validators do not emit false "stale index entry" Tier-1 blockers.
-					if caspkg.CachePathNeedsCASResolve(path) {
-						if live, ok := caspkg.ResolveLiveCASFilePath(projectRoot, kind, e.ID); ok {
-							path = live
-							// Persist heal so the next process does not rediscover ghosts.
-							_ = UpdateObjectIDCache(e.ID, kind, live) //nolint:errcheck // best-effort
-						} else {
-							// Deleted / draft-moved: drop ghost cache entry from this run.
-							InvalidateObjectIDCache(e.ID)
-							continue
-						}
-					}
-					files = append(files, scannedFile{ObjectID: e.ID, Kind: kind, Path: path})
-				}
-				if len(files) == 0 {
-					continue
-				}
-				atomic.AddInt64(&totalDiscovered, int64(len(files)))
-				select {
-				case streamChan <- files:
-					collectChan <- files
-				case <-ctx.Done():
-					return
-				}
-			}
-		})
-	}
+	wave7StartCacheDiscoveryWorkers(ctx, projectRoot, maxConcurrent, kindsCh, cache, targetSet, &totalDiscovered, streamChan, collectChan, &workerWg)
 
-	// Coordinator: wait for all workers, close stream and collect channels, then emit event.
-	// AsControlPlane guarantees this coordinator is never throttled or dropped by worker budgets.
 	coordBuilder := goroutinelabels.NewGoroutine("discover_from_cache_coordinator", "closing discovery stream and collecting results").
 		WithContext(ctx).
 		AsControlPlane()
@@ -967,8 +801,6 @@ func discoverFromCache(ctx stdcontext.Context, projectRoot, operationID string, 
 		close(collectChan)
 	})
 
-	// Collector: aggregate all batches for collectFinalResults and emit completion event.
-	// AsControlPlane guarantees this collector is never throttled or dropped by worker budgets.
 	aggBuilder := goroutinelabels.NewGoroutine("discover_from_cache_collector", "aggregating discovery results").
 		WithContext(ctx).
 		AsControlPlane()
@@ -981,10 +813,114 @@ func discoverFromCache(ctx stdcontext.Context, projectRoot, operationID string, 
 		emitDiscoveryCompletionEventViaCoordinator(ctx, projectRoot, storageProvider, kinds, "", len(all), time.Since(startTime), profile)
 	})
 
-	collectFinalResults := func() []scannedFile {
-		return <-allFilesChan
+	return streamChan, func() []scannedFile { return <-allFilesChan }
+}
+
+func wave7StartCacheProgressHeartbeat(
+	ctx stdcontext.Context,
+	projectRoot, operationID, profile string,
+	startTime time.Time,
+	storageProvider storage.ObjectStorageProvider,
+	totalDiscovered *int64,
+	progressDone <-chan struct{},
+) {
+	progressBuilder := goroutinelabels.NewGoroutine("discover_cache_progress_heartbeat", "emitting discovery progress from cache").
+		AsControlPlane().
+		WithContext(ctx)
+	progressBuilder.StartSimple(func() {
+		ticker := time.NewTicker(500 * time.Millisecond)
+		defer ticker.Stop()
+		lastCount := int64(0)
+		lastEmitTime := time.Now()
+		for {
+			select {
+			case <-progressDone:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				currentCount := atomic.LoadInt64(totalDiscovered)
+				now := time.Now()
+				if currentCount != lastCount || now.Sub(lastEmitTime) >= 2*time.Second {
+					lastCount = currentCount
+					lastEmitTime = now
+					emitDiscoveryProgressEventViaCoordinator(
+						ctx, projectRoot, storageProvider, operationID, "", int(currentCount), time.Since(startTime), profile,
+					)
+				}
+			}
+		}
+	})
+}
+
+func wave7StartCacheDiscoveryWorkers(
+	ctx stdcontext.Context,
+	projectRoot string,
+	maxConcurrent int,
+	kindsCh <-chan string,
+	cache *ObjectIDCache,
+	targetSet map[string]bool,
+	totalDiscovered *int64,
+	streamChan chan<- []scannedFile,
+	collectChan chan<- []scannedFile,
+	workerWg *sync.WaitGroup,
+) {
+	for i := 0; i < maxConcurrent; i++ {
+		cacheBuilder := goroutinelabels.NewGoroutine(fmt.Sprintf("discover_cache_worker_%d", i), "discovery from cache worker").
+			WithContext(ctx).
+			WithWaitGroup(workerWg)
+		if cacheBud := goroutinelabels.DefaultBudget(); cacheBud != nil {
+			cacheBuilder = cacheBuilder.WithBudget(cacheBud)
+		}
+		cacheBuilder.StartSimple(func() {
+			for kind := range kindsCh {
+				if ctx != nil && ctx.Err() != nil {
+					return
+				}
+				files := wave7CollectCachedFilesForKind(projectRoot, kind, cache.GetEntriesByKind(kind), targetSet)
+				if len(files) == 0 {
+					continue
+				}
+				atomic.AddInt64(totalDiscovered, int64(len(files)))
+				select {
+				case streamChan <- files:
+					collectChan <- files
+				case <-ctx.Done():
+					return
+				}
+			}
+		})
 	}
-	return streamChan, collectFinalResults
+}
+
+func wave7CollectCachedFilesForKind(projectRoot, kind string, entries []*ObjectIDCacheEntry, targetSet map[string]bool) []scannedFile {
+	if len(entries) == 0 {
+		return nil
+	}
+	files := make([]scannedFile, 0, len(entries))
+	for _, e := range entries {
+		if e == nil || e.ID == emptyValue || e.Kind == emptyValue || e.FilePath == emptyValue {
+			continue
+		}
+		if len(targetSet) > 0 && !targetSet[e.ID] {
+			continue
+		}
+		path := e.FilePath
+		if storage.IsObjectDraftPlanePath(projectRoot, path) {
+			continue
+		}
+		if caspkg.CachePathNeedsCASResolve(path) {
+			if live, ok := caspkg.ResolveLiveCASFilePath(projectRoot, kind, e.ID); ok {
+				path = live
+				logging.LogSwallowedError(UpdateObjectIDCache(e.ID, kind, live))
+			} else {
+				InvalidateObjectIDCache(e.ID)
+				continue
+			}
+		}
+		files = append(files, scannedFile{ObjectID: e.ID, Kind: kind, Path: path})
+	}
+	return files
 }
 
 // scanObjectFilesWithContext scans a directory for object files with context cancellation and timeout.
