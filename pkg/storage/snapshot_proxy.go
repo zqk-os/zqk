@@ -5,7 +5,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -31,55 +30,39 @@ func NewProxyStorage(underlying ObjectStorageProvider, queue *SnapshotOperationQ
 	}
 }
 
+func (p *ProxyStorage) setSnapshotActive(lockName string, active bool, logEvent string) {
+	runStorageLock(&p.mu, lockName, func() {
+		p.snapshotActive = active
+		StorageLog(p.logger).Info(logEvent).Log()
+	})
+}
+
+func (p *ProxyStorage) isSnapshotActiveWithLock(lockName string) bool {
+	var active bool
+	runStorageRLock(&p.mu, lockName, func() {
+		active = p.snapshotActive
+	})
+	return active
+}
+
 // BeginSnapshot activates the proxy (operations will be queued)
 func (p *ProxyStorage) BeginSnapshot() {
-	_ = concurrency.RunInLockOrLog(
-		&p.mu, locknames.LockNameSnapshotProxyBegin, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			p.snapshotActive = true
-			StorageLog(p.logger).Info(LogEventStorageSnapshotProxyActivatedInfo).Log()
-			return nil
-		},
-	)
+	p.setSnapshotActive(locknames.LockNameSnapshotProxyBegin, true, LogEventStorageSnapshotProxyActivatedInfo)
 }
 
 // EndSnapshot deactivates the proxy (operations will execute normally)
 func (p *ProxyStorage) EndSnapshot() {
-	_ = concurrency.RunInLockOrLog(
-		&p.mu, locknames.LockNameSnapshotProxyEnd, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			p.snapshotActive = false
-			StorageLog(p.logger).Info(LogEventStorageSnapshotProxyDeactivatedInfo).Log()
-			return nil
-		},
-	)
+	p.setSnapshotActive(locknames.LockNameSnapshotProxyEnd, false, LogEventStorageSnapshotProxyDeactivatedInfo)
 }
 
 // IsSnapshotActive returns whether snapshot is currently active
 func (p *ProxyStorage) IsSnapshotActive() bool {
-	var active bool
-	_ = concurrency.RunInRLockOrLog(
-		&p.mu, locknames.LockNameSnapshotProxyIsActive, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			active = p.snapshotActive
-			return nil
-		},
-	)
-	return active
+	return p.isSnapshotActiveWithLock(locknames.LockNameSnapshotProxyIsActive)
 }
 
 // Create creates a new object (proxied during snapshot)
 func (p *ProxyStorage) Create(ctx context.Context, secCtx *pkgctx.SecurityContext, obj map[string]any) error {
-	var snapshotActive bool
-	_ = concurrency.RunInRLockOrLog(
-		&p.mu, locknames.LockNameSnapshotProxyCreateCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			snapshotActive = p.snapshotActive
-			return nil
-		},
-	)
-
-	if snapshotActive {
+	if p.isSnapshotActiveWithLock(locknames.LockNameSnapshotProxyCreateCheck) {
 		// Queue operation instead of executing
 		objectID, _ := obj[objects.FieldKeyID].(string)
 		kind, _ := obj[objects.FieldKeyKind].(string)
@@ -107,16 +90,7 @@ func (p *ProxyStorage) Create(ctx context.Context, secCtx *pkgctx.SecurityContex
 
 // Read retrieves an object (proxied if object has pending writes)
 func (p *ProxyStorage) Read(ctx context.Context, secCtx *pkgctx.SecurityContext, id string) (map[string]any, error) {
-	var snapshotActive bool
-	_ = concurrency.RunInRLockOrLog(
-		&p.mu, locknames.LockNameSnapshotProxyReadCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			snapshotActive = p.snapshotActive
-			return nil
-		},
-	)
-
-	if snapshotActive {
+	if p.isSnapshotActiveWithLock(locknames.LockNameSnapshotProxyReadCheck) {
 		// Check if object has pending writes
 		if p.queue.HasPendingWrite(id) {
 			// Return data from most recent queued write for consistency
@@ -137,16 +111,7 @@ func (p *ProxyStorage) Read(ctx context.Context, secCtx *pkgctx.SecurityContext,
 
 // Update updates an existing object (proxied during snapshot)
 func (p *ProxyStorage) Update(ctx context.Context, secCtx *pkgctx.SecurityContext, id string, updates map[string]any) error {
-	var snapshotActive bool
-	_ = concurrency.RunInRLockOrLog(
-		&p.mu, locknames.LockNameSnapshotProxyUpdateCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			snapshotActive = p.snapshotActive
-			return nil
-		},
-	)
-
-	if snapshotActive {
+	if p.isSnapshotActiveWithLock(locknames.LockNameSnapshotProxyUpdateCheck) {
 		// Queue operation instead of executing
 		op := &SnapshotOperation{
 			Type:      SnapshotOpUpdate,
@@ -170,16 +135,7 @@ func (p *ProxyStorage) Update(ctx context.Context, secCtx *pkgctx.SecurityContex
 
 // Delete deletes an object (proxied during snapshot)
 func (p *ProxyStorage) Delete(ctx context.Context, secCtx *pkgctx.SecurityContext, id string, cascade bool) error {
-	var snapshotActive bool
-	_ = concurrency.RunInRLockOrLog(
-		&p.mu, locknames.LockNameSnapshotProxyDeleteCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			snapshotActive = p.snapshotActive
-			return nil
-		},
-	)
-
-	if snapshotActive {
+	if p.isSnapshotActiveWithLock(locknames.LockNameSnapshotProxyDeleteCheck) {
 		// Queue operation instead of executing
 		op := &SnapshotOperation{
 			Type:      SnapshotOpDelete,
@@ -202,23 +158,19 @@ func (p *ProxyStorage) Delete(ctx context.Context, secCtx *pkgctx.SecurityContex
 }
 
 // List lists objects (not proxied - always executes normally)
-//
-//nolint:gocritic // Interface requires value semantics for ListFilter
-func (p *ProxyStorage) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter) (*QueryResult, error) {
+func (p *ProxyStorage) List(ctx context.Context, secCtx *SecurityContext, storageCtx *StorageContext, filter ListFilter) (*QueryResult, error) {
 	// List operations are not proxied - always execute normally
 	return p.underlying.List(ctx, secCtx, storageCtx, filter)
 }
 
 // Query executes a custom query (not proxied - always executes normally)
-func (p *ProxyStorage) Query(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, query Query) (*QueryResult, error) {
+func (p *ProxyStorage) Query(ctx context.Context, secCtx *SecurityContext, storageCtx *StorageContext, query Query) (*QueryResult, error) {
 	// Query operations are not proxied - always execute normally
 	return p.underlying.Query(ctx, secCtx, storageCtx, query)
 }
 
 // Search performs full-text search (not proxied - always executes normally)
-//
-//nolint:gocritic // Interface requires value semantics for SearchQuery
-func (p *ProxyStorage) Search(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, query SearchQuery) (*SearchResult, error) {
+func (p *ProxyStorage) Search(ctx context.Context, secCtx *SecurityContext, storageCtx *StorageContext, query SearchQuery) (*SearchResult, error) {
 	// Search operations are not proxied - always execute normally
 	return p.underlying.Search(ctx, secCtx, storageCtx, query)
 }
@@ -231,16 +183,7 @@ func (p *ProxyStorage) BeginTransaction(ctx context.Context) (ObjectTransaction,
 
 // BulkCreate creates multiple objects (proxied during snapshot)
 func (p *ProxyStorage) BulkCreate(ctx context.Context, secCtx *pkgctx.SecurityContext, objs []map[string]any) (*BulkResult, error) {
-	var snapshotActive bool
-	_ = concurrency.RunInRLockOrLog(
-		&p.mu, locknames.LockNameSnapshotProxyBulkCreateCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			snapshotActive = p.snapshotActive
-			return nil
-		},
-	)
-
-	if snapshotActive {
+	if p.isSnapshotActiveWithLock(locknames.LockNameSnapshotProxyBulkCreateCheck) {
 		// Queue each object creation individually
 		for _, obj := range objs {
 			objectID, _ := obj[objects.FieldKeyID].(string)
@@ -273,16 +216,7 @@ func (p *ProxyStorage) BulkCreate(ctx context.Context, secCtx *pkgctx.SecurityCo
 
 // BulkUpdate updates multiple objects (proxied during snapshot)
 func (p *ProxyStorage) BulkUpdate(ctx context.Context, secCtx *pkgctx.SecurityContext, updates []BulkUpdateItem) (*BulkResult, error) {
-	var snapshotActive bool
-	_ = concurrency.RunInRLockOrLog(
-		&p.mu, locknames.LockNameSnapshotProxyBulkUpdateCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			snapshotActive = p.snapshotActive
-			return nil
-		},
-	)
-
-	if snapshotActive {
+	if p.isSnapshotActiveWithLock(locknames.LockNameSnapshotProxyBulkUpdateCheck) {
 		// Queue each update individually
 		for _, update := range updates {
 			op := &SnapshotOperation{
@@ -317,16 +251,7 @@ func (p *ProxyStorage) BulkGet(ctx context.Context, secCtx *pkgctx.SecurityConte
 
 // BulkDelete deletes multiple objects (proxied during snapshot)
 func (p *ProxyStorage) BulkDelete(ctx context.Context, secCtx *pkgctx.SecurityContext, ids []string, cascade bool) (*BulkResult, error) {
-	var snapshotActive bool
-	_ = concurrency.RunInRLockOrLog(
-		&p.mu, locknames.LockNameSnapshotProxyBulkDeleteCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			snapshotActive = p.snapshotActive
-			return nil
-		},
-	)
-
-	if snapshotActive {
+	if p.isSnapshotActiveWithLock(locknames.LockNameSnapshotProxyBulkDeleteCheck) {
 		// Queue each delete individually
 		for _, id := range ids {
 			op := &SnapshotOperation{
@@ -373,16 +298,7 @@ func (p *ProxyStorage) GetNeighbors(ctx context.Context, secCtx *pkgctx.Security
 
 // Move moves an object (proxied during snapshot)
 func (p *ProxyStorage) Move(ctx context.Context, secCtx *pkgctx.SecurityContext, id, newKind string, updateReferences bool) error {
-	var snapshotActive bool
-	_ = concurrency.RunInRLockOrLog(
-		&p.mu, locknames.LockNameSnapshotProxyMoveCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			snapshotActive = p.snapshotActive
-			return nil
-		},
-	)
-
-	if snapshotActive {
+	if p.isSnapshotActiveWithLock(locknames.LockNameSnapshotProxyMoveCheck) {
 		// Move is treated as update + create, so we'll queue it
 		// For now, treat as update operation
 		op := &SnapshotOperation{
@@ -406,15 +322,7 @@ func (p *ProxyStorage) Move(ctx context.Context, secCtx *pkgctx.SecurityContext,
 
 // Rename changes an object's ID (proxied during snapshot; otherwise delegates to underlying).
 func (p *ProxyStorage) Rename(ctx context.Context, secCtx *pkgctx.SecurityContext, oldID, newID string, updateReferences bool) error {
-	var snapshotActive bool
-	_ = concurrency.RunInRLockOrLog(
-		&p.mu, locknames.LockNameSnapshotProxyRenameCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			snapshotActive = p.snapshotActive
-			return nil
-		},
-	)
-	if snapshotActive {
+	if p.isSnapshotActiveWithLock(locknames.LockNameSnapshotProxyRenameCheck) {
 		op := &SnapshotOperation{
 			Type:      SnapshotOpUpdate,
 			ObjectID:  oldID,

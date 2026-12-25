@@ -8,7 +8,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -140,13 +139,18 @@ func GetGlobalShutdownCoordinator() *QueueShutdownCoordinator {
 // RegisterQueue registers a queue for shutdown coordination
 func (c *QueueShutdownCoordinator) RegisterQueue(queue QueueShutdownHandler) {
 	StorageLog(c.logger.Logger()).Debug(LogEventStorageQueueShutdownRegisteringInfo).QueueName(queue.GetName()).Log()
-	_ = concurrency.RunInLockOrLog(
-		&c.mu, locknames.LockNameQueueShutdownRegister, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			c.queues = append(c.queues, queue)
-			return nil
-		},
-	)
+	runStorageLock(&c.mu, locknames.LockNameQueueShutdownRegister, func() {
+		c.queues = append(c.queues, queue)
+	})
+}
+
+func (c *QueueShutdownCoordinator) snapshotQueues(lockName string) []QueueShutdownHandler {
+	var queues []QueueShutdownHandler
+	runStorageRLock(&c.mu, lockName, func() {
+		queues = make([]QueueShutdownHandler, len(c.queues))
+		copy(queues, c.queues)
+	})
+	return queues
 }
 
 // IsShutdownInitiated returns true if shutdown has been initiated
@@ -176,15 +180,7 @@ func (c *QueueShutdownCoordinator) InitiateShutdown() error {
 	StorageLog(c.logger.Logger()).Debug(LogEventStorageQueueShutdownInitiatingInfo).Log()
 
 	// Notify all queues to stop accepting new operations
-	var queues []QueueShutdownHandler
-	_ = concurrency.RunInRLockOrLog(
-		&c.mu, locknames.LockNameQueueShutdownInitiateCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			queues = make([]QueueShutdownHandler, len(c.queues))
-			copy(queues, c.queues)
-			return nil
-		},
-	)
+	queues := c.snapshotQueues(locknames.LockNameQueueShutdownInitiateCopy)
 
 	for _, queue := range queues {
 		startTime := time.Now()
@@ -215,24 +211,52 @@ func (c *QueueShutdownCoordinator) DrainAll(ctx context.Context) error {
 	return errOut
 }
 
+type drainErrorCollector struct {
+	mu     sync.Mutex
+	ch     chan error
+	closed bool
+}
+
+func newDrainErrorCollector(capacity int) *drainErrorCollector {
+	return &drainErrorCollector{
+		ch: make(chan error, capacity),
+	}
+}
+
+func (d *drainErrorCollector) send(lockName string, err error) {
+	runStorageLock(&d.mu, lockName, func() {
+		if d.closed {
+			return
+		}
+		select {
+		case d.ch <- err:
+		default:
+		}
+	})
+}
+
+func (d *drainErrorCollector) collect(lockName string) []error {
+	runStorageLock(&d.mu, lockName, func() {
+		if !d.closed {
+			d.closed = true
+			close(d.ch)
+		}
+	})
+	var errors []error
+	for err := range d.ch {
+		errors = append(errors, err)
+	}
+	return errors
+}
+
 func (c *QueueShutdownCoordinator) drainAllInner(ctx context.Context) error {
 	if !c.IsShutdownInitiated() {
-		// Initiate shutdown first
 		if err := c.InitiateShutdown(); err != nil {
 			return errfmt.Newf(ConstMiscFailedToInitiateShutdown).Wrap(err)
 		}
 	}
 
-	var queues []QueueShutdownHandler
-	_ = concurrency.RunInRLockOrLog(
-		&c.mu, locknames.LockNameQueueShutdownDrainCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			queues = make([]QueueShutdownHandler, len(c.queues))
-			copy(queues, c.queues)
-			return nil
-		},
-	)
-
+	queues := c.snapshotQueues(locknames.LockNameQueueShutdownDrainCopy)
 	if len(queues) == 0 {
 		StorageLog(c.logger.Logger()).Debug(LogEventStorageQueueShutdownNoQueuesInfo).Log()
 		c.shutdownOnce.Do(func() {
@@ -241,6 +265,31 @@ func (c *QueueShutdownCoordinator) drainAllInner(ctx context.Context) error {
 		return nil
 	}
 
+	c.logDrainingQueues(queues)
+
+	drainCtx, cancel := context.WithTimeout(ctx, c.config.Timeout)
+	defer cancel()
+
+	errCollector := newDrainErrorCollector(len(queues))
+	wg := c.startQueueDrains(drainCtx, queues, errCollector)
+
+	// Check if context is already cancelled before starting wait
+	select {
+	case <-drainCtx.Done():
+		StorageLog(c.logger.Logger()).Warn(LogEventStorageQueueShutdownDrainCtxCancelledWarn).Log()
+		return drainCtx.Err()
+	default:
+	}
+
+	if err := c.awaitQueueDrains(drainCtx, wg, queues, errCollector); err != nil {
+		return err
+	}
+
+	errors := errCollector.collect(locknames.LockNameQueueShutdownFinalizeDrainErrors)
+	return c.finalizeDrainOutcome(ctx, queues, errors)
+}
+
+func (c *QueueShutdownCoordinator) logDrainingQueues(queues []QueueShutdownHandler) {
 	queueNames := make([]string, 0, len(queues))
 	for _, q := range queues {
 		queueNames = append(queueNames, q.GetName())
@@ -248,64 +297,45 @@ func (c *QueueShutdownCoordinator) drainAllInner(ctx context.Context) error {
 	StorageLog(c.logger.Logger()).Debug(fmt.Sprintf("Draining queues [%s]", strings.Join(queueNames, ", "))).
 		Int("queue_count", len(queues)).
 		Log()
+}
 
-	// Create context with timeout
-	drainCtx, cancel := context.WithTimeout(ctx, c.config.Timeout)
-	defer cancel()
-
-	// Drain all queues in parallel
+func (c *QueueShutdownCoordinator) startQueueDrains(
+	drainCtx context.Context,
+	queues []QueueShutdownHandler,
+	errCollector *drainErrorCollector,
+) *sync.WaitGroup {
 	var wg sync.WaitGroup
-	drainErrors := make(chan error, len(queues))
-	var drainErrorsMu sync.Mutex
-	drainErrorsClosed := false
-
 	drainBud := goroutinelabels.DefaultBudget()
 	for _, queue := range queues {
-		queueCopy := queue // Capture for goroutine
+		queueCopy := queue
 		drainBuilder := goroutinelabels.NewGoroutine(ConstMiscQueueShutdownDrain, fmt.Sprintf(ConstMiscDrainingQueueS, queue.GetName())).
 			WithWaitGroup(&wg)
 		if drainBud != nil {
 			drainBuilder = drainBuilder.WithBudget(drainBud)
 		}
 		drainBuilder.StartSimple(func() {
-			// Emit drain start event
 			c.emitShutdownEvent(drainCtx, queueCopy, "drain_start", queueCopy.GetPendingCount(), 0, nil)
-
 			drainStart := time.Now()
 			drainErr := queueCopy.Drain(drainCtx)
 			duration := time.Since(drainStart)
 			when.When(func() bool { return drainErr != nil }).Then(func() {
 				c.emitShutdownEvent(drainCtx, queueCopy, "drain_error", queueCopy.GetPendingCount(), duration, drainErr)
-				_ = concurrency.RunInLockOrLog(
-					&drainErrorsMu, locknames.LockNameQueueShutdownSendDrainError, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-					func() error {
-						if !drainErrorsClosed {
-							select {
-							case drainErrors <- errfmt.Newf(ConstMiscQueueSDrainFailed, queueCopy.GetName()).Wrap(drainErr):
-							default:
-							}
-						}
-						return nil
-					},
-				)
+				errCollector.send(locknames.LockNameQueueShutdownSendDrainError, errfmt.Newf(ConstMiscQueueSDrainFailed, queueCopy.GetName()).Wrap(drainErr))
 			}).OrElse(func() {
 				c.emitShutdownEvent(drainCtx, queueCopy, ConstMiscDrainComplete, 0, duration, nil)
 			}).Run()
 		})
 	}
+	return &wg
+}
 
-	// Check if context is already cancelled before starting wait
-	select {
-	case <-drainCtx.Done():
-		// Context already cancelled - skip waiting
-		StorageLog(c.logger.Logger()).Warn(LogEventStorageQueueShutdownDrainCtxCancelledWarn).Log()
-		return drainCtx.Err()
-	default:
-	}
-
+func (c *QueueShutdownCoordinator) awaitQueueDrains(
+	drainCtx context.Context,
+	wg *sync.WaitGroup,
+	queues []QueueShutdownHandler,
+	errCollector *drainErrorCollector,
+) error {
 	waitDone := make(chan struct{})
-
-	// Start goroutine to wait for WaitGroup (BLI-CEF-CON-002)
 	goroutinelabels.NewGoroutine("storage", ConstMiscQueueShutdownWaitgroupWaiter).StartSimple(func() {
 		wg.Wait()
 		close(waitDone)
@@ -313,61 +343,35 @@ func (c *QueueShutdownCoordinator) drainAllInner(ctx context.Context) error {
 
 	select {
 	case <-waitDone:
-		// All queues drained
 		StorageLog(c.logger.Logger()).Debug(LogEventStorageQueueShutdownAllDrainedSuccessInfo).Log()
+		return nil
 	case <-drainCtx.Done():
-		// Timeout exceeded
 		if c.config.ForceShutdown {
 			StorageLog(c.logger.Logger()).Warn(LogEventStorageQueueShutdownTimeoutForcingWarn).
 				String("timeout", c.config.Timeout.String()).
 				Log()
-			// Log incomplete operations
 			if c.config.LogIncomplete {
 				c.logIncompleteOperations(queues)
 			}
-		} else {
-			// Collect drain errors
-			_ = concurrency.RunInLockOrLog(
-				&drainErrorsMu, locknames.LockNameQueueShutdownCloseDrainErrors, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					drainErrorsClosed = true
-					close(drainErrors)
-					return nil
-				},
-			)
-			var errors []error
-			for err := range drainErrors {
-				errors = append(errors, err)
-			}
-			if len(errors) > 0 {
-				return errfmt.Errorf(ConstMiscDrainFailedV, errors)
-			}
-			return errfmt.Errorf(ConstMiscDrainTimeoutExceeded)
-		}
-	}
-
-	// Check for any drain errors
-	_ = concurrency.RunInLockOrLog(
-		&drainErrorsMu, locknames.LockNameQueueShutdownFinalizeDrainErrors, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if !drainErrorsClosed {
-				close(drainErrors)
-				drainErrorsClosed = true
-			}
 			return nil
-		},
-	)
-
-	var errors []error
-	for err := range drainErrors {
-		errors = append(errors, err)
+		}
+		errors := errCollector.collect(locknames.LockNameQueueShutdownCloseDrainErrors)
+		if len(errors) > 0 {
+			return errfmt.Errorf(ConstMiscDrainFailedV, errors)
+		}
+		return errfmt.Errorf(ConstMiscDrainTimeoutExceeded)
 	}
+}
 
-	// Verify all queues are drained
+func (c *QueueShutdownCoordinator) finalizeDrainOutcome(ctx context.Context, queues []QueueShutdownHandler, errors []error) error {
 	undrained := make([]string, 0)
+	criticalUndrained := make([]string, 0)
 	for _, queue := range queues {
 		if !queue.IsDrained() {
 			undrained = append(undrained, queue.GetName())
+			if queue.IsCritical() {
+				criticalUndrained = append(criticalUndrained, queue.GetName())
+			}
 		}
 	}
 
@@ -376,29 +380,16 @@ func (c *QueueShutdownCoordinator) drainAllInner(ctx context.Context) error {
 			String("queues", fmt.Sprintf("%v", undrained)).
 			Log()
 	}
-
-	// Check for critical queues that must drain
-	criticalUndrained := make([]string, 0)
-	for _, queue := range queues {
-		if queue.IsCritical() && !queue.IsDrained() {
-			criticalUndrained = append(criticalUndrained, queue.GetName())
-		}
-	}
-
 	if len(criticalUndrained) > 0 && !c.config.ForceShutdown {
 		return errfmt.Errorf(ConstMiscCriticalQueuesNotDrainedV, criticalUndrained)
 	}
-
 	if len(errors) > 0 {
 		StorageLog(c.logger.Logger()).Warn(LogEventStorageQueueShutdownSomeDrainErrorsWarn).
 			Int("error_count", len(errors)).
 			Log()
 	}
 
-	// Emit shutdown complete event
 	c.emitShutdownEvent(ctx, nil, ConstMiscShutdownComplete, 0, 0, nil)
-
-	// Close shutdownComplete channel (idempotent - only closes once)
 	c.shutdownOnce.Do(func() {
 		close(c.shutdownComplete)
 	})
@@ -426,13 +417,9 @@ func (c *QueueShutdownCoordinator) WaitForShutdown() <-chan struct{} {
 
 // SetConfig updates the shutdown configuration
 func (c *QueueShutdownCoordinator) SetConfig(config *ShutdownConfig) {
-	_ = concurrency.RunInLockOrLog(
-		&c.mu, locknames.LockNameQueueShutdownSetConfig, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			c.config = config
-			return nil
-		},
-	)
+	runStorageLock(&c.mu, locknames.LockNameQueueShutdownSetConfig, func() {
+		c.config = config
+	})
 }
 
 // emitShutdownEvent emits a shutdown event via coordinator callback
