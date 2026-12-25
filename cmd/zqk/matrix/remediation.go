@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/verification/matrix"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 // ZQKRemediationHook implements matrix.RemediationHook by minting ZQK Knowledge Kernel objects
@@ -45,12 +46,12 @@ func (h *ZQKRemediationHook) OnPolicyFailure(ctx context.Context, sc *matrix.Fil
 	execCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 
-	// Resolve zqk executable
+	// Resolve zqk executable; never re-exec a Go *.test binary as zqk.
 	exe := filepath.Join(h.repoRoot, "bin", "zqk")
 	if _, err := fileutil.Stat(exe); err != nil {
 		var execErr error
 		exe, execErr = fileutil.Executable()
-		if execErr != nil || exe == "" {
+		if execErr != nil || exe == "" || zqkenv.IsTestBinaryPath(exe) {
 			exe = "zqk"
 		}
 	}
