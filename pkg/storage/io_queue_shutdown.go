@@ -14,19 +14,29 @@ import (
 )
 
 func (m *IOQueueManager) InitiateShutdown() error {
-	var queues []*ioQueue
-	_ = concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueInitiateShutdown, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	return concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueInitiateShutdown, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		if m.cancel != nil {
 			m.cancel()
 		}
-		queues = make([]*ioQueue, len(m.queues))
+		queues := make([]*ioQueue, len(m.queues))
 		copy(queues, m.queues)
 		for _, queue := range queues {
 			queue.cancel()
 		}
 		return nil
 	})
-	return nil
+}
+
+func (m *IOQueueManager) snapshotQueues(lockName string) []*ioQueue {
+	var queues []*ioQueue
+	if err := concurrency.RunInRLockOrLog(&m.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		queues = make([]*ioQueue, len(m.queues))
+		copy(queues, m.queues)
+		return nil
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	return queues
 }
 
 // Drain implements QueueShutdownHandler
@@ -37,12 +47,7 @@ func (m *IOQueueManager) Drain(ctx context.Context) error {
 		return err
 	}
 
-	var queues []*ioQueue
-	_ = concurrency.RunInRLockOrLog(&m.mu, locknames.LockNameIoQueueManagerDrainCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		queues = make([]*ioQueue, len(m.queues))
-		copy(queues, m.queues)
-		return nil
-	})
+	queues := m.snapshotQueues(locknames.LockNameIoQueueManagerDrainCopy)
 
 	if len(queues) == 0 {
 		return nil // No queues to drain
@@ -89,7 +94,7 @@ func (m *IOQueueManager) Drain(ctx context.Context) error {
 // IsDrained implements QueueShutdownHandler
 func (m *IOQueueManager) IsDrained() bool {
 	var drained bool
-	_ = concurrency.RunInRLockOrLog(&m.mu, locknames.LockNameIoQueueIsDrained, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	if err := concurrency.RunInRLockOrLog(&m.mu, locknames.LockNameIoQueueIsDrained, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		drained = true
 		for _, queue := range m.queues {
 			if len(queue.operations) > 0 || queue.workerRunning.Load() == 1 {
@@ -98,18 +103,15 @@ func (m *IOQueueManager) IsDrained() bool {
 			}
 		}
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return drained
 }
 
 // GetPendingCount implements QueueShutdownHandler
 func (m *IOQueueManager) GetPendingCount() int64 {
-	var queues []*ioQueue
-	_ = concurrency.RunInRLockOrLog(&m.mu, locknames.LockNameIoQueueManagerGetPendingCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		queues = make([]*ioQueue, len(m.queues))
-		copy(queues, m.queues)
-		return nil
-	})
+	queues := m.snapshotQueues(locknames.LockNameIoQueueManagerGetPendingCopy)
 	var total int64
 	for _, queue := range queues {
 		total += int64(len(queue.operations))

@@ -70,7 +70,7 @@ func getChangeJournalIDCache(ctx context.Context, projectRoot string) *changeJou
 
 	var c *changeJournalIDCache
 	var exists bool
-	_ = concurrency.RunInRLockOrLog(
+	if err := concurrency.RunInRLockOrLog(
 		&changeJournalCachesMu,
 		locknames.LockNameChangeJournalIdCacheGet,
 		getChangeJournalIDCacheLogger(),
@@ -80,13 +80,15 @@ func getChangeJournalIDCache(ctx context.Context, projectRoot string) *changeJou
 			exists = ok
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	if exists {
 		globalCachesReusedTotal.Add(1)
 		return c
 	}
 
-	_ = concurrency.RunInLockOrLog(
+	if err := concurrency.RunInLockOrLog(
 		&changeJournalCachesMu,
 		locknames.LockNameChangeJournalIdCacheCreate,
 		getChangeJournalIDCacheLogger(),
@@ -96,7 +98,12 @@ func getChangeJournalIDCache(ctx context.Context, projectRoot string) *changeJou
 				globalCachesReusedTotal.Add(1)
 				return nil
 			}
-			generator := idgen.GetBatchIDGenerator(ctx, stateDir, objects.KindChangeJournalEntry, "CHA", 3, 1)
+			poolCtx := ctx
+			if poolCtx == nil {
+				poolCtx = pkgctx.NewSystemContext()
+			}
+			generator, isDedicated := idgen.GetGlobalGeneratorPool().GetOrCreateGeneratorWithCAS(poolCtx, stateDir, objects.KindChangeJournalEntry, "CHA", 3, 1, nil)
+			_ = isDedicated
 			generator.SetSequenceFileDir(stateDir)
 			c = &changeJournalIDCache{
 				ids:       make([]string, 0, changeJournalIDBatchSize),
@@ -107,7 +114,9 @@ func getChangeJournalIDCache(ctx context.Context, projectRoot string) *changeJou
 			globalCachesCreatedTotal.Add(1)
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return c
 }
 
@@ -117,7 +126,7 @@ func (c *changeJournalIDCache) nextID(ctx context.Context) (string, error) {
 	var id string
 	var needRefill bool
 	var popOk bool
-	_ = concurrency.RunInLockOrLog(
+	if err := concurrency.RunInLockOrLog(
 		&c.mu,
 		locknames.LockNameChangeJournalIdCacheNext,
 		getChangeJournalIDCacheLogger(),
@@ -130,7 +139,9 @@ func (c *changeJournalIDCache) nextID(ctx context.Context) (string, error) {
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		return "", err
+	}
 	if popOk {
 		c.idsDispensedTotal.Add(1)
 		if needRefill {
@@ -182,7 +193,7 @@ func (c *changeJournalIDCache) refill(_ context.Context) error {
 		return err
 	}
 	c.idsAllocatedTotal.Add(int64(len(ids)))
-	_ = concurrency.RunInLockOrLog(
+	return concurrency.RunInLockOrLog(
 		&c.mu,
 		locknames.LockNameChangeJournalIdCacheRefill,
 		getChangeJournalIDCacheLogger(),
@@ -191,5 +202,4 @@ func (c *changeJournalIDCache) refill(_ context.Context) error {
 			return nil
 		},
 	)
-	return nil
 }

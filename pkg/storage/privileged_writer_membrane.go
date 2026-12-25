@@ -13,6 +13,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -98,11 +99,15 @@ func privilegedWriterSocketExists(projectRoots ...string) bool {
 			// Socket file exists on disk but no daemon is listening.
 			// If it's a project-scoped socket and not an explicit env override, clean it up.
 			if strings.TrimSpace(zqkenv.PrivilegedWriterSocket().Get()) == "" {
-				_ = fileutil.Remove(path)
+				if rmErr := fileutil.Remove(path); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+					logging.LogSwallowedError(rmErr)
+				}
 			}
 			return false
 		}
-		_ = conn.Close()
+		if closeErr := conn.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
 	}
 	return true
 }
@@ -140,7 +145,9 @@ func PrivilegedWriterSocketReachable(projectRoots ...string) bool {
 			if dialErr != nil {
 				continue
 			}
-			_ = conn.Close()
+			if closeErr := conn.Close(); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
 			return true
 		}
 	}
@@ -239,22 +246,17 @@ func executeThroughMembrane(localFn func() error, daemonFn func(w *IPCWriter) er
 // the studio tree while the test asserts paths under an isolated root (ghost draft create).
 // TRACK: membrane must not leak test creates into live CAS.
 func (f *FileObjectStorage) writeCASThroughMembrane(ctx context.Context, id, kind string, data []byte, isDraft bool, localFn func() error) error {
-	if err := caspkg.RefuseCriteriaCASWithoutCategory(kind, isDraft, data); err != nil {
-		return err
-	}
-	if err := caspkg.RefuseCASWithoutDescription(kind, isDraft, data); err != nil {
-		return err
-	}
-	root := ""
 	if f != nil {
-		root = f.projectRoot
+		return writeCASThroughMembraneWithRoots(ctx, id, kind, data, isDraft, localFn, f.projectRoot)
 	}
-	return executeThroughMembrane(localFn, func(w *IPCWriter) error {
-		return w.WriteObject(ctx, id, kind, data, isDraft)
-	}, root)
+	return writeCASThroughMembraneWithRoots(ctx, id, kind, data, isDraft, localFn, "")
 }
 
 func writeCASThroughMembrane(ctx context.Context, id, kind string, data []byte, isDraft bool, localFn func() error) error {
+	return writeCASThroughMembraneWithRoots(ctx, id, kind, data, isDraft, localFn)
+}
+
+func writeCASThroughMembraneWithRoots(ctx context.Context, id, kind string, data []byte, isDraft bool, localFn func() error, projectRoots ...string) error {
 	if err := caspkg.RefuseCriteriaCASWithoutCategory(kind, isDraft, data); err != nil {
 		return err
 	}
@@ -263,7 +265,7 @@ func writeCASThroughMembrane(ctx context.Context, id, kind string, data []byte, 
 	}
 	return executeThroughMembrane(localFn, func(w *IPCWriter) error {
 		return w.WriteObject(ctx, id, kind, data, isDraft)
-	})
+	}, projectRoots...)
 }
 
 // renameCASThroughMembrane is the ID-change counterpart of writeCASThroughMembrane.

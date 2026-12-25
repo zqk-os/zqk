@@ -33,97 +33,94 @@ func NewMeshObjectStorage(local ObjectStorageProvider, transport federation.Tran
 }
 
 // List aggregates objects from local and remote kernels.
-func (m *MeshObjectStorage) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter) (*QueryResult, error) {
-	// 1. Get local results
+func (m *MeshObjectStorage) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, filter ListFilter) (*QueryResult, error) {
 	localResult, err := m.local.List(ctx, secCtx, storageCtx, filter)
 	if err != nil {
 		return nil, err
 	}
-
-	// Optimization & Recursion Guard: If we are listing remote kernels, don't federate the list.
 	if filter.Kind == objects.KindRemoteKernel {
 		return localResult, nil
 	}
 
-	// 2. Discover remote kernels
 	peerFilter := ListFilter{Kind: objects.KindRemoteKernel, Limit: 0}
 	peers, err := m.local.List(ctx, secCtx, storageCtx, peerFilter)
 	if err != nil || len(peers.Objects) == 0 {
 		logging.LogSwallowedError(err)
-		return localResult, nil // No peers, return local only
+		return localResult, nil
 	}
 
-	// 3. Resolve local identity to skip self
-	idManager := federation.GetIdentityManager()
-	localID, err := idManager.GetKernelID()
+	localID, err := federation.GetIdentityManager().GetKernelID()
 	if err != nil {
 		logging.LogSwallowedError(err)
 	}
 
-	// 4. Bounded Parallel query to peers using goroutinelabels.Pool (POL-CODE-013)
+	allObjects := m.queryMeshPeers(ctx, filter, peers.Objects, localID, localResult.Objects)
+	return m.finalizeMeshListResult(allObjects, storageCtx, filter), nil
+}
 
+func (m *MeshObjectStorage) queryMeshPeers(ctx context.Context, filter ListFilter, peers []map[string]any, localID string, localObjects []map[string]any) []map[string]any {
 	var mu sync.Mutex
-	allObjects := localResult.Objects
-	poolSize := len(peers.Objects)
+	allObjects := localObjects
+	poolSize := len(peers)
 	if poolSize > 5 {
 		poolSize = 5
-	} // Tight mesh query concurrency
+	}
 
 	pool := goroutinelabels.NewPool(goroutinelabels.DefaultBudget(), ConstStreamMeshQueryPool, ConstStreamAggregatingFederatedProjectData, poolSize, poolSize)
 	pool.Start(ctx)
 
-	for _, peer := range peers.Objects {
-		peer := peer
-		id, _ := peer[objects.FieldKeyID].(string)
-		endpoint, _ := peer[objects.FieldKeyEndpoint].(string)
-
-		// Skip self and invalid endpoints
+	for _, peer := range peers {
+		id := objects.GetString(peer, objects.FieldKeyID)
+		endpoint := objects.GetString(peer, objects.FieldKeyEndpoint)
 		if id == localID || strings.HasSuffix(id, localID) || endpoint == "" {
 			continue
 		}
-		var _err_82963055 = pool.Submit(ctx, func(workerCtx context.Context) error {
-
-			peerCtx, cancel := context.WithTimeout(workerCtx, 30*time.Second)
-			defer cancel()
-
-			args := map[string]any{
-				objects.FieldKeyKind: filter.Kind,
-				"filters":            filter.Filters,
-				"sort_by":            filter.SortBy,
-				"sort_asc":           filter.SortAsc,
-				"offset":             filter.Offset,
-				"limit":              filter.Limit,
-				"group_by":           filter.GroupBy,
-			}
-
-			raw, err := m.transport.ExecuteTool(peerCtx, endpoint, "object_list", args)
-			if err != nil {
-				return nil
-			}
-
-			var remoteResult QueryResult
-			if err := json.Unmarshal(raw, &remoteResult); err != nil {
-				return nil
-			}
-
-			mu.Lock()
-			allObjects = append(allObjects, remoteResult.Objects...)
-			mu.Unlock()
+		if submitErr := pool.Submit(ctx, func(workerCtx context.Context) error {
+			m.fetchRemotePeerObjects(workerCtx, endpoint, filter, &mu, &allObjects)
 			return nil
-		})
-		if _err_82963055 != nil {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, _err_82963055).Log()
+		}); submitErr != nil {
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, submitErr).Log()
 		}
 	}
 
 	pool.Stop()
+	return allObjects
+}
 
-	// Re-apply sorting if needed
+func (m *MeshObjectStorage) fetchRemotePeerObjects(ctx context.Context, endpoint string, filter ListFilter, mu *sync.Mutex, allObjects *[]map[string]any) {
+	peerCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	args := map[string]any{
+		objects.FieldKeyKind: filter.Kind,
+		"filters":            filter.Filters,
+		"sort_by":            filter.SortBy,
+		"sort_asc":           filter.SortAsc,
+		"offset":             filter.Offset,
+		"limit":              filter.Limit,
+		"group_by":           filter.GroupBy,
+	}
+
+	raw, err := m.transport.ExecuteTool(peerCtx, endpoint, "object_list", args)
+	if err != nil {
+		return
+	}
+
+	var remoteResult QueryResult
+	if err := json.Unmarshal(raw, &remoteResult); err != nil {
+		return
+	}
+
+	mu.Lock()
+	*allObjects = append(*allObjects, remoteResult.Objects...)
+	mu.Unlock()
+}
+
+func (m *MeshObjectStorage) finalizeMeshListResult(allObjects []map[string]any, storageCtx *StorageContext, filter ListFilter) *QueryResult {
 	if filter.SortBy != "" {
 		sortObjects(allObjects, filter.SortBy, filter.SortAsc)
 	}
 
-	// Re-apply pagination to the merged result
 	totalCount := len(allObjects)
 	effectiveLimit := filter.Limit
 	if effectiveLimit > 0 || filter.Offset > 0 {
@@ -132,10 +129,7 @@ func (m *MeshObjectStorage) List(ctx context.Context, secCtx *pkgctx.SecurityCon
 			start = len(allObjects)
 		}
 		end := start + effectiveLimit
-		if end > len(allObjects) {
-			end = len(allObjects)
-		}
-		if effectiveLimit == 0 {
+		if end > len(allObjects) || effectiveLimit == 0 {
 			end = len(allObjects)
 		}
 		allObjects = allObjects[start:end]
@@ -157,7 +151,7 @@ func (m *MeshObjectStorage) List(ctx context.Context, secCtx *pkgctx.SecurityCon
 		Objects: allObjects,
 		Groups:  grouped,
 		Meta:    meta,
-	}, nil
+	}
 }
 
 // Read tries local first, then searches the mesh.
@@ -186,11 +180,11 @@ func (m *MeshObjectStorage) Exists(ctx context.Context, secCtx *pkgctx.SecurityC
 	return m.local.Exists(ctx, secCtx, id)
 }
 
-func (m *MeshObjectStorage) Query(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, query Query) (*QueryResult, error) {
+func (m *MeshObjectStorage) Query(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, query Query) (*QueryResult, error) {
 	return m.local.Query(ctx, secCtx, storageCtx, query)
 }
 
-func (m *MeshObjectStorage) Search(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, query SearchQuery) (*SearchResult, error) {
+func (m *MeshObjectStorage) Search(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, query SearchQuery) (*SearchResult, error) {
 	return m.local.Search(ctx, secCtx, storageCtx, query)
 }
 
@@ -225,7 +219,7 @@ func (m *MeshObjectStorage) Count(ctx context.Context, secCtx *pkgctx.SecurityCo
 	return len(res.Objects), nil
 }
 
-func (m *MeshObjectStorage) Aggregate(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter, aggregations []Aggregation) (*AggregateResult, error) {
+func (m *MeshObjectStorage) Aggregate(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, filter ListFilter, aggregations []Aggregation) (*AggregateResult, error) {
 	return m.local.Aggregate(ctx, secCtx, storageCtx, filter, aggregations)
 }
 

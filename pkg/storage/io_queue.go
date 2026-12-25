@@ -176,10 +176,12 @@ func (m *IOQueueManager) SetConfig(config *IOQueueConfig) {
 	if config == nil {
 		config = DefaultIOQueueConfig()
 	}
-	_ = concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueSetConfig, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	if err := concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueSetConfig, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		m.config = config
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // effectiveConfigLocked returns the active configuration or defaults if unset.
@@ -251,10 +253,12 @@ func (m *IOQueueManager) GetStorage() any {
 // addQueue creates a new I/O queue and starts its worker under m.mu write lock.
 func (m *IOQueueManager) addQueue(ctx context.Context) *ioQueue {
 	var queue *ioQueue
-	_ = concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueManagerScaleAdd, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	if err := concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueManagerScaleAdd, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		queue = m.addQueueLocked(ctx)
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return queue
 }
 
@@ -381,10 +385,12 @@ func (m *IOQueueManager) Enqueue(op *IOOperation) error {
 // selectQueueRoundRobin selects a queue using round-robin strategy
 func (m *IOQueueManager) selectQueueRoundRobin() *ioQueue {
 	var queue *ioQueue
-	_ = concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueManagerSelectRoundRobin, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	if err := concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueManagerSelectRoundRobin, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		queue = m.selectQueueRoundRobinLocked()
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return queue
 }
 
@@ -432,10 +438,12 @@ func (m *IOQueueManager) selectQueueGroupedLocked(groupID string) *ioQueue {
 
 // checkAndScale checks queue depths and creates new queues if needed
 func (m *IOQueueManager) checkAndScale() {
-	_ = concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueManagerCheckScale, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	if err := concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueManagerCheckScale, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		m.checkAndScaleLocked(m.effectiveConfigLocked())
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // checkAndScaleLocked checks queue depths and creates a new queue if needed.

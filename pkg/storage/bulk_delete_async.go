@@ -105,26 +105,12 @@ func (m *BulkDeleteJobManager) ExecuteJob(
 	cascade bool,
 	maxWorkers int,
 ) error {
-	var job *BulkDeleteJob
-	var exists bool
-	if err := concurrency.RunInRLockWithLogger(
-		&m.mu, locknames.LockNameBulkDeleteExecuteGetJob, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var ok bool
-			job, ok = m.jobs[jobID]
-			exists = ok
-			return nil
-		},
-	); err != nil {
-		return errfmt.Newf(ErrMsgLockGetJob).Wrap(err)
+	job, err := m.lookupJob(locknames.LockNameBulkDeleteExecuteGetJob, ErrMsgLockGetJob, jobID)
+	if err != nil {
+		return err
 	}
 
-	if !exists {
-		return errfmt.Errorf(ErrMsgJobNotFound, jobID)
-	}
-
-	// Update status to running
-	err := concurrency.RunInLockWithLogger(
+	err = concurrency.RunInLockWithLogger(
 		&job.mu, locknames.LockNameBulkDeleteExecuteStart, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			if job.Status != bulkDeleteJobStatusPending {
@@ -140,164 +126,145 @@ func (m *BulkDeleteJobManager) ExecuteJob(
 		return err
 	}
 
-	// Execute in goroutine
 	goroutinelabels.NewGoroutine(DescBulkDeleteAsyncExec, fmt.Sprintf(DescExecBulkDeleteJob, jobID)).
 		WithCleanup(func() {
-			err := concurrency.RunInLockWithLogger(
-				&job.mu, locknames.LockNameBulkDeleteCleanup, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					now := time.Now()
-					job.CompletedAt = &now
-					if job.StartedAt != nil {
-						job.Duration = now.Sub(*job.StartedAt)
-					}
-
-					// Determine final status
-					when.When(func() bool { return job.FailureCount == 0 }).Then(func() {
-						job.Status = bulkDeleteJobStatusCompleted
-					}).OrElseWhen(func() bool { return job.SuccessCount == 0 }).Then(func() {
-						job.Status = bulkDeleteJobStatusFailed
-					}).OrElse(func() {
-						job.Status = bulkDeleteJobStatusPartial
-					}).Run()
-					return nil
-				},
-			)
-			if err != nil {
-				StorageLog(m.logger).Error(LogEventStorageBulkDeleteAsyncCleanupFailedErr, err).
-					JobID(jobID).
-					Log()
-			}
-
-			StorageLog(m.logger).Info(LogEventStorageBulkDeleteAsyncJobCompletedInfo).
-				JobID(jobID).
-				String("status", job.Status).
-				Int("success", job.SuccessCount).
-				Int("failed", job.FailureCount).
-				Log()
-
-			m.jobsCompletedTotal.Add(1)
+			m.finalizeJobCleanup(job)
 		}).
 		StartSimple(func() {
-			if m.storage == nil {
-				StorageLog(m.logger).Error(LogEventStorageBulkDeleteAsyncJobFailedErr, errfmt.Errorf("storage provider is nil")).
-					JobID(jobID).
-					Log()
-				_ = concurrency.RunInLockWithLogger(
-					&job.mu, locknames.LockNameBulkDeleteJobFailed, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-					func() error {
-						job.Status = bulkDeleteJobStatusFailed
-						return nil
-					},
-				)
-				return
-			}
-
-			// Use optimized bulk delete if available
-			if fileStorage, ok := m.storage.(*FileObjectStorage); ok {
-				result, err := fileStorage.BulkDeleteOptimized(ctx, secCtx, job.ObjectIDs, cascade, maxWorkers)
-				if err != nil || result == nil {
-					if err == nil {
-						err = errfmt.Errorf("bulk delete returned nil result")
-					}
-					lockErr := concurrency.RunInLockWithLogger(
-						&job.mu, locknames.LockNameBulkDeleteJobFailed, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-						func() error {
-							job.Status = bulkDeleteJobStatusFailed
-							return nil
-						},
-					)
-					if lockErr != nil {
-						StorageLog(m.logger).Error(LogEventStorageBulkDeleteAsyncLockFailedErr, lockErr).
-							JobID(jobID).
-							Log()
-					}
-					StorageLog(m.logger).Error(LogEventStorageBulkDeleteAsyncJobFailedErr, err).
-						JobID(jobID).
-						Log()
-					return
-				}
-
-				lockErr := concurrency.RunInLockWithLogger(
-					&job.mu, locknames.LockNameBulkDeleteJobUpdate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-					func() error {
-						job.Progress = result.TotalCount
-						job.SuccessCount = result.SuccessCount
-						job.FailureCount = result.FailureCount
-						job.Errors = result.Errors
-						return nil
-					},
-				)
-				if lockErr != nil {
-					StorageLog(m.logger).Error(LogEventStorageBulkDeleteAsyncLockFailedErr, lockErr).
-						JobID(jobID).
-						Log()
-				}
-			} else {
-				// Fallback to standard bulk delete
-				result, err := m.storage.BulkDelete(ctx, secCtx, job.ObjectIDs, cascade)
-				if err != nil || result == nil {
-					if err == nil {
-						err = errfmt.Errorf("bulk delete returned nil result")
-					}
-					lockErr := concurrency.RunInLockWithLogger(
-						&job.mu, locknames.LockNameBulkDeleteJobFailed, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-						func() error {
-							job.Status = bulkDeleteJobStatusFailed
-							return nil
-						},
-					)
-					if lockErr != nil {
-						StorageLog(m.logger).Error(LogEventStorageBulkDeleteAsyncLockFailedErr, lockErr).
-							JobID(jobID).
-							Log()
-					}
-					StorageLog(m.logger).Error(LogEventStorageBulkDeleteAsyncJobFailedErr, err).
-						JobID(jobID).
-						Log()
-					return
-				}
-
-				lockErr := concurrency.RunInLockWithLogger(
-					&job.mu, locknames.LockNameBulkDeleteJobUpdate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-					func() error {
-						job.Progress = result.TotalCount
-						job.SuccessCount = result.SuccessCount
-						job.FailureCount = result.FailureCount
-						job.Errors = result.Errors
-						return nil
-					},
-				)
-				if lockErr != nil {
-					StorageLog(m.logger).Error(LogEventStorageBulkDeleteAsyncLockFailedErr, lockErr).
-						JobID(jobID).
-						Log()
-				}
-			}
+			m.runBulkDeleteJob(ctx, secCtx, job, cascade, maxWorkers)
 		})
 
 	return nil
 }
 
-// GetJobStatus returns the current status of a job
-func (m *BulkDeleteJobManager) GetJobStatus(jobID string) (*BulkDeleteJob, error) {
+func (m *BulkDeleteJobManager) lookupJob(lockName, lockErrMsg, jobID string) (*BulkDeleteJob, error) {
 	var job *BulkDeleteJob
 	var exists bool
-	err := concurrency.RunInRLockWithLogger(
-		&m.mu, locknames.LockNameBulkDeleteGetStatusManager, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+	if err := concurrency.RunInRLockWithLogger(
+		&m.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			var ok bool
 			job, ok = m.jobs[jobID]
 			exists = ok
 			return nil
 		},
-	)
-	if err != nil {
-		return nil, errfmt.Newf(ErrMsgLockGetJobStatus).Wrap(err)
+	); err != nil {
+		return nil, errfmt.Newf("%s", lockErrMsg).Wrap(err)
 	}
-
 	if !exists {
 		return nil, errfmt.Errorf(ErrMsgJobNotFound, jobID)
+	}
+	return job, nil
+}
+
+func (m *BulkDeleteJobManager) finalizeJobCleanup(job *BulkDeleteJob) {
+	err := concurrency.RunInLockWithLogger(
+		&job.mu, locknames.LockNameBulkDeleteCleanup, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			now := time.Now()
+			job.CompletedAt = &now
+			if job.StartedAt != nil {
+				job.Duration = now.Sub(*job.StartedAt)
+			}
+			when.When(func() bool { return job.FailureCount == 0 }).Then(func() {
+				job.Status = bulkDeleteJobStatusCompleted
+			}).OrElseWhen(func() bool { return job.SuccessCount == 0 }).Then(func() {
+				job.Status = bulkDeleteJobStatusFailed
+			}).OrElse(func() {
+				job.Status = bulkDeleteJobStatusPartial
+			}).Run()
+			return nil
+		},
+	)
+	if err != nil {
+		StorageLog(m.logger).Error(LogEventStorageBulkDeleteAsyncCleanupFailedErr, err).
+			JobID(job.ID).
+			Log()
+	}
+
+	StorageLog(m.logger).Info(LogEventStorageBulkDeleteAsyncJobCompletedInfo).
+		JobID(job.ID).
+		String("status", job.Status).
+		Int("success", job.SuccessCount).
+		Int("failed", job.FailureCount).
+		Log()
+
+	m.jobsCompletedTotal.Add(1)
+}
+
+func (m *BulkDeleteJobManager) runBulkDeleteJob(ctx context.Context, secCtx *pkgctx.SecurityContext, job *BulkDeleteJob, cascade bool, maxWorkers int) {
+	if m.storage == nil {
+		StorageLog(m.logger).Error(LogEventStorageBulkDeleteAsyncJobFailedErr, errfmt.Errorf("storage provider is nil")).
+			JobID(job.ID).
+			Log()
+		m.markJobFailed(job)
+		return
+	}
+
+	if fileStorage, ok := m.storage.(*FileObjectStorage); ok {
+		result, err := fileStorage.BulkDeleteOptimized(ctx, secCtx, job.ObjectIDs, cascade, maxWorkers)
+		if err != nil || result == nil {
+			m.handleBulkDeleteExecFailure(job, err)
+			return
+		}
+		m.recordJobResult(job, result.TotalCount, result.SuccessCount, result.FailureCount, result.Errors)
+		return
+	}
+
+	result, err := m.storage.BulkDelete(ctx, secCtx, job.ObjectIDs, cascade)
+	if err != nil || result == nil {
+		m.handleBulkDeleteExecFailure(job, err)
+		return
+	}
+	m.recordJobResult(job, result.TotalCount, result.SuccessCount, result.FailureCount, result.Errors)
+}
+
+func (m *BulkDeleteJobManager) handleBulkDeleteExecFailure(job *BulkDeleteJob, err error) {
+	if err == nil {
+		err = errfmt.Errorf("bulk delete returned nil result")
+	}
+	m.markJobFailed(job)
+	StorageLog(m.logger).Error(LogEventStorageBulkDeleteAsyncJobFailedErr, err).
+		JobID(job.ID).
+		Log()
+}
+
+func (m *BulkDeleteJobManager) markJobFailed(job *BulkDeleteJob) {
+	if lockErr := concurrency.RunInLockWithLogger(
+		&job.mu, locknames.LockNameBulkDeleteJobFailed, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			job.Status = bulkDeleteJobStatusFailed
+			return nil
+		},
+	); lockErr != nil {
+		StorageLog(m.logger).Error(LogEventStorageBulkDeleteAsyncLockFailedErr, lockErr).
+			JobID(job.ID).
+			Log()
+	}
+}
+
+func (m *BulkDeleteJobManager) recordJobResult(job *BulkDeleteJob, totalCount, successCount, failureCount int, errs []BulkOperationError) {
+	if lockErr := concurrency.RunInLockWithLogger(
+		&job.mu, locknames.LockNameBulkDeleteJobUpdate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			job.Progress = totalCount
+			job.SuccessCount = successCount
+			job.FailureCount = failureCount
+			job.Errors = errs
+			return nil
+		},
+	); lockErr != nil {
+		StorageLog(m.logger).Error(LogEventStorageBulkDeleteAsyncLockFailedErr, lockErr).
+			JobID(job.ID).
+			Log()
+	}
+}
+
+// GetJobStatus returns the current status of a job
+func (m *BulkDeleteJobManager) GetJobStatus(jobID string) (*BulkDeleteJob, error) {
+	job, err := m.lookupJob(locknames.LockNameBulkDeleteGetStatusManager, ErrMsgLockGetJobStatus, jobID)
+	if err != nil {
+		return nil, err
 	}
 
 	// Return a copy to avoid race conditions

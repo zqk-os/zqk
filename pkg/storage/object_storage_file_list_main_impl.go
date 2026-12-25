@@ -15,8 +15,13 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/pipeline"
-	"github.com/zqk-os/zqk/pkg/storage/filecas"
 )
+
+type casListReader interface {
+	GetHashForID(id string) (string, error)
+	Read(id string) ([]byte, error)
+	ListIDs() ([]string, error)
+}
 
 const pipelineKindObjectStorageFileList = "storage.object_storage_file_list_main"
 
@@ -24,7 +29,7 @@ const pipelineKindObjectStorageFileList = "storage.object_storage_file_list_main
 //
 // This is a pipeline wrapper for the main orchestration in ListImpl so stage-level metrics/logs
 // can correlate cache/fast-path decisions and storage reads.
-func (f *FileObjectStorage) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter) (*QueryResult, error) {
+func (f *FileObjectStorage) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, filter ListFilter) (*QueryResult, error) {
 	type state struct {
 		result *QueryResult
 		err    error
@@ -60,7 +65,7 @@ func (f *FileObjectStorage) List(ctx context.Context, secCtx *pkgctx.SecurityCon
 // ListImpl lists objects with filtering, sorting, pagination, and grouping.
 //
 //nolint:gocyclo // Complex function handling multiple code paths (CAS, file-based, bucketing, etc.)
-func (f *FileObjectStorage) listStreamBackedOnly(ctx context.Context, secCtx *pkgctx.SecurityContext, _ *pkgctx.StorageContext, filter ListFilter, effectiveLimit int, cacheable bool, _ *logging.EventLogger) (*QueryResult, error) {
+func (f *FileObjectStorage) listStreamBackedOnly(ctx context.Context, secCtx *pkgctx.SecurityContext, _ *StorageContext, filter ListFilter, effectiveLimit int, cacheable bool, _ *logging.EventLogger) (*QueryResult, error) {
 	// Fail-closed: never scanLimit=0 (open every PID shard) for SortBy/Offset.
 	// HV streams are newest-segment-first and bounded; global sort of the whole
 	// stream pegs MCP/scheduler daemons. TRACK
@@ -121,7 +126,7 @@ func (f *FileObjectStorage) listStreamBackedOnly(ctx context.Context, secCtx *pk
 // MaxPageSize is not applied to explicit limits.
 
 // listAuditEventsByIDs loads audit_event objects for the given IDs via CAS (bounded parallel read), applies filters, returns maps.
-func (f *FileObjectStorage) listAuditEventsByIDs(ctx context.Context, cas *filecas.ContentAddressableStorage, kind string, ids []string, filters map[string]any) ([]map[string]any, error) {
+func (f *FileObjectStorage) listAuditEventsByIDs(ctx context.Context, cas casListReader, kind string, ids []string, filters map[string]any) ([]map[string]any, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -139,7 +144,11 @@ func (f *FileObjectStorage) listAuditEventsByIDs(ctx context.Context, cas *filec
 				var parsed *objects.ParsedObject
 				var hash string
 
-				hash, _ = cas.GetHashForID(id)
+				var hashErr error
+				hash, hashErr = cas.GetHashForID(id)
+				if hashErr != nil && !IsExpectedMissingErr(hashErr) {
+					logging.LogSwallowedError(hashErr)
+				}
 				if hash != "" {
 					if cached, ok := GetGlobalParseCache().Get(hash); ok {
 						result.parsed = cached.Clone()

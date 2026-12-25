@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -40,18 +41,13 @@ func (c *streamRegistrySnapshot) refreshFromDisk(projectRoot, kind string) {
 			c.delSize = 0
 		}
 		if info.Size() > c.delSize {
-			f, err := fileutil.Open(delPath)
-			if err == nil {
-				_, _ = f.Seek(c.delSize, 0)
-				sc := bufio.NewScanner(f)
-				for sc.Scan() {
-					id := strings.TrimSpace(sc.Text())
-					if id != "" {
-						c.deleted[id] = true
-					}
+			if scanErr := scanStreamRegistryDelta(delPath, c.delSize, func(sc *bufio.Scanner) {
+				id := strings.TrimSpace(sc.Text())
+				if id != "" {
+					c.deleted[id] = true
 				}
+			}); scanErr == nil {
 				c.delSize = info.Size()
-				_ = f.Close()
 			}
 		}
 	} else {
@@ -78,21 +74,36 @@ func (c *streamRegistrySnapshot) refreshFromDisk(projectRoot, kind string) {
 			continue
 		}
 		if info.Size() > c.sizes[i] {
-			f, err := fileutil.Open(registryPath)
-			if err == nil {
-				_, _ = f.Seek(c.sizes[i], 0)
-				sc := bufio.NewScanner(f)
-				for sc.Scan() {
-					id, loc := parseStreamRegistryLineFast(sc.Bytes())
-					if id != "" && loc != "" {
-						c.locations[id] = loc
-					}
+			if scanErr := scanStreamRegistryDelta(registryPath, c.sizes[i], func(sc *bufio.Scanner) {
+				id, loc := parseStreamRegistryLineFast(sc.Bytes())
+				if id != "" && loc != "" {
+					c.locations[id] = loc
 				}
+			}); scanErr == nil {
 				c.sizes[i] = info.Size()
-				_ = f.Close()
 			}
 		}
 	}
+}
+
+func scanStreamRegistryDelta(path string, offset int64, handleLine func(sc *bufio.Scanner)) error {
+	f, err := fileutil.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
+	if _, seekErr := f.Seek(offset, 0); seekErr != nil {
+		logging.LogSwallowedError(seekErr)
+	}
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		handleLine(sc)
+	}
+	return nil
 }
 
 func (s *streamRegistrySnapshot) getLoc(id string) (string, bool) {
