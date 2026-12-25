@@ -19,7 +19,15 @@ func (m *UIModel) RefreshPM(ctx context.Context, sp storage.ObjectStorageProvide
 		return
 	}
 
-	// 1. Mission & Vision
+	m.refreshPMMissionAndVision(ctx, sp, sec)
+	m.refreshPMGoalsAndWorkstreams(ctx, sp, sec)
+	m.refreshPMBacklog(ctx, sp, sec)
+	m.refreshPMPriorityPlans(ctx, sp, sec)
+	m.refreshPMRequirements(ctx, sp, sec)
+	m.refreshPMBlockersAndDebt(ctx, sp, sec)
+}
+
+func (m *UIModel) refreshPMMissionAndVision(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) {
 	if mis, err := sp.List(ctx, sec, nil, storage.ListFilter{
 		Kind:   objects.KindMission,
 		Limit:  1,
@@ -34,8 +42,9 @@ func (m *UIModel) RefreshPM(ctx context.Context, sp storage.ObjectStorageProvide
 	}); err == nil && len(vis.Objects) > 0 {
 		m.VisionTitle = koi.Title(vis.Objects[0])
 	}
+}
 
-	// 2. Goals
+func (m *UIModel) refreshPMGoalsAndWorkstreams(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) {
 	if gList, err := sp.List(ctx, sec, nil, storage.ListFilter{
 		Kind:    objects.KindGoal,
 		Filters: map[string]any{objects.FieldKeyStatus: map[string]any{"$ne": objects.ObjectStatusArchived}},
@@ -56,7 +65,6 @@ func (m *UIModel) RefreshPM(ctx context.Context, sp storage.ObjectStorageProvide
 		m.Goals = goals
 	}
 
-	// 3. Workstreams
 	if wsList, err := sp.List(ctx, sec, nil, storage.ListFilter{
 		Kind:    objects.KindWorkstream,
 		Filters: map[string]any{objects.FieldKeyStatus: map[string]any{"$ne": objects.ObjectStatusArchived}},
@@ -74,165 +82,176 @@ func (m *UIModel) RefreshPM(ctx context.Context, sp storage.ObjectStorageProvide
 		sort.Slice(workstreams, func(i, j int) bool { return workstreams[i].ID < workstreams[j].ID })
 		m.Workstreams = workstreams
 	}
+}
 
-	// 4. Backlog Items
-	if blis, err := sp.List(ctx, sec, nil, storage.ListFilter{
+func (m *UIModel) refreshPMBacklog(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) {
+	blis, err := sp.List(ctx, sec, nil, storage.ListFilter{
 		Kind:    objects.KindBacklogItem,
 		Filters: map[string]any{objects.FieldKeyStatus: map[string]any{"$ne": objects.ObjectStatusArchived}},
 		Fields: []string{
 			objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus,
 			"claimed_by", "priority_tier", "priority", objects.FieldKeyPriorityPlanRef,
 		},
-	}); err == nil {
-		var summary PMBacklogSummary
-		summary.Total = len(blis.Objects)
-		recent := make([]PMBacklogRow, 0, len(blis.Objects))
-
-		for _, b := range blis.Objects {
-			k := koi.Wrap(b)
-			st := strings.ToLower(k.Status())
-			claimed := k.GetString("claimed_by")
-			if claimed != "" {
-				summary.Claimed++
-			} else {
-				summary.Unclaimed++
-			}
-
-			switch st {
-			case "draft":
-				summary.Draft++
-			case "planned", "ready", "originated":
-				summary.Planned++
-			case "in_progress", "inprog", "active", "claimed", "executing":
-				summary.InProgress++
-			case "blocked":
-				summary.Blocked++
-			case "complete", "completed", "done", "approved", "closed":
-				summary.Done++
-				summary.Completed++
-			default:
-				if claimed != "" {
-					summary.InProgress++
-				} else {
-					summary.Planned++
-				}
-			}
-
-			prio := k.GetString("priority_tier")
-			if prio == "" {
-				prio = k.GetString("priority")
-			}
-			if prio == "" {
-				prio = "P2"
-			}
-
-			recent = append(recent, PMBacklogRow{
-				ID:        k.ID(),
-				Title:     k.Title(),
-				Status:    st,
-				Priority:  prio,
-				ClaimedBy: claimed,
-				PlanRef:   k.GetString(objects.FieldKeyPriorityPlanRef),
-			})
-		}
-
-		statusRank := func(s string) int {
-			switch s {
-			case "in_progress", "inprog", "active", "claimed", "executing":
-				return 0
-			case "planned", "ready", "originated":
-				return 1
-			case "blocked":
-				return 2
-			case "draft":
-				return 3
-			case "complete", "completed", "done", "approved", "closed":
-				return 4
-			default:
-				return 5
-			}
-		}
-
-		sort.Slice(recent, func(i, j int) bool {
-			ri, rj := statusRank(recent[i].Status), statusRank(recent[j].Status)
-			if ri != rj {
-				return ri < rj
-			}
-			return recent[i].ID > recent[j].ID
-		})
-		m.BacklogSummary = summary
-
-		// Filter recent backlog: keep all active/in_progress/planned/blocked/draft units,
-		// plus up to 5 completed items so operators can smoothly navigate into Technical Debt.
-		var filtered []PMBacklogRow
-		completedCount := 0
-		for _, b := range recent {
-			st := b.Status
-			if st == "complete" || st == "completed" || st == "done" || st == "approved" || st == "closed" {
-				if completedCount < 5 {
-					filtered = append(filtered, b)
-					completedCount++
-				}
-			} else {
-				filtered = append(filtered, b)
-			}
-		}
-		m.RecentBacklog = filtered
+	})
+	if err != nil {
+		return
 	}
 
-	// 5. Priority Plans
-	if plans, err := sp.List(ctx, sec, nil, storage.ListFilter{
+	var summary PMBacklogSummary
+	summary.Total = len(blis.Objects)
+	recent := make([]PMBacklogRow, 0, len(blis.Objects))
+
+	for _, b := range blis.Objects {
+		k := koi.Wrap(b)
+		st := strings.ToLower(k.Status())
+		claimed := k.GetString("claimed_by")
+		tallyBacklogSummary(&summary, st, claimed)
+
+		prio := k.GetString("priority_tier")
+		if prio == "" {
+			prio = k.GetString("priority")
+		}
+		if prio == "" {
+			prio = "P2"
+		}
+
+		recent = append(recent, PMBacklogRow{
+			ID:        k.ID(),
+			Title:     k.Title(),
+			Status:    st,
+			Priority:  prio,
+			ClaimedBy: claimed,
+			PlanRef:   k.GetString(objects.FieldKeyPriorityPlanRef),
+		})
+	}
+
+	sort.Slice(recent, func(i, j int) bool {
+		ri, rj := backlogStatusRank(recent[i].Status), backlogStatusRank(recent[j].Status)
+		if ri != rj {
+			return ri < rj
+		}
+		return recent[i].ID > recent[j].ID
+	})
+	m.BacklogSummary = summary
+	m.RecentBacklog = filterRecentBacklogRows(recent)
+}
+
+func tallyBacklogSummary(summary *PMBacklogSummary, st, claimed string) {
+	if claimed != "" {
+		summary.Claimed++
+	} else {
+		summary.Unclaimed++
+	}
+
+	switch st {
+	case "draft":
+		summary.Draft++
+	case "planned", "ready", "originated":
+		summary.Planned++
+	case "in_progress", "inprog", "active", "claimed", "executing":
+		summary.InProgress++
+	case "blocked":
+		summary.Blocked++
+	case "complete", "completed", "done", "approved", "closed":
+		summary.Done++
+		summary.Completed++
+	default:
+		if claimed != "" {
+			summary.InProgress++
+		} else {
+			summary.Planned++
+		}
+	}
+}
+
+func backlogStatusRank(s string) int {
+	switch s {
+	case "in_progress", "inprog", "active", "claimed", "executing":
+		return 0
+	case "planned", "ready", "originated":
+		return 1
+	case "blocked":
+		return 2
+	case "draft":
+		return 3
+	case "complete", "completed", "done", "approved", "closed":
+		return 4
+	default:
+		return 5
+	}
+}
+
+func filterRecentBacklogRows(recent []PMBacklogRow) []PMBacklogRow {
+	var filtered []PMBacklogRow
+	completedCount := 0
+	for _, b := range recent {
+		st := b.Status
+		if st == "complete" || st == "completed" || st == "done" || st == "approved" || st == "closed" {
+			if completedCount < 5 {
+				filtered = append(filtered, b)
+				completedCount++
+			}
+			continue
+		}
+		filtered = append(filtered, b)
+	}
+	return filtered
+}
+
+func (m *UIModel) refreshPMPriorityPlans(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) {
+	plans, err := sp.List(ctx, sec, nil, storage.ListFilter{
 		Kind:    objects.KindPriorityPlan,
 		Filters: map[string]any{objects.FieldKeyStatus: map[string]any{"$ne": objects.ObjectStatusArchived}},
 		Fields:  []string{objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyWorkstreamRefs},
-	}); err == nil {
-		planRows := make([]PMPlanRow, 0, len(plans.Objects))
-		for _, p := range plans.Objects {
-			k := koi.Wrap(p)
-			pID := k.ID()
-			st := k.Status()
-			ws := k.GetStringSlice(objects.FieldKeyWorkstreamRefs)
-
-			// Count BLIs referencing this plan
-			bCount := 0
-			for _, b := range m.RecentBacklog {
-				if b.PlanRef == pID {
-					bCount++
-				}
-			}
-
-			planRows = append(planRows, PMPlanRow{
-				ID:          pID,
-				Title:       k.Title(),
-				Status:      st,
-				Workstreams: ws,
-				BLICount:    bCount,
-			})
-		}
-		sort.Slice(planRows, func(i, j int) bool { return planRows[i].ID < planRows[j].ID })
-		m.PriorityPlans = planRows
+	})
+	if err != nil {
+		return
 	}
+	planRows := make([]PMPlanRow, 0, len(plans.Objects))
+	for _, p := range plans.Objects {
+		k := koi.Wrap(p)
+		pID := k.ID()
+		bCount := 0
+		for _, b := range m.RecentBacklog {
+			if b.PlanRef == pID {
+				bCount++
+			}
+		}
+		planRows = append(planRows, PMPlanRow{
+			ID:          pID,
+			Title:       k.Title(),
+			Status:      k.Status(),
+			Workstreams: k.GetStringSlice(objects.FieldKeyWorkstreamRefs),
+			BLICount:    bCount,
+		})
+	}
+	sort.Slice(planRows, func(i, j int) bool { return planRows[i].ID < planRows[j].ID })
+	m.PriorityPlans = planRows
+}
 
-	// 6. Requirements
-	if reqs, err := sp.List(ctx, sec, nil, storage.ListFilter{
+func (m *UIModel) refreshPMRequirements(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) {
+	reqs, err := sp.List(ctx, sec, nil, storage.ListFilter{
 		Kind:    objects.KindRequirement,
 		Filters: map[string]any{objects.FieldKeyStatus: map[string]any{"$ne": objects.ObjectStatusArchived}},
 		Fields:  []string{objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus},
-	}); err == nil {
-		reqRows := make([]PMRequirementRow, 0, len(reqs.Objects))
-		for _, r := range reqs.Objects {
-			k := koi.Wrap(r)
-			reqRows = append(reqRows, PMRequirementRow{
-				ID:     k.ID(),
-				Title:  k.Title(),
-				Status: k.Status(),
-			})
-		}
-		sort.Slice(reqRows, func(i, j int) bool { return reqRows[i].ID < reqRows[j].ID })
-		m.Requirements = reqRows
+	})
+	if err != nil {
+		return
 	}
+	reqRows := make([]PMRequirementRow, 0, len(reqs.Objects))
+	for _, r := range reqs.Objects {
+		k := koi.Wrap(r)
+		reqRows = append(reqRows, PMRequirementRow{
+			ID:     k.ID(),
+			Title:  k.Title(),
+			Status: k.Status(),
+		})
+	}
+	sort.Slice(reqRows, func(i, j int) bool { return reqRows[i].ID < reqRows[j].ID })
+	m.Requirements = reqRows
+}
 
-	// 7. Active Blockers & Risks
+func (m *UIModel) refreshPMBlockersAndDebt(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) {
 	if blockers, err := sp.List(ctx, sec, nil, storage.ListFilter{
 		Kind:    objects.KindRiskBlocker,
 		Filters: map[string]any{objects.FieldKeyStatus: map[string]any{"$ne": objects.ObjectStatusArchived}},
@@ -253,7 +272,6 @@ func (m *UIModel) RefreshPM(ctx context.Context, sp storage.ObjectStorageProvide
 		m.Blockers = blkRows
 	}
 
-	// 8. Technical Debt
 	if debts, err := sp.List(ctx, sec, nil, storage.ListFilter{
 		Kind:    objects.KindTechnicalDebt,
 		Filters: map[string]any{objects.FieldKeyStatus: map[string]any{"$ne": objects.ObjectStatusArchived}},
@@ -280,79 +298,88 @@ func (m *UIModel) RefreshMetrics(ctx context.Context, sp storage.ObjectStoragePr
 	if m.ProjectRoot != "" && m.Ports.State != nil {
 		m.TSDB = m.Ports.State.ReadTSDBTelemetry(m.ProjectRoot, 24*time.Hour, 10)
 	}
-
 	if sp == nil {
 		return
 	}
 
-	// 1. Command Metrics
-	if res, err := sp.List(ctx, sec, nil, storage.ListFilter{Kind: objects.KindCommandMetric}); err == nil {
-		cmdMetrics := make([]CommandMetricRow, 0, len(res.Objects))
-		for _, obj := range res.Objects {
-			k := koi.Wrap(obj)
-			cmdMetrics = append(cmdMetrics, CommandMetricRow{
-				ID:          k.ID(),
-				CommandName: k.GetString("command_name"),
-				ExecCount:   k.GetIntOr("execution_count", 0),
-				AvgDuration: k.GetString("duration"),
-				LastRunAt:   formatTimeVal(obj["last_executed_at"]),
-				Status:      k.Status(),
-			})
-		}
-		sort.Slice(cmdMetrics, func(i, j int) bool { return cmdMetrics[i].ID < cmdMetrics[j].ID })
-		if len(cmdMetrics) > 8 {
-			cmdMetrics = cmdMetrics[:8]
-		}
-		m.CommandMetrics = cmdMetrics
-	}
+	m.refreshCommandMetrics(ctx, sp, sec)
+	m.refreshSchedulerHealthMetrics(ctx, sp, sec)
+	m.refreshLockAndQualityMetrics(ctx, sp, sec)
+}
 
-	// 2. Scheduler Health Metrics
-	if res, err := sp.List(ctx, sec, nil, storage.ListFilter{Kind: objects.KindSchedulerHealthMetric}); err == nil {
-		shRows := make([]SchedulerHealthRow, 0, len(res.Objects))
-		for _, obj := range res.Objects {
-			k := koi.Wrap(obj)
-			hb := formatTimeVal(obj["heartbeat_at"])
-			if hb == "--" {
-				hb = formatTimeVal(obj["last_seen"])
-			}
-			if hb == "--" {
-				hb = formatTimeVal(obj["timestamp"])
-			}
-			execs := k.GetIntOr("total_executions", 0)
-			if execs == 0 {
-				execs = k.GetIntOr("collection_count", 0)
-			}
-			if execs == 0 {
-				execs = k.GetIntOr("executions", 0)
-			}
-			fails := k.GetIntOr("failure_count", 0)
-			if fails == 0 {
-				fails = k.GetIntOr("failures", 0)
-			}
-			st := k.Status()
-			if st == "" {
-				st = k.GetString("status")
-			}
-			if st == "" {
-				st = "healthy"
-			}
-			shRows = append(shRows, SchedulerHealthRow{
-				ID:          k.ID(),
-				HeartbeatAt: hb,
-				Status:      st,
-				Executions:  execs,
-				Failures:    fails,
-			})
-		}
-		// Sort newest heartbeat / highest ID first
-		sort.Slice(shRows, func(i, j int) bool { return shRows[i].ID > shRows[j].ID })
-		if len(shRows) > 6 {
-			shRows = shRows[:6]
-		}
-		m.SchedulerHealth = shRows
+func (m *UIModel) refreshCommandMetrics(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) {
+	res, err := sp.List(ctx, sec, nil, storage.ListFilter{Kind: objects.KindCommandMetric})
+	if err != nil {
+		return
 	}
+	cmdMetrics := make([]CommandMetricRow, 0, len(res.Objects))
+	for _, obj := range res.Objects {
+		k := koi.Wrap(obj)
+		cmdMetrics = append(cmdMetrics, CommandMetricRow{
+			ID:          k.ID(),
+			CommandName: k.GetString("command_name"),
+			ExecCount:   k.GetIntOr("execution_count", 0),
+			AvgDuration: k.GetString("duration"),
+			LastRunAt:   formatTimeVal(obj["last_executed_at"]),
+			Status:      k.Status(),
+		})
+	}
+	sort.Slice(cmdMetrics, func(i, j int) bool { return cmdMetrics[i].ID < cmdMetrics[j].ID })
+	if len(cmdMetrics) > 8 {
+		cmdMetrics = cmdMetrics[:8]
+	}
+	m.CommandMetrics = cmdMetrics
+}
 
-	// 3. File Lock Metrics
+func (m *UIModel) refreshSchedulerHealthMetrics(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) {
+	res, err := sp.List(ctx, sec, nil, storage.ListFilter{Kind: objects.KindSchedulerHealthMetric})
+	if err != nil {
+		return
+	}
+	shRows := make([]SchedulerHealthRow, 0, len(res.Objects))
+	for _, obj := range res.Objects {
+		k := koi.Wrap(obj)
+		hb := formatTimeVal(obj["heartbeat_at"])
+		if hb == "--" {
+			hb = formatTimeVal(obj["last_seen"])
+		}
+		if hb == "--" {
+			hb = formatTimeVal(obj["timestamp"])
+		}
+		execs := k.GetIntOr("total_executions", 0)
+		if execs == 0 {
+			execs = k.GetIntOr("collection_count", 0)
+		}
+		if execs == 0 {
+			execs = k.GetIntOr("executions", 0)
+		}
+		fails := k.GetIntOr("failure_count", 0)
+		if fails == 0 {
+			fails = k.GetIntOr("failures", 0)
+		}
+		st := k.Status()
+		if st == "" {
+			st = k.GetString("status")
+		}
+		if st == "" {
+			st = "healthy"
+		}
+		shRows = append(shRows, SchedulerHealthRow{
+			ID:          k.ID(),
+			HeartbeatAt: hb,
+			Status:      st,
+			Executions:  execs,
+			Failures:    fails,
+		})
+	}
+	sort.Slice(shRows, func(i, j int) bool { return shRows[i].ID > shRows[j].ID })
+	if len(shRows) > 6 {
+		shRows = shRows[:6]
+	}
+	m.SchedulerHealth = shRows
+}
+
+func (m *UIModel) refreshLockAndQualityMetrics(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) {
 	if res, err := sp.List(ctx, sec, nil, storage.ListFilter{Kind: objects.KindFileLockMetric}); err == nil {
 		flRows := make([]FileLockMetricRow, 0, len(res.Objects))
 		for _, obj := range res.Objects {
@@ -368,7 +395,6 @@ func (m *UIModel) RefreshMetrics(ctx context.Context, sp storage.ObjectStoragePr
 		m.LockMetrics = flRows
 	}
 
-	// 4. Quality & Audit Aggregation Metrics
 	if res, err := sp.List(ctx, sec, nil, storage.ListFilter{Kind: objects.KindAuditAggregationMetric}); err == nil {
 		qmRows := make([]QualityMetricRow, 0, len(res.Objects))
 		for _, obj := range res.Objects {

@@ -8,6 +8,26 @@ import (
 	"github.com/zqk-os/zqk/pkg/tui/tds"
 )
 
+func computeSectionWindow(selectedIndex, offset, limit, total int) (int, int) {
+	if total < limit {
+		limit = total
+	}
+	start := 0
+	if selectedIndex >= offset && selectedIndex < offset+total {
+		curr := selectedIndex - offset
+		if curr >= limit {
+			start = curr - limit + 1
+		}
+	}
+	if start+limit > total {
+		start = total - limit
+	}
+	if start < 0 {
+		start = 0
+	}
+	return start, limit
+}
+
 // renderPMTab renders the dedicated PM & Process Admin dashboard (Strategic cascade, delivery pipeline, blockers).
 func renderPMTab(b *strings.Builder, m *UIModel) {
 	w := m.Width
@@ -32,233 +52,157 @@ func renderPMTab(b *strings.Builder, m *UIModel) {
 		greenBold(fmt.Sprintf("%d", bs.Claimed)))
 
 	effectiveHeight := m.Height + m.ProfileSpacingBonus()
-
-	// 2. Priority Plans Table
 	plans := m.GetVisiblePriorityPlans()
 	blks := m.GetVisibleBlockers()
 	backlog := m.GetVisibleBacklog()
 	debt := m.GetVisibleTechnicalDebt()
 
-	if len(plans) > 0 {
-		b.WriteString(tds.SectionDivider("ACTIVE PRIORITY PLANS (Press Enter to inspect)", w))
-		planTable := tds.NewTable(w).
-			AddColumn("PLAN ID", tds.AlignLeft, 16, 0.22).
-			AddColumn("STATUS", tds.AlignCenter, 12, 0.14).
-			AddColumn("BLIS", tds.AlignRight, 6, 0.08).
-			AddColumn("WORKSTREAMS", tds.AlignLeft, 14, 0.18).
-			AddColumn("TITLE", tds.AlignLeft, 24, 0.38)
+	renderPMPlansSection(b, m, plans, w, effectiveHeight)
+	renderPMBlockersSection(b, m, blks, len(plans), w, effectiveHeight)
+	renderPMBacklogSection(b, m, backlog, len(plans)+len(blks), w, effectiveHeight)
+	renderPMDebtSection(b, m, debt, len(plans)+len(blks)+len(backlog), w, effectiveHeight)
+}
 
-		limit := 2
-		if effectiveHeight >= 40 {
-			limit = 3
-		}
-		if len(plans) < limit {
-			limit = len(plans)
-		}
-		start := 0
-		if m.SelectedIndex < len(plans) && m.SelectedIndex >= limit {
-			start = m.SelectedIndex - limit + 1
-		}
-		if start+limit > len(plans) {
-			start = len(plans) - limit
-		}
-		if start < 0 {
-			start = 0
-		}
-		for i := 0; i < limit && (start+i) < len(plans); i++ {
-			actualIdx := start + i
-			p := plans[actualIdx]
-			wsStr := strings.Join(p.Workstreams, ", ")
-			if wsStr == "" {
-				wsStr = "core"
-			}
-			stBadge := yellowBold(p.Status)
-			if p.Status == "complete" || p.Status == "done" {
-				stBadge = greenBold(p.Status)
-			}
-			idCell := tds.RowCursor(actualIdx == m.SelectedIndex, p.ID)
-			planTable.AddRow(
-				idCell,
-				stBadge,
-				fmt.Sprintf("%d", p.BLICount),
-				wsStr,
-				p.Title,
-			)
-		}
-		b.WriteString(planTable.Render())
+func renderPMPlansSection(b *strings.Builder, m *UIModel, plans []PMPlanRow, w, effectiveHeight int) {
+	if len(plans) == 0 {
+		return
 	}
+	b.WriteString(tds.SectionDivider("ACTIVE PRIORITY PLANS (Press Enter to inspect)", w))
+	planTable := tds.NewTable(w).
+		AddColumn("PLAN ID", tds.AlignLeft, 16, 0.22).
+		AddColumn("STATUS", tds.AlignCenter, 12, 0.14).
+		AddColumn("BLIS", tds.AlignRight, 6, 0.08).
+		AddColumn("WORKSTREAMS", tds.AlignLeft, 14, 0.18).
+		AddColumn("TITLE", tds.AlignLeft, 24, 0.38)
 
-	// 3. Active Blockers & Risks
-	if len(blks) > 0 {
-		b.WriteString(tds.SectionDivider("ACTIVE RISKS & BLOCKERS (Press Enter to inspect)", w))
-		blkTable := tds.NewTable(w).
-			AddColumn("RISK ID", tds.AlignLeft, 16, 0.22).
-			AddColumn("SEVERITY", tds.AlignCenter, 10, 0.12).
-			AddColumn("STATUS", tds.AlignCenter, 10, 0.12).
-			AddColumn("TITLE", tds.AlignLeft, 30, 0.54)
-
-		limit := 2
-		if effectiveHeight >= 40 {
-			limit = 3
-		}
-		if len(blks) < limit {
-			limit = len(blks)
-		}
-		blkOffset := len(plans)
-		start := 0
-		if m.SelectedIndex >= blkOffset && m.SelectedIndex < blkOffset+len(blks) {
-			curr := m.SelectedIndex - blkOffset
-			if curr >= limit {
-				start = curr - limit + 1
-			}
-		}
-		if start+limit > len(blks) {
-			start = len(blks) - limit
-		}
-		if start < 0 {
-			start = 0
-		}
-		for i := 0; i < limit && (start+i) < len(blks); i++ {
-			actualBlkIdx := start + i
-			blk := blks[actualBlkIdx]
-			sev := redBold(blk.Severity)
-			switch blk.Severity {
-			case "low", "info":
-				sev = dim(blk.Severity)
-			case "medium":
-				sev = yellowBold(blk.Severity)
-			}
-			actualIdx := blkOffset + actualBlkIdx
-			idCell := tds.RowCursor(actualIdx == m.SelectedIndex, blk.ID)
-			blkTable.AddRow(
-				idCell,
-				sev,
-				blk.Status,
-				blk.Title,
-			)
-		}
-		b.WriteString(blkTable.Render())
+	limit := 2
+	if effectiveHeight >= 40 {
+		limit = 3
 	}
-
-	// 4. Recent Work Units (Backlog Items) Table
-	if len(backlog) > 0 {
-		b.WriteString(tds.SectionDivider("RECENT WORK UNITS (BACKLOG ITEMS)", w))
-		bliTable := tds.NewTable(w).
-			AddColumn("BLI ID", tds.AlignLeft, 16, 0.18).
-			AddColumn("PRIO", tds.AlignCenter, 6, 0.08).
-			AddColumn("STATUS", tds.AlignCenter, 12, 0.14).
-			AddColumn("CLAIMANT", tds.AlignLeft, 10, 0.10).
-			AddColumn("TITLE", tds.AlignLeft, 30, 0.50)
-
-		bliLimit := 3
-		if effectiveHeight >= 40 {
-			bliLimit = 6
-		} else if effectiveHeight >= 32 {
-			bliLimit = 4
+	start, cappedLimit := computeSectionWindow(m.SelectedIndex, 0, limit, len(plans))
+	for i := 0; i < cappedLimit && (start+i) < len(plans); i++ {
+		actualIdx := start + i
+		p := plans[actualIdx]
+		wsStr := strings.Join(p.Workstreams, ", ")
+		if wsStr == "" {
+			wsStr = "core"
 		}
-		if len(backlog) < bliLimit {
-			bliLimit = len(backlog)
+		stBadge := yellowBold(p.Status)
+		if p.Status == "complete" || p.Status == "done" {
+			stBadge = greenBold(p.Status)
 		}
-
-		bliOffset := len(plans) + len(blks)
-		bliStart := 0
-		if m.SelectedIndex >= bliOffset && m.SelectedIndex < bliOffset+len(backlog) {
-			curr := m.SelectedIndex - bliOffset
-			if curr >= bliLimit {
-				bliStart = curr - bliLimit + 1
-			}
-		}
-		if bliStart+bliLimit > len(backlog) {
-			bliStart = len(backlog) - bliLimit
-		}
-		if bliStart < 0 {
-			bliStart = 0
-		}
-
-		for i := 0; i < bliLimit && (bliStart+i) < len(backlog); i++ {
-			actualBliIdx := bliStart + i
-			item := backlog[actualBliIdx]
-			stBadge := item.Status
-			switch item.Status {
-			case "done", "completed", "complete":
-				stBadge = greenBold(item.Status)
-			case "in_progress", "active", "executing":
-				stBadge = yellowBold(item.Status)
-			case "blocked":
-				stBadge = redBold(item.Status)
-			case "originated", "planned", "ready":
-				stBadge = cyanBold(item.Status)
-			}
-
-			claimed := item.ClaimedBy
-			if claimed == "" || claimed == "<nil>" || claimed == "unassigned" {
-				claimed = dim("-")
-			}
-
-			actualIdx := bliOffset + actualBliIdx
-			isSelected := (actualIdx == m.SelectedIndex)
-			idCell := tds.RowCursor(isSelected, item.ID)
-
-			bliTable.AddRow(
-				idCell,
-				item.Priority,
-				stBadge,
-				claimed,
-				item.Title,
-			)
-		}
-		b.WriteString(bliTable.Render())
+		planTable.AddRow(
+			tds.RowCursor(actualIdx == m.SelectedIndex, p.ID),
+			stBadge,
+			fmt.Sprintf("%d", p.BLICount),
+			wsStr,
+			p.Title,
+		)
 	}
+	b.WriteString(planTable.Render())
+}
 
-	// 5. Technical Debt Items Table
-	if len(debt) > 0 {
-		b.WriteString(tds.SectionDivider("TECHNICAL DEBT & HYGIENE ITEMS", w))
-		debtTable := tds.NewTable(w).
-			AddColumn("DEBT ID", tds.AlignLeft, 16, 0.22).
-			AddColumn("PRIORITY", tds.AlignCenter, 10, 0.12).
-			AddColumn("CATEGORY", tds.AlignCenter, 14, 0.16).
-			AddColumn("TITLE", tds.AlignLeft, 26, 0.50)
-
-		debtLimit := 2
-		if effectiveHeight >= 40 {
-			debtLimit = 4
-		} else if effectiveHeight >= 32 {
-			debtLimit = 3
-		}
-		if len(debt) < debtLimit {
-			debtLimit = len(debt)
-		}
-
-		debtOffset := len(plans) + len(blks) + len(backlog)
-		debtStart := 0
-		if m.SelectedIndex >= debtOffset {
-			currDebtIdx := m.SelectedIndex - debtOffset
-			if currDebtIdx >= debtLimit {
-				debtStart = currDebtIdx - debtLimit + 1
-			}
-		}
-		if debtStart+debtLimit > len(debt) {
-			debtStart = len(debt) - debtLimit
-		}
-		if debtStart < 0 {
-			debtStart = 0
-		}
-
-		for i := 0; i < debtLimit && (debtStart+i) < len(debt); i++ {
-			actualDebtIdx := debtStart + i
-			d := debt[actualDebtIdx]
-			isSelected := (debtOffset+actualDebtIdx == m.SelectedIndex)
-			idCell := tds.RowCursor(isSelected, d.ID)
-
-			debtTable.AddRow(
-				idCell,
-				yellowBold(d.Priority),
-				d.Category,
-				d.Title,
-			)
-		}
-		b.WriteString(debtTable.Render())
+func renderPMBlockersSection(b *strings.Builder, m *UIModel, blks []PMBlockerRow, offset, w, effectiveHeight int) {
+	if len(blks) == 0 {
+		return
 	}
+	b.WriteString(tds.SectionDivider("ACTIVE RISKS & BLOCKERS (Press Enter to inspect)", w))
+	blkTable := tds.NewTable(w).
+		AddColumn("RISK ID", tds.AlignLeft, 16, 0.22).
+		AddColumn("SEVERITY", tds.AlignCenter, 10, 0.12).
+		AddColumn("STATUS", tds.AlignCenter, 10, 0.12).
+		AddColumn("TITLE", tds.AlignLeft, 30, 0.54)
+
+	limit := 2
+	if effectiveHeight >= 40 {
+		limit = 3
+	}
+	start, cappedLimit := computeSectionWindow(m.SelectedIndex, offset, limit, len(blks))
+	for i := 0; i < cappedLimit && (start+i) < len(blks); i++ {
+		actualBlkIdx := start + i
+		blk := blks[actualBlkIdx]
+		sev := redBold(blk.Severity)
+		switch blk.Severity {
+		case "low", "info":
+			sev = dim(blk.Severity)
+		case "medium":
+			sev = yellowBold(blk.Severity)
+		}
+		idCell := tds.RowCursor(offset+actualBlkIdx == m.SelectedIndex, blk.ID)
+		blkTable.AddRow(idCell, sev, blk.Status, blk.Title)
+	}
+	b.WriteString(blkTable.Render())
+}
+
+func renderPMBacklogSection(b *strings.Builder, m *UIModel, backlog []PMBacklogRow, offset, w, effectiveHeight int) {
+	if len(backlog) == 0 {
+		return
+	}
+	b.WriteString(tds.SectionDivider("RECENT WORK UNITS (BACKLOG ITEMS)", w))
+	bliTable := tds.NewTable(w).
+		AddColumn("BLI ID", tds.AlignLeft, 16, 0.18).
+		AddColumn("PRIO", tds.AlignCenter, 6, 0.08).
+		AddColumn("STATUS", tds.AlignCenter, 12, 0.14).
+		AddColumn("CLAIMANT", tds.AlignLeft, 10, 0.10).
+		AddColumn("TITLE", tds.AlignLeft, 30, 0.50)
+
+	limit := 3
+	if effectiveHeight >= 40 {
+		limit = 6
+	} else if effectiveHeight >= 32 {
+		limit = 4
+	}
+	start, cappedLimit := computeSectionWindow(m.SelectedIndex, offset, limit, len(backlog))
+	for i := 0; i < cappedLimit && (start+i) < len(backlog); i++ {
+		actualBliIdx := start + i
+		item := backlog[actualBliIdx]
+		stBadge := item.Status
+		switch item.Status {
+		case "done", "completed", "complete":
+			stBadge = greenBold(item.Status)
+		case "in_progress", "active", "executing":
+			stBadge = yellowBold(item.Status)
+		case "blocked":
+			stBadge = redBold(item.Status)
+		case "originated", "planned", "ready":
+			stBadge = cyanBold(item.Status)
+		}
+
+		claimed := item.ClaimedBy
+		if claimed == "" || claimed == "<nil>" || claimed == "unassigned" {
+			claimed = dim("-")
+		}
+		idCell := tds.RowCursor(offset+actualBliIdx == m.SelectedIndex, item.ID)
+		bliTable.AddRow(idCell, item.Priority, stBadge, claimed, item.Title)
+	}
+	b.WriteString(bliTable.Render())
+}
+
+func renderPMDebtSection(b *strings.Builder, m *UIModel, debt []PMDebtRow, offset, w, effectiveHeight int) {
+	if len(debt) == 0 {
+		return
+	}
+	b.WriteString(tds.SectionDivider("TECHNICAL DEBT & HYGIENE ITEMS", w))
+	debtTable := tds.NewTable(w).
+		AddColumn("DEBT ID", tds.AlignLeft, 16, 0.22).
+		AddColumn("PRIORITY", tds.AlignCenter, 10, 0.12).
+		AddColumn("CATEGORY", tds.AlignCenter, 14, 0.16).
+		AddColumn("TITLE", tds.AlignLeft, 26, 0.50)
+
+	limit := 2
+	if effectiveHeight >= 40 {
+		limit = 4
+	} else if effectiveHeight >= 32 {
+		limit = 3
+	}
+	start, cappedLimit := computeSectionWindow(m.SelectedIndex, offset, limit, len(debt))
+	for i := 0; i < cappedLimit && (start+i) < len(debt); i++ {
+		actualDebtIdx := start + i
+		d := debt[actualDebtIdx]
+		idCell := tds.RowCursor(offset+actualDebtIdx == m.SelectedIndex, d.ID)
+		debtTable.AddRow(idCell, yellowBold(d.Priority), d.Category, d.Title)
+	}
+	b.WriteString(debtTable.Render())
 }
 
 // renderMetricsTab renders kernel telemetry, command metrics, scheduler health, and lock hygiene.
@@ -268,7 +212,14 @@ func renderMetricsTab(b *strings.Builder, m *UIModel) {
 		w = 80
 	}
 
-	// 1. System Vitals & Resource Hygiene Card (using TDS Panel)
+	renderMetricsVitalsPanel(b, m, w)
+	renderMetricsInventorySections(b, m, w)
+	renderMetricsCommandSection(b, m, w)
+	renderMetricsSchedulerHealthSection(b, m, w)
+	renderMetricsJobSummariesSection(b, m, w)
+}
+
+func renderMetricsVitalsPanel(b *strings.Builder, m *UIModel, w int) {
 	var vitalsLines []string
 	if m.TSDB != nil && m.TSDB.HygieneStats.MaxFileDescriptors > 0 {
 		h := m.TSDB.HygieneStats
@@ -311,48 +262,48 @@ func renderMetricsTab(b *strings.Builder, m *UIModel) {
 	}
 	b.WriteString(tds.Panel("Knowledge Kernel Telemetry & Resource Hygiene", vitalsLines, w, tds.BorderRounded))
 	b.WriteString("\n")
+}
 
-	// 2. Kernel Object Volumes (CAS Storage)
-	if m.TSDB != nil && len(m.TSDB.KindVolumes) > 0 {
+func renderStatItemsChunked(b *strings.Builder, items []tds.StatItem, chunkSize, w int) {
+	for i := 0; i < len(items); i += chunkSize {
+		end := i + chunkSize
+		if end > len(items) {
+			end = len(items)
+		}
+		b.WriteString("  " + tds.StatRow(items[i:end], w-4) + "\n")
+	}
+	b.WriteString("\n")
+}
+
+func renderMetricsInventorySections(b *strings.Builder, m *UIModel, w int) {
+	if m.TSDB == nil {
+		return
+	}
+	if len(m.TSDB.KindVolumes) > 0 {
 		b.WriteString(tds.SectionDivider("KERNEL OBJECT INVENTORY (CAS STORAGE)", w))
-		var items []tds.StatItem
+		items := make([]tds.StatItem, 0, len(m.TSDB.KindVolumes))
 		for _, kv := range m.TSDB.KindVolumes {
 			items = append(items, tds.StatItem{
 				Label: kv.Kind,
 				Value: fmt.Sprintf("%d", kv.CurrentCount),
 			})
 		}
-		for i := 0; i < len(items); i += 4 {
-			end := i + 4
-			if end > len(items) {
-				end = len(items)
-			}
-			b.WriteString("  " + tds.StatRow(items[i:end], w-4) + "\n")
-		}
-		b.WriteString("\n")
+		renderStatItemsChunked(b, items, 4, w)
 	}
-
-	// 3. Stream Ingestion Velocity
-	if m.TSDB != nil && len(m.TSDB.StreamRates) > 0 {
+	if len(m.TSDB.StreamRates) > 0 {
 		b.WriteString(tds.SectionDivider("STREAM INGESTION VOLUME", w))
-		var sItems []tds.StatItem
+		sItems := make([]tds.StatItem, 0, len(m.TSDB.StreamRates))
 		for _, sr := range m.TSDB.StreamRates {
 			sItems = append(sItems, tds.StatItem{
 				Label: sr.StreamName,
 				Value: fmt.Sprintf("%d files", sr.TotalFiles),
 			})
 		}
-		for i := 0; i < len(sItems); i += 3 {
-			end := i + 3
-			if end > len(sItems) {
-				end = len(sItems)
-			}
-			b.WriteString("  " + tds.StatRow(sItems[i:end], w-4) + "\n")
-		}
-		b.WriteString("\n")
+		renderStatItemsChunked(b, sItems, 3, w)
 	}
+}
 
-	// 4. CLI Command Velocity
+func renderMetricsCommandSection(b *strings.Builder, m *UIModel, w int) {
 	if m.TSDB != nil && len(m.TSDB.TopCommands) > 0 {
 		b.WriteString(tds.SectionDivider("TOP CLI COMMAND VELOCITY (command_metrics)", w))
 		cmdTable := tds.NewTable(w).
@@ -369,9 +320,8 @@ func renderMetricsTab(b *strings.Builder, m *UIModel) {
 				errStr = redBold(errStr)
 				stBadge = tds.Badge("WARN")
 			}
-			isSelected := (i == m.SelectedIndex)
 			cmdTable.AddRow(
-				tds.RowCursor(isSelected, cm.Command),
+				tds.RowCursor(i == m.SelectedIndex, cm.Command),
 				fmt.Sprintf("%d", cm.Invocations),
 				formatDurationMs(cm.AvgLatencyMs),
 				errStr,
@@ -380,7 +330,10 @@ func renderMetricsTab(b *strings.Builder, m *UIModel) {
 		}
 		b.WriteString(cmdTable.Render())
 		b.WriteString("\n")
-	} else if cmdMetrics := m.GetVisibleCommandMetrics(); len(cmdMetrics) > 0 {
+		return
+	}
+
+	if cmdMetrics := m.GetVisibleCommandMetrics(); len(cmdMetrics) > 0 {
 		b.WriteString(tds.SectionDivider("COMMAND EXECUTION TELEMETRY (command_metric)", w))
 		cmdTable := tds.NewTable(w).
 			AddColumn("COMMAND", tds.AlignLeft, 24, 0.35).
@@ -388,9 +341,8 @@ func renderMetricsTab(b *strings.Builder, m *UIModel) {
 			AddColumn("DURATION", tds.AlignRight, 12, 0.20).
 			AddColumn("LAST RUN", tds.AlignCenter, 19, 0.30)
 		for i, cm := range cmdMetrics {
-			isSelected := (i == m.SelectedIndex)
 			cmdTable.AddRow(
-				tds.RowCursor(isSelected, cm.CommandName),
+				tds.RowCursor(i == m.SelectedIndex, cm.CommandName),
 				fmt.Sprintf("%d", cm.ExecCount),
 				cm.AvgDuration,
 				cm.LastRunAt,
@@ -399,98 +351,100 @@ func renderMetricsTab(b *strings.Builder, m *UIModel) {
 		b.WriteString(cmdTable.Render())
 		b.WriteString("\n")
 	}
+}
 
-	// 5. Scheduler Health Telemetry
-	if len(m.SchedulerHealth) > 0 {
-		b.WriteString(tds.SectionDivider("SCHEDULER HEALTH TELEMETRY (scheduler_health_metric)", w))
-		shTable := tds.NewTable(w).
-			AddColumn("HEALTH RECORD", tds.AlignLeft, 22, 0.30).
-			AddColumn("HEARTBEAT", tds.AlignCenter, 19, 0.25).
-			AddColumn("EXECUTIONS", tds.AlignRight, 10, 0.15).
-			AddColumn("FAILURES", tds.AlignRight, 8, 0.15).
-			AddColumn("STATUS", tds.AlignCenter, 10, 0.15)
+func renderMetricsSchedulerHealthSection(b *strings.Builder, m *UIModel, w int) {
+	if len(m.SchedulerHealth) == 0 {
+		return
+	}
+	b.WriteString(tds.SectionDivider("SCHEDULER HEALTH TELEMETRY (scheduler_health_metric)", w))
+	shTable := tds.NewTable(w).
+		AddColumn("HEALTH RECORD", tds.AlignLeft, 22, 0.30).
+		AddColumn("HEARTBEAT", tds.AlignCenter, 19, 0.25).
+		AddColumn("EXECUTIONS", tds.AlignRight, 10, 0.15).
+		AddColumn("FAILURES", tds.AlignRight, 8, 0.15).
+		AddColumn("STATUS", tds.AlignCenter, 10, 0.15)
 
-		healthRows := m.SchedulerHealth
-		// If all heartbeats are empty/zero, limit to at most 3 rows to save vertical space
-		allInactive := true
-		for _, sh := range healthRows {
-			if sh.HeartbeatAt != "--" && sh.HeartbeatAt != "" && sh.Executions > 0 {
-				allInactive = false
-				break
-			}
+	healthRows := m.SchedulerHealth
+	allInactive := true
+	for _, sh := range healthRows {
+		if sh.HeartbeatAt != "--" && sh.HeartbeatAt != "" && sh.Executions > 0 {
+			allInactive = false
+			break
 		}
-		if allInactive && len(healthRows) > 3 {
-			healthRows = healthRows[:3]
-		}
-
-		for _, sh := range healthRows {
-			failStr := fmt.Sprintf("%d", sh.Failures)
-			stBadge := tds.Badge("HEALTHY")
-			if sh.Failures > 0 {
-				failStr = redBold(failStr)
-				stBadge = tds.Badge("DEGRADED")
-			}
-			shTable.AddRow(
-				sh.ID,
-				sh.HeartbeatAt,
-				fmt.Sprintf("%d", sh.Executions),
-				failStr,
-				stBadge,
-			)
-		}
-		b.WriteString(shTable.Render())
-		b.WriteString("\n")
+	}
+	if allInactive && len(healthRows) > 3 {
+		healthRows = healthRows[:3]
 	}
 
-	// 6. Scheduler Job Execution Performance & Latency Matrix
-	if m.TSDB != nil && len(m.TSDB.JobSummaries) > 0 {
-		b.WriteString(tds.SectionDivider("SCHEDULER JOB LATENCY & RELIABILITY (TSDB — % vs historical avg)", w))
-		schedTable := tds.NewTable(w).
-			AddColumn("JOB IDENTIFIER", tds.AlignLeft, 22, 0.28).
-			AddColumn("RUNS", tds.AlignRight, 5, 0.08).
-			AddColumn("SUCC", tds.AlignRight, 5, 0.08).
-			AddColumn("FAIL", tds.AlignRight, 5, 0.08).
-			AddColumn("AVG LAT", tds.AlignRight, 9, 0.14).
-			AddColumn("MIN / MAX", tds.AlignRight, 14, 0.16).
-			AddColumn("LAST RUN", tds.AlignCenter, 8, 0.08).
-			AddColumn("LAT TREND", tds.AlignCenter, 10, 0.10)
-
-		limit := 8
-		if len(m.TSDB.JobSummaries) < limit {
-			limit = len(m.TSDB.JobSummaries)
+	for _, sh := range healthRows {
+		failStr := fmt.Sprintf("%d", sh.Failures)
+		stBadge := tds.Badge("HEALTHY")
+		if sh.Failures > 0 {
+			failStr = redBold(failStr)
+			stBadge = tds.Badge("DEGRADED")
 		}
-		for i := 0; i < limit; i++ {
-			j := m.TSDB.JobSummaries[i]
-			lastRunStr := "--:--:--"
-			if !j.LastRunAt.IsZero() {
-				lastRunStr = j.LastRunAt.Format("15:04:05")
-			}
-			failBadge := fmt.Sprintf("%d", j.Failures)
-			if j.Failures > 0 {
-				failBadge = redBold(failBadge)
-			}
-			trendStr := j.Sparkline
-			if strings.HasPrefix(trendStr, "▲") {
-				trendStr = yellowBold(trendStr)
-			} else if strings.HasPrefix(trendStr, "▼") {
-				trendStr = greenBold(trendStr)
-			} else if strings.Contains(trendStr, "STABLE") {
-				trendStr = cyan(trendStr)
-			}
-			schedTable.AddRow(
-				j.JobID,
-				fmt.Sprintf("%d", j.Executions),
-				fmt.Sprintf("%d", j.Successes),
-				failBadge,
-				formatDurationMs(j.AvgDurationMs),
-				fmt.Sprintf("%s / %s", formatDurationMs(j.MinDurationMs), formatDurationMs(j.MaxDurationMs)),
-				lastRunStr,
-				trendStr,
-			)
-		}
-		b.WriteString(schedTable.Render())
-		b.WriteString("\n")
+		shTable.AddRow(sh.ID, sh.HeartbeatAt, fmt.Sprintf("%d", sh.Executions), failStr, stBadge)
 	}
+	b.WriteString(shTable.Render())
+	b.WriteString("\n")
+}
+
+func formatMetricsLatencyTrend(trendStr string) string {
+	if strings.HasPrefix(trendStr, "▲") {
+		return yellowBold(trendStr)
+	}
+	if strings.HasPrefix(trendStr, "▼") {
+		return greenBold(trendStr)
+	}
+	if strings.Contains(trendStr, "STABLE") {
+		return cyan(trendStr)
+	}
+	return trendStr
+}
+
+func renderMetricsJobSummariesSection(b *strings.Builder, m *UIModel, w int) {
+	if m.TSDB == nil || len(m.TSDB.JobSummaries) == 0 {
+		return
+	}
+	b.WriteString(tds.SectionDivider("SCHEDULER JOB LATENCY & RELIABILITY (TSDB — % vs historical avg)", w))
+	schedTable := tds.NewTable(w).
+		AddColumn("JOB IDENTIFIER", tds.AlignLeft, 22, 0.28).
+		AddColumn("RUNS", tds.AlignRight, 5, 0.08).
+		AddColumn("SUCC", tds.AlignRight, 5, 0.08).
+		AddColumn("FAIL", tds.AlignRight, 5, 0.08).
+		AddColumn("AVG LAT", tds.AlignRight, 9, 0.14).
+		AddColumn("MIN / MAX", tds.AlignRight, 14, 0.16).
+		AddColumn("LAST RUN", tds.AlignCenter, 8, 0.08).
+		AddColumn("LAT TREND", tds.AlignCenter, 10, 0.10)
+
+	limit := 8
+	if len(m.TSDB.JobSummaries) < limit {
+		limit = len(m.TSDB.JobSummaries)
+	}
+	for i := 0; i < limit; i++ {
+		j := m.TSDB.JobSummaries[i]
+		lastRunStr := "--:--:--"
+		if !j.LastRunAt.IsZero() {
+			lastRunStr = j.LastRunAt.Format("15:04:05")
+		}
+		failBadge := fmt.Sprintf("%d", j.Failures)
+		if j.Failures > 0 {
+			failBadge = redBold(failBadge)
+		}
+		schedTable.AddRow(
+			j.JobID,
+			fmt.Sprintf("%d", j.Executions),
+			fmt.Sprintf("%d", j.Successes),
+			failBadge,
+			formatDurationMs(j.AvgDurationMs),
+			fmt.Sprintf("%s / %s", formatDurationMs(j.MinDurationMs), formatDurationMs(j.MaxDurationMs)),
+			lastRunStr,
+			formatMetricsLatencyTrend(j.Sparkline),
+		)
+	}
+	b.WriteString(schedTable.Render())
+	b.WriteString("\n")
 }
 
 func renderSchedulerTab(b *strings.Builder, m *UIModel) {
@@ -558,9 +512,24 @@ func renderQATab(b *strings.Builder, m *UIModel) {
 		w = 80
 	}
 
-	qs := m.QASummary
+	renderQAVitalsPanel(b, m.QASummary, w)
 
-	// 1. Traceability & DoD Vitals Card (TDS Panel)
+	testCases := m.GetVisibleTestCases()
+	if len(testCases) == 0 {
+		if m.SearchQuery != "" {
+			b.WriteString(yellow(fmt.Sprintf("  ⚠  No test cases matching search query \"%s\".\n\n", m.SearchQuery)))
+		} else {
+			b.WriteString(yellow("  ⚠  No active test case objects discovered in test_dashboard_lite.json or CAS storage.\n"))
+			b.WriteString(dim(fmt.Sprintf("     To generate test suites and link criteria, run '%s' or '%s'.\n\n", paths.CLIInvocation("test bind"), paths.CLIInvocation("workflow whats-next"))))
+		}
+		return
+	}
+
+	renderQATestSuitesTable(b, m, testCases, w)
+	renderQAExtraSections(b, m, w)
+}
+
+func renderQAVitalsPanel(b *strings.Builder, qs QASummaryRow, w int) {
 	dodStatus := tds.Badge("PASS")
 	if qs.TotalTestCases == 0 {
 		dodStatus = tds.Badge("PENDING")
@@ -584,7 +553,6 @@ func renderQATab(b *strings.Builder, m *UIModel) {
 	if qs.TotalCriteria > 0 {
 		critPct = float64(qs.SatisfiedCriteria) / float64(qs.TotalCriteria)
 	}
-
 	bliPct := 0.0
 	if qs.TotalBLICount > 0 {
 		bliPct = float64(qs.VerifiedBLICount) / float64(qs.TotalBLICount)
@@ -616,19 +584,9 @@ func renderQATab(b *strings.Builder, m *UIModel) {
 	}
 	b.WriteString(tds.Panel("QA, Verification & Lineage Traceability (DoD Gate)", panelLines, w, tds.BorderRounded))
 	b.WriteString("\n")
+}
 
-	// 2. Active Test Cases Table
-	testCases := m.GetVisibleTestCases()
-	if len(testCases) == 0 {
-		if m.SearchQuery != "" {
-			b.WriteString(yellow(fmt.Sprintf("  ⚠  No test cases matching search query \"%s\".\n\n", m.SearchQuery)))
-		} else {
-			b.WriteString(yellow("  ⚠  No active test case objects discovered in test_dashboard_lite.json or CAS storage.\n"))
-			b.WriteString(dim(fmt.Sprintf("     To generate test suites and link criteria, run '%s' or '%s'.\n\n", paths.CLIInvocation("test bind"), paths.CLIInvocation("workflow whats-next"))))
-		}
-		return
-	}
-
+func renderQATestSuitesTable(b *strings.Builder, m *UIModel, testCases []*TestCaseModel, w int) {
 	b.WriteString(tds.SectionDivider("TEST SUITES & DOWNWARD TRACEABILITY (Press Enter to inspect, [t] to re-scan)", w))
 	tcTable := tds.NewTable(w).
 		AddColumn("TEST CASE ID", tds.AlignLeft, 32, 0.32).
@@ -649,12 +607,8 @@ func renderQATab(b *strings.Builder, m *UIModel) {
 		availRows = 3
 	}
 
-	total := len(testCases)
-	start, end := computeVisibleWindow(m.SelectedIndex, availRows, total)
-	visible := testCases[start:end]
-
-	for i, tc := range visible {
-		// Status Badge
+	start, end := computeVisibleWindow(m.SelectedIndex, availRows, len(testCases))
+	for i, tc := range testCases[start:end] {
 		stBadge := yellowBold(tc.Status)
 		switch tc.Status {
 		case "complete", "passed", "active":
@@ -663,31 +617,19 @@ func renderQATab(b *strings.Builder, m *UIModel) {
 			stBadge = redBold(tc.Status)
 		}
 
-		// Lineage Badge
 		lineageBadge := greenBold("✓ INTACT")
 		if tc.Lineage == nil || !tc.Lineage.IsIntact {
 			lineageBadge = redBold("✗ BROKEN")
 		}
 
-		// Criteria progress
 		crStr := fmt.Sprintf("%d/%d ok", tc.CompletedCriteria, tc.TotalCriteria)
-
-		// Indicate row cursor if selected
-		actualIdx := start + i
-		idCell := tds.RowCursor(actualIdx == m.SelectedIndex, tc.ID)
-
-		tcTable.AddRow(
-			idCell,
-			stBadge,
-			lineageBadge,
-			crStr,
-			tc.Title,
-		)
+		idCell := tds.RowCursor(start+i == m.SelectedIndex, tc.ID)
+		tcTable.AddRow(idCell, stBadge, lineageBadge, crStr, tc.Title)
 	}
-
 	b.WriteString(tcTable.Render())
+}
 
-	// 3. Unbound Test Criteria notice if any exist
+func renderQAExtraSections(b *strings.Builder, m *UIModel, w int) {
 	if len(m.UnboundCriteria) > 0 {
 		b.WriteString(tds.SectionDivider("⚠️ UNBOUND CRITERIA (Missing test_case binding)", w))
 		critLimit := 2
@@ -702,7 +644,6 @@ func renderQATab(b *strings.Builder, m *UIModel) {
 		b.WriteString("\n")
 	}
 
-	// 4. Recent Criteria Satisfied Ticker
 	if len(m.RecentQAEvents) > 0 {
 		b.WriteString(tds.SectionDivider("LIVE CRITERIA SATISFACTION TICKER", w))
 		tickerLimit := 2

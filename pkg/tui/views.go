@@ -26,27 +26,8 @@ var (
 // Render formats the entire TUI screen into an ANSI string.
 func Render(m *UIModel) string {
 	if m.ShowHelp {
-		return strings.Join([]string{
-			"Key bindings",
-			"  ?          toggle this help",
-			"  z / Z      cycle editor profile (newb, pro, jedi)",
-			"  r / R      refresh",
-			"  j / k      move selection and scroll down / up",
-			"  Tab        next tab",
-			"  Shift+Tab  previous tab",
-			"  1-8        select tab",
-			"  Enter      open selected item",
-			"  a          acknowledge selected inbox item on the swarm tab",
-			"  y          reply to an inbox item from its detail view",
-			"  Esc        quit",
-			"  /          search",
-			"  q          quit",
-			"",
-			"Press ? to close help.",
-		}, "\n") + "\n"
+		return renderHelpOverlay()
 	}
-
-	// If a modal drill-down inspection is active, render the modal overlay
 	if m.DetailModal != nil {
 		return renderDetailModal(m)
 	}
@@ -55,26 +36,7 @@ func Render(m *UIModel) string {
 	renderHeader(&headerBuf, m)
 
 	var bodyBuf strings.Builder
-	switch m.ActiveTab {
-	case TabState:
-		renderStateTab(&bodyBuf, m)
-	case TabAudit:
-		renderAuditTab(&bodyBuf, m)
-	case TabSwarm:
-		renderSwarmTab(&bodyBuf, m)
-	case TabPM:
-		renderPMTab(&bodyBuf, m)
-	case TabMetrics:
-		renderMetricsTab(&bodyBuf, m)
-	case TabScheduler:
-		renderSchedulerTab(&bodyBuf, m)
-	case TabQA:
-		renderQATab(&bodyBuf, m)
-	case TabHealth:
-		renderHealthTab(&bodyBuf, m)
-	default:
-		renderStateTab(&bodyBuf, m)
-	}
+	renderActiveTabBody(&bodyBuf, m)
 
 	var footerBuf strings.Builder
 	renderFooter(&footerBuf, m)
@@ -84,77 +46,173 @@ func Render(m *UIModel) string {
 	footerStr := footerBuf.String()
 
 	if m.Height > 0 {
-		var headerLines []string
-		if len(headerStr) > 0 {
-			headerLines = strings.Split(headerStr, "\n")
-			if len(headerLines) > 0 && headerLines[len(headerLines)-1] == "" {
-				headerLines = headerLines[:len(headerLines)-1]
-			}
-		}
+		return clipRenderToViewport(headerStr, bodyStr, footerStr, m)
+	}
+	return headerStr + bodyStr + footerStr
+}
 
-		var footerLines []string
-		if len(footerStr) > 0 {
-			footerLines = strings.Split(footerStr, "\n")
-			if len(footerLines) > 0 && footerLines[len(footerLines)-1] == "" {
-				footerLines = footerLines[:len(footerLines)-1]
-			}
-		}
+func renderHelpOverlay() string {
+	return strings.Join([]string{
+		"Key bindings",
+		"  ?          toggle this help",
+		"  z / Z      cycle editor profile (newb, pro, jedi)",
+		"  r / R      refresh",
+		"  j / k      move selection and scroll down / up",
+		"  Tab        next tab",
+		"  Shift+Tab  previous tab",
+		"  1-8        select tab",
+		"  Enter      open selected item",
+		"  a          acknowledge selected inbox item on the swarm tab",
+		"  y          reply to an inbox item from its detail view",
+		"  Esc        quit",
+		"  /          search",
+		"  q          quit",
+		"",
+		"Press ? to close help.",
+	}, "\n") + "\n"
+}
 
-		var bodyLines []string
-		if len(bodyStr) > 0 {
-			bodyLines = strings.Split(bodyStr, "\n")
-			if len(bodyLines) > 0 && bodyLines[len(bodyLines)-1] == "" {
-				bodyLines = bodyLines[:len(bodyLines)-1]
-			}
-		}
+func renderActiveTabBody(b *strings.Builder, m *UIModel) {
+	switch m.ActiveTab {
+	case TabState:
+		renderStateTab(b, m)
+	case TabAudit:
+		renderAuditTab(b, m)
+	case TabSwarm:
+		renderSwarmTab(b, m)
+	case TabPM:
+		renderPMTab(b, m)
+	case TabMetrics:
+		renderMetricsTab(b, m)
+	case TabScheduler:
+		renderSchedulerTab(b, m)
+	case TabQA:
+		renderQATab(b, m)
+	case TabHealth:
+		renderHealthTab(b, m)
+	default:
+		renderStateTab(b, m)
+	}
+}
 
-		keepTop := len(headerLines)
-		keepBottom := len(footerLines)
-		middleBudget := m.Height - keepTop - keepBottom
-		if middleBudget < 1 {
-			middleBudget = 1
-		}
+func splitTrimmedLines(s string) []string {
+	if len(s) == 0 {
+		return nil
+	}
+	lines := strings.Split(s, "\n")
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		return lines[:len(lines)-1]
+	}
+	return lines
+}
 
-		w := m.Width
-		if w < 70 {
-			w = 80
-		}
+func clipRenderToViewport(headerStr, bodyStr, footerStr string, m *UIModel) string {
+	headerLines := splitTrimmedLines(headerStr)
+	footerLines := splitTrimmedLines(footerStr)
+	bodyLines := splitTrimmedLines(bodyStr)
 
-		var resultLines []string
-		if len(bodyLines) > middleBudget {
-			start := 0
-			if m.SelectedIndex >= middleBudget {
-				start = m.SelectedIndex - middleBudget + 1
-				if start > len(bodyLines)-middleBudget {
-					start = len(bodyLines) - middleBudget
-				}
-			}
-			end := start + middleBudget
-			if end > len(bodyLines) {
-				end = len(bodyLines)
-			}
-			middleLines := bodyLines[start:end]
-			resultLines = append(resultLines, headerLines...)
-			resultLines = append(resultLines, middleLines...)
-			resultLines = append(resultLines, footerLines...)
-		} else {
-			resultLines = append(resultLines, headerLines...)
-			resultLines = append(resultLines, bodyLines...)
-			resultLines = append(resultLines, footerLines...)
-		}
-
-		if len(resultLines) > m.Height {
-			resultLines = resultLines[:m.Height]
-		}
-		for i := range resultLines {
-			if tds.VisibleWidth(resultLines[i]) > w {
-				resultLines[i] = tds.TruncateVisible(resultLines[i], w, "")
-			}
-		}
-		return strings.Join(resultLines, "\n")
+	middleBudget := m.Height - len(headerLines) - len(footerLines)
+	if middleBudget < 1 {
+		middleBudget = 1
 	}
 
-	return headerStr + bodyStr + footerStr
+	w := m.Width
+	if w < 70 {
+		w = 80
+	}
+
+	middleLines := bodyLines
+	if len(bodyLines) > middleBudget {
+		start := 0
+		if m.SelectedIndex >= middleBudget {
+			start = m.SelectedIndex - middleBudget + 1
+			if start > len(bodyLines)-middleBudget {
+				start = len(bodyLines) - middleBudget
+			}
+		}
+		end := start + middleBudget
+		if end > len(bodyLines) {
+			end = len(bodyLines)
+		}
+		middleLines = bodyLines[start:end]
+	}
+
+	var resultLines []string
+	resultLines = append(resultLines, headerLines...)
+	resultLines = append(resultLines, middleLines...)
+	resultLines = append(resultLines, footerLines...)
+
+	if len(resultLines) > m.Height {
+		resultLines = resultLines[:m.Height]
+	}
+	for i := range resultLines {
+		if tds.VisibleWidth(resultLines[i]) > w {
+			resultLines[i] = tds.TruncateVisible(resultLines[i], w, "")
+		}
+	}
+	return strings.Join(resultLines, "\n")
+}
+
+type headerTabEntry struct {
+	idx     int
+	full    string
+	tight   string
+	compact string
+}
+
+var headerTabEntries = []headerTabEntry{
+	{TabState, "1: ⚡ State", "1: ⚡ State", "1:State"},
+	{TabAudit, "2: 📜 Audit", "2: 📜 Audit", "2:Audit"},
+	{TabSwarm, "3: 🤖 Swarm", "3: 🤖 Swarm", "3:Swarm"},
+	{TabPM, "4: 📋 PM", "4: 📋 PM", "4:PM"},
+	{TabMetrics, "5: 📊 Metrics", "5: 📊 Metrics", "5:Metrics"},
+	{TabScheduler, "6: ⏱️ Sched", "6: ⏱️ Sched", "6:Sched"},
+	{TabQA, "7: 🧪 QA", "7: 🧪 QA", "7:QA"},
+	{TabHealth, "8: 🛡️ Health", "8: 🛡️ Health", "8:Health"},
+}
+
+func buildHeaderTabLine(activeTab int, mode, sep string) string {
+	var tabStrs []string
+	for _, t := range headerTabEntries {
+		var label string
+		switch mode {
+		case "full":
+			label = t.full
+		case "tight":
+			label = t.tight
+		default:
+			label = t.compact
+		}
+		if t.idx == activeTab {
+			tabStrs = append(tabStrs, reverse(fmt.Sprintf("[%s]", label)))
+		} else {
+			tabStrs = append(tabStrs, dim(fmt.Sprintf(" %s ", label)))
+		}
+	}
+	return strings.Join(tabStrs, sep)
+}
+
+func selectProTabLine(activeTab, w int) string {
+	if w >= 115 {
+		return buildHeaderTabLine(activeTab, "full", "│")
+	}
+	if w >= 90 {
+		return buildHeaderTabLine(activeTab, "tight", "│")
+	}
+	return buildHeaderTabLine(activeTab, "compact", "│")
+}
+
+func selectNewbTabLine(activeTab, w int) string {
+	if w >= 120 {
+		return buildHeaderTabLine(activeTab, "full", " │ ")
+	}
+	if w >= 110 {
+		return buildHeaderTabLine(activeTab, "full", "│")
+	}
+	if w >= 92 {
+		return buildHeaderTabLine(activeTab, "compact", " │ ")
+	}
+	return buildHeaderTabLine(activeTab, "compact", "│")
 }
 
 func renderHeader(b *strings.Builder, m *UIModel) {
@@ -163,108 +221,56 @@ func renderHeader(b *strings.Builder, m *UIModel) {
 		w = 80
 	}
 
-	// 1. Jedi (Zen) Mode: collapse double-box banner, tabs, and dynamic message bar.
-	// Only render interactive search prompts when search is actively engaged or filtered.
 	if m.EditorProfile == ProfileJedi {
 		renderSearchBar(b, m, w)
 		return
 	}
 
-	// Helper for building tab buttons
-	type tabEntry struct {
-		idx     int
-		full    string
-		tight   string
-		compact string
-	}
-	tabs := []tabEntry{
-		{TabState, "1: ⚡ State", "1: ⚡ State", "1:State"},
-		{TabAudit, "2: 📜 Audit", "2: 📜 Audit", "2:Audit"},
-		{TabSwarm, "3: 🤖 Swarm", "3: 🤖 Swarm", "3:Swarm"},
-		{TabPM, "4: 📋 PM", "4: 📋 PM", "4:PM"},
-		{TabMetrics, "5: 📊 Metrics", "5: 📊 Metrics", "5:Metrics"},
-		{TabScheduler, "6: ⏱️ Sched", "6: ⏱️ Sched", "6:Sched"},
-		{TabQA, "7: 🧪 QA", "7: 🧪 QA", "7:QA"},
-		{TabHealth, "8: 🛡️ Health", "8: 🛡️ Health", "8:Health"},
-	}
-
-	buildTabLine := func(mode string, sep string) string {
-		var tabStrs []string
-		for _, t := range tabs {
-			var label string
-			switch mode {
-			case "full":
-				label = t.full
-			case "tight":
-				label = t.tight
-			default:
-				label = t.compact
-			}
-			if t.idx == m.ActiveTab {
-				tabStrs = append(tabStrs, reverse(fmt.Sprintf("[%s]", label)))
-			} else {
-				tabStrs = append(tabStrs, dim(fmt.Sprintf(" %s ", label)))
-			}
-		}
-		return strings.Join(tabStrs, sep)
-	}
-
-	// 2. Pro Mode: compact 1-line top title + tab bar + profile tag
 	if m.EditorProfile == ProfilePro {
-		var tabLine string
-		if w >= 115 {
-			tabLine = buildTabLine("full", "│")
-		} else if w >= 90 {
-			tabLine = buildTabLine("tight", "│")
-		} else {
-			tabLine = buildTabLine("compact", "│")
-		}
-
+		tabLine := selectProTabLine(m.ActiveTab, w)
 		proHeader := cyanBold("⚡ ZQK") + " " + yellowBold("[PRO]") + " │ " + tabLine
 		if tds.VisibleWidth(proHeader) > w {
 			proHeader = tds.TruncateVisible(proHeader, w, "")
 		}
 		b.WriteString(tds.PadRight(proHeader, w) + "\n")
 		b.WriteString(dim(strings.Repeat("─", w)) + "\n")
-
 		renderDynamicMessage(b, m, w)
 		b.WriteString(dim(strings.Repeat("─", w)) + "\n")
-
 		renderSearchBar(b, m, w)
 		return
 	}
 
-	// 3. Newb Mode (Default): full decorative double-box banner + full tabs bar
 	b.WriteString("╔" + strings.Repeat("═", w-2) + "╗\n")
 	title := "ZQK KNOWLEDGE KERNEL — MISSION CONTROL CONSOLE"
 	innerW := w - 2
 	if tds.VisibleWidth(title) > innerW-2 {
 		title = tds.TruncateVisible(title, innerW-4, "…")
 	}
-	titleFormatted := cyanBold(title)
-	b.WriteString("║" + tds.PadCenter(titleFormatted, innerW) + "║\n")
+	b.WriteString("║" + tds.PadCenter(cyanBold(title), innerW) + "║\n")
 	b.WriteString("╚" + strings.Repeat("═", w-2) + "╝\n")
 
-	var tabLine string
-	if w >= 120 {
-		tabLine = buildTabLine("full", " │ ")
-	} else if w >= 110 {
-		tabLine = buildTabLine("full", "│")
-	} else if w >= 92 {
-		tabLine = buildTabLine("compact", " │ ")
-	} else {
-		tabLine = buildTabLine("compact", "│")
-	}
+	tabLine := selectNewbTabLine(m.ActiveTab, w)
 	if tds.VisibleWidth(tabLine) > w {
 		tabLine = tds.TruncateVisible(tabLine, w, "")
 	}
 	b.WriteString(tds.PadRight(tabLine, w) + "\n")
 	b.WriteString(dim(strings.Repeat("─", w)) + "\n")
-
 	renderDynamicMessage(b, m, w)
 	b.WriteString(dim(strings.Repeat("─", w)) + "\n")
-
 	renderSearchBar(b, m, w)
+}
+
+func colorizeDynamicMessage(raw, clean string) string {
+	if strings.Contains(raw, "✓") {
+		return greenBold(clean)
+	}
+	if strings.Contains(raw, "⚡") || strings.Contains(raw, "⏳") {
+		return yellowBold(clean)
+	}
+	if strings.Contains(raw, "✗") || strings.Contains(raw, "FAIL") || strings.Contains(raw, "ERR") {
+		return redBold(clean)
+	}
+	return cyan(clean)
 }
 
 func renderDynamicMessage(b *strings.Builder, m *UIModel, w int) {
@@ -280,18 +286,7 @@ func renderDynamicMessage(b *strings.Builder, m *UIModel, w int) {
 	}
 	msgClean := tds.TruncateVisible(msg, maxMsgW, "…")
 
-	var coloredMsg string
-	if strings.Contains(msg, "✓") {
-		coloredMsg = greenBold(msgClean)
-	} else if strings.Contains(msg, "⚡") || strings.Contains(msg, "⏳") {
-		coloredMsg = yellowBold(msgClean)
-	} else if strings.Contains(msg, "✗") || strings.Contains(msg, "FAIL") || strings.Contains(msg, "ERR") {
-		coloredMsg = redBold(msgClean)
-	} else {
-		coloredMsg = cyan(msgClean)
-	}
-
-	dynamicLine := prefix + coloredMsg
+	dynamicLine := prefix + colorizeDynamicMessage(msg, msgClean)
 	if tds.VisibleWidth(dynamicLine) > w {
 		dynamicLine = tds.TruncateVisible(dynamicLine, w, "")
 	}
@@ -322,6 +317,39 @@ func renderSearchBar(b *strings.Builder, m *UIModel, w int) {
 	}
 }
 
+func sliceJournalStreamWindow(items []JournalMutation, autoScroll bool, selectedIndex, availRows int) (int, []JournalMutation) {
+	total := len(items)
+	if total == 0 {
+		return 0, nil
+	}
+	if autoScroll {
+		start := total - availRows
+		if start < 0 {
+			start = 0
+		}
+		return start, items[start:]
+	}
+	start := selectedIndex - availRows + 1
+	if start < 0 {
+		start = 0
+	}
+	if start > total {
+		start = total
+	}
+	end := start + availRows
+	if end > total {
+		end = total
+	}
+	return start, items[start:end]
+}
+
+func streamScrollModeBadge(m *UIModel) string {
+	if !m.AutoScroll {
+		return yellowBold(fmt.Sprintf("[PAUSED: +%d]", m.ScrollOffset))
+	}
+	return greenBold("[AUTO-SCROLL: ON]")
+}
+
 // renderStateTab renders real-time state mutations, instructions, and lifecycles (excluding high-volume audit logs).
 func renderStateTab(b *strings.Builder, m *UIModel) {
 	w := m.Width
@@ -338,24 +366,16 @@ func renderStateTab(b *strings.Builder, m *UIModel) {
 		}
 	}
 
-	sparkline := generateSparkline(len(mutations))
-	symbolCounters := formatSymbolCounters(kindCounts)
-
-	scrollMode := greenBold("[AUTO-SCROLL: ON]")
-	if !m.AutoScroll {
-		scrollMode = yellowBold(fmt.Sprintf("[PAUSED: +%d]", m.ScrollOffset))
-	}
-
 	vitals := []tds.StatItem{
 		{Label: "Status", Value: greenBold("ENFORCING")},
 		{Label: "Buffer", Value: fmt.Sprintf("%d state mutations", len(mutations))},
-		{Label: "Rate", Value: sparkline},
-		{Label: "Mode", Value: scrollMode},
+		{Label: "Rate", Value: generateSparkline(len(mutations))},
+		{Label: "Mode", Value: streamScrollModeBadge(m)},
 	}
 	b.WriteString(tds.Panel("State Engine & Real-Time Mutation Journal (WAL)", []string{
 		tds.StatRow(vitals, w-4),
 		tds.StatRow([]tds.StatItem{
-			{Label: "Types", Value: symbolCounters},
+			{Label: "Types", Value: formatSymbolCounters(kindCounts)},
 		}, w-4),
 	}, w, tds.BorderRounded))
 	b.WriteString("\n")
@@ -372,78 +392,40 @@ func renderStateTab(b *strings.Builder, m *UIModel) {
 	}
 
 	total := len(mutations)
-	var visible []JournalMutation
-
 	if total == 0 {
 		msg := "[No state mutations recorded in stream buffer yet]"
 		if m.SearchQuery != "" {
 			msg = fmt.Sprintf("[No state mutations matching search query \"%s\"]", m.SearchQuery)
 		}
 		stateTable.AddRow("-", "-", "-", msg)
-	} else {
-		start := 0
-		if m.AutoScroll {
-			start = total - availRows
-			if start < 0 {
-				start = 0
-			}
-			visible = mutations[start:]
-		} else {
-			start = m.SelectedIndex - availRows + 1
-			if start < 0 {
-				start = 0
-			}
-			if start > total {
-				start = total
-			}
-			end := start + availRows
-			if end > total {
-				end = total
-			}
-			visible = mutations[start:end]
-		}
-
-		formatBadge := FormatEventBadge
-		if m.Ports.State != nil {
-			formatBadge = m.Ports.State.FormatEventBadge
-		}
-		for i, mut := range visible {
-			tStr := "--:--:--"
-			if mut.CreatedAt > 0 {
-				tStr = time.Unix(mut.CreatedAt, 0).Format("15:04:05")
-			}
-
-			badge := formatBadge(mut.ChangeType)
-			ref := strings.ReplaceAll(strings.ReplaceAll(mut.ObjectRef, "\r", ""), "\n", " ")
-			summary := strings.ReplaceAll(strings.ReplaceAll(mut.DiffSummary, "\r", ""), "\n", " ")
-			if summary == "" {
-				summary = mut.ChangeType
-			}
-
-			actualIdx := start + i
-			isSel := actualIdx == m.SelectedIndex || (m.AutoScroll && (m.SelectedIndex < start || m.SelectedIndex >= total) && actualIdx == total-1)
-			timeCell := tds.RowCursor(isSel, fmt.Sprintf("[%s]", tStr))
-
-			stateTable.AddRow(
-				timeCell,
-				badge,
-				ref,
-				summary,
-			)
-		}
+		b.WriteString(stateTable.Render())
+		return
 	}
 
+	start, visible := sliceJournalStreamWindow(mutations, m.AutoScroll, m.SelectedIndex, availRows)
+	formatBadge := FormatEventBadge
+	if m.Ports.State != nil {
+		formatBadge = m.Ports.State.FormatEventBadge
+	}
+	for i, mut := range visible {
+		tStr := "--:--:--"
+		if mut.CreatedAt > 0 {
+			tStr = time.Unix(mut.CreatedAt, 0).Format("15:04:05")
+		}
+		badge := formatBadge(mut.ChangeType)
+		ref := strings.ReplaceAll(strings.ReplaceAll(mut.ObjectRef, "\r", ""), "\n", " ")
+		summary := strings.ReplaceAll(strings.ReplaceAll(mut.DiffSummary, "\r", ""), "\n", " ")
+		if summary == "" {
+			summary = mut.ChangeType
+		}
+		actualIdx := start + i
+		isSel := actualIdx == m.SelectedIndex || (m.AutoScroll && (m.SelectedIndex < start || m.SelectedIndex >= total) && actualIdx == total-1)
+		stateTable.AddRow(tds.RowCursor(isSel, fmt.Sprintf("[%s]", tStr)), badge, ref, summary)
+	}
 	b.WriteString(stateTable.Render())
 }
 
-// renderAuditTab renders the dedicated high-volume operational audit stream.
-func renderAuditTab(b *strings.Builder, m *UIModel) {
-	w := m.Width
-	if w < 70 {
-		w = 80
-	}
-
-	auditEvents := m.GetVisibleAuditEvents()
+func formatAuditActorsLine(auditEvents []JournalMutation, w int) string {
 	actors := make(map[string]int)
 	for _, a := range auditEvents {
 		act := a.CreatedBy
@@ -455,7 +437,6 @@ func renderAuditTab(b *strings.Builder, m *UIModel) {
 		}
 		actors[act]++
 	}
-
 	var actorParts []string
 	for act, cnt := range actors {
 		actorParts = append(actorParts, fmt.Sprintf("%s (%d)", act, cnt))
@@ -467,23 +448,27 @@ func renderAuditTab(b *strings.Builder, m *UIModel) {
 			actorLine = string(runes[:maxActorRunes-3]) + "..."
 		}
 	}
+	return actorLine
+}
 
-	sparkline := generateSparkline(len(auditEvents))
-	scrollMode := greenBold("[AUTO-SCROLL: ON]")
-	if !m.AutoScroll {
-		scrollMode = yellowBold(fmt.Sprintf("[PAUSED: +%d]", m.ScrollOffset))
+// renderAuditTab renders the dedicated high-volume operational audit stream.
+func renderAuditTab(b *strings.Builder, m *UIModel) {
+	w := m.Width
+	if w < 70 {
+		w = 80
 	}
 
+	auditEvents := m.GetVisibleAuditEvents()
 	vitals := []tds.StatItem{
 		{Label: "Stream", Value: cyanBold("audit_event")},
 		{Label: "Buffer", Value: fmt.Sprintf("%d audit events", len(auditEvents))},
-		{Label: "Rate", Value: sparkline},
-		{Label: "Mode", Value: scrollMode},
+		{Label: "Rate", Value: generateSparkline(len(auditEvents))},
+		{Label: "Mode", Value: streamScrollModeBadge(m)},
 	}
 	b.WriteString(tds.Panel("Operational Audit Stream & Cryptographic Provenance", []string{
 		tds.StatRow(vitals, w-4),
 		tds.StatRow([]tds.StatItem{
-			{Label: "Actors", Value: actorLine},
+			{Label: "Actors", Value: formatAuditActorsLine(auditEvents, w)},
 		}, w-4),
 	}, w, tds.BorderRounded))
 	b.WriteString("\n")
@@ -501,76 +486,42 @@ func renderAuditTab(b *strings.Builder, m *UIModel) {
 	}
 
 	total := len(auditEvents)
-	var visible []JournalMutation
-
 	if total == 0 {
 		msg := "[No audit events recorded in audit stream yet]"
 		if m.SearchQuery != "" {
 			msg = fmt.Sprintf("[No audit events matching search query \"%s\"]", m.SearchQuery)
 		}
 		auditTable.AddRow("-", "-", "-", "-", msg)
-	} else {
-		start := 0
-		if m.AutoScroll {
-			start = total - availRows
-			if start < 0 {
-				start = 0
-			}
-			visible = auditEvents[start:]
-		} else {
-			start = m.SelectedIndex - availRows + 1
-			if start < 0 {
-				start = 0
-			}
-			if start > total {
-				start = total
-			}
-			end := start + availRows
-			if end > total {
-				end = total
-			}
-			visible = auditEvents[start:end]
-		}
-
-		for i, aud := range visible {
-			tStr := "--:--:--"
-			if aud.CreatedAt > 0 {
-				tStr = time.Unix(aud.CreatedAt, 0).Format("15:04:05")
-			}
-
-			act := aud.CreatedBy
-			if act == "" {
-				act = aud.Actor
-			}
-			if act == "" {
-				act = "system"
-			}
-
-			op := aud.Operation
-			if op == "" {
-				op = aud.ChangeType
-			}
-
-			detail := strings.ReplaceAll(strings.ReplaceAll(aud.DiffSummary, "\r", ""), "\n", " ")
-			if detail == "" {
-				detail = "--"
-			}
-			ref := strings.ReplaceAll(strings.ReplaceAll(aud.ObjectRef, "\r", ""), "\n", " ")
-
-			actualIdx := start + i
-			isSel := actualIdx == m.SelectedIndex || (m.AutoScroll && (m.SelectedIndex < start || m.SelectedIndex >= total) && actualIdx == total-1)
-			timeCell := tds.RowCursor(isSel, fmt.Sprintf("[%s]", tStr))
-
-			auditTable.AddRow(
-				timeCell,
-				act,
-				op,
-				ref,
-				detail,
-			)
-		}
+		b.WriteString(auditTable.Render())
+		return
 	}
 
+	start, visible := sliceJournalStreamWindow(auditEvents, m.AutoScroll, m.SelectedIndex, availRows)
+	for i, aud := range visible {
+		tStr := "--:--:--"
+		if aud.CreatedAt > 0 {
+			tStr = time.Unix(aud.CreatedAt, 0).Format("15:04:05")
+		}
+		act := aud.CreatedBy
+		if act == "" {
+			act = aud.Actor
+		}
+		if act == "" {
+			act = "system"
+		}
+		op := aud.Operation
+		if op == "" {
+			op = aud.ChangeType
+		}
+		detail := strings.ReplaceAll(strings.ReplaceAll(aud.DiffSummary, "\r", ""), "\n", " ")
+		if detail == "" {
+			detail = "--"
+		}
+		ref := strings.ReplaceAll(strings.ReplaceAll(aud.ObjectRef, "\r", ""), "\n", " ")
+		actualIdx := start + i
+		isSel := actualIdx == m.SelectedIndex || (m.AutoScroll && (m.SelectedIndex < start || m.SelectedIndex >= total) && actualIdx == total-1)
+		auditTable.AddRow(tds.RowCursor(isSel, fmt.Sprintf("[%s]", tStr)), act, op, ref, detail)
+	}
 	b.WriteString(auditTable.Render())
 }
 
@@ -706,8 +657,76 @@ func ternary[T any](cond bool, a, b T) T {
 	return b
 }
 
+func selectProNavLine(w int, triggerActionHint string) string {
+	if w >= 115 {
+		return whiteBold("[1-8/Tab]") + " Nav  " +
+			whiteBold("[j/k]") + " Select  " +
+			whiteBold("[g/G]") + " Top/Bot  " +
+			whiteBold("[/]") + " Search  " +
+			whiteBold("[Enter]") + " Inspect  " +
+			whiteBold(triggerActionHint) + "  " +
+			whiteBold("[z/?]") + " Profile (pro)  " +
+			whiteBold("[q]") + " Exit"
+	}
+	if w >= 85 {
+		return whiteBold("[1-8]") + " Nav  " +
+			whiteBold("[j/k]") + " Select  " +
+			whiteBold("[/]") + " Search  " +
+			whiteBold("[Enter]") + " Inspect  " +
+			whiteBold("[z/?]") + " Profile (pro)  " +
+			whiteBold("[q]") + " Exit"
+	}
+	return whiteBold("[1-8]") + " Nav  " +
+		whiteBold("[j/k]") + " Select  " +
+		whiteBold("[Enter]") + " Inspect  " +
+		whiteBold("[q]") + " Exit"
+}
+
+func selectNewbLegendLine(w int) string {
+	if w >= 115 {
+		return dim("Legend: ") + "⚡ State │ 📜 Audit │ 🤖 Swarm │ 📋 PM │ 📊 Metrics │ ⏱️ Sched │ 🧪 QA │ 🛡️ Health/Actions"
+	}
+	if w >= 85 {
+		return dim("Tabs: ") + "1:State │ 2:Audit │ 3:Swarm │ 4:PM │ 5:Metrics │ 6:Sched │ 7:QA │ 8:Health"
+	}
+	return dim("Tabs: ") + "1:State 2:Audit 3:Swarm 4:PM 5:Metrics 6:Sched 7:QA 8:Health"
+}
+
+func selectNewbNavLine(w int, triggerActionHint string) string {
+	if w >= 135 {
+		return whiteBold("[Tab/1-8]") + " View  " +
+			whiteBold("[↑/↓/j/k]") + " Select  " +
+			whiteBold("[/]") + " Search  " +
+			whiteBold("[Enter]") + " Inspect  " +
+			whiteBold(triggerActionHint) + "  " +
+			whiteBold("[Space]") + " Pause  " +
+			whiteBold("[r]") + " Refresh  " +
+			whiteBold("[z/?]") + " Profile (newb)  " +
+			whiteBold("[q]") + " Exit"
+	}
+	if w >= 115 {
+		return whiteBold("[Tab/1-8]") + " Switch View  " +
+			whiteBold("[↑/↓]") + " Select  " +
+			whiteBold("[Enter]") + " Inspect  " +
+			whiteBold(triggerActionHint) + "  " +
+			whiteBold("[z/?]") + " Profile (newb)  " +
+			whiteBold("[r]") + " Refresh  " +
+			whiteBold("[q]") + " Exit"
+	}
+	if w >= 75 {
+		return whiteBold("[Tab/1-8]") + " View  " +
+			whiteBold("[↑/↓]") + " Select  " +
+			whiteBold("[Enter]") + " Inspect  " +
+			whiteBold("[r]") + " Refresh  " +
+			whiteBold("[q]") + " Exit"
+	}
+	return whiteBold("[Tab]") + " Nav  " +
+		whiteBold("[↑/↓]") + " Select  " +
+		whiteBold("[Enter]") + " Inspect  " +
+		whiteBold("[q]") + " Exit"
+}
+
 func renderFooter(b *strings.Builder, m *UIModel) {
-	// 1. Jedi (Zen) Mode: collapse footer completely to maximize terminal data space
 	if m.EditorProfile == ProfileJedi {
 		b.WriteString(dim("jedi profile: press z to change profile, ? for help") + "\n")
 		return
@@ -729,31 +748,8 @@ func renderFooter(b *strings.Builder, m *UIModel) {
 		triggerActionHint = "[a] Ack [r] Reply"
 	}
 
-	// 2. Pro Mode: compact single-line help bar
 	if m.EditorProfile == ProfilePro {
-		var proNavLine string
-		if w >= 115 {
-			proNavLine = whiteBold("[1-8/Tab]") + " Nav  " +
-				whiteBold("[j/k]") + " Select  " +
-				whiteBold("[g/G]") + " Top/Bot  " +
-				whiteBold("[/]") + " Search  " +
-				whiteBold("[Enter]") + " Inspect  " +
-				whiteBold(triggerActionHint) + "  " +
-				whiteBold("[z/?]") + " Profile (pro)  " +
-				whiteBold("[q]") + " Exit"
-		} else if w >= 85 {
-			proNavLine = whiteBold("[1-8]") + " Nav  " +
-				whiteBold("[j/k]") + " Select  " +
-				whiteBold("[/]") + " Search  " +
-				whiteBold("[Enter]") + " Inspect  " +
-				whiteBold("[z/?]") + " Profile (pro)  " +
-				whiteBold("[q]") + " Exit"
-		} else {
-			proNavLine = whiteBold("[1-8]") + " Nav  " +
-				whiteBold("[j/k]") + " Select  " +
-				whiteBold("[Enter]") + " Inspect  " +
-				whiteBold("[q]") + " Exit"
-		}
+		proNavLine := selectProNavLine(w, triggerActionHint)
 		if tds.VisibleWidth(proNavLine) > w {
 			proNavLine = tds.TruncateVisible(proNavLine, w, "")
 		}
@@ -761,51 +757,13 @@ func renderFooter(b *strings.Builder, m *UIModel) {
 		return
 	}
 
-	// 3. Newb Mode: full multi-line legend + detailed navigation shortcuts
-	var legendLine string
-	if w >= 115 {
-		legendLine = dim("Legend: ") + "⚡ State │ 📜 Audit │ 🤖 Swarm │ 📋 PM │ 📊 Metrics │ ⏱️ Sched │ 🧪 QA │ 🛡️ Health/Actions"
-	} else if w >= 85 {
-		legendLine = dim("Tabs: ") + "1:State │ 2:Audit │ 3:Swarm │ 4:PM │ 5:Metrics │ 6:Sched │ 7:QA │ 8:Health"
-	} else {
-		legendLine = dim("Tabs: ") + "1:State 2:Audit 3:Swarm 4:PM 5:Metrics 6:Sched 7:QA 8:Health"
-	}
+	legendLine := selectNewbLegendLine(w)
 	if tds.VisibleWidth(legendLine) > w {
 		legendLine = tds.TruncateVisible(legendLine, w, "")
 	}
 	b.WriteString(tds.PadRight(legendLine, w) + "\n")
 
-	var navLine string
-	if w >= 135 {
-		navLine = whiteBold("[Tab/1-8]") + " View  " +
-			whiteBold("[↑/↓/j/k]") + " Select  " +
-			whiteBold("[/]") + " Search  " +
-			whiteBold("[Enter]") + " Inspect  " +
-			whiteBold(triggerActionHint) + "  " +
-			whiteBold("[Space]") + " Pause  " +
-			whiteBold("[r]") + " Refresh  " +
-			whiteBold("[z/?]") + " Profile (newb)  " +
-			whiteBold("[q]") + " Exit"
-	} else if w >= 115 {
-		navLine = whiteBold("[Tab/1-8]") + " Switch View  " +
-			whiteBold("[↑/↓]") + " Select  " +
-			whiteBold("[Enter]") + " Inspect  " +
-			whiteBold(triggerActionHint) + "  " +
-			whiteBold("[z/?]") + " Profile (newb)  " +
-			whiteBold("[r]") + " Refresh  " +
-			whiteBold("[q]") + " Exit"
-	} else if w >= 75 {
-		navLine = whiteBold("[Tab/1-8]") + " View  " +
-			whiteBold("[↑/↓]") + " Select  " +
-			whiteBold("[Enter]") + " Inspect  " +
-			whiteBold("[r]") + " Refresh  " +
-			whiteBold("[q]") + " Exit"
-	} else {
-		navLine = whiteBold("[Tab]") + " Nav  " +
-			whiteBold("[↑/↓]") + " Select  " +
-			whiteBold("[Enter]") + " Inspect  " +
-			whiteBold("[q]") + " Exit"
-	}
+	navLine := selectNewbNavLine(w, triggerActionHint)
 	if tds.VisibleWidth(navLine) > w {
 		navLine = tds.TruncateVisible(navLine, w, "")
 	}

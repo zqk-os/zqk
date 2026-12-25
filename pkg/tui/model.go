@@ -10,6 +10,7 @@ import (
 	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -630,7 +631,11 @@ func (m *UIModel) RefreshObjects() {
 		for _, se := range sEntries {
 			if se.IsDir() {
 				activeStreams++
-				sf, _ := fileutil.ReadDir(filepath.Join(streamsRoot, se.Name()))
+				sf, sfErr := fileutil.ReadDir(filepath.Join(streamsRoot, se.Name()))
+				if sfErr != nil {
+					logging.LogSwallowedError(sfErr)
+					continue
+				}
 				sFileCount += len(sf)
 			}
 		}
