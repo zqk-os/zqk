@@ -182,7 +182,7 @@ func resolveWorkflowContexts(ctx context.Context) (*pkgctx.SecurityContext, *pkg
 	if secCtx == nil {
 		secCtx = pkgctx.NewSystemSecurityContext()
 	}
-	return secCtx, pkgctx.NewStorageContext()
+	return secCtx, pkgctx.GetStorageContext()
 }
 
 func listWorkflowObjects(ctx context.Context, sp workflowStorage, filter storage.ListFilter) (*storage.QueryResult, error) {
