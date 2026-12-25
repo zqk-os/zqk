@@ -123,8 +123,15 @@ func getDLQPathMutex(cleanPath string) *sync.Mutex {
 	if existing, ok := dlqPathLocks.Load(key); ok {
 		return existing.(*sync.Mutex)
 	}
-	actual, _ := dlqPathLocks.LoadOrStore(key, &sync.Mutex{})
-	return actual.(*sync.Mutex)
+	actual, loaded := dlqPathLocks.LoadOrStore(key, &sync.Mutex{})
+	mu, ok := actual.(*sync.Mutex)
+	if !ok {
+		return &sync.Mutex{}
+	}
+	if loaded {
+		return mu
+	}
+	return mu
 }
 
 func withDLQFileLock(cleanPath string, createLock bool, fn func() error) (retErr error) {

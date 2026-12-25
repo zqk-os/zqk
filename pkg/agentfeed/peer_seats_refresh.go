@@ -174,23 +174,10 @@ type RefreshPeerSeatsResult struct {
 	Issues       []string       `json:"issues,omitempty"`
 }
 
-// RefreshPeerSeatsFromLivePIDs updates peer_seats.json so seat PIDs match live peer
-// workers: agy executables and/or fresh seat-worker alive heartbeats (preferred by
-// seat id). Keeps live assignments; fills empty/stale seats in stable seat-id order.
-func RefreshPeerSeatsFromLivePIDs(projectRoot string, dryRun bool) (RefreshPeerSeatsResult, error) {
-	root := strings.TrimSpace(projectRoot)
-	res := RefreshPeerSeatsResult{
-		DryRun:   dryRun,
-		Assigned: map[string]int{},
-	}
-	if root == "" {
-		return res, errfmt.Errorf("empty project root")
-	}
-	res.Path = paths.PeerSeatsPath(root)
-
+func loadOrSeedPeerSeats(root string) (PeerSeatsFile, error) {
 	f, err := LoadPeerSeats(root)
 	if err != nil {
-		return res, err
+		return f, err
 	}
 	if len(f.Seats) == 0 {
 		f.Seats = map[string]PeerSeatRecord{}
@@ -198,31 +185,32 @@ func RefreshPeerSeatsFromLivePIDs(projectRoot string, dryRun bool) (RefreshPeerS
 			f.Seats[id] = PeerSeatRecord{Note: "auto-seeded; refresh after peer restart"}
 		}
 	}
+	return f, nil
+}
 
+func collectLivePeerPIDs(root string) ([]int, map[string]int, error) {
 	live, err := listPeerExecutablePIDsFn()
 	if err != nil {
-		return res, err
+		return nil, nil, err
 	}
 	aliveBySeat, err := listSeatWorkerAlivePIDsFn(root)
 	if err != nil {
-		return res, err
+		return nil, nil, err
 	}
 	for _, pid := range aliveBySeat {
 		live = append(live, pid)
 	}
-	live = uniqueSortedPIDs(live)
-	res.LivePIDs = append([]int(nil), live...)
-	if len(live) == 0 {
-		res.Issues = append(res.Issues, "no_live_peer_executables: expected running "+strings.Join(peerExecutableNames, "|")+" or fresh seat-worker alive heartbeats")
-	}
+	return uniqueSortedPIDs(live), aliveBySeat, nil
+}
 
+func reconcileSeatPIDAssignments(
+	f *PeerSeatsFile,
+	seatIDs []string,
+	live []int,
+	aliveBySeat map[string]int,
+	res *RefreshPeerSeatsResult,
+) {
 	used := map[int]bool{}
-	seatIDs := make([]string, 0, len(f.Seats))
-	for id := range f.Seats {
-		seatIDs = append(seatIDs, id)
-	}
-	sort.Strings(seatIDs)
-
 	// Prefer seat-worker heartbeat PID matched by agent_id / seat id.
 	for _, id := range seatIDs {
 		pid, ok := aliveBySeat[id]
@@ -283,11 +271,45 @@ func RefreshPeerSeatsFromLivePIDs(projectRoot string, dryRun bool) (RefreshPeerS
 		res.Assigned[id] = pid
 	}
 	res.Unassigned = pool
+}
+
+// RefreshPeerSeatsFromLivePIDs updates peer_seats.json so seat PIDs match live peer
+// workers: agy executables and/or fresh seat-worker alive heartbeats (preferred by
+// seat id). Keeps live assignments; fills empty/stale seats in stable seat-id order.
+func RefreshPeerSeatsFromLivePIDs(projectRoot string, dryRun bool) (RefreshPeerSeatsResult, error) {
+	root := strings.TrimSpace(projectRoot)
+	res := RefreshPeerSeatsResult{
+		DryRun:   dryRun,
+		Assigned: map[string]int{},
+	}
+	if root == "" {
+		return res, errfmt.Errorf("empty project root")
+	}
+	res.Path = paths.PeerSeatsPath(root)
+
+	f, err := loadOrSeedPeerSeats(root)
+	if err != nil {
+		return res, err
+	}
+	live, aliveBySeat, err := collectLivePeerPIDs(root)
+	if err != nil {
+		return res, err
+	}
+	res.LivePIDs = append([]int(nil), live...)
+	if len(live) == 0 {
+		res.Issues = append(res.Issues, "no_live_peer_executables: expected running "+strings.Join(peerExecutableNames, "|")+" or fresh seat-worker alive heartbeats")
+	}
+
+	seatIDs := make([]string, 0, len(f.Seats))
+	for id := range f.Seats {
+		seatIDs = append(seatIDs, id)
+	}
+	sort.Strings(seatIDs)
+	reconcileSeatPIDAssignments(&f, seatIDs, live, aliveBySeat, &res)
 
 	if len(res.Assigned) == 0 && len(live) > 0 {
 		res.Issues = append(res.Issues, "live_pids_present_but_no_seats_to_assign")
 	}
-
 	if dryRun {
 		return res, nil
 	}

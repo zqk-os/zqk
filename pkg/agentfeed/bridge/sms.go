@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // SMSCommandKind classifies compact operator command shortcuts parsed from SMS text.
@@ -455,12 +456,19 @@ func executeSMSRequest(client *http.Client, req *http.Request, provider string) 
 		return errfmt.Newf("%s sms send", provider).Wrap(err)
 	}
 	defer func() {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxSMSErrorBodyBytes))
-		_ = resp.Body.Close()
+		if _, copyErr := io.Copy(io.Discard, io.LimitReader(resp.Body, maxSMSErrorBodyBytes)); copyErr != nil {
+			logging.LogSwallowedError(copyErr)
+		}
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
 	}()
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, maxSMSErrorBodyBytes))
+		snippet, readErr := io.ReadAll(io.LimitReader(resp.Body, maxSMSErrorBodyBytes))
+		if readErr != nil {
+			logging.LogSwallowedError(readErr)
+		}
 		return errfmt.Errorf("%s sms send failed with status %d: %s", provider, resp.StatusCode, strings.TrimSpace(string(snippet)))
 	}
 	return nil

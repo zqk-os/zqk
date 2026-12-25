@@ -840,8 +840,12 @@ func (s *DeliveryReceiptStore) persistLocked() error {
 		if err != nil {
 			return errfmt.Newf("marshal delivery receipt").Wrap(err)
 		}
-		_, _ = buf.Write(line)
-		_ = buf.WriteByte(newlineByte)
+		if _, writeErr := buf.Write(line); writeErr != nil {
+			return errfmt.Newf("buffer delivery receipt").Wrap(writeErr)
+		}
+		if writeErr := buf.WriteByte(newlineByte); writeErr != nil {
+			return errfmt.Newf("buffer delivery receipt newline").Wrap(writeErr)
+		}
 	}
 
 	if err := fileutil.WriteDurableSecureFile(s.path, buf.Bytes()); err != nil {

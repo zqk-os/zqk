@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // Discord Interaction type discriminators defined by the Discord Interactions API.
@@ -564,12 +565,19 @@ func (a *DiscordEgressAdapter) postDiscordJSON(
 		return redactSecretError("discord egress http post", err, secretToRedact)
 	}
 	defer func() {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDiscordResponseBytes))
-		_ = resp.Body.Close()
+		if _, copyErr := io.Copy(io.Discard, io.LimitReader(resp.Body, maxDiscordResponseBytes)); copyErr != nil {
+			logging.LogSwallowedError(copyErr)
+		}
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
 	}()
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, maxDiscordResponseBytes))
+		snippet, readErr := io.ReadAll(io.LimitReader(resp.Body, maxDiscordResponseBytes))
+		if readErr != nil {
+			logging.LogSwallowedError(readErr)
+		}
 		sanitized := strings.TrimSpace(string(snippet))
 		if secretToRedact != "" {
 			sanitized = strings.ReplaceAll(sanitized, secretToRedact, redactedSecretToken)
