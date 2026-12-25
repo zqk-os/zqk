@@ -64,16 +64,7 @@ func (cas *ContentAddressableStorage) updateNewObjectLocked(objectID string, dat
 	cas.SetIndexMappingInMemory(objectID, newHash, targetBucketKey)
 
 	writeQueue := cas.getWriteQueue()
-	var done <-chan error
-	var enqErr error
-	if writeQueue == nil {
-		enqErr = errfmt.Errorf("index write queue unavailable")
-	} else if targetBucketKey != emptyValue {
-		opCallback := cas.getOperationCallback()
-		done, enqErr = writeQueue.EnqueueUpdateWithOperationCallback(cas.kind, objectID, newHash, targetBucketKey, cas, opCallback)
-	} else {
-		done, enqErr = writeQueue.EnqueueUpdateWithCallback(cas.kind, objectID, newHash, cas)
-	}
+	done, enqErr := cas.enqueueNewObjectIndexUpdate(writeQueue, objectID, newHash, targetBucketKey)
 	if enqErr != nil {
 		if err := cas.index.SetMapping(objectID, newHash); err != nil {
 			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
@@ -117,6 +108,17 @@ func (cas *ContentAddressableStorage) updateNewObjectLocked(objectID string, dat
 	return cas.commitLiveIdentity(objectID, newHash, newHashFile)
 }
 
+func (cas *ContentAddressableStorage) enqueueNewObjectIndexUpdate(writeQueue IndexWriteQueue, objectID, newHash, targetBucketKey string) (<-chan error, error) {
+	if writeQueue == nil {
+		return nil, errfmt.Errorf("index write queue unavailable")
+	}
+	if targetBucketKey != emptyValue {
+		opCallback := cas.getOperationCallback()
+		return writeQueue.EnqueueUpdateWithOperationCallback(cas.kind, objectID, newHash, targetBucketKey, cas, opCallback)
+	}
+	return writeQueue.EnqueueUpdateWithCallback(cas.kind, objectID, newHash, cas)
+}
+
 func (cas *ContentAddressableStorage) updateExistingObjectLocked(objectID string, data []byte, oldHash, wantTargetDir string) error {
 	newHash := CalculateSHA256Hash(data)
 
@@ -154,7 +156,7 @@ func (cas *ContentAddressableStorage) updateExistingObjectLocked(objectID string
 
 	pendingCache := GetCASPendingVisibilityCache(projectRootFromCASKindDir(cas.kindDir))
 	if pendingCache != nil {
-		_ = pendingCache.PublishPending(objectID, cas.kind, newHash, indexBucketKey)
+		logging.LogSwallowedError(pendingCache.PublishPending(objectID, cas.kind, newHash, indexBucketKey))
 	}
 
 	done, err := cas.enqueueIndexWrite(objectID, newHash, indexBucketKey, "")
@@ -177,40 +179,8 @@ func (cas *ContentAddressableStorage) updateExistingObjectLocked(objectID string
 		return errfmt.Newf(ConstMiscFailedToQueueIndexUpdate).Wrap(err)
 	}
 
-	if done != nil {
-		// Wait for index update to complete (with timeout so updates don't hang when queue is congested)
-		var indexUpdateErr error
-		indexWaitTimer := time.NewTimer(casIndexUpdateWaitTimeout)
-		select {
-		case indexUpdateErr = <-done:
-			if !indexWaitTimer.Stop() {
-				select {
-				case <-indexWaitTimer.C:
-				default:
-				}
-			}
-		case <-indexWaitTimer.C:
-			StorageLog(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-				Warn(LogEventStorageCASIndexUpdateTimeoutCongestedWarn).
-				Kind(cas.kind).
-				ObjectID(objectID).
-				String("timeout", casIndexUpdateWaitTimeout.String()).
-				Log()
-
-			if cas.index == nil {
-				rollbackMutation()
-				return errfmt.Errorf(ConstMiscCasIndexUpdateDidNotCompleteWithinVQueue, casIndexUpdateWaitTimeout)
-			}
-			if err := cas.index.SetMapping(objectID, newHash, indexBucketKey); err != nil {
-				rollbackMutation()
-				return errfmt.Errorf(ConstMiscCasIndexUpdateDidNotCompleteWithinVQueue, casIndexUpdateWaitTimeout)
-			}
-			cas.SetIndexMappingInMemory(objectID, newHash, indexBucketKey)
-		}
-		if indexUpdateErr != nil {
-			rollbackMutation()
-			return errfmt.Newf(ConstMiscFailedToUpdateCasIndex).Wrap(indexUpdateErr)
-		}
+	if err := cas.waitForExistingObjectIndexUpdate(done, objectID, newHash, indexBucketKey, rollbackMutation); err != nil {
+		return err
 	}
 
 	// Fail-closed pre-delete gate (GH-1255): verify the new hash blob exists on disk
@@ -220,27 +190,7 @@ func (cas *ContentAddressableStorage) updateExistingObjectLocked(objectID string
 		return err
 	}
 
-	// Index update succeeded and new hash blob is verified on disk - safe to clean up old hash file.
-	var cleanupCB OrphanCleanupCallback
-	_ = concurrency.RunInRLockOrLog(&cas.Mu, locknames.LockNameCasGetOrphanCleanupCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		cleanupCB = cas.orphanCleanupCB
-		return nil
-	})
-
-	if oldHash != newHash && oldHashFile != newHashFile {
-		if cleanupCB != nil {
-			if cleanupErr := cleanupCB(oldHashFile); cleanupErr != nil {
-				_ = cleanupErr
-			}
-			EvictCASBlob(oldHash)
-		} else {
-			EvictCASBlob(oldHash)
-			if err := RemoveOrphanCASHashFileSync(oldHashFile); err != nil {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-					Error(ErrMsgSwallowedError, err).Log()
-			}
-		}
-	}
+	cas.cleanupSupersededHashFile(oldHash, newHash, oldHashFile, newHashFile)
 
 	// Fail-closed post-cleanup gate (GH-1255): confirm newHashFile is still present on disk
 	// before committing live identity and returning success.
@@ -253,6 +203,67 @@ func (cas *ContentAddressableStorage) updateExistingObjectLocked(objectID string
 	}
 
 	return cas.commitLiveIdentity(objectID, newHash, newHashFile)
+}
+
+func (cas *ContentAddressableStorage) waitForExistingObjectIndexUpdate(done <-chan error, objectID, newHash, indexBucketKey string, rollbackMutation func()) error {
+	if done == nil {
+		return nil
+	}
+	var indexUpdateErr error
+	indexWaitTimer := time.NewTimer(casIndexUpdateWaitTimeout)
+	select {
+	case indexUpdateErr = <-done:
+		if !indexWaitTimer.Stop() {
+			select {
+			case <-indexWaitTimer.C:
+			default:
+			}
+		}
+	case <-indexWaitTimer.C:
+		StorageLog(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Warn(LogEventStorageCASIndexUpdateTimeoutCongestedWarn).
+			Kind(cas.kind).
+			ObjectID(objectID).
+			String("timeout", casIndexUpdateWaitTimeout.String()).
+			Log()
+
+		if cas.index == nil {
+			rollbackMutation()
+			return errfmt.Errorf(ConstMiscCasIndexUpdateDidNotCompleteWithinVQueue, casIndexUpdateWaitTimeout)
+		}
+		if err := cas.index.SetMapping(objectID, newHash, indexBucketKey); err != nil {
+			rollbackMutation()
+			return errfmt.Errorf(ConstMiscCasIndexUpdateDidNotCompleteWithinVQueue, casIndexUpdateWaitTimeout)
+		}
+		cas.SetIndexMappingInMemory(objectID, newHash, indexBucketKey)
+	}
+	if indexUpdateErr != nil {
+		rollbackMutation()
+		return errfmt.Newf(ConstMiscFailedToUpdateCasIndex).Wrap(indexUpdateErr)
+	}
+	return nil
+}
+
+func (cas *ContentAddressableStorage) cleanupSupersededHashFile(oldHash, newHash, oldHashFile, newHashFile string) {
+	var cleanupCB OrphanCleanupCallback
+	logging.LogSwallowedError(concurrency.RunInRLockOrLog(&cas.Mu, locknames.LockNameCasGetOrphanCleanupCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		cleanupCB = cas.orphanCleanupCB
+		return nil
+	}))
+
+	if oldHash == newHash || oldHashFile == newHashFile {
+		return
+	}
+	if cleanupCB != nil {
+		logging.LogSwallowedError(cleanupCB(oldHashFile))
+		EvictCASBlob(oldHash)
+		return
+	}
+	EvictCASBlob(oldHash)
+	if err := RemoveOrphanCASHashFileSync(oldHashFile); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Error(ErrMsgSwallowedError, err).Log()
+	}
 }
 
 // ensureDurableHashFileOnDisk verifies newHashFile exists on disk, re-materializing it

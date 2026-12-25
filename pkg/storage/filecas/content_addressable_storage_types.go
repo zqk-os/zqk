@@ -108,7 +108,7 @@ func (cas *ContentAddressableStorage) GetIndex() *IDIndex {
 
 func (cas *ContentAddressableStorage) SetIndexMappingInMemory(objectID, hash string, bucketKey ...string) {
 	cas.clearNegativeMiss(objectID)
-	_ = concurrency.RunInLockOrLog(&cas.index.Mu, locknames.LockNameCasSetIndexMappingMemory, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(&cas.index.Mu, locknames.LockNameCasSetIndexMappingMemory, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		if cas.index.Mappings == nil {
 			cas.index.Mappings = make(map[string]string)
 		}
@@ -120,7 +120,7 @@ func (cas *ContentAddressableStorage) SetIndexMappingInMemory(objectID, hash str
 			cas.index.BucketKeys[objectID] = bucketKey[0]
 		}
 		return nil
-	})
+	}))
 }
 
 // HealIndexMappingAsync applies an id→hash mapping in memory and enqueues durable index
@@ -139,10 +139,12 @@ func (cas *ContentAddressableStorage) HealIndexMappingAsync(objectID, hash strin
 	writeQueue := cas.getWriteQueue()
 	opCallback := cas.getOperationCallback()
 	if GetSkipIndexUpdateWait() {
-		_, _ = writeQueue.EnqueueInternal(cas.kind, objectID, hash, bk, "", cas, opCallback, false, false)
+		_, enqErr := writeQueue.EnqueueInternal(cas.kind, objectID, hash, bk, "", cas, opCallback, false, false)
+		logging.LogSwallowedError(enqErr)
 		return
 	}
-	_, _ = writeQueue.EnqueueUpdateWithOperationCallback(cas.kind, objectID, hash, bk, cas, opCallback)
+	_, enqErr := writeQueue.EnqueueUpdateWithOperationCallback(cas.kind, objectID, hash, bk, cas, opCallback)
+	logging.LogSwallowedError(enqErr)
 }
 
 // removeIndexMappingInMemory removes an object ID from the in-memory index immediately.
@@ -150,13 +152,13 @@ func (cas *ContentAddressableStorage) HealIndexMappingAsync(objectID, hash strin
 // worker persists it. Persistence is still done by the queue so disk stays consistent.
 func (cas *ContentAddressableStorage) removeIndexMappingInMemory(objectID string) {
 	cas.clearNegativeMiss(objectID)
-	_ = concurrency.RunInLockOrLog(&cas.index.Mu, locknames.LockNameCasRemoveIndexMappingMemory, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(&cas.index.Mu, locknames.LockNameCasRemoveIndexMappingMemory, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		delete(cas.index.Mappings, objectID)
 		if cas.index.BucketKeys != nil {
 			delete(cas.index.BucketKeys, objectID)
 		}
 		return nil
-	})
+	}))
 }
 
 // NewContentAddressableStorage creates a new content-addressable storage instance.
@@ -171,9 +173,9 @@ func NewContentAddressableStorage(kindDir, kind string, writeQueue ...IndexWrite
 	}
 
 	// Load existing index if it exists (acquire lock, then load)
-	_ = concurrency.RunInLockOrLog(&index.Mu, locknames.LockNameListingIndexInitialLoad, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		return index.LoadLocked() //nolint:errcheck // Use empty index if load fails
-	})
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(&index.Mu, locknames.LockNameListingIndexInitialLoad, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		return index.LoadLocked()
+	}))
 
 	var q IndexWriteQueue
 	if len(writeQueue) > 0 {
@@ -212,10 +214,10 @@ func (cas *ContentAddressableStorage) GetWriteQueue() IndexWriteQueue {
 // to clean up orphaned hash files. The callback receives the old hash file path and should
 // delete it if no other IDs reference that hash.
 func (cas *ContentAddressableStorage) SetOrphanCleanupCallback(callback OrphanCleanupCallback) {
-	_ = concurrency.RunInLockOrLog(&cas.Mu, locknames.LockNameCasSetOrphanCleanupCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(&cas.Mu, locknames.LockNameCasSetOrphanCleanupCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		cas.orphanCleanupCB = callback
 		return nil
-	})
+	}))
 }
 
 // SetPostSyncCallback sets a callback fired after the live identity commit
@@ -231,11 +233,11 @@ func (cas *ContentAddressableStorage) SetRequiredPostSyncCallback(callback PostS
 }
 
 func (cas *ContentAddressableStorage) setPostSyncCallback(callback PostSyncCallback, required bool) {
-	_ = concurrency.RunInLockOrLog(&cas.Mu, locknames.LockNameCasSetPostSyncCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(&cas.Mu, locknames.LockNameCasSetPostSyncCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		cas.postSyncCB = callback
 		cas.identityCacheRequired = required
 		return nil
-	})
+	}))
 }
 
 // invokeCASPostSync couples object-id-cache after blob + index are durable.
@@ -251,11 +253,11 @@ func (cas *ContentAddressableStorage) invokeCASPostSync(objectID, hash, filePath
 
 	var postSyncCB PostSyncCallback
 	var required bool
-	_ = concurrency.RunInRLockOrLog(&cas.Mu, locknames.LockNameCasGetPostSyncCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInRLockOrLog(&cas.Mu, locknames.LockNameCasGetPostSyncCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		postSyncCB = cas.postSyncCB
 		required = cas.identityCacheRequired
 		return nil
-	})
+	}))
 	if postSyncCB == nil {
 		if required {
 			return errfmt.Errorf(ConstMiscIdentityCachePostSyncRequired)
@@ -290,18 +292,18 @@ func (cas *ContentAddressableStorage) commitLiveIdentity(objectID, hash, filePat
 
 // SetOperationCallback sets the operation callback for CAS operations
 func (cas *ContentAddressableStorage) SetOperationCallback(callback concurrency.OperationCallback) {
-	_ = concurrency.RunInLockOrLog(&cas.Mu, locknames.LockNameCasSetOperationCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(&cas.Mu, locknames.LockNameCasSetOperationCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		cas.opCallback = callback
 		return nil
-	})
+	}))
 }
 
 func (cas *ContentAddressableStorage) getOperationCallback() concurrency.OperationCallback {
 	var callback concurrency.OperationCallback
-	_ = concurrency.RunInRLockOrLog(&cas.Mu, locknames.LockNameCasGetOperationCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInRLockOrLog(&cas.Mu, locknames.LockNameCasGetOperationCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		callback = cas.opCallback
 		return nil
-	})
+	}))
 	return callback
 }
 
@@ -312,10 +314,10 @@ func (idx *IDIndex) Len() int {
 		return 0
 	}
 	var count int
-	_ = concurrency.RunInRLockWithLogger(&idx.Mu, locknames.LockNameListingIndexListIds, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(&idx.Mu, locknames.LockNameListingIndexListIds, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		count = len(idx.Mappings)
 		return nil
-	})
+	}))
 	return count
 }
 
@@ -455,12 +457,12 @@ func (idx *IDIndex) OldestIDs(limit int) []string {
 // Safe for concurrent use. Loads from disk when the in-memory map is empty so
 // system-check warm can delta against a populated index without Stat storms.
 func (idx *IDIndex) SnapshotMappings() map[string]string {
-	_ = concurrency.RunInLockWithLogger(&idx.Mu, locknames.LockNameListingIndexSnapshotMappings, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(&idx.Mu, locknames.LockNameListingIndexSnapshotMappings, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		if len(idx.Mappings) == 0 {
-			_ = idx.LoadLocked() //nolint:errcheck // best-effort
+			logging.LogSwallowedError(idx.LoadLocked())
 		}
 		return nil
-	})
+	}))
 	var out map[string]string
 	err := concurrency.RunInRLockWithLogger(&idx.Mu, locknames.LockNameListingIndexSnapshotMappings, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		out = make(map[string]string, len(idx.Mappings))
@@ -481,14 +483,14 @@ func (idx *IDIndex) SnapshotMappings() map[string]string {
 // SnapshotBucketKeys returns a copy of ID → bucket key mappings (may be nil/empty).
 func (idx *IDIndex) SnapshotBucketKeys() map[string]string {
 	var out map[string]string
-	_ = concurrency.RunInRLockWithLogger(&idx.Mu, locknames.LockNameListingIndexGetBucketKey, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(&idx.Mu, locknames.LockNameListingIndexGetBucketKey, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		if len(idx.BucketKeys) == 0 {
 			return nil
 		}
 		out = make(map[string]string, len(idx.BucketKeys))
 		maps.Copy(out, idx.BucketKeys)
 		return nil
-	})
+	}))
 	return out
 }
 
@@ -522,16 +524,16 @@ func (idx *IDIndex) RefreshIfChanged() bool {
 	}
 
 	var unchanged bool
-	_ = concurrency.RunInRLockWithLogger(&idx.Mu, locknames.LockNameListingIndexListIds, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(&idx.Mu, locknames.LockNameListingIndexListIds, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		unchanged = idx.hasLoadedDisk && casIndexFileInfoMatches(idx.lastLoadedInfo, info)
 		return nil
-	})
+	}))
 	if unchanged {
 		return false
 	}
 
 	var reloaded bool
-	_ = concurrency.RunInLockWithLogger(&idx.Mu, locknames.LockNameListingIndexInitialLoad, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(&idx.Mu, locknames.LockNameListingIndexInitialLoad, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		if idx.hasLoadedDisk && casIndexFileInfoMatches(idx.lastLoadedInfo, info) {
 			return nil
 		}
@@ -545,7 +547,7 @@ func (idx *IDIndex) RefreshIfChanged() bool {
 			reloaded = true
 		}
 		return nil
-	})
+	}))
 	if reloaded {
 		getSafeMetrics().RecordIndexReload()
 	}
@@ -574,33 +576,13 @@ func (idx *IDIndex) LoadLocked() error {
 	// stamp newer FileInfo onto older content; the next RefreshIfChanged will catch it.
 	preInfo, statErr := fileutil.Stat(idx.FilePath)
 	if fileutil.IsNotExist(statErr) {
-		if idx.lastLoadedInfo != nil {
-			// Index file previously existed and was removed on disk — reset mappings.
-			idx.Mappings = make(map[string]string)
-			idx.BucketKeys = nil
-			idx.CreatedAt = nil
-			idx.ErasePending = nil
-		} else if idx.Mappings == nil {
-			idx.Mappings = make(map[string]string)
-		}
-		idx.lastLoadedInfo = nil
-		idx.hasLoadedDisk = true
+		idx.resetMissingDiskIndexLocked()
 		return nil
 	}
 
 	data, err := fileutil.ReadFile(idx.FilePath)
 	if fileutil.IsNotExist(err) {
-		// No index yet
-		if idx.lastLoadedInfo != nil {
-			idx.Mappings = make(map[string]string)
-			idx.BucketKeys = nil
-			idx.CreatedAt = nil
-			idx.ErasePending = nil
-		} else if idx.Mappings == nil {
-			idx.Mappings = make(map[string]string)
-		}
-		idx.lastLoadedInfo = nil
-		idx.hasLoadedDisk = true
+		idx.resetMissingDiskIndexLocked()
 		return nil
 	}
 	if err != nil {
@@ -614,81 +596,9 @@ func (idx *IDIndex) LoadLocked() error {
 		return errfmt.Errorf(errParseCASIndexFmt, err)
 	}
 
-	// CRITICAL: Disk is the cross-process source of truth. Replace in-memory mappings
-	// to avoid re-saving stale state and overwriting newer updates from other processes.
-	// Atomically replace the entire map to prevent "concurrent map iteration and map write" panic.
-	// Creating a new map and assigning it is atomic, whereas clearing and repopulating
-	// can cause race conditions with concurrent readers iterating over the map.
-	if loaded.Mappings != nil {
-		// Create new map and populate it (atomic assignment)
-		newMappings := make(map[string]string, len(loaded.Mappings))
-		maps.Copy(newMappings, loaded.Mappings)
-		// Atomic replacement (single assignment operation)
-		idx.Mappings = newMappings
-	} else {
-		// No mappings in loaded data - create empty map
-		idx.Mappings = make(map[string]string)
-	}
+	idx.applyLoadedIndexMapsLocked(&loaded)
+	idx.overlayPendingVisibilityLocked()
 
-	// Bucket keys (optional; from bucket strategy at create time)
-	if len(loaded.BucketKeys) > 0 {
-		newBucketKeys := make(map[string]string, len(loaded.BucketKeys))
-		maps.Copy(newBucketKeys, loaded.BucketKeys)
-		idx.BucketKeys = newBucketKeys
-	} else {
-		idx.BucketKeys = nil
-	}
-
-	// CreatedAt (optional; for high-volume kinds, enables OldestIDs)
-	if len(loaded.CreatedAt) > 0 {
-		newCreatedAt := make(map[string]string, len(loaded.CreatedAt))
-		maps.Copy(newCreatedAt, loaded.CreatedAt)
-		idx.CreatedAt = newCreatedAt
-	} else {
-		idx.CreatedAt = nil
-	}
-
-	// ErasePending (optional; tombstone linger until shockwave FINALIZE)
-	if len(loaded.ErasePending) > 0 {
-		newErasePending := make(map[string]string, len(loaded.ErasePending))
-		maps.Copy(newErasePending, loaded.ErasePending)
-		idx.ErasePending = newErasePending
-	} else {
-		idx.ErasePending = nil
-	}
-
-	// Pending fills locator gaps for cross-process RYW (ADR-CAS-PENDING). Never let a
-	// stale pending hash shadow a different durable mapping — that yields get→not-found
-	// while the CAS blob for the durable hash still exists.
-	var pendingCache PendingVisibilityCache
-	if GetCASPendingVisibilityCache != nil {
-		pendingCache = GetCASPendingVisibilityCache(projectRootFromCASIndexPath(idx.FilePath))
-	}
-	if pendingCache != nil {
-		for _, pendingEntry := range pendingCache.SnapshotPending() {
-			if pendingEntry.Kind != "" && idx.Kind != pendingEntry.Kind {
-				continue
-			}
-			if pendingEntry.ObjectID == emptyValue || pendingEntry.Hash == emptyValue {
-				continue
-			}
-			if durableHash, ok := idx.Mappings[pendingEntry.ObjectID]; ok && durableHash != emptyValue {
-				if durableHash != pendingEntry.Hash {
-					continue // stale or superseded pending; durable wins
-				}
-				continue // same hash already durable; eviction is SetMapping's job
-			}
-			idx.Mappings[pendingEntry.ObjectID] = pendingEntry.Hash
-			if pendingEntry.BucketKey != "" {
-				if idx.BucketKeys == nil {
-					idx.BucketKeys = make(map[string]string)
-				}
-				idx.BucketKeys[pendingEntry.ObjectID] = pendingEntry.BucketKey
-			}
-		}
-	}
-
-	// Update version and kind from loaded (if not already set)
 	if idx.Version == emptyValue {
 		idx.Version = loaded.Version
 	}
@@ -704,18 +614,84 @@ func (idx *IDIndex) LoadLocked() error {
 	return nil
 }
 
+func (idx *IDIndex) resetMissingDiskIndexLocked() {
+	if idx.lastLoadedInfo != nil {
+		idx.Mappings = make(map[string]string)
+		idx.BucketKeys = nil
+		idx.CreatedAt = nil
+		idx.ErasePending = nil
+	} else if idx.Mappings == nil {
+		idx.Mappings = make(map[string]string)
+	}
+	idx.lastLoadedInfo = nil
+	idx.hasLoadedDisk = true
+}
+
+func (idx *IDIndex) applyLoadedIndexMapsLocked(loaded *IDIndex) {
+	// CRITICAL: Disk is the cross-process source of truth. Replace in-memory mappings atomically
+	// to avoid re-saving stale state or racing with concurrent readers.
+	if loaded.Mappings != nil {
+		newMappings := make(map[string]string, len(loaded.Mappings))
+		maps.Copy(newMappings, loaded.Mappings)
+		idx.Mappings = newMappings
+	} else {
+		idx.Mappings = make(map[string]string)
+	}
+
+	idx.BucketKeys = cloneOptionalStringMap(loaded.BucketKeys)
+	idx.CreatedAt = cloneOptionalStringMap(loaded.CreatedAt)
+	idx.ErasePending = cloneOptionalStringMap(loaded.ErasePending)
+}
+
+func cloneOptionalStringMap(src map[string]string) map[string]string {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]string, len(src))
+	maps.Copy(dst, src)
+	return dst
+}
+
+func (idx *IDIndex) overlayPendingVisibilityLocked() {
+	if GetCASPendingVisibilityCache == nil {
+		return
+	}
+	pendingCache := GetCASPendingVisibilityCache(projectRootFromCASIndexPath(idx.FilePath))
+	if pendingCache == nil {
+		return
+	}
+	for _, pendingEntry := range pendingCache.SnapshotPending() {
+		if pendingEntry.Kind != "" && idx.Kind != pendingEntry.Kind {
+			continue
+		}
+		if pendingEntry.ObjectID == emptyValue || pendingEntry.Hash == emptyValue {
+			continue
+		}
+		if durableHash, ok := idx.Mappings[pendingEntry.ObjectID]; ok && durableHash != emptyValue {
+			continue
+		}
+		idx.Mappings[pendingEntry.ObjectID] = pendingEntry.Hash
+		if pendingEntry.BucketKey != "" {
+			if idx.BucketKeys == nil {
+				idx.BucketKeys = make(map[string]string)
+			}
+			idx.BucketKeys[pendingEntry.ObjectID] = pendingEntry.BucketKey
+		}
+	}
+}
+
 // IsErasePending reports whether an object is currently in the erase_pending linger state.
 func (idx *IDIndex) IsErasePending(objectID string) bool {
 	if idx == nil || objectID == emptyValue {
 		return false
 	}
 	var pending bool
-	_ = concurrency.RunInRLockWithLogger(&idx.Mu, locknames.LockNameListingIndexListIds, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(&idx.Mu, locknames.LockNameListingIndexListIds, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		if idx.ErasePending != nil {
 			_, pending = idx.ErasePending[objectID]
 		}
 		return nil
-	})
+	}))
 	return pending
 }
 
@@ -726,12 +702,12 @@ func (idx *IDIndex) GetErasePendingEventID(objectID string) (string, bool) {
 	}
 	var evt string
 	var ok bool
-	_ = concurrency.RunInRLockWithLogger(&idx.Mu, locknames.LockNameListingIndexListIds, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(&idx.Mu, locknames.LockNameListingIndexListIds, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		if idx.ErasePending != nil {
 			evt, ok = idx.ErasePending[objectID]
 		}
 		return nil
-	})
+	}))
 	return evt, ok
 }
 
@@ -740,7 +716,7 @@ func (idx *IDIndex) SetErasePending(objectID, eventID string) {
 	if idx == nil || objectID == emptyValue {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(&idx.Mu, locknames.LockNameListingIndexListIds, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(&idx.Mu, locknames.LockNameListingIndexListIds, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		if idx.ErasePending == nil {
 			idx.ErasePending = make(map[string]string)
 		}
@@ -749,7 +725,7 @@ func (idx *IDIndex) SetErasePending(objectID, eventID string) {
 		}
 		idx.ErasePending[objectID] = eventID
 		return nil
-	})
+	}))
 }
 
 // ClearErasePending removes an object ID from the erase_pending linger map.
@@ -757,12 +733,12 @@ func (idx *IDIndex) ClearErasePending(objectID string) {
 	if idx == nil || objectID == emptyValue {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(&idx.Mu, locknames.LockNameListingIndexListIds, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(&idx.Mu, locknames.LockNameListingIndexListIds, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		if idx.ErasePending != nil {
 			delete(idx.ErasePending, objectID)
 		}
 		return nil
-	})
+	}))
 }
 
 // SnapshotErasePending returns a copy of ID -> eventID erase_pending mappings.
@@ -771,14 +747,14 @@ func (idx *IDIndex) SnapshotErasePending() map[string]string {
 		return nil
 	}
 	var out map[string]string
-	_ = concurrency.RunInRLockWithLogger(&idx.Mu, locknames.LockNameListingIndexListIds, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(&idx.Mu, locknames.LockNameListingIndexListIds, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		if len(idx.ErasePending) == 0 {
 			return nil
 		}
 		out = make(map[string]string, len(idx.ErasePending))
 		maps.Copy(out, idx.ErasePending)
 		return nil
-	})
+	}))
 	return out
 }
 
@@ -881,14 +857,14 @@ func (cas *ContentAddressableStorage) EnsureIndexPopulated() error {
 	if cas.indexPopulated.Load() || cas.index.Len() > 0 {
 		return nil
 	}
-	_, err, _ := cas.scanGroup.Do("ensure_index_populated", func() (any, error) {
+	_, err, shared := cas.scanGroup.Do("ensure_index_populated", func() (any, error) {
 		if cas.indexPopulated.Load() || cas.index.Len() > 0 {
 			return nil, nil
 		}
 		// First try loading existing disk index
-		_ = concurrency.RunInLockOrLog(&cas.index.Mu, locknames.LockNameListingIndexInitialLoad, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		logging.LogSwallowedError(concurrency.RunInLockOrLog(&cas.index.Mu, locknames.LockNameListingIndexInitialLoad, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 			return cas.index.LoadLocked()
-		})
+		}))
 		if cas.index.Len() > 0 {
 			cas.indexPopulated.Store(true)
 			return nil, nil
@@ -898,6 +874,7 @@ func (cas *ContentAddressableStorage) EnsureIndexPopulated() error {
 		cas.indexPopulated.Store(true)
 		return nil, err
 	})
+	_ = shared
 	return err
 }
 

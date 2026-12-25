@@ -176,7 +176,7 @@ func (cas *ContentAddressableStorage) GetHashForID(objectID string) (string, err
 
 	// If the index is unpopulated (0 mappings), populate it in bulk first
 	if cas.index.Len() == 0 {
-		_ = cas.EnsureIndexPopulated()
+		logging.LogSwallowedError(cas.EnsureIndexPopulated())
 		if hash, err = cas.index.GetHash(objectID); err == nil {
 			return hash, nil
 		}
@@ -202,7 +202,7 @@ func (cas *ContentAddressableStorage) GetHashForID(objectID string) (string, err
 	}
 
 	// LAST RESORT: Discover file by scanning, coalesced by singleflight
-	res, scanErr, _ := cas.scanGroup.Do("discover_"+objectID, func() (any, error) {
+	res, scanErr, shared := cas.scanGroup.Do("discover_"+objectID, func() (any, error) {
 		// Re-check after acquiring singleflight
 		if h, checkErr := cas.index.GetHash(objectID); checkErr == nil {
 			return h, nil
@@ -220,6 +220,7 @@ func (cas *ContentAddressableStorage) GetHashForID(objectID string) (string, err
 		}
 		return discoveredHash, nil
 	})
+	_ = shared
 
 	if scanErr == nil {
 		return res.(string), nil
@@ -283,9 +284,11 @@ func (cas *ContentAddressableStorage) scanForObjectID(targetID string) (string, 
 		if writeQueue != nil {
 			opCallback := cas.getOperationCallback()
 			if GetSkipIndexUpdateWait() {
-				_, _ = writeQueue.EnqueueInternal(cas.kind, targetID, foundHash, foundBucket, "", cas, opCallback, false, false)
+				_, enqErr := writeQueue.EnqueueInternal(cas.kind, targetID, foundHash, foundBucket, "", cas, opCallback, false, false)
+				logging.LogSwallowedError(enqErr)
 			} else {
-				_, _ = writeQueue.EnqueueUpdateWithOperationCallback(cas.kind, targetID, foundHash, foundBucket, cas, opCallback)
+				_, enqErr := writeQueue.EnqueueUpdateWithOperationCallback(cas.kind, targetID, foundHash, foundBucket, cas, opCallback)
+				logging.LogSwallowedError(enqErr)
 			}
 		}
 		return foundHash, nil

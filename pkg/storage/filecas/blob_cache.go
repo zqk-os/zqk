@@ -115,37 +115,28 @@ func (c *BlobCache) accessEntry(key string, fn func() ([]byte, bool)) ([]byte, b
 // Peek copies the value for key without changing eviction order.
 func (c *BlobCache) Peek(key string) ([]byte, bool) {
 	return c.accessEntry(key, func() ([]byte, bool) {
-		var src []byte
-		ok := false
-		_ = concurrency.RunInRLock(&c.mu, func() error {
+		return concurrency.WithRLocked2(&c.mu, func() ([]byte, bool) {
 			el, hit := c.entries[key]
 			if e := entryOf(el); hit && e != nil {
-				src = e.data
-				ok = true
+				return e.data, true
 			}
-			return nil
+			return nil, false
 		})
-		return src, ok
 	})
 }
 
 // Get copies the value and marks the key most-recently used.
 func (c *BlobCache) Get(key string) ([]byte, bool) {
 	return c.accessEntry(key, func() ([]byte, bool) {
-		var src []byte
-		ok := false
-		_ = concurrency.RunInLock(&c.mu, func() error {
+		return concurrency.WithLocked2(&c.mu, func() ([]byte, bool) {
 			el, hit := c.entries[key]
 			e := entryOf(el)
 			if !hit || e == nil {
-				return nil
+				return nil, false
 			}
 			c.ll.MoveToFront(el)
-			src = e.data
-			ok = true
-			return nil
+			return e.data, true
 		})
-		return src, ok
 	})
 }
 
@@ -156,7 +147,7 @@ func (c *BlobCache) Put(key string, data []byte) {
 		return
 	}
 	copied := copyBlob(data)
-	_ = concurrency.RunInLock(&c.mu, func() error {
+	concurrency.DoLocked(&c.mu, func() {
 		if c.ll == nil {
 			c.ll = list.New()
 		}
@@ -168,14 +159,13 @@ func (c *BlobCache) Put(key string, data []byte) {
 				e.data = copied
 			}
 			c.ll.MoveToFront(el)
-			return nil
+			return
 		}
 		if len(c.entries) >= c.max {
 			c.evictLRULocked()
 		}
 		el := c.ll.PushFront(&blobEntry{key: key, data: copied})
 		c.entries[key] = el
-		return nil
 	})
 }
 
@@ -184,17 +174,14 @@ func (c *BlobCache) Evict(key string) bool {
 	if c == nil || key == "" {
 		return false
 	}
-	removed := false
-	_ = concurrency.RunInLock(&c.mu, func() error {
+	return concurrency.WithLocked(&c.mu, func() bool {
 		el, ok := c.entries[key]
 		if !ok {
-			return nil
+			return false
 		}
 		c.removeElementLocked(el)
-		removed = true
-		return nil
+		return true
 	})
-	return removed
 }
 
 // Clear drops every entry. Capacity is unchanged.
@@ -202,10 +189,9 @@ func (c *BlobCache) Clear() {
 	if c == nil {
 		return
 	}
-	_ = concurrency.RunInLock(&c.mu, func() error {
+	concurrency.DoLocked(&c.mu, func() {
 		c.ll = list.New()
 		c.entries = make(map[string]*list.Element)
-		return nil
 	})
 }
 
@@ -214,12 +200,9 @@ func (c *BlobCache) Len() int {
 	if c == nil {
 		return 0
 	}
-	n := 0
-	_ = concurrency.RunInRLock(&c.mu, func() error {
-		n = len(c.entries)
-		return nil
+	return concurrency.WithRLocked(&c.mu, func() int {
+		return len(c.entries)
 	})
-	return n
 }
 
 func (c *BlobCache) evictLRULocked() {

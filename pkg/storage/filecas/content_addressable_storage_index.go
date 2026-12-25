@@ -57,25 +57,32 @@ func (idx *IDIndex) snapshotMapsLocked() (map[string]string, map[string]string, 
 	return mappingsCopy, bucketKeysCopy, createdAtsCopy
 }
 
+func (idx *IDIndex) shouldSkipEmptySave(mappings map[string]string) bool {
+	if isStreamKind(idx.Kind) && len(mappings) == 0 {
+		return true
+	}
+	if len(mappings) == 0 {
+		if _, statErr := fileutil.Stat(filepath.Dir(idx.FilePath)); statErr != nil && fileutil.IsNotExist(statErr) {
+			return true
+		}
+	}
+	return false
+}
+
 // Save saves the ID index to disk.
 // Under the file lock, reload disk and merge so a stale in-memory snapshot cannot
 // clobber a fresher index written by another process (sync-cas-index / heal).
 // TRACK: follow-up in kernel backlog
 func (idx *IDIndex) Save() error {
-	if isStreamKind(idx.Kind) && len(idx.Mappings) == 0 {
+	if idx.shouldSkipEmptySave(idx.Mappings) {
 		return nil
-	}
-	if len(idx.Mappings) == 0 {
-		if _, statErr := fileutil.Stat(filepath.Dir(idx.FilePath)); statErr != nil && fileutil.IsNotExist(statErr) {
-			return nil
-		}
 	}
 	metrics := getSafeMetrics()
 	return idx.withIndexFileLock(metrics, func() error {
 		var mappingsCopy, bucketKeysCopy, createdAtsCopy map[string]string
 		err := concurrency.RunInLockWithLogger(&idx.Mu, locknames.LockNameListingIndexSave, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 			preserved := idx.copyPreservedMappingsLocked()
-			_ = idx.LoadLocked() //nolint:errcheck // empty/missing index is fine
+			logging.LogSwallowedError(idx.LoadLocked())
 			kindDir := filepath.Dir(idx.FilePath)
 			idx.Mappings = MergeCASIndexMaps(kindDir, idx.Mappings, preserved)
 			mappingsCopy, bucketKeysCopy, createdAtsCopy = idx.snapshotMapsLocked()
@@ -107,13 +114,8 @@ func (idx *IDIndex) withIndexFileLock(metrics StorageMetrics, fn func() error) e
 // Internal helper for use by the CAS index write queue worker.
 // bucketKeys and createdAts may be nil; when non-nil they are written (created_at for OldestIDs).
 func (idx *IDIndex) SaveMappingsLocked(mappings, bucketKeys, createdAts map[string]string) error {
-	if isStreamKind(idx.Kind) && len(mappings) == 0 {
+	if idx.shouldSkipEmptySave(mappings) {
 		return nil
-	}
-	if len(mappings) == 0 {
-		if _, statErr := fileutil.Stat(filepath.Dir(idx.FilePath)); statErr != nil && fileutil.IsNotExist(statErr) {
-			return nil
-		}
 	}
 	return idx.saveMappingsNoLock(mappings, bucketKeys, createdAts)
 }
@@ -121,13 +123,8 @@ func (idx *IDIndex) SaveMappingsLocked(mappings, bucketKeys, createdAts map[stri
 // saveMappingsNoLock saves the provided mappings, optional bucket keys, and optional created_at to disk (internal helper, no file locking).
 // Caller MUST hold the CAS index file lock.
 func (idx *IDIndex) saveMappingsNoLock(mappings, bucketKeys, createdAts map[string]string) error {
-	if isStreamKind(idx.Kind) && len(mappings) == 0 {
+	if idx.shouldSkipEmptySave(mappings) {
 		return nil
-	}
-	if len(mappings) == 0 {
-		if _, statErr := fileutil.Stat(filepath.Dir(idx.FilePath)); statErr != nil && fileutil.IsNotExist(statErr) {
-			return nil
-		}
 	}
 	// Create index structure for marshaling
 	// CRITICAL: Access Version and Kind without lock (they're immutable after creation)
@@ -293,78 +290,11 @@ func (idx *IDIndex) SetMappings(mappings, bucketKeys map[string]string, createdA
 	reloaded := false
 	unchanged := false
 	err := concurrency.RunInLockWithLogger(&idx.Mu, locknames.LockNameListingIndexSetMappings, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		// Disk-preferred merge after reload (same as SetMapping). Explicit `mappings` win last.
-		// TRACK: follow-up in kernel backlog
-		preservedMappings := idx.copyPreservedMappingsLocked()
-		var preservedBucketKeys map[string]string
-		if len(idx.BucketKeys) > 0 {
-			preservedBucketKeys = make(map[string]string, len(idx.BucketKeys))
-			maps.Copy(preservedBucketKeys, idx.BucketKeys)
-		}
-		var preservedCreatedAt map[string]string
-		if len(idx.CreatedAt) > 0 {
-			preservedCreatedAt = make(map[string]string, len(idx.CreatedAt))
-			maps.Copy(preservedCreatedAt, idx.CreatedAt)
-		}
-
+		preservedMappings, preservedBucketKeys, preservedCreatedAt := idx.snapshotMapsLocked()
 		var diskMappings, diskBucketKeys, diskCreatedAt map[string]string
-		if stat, statErr := fileutil.Stat(idx.FilePath); statErr == nil && !stat.IsDir() {
-			if loadErr := idx.LoadLocked(); loadErr == nil {
-				reloaded = true
-				metrics.RecordIndexReload()
+		reloaded, diskMappings, diskBucketKeys, diskCreatedAt = idx.reloadAndSnapshotDiskLocked(metrics)
 
-				// Snapshot post-load disk state before merge so we can skip no-op saves.
-				diskMappings = make(map[string]string, len(idx.Mappings))
-				if idx.Mappings != nil {
-					maps.Copy(diskMappings, idx.Mappings)
-				}
-				if len(idx.BucketKeys) > 0 {
-					diskBucketKeys = make(map[string]string, len(idx.BucketKeys))
-					maps.Copy(diskBucketKeys, idx.BucketKeys)
-				}
-				if len(idx.CreatedAt) > 0 {
-					diskCreatedAt = make(map[string]string, len(idx.CreatedAt))
-					maps.Copy(diskCreatedAt, idx.CreatedAt)
-				}
-			}
-		} else {
-			_ = idx.LoadLocked()
-		}
-
-		kindDir := filepath.Dir(idx.FilePath)
-		idx.Mappings = MergeCASIndexMaps(kindDir, idx.Mappings, preservedMappings)
-		for id, hash := range mappings {
-			idx.Mappings[id] = hash
-		}
-		if preservedBucketKeys != nil || bucketKeys != nil {
-			if idx.BucketKeys == nil {
-				idx.BucketKeys = make(map[string]string)
-			}
-			// Bucket keys: keep disk, fill gaps from memory, then apply explicit.
-			for id, key := range preservedBucketKeys {
-				if _, ok := idx.BucketKeys[id]; !ok {
-					idx.BucketKeys[id] = key
-				}
-			}
-			for id, key := range bucketKeys {
-				idx.BucketKeys[id] = key
-			}
-		}
-		if preservedCreatedAt != nil || (len(createdAts) > 0 && createdAts[0] != nil) {
-			if idx.CreatedAt == nil {
-				idx.CreatedAt = make(map[string]string)
-			}
-			for id, t := range preservedCreatedAt {
-				if _, ok := idx.CreatedAt[id]; !ok {
-					idx.CreatedAt[id] = t
-				}
-			}
-			if len(createdAts) > 0 && createdAts[0] != nil {
-				for id, t := range createdAts[0] {
-					idx.CreatedAt[id] = t
-				}
-			}
-		}
+		idx.mergeExplicitMappingsLocked(mappings, bucketKeys, createdAts, preservedMappings, preservedBucketKeys, preservedCreatedAt)
 
 		if reloaded &&
 			StringMapsEqual(idx.Mappings, diskMappings) &&
@@ -382,22 +312,77 @@ func (idx *IDIndex) SetMappings(mappings, bucketKeys map[string]string, createdA
 	}
 	if unchanged {
 		metrics.RecordSetMapping(time.Since(start), nil, reloaded)
-		if ConfirmPendingAfterDurableMapping != nil {
-			for id, hash := range mappings {
-				ConfirmPendingAfterDurableMapping(idx.FilePath, id, hash)
-			}
-		}
+		confirmPendingMappings(idx.FilePath, mappings)
 		return nil
 	}
 
 	saveErr := idx.SaveMappingsLocked(mappingsCopy, bucketKeysCopy, createdAtsCopy)
 	metrics.RecordSetMapping(time.Since(start), saveErr, reloaded)
-	if saveErr == nil && ConfirmPendingAfterDurableMapping != nil {
-		for id, hash := range mappings {
-			ConfirmPendingAfterDurableMapping(idx.FilePath, id, hash)
-		}
+	if saveErr == nil {
+		confirmPendingMappings(idx.FilePath, mappings)
 	}
 	return saveErr
+}
+
+func confirmPendingMappings(indexPath string, mappings map[string]string) {
+	if ConfirmPendingAfterDurableMapping == nil {
+		return
+	}
+	for id, hash := range mappings {
+		ConfirmPendingAfterDurableMapping(indexPath, id, hash)
+	}
+}
+
+func (idx *IDIndex) reloadAndSnapshotDiskLocked(metrics StorageMetrics) (bool, map[string]string, map[string]string, map[string]string) {
+	stat, statErr := fileutil.Stat(idx.FilePath)
+	if statErr != nil || stat.IsDir() {
+		logging.LogSwallowedError(idx.LoadLocked())
+		return false, nil, nil, nil
+	}
+	if loadErr := idx.LoadLocked(); loadErr != nil {
+		return false, nil, nil, nil
+	}
+	metrics.RecordIndexReload()
+	diskMappings, diskBucketKeys, diskCreatedAt := idx.snapshotMapsLocked()
+	return true, diskMappings, diskBucketKeys, diskCreatedAt
+}
+
+func (idx *IDIndex) mergeExplicitMappingsLocked(
+	mappings, bucketKeys map[string]string,
+	createdAts []map[string]string,
+	preservedMappings, preservedBucketKeys, preservedCreatedAt map[string]string,
+) {
+	kindDir := filepath.Dir(idx.FilePath)
+	idx.Mappings = MergeCASIndexMaps(kindDir, idx.Mappings, preservedMappings)
+	maps.Copy(idx.Mappings, mappings)
+
+	if preservedBucketKeys != nil || bucketKeys != nil {
+		if idx.BucketKeys == nil {
+			idx.BucketKeys = make(map[string]string)
+		}
+		for id, key := range preservedBucketKeys {
+			if _, ok := idx.BucketKeys[id]; !ok {
+				idx.BucketKeys[id] = key
+			}
+		}
+		maps.Copy(idx.BucketKeys, bucketKeys)
+	}
+
+	var explicitCreatedAts map[string]string
+	if len(createdAts) > 0 {
+		explicitCreatedAts = createdAts[0]
+	}
+	if preservedCreatedAt != nil || explicitCreatedAts != nil {
+		if idx.CreatedAt == nil {
+			idx.CreatedAt = make(map[string]string)
+		}
+		for id, t := range preservedCreatedAt {
+			if _, ok := idx.CreatedAt[id]; !ok {
+				idx.CreatedAt[id] = t
+			}
+		}
+		maps.Copy(idx.CreatedAt, explicitCreatedAts)
+	}
 }
 
 // StringMapsEqual reports whether two string maps have the same keys and values.

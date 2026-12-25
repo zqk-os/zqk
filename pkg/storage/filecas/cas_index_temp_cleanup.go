@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -39,6 +40,6 @@ func cleanupStaleCASIndexTempFiles(dir, indexBase, justWroteTmp string) {
 		if info.ModTime().After(cutoff) {
 			continue // likely an in-flight concurrent writer
 		}
-		_ = fileutil.RemoveFile(full) //nolint:errcheck // best-effort sweep
+		logging.LogSwallowedError(fileutil.RemoveFile(full))
 	}
 }
