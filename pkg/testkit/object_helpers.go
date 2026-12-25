@@ -14,10 +14,16 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-// WriteTestObject parses YAML content into an object and persists it using FileObjectStorage.
+// TestObjectFileStore abstracts file-backed object store operations required by WriteTestObject.
+type TestObjectFileStore interface {
+	Create(ctx context.Context, secCtx *pkgctx.SecurityContext, obj map[string]any) error
+	GetProjectRoot() string
+}
+
+// WriteTestObject parses YAML content into an object and persists it using fileStorage.
 // It ensures proper CAS index registration (avoiding "hand-CAS" materialization errors).
 // Returns the expected file path of the written object.
-func WriteTestObject(t testing.TB, fileStorage *storage.FileObjectStorage, content string) string {
+func WriteTestObject(t testing.TB, fileStorage TestObjectFileStore, content string) string {
 	t.Helper()
 	parsed, err := parser.NewYAMLParser().ParseBytes([]byte(content))
 	if err != nil {
@@ -83,7 +89,11 @@ func WriteTestObjectStandalone(t testing.TB, projectRoot, content string) string
 
 	registry := storage.NewHashRegistry(ctx, obj.Kind, kindDir)
 	registry.SetSkipShutdownCoordinatorCheck(true)
-	defer func() { _ = registry.InitiateShutdown() }()
+	defer func() {
+		if shutdownErr := registry.InitiateShutdown(); shutdownErr != nil {
+			logging.LogSwallowedError(shutdownErr)
+		}
+	}()
 
 	// We need to load it first so we don't overwrite existing hashes
 	if err := registry.Load(); err != nil {

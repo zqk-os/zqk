@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 
@@ -20,31 +19,22 @@ func (c *OpenAIClient) GenerateStructuredCompletionWithOptions(ctx context.Conte
 	return c.doStructuredCompletion(ctx, messages, tools, opts, true)
 }
 
-func (c *OpenAIClient) doStructuredCompletion(ctx context.Context, messages []Message, tools []ToolDefinition, opts StructuredCompletionOptions, retryWithoutToolChoice bool) (StructuredCompletionResponse, error) {
-	if c.shouldMock() {
-		return StructuredCompletionResponse{}, errfmt.Errorf("APIKey missing, cannot generate structured completion")
-	}
-
+func (c *OpenAIClient) buildStructuredPayload(messages []Message, tools []ToolDefinition, opts StructuredCompletionOptions) (map[string]any, error) {
 	for i, m := range messages {
 		if m.Role == "user" {
 			sanitized, err := SanitizeUntrustedText(m.Content)
 			if err != nil {
-				return StructuredCompletionResponse{}, errfmt.Newf("sanitizing user prompt").Wrap(err)
+				return nil, errfmt.Newf("sanitizing user prompt").Wrap(err)
 			}
 			messages[i].Content = sanitized
 		}
 	}
 
-	url := fmt.Sprintf("%s/chat/completions", strings.TrimSuffix(c.config.BaseURL, "/"))
-
-	openAIMessages := openAIChatMessages(messages)
-
 	payload := map[string]any{
 		"model":      c.config.ChatModel,
-		"messages":   openAIMessages,
+		"messages":   openAIChatMessages(messages),
 		"max_tokens": 4096,
 	}
-
 	if c.config.ContextWindowSize > 0 {
 		payload["options"] = map[string]any{
 			"num_ctx": c.config.ContextWindowSize,
@@ -56,7 +46,6 @@ func (c *OpenAIClient) doStructuredCompletion(ctx context.Context, messages []Me
 	if c.config.TopP != nil {
 		payload["top_p"] = *c.config.TopP
 	}
-
 	if len(tools) > 0 {
 		openAITools := make([]map[string]any, 0, len(tools))
 		for _, t := range tools {
@@ -76,32 +65,10 @@ func (c *OpenAIClient) doStructuredCompletion(ctx context.Context, messages []Me
 			payload["tool_choice"] = encoded
 		}
 	}
+	return payload, nil
+}
 
-	req, err := createJSONPostRequest(ctx, url, payload)
-	if err != nil {
-		return StructuredCompletionResponse{}, err
-	}
-	if c.config.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.config.APIKey)
-	}
-
-	resp, err := executeHTTPRequest(c.httpClient, req)
-	if err != nil {
-		return StructuredCompletionResponse{}, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		const maxErrorResponseBytes = 1 << 20 // 1 MiB
-		retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorResponseBytes))
-		bodyText := string(respBody)
-		if retryWithoutToolChoice && toolChoiceUnsupported(resp.StatusCode, bodyText) && strings.TrimSpace(opts.ToolChoice) != "" {
-			return c.doStructuredCompletion(ctx, messages, tools, StructuredCompletionOptions{}, false)
-		}
-		return StructuredCompletionResponse{}, newHTTPStatusError(resp.StatusCode, bodyText, retryAfter)
-	}
-
+func decodeOpenAIStructuredResponse(resp *http.Response) (StructuredCompletionResponse, error) {
 	var result struct {
 		Choices []struct {
 			Message struct {
@@ -125,7 +92,6 @@ func (c *OpenAIClient) doStructuredCompletion(ctx context.Context, messages []Me
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return StructuredCompletionResponse{}, errfmt.Newf("failed to decode response").Wrap(err)
 	}
-
 	if len(result.Choices) == 0 {
 		return StructuredCompletionResponse{}, errfmt.Errorf("no response choices returned")
 	}
@@ -143,7 +109,6 @@ func (c *OpenAIClient) doStructuredCompletion(ctx context.Context, messages []Me
 		Content: msg.Content,
 		Usage:   usage,
 	}
-
 	for _, tc := range msg.ToolCalls {
 		response.ToolCalls = append(response.ToolCalls, ToolCall{
 			ID:        tc.ID,
@@ -151,8 +116,44 @@ func (c *OpenAIClient) doStructuredCompletion(ctx context.Context, messages []Me
 			Arguments: tc.Function.Arguments,
 		})
 	}
-
 	return response, nil
+}
+
+func (c *OpenAIClient) doStructuredCompletion(ctx context.Context, messages []Message, tools []ToolDefinition, opts StructuredCompletionOptions, retryWithoutToolChoice bool) (StructuredCompletionResponse, error) {
+	if c.shouldMock() {
+		return StructuredCompletionResponse{}, errfmt.Errorf("APIKey missing, cannot generate structured completion")
+	}
+
+	payload, err := c.buildStructuredPayload(messages, tools, opts)
+	if err != nil {
+		return StructuredCompletionResponse{}, err
+	}
+
+	url := fmt.Sprintf("%s/chat/completions", strings.TrimSuffix(c.config.BaseURL, "/"))
+	req, err := createJSONPostRequest(ctx, url, payload)
+	if err != nil {
+		return StructuredCompletionResponse{}, err
+	}
+	if c.config.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.config.APIKey)
+	}
+
+	resp, err := executeHTTPRequest(c.httpClient, req)
+	if err != nil {
+		return StructuredCompletionResponse{}, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
+		bodyText := readBoundedHTTPErrorBody(resp.Body)
+		if retryWithoutToolChoice && toolChoiceUnsupported(resp.StatusCode, bodyText) && strings.TrimSpace(opts.ToolChoice) != "" {
+			return c.doStructuredCompletion(ctx, messages, tools, StructuredCompletionOptions{}, false)
+		}
+		return StructuredCompletionResponse{}, newHTTPStatusError(resp.StatusCode, bodyText, retryAfter)
+	}
+
+	return decodeOpenAIStructuredResponse(resp)
 }
 
 func toolChoiceUnsupported(status int, body string) bool {

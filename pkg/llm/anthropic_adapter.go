@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/specbuilder"
 )
 
@@ -243,8 +243,7 @@ func (c *AnthropicClient) GenerateIntent(ctx context.Context, code string) (stri
 	return c.GenerateCompletion(ctx, code, system)
 }
 
-// GenerateStructuredCompletion maps messages and tools onto Anthropic's Messages API tool_use/tool_result schema.
-func (c *AnthropicClient) GenerateStructuredCompletion(ctx context.Context, messages []Message, tools []ToolDefinition) (StructuredCompletionResponse, error) {
+func buildAnthropicStructuredMessages(messages []Message) ([]string, []anthropicMessage, error) {
 	var systemParts []string
 	var apiMsgs []anthropicMessage
 	for _, m := range messages {
@@ -265,36 +264,44 @@ func (c *AnthropicClient) GenerateStructuredCompletion(ctx context.Context, mess
 				},
 			})
 		case "assistant":
-			if len(m.ToolCalls) > 0 {
-				var blocks []map[string]any
-				if m.Content != "" {
-					blocks = append(blocks, map[string]any{"type": "text", "text": m.Content})
-				}
-				for _, tc := range m.ToolCalls {
-					var inputObj any = map[string]any{}
-					if strings.TrimSpace(tc.Arguments) != "" {
-						_ = json.Unmarshal([]byte(tc.Arguments), &inputObj)
-					}
-					blocks = append(blocks, map[string]any{
-						"type":  "tool_use",
-						"id":    tc.ID,
-						"name":  tc.Name,
-						"input": inputObj,
-					})
-				}
-				apiMsgs = append(apiMsgs, anthropicMessage{Role: "assistant", Content: blocks})
-			} else {
-				apiMsgs = append(apiMsgs, anthropicMessage{Role: "assistant", Content: m.Content})
-			}
+			apiMsgs = append(apiMsgs, buildAnthropicAssistantMessage(m))
 		default:
 			sanitized, err := SanitizeUntrustedText(m.Content)
 			if err != nil {
-				return StructuredCompletionResponse{}, errfmt.Newf("sanitizing user prompt").Wrap(err)
+				return nil, nil, errfmt.Newf("sanitizing user prompt").Wrap(err)
 			}
 			apiMsgs = append(apiMsgs, anthropicMessage{Role: "user", Content: sanitized})
 		}
 	}
+	return systemParts, apiMsgs, nil
+}
 
+func buildAnthropicAssistantMessage(m Message) anthropicMessage {
+	if len(m.ToolCalls) == 0 {
+		return anthropicMessage{Role: "assistant", Content: m.Content}
+	}
+	var blocks []map[string]any
+	if m.Content != "" {
+		blocks = append(blocks, map[string]any{"type": "text", "text": m.Content})
+	}
+	for _, tc := range m.ToolCalls {
+		var inputObj any = map[string]any{}
+		if strings.TrimSpace(tc.Arguments) != "" {
+			if err := json.Unmarshal([]byte(tc.Arguments), &inputObj); err != nil {
+				logging.LogSwallowedError(err)
+			}
+		}
+		blocks = append(blocks, map[string]any{
+			"type":  "tool_use",
+			"id":    tc.ID,
+			"name":  tc.Name,
+			"input": inputObj,
+		})
+	}
+	return anthropicMessage{Role: "assistant", Content: blocks}
+}
+
+func buildAnthropicTools(tools []ToolDefinition) []anthropicTool {
 	var apiTools []anthropicTool
 	for _, t := range tools {
 		schema := t.Parameters
@@ -307,22 +314,10 @@ func (c *AnthropicClient) GenerateStructuredCompletion(ctx context.Context, mess
 			InputSchema: schema,
 		})
 	}
+	return apiTools
+}
 
-	reqBody := anthropicMessageRequest{
-		Model:       c.config.ChatModel,
-		MaxTokens:   anthropicDefaultMaxTok,
-		System:      strings.Join(systemParts, "\n\n"),
-		Messages:    apiMsgs,
-		Tools:       apiTools,
-		Temperature: c.config.Temperature,
-		TopP:        c.config.TopP,
-	}
-
-	resp, err := c.executeMessages(ctx, reqBody)
-	if err != nil {
-		return StructuredCompletionResponse{}, err
-	}
-
+func decodeAnthropicStructuredResponse(resp *anthropicMessagesResponse) StructuredCompletionResponse {
 	out := StructuredCompletionResponse{
 		Usage: TokenUsage{
 			PromptTokens:     resp.Usage.InputTokens,
@@ -348,18 +343,34 @@ func (c *AnthropicClient) GenerateStructuredCompletion(ctx context.Context, mess
 		}
 	}
 	out.Content = strings.Join(textParts, "")
-	return out, nil
+	return out
 }
 
-// StreamChatCompletion streams SSE content_block_delta events from Anthropic /v1/messages.
-func (c *AnthropicClient) StreamChatCompletion(ctx context.Context, req ChatCompletionRequest) (<-chan StreamChunk, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(c.config.APIKey) == "" && IsPublicCloudBaseURL(c.config.BaseURL) {
-		return nil, errfmt.Errorf("ANTHROPIC_API_KEY is required for %s", c.config.BaseURL)
+// GenerateStructuredCompletion maps messages and tools onto Anthropic's Messages API tool_use/tool_result schema.
+func (c *AnthropicClient) GenerateStructuredCompletion(ctx context.Context, messages []Message, tools []ToolDefinition) (StructuredCompletionResponse, error) {
+	systemParts, apiMsgs, err := buildAnthropicStructuredMessages(messages)
+	if err != nil {
+		return StructuredCompletionResponse{}, err
 	}
 
+	reqBody := anthropicMessageRequest{
+		Model:       c.config.ChatModel,
+		MaxTokens:   anthropicDefaultMaxTok,
+		System:      strings.Join(systemParts, "\n\n"),
+		Messages:    apiMsgs,
+		Tools:       buildAnthropicTools(tools),
+		Temperature: c.config.Temperature,
+		TopP:        c.config.TopP,
+	}
+
+	resp, err := c.executeMessages(ctx, reqBody)
+	if err != nil {
+		return StructuredCompletionResponse{}, err
+	}
+	return decodeAnthropicStructuredResponse(resp), nil
+}
+
+func (c *AnthropicClient) buildAnthropicStreamRequest(ctx context.Context, req ChatCompletionRequest) (*http.Request, error) {
 	model := strings.TrimSpace(req.Model)
 	if model == "" {
 		model = c.config.ChatModel
@@ -412,6 +423,63 @@ func (c *AnthropicClient) StreamChatCompletion(ctx context.Context, req ChatComp
 	for k, v := range c.headers() {
 		httpReq.Header.Set(k, v)
 	}
+	return httpReq, nil
+}
+
+func streamAnthropicSSE(ctx context.Context, resp *http.Response, ch chan<- StreamChunk) {
+	defer close(ch)
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}()
+
+	scanErr := forEachSSEDataLine(ctx, resp.Body, true, func(raw string) bool {
+		if raw == "" || raw == "[DONE]" {
+			return true
+		}
+		var ev struct {
+			Type  string `json:"type"`
+			Delta struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"delta"`
+		}
+		if err := json.Unmarshal([]byte(raw), &ev); err != nil {
+			return true
+		}
+		switch ev.Type {
+		case "content_block_delta":
+			if ev.Delta.Text != "" {
+				if !sendStreamChunk(ctx, ch, StreamChunk{Delta: ev.Delta.Text}) {
+					return false
+				}
+			}
+		case "message_stop":
+			sendStreamChunkBestEffort(ctx, ch, StreamChunk{Done: true})
+			return false
+		}
+		return true
+	})
+
+	if scanErr != nil && ctx.Err() == nil {
+		sendStreamChunkBestEffort(ctx, ch, StreamChunk{Err: scanErr, Done: true})
+	}
+}
+
+// StreamChatCompletion streams SSE content_block_delta events from Anthropic /v1/messages.
+func (c *AnthropicClient) StreamChatCompletion(ctx context.Context, req ChatCompletionRequest) (<-chan StreamChunk, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(c.config.APIKey) == "" && IsPublicCloudBaseURL(c.config.BaseURL) {
+		return nil, errfmt.Errorf("ANTHROPIC_API_KEY is required for %s", c.config.BaseURL)
+	}
+
+	httpReq, err := c.buildAnthropicStreamRequest(ctx, req)
+	if err != nil {
+		return nil, err
+	}
 
 	resp, err := c.rawHTTP.Do(httpReq)
 	if err != nil {
@@ -419,46 +487,13 @@ func (c *AnthropicClient) StreamChatCompletion(ctx context.Context, req ChatComp
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return nil, newHTTPStatusError(resp.StatusCode, string(respBody), parseRetryAfter(resp.Header.Get("Retry-After")))
+		bodyText := readBoundedHTTPErrorBody(resp.Body)
+		return nil, newHTTPStatusError(resp.StatusCode, bodyText, parseRetryAfter(resp.Header.Get("Retry-After")))
 	}
 
 	ch := make(chan StreamChunk, sseStreamChannelCap)
 	goroutinelabels.NewGoroutine("llm_anthropic_stream", "stream anthropic SSE chunks").StartSimple(func() {
-		defer close(ch)
-		defer resp.Body.Close()
-
-		scanErr := forEachSSEDataLine(ctx, resp.Body, true, func(raw string) bool {
-			if raw == "" || raw == "[DONE]" {
-				return true
-			}
-			var ev struct {
-				Type  string `json:"type"`
-				Delta struct {
-					Type string `json:"type"`
-					Text string `json:"text"`
-				} `json:"delta"`
-			}
-			if err := json.Unmarshal([]byte(raw), &ev); err != nil {
-				return true
-			}
-			switch ev.Type {
-			case "content_block_delta":
-				if ev.Delta.Text != "" {
-					if !sendStreamChunk(ctx, ch, StreamChunk{Delta: ev.Delta.Text}) {
-						return false
-					}
-				}
-			case "message_stop":
-				_ = sendStreamChunk(ctx, ch, StreamChunk{Done: true})
-				return false
-			}
-			return true
-		})
-
-		if err := scanErr; err != nil && ctx.Err() == nil {
-			_ = sendStreamChunk(ctx, ch, StreamChunk{Err: err, Done: true})
-		}
+		streamAnthropicSSE(ctx, resp, ch)
 	})
 
 	return ch, nil

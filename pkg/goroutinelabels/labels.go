@@ -45,11 +45,15 @@ func SetGoroutineLabel(name, purpose string) {
 //	StartNamedGoroutine("validation_worker_1", "processing validation queue", func() {
 //	    // ... work ...
 //	})
+func runNamedGoroutine(ctx context.Context, name, purpose string, fn func()) {
+	_ = ctx
+	SetGoroutineLabel(name, purpose)
+	fn()
+}
+
 func StartNamedGoroutine(name, purpose string, fn func()) {
-	go func() {
-		SetGoroutineLabel(name, purpose)
-		fn()
-	}()
+	ctx := context.Background()
+	go runNamedGoroutine(ctx, name, purpose, fn)
 }
 
 // DoWithLabels executes a function with goroutine labels set

@@ -78,7 +78,9 @@ func VerifyNoSubprocessLeaks(t testing.TB) {
 		var details []string
 		for _, p := range leaked {
 			details = append(details, fmt.Sprintf("PID %d (PPID %d): %s", p.PID, p.PPID, p.Command))
-			_ = killProcessByPid(p.PID)
+			if killErr := killProcessByPid(p.PID); killErr != nil {
+				details = append(details, fmt.Sprintf("  cleanup kill error for PID %d: %v", p.PID, killErr))
+			}
 		}
 		t.Fatalf("VerifyNoSubprocessLeaks: detected %d leaked child subprocess(es):\n%s",
 			len(leaked), strings.Join(details, "\n"))
