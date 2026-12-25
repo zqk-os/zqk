@@ -109,7 +109,7 @@ func (nc *NotificationContext) ShouldNotify(notif *JobNotification) bool {
 	var minPriority NotificationPriority
 	var categories map[string]bool
 	var suppressedJobs map[string]time.Time
-	_ = concurrency.RunInRLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(
 		&nc.mu, LockNameNotificationContextShouldNotify, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			enabled = nc.enabled
@@ -118,7 +118,7 @@ func (nc *NotificationContext) ShouldNotify(notif *JobNotification) bool {
 			suppressedJobs = nc.suppressedJobs
 			return nil
 		},
-	)
+	))
 
 	// Check if notifications are enabled
 	if !enabled {
@@ -160,13 +160,13 @@ func (nc *NotificationContext) ShouldNotify(notif *JobNotification) bool {
 			return false
 		}
 		// Expired suppression - remove it (upgrade to write lock)
-		_ = concurrency.RunInLockWithLogger(
+		logging.LogSwallowedError(concurrency.RunInLockWithLogger(
 			&nc.mu, LockNameNotificationContextRemoveSuppression, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 			func() error {
 				delete(nc.suppressedJobs, notif.JobID)
 				return nil
 			},
-		)
+		))
 	}
 
 	return true
@@ -178,7 +178,7 @@ func (nc *NotificationContext) Notify(notif *JobNotification) {
 		return
 	}
 
-	_ = concurrency.RunInLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
 		&nc.mu, LockNameNotificationContextNotify, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			// Add to history
@@ -194,7 +194,7 @@ func (nc *NotificationContext) Notify(notif *JobNotification) {
 			}
 			return nil
 		},
-	)
+	))
 
 	// Call custom handler if set
 	if nc.onNotification != nil {
@@ -203,14 +203,14 @@ func (nc *NotificationContext) Notify(notif *JobNotification) {
 
 	// Send to delivery channels
 	var showTerminal, showDesktop bool
-	_ = concurrency.RunInRLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(
 		&nc.mu, LockNameNotificationContextGetChannels, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			showTerminal = nc.showTerminal
 			showDesktop = nc.showDesktop
 			return nil
 		},
-	)
+	))
 
 	if showTerminal {
 		select {
@@ -239,30 +239,30 @@ func (nc *NotificationContext) Notify(notif *JobNotification) {
 
 // Acknowledge marks a notification as acknowledged
 func (nc *NotificationContext) Acknowledge(jobID string) {
-	_ = concurrency.RunInLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
 		&nc.mu, LockNameNotificationContextAcknowledge, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			delete(nc.unacknowledged, jobID)
 			return nil
 		},
-	)
+	))
 }
 
 // Suppress suppresses notifications for a job ID for a duration
 func (nc *NotificationContext) Suppress(jobID string, duration time.Duration) {
-	_ = concurrency.RunInLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
 		&nc.mu, LockNameNotificationContextSuppress, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			nc.suppressedJobs[jobID] = time.Now().Add(duration)
 			return nil
 		},
-	)
+	))
 }
 
 // GetUnacknowledged returns all unacknowledged notifications
 func (nc *NotificationContext) GetUnacknowledged() []*JobNotification {
 	var result []*JobNotification
-	_ = concurrency.RunInRLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(
 		&nc.mu, LockNameNotificationContextGetUnacknowledged, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			result = make([]*JobNotification, 0, len(nc.unacknowledged))
@@ -271,14 +271,14 @@ func (nc *NotificationContext) GetUnacknowledged() []*JobNotification {
 			}
 			return nil
 		},
-	)
+	))
 	return result
 }
 
 // GetHistory returns notification history (most recent first)
 func (nc *NotificationContext) GetHistory(limit int) []*JobNotification {
 	var result []*JobNotification
-	_ = concurrency.RunInRLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(
 		&nc.mu, LockNameNotificationContextGetHistory, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			historyLimit := limit
@@ -294,35 +294,35 @@ func (nc *NotificationContext) GetHistory(limit int) []*JobNotification {
 			}
 			return nil
 		},
-	)
+	))
 	return result
 }
 
 // SetMinPriority updates the minimum priority threshold
 func (nc *NotificationContext) SetMinPriority(priority NotificationPriority) {
-	_ = concurrency.RunInLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
 		&nc.mu, LockNameNotificationContextSetMinPriority, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			nc.minPriority = priority
 			return nil
 		},
-	)
+	))
 }
 
 // SetEnabled enables or disables notifications
 func (nc *NotificationContext) SetEnabled(enabled bool) {
-	_ = concurrency.RunInLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
 		&nc.mu, LockNameNotificationContextSetEnabled, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			nc.enabled = enabled
 			return nil
 		},
-	)
+	))
 }
 
 // SetCategories updates the category filter
 func (nc *NotificationContext) SetCategories(categories []string) {
-	_ = concurrency.RunInLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
 		&nc.mu, LockNameNotificationContextSetCategories, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			nc.categories = make(map[string]bool)
@@ -331,7 +331,7 @@ func (nc *NotificationContext) SetCategories(categories []string) {
 			}
 			return nil
 		},
-	)
+	))
 }
 
 // TerminalChannel returns the channel for terminal notifications
@@ -382,7 +382,7 @@ func (nc *NotificationContext) Stop() {
 
 // cleanupSuppressions removes expired suppressions
 func (nc *NotificationContext) cleanupSuppressions() {
-	_ = concurrency.RunInLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
 		&nc.mu, LockNameNotificationContextCleanupSuppressions, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			now := time.Now()
@@ -393,7 +393,7 @@ func (nc *NotificationContext) cleanupSuppressions() {
 			}
 			return nil
 		},
-	)
+	))
 }
 
 // FromContext extracts NotificationContext from a Go context

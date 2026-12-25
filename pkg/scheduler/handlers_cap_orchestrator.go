@@ -74,9 +74,11 @@ func (h *CapOrchestratorHandler) wakeAgentAndScheduleHourglass(taskID, persona s
 				"message":   fmt.Sprintf("Wake up! Task %s has been assigned to %s", taskID, persona),
 			}
 			if b, err := json.Marshal(event); err == nil {
-				_, _ = f.Write(append(b, '\n'))
+				if _, wErr := f.Write(append(b, '\n')); wErr != nil {
+					logging.LogSwallowedError(wErr)
+				}
 			}
-			_ = f.Close()
+			logging.LogSwallowedError(f.Close())
 		}
 	}
 
@@ -115,7 +117,7 @@ func (h *CapOrchestratorHandler) wakeAgentAndScheduleHourglass(taskID, persona s
 	deadlineStr := time.Now().Add(5 * time.Minute).Format(time.RFC3339)
 	schedulerRoot := paths.ResolvePathFromCacheOrConstant(h.projectRoot, "scheduler", filepath.Join(paths.ProjectDataDir, paths.SchedulerDir))
 	hourglassDir := filepath.Join(schedulerRoot, "hourglass")
-	_ = fileutil.MkdirAll(hourglassDir, paths.DirPerm755)
+	logging.LogSwallowedError(fileutil.MkdirAll(hourglassDir, paths.DirPerm755))
 
 	filePath := filepath.Join(hourglassDir, taskID+".json")
 	info := map[string]any{
@@ -125,7 +127,7 @@ func (h *CapOrchestratorHandler) wakeAgentAndScheduleHourglass(taskID, persona s
 		objects.FieldKeyExpiresAt: deadlineStr,
 	}
 	if data, err := json.Marshal(info); err == nil {
-		_ = fileutil.WriteFile(filePath, data, paths.FilePerm644)
+		logging.LogSwallowedError(fileutil.WriteFile(filePath, data, paths.FilePerm644))
 	}
 
 	// Seat liveness hourglass: Composer/CAP seats need heartbeat renewals, not only
@@ -166,7 +168,7 @@ func (h *CapOrchestratorHandler) resolveWakePlanID(ctx context.Context, taskID s
 		return ""
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	res, err := h.storage.List(ctx, secCtx, storageCtx, storagepkg.ListFilter{
 		Kind: objects.KindPriorityPlan,
 		Filters: map[string]any{
@@ -195,7 +197,7 @@ func (h *CapOrchestratorHandler) topOpenPlanBLIs(ctx context.Context, planID str
 		return nil
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	res, err := h.storage.List(ctx, secCtx, storageCtx, storagepkg.ListFilter{
 		Kind: objects.KindBacklogItem,
 		Filters: map[string]any{
@@ -404,28 +406,14 @@ func (h *CapOrchestratorHandler) prepareCmd(cmd *exec.Cmd) *exec.Cmd {
 	return cmd
 }
 
-func (h *CapOrchestratorHandler) Execute(ctx context.Context, job *ScheduledJob) error {
-	if err := nodesovereignty.RefuseCrossRootMutate(h.projectRoot); err != nil {
-		return errfmt.Newf("cap orchestrator node sovereignty").Wrap(err)
-	}
-	exe, err := h.resolveCLIExecutable()
-	if err != nil {
-		return errfmt.Errorf("failed to resolve zqk executable: %w", err)
-	}
-
-	// Review runs a full system check (~1m typical; longer under load). 5m was
-	// starving check under graph/memgraph contention (exit status 1 via cancel).
-	timeoutCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
-	defer cancel()
-
-	// Step 1: Get current system state via whats-next natively
+func (h *CapOrchestratorHandler) resolveCAPStageInstruction(timeoutCtx context.Context) (*whatsnext.WhatsNextOut, string, string, error) {
 	req := &whatsnext.QueryRequest{
 		SkipMeasure: true, // we don't need measure data for orchestration routing
 	}
 	result, err := whatsnext.Execute(timeoutCtx, h.storage, h.projectRoot, req)
 	if err != nil {
 		h.logger.Error("cap_orchestrator_whats_next_failed", err)
-		return errfmt.Errorf("whats-next query failed: %w", err)
+		return nil, "", "", errfmt.Errorf("whats-next query failed: %w", err)
 	}
 
 	instruction := result.AgentInstruction
@@ -450,6 +438,173 @@ func (h *CapOrchestratorHandler) Execute(ctx context.Context, job *ScheduledJob)
 	if result.PriorityPlan != nil {
 		planID = result.PriorityPlan.ID
 	}
+	return result, instruction, planID, nil
+}
+
+func (h *CapOrchestratorHandler) handleIdleCAPInstruction(cleanInstruction, instruction, planID string, result *whatsnext.WhatsNextOut) {
+	if cleanInstruction == "" || cleanInstruction == "shutdown" {
+		hasGrooming := false
+		groomingPlanID := ""
+		if result.PriorityPlan != nil && result.PriorityPlan.Status == objects.ObjectStatusGrooming {
+			hasGrooming = true
+			groomingPlanID = result.PriorityPlan.ID
+		}
+		for _, p := range result.ActivePlans {
+			if p.Status == objects.ObjectStatusGrooming {
+				hasGrooming = true
+				if groomingPlanID == "" {
+					groomingPlanID = p.ID
+				}
+				break
+			}
+		}
+		if hasGrooming {
+			targetPlanID := planID
+			if targetPlanID == "" {
+				targetPlanID = groomingPlanID
+			}
+			h.logger.Info("cap_orchestrator_grooming_wake_tpm", logging.PlanIDField(targetPlanID))
+			h.wakeAgentAndScheduleHourglass(targetPlanID, "tpm")
+			return
+		}
+	}
+	h.logger.Info("cap_orchestrator_idle", logging.String("instruction", instruction))
+}
+
+func (h *CapOrchestratorHandler) executeActivePlanDispatches(timeoutCtx context.Context, exe, instruction string, activePlans []string) error {
+	if len(activePlans) == 0 {
+		h.logger.Info("cap_orchestrator_no_active_plans", logging.StageField(instruction))
+		return nil
+	}
+	var errsMu sync.Mutex
+	var errs []string
+	shared := &capDispatchShared{
+		openAGI: h.buildOpenAgentInstructionIndex(timeoutCtx),
+		openATK: h.buildOpenAgentTaskIndex(timeoutCtx),
+	}
+	planPool := goroutinelabels.NewPool(goroutinelabels.DefaultBudget(), "plan_dispatcher", "dispatching active plans", len(activePlans), len(activePlans))
+	planPool.Start(timeoutCtx)
+
+	for i, pid := range activePlans {
+		pid := pid
+		isLead := i == 0
+		logging.LogSwallowedError(planPool.Submit(timeoutCtx, func(workerCtx context.Context) error {
+			// Auto-recover errored tasks for this plan so the orchestrator can dispatch/resume them
+			if recErr := h.autoRecoverPlanTasks(workerCtx, pid); recErr != nil {
+				h.logger.Error("cap_orchestrator_auto_recover_failed", logging.SanitizeLogError(recErr), logging.PlanIDField(logging.SanitizeLogValue(pid)))
+			}
+			if err := h.executeDispatchStage(workerCtx, exe, pid, instruction, shared, isLead); err != nil {
+				// Graph/CAS ghosts in ActivePlans should not fail the whole CAP tick when
+				// the primary Ambient plan can still dispatch.
+				msg := err.Error()
+				if strings.Contains(msg, "failed to fetch priority plan") {
+					h.logger.Warn("cap_orchestrator_plan_dispatch_skipped_missing",
+						logging.PlanIDField(pid),
+						logging.ErrorTextField(msg))
+					return nil
+				}
+				// F-CONC-010: planPool workers append concurrently — guard errs.
+				errsMu.Lock()
+				errs = append(errs, fmt.Sprintf("plan %s: %v", pid, err))
+				errsMu.Unlock()
+				return err
+			}
+			return nil
+		}))
+	}
+	planPool.Stop()
+
+	if len(errs) > 0 {
+		return errfmt.Errorf("multiple plan dispatch errors: %s", strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+func (h *CapOrchestratorHandler) handleCAPStageError(timeoutCtx context.Context, instruction, planID string, stageErr error) error {
+	if strings.Contains(stageErr.Error(), "planned=0 exhausted") ||
+		strings.Contains(stageErr.Error(), "ATTN empty-column") ||
+		strings.Contains(stageErr.Error(), "ATTN dor-gap") {
+		h.logger.Info("cap_stage_tpm_hold",
+			logging.PlanIDField(planID),
+			logging.ErrorTextField(stageErr.Error()),
+		)
+		h.wakeAgentAndScheduleHourglass(planID, "tpm")
+		if advErr := h.maybeAdvanceCAPStage(timeoutCtx, instruction); advErr != nil {
+			h.logger.Info("cap_stage_tpm_hold_advance_pending",
+				logging.PlanIDField(planID),
+				logging.StageField(instruction),
+				logging.ErrorTextField(advErr.Error()))
+			return nil
+		}
+		h.clearCAPStageFailureAttempts(instruction)
+		h.clearFailures()
+		return nil
+	}
+	h.recordFailure(instruction, stageErr)
+	h.recordCAPStageFailureAttempt(instruction)
+	if pending, err := h.readPendingStage(); err == nil && capStageAttemptExhausted(pending) {
+		quarantineErr := errfmt.Errorf(
+			"CAP stage %s quarantined after %d consecutive handler failures",
+			instruction,
+			pending.FailureAttempts,
+		)
+		h.quarantineCAPStage(pending)
+		if pending.FailureAttempts == capStageMaxAttempts+1 {
+			h.wakeAgentAndScheduleHourglass(planID, "tpm")
+		}
+		return quarantineErr
+	}
+	return stageErr
+}
+
+func (h *CapOrchestratorHandler) dispatchCAPStage(timeoutCtx context.Context, exe, cleanInstruction, instruction, planID string, result *whatsnext.WhatsNextOut, activePlans []string) (handledIdle bool, err error) {
+	switch cleanInstruction {
+	case "cap_stage_review":
+		return false, h.executeReviewStage(timeoutCtx, exe)
+	case "cap_stage_metrics":
+		return false, h.executeMetricsStage(timeoutCtx, exe)
+	case "cap_stage_self_improvement":
+		return false, h.executeSelfImprovementStage(timeoutCtx, exe)
+	case "cap_stage_grooming":
+		planned := 0
+		if result.BacklogCountsByStatus != nil {
+			planned = result.BacklogCountsByStatus[objects.ObjectStatusPlanned]
+		}
+		var planTitle, planStatus string
+		if result.PriorityPlan != nil {
+			planTitle = result.PriorityPlan.Title
+			planStatus = result.PriorityPlan.Status
+		}
+		return false, h.executeGroomingStage(timeoutCtx, exe, planID, planned, planTitle, planStatus, result.BacklogCountsByStatus)
+	case "cap_stage_sentinel":
+		return false, h.executeSentinelStage(timeoutCtx, exe)
+	case "", "wait", "shutdown":
+		h.handleIdleCAPInstruction(cleanInstruction, instruction, planID, result)
+		return true, nil
+	default:
+		// cap_stage_planning, cap_stage_design, cap_stage_orchestrating
+		return false, h.executeActivePlanDispatches(timeoutCtx, exe, instruction, activePlans)
+	}
+}
+
+func (h *CapOrchestratorHandler) Execute(ctx context.Context, job *ScheduledJob) error {
+	if err := nodesovereignty.RefuseCrossRootMutate(h.projectRoot); err != nil {
+		return errfmt.Newf("cap orchestrator node sovereignty").Wrap(err)
+	}
+	exe, err := h.resolveCLIExecutable()
+	if err != nil {
+		return errfmt.Errorf("failed to resolve zqk executable: %w", err)
+	}
+
+	// Review runs a full system check (~1m typical; longer under load).
+	timeoutCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
+	defer cancel()
+
+	// Step 1: Get current system state via whats-next natively
+	result, instruction, planID, err := h.resolveCAPStageInstruction(timeoutCtx)
+	if err != nil {
+		return err
+	}
 	if err := h.resumePendingVerificationTasks(timeoutCtx, exe, planID); err != nil {
 		h.recordFailure("cap_native_continuation", err)
 		return err
@@ -457,7 +612,6 @@ func (h *CapOrchestratorHandler) Execute(ctx context.Context, job *ScheduledJob)
 	activePlans := capDispatchPlanIDs(planID, result.ActivePlans)
 
 	// Step 2: Route to stage-specific handler, tracking failures for escalation
-	var stageErr error
 	if strings.HasPrefix(instruction, "cap_stage_") {
 		h.markStageEntered(instruction, planID)
 		if pending, err := h.readPendingStage(); err == nil && h.capStageQuarantineActive(pending) {
@@ -472,147 +626,12 @@ func (h *CapOrchestratorHandler) Execute(ctx context.Context, job *ScheduledJob)
 	if idx := strings.LastIndex(cleanInstruction, "\n"); idx >= 0 {
 		cleanInstruction = strings.TrimSpace(cleanInstruction[idx+1:])
 	}
-	switch cleanInstruction {
-	case "cap_stage_review":
-		stageErr = h.executeReviewStage(timeoutCtx, exe)
-	case "cap_stage_metrics":
-		stageErr = h.executeMetricsStage(timeoutCtx, exe)
-	case "cap_stage_self_improvement":
-		stageErr = h.executeSelfImprovementStage(timeoutCtx, exe)
-	case "cap_stage_grooming":
-		planned := 0
-		if result.BacklogCountsByStatus != nil {
-			planned = result.BacklogCountsByStatus[objects.ObjectStatusPlanned]
-		}
-		var planTitle, planStatus string
-		if result.PriorityPlan != nil {
-			planTitle = result.PriorityPlan.Title
-			planStatus = result.PriorityPlan.Status
-		}
-		stageErr = h.executeGroomingStage(timeoutCtx, exe, planID, planned, planTitle, planStatus, result.BacklogCountsByStatus)
-	case "cap_stage_sentinel":
-		stageErr = h.executeSentinelStage(timeoutCtx, exe)
-	case "", "wait", "shutdown":
-		if cleanInstruction == "" || cleanInstruction == "shutdown" {
-			hasGrooming := false
-			groomingPlanID := ""
-			if result.PriorityPlan != nil && result.PriorityPlan.Status == objects.ObjectStatusGrooming {
-				hasGrooming = true
-				groomingPlanID = result.PriorityPlan.ID
-			}
-			for _, p := range result.ActivePlans {
-				if p.Status == objects.ObjectStatusGrooming {
-					hasGrooming = true
-					if groomingPlanID == "" {
-						groomingPlanID = p.ID
-					}
-					break
-				}
-			}
-			if hasGrooming {
-				targetPlanID := planID
-				if targetPlanID == "" {
-					targetPlanID = groomingPlanID
-				}
-				h.logger.Info("cap_orchestrator_grooming_wake_tpm", logging.PlanIDField(targetPlanID))
-				h.wakeAgentAndScheduleHourglass(targetPlanID, "tpm")
-				return nil
-			}
-		}
-		h.logger.Info("cap_orchestrator_idle", logging.String("instruction", instruction))
+	handledIdle, stageErr := h.dispatchCAPStage(timeoutCtx, exe, cleanInstruction, instruction, planID, result, activePlans)
+	if handledIdle {
 		return nil
-	default:
-		// cap_stage_planning, cap_stage_design, cap_stage_orchestrating
-		// All dispatch work via agent orchestrate
-		if len(activePlans) == 0 {
-			h.logger.Info("cap_orchestrator_no_active_plans", logging.StageField(instruction))
-		} else {
-			var errsMu sync.Mutex
-			var errs []string
-			shared := &capDispatchShared{
-				openAGI: h.buildOpenAgentInstructionIndex(timeoutCtx),
-				openATK: h.buildOpenAgentTaskIndex(timeoutCtx),
-			}
-			planPool := goroutinelabels.NewPool(goroutinelabels.DefaultBudget(), "plan_dispatcher", "dispatching active plans", len(activePlans), len(activePlans))
-			planPool.Start(timeoutCtx)
-
-			for i, pid := range activePlans {
-				pid := pid
-				isLead := i == 0
-				_ = planPool.Submit(timeoutCtx, func(workerCtx context.Context) error {
-					// Auto-recover errored tasks for this plan so the orchestrator can dispatch/resume them
-					if recErr := h.autoRecoverPlanTasks(workerCtx, pid); recErr != nil {
-						h.logger.Error("cap_orchestrator_auto_recover_failed", logging.SanitizeLogError(recErr), logging.PlanIDField(logging.SanitizeLogValue(pid)))
-					}
-					if err := h.executeDispatchStage(workerCtx, exe, pid, instruction, shared, isLead); err != nil {
-						// Graph/CAS ghosts in ActivePlans should not fail the whole CAP tick when
-						// the primary Ambient plan can still dispatch.
-						// to file-backed plans only; then remove this soft-skip.
-						msg := err.Error()
-						if strings.Contains(msg, "failed to fetch priority plan") {
-							h.logger.Warn("cap_orchestrator_plan_dispatch_skipped_missing",
-								logging.PlanIDField(pid),
-								logging.ErrorTextField(msg))
-							return nil
-						}
-						// F-CONC-010: planPool workers append concurrently — guard errs.
-						errsMu.Lock()
-						errs = append(errs, fmt.Sprintf("plan %s: %v", pid, err))
-						errsMu.Unlock()
-						return err
-					}
-					return nil
-				})
-			}
-			planPool.Stop()
-
-			if len(errs) > 0 {
-				stageErr = errfmt.Errorf("multiple plan dispatch errors: %s", strings.Join(errs, "; "))
-			}
-		}
 	}
-
 	if stageErr != nil {
-		if strings.Contains(stageErr.Error(), "planned=0 exhausted") ||
-			strings.Contains(stageErr.Error(), "ATTN empty-column") ||
-			strings.Contains(stageErr.Error(), "ATTN dor-gap") {
-			// Anticipatory grooming hold: empty-column, dor-gap, or planned=0
-			// indicates the queue is waiting on TPM shaping or wrapping, not an infrastructure/daemon crash.
-			// Wake TPM without incrementing fatal failure tracker — but still attempt stage
-			// advance. Otherwise a wrapping in_progress column with planned=0 forever
-			// short-circuits before maybeAdvanceCAPStage and wedged CAP at grooming
-			// (observed: 2000+ ticks with unbound-CVS/delivery already satisfiable).
-			h.logger.Info("cap_stage_tpm_hold",
-				logging.PlanIDField(planID),
-				logging.ErrorTextField(stageErr.Error()),
-			)
-			h.wakeAgentAndScheduleHourglass(planID, "tpm")
-			if advErr := h.maybeAdvanceCAPStage(timeoutCtx, instruction); advErr != nil {
-				h.logger.Info("cap_stage_tpm_hold_advance_pending",
-					logging.PlanIDField(planID),
-					logging.StageField(instruction),
-					logging.ErrorTextField(advErr.Error()))
-				return nil
-			}
-			h.clearCAPStageFailureAttempts(instruction)
-			h.clearFailures()
-			return nil
-		}
-		h.recordFailure(instruction, stageErr)
-		h.recordCAPStageFailureAttempt(instruction)
-		if pending, err := h.readPendingStage(); err == nil && capStageAttemptExhausted(pending) {
-			quarantineErr := errfmt.Errorf(
-				"CAP stage %s quarantined after %d consecutive handler failures",
-				instruction,
-				pending.FailureAttempts,
-			)
-			h.quarantineCAPStage(pending)
-			if pending.FailureAttempts == capStageMaxAttempts+1 {
-				h.wakeAgentAndScheduleHourglass(planID, "tpm")
-			}
-			return quarantineErr
-		}
-		return stageErr
+		return h.handleCAPStageError(timeoutCtx, instruction, planID, stageErr)
 	}
 	h.clearCAPStageFailureAttempts(instruction)
 	if advErr := h.maybeAdvanceCAPStage(timeoutCtx, instruction); advErr != nil {
@@ -699,7 +718,7 @@ func (h *CapOrchestratorHandler) buildOpenAgentInstructionIndex(ctx context.Cont
 	if h == nil || h.storage == nil {
 		return idx
 	}
-	res, err := h.storage.List(ctx, pkgctx.NewSystemSecurityContext(), pkgctx.NewStorageContext(), storagepkg.ListFilter{
+	res, err := h.storage.List(ctx, pkgctx.NewSystemSecurityContext(), pkgctx.GetStorageContext(), storagepkg.ListFilter{
 		Kind: objects.KindAgentInstruction,
 		Filters: map[string]any{
 			objects.FieldKeyStatus: map[string]any{
@@ -807,7 +826,7 @@ func (h *CapOrchestratorHandler) buildOpenAgentTaskIndex(ctx context.Context) *o
 		return idx
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	if res, err := h.storage.List(ctx, secCtx, pkgctx.NewStorageContext(), storagepkg.ListFilter{
+	if res, err := h.storage.List(ctx, secCtx, pkgctx.GetStorageContext(), storagepkg.ListFilter{
 		Kind: objects.KindAgentTask,
 		Filters: map[string]any{
 			objects.FieldKeyStatus: map[string]any{
@@ -903,16 +922,7 @@ func (h *CapOrchestratorHandler) recordFailure(stage string, err error) {
 		notice.Title = "CAP Loop Stuck — Agent Recovery Failed"
 
 		// Rate-limit human escalation: avoid spamming identical failures on every scheduler tick.
-		shouldEscalateHuman := false
-		if tracker.LastHumanEscalation == "" {
-			shouldEscalateHuman = true
-		} else if lastTime, parseErr := time.Parse(time.RFC3339, tracker.LastHumanEscalation); parseErr == nil && time.Since(lastTime) > time.Hour {
-			shouldEscalateHuman = true
-		} else if tracker.ConsecutiveFailures == 25 || tracker.ConsecutiveFailures == 50 || tracker.ConsecutiveFailures == 100 || tracker.ConsecutiveFailures == 200 {
-			shouldEscalateHuman = true
-		}
-
-		if shouldEscalateHuman {
+		if shouldEscalateHumanFailure(tracker) {
 			tracker.LastHumanEscalation = time.Now().UTC().Format(time.RFC3339)
 			h.writeStateFile(capFailureTrackerFile, tracker)
 			if escalateErr := h.escalation.Evaluate(context.Background(), tracker.ConsecutiveFailures, notice); escalateErr != nil {
@@ -925,6 +935,16 @@ func (h *CapOrchestratorHandler) recordFailure(stage string, err error) {
 	if escalateErr := h.escalation.Evaluate(context.Background(), tracker.ConsecutiveFailures, notice); escalateErr != nil { // Background: request-or-shutdown derived
 		h.logger.Error("cap_escalation_failed", escalateErr)
 	}
+}
+
+func shouldEscalateHumanFailure(tracker capFailureTracker) bool {
+	if tracker.LastHumanEscalation == "" {
+		return true
+	}
+	if lastTime, parseErr := time.Parse(time.RFC3339, tracker.LastHumanEscalation); parseErr == nil && time.Since(lastTime) > time.Hour {
+		return true
+	}
+	return tracker.ConsecutiveFailures == 25 || tracker.ConsecutiveFailures == 50 || tracker.ConsecutiveFailures == 100 || tracker.ConsecutiveFailures == 200
 }
 
 // clearFailures resets the consecutive failure counter on success.
@@ -946,8 +966,12 @@ func (h *CapOrchestratorHandler) readFailureTracker() capFailureTracker {
 	if err != nil {
 		return tracker
 	}
-	b, _ := json.Marshal(data)
-	_ = json.Unmarshal(b, &tracker) //nolint:errcheck // best-effort load; falls back to zero-value tracker
+	b, marshalErr := json.Marshal(data)
+	if marshalErr != nil {
+		logging.LogSwallowedError(marshalErr)
+		return tracker
+	}
+	logging.LogSwallowedError(json.Unmarshal(b, &tracker))
 	return tracker
 }
 
@@ -974,17 +998,13 @@ func criticalRootForPackagePath(pkgPath string) string {
 	return ""
 }
 
-// verifyCriticalPackagesHealth checks latest test-bundle health for critical package roots.
-// Returns (passed, hardErrs, softErrs). softErrs are coverage gaps (missing jobs / no outcome yet) —
-// they keep review readiness red but must not fail the CAP job (notification spam). hardErrs are
-// real test failures or infrastructure list errors.
-func (h *CapOrchestratorHandler) verifyCriticalPackagesHealth(ctx context.Context, secCtx *pkgctx.SecurityContext) (passed bool, hardErrs, softErrs []string) {
-	if secCtx == nil {
-		secCtx = pkgctx.NewSystemSecurityContext()
-	}
-	storageCtx := pkgctx.NewStorageContext()
+type criticalTestJobInfo struct {
+	root    string
+	lastRun time.Time
+}
 
-	allJobs, err := h.storage.List(ctx, secCtx, storageCtx, storagepkg.ListFilter{
+func (h *CapOrchestratorHandler) collectRecentCriticalTestJobs(ctx context.Context, secCtx *pkgctx.SecurityContext) (map[string]criticalTestJobInfo, map[string]int, error) {
+	allJobs, err := h.storage.List(ctx, secCtx, pkgctx.GetStorageContext(), storagepkg.ListFilter{
 		Kind: objects.KindSchedulerJob,
 		Filters: map[string]any{
 			objects.FieldKeyJobType: JobTypeRunWrapper,
@@ -992,71 +1012,49 @@ func (h *CapOrchestratorHandler) verifyCriticalPackagesHealth(ctx context.Contex
 		Fields: []string{objects.FieldKeyID, objects.FieldKeyJobType, objects.FieldKeyMetadata, objects.FieldKeyLastRunAt},
 	})
 	if err != nil {
-		return false, []string{fmt.Sprintf("failed to list scheduler jobs: %v", err)}, nil
+		return nil, nil, err
 	}
 
-	type jobInfo struct {
-		root    string
-		lastRun time.Time
-	}
-	// A package scan creates many bundle jobs. Gate on every recently executed
-	// bundle, not one lexically newest created job: old archived jobs may never
-	// have run, while reused stable bundle IDs carry the current evidence.
-	recentJobByID := make(map[string]jobInfo)
+	recentJobByID := make(map[string]criticalTestJobInfo)
 	recentJobCountByRoot := make(map[string]int)
 	now := time.Now().UTC()
-	if allJobs != nil {
-		for _, jobMap := range allJobs.Objects {
-			jobID, _ := jobMap[objects.FieldKeyID].(string)
-			jobType, _ := jobMap[objects.FieldKeyJobType].(string)
-			if jobType != JobTypeRunWrapper {
-				continue
-			}
-			metadata, _ := jobMap[objects.FieldKeyMetadata].(map[string]any)
-			if metadata == nil {
-				continue
-			}
-			pkgPath, _ := metadata[KeyTestBundleMetaPackagePath].(string)
-			root := criticalRootForPackagePath(pkgPath)
-			if root == "" {
-				continue
-			}
-			lastRunRaw, _ := jobMap[objects.FieldKeyLastRunAt].(string)
-			lastRun, parseErr := time.Parse(time.RFC3339, lastRunRaw)
-			if jobID == "" || parseErr != nil || now.Sub(lastRun) > capReviewMaxAge {
-				continue
-			}
-			recentJobByID[jobID] = jobInfo{root: root, lastRun: lastRun}
-			recentJobCountByRoot[root]++
+	if allJobs == nil {
+		return recentJobByID, recentJobCountByRoot, nil
+	}
+	for _, jobMap := range allJobs.Objects {
+		jobID, _ := jobMap[objects.FieldKeyID].(string)
+		jobType, _ := jobMap[objects.FieldKeyJobType].(string)
+		if jobType != JobTypeRunWrapper {
+			continue
 		}
-	}
-
-	missingRoots := make([]string, 0, len(criticalPackageRoots))
-	for _, root := range criticalPackageRoots {
-		if recentJobCountByRoot[root] == 0 {
-			missingRoots = append(missingRoots, root)
+		metadata, _ := jobMap[objects.FieldKeyMetadata].(map[string]any)
+		if metadata == nil {
+			continue
 		}
-	}
-	if len(missingRoots) > 0 {
-		h.logger.Warn("cap_review_no_critical_test_jobs_found",
-			logging.String("missing_roots", strings.Join(missingRoots, ",")))
-		for _, root := range missingRoots {
-			softErrs = append(softErrs, fmt.Sprintf("no recent test_case evidence for %s (run %s)", root, paths.RewriteCanonicalCLIInvocations("zqk test run")))
+		pkgPath, _ := metadata[KeyTestBundleMetaPackagePath].(string)
+		root := criticalRootForPackagePath(pkgPath)
+		if root == "" {
+			continue
 		}
+		lastRunRaw, _ := jobMap[objects.FieldKeyLastRunAt].(string)
+		lastRun, parseErr := time.Parse(time.RFC3339, lastRunRaw)
+		if jobID == "" || parseErr != nil || now.Sub(lastRun) > capReviewMaxAge {
+			continue
+		}
+		recentJobByID[jobID] = criticalTestJobInfo{root: root, lastRun: lastRun}
+		recentJobCountByRoot[root]++
 	}
+	return recentJobByID, recentJobCountByRoot, nil
+}
 
-	if len(recentJobByID) == 0 {
-		// CRIT-CAPH-007: readiness stays fail-closed (passed=false); job success is soft via softErrs.
-		return false, nil, softErrs
-	}
-
+func (h *CapOrchestratorHandler) collectLatestCriticalTestOutcomes(ctx context.Context, recentJobByID map[string]criticalTestJobInfo) (map[string]string, error) {
 	lines, err := ReadTestBundleHealthTailLines(ctx, h.projectRoot, 2000)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
 			h.logger.Info("cap_review_health_log_missing", logging.String("notes", "No test bundle health log file found yet"))
 			lines = nil
 		} else {
-			return false, []string{fmt.Sprintf("failed to read test bundle health: %v", err)}, softErrs
+			return nil, err
 		}
 	}
 
@@ -1083,6 +1081,46 @@ func (h *CapOrchestratorHandler) verifyCriticalPackagesHealth(ctx context.Contex
 			continue
 		}
 		latestOutcomeByJob[jobID] = outcome
+	}
+	return latestOutcomeByJob, nil
+}
+
+// verifyCriticalPackagesHealth checks latest test-bundle health for critical package roots.
+// Returns (passed, hardErrs, softErrs). softErrs are coverage gaps (missing jobs / no outcome yet) —
+// they keep review readiness red but must not fail the CAP job (notification spam). hardErrs are
+// real test failures or infrastructure list errors.
+func (h *CapOrchestratorHandler) verifyCriticalPackagesHealth(ctx context.Context, secCtx *pkgctx.SecurityContext) (passed bool, hardErrs, softErrs []string) {
+	if secCtx == nil {
+		secCtx = pkgctx.NewSystemSecurityContext()
+	}
+
+	recentJobByID, recentJobCountByRoot, err := h.collectRecentCriticalTestJobs(ctx, secCtx)
+	if err != nil {
+		return false, []string{fmt.Sprintf("failed to list scheduler jobs: %v", err)}, nil
+	}
+
+	missingRoots := make([]string, 0, len(criticalPackageRoots))
+	for _, root := range criticalPackageRoots {
+		if recentJobCountByRoot[root] == 0 {
+			missingRoots = append(missingRoots, root)
+		}
+	}
+	if len(missingRoots) > 0 {
+		h.logger.Warn("cap_review_no_critical_test_jobs_found",
+			logging.String("missing_roots", strings.Join(missingRoots, ",")))
+		for _, root := range missingRoots {
+			softErrs = append(softErrs, fmt.Sprintf("no recent test_case evidence for %s (run %s)", root, paths.RewriteCanonicalCLIInvocations("zqk test run")))
+		}
+	}
+
+	if len(recentJobByID) == 0 {
+		// CRIT-CAPH-007: readiness stays fail-closed (passed=false); job success is soft via softErrs.
+		return false, nil, softErrs
+	}
+
+	latestOutcomeByJob, err := h.collectLatestCriticalTestOutcomes(ctx, recentJobByID)
+	if err != nil {
+		return false, []string{fmt.Sprintf("failed to read test bundle health: %v", err)}, softErrs
 	}
 
 	allPassed := len(missingRoots) == 0
@@ -1164,7 +1202,7 @@ func asInt(v any) (int, bool) {
 // so the orchestrator can re-dispatch/resume them.
 func (h *CapOrchestratorHandler) autoRecoverPlanTasks(ctx context.Context, planID string) error {
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	filter := storagepkg.ListFilter{
 		Kind: objects.KindAgentTask,

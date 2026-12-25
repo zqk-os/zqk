@@ -167,7 +167,7 @@ func (q *JobTriggerQueue) withLockedQueueLock(action func() error) error {
 	if err := fileLock.LockWithTimeout(triggerQueueLockTimeout); err != nil {
 		return errfmt.Errorf(triggerQueueErrAcquireLockFmt, err)
 	}
-	defer func() { _ = fileLock.Unlock() }()
+	defer func() { logging.LogSwallowedError(fileLock.Unlock()) }()
 
 	return action()
 }
@@ -339,6 +339,132 @@ func (q *JobTriggerQueue) PeekTriggerRequests() ([]JobTriggerRequest, error) {
 	return requests, nil
 }
 
+type dequeueState struct {
+	fileLock  *storagepkg.FileLock
+	inMemMu   *sync.Mutex
+	acquired  bool
+	requests  []JobTriggerRequest
+	remainder []JobTriggerRequest
+}
+
+func (q *JobTriggerQueue) acquireDequeueLock() (any, error) {
+	inMemMu := getTriggerQueueMutex(q.lockFile)
+	if !inMemMu.TryLock() {
+		return &dequeueState{acquired: false, requests: []JobTriggerRequest{}}, nil
+	}
+
+	// Create file lock for cross-process coordination
+	fileLock, err := storagepkg.NewFileLock(q.lockFile)
+	if err != nil {
+		inMemMu.Unlock()
+		return nil, errfmt.Errorf(triggerQueueErrCreateLockFmt, err)
+	}
+
+	// Try to acquire lock (non-blocking) - if another process is enqueueing, skip this cycle
+	acquired, err := fileLock.TryLock()
+	if err != nil {
+		logging.LogSwallowedError(fileLock.Close())
+		inMemMu.Unlock()
+		return nil, errfmt.Newf("failed to try lock").Wrap(err)
+	}
+	if !acquired {
+		logging.LogSwallowedError(fileLock.Close())
+		inMemMu.Unlock()
+		// Lock is held by another process (likely enqueueing)
+		// Return empty slice - we'll try again next cycle
+		return &dequeueState{acquired: false, requests: []JobTriggerRequest{}}, nil
+	}
+
+	// Lock acquired: keep it held across subsequent stages.
+	return &dequeueState{fileLock: fileLock, inMemMu: inMemMu, acquired: true}, nil
+}
+
+func (q *JobTriggerQueue) readDequeueBatch(payload any, limit int) (any, error) {
+	in, ok := nildecode.DecodeNonNilPayload[*dequeueState](payload)
+	if !ok {
+		return &dequeueState{acquired: false, requests: []JobTriggerRequest{}}, nil
+	}
+	if !in.acquired || in.fileLock == nil {
+		return in, nil
+	}
+
+	// Read queue (while holding lock)
+	requests, err := q.readQueue()
+	if err != nil {
+		if fileutil.IsNotExist(err) {
+			in.requests = []JobTriggerRequest{}
+			return in, nil
+		}
+
+		// Fatal error: match original behavior (unlock/close via defer).
+		logging.LogSwallowedError(in.fileLock.Unlock())
+		logging.LogSwallowedError(in.fileLock.Close())
+		in.fileLock = nil
+		return nil, err
+	}
+
+	if limit > 0 && len(requests) > limit {
+		in.requests = requests[:limit]
+		in.remainder = requests[limit:]
+		return in, nil
+	}
+	in.requests = requests
+	in.remainder = []JobTriggerRequest{}
+	return in, nil
+}
+
+func (q *JobTriggerQueue) commitDequeueRemainder(payload any) (any, error) {
+	in, ok := nildecode.DecodeNonNilPayload[*dequeueState](payload)
+	if !ok {
+		return nil, nil
+	}
+	if !in.acquired || in.fileLock == nil {
+		return in, nil
+	}
+
+	// If no requests were dequeued, the queue on disk is unchanged; do not touch disk.
+	if len(in.requests) == 0 {
+		return in, nil
+	}
+
+	// Write the remainder back to the queue (while holding lock)
+	if err := q.writeQueue(in.remainder); err != nil {
+		SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueFailedClearAfterRead).
+			WithFields(logErrField(err)...).
+			Log()
+		// Don't fail - we still return the requests
+	}
+	return in, nil
+}
+
+func (q *JobTriggerQueue) finalizeDequeueBatch(payload any) (any, error) {
+	in, ok := nildecode.DecodeNonNilPayload[*dequeueState](payload)
+	if !ok {
+		return &dequeueState{acquired: false, requests: []JobTriggerRequest{}}, nil
+	}
+
+	if in.fileLock != nil && in.acquired {
+		logging.LogSwallowedError(in.fileLock.Unlock())
+		logging.LogSwallowedError(in.fileLock.Close())
+	}
+	if in.inMemMu != nil {
+		in.inMemMu.Unlock()
+	}
+
+	if len(in.requests) > 0 {
+		jobIDs := extractJobIDs(in.requests)
+		SchedulerTriggerQueueLog(q.logger).Info(LogEventSchedulerTriggerQueueDequeuedSummary).
+			Int(triggerQueueKeyCount, len(in.requests)).
+			String(triggerQueueKeyJobIDs, fmt.Sprintf("%v", jobIDs)).
+			Log()
+	}
+
+	if in.requests == nil {
+		in.requests = []JobTriggerRequest{}
+	}
+	return in, nil
+}
+
 // DequeueTriggerRequests reads and clears all pending trigger requests
 // Uses file locking to ensure atomic read-and-clear operation
 func (q *JobTriggerQueue) DequeueTriggerRequests(limit int) ([]JobTriggerRequest, error) {
@@ -349,130 +475,20 @@ func (q *JobTriggerQueue) DequeueTriggerRequests(limit int) ([]JobTriggerRequest
 		return []JobTriggerRequest{}, nil
 	}
 
-	type dequeueState struct {
-		fileLock  *storagepkg.FileLock
-		inMemMu   *sync.Mutex
-		acquired  bool
-		requests  []JobTriggerRequest
-		remainder []JobTriggerRequest
-	}
-
 	pl := pipeline.NewBuilder(pipelineKindJobTriggerQueueDequeueTriggerRequests, q.logger).
 		WithMetricsConfig(pipeline.DefaultMetricsConfig(q.logger)).
 		WithProfile(string(pkgctx.ProfileSystem)).
 		AddStage(pipeline.StageIngest, func(pctx *pipeline.Context, payload any) (any, error) {
-			inMemMu := getTriggerQueueMutex(q.lockFile)
-			if !inMemMu.TryLock() {
-				return &dequeueState{acquired: false, requests: []JobTriggerRequest{}}, nil
-			}
-
-			// Create file lock for cross-process coordination
-			fileLock, err := storagepkg.NewFileLock(q.lockFile)
-			if err != nil {
-				inMemMu.Unlock()
-				return nil, errfmt.Errorf(triggerQueueErrCreateLockFmt, err)
-			}
-
-			// Try to acquire lock (non-blocking) - if another process is enqueueing, skip this cycle
-			acquired, err := fileLock.TryLock()
-			if err != nil {
-				_ = fileLock.Close()
-				inMemMu.Unlock()
-				return nil, errfmt.Newf("failed to try lock").Wrap(err)
-			}
-			if !acquired {
-				_ = fileLock.Close()
-				inMemMu.Unlock()
-				// Lock is held by another process (likely enqueueing)
-				// Return empty slice - we'll try again next cycle
-				return &dequeueState{acquired: false, requests: []JobTriggerRequest{}}, nil
-			}
-
-			// Lock acquired: keep it held across subsequent stages.
-			return &dequeueState{fileLock: fileLock, inMemMu: inMemMu, acquired: true}, nil
+			return q.acquireDequeueLock()
 		}).
 		AddStage(StageReadQueue, func(pctx *pipeline.Context, payload any) (any, error) {
-			in, ok := nildecode.DecodeNonNilPayload[*dequeueState](payload)
-			if !ok {
-				return &dequeueState{acquired: false, requests: []JobTriggerRequest{}}, nil
-			}
-			if !in.acquired || in.fileLock == nil {
-				return in, nil
-			}
-
-			// Read queue (while holding lock)
-			requests, err := q.readQueue()
-			if err != nil {
-				if fileutil.IsNotExist(err) {
-					in.requests = []JobTriggerRequest{}
-					return in, nil
-				}
-
-				// Fatal error: match original behavior (unlock/close via defer).
-				_ = in.fileLock.Unlock()
-				_ = in.fileLock.Close()
-				in.fileLock = nil
-				return nil, err
-			}
-
-			if limit > 0 && len(requests) > limit {
-				in.requests = requests[:limit]
-				in.remainder = requests[limit:]
-			} else {
-				in.requests = requests
-				in.remainder = []JobTriggerRequest{}
-			}
-			return in, nil
+			return q.readDequeueBatch(payload, limit)
 		}).
 		AddStage(pipeline.StageCommit, func(pctx *pipeline.Context, payload any) (any, error) {
-			in, ok := nildecode.DecodeNonNilPayload[*dequeueState](payload)
-			if !ok {
-				return nil, nil
-			}
-			if !in.acquired || in.fileLock == nil {
-				return in, nil
-			}
-
-			// If no requests were dequeued, the queue on disk is unchanged; do not touch disk.
-			if len(in.requests) == 0 {
-				return in, nil
-			}
-
-			// Write the remainder back to the queue (while holding lock)
-			if err := q.writeQueue(in.remainder); err != nil {
-				SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueFailedClearAfterRead).
-					WithFields(logErrField(err)...).
-					Log()
-				// Don't fail - we still return the requests
-			}
-			return in, nil
+			return q.commitDequeueRemainder(payload)
 		}).
 		AddStage(pipeline.StageFinalize, func(pctx *pipeline.Context, payload any) (any, error) {
-			in, ok := nildecode.DecodeNonNilPayload[*dequeueState](payload)
-			if !ok {
-				return &dequeueState{acquired: false, requests: []JobTriggerRequest{}}, nil
-			}
-
-			if in.fileLock != nil && in.acquired {
-				_ = in.fileLock.Unlock()
-				_ = in.fileLock.Close()
-			}
-			if in.inMemMu != nil {
-				in.inMemMu.Unlock()
-			}
-
-			if len(in.requests) > 0 {
-				jobIDs := extractJobIDs(in.requests)
-				SchedulerTriggerQueueLog(q.logger).Info(LogEventSchedulerTriggerQueueDequeuedSummary).
-					Int(triggerQueueKeyCount, len(in.requests)).
-					String(triggerQueueKeyJobIDs, fmt.Sprintf("%v", jobIDs)).
-					Log()
-			}
-
-			if in.requests == nil {
-				in.requests = []JobTriggerRequest{}
-			}
-			return in, nil
+			return q.finalizeDequeueBatch(payload)
 		}).
 		Build()
 
@@ -708,6 +724,304 @@ func batchNeedsCASReconcileBeforeTriggerReload(requests []JobTriggerRequest) boo
 	return false
 }
 
+func (q *JobTriggerQueue) prepareTriggerBatch(ctx context.Context, scheduler *Scheduler, requests []JobTriggerRequest) ([]JobTriggerRequest, bool) {
+	if len(requests) == 0 {
+		return requests, false
+	}
+
+	requests = prioritizeCachePrewarmTriggers(requests)
+	jobIDs := extractJobIDs(requests)
+	scheduler.EmitTriggerQueueEvent(map[string]any{
+		objects.FieldKeyEventType: "trigger_queue_dequeued",
+		triggerQueueKeyMessage:    triggerQueueMsgDequeued,
+		triggerQueueKeyCount:      len(requests),
+		triggerQueueKeyJobIDs:     jobIDs,
+	})
+	scheduler.RecordTriggerQueueDequeued(len(requests))
+
+	hasMissingJob := false
+	for _, r := range requests {
+		if !r.IsLifecycleTrigger && !scheduler.JobInCache(r.JobID) {
+			hasMissingJob = true
+			break
+		}
+	}
+
+	// Cross-process creates (SCH-run-* leftover jobs, test-runner SCH-<unix> / SCH-run-test-*) can
+	// lag the CAS list index; list without reconcile may omit new IDs. Sync scan before reload.
+	// Gate full CAS reconciliation behind a debounce interval unless a job is missing from cache.
+	needsCAS := batchNeedsCASReconcileBeforeTriggerReload(requests)
+	reconciledCAS := false
+	if q.shouldReconcileCASForBatch(hasMissingJob, needsCAS) {
+		if recErr := scheduler.ReconcileSchedulerJobCASIndex(ctx); recErr != nil {
+			SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueCASReconcileBeforeBatchFailed).
+				Int("request_count", len(requests)).
+				WithError(recErr).
+				Log()
+			scheduler.EmitTriggerQueueEvent(map[string]any{
+				objects.FieldKeyEventType: "trigger_queue_cas_reconcile_failed",
+				triggerQueueKeyMessage:    recErr.Error(),
+				triggerQueueKeyCount:      len(requests),
+			})
+		} else {
+			q.markCASReconciled()
+			reconciledCAS = true
+		}
+	}
+
+	// Refresh job list if CAS was reconciled or if a job in this batch is not yet cached.
+	// When all jobs are already in memory, skip full YAML reload to eliminate 500ms CPU churn.
+	if !reconciledCAS && !hasMissingJob {
+		return requests, false
+	}
+	if reloadErr := scheduler.ReloadJobs(ctx); reloadErr != nil {
+		SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueReloadBeforeBatchFailed).
+			Int("request_count", len(requests)).
+			WithError(reloadErr).
+			Log()
+		return requests, false
+	}
+	return requests, true
+}
+
+func (q *JobTriggerQueue) ensureTriggerJobInCache(ctx context.Context, scheduler *Scheduler, requests []JobTriggerRequest, idx int, didReloadForBatch *bool) (inCache bool, abortBatch bool) {
+	request := requests[idx]
+	inCache = scheduler.JobInCache(request.JobID)
+	if !inCache && scheduler.AdmitJobFromStorage(ctx, request.JobID) {
+		return true, false
+	}
+	if inCache {
+		return true, false
+	}
+	if *didReloadForBatch {
+		scheduler.RecordTriggerQueueReloadRetry(request.JobID)
+		return false, false
+	}
+
+	// Fall back to full ReloadJobs once per batch if single-job AdmitJobFromStorage missed
+	// (e.g. CAS index lag after cross-process bulk job create).
+	scheduler.EmitTriggerQueueEvent(map[string]any{
+		objects.FieldKeyEventType: "trigger_queue_reload_retry",
+		"message":                 "Job not in scheduler cache, reloading jobs from storage then retrying trigger",
+		triggerQueueKeyJobID:      request.JobID,
+	})
+	scheduler.RecordTriggerQueueReloadRetry(request.JobID)
+	SchedulerTriggerQueueLog(q.logger).Info(LogEventSchedulerTriggerQueueReloadRetry).
+		JobID(request.JobID).
+		Log()
+
+	reloadErr := scheduler.ReloadJobs(ctx)
+	if reloadErr == nil {
+		*didReloadForBatch = true
+		return scheduler.JobInCache(request.JobID), false
+	}
+
+	if errors.Is(reloadErr, context.Canceled) || errors.Is(reloadErr, context.DeadlineExceeded) {
+		// Daemon is shutting down. Requeue the remainder of the batch to prevent dropped triggers.
+		remainder := append([]JobTriggerRequest{request}, requests[idx+1:]...)
+		if err := q.EnqueueTriggerRequestStructs(remainder); err != nil {
+			SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueFailedReenqueueTestBundle).
+				WithError(err).
+				Log()
+		}
+		return false, true
+	}
+
+	scheduler.EmitTriggerQueueEvent(map[string]any{
+		objects.FieldKeyEventType: "trigger_queue_reload_failed",
+		triggerQueueKeyMessage:    "Failed to reload jobs before retry; job will not run",
+		triggerQueueKeyJobID:      request.JobID,
+		triggerQueueKeyError:      reloadErr.Error(),
+	})
+	scheduler.RecordTriggerQueueReloadFailed(request.JobID, reloadErr)
+	scheduler.EmitTriggerQueueEvent(map[string]any{
+		objects.FieldKeyEventType: triggerQueueEventTypeTriggerFailed,
+		triggerQueueKeyMessage:    triggerQueueMsgTriggerFailed,
+		triggerQueueKeyJobID:      request.JobID,
+		triggerQueueKeyError:      reloadErr.Error(),
+	})
+	scheduler.RecordTriggerQueueTriggerFailed(request.JobID, reloadErr)
+	SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueFailedReloadBeforeRetry).
+		WithFields(jobLogFieldsByIDAndErr(request.JobID, reloadErr)...).
+		Log()
+	return false, false
+}
+
+func (q *JobTriggerQueue) handleMissingTriggerJob(ctx context.Context, scheduler *Scheduler, request JobTriggerRequest, didReloadForBatch bool, missingTestBundleJobs map[string]bool) {
+	errMsg := "job not found: " + request.JobID
+	if triggerWarrantsCacheMissRetry(request) {
+		// Re-enqueue so transient CAS/list lag after cross-process bulk create does not drop
+		// triggers (queue is dequeue-and-clear; without re-queue work is lost).
+		if request.ReloadRetries < maxTestBundleTriggerRetries {
+			reEnqErr := q.EnqueueTriggerRequestStructs([]JobTriggerRequest{{
+				JobID:         request.JobID,
+				RequestedAt:   time.Now(),
+				RequestedBy:   request.RequestedBy,
+				TriggerOrigin: request.TriggerOrigin,
+				ReloadRetries: request.ReloadRetries + 1,
+			}})
+			if reEnqErr == nil {
+				scheduler.EmitTriggerQueueEvent(map[string]any{
+					objects.FieldKeyEventType: "trigger_queue_test_bundle_requeued",
+					"message":                 "Re-queued trigger; job not in cache yet (retry after CAS/reload)",
+					triggerQueueKeyJobID:      request.JobID,
+					"reload_retries":          request.ReloadRetries + 1,
+					"max_retries":             maxTestBundleTriggerRetries,
+				})
+				SchedulerTriggerQueueLog(q.logger).Info(LogEventSchedulerTriggerQueueRequeuedTestBundleRetry).
+					JobID(request.JobID).
+					Int("reload_retries", request.ReloadRetries+1).
+					Log()
+				return
+			}
+			SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueFailedReenqueueTestBundle).
+				JobID(request.JobID).
+				WithError(reEnqErr).
+				Log()
+		}
+		if triggerIsCLIOneShot(request) {
+			scheduler.FailJobAdmission(ctx, request.JobID, admissionReasonNotInCache)
+		} else {
+			missingTestBundleJobs[request.JobID] = true
+			SchedulerTriggerQueueLog(q.logger).Info(LogEventSchedulerTriggerQueueSkippedStaleTestBundle).
+				JobID(request.JobID).
+				Int("reload_retries", request.ReloadRetries).
+				Log()
+			return
+		}
+	}
+
+	// Known persistent maintenance jobs (cache_prewarm, maintenance, etc.) run on their own timer.
+	// Silently drop stale entries rather than emitting confusing trigger_failed logs.
+	if isSilentStaleTriggerDrop(request.JobID) {
+		SchedulerTriggerQueueLog(q.logger).Debug(LogEventSchedulerTriggerQueueSkippedStaleMaintenance).
+			JobID(request.JobID).
+			Int("reload_retries", request.ReloadRetries).
+			Log()
+		return
+	}
+
+	scheduler.EmitTriggerQueueEvent(map[string]any{
+		objects.FieldKeyEventType: triggerQueueEventTypeTriggerFailed,
+		triggerQueueKeyMessage:    triggerQueueMsgTriggerFailed,
+		triggerQueueKeyJobID:      request.JobID,
+		triggerQueueKeyError:      errMsg,
+	})
+	scheduler.RecordTriggerQueueTriggerFailed(request.JobID, errors.New(errMsg))
+	SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueSkippedNotInCache).
+		JobID(request.JobID).
+		Log()
+
+	// Re-enqueue once (ReloadRetries=1) so next poll gets a fresh ReloadJobs and one more chance.
+	if didReloadForBatch && request.ReloadRetries < 1 {
+		if reEnqErr := q.EnqueueTriggerRequestStructs([]JobTriggerRequest{{
+			JobID:         request.JobID,
+			RequestedAt:   time.Now(),
+			RequestedBy:   request.RequestedBy,
+			TriggerOrigin: request.TriggerOrigin,
+			ReloadRetries: 1,
+		}}); reEnqErr != nil {
+			SchedulerTriggerQueueLog(q.logger).Debug(LogEventSchedulerTriggerQueueFailedReenqueueNotFoundRetry).
+				JobID(request.JobID).
+				WithError(reEnqErr).
+				Log()
+		}
+	}
+}
+
+func (q *JobTriggerQueue) handleTriggerJobError(triggerCtx context.Context, scheduler *Scheduler, requests []JobTriggerRequest, idx int, err error) (stopBatch bool) {
+	request := requests[idx]
+	if !errors.Is(err, goroutinelabels.ErrPoolFull) && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+		scheduler.EmitTriggerQueueEvent(map[string]any{
+			objects.FieldKeyEventType: triggerQueueEventTypeTriggerFailed,
+			triggerQueueKeyMessage:    triggerQueueMsgTriggerFailed,
+			triggerQueueKeyJobID:      request.JobID,
+			triggerQueueKeyError:      err.Error(),
+		})
+		scheduler.RecordTriggerQueueTriggerFailed(request.JobID, err)
+		SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueFailedTriggerFromQueue).
+			WithFields(jobLogFieldsByIDAndErr(request.JobID, err)...).
+			Log()
+		return false
+	}
+
+	seen := make(map[string]bool)
+	remaining := make([]JobTriggerRequest, 0, len(requests)-idx)
+	remainingIDs := make([]string, 0, len(requests)-idx)
+	for j := idx; j < len(requests); j++ {
+		req := requests[j]
+		if !seen[req.JobID] {
+			seen[req.JobID] = true
+			remaining = append(remaining, req)
+			remainingIDs = append(remainingIDs, req.JobID)
+		}
+	}
+	if reEnqErr := q.EnqueueTriggerRequestStructs(remaining); reEnqErr != nil {
+		SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueFailedReenqueuePoolFull).
+			Int(triggerQueueKeyCount, len(remaining)).
+			WithError(reEnqErr).
+			Log()
+	}
+
+	eventType, reason := classifyDeferralError(err)
+	scheduler.EmitTriggerQueueEvent(map[string]any{
+		objects.FieldKeyEventType: eventType,
+		triggerQueueKeyMessage:    "Pool full, deadline exceeded, or canceled; re-enqueued remainder for next poll",
+		"re_enqueued":             len(remaining),
+		triggerQueueKeyJobIDs:     remainingIDs,
+		objects.FieldKeyReason:    reason,
+	})
+	// Durable per-job history (AUD) so one-shots are not invisible while
+	// bouncing on pool_full. TRACK: https://github.com/zqk-os/zqk/pull/1074
+	scheduler.RecordAdmissionDeferral(triggerCtx, remainingIDs, err)
+	SchedulerTriggerQueueLog(q.logger).Info(LogEventSchedulerTriggerQueuePoolFullRequeuedForPoll).
+		Int(triggerQueueKeyCount, len(remaining)).
+		String("reason", reason).
+		Log()
+	return true
+}
+
+func classifyDeferralError(err error) (eventType, reason string) {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "trigger_queue_deadline_exceeded", "deadline_exceeded"
+	case errors.Is(err, context.Canceled):
+		return "trigger_queue_canceled", "canceled"
+	default:
+		return "trigger_queue_pool_full", "pool_full"
+	}
+}
+
+func (q *JobTriggerQueue) reportMissingTestBundleJobs(scheduler *Scheduler, missingTestBundleJobs map[string]bool) {
+	if len(missingTestBundleJobs) == 0 {
+		return
+	}
+	missingIDs := make([]string, 0, len(missingTestBundleJobs))
+	for jobID := range missingTestBundleJobs {
+		missingIDs = append(missingIDs, jobID)
+	}
+	scheduler.EmitTriggerQueueEvent(map[string]any{
+		objects.FieldKeyEventType: "trigger_queue_test_bundle_jobs_missing",
+		triggerQueueKeyMessage:    "Missing expected test-bundle jobs from trigger queue batch",
+		triggerQueueKeyCount:      len(missingIDs),
+		triggerQueueKeyJobIDs:     missingIDs,
+		"hint":                    paths.RewriteCanonicalCLIInvocations("Run `zqk test discover` then `zqk test run` to refresh kernel test_case objects."),
+	})
+	if len(missingIDs) >= ExcessiveMissingTestBundleThreshold {
+		scheduler.EmitTriggerQueueEvent(map[string]any{
+			objects.FieldKeyEventType: "trigger_queue_excessive_missing_test_bundles",
+			triggerQueueKeyMessage:    "Excessive missing test-bundle jobs detected in one trigger batch",
+			triggerQueueKeyCount:      len(missingIDs),
+			"threshold":               ExcessiveMissingTestBundleThreshold,
+			triggerQueueKeyJobIDs:     missingIDs,
+		})
+		SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueExcessiveMissingTestBundles).
+			Int("missing_count", len(missingIDs)).
+			Int("threshold", ExcessiveMissingTestBundleThreshold).
+			Log()
+	}
+}
+
 // drainAndProcessTriggerBatch dequeues one batch from the trigger queue and invokes TriggerJob for each request.
 // Shared by WatchTriggerQueue so the first drain runs without waiting for the poll ticker (daemon must enqueue SCH-cache-prewarm before starting this watcher).
 func (q *JobTriggerQueue) drainAndProcessTriggerBatch(ctx context.Context, scheduler *Scheduler) {
@@ -720,73 +1034,14 @@ func (q *JobTriggerQueue) drainAndProcessTriggerBatch(ctx context.Context, sched
 		return
 	}
 
-	var didReloadForBatch bool
+	requests, didReloadForBatch := q.prepareTriggerBatch(ctx, scheduler, requests)
 	triggeredThisBatch := make(map[string]bool)
 	missingTestBundleJobs := make(map[string]bool)
 
-	if len(requests) > 0 {
-		requests = prioritizeCachePrewarmTriggers(requests)
-		jobIDs := make([]string, len(requests))
-		for i, r := range requests {
-			jobIDs[i] = r.JobID
-		}
-		scheduler.EmitTriggerQueueEvent(map[string]any{
-			objects.FieldKeyEventType: "trigger_queue_dequeued",
-			triggerQueueKeyMessage:    triggerQueueMsgDequeued,
-			triggerQueueKeyCount:      len(requests),
-			triggerQueueKeyJobIDs:     jobIDs,
-		})
-		scheduler.RecordTriggerQueueDequeued(len(requests))
-
-		hasMissingJob := false
-		for _, r := range requests {
-			if !r.IsLifecycleTrigger && !scheduler.JobInCache(r.JobID) {
-				hasMissingJob = true
-				break
-			}
-		}
-
-		// Cross-process creates (SCH-run-* leftover jobs, test-runner SCH-<unix> / SCH-run-test-*) can
-		// lag the CAS list index; list without reconcile may omit new IDs. Sync scan before reload.
-		// Gate full CAS reconciliation behind a debounce interval unless a job is missing from cache.
-		needsCAS := batchNeedsCASReconcileBeforeTriggerReload(requests)
-		reconciledCAS := false
-		if q.shouldReconcileCASForBatch(hasMissingJob, needsCAS) {
-			if recErr := scheduler.ReconcileSchedulerJobCASIndex(ctx); recErr != nil {
-				SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueCASReconcileBeforeBatchFailed).
-					Int("request_count", len(requests)).
-					WithError(recErr).
-					Log()
-				scheduler.EmitTriggerQueueEvent(map[string]any{
-					objects.FieldKeyEventType: "trigger_queue_cas_reconcile_failed",
-					triggerQueueKeyMessage:    recErr.Error(),
-					triggerQueueKeyCount:      len(requests),
-				})
-			} else {
-				q.markCASReconciled()
-				reconciledCAS = true
-			}
-		}
-		// Refresh job list if CAS was reconciled or if a job in this batch is not yet cached.
-		// When all jobs are already in memory, skip full YAML reload to eliminate 500ms CPU churn.
-		if reconciledCAS || hasMissingJob {
-			if reloadErr := scheduler.ReloadJobs(ctx); reloadErr != nil {
-				SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueReloadBeforeBatchFailed).
-					Int("request_count", len(requests)).
-					WithError(reloadErr).
-					Log()
-			} else {
-				didReloadForBatch = true
-			}
-		}
-	}
-
 	// Process each request. Trigger each job_id at most once per batch to avoid duplicate heavy work.
-	// Use non-blocking submit so the loop does not block when the pool is full; on pool full we re-enqueue
-	// the remainder (deduplicated) and continue next poll.
 	for i, request := range requests {
 		if request.IsLifecycleTrigger {
-			_ = scheduler.TriggerJobByLifecycle(ctx, request.LifecycleKind, request.LifecycleFrom, request.LifecycleTo, request.LifecycleData)
+			logging.LogSwallowedError(scheduler.TriggerJobByLifecycle(ctx, request.LifecycleKind, request.LifecycleFrom, request.LifecycleTo, request.LifecycleData))
 			continue
 		}
 
@@ -821,230 +1076,24 @@ func (q *JobTriggerQueue) drainAndProcessTriggerBatch(ctx context.Context, sched
 			triggerCtx = ContextWithTriggerOrigin(triggerCtx, request.TriggerOrigin)
 		}
 
-		inCache := scheduler.JobInCache(request.JobID)
-		if !inCache && scheduler.AdmitJobFromStorage(ctx, request.JobID) {
-			inCache = true
+		inCache, abortBatch := q.ensureTriggerJobInCache(ctx, scheduler, requests, i, &didReloadForBatch)
+		if abortBatch {
+			return
 		}
-		if !inCache && !didReloadForBatch {
-			// Fall back to full ReloadJobs once per batch if single-job AdmitJobFromStorage missed
-			// (e.g. CAS index lag after cross-process bulk job create).
-			scheduler.EmitTriggerQueueEvent(map[string]any{
-				objects.FieldKeyEventType: "trigger_queue_reload_retry",
-				"message":                 "Job not in scheduler cache, reloading jobs from storage then retrying trigger",
-				triggerQueueKeyJobID:      request.JobID,
-			})
-			scheduler.RecordTriggerQueueReloadRetry(request.JobID)
-			SchedulerTriggerQueueLog(q.logger).Info(LogEventSchedulerTriggerQueueReloadRetry).
-				JobID(request.JobID).
-				Log()
-			if reloadErr := scheduler.ReloadJobs(ctx); reloadErr != nil {
-				if errors.Is(reloadErr, context.Canceled) || errors.Is(reloadErr, context.DeadlineExceeded) {
-					// Daemon is shutting down. Requeue the remainder of the batch to prevent dropped triggers.
-					remainder := append([]JobTriggerRequest{request}, requests[i+1:]...)
-					if err := q.EnqueueTriggerRequestStructs(remainder); err != nil {
-						SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueFailedReenqueueTestBundle).
-							WithError(err).
-							Log()
-					}
-					return
-				}
-				scheduler.EmitTriggerQueueEvent(map[string]any{
-					objects.FieldKeyEventType: "trigger_queue_reload_failed",
-					triggerQueueKeyMessage:    "Failed to reload jobs before retry; job will not run",
-					triggerQueueKeyJobID:      request.JobID,
-					triggerQueueKeyError:      reloadErr.Error(),
-				})
-				scheduler.RecordTriggerQueueReloadFailed(request.JobID, reloadErr)
-				scheduler.EmitTriggerQueueEvent(map[string]any{
-					objects.FieldKeyEventType: triggerQueueEventTypeTriggerFailed,
-					triggerQueueKeyMessage:    triggerQueueMsgTriggerFailed,
-					triggerQueueKeyJobID:      request.JobID,
-					triggerQueueKeyError:      reloadErr.Error(),
-				})
-				scheduler.RecordTriggerQueueTriggerFailed(request.JobID, reloadErr)
-				SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueFailedReloadBeforeRetry).
-					WithFields(jobLogFieldsByIDAndErr(request.JobID, reloadErr)...).
-					Log()
-			} else {
-				didReloadForBatch = true
-				inCache = scheduler.JobInCache(request.JobID)
-			}
-		} else if !inCache && didReloadForBatch {
-			scheduler.RecordTriggerQueueReloadRetry(request.JobID)
-		}
-
 		if !inCache {
-			errMsg := "job not found: " + request.JobID
-			if triggerWarrantsCacheMissRetry(request) {
-				// Re-enqueue so transient CAS/list lag after cross-process bulk create does not drop
-				// triggers (queue is dequeue-and-clear; without re-queue work is lost).
-				if request.ReloadRetries < maxTestBundleTriggerRetries {
-					reEnqErr := q.EnqueueTriggerRequestStructs([]JobTriggerRequest{{
-						JobID:         request.JobID,
-						RequestedAt:   time.Now(),
-						RequestedBy:   request.RequestedBy,
-						TriggerOrigin: request.TriggerOrigin,
-						ReloadRetries: request.ReloadRetries + 1,
-					}})
-					if reEnqErr == nil {
-						scheduler.EmitTriggerQueueEvent(map[string]any{
-							objects.FieldKeyEventType: "trigger_queue_test_bundle_requeued",
-							"message":                 "Re-queued trigger; job not in cache yet (retry after CAS/reload)",
-							triggerQueueKeyJobID:      request.JobID,
-							"reload_retries":          request.ReloadRetries + 1,
-							"max_retries":             maxTestBundleTriggerRetries,
-						})
-						SchedulerTriggerQueueLog(q.logger).Info(LogEventSchedulerTriggerQueueRequeuedTestBundleRetry).
-							JobID(request.JobID).
-							Int("reload_retries", request.ReloadRetries+1).
-							Log()
-						continue
-					}
-					SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueFailedReenqueueTestBundle).
-						JobID(request.JobID).
-						WithError(reEnqErr).
-						Log()
-				}
-				if triggerIsCLIOneShot(request) {
-					scheduler.FailJobAdmission(ctx, request.JobID, admissionReasonNotInCache)
-				} else {
-					missingTestBundleJobs[request.JobID] = true
-					SchedulerTriggerQueueLog(q.logger).Info(LogEventSchedulerTriggerQueueSkippedStaleTestBundle).
-						JobID(request.JobID).
-						Int("reload_retries", request.ReloadRetries).
-						Log()
-					continue
-				}
-			}
-			// Known persistent maintenance jobs (cache_prewarm, maintenance, etc.) run on their own timer.
-			// When a trigger queue entry for one is found stale (job not in cache after reload), the job
-			// was likely already run by its cron schedule or was in-flight when the reload window briefly
-			// removed it from s.jobs. Silently drop the entry rather than emitting a trigger_failed event
-			// that would appear as a confusing error in logs.
-			if isSilentStaleTriggerDrop(request.JobID) {
-				SchedulerTriggerQueueLog(q.logger).Debug(LogEventSchedulerTriggerQueueSkippedStaleMaintenance).
-					JobID(request.JobID).
-					Int("reload_retries", request.ReloadRetries).
-					Log()
-				continue
-			}
-			scheduler.EmitTriggerQueueEvent(map[string]any{
-				objects.FieldKeyEventType: triggerQueueEventTypeTriggerFailed,
-				triggerQueueKeyMessage:    triggerQueueMsgTriggerFailed,
-				triggerQueueKeyJobID:      request.JobID,
-				triggerQueueKeyError:      errMsg,
-			})
-			scheduler.RecordTriggerQueueTriggerFailed(request.JobID, errors.New(errMsg))
-			SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueSkippedNotInCache).
-				JobID(request.JobID).
-				Log()
-			// Re-enqueue once (ReloadRetries=1) so next poll gets a fresh ReloadJobs and one more chance;
-			// handles stream-backed visibility delay. Cap at one retry to avoid infinite loop for missing jobs.
-			// SCH-run-* uses separate re-enqueue logic above (maxTestBundleTriggerRetries).
-			if didReloadForBatch && request.ReloadRetries < 1 {
-				if reEnqErr := q.EnqueueTriggerRequestStructs([]JobTriggerRequest{{
-					JobID:         request.JobID,
-					RequestedAt:   time.Now(),
-					RequestedBy:   request.RequestedBy,
-					TriggerOrigin: request.TriggerOrigin,
-					ReloadRetries: 1,
-				}}); reEnqErr != nil {
-					SchedulerTriggerQueueLog(q.logger).Debug(LogEventSchedulerTriggerQueueFailedReenqueueNotFoundRetry).
-						JobID(request.JobID).
-						WithError(reEnqErr).
-						Log()
-				}
-			}
+			q.handleMissingTriggerJob(ctx, scheduler, request, didReloadForBatch, missingTestBundleJobs)
 			continue
 		}
 
-		err := scheduler.TriggerJob(triggerCtx, request.JobID)
-		if err != nil {
-			if errors.Is(err, goroutinelabels.ErrPoolFull) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-				// Re-enqueue this request and the rest (deduplicated) so they are not lost; next poll will process them.
-				// Deduplicate to avoid re-enqueueing the same job_id multiple times and running heavy work twice.
-				seen := make(map[string]bool)
-				remaining := make([]JobTriggerRequest, 0, len(requests)-i)
-				remainingIDs := make([]string, 0, len(requests)-i)
-				for j := i; j < len(requests); j++ {
-					req := requests[j]
-					if !seen[req.JobID] {
-						seen[req.JobID] = true
-						remaining = append(remaining, req)
-						remainingIDs = append(remainingIDs, req.JobID)
-					}
-				}
-				if reEnqErr := q.EnqueueTriggerRequestStructs(remaining); reEnqErr != nil {
-					SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueFailedReenqueuePoolFull).
-						Int(triggerQueueKeyCount, len(remaining)).
-						WithError(reEnqErr).
-						Log()
-				}
-				eventType := "trigger_queue_pool_full"
-				reason := "pool_full"
-				if errors.Is(err, context.DeadlineExceeded) {
-					eventType = "trigger_queue_deadline_exceeded"
-					reason = "deadline_exceeded"
-				} else if errors.Is(err, context.Canceled) {
-					eventType = "trigger_queue_canceled"
-					reason = "canceled"
-				}
-				scheduler.EmitTriggerQueueEvent(map[string]any{
-					objects.FieldKeyEventType: eventType,
-					triggerQueueKeyMessage:    "Pool full, deadline exceeded, or canceled; re-enqueued remainder for next poll",
-					"re_enqueued":             len(remaining),
-					triggerQueueKeyJobIDs:     remainingIDs,
-					objects.FieldKeyReason:    reason,
-				})
-				// Durable per-job history (AUD) so one-shots are not invisible while
-				// bouncing on pool_full. TRACK: https://github.com/zqk-os/zqk/pull/1074
-				scheduler.RecordAdmissionDeferral(triggerCtx, remainingIDs, err)
-				SchedulerTriggerQueueLog(q.logger).Info(LogEventSchedulerTriggerQueuePoolFullRequeuedForPoll).
-					Int(triggerQueueKeyCount, len(remaining)).
-					String("reason", reason).
-					Log()
+		if trigErr := scheduler.TriggerJob(triggerCtx, request.JobID); trigErr != nil {
+			if q.handleTriggerJobError(triggerCtx, scheduler, requests, i, trigErr) {
 				break
 			}
-			scheduler.EmitTriggerQueueEvent(map[string]any{
-				objects.FieldKeyEventType: triggerQueueEventTypeTriggerFailed,
-				triggerQueueKeyMessage:    triggerQueueMsgTriggerFailed,
-				triggerQueueKeyJobID:      request.JobID,
-				triggerQueueKeyError:      err.Error(),
-			})
-			scheduler.RecordTriggerQueueTriggerFailed(request.JobID, err)
-			SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueFailedTriggerFromQueue).
-				WithFields(jobLogFieldsByIDAndErr(request.JobID, err)...).
-				Log()
-		} else {
-			triggeredThisBatch[request.JobID] = true
+			continue
 		}
+		triggeredThisBatch[request.JobID] = true
 	}
-	if len(missingTestBundleJobs) > 0 {
-		missingIDs := make([]string, 0, len(missingTestBundleJobs))
-		for jobID := range missingTestBundleJobs {
-			missingIDs = append(missingIDs, jobID)
-		}
-		scheduler.EmitTriggerQueueEvent(map[string]any{
-			objects.FieldKeyEventType: "trigger_queue_test_bundle_jobs_missing",
-			triggerQueueKeyMessage:    "Missing expected test-bundle jobs from trigger queue batch",
-			triggerQueueKeyCount:      len(missingIDs),
-			triggerQueueKeyJobIDs:     missingIDs,
-			"hint":                    paths.RewriteCanonicalCLIInvocations("Run `zqk test discover` then `zqk test run` to refresh kernel test_case objects."),
-		})
-		if len(missingIDs) >= ExcessiveMissingTestBundleThreshold {
-			scheduler.EmitTriggerQueueEvent(map[string]any{
-				objects.FieldKeyEventType: "trigger_queue_excessive_missing_test_bundles",
-				triggerQueueKeyMessage:    "Excessive missing test-bundle jobs detected in one trigger batch",
-				triggerQueueKeyCount:      len(missingIDs),
-				"threshold":               ExcessiveMissingTestBundleThreshold,
-				triggerQueueKeyJobIDs:     missingIDs,
-			})
-			SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueExcessiveMissingTestBundles).
-				Int("missing_count", len(missingIDs)).
-				Int("threshold", ExcessiveMissingTestBundleThreshold).
-				Log()
-		}
-	}
+	q.reportMissingTestBundleJobs(scheduler, missingTestBundleJobs)
 }
 
 // WatchTriggerQueue watches for new trigger requests and processes them.
@@ -1055,14 +1104,14 @@ func (q *JobTriggerQueue) WatchTriggerQueue(ctx context.Context, scheduler *Sche
 	var fsEvents <-chan fsnotify.Event
 	var fsErrs <-chan error
 	triggersDir := filepath.Dir(q.queueFile)
-	_ = fileutil.MkdirAll(triggersDir, paths.DirPerm755)
+	logging.LogSwallowedError(fileutil.MkdirAll(triggersDir, paths.DirPerm755))
 	if watcher, wErr := fsnotify.NewWatcher(); wErr == nil {
 		if addErr := watcher.Add(triggersDir); addErr == nil {
 			defer watcher.Close()
 			fsEvents = watcher.Events
 			fsErrs = watcher.Errors
 		} else {
-			_ = watcher.Close()
+			logging.LogSwallowedError(watcher.Close())
 		}
 	}
 
