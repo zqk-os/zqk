@@ -3,7 +3,6 @@ package matrix
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -25,11 +24,9 @@ tracked in the Continuous Source Verification Matrix, along with their bound Kno
 		dims := matrix.DefaultDimensions()
 
 		out := cmd.OutOrStdout()
-		isJSON, _ := cmd.Flags().GetBool("json")
-		formatVal, _ := cmd.Flags().GetString("format")
-		formatNorm := strings.ToLower(strings.TrimSpace(formatVal))
-		if isJSON {
-			formatNorm = "json"
+		formatNorm, err := resolveMatrixOutputFormat(cmd)
+		if err != nil {
+			return err
 		}
 		switch formatNorm {
 		case "json":

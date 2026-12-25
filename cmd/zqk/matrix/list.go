@@ -12,7 +12,10 @@ func runMatrixList(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	registryFlag, _ := cmd.Flags().GetString("registry")
+	registryFlag, err := cmd.Flags().GetString("registry")
+	if err != nil {
+		return err
+	}
 
 	res, err := quality.ListMatricesFromRegistry(projectRoot, registryFlag)
 	if err != nil {

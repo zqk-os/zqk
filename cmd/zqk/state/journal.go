@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -16,17 +17,19 @@ func newJournalCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewStateJournalCommandBuilder()
 	cmd.Aliases = []string{"log", "history"}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		limit, _ := cmd.Flags().GetInt("limit")
-		verify, _ := cmd.Flags().GetBool("verify")
-		accountFilter, _ := cmd.Flags().GetString("account")
-		personaFilter, _ := cmd.Flags().GetString("persona")
-		sessionFilter, _ := cmd.Flags().GetString("session")
-		hostSessionFilter, _ := cmd.Flags().GetString("host-session")
+		var flags clipkg.FlagBag
+		limit := flags.Int(cmd, "limit")
+		verify := flags.Bool(cmd, "verify")
+		accountFilter := flags.String(cmd, "account")
+		personaFilter := flags.String(cmd, "persona")
+		sessionFilter := flags.String(cmd, "session")
+		hostSessionFilter := flags.String(cmd, "host-session")
+		format := flags.String(cmd, "format")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 		return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-			projectRoot := proc.ProjectRoot()
-			if projectRoot == "" {
-				projectRoot = cli.ResolveProjectRoot(".")
-			}
+			projectRoot := resolveStateProjectRoot(proc)
 
 			if verify {
 				return runStateJournalVerify(cmd, projectRoot)
@@ -42,7 +45,6 @@ func newJournalCmd() *cobra.Command {
 				mutations = filterJournalMutations(mutations, accountFilter, personaFilter, sessionFilter, hostSessionFilter, limit)
 			}
 
-			format, _ := cmd.Flags().GetString("format")
 			if outFmt, ok := parseStateStructuredFormat(format); ok {
 				return cli.FormatOutputAs(cmd, outFmt, map[string]any{
 					"count":     len(mutations),
@@ -141,7 +143,10 @@ func runStateJournalVerify(cmd *cobra.Command, projectRoot string) error {
 		return err
 	}
 
-	format, _ := cmd.Flags().GetString("format")
+	format, err := cmd.Flags().GetString("format")
+	if err != nil {
+		return err
+	}
 	if outFmt, ok := parseStateStructuredFormat(format); ok {
 		if fmtErr := cli.FormatOutputAs(cmd, outFmt, res); fmtErr != nil {
 			return fmtErr

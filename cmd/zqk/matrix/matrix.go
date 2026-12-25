@@ -3,6 +3,7 @@ package matrix
 import (
 	"context"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
@@ -94,6 +95,23 @@ func resolveMatrixTargetFlags(cmd *cobra.Command) (string, string, error) {
 		return "", "", err
 	}
 	return name, registryFlag, nil
+}
+
+func resolveMatrixOutputFormat(cmd *cobra.Command) (string, error) {
+	var flags clipkg.FlagBag
+	isJSON := flags.Bool(cmd, "json")
+	formatVal := flags.String(cmd, "format")
+	if err := flags.Err(); err != nil {
+		return "", err
+	}
+	if isJSON {
+		return "json", nil
+	}
+	return strings.ToLower(strings.TrimSpace(formatVal)), nil
+}
+
+func readMatrixTargetAndDimension(flags *clipkg.FlagBag, cmd *cobra.Command) (string, string) {
+	return flags.StringTrimmed(cmd, "file"), flags.StringTrimmed(cmd, "dimension")
 }
 
 func resolveMatrixFromCmd(cmd *cobra.Command) (string, quality.MatrixResolution, error) {

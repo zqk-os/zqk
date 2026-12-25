@@ -9,9 +9,11 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/concurrency"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/tui/tds"
@@ -23,19 +25,16 @@ func newStreamCmd() *cobra.Command {
 	cmd.Aliases = []string{"monitor", "watch"}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-			projectRoot := proc.ProjectRoot()
-			if projectRoot == "" {
-				projectRoot = cli.ResolveProjectRoot(".")
-			}
+			projectRoot := resolveStateProjectRoot(proc)
 
-			follow, _ := cmd.Flags().GetBool("follow")
-			dashboard, _ := cmd.Flags().GetBool("dashboard")
-			limit, _ := cmd.Flags().GetInt("limit")
-			if limit <= 0 {
-				limit = 20
+			var flags clipkg.FlagBag
+			follow := flags.Bool(cmd, "follow")
+			dashboard := flags.Bool(cmd, "dashboard")
+			limit := flags.IntOrDefault(cmd, "limit", 20)
+			format := flags.String(cmd, "format")
+			if err := flags.Err(); err != nil {
+				return err
 			}
-
-			format, _ := cmd.Flags().GetString("format")
 
 			return StreamJournalMutations(cmd, projectRoot, follow, limit, format, dashboard)
 		})(cmd, args)
@@ -43,18 +42,84 @@ func newStreamCmd() *cobra.Command {
 	return cmd
 }
 
+func reverseJournalMutations(items []JournalMutation) {
+	for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
+		items[i], items[j] = items[j], items[i]
+	}
+}
+
+func writeStreamOutput(cmd *cobra.Command, data string) {
+	if err := cli.WriteOutput(cmd, []byte(data)); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func writeStreamInitialBatch(cmd *cobra.Command, projectRoot string, isDashboard bool, recent []JournalMutation, seen map[string]bool) {
+	if isDashboard {
+		writeStreamOutput(cmd, BuildDashboardView(projectRoot, recent))
+		return
+	}
+	header := fmt.Sprintf("\n📡 Streaming Kernel State Seismograph (Watching %s)...\n", projectRoot)
+	header += "──────────────────────────────────────────────────────────────────────────────────────────\n"
+	writeStreamOutput(cmd, header)
+
+	for _, m := range recent {
+		seen[m.ID] = true
+		writeStreamOutput(cmd, FormatMutationLine(m)+"\n")
+	}
+}
+
+func setupStreamWatcher(projectRoot string) *fsnotify.Watcher {
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil
+	}
+	for _, kind := range trackedStreamKinds {
+		sDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.StreamsDir, kind)
+		if mkErr := fileutil.MkdirAll(sDir, paths.DirPerm755); mkErr != nil {
+			logging.LogSwallowedError(mkErr)
+		}
+		if addErr := watcher.Add(sDir); addErr != nil {
+			logging.LogSwallowedError(addErr)
+		}
+		entries, rErr := fileutil.ReadDir(sDir)
+		if rErr != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if strings.HasSuffix(entry.Name(), ".json") {
+				if addErr := watcher.Add(filepath.Join(sDir, entry.Name())); addErr != nil {
+					logging.LogSwallowedError(addErr)
+				}
+			}
+		}
+	}
+	return watcher
+}
+
+func resetStreamDebounce(timer *time.Timer) (*time.Timer, <-chan time.Time) {
+	if timer == nil {
+		timer = time.NewTimer(50 * time.Millisecond)
+		return timer, timer.C
+	}
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+	timer.Reset(50 * time.Millisecond)
+	return timer, timer.C
+}
+
 // StreamJournalMutations handles outputting journal mutations either statically or continuously.
 func StreamJournalMutations(cmd *cobra.Command, projectRoot string, follow bool, limit int, format string, dashboard ...bool) error {
 	seen := make(map[string]bool)
 	isDashboard := len(dashboard) > 0 && dashboard[0]
 
-	// Fetch recent mutations
 	recent := readRecentJournalMutations(projectRoot, limit)
-
-	// Reverse to chronological order (oldest to newest)
-	for i, j := 0, len(recent)-1; i < j; i, j = i+1, j-1 {
-		recent[i], recent[j] = recent[j], recent[i]
-	}
+	reverseJournalMutations(recent)
 
 	if outFmt, ok := parseStateStructuredFormat(format); ok && !follow {
 		return cli.FormatOutputAs(cmd, outFmt, map[string]any{
@@ -65,48 +130,22 @@ func StreamJournalMutations(cmd *cobra.Command, projectRoot string, follow bool,
 
 	if !follow {
 		if isDashboard {
-			out := BuildDashboardView(projectRoot, recent)
-			return cli.WriteOutput(cmd, []byte(out))
+			return cli.WriteOutput(cmd, []byte(BuildDashboardView(projectRoot, recent)))
 		}
-		out := BuildStreamSummary(recent)
-		return cli.WriteOutput(cmd, []byte(out))
+		return cli.WriteOutput(cmd, []byte(BuildStreamSummary(recent)))
 	}
 
-	// Live streaming mode
-	if isDashboard {
-		_ = cli.WriteOutput(cmd, []byte(BuildDashboardView(projectRoot, recent)))
-	} else {
-		header := fmt.Sprintf("\n📡 Streaming Kernel State Seismograph (Watching %s)...\n", projectRoot)
-		header += "──────────────────────────────────────────────────────────────────────────────────────────\n"
-		_ = cli.WriteOutput(cmd, []byte(header))
+	writeStreamInitialBatch(cmd, projectRoot, isDashboard, recent, seen)
 
-		// Output initial batch
-		for _, m := range recent {
-			seen[m.ID] = true
-			_ = cli.WriteOutput(cmd, []byte(FormatMutationLine(m)+"\n"))
-		}
-	}
-
-	watcher, err := fsnotify.NewWatcher()
-	if err == nil {
-		defer watcher.Close()
-		for _, kind := range trackedStreamKinds {
-			sDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.StreamsDir, kind)
-			_ = fileutil.MkdirAll(sDir, paths.DirPerm755)
-			_ = watcher.Add(sDir)
-			if entries, rErr := fileutil.ReadDir(sDir); rErr == nil {
-				for _, entry := range entries {
-					if strings.HasSuffix(entry.Name(), ".json") {
-						_ = watcher.Add(filepath.Join(sDir, entry.Name()))
-					}
-				}
-			}
-		}
-	}
-
+	watcher := setupStreamWatcher(projectRoot)
 	var eventsCh <-chan fsnotify.Event
 	var errorsCh <-chan error
 	if watcher != nil {
+		defer func() {
+			if closeErr := watcher.Close(); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
+		}()
 		eventsCh = watcher.Events
 		errorsCh = watcher.Errors
 	}
@@ -121,18 +160,15 @@ func StreamJournalMutations(cmd *cobra.Command, projectRoot string, follow bool,
 
 	renderLatest := func() {
 		current := readRecentJournalMutations(projectRoot, limit)
-		// Reverse to chronological
-		for i, j := 0, len(current)-1; i < j; i, j = i+1, j-1 {
-			current[i], current[j] = current[j], current[i]
-		}
+		reverseJournalMutations(current)
 		if isDashboard {
-			_ = cli.WriteOutput(cmd, []byte("\033[H\033[2J"+BuildDashboardView(projectRoot, current)))
-		} else {
-			for _, m := range current {
-				if !seen[m.ID] {
-					seen[m.ID] = true
-					_ = cli.WriteOutput(cmd, []byte(FormatMutationLine(m)+"\n"))
-				}
+			writeStreamOutput(cmd, "\033[H\033[2J"+BuildDashboardView(projectRoot, current))
+			return
+		}
+		for _, m := range current {
+			if !seen[m.ID] {
+				seen[m.ID] = true
+				writeStreamOutput(cmd, FormatMutationLine(m)+"\n")
 			}
 		}
 	}
@@ -145,30 +181,19 @@ func StreamJournalMutations(cmd *cobra.Command, projectRoot string, follow bool,
 	for {
 		select {
 		case <-ctx.Done():
-			_ = cli.WriteOutput(cmd, []byte("\n[Stream closed]\n"))
+			writeStreamOutput(cmd, "\n[Stream closed]\n")
 			return nil
 		case event, ok := <-eventsCh:
 			if !ok {
 				return nil
 			}
-			if event.Has(fsnotify.Create) && strings.HasSuffix(event.Name, ".json") {
-				if watcher != nil {
-					_ = watcher.Add(event.Name)
+			if event.Has(fsnotify.Create) && strings.HasSuffix(event.Name, ".json") && watcher != nil {
+				if addErr := watcher.Add(event.Name); addErr != nil {
+					logging.LogSwallowedError(addErr)
 				}
 			}
 			if event.Has(fsnotify.Write) || event.Has(fsnotify.Create) {
-				if debounceTimer == nil {
-					debounceTimer = time.NewTimer(50 * time.Millisecond)
-				} else {
-					if !debounceTimer.Stop() {
-						select {
-						case <-debounceTimer.C:
-						default:
-						}
-					}
-					debounceTimer.Reset(50 * time.Millisecond)
-				}
-				debounceCh = debounceTimer.C
+				debounceTimer, debounceCh = resetStreamDebounce(debounceTimer)
 			}
 		case <-debounceCh:
 			renderLatest()
