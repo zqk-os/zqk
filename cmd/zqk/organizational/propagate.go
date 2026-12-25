@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -28,10 +29,14 @@ func NewPropagateCmd() *cobra.Command {
 
 func runPropagate(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		changeID, _ := cmd.Flags().GetString("change")
-		impactFlag, _ := cmd.Flags().GetString("impact-analysis")
-		confirm, _ := cmd.Flags().GetBool("confirm")
-		dryRun, _ := cmd.Flags().GetBool("dry-run")
+		var flags clipkg.FlagBag
+		changeID := flags.String(cmd, "change")
+		impactFlag := flags.String(cmd, "impact-analysis")
+		confirm := flags.Bool(cmd, "confirm")
+		dryRun := flags.Bool(cmd, "dry-run")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 
 		if changeID == emptyValue {
 			return errfmt.Errorf("--change is required")
@@ -107,12 +112,13 @@ func runPropagate(cmd *cobra.Command, args []string) error {
 			}
 		}
 
-		if confirm && !dryRun {
+		switch {
+		case confirm && !dryRun:
 			summary += fmt.Sprintf("✓ %d objects updated with last_propagated_change_ref\n", updated)
 			summary += "✓ Change propagation complete\n"
-		} else if dryRun {
+		case dryRun:
 			summary += fmt.Sprintf("Dry run: %d objects would be updated (use --confirm to apply)\n", total)
-		} else {
+		default:
 			summary += fmt.Sprintf("Use --confirm to update %d affected objects, or --dry-run to preview.\n", total)
 		}
 
@@ -124,7 +130,8 @@ func runPropagate(cmd *cobra.Command, args []string) error {
 func getOrCreateImpactAnalysis(ctx context.Context, store storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, changeObj map[string]any, changeID string, logger logging.Logger) string {
 	refs, _ := changeObj[objects.FieldKeyImpactAnalysisRefs].([]any)
 	if len(refs) > 0 {
-		if last, ok := refs[len(refs)-1].(string); ok && last != emptyValue {
+		lastRef := refs[len(refs)-1]
+		if last, ok := lastRef.(string); ok && last != emptyValue {
 			return last
 		}
 	}
@@ -136,7 +143,7 @@ func getOrCreateImpactAnalysis(ctx context.Context, store storage.ObjectStorageP
 			objects.FieldKeyChangeRef: changeID,
 		},
 	}); err == nil && res != nil && len(res.Objects) > 0 {
-		if id, ok := res.Objects[len(res.Objects)-1][objects.FieldKeyID].(string); ok && id != emptyValue {
+		if id := objects.GetString(res.Objects[len(res.Objects)-1], objects.FieldKeyID); id != emptyValue {
 			return id
 		}
 	}
@@ -147,7 +154,7 @@ func getOrCreateImpactAnalysis(ctx context.Context, store storage.ObjectStorageP
 			for i := len(draftIDs) - 1; i >= 0; i-- {
 				dID := draftIDs[i]
 				if obj, readErr := store.Read(ctx, secCtx, dID); readErr == nil && obj != nil {
-					if ref, _ := obj[objects.FieldKeyChangeRef].(string); ref == changeID {
+					if objects.GetString(obj, objects.FieldKeyChangeRef) == changeID {
 						return dID
 					}
 				}
@@ -156,7 +163,7 @@ func getOrCreateImpactAnalysis(ctx context.Context, store storage.ObjectStorageP
 	}
 
 	domainLogger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	analyzer := orgdomain.NewImpactAnalyzer(storage.NewOrganizationalStorageAdapter(store), domainLogger, secCtx)
+	analyzer := orgdomain.NewImpactAnalyzer(defaultOrgStorageAdapterProvider(store), domainLogger, secCtx)
 	impactID, err := analyzer.AnalyzeChange(ctx, changeID)
 	if err != nil {
 		logging.Fluent(logger).Warn("Failed to create impact analysis for propagate").

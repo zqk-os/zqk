@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/cmd/zqk/ambient"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
@@ -23,6 +24,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
 )
+
+var defaultProcessGroupManagerProvider = overseer.NewProcessGroupManager
 
 // NewDaemonCmd creates the root daemon command for process group supervision.
 func NewDaemonCmd() *cobra.Command {
@@ -297,9 +300,13 @@ func newStatusCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		enabledOnly, _ := cmd.Flags().GetBool("enabled-only")
-		staleOnly, _ := cmd.Flags().GetBool("stale-only")
-		strictMode, _ := cmd.Flags().GetBool("strict")
+		var flags clipkg.FlagBag
+		enabledOnly := flags.Bool(cmd, "enabled-only")
+		staleOnly := flags.Bool(cmd, "stale-only")
+		strictMode := flags.Bool(cmd, "strict")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 		opts := statusFilterOptions{
 			EnabledOnly: enabledOnly,
 			StaleOnly:   staleOnly,
@@ -375,7 +382,11 @@ func newRestartCmd() *cobra.Command {
 	cmd.Flags().Bool("recycle", false, "Stop standalone and overseer daemons for this project and restart under the overseer on the current binary")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		projectRoot, client := getDaemonClient(cmd)
-		recycleFlag, _ := cmd.Flags().GetBool("recycle")
+		var flags clipkg.FlagBag
+		recycleFlag := flags.Bool(cmd, "recycle")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 
 		if len(args) == 0 || recycleFlag {
 			res, err := overseer.RecycleProjectDaemons(cmd.Context(), overseer.RecycleOptions{
@@ -414,7 +425,11 @@ func newRecycleCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewDaemonRecycleCommandBuilder()
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		projectRoot := resolveProjectRoot(cmd)
-		stopOnly, _ := cmd.Flags().GetBool("stop-only")
+		var flags clipkg.FlagBag
+		stopOnly := flags.Bool(cmd, "stop-only")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 
 		res, err := overseer.RecycleProjectDaemons(cmd.Context(), overseer.RecycleOptions{
 			ProjectRoot: projectRoot,
@@ -461,11 +476,15 @@ func newAddCmd() *cobra.Command {
 		name := args[0]
 		commandArgs := args[1:]
 
-		description, _ := cmd.Flags().GetString("description")
-		restartPolicyStr, _ := cmd.Flags().GetString("restart-policy")
-		maxRestarts, _ := cmd.Flags().GetInt("max-restarts")
-		workingDir, _ := cmd.Flags().GetString("working-dir")
-		enabled, _ := cmd.Flags().GetBool("enabled")
+		var flags clipkg.FlagBag
+		description := flags.String(cmd, "description")
+		restartPolicyStr := flags.String(cmd, "restart-policy")
+		maxRestarts := flags.Int(cmd, "max-restarts")
+		workingDir := flags.String(cmd, "working-dir")
+		enabled := flags.Bool(cmd, "enabled")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 
 		desiredState := overseer.DesiredStateDisabled
 		if enabled {
@@ -563,14 +582,16 @@ func newRunCmd() *cobra.Command {
 		if err != nil {
 			var alreadyRunning *singleton.ErrDaemonAlreadyRunning
 			if errors.As(err, &alreadyRunning) {
-				_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Overseer daemon is already running for %s (PID: %d). Existing instance retained.\n", projectRoot, alreadyRunning.PID)))
+				if writeErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("Overseer daemon is already running for %s (PID: %d). Existing instance retained.\n", projectRoot, alreadyRunning.PID))); writeErr != nil {
+					logging.LogSwallowedError(writeErr)
+				}
 				return nil
 			}
 			return err
 		}
 		defer releaseLock()
 
-		pgMgr, err := overseer.NewProcessGroupManager(true)
+		pgMgr, err := defaultProcessGroupManagerProvider(true)
 		if err != nil {
 			return errfmt.Newf("initialize process group manager").Wrap(err)
 		}
@@ -591,7 +612,11 @@ func newRunCmd() *cobra.Command {
 		if err := ipcServer.Start(); err != nil {
 			return errfmt.Newf("start IPC server").Wrap(err)
 		}
-		defer func() { _ = ipcServer.Stop() }()
+		defer func() {
+			if stopErr := ipcServer.Stop(); stopErr != nil {
+				logging.LogSwallowedError(stopErr)
+			}
+		}()
 
 		ctx, cancel := context.WithCancel(cmd.Context())
 		defer cancel()
@@ -635,11 +660,15 @@ func newServiceCmd() *cobra.Command {
 func newServiceInstallCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewDaemonServiceInstallCommandBuilder()
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		root, _ := cmd.Flags().GetString("root")
+		var flags clipkg.FlagBag
+		root := flags.String(cmd, "root")
+		bin := flags.String(cmd, "binary")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 		if root == "" {
 			root = resolveProjectRoot(cmd)
 		}
-		bin, _ := cmd.Flags().GetString("binary")
 
 		// Adopt any existing manual overseer before bootstrapping the LaunchAgent so the
 		// launchd-managed instance does not immediately exit with "already running" (#2701).
@@ -716,7 +745,9 @@ func adoptRunningOverseer(
 
 	if shutdownFn != nil {
 		shutCtx, cancel := context.WithTimeout(ctx, graceTimeout)
-		_ = shutdownFn(shutCtx, projectRoot)
+		if shutErr := shutdownFn(shutCtx, projectRoot); shutErr != nil {
+			logging.LogSwallowedError(shutErr)
+		}
 		cancel()
 	}
 
@@ -725,7 +756,10 @@ func adoptRunningOverseer(
 		ticker := time.NewTicker(pollInterval)
 		defer ticker.Stop()
 		for {
-			stillRunning, _, _ := isRunningFn(projectRoot)
+			stillRunning, _, probeErr := isRunningFn(projectRoot)
+			if probeErr != nil {
+				logging.LogSwallowedError(probeErr)
+			}
 			if !stillRunning {
 				return true
 			}
@@ -744,7 +778,9 @@ func adoptRunningOverseer(
 		return prevPID, true
 	}
 	if sigtermFn != nil {
-		_ = sigtermFn(prevPID)
+		if termErr := sigtermFn(prevPID); termErr != nil {
+			logging.LogSwallowedError(termErr)
+		}
 		if waitStopped(2 * time.Second) {
 			return prevPID, true
 		}
@@ -759,14 +795,20 @@ func newServiceUninstallCmd() *cobra.Command {
 
 		// 1. Stop all project daemons (ambient, scheduler host unit) so nothing is left behind
 		if projectRoot != "" {
-			_ = ambient.StopDaemon(projectRoot)
-			_ = hostservice.UninstallRoot(projectRoot)
+			if stopErr := ambient.StopDaemon(projectRoot); stopErr != nil {
+				logging.LogSwallowedError(stopErr)
+			}
+			if uninstallErr := hostservice.UninstallRoot(projectRoot); uninstallErr != nil {
+				logging.LogSwallowedError(uninstallErr)
+			}
 		}
 
 		// 2. Stop overseer process group if active
 		if _, client := getDaemonClient(cmd); client != nil {
 			ctx, cancel := context.WithTimeout(cmd.Context(), 3*time.Second)
-			_, _ = sendOverseerAction(ctx, client, "shutdown", "")
+			if _, shutErr := sendOverseerAction(ctx, client, "shutdown", ""); shutErr != nil {
+				logging.LogSwallowedError(shutErr)
+			}
 			cancel()
 		}
 
@@ -776,7 +818,10 @@ func newServiceUninstallCmd() *cobra.Command {
 		}
 
 		// 4. Clean up any legacy LaunchAgents / units scoped to this project root
-		cleaned, _ := overseer.CleanLegacyLaunchAgentsForRoot(projectRoot)
+		cleaned, cleanErr := overseer.CleanLegacyLaunchAgentsForRoot(projectRoot)
+		if cleanErr != nil {
+			logging.LogSwallowedError(cleanErr)
+		}
 
 		return cli.FormatOutput(cmd, map[string]any{
 			objects.FieldKeyStatus: objects.ObjectStatusUninstalled,

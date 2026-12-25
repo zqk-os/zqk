@@ -97,14 +97,18 @@ func runLLMServe(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	runtimeName, _ := cmd.Flags().GetString("runtime")
-	host, _ := cmd.Flags().GetString("host")
-	port, _ := cmd.Flags().GetInt("port")
-	start, _ := cmd.Flags().GetBool("start")
-	register, _ := cmd.Flags().GetBool("register")
-	projectRoot, _ := cmd.Flags().GetString("project-root")
-	timeout, _ := cmd.Flags().GetDuration("timeout")
-	format, _ := cmd.Flags().GetString("format")
+	var flags clipkg.FlagBag
+	runtimeName := flags.String(cmd, "runtime")
+	host := flags.String(cmd, "host")
+	port := flags.Int(cmd, "port")
+	start := flags.Bool(cmd, "start")
+	register := flags.Bool(cmd, "register")
+	projectRoot := flags.String(cmd, "project-root")
+	timeout := flags.Duration(cmd, "timeout")
+	format := flags.String(cmd, "format")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 
 	if register && strings.TrimSpace(projectRoot) == "" {
 		if cwd, err := fileutil.Getwd(); err == nil {
@@ -131,13 +135,14 @@ func runLLMServe(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(buf, "Selected Runtime:  %s (installed=%v)\n", res.SelectedRuntime, res.Installed)
 		fmt.Fprintf(buf, "Endpoint URL:      %s\n", res.BaseURL)
 		fmt.Fprintf(buf, "Model ID:          %s\n", res.ModelID)
-		if res.AlreadyRunning {
+		switch {
+		case res.AlreadyRunning:
 			fmt.Fprintf(buf, "Server State:      already running\n")
-		} else if res.Started {
+		case res.Started:
 			fmt.Fprintf(buf, "Server State:      started (pid=%d)\n", res.PID)
-		} else if res.Installed {
+		case res.Installed:
 			fmt.Fprintf(buf, "Start Command:     %s\n", res.Command)
-		} else {
+		default:
 			fmt.Fprintf(buf, "Install Runtime:   %s\n", res.InstallHint)
 			fmt.Fprintf(buf, "Then Start With:   %s\n", res.Command)
 		}

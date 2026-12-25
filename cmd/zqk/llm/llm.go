@@ -156,14 +156,18 @@ func runLLMSelect(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	secondaryName, _ := cmd.Flags().GetString("secondary")
-	modelOverride, _ := cmd.Flags().GetString("model")
-	baseURLOverride, _ := cmd.Flags().GetString("base-url")
-	secondaryModelOverride, _ := cmd.Flags().GetString("secondary-model")
-	projectRoot, _ := cmd.Flags().GetString("project-root")
-	format, _ := cmd.Flags().GetString("format")
+	var flags clipkg.FlagBag
+	secondaryName := flags.StringTrimmed(cmd, "secondary")
+	modelOverride := flags.StringTrimmed(cmd, "model")
+	baseURLOverride := flags.StringTrimmed(cmd, "base-url")
+	secondaryModelOverride := flags.StringTrimmed(cmd, "secondary-model")
+	projectRoot := flags.StringTrimmed(cmd, "project-root")
+	format := flags.String(cmd, "format")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 
-	if strings.TrimSpace(projectRoot) == "" {
+	if projectRoot == "" {
 		cwd, err := fileutil.Getwd()
 		if err != nil {
 			return errfmt.Newf("determine working directory").Wrap(err)
@@ -172,12 +176,12 @@ func runLLMSelect(cmd *cobra.Command, args []string) error {
 	}
 
 	selectedBaseURL := preset.BaseURL
-	if strings.TrimSpace(baseURLOverride) != "" {
-		selectedBaseURL = strings.TrimSpace(baseURLOverride)
+	if baseURLOverride != "" {
+		selectedBaseURL = baseURLOverride
 	}
 	selectedModel := preset.DefaultModel
-	if strings.TrimSpace(modelOverride) != "" {
-		selectedModel = strings.TrimSpace(modelOverride)
+	if modelOverride != "" {
+		selectedModel = modelOverride
 	}
 
 	res := ProviderSelectResult{
@@ -187,14 +191,14 @@ func runLLMSelect(cmd *cobra.Command, args []string) error {
 		RequiredEnvVar: preset.AuthEnvVar,
 	}
 
-	if trimmedSec := strings.TrimSpace(secondaryName); trimmedSec != "" {
-		secPreset, secErr := lookupProviderPreset(trimmedSec, "secondary ")
+	if secondaryName != "" {
+		secPreset, secErr := lookupProviderPreset(secondaryName, "secondary ")
 		if secErr != nil {
 			return secErr
 		}
 		secModel := secPreset.DefaultModel
-		if strings.TrimSpace(secondaryModelOverride) != "" {
-			secModel = strings.TrimSpace(secondaryModelOverride)
+		if secondaryModelOverride != "" {
+			secModel = secondaryModelOverride
 		}
 		res.SecondaryProvider = string(secPreset.EngineType)
 		res.SecondaryBaseURL = secPreset.BaseURL
@@ -202,6 +206,30 @@ func runLLMSelect(cmd *cobra.Command, args []string) error {
 		res.SecondaryEnvVar = secPreset.AuthEnvVar
 	}
 
+	if err := persistLLMSelection(projectRoot, &res); err != nil {
+		return err
+	}
+
+	return renderLLMOutput(cmd.OutOrStdout(), format, res, func(buf *bytes.Buffer) {
+		fmt.Fprintf(buf, "Selected LLM provider: %s\n", res.Provider)
+		fmt.Fprintf(buf, "Base URL:              %s\n", res.BaseURL)
+		fmt.Fprintf(buf, "Chat Model:            %s\n", res.ChatModel)
+		if res.RequiredEnvVar != "" {
+			fmt.Fprintf(buf, "Required Auth Env:     %s (not written to config; export in your shell)\n", res.RequiredEnvVar)
+		} else {
+			fmt.Fprintf(buf, "Required Auth Env:     none (local endpoint)\n")
+		}
+		if res.SecondaryProvider != "" {
+			fmt.Fprintf(buf, "Secondary Provider:    %s (%s, model=%s)\n", res.SecondaryProvider, res.SecondaryBaseURL, res.SecondaryChatModel)
+			if res.SecondaryEnvVar != "" {
+				fmt.Fprintf(buf, "Secondary Auth Env:    %s\n", res.SecondaryEnvVar)
+			}
+		}
+		fmt.Fprintf(buf, "Config Updated:        %s\n", res.ConfigPath)
+	})
+}
+
+func persistLLMSelection(projectRoot string, res *ProviderSelectResult) error {
 	cfgDir := filepath.Join(projectRoot, paths.ConfigDir)
 	if err := fileutil.MkdirAll(cfgDir, paths.DirPerm755); err != nil {
 		return errfmt.Newf("create config directory %s", cfgDir).Wrap(err)
@@ -240,24 +268,7 @@ func runLLMSelect(cmd *cobra.Command, args []string) error {
 	if err := fileutil.WriteFile(cfgPath, outBytes, paths.FilePerm644); err != nil {
 		return errfmt.Newf("write %s", cfgPath).Wrap(err)
 	}
-
-	return renderLLMOutput(cmd.OutOrStdout(), format, res, func(buf *bytes.Buffer) {
-		fmt.Fprintf(buf, "Selected LLM provider: %s\n", res.Provider)
-		fmt.Fprintf(buf, "Base URL:              %s\n", res.BaseURL)
-		fmt.Fprintf(buf, "Chat Model:            %s\n", res.ChatModel)
-		if res.RequiredEnvVar != "" {
-			fmt.Fprintf(buf, "Required Auth Env:     %s (not written to config; export in your shell)\n", res.RequiredEnvVar)
-		} else {
-			fmt.Fprintf(buf, "Required Auth Env:     none (local endpoint)\n")
-		}
-		if res.SecondaryProvider != "" {
-			fmt.Fprintf(buf, "Secondary Provider:    %s (%s, model=%s)\n", res.SecondaryProvider, res.SecondaryBaseURL, res.SecondaryChatModel)
-			if res.SecondaryEnvVar != "" {
-				fmt.Fprintf(buf, "Secondary Auth Env:    %s\n", res.SecondaryEnvVar)
-			}
-		}
-		fmt.Fprintf(buf, "Config Updated:        %s\n", res.ConfigPath)
-	})
+	return nil
 }
 
 func runLLMTest(cmd *cobra.Command, args []string) error {
@@ -348,11 +359,18 @@ type llmProbeSettings struct {
 
 // prepareLLMProbe resolves provider flags, applies overrides, and creates the probe context.
 func prepareLLMProbe(cmd *cobra.Command, args []string) (llmProbeSettings, error) {
-	modelOverride, _ := cmd.Flags().GetString("model")
-	baseURLOverride, _ := cmd.Flags().GetString("base-url")
-	timeout, _ := cmd.Flags().GetDuration("timeout")
-	format, _ := cmd.Flags().GetString("format")
-	noBenchmark, _ := cmd.Flags().GetBool("no-benchmark")
+	var flags clipkg.FlagBag
+	modelOverride := flags.StringTrimmed(cmd, "model")
+	baseURLOverride := flags.StringTrimmed(cmd, "base-url")
+	timeout := flags.Duration(cmd, "timeout")
+	format := flags.String(cmd, "format")
+	var noBenchmark bool
+	if cmd.Flags().Lookup("no-benchmark") != nil {
+		noBenchmark = flags.Bool(cmd, "no-benchmark")
+	}
+	if err := flags.Err(); err != nil {
+		return llmProbeSettings{}, err
+	}
 
 	cfg := llmpkg.DefaultConfig(cmd.Context())
 	if len(args) > 0 {
@@ -373,11 +391,11 @@ func prepareLLMProbe(cmd *cobra.Command, args []string) (llmProbeSettings, error
 		llmpkg.ApplyProviderAdapters(cfg)
 	}
 
-	if strings.TrimSpace(baseURLOverride) != "" {
-		cfg.BaseURL = strings.TrimSpace(baseURLOverride)
+	if baseURLOverride != "" {
+		cfg.BaseURL = baseURLOverride
 	}
-	if strings.TrimSpace(modelOverride) != "" {
-		cfg.ChatModel = strings.TrimSpace(modelOverride)
+	if modelOverride != "" {
+		cfg.ChatModel = modelOverride
 	}
 	if timeout > 0 {
 		cfg.ApplyTimeoutOverride(timeout, llmpkg.TimeoutSourceFlag)
