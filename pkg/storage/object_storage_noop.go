@@ -37,16 +37,16 @@ func (NoopObjectStorage) Delete(context.Context, *pkgctx.SecurityContext, string
 }
 
 //nolint:gocritic // Interface requires value semantics for ListFilter
-func (NoopObjectStorage) List(context.Context, *pkgctx.SecurityContext, *pkgctx.StorageContext, ListFilter) (*QueryResult, error) {
+func (NoopObjectStorage) List(context.Context, *pkgctx.SecurityContext, *StorageContext, ListFilter) (*QueryResult, error) {
 	return nil, ErrNoopObjectStorage
 }
 
-func (NoopObjectStorage) Query(context.Context, *pkgctx.SecurityContext, *pkgctx.StorageContext, Query) (*QueryResult, error) {
+func (NoopObjectStorage) Query(context.Context, *pkgctx.SecurityContext, *StorageContext, Query) (*QueryResult, error) {
 	return nil, ErrNoopObjectStorage
 }
 
 //nolint:gocritic // Interface requires value semantics for SearchQuery
-func (NoopObjectStorage) Search(context.Context, *pkgctx.SecurityContext, *pkgctx.StorageContext, SearchQuery) (*SearchResult, error) {
+func (NoopObjectStorage) Search(context.Context, *pkgctx.SecurityContext, *StorageContext, SearchQuery) (*SearchResult, error) {
 	return nil, ErrNoopObjectStorage
 }
 
@@ -80,7 +80,7 @@ func (NoopObjectStorage) Count(context.Context, *pkgctx.SecurityContext, ListFil
 }
 
 //nolint:gocritic // Interface requires value semantics for ListFilter
-func (NoopObjectStorage) Aggregate(context.Context, *pkgctx.SecurityContext, *pkgctx.StorageContext, ListFilter, []Aggregation) (*AggregateResult, error) {
+func (NoopObjectStorage) Aggregate(context.Context, *pkgctx.SecurityContext, *StorageContext, ListFilter, []Aggregation) (*AggregateResult, error) {
 	return nil, ErrNoopObjectStorage
 }
 

@@ -14,7 +14,7 @@ import (
 func (h *HybridObjectStorage) BulkCreate(ctx context.Context, secCtx *pkgctx.SecurityContext, objects []map[string]any) (*BulkResult, error) {
 	var ids []string
 	for _, obj := range objects {
-		if v, ok := obj[pkgobjects.FieldKeyID].(string); ok && v != "" {
+		if v := pkgobjects.GetString(obj, pkgobjects.FieldKeyID); v != "" {
 			ids = append(ids, v)
 		}
 	}
@@ -22,7 +22,7 @@ func (h *HybridObjectStorage) BulkCreate(ctx context.Context, secCtx *pkgctx.Sec
 	var result *BulkResult
 	var err error
 
-	_ = h.withBulkLocks(ids, func() error {
+	if lockErr := h.withBulkLocks(ids, func() error {
 		result, err = h.primary.BulkCreate(ctx, secCtx, objects)
 		if err != nil {
 			return err
@@ -42,7 +42,9 @@ func (h *HybridObjectStorage) BulkCreate(ctx context.Context, secCtx *pkgctx.Sec
 		}
 
 		return nil
-	})
+	}); lockErr != nil && err == nil {
+		err = lockErr
+	}
 
 	return result, err
 }
@@ -59,7 +61,7 @@ func (h *HybridObjectStorage) BulkUpdate(ctx context.Context, secCtx *pkgctx.Sec
 	var result *BulkResult
 	var err error
 
-	_ = h.withBulkLocks(ids, func() error {
+	if lockErr := h.withBulkLocks(ids, func() error {
 		result, err = h.primary.BulkUpdate(ctx, secCtx, updates)
 		if err != nil {
 			return err
@@ -74,7 +76,9 @@ func (h *HybridObjectStorage) BulkUpdate(ctx context.Context, secCtx *pkgctx.Sec
 		}
 
 		return nil
-	})
+	}); lockErr != nil && err == nil {
+		err = lockErr
+	}
 
 	return result, err
 }
@@ -89,7 +93,7 @@ func (h *HybridObjectStorage) BulkDelete(ctx context.Context, secCtx *pkgctx.Sec
 	var result *BulkResult
 	var err error
 
-	_ = h.withBulkLocks(ids, func() error {
+	if lockErr := h.withBulkLocks(ids, func() error {
 		result, err = h.primary.BulkDelete(ctx, secCtx, ids, cascade)
 		if err != nil {
 			return err
@@ -98,7 +102,7 @@ func (h *HybridObjectStorage) BulkDelete(ctx context.Context, secCtx *pkgctx.Sec
 		if result.SuccessCount > 0 {
 			successIDs := make([]string, 0, result.SuccessCount)
 			for _, m := range result.Results {
-				if id, ok := m[pkgobjects.FieldKeyID].(string); ok && id != "" {
+				if id := pkgobjects.GetString(m, pkgobjects.FieldKeyID); id != "" {
 					successIDs = append(successIDs, id)
 				}
 			}
@@ -113,7 +117,9 @@ func (h *HybridObjectStorage) BulkDelete(ctx context.Context, secCtx *pkgctx.Sec
 		}
 
 		return nil
-	})
+	}); lockErr != nil && err == nil {
+		err = lockErr
+	}
 
 	return result, err
 }

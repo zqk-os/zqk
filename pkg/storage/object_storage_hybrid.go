@@ -264,7 +264,7 @@ func (h *HybridObjectStorage) Delete(ctx context.Context, secCtx *pkgctx.Securit
 }
 
 // List lists objects using the primary provider, with optimization for high-volume kinds
-func (h *HybridObjectStorage) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter) (*QueryResult, error) {
+func (h *HybridObjectStorage) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, filter ListFilter) (*QueryResult, error) {
 	// Optimization: For high-volume kinds, prefer the secondary (file/stream) storage if it supports fast listing.
 	// This prevents massive graph scans from hanging the CLI.
 	if IsHighVolumeKindForCache(filter.Kind) {
@@ -274,7 +274,7 @@ func (h *HybridObjectStorage) List(ctx context.Context, secCtx *pkgctx.SecurityC
 }
 
 // Query executes a query on the primary provider
-func (h *HybridObjectStorage) Query(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, query Query) (*QueryResult, error) {
+func (h *HybridObjectStorage) Query(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, query Query) (*QueryResult, error) {
 	// Optimization: For high-volume kinds in simple filter queries, prefer secondary storage.
 	if query.Type == QueryTypeFilter && IsHighVolumeKindForCache(query.Kind) {
 		return h.secondary.Query(ctx, secCtx, storageCtx, query)
@@ -283,7 +283,7 @@ func (h *HybridObjectStorage) Query(ctx context.Context, secCtx *pkgctx.Security
 }
 
 // Search performs full-text search using the primary provider
-func (h *HybridObjectStorage) Search(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, query SearchQuery) (*SearchResult, error) {
+func (h *HybridObjectStorage) Search(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, query SearchQuery) (*SearchResult, error) {
 	return h.primary.Search(ctx, secCtx, storageCtx, query)
 }
 
@@ -314,7 +314,7 @@ func (h *HybridObjectStorage) Count(ctx context.Context, secCtx *pkgctx.Security
 }
 
 // Aggregate performs aggregations using the primary provider
-func (h *HybridObjectStorage) Aggregate(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter, aggregations []Aggregation) (*AggregateResult, error) {
+func (h *HybridObjectStorage) Aggregate(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, filter ListFilter, aggregations []Aggregation) (*AggregateResult, error) {
 	return h.primary.Aggregate(ctx, secCtx, storageCtx, filter, aggregations)
 }
 

@@ -190,10 +190,12 @@ func NewHashRegistry(ctx context.Context, kind, dir string) *HashRegistry {
 	}
 
 	// Register with global tracker for test teardown
-	_ = concurrency.RunInLock(&globalHashRegistryTrackerMu, func() error {
+	if err := concurrency.RunInLock(&globalHashRegistryTrackerMu, func() error {
 		globalHashRegistryTracker = append(globalHashRegistryTracker, hr)
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	return hr
 }
@@ -207,7 +209,7 @@ func ShutdownAllHashRegistriesForTesting() {
 // ShutdownHashRegistriesForProjectTesting shuts down HashRegistries belonging to a specific project.
 func ShutdownHashRegistriesForProjectTesting(projectRoot string) {
 	var regsToShutdown []*HashRegistry
-	_ = concurrency.RunInLock(&globalHashRegistryTrackerMu, func() error {
+	if err := concurrency.RunInLock(&globalHashRegistryTrackerMu, func() error {
 		var remaining []*HashRegistry
 		for _, hr := range globalHashRegistryTracker {
 			if projectRoot == "" || strings.HasPrefix(hr.dir, projectRoot) {
@@ -218,9 +220,13 @@ func ShutdownHashRegistriesForProjectTesting(projectRoot string) {
 		}
 		globalHashRegistryTracker = remaining
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	for _, hr := range regsToShutdown {
-		_ = hr.InitiateShutdown()
+		if err := hr.InitiateShutdown(); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	}
 }
 
@@ -256,7 +262,9 @@ func (hr *HashRegistry) SetHash(filename, hash string) {
 
 // LoadAndSetHash loads existing registry entries if available and sets the given file hash.
 func (hr *HashRegistry) LoadAndSetHash(filename, hash string) {
-	_ = hr.Load()
+	if err := hr.Load(); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	hr.SetHash(filename, hash)
 }
 

@@ -28,7 +28,7 @@ const (
 	highVolumeCASCountFastPathThreshold = 5000
 )
 
-func (f *FileObjectStorage) Query(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, query Query) (*QueryResult, error) {
+func (f *FileObjectStorage) Query(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, query Query) (*QueryResult, error) {
 	if query.Type != QueryTypeFilter {
 		return nil, errfmt.Errorf(ConstStreamFileBackendOnlySupportsFilterQueries)
 	}
@@ -105,23 +105,15 @@ func (f *FileObjectStorage) Exists(ctx context.Context, secCtx *pkgctx.SecurityC
 				return true, nil
 			}
 			_, hashErr := cas.GetHashForID(id)
-			if hashErr != nil {
-				if f.objectDraftPlaneExists(kind, id) {
-					_ = coupleObjectIDCacheLivePath(id, kind, f.objectDraftPlanePath(kind, id))
-					return true, nil
-				}
-				return false, nil
+			if hasHash := hashErr == nil; !hasHash {
+				return f.existsOnDraftPlaneAndCoupleCache(kind, id), nil
 			}
 			// Index can list an ID after the hash file was removed; existence requires on-disk file.
 			_, pathErr := cas.GetFilePathForID(id)
 			if pathErr == nil {
 				return true, nil
 			}
-			if f.objectDraftPlaneExists(kind, id) {
-				_ = coupleObjectIDCacheLivePath(id, kind, f.objectDraftPlanePath(kind, id))
-				return true, nil
-			}
-			return false, nil
+			return f.existsOnDraftPlaneAndCoupleCache(kind, id), nil
 		}
 		if f.objectDraftPlaneExists(kind, id) {
 			return true, nil
@@ -151,6 +143,16 @@ func (f *FileObjectStorage) Exists(ctx context.Context, secCtx *pkgctx.SecurityC
 	return fileExistsOnDisk(filePath, ConstStreamFailedToCheckFileExistence)
 }
 
+func (f *FileObjectStorage) existsOnDraftPlaneAndCoupleCache(kind, id string) bool {
+	if !f.objectDraftPlaneExists(kind, id) {
+		return false
+	}
+	if cacheErr := coupleObjectIDCacheLivePath(id, kind, f.objectDraftPlanePath(kind, id)); cacheErr != nil {
+		logging.LogSwallowedError(cacheErr)
+	}
+	return true
+}
+
 // Count counts objects matching the filter
 // More efficient than List() as it doesn't load objects into memory
 // Uses high-volume event cache for fast counts when available
@@ -165,213 +167,30 @@ func (f *FileObjectStorage) Count(ctx context.Context, secCtx *pkgctx.SecurityCo
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	// Check permission
 	if err := f.checkPermission(secCtx, "read", filter.Kind); err != nil {
 		return 0, err
 	}
 
-	// Revalidate CAS index against disk before reading any process-local caches so
-	// out-of-process mutations are immediately visible and Count() agrees with List().
 	f.refreshCASKindIfStale(filter.Kind)
 
-	// Try high-volume event cache for high-volume kinds (fast path; see high_volume_kinds.yaml)
-	// Optimization: check cache FIRST before stream/CAS scans as it's the fastest path.
 	if IsHighVolumeKindForCache(filter.Kind) {
-		cache := GetGlobalHighVolumeEventCache()
-		if cache != nil && cache.IsPopulatedForProject(f.projectRoot) {
-			// For CAS kinds, verify cache is not stale vs index (index is source of truth after reconciliation)
-			kindDir := filepath.Join(f.processDir, objects.GetDirectoryFromKind(filter.Kind))
-			if kindDir != emptyValue && f.usesContentAddressableStorage(filter.Kind) {
-				if cas, err := f.getContentAddressableStorage(filter.Kind); err == nil && cas != nil {
-					if indexIDs, listErr := cas.ListIDs(); listErr == nil {
-						indexCount := len(indexIDs)
-						cacheCount := cache.CountByKind(filter.Kind)
-						// If index differs from cache significantly (due to adds or deletes), cache is stale
-						if indexCount > 0 && (cacheCount < indexCount/highVolumeCacheStaleRatio || indexCount > cacheCount+highVolumeCacheStaleDelta || cacheCount > indexCount+highVolumeCacheStaleDelta) {
-							cache.InvalidateForProject(f.projectRoot)
-							// Fall through to countFromCASIndex so we return accurate count and can trigger reconcile
-						} else if indexCount == 0 {
-							// Index empty but cache populated - disk may have files; don't trust cache
-							diskCount, _err_83030943 := f.getCachedDiskCountOrScan(filter.Kind)
-							if _err_83030943 != nil {
-								logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, _err_83030943).Log()
-							}
-							if diskCount > cacheCount+highVolumeCacheStaleDelta || cacheCount > diskCount+highVolumeCacheStaleDelta {
-								cache.InvalidateForProject(f.projectRoot)
-							}
-						}
-					}
-				}
-			}
-
-			// Re-check after possible invalidation
-			if cache.IsPopulatedForProject(f.projectRoot) {
-				// Pipelineize the "canUseCache + created_at filter parsing + decide cache count" portion
-				// so the control-flow is criteria-scoped and stage-bound (instead of boolean-heavy nesting).
-				logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-
-				type cacheCountInput struct {
-					filter ListFilter
-					cache  *HighVolumeEventCache
-				}
-				type cacheCountDecision struct {
-					kind         string
-					cache        *HighVolumeEventCache
-					canUseCache  bool
-					timeFilter   map[string]any
-					haveTimeSpec bool
-				}
-				type cacheCountOutcome struct {
-					used  bool
-					count int
-				}
-
-				cacheCountDecisionWithCache := func(payload any) (*cacheCountDecision, bool) {
-					in, ok := nildecode.DecodeNonNilPayload[*cacheCountDecision](payload)
-					if !ok {
-						return nil, false
-					}
-					if in.cache == nil {
-						return nil, false
-					}
-					return in, true
-				}
-
-				pl := pipeline.NewBuilder(ConstStreamHighVolumeCacheCount, logger).
-					WithMetricsConfig(pipeline.DefaultMetricsConfig(logger)).
-					WithProfile(string(pkgctx.ProfileSystem)).
-					AddStage(pipeline.StageIngest, func(pctx *pipeline.Context, payload any) (any, error) {
-						return payload, nil
-					}).
-					AddStage(pipeline.StageNormalize, func(pctx *pipeline.Context, payload any) (any, error) {
-						in, ok := nildecode.DecodeNonNilPayload[*cacheCountInput](payload)
-						if !ok {
-							return nil, errfmt.Errorf(ConstStreamNormalizeExpectedCachecountinputGotType, payload)
-						}
-
-						canUseCache := true
-						var timeFilter map[string]any
-						if filters := in.filter.Filters; filters != nil {
-							tf, ok := filters[objects.FieldKeyCreatedAt].(map[string]any)
-							when.When(func() bool { return ok }).Then(func() {
-								timeFilter = tf
-							}).OrElse(func() {
-								if len(filters) > 1 || (len(filters) == 1 && filters[objects.FieldKeyCreatedAt] == nil) {
-									canUseCache = false
-								}
-							}).Run()
-						}
-
-						// Whether caller supplied any created_at map at all (timeFilter nil means either:
-						// no filters, or created_at wasn't a map and we didn't explicitly disable cache).
-						haveTimeSpec := timeFilter != nil
-						return &cacheCountDecision{
-							kind:         in.filter.Kind,
-							cache:        in.cache,
-							canUseCache:  canUseCache,
-							timeFilter:   timeFilter,
-							haveTimeSpec: haveTimeSpec,
-						}, nil
-					}).
-					AddStage(pipeline.StageCommit, func(pctx *pipeline.Context, payload any) (any, error) {
-						in, ok := cacheCountDecisionWithCache(payload)
-						if !ok {
-							return &cacheCountOutcome{used: false}, nil
-						}
-						if !in.canUseCache {
-							return &cacheCountOutcome{used: false}, nil
-						}
-
-						// No filters on created_at -> use cache count by kind
-						if in.timeFilter == nil {
-							return &cacheCountOutcome{used: true, count: in.cache.CountByKind(in.kind)}, nil
-						}
-
-						// Parse time window from filters (RFC3339)
-						var startTime, endTime time.Time
-						if lt := objects.GetString(in.timeFilter, "$lt"); lt != "" {
-							if t, err := time.Parse(time.RFC3339, lt); err == nil {
-								endTime = t
-							}
-						}
-						if lte := objects.GetString(in.timeFilter, "$lte"); lte != "" {
-							if t, err := time.Parse(time.RFC3339, lte); err == nil {
-								endTime = t
-							}
-						}
-						if gte := objects.GetString(in.timeFilter, "$gte"); gte != "" {
-							if t, err := time.Parse(time.RFC3339, gte); err == nil {
-								startTime = t
-							}
-						}
-						if gt := objects.GetString(in.timeFilter, "$gt"); gt != "" {
-							if t, err := time.Parse(time.RFC3339, gt); err == nil {
-								startTime = t.Add(time.Nanosecond) // Make exclusive
-							}
-						}
-
-						if startTime.IsZero() && endTime.IsZero() {
-							// created_at was a map, but it didn't yield a valid window; preserve fall-through.
-							return &cacheCountOutcome{used: false}, nil
-						}
-
-						if startTime.IsZero() {
-							startTime = time.Time{} // Beginning of time
-						}
-						if endTime.IsZero() {
-							endTime = time.Now().UTC().Add(24 * time.Hour) // Future
-						}
-
-						return &cacheCountOutcome{used: true, count: in.cache.CountByTimeWindow(startTime, endTime)}, nil
-					}).
-					AddStage(pipeline.StageFinalize, func(pctx *pipeline.Context, payload any) (any, error) {
-						return payload, nil
-					}).
-					Build()
-
-				out, runErr := pl.Run(&pipeline.Context{Ctx: ctx, Outcome: make(map[string]any)}, &cacheCountInput{filter: filter, cache: cache})
-				if runErr == nil {
-					if oc, ok := out.(*cacheCountOutcome); ok && oc != nil && oc.used {
-						return oc.count, nil
-					}
-				}
-			}
+		if count, ok := f.tryHighVolumeCacheCount(ctx, filter); ok {
+			return count, nil
 		}
 	}
 
-	// Stream-backed kinds: count from stream registry and segments.
-	// Optimization: process these BEFORE the listing semaphore to avoid blocking high-volume cleanup
-	// behind slow legacy YAML/CAS scans.
 	if StreamStorageEnabledForKind(filter.Kind) {
-		// Optimization: if no filters, use fast path (registry + segment lines)
-		if len(filter.Filters) == 0 {
-			casAndLegacy := 0
-			if f.usesContentAddressableStorage(filter.Kind) {
-				casIDs, _err_83036350 := f.getContentAddressableStorageIDs(filter.Kind)
-				if _err_83036350 != nil {
-					logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, _err_83036350).Log()
-				}
-				casAndLegacy = len(casIDs)
-			}
-			streamCount := len(ListStreamIDsFromPersistentRegistry(f.projectRoot, filter.Kind))
-			return casAndLegacy + streamCount, nil
-		}
-		// With filters: use stream-aware line-by-line count to avoid OOM for millions of objects
-		return f.countStreamSegmentsWithFilters(ctx, secCtx, filter)
+		return f.countStreamBackedKind(ctx, secCtx, filter)
 	}
 
-	// Get directory for this kind
 	dirName := objects.GetDirectoryFromKind(filter.Kind)
 	if dirName == emptyValue {
 		return 0, errfmt.Errorf(ConstStreamUnknownObjectKindStr, filter.Kind)
 	}
 
 	kindDir := filepath.Join(f.processDir, dirName)
-
-	// Check if this kind uses bucketed storage
 	usesBucketing := f.usesBucketedStorage(filter.Kind, kindDir)
 
-	// If no filters, count efficiently. All kinds are CAS: use index + legacy ID-named scan (same as List) so Count matches List.
 	if len(filter.Filters) == 0 {
 		if f.usesContentAddressableStorage(filter.Kind) {
 			return f.countFromCASIndex(ctx, filter.Kind, kindDir)
@@ -379,9 +198,187 @@ func (f *FileObjectStorage) Count(ctx context.Context, secCtx *pkgctx.SecurityCo
 		return f.countFiles(ctx, kindDir, usesBucketing)
 	}
 
-	// With filters (including namespace_id), evaluate the same filter predicate as List()
-	// so Count() and List() always agree across all namespaces and object kinds.
 	return f.countWithFilters(ctx, kindDir, filter, usesBucketing)
+}
+
+func (f *FileObjectStorage) tryHighVolumeCacheCount(ctx context.Context, filter ListFilter) (int, bool) {
+	cache := GetGlobalHighVolumeEventCache()
+	if cache == nil || !cache.IsPopulatedForProject(f.projectRoot) {
+		return 0, false
+	}
+	f.invalidateHighVolumeCacheIfStale(cache, filter.Kind)
+	if !cache.IsPopulatedForProject(f.projectRoot) {
+		return 0, false
+	}
+	return f.runHighVolumeCacheCountPipeline(ctx, filter, cache)
+}
+
+func (f *FileObjectStorage) invalidateHighVolumeCacheIfStale(cache *HighVolumeEventCache, kind string) {
+	kindDir := filepath.Join(f.processDir, objects.GetDirectoryFromKind(kind))
+	if kindDir == emptyValue || !f.usesContentAddressableStorage(kind) {
+		return
+	}
+	cas, err := f.getContentAddressableStorage(kind)
+	if err != nil || cas == nil {
+		return
+	}
+	indexIDs, listErr := cas.ListIDs()
+	if listErr != nil {
+		return
+	}
+	indexCount := len(indexIDs)
+	cacheCount := cache.CountByKind(kind)
+	if indexCount > 0 && (cacheCount < indexCount/highVolumeCacheStaleRatio || indexCount > cacheCount+highVolumeCacheStaleDelta || cacheCount > indexCount+highVolumeCacheStaleDelta) {
+		cache.InvalidateForProject(f.projectRoot)
+		return
+	}
+	if indexCount == 0 {
+		diskCount, diskErr := f.getCachedDiskCountOrScan(kind)
+		if diskErr != nil {
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, diskErr).Log()
+		}
+		if diskCount > cacheCount+highVolumeCacheStaleDelta || cacheCount > diskCount+highVolumeCacheStaleDelta {
+			cache.InvalidateForProject(f.projectRoot)
+		}
+	}
+}
+
+type hvCacheCountInput struct {
+	filter ListFilter
+	cache  *HighVolumeEventCache
+}
+
+type hvCacheCountDecision struct {
+	kind         string
+	cache        *HighVolumeEventCache
+	canUseCache  bool
+	timeFilter   map[string]any
+	haveTimeSpec bool
+}
+
+type hvCacheCountOutcome struct {
+	used  bool
+	count int
+}
+
+func (f *FileObjectStorage) runHighVolumeCacheCountPipeline(ctx context.Context, filter ListFilter, cache *HighVolumeEventCache) (int, bool) {
+	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	pl := pipeline.NewBuilder(ConstStreamHighVolumeCacheCount, logger).
+		WithMetricsConfig(pipeline.DefaultMetricsConfig(logger)).
+		WithProfile(string(pkgctx.ProfileSystem)).
+		AddStage(pipeline.StageIngest, func(pctx *pipeline.Context, payload any) (any, error) {
+			return payload, nil
+		}).
+		AddStage(pipeline.StageNormalize, normalizeHighVolumeCacheCount).
+		AddStage(pipeline.StageCommit, commitHighVolumeCacheCount).
+		AddStage(pipeline.StageFinalize, func(pctx *pipeline.Context, payload any) (any, error) {
+			return payload, nil
+		}).
+		Build()
+
+	out, runErr := pl.Run(&pipeline.Context{Ctx: ctx, Outcome: make(map[string]any)}, &hvCacheCountInput{filter: filter, cache: cache})
+	if runErr == nil {
+		if oc, ok := out.(*hvCacheCountOutcome); ok && oc != nil && oc.used {
+			return oc.count, true
+		}
+	}
+	return 0, false
+}
+
+func normalizeHighVolumeCacheCount(_ *pipeline.Context, payload any) (any, error) {
+	in, ok := nildecode.DecodeNonNilPayload[*hvCacheCountInput](payload)
+	if !ok {
+		return nil, errfmt.Errorf(ConstStreamNormalizeExpectedCachecountinputGotType, payload)
+	}
+	canUseCache := true
+	var timeFilter map[string]any
+	if filters := in.filter.Filters; filters != nil {
+		tf, tfOK := filters[objects.FieldKeyCreatedAt].(map[string]any)
+		when.When(func() bool { return tfOK }).Then(func() {
+			timeFilter = tf
+		}).OrElse(func() {
+			if len(filters) > 1 || (len(filters) == 1 && filters[objects.FieldKeyCreatedAt] == nil) {
+				canUseCache = false
+			}
+		}).Run()
+	}
+	return &hvCacheCountDecision{
+		kind:         in.filter.Kind,
+		cache:        in.cache,
+		canUseCache:  canUseCache,
+		timeFilter:   timeFilter,
+		haveTimeSpec: timeFilter != nil,
+	}, nil
+}
+
+func commitHighVolumeCacheCount(_ *pipeline.Context, payload any) (any, error) {
+	in, ok := nildecode.DecodeNonNilPayload[*hvCacheCountDecision](payload)
+	if !ok || in.cache == nil || !in.canUseCache {
+		return &hvCacheCountOutcome{used: false}, nil
+	}
+	if in.timeFilter == nil {
+		return &hvCacheCountOutcome{used: true, count: in.cache.CountByKind(in.kind)}, nil
+	}
+
+	startTime, endTime, valid := parseCreatedAtWindow(in.timeFilter)
+	if !valid {
+		return &hvCacheCountOutcome{used: false}, nil
+	}
+	return &hvCacheCountOutcome{used: true, count: in.cache.CountByTimeWindow(startTime, endTime)}, nil
+}
+
+func parseCreatedAtWindow(timeFilter map[string]any) (time.Time, time.Time, bool) {
+	var startTime, endTime time.Time
+	for _, op := range []struct {
+		key       string
+		isEnd     bool
+		exclusive bool
+	}{
+		{key: "$lt", isEnd: true},
+		{key: "$lte", isEnd: true},
+		{key: "$gte"},
+		{key: "$gt", exclusive: true},
+	} {
+		raw := objects.GetString(timeFilter, op.key)
+		if raw == "" {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			continue
+		}
+		switch {
+		case op.isEnd:
+			endTime = t
+		case op.exclusive:
+			startTime = t.Add(time.Nanosecond)
+		default:
+			startTime = t
+		}
+	}
+	if startTime.IsZero() && endTime.IsZero() {
+		return time.Time{}, time.Time{}, false
+	}
+	if endTime.IsZero() {
+		endTime = time.Now().UTC().Add(24 * time.Hour)
+	}
+	return startTime, endTime, true
+}
+
+func (f *FileObjectStorage) countStreamBackedKind(ctx context.Context, secCtx *pkgctx.SecurityContext, filter ListFilter) (int, error) {
+	if len(filter.Filters) == 0 {
+		casAndLegacy := 0
+		if f.usesContentAddressableStorage(filter.Kind) {
+			casIDs, casErr := f.getContentAddressableStorageIDs(filter.Kind)
+			if casErr != nil {
+				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, casErr).Log()
+			}
+			casAndLegacy = len(casIDs)
+		}
+		streamCount := len(ListStreamIDsFromPersistentRegistry(f.projectRoot, filter.Kind))
+		return casAndLegacy + streamCount, nil
+	}
+	return f.countStreamSegmentsWithFilters(ctx, secCtx, filter)
 }
 
 // countFromCASIndex counts objects using the CAS index and legacy ID-named files (same as List).

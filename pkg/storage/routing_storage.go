@@ -74,17 +74,17 @@ func (r *RoutingObjectStorage) Delete(ctx context.Context, secCtx *pkgctx.Securi
 }
 
 // List lists objects with filtering, sorting, pagination, and grouping
-func (r *RoutingObjectStorage) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter) (*QueryResult, error) {
+func (r *RoutingObjectStorage) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, filter ListFilter) (*QueryResult, error) {
 	return r.factory.GetStorageForKind(filter.Kind).List(ctx, secCtx, storageCtx, filter)
 }
 
 // Query executes a custom query
-func (r *RoutingObjectStorage) Query(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, query Query) (*QueryResult, error) {
+func (r *RoutingObjectStorage) Query(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, query Query) (*QueryResult, error) {
 	return r.factory.GetStorageForKind(query.Kind).Query(ctx, secCtx, storageCtx, query)
 }
 
 // Search performs full-text search across objects
-func (r *RoutingObjectStorage) Search(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, query SearchQuery) (*SearchResult, error) {
+func (r *RoutingObjectStorage) Search(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, query SearchQuery) (*SearchResult, error) {
 	// Search can be cross-kind, so we use the default storage
 	return r.factory.GetStorage().Search(ctx, secCtx, storageCtx, query)
 }
@@ -141,7 +141,7 @@ func (r *RoutingObjectStorage) Count(ctx context.Context, secCtx *pkgctx.Securit
 }
 
 // Aggregate performs aggregations on objects matching the filter
-func (r *RoutingObjectStorage) Aggregate(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter, aggregations []Aggregation) (*AggregateResult, error) {
+func (r *RoutingObjectStorage) Aggregate(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, filter ListFilter, aggregations []Aggregation) (*AggregateResult, error) {
 	return r.factory.GetStorageForKind(filter.Kind).Aggregate(ctx, secCtx, storageCtx, filter, aggregations)
 }
 
