@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zqk-os/zqk/pkg/cli/flagutil"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -42,103 +43,69 @@ func init() {
 	// Register default cache item strategies (loads from environment if configured)
 	RegisterDefaultDiagnosticStrategies()
 
-	// Register a listener for cache invalidation contexts
-	// This listener will be triggered when a CacheInvalidationContext reaches StatePending
-	// It runs asynchronously to avoid blocking the main thread
+	registerCacheInvalidationListener()
+	registerStorageQueueCallbacksAndShutdown()
+	registerCacheFreshnessListener()
+	registerBlockingCheckListener()
+}
+
+func registerCacheInvalidationListener() {
 	pkgctx.RegisterListener(
 		pkgctx.StatePending,
-		func(ctx stdcontext.Context, contextObj any) (any, error) {
-			// Type assert to CacheInvalidationContext
+		func(_ stdcontext.Context, contextObj any) (any, error) {
 			cacheCtx, ok := contextObj.(*pkgctx.CacheInvalidationContext)
 			if !ok {
-				// Not a CacheInvalidationContext, skip (other listeners may handle it)
-				// This prevents errors when other context types (e.g., BlockingCheckContext) are processed
 				return nil, nil
 			}
-
-			// Perform the actual cache invalidation
 			if len(cacheCtx.IDs) == 0 {
 				return 0, nil
 			}
-
-			// Use the registered handler (object ID cache)
 			if cacheInvalidationHandler == nil {
 				return nil, errfmt.Errorf("cache invalidation handler not registered")
 			}
-
 			count := cacheInvalidationHandler(cacheCtx.IDs, cacheCtx.ProjectRoot)
-
-			// Keep validation state cache (violation cache) in sync: invalidate same IDs
-			// so the next system check re-validates these objects.
 			InvalidateValidationStateCacheForObjects(cacheCtx.ProjectRoot, cacheCtx.IDs)
-
 			return count, nil
 		},
 		pkgctx.ListenerConfig{
 			Name:     "cache_invalidation",
-			Async:    true, // Run in goroutine (non-blocking)
-			Priority: 0,    // High priority (execute first)
-			Required: true, // Must succeed (but only for CacheInvalidationContext)
+			Async:    true,
+			Priority: 0,
+			Required: true,
 		},
 	)
+}
 
-	// Register CAS index write queue event listeners for coordinator integration.
-	// Wires the observer directly onto the queue instance, decoupling storage internals from presentation mutation.
+func registerStorageQueueCallbacksAndShutdown() {
 	caspkg.GetGlobalListingIndexWriteQueue().RegisterBatchEventListener(caspkg.ListingIndexBatchEventFunc(emitListingIndexBatchEventViaCoordinator))
 	caspkg.SetListingIndexStateChangeEventCallback(emitListingIndexStateChangeEventViaCoordinator)
-
-	// Register I/O queue state change event callback for coordinator integration
 	storage.SetIOQueueStateChangeEventCallback(emitIOQueueStateChangeEventViaCoordinator)
-
-	// Register orphan cleanup queue event callback for coordinator integration
-	// This allows the cleanup queue to emit events via coordinator without import cycles
 	caspkg.SetOrphanCleanupEventCallback(emitOrphanCleanupEventViaCoordinator)
-
-	// Register hash registry event callback for coordinator integration
-	// This allows hash registry save operations to emit events via coordinator without import cycles
 	storage.SetHashRegistryEventCallback(emitHashRegistryEventViaCoordinator)
-
-	// Register audit buffer flush event callback for coordinator integration
-	// This allows audit buffer flush operations to emit events via coordinator without import cycles
 	storage.SetAuditBufferFlushEventCallback(emitAuditBufferFlushEventViaCoordinator)
-
-	// Register change journal event callback for coordinator integration
-	// This allows change journal entry creation to emit events via coordinator without import cycles
 	storage.SetChangeJournalEventCallback(emitChangeJournalEventViaCoordinator)
 
-	// Register all storage queues with shutdown coordinator for graceful shutdown
-	// This ensures all queues participate in coordinated shutdown and drain operations
 	shutdownCoordinator := storage.GetGlobalShutdownCoordinator()
 	shutdownCoordinator.RegisterQueue(caspkg.GetGlobalOrphanCleanupQueue())
 	shutdownCoordinator.RegisterQueue(caspkg.GetGlobalListingIndexWriteQueue())
-	// Note: init() runs before command context exists, use system context
-	// This is acceptable for package initialization
 	shutdownCoordinator.RegisterQueue(storage.GetGlobalIOQueueManager(pkgctx.NewSystemContext()))
 	shutdownCoordinator.RegisterQueue(storage.GetGlobalHashRegistryManager())
+}
 
-	// Register a listener for cache freshness contexts
-	// This listener will be triggered when a CacheFreshnessContext reaches StatePending
-	// It runs asynchronously to avoid blocking the main thread
+func registerCacheFreshnessListener() {
 	pkgctx.RegisterListener(
 		pkgctx.StatePending,
-		func(ctx stdcontext.Context, contextObj any) (any, error) {
-			// Type assert to CacheFreshnessContext
+		func(_ stdcontext.Context, contextObj any) (any, error) {
 			freshnessCtx, ok := contextObj.(*pkgctx.CacheFreshnessContext)
 			if !ok {
-				// Not a CacheFreshnessContext, skip (other listeners may handle it)
 				return nil, nil
 			}
-
-			// Perform the actual cache freshness check
 			if freshnessCtx.ProjectRoot == emptyValue {
 				return 0, nil
 			}
-
-			// Use the registered handler
 			if cacheFreshnessHandler == nil {
 				return nil, errfmt.Errorf("cache freshness handler not registered")
 			}
-
 			count := cacheFreshnessHandler(
 				freshnessCtx.ProjectRoot,
 				freshnessCtx.Reason,
@@ -149,42 +116,34 @@ func init() {
 		},
 		pkgctx.ListenerConfig{
 			Name:     "cache_freshness",
-			Async:    true,  // Run in goroutine (non-blocking)
-			Priority: 50,    // Lower priority than invalidation (run after invalidation)
-			Required: false, // Not required - best effort
+			Async:    true,
+			Priority: 50,
+			Required: false,
 		},
 	)
+}
 
-	// Register a listener for blocking check contexts
-	// This listener will be triggered when a BlockingCheckContext reaches StatePending
-	// It runs synchronously (Required: true) to block write operations if issues are found
+func registerBlockingCheckListener() {
 	pkgctx.RegisterListener(
 		pkgctx.StatePending,
-		func(ctx stdcontext.Context, contextObj any) (any, error) {
-			// Type assert to BlockingCheckContext
+		func(_ stdcontext.Context, contextObj any) (any, error) {
 			blockingCtx, ok := contextObj.(*pkgctx.BlockingCheckContext)
 			if !ok {
-				// Not a BlockingCheckContext, skip (other listeners may handle it)
 				return nil, nil
 			}
-
-			// If bypass is set, return no blocking issues
 			if blockingCtx.Bypass {
 				return &pkgctx.BlockingCheckResult{
 					HasBlockingIssues: false,
 					Issues:            []pkgctx.BlockingIssue{},
 				}, nil
 			}
-
-			// Perform quick check for blocking issues
-			result := performBlockingCheck(blockingCtx)
-			return result, nil
+			return performBlockingCheck(blockingCtx), nil
 		},
 		pkgctx.ListenerConfig{
 			Name:     "blocking_check",
-			Async:    false, // Run synchronously - must complete before write operation
-			Priority: 0,     // Highest priority - must run first
-			Required: true,  // Must succeed - if it fails, we allow the operation (best effort)
+			Async:    false,
+			Priority: 0,
+			Required: true,
 		},
 	)
 }
@@ -251,7 +210,7 @@ func performBlockingCheck(blockingCtx *pkgctx.BlockingCheckContext) *pkgctx.Bloc
 	for _, kind := range toCheck {
 		k := kind
 		wg.Add(1)
-		_ = pool.Submit(poolCtx, func(taskCtx stdcontext.Context) error {
+		if submitErr := pool.Submit(poolCtx, func(_ stdcontext.Context) error {
 			defer wg.Done()
 			defer func() {
 				if r := recover(); r != nil {
@@ -259,26 +218,14 @@ func performBlockingCheck(blockingCtx *pkgctx.BlockingCheckContext) *pkgctx.Bloc
 				}
 			}()
 			checkResults, _, err := CheckKindObjectsWithCache(checkCtx, pkgctx.NewSystemContext(), dummyCmd, k, nil, res.SpecLoader, res.LifecycleLoader, res.Validator, res.HashRegistryCache, res.ObjectIDCache)
-			var issues []pkgctx.BlockingIssue
-			hasBlocking := false
-			if err == nil {
-				for _, cr := range checkResults {
-					for _, issue := range cr.Issues {
-						if issue.Tier == 1 {
-							hasBlocking = true
-							issues = append(issues, pkgctx.BlockingIssue{
-								ObjectID:   cr.ObjectID,
-								ObjectKind: cr.ObjectKind,
-								Message:    issue.Message,
-								Category:   issue.Category,
-							})
-						}
-					}
-				}
-			}
+			hasBlocking, issues := collectBlockingTierIssues(checkResults, err)
 			kindResults <- kindBlockingResult{hasBlocking: hasBlocking, issues: issues}
 			return nil
-		})
+		}); submitErr != nil {
+			logging.LogSwallowedError(submitErr)
+			wg.Done()
+			kindResults <- kindBlockingResult{hasBlocking: false, issues: nil}
+		}
 	}
 	waitGroupWithTimeout(&wg, 60*time.Second, "blocking_check_kind_wait")
 
@@ -292,14 +239,36 @@ func performBlockingCheck(blockingCtx *pkgctx.BlockingCheckContext) *pkgctx.Bloc
 	return result
 }
 
+func collectBlockingTierIssues(checkResults []CheckResult, checkErr error) (bool, []pkgctx.BlockingIssue) {
+	if checkErr != nil {
+		return false, nil
+	}
+	var issues []pkgctx.BlockingIssue
+	hasBlocking := false
+	for _, cr := range checkResults {
+		for _, issue := range cr.Issues {
+			if issue.Tier == 1 {
+				hasBlocking = true
+				issues = append(issues, pkgctx.BlockingIssue{
+					ObjectID:   cr.ObjectID,
+					ObjectKind: cr.ObjectKind,
+					Message:    issue.Message,
+					Category:   issue.Category,
+				})
+			}
+		}
+	}
+	return hasBlocking, issues
+}
+
 // runCheck implements the check command.
 // Default: run validation in a background goroutine and wait for completion; the CLI stays
 // responsive and receives progress notifications (discovery + validation heartbeat every 5s).
 // Use --background to return immediately with an operation ID; completion is reported via coordinator.
 func runCheck(cmd *cobra.Command, args []string) error {
 	cli.TouchMeaningfulActivity() // idle watchdog: check command entered (avoids cancel during PreRun/setup when parent is not zqk)
-	incremental, _ := cmd.Flags().GetBool("incremental")
-	staged, _ := cmd.Flags().GetBool("staged")
+	incremental := flagutil.Bool(cmd, "incremental")
+	staged := flagutil.Bool(cmd, "staged")
 	if incremental || staged {
 		return runCheckIncremental(cmd, args)
 	}
@@ -308,7 +277,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 	}
 	unlockAutoFix, err := acquireExclusiveAutoFixCheckLock(cmd)
 	if err != nil {
-		skipIfLocked, _ := cmd.Flags().GetBool("skip-if-locked")
+		skipIfLocked := flagutil.Bool(cmd, "skip-if-locked")
 		isSchedulerJob := zqkenv.JobID().Get() != emptyValue
 		if errors.Is(err, ErrAutoFixLockBusy) && (skipIfLocked || isSchedulerJob) {
 			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
@@ -327,14 +296,14 @@ func runCheck(cmd *cobra.Command, args []string) error {
 		cmd.Println("Zero auto-fixable issues detected in clean kernel; skipping redundant validation scan.")
 		return nil
 	}
-	runInBackground, _ := cmd.Flags().GetBool("background") //nolint:errcheck // flag registered on command; false default is safe
+	runInBackground := flagutil.Bool(cmd, "background")
 
 	// Eradicate "jerky" backpressure when run interactively by the user.
 	// Users want the check to finish fast, not throttle to 1 worker and poll.
 	// We only set this if the user hasn't explicitly configured it, and only for foreground non-scheduler runs.
 	if !runInBackground && !shouldUseAsyncFollowForBackground() {
 		if zqkenv.HostloadDisable().Get() == "" {
-			_ = zqkenv.HostloadDisable().Set("1")
+			logging.LogSwallowedError(zqkenv.HostloadDisable().Set("1"))
 		}
 	}
 	if runInBackground {
@@ -353,8 +322,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 		return runCheckAsyncNonBlocking(cmd, args)
 	}
 
-	cacheOnly, _ := cmd.Flags().GetBool("cache-only") //nolint:errcheck // flag registered on command; false default is safe
-	if cacheOnly {
+	if flagutil.Bool(cmd, "cache-only") {
 		// Prefer pre-set context (e.g. from tests or callers) so deprecated --sync is not required
 		var ctx *cli.Context
 		if cliCtx := cli.GetContext(cmd); cliCtx != nil && cliCtx.Context != nil {
@@ -378,7 +346,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 		if err := validator.Start(); err != nil {
 			return err
 		}
-		defer func() { _ = validator.Stop() }() //nolint:errcheck // best-effort validator stop in deferred teardown
+		defer stopAsyncValidatorBestEffort(validator)
 
 		// Trigger background scan if needed (best effort)
 		// For now, we just show cached results. In the future, we could trigger a background job here.
@@ -445,7 +413,7 @@ func CheckKindObjectsWithCache(ctx *cli.Context, stdCtx stdcontext.Context, cmd 
 
 		f := file
 		wg.Add(1)
-		_ = pool.Submit(poolCtx, func(taskCtx stdcontext.Context) error {
+		if submitErr := pool.Submit(poolCtx, func(_ stdcontext.Context) error {
 			defer wg.Done()
 
 			result, deferredChecksPtr, err := processFileForCheck(checkCtx, f)
@@ -463,7 +431,10 @@ func CheckKindObjectsWithCache(ctx *cli.Context, stdCtx stdcontext.Context, cmd 
 			}
 			results = append(results, result)
 			return nil
-		})
+		}); submitErr != nil {
+			logging.LogSwallowedError(submitErr)
+			wg.Done()
+		}
 	}
 	waitGroupWithTimeout(&wg, 60*time.Second, "check_kind_files_wait")
 
@@ -477,10 +448,7 @@ func checkKindObjects(ctx *cli.Context, cmd *cobra.Command, kind string, ids []s
 	res := initCheckSharedResources()
 
 	projectRoot := ProjectRootOrResolve(ctx.ProjectRoot)
-	refreshCache := false
-	if cmd != nil {
-		refreshCache, _ = cmd.Flags().GetBool("refresh-cache") //nolint:errcheck // non-critical
-	}
+	refreshCache := flagutil.Bool(cmd, "refresh-cache")
 	if refreshCache {
 		loadCtx := pkgctx.NewSystemContext()
 		if cmd != nil && cmd.Context() != nil {
