@@ -189,18 +189,8 @@ func (sb *ScenarioBuilder) referenceExistsMemoized(ctx context.Context, refID st
 			if refKind != emptyValue {
 				// Check if any object of this kind exists in data file (forward reference)
 				for _, obj := range sb.dataFileObjects {
-					if objKind, ok := obj[objects.FieldKeyKind].(string); ok && objKind == refKind {
+					if objects.GetString(obj, objects.FieldKeyKind) == refKind {
 						// Object of referenced kind exists in data file - allow forward reference
-						// Also check if it has the exact ID (in case it was set)
-						if objID, ok := obj[objects.FieldKeyID].(string); ok && objID == refID {
-							// Exact match - cache it
-							referenceCacheMu.Lock()
-							referenceCache[refID] = true
-							referenceCacheMu.Unlock()
-							return true
-						}
-						// Kind matches - allow forward reference (object will be created)
-						// Cache the forward reference
 						referenceCacheMu.Lock()
 						referenceCache[refID] = true
 						referenceCacheMu.Unlock()

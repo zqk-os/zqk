@@ -142,7 +142,7 @@ func (sb *ScenarioBuilder) copyFile(source, target string) error {
 	// Preserve file permissions
 	sourceInfo, err := sourceFile.Stat()
 	if err == nil {
-		_ = fileutil.Chmod(target, sourceInfo.Mode()) //nolint:errcheck // Best effort to preserve permissions
+		logging.LogSwallowedError(fileutil.Chmod(target, sourceInfo.Mode()))
 	}
 
 	return nil

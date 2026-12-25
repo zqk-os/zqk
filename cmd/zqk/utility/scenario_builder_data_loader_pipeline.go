@@ -125,13 +125,13 @@ func stageScenarioPrepareCache(stageCtx *pipeline.Context, p any) (any, error) {
 	sb := payload.sb
 
 	for _, obj := range sb.dataFileObjects {
-		if objID, ok := obj[objects.FieldKeyID].(string); ok && objID != emptyValue {
+		if objID := objects.GetString(obj, objects.FieldKeyID); objID != emptyValue {
 			withLock(payload.referenceCacheMu, func() {
 				payload.referenceCache[objID] = true
 			})
 		}
-		if kind, ok := obj[objects.FieldKeyKind].(string); ok && kind == objects.KindAccount {
-			if username, ok := obj[objects.FieldKeyUsername].(string); ok && username != emptyValue {
+		if objects.GetString(obj, objects.FieldKeyKind) == objects.KindAccount {
+			if username := objects.GetString(obj, objects.FieldKeyUsername); username != emptyValue {
 				accountID := "" // ACC-* from storage;
 				withLock(payload.referenceCacheMu, func() {
 					payload.referenceCache[accountID] = true
@@ -196,6 +196,96 @@ func stageScenarioPrepareCache(stageCtx *pipeline.Context, p any) (any, error) {
 	return payload, nil
 }
 
+func newLayerProcessingState(payload *scenarioBuilderPayload) *layerProcessingState {
+	return &layerProcessingState{
+		referenceCache:      payload.referenceCache,
+		referenceCacheMu:    payload.referenceCacheMu,
+		idStream:            payload.idStream,
+		idStreamMu:          payload.idStreamMu,
+		activeValidations:   payload.activeValidations,
+		validationCounter:   &payload.validationCounter,
+		validationCounterMu: &payload.validationCounterMu,
+	}
+}
+
+func startLayerObjectCreation(
+	payload *scenarioBuilderPayload,
+	wg *sync.WaitGroup,
+	obj map[string]any,
+	objIndex, layerIndex int,
+	layerCreatedMu, layerSkippedMu *sync.Mutex,
+	layerCreated, layerSkipped *int,
+) {
+	sb := payload.sb
+	ctx := payload.ctx
+	kind := objects.GetString(obj, objects.FieldKeyKind)
+	objID := objects.GetString(obj, objects.FieldKeyID)
+	goroutineName := fmt.Sprintf("scenario_builder_create_%s_%d", kind, objIndex)
+	goroutinePurpose := fmt.Sprintf("creating %s object %s in layer %d", kind, objID, layerIndex+1)
+	state := newLayerProcessingState(payload)
+
+	goroutinelabels.NewGoroutine(goroutineName, goroutinePurpose).
+		WithWaitGroup(wg).
+		WithPanicHandler(func(r any) {
+			panicStr := fmt.Sprintf("%v", r)
+			status := scenarioBuilderStatusError
+			msg := fmt.Sprintf("Panic in goroutine: %v", r)
+			fields := map[string]any{
+				objects.FieldKeyKind:  kind,
+				objects.FieldKeyLayer: layerIndex + 1,
+				"object_index":        objIndex,
+				objects.FieldKeyID:    objID,
+				"panic":               panicStr,
+			}
+			if strings.Contains(panicStr, "negative WaitGroup counter") {
+				status = scenarioBuilderStatusWarning
+				msg = fmt.Sprintf("WaitGroup panic recovered: %v", r)
+				fields[objects.FieldKeyNote] = "This panic is being handled gracefully"
+			}
+			sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, status, msg, fields)
+			withLock(layerSkippedMu, func() { *layerSkipped++ })
+		}).
+		WithErrorHandler(func(err error) {
+			if err != nil {
+				withLock(layerSkippedMu, func() { *layerSkipped++ })
+			}
+		}).
+		Start(func() error {
+			return sb.createObjectInLayer(ctx, obj, objIndex, layerIndex, state, layerCreatedMu, layerSkippedMu, layerCreated)
+		})
+}
+
+func processScenarioLayer(payload *scenarioBuilderPayload, layerIndex, totalLayers int, layer []map[string]any) (int, int) {
+	sb := payload.sb
+	ctx := payload.ctx
+
+	sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusProgress,
+		fmt.Sprintf("Processing layer %d/%d (%d objects)...", layerIndex+1, totalLayers, len(layer)),
+		map[string]any{objects.FieldKeyLayer: layerIndex + 1, "total_layers": totalLayers, "objects_in_layer": len(layer)})
+
+	var wg sync.WaitGroup
+	layerCreated := 0
+	layerSkipped := 0
+	layerCreatedMu := &sync.Mutex{}
+	layerSkippedMu := &sync.Mutex{}
+
+	for objIndex, obj := range layer {
+		startLayerObjectCreation(payload, &wg, obj, objIndex, layerIndex, layerCreatedMu, layerSkippedMu, &layerCreated, &layerSkipped)
+	}
+
+	wg.Wait()
+
+	sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusProgress,
+		fmt.Sprintf("Layer %d/%d complete: %d created, %d skipped", layerIndex+1, totalLayers, layerCreated, layerSkipped),
+		map[string]any{
+			objects.FieldKeyLayer:   layerIndex + 1,
+			"total_layers":          totalLayers,
+			"created":               layerCreated,
+			objects.FieldKeySkipped: layerSkipped,
+		})
+	return layerCreated, layerSkipped
+}
+
 func stageScenarioCreateObjects(stageCtx *pipeline.Context, p any) (any, error) {
 	payload := p.(*scenarioBuilderPayload)
 	sb := payload.sb
@@ -215,101 +305,13 @@ func stageScenarioCreateObjects(stageCtx *pipeline.Context, p any) (any, error) 
 		if len(layer) == 0 {
 			continue
 		}
-
-		sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusProgress,
-			fmt.Sprintf("Processing layer %d/%d (%d objects)...", layerIndex+1, len(layers), len(layer)),
-			map[string]any{objects.FieldKeyLayer: layerIndex + 1, "total_layers": len(layers), "objects_in_layer": len(layer)})
-
-		var wg sync.WaitGroup
-		layerCreated := 0
-		layerSkipped := 0
-		layerCreatedMu := &sync.Mutex{}
-		layerSkippedMu := &sync.Mutex{}
-
-		for objIndex, obj := range layer {
-			objCopy := obj
-			objIndexCopy := objIndex
-			layerIndexCopy := layerIndex
-			kind, _ := obj[objects.FieldKeyKind].(string)
-			objID, _ := obj[objects.FieldKeyID].(string)
-
-			goroutineName := fmt.Sprintf("scenario_builder_create_%s_%d", kind, objIndexCopy)
-			goroutinePurpose := fmt.Sprintf("creating %s object %s in layer %d", kind, objID, layerIndexCopy+1)
-
-			state := &layerProcessingState{
-				referenceCache:      payload.referenceCache,
-				referenceCacheMu:    payload.referenceCacheMu,
-				idStream:            payload.idStream,
-				idStreamMu:          payload.idStreamMu,
-				activeValidations:   payload.activeValidations,
-				validationCounter:   &payload.validationCounter,
-				validationCounterMu: &payload.validationCounterMu,
-			}
-
-			goroutinelabels.NewGoroutine(goroutineName, goroutinePurpose).
-				WithWaitGroup(&wg).
-				WithPanicHandler(func(r any) {
-					panicStr := fmt.Sprintf("%v", r)
-					if strings.Contains(panicStr, "negative WaitGroup counter") {
-						sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusWarning,
-							fmt.Sprintf("WaitGroup panic recovered: %v", r),
-							map[string]any{
-								objects.FieldKeyKind:  kind,
-								objects.FieldKeyLayer: layerIndex + 1,
-								"object_index":        objIndexCopy,
-								objects.FieldKeyID:    objID,
-								"panic":               panicStr,
-								objects.FieldKeyNote:  "This panic is being handled gracefully",
-							})
-					} else {
-						sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusError,
-							fmt.Sprintf("Panic in goroutine: %v", r),
-							map[string]any{
-								objects.FieldKeyKind:  kind,
-								objects.FieldKeyLayer: layerIndex + 1,
-								"object_index":        objIndexCopy,
-								objects.FieldKeyID:    objID,
-								"panic":               panicStr,
-							})
-					}
-					withLock(layerSkippedMu, func() { layerSkipped++ })
-				}).
-				WithErrorHandler(func(err error) {
-					if err != nil {
-						withLock(layerSkippedMu, func() { layerSkipped++ })
-					}
-				}).
-				Start(func() error {
-					return sb.createObjectInLayer(ctx, objCopy, objIndexCopy, layerIndexCopy, state, layerCreatedMu, layerSkippedMu, &layerCreated)
-				})
-		}
-
-		wg.Wait()
-
+		layerCreated, layerSkipped := processScenarioLayer(payload, layerIndex, len(layers), layer)
 		payload.created += layerCreated
 		payload.skipped += layerSkipped
-
-		sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusProgress,
-			fmt.Sprintf("Layer %d/%d complete: %d created, %d skipped", layerIndex+1, len(layers), layerCreated, layerSkipped),
-			map[string]any{
-				objects.FieldKeyLayer:   layerIndex + 1,
-				"total_layers":          len(layers),
-				"created":               layerCreated,
-				objects.FieldKeySkipped: layerSkipped,
-			})
 	}
 
 	if len(layers) == 0 || (len(layers) == 1 && len(layers[0]) == 0 && len(sb.dataFileObjects) > 0) {
-		state := &layerProcessingState{
-			referenceCache:      payload.referenceCache,
-			referenceCacheMu:    payload.referenceCacheMu,
-			idStream:            payload.idStream,
-			idStreamMu:          payload.idStreamMu,
-			activeValidations:   payload.activeValidations,
-			validationCounter:   &payload.validationCounter,
-			validationCounterMu: &payload.validationCounterMu,
-		}
-		sequentialCreated, sequentialSkipped := sb.processObjectsSequentially(ctx, state)
+		sequentialCreated, sequentialSkipped := sb.processObjectsSequentially(ctx, newLayerProcessingState(payload))
 		payload.created += sequentialCreated
 		payload.skipped += sequentialSkipped
 	}

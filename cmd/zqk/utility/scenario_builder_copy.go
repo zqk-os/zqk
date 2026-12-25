@@ -38,11 +38,10 @@ func (sb *ScenarioBuilder) CaptureSnapshotHashes(ctx context.Context, config *Sc
 		Log()
 
 	// Create storage for source project
-	sourceStorageFactory, err := storage.NewStorageFactory(ctx, config.SourceProjectRoot)
+	sourceStorage, err := openSourceStorage(ctx, config.SourceProjectRoot)
 	if err != nil {
-		return errfmt.Newf("failed to create source storage factory").Wrap(err)
+		return err
 	}
-	sourceStorage := sourceStorageFactory.GetStorage()
 
 	// Get ID validator
 	idValidator := validation.GetIDValidator()
@@ -180,8 +179,7 @@ func (sb *ScenarioBuilder) reconstructObjectState(ctx context.Context, sourceSto
 	}
 
 	// Calculate current hash
-	currentData, _ := yaml.Marshal(currentObj) //nolint:errcheck // Marshal error would result in empty hash, acceptable for comparison
-	currentHash := storage.CalculateSHA256Hash(currentData)
+	currentHash := marshalObjectSHA256(currentObj)
 
 	// If current hash matches target, return current object
 	if currentHash == targetHash {
@@ -255,8 +253,6 @@ func (sb *ScenarioBuilder) generateScenarioID(originalID, kind string, config *S
 }
 
 // updateReferences updates references in copied objects to point to new IDs
-//
-//nolint:unparam // Always returns nil error - function is designed to always succeed
 func (sb *ScenarioBuilder) updateReferences(ctx context.Context, idMapping map[string]string, _ *ScenarioCopyConfig) error {
 	// This is a simplified implementation
 	// In a full implementation, we would:

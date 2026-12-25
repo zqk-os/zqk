@@ -9,6 +9,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/coordination"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -67,7 +68,7 @@ func (sb *ScenarioBuilder) emitCoordinatorEvent(ctx context.Context, operationTy
 		WithChannels(true, true, false, true) // Logging, audit, and operational (for subscriber)
 
 	// Emit via coordinator
-	_ = sb.coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Best effort
+	logging.LogSwallowedError(sb.coordinator.Emit(ctx, eventCtx))
 }
 
 // getLockMetricsRecorder gets the metrics recorder for lock operations
@@ -103,11 +104,11 @@ func (sb *ScenarioBuilder) withLockTimeout(ctx context.Context, mu *sync.Mutex, 
 	// Record wait time (time to acquire lock)
 	waitTime := time.Since(acquireStart)
 	if recorder.IsEnabled() && waitTime > 10*time.Millisecond {
-		_ = recorder.Record("lock_wait", NewMetricBuilder("lock_wait").
+		logging.LogSwallowedError(recorder.Record("lock_wait", NewMetricBuilder("lock_wait").
 			WithField("operation", operationName).
 			WithField("wait_time_ms", waitTime.Milliseconds()).
 			WithDuration(waitTime).
-			WithTags(ScenarioBuilderProfileName, "lock", "wait"))
+			WithTags(ScenarioBuilderProfileName, "lock", "wait")))
 	}
 
 	// Track lock hold time
@@ -115,11 +116,11 @@ func (sb *ScenarioBuilder) withLockTimeout(ctx context.Context, mu *sync.Mutex, 
 	defer func() {
 		holdTime := time.Since(holdStart)
 		if recorder.IsEnabled() && holdTime > 100*time.Millisecond {
-			_ = recorder.Record("lock_hold", NewMetricBuilder("lock_hold").
+			logging.LogSwallowedError(recorder.Record("lock_hold", NewMetricBuilder("lock_hold").
 				WithField("operation", operationName).
 				WithField("hold_time_ms", holdTime.Milliseconds()).
 				WithDuration(holdTime).
-				WithTags(ScenarioBuilderProfileName, "lock", "hold"))
+				WithTags(ScenarioBuilderProfileName, "lock", "hold")))
 		}
 		mu.Unlock()
 	}()
