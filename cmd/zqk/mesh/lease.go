@@ -39,7 +39,10 @@ func runLease(cmd *cobra.Command, args []string) error {
 		}
 
 		// 1. Authenticate with provider (In a real implementation, this is an MCP call)
-		token := generateToken()
+		token, err := generateToken()
+		if err != nil {
+			return err
+		}
 
 		// 2. Create lease agreement
 		leaseObj := map[string]any{
@@ -69,8 +72,10 @@ func runLease(cmd *cobra.Command, args []string) error {
 	})(cmd, args)
 }
 
-func generateToken() string {
+func generateToken() (string, error) {
 	b := make([]byte, 16)
-	_, _ = rand.Read(b)
-	return fmt.Sprintf("TOK-%X", b)
+	if _, err := rand.Read(b); err != nil {
+		return "", errfmt.Newf("failed to generate lease token").Wrap(err)
+	}
+	return fmt.Sprintf("TOK-%X", b), nil
 }

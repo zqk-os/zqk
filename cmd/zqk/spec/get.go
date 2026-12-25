@@ -32,7 +32,10 @@ func runSpecGet(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		raw, _ := cmd.Flags().GetBool("raw")
+		raw, err := readBoolFlagIfPresent(cmd, "raw")
+		if err != nil {
+			return err
+		}
 
 		fieldNames := make([]string, 0, len(fieldsMap))
 		var requiredFields []string

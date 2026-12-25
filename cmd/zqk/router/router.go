@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cliapp "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/process"
 	routerpkg "github.com/zqk-os/zqk/pkg/router"
@@ -54,10 +55,14 @@ func newEvalCmd() *cobra.Command {
 				return err
 			}
 
-			tokenBudget, _ := cmd.Flags().GetInt("token-budget")
-			format, _ := cmd.Flags().GetString("format")
-			cwd, _ := cmd.Flags().GetString("cwd")
-			explain, _ := cmd.Flags().GetBool("explain")
+			var flags clipkg.FlagBag
+			tokenBudget := flags.Int(cmd, "token-budget")
+			format := flags.String(cmd, "format")
+			cwd := flags.String(cmd, "cwd")
+			explain := flags.Bool(cmd, "explain")
+			if err := flags.Err(); err != nil {
+				return err
+			}
 
 			cmdLine := strings.Join(args, " ")
 			gr := routerpkg.NewGradientRouter(nil, nil)
@@ -255,7 +260,9 @@ func renderStatsTable(out *bytes.Buffer, stats routerpkg.RouterStats) {
 		for _, item := range stats.FallenThroughCommands {
 			fmt.Fprintf(tw, "%s\t%d\t%s\n", item.CommandWord, item.Count, item.SuggestedCommand)
 		}
-		_ = tw.Flush()
+		if flushErr := tw.Flush(); flushErr != nil {
+			logging.LogSwallowedError(flushErr)
+		}
 	}
 
 	if len(stats.SequenceSuggestions) > 0 {
@@ -265,7 +272,9 @@ func renderStatsTable(out *bytes.Buffer, stats routerpkg.RouterStats) {
 		for _, seq := range stats.SequenceSuggestions {
 			fmt.Fprintf(tw, "%s\t%d\t%s\t%s\n", strings.Join(seq.ObservedSequence, " -> "), seq.Occurrences, seq.SuggestedCommand, seq.Pattern)
 		}
-		_ = tw.Flush()
+		if flushErr := tw.Flush(); flushErr != nil {
+			logging.LogSwallowedError(flushErr)
+		}
 	}
 }
 

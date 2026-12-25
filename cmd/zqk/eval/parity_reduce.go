@@ -276,13 +276,13 @@ func buildParityObjectSpec(cmd *cobra.Command, root, target, originalDir, prepar
 		}
 		if obj, err := st.Read(ctx, secCtx, target); err == nil && obj != nil {
 			foundInStorage = true
-			if kind, ok := obj[objects.FieldKeyKind].(string); ok && strings.TrimSpace(kind) != "" {
+			if kind := objects.GetString(obj, objects.FieldKeyKind); strings.TrimSpace(kind) != "" {
 				spec.ObjectKind = kind
 			}
 			if spec.PreparedContextText == "" {
-				if instr, ok := obj[objects.FieldKeyInstructions].(string); ok && strings.TrimSpace(instr) != "" {
+				if instr := objects.GetString(obj, objects.FieldKeyInstructions); strings.TrimSpace(instr) != "" {
 					spec.PreparedContextText = instr
-				} else if desc, ok := obj[objects.FieldKeyDescription].(string); ok && strings.TrimSpace(desc) != "" {
+				} else if desc := objects.GetString(obj, objects.FieldKeyDescription); strings.TrimSpace(desc) != "" {
 					spec.PreparedContextText = desc
 				}
 			}
@@ -346,7 +346,7 @@ func isObjectMarkedImported(obj map[string]any) bool {
 		return true
 	}
 	for _, key := range []string{"source_path", "imported_from", "origin_path"} {
-		if s, ok := obj[key].(string); ok && strings.TrimSpace(s) != "" {
+		if strings.TrimSpace(objects.GetString(obj, key)) != "" {
 			return true
 		}
 	}

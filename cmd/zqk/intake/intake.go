@@ -2,6 +2,7 @@ package intake
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -96,35 +97,17 @@ intake run aborts rather than persisting incomplete objects.
 Examples:
   zqk intake "We need a new sqlite connection and a metrics exporter"
   cat meeting_notes.md | zqk intake`),
-		RunE: cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-			ctx := proc.OperationContext()
-			log := proc.Logger()
-			out := cmd.OutOrStdout()
-			errOut := cmd.ErrOrStderr()
+		RunE: cli.WithProcessor(runIntake),
+	})
 
-			var inputContext string
+	cmd.Flags().Bool("cluster", false, "Group synthesized intake requests into cohesive workstreams via IntakeMembrane")
+	cmd.Flags().Bool("concurrency", false, "Preview and output synthesized concurrency vs sequential execution pipelines")
+	cmd.Flags().Bool("strict-anti-chain", true, "Reject redundant 1:1 micro-chain proposals fail-closed")
 
-			if len(args) > 0 {
-				inputContext = strings.Join(args, " ")
-			} else {
-				stat, statErr := os.Stdin.Stat()
-				if statErr == nil && stat != nil && (stat.Mode()&fileutil.ModeCharDevice) == 0 {
-					var err error
-					inputContext, err = readBoundedIntakeInput(os.Stdin)
-					if err != nil {
-						return err
-					}
-				}
-			}
+	return cmd
+}
 
-			inputContext = strings.TrimSpace(inputContext)
-			if inputContext == "" {
-				return errfmt.Errorf(errNoContextProvided)
-			}
-
-			client := llm.NewClient(ctx, llm.DefaultConfig(ctx))
-
-			systemPrompt := `You are the ZQK Semantic Ingestion Engine. 
+const intakeSystemPrompt = `You are the ZQK Semantic Ingestion Engine. 
 Your task is to parse raw context into discrete, strictly-typed ZQK system objects.
 If the provided context is too vague, ambiguous, or lacks enough detail to create meaningful objects, you MUST ask a clarification question.
 When asking a clarification question, be specific about what information is missing. You may also provide partial objects if some parts are clear but others are not.
@@ -142,146 +125,193 @@ Return ONLY a valid JSON object with the following structure. Do not include mar
 }
 Valid kinds usually include: requirement, workstream, goal, technical_spec, strategic_plan.`
 
-			var parsedObjects []IntakeObject
+func runIntake(cmd *cobra.Command, args []string, proc *cli.Processor) error {
+	ctx := proc.OperationContext()
+	log := proc.Logger()
+	out := cmd.OutOrStdout()
+	errOut := cmd.ErrOrStderr()
 
-			// Interactive Clarification Loop (In-Session)
-			for {
-				fmt.Fprintln(errOut, statusSynthesizing)
-				prompt := fmt.Sprintf("Extract ZQK objects from the following context:\n\n%s", inputContext)
+	inputContext, err := readIntakeInputContext(args)
+	if err != nil {
+		return err
+	}
 
-				resp, err := client.GenerateCompletion(ctx, prompt, systemPrompt)
-				if err != nil {
-					return errfmt.Newf("semantic engine failed to synthesize intent").Wrap(err)
+	parsedObjects, cancelled, err := synthesizeIntakeObjectsLoop(ctx, log, out, errOut, inputContext)
+	if err != nil || cancelled {
+		return err
+	}
+
+	if len(parsedObjects) == 0 {
+		fmt.Fprintln(out, msgNoObjectsExtracted)
+		return nil
+	}
+
+	// Fail-closed CAS intake gate: pre-validate the entire batch against
+	// the base_object description gate before any object is persisted.
+	// A single rejected object aborts the whole run.
+	if gateErr := ValidateAllIntakeObjects(parsedObjects); gateErr != nil {
+		fmt.Fprintln(out, "Intake rejected (fail-closed CAS gate). No objects were persisted.")
+		return gateErr
+	}
+
+	if err := applyIntakeMembrane(cmd, out, parsedObjects); err != nil {
+		return err
+	}
+
+	fmt.Fprintf(out, "\nSynthesized %d objects. %s\n\n", len(parsedObjects), statusApplyingShockwave)
+	return persistIntakeObjects(proc, out, parsedObjects)
+}
+
+func readIntakeInputContext(args []string) (string, error) {
+	var inputContext string
+	if len(args) > 0 {
+		inputContext = strings.Join(args, " ")
+	} else {
+		stat, statErr := os.Stdin.Stat()
+		if statErr == nil && stat != nil && (stat.Mode()&fileutil.ModeCharDevice) == 0 {
+			var err error
+			inputContext, err = readBoundedIntakeInput(os.Stdin)
+			if err != nil {
+				return "", err
+			}
+		}
+	}
+
+	inputContext = strings.TrimSpace(inputContext)
+	if inputContext == "" {
+		return "", errfmt.Errorf(errNoContextProvided)
+	}
+	return inputContext, nil
+}
+
+func synthesizeIntakeObjectsLoop(ctx context.Context, log *logging.EventLogger, out, errOut io.Writer, inputContext string) ([]IntakeObject, bool, error) {
+	client := llm.NewClient(ctx, llm.DefaultConfig(ctx))
+
+	// Interactive Clarification Loop (In-Session)
+	for {
+		fmt.Fprintln(errOut, statusSynthesizing)
+		prompt := fmt.Sprintf("Extract ZQK objects from the following context:\n\n%s", inputContext)
+
+		resp, err := client.GenerateCompletion(ctx, prompt, intakeSystemPrompt)
+		if err != nil {
+			return nil, false, errfmt.Newf("semantic engine failed to synthesize intent").Wrap(err)
+		}
+
+		// Clean up potential markdown formatting
+		resp = strings.TrimSpace(resp)
+		resp = strings.TrimPrefix(resp, "```json")
+		resp = strings.TrimPrefix(resp, "```")
+		resp = strings.TrimSuffix(resp, "```")
+		resp = strings.TrimSpace(resp)
+
+		var intakeResp IntakeResponse
+		if err := json.Unmarshal([]byte(resp), &intakeResp); err != nil {
+			logging.FluentEvent(log).Error("Failed to parse semantic engine output", err).Log()
+			fmt.Fprintf(errOut, "Raw output was:\n%s\n", resp)
+			return nil, false, errfmt.Newf("failed to unmarshal JSON from semantic engine").Wrap(err)
+		}
+
+		// If the semantic engine needs clarification, prompt the user
+		if intakeResp.ClarificationQuestion != "" {
+			if len(intakeResp.Objects) > 0 {
+				fmt.Fprintf(out, "\nI parsed %d object(s), but need more information.\n", len(intakeResp.Objects))
+			}
+			fmt.Fprintf(out, "\nClarification needed: %s\n> ", intakeResp.ClarificationQuestion)
+
+			scanner := bufio.NewScanner(os.Stdin)
+			if !scanner.Scan() {
+				if scanErr := scanner.Err(); scanErr != nil {
+					return nil, false, errfmt.Newf(errFailedToReadStdin).Wrap(scanErr)
 				}
+				fmt.Fprintln(out, msgIntakeCancelled)
+				return nil, true, nil
+			}
+			userInput := strings.TrimSpace(scanner.Text())
 
-				// Clean up potential markdown formatting
-				resp = strings.TrimSpace(resp)
-				resp = strings.TrimPrefix(resp, "```json")
-				resp = strings.TrimPrefix(resp, "```")
-				resp = strings.TrimSuffix(resp, "```")
-				resp = strings.TrimSpace(resp)
-
-				var intakeResp IntakeResponse
-				if err := json.Unmarshal([]byte(resp), &intakeResp); err != nil {
-					logging.FluentEvent(log).Error("Failed to parse semantic engine output", err).Log()
-					fmt.Fprintf(errOut, "Raw output was:\n%s\n", resp)
-					return errfmt.Newf("failed to unmarshal JSON from semantic engine").Wrap(err)
-				}
-
-				// If the semantic engine needs clarification, prompt the user
-				if intakeResp.ClarificationQuestion != "" {
-					if len(intakeResp.Objects) > 0 {
-						fmt.Fprintf(out, "\nI parsed %d object(s), but need more information.\n", len(intakeResp.Objects))
-					}
-					fmt.Fprintf(out, "\nClarification needed: %s\n> ", intakeResp.ClarificationQuestion)
-
-					scanner := bufio.NewScanner(os.Stdin)
-					if !scanner.Scan() {
-						if scanErr := scanner.Err(); scanErr != nil {
-							return errfmt.Newf(errFailedToReadStdin).Wrap(scanErr)
-						}
-						fmt.Fprintln(out, msgIntakeCancelled)
-						return nil
-					}
-					userInput := strings.TrimSpace(scanner.Text())
-
-					if userInput == "" || strings.ToLower(userInput) == "cancel" {
-						fmt.Fprintln(out, msgIntakeCancelled)
-						return nil
-					}
-
-					// Append the clarification context
-					inputContext = fmt.Sprintf("%s\n\nClarification: %s -> %s", inputContext, intakeResp.ClarificationQuestion, userInput)
-					continue
-				}
-
-				parsedObjects = intakeResp.Objects
-				break
+			if userInput == "" || strings.ToLower(userInput) == "cancel" {
+				fmt.Fprintln(out, msgIntakeCancelled)
+				return nil, true, nil
 			}
 
-			if len(parsedObjects) == 0 {
-				fmt.Fprintln(out, msgNoObjectsExtracted)
-				return nil
+			// Append the clarification context
+			inputContext = fmt.Sprintf("%s\n\nClarification: %s -> %s", inputContext, intakeResp.ClarificationQuestion, userInput)
+			continue
+		}
+
+		return intakeResp.Objects, false, nil
+	}
+}
+
+func applyIntakeMembrane(cmd *cobra.Command, out io.Writer, parsedObjects []IntakeObject) error {
+	var flags clipkg.FlagBag
+	clusterFlag := flags.Bool(cmd, "cluster")
+	concurrencyFlag := flags.Bool(cmd, "concurrency")
+	strictAntiChain := flags.Bool(cmd, "strict-anti-chain")
+	if err := flags.Err(); err != nil {
+		return err
+	}
+
+	if !clusterFlag && !concurrencyFlag && len(parsedObjects) < 2 {
+		return nil
+	}
+
+	synthesis, synthErr := SynthesizeIntakeMembrane(parsedObjects, strictAntiChain)
+	if synthErr != nil {
+		return errfmt.Errorf("intake membrane processing failed: %w", synthErr)
+	}
+
+	if clusterFlag || concurrencyFlag {
+		fmt.Fprintf(out, "=== Intake Membrane Synthesis ===\n")
+		fmt.Fprintf(out, "Total Inputs: %d | Clusters: %d | Deduplicated/Merged: %d\n\n",
+			synthesis.TotalInputCount, len(synthesis.Clusters), synthesis.DeduplicatedCount)
+
+		for i, c := range synthesis.Clusters {
+			topo := synthesis.Topologies[i]
+			fmt.Fprintf(out, "Cluster %d [%s]: %s (Domain: %s, Mode: %s)\n",
+				i+1, c.ClusterID, c.Title, c.DomainCategory, topo.Mode)
+			if concurrencyFlag {
+				fmt.Fprintf(out, "  Batches: %v\n", topo.Batches)
+				if len(topo.Dependencies) > 0 {
+					fmt.Fprintf(out, "  Dependencies: %v\n", topo.Dependencies)
+				}
 			}
+		}
+		fmt.Fprintln(out)
+	}
+	return nil
+}
 
-			// Fail-closed CAS intake gate: pre-validate the entire batch against
-			// the base_object description gate before any object is persisted.
-			// A single rejected object aborts the whole run.
-			if gateErr := ValidateAllIntakeObjects(parsedObjects); gateErr != nil {
-				fmt.Fprintln(out, "Intake rejected (fail-closed CAS gate). No objects were persisted.")
-				return gateErr
-			}
+func persistIntakeObjects(proc *cli.Processor, out io.Writer, parsedObjects []IntakeObject) error {
+	ctx := proc.OperationContext()
+	// Instantiate objects (Bulk commit)
+	for i, obj := range parsedObjects {
+		// Re-check at the persistence boundary; the gate is fail-closed.
+		if gateErr := ValidateIntakeObject(obj); gateErr != nil {
+			return fmt.Errorf("object %d rejected at intake gate: %w", i+1, gateErr)
+		}
 
-			clusterFlag, _ := cmd.Flags().GetBool("cluster")
-			concurrencyFlag, _ := cmd.Flags().GetBool("concurrency")
-			strictAntiChain, _ := cmd.Flags().GetBool("strict-anti-chain")
+		// Validate kind existence
+		kind, resolveErr := objects.ResolveAndValidateKindForProject(proc.ProjectRoot(), obj.Kind)
+		if resolveErr != nil {
+			return fmt.Errorf("failed to resolve kind '%s': %w", obj.Kind, resolveErr)
+		}
 
-			if clusterFlag || concurrencyFlag || len(parsedObjects) >= 2 {
-				synthesis, synthErr := SynthesizeIntakeMembrane(parsedObjects, strictAntiChain)
-				if synthErr != nil {
-					return errfmt.Errorf("intake membrane processing failed: %w", synthErr)
-				}
+		initialStatus := resolveInitialStatusForKind(proc.ProjectRoot(), kind)
+		payload := map[string]any{
+			objects.FieldKeyKind:        kind,
+			objects.FieldKeyTitle:       obj.Title,
+			objects.FieldKeyDescription: obj.Description,
+			objects.FieldKeyStatus:      initialStatus,
+		}
 
-				if clusterFlag || concurrencyFlag {
-					fmt.Fprintf(out, "=== Intake Membrane Synthesis ===\n")
-					fmt.Fprintf(out, "Total Inputs: %d | Clusters: %d | Deduplicated/Merged: %d\n\n",
-						synthesis.TotalInputCount, len(synthesis.Clusters), synthesis.DeduplicatedCount)
-
-					for i, c := range synthesis.Clusters {
-						topo := synthesis.Topologies[i]
-						fmt.Fprintf(out, "Cluster %d [%s]: %s (Domain: %s, Mode: %s)\n",
-							i+1, c.ClusterID, c.Title, c.DomainCategory, topo.Mode)
-						if concurrencyFlag {
-							fmt.Fprintf(out, "  Batches: %v\n", topo.Batches)
-							if len(topo.Dependencies) > 0 {
-								fmt.Fprintf(out, "  Dependencies: %v\n", topo.Dependencies)
-							}
-						}
-					}
-					fmt.Fprintln(out)
-				}
-			}
-
-			fmt.Fprintf(out, "\nSynthesized %d objects. %s\n\n", len(parsedObjects), statusApplyingShockwave)
-
-			// Instantiate objects (Bulk commit)
-			for i, obj := range parsedObjects {
-				// Re-check at the persistence boundary; the gate is fail-closed.
-				if gateErr := ValidateIntakeObject(obj); gateErr != nil {
-					return fmt.Errorf("object %d rejected at intake gate: %w", i+1, gateErr)
-				}
-
-				// Validate kind existence
-				kind, resolveErr := objects.ResolveAndValidateKindForProject(proc.ProjectRoot(), obj.Kind)
-				if resolveErr != nil {
-					return fmt.Errorf("failed to resolve kind '%s': %w", obj.Kind, resolveErr)
-				}
-
-				initialStatus := resolveInitialStatusForKind(proc.ProjectRoot(), kind)
-				payload := map[string]any{
-					objects.FieldKeyKind:        kind,
-					objects.FieldKeyTitle:       obj.Title,
-					objects.FieldKeyDescription: obj.Description,
-					objects.FieldKeyStatus:      initialStatus,
-				}
-
-				if err := proc.Storage().Create(ctx, proc.SecurityContext(), payload); err != nil {
-					return fmt.Errorf("failed to create [%s] '%s': %w", kind, obj.Title, err)
-				}
-				// Get ID if generated by storage
-				id, _ := payload[objects.FieldKeyID].(string)
-				fmt.Fprintf(out, "Created [%s] %s (ID: %s)\n", kind, obj.Title, id)
-			}
-
-			return nil
-		}),
-	})
-
-	cmd.Flags().Bool("cluster", false, "Group synthesized intake requests into cohesive workstreams via IntakeMembrane")
-	cmd.Flags().Bool("concurrency", false, "Preview and output synthesized concurrency vs sequential execution pipelines")
-	cmd.Flags().Bool("strict-anti-chain", true, "Reject redundant 1:1 micro-chain proposals fail-closed")
-
-	return cmd
+		if err := proc.Storage().Create(ctx, proc.SecurityContext(), payload); err != nil {
+			return fmt.Errorf("failed to create [%s] '%s': %w", kind, obj.Title, err)
+		}
+		// Get ID if generated by storage
+		id, _ := payload[objects.FieldKeyID].(string)
+		fmt.Fprintf(out, "Created [%s] %s (ID: %s)\n", kind, obj.Title, id)
+	}
+	return nil
 }
 
 // SynthesizeIntakeMembrane executes the two-stage intake clustering and concurrency synthesis

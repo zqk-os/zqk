@@ -120,36 +120,53 @@ func runSyncAll(cmd *cobra.Command, _ []string) error {
 			return fmtErr
 		}
 	} else {
-		mode := "sync"
-		if dryRun {
-			mode = "dry-run"
-		}
-		cmd.Printf("Unified %s summary: specs_updated=%d hooks_updated=%d jobs_updated=%d policies_backfilled=%d prompts_backfilled=%d skills_updated=%d ok=%t\n",
-			mode, summary.SpecsUpdated, summary.HooksUpdated, summary.JobsUpdated, summary.PoliciesBackfilled, summary.PromptsBackfilled, summary.SkillsUpdated, summary.OK)
-		syncAllHint := paths.CLIInvocation("sync all")
-		if specsOutOfSync {
-			cmd.Printf("  specs out of date: %d (run '%s')\n", summary.SpecsOutdated, syncAllHint)
-		}
-		if hooksOutOfSync {
-			cmd.Printf("  hooks out of sync: %d (run '%s')\n", summary.HooksOutOfSync, syncAllHint)
-		}
-		if jobsOutOfSync {
-			cmd.Printf("  built-in scheduler jobs stale: %d (%s; run '%s')\n", summary.JobsOutdated, strings.Join(summary.OutdatedJobs, ", "), syncAllHint)
-		}
-		if policiesOutOfSync {
-			cmd.Printf("  built-in policies missing: %d (%s; run '%s')\n", summary.PoliciesMissing, strings.Join(summary.MissingPolicies, ", "), syncAllHint)
-		}
-		if promptsOutOfSync {
-			cmd.Printf("  built-in prompt templates missing: %d (%s; run '%s')\n", summary.PromptsMissing, strings.Join(summary.MissingPrompts, ", "), syncAllHint)
-		}
-		if skillsOutOfSync {
-			cmd.Printf("  built-in skills outdated: %d (%s; run '%s')\n", summary.SkillsOutdated, strings.Join(summary.OutdatedSkills, ", "), syncAllHint)
-		}
+		printSyncAllTextSummary(cmd, dryRun, summary, specsOutOfSync, hooksOutOfSync, jobsOutOfSync, policiesOutOfSync, promptsOutOfSync, skillsOutOfSync)
 	}
 
+	return collectSyncAllDriftError(summary, hooksErr, specsOutOfSync, hooksOutOfSync, jobsOutOfSync, policiesOutOfSync, promptsOutOfSync, skillsOutOfSync)
+}
+
+func printSyncAllTextSummary(
+	cmd *cobra.Command,
+	dryRun bool,
+	summary SyncAllResult,
+	specsOutOfSync, hooksOutOfSync, jobsOutOfSync, policiesOutOfSync, promptsOutOfSync, skillsOutOfSync bool,
+) {
+	mode := "sync"
+	if dryRun {
+		mode = "dry-run"
+	}
+	cmd.Printf("Unified %s summary: specs_updated=%d hooks_updated=%d jobs_updated=%d policies_backfilled=%d prompts_backfilled=%d skills_updated=%d ok=%t\n",
+		mode, summary.SpecsUpdated, summary.HooksUpdated, summary.JobsUpdated, summary.PoliciesBackfilled, summary.PromptsBackfilled, summary.SkillsUpdated, summary.OK)
+	syncAllHint := paths.CLIInvocation("sync all")
+	if specsOutOfSync {
+		cmd.Printf("  specs out of date: %d (run '%s')\n", summary.SpecsOutdated, syncAllHint)
+	}
+	if hooksOutOfSync {
+		cmd.Printf("  hooks out of sync: %d (run '%s')\n", summary.HooksOutOfSync, syncAllHint)
+	}
+	if jobsOutOfSync {
+		cmd.Printf("  built-in scheduler jobs stale: %d (%s; run '%s')\n", summary.JobsOutdated, strings.Join(summary.OutdatedJobs, ", "), syncAllHint)
+	}
+	if policiesOutOfSync {
+		cmd.Printf("  built-in policies missing: %d (%s; run '%s')\n", summary.PoliciesMissing, strings.Join(summary.MissingPolicies, ", "), syncAllHint)
+	}
+	if promptsOutOfSync {
+		cmd.Printf("  built-in prompt templates missing: %d (%s; run '%s')\n", summary.PromptsMissing, strings.Join(summary.MissingPrompts, ", "), syncAllHint)
+	}
+	if skillsOutOfSync {
+		cmd.Printf("  built-in skills outdated: %d (%s; run '%s')\n", summary.SkillsOutdated, strings.Join(summary.OutdatedSkills, ", "), syncAllHint)
+	}
+}
+
+func collectSyncAllDriftError(
+	summary SyncAllResult,
+	hooksErr error,
+	specsOutOfSync, hooksOutOfSync, jobsOutOfSync, policiesOutOfSync, promptsOutOfSync, skillsOutOfSync bool,
+) error {
 	var driftReasons []string
 	if specsOutOfSync {
-		driftReasons = append(driftReasons, fmt.Sprintf("%d built-in spec file(s) out of date", len(specsRes.Outdated)))
+		driftReasons = append(driftReasons, fmt.Sprintf("%d built-in spec file(s) out of date", summary.SpecsOutdated))
 	}
 	if hooksOutOfSync {
 		if len(driftReasons) == 0 && !jobsOutOfSync && !policiesOutOfSync && !promptsOutOfSync && !skillsOutOfSync {
@@ -158,16 +175,16 @@ func runSyncAll(cmd *cobra.Command, _ []string) error {
 		driftReasons = append(driftReasons, "git hooks out of sync")
 	}
 	if jobsOutOfSync {
-		driftReasons = append(driftReasons, fmt.Sprintf("%d built-in scheduler job(s) stale", len(jobsRes.Outdated)))
+		driftReasons = append(driftReasons, fmt.Sprintf("%d built-in scheduler job(s) stale", summary.JobsOutdated))
 	}
 	if policiesOutOfSync {
-		driftReasons = append(driftReasons, fmt.Sprintf("%d built-in policy object(s) missing", len(seededRes.PoliciesMissing)))
+		driftReasons = append(driftReasons, fmt.Sprintf("%d built-in policy object(s) missing", summary.PoliciesMissing))
 	}
 	if promptsOutOfSync {
-		driftReasons = append(driftReasons, fmt.Sprintf("%d built-in prompt_template object(s) missing", len(seededRes.PromptsMissing)))
+		driftReasons = append(driftReasons, fmt.Sprintf("%d built-in prompt_template object(s) missing", summary.PromptsMissing))
 	}
 	if skillsOutOfSync {
-		driftReasons = append(driftReasons, fmt.Sprintf("%d built-in skill(s) outdated", len(skillsRes.Outdated)))
+		driftReasons = append(driftReasons, fmt.Sprintf("%d built-in skill(s) outdated", summary.SkillsOutdated))
 	}
 	if len(driftReasons) > 0 {
 		return errfmt.Errorf("%s", strings.Join(driftReasons, "; "))

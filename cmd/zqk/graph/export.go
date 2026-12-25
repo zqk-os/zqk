@@ -6,12 +6,14 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/graph/databook"
 	"github.com/zqk-os/zqk/pkg/kindnames"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -21,9 +23,13 @@ import (
 func NewExportCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewGraphExportCommandBuilder()
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		format, _ := cmd.Flags().GetString("format")
-		kind, _ := cmd.Flags().GetString("kind")
-		outputPath, _ := cmd.Flags().GetString("output")
+		var flags clipkg.FlagBag
+		format := flags.String(cmd, "format")
+		kind := flags.String(cmd, "kind")
+		outputPath := flags.String(cmd, "output")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 		return runExport(cmd, format, kind, outputPath)
 	}
 	return cmd
@@ -42,7 +48,7 @@ func runExport(cmd *cobra.Command, format, kind, outputPath string) error {
 
 	ctx := proc.OperationContext()
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := proc.ResolvedStorageContext()
 
 	var allObjects []map[string]any
 	if trimmedKind := strings.TrimSpace(kind); trimmedKind != "" {
@@ -55,7 +61,9 @@ func runExport(cmd *cobra.Command, format, kind, outputPath string) error {
 		}
 	} else {
 		registry := objects.GetGlobalFieldRegistry()
-		_ = registry.LoadFields()
+		if loadErr := registry.LoadFields(); loadErr != nil {
+			logging.LogSwallowedError(loadErr)
+		}
 		kinds, kindsErr := registry.GetAllKinds()
 		if kindsErr != nil || len(kinds) == 0 {
 			kinds = []string{

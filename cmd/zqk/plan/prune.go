@@ -74,18 +74,13 @@ func NewPruneCmd() *cobra.Command {
 
 func runPlanPrune(cmd *cobra.Command, _ []string) error {
 	var flags clipkg.FlagBag
-	baseRef := flags.String(cmd, "base")
-	dryRun := flags.Bool(cmd, "dry-run")
+	baseRef, dryRun := readPlanBaseAndDryRun(cmd, &flags)
 	if err := flags.Err(); err != nil {
 		return errfmt.Newf("read plan prune flags").Wrap(err)
 	}
-	repoDir := paths.ResolveProjectRoot(".")
-	if repoDir == "" {
-		cwd, err := fileutil.Getwd()
-		if err != nil {
-			return errfmt.Newf("resolve working directory").Wrap(err)
-		}
-		repoDir = cwd
+	repoDir, err := resolvePlanRepoDir()
+	if err != nil {
+		return err
 	}
 	res, err := PrunePlanWorktrees(cmd.Context(), PlanPruneOptions{
 		RepoDir: repoDir,

@@ -114,33 +114,43 @@ func runPrimeExecution(cmd *cobra.Command, args []string) error {
 	}
 
 	if !quiet {
-		out := cmd.OutOrStdout()
-		fmt.Fprintln(out, "\n⚡ ZQK Brownfield Fast-Prime Engine")
-		fmt.Fprintln(out, primeBannerDivider)
-		fmt.Fprintf(out, "  Repository:         %s\n", result.ProjectRoot)
-		fmt.Fprintf(out, "  Files Scanned:      %d\n", result.FilesScanned)
-		fmt.Fprintf(out, "  Lines Indexed:      %d\n", result.LinesIndexed)
-		fmt.Fprintf(out, "  AST Symbols:        %d (%d structs, %d funcs, %d methods, %d interfaces)\n",
-			result.SymbolStats.Total,
-			result.SymbolStats.Structs,
-			result.SymbolStats.Functions,
-			result.SymbolStats.Methods,
-			result.SymbolStats.Interfaces,
-		)
-		relTrigram, _ := filepath.Rel(result.ProjectRoot, result.TrigramIndexPath)
-		relAST, _ := filepath.Rel(result.ProjectRoot, result.ASTIndexPath)
-		fmt.Fprintf(out, "  Trigram Cache:      %s\n", relTrigram)
-		fmt.Fprintf(out, "  AST Cache:          %s\n", relAST)
-		slaStatus := "[PASS]"
-		if !result.TargetDurationMet {
-			slaStatus = "[WARN: exceeded 5s]"
-		}
-		fmt.Fprintf(out, "  Priming Time:       %s (Target: <5.0s) %s\n", result.DurationFormatted, slaStatus)
-		fmt.Fprintf(out, "  Git Invariant:      0 tracked files modified [VERIFIED]\n")
-		fmt.Fprintf(out, "  Orphan Invariant:   0 loose files outside .zqk/ [VERIFIED]\n")
-		fmt.Fprintln(out, primeBannerDivider)
-		fmt.Fprintln(out, paths.RewriteCanonicalCLIInvocations("✨ Repository primed! Fast AST search ready: zqk grep --ast"))
+		renderPrimeBanner(cmd, result)
 	}
 
 	return nil
+}
+
+func relativeCachePath(root, target string) string {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return target
+	}
+	return rel
+}
+
+func renderPrimeBanner(cmd *cobra.Command, result *primepkg.PrimeResult) {
+	out := cmd.OutOrStdout()
+	fmt.Fprintln(out, "\n⚡ ZQK Brownfield Fast-Prime Engine")
+	fmt.Fprintln(out, primeBannerDivider)
+	fmt.Fprintf(out, "  Repository:         %s\n", result.ProjectRoot)
+	fmt.Fprintf(out, "  Files Scanned:      %d\n", result.FilesScanned)
+	fmt.Fprintf(out, "  Lines Indexed:      %d\n", result.LinesIndexed)
+	fmt.Fprintf(out, "  AST Symbols:        %d (%d structs, %d funcs, %d methods, %d interfaces)\n",
+		result.SymbolStats.Total,
+		result.SymbolStats.Structs,
+		result.SymbolStats.Functions,
+		result.SymbolStats.Methods,
+		result.SymbolStats.Interfaces,
+	)
+	fmt.Fprintf(out, "  Trigram Cache:      %s\n", relativeCachePath(result.ProjectRoot, result.TrigramIndexPath))
+	fmt.Fprintf(out, "  AST Cache:          %s\n", relativeCachePath(result.ProjectRoot, result.ASTIndexPath))
+	slaStatus := "[PASS]"
+	if !result.TargetDurationMet {
+		slaStatus = "[WARN: exceeded 5s]"
+	}
+	fmt.Fprintf(out, "  Priming Time:       %s (Target: <5.0s) %s\n", result.DurationFormatted, slaStatus)
+	fmt.Fprintf(out, "  Git Invariant:      0 tracked files modified [VERIFIED]\n")
+	fmt.Fprintf(out, "  Orphan Invariant:   0 loose files outside .zqk/ [VERIFIED]\n")
+	fmt.Fprintln(out, primeBannerDivider)
+	fmt.Fprintln(out, paths.RewriteCanonicalCLIInvocations("✨ Repository primed! Fast AST search ready: zqk grep --ast"))
 }

@@ -136,7 +136,7 @@ func executePopulate(cmd *cobra.Command, dir, extractID string, semantic bool) e
 	if err != nil {
 		return errfmt.Newf("graph pool").Wrap(err)
 	}
-	mgProvider := storage.NewPoolAwareGraphStorage(pool, zqkenv.ProjectRoot().Name())
+	mgProvider := storage.GetPoolAwareGraphStorage(pool, zqkenv.ProjectRoot().Name())
 
 	if semantic {
 		enhancer := observerpkg.NewSemanticEnhancer(cmd.Context(), nil, mgProvider)
