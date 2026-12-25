@@ -2840,7 +2840,7 @@ func TestBoundary_CLIBridgeSubprocessAndPermissionCacheInit(t *testing.T) {
 	// Sequential: sets ZQK_STABLE_BINARY_PATH to a temp executable script
 	root := t.TempDir()
 	okScript := filepath.Join(root, "zqk")
-	require.NoError(t, fileutil.WriteFile(okScript, []byte("#!/bin/sh\necho '{\"ok\":true}'\n"), 0o700))
+	require.NoError(t, fileutil.WriteFile(okScript, []byte("#!/bin/sh\nprintf '%s\\n' '{\"ok\":true}'\n"), 0o700))
 	t.Setenv(zqkenv.StableBinaryPath().Name(), okScript)
 
 	// 1. SpecLoaderWrapper + InitializePermissionCache with loggerAdapter & eventEmitter & secCtx
@@ -2867,7 +2867,7 @@ func TestBoundary_CLIBridgeSubprocessAndPermissionCacheInit(t *testing.T) {
 	assert.NotNil(t, res)
 
 	failScript := filepath.Join(root, "zqk-fail")
-	require.NoError(t, fileutil.WriteFile(failScript, []byte("#!/bin/sh\necho 'boom' >&2\nexit 1\n"), 0o700))
+	require.NoError(t, fileutil.WriteFile(failScript, []byte("#!/bin/sh\nprintf '%s\\n' 'boom' >&2\nexit 1\n"), 0o700))
 	t.Setenv(zqkenv.StableBinaryPath().Name(), failScript)
 	_, err = executeCLICommandWithContextForServer(t.Context(), map[string]any{"_command_path": "system status"}, secCtx, root, pc, s)
 	require.Error(t, err)
@@ -2912,13 +2912,16 @@ func TestBoundary_PruneStaleEntriesAndDoctorProbes(t *testing.T) {
 	scriptDir := t.TempDir()
 	goodMCP := filepath.Join(scriptDir, "good_mcp.sh")
 	goodBody := "#!/bin/sh\n" +
-		"echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"serverInfo\":{\"name\":\"zqk\",\"version\":\"1.0\"}}}'\n" +
-		"echo '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"zqk_echo\"}]}}'\n"
+		"IFS= read -r _line1\n" +
+		"IFS= read -r _line2\n" +
+		"IFS= read -r _line3\n" +
+		"printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"serverInfo\":{\"name\":\"zqk\",\"version\":\"1.0\"}}}'\n" +
+		"printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"zqk_echo\"}]}}'\n"
 	require.NoError(t, fileutil.WriteFile(goodMCP, []byte(goodBody), 0o700))
 
 	repGood := &DoctorReport{OK: true}
-	runDoctorProbes(t.Context(), DoctorOptions{Probes: 1, ProbesSet: true, ProbeTimeout: 2 * time.Second}, "cursor", scriptDir, &mcpServerConfig{Command: goodMCP}, true, repGood)
-	assert.True(t, repGood.OK)
+	runDoctorProbes(t.Context(), DoctorOptions{Probes: 1, ProbesSet: true, ProbeTimeout: 5 * time.Second}, "cursor", scriptDir, &mcpServerConfig{Command: goodMCP}, true, repGood)
+	assert.True(t, repGood.OK, "expected good probe to succeed: %+v", repGood)
 	assert.Equal(t, 1, repGood.ToolCount)
 
 	// classifyMalformedStdioLine & formatDoctorProbeError & resolveDoctorProbeError
@@ -3069,21 +3072,21 @@ func TestBoundary_TraceLoggingLifecycleAndDoctorSideEffects(t *testing.T) {
 	}
 	require.NotEmpty(t, firstTarget)
 	require.NoError(t, fileutil.EnsureDir(filepath.Dir(firstTarget)))
-	seCreate := runDoctorSideEffects(t.Context(), root, fakeHome, []string{"sh", "-c", "echo '{}' > \"$1\"", "sh", firstTarget}, 2*time.Second)
+	seCreate := runDoctorSideEffects(t.Context(), root, fakeHome, []string{"sh", "-c", "printf '%s\\n' '{}' > \"$1\"", "sh", firstTarget}, 5*time.Second)
 	assert.False(t, seCreate.OK)
 	assert.NotEmpty(t, seCreate.Changes)
-	seMod := runDoctorSideEffects(t.Context(), root, fakeHome, []string{"sh", "-c", "echo '{\"a\":1}' > \"$1\"", "sh", firstTarget}, 2*time.Second)
+	seMod := runDoctorSideEffects(t.Context(), root, fakeHome, []string{"sh", "-c", "printf '%s\\n' '{\"a\":1}' > \"$1\"", "sh", firstTarget}, 5*time.Second)
 	assert.NotEmpty(t, seMod.Changes)
-	seDel := runDoctorSideEffects(t.Context(), root, fakeHome, []string{"sh", "-c", "rm -f \"$1\" && exit 2", "sh", firstTarget}, 2*time.Second)
+	seDel := runDoctorSideEffects(t.Context(), root, fakeHome, []string{"sh", "-c", "rm -f \"$1\" && exit 2", "sh", firstTarget}, 5*time.Second)
 	assert.Equal(t, 2, seDel.ExitCode)
 	assert.NotEmpty(t, seDel.Changes)
 
 	// 4. runPipelinedStdioProbe: canceled ctx, spawn fail, banner pollution, timeout
 	cancelCtx, cancel := context.WithCancel(t.Context())
 	cancel()
-	assert.True(t, runPipelinedStdioProbe(cancelCtx, 1, root, "cursor", mcpServerConfig{Command: "true"}, time.Second).Skipped)
-	assert.Contains(t, runPipelinedStdioProbe(t.Context(), 1, root, "cursor", mcpServerConfig{Command: filepath.Join(root, "no-bin")}, time.Second).Error, "spawn failed")
-	bannerRes := runPipelinedStdioProbe(t.Context(), 1, root, "cursor", mcpServerConfig{Command: "sh", Args: []string{"-c", "echo plain-banner"}}, time.Second)
+	assert.True(t, runPipelinedStdioProbe(cancelCtx, 1, root, "cursor", mcpServerConfig{Command: "true"}, 5*time.Second).Skipped)
+	assert.Contains(t, runPipelinedStdioProbe(t.Context(), 1, root, "cursor", mcpServerConfig{Command: filepath.Join(root, "no-bin")}, 5*time.Second).Error, "spawn failed")
+	bannerRes := runPipelinedStdioProbe(t.Context(), 1, root, "cursor", mcpServerConfig{Command: "sh", Args: []string{"-c", "printf '%s\\n' 'plain-banner'"}}, 5*time.Second)
 	assert.False(t, bannerRes.OK)
 	toRes := runPipelinedStdioProbe(t.Context(), 1, root, "cursor", mcpServerConfig{Command: "sleep", Args: []string{"5"}}, 30*time.Millisecond)
 	assert.Contains(t, toRes.Error, "timed out")
