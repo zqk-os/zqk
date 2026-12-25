@@ -27,6 +27,18 @@ rules:
     timeout: 60s
     idle_shutdown_duration: 60s
 
+  # Object read commands (get, show alias, list): fast nominal reads otherwise cause the
+  # metrics baseline to clamp them to the 10s floor and cancel under cold cache or contention.
+  - pattern: "object get"
+    timeout: 60s
+    idle_shutdown_duration: 60s
+  - pattern: "object show"
+    timeout: 60s
+    idle_shutdown_duration: 60s
+  - pattern: "object list"
+    timeout: 60s
+    idle_shutdown_duration: 60s
+
   # Object update: --override TTY confirmation can take >10s; default idle watchdog would
   # cancel OperationContext mid-phrase (context canceled after "Confirmation accepted").
   # TRACK: PRI-STABILIZE-FAILCLOSED-READS-001
