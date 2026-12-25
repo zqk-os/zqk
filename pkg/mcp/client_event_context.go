@@ -56,22 +56,22 @@ func (c *ClientEventContext) Compute() {
 	}
 
 	// Get sequence ID
-	_ = concurrency.RunInRLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(
 		&c.server.sequenceIDMu, LockNameClientEventContextGetSequenceId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			c.sequenceID = c.server.currentSequenceID
 			return nil
 		},
-	)
+	))
 
 	// Get client ID
-	_ = concurrency.RunInRLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(
 		&c.server.clientIDMu, LockNameClientEventContextGetClientId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			c.clientID = c.server.clientID
 			return nil
 		},
-	)
+	))
 
 	// Can record if both are set
 	c.canRecord = c.sequenceID != emptyValue && c.clientID != emptyValue
@@ -111,13 +111,13 @@ func (c *ClientEventContext) RecordEvent(eventType string, fields map[string]any
 	clientID := c.clientID
 	if clientID == emptyValue {
 		// Try to get clientID from server directly (might have been set since last compute)
-		_ = concurrency.RunInRLockWithLogger(
+		logging.LogSwallowedError(concurrency.RunInRLockWithLogger(
 			&c.server.clientIDMu, LockNameClientEventContextRefreshClientId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 			func() error {
 				clientID = c.server.clientID
 				return nil
 			},
-		)
+		))
 		// Update cached value if we found one
 		if clientID != emptyValue {
 			c.clientID = clientID

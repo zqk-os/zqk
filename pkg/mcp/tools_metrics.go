@@ -53,10 +53,9 @@ func RegisterMetricsTools(server *Server) {
 
 // HandleGetMetrics handles the get_metrics built-in tool
 func HandleGetMetrics(server *Server, args map[string]any) (any, error) {
-	// Get format (default to summary)
-	format := "summary"
-	if f, ok := args[objects.FieldKeyFormat].(string); ok && f != emptyValue {
-		format = f
+	format := objects.GetString(args, objects.FieldKeyFormat)
+	if format == emptyValue {
+		format = "summary"
 	}
 
 	snapshot := server.GetMCPMetricsSnapshot()
@@ -106,35 +105,40 @@ func HandleGetToolMetrics(server *Server, args map[string]any) (any, error) {
 
 // formatMetricsSummary formats metrics as a human-readable summary
 func formatMetricsSummary(snapshot MetricsSnapshot) string {
-	var summary string
+	summary := fmt.Sprintf("MCP Protocol Metrics (as of %s)\n\n", zqktime.FormatLayoutUTC(snapshot.Timestamp, zqktime.LayoutDateTimeSpace))
+	summary += formatLifecycleMetricsSection(snapshot)
+	summary += formatToolsMetricsSection(snapshot)
+	summary += formatResourcesPromptsMetricsSection(snapshot)
+	summary += formatNotificationsAsyncMetricsSection(snapshot)
+	summary += formatQueueConcurrencyMetricsSection(snapshot)
+	return summary
+}
 
-	summary += fmt.Sprintf("MCP Protocol Metrics (as of %s)\n\n", zqktime.FormatLayoutUTC(snapshot.Timestamp, zqktime.LayoutDateTimeSpace))
+func formatLifecycleMetricsSection(snapshot MetricsSnapshot) string {
+	return "=== Lifecycle ===\n" +
+		fmt.Sprintf("Initialize: %d calls, %d errors, avg %v\n",
+			snapshot.Lifecycle.InitializeCount,
+			snapshot.Lifecycle.InitializeErrors,
+			snapshot.Lifecycle.InitializeDuration.Average) +
+		fmt.Sprintf("Shutdown: %d calls, avg %v\n\n",
+			snapshot.Lifecycle.ShutdownCount,
+			snapshot.Lifecycle.ShutdownDuration.Average)
+}
 
-	// Lifecycle
-	summary += "=== Lifecycle ===\n"
-	summary += fmt.Sprintf("Initialize: %d calls, %d errors, avg %v\n",
-		snapshot.Lifecycle.InitializeCount,
-		snapshot.Lifecycle.InitializeErrors,
-		snapshot.Lifecycle.InitializeDuration.Average)
-	summary += fmt.Sprintf("Shutdown: %d calls, avg %v\n\n",
-		snapshot.Lifecycle.ShutdownCount,
-		snapshot.Lifecycle.ShutdownDuration.Average)
-
-	// Tools
-	summary += "=== Tools ===\n"
-	summary += fmt.Sprintf("List: %d calls, %d errors, avg %v, p95 %v\n",
-		snapshot.Tools.ListCount,
-		snapshot.Tools.ListErrors,
-		snapshot.Tools.ListDuration.Average,
-		snapshot.Tools.ListDuration.P95)
-	summary += fmt.Sprintf("Call: %d calls, %d errors, avg %v, p95 %v\n",
-		snapshot.Tools.CallCount,
-		snapshot.Tools.CallErrors,
-		snapshot.Tools.CallDuration.Average,
-		snapshot.Tools.CallDuration.P95)
+func formatToolsMetricsSection(snapshot MetricsSnapshot) string {
+	summary := "=== Tools ===\n" +
+		fmt.Sprintf("List: %d calls, %d errors, avg %v, p95 %v\n",
+			snapshot.Tools.ListCount,
+			snapshot.Tools.ListErrors,
+			snapshot.Tools.ListDuration.Average,
+			snapshot.Tools.ListDuration.P95) +
+		fmt.Sprintf("Call: %d calls, %d errors, avg %v, p95 %v\n",
+			snapshot.Tools.CallCount,
+			snapshot.Tools.CallErrors,
+			snapshot.Tools.CallDuration.Average,
+			snapshot.Tools.CallDuration.P95)
 	if len(snapshot.Tools.ByTool) > 0 {
 		summary += "\nTop Tools by Call Count:\n"
-		// Sort tools by call count (simplified - just show first 10)
 		count := 0
 		for toolName, toolMetrics := range snapshot.Tools.ByTool {
 			if count >= 10 {
@@ -148,64 +152,58 @@ func formatMetricsSummary(snapshot MetricsSnapshot) string {
 			count++
 		}
 	}
-	summary += "\n"
+	return summary + "\n"
+}
 
-	// Resources
-	summary += "=== Resources ===\n"
-	summary += fmt.Sprintf("List: %d calls, %d errors, avg %v\n",
-		snapshot.Resources.ListCount,
-		snapshot.Resources.ListErrors,
-		snapshot.Resources.ListDuration.Average)
-	summary += fmt.Sprintf("Get: %d calls, %d errors, avg %v, p95 %v\n\n",
-		snapshot.Resources.GetCount,
-		snapshot.Resources.GetErrors,
-		snapshot.Resources.GetDuration.Average,
-		snapshot.Resources.GetDuration.P95)
+func formatResourcesPromptsMetricsSection(snapshot MetricsSnapshot) string {
+	return "=== Resources ===\n" +
+		fmt.Sprintf("List: %d calls, %d errors, avg %v\n",
+			snapshot.Resources.ListCount,
+			snapshot.Resources.ListErrors,
+			snapshot.Resources.ListDuration.Average) +
+		fmt.Sprintf("Get: %d calls, %d errors, avg %v, p95 %v\n\n",
+			snapshot.Resources.GetCount,
+			snapshot.Resources.GetErrors,
+			snapshot.Resources.GetDuration.Average,
+			snapshot.Resources.GetDuration.P95) +
+		"=== Prompts ===\n" +
+		fmt.Sprintf("List: %d calls, %d errors, avg %v\n",
+			snapshot.Prompts.ListCount,
+			snapshot.Prompts.ListErrors,
+			snapshot.Prompts.ListDuration.Average) +
+		fmt.Sprintf("Get: %d calls, %d errors, avg %v\n\n",
+			snapshot.Prompts.GetCount,
+			snapshot.Prompts.GetErrors,
+			snapshot.Prompts.GetDuration.Average)
+}
 
-	// Prompts
-	summary += "=== Prompts ===\n"
-	summary += fmt.Sprintf("List: %d calls, %d errors, avg %v\n",
-		snapshot.Prompts.ListCount,
-		snapshot.Prompts.ListErrors,
-		snapshot.Prompts.ListDuration.Average)
-	summary += fmt.Sprintf("Get: %d calls, %d errors, avg %v\n\n",
-		snapshot.Prompts.GetCount,
-		snapshot.Prompts.GetErrors,
-		snapshot.Prompts.GetDuration.Average)
+func formatNotificationsAsyncMetricsSection(snapshot MetricsSnapshot) string {
+	return "=== Notifications ===\n" +
+		fmt.Sprintf("Log Messages: %d sent, %d dropped\n",
+			snapshot.Notifications.LogMessageCount,
+			snapshot.Notifications.LogMessageDropped) +
+		fmt.Sprintf("Events: %d\n", snapshot.Notifications.EventCount) +
+		fmt.Sprintf("Messages: %d\n\n", snapshot.Notifications.MessageCount) +
+		"=== Async Operations ===\n" +
+		fmt.Sprintf("Async Tool Calls: %d, %d errors\n",
+			snapshot.Async.ToolCallCount,
+			snapshot.Async.ToolCallErrors) +
+		fmt.Sprintf("Batch Tool Calls: %d batches, %d errors\n\n",
+			snapshot.Async.BatchCallCount,
+			snapshot.Async.BatchCallErrors)
+}
 
-	// Notifications
-	summary += "=== Notifications ===\n"
-	summary += fmt.Sprintf("Log Messages: %d sent, %d dropped\n",
-		snapshot.Notifications.LogMessageCount,
-		snapshot.Notifications.LogMessageDropped)
-	summary += fmt.Sprintf("Events: %d\n", snapshot.Notifications.EventCount)
-	summary += fmt.Sprintf("Messages: %d\n\n", snapshot.Notifications.MessageCount)
-
-	// Async
-	summary += "=== Async Operations ===\n"
-	summary += fmt.Sprintf("Async Tool Calls: %d, %d errors\n",
-		snapshot.Async.ToolCallCount,
-		snapshot.Async.ToolCallErrors)
-	summary += fmt.Sprintf("Batch Tool Calls: %d batches, %d errors\n\n",
-		snapshot.Async.BatchCallCount,
-		snapshot.Async.BatchCallErrors)
-
-	// Queue
-	summary += "=== Message Queue ===\n"
-	summary += fmt.Sprintf("Current Depth: %d\n", snapshot.Queue.Depth)
-	summary += fmt.Sprintf("Total Sent: %d\n", snapshot.Queue.Sent)
-	summary += fmt.Sprintf("Total Dropped: %d\n", snapshot.Queue.Dropped)
-	summary += fmt.Sprintf("Total Errors: %d\n", snapshot.Queue.Errors)
+func formatQueueConcurrencyMetricsSection(snapshot MetricsSnapshot) string {
+	summary := "=== Message Queue ===\n" +
+		fmt.Sprintf("Current Depth: %d\n", snapshot.Queue.Depth) +
+		fmt.Sprintf("Total Sent: %d\n", snapshot.Queue.Sent) +
+		fmt.Sprintf("Total Dropped: %d\n", snapshot.Queue.Dropped) +
+		fmt.Sprintf("Total Errors: %d\n", snapshot.Queue.Errors)
 	if snapshot.Queue.Sent+snapshot.Queue.Dropped > 0 {
 		dropRate := float64(snapshot.Queue.Dropped) / float64(snapshot.Queue.Sent+snapshot.Queue.Dropped)
 		summary += fmt.Sprintf("Drop Rate: %.2f%%\n", dropRate*100)
 	}
-	summary += "\n"
-
-	// Concurrency
-	summary += "=== Concurrency ===\n"
-	summary += fmt.Sprintf("Current: %d operations\n", snapshot.Concurrency.Current)
-	summary += fmt.Sprintf("Peak: %d operations\n", snapshot.Concurrency.Max)
-
-	return summary
+	return summary + "\n=== Concurrency ===\n" +
+		fmt.Sprintf("Current: %d operations\n", snapshot.Concurrency.Current) +
+		fmt.Sprintf("Peak: %d operations\n", snapshot.Concurrency.Max)
 }

@@ -100,122 +100,94 @@ func getObjID(obj map[string]any) string {
 
 // getObjKind removed - unused function
 
+func (sac *SpecAccessControl) checkBaseSecurityAccess(secCtx *pkgctx.SecurityContext) (decided, allowed bool) {
+	if secCtx == nil {
+		return true, false
+	}
+	if sac.permissionCache != nil && !sac.permissionCache.IsUserActive(secCtx.AccountID) {
+		return true, false
+	}
+	if slices.Contains(secCtx.Roles, "admin") {
+		return true, true
+	}
+	return false, false
+}
+
+func defaultKindFieldAccess(hasKindLevelRead bool, operation string) bool {
+	if !hasKindLevelRead && operation == "read" {
+		return true
+	}
+	return hasKindLevelRead
+}
+
 // HasFieldAccess checks if security context has access to a field using Unix-like permissions
 // Default behavior: If user has read access on kind, they can read all fields unless field requires higher-level access
 func (sac *SpecAccessControl) HasFieldAccess(fieldName string, obj map[string]any, secCtx *pkgctx.SecurityContext, operation string) bool {
-	if secCtx == nil {
-		return false
+	if decided, allowed := sac.checkBaseSecurityAccess(secCtx); decided {
+		return allowed
 	}
 
-	// CRITICAL: Suppress all debug logs during MCP server operation
-	// Debug logs pollute stderr and break JSON-RPC protocol communication in MCP mode
-	// The logger framework checks MCPServerContext.IsServing(), but we suppress here
-	// to avoid unnecessary logger calls and ensure no stderr pollution
-
-	// Check if user is active (if permission cache is available)
-	// Only check if cache has been built for this user (to avoid false negatives)
-	if sac.permissionCache != nil {
-		// Always check active status - IsUserActive returns true by default if user not in cache
-		// This allows the permission system to work even if cache hasn't been built yet
-		isActive := sac.permissionCache.IsUserActive(secCtx.AccountID)
-		// CRITICAL: Suppress all debug logs during MCP server operation
-		// Debug logs pollute stderr and break JSON-RPC protocol communication in MCP mode
-		if !isActive {
-			return false
-		}
-	}
-
-	// Admin has access to all fields
-	if slices.Contains(secCtx.Roles, "admin") {
-		return true
-	}
-
-	// Get object kind
 	kind, ok := obj[objects.FieldKeyKind].(string)
 	if !ok {
-		// Can't determine access without kind - default to allowing
-		// CRITICAL: Suppress all debug logs during MCP server operation
 		return true
 	}
 
-	// Check if user has kind-level read access
 	hasKindLevelRead := slices.Contains(secCtx.Permissions, fmt.Sprintf("read:%s", kind)) ||
 		slices.Contains(secCtx.Permissions, "read:*")
-	// CRITICAL: Suppress all debug logs during MCP server operation
 
-	// Load spec for this kind
 	if sac.specLoader == nil {
-		// No spec loader - if user has kind-level read, allow access (Unix-like: read on kind = read all fields)
-		// But also allow public fields (no requirements) even without kind-level read
-		if !hasKindLevelRead && operation == "read" {
-			// Public field - allow read even without kind-level permission
-			// CRITICAL: Suppress all debug logs during MCP server operation
-			return true
-		}
-		// CRITICAL: Suppress all debug logs during MCP server operation
-		return hasKindLevelRead
+		return defaultKindFieldAccess(hasKindLevelRead, operation)
 	}
 
 	spec, err := sac.specLoader.LoadSpecWithInheritance(kind + ".yaml")
 	if err != nil {
-		// If spec can't be loaded, default to kind-level read access
-		// But also allow public fields (no requirements) even without kind-level read
-		// CRITICAL: Suppress all debug logs during MCP server operation
-		if !hasKindLevelRead && operation == "read" {
-			// Public field - allow read even without kind-level permission
-			return true
-		}
-		return hasKindLevelRead
+		return defaultKindFieldAccess(hasKindLevelRead, operation)
 	}
 
-	// Get field definition
-	resolvedFields := spec.GetResolvedFields()
-	fieldDef, ok := resolvedFields[fieldName]
+	fieldDef, ok := spec.GetResolvedFields()[fieldName]
 	if !ok {
-		// Field not in spec - default to allowing access if kind-level read exists
-		// CRITICAL: Suppress all debug logs during MCP server operation
 		return hasKindLevelRead
 	}
-
 	fieldMap, ok := fieldDef.(map[string]any)
 	if !ok {
-		// Malformed field definition - default to allowing access
 		return hasKindLevelRead
 	}
 
-	// Parse Unix-like field permissions
 	fieldPerm := ParseFieldPermission(fieldMap)
-
-	// Convert security context to map for permission checking
 	secCtxMap := map[string]any{
 		objects.FieldKeyRoles:       secCtx.Roles,
 		objects.FieldKeyPermissions: secCtx.Permissions,
 	}
 
-	// Check field access using Unix-like permission model
 	hasAccess := fieldPerm.HasFieldAccess(hasKindLevelRead, operation, secCtxMap)
-
-	// Emit permission event
-	if sac.eventEmitter != nil {
-		eventType := EventTypePermissionGranted
-		if !hasAccess {
-			eventType = EventTypePermissionDenied
-		}
-		sac.eventEmitter.Emit(&Event{
-			Type:    eventType,
-			Message: fmt.Sprintf("Field access %s: %s.%s", map[bool]string{true: "granted", false: "denied"}[hasAccess], kind, fieldName),
-			Fields: map[string]any{
-				"user":                    secCtx.AccountID,
-				objects.FieldKeyField:     fieldName,
-				objects.FieldKeyKind:      kind,
-				objects.FieldKeyOperation: operation,
-				"obj_id":                  getObjID(obj),
-			},
-			Severity: map[bool]string{true: "info", false: "warn"}[hasAccess],
-		})
-	}
-
+	sac.emitAccessControlEvent(
+		hasAccess,
+		fmt.Sprintf("Field access %s: %s.%s", map[bool]string{true: "granted", false: "denied"}[hasAccess], kind, fieldName),
+		map[string]any{
+			"user":                    secCtx.AccountID,
+			objects.FieldKeyField:     fieldName,
+			objects.FieldKeyKind:      kind,
+			objects.FieldKeyOperation: operation,
+			"obj_id":                  getObjID(obj),
+		},
+	)
 	return hasAccess
+}
+
+func (sac *SpecAccessControl) emitAccessControlEvent(hasAccess bool, message string, fields map[string]any) {
+	if sac.eventEmitter == nil {
+		return
+	}
+	eventType := EventTypePermissionGranted
+	if !hasAccess {
+		eventType = EventTypePermissionDenied
+	}
+	sac.eventEmitter.Emit(&Event{
+		Type:     eventType,
+		Message:  message,
+		Fields:   fields,
+		Severity: map[bool]string{true: "info", false: "warn"}[hasAccess],
+	})
 }
 
 // FilterObjectFields filters object fields based on access control
@@ -263,13 +235,8 @@ func (sac *SpecAccessControl) FilterObjectFields(obj map[string]any, secCtx *pkg
 // Cascading access: if user has access to object A, and A references B, user can see B
 // (but with field-level restrictions still applied)
 func (sac *SpecAccessControl) HasCascadingAccess(referencedObj, referencingObj map[string]any, secCtx *pkgctx.SecurityContext) bool {
-	if secCtx == nil {
-		return false
-	}
-
-	// Admin has access to all
-	if slices.Contains(secCtx.Roles, "admin") {
-		return true
+	if decided, allowed := sac.checkBaseSecurityAccess(secCtx); decided {
+		return allowed
 	}
 
 	// If user has direct access to the referenced object, allow it
@@ -291,13 +258,8 @@ func (sac *SpecAccessControl) HasCascadingAccess(referencedObj, referencingObj m
 // HasObjectAccess checks if user has access to an object at the kind level
 // This is the base check before field-level filtering
 func (sac *SpecAccessControl) HasObjectAccess(obj map[string]any, secCtx *pkgctx.SecurityContext) bool {
-	if secCtx == nil {
-		return false
-	}
-
-	// Admin has access to all
-	if slices.Contains(secCtx.Roles, "admin") {
-		return true
+	if decided, allowed := sac.checkBaseSecurityAccess(secCtx); decided {
+		return allowed
 	}
 
 	// Get object kind
@@ -311,22 +273,15 @@ func (sac *SpecAccessControl) HasObjectAccess(obj map[string]any, secCtx *pkgctx
 		slices.Contains(secCtx.Permissions, "read:*")
 
 	// Emit permission event
-	if sac.eventEmitter != nil {
-		eventType := EventTypePermissionGranted
-		if !hasAccess {
-			eventType = EventTypePermissionDenied
-		}
-		sac.eventEmitter.Emit(&Event{
-			Type:    eventType,
-			Message: fmt.Sprintf("Object access %s: %s", map[bool]string{true: "granted", false: "denied"}[hasAccess], kind),
-			Fields: map[string]any{
-				"user":               secCtx.AccountID,
-				objects.FieldKeyKind: kind,
-				"obj_id":             getObjID(obj),
-			},
-			Severity: map[bool]string{true: "info", false: "warn"}[hasAccess],
-		})
-	}
+	sac.emitAccessControlEvent(
+		hasAccess,
+		fmt.Sprintf("Object access %s: %s", map[bool]string{true: "granted", false: "denied"}[hasAccess], kind),
+		map[string]any{
+			"user":               secCtx.AccountID,
+			objects.FieldKeyKind: kind,
+			"obj_id":             getObjID(obj),
+		},
+	)
 
 	return hasAccess
 }

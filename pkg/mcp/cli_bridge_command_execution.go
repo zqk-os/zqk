@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/authcred"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
@@ -194,7 +195,7 @@ func executeCommand(ctx context.Context, execPath string, cmdArgs []string, env 
 
 	// If context was cancelled, ensure process is killed
 	if ctx.Err() != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill() //nolint:errcheck // Best effort cleanup
+		logging.LogSwallowedError(cmd.Process.Kill())
 	}
 
 	return stdoutBuf, stderrBuf, err
@@ -293,16 +294,15 @@ func buildCommandResult(result map[string]any, commandPath string, cmdArgs []str
 		WithStderr(stderr)
 
 	if execErr != nil {
-		builder.WithError(execErr)
-	} else if parseErr, isParseErr := result["error_type"].(string); isParseErr && parseErr == "parse_error" {
-		builder.WithSuccess(false)
-	} else if successVal, hasSuccess := result["success"].(bool); hasSuccess && !successVal {
-		builder.WithSuccess(false)
-	} else {
-		builder.WithSuccess(true)
+		return builder.WithError(execErr).Build()
 	}
-
-	return builder.Build()
+	if objects.GetString(result, "error_type") == "parse_error" {
+		return builder.WithSuccess(false).Build()
+	}
+	if successVal, hasSuccess := result["success"].(bool); hasSuccess && !successVal {
+		return builder.WithSuccess(false).Build()
+	}
+	return builder.WithSuccess(true).Build()
 }
 
 // requestedNonJSONFormat inspects CLI args for an explicit non-JSON --format flag

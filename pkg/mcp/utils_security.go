@@ -10,17 +10,10 @@ import (
 // Tries multiple field names: "account_id", "accountId", "user".
 // Returns empty string if not found (security: no default to system context).
 func ExtractAccountID(clientInfo map[string]any) string {
-	// Try primary field name
-	if accountID, ok := clientInfo[clientInfoAccountID].(string); ok && accountID != emptyValue {
-		return accountID
-	}
-
-	// Try alternative field names
-	if id, ok := clientInfo["accountId"].(string); ok && id != emptyValue {
-		return id
-	}
-	if id, ok := clientInfo["user"].(string); ok && id != emptyValue {
-		return id
+	for _, key := range []string{clientInfoAccountID, "accountId", "user"} {
+		if id := objects.GetString(clientInfo, key); id != emptyValue {
+			return id
+		}
 	}
 
 	// SECURITY: Don't default to system context (admin) when no account_id provided

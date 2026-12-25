@@ -64,13 +64,38 @@ func discoverCommandsRecursive(cmd *cobra.Command, path string, commands *[]*Dis
 	}
 
 	// Build command path
-	currentPath := path
-	if currentPath == emptyValue {
-		currentPath = cmd.Use
-	} else {
-		currentPath = currentPath + " " + cmd.Use
+	currentPath := cmd.Use
+	if path != emptyValue {
+		currentPath = path + " " + cmd.Use
 	}
 
+	permissions, roles := extractCommandPermissionsAndRoles(cmd)
+
+	// Create discovered command
+	discovered := &DiscoveredCommand{
+		Use:         cmd.Use,
+		Short:       cmd.Short,
+		Long:        cmd.Long,
+		Command:     cmd,
+		Path:        currentPath,
+		Permissions: permissions,
+		Roles:       roles,
+	}
+
+	// Discover subcommands in parallel
+	if subcommands := cmd.Commands(); len(subcommands) > 0 {
+		allSubCommands, directSubCommands := discoverSubcommandsParallel(subcommands, currentPath)
+		*commands = append(*commands, allSubCommands...)
+		discovered.Subcommands = append(discovered.Subcommands, directSubCommands...)
+	}
+
+	// Add to list if it's a leaf command (has RunE or Run) or has subcommands
+	if cmd.RunE != nil || cmd.Run != nil || len(discovered.Subcommands) > 0 {
+		*commands = append(*commands, discovered)
+	}
+}
+
+func extractCommandPermissionsAndRoles(cmd *cobra.Command) ([]string, []string) {
 	// Extract permissions and roles from command annotations in parallel
 	// These are independent read-only operations on cmd.Annotations
 	var permissions, roles []string
@@ -86,55 +111,28 @@ func discoverCommandsRecursive(cmd *cobra.Command, path string, commands *[]*Dis
 			roles = extractRoles(cmd)
 		})
 	wg.Wait()
+	return permissions, roles
+}
 
-	// Create discovered command
-	discovered := &DiscoveredCommand{
-		Use:         cmd.Use,
-		Short:       cmd.Short,
-		Long:        cmd.Long,
-		Command:     cmd,
-		Path:        currentPath,
-		Permissions: permissions,
-		Roles:       roles,
+func discoverSubcommandsParallel(subcommands []*cobra.Command, currentPath string) ([]*DiscoveredCommand, []*DiscoveredCommand) {
+	type subCmdResult struct {
+		discovered  *DiscoveredCommand
+		subCommands []*DiscoveredCommand
 	}
+	results := make([]subCmdResult, len(subcommands))
+	var wg sync.WaitGroup
 
-	// Discover subcommands in parallel
-	// Each subcommand discovery is independent and read-only on the command tree
-	subcommands := cmd.Commands()
-	if len(subcommands) > 0 {
-		type subCmdResult struct {
-			discovered  *DiscoveredCommand
-			subCommands []*DiscoveredCommand
-		}
-		results := make([]subCmdResult, len(subcommands))
-		var wg sync.WaitGroup
+	for i, subCmd := range subcommands {
+		i, subCmd := i, subCmd // Capture loop variables
+		goroutinelabels.NewGoroutine(fmt.Sprintf("cli_subcommand_discoverer_%d", i), fmt.Sprintf("discovering subcommands for %s", subCmd.Use)).
+			WithWaitGroup(&wg).
+			StartSimple(func() {
+				var localCommands []*DiscoveredCommand
+				discoverCommandsRecursive(subCmd, currentPath, &localCommands)
 
-		for i, subCmd := range subcommands {
-			i, subCmd := i, subCmd // Capture loop variables
-			goroutinelabels.NewGoroutine(fmt.Sprintf("cli_subcommand_discoverer_%d", i), fmt.Sprintf("discovering subcommands for %s", subCmd.Use)).
-				WithWaitGroup(&wg).
-				StartSimple(func() {
-					// Discover subcommands recursively using local slice to avoid races
-					var localCommands []*DiscoveredCommand
-					discoverCommandsRecursive(subCmd, currentPath, &localCommands)
-
-					// Extract permissions and roles in parallel (independent read-only operations)
-					var perms, roles []string
-					var permWg sync.WaitGroup
-					goroutinelabels.NewGoroutine("cli_subcmd_permissions", fmt.Sprintf("extracting permissions for %s", subCmd.Use)).
-						WithWaitGroup(&permWg).
-						StartSimple(func() {
-							perms = extractPermissions(subCmd)
-						})
-					goroutinelabels.NewGoroutine("cli_subcmd_roles", fmt.Sprintf("extracting roles for %s", subCmd.Use)).
-						WithWaitGroup(&permWg).
-						StartSimple(func() {
-							roles = extractRoles(subCmd)
-						})
-					permWg.Wait()
-
-					// Build discovered command
-					discoveredSubCmd := &DiscoveredCommand{
+				perms, roles := extractCommandPermissionsAndRoles(subCmd)
+				results[i] = subCmdResult{
+					discovered: &DiscoveredCommand{
 						Use:         subCmd.Use,
 						Short:       subCmd.Short,
 						Long:        subCmd.Long,
@@ -142,27 +140,20 @@ func discoverCommandsRecursive(cmd *cobra.Command, path string, commands *[]*Dis
 						Path:        currentPath + " " + subCmd.Use,
 						Permissions: perms,
 						Roles:       roles,
-					}
-
-					results[i] = subCmdResult{
-						discovered:  discoveredSubCmd,
-						subCommands: localCommands,
-					}
-				})
-		}
-		wg.Wait()
-
-		// Append discovered commands and subcommands (safe - all goroutines completed)
-		for _, result := range results {
-			*commands = append(*commands, result.subCommands...)
-			discovered.Subcommands = append(discovered.Subcommands, result.discovered)
-		}
+					},
+					subCommands: localCommands,
+				}
+			})
 	}
+	wg.Wait()
 
-	// Add to list if it's a leaf command (has RunE or Run) or has subcommands
-	if cmd.RunE != nil || cmd.Run != nil || len(discovered.Subcommands) > 0 {
-		*commands = append(*commands, discovered)
+	var allSubCommands []*DiscoveredCommand
+	directSubCommands := make([]*DiscoveredCommand, 0, len(results))
+	for _, result := range results {
+		allSubCommands = append(allSubCommands, result.subCommands...)
+		directSubCommands = append(directSubCommands, result.discovered)
 	}
+	return allSubCommands, directSubCommands
 }
 
 // extractPermissions is a convenience wrapper around ExtractPermissionsFromCommand.
@@ -265,81 +256,12 @@ func FilterCommandsByPermissions(commands []*DiscoveredCommand, secCtx *pkgctx.S
 
 // ConvertCommandToMCPTool converts a discovered command to an MCP tool
 func ConvertCommandToMCPTool(cmd *DiscoveredCommand) Tool {
-	// Build input schema from command flags
 	properties := make(map[string]any)
 	required := []string{}
 
-	// Extract positional arguments from Use string (e.g. "next [task_id]")
 	if cmd.Command != nil {
-		useParts := strings.Fields(cmd.Command.Use)
-		for _, part := range useParts {
-			cleanPart := part
-			isPositional := false
-			if strings.HasPrefix(part, "[") && strings.HasSuffix(part, "]") {
-				cleanPart = part[1 : len(part)-1]
-				isPositional = true
-			} else if strings.HasPrefix(part, "<") && strings.HasSuffix(part, ">") {
-				cleanPart = part[1 : len(part)-1]
-				isPositional = true
-			}
-
-			if isPositional && cleanPart != "" {
-				prop := map[string]any{
-					objects.FieldKeyType:        "string",
-					objects.FieldKeyDescription: fmt.Sprintf("Positional argument: %s", cleanPart),
-				}
-				properties[cleanPart] = prop
-				if strings.HasPrefix(part, "<") || cleanPart == "task_id" || cleanPart == "id" {
-					required = append(required, cleanPart)
-				}
-			}
-		}
-	}
-
-	// Extract flags from command
-	if cmd.Command != nil {
-		cmd.Command.Flags().VisitAll(func(flag *pflag.Flag) {
-			if flag.Hidden {
-				return
-			}
-
-			prop := make(map[string]any)
-			prop[objects.FieldKeyDescription] = flag.Usage
-
-			// Determine type from flag value type
-			switch flag.Value.Type() {
-			case "bool":
-				prop[objects.FieldKeyType] = "boolean"
-				if flag.DefValue == "true" {
-					prop["default"] = true
-				} else {
-					prop["default"] = false
-				}
-			case "int", "int8", "int16", "int32", "int64":
-				prop[objects.FieldKeyType] = "number"
-			case "uint", "uint8", "uint16", "uint32", "uint64":
-				prop[objects.FieldKeyType] = "number"
-			case "float32", "float64":
-				prop[objects.FieldKeyType] = "number"
-			case "string":
-				prop[objects.FieldKeyType] = "string"
-				if flag.DefValue != emptyValue {
-					prop["default"] = flag.DefValue
-				}
-			case "stringSlice", "stringArray":
-				prop[objects.FieldKeyType] = "array"
-				prop["items"] = map[string]any{objects.FieldKeyType: "string"}
-			default:
-				prop[objects.FieldKeyType] = "string"
-			}
-
-			properties[flag.Name] = prop
-
-			// Check if required (no default and not a bool)
-			// Note: cobra doesn't have a standard way to mark flags as required via annotations
-			// This would need to be done via command validation logic
-			// For now, we don't mark flags as required in the schema
-		})
+		extractPositionalSchemaProperties(cmd.Command, properties, &required)
+		extractFlagSchemaProperties(cmd.Command, properties)
 	}
 
 	// Inject special properties for object create/update commands
@@ -381,6 +303,65 @@ func ConvertCommandToMCPTool(cmd *DiscoveredCommand) Tool {
 			"required":           required,
 		},
 	}
+}
+
+func extractPositionalSchemaProperties(cmd *cobra.Command, properties map[string]any, required *[]string) {
+	for _, part := range strings.Fields(cmd.Use) {
+		cleanPart := part
+		isPositional := false
+		if strings.HasPrefix(part, "[") && strings.HasSuffix(part, "]") {
+			cleanPart = part[1 : len(part)-1]
+			isPositional = true
+		} else if strings.HasPrefix(part, "<") && strings.HasSuffix(part, ">") {
+			cleanPart = part[1 : len(part)-1]
+			isPositional = true
+		}
+
+		if isPositional && cleanPart != "" {
+			properties[cleanPart] = map[string]any{
+				objects.FieldKeyType:        "string",
+				objects.FieldKeyDescription: fmt.Sprintf("Positional argument: %s", cleanPart),
+			}
+			if strings.HasPrefix(part, "<") || cleanPart == "task_id" || cleanPart == "id" {
+				*required = append(*required, cleanPart)
+			}
+		}
+	}
+}
+
+func extractFlagSchemaProperties(cmd *cobra.Command, properties map[string]any) {
+	cmd.Flags().VisitAll(func(flag *pflag.Flag) {
+		if flag.Hidden {
+			return
+		}
+		properties[flag.Name] = flagSchemaProperty(flag)
+	})
+}
+
+func flagSchemaProperty(flag *pflag.Flag) map[string]any {
+	prop := map[string]any{
+		objects.FieldKeyDescription: flag.Usage,
+	}
+	switch flag.Value.Type() {
+	case "bool":
+		prop[objects.FieldKeyType] = "boolean"
+		prop["default"] = flag.DefValue == "true"
+	case "int", "int8", "int16", "int32", "int64",
+		"uint", "uint8", "uint16", "uint32", "uint64",
+		"float32", "float64":
+		prop[objects.FieldKeyType] = "number"
+	case "string":
+		prop[objects.FieldKeyType] = "string"
+		if flag.DefValue != emptyValue {
+			prop["default"] = flag.DefValue
+		}
+	case "stringSlice", "stringArray":
+		prop[objects.FieldKeyType] = "array"
+		prop["items"] = map[string]any{objects.FieldKeyType: "string"}
+	default:
+		prop[objects.FieldKeyType] = "string"
+	}
+	return prop
 }
 
 // sanitizeToolName converts a command path to a valid MCP tool name

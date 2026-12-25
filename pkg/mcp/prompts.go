@@ -19,7 +19,7 @@ func registerOnboardingPromptsProgrammatically(server *Server) {
 	spec := ConvertPromptsToSpec()
 	generator := NewMCPSpecGenerator(server)
 	for _, promptSpec := range spec.Prompts {
-		_ = generator.RegisterPrompt(promptSpec) //nolint:errcheck // Best effort fallback
+		logging.LogSwallowedError(generator.RegisterPrompt(promptSpec))
 	}
 }
 

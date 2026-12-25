@@ -228,14 +228,13 @@ func HandleObserverRequestGuidance(ctx context.Context, projectRoot string, args
 
 func handleObserverRequestGuidanceForAgent(ctx context.Context, projectRoot, agentID string, args map[string]any) (any, error) {
 	_ = ctx
-	query, _ := args["query"].(string)
+	query := objects.GetString(args, "query")
 	if strings.TrimSpace(query) == "" {
-		if q, ok := args["issue"].(string); ok {
-			query = q
-		} else if q, ok := args["message"].(string); ok {
-			query = q
-		} else if q, ok := args["question"].(string); ok {
-			query = q
+		for _, key := range []string{"issue", "message", "question"} {
+			if q := objects.GetString(args, key); q != "" {
+				query = q
+				break
+			}
 		}
 	}
 	if err := strutil.ErrorOnBlank(query, "query is required: describe what guidance, clarification, or obstacle you need help with"); err != nil {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -155,21 +156,7 @@ func (s *Server) handleInitialize(ctx context.Context, _ string, params json.Raw
 	secCtx := s.initializeSecurityContext(ctx, clientInfo)
 
 	// Determine expected profile (for future use)
-	var rolesForProfile []string
-	if rolesAny, ok := clientInfo[clientInfoRoles].([]any); ok {
-		for _, r := range rolesAny {
-			if role, ok := r.(string); ok {
-				rolesForProfile = append(rolesForProfile, role)
-			}
-		}
-	}
-	defaultContext := DefaultMCPContext
-	cfg := s.GetConfig()
-	if cfg != nil && cfg.MCPServer.Security.DefaultContext != emptyValue {
-		defaultContext = cfg.MCPServer.Security.DefaultContext
-	}
-	agentConfig, _ := validateAgentRegistrationWithClientInfo(clientID, accountID, initParams.ClientInfo.Name, cfg) //nolint:errcheck // Validation errors handled separately
-	_ = getExpectedProfile(agentConfig, rolesForProfile, defaultContext)                                            // Store for future use
+	s.logExpectedAgentProfile(clientID, accountID, initParams.ClientInfo.Name, clientInfo)
 
 	// Configure client capabilities (allowed formats, etc.)
 	s.configureClientCapabilitiesWithContext(ctx, initParams)
@@ -205,6 +192,26 @@ func (s *Server) handleInitialize(ctx context.Context, _ string, params json.Raw
 
 	// Finalize initialization and return response
 	return s.finalizeInitialization(clientID, sequenceID, initParams)
+}
+
+func (s *Server) logExpectedAgentProfile(clientID, accountID, clientName string, clientInfo map[string]any) {
+	var rolesForProfile []string
+	if rolesAny, ok := clientInfo[clientInfoRoles].([]any); ok {
+		for _, r := range rolesAny {
+			if role, ok := r.(string); ok {
+				rolesForProfile = append(rolesForProfile, role)
+			}
+		}
+	}
+	defaultContext := DefaultMCPContext
+	cfg := s.GetConfig()
+	if cfg != nil && cfg.MCPServer.Security.DefaultContext != emptyValue {
+		defaultContext = cfg.MCPServer.Security.DefaultContext
+	}
+	agentConfig, err := validateAgentRegistrationWithClientInfo(clientID, accountID, clientName, cfg)
+	logging.LogSwallowedError(err)
+	expectedProfile := getExpectedProfile(agentConfig, rolesForProfile, defaultContext)
+	s.traceLogf("[MCP_DEBUG] expected profile: %s", expectedProfile)
 }
 
 // List handlers moved to server_handlers_list.go

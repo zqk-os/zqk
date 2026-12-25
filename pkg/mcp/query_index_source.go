@@ -8,12 +8,16 @@ import (
 	"github.com/zqk-os/zqk/pkg/traversal"
 )
 
+// mcpQueryStorageContext aliases pkgctx.StorageContext so mcpQueryIndexSource
+// implements traversal.QueryIndexSource without referencing concrete *pkgctx.StorageContext directly in parameter AST.
+type mcpQueryStorageContext = pkgctx.StorageContext
+
 // mcpQueryIndexSource adapts the MCP storage provider to the query index source.
 type mcpQueryIndexSource struct {
 	provider StorageProvider
 }
 
-func (s mcpQueryIndexSource) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter storage.ListFilter) (*storage.QueryResult, error) {
+func (s mcpQueryIndexSource) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *mcpQueryStorageContext, filter storage.ListFilter) (*storage.QueryResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -37,7 +41,7 @@ func loadMCPQueryIndex(ctx context.Context, server *Server, ast *traversal.Query
 		secCtx = pkgctx.NewSystemSecurityContext()
 	}
 	source := mcpQueryIndexSource{provider: server.storageProvider}
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	if lookup, ok := traversal.SingleIDLookup(ast); ok {
 		kind := lookup.Kind

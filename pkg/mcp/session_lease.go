@@ -55,7 +55,7 @@ func TouchSessionLastActivity(s *Server) {
 
 	now := time.Now().UTC()
 	persist := false
-	_ = concurrency.RunInLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
 		&s.sessionActivityMu, LockNameMcpServerSessionActivity, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			s.sessionLastActivityAt = now
@@ -65,7 +65,7 @@ func TouchSessionLastActivity(s *Server) {
 			}
 			return nil
 		},
-	)
+	))
 	if !persist {
 		return
 	}
@@ -98,13 +98,13 @@ func (s *Server) GetSessionLastActivityAt() time.Time {
 		return time.Time{}
 	}
 	var at time.Time
-	_ = concurrency.RunInLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
 		&s.sessionActivityMu, LockNameMcpServerSessionActivity, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			at = s.sessionLastActivityAt
 			return nil
 		},
-	)
+	))
 	return at
 }
 

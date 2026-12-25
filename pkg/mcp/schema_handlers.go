@@ -17,7 +17,7 @@ type SchemaHandler func(server *Server, uri string) (any, error)
 
 // RegisterSchemaHandler registers a schema handler for a URI pattern
 func (s *Server) RegisterSchemaHandler(pattern string, handler SchemaHandler, isPrefix bool) {
-	_ = concurrency.RunInLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
 		&s.schemaHandlersMu, LockNameMcpServerRegisterSchemaHandler, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			if s.schemaHandlers == nil {
@@ -27,7 +27,7 @@ func (s *Server) RegisterSchemaHandler(pattern string, handler SchemaHandler, is
 			// Store prefix flag in metadata if needed (for now, we check prefix in handleSchemaResource)
 			return nil
 		},
-	)
+	))
 }
 
 // handleSchemaResource handles schema:// URI requests and returns JSON-LD content
@@ -35,7 +35,7 @@ func (s *Server) RegisterSchemaHandler(pattern string, handler SchemaHandler, is
 func (s *Server) handleSchemaResource(uri string) (any, error) {
 	var handler SchemaHandler
 	var found bool
-	_ = concurrency.RunInRLock(&s.schemaHandlersMu, func() error {
+	logging.LogSwallowedError(concurrency.RunInRLock(&s.schemaHandlersMu, func() error {
 		handler, found = s.schemaHandlers[uri]
 		if !found {
 			for pattern, h := range s.schemaHandlers {
@@ -47,7 +47,7 @@ func (s *Server) handleSchemaResource(uri string) (any, error) {
 			}
 		}
 		return nil
-	})
+	}))
 
 	if found && handler != nil {
 		return handler(s, uri)
@@ -230,13 +230,13 @@ func (s *Server) buildSchemaResourceResponse(uri string, text string) (any, erro
 	// Look up the resource to get its metadata (URI, MimeType)
 	var resource Resource
 	var exists bool
-	_ = concurrency.RunInRLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(
 		&s.resourcesMu, LockNameMcpServerBuildSchemaResource, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			resource, exists = s.resources[uri]
 			return nil
 		},
-	)
+	))
 
 	// Use resource metadata if available, otherwise use defaults
 	responseURI := uri

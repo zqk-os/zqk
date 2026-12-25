@@ -442,72 +442,7 @@ func readExistingMCPConfig(ideName, configPath string) (map[string]any, mcpConfi
 }
 
 func buildMCPServerConfig(ideName, configPath, execPath, projectRoot string, existingServers map[string]mcpServerConfig, logger logging.Logger) (string, mcpServerConfig) {
-	exeName := brand.ExecutableName()
-	serverName := exeName
-	var env map[string]string
-	var cwd string
-	var command string
-	var args []string
-
-	if IsPortableProjectMCPJSON(configPath) {
-		serverName = exeName
-		command, args = portableMCPServeCommand(exeName)
-		env = map[string]string{
-			zqkenv.Managed().Name(): "1",
-		}
-		cwd = ""
-	} else if projectRoot != "" {
-		mcpEnv := map[string]string{
-			zqkenv.ProjectRoot().Name():   projectRoot,
-			zqkenv.MCPConfigPath().Name(): paths.MCPConfigPath(projectRoot),
-			zqkenv.Managed().Name():       "1",
-		}
-		if isIDEStdioAdapterConfig(ideName, configPath) {
-			serverName = exeName
-			target := ""
-			for _, candidate := range paths.StableBinaryCandidates(projectRoot) {
-				if fileutil.IsRegularFile(candidate) {
-					target = candidate
-					break
-				}
-			}
-			if target == "" {
-				target = paths.RepoBinPath(projectRoot)
-			}
-			if !fileutil.IsRegularFile(target) {
-				target = execPath
-			}
-			roleBin := filepath.Join(projectRoot, "bin", MCPRoleProcessName(MCPRoleIDEAdapter))
-			if _, linkErr := EnsureMCPRoleSymlink(projectRoot, MCPRoleIDEAdapter, target); linkErr != nil {
-				logging.Fluent(logger).Warn("MCP ide-adapter role symlink unavailable; using target bin in mcp.json").
-					WithError(linkErr).
-					Path(target).
-					Log()
-				command = target
-			} else {
-				command = roleBin
-			}
-			cwd = projectRoot
-			env = mcpEnv
-			args = []string{"mcp", "ide-adapter", "--tcp", DefaultDaemonTCP}
-		} else {
-			if strings.Contains(ideName, "Workspace") || ideName == "Claude Code" {
-				serverName = exeName
-			} else {
-				serverName = exeName + "-" + filepath.Base(projectRoot)
-			}
-			cwd = projectRoot
-			command = resolveMCPServerCommand(execPath, projectRoot)
-			args = []string{"mcp", "serve"}
-			env = mcpEnv
-		}
-	} else {
-		command = filepath.Base(execPath)
-		args = []string{"mcp", "serve"}
-		env = map[string]string{
-			zqkenv.Managed().Name(): "1",
-		}
-	}
+	serverName, command, args, env, cwd := resolveMCPServerCommandAndEnv(ideName, configPath, execPath, projectRoot, logger)
 
 	entry := mcpServerConfig{
 		Command: command,
@@ -529,6 +464,63 @@ func buildMCPServerConfig(ideName, configPath, execPath, projectRoot string, exi
 		entry.Cwd = ""
 	}
 	return serverName, entry
+}
+
+func resolveMCPServerCommandAndEnv(ideName, configPath, execPath, projectRoot string, logger logging.Logger) (serverName, command string, args []string, env map[string]string, cwd string) {
+	exeName := brand.ExecutableName()
+	serverName = exeName
+
+	if IsPortableProjectMCPJSON(configPath) {
+		command, args = portableMCPServeCommand(exeName)
+		env = map[string]string{
+			zqkenv.Managed().Name(): "1",
+		}
+		return serverName, command, args, env, ""
+	}
+
+	if projectRoot == "" {
+		env = map[string]string{
+			zqkenv.Managed().Name(): "1",
+		}
+		return serverName, filepath.Base(execPath), []string{"mcp", "serve"}, env, ""
+	}
+
+	mcpEnv := map[string]string{
+		zqkenv.ProjectRoot().Name():   projectRoot,
+		zqkenv.MCPConfigPath().Name(): paths.MCPConfigPath(projectRoot),
+		zqkenv.Managed().Name():       "1",
+	}
+	if isIDEStdioAdapterConfig(ideName, configPath) {
+		target := ""
+		for _, candidate := range paths.StableBinaryCandidates(projectRoot) {
+			if fileutil.IsRegularFile(candidate) {
+				target = candidate
+				break
+			}
+		}
+		if target == "" {
+			target = paths.RepoBinPath(projectRoot)
+		}
+		if !fileutil.IsRegularFile(target) {
+			target = execPath
+		}
+		roleBin := filepath.Join(projectRoot, "bin", MCPRoleProcessName(MCPRoleIDEAdapter))
+		if _, linkErr := EnsureMCPRoleSymlink(projectRoot, MCPRoleIDEAdapter, target); linkErr != nil {
+			logging.Fluent(logger).Warn("MCP ide-adapter role symlink unavailable; using target bin in mcp.json").
+				WithError(linkErr).
+				Path(target).
+				Log()
+			command = target
+		} else {
+			command = roleBin
+		}
+		return serverName, command, []string{"mcp", "ide-adapter", "--tcp", DefaultDaemonTCP}, mcpEnv, projectRoot
+	}
+
+	if !strings.Contains(ideName, "Workspace") && ideName != "Claude Code" {
+		serverName = exeName + "-" + filepath.Base(projectRoot)
+	}
+	return serverName, resolveMCPServerCommand(execPath, projectRoot), []string{"mcp", "serve"}, mcpEnv, projectRoot
 }
 
 // portableMCPServeCommand returns a worktree- and clone-portable stdio launcher

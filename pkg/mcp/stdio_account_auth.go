@@ -105,7 +105,7 @@ func (s *Server) verifyActiveStdioCASAccount(accountID, projectRoot string) (str
 	if err != nil || accountObj == nil {
 		return emptyValue, nil, nil, fmt.Errorf("account %q not found in project CAS", accountID)
 	}
-	if kind, ok := accountObj[objects.FieldKeyKind].(string); ok && kind != emptyValue && kind != "account" {
+	if kind := objects.GetString(accountObj, objects.FieldKeyKind); kind != emptyValue && kind != "account" {
 		return emptyValue, nil, nil, fmt.Errorf("account %q does not reference an account object", accountID)
 	}
 	status, ok := accountObj[objects.FieldKeyStatus].(string)
@@ -141,8 +141,8 @@ func (s *Server) verifyActiveStdioCASAccount(accountID, projectRoot string) (str
 
 func extractBoundPersonaFromAccount(accountObj map[string]any) string {
 	for _, key := range []string{objects.FieldKeyPersonaRef, "persona"} {
-		if val, ok := accountObj[key].(string); ok && strings.TrimSpace(val) != emptyValue {
-			return strings.TrimSpace(val)
+		if val := strings.TrimSpace(objects.GetString(accountObj, key)); val != emptyValue {
+			return val
 		}
 	}
 	switch refs := accountObj["persona_refs"].(type) {
