@@ -117,7 +117,7 @@ func (r *Router) RegisterAdapter(adapter types.ProtocolAdapter) error {
 
 // UnregisterAdapter removes a protocol adapter
 func (r *Router) UnregisterAdapter(protocol string) {
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&r.adaptersMu,
 		LockNameRouterUnregisterAdapter,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -125,13 +125,15 @@ func (r *Router) UnregisterAdapter(protocol string) {
 			delete(r.adapters, protocol)
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // LoadRules loads routing rules (from config, storage, etc.)
 // Rules are sorted by priority (higher priority first)
 func (r *Router) LoadRules(rules []RoutingRule) {
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&r.rulesMu,
 		LockNameRouterLoadRules,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -145,27 +147,35 @@ func (r *Router) LoadRules(rules []RoutingRule) {
 			})
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	logging.Fluent(r.logger).Info(LogEventSchedulerTransceiverRouterLoadedRules).
 		Count(len(rules)).
 		Log()
 }
 
-// GetRules returns a copy of current routing rules
-func (r *Router) GetRules() []RoutingRule {
+func (r *Router) getRulesLocked(lockName string) []RoutingRule {
 	var rules []RoutingRule
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&r.rulesMu,
-		LockNameRouterGetRules,
+		lockName,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			rules = make([]RoutingRule, len(r.rules))
 			copy(rules, r.rules)
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return rules
+}
+
+// GetRules returns a copy of current routing rules
+func (r *Router) GetRules() []RoutingRule {
+	return r.getRulesLocked(LockNameRouterGetRules)
 }
 
 // Route routes a message through matching rules
@@ -180,17 +190,7 @@ func (r *Router) Route(ctx context.Context, message types.Message) error {
 
 	r.metrics.RecordMessageRouted()
 
-	var rules []RoutingRule
-	_ = concurrency.RunInRLockWithLogger(
-		&r.rulesMu,
-		LockNameRouterRouteGetRules,
-		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			rules = make([]RoutingRule, len(r.rules))
-			copy(rules, r.rules)
-			return nil
-		},
-	)
+	rules := r.getRulesLocked(LockNameRouterRouteGetRules)
 
 	// Find matching rules
 	var matchedRules []RoutingRule
@@ -427,7 +427,7 @@ func (r *Router) executeAction(ctx context.Context, message types.Message, actio
 	// Get adapter
 	var adapter ProtocolAdapter
 	var exists bool
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&r.adaptersMu,
 		LockNameRouterGetAdapter,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -435,7 +435,9 @@ func (r *Router) executeAction(ctx context.Context, message types.Message, actio
 			adapter, exists = r.adapters[action.Protocol]
 			return nil
 		},
-	)
+	); err != nil {
+		return err
+	}
 
 	if !exists {
 		return errfmt.Errorf("protocol adapter not found: %s", action.Protocol)

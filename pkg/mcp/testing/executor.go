@@ -220,62 +220,7 @@ func (se *ScenarioExecutor) validateStepResult(step *TestStep, result StepResult
 
 	// If we have an error expectation
 	if exp.Error != nil {
-		if result.Error == nil {
-			return errfmt.Errorf("expected error but got success")
-		}
-
-		// Validate error details
-		errorExp := exp.Error
-
-		// Check error type if specified
-		if errorExp.Type != emptyValue {
-			// Check if it's an ElicitationError
-			if errorExp.Type == "elicitation" {
-				elicitationError := &mcp.ElicitationError{}
-				if !errors.As(result.Error, &elicitationError) {
-					return errfmt.Errorf("expected elicitation error, got %T", result.Error)
-				}
-			} else {
-				// For other error types, check error message contains type
-				errorMsg := result.Error.Error()
-				// Simple type checking - could be enhanced
-				if errorMsg == emptyValue {
-					return errfmt.Errorf("error has empty message")
-				}
-			}
-		}
-
-		// Check error message if specified (exact or regex pattern)
-		if errorExp.Message != emptyValue {
-			errorMsg := result.Error.Error()
-			// Try exact match first
-			if errorMsg != errorExp.Message {
-				// Try regex pattern match
-				matched, err := regexp.MatchString(errorExp.Message, errorMsg)
-				if err != nil {
-					// If not valid regex, treat as exact match requirement
-					return errfmt.Errorf("expected error message '%s', got '%s'", errorExp.Message, errorMsg)
-				}
-				if !matched {
-					return errfmt.Errorf("error message '%s' does not match pattern '%s'", errorMsg, errorExp.Message)
-				}
-			}
-		}
-
-		// Check error code if specified (for JSONRPCError)
-		if errorExp.Code != nil {
-			jsonrpcErr := &mcp.JSONRPCError{}
-			if errors.As(result.Error, &jsonrpcErr) {
-				if jsonrpcErr.Code != *errorExp.Code {
-					return errfmt.Errorf("expected error code %d, got %d", *errorExp.Code, jsonrpcErr.Code)
-				}
-			} else {
-				// Code validation only works for JSONRPCError
-				return errfmt.Errorf("error code validation only supported for JSONRPCError, got %T", result.Error)
-			}
-		}
-
-		return nil
+		return se.validateStepError(exp.Error, result.Error)
 	}
 
 	// If result is not a map, can't validate fields
@@ -284,21 +229,69 @@ func (se *ScenarioExecutor) validateStepResult(step *TestStep, result StepResult
 		return nil // Skip field validation if result is not a map
 	}
 
-	// Check has_fields
+	return se.validateStepResultFields(exp, resultMap)
+}
+
+func (se *ScenarioExecutor) validateStepError(errorExp *ErrorExpectation, gotErr error) error {
+	if gotErr == nil {
+		return errfmt.Errorf("expected error but got success")
+	}
+
+	// Check error type if specified
+	if errorExp.Type != emptyValue {
+		if errorExp.Type == "elicitation" {
+			elicitationError := &mcp.ElicitationError{}
+			if !errors.As(gotErr, &elicitationError) {
+				return errfmt.Errorf("expected elicitation error, got %T", gotErr)
+			}
+		} else if gotErr.Error() == emptyValue {
+			return errfmt.Errorf("error has empty message")
+		}
+	}
+
+	// Check error message if specified (exact or regex pattern)
+	if errorExp.Message != emptyValue {
+		errorMsg := gotErr.Error()
+		if errorMsg != errorExp.Message {
+			matched, err := regexp.MatchString(errorExp.Message, errorMsg)
+			if err != nil {
+				// If not valid regex, treat as exact match requirement
+				return errfmt.Errorf("expected error message '%s', got '%s'", errorExp.Message, errorMsg)
+			}
+			if !matched {
+				return errfmt.Errorf("error message '%s' does not match pattern '%s'", errorMsg, errorExp.Message)
+			}
+		}
+	}
+
+	// Check error code if specified (for JSONRPCError)
+	if errorExp.Code != nil {
+		jsonrpcErr := &mcp.JSONRPCError{}
+		if !errors.As(gotErr, &jsonrpcErr) {
+			// Code validation only works for JSONRPCError
+			return errfmt.Errorf("error code validation only supported for JSONRPCError, got %T", gotErr)
+		}
+		if jsonrpcErr.Code != *errorExp.Code {
+			return errfmt.Errorf("expected error code %d, got %d", *errorExp.Code, jsonrpcErr.Code)
+		}
+	}
+
+	return nil
+}
+
+func (se *ScenarioExecutor) validateStepResultFields(exp *TestExpectation, resultMap map[string]any) error {
 	for _, field := range exp.HasFields {
 		if _, exists := resultMap[field]; !exists {
 			return errfmt.Errorf("expected field %s not found", field)
 		}
 	}
 
-	// Check not_has_fields
 	for _, field := range exp.NotHasFields {
 		if _, exists := resultMap[field]; exists {
 			return errfmt.Errorf("unexpected field %s found", field)
 		}
 	}
 
-	// Check equals
 	for field, expectedValue := range exp.Equals {
 		actualValue, exists := resultMap[field]
 		if !exists {
@@ -309,7 +302,6 @@ func (se *ScenarioExecutor) validateStepResult(step *TestStep, result StepResult
 		}
 	}
 
-	// Check has_field (existence and value)
 	for field, expectedValue := range exp.HasField {
 		actualValue, exists := resultMap[field]
 		if !exists {
@@ -320,14 +312,12 @@ func (se *ScenarioExecutor) validateStepResult(step *TestStep, result StepResult
 		}
 	}
 
-	// Check matches (regex patterns)
 	for field, pattern := range exp.Matches {
 		actualValue, exists := resultMap[field]
 		if !exists {
 			return errfmt.Errorf("field %s not found for pattern match", field)
 		}
 
-		// Convert actual value to string for regex matching
 		actualStr := fmt.Sprintf("%v", actualValue)
 		matched, err := regexp.MatchString(pattern, actualStr)
 		if err != nil {

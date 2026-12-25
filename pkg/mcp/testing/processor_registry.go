@@ -43,7 +43,7 @@ func (r *ProcessorRegistry) Register(name string, factory func() ResponseProcess
 	if r == nil || name == "" || factory == nil {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&r.mu, pkgmcp.LockNameProcessorRegistryRegister, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			if r.processors == nil {
@@ -52,7 +52,9 @@ func (r *ProcessorRegistry) Register(name string, factory func() ResponseProcess
 			r.processors[name] = factory
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // Get creates an instance of a named processor
@@ -62,7 +64,7 @@ func (r *ProcessorRegistry) Get(name string) (ResponseProcessor, error) {
 	}
 	var factory func() ResponseProcessor
 	var exists bool
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&r.mu, pkgmcp.LockNameProcessorRegistryGet, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			var ok bool
@@ -70,7 +72,9 @@ func (r *ProcessorRegistry) Get(name string) (ResponseProcessor, error) {
 			exists = ok
 			return nil
 		},
-	)
+	); err != nil {
+		return nil, err
+	}
 
 	if !exists || factory == nil {
 		return nil, errfmt.Errorf("unknown processor: %s", name)
@@ -84,7 +88,7 @@ func (r *ProcessorRegistry) List() []string {
 		return nil
 	}
 	var names []string
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&r.mu, pkgmcp.LockNameProcessorRegistryList, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			names = make([]string, 0, len(r.processors))
@@ -93,7 +97,9 @@ func (r *ProcessorRegistry) List() []string {
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	sort.Strings(names)
 	return names
 }

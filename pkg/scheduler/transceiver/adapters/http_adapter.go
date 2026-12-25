@@ -124,7 +124,10 @@ func (a *HTTPAdapter) Send(ctx context.Context, message types.Message, action ty
 	defer resp.Body.Close()
 
 	// Read bounded response body snippet (limit to maxWebhookResponseSnippetBytes)
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxWebhookResponseSnippetBytes))
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxWebhookResponseSnippetBytes))
+	if readErr != nil {
+		logging.LogSwallowedError(readErr)
+	}
 	responseBody := string(body)
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
