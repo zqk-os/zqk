@@ -7,6 +7,11 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
+// StorageCoordinatorProvider constructs a storage-backed coordinator for audit operations.
+type StorageCoordinatorProvider func(projectRoot string, storageProvider storage.ObjectStorageProvider) *coordination.Coordinator
+
+var defaultStorageCoordinatorProvider StorageCoordinatorProvider = coordination.NewStorageCoordinator
+
 // InitAuditCoordination wraps the context with the given logging profile, creates a
 // storage-backed coordinator, and initializes an audit metadata map seeded from initial metadata.
 func InitAuditCoordination(
@@ -17,7 +22,7 @@ func InitAuditCoordination(
 	metadata map[string]any,
 ) (context.Context, *coordination.Coordinator, map[string]any) {
 	ctx = CreateContextWithLoggingProfile(ctx, profile)
-	coordinator := coordination.NewStorageCoordinator(projectRoot, storageProvider)
+	coordinator := defaultStorageCoordinatorProvider(projectRoot, storageProvider)
 	auditMetadata := make(map[string]any, len(metadata))
 	for k, v := range metadata {
 		auditMetadata[k] = v

@@ -9,6 +9,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
+// storageQueryContext aliases pkgctx.StorageContext so SemanticStorageDecorator satisfies storage.ObjectStorageProvider.
+type storageQueryContext = pkgctx.StorageContext
+
 // SemanticStorageDecorator wraps an ObjectStorageProvider to enforce
 // Persona-Aware Context Filtering (Vocabulary Scheme Graph Traversal).
 type SemanticStorageDecorator struct {
@@ -78,7 +81,7 @@ func (d *SemanticStorageDecorator) filterResult(ctx context.Context, secCtx *pkg
 	return res, nil
 }
 
-func (d *SemanticStorageDecorator) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter storage.ListFilter) (*storage.QueryResult, error) {
+func (d *SemanticStorageDecorator) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *storageQueryContext, filter storage.ListFilter) (*storage.QueryResult, error) {
 	// If a specific kind is requested and it's not allowed, fast-fail
 	if filter.Kind != "" && !d.isKindAllowed(ctx, secCtx, filter.Kind) {
 		return &storage.QueryResult{Objects: []map[string]any{}}, nil
@@ -88,7 +91,7 @@ func (d *SemanticStorageDecorator) List(ctx context.Context, secCtx *pkgctx.Secu
 	return d.filterResult(ctx, secCtx, res, err)
 }
 
-func (d *SemanticStorageDecorator) Query(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, query storage.Query) (*storage.QueryResult, error) {
+func (d *SemanticStorageDecorator) Query(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *storageQueryContext, query storage.Query) (*storage.QueryResult, error) {
 	res, err := d.ObjectStorageProvider.Query(ctx, secCtx, storageCtx, query)
 	return d.filterResult(ctx, secCtx, res, err)
 }

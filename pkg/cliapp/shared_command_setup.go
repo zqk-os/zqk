@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 const sharedCommandEmptyValue = ""
@@ -44,7 +45,7 @@ func ProcessorWithProjectRoot(cmd *cobra.Command, fallback func(*cobra.Command) 
 
 // JSONOutputAndProjectRoot reads the json flag and resolves the command project root.
 func JSONOutputAndProjectRoot(cmd *cobra.Command, resolve func(*cobra.Command) (string, error)) (bool, string, error) {
-	jsonOut, _ := cmd.Flags().GetBool("json")
+	jsonOut := optionalBoolFlag(cmd, "json")
 	projectRoot, err := resolve(cmd)
 	return jsonOut, projectRoot, err
 }
@@ -64,10 +65,28 @@ func ParseExpiresInDuration(expiresInStr string) (time.Duration, error) {
 
 // AttestationSelectionFlags reads the staged, range, and attestation flags.
 func AttestationSelectionFlags(cmd *cobra.Command) (staged bool, commitRange, attestID string) {
-	staged, _ = cmd.Flags().GetBool("staged")
-	commitRange, _ = cmd.Flags().GetString("range")
-	attestID, _ = cmd.Flags().GetString("attestation")
+	staged = optionalBoolFlag(cmd, "staged")
+	commitRange = optionalStringFlag(cmd, "range")
+	attestID = optionalStringFlag(cmd, "attestation")
 	return staged, commitRange, attestID
+}
+
+func optionalBoolFlag(cmd *cobra.Command, name string) bool {
+	val, err := cmd.Flags().GetBool(name)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return false
+	}
+	return val
+}
+
+func optionalStringFlag(cmd *cobra.Command, name string) string {
+	val, err := cmd.Flags().GetString(name)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return sharedCommandEmptyValue
+	}
+	return val
 }
 
 // CommandContext returns the command context, or context.Background when it is nil.

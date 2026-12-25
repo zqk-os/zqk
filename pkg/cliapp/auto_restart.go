@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -16,7 +17,11 @@ import (
 func EvaluateCommandSchedulerState(cmd *cobra.Command, resolveRoot func(string) string, checkRunning func(string) bool) (projectRoot string, running bool, allowDegraded bool) {
 	root := resolveRoot(".")
 	running = checkRunning(root)
-	allowDegraded, _ = cmd.Flags().GetBool("allow-degraded")
+	if v, err := cmd.Flags().GetBool("allow-degraded"); err != nil {
+		logging.LogSwallowedError(err)
+	} else {
+		allowDegraded = v
+	}
 	return root, running, allowDegraded
 }
 
@@ -26,7 +31,9 @@ func Confirm(prompt string) bool {
 	if strings.HasSuffix(os.Args[0], ".test") {
 		return false
 	}
-	_, _ = os.Stderr.WriteString(prompt + " ")
+	if _, err := os.Stderr.WriteString(prompt + " "); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	reader := bufio.NewReader(os.Stdin)
 	response, err := reader.ReadString('\n')
 	if err != nil {

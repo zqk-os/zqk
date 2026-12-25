@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/observer"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
@@ -21,9 +22,12 @@ func (h *SemanticLinkFormatHandler) Format(data any) ([]byte, error) {
 	ids := ScanForObjectIDs(rawJSON)
 
 	ctx := context.Background()
-	obsCtx, _ := observer.ExtractFromDir(ctx, nil, ".", []observer.Extractor{
+	obsCtx, extractErr := observer.ExtractFromDir(ctx, nil, ".", []observer.Extractor{
 		observer.GoExtractor{},
 	})
+	if extractErr != nil {
+		logging.LogSwallowedError(extractErr)
+	}
 
 	astIds := make(map[string]bool)
 	if obsCtx != nil {

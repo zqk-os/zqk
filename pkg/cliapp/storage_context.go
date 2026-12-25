@@ -59,6 +59,11 @@ var (
 // Root registers this in init so object commands don't need to create storage in PreRunE.
 var OnStorageCreated func(storage.ObjectStorageProvider)
 
+var (
+	defaultFileObjectStorageProvider = storage.NewFileObjectStorage
+	defaultStorageFactoryProvider    = storage.NewStorageFactory
+)
+
 // RegisterStorageForProjectRoot seeds the process-level storage cache so GetObjectStorageForCommand
 // returns this provider for the given project root. Used by instance bootstrap (e.g. MCP serve) so
 // in-process CLI and MCP handlers share one storage instance per process.
@@ -134,7 +139,7 @@ func GetObjectStorageForCommand(cmd *cobra.Command, projectRoot string) (storage
 		return cached, nil
 	}
 
-	provider, err := storage.NewFileObjectStorage(projectRoot)
+	provider, err := defaultFileObjectStorageProvider(projectRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +153,7 @@ func GetObjectStorageForCommand(cmd *cobra.Command, projectRoot string) (storage
 
 // NewStorageProviderFromFactory creates a storage provider via storage.NewStorageFactory.
 func NewStorageProviderFromFactory(ctx context.Context, projectRoot string) (storage.ObjectStorageProvider, error) {
-	storageFactory, err := storage.NewStorageFactory(ctx, projectRoot)
+	storageFactory, err := defaultStorageFactoryProvider(ctx, projectRoot)
 	if err != nil {
 		return nil, errfmt.Newf("failed to create storage factory").Wrap(err)
 	}
