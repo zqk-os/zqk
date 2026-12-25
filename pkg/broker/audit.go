@@ -12,6 +12,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/guard"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -283,7 +284,11 @@ func (l *AuditLog) readAllLocked() ([]AuditEntry, error) {
 		}
 		return nil, errfmt.Newf("broker audit log: open %s", l.logPath).Wrap(err)
 	}
-	defer func() { _ = f.Close() }()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, auditScanInitialBufLen), auditScanMaxBufLen)

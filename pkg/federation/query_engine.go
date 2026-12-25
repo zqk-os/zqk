@@ -44,9 +44,24 @@ type QueryResponse struct {
 }
 
 func (r QueryResponse) DataToSign() []byte {
-	res, _ := json.Marshal(r.Result)
+	res, err := json.Marshal(r.Result)
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
 	data := fmt.Sprintf("%s|%s|%s", r.RequestID, r.Status, string(res))
 	return []byte(data)
+}
+
+func convertJSONValue[T any](src any) (T, error) {
+	var dst T
+	data, err := json.Marshal(src)
+	if err != nil {
+		return dst, err
+	}
+	if err := json.Unmarshal(data, &dst); err != nil {
+		return dst, err
+	}
+	return dst, nil
 }
 
 // FederatedQueryEngine routes semantic queries to the appropriate kernel nodes.
@@ -134,9 +149,10 @@ func (e *FederatedQueryEngine) RouteQuery(ctx context.Context, kind, query strin
 	}
 	req.Signature = sig
 
-	payload := make(map[string]any)
-	data, _ := json.Marshal(req)
-	_ = json.Unmarshal(data, &payload)
+	payload, err := convertJSONValue[map[string]any](req)
+	if err != nil {
+		return "", err
+	}
 
 	event := infrastructure.Event{
 		ObjectID: requestID,
@@ -151,9 +167,10 @@ func (e *FederatedQueryEngine) RouteQuery(ctx context.Context, kind, query strin
 
 // HandleQueryRequest processes an incoming query request.
 func (e *FederatedQueryEngine) HandleQueryRequest(ctx context.Context, event infrastructure.Event) error {
-	var req QueryRequest
-	data, _ := json.Marshal(event.Payload)
-	_ = json.Unmarshal(data, &req)
+	req, err := convertJSONValue[QueryRequest](event.Payload)
+	if err != nil {
+		return err
+	}
 
 	// REQ-501: Mandatory Trust Anchor Verification
 	e.mu.RLock()
@@ -190,9 +207,10 @@ func (e *FederatedQueryEngine) HandleQueryRequest(ctx context.Context, event inf
 	}
 	resp.Signature = sig
 
-	respPayload := make(map[string]any)
-	respData, _ := json.Marshal(resp)
-	_ = json.Unmarshal(respData, &respPayload)
+	respPayload, err := convertJSONValue[map[string]any](resp)
+	if err != nil {
+		return err
+	}
 
 	return e.spine.Publish(ctx, infrastructure.Event{
 		ObjectID: event.ObjectID,
@@ -240,9 +258,10 @@ func (e *FederatedQueryEngine) handleIncomingResponse(_ context.Context, event i
 		return nil
 	}
 
-	var resp QueryResponse
-	respData, _ := json.Marshal(event.Payload)
-	_ = json.Unmarshal(respData, &resp)
+	resp, err := convertJSONValue[QueryResponse](event.Payload)
+	if err != nil {
+		return err
+	}
 
 	// REQ-501: Verify response signature
 	valid, err := crypto.GlobalVerifier.Verify(resp.DataToSign(), resp.Signature, resp.PublicKey)
@@ -261,8 +280,14 @@ func (e *FederatedQueryEngine) handleIncomingResponse(_ context.Context, event i
 }
 
 func (e *FederatedQueryEngine) SyncOntology(ctx context.Context, layerHashes map[string]string) error {
-	data, _ := json.Marshal(layerHashes)
-	sig, _ := e.signer.Sign(data)
+	data, err := json.Marshal(layerHashes)
+	if err != nil {
+		return err
+	}
+	sig, err := e.signer.Sign(data)
+	if err != nil {
+		return err
+	}
 
 	msg := fmt.Sprintf("Ontology Sync Pulse (Hash: %x)", sha256.Sum256(data))
 	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [ontology_sync] [%s] %s: %s\n", e.signPulse(msg), e.kernelID, msg)).Log()

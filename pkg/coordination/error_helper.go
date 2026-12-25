@@ -8,6 +8,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 const (
@@ -135,7 +136,9 @@ func (h *ErrorHelper) emitEventInternal(
 
 	goroutinelabels.NewGoroutine(goroutineNameErrorEmitter, goroutinePurposeEmitError).
 		StartSimple(func() {
-			_ = h.coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Async, best-effort
+			if emitErr := h.coordinator.Emit(ctx, eventCtx); emitErr != nil {
+				logging.LogSwallowedError(emitErr)
+			}
 		})
 
 	return nil

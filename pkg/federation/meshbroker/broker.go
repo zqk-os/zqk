@@ -8,6 +8,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/federation"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -81,8 +82,10 @@ func (b *SkillBroker) EnsureSkill(ctx context.Context, skillID string) (*federat
 		return nil, errfmt.Newf("failed to mint federation lease token").Wrap(err)
 	}
 
-	idManager := federation.NewIdentityManager(b.projectRoot)
-	localKernelID, _ := idManager.GetKernelID()
+	localKernelID, idErr := federation.ResolveKernelID(b.projectRoot)
+	if idErr != nil {
+		logging.LogSwallowedError(idErr)
+	}
 
 	leaseObj := map[string]any{
 		objects.FieldKeyKind:              objects.KindZqkSession,

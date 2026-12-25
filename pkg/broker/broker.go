@@ -105,88 +105,92 @@ func (b *PrivilegedBroker) Execute(ctx context.Context, req BrokerRequest) (Brok
 	secrets := b.extraSecrets()
 	redactedArgs := RedactArguments(normalized.Arguments, secrets)
 
-	// 1. Fail-closed validation of required capability and principal.
+	adapter, deniedRes, denyErr := b.validateAndResolveAdapter(start, normalized, redactedArgs)
+	if denyErr != nil {
+		return deniedRes, denyErr
+	}
+
+	decision, deniedRes, authErr := b.authorizeRequest(ctx, start, normalized, adapter, secrets, redactedArgs)
+	if authErr != nil {
+		return deniedRes, authErr
+	}
+
+	return b.executeAdapterAndRecord(ctx, start, normalized, adapter, decision, redactedArgs)
+}
+
+func (b *PrivilegedBroker) recordDenialResult(
+	start time.Time,
+	normalized BrokerRequest,
+	grantID, decision, reason string,
+	redactedArgs map[string]any,
+	err error,
+) (BrokerResult, error) {
+	durationMS := time.Since(start).Milliseconds()
+	b.recordAuditBestEffort(AuditEntry{
+		RequestID:         normalized.RequestID,
+		Principal:         normalized.Principal,
+		PersonaRef:        normalized.PersonaRef,
+		Role:              normalized.Role,
+		Capability:        normalized.Capability,
+		Operation:         normalized.Operation,
+		GrantID:           grantID,
+		Decision:          decision,
+		Reason:            reason,
+		DurationMS:        durationMS,
+		ArgumentsRedacted: redactedArgs,
+	})
+	return BrokerResult{
+		RequestID:  normalized.RequestID,
+		GrantID:    grantID,
+		Capability: normalized.Capability,
+		Operation:  normalized.Operation,
+		DurationMS: durationMS,
+		Error:      reason,
+	}, err
+}
+
+func (b *PrivilegedBroker) validateAndResolveAdapter(
+	start time.Time,
+	normalized BrokerRequest,
+	redactedArgs map[string]any,
+) (CapabilityAdapter, BrokerResult, error) {
 	if normalized.Capability == emptyValue {
 		invErr := &InvalidRequestError{
 			RequestID: normalized.RequestID,
 			Reason:    "capability is required",
 		}
-		b.recordAuditBestEffort(AuditEntry{
-			RequestID:         normalized.RequestID,
-			Principal:         normalized.Principal,
-			PersonaRef:        normalized.PersonaRef,
-			Role:              normalized.Role,
-			Capability:        normalized.Capability,
-			Operation:         normalized.Operation,
-			Decision:          DecisionDeniedUnknownCapability,
-			Reason:            invErr.Reason,
-			DurationMS:        time.Since(start).Milliseconds(),
-			ArgumentsRedacted: redactedArgs,
-		})
-		return BrokerResult{
-			RequestID:  normalized.RequestID,
-			Capability: normalized.Capability,
-			Operation:  normalized.Operation,
-			DurationMS: time.Since(start).Milliseconds(),
-			Error:      invErr.Error(),
-		}, invErr
+		res, err := b.recordDenialResult(start, normalized, emptyValue, DecisionDeniedUnknownCapability, invErr.Reason, redactedArgs, invErr)
+		return nil, res, err
 	}
 	if normalized.Principal == emptyValue {
 		invErr := &InvalidRequestError{
 			RequestID: normalized.RequestID,
 			Reason:    "principal is required",
 		}
-		b.recordAuditBestEffort(AuditEntry{
-			RequestID:         normalized.RequestID,
-			Principal:         normalized.Principal,
-			PersonaRef:        normalized.PersonaRef,
-			Role:              normalized.Role,
-			Capability:        normalized.Capability,
-			Operation:         normalized.Operation,
-			Decision:          DecisionDeniedNoGrant,
-			Reason:            invErr.Reason,
-			DurationMS:        time.Since(start).Milliseconds(),
-			ArgumentsRedacted: redactedArgs,
-		})
-		return BrokerResult{
-			RequestID:  normalized.RequestID,
-			Capability: normalized.Capability,
-			Operation:  normalized.Operation,
-			DurationMS: time.Since(start).Milliseconds(),
-			Error:      invErr.Error(),
-		}, invErr
+		res, err := b.recordDenialResult(start, normalized, emptyValue, DecisionDeniedNoGrant, invErr.Reason, redactedArgs, invErr)
+		return nil, res, err
 	}
 
-	// 2. Look up registered CapabilityAdapter (fail-closed for unknown capabilities).
 	adapter, ok := b.lookupAdapter(normalized.Capability)
 	if !ok {
 		unkErr := &UnknownCapabilityError{
 			RequestID:  normalized.RequestID,
 			Capability: normalized.Capability,
 		}
-		b.recordAuditBestEffort(AuditEntry{
-			RequestID:         normalized.RequestID,
-			Principal:         normalized.Principal,
-			PersonaRef:        normalized.PersonaRef,
-			Role:              normalized.Role,
-			Capability:        normalized.Capability,
-			Operation:         normalized.Operation,
-			Decision:          DecisionDeniedUnknownCapability,
-			Reason:            unkErr.Error(),
-			DurationMS:        time.Since(start).Milliseconds(),
-			ArgumentsRedacted: redactedArgs,
-		})
-		return BrokerResult{
-			RequestID:  normalized.RequestID,
-			Capability: normalized.Capability,
-			Operation:  normalized.Operation,
-			DurationMS: time.Since(start).Milliseconds(),
-			Error:      unkErr.Error(),
-		}, unkErr
+		res, err := b.recordDenialResult(start, normalized, emptyValue, DecisionDeniedUnknownCapability, unkErr.Error(), redactedArgs, unkErr)
+		return nil, res, err
 	}
+	return adapter, BrokerResult{}, nil
+}
 
-	// 3 & 4. Verify signed capability grant AND validate adapter constraints atomically
-	// before consuming any LifetimeOnce grant.
+func (b *PrivilegedBroker) authorizeRequest(
+	ctx context.Context,
+	start time.Time,
+	normalized BrokerRequest,
+	adapter CapabilityAdapter,
+	secrets []string,
+	redactedArgs map[string]any,
+) (*guard.CapabilityAuthDecision, BrokerResult, error) {
 	var roles []string
 	if normalized.Role != emptyValue {
 		roles = []string{normalized.Role}
@@ -201,63 +205,35 @@ func (b *PrivilegedBroker) Execute(ctx context.Context, req BrokerRequest) (Brok
 			return adapter.ValidateConstraints(normalized, grant.Constraints)
 		},
 	})
-	if authErr != nil {
-		durationMS := time.Since(start).Milliseconds()
-		var constraintErr *guard.CapabilityConstraintError
-		if errors.As(authErr, &constraintErr) {
-			redactedReason := RedactCredentials(constraintErr.Error(), secrets)
-			b.recordAuditBestEffort(AuditEntry{
-				RequestID:         normalized.RequestID,
-				Principal:         normalized.Principal,
-				PersonaRef:        normalized.PersonaRef,
-				Role:              normalized.Role,
-				Capability:        normalized.Capability,
-				Operation:         normalized.Operation,
-				GrantID:           constraintErr.GrantID,
-				Decision:          DecisionDeniedConstraint,
-				Reason:            redactedReason,
-				DurationMS:        durationMS,
-				ArgumentsRedacted: redactedArgs,
-			})
-			return BrokerResult{
-				RequestID:  normalized.RequestID,
-				GrantID:    constraintErr.GrantID,
-				Capability: normalized.Capability,
-				Operation:  normalized.Operation,
-				DurationMS: durationMS,
-				Error:      redactedReason,
-			}, constraintErr
-		}
-
-		redactedReason := RedactCredentials(authErr.Error(), secrets)
-		b.recordAuditBestEffort(AuditEntry{
-			RequestID:         normalized.RequestID,
-			Principal:         normalized.Principal,
-			PersonaRef:        normalized.PersonaRef,
-			Role:              normalized.Role,
-			Capability:        normalized.Capability,
-			Operation:         normalized.Operation,
-			Decision:          DecisionDeniedNoGrant,
-			Reason:            redactedReason,
-			DurationMS:        durationMS,
-			ArgumentsRedacted: redactedArgs,
-		})
-		return BrokerResult{
-			RequestID:  normalized.RequestID,
-			Capability: normalized.Capability,
-			Operation:  normalized.Operation,
-			DurationMS: durationMS,
-			Error:      redactedReason,
-		}, authErr
+	if authErr == nil {
+		return decision, BrokerResult{}, nil
 	}
 
-	// 5. Execute adapter under a bounded timeout context.
+	var constraintErr *guard.CapabilityConstraintError
+	if errors.As(authErr, &constraintErr) {
+		redactedReason := RedactCredentials(constraintErr.Error(), secrets)
+		res, err := b.recordDenialResult(start, normalized, constraintErr.GrantID, DecisionDeniedConstraint, redactedReason, redactedArgs, constraintErr)
+		return nil, res, err
+	}
+
+	redactedReason := RedactCredentials(authErr.Error(), secrets)
+	res, err := b.recordDenialResult(start, normalized, emptyValue, DecisionDeniedNoGrant, redactedReason, redactedArgs, authErr)
+	return nil, res, err
+}
+
+func (b *PrivilegedBroker) executeAdapterAndRecord(
+	ctx context.Context,
+	start time.Time,
+	normalized BrokerRequest,
+	adapter CapabilityAdapter,
+	decision *guard.CapabilityAuthDecision,
+	redactedArgs map[string]any,
+) (BrokerResult, error) {
 	baseCtx := ctx
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
-	timeout := resolveRequestTimeout(normalized.Timeout)
-	execCtx, cancel := context.WithTimeout(baseCtx, timeout)
+	execCtx, cancel := context.WithTimeout(baseCtx, resolveRequestTimeout(normalized.Timeout))
 	defer cancel()
 
 	out, execErr := adapter.Execute(execCtx, normalized, *decision.Grant)
@@ -267,10 +243,8 @@ func (b *PrivilegedBroker) Execute(ctx context.Context, req BrokerRequest) (Brok
 	postSecrets := b.extraSecrets()
 	maxBytes := b.effectiveMaxOutputBytes()
 
-	cleanStdout := RedactCredentials(out.Stdout, postSecrets)
-	cleanStderr := RedactCredentials(out.Stderr, postSecrets)
-	boundedStdout, stdoutTrunc := BoundOutput(cleanStdout, maxBytes)
-	boundedStderr, stderrTrunc := BoundOutput(cleanStderr, maxBytes)
+	boundedStdout, stdoutTrunc := BoundOutput(RedactCredentials(out.Stdout, postSecrets), maxBytes)
+	boundedStderr, stderrTrunc := BoundOutput(RedactCredentials(out.Stderr, postSecrets), maxBytes)
 
 	res := BrokerResult{
 		RequestID:    normalized.RequestID,
