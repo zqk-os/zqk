@@ -8,6 +8,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/zqktime"
@@ -43,7 +44,9 @@ func NewQuickCmd() *cobra.Command {
 	cli.BindAsyncProgress(cmd, runQuick)
 
 	cmd.Flags().String("preset", "", "Preset: questions | milestones-overdue (required)")
-	_ = cmd.MarkFlagRequired("preset")
+	if err := cmd.MarkFlagRequired("preset"); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	cmd.Flags().Bool("strict", false, "Exit with non-zero if any critical row exceeds SLA (e.g. unanswered P0 question, overdue milestone)")
 	cli.AddCommonFlags(cmd)
 
@@ -52,11 +55,12 @@ func NewQuickCmd() *cobra.Command {
 
 func runQuick(cmd *cobra.Command, _ []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
-		var err error
-		_ = err
-
-		preset, _ := cmd.Flags().GetString("preset")
-		strict, _ := cmd.Flags().GetBool("strict")
+		var flags clipkg.FlagBag
+		preset := flags.String(cmd, "preset")
+		strict := flags.Bool(cmd, "strict")
+		if err := flags.Err(); err != nil {
+			return cli.Guard(cmd).Err(err).Return()
+		}
 
 		switch preset {
 		case presetQuestions:
@@ -67,6 +71,13 @@ func runQuick(cmd *cobra.Command, _ []string) error {
 			return cli.Guard(cmd).Err(errfmt.Errorf("unknown preset %q (use: questions, milestones-overdue)", preset)).Return()
 		}
 	})(cmd, nil)
+}
+
+func quickReportOwner(obj map[string]any) string {
+	if owner := objects.GetString(obj, objects.FieldKeyUpdatedBy); owner != emptyValue {
+		return owner
+	}
+	return objects.GetString(obj, objects.FieldKeyOwnerRef)
 }
 
 func runQuickQuestions(cmd *cobra.Command, proc *cli.Processor, strict bool) error {
@@ -89,35 +100,21 @@ func runQuickQuestions(cmd *cobra.Command, proc *cli.Processor, strict bool) err
 	rows := make([]map[string]any, 0, len(result.Objects))
 	hasCritical := false
 	for _, obj := range result.Objects {
-		id, _ := obj[objects.FieldKeyID].(string)
-		status, _ := obj[objects.FieldKeyStatus].(string)
-		owner := ""
-		if o, ok := obj[objects.FieldKeyUpdatedBy].(string); ok && o != emptyValue {
-			owner = o
-		} else if o, ok := obj[objects.FieldKeyOwnerRef].(string); ok && o != emptyValue {
-			owner = o
-		}
-		due := ""
-		if d, ok := obj[objects.FieldKeyAnswerDueBy].(string); ok {
-			due = d
-		}
-		summary := ""
-		if q, ok := obj[objects.FieldKeyQuestionText].(string); ok {
-			summary = q
-			if runes := []rune(summary); len(runes) > 60 {
-				summary = string(runes[:57]) + "..."
-			}
+		id := objects.GetString(obj, objects.FieldKeyID)
+		status := objects.GetString(obj, objects.FieldKeyStatus)
+		owner := quickReportOwner(obj)
+		due := objects.GetString(obj, objects.FieldKeyAnswerDueBy)
+		summary := objects.GetString(obj, objects.FieldKeyQuestionText)
+		if runes := []rune(summary); len(runes) > 60 {
+			summary = string(runes[:57]) + "..."
 		}
 		nextSteps := ""
 		if refs, ok := obj[objects.FieldKeyBlockingMilestoneRefs].([]any); ok && len(refs) > 0 {
 			nextSteps = fmt.Sprintf("Blocking %d milestone(s)", len(refs))
 		}
-		priority := ""
-		if p, ok := obj[objects.FieldKeyPriorityTier].(string); ok {
-			priority = p
-			if priority == quickPriorityP0 {
-				hasCritical = true
-			}
+		priority := objects.GetString(obj, objects.FieldKeyPriorityTier)
+		if priority == quickPriorityP0 {
+			hasCritical = true
 		}
 
 		rows = append(rows, map[string]any{
@@ -162,16 +159,11 @@ func runQuickMilestonesOverdue(cmd *cobra.Command, proc *cli.Processor, strict b
 
 	rows := make([]map[string]any, 0, len(result.Objects))
 	for _, obj := range result.Objects {
-		id, _ := obj[objects.FieldKeyID].(string)
-		title, _ := obj[objects.FieldKeyTitle].(string)
-		target, _ := obj[objects.FieldKeyTargetDate].(string)
-		status, _ := obj[objects.FieldKeyStatus].(string)
-		owner := ""
-		if o, ok := obj[objects.FieldKeyUpdatedBy].(string); ok && o != emptyValue {
-			owner = o
-		} else if o, ok := obj[objects.FieldKeyOwnerRef].(string); ok && o != emptyValue {
-			owner = o
-		}
+		id := objects.GetString(obj, objects.FieldKeyID)
+		title := objects.GetString(obj, objects.FieldKeyTitle)
+		target := objects.GetString(obj, objects.FieldKeyTargetDate)
+		status := objects.GetString(obj, objects.FieldKeyStatus)
+		owner := quickReportOwner(obj)
 		rows = append(rows, map[string]any{
 			objects.FieldKeyID: id, objects.FieldKeyTitle: title, objects.FieldKeyTargetDate: target, objects.FieldKeyStatus: status, "owner": owner,
 		})

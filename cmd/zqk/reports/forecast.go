@@ -91,21 +91,24 @@ type forecastFlags struct {
 }
 
 func parseForecastFlags(cmd *cobra.Command) (forecastFlags, error) {
-	planID, _ := cmd.Flags().GetString(flagForecastPlan)
-	milestoneID, _ := cmd.Flags().GetString(flagForecastMilestone)
-	remaining, _ := cmd.Flags().GetInt(flagForecastRemaining)
+	var flags clipkg.FlagBag
+	planID := flags.StringTrimmed(cmd, flagForecastPlan)
+	milestoneID := flags.StringTrimmed(cmd, flagForecastMilestone)
+	remaining := flags.Int(cmd, flagForecastRemaining)
 	remainingSet := cmd.Flags().Changed(flagForecastRemaining) || remaining >= 0
-	growth, _ := cmd.Flags().GetFloat64(flagForecastGrowth)
-	periodRaw, _ := cmd.Flags().GetString(flagForecastPeriod)
-	unitRaw, _ := cmd.Flags().GetString(flagForecastUnit)
-	csvPath, _ := cmd.Flags().GetString(flagForecastCSV)
-	simulations, _ := cmd.Flags().GetInt(flagForecastSimulations)
-	seed, _ := cmd.Flags().GetInt64(flagForecastSeed)
-	minSamples, _ := cmd.Flags().GetInt(flagForecastMinSamples)
-
-	planID = strings.TrimSpace(planID)
-	milestoneID = strings.TrimSpace(milestoneID)
-	csvPath = strings.TrimSpace(csvPath)
+	growth := flags.Float64(cmd, flagForecastGrowth)
+	periodRaw := flags.String(cmd, flagForecastPeriod)
+	unitRaw := flags.String(cmd, flagForecastUnit)
+	csvPath := flags.StringTrimmed(cmd, flagForecastCSV)
+	simulations := flags.Int(cmd, flagForecastSimulations)
+	minSamples := flags.Int(cmd, flagForecastMinSamples)
+	if err := flags.Err(); err != nil {
+		return forecastFlags{}, err
+	}
+	seed, err := cmd.Flags().GetInt64(flagForecastSeed)
+	if err != nil {
+		return forecastFlags{}, errfmt.Newf("flag %q", flagForecastSeed).Wrap(err)
+	}
 
 	scopeCount := 0
 	if planID != "" {
@@ -158,15 +161,10 @@ func runForecast(cmd *cobra.Command, _ []string) error {
 	}
 
 	needsStorage := f.planID != "" || f.milestoneID != "" || f.csvPath == ""
-	var (
-		storageProvider storage.ObjectStorageProvider
-		opCtx           context.Context
-		secCtx          *storage.SecurityContext
-		storageCtx      *storage.StorageContext
-	)
+	var deps *forecastDeps
 	if needsStorage {
 		var errStorage error
-		storageProvider, opCtx, secCtx, storageCtx, errStorage = resolveForecastStorage(cmd)
+		deps, errStorage = resolveForecastStorage(cmd)
 		if errStorage != nil {
 			return errStorage
 		}
@@ -179,14 +177,14 @@ func runForecast(cmd *cobra.Command, _ []string) error {
 		remaining = f.remaining
 		scopeSource = "explicit"
 	case f.planID != "":
-		count, countErr := countRemainingForPlan(opCtx, storageProvider, secCtx, storageCtx, f.planID)
+		count, countErr := deps.countRemainingForPlan(f.planID)
 		if countErr != nil {
 			return countErr
 		}
 		remaining = count
 		scopeSource = "plan:" + f.planID
 	case f.milestoneID != "":
-		count, countErr := countRemainingForMilestone(opCtx, storageProvider, secCtx, storageCtx, f.milestoneID)
+		count, countErr := deps.countRemainingForMilestone(f.milestoneID)
 		if countErr != nil {
 			return countErr
 		}
@@ -208,7 +206,7 @@ func runForecast(cmd *cobra.Command, _ []string) error {
 		samples = parsed
 		dataSource = "csv:" + f.csvPath
 	} else {
-		sampled, sampleErr := sampleKernelThroughput(opCtx, storageProvider, secCtx, storageCtx, f.unit, f.period)
+		sampled, sampleErr := deps.sampleKernelThroughput(f.unit, f.period)
 		if sampleErr != nil {
 			return sampleErr
 		}
@@ -241,17 +239,29 @@ func runForecast(cmd *cobra.Command, _ []string) error {
 	return outputForecastResult(cmd, result)
 }
 
-func resolveForecastStorage(cmd *cobra.Command) (storage.ObjectStorageProvider, context.Context, *storage.SecurityContext, *storage.StorageContext, error) {
+type forecastDeps struct {
+	storage    storage.ObjectStorageProvider
+	ctx        context.Context
+	secCtx     *storage.SecurityContext
+	storageCtx *storage.StorageContext
+}
+
+func resolveForecastStorage(cmd *cobra.Command) (*forecastDeps, error) {
 	opCtx := cmd.Context()
 	if opCtx == nil {
 		opCtx = pkgctx.NewSystemContext()
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	if p := cli.GetStorageProvider(opCtx); p != nil {
 		if provider, ok := p.(storage.ObjectStorageProvider); ok && provider != nil {
-			return provider, opCtx, secCtx, storageCtx, nil
+			return &forecastDeps{
+				storage:    provider,
+				ctx:        opCtx,
+				secCtx:     secCtx,
+				storageCtx: storageCtx,
+			}, nil
 		}
 	}
 
@@ -262,28 +272,29 @@ func resolveForecastStorage(cmd *cobra.Command) (storage.ObjectStorageProvider, 
 	if projectRoot == "" {
 		projectRoot = cli.ResolveProjectRoot(".")
 		if projectRoot == "" {
-			return nil, nil, nil, nil, errfmt.Errorf("project root not found")
+			return nil, errfmt.Errorf("project root not found")
 		}
 	}
 
-	factory, err := storage.NewStorageFactory(opCtx, projectRoot)
+	provider, err := storage.GetGlobalStorageProviderCache().GetOrCreate(opCtx, projectRoot)
 	if err != nil {
-		return nil, nil, nil, nil, errfmt.Newf("failed to initialize storage").Wrap(err)
+		return nil, errfmt.Newf("failed to initialize storage").Wrap(err)
 	}
-	return factory.GetStorage(), opCtx, secCtx, storageCtx, nil
+	return &forecastDeps{
+		storage:    provider,
+		ctx:        opCtx,
+		secCtx:     secCtx,
+		storageCtx: storageCtx,
+	}, nil
 }
 
-func countRemainingForScope(
-	ctx context.Context,
-	sp storage.ObjectStorageProvider,
-	secCtx *storage.SecurityContext,
-	storageCtx *storage.StorageContext,
+func (d *forecastDeps) countRemainingForScope(
 	scopeID string,
 	expectedKind string,
 	scopeLabel string,
 	belongs func(item map[string]any, linkedIDs map[string]struct{}) bool,
 ) (int, error) {
-	scopeObj, err := sp.Read(ctx, secCtx, scopeID)
+	scopeObj, err := d.storage.Read(d.ctx, d.secCtx, scopeID)
 	if err != nil || scopeObj == nil {
 		return 0, errfmt.Newf("%s %q not found", scopeLabel, scopeID).Wrap(err)
 	}
@@ -293,7 +304,7 @@ func countRemainingForScope(
 
 	linkedIDs := stringSet(extractRefList(scopeObj[objects.FieldKeyBacklogItemRefs]))
 
-	res, err := sp.List(ctx, secCtx, storageCtx, storage.ListFilter{
+	res, err := d.storage.List(d.ctx, d.secCtx, d.storageCtx, storage.ListFilter{
 		Kind:  objects.KindBacklogItem,
 		Limit: 0,
 	})
@@ -313,25 +324,25 @@ func countRemainingForScope(
 	return remaining, nil
 }
 
-func countRemainingForPlan(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *storage.SecurityContext, storageCtx *storage.StorageContext, planID string) (int, error) {
-	return countRemainingForScope(ctx, sp, secCtx, storageCtx, planID, objects.KindPriorityPlan, "priority plan", func(item map[string]any, linkedIDs map[string]struct{}) bool {
+func (d *forecastDeps) countRemainingForPlan(planID string) (int, error) {
+	return d.countRemainingForScope(planID, objects.KindPriorityPlan, "priority plan", func(item map[string]any, linkedIDs map[string]struct{}) bool {
 		return backlogItemBelongsToPlan(item, planID, linkedIDs)
 	})
 }
 
-func countRemainingForMilestone(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *storage.SecurityContext, storageCtx *storage.StorageContext, milestoneID string) (int, error) {
-	return countRemainingForScope(ctx, sp, secCtx, storageCtx, milestoneID, objects.KindMilestone, "milestone", func(item map[string]any, linkedIDs map[string]struct{}) bool {
+func (d *forecastDeps) countRemainingForMilestone(milestoneID string) (int, error) {
+	return d.countRemainingForScope(milestoneID, objects.KindMilestone, "milestone", func(item map[string]any, linkedIDs map[string]struct{}) bool {
 		return backlogItemBelongsToMilestone(item, milestoneID, linkedIDs)
 	})
 }
 
-func sampleKernelThroughput(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *storage.SecurityContext, storageCtx *storage.StorageContext, unit pkgreports.ForecastUnit, period pkgreports.ForecastPeriod) ([]int, error) {
+func (d *forecastDeps) sampleKernelThroughput(unit pkgreports.ForecastUnit, period pkgreports.ForecastPeriod) ([]int, error) {
 	kind := objects.KindBacklogItem
 	if unit == pkgreports.ForecastUnitPlan {
 		kind = objects.KindPriorityPlan
 	}
 
-	res, err := sp.List(ctx, secCtx, storageCtx, storage.ListFilter{
+	res, err := d.storage.List(d.ctx, d.secCtx, d.storageCtx, storage.ListFilter{
 		Kind:  kind,
 		Limit: 0,
 	})

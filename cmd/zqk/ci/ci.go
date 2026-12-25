@@ -12,6 +12,7 @@ import (
 
 	testcmd "github.com/zqk-os/zqk/cmd/zqk/test"
 	pkgci "github.com/zqk-os/zqk/pkg/ci"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	bldr "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -73,10 +74,14 @@ func runCIInit(cmd *cobra.Command, args []string) error {
 	if !isZQKSourceRepo(studio) {
 		return errfmt.Errorf("ci init is restricted to the zqk-os/zqk source repository (it scaffolds ZQK's Homebrew formula and release audit workflow; %q is not the zqk source repo)", studio)
 	}
-	dryRun, _ := cmd.Flags().GetBool("dry-run")
-	force, _ := cmd.Flags().GetBool("force")
-	workflowPath, _ := cmd.Flags().GetString("workflow-path")
-	formulaPath, _ := cmd.Flags().GetString("formula-path")
+	var f clipkg.FlagBag
+	dryRun := f.Bool(cmd, "dry-run")
+	force := f.Bool(cmd, "force")
+	workflowPath := f.String(cmd, "workflow-path")
+	formulaPath := f.String(cmd, "formula-path")
+	if err := f.Err(); err != nil {
+		return errfmt.Errorf("ci init failed: %w", err)
+	}
 
 	res, err := pkgci.InitCI(cmd.Context(), pkgci.InitOptions{
 		RepoRoot:     studio,
@@ -133,7 +138,11 @@ func runCheckout(cmd *cobra.Command, args []string) error {
 }
 
 func runCIRun(cmd *cobra.Command, args []string) error {
-	checkoutOnly, _ := cmd.Flags().GetBool("checkout-only")
+	var f clipkg.FlagBag
+	checkoutOnly := f.Bool(cmd, "checkout-only")
+	if err := f.Err(); err != nil {
+		return err
+	}
 	if err := runLocalCICheckout(cmd); err != nil {
 		return err
 	}
@@ -159,9 +168,13 @@ func runLocalCICheckout(cmd *cobra.Command) error {
 	if err := ensureGitRepoWithCommit(studio, "ci checkout/run"); err != nil {
 		return err
 	}
-	sha, _ := cmd.Flags().GetString("sha")
-	allowDirty, _ := cmd.Flags().GetBool("allow-dirty")
-	noArchive, _ := cmd.Flags().GetBool("no-archive")
+	var f clipkg.FlagBag
+	sha := f.String(cmd, "sha")
+	allowDirty := f.Bool(cmd, "allow-dirty")
+	noArchive := f.Bool(cmd, "no-archive")
+	if err := f.Err(); err != nil {
+		return errfmt.Errorf("local-ci checkout failed: %w", err)
+	}
 
 	res, err := localci.Checkout(cmd.Context(), localci.Options{
 		RepoRoot:   studio,

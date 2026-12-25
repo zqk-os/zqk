@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	bldr "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -71,28 +72,27 @@ func runReleasePreflight(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	version, _ := cmd.Flags().GetString(flagVersion)
-	trimmedVersion := strings.TrimSpace(version)
-	skipGit, _ := cmd.Flags().GetBool(flagSkipGit)
+	var f clipkg.FlagBag
+	trimmedVersion := f.StringTrimmed(cmd, flagVersion)
+	skipGit := f.Bool(cmd, flagSkipGit)
+	allowUntrackedRuntime := f.Bool(cmd, flagAllowUntrackedRuntime)
+	checkAll := f.Bool(cmd, flagCheckAll)
+	checkDocsParity := f.Bool(cmd, flagCheckDocsParity)
+	docsPortalRoot := f.StringTrimmed(cmd, flagDocsPortalRoot)
+	websiteRoot := f.StringTrimmed(cmd, flagWebsiteRoot)
+	homebrewFormula := f.StringTrimmed(cmd, flagHomebrewFormula)
+	checkEvalParity := f.Bool(cmd, flagCheckEvalParity)
+	evalDir := f.StringTrimmed(cmd, flagEvalDir)
+	evalReport := f.StringTrimmed(cmd, flagEvalReport)
+	if err := f.Err(); err != nil {
+		return errfmt.Errorf("release pre-flight failed: %w", err)
+	}
+
 	if !skipGit {
 		if err := ensureGitRepoWithCommit(repoRoot, "ci release-preflight"); err != nil {
 			return errfmt.Errorf("release pre-flight failed: %w", err)
 		}
 	}
-	allowUntrackedRuntime, _ := cmd.Flags().GetBool(flagAllowUntrackedRuntime)
-	checkAll, _ := cmd.Flags().GetBool(flagCheckAll)
-	checkDocsParity, _ := cmd.Flags().GetBool(flagCheckDocsParity)
-	docsPortalRoot, _ := cmd.Flags().GetString(flagDocsPortalRoot)
-	websiteRoot, _ := cmd.Flags().GetString(flagWebsiteRoot)
-	homebrewFormula, _ := cmd.Flags().GetString(flagHomebrewFormula)
-	checkEvalParity, _ := cmd.Flags().GetBool(flagCheckEvalParity)
-	evalDir, _ := cmd.Flags().GetString(flagEvalDir)
-	evalReport, _ := cmd.Flags().GetString(flagEvalReport)
-	docsPortalRoot = strings.TrimSpace(docsPortalRoot)
-	websiteRoot = strings.TrimSpace(websiteRoot)
-	homebrewFormula = strings.TrimSpace(homebrewFormula)
-	evalDir = strings.TrimSpace(evalDir)
-	evalReport = strings.TrimSpace(evalReport)
 
 	var discovered releasegate.DiscoveredReleaseSurfaces
 	if checkAll {
