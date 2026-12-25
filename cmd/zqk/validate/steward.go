@@ -41,9 +41,10 @@ func runStewardLoop(cmd *cobra.Command) error {
 	if sp == nil {
 		return fmt.Errorf("storage provider unavailable")
 	}
-	log := logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext()))
+	eventLog := logging.NewEventLogger(pkgctx.NewSystemContext())
+	log := logging.FluentEvent(eventLog)
 
-	_ = cli.WriteOutput(cmd, []byte("🛡️ Roadmap Steward agent loop started. Monitoring 'grooming' and 'planned' objects...\n"))
+	writeStewardOutput(cmd, eventLog, "🛡️ Roadmap Steward agent loop started. Monitoring 'grooming' and 'planned' objects...\n")
 
 	interval := stewardTickerInterval
 	if interval <= 0 {
@@ -103,11 +104,11 @@ func runStewardLoop(cmd *cobra.Command) error {
 					}
 				}
 				if !hasBlis {
-					_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("⏳ Steward: Plan %s is grooming but lacks backlog items. Waiting...\n", planID)))
+					writeStewardOutput(cmd, eventLog, fmt.Sprintf("⏳ Steward: Plan %s is grooming but lacks backlog items. Waiting...\n", planID))
 					continue
 				}
 
-				_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("🛡️ Steward: Plan %s has backlog items. Preflight passed. Promoting to active...\n", planID)))
+				writeStewardOutput(cmd, eventLog, fmt.Sprintf("🛡️ Steward: Plan %s has backlog items. Preflight passed. Promoting to active...\n", planID))
 
 				// Promote to active
 				promoteCtx := pkgctx.WithLifecycleBreakGlass(ctx, "steward roadmap auto-promotion")
@@ -116,11 +117,17 @@ func runStewardLoop(cmd *cobra.Command) error {
 				})
 				if err != nil {
 					log.Error("Steward failed to promote plan", err).Log()
-					_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("❌ Steward: Failed to promote plan %s: %v\n", planID, err)))
+					writeStewardOutput(cmd, eventLog, fmt.Sprintf("❌ Steward: Failed to promote plan %s: %v\n", planID, err))
 				} else {
-					_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("✅ Steward: Plan %s successfully promoted to active.\n", planID)))
+					writeStewardOutput(cmd, eventLog, fmt.Sprintf("✅ Steward: Plan %s successfully promoted to active.\n", planID))
 				}
 			}
 		}
+	}
+}
+
+func writeStewardOutput(cmd *cobra.Command, eventLog *logging.EventLogger, msg string) {
+	if err := cli.WriteOutput(cmd, []byte(msg)); err != nil && eventLog != nil {
+		logging.FluentEvent(eventLog).Error("Steward failed to write output", err).Log()
 	}
 }

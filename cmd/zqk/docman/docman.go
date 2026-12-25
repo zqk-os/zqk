@@ -94,13 +94,32 @@ func resolveDocmanContext(cmd *cobra.Command) (context.Context, string, string, 
 		return nil, "", "", nil, errfmt.Errorf("project root not found")
 	}
 
-	factory, err := storage.NewStorageFactory(cmdCtx, projectRoot)
-	if err != nil {
-		return nil, "", "", nil, errfmt.Newf("failed to initialize storage factory").Wrap(err)
+	var storageProvider storage.ObjectStorageProvider
+	if existing, ok := cli.GetStorageProvider(cmdCtx).(storage.ObjectStorageProvider); ok && existing != nil {
+		storageProvider = existing
+	} else {
+		var err error
+		storageProvider, err = storage.GetGlobalStorageProviderCache().GetOrCreate(cmdCtx, projectRoot)
+		if err != nil {
+			return nil, "", "", nil, errfmt.Newf("failed to initialize storage factory").Wrap(err)
+		}
 	}
-	storageProvider := factory.GetStorageForKind("doc_entry")
 
 	return cmdCtx, profile, projectRoot, storageProvider, nil
+}
+
+func readOptionalBoolFlag(flags *clipkg.FlagBag, cmd *cobra.Command, name string) bool {
+	if cmd.Flags().Lookup(name) == nil {
+		return false
+	}
+	return flags.Bool(cmd, name)
+}
+
+func readOptionalStringFlag(flags *clipkg.FlagBag, cmd *cobra.Command, name string) string {
+	if cmd.Flags().Lookup(name) == nil {
+		return emptyValue
+	}
+	return flags.String(cmd, name)
 }
 
 // NewDocmanCmd creates a new docman command group

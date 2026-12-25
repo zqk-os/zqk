@@ -19,47 +19,220 @@ import (
 
 const initQueryScannerBufBytes = 64 * 1024
 
-// RunInteractiveREPL starts an interactive ZPARQL query console.
-func RunInteractiveREPL(cmd *cobra.Command, proc *cli.Processor, defaultVisualize bool) error {
-	in := cmd.InOrStdin()
-	out := cmd.OutOrStdout()
-	errOut := cmd.ErrOrStderr()
+type replSession struct {
+	cmd           *cobra.Command
+	proc          *cli.Processor
+	out           io.Writer
+	errOut        io.Writer
+	idx           *traversal.GraphIndex
+	queryBuffer   strings.Builder
+	visualizeMode bool
+	currentFormat string
+	lastPlan      *traversal.PhysicalPlan
+	lastRows      int
+	lastElapsedMs float64
+}
 
-	printREPLBanner(out)
-
-	ctx := concurrency.ContextOrBackground(cmd.Context())
-
-	// Populate graph index from storage
-	idx := traversal.NewGraphIndex()
-	fmt.Fprintln(out, "⚡ Indexing knowledge kernel graph from storage...")
-	indexStart := time.Now()
-	if proc != nil && proc.Storage() != nil {
-		_ = PopulateIndexFromStorage(ctx, proc, idx)
-	}
-	allNodeIDs := idx.GetAllNodeIDs()
-	fmt.Fprintf(out, "✓ Indexed %d node(s) across kernel entities (%v).\n\n", len(allNodeIDs), time.Since(indexStart).Round(time.Millisecond))
-
-	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 0, initQueryScannerBufBytes), maxQueryInputBytes)
-	var queryBuffer strings.Builder
-	visualizeMode := defaultVisualize
+func newREPLSession(cmd *cobra.Command, proc *cli.Processor, defaultVisualize bool) *replSession {
 	currentFormat := "table"
 	if defaultVisualize {
 		currentFormat = "visual"
 	}
-	var lastPlan *traversal.PhysicalPlan
-	var lastRows int
-	var lastElapsedMs float64
+	return &replSession{
+		cmd:           cmd,
+		proc:          proc,
+		out:           cmd.OutOrStdout(),
+		errOut:        cmd.ErrOrStderr(),
+		idx:           traversal.NewGraphIndex(),
+		visualizeMode: defaultVisualize,
+		currentFormat: currentFormat,
+	}
+}
+
+func (s *replSession) populateIndex(ctx context.Context, startMsg, doneFormat string) {
+	fmt.Fprintln(s.out, startMsg)
+	s.idx = traversal.NewGraphIndex()
+	indexStart := time.Now()
+	if s.proc != nil && s.proc.Storage() != nil {
+		if err := PopulateIndexFromStorage(ctx, s.proc, s.idx); err != nil {
+			fmt.Fprintf(s.errOut, "⚠️ Indexing warning: %v\n", err)
+		}
+	}
+	fmt.Fprintf(s.out, doneFormat, len(s.idx.GetAllNodeIDs()), time.Since(indexStart).Round(time.Millisecond))
+}
+
+func (s *replSession) resetLastPlan() {
+	s.lastPlan = nil
+	s.lastRows = 0
+	s.lastElapsedMs = 0
+}
+
+func (s *replSession) toggleVisualize(cmdParts []string) {
+	if len(cmdParts) > 1 {
+		switch strings.ToLower(cmdParts[1]) {
+		case "on", "true", "1", "yes":
+			s.visualizeMode = true
+		case "off", "false", "0", "no":
+			s.visualizeMode = false
+		default:
+			s.visualizeMode = !s.visualizeMode
+		}
+	} else {
+		s.visualizeMode = !s.visualizeMode
+	}
+	if s.visualizeMode {
+		s.currentFormat = "visual"
+		fmt.Fprintln(s.out, "Graph path visualizer mode enabled.")
+		return
+	}
+	s.currentFormat = "table"
+	fmt.Fprintln(s.out, "Graph path visualizer mode disabled (tabular output active).")
+}
+
+func (s *replSession) handleFormatMeta(cmdParts []string) {
+	if len(cmdParts) <= 1 {
+		fmt.Fprintf(s.out, "Current format: %s (visualize=%v)\n", s.currentFormat, s.visualizeMode)
+		return
+	}
+	fmtChoice := strings.ToLower(cmdParts[1])
+	switch fmtChoice {
+	case "table", "json", "visual", "stream", "envelope":
+		if fmtChoice == "envelope" {
+			fmtChoice = "stream"
+		}
+		s.currentFormat = fmtChoice
+		s.visualizeMode = (fmtChoice == "visual")
+		fmt.Fprintf(s.out, "Output format set to: %s\n", s.currentFormat)
+	default:
+		fmt.Fprintln(s.errOut, "Unknown format. Supported: table, json, visual, stream")
+	}
+}
+
+func (s *replSession) handleExplainMeta(cmdParts []string, analyze bool) {
+	if s.lastPlan == nil {
+		if analyze {
+			fmt.Fprintln(s.errOut, "No physical plan available. Run a successful ZPARQL query first, then .explain-analyze.")
+		} else {
+			fmt.Fprintln(s.errOut, "No physical plan available. Run a successful ZPARQL query first, then .explain.")
+		}
+		return
+	}
+	explainFmt := s.currentFormat
+	if len(cmdParts) > 1 {
+		explainFmt = strings.ToLower(cmdParts[1])
+	}
+	if analyze {
+		if err := writeExplainAnalyze(s.out, s.lastPlan, s.lastRows, s.lastElapsedMs, explainFmt); err != nil {
+			fmt.Fprintf(s.errOut, "❌ Explain Analyze Error: %v\n\n", err)
+		}
+		return
+	}
+	if err := writeExplainPlan(s.out, s.lastPlan, explainFmt); err != nil {
+		fmt.Fprintf(s.errOut, "❌ Explain Error: %v\n\n", err)
+	}
+}
+
+// handleMetaCommand processes dot-prefixed REPL commands.
+// It returns (exitREPL, continueLoop).
+func (s *replSession) handleMetaCommand(line string) (bool, bool) {
+	cmdParts := strings.Fields(line)
+	metaCmd := strings.ToLower(cmdParts[0])
+
+	switch metaCmd {
+	case ".exit", ".quit", ".q":
+		fmt.Fprintln(s.out, "Exiting ZPARQL console. Goodbye!")
+		return true, true
+	case ".help", ".h", "?":
+		printREPLHelp(s.out)
+	case ".kinds":
+		printIndexedKinds(s.out, s.idx)
+	case ".tables", ".relations", ".edges":
+		printIndexedRelations(s.out, s.idx)
+	case ".schema":
+		targetKind := ""
+		if len(cmdParts) > 1 {
+			targetKind = cmdParts[1]
+		}
+		printSchemaInfo(s.out, targetKind)
+	case ".clear":
+		s.queryBuffer.Reset()
+		fmt.Fprintln(s.out, "Query buffer cleared.")
+	case ".visualize":
+		s.toggleVisualize(cmdParts)
+	case ".format":
+		s.handleFormatMeta(cmdParts)
+	case ".refresh", ".reload":
+		s.populateIndex(s.cmd.Context(), "⚡ Refreshing knowledge kernel graph from storage...", "✓ Re-indexed %d node(s) (%v).\n")
+	case ".explain":
+		s.handleExplainMeta(cmdParts, false)
+	case ".explain-analyze":
+		s.handleExplainMeta(cmdParts, true)
+	case ".run":
+		if s.queryBuffer.Len() == 0 {
+			fmt.Fprintln(s.errOut, "Query buffer is empty.")
+			return false, true
+		}
+		return false, false
+	default:
+		fmt.Fprintf(s.errOut, "Unknown meta-command %q. Type .help for available commands.\n", metaCmd)
+	}
+	return false, true
+}
+
+func (s *replSession) executeBufferedQuery(rawQuery string) {
+	cleanQuery := strings.TrimSpace(strings.TrimSuffix(rawQuery, ";"))
+	if cleanQuery == "" {
+		return
+	}
+	execStart := time.Now()
+	ast, err := traversal.ParseZPARQL(rawQuery)
+	if err != nil {
+		s.resetLastPlan()
+		fmt.Fprintf(s.errOut, "❌ ZPARQL Syntax Error: %v\n\n", err)
+		return
+	}
+	if err := validateQueryKinds(extractExplicitKinds(ast)); err != nil {
+		s.resetLastPlan()
+		fmt.Fprintf(s.errOut, "❌ Execution Error: %v\n\n", err)
+		return
+	}
+
+	result, plan, err := ExecuteIndexedQuery(s.cmd.Context(), s.idx, ast)
+	execDuration := time.Since(execStart)
+	if err != nil {
+		s.resetLastPlan()
+		fmt.Fprintf(s.errOut, "❌ Execution Error: %v\n\n", err)
+		return
+	}
+
+	s.lastPlan = plan
+	s.lastRows = 0
+	if result != nil {
+		s.lastRows = len(result.Rows)
+	}
+	s.lastElapsedMs = float64(execDuration.Microseconds()) / 1000.0
+	renderQueryResult(s.out, result, ast, s.currentFormat, cleanQuery, execDuration)
+}
+
+// RunInteractiveREPL starts an interactive ZPARQL query console.
+func RunInteractiveREPL(cmd *cobra.Command, proc *cli.Processor, defaultVisualize bool) error {
+	session := newREPLSession(cmd, proc, defaultVisualize)
+	printREPLBanner(session.out)
+
+	ctx := concurrency.ContextOrBackground(cmd.Context())
+	session.populateIndex(ctx, "⚡ Indexing knowledge kernel graph from storage...", "✓ Indexed %d node(s) across kernel entities (%v).\n\n")
+
+	scanner := bufio.NewScanner(cmd.InOrStdin())
+	scanner.Buffer(make([]byte, 0, initQueryScannerBufBytes), maxQueryInputBytes)
 
 	for {
-		if queryBuffer.Len() == 0 {
-			fmt.Fprint(out, "zparql> ")
+		if session.queryBuffer.Len() == 0 {
+			fmt.Fprint(session.out, "zparql> ")
 		} else {
-			fmt.Fprint(out, "   ...> ")
+			fmt.Fprint(session.out, "   ...> ")
 		}
 
 		if !scanner.Scan() {
-			// EOF reached
 			break
 		}
 
@@ -68,186 +241,27 @@ func RunInteractiveREPL(cmd *cobra.Command, proc *cli.Processor, defaultVisualiz
 			continue
 		}
 
-		// Check for meta-commands starting with dot
 		if strings.HasPrefix(line, ".") {
-			cmdParts := strings.Fields(line)
-			metaCmd := strings.ToLower(cmdParts[0])
-
-			switch metaCmd {
-			case ".exit", ".quit", ".q":
-				fmt.Fprintln(out, "Exiting ZPARQL console. Goodbye!")
+			exit, skip := session.handleMetaCommand(line)
+			if exit {
 				return nil
-
-			case ".help", ".h", "?":
-				printREPLHelp(out)
-				continue
-
-			case ".kinds":
-				printIndexedKinds(out, idx)
-				continue
-
-			case ".tables", ".relations", ".edges":
-				printIndexedRelations(out, idx)
-				continue
-
-			case ".schema":
-				targetKind := ""
-				if len(cmdParts) > 1 {
-					targetKind = cmdParts[1]
-				}
-				printSchemaInfo(out, targetKind)
-				continue
-
-			case ".clear":
-				queryBuffer.Reset()
-				fmt.Fprintln(out, "Query buffer cleared.")
-				continue
-
-			case ".visualize":
-				if len(cmdParts) > 1 {
-					switch strings.ToLower(cmdParts[1]) {
-					case "on", "true", "1", "yes":
-						visualizeMode = true
-					case "off", "false", "0", "no":
-						visualizeMode = false
-					default:
-						visualizeMode = !visualizeMode
-					}
-				} else {
-					visualizeMode = !visualizeMode
-				}
-				if visualizeMode {
-					currentFormat = "visual"
-					fmt.Fprintln(out, "Graph path visualizer mode enabled.")
-				} else {
-					currentFormat = "table"
-					fmt.Fprintln(out, "Graph path visualizer mode disabled (tabular output active).")
-				}
-				continue
-
-			case ".format":
-				if len(cmdParts) > 1 {
-					fmtChoice := strings.ToLower(cmdParts[1])
-					switch fmtChoice {
-					case "table", "json", "visual", "stream", "envelope":
-						if fmtChoice == "envelope" {
-							fmtChoice = "stream"
-						}
-						currentFormat = fmtChoice
-						visualizeMode = (fmtChoice == "visual")
-						fmt.Fprintf(out, "Output format set to: %s\n", currentFormat)
-					default:
-						fmt.Fprintln(errOut, "Unknown format. Supported: table, json, visual, stream")
-					}
-				} else {
-					fmt.Fprintf(out, "Current format: %s (visualize=%v)\n", currentFormat, visualizeMode)
-				}
-				continue
-
-			case ".refresh", ".reload":
-				fmt.Fprintln(out, "⚡ Refreshing knowledge kernel graph from storage...")
-				idx = traversal.NewGraphIndex()
-				refStart := time.Now()
-				if proc != nil && proc.Storage() != nil {
-					_ = PopulateIndexFromStorage(cmd.Context(), proc, idx)
-				}
-				fmt.Fprintf(out, "✓ Re-indexed %d node(s) (%v).\n", len(idx.GetAllNodeIDs()), time.Since(refStart).Round(time.Millisecond))
-				continue
-
-			case ".explain":
-				if lastPlan == nil {
-					fmt.Fprintln(errOut, "No physical plan available. Run a successful ZPARQL query first, then .explain.")
-					continue
-				}
-				explainFmt := currentFormat
-				if len(cmdParts) > 1 {
-					explainFmt = strings.ToLower(cmdParts[1])
-				}
-				if err := writeExplainPlan(out, lastPlan, explainFmt); err != nil {
-					fmt.Fprintf(errOut, "❌ Explain Error: %v\n\n", err)
-				}
-				continue
-
-			case ".explain-analyze":
-				if lastPlan == nil {
-					fmt.Fprintln(errOut, "No physical plan available. Run a successful ZPARQL query first, then .explain-analyze.")
-					continue
-				}
-				explainFmt := currentFormat
-				if len(cmdParts) > 1 {
-					explainFmt = strings.ToLower(cmdParts[1])
-				}
-				if err := writeExplainAnalyze(out, lastPlan, lastRows, lastElapsedMs, explainFmt); err != nil {
-					fmt.Fprintf(errOut, "❌ Explain Analyze Error: %v\n\n", err)
-				}
-				continue
-
-			case ".run":
-				// Fall through to execute whatever is in buffer
-				if queryBuffer.Len() == 0 {
-					fmt.Fprintln(errOut, "Query buffer is empty.")
-					continue
-				}
-
-			default:
-				fmt.Fprintf(errOut, "Unknown meta-command %q. Type .help for available commands.\n", metaCmd)
+			}
+			if skip {
 				continue
 			}
 		}
 
 		if metaCmd := strings.ToLower(strings.Fields(line)[0]); metaCmd != ".run" {
-			if queryBuffer.Len() > 0 {
-				queryBuffer.WriteString(" ")
+			if session.queryBuffer.Len() > 0 {
+				session.queryBuffer.WriteString(" ")
 			}
-			queryBuffer.WriteString(line)
+			session.queryBuffer.WriteString(line)
 		}
 
-		rawQuery := strings.TrimSpace(queryBuffer.String())
-		// Semicolon-terminated statement or explicit .run triggers query execution
+		rawQuery := strings.TrimSpace(session.queryBuffer.String())
 		if strings.HasSuffix(rawQuery, ";") || strings.HasPrefix(line, ".run") {
-			cleanQuery := strings.TrimSuffix(rawQuery, ";")
-			cleanQuery = strings.TrimSpace(cleanQuery)
-			if cleanQuery != "" {
-				execStart := time.Now()
-				ast, err := traversal.ParseZPARQL(rawQuery)
-				if err != nil {
-					lastPlan = nil
-					lastRows = 0
-					lastElapsedMs = 0
-					fmt.Fprintf(errOut, "❌ ZPARQL Syntax Error: %v\n\n", err)
-					queryBuffer.Reset()
-					continue
-				}
-				if err := validateQueryKinds(extractExplicitKinds(ast)); err != nil {
-					lastPlan = nil
-					lastRows = 0
-					lastElapsedMs = 0
-					fmt.Fprintf(errOut, "❌ Execution Error: %v\n\n", err)
-					queryBuffer.Reset()
-					continue
-				}
-
-				result, plan, err := ExecuteIndexedQuery(cmd.Context(), idx, ast)
-				execDuration := time.Since(execStart)
-
-				if err != nil {
-					lastPlan = nil
-					lastRows = 0
-					lastElapsedMs = 0
-					fmt.Fprintf(errOut, "❌ Execution Error: %v\n\n", err)
-					queryBuffer.Reset()
-					continue
-				}
-				lastPlan = plan
-				lastRows = 0
-				if result != nil {
-					lastRows = len(result.Rows)
-				}
-				lastElapsedMs = float64(execDuration.Microseconds()) / 1000.0
-
-				renderQueryResult(out, result, ast, currentFormat, cleanQuery, execDuration)
-			}
-			queryBuffer.Reset()
+			session.executeBufferedQuery(rawQuery)
+			session.queryBuffer.Reset()
 		}
 	}
 
@@ -296,7 +310,7 @@ func printIndexedKinds(w io.Writer, idx *traversal.GraphIndex) {
 	allKinds := make([]string, 0)
 	for _, id := range idx.GetAllNodeIDs() {
 		if node, ok := idx.GetNode(id); ok {
-			if k, ok := node["kind"].(string); ok && k != "" {
+			if k := objects.GetString(node, "kind"); k != "" {
 				allKinds = append(allKinds, k)
 			}
 		}
@@ -333,12 +347,16 @@ func printIndexedRelations(w io.Writer, idx *traversal.GraphIndex) {
 
 func printSchemaInfo(w io.Writer, kind string) {
 	registry := objects.GetGlobalFieldRegistry()
-	_ = registry.LoadFields()
+	loadErr := registry.LoadFields()
 
 	if kind == "" {
 		allKinds, err := registry.GetAllKinds()
 		if err != nil {
 			fmt.Fprintf(w, "Failed to load kinds: %v\n", err)
+			return
+		}
+		if len(allKinds) == 0 && loadErr != nil {
+			fmt.Fprintf(w, "Failed to load kinds: %v\n", loadErr)
 			return
 		}
 		sort.Strings(allKinds)
@@ -368,7 +386,9 @@ func renderQueryResult(w io.Writer, result *traversal.QueryResult, ast *traversa
 	if strings.EqualFold(format, "json") {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
-		_ = enc.Encode(result)
+		if err := enc.Encode(result); err != nil {
+			fmt.Fprintf(w, "❌ JSON Encode Error: %v\n", err)
+		}
 		return
 	}
 
@@ -379,7 +399,9 @@ func renderQueryResult(w io.Writer, result *traversal.QueryResult, ast *traversa
 	}
 
 	if strings.EqualFold(format, "stream") || strings.EqualFold(format, "envelope") {
-		_ = StreamQueryResult(context.Background(), w, queryText, result, traversal.DefaultStreamChunkSize, traversal.DefaultStreamBufferCapacity)
+		if err := StreamQueryResult(context.Background(), w, queryText, result, traversal.DefaultStreamChunkSize, traversal.DefaultStreamBufferCapacity); err != nil {
+			fmt.Fprintf(w, "❌ Stream Error: %v\n", err)
+		}
 		return
 	}
 
