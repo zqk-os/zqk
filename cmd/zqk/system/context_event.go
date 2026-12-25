@@ -25,15 +25,16 @@ func runEmitContextEvent(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	eventType, _ := cmd.Flags().GetString(emitContextEventFlagEventType)
-	source, _ := cmd.Flags().GetString(emitContextEventFlagSource)
-	corr, _ := cmd.Flags().GetString(emitContextEventFlagCorrelation)
-	cvs, _ := cmd.Flags().GetString(emitContextEventFlagCvs)
-	jobID, _ := cmd.Flags().GetString(emitContextEventFlagJob)
-	criteria, _ := cmd.Flags().GetString(emitContextEventFlagCriteriaRefs)
-	bli, _ := cmd.Flags().GetString(emitContextEventFlagBliRefs)
-	note, _ := cmd.Flags().GetString(emitContextEventFlagNote)
-	payloadRaw, _ := cmd.Flags().GetString(emitContextEventFlagPayloadJSON)
+	getString := cmd.Flags().GetString
+	eventType := wave6ReadFlag(getString, emitContextEventFlagEventType)
+	source := wave6ReadFlag(getString, emitContextEventFlagSource)
+	corr := wave6ReadFlag(getString, emitContextEventFlagCorrelation)
+	cvs := wave6ReadFlag(getString, emitContextEventFlagCvs)
+	jobID := wave6ReadFlag(getString, emitContextEventFlagJob)
+	criteria := wave6ReadFlag(getString, emitContextEventFlagCriteriaRefs)
+	bli := wave6ReadFlag(getString, emitContextEventFlagBliRefs)
+	note := wave6ReadFlag(getString, emitContextEventFlagNote)
+	payloadRaw := wave6ReadFlag(getString, emitContextEventFlagPayloadJSON)
 
 	rec := &contextevents.Record{
 		EventType:             strings.TrimSpace(eventType),

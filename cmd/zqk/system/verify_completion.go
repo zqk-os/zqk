@@ -81,13 +81,35 @@ func runVerifyCompletion(cmd *cobra.Command, objectID string) error {
 	return errfmt.Errorf("verification not supported for kind %s", kind)
 }
 
-func verifyTestCase(cmd *cobra.Command, proc *cli.Processor, obj map[string]any, objectID string) error {
+func resolveVerifyProjectRoot() (string, error) {
 	projectRoot := zqkenv.ProjectRoot().Get()
 	if projectRoot == "" {
 		projectRoot = zqkenv.TestRoot().Get()
 	}
 	if projectRoot == "" {
-		return errfmt.Errorf("project root not set")
+		return "", errfmt.Errorf("project root not set")
+	}
+	return projectRoot, nil
+}
+
+func extractVerifiedArtifactRefs(obj map[string]any) []string {
+	artifactsRaw, ok := obj[objects.FieldKeyVerifiedArtifactRefs].([]any)
+	if !ok || len(artifactsRaw) == 0 {
+		return nil
+	}
+	artifacts := make([]string, 0, len(artifactsRaw))
+	for _, a := range artifactsRaw {
+		if str, ok := a.(string); ok {
+			artifacts = append(artifacts, str)
+		}
+	}
+	return artifacts
+}
+
+func verifyTestCase(cmd *cobra.Command, proc *cli.Processor, obj map[string]any, objectID string) error {
+	projectRoot, err := resolveVerifyProjectRoot()
+	if err != nil {
+		return err
 	}
 
 	expectedHash, _ := obj[objects.FieldKeyVerificationHash].(string)
@@ -95,16 +117,9 @@ func verifyTestCase(cmd *cobra.Command, proc *cli.Processor, obj map[string]any,
 		return errfmt.Errorf("test_case %s has no verification_hash", objectID)
 	}
 
-	artifactsRaw, ok := obj[objects.FieldKeyVerifiedArtifactRefs].([]any)
-	if !ok || len(artifactsRaw) == 0 {
+	artifacts := extractVerifiedArtifactRefs(obj)
+	if len(artifacts) == 0 {
 		return errfmt.Errorf("test_case %s has no verified_artifact_refs", objectID)
-	}
-
-	artifacts := make([]string, 0, len(artifactsRaw))
-	for _, a := range artifactsRaw {
-		if str, ok := a.(string); ok {
-			artifacts = append(artifacts, str)
-		}
 	}
 
 	// Compute hash
@@ -117,15 +132,38 @@ func verifyTestCase(cmd *cobra.Command, proc *cli.Processor, obj map[string]any,
 		return errfmt.Errorf("verification failed for test_case %s: expected hash %s, actual hash %s", objectID, expectedHash, actualHash)
 	}
 
-	useOrganizer, _ := cmd.Flags().GetBool("organizer")
+	useOrganizer := wave6ReadFlag(cmd.Flags().GetBool, "organizer")
 	if useOrganizer {
 		if err := verifyTestCaseWithOrganizer(cmd, proc, obj, objectID); err != nil {
 			return err
 		}
 	}
 
-	_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Successfully verified test_case %s.\n", objectID)))
-	return nil
+	return cli.WriteOutput(cmd, []byte(fmt.Sprintf("Successfully verified test_case %s.\n", objectID)))
+}
+
+func hashArtifactFile(projectRoot, artifact string) (string, error) {
+	path := artifact
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(projectRoot, path)
+	}
+
+	f, err := fileutil.Open(path)
+	if err != nil {
+		return "", errfmt.Newf("failed to open artifact %s", artifact).Wrap(err)
+	}
+
+	h := sha256.New()
+	_, copyErr := io.Copy(h, f)
+	closeErr := f.Close()
+	if copyErr != nil {
+		return "", errfmt.Newf("failed to hash artifact %s", artifact).Wrap(copyErr)
+	}
+	if closeErr != nil {
+		return "", errfmt.Newf("failed to close artifact %s", artifact).Wrap(closeErr)
+	}
+
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func computeTestCaseHash(projectRoot string, artifacts []string) (string, error) {
@@ -135,24 +173,10 @@ func computeTestCaseHash(projectRoot string, artifacts []string) (string, error)
 
 	hasher := sha256.New()
 	for _, artifact := range sortedArtifacts {
-		path := artifact
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(projectRoot, path)
-		}
-
-		f, err := fileutil.Open(path)
+		fileHash, err := hashArtifactFile(projectRoot, artifact)
 		if err != nil {
-			return "", errfmt.Newf("failed to open artifact %s", artifact).Wrap(err)
+			return "", err
 		}
-
-		h := sha256.New()
-		if _, err := io.Copy(h, f); err != nil {
-			_ = f.Close()
-			return "", errfmt.Newf("failed to hash artifact %s", artifact).Wrap(err)
-		}
-		_ = f.Close()
-
-		fileHash := hex.EncodeToString(h.Sum(nil))
 		hasher.Write([]byte(artifact + ":" + fileHash + "\n"))
 	}
 
@@ -182,12 +206,9 @@ func verifyBacklogItem(cmd *cobra.Command, proc *cli.Processor, obj map[string]a
 		return errfmt.Errorf("backlog_item %s has no test cases", objectID)
 	}
 
-	projectRoot := zqkenv.ProjectRoot().Get()
-	if projectRoot == "" {
-		projectRoot = zqkenv.TestRoot().Get()
-	}
-	if projectRoot == "" {
-		return errfmt.Errorf("project root not set")
+	projectRoot, err := resolveVerifyProjectRoot()
+	if err != nil {
+		return err
 	}
 
 	// Compute hashes of all test cases
@@ -197,15 +218,9 @@ func verifyBacklogItem(cmd *cobra.Command, proc *cli.Processor, obj map[string]a
 		tcID, _ := tc[objects.FieldKeyID].(string)
 		tcIDs = append(tcIDs, tcID)
 
-		artifactsRaw, ok := tc[objects.FieldKeyVerifiedArtifactRefs].([]any)
-		if !ok || len(artifactsRaw) == 0 {
+		artifacts := extractVerifiedArtifactRefs(tc)
+		if len(artifacts) == 0 {
 			continue
-		}
-		artifacts := make([]string, 0, len(artifactsRaw))
-		for _, a := range artifactsRaw {
-			if str, ok := a.(string); ok {
-				artifacts = append(artifacts, str)
-			}
 		}
 
 		tcHash, err := computeTestCaseHash(projectRoot, artifacts)
@@ -227,8 +242,7 @@ func verifyBacklogItem(cmd *cobra.Command, proc *cli.Processor, obj map[string]a
 		return errfmt.Errorf("verification failed for backlog_item %s: expected hash %s, actual hash %s", objectID, expectedHash, actualHash)
 	}
 
-	_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Successfully verified backlog_item %s.\n", objectID)))
-	return nil
+	return cli.WriteOutput(cmd, []byte(fmt.Sprintf("Successfully verified backlog_item %s.\n", objectID)))
 }
 
 // ExecuteVerificationTopology executes the supplied execution organizer via verification.Engine,
@@ -239,7 +253,7 @@ func ExecuteVerificationTopology(ctx context.Context, org *verification.Executio
 }
 
 func verifyTestCaseWithOrganizer(cmd *cobra.Command, proc *cli.Processor, obj map[string]any, objectID string) error {
-	topoModeStr, _ := cmd.Flags().GetString("topology")
+	topoModeStr := wave6ReadFlag(cmd.Flags().GetString, "topology")
 	var mode verification.TopologyMode
 	switch topoModeStr {
 	case "concurrent":
@@ -293,14 +307,15 @@ func verifyTestCaseWithOrganizer(cmd *cobra.Command, proc *cli.Processor, obj ma
 	}
 
 	if report.PanicsCaught > 0 {
-		_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Verification Organizer isolated %d stage panic(s).\n", report.PanicsCaught)))
+		if err := cli.WriteOutput(cmd, []byte(fmt.Sprintf("Verification Organizer isolated %d stage panic(s).\n", report.PanicsCaught))); err != nil {
+			return err
+		}
 	}
 
 	if !report.Passed {
 		return errfmt.Errorf("composite verification failed for test_case %s in mode %s", objectID, report.Mode)
 	}
 
-	_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Successfully verified composite organizer for test_case %s (mode: %s, stages: %d, panics_caught: %d, duration: %v).\n",
+	return cli.WriteOutput(cmd, []byte(fmt.Sprintf("Successfully verified composite organizer for test_case %s (mode: %s, stages: %d, panics_caught: %d, duration: %v).\n",
 		objectID, report.Mode, len(report.StageResults), report.PanicsCaught, report.TotalDuration)))
-	return nil
 }

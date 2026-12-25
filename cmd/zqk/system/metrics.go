@@ -81,20 +81,14 @@ func runMetrics(cmd *cobra.Command, args []string) error {
 	}
 
 	// Extract command-specific flags (these aren't in context yet, but could be added)
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	commandFilter, _ := cmd.Flags().GetString("command")
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	typeFilter, _ := cmd.Flags().GetString("filter")
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	limit, _ := cmd.Flags().GetInt("limit")
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	summary, _ := cmd.Flags().GetBool("summary")
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	allTime, _ := cmd.Flags().GetBool("all-time")
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	window, _ := cmd.Flags().GetDuration("window")
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	day, _ := cmd.Flags().GetString("day")
+	flags := cmd.Flags()
+	commandFilter := wave6ReadFlag(flags.GetString, "command")
+	typeFilter := wave6ReadFlag(flags.GetString, "filter")
+	limit := wave6ReadFlag(flags.GetInt, "limit")
+	summary := wave6ReadFlag(flags.GetBool, "summary")
+	allTime := wave6ReadFlag(flags.GetBool, "all-time")
+	window := wave6ReadFlag(flags.GetDuration, "window")
+	day := wave6ReadFlag(flags.GetString, "day")
 
 	// Create options struct with context and command-specific flags
 	opts := &metricsOptions{
@@ -114,13 +108,14 @@ func runMetrics(cmd *cobra.Command, args []string) error {
 	}
 
 	var allMetrics map[string]*clipkg.CommandMetrics
-	if opts.Day != "" {
+	switch {
+	case opts.Day != "":
 		allMetrics, err = store.GetMetricsForDate(opts.Day)
-	} else if opts.AllTime {
+	case opts.AllTime:
 		allMetrics, err = store.GetAllTimeMetrics()
-	} else if opts.Window > 0 {
+	case opts.Window > 0:
 		allMetrics, err = store.GetMetricsSince(opts.Window)
-	} else {
+	default:
 		allMetrics, err = store.GetAllMetrics()
 	}
 	if err != nil {

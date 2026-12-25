@@ -14,6 +14,128 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
+func stopValidatorBestEffort(vpc *ValidationProgressContext, reason string) {
+	if err := vpc.Validator.Stop(); err != nil {
+		logging.Fluent(vpc.Logger).Debug(reason).WithError(err).Log()
+	}
+}
+
+func maybeForceCompleteEmptyQueue(vpc *ValidationProgressContext, queueEmpty bool, totalAccounted int) {
+	// When queue has been empty for a long time but not all tasks accounted for, force-complete so the run finishes and reports (avoids indefinite hang). Shorter duration (15s) so the command doesn't hang; stuck check still runs with 25s when queue empty.
+	const queueEmptyForceCompleteDuration = 15 * time.Second
+	if !queueEmpty || totalAccounted >= vpc.TotalTasks || vpc.TotalTasks <= 0 || vpc.QueueEmptySince == nil {
+		return
+	}
+	if time.Since(*vpc.QueueEmptySince) < queueEmptyForceCompleteDuration || vpc.ForceComplete {
+		return
+	}
+	vpc.ForceComplete = true
+	logging.Fluent(vpc.Logger).Warn("Queue empty for extended period with unaccounted tasks - force-completing with current results").
+		Accounted(totalAccounted).
+		TotalTasks(vpc.TotalTasks).
+		QueueEmptyDuration(time.Since(*vpc.QueueEmptySince).String()).
+		Log()
+	if vpc.Validator.IsRunning() {
+		stopValidatorBestEffort(vpc, "Failed to stop validator during queue-empty force-complete")
+	}
+}
+
+func stopValidatorOnAllTasksProcessed(vpc *ValidationProgressContext, currentProgressCount, cachedCount int) {
+	percentComplete := calculateProgressPercent(currentProgressCount+cachedCount, vpc.TotalTasks)
+	timeSinceProgress := time.Since(vpc.LastProgressTime)
+
+	// Stop validator when queue is empty and (progress + cached) >= TotalTasks (completion).
+	when.When(func() bool { return vpc.Validator.IsRunning() }).Then(func() {
+		logging.Fluent(vpc.Logger).Info("Queue empty and all tasks accounted for - stopping validator to force completion detection").
+			PercentComplete(fmt.Sprintf("%.1f%%", percentComplete)).
+			ProgressCount(currentProgressCount).
+			CachedCount(cachedCount).
+			TotalTasks(vpc.TotalTasks).
+			TimeSinceProgress(timeSinceProgress.String()).
+			ActiveWorkers(vpc.Validator.GetWorkerCount()).
+			Log()
+
+		stopErr := vpc.Validator.Stop()
+		when.When(func() bool { return stopErr == nil }).Then(func() {
+			logging.Fluent(vpc.Logger).Debug("Validator stopped successfully - workers will exit immediately").
+				ActiveWorkers(vpc.Validator.GetWorkerCount()).
+				Log()
+		}).OrElse(func() {
+			logging.Fluent(vpc.Logger).Warn("Failed to stop validator for completion").WithError(stopErr).Log()
+		}).Run()
+	}).OrElse(func() {
+		logging.Fluent(vpc.Logger).Debug("Queue empty, all tasks processed, validator already stopped - proceeding with completion check").
+			PercentComplete(fmt.Sprintf("%.1f%%", percentComplete)).
+			ProgressCount(currentProgressCount).
+			CachedCount(cachedCount).
+			TotalTasks(vpc.TotalTasks).
+			TimeSinceProgress(timeSinceProgress.String()).
+			Log()
+	}).Run()
+}
+
+func nextProgressSummaryCheckpoint(percent, lastPercent int) int {
+	for _, checkpoint := range []int{25, 50, 75, 90, 95, 99} {
+		if percent >= checkpoint && lastPercent < checkpoint {
+			return checkpoint
+		}
+	}
+	return 0
+}
+
+func emitValidationProgressEvents(vpc *ValidationProgressContext, totalCompleted, currentCompleted, currentFailed, queueSize int) {
+	if vpc.ProjectRoot == emptyValue || vpc.StorageProvider == nil {
+		return
+	}
+	profile := systemProfileHuman // Default
+	if vpc.Ctx != nil && vpc.Ctx.Profile != emptyValue {
+		profile = vpc.Ctx.Profile
+	}
+
+	// Sparse progress-summary checkpoints (not kernel milestone objects / MIL-*).
+	percent := calculateProgressPercentInt(totalCompleted, vpc.TotalTasks)
+	if summaryPercent := nextProgressSummaryCheckpoint(percent, vpc.LastProgressSummaryPercent); summaryPercent > 0 {
+		emitCheckProgressSummaryEvent(
+			pkgctx.NewSystemContext(),
+			vpc.ProjectRoot,
+			vpc.StorageProvider,
+			vpc.OperationID,
+			fmt.Sprintf("%d%%", summaryPercent),
+			totalCompleted,
+			vpc.TotalTasks,
+			currentCompleted,
+			currentFailed,
+			queueSize,
+			profile,
+		)
+		vpc.LastProgressSummaryPercent = summaryPercent
+	}
+
+	// Emit periodic progress updates (every 10% or every 5 seconds, whichever comes first)
+	// This provides metrics without flooding audit logs
+	now := time.Now()
+	progressInterval := vpc.TotalTasks / 10
+	if progressInterval < 1 {
+		progressInterval = 1
+	}
+	if now.Sub(vpc.LastProgressTime) >= 5*time.Second || totalCompleted%progressInterval == 0 {
+		emitCheckProgressEventViaCoordinator(
+			pkgctx.NewSystemContext(),
+			vpc.ProjectRoot,
+			vpc.StorageProvider,
+			vpc.OperationID,
+			"progress",
+			totalCompleted,
+			vpc.TotalTasks,
+			currentCompleted,
+			currentFailed,
+			queueSize,
+			fmt.Sprintf("Progress: %d/%d (%.1f%%)", totalCompleted, vpc.TotalTasks, calculateProgressPercent(totalCompleted, vpc.TotalTasks)),
+			profile,
+		)
+	}
+}
+
 // handleTickerUpdate handles a ticker update during validation.
 //
 // Completion/stuck pattern (single source of truth):
@@ -44,141 +166,27 @@ func handleTickerUpdate(vpc *ValidationProgressContext, ticker *time.Ticker, ctx
 	}
 	totalAccounted := currentProgressCount + cachedCount
 
-	// When queue has been empty for a long time but not all tasks accounted for, force-complete so the run finishes and reports (avoids indefinite hang). Shorter duration (15s) so the command doesn't hang; stuck check still runs with 25s when queue empty.
-	const queueEmptyForceCompleteDuration = 15 * time.Second
-	if queueEmpty && totalAccounted < vpc.TotalTasks && vpc.TotalTasks > 0 && vpc.QueueEmptySince != nil &&
-		time.Since(*vpc.QueueEmptySince) >= queueEmptyForceCompleteDuration && !vpc.ForceComplete {
-		vpc.ForceComplete = true
-		logging.Fluent(vpc.Logger).Warn("Queue empty for extended period with unaccounted tasks - force-completing with current results").
-			Accounted(totalAccounted).
-			TotalTasks(vpc.TotalTasks).
-			QueueEmptyDuration(time.Since(*vpc.QueueEmptySince).String()).
-			Log()
-		if vpc.Validator.IsRunning() {
-			_ = vpc.Validator.Stop()
-		}
-	}
+	maybeForceCompleteEmptyQueue(vpc, queueEmpty, totalAccounted)
 
 	// Stuck = no increase in accounted count for N seconds and still work left. Skip if we already force-completed.
 	stuck, stuckErr := checkStuckCondition(vpc, currentCompleted, currentFailed, queueSize, totalAccounted)
 	if !stuck {
-		// Stuck detected - error will propagate up and exit process
+		stopValidatorBestEffort(vpc, "Failed to force-stop validator after stuck detection")
 		if stuckErr != nil {
-			// Force stop validator before returning error
-			_ = vpc.Validator.Stop() // Best-effort, don't wait
 			return false, stuckErr
 		}
-		// Force stop validator before returning error
-		_ = vpc.Validator.Stop() // Best-effort, don't wait
 		return false, errfmt.Errorf("validation appears stuck")
 	}
 
 	allTasksProcessed := queueEmpty && (vpc.TotalTasks == 0 || allTasksAccountedFor(currentProgressCount, cachedCount, vpc.TotalTasks) || vpc.ForceComplete)
 	if queueEmpty && allTasksProcessed {
-		percentComplete := calculateProgressPercent(currentProgressCount+cachedCount, vpc.TotalTasks)
-		timeSinceProgress := time.Since(vpc.LastProgressTime)
-
-		// Stop validator when queue is empty and (progress + cached) >= TotalTasks (completion).
-		when.When(func() bool { return vpc.Validator.IsRunning() }).Then(func() {
-			logging.Fluent(vpc.Logger).Info("Queue empty and all tasks accounted for - stopping validator to force completion detection").
-				PercentComplete(fmt.Sprintf("%.1f%%", percentComplete)).
-				ProgressCount(currentProgressCount).
-				CachedCount(cachedCount).
-				TotalTasks(vpc.TotalTasks).
-				TimeSinceProgress(timeSinceProgress.String()).
-				ActiveWorkers(vpc.Validator.GetWorkerCount()).
-				Log()
-
-			stopErr := vpc.Validator.Stop()
-			when.When(func() bool { return stopErr == nil }).Then(func() {
-				logging.Fluent(vpc.Logger).Debug("Validator stopped successfully - workers will exit immediately").
-					ActiveWorkers(vpc.Validator.GetWorkerCount()).
-					Log()
-			}).OrElse(func() {
-				logging.Fluent(vpc.Logger).Warn("Failed to stop validator for completion").WithError(stopErr).Log()
-			}).Run()
-		}).OrElse(func() {
-			logging.Fluent(vpc.Logger).Debug("Queue empty, all tasks processed, validator already stopped - proceeding with completion check").
-				PercentComplete(fmt.Sprintf("%.1f%%", percentComplete)).
-				ProgressCount(currentProgressCount).
-				TotalTasks(vpc.TotalTasks).
-				TimeSinceProgress(timeSinceProgress.String()).
-				Log()
-		}).Run()
+		stopValidatorOnAllTasksProcessed(vpc, currentProgressCount, cachedCount)
 	}
 
 	// Update progress display with total count (processed + cached); cachedCount already computed above when needed
-	// Use currentProgressCount (processed) as base, add cached for display accuracy
 	totalCompleted := currentProgressCount + cachedCount
 	updateProgressDisplay(vpc, totalCompleted, queueSize, queueEmpty, currentProgressCount)
-
-	// Emit progress events via coordinator (milestones and periodic updates)
-	if vpc.ProjectRoot != emptyValue && vpc.StorageProvider != nil {
-		profile := systemProfileHuman // Default
-		if vpc.Ctx != nil && vpc.Ctx.Profile != emptyValue {
-			profile = vpc.Ctx.Profile
-		}
-
-		// Calculate current percentage
-		percent := calculateProgressPercentInt(totalCompleted, vpc.TotalTasks)
-
-		// Sparse progress-summary checkpoints (not kernel milestone objects / MIL-*).
-		summaryPercent := 0
-		if percent >= 25 && vpc.LastProgressSummaryPercent < 25 {
-			summaryPercent = 25
-		} else if percent >= 50 && vpc.LastProgressSummaryPercent < 50 {
-			summaryPercent = 50
-		} else if percent >= 75 && vpc.LastProgressSummaryPercent < 75 {
-			summaryPercent = 75
-		} else if percent >= 90 && vpc.LastProgressSummaryPercent < 90 {
-			summaryPercent = 90
-		} else if percent >= 95 && vpc.LastProgressSummaryPercent < 95 {
-			summaryPercent = 95
-		} else if percent >= 99 && vpc.LastProgressSummaryPercent < 99 {
-			summaryPercent = 99
-		}
-
-		if summaryPercent > 0 {
-			emitCheckProgressSummaryEvent(
-				pkgctx.NewSystemContext(),
-				vpc.ProjectRoot,
-				vpc.StorageProvider,
-				vpc.OperationID,
-				fmt.Sprintf("%d%%", summaryPercent),
-				totalCompleted,
-				vpc.TotalTasks,
-				currentCompleted,
-				currentFailed,
-				queueSize,
-				profile,
-			)
-			vpc.LastProgressSummaryPercent = summaryPercent
-		}
-
-		// Emit periodic progress updates (every 10% or every 5 seconds, whichever comes first)
-		// This provides metrics without flooding audit logs
-		now := time.Now()
-		progressInterval := vpc.TotalTasks / 10
-		if progressInterval < 1 {
-			progressInterval = 1
-		}
-		if now.Sub(vpc.LastProgressTime) >= 5*time.Second || totalCompleted%progressInterval == 0 {
-			emitCheckProgressEventViaCoordinator(
-				pkgctx.NewSystemContext(),
-				vpc.ProjectRoot,
-				vpc.StorageProvider,
-				vpc.OperationID,
-				"progress",
-				totalCompleted,
-				vpc.TotalTasks,
-				currentCompleted,
-				currentFailed,
-				queueSize,
-				fmt.Sprintf("Progress: %d/%d (%.1f%%)", totalCompleted, vpc.TotalTasks, calculateProgressPercent(totalCompleted, vpc.TotalTasks)),
-				profile,
-			)
-		}
-	}
+	emitValidationProgressEvents(vpc, totalCompleted, currentCompleted, currentFailed, queueSize)
 
 	// Check completion
 	completed, err := checkCompletion(vpc, queueSize)
@@ -193,6 +201,101 @@ func handleTickerUpdate(vpc *ValidationProgressContext, ticker *time.Ticker, ctx
 	}
 
 	return false, nil
+}
+
+func formatPendingQueueSummary(pendingIDs []string) string {
+	const maxPendingLog = 30
+	if len(pendingIDs) == 0 {
+		return ""
+	}
+	toLog := pendingIDs
+	if len(toLog) > maxPendingLog {
+		toLog = toLog[:maxPendingLog]
+	}
+	summary := strings.Join(toLog, ", ")
+	if len(pendingIDs) > maxPendingLog {
+		summary += fmt.Sprintf(" ... and %d more", len(pendingIDs)-maxPendingLog)
+	}
+	return summary
+}
+
+func handleValidationStuckTimeout(vpc *ValidationProgressContext, currentCompleted, currentFailed, queueSize, totalAccounted, totalEnqueued int) (bool, error) {
+	stuckDuration := time.Since(vpc.LastProgressTime)
+	queueEmptyDuration := ""
+	if vpc.QueueEmptySince != nil {
+		queueEmptyDuration = time.Since(*vpc.QueueEmptySince).String()
+	}
+	_, _, _, validatorQueueSize := vpc.Validator.GetValidationStats()
+	pendingSummary := formatPendingQueueSummary(vpc.Validator.GetPendingObjectIDs())
+
+	logging.Fluent(vpc.Logger).Warn("No progress detected for extended period - possible deadlock").
+		StuckDuration(stuckDuration.String()).
+		Completed(currentCompleted).
+		FailedOps(currentFailed).
+		TotalAccounted(totalAccounted).
+		TotalEnqueued(totalEnqueued).
+		QueueSize(queueSize).
+		ValidatorQueueSize(validatorQueueSize).
+		QueueEmptyDuration(queueEmptyDuration).
+		PendingInQueue(pendingSummary).
+		DiagNote("Validation goroutines may be stuck waiting on locks (spec loader)").
+		Log()
+
+	// Dump goroutine stacks when stuck (using goroutine labels for identification)
+	dumpGoroutineStacksOnStuck(vpc, stuckDuration)
+
+	// Emit stuck event via coordinator
+	if vpc.ProjectRoot != emptyValue && vpc.StorageProvider != nil {
+		profile := systemProfileHuman // Default
+		if vpc.Ctx != nil && vpc.Ctx.Profile != emptyValue {
+			profile = vpc.Ctx.Profile
+		}
+		emitCheckStuckEvent(
+			pkgctx.NewSystemContext(),
+			vpc.ProjectRoot,
+			vpc.StorageProvider,
+			vpc.OperationID,
+			totalAccounted,
+			totalEnqueued,
+			currentCompleted,
+			currentFailed,
+			queueSize,
+			stuckDuration,
+			profile,
+		)
+	}
+
+	// CRITICAL: Always stop validator when stuck detected to free resources
+	logging.Fluent(vpc.Logger).Warn("Validation stuck detected - forcing validator stop").
+		Accounted(totalAccounted).
+		TotalEnqueued(totalEnqueued).
+		QueueSize(queueSize).
+		ValidatorQueueSize(validatorQueueSize).
+		StuckDuration(stuckDuration.String()).
+		Log()
+
+	stopCtx, stopCancel := context.WithTimeout(pkgctx.NewSystemContext(), 5*time.Second)
+	goroutinelabels.NewGoroutine("system", "force validator stop").
+		StartSimple(func() {
+			defer stopCancel()
+			if err := vpc.Validator.Stop(); err != nil {
+				logging.Fluent(vpc.Logger).Warn("Failed to stop validator on stuck detection").WithError(err).Log()
+			}
+		})
+
+	stopTimer := time.NewTimer(1 * time.Second)
+	select {
+	case <-stopCtx.Done():
+		stopTimer.Stop()
+	case <-stopTimer.C:
+	}
+
+	errMsg := fmt.Sprintf("validation stuck: no progress for %v (accounted: %d/%d, queue: %d). Validator stopped to prevent further hangs",
+		stuckDuration, totalAccounted, totalEnqueued, queueSize)
+	if pendingSummary != emptyValue {
+		errMsg += ". Pending in queue: " + pendingSummary
+	}
+	return false, errfmt.Errorf("%s", errMsg)
 }
 
 // checkStuckCondition checks if validation appears stuck.
@@ -235,96 +338,7 @@ func checkStuckCondition(vpc *ValidationProgressContext, currentCompleted, curre
 		}
 	}
 	if time.Since(vpc.LastProgressTime) > effectiveStuckTimeout {
-		stuckDuration := time.Since(vpc.LastProgressTime)
-		queueEmptyDuration := ""
-		if vpc.QueueEmptySince != nil {
-			queueEmptyDuration = time.Since(*vpc.QueueEmptySince).String()
-		}
-		_, _, _, validatorQueueSize := vpc.Validator.GetValidationStats()
-
-		// Log object IDs still in queue to identify stuck objects
-		pendingIDs := vpc.Validator.GetPendingObjectIDs()
-		const maxPendingLog = 30
-		pendingSummary := ""
-		if len(pendingIDs) > 0 {
-			toLog := pendingIDs
-			if len(toLog) > maxPendingLog {
-				toLog = toLog[:maxPendingLog]
-			}
-			pendingSummary = strings.Join(toLog, ", ")
-			if len(pendingIDs) > maxPendingLog {
-				pendingSummary += fmt.Sprintf(" ... and %d more", len(pendingIDs)-maxPendingLog)
-			}
-		}
-
-		logging.Fluent(vpc.Logger).Warn("No progress detected for extended period - possible deadlock").
-			StuckDuration(stuckDuration.String()).
-			Completed(currentCompleted).
-			FailedOps(currentFailed).
-			TotalAccounted(totalAccounted).
-			TotalEnqueued(totalEnqueued).
-			QueueSize(queueSize).
-			ValidatorQueueSize(validatorQueueSize).
-			QueueEmptyDuration(queueEmptyDuration).
-			PendingInQueue(pendingSummary).
-			DiagNote("Validation goroutines may be stuck waiting on locks (spec loader)").
-			Log()
-
-		// Dump goroutine stacks when stuck (using goroutine labels for identification)
-		dumpGoroutineStacksOnStuck(vpc, stuckDuration)
-
-		// Emit stuck event via coordinator
-		if vpc.ProjectRoot != emptyValue && vpc.StorageProvider != nil {
-			profile := systemProfileHuman // Default
-			if vpc.Ctx != nil && vpc.Ctx.Profile != emptyValue {
-				profile = vpc.Ctx.Profile
-			}
-			emitCheckStuckEvent(
-				pkgctx.NewSystemContext(),
-				vpc.ProjectRoot,
-				vpc.StorageProvider,
-				vpc.OperationID,
-				totalAccounted,
-				totalEnqueued,
-				currentCompleted,
-				currentFailed,
-				queueSize,
-				stuckDuration,
-				profile,
-			)
-		}
-
-		// CRITICAL: Always stop validator when stuck detected to free resources
-		logging.Fluent(vpc.Logger).Warn("Validation stuck detected - forcing validator stop").
-			Accounted(totalAccounted).
-			TotalEnqueued(totalEnqueued).
-			QueueSize(queueSize).
-			ValidatorQueueSize(validatorQueueSize).
-			StuckDuration(stuckDuration.String()).
-			Log()
-
-		stopCtx, stopCancel := context.WithTimeout(pkgctx.NewSystemContext(), 5*time.Second)
-		goroutinelabels.NewGoroutine("system", "force validator stop").
-			StartSimple(func() {
-				defer stopCancel()
-				if err := vpc.Validator.Stop(); err != nil {
-					logging.Fluent(vpc.Logger).Warn("Failed to stop validator on stuck detection").WithError(err).Log()
-				}
-			})
-
-		stopTimer := time.NewTimer(1 * time.Second)
-		select {
-		case <-stopCtx.Done():
-			stopTimer.Stop()
-		case <-stopTimer.C:
-		}
-
-		errMsg := fmt.Sprintf("validation stuck: no progress for %v (accounted: %d/%d, queue: %d). Validator stopped to prevent further hangs",
-			stuckDuration, totalAccounted, totalEnqueued, queueSize)
-		if pendingSummary != emptyValue {
-			errMsg += ". Pending in queue: " + pendingSummary
-		}
-		return false, errfmt.Errorf("%s", errMsg)
+		return handleValidationStuckTimeout(vpc, currentCompleted, currentFailed, queueSize, totalAccounted, totalEnqueued)
 	}
 
 	return true, nil // Not stuck
