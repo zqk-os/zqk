@@ -129,30 +129,24 @@ func probeSystemOverseer(projectRoot string) (overseer.BinaryFingerprint, *overs
 	return currentBin, client, client.IsRunning()
 }
 
-func runSystemUpgrade(cmd *cobra.Command, _ []string) error {
-	projectRoot, err := requireInitializedSystemProjectRoot(cmd)
-	if err != nil {
-		return err
+type systemUpgradeFlags struct {
+	dryRun    bool
+	noRecycle bool
+	noOnboard bool
+	selfTest  bool
+}
+
+func readSystemUpgradeFlags(cmd *cobra.Command) systemUpgradeFlags {
+	getBool := cmd.Flags().GetBool
+	return systemUpgradeFlags{
+		dryRun:    wave6ReadFlag(getBool, upgradeFlagDryRun),
+		noRecycle: wave6ReadFlag(getBool, upgradeFlagNoRecycle),
+		noOnboard: wave6ReadFlag(getBool, upgradeFlagNoOnboard),
+		selfTest:  wave6ReadFlag(getBool, upgradeFlagSelfTest),
 	}
+}
 
-	dryRun, _ := cmd.Flags().GetBool(upgradeFlagDryRun)
-	noRecycle, _ := cmd.Flags().GetBool(upgradeFlagNoRecycle)
-	noOnboard, _ := cmd.Flags().GetBool(upgradeFlagNoOnboard)
-	selfTest, _ := cmd.Flags().GetBool(upgradeFlagSelfTest)
-
-	ctx := concurrency.ContextOrBackground(cmd.Context())
-
-	var logger logging.Logger
-	sessionOK := false
-	if cliCtx := cli.GetContext(cmd); cliCtx != nil {
-		logger = logging.GetLoggerFromProfile(cliCtx.Profile)
-	}
-
-	result := &SystemUpgradeResult{
-		ProjectRoot: projectRoot,
-		DryRun:      dryRun,
-	}
-
+func runSystemUpgradeCoreSteps(projectRoot string, dryRun bool, result *SystemUpgradeResult) error {
 	// 1. Synchronize built-in specs (.zqk/specs/** and .zqk/cli/specs/**).
 	specsRes, err := bootstrap.SyncBuiltinSpecs(projectRoot, bootstrap.SyncSpecsOptions{
 		DryRun: dryRun,
@@ -210,40 +204,51 @@ func runSystemUpgrade(cmd *cobra.Command, _ []string) error {
 			fmt.Sprintf("sync %d out-of-sync git hook(s): %s", len(hooksRes.OutOfSync), strings.Join(hooksRes.OutOfSync, ", ")))
 	}
 
+	return nil
+}
+
+func runSystemUpgradeRuntimeSteps(
+	ctx context.Context,
+	projectRoot string,
+	logger logging.Logger,
+	opts systemUpgradeFlags,
+	sessionOK bool,
+	result *SystemUpgradeResult,
+) error {
 	// 5. Refresh agent-onboard (non-destructive, preserving user customizations).
-	onboardRes, err := runUpgradeAgentOnboard(projectRoot, logger, dryRun, noOnboard, sessionOK)
+	onboardRes, err := runUpgradeAgentOnboard(projectRoot, logger, opts.dryRun, opts.noOnboard, sessionOK)
 	if err != nil {
 		return errfmt.Newf("refresh agent-onboard").Wrap(err)
 	}
 	result.AgentOnboard = onboardRes
 	result.Warnings = append(result.Warnings, onboardRes.Warnings...)
-	if dryRun && onboardRes != nil && !onboardRes.Skipped && len(onboardRes.Files) > 0 {
+	if opts.dryRun && onboardRes != nil && !onboardRes.Skipped && len(onboardRes.Files) > 0 {
 		result.PendingCount += len(onboardRes.Files)
 		result.PendingActions = append(result.PendingActions,
 			fmt.Sprintf("sync %d agent-onboard file(s): %s", len(onboardRes.Files), strings.Join(onboardRes.Files, ", ")))
 	}
 
 	// 6. Check binary staleness / recycle supervised daemons onto the new binary.
-	daemonRes, err := runUpgradeDaemonRecycle(ctx, projectRoot, dryRun, noRecycle)
+	daemonRes, err := runUpgradeDaemonRecycle(ctx, projectRoot, opts.dryRun, opts.noRecycle)
 	if err != nil {
 		return errfmt.Newf("recycle supervised daemons").Wrap(err)
 	}
 	result.Daemons = daemonRes
-	if dryRun && len(daemonRes.StaleDaemons) > 0 {
+	if opts.dryRun && len(daemonRes.StaleDaemons) > 0 {
 		result.PendingCount += len(daemonRes.StaleDaemons)
 		result.PendingActions = append(result.PendingActions,
 			fmt.Sprintf("recycle %d daemon(s) running on stale binary: %s", len(daemonRes.StaleDaemons), strings.Join(daemonRes.StaleDaemons, ", ")))
 	}
 
 	// 7. Verify project-local MCP health (non-fatal warning if not configured or degraded).
-	binaryUpgraded := daemonRes.Recycled || len(specsRes.Updated) > 0
-	mcpRes := runUpgradeMCPDoctor(ctx, projectRoot, dryRun, binaryUpgraded)
+	binaryUpgraded := daemonRes.Recycled || (result.Specs != nil && len(result.Specs.Updated) > 0)
+	mcpRes := runUpgradeMCPDoctor(ctx, projectRoot, opts.dryRun, binaryUpgraded)
 	result.MCP = mcpRes
 	result.Warnings = append(result.Warnings, mcpRes.Warnings...)
 
 	// 8. Opt-in offline post-upgrade self-test verification.
-	if selfTest {
-		if dryRun {
+	if opts.selfTest {
+		if opts.dryRun {
 			result.PendingCount++
 			result.PendingActions = append(result.PendingActions, "run offline post-upgrade self-test")
 		} else {
@@ -253,6 +258,36 @@ func runSystemUpgrade(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
+	return nil
+}
+
+func runSystemUpgrade(cmd *cobra.Command, _ []string) error {
+	projectRoot, err := requireInitializedSystemProjectRoot(cmd)
+	if err != nil {
+		return err
+	}
+
+	opts := readSystemUpgradeFlags(cmd)
+	ctx := concurrency.ContextOrBackground(cmd.Context())
+
+	var logger logging.Logger
+	sessionOK := false
+	if cliCtx := cli.GetContext(cmd); cliCtx != nil {
+		logger = logging.GetLoggerFromProfile(cliCtx.Profile)
+	}
+
+	result := &SystemUpgradeResult{
+		ProjectRoot: projectRoot,
+		DryRun:      opts.dryRun,
+	}
+
+	if err := runSystemUpgradeCoreSteps(projectRoot, opts.dryRun, result); err != nil {
+		return err
+	}
+	if err := runSystemUpgradeRuntimeSteps(ctx, projectRoot, logger, opts, sessionOK, result); err != nil {
+		return err
+	}
+
 	result.UpToDate = result.PendingCount == 0
 
 	format := cli.GetFormat(cmd)
@@ -260,11 +295,11 @@ func runSystemUpgrade(cmd *cobra.Command, _ []string) error {
 		if err := cli.FormatOutput(cmd, result); err != nil {
 			return err
 		}
-	} else {
-		_ = cli.WriteOutput(cmd, []byte(formatSystemUpgradeSummary(result)))
+	} else if err := cli.WriteOutput(cmd, []byte(formatSystemUpgradeSummary(result))); err != nil {
+		return err
 	}
 
-	if dryRun && !result.UpToDate {
+	if opts.dryRun && !result.UpToDate {
 		return errfmt.Errorf(
 			"%d pending upgrade action(s); run '%s'",
 			result.PendingCount,
@@ -595,39 +630,31 @@ func runUpgradeMCPDoctor(
 	return out
 }
 
-func formatSystemUpgradeSummary(res *SystemUpgradeResult) string {
-	var b strings.Builder
-	if res.DryRun {
-		b.WriteString("System Upgrade Preview (--dry-run)\n")
-	} else {
-		b.WriteString("System Upgrade Summary\n")
-	}
-	b.WriteString("======================\n")
-
+func appendUpgradeCoreSummary(b *strings.Builder, res *SystemUpgradeResult) {
 	if res.Specs != nil {
 		if res.DryRun {
-			fmt.Fprintf(&b, "Specs:          %d outdated, %d up to date\n", len(res.Specs.Outdated), len(res.Specs.UpToDate))
+			fmt.Fprintf(b, "Specs:          %d outdated, %d up to date\n", len(res.Specs.Outdated), len(res.Specs.UpToDate))
 		} else {
-			fmt.Fprintf(&b, "Specs:          %d updated, %d up to date\n", len(res.Specs.Updated), len(res.Specs.UpToDate))
+			fmt.Fprintf(b, "Specs:          %d updated, %d up to date\n", len(res.Specs.Updated), len(res.Specs.UpToDate))
 		}
 	}
 
 	if res.SchedulerJobs != nil {
 		if res.DryRun {
-			fmt.Fprintf(&b, "Scheduler jobs: %d outdated, %d up to date, %d skipped\n",
+			fmt.Fprintf(b, "Scheduler jobs: %d outdated, %d up to date, %d skipped\n",
 				len(res.SchedulerJobs.Outdated), len(res.SchedulerJobs.UpToDate), len(res.SchedulerJobs.Skipped))
 		} else {
-			fmt.Fprintf(&b, "Scheduler jobs: %d updated, %d up to date, %d skipped\n",
+			fmt.Fprintf(b, "Scheduler jobs: %d updated, %d up to date, %d skipped\n",
 				len(res.SchedulerJobs.Updated), len(res.SchedulerJobs.UpToDate), len(res.SchedulerJobs.Skipped))
 		}
 	}
 
 	if res.SeededObjects != nil {
 		if res.DryRun {
-			fmt.Fprintf(&b, "Seeded objects: %d missing policy(ies), %d missing prompt(s)\n",
+			fmt.Fprintf(b, "Seeded objects: %d missing policy(ies), %d missing prompt(s)\n",
 				len(res.SeededObjects.PoliciesMissing), len(res.SeededObjects.PromptsMissing))
 		} else {
-			fmt.Fprintf(&b, "Seeded objects: %d policy(ies) backfilled, %d prompt(s) backfilled\n",
+			fmt.Fprintf(b, "Seeded objects: %d policy(ies) backfilled, %d prompt(s) backfilled\n",
 				len(res.SeededObjects.PoliciesBackfilled), len(res.SeededObjects.PromptsBackfilled))
 		}
 	}
@@ -637,24 +664,27 @@ func formatSystemUpgradeSummary(res *SystemUpgradeResult) string {
 		case !res.GitHooks.Present:
 			b.WriteString("Git hooks:      skipped (no .git directory)\n")
 		case res.DryRun:
-			fmt.Fprintf(&b, "Git hooks:      %d out of sync, %d up to date\n", len(res.GitHooks.OutOfSync), len(res.GitHooks.UpToDate))
+			fmt.Fprintf(b, "Git hooks:      %d out of sync, %d up to date\n", len(res.GitHooks.OutOfSync), len(res.GitHooks.UpToDate))
 		default:
-			fmt.Fprintf(&b, "Git hooks:      %d updated, %d up to date\n", len(res.GitHooks.Updated), len(res.GitHooks.UpToDate))
+			fmt.Fprintf(b, "Git hooks:      %d updated, %d up to date\n", len(res.GitHooks.Updated), len(res.GitHooks.UpToDate))
 		}
 	}
+}
 
+func appendUpgradeRuntimeSummary(b *strings.Builder, res *SystemUpgradeResult) {
 	if res.AgentOnboard != nil {
-		if res.AgentOnboard.Skipped {
+		switch {
+		case res.AgentOnboard.Skipped:
 			b.WriteString("Agent onboard:  skipped (--no-onboard)\n")
-		} else if res.DryRun {
+		case res.DryRun:
 			if len(res.AgentOnboard.Files) > 0 {
-				fmt.Fprintf(&b, "Agent onboard:  %s (would sync %d file(s): %s)\n",
+				fmt.Fprintf(b, "Agent onboard:  %s (would sync %d file(s): %s)\n",
 					res.AgentOnboard.Status, len(res.AgentOnboard.Files), strings.Join(res.AgentOnboard.Files, ", "))
 			} else {
-				fmt.Fprintf(&b, "Agent onboard:  %s (up to date)\n", res.AgentOnboard.Status)
+				fmt.Fprintf(b, "Agent onboard:  %s (up to date)\n", res.AgentOnboard.Status)
 			}
-		} else {
-			fmt.Fprintf(&b, "Agent onboard:  %s (%d file(s) synced)\n", res.AgentOnboard.Status, len(res.AgentOnboard.Files))
+		default:
+			fmt.Fprintf(b, "Agent onboard:  %s (%d file(s) synced)\n", res.AgentOnboard.Status, len(res.AgentOnboard.Files))
 		}
 	}
 
@@ -663,9 +693,9 @@ func formatSystemUpgradeSummary(res *SystemUpgradeResult) string {
 		case res.Daemons.Skipped:
 			b.WriteString("Daemons:        skipped (--no-recycle)\n")
 		case res.DryRun:
-			fmt.Fprintf(&b, "Daemons:        overseer_running=%t, %d stale\n", res.Daemons.OverseerRunning, len(res.Daemons.StaleDaemons))
+			fmt.Fprintf(b, "Daemons:        overseer_running=%t, %d stale\n", res.Daemons.OverseerRunning, len(res.Daemons.StaleDaemons))
 		case res.Daemons.Recycled:
-			fmt.Fprintf(&b, "Daemons:        recycled (stopped=%d, overseer_pid=%d)\n", len(res.Daemons.StoppedDaemons), res.Daemons.OverseerPID)
+			fmt.Fprintf(b, "Daemons:        recycled (stopped=%d, overseer_pid=%d)\n", len(res.Daemons.StoppedDaemons), res.Daemons.OverseerPID)
 		default:
 			b.WriteString("Daemons:        no running daemons needed recycling\n")
 		}
@@ -676,12 +706,12 @@ func formatSystemUpgradeSummary(res *SystemUpgradeResult) string {
 		case !res.MCP.Configured:
 			b.WriteString("MCP health:     not configured (warning)\n")
 		case res.MCP.OK:
-			fmt.Fprintf(&b, "MCP health:     ok (%s)\n", res.MCP.ConfigPath)
+			fmt.Fprintf(b, "MCP health:     ok (%s)\n", res.MCP.ConfigPath)
 		default:
-			fmt.Fprintf(&b, "MCP health:     degraded (%s)\n", res.MCP.ConfigPath)
+			fmt.Fprintf(b, "MCP health:     degraded (%s)\n", res.MCP.ConfigPath)
 		}
 		if res.MCP.MCPReconnectNote != emptyValue {
-			fmt.Fprintf(&b, "\nNote: %s\n", res.MCP.MCPReconnectNote)
+			fmt.Fprintf(b, "\nNote: %s\n", res.MCP.MCPReconnectNote)
 		}
 	}
 
@@ -690,7 +720,7 @@ func formatSystemUpgradeSummary(res *SystemUpgradeResult) string {
 		if !res.SelfTest.Passed {
 			status = "FAIL"
 		}
-		fmt.Fprintf(&b, "Self-Test:      %s (%d/%d passed, %d failed, %d skipped)\n",
+		fmt.Fprintf(b, "Self-Test:      %s (%d/%d passed, %d failed, %d skipped)\n",
 			status,
 			res.SelfTest.PassedCount,
 			res.SelfTest.Total,
@@ -698,6 +728,19 @@ func formatSystemUpgradeSummary(res *SystemUpgradeResult) string {
 			res.SelfTest.SkippedCount,
 		)
 	}
+}
+
+func formatSystemUpgradeSummary(res *SystemUpgradeResult) string {
+	var b strings.Builder
+	if res.DryRun {
+		b.WriteString("System Upgrade Preview (--dry-run)\n")
+	} else {
+		b.WriteString("System Upgrade Summary\n")
+	}
+	b.WriteString("======================\n")
+
+	appendUpgradeCoreSummary(&b, res)
+	appendUpgradeRuntimeSummary(&b, res)
 
 	if len(res.PendingActions) > 0 {
 		b.WriteString("\nPending upgrade actions:\n")

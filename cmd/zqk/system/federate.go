@@ -16,6 +16,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
+var federateIdentityManagerProvider = federation.NewIdentityManager
+
 // NewFederateCmd creates the system federate command group
 func NewFederateCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewSystemFederateCommandBuilder()
@@ -45,8 +47,7 @@ func runFederateStatus(cmd *cobra.Command, args []string) error {
 		}
 
 		if len(result.Objects) == 0 {
-			_ = cli.WriteOutput(cmd, []byte("No federated connections established. Your kernel is currently autonomous and sovereign.\n"))
-			return nil
+			return cli.WriteOutput(cmd, []byte("No federated connections established. Your kernel is currently autonomous and sovereign.\n"))
 		}
 
 		out := "ZQK Federated Sovereign Mesh Status\n"
@@ -85,12 +86,15 @@ func runInitiate(cmd *cobra.Command, args []string) error {
 		remoteEndpoint := args[0]
 
 		// 1. Resolve local identity
-		idManager := federation.NewIdentityManager(proc.ProjectRoot())
+		idManager := federateIdentityManagerProvider(proc.ProjectRoot())
 		kernelID, err := idManager.GetKernelID()
 		if err != nil {
 			return err
 		}
-		publicKey, _ := idManager.GetPublicKey()
+		publicKey, err := idManager.GetPublicKey()
+		if err != nil {
+			return err
+		}
 
 		// 2. Prepare local handshake request
 		req := federation.HandshakeRequest{
@@ -136,12 +140,12 @@ func runInitiate(cmd *cobra.Command, args []string) error {
 			}
 		}
 
-		_ = nodesovereignty.RecordHop(proc.ProjectRoot(), proc.ProjectRoot(), "federate_initiate:"+remoteEndpoint, "cli")
+		if hopErr := nodesovereignty.RecordHop(proc.ProjectRoot(), proc.ProjectRoot(), "federate_initiate:"+remoteEndpoint, "cli"); hopErr != nil {
+			proc.Logger().LogWarning("Failed to record federation initiate hop", logging.Error(hopErr))
+		}
 
-		_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("✅ Federated session established with: %s\nRemote ID: %s\nCapabilities: %d shared\n",
+		return cli.WriteOutput(cmd, []byte(fmt.Sprintf("✅ Federated session established with: %s\nRemote ID: %s\nCapabilities: %d shared\n",
 			remoteEndpoint, resp.KernelID, len(resp.Capabilities))))
-
-		return nil
 	})(cmd, args)
 }
 
@@ -162,9 +166,15 @@ func runHandshake(cmd *cobra.Command, args []string) error {
 		}
 
 		// 1. Resolve local identity for response
-		idManager := federation.NewIdentityManager(proc.ProjectRoot())
-		localKernelID, _ := idManager.GetKernelID()
-		localPublicKey, _ := idManager.GetPublicKey()
+		idManager := federateIdentityManagerProvider(proc.ProjectRoot())
+		localKernelID, idErr := idManager.GetKernelID()
+		if idErr != nil {
+			proc.Logger().LogWarning("Failed to resolve local kernel ID for handshake", logging.Error(idErr))
+		}
+		localPublicKey, pubErr := idManager.GetPublicKey()
+		if pubErr != nil {
+			proc.Logger().LogWarning("Failed to resolve local public key for handshake", logging.Error(pubErr))
+		}
 
 		// 2. Validate the request (In a real implementation, verify signatures, etc.)
 		// For POC, we'll accept if protocol version matches

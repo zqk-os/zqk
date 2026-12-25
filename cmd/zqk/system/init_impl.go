@@ -50,16 +50,13 @@ const (
 	initLogFieldPath                        = "path"
 )
 
-// runInit handles all three init scenarios plus optional discovery wizard, optional maintenance jobs, optional onboarding roadmap job, and optional --seed snapshot seeding.
-func runInit(cmd *cobra.Command, projectName, template string, force bool, snapshotPath, answerFilePath string, legacy, merge, wipe, discover, withMaintenanceJobs, withOnboardingRoadmap, simple, advanced bool, importOntology, seedPath, seedConflictPolicy string, noStarter bool) error {
-	logger := logging.GetLoggerFromProfile(systemProfileHuman)
-
+func resolveInitProjectRootAndName(projectName string) (string, string, error) {
 	// Determine project root (respect ZQK_TEST_ROOT or ZQK_PROJECT_ROOT)
 	projectRoot := determineProjectRoot()
 	if projectRoot == emptyValue {
 		cwd, err := fileutil.Getwd()
 		if err != nil {
-			return errfmt.Newf("failed to get current directory").Wrap(err)
+			return "", "", errfmt.Newf("failed to get current directory").Wrap(err)
 		}
 		projectRoot = cwd
 	}
@@ -71,28 +68,30 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 
 	// Project roots must never be nested
 	if err := paths.ValidateProjectRootNesting(projectRoot); err != nil {
-		return errfmt.Errorf("cannot initialize project: %w", err)
+		return "", "", errfmt.Errorf("cannot initialize project: %w", err)
 	}
+	return projectRoot, projectName, nil
+}
 
-	// Validate --seed and --on-conflict upfront before mutating workspace files.
-	var resolvedSeedPath string
-	var parsedSeedPolicy storage.ConflictPolicy
-	if strings.TrimSpace(seedPath) != emptyValue {
-		if strings.TrimSpace(snapshotPath) != emptyValue {
-			return errfmt.Errorf("cannot combine --seed with --from-snapshot")
-		}
-		var policyErr error
-		parsedSeedPolicy, policyErr = storage.ParseConflictPolicy(seedConflictPolicy)
-		if policyErr != nil {
-			return policyErr
-		}
-		var seedErr error
-		resolvedSeedPath, seedErr = resolveInitSeedPath(projectRoot, seedPath)
-		if seedErr != nil {
-			return seedErr
-		}
+func validateInitSeedOptions(projectRoot, snapshotPath, seedPath, seedConflictPolicy string) (string, storage.ConflictPolicy, error) {
+	if strings.TrimSpace(seedPath) == emptyValue {
+		return "", "", nil
 	}
+	if strings.TrimSpace(snapshotPath) != emptyValue {
+		return "", "", errfmt.Errorf("cannot combine --seed with --from-snapshot")
+	}
+	parsedSeedPolicy, policyErr := storage.ParseConflictPolicy(seedConflictPolicy)
+	if policyErr != nil {
+		return "", "", policyErr
+	}
+	resolvedSeedPath, seedErr := resolveInitSeedPath(projectRoot, seedPath)
+	if seedErr != nil {
+		return "", "", seedErr
+	}
+	return resolvedSeedPath, parsedSeedPolicy, nil
+}
 
+func resolveInitMode(projectRoot, snapshotPath string, legacy, merge bool, logger logging.Logger) (InitMode, bool) {
 	// Auto-detect legacy mode for existing codebases (Painless Drop-In) or explicit --merge workspace expansion
 	if !legacy && snapshotPath == emptyValue {
 		if merge {
@@ -107,25 +106,29 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 		}
 	}
 
-	// Determine and execute init mode
-	var mode InitMode
 	switch {
 	case snapshotPath != emptyValue:
-		mode = InitModeSnapshot
+		return InitModeSnapshot, legacy
 	case legacy:
-		mode = InitModeLegacy
+		return InitModeLegacy, legacy
 	default:
-		mode = InitModeGreenfield
+		return InitModeGreenfield, legacy
 	}
+}
 
-	if force {
-		logging.Fluent(logger).Warn("--force specified: stopping active ambient daemon and uninstalling project host service unit before re-initializing").
-			String(initLogFieldDirectory, projectRoot).
-			Log()
-		_ = ambient.StopDaemon(projectRoot)
-		_ = hostservice.UninstallRoot(projectRoot)
+func stopInitForceServices(projectRoot string, logger logging.Logger) {
+	logging.Fluent(logger).Warn("--force specified: stopping active ambient daemon and uninstalling project host service unit before re-initializing").
+		String(initLogFieldDirectory, projectRoot).
+		Log()
+	if err := ambient.StopDaemon(projectRoot); err != nil {
+		logging.Fluent(logger).Debug("Ambient daemon stop returned error during forced re-init").WithError(err).Log()
 	}
+	if err := hostservice.UninstallRoot(projectRoot); err != nil {
+		logging.Fluent(logger).Debug("Host service uninstall returned error during forced re-init").WithError(err).Log()
+	}
+}
 
+func newInitRunProgress(cmd *cobra.Command, noStarter bool) (context.Context, io.Writer, *initProgress) {
 	var out io.Writer = os.Stdout
 	isInteractive := true
 	if cmd != nil {
@@ -135,17 +138,22 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 			isInteractive = false
 		}
 	}
-	var cmdCtx = context.Background()
+	cmdCtx := context.Background()
 	if cmd != nil && cmd.Context() != nil {
 		cmdCtx = cmd.Context()
 	}
 	progress := newInitProgress(cmdCtx, out, isInteractive)
 	progress.SetNoStarter(noStarter)
-	defer progress.Done()
+	return cmdCtx, out, progress
+}
 
-	progress.Header(projectName, mode)
-
-	var initErr error
+func executeInitByMode(
+	mode InitMode,
+	projectRoot, projectName, template, snapshotPath, importOntology string,
+	force, merge, wipe, discover, simple, advanced, noStarter bool,
+	logger logging.Logger,
+	progress *initProgress,
+) error {
 	switch mode {
 	case InitModeSnapshot:
 		logging.Fluent(logger).Info("Initializing ZQK project from snapshot").
@@ -153,67 +161,82 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 			String(initLogFieldProject, projectName).
 			String(initLogFieldDirectory, projectRoot).
 			Log()
-		initErr = runSnapshotInit(projectRoot, projectName, snapshotPath, merge, wipe, force, logger, progress)
+		return runSnapshotInit(projectRoot, projectName, snapshotPath, merge, wipe, force, logger, progress)
 	case InitModeLegacy:
 		logging.Fluent(logger).Info("Initializing ZQK project (legacy mode)").
 			String(initLogFieldMode, string(mode)).
 			String(initLogFieldProject, projectName).
 			String(initLogFieldDirectory, projectRoot).
 			Log()
-		initErr = runLegacyInit(projectRoot, projectName, template, force, noStarter, logger, progress)
+		return runLegacyInit(projectRoot, projectName, template, force, noStarter, logger, progress)
 	default:
-		logging.Fluent(logger).Info("Initializing ZQK project").
-			String(initLogFieldMode, string(mode)).
-			String(initLogFieldProject, projectName).
-			String(initLogFieldDirectory, projectRoot).
-			Log()
-
-		// Semantic Bridge Phase 1: Adaptive Interface
-		// If discover is requested and a draft exists, we implicitly force initialization
-		// to allow the wizard to resume without hitting the "project already initialized" error.
-		if discover && hasDiscoveryDraft(projectRoot) {
-			force = true
-		}
-
-		if simple {
-			out := os.Stdout
-			fmt.Fprintln(out, "Welcome to zqk!")
-			fmt.Fprintln(out)
-			fmt.Fprintln(out, "Let's set up your project:")
-			// Minimal interactive mockup for Phase 1
-			fmt.Fprintf(out, "1. What's your project name? [%s]\n", projectName)
-			fmt.Fprintln(out, "2. How many people are on your team? [5]")
-			fmt.Fprintln(out, "3. What type of project is this? [software]")
-			fmt.Fprintln(out)
-			fmt.Fprintln(out, "✓ Setting up zqk with default configurations...")
-			fmt.Fprintln(out, "✓ Creating organizational structure...")
-		} else if advanced {
-			out := os.Stdout
-			fmt.Fprintln(out, "Initializing in advanced semantic mode...")
-			if importOntology != "" {
-				fmt.Fprintf(out, "✓ Scheduled import for ontology: %s\n", importOntology)
-			}
-		}
-
-		initErr = runGreenfieldInit(projectRoot, projectName, template, force, noStarter, logger, progress)
-
-		if initErr == nil {
-			// Phase 1 Semantic Bridge: Create base ontology templates
-			baseOntologyErr := createBaseOntologies(projectRoot)
-			if baseOntologyErr != nil {
-				return errfmt.Newf("failed to create base ontologies").Wrap(baseOntologyErr)
-			}
-
-			if simple {
-				out := os.Stdout
-				fmt.Fprintln(out, "✓ Ready to use!")
-			}
-		}
+		return executeGreenfieldInitFlow(projectRoot, projectName, template, importOntology, mode, force, discover, simple, advanced, noStarter, logger, progress)
 	}
-	if initErr != nil {
-		return initErr
+}
+
+func executeGreenfieldInitFlow(
+	projectRoot, projectName, template, importOntology string,
+	mode InitMode,
+	force, discover, simple, advanced, noStarter bool,
+	logger logging.Logger,
+	progress *initProgress,
+) error {
+	logging.Fluent(logger).Info("Initializing ZQK project").
+		String(initLogFieldMode, string(mode)).
+		String(initLogFieldProject, projectName).
+		String(initLogFieldDirectory, projectRoot).
+		Log()
+
+	// Semantic Bridge Phase 1: Adaptive Interface
+	// If discover is requested and a draft exists, we implicitly force initialization
+	// to allow the wizard to resume without hitting the "project already initialized" error.
+	if discover && hasDiscoveryDraft(projectRoot) {
+		force = true
 	}
 
+	if simple {
+		out := os.Stdout
+		fmt.Fprintln(out, "Welcome to zqk!")
+		fmt.Fprintln(out)
+		fmt.Fprintln(out, "Let's set up your project:")
+		// Minimal interactive mockup for Phase 1
+		fmt.Fprintf(out, "1. What's your project name? [%s]\n", projectName)
+		fmt.Fprintln(out, "2. How many people are on your team? [5]")
+		fmt.Fprintln(out, "3. What type of project is this? [software]")
+		fmt.Fprintln(out)
+		fmt.Fprintln(out, "✓ Setting up zqk with default configurations...")
+		fmt.Fprintln(out, "✓ Creating organizational structure...")
+	} else if advanced {
+		out := os.Stdout
+		fmt.Fprintln(out, "Initializing in advanced semantic mode...")
+		if importOntology != "" {
+			fmt.Fprintf(out, "✓ Scheduled import for ontology: %s\n", importOntology)
+		}
+	}
+
+	if err := runGreenfieldInit(projectRoot, projectName, template, force, noStarter, logger, progress); err != nil {
+		return err
+	}
+
+	// Phase 1 Semantic Bridge: Create base ontology templates
+	if baseOntologyErr := createBaseOntologies(projectRoot); baseOntologyErr != nil {
+		return errfmt.Newf("failed to create base ontologies").Wrap(baseOntologyErr)
+	}
+	if simple {
+		fmt.Fprintln(os.Stdout, "✓ Ready to use!")
+	}
+	return nil
+}
+
+func runPostInitSeedingAndDiscovery(
+	cmdCtx context.Context,
+	projectRoot, answerFilePath, resolvedSeedPath string,
+	parsedSeedPolicy storage.ConflictPolicy,
+	discover, legacy bool,
+	logger logging.Logger,
+	out io.Writer,
+	progress *initProgress,
+) error {
 	progress.Step(4, 7, "Installing default policy packs and agent seating...")
 	if err := clicontext.EnsureTestRootBrandSettingsFiles(projectRoot); err != nil {
 		logging.Fluent(logger).Warn("Failed to write test-root config (config/zqk-test.yaml); scheduler may fail until it exists").
@@ -273,28 +296,14 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 	// After init, run discovery wizard if requested
 	if discover {
 		if legacy {
-			if err := runLegacyDiscoverWizard(projectRoot, logger); err != nil {
-				return err
-			}
-		} else {
-			if err := runInteractiveWizard(projectRoot, logger); err != nil {
-				return err
-			}
+			return runLegacyDiscoverWizard(projectRoot, logger)
 		}
+		return runInteractiveWizard(projectRoot, logger)
 	}
+	return nil
+}
 
-	progress.Step(5, 7, "Configuring MCP server and IDE integrations...")
-	// Detect agent hosts BEFORE writing any workspace configs so we only scaffold
-	// MCP and directive files for hosts actually present in this environment (#1307).
-	detectedHosts := agentonboard.DetectVendors(projectRoot)
-	detectedVendorIDs := make([]string, 0, len(detectedHosts))
-	for _, h := range detectedHosts {
-		detectedVendorIDs = append(detectedVendorIDs, string(h.ID))
-	}
-	mcpRes, mcpErr := mcp.InstallProjectForVendors(projectRoot, detectedVendorIDs, false, logger)
-	configFailures := collectMCPInstallFailures(projectRoot, mcpRes, mcpErr, logger)
-
-	progress.Step(6, 7, "Ensuring maintenance schedulers and agent boot protocol...")
+func ensurePostInitSchedulerJobs(projectRoot string, withMaintenanceJobs, withOnboardingRoadmap bool, logger logging.Logger) error {
 	// After init, ensure maintenance jobs (retention_tolerance, audit_event_aggregation) if requested.
 	// Fail loudly when --with-maintenance-jobs is set but jobs cannot be ensured (core-backlog).
 	if withMaintenanceJobs {
@@ -326,6 +335,53 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 		if _, err := EnsureRetentionJobsInProject(projectRoot, logger, nil); err != nil {
 			logging.Fluent(logger).Warn("Failed to ensure maintenance jobs on init").WithError(err).Log()
 		}
+	}
+	return nil
+}
+
+func runPostInitGutCheck(cmd *cobra.Command, projectRoot string, logger logging.Logger) {
+	var gutRootCmd *cobra.Command
+	if cmd != nil {
+		gutRootCmd = cmd.Root()
+	}
+	gutCtx := context.Background()
+	if cmd != nil && cmd.Context() != nil {
+		gutCtx = cmd.Context()
+	}
+	if gutFindings, gutErr := RunInitGutCheck(gutCtx, projectRoot, gutRootCmd); gutErr != nil {
+		logging.Fluent(logger).Warn("Post-init configuration sync gut check failed").WithError(gutErr).Log()
+	} else {
+		for _, f := range gutFindings {
+			if f.Severity == configsync.SeverityError {
+				logging.Fluent(logger).Warn("Post-init configuration sync finding").
+					String("finding", f.String()).
+					Log()
+			}
+		}
+	}
+}
+
+func runPostInitIntegrations(
+	cmd *cobra.Command,
+	projectRoot string,
+	withMaintenanceJobs, withOnboardingRoadmap bool,
+	logger logging.Logger,
+	progress *initProgress,
+) ([]string, error) {
+	progress.Step(5, 7, "Configuring MCP server and IDE integrations...")
+	// Detect agent hosts BEFORE writing any workspace configs so we only scaffold
+	// MCP and directive files for hosts actually present in this environment (#1307).
+	detectedHosts := agentonboard.DetectVendors(projectRoot)
+	detectedVendorIDs := make([]string, 0, len(detectedHosts))
+	for _, h := range detectedHosts {
+		detectedVendorIDs = append(detectedVendorIDs, string(h.ID))
+	}
+	mcpRes, mcpErr := mcp.InstallProjectForVendors(projectRoot, detectedVendorIDs, false, logger)
+	configFailures := collectMCPInstallFailures(projectRoot, mcpRes, mcpErr, logger)
+
+	progress.Step(6, 7, "Ensuring maintenance schedulers and agent boot protocol...")
+	if err := ensurePostInitSchedulerJobs(projectRoot, withMaintenanceJobs, withOnboardingRoadmap, logger); err != nil {
+		return nil, err
 	}
 
 	// Automatically run agent onboarding to detect editor/agent environment, prime directives, and sync workspace
@@ -368,24 +424,45 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 	}
 
 	// Run post-init configuration sync gut check (#2755)
-	var gutRootCmd *cobra.Command
-	if cmd != nil {
-		gutRootCmd = cmd.Root()
+	runPostInitGutCheck(cmd, projectRoot, logger)
+	return configFailures, nil
+}
+
+// runInit handles all three init scenarios plus optional discovery wizard, optional maintenance jobs, optional onboarding roadmap job, and optional --seed snapshot seeding.
+func runInit(cmd *cobra.Command, projectName, template string, force bool, snapshotPath, answerFilePath string, legacy, merge, wipe, discover, withMaintenanceJobs, withOnboardingRoadmap, simple, advanced bool, importOntology, seedPath, seedConflictPolicy string, noStarter bool) error {
+	logger := logging.GetLoggerFromProfile(systemProfileHuman)
+
+	projectRoot, projectName, err := resolveInitProjectRootAndName(projectName)
+	if err != nil {
+		return err
 	}
-	gutCtx := context.Background()
-	if cmd != nil && cmd.Context() != nil {
-		gutCtx = cmd.Context()
+
+	// Validate --seed and --on-conflict upfront before mutating workspace files.
+	resolvedSeedPath, parsedSeedPolicy, err := validateInitSeedOptions(projectRoot, snapshotPath, seedPath, seedConflictPolicy)
+	if err != nil {
+		return err
 	}
-	if gutFindings, gutErr := RunInitGutCheck(gutCtx, projectRoot, gutRootCmd); gutErr != nil {
-		logging.Fluent(logger).Warn("Post-init configuration sync gut check failed").WithError(gutErr).Log()
-	} else {
-		for _, f := range gutFindings {
-			if f.Severity == configsync.SeverityError {
-				logging.Fluent(logger).Warn("Post-init configuration sync finding").
-					String("finding", f.String()).
-					Log()
-			}
-		}
+
+	mode, legacy := resolveInitMode(projectRoot, snapshotPath, legacy, merge, logger)
+	if force {
+		stopInitForceServices(projectRoot, logger)
+	}
+
+	cmdCtx, out, progress := newInitRunProgress(cmd, noStarter)
+	defer progress.Done()
+	progress.Header(projectName, mode)
+
+	if err := executeInitByMode(mode, projectRoot, projectName, template, snapshotPath, importOntology, force, merge, wipe, discover, simple, advanced, noStarter, logger, progress); err != nil {
+		return err
+	}
+
+	if err := runPostInitSeedingAndDiscovery(cmdCtx, projectRoot, answerFilePath, resolvedSeedPath, parsedSeedPolicy, discover, legacy, logger, out, progress); err != nil {
+		return err
+	}
+
+	configFailures, err := runPostInitIntegrations(cmd, projectRoot, withMaintenanceJobs, withOnboardingRoadmap, logger, progress)
+	if err != nil {
+		return err
 	}
 
 	progress.Done()
@@ -411,6 +488,29 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 	return nil
 }
 
+func ensureInitGitignore(projectRoot string, logger logging.Logger) {
+	gitignorePath := filepath.Join(projectRoot, ".gitignore")
+	if err := updateGitignore(gitignorePath); err != nil {
+		logging.Fluent(logger).Warn("Failed to update .gitignore").
+			WithError(err).
+			Log()
+	}
+}
+
+func extractInitBootstrapDir(projectRoot string, force bool, logger logging.Logger) error {
+	internalDir := filepath.Join(projectRoot, paths.ProcessInternalDir)
+	if err := fileutil.MkdirAll(internalDir, paths.DirPerm755); err != nil {
+		return errfmt.Errorf("failed to create specs directory: %w", err)
+	}
+	if err := ExtractBootstrapFiles(projectRoot, logger, force); err != nil {
+		logging.Fluent(logger).Warn("Failed to extract bootstrap files").
+			WithError(err).
+			String(initLogFieldNote, "Project may not be fully functional without bootstrap files").
+			Log()
+	}
+	return nil
+}
+
 // determineProjectRoot determines project root from environment variables or auto-discovery.
 func runGreenfieldInit(projectRoot, projectName, template string, force, noStarter bool, logger logging.Logger, progress *initProgress) error {
 	projectDataDir := filepath.Join(projectRoot, paths.ProjectDataDir)
@@ -430,19 +530,9 @@ func runGreenfieldInit(projectRoot, projectName, template string, force, noStart
 		return errfmt.Errorf("failed to create %s directory: %w", paths.ProcessDir, err)
 	}
 
-	// Extract bootstrap files (.zqk/specs and .zqk/cli/specs)
-	internalDir := filepath.Join(projectRoot, paths.ProcessInternalDir)
-	if err := fileutil.MkdirAll(internalDir, paths.DirPerm755); err != nil {
-		return errfmt.Errorf("failed to create specs directory: %w", err)
-	}
-
 	progress.Step(2, 7, "Extracting bootstrap specs, lifecycles, and documentation...")
-	if err := ExtractBootstrapFiles(projectRoot, logger, force); err != nil {
-		logging.Fluent(logger).Warn("Failed to extract bootstrap files").
-			WithError(err).
-			String(initLogFieldNote, "Project may not be fully functional without bootstrap files").
-			Log()
-		// Don't fail init if bootstrap extraction fails - user can fix manually
+	if err := extractInitBootstrapDir(projectRoot, force, logger); err != nil {
+		return err
 	}
 
 	if err := seedBundledSpecsAndDocs(projectRoot, noStarter, logger, progress); err != nil {
@@ -480,12 +570,7 @@ func runGreenfieldInit(projectRoot, projectName, template string, force, noStart
 	}
 
 	// Always ensure .gitignore contains canonical ignore patterns
-	gitignorePath := filepath.Join(projectRoot, ".gitignore")
-	if err := updateGitignore(gitignorePath); err != nil {
-		logging.Fluent(logger).Warn("Failed to update .gitignore").
-			WithError(err).
-			Log()
-	}
+	ensureInitGitignore(projectRoot, logger)
 
 	logging.Fluent(logger).Info("Greenfield project initialized successfully").
 		String(initLogFieldProject, projectName).
@@ -493,13 +578,7 @@ func runGreenfieldInit(projectRoot, projectName, template string, force, noStart
 	return nil
 }
 
-// runLegacyInit handles legacy project initialization
-func runLegacyInit(projectRoot, projectName, template string, force, noStarter bool, logger logging.Logger, progress *initProgress) error {
-	projectDataDir := filepath.Join(projectRoot, paths.ProjectDataDir)
-	processDir := datacell.ProcessPrimaryDir(projectRoot)
-
-	progress.Step(1, 7, "Initializing project workspace (legacy drop-in mode)...")
-
+func ensureLegacyInitDirectories(projectDataDir, processDir string, logger logging.Logger) error {
 	// Ensure project data directory and all canonical subdirectories exist (non-destructive).
 	// Handles both brand-new legacy drop-ins and partial .zqk/ layouts from `init --lite`.
 	_, projectDataErr := fileutil.Stat(projectDataDir)
@@ -516,14 +595,17 @@ func runLegacyInit(projectRoot, projectName, template string, force, noStarter b
 			return errfmt.Errorf("failed to create %s directory: %w", paths.ProcessDir, err)
 		}
 		logging.Fluent(logger).Info("Created " + paths.ProcessDir + " directory structure").Log()
-	} else {
-		// Add missing directories without removing existing ones
-		if err := addMissingProcessDirectories(processDir); err != nil {
-			return errfmt.Newf("failed to add missing directories").Wrap(err)
-		}
-		logging.Fluent(logger).Info("Added missing directories to existing " + paths.ProcessDir + " structure").Log()
+		return nil
 	}
+	// Add missing directories without removing existing ones
+	if err := addMissingProcessDirectories(processDir); err != nil {
+		return errfmt.Newf("failed to add missing directories").Wrap(err)
+	}
+	logging.Fluent(logger).Info("Added missing directories to existing " + paths.ProcessDir + " structure").Log()
+	return nil
+}
 
+func syncLegacyInitConfigFiles(projectRoot, projectDataDir, projectName, template string, force bool, logger logging.Logger) error {
 	// Create or update config file in config/zqk.yaml
 	canonicalConfig := filepath.Join(projectRoot, paths.ConfigDir, paths.ZqkConfigFileName)
 	_, errCanonical := fileutil.Stat(canonicalConfig)
@@ -541,18 +623,19 @@ func runLegacyInit(projectRoot, projectName, template string, force, noStarter b
 		}
 	}
 
-	if fileutil.IsNotExist(errCanonical) {
+	switch {
+	case fileutil.IsNotExist(errCanonical):
 		logging.Fluent(logger).Info("Created config file").
 			Path(filepath.Join(paths.ConfigDir, paths.ZqkConfigFileName)).
 			Log()
-	} else if force || config.IsLiteProfileForRoot(projectRoot) {
+	case force || config.IsLiteProfileForRoot(projectRoot):
 		if err := writeProjectConfigFiles(projectDataDir, projectName, template, true); err != nil {
 			return errfmt.Newf("failed to update config file").Wrap(err)
 		}
 		logging.Fluent(logger).Info("Updated config file").
 			Path(filepath.Join(paths.ConfigDir, paths.ZqkConfigFileName)).
 			Log()
-	} else {
+	default:
 		logging.Fluent(logger).Info("Config file already exists, skipping (use --force to overwrite)").Log()
 	}
 
@@ -560,30 +643,42 @@ func runLegacyInit(projectRoot, projectName, template string, force, noStarter b
 	if err := writeRootIsolationFiles(projectRoot, false, logger); err != nil {
 		logging.Fluent(logger).Warn("Failed to write root isolation files").WithError(err).Log()
 	}
+	return nil
+}
+
+func needsLegacyBootstrapExtraction(projectRoot string, force bool) bool {
+	if force {
+		return true
+	}
+	internalDir := filepath.Join(projectRoot, paths.ProcessInternalDir)
+	if _, err := fileutil.Stat(internalDir); fileutil.IsNotExist(err) {
+		return true
+	}
+	objectSpecsDir := filepath.Join(projectRoot, paths.ProcessInternalObjectSpecsDir)
+	entries, err := fileutil.ReadDir(objectSpecsDir)
+	return err != nil || len(entries) == 0
+}
+
+// runLegacyInit handles legacy project initialization
+func runLegacyInit(projectRoot, projectName, template string, force, noStarter bool, logger logging.Logger, progress *initProgress) error {
+	projectDataDir := filepath.Join(projectRoot, paths.ProjectDataDir)
+	processDir := datacell.ProcessPrimaryDir(projectRoot)
+
+	progress.Step(1, 7, "Initializing project workspace (legacy drop-in mode)...")
+
+	if err := ensureLegacyInitDirectories(projectDataDir, processDir, logger); err != nil {
+		return err
+	}
+	if err := syncLegacyInitConfigFiles(projectRoot, projectDataDir, projectName, template, force, logger); err != nil {
+		return err
+	}
 
 	progress.Step(2, 7, "Extracting bootstrap specs, lifecycles, and documentation...")
 
 	// Extract bootstrap files when specs are missing, or when specs dir exists but is empty, or when --force.
-	internalDir := filepath.Join(projectRoot, paths.ProcessInternalDir)
-	objectSpecsDir := filepath.Join(projectRoot, paths.ProcessInternalObjectSpecsDir)
-	runBootstrap := force
-	if _, err := fileutil.Stat(internalDir); fileutil.IsNotExist(err) {
-		runBootstrap = true
-	} else if !runBootstrap {
-		entries, err := fileutil.ReadDir(objectSpecsDir)
-		if err != nil || len(entries) == 0 {
-			runBootstrap = true // backfill empty or missing specs
-		}
-	}
-	if runBootstrap {
-		if err := fileutil.MkdirAll(internalDir, paths.DirPerm755); err != nil {
-			return errfmt.Errorf("failed to create specs directory: %w", err)
-		}
-		if err := ExtractBootstrapFiles(projectRoot, logger, force); err != nil {
-			logging.Fluent(logger).Warn("Failed to extract bootstrap files").
-				WithError(err).
-				String(initLogFieldNote, "Project may not be fully functional without bootstrap files").
-				Log()
+	if needsLegacyBootstrapExtraction(projectRoot, force) {
+		if err := extractInitBootstrapDir(projectRoot, force, logger); err != nil {
+			return err
 		}
 	}
 	if err := seedBundledSpecsAndDocs(projectRoot, noStarter, logger, progress); err != nil {
@@ -591,12 +686,7 @@ func runLegacyInit(projectRoot, projectName, template string, force, noStarter b
 	}
 
 	// Always ensure .gitignore contains canonical ignore patterns
-	gitignorePath := filepath.Join(projectRoot, ".gitignore")
-	if err := updateGitignore(gitignorePath); err != nil {
-		logging.Fluent(logger).Warn("Failed to update .gitignore").
-			WithError(err).
-			Log()
-	}
+	ensureInitGitignore(projectRoot, logger)
 
 	logging.Fluent(logger).Info("Legacy project initialized successfully").
 		String(initLogFieldProject, projectName).
@@ -604,30 +694,15 @@ func runLegacyInit(projectRoot, projectName, template string, force, noStarter b
 	return nil
 }
 
-// runSnapshotInit handles snapshot-based initialization
-func runSnapshotInit(projectRoot, projectName, snapshotPath string, merge, wipe, force bool, logger logging.Logger, progress *initProgress) error {
-	progress.Step(1, 7, "Preparing project workspace and loading snapshot...")
-
-	// Validate snapshot file exists
-	if err := validateSnapshotFile(snapshotPath); err != nil {
-		return err
-	}
-
-	// Load snapshot objects (compressed or JSON)
-	var snapshotObjects []map[string]any
-	var err error
-
+func loadSnapshotInitObjects(snapshotPath string, logger logging.Logger) ([]map[string]any, error) {
 	if strings.HasSuffix(snapshotPath, ".csnap") {
-		// Load compressed snapshot
 		expanded, loadErr := loadCompressedSnapshot(snapshotPath, logger)
 		if loadErr != nil {
-			return loadErr
+			return nil, loadErr
 		}
-
-		// Find original project root
 		originalProjectRoot, findErr := findOriginalProjectRoot(snapshotPath, logger)
 		if findErr != nil {
-			return findErr
+			return nil, findErr
 		}
 
 		logging.Fluent(logger).Info("Using original project root for object restoration").
@@ -642,28 +717,34 @@ func runSnapshotInit(projectRoot, projectName, snapshotPath string, merge, wipe,
 			Int("check_results", len(expanded)).
 			Log()
 
-		// Convert check results to objects
-		snapshotObjects, err = convertCompressedSnapshotToObjects(expanded, originalProjectRoot, logger)
-		if err != nil {
-			return err
-		}
-	} else {
-		// Load JSON snapshot
-		snapshot, loadErr := LoadCheckSnapshot(snapshotPath)
-		if loadErr != nil {
-			return errfmt.Newf("failed to load check snapshot").Wrap(loadErr)
-		}
+		return convertCompressedSnapshotToObjects(expanded, originalProjectRoot, logger)
+	}
 
-		logging.Fluent(logger).Info("Loading objects from original project using file paths in snapshot").
-			Int("results", len(snapshot.Results)).
-			String("original_project_root", snapshot.Metadata.ProjectRoot).
-			Log()
+	snapshot, loadErr := LoadCheckSnapshot(snapshotPath)
+	if loadErr != nil {
+		return nil, errfmt.Newf("failed to load check snapshot").Wrap(loadErr)
+	}
 
-		// Convert check results to objects
-		snapshotObjects, err = convertJSONSnapshotToObjects(snapshot, logger)
-		if err != nil {
-			return err
-		}
+	logging.Fluent(logger).Info("Loading objects from original project using file paths in snapshot").
+		Int("results", len(snapshot.Results)).
+		String("original_project_root", snapshot.Metadata.ProjectRoot).
+		Log()
+
+	return convertJSONSnapshotToObjects(snapshot, logger)
+}
+
+// runSnapshotInit handles snapshot-based initialization
+func runSnapshotInit(projectRoot, projectName, snapshotPath string, merge, wipe, force bool, logger logging.Logger, progress *initProgress) error {
+	progress.Step(1, 7, "Preparing project workspace and loading snapshot...")
+
+	// Validate snapshot file exists
+	if err := validateSnapshotFile(snapshotPath); err != nil {
+		return err
+	}
+
+	snapshotObjects, err := loadSnapshotInitObjects(snapshotPath, logger)
+	if err != nil {
+		return err
 	}
 
 	// Handle wipe mode
@@ -677,28 +758,15 @@ func runSnapshotInit(projectRoot, projectName, snapshotPath string, merge, wipe,
 	}
 
 	// Always ensure .gitignore contains canonical ignore patterns
-	gitignorePath := filepath.Join(projectRoot, ".gitignore")
-	if err := updateGitignore(gitignorePath); err != nil {
-		logging.Fluent(logger).Warn("Failed to update .gitignore").
-			WithError(err).
-			Log()
-	}
+	ensureInitGitignore(projectRoot, logger)
 
 	progress.Step(2, 7, "Extracting bootstrap specs, lifecycles, and documentation...")
 
 	// Extract bootstrap files (snapshot init also needs bootstrap files for validation)
 	internalDir := filepath.Join(projectRoot, paths.ProcessInternalDir)
 	if _, err := fileutil.Stat(internalDir); fileutil.IsNotExist(err) || force {
-		if err := fileutil.MkdirAll(internalDir, paths.DirPerm755); err != nil {
-			return errfmt.Errorf("failed to create specs directory: %w", err)
-		}
-
-		if err := ExtractBootstrapFiles(projectRoot, logger, force); err != nil {
-			logging.Fluent(logger).Warn("Failed to extract bootstrap files").
-				WithError(err).
-				String(initLogFieldNote, "Project may not be fully functional without bootstrap files").
-				Log()
-			// Don't fail init if bootstrap extraction fails - user can fix manually
+		if err := extractInitBootstrapDir(projectRoot, force, logger); err != nil {
+			return err
 		}
 	}
 
