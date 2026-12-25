@@ -122,6 +122,7 @@ The architecture is built on four core pillars:
 
 - **[Repository-Wide Zero `qa_ast` Debt and `TimeoutMutex` Budget Governance ADR](./ADR_REPO_WIDE_ZERO_QA_AST_DEBT_AND_TIMEOUT_MUTEX_BUDGET_GOVERNANCE.md)**: Locks 100.0% zero blocking production `qa_ast` debt across all 4,945 Go files (`pkg/`, `internal/`, and `cmd/`), zero `hygiene/duplication` warnings (`0 errors, 0 warnings`), and explicit 2s `TimeoutMutex` acquisition budgets for high-contention `reverse_reference_index_*` operations.
 - **[Bulk-Seeding CAS Defer-Flush and `work_done` Terminal Lifecycle Progression ADR](./ADR_BULK_SEEDING_DEFER_FLUSH_AND_WORK_DONE_LIFECYCLE_CONTRACT.md)**: Codifies context-scoped bulk CAS listing-index defer-flush with mandatory fail-closed end-of-phase flushes (cutting cold greenfield `zqk init` from 46.5s–63s to ~5.9s), absolute `ZQK_BIN` canonicalization across open-core scripts, and honoring `work_done: true` terminal statuses (`release -> released`) in forward lifecycle progression.
+- **[Zero Legacy Hand-Written Duplication Exemptions and Explicit CLI Read Timeout Governance ADR](./ADR_ZERO_LEGACY_DUP_EXEMPTIONS_AND_CLI_TIMEOUT_DIAGNOSTICS.md)**: Permanently retires all 3 legacy hand-written `dup_exemptions` in `config/gates.yaml` (`-882` net lines consolidated into `pkg/verification`, `pkg/workflow`, `pkg/safepath`, and `pkg/storagetesting` with fail-closed ratchet guard), establishes explicit `60s` timeout budgets for `object get`/`show`/`list`, and enforces fail-fast `RELEASE_PUBLISH_TOKEN` diagnostics in `release.yml`.
 
 ---
 
