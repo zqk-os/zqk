@@ -83,7 +83,7 @@ func (w *ConfigFileWatcher) SetPollInterval(interval time.Duration) {
 // reloadFn is called when the file changes to trigger appropriate reloads
 func (w *ConfigFileWatcher) RegisterFile(filename, eventType string, reloadFn func() error) {
 	logger := logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithLockTimeout(
+	if err := concurrency.WithLockTimeout(
 		&w.mu,
 		pkgctx.NewSystemContext(),
 		nil,
@@ -109,7 +109,9 @@ func (w *ConfigFileWatcher) RegisterFile(filename, eventType string, reloadFn fu
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // Start begins watching for file changes (non-blocking)
@@ -150,7 +152,7 @@ func (w *ConfigFileWatcher) Start(ctx context.Context) error {
 // Stop stops watching for file changes
 func (w *ConfigFileWatcher) Stop() {
 	logger := logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithLockTimeout(
+	if err := concurrency.WithLockTimeout(
 		&w.mu,
 		pkgctx.NewSystemContext(),
 		nil,
@@ -165,7 +167,9 @@ func (w *ConfigFileWatcher) Stop() {
 			w.watching = false
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func (w *ConfigFileWatcher) getPollInterval() time.Duration {
@@ -194,11 +198,9 @@ func (w *ConfigFileWatcher) watchLoop(ctx context.Context) {
 	}
 }
 
-// checkForChanges checks all watched files for changes and emits events
-func (w *ConfigFileWatcher) checkForChanges(ctx context.Context) {
+func (w *ConfigFileWatcher) snapshotWatchedFiles(ctx context.Context, logger concurrency.LockLogger) map[string]fileState {
 	var files map[string]fileState
-	logger := logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithRLockTimeout(
+	if err := concurrency.WithRLockTimeout(
 		&w.mu,
 		ctx,
 		nil,
@@ -211,92 +213,108 @@ func (w *ConfigFileWatcher) checkForChanges(ctx context.Context) {
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	return files
+}
+
+func (w *ConfigFileWatcher) handleWatchedFileMissing(ctx context.Context, logger concurrency.LockLogger, filename string, state fileState, err error) {
+	if !fileutil.IsNotExist(err) || state.MTime.IsZero() {
+		return
+	}
+
+	w.emitFileChangeEvent(ctx, filename, state, nil, configWatcherChangeDeleted)
+	if lockErr := concurrency.WithLockTimeout(
+		&w.mu,
+		ctx,
+		nil,
+		logger,
+		LockNameConfigWatcherUpdateDeleted,
+		func() error {
+			if currentState, exists := w.watchedFiles[filename]; exists {
+				currentState.MTime = time.Time{}
+				currentState.Size = 0
+				w.watchedFiles[filename] = currentState
+			}
+			return nil
+		},
+	); lockErr != nil {
+		logging.LogSwallowedError(lockErr)
+	}
+}
+
+func (w *ConfigFileWatcher) handleWatchedFileChanged(
+	ctx context.Context,
+	logger concurrency.LockLogger,
+	filename string,
+	state fileState,
+	mtime time.Time,
+	size int64,
+) {
+	oldState := state
+	newState := fileState{
+		Path:      state.Path,
+		MTime:     mtime,
+		Size:      size,
+		ReloadFn:  state.ReloadFn,
+		EventType: state.EventType,
+	}
+
+	eventType := configWatcherChangeCreated
+	if !oldState.MTime.IsZero() {
+		eventType = configWatcherChangeModified
+	}
+	w.emitFileChangeEvent(ctx, filename, oldState, &newState, eventType)
+
+	if state.ReloadFn != nil {
+		if err := state.ReloadFn(); err != nil {
+			logging.Fluent(w.logger).Warn("Failed to trigger config reload after file change").
+				File(filename).
+				WithError(err).
+				Log()
+		} else {
+			logging.Fluent(w.logger).Debug("Triggered config reload").
+				File(filename).
+				EventType(state.EventType).
+				Log()
+		}
+	}
+
+	if err := concurrency.WithLockTimeout(
+		&w.mu,
+		ctx,
+		nil,
+		logger,
+		LockNameConfigWatcherCheckUpdate,
+		func() error {
+			if currentState, exists := w.watchedFiles[filename]; exists {
+				currentState.MTime = mtime
+				currentState.Size = size
+				w.watchedFiles[filename] = currentState
+			}
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+// checkForChanges checks all watched files for changes and emits events
+func (w *ConfigFileWatcher) checkForChanges(ctx context.Context) {
+	logger := logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem))
+	files := w.snapshotWatchedFiles(ctx, logger)
 
 	for filename, state := range files {
 		info, err := fileutil.Stat(state.Path)
 		if err != nil {
-			if fileutil.IsNotExist(err) && !state.MTime.IsZero() {
-				// File was deleted - emit event
-				w.emitFileChangeEvent(ctx, filename, state, nil, configWatcherChangeDeleted)
-				// Update state to reflect deletion
-				_ = concurrency.WithLockTimeout(
-					&w.mu,
-					ctx,
-					nil,
-					logger,
-					LockNameConfigWatcherUpdateDeleted,
-					func() error {
-						if currentState, exists := w.watchedFiles[filename]; exists {
-							currentState.MTime = time.Time{}
-							currentState.Size = 0
-							w.watchedFiles[filename] = currentState
-						}
-						return nil
-					},
-				)
-			}
+			w.handleWatchedFileMissing(ctx, logger, filename, state, err)
 			continue
 		}
 
-		// Check if file changed (mtime or size)
-		changed := false
-		if state.MTime.IsZero() {
-			// File was created (wasn't there before)
-			changed = true
-		} else if !info.ModTime().Equal(state.MTime) || info.Size() != state.Size {
-			// File was modified
-			changed = true
-		}
-
+		changed := state.MTime.IsZero() || !info.ModTime().Equal(state.MTime) || info.Size() != state.Size
 		if changed {
-			oldState := state
-			newState := fileState{
-				Path:      state.Path,
-				MTime:     info.ModTime(),
-				Size:      info.Size(),
-				ReloadFn:  state.ReloadFn,
-				EventType: state.EventType,
-			}
-
-			// Emit event
-			eventType := configWatcherChangeCreated
-			if !oldState.MTime.IsZero() {
-				eventType = configWatcherChangeModified
-			}
-			w.emitFileChangeEvent(ctx, filename, oldState, &newState, eventType)
-
-			// Trigger reload handler
-			if state.ReloadFn != nil {
-				if err := state.ReloadFn(); err != nil {
-					logging.Fluent(w.logger).Warn("Failed to trigger config reload after file change").
-						File(filename).
-						WithError(err).
-						Log()
-				} else {
-					logging.Fluent(w.logger).Debug("Triggered config reload").
-						File(filename).
-						EventType(state.EventType).
-						Log()
-				}
-			}
-
-			// Update state
-			_ = concurrency.WithLockTimeout(
-				&w.mu,
-				ctx,
-				nil,
-				logger,
-				LockNameConfigWatcherCheckUpdate,
-				func() error {
-					if currentState, exists := w.watchedFiles[filename]; exists {
-						currentState.MTime = info.ModTime()
-						currentState.Size = info.Size()
-						w.watchedFiles[filename] = currentState
-					}
-					return nil
-				},
-			)
+			w.handleWatchedFileChanged(ctx, logger, filename, state, info.ModTime(), info.Size())
 		}
 	}
 }
@@ -340,7 +358,9 @@ func (w *ConfigFileWatcher) emitFileChangeEvent(ctx context.Context, filename st
 		WithContext(ctx).
 		WithChannels(true, false, false, true) // Logging and Operational channels
 
-	_ = w.coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Best effort
+	if err := w.coordinator.Emit(ctx, eventCtx); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // SetupDefaultWatchers registers default config files to watch
