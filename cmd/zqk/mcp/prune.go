@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"fmt"
 	"io"
 
 	"github.com/spf13/cobra"
@@ -50,11 +49,10 @@ func runPrune(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 
-	renderPruneHuman(out, report)
-	return nil
+	return renderPruneHuman(out, report)
 }
 
-func renderPruneHuman(out io.Writer, r *mcppkg.PruneReport) {
+func renderPruneHuman(out io.Writer, r *mcppkg.PruneReport) error {
 	mode := "APPLY"
 	if r.DryRun {
 		mode = "DRY-RUN"
@@ -63,17 +61,19 @@ func renderPruneHuman(out io.Writer, r *mcppkg.PruneReport) {
 	if r.Global {
 		scope = "global"
 	}
-	_, _ = fmt.Fprintf(out, "MCP Prune [%s] scope=%s scanned=%d pruned=%d\n", mode, scope, r.ScannedFiles, r.PrunedCount)
+	w := &mcpOutputWriter{out: out}
+	w.printf("MCP Prune [%s] scope=%s scanned=%d pruned=%d\n", mode, scope, r.ScannedFiles, r.PrunedCount)
 	if len(r.Pruned) == 0 {
-		_, _ = fmt.Fprintln(out, "  No stale ZQK-managed MCP entries found.")
-		return
+		w.println("  No stale ZQK-managed MCP entries found.")
+		return w.err
 	}
 	for _, entry := range r.Pruned {
 		action := "PRUNED"
 		if r.DryRun {
 			action = "WOULD PRUNE"
 		}
-		_, _ = fmt.Fprintf(out, "  [%s] %s (%s) key=%s pinned_root=%s (%s)\n",
+		w.printf("  [%s] %s (%s) key=%s pinned_root=%s (%s)\n",
 			action, entry.ConfigLabel, entry.ConfigPath, entry.ServerKey, entry.PinnedRoot, entry.Reason)
 	}
+	return w.err
 }

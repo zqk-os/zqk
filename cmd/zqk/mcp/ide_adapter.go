@@ -74,7 +74,11 @@ func runIDEAdapter(cmd *cobra.Command, _ []string) error {
 			// Normal return (e.g. stdin EOF); do not close stdin asynchronously.
 		case <-ctx.Done():
 			if stdin != nil {
-				_ = stdin.Close()
+				if closeErr := stdin.Close(); closeErr != nil {
+					logging.Fluent(logger).Debug("close stdin during ide-adapter shutdown failed").
+						WithError(closeErr).
+						Log()
+				}
 			}
 		}
 	})

@@ -18,10 +18,30 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	mcppkg "github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/when"
 	"gopkg.in/yaml.v3"
 )
 
 const doctorBudgetBuffer = 30 * time.Second
+
+type mcpOutputWriter struct {
+	out io.Writer
+	err error
+}
+
+func (w *mcpOutputWriter) printf(format string, args ...any) {
+	if w.err != nil {
+		return
+	}
+	_, w.err = fmt.Fprintf(w.out, format, args...)
+}
+
+func (w *mcpOutputWriter) println(args ...any) {
+	if w.err != nil {
+		return
+	}
+	_, w.err = fmt.Fprintln(w.out, args...)
+}
 
 // NewDoctorCmd creates the `mcp doctor` diagnostic command (#1342).
 func NewDoctorCmd() *cobra.Command {
@@ -86,7 +106,9 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 		return wErr
 	}
 	if !handled {
-		renderDoctorHuman(out, report)
+		if rErr := renderDoctorHuman(out, report); rErr != nil {
+			return rErr
+		}
 	}
 
 	if !report.OK {
@@ -117,14 +139,18 @@ func writeStructuredMCPReport(out io.Writer, format string, report any, label st
 		if err != nil {
 			return true, errfmt.Newf("marshal %s", label).Wrap(err)
 		}
-		_, _ = io.WriteString(out, string(b)+"\n")
+		if _, writeErr := io.WriteString(out, string(b)+"\n"); writeErr != nil {
+			return true, writeErr
+		}
 		return true, nil
 	case "yaml":
 		b, err := yaml.Marshal(report)
 		if err != nil {
 			return true, errfmt.Newf("marshal %s", label).Wrap(err)
 		}
-		_, _ = out.Write(b)
+		if _, writeErr := out.Write(b); writeErr != nil {
+			return true, writeErr
+		}
 		return true, nil
 	default:
 		return false, nil
@@ -181,72 +207,84 @@ func resolveDoctorContext(cmd *cobra.Command, opts mcppkg.DoctorOptions) (contex
 	}
 }
 
-func renderDoctorHuman(out io.Writer, r *mcppkg.DoctorReport) {
+func formatDoctorProbeLine(p mcppkg.DoctorProbeResult) string {
+	return when.Result[string]().
+		When(func() bool { return p.OK }).
+		Then(func() string {
+			return fmt.Sprintf("  [PASS] probe #%d: %dms, tools=%d, schema=%dB (~%d tokens) (%s %s)\n",
+				p.ProbeIndex, p.DurationMS, p.ToolCount, p.SchemaBytes, p.EstimatedTokens, p.ServerName, p.ServerVersion)
+		}).
+		OrElseWhen(func() bool { return p.Skipped }).
+		Then(func() string {
+			return fmt.Sprintf("  [SKIP] probe #%d: %s\n", p.ProbeIndex, p.Error)
+		}).
+		OrElse(func() string {
+			return fmt.Sprintf("  [FAIL] probe #%d: %dms, error=%s\n",
+				p.ProbeIndex, p.DurationMS, p.Error)
+		}).
+		Run()
+}
+
+func renderDoctorHuman(out io.Writer, r *mcppkg.DoctorReport) error {
+	w := &mcpOutputWriter{out: out}
 	statusText := "PASS"
 	if !r.OK {
 		statusText = "FAIL"
 	}
-	_, _ = fmt.Fprintf(out, "MCP Doctor [%s] host=%s root=%s\n", statusText, r.Host, r.ProjectRoot)
+	w.printf("MCP Doctor [%s] host=%s root=%s\n", statusText, r.Host, r.ProjectRoot)
 	if r.ConfigPath != "" {
-		_, _ = fmt.Fprintf(out, "Config: %s (server=%s)\n", r.ConfigPath, r.ServerKey)
+		w.printf("Config: %s (server=%s)\n", r.ConfigPath, r.ServerKey)
 	}
 	if r.ToolCount > 0 || r.SchemaBytes > 0 {
-		_, _ = fmt.Fprintf(out, "Tools: %d (schema_bytes=%d, estimated_tokens=~%d)\n", r.ToolCount, r.SchemaBytes, r.EstimatedTokens)
+		w.printf("Tools: %d (schema_bytes=%d, estimated_tokens=~%d)\n", r.ToolCount, r.SchemaBytes, r.EstimatedTokens)
 	}
 
 	if r.SideEffects != nil {
 		se := r.SideEffects
-		_, _ = fmt.Fprintf(out, "\nSide-Effects Guard: cmd=%q exit=%d watched=%d changes=%d\n",
+		w.printf("\nSide-Effects Guard: cmd=%q exit=%d watched=%d changes=%d\n",
 			strings.Join(se.Command, " "), se.ExitCode, se.WatchedConfigs, len(se.Changes))
 		if se.CommandError != "" {
-			_, _ = fmt.Fprintf(out, "  [FAIL] command error: %s\n", se.CommandError)
+			w.printf("  [FAIL] command error: %s\n", se.CommandError)
 		}
 		for _, ch := range se.Changes {
-			_, _ = fmt.Fprintf(out, "  [FAIL] %s %s (%s)\n", ch.ChangeType, ch.Path, ch.Label)
+			w.printf("  [FAIL] %s %s (%s)\n", ch.ChangeType, ch.Path, ch.Label)
 		}
 		if len(se.Changes) == 0 && se.CommandError == "" {
-			_, _ = fmt.Fprintf(out, "  [PASS] zero host-global config mutations detected\n")
+			w.printf("  [PASS] zero host-global config mutations detected\n")
 		}
-		return
+		return w.err
 	}
 
 	if len(r.Checks) > 0 {
-		_, _ = fmt.Fprintln(out, "\nChecks:")
+		w.println("\nChecks:")
 		for _, c := range r.Checks {
-			_, _ = fmt.Fprintf(out, "  [%s] %-26s %s\n", strings.ToUpper(c.Status), c.Name, c.Detail)
+			w.printf("  [%s] %-26s %s\n", strings.ToUpper(c.Status), c.Name, c.Detail)
 		}
 	}
 
 	if len(r.Probes) > 0 {
-		_, _ = fmt.Fprintln(out, "\nStdio Handshake Probes:")
+		w.println("\nStdio Handshake Probes:")
 		for _, p := range r.Probes {
-			if p.OK {
-				_, _ = fmt.Fprintf(out, "  [PASS] probe #%d: %dms, tools=%d, schema=%dB (~%d tokens) (%s %s)\n",
-					p.ProbeIndex, p.DurationMS, p.ToolCount, p.SchemaBytes, p.EstimatedTokens, p.ServerName, p.ServerVersion)
-			} else if p.Skipped {
-				_, _ = fmt.Fprintf(out, "  [SKIP] probe #%d: %s\n", p.ProbeIndex, p.Error)
-			} else {
-				_, _ = fmt.Fprintf(out, "  [FAIL] probe #%d: %dms, error=%s\n",
-					p.ProbeIndex, p.DurationMS, p.Error)
-			}
+			w.printf("%s", formatDoctorProbeLine(p))
 		}
 	}
 
 	if len(r.CrossRootAudit.ForeignProjectPins) > 0 {
-		_, _ = fmt.Fprintln(out, "\nForeign Project Pins:")
+		w.println("\nForeign Project Pins:")
 		for _, pin := range r.CrossRootAudit.ForeignProjectPins {
-			_, _ = fmt.Fprintf(out, "  [FAIL] %s (%s) -> %s\n", pin.Label, pin.Path, pin.PinnedRoot)
+			w.printf("  [FAIL] %s (%s) -> %s\n", pin.Label, pin.Path, pin.PinnedRoot)
 		}
 	}
 
 	if len(r.CrossRootAudit.HostGlobalPins) > 0 {
-		_, _ = fmt.Fprintln(out, "\nHost-Global Pins:")
+		w.println("\nHost-Global Pins:")
 		for _, pin := range r.CrossRootAudit.HostGlobalPins {
 			tag := "OTHER"
 			if pin.Matches {
 				tag = "MATCH"
 			}
-			_, _ = fmt.Fprintf(out, "  [%s] %s (%s) -> %s\n", tag, pin.Label, pin.Path, pin.PinnedRoot)
+			w.printf("  [%s] %s (%s) -> %s\n", tag, pin.Label, pin.Path, pin.PinnedRoot)
 		}
 	}
+	return w.err
 }

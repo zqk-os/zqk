@@ -13,7 +13,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"gopkg.in/yaml.v3"
 )
 
@@ -52,7 +54,13 @@ func runListTools(cmd *cobra.Command, out io.Writer, withCommand bool) error {
 	initCtx := pkgctx.NewCliInitializationContext(cli.ResolveProjectRoot, ".")
 	rootCmd := cmd.Root()
 	secCtx := pkgctx.NewSystemSecurityContext()
-	config, _ := mcp.LoadMCPConfig(initCtx.GetProjectRoot()) //nolint:errcheck // optional MCP config; nil config falls back to default tool profile
+	config, cfgErr := mcp.LoadMCPConfig(initCtx.GetProjectRoot())
+	if cfgErr != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileMCP))).
+			Debug("optional MCP config unavailable in list-tools; using default profile").
+			WithError(cfgErr).
+			Log()
+	}
 	profile, err := mcp.ResolveToolProfile("", config)
 	if err != nil {
 		return err
@@ -74,7 +82,9 @@ func runListTools(cmd *cobra.Command, out io.Writer, withCommand bool) error {
 					line = t.Name + "  # " + path
 				}
 			}
-			_, _ = io.WriteString(out, line+"\n")
+			if _, writeErr := io.WriteString(out, line+"\n"); writeErr != nil {
+				return writeErr
+			}
 		}
 		return nil
 	}
@@ -102,15 +112,15 @@ func writeStructuredListTools(out io.Writer, format, profile string, tools []mcp
 		if err != nil {
 			return errfmt.Newf("marshal list-tools json").Wrap(err)
 		}
-		_, _ = io.WriteString(out, string(b)+"\n")
-		return nil
+		_, writeErr := io.WriteString(out, string(b)+"\n")
+		return writeErr
 	}
 	b, err := yaml.Marshal(payload)
 	if err != nil {
 		return errfmt.Newf("marshal list-tools yaml").Wrap(err)
 	}
-	_, _ = out.Write(b)
-	return nil
+	_, writeErr := out.Write(b)
+	return writeErr
 }
 
 var equivalentCLICmdPattern = regexp.MustCompile(`Equivalent to '[^'\s]+\s+([^']+)'`)
@@ -150,10 +160,10 @@ func commandPathFromTool(t *mcp.Tool) string {
 		if schema, ok := t.InputSchema.(map[string]any); ok {
 			if props, ok := schema["properties"].(map[string]any); ok {
 				if cp, ok := props["_command_path"].(map[string]any); ok {
-					if def, ok := cp["default"].(string); ok && def != emptyValue {
+					if def := objects.GetString(cp, "default"); def != emptyValue {
 						return mcp.NormalizeCommandPath(def)
 					}
-					if c, ok := cp["const"].(string); ok && c != emptyValue {
+					if c := objects.GetString(cp, "const"); c != emptyValue {
 						return mcp.NormalizeCommandPath(c)
 					}
 				}

@@ -9,6 +9,10 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
+// mcpStorageContext aliases pkgctx.StorageContext so storageProviderAdapter satisfies
+// pkgmcp.StorageProvider without coupling the method signature directly to a foreign concrete struct.
+type mcpStorageContext = pkgctx.StorageContext
+
 // storageProviderAdapter adapts storage.ObjectStorageProvider to pkg/mcp.StorageProvider
 // so the MCP server can list and create objects without importing storage in pkg/mcp.
 type storageProviderAdapter struct {
@@ -24,7 +28,7 @@ func NewStorageProviderAdapter(s storage.ObjectStorageProvider) pkgmcp.StoragePr
 }
 
 // List implements pkgmcp.StorageProvider.
-func (a *storageProviderAdapter) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter any) (any, error) {
+func (a *storageProviderAdapter) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *mcpStorageContext, filter any) (any, error) {
 	lf := a.filterToListFilter(filter)
 	result, err := a.storage.List(ctx, secCtx, storageCtx, lf)
 	if err != nil {
