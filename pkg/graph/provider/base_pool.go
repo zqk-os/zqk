@@ -62,6 +62,97 @@ func NewBasePool(config *ConnectionConfig, maxSize int) *BasePool {
 	}
 }
 
+func (p *BasePool) runInLock(lockName string, fn func()) {
+	if err := concurrency.RunInLockWithLogger(
+		&p.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func (p *BasePool) runInRLock(lockName string, fn func()) {
+	if err := concurrency.RunInRLockWithLogger(
+		&p.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func (p *BasePool) markConnectionAcquired(lockName string) {
+	p.runInLock(lockName, func() {
+		p.stats.idle--
+		p.stats.active++
+	})
+}
+
+func rollbackOpenTransaction(conn ConnectionWrapper) {
+	if !conn.HasOpenTransaction() {
+		return
+	}
+	if tx := conn.GetOpenTransaction(); tx != nil {
+		if err := tx.Rollback(pkgctx.NewSystemContext()); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
+}
+
+func (p *BasePool) tryCreateConnection(createFn func() (ConnectionWrapper, error)) (ConnectionWrapper, bool, error) {
+	var currentActive int
+	p.runInRLock(LockNameBasePoolGetCheckActive, func() {
+		currentActive = p.stats.active
+	})
+
+	if currentActive >= p.maxSize {
+		return nil, false, nil
+	}
+	if createFn == nil {
+		return nil, true, &GraphError{
+			Code:    ErrorCodeConnectionFailed,
+			Message: "connection factory is nil",
+		}
+	}
+	conn, err := createFn()
+	if err != nil {
+		return nil, true, err
+	}
+	p.runInLock(LockNameBasePoolGetNewConn, func() {
+		p.stats.active++
+	})
+	return conn, true, nil
+}
+
+func (p *BasePool) waitForConnection(ctx context.Context) (ConnectionWrapper, error) {
+	p.runInLock(LockNameBasePoolGetWaitInc, func() {
+		p.stats.waitCount++
+	})
+
+	waitStart := time.Now()
+	select {
+	case <-ctx.Done():
+		waitDuration := time.Since(waitStart)
+		p.recordPoolMetric("pool_wait", buildPoolWaitMetric(waitDuration))
+		return nil, &GraphError{
+			Code:    ErrorCodeTimeout,
+			Message: "timeout waiting for connection from pool",
+			Cause:   ctx.Err(),
+		}
+	case conn := <-p.connections:
+		waitDuration := time.Since(waitStart)
+		p.recordPoolMetric("pool_wait", buildPoolWaitMetric(waitDuration))
+		p.recordPoolMetric("connection_acquired", buildConnectionAcquiredMetric(waitDuration))
+		p.markConnectionAcquired(LockNameBasePoolGetWaitUpdate)
+		return conn, nil
+	}
+}
+
 // GetConnection acquires a connection from the pool
 // Provider implementations should call this and then wrap the result
 func (p *BasePool) GetConnection(ctx context.Context, createFn func() (ConnectionWrapper, error)) (ConnectionWrapper, error) {
@@ -74,143 +165,44 @@ func (p *BasePool) GetConnection(ctx context.Context, createFn func() (Connectio
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	// Apply pool timeout if configured
 	if p.config.PoolTimeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, p.config.PoolTimeout)
 		defer cancel()
 	}
 
-	// Try to get existing connection (non-blocking)
 	select {
 	case conn := <-p.connections:
-		_ = concurrency.RunInLockWithLogger(
-			&p.mu, LockNameBasePoolGetUpdateStats, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				p.stats.idle--
-				p.stats.active++
-				return nil
-			},
-		)
+		p.markConnectionAcquired(LockNameBasePoolGetUpdateStats)
 		return conn, nil
 	default:
-		// No connection available, check if we can create a new one
-		var currentActive int
-		_ = concurrency.RunInRLockWithLogger(
-			&p.mu, LockNameBasePoolGetCheckActive, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				currentActive = p.stats.active
-				return nil
-			},
-		)
-
-		if currentActive < p.maxSize {
-			if createFn == nil {
-				return nil, &GraphError{
-					Code:    ErrorCodeConnectionFailed,
-					Message: "connection factory is nil",
-				}
-			}
-			// Create new connection (I/O outside lock)
-			conn, err := createFn()
-			if err != nil {
-				return nil, err
-			}
-			_ = concurrency.RunInLockWithLogger(
-				&p.mu, LockNameBasePoolGetNewConn, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					p.stats.active++
-					return nil
-				},
-			)
-			return conn, nil
+		conn, handled, err := p.tryCreateConnection(createFn)
+		if handled {
+			return conn, err
 		}
-
-		// At max capacity, wait for a connection to be returned
-		_ = concurrency.RunInLockWithLogger(
-			&p.mu, LockNameBasePoolGetWaitInc, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				p.stats.waitCount++
-				return nil
-			},
-		)
-
-		waitStart := time.Now()
-		select {
-		case <-ctx.Done():
-			waitDuration := time.Since(waitStart)
-			recorder := p.getPoolMetricsRecorder()
-			if recorder != nil && recorder.IsEnabled() {
-				builder := buildPoolWaitMetric(waitDuration)
-				_ = recorder.Record("pool_wait", builder)
-			}
-			return nil, &GraphError{
-				Code:    ErrorCodeTimeout,
-				Message: "timeout waiting for connection from pool",
-				Cause:   ctx.Err(),
-			}
-		case conn := <-p.connections:
-			waitDuration := time.Since(waitStart)
-			recorder := p.getPoolMetricsRecorder()
-			if recorder != nil && recorder.IsEnabled() {
-				waitBuilder := buildPoolWaitMetric(waitDuration)
-				_ = recorder.Record("pool_wait", waitBuilder)
-				acquiredBuilder := buildConnectionAcquiredMetric(waitDuration)
-				_ = recorder.Record("connection_acquired", acquiredBuilder)
-			}
-			_ = concurrency.RunInLockWithLogger(
-				&p.mu, LockNameBasePoolGetWaitUpdate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					p.stats.idle--
-					p.stats.active++
-					return nil
-				},
-			)
-			return conn, nil
-		}
+		return p.waitForConnection(ctx)
 	}
 }
 
 // ReturnConnection returns a connection to the pool with transaction safety
 func (p *BasePool) ReturnConnection(conn ConnectionWrapper) error {
-	// Safety: Rollback any open transaction
-	if conn.HasOpenTransaction() {
-		if tx := conn.GetOpenTransaction(); tx != nil {
-			//nolint:errcheck // Intentional error ignored
-			_ = tx.Rollback(pkgctx.NewSystemContext())
-		}
-	}
-
-	// Reset connection state
+	rollbackOpenTransaction(conn)
 	conn.Reset()
 
-	// Return to pool (non-blocking)
 	select {
 	case p.connections <- conn:
-		recorder := p.getPoolMetricsRecorder()
-		if recorder != nil && recorder.IsEnabled() {
-			releasedBuilder := buildConnectionReleasedMetric()
-			_ = recorder.Record("connection_released", releasedBuilder)
-		}
+		p.recordPoolMetric("connection_released", buildConnectionReleasedMetric())
 		var active, idle, maxSize int
-		_ = concurrency.RunInLockWithLogger(
-			&p.mu, LockNameBasePoolReturnUpdate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				p.stats.active--
-				p.stats.idle++
-				active = p.stats.active
-				idle = p.stats.idle
-				maxSize = p.maxSize
-				return nil
-			},
-		)
-		if recorder != nil && recorder.IsEnabled() {
-			sizeBuilder := buildPoolSizeChangeMetric(active, idle, maxSize)
-			_ = recorder.Record("pool_size_change", sizeBuilder)
-		}
+		p.runInLock(LockNameBasePoolReturnUpdate, func() {
+			p.stats.active--
+			p.stats.idle++
+			active = p.stats.active
+			idle = p.stats.idle
+			maxSize = p.maxSize
+		})
+		p.recordPoolMetric("pool_size_change", buildPoolSizeChangeMetric(active, idle, maxSize))
 		return nil
 	default:
-		// Pool is full, close the connection
 		return conn.CloseInternal()
 	}
 }
@@ -221,26 +213,25 @@ func (p *BasePool) Execute(ctx context.Context, createFn func() (ConnectionWrapp
 	if err != nil {
 		return err
 	}
-	//nolint:errcheck // Connection cleanup - error acceptable
-	defer func() { _ = p.ReturnConnection(conn) }()
+	defer func() {
+		if retErr := p.ReturnConnection(conn); retErr != nil {
+			logging.LogSwallowedError(retErr)
+		}
+	}()
 	return fn(conn)
 }
 
 // Stats returns pool statistics
 func (p *BasePool) Stats() PoolStats {
 	var stats PoolStats
-	_ = concurrency.RunInRLockWithLogger(
-		&p.mu, LockNameBasePoolStats, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			stats = PoolStats{
-				Active:    p.stats.active,
-				Idle:      p.stats.idle,
-				MaxSize:   p.stats.maxSize,
-				WaitCount: p.stats.waitCount,
-			}
-			return nil
-		},
-	)
+	p.runInRLock(LockNameBasePoolStats, func() {
+		stats = PoolStats{
+			Active:    p.stats.active,
+			Idle:      p.stats.idle,
+			MaxSize:   p.stats.maxSize,
+			WaitCount: p.stats.waitCount,
+		}
+	})
 	return stats
 }
 
@@ -248,18 +239,11 @@ func (p *BasePool) Stats() PoolStats {
 func (p *BasePool) Close() error {
 	close(p.connections)
 
-	// Close all connections in the pool
 	for conn := range p.connections {
-		// Rollback any open transactions
-		if conn.HasOpenTransaction() {
-			if tx := conn.GetOpenTransaction(); tx != nil {
-				//nolint:errcheck // Intentional error ignored
-				_ = tx.Rollback(pkgctx.NewSystemContext())
-			}
-			//nolint:errcheck // Connection cleanup - error acceptable
+		rollbackOpenTransaction(conn)
+		if err := conn.CloseInternal(); err != nil {
+			logging.LogSwallowedError(err)
 		}
-		//nolint:errcheck // Connection cleanup - error acceptable
-		_ = conn.CloseInternal()
 	}
 
 	return nil
@@ -268,7 +252,7 @@ func (p *BasePool) Close() error {
 // PrePopulate pre-populates the pool with initial connections
 func (p *BasePool) PrePopulate(ctx context.Context, createFn func() (ConnectionWrapper, error), count int) error {
 	if count <= 0 {
-		count = p.maxSize / 2 // Default to half the pool size
+		count = p.maxSize / 2
 	}
 	if count > p.maxSize {
 		count = p.maxSize
@@ -277,24 +261,18 @@ func (p *BasePool) PrePopulate(ctx context.Context, createFn func() (ConnectionW
 	for i := 0; i < count; i++ {
 		conn, err := createFn()
 		if err != nil {
-			// If we can't create initial connections, that's okay
-			// They'll be created on demand
 			continue
 		}
 
 		select {
 		case p.connections <- conn:
-			_ = concurrency.RunInLockWithLogger(
-				&p.mu, LockNameBasePoolPrepopulate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					p.stats.idle++
-					return nil
-				},
-			)
-		//nolint:errcheck // Connection cleanup - error acceptable
+			p.runInLock(LockNameBasePoolPrepopulate, func() {
+				p.stats.idle++
+			})
 		default:
-			// Pool is full (shouldn't happen during pre-population)
-			_ = conn.CloseInternal()
+			if closeErr := conn.CloseInternal(); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
 		}
 	}
 

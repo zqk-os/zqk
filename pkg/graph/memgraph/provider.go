@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/zqk-os/zqk/pkg/graph/provider"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 const (
@@ -160,8 +161,9 @@ func (w *singleConnectionWrapper) Close() error {
 // CloseConnection returns the connection to its pool and closes the pool.
 func (w *singleConnectionWrapper) CloseConnection() error {
 	// Return connection to pool, then close pool
-	//nolint:errcheck // Connection cleanup - error acceptable
-	_ = w.pool.ReturnConnection(w.conn)
+	if err := w.pool.ReturnConnection(w.conn); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return w.pool.Close()
 }
 

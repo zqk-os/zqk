@@ -11,6 +11,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/graph/provider"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -49,7 +50,9 @@ func StartServer(socketPath string, pool provider.ConnectionPool) error {
 	if err != nil {
 		return paths.WrapUnixSocketBindError(socketPath, err)
 	}
-	_ = fileutil.Chmod(socketPath, paths.FilePerm600)
+	if chmodErr := fileutil.Chmod(socketPath, paths.FilePerm600); chmodErr != nil {
+		logging.LogSwallowedError(chmodErr)
+	}
 
 	goroutinelabels.NewGoroutine("refactored_worker", "Refactored raw goroutine").
 		StartSimple(func() {

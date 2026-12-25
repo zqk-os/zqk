@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/when"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -168,6 +169,30 @@ func (s *MockStore) loadFromDisk() {
 	}
 }
 
+func (s *MockStore) runInWriteLock(fn func()) {
+	if err := concurrency.RunInLockWithLogger(
+		&s.mu, "mock_store_write", logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func (s *MockStore) runInReadLock(fn func()) {
+	if err := concurrency.RunInRLockWithLogger(
+		&s.mu, "mock_store_read", logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 func (s *MockStore) saveToDisk() {
 	path := s.getPersistPath()
 	if path == "" {
@@ -180,9 +205,18 @@ func (s *MockStore) saveToDisk() {
 		Nodes: s.nodes,
 		Edges: s.edges,
 	}
-	data, _ := json.MarshalIndent(state, "", "  ")
-	_ = fileutil.EnsureDir(filepath.Dir(path))
-	_ = fileutil.WriteSecureFile(path, data)
+	data, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return
+	}
+	if err := fileutil.EnsureDir(filepath.Dir(path)); err != nil {
+		logging.LogSwallowedError(err)
+		return
+	}
+	if err := fileutil.WriteSecureFile(path, data); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func (s *MockStore) getPersistPath() string {
@@ -204,9 +238,28 @@ func (s *MockStore) getPersistPath() string {
 	cacheDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.CacheDir)
 	if _, err := fileutil.Stat(cacheDir); err != nil {
 		// Try to create it if it doesn't exist
-		_ = fileutil.EnsureDir(cacheDir)
+		if mkErr := fileutil.EnsureDir(cacheDir); mkErr != nil {
+			logging.LogSwallowedError(mkErr)
+		}
 	}
 	return filepath.Join(cacheDir, "mock_graph.json")
+}
+
+func (s *MockStore) applyEdgeUpdates(fromID, toID, edgeType string, updates EdgeUpdates) error {
+	edge, ok := s.edges[edgeKey(fromID, toID, edgeType)]
+	if !ok {
+		return &GraphError{Code: ErrorCodeEdgeNotFound, Message: "edge not found"}
+	}
+	if updates.Properties != nil {
+		if edge.Properties == nil {
+			edge.Properties = make(map[string]any)
+		}
+		for k, v := range updates.Properties {
+			edge.Properties[k] = v
+		}
+	}
+	s.saveToDisk()
+	return nil
 }
 
 func (s *MockStore) applyNodeUpdates(id string, updates NodeUpdates, indexAccelerator bool) error {
@@ -446,20 +499,7 @@ func (c *MockConnection) UpdateEdge(ctx context.Context, fromID, toID string, ed
 	return concurrency.RunInLockWithLogger(
 		&c.store.mu, "mock_store_write", logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
-			edge, ok := c.store.edges[edgeKey(fromID, toID, edgeType)]
-			if !ok {
-				return &GraphError{Code: ErrorCodeEdgeNotFound, Message: "edge not found"}
-			}
-			if updates.Properties != nil {
-				if edge.Properties == nil {
-					edge.Properties = make(map[string]any)
-				}
-				for k, v := range updates.Properties {
-					edge.Properties[k] = v
-				}
-			}
-			c.store.saveToDisk()
-			return nil
+			return c.store.applyEdgeUpdates(fromID, toID, edgeType, updates)
 		},
 	)
 }
@@ -522,6 +562,80 @@ func (c *MockConnection) ExecuteQuery(ctx context.Context, query Query) (*QueryR
 	return c.executeQueryInternal(ctx, query, true)
 }
 
+const (
+	mockLockPropOwner     = "owner"
+	mockLockPropExpiresAt = "expiresAt"
+)
+
+func (c *MockConnection) executeMergeLockQuery(params map[string]any) *QueryResult {
+	resourceID, _ := params["resourceID"].(string)
+	ownerID, _ := params["ownerID"].(string)
+	now := getInt64(params["now"])
+	expiresAt := getInt64(params["expiresAt"])
+
+	var acquired bool
+	c.store.runInWriteLock(func() {
+		nodeID := "lock:" + resourceID
+		node, exists := c.store.nodes[nodeID]
+		if !exists {
+			c.store.nodes[nodeID] = &Node{
+				ID:         nodeID,
+				Labels:     []string{"Lock"},
+				Properties: map[string]any{objects.FieldKeyID: resourceID, mockLockPropOwner: ownerID, mockLockPropExpiresAt: expiresAt},
+			}
+			acquired = true
+			return
+		}
+		currentOwner, _ := node.Properties[mockLockPropOwner].(string)
+		currentExpires := getInt64(node.Properties[mockLockPropExpiresAt])
+		acquired = when.Result[bool]().
+			When(func() bool { return currentExpires < now }).
+			Then(func() bool {
+				node.Properties[mockLockPropOwner] = ownerID
+				node.Properties[mockLockPropExpiresAt] = expiresAt
+				return true
+			}).
+			OrElseWhen(func() bool { return currentOwner == ownerID }).
+			Then(func() bool {
+				node.Properties[mockLockPropExpiresAt] = expiresAt
+				return true
+			}).
+			OrElse(func() bool { return false }).
+			Run()
+	})
+
+	return &QueryResult{
+		Rows: []map[string]any{
+			{"acquired": acquired},
+		},
+	}
+}
+
+func (c *MockConnection) executeDeleteLockQuery(params map[string]any) *QueryResult {
+	resourceID, _ := params["resourceID"].(string)
+	ownerID, _ := params["ownerID"].(string)
+
+	c.store.runInWriteLock(func() {
+		nodeID := "lock:" + resourceID
+		if node, exists := c.store.nodes[nodeID]; exists {
+			if node.Properties[mockLockPropOwner] == ownerID {
+				delete(c.store.nodes, nodeID)
+			}
+		}
+	})
+	return &QueryResult{}
+}
+
+func (c *MockConnection) executeMatchAllNodesQuery() *QueryResult {
+	var nodes []*Node
+	c.store.runInReadLock(func() {
+		for _, node := range c.store.nodes {
+			nodes = append(nodes, node)
+		}
+	})
+	return &QueryResult{Nodes: nodes}
+}
+
 // executeQueryInternal executes a query (minimal support).
 func (c *MockConnection) executeQueryInternal(ctx context.Context, query Query, checkTx bool) (*QueryResult, error) {
 	if checkTx {
@@ -539,89 +653,17 @@ func (c *MockConnection) executeQueryInternal(ctx context.Context, query Query, 
 		}
 	}
 
-	const (
-		propOwner     = "owner"
-		propExpiresAt = "expiresAt"
-	)
-
 	if strings.Contains(query.Query, "MERGE (l:Lock") {
-		resourceID, _ := query.Params["resourceID"].(string)
-		ownerID, _ := query.Params["ownerID"].(string)
-
-		now := getInt64(query.Params["now"])
-		expiresAt := getInt64(query.Params["expiresAt"])
-
-		var acquired bool
-		_ = concurrency.RunInLockWithLogger(
-			&c.store.mu, "mock_store_write", logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				nodeID := "lock:" + resourceID
-				node, exists := c.store.nodes[nodeID]
-				if !exists {
-					c.store.nodes[nodeID] = &Node{
-						ID:         nodeID,
-						Labels:     []string{"Lock"},
-						Properties: map[string]any{objects.FieldKeyID: resourceID, propOwner: ownerID, propExpiresAt: expiresAt},
-					}
-					acquired = true
-				} else {
-					currentOwner, _ := node.Properties[propOwner].(string)
-					currentExpires := getInt64(node.Properties[propExpiresAt])
-
-					if currentExpires < now {
-						node.Properties[propOwner] = ownerID
-						node.Properties[propExpiresAt] = expiresAt
-						acquired = true
-					} else if currentOwner == ownerID {
-						node.Properties[propExpiresAt] = expiresAt
-						acquired = true
-					} else {
-						acquired = false
-					}
-				}
-				return nil
-			},
-		)
-
-		return &QueryResult{
-			Rows: []map[string]any{
-				{"acquired": acquired},
-			},
-		}, nil
+		return c.executeMergeLockQuery(query.Params), nil
 	}
 
 	if strings.Contains(query.Query, "DELETE l") && strings.Contains(query.Query, "MATCH (l:Lock") {
-		resourceID, _ := query.Params["resourceID"].(string)
-		ownerID, _ := query.Params["ownerID"].(string)
-
-		_ = concurrency.RunInLockWithLogger(
-			&c.store.mu, "mock_store_write", logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				nodeID := "lock:" + resourceID
-				if node, exists := c.store.nodes[nodeID]; exists {
-					if node.Properties[propOwner] == ownerID {
-						delete(c.store.nodes, nodeID)
-					}
-				}
-				return nil
-			},
-		)
-		return &QueryResult{}, nil
+		return c.executeDeleteLockQuery(query.Params), nil
 	}
 
 	// Return all nodes if query is very broad
 	if strings.Contains(query.Query, "MATCH (n) RETURN n") || strings.Contains(query.Query, "MATCH (n:Entity) RETURN n") {
-		var nodes []*Node
-		_ = concurrency.RunInRLockWithLogger(
-			&c.store.mu, "mock_store_read", logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				for _, node := range c.store.nodes {
-					nodes = append(nodes, node)
-				}
-				return nil
-			},
-		)
-		return &QueryResult{Nodes: nodes}, nil
+		return c.executeMatchAllNodesQuery(), nil
 	}
 
 	// Return empty result for unsupported queries
@@ -809,20 +851,7 @@ func (t *MockTransaction) UpdateEdge(ctx context.Context, fromID, toID string, e
 		return concurrency.RunInLockWithLogger(
 			&t.conn.store.mu, "mock_store_write", logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 			func() error {
-				edge, ok := t.conn.store.edges[edgeKey(fromID, toID, edgeType)]
-				if !ok {
-					return &GraphError{Code: ErrorCodeEdgeNotFound, Message: "edge not found"}
-				}
-				if updates.Properties != nil {
-					if edge.Properties == nil {
-						edge.Properties = make(map[string]any)
-					}
-					for k, v := range updates.Properties {
-						edge.Properties[k] = v
-					}
-				}
-				t.conn.store.saveToDisk()
-				return nil
+				return t.conn.store.applyEdgeUpdates(fromID, toID, edgeType, updates)
 			},
 		)
 	})
