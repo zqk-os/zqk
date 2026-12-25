@@ -88,20 +88,8 @@ func (h *ContextRefreshHandler) Execute(ctx context.Context, job *ScheduledJob) 
 	return RunContextRefreshViaPipeline(ctx, h, job)
 }
 
-// executeContextRefreshCore executes context refresh.
-// Called from RunContextRefreshViaPipeline NORMALIZE stage.
-func (h *ContextRefreshHandler) executeContextRefreshCore(ctx context.Context, job *ScheduledJob) error {
-	SLog(h.logger).Info(LogEventContextRefreshJobStart).
-		JobID(job.ID).
-		ProjectRoot(h.projectRoot).
-		Bool("storage_nil", h.storage == nil).
-		Log()
-
-	// Get security context
-	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
-
-	// List all context_refresh_schedule objects
+func (h *ContextRefreshHandler) listContextRefreshSchedules(ctx context.Context, secCtx *pkgctx.SecurityContext, job *ScheduledJob) ([]map[string]any, error) {
+	storageCtx := pkgctx.GetStorageContext()
 	filter := storagepkg.ListFilter{
 		Kind: objects.KindContextRefreshSchedule,
 	}
@@ -116,14 +104,13 @@ func (h *ContextRefreshHandler) executeContextRefreshCore(ctx context.Context, j
 		SLog(h.logger).Error(LogEventContextRefreshListFailed, err).
 			JobID(job.ID).
 			Log()
-		return errfmt.Newf("failed to list context_refresh_schedule objects").Wrap(err)
+		return nil, errfmt.Newf("failed to list context_refresh_schedule objects").Wrap(err)
 	}
-
 	if result == nil {
 		SLog(h.logger).Warn(LogEventContextRefreshListNil).
 			JobID(job.ID).
 			Log()
-		return nil
+		return nil, nil
 	}
 
 	SLog(h.logger).Info(LogEventContextRefreshListCompleted).
@@ -135,12 +122,117 @@ func (h *ContextRefreshHandler) executeContextRefreshCore(ctx context.Context, j
 		SLog(h.logger).Warn(LogEventContextRefreshNoSchedules).
 			JobID(job.ID).
 			ProjectRoot(h.projectRoot).
-			Bool("result_nil", result == nil).
+			Bool("result_nil", false).
 			Log()
-		return nil
+		return nil, nil
+	}
+	return result.Objects, nil
+}
+
+func (h *ContextRefreshHandler) processContextRefreshSchedule(ctx context.Context, secCtx *pkgctx.SecurityContext, job *ScheduledJob, policyObj map[string]any, now time.Time, scriptExecuted *bool) bool {
+	scheduleID := getStringFromMap(policyObj, objects.FieldKeyID)
+	if scheduleID == emptyValue {
+		SLog(h.logger).Warn(LogEventContextRefreshPolicyMissingID).
+			JobID(job.ID).
+			Log()
+		return false
 	}
 
-	policies := result.Objects
+	status := getStringFromMap(policyObj, "status")
+	if status != objects.ObjectStatusApproved && status != objects.ObjectStatusInProgress {
+		SLog(h.logger).Debug(LogEventContextRefreshPolicySkipStatus).
+			JobID(job.ID).
+			ScheduleID(scheduleID).
+			String("status", status).
+			Log()
+		return false
+	}
+
+	cadence := getStringFromMap(policyObj, "cadence")
+	if cadence == emptyValue {
+		SLog(h.logger).Warn(LogEventContextRefreshScheduleMissingCadence).
+			JobID(job.ID).
+			ScheduleID(scheduleID).
+			Log()
+		return false
+	}
+
+	var lastRefresh time.Time
+	if lastRefreshStr := getStringFromMap(policyObj, "last_refresh"); lastRefreshStr != emptyValue {
+		if parsed, err := time.Parse(time.RFC3339, lastRefreshStr); err == nil {
+			lastRefresh = parsed
+		}
+	}
+
+	cadenceDuration, err := parseCadence(cadence)
+	if err != nil {
+		SLog(h.logger).Warn(LogEventContextRefreshParseCadenceFailed).
+			JobID(job.ID).
+			ScheduleID(scheduleID).
+			String("cadence", cadence).
+			WithError(err).
+			Log()
+		return false
+	}
+
+	if !lastRefresh.IsZero() && now.Sub(lastRefresh) < cadenceDuration {
+		SLog(h.logger).Debug(LogEventContextRefreshNotNeededYet).
+			JobID(job.ID).
+			ScheduleID(scheduleID).
+			String("last_refresh", zqktime.FormatRFC3339UTC(lastRefresh)).
+			String("next_refresh", lastRefresh.Add(cadenceDuration).UTC().Format(time.RFC3339)).
+			Log()
+		return false
+	}
+
+	target := getStringFromMap(policyObj, "target")
+	if !*scriptExecuted {
+		if err := h.executeRefresh(ctx, scheduleID, target); err != nil {
+			SLog(h.logger).Error(LogEventContextRefreshExecuteFailed, err).
+				JobID(job.ID).
+				ScheduleID(scheduleID).
+				Log()
+			return false
+		}
+		*scriptExecuted = true
+	}
+
+	nextRefresh := now.Add(cadenceDuration)
+	updateFields := map[string]any{
+		objects.FieldKeyLastRefresh: now.Format(time.RFC3339),
+		objects.FieldKeyNextRefresh: nextRefresh.Format(time.RFC3339),
+	}
+	if err := h.updateSchedule(ctx, secCtx, scheduleID, updateFields); err != nil {
+		SLog(h.logger).Error(LogEventContextRefreshUpdatePolicyFailed, err).
+			JobID(job.ID).
+			ScheduleID(scheduleID).
+			Log()
+		return false
+	}
+
+	SLog(h.logger).Info(LogEventContextRefreshScheduleRefreshed).
+		JobID(job.ID).
+		ScheduleID(scheduleID).
+		Target(target).
+		Log()
+	return true
+}
+
+// executeContextRefreshCore executes context refresh.
+// Called from RunContextRefreshViaPipeline NORMALIZE stage.
+func (h *ContextRefreshHandler) executeContextRefreshCore(ctx context.Context, job *ScheduledJob) error {
+	SLog(h.logger).Info(LogEventContextRefreshJobStart).
+		JobID(job.ID).
+		ProjectRoot(h.projectRoot).
+		Bool("storage_nil", h.storage == nil).
+		Log()
+
+	secCtx := pkgctx.NewSystemSecurityContext()
+	policies, err := h.listContextRefreshSchedules(ctx, secCtx, job)
+	if err != nil || len(policies) == 0 {
+		return err
+	}
+
 	SLog(h.logger).Info(LogEventContextRefreshPoliciesFound).
 		JobID(job.ID).
 		PolicyCount(len(policies)).
@@ -149,111 +241,10 @@ func (h *ContextRefreshHandler) executeContextRefreshCore(ctx context.Context, j
 	now := time.Now().UTC()
 	refreshedCount := 0
 	scriptExecuted := false
-
 	for _, policyObj := range policies {
-		// Extract policy ID from object map
-		scheduleID := ""
-		if idField, ok := policyObj[objects.FieldKeyID]; ok {
-			if idStr, ok := idField.(string); ok {
-				scheduleID = idStr
-			}
+		if h.processContextRefreshSchedule(ctx, secCtx, job, policyObj, now, &scriptExecuted) {
+			refreshedCount++
 		}
-
-		if scheduleID == emptyValue {
-			SLog(h.logger).Warn(LogEventContextRefreshPolicyMissingID).
-				JobID(job.ID).
-				Log()
-			continue
-		}
-
-		// Extract status - only process approved or in_progress policies
-		status := getStringFromMap(policyObj, "status")
-		if status != objects.ObjectStatusApproved && status != objects.ObjectStatusInProgress {
-			SLog(h.logger).Debug(LogEventContextRefreshPolicySkipStatus).
-				JobID(job.ID).
-				ScheduleID(scheduleID).
-				String("status", status).
-				Log()
-			continue
-		}
-
-		// Extract cadence
-		cadence := getStringFromMap(policyObj, "cadence")
-		if cadence == emptyValue {
-			SLog(h.logger).Warn(LogEventContextRefreshScheduleMissingCadence).
-				JobID(job.ID).
-				ScheduleID(scheduleID).
-				Log()
-			continue
-		}
-
-		// Extract last_refresh
-		lastRefreshStr := getStringFromMap(policyObj, "last_refresh")
-		var lastRefresh time.Time
-		if lastRefreshStr != emptyValue {
-			if parsed, err := time.Parse(time.RFC3339, lastRefreshStr); err == nil {
-				lastRefresh = parsed
-			}
-		}
-
-		// Parse cadence and check if refresh is needed
-		cadenceDuration, err := parseCadence(cadence)
-		if err != nil {
-			SLog(h.logger).Warn(LogEventContextRefreshParseCadenceFailed).
-				JobID(job.ID).
-				ScheduleID(scheduleID).
-				String("cadence", cadence).
-				WithError(err).
-				Log()
-			continue
-		}
-
-		// Check if refresh is needed
-		needsRefresh := lastRefresh.IsZero() || now.Sub(lastRefresh) >= cadenceDuration
-		if !needsRefresh {
-			SLog(h.logger).Debug(LogEventContextRefreshNotNeededYet).
-				JobID(job.ID).
-				ScheduleID(scheduleID).
-				String("last_refresh", zqktime.FormatRFC3339UTC(lastRefresh)).
-				String("next_refresh", lastRefresh.Add(cadenceDuration).UTC().Format(time.RFC3339)).
-				Log()
-			continue
-		}
-
-		// Execute refresh
-		target := getStringFromMap(policyObj, "target")
-		if !scriptExecuted {
-			if err := h.executeRefresh(ctx, scheduleID, target); err != nil {
-				SLog(h.logger).Error(LogEventContextRefreshExecuteFailed, err).
-					JobID(job.ID).
-					ScheduleID(scheduleID).
-					Log()
-				continue
-			}
-			scriptExecuted = true
-		}
-
-		// Update last_refresh and next_refresh
-		nextRefresh := now.Add(cadenceDuration)
-		updateFields := map[string]any{
-			objects.FieldKeyLastRefresh: now.Format(time.RFC3339),
-			objects.FieldKeyNextRefresh: nextRefresh.Format(time.RFC3339),
-		}
-
-		if err := h.updateSchedule(ctx, secCtx, scheduleID, updateFields); err != nil {
-			SLog(h.logger).Error(LogEventContextRefreshUpdatePolicyFailed, err).
-				JobID(job.ID).
-				ScheduleID(scheduleID).
-				Log()
-			continue
-		}
-
-		SLog(h.logger).Info(LogEventContextRefreshScheduleRefreshed).
-			JobID(job.ID).
-			ScheduleID(scheduleID).
-			Target(target).
-			Log()
-		refreshedCount++
 	}
 
 	SLog(h.logger).Info(LogEventContextRefreshJobCompleted).

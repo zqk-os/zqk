@@ -22,7 +22,9 @@ func appendTestBundleJSONL(path, jobID string, entry map[string]any) {
 	}
 	testBundlesEventsMu.Lock()
 	defer testBundlesEventsMu.Unlock()
-	_ = fileutil.AppendJSONLine(path, entry)
+	if err := fileutil.AppendJSONLine(path, entry); err != nil {
+		wave5LogBestEffortErr("Failed to append test bundle JSONL line", err)
+	}
 }
 
 // AppendTestBundleEvent appends one JSONL event to the shared test-bundles/events.jsonl.
@@ -130,8 +132,10 @@ func (w *jobLogWriter) WriteLine(data []byte) error {
 func (w *jobLogWriter) Close(projectRoot string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	_ = w.file.Flush()
-	_ = w.fd.Close()
+	if err := w.file.Flush(); err != nil {
+		wave5LogBestEffortErr("Failed to flush job log writer", err)
+	}
+	wave5CloseWithDebugLog(w.fd, "Failed to close job log writer")
 	maxLines := config.GetMaxJobLogLines(projectRoot)
 	trimJobLogFileIfNeeded(w.path, maxLines)
 }

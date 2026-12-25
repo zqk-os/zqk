@@ -190,47 +190,59 @@ func (h *AuditAggregationHandler) writeAuditAggregationPartialOutcome(
 // producing duplicate audit_aggregation_metric stream entries. Two independent callers compete:
 // the scheduler cron job (SCH-002) and the MaintenanceRunner (which bypasses ConflictManager).
 // If the lock is already held, this run is skipped with a log warning and nil is returned.
+func (h *AuditAggregationHandler) acquireSingletonLock(job *ScheduledJob, jobID string) (func(), bool) {
+	if h.projectRoot == emptyValue {
+		return nil, true
+	}
+	jobLock, lockErr := NewJobLock(AuditAggregationSingletonLockID, h.projectRoot)
+	if lockErr != nil {
+		AuditAggregationLog(h.logger).Warn(LogEventAuditAggregationSingletonLockCreateFailed).
+			JobID(jobID).
+			WithError(lockErr).
+			Log()
+		return nil, true
+	}
+	acquired, tryErr := jobLock.TryAcquire()
+	if tryErr != nil {
+		AuditAggregationLog(h.logger).Warn(LogEventAuditAggregationSingletonLockTryAcquireFailed).
+			JobID(jobID).
+			WithError(tryErr).
+			Log()
+		return nil, true
+	}
+	if !acquired {
+		AuditAggregationLog(h.logger).Info(LogEventAuditAggregationSingletonLockHeldSkipExecution).
+			JobID(jobID).
+			Log()
+		if job != nil && job.ID != emptyValue {
+			WriteJobOutcome(h.projectRoot, job.ID, JobTypeAuditEventAggregation, map[string]any{
+				OutcomeKeyAggregationSkipped:    true,
+				OutcomeKeyAggregationSkipReason: OutcomeSkipReasonSingletonLock,
+			})
+		}
+		return nil, false
+	}
+	return func() {
+		if relErr := jobLock.Release(); relErr != nil {
+			AuditAggregationLog(h.logger).Warn(LogEventAuditAggregationSingletonLockReleaseFailed).
+				JobID(jobID).
+				WithError(relErr).
+				Log()
+		}
+	}, true
+}
+
 func (h *AuditAggregationHandler) Execute(ctx context.Context, job *ScheduledJob) error {
 	jobID := emptyValue
 	if job != nil {
 		jobID = job.ID
 	}
-	if h.projectRoot != emptyValue {
-		jobLock, lockErr := NewJobLock(AuditAggregationSingletonLockID, h.projectRoot)
-		if lockErr != nil {
-			AuditAggregationLog(h.logger).Warn(LogEventAuditAggregationSingletonLockCreateFailed).
-				JobID(jobID).
-				WithError(lockErr).
-				Log()
-		} else {
-			acquired, tryErr := jobLock.TryAcquire()
-			if tryErr != nil {
-				AuditAggregationLog(h.logger).Warn(LogEventAuditAggregationSingletonLockTryAcquireFailed).
-					JobID(jobID).
-					WithError(tryErr).
-					Log()
-			} else if !acquired {
-				AuditAggregationLog(h.logger).Info(LogEventAuditAggregationSingletonLockHeldSkipExecution).
-					JobID(jobID).
-					Log()
-				if job != nil && job.ID != emptyValue {
-					WriteJobOutcome(h.projectRoot, job.ID, JobTypeAuditEventAggregation, map[string]any{
-						OutcomeKeyAggregationSkipped:    true,
-						OutcomeKeyAggregationSkipReason: OutcomeSkipReasonSingletonLock,
-					})
-				}
-				return nil
-			} else {
-				defer func() {
-					if relErr := jobLock.Release(); relErr != nil {
-						AuditAggregationLog(h.logger).Warn(LogEventAuditAggregationSingletonLockReleaseFailed).
-							JobID(jobID).
-							WithError(relErr).
-							Log()
-					}
-				}()
-			}
-		}
+	releaseLock, proceed := h.acquireSingletonLock(job, jobID)
+	if !proceed {
+		return nil
+	}
+	if releaseLock != nil {
+		defer releaseLock()
 	}
 	return RunAuditAggregationViaPipeline(ctx, h, job)
 }

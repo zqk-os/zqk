@@ -42,7 +42,9 @@ func WriteTestBundleHealthStreamSummary(projectRoot string) (TestBundleHealthStr
 	if err != nil {
 		return out, errfmt.Newf("open health file").Wrap(err)
 	}
-	defer func() { _ = f.Close() }()
+	defer func() {
+		wave5CloseWithDebugLog(f, "Failed to close test bundle health file")
+	}()
 	sc := bufio.NewScanner(f)
 	// Bound work for very large files (summary is approximate line count for observability).
 	const maxScanLines = 500000

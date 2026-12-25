@@ -276,6 +276,204 @@ func (s *Scheduler) envelopeTickFollowupBusySkips(targetID string, env map[strin
 	return false, false, nil
 }
 
+func (s *Scheduler) resolveEnvelopeTickModeAndMaxTriggers(envelopeJob *ScheduledJob, out *EnvelopeTickDispatchOutcome) (string, int) {
+	mode := envelopeTickDispatchModeFromJob(envelopeJob.EnvironmentVariables)
+	if mode == "" {
+		mode = envelopeTickDispatchModeOff
+	}
+	out.Mode = mode
+	if mode != envelopeTickDispatchModeOn && mode != envelopeTickDispatchModeShadow && mode != envelopeTickDispatchModeOff {
+		if s.logger != nil {
+			DataCellEnvelopeTickLog(s.logger).Warn("data_cell_envelope_tick_dispatch_bad_mode").
+				JobID(envelopeJob.ID).
+				String("envelope_tick_dispatch_mode", mode).
+				Log()
+		}
+		mode = envelopeTickDispatchModeOff
+		out.Mode = mode
+	}
+	if mode == envelopeTickDispatchModeOff {
+		return mode, 0
+	}
+	maxTriggers, maxInvalid := envelopeTickDispatchMaxTriggersFromEnv(envelopeJob.EnvironmentVariables)
+	if maxInvalid && s.logger != nil {
+		DataCellEnvelopeTickLog(s.logger).Warn("data_cell_envelope_tick_dispatch_max_triggers_invalid").
+			JobID(envelopeJob.ID).
+			String(EnvKeyEnvelopeTickDispatchMaxTriggers, strings.TrimSpace(envelopeJob.EnvironmentVariables[EnvKeyEnvelopeTickDispatchMaxTriggers])).
+			Log()
+	}
+	return mode, maxTriggers
+}
+
+func (s *Scheduler) checkEnvelopeTickPolicySkip(envelopeJob *ScheduledJob, jt string, out *EnvelopeTickDispatchOutcome) bool {
+	token := envelopeJob.EnvironmentVariables["ENVELOPE_TICK_TOKEN"]
+	var tokenBypass bool
+	if token != "" {
+		if policy, ok := globalPolicyRegistry.GetOverride(token); ok {
+			tokenBypass = policy.BypassExecutionDepth
+			if _, denied := policy.DenyList[jt]; denied {
+				if s.logger != nil {
+					DataCellEnvelopeTickLog(s.logger).Info("data_cell_envelope_tick_dispatch_skip_denied_override").
+						String("token", zqkenv.MaskSensitiveValue("token", token)).
+						String("job_type", jt).
+						String("backend", "data-cell").
+						Log()
+				}
+				out.SkipDeniedEnv++
+				return true
+			}
+		}
+	}
+	if kind := envelopeJob.EnvironmentVariables["ENVELOPE_TICK_KIND"]; kind != "" {
+		if policy, ok := globalPolicyRegistry.GetKindOverride(kind); ok {
+			if _, denied := policy.DenyList[jt]; denied {
+				DataCellEnvelopeTickLog(s.logger).Info("data_cell_envelope_tick_dispatch_skip_denied_kind").
+					String("kind", kind).
+					String("job_type", jt)
+				out.SkipDeniedEnv++
+				return true
+			}
+			if !tokenBypass && policy.MaxDepth > 0 && envelopeJob.ExecutionDepth >= policy.MaxDepth {
+				DataCellEnvelopeTickLog(s.logger).Info("data_cell_envelope_tick_dispatch_skip_depth_limit").
+					String("kind", kind).
+					Int("max_depth", policy.MaxDepth).
+					Int("current_depth", envelopeJob.ExecutionDepth)
+				out.SkipDeniedEnv++
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *Scheduler) checkEnvelopeTickAllowAndTarget(envelopeJob *ScheduledJob, jt string, expand bool, extraAllow, denyExtra map[string]struct{}, out *EnvelopeTickDispatchOutcome) (string, bool) {
+	if envelopeTickDispatchHardDeny(jt) {
+		out.SkipDenied++
+		s.logEnvelopeTickFollowupSkip(envelopeJob.ID, "data_cell_envelope_tick_dispatch_skip_denied", jt)
+		return "", false
+	}
+	if denyExtra != nil {
+		if _, denied := denyExtra[jt]; denied {
+			out.SkipDeniedEnv++
+			s.logEnvelopeTickFollowupSkip(envelopeJob.ID, "data_cell_envelope_tick_dispatch_skip_denied_env", jt)
+			return "", false
+		}
+	}
+	if !envelopeTickDispatchJobTypeAllowed(jt, expand, extraAllow) {
+		out.SkipNotAllowlisted++
+		s.logEnvelopeTickFollowupSkip(envelopeJob.ID, "data_cell_envelope_tick_dispatch_skip_not_allowlisted", jt)
+		return "", false
+	}
+	targetID := ""
+	if s.TestHookEnvelopeTickTargetForJobType != nil {
+		targetID = strings.TrimSpace(s.TestHookEnvelopeTickTargetForJobType(jt))
+	}
+	if targetID == "" {
+		targetID = s.firstEnabledTriggerableJobIDForJobType(jt)
+	}
+	if targetID == "" {
+		out.SkipNoRegisteredJob++
+		s.logEnvelopeTickFollowupSkip(envelopeJob.ID, "data_cell_envelope_tick_dispatch_skip_no_job", jt)
+		return "", false
+	}
+	return targetID, true
+}
+
+func (s *Scheduler) logEnvelopeTickFollowupSkip(jobID, event, jt string) {
+	if s.logger == nil {
+		return
+	}
+	DataCellEnvelopeTickLog(s.logger).Info(event).
+		JobID(jobID).
+		String("followup_job_type", jt).
+		Log()
+}
+
+func (s *Scheduler) checkEnvelopeTickBusyAndRate(envelopeJob *ScheduledJob, jt, targetID string, maxTriggers int, dispatched int, committed map[string]struct{}, out *EnvelopeTickDispatchOutcome) bool {
+	runSkip, pendSkip, qPeekErr := s.envelopeTickFollowupBusySkips(targetID, envelopeJob.EnvironmentVariables, TriggerOriginDataCellEnvelopeTick)
+	if qPeekErr != nil && s.logger != nil {
+		DataCellEnvelopeTickLog(s.logger).Warn("data_cell_envelope_tick_dispatch_trigger_queue_peek_failed").
+			JobID(envelopeJob.ID).
+			String("followup_job_type", jt).
+			String("followup_job_id", targetID).
+			WithError(qPeekErr).
+			Log()
+	}
+	if runSkip {
+		out.SkipTargetRunning++
+		s.logEnvelopeTickTargetSkip(envelopeJob.ID, "data_cell_envelope_tick_dispatch_skip_target_running", jt, targetID)
+		return true
+	}
+	if pendSkip {
+		out.SkipTargetPendingTriggerQueue++
+		s.logEnvelopeTickTargetSkip(envelopeJob.ID, "data_cell_envelope_tick_dispatch_skip_target_pending_trigger_queue", jt, targetID)
+		return true
+	}
+	if _, dup := committed[targetID]; dup {
+		out.SkipDuplicateFollowupJobID++
+		s.logEnvelopeTickTargetSkip(envelopeJob.ID, "data_cell_envelope_tick_dispatch_skip_duplicate_followup_job_id", jt, targetID)
+		return true
+	}
+	if maxTriggers > 0 && dispatched >= maxTriggers {
+		out.SkipRateLimited++
+		if s.logger != nil {
+			DataCellEnvelopeTickLog(s.logger).Info("data_cell_envelope_tick_dispatch_skip_rate_limited").
+				JobID(envelopeJob.ID).
+				String("followup_job_type", jt).
+				Int("envelope_tick_dispatch_max_triggers", maxTriggers).
+				Log()
+		}
+		return true
+	}
+	return false
+}
+
+func (s *Scheduler) logEnvelopeTickTargetSkip(jobID, event, jt, targetID string) {
+	if s.logger == nil {
+		return
+	}
+	DataCellEnvelopeTickLog(s.logger).Info(event).
+		JobID(jobID).
+		String("followup_job_type", jt).
+		String("followup_job_id", targetID).
+		Log()
+}
+
+func (s *Scheduler) triggerEnvelopeTickTarget(triggerCtx context.Context, envelopeJob *ScheduledJob, jt, targetID, mode string, out *EnvelopeTickDispatchOutcome) {
+	if mode == envelopeTickDispatchModeShadow {
+		out.ShadowWouldTrigger++
+		if s.logger != nil {
+			DataCellEnvelopeTickLog(s.logger).Info("data_cell_envelope_tick_dispatch_shadow").
+				JobID(envelopeJob.ID).
+				String("followup_job_type", jt).
+				String("would_trigger_job_id", targetID).
+				Log()
+		}
+		return
+	}
+	if targetJob, ok := s.lookupJobInCache(targetID); ok {
+		targetJob.ExecutionDepth = envelopeJob.ExecutionDepth + 1
+	}
+	if err := s.TriggerJob(triggerCtx, targetID); err != nil && s.logger != nil {
+		out.TriggerFailed++
+		DataCellEnvelopeTickLog(s.logger).Warn("data_cell_envelope_tick_dispatch_trigger_failed").
+			JobID(envelopeJob.ID).
+			String("followup_job_type", jt).
+			String("followup_job_id", targetID).
+			WithError(err).
+			Log()
+		return
+	}
+	if s.logger != nil {
+		out.TriggeredOK++
+		DataCellEnvelopeTickLog(s.logger).Info("data_cell_envelope_tick_dispatch_triggered").
+			JobID(envelopeJob.ID).
+			String("followup_job_type", jt).
+			String("followup_job_id", targetID).
+			Log()
+	}
+}
+
 // DispatchEnvelopeTickResolvedJobs optionally triggers one enabled scheduler_job per resolved job_type
 // (first by sorted job id) when mode is "on"; "shadow" logs intent without triggering; "off" skips.
 func (s *Scheduler) DispatchEnvelopeTickResolvedJobs(ctx context.Context, envelopeJob *ScheduledJob, resolvedJobTypes []string) EnvelopeTickDispatchOutcome {
@@ -291,32 +489,9 @@ func (s *Scheduler) DispatchEnvelopeTickResolvedJobs(ctx context.Context, envelo
 	denyExtra := envelopeTickDispatchDenyExtraFromEnv(envelopeJob.EnvironmentVariables)
 	out.DenyExtraN = len(denyExtra)
 
-	mode := envelopeTickDispatchModeFromJob(envelopeJob.EnvironmentVariables)
-	if mode == "" {
-		mode = envelopeTickDispatchModeOff
-	}
-	out.Mode = mode
-
-	if mode != envelopeTickDispatchModeOn && mode != envelopeTickDispatchModeShadow && mode != envelopeTickDispatchModeOff {
-		if s.logger != nil {
-			DataCellEnvelopeTickLog(s.logger).Warn("data_cell_envelope_tick_dispatch_bad_mode").
-				JobID(envelopeJob.ID).
-				String("envelope_tick_dispatch_mode", mode).
-				Log()
-		}
-		mode = envelopeTickDispatchModeOff
-		out.Mode = mode
-	}
+	mode, maxTriggers := s.resolveEnvelopeTickModeAndMaxTriggers(envelopeJob, &out)
 	if mode == envelopeTickDispatchModeOff {
 		return out
-	}
-
-	maxTriggers, maxInvalid := envelopeTickDispatchMaxTriggersFromEnv(envelopeJob.EnvironmentVariables)
-	if maxInvalid && s.logger != nil {
-		DataCellEnvelopeTickLog(s.logger).Warn("data_cell_envelope_tick_dispatch_max_triggers_invalid").
-			JobID(envelopeJob.ID).
-			String(EnvKeyEnvelopeTickDispatchMaxTriggers, strings.TrimSpace(envelopeJob.EnvironmentVariables[EnvKeyEnvelopeTickDispatchMaxTriggers])).
-			Log()
 	}
 
 	resolvedJobTypes, dupJT := dedupeEnvelopeTickResolvedJobTypes(resolvedJobTypes)
@@ -330,194 +505,18 @@ func (s *Scheduler) DispatchEnvelopeTickResolvedJobs(ctx context.Context, envelo
 
 	triggerCtx := ContextWithTriggerOrigin(ctx, TriggerOriginDataCellEnvelopeTick)
 	var dispatched int
-	committedFollowupJobID := make(map[string]struct{})
-
+	committed := make(map[string]struct{})
 	for _, jt := range resolvedJobTypes {
-		if jt == "" {
+		if jt == "" || s.checkEnvelopeTickPolicySkip(envelopeJob, jt, &out) {
 			continue
 		}
-		// Token policy check (overrides)
-		token := envelopeJob.EnvironmentVariables["ENVELOPE_TICK_TOKEN"]
-		var tokenBypass bool
-		if token != "" {
-			if policy, ok := globalPolicyRegistry.GetOverride(token); ok {
-				tokenBypass = policy.BypassExecutionDepth
-				if _, denied := policy.DenyList[jt]; denied {
-					if s.logger != nil {
-						DataCellEnvelopeTickLog(s.logger).Info("data_cell_envelope_tick_dispatch_skip_denied_override").
-							String("token", zqkenv.MaskSensitiveValue("token", token)).
-							String("job_type", jt).
-							String("backend", "data-cell").
-							Log()
-					}
-					out.SkipDeniedEnv++
-					continue
-
-				}
-			}
-		}
-
-		// Per-kind override check
-		if kind := envelopeJob.EnvironmentVariables["ENVELOPE_TICK_KIND"]; kind != "" {
-			if policy, ok := globalPolicyRegistry.GetKindOverride(kind); ok {
-				if _, denied := policy.DenyList[jt]; denied {
-					DataCellEnvelopeTickLog(s.logger).Info("data_cell_envelope_tick_dispatch_skip_denied_kind").
-						String("kind", kind).
-						String("job_type", jt)
-					out.SkipDeniedEnv++
-					continue
-				}
-				// Depth limit check (if configured and not bypassed by token)
-				if !tokenBypass && policy.MaxDepth > 0 && envelopeJob.ExecutionDepth >= policy.MaxDepth {
-					DataCellEnvelopeTickLog(s.logger).Info("data_cell_envelope_tick_dispatch_skip_depth_limit").
-						String("kind", kind).
-						Int("max_depth", policy.MaxDepth).
-						Int("current_depth", envelopeJob.ExecutionDepth)
-					out.SkipDeniedEnv++
-					continue
-				}
-			}
-		}
-		if envelopeTickDispatchHardDeny(jt) {
-			out.SkipDenied++
-			if s.logger != nil {
-				DataCellEnvelopeTickLog(s.logger).Info("data_cell_envelope_tick_dispatch_skip_denied").
-					JobID(envelopeJob.ID).
-					String("followup_job_type", jt).
-					Log()
-			}
-			continue
-		}
-		if denyExtra != nil {
-			if _, denied := denyExtra[jt]; denied {
-				out.SkipDeniedEnv++
-				if s.logger != nil {
-					DataCellEnvelopeTickLog(s.logger).Info("data_cell_envelope_tick_dispatch_skip_denied_env").
-						JobID(envelopeJob.ID).
-						String("followup_job_type", jt).
-						Log()
-				}
-				continue
-			}
-		}
-		if !envelopeTickDispatchJobTypeAllowed(jt, expand, extraAllow) {
-			out.SkipNotAllowlisted++
-			if s.logger != nil {
-				DataCellEnvelopeTickLog(s.logger).Info("data_cell_envelope_tick_dispatch_skip_not_allowlisted").
-					JobID(envelopeJob.ID).
-					String("followup_job_type", jt).
-					Log()
-			}
-			continue
-		}
-		targetID := ""
-		if s.TestHookEnvelopeTickTargetForJobType != nil {
-			targetID = strings.TrimSpace(s.TestHookEnvelopeTickTargetForJobType(jt))
-		}
-		if targetID == "" {
-			targetID = s.firstEnabledTriggerableJobIDForJobType(jt)
-		}
-		if targetID == "" {
-			out.SkipNoRegisteredJob++
-			if s.logger != nil {
-				DataCellEnvelopeTickLog(s.logger).Info("data_cell_envelope_tick_dispatch_skip_no_job").
-					JobID(envelopeJob.ID).
-					String("followup_job_type", jt).
-					Log()
-			}
-			continue
-		}
-
-		runSkip, pendSkip, qPeekErr := s.envelopeTickFollowupBusySkips(targetID, envelopeJob.EnvironmentVariables, TriggerOriginDataCellEnvelopeTick)
-		if qPeekErr != nil && s.logger != nil {
-			DataCellEnvelopeTickLog(s.logger).Warn("data_cell_envelope_tick_dispatch_trigger_queue_peek_failed").
-				JobID(envelopeJob.ID).
-				String("followup_job_type", jt).
-				String("followup_job_id", targetID).
-				WithError(qPeekErr).
-				Log()
-		}
-		if runSkip {
-			out.SkipTargetRunning++
-			if s.logger != nil {
-				DataCellEnvelopeTickLog(s.logger).Info("data_cell_envelope_tick_dispatch_skip_target_running").
-					JobID(envelopeJob.ID).
-					String("followup_job_type", jt).
-					String("followup_job_id", targetID).
-					Log()
-			}
-			continue
-		}
-		if pendSkip {
-			out.SkipTargetPendingTriggerQueue++
-			if s.logger != nil {
-				DataCellEnvelopeTickLog(s.logger).Info("data_cell_envelope_tick_dispatch_skip_target_pending_trigger_queue").
-					JobID(envelopeJob.ID).
-					String("followup_job_type", jt).
-					String("followup_job_id", targetID).
-					Log()
-			}
-			continue
-		}
-
-		if _, dup := committedFollowupJobID[targetID]; dup {
-			out.SkipDuplicateFollowupJobID++
-			if s.logger != nil {
-				DataCellEnvelopeTickLog(s.logger).Info("data_cell_envelope_tick_dispatch_skip_duplicate_followup_job_id").
-					JobID(envelopeJob.ID).
-					String("followup_job_type", jt).
-					String("followup_job_id", targetID).
-					Log()
-			}
-			continue
-		}
-		if maxTriggers > 0 && dispatched >= maxTriggers {
-			out.SkipRateLimited++
-			if s.logger != nil {
-				DataCellEnvelopeTickLog(s.logger).Info("data_cell_envelope_tick_dispatch_skip_rate_limited").
-					JobID(envelopeJob.ID).
-					String("followup_job_type", jt).
-					Int("envelope_tick_dispatch_max_triggers", maxTriggers).
-					Log()
-			}
+		targetID, ok := s.checkEnvelopeTickAllowAndTarget(envelopeJob, jt, expand, extraAllow, denyExtra, &out)
+		if !ok || s.checkEnvelopeTickBusyAndRate(envelopeJob, jt, targetID, maxTriggers, dispatched, committed, &out) {
 			continue
 		}
 		dispatched++
-		committedFollowupJobID[targetID] = struct{}{}
-
-		if mode == envelopeTickDispatchModeShadow {
-			out.ShadowWouldTrigger++
-			if s.logger != nil {
-				DataCellEnvelopeTickLog(s.logger).Info("data_cell_envelope_tick_dispatch_shadow").
-					JobID(envelopeJob.ID).
-					String("followup_job_type", jt).
-					String("would_trigger_job_id", targetID).
-					Log()
-			}
-			continue
-		}
-		// Update target job execution depth
-		if targetJob, ok := s.lookupJobInCache(targetID); ok {
-			targetJob.ExecutionDepth = envelopeJob.ExecutionDepth + 1
-		}
-
-		if err := s.TriggerJob(triggerCtx, targetID); err != nil && s.logger != nil {
-
-			out.TriggerFailed++
-			DataCellEnvelopeTickLog(s.logger).Warn("data_cell_envelope_tick_dispatch_trigger_failed").
-				JobID(envelopeJob.ID).
-				String("followup_job_type", jt).
-				String("followup_job_id", targetID).
-				WithError(err).
-				Log()
-		} else if s.logger != nil {
-			out.TriggeredOK++
-			DataCellEnvelopeTickLog(s.logger).Info("data_cell_envelope_tick_dispatch_triggered").
-				JobID(envelopeJob.ID).
-				String("followup_job_type", jt).
-				String("followup_job_id", targetID).
-				Log()
-		}
+		committed[targetID] = struct{}{}
+		s.triggerEnvelopeTickTarget(triggerCtx, envelopeJob, jt, targetID, mode, &out)
 	}
 	return out
 }

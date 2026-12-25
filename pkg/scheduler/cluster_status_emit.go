@@ -21,7 +21,13 @@ func (s *Scheduler) emitClusterStatusAfterJob(job *ScheduledJob, runErr error) {
 		errMsg = runErr.Error()
 	}
 	rootID := hostservice.RootID(s.projectRoot)
-	nodeID, _ := os.Hostname()
+	nodeID, hostErr := os.Hostname()
+	if hostErr != nil {
+		SchedulerJobExecutionLog(s.logger).Debug("resolve hostname for cluster status failed").
+			WithError(hostErr).
+			JobID(job.ID).
+			Log()
+	}
 	bus := clusterstatus.NewBus(s.projectRoot, clusterstatus.DefaultTTL)
 	if err := bus.Emit(clusterstatus.Event{
 		NodeID:    nodeID,

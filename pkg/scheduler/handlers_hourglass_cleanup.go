@@ -93,6 +93,67 @@ func (h *HourglassCleanupHandler) schedulerLog() *SchedulerLogRoot {
 	return SLog(h.logger)
 }
 
+func parseHourglassCleanupConfig(job *ScheduledJob) (int, []string) {
+	cutoffMinutes := 5
+	targetSubstrings := []string{"go test", "mcp.test"}
+	if job == nil || job.EnvironmentVariables == nil {
+		return cutoffMinutes, targetSubstrings
+	}
+	if val, ok := job.EnvironmentVariables["HOURGLASS_CUTOFF_MINUTES"]; ok && val != emptyValue {
+		if parsed, err := strconv.Atoi(val); err == nil && parsed > 0 {
+			cutoffMinutes = parsed
+		}
+	}
+	if val, ok := job.EnvironmentVariables["HOURGLASS_TARGET_SUBSTRINGS"]; ok && val != emptyValue {
+		parts := strings.Split(val, ",")
+		targetSubstrings = make([]string, 0, len(parts))
+		for _, p := range parts {
+			if trimmed := strings.TrimSpace(p); trimmed != "" {
+				targetSubstrings = append(targetSubstrings, trimmed)
+			}
+		}
+	}
+	return cutoffMinutes, targetSubstrings
+}
+
+func matchesHourglassTarget(cmdline string, targetSubstrings []string) bool {
+	for _, sub := range targetSubstrings {
+		if strings.Contains(cmdline, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *HourglassCleanupHandler) maybeKillStalledProcess(p *process.Process, targetSubstrings []string, projectRoot string, cutoff time.Time) bool {
+	cmdline, err := p.Cmdline()
+	if err != nil || cmdline == "" || !matchesHourglassTarget(cmdline, targetSubstrings) {
+		return false
+	}
+	procCwd, cwdErr := p.Cwd()
+	if cwdErr != nil {
+		procCwd = ""
+	}
+	if !hourglassProcessBelongsToProjectRoot(cmdline, procCwd, projectRoot) {
+		return false
+	}
+	createTime, err := p.CreateTime()
+	if err != nil {
+		return false
+	}
+	if !time.UnixMilli(createTime).Before(cutoff) {
+		return false
+	}
+	h.schedulerLog().Info("hourglass_cleanup_killing_stalled_process").
+		Int("target_pid", int(p.Pid)).
+		ProjectRoot(projectRoot).
+		String("signal", syscall.SIGKILL.String()).
+		String("reason", "hourglass_stalled_test_cleanup").
+		String("cmdline", cmdline).
+		Log()
+	return p.Kill() == nil
+}
+
 func (h *HourglassCleanupHandler) Execute(ctx context.Context, job *ScheduledJob) error {
 	jobID := emptyValue
 	if job != nil {
@@ -120,74 +181,12 @@ func (h *HourglassCleanupHandler) Execute(ctx context.Context, job *ScheduledJob
 		return err
 	}
 
-	cutoffMinutes := 5
-	targetSubstrings := []string{"go test", "mcp.test"}
-
-	if job != nil && job.EnvironmentVariables != nil {
-		if val, ok := job.EnvironmentVariables["HOURGLASS_CUTOFF_MINUTES"]; ok && val != emptyValue {
-			if parsed, err := strconv.Atoi(val); err == nil && parsed > 0 {
-				cutoffMinutes = parsed
-			}
-		}
-		if val, ok := job.EnvironmentVariables["HOURGLASS_TARGET_SUBSTRINGS"]; ok && val != emptyValue {
-			parts := strings.Split(val, ",")
-			targetSubstrings = make([]string, 0, len(parts))
-			for _, p := range parts {
-				trimmed := strings.TrimSpace(p)
-				if trimmed != "" {
-					targetSubstrings = append(targetSubstrings, trimmed)
-				}
-			}
-		}
-	}
-
+	cutoffMinutes, targetSubstrings := parseHourglassCleanupConfig(job)
 	cutoff := time.Now().Add(-time.Duration(cutoffMinutes) * time.Minute)
 	killed := 0
-
 	for _, p := range procs {
-		cmdline, err := p.Cmdline()
-		if err != nil || cmdline == "" {
-			continue
-		}
-
-		isTarget := false
-		for _, sub := range targetSubstrings {
-			if strings.Contains(cmdline, sub) {
-				isTarget = true
-				break
-			}
-		}
-
-		if !isTarget {
-			continue
-		}
-
-		procCwd, _ := p.Cwd()
-		if !hourglassProcessBelongsToProjectRoot(cmdline, procCwd, projectRoot) {
-			continue
-		}
-
-		createTime, err := p.CreateTime()
-		if err != nil {
-			continue
-		}
-
-		startTime := time.UnixMilli(createTime)
-		if startTime.Before(cutoff) {
-			// Time to reap — log target PID, project root, signal, and reason before signaling.
-			h.schedulerLog().Info("hourglass_cleanup_killing_stalled_process").
-				Int("target_pid", int(p.Pid)).
-				ProjectRoot(projectRoot).
-				String("signal", syscall.SIGKILL.String()).
-				String("reason", "hourglass_stalled_test_cleanup").
-				String("cmdline", cmdline).
-				Log()
-
-			// Terminate hanging process
-			err = p.Kill()
-			if err == nil {
-				killed++
-			}
+		if h.maybeKillStalledProcess(p, targetSubstrings, projectRoot, cutoff) {
+			killed++
 		}
 	}
 

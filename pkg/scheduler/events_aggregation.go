@@ -262,7 +262,11 @@ func LastJobStartedAtFromDiagnostics(projectRoot, jobID string) (time.Time, bool
 	if err != nil {
 		return time.Time{}, false
 	}
-	defer func() { _ = f.Close() }()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			SLog(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Debug("Failed to close diagnostics log").WithError(closeErr).Log()
+		}
+	}()
 
 	startedMarker := []byte(auditEventSchedulerStarted)
 	jobIDMarker := []byte(jobID)

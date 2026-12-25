@@ -86,13 +86,15 @@ func (w *streamingOutputWriter) Preview() string {
 		return ""
 	}
 	var s string
-	_ = concurrency.RunInLock(&w.mu, func() error {
+	if err := concurrency.RunInLock(&w.mu, func() error {
 		if w.n == 0 {
 			return nil
 		}
 		s = string(w.ring[:w.n])
 		return nil
-	})
+	}); err != nil {
+		return ""
+	}
 	return s
 }
 
@@ -102,10 +104,12 @@ func (w *streamingOutputWriter) Len() int {
 		return 0
 	}
 	var n int
-	_ = concurrency.RunInLock(&w.mu, func() error {
+	if err := concurrency.RunInLock(&w.mu, func() error {
 		n = w.n
 		return nil
-	})
+	}); err != nil {
+		return 0
+	}
 	return n
 }
 

@@ -231,7 +231,10 @@ func (v *JobTypeViewCache) MarshalForDebug() string {
 	if v == nil {
 		return ""
 	}
-	b, _ := json.MarshalIndent(v, "", "  ")
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return ""
+	}
 	return string(b)
 }
 

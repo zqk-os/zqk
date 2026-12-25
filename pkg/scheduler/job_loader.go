@@ -88,64 +88,7 @@ func (jl *JobLoader) RefreshEnvironmentVariablesFromRaw(job *ScheduledJob, rawJo
 	jl.parseEnvironmentVariables(job, rawJob)
 }
 
-// HydrateJob converts a raw job object from storage into a ScheduledJob
-func (jl *JobLoader) HydrateJob(result map[string]any) (*ScheduledJob, error) {
-	jobID := koi.ID(result)
-	if jobID == "" {
-		return nil, errfmt.Errorf("job missing id field")
-	}
-
-	// Parse basic fields (map keys: objects.FieldKey* — spec-union field_keys.go)
-	jobType := koi.GetString(result, objects.FieldKeyJobType)
-	title := koi.Title(result)
-	description := koi.GetString(result, objects.FieldKeyDescription)
-	triggerType := koi.GetString(result, objects.FieldKeyTriggerType)
-	triggerType = ParseTriggerType(triggerType, jl.logger, jobID)
-
-	scheduleExpr := koi.GetString(result, objects.FieldKeyScheduleExpression)
-	workflowRef := koi.GetString(result, objects.FieldKeyWorkflowRef)
-	eventFilter := koi.GetString(result, objects.FieldKeyEventFilter)
-	lifecycleFilter := koi.GetString(result, objects.FieldKeyLifecycleFilter)
-
-	enabled := koi.GetBoolOr(result, objects.FieldKeyEnabled, false)
-	category := koi.GetStringOr(result, objects.FieldKeyCategory, "maintenance")
-	executionMode := koi.GetStringOr(result, objects.FieldKeyExecutionMode, "reusable")
-	transactional := koi.GetBoolOr(result, objects.FieldKeyTransactional, false)
-
-	maxRuntimeSeconds := koi.GetIntOr(result, objects.FieldKeyMaxRuntimeSeconds, 3600)
-	if maxRuntimeSeconds <= 0 {
-		maxRuntimeSeconds = 3600
-	}
-
-	// Validate trigger requirements
-	validation := ValidateTriggerRequirements(
-		triggerType, scheduleExpr, workflowRef, eventFilter, lifecycleFilter,
-		jl.logger, jobID, jl.metrics,
-	)
-	if !validation.Valid {
-		return nil, errfmt.Errorf("trigger validation failed: %s", validation.Reason)
-	}
-
-	// Skip one-time jobs that have already run
-	if executionMode == "one_time" {
-		if lastRun, ok := koi.GetTime(result, objects.FieldKeyLastRunAt); ok && !lastRun.IsZero() {
-			SchedulerJobLoaderLog(jl.logger).Debug(LogEventSchedulerJobLoaderSkippingOneTimeAlreadyRun).
-				JobID(jobID).
-				Log()
-			return nil, nil // Signal to skip
-		}
-	}
-
-	// Parse timestamps
-	var lastRunAt, nextRunAt *time.Time
-	if t, ok := koi.GetTime(result, objects.FieldKeyLastRunAt); ok {
-		lastRunAt = &t
-	}
-	if t, ok := koi.GetTime(result, objects.FieldKeyNextRunAt); ok {
-		nextRunAt = &t
-	}
-
-	// Parse log_level
+func (jl *JobLoader) parseLogLevelAndPriority(jobID string, result map[string]any) (string, string) {
 	logLevel := koi.GetStringOr(result, objects.FieldKeyLogLevel, "default")
 	if logLevel != "default" && logLevel != "verbose" && logLevel != "debug" {
 		SchedulerJobLoaderLog(jl.logger).Warn(LogEventSchedulerJobLoaderInvalidLogLevel).
@@ -163,47 +106,91 @@ func (jl *JobLoader) HydrateJob(result map[string]any) (*ScheduledJob, error) {
 			Log()
 		priority = JobPriorityNormal
 	}
+	return logLevel, priority
+}
 
-	allowParallel := koi.GetBoolOr(result, objects.FieldKeyAllowParallelExecution, false)
-	status := koi.Status(result)
+func hydrateJobTimestamps(result map[string]any) (*time.Time, *time.Time, time.Time) {
+	var lastRunAt, nextRunAt *time.Time
+	if t, ok := koi.GetTime(result, objects.FieldKeyLastRunAt); ok {
+		lastRunAt = &t
+	}
+	if t, ok := koi.GetTime(result, objects.FieldKeyNextRunAt); ok {
+		nextRunAt = &t
+	}
+	var createdAt time.Time
+	if t, ok := koi.GetTime(result, objects.FieldKeyCreatedAt); ok {
+		createdAt = t
+	}
+	return lastRunAt, nextRunAt, createdAt
+}
 
-	createdAt, _ := koi.GetTime(result, objects.FieldKeyCreatedAt)
+// HydrateJob converts a raw job object from storage into a ScheduledJob
+func (jl *JobLoader) HydrateJob(result map[string]any) (*ScheduledJob, error) {
+	jobID := koi.ID(result)
+	if jobID == "" {
+		return nil, errfmt.Errorf("job missing id field")
+	}
 
-	// Parse job-type-specific fields
+	jobType := koi.GetString(result, objects.FieldKeyJobType)
+	triggerType := ParseTriggerType(koi.GetString(result, objects.FieldKeyTriggerType), jl.logger, jobID)
+	scheduleExpr := koi.GetString(result, objects.FieldKeyScheduleExpression)
+	workflowRef := koi.GetString(result, objects.FieldKeyWorkflowRef)
+	eventFilter := koi.GetString(result, objects.FieldKeyEventFilter)
+	lifecycleFilter := koi.GetString(result, objects.FieldKeyLifecycleFilter)
+
+	executionMode := koi.GetStringOr(result, objects.FieldKeyExecutionMode, "reusable")
+	maxRuntimeSeconds := koi.GetIntOr(result, objects.FieldKeyMaxRuntimeSeconds, 3600)
+	if maxRuntimeSeconds <= 0 {
+		maxRuntimeSeconds = 3600
+	}
+
+	validation := ValidateTriggerRequirements(
+		triggerType, scheduleExpr, workflowRef, eventFilter, lifecycleFilter,
+		jl.logger, jobID, jl.metrics,
+	)
+	if !validation.Valid {
+		return nil, errfmt.Errorf("trigger validation failed: %s", validation.Reason)
+	}
+
+	if executionMode == "one_time" {
+		if lastRun, ok := koi.GetTime(result, objects.FieldKeyLastRunAt); ok && !lastRun.IsZero() {
+			SchedulerJobLoaderLog(jl.logger).Debug(LogEventSchedulerJobLoaderSkippingOneTimeAlreadyRun).
+				JobID(jobID).
+				Log()
+			return nil, nil // Signal to skip
+		}
+	}
+
+	lastRunAt, nextRunAt, createdAt := hydrateJobTimestamps(result)
+	logLevel, priority := jl.parseLogLevelAndPriority(jobID, result)
+
 	job := &ScheduledJob{
 		ID:                     jobID,
 		JobType:                jobType,
-		Category:               category,
-		Title:                  title,
-		Description:            description,
+		Category:               koi.GetStringOr(result, objects.FieldKeyCategory, "maintenance"),
+		Title:                  koi.Title(result),
+		Description:            koi.GetString(result, objects.FieldKeyDescription),
 		TriggerType:            triggerType,
 		ScheduleExpr:           scheduleExpr,
 		WorkflowRef:            workflowRef,
 		EventFilter:            eventFilter,
 		LifecycleFilter:        lifecycleFilter,
-		Enabled:                enabled,
-		Status:                 status,
+		Enabled:                koi.GetBoolOr(result, objects.FieldKeyEnabled, false),
+		Status:                 koi.Status(result),
 		ExecutionMode:          executionMode,
-		Transactional:          transactional,
+		Transactional:          koi.GetBoolOr(result, objects.FieldKeyTransactional, false),
 		MaxRuntimeSeconds:      maxRuntimeSeconds,
 		CreatedAt:              createdAt,
 		LastRunAt:              lastRunAt,
 		NextRunAt:              nextRunAt,
 		LogLevel:               logLevel,
 		Priority:               priority,
-		AllowParallelExecution: allowParallel,
+		AllowParallelExecution: koi.GetBoolOr(result, objects.FieldKeyAllowParallelExecution, false),
 	}
 
-	// Parse job-type-specific fields
 	jl.parseJobTypeFields(job, result)
-
-	// Parse environment_variables for every job type (single code path; no special-casing).
-	// All handlers that use job.EnvironmentVariables (run_wrapper, audit_event_aggregation,
-	// change_journal_aggregation, retention_tolerance, test_io, file_lock_metrics, etc.)
-	// receive the same treatment regardless of job_type.
 	jl.parseEnvironmentVariables(job, result)
 
-	// Record metrics
 	if jl.metrics != nil {
 		jl.metrics.RecordJobLoaded(jobID, jobType, triggerType)
 	}

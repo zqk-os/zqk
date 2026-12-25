@@ -126,10 +126,15 @@ func (s *Scheduler) FailJobAdmission(ctx context.Context, jobID, reason string) 
 			String("detail", "job not in cache or storage").
 			Log()
 		if s.storage != nil && s.secCtx != nil {
-			_ = s.storage.Update(pkgctx.WithCacheInvalidate(ctx, jobID), s.secCtx, jobID, map[string]any{
+			if err := s.storage.Update(pkgctx.WithCacheInvalidate(ctx, jobID), s.secCtx, jobID, map[string]any{
 				objects.FieldKeyEnabled: false,
 				objects.FieldKeyStatus:  StatusDisabled,
-			})
+			}); err != nil {
+				SchedulerTriggerQueueLog(s.logger).Debug("Failed to disable missing job after admission failure").
+					JobID(jobID).
+					WithError(err).
+					Log()
+			}
 		}
 		return
 	}
@@ -175,7 +180,7 @@ func (s *Scheduler) AdmitJobFromStorage(ctx context.Context, jobID string) bool 
 	} else {
 		job.ConcurrentAllowed = s.isConcurrentAllowed(job.JobType, job.Category)
 	}
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&s.jobsMu, LockNameSchedulerAdmitJobFromStorage, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			if existing, ok := s.jobs[jobID]; ok && existing != nil {
@@ -190,7 +195,12 @@ func (s *Scheduler) AdmitJobFromStorage(ctx context.Context, jobID string) bool 
 			}
 			return s.registerTriggeredJob(job)
 		},
-	)
+	); err != nil {
+		SchedulerTriggerQueueLog(s.logger).Warn("Failed to admit job from storage").
+			JobID(jobID).
+			WithError(err).
+			Log()
+	}
 	if _, ok := s.lookupJobInCache(jobID); !ok {
 		return false
 	}
@@ -269,7 +279,7 @@ func (s *Scheduler) scanAdmissionTimeouts(ctx context.Context) {
 	timeout := getSchedulerAdmissionTimeout()
 	now := time.Now().UTC()
 	var due []*ScheduledJob
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&s.jobsMu, lockNameAdmissionScanJobs, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			for _, job := range s.jobs {
@@ -292,7 +302,10 @@ func (s *Scheduler) scanAdmissionTimeouts(ctx context.Context) {
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		SchedulerJobManagementLog(s.logger).Debug("Admission timeout scan skipped").WithError(err).Log()
+		return
+	}
 	for _, job := range due {
 		if s.isJobOccupied(job) {
 			continue

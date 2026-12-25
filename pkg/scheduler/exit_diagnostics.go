@@ -3,12 +3,15 @@ package scheduler
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
 	"time"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqktime"
@@ -26,6 +29,24 @@ type ExitDiagnosticRecord struct {
 	Reason        string  `json:"reason"`
 	Signal        string  `json:"signal,omitempty"`
 	UptimeSeconds float64 `json:"uptime_seconds"`
+}
+
+// wave5CloseWithDebugLog closes a resource and logs any close error at debug level.
+func wave5CloseWithDebugLog(c io.Closer, msg string) {
+	if c == nil {
+		return
+	}
+	if err := c.Close(); err != nil {
+		wave5LogBestEffortErr(msg, err)
+	}
+}
+
+// wave5LogBestEffortErr logs a best-effort error at debug level using the system profile logger.
+func wave5LogBestEffortErr(msg string, err error) {
+	if err == nil {
+		return
+	}
+	SLog(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Debug(msg).WithError(err).Log()
 }
 
 // SchedulerDiagnosticsPath returns the path to <root>/.zqk/scheduler/diagnostics.jsonl.
@@ -71,7 +92,7 @@ func AppendExitDiagnostic(projectRoot string, rec ExitDiagnosticRecord) error {
 		return errfmt.Newf("failed to open scheduler diagnostics log").Wrap(err)
 	}
 	defer func() {
-		_ = f.Close()
+		wave5CloseWithDebugLog(f, "Failed to close scheduler diagnostics log")
 	}()
 
 	if _, err := f.Write(line); err != nil {
