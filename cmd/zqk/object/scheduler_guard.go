@@ -51,7 +51,8 @@ func runObjectSchedulerGuard(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	projectRoot, running, allowDegraded := cli.EvaluateCommandSchedulerState(cmd, resolveProjectRootForSchedulerGuard, schedulerRunningChecker)
-	block, _ := evaluateSchedulerGuard(req, running, allowDegraded)
+	block, warn := evaluateSchedulerGuard(req, running, allowDegraded)
+	_ = warn
 	if block {
 		if cli.Confirm("Scheduler daemon is down. Attempt auto-restart? [y/N]") {
 			if err := cli.AutoRestartDaemon(projectRoot); err != nil {

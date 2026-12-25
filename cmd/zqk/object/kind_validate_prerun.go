@@ -62,8 +62,11 @@ func resolveRequiredObjectKind(cmd *cobra.Command, proc *cli.Processor, args []s
 	}
 
 	rawKind := ""
-	if allowKindFlag && cmd != nil && cmd.Flags() != nil {
-		kindFlag, _ := cmd.Flags().GetString("kind")
+	if allowKindFlag && cmd != nil && cmd.Flags() != nil && cmd.Flags().Lookup("kind") != nil {
+		kindFlag, err := cmd.Flags().GetString("kind")
+		if err != nil {
+			return "", cli.Guard(cmd).Err(err).Return()
+		}
 		rawKind = strings.TrimSpace(kindFlag)
 	}
 	if rawKind == emptyValue && len(args) > 0 {

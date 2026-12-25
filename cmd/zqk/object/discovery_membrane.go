@@ -7,6 +7,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/authcred"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
@@ -55,7 +56,10 @@ func applyDiscoveryMembrane(cmd *cobra.Command, proc *cli.Processor, kinds []str
 	// S01/S02: list-kinds/create UX cannot advertise kinds missing a storage membrane
 	dkm := objects.GetGlobalKindMapper()
 	kmPath := filepath.Join(projectRoot, paths.ProcessInternalConfigsDir, paths.KindMappingsConfigFile)
-	kmCfg, _ := objects.LoadKindMappingsConfig(kmPath)
+	kmCfg, err := objects.LoadKindMappingsConfig(kmPath)
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	var membraneFiltered []string
 	for _, k := range filtered {

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -26,14 +27,20 @@ var parkAllowedTargets = map[string]struct{}{
 // NewParkCmd creates object park — move to deferred, roadmap, or archived along a real lifecycle edge.
 func NewParkCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewObjectParkCommandBuilder()
-	_ = cmd.MarkFlagRequired("to")
+	if err := cmd.MarkFlagRequired("to"); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	cli.BindAsyncProgress(cmd, runPark)
 	return cmd
 }
 
 func runPark(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		to, _ := cmd.Flags().GetString("to")
+		var flags clipkg.FlagBag
+		to := flags.String(cmd, "to")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 		to = strings.TrimSpace(strings.ToLower(to))
 		if to == emptyValue {
 			return errfmt.Errorf("object park requires --to (deferred|roadmap|archived)")

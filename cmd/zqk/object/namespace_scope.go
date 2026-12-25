@@ -135,21 +135,31 @@ func setHiddenOutsideScope(scope *NamespaceQueryScope, total, scopedCount int) {
 	scope.HiddenOutsideScope = &hidden
 }
 
-// enrichHiddenOutsideScope counts objects outside the applied namespace filter
-// when isolation is active. Best-effort; errors leave HiddenOutsideScope unset.
-func enrichHiddenOutsideScope(proc *cli.Processor, kind string, filters map[string]any, scopedCount int, scope *NamespaceQueryScope) {
-	if scope == nil || kind == "" {
-		return
+func prepareHiddenOutsideScopeQuery(proc *cli.Processor, filters map[string]any, scope *NamespaceQueryScope) (map[string]any, bool) {
+	if scope == nil {
+		return nil, false
 	}
 	zero := 0
 	if !scope.IsolationActive {
 		scope.HiddenOutsideScope = &zero
+		return nil, false
+	}
+	if proc == nil || proc.Storage() == nil {
+		return nil, false
+	}
+	return cloneFiltersWithoutNamespace(filters), true
+}
+
+// enrichHiddenOutsideScope counts objects outside the applied namespace filter
+// when isolation is active. Best-effort; errors leave HiddenOutsideScope unset.
+func enrichHiddenOutsideScope(proc *cli.Processor, kind string, filters map[string]any, scopedCount int, scope *NamespaceQueryScope) {
+	if kind == "" {
 		return
 	}
-	if proc == nil {
+	unscoped, ok := prepareHiddenOutsideScopeQuery(proc, filters, scope)
+	if !ok {
 		return
 	}
-	unscoped := cloneFiltersWithoutNamespace(filters)
 	total, err := proc.Storage().Count(proc.OperationContext(), proc.SecurityContext(), storage.ListFilter{
 		Kind:    kind,
 		Filters: unscoped,
@@ -163,18 +173,10 @@ func enrichHiddenOutsideScope(proc *cli.Processor, kind string, filters map[stri
 // enrichHiddenOutsideScopeAllKinds counts objects outside the applied namespace
 // filter across multiple kinds when isolation is active.
 func enrichHiddenOutsideScopeAllKinds(proc *cli.Processor, kinds []string, filters map[string]any, scopedCount int, elevated bool, scope *NamespaceQueryScope) {
-	if scope == nil {
+	unscoped, ok := prepareHiddenOutsideScopeQuery(proc, filters, scope)
+	if !ok {
 		return
 	}
-	zero := 0
-	if !scope.IsolationActive {
-		scope.HiddenOutsideScope = &zero
-		return
-	}
-	if proc == nil || proc.Storage() == nil {
-		return
-	}
-	unscoped := cloneFiltersWithoutNamespace(filters)
 
 	total := 0
 	for _, kind := range kinds {

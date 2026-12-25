@@ -79,7 +79,9 @@ func NewDaemonCmd() *cobra.Command {
 				if err != nil {
 					var alreadyRunning *singleton.ErrDaemonAlreadyRunning
 					if errors.As(err, &alreadyRunning) {
-						_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Privileged-writer daemon is already running for %s (PID: %d). Existing instance retained.\n", projectRoot, alreadyRunning.PID)))
+						if writeErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("Privileged-writer daemon is already running for %s (PID: %d). Existing instance retained.\n", projectRoot, alreadyRunning.PID))); writeErr != nil {
+							logging.LogSwallowedError(writeErr)
+						}
 						return nil
 					}
 					return err
@@ -94,7 +96,9 @@ func NewDaemonCmd() *cobra.Command {
 					return errfmt.Errorf("failed to create socket directory: %w", err)
 				}
 				// Clean up old socket if it exists
-				_ = fileutil.Remove(socketPath)
+				if removeErr := fileutil.Remove(socketPath); removeErr != nil && !os.IsNotExist(removeErr) {
+					logging.LogSwallowedError(removeErr)
+				}
 
 				listener, err := storage.StartIPCServer(socketPath, daemon)
 				if err != nil {
@@ -102,7 +106,9 @@ func NewDaemonCmd() *cobra.Command {
 				}
 				defer listener.Close()
 
-				_ = fileutil.Chmod(socketPath, daemonSocketPerm)
+				if chmodErr := fileutil.Chmod(socketPath, daemonSocketPerm); chmodErr != nil {
+					return errfmt.Errorf("failed to set daemon socket permissions: %w", chmodErr)
+				}
 
 				// Structured log start (POL-CODE-007)
 				logging.Fluent(logger).Info("Privileged writer daemon listening").Path(socketPath).Log()

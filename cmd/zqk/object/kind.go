@@ -173,7 +173,9 @@ func RegisterDynamicKindCommands(objectCmd *cobra.Command) {
 	registry := objects.GetGlobalFieldRegistry()
 	if err := registry.LoadFields(); err != nil {
 		if registry.TryReloadFromFindSpecsDir() {
-			_ = registry.LoadFields()
+			if reloadErr := registry.LoadFields(); reloadErr != nil {
+				logging.LogSwallowedError(reloadErr)
+			}
 		} else {
 			return
 		}
@@ -181,7 +183,9 @@ func RegisterDynamicKindCommands(objectCmd *cobra.Command) {
 	kinds, err := registry.GetAllKinds()
 	if err != nil || len(kinds) == 0 {
 		if registry.TryReloadFromFindSpecsDir() {
-			_ = registry.LoadFields()
+			if reloadErr := registry.LoadFields(); reloadErr != nil {
+				logging.LogSwallowedError(reloadErr)
+			}
 			kinds, err = registry.GetAllKinds()
 		}
 	}

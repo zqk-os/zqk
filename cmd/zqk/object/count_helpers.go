@@ -185,9 +185,12 @@ func countProcessDirYAMLFiles(projectRoot, kind string) int {
 		return 0
 	}
 	count := 0
-	_ = filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil //nolint:nilerr // best-effort directory walk
+	if walkErr := filepath.WalkDir(base, func(path string, d fs.DirEntry, entryErr error) error {
+		if entryErr != nil {
+			return entryErr
+		}
+		if d.IsDir() {
+			return nil
 		}
 		name := d.Name()
 		if strings.HasSuffix(name, ".yaml") || strings.HasSuffix(name, ".yml") {
@@ -197,7 +200,9 @@ func countProcessDirYAMLFiles(projectRoot, kind string) int {
 			return fs.SkipAll
 		}
 		return nil
-	})
+	}); walkErr != nil {
+		logging.LogSwallowedError(walkErr)
+	}
 	return count
 }
 
@@ -309,7 +314,7 @@ func countSingleKindWithGrouping(cmd *cobra.Command, proc *cli.Processor, kind s
 		GroupBy: groupBy,
 	}
 
-	storageCtx := pkgctx.NewGroupingStorageContext(0)
+	storageCtx := pkgctx.GetStorageContext()
 	storageCtx.EnableGrouping = true
 
 	result, err := proc.Storage().List(proc.OperationContext(), proc.SecurityContext(), storageCtx, listFilter)

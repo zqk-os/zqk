@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -68,13 +69,18 @@ func runTemplate(cmd *cobra.Command, args []string) error {
 		// Generate template
 		template := generateTemplate(kind, kindFields, resolveIDValidator(proc), proc.Logger())
 
-		// Get output flag (from common flags)
-		//nolint:errcheck // Flag get - error indicates flag not set, default used
-		outputPath, _ := cmd.Flags().GetString(cli.FlagOutput)
+		var outputPath string
+		if cmd != nil && cmd.Flags() != nil && cmd.Flags().Lookup(cli.FlagOutput) != nil {
+			var flagBag clipkg.FlagBag
+			outputPath = flagBag.String(cmd, cli.FlagOutput)
+			if err := flagBag.Err(); err != nil {
+				return err
+			}
+		}
 
 		// Write template ("-" / empty → stdout; POSIX convention for CLI --output)
 		if outputPath != emptyValue && outputPath != "-" {
-			if err := fileutil.WriteFile(outputPath, []byte(template), paths.FilePerm644); err != nil { //nolint:gosec // Template files - 0600 is acceptable for user-readable templates
+			if err := fileutil.WriteSecureFile(outputPath, []byte(template)); err != nil {
 				logging.FluentEvent(proc.Logger()).Error("Failed to write template file", err).
 					Path(outputPath).
 					Log()
@@ -86,7 +92,9 @@ func runTemplate(cmd *cobra.Command, args []string) error {
 			// Write status message to stdout only (do not use WriteOutput; it would overwrite the file with the message)
 			msg := fmt.Sprintf("Template written to: %s\n", outputPath)
 			if w := getCommandOutputWriter(cmd); w != nil {
-				_, _ = w.Write([]byte(msg))
+				if _, writeErr := w.Write([]byte(msg)); writeErr != nil {
+					logging.LogSwallowedError(writeErr)
+				}
 			}
 			return nil
 		}
@@ -98,18 +106,45 @@ func runTemplate(cmd *cobra.Command, args []string) error {
 func generateTemplate(kind string, kindFields *objects.KindFields, idValidator *validation.IDValidator, _ *logging.EventLogger) string {
 	var builder strings.Builder
 
-	// Write header comment
-	fmt.Fprintf(&builder, "# Template for %s object\n", kind)
-	fmt.Fprintf(&builder, "# Fill in the values below and use: %s object create %s --file <this-file>\n", paths.CLICommandName, kind)
+	writeTemplateHeader(&builder, kind, idValidator)
+	fmt.Fprintf(&builder, "kind: %s\n", kind)
+	fmt.Fprintf(&builder, "schema_version: %q\n\n", objectSchemaV2)
+
+	originStatus, allStatusValues := loadLifecycleStatusInfo(kind)
+	requiredFields, optionalFields := partitionTemplateFields(kind, kindFields)
+
+	if len(requiredFields) > 0 {
+		builder.WriteString("# Required fields\n")
+		for i := range requiredFields {
+			field := requiredFields[i]
+			writeFieldTemplate(&builder, &field, true, originStatus, allStatusValues)
+		}
+		builder.WriteString("\n")
+	}
+
+	if len(optionalFields) > 0 {
+		builder.WriteString("# Optional fields (uncomment and fill in as needed)\n")
+		for i := range optionalFields {
+			field := optionalFields[i]
+			writeFieldTemplate(&builder, &field, false, originStatus, allStatusValues)
+		}
+	}
+
+	return builder.String()
+}
+
+func writeTemplateHeader(builder *strings.Builder, kind string, idValidator *validation.IDValidator) {
+	fmt.Fprintf(builder, "# Template for %s object\n", kind)
+	fmt.Fprintf(builder, "# Fill in the values below and use: %s object create %s --file <this-file>\n", paths.CLICommandName, kind)
 	if idValidator != nil {
 		if err := idValidator.LoadPatterns(); err == nil {
 			prefixes := idValidator.GetValidPrefixes(kind)
 			pattern := idValidator.GetPattern(kind)
 			if len(prefixes) > 0 {
-				fmt.Fprintf(&builder, "# Accepted ID prefixes: %s\n", strings.Join(prefixes, ", "))
+				fmt.Fprintf(builder, "# Accepted ID prefixes: %s\n", strings.Join(prefixes, ", "))
 			}
 			if pattern != emptyValue {
-				fmt.Fprintf(&builder, "# Accepted ID pattern: %s\n", pattern)
+				fmt.Fprintf(builder, "# Accepted ID pattern: %s\n", pattern)
 			}
 			if len(prefixes) > 0 || pattern != emptyValue {
 				builder.WriteString("# (Omit 'id' to auto-generate a valid ID)\n")
@@ -117,18 +152,9 @@ func generateTemplate(kind string, kindFields *objects.KindFields, idValidator *
 		}
 	}
 	builder.WriteString("# (Temp files named tmp-* or tmp_* are automatically removed after successful creation unless --keep-file is set)\n\n")
+}
 
-	// Start YAML object
-	builder.WriteString("kind: ")
-	builder.WriteString(kind)
-	builder.WriteString("\n")
-
-	// Add schema version
-	_, _ = fmt.Fprintf(&builder, "schema_version: %q\n\n", objectSchemaV2)
-
-	// Load lifecycle to get origin status and all status values
-	var originStatus string
-	var allStatusValues []string
+func loadLifecycleStatusInfo(kind string) (originStatus string, allStatusValues []string) {
 	lifecycleLoader := objects.GetGlobalLifecycleLoader()
 	lifecycle, err := lifecycleLoader.LoadLifecycle(kind)
 	when.When(func() bool { return err == nil }).Then(func() {
@@ -142,11 +168,10 @@ func generateTemplate(kind string, kindFields *objects.KindFields, idValidator *
 		originStatus = "proposed"
 		allStatusValues = []string{"proposed", "approved", objectStatusInProgress, "implemented", objectStatusArchived}
 	}).Run()
+	return originStatus, allStatusValues
+}
 
-	// Add required fields first
-	requiredFields := []objects.FieldInfo{}
-	optionalFields := []objects.FieldInfo{}
-
+func partitionTemplateFields(kind string, kindFields *objects.KindFields) (requiredFields, optionalFields []objects.FieldInfo) {
 	specializedSet := make(map[string]bool, len(kindFields.SpecializedFields))
 	for i := range kindFields.SpecializedFields {
 		specializedSet[kindFields.SpecializedFields[i].Name] = true
@@ -154,7 +179,6 @@ func generateTemplate(kind string, kindFields *objects.KindFields, idValidator *
 
 	for i := range kindFields.AllFields {
 		field := &kindFields.AllFields[i]
-		// Skip kind and schema_version (already added)
 		if field.Name == "kind" || field.Name == "schema_version" {
 			continue
 		}
@@ -191,27 +215,7 @@ func generateTemplate(kind string, kindFields *objects.KindFields, idValidator *
 			})
 		}
 	}
-
-	// Write required fields
-	if len(requiredFields) > 0 {
-		builder.WriteString("# Required fields\n")
-		for i := range requiredFields {
-			field := requiredFields[i]
-			writeFieldTemplate(&builder, &field, true, originStatus, allStatusValues)
-		}
-		builder.WriteString("\n")
-	}
-
-	// Write optional fields with comments
-	if len(optionalFields) > 0 {
-		builder.WriteString("# Optional fields (uncomment and fill in as needed)\n")
-		for i := range optionalFields {
-			field := optionalFields[i]
-			writeFieldTemplate(&builder, &field, false, originStatus, allStatusValues)
-		}
-	}
-
-	return builder.String()
+	return requiredFields, optionalFields
 }
 
 // writeFieldTemplate writes a field to the template
@@ -239,7 +243,7 @@ func writeFieldTemplate(builder *strings.Builder, field *objects.FieldInfo, requ
 			if i > 0 {
 				builder.WriteString(", ")
 			}
-			_, _ = fmt.Fprintf(builder, "%q", statusVal)
+			fmt.Fprintf(builder, "%q", statusVal)
 		}
 		builder.WriteString("\n")
 	}).OrElseWhen(func() bool { return field.Type == "enum" && len(field.EnumValues) > 0 }).Then(func() {
@@ -248,7 +252,7 @@ func writeFieldTemplate(builder *strings.Builder, field *objects.FieldInfo, requ
 			if i > 0 {
 				builder.WriteString(", ")
 			}
-			_, _ = fmt.Fprintf(builder, "%q", enumVal)
+			fmt.Fprintf(builder, "%q", enumVal)
 		}
 		builder.WriteString("\n")
 	}).Run()

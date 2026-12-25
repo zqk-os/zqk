@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -22,9 +22,22 @@ type deleteFlags struct {
 }
 
 func parseDeleteFlags(cmd *cobra.Command, customRefuseMsg string) (deleteFlags, error) {
-	cascade, _ := cmd.Flags().GetBool("cascade")
-	unlinkRefs, _ := cmd.Flags().GetBool("unlink-references")
-	dryRun, _ := cmd.Flags().GetBool("dry-run")
+	var flags clipkg.FlagBag
+	var cascade, unlinkRefs, dryRun bool
+	if cmd != nil && cmd.Flags() != nil {
+		if cmd.Flags().Lookup("cascade") != nil {
+			cascade = flags.Bool(cmd, "cascade")
+		}
+		if cmd.Flags().Lookup("unlink-references") != nil {
+			unlinkRefs = flags.Bool(cmd, "unlink-references")
+		}
+		if cmd.Flags().Lookup("dry-run") != nil {
+			dryRun = flags.Bool(cmd, "dry-run")
+		}
+		if err := flags.Err(); err != nil {
+			return deleteFlags{}, cli.Guard(cmd).Err(err).Return()
+		}
+	}
 	if unlinkRefs && cascade {
 		return deleteFlags{}, cli.Guard(cmd).Err(errors.New("--unlink-references cannot be combined with --cascade")).Return()
 	}
@@ -52,8 +65,14 @@ func prepareDeleteContext(cmd *cobra.Command, proc *cli.Processor, unlinkRefs bo
 // constructed elevated, so an elevation shortcut here would exempt exactly the automated callers
 // the guard exists to stop.
 func withCoreDeleteReasonFromFlags(cmd *cobra.Command, ctx context.Context) (context.Context, error) {
-	reason, _ := cmd.Flags().GetString("reason-code")
-	reason = strings.TrimSpace(reason)
+	var flags clipkg.FlagBag
+	var reason string
+	if cmd != nil && cmd.Flags() != nil && cmd.Flags().Lookup("reason-code") != nil {
+		reason = flags.StringTrimmed(cmd, "reason-code")
+		if err := flags.Err(); err != nil {
+			return ctx, err
+		}
+	}
 	if reason == "" {
 		return ctx, nil
 	}

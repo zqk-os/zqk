@@ -51,7 +51,7 @@ type PriorityPlanInfo struct {
 func findCurrentPriorityPlan(cmdCtx context.Context, storageProvider storage.ObjectStorageProvider) (*PriorityPlanInfo, error) {
 	logger := logging.GetLoggerFromContext(cmdCtx)
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	// First, try to find in_progress plan
 	filter := storage.ListFilter{
