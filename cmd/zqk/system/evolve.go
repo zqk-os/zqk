@@ -102,6 +102,13 @@ func runEvolve(cmd *cobra.Command, opts *EvolveOptions) error {
 	sp := proc.Storage()
 	secCtx := proc.SecurityContext()
 
+	if opts.Limit <= 0 {
+		return errfmt.Errorf("--limit must be greater than 0 (got %d)", opts.Limit)
+	}
+	if opts.MaxComplexity < 0 {
+		return errfmt.Errorf("--max-complexity must be >= 0 (got %d)", opts.MaxComplexity)
+	}
+
 	if err := entitlements.CheckEvolveEntitlement(ctx, opts.Limit); err != nil {
 		return cli.Guard(cmd).Err(err).Return()
 	}

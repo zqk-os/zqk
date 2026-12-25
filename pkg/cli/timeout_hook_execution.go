@@ -246,6 +246,7 @@ var otherDaemonCommands = []string{
 	"system truth-sentinel",
 	zqkenv.PrivilegedWriterDaemonCommandFragment(),
 	"feed watch",        // long-lived MCP subscriber; auto-timeout must not kill the seat watcher
+	"feed serve",        // long-lived HTTP feed API server; runs indefinitely unless --timeout > 0
 	"agent orchestrate", // multi-task priority plan orchestrator; runs until plan completes
 	"state stream",      // long-lived telemetry stream; runs until user interrupts (Ctrl+C)
 	"ui",                // interactive full-screen terminal mission control
