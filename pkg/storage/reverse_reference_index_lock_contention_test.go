@@ -3,6 +3,7 @@ package storage
 import (
 	stdcontext "context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -15,8 +16,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage/locknames"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -690,4 +693,196 @@ func TestReverseReferenceIndexLockContention_NegativeAdversarialBoundary(t *test
 	if fileutil.Exists(unboundCachePath) {
 		t.Fatalf("SaveCache(unbound) unexpectedly created %s", unboundCachePath)
 	}
+}
+
+const (
+	revRefLockBudgetMinFloor      = 500 * time.Millisecond
+	revRefLockBudgetContendHold   = 100 * time.Millisecond
+	revRefLockBudgetShortDeadline = 30 * time.Millisecond
+)
+
+type lockBudgetCaptureLogger struct {
+	mu       sync.Mutex
+	timeouts []string
+}
+
+func (l *lockBudgetCaptureLogger) Debug(_ string, _ ...concurrency.LockField) {}
+
+func (l *lockBudgetCaptureLogger) Warn(_ string, fields ...concurrency.LockField) {
+	for _, field := range fields {
+		if field.Key == "timeout" {
+			if timeoutStr, ok := field.Value.(string); ok {
+				l.mu.Lock()
+				l.timeouts = append(l.timeouts, timeoutStr)
+				l.mu.Unlock()
+			}
+		}
+	}
+}
+
+func (l *lockBudgetCaptureLogger) lastTimeout() (time.Duration, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.timeouts) == 0 {
+		return 0, false
+	}
+	dur, err := time.ParseDuration(l.timeouts[len(l.timeouts)-1])
+	if err != nil {
+		return 0, false
+	}
+	return dur, true
+}
+
+func assertAllReverseRefLockBudgetsExceedFloor(t *testing.T) {
+	t.Helper()
+	revRefLockNames := []string{
+		locknames.LockNameReverseReferenceIndexAddReference,
+		locknames.LockNameReverseReferenceIndexClear,
+		locknames.LockNameReverseReferenceIndexGetDependents,
+		locknames.LockNameReverseReferenceIndexGetReferencedIDs,
+		locknames.LockNameReverseReferenceIndexLoad,
+		locknames.LockNameReverseReferenceIndexReferencedIDCount,
+		locknames.LockNameReverseReferenceIndexRemoveObject,
+		locknames.LockNameReverseReferenceIndexRemoveReference,
+		locknames.LockNameReverseReferenceIndexSaveGetCount,
+		locknames.LockNameReverseReferenceIndexSavePrepare,
+		locknames.LockNameReverseReferenceIndexUpdateReferences,
+	}
+
+	var rw sync.RWMutex
+	rw.Lock()
+	defer rw.Unlock()
+
+	canceledCtx, cancel := stdcontext.WithCancel(t.Context())
+	cancel()
+
+	logger := &lockBudgetCaptureLogger{}
+	for _, lockName := range revRefLockNames {
+		err := concurrency.WithRLockTimeout(&rw, canceledCtx, nil, logger, lockName, func() error {
+			t.Fatalf("unexpected callback execution for %s under canceled context", lockName)
+			return nil
+		})
+		if !errors.Is(err, stdcontext.Canceled) {
+			t.Fatalf("%s: expected context.Canceled, got %v", lockName, err)
+		}
+		effectiveTimeout, ok := logger.lastTimeout()
+		if !ok {
+			t.Fatalf("%s: missing logged timeout field", lockName)
+		}
+		if effectiveTimeout <= revRefLockBudgetMinFloor {
+			t.Fatalf("%s: effective timeout %v <= %v floor", lockName, effectiveTimeout, revRefLockBudgetMinFloor)
+		}
+	}
+}
+
+func newSeededReverseRefIndexForTest(t *testing.T, depID, refID string) *ReverseReferenceIndex {
+	t.Helper()
+	tmpDir := t.TempDir()
+	t.Cleanup(func() {
+		EvictReverseReferenceIndexForProject(tmpDir)
+	})
+	idx := NewReverseReferenceIndexForProject(tmpDir)
+	idx.AddReference(depID, refID)
+	return idx
+}
+
+func assertGetDependentsSucceedsUnderContention(t *testing.T) {
+	t.Helper()
+	idx := newSeededReverseRefIndexForTest(t, "DEP-BUDGET-0", "REQ-BUDGET-0")
+
+	var (
+		holderWG sync.WaitGroup
+		workerWG sync.WaitGroup
+	)
+	errCh := make(chan error, lockContentionReaderWorkers)
+
+	lockedCh := make(chan struct{})
+	holderWG.Add(1)
+	goroutinelabels.NewGoroutine(
+		"reverse_ref_lock_budget_holder",
+		"hold write lock past legacy 61ms default to prove 2s budget resilience",
+	).StartSimple(func() {
+		defer holderWG.Done()
+		idx.mu.Lock()
+		defer idx.mu.Unlock()
+		close(lockedCh)
+		timer := time.NewTimer(revRefLockBudgetContendHold)
+		defer timer.Stop()
+		<-timer.C
+	})
+	<-lockedCh
+
+	for range lockContentionReaderWorkers {
+		spawnContextWorker(t.Context(), &workerWG, func(workerCtx stdcontext.Context) {
+			deps, err := idx.GetDependentsWithContext(workerCtx, "REQ-BUDGET-0")
+			if err != nil {
+				errCh <- fmt.Errorf("GetDependentsWithContext: %w", err)
+				return
+			}
+			if !slices.Equal(deps, []string{"DEP-BUDGET-0"}) {
+				errCh <- fmt.Errorf("GetDependentsWithContext = %v, want [DEP-BUDGET-0]", deps)
+			}
+		})
+	}
+
+	for writerID := range lockContentionWriterWorkers {
+		id := writerID
+		spawnContextWorker(t.Context(), &workerWG, func(_ stdcontext.Context) {
+			idx.AddReference(fmt.Sprintf("DEP-CONC-BUDGET-%d", id), fmt.Sprintf("REQ-CONC-BUDGET-%d", id))
+		})
+	}
+
+	workerWG.Wait()
+	holderWG.Wait()
+	close(errCh)
+
+	for err := range errCh {
+		t.Fatalf("concurrent GetDependentsWithContext failed: %v", err)
+	}
+}
+
+func assertGetDependentsNegativeBoundaries(t *testing.T) {
+	t.Helper()
+	idx := newSeededReverseRefIndexForTest(t, "DEP-NEG-0", "REQ-NEG-0")
+
+	canceledCtx, cancel := stdcontext.WithCancel(t.Context())
+	cancel()
+	startCanceled := time.Now()
+	depsCanceled, errCanceled := idx.GetDependentsWithContext(canceledCtx, "REQ-NEG-0")
+	if !errors.Is(errCanceled, stdcontext.Canceled) {
+		t.Fatalf("canceled context: got err=%v, want context.Canceled", errCanceled)
+	}
+	if depsCanceled != nil {
+		t.Fatalf("canceled context: got deps=%v, want nil", depsCanceled)
+	}
+	if elapsed := time.Since(startCanceled); elapsed > 200*time.Millisecond {
+		t.Fatalf("canceled context did not fail immediately: elapsed=%v", elapsed)
+	}
+
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+
+	shortCtx, shortCancel := stdcontext.WithTimeout(t.Context(), revRefLockBudgetShortDeadline)
+	defer shortCancel()
+	startDeadline := time.Now()
+	depsDeadline, errDeadline := idx.GetDependentsWithContext(shortCtx, "REQ-NEG-0")
+	if !errors.Is(errDeadline, stdcontext.DeadlineExceeded) {
+		t.Fatalf("short deadline: got err=%v, want context.DeadlineExceeded", errDeadline)
+	}
+	if depsDeadline != nil {
+		t.Fatalf("short deadline: got deps=%v, want nil", depsDeadline)
+	}
+	if elapsed := time.Since(startDeadline); elapsed >= revRefLockBudgetMinFloor {
+		t.Fatalf("short deadline hung instead of failing closed promptly: elapsed=%v", elapsed)
+	}
+}
+
+// TestReverseReferenceIndexLockBudget_ThreeFoldProof verifies that all 11 reverse_reference_index_*
+// operations have explicit >500ms timeout budgets in pkg/concurrency, GetDependentsWithContext succeeds
+// under >61ms lock contention, and canceled or short-deadline contexts fail closed immediately.
+func TestReverseReferenceIndexLockBudget_ThreeFoldProof(t *testing.T) {
+	t.Parallel()
+	t.Run("StaticFloor", assertAllReverseRefLockBudgetsExceedFloor)
+	t.Run("OperationalDynamicProof", assertGetDependentsSucceedsUnderContention)
+	t.Run("NegativeAdversarialBoundary", assertGetDependentsNegativeBoundaries)
 }
