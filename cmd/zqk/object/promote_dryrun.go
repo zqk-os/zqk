@@ -174,9 +174,14 @@ func evaluatePromoteDryRunStep(
 		if toStatus != "" && strings.EqualFold(workingStatus, toStatus) {
 			break
 		}
-		nextStatus, blockers, hints := probeNextPromoteStatusDryRun(ctx, secCtx, proc, env.validator, target, workingStatus, toStatus, simulatedStatus)
+		nextStatus, blockers, hints, rejectionByStatus := probeNextPromoteStatusDryRun(ctx, secCtx, proc, env.validator, target, workingStatus, toStatus, simulatedStatus)
 		if nextStatus == "" {
 			step.Action = promoteDryRunActionBlocked
+			if toStatus != "" {
+				for _, failure := range probeRemainingPathBlockersDryRun(ctx, secCtx, proc, env.validator, target, workingStatus, toStatus, rejectionByStatus, simulatedStatus) {
+					blockers = append(blockers, fmt.Sprintf(promoteDryRunRemainingHopFmt, failure.Status, failure.Reason))
+				}
+			}
 			step.Blockers = blockers
 			step.FixHints = hints
 			return step
@@ -314,29 +319,31 @@ func probeNextPromoteStatusDryRun(
 	currentStatus string,
 	toStatus string,
 	simulatedStatus map[string]string,
-) (string, []string, []string) {
+) (string, []string, []string, map[string]string) {
 	probeOrder := computeDryRunProbeOrder(target, currentStatus, toStatus)
 	if len(probeOrder) == 0 {
 		blocker := fmt.Sprintf("no forward lifecycle transition available from '%s'", currentStatus)
 		hints := buildNoTransitionFixHints(target, currentStatus)
-		return "", []string{blocker}, hints
+		return "", []string{blocker}, hints, nil
 	}
 
 	var blockers []string
 	var collectedValErrs []validation.ValidationError
+	rejectionByStatus := make(map[string]string, len(probeOrder))
 	for _, candidate := range probeOrder {
 		if candidate == currentStatus {
 			continue
 		}
 		ok, blocker, valErrs := evaluateDryRunCandidate(ctx, secCtx, proc, gv, target, currentStatus, candidate, simulatedStatus)
 		if ok {
-			return candidate, nil, nil
+			return candidate, nil, nil, nil
 		}
 		blockers = append(blockers, blocker)
+		rejectionByStatus[candidate] = strings.TrimSpace(strings.TrimPrefix(blocker, candidate+":"))
 		collectedValErrs = append(collectedValErrs, valErrs...)
 	}
 	hints := buildPromoteFixHints(target.id, target.kind, currentStatus, blockers, collectedValErrs)
-	return "", blockers, hints
+	return "", blockers, hints, rejectionByStatus
 }
 
 func evaluateDryRunCandidate(
