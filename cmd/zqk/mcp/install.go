@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/agentonboard"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -33,10 +34,14 @@ func runInstall(cmd *cobra.Command, _ []string) error {
 			return errfmt.Errorf("%s must be run inside a project (no project root detected)", paths.CLIUsage("mcp", "install"))
 		}
 
-		installAll, _ := cmd.Flags().GetBool("all")
-		installGlobal, _ := cmd.Flags().GetBool("global")
-		hostRaw, _ := cmd.Flags().GetString("host")
-		dryRun, _ := cmd.Flags().GetBool("dry-run")
+		var flags clipkg.FlagBag
+		installAll := flags.Bool(cmd, "all")
+		installGlobal := flags.Bool(cmd, "global")
+		hostRaw := flags.String(cmd, "host")
+		dryRun := flags.Bool(cmd, "dry-run")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 
 		var (
 			res *mcp.InstallResult

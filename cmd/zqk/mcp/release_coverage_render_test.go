@@ -19,7 +19,7 @@ func requireContains(t *testing.T, output string, wants ...string) {
 
 func TestReleaseCoverageRenderDoctorHuman(t *testing.T) {
 	var out bytes.Buffer
-	renderDoctorHuman(&out, &mcppkg.DoctorReport{
+	if err := renderDoctorHuman(&out, &mcppkg.DoctorReport{
 		OK:              true,
 		Host:            "cursor",
 		ProjectRoot:     "/workspace",
@@ -44,7 +44,9 @@ func TestReleaseCoverageRenderDoctorHuman(t *testing.T) {
 				{Label: "global-other", Path: "/home/other.json", PinnedRoot: "/elsewhere"},
 			},
 		},
-	})
+	}); err != nil {
+		t.Fatalf("renderDoctorHuman failed: %v", err)
+	}
 	requireContains(t, out.String(),
 		"MCP Doctor [PASS] host=cursor root=/workspace",
 		"Config: /workspace/.cursor/mcp.json (server=zqk)",
@@ -62,7 +64,7 @@ func TestReleaseCoverageRenderDoctorHuman(t *testing.T) {
 	)
 
 	out.Reset()
-	renderDoctorHuman(&out, &mcppkg.DoctorReport{
+	if err := renderDoctorHuman(&out, &mcppkg.DoctorReport{
 		OK:   false,
 		Host: "claude",
 		SideEffects: &mcppkg.DoctorSideEffectsReport{
@@ -74,7 +76,9 @@ func TestReleaseCoverageRenderDoctorHuman(t *testing.T) {
 				{ChangeType: "modified", Path: "/home/.cursor/mcp.json", Label: "cursor"},
 			},
 		},
-	})
+	}); err != nil {
+		t.Fatalf("renderDoctorHuman(side-effects) failed: %v", err)
+	}
 	requireContains(t, out.String(),
 		"MCP Doctor [FAIL] host=claude",
 		`Side-Effects Guard: cmd="zqk mcp doctor" exit=1 watched=2 changes=1`,
@@ -86,19 +90,23 @@ func TestReleaseCoverageRenderDoctorHuman(t *testing.T) {
 	}
 
 	out.Reset()
-	renderDoctorHuman(&out, &mcppkg.DoctorReport{
+	if err := renderDoctorHuman(&out, &mcppkg.DoctorReport{
 		OK: true,
 		SideEffects: &mcppkg.DoctorSideEffectsReport{
 			Command:        []string{"true"},
 			WatchedConfigs: 1,
 		},
-	})
+	}); err != nil {
+		t.Fatalf("renderDoctorHuman(clean side-effects) failed: %v", err)
+	}
 	requireContains(t, out.String(), "[PASS] zero host-global config mutations detected")
 }
 
 func TestReleaseCoverageRenderPruneHuman(t *testing.T) {
 	var out bytes.Buffer
-	renderPruneHuman(&out, &mcppkg.PruneReport{ScannedFiles: 3})
+	if err := renderPruneHuman(&out, &mcppkg.PruneReport{ScannedFiles: 3}); err != nil {
+		t.Fatalf("renderPruneHuman(empty) failed: %v", err)
+	}
 	requireContains(t, out.String(),
 		"MCP Prune [APPLY] scope=workspace scanned=3 pruned=0",
 		"No stale ZQK-managed MCP entries found.",
@@ -112,19 +120,23 @@ func TestReleaseCoverageRenderPruneHuman(t *testing.T) {
 		PinnedRoot:  "/missing",
 		Reason:      "pinned root missing",
 	}
-	renderPruneHuman(&out, &mcppkg.PruneReport{
+	if err := renderPruneHuman(&out, &mcppkg.PruneReport{
 		DryRun:       true,
 		Global:       true,
 		ScannedFiles: 2,
 		PrunedCount:  1,
 		Pruned:       []mcppkg.PrunedEntry{entry},
-	})
+	}); err != nil {
+		t.Fatalf("renderPruneHuman(dry-run) failed: %v", err)
+	}
 	requireContains(t, out.String(),
 		"MCP Prune [DRY-RUN] scope=global scanned=2 pruned=1",
 		"[WOULD PRUNE] cursor (/workspace/.cursor/mcp.json) key=zqk pinned_root=/missing (pinned root missing)",
 	)
 
 	out.Reset()
-	renderPruneHuman(&out, &mcppkg.PruneReport{PrunedCount: 1, Pruned: []mcppkg.PrunedEntry{entry}})
+	if err := renderPruneHuman(&out, &mcppkg.PruneReport{PrunedCount: 1, Pruned: []mcppkg.PrunedEntry{entry}}); err != nil {
+		t.Fatalf("renderPruneHuman(apply) failed: %v", err)
+	}
 	requireContains(t, out.String(), "[PRUNED] cursor")
 }

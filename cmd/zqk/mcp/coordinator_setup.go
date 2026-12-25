@@ -81,7 +81,7 @@ func CreateMCPCoordinatorWithRouters(
 	// Create coordinator with MCP metrics router
 	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
 		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		AuditRouter:       coordination.NewStorageAuditRouter(projectRoot, storageProvider),
+		AuditRouter:       coordination.StorageAuditRouterForProject(projectRoot, storageProvider),
 		MetricsRouter:     mcpMetricsRouter, // MCP metrics router adapter
 		OperationalRouter: &coordination.DefaultOperationalRouter{},
 	})

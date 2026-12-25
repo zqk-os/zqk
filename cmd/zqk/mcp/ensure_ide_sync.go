@@ -187,7 +187,8 @@ func rewriteTCPArgs(argsRaw []any, tcpAddr string) ([]any, bool) {
 		case "--tcp":
 			foundTCP = true
 			if i+1 < len(out) {
-				if cur, ok := out[i+1].(string); !ok || cur != tcpAddr {
+				cur, ok := out[i+1].(string)
+				if !ok || cur != tcpAddr {
 					out[i+1] = tcpAddr
 					changed = true
 				}
