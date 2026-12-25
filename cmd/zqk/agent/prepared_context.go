@@ -45,26 +45,29 @@ func clipSeatWorkerPromptPart(s string, capBytes int, label string, class agentp
 
 func seatWorkerPromptTruncationFooter(label string, class agentprompt.WorkClass) string {
 	p := brand.NamespacePrefix() + "_"
-	next := fmt.Sprintf(
-		"Use %sobserver_search or %sread_file on existing paths named in the remaining context, "+
-			"then use %swrite_code or %swrite_file to make changes.",
-		p, p, p, p,
-	)
-	if class.IsDocsEval() {
+	var next string
+	switch {
+	case class.IsDocsEval():
 		next = fmt.Sprintf(
 			"Use %sread_file or %sread_code on documentation or evaluation paths named in the task, "+
 				"then use %swrite_file to save outputs.",
 			p, p, p,
 		)
-	} else if class.IsProcessAdmin() {
+	case class.IsProcessAdmin():
 		next = fmt.Sprintf(
 			"Use the %s CLI to inspect, mint, update, or promote planning objects and coordinate peers without editing application source files.",
 			brand.ExecutableName(),
 		)
-	} else if class.IsReadOnly() {
+	case class.IsReadOnly():
 		next = fmt.Sprintf(
 			"Use %sread_file or %sread_code to inspect paths named in the task and report read-only findings without modifying files.",
 			p, p,
+		)
+	default:
+		next = fmt.Sprintf(
+			"Use %sobserver_search or %sread_file on existing paths named in the remaining context, "+
+				"then use %swrite_code or %swrite_file to make changes.",
+			p, p, p, p,
 		)
 	}
 	return fmt.Sprintf(
@@ -130,13 +133,13 @@ func (p *PreparedContext) HasSemanticContext() bool {
 		if obj == nil {
 			return false
 		}
-		if desc, ok := obj[objects.FieldKeyDescription].(string); ok && strings.TrimSpace(desc) != "" {
+		if strings.TrimSpace(objects.GetString(obj, objects.FieldKeyDescription)) != "" {
 			return true
 		}
 		if ac, ok := obj[objects.FieldKeyAcceptanceCriteria].([]any); ok && len(ac) > 0 {
 			return true
 		}
-		if ps, ok := obj["problem_statement"].(string); ok && strings.TrimSpace(ps) != "" {
+		if strings.TrimSpace(objects.GetString(obj, "problem_statement")) != "" {
 			return true
 		}
 		return false
@@ -164,110 +167,22 @@ func AssemblePreparedContext(
 		return PreparedContext{}, errPreparedContextStorage
 	}
 
-	taskID := strings.TrimSpace(in.TaskID)
-	desc := strings.TrimSpace(in.Description)
-	persona := strings.TrimSpace(in.Persona)
-	templateID := strings.TrimSpace(in.TemplateID)
-	if taskID == "" && desc == "" && templateID == "" {
-		return PreparedContext{}, errPreparedContextRequired
-	}
-	if desc == "" && taskID == "" && templateID != "" {
-		desc = templateID
-	}
-
-	scope := agentprompt.ContextScopeStandard
-	if rawScope := strings.TrimSpace(string(in.Scope)); rawScope != "" {
-		parsedScope, ok := agentprompt.ParseContextScope(rawScope)
-		if !ok {
-			return PreparedContext{}, errfmt.Errorf("unsupported --scope %q: expected one of narrow, standard, broad", rawScope)
-		}
-		scope = parsedScope
+	taskID, desc, persona, templateID, scope, err := validatePreparedContextInput(in)
+	if err != nil {
+		return PreparedContext{}, err
 	}
 
 	out := PreparedContext{TaskID: taskID, Persona: persona, Title: desc, Scope: scope}
-	depth := in.Depth
-	if depth < 0 {
-		depth = 0
+	existingResolvedRouting, loadedPersona, err := hydratePreparedTaskSubgraph(ctx, sec, sp, in, taskID, persona, scope, &out)
+	if err != nil {
+		return PreparedContext{}, err
 	}
-	if scope == agentprompt.ContextScopeBroad && taskID != "" && depth < 2 {
-		depth = 2
-	}
+	persona = loadedPersona
 
-	var existingResolvedRouting string
-	if taskID != "" {
-		task, err := sp.Read(ctx, sec, taskID)
-		if err != nil {
-			return PreparedContext{}, errfmt.Newf("read task %s", taskID).Wrap(err)
-		}
-		existingResolvedRouting = strings.TrimSpace(objects.GetString(task, objects.FieldKeyResolvedModelRouting))
-		if t, _ := task[objects.FieldKeyTitle].(string); strings.TrimSpace(t) != "" {
-			out.Title = strings.TrimSpace(t)
-		}
-		if persona == "" {
-			if p, _ := task[objects.FieldKeyAssigneePersonaRef].(string); strings.TrimSpace(p) != "" {
-				persona = strings.TrimSpace(p)
-				out.Persona = persona
-			}
-		}
-		deps, err := QuerySubgraph(ctx, sec, sp, taskID, depth)
-		if err != nil {
-			return PreparedContext{}, errfmt.Newf("subgraph for %s", taskID).Wrap(err)
-		}
-		sanitized := cloneWithoutGraphBloat(task)
-		if d, ok := sanitized[objects.FieldKeyDescription].(string); ok && len(d) > 1000 {
-			sanitized[objects.FieldKeyDescription] = d[:1000] + "... (truncated)"
-		}
-		out.Task = sanitized
-		out.Deps = deps
-		out.DependencyCount = len(deps)
-	}
-
-	target := persona
-	if target == "" {
-		if st := strings.TrimSpace(in.SubagentType); st != "" {
-			target = st
-		} else {
-			target = "Worker"
-		}
-	}
-	includeTDD := in.IncludeTDD
-	includeObserver := true
-	descForClass := desc
-	if out.Task != nil {
-		if d, _ := out.Task[objects.FieldKeyDescription].(string); d != "" {
-			descForClass = d
-		}
-	}
-	var personaObj map[string]any
-	if persona != "" {
-		if loaded, err := sp.Read(ctx, sec, persona); err == nil {
-			personaObj = loaded
-		}
-	}
-	// Resolve structured seat constraints from caller payload, task object, and parent brief (#2718).
-	constraints := in.Constraints
-	if out.Task != nil {
-		constraints = constraints.Merge(agentprompt.ParseSeatConstraints(out.Task["seat_constraints"]))
-		constraints = constraints.Merge(agentprompt.ParseSeatConstraints(out.Task["constraints"]))
-	}
-	if dp := strings.TrimSpace(in.DelegationPrompt); dp != "" {
-		constraints = constraints.Merge(agentprompt.DetectBriefConstraints(dp))
-	}
+	target, personaObj, constraints := resolvePreparedTargetAndConstraints(ctx, sec, sp, in, persona, out.Task)
 	out.Constraints = constraints
 
-	workClass := resolvePreparedWorkClass(in, persona, personaObj, out.Task, out.Title, descForClass, desc)
-	if constraints.ReadOnly {
-		workClass = agentprompt.WorkClassReadOnly
-	}
-	out.WorkClass = workClass
-	if in.ProjectRoot != "" && workClass.IsDocsEval() {
-		out.ExecRoot = in.ProjectRoot
-	}
-	if workClass.IsNonCode() {
-		// CEF / docs-eval / read-only audits / planning / TPM process-admin: TDD + Go AST observer hits are counter-productive.
-		includeTDD = false
-		includeObserver = false
-	}
+	workClass, includeTDD, includeObserver := resolvePreparedExecutionMode(in, persona, personaObj, out.Task, out.Title, desc, constraints, &out)
 	resolvedHost := agentprompt.ResolvePromptHost(in.Host, in.ProjectRoot)
 	out.Host = resolvedHost
 
@@ -281,80 +196,11 @@ func AssemblePreparedContext(
 	routingLine := agentprompt.FormatModelRoutingLine(string(recommendedTier), recommendedModel, string(routingSource), resolvedHost, strings.TrimSpace(in.HostModel))
 	out.RoutingLine = routingLine
 
-	if !in.SkipAuditPersist && out.Task != nil && objects.GetString(out.Task, objects.FieldKeyKind) == objects.KindAgentTask && taskID != "" && routingLine != "" {
-		if existingResolvedRouting != routingLine {
-			if updateErr := sp.Update(ctx, sec, taskID, map[string]any{
-				objects.FieldKeyResolvedModelRouting: routingLine,
-			}); updateErr == nil {
-				if refreshed, readErr := sp.Read(ctx, sec, taskID); readErr == nil && refreshed != nil {
-					sanitized := cloneWithoutGraphBloat(refreshed)
-					if d, ok := sanitized[objects.FieldKeyDescription].(string); ok && len(d) > 1000 {
-						sanitized[objects.FieldKeyDescription] = d[:1000] + "... (truncated)"
-					}
-					out.Task = sanitized
-				}
-			}
-		}
-	}
+	persistPreparedModelRouting(ctx, sec, sp, in, taskID, existingResolvedRouting, routingLine, &out)
 
-	bundle := buildContextBundle(out.Task, out.Deps)
-	bundleBytes, err := json.MarshalIndent(bundle, "", "  ")
+	taskContext, taskSteps, upstreamDeliverables, err := buildPreparedPromptSections(in, workClass, resolvedHost, constraints, desc, &out)
 	if err != nil {
-		return PreparedContext{}, errfmt.Newf("marshal context bundle").Wrap(err)
-	}
-	taskContext := string(bundleBytes)
-	if out.Task == nil {
-		taskContext = desc
-	}
-	out.BundleJSON = taskContext
-	if in.CompactContext {
-		if out.Task != nil {
-			taskContext = formatCompactTaskContext(out.Task, out.Deps)
-		} else {
-			taskContext = ""
-		}
-	}
-
-	var taskStepsRaw any
-	if out.Task != nil {
-		taskStepsRaw = out.Task[objects.FieldKeyTaskSteps]
-	}
-	var taskSteps string
-	if !in.OmitMutationMandate || !workClass.IsCode() || taskStepsRaw != nil {
-		taskSteps = agentprompt.FormatTaskStepsPromptSectionWithConstraints(taskStepsRaw, workClass, resolvedHost, in.ProjectRoot, constraints)
-	}
-
-	var upstreamDeliverables string
-	if len(out.Deps) > 0 {
-		var dSb strings.Builder
-		var count int
-		for _, dep := range out.Deps {
-			kDep := koi.Wrap(dep)
-			artifacts := kDep.GetStringSlice(objects.FieldKeyArtifacts)
-			if len(artifacts) == 0 {
-				if a := kDep.GetString(objects.FieldKeyArtifacts); a != "" {
-					artifacts = []string{a}
-				}
-			}
-			if len(artifacts) > 0 {
-				if count == 0 {
-					dSb.WriteString("## Upstream Verified Deliverables\n")
-					dSb.WriteString("The following upstream deliverable artifacts were produced and verified by prior tasks. Use these artifact paths directly:\n")
-				}
-				count++
-				title := kDep.Title()
-				if title == "" {
-					title = kDep.ID()
-				}
-				fmt.Fprintf(&dSb, "- **%s** (`%s`, status: `%s`):\n", title, kDep.ID(), kDep.Status())
-				for _, art := range artifacts {
-					fmt.Fprintf(&dSb, "  - Deliverable Artifact: `%s`\n", art)
-				}
-			}
-		}
-		if count > 0 {
-			upstreamDeliverables = dSb.String()
-		}
+		return PreparedContext{}, err
 	}
 
 	prompt, sizeReport, attributions, err := agentprompt.BuildTaskPromptWithStats(ctx, sp, sec, in.ProjectRoot, agentprompt.TaskPromptOptions{
@@ -392,6 +238,244 @@ func AssemblePreparedContext(
 	out.SizeReport = sizeReport
 	out.Attributions = attributions
 	return out, nil
+}
+
+func validatePreparedContextInput(in PreparedContextInput) (taskID, desc, persona, templateID string, scope agentprompt.ContextScope, err error) {
+	taskID = strings.TrimSpace(in.TaskID)
+	desc = strings.TrimSpace(in.Description)
+	persona = strings.TrimSpace(in.Persona)
+	templateID = strings.TrimSpace(in.TemplateID)
+	if taskID == "" && desc == "" && templateID == "" {
+		return "", "", "", "", "", errPreparedContextRequired
+	}
+	if desc == "" && taskID == "" && templateID != "" {
+		desc = templateID
+	}
+
+	scope = agentprompt.ContextScopeStandard
+	if rawScope := strings.TrimSpace(string(in.Scope)); rawScope != "" {
+		parsedScope, ok := agentprompt.ParseContextScope(rawScope)
+		if !ok {
+			return "", "", "", "", "", errfmt.Errorf("unsupported --scope %q: expected one of narrow, standard, broad", rawScope)
+		}
+		scope = parsedScope
+	}
+	return taskID, desc, persona, templateID, scope, nil
+}
+
+func sanitizePreparedTask(task map[string]any) map[string]any {
+	sanitized := cloneWithoutGraphBloat(task)
+	if d := objects.GetString(sanitized, objects.FieldKeyDescription); len(d) > 1000 {
+		sanitized[objects.FieldKeyDescription] = d[:1000] + "... (truncated)"
+	}
+	return sanitized
+}
+
+func hydratePreparedTaskSubgraph(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	in PreparedContextInput,
+	taskID, persona string,
+	scope agentprompt.ContextScope,
+	out *PreparedContext,
+) (string, string, error) {
+	if taskID == "" {
+		return "", persona, nil
+	}
+	depth := in.Depth
+	if depth < 0 {
+		depth = 0
+	}
+	if scope == agentprompt.ContextScopeBroad && depth < 2 {
+		depth = 2
+	}
+	task, err := sp.Read(ctx, sec, taskID)
+	if err != nil {
+		return "", persona, errfmt.Newf("read task %s", taskID).Wrap(err)
+	}
+	existingResolvedRouting := strings.TrimSpace(objects.GetString(task, objects.FieldKeyResolvedModelRouting))
+	if t := strings.TrimSpace(objects.GetString(task, objects.FieldKeyTitle)); t != "" {
+		out.Title = t
+	}
+	if persona == "" {
+		if p := strings.TrimSpace(objects.GetString(task, objects.FieldKeyAssigneePersonaRef)); p != "" {
+			persona = p
+			out.Persona = persona
+		}
+	}
+	deps, err := QuerySubgraph(ctx, sec, sp, taskID, depth)
+	if err != nil {
+		return "", persona, errfmt.Newf("subgraph for %s", taskID).Wrap(err)
+	}
+	out.Task = sanitizePreparedTask(task)
+	out.Deps = deps
+	out.DependencyCount = len(deps)
+	return existingResolvedRouting, persona, nil
+}
+
+func resolvePreparedTargetAndConstraints(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	in PreparedContextInput,
+	persona string,
+	task map[string]any,
+) (string, map[string]any, agentprompt.SeatConstraints) {
+	target := persona
+	if target == "" {
+		if st := strings.TrimSpace(in.SubagentType); st != "" {
+			target = st
+		} else {
+			target = "Worker"
+		}
+	}
+	var personaObj map[string]any
+	if persona != "" {
+		if loaded, err := sp.Read(ctx, sec, persona); err == nil {
+			personaObj = loaded
+		}
+	}
+	// Resolve structured seat constraints from caller payload, task object, and parent brief (#2718).
+	constraints := in.Constraints
+	if task != nil {
+		constraints = constraints.Merge(agentprompt.ParseSeatConstraints(task["seat_constraints"]))
+		constraints = constraints.Merge(agentprompt.ParseSeatConstraints(task["constraints"]))
+	}
+	if dp := strings.TrimSpace(in.DelegationPrompt); dp != "" {
+		constraints = constraints.Merge(agentprompt.DetectBriefConstraints(dp))
+	}
+	return target, personaObj, constraints
+}
+
+func resolvePreparedExecutionMode(
+	in PreparedContextInput,
+	persona string,
+	personaObj, task map[string]any,
+	title, desc string,
+	constraints agentprompt.SeatConstraints,
+	out *PreparedContext,
+) (agentprompt.WorkClass, bool, bool) {
+	includeTDD := in.IncludeTDD
+	includeObserver := true
+	descForClass := desc
+	if task != nil {
+		if d := objects.GetString(task, objects.FieldKeyDescription); d != "" {
+			descForClass = d
+		}
+	}
+	workClass := resolvePreparedWorkClass(in, persona, personaObj, task, title, descForClass, desc)
+	if constraints.ReadOnly {
+		workClass = agentprompt.WorkClassReadOnly
+	}
+	out.WorkClass = workClass
+	if in.ProjectRoot != "" && workClass.IsDocsEval() {
+		out.ExecRoot = in.ProjectRoot
+	}
+	if workClass.IsNonCode() {
+		// CEF / docs-eval / read-only audits / planning / TPM process-admin: TDD + Go AST observer hits are counter-productive.
+		includeTDD = false
+		includeObserver = false
+	}
+	return workClass, includeTDD, includeObserver
+}
+
+func persistPreparedModelRouting(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	in PreparedContextInput,
+	taskID, existingResolvedRouting, routingLine string,
+	out *PreparedContext,
+) {
+	if in.SkipAuditPersist || out.Task == nil || objects.GetString(out.Task, objects.FieldKeyKind) != objects.KindAgentTask || taskID == "" || routingLine == "" {
+		return
+	}
+	if existingResolvedRouting == routingLine {
+		return
+	}
+	if updateErr := sp.Update(ctx, sec, taskID, map[string]any{
+		objects.FieldKeyResolvedModelRouting: routingLine,
+	}); updateErr != nil {
+		return
+	}
+	if refreshed, readErr := sp.Read(ctx, sec, taskID); readErr == nil && refreshed != nil {
+		out.Task = sanitizePreparedTask(refreshed)
+	}
+}
+
+func buildPreparedPromptSections(
+	in PreparedContextInput,
+	workClass agentprompt.WorkClass,
+	resolvedHost string,
+	constraints agentprompt.SeatConstraints,
+	desc string,
+	out *PreparedContext,
+) (taskContext, taskSteps, upstreamDeliverables string, err error) {
+	bundle := buildContextBundle(out.Task, out.Deps)
+	bundleBytes, err := json.MarshalIndent(bundle, "", "  ")
+	if err != nil {
+		return "", "", "", errfmt.Newf("marshal context bundle").Wrap(err)
+	}
+	taskContext = string(bundleBytes)
+	if out.Task == nil {
+		taskContext = desc
+	}
+	out.BundleJSON = taskContext
+	if in.CompactContext {
+		if out.Task != nil {
+			taskContext = formatCompactTaskContext(out.Task, out.Deps)
+		} else {
+			taskContext = ""
+		}
+	}
+
+	var taskStepsRaw any
+	if out.Task != nil {
+		taskStepsRaw = out.Task[objects.FieldKeyTaskSteps]
+	}
+	if !in.OmitMutationMandate || !workClass.IsCode() || taskStepsRaw != nil {
+		taskSteps = agentprompt.FormatTaskStepsPromptSectionWithConstraints(taskStepsRaw, workClass, resolvedHost, in.ProjectRoot, constraints)
+	}
+	upstreamDeliverables = formatPreparedUpstreamDeliverables(out.Deps)
+	return taskContext, taskSteps, upstreamDeliverables, nil
+}
+
+func formatPreparedUpstreamDeliverables(deps []map[string]any) string {
+	if len(deps) == 0 {
+		return ""
+	}
+	var dSb strings.Builder
+	var count int
+	for _, dep := range deps {
+		kDep := koi.Wrap(dep)
+		artifacts := kDep.GetStringSlice(objects.FieldKeyArtifacts)
+		if len(artifacts) == 0 {
+			if a := kDep.GetString(objects.FieldKeyArtifacts); a != "" {
+				artifacts = []string{a}
+			}
+		}
+		if len(artifacts) == 0 {
+			continue
+		}
+		if count == 0 {
+			dSb.WriteString("## Upstream Verified Deliverables\n")
+			dSb.WriteString("The following upstream deliverable artifacts were produced and verified by prior tasks. Use these artifact paths directly:\n")
+		}
+		count++
+		title := kDep.Title()
+		if title == "" {
+			title = kDep.ID()
+		}
+		fmt.Fprintf(&dSb, "- **%s** (`%s`, status: `%s`):\n", title, kDep.ID(), kDep.Status())
+		for _, art := range artifacts {
+			fmt.Fprintf(&dSb, "  - Deliverable Artifact: `%s`\n", art)
+		}
+	}
+	if count == 0 {
+		return ""
+	}
+	return dSb.String()
 }
 
 func resolvePreparedWorkClass(in PreparedContextInput, persona string, personaObj map[string]any, task map[string]any, title, taskDesc, callerDesc string) agentprompt.WorkClass {
@@ -438,19 +522,21 @@ func resolvePreparedModelRouting(
 	explicitTierRaw := strings.TrimSpace(in.Tier)
 	explicitModel := strings.TrimSpace(in.Model)
 
+	var explicitTier router.ModelTier
 	if explicitTierRaw != "" {
-		if _, ok := router.ParseModelTier(explicitTierRaw); !ok {
+		parsed, ok := router.ParseModelTier(explicitTierRaw)
+		if !ok {
 			return "", "", "", errfmt.Errorf("unsupported --tier %q: expected one of fast, standard, heavy, local, inherit", explicitTierRaw)
 		}
+		explicitTier = parsed
 	}
 
 	// Precedence: --model > --tier > task/backlog_item model_tier > text complexity heuristic > persona default.
 	if explicitModel != "" {
 		return router.ClassifyModelTier(explicitModel), explicitModel, router.RoutingSourceCLIModel, nil
 	}
-	if explicitTierRaw != "" {
-		parsed, _ := router.ParseModelTier(explicitTierRaw)
-		return parsed, agentdelivery.ResolveHostModelAlias(resolvedHost, parsed), router.RoutingSourceCLITier, nil
+	if explicitTier != "" {
+		return explicitTier, agentdelivery.ResolveHostModelAlias(resolvedHost, explicitTier), router.RoutingSourceCLITier, nil
 	}
 	if taskTier, ok := extractTaskModelTier(ctx, sec, sp, task, deps); ok {
 		return taskTier, agentdelivery.ResolveHostModelAlias(resolvedHost, taskTier), router.RoutingSourceTaskField, nil

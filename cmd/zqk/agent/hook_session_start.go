@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/observer"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -76,7 +77,12 @@ func newSessionStartHookCmd() *cobra.Command {
 				return nil
 			}
 			defer func() {
-				_ = proc.Close()
+				if closeErr := proc.Close(); closeErr != nil {
+					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).
+						Warn("session-start hook failed to close processor").
+						WithError(closeErr).
+						Log()
+				}
 			}()
 
 			in, out, v, pr := prepareHookVendorCommand(cmd, vendor, projectRoot)

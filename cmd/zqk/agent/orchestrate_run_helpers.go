@@ -198,16 +198,7 @@ func resolveOrchestratedItemAndPreflight(ctx context.Context, state *orchestrato
 
 	personaID = state.opts.PersonaID
 	if personaID == "" {
-		if assignee := kItem.GetString(objects.FieldKeyAssigneePersonaRef); assignee != "" {
-			personaID = assignee
-		} else if pRef := kItem.GetString(objects.FieldKeyPersonaRef); pRef != "" {
-			personaID = pRef
-		} else {
-			refs := kItem.GetStringSlice(objects.FieldKeyPersonaRefs)
-			if len(refs) > 0 {
-				personaID = refs[0]
-			}
-		}
+		personaID = resolveItemPersonaID(kItem)
 	}
 
 	if itemID != "" && !strings.HasPrefix(itemID, "generated-") {
@@ -226,6 +217,19 @@ func resolveOrchestratedItemAndPreflight(ctx context.Context, state *orchestrato
 		personaID = authcred.DefaultSwarmWorkerAccount
 	}
 	return itemID, personaID, nil
+}
+
+func resolveItemPersonaID(kItem koi.Inspector) string {
+	if assignee := kItem.GetString(objects.FieldKeyAssigneePersonaRef); assignee != "" {
+		return assignee
+	}
+	if pRef := kItem.GetString(objects.FieldKeyPersonaRef); pRef != "" {
+		return pRef
+	}
+	if refs := kItem.GetStringSlice(objects.FieldKeyPersonaRefs); len(refs) > 0 {
+		return refs[0]
+	}
+	return ""
 }
 
 func resolveMeshSkillSection(ctx context.Context, state *orchestratorState, title, subAgent string) string {

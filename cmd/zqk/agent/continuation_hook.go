@@ -23,6 +23,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/interactionpolicy"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/observer"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -179,6 +180,23 @@ func runContinuationHookWithDeps(
 	}, in, out)
 }
 
+type continuationSignals struct {
+	capActive     bool
+	planInfo      string
+	planStatus    string
+	planTitle     string
+	inboxN        int
+	outboxAwaitN  int
+	steeringNudge string
+	fillHint      string
+	planned       int
+	inProgress    int
+	exploring     int
+	validated     int
+	branchAhead   int
+	branchBehind  int
+}
+
 func runContinuationHookWithOptions(
 	ctx context.Context,
 	sec *pkgctx.SecurityContext,
@@ -198,38 +216,10 @@ func runContinuationHookWithOptions(
 		decision     string
 		reason       string
 		budgetReason string
-		capActive    bool
-		planInfo     string
-		inboxN       int
-		outboxAwaitN int
+		signals      continuationSignals
 	)
 	defer func() {
-		var meta map[string]any
-		if observer.IsStreamObserverEnabled(opts.ProjectRoot) {
-			meta = map[string]any{
-				"agent_id":        strings.TrimSpace(opts.AgentID),
-				"cap_active":      capActive,
-				"inbox_unacked":   inboxN,
-				"outbox_awaiting": outboxAwaitN,
-			}
-			if budgetReason != "" {
-				meta["budget_reason"] = budgetReason
-			}
-			if planInfo != "" {
-				meta["plan_info"] = planInfo
-			}
-		}
-		teeHookStreamEvent(opts.ProjectRoot, observer.StreamEvent{
-			StreamEventCommon: observer.StreamEventCommon{
-				Hook:     observer.StreamHookContinuation,
-				Vendor:   normalizedVendor,
-				Decision: decision,
-				Reason:   reason,
-				Metadata: meta,
-			},
-			SessionID:   sessionID,
-			ProjectRoot: opts.ProjectRoot,
-		}, start)
+		emitContinuationHookTelemetry(opts, normalizedVendor, sessionID, decision, reason, budgetReason, signals, start)
 	}()
 
 	emit := func(dec, rsn, bReason string) error {
@@ -250,154 +240,222 @@ func runContinuationHookWithOptions(
 	}
 	now := nowFn().UTC()
 	nowStr := now.Format(time.RFC3339)
-
 	maxCont := resolveMaxContinuations(opts.MaxContinuations)
 
-	var hookIn continuationHookInput
-	if len(bytes.TrimSpace(rawInput)) > 0 {
-		_ = json.Unmarshal(rawInput, &hookIn)
-		sessionID = strings.TrimSpace(hookIn.SessionID)
-	}
-
+	hookIn := parseContinuationHookInput(rawInput)
+	sessionID = strings.TrimSpace(hookIn.SessionID)
 	if strings.TrimSpace(hookIn.ParentAgentID) != "" {
 		return emit(decisionAllow, budgetReasonSubagentStop, budgetReasonSubagentStop)
 	}
 
 	budgetSeat := strings.TrimSpace(opts.AgentID)
 	if hookIn.StopHookActive {
-		saveContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat, continuationBudgetState{
-			ConsecutiveContinuations: 0,
-			LastTimestamp:            nowStr,
-			LastDecision:             decisionAllow,
-			LastReason:               budgetReasonStopHookActive,
-			MaxContinuations:         maxCont,
-			AgentID:                  budgetSeat,
-			Vendor:                   normalizedVendor,
-		})
+		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, budgetReasonStopHookActive, maxCont, normalizedVendor)
 		return emit(decisionAllow, "", budgetReasonStopHookActive)
 	}
 
-	var (
-		gate        community.CAPGateState
-		gatePresent bool
+	gate, gatePresent := loadContinuationGateState(opts, normalizedVendor)
+	if earlyReason, stop := evaluateContinuationGateEarlyStop(opts, gate, gatePresent); stop {
+		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, earlyReason, maxCont, normalizedVendor)
+		return emit(decisionAllow, "", earlyReason)
+	}
+
+	exe := brand.ExecutableName()
+	signals = collectContinuationSignals(ctx, sec, sp, opts, exe)
+	drive := evaluateContinuationDrive(ctx, sec, sp, signals, exe)
+	if !drive.Continue {
+		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, budgetReasonNoDrive, maxCont, normalizedVendor)
+		return emit(decisionAllow, "", budgetReasonNoDrive)
+	}
+
+	allowReason, contErr := applyContinuationCooldownAndBudget(
+		ctx, opts, normalizedVendor, budgetSeat, maxCont, gate, gatePresent, nowFn, now, nowStr,
 	)
-	if strings.TrimSpace(opts.ProjectRoot) != "" {
-		if gov, govErr := community.NewCAPGovernor(community.CAPGovernorOptions{
-			ProjectRoot: opts.ProjectRoot,
-			AgentID:     opts.AgentID,
-			Vendor:      normalizedVendor,
-		}); govErr == nil {
-			if loaded, ok, loadErr := gov.LoadGateState(); loadErr == nil {
-				gate = loaded
-				gatePresent = ok
-			}
+	if contErr != nil {
+		return contErr
+	}
+	if allowReason != "" {
+		return emit(decisionAllow, "", allowReason)
+	}
+
+	outReason := sanitizeContinuationReason(ctx, sec, sp, drive.Message, signals.planInfo, signals.steeringNudge, signals.capActive, exe)
+	return emit(decisionContinue, outReason, budgetReasonContinued)
+}
+
+func emitContinuationHookTelemetry(
+	opts continuationHookOptions,
+	normalizedVendor, sessionID, decision, reason, budgetReason string,
+	signals continuationSignals,
+	start time.Time,
+) {
+	var meta map[string]any
+	if observer.IsStreamObserverEnabled(opts.ProjectRoot) {
+		meta = map[string]any{
+			"agent_id":        strings.TrimSpace(opts.AgentID),
+			"cap_active":      signals.capActive,
+			"inbox_unacked":   signals.inboxN,
+			"outbox_awaiting": signals.outboxAwaitN,
+		}
+		if budgetReason != "" {
+			meta["budget_reason"] = budgetReason
+		}
+		if signals.planInfo != "" {
+			meta["plan_info"] = signals.planInfo
 		}
 	}
+	teeHookStreamEvent(opts.ProjectRoot, observer.StreamEvent{
+		StreamEventCommon: observer.StreamEventCommon{
+			Hook:     observer.StreamHookContinuation,
+			Vendor:   normalizedVendor,
+			Decision: decision,
+			Reason:   reason,
+			Metadata: meta,
+		},
+		SessionID:   sessionID,
+		ProjectRoot: opts.ProjectRoot,
+	}, start)
+}
 
+func parseContinuationHookInput(rawInput []byte) continuationHookInput {
+	var hookIn continuationHookInput
+	if len(bytes.TrimSpace(rawInput)) == 0 {
+		return hookIn
+	}
+	if err := json.Unmarshal(rawInput, &hookIn); err != nil {
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).
+			Debug("continuation hook failed to parse input JSON").
+			WithError(err).
+			Log()
+	}
+	return hookIn
+}
+
+func resetContinuationBudget(projectRoot, seat, nowStr, reason string, maxCont int, vendor string) {
+	saveContinuationBudgetForSeat(projectRoot, seat, continuationBudgetState{
+		ConsecutiveContinuations: 0,
+		LastTimestamp:            nowStr,
+		LastDecision:             decisionAllow,
+		LastReason:               reason,
+		MaxContinuations:         maxCont,
+		AgentID:                  seat,
+		Vendor:                   vendor,
+	})
+}
+
+func loadContinuationGateState(opts continuationHookOptions, normalizedVendor string) (community.CAPGateState, bool) {
+	if strings.TrimSpace(opts.ProjectRoot) == "" {
+		return community.CAPGateState{}, false
+	}
+	gov, govErr := community.NewCAPGovernor(community.CAPGovernorOptions{
+		ProjectRoot: opts.ProjectRoot,
+		AgentID:     opts.AgentID,
+		Vendor:      normalizedVendor,
+	})
+	if govErr != nil {
+		return community.CAPGateState{}, false
+	}
+	loaded, ok, loadErr := gov.LoadGateState()
+	if loadErr != nil {
+		return community.CAPGateState{}, false
+	}
+	return loaded, ok
+}
+
+func evaluateContinuationGateEarlyStop(opts continuationHookOptions, gate community.CAPGateState, gatePresent bool) (string, bool) {
 	if gatePresent && gate.OperatorEngaged {
-		saveContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat, continuationBudgetState{
-			ConsecutiveContinuations: 0,
-			LastTimestamp:            nowStr,
-			LastDecision:             decisionAllow,
-			LastReason:               budgetReasonOperatorEngaged,
-			MaxContinuations:         maxCont,
-			AgentID:                  budgetSeat,
-			Vendor:                   normalizedVendor,
-		})
-		return emit(decisionAllow, "", budgetReasonOperatorEngaged)
+		return budgetReasonOperatorEngaged, true
 	}
-
 	if opts.RequireGate && (!gatePresent || !gate.Enabled) {
-		saveContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat, continuationBudgetState{
-			ConsecutiveContinuations: 0,
-			LastTimestamp:            nowStr,
-			LastDecision:             decisionAllow,
-			LastReason:               budgetReasonGateDisabled,
-			MaxContinuations:         maxCont,
-			AgentID:                  budgetSeat,
-			Vendor:                   normalizedVendor,
-		})
-		return emit(decisionAllow, "", budgetReasonGateDisabled)
+		return budgetReasonGateDisabled, true
 	}
+	return "", false
+}
 
+func collectContinuationSignals(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	opts continuationHookOptions,
+	exe string,
+) continuationSignals {
 	markerPath := opts.MarkerPath
 	if markerPath == "" && opts.ProjectRoot != "" {
 		markerPath = filepath.Join(opts.ProjectRoot, paths.ProjectDataDir, "state", defaultMarkerFilename)
 	}
 
-	capActive = markerExists(markerPath)
-	planStatus := ""
-	planTitle := ""
+	sig := continuationSignals{capActive: markerExists(markerPath)}
 	if sp != nil {
-		planInfo, planStatus, planTitle = executionFacingPlanDetails(ctx, sec, sp)
-		if planInfo != "" {
-			capActive = true
-		} else if !capActive {
-			capActive = hasExecutionFacingPlan(ctx, sec, sp)
+		sig.planInfo, sig.planStatus, sig.planTitle = executionFacingPlanDetails(ctx, sec, sp)
+		if sig.planInfo != "" {
+			sig.capActive = true
+		} else if !sig.capActive {
+			sig.capActive = hasExecutionFacingPlan(ctx, sec, sp)
 		}
 	}
 
 	targetAgentID := resolveContinuationSeatID(opts.ProjectRoot, opts.AgentID)
-	var steeringNudge string
 	if targetAgentID != "" && opts.ProjectRoot != "" {
 		seat := agentfeed.Seat{
 			AgentID:    targetAgentID,
 			PersonaRef: strings.TrimSpace(opts.PersonaRef),
 		}
 		if snap, loadErr := agentfeed.LoadCorrespondence(opts.ProjectRoot, seat, 5); loadErr == nil {
-			inboxN = len(snap.InboxUnacked)
-			outboxAwaitN = len(snap.OutboxAwaitingPeerAck)
-			if inboxN > 0 {
+			sig.inboxN = len(snap.InboxUnacked)
+			sig.outboxAwaitN = len(snap.OutboxAwaitingPeerAck)
+			if sig.inboxN > 0 {
 				var msgSummaries []string
 				for _, item := range snap.InboxUnacked {
 					msgSummaries = append(msgSummaries, fmt.Sprintf(steeringSummaryFmt, item.EventType, item.FromAgentID, item.Summary))
 				}
-				steeringNudge = fmt.Sprintf(steeringNudgeFmt, inboxN, strings.Join(msgSummaries, "\n"))
+				sig.steeringNudge = fmt.Sprintf(steeringNudgeFmt, sig.inboxN, strings.Join(msgSummaries, "\n"))
 			}
 		}
 	}
 
-	exe := brand.ExecutableName()
-	fillHint := ""
-	planned, inProgress, exploring, validated := 0, 0, 0, 0
-	branchAhead, branchBehind := 0, 0
 	if opts.ProjectRoot != "" {
 		amb := whatsnext.LoadKernelAmbience(opts.ProjectRoot)
-		branchAhead = amb.BranchAhead
-		branchBehind = amb.BranchBehind
+		sig.branchAhead = amb.BranchAhead
+		sig.branchBehind = amb.BranchBehind
 		if fill := whatsnext.CompileFillItem(&amb); fill != nil {
-			fillHint = strings.TrimSpace(fill.CommandHint)
-			if strings.Contains(fillHint, "autofix dangling") {
-				fillHint = exe + " system kernel-integrity heal-dangling --apply"
+			sig.fillHint = strings.TrimSpace(fill.CommandHint)
+			if strings.Contains(sig.fillHint, "autofix dangling") {
+				sig.fillHint = exe + " system kernel-integrity heal-dangling --apply"
 			}
 		}
 	}
 	if sp != nil {
-		planned, inProgress, exploring, validated = loadBacklogStatusCounts(ctx, sec, sp)
+		sig.planned, sig.inProgress, sig.exploring, sig.validated = loadBacklogStatusCounts(ctx, sec, sp)
 	}
 
 	// Gated Stop hook: when there is no active/in_progress priority plan and no
 	// open/planned backlog items (runway depth 0), a fresh cap_loop_active marker
 	// must NOT force continuation — allow the turn to end cleanly.
-	if opts.RequireGate && sp != nil && planInfo == "" && (planned+inProgress+exploring+validated) == 0 {
-		capActive = false
+	if opts.RequireGate && sp != nil && sig.planInfo == "" && (sig.planned+sig.inProgress+sig.exploring+sig.validated) == 0 {
+		sig.capActive = false
 	}
+	return sig
+}
 
+func evaluateContinuationDrive(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	sig continuationSignals,
+	exe string,
+) interactionpolicy.TurnContinue {
 	ev := interactionpolicy.ClassifyAmbience(interactionpolicy.Ambience{
-		InboxUnacked:   inboxN,
-		OutboxAwaiting: outboxAwaitN,
-		Planned:        planned,
-		InProgress:     inProgress,
-		Exploring:      exploring,
-		Validated:      validated,
-		PlanStatus:     planStatus,
-		BranchAhead:    branchAhead,
-		BranchBehind:   branchBehind,
+		InboxUnacked:   sig.inboxN,
+		OutboxAwaiting: sig.outboxAwaitN,
+		Planned:        sig.planned,
+		InProgress:     sig.inProgress,
+		Exploring:      sig.exploring,
+		Validated:      sig.validated,
+		PlanStatus:     sig.planStatus,
+		BranchAhead:    sig.branchAhead,
+		BranchBehind:   sig.branchBehind,
 	})
 	res := interactionpolicy.Evaluate(nil, ev)
-	step := ""
-	hint := ""
-	pol := ""
+	step, hint, pol := "", "", ""
 	if res.Matched && res.Step != nil {
 		step = res.Step.GuidingStep
 		hint = res.Step.CommandHint
@@ -411,38 +469,39 @@ func runContinuationHookWithOptions(
 	if containsNonCommunityContinuationPhrase(hint) {
 		hint = exe + " workflow whats-next"
 	}
+	fillHint := sig.fillHint
 	if containsNonCommunityContinuationPhrase(fillHint) {
 		fillHint = ""
 	}
 
 	gut := interactionpolicy.CompileProductDeltaGutCheck(interactionpolicy.ProductDeltaSignals{
-		LeadTitleTheater: interactionpolicy.TitleLooksLikeResidualTheater(planTitle),
+		LeadTitleTheater: interactionpolicy.TitleLooksLikeResidualTheater(sig.planTitle),
 	})
-	drive := interactionpolicy.CompileTurnContinue(interactionpolicy.TurnContinueInput{
-		InboxUnacked:          inboxN,
-		OutboxAwaitingPeerAck: outboxAwaitN,
+	return interactionpolicy.CompileTurnContinue(interactionpolicy.TurnContinueInput{
+		InboxUnacked:          sig.inboxN,
+		OutboxAwaitingPeerAck: sig.outboxAwaitN,
 		GuidingEvent:          ev,
 		GuidingStep:           step,
 		CommandHint:           hint,
 		PolicyID:              pol,
-		CapLoopActive:         capActive,
-		SteeringNudge:         steeringNudge,
+		CapLoopActive:         sig.capActive,
+		SteeringNudge:         sig.steeringNudge,
 		FillItemCommandHint:   fillHint,
 		GutCheck:              gut,
 	})
-	if !drive.Continue {
-		saveContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat, continuationBudgetState{
-			ConsecutiveContinuations: 0,
-			LastTimestamp:            nowStr,
-			LastDecision:             decisionAllow,
-			LastReason:               budgetReasonNoDrive,
-			MaxContinuations:         maxCont,
-			AgentID:                  budgetSeat,
-			Vendor:                   normalizedVendor,
-		})
-		return emit(decisionAllow, "", budgetReasonNoDrive)
-	}
+}
 
+func applyContinuationCooldownAndBudget(
+	ctx context.Context,
+	opts continuationHookOptions,
+	normalizedVendor, budgetSeat string,
+	maxCont int,
+	gate community.CAPGateState,
+	gatePresent bool,
+	nowFn func() time.Time,
+	now time.Time,
+	nowStr string,
+) (string, error) {
 	budget := loadContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat)
 	if opts.CooldownSeconds > 0 && budget.LastDecision == decisionContinue && budget.LastTimestamp != "" {
 		if lastTS, parseErr := time.Parse(time.RFC3339, budget.LastTimestamp); parseErr == nil {
@@ -462,10 +521,9 @@ func runContinuationHookWithOptions(
 						sleepFn = sleepWithContext
 					}
 					if sleepErr := sleepFn(ctx, remaining); sleepErr != nil {
-						return sleepErr
+						return "", sleepErr
 					}
-					now = nowFn().UTC()
-					nowStr = now.Format(time.RFC3339)
+					nowStr = nowFn().UTC().Format(time.RFC3339)
 				} else {
 					budget.LastTimestamp = nowStr
 					budget.LastDecision = decisionAllow
@@ -474,23 +532,15 @@ func runContinuationHookWithOptions(
 					budget.AgentID = budgetSeat
 					budget.Vendor = normalizedVendor
 					saveContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat, budget)
-					return emit(decisionAllow, "", budgetReasonCooldownActive)
+					return budgetReasonCooldownActive, nil
 				}
 			}
 		}
 	}
 
 	if budget.ConsecutiveContinuations >= maxCont {
-		saveContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat, continuationBudgetState{
-			ConsecutiveContinuations: 0,
-			LastTimestamp:            nowStr,
-			LastDecision:             decisionAllow,
-			LastReason:               budgetReasonBudgetExhausted,
-			MaxContinuations:         maxCont,
-			AgentID:                  budgetSeat,
-			Vendor:                   normalizedVendor,
-		})
-		return emit(decisionAllow, "", budgetReasonBudgetExhausted)
+		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, budgetReasonBudgetExhausted, maxCont, normalizedVendor)
+		return budgetReasonBudgetExhausted, nil
 	}
 
 	budget.ConsecutiveContinuations++
@@ -501,9 +551,7 @@ func runContinuationHookWithOptions(
 	budget.AgentID = budgetSeat
 	budget.Vendor = normalizedVendor
 	saveContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat, budget)
-
-	outReason := sanitizeContinuationReason(ctx, sec, sp, drive.Message, planInfo, steeringNudge, capActive, exe)
-	return emit(decisionContinue, outReason, budgetReasonContinued)
+	return "", nil
 }
 
 func sleepWithContext(ctx context.Context, d time.Duration) error {
@@ -595,7 +643,13 @@ func saveContinuationBudgetForSeat(projectRoot, seatID string, st continuationBu
 	if err != nil {
 		return
 	}
-	_ = fileutil.WriteFileAtomic(budgetPath, append(data, '\n'), paths.FilePerm600)
+	if writeErr := fileutil.WriteFileAtomic(budgetPath, append(data, '\n'), paths.FilePerm600); writeErr != nil {
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).
+			Warn("failed to persist continuation budget state").
+			WithError(writeErr).
+			String("budget_path", budgetPath).
+			Log()
+	}
 }
 
 func policyExistsInStorage(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, policyID string) bool {

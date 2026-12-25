@@ -272,13 +272,21 @@ func countNonEmptyLines(path string) int {
 	return len(readNonEmptyLines(path))
 }
 
-func pollChatChannelSince(projectRoot, chatPath string, cursor *int) (capWaitPayload, bool) {
-	lines := readNonEmptyLines(chatPath)
+func readUnseenLines(path string, cursor *int) ([]string, bool) {
+	lines := readNonEmptyLines(path)
 	if len(lines) < *cursor {
 		// File was truncated or rotated; reset cursor so new lines are observed.
 		*cursor = 0
 	}
 	if len(lines) == *cursor {
+		return nil, false
+	}
+	return lines, true
+}
+
+func pollChatChannelSince(projectRoot, chatPath string, cursor *int) (capWaitPayload, bool) {
+	lines, hasNew := readUnseenLines(chatPath, cursor)
+	if !hasNew {
 		return capWaitPayload{}, false
 	}
 
@@ -299,11 +307,8 @@ func pollChatChannelSince(projectRoot, chatPath string, cursor *int) (capWaitPay
 }
 
 func pollAdvanceJournalSince(projectRoot, journalPath string, cursor *int) (capWaitPayload, bool) {
-	lines := readNonEmptyLines(journalPath)
-	if len(lines) < *cursor {
-		*cursor = 0
-	}
-	if len(lines) == *cursor {
+	lines, hasNew := readUnseenLines(journalPath, cursor)
+	if !hasNew {
 		return capWaitPayload{}, false
 	}
 

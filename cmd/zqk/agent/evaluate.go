@@ -14,7 +14,10 @@ import (
 func NewEvaluateCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewAgentEvaluateRunCommandBuilder()
 	cmd.RunE = cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		sessionID, _ := cmd.Flags().GetString("session-id")
+		sessionID, err := cmd.Flags().GetString("session-id")
+		if err != nil {
+			return err
+		}
 		if sessionID == "" {
 			return errfmt.Errorf("requires --session-id")
 		}

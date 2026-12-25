@@ -9,6 +9,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -274,7 +275,7 @@ func listOrchestrationTasksForPlan(
 	var groups [][]map[string]any
 	var lastErr error
 	for _, key := range []string{objects.FieldKeyPriorityPlanRef, objects.FieldKeyPipelineRef} {
-		res, err := sp.List(ctx, secCtx, pkgctx.NewStorageContext(), storage.ListFilter{
+		res, err := sp.List(ctx, secCtx, &pkgctx.StorageContext{}, storage.ListFilter{
 			Kind:    objects.KindAgentTask,
 			Filters: map[string]any{key: planID},
 		})
@@ -362,8 +363,7 @@ func ensureOrchestrationWorktree(ctx context.Context, projectRoot, taskID string
 		if err := resetOrchestrationWorktree(ctx, worktreePath, baseRef); err != nil {
 			return "", err
 		}
-		_ = paths.BootstrapWorktreeSettings(worktreePath, projectRoot)
-		assumeUnchangedWorktreeConfig(ctx, worktreePath)
+		prepareOrchestrationWorktreeConfig(ctx, worktreePath, projectRoot)
 		return worktreePath, nil
 	}
 	if _, err := fileutil.Stat(worktreePath); err == nil {
@@ -373,7 +373,13 @@ func ensureOrchestrationWorktree(ctx context.Context, projectRoot, taskID string
 	}
 	prune := execwrap.CommandContext(ctx, "git", "worktree", "prune")
 	prune.Dir = projectRoot
-	_ = prune.Run()
+	if pruneErr := prune.Run(); pruneErr != nil {
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).
+			Warn("git worktree prune failed").
+			WithError(pruneErr).
+			String("project_root", projectRoot).
+			Log()
+	}
 
 	branchName := "agent/" + taskID
 	// -B retargets a leftover agent/ATK branch onto the current base instead
@@ -382,15 +388,24 @@ func ensureOrchestrationWorktree(ctx context.Context, projectRoot, taskID string
 	cmd.Dir = projectRoot
 	if out, err := cmd.CombinedOutput(); err != nil {
 		if isGitWorktreeCheckout(worktreePath) {
-			_ = paths.BootstrapWorktreeSettings(worktreePath, projectRoot)
-			assumeUnchangedWorktreeConfig(ctx, worktreePath)
+			prepareOrchestrationWorktreeConfig(ctx, worktreePath, projectRoot)
 			return worktreePath, nil
 		}
 		return "", errfmt.Newf("create isolated worktree for %s: %s", taskID, strings.TrimSpace(string(out))).Wrap(err)
 	}
-	_ = paths.BootstrapWorktreeSettings(worktreePath, projectRoot)
-	assumeUnchangedWorktreeConfig(ctx, worktreePath)
+	prepareOrchestrationWorktreeConfig(ctx, worktreePath, projectRoot)
 	return worktreePath, nil
+}
+
+func prepareOrchestrationWorktreeConfig(ctx context.Context, worktreePath, projectRoot string) {
+	if err := paths.BootstrapWorktreeSettings(worktreePath, projectRoot); err != nil {
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).
+			Warn("bootstrap worktree settings failed").
+			WithError(err).
+			String("worktree", worktreePath).
+			Log()
+	}
+	assumeUnchangedWorktreeConfig(ctx, worktreePath)
 }
 
 func assumeUnchangedWorktreeConfig(_ context.Context, worktreePath string) {
