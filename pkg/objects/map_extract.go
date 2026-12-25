@@ -17,6 +17,21 @@ func GetString(data map[string]any, key string) string {
 	return ""
 }
 
+// AppendNonEmptyObjectIDs appends each object's non-empty "id" field to dst.
+func AppendNonEmptyObjectIDs(dst []string, objs []map[string]any) []string {
+	for _, obj := range objs {
+		if id := GetString(obj, FieldKeyID); id != emptyValue {
+			dst = append(dst, id)
+		}
+	}
+	return dst
+}
+
+// ExtractNonEmptyObjectIDs returns all non-empty "id" field values from objs in order.
+func ExtractNonEmptyObjectIDs(objs []map[string]any) []string {
+	return AppendNonEmptyObjectIDs(make([]string, 0, len(objs)), objs)
+}
+
 // ExtractGoalRefs extracts goal references from an object map in a type-safe, deduplicated manner.
 // It inspects goal_refs, goal_ref, blocking_goal_refs, linked_goal_refs, and related_object_refs.
 func ExtractGoalRefs(obj map[string]any) []string {

@@ -461,16 +461,6 @@ func (h *RetentionToleranceHandler) logOverfillError(jobID, kind string, count, 
 	return overfillErr
 }
 
-func extractNonEmptyObjectIDs(objs []map[string]any) []string {
-	ids := make([]string, 0, len(objs))
-	for _, obj := range objs {
-		if id := objects.GetString(obj, objects.FieldKeyID); id != emptyValue {
-			ids = append(ids, id)
-		}
-	}
-	return ids
-}
-
 func (h *RetentionToleranceHandler) enforceMaxCountBatchedListByIDs(
 	ctx context.Context,
 	secCtx *pkgctx.SecurityContext,
@@ -514,7 +504,7 @@ func (h *RetentionToleranceHandler) enforceMaxCountBatchedListByIDs(
 		if err != nil || len(result.Objects) == 0 {
 			continue
 		}
-		batchToDelete := extractNonEmptyObjectIDs(result.Objects)
+		batchToDelete := objects.ExtractNonEmptyObjectIDs(result.Objects)
 		if len(batchToDelete) == 0 {
 			continue
 		}
@@ -586,7 +576,7 @@ func (h *RetentionToleranceHandler) enforceMaxCountBatchedList(
 			listErr = err
 			break
 		}
-		ids := extractNonEmptyObjectIDs(result.Objects)
+		ids := objects.ExtractNonEmptyObjectIDs(result.Objects)
 		if len(ids) == 0 {
 			if totalDeleted == 0 {
 				return 0, h.logOverfillError(jobID, kind, count, maxCount)

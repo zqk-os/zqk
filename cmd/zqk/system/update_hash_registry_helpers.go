@@ -121,8 +121,7 @@ func checkCASHashMismatch(filePath string) (bool, string, error) {
 // fixCASHashMismatch fixes a CAS hash mismatch by calling storage.Update()
 // This will recalculate the hash, rename the file, and update the CAS index
 func fixCASHashMismatch(projectRoot, filePath, objectID, kind string) error {
-	systemCtx := pkgctx.NewSystemContext()
-	storageProvider, err := createSystemStorageProvider(systemCtx, projectRoot)
+	systemCtx, storageProvider, err := createDefaultSystemStorageProvider(projectRoot)
 	if err != nil {
 		return err
 	}

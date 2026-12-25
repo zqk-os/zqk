@@ -32,7 +32,7 @@ func newJournalCmd() *cobra.Command {
 			projectRoot := resolveStateProjectRoot(proc)
 
 			if verify {
-				return runStateJournalVerify(cmd, projectRoot)
+				return runStateJournalVerify(cmd, projectRoot, format)
 			}
 
 			hasFilter := accountFilter != "" || personaFilter != "" || sessionFilter != "" || hostSessionFilter != ""
@@ -137,16 +137,12 @@ func truncateRunes(s string, maxRunes int) string {
 	return string(runes[:maxRunes-3]) + "..."
 }
 
-func runStateJournalVerify(cmd *cobra.Command, projectRoot string) error {
+func runStateJournalVerify(cmd *cobra.Command, projectRoot, format string) error {
 	res, err := storage.VerifyStreamChains(projectRoot, trackedStreamKinds...)
 	if err != nil {
 		return err
 	}
 
-	format, err := cmd.Flags().GetString("format")
-	if err != nil {
-		return err
-	}
 	if outFmt, ok := parseStateStructuredFormat(format); ok {
 		if fmtErr := cli.FormatOutputAs(cmd, outFmt, res); fmtErr != nil {
 			return fmtErr

@@ -189,30 +189,45 @@ func resolvePriorityPlanForWhatsNext(ctx context.Context, sp storage.ObjectStora
 	return scoreAndSelectWhatsNextPlan(ctx, sp, candidates, personaIDs)
 }
 
-func resolveExplicitWhatsNextPlan(ctx context.Context, sp storage.ObjectStorageProvider, explicit string, personaIDs []string) (string, *WhatsNextPriorityPlan, bool) {
-	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.GetStorageContext()
+// PlanReader is the minimal storage surface required to resolve an explicit plan object.
+type PlanReader interface {
+	Read(ctx context.Context, secCtx *pkgctx.SecurityContext, id string) (map[string]any, error)
+	List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter storage.ListFilter) (*storage.QueryResult, error)
+}
 
-	obj, err := sp.Read(ctx, secCtx, explicit)
-	if err == nil && obj != nil && hasPersonaMatch(obj, personaIDs) {
-		pID, pSumm := summarizePriorityPlan(obj)
-		return pID, pSumm, true
+// FindExplicitPlanObject looks up an explicit priority_plan or strategic_plan by ID
+// matching personaIDs, checking direct Read before falling back to ById queries.
+func FindExplicitPlanObject(ctx context.Context, sp PlanReader, secCtx *pkgctx.SecurityContext, explicit string, personaIDs []string) (map[string]any, bool) {
+	if obj, err := sp.Read(ctx, secCtx, explicit); err == nil && obj != nil && hasPersonaMatch(obj, personaIDs) {
+		return obj, true
 	}
+	storageCtx := pkgctx.GetStorageContext()
+	fields := []string{objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyActiveOrder, objects.FieldKeyPersonaRefs}
 	res, lerr := sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
 		ById(objects.KindPriorityPlan, explicit).
-		IncludeFields(objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyActiveOrder, objects.FieldKeyPersonaRefs).
+		Limit(1).
+		IncludeFields(fields...).
 		Build())
 	if lerr != nil || len(res.Objects) == 0 {
 		res, lerr = sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
 			ById(objects.KindStrategicPlan, explicit).
-			IncludeFields(objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyActiveOrder, objects.FieldKeyPersonaRefs).
+			Limit(1).
+			IncludeFields(fields...).
 			Build())
 	}
 	if lerr == nil && len(res.Objects) > 0 && hasPersonaMatch(res.Objects[0], personaIDs) {
-		pID, pSumm := summarizePriorityPlan(res.Objects[0])
-		return pID, pSumm, true
+		return res.Objects[0], true
 	}
-	return "", nil, false
+	return nil, false
+}
+
+func resolveExplicitWhatsNextPlan(ctx context.Context, sp storage.ObjectStorageProvider, explicit string, personaIDs []string) (string, *WhatsNextPriorityPlan, bool) {
+	obj, ok := FindExplicitPlanObject(ctx, sp, pkgctx.NewSystemSecurityContext(), explicit, personaIDs)
+	if !ok {
+		return "", nil, false
+	}
+	pID, pSumm := summarizePriorityPlan(obj)
+	return pID, pSumm, true
 }
 
 func collectWhatsNextPlanCandidates(ctx context.Context, sp storage.ObjectStorageProvider, explicit string, personaIDs []string) ([]map[string]any, bool) {

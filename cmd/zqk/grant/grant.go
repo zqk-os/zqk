@@ -100,11 +100,7 @@ func runListGrantCmd(cmd *cobra.Command, _ []string) error {
 	statusFilter := flags.String(cmd, "status")
 	listCap := flags.Bool(cmd, "capability")
 	capFilter := flags.String(cmd, "capability-filter")
-	if err := flags.Err(); err != nil {
-		return err
-	}
-
-	jsonOut, projectRoot, err := cli.JSONOutputAndProjectRoot(cmd, resolveProjectRoot)
+	jsonOut, projectRoot, err := cli.JSONOutputAndProjectRootAfterFlags(cmd, flags.Err(), resolveProjectRoot)
 	if err != nil {
 		return err
 	}

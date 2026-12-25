@@ -559,25 +559,14 @@ func dispatchOrchestratedWorkerItem(
 	sharedMCPTransport *meshbroker.MCPClientTransport,
 ) error {
 	clipkg.ResetTimeout()
-	kItem := koi.Wrap(item)
-	title := kItem.Title()
-	capability := kItem.GetString(objects.FieldKeyCapabilityType)
-
-	subAgent := state.personaRole
-	if subAgentVal := kItem.GetString("sub_agent"); subAgentVal != "" {
-		subAgent = subAgentVal
-	}
+	meta := extractOrchestratedItemMeta(state, item)
+	kItem, title, capability, subAgent := meta.kItem, meta.title, meta.capability, meta.subAgent
 
 	agentDeliverer, meshSkillSection := resolveOrchestrateWorkerDelivery(workerCtx, state, kItem, title, capability, subAgent, sharedMCPTransport)
 
-	itemID, personaID, err := resolveOrchestratedItemAndPreflight(workerCtx, state, kItem, title)
+	itemID, personaID, upstreamDeliverables, err := resolveOrchestratedItemPreflightAndDeliverables(workerCtx, state, kItem, title)
 	if err != nil {
 		return err
-	}
-
-	upstreamDeliverables := koi.GetString(kItem.Raw(), "upstream_deliverables_section")
-	if upstreamDeliverables == "" {
-		upstreamDeliverables = resolveVerifiedUpstreamDeliverables(workerCtx, state.sp, state.secCtx, kItem.Raw())
 	}
 
 	if agentDeliverer == nil {

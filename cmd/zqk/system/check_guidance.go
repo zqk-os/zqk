@@ -23,18 +23,6 @@ const (
 	defaultMaxProgressiveBudget = 60 * time.Minute
 )
 
-func wave7GuidanceOptionalBoolFlag(cmd *cobra.Command, name string) bool {
-	if cmd == nil || cmd.Flags().Lookup(name) == nil {
-		return false
-	}
-	val, err := cmd.Flags().GetBool(name)
-	if err != nil {
-		logging.LogSwallowedError(err)
-		return false
-	}
-	return val
-}
-
 func wave7GuidanceOptionalStringFlag(cmd *cobra.Command, name string) string {
 	if cmd == nil || cmd.Flags().Lookup(name) == nil {
 		return ""
@@ -70,9 +58,9 @@ func CalculateCheckProgressiveTimeout(cmd *cobra.Command, args []string) time.Du
 	}
 
 	// Determine based on flags
-	autoFix := wave7GuidanceOptionalBoolFlag(cmd, "auto-fix")
-	force := wave7GuidanceOptionalBoolFlag(cmd, "force")
-	fast := wave7GuidanceOptionalBoolFlag(cmd, "fast")
+	autoFix := cli.OptionalBoolFlag(cmd, "auto-fix")
+	force := cli.OptionalBoolFlag(cmd, "force")
+	fast := cli.OptionalBoolFlag(cmd, "fast")
 	idsFile := wave7GuidanceOptionalStringFlag(cmd, "ids-from-file")
 
 	if idsFile != "" {
@@ -107,8 +95,8 @@ func FormatCheckTimeoutError(cmd *cobra.Command, args []string, timeout time.Dur
 		cmdPattern = strings.Join(args, " ")
 	}
 
-	fast := wave7GuidanceOptionalBoolFlag(cmd, "fast")
-	autoFix := wave7GuidanceOptionalBoolFlag(cmd, "auto-fix")
+	fast := cli.OptionalBoolFlag(cmd, "fast")
+	autoFix := cli.OptionalBoolFlag(cmd, "auto-fix")
 
 	progressiveNext := timeout * 2
 	if progressiveNext > defaultMaxProgressiveBudget {

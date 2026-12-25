@@ -29,6 +29,14 @@ type ScenarioCopyConfig struct {
 	ChangePolicy      string            // Policy for handling changes: "reject", "include", "reconstruct"
 }
 
+func loadUtilityIDValidator() (*validation.IDValidator, error) {
+	idValidator := validation.GetIDValidator()
+	if err := idValidator.LoadPatterns(); err != nil {
+		return nil, errfmt.Newf("failed to load ID patterns").Wrap(err)
+	}
+	return idValidator, nil
+}
+
 // CaptureSnapshotHashes captures the hash of each object at snapshot time
 // This is called before copying to establish the baseline state
 func (sb *ScenarioBuilder) CaptureSnapshotHashes(ctx context.Context, config *ScenarioCopyConfig) error {
@@ -43,18 +51,18 @@ func (sb *ScenarioBuilder) CaptureSnapshotHashes(ctx context.Context, config *Sc
 		return err
 	}
 
-	// Get ID validator
-	idValidator := validation.GetIDValidator()
-	if err := idValidator.LoadPatterns(); err != nil {
-		return errfmt.Newf("failed to load ID patterns").Wrap(err)
-	}
-
 	// Initialize hash maps
 	if config.SnapshotHashes == nil {
 		config.SnapshotHashes = make(map[string]string)
 	}
 	if config.HashMappings == nil {
 		config.HashMappings = make(map[string]string)
+	}
+
+	// Get ID validator
+	idValidator, err := loadUtilityIDValidator()
+	if err != nil {
+		return err
 	}
 
 	// Capture hash for each object

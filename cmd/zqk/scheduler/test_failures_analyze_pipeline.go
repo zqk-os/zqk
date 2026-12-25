@@ -193,20 +193,23 @@ func ingestCallbackTestFailures(entry map[string]any, timestamp time.Time, stats
 	}
 }
 
-func ingestSchedulerExecTestFailures(entry map[string]any, timestamp time.Time, statsMap map[string]*TestFailureStats) {
-	command := objects.GetString(entry, objects.FieldKeyCommand)
-	if !strings.Contains(command, "go test") {
-		return
+func parseGoTestFailuresFromExecLogEntry(entry map[string]any) []gotestparse.TestResult {
+	if !strings.Contains(objects.GetString(entry, objects.FieldKeyCommand), "go test") {
+		return nil
 	}
 	stderr := objects.GetString(entry, "stderr")
 	if stderr == emptyValue {
-		return
+		return nil
 	}
 	summary, err := gotestparse.ParseGoTestOutput(stderr)
-	if err != nil || summary.FailedCount == 0 {
-		return
+	if err != nil || summary.FailedCount <= 0 {
+		return nil
 	}
-	for _, test := range summary.FailedTestList {
+	return summary.FailedTestList
+}
+
+func ingestSchedulerExecTestFailures(entry map[string]any, timestamp time.Time, statsMap map[string]*TestFailureStats) {
+	for _, test := range parseGoTestFailuresFromExecLogEntry(entry) {
 		recordTestFailureStat(statsMap, test.PackagePath, test.TestName, timestamp, test.Error)
 	}
 }

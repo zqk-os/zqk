@@ -40,12 +40,10 @@ func runInboxList(cmd *cobra.Command, _ []string) error {
 		return errfmt.Errorf("invalid --status %q (allowed: proposed, pending, approved, rejected, applied, archived, cancelled)", statusFilter)
 	}
 
-	ctx := cli.GetContext(cmd)
-	if ctx == nil {
-		return errfmt.Errorf("failed to get context")
+	ctx, logger, err := cli.RequireContextAndLogger(cmd)
+	if err != nil {
+		return err
 	}
-
-	logger := logging.GetLoggerFromProfile(ctx.Profile)
 	secCtx := pkgctx.NewSystemSecurityContext()
 	storageCtx := ctx.GetStorageContext()
 

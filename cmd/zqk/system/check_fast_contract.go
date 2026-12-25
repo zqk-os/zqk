@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/logging"
 )
 
@@ -20,18 +21,6 @@ const (
 	checkFastPartialVerdict = "PARTIAL CHECK (refs skipped): reference integrity not verified — not an authoritative kernel-health verdict"
 )
 
-func wave7FastContractBoolFlag(cmd *cobra.Command, name string) bool {
-	if cmd == nil || cmd.Flags().Lookup(name) == nil {
-		return false
-	}
-	val, err := cmd.Flags().GetBool(name)
-	if err != nil {
-		logging.LogSwallowedError(err)
-		return false
-	}
-	return val
-}
-
 // refuseReducedSurfaceWithMutatingFlags upgrades a reduced surface to a full
 // ref-checking run when --auto-fix or --force is set, instead of erroring.
 // Mutation still requires the full surface; callers that pass --fast --auto-fix
@@ -40,8 +29,8 @@ func refuseReducedSurfaceWithMutatingFlags(cmd *cobra.Command) error {
 	if cmd == nil {
 		return nil
 	}
-	autoFix := wave7FastContractBoolFlag(cmd, checkFlagAutoFix)
-	force := wave7FastContractBoolFlag(cmd, checkFlagForce)
+	autoFix := cli.OptionalBoolFlag(cmd, checkFlagAutoFix)
+	force := cli.OptionalBoolFlag(cmd, checkFlagForce)
 	if !autoFix && !force {
 		return nil
 	}
@@ -70,13 +59,13 @@ func checkRefsReduced(cmd *cobra.Command) bool {
 	if cmd == nil {
 		return false
 	}
-	if wave7FastContractBoolFlag(cmd, checkFlagFast) {
+	if cli.OptionalBoolFlag(cmd, checkFlagFast) {
 		return true
 	}
 	if cmd.Flags().Lookup(checkFlagCheckRefs) == nil {
 		return false
 	}
-	return !wave7FastContractBoolFlag(cmd, checkFlagCheckRefs)
+	return !cli.OptionalBoolFlag(cmd, checkFlagCheckRefs)
 }
 
 func checkFastModeEnabled(cmd *cobra.Command) bool {

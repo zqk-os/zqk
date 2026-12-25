@@ -51,15 +51,3 @@ func wave10OptionalFlagString(cmd *cobra.Command, name string) string {
 	}
 	return val
 }
-
-func wave10OptionalFlagBool(cmd *cobra.Command, name string) bool {
-	if cmd == nil || cmd.Flags().Lookup(name) == nil {
-		return false
-	}
-	val, err := cmd.Flags().GetBool(name)
-	if err != nil {
-		logging.LogSwallowedError(err)
-		return false
-	}
-	return val
-}

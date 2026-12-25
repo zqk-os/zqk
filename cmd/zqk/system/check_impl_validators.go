@@ -87,17 +87,7 @@ func logDebugValidatorInput(logger logging.Logger, kind string, objMap map[strin
 	if len(objMap) == 0 {
 		return
 	}
-	bodyVal, bodyExists := objMap[objects.FieldKeyBody]
-	categoryVal, categoryExists := objMap[objects.FieldKeyCategory]
-	policyTypeVal, policyTypeExists := objMap[objects.FieldKeyPolicyType]
-	logging.Fluent(logger).Info("Validator input objMap state").
-		String("body_exists", fmt.Sprintf("%v", bodyExists)).
-		String("body_type", fmt.Sprintf("%T", bodyVal)).
-		String("category_exists", fmt.Sprintf("%v", categoryExists)).
-		String("category_value", fmt.Sprintf("%v", categoryVal)).
-		String("policy_type_exists", fmt.Sprintf("%v", policyTypeExists)).
-		String("policy_type_value", fmt.Sprintf("%v", policyTypeVal)).
-		Log()
+	logDebugObjectMapFields(logger, "Validator input objMap state", objMap, false)
 }
 
 func logDebugValidatorResult(logger logging.Logger, result *validation.ValidationResult, err error) {

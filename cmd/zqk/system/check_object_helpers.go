@@ -172,12 +172,18 @@ func logDebugParseSuccess(checkCtx *CheckObjectContext, objMap map[string]any) {
 	if !checkCtx.IsDebugObject {
 		return
 	}
+	logDebugObjectMapFields(checkCtx.Logger, "=== POL-DEBUG-001 DEBUG: AFTER RE-PARSE (latestContent) ===", objMap, true)
+}
 
+func logDebugObjectMapFields(logger logging.Logger, msg string, objMap map[string]any, includeLen bool) {
 	bodyVal, bodyExists := objMap[objects.FieldKeyBody]
 	categoryVal, categoryExists := objMap[objects.FieldKeyCategory]
 	policyTypeVal, policyTypeExists := objMap[objects.FieldKeyPolicyType]
-	logging.Fluent(checkCtx.Logger).Info("=== POL-DEBUG-001 DEBUG: AFTER RE-PARSE (latestContent) ===").
-		Int("objMap_len", len(objMap)).
+	evt := logging.Fluent(logger).Info(msg)
+	if includeLen {
+		evt = evt.Int("objMap_len", len(objMap))
+	}
+	evt.
 		String("body_exists", fmt.Sprintf("%v", bodyExists)).
 		String("body_type", fmt.Sprintf("%T", bodyVal)).
 		String("category_exists", fmt.Sprintf("%v", categoryExists)).
@@ -194,7 +200,7 @@ func logValidationPhaseStart(checkCtx *CheckObjectContext, phase string) {
 	if checkCtx.Kind != objects.KindAuditEvent && checkCtx.Kind != objects.KindDocEntry {
 		return
 	}
-	verbose := wave7ObjectHelperOptionalBoolFlag(checkCtx.Cmd, "verbose")
+	verbose := cli.OptionalBoolFlag(checkCtx.Cmd, "verbose")
 	sysLogger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	when.When(func() bool {
 		return (phase == "instance_validation" || phase == "reference_integrity" || phase == "integrity") && verbose
@@ -326,25 +332,13 @@ func performAllChecks(checkCtx *CheckObjectContext, objMap map[string]any) Check
 	return result
 }
 
-func wave7ObjectHelperOptionalBoolFlag(cmd *cobra.Command, name string) bool {
-	if cmd == nil || cmd.Flags().Lookup(name) == nil {
-		return false
-	}
-	val, err := cmd.Flags().GetBool(name)
-	if err != nil {
-		logging.LogSwallowedError(err)
-		return false
-	}
-	return val
-}
-
 // shouldCheckReferences determines if reference checking should be performed
 func shouldCheckReferences(cmd *cobra.Command) bool {
 	if cmd == nil {
 		return true // Default to checking refs when no command (e.g. background validation)
 	}
-	fastMode := wave7ObjectHelperOptionalBoolFlag(cmd, "fast")
-	checkRefs := wave7ObjectHelperOptionalBoolFlag(cmd, "check-refs")
+	fastMode := cli.OptionalBoolFlag(cmd, "fast")
+	checkRefs := cli.OptionalBoolFlag(cmd, "check-refs")
 	return checkRefs && !fastMode
 }
 
@@ -353,8 +347,8 @@ func shouldAutoFix(cmd *cobra.Command) bool {
 	if cmd == nil {
 		return false // Never auto-fix when no command (e.g. background validation)
 	}
-	autoFix := wave7ObjectHelperOptionalBoolFlag(cmd, "auto-fix")
-	force := wave7ObjectHelperOptionalBoolFlag(cmd, "force")
+	autoFix := cli.OptionalBoolFlag(cmd, "auto-fix")
+	force := cli.OptionalBoolFlag(cmd, "force")
 
 	return autoFix || force
 }

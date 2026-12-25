@@ -235,8 +235,6 @@ func (s *Scheduler) failJobAdmission(ctx context.Context, job *ScheduledJob, rea
 		// Seat is still waiting; completion callback with error outcome clears inflight locks.
 		InvokeJobCallback(ctx, s.logger, s.asyncRouter, job, callbackTypeCompletion, payload)
 	}
-	job.Enabled = false
-	job.Status = StatusDisabled
 	s.disableJobInStorage(ctx, job)
 	SchedulerJobManagementLog(s.logger).Warn(LogEventSchedulerJobMgmtAdmissionTimeout).
 		JobID(job.ID).

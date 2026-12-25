@@ -33,11 +33,10 @@ type compactStreamKindResult struct {
 }
 
 func runCompactStreamState(cmd *cobra.Command, args []string) error {
-	ctx := cli.GetContext(cmd)
-	if ctx == nil {
-		return errfmt.Errorf("failed to get context")
+	_, logger, err := cli.RequireContextAndLogger(cmd)
+	if err != nil {
+		return err
 	}
-	logger := logging.GetLoggerFromProfile(ctx.Profile)
 
 	projectRoot := ProjectRootOrResolve("")
 	if projectRoot == emptyValue {

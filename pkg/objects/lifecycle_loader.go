@@ -38,6 +38,20 @@ type Lifecycle struct {
 	Location string `yaml:"-"`
 }
 
+// InitialStatus returns the origin status value for this lifecycle, falling back to
+// the first declared status when no explicit origin is marked, or empty string if none exist.
+func (lc *Lifecycle) InitialStatus() string {
+	if lc == nil || len(lc.Statuses) == 0 {
+		return emptyValue
+	}
+	for _, status := range lc.Statuses {
+		if status.Origin {
+			return status.Value
+		}
+	}
+	return lc.Statuses[0].Value
+}
+
 // LoadLifecycleFile reads and parses a lifecycle YAML file from disk.
 func LoadLifecycleFile(path string) (*Lifecycle, error) {
 	data, err := fileutil.ReadFile(path)

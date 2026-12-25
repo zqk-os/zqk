@@ -699,3 +699,13 @@ func requireProjectRoot(proc *cli.Processor) (string, error) {
 func createSystemStorageProvider(ctx context.Context, projectRoot string) (storage.ObjectStorageProvider, error) {
 	return systemStorageProviderFactory(ctx, projectRoot)
 }
+
+// createDefaultSystemStorageProvider creates a system context and its storage provider for projectRoot.
+func createDefaultSystemStorageProvider(projectRoot string) (context.Context, storage.ObjectStorageProvider, error) {
+	systemCtx := pkgctx.NewSystemContext()
+	storageProvider, err := createSystemStorageProvider(systemCtx, projectRoot)
+	if err != nil {
+		return nil, nil, err
+	}
+	return systemCtx, storageProvider, nil
+}

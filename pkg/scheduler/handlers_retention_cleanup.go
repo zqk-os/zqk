@@ -192,16 +192,6 @@ func (h *RetentionToleranceHandler) bulkDeleteRetentionIDs(
 	return bulkRes.SuccessCount, nil
 }
 
-func extractRetentionObjectIDs(objs []map[string]any) []string {
-	ids := make([]string, 0, len(objs))
-	for _, obj := range objs {
-		if id := objects.GetString(obj, objects.FieldKeyID); id != emptyValue {
-			ids = append(ids, id)
-		}
-	}
-	return ids
-}
-
 func (h *RetentionToleranceHandler) collectCASOldestRetentionIDs(kind string, batchSize, maxBatches int) []string {
 	fileStorage, ok := h.storage.(*storagepkg.FileObjectStorage)
 	if !ok {
@@ -270,7 +260,7 @@ func (h *RetentionToleranceHandler) listAndDeleteRetentionBatch(
 	if err != nil || len(result.Objects) == 0 {
 		return 0, 0, true
 	}
-	ids := extractRetentionObjectIDs(result.Objects)
+	ids := objects.ExtractNonEmptyObjectIDs(result.Objects)
 	if len(ids) == 0 {
 		return 0, 0, true
 	}

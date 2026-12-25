@@ -577,28 +577,6 @@ func isCatalogKind(kind string) bool {
 	}
 }
 
-func (h *RetentionToleranceHandler) lookupOldestCASIDsForArchive(kind string, batchSize, maxBatches int) []string {
-	fileStorage, ok := h.storage.(*storagepkg.FileObjectStorage)
-	if !ok {
-		return nil
-	}
-	cas, casErr := fileStorage.GetContentAddressableStorage(kind)
-	if casErr != nil || cas == nil {
-		return nil
-	}
-	idx := cas.GetIndex()
-	if idx == nil {
-		return nil
-	}
-	limit := batchSize * maxBatches
-	if maxBatches == retentionToleranceUnlimitedMaxBatches {
-		limit = 100000
-	} else {
-		limit *= 2
-	}
-	return idx.OldestIDs(limit)
-}
-
 func (h *RetentionToleranceHandler) listAndArchiveBatch(
 	ctx context.Context,
 	secCtx *pkgctx.SecurityContext,
@@ -727,7 +705,7 @@ func (h *RetentionToleranceHandler) archiveOldObjects(
 		filters[objects.FieldKeyStatus] = objects.ObjectStatusComplete
 	}
 
-	if allIDs := h.lookupOldestCASIDsForArchive(kind, batchSize, maxBatches); len(allIDs) > 0 {
+	if allIDs := h.collectCASOldestRetentionIDs(kind, batchSize, maxBatches); len(allIDs) > 0 {
 		return h.archiveObjectsByIDChunks(ctx, secCtx, storageCtx, jobID, kind, cutoffStr, archiveStatus, allIDs, batchSize, maxBatches)
 	}
 	return h.archiveObjectsByPagedList(ctx, secCtx, storageCtx, jobID, kind, archiveStatus, filters, batchSize, maxBatches)

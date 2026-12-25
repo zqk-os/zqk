@@ -153,18 +153,7 @@ func (c *CASPendingVisibilityCache) withPendingFileLock(fn func() error) error {
 	if c == nil {
 		return fn()
 	}
-	lockPath := c.filePath + ".lock"
-	strategy := file.NewAutoCleanupStrategy()
-	handle, err := strategy.AcquireLock(lockPath, 30*time.Second)
-	if err != nil {
-		return errfmt.Newf("cas pending visibility file lock").Wrap(err)
-	}
-	defer func() {
-		if releaseErr := handle.Release(); releaseErr != nil {
-			logging.LogSwallowedError(releaseErr)
-		}
-	}()
-	return fn()
+	return file.WithFileLock(file.NewAutoCleanupStrategy(), c.filePath+".lock", 30*time.Second, fn)
 }
 
 // PublishPending publishes an ID -> Hash mapping to the cross-process pending visibility layer before creation/update returns.

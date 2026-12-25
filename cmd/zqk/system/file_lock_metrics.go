@@ -149,8 +149,7 @@ func runFileLockMetricsFlush(cmd *cobra.Command, args []string) error {
 	}
 
 	// Create storage provider
-	systemCtx := pkgctx.NewSystemContext()
-	storageProvider, err := createSystemStorageProvider(systemCtx, projectRoot)
+	systemCtx, storageProvider, err := createDefaultSystemStorageProvider(projectRoot)
 	if err != nil {
 		return err
 	}

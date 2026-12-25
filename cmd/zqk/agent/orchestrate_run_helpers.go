@@ -345,26 +345,53 @@ func writeOrchestrateStatusMessage(ctx context.Context, state *orchestratorState
 	}
 }
 
-func mintOrchestratedTaskEnvelope(ctx context.Context, state *orchestratorState, item map[string]any) (string, error) {
-	kItem := koi.Wrap(item)
-	title := kItem.Title()
-	capability := kItem.GetString(objects.FieldKeyCapabilityType)
+type orchestratedItemMeta struct {
+	kItem      koi.Inspector
+	title      string
+	capability string
+	subAgent   string
+}
 
+func extractOrchestratedItemMeta(state *orchestratorState, item map[string]any) orchestratedItemMeta {
+	kItem := koi.Wrap(item)
 	subAgent := state.personaRole
 	if subAgentVal := kItem.GetString("sub_agent"); subAgentVal != "" {
 		subAgent = subAgentVal
 	}
+	return orchestratedItemMeta{
+		kItem:      kItem,
+		title:      kItem.Title(),
+		capability: kItem.GetString(objects.FieldKeyCapabilityType),
+		subAgent:   subAgent,
+	}
+}
+
+func resolveOrchestratedItemPreflightAndDeliverables(
+	ctx context.Context,
+	state *orchestratorState,
+	kItem koi.Inspector,
+	title string,
+) (itemID, personaID, upstreamDeliverables string, err error) {
+	itemID, personaID, err = resolveOrchestratedItemAndPreflight(ctx, state, kItem, title)
+	if err != nil {
+		return "", "", "", err
+	}
+	upstreamDeliverables = koi.GetString(kItem.Raw(), "upstream_deliverables_section")
+	if upstreamDeliverables == "" {
+		upstreamDeliverables = resolveVerifiedUpstreamDeliverables(ctx, state.sp, state.secCtx, kItem.Raw())
+	}
+	return itemID, personaID, upstreamDeliverables, nil
+}
+
+func mintOrchestratedTaskEnvelope(ctx context.Context, state *orchestratorState, item map[string]any) (string, error) {
+	meta := extractOrchestratedItemMeta(state, item)
+	kItem, title, capability, subAgent := meta.kItem, meta.title, meta.capability, meta.subAgent
 
 	meshSkillSection := resolveMeshSkillSection(ctx, state, title, subAgent)
 
-	itemID, personaID, err := resolveOrchestratedItemAndPreflight(ctx, state, kItem, title)
+	itemID, personaID, upstreamDeliverables, err := resolveOrchestratedItemPreflightAndDeliverables(ctx, state, kItem, title)
 	if err != nil {
 		return "", err
-	}
-
-	upstreamDeliverables, ok := kItem.Raw()["upstream_deliverables_section"].(string)
-	if !ok || upstreamDeliverables == "" {
-		upstreamDeliverables = resolveVerifiedUpstreamDeliverables(ctx, state.sp, state.secCtx, kItem.Raw())
 	}
 
 	titleStr := fmt.Sprintf("Execute Task: %s", title)
