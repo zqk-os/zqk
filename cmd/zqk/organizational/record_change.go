@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -34,13 +35,17 @@ func NewRecordChangeCmd() *cobra.Command {
 
 func runRecordChange(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		id, _ := cmd.Flags().GetString("id")
-		changeType, _ := cmd.Flags().GetString("change-type")
-		title, _ := cmd.Flags().GetString("title")
-		description, _ := cmd.Flags().GetString("description")
-		affectedObjectsPath, _ := cmd.Flags().GetString("affected-objects")
-		changeDateStr, _ := cmd.Flags().GetString("change-date")
-		dryRun, _ := cmd.Flags().GetBool("dry-run")
+		var flags clipkg.FlagBag
+		id := flags.String(cmd, "id")
+		changeType := flags.String(cmd, "change-type")
+		title := flags.String(cmd, "title")
+		description := flags.String(cmd, "description")
+		affectedObjectsPath := flags.String(cmd, "affected-objects")
+		changeDateStr := flags.String(cmd, "change-date")
+		dryRun := flags.Bool(cmd, "dry-run")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 
 		if id == emptyValue || changeType == emptyValue {
 			return errfmt.Errorf("--id and --change-type are required")

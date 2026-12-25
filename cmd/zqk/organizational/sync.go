@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -40,18 +41,21 @@ func NewSyncCmd() *cobra.Command {
 
 func runSync(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		filePath, _ := cmd.Flags().GetString("file")
-		inputFormat, _ := cmd.Flags().GetString("input-format")
-		modeStr, _ := cmd.Flags().GetString("mode")
-		dryRun, _ := cmd.Flags().GetBool("dry-run")
-		continueOnError, _ := cmd.Flags().GetBool("continue-on-error")
+		var flags clipkg.FlagBag
+		filePath := flags.String(cmd, "file")
+		inputFormat := flags.String(cmd, "input-format")
+		modeStr := flags.String(cmd, "mode")
+		dryRun := flags.Bool(cmd, "dry-run")
+		continueOnError := flags.Bool(cmd, "continue-on-error")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 		if inputFormat == emptyValue {
 			inputFormat = "yaml"
 		}
 		if modeStr == emptyValue {
 			modeStr = "upsert"
 		}
-
 		if filePath == emptyValue {
 			return errfmt.Errorf("--file is required")
 		}
@@ -73,29 +77,10 @@ func runSync(cmd *cobra.Command, args []string) error {
 			return errfmt.Newf("failed to parse file").Wrap(err)
 		}
 
-		var validated []map[string]any
-		for i, obj := range parsedRows {
-			kind, _ := obj[objects.FieldKeyKind].(string)
-			if kind == emptyValue {
-				logging.FluentEvent(proc.Logger()).Warn("Object missing kind").Index(i).Log()
-				if !continueOnError {
-					return errfmt.Errorf("object at index %d missing kind", i)
-				}
-				continue
-			}
-			if !orgSyncAllowedKinds[kind] {
-				logging.FluentEvent(proc.Logger()).Warn("Object kind not allowed for organizational sync").
-					Kind(kind).
-					Int("index", i).
-					Log()
-				if !continueOnError {
-					return errfmt.Errorf("kind %q is not allowed for organizational sync (allowed: %s)", kind, allowedKindsList())
-				}
-				continue
-			}
-			validated = append(validated, obj)
+		validated, err := validateOrgSyncRows(proc.Logger(), parsedRows, continueOnError)
+		if err != nil {
+			return err
 		}
-
 		if len(validated) == 0 {
 			proc.Logger().LogInfo("No valid organizational objects to sync")
 			return nil
@@ -111,19 +96,17 @@ func runSync(cmd *cobra.Command, args []string) error {
 			importMode = storage.ImportModeUpsert
 		}
 
-		options := storage.ImportOptions{
-			Mode:            importMode,
-			ValidateOnly:    dryRun,
-			ContinueOnError: continueOnError,
-		}
-
 		result, err := storage.ImportObjects(
 			proc.OperationContext(),
 			proc.Storage(),
 			proc.SecurityContext(),
 			dataToImport,
 			format,
-			options,
+			storage.ImportOptions{
+				Mode:            importMode,
+				ValidateOnly:    dryRun,
+				ContinueOnError: continueOnError,
+			},
 		)
 		if err != nil {
 			proc.Logger().LogError("Organizational sync failed", err)
@@ -137,23 +120,53 @@ func runSync(cmd *cobra.Command, args []string) error {
 			return nil
 		}
 
-		logging.FluentEvent(proc.Logger()).Info("Organizational sync completed").
-			Int("created", result.Created).
-			Int("updated", result.Updated).
-			Int("skipped", result.Skipped).
-			Int("failed", result.Failed).
-			Log()
-		if result.Failed > 0 && len(result.Errors) > 0 {
-			for _, e := range result.Errors {
-				logging.FluentEvent(proc.Logger()).Warn("Sync error").
-					ObjectID(e.ID).
-					Int("index", e.Index).
-					String("message", e.Message).
-					Log()
-			}
-		}
+		logOrgSyncResult(proc.Logger(), result)
 		return nil
 	})(cmd, args)
+}
+
+func validateOrgSyncRows(logger *logging.EventLogger, parsedRows []map[string]any, continueOnError bool) ([]map[string]any, error) {
+	var validated []map[string]any
+	for i, obj := range parsedRows {
+		kind := objects.GetString(obj, objects.FieldKeyKind)
+		if kind == emptyValue {
+			logging.FluentEvent(logger).Warn("Object missing kind").Index(i).Log()
+			if !continueOnError {
+				return nil, errfmt.Errorf("object at index %d missing kind", i)
+			}
+			continue
+		}
+		if !orgSyncAllowedKinds[kind] {
+			logging.FluentEvent(logger).Warn("Object kind not allowed for organizational sync").
+				Kind(kind).
+				Int("index", i).
+				Log()
+			if !continueOnError {
+				return nil, errfmt.Errorf("kind %q is not allowed for organizational sync (allowed: %s)", kind, allowedKindsList())
+			}
+			continue
+		}
+		validated = append(validated, obj)
+	}
+	return validated, nil
+}
+
+func logOrgSyncResult(logger *logging.EventLogger, result *storage.ImportResult) {
+	logging.FluentEvent(logger).Info("Organizational sync completed").
+		Int("created", result.Created).
+		Int("updated", result.Updated).
+		Int("skipped", result.Skipped).
+		Int("failed", result.Failed).
+		Log()
+	if result.Failed > 0 && len(result.Errors) > 0 {
+		for _, e := range result.Errors {
+			logging.FluentEvent(logger).Warn("Sync error").
+				ObjectID(e.ID).
+				Int("index", e.Index).
+				String("message", e.Message).
+				Log()
+		}
+	}
 }
 
 func allowedKindsList() string {
