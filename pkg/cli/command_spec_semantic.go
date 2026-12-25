@@ -156,47 +156,47 @@ func (st *SemanticTraverser) resolveSemantics(parsed *SemanticQuery) *ResolvedQu
 	return resolved
 }
 
+func finalizeCommandSpecCypher(whereClauses []string, params map[string]any, returnClause string) *DeclarativeQuery {
+	queryStr := "MATCH (cmd:CommandSpec)"
+	if len(whereClauses) > 0 {
+		queryStr += " WHERE " + strings.Join(whereClauses, " AND ")
+	}
+	queryStr += " " + returnClause
+	return &DeclarativeQuery{
+		Query:  queryStr,
+		Params: params,
+	}
+}
+
 // buildDeclarativeQuery builds a Cypher query from resolved semantics
 func (st *SemanticTraverser) buildDeclarativeQuery(resolved *ResolvedQuery) *DeclarativeQuery {
-	query := &DeclarativeQuery{
-		Query:  "MATCH (cmd:CommandSpec)",
-		Params: make(map[string]any),
-	}
-
-	whereClauses := []string{}
+	params := make(map[string]any)
+	var whereClauses []string
 
 	// Add target kind filters (supports multiple resolved kinds)
-	if len(resolved.TargetKinds) > 0 {
-		if len(resolved.TargetKinds) == 1 {
-			whereClauses = append(whereClauses, "cmd.target_kind = $targetKind")
-			query.Params["targetKind"] = resolved.TargetKinds[0]
-		} else {
-			// Multiple target kinds (OR condition)
-			kindParams := []string{}
-			for i, kind := range resolved.TargetKinds {
-				paramName := fmt.Sprintf("targetKind%d", i)
-				kindParams = append(kindParams, "$"+paramName)
-				query.Params[paramName] = kind
-			}
-			whereClauses = append(whereClauses, fmt.Sprintf("cmd.target_kind IN [%s]", strings.Join(kindParams, ", ")))
+	if len(resolved.TargetKinds) == 1 {
+		whereClauses = append(whereClauses, "cmd.target_kind = $targetKind")
+		params["targetKind"] = resolved.TargetKinds[0]
+	} else if len(resolved.TargetKinds) > 1 {
+		kindParams := make([]string, 0, len(resolved.TargetKinds))
+		for i, kind := range resolved.TargetKinds {
+			paramName := fmt.Sprintf("targetKind%d", i)
+			kindParams = append(kindParams, "$"+paramName)
+			params[paramName] = kind
 		}
+		whereClauses = append(whereClauses, fmt.Sprintf("cmd.target_kind IN [%s]", strings.Join(kindParams, ", ")))
 	}
 
-	// Add operation type filter
 	if resolved.OperationType != emptyValue {
 		whereClauses = append(whereClauses, "cmd.operation_type = $operationType")
-		query.Params["operationType"] = resolved.OperationType
+		params["operationType"] = resolved.OperationType
 	}
 
-	// Add WHERE clause if we have filters
-	if len(whereClauses) > 0 {
-		query.Query += " WHERE " + strings.Join(whereClauses, " AND ")
-	}
-
-	// Return command with relationships for richer traversal
-	query.Query += " RETURN cmd, [(cmd)-[r]->(related) | {type: type(r), target: related}] as relationships"
-
-	return query
+	return finalizeCommandSpecCypher(
+		whereClauses,
+		params,
+		"RETURN cmd, [(cmd)-[r]->(related) | {type: type(r), target: related}] as relationships",
+	)
 }
 
 // convertResults converts query results to CommandSpecInfo
@@ -378,53 +378,41 @@ func (ct *CommandTraversal) Execute() ([]*CommandSpecInfo, error) {
 
 // buildQuery builds a Cypher query from traversal filters
 func (ct *CommandTraversal) buildQuery() *DeclarativeQuery {
-	query := &DeclarativeQuery{
-		Query:  "MATCH (cmd:CommandSpec)",
-		Params: make(map[string]any),
-	}
-
-	whereClauses := []string{}
+	params := make(map[string]any)
+	var whereClauses []string
 
 	for i, filter := range ct.filters {
 		switch filter.Type {
 		case FilterTypeTargetKind:
-			if len(filter.TargetKinds) > 0 {
-				if len(filter.TargetKinds) == 1 {
-					paramName := fmt.Sprintf("targetKind%d", i)
-					whereClauses = append(whereClauses, "cmd.target_kind = $"+paramName)
-					query.Params[paramName] = filter.TargetKinds[0]
-				} else {
-					paramNames := []string{}
-					for j, kind := range filter.TargetKinds {
-						paramName := fmt.Sprintf("targetKind%d_%d", i, j)
-						paramNames = append(paramNames, "$"+paramName)
-						query.Params[paramName] = kind
-					}
-					whereClauses = append(whereClauses, fmt.Sprintf("cmd.target_kind IN [%s]", strings.Join(paramNames, ", ")))
+			if len(filter.TargetKinds) == 1 {
+				paramName := fmt.Sprintf("targetKind%d", i)
+				whereClauses = append(whereClauses, "cmd.target_kind = $"+paramName)
+				params[paramName] = filter.TargetKinds[0]
+			} else if len(filter.TargetKinds) > 1 {
+				paramNames := make([]string, 0, len(filter.TargetKinds))
+				for j, kind := range filter.TargetKinds {
+					paramName := fmt.Sprintf("targetKind%d_%d", i, j)
+					paramNames = append(paramNames, "$"+paramName)
+					params[paramName] = kind
 				}
+				whereClauses = append(whereClauses, fmt.Sprintf("cmd.target_kind IN [%s]", strings.Join(paramNames, ", ")))
 			}
 
 		case FilterTypeOperation:
 			if filter.OperationType != emptyValue {
 				whereClauses = append(whereClauses, "cmd.operation_type = $operationType")
-				query.Params["operationType"] = filter.OperationType
+				params["operationType"] = filter.OperationType
 			}
 
 		case FilterTypeName:
 			if filter.NamePattern != emptyValue {
 				whereClauses = append(whereClauses, "cmd.name CONTAINS $namePattern")
-				query.Params["namePattern"] = filter.NamePattern
+				params["namePattern"] = filter.NamePattern
 			}
 		}
 	}
 
-	if len(whereClauses) > 0 {
-		query.Query += " WHERE " + strings.Join(whereClauses, " AND ")
-	}
-
-	query.Query += " RETURN cmd"
-
-	return query
+	return finalizeCommandSpecCypher(whereClauses, params, "RETURN cmd")
 }
 
 // convertResults converts query results

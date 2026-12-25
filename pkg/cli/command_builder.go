@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // CheckEntitlementFunc is an injected function to check entitlements.
@@ -432,108 +433,7 @@ func (b *CommandBuilder) Build() *cobra.Command {
 
 	// Add custom flags
 	for _, flagConfig := range b.customFlags {
-		if cmd.Flags().Lookup(flagConfig.Name) != nil {
-			continue
-		}
-		switch flagConfig.Type {
-		case FlagTypeString:
-			defaultValue := ""
-			if flagConfig.Default != nil {
-				if s, ok := flagConfig.Default.(string); ok {
-					defaultValue = s
-				}
-			}
-			if flagConfig.Shorthand != emptyValue {
-				cmd.Flags().StringP(flagConfig.Name, flagConfig.Shorthand, defaultValue, flagConfig.Description)
-			} else {
-				cmd.Flags().String(flagConfig.Name, defaultValue, flagConfig.Description)
-			}
-		case FlagTypeBool:
-			defaultValue := false
-			if flagConfig.Default != nil {
-				if bv, ok := flagConfig.Default.(bool); ok {
-					defaultValue = bv
-				}
-			}
-			if flagConfig.Shorthand != emptyValue {
-				cmd.Flags().BoolP(flagConfig.Name, flagConfig.Shorthand, defaultValue, flagConfig.Description)
-			} else {
-				cmd.Flags().Bool(flagConfig.Name, defaultValue, flagConfig.Description)
-			}
-		case FlagTypeInt:
-			defaultValue := 0
-			if flagConfig.Default != nil {
-				switch v := flagConfig.Default.(type) {
-				case int:
-					defaultValue = v
-				case int64:
-					defaultValue = int(v)
-				}
-			}
-			if flagConfig.Shorthand != emptyValue {
-				cmd.Flags().IntP(flagConfig.Name, flagConfig.Shorthand, defaultValue, flagConfig.Description)
-			} else {
-				cmd.Flags().Int(flagConfig.Name, defaultValue, flagConfig.Description)
-			}
-		case FlagTypeStringArray:
-			if flagConfig.Shorthand != emptyValue {
-				cmd.Flags().StringArrayP(flagConfig.Name, flagConfig.Shorthand, []string{}, flagConfig.Description)
-			} else {
-				cmd.Flags().StringArray(flagConfig.Name, []string{}, flagConfig.Description)
-			}
-		case FlagTypeStringSlice:
-			if flagConfig.Shorthand != emptyValue {
-				cmd.Flags().StringSliceP(flagConfig.Name, flagConfig.Shorthand, []string{}, flagConfig.Description)
-			} else {
-				cmd.Flags().StringSlice(flagConfig.Name, []string{}, flagConfig.Description)
-			}
-		case FlagTypeStringToString:
-			defaultValue := map[string]string{}
-			if flagConfig.Default != nil {
-				if m, ok := flagConfig.Default.(map[string]string); ok {
-					defaultValue = m
-				}
-			}
-			if flagConfig.Shorthand != emptyValue {
-				cmd.Flags().StringToStringP(flagConfig.Name, flagConfig.Shorthand, defaultValue, flagConfig.Description)
-			} else {
-				cmd.Flags().StringToString(flagConfig.Name, defaultValue, flagConfig.Description)
-			}
-		case FlagTypeFloat:
-			defaultValue := 0.0
-			if flagConfig.Default != nil {
-				if f, ok := flagConfig.Default.(float64); ok {
-					defaultValue = f
-				}
-			}
-			if flagConfig.Shorthand != emptyValue {
-				cmd.Flags().Float64P(flagConfig.Name, flagConfig.Shorthand, defaultValue, flagConfig.Description)
-			} else {
-				cmd.Flags().Float64(flagConfig.Name, defaultValue, flagConfig.Description)
-			}
-		case FlagTypeDuration:
-			defaultValue := time.Duration(0)
-			if flagConfig.Default != nil {
-				switch v := flagConfig.Default.(type) {
-				case time.Duration:
-					defaultValue = v
-				case string:
-					if d, err := time.ParseDuration(v); err == nil {
-						defaultValue = d
-					}
-				}
-			}
-			if flagConfig.Shorthand != emptyValue {
-				cmd.Flags().DurationP(flagConfig.Name, flagConfig.Shorthand, defaultValue, flagConfig.Description)
-			} else {
-				cmd.Flags().Duration(flagConfig.Name, defaultValue, flagConfig.Description)
-			}
-		}
-
-		// Mark as required if specified
-		if flagConfig.Required {
-			_ = cmd.MarkFlagRequired(flagConfig.Name)
-		}
+		applyCustomFlag(cmd, flagConfig)
 	}
 
 	// Add subcommands
@@ -562,6 +462,101 @@ func (b *CommandBuilder) Build() *cobra.Command {
 	}
 
 	return cmd
+}
+
+func applyCustomFlag(cmd *cobra.Command, flagConfig FlagConfig) {
+	if cmd.Flags().Lookup(flagConfig.Name) != nil {
+		return
+	}
+	switch flagConfig.Type {
+	case FlagTypeString:
+		defaultValue, _ := flagConfig.Default.(string)
+		if flagConfig.Shorthand != emptyValue {
+			cmd.Flags().StringP(flagConfig.Name, flagConfig.Shorthand, defaultValue, flagConfig.Description)
+		} else {
+			cmd.Flags().String(flagConfig.Name, defaultValue, flagConfig.Description)
+		}
+	case FlagTypeBool:
+		defaultValue, _ := flagConfig.Default.(bool)
+		if flagConfig.Shorthand != emptyValue {
+			cmd.Flags().BoolP(flagConfig.Name, flagConfig.Shorthand, defaultValue, flagConfig.Description)
+		} else {
+			cmd.Flags().Bool(flagConfig.Name, defaultValue, flagConfig.Description)
+		}
+	case FlagTypeInt:
+		defaultValue := resolveIntFlagDefault(flagConfig.Default)
+		if flagConfig.Shorthand != emptyValue {
+			cmd.Flags().IntP(flagConfig.Name, flagConfig.Shorthand, defaultValue, flagConfig.Description)
+		} else {
+			cmd.Flags().Int(flagConfig.Name, defaultValue, flagConfig.Description)
+		}
+	case FlagTypeStringArray:
+		if flagConfig.Shorthand != emptyValue {
+			cmd.Flags().StringArrayP(flagConfig.Name, flagConfig.Shorthand, []string{}, flagConfig.Description)
+		} else {
+			cmd.Flags().StringArray(flagConfig.Name, []string{}, flagConfig.Description)
+		}
+	case FlagTypeStringSlice:
+		if flagConfig.Shorthand != emptyValue {
+			cmd.Flags().StringSliceP(flagConfig.Name, flagConfig.Shorthand, []string{}, flagConfig.Description)
+		} else {
+			cmd.Flags().StringSlice(flagConfig.Name, []string{}, flagConfig.Description)
+		}
+	case FlagTypeStringToString:
+		defaultValue := map[string]string{}
+		if m, ok := flagConfig.Default.(map[string]string); ok {
+			defaultValue = m
+		}
+		if flagConfig.Shorthand != emptyValue {
+			cmd.Flags().StringToStringP(flagConfig.Name, flagConfig.Shorthand, defaultValue, flagConfig.Description)
+		} else {
+			cmd.Flags().StringToString(flagConfig.Name, defaultValue, flagConfig.Description)
+		}
+	case FlagTypeFloat:
+		defaultValue, _ := flagConfig.Default.(float64)
+		if flagConfig.Shorthand != emptyValue {
+			cmd.Flags().Float64P(flagConfig.Name, flagConfig.Shorthand, defaultValue, flagConfig.Description)
+		} else {
+			cmd.Flags().Float64(flagConfig.Name, defaultValue, flagConfig.Description)
+		}
+	case FlagTypeDuration:
+		defaultValue := resolveDurationFlagDefault(flagConfig.Default)
+		if flagConfig.Shorthand != emptyValue {
+			cmd.Flags().DurationP(flagConfig.Name, flagConfig.Shorthand, defaultValue, flagConfig.Description)
+		} else {
+			cmd.Flags().Duration(flagConfig.Name, defaultValue, flagConfig.Description)
+		}
+	}
+
+	// Mark as required if specified
+	if flagConfig.Required {
+		if err := cmd.MarkFlagRequired(flagConfig.Name); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
+}
+
+func resolveIntFlagDefault(val any) int {
+	switch v := val.(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	default:
+		return 0
+	}
+}
+
+func resolveDurationFlagDefault(val any) time.Duration {
+	switch v := val.(type) {
+	case time.Duration:
+		return v
+	case string:
+		if d, err := time.ParseDuration(v); err == nil {
+			return d
+		}
+	}
+	return 0
 }
 
 // CRUDCommandBuilder provides specialized builders for common CRUD operations

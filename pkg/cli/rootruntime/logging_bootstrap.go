@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/handslapper"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -25,6 +26,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 	"github.com/zqk-os/zqk/pkg/zqksession"
 )
+
+// defaultContextManagerProvider supplies a CLI context manager via dependency injection.
+var defaultContextManagerProvider = cli.NewContextManager
 
 // StorageWarmupResult holds the result of asynchronous pre-run storage initialization.
 type StorageWarmupResult struct {
@@ -87,21 +91,22 @@ func BuildDispatchRunner(rootCmd *cobra.Command, commandArgs []string) func(cont
 	}
 }
 
+func resolveBaseFileLoggingConfig(cmd *cobra.Command, projectRoot string) (string, logging.LogLevel) {
+	if contextFlag := cli.GetFlagFromChain(cmd, "context"); contextFlag != nil && contextFlag.Value.String() != "" {
+		return contextFlag.Value.String(), logging.InfoLevel
+	}
+	if cmd != nil && cmd.Parent() != nil && cmd.Parent().Name() == ProfileMCP && cmd.Name() == "serve" {
+		return ProfileMCP, logging.InfoLevel
+	}
+	return loadLoggingConfigFromProjectYAML(projectRoot, ProfileHuman, logging.InfoLevel)
+}
+
 // ResolveFileLoggingConfig determines the logging profile, level, and whether file logging should initialize.
 func ResolveFileLoggingConfig(cmd *cobra.Command, projectRoot string, args []string) (profile string, level logging.LogLevel, shouldInit bool) {
 	if strings.TrimSpace(projectRoot) == "" || IsInitCommandArgs(args) {
 		return "", logging.InfoLevel, false
 	}
-	profile = ProfileHuman
-	level = logging.InfoLevel
-
-	if contextFlag := cli.GetFlagFromChain(cmd, "context"); contextFlag != nil && contextFlag.Value.String() != "" {
-		profile = contextFlag.Value.String()
-	} else if cmd != nil && cmd.Parent() != nil && cmd.Parent().Name() == ProfileMCP && cmd.Name() == "serve" {
-		profile = ProfileMCP
-	} else {
-		profile, level = loadLoggingConfigFromProjectYAML(projectRoot, profile, level)
-	}
+	profile, level = resolveBaseFileLoggingConfig(cmd, projectRoot)
 
 	if zqkenv.MCPAccountID().Get() != "" {
 		profile = ProfileMCP
@@ -127,14 +132,14 @@ func loadLoggingConfigFromProjectYAML(projectRoot, defaultProfile string, defaul
 		if err := yaml.Unmarshal(data, &config); err != nil {
 			continue
 		}
-		if profileVal, ok := config["profile"].(string); ok && profileVal != "" {
+		if profileVal := objects.GetString(config, "profile"); profileVal != "" {
 			profile = profileVal
 		}
 		if loggingSection, ok := config["logging"].(map[string]any); ok {
-			if profileVal, ok := loggingSection["profile"].(string); ok && profileVal != "" {
+			if profileVal := objects.GetString(loggingSection, "profile"); profileVal != "" {
 				profile = profileVal
 			}
-			if levelStr, ok := loggingSection["level"].(string); ok && levelStr != "" {
+			if levelStr := objects.GetString(loggingSection, "level"); levelStr != "" {
 				if lv, ok := logging.ParseLevel(levelStr); ok {
 					level = lv
 				}
@@ -262,7 +267,7 @@ func AttachMinimalFallbackContext(cmd *cobra.Command, initCtx *pkgctx.CliInitial
 	if cmd == nil || initCtx == nil {
 		return
 	}
-	manager := cli.NewContextManager()
+	manager := defaultContextManagerProvider()
 	minimalCtx, err := manager.LoadContext(initCtx)
 	if err != nil || minimalCtx == nil {
 		return

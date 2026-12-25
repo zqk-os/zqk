@@ -56,7 +56,9 @@ type metricsLockGuard struct {
 
 func lockMetricsPathInProcess(filePath string) func() {
 	h := fnv.New32a()
-	_, _ = h.Write([]byte(filepath.Clean(filePath)))
+	if _, err := h.Write([]byte(filepath.Clean(filePath))); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	mu := &metricsPathStripes[h.Sum32()%metricsPathStripeCount]
 	mu.Lock()
 	return mu.Unlock
@@ -417,12 +419,7 @@ func (s *FileMetricsStore) readDeltaRecords() ([]commandMetricDelta, bool, error
 	for {
 		rawLine, readErr := reader.ReadBytes('\n')
 		if trimmed := bytes.TrimSpace(rawLine); len(trimmed) > 0 {
-			var delta commandMetricDelta
-			if unmarshalErr := json.Unmarshal(trimmed, &delta); unmarshalErr != nil {
-				logging.LogSwallowedError(unmarshalErr)
-			} else if isEmptyDelta(delta) {
-				logging.LogSwallowedError(errfmt.Errorf("skipping empty metrics delta record"))
-			} else {
+			if delta, ok := parseMetricsDeltaLine(trimmed); ok {
 				deltas = append(deltas, delta)
 			}
 		}
@@ -434,6 +431,19 @@ func (s *FileMetricsStore) readDeltaRecords() ([]commandMetricDelta, bool, error
 		}
 	}
 	return deltas, true, nil
+}
+
+func parseMetricsDeltaLine(trimmed []byte) (commandMetricDelta, bool) {
+	var delta commandMetricDelta
+	if unmarshalErr := json.Unmarshal(trimmed, &delta); unmarshalErr != nil {
+		logging.LogSwallowedError(unmarshalErr)
+		return commandMetricDelta{}, false
+	}
+	if isEmptyDelta(delta) {
+		logging.LogSwallowedError(errfmt.Errorf("skipping empty metrics delta record"))
+		return commandMetricDelta{}, false
+	}
+	return delta, true
 }
 
 func (s *FileMetricsStore) loadStateFromDiskUnlocked(referenceDate string) (loadedMetricsState, error) {

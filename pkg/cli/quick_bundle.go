@@ -36,7 +36,9 @@ func ProcessQuickBundle(data []byte, createObj ObjectCreator, out io.Writer, log
 	}
 
 	if out != nil {
-		_, _ = out.Write([]byte("Verifying bundle contents...\n"))
+		if _, writeErr := out.Write([]byte("Verifying bundle contents...\n")); writeErr != nil {
+			logging.LogSwallowedError(writeErr)
+		}
 	}
 
 	// Create BacklogItem

@@ -50,7 +50,7 @@ func ResolveCommandBuilderName(tempSpec map[string]any, yamlPath string) string 
 		if name := commandNameFromSpecFields(tempSpec); name != "" {
 			return name
 		}
-		if idStr, ok := tempSpec[objects.FieldKeyID].(string); ok && strings.HasPrefix(idStr, "CSPEC-") {
+		if idStr := objects.GetString(tempSpec, objects.FieldKeyID); strings.HasPrefix(idStr, "CSPEC-") {
 			base := strings.TrimPrefix(idStr, "CSPEC-")
 			base = strings.TrimSuffix(base, "_command")
 			base = strings.TrimPrefix(base, "root-")

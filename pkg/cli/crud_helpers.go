@@ -96,29 +96,35 @@ func resolveObjectTypeLabel(objectType, defaultLabel string) string {
 	return defaultLabel
 }
 
-func logAndFormatSuccess(id string, logger CRUDLogger, logMsg, cliMsg string, extraFields ...logging.Field) string {
-	if logger != nil {
-		if r, ok := logging.TryFluentEvent(logger); ok {
-			event := r.Info(logMsg)
-			if id != emptyValue {
-				event = event.ObjectID(id)
-			}
-			for _, f := range extraFields {
-				if f.Key == "kind" {
-					if k, ok := f.Value.(string); ok {
-						event = event.Kind(k)
-					}
+func logCRUDSuccess(id string, logger CRUDLogger, logMsg string, extraFields ...logging.Field) {
+	if logger == nil {
+		return
+	}
+	if r, ok := logging.TryFluentEvent(logger); ok {
+		event := r.Info(logMsg)
+		if id != emptyValue {
+			event = event.ObjectID(id)
+		}
+		for _, f := range extraFields {
+			if f.Key == "kind" {
+				if k, ok := f.Value.(string); ok {
+					event = event.Kind(k)
 				}
 			}
-			event.Log()
-		} else if id != emptyValue {
-			fields := append([]logging.Field{logging.IDField(id)}, extraFields...)
-			logger.LogInfo(logMsg, fields...)
-		} else {
-			logger.LogInfo(logMsg, extraFields...)
 		}
+		event.Log()
+		return
 	}
+	if id != emptyValue {
+		fields := append([]logging.Field{logging.IDField(id)}, extraFields...)
+		logger.LogInfo(logMsg, fields...)
+		return
+	}
+	logger.LogInfo(logMsg, extraFields...)
+}
 
+func logAndFormatSuccess(id string, logger CRUDLogger, logMsg, cliMsg string, extraFields ...logging.Field) string {
+	logCRUDSuccess(id, logger, logMsg, extraFields...)
 	successIcon := color.New(color.FgGreen).Sprint("✓")
 	return fmt.Sprintf("%s %s\n", successIcon, cliMsg)
 }

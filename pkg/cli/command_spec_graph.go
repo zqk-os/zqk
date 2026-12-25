@@ -117,13 +117,21 @@ func (csg *CommandSpecGraph) BuildGraph() error {
 		csg.edges = make(map[string][]string)
 	}
 
-	// Scan spec directory
+	if err := csg.collectCommandSpecs(); err != nil {
+		return err
+	}
+	for name, info := range csg.specs {
+		csg.buildCommandEdges(name, info)
+	}
+	return nil
+}
+
+func (csg *CommandSpecGraph) collectCommandSpecs() error {
 	entries, err := fileutil.ReadDir(csg.specsDir)
 	if err != nil {
 		return errfmt.Newf("failed to read spec directory").Wrap(err)
 	}
 
-	// First pass: collect all command specs
 	for _, entry := range entries {
 		if entry.IsDir() || appledouble.IsSidecarFileName(entry.Name()) {
 			continue
@@ -132,20 +140,17 @@ func (csg *CommandSpecGraph) BuildGraph() error {
 		if !strings.HasSuffix(lowerName, commandSpecExtYAML) && !strings.HasSuffix(lowerName, commandSpecExtYML) {
 			continue
 		}
-
-		// Skip non-command spec files
 		if !strings.Contains(entry.Name(), commandSpecFilenameTokenCommand) {
 			continue
 		}
 
 		specPath := filepath.Join(csg.specsDir, entry.Name())
-		info, err := csg.parseCommandSpecInfo(specPath)
-		if err != nil {
-			// Log warning but skip files that can't be parsed
+		info, parseErr := csg.parseCommandSpecInfo(specPath)
+		if parseErr != nil {
 			eventLogger := logging.NewEventLogger(pkgctx.NewSystemContext())
 			eventLogger.LogWarning(commandSpecLogMsgParseInfoFailed,
 				logging.String(commandSpecLogFieldFile, specPath),
-				logging.Error(err))
+				logging.Error(parseErr))
 			continue
 		}
 
@@ -153,73 +158,39 @@ func (csg *CommandSpecGraph) BuildGraph() error {
 			csg.specs[info.Name] = info
 		}
 	}
+	return nil
+}
 
-	// Second pass: build edges (relationships)
-	// - Commands that operate on object kinds
-	// - Commands with subcommands
-	// - CRUD commands related to their operation types
-	for name, info := range csg.specs {
-		// Add edge: command -> object kind (OPERATES_ON)
-		if info.TargetKind != emptyValue {
-			if _, exists := csg.edges[name]; !exists {
-				csg.edges[name] = []string{}
-			}
-			csg.edges[name] = append(csg.edges[name], edgeToken(commandSpecEdgeTypeObjectKind, info.TargetKind))
-		}
+func (csg *CommandSpecGraph) appendEdgeToken(name, edgeType, value string) {
+	csg.edges[name] = append(csg.edges[name], edgeToken(edgeType, value))
+}
 
-		// Add semantic relationships from aliases and synonyms
-		// This enables fluid traversal through aliases
-		if info.Spec != nil {
-			// Register aliases for semantic resolution
-			for _, alias := range info.Spec.Aliases {
-				if _, exists := csg.edges[name]; !exists {
-					csg.edges[name] = []string{}
-				}
-				csg.edges[name] = append(csg.edges[name], edgeToken(commandSpecEdgeTypeAlias, alias))
-			}
-			// Register synonyms for target kind resolution
-			for _, synonym := range info.Spec.Synonyms {
-				if _, exists := csg.edges[name]; !exists {
-					csg.edges[name] = []string{}
-				}
-				csg.edges[name] = append(csg.edges[name], edgeToken(commandSpecEdgeTypeSynonym, synonym))
-			}
+func (csg *CommandSpecGraph) buildCommandEdges(name string, info *CommandSpecInfo) {
+	if info.TargetKind != emptyValue {
+		csg.appendEdgeToken(name, commandSpecEdgeTypeObjectKind, info.TargetKind)
+	}
+	if info.Spec != nil {
+		for _, alias := range info.Spec.Aliases {
+			csg.appendEdgeToken(name, commandSpecEdgeTypeAlias, alias)
 		}
-		if info.CRUDSpec != nil {
-			// Register aliases from CRUD spec
-			for _, alias := range info.CRUDSpec.Aliases {
-				if _, exists := csg.edges[name]; !exists {
-					csg.edges[name] = []string{}
-				}
-				csg.edges[name] = append(csg.edges[name], edgeToken(commandSpecEdgeTypeAlias, alias))
-			}
-			// Register synonyms from CRUD spec
-			for _, synonym := range info.CRUDSpec.Synonyms {
-				if _, exists := csg.edges[name]; !exists {
-					csg.edges[name] = []string{}
-				}
-				csg.edges[name] = append(csg.edges[name], edgeToken(commandSpecEdgeTypeSynonym, synonym))
-			}
-		}
-
-		// Add edges: command -> subcommands (HAS_SUBCOMMAND)
-		for _, subcmd := range info.Subcommands {
-			if _, exists := csg.edges[name]; !exists {
-				csg.edges[name] = []string{}
-			}
-			csg.edges[name] = append(csg.edges[name], edgeToken(commandSpecEdgeTypeSubcommand, subcmd))
-		}
-
-		// Add edge: CRUD command -> operation type (PERFORMS_OPERATION)
-		if info.OperationType != emptyValue {
-			if _, exists := csg.edges[name]; !exists {
-				csg.edges[name] = []string{}
-			}
-			csg.edges[name] = append(csg.edges[name], edgeToken(commandSpecEdgeTypeOperation, info.OperationType))
+		for _, synonym := range info.Spec.Synonyms {
+			csg.appendEdgeToken(name, commandSpecEdgeTypeSynonym, synonym)
 		}
 	}
-
-	return nil
+	if info.CRUDSpec != nil {
+		for _, alias := range info.CRUDSpec.Aliases {
+			csg.appendEdgeToken(name, commandSpecEdgeTypeAlias, alias)
+		}
+		for _, synonym := range info.CRUDSpec.Synonyms {
+			csg.appendEdgeToken(name, commandSpecEdgeTypeSynonym, synonym)
+		}
+	}
+	for _, subcmd := range info.Subcommands {
+		csg.appendEdgeToken(name, commandSpecEdgeTypeSubcommand, subcmd)
+	}
+	if info.OperationType != emptyValue {
+		csg.appendEdgeToken(name, commandSpecEdgeTypeOperation, info.OperationType)
+	}
 }
 
 // parseCommandSpecInfo parses minimal info from a command spec file without full loading
@@ -357,7 +328,6 @@ func (csg *CommandSpecGraph) StoreInGraph(ctx context.Context, conn provider.Gra
 	}
 	slices.Sort(names)
 
-	// Store each command spec as a node in deterministic order
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -366,130 +336,121 @@ func (csg *CommandSpecGraph) StoreInGraph(ctx context.Context, conn provider.Gra
 		if info == nil {
 			continue
 		}
-		node := provider.Node{
-			ID:     fmt.Sprintf("cmd_spec_%s", name),
-			Labels: []string{"CommandSpec", "Spec"},
-			Properties: map[string]any{
-				commandSpecPropertyName:       name,
-				commandSpecPropertyType:       info.Type,
-				commandSpecPropertyFilePath:   info.FilePath,
-				commandSpecFieldOperationType: info.OperationType,
-				commandSpecPropertyTargetKind: info.TargetKind,
-			},
-		}
-
-		// Add full spec data as properties (for GraphRAG)
-		if info.Spec != nil {
-			node.Properties[commandSpecPropertyShort] = info.Spec.Short
-			node.Properties[commandSpecPropertyDescription] = info.Spec.Description
-			if info.Spec.Args != nil {
-				node.Properties[commandSpecPropertyArgsType] = info.Spec.Args.Type
-				if info.Spec.Args.Count != nil {
-					node.Properties[commandSpecPropertyArgsCount] = *info.Spec.Args.Count
-				}
-			}
-			// Store aliases and synonyms for semantic traversal
-			if len(info.Spec.Aliases) > 0 {
-				node.Properties[commandSpecPropertyAliases] = info.Spec.Aliases
-			}
-			if len(info.Spec.Synonyms) > 0 {
-				node.Properties[commandSpecPropertySynonyms] = info.Spec.Synonyms
-			}
-			node.Properties[commandSpecPropertyListHarnessFlags] = info.Spec.ListHarnessFlags
-			node.Properties[commandSpecPropertyCountHarnessFlags] = info.Spec.CountHarnessFlags
-			node.Properties[commandSpecPropertyFieldsHarnessFlags] = info.Spec.FieldsHarnessFlags
-			node.Properties[commandSpecPropertyFieldsIncludeListKinds] = info.Spec.FieldsIncludeListKinds
-			node.Properties[commandSpecPropertyQueryFlags] = info.Spec.QueryFlags
-		}
-
-		if info.CRUDSpec != nil {
-			node.Properties[commandSpecPropertyShort] = info.CRUDSpec.Short
-			node.Properties[commandSpecPropertyDescription] = info.CRUDSpec.Description
-			node.Properties[commandSpecPropertyDataInput] = info.CRUDSpec.DataInput
-			node.Properties[commandSpecPropertyUpdateFlags] = info.CRUDSpec.UpdateFlags
-			node.Properties[commandSpecPropertyDryRun] = info.CRUDSpec.DryRun
-			node.Properties[commandSpecPropertyCascade] = info.CRUDSpec.Cascade
-			node.Properties[commandSpecPropertyUnlinkReferences] = info.CRUDSpec.UnlinkReferences
-			node.Properties[commandSpecPropertyQueryFlags] = info.CRUDSpec.QueryFlags
-			node.Properties[commandSpecPropertyListHarnessFlags] = info.CRUDSpec.ListHarnessFlags
-			node.Properties[commandSpecPropertyCountHarnessFlags] = info.CRUDSpec.CountHarnessFlags
-			node.Properties[commandSpecPropertyFieldsHarnessFlags] = info.CRUDSpec.FieldsHarnessFlags
-			node.Properties[commandSpecPropertyFieldsIncludeListKinds] = info.CRUDSpec.FieldsIncludeListKinds
-			// Store aliases and synonyms for semantic traversal
-			if len(info.CRUDSpec.Aliases) > 0 {
-				node.Properties[commandSpecPropertyAliases] = info.CRUDSpec.Aliases
-			}
-			if len(info.CRUDSpec.Synonyms) > 0 {
-				node.Properties[commandSpecPropertySynonyms] = info.CRUDSpec.Synonyms
-			}
-		}
-
-		// Create node in graph
+		node := buildCommandSpecNode(name, info)
 		if err := conn.CreateNode(ctx, node); err != nil {
 			return errfmt.Errorf("failed to create node for command %s: %w", name, err)
 		}
-
-		// Create edges for relationships
-		for _, edgeTarget := range csg.edges[name] {
-			edgeType, targetID, ok := strings.Cut(edgeTarget, commandSpecEdgeTokenSeparator)
-			if !ok {
-				continue
-			}
-
-			// Determine target node ID based on edge type
-			var targetNodeID string
-			switch edgeType {
-			case commandSpecEdgeTypeObjectKind:
-				// Link to ObjectSpec node
-				targetNodeID = fmt.Sprintf("spec_%s", targetID)
-			case commandSpecEdgeTypeSubcommand:
-				// Link to subcommand CommandSpec node
-				targetNodeID = fmt.Sprintf("cmd_spec_%s", targetID)
-			case commandSpecEdgeTypeOperation:
-				// Link to operation type (could be a node or just a property)
-				// For now, we'll create a relationship to a generic operation node
-				targetNodeID = fmt.Sprintf("operation_%s", targetID)
-			default:
-				continue
-			}
-
-			edge := provider.Edge{
-				FromID: node.ID,
-				ToID:   targetNodeID,
-				Type:   strings.ToUpper(edgeType),
-				Properties: map[string]any{
-					commandSpecEdgePropertyRelation: edgeType,
-				},
-			}
-
-			if err := conn.CreateEdge(ctx, edge); err != nil {
-				// Log warning but continue - edge creation might fail if target doesn't exist
-				eventLogger := logging.NewEventLogger(pkgctx.NewSystemContext())
-				eventLogger.LogWarning(commandSpecLogMsgCreateEdgeFail,
-					logging.String(commandSpecLogFieldFrom, node.ID),
-					logging.String(commandSpecLogFieldTo, targetNodeID),
-					logging.String(commandSpecLogFieldType, edgeType),
-					logging.Error(err))
-			}
-		}
+		csg.storeCommandSpecEdges(ctx, conn, node.ID, name)
 	}
 
 	return nil
 }
 
-// QueryCommandSpecs queries the graph for command specs matching criteria
-func QueryCommandSpecs(ctx context.Context, conn provider.GraphConnection, filter CommandSpecFilter) ([]*CommandSpecInfo, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if conn == nil {
-		return nil, errfmt.Errorf("graph connection not provided")
+func buildCommandSpecNode(name string, info *CommandSpecInfo) provider.Node {
+	node := provider.Node{
+		ID:     fmt.Sprintf("cmd_spec_%s", name),
+		Labels: []string{"CommandSpec", "Spec"},
+		Properties: map[string]any{
+			commandSpecPropertyName:       name,
+			commandSpecPropertyType:       info.Type,
+			commandSpecPropertyFilePath:   info.FilePath,
+			commandSpecFieldOperationType: info.OperationType,
+			commandSpecPropertyTargetKind: info.TargetKind,
+		},
 	}
 
-	// Build Cypher query
+	if info.Spec != nil {
+		populateCommandSpecNodeProps(node.Properties, info.Spec)
+	}
+	if info.CRUDSpec != nil {
+		populateCRUDCommandSpecNodeProps(node.Properties, info.CRUDSpec)
+	}
+	return node
+}
+
+func populateCommandSpecNodeProps(props map[string]any, spec *CommandSpec) {
+	props[commandSpecPropertyShort] = spec.Short
+	props[commandSpecPropertyDescription] = spec.Description
+	if spec.Args != nil {
+		props[commandSpecPropertyArgsType] = spec.Args.Type
+		if spec.Args.Count != nil {
+			props[commandSpecPropertyArgsCount] = *spec.Args.Count
+		}
+	}
+	if len(spec.Aliases) > 0 {
+		props[commandSpecPropertyAliases] = spec.Aliases
+	}
+	if len(spec.Synonyms) > 0 {
+		props[commandSpecPropertySynonyms] = spec.Synonyms
+	}
+	props[commandSpecPropertyListHarnessFlags] = spec.ListHarnessFlags
+	props[commandSpecPropertyCountHarnessFlags] = spec.CountHarnessFlags
+	props[commandSpecPropertyFieldsHarnessFlags] = spec.FieldsHarnessFlags
+	props[commandSpecPropertyFieldsIncludeListKinds] = spec.FieldsIncludeListKinds
+	props[commandSpecPropertyQueryFlags] = spec.QueryFlags
+}
+
+func populateCRUDCommandSpecNodeProps(props map[string]any, crudSpec *CRUDCommandSpec) {
+	props[commandSpecPropertyShort] = crudSpec.Short
+	props[commandSpecPropertyDescription] = crudSpec.Description
+	props[commandSpecPropertyDataInput] = crudSpec.DataInput
+	props[commandSpecPropertyUpdateFlags] = crudSpec.UpdateFlags
+	props[commandSpecPropertyDryRun] = crudSpec.DryRun
+	props[commandSpecPropertyCascade] = crudSpec.Cascade
+	props[commandSpecPropertyUnlinkReferences] = crudSpec.UnlinkReferences
+	props[commandSpecPropertyQueryFlags] = crudSpec.QueryFlags
+	props[commandSpecPropertyListHarnessFlags] = crudSpec.ListHarnessFlags
+	props[commandSpecPropertyCountHarnessFlags] = crudSpec.CountHarnessFlags
+	props[commandSpecPropertyFieldsHarnessFlags] = crudSpec.FieldsHarnessFlags
+	props[commandSpecPropertyFieldsIncludeListKinds] = crudSpec.FieldsIncludeListKinds
+	if len(crudSpec.Aliases) > 0 {
+		props[commandSpecPropertyAliases] = crudSpec.Aliases
+	}
+	if len(crudSpec.Synonyms) > 0 {
+		props[commandSpecPropertySynonyms] = crudSpec.Synonyms
+	}
+}
+
+func (csg *CommandSpecGraph) storeCommandSpecEdges(ctx context.Context, conn provider.GraphConnection, fromNodeID, name string) {
+	for _, edgeTarget := range csg.edges[name] {
+		edgeType, targetID, ok := strings.Cut(edgeTarget, commandSpecEdgeTokenSeparator)
+		if !ok {
+			continue
+		}
+
+		var targetNodeID string
+		switch edgeType {
+		case commandSpecEdgeTypeObjectKind:
+			targetNodeID = fmt.Sprintf("spec_%s", targetID)
+		case commandSpecEdgeTypeSubcommand:
+			targetNodeID = fmt.Sprintf("cmd_spec_%s", targetID)
+		case commandSpecEdgeTypeOperation:
+			targetNodeID = fmt.Sprintf("operation_%s", targetID)
+		default:
+			continue
+		}
+
+		edge := provider.Edge{
+			FromID: fromNodeID,
+			ToID:   targetNodeID,
+			Type:   strings.ToUpper(edgeType),
+			Properties: map[string]any{
+				commandSpecEdgePropertyRelation: edgeType,
+			},
+		}
+
+		if err := conn.CreateEdge(ctx, edge); err != nil {
+			eventLogger := logging.NewEventLogger(pkgctx.NewSystemContext())
+			eventLogger.LogWarning(commandSpecLogMsgCreateEdgeFail,
+				logging.String(commandSpecLogFieldFrom, fromNodeID),
+				logging.String(commandSpecLogFieldTo, targetNodeID),
+				logging.String(commandSpecLogFieldType, edgeType),
+				logging.Error(err))
+		}
+	}
+}
+
+func buildCommandSpecCypherQuery(filter CommandSpecFilter) provider.Query {
 	whereClauses := []string{}
 	params := map[string]any{}
 
@@ -512,94 +473,74 @@ func QueryCommandSpecs(ctx context.Context, conn provider.GraphConnection, filte
 	}
 	queryStr += " RETURN " + commandSpecQueryReturnAliasCmd
 
-	query := provider.Query{
+	return provider.Query{
 		Language: provider.QueryLanguageCypher,
 		Query:    queryStr,
 		Params:   params,
 	}
+}
 
-	result, err := conn.ExecuteQuery(ctx, query)
+func commandSpecInfoFromProperties(props map[string]any) *CommandSpecInfo {
+	return &CommandSpecInfo{
+		Name:          objects.GetString(props, commandSpecPropertyName),
+		Type:          objects.GetString(props, commandSpecPropertyType),
+		OperationType: objects.GetString(props, commandSpecFieldOperationType),
+		TargetKind:    objects.GetString(props, commandSpecPropertyTargetKind),
+	}
+}
+
+func commandSpecInfoFromRow(row map[string]any) (*CommandSpecInfo, bool) {
+	cmdValue, ok := row[commandSpecQueryReturnAliasCmd]
+	if !ok {
+		return nil, false
+	}
+	switch v := cmdValue.(type) {
+	case *provider.Node:
+		if v == nil {
+			return nil, false
+		}
+		return commandSpecInfoFromProperties(v.Properties), true
+	case map[string]any:
+		return commandSpecInfoFromProperties(v), true
+	default:
+		return nil, false
+	}
+}
+
+// QueryCommandSpecs queries the graph for command specs matching criteria
+func QueryCommandSpecs(ctx context.Context, conn provider.GraphConnection, filter CommandSpecFilter) ([]*CommandSpecInfo, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if conn == nil {
+		return nil, errfmt.Errorf("graph connection not provided")
+	}
+
+	result, err := conn.ExecuteQuery(ctx, buildCommandSpecCypherQuery(filter))
 	if err != nil {
 		return nil, errfmt.Newf("failed to execute query").Wrap(err)
 	}
 
-	// Convert results to CommandSpecInfo
 	specs := []*CommandSpecInfo{}
 	if result == nil {
 		return specs, nil
 	}
 
-	// Use Nodes if available (preferred - contains full node structure)
 	if len(result.Nodes) > 0 {
 		for _, node := range result.Nodes {
-			info := &CommandSpecInfo{}
-			if name, ok := node.Properties[commandSpecPropertyName].(string); ok {
-				info.Name = name
-			}
-			if typ, ok := node.Properties[commandSpecPropertyType].(string); ok {
-				info.Type = typ
-			}
-			if opType, ok := node.Properties[commandSpecFieldOperationType].(string); ok {
-				info.OperationType = opType
-			}
-			if targetKind, ok := node.Properties[commandSpecPropertyTargetKind].(string); ok {
-				info.TargetKind = targetKind
-			}
-			specs = append(specs, info)
+			specs = append(specs, commandSpecInfoFromProperties(node.Properties))
 		}
-	} else {
-		// Fallback to Rows (if query returns rows instead of nodes)
-		for _, row := range result.Rows {
-			// Extract cmd node from row
-			cmdValue, ok := row[commandSpecQueryReturnAliasCmd]
-			if !ok {
-				continue
-			}
-
-			// Handle if cmdValue is a Node
-			var node *provider.Node
-			if n, ok := cmdValue.(*provider.Node); ok {
-				node = n
-			} else if nMap, ok := cmdValue.(map[string]any); ok {
-				// Convert map to node-like structure
-				info := &CommandSpecInfo{}
-				if name, ok := nMap[commandSpecPropertyName].(string); ok {
-					info.Name = name
-				}
-				if typ, ok := nMap[commandSpecPropertyType].(string); ok {
-					info.Type = typ
-				}
-				if opType, ok := nMap[commandSpecFieldOperationType].(string); ok {
-					info.OperationType = opType
-				}
-				if targetKind, ok := nMap[commandSpecPropertyTargetKind].(string); ok {
-					info.TargetKind = targetKind
-				}
-				specs = append(specs, info)
-				continue
-			} else {
-				continue
-			}
-
-			if node != nil {
-				info := &CommandSpecInfo{}
-				if name, ok := node.Properties[commandSpecPropertyName].(string); ok {
-					info.Name = name
-				}
-				if typ, ok := node.Properties[commandSpecPropertyType].(string); ok {
-					info.Type = typ
-				}
-				if opType, ok := node.Properties[commandSpecFieldOperationType].(string); ok {
-					info.OperationType = opType
-				}
-				if targetKind, ok := node.Properties[commandSpecPropertyTargetKind].(string); ok {
-					info.TargetKind = targetKind
-				}
-				specs = append(specs, info)
-			}
-		}
+		return specs, nil
 	}
 
+	for _, row := range result.Rows {
+		if info, ok := commandSpecInfoFromRow(row); ok {
+			specs = append(specs, info)
+		}
+	}
 	return specs, nil
 }
 

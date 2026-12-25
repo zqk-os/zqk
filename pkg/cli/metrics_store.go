@@ -294,6 +294,12 @@ func (s *FileMetricsStore) archiveRolledMetrics(metrics map[string]*CommandMetri
 	return nil
 }
 
+func appendTimeSeriesPoint(dir, series string, pTime time.Time, value int64) {
+	if err := writeTimeSeriesPoint(dir, series, pTime, value); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 // writeTimeseriesPoints appends timeseries samples for command metrics into .chunk files.
 func (s *FileMetricsStore) writeTimeseriesPoints(m map[string]*CommandMetrics, dateStr string) {
 	if s.chunksDir == "" || len(m) == 0 {
@@ -314,12 +320,12 @@ func (s *FileMetricsStore) writeTimeseriesPoints(m map[string]*CommandMetrics, d
 		totalTimeouts += int64(cmdM.TimeoutCount)
 
 		series := fmt.Sprintf("cmd_%s", sanitizeSeriesName(cmdName))
-		_ = writeTimeSeriesPoint(s.chunksDir, series, t, int64(cmdM.InvocationCount))
+		appendTimeSeriesPoint(s.chunksDir, series, t, int64(cmdM.InvocationCount))
 	}
 
-	_ = writeTimeSeriesPoint(s.chunksDir, "total_invocations", t, totalInvocations)
-	_ = writeTimeSeriesPoint(s.chunksDir, "total_failures", t, totalFailures)
-	_ = writeTimeSeriesPoint(s.chunksDir, "total_timeouts", t, totalTimeouts)
+	appendTimeSeriesPoint(s.chunksDir, "total_invocations", t, totalInvocations)
+	appendTimeSeriesPoint(s.chunksDir, "total_failures", t, totalFailures)
+	appendTimeSeriesPoint(s.chunksDir, "total_timeouts", t, totalTimeouts)
 }
 
 // writeTimeSeriesPoint writes a binary delta-encoded sample to .chunk file matching timeseries architecture.
@@ -407,7 +413,9 @@ func (s *FileMetricsStore) pruneChunks() error {
 			continue
 		}
 		if info.ModTime().Before(cutoff) {
-			_ = fileutil.Remove(path)
+			if rmErr := fileutil.Remove(path); rmErr != nil {
+				logging.LogSwallowedError(rmErr)
+			}
 		}
 	}
 	return nil
@@ -523,10 +531,8 @@ func (s *FileMetricsStore) GetMetricsForDate(dateStr string) (map[string]*Comman
 	return cloneCommandMetricsMap(fileData.Metrics), nil
 }
 
-// GetAllTimeMetrics aggregates metrics across all historical day-rolled chunks and the current window.
-func (s *FileMetricsStore) GetAllTimeMetrics() (map[string]*CommandMetrics, error) {
+func (s *FileMetricsStore) aggregateMetricsWithCutoff(cutoffDateStr string) (map[string]*CommandMetrics, error) {
 	result := cloneCommandMetricsMap(s.loadMetricsMap())
-
 	if s == nil || s.chunksDir == "" {
 		return result, nil
 	}
@@ -542,6 +548,12 @@ func (s *FileMetricsStore) GetAllTimeMetrics() (map[string]*CommandMetrics, erro
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasPrefix(e.Name(), "command_metrics_") || !strings.HasSuffix(e.Name(), ".json") {
 			continue
+		}
+		if cutoffDateStr != "" {
+			datePart := strings.TrimSuffix(strings.TrimPrefix(e.Name(), "command_metrics_"), ".json")
+			if datePart < cutoffDateStr {
+				continue
+			}
 		}
 		chunkPath := filepath.Join(s.chunksDir, e.Name())
 		data, err := fileutil.ReadFile(chunkPath)
@@ -560,48 +572,15 @@ func (s *FileMetricsStore) GetAllTimeMetrics() (map[string]*CommandMetrics, erro
 	return result, nil
 }
 
+// GetAllTimeMetrics aggregates metrics across all historical day-rolled chunks and the current window.
+func (s *FileMetricsStore) GetAllTimeMetrics() (map[string]*CommandMetrics, error) {
+	return s.aggregateMetricsWithCutoff("")
+}
+
 // GetMetricsSince aggregates command metrics from the past duration d up to now.
 func (s *FileMetricsStore) GetMetricsSince(d time.Duration) (map[string]*CommandMetrics, error) {
-	result := cloneCommandMetricsMap(s.loadMetricsMap())
-	if s == nil || s.chunksDir == "" {
-		return result, nil
-	}
-
-	cutoff := time.Now().UTC().Add(-d)
-	cutoffDateStr := cutoff.Format("20060102")
-
-	entries, err := fileutil.ReadDir(s.chunksDir)
-	if err != nil {
-		if fileutil.IsNotExist(err) {
-			return result, nil
-		}
-		return nil, err
-	}
-
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasPrefix(e.Name(), "command_metrics_") || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		datePart := strings.TrimSuffix(strings.TrimPrefix(e.Name(), "command_metrics_"), ".json")
-		if datePart < cutoffDateStr {
-			continue
-		}
-
-		chunkPath := filepath.Join(s.chunksDir, e.Name())
-		data, err := fileutil.ReadFile(chunkPath)
-		if err != nil {
-			continue
-		}
-		var fileData struct {
-			Metrics map[string]*CommandMetrics `json:"metrics"`
-		}
-		if err := json.Unmarshal(data, &fileData); err != nil || fileData.Metrics == nil {
-			continue
-		}
-		mergeCommandMetrics(result, fileData.Metrics)
-	}
-
-	return result, nil
+	cutoffDateStr := time.Now().UTC().Add(-d).Format("20060102")
+	return s.aggregateMetricsWithCutoff(cutoffDateStr)
 }
 
 // ListRolledDates returns a sorted list of dates (YYYY-MM-DD) for which day-rolled chunks exist.

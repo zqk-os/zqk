@@ -75,6 +75,19 @@ func ParseFieldStrings(fields []string) map[string]any {
 	return fieldUpdates
 }
 
+func loadBaseObjectData(filePath, dataStr string, hasFields bool, logger DataLoaderLogger) (map[string]any, string, error) {
+	if filePath != emptyValue {
+		return LoadObjectDataFromFile(filePath, logger)
+	}
+	if dataStr != emptyValue {
+		return LoadObjectDataFromString(dataStr, logger)
+	}
+	if !hasFields {
+		return LoadObjectDataFromStdin(logger)
+	}
+	return make(map[string]any), "", nil
+}
+
 func LoadObjectData(cmd *cobra.Command, logger DataLoaderLogger) (objData map[string]any, filePath string, err error) {
 	var flagsBag FlagBag
 	filePath, dataStr, fields := flagsBag.ReadDataInputFlags(cmd)
@@ -83,16 +96,7 @@ func LoadObjectData(cmd *cobra.Command, logger DataLoaderLogger) (objData map[st
 	}
 
 	fieldUpdates := ParseFieldStrings(fields)
-
-	if filePath != emptyValue {
-		objData, filePath, err = LoadObjectDataFromFile(filePath, logger)
-	} else if dataStr != emptyValue {
-		objData, filePath, err = LoadObjectDataFromString(dataStr, logger)
-	} else if len(fields) == 0 {
-		objData, filePath, err = LoadObjectDataFromStdin(logger)
-	} else {
-		objData = make(map[string]any)
-	}
+	objData, filePath, err = loadBaseObjectData(filePath, dataStr, len(fields) > 0, logger)
 
 	if err == nil {
 		objData = ApplyFieldUpdates(objData, fieldUpdates)

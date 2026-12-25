@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/git"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -117,6 +118,25 @@ func (p *AutoExecPipeline) Execute(ctx context.Context, sec *pkgctx.SecurityCont
 		return res, nil
 	}
 
+	if err := p.claimBacklogItem(ctx, sec, bli, bliID, claimant, res); err != nil {
+		return res, err
+	}
+
+	// Phase 3: Context & Verification Latching
+	if err := p.runVerificationAndLatch(ctx, sec, bli, bliID, claimant, opts.RunVerify, res); err != nil {
+		return res, err
+	}
+
+	return res, nil
+}
+
+func (p *AutoExecPipeline) claimBacklogItem(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	bli map[string]any,
+	bliID, claimant string,
+	res *AutoExecResult,
+) error {
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	bli[objects.FieldKeyClaimedBy] = claimant
 	bli[objects.FieldKeyClaimedAt] = nowStr
@@ -136,7 +156,7 @@ func (p *AutoExecPipeline) Execute(ctx context.Context, sec *pkgctx.SecurityCont
 			Detail:     err.Error(),
 			ObjectID:   bliID,
 		})
-		return res, err
+		return err
 	}
 	res.Status = objects.ObjectStatusInProgress
 	res.Steps = append(res.Steps, AutoExecStepResult{
@@ -145,87 +165,102 @@ func (p *AutoExecPipeline) Execute(ctx context.Context, sec *pkgctx.SecurityCont
 		Detail:     fmt.Sprintf("Claimed %s for %s", bliID, claimant),
 		ObjectID:   bliID,
 	})
+	return nil
+}
 
-	// Phase 3: Context & Verification Latching
+func (p *AutoExecPipeline) runVerificationAndLatch(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	bli map[string]any,
+	bliID, claimant string,
+	runVerify bool,
+	res *AutoExecResult,
+) error {
 	critIDs := toStringSlice(bli["criteria_refs"])
 	if len(critIDs) == 0 {
 		critIDs = toStringSlice(bli["criteria_ref"])
 	}
+	if !runVerify || len(critIDs) == 0 {
+		return nil
+	}
 
-	if opts.RunVerify && len(critIDs) > 0 {
-		verifiedTests, latchedCrits, verifyErr := p.verifyAndLatch(ctx, sec, bliID, critIDs, claimant)
-		if verifyErr != nil {
-			res.Error = verifyErr.Error()
-			res.Steps = append(res.Steps, AutoExecStepResult{
-				Step:       "verification",
-				StepStatus: objects.ObjectStatusFailed,
-				Detail:     verifyErr.Error(),
-			})
-			return res, verifyErr
-		}
-		res.VerifiedTestIDs = verifiedTests
-		res.LatchedCritIDs = latchedCrits
+	verifiedTests, latchedCrits, verifyErr := p.verifyAndLatch(ctx, sec, bliID, critIDs, claimant)
+	if verifyErr != nil {
+		res.Error = verifyErr.Error()
 		res.Steps = append(res.Steps, AutoExecStepResult{
 			Step:       "verification",
-			StepStatus: "ok",
-			Detail:     fmt.Sprintf("Verified %d tests and latched %d criteria", len(verifiedTests), len(latchedCrits)),
+			StepStatus: objects.ObjectStatusFailed,
+			Detail:     verifyErr.Error(),
 		})
+		return verifyErr
+	}
+	res.VerifiedTestIDs = verifiedTests
+	res.LatchedCritIDs = latchedCrits
+	res.Steps = append(res.Steps, AutoExecStepResult{
+		Step:       "verification",
+		StepStatus: "ok",
+		Detail:     fmt.Sprintf("Verified %d tests and latched %d criteria", len(verifiedTests), len(latchedCrits)),
+	})
 
-		// Check if all criteria for this BLI are now complete
-		allComplete := true
-		for _, cID := range critIDs {
-			cObj, err := p.Storage.Read(ctx, sec, cID)
-			if err != nil || cObj[objects.FieldKeyStatus] != objects.ObjectStatusComplete {
-				allComplete = false
-				break
-			}
-		}
-		if allComplete {
-			bli[objects.FieldKeyStatus] = objects.ObjectStatusComplete
-			if bli["estimated_effort"] == nil || bli["estimated_effort"] == "" {
-				bli["estimated_effort"] = "1d"
-			}
-			if bli["actual_effort"] == nil || bli["actual_effort"] == "" {
-				bli["actual_effort"] = "1d"
-			}
+	p.tryPromoteBLIComplete(ctx, sec, bli, bliID, critIDs, res)
+	return nil
+}
 
-			// Automatically discover commit hashes citing the BLI if not already set
-			existingHashes := toStringSlice(bli[objects.FieldKeyCommitHashes])
-			if len(existingHashes) == 0 {
-				planRef, _ := bli[objects.FieldKeyPriorityPlanRef].(string)
-				facade := p.GitFacade
-				if facade == nil {
-					facade = git.NewFacade("")
-				}
-				patterns := []string{bliID}
-				if planRef != "" {
-					patterns = append(patterns, planRef)
-				}
-				if discovered, err := facade.FindCommitHashesByGrep(ctx, 10, patterns...); err == nil && len(discovered) > 0 {
-					bli[objects.FieldKeyCommitHashes] = discovered
-				}
-			}
-
-			if err := p.Storage.Update(ctx, sec, bliID, bli); err != nil {
-				res.Steps = append(res.Steps, AutoExecStepResult{
-					Step:       "latch",
-					StepStatus: objects.ObjectStatusBlocked,
-					Detail:     fmt.Sprintf("Promotion to complete blocked by lifecycle precondition: %v", err),
-					ObjectID:   bliID,
-				})
-			} else {
-				res.Status = objects.ObjectStatusComplete
-				res.Steps = append(res.Steps, AutoExecStepResult{
-					Step:       "latch",
-					StepStatus: "ok",
-					Detail:     fmt.Sprintf("Promoted %s to complete", bliID),
-					ObjectID:   bliID,
-				})
-			}
+func (p *AutoExecPipeline) tryPromoteBLIComplete(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	bli map[string]any,
+	bliID string,
+	critIDs []string,
+	res *AutoExecResult,
+) {
+	for _, cID := range critIDs {
+		cObj, err := p.Storage.Read(ctx, sec, cID)
+		if err != nil || cObj[objects.FieldKeyStatus] != objects.ObjectStatusComplete {
+			return
 		}
 	}
 
-	return res, nil
+	bli[objects.FieldKeyStatus] = objects.ObjectStatusComplete
+	if bli["estimated_effort"] == nil || bli["estimated_effort"] == "" {
+		bli["estimated_effort"] = "1d"
+	}
+	if bli["actual_effort"] == nil || bli["actual_effort"] == "" {
+		bli["actual_effort"] = "1d"
+	}
+
+	existingHashes := toStringSlice(bli[objects.FieldKeyCommitHashes])
+	if len(existingHashes) == 0 {
+		planRef, _ := bli[objects.FieldKeyPriorityPlanRef].(string)
+		facade := p.GitFacade
+		if facade == nil {
+			facade = git.NewFacade("")
+		}
+		patterns := []string{bliID}
+		if planRef != "" {
+			patterns = append(patterns, planRef)
+		}
+		if discovered, err := facade.FindCommitHashesByGrep(ctx, 10, patterns...); err == nil && len(discovered) > 0 {
+			bli[objects.FieldKeyCommitHashes] = discovered
+		}
+	}
+
+	if err := p.Storage.Update(ctx, sec, bliID, bli); err != nil {
+		res.Steps = append(res.Steps, AutoExecStepResult{
+			Step:       "latch",
+			StepStatus: objects.ObjectStatusBlocked,
+			Detail:     fmt.Sprintf("Promotion to complete blocked by lifecycle precondition: %v", err),
+			ObjectID:   bliID,
+		})
+		return
+	}
+	res.Status = objects.ObjectStatusComplete
+	res.Steps = append(res.Steps, AutoExecStepResult{
+		Step:       "latch",
+		StepStatus: "ok",
+		Detail:     fmt.Sprintf("Promoted %s to complete", bliID),
+		ObjectID:   bliID,
+	})
 }
 
 func (p *AutoExecPipeline) resolveTarget(ctx context.Context, sec *pkgctx.SecurityContext, targetID string) (map[string]any, string, error) {
@@ -264,7 +299,7 @@ func (p *AutoExecPipeline) resolveTarget(ctx context.Context, sec *pkgctx.Securi
 	}
 
 	// Auto-discovery from storage
-	qr, err := p.Storage.List(ctx, sec, pkgctx.NewStorageContext(), storage.ListFilter{
+	qr, err := p.Storage.List(ctx, sec, pkgctx.GetStorageContext(), storage.ListFilter{
 		Kind: objects.KindBacklogItem,
 	})
 	if err != nil {
@@ -305,7 +340,7 @@ func (p *AutoExecPipeline) verifyAndLatch(ctx context.Context, sec *pkgctx.Secur
 	var latchedCrits []string
 
 	// Discover test cases linking to these criteria
-	tcResult, err := p.Storage.List(ctx, sec, pkgctx.NewStorageContext(), storage.ListFilter{
+	tcResult, err := p.Storage.List(ctx, sec, pkgctx.GetStorageContext(), storage.ListFilter{
 		Kind: objects.KindTestCase,
 	})
 	if err != nil {
@@ -359,7 +394,9 @@ func (p *AutoExecPipeline) verifyAndLatch(ctx context.Context, sec *pkgctx.Secur
 
 		if passed {
 			tc[objects.FieldKeyStatus] = objects.ObjectStatusComplete
-			_ = p.Storage.Update(ctx, sec, tcID, tc)
+			if err := p.Storage.Update(ctx, sec, tcID, tc); err != nil {
+				logging.LogSwallowedError(err)
+			}
 			verifiedTests = append(verifiedTests, tcID)
 
 			for _, c := range tcCrits {
@@ -367,7 +404,9 @@ func (p *AutoExecPipeline) verifyAndLatch(ctx context.Context, sec *pkgctx.Secur
 					cObj, err := p.Storage.Read(ctx, sec, c)
 					if err == nil && cObj != nil {
 						cObj[objects.FieldKeyStatus] = objects.ObjectStatusComplete
-						_ = p.Storage.Update(ctx, sec, c, cObj)
+						if updateErr := p.Storage.Update(ctx, sec, c, cObj); updateErr != nil {
+							logging.LogSwallowedError(updateErr)
+						}
 						latchedCrits = append(latchedCrits, c)
 					}
 				}

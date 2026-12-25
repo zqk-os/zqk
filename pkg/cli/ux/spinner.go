@@ -96,6 +96,12 @@ func StartSpinner(message string) {
 	}
 }
 
+func writeClearLine(w io.Writer) {
+	if _, err := io.WriteString(w, "\r\033[K"); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 // ClearSpinner stops the active terminal spinner immediately, clears its final message,
 // and clears the line in the terminal.
 func ClearSpinner() {
@@ -106,7 +112,7 @@ func ClearSpinner() {
 		globalSpinner.FinalMSG = ""
 		globalSpinner.Stop()
 		if isTTY && !suppressed {
-			_, _ = os.Stdout.WriteString("\r\033[K")
+			writeClearLine(os.Stdout)
 		}
 	}
 }
@@ -121,7 +127,7 @@ func ClearLineIfInteractive(w io.Writer) {
 	if !ok || f == nil || !term.IsTerminal(int(f.Fd())) { // #nosec G115 - file descriptor check
 		return
 	}
-	_, _ = io.WriteString(w, "\r\033[K")
+	writeClearLine(w)
 }
 
 // StopSpinner stops the terminal spinner, indicating success or failure,
