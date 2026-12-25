@@ -169,13 +169,13 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [prime](./prime/) | `github.com/zqk-os/zqk/pkg/prime` | 3+5 | 5 | - | ❌ - | Prime component and domain abstractions for ZQK Core. |
 | [process](./process/) | `github.com/zqk-os/zqk/pkg/process` | 7+11 | 11 | - | ❌ - | Operating system process management, PID tracking, and graceful signal handling. |
 | [processhygiene](./processhygiene/) | `github.com/zqk-os/zqk/pkg/processhygiene` | 6+18 | 18 | - | ❌ - | Workspace hygiene auditing, dead-code detection, and repository cleanliness. |
-| [processing](./processing/) | `github.com/zqk-os/zqk/pkg/processing` | 2+4 | 4 | - | ❌ - | Processing component and domain abstractions for ZQK Core. |
+| [processing](./processing/) | `github.com/zqk-os/zqk/pkg/processing` | 2+5 | 5 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [projecttemp](./projecttemp/) | `github.com/zqk-os/zqk/pkg/projecttemp` | 3+4 | 4 | - | ❌ - | Hosts isolated temp-project teardown helpers that must not import pkg/storage (storage imports pkg/validation and other consume... |
 | [qapack](./qapack/) | `github.com/zqk-os/zqk/pkg/qapack` | 1+1 | 1 | - | ❌ - | Quality assurance, test coverage, and verification pack. |
 | [quality](./quality/) | `github.com/zqk-os/zqk/pkg/quality` | 13+31 | 31 | - | ❌ - | Quality component and domain abstractions for ZQK Core. |
 | [quick](./quick/) | `github.com/zqk-os/zqk/pkg/quick` | 1+2 | 2 | - | ❌ - | Parsing and helpers for one-click creation of system objects from text or files. |
 | [refactor](./refactor/) | `github.com/zqk-os/zqk/pkg/refactor` | 8+2 | 2 | - | ❌ - | Refactor component and domain abstractions for ZQK Core. |
-| [relay](./relay/) | `github.com/zqk-os/zqk/pkg/relay` | 2+4 | 4 | - | ❌ - | Message relay, inter-process communication, and agent event forwarding. |
+| [relay](./relay/) | `github.com/zqk-os/zqk/pkg/relay` | 2+5 | 5 | - | ❌ - | Message relay, inter-process communication, and agent event forwarding. |
 | [releasegate](./releasegate/) | `github.com/zqk-os/zqk/pkg/releasegate` | 8+16 | 16 | - | ❌ - | Verification gates and multi-platform compilation tests for release candidates. |
 | [releasepack](./releasepack/) | `github.com/zqk-os/zqk/pkg/releasepack` | 1+2 | 2 | - | ❌ - | Release gates, artifact generation, and deployment pack. |
 | [reports](./reports/) | `github.com/zqk-os/zqk/pkg/reports` | 5+4 | 4 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
@@ -199,7 +199,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [shellcmd](./shellcmd/) | `github.com/zqk-os/zqk/pkg/shellcmd` | 1+3 | 3 | - | ✅ [README](./shellcmd/README.md) | pkg/shellcmd converts configured command strings into safe, cross-platform argv argument lists for process execution across POS... |
 | [shockwave](./shockwave/) | `github.com/zqk-os/zqk/pkg/shockwave` | 4+9 | 9 | - | ❌ - | Event shockwave propagation, reactive state invalidation, and dependent notifications. |
 | [shovelready](./shovelready/) | `github.com/zqk-os/zqk/pkg/shovelready` | 5+4 | 4 | - | ❌ - | Shovel-ready work discovery, execution scoring, and backlog ranking. |
-| [skill](./skill/) | `github.com/zqk-os/zqk/pkg/skill` | 6+13 | 13 | - | ❌ - | Agent skill model definitions, capability declarations, and tool bindings. |
+| [skill](./skill/) | `github.com/zqk-os/zqk/pkg/skill` | 6+14 | 14 | - | ❌ - | Agent skill model definitions, capability declarations, and tool bindings. |
 | [skills](./skills/) | `github.com/zqk-os/zqk/pkg/skills` | 0+0 | 0 | breeding, mutation | ✅ [README](./skills/README.md) | This package tree (pkg/skills) implements autonomous agent skill maintenance, fitness-driven evolution, and generative synthesi... |
 | [specbuilder](./specbuilder/) | `github.com/zqk-os/zqk/pkg/specbuilder` | 3+6 | 6 | adapters, api_builders, +21 more | ✅ [README](./specbuilder/README.md) | This package provides the core infrastructure for the Spec-Driven Builder Pattern, a reusable pattern for generating artifacts... |
 | [specialization](./specialization/) | `github.com/zqk-os/zqk/pkg/specialization` | 6+6 | 6 | - | ✅ [README](./specialization/README.md) | pkg/specialization governs horizontal node segregation, component filtering, and side-effect sandboxing within ZQK swarm deploy... |
@@ -499,7 +499,7 @@ pkg/
 ├── prime/          # Prime component and domain abstractions for ZQK Core.
 ├── process/          # Operating system process management, PID tracking, and grace
 ├── processhygiene/          # Workspace hygiene auditing, dead-code detection, and reposit
-├── processing/          # Processing component and domain abstractions for ZQK Core.
+├── processing/          # Use of this source code is governed by an Apache-2.0 license
 ├── projecttemp/          # Hosts isolated temp-project teardown helpers that must not i
 ├── qapack/          # Quality assurance, test coverage, and verification pack.
 ├── quality/          # Quality component and domain abstractions for ZQK Core.
