@@ -17,6 +17,14 @@ flags:
     type: "string"
     default: ""
     description: "Comma-separated list of object IDs (same as positional multi-ID / comma lists)"
+  - name: "dry-run"
+    type: "bool"
+    default: false
+    description: "Preview the shockwaved cluster park plan without mutating storage"
+  - name: "reason"
+    type: "string"
+    default: ""
+    description: "Optional audited reason recorded when parking objects"
 
 help:
   short: "Park one or more objects along an intentional lifecycle exit"
@@ -36,6 +44,10 @@ help:
       command: "%s object park BLI-… --to roadmap"
     - comment: "Archive cluster (history) from any status"
       command: "%s object park CRIT-… --to archived"
+    - comment: "Preview shockwaved cluster park without mutating storage"
+      command: "%s object park BLI-… --to deferred --dry-run"
+    - comment: "Archive with an audited provenance reason"
+      command: "%s object park CRIT-… --to archived --reason \"Superseded by newer decision\""
     - comment: "Park many (comma-separated seeds; one unioned tree)"
       command: "%s object park BLI-001,BLI-002 --to deferred"
 
