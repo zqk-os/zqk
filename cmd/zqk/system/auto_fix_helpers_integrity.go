@@ -37,25 +37,7 @@ func fixIntegrityIssue(fixCtx *AutoFixContext, issue Issue, registry storage.Has
 		String("fix_kind", fixKind).
 		Log()
 
-	// Use caller's storage to detect backend when available; otherwise create factory (same project root)
-	projectRoot := fixCtx.Ctx.ProjectRoot
-	projectRoot = ProjectRootOrResolve(projectRoot)
-	isCASFile := false
-	if storageProvider != nil {
-		if fs := storage.UnwrapToFileObjectStorage(storageProvider); fs != nil {
-			isCASFile = true
-		}
-	}
-	if !isCASFile {
-		storageFactory, err := storage.NewStorageFactory(fixCtx.Cmd.Context(), projectRoot)
-		if err == nil && storageFactory != nil {
-			isCASFile = storageFactory.IsFileBackend(fixKind)
-		} else {
-			logging.Fluent(fixCtx.Logger).Warn("Failed to create storage factory for backend check, assuming file backend").WithError(err).Log()
-			isCASFile = true
-		}
-	}
-
+	isCASFile := resolveAutoFixIsCASFile(fixCtx, fixKind, storageProvider)
 	logging.Fluent(fixCtx.Logger).Info("DEBUG isCASFile").
 		ObjectID(fixCtx.Obj.ID).
 		Kind(fixKind).
@@ -64,13 +46,8 @@ func fixIntegrityIssue(fixCtx *AutoFixContext, issue Issue, registry storage.Has
 		Log()
 
 	// CAS file corruption (filename hash != content hash) or index out-of-sync: force the index and file to match content.
-	// Also treat "Hash mismatch detected" as CAS file corruption when the file is hash-named (64-hex.yaml) so tests and
-	// callers that pass a minimal message still get fixCASIndexOutOfSync.
-	isHashNamedFile := false
-	if base := filepath.Base(fixCtx.FilePath); len(base) == 69 && strings.HasSuffix(base, ".yaml") {
-		isHashNamedFile = isHexString(base[:64])
-	}
-	if isCASFile && (isCASIndexOutOfSync || isCASFileCorruption || (isHashMismatch && isHashNamedFile)) {
+	// Also treat "Hash mismatch detected" as CAS file corruption when the file is hash-named (64-hex.yaml).
+	if isCASFile && (isCASIndexOutOfSync || isCASFileCorruption || (isHashMismatch && isCASHashNamedYAMLFile(fixCtx.FilePath))) {
 		logging.Fluent(fixCtx.Logger).Info("Attempting to auto-fix CAS index drift").
 			ObjectID(fixCtx.Obj.ID).
 			Kind(fixKind).
@@ -83,92 +60,9 @@ func fixIntegrityIssue(fixCtx *AutoFixContext, issue Issue, registry storage.Has
 		return false, ""
 	}
 
-	// originalHash only needed for non-CAS-drift paths (registry/audit); avoid getOriginalHash when Cmd.Context() may be nil (e.g. tests).
-	var originalHash string
-	if isHashMismatch {
-		originalHash = getOriginalHash(fixCtx.FilePath, fixKind, fixCtx)
-	}
-
-	// For CAS files, handle both hash mismatches and missing hashes
 	if isCASFile {
-		// For hash mismatches on CAS files, automatically fix by removing stale index entry
-		// This allows us to then treat it as a "missing hash" case and re-index
-		if isHashMismatch {
-			logging.Fluent(fixCtx.Logger).Info("Attempting to auto-fix hash mismatch by removing stale index entry").
-				ObjectID(fixCtx.Obj.ID).
-				Kind(fixKind).
-				File(fixCtx.FilePath).
-				Log()
-
-			// Use the hash mismatch fix strategy to remove stale index entry
-			projectRoot := fixCtx.Ctx.ProjectRoot
-			projectRoot = ProjectRootOrResolve(projectRoot)
-
-			if projectRoot != emptyValue {
-				// Create strategy and fixer
-				strategy := storage.NewRemoveStaleIndexStrategy(fixCtx.Logger)
-				fixer := storage.NewHashMismatchFixer(strategy, fixCtx.Logger)
-
-				// Fix the hash mismatch by removing stale index entry
-				stdctx := pkgctx.NewSystemContext()
-				results, err := fixer.FixHashMismatches(stdctx, []string{fixCtx.Obj.ID}, fixKind, projectRoot)
-				if err == nil && len(results) > 0 && results[0].Fixed {
-					logging.Fluent(fixCtx.Logger).Info("Successfully removed stale index entry for hash mismatch").
-						ObjectID(fixCtx.Obj.ID).
-						Kind(fixKind).
-						String("strategy", results[0].Strategy).
-						Log()
-
-					// Now treat as missing hash and re-index
-					// This will be handled by the missing hash logic below
-					isMissingHash = true
-					isHashMismatch = false
-				} else {
-					logging.Fluent(fixCtx.Logger).Warn("Failed to remove stale index entry for hash mismatch, trying alternative fix").
-						ObjectID(fixCtx.Obj.ID).
-						Kind(fixKind).
-						WithError(err).
-						Log()
-					// Fall through to try fixImmutableObjectHash as fallback
-					success, msg := fixImmutableObjectHash(fixCtx, fixKind, originalHash, isHashMismatch, storageProvider)
-					if success {
-						return true, msg
-					}
-				}
-			} else {
-				// No project root - try alternative fix
-				success, msg := fixImmutableObjectHash(fixCtx, fixKind, originalHash, isHashMismatch, storageProvider)
-				if success {
-					return true, msg
-				}
-			}
-		}
-
-		// For missing hash on CAS files, we need to index the existing file
-		// This also handles cases where we just removed a stale index entry (hash mismatch -> missing hash)
-		if isMissingHash {
-			logging.Fluent(fixCtx.Logger).Info("Attempting to fix missing hash for CAS file").
-				ObjectID(fixCtx.Obj.ID).
-				Kind(fixKind).
-				File(fixCtx.FilePath).
-				Log()
-			success, msg := fixCASMissingHash(fixCtx, fixKind, storageProvider)
-			if success {
-				logging.Fluent(fixCtx.Logger).Info("Successfully fixed missing hash for CAS file").
-					ObjectID(fixCtx.Obj.ID).
-					String("message", msg).
-					Log()
-				// CRITICAL: Return immediately - don't fall through
-				return true, msg
-			}
-			logging.Fluent(fixCtx.Logger).Error("Failed to fix missing hash for CAS file",
-				errfmt.Errorf("fixCASMissingHash failed: %s", msg)).
-				ObjectID(fixCtx.Obj.ID).
-				Kind(fixKind).
-				File(fixCtx.FilePath).
-				Log()
-			// Don't fall through - CAS fix must succeed or we error
-			return false, ""
+		if fixed, msg, handled := fixCASIntegrityHashIssue(fixCtx, fixKind, isHashMismatch, isMissingHash, storageProvider); handled {
+			return fixed, msg
 		}
 	}
 
@@ -183,4 +77,104 @@ func fixIntegrityIssue(fixCtx *AutoFixContext, issue Issue, registry storage.Has
 		String("is_missing_hash", fmt.Sprintf("%v", isMissingHash)).
 		Log()
 	return false, ""
+}
+
+func resolveAutoFixIsCASFile(fixCtx *AutoFixContext, fixKind string, storageProvider storage.ObjectStorageProvider) bool {
+	if storageProvider != nil && storage.UnwrapToFileObjectStorage(storageProvider) != nil {
+		return true
+	}
+	projectRoot := ProjectRootOrResolve(fixCtx.Ctx.ProjectRoot)
+	storageFactory, err := openWave9StorageFactory(fixCtx.Cmd.Context(), projectRoot)
+	if err == nil && storageFactory != nil {
+		return storageFactory.IsFileBackend(fixKind)
+	}
+	logging.Fluent(fixCtx.Logger).Warn("Failed to create storage factory for backend check, assuming file backend").WithError(err).Log()
+	return true
+}
+
+func isCASHashNamedYAMLFile(filePath string) bool {
+	base := filepath.Base(filePath)
+	return len(base) == 69 && strings.HasSuffix(base, ".yaml") && isHexString(base[:64])
+}
+
+func fixCASIntegrityHashIssue(
+	fixCtx *AutoFixContext,
+	fixKind string,
+	isHashMismatch, isMissingHash bool,
+	storageProvider storage.ObjectStorageProvider,
+) (fixed bool, msg string, handled bool) {
+	var originalHash string
+	if isHashMismatch {
+		originalHash = getOriginalHash(fixCtx.FilePath, fixKind, fixCtx)
+		resolved, resolvedMsg, promoteToMissing := fixCASHashMismatchByStaleIndexRemoval(fixCtx, fixKind, originalHash, storageProvider)
+		if resolved {
+			return true, resolvedMsg, true
+		}
+		if promoteToMissing {
+			isMissingHash = true
+		}
+	}
+
+	if !isMissingHash {
+		return false, "", false
+	}
+
+	logging.Fluent(fixCtx.Logger).Info("Attempting to fix missing hash for CAS file").
+		ObjectID(fixCtx.Obj.ID).
+		Kind(fixKind).
+		File(fixCtx.FilePath).
+		Log()
+	success, fixMsg := fixCASMissingHash(fixCtx, fixKind, storageProvider)
+	if success {
+		logging.Fluent(fixCtx.Logger).Info("Successfully fixed missing hash for CAS file").
+			ObjectID(fixCtx.Obj.ID).
+			String("message", fixMsg).
+			Log()
+		return true, fixMsg, true
+	}
+	logging.Fluent(fixCtx.Logger).Error("Failed to fix missing hash for CAS file",
+		errfmt.Errorf("fixCASMissingHash failed: %s", fixMsg)).
+		ObjectID(fixCtx.Obj.ID).
+		Kind(fixKind).
+		File(fixCtx.FilePath).
+		Log()
+	return false, "", true
+}
+
+func fixCASHashMismatchByStaleIndexRemoval(
+	fixCtx *AutoFixContext,
+	fixKind, originalHash string,
+	storageProvider storage.ObjectStorageProvider,
+) (fixed bool, msg string, promoteToMissing bool) {
+	logging.Fluent(fixCtx.Logger).Info("Attempting to auto-fix hash mismatch by removing stale index entry").
+		ObjectID(fixCtx.Obj.ID).
+		Kind(fixKind).
+		File(fixCtx.FilePath).
+		Log()
+
+	projectRoot := ProjectRootOrResolve(fixCtx.Ctx.ProjectRoot)
+	if projectRoot == emptyValue {
+		success, fallbackMsg := fixImmutableObjectHash(fixCtx, fixKind, originalHash, true, storageProvider)
+		return success, fallbackMsg, false
+	}
+
+	strategy := storage.NewRemoveStaleIndexStrategy(fixCtx.Logger)
+	fixer := storage.NewHashMismatchFixer(strategy, fixCtx.Logger)
+	results, err := fixer.FixHashMismatches(pkgctx.NewSystemContext(), []string{fixCtx.Obj.ID}, fixKind, projectRoot)
+	if err == nil && len(results) > 0 && results[0].Fixed {
+		logging.Fluent(fixCtx.Logger).Info("Successfully removed stale index entry for hash mismatch").
+			ObjectID(fixCtx.Obj.ID).
+			Kind(fixKind).
+			String("strategy", results[0].Strategy).
+			Log()
+		return false, "", true
+	}
+
+	logging.Fluent(fixCtx.Logger).Warn("Failed to remove stale index entry for hash mismatch, trying alternative fix").
+		ObjectID(fixCtx.Obj.ID).
+		Kind(fixKind).
+		WithError(err).
+		Log()
+	success, fallbackMsg := fixImmutableObjectHash(fixCtx, fixKind, originalHash, true, storageProvider)
+	return success, fallbackMsg, false
 }

@@ -122,140 +122,13 @@ func RunCacheAuditViaPipeline(cmd *cobra.Command, _ []string) error {
 		WithProfile(string(pkgctx.ProfileSystem)).
 		WithMetricsConfig(&pipeline.MetricsConfig{Sink: noopMetricsSink{}, Strategy: pipeline.NoopBucketing{}}).
 		AddStage("INGEST", func(pctx *pipeline.Context, _ any) (any, error) {
-			proc, err := cli.NewProcessor(cmd)
-			if err != nil {
-				return nil, errfmt.Newf("failed to create processor").Wrap(err)
-			}
-
-			projectRoot := proc.Context().ProjectRoot
-			if projectRoot == emptyValue {
-				return nil, errfmt.Errorf("project root not found")
-			}
-
-			format, _ := cmd.Flags().GetString("format")
-			clean, _ := cmd.Flags().GetBool("clean")
-
-			cache := GetGlobalObjectIDCache()
-
-			out := &cacheAuditPipelinePayload{
-				cmd:         cmd,
-				projectRoot: projectRoot,
-				format:      format,
-				clean:       clean,
-				logger:      proc.Logger(),
-				cache:       cache,
-			}
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			pctx.Outcome[cacheAuditOutcomeKeyIngestDone] = true
-			pctx.Outcome[objects.FieldKeyFormat] = format
-			pctx.Outcome[cacheAuditOutcomeKeyCleanRequested] = clean
-			return out, nil
+			return ingestCacheAuditStage(pctx, cmd)
 		}).
-		AddStage("NORMALIZE", func(pctx *pipeline.Context, payload any) (any, error) {
-			in, ok := nildecode.DecodeNonNilPayload[*cacheAuditPipelinePayload](payload)
-			if !ok {
-				return nil, errfmt.Errorf("NORMALIZE expected *cacheAuditPipelinePayload, got %T", payload)
-			}
-
-			cachePath := filepath.Join(in.projectRoot, paths.ProjectDataDir, paths.CacheDir, paths.ObjectIDCacheFile)
-			data, err := fileutil.ReadFile(cachePath)
-			if err != nil {
-				return nil, errfmt.Newf("failed to read cache file").Wrap(err)
-			}
-
-			byKind, idToKind, metadata, _, err := ParseObjectIDCacheFile(data)
-			if err != nil {
-				return nil, errfmt.Newf("failed to parse cache file").Wrap(err)
-			}
-			if metadata == nil {
-				return nil, errfmt.Errorf("cache file missing metadata")
-			}
-
-			in.byKind = byKind
-			in.idToKind = idToKind
-			in.metadata = metadata
-
-			processDir := datacell.ProcessPrimaryDir(metadata.ProjectRoot)
-			in.staleEntries = detectStaleEntriesFromByKind(
-				in.byKind,
-				in.projectRoot,
-				processDir,
-				fileutil.Stat,
-				findGitDeletionInfo,
-			)
-
-			in.result = CacheAuditResult{
-				TotalEntries:   len(in.idToKind),
-				StaleEntries:   len(in.staleEntries),
-				StaleEntryList: in.staleEntries,
-				AuditTime:      time.Now(),
-				ProjectRoot:    in.projectRoot,
-			}
-
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			pctx.Outcome[cacheAuditOutcomeKeyTotalEntries] = in.result.TotalEntries
-			pctx.Outcome[cacheAuditOutcomeKeyStaleEntries] = in.result.StaleEntries
-			pctx.Outcome[cacheAuditOutcomeKeyNormalizeDone] = true
-			return in, nil
-		}).
-		AddStage("DECIDE", func(pctx *pipeline.Context, payload any) (any, error) {
-			in, ok := nildecode.DecodeNonNilPayload[*cacheAuditPipelinePayload](payload)
-			if !ok {
-				return nil, errfmt.Errorf("DECIDE expected *cacheAuditPipelinePayload, got %T", payload)
-			}
-
-			in.shouldClean = in.clean && len(in.staleEntries) > 0
-
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			pctx.Outcome[cacheAuditOutcomeKeyShouldClean] = in.shouldClean
-			pctx.Outcome[cacheAuditOutcomeKeyDecideDone] = true
-			return in, nil
-		}).
-		AddStage("COMMIT", func(pctx *pipeline.Context, payload any) (any, error) {
-			in, ok := nildecode.DecodeNonNilPayload[*cacheAuditPipelinePayload](payload)
-			if !ok {
-				return nil, errfmt.Errorf("COMMIT expected *cacheAuditPipelinePayload, got %T", payload)
-			}
-
-			// Output is intentionally before clean to preserve CLI UX ordering.
-			if err := outputCacheAuditResults(in.cmd, &in.result, in.format); err != nil {
-				return nil, err
-			}
-
-			if in.shouldClean {
-				logging.FluentEvent(in.logger).Info("Cleaning stale cache entries").
-					Int("count", len(in.staleEntries)).
-					Log()
-				staleCount := in.cache.ValidateAndCleanStale()
-				if staleCount > 0 {
-					if err := in.cache.SaveCache(in.projectRoot); err != nil {
-						logging.FluentEvent(in.logger).Warn("Failed to save cleaned cache").
-							WithError(err).
-							Log()
-					} else {
-						logging.FluentEvent(in.logger).Info("Cache cleaned and saved").
-							Int("removed", staleCount).
-							Log()
-					}
-				}
-			}
-
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			pctx.Outcome[cacheAuditOutcomeKeyCommitDone] = true
-			return in, nil
-		}).
+		AddStage("NORMALIZE", normalizeCacheAuditStage).
+		AddStage("DECIDE", decideCacheAuditStage).
+		AddStage("COMMIT", commitCacheAuditStage).
 		AddStage("FINALIZE", func(pctx *pipeline.Context, payload any) (any, error) {
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
+			ensureCacheAuditOutcome(pctx)
 			pctx.Outcome[cacheAuditOutcomeKeyFinalizeDone] = true
 			return payload, nil
 		}).
@@ -263,4 +136,135 @@ func RunCacheAuditViaPipeline(cmd *cobra.Command, _ []string) error {
 
 	_, err := pl.RunWithContext(baseCtx, struct{}{})
 	return err
+}
+
+func ensureCacheAuditOutcome(pctx *pipeline.Context) {
+	if pctx.Outcome == nil {
+		pctx.Outcome = make(map[string]any)
+	}
+}
+
+func ingestCacheAuditStage(pctx *pipeline.Context, cmd *cobra.Command) (any, error) {
+	proc, err := cli.NewProcessor(cmd)
+	if err != nil {
+		return nil, errfmt.Newf("failed to create processor").Wrap(err)
+	}
+
+	projectRoot := proc.Context().ProjectRoot
+	if projectRoot == emptyValue {
+		return nil, errfmt.Errorf("project root not found")
+	}
+
+	format := wave9OptionalStringFlag(cmd, "format", proc.Logger())
+	clean := wave9OptionalBoolFlag(cmd, "clean", proc.Logger())
+	cache := GetGlobalObjectIDCache()
+
+	out := &cacheAuditPipelinePayload{
+		cmd:         cmd,
+		projectRoot: projectRoot,
+		format:      format,
+		clean:       clean,
+		logger:      proc.Logger(),
+		cache:       cache,
+	}
+	ensureCacheAuditOutcome(pctx)
+	pctx.Outcome[cacheAuditOutcomeKeyIngestDone] = true
+	pctx.Outcome[objects.FieldKeyFormat] = format
+	pctx.Outcome[cacheAuditOutcomeKeyCleanRequested] = clean
+	return out, nil
+}
+
+func normalizeCacheAuditStage(pctx *pipeline.Context, payload any) (any, error) {
+	in, ok := nildecode.DecodeNonNilPayload[*cacheAuditPipelinePayload](payload)
+	if !ok {
+		return nil, errfmt.Errorf("NORMALIZE expected *cacheAuditPipelinePayload, got %T", payload)
+	}
+
+	cachePath := filepath.Join(in.projectRoot, paths.ProjectDataDir, paths.CacheDir, paths.ObjectIDCacheFile)
+	data, err := fileutil.ReadFile(cachePath)
+	if err != nil {
+		return nil, errfmt.Newf("failed to read cache file").Wrap(err)
+	}
+
+	byKind, idToKind, metadata, _, err := ParseObjectIDCacheFile(data)
+	if err != nil {
+		return nil, errfmt.Newf("failed to parse cache file").Wrap(err)
+	}
+	if metadata == nil {
+		return nil, errfmt.Errorf("cache file missing metadata")
+	}
+
+	in.byKind = byKind
+	in.idToKind = idToKind
+	in.metadata = metadata
+
+	processDir := datacell.ProcessPrimaryDir(metadata.ProjectRoot)
+	in.staleEntries = detectStaleEntriesFromByKind(
+		in.byKind,
+		in.projectRoot,
+		processDir,
+		fileutil.Stat,
+		findGitDeletionInfo,
+	)
+
+	in.result = CacheAuditResult{
+		TotalEntries:   len(in.idToKind),
+		StaleEntries:   len(in.staleEntries),
+		StaleEntryList: in.staleEntries,
+		AuditTime:      time.Now(),
+		ProjectRoot:    in.projectRoot,
+	}
+
+	ensureCacheAuditOutcome(pctx)
+	pctx.Outcome[cacheAuditOutcomeKeyTotalEntries] = in.result.TotalEntries
+	pctx.Outcome[cacheAuditOutcomeKeyStaleEntries] = in.result.StaleEntries
+	pctx.Outcome[cacheAuditOutcomeKeyNormalizeDone] = true
+	return in, nil
+}
+
+func decideCacheAuditStage(pctx *pipeline.Context, payload any) (any, error) {
+	in, ok := nildecode.DecodeNonNilPayload[*cacheAuditPipelinePayload](payload)
+	if !ok {
+		return nil, errfmt.Errorf("DECIDE expected *cacheAuditPipelinePayload, got %T", payload)
+	}
+
+	in.shouldClean = in.clean && len(in.staleEntries) > 0
+	ensureCacheAuditOutcome(pctx)
+	pctx.Outcome[cacheAuditOutcomeKeyShouldClean] = in.shouldClean
+	pctx.Outcome[cacheAuditOutcomeKeyDecideDone] = true
+	return in, nil
+}
+
+func commitCacheAuditStage(pctx *pipeline.Context, payload any) (any, error) {
+	in, ok := nildecode.DecodeNonNilPayload[*cacheAuditPipelinePayload](payload)
+	if !ok {
+		return nil, errfmt.Errorf("COMMIT expected *cacheAuditPipelinePayload, got %T", payload)
+	}
+
+	// Output is intentionally before clean to preserve CLI UX ordering.
+	if err := outputCacheAuditResults(in.cmd, &in.result, in.format); err != nil {
+		return nil, err
+	}
+
+	if in.shouldClean {
+		logging.FluentEvent(in.logger).Info("Cleaning stale cache entries").
+			Int("count", len(in.staleEntries)).
+			Log()
+		staleCount := in.cache.ValidateAndCleanStale()
+		if staleCount > 0 {
+			if err := in.cache.SaveCache(in.projectRoot); err != nil {
+				logging.FluentEvent(in.logger).Warn("Failed to save cleaned cache").
+					WithError(err).
+					Log()
+			} else {
+				logging.FluentEvent(in.logger).Info("Cache cleaned and saved").
+					Int("removed", staleCount).
+					Log()
+			}
+		}
+	}
+
+	ensureCacheAuditOutcome(pctx)
+	pctx.Outcome[cacheAuditOutcomeKeyCommitDone] = true
+	return in, nil
 }

@@ -59,11 +59,13 @@ func runSynthesize(cmd *cobra.Command, args []string) error {
 			engine := scheduler.NewPolicyEngine(registry, projectRoot, proc.Storage())
 			negotiator := scheduler.NewNegotiator(engine)
 			memoryStore := &dummyMemoryStore{}
-			manager = orchestration.NewManager(negotiator, memoryStore, proc.Storage())
+			manager = buildWave9OrchestrationManager(negotiator, memoryStore, proc.Storage())
 			orchestration.GetRegistry().RegisterManager(manager)
 		}
 
-		_ = cli.WriteOutput(cmd, []byte(synthesizeStatusStart))
+		if writeErr := cli.WriteOutput(cmd, []byte(synthesizeStatusStart)); writeErr != nil {
+			return writeErr
+		}
 
 		intent := orchestration.RawIntent{
 			Signature: intentID,
@@ -73,13 +75,13 @@ func runSynthesize(cmd *cobra.Command, args []string) error {
 
 		ref, err := manager.ProcessIntent(ctx, intent)
 		if err != nil {
-			_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("ProcessIntent failed: %v\n", err)))
+			if writeErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("ProcessIntent failed: %v\n", err))); writeErr != nil {
+				return errors.Join(err, writeErr)
+			}
 			return err
 		}
 
-		_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf(synthesizeStatusComplete, ref.Kind, ref.ID)))
-
-		return nil
+		return cli.WriteOutput(cmd, []byte(fmt.Sprintf(synthesizeStatusComplete, ref.Kind, ref.ID)))
 	})(cmd, args)
 }
 

@@ -141,10 +141,14 @@ func showDiff(out io.Writer, oldContent, newContent string) {
 
 		if oldLine != newLine {
 			if oldLine != emptyValue {
-				_, _ = fmt.Fprintf(out, "- %s\n", oldLine)
+				if _, err := fmt.Fprintf(out, "- %s\n", oldLine); err != nil {
+					return
+				}
 			}
 			if newLine != emptyValue {
-				_, _ = fmt.Fprintf(out, "+ %s\n", newLine)
+				if _, err := fmt.Fprintf(out, "+ %s\n", newLine); err != nil {
+					return
+				}
 			}
 		}
 	}
@@ -306,30 +310,15 @@ func updateFieldTraitGroups(content string, fields map[string]any, traitRegistry
 
 		// Process field content
 		if state.InField {
-			if detectFieldEnd(trimmed, indent, state.FieldIndent) {
-				// New field or end of fields section
-				state.InField = false
-				state.CurrentField = ""
-				state.InFieldTraits = false
-			} else if detectFieldTraitsStart(trimmed, indent, state.FieldIndent) {
-				// Field traits section
-				state.InFieldTraits = true
-				newLines = append(newLines, line)
+			handled, emittedLines, changeMsg := stepFieldTraitContentLine(state, lines, lineIdx, line, trimmed, indent, fieldPatterns, traitRegistry)
+			if len(emittedLines) > 0 {
+				newLines = append(newLines, emittedLines...)
+			}
+			if changeMsg != emptyValue {
+				changes = append(changes, changeMsg)
+			}
+			if handled {
 				continue
-			} else if state.InFieldTraits {
-				// Process trait lines
-				if strings.HasPrefix(trimmed, "-") {
-					// This is a trait line - we'll collect and replace
-					continue
-				} else if trimmed != emptyValue && indent <= state.FieldIndent+4 {
-					// End of traits section - time to replace
-					traitLines, changeMsg := processFieldTraitsEnd(lines, lineIdx, state.FieldIndent, state.CurrentField, fieldPatterns, traitRegistry)
-					newLines = append(newLines, traitLines...)
-					if changeMsg != emptyValue {
-						changes = append(changes, changeMsg)
-					}
-					state.InFieldTraits = false
-				}
 			}
 		}
 
@@ -343,6 +332,39 @@ func updateFieldTraitGroups(content string, fields map[string]any, traitRegistry
 	}
 
 	return false, content, nil
+}
+
+func stepFieldTraitContentLine(
+	state *FieldTraitState,
+	lines []string,
+	lineIdx int,
+	line, trimmed string,
+	indent int,
+	fieldPatterns map[string]string,
+	traitRegistry *objects.TraitRegistry,
+) (handled bool, emittedLines []string, changeMsg string) {
+	if detectFieldEnd(trimmed, indent, state.FieldIndent) {
+		state.InField = false
+		state.CurrentField = ""
+		state.InFieldTraits = false
+		return false, nil, ""
+	}
+	if detectFieldTraitsStart(trimmed, indent, state.FieldIndent) {
+		state.InFieldTraits = true
+		return true, []string{line}, ""
+	}
+	if !state.InFieldTraits {
+		return false, nil, ""
+	}
+	if strings.HasPrefix(trimmed, "-") {
+		return true, nil, ""
+	}
+	if trimmed != emptyValue && indent <= state.FieldIndent+4 {
+		traitLines, msg := processFieldTraitsEnd(lines, lineIdx, state.FieldIndent, state.CurrentField, fieldPatterns, traitRegistry)
+		state.InFieldTraits = false
+		return false, traitLines, msg
+	}
+	return false, nil, ""
 }
 
 func extractFieldTraits(lines []string, startIdx, fieldIndent int) []string {

@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -26,12 +27,16 @@ type orphanCandidateFile struct {
 	isCASHashName  bool
 }
 
+type orphanCASIndexProvider interface {
+	GetIndex() *filecas.IDIndex
+}
+
 type kindOrphanScanState struct {
 	kind           string
 	kindDir        string
 	autoFix        bool
 	sparseIndex    bool
-	cas            *storage.ContentAddressableStorage
+	cas            orphanCASIndexProvider
 	indexMappings  map[string]string
 	indexedHashes  map[string]struct{}
 	trackedPaths   map[string]bool
@@ -186,11 +191,11 @@ func scanKindDirForOrphans(ctx context.Context, processDir, kind string, tracked
 }
 
 func loadKindCASIndex(state *kindOrphanScanState) {
-	cas := storage.NewContentAddressableStorage(state.kindDir, state.kind)
-	state.cas = cas
+	cas := openWave9CAS(state.kindDir, state.kind)
 	if cas == nil {
 		return
 	}
+	state.cas = cas
 	idx := cas.GetIndex()
 	if idx == nil {
 		return
@@ -445,7 +450,7 @@ func truncateHashPrefix(hash string, n int) string {
 
 // reindexOrphanCASHashFile registers a hash-named YAML into the kind CAS index when it parses
 // as an object of that kind. Returns the object id on success.
-func reindexOrphanCASHashFile(ctx context.Context, kind, kindDir, filePath, hash string, cas *storage.ContentAddressableStorage) (string, error) {
+func reindexOrphanCASHashFile(ctx context.Context, kind, kindDir, filePath, hash string, cas orphanCASIndexProvider) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -465,14 +470,19 @@ func reindexOrphanCASHashFile(ctx context.Context, kind, kindDir, filePath, hash
 			if err != nil {
 				return err
 			}
-			oid, _ := obj[objects.FieldKeyID].(string)
-			okind, _ := obj[objects.FieldKeyKind].(string)
+			oid := objects.GetString(obj, objects.FieldKeyID)
+			okind := objects.GetString(obj, objects.FieldKeyKind)
 			if oid == "" || (okind != "" && okind != kind) {
 				return errfmt.Errorf("orphan CAS file missing id or kind mismatch")
 			}
 			localCAS := cas
 			if localCAS == nil {
-				localCAS = storage.NewContentAddressableStorage(kindDir, kind)
+				if opened := openWave9CAS(kindDir, kind); opened != nil {
+					localCAS = opened
+				}
+			}
+			if localCAS == nil {
+				return errfmt.Errorf("CAS unavailable for kind %s", kind)
 			}
 			idx := localCAS.GetIndex()
 			if idx == nil {

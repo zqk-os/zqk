@@ -34,7 +34,7 @@ func SeedDefaultPolicyPack(projectRoot string, logger logging.Logger) (created i
 	if err != nil {
 		return 0, err
 	}
-	defer func() { _ = sp.Shutdown(ctx) }()
+	defer func() { wave9ShutdownBestEffort(ctx, sp, logger, "seed_default_policy_pack") }()
 
 	existingTitles, lerr := listExistingPolicyTitles(ctx, sp, secCtx)
 	if lerr != nil {
@@ -92,7 +92,7 @@ func SeedDefaultPolicyPack(projectRoot string, logger logging.Logger) (created i
 			obj[objects.FieldKeyUpdatedBy] = pkgctx.SystemAccountID
 		}
 		if id := objects.GetString(obj, objects.FieldKeyID); id != emptyValue {
-			if exists, _ := sp.Exists(ctx, secCtx, id); exists {
+			if exists, existsErr := sp.Exists(ctx, secCtx, id); existsErr == nil && exists {
 				continue
 			}
 		}
@@ -122,7 +122,7 @@ func SeedDefaultPolicyPack(projectRoot string, logger logging.Logger) (created i
 
 func listExistingPolicyTitles(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext) (map[string]bool, error) {
 	out := map[string]bool{}
-	res, err := sp.List(ctx, secCtx, pkgctx.NewStorageContext(), storage.ListFilter{Kind: objects.KindPolicy})
+	res, err := sp.List(ctx, secCtx, pkgctx.GetStorageContext(), storage.ListFilter{Kind: objects.KindPolicy})
 	if err != nil {
 		return nil, err
 	}
@@ -215,6 +215,14 @@ func ensureDefaultPolicyDescription(obj map[string]any) {
 
 // embeddedDefaultPolicyTemplates is a minimal fallback when scripts/default_policies is unavailable.
 func embeddedDefaultPolicyTemplates() []map[string]any {
+	templates := make([]map[string]any, 0, 20)
+	templates = append(templates, embeddedCoreWorkflowPolicyTemplates()...)
+	templates = append(templates, embeddedExecutionSafetyPolicyTemplates()...)
+	templates = append(templates, embeddedCodeQualityPolicyTemplates()...)
+	return templates
+}
+
+func embeddedCoreWorkflowPolicyTemplates() []map[string]any {
 	return []map[string]any{
 		{
 			objects.FieldKeyTitle:       "Policy Coverage Required (Meta)",
@@ -289,6 +297,11 @@ backlog items; link work to goals/milestones; keep status honest via object upda
 			objects.FieldKeyBody: paths.RewriteCanonicalCLIInvocations(`Maintenance goals drive efficiency, reliability, robustness, and observability.
 Use zqk system init --with-maintenance-jobs and zqk system ensure-retention-jobs.`),
 		},
+	}
+}
+
+func embeddedExecutionSafetyPolicyTemplates() []map[string]any {
+	return []map[string]any{
 		{
 			objects.FieldKeyTitle:       "Fail-Closed Safety and Invariant Gate Enforcement",
 			objects.FieldKeyDescription: "Requires all operational gates, security checks, and invariant validations to fail closed and reject state mutations on ambiguous or failed checks.",
@@ -349,6 +362,11 @@ planes (PlaneDraft) with zero blast radius to authoritative runtime state.`,
 to eliminate memory leaks, goroutine leaks, and file descriptor starvation.`,
 			objects.FieldKeyEffectiveDate: "2026-09-14",
 		},
+	}
+}
+
+func embeddedCodeQualityPolicyTemplates() []map[string]any {
+	return []map[string]any{
 		{
 			objects.FieldKeyID:            "POL-CODE-HARDCODING-001",
 			objects.FieldKeyTitle:         "Hardcoded Logic and Literal Eradication",

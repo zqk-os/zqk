@@ -56,9 +56,9 @@ func initializeGitAnalyzeContext(cmd *cobra.Command) (*GitAnalyzeContext, error)
 	}
 	analyzer := git.NewCommitAnalyzerWithConfig(repoPath, analyzerConfig)
 
-	hash, _ := cmd.Flags().GetString("hash")
-	recent, _ := cmd.Flags().GetInt("recent")
-	link, _ := cmd.Flags().GetBool("link")
+	hash := wave9OptionalStringFlag(cmd, "hash", logger)
+	recent := wave9OptionalIntFlag(cmd, "recent", logger)
+	link := wave9OptionalBoolFlag(cmd, "link", logger)
 	format := proc.Format()
 
 	return &GitAnalyzeContext{

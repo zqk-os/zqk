@@ -85,142 +85,167 @@ func RunPathCacheViaPipeline(cmd *cobra.Command, _ []string) error {
 		WithProfile(string(pkgctx.ProfileSystem)).
 		WithMetricsConfig(&pipeline.MetricsConfig{Sink: noopMetricsSink{}, Strategy: pipeline.NoopBucketing{}}).
 		AddStage("INGEST", func(pctx *pipeline.Context, _ any) (any, error) {
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			projectRoot, err := resolveRequiredProjectRoot(cmd)
-			if err != nil {
-				return nil, err
-			}
-
-			profile := resolveCommandProfile(cmd)
-			_, logger := resolveCommandLogger(cmd, profile)
-
-			wait, _ := cmd.Flags().GetBool("wait")
-			showPaths, _ := cmd.Flags().GetBool("show-paths")
-
-			payload := &pathCachePipelinePayload{
-				projectRoot: projectRoot,
-				profile:     profile,
-				wait:        wait,
-				showPaths:   showPaths,
-				logger:      logger,
-			}
-			pctx.Outcome[pathCacheOutcomeKeyIngestDone] = true
-			return payload, nil
+			return ingestPathCacheStage(pctx, cmd)
 		}).
-		AddStage("NORMALIZE", func(pctx *pipeline.Context, payload any) (any, error) {
-			in, ok := nildecode.DecodeNonNilPayload[*pathCachePipelinePayload](payload)
-			if !ok {
-				return nil, errfmt.Errorf("NORMALIZE expected *pathCachePipelinePayload, got %T", payload)
-			}
-			in.built = paths.IsPathCacheBuilt(in.projectRoot)
-			in.stale = paths.IsPathCacheStale(in.projectRoot, paths.DefaultStalenessCheckDirs())
-
-			in.action = decidePathCacheAction(in.built, in.stale, in.wait, in.showPaths)
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			pctx.Outcome[pathCacheOutcomeKeyBuilt] = in.built
-			pctx.Outcome[pathCacheOutcomeKeyStale] = in.stale
-			pctx.Outcome[pathCacheOutcomeKeyAction] = string(in.action)
-			pctx.Outcome[pathCacheOutcomeKeyNormalizeDone] = true
-			return in, nil
-		}).
-		AddStage("DECIDE", func(pctx *pipeline.Context, payload any) (any, error) {
-			in, ok := nildecode.DecodeNonNilPayload[*pathCachePipelinePayload](payload)
-			if !ok {
-				return nil, errfmt.Errorf("DECIDE expected *pathCachePipelinePayload, got %T", payload)
-			}
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			pctx.Outcome[pathCacheOutcomeKeyDecideDone] = true
-			return in, nil
-		}).
+		AddStage("NORMALIZE", normalizePathCacheStage).
+		AddStage("DECIDE", decidePathCacheStage).
 		AddStage("COMMIT", func(pctx *pipeline.Context, payload any) (any, error) {
-			in, ok := nildecode.DecodeNonNilPayload[*pathCachePipelinePayload](payload)
-			if !ok {
-				return nil, errfmt.Errorf("COMMIT expected *pathCachePipelinePayload, got %T", payload)
-			}
-
-			start := time.Now()
-			switch in.action {
-			case pathCacheActionNone:
-				logging.Fluent(in.logger).Info("Path alias cache is built and up to date").
-					ProjectRoot(in.projectRoot).
-					Log()
-			case pathCacheActionBuild:
-				storagepkg.BuildPathAliasCacheForProject(in.projectRoot)
-				logging.Fluent(in.logger).Info("Path alias cache built").
-					ProjectRoot(in.projectRoot).
-					Log()
-			case pathCacheActionRefreshWait, pathCacheActionRefreshAsync:
-				ctx := concurrency.ContextOrBackground(cmd.Context())
-				provider := getStorageProviderForCache(in.projectRoot)
-				opts := &storagepkg.PathCacheRefreshOptions{}
-				if in.action == pathCacheActionRefreshWait {
-					opts.OnHeartbeat = func(msg string) {
-						logging.Fluent(in.logger).Info(msg).
-							ProjectRoot(in.projectRoot).
-							Log()
-					}
-				} else {
-					opts.OnComplete = func(err error) {
-						if err != nil {
-							logging.Fluent(in.logger).Warn("Path alias cache refresh finished with error").
-								ProjectRoot(in.projectRoot).
-								WithError(err).
-								Log()
-						} else {
-							logging.Fluent(in.logger).Info("Path alias cache refreshed (background)").
-								ProjectRoot(in.projectRoot).
-								Log()
-						}
-					}
-				}
-
-				doneCh := storagepkg.RefreshPathCacheForProject(ctx, in.projectRoot, provider, opts)
-				if in.action == pathCacheActionRefreshWait {
-					if err := <-doneCh; err != nil {
-						return nil, errfmt.Newf("path cache refresh").Wrap(err)
-					}
-					logging.Fluent(in.logger).Info("Path alias cache refreshed").
-						ProjectRoot(in.projectRoot).
-						Log()
-				} else {
-					logging.Fluent(in.logger).Info("Path alias cache refresh started in background; cache will swap when ready (use --wait to block with progress)").
-						ProjectRoot(in.projectRoot).
-						Log()
-				}
-			default:
-				return nil, errfmt.Errorf("unknown path cache action: %s", in.action)
-			}
-
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			pctx.Outcome[pathCacheOutcomeKeyCommitDone] = true
-			pctx.Outcome[pathCacheOutcomeKeyCommitElapsedMS] = time.Since(start).Milliseconds()
-			return in, nil
+			return commitPathCacheStage(pctx, cmd, payload)
 		}).
 		AddStage("FINALIZE", func(pctx *pipeline.Context, payload any) (any, error) {
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			pctx.Outcome[pathCacheOutcomeKeyFinalizeDone] = true
-			in, ok := nildecode.DecodeNonNilPayload[*pathCachePipelinePayload](payload)
-			if ok && in.showPaths {
-				if err := writePathCacheResolvedPaths(cmd, in.projectRoot); err != nil {
-					return nil, errfmt.Newf("path-cache --show-paths").Wrap(err)
-				}
-			}
-			return payload, nil
+			return finalizePathCacheStage(pctx, cmd, payload)
 		}).
 		Build()
 
 	_, err := pl.RunWithContext(baseCtx, struct{}{})
 	return err
+}
+
+func ensurePathCacheOutcome(pctx *pipeline.Context) {
+	if pctx.Outcome == nil {
+		pctx.Outcome = make(map[string]any)
+	}
+}
+
+func ingestPathCacheStage(pctx *pipeline.Context, cmd *cobra.Command) (any, error) {
+	ensurePathCacheOutcome(pctx)
+	projectRoot, err := resolveRequiredProjectRoot(cmd)
+	if err != nil {
+		return nil, err
+	}
+
+	profile := resolveCommandProfile(cmd)
+	_, logger := resolveCommandLogger(cmd, profile)
+
+	wait := wave9OptionalBoolFlag(cmd, "wait", logger)
+	showPaths := wave9OptionalBoolFlag(cmd, "show-paths", logger)
+
+	payload := &pathCachePipelinePayload{
+		projectRoot: projectRoot,
+		profile:     profile,
+		wait:        wait,
+		showPaths:   showPaths,
+		logger:      logger,
+	}
+	pctx.Outcome[pathCacheOutcomeKeyIngestDone] = true
+	return payload, nil
+}
+
+func normalizePathCacheStage(pctx *pipeline.Context, payload any) (any, error) {
+	in, ok := nildecode.DecodeNonNilPayload[*pathCachePipelinePayload](payload)
+	if !ok {
+		return nil, errfmt.Errorf("NORMALIZE expected *pathCachePipelinePayload, got %T", payload)
+	}
+	in.built = paths.IsPathCacheBuilt(in.projectRoot)
+	in.stale = paths.IsPathCacheStale(in.projectRoot, paths.DefaultStalenessCheckDirs())
+	in.action = decidePathCacheAction(in.built, in.stale, in.wait, in.showPaths)
+
+	ensurePathCacheOutcome(pctx)
+	pctx.Outcome[pathCacheOutcomeKeyBuilt] = in.built
+	pctx.Outcome[pathCacheOutcomeKeyStale] = in.stale
+	pctx.Outcome[pathCacheOutcomeKeyAction] = string(in.action)
+	pctx.Outcome[pathCacheOutcomeKeyNormalizeDone] = true
+	return in, nil
+}
+
+func decidePathCacheStage(pctx *pipeline.Context, payload any) (any, error) {
+	in, ok := nildecode.DecodeNonNilPayload[*pathCachePipelinePayload](payload)
+	if !ok {
+		return nil, errfmt.Errorf("DECIDE expected *pathCachePipelinePayload, got %T", payload)
+	}
+	ensurePathCacheOutcome(pctx)
+	pctx.Outcome[pathCacheOutcomeKeyDecideDone] = true
+	return in, nil
+}
+
+func commitPathCacheStage(pctx *pipeline.Context, cmd *cobra.Command, payload any) (any, error) {
+	in, ok := nildecode.DecodeNonNilPayload[*pathCachePipelinePayload](payload)
+	if !ok {
+		return nil, errfmt.Errorf("COMMIT expected *pathCachePipelinePayload, got %T", payload)
+	}
+
+	start := time.Now()
+	if err := executePathCacheCommitAction(cmd, in); err != nil {
+		return nil, err
+	}
+
+	ensurePathCacheOutcome(pctx)
+	pctx.Outcome[pathCacheOutcomeKeyCommitDone] = true
+	pctx.Outcome[pathCacheOutcomeKeyCommitElapsedMS] = time.Since(start).Milliseconds()
+	return in, nil
+}
+
+func executePathCacheCommitAction(cmd *cobra.Command, in *pathCachePipelinePayload) error {
+	switch in.action {
+	case pathCacheActionNone:
+		logging.Fluent(in.logger).Info("Path alias cache is built and up to date").
+			ProjectRoot(in.projectRoot).
+			Log()
+		return nil
+	case pathCacheActionBuild:
+		storagepkg.BuildPathAliasCacheForProject(in.projectRoot)
+		logging.Fluent(in.logger).Info("Path alias cache built").
+			ProjectRoot(in.projectRoot).
+			Log()
+		return nil
+	case pathCacheActionRefreshWait, pathCacheActionRefreshAsync:
+		return refreshPathCacheForProject(cmd, in)
+	default:
+		return errfmt.Errorf("unknown path cache action: %s", in.action)
+	}
+}
+
+func refreshPathCacheForProject(cmd *cobra.Command, in *pathCachePipelinePayload) error {
+	ctx := concurrency.ContextOrBackground(cmd.Context())
+	provider := getStorageProviderForCache(in.projectRoot)
+	opts := &storagepkg.PathCacheRefreshOptions{}
+	if in.action == pathCacheActionRefreshWait {
+		opts.OnHeartbeat = func(msg string) {
+			logging.Fluent(in.logger).Info(msg).
+				ProjectRoot(in.projectRoot).
+				Log()
+		}
+	} else {
+		opts.OnComplete = func(err error) {
+			if err != nil {
+				logging.Fluent(in.logger).Warn("Path alias cache refresh finished with error").
+					ProjectRoot(in.projectRoot).
+					WithError(err).
+					Log()
+				return
+			}
+			logging.Fluent(in.logger).Info("Path alias cache refreshed (background)").
+				ProjectRoot(in.projectRoot).
+				Log()
+		}
+	}
+
+	doneCh := storagepkg.RefreshPathCacheForProject(ctx, in.projectRoot, provider, opts)
+	if in.action == pathCacheActionRefreshWait {
+		if err := <-doneCh; err != nil {
+			return errfmt.Newf("path cache refresh").Wrap(err)
+		}
+		logging.Fluent(in.logger).Info("Path alias cache refreshed").
+			ProjectRoot(in.projectRoot).
+			Log()
+		return nil
+	}
+	logging.Fluent(in.logger).Info("Path alias cache refresh started in background; cache will swap when ready (use --wait to block with progress)").
+		ProjectRoot(in.projectRoot).
+		Log()
+	return nil
+}
+
+func finalizePathCacheStage(pctx *pipeline.Context, cmd *cobra.Command, payload any) (any, error) {
+	ensurePathCacheOutcome(pctx)
+	pctx.Outcome[pathCacheOutcomeKeyFinalizeDone] = true
+	in, ok := nildecode.DecodeNonNilPayload[*pathCachePipelinePayload](payload)
+	if ok && in.showPaths {
+		if err := writePathCacheResolvedPaths(cmd, in.projectRoot); err != nil {
+			return nil, errfmt.Newf("path-cache --show-paths").Wrap(err)
+		}
+	}
+	return payload, nil
 }
 
 func writePathCacheResolvedPaths(cmd *cobra.Command, projectRoot string) error {

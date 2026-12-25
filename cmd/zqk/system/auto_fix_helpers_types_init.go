@@ -27,8 +27,8 @@ type AutoFixContext struct {
 // initializeAutoFixContext sets up the auto-fix context
 func initializeAutoFixContext(ctx *cli.Context, cmd *cobra.Command, obj *parser.ParsedObject, filePath, kind string, hashRegistryCache *HashRegistryCacheType, objectIDCache *ObjectIDCache) *AutoFixContext {
 	logger := logging.GetLoggerFromProfile(ctx.Profile)
-	autoFix, _ := cmd.Flags().GetBool("auto-fix")
-	force, _ := cmd.Flags().GetBool("force")
+	autoFix := wave9OptionalBoolFlag(cmd, "auto-fix", logger)
+	force := wave9OptionalBoolFlag(cmd, "force", logger)
 
 	// ProcessedObjects and HashMismatches are initialized as nil
 	// They can be set by the caller if shared state is needed across multiple objects

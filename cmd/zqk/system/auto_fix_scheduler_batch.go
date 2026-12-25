@@ -189,20 +189,9 @@ func (asb *AutoFixSchedulerBatcher) CreateBatches(issues []AutoFixBatchIssue) []
 
 // SubmitBatchToScheduler submits an auto-fix batch to the scheduler as a run_wrapper job
 func (asb *AutoFixSchedulerBatcher) SubmitBatchToScheduler(ctx *cli.Context, batch *AutoFixBatch) (string, error) {
-	// Create a temporary file with batch data
-	batchFile := filepath.Join(asb.projectRoot, paths.ProjectDataDir, paths.AutofixDir, fmt.Sprintf("%s.json", batch.BatchID))
-	if err := fileutil.MkdirAll(filepath.Dir(batchFile), paths.DirPerm755); err != nil {
-		return "", errfmt.Newf("failed to create batch directory").Wrap(err)
-	}
-
-	// Write batch data to file
-	batchData, err := json.MarshalIndent(batch, "", "  ")
+	batchFile, err := asb.writeBatchFile(batch)
 	if err != nil {
-		return "", errfmt.Newf("failed to marshal batch").Wrap(err)
-	}
-
-	if err := fileutil.WriteFile(batchFile, batchData, paths.FilePerm644); err != nil { //nolint:gosec // Batch files - 0600 is acceptable for user-readable files
-		return "", errfmt.Newf("failed to write batch file").Wrap(err)
+		return "", err
 	}
 	submissionPersisted := false
 	defer func() {
@@ -214,8 +203,6 @@ func (asb *AutoFixSchedulerBatcher) SubmitBatchToScheduler(ctx *cli.Context, bat
 		}
 	}()
 
-	// Create scheduler job command
-	// The command will execute: zqk system auto-fix-batch --batch-file <file>
 	command := paths.ResolveProductCLI(asb.projectRoot)
 	commandArgs := []string{
 		"system",
@@ -224,11 +211,56 @@ func (asb *AutoFixSchedulerBatcher) SubmitBatchToScheduler(ctx *cli.Context, bat
 		"--project-root", asb.projectRoot,
 	}
 
-	// Create job data for scheduler
 	jobID := fmt.Sprintf("%s%d", autoFixJobPrefix, time.Now().UnixNano())
 	now := time.Now()
+	jobData := asb.buildSchedulerJobData(jobID, batch, command, commandArgs, now)
 
-	jobData := map[string]any{
+	if err := asb.persistAutoFixSchedulerJob(jobID, jobData, batch, command, commandArgs, now); err != nil {
+		return "", err
+	}
+	submissionPersisted = true
+
+	// Enqueue trigger request so scheduler picks up the job
+	triggerQueue := scheduler.NewJobTriggerQueue(asb.projectRoot)
+	if err := triggerQueue.EnqueueTriggerRequest(jobID); err != nil {
+		logging.Fluent(asb.logger).Warn("Failed to enqueue trigger request (job created but may not run immediately)").
+			JobID(jobID).
+			WithError(err).
+			Log()
+	}
+
+	logging.Fluent(asb.logger).Info("Auto-fix batch submitted to scheduler").
+		BatchID(batch.BatchID).
+		JobID(jobID).
+		Int("issue_count", batch.Progress.Total).
+		Log()
+
+	return jobID, nil
+}
+
+func (asb *AutoFixSchedulerBatcher) writeBatchFile(batch *AutoFixBatch) (string, error) {
+	batchFile := filepath.Join(asb.projectRoot, paths.ProjectDataDir, paths.AutofixDir, fmt.Sprintf("%s.json", batch.BatchID))
+	if err := fileutil.MkdirAll(filepath.Dir(batchFile), paths.DirPerm755); err != nil {
+		return "", errfmt.Newf("failed to create batch directory").Wrap(err)
+	}
+	batchData, err := json.MarshalIndent(batch, "", "  ")
+	if err != nil {
+		return "", errfmt.Newf("failed to marshal batch").Wrap(err)
+	}
+	if err := fileutil.WriteFile(batchFile, batchData, paths.FilePerm644); err != nil {
+		return "", errfmt.Newf("failed to write batch file").Wrap(err)
+	}
+	return batchFile, nil
+}
+
+func (asb *AutoFixSchedulerBatcher) buildSchedulerJobData(
+	jobID string,
+	batch *AutoFixBatch,
+	command string,
+	commandArgs []string,
+	now time.Time,
+) map[string]any {
+	return map[string]any{
 		objects.FieldKeyID:                jobID,
 		objects.FieldKeyKind:              objects.KindSchedulerJob,
 		objects.FieldKeySchemaVersion:     objects.DefaultSchemaVersion,
@@ -252,23 +284,28 @@ func (asb *AutoFixSchedulerBatcher) SubmitBatchToScheduler(ctx *cli.Context, bat
 		objects.FieldKeyWorkingDirectory:  asb.projectRoot,
 		objects.FieldKeyLogLevel:          autoFixJobLogLevel, // spec enum: default, verbose, debug (not "info")
 	}
+}
 
-	// Submit job to scheduler via storage
+func (asb *AutoFixSchedulerBatcher) persistAutoFixSchedulerJob(
+	jobID string,
+	jobData map[string]any,
+	batch *AutoFixBatch,
+	command string,
+	commandArgs []string,
+	now time.Time,
+) error {
 	stdctx := pkgctx.NewSystemContext()
-	storageFactory, err := storage.NewStorageFactory(stdctx, asb.projectRoot)
+	storageFactory, err := openWave9StorageFactory(stdctx, asb.projectRoot)
 	if err != nil {
-		return "", errfmt.Newf("failed to create storage factory").Wrap(err)
+		return errfmt.Newf("failed to create storage factory").Wrap(err)
 	}
-
 	storageProvider := storageFactory.GetStorage()
 	if storageProvider == nil {
-		return "", errfmt.Errorf("storage provider is nil")
+		return errfmt.Errorf("storage provider is nil")
 	}
 
 	secCtx := pkgctx.NewSystemSecurityContext()
-
-	// Check if a job with this ID already exists (for one_time jobs, reuse existing)
-	existingJobs, listErr := storageProvider.List(stdctx, secCtx, pkgctx.NewStorageContext(), storage.ListFilter{
+	existingJobs, listErr := storageProvider.List(stdctx, secCtx, pkgctx.GetStorageContext(), storage.ListFilter{
 		Kind:    objects.KindSchedulerJob,
 		Filters: map[string]any{objects.FieldKeyID: jobID},
 		Limit:   1,
@@ -276,63 +313,36 @@ func (asb *AutoFixSchedulerBatcher) SubmitBatchToScheduler(ctx *cli.Context, bat
 
 	if listErr == nil && len(existingJobs.Objects) > 0 {
 		existingJob := existingJobs.Objects[0]
-		executionMode, _ := existingJob[objects.FieldKeyExecutionMode].(string)
-
-		// For one_time jobs, update the existing job instead of creating a new one
-		if executionMode == autoFixJobExecutionOnce {
-			// Update the existing job: reset enabled, update timestamps and command/args
-			updates := map[string]any{
-				objects.FieldKeyEnabled:          true,
-				objects.FieldKeyUpdatedAt:        now.Format(time.RFC3339),
-				objects.FieldKeyUpdatedBy:        pkgctx.SystemAccountID,
-				objects.FieldKeyTitle:            fmt.Sprintf("Auto-fix batch: %d issues", batch.Progress.Total),
-				objects.FieldKeyDescription:      fmt.Sprintf("Auto-fix batch %s processing %d issues", batch.BatchID, batch.Progress.Total),
-				objects.FieldKeyCommand:          command,
-				objects.FieldKeyCommandArgs:      commandArgs,
-				objects.FieldKeyWorkingDirectory: asb.projectRoot,
-			}
-
-			// Update the existing job object (storage.Update handles ID->hash mapping for CAS)
-			if err := storageProvider.Update(stdctx, secCtx, jobID, updates); err != nil {
-				return "", errfmt.Newf("failed to update existing scheduler job").Wrap(err)
-			}
-
-			logging.Fluent(asb.logger).Info(autoFixJobReuseMsg).
-				JobID(jobID).
-				BatchID(batch.BatchID).
-				Log()
-		} else {
-			// For reusable jobs, if one exists with same ID, that's an error
-			return "", errfmt.Errorf("scheduler job with ID %s already exists (execution_mode: %s)", jobID, executionMode)
+		executionMode := objects.GetString(existingJob, objects.FieldKeyExecutionMode)
+		if executionMode != autoFixJobExecutionOnce {
+			return errfmt.Errorf("scheduler job with ID %s already exists (execution_mode: %s)", jobID, executionMode)
 		}
-	} else {
-		// No existing job found - create new one
-		// Note: storage.Create expects (ctx, secCtx, obj) where obj contains the ID
-		jobData[objects.FieldKeyID] = jobID
-		createCtx := pkgctx.WithPromoteOnCreate(stdctx)
-		if err := storageProvider.Create(createCtx, secCtx, jobData); err != nil {
-			return "", errfmt.Newf("failed to create scheduler job").Wrap(err)
+		updates := map[string]any{
+			objects.FieldKeyEnabled:          true,
+			objects.FieldKeyUpdatedAt:        now.Format(time.RFC3339),
+			objects.FieldKeyUpdatedBy:        pkgctx.SystemAccountID,
+			objects.FieldKeyTitle:            fmt.Sprintf("Auto-fix batch: %d issues", batch.Progress.Total),
+			objects.FieldKeyDescription:      fmt.Sprintf("Auto-fix batch %s processing %d issues", batch.BatchID, batch.Progress.Total),
+			objects.FieldKeyCommand:          command,
+			objects.FieldKeyCommandArgs:      commandArgs,
+			objects.FieldKeyWorkingDirectory: asb.projectRoot,
 		}
-	}
-	submissionPersisted = true
-
-	// Enqueue trigger request so scheduler picks up the job
-	triggerQueue := scheduler.NewJobTriggerQueue(asb.projectRoot)
-	if err := triggerQueue.EnqueueTriggerRequest(jobID); err != nil {
-		logging.Fluent(asb.logger).Warn("Failed to enqueue trigger request (job created but may not run immediately)").
+		if err := storageProvider.Update(stdctx, secCtx, jobID, updates); err != nil {
+			return errfmt.Newf("failed to update existing scheduler job").Wrap(err)
+		}
+		logging.Fluent(asb.logger).Info(autoFixJobReuseMsg).
 			JobID(jobID).
-			WithError(err).
+			BatchID(batch.BatchID).
 			Log()
-		// Don't fail - job is created, scheduler may pick it up on reload
+		return nil
 	}
 
-	logging.Fluent(asb.logger).Info("Auto-fix batch submitted to scheduler").
-		BatchID(batch.BatchID).
-		JobID(jobID).
-		Int("issue_count", batch.Progress.Total).
-		Log()
-
-	return jobID, nil
+	jobData[objects.FieldKeyID] = jobID
+	createCtx := pkgctx.WithPromoteOnCreate(stdctx)
+	if err := storageProvider.Create(createCtx, secCtx, jobData); err != nil {
+		return errfmt.Newf("failed to create scheduler job").Wrap(err)
+	}
+	return nil
 }
 
 func removeUnsubmittedAutoFixBatchFile(batchFile string, submissionPersisted bool) error {

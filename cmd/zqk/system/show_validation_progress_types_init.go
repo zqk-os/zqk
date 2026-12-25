@@ -9,7 +9,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cliapp"
-	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/coordination"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -65,135 +64,41 @@ func initializeValidationProgressContext(cmd *cobra.Command, ctx *cli.Context, v
 	outputPath := cli.GetOutputPath(cmd)
 	suppressProgress := (format == cli.FormatJSON || format == cli.FormatJSONL) && outputPath != emptyValue
 
-	progressChan := validator.GetProgress()
-	startTime := time.Now()
-	validationStart := time.Now()
-	completedObjectIDs := make(map[string]bool)
-	failedObjectIDs := make(map[string]string)
-
 	timeout, err := calculateValidationTimeout(cmd, totalTasks)
 	if err != nil {
 		return nil, err
 	}
 
-	var logger logging.Logger
-	if ctx != nil {
-		logger = getLoggerForSystemCheck(cmd, ctx.Profile)
-	} else {
-		logger = getLoggerForSystemCheck(cmd, systemProfileHuman)
-	}
-
-	// Get project root and storage provider for coordination events
+	opProfile := systemProfileHuman
 	var projectRoot string
-	var storageProvider storage.ObjectStorageProvider
 	if ctx != nil {
+		if ctx.Profile != emptyValue {
+			opProfile = ctx.Profile
+		}
 		projectRoot = ctx.ProjectRoot
 	}
+	logger := getLoggerForSystemCheck(cmd, opProfile)
 	projectRoot = ProjectRootOrResolve(projectRoot)
+
+	var storageProvider storage.ObjectStorageProvider
 	if projectRoot != emptyValue {
-		factory, storageErr := storage.NewStorageFactory(cmd.Context(), projectRoot)
-		if storageErr == nil {
+		factory, storageErr := openWave9StorageFactory(cmd.Context(), projectRoot)
+		if storageErr == nil && factory != nil {
 			storageProvider = factory.GetStorage()
-			defer func() { _ = storageProvider.Shutdown(context.Background()) }() // Background: request-or-shutdown derived
-		}
-		if storageErr != nil {
-			// Best effort - continue without coordinator if storage unavailable
-			storageProvider = nil
+			if storageProvider != nil {
+				defer func() {
+					wave9ShutdownBestEffort(context.Background(), storageProvider, logger, "validation_progress") // Background: request-or-shutdown derived
+				}()
+			}
 		}
 	}
 
-	// Use provided operation ID if available, otherwise generate a unique one
 	if operationID == emptyValue {
 		operationID = fmt.Sprintf("check_%d", time.Now().Unix())
 	}
 
-	// Create high-level operation callback for this check run.
-	// This provides a single, canonical lifecycle view on top of the more
-	// granular coordinator events already emitted elsewhere.
-	opProfile := systemProfileHuman
-	if ctx != nil && ctx.Profile != emptyValue {
-		opProfile = ctx.Profile
-	}
-	var opCallback concurrency.OperationCallback
-	if projectRoot != emptyValue && storageProvider != nil {
-		opCallback = coordination.NewCoordinatorOperationCallback(
-			pkgctx.NewSystemContext(),
-			projectRoot,
-			storageProvider,
-			"system_check",
-			opProfile,
-		)
-		// Emit start event with basic metadata
-		opCallback.OnStart(operationID, map[string]any{
-			"operation_type": "system_check",
-			"total_tasks":    totalTasks,
-		})
-	} else {
-		opCallback = &concurrency.NoOpOperationCallback{}
-	}
-
-	// Helper functions for extracting fields from map
-	getIntField := func(fields map[string]any, key string, defaultValue int) int {
-		if val, ok := fields[key]; ok {
-			if intVal, ok := val.(int); ok {
-				return intVal
-			}
-		}
-		return defaultValue
-	}
-	getStringField := func(fields map[string]any, key string, defaultValue string) string {
-		if val, ok := fields[key]; ok {
-			if strVal, ok := val.(string); ok {
-				return strVal
-			}
-		}
-		return defaultValue
-	}
-
-	// Set event callback on validator for coordinator event emission
-	// This allows async validator to emit events without import cycles
-	validator.SetEventCallback(func(eventType, objectID, message string, fields map[string]any, severity string) {
-		// Emit via coordinator (non-blocking, async)
-		emitBud := goroutinelabels.DefaultBudget()
-		emitBuilder := goroutinelabels.NewGoroutine("validation_event_emit", fmt.Sprintf("emitting validation %s event for %s", eventType, objectID))
-		if emitBud != nil {
-			emitBuilder = emitBuilder.WithBudget(emitBud)
-		}
-		emitBuilder.StartSimple(func() {
-			switch eventType {
-			case "semaphore_full":
-				emitSemaphoreFullWarningViaCoordinator(
-					pkgctx.NewSystemContext(), projectRoot, storageProvider,
-					operationID, objectID,
-					getIntField(fields, "queue_size", 0),
-					getIntField(fields, "semaphore_capacity", 0),
-					ctx.Profile,
-				)
-			case "validation_timeout":
-				timeoutDuration := 30 * time.Second
-				if timeoutStr, ok := fields["timeout_duration"].(string); ok {
-					if parsed, err := time.ParseDuration(timeoutStr); err == nil {
-						timeoutDuration = parsed
-					}
-				}
-				emitValidationTimeoutViaCoordinator(
-					pkgctx.NewSystemContext(), projectRoot, storageProvider,
-					operationID, objectID, timeoutDuration, ctx.Profile,
-				)
-			case "file_read_error":
-				filePath := getStringField(fields, "file_path", "")
-				errMsg := getStringField(fields, "error", "")
-				var err error
-				if errMsg != emptyValue {
-					err = errfmt.Errorf("%s", errMsg)
-				}
-				emitFileReadErrorViaCoordinator(
-					pkgctx.NewSystemContext(), projectRoot, storageProvider,
-					operationID, objectID, filePath, err, ctx.Profile,
-				)
-			}
-		})
-	})
+	startValidationOperationCallback(projectRoot, storageProvider, opProfile, operationID, totalTasks)
+	attachValidationEventCallback(validator, ctx, projectRoot, storageProvider, operationID)
 
 	vpc := &ValidationProgressContext{
 		Cmd:                        cmd,
@@ -208,11 +113,11 @@ func initializeValidationProgressContext(cmd *cobra.Command, ctx *cli.Context, v
 		OutputWriter:               outputWriter,
 		SuppressProgress:           suppressProgress,
 		Timeout:                    timeout,
-		ProgressChan:               progressChan,
-		StartTime:                  startTime,
-		ValidationStart:            validationStart,
-		CompletedObjectIDs:         completedObjectIDs,
-		FailedObjectIDs:            failedObjectIDs,
+		ProgressChan:               validator.GetProgress(),
+		StartTime:                  time.Now(),
+		ValidationStart:            time.Now(),
+		CompletedObjectIDs:         make(map[string]bool),
+		FailedObjectIDs:            make(map[string]string),
 		LastProgressTime:           time.Now(),
 		StuckTimeout:               validation.GetGlobalValidationTimeoutConfig().StuckTimeout(), // From config or default 30s
 		Logger:                     logger,
@@ -224,25 +129,117 @@ func initializeValidationProgressContext(cmd *cobra.Command, ctx *cli.Context, v
 		LastProgressSummaryPercent: 0,
 	}
 
+	attachValidationQueueEmptyCallback(vpc)
+	return vpc, nil
+}
+
+func startValidationOperationCallback(
+	projectRoot string,
+	storageProvider storage.ObjectStorageProvider,
+	opProfile, operationID string,
+	totalTasks int,
+) {
+	if projectRoot == emptyValue || storageProvider == nil {
+		return
+	}
+	opCallback := coordination.NewCoordinatorOperationCallback(
+		pkgctx.NewSystemContext(),
+		projectRoot,
+		storageProvider,
+		"system_check",
+		opProfile,
+	)
+	opCallback.OnStart(operationID, map[string]any{
+		"operation_type": "system_check",
+		"total_tasks":    totalTasks,
+	})
+}
+
+func validationFieldInt(fields map[string]any, key string, defaultValue int) int {
+	if val, ok := fields[key]; ok {
+		if intVal, ok := val.(int); ok {
+			return intVal
+		}
+	}
+	return defaultValue
+}
+
+func validationFieldString(fields map[string]any, key, defaultValue string) string {
+	if val, ok := fields[key]; ok {
+		if strVal, ok := val.(string); ok {
+			return strVal
+		}
+	}
+	return defaultValue
+}
+
+func attachValidationEventCallback(
+	validator *validation.AsyncValidator,
+	ctx *cli.Context,
+	projectRoot string,
+	storageProvider storage.ObjectStorageProvider,
+	operationID string,
+) {
+	// Set event callback on validator for coordinator event emission
+	// This allows async validator to emit events without import cycles
+	validator.SetEventCallback(func(eventType, objectID, message string, fields map[string]any, severity string) {
+		emitBud := goroutinelabels.DefaultBudget()
+		emitBuilder := goroutinelabels.NewGoroutine("validation_event_emit", fmt.Sprintf("emitting validation %s event for %s", eventType, objectID))
+		if emitBud != nil {
+			emitBuilder = emitBuilder.WithBudget(emitBud)
+		}
+		emitBuilder.StartSimple(func() {
+			switch eventType {
+			case "semaphore_full":
+				emitSemaphoreFullWarningViaCoordinator(
+					pkgctx.NewSystemContext(), projectRoot, storageProvider,
+					operationID, objectID,
+					validationFieldInt(fields, "queue_size", 0),
+					validationFieldInt(fields, "semaphore_capacity", 0),
+					ctx.Profile,
+				)
+			case "validation_timeout":
+				timeoutDuration := 30 * time.Second
+				if timeoutStr := validationFieldString(fields, "timeout_duration", ""); timeoutStr != emptyValue {
+					if parsed, err := time.ParseDuration(timeoutStr); err == nil {
+						timeoutDuration = parsed
+					}
+				}
+				emitValidationTimeoutViaCoordinator(
+					pkgctx.NewSystemContext(), projectRoot, storageProvider,
+					operationID, objectID, timeoutDuration, ctx.Profile,
+				)
+			case "file_read_error":
+				filePath := validationFieldString(fields, "file_path", "")
+				errMsg := validationFieldString(fields, "error", "")
+				var err error
+				if errMsg != emptyValue {
+					err = errfmt.Errorf("%s", errMsg)
+				}
+				emitFileReadErrorViaCoordinator(
+					pkgctx.NewSystemContext(), projectRoot, storageProvider,
+					operationID, objectID, filePath, err, ctx.Profile,
+				)
+			}
+		})
+	})
+}
+
+func attachValidationQueueEmptyCallback(vpc *ValidationProgressContext) {
 	// Set up queue empty callback AFTER vpc is created (needs reference to vpc.QueueEmpty)
 	// This prevents hangs when queue becomes empty but completion isn't detected immediately
-	validator.SetQueueEmptyCallback(func() {
-		// Signal queue empty channel (non-blocking, buffered)
+	vpc.Validator.SetQueueEmptyCallback(func() {
 		select {
 		case vpc.QueueEmpty <- struct{}{}:
-			// Successfully signaled
 		default:
-			// Channel already has signal (prevents duplicate signals)
 		}
 
 		// Emit an immediate progress event when the queue becomes empty.
-		// This restores the “actionable ASAP” feel (queue size hits 0) without waiting for the next ticker.
 		if vpc.ProjectRoot != emptyValue && vpc.StorageProvider != nil {
 			profile := systemProfileHuman
 			if vpc.Ctx != nil && vpc.Ctx.Profile != emptyValue {
 				profile = vpc.Ctx.Profile
 			}
-			// Best-effort snapshot. Avoid expensive cache counting here.
 			vpc.Mu.RLock()
 			currentCompleted := vpc.Completed
 			currentFailed := vpc.Failed
@@ -256,7 +253,7 @@ func initializeValidationProgressContext(cmd *cobra.Command, ctx *cli.Context, v
 				vpc.StorageProvider,
 				vpc.OperationID,
 				"queue_empty",
-				progressReceivedCount, // best-effort progress count
+				progressReceivedCount,
 				vpc.TotalTasks,
 				currentCompleted,
 				currentFailed,
@@ -266,8 +263,6 @@ func initializeValidationProgressContext(cmd *cobra.Command, ctx *cli.Context, v
 			)
 		}
 	})
-
-	return vpc, nil
 }
 
 // calculateValidationTimeout calculates the validation timeout
