@@ -119,176 +119,191 @@ func (s *Scheduler) pollAndSpawnSwarmTasks(ctx context.Context) {
 	s.logger.Info(fmt.Sprintf("SWARM WORKER FOUND %d APPROVED TASKS", len(res.Objects)))
 
 	for _, task := range res.Objects {
-		taskID, _ := task[objects.FieldKeyID].(string)
+		s.dispatchApprovedSwarmTask(ctx, task)
+	}
+}
 
-		s.logger.Info("SWARM WORKER ATTEMPTING TO LEASE TASK: " + taskID)
+func (s *Scheduler) dispatchApprovedSwarmTask(ctx context.Context, task map[string]any) {
+	taskID := objects.GetString(task, objects.FieldKeyID)
+	s.logger.Info("SWARM WORKER ATTEMPTING TO LEASE TASK: " + taskID)
 
-		claimant := resolveSwarmClaimant(s.getProjectRoot(), task)
-		if claimant == "" {
-			// Persona-assigned but no peer seat yet — leave approved for seat-worker claim.
-			// TRACK: WFL-MULTI-AGENT-WORK-CLAIM
-			s.logger.Info("SWARM WORKER SKIP LEASE (assignee persona has no peer seat): " + taskID)
-			continue
+	claimant := resolveSwarmClaimant(s.getProjectRoot(), task)
+	if claimant == "" {
+		// Persona-assigned but no peer seat yet — leave approved for seat-worker claim.
+		// TRACK: WFL-MULTI-AGENT-WORK-CLAIM
+		s.logger.Info("SWARM WORKER SKIP LEASE (assignee persona has no peer seat): " + taskID)
+		return
+	}
+	// Lease via TryClaim so approved→in_progress always stamps claimed_by/claimed_at.
+	// Raw status Update left in_progress unoccupied — unreliable mesh orchestration.
+	claimRes, claimErr := agentclaim.TryClaim(ctx, s.storage, s.secCtx, taskID, claimant)
+	if claimErr != nil {
+		if claimRes.Reason == "already_claimed" {
+			s.logger.Info("SWARM WORKER LEASE CONFLICT (task already claimed): " + logging.SanitizeLogValue(taskID))
+			return
 		}
-		// Lease via TryClaim so approved→in_progress always stamps claimed_by/claimed_at.
-		// Raw status Update left in_progress unoccupied — unreliable mesh orchestration.
-		claimRes, claimErr := agentclaim.TryClaim(ctx, s.storage, s.secCtx, taskID, claimant)
-		if claimErr != nil {
-			if claimRes.Reason == "already_claimed" {
-				s.logger.Info("SWARM WORKER LEASE CONFLICT (task already claimed): " + logging.SanitizeLogValue(taskID))
-				continue
-			}
-			s.logger.Error("SWARM WORKER CLAIM/LEASE FAILED", logging.SanitizeLogError(claimErr))
-			continue
-		}
+		s.logger.Error("SWARM WORKER CLAIM/LEASE FAILED", logging.SanitizeLogError(claimErr))
+		return
+	}
 
-		s.logger.Info(fmt.Sprintf("SWARM WORKER SUCCESSFULLY LEASED TASK: %s claimed_by=%s", logging.SanitizeLogValue(taskID), logging.SanitizeLogValue(claimant)))
+	s.logger.Info(fmt.Sprintf("SWARM WORKER SUCCESSFULLY LEASED TASK: %s claimed_by=%s", logging.SanitizeLogValue(taskID), logging.SanitizeLogValue(claimant)))
 
-		// Spawn worker via bounded pool to prevent DDOS
-		err = getSwarmWorkerPool().Submit(ctx, func(workerCtx context.Context) error {
-			secCtx := pkgctx.NewSecurityContext(authcred.DefaultSwarmWorkerAccount, []string{"swarm_worker"}, authcred.DefaultSwarmWorkerPermissions())
-			workerCtx = pkgctx.WithSecurityContext(workerCtx, secCtx)
-			workerCtx, cancel := context.WithCancel(workerCtx)
-			defer cancel()
+	// Spawn worker via bounded pool to prevent DDOS
+	err := getSwarmWorkerPool().Submit(ctx, func(workerCtx context.Context) error {
+		return s.executeSwarmWorkerTask(ctx, workerCtx, taskID, task)
+	})
+	if err != nil {
+		s.logger.Error("SWARM WORKER SUBMIT FAILED", err)
+		s.updateSwarmTaskStatus(ctx, taskID, objects.ObjectStatusFailed)
+	}
+}
 
-			activityCh := make(chan struct{}, 1)
-			goroutinelabels.NewGoroutine("refactored_worker", "Refactored raw goroutine").
-				StartSimple(func() {
-					func() {
-						timer := time.NewTimer(30 * time.Minute) // 30m inactivity timeout
-						defer timer.Stop()
-						for {
-							select {
-							case <-workerCtx.Done():
-								return
-							case <-activityCh:
-								if !timer.Stop() {
-									select {
-									case <-timer.C:
-									default:
-									}
-								}
-								timer.Reset(30 * time.Minute)
-							case <-timer.C:
-								s.logger.Error("SWARM WORKER TIMED OUT DUE TO INACTIVITY", nil)
-								cancel() // timeout exceeded
-								return
-							}
-						}
-					}()
-				})
+func (s *Scheduler) executeSwarmWorkerTask(ctx, workerCtx context.Context, taskID string, task map[string]any) error {
+	secCtx := pkgctx.NewSecurityContext(authcred.DefaultSwarmWorkerAccount, []string{"swarm_worker"}, authcred.DefaultSwarmWorkerPermissions())
+	workerCtx = pkgctx.WithSecurityContext(workerCtx, secCtx)
+	workerCtx, cancel := context.WithCancel(workerCtx)
+	defer cancel()
 
-			resetTimeout := func() {
-				select {
-				case activityCh <- struct{}{}:
-				default:
-				}
-			}
+	resetTimeout := s.startSwarmInactivityWatchdog(workerCtx, cancel)
+	failTask := func(err error) {
+		s.logger.Error("SWARM WORKER FAILED", err)
+		s.updateSwarmTaskStatus(ctx, taskID, objects.ObjectStatusError)
+	}
 
-			failTask := func(err error) {
-				s.logger.Error("SWARM WORKER FAILED", err)
-				_ = s.storage.Update(ctx, s.secCtx, taskID, map[string]any{
-					objects.FieldKeyStatus: objects.ObjectStatusError,
-				})
-			}
+	if TestSwarmWorkerHook != nil {
+		TestSwarmWorkerHook(workerCtx)
+	}
+	// Initiate swarm worker via pkg/llm
+	s.logger.Info("SWARM WORKER STARTED FOR TASK: " + taskID)
+	client, chatModel := s.resolveLLMClientForTask(workerCtx, task)
+	if client == nil {
+		failTask(fmt.Errorf("LLM CLIENT INIT FAILED"))
+		return nil
+	}
 
-			if TestSwarmWorkerHook != nil {
-				TestSwarmWorkerHook(workerCtx)
-			}
-			// Initiate swarm worker via pkg/llm
-			s.logger.Info("SWARM WORKER STARTED FOR TASK: " + taskID)
-			client, chatModel := s.resolveLLMClientForTask(workerCtx, task)
-			if client == nil {
-				failTask(fmt.Errorf("LLM CLIENT INIT FAILED"))
-				return nil
-			}
+	executor, err := SwarmNewMCPExecutor(workerCtx, resolveSwarmMCPPath(s.projectRoot))
+	if err != nil {
+		failTask(fmt.Errorf("MCP EXECUTOR INIT FAILED: %w", err))
+		return nil
+	}
+	defer executor.Close()
 
-			executor, err := SwarmNewMCPExecutor(workerCtx, resolveSwarmMCPPath(s.projectRoot))
-			if err != nil {
-				failTask(fmt.Errorf("MCP EXECUTOR INIT FAILED: %w", err))
-				return nil
-			}
-			defer executor.Close()
+	systemPrompt, userPrompt, err := s.renderSwarmTaskPrompts(workerCtx, secCtx, taskID, task)
+	if err != nil {
+		failTask(err)
+		return nil
+	}
 
-			taskTitle, _ := task[objects.FieldKeyTitle].(string)
-			taskDesc, _ := task[objects.FieldKeyDescription].(string)
+	engine := swarm.NewEngine(client, executor, swarm.PreserveToolSchemas, taskID).
+		WithRunIdentity("", taskID).
+		RequireSuccessfulToolCalls(1)
+	if swarm.ApplyCodeDraftHarness(engine, chatModel) {
+		s.logger.Info("SWARM WORKER using code-draft harness for model " + chatModel)
+	}
+	engine.OnStep = func(ctx context.Context, stepLog string) error {
+		resetTimeout()
+		return nil
+	}
 
-			taskInstr := ""
-			if steps, ok := task[objects.FieldKeyTaskSteps].([]any); ok {
-				if stepsBytes, err := json.MarshalIndent(steps, "", "  "); err == nil {
-					taskInstr = string(stepsBytes)
-				}
-			} else if instrStr, ok := task[objects.FieldKeyInstruction].(string); ok {
-				taskInstr = instrStr
-			}
-
-			workClass := agentprompt.ClassifyWorkClass(taskTitle, taskDesc, taskInstr)
-			systemPrompt, err := swarm.RenderSystemPromptWithStorage(workerCtx, s.storage, secCtx, swarm.SwarmWorkerSystemData{
-				WorkerID:     taskID,
-				Capabilities: workClass.PromptCapabilities(),
-				WorkClass:    string(workClass),
-			})
-			if err != nil {
-				failTask(fmt.Errorf("FAILED TO RENDER SYSTEM PROMPT: %w", err))
-				return nil
-			}
-
-			userPrompt, err := swarm.RenderTaskPromptWithStorage(workerCtx, s.storage, secCtx, swarm.SwarmWorkerTaskData{
-				TaskName:        taskTitle,
-				TaskDescription: taskDesc,
-				Context:         taskInstr,
-			})
-			if err != nil {
-				failTask(fmt.Errorf("FAILED TO RENDER TASK PROMPT: %w", err))
-				return nil
-			}
-
-			engine := swarm.NewEngine(client, executor, swarm.PreserveToolSchemas, taskID).
-				WithRunIdentity("", taskID).
-				RequireSuccessfulToolCalls(1)
-			if swarm.ApplyCodeDraftHarness(engine, chatModel) {
-				s.logger.Info("SWARM WORKER using code-draft harness for model " + chatModel)
-			}
-			engine.OnStep = func(ctx context.Context, stepLog string) error {
-				resetTimeout()
-				return nil
-			}
-
-			respContent, err := engine.Run(workerCtx, systemPrompt, userPrompt)
-			if err != nil {
-				if strings.Contains(err.Error(), "prompt size exceeds context budget limit") {
-					s.logger.Error("SWARM WORKER ABORTED: token budget exceeded. Triggering cleanup.", err)
-					_ = s.storage.Update(ctx, s.secCtx, taskID, map[string]any{
-						objects.FieldKeyStatus: objects.ObjectStatusFailed,
-					})
-					return nil
-				}
-				failTask(fmt.Errorf("SWARM ENGINE RUN FAILED: %w", err))
-				return nil
-			}
-
-			s.logger.Info("Swarm Worker Task completed", logging.TaskIDField(taskID), logging.String("response", respContent))
-			// Mark as implemented
-			_ = s.storage.Update(ctx, s.secCtx, taskID, map[string]any{
-				objects.FieldKeyStatus: objects.ObjectStatusImplemented,
-			})
-
+	respContent, err := engine.Run(workerCtx, systemPrompt, userPrompt)
+	if err != nil {
+		if strings.Contains(err.Error(), "prompt size exceeds context budget limit") {
+			s.logger.Error("SWARM WORKER ABORTED: token budget exceeded. Triggering cleanup.", err)
+			s.updateSwarmTaskStatus(ctx, taskID, objects.ObjectStatusFailed)
 			return nil
-		})
+		}
+		failTask(fmt.Errorf("SWARM ENGINE RUN FAILED: %w", err))
+		return nil
+	}
 
-		if err != nil {
-			s.logger.Error("SWARM WORKER SUBMIT FAILED", err)
-			_ = s.storage.Update(ctx, s.secCtx, taskID, map[string]any{
-				objects.FieldKeyStatus: objects.ObjectStatusFailed,
-			})
+	s.logger.Info("Swarm Worker Task completed", logging.TaskIDField(taskID), logging.String("response", respContent))
+	// Mark as implemented
+	s.updateSwarmTaskStatus(ctx, taskID, objects.ObjectStatusImplemented)
+	return nil
+}
+
+func (s *Scheduler) startSwarmInactivityWatchdog(workerCtx context.Context, cancel context.CancelFunc) func() {
+	activityCh := make(chan struct{}, 1)
+	goroutinelabels.NewGoroutine("refactored_worker", "Refactored raw goroutine").
+		StartSimple(func() {
+			timer := time.NewTimer(30 * time.Minute) // 30m inactivity timeout
+			defer timer.Stop()
+			for {
+				select {
+				case <-workerCtx.Done():
+					return
+				case <-activityCh:
+					if !timer.Stop() {
+						select {
+						case <-timer.C:
+						default:
+						}
+					}
+					timer.Reset(30 * time.Minute)
+				case <-timer.C:
+					s.logger.Error("SWARM WORKER TIMED OUT DUE TO INACTIVITY", nil)
+					cancel() // timeout exceeded
+					return
+				}
+			}
+		})
+	return func() {
+		select {
+		case activityCh <- struct{}{}:
+		default:
 		}
 	}
+}
+
+func (s *Scheduler) renderSwarmTaskPrompts(
+	workerCtx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	taskID string,
+	task map[string]any,
+) (string, string, error) {
+	taskTitle := objects.GetString(task, objects.FieldKeyTitle)
+	taskDesc := objects.GetString(task, objects.FieldKeyDescription)
+
+	taskInstr := ""
+	if steps, ok := task[objects.FieldKeyTaskSteps].([]any); ok {
+		if stepsBytes, err := json.MarshalIndent(steps, "", "  "); err == nil {
+			taskInstr = string(stepsBytes)
+		}
+	} else if instrStr := objects.GetString(task, objects.FieldKeyInstruction); instrStr != "" {
+		taskInstr = instrStr
+	}
+
+	workClass := agentprompt.ClassifyWorkClass(taskTitle, taskDesc, taskInstr)
+	systemPrompt, err := swarm.RenderSystemPromptWithStorage(workerCtx, s.storage, secCtx, swarm.SwarmWorkerSystemData{
+		WorkerID:     taskID,
+		Capabilities: workClass.PromptCapabilities(),
+		WorkClass:    string(workClass),
+	})
+	if err != nil {
+		return "", "", fmt.Errorf("FAILED TO RENDER SYSTEM PROMPT: %w", err)
+	}
+
+	userPrompt, err := swarm.RenderTaskPromptWithStorage(workerCtx, s.storage, secCtx, swarm.SwarmWorkerTaskData{
+		TaskName:        taskTitle,
+		TaskDescription: taskDesc,
+		Context:         taskInstr,
+	})
+	if err != nil {
+		return "", "", fmt.Errorf("FAILED TO RENDER TASK PROMPT: %w", err)
+	}
+	return systemPrompt, userPrompt, nil
+}
+
+func (s *Scheduler) updateSwarmTaskStatus(ctx context.Context, taskID, status string) {
+	logging.LogSwallowedError(s.storage.Update(ctx, s.secCtx, taskID, map[string]any{
+		objects.FieldKeyStatus: status,
+	}))
 }
 
 func (s *Scheduler) resolveLLMClientForTask(ctx context.Context, task map[string]any) (llm.Client, string) {
 	// 1. Get required model tier from task
 	tier := "standard"
-	if tVal, ok := task[objects.FieldKeyModelTier].(string); ok && tVal != "" {
+	if tVal := objects.GetString(task, objects.FieldKeyModelTier); tVal != "" {
 		tier = tVal
 	}
 

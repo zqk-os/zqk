@@ -56,7 +56,7 @@ func (h *IdleCleanupHandler) Execute(ctx context.Context, job *ScheduledJob) err
 				if stat, err := fileutil.Stat(pidPath); err == nil {
 					if time.Since(stat.ModTime()) > legacyWorktreeStaleAfter {
 						slog.Info("Terminating stalled process from pid file").String("pid_file", pidPath).Log()
-						_ = fileutil.Remove(pidPath)
+						logging.LogSwallowedError(fileutil.Remove(pidPath))
 					}
 				}
 			}
@@ -118,17 +118,12 @@ func (h *IdleCleanupHandler) pruneAgentWorktreeEntries(ctx context.Context, gitS
 		slog.Info("Removing agent worktree").Path(path).String("reason", reason).Log()
 		if err := gitSvc.CleanupWorktreeAndBranchForID(ctx, id); err != nil {
 			slog.Warn("CleanupWorktreeAndBranchForID failed; forcing remove").Path(path).WithError(err).Log()
-			_ = runGit(ctx, h.projectRoot, "worktree", "remove", "-f", path)
-			if err := paths.MustNotDestroyProjectRoot(h.projectRoot, path); err != nil {
-				slog.Warn("Skipping os.RemoveAll due to wipe hazard check").Path(path).WithError(err).Log()
-			} else {
-				_ = fileutil.RemoveAll(path)
-			}
-			_ = runGit(ctx, h.projectRoot, "branch", "-D", "agent/"+id)
+			h.forceRemoveWorktreePath(ctx, slog, path, "Skipping os.RemoveAll due to wipe hazard check")
+			logging.LogSwallowedError(runGit(ctx, h.projectRoot, "branch", "-D", "agent/"+id))
 		}
 		removed++
 	}
-	_ = runGit(ctx, h.projectRoot, "worktree", "prune")
+	logging.LogSwallowedError(runGit(ctx, h.projectRoot, "worktree", "prune"))
 	return removed
 }
 
@@ -200,15 +195,19 @@ func (h *IdleCleanupHandler) pruneLegacyGitWorktrees(ctx context.Context, slog *
 			continue
 		}
 		slog.Info("Removing orphaned legacy worktree").Path(currentWT).Log()
-		_ = runGit(ctx, h.projectRoot, "worktree", "remove", "-f", currentWT)
-		if err := paths.MustNotDestroyProjectRoot(h.projectRoot, currentWT); err != nil {
-			slog.Warn("Skipping worktree cleanup due to hazard check").Path(currentWT).WithError(err).Log()
-		} else {
-			_ = fileutil.RemoveAll(currentWT)
-		}
+		h.forceRemoveWorktreePath(ctx, slog, currentWT, "Skipping worktree cleanup due to hazard check")
 		removed++
 	}
 	return removed
+}
+
+func (h *IdleCleanupHandler) forceRemoveWorktreePath(ctx context.Context, slog *SchedulerLogRoot, worktreePath, hazardWarnMsg string) {
+	logging.LogSwallowedError(runGit(ctx, h.projectRoot, "worktree", "remove", "-f", worktreePath))
+	if err := paths.MustNotDestroyProjectRoot(h.projectRoot, worktreePath); err != nil {
+		slog.Warn(hazardWarnMsg).Path(worktreePath).WithError(err).Log()
+		return
+	}
+	logging.LogSwallowedError(fileutil.RemoveAll(worktreePath))
 }
 
 func runGitOutput(ctx context.Context, dir string, args ...string) (string, error) {

@@ -38,6 +38,42 @@ type runWrapperExecPrep struct {
 }
 
 func (h *RunWrapperHandler) prepareRunWrapperExecution(job *ScheduledJob) runWrapperExecPrep {
+	command, args, isShellScript := h.resolveRunWrapperCommandAndArgs(job)
+
+	workingDir := job.WorkingDirectory
+	retryCount := job.RetryCount
+	if retryCount < 0 {
+		retryCount = 0
+	}
+	retryDelay := time.Duration(job.RetryDelaySeconds) * time.Second
+	if retryDelay < 0 {
+		retryDelay = 5 * time.Second
+	}
+
+	var cmdStr string
+	when.When(func() bool { return isShellScript }).Then(func() {
+		cmdStr = "/bin/sh -c <shell script>"
+	}).OrElseWhen(func() bool { return len(args) > 0 }).Then(func() {
+		cmdStr = command + " " + strings.Join(args, " ")
+	}).OrElse(func() {
+		cmdStr = command
+	}).Run()
+
+	maxRuntimeSeconds := h.resolveRunWrapperTestTimeout(job, command, args)
+
+	return runWrapperExecPrep{
+		Command:           command,
+		Args:              args,
+		IsShellScript:     isShellScript,
+		CmdStr:            cmdStr,
+		WorkingDir:        workingDir,
+		RetryCount:        retryCount,
+		RetryDelay:        retryDelay,
+		MaxRuntimeSeconds: maxRuntimeSeconds,
+	}
+}
+
+func (h *RunWrapperHandler) resolveRunWrapperCommandAndArgs(job *ScheduledJob) (string, []string, bool) {
 	command := job.Command
 	args := job.CommandArgs
 	if args == nil {
@@ -47,7 +83,7 @@ func (h *RunWrapperHandler) prepareRunWrapperExecution(job *ScheduledJob) runWra
 	if exeName == emptyValue {
 		exeName = "zqk"
 	}
-	if command == exeName || command == "zqk" || command == "zcom" || command == "./bin/zqk" || command == "./bin/zcom" || filepath.Base(command) == "zqk" || filepath.Base(command) == "zcom" {
+	if command == exeName || isSchedulerCLICommandName(command) {
 		command = resolveSchedulerCLIBinary(h.projectRoot)
 	}
 
@@ -70,78 +106,62 @@ func (h *RunWrapperHandler) prepareRunWrapperExecution(job *ScheduledJob) runWra
 		}
 	}
 
-	if command == "zqk" || command == "zcom" || command == "./bin/zqk" || command == "./bin/zcom" || filepath.Base(command) == "zqk" || filepath.Base(command) == "zcom" {
-		projectRoot := h.projectRoot
-		if projectRoot == emptyValue {
-			if fileStorage, ok := h.storage.(*storagepkg.FileObjectStorage); ok {
-				projectRoot = fileStorage.GetProjectRoot()
-			}
-		}
-		if projectRoot == emptyValue && job.EnvironmentVariables != nil {
-			if root, ok := job.EnvironmentVariables[zqkenv.ProjectRoot().Name()]; ok && root != emptyValue {
-				projectRoot = root
-			}
-		}
-		if projectRoot == emptyValue {
-			if wd, err := fileutil.Getwd(); err == nil {
-				projectRoot = paths.ResolveProjectRoot(wd)
-			}
-		}
-		command = resolveSchedulerCLIBinary(projectRoot)
+	if isSchedulerCLICommandName(command) {
+		command = resolveSchedulerCLIBinary(h.resolveRunWrapperProjectRoot(job))
 	}
+	return command, args, isShellScript
+}
 
-	workingDir := job.WorkingDirectory
-	retryCount := job.RetryCount
-	if retryCount < 0 {
-		retryCount = 0
+func isSchedulerCLICommandName(command string) bool {
+	return command == "zqk" || command == "zcom" || command == "./bin/zqk" || command == "./bin/zcom" ||
+		filepath.Base(command) == "zqk" || filepath.Base(command) == "zcom"
+}
+
+func (h *RunWrapperHandler) resolveRunWrapperProjectRoot(job *ScheduledJob) string {
+	projectRoot := h.projectRoot
+	if projectRoot == emptyValue {
+		if fileStorage, ok := h.storage.(*storagepkg.FileObjectStorage); ok {
+			projectRoot = fileStorage.GetProjectRoot()
+		}
 	}
-	retryDelay := time.Duration(job.RetryDelaySeconds) * time.Second
-	if retryDelay < 0 {
-		retryDelay = 5 * time.Second
+	if projectRoot == emptyValue && job.EnvironmentVariables != nil {
+		if root, ok := job.EnvironmentVariables[zqkenv.ProjectRoot().Name()]; ok && root != emptyValue {
+			projectRoot = root
+		}
 	}
+	if projectRoot == emptyValue {
+		if wd, err := fileutil.Getwd(); err == nil {
+			projectRoot = paths.ResolveProjectRoot(wd)
+		}
+	}
+	return projectRoot
+}
 
-	var cmdStr string
-	when.When(func() bool { return isShellScript }).Then(func() {
-		cmdStr = "/bin/sh -c <shell script>"
-	}).OrElseWhen(func() bool { return len(args) > 0 }).Then(func() {
-		cmdStr = command + " " + strings.Join(args, " ")
-	}).OrElse(func() {
-		cmdStr = command
-	}).Run()
-
+func (h *RunWrapperHandler) resolveRunWrapperTestTimeout(job *ScheduledJob, command string, args []string) int {
 	maxRuntimeSeconds := job.MaxRuntimeSeconds
-	if h.isTestCommand(command, args) {
-		testName, packageName := h.extractTestInfo(args)
-		isBundleCommand := testName != emptyValue && (strings.Contains(testName, "|") || strings.HasPrefix(testName, "^("))
-		if (testName != emptyValue || packageName != emptyValue) && !isBundleCommand {
-			expectedTimeout := testkit.GetExpectedTimeout(testName, packageName)
-			maxRuntimeSeconds = int(expectedTimeout.Seconds())
-			RunWrapperLog(h.logger).Info(LogEventRunWrapperDynamicTimeout).
-				JobID(job.ID).
-				TestName(testName).
-				PackageName(packageName).
-				ExpectedTimeout(expectedTimeout.String()).
-				Int("max_runtime_seconds", maxRuntimeSeconds).
-				Log()
-		} else if maxRuntimeSeconds == 0 || maxRuntimeSeconds < 3600 {
-			maxRuntimeSeconds = 3600
-			RunWrapperLog(h.logger).Info(LogEventRunWrapperDefaultSuiteTimeout).
-				JobID(job.ID).
-				Int("max_runtime_seconds", maxRuntimeSeconds).
-				Log()
-		}
+	if !h.isTestCommand(command, args) {
+		return maxRuntimeSeconds
 	}
-
-	return runWrapperExecPrep{
-		Command:           command,
-		Args:              args,
-		IsShellScript:     isShellScript,
-		CmdStr:            cmdStr,
-		WorkingDir:        workingDir,
-		RetryCount:        retryCount,
-		RetryDelay:        retryDelay,
-		MaxRuntimeSeconds: maxRuntimeSeconds,
+	testName, packageName := h.extractTestInfo(args)
+	isBundleCommand := testName != emptyValue && (strings.Contains(testName, "|") || strings.HasPrefix(testName, "^("))
+	if (testName != emptyValue || packageName != emptyValue) && !isBundleCommand {
+		expectedTimeout := testkit.GetExpectedTimeout(testName, packageName)
+		maxRuntimeSeconds = int(expectedTimeout.Seconds())
+		RunWrapperLog(h.logger).Info(LogEventRunWrapperDynamicTimeout).
+			JobID(job.ID).
+			TestName(testName).
+			PackageName(packageName).
+			ExpectedTimeout(expectedTimeout.String()).
+			Int("max_runtime_seconds", maxRuntimeSeconds).
+			Log()
+	} else if maxRuntimeSeconds == 0 || maxRuntimeSeconds < 3600 {
+		maxRuntimeSeconds = 3600
+		RunWrapperLog(h.logger).Info(LogEventRunWrapperDefaultSuiteTimeout).
+			JobID(job.ID).
+			Int("max_runtime_seconds", maxRuntimeSeconds).
+			Log()
 	}
+	return maxRuntimeSeconds
 }
 
 // warnIfTestBundleMetadataFingerprintMismatch logs when persisted metadata does not match the command
@@ -199,6 +219,204 @@ func (h *RunWrapperHandler) logRunWrapperExecutionStart(job *ScheduledJob, prep 
 	}).Run()
 }
 
+type runWrapperLogStreams struct {
+	eventsWriter     *jobLogWriter
+	stdoutStreamFile *fileutil.File
+	stderrStreamFile *fileutil.File
+	streamedToFiles  bool
+	isTestBundle     bool
+	writeEventEntry  func(entry map[string]any)
+	cleanup          func(terminalEntryWritten *bool)
+}
+
+func (h *RunWrapperHandler) openRunWrapperLogStreams(job *ScheduledJob, cmdStr string) runWrapperLogStreams {
+	isTestBundle := IsTestBundleJob(job.ID)
+	s := runWrapperLogStreams{isTestBundle: isTestBundle}
+	var hasLogDir bool
+
+	if h.projectRoot != emptyValue && job.ID != emptyValue {
+		logDir := JobLogDir(h.projectRoot, job.ID)
+		if err := fileutil.MkdirAll(logDir, paths.DirPerm755); err == nil {
+			hasLogDir = true
+			if !isTestBundle {
+				if w, err := GetOrCreateJobLogWriter(h.projectRoot, job.ID); err == nil && w != nil {
+					s.eventsWriter = w
+				}
+			}
+			// Open stdout/stderr files for streaming (append so recurring jobs accumulate output across runs)
+			if so, err := fileutil.OpenFile(JobStdoutFilePath(h.projectRoot, job.ID), fileutil.O_WRONLY|fileutil.O_CREATE|fileutil.O_APPEND, paths.FilePerm600); err == nil {
+				s.stdoutStreamFile = so
+			}
+			if se, err := fileutil.OpenFile(JobStderrFilePath(h.projectRoot, job.ID), fileutil.O_WRONLY|fileutil.O_CREATE|fileutil.O_APPEND, paths.FilePerm600); err == nil {
+				s.stderrStreamFile = se
+			}
+			if s.stdoutStreamFile != nil && s.stderrStreamFile != nil {
+				s.streamedToFiles = true
+			}
+		}
+	}
+
+	s.writeEventEntry = func(entry map[string]any) {
+		if isTestBundle {
+			AppendTestBundleEvent(h.projectRoot, job.ID, entry)
+			et, _ := entry[KeyEventType].(string)
+			TrackAndAppendTestBundleProgress(h.projectRoot, job.ID, et)
+			return
+		}
+		if s.eventsWriter == nil {
+			return
+		}
+		if data, err := json.Marshal(entry); err == nil {
+			if errWrite := s.eventsWriter.WriteLine(data); errWrite != nil {
+				RunWrapperLog(h.logger).Debug("Failed to write event entry to job log").WithError(errWrite).Log()
+			}
+		}
+	}
+
+	s.cleanup = func(terminalEntryWritten *bool) {
+		if s.stderrStreamFile != nil {
+			logging.LogSwallowedError(s.stderrStreamFile.Close())
+		}
+		if s.stdoutStreamFile != nil {
+			logging.LogSwallowedError(s.stdoutStreamFile.Close())
+		}
+		if !hasLogDir || *terminalEntryWritten {
+			return
+		}
+		entry := map[string]any{
+			KeyTimestamp: zqktime.NowRFC3339UTC(),
+			KeyJobID:     job.ID,
+			KeyEventType: "exited_without_final_status",
+			KeyCommand:   cmdStr,
+			KeySuccess:   false,
+			KeyError:     "handler returned without writing completed/failed/timeout; scheduler may have been interrupted or context cancelled",
+		}
+		if isTestBundle {
+			AppendTestBundleEvent(h.projectRoot, job.ID, entry)
+			return
+		}
+		if s.eventsWriter != nil {
+			if jsonData, marshalErr := json.Marshal(entry); marshalErr == nil {
+				if errWrite := s.eventsWriter.WriteLine(jsonData); errWrite != nil {
+					RunWrapperLog(h.logger).Debug("Failed to write final status to job log").WithError(errWrite).Log()
+				}
+			}
+		}
+	}
+	return s
+}
+
+func (h *RunWrapperHandler) cleanupRunWrapperProcess(currentProcess *runWrapperProcState) {
+	if currentProcess.progressTicker != nil {
+		currentProcess.progressTicker.Stop()
+	}
+	if currentProcess.progressDone != nil {
+		select {
+		case currentProcess.progressDone <- true:
+		default:
+		}
+	}
+	if currentProcess.reaped || currentProcess.cmd == nil || currentProcess.cmd.GetPid() == 0 {
+		return
+	}
+	if currentProcess.processGroupID != 0 {
+		if err := killPID(currentProcess.processGroupID, syscall.SIGKILL); err != nil {
+			RunWrapperLog(h.logger).Debug("Failed to kill process group on exit").WithError(err).Log()
+		}
+	}
+	if err := currentProcess.cmd.Wait(); err != nil {
+		RunWrapperLog(h.logger).Debug("Failed to reap subprocess on exit").WithError(err).Log()
+	}
+	h.processGroupManager.UnregisterSubprocess(currentProcess.subprocessID)
+}
+
+func (h *RunWrapperHandler) resolveRunWrapperRedirect(streamedToFiles, isShellScript bool, command string, args []string, workingDir string) (scriptForExec, redirectTargetPath string) {
+	if !streamedToFiles || (!isShellScript && !isShellWithInlineScript(command, args)) {
+		return "", ""
+	}
+	var script string
+	switch {
+	case isShellScript:
+		script = command
+	case len(args) >= 2 && args[0] == "-c":
+		// Inline script: either args=["-c", script] or args=[shellPath, "-c", script]
+		script = args[1]
+		if len(args) > 2 {
+			script = strings.Join(args[1:], " ")
+		}
+	default:
+		script = args[2]
+		if len(args) > 3 {
+			script = strings.Join(args[2:], " ")
+		}
+	}
+	stripped, target := stripShellOutputRedirect(script)
+	if target == emptyValue {
+		return "", ""
+	}
+	redirectTargetPath = target
+	if !filepath.IsAbs(redirectTargetPath) {
+		if workingDir != emptyValue {
+			redirectTargetPath = filepath.Join(workingDir, redirectTargetPath)
+		} else if h.projectRoot != emptyValue {
+			redirectTargetPath = filepath.Join(h.projectRoot, redirectTargetPath)
+		}
+	}
+	return stripped, redirectTargetPath
+}
+
+func (h *RunWrapperHandler) validateRunWrapperScriptSyntax(
+	ctx context.Context,
+	job *ScheduledJob,
+	prep runWrapperExecPrep,
+	streams runWrapperLogStreams,
+	terminalEntryWritten *bool,
+) error {
+	if prep.IsShellScript || isShellWithInlineScript(prep.Command, prep.Args) || !isShellScriptPath(prep.Command) {
+		return nil
+	}
+	baseDir := prep.WorkingDir
+	if baseDir == emptyValue {
+		baseDir = h.projectRoot
+	}
+	if absPath, resolveErr := resolveScriptPath(prep.Command, baseDir, h.projectRoot); resolveErr == nil {
+		syntaxStderr, syntaxErr := validateShellScriptSyntax(ctx, h.getExecutor(), absPath, baseDir)
+		if syntaxErr != nil {
+			failureReason := firstLine(syntaxStderr, 300)
+			if failureReason == emptyValue {
+				failureReason = syntaxErr.Error()
+			}
+			RunWrapperLog(h.logger).Warn(LogEventRunWrapperShellSyntaxFailed).
+				JobID(job.ID).
+				Command(prep.CmdStr).
+				ScriptPath(absPath).
+				StderrSnippet(syntaxStderr).
+				Log()
+			if streams.eventsWriter != nil {
+				failureEntry := map[string]any{
+					KeyTimestamp:     zqktime.NowRFC3339UTC(),
+					KeyJobID:         job.ID,
+					KeyEventType:     "failed",
+					KeyFailureKind:   "script_syntax",
+					KeyFailureReason: "shell script syntax error (sh -n). " + failureReason,
+					KeyCommand:       prep.CmdStr,
+					KeyDuration:      0,
+					KeyAttempt:       1,
+					KeySuccess:       false,
+					KeyError:         syntaxErr.Error(),
+				}
+				if syntaxStderr != emptyValue {
+					failureEntry[KeyStderr] = syntaxStderr
+				}
+				streams.writeEventEntry(failureEntry)
+				*terminalEntryWritten = true
+			}
+			return errfmt.Newf("script syntax check failed (sh -n)").Wrap(syntaxErr)
+		}
+	}
+	return nil
+}
+
 // Execute runs the external command with timeout and retry logic
 func (h *RunWrapperHandler) executeRunWrapperCore(ctx context.Context, job *ScheduledJob) (err error) {
 	// Defensive: ensure panics become actionable errors with stack traces.
@@ -217,98 +435,14 @@ func (h *RunWrapperHandler) executeRunWrapperCore(ctx context.Context, job *Sche
 	}
 
 	prep := h.prepareRunWrapperExecution(job)
-	command := prep.Command
-	args := prep.Args
-	isShellScript := prep.IsShellScript
-	cmdStr := prep.CmdStr
-	workingDir := prep.WorkingDir
-	retryCount := prep.RetryCount
-	retryDelay := prep.RetryDelay
-	maxRuntimeSeconds := prep.MaxRuntimeSeconds
-
-	h.warnIfTestBundleMetadataFingerprintMismatch(job, cmdStr)
-
+	h.warnIfTestBundleMetadataFingerprintMismatch(job, prep.CmdStr)
 	h.logRunWrapperExecutionStart(job, prep)
 
-	// Write job execution events: test-bundle jobs (SCH-run-*) use single shared test-bundles/events.jsonl;
-	// churn-style one-off jobs use shared churn-runs/ with per-job stems; others use per-job dirs.
-	// Stdout/stderr: JobStdoutFilePath / JobStderrFilePath (stem may be hashed when job ID is very long).
-	var eventsWriter *jobLogWriter
-	var stdoutStreamFile, stderrStreamFile *fileutil.File
-	streamedToFiles := false
 	terminalEntryWritten := false
-	isTestBundle := IsTestBundleJob(job.ID)
-	if h.projectRoot != emptyValue && job.ID != emptyValue {
-		logDir := JobLogDir(h.projectRoot, job.ID)
-		if err := fileutil.MkdirAll(logDir, paths.DirPerm755); err == nil {
-			if !isTestBundle {
-				if w, err := GetOrCreateJobLogWriter(h.projectRoot, job.ID); err == nil && w != nil {
-					eventsWriter = w
-					defer func() {
-						if !terminalEntryWritten && eventsWriter != nil {
-							entry := map[string]any{
-								KeyTimestamp: zqktime.NowRFC3339UTC(),
-								KeyJobID:     job.ID,
-								KeyEventType: "exited_without_final_status",
-								KeyCommand:   cmdStr,
-								KeySuccess:   false,
-								KeyError:     "handler returned without writing completed/failed/timeout; scheduler may have been interrupted or context cancelled",
-							}
-							if jsonData, marshalErr := json.Marshal(entry); marshalErr == nil {
-								if errWrite := eventsWriter.WriteLine(jsonData); errWrite != nil {
-									RunWrapperLog(h.logger).Debug("Failed to write final status to job log").WithError(errWrite).Log()
-								}
-							}
-						}
-					}()
-				}
-			} else {
-				defer func() {
-					if !terminalEntryWritten {
-						AppendTestBundleEvent(h.projectRoot, job.ID, map[string]any{
-							KeyTimestamp: zqktime.NowRFC3339UTC(),
-							KeyJobID:     job.ID,
-							KeyEventType: "exited_without_final_status",
-							KeyCommand:   cmdStr,
-							KeySuccess:   false,
-							KeyError:     "handler returned without writing completed/failed/timeout; scheduler may have been interrupted or context cancelled",
-						})
-					}
-				}()
-			}
-			// Open stdout/stderr files for streaming (append so recurring jobs accumulate output across runs)
-			if so, err := fileutil.OpenFile(JobStdoutFilePath(h.projectRoot, job.ID), fileutil.O_WRONLY|fileutil.O_CREATE|fileutil.O_APPEND, paths.FilePerm600); err == nil {
-				stdoutStreamFile = so
-				defer stdoutStreamFile.Close()
-			}
-			if se, err := fileutil.OpenFile(JobStderrFilePath(h.projectRoot, job.ID), fileutil.O_WRONLY|fileutil.O_CREATE|fileutil.O_APPEND, paths.FilePerm600); err == nil {
-				stderrStreamFile = se
-				defer stderrStreamFile.Close()
-			}
-			if stdoutStreamFile != nil && stderrStreamFile != nil {
-				streamedToFiles = true
-			}
-		}
-	}
-	writeEventEntry := func(entry map[string]any) {
-		if isTestBundle {
-			AppendTestBundleEvent(h.projectRoot, job.ID, entry)
-			et, _ := entry[KeyEventType].(string)
-			TrackAndAppendTestBundleProgress(h.projectRoot, job.ID, et)
-			return
-		}
-		if eventsWriter == nil {
-			return
-		}
-		if data, err := json.Marshal(entry); err == nil {
-			if errWrite := eventsWriter.WriteLine(data); errWrite != nil {
-				RunWrapperLog(h.logger).Debug("Failed to write event entry to job log").WithError(errWrite).Log()
-			}
-		}
-	}
+	streams := h.openRunWrapperLogStreams(job, prep.CmdStr)
+	defer streams.cleanup(&terminalEntryWritten)
 
 	var lastErr error
-	// Track test failures across retries (declared outside loop for access at return)
 	var testFailures []string
 	var testSummary map[string]any
 
@@ -324,125 +458,35 @@ func (h *RunWrapperHandler) executeRunWrapperCore(ctx context.Context, job *Sche
 
 	// Single defer outside loop to avoid deferInLoop: clean up any started-but-not-reaped process on panic/return
 	var currentProcess runWrapperProcState
-	defer func() {
-		if currentProcess.progressTicker != nil {
-			currentProcess.progressTicker.Stop()
-		}
-		if currentProcess.progressDone != nil {
-			select {
-			case currentProcess.progressDone <- true:
-			default:
-			}
-		}
-		if currentProcess.reaped || currentProcess.cmd == nil || currentProcess.cmd.GetPid() == 0 {
-			return
-		}
-		if currentProcess.processGroupID != 0 {
-			if err := killPID(currentProcess.processGroupID, syscall.SIGKILL); err != nil {
-				RunWrapperLog(h.logger).Debug("Failed to kill process group on exit").WithError(err).Log()
-			}
-		}
-		if err := currentProcess.cmd.Wait(); err != nil {
-			RunWrapperLog(h.logger).Debug("Failed to reap subprocess on exit").WithError(err).Log()
-		}
-		h.processGroupManager.UnregisterSubprocess(currentProcess.subprocessID)
-	}()
+	defer h.cleanupRunWrapperProcess(&currentProcess)
 
 	// When streaming to job stdout/stderr files, strip shell redirect from the script so the
 	// command output goes to our writers (and we copy to the redirect path afterward).
-	var redirectTargetPath string
-	scriptForExec := ""
-	if streamedToFiles && (isShellScript || isShellWithInlineScript(command, args)) {
-		var script string
-		if isShellScript {
-			script = command
-		} else {
-			// Inline script: either args=["-c", script] or args=[shellPath, "-c", script]
-			if len(args) >= 2 && args[0] == "-c" {
-				script = args[1]
-				if len(args) > 2 {
-					script = strings.Join(args[1:], " ")
-				}
-			} else {
-				script = args[2]
-				if len(args) > 3 {
-					script = strings.Join(args[2:], " ")
-				}
-			}
-		}
-		stripped, target := stripShellOutputRedirect(script)
-		if target != emptyValue {
-			redirectTargetPath = target
-			if !filepath.IsAbs(redirectTargetPath) && workingDir != emptyValue {
-				redirectTargetPath = filepath.Join(workingDir, redirectTargetPath)
-			} else if !filepath.IsAbs(redirectTargetPath) && h.projectRoot != emptyValue {
-				redirectTargetPath = filepath.Join(h.projectRoot, redirectTargetPath)
-			}
-			scriptForExec = stripped
-		}
-	}
+	scriptForExec, redirectTargetPath := h.resolveRunWrapperRedirect(streams.streamedToFiles, prep.IsShellScript, prep.Command, prep.Args, prep.WorkingDir)
 
 	// Fail fast: validate shell script syntax before running so we don't tie up resources.
 	// See Lesson 7 in docs/architecture/LESSONS_LEARNED.md.
-	if !isShellScript && !isShellWithInlineScript(command, args) && isShellScriptPath(command) {
-		baseDir := workingDir
-		if baseDir == emptyValue {
-			baseDir = h.projectRoot
-		}
-		if absPath, resolveErr := resolveScriptPath(command, baseDir, h.projectRoot); resolveErr == nil {
-			syntaxStderr, syntaxErr := validateShellScriptSyntax(ctx, h.getExecutor(), absPath, baseDir)
-			if syntaxErr != nil {
-				failureReason := firstLine(syntaxStderr, 300)
-				if failureReason == emptyValue {
-					failureReason = syntaxErr.Error()
-				}
-				RunWrapperLog(h.logger).Warn(LogEventRunWrapperShellSyntaxFailed).
-					JobID(job.ID).
-					Command(cmdStr).
-					ScriptPath(absPath).
-					StderrSnippet(syntaxStderr).
-					Log()
-				if eventsWriter != nil {
-					failureEntry := map[string]any{
-						KeyTimestamp:     zqktime.NowRFC3339UTC(),
-						KeyJobID:         job.ID,
-						KeyEventType:     "failed",
-						KeyFailureKind:   "script_syntax",
-						KeyFailureReason: "shell script syntax error (sh -n). " + failureReason,
-						KeyCommand:       cmdStr,
-						KeyDuration:      0,
-						KeyAttempt:       1,
-						KeySuccess:       false,
-						KeyError:         syntaxErr.Error(),
-					}
-					if syntaxStderr != emptyValue {
-						failureEntry[KeyStderr] = syntaxStderr
-					}
-					writeEventEntry(failureEntry)
-					terminalEntryWritten = true
-				}
-				return errfmt.Newf("script syntax check failed (sh -n)").Wrap(syntaxErr)
-			}
-		}
+	if err := h.validateRunWrapperScriptSyntax(ctx, job, prep, streams, &terminalEntryWritten); err != nil {
+		return err
 	}
 
 	if h.runWrapperRetryAttempts(
 		ctx,
 		job,
 		&runWrapperRetryArgs{
-			cmdStr:               cmdStr,
-			command:              command,
-			args:                 args,
-			isShellScript:        isShellScript,
-			workingDir:           workingDir,
-			retryCount:           retryCount,
-			retryDelay:           retryDelay,
-			maxRuntimeSeconds:    maxRuntimeSeconds,
-			streamedToFiles:      streamedToFiles,
-			writeEventEntry:      writeEventEntry,
-			isTestBundle:         isTestBundle,
-			stdoutStreamFile:     stdoutStreamFile,
-			stderrStreamFile:     stderrStreamFile,
+			cmdStr:               prep.CmdStr,
+			command:              prep.Command,
+			args:                 prep.Args,
+			isShellScript:        prep.IsShellScript,
+			workingDir:           prep.WorkingDir,
+			retryCount:           prep.RetryCount,
+			retryDelay:           prep.RetryDelay,
+			maxRuntimeSeconds:    prep.MaxRuntimeSeconds,
+			streamedToFiles:      streams.streamedToFiles,
+			writeEventEntry:      streams.writeEventEntry,
+			isTestBundle:         streams.isTestBundle,
+			stdoutStreamFile:     streams.stdoutStreamFile,
+			stderrStreamFile:     streams.stderrStreamFile,
 			testRootsToClean:     &testRootsToClean,
 			currentProcess:       &currentProcess,
 			scriptForExec:        scriptForExec,
@@ -457,7 +501,7 @@ func (h *RunWrapperHandler) executeRunWrapperCore(ctx context.Context, job *Sche
 
 	// When we stripped shell redirect so output went to our stream files, copy them to the
 	// expected redirect path (e.g. .zqk/logs/tests/bundle-xxx.log) so callbacks and tools see the file.
-	if redirectTargetPath != emptyValue && streamedToFiles && h.projectRoot != emptyValue && job.ID != emptyValue {
+	if redirectTargetPath != emptyValue && streams.streamedToFiles && h.projectRoot != emptyValue && job.ID != emptyValue {
 		logDir := JobLogDir(h.projectRoot, job.ID)
 		copyStreamFilesToRedirectTarget(h.projectRoot, logDir, job.ID, redirectTargetPath)
 	}
@@ -467,7 +511,7 @@ func (h *RunWrapperHandler) executeRunWrapperCore(ctx context.Context, job *Sche
 	if len(testFailures) > 0 {
 		return errfmt.Errorf("test bundle ran successfully but %d test(s) failed", len(testFailures))
 	}
-	return errfmt.Errorf("command failed after %d attempts: %w", retryCount+1, lastErr)
+	return errfmt.Errorf("command failed after %d attempts: %w", prep.RetryCount+1, lastErr)
 }
 
 // runWrapperHandlePanic converts a recovered panic into a returned error and performs best-effort logging/notifications.
@@ -589,24 +633,29 @@ func copyStreamFilesToRedirectTarget(projectRoot, logDir, jobID, targetPath stri
 	}
 	defer outF.Close()
 
-	hasStdout := false
-	if inF, err := fileutil.Open(stdoutPath); err == nil {
-		if stat, err := inF.Stat(); err == nil && stat.Size() > 0 {
-			hasStdout = true
-			_, _ = io.Copy(outF, inF)
-		}
-		_ = inF.Close()
-	}
+	hasStdout := copyStreamFileToRedirect(outF, stdoutPath, false)
+	copyStreamFileToRedirect(outF, stderrPath, hasStdout)
+}
 
-	if inF, err := fileutil.Open(stderrPath); err == nil {
-		if stat, err := inF.Stat(); err == nil && stat.Size() > 0 {
-			if hasStdout {
-				_, _ = outF.Write([]byte("\n"))
-			}
-			_, _ = io.Copy(outF, inF)
-		}
-		_ = inF.Close()
+func copyStreamFileToRedirect(outF *fileutil.File, srcPath string, prependNewline bool) bool {
+	inF, err := fileutil.Open(srcPath)
+	if err != nil {
+		return false
 	}
+	defer func() {
+		logging.LogSwallowedError(inF.Close())
+	}()
+	stat, err := inF.Stat()
+	if err != nil || stat.Size() <= 0 {
+		return false
+	}
+	if prependNewline {
+		_, writeErr := outF.Write([]byte("\n"))
+		logging.LogSwallowedError(writeErr)
+	}
+	_, copyErr := io.Copy(outF, inF)
+	logging.LogSwallowedError(copyErr)
+	return true
 }
 
 // writeSeparateJobLogsIfConfigured writes stdout and stderr to jobID.stdout and jobID.stderr in the job log dir

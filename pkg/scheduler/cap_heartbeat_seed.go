@@ -54,11 +54,8 @@ func EnsureCapHeartbeatJob(
 	if sp == nil {
 		return CAPHeartbeatJobInfo{}, nil
 	}
-	if sec == nil {
-		sec = pkgctx.NewSystemSecurityContext()
-	}
 
-	existing, err := sp.Read(ctx, sec, CapHeartbeatJobID)
+	existing, sec, err := readCapSchedulerJobObject(ctx, sec, sp, CapHeartbeatJobID)
 	if err == nil && existing != nil {
 		info := extractCAPHeartbeatJobInfo(existing)
 		updates := map[string]any{}
@@ -73,7 +70,7 @@ func EnsureCapHeartbeatJob(
 			if err := sp.Update(ctx, sec, CapHeartbeatJobID, updates); err != nil {
 				return CAPHeartbeatJobInfo{}, err
 			}
-			_ = storagepkg.EnsureCLIObjectMutationVisibleForProvider(ctx, sp, projectRoot, []string{objects.KindSchedulerJob})
+			notifyCapSchedulerJobMutation(ctx, sp, projectRoot)
 		}
 		return info, nil
 	}
@@ -97,7 +94,7 @@ func EnsureCapHeartbeatJob(
 	if err := sp.Create(ctx, sec, jobObj); err != nil {
 		return CAPHeartbeatJobInfo{}, err
 	}
-	_ = storagepkg.EnsureCLIObjectMutationVisibleForProvider(ctx, sp, projectRoot, []string{objects.KindSchedulerJob})
+	notifyCapSchedulerJobMutation(ctx, sp, projectRoot)
 
 	return CAPHeartbeatJobInfo{
 		ID:           CapHeartbeatJobID,
@@ -150,11 +147,8 @@ func setCapSchedulerJobEnabledIfPresent(
 	if sp == nil {
 		return CAPHeartbeatJobInfo{}, nil
 	}
-	if sec == nil {
-		sec = pkgctx.NewSystemSecurityContext()
-	}
 
-	existing, err := sp.Read(ctx, sec, jobID)
+	existing, sec, err := readCapSchedulerJobObject(ctx, sec, sp, jobID)
 	if err != nil || existing == nil {
 		logging.LogSwallowedError(err)
 		return CAPHeartbeatJobInfo{}, nil
@@ -169,9 +163,26 @@ func setCapSchedulerJobEnabledIfPresent(
 	}); err != nil {
 		return CAPHeartbeatJobInfo{}, err
 	}
-	_ = storagepkg.EnsureCLIObjectMutationVisibleForProvider(ctx, sp, projectRoot, []string{objects.KindSchedulerJob})
+	notifyCapSchedulerJobMutation(ctx, sp, projectRoot)
 	info.Enabled = enabled
 	return info, nil
+}
+
+func readCapSchedulerJobObject(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storagepkg.ObjectStorageProvider,
+	jobID string,
+) (map[string]any, *pkgctx.SecurityContext, error) {
+	if sec == nil {
+		sec = pkgctx.NewSystemSecurityContext()
+	}
+	existing, err := sp.Read(ctx, sec, jobID)
+	return existing, sec, err
+}
+
+func notifyCapSchedulerJobMutation(ctx context.Context, sp storagepkg.ObjectStorageProvider, projectRoot string) {
+	logging.LogSwallowedError(storagepkg.EnsureCLIObjectMutationVisibleForProvider(ctx, sp, projectRoot, []string{objects.KindSchedulerJob}))
 }
 
 // CAP stage driver identifiers reported by status telemetry and heartbeat evaluation.
@@ -219,10 +230,7 @@ func inspectCAPSchedulerJob(
 	if sp == nil {
 		return CAPHeartbeatJobInfo{}
 	}
-	if sec == nil {
-		sec = pkgctx.NewSystemSecurityContext()
-	}
-	existing, err := sp.Read(ctx, sec, jobID)
+	existing, _, err := readCapSchedulerJobObject(ctx, sec, sp, jobID)
 	if err != nil || existing == nil {
 		return CAPHeartbeatJobInfo{}
 	}
