@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage/locknames"
@@ -52,17 +51,16 @@ func NewLoggingWaitGroupObserver(ctx context.Context) *LoggingWaitGroupObserver 
 
 // SetEnabled enables or disables the observer
 func (o *LoggingWaitGroupObserver) SetEnabled(enabled bool) {
-	_ = concurrency.RunInLockOrLog(&o.mu, locknames.LockNameWaitgroupObserverSetEnabled, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageLock(&o.mu, locknames.LockNameWaitgroupObserverSetEnabled, func() {
 		o.enabled = enabled
-		return nil
 	})
 }
 
 // OnGroupCreated is called when a WaitGroup is created
 func (o *LoggingWaitGroupObserver) OnGroupCreated(id, operation string) {
-	_ = concurrency.RunInLockOrLog(&o.mu, locknames.LockNameWaitgroupObserverOnCreated, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageLock(&o.mu, locknames.LockNameWaitgroupObserverOnCreated, func() {
 		if !o.enabled {
-			return nil
+			return
 		}
 		o.groups[id] = &groupStats{
 			operation: operation,
@@ -72,21 +70,19 @@ func (o *LoggingWaitGroupObserver) OnGroupCreated(id, operation string) {
 			String("group_id", id).
 			String("operation", operation).
 			Log()
-		return nil
 	})
 }
 
 func (o *LoggingWaitGroupObserver) withActiveGroup(lockName string, id string, fn func(stats *groupStats)) {
-	_ = concurrency.RunInLockOrLog(&o.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageLock(&o.mu, lockName, func() {
 		if !o.enabled {
-			return nil
+			return
 		}
 		stats, exists := o.groups[id]
 		if !exists {
-			return nil
+			return
 		}
 		fn(stats)
-		return nil
 	})
 }
 
@@ -183,17 +179,16 @@ func (o *LoggingWaitGroupObserver) GetStats(id string) (operation string, addCou
 	var op string
 	var adds, dones, waits int
 	var found bool
-	_ = concurrency.RunInRLockOrLog(&o.mu, locknames.LockNameWaitgroupObserverGetStats, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageRLock(&o.mu, locknames.LockNameWaitgroupObserverGetStats, func() {
 		stats, ok := o.groups[id]
 		if !ok {
-			return nil
+			return
 		}
 		found = true
 		op = stats.operation
 		adds = stats.addCount
 		dones = stats.doneCount
 		waits = stats.waitCount
-		return nil
 	})
 	if !found {
 		return "", 0, 0, 0, false
@@ -204,7 +199,7 @@ func (o *LoggingWaitGroupObserver) GetStats(id string) (operation string, addCou
 // GetAllStats returns statistics for all tracked WaitGroups
 func (o *LoggingWaitGroupObserver) GetAllStats() map[string]GroupStats {
 	var result map[string]GroupStats
-	_ = concurrency.RunInRLockOrLog(&o.mu, locknames.LockNameWaitgroupObserverGetAllStats, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageRLock(&o.mu, locknames.LockNameWaitgroupObserverGetAllStats, func() {
 		result = make(map[string]GroupStats, len(o.groups))
 		for id, stats := range o.groups {
 			result[id] = GroupStats{
@@ -218,7 +213,6 @@ func (o *LoggingWaitGroupObserver) GetAllStats() map[string]GroupStats {
 				LastWait:  stats.lastWait,
 			}
 		}
-		return nil
 	})
 	return result
 }
@@ -240,10 +234,10 @@ func (o *LoggingWaitGroupObserver) Summary() string {
 	var summary string
 	var startTime time.Time
 	var groups map[string]*groupStats
-	_ = concurrency.RunInRLockOrLog(&o.mu, locknames.LockNameWaitgroupObserverSummary, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageRLock(&o.mu, locknames.LockNameWaitgroupObserverSummary, func() {
 		if len(o.groups) == 0 {
 			summary = ConstMiscNoWaitgroupsTracked
-			return nil
+			return
 		}
 		summary = fmt.Sprintf(ConstMiscWaitgroupObserverSummaryTrackingDGroupsN, len(o.groups))
 		startTime = o.startTime
@@ -251,7 +245,6 @@ func (o *LoggingWaitGroupObserver) Summary() string {
 		for id, stats := range o.groups {
 			groups[id] = stats
 		}
-		return nil
 	})
 	if summary == ConstMiscNoWaitgroupsTracked {
 		return summary
@@ -280,9 +273,8 @@ func (o *LoggingWaitGroupObserver) Summary() string {
 
 // ClearStats clears all tracked statistics
 func (o *LoggingWaitGroupObserver) ClearStats() {
-	_ = concurrency.RunInLockOrLog(&o.mu, locknames.LockNameWaitgroupObserverClearStats, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageLock(&o.mu, locknames.LockNameWaitgroupObserverClearStats, func() {
 		o.groups = make(map[string]*groupStats)
 		o.startTime = time.Now()
-		return nil
 	})
 }

@@ -30,204 +30,169 @@ func setupBulkCacheChecker() func() {
 	return cleanup
 }
 
-// BulkCreate creates multiple objects atomically using a transaction
-func (f *FileObjectStorage) BulkCreate(ctx context.Context, secCtx *pkgctx.SecurityContext, objList []map[string]any) (*BulkResult, error) {
-	ctx = WithBulkCreateDeferFlush(ctx)
-	defer func() {
-		if f.projectRoot != emptyValue {
-			q := caspkg.GetListingIndexWriteQueueForProjectRoot(f.projectRoot)
-			_ = q.FlushKindContext(context.Background(), objects.KindAuditEvent, IndexFlushAfterCreateTimeout)
-			_ = q.FlushKindContext(context.Background(), objects.KindSchedulerJob, IndexFlushAfterCreateTimeout)
+const defaultBulkChunkSize = 500
+
+func (f *FileObjectStorage) flushBulkListingIndexes() {
+	if f.projectRoot == emptyValue {
+		return
+	}
+	q := caspkg.GetListingIndexWriteQueueForProjectRoot(f.projectRoot)
+	for _, kind := range []string{objects.KindAuditEvent, objects.KindSchedulerJob} {
+		if err := q.FlushKindContext(context.Background(), kind, IndexFlushAfterCreateTimeout); err != nil {
+			logging.LogSwallowedError(err)
 		}
-	}()
+	}
+}
+
+func rollbackBulkTx(ctx context.Context, tx ObjectTransaction, needsRollback *bool) {
+	if !*needsRollback {
+		return
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
+	}
+}
+
+func (f *FileObjectStorage) runBulkInChunks(ctx context.Context, total int, runChunk func(chunkCtx context.Context, start, end int, result *BulkResult) error) (*BulkResult, error) {
+	chunkCtx := WithBulkCreateDeferFlush(ctx)
+	defer f.flushBulkListingIndexes()
 
 	result := &BulkResult{
-		TotalCount: len(objList),
+		TotalCount: total,
 		Results:    make([]map[string]any, 0),
 		Errors:     make([]BulkOperationError, 0),
 	}
 
-	// Auto-detect cascade mode
 	cleanup := setupBulkCacheChecker()
 	defer cleanup()
 
-	// Process in chunks to cap peak memory usage (RECOMP-BULK-001)
-	const createChunkSize = 500
-	for i := 0; i < len(objList); i += createChunkSize {
-		if ctx.Err() != nil {
-			return result, ctx.Err()
+	for i := 0; i < total; i += defaultBulkChunkSize {
+		if chunkCtx.Err() != nil {
+			return result, chunkCtx.Err()
 		}
-
-		end := i + createChunkSize
-		if end > len(objList) {
-			end = len(objList)
+		end := min(i+defaultBulkChunkSize, total)
+		if err := runChunk(chunkCtx, i, end, result); err != nil {
+			return result, err
 		}
-		chunk := objList[i:end]
+	}
+	return result, nil
+}
 
-		// Transaction per chunk
-		tx, err := f.BeginTransaction(ctx)
-		if err != nil {
-			return result, errfmt.Newf(ConstStreamFailedToBeginTransactionForChunkStartingAtInt, i).Wrap(err)
-		}
-
-		// Track if chunk needs rollback
-		chunkNeedsRollback := true
-		func() {
-			defer func() {
-				if chunkNeedsRollback {
-					var _err_83257517 = tx.Rollback(ctx)
-					if _err_83257517 != nil {
-						logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, _err_83257517).Log()
-					}
-				}
-			}()
-
-			for j, obj := range chunk {
-				kind, ok := obj[objects.FieldKeyKind].(string)
-				if !ok || kind == emptyValue {
-					result.FailureCount++
-					result.Errors = append(result.Errors, BulkOperationError{
-						Index:   i + j,
-						Error:   errfmt.Errorf(ConstStreamObjectMissingKindField),
-						Message: fmt.Sprintf(ConstStreamObjectAtIndexIntMissingKindField, i+j),
-					})
-					continue
-				}
-
-				_, err := f.ensureObjectID(ctx, obj, kind)
-				if err != nil {
-					result.FailureCount++
-					result.Errors = append(result.Errors, BulkOperationError{
-						Index:   i + j,
-						Error:   err,
-						Message: fmt.Sprintf(ConstStreamFailedToEnsureIdForObjectAtIndexIntVal, i+j, err),
-					})
-					continue
-				}
-
-				err = tx.Create(ctx, secCtx, obj)
-				if err != nil {
-					result.FailureCount++
-					result.Errors = append(result.Errors, BulkOperationError{
-						Index:   i + j,
-						Error:   err,
-						Message: fmt.Sprintf(ConstStreamFailedToCreateObjectAtIndexIntVal, i+j, err),
-					})
-					continue
-				}
-
-				result.SuccessCount++
-				objID, _ := obj[objects.FieldKeyID].(string)
-				if objID != emptyValue {
-					result.Results = append(result.Results, map[string]any{objects.FieldKeyID: objID, objects.FieldKeyKind: kind})
-				}
-			}
-
-			if err := tx.Commit(ctx); err != nil {
-				// Chunk commit failure
-				chunkSuccesses := result.SuccessCount - (result.TotalCount - len(objList) + i)
-				result.FailureCount += len(chunk) - chunkSuccesses
-				result.SuccessCount -= chunkSuccesses
-				// Also remove the falsely reported results
-				if len(result.Results) >= chunkSuccesses {
-					result.Results = result.Results[:len(result.Results)-chunkSuccesses]
-				}
-				for k, obj := range chunk {
-					result.Errors = append(result.Errors, BulkOperationError{
-						Index:   i + k,
-						Error:   err,
-						Message: fmt.Sprintf("chunk commit failed for object %v: %v", obj[objects.FieldKeyID], err),
-					})
-				}
-				return
-			}
-			chunkNeedsRollback = false
-		}()
+func (f *FileObjectStorage) executeBulkCreateChunk(ctx context.Context, secCtx *pkgctx.SecurityContext, objList []map[string]any, start, end int, result *BulkResult) error {
+	tx, err := f.BeginTransaction(ctx)
+	if err != nil {
+		return errfmt.Newf(ConstStreamFailedToBeginTransactionForChunkStartingAtInt, start).Wrap(err)
 	}
 
-	return result, nil
+	chunk := objList[start:end]
+	chunkNeedsRollback := true
+	defer rollbackBulkTx(ctx, tx, &chunkNeedsRollback)
+
+	for j, obj := range chunk {
+		kind := objects.GetString(obj, objects.FieldKeyKind)
+		if kind == emptyValue {
+			result.FailureCount++
+			result.Errors = append(result.Errors, BulkOperationError{
+				Index:   start + j,
+				Error:   errfmt.Errorf(ConstStreamObjectMissingKindField),
+				Message: fmt.Sprintf(ConstStreamObjectAtIndexIntMissingKindField, start+j),
+			})
+			continue
+		}
+
+		if _, err := f.ensureObjectID(ctx, obj, kind); err != nil {
+			result.FailureCount++
+			result.Errors = append(result.Errors, BulkOperationError{
+				Index:   start + j,
+				Error:   err,
+				Message: fmt.Sprintf(ConstStreamFailedToEnsureIdForObjectAtIndexIntVal, start+j, err),
+			})
+			continue
+		}
+
+		if err := tx.Create(ctx, secCtx, obj); err != nil {
+			result.FailureCount++
+			result.Errors = append(result.Errors, BulkOperationError{
+				Index:   start + j,
+				Error:   err,
+				Message: fmt.Sprintf(ConstStreamFailedToCreateObjectAtIndexIntVal, start+j, err),
+			})
+			continue
+		}
+
+		result.SuccessCount++
+		if objID := objects.GetString(obj, objects.FieldKeyID); objID != emptyValue {
+			result.Results = append(result.Results, map[string]any{objects.FieldKeyID: objID, objects.FieldKeyKind: kind})
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		chunkSuccesses := result.SuccessCount - (result.TotalCount - len(objList) + start)
+		result.FailureCount += len(chunk) - chunkSuccesses
+		result.SuccessCount -= chunkSuccesses
+		if len(result.Results) >= chunkSuccesses {
+			result.Results = result.Results[:len(result.Results)-chunkSuccesses]
+		}
+		for k, obj := range chunk {
+			result.Errors = append(result.Errors, BulkOperationError{
+				Index:   start + k,
+				Error:   err,
+				Message: fmt.Sprintf("chunk commit failed for object %v: %v", obj[objects.FieldKeyID], err),
+			})
+		}
+		return nil
+	}
+	chunkNeedsRollback = false
+	return nil
+}
+
+func (f *FileObjectStorage) executeBulkUpdateChunk(ctx context.Context, secCtx *pkgctx.SecurityContext, updates []BulkUpdateItem, start, end int, result *BulkResult) error {
+	tx, err := f.BeginTransaction(ctx)
+	if err != nil {
+		return errfmt.Newf(ConstStreamFailedToBeginTransactionForChunkStartingAtInt, start).Wrap(err)
+	}
+
+	chunk := updates[start:end]
+	chunkNeedsRollback := true
+	defer rollbackBulkTx(ctx, tx, &chunkNeedsRollback)
+
+	for j, update := range chunk {
+		if err := tx.Update(ctx, secCtx, update.ID, update.Updates); err != nil {
+			result.FailureCount++
+			result.Errors = append(result.Errors, BulkOperationError{
+				ID:      update.ID,
+				Index:   start + j,
+				Error:   err,
+				Message: fmt.Sprintf(ConstStreamFailedToUpdateObjectStrVal, update.ID, err),
+			})
+			continue
+		}
+		result.SuccessCount++
+		// Store only ID to avoid memory accumulation (full object not needed for output)
+		result.Results = append(result.Results, map[string]any{objects.FieldKeyID: update.ID})
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error("CHUNK COMMIT FAILURE", err).Log()
+		result.FailureCount += len(chunk) - (result.SuccessCount - (result.TotalCount - len(updates) + start))
+		return nil
+	}
+	chunkNeedsRollback = false
+	return nil
+}
+
+// BulkCreate creates multiple objects atomically using a transaction
+func (f *FileObjectStorage) BulkCreate(ctx context.Context, secCtx *pkgctx.SecurityContext, objList []map[string]any) (*BulkResult, error) {
+	return f.runBulkInChunks(ctx, len(objList), func(chunkCtx context.Context, start, end int, result *BulkResult) error {
+		return f.executeBulkCreateChunk(chunkCtx, secCtx, objList, start, end, result)
+	})
 }
 
 // BulkUpdate updates multiple objects atomically using a transaction
 func (f *FileObjectStorage) BulkUpdate(ctx context.Context, secCtx *pkgctx.SecurityContext, updates []BulkUpdateItem) (*BulkResult, error) {
-	ctx = WithBulkCreateDeferFlush(ctx)
-	defer func() {
-		if f.projectRoot != emptyValue {
-			q := caspkg.GetListingIndexWriteQueueForProjectRoot(f.projectRoot)
-			_ = q.FlushKindContext(context.Background(), objects.KindAuditEvent, IndexFlushAfterCreateTimeout)
-			_ = q.FlushKindContext(context.Background(), objects.KindSchedulerJob, IndexFlushAfterCreateTimeout)
-		}
-	}()
-
-	result := &BulkResult{
-		TotalCount: len(updates),
-		Results:    make([]map[string]any, 0),
-		Errors:     make([]BulkOperationError, 0),
-	}
-
-	// Auto-detect cascade mode
-	cleanup := setupBulkCacheChecker()
-	defer cleanup()
-
-	// Process in chunks to cap peak memory usage (RECOMP-BULK-001)
-	const updateChunkSize = 500
-	for i := 0; i < len(updates); i += updateChunkSize {
-		if ctx.Err() != nil {
-			return result, ctx.Err()
-		}
-
-		end := i + updateChunkSize
-		if end > len(updates) {
-			end = len(updates)
-		}
-		chunk := updates[i:end]
-
-		// Transaction per chunk
-		tx, err := f.BeginTransaction(ctx)
-		if err != nil {
-			return result, errfmt.Newf(ConstStreamFailedToBeginTransactionForChunkStartingAtInt, i).Wrap(err)
-		}
-
-		// Track if chunk needs rollback
-		chunkNeedsRollback := true
-		func() {
-			defer func() {
-				if chunkNeedsRollback {
-					var _err_83260623 = tx.Rollback(ctx)
-					if _err_83260623 != nil {
-						logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, _err_83260623).Log()
-					}
-				}
-			}()
-
-			for j, update := range chunk {
-				err := tx.Update(ctx, secCtx, update.ID, update.Updates)
-				if err != nil {
-					result.FailureCount++
-					result.Errors = append(result.Errors, BulkOperationError{
-						ID:      update.ID,
-						Index:   i + j,
-						Error:   err,
-						Message: fmt.Sprintf(ConstStreamFailedToUpdateObjectStrVal, update.ID, err),
-					})
-					continue
-				}
-				result.SuccessCount++
-				// Store only ID to avoid memory accumulation (full object not needed for output)
-				result.Results = append(result.Results, map[string]any{objects.FieldKeyID: update.ID})
-			}
-
-			if err := tx.Commit(ctx); err != nil {
-				// Chunk commit failure - mark chunk as failed
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error("CHUNK COMMIT FAILURE", err).Log()
-				result.FailureCount += len(chunk) - (result.SuccessCount - (result.TotalCount - len(updates) + i))
-				return
-			}
-			chunkNeedsRollback = false
-		}()
-	}
-
-	return result, nil
+	return f.runBulkInChunks(ctx, len(updates), func(chunkCtx context.Context, start, end int, result *BulkResult) error {
+		return f.executeBulkUpdateChunk(chunkCtx, secCtx, updates, start, end, result)
+	})
 }
 
 // BulkGet retrieves multiple objects by ID
@@ -276,7 +241,9 @@ func (f *FileObjectStorage) BulkDelete(ctx context.Context, secCtx *pkgctx.Secur
 		return &BulkResult{TotalCount: 0, Results: []map[string]any{}, Errors: []BulkOperationError{}}, nil
 	}
 
-	_ = f.idValidator.LoadPatterns()
+	if err := f.idValidator.LoadPatterns(); err != nil {
+		return nil, errfmt.Newf(ErrMsgLoadIDPatterns).Wrap(err)
+	}
 	var critical, rest []string
 	for _, id := range ids {
 		kind := f.idValidator.InferKindFromID(id)

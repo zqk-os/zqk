@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage/locknames"
@@ -109,7 +108,7 @@ func (n *CLINotifier) NotifyProgress(op *Operation, progress int, message string
 	}
 
 	var tracker *ProgressTracker
-	_ = concurrency.RunInLockOrLog(&n.mu, locknames.LockNameCliNotifierProgress, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageLock(&n.mu, locknames.LockNameCliNotifierProgress, func() {
 		var exists bool
 		tracker, exists = n.progress[op.ID]
 		if !exists {
@@ -123,7 +122,6 @@ func (n *CLINotifier) NotifyProgress(op *Operation, progress int, message string
 		tracker.Progress = progress
 		tracker.Message = message
 		tracker.LastUpdate = time.Now()
-		return nil
 	})
 
 	// Use progress logger instead of direct fmt.Fprintf
@@ -132,31 +130,17 @@ func (n *CLINotifier) NotifyProgress(op *Operation, progress int, message string
 		logging.ObjectIDField(op.ObjectID),
 		logging.String(ConstMiscOperationType, string(op.Type)))
 
-	// Emit progress event through event emitter (required)
-	// Use system context for background event emission
-	ctx := pkgctx.NewSystemContext()
 	// Determine if this is a milestone (25%, 50%, 75%, 100%)
 	emitAudit := progress == 25 || progress == 50 || progress == 75 || progress == 100
-
-	fields := map[string]any{
-		"object_id":            op.ObjectID,
-		ConstMiscOperationType: string(op.Type),
-	}
-	var _err_82447083 = n.eventEmitter.EmitProgress(ctx, op.ID, string(op.Type), progress, 100, message, fields, emitAudit)
-	if //nolint:errcheck // Best effort
-	_err_82447083 != nil {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.
-
-			// NotifyStatus sends a status change notification
-			// Also emits status change event through coordinator if available
-			ProfileSystem))).Error(ErrMsgSwallowedError,
-
-			_err_82447083).Log()
-	}
+	n.emitOperationEvent(op, func(ctx context.Context, fields map[string]any) error {
+		return n.eventEmitter.EmitProgress(ctx, op.ID, string(op.Type), progress, 100, message, fields, emitAudit)
+	})
 
 	return nil
 }
 
+// NotifyStatus sends a status change notification.
+// Also emits status change event through coordinator if available.
 func (n *CLINotifier) NotifyStatus(op *Operation, oldStatus, newStatus OperationStatus) error {
 	if n.quiet {
 		return nil
@@ -168,28 +152,15 @@ func (n *CLINotifier) NotifyStatus(op *Operation, oldStatus, newStatus Operation
 		logging.ObjectIDField(op.ObjectID),
 		logging.String(ConstMiscOperationType, string(op.Type)))
 
-	// Emit status change event through event emitter (required)
-	// Use system context for background event emission
-	ctx := pkgctx.NewSystemContext()
-	fields := map[string]any{
-		"object_id":            op.ObjectID,
-		ConstMiscOperationType: string(op.Type),
-	}
-	var _err_82448676 = n.eventEmitter.EmitStatusChange(ctx, op.ID, string(op.Type), string(oldStatus), string(newStatus), "", fields)
-	if //nolint:errcheck // Best effort
-	_err_82448676 != nil {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.
-
-			// NotifyError sends an error notification
-			// Also emits error event through coordinator if available
-			ProfileSystem))).Error(ErrMsgSwallowedError,
-
-			_err_82448676).Log()
-	}
+	n.emitOperationEvent(op, func(ctx context.Context, fields map[string]any) error {
+		return n.eventEmitter.EmitStatusChange(ctx, op.ID, string(op.Type), string(oldStatus), string(newStatus), "", fields)
+	})
 
 	return nil
 }
 
+// NotifyError sends an error notification.
+// Also emits error event through coordinator if available.
 func (n *CLINotifier) NotifyError(op *Operation, err error) error {
 	if n.quiet {
 		return nil
@@ -203,43 +174,26 @@ func (n *CLINotifier) NotifyError(op *Operation, err error) error {
 		String(ConstMiscOperationType, string(op.Type)).
 		Log()
 
-	// Emit error event through event emitter (required)
-	// Use system context for background event emission
-	ctx := pkgctx.NewSystemContext()
-	fields := map[string]any{
-		"object_id":            op.ObjectID,
-		ConstMiscOperationType: string(op.Type),
-	}
-	var _err_82449599 = n.eventEmitter.EmitError(ctx, op.ID, string(op.Type), err, ConstMiscOperationFailed, fields)
-	if //nolint:errcheck // Best effort
-	_err_82449599 != nil {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.
-
-			// NotifyCompletion sends a completion notification
-			// Also emits completion event through coordinator if available
-			ProfileSystem))).Error(ErrMsgSwallowedError,
-
-			_err_82449599).Log()
-	}
+	n.emitOperationEvent(op, func(ctx context.Context, fields map[string]any) error {
+		return n.eventEmitter.EmitError(ctx, op.ID, string(op.Type), err, ConstMiscOperationFailed, fields)
+	})
 
 	return nil
 }
 
+// NotifyCompletion sends a completion notification.
+// Also emits completion event through coordinator if available.
 func (n *CLINotifier) NotifyCompletion(op *Operation) error {
 	if n.quiet {
 		return nil
 	}
 
-	var tracker *ProgressTracker
-	var exists bool
 	var duration time.Duration
-	_ = concurrency.RunInLockOrLog(&n.mu, locknames.LockNameCliNotifierComplete, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		tracker, exists = n.progress[op.ID]
-		if exists {
+	runStorageLock(&n.mu, locknames.LockNameCliNotifierComplete, func() {
+		if tracker, exists := n.progress[op.ID]; exists {
 			duration = time.Since(tracker.LastUpdate)
 			delete(n.progress, op.ID)
 		}
-		return nil
 	})
 
 	// Use progress logger for completion (100% progress)
@@ -248,35 +202,32 @@ func (n *CLINotifier) NotifyCompletion(op *Operation) error {
 		logging.ObjectIDField(op.ObjectID),
 		logging.String(ConstMiscOperationType, string(op.Type)))
 
-	// Emit completion event through event emitter (required)
-	// Use system context for background event emission
+	n.emitOperationEvent(op, func(ctx context.Context, fields map[string]any) error {
+		return n.eventEmitter.EmitCompletion(ctx, op.ID, string(op.Type), duration, ConstMiscOperationCompleted, fields)
+	})
+
+	return nil
+}
+
+func (n *CLINotifier) emitOperationEvent(op *Operation, emit func(ctx context.Context, fields map[string]any) error) {
 	ctx := pkgctx.NewSystemContext()
 	fields := map[string]any{
 		"object_id":            op.ObjectID,
 		ConstMiscOperationType: string(op.Type),
 	}
-	var _err_82450554 = n.eventEmitter.EmitCompletion(ctx, op.ID, string(op.Type), duration, ConstMiscOperationCompleted, fields)
-	if //nolint:errcheck // Best effort
-	_err_82450554 != nil {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.
-
-			// GetProgress returns current progress for all operations
-			ProfileSystem))).Error(ErrMsgSwallowedError,
-
-			_err_82450554).Log()
+	if err := emit(ctx, fields); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
 	}
-
-	return nil
 }
 
+// GetProgress returns current progress for all operations.
 func (n *CLINotifier) GetProgress() map[string]*ProgressTracker {
 	var result map[string]*ProgressTracker
-	_ = concurrency.RunInRLockOrLog(&n.mu, locknames.LockNameCliNotifierGetProgress, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		result = make(map[string]*ProgressTracker)
+	runStorageRLock(&n.mu, locknames.LockNameCliNotifierGetProgress, func() {
+		result = make(map[string]*ProgressTracker, len(n.progress))
 		for k, v := range n.progress {
 			result[k] = v
 		}
-		return nil
 	})
 	return result
 }

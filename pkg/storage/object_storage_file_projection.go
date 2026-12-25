@@ -22,6 +22,12 @@ type FileFirstProjectionStorage struct {
 	projection ObjectStorageProvider
 }
 
+type specDerivedIndexEnsurer interface {
+	EnsureSpecDerivedIndexes(ctx context.Context) error
+}
+
+var newProjectionStorageContext = pkgctx.NewStorageContext
+
 // NewFileFirstProjectionStorage creates a new FileFirstProjectionStorage instance.
 func NewFileFirstProjectionStorage(file *FileObjectStorage, projection ObjectStorageProvider) *FileFirstProjectionStorage {
 	return &FileFirstProjectionStorage{
@@ -83,7 +89,11 @@ func (s *FileFirstProjectionStorage) Update(ctx context.Context, secCtx *Securit
 		// persisted mutation into a "failed-but-persisted" error (GH-1370).
 		projCtx, cancelProj := detachCommitContext(ctx)
 		defer cancelProj()
-		if exists, _ := s.projection.Exists(projCtx, secCtx, id); exists {
+		exists, existsErr := s.projection.Exists(projCtx, secCtx, id)
+		if existsErr != nil {
+			return s.handleProjectionError("exists", id, existsErr)
+		}
+		if exists {
 			if err := s.projection.Update(projCtx, secCtx, id, updates); err != nil {
 				return s.handleProjectionError("update", id, err)
 			}
@@ -171,7 +181,9 @@ func (s *FileFirstProjectionStorage) Move(ctx context.Context, secCtx *SecurityC
 		return err
 	}
 	if s.projection != nil {
-		_ = s.projection.Move(ctx, secCtx, id, newKind, updateReferences)
+		if err := s.projection.Move(ctx, secCtx, id, newKind, updateReferences); err != nil {
+			return s.handleProjectionError("move", id, err)
+		}
 	}
 	return nil
 }
@@ -181,7 +193,9 @@ func (s *FileFirstProjectionStorage) Rename(ctx context.Context, secCtx *Securit
 		return err
 	}
 	if s.projection != nil {
-		_ = s.projection.Rename(ctx, secCtx, oldID, newID, updateReferences)
+		if err := s.projection.Rename(ctx, secCtx, oldID, newID, updateReferences); err != nil {
+			return s.handleProjectionError("rename", oldID, err)
+		}
 	}
 	return nil
 }
@@ -233,7 +247,7 @@ func (s *FileFirstProjectionStorage) RebuildProjectionFromSSOTDetailed(ctx conte
 		return out, nil
 	}
 
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := newProjectionStorageContext()
 	kinds := s.projectionKinds()
 	ssotIDs := make(map[string]struct{})
 
@@ -255,7 +269,12 @@ func (s *FileFirstProjectionStorage) RebuildProjectionFromSSOTDetailed(ctx conte
 				out.RebuiltCount++
 				continue
 			}
-			if exists, _ := s.projection.Exists(ctx, secCtx, id); exists {
+			exists, existsErr := s.projection.Exists(ctx, secCtx, id)
+			if existsErr != nil {
+				out.Errors = append(out.Errors, fmt.Sprintf("exists %s: %v", id, existsErr))
+				continue
+			}
+			if exists {
 				if err := s.projection.Update(ctx, secCtx, id, obj); err != nil {
 					out.Errors = append(out.Errors, fmt.Sprintf("update %s: %v", id, err))
 					continue
@@ -294,10 +313,12 @@ func (s *FileFirstProjectionStorage) RebuildProjectionFromSSOTDetailed(ctx conte
 		}
 	}
 
-	if g, ok := s.projection.(*GraphObjectStorage); ok && !dryRun {
-		_ = g.EnsureSpecDerivedIndexes(ctx)
-	} else if p, ok := s.projection.(*PoolAwareGraphStorage); ok && !dryRun {
-		_ = p.EnsureSpecDerivedIndexes(ctx)
+	if !dryRun {
+		if idxEnsurer, ok := s.projection.(specDerivedIndexEnsurer); ok {
+			if err := idxEnsurer.EnsureSpecDerivedIndexes(ctx); err != nil {
+				out.Errors = append(out.Errors, fmt.Sprintf("ensure indexes: %v", err))
+			}
+		}
 	}
 
 	if len(out.Errors) > 0 && projectionFailClosed() {
