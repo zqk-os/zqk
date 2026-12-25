@@ -261,7 +261,7 @@ func (s *Server) resolveVerifiedMTLSAccount(identity, projectRoot string) (strin
 		return emptyValue, nil, nil, errfmt.Errorf("mTLS client certificate identity %q is not a registered account", identity)
 	}
 
-	if kind, ok := accountObj[objects.FieldKeyKind].(string); ok && kind != emptyValue && kind != "account" {
+	if kind := objects.GetString(accountObj, objects.FieldKeyKind); kind != emptyValue && kind != "account" {
 		return emptyValue, nil, nil, errfmt.Errorf("mTLS client certificate identity %q does not reference an account object", identity)
 	}
 	status, ok := accountObj[objects.FieldKeyStatus].(string)

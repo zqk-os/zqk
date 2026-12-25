@@ -9,6 +9,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -67,59 +68,15 @@ func HandleChatInject(ctx context.Context, server *Server, args map[string]any, 
 	eventPath := res.EventPath
 	startSize := res.StartSize
 
-	// Tail the file for a response (up to 30 seconds)
-	readCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-
-	ticker := time.NewTicker(500 * time.Millisecond)
-	defer ticker.Stop()
-
-	var responseMessage string
-	var found bool
-
-	for !found {
-		select {
-		case <-readCtx.Done():
-			return map[string]any{
-				objects.FieldKeyStatus:    objects.ObjectStatusTimeout,
-				"message":                 "Message injected, but timed out waiting for a response from the native swarm.",
-				objects.FieldKeyAgentID:   agentID,
-				objects.FieldKeySessionID: sessionID,
-				"event_path":              eventPath,
-			}, nil
-		case <-ticker.C:
-			rf, err := fileutil.Open(eventPath)
-			if err != nil {
-				continue
-			}
-
-			stat, err := rf.Stat()
-			if err != nil {
-				_ = rf.Close()
-				continue
-			}
-
-			if stat.Size() > startSize {
-				_, _ = rf.Seek(startSize, io.SeekStart)
-				scanner := bufio.NewScanner(rf)
-				scanner.Buffer(make([]byte, 0, agentfeed.DefaultCorrespondenceScanBufferSize), agentfeed.MaxCorrespondenceLineSize)
-				for scanner.Scan() {
-					line := scanner.Text()
-					var ev map[string]any
-					if err := json.Unmarshal([]byte(line), &ev); err == nil {
-						sender, _ := ev["sender"].(string)
-						msg, _ := ev["message"].(string)
-						if sender == agentfeed.FeedSenderChatResponder && msg != "" {
-							responseMessage = msg
-							found = true
-							break
-						}
-					}
-				}
-				startSize = stat.Size()
-			}
-			_ = rf.Close()
-		}
+	responseMessage, found := waitForChatResponderReply(ctx, eventPath, startSize)
+	if !found {
+		return map[string]any{
+			objects.FieldKeyStatus:    objects.ObjectStatusTimeout,
+			"message":                 "Message injected, but timed out waiting for a response from the native swarm.",
+			objects.FieldKeyAgentID:   agentID,
+			objects.FieldKeySessionID: sessionID,
+			"event_path":              eventPath,
+		}, nil
 	}
 
 	result := map[string]any{
@@ -134,6 +91,62 @@ func HandleChatInject(ctx context.Context, server *Server, args map[string]any, 
 	}
 
 	return result, nil
+}
+
+func waitForChatResponderReply(ctx context.Context, eventPath string, startSize int64) (string, bool) {
+	readCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-readCtx.Done():
+			return "", false
+		case <-ticker.C:
+			nextSize, response, found := pollChatResponderEvent(eventPath, startSize)
+			startSize = nextSize
+			if found {
+				return response, true
+			}
+		}
+	}
+}
+
+func pollChatResponderEvent(eventPath string, startSize int64) (int64, string, bool) {
+	rf, err := fileutil.Open(eventPath)
+	if err != nil {
+		return startSize, "", false
+	}
+	defer func() {
+		logging.LogSwallowedError(rf.Close())
+	}()
+
+	stat, err := rf.Stat()
+	if err != nil || stat.Size() <= startSize {
+		return startSize, "", false
+	}
+
+	if _, seekErr := rf.Seek(startSize, io.SeekStart); seekErr != nil {
+		logging.LogSwallowedError(seekErr)
+		return startSize, "", false
+	}
+
+	scanner := bufio.NewScanner(rf)
+	scanner.Buffer(make([]byte, 0, agentfeed.DefaultCorrespondenceScanBufferSize), agentfeed.MaxCorrespondenceLineSize)
+	for scanner.Scan() {
+		var ev map[string]any
+		if err := json.Unmarshal([]byte(scanner.Text()), &ev); err != nil {
+			continue
+		}
+		if objects.GetString(ev, "sender") == agentfeed.FeedSenderChatResponder {
+			if msg := objects.GetString(ev, "message"); msg != "" {
+				return stat.Size(), msg, true
+			}
+		}
+	}
+	return stat.Size(), "", false
 }
 
 // RegisterChatInjectTool registers the chat injection tool with the server

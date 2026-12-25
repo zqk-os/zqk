@@ -59,15 +59,7 @@ func (s *Server) determineContentType(result any, formatHint string) (string, st
 	format = strings.ToLower(strings.TrimSpace(format))
 
 	// Map format to MIME type.
-	var mimeType string
-	if def, ok := outputtypes.Get(format); ok {
-		mimeType = def.MIMEType
-	} else if mapped, ok := FormatToMIMEType[format]; ok {
-		mimeType = mapped
-	} else {
-		// Unknown format - default to application/json for structured data
-		mimeType = "application/json; charset=utf-8"
-	}
+	mimeType := resolveMIMETypeForFormat(format)
 
 	// Check if format is allowed for this client (locked getter — F-CONC-002)
 	allowedFormats := s.GetAllowedFormats()
@@ -83,10 +75,8 @@ func (s *Server) determineContentType(result any, formatHint string) (string, st
 		if !formatAllowed {
 			// Format not allowed - use first allowed format or default
 			allowedFormat := strings.ToLower(strings.TrimSpace(allowedFormats[0]))
-			if def, ok := outputtypes.Get(allowedFormat); ok {
-				mimeType = def.MIMEType
-			} else if mappedMime, ok := FormatToMIMEType[allowedFormat]; ok {
-				mimeType = mappedMime
+			if mapped := resolveAllowedMIMEType(allowedFormat); mapped != "" {
+				mimeType = mapped
 			}
 		}
 	}
@@ -99,6 +89,24 @@ func (s *Server) determineContentType(result any, formatHint string) (string, st
 	}
 
 	return contentType, mimeType
+}
+
+func resolveAllowedMIMEType(format string) string {
+	if def, ok := outputtypes.Get(format); ok {
+		return def.MIMEType
+	}
+	if mapped, ok := FormatToMIMEType[format]; ok {
+		return mapped
+	}
+	return ""
+}
+
+func resolveMIMETypeForFormat(format string) string {
+	if mimeType := resolveAllowedMIMEType(format); mimeType != "" {
+		return mimeType
+	}
+	// Unknown format - default to application/json for structured data
+	return "application/json; charset=utf-8"
 }
 
 // buildToolCallContent builds Content array for tool call results (BLI-958: MimeType on Content)

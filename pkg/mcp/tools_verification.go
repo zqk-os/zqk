@@ -9,6 +9,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/execwrap"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -63,7 +64,7 @@ func (s *Server) handleAgentTriggerVerificationTool(ctx context.Context, args ma
 
 		if err := cmd.Start(); err != nil {
 			msg := fmt.Sprintf("Verification FAILED to start for target '%s': %v", target, err)
-			_ = s.SendMessageToClient(msg, "system", "high")
+			logging.LogSwallowedError(s.SendMessageToClient(msg, "system", "high"))
 			return
 		}
 
@@ -87,11 +88,12 @@ func (s *Server) handleAgentTriggerVerificationTool(ctx context.Context, args ma
 		err := cmd.Wait()
 		status := "SUCCESS"
 		if err != nil {
-			if execCtx.Err() == context.DeadlineExceeded {
+			switch execCtx.Err() {
+			case context.DeadlineExceeded:
 				status = "TIMED OUT"
-			} else if execCtx.Err() == context.Canceled {
+			case context.Canceled:
 				status = "CANCELLED"
-			} else {
+			default:
 				status = "FAILED"
 			}
 		}
@@ -102,17 +104,20 @@ func (s *Server) handleAgentTriggerVerificationTool(ctx context.Context, args ma
 		}
 
 		msg := fmt.Sprintf("Verification %s for target '%s'.\n\nOutput:\n%s", status, target, outStr)
-		_ = s.SendMessageToClient(msg, "system", "high")
+		logging.LogSwallowedError(s.SendMessageToClient(msg, "system", "high"))
 	}
 
 	if pgm != nil {
-		_, _ = pgm.SpawnGoroutine(
+		spawnCtx, unreg := pgm.SpawnGoroutine(
 			fmt.Sprintf("trigger_verification-%d", time.Now().UnixNano()),
 			"trigger_verification",
 			fmt.Sprintf("Running verification for target: %s", target),
 			false, // Not critical for shutdown
 			workerFunc,
 		)
+		if spawnCtx != nil && unreg == nil {
+			logging.LogSwallowedError(fmt.Errorf("SpawnGoroutine returned nil unregister callback"))
+		}
 	} else {
 		// Run synchronously if no PGM (should only happen in simple mode/tests)
 		goroutinelabels.NewGoroutine("mcp_trigger_verification", fmt.Sprintf("background verification: %s", target)).

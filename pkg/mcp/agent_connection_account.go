@@ -97,7 +97,7 @@ func handleAgentConnectionCreateAccount(ctx context.Context, s *Server, info obs
 
 	// BLI-860: Notify the new agent so they can re-initialize with the account and get proper permissions.
 	notificationMsg := accountCreatedNotificationMessage(accountID)
-	_ = s.SendMessageToClientByID(info.ClientID, notificationMsg, "account_created", "high")
+	logging.LogSwallowedError(s.SendMessageToClientByID(info.ClientID, notificationMsg, "account_created", "high"))
 }
 
 func sanitizeUsername(clientID string) string {

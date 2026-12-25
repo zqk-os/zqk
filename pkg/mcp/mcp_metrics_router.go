@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -95,7 +96,7 @@ func (r *MCPMetricsRouter) Emit(ctx context.Context, eventCtx any) error {
 	recorder := r.getMCPMetricsRecorder()
 	if recorder != nil && recorder.IsEnabled() {
 		builder := r.buildMCPMetric(operationType, metricsData, duration, err)
-		_ = recorder.Record(operationType, builder)
+		logging.LogSwallowedError(recorder.Record(operationType, builder))
 	}
 
 	return nil

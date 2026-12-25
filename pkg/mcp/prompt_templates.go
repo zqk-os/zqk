@@ -121,7 +121,7 @@ func (s *Server) loadStoredPromptTemplates(ctx context.Context) []casPromptTempl
 	filter := map[string]any{
 		objects.FieldKeyKind: objects.KindPromptTemplate,
 	}
-	resultAny, err := s.storageProvider.List(ctx, secCtx, pkgctx.NewStorageContext(), filter)
+	resultAny, err := s.storageProvider.List(ctx, secCtx, pkgctx.GetStorageContext(), filter)
 	if err != nil {
 		return nil
 	}

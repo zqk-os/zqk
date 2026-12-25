@@ -134,7 +134,7 @@ func (p *ProxyForwarder) Start(ctx context.Context) error {
 		for backendActive {
 			select {
 			case <-ctx.Done():
-				_ = conn.Close()
+				logging.LogSwallowedError(conn.Close())
 				return ctx.Err()
 			case <-backendDone:
 				backendActive = false
@@ -142,7 +142,7 @@ func (p *ProxyForwarder) Start(ctx context.Context) error {
 			case msg, ok := <-clientMsgs:
 				if !ok {
 					// Client closed
-					_ = conn.Close()
+					logging.LogSwallowedError(conn.Close())
 					return nil
 				}
 				err := transport.WriteMessage(backendWriter, msg.data, msg.format)
@@ -156,7 +156,7 @@ func (p *ProxyForwarder) Start(ctx context.Context) error {
 			}
 		}
 
-		_ = conn.Close()
+		logging.LogSwallowedError(conn.Close())
 		p.mu.Lock()
 		p.backendConn = nil
 		p.mu.Unlock()

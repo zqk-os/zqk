@@ -5,12 +5,14 @@ package mcp
 import (
 	"os"
 	"os/exec"
+
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 func setCommandProcessGroup(cmd *exec.Cmd) {}
 
 func killProcessGroupNeg(pid int) {
 	if p, err := os.FindProcess(pid); err == nil {
-		_ = p.Kill()
+		logging.LogSwallowedError(p.Kill())
 	}
 }

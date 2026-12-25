@@ -7,7 +7,13 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/zqk-os/zqk/pkg/objects"
 )
+
+func isObjectCreateOrUpdateCmd(args map[string]any) bool {
+	cmdPath := objects.GetString(args, "_command_path")
+	return strings.HasPrefix(cmdPath, "object create") || strings.HasPrefix(cmdPath, "object update")
+}
 
 // DefaultPositionalArgumentNames defines the default positional argument names
 // These are arguments that should be passed as positional args (not flags) to CLI commands
@@ -79,10 +85,8 @@ func ExtractPositionalArguments(args map[string]any, server *Server) []string {
 		}
 
 		// Special case: 'id' is a flag field for object create/update, not positional
-		if key == "id" {
-			if cmdPath, ok := args["_command_path"].(string); ok && (strings.HasPrefix(cmdPath, "object create") || strings.HasPrefix(cmdPath, "object update")) {
-				continue
-			}
+		if key == "id" && isObjectCreateOrUpdateCmd(args) {
+			continue
 		}
 
 		if !slices.Contains(positionalArgNames, key) {
@@ -121,10 +125,8 @@ func ExtractFlags(args map[string]any, server *Server) []string {
 		}
 
 		isPositional := slices.Contains(positionalArgNames, key)
-		if key == "id" {
-			if cmdPath, ok := args["_command_path"].(string); ok && (strings.HasPrefix(cmdPath, "object create") || strings.HasPrefix(cmdPath, "object update")) {
-				isPositional = false
-			}
+		if key == "id" && isObjectCreateOrUpdateCmd(args) {
+			isPositional = false
 		}
 
 		if isPositional {
@@ -177,12 +179,10 @@ func ExtractFlags(args map[string]any, server *Server) []string {
 			}
 		default:
 			// Special handling for 'id' on object create/update commands
-			if flagKey == "id" {
-				if cmdPath, ok := args["_command_path"].(string); ok && (strings.HasPrefix(cmdPath, "object create") || strings.HasPrefix(cmdPath, "object update")) {
-					// Translate id to --field id=value
-					flags = append(flags, "--field", fmt.Sprintf("id=%v", value))
-					continue
-				}
+			if flagKey == "id" && isObjectCreateOrUpdateCmd(args) {
+				// Translate id to --field id=value
+				flags = append(flags, "--field", fmt.Sprintf("id=%v", value))
+				continue
 			}
 			// Convert other types to string
 			flags = append(flags, flagName, fmt.Sprintf("%v", value))

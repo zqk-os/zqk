@@ -348,241 +348,18 @@ func (g *GraphConnectionManager) QueryStateAware(ctx context.Context, queryType 
 		return nil, nil, err
 	}
 
-	results := []any{}
 	metrics := map[string]any{}
+	var results []any
 
 	switch queryType {
 	case "active_items":
-		// Find all active items
-		err = pool.Execute(ctx, func(conn provider.GraphConnection) error {
-			filter := provider.NodeFilter{
-				Properties: map[string]any{
-					objects.FieldKeyStatus: []any{"active", "in_progress"},
-				},
-			}
-			// Apply additional filters if provided
-			maps.Copy(filter.Properties, filters)
-
-			nodes, err := conn.ListNodes(ctx, filter)
-			if err != nil {
-				return err
-			}
-
-			for _, node := range nodes {
-				results = append(results, nodeToMap(node))
-			}
-
-			return nil
-		})
-
+		results, err = g.queryActiveItems(ctx, pool, filters)
 	case "blocked_items":
-		// Find items that are blocked (have unresolved dependencies or BLOCKS relationships)
-		err = pool.Execute(ctx, func(conn provider.GraphConnection) error {
-			// Strategy: Find items that:
-			// 1. Have status="blocked"
-			// 2. Have DEPENDS_ON relationships to incomplete items
-			// 3. Have BLOCKS relationships pointing to them
-
-			// First, find items with status="blocked"
-			blockedFilter := provider.NodeFilter{
-				Properties: map[string]any{
-					objects.FieldKeyStatus: objects.ObjectStatusBlocked,
-				},
-			}
-			// Apply additional filters if provided
-			maps.Copy(blockedFilter.Properties, filters)
-
-			blockedNodes, err := conn.ListNodes(ctx, blockedFilter)
-			if err != nil {
-				return err
-			}
-
-			// Add explicitly blocked items
-			for _, node := range blockedNodes {
-				results = append(results, nodeToMap(node))
-			}
-
-			// Find items blocked by DEPENDS_ON relationships to incomplete items
-			// Get all nodes with DEPENDS_ON outgoing edges
-			dependsOnFilter := provider.EdgeFilter{
-				Type:  "DEPENDS_ON",
-				Limit: 1000, // Reasonable limit
-			}
-			dependsOnEdges, err := conn.ListEdges(ctx, dependsOnFilter)
-			if err == nil {
-				seenBlocked := make(map[string]bool)
-				for _, edge := range dependsOnEdges {
-					// Check if the dependency (target) is incomplete
-					targetNode, err := conn.GetNode(ctx, edge.ToID, nil)
-					if err == nil && targetNode != nil {
-						status, _ := targetNode.Properties[objects.FieldKeyStatus].(string)
-						// Item is blocked if dependency is not complete (BLI-958: terminal statuses could come from config/lifecycle)
-						if status != graphStatusComplete && status != objects.ObjectStatusArchived {
-							// The source item (edge.FromID) is blocked
-							if !seenBlocked[edge.FromID] {
-								sourceNode, err := conn.GetNode(ctx, edge.FromID, nil)
-								if err == nil && sourceNode != nil {
-									results = append(results, nodeToMap(sourceNode))
-									seenBlocked[edge.FromID] = true
-								}
-							}
-						}
-					}
-				}
-			}
-
-			// Find items blocked by BLOCKS relationships (incoming BLOCKS edges)
-			blocksFilter := provider.EdgeFilter{
-				Type:  "BLOCKS",
-				Limit: 1000,
-			}
-			blocksEdges, err := conn.ListEdges(ctx, blocksFilter)
-			if err == nil {
-				seenBlocked := make(map[string]bool)
-				for _, edge := range blocksEdges {
-					// The target of a BLOCKS edge is blocked
-					if !seenBlocked[edge.ToID] {
-						blockedNode, err := conn.GetNode(ctx, edge.ToID, nil)
-						if err == nil && blockedNode != nil {
-							// Check if already in results
-							alreadyAdded := false
-							for _, result := range results {
-								if resultMap, ok := result.(map[string]any); ok {
-									if resultMap[objects.FieldKeyID] == blockedNode.ID {
-										alreadyAdded = true
-										break
-									}
-								}
-							}
-							if !alreadyAdded {
-								results = append(results, nodeToMap(blockedNode))
-								seenBlocked[edge.ToID] = true
-							}
-						}
-					}
-				}
-			}
-
-			return nil
-		})
-
+		results, err = g.queryBlockedItems(ctx, pool, filters)
 	case "dependencies":
-		// Find dependency chains using DEPENDS_ON relationships
-		err = pool.Execute(ctx, func(conn provider.GraphConnection) error {
-			// If a specific item ID is provided, find its dependency chain
-			startID, hasStartID := filters[objects.FieldKeyID].(string)
-
-			if hasStartID && startID != emptyValue {
-				// Traverse dependency chain starting from the specified item
-				traversal := provider.TraversalQuery{
-					StartNodeID:  startID,
-					Relationship: "DEPENDS_ON",
-					Direction:    provider.DirectionOutgoing,
-					MaxDepth:     10, // Reasonable depth limit
-					Filter:       provider.NodeFilter{},
-				}
-
-				result, err := conn.ExecuteTraversal(ctx, traversal)
-				if err == nil {
-					for _, node := range result.Nodes {
-						results = append(results, nodeToMap(node))
-					}
-				}
-			} else {
-				// Find all items with dependencies (have DEPENDS_ON outgoing edges)
-				dependsOnFilter := provider.EdgeFilter{
-					Type:  "DEPENDS_ON",
-					Limit: 1000,
-				}
-				dependsOnEdges, err := conn.ListEdges(ctx, dependsOnFilter)
-				if err == nil {
-					seen := make(map[string]bool)
-					for _, edge := range dependsOnEdges {
-						// Include both source and target in results
-						if !seen[edge.FromID] {
-							sourceNode, err := conn.GetNode(ctx, edge.FromID, nil)
-							if err == nil && sourceNode != nil {
-								nodeMap := nodeToMap(sourceNode)
-								// Add dependency info
-								nodeMap[graphMapKeyDependsOn] = edge.ToID
-								results = append(results, nodeMap)
-								seen[edge.FromID] = true
-							}
-						}
-						if !seen[edge.ToID] {
-							targetNode, err := conn.GetNode(ctx, edge.ToID, nil)
-							if err == nil && targetNode != nil {
-								nodeMap := nodeToMap(targetNode)
-								// Add reverse dependency info
-								nodeMap[graphMapKeyRequiredBy] = edge.FromID
-								results = append(results, nodeMap)
-								seen[edge.ToID] = true
-							}
-						}
-					}
-				}
-			}
-
-			return nil
-		})
-
+		results, err = g.queryDependencies(ctx, pool, filters)
 	case "progress":
-		// Calculate progress metrics across hierarchies
-		err = pool.Execute(ctx, func(conn provider.GraphConnection) error {
-			// If a specific item ID is provided, calculate progress for that item and its children
-			startID, hasStartID := filters[objects.FieldKeyID].(string)
-
-			if hasStartID && startID != emptyValue {
-				progress, err := calculateProgressForNode(ctx, conn, startID)
-				if err == nil {
-					results = append(results, progress)
-					if includeMetrics {
-						metrics[graphMapKeyProgress] = progress
-					}
-				}
-			} else {
-				// Calculate system-wide progress metrics
-				// Count items by status across all object types
-				statusCounts := make(map[string]int)
-				totalCount := 0
-
-				// Get all nodes (no filter)
-				allNodesFilter := provider.NodeFilter{
-					Limit: 10000, // Reasonable limit for progress calculation
-				}
-				allNodes, err := conn.ListNodes(ctx, allNodesFilter)
-				if err == nil {
-					for _, node := range allNodes {
-						totalCount++
-						if status, ok := node.Properties[objects.FieldKeyStatus].(string); ok {
-							statusCounts[status]++
-						}
-					}
-				}
-
-				// Calculate completion percentage
-				completeCount := statusCounts[graphStatusComplete] + statusCounts[objects.ObjectStatusArchived]
-				completionPercent := 0.0
-				if totalCount > 0 {
-					completionPercent = float64(completeCount) / float64(totalCount) * 100.0
-				}
-
-				progressData := map[string]any{
-					"total_items":        totalCount,
-					"status_breakdown":   statusCounts,
-					"complete_count":     completeCount,
-					"completion_percent": completionPercent,
-				}
-
-				results = append(results, progressData)
-				if includeMetrics {
-					metrics[graphMapKeyProgress] = progressData
-				}
-			}
-
-			return nil
-		})
-
+		results, err = g.queryProgress(ctx, pool, filters, includeMetrics, metrics)
 	default:
 		return nil, nil, errfmt.Errorf("unknown query_type: %s", queryType)
 	}
@@ -592,6 +369,203 @@ func (g *GraphConnectionManager) QueryStateAware(ctx context.Context, queryType 
 	}
 
 	return results, metrics, nil
+}
+
+func (g *GraphConnectionManager) queryActiveItems(ctx context.Context, pool provider.ConnectionPool, filters map[string]any) ([]any, error) {
+	results := []any{}
+	err := pool.Execute(ctx, func(conn provider.GraphConnection) error {
+		filter := provider.NodeFilter{
+			Properties: map[string]any{
+				objects.FieldKeyStatus: []any{"active", "in_progress"},
+			},
+		}
+		maps.Copy(filter.Properties, filters)
+
+		nodes, err := conn.ListNodes(ctx, filter)
+		if err != nil {
+			return err
+		}
+
+		for _, node := range nodes {
+			results = append(results, nodeToMap(node))
+		}
+		return nil
+	})
+	return results, err
+}
+
+func (g *GraphConnectionManager) queryBlockedItems(ctx context.Context, pool provider.ConnectionPool, filters map[string]any) ([]any, error) {
+	results := []any{}
+	err := pool.Execute(ctx, func(conn provider.GraphConnection) error {
+		blockedFilter := provider.NodeFilter{
+			Properties: map[string]any{
+				objects.FieldKeyStatus: objects.ObjectStatusBlocked,
+			},
+		}
+		maps.Copy(blockedFilter.Properties, filters)
+
+		blockedNodes, err := conn.ListNodes(ctx, blockedFilter)
+		if err != nil {
+			return err
+		}
+
+		for _, node := range blockedNodes {
+			results = append(results, nodeToMap(node))
+		}
+
+		results = appendDependencyBlockedItems(ctx, conn, results)
+		results = appendIncomingBlocksItems(ctx, conn, results)
+		return nil
+	})
+	return results, err
+}
+
+func appendDependencyBlockedItems(ctx context.Context, conn provider.GraphConnection, results []any) []any {
+	dependsOnEdges, err := conn.ListEdges(ctx, provider.EdgeFilter{Type: "DEPENDS_ON", Limit: 1000})
+	if err != nil {
+		return results
+	}
+	seenBlocked := make(map[string]bool)
+	for _, edge := range dependsOnEdges {
+		targetNode, err := conn.GetNode(ctx, edge.ToID, nil)
+		if err != nil || targetNode == nil {
+			continue
+		}
+		status := objects.GetString(targetNode.Properties, objects.FieldKeyStatus)
+		if status == graphStatusComplete || status == objects.ObjectStatusArchived || seenBlocked[edge.FromID] {
+			continue
+		}
+		sourceNode, err := conn.GetNode(ctx, edge.FromID, nil)
+		if err == nil && sourceNode != nil {
+			results = append(results, nodeToMap(sourceNode))
+			seenBlocked[edge.FromID] = true
+		}
+	}
+	return results
+}
+
+func appendIncomingBlocksItems(ctx context.Context, conn provider.GraphConnection, results []any) []any {
+	blocksEdges, err := conn.ListEdges(ctx, provider.EdgeFilter{Type: "BLOCKS", Limit: 1000})
+	if err != nil {
+		return results
+	}
+	seenBlocked := make(map[string]bool)
+	for _, edge := range blocksEdges {
+		if seenBlocked[edge.ToID] {
+			continue
+		}
+		blockedNode, err := conn.GetNode(ctx, edge.ToID, nil)
+		if err != nil || blockedNode == nil {
+			continue
+		}
+		if !containsGraphResultID(results, blockedNode.ID) {
+			results = append(results, nodeToMap(blockedNode))
+			seenBlocked[edge.ToID] = true
+		}
+	}
+	return results
+}
+
+func containsGraphResultID(results []any, id string) bool {
+	for _, result := range results {
+		if resultMap, ok := result.(map[string]any); ok && resultMap[objects.FieldKeyID] == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *GraphConnectionManager) queryDependencies(ctx context.Context, pool provider.ConnectionPool, filters map[string]any) ([]any, error) {
+	results := []any{}
+	err := pool.Execute(ctx, func(conn provider.GraphConnection) error {
+		startID := objects.GetString(filters, objects.FieldKeyID)
+		if startID != emptyValue {
+			traversal := provider.TraversalQuery{
+				StartNodeID:  startID,
+				Relationship: "DEPENDS_ON",
+				Direction:    provider.DirectionOutgoing,
+				MaxDepth:     10,
+				Filter:       provider.NodeFilter{},
+			}
+			result, err := conn.ExecuteTraversal(ctx, traversal)
+			if err == nil {
+				for _, node := range result.Nodes {
+					results = append(results, nodeToMap(node))
+				}
+			}
+			return nil
+		}
+
+		if dependsOnEdges, err := conn.ListEdges(ctx, provider.EdgeFilter{Type: "DEPENDS_ON", Limit: 1000}); err == nil {
+			seen := make(map[string]bool)
+			for _, edge := range dependsOnEdges {
+				if !seen[edge.FromID] {
+					if sourceNode, err := conn.GetNode(ctx, edge.FromID, nil); err == nil && sourceNode != nil {
+						nodeMap := nodeToMap(sourceNode)
+						nodeMap[graphMapKeyDependsOn] = edge.ToID
+						results = append(results, nodeMap)
+						seen[edge.FromID] = true
+					}
+				}
+				if !seen[edge.ToID] {
+					if targetNode, err := conn.GetNode(ctx, edge.ToID, nil); err == nil && targetNode != nil {
+						nodeMap := nodeToMap(targetNode)
+						nodeMap[graphMapKeyRequiredBy] = edge.FromID
+						results = append(results, nodeMap)
+						seen[edge.ToID] = true
+					}
+				}
+			}
+		}
+		return nil
+	})
+	return results, err
+}
+
+func (g *GraphConnectionManager) queryProgress(ctx context.Context, pool provider.ConnectionPool, filters map[string]any, includeMetrics bool, metrics map[string]any) ([]any, error) {
+	results := []any{}
+	err := pool.Execute(ctx, func(conn provider.GraphConnection) error {
+		startID := objects.GetString(filters, objects.FieldKeyID)
+		if startID != emptyValue {
+			if progress, err := calculateProgressForNode(ctx, conn, startID); err == nil {
+				results = append(results, progress)
+				if includeMetrics {
+					metrics[graphMapKeyProgress] = progress
+				}
+			}
+			return nil
+		}
+
+		statusCounts := make(map[string]int)
+		totalCount := 0
+		if allNodes, err := conn.ListNodes(ctx, provider.NodeFilter{Limit: 10000}); err == nil {
+			for _, node := range allNodes {
+				totalCount++
+				if status := objects.GetString(node.Properties, objects.FieldKeyStatus); status != "" {
+					statusCounts[status]++
+				}
+			}
+		}
+
+		completeCount := statusCounts[graphStatusComplete] + statusCounts[objects.ObjectStatusArchived]
+		completionPercent := 0.0
+		if totalCount > 0 {
+			completionPercent = float64(completeCount) / float64(totalCount) * 100.0
+		}
+
+		progressData := map[string]any{
+			"total_items":        totalCount,
+			"status_breakdown":   statusCounts,
+			"complete_count":     completeCount,
+			"completion_percent": completionPercent,
+		}
+		results = append(results, progressData)
+		if includeMetrics {
+			metrics[graphMapKeyProgress] = progressData
+		}
+		return nil
+	})
+	return results, err
 }
 
 // findRelatedNodesWithDepth finds nodes connected to the given node via relationships

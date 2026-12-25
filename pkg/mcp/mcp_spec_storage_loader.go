@@ -41,7 +41,7 @@ func (loader *StorageMCPSpecLoader) LoadMCPSpecs(ctx context.Context, secCtx *pk
 		return nil, errfmt.Errorf("storage provider not set")
 	}
 
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	// Use ListWithConfig helper if available, otherwise use direct List
 	// Create a filter for mcp_spec objects
@@ -88,15 +88,16 @@ func (loader *StorageMCPSpecLoader) convertObjectToSpec(obj map[string]any) (*MC
 	// Extract spec data - can be in "spec" field (YAML string) or directly as object fields
 	var specData map[string]any
 
-	// Try "spec" field first (YAML string)
-	if specStr, ok := obj[objects.FieldKeySpec].(string); ok {
-		if err := yaml.Unmarshal([]byte(specStr), &specData); err != nil {
+	// Try "spec" field first (YAML string or map)
+	switch rawSpec := obj[objects.FieldKeySpec].(type) {
+	case string:
+		if err := yaml.Unmarshal([]byte(rawSpec), &specData); err != nil {
 			return nil, errfmt.Newf("failed to unmarshal spec YAML").Wrap(err)
 		}
-	} else if specMap, ok := obj[objects.FieldKeySpec].(map[string]any); ok {
+	case map[string]any:
 		// Spec is already a map
-		specData = specMap
-	} else {
+		specData = rawSpec
+	default:
 		// Try to use object fields directly (for objects that store spec inline)
 		specData = obj
 	}

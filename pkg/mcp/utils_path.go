@@ -22,7 +22,7 @@ func ExtractGroupFromPath(path string) string {
 // Returns normalized command path or error if not found.
 func ExtractCommandPath(args map[string]any) (string, error) {
 	// Try direct command path first
-	if commandPath, ok := args["_command_path"].(string); ok && commandPath != emptyValue {
+	if commandPath := objects.GetString(args, "_command_path"); commandPath != emptyValue {
 		return NormalizeCommandPath(commandPath), nil
 	}
 
