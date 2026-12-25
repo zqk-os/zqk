@@ -118,6 +118,13 @@ The architecture is built on four core pillars:
 
 ---
 
+## Zero-Debt Governance & v0.15.5 Velocity ADRs
+
+- **[Repository-Wide Zero `qa_ast` Debt and `TimeoutMutex` Budget Governance ADR](./ADR_REPO_WIDE_ZERO_QA_AST_DEBT_AND_TIMEOUT_MUTEX_BUDGET_GOVERNANCE.md)**: Locks 100.0% zero blocking production `qa_ast` debt across all 4,945 Go files (`pkg/`, `internal/`, and `cmd/`), zero `hygiene/duplication` warnings (`0 errors, 0 warnings`), and explicit 2s `TimeoutMutex` acquisition budgets for high-contention `reverse_reference_index_*` operations.
+- **[Bulk-Seeding CAS Defer-Flush and `work_done` Terminal Lifecycle Progression ADR](./ADR_BULK_SEEDING_DEFER_FLUSH_AND_WORK_DONE_LIFECYCLE_CONTRACT.md)**: Codifies context-scoped bulk CAS listing-index defer-flush with mandatory fail-closed end-of-phase flushes (cutting cold greenfield `zqk init` from 46.5s–63s to ~5.9s), absolute `ZQK_BIN` canonicalization across open-core scripts, and honoring `work_done: true` terminal statuses (`release -> released`) in forward lifecycle progression.
+
+---
+
 ## Deterministic Testing & Race Verification
 
 - **Race Detection & Teardown Safety**: All background test workers run with explicit lifecycle synchronization (`sync.WaitGroup`, channels, or `goroutinelabels.Pool`) rather than arbitrary sleeps.
