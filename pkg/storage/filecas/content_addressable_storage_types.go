@@ -107,6 +107,9 @@ func (cas *ContentAddressableStorage) GetIndex() *IDIndex {
 }
 
 func (cas *ContentAddressableStorage) SetIndexMappingInMemory(objectID, hash string, bucketKey ...string) {
+	if cas == nil || cas.index == nil {
+		return
+	}
 	cas.clearNegativeMiss(objectID)
 	logging.LogSwallowedError(concurrency.RunInLockOrLog(&cas.index.Mu, locknames.LockNameCasSetIndexMappingMemory, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		if cas.index.Mappings == nil {
@@ -151,6 +154,9 @@ func (cas *ContentAddressableStorage) HealIndexMappingAsync(objectID, hash strin
 // Same-process reads (e.g. GetHashForID, Read) then see the removal before the write-queue
 // worker persists it. Persistence is still done by the queue so disk stays consistent.
 func (cas *ContentAddressableStorage) removeIndexMappingInMemory(objectID string) {
+	if cas == nil || cas.index == nil {
+		return
+	}
 	cas.clearNegativeMiss(objectID)
 	logging.LogSwallowedError(concurrency.RunInLockOrLog(&cas.index.Mu, locknames.LockNameCasRemoveIndexMappingMemory, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		delete(cas.index.Mappings, objectID)
