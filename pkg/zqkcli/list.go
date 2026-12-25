@@ -48,9 +48,11 @@ func NewInternalListCmd() *cobra.Command {
 	cmd.Flags().Bool("all", false, "Show all objects (including regular public objects)")
 
 	// Field-aware flag completions for internal list (group-by/sort-by/filter).
-	_ = cmd.RegisterFlagCompletionFunc("group-by", internalCompleteGroupBy)
-	_ = cmd.RegisterFlagCompletionFunc("sort-by", internalCompleteSortBy)
-	_ = cmd.RegisterFlagCompletionFunc("filter", internalCompleteFilterField)
+	registerInternalFlagCompletions(cmd,
+		flagCompletionEntry{name: "group-by", fn: internalCompleteGroupBy},
+		flagCompletionEntry{name: "sort-by", fn: internalCompleteSortBy},
+		flagCompletionEntry{name: "filter", fn: internalCompleteFilterField},
+	)
 
 	ensureCmdAnnotations(cmd)
 	cmd.Annotations[AnnotationKindValidate] = KindValidateInternalListOptional
@@ -142,7 +144,7 @@ func runInternalList(cmd *cobra.Command, args []string) error {
 }
 
 // listAllInternalObjects lists all internal/built-in objects across all kinds
-func listAllInternalObjects(cmd *cobra.Command, proc *cli.Processor, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, builtInOnly, internalOnly, allObjects bool, projectRoot string, groupBy string, idsOnly bool) error {
+func listAllInternalObjects(cmd *cobra.Command, proc *cli.Processor, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *internalQueryContext, builtInOnly, internalOnly, allObjects bool, projectRoot string, groupBy string, idsOnly bool) error {
 	// Get all discoverable kinds
 	fieldRegistry := objects.GetGlobalFieldRegistry()
 	profile := proc.Context().Profile

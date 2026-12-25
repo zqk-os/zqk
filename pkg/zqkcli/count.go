@@ -84,8 +84,10 @@ Examples:
 	countCmd.Flags().Bool("all", false, "Count all objects (including regular public objects)")
 
 	// Field-aware flag completions for internal count (group-by + filter).
-	_ = countCmd.RegisterFlagCompletionFunc("group-by", internalCompleteGroupBy)
-	_ = countCmd.RegisterFlagCompletionFunc("filter", internalCompleteFilterField)
+	registerInternalFlagCompletions(countCmd,
+		flagCompletionEntry{name: "group-by", fn: internalCompleteGroupBy},
+		flagCompletionEntry{name: "filter", fn: internalCompleteFilterField},
+	)
 
 	ensureCmdAnnotations(countCmd)
 	countCmd.Annotations[AnnotationKindValidate] = KindValidateCountArg0
@@ -93,23 +95,25 @@ Examples:
 	return countCmd
 }
 
-//nolint:gocyclo // Function orchestrates count operations; complexity reduced via helper functions
+func resolveValidatedKindsForCount(cmd *cobra.Command, projectRoot string, args []string) ([]string, error) {
+	if len(args) == 0 {
+		return nil, nil
+	}
+	if list, ok := kindsListFromInternalPRERun(cmd); ok {
+		return list, nil
+	}
+	return parseKindsFromArg(projectRoot, args[0])
+}
+
 func runInternalCount(cmd *cobra.Command, args []string) error {
 	proc, projectRoot, err := newInternalProcessorWithRoot(cmd)
 	if err != nil {
 		return err
 	}
 
-	var validatedKinds []string
-	if len(args) > 0 {
-		if list, ok := kindsListFromInternalPRERun(cmd); ok {
-			validatedKinds = list
-		} else {
-			validatedKinds, err = parseKindsFromArg(projectRoot, args[0])
-			if err != nil {
-				return err
-			}
-		}
+	validatedKinds, err := resolveValidatedKindsForCount(cmd, projectRoot, args)
+	if err != nil {
+		return err
 	}
 
 	// Parse flags
@@ -143,7 +147,7 @@ func runInternalCount(cmd *cobra.Command, args []string) error {
 }
 
 // countAllKinds counts objects for all discoverable kinds
-func countAllKinds(cmd *cobra.Command, proc *cli.Processor, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, flags *CountFlags) error {
+func countAllKinds(cmd *cobra.Command, proc *cli.Processor, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *internalQueryContext, flags *CountFlags) error {
 	registry := objects.GetGlobalFieldRegistry()
 	if err := registry.LoadFields(); err != nil {
 		logging.FluentEvent(proc.Logger()).Error("Failed to load field registry", err).Log()
@@ -204,7 +208,7 @@ func internalCountScopeNote(allObjects bool) string {
 }
 
 // countMultipleKinds counts objects for multiple specified kinds
-func countMultipleKinds(cmd *cobra.Command, proc *cli.Processor, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, kinds []string, flags *CountFlags) error {
+func countMultipleKinds(cmd *cobra.Command, proc *cli.Processor, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *internalQueryContext, kinds []string, flags *CountFlags) error {
 	format := proc.Format()
 	logging.FluentEvent(proc.Logger()).Debug("Counting objects for multiple kinds").
 		Int("kind_count", len(kinds)).
@@ -221,27 +225,23 @@ func countMultipleKinds(cmd *cobra.Command, proc *cli.Processor, storageProvider
 	return outputAllKindsCount(cmd, counts, string(format), scopeNote)
 }
 
-func executeParallelKindCounts(
-	ctx context.Context,
-	proc *cli.Processor,
-	storageProvider storage.ObjectStorageProvider,
-	secCtx *pkgctx.SecurityContext,
-	storageCtx *pkgctx.StorageContext,
-	kinds []string,
-	flags *CountFlags,
-	useList bool,
-	warnOnError bool,
-) (map[string]int, error) {
-	counts := make(map[string]int)
-	const maxWorkers = 10 // Limit concurrent counts to avoid overwhelming I/O
-	numWorkers := maxWorkers
-	if len(kinds) < numWorkers {
-		numWorkers = len(kinds)
-	}
-	if numWorkers == 0 {
-		return counts, nil
-	}
+type countKindResult struct {
+	kind  string
+	count int
+	err   error
+}
 
+type countWorkerConfig struct {
+	proc            *cli.Processor
+	storageProvider storage.ObjectStorageProvider
+	secCtx          *pkgctx.SecurityContext
+	storageCtx      *internalQueryContext
+	flags           *CountFlags
+	useList         bool
+	warnOnError     bool
+}
+
+func enqueueCountKinds(ctx context.Context, kinds []string) (<-chan string, error) {
 	workCh := make(chan string, len(kinds))
 	for _, kind := range kinds {
 		select {
@@ -251,46 +251,99 @@ func executeParallelKindCounts(
 		}
 	}
 	close(workCh)
+	return workCh, nil
+}
 
-	type countResult struct {
-		kind  string
-		count int
-		err   error
+func runCountWorker(workerCtx context.Context, cfg countWorkerConfig, workCh <-chan string, results chan<- countKindResult) error {
+	for {
+		select {
+		case <-workerCtx.Done():
+			return workerCtx.Err()
+		case kind, ok := <-workCh:
+			if !ok {
+				return nil
+			}
+			count, err := countKind(cfg.proc, cfg.storageProvider, cfg.secCtx, cfg.storageCtx, kind, cfg.flags, cfg.useList)
+			if err != nil && cfg.warnOnError {
+				logging.FluentEvent(cfg.proc.Logger()).Warn("Failed to count objects for kind").
+					String("kind", kind).
+					WithError(err).
+					Log()
+				count = 0
+			}
+			select {
+			case <-workerCtx.Done():
+				return workerCtx.Err()
+			case results <- countKindResult{kind: kind, count: count, err: err}:
+			}
+		}
 	}
-	results := make(chan countResult, len(kinds))
+}
+
+func collectKindCounts(proc *cli.Processor, results <-chan countKindResult, warnOnError, includeZero bool) map[string]int {
+	counts := make(map[string]int)
+	for res := range results {
+		if res.err != nil && !warnOnError {
+			logging.FluentEvent(proc.Logger()).Debug("Skipping kind due to error").
+				String("kind", res.kind).
+				WithError(res.err).
+				Log()
+			continue
+		}
+		counts[res.kind] = res.count
+	}
+	if !includeZero {
+		for kind, n := range counts {
+			if n == 0 {
+				delete(counts, kind)
+			}
+		}
+	}
+	return counts
+}
+
+func executeParallelKindCounts(
+	ctx context.Context,
+	proc *cli.Processor,
+	storageProvider storage.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	storageCtx *internalQueryContext,
+	kinds []string,
+	flags *CountFlags,
+	useList bool,
+	warnOnError bool,
+) (map[string]int, error) {
+	const maxWorkers = 10 // Limit concurrent counts to avoid overwhelming I/O
+	numWorkers := min(maxWorkers, len(kinds))
+	if numWorkers == 0 {
+		return map[string]int{}, nil
+	}
+
+	workCh, err := enqueueCountKinds(ctx, kinds)
+	if err != nil {
+		return nil, err
+	}
+
+	results := make(chan countKindResult, len(kinds))
+	cfg := countWorkerConfig{
+		proc:            proc,
+		storageProvider: storageProvider,
+		secCtx:          secCtx,
+		storageCtx:      storageCtx,
+		flags:           flags,
+		useList:         useList,
+		warnOnError:     warnOnError,
+	}
 
 	var wg sync.WaitGroup
 	bud := goroutinelabels.DefaultBudget()
 	for w := 0; w < numWorkers; w++ {
-		workerID := w
-		workerBuilder := goroutinelabels.NewGoroutine("internal_count_worker", fmt.Sprintf("counting objects (worker %d of %d)", workerID, numWorkers))
+		workerBuilder := goroutinelabels.NewGoroutine("internal_count_worker", fmt.Sprintf("counting objects (worker %d of %d)", w, numWorkers))
 		if bud != nil {
 			workerBuilder = workerBuilder.WithBudget(bud)
 		}
 		workerBuilder.WithWaitGroup(&wg).StartWithContext(ctx, func(workerCtx context.Context) error {
-			for {
-				select {
-				case <-workerCtx.Done():
-					return workerCtx.Err()
-				case kind, ok := <-workCh:
-					if !ok {
-						return nil
-					}
-					count, err := countKind(proc, storageProvider, secCtx, storageCtx, kind, flags, useList)
-					if err != nil && warnOnError {
-						logging.FluentEvent(proc.Logger()).Warn("Failed to count objects for kind").
-							String("kind", kind).
-							WithError(err).
-							Log()
-						count = 0
-					}
-					select {
-					case <-workerCtx.Done():
-						return workerCtx.Err()
-					case results <- countResult{kind: kind, count: count, err: err}:
-					}
-				}
-			}
+			return runCountWorker(workerCtx, cfg, workCh, results)
 		})
 	}
 
@@ -305,32 +358,11 @@ func executeParallelKindCounts(
 		wg.Wait()
 	})
 
-	for res := range results {
-		if res.err != nil {
-			if !warnOnError {
-				logging.FluentEvent(proc.Logger()).Debug("Skipping kind due to error").
-					String("kind", res.kind).
-					WithError(res.err).
-					Log()
-				continue
-			}
-		}
-		counts[res.kind] = res.count
-	}
-
-	if !flags.IncludeZeroCount {
-		for kind, n := range counts {
-			if n == 0 {
-				delete(counts, kind)
-			}
-		}
-	}
-
-	return counts, nil
+	return collectKindCounts(proc, results, warnOnError, flags.IncludeZeroCount), nil
 }
 
 // countSingleKind counts objects for a single kind
-func countSingleKind(cmd *cobra.Command, proc *cli.Processor, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, kind string, flags *CountFlags) error {
+func countSingleKind(cmd *cobra.Command, proc *cli.Processor, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *internalQueryContext, kind string, flags *CountFlags) error {
 	logging.FluentEvent(proc.Logger()).Debug("Counting internal objects").
 		String("kind", kind).
 		Int("filter_count", len(flags.Filters)).
@@ -347,7 +379,7 @@ func countSingleKind(cmd *cobra.Command, proc *cli.Processor, storageProvider st
 }
 
 // countKind counts objects for a single kind
-func countKind(proc *cli.Processor, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, kind string, flags *CountFlags, useList bool) (int, error) {
+func countKind(proc *cli.Processor, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *internalQueryContext, kind string, flags *CountFlags, useList bool) (int, error) {
 	listFilter := buildCountFilter(kind, flags)
 
 	if useList {
@@ -370,7 +402,7 @@ func countSingleKindWithGrouping(cmd *cobra.Command, proc *cli.Processor, storag
 	listFilter := buildCountFilter(kind, flags)
 
 	// Build storage context for grouping
-	groupingCtx := pkgctx.NewGroupingStorageContext(0)
+	groupingCtx := pkgctx.GetStorageContext()
 	groupingCtx.EnableGrouping = true
 
 	// List objects (we only need metadata for count)
@@ -391,7 +423,7 @@ func countSingleKindWithGrouping(cmd *cobra.Command, proc *cli.Processor, storag
 }
 
 // countSingleKindWithoutGrouping counts a single kind without grouping
-func countSingleKindWithoutGrouping(cmd *cobra.Command, proc *cli.Processor, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, kind string, flags *CountFlags) error {
+func countSingleKindWithoutGrouping(cmd *cobra.Command, proc *cli.Processor, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *internalQueryContext, kind string, flags *CountFlags) error {
 	// Optimize: if kind is internal and !AllObjects, all objects in that kind are internal
 	// so we can use Count() directly without filtering
 	kindIsInternal := isInternalKind(kind)

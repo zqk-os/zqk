@@ -24,7 +24,10 @@ func NextSequentialID(objects []map[string]any, idPattern *regexp.Regexp, format
 		if len(m) != 2 {
 			continue
 		}
-		n, _ := strconv.Atoi(m[1])
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			continue
+		}
 		if n > max {
 			max = n
 		}

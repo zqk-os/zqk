@@ -4,6 +4,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // NewInternalCreateCmd creates a create command for internal objects
@@ -69,7 +70,9 @@ func runInternalCreate(cmd *cobra.Command, args []string) error {
 	}
 
 	if filePath != emptyValue {
-		_ = cli.ClearLastDraftPointerIfPath(proc.ProjectRoot(), filePath)
+		if clearErr := cli.ClearLastDraftPointerIfPath(proc.ProjectRoot(), filePath); clearErr != nil {
+			logging.LogSwallowedError(clearErr)
+		}
 	}
 
 	// Output success message using shared utility

@@ -8,6 +8,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/coordination"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
@@ -80,7 +81,9 @@ func emitInternalListEventViaCoordinator(
 	// Emit via coordinator (async, non-blocking)
 	goroutinelabels.NewGoroutine(internalListEmitterName, internalListEmitterPurpose).
 		StartSimple(func() {
-			_ = coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Async, best-effort
+			if emitErr := coordinator.Emit(ctx, eventCtx); emitErr != nil {
+				logging.LogSwallowedError(emitErr)
+			}
 		})
 }
 

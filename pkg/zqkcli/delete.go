@@ -117,7 +117,7 @@ func runInternalDelete(cmd *cobra.Command, args []string) error {
 	}
 
 	affectedKinds := make([]string, 0, 1)
-	if k, ok := obj[objects.FieldKeyKind].(string); ok && k != emptyValue {
+	if k := objects.GetString(obj, objects.FieldKeyKind); k != emptyValue {
 		affectedKinds = append(affectedKinds, k)
 	}
 	if len(affectedKinds) == 0 {
