@@ -135,20 +135,28 @@ func mcpFilterExprs(v any) []any {
 	}
 }
 
+// copyStringArg copies a non-empty string value from args[key] into dst[key].
+func copyStringArg(dst, args map[string]any, key string) {
+	if val := objects.GetString(args, key); val != emptyValue {
+		dst[key] = val
+	}
+}
+
+// copyObjectQueryArgs copies shared object list/count filters (kind and filter) into cmdArgs.
+func copyObjectQueryArgs(cmdArgs, args map[string]any) {
+	copyStringArg(cmdArgs, args, objects.FieldKeyKind)
+	if filter := mcpFilterExprs(args[mcpToolArgKeyFilter]); len(filter) > 0 {
+		cmdArgs[mcpToolArgKeyFilter] = filter
+	}
+}
+
 // HandleObjectList handles the object_list built-in tool
 func HandleObjectList(ctx context.Context, server *Server, args map[string]any) (any, error) {
 	cmdArgs := map[string]any{
 		"_command_path": GetCommandPath("object list"),
 	}
-	if kind, ok := args[objects.FieldKeyKind].(string); ok && kind != emptyValue {
-		cmdArgs[objects.FieldKeyKind] = kind
-	}
-	if filter := mcpFilterExprs(args[mcpToolArgKeyFilter]); len(filter) > 0 {
-		cmdArgs[mcpToolArgKeyFilter] = filter
-	}
-	if sortBy, ok := args[mcpToolArgKeySortBy].(string); ok && sortBy != emptyValue {
-		cmdArgs[mcpToolArgKeySortBy] = sortBy
-	}
+	copyObjectQueryArgs(cmdArgs, args)
+	copyStringArg(cmdArgs, args, mcpToolArgKeySortBy)
 	if sortAsc, ok := args[mcpToolArgKeySortAsc].(bool); ok {
 		cmdArgs[mcpToolArgKeySortAsc] = sortAsc
 	}
@@ -164,9 +172,7 @@ func HandleObjectList(ctx context.Context, server *Server, args map[string]any) 
 	case int:
 		cmdArgs[mcpToolArgKeyOffset] = offset
 	}
-	if format, ok := args[objects.FieldKeyFormat].(string); ok && format != emptyValue {
-		cmdArgs[objects.FieldKeyFormat] = format
-	}
+	copyStringArg(cmdArgs, args, objects.FieldKeyFormat)
 	return execCLIWithTimeout(ctx, server, objectListTimeout, cmdArgs)
 }
 
@@ -200,15 +206,9 @@ func HandleObjectGet(ctx context.Context, server *Server, args map[string]any) (
 		"_command_path":    GetCommandPath("object get"),
 		objects.FieldKeyID: id,
 	}
-	if format, ok := args[objects.FieldKeyFormat].(string); ok && format != emptyValue {
-		cmdArgs[objects.FieldKeyFormat] = format
-	}
-	if view, ok := args[mcpToolArgKeyView].(string); ok && view != emptyValue {
-		cmdArgs[mcpToolArgKeyView] = view
-	}
-	if lh, ok := args[mcpToolArgKeyLinkHydration].(string); ok && lh != emptyValue {
-		cmdArgs[mcpToolArgKeyLinkHydration] = lh
-	}
+	copyStringArg(cmdArgs, args, objects.FieldKeyFormat)
+	copyStringArg(cmdArgs, args, mcpToolArgKeyView)
+	copyStringArg(cmdArgs, args, mcpToolArgKeyLinkHydration)
 	if fields, ok := args[mcpToolArgKeyFields].([]any); ok && len(fields) > 0 {
 		cmdArgs[mcpToolArgKeyFields] = fields
 	}
@@ -220,15 +220,8 @@ func HandleObjectCount(ctx context.Context, server *Server, args map[string]any)
 	cmdArgs := map[string]any{
 		"_command_path": GetCommandPath("object count"),
 	}
-	if kind, ok := args[objects.FieldKeyKind].(string); ok && kind != emptyValue {
-		cmdArgs[objects.FieldKeyKind] = kind
-	}
-	if filter := mcpFilterExprs(args[mcpToolArgKeyFilter]); len(filter) > 0 {
-		cmdArgs[mcpToolArgKeyFilter] = filter
-	}
-	if format, ok := args[objects.FieldKeyFormat].(string); ok && format != emptyValue {
-		cmdArgs[objects.FieldKeyFormat] = format
-	}
+	copyObjectQueryArgs(cmdArgs, args)
+	copyStringArg(cmdArgs, args, objects.FieldKeyFormat)
 	return execCLIWithTimeout(ctx, server, 60*time.Second, cmdArgs)
 }
 
@@ -237,9 +230,7 @@ func HandleSystemStatus(ctx context.Context, server *Server, args map[string]any
 	cmdArgs := map[string]any{
 		"_command_path": GetCommandPath("system status"),
 	}
-	if format, ok := args[objects.FieldKeyFormat].(string); ok && format != emptyValue {
-		cmdArgs[objects.FieldKeyFormat] = format
-	}
+	copyStringArg(cmdArgs, args, objects.FieldKeyFormat)
 	return execCLIWithTimeout(ctx, server, 60*time.Second, cmdArgs)
 }
 
@@ -248,9 +239,7 @@ func HandleSystemCheck(ctx context.Context, server *Server, args map[string]any)
 	cmdArgs := map[string]any{
 		"_command_path": GetCommandPath("system check"),
 	}
-	if id, ok := args[objects.FieldKeyID].(string); ok && id != emptyValue {
-		cmdArgs[objects.FieldKeyID] = id
-	}
+	copyStringArg(cmdArgs, args, objects.FieldKeyID)
 	switch v := args[objects.FieldKeyTier].(type) {
 	case float64:
 		cmdArgs[objects.FieldKeyTier] = int(v)
@@ -263,8 +252,6 @@ func HandleSystemCheck(ctx context.Context, server *Server, args map[string]any)
 	if force, ok := args[mcpToolArgKeyForce].(bool); ok {
 		cmdArgs[mcpToolArgKeyForce] = force
 	}
-	if format, ok := args[objects.FieldKeyFormat].(string); ok && format != emptyValue {
-		cmdArgs[objects.FieldKeyFormat] = format
-	}
+	copyStringArg(cmdArgs, args, objects.FieldKeyFormat)
 	return execCLIWithTimeout(ctx, server, 60*time.Second, cmdArgs)
 }

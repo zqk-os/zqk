@@ -175,12 +175,8 @@ func HandleWhatsNext(ctx context.Context, server *Server, args map[string]any) (
 	if skipMeasure {
 		cmdArgs["skip_measure"] = true
 	}
-	if agentID, ok := args[objects.FieldKeyAgentID].(string); ok && strings.TrimSpace(agentID) != emptyValue {
-		cmdArgs[objects.FieldKeyAgentID] = strings.TrimSpace(agentID)
-	}
-	if personaRef, ok := args["persona_ref"].(string); ok && strings.TrimSpace(personaRef) != emptyValue {
-		cmdArgs["persona_ref"] = strings.TrimSpace(personaRef)
-	}
+	copyTrimmedStringArg(cmdArgs, args, objects.FieldKeyAgentID)
+	copyTrimmedStringArg(cmdArgs, args, "persona_ref")
 	return execCLIWithTimeout(ctx, server, coreToolDefaultTimeout, cmdArgs)
 }
 
@@ -205,8 +201,8 @@ func HandleGrep(ctx context.Context, server *Server, args map[string]any) (any, 
 
 	root := resolveCoreToolProjectRoot(server)
 	relPath := "."
-	if rawPath, ok := args[objects.FieldKeyPath].(string); ok && strings.TrimSpace(rawPath) != emptyValue {
-		cleaned, err := sanitizeCoreGrepPath(root, strings.TrimSpace(rawPath))
+	if rawPath := strings.TrimSpace(objects.GetString(args, objects.FieldKeyPath)); rawPath != emptyValue {
+		cleaned, err := sanitizeCoreGrepPath(root, rawPath)
 		if err != nil {
 			return nil, err
 		}
@@ -303,24 +299,16 @@ func HandlePrepareContext(ctx context.Context, server *Server, args map[string]a
 		"_command_path":        GetCommandPath("agent prepare-context"),
 		objects.FieldKeyFormat: coreToolFormatArg(args, workflowFormatJSON),
 	}
-	if taskID, ok := args["task_id"].(string); ok && strings.TrimSpace(taskID) != emptyValue {
-		cmdArgs["task_id"] = strings.TrimSpace(taskID)
-	}
-	if personaRef, ok := args["persona_ref"].(string); ok && strings.TrimSpace(personaRef) != emptyValue {
-		cmdArgs["persona_ref"] = strings.TrimSpace(personaRef)
-	}
-	if desc, ok := args[objects.FieldKeyDescription].(string); ok && strings.TrimSpace(desc) != emptyValue {
-		cmdArgs[objects.FieldKeyDescription] = strings.TrimSpace(desc)
-	}
+	copyTrimmedStringArg(cmdArgs, args, "task_id")
+	copyTrimmedStringArg(cmdArgs, args, "persona_ref")
+	copyTrimmedStringArg(cmdArgs, args, objects.FieldKeyDescription)
 	if depth := coreToolIntArg(args, "depth", 0); depth > 0 {
 		cmdArgs["depth"] = depth
 	}
 	if tdd, ok := args["tdd"].(bool); ok && tdd {
 		cmdArgs["tdd"] = true
 	}
-	if host, ok := args["host"].(string); ok && strings.TrimSpace(host) != emptyValue {
-		cmdArgs["host"] = strings.TrimSpace(host)
-	}
+	copyTrimmedStringArg(cmdArgs, args, "host")
 	return execCLIWithTimeout(ctx, server, coreToolDefaultTimeout, cmdArgs)
 }
 
@@ -388,9 +376,7 @@ func HandleFeedWake(ctx context.Context, server *Server, args map[string]any) (a
 		objects.FieldKeyFormat:  coreToolFormatArg(args, workflowFormatJSON),
 		objects.FieldKeyAgentID: agentID,
 	}
-	if toAgentID, ok := args["to_agent_id"].(string); ok && strings.TrimSpace(toAgentID) != emptyValue {
-		cmdArgs["to_agent_id"] = strings.TrimSpace(toAgentID)
-	}
+	copyTrimmedStringArg(cmdArgs, args, "to_agent_id")
 	if awaitAck, ok := args["await_peer_ack"].(bool); ok && awaitAck {
 		cmdArgs["await_peer_ack"] = true
 	}
@@ -432,9 +418,7 @@ func HandleTestRun(ctx context.Context, server *Server, args map[string]any) (an
 	if verbose, ok := args["verbose"].(bool); ok && verbose {
 		cmdArgs["verbose"] = true
 	}
-	if timeoutStr, ok := args["timeout"].(string); ok && strings.TrimSpace(timeoutStr) != emptyValue {
-		cmdArgs["timeout"] = strings.TrimSpace(timeoutStr)
-	}
+	copyTrimmedStringArg(cmdArgs, args, "timeout")
 	if criteria := coreToolStringSliceArg(args, "criteria"); len(criteria) > 0 {
 		cmdArgs["criteria"] = criteria
 	}
@@ -509,7 +493,9 @@ func populateQueryIndexFromServer(ctx context.Context, server *Server, ast *trav
 	if len(kinds) == 0 {
 		kinds = defaultQueryIndexKinds()
 		registry := objects.GetGlobalFieldRegistry()
-		_ = registry.LoadFields()
+		if err := registry.LoadFields(); err != nil {
+			logging.FluentEvent(logging.GetLoggerFromContext(ctx)).Debug("best-effort field registry load failed during query hydration").WithError(err).Log()
+		}
 		if allKinds, err := registry.GetAllKinds(); err == nil && len(allKinds) > 0 {
 			kinds = allKinds
 		}
@@ -552,9 +538,15 @@ func defaultQueryIndexKinds() []string {
 	}
 }
 
+func copyTrimmedStringArg(dst, args map[string]any, key string) {
+	if val := strings.TrimSpace(objects.GetString(args, key)); val != emptyValue {
+		dst[key] = val
+	}
+}
+
 func coreToolFormatArg(args map[string]any, fallback string) string {
-	if f, ok := args[objects.FieldKeyFormat].(string); ok && strings.TrimSpace(f) != emptyValue {
-		return strings.TrimSpace(f)
+	if f := strings.TrimSpace(objects.GetString(args, objects.FieldKeyFormat)); f != emptyValue {
+		return f
 	}
 	return fallback
 }

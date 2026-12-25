@@ -6,7 +6,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -74,6 +73,35 @@ func trackedSubprocessSlice(m map[string]*TrackedSubprocess) []*TrackedSubproces
 	return out
 }
 
+func invokeSubprocessKill(id string, killFunc func() error) {
+	if killFunc == nil {
+		return
+	}
+	if err := killFunc(); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Debug("best-effort subprocess kill returned error").
+			String("subprocess_id", id).
+			WithError(err).
+			Log()
+	}
+}
+
+func (pgm *ProcessGroupManager) unregisterGoroutine(id, lockName string) {
+	runInSystemLock(&pgm.mu, lockName, func() {
+		delete(pgm.goroutines, id)
+	})
+}
+
+func (pgm *ProcessGroupManager) snapshotTrackedProcesses(lockName string) ([]*TrackedGoroutine, []*TrackedSubprocess) {
+	var goroutines []*TrackedGoroutine
+	var subprocesses []*TrackedSubprocess
+	runInSystemRLock(&pgm.mu, lockName, func() {
+		goroutines = trackedGoroutineSlice(pgm.goroutines)
+		subprocesses = trackedSubprocessSlice(pgm.subprocesses)
+	})
+	return goroutines, subprocesses
+}
+
 // NewProcessGroupManager creates a new process group manager
 // shutdownTimeout is the time to wait for graceful shutdown before force kill
 // ctx: parent context from command entry point (should not be created here)
@@ -121,21 +149,17 @@ func (pgm *ProcessGroupManager) SpawnGoroutine(id, name, description string, cri
 	goroutineCtx, cancel := context.WithCancel(pgm.shutdownCtx) //nolint:gosec // G118: cancel stored in TrackedGoroutine
 
 	// Track the goroutine
-	_ = concurrency.RunInLockWithLogger(
-		&pgm.mu, LockNameProcessGroupRegisterGoroutine, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			pgm.goroutines[id] = &TrackedGoroutine{
-				ID:          id,
-				Name:        name,
-				Cancel:      cancel,
-				Ctx:         goroutineCtx,
-				StartedAt:   time.Now(),
-				Description: description,
-				Critical:    critical,
-			}
-			return nil
-		},
-	)
+	runInSystemLock(&pgm.mu, LockNameProcessGroupRegisterGoroutine, func() {
+		pgm.goroutines[id] = &TrackedGoroutine{
+			ID:          id,
+			Name:        name,
+			Cancel:      cancel,
+			Ctx:         goroutineCtx,
+			StartedAt:   time.Now(),
+			Description: description,
+			Critical:    critical,
+		}
+	})
 
 	// Spawn the goroutine
 	goroutinelabels.NewGoroutine(name, description).
@@ -146,13 +170,7 @@ func (pgm *ProcessGroupManager) SpawnGoroutine(id, name, description string, cri
 			// Unregister on exit (cleanup)
 			// Use context.Background() for lock acquisition to ensure it works even if // Background: request-or-shutdown derived
 			// pgm.shutdownCtx is cancelled (e.g., when called from Shutdown())
-			_ = concurrency.RunInLockWithLogger(
-				&pgm.mu, LockNameProcessGroupUnregisterCleanup, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					delete(pgm.goroutines, id)
-					return nil
-				},
-			)
+			pgm.unregisterGoroutine(id, LockNameProcessGroupUnregisterCleanup)
 		}).
 		WithPostCleanup(func() {
 			cancel()
@@ -166,13 +184,7 @@ func (pgm *ProcessGroupManager) SpawnGoroutine(id, name, description string, cri
 
 	// Return context and unregister function
 	return goroutineCtx, func() {
-		_ = concurrency.RunInLockWithLogger(
-			&pgm.mu, LockNameProcessGroupUnregisterGoroutineManual, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				delete(pgm.goroutines, id)
-				return nil
-			},
-		)
+		pgm.unregisterGoroutine(id, LockNameProcessGroupUnregisterGoroutineManual)
 		cancel()
 	}
 }
@@ -183,40 +195,30 @@ func (pgm *ProcessGroupManager) RegisterSubprocess(id, name, description string,
 	// Check shutdown before registering
 	if pgm.IsShuttingDown() {
 		// Shutdown already ordered - kill process immediately
-		if killFunc != nil {
-			_ = killFunc() //nolint:errcheck // Best effort
-		}
+		invokeSubprocessKill(id, killFunc)
 		return
 	}
 
 	pgm.subprocessesSpawnedTotal.Add(1)
 
-	_ = concurrency.RunInLockWithLogger(
-		&pgm.mu, LockNameProcessGroupRegisterSubprocess, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			pgm.subprocesses[id] = &TrackedSubprocess{
-				ID:          id,
-				Name:        name,
-				ProcessID:   processID,
-				StartedAt:   time.Now(),
-				Description: description,
-				Critical:    critical,
-				KillFunc:    killFunc,
-			}
-			return nil
-		},
-	)
+	runInSystemLock(&pgm.mu, LockNameProcessGroupRegisterSubprocess, func() {
+		pgm.subprocesses[id] = &TrackedSubprocess{
+			ID:          id,
+			Name:        name,
+			ProcessID:   processID,
+			StartedAt:   time.Now(),
+			Description: description,
+			Critical:    critical,
+			KillFunc:    killFunc,
+		}
+	})
 }
 
 // UnregisterSubprocess unregisters a subprocess
 func (pgm *ProcessGroupManager) UnregisterSubprocess(id string) {
-	_ = concurrency.RunInLockWithLogger(
-		&pgm.mu, LockNameProcessGroupUnregisterSubprocess, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			delete(pgm.subprocesses, id)
-			return nil
-		},
-	)
+	runInSystemLock(&pgm.mu, LockNameProcessGroupUnregisterSubprocess, func() {
+		delete(pgm.subprocesses, id)
+	})
 }
 
 // Shutdown orders shutdown of all tracked processes
@@ -232,16 +234,7 @@ func (pgm *ProcessGroupManager) Shutdown(reason string) error {
 	pgm.shutdownCancel()
 
 	// Get all tracked processes
-	var goroutines []*TrackedGoroutine
-	var subprocesses []*TrackedSubprocess
-	_ = concurrency.RunInRLockWithLogger(
-		&pgm.mu, LockNameProcessGroupShutdownCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			goroutines = trackedGoroutineSlice(pgm.goroutines)
-			subprocesses = trackedSubprocessSlice(pgm.subprocesses)
-			return nil
-		},
-	)
+	goroutines, subprocesses := pgm.snapshotTrackedProcesses(LockNameProcessGroupShutdownCopy)
 
 	// Cancel all goroutine contexts (graceful shutdown)
 	for _, g := range goroutines {
@@ -283,13 +276,9 @@ func (pgm *ProcessGroupManager) Shutdown(reason string) error {
 	// Check if critical goroutines are still running
 	var criticalRunning []*TrackedGoroutine
 	var allGoroutines []*TrackedGoroutine
-	_ = concurrency.RunInRLockWithLogger(
-		&pgm.mu, LockNameProcessGroupShutdownCheckCritical, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			allGoroutines = trackedGoroutineSlice(pgm.goroutines)
-			return nil
-		},
-	)
+	runInSystemRLock(&pgm.mu, LockNameProcessGroupShutdownCheckCritical, func() {
+		allGoroutines = trackedGoroutineSlice(pgm.goroutines)
+	})
 
 	// Check critical goroutines outside lock
 	criticalRunning = make([]*TrackedGoroutine, 0)
@@ -308,9 +297,7 @@ func (pgm *ProcessGroupManager) Shutdown(reason string) error {
 
 	// Kill all subprocesses
 	for _, s := range subprocesses {
-		if s.KillFunc != nil {
-			_ = s.KillFunc() //nolint:errcheck // Best effort
-		}
+		invokeSubprocessKill(s.ID, s.KillFunc)
 	}
 
 	// If critical goroutines are still running, return error
@@ -323,16 +310,7 @@ func (pgm *ProcessGroupManager) Shutdown(reason string) error {
 
 // GetStatus returns the current status of all tracked processes
 func (pgm *ProcessGroupManager) GetStatus() ProcessGroupStatus {
-	var goroutines []*TrackedGoroutine
-	var subprocesses []*TrackedSubprocess
-	_ = concurrency.RunInRLockWithLogger(
-		&pgm.mu, LockNameProcessGroupGetStatus, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			goroutines = trackedGoroutineSlice(pgm.goroutines)
-			subprocesses = trackedSubprocessSlice(pgm.subprocesses)
-			return nil
-		},
-	)
+	goroutines, subprocesses := pgm.snapshotTrackedProcesses(LockNameProcessGroupGetStatus)
 
 	// Build status outside lock
 	goroutineStatuses := make([]GoroutineStatus, 0, len(goroutines))
