@@ -473,7 +473,8 @@ func (r *SharedMemoryRingBuffer) Reserve(size uint32) ([]byte, func(), error) {
 		slot := &r.slots[idx]
 		turn := slot.turn.Load()
 		dif := int64(turn) - int64(tail) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
-		if dif == 0 {
+		switch {
+		case dif == 0:
 			if r.tail.seq.CompareAndSwap(tail, tail+1) {
 				if r.data != nil {
 					atomic.StoreUint64((*uint64)(unsafe.Pointer(&r.data[TailSeqOffset])), tail+1)
@@ -485,9 +486,9 @@ func (r *SharedMemoryRingBuffer) Reserve(size uint32) ([]byte, func(), error) {
 				}
 				return slot.payload[:size], slot.commitFn, nil
 			}
-		} else if dif < 0 {
+		case dif < 0:
 			return nil, nil, ErrRingBufferFull
-		} else {
+		default:
 			runtime.Gosched()
 		}
 	}
@@ -511,7 +512,8 @@ func (r *SharedMemoryRingBuffer) ReserveRead() ([]byte, func(), error) {
 		slot := &r.slots[idx]
 		turn := slot.turn.Load()
 		dif := int64(turn) - int64(head+1) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
-		if dif == 0 {
+		switch {
+		case dif == 0:
 			if r.head.seq.CompareAndSwap(head, head+1) {
 				if r.data != nil {
 					atomic.StoreUint64((*uint64)(unsafe.Pointer(&r.data[HeadSeqOffset])), head+1)
@@ -520,9 +522,9 @@ func (r *SharedMemoryRingBuffer) ReserveRead() ([]byte, func(), error) {
 				size := slot.len.Load()
 				return slot.payload[:size], slot.releaseFn, nil
 			}
-		} else if dif < 0 {
+		case dif < 0:
 			return nil, nil, ErrRingBufferEmpty
-		} else {
+		default:
 			runtime.Gosched()
 		}
 	}

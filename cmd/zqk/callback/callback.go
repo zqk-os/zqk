@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/outputtypes"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -100,6 +101,116 @@ func NewNotifyCmd() *cobra.Command {
 	return notifyCmd
 }
 
+type callbackOptions struct {
+	logFile       string
+	appendMode    bool
+	queueSize     int
+	sortStrategy  string
+	stampMesh     bool
+	clearInflight string
+}
+
+func getCallbackStringFlag(cmd *cobra.Command, name, fallback string) string {
+	if cmd == nil || cmd.Flags() == nil || cmd.Flags().Lookup(name) == nil {
+		return fallback
+	}
+	val, err := cmd.Flags().GetString(name)
+	if err != nil {
+		return fallback
+	}
+	return val
+}
+
+func getCallbackBoolFlag(cmd *cobra.Command, name string, fallback bool) bool {
+	if cmd == nil || cmd.Flags() == nil || cmd.Flags().Lookup(name) == nil {
+		return fallback
+	}
+	val, err := cmd.Flags().GetBool(name)
+	if err != nil {
+		return fallback
+	}
+	return val
+}
+
+func getCallbackIntFlag(cmd *cobra.Command, name string, fallback int) int {
+	if cmd == nil || cmd.Flags() == nil || cmd.Flags().Lookup(name) == nil {
+		return fallback
+	}
+	val, err := cmd.Flags().GetInt(name)
+	if err != nil {
+		return fallback
+	}
+	return val
+}
+
+func readCallbackOptions(cmd *cobra.Command) callbackOptions {
+	return callbackOptions{
+		logFile:       getCallbackStringFlag(cmd, "log-file", ""),
+		appendMode:    getCallbackBoolFlag(cmd, "append", true),
+		queueSize:     getCallbackIntFlag(cmd, "queue-size", 0),
+		sortStrategy:  getCallbackStringFlag(cmd, "sort", callbackSortTimestamp),
+		stampMesh:     getCallbackBoolFlag(cmd, "stamp-mesh-status", false),
+		clearInflight: getCallbackStringFlag(cmd, "clear-inflight", ""),
+	}
+}
+
+func resolveCallbackLogFile(projectRoot, logFile string) (string, error) {
+	if logFile != emptyValue {
+		return logFile, nil
+	}
+	// Use system account as default (standard pattern in CLI commands).
+	// Users can specify custom log file via --log-file if needed.
+	logsDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.CallbackDir)
+	if err := fileutil.MkdirAll(logsDir, paths.DirPerm755); err != nil {
+		return "", errfmt.Newf("failed to create logs directory").Wrap(err)
+	}
+	return filepath.Join(logsDir, fmt.Sprintf("%s.log", callbackSystemAccountID)), nil
+}
+
+func readCallbackPayload(cmd *cobra.Command) (map[string]any, error) {
+	in := io.Reader(os.Stdin)
+	if cmd != nil {
+		if r, ok := pkgctx.GetStdinReaderFromContext(cmd.Context()); ok && r != nil {
+			in = r
+		}
+	}
+	payloadBytes, err := io.ReadAll(in)
+	if err != nil {
+		return nil, errfmt.Newf("failed to read stdin").Wrap(err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
+		return nil, errfmt.Newf("failed to parse JSON payload").Wrap(err)
+	}
+	return payload, nil
+}
+
+func resolveCallbackSorter(sortStrategy string) (Sorter, error) {
+	switch sortStrategy {
+	case callbackSortPriority:
+		return &PrioritySorter{}, nil
+	case callbackSortTimestamp, "":
+		return &TimestampSorter{}, nil
+	default:
+		return nil, errfmt.Errorf("invalid sort strategy: %s (must be '%s' or '%s')", sortStrategy, callbackSortTimestamp, callbackSortPriority)
+	}
+}
+
+func resolveCallbackFormat(cmd *cobra.Command) string {
+	switch cli.GetFormat(cmd) {
+	case cli.FormatJSONL:
+		return outputtypes.IDJSONL
+	case cli.FormatJSON:
+		return outputtypes.IDJSON
+	case cli.FormatYAML:
+		return outputtypes.IDYAML
+	case cli.FormatTable:
+		return outputtypes.IDText
+	default:
+		return outputtypes.IDText
+	}
+}
+
 func handleCallback(cliCtx *cli.Context, cmd *cobra.Command) error {
 	projectRoot := cliCtx.ProjectRoot
 	if projectRoot == emptyValue {
@@ -109,98 +220,39 @@ func handleCallback(cliCtx *cli.Context, cmd *cobra.Command) error {
 		}
 	}
 
-	logFile, _ := cmd.Flags().GetString("log-file")
-	appendMode, _ := cmd.Flags().GetBool("append")
-	queueSize, _ := cmd.Flags().GetInt("queue-size")
-	sortStrategy, _ := cmd.Flags().GetString("sort")
-	stampMesh, _ := cmd.Flags().GetBool("stamp-mesh-status")
-	clearInflight, _ := cmd.Flags().GetString("clear-inflight")
-
-	// Determine log file location
-	if logFile == emptyValue {
-		// Use system account as default (standard pattern in CLI commands)
-		// Users can specify custom log file via --log-file if needed
-		accountID := callbackSystemAccountID
-
-		// Create callback logs directory
-		logsDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.CallbackDir)
-		if err := fileutil.MkdirAll(logsDir, paths.DirPerm755); err != nil {
-			return errfmt.Newf("failed to create logs directory").Wrap(err)
-		}
-
-		logFile = filepath.Join(logsDir, fmt.Sprintf("%s.log", accountID))
-	}
-
-	// Read JSON payload from stdin (or context override in tests)
-	in := io.Reader(os.Stdin)
-	if cmd != nil {
-		if r, ok := pkgctx.GetStdinReaderFromContext(cmd.Context()); ok && r != nil {
-			in = r
-		}
-	}
-	payloadBytes, err := io.ReadAll(in)
+	opts := readCallbackOptions(cmd)
+	logFile, err := resolveCallbackLogFile(projectRoot, opts.logFile)
 	if err != nil {
-		return errfmt.Newf("failed to read stdin").Wrap(err)
+		return err
 	}
-
-	var payload map[string]any
-	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
-		return errfmt.Newf("failed to parse JSON payload").Wrap(err)
+	payload, err := readCallbackPayload(cmd)
+	if err != nil {
+		return err
 	}
-
-	// Determine sorter
-	var sorter Sorter
-	switch sortStrategy {
-	case callbackSortPriority:
-		sorter = &PrioritySorter{}
-	case callbackSortTimestamp, "":
-		sorter = &TimestampSorter{}
-	default:
-		return errfmt.Errorf("invalid sort strategy: %s (must be '%s' or '%s')", sortStrategy, callbackSortTimestamp, callbackSortPriority)
+	sorter, err := resolveCallbackSorter(opts.sortStrategy)
+	if err != nil {
+		return err
 	}
+	format := resolveCallbackFormat(cmd)
 
-	// Get output format from CLI context (defaults to table/text)
-	outputFormat := cli.GetFormat(cmd)
-	// Map CLI format to callback format (table -> text for logs)
-	var format string
-	switch outputFormat {
-	case cli.FormatJSONL:
-		format = outputtypes.IDJSONL
-	case cli.FormatJSON:
-		format = outputtypes.IDJSON
-	case cli.FormatYAML:
-		format = outputtypes.IDYAML
-	case cli.FormatTable:
-		format = outputtypes.IDText
-	default:
-		format = outputtypes.IDText // Default to text for logs
-	}
-
-	// Get processor
 	processor := GetProcessor()
-
-	// Initialize processor if queue is enabled
-	if queueSize > 0 {
-		if err := processor.Initialize(projectRoot, logFile, appendMode, queueSize, sorter, format); err != nil {
+	if opts.queueSize > 0 {
+		if err := processor.Initialize(projectRoot, logFile, opts.appendMode, opts.queueSize, sorter, format); err != nil {
 			return errfmt.Newf("failed to initialize processor").Wrap(err)
 		}
-
-		// Enqueue the callback
 		if err := processor.Enqueue(payload); err != nil {
 			return errfmt.Newf("failed to enqueue callback").Wrap(err)
 		}
-		maybeStampSchedulerMeshStatus(stampMesh, projectRoot, payload)
-		maybeClearInflight(clearInflight)
-		// Queue processing happens in background
+		maybeStampSchedulerMeshStatus(opts.stampMesh, projectRoot, payload)
+		maybeClearInflight(opts.clearInflight)
 		return nil
 	}
 
-	// No queue - process directly
-	if err := processor.ProcessDirect(projectRoot, logFile, appendMode, payload, format); err != nil {
+	if err := processor.ProcessDirect(projectRoot, logFile, opts.appendMode, payload, format); err != nil {
 		return err
 	}
-	maybeStampSchedulerMeshStatus(stampMesh, projectRoot, payload)
-	maybeClearInflight(clearInflight)
+	maybeStampSchedulerMeshStatus(opts.stampMesh, projectRoot, payload)
+	maybeClearInflight(opts.clearInflight)
 	return nil
 }
 
@@ -209,7 +261,9 @@ func maybeStampSchedulerMeshStatus(enabled bool, projectRoot string, payload map
 	if !enabled {
 		return
 	}
-	_ = stampSchedulerCallbackMeshStatus(projectRoot, payload)
+	if err := stampSchedulerCallbackMeshStatus(projectRoot, payload); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func maybeClearInflight(path string) {
@@ -217,5 +271,7 @@ func maybeClearInflight(path string) {
 	if path == "" {
 		return
 	}
-	_ = fileutil.Remove(path)
+	if err := fileutil.Remove(path); err != nil && !fileutil.IsNotExist(err) {
+		logging.LogSwallowedError(err)
+	}
 }

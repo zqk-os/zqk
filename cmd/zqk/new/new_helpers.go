@@ -131,7 +131,7 @@ func applyWorkstreamDefaults(cmd *cobra.Command, kind, _ string, objData map[str
 	return nil
 }
 
-func getTrimmedStringFlag(cmd *cobra.Command, name string) string {
+func getStringFlagSafe(cmd *cobra.Command, name string) string {
 	if cmd == nil || cmd.Flags() == nil || cmd.Flags().Lookup(name) == nil {
 		return emptyValue
 	}
@@ -139,15 +139,48 @@ func getTrimmedStringFlag(cmd *cobra.Command, name string) string {
 	if err != nil {
 		return emptyValue
 	}
-	return strings.TrimSpace(val)
+	return val
+}
+
+func getTrimmedStringFlag(cmd *cobra.Command, name string) string {
+	return strings.TrimSpace(getStringFlagSafe(cmd, name))
 }
 
 func getBoolFlagSafe(cmd *cobra.Command, name string) bool {
+	return getBoolFlagWithDefault(cmd, name, false)
+}
+
+func getBoolFlagWithDefault(cmd *cobra.Command, name string, fallback bool) bool {
 	if cmd == nil || cmd.Flags() == nil || cmd.Flags().Lookup(name) == nil {
-		return false
+		return fallback
 	}
 	val, err := cmd.Flags().GetBool(name)
-	return err == nil && val
+	if err != nil {
+		return fallback
+	}
+	return val
+}
+
+func getIntFlagSafe(cmd *cobra.Command, name string) int {
+	if cmd == nil || cmd.Flags() == nil || cmd.Flags().Lookup(name) == nil {
+		return 0
+	}
+	val, err := cmd.Flags().GetInt(name)
+	if err != nil {
+		return 0
+	}
+	return val
+}
+
+func getStringArrayFlagSafe(cmd *cobra.Command, name string) []string {
+	if cmd == nil || cmd.Flags() == nil || cmd.Flags().Lookup(name) == nil {
+		return nil
+	}
+	val, err := cmd.Flags().GetStringArray(name)
+	if err != nil {
+		return nil
+	}
+	return val
 }
 
 func handleMintPromote(cmd *cobra.Command, projectRoot, id, kind string) error {
@@ -673,11 +706,12 @@ func applyNonPlanPrimaryRelationalFlags(cmd *cobra.Command, kind string, objData
 		if reqRefs, err = resolveAndValidateRelationalRefs(cmd, reqRefs); err != nil {
 			return nil, err
 		}
-		if kindSupportsField(kind, objects.FieldKeyRequirementRefs) {
+		switch {
+		case kindSupportsField(kind, objects.FieldKeyRequirementRefs):
 			appendRefToObjData(objData, objects.FieldKeyRequirementRefs, reqRefs...)
-		} else if kindSupportsField(kind, "requirement_ref") {
+		case kindSupportsField(kind, "requirement_ref"):
 			objData["requirement_ref"] = reqRefs[0]
-		} else {
+		default:
 			inverseLinks = append(inverseLinks, pendingInverseLink{
 				flagName:    "req",
 				targetIDs:   reqRefs,
@@ -814,7 +848,7 @@ func applyPendingInverseLinks(cmd *cobra.Command, mintedID, mintedKind string, l
 				}
 				return errfmt.Errorf("minted %s %s, but failed to link --%s %s: %w", mintedKind, mintedID, link.flagName, targetID, updErr)
 			}
-			if targetKind, ok := targetObj[objects.FieldKeyKind].(string); ok && targetKind != emptyValue {
+			if targetKind := objects.GetString(targetObj, objects.FieldKeyKind); targetKind != emptyValue {
 				if flushErr := storage.FlushListingIndexForProjectRoot(proc.ProjectRoot(), targetKind); flushErr != nil {
 					logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
 						Warn("failed to flush listing index after inverse link").
