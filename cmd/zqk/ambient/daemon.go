@@ -315,6 +315,10 @@ func StartDaemon(projectRoot string, out interface{ Write([]byte) (int, error) }
 		return nil
 	}
 
+	return spawnAmbientDaemonProcess(projectRoot, exe, out)
+}
+
+func spawnAmbientDaemonProcess(projectRoot, exe string, out io.Writer) error {
 	logPath := ambientLogFilePath(projectRoot)
 	if err := fileutil.EnsureDir(filepath.Dir(logPath)); err != nil {
 		return fmt.Errorf("failed to create ambient log directory: %w", err)

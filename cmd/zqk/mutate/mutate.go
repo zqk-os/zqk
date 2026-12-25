@@ -17,6 +17,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/mutation"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -196,6 +197,26 @@ type permissionChecker interface {
 	CheckPermission(secCtx *pkgctx.SecurityContext, operation string, kind string) error
 }
 
+func resolvePermissionChecker(p storage.ObjectStorageProvider) permissionChecker {
+	if p == nil {
+		return nil
+	}
+	if checker, ok := p.(permissionChecker); ok {
+		return checker
+	}
+	if u, ok := p.(storage.UnderlyingObjectStorageProvider); ok {
+		if inner := u.UnderlyingObjectStorageProvider(); inner != nil && inner != p {
+			if checker := resolvePermissionChecker(inner); checker != nil {
+				return checker
+			}
+		}
+	}
+	if fs := storage.UnwrapToFileObjectStorage(p); fs != nil {
+		return fs
+	}
+	return nil
+}
+
 func normalizeTimestampFieldsForPersistence(data map[string]any) {
 	for k, v := range data {
 		switch tv := v.(type) {
@@ -224,7 +245,7 @@ func persistCommittedMutations(ctx context.Context, proc *cli.Processor, engine 
 
 	// Preflight RBAC check across every committed mutation before writing any object,
 	// preventing partial persistence if a later statement in the transaction is unauthorized.
-	if checker, ok := proc.Storage().(permissionChecker); ok {
+	if checker := resolvePermissionChecker(proc.Storage()); checker != nil {
 		for _, r := range receipt.Receipts {
 			if r.Status != mutation.ReceiptStatusCommitted {
 				continue
@@ -239,10 +260,8 @@ func persistCommittedMutations(ctx context.Context, proc *cli.Processor, engine 
 			}
 			var op string
 			switch r.Action {
-			case mutation.ActionCreateNode:
-				op = "create"
-			case mutation.ActionUpdateNode:
-				op = "update"
+			case mutation.ActionCreateNode, mutation.ActionUpdateNode:
+				op = "write"
 			case mutation.ActionRemoveEdge:
 				op = "delete"
 			default:
