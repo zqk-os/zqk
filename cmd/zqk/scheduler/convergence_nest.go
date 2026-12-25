@@ -47,10 +47,64 @@ func cvsNestNodeLoader(cmd *cobra.Command) (convergerollup.CVSNodeLoader, *cli.P
 	return nodeFor, cpc.Proc, nil
 }
 
+type optionalFlagReader struct {
+	err error
+}
+
+func (r *optionalFlagReader) Err() error {
+	return r.err
+}
+
+func (r *optionalFlagReader) fail(err error) {
+	if err != nil && r.err == nil {
+		r.err = err
+	}
+}
+
+func (r *optionalFlagReader) String(cmd *cobra.Command, name string) string {
+	if r.err != nil || cmd == nil || cmd.Flags().Lookup(name) == nil {
+		return ""
+	}
+	v, err := cmd.Flags().GetString(name)
+	r.fail(err)
+	return v
+}
+
+func (r *optionalFlagReader) Int(cmd *cobra.Command, name string) int {
+	if r.err != nil || cmd == nil || cmd.Flags().Lookup(name) == nil {
+		return 0
+	}
+	v, err := cmd.Flags().GetInt(name)
+	r.fail(err)
+	return v
+}
+
+func (r *optionalFlagReader) Bool(cmd *cobra.Command, name string) bool {
+	if r.err != nil || cmd == nil || cmd.Flags().Lookup(name) == nil {
+		return false
+	}
+	v, err := cmd.Flags().GetBool(name)
+	r.fail(err)
+	return v
+}
+
+func (r *optionalFlagReader) Float64(cmd *cobra.Command, name string) float64 {
+	if r.err != nil || cmd == nil || cmd.Flags().Lookup(name) == nil {
+		return 0
+	}
+	v, err := cmd.Flags().GetFloat64(name)
+	r.fail(err)
+	return v
+}
+
 // RunConvergenceNestStatus executes nest-status
 func RunConvergenceNestStatus(cmd *cobra.Command, _ []string) error {
-	parentID, _ := cmd.Flags().GetString("parent-session-id")
-	maxDepth, _ := cmd.Flags().GetInt("max-depth")
+	var f optionalFlagReader
+	parentID := f.String(cmd, "parent-session-id")
+	maxDepth := f.Int(cmd, "max-depth")
+	if err := f.Err(); err != nil {
+		return err
+	}
 	nodeFor, _, err := cvsNestNodeLoader(cmd)
 	if err != nil {
 		return err
@@ -64,14 +118,17 @@ func RunConvergenceNestStatus(cmd *cobra.Command, _ []string) error {
 
 // RunConvergenceNestLink executes nest-link
 func RunConvergenceNestLink(cmd *cobra.Command, _ []string) error {
-	parentID, _ := cmd.Flags().GetString("parent-session-id")
-	childID, _ := cmd.Flags().GetString("child-session-id")
-	maxDepth, _ := cmd.Flags().GetInt("max-depth")
+	var f optionalFlagReader
+	parentID := f.String(cmd, "parent-session-id")
+	childID := f.String(cmd, "child-session-id")
+	maxDepth := f.Int(cmd, "max-depth")
+	coordFlag := f.String(cmd, "coordinator-session-id")
+	if err := f.Err(); err != nil {
+		return err
+	}
 	coordID := parentID
-	if f := cmd.Flags().Lookup("coordinator-session-id"); f != nil {
-		if v, _ := cmd.Flags().GetString("coordinator-session-id"); strings.TrimSpace(v) != "" {
-			coordID = v
-		}
+	if strings.TrimSpace(coordFlag) != "" {
+		coordID = coordFlag
 	}
 	nodeFor, proc, err := cvsNestNodeLoader(cmd)
 	if err != nil {
@@ -96,13 +153,17 @@ func RunConvergenceNestLink(cmd *cobra.Command, _ []string) error {
 
 // RunConvergenceNestSpawn executes nest-spawn
 func RunConvergenceNestSpawn(cmd *cobra.Command, _ []string) error {
-	parentID, _ := cmd.Flags().GetString("parent-session-id")
-	title, _ := cmd.Flags().GetString("title")
-	hypothesis, _ := cmd.Flags().GetString("hypothesis")
-	desired, _ := cmd.Flags().GetString("desired-end-state")
-	nextAction, _ := cmd.Flags().GetString("next-action")
-	phase, _ := cmd.Flags().GetString("current-phase")
-	maxDepth, _ := cmd.Flags().GetInt("max-depth")
+	var f optionalFlagReader
+	parentID := f.String(cmd, "parent-session-id")
+	title := f.String(cmd, "title")
+	hypothesis := f.String(cmd, "hypothesis")
+	desired := f.String(cmd, "desired-end-state")
+	nextAction := f.String(cmd, "next-action")
+	phase := f.String(cmd, "current-phase")
+	maxDepth := f.Int(cmd, "max-depth")
+	if err := f.Err(); err != nil {
+		return err
+	}
 	coordID := parentID
 	if strings.TrimSpace(title) == "" || strings.TrimSpace(hypothesis) == "" || strings.TrimSpace(desired) == "" {
 		return errfmt.Errorf("nest-spawn requires --title, --hypothesis, and --desired-end-state")
