@@ -253,9 +253,9 @@ func (ar *AsyncRouter) Stop() error {
 			close(ar.queue)
 		}()
 
-		// Wait for workers with timeout
+		// Wait for workers with timeout (detach from ar.ctx which was cancelled above so Stop actually awaits ar.wg).
 		stopComplete := make(chan struct{})
-		stopCtx, stopCancel := context.WithTimeout(ar.ctx, 2*time.Second)
+		stopCtx, stopCancel := context.WithTimeout(context.WithoutCancel(ar.ctx), 2*time.Second)
 		defer stopCancel()
 
 		// Wait for WaitGroup in a goroutine (can't be cancelled, but we'll timeout)
