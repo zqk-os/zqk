@@ -7,9 +7,9 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/coordination"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
-	"github.com/zqk-os/zqk/pkg/storage"
-
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage"
 )
 
 const (
@@ -40,7 +40,64 @@ func emitCheckProgressEventViaCoordinator(
 		return
 	}
 
-	// Calculate percentage
+	shouldAudit := shouldAuditCheckProgressEvent(eventType)
+	eventData := buildCheckProgressEventData(operationID, eventType, progress, totalTasks, completed, failed, queueSize, message, shouldAudit)
+	status := statusForCheckProgressEvent(eventType)
+
+	eventCtx := coordination.NewEventContext(operationID, eventTypeSystemCheck, status).
+		WithEventData(eventData).
+		WithContext(ctx)
+
+	// High-frequency progress: logging + operational only. Metrics Create was a
+	// stream-registry lock convoy (see TRACK on streamRegistrySnapshot.refresh).
+	// Progress-summary / completion / timeout / stuck: all channels enabled.
+	if shouldAudit {
+		eventCtx = eventCtx.WithChannels(true, true, true, true)
+	} else {
+		eventCtx = eventCtx.WithChannels(true, false, false, true)
+	}
+
+	bud := goroutinelabels.DefaultBudget()
+	builder := goroutinelabels.NewGoroutine("check_progress_event_emit", fmt.Sprintf("emitting check progress event: %s", eventType))
+	if bud != nil {
+		builder = builder.WithBudget(bud)
+	}
+	builder.StartSimple(func() {
+		logging.LogSwallowedError(coordinator.Emit(ctx, eventCtx))
+	})
+
+	emitCheckProgressOperationalSync(ctx, operationID, status, eventData)
+}
+
+func shouldAuditCheckProgressEvent(eventType string) bool {
+	switch eventType {
+	case checkProgressEventTypeProgressSummary,
+		checkProgressEventTypeCompleted,
+		checkProgressEventTypeTimeout,
+		checkProgressEventTypeStuck:
+		return true
+	default:
+		return false
+	}
+}
+
+func statusForCheckProgressEvent(eventType string) string {
+	switch eventType {
+	case "progress":
+		return eventStatusInProg
+	case checkProgressEventTypeTimeout, checkProgressEventTypeStuck:
+		return eventStatusError
+	default:
+		return eventStatusComplete
+	}
+}
+
+func buildCheckProgressEventData(
+	operationID, eventType string,
+	progress, totalTasks, completed, failed, queueSize int,
+	message string,
+	shouldAudit bool,
+) *coordination.EventData {
 	var percent float64
 	if totalTasks > 0 {
 		percent = float64(progress) / float64(totalTasks) * 100
@@ -49,7 +106,6 @@ func emitCheckProgressEventViaCoordinator(
 		}
 	}
 
-	// Build logging fields
 	loggingFields := []coordination.LoggingField{
 		{Key: "operation_id", Value: operationID},
 		{Key: objects.FieldKeyPhase, Value: eventType},
@@ -64,11 +120,9 @@ func emitCheckProgressEventViaCoordinator(
 		loggingFields = append(loggingFields, coordination.LoggingField{Key: "message", Value: message})
 	}
 
-	// Build audit metadata (only for progress-summary and completion events, not every progress update)
 	auditMetadata := make(map[string]any)
-	shouldAudit := eventType == checkProgressEventTypeProgressSummary || eventType == checkProgressEventTypeCompleted || eventType == checkProgressEventTypeTimeout || eventType == checkProgressEventTypeStuck
 	if shouldAudit {
-		auditMetadata[eventKeyEventType] = eventTypeSystemConfigChange // Use valid enum value
+		auditMetadata[eventKeyEventType] = eventTypeSystemConfigChange
 		auditMetadata[eventKeyOperation] = fmt.Sprintf("System check %s: %d/%d objects (%.1f%%)", eventType, progress, totalTasks, percent)
 		auditMetadata[eventKeySeverity] = severityLow
 		if eventType == checkProgressEventTypeTimeout || eventType == checkProgressEventTypeStuck {
@@ -84,82 +138,43 @@ func emitCheckProgressEventViaCoordinator(
 		auditMetadata["queue_size"] = queueSize
 	}
 
-	// Build metrics data
-	metricsData := make(map[string]any)
-	metricsData[eventKeyOperation] = eventTypeSystemCheck
-	metricsData[eventKeyEventType] = eventType
-	metricsData[objects.FieldKeyPhase] = eventType
-	metricsData["progress"] = progress
-	metricsData["total_tasks"] = totalTasks
-	metricsData[objects.FieldKeyPercentComplete] = percent
-	metricsData["completed"] = completed
-	metricsData[objects.FieldKeyFailed] = failed
-	metricsData["queue_size"] = queueSize
+	metricsData := map[string]any{
+		eventKeyOperation:               eventTypeSystemCheck,
+		eventKeyEventType:               eventType,
+		objects.FieldKeyPhase:           eventType,
+		"progress":                      progress,
+		"total_tasks":                   totalTasks,
+		objects.FieldKeyPercentComplete: percent,
+		"completed":                     completed,
+		objects.FieldKeyFailed:          failed,
+		"queue_size":                    queueSize,
+	}
 
-	// Create event data
-	eventData := &coordination.EventData{
+	return &coordination.EventData{
 		LoggingFields: loggingFields,
 		AuditMetadata: auditMetadata,
 		MetricsData:   metricsData,
 	}
+}
 
-	// Determine status based on event type
-	status := eventStatusComplete
-	switch eventType {
-	case "progress":
-		status = eventStatusInProg
-	case checkProgressEventTypeTimeout, checkProgressEventTypeStuck:
-		status = eventStatusError
-	}
-
-	// Create event context for full routing (logging/audit/metrics/operational as configured)
-	eventCtx := coordination.NewEventContext(operationID, eventTypeSystemCheck, status).
-		WithEventData(eventData).
-		WithContext(ctx)
-
-	// Enable channels based on event type
-	// High-frequency progress: logging + operational only. Metrics Create was a
-	// stream-registry lock convoy (see TRACK on streamRegistrySnapshot.refresh).
-	// Progress-summary / completion / timeout / stuck: all channels enabled
-	if shouldAudit {
-		eventCtx = eventCtx.WithChannels(true, true, true, true)
-	} else {
-		eventCtx = eventCtx.WithChannels(true, false, false, true)
-	}
-
-	bud := goroutinelabels.DefaultBudget()
-	builder := goroutinelabels.NewGoroutine("check_progress_event_emit", fmt.Sprintf("emitting check progress event: %s", eventType))
-	if bud != nil {
-		builder = builder.WithBudget(bud)
-	}
-	builder.StartSimple(func() {
-		_ = coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Async, best-effort
-	})
-
-	// Also emit a pared-down operational event via the global coordinator so
-	// CLI subscribers (e.g., TerminalProgressSubscriber) can render progress
-	// without needing direct access to storage-backed routers.
-	// Use synchronous emission for CLI subscribers to ensure immediate feedback.
+func emitCheckProgressOperationalSync(ctx context.Context, operationID, status string, eventData *coordination.EventData) {
 	globalCoordinator := coordination.GetCoordinator()
-	if globalCoordinator != nil {
-		// Only operational channel enabled; reuse the same event data.
-		// Map "in_progress" status to "progress" for proper event type mapping
-		opStatus := status
-		if status == eventStatusInProg {
-			opStatus = eventStatusProgress
-		}
-		opEventCtx := coordination.NewEventContext(operationID, eventTypeSystemCheck, opStatus).
-			WithEventData(eventData).
-			WithContext(ctx).
-			WithChannels(false, false, false, true)
+	if globalCoordinator == nil {
+		return
+	}
+	opStatus := status
+	if status == eventStatusInProg {
+		opStatus = eventStatusProgress
+	}
+	opEventCtx := coordination.NewEventContext(operationID, eventTypeSystemCheck, opStatus).
+		WithEventData(eventData).
+		WithContext(ctx).
+		WithChannels(false, false, false, true)
 
-		// Emit synchronously for CLI subscribers to ensure immediate feedback
-		if syncCoordinator, ok := globalCoordinator.(*coordination.Coordinator); ok {
-			_ = syncCoordinator.EmitOperationalSync(ctx, opEventCtx) //nolint:errcheck // Synchronous for CLI
-		} else {
-			// Fallback to regular Emit if not a Coordinator instance
-			_ = globalCoordinator.Emit(ctx, opEventCtx) //nolint:errcheck // Best-effort
-		}
+	if syncCoordinator, ok := globalCoordinator.(*coordination.Coordinator); ok {
+		logging.LogSwallowedError(syncCoordinator.EmitOperationalSync(ctx, opEventCtx))
+	} else {
+		logging.LogSwallowedError(globalCoordinator.Emit(ctx, opEventCtx))
 	}
 }
 

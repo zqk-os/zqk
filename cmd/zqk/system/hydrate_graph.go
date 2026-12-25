@@ -1,6 +1,7 @@
 package system
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"time"
@@ -8,10 +9,12 @@ import (
 	"github.com/spf13/cobra"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cli/flagutil"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/graph/memgraph"
 	"github.com/zqk-os/zqk/pkg/graph/provider"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
 
@@ -41,8 +44,8 @@ func runHydrateGraph(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
-		graphHost, _ := cmd.Flags().GetString("graph-host")
-		graphPort, _ := cmd.Flags().GetInt("graph-port")
+		graphHost := flagutil.String(cmd, "graph-host")
+		graphPort := flagutil.Int(cmd, "graph-port")
 
 		mgConfig := &memgraph.MemGraphConfig{
 			Host:     graphHost,
@@ -69,76 +72,7 @@ func runHydrateGraph(cmd *cobra.Command, args []string) error {
 				Timeout:      30 * time.Minute,
 			},
 			func(kind, id string, obj map[string]any) error {
-				conn, err := pool.GetConnection(ctx)
-				if err != nil {
-					return err
-				}
-				defer func() { _ = pool.ReturnConnection(conn) }()
-
-				toLabel := func(k string) string {
-					parts := strings.Split(k, "_")
-					var labelParts []string
-					for _, part := range parts {
-						if part != "" {
-							labelParts = append(labelParts, strings.ToUpper(part[:1])+strings.ToLower(part[1:]))
-						}
-					}
-					return strings.Join(labelParts, "")
-				}
-
-				node := provider.Node{
-					ID:         id,
-					Labels:     []string{toLabel(kind), "Entity"},
-					Properties: obj,
-				}
-
-				var writeErr error
-				for attempt := 0; attempt < 5; attempt++ {
-					exists := false
-					nodeVal, getErr := conn.GetNode(ctx, id, []string{toLabel(kind), "Entity"})
-					if getErr == nil && nodeVal != nil {
-						exists = true
-					}
-
-					if !exists {
-						writeErr = conn.CreateNode(ctx, node)
-						if writeErr != nil {
-							cmd.PrintErrf("⚠️  CreateNode failed for ID=%s Kind=%s: %v\n", id, kind, writeErr)
-							// Fallback to update just in case of race
-							exists = true
-						}
-					}
-
-					if exists {
-						writeErr = conn.UpdateNode(ctx, id, provider.NodeUpdates{
-							Properties: obj,
-						})
-					}
-
-					if writeErr == nil {
-						break
-					}
-
-					// If it's a transient memgraph conflict or connectivity timeout, retry after sleep
-					errMsg := writeErr.Error()
-					if strings.Contains(errMsg, "conflicting transactions") ||
-						strings.Contains(errMsg, "TransientError") ||
-						strings.Contains(errMsg, "ConnectivityError") {
-						time.Sleep(50 * time.Millisecond)
-						continue
-					}
-					break
-				}
-
-				if writeErr != nil {
-					cmd.PrintErrf("❌ Failed to update node ID=%s Kind=%s: %v\n", id, kind, writeErr)
-					for k := range obj {
-						cmd.PrintErrf("   key: %s\n", k)
-					}
-					return writeErr
-				}
-
-				return nil
+				return hydrateGraphNode(ctx, cmd, pool, kind, id, obj)
 			},
 		)
 		if err != nil {
@@ -148,4 +82,74 @@ func runHydrateGraph(cmd *cobra.Command, args []string) error {
 		cmd.Printf("✅ Graph Hydration complete. %d objects written, %d skipped.\n", stats.Written, stats.Skipped)
 		return nil
 	})(cmd, args)
+}
+
+func kindToGraphLabel(k string) string {
+	parts := strings.Split(k, "_")
+	var labelParts []string
+	for _, part := range parts {
+		if part != "" {
+			labelParts = append(labelParts, strings.ToUpper(part[:1])+strings.ToLower(part[1:]))
+		}
+	}
+	return strings.Join(labelParts, "")
+}
+
+func hydrateGraphNode(ctx context.Context, cmd *cobra.Command, pool provider.ConnectionPool, kind, id string, obj map[string]any) error {
+	conn, err := pool.GetConnection(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { logging.LogSwallowedError(pool.ReturnConnection(conn)) }()
+
+	labels := []string{kindToGraphLabel(kind), "Entity"}
+	node := provider.Node{
+		ID:         id,
+		Labels:     labels,
+		Properties: obj,
+	}
+
+	var writeErr error
+	for attempt := 0; attempt < 5; attempt++ {
+		nodeVal, getErr := conn.GetNode(ctx, id, labels)
+		exists := getErr == nil && nodeVal != nil
+
+		if !exists {
+			writeErr = conn.CreateNode(ctx, node)
+			if writeErr != nil {
+				cmd.PrintErrf("⚠️  CreateNode failed for ID=%s Kind=%s: %v\n", id, kind, writeErr)
+				// Fallback to update just in case of race
+				exists = true
+			}
+		}
+
+		if exists {
+			writeErr = conn.UpdateNode(ctx, id, provider.NodeUpdates{
+				Properties: obj,
+			})
+		}
+
+		if writeErr == nil {
+			break
+		}
+
+		errMsg := writeErr.Error()
+		if strings.Contains(errMsg, "conflicting transactions") ||
+			strings.Contains(errMsg, "TransientError") ||
+			strings.Contains(errMsg, "ConnectivityError") {
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		break
+	}
+
+	if writeErr != nil {
+		cmd.PrintErrf("❌ Failed to update node ID=%s Kind=%s: %v\n", id, kind, writeErr)
+		for k := range obj {
+			cmd.PrintErrf("   key: %s\n", k)
+		}
+		return writeErr
+	}
+
+	return nil
 }

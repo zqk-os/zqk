@@ -68,7 +68,7 @@ func CascadeOnObjectChange(ctx context.Context, projectRoot, operation, kind, id
 					// Re-evaluate all objects against the new rules via system check with cache refresh
 					cmd := execwrap.Command(paths.CLICommandName, "system", "check", "--refresh-cache")
 					zqkenv.WireExecForIsolatedProject(cmd, projectRoot)
-					_ = cmd.Run() // Fire and forget the shockwave
+					logging.LogSwallowedError(cmd.Run()) // Fire and forget the shockwave
 				})
 
 			// For the file cache, we also invalidate the CAS cache for all known kinds if we had access,
@@ -156,7 +156,7 @@ func refreshObjectIDCachePathAfterUpdate(projectRoot, kind, id string) {
 	if !ok {
 		return
 	}
-	_ = UpdateObjectIDCache(id, kind, live) //nolint:errcheck // best-effort cascade
+	logging.LogSwallowedError(UpdateObjectIDCache(id, kind, live))
 	storage.ClearObjectIDCachePending(projectRoot, id)
 }
 
@@ -235,8 +235,10 @@ func notifyAgentsOfKernelChange(projectRoot, operation, kind, id, sessionID stri
 		logging.Fluent(logger).Warn(fmt.Sprintf("agent_wake: open failed: %v", err)).Log()
 		return
 	}
-	_, _ = f.Write(append(jsonBytes, '\n'))
-	_ = f.Close()
+	if _, writeErr := f.Write(append(jsonBytes, '\n')); writeErr != nil {
+		logging.LogSwallowedError(writeErr)
+	}
+	logging.LogSwallowedError(f.Close())
 
 	logging.Fluent(logger).Info(fmt.Sprintf("agent_wake: notified kind=%s op=%s id=%s", kind, operation, id)).Log()
 }

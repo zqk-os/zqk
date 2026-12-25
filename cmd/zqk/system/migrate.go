@@ -1,6 +1,7 @@
 package system
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cli/flagutil"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -47,16 +49,12 @@ func NewMigrateCmd() *cobra.Command {
 		Args: cobra.MaximumNArgs(1),
 	})
 	cli.BindAsyncProgress(cmd, func(cmd *cobra.Command, args []string) error {
-		if list, _ := cmd.Flags().GetBool("list"); list {
+		if flagutil.Bool(cmd, "list") {
 			return listMigrationSpecs(cmd)
 		}
-		var specFile string
-		if len(args) > 0 {
-			specFile = args[0]
-		} else if spec != emptyValue {
-			specFile = spec
-		} else {
-			return errfmt.Errorf("migration spec file required (use --spec or provide as argument)")
+		specFile, err := resolveMigrateSpecFileArg(args, spec)
+		if err != nil {
+			return err
 		}
 		return runMigrate(cmd, specFile, dryRun, force, backend)
 	})
@@ -73,29 +71,116 @@ func NewMigrateCmd() *cobra.Command {
 	return cmd
 }
 
+func resolveMigrateSpecFileArg(args []string, spec string) (string, error) {
+	switch {
+	case len(args) > 0:
+		return args[0], nil
+	case spec != emptyValue:
+		return spec, nil
+	default:
+		return "", errfmt.Errorf("migration spec file required (use --spec or provide as argument)")
+	}
+}
+
+func resolveMigrationSpecPath(projectRoot, specFile string) (string, error) {
+	if filepath.IsAbs(specFile) {
+		return specFile, nil
+	}
+	migrationsPath := filepath.Join(projectRoot, paths.ProcessInternalDir, "migrations", specFile)
+	if _, err := fileutil.Stat(migrationsPath); err == nil {
+		return migrationsPath, nil
+	}
+	if _, err := fileutil.Stat(specFile); err != nil {
+		return "", errfmt.Errorf("migration spec file not found: %s", specFile)
+	}
+	return specFile, nil
+}
+
+func resolveMigrationStorage(ctx context.Context, projectRoot, backend string) (storage.ObjectStorageProvider, error) {
+	factory, err := wave8StorageFactoryProvider(ctx, projectRoot)
+	if err != nil {
+		return nil, errfmt.Newf("failed to create storage factory").Wrap(err)
+	}
+
+	switch strings.ToLower(backend) {
+	case "graph":
+		storageForKind := factory.GetStorageForKind(objects.KindBacklogItem)
+		if hybrid, ok := storageForKind.(*storage.HybridObjectStorage); ok {
+			return hybrid.GetPrimary(), nil
+		}
+		return storageForKind, nil
+	case "file":
+		return factory.GetStorage(), nil
+	default:
+		return wave8RoutingStorageProvider(factory), nil
+	}
+}
+
+func formatMigrationExecutionResult(result *migration.ExecutionResult) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\nMigration completed: %s\n", result.Status)
+	fmt.Fprintf(&b, "Steps: %d/%d completed\n", result.StepsCompleted, result.StepsTotal)
+	fmt.Fprintf(&b, "Duration: %v\n", result.Duration)
+	if result.PreSnapshotID != emptyValue {
+		fmt.Fprintf(&b, "Pre-migration snapshot: %s\n", result.PreSnapshotID)
+	}
+	if result.PostSnapshotID != emptyValue {
+		fmt.Fprintf(&b, "Post-migration snapshot: %s\n", result.PostSnapshotID)
+	}
+
+	if len(result.StepResults) > 0 {
+		fmt.Fprintf(&b, "\nStep Results:\n")
+		for _, stepResult := range result.StepResults {
+			status := "✓"
+			if !stepResult.Success {
+				status = "✗"
+			}
+			fmt.Fprintf(&b, "  %s %s", status, stepResult.StepID)
+			formatMigrationStepMetadata(&b, stepResult.Metadata)
+			fmt.Fprintf(&b, "\n")
+			if stepResult.Error != nil {
+				fmt.Fprintf(&b, "    Error: %v\n", stepResult.Error)
+			}
+		}
+	}
+
+	if len(result.Errors) > 0 {
+		fmt.Fprintf(&b, "\nErrors: %d\n", len(result.Errors))
+		for _, err := range result.Errors {
+			fmt.Fprintf(&b, "  - %v\n", err)
+		}
+	}
+	return b.String()
+}
+
+func formatMigrationStepMetadata(b *strings.Builder, metadata map[string]any) {
+	if metadata == nil {
+		return
+	}
+	if count, ok := metadata["count"].(int); ok {
+		fmt.Fprintf(b, " (count: %d)", count)
+	}
+	if created, ok := metadata["created"].(int); ok {
+		fmt.Fprintf(b, " (created: %d)", created)
+	}
+	if skipped, ok := metadata[objects.FieldKeySkipped].(int); ok {
+		fmt.Fprintf(b, " (skipped: %d)", skipped)
+	}
+	if errs, ok := metadata["errors"].(int); ok && errs > 0 {
+		fmt.Fprintf(b, " (errors: %d)", errs)
+	}
+}
+
 // runMigrate executes a migration spec
 func runMigrate(cmd *cobra.Command, specFile string, dryRun, force bool, backend string) error {
 	return withSystemProjectRoot(func(projectRoot string) error {
-
 		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 
-		// Resolve spec file path
-		specPath := specFile
-		if !filepath.IsAbs(specPath) {
-			// Try migrations directory first
-			migrationsDir := filepath.Join(projectRoot, paths.ProcessInternalDir, "migrations")
-			migrationsPath := filepath.Join(migrationsDir, specFile)
-			if _, err := fileutil.Stat(migrationsPath); err == nil {
-				specPath = migrationsPath
-			} else {
-				// Try relative to current directory
-				if _, err := fileutil.Stat(specFile); err != nil {
-					return errfmt.Errorf("migration spec file not found: %s", specFile)
-				}
-			}
+		specPath, err := resolveMigrationSpecPath(projectRoot, specFile)
+		if err != nil {
+			return err
 		}
 
-		// Load migration spec
 		spec, err := migration.LoadSpec(specPath)
 		if err != nil {
 			return errfmt.Newf("failed to load migration spec").Wrap(err)
@@ -107,39 +192,16 @@ func runMigrate(cmd *cobra.Command, specFile string, dryRun, force bool, backend
 			File(specPath).
 			Log()
 
-		// Create storage factory to get appropriate storage provider (supports Graph/Hybrid)
-		factory, err := storage.NewStorageFactory(cmd.Context(), projectRoot)
+		mainStorage, err := resolveMigrationStorage(cmd.Context(), projectRoot, backend)
 		if err != nil {
-			return errfmt.Newf("failed to create storage factory").Wrap(err)
+			return err
 		}
 
-		// Use routing storage for executor by default
-		var mainStorage storage.ObjectStorageProvider = storage.NewRoutingObjectStorage(factory)
-
-		// If explicit backend requested, override
-		if backend != emptyValue {
-			switch strings.ToLower(backend) {
-			case "graph":
-				// Try to get a graph storage for a common kind to find the provider
-				storageForKind := factory.GetStorageForKind(objects.KindBacklogItem)
-				// If it's a hybrid storage, we want the underlying graph storage (primary)
-				if hybrid, ok := storageForKind.(*storage.HybridObjectStorage); ok {
-					mainStorage = hybrid.GetPrimary()
-				} else {
-					mainStorage = storageForKind
-				}
-			case "file":
-				mainStorage = factory.GetStorage()
-			}
-		}
-
-		// Create executor
 		executor := migration.NewExecutor(mainStorage, projectRoot, logger)
 		if spec.SnapshotCompatible {
 			executor.SetSnapshotCreator(NewMigrationSnapshotCreator(projectRoot, logger))
 		}
 
-		// Execute migration
 		ctx := pkgctx.NewSystemContext()
 		options := migration.ExecutionOptions{
 			DryRun: &dryRun,
@@ -152,54 +214,7 @@ func runMigrate(cmd *cobra.Command, specFile string, dryRun, force bool, backend
 		}
 
 		// Output results (POL-CODE-007: command output via cli.WriteOutput)
-		var b strings.Builder
-		fmt.Fprintf(&b, "\nMigration completed: %s\n", result.Status)
-		fmt.Fprintf(&b, "Steps: %d/%d completed\n", result.StepsCompleted, result.StepsTotal)
-		fmt.Fprintf(&b, "Duration: %v\n", result.Duration)
-		if result.PreSnapshotID != emptyValue {
-			fmt.Fprintf(&b, "Pre-migration snapshot: %s\n", result.PreSnapshotID)
-		}
-		if result.PostSnapshotID != emptyValue {
-			fmt.Fprintf(&b, "Post-migration snapshot: %s\n", result.PostSnapshotID)
-		}
-
-		if len(result.StepResults) > 0 {
-			fmt.Fprintf(&b, "\nStep Results:\n")
-			for _, stepResult := range result.StepResults {
-				status := "✓"
-				if !stepResult.Success {
-					status = "✗"
-				}
-				fmt.Fprintf(&b, "  %s %s", status, stepResult.StepID)
-				if stepResult.Metadata != nil {
-					if count, ok := stepResult.Metadata["count"].(int); ok {
-						fmt.Fprintf(&b, " (count: %d)", count)
-					}
-					if created, ok := stepResult.Metadata["created"].(int); ok {
-						fmt.Fprintf(&b, " (created: %d)", created)
-					}
-					if skipped, ok := stepResult.Metadata[objects.FieldKeySkipped].(int); ok {
-						fmt.Fprintf(&b, " (skipped: %d)", skipped)
-					}
-					if errors, ok := stepResult.Metadata["errors"].(int); ok && errors > 0 {
-						fmt.Fprintf(&b, " (errors: %d)", errors)
-					}
-				}
-				fmt.Fprintf(&b, "\n")
-				if stepResult.Error != nil {
-					fmt.Fprintf(&b, "    Error: %v\n", stepResult.Error)
-				}
-			}
-		}
-
-		if len(result.Errors) > 0 {
-			fmt.Fprintf(&b, "\nErrors: %d\n", len(result.Errors))
-			for _, err := range result.Errors {
-				fmt.Fprintf(&b, "  - %v\n", err)
-			}
-		}
-
-		return cli.WriteOutput(cmd, []byte(b.String()))
+		return cli.WriteOutput(cmd, []byte(formatMigrationExecutionResult(result)))
 	})
 }
 
@@ -218,7 +233,10 @@ func listMigrationSpecs(cmd *cobra.Command) error {
 			)))
 		}
 
-		history, _ := migration.LoadHistory(projectRoot)
+		history, histErr := migration.LoadHistory(projectRoot)
+		if histErr != nil {
+			logging.LogSwallowedError(histErr)
+		}
 		if history == nil {
 			history = &migration.MigrationHistory{}
 		}

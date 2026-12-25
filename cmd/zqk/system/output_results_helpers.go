@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zqk-os/zqk/pkg/cli/flagutil"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -45,16 +46,12 @@ func initializeOutputResultsContext(cmd *cobra.Command, ctx *cli.Context, buffer
 	formatStr := getFormatString(cmd)
 	format := cli.OutputFormat(formatStr)
 
-	snapshotPath, _ := cmd.Flags().GetString("snapshot")
+	snapshotPath := flagutil.String(cmd, "snapshot")
 	handler := cli.GetFormatHandler(format)
 	outputPath := cli.GetOutputPath(cmd)
 
-	var ignoreWarnings bool
-	var failLevel string
-	if cmd != nil {
-		ignoreWarnings, _ = cmd.Flags().GetBool("ignore-warnings")
-		failLevel, _ = cmd.Flags().GetString("fail-level")
-	}
+	ignoreWarnings := flagutil.Bool(cmd, "ignore-warnings")
+	failLevel := flagutil.String(cmd, "fail-level")
 
 	var bufferCount int
 	var bufferSummary map[string]int
@@ -107,14 +104,14 @@ func handleSnapshot(cmd *cobra.Command, ctx *cli.Context, results []CheckResult,
 // buildCommandString builds the command string for snapshot metadata
 func buildCommandString(cmd *cobra.Command) string {
 	command := paths.CLICommandName + " system check"
-	if verbose, _ := cmd.Flags().GetBool("verbose"); verbose {
+	if flagutil.Bool(cmd, "verbose") {
 		command += " --verbose"
 	}
 	formatStr := getFormatString(cmd)
 	if formatStr != emptyValue {
 		command += " --format " + formatStr
 	}
-	if tier, _ := cmd.Flags().GetInt("tier"); tier > 0 {
+	if tier := flagutil.Int(cmd, "tier"); tier > 0 {
 		command += fmt.Sprintf(" --tier %d", tier)
 	}
 	return command

@@ -4,6 +4,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	"github.com/zqk-os/zqk/pkg/cli/flagutil"
 	"github.com/zqk-os/zqk/pkg/testdrive"
 )
 
@@ -37,18 +38,12 @@ Examples:
 }
 
 func runTestDrive(cmd *cobra.Command) error {
-	intent, _ := cmd.Flags().GetString("intent")
-	scenario, _ := cmd.Flags().GetString("scenario")
-	speed, _ := cmd.Flags().GetString("speed")
-	nonInteractive, _ := cmd.Flags().GetBool("non-interactive")
-	dryRun, _ := cmd.Flags().GetBool("dry-run")
-
 	opts := testdrive.TestDriveOptions{
-		Intent:         intent,
-		Scenario:       scenario,
-		Speed:          speed,
-		NonInteractive: nonInteractive,
-		DryRun:         dryRun,
+		Intent:         flagutil.String(cmd, "intent"),
+		Scenario:       flagutil.String(cmd, "scenario"),
+		Speed:          flagutil.String(cmd, "speed"),
+		NonInteractive: flagutil.Bool(cmd, "non-interactive"),
+		DryRun:         flagutil.Bool(cmd, "dry-run"),
 		Writer:         cmd.OutOrStdout(),
 		Reader:         cmd.InOrStdin(),
 	}
