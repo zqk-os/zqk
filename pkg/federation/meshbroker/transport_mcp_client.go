@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/federation"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -34,13 +35,19 @@ type pooledClient struct {
 
 func (p *pooledClient) close() {
 	if p.client != nil {
-		_ = p.client.Close()
+		if err := p.client.Close(); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	}
 	if p.cmd != nil && p.cmd.Process != nil {
-		_ = p.cmd.Process.Kill()
+		if err := p.cmd.Process.Kill(); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	}
 	if p.conn != nil {
-		_ = p.conn.Close()
+		if err := p.conn.Close(); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	}
 }
 
@@ -78,15 +85,13 @@ func (t *MCPClientTransport) SendHeartbeat(ctx context.Context, endpoint string,
 }
 
 func (t *MCPClientTransport) getClient(ctx context.Context, endpoint string) (*mcp.Client, error) {
-	var pc *pooledClient
-	_ = concurrency.RunInLock(&t.mu, func() error {
-		var exists bool
-		pc, exists = t.pool[endpoint]
+	pc := concurrency.WithLocked(&t.mu, func() *pooledClient {
+		existing, exists := t.pool[endpoint]
 		if !exists {
-			pc = &pooledClient{}
-			t.pool[endpoint] = pc
+			existing = &pooledClient{}
+			t.pool[endpoint] = existing
 		}
-		return nil
+		return existing
 	})
 
 	pc.initOnce.Do(func() {
@@ -95,11 +100,10 @@ func (t *MCPClientTransport) getClient(ctx context.Context, endpoint string) (*m
 
 	if pc.initErr != nil {
 		// If initialization failed, remove it so future calls can retry
-		_ = concurrency.RunInLock(&t.mu, func() error {
+		concurrency.DoLocked(&t.mu, func() {
 			if existing, ok := t.pool[endpoint]; ok && existing == pc {
 				delete(t.pool, endpoint)
 			}
-			return nil
 		})
 		return nil, pc.initErr
 	}
@@ -157,7 +161,9 @@ func (t *MCPClientTransport) initializeClient(ctx context.Context, endpoint stri
 
 		goroutinelabels.NewGoroutine("mcp_client_reap", "reap MCP server subprocess and release context on exit").
 			StartSimple(func() {
-				_ = cmd.Wait()
+				if waitErr := cmd.Wait(); waitErr != nil {
+					logging.LogSwallowedError(waitErr)
+				}
 				cmdCancel() // Release context resources after process exits
 			})
 
@@ -202,12 +208,11 @@ func (t *MCPClientTransport) ExecuteTool(ctx context.Context, endpoint string, t
 	result, err := client.CallTool(callCtx, toolName, arguments)
 	if err != nil {
 		// If the connection is broken, we should remove it from the pool
-		_ = concurrency.RunInLock(&t.mu, func() error {
+		concurrency.DoLocked(&t.mu, func() {
 			if pc, exists := t.pool[endpoint]; exists && pc.client == client {
 				pc.close()
 				delete(t.pool, endpoint)
 			}
-			return nil
 		})
 		return nil, errfmt.Newf("mcp tool call failed: %s", toolName).Wrap(err)
 	}

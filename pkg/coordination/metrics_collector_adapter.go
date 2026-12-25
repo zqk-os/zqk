@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -63,7 +64,9 @@ func (a *MetricsCollectorAdapter) EmitMetricCollected(
 	}
 
 	// Emit via coordinator (routes to logging, audit, and metrics channels)
-	_ = a.coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Async, best-effort
+	if emitErr := a.coordinator.Emit(ctx, eventCtx); emitErr != nil {
+		logging.LogSwallowedError(emitErr)
+	}
 }
 
 // CreateUnifiedMetricsCollector creates a UnifiedMetricsCollector configured with coordinator
