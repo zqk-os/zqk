@@ -52,9 +52,9 @@ func finalizeObjectCreation(cmd *cobra.Command, proc *cli.Processor, kind string
 	if handled {
 		return nil
 	}
-	force, _ := cmd.Flags().GetBool("force")
-	promote, _ := cmd.Flags().GetBool("promote")
-	casDirect, _ := cmd.Flags().GetBool("cas")
+	force := wave2OptionalBoolFlag(cmd, "force")
+	promote := wave2OptionalBoolFlag(cmd, "promote")
+	casDirect := wave2OptionalBoolFlag(cmd, "cas")
 	return executeObjectStorageCreate(cmd, proc, objData, kind, sourceFilePath, force, promote, casDirect)
 }
 
@@ -102,7 +102,7 @@ func executeObjectStorageCreate(
 		}
 	}
 
-	if id, ok := objData[objects.FieldKeyID].(string); ok && id != emptyValue {
+	if id := objects.GetString(objData, objects.FieldKeyID); id != emptyValue {
 		objID = id
 	}
 
@@ -193,7 +193,7 @@ func finalizeCLIObjectCreate(cmd *cobra.Command, proc *cli.Processor, objData ma
 
 	proc.TriggerCacheFreshnessCheck("create", []string{kind})
 	if sourceFilePath != emptyValue {
-		_ = cli.ClearLastDraftPointerIfPath(proc.ProjectRoot(), sourceFilePath)
+		wave2LogBestEffortErr(cli.ClearLastDraftPointerIfPath(proc.ProjectRoot(), sourceFilePath))
 	}
 	cleanupSourceFile(cmd, sourceFilePath, proc)
 
@@ -237,7 +237,7 @@ func emitCreateRepairDraft(cmd *cobra.Command, proc *cli.Processor, objData map[
 	}
 	format := cli.GetFormat(cmd)
 	if format == cli.FormatJSON || format == cli.FormatYAML || format == cli.FormatJSONRPC || format == cli.FormatStream {
-		_ = cli.FormatOutput(cmd, envelope)
+		wave2LogBestEffortErr(cli.FormatOutput(cmd, envelope))
 	} else {
 		fmt.Fprintln(cmd.ErrOrStderr(), color.YellowString(fmt.Sprintf(
 			"Create did not prove membrane visibility for %s. Payload preserved at %s (%s).",
@@ -282,7 +282,7 @@ func writeCreateRepairDraft(projectRoot, kind, objID string, objData map[string]
 	}
 	absOut, err := filepath.Abs(out)
 	if err == nil {
-		_ = cli.WriteLastDraftPointer(projectRoot, cli.LastDraftScopeObject, kind, absOut)
+		wave2LogBestEffortErr(cli.WriteLastDraftPointer(projectRoot, cli.LastDraftScopeObject, kind, absOut))
 		return absOut, nil
 	}
 	return out, nil
@@ -319,7 +319,7 @@ func handleKindSynonym(objData map[string]any) {
 	// Storage needs obj[kind] to be kind_synonym (object's own kind)
 	// If target_kind is not set, use the "kind" field value as target_kind
 	if _, hasTargetKind := objData[objects.FieldKeyTargetKind]; !hasTargetKind {
-		if kindValue, ok := objData[objects.FieldKeyKind].(string); ok && kindValue != objects.KindSynonym {
+		if kindValue := objects.GetString(objData, objects.FieldKeyKind); kindValue != emptyValue && kindValue != objects.KindSynonym {
 			objData[objects.FieldKeyTargetKind] = kindValue
 		}
 	}
@@ -366,10 +366,8 @@ func guardManualStatusOnCreate(cmd *cobra.Command, proc *cli.Processor, kind str
 		return nil
 	}
 
-	if cmd.Flags().Lookup("promote") != nil {
-		if promote, _ := cmd.Flags().GetBool("promote"); promote {
-			return nil
-		}
+	if wave2OptionalBoolFlag(cmd, "promote") {
+		return nil
 	}
 
 	if loader := objects.GetGlobalLifecycleLoader(); loader != nil {
@@ -378,10 +376,7 @@ func guardManualStatusOnCreate(cmd *cobra.Command, proc *cli.Processor, kind str
 		}
 	}
 
-	override := false
-	if cmd.Flags().Lookup("override") != nil {
-		override, _ = cmd.Flags().GetBool("override")
-	}
+	override := wave2OptionalBoolFlag(cmd, "override")
 	if !override {
 		exe := brand.ExecutableName()
 		return cli.Guard(cmd).Require(false, fmt.Sprintf("manual status assignment on create is prohibited to preserve lifecycle integrity. Objects start at lifecycle origin on the draft plane, or use '%s object create <kind> --promote' to advance to the initial shovel-ready status. Human interactive TTY snap-remedy (--override) is blocked for non-TTY/agent shells", exe)).Return()

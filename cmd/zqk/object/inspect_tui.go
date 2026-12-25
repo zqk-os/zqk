@@ -87,7 +87,7 @@ type InspectTUIModel struct {
 }
 
 // NewInspectTUIModel constructs a new interactive Object Inspector model.
-func NewInspectTUIModel(ctx context.Context, initialKind string, fields, filters []string, sortBy string, sortAsc bool, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *storage.StorageContext) *InspectTUIModel {
+func NewInspectTUIModel(ctx context.Context, initialKind string, fields, filters []string, sortBy string, sortAsc bool, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *wave2StorageContext) *InspectTUIModel {
 	profile := "newb"
 	if envProfile := zqkenv.EditorProfile().Get(); envProfile != "" {
 		switch strings.ToLower(envProfile) {
@@ -501,11 +501,11 @@ func (m *InspectTUIModel) executeEditObject() {
 	defer fileutil.Remove(tmpPath)
 
 	if _, err := tmpFile.Write(data); err != nil {
-		_ = tmpFile.Close()
+		wave2LogBestEffortErr(tmpFile.Close())
 		m.SetStatus("Failed to write temp file: "+err.Error(), 3*time.Second)
 		return
 	}
-	_ = tmpFile.Close()
+	wave2LogBestEffortErr(tmpFile.Close())
 
 	editor := os.Getenv("EDITOR")
 	if editor == "" {
@@ -517,7 +517,7 @@ func (m *InspectTUIModel) executeEditObject() {
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
-		_ = cmd.Run()
+		wave2LogBestEffortErr(cmd.Run())
 	}
 
 	editedBytes, err := fileutil.ReadFile(tmpPath)
@@ -690,421 +690,435 @@ func (m *InspectTUIModel) HandleInput(key []byte) bool {
 	if len(key) == 0 {
 		return false
 	}
-
-	// 1. Inline Search Input Mode
 	if m.IsSearching {
-		if len(key) == 1 {
-			switch key[0] {
-			case 13, 10: // Enter: confirm search
-				m.SearchQuery = m.SearchBuffer
-				m.IsSearching = false
-				m.RefreshObjects()
-				return false
-			case 27: // Esc: cancel search
-				m.IsSearching = false
-				m.SearchBuffer = ""
-				return false
-			case 127, 8: // Backspace: delete character
-				if len(m.SearchBuffer) > 0 {
-					m.SearchBuffer = m.SearchBuffer[:len(m.SearchBuffer)-1]
-					m.SearchQuery = m.SearchBuffer
-					m.RefreshObjects()
-				}
-				return false
-			default:
-				if key[0] >= 32 && key[0] <= 126 {
-					m.SearchBuffer += string(key[0])
-					m.SearchQuery = m.SearchBuffer
-					m.RefreshObjects()
-				}
-				return false
-			}
-		}
-		return false
+		return m.handleSearchInput(key)
 	}
-
-	// 2. Action Palette Modal
 	if m.ActionPaletteOpen {
-		if len(key) == 1 {
-			switch key[0] {
-			case 27, 'q', 'Q': // Esc / q closes action palette
-				m.ActionPaletteOpen = false
-				return false
-			case 'j': // Next action
-				items := m.prepareActionItems()
-				if m.ActionIndex < len(items)-1 {
-					m.ActionIndex++
-				}
-				return false
-			case 'k': // Prev action
-				if m.ActionIndex > 0 {
-					m.ActionIndex--
-				}
-				return false
-			case 13, 10: // Enter: execute selected action
-				m.executeCurrentAction()
-				return false
-			case 'c', 'C': // Direct hotkey Claim/Unclaim
-				m.executeClaimToggle()
-				return false
-			case 't', 'T': // Direct hotkey Transition Status
-				m.executeStatusTransition()
-				return false
-			case 'e', 'E': // Direct hotkey Edit in $EDITOR
-				m.executeEditObject()
-				return false
-			case 'p', 'P': // Direct hotkey Policy Studio
-				m.ActionPaletteOpen = false
-				m.PolicyStudioOpen = true
-				return false
-			case 'd', 'D': // Direct hotkey Delete
-				m.executeDeleteObject()
-				return false
-			}
-		} else if len(key) >= 3 && key[0] == 27 && key[1] == '[' {
-			switch key[2] {
-			case 'A': // Up
-				if m.ActionIndex > 0 {
-					m.ActionIndex--
-				}
-				return false
-			case 'B': // Down
-				items := m.prepareActionItems()
-				if m.ActionIndex < len(items)-1 {
-					m.ActionIndex++
-				}
-				return false
-			}
-		}
-		if key[0] == 3 { // Ctrl+C
-			return true
-		}
-		return false
+		return m.handleActionPaletteInput(key)
 	}
-
-	// 2.5 Policy Studio Modal
 	if m.PolicyStudioOpen {
-		if m.DSLEditMode {
-			if len(key) == 1 {
-				switch key[0] {
-				case 27: // Esc: cancel edit mode
-					m.DSLEditMode = false
-					m.DSLSuggestions = nil
-					m.SetStatus("Exited DSL edit mode", 2*time.Second)
-					return false
-				case 13, 10: // Enter: commit condition
-					trimmed := strings.TrimSpace(m.DSLInputBuffer)
-					if trimmed != "" {
-						if m.ActiveRuleIndex < len(m.PolicyRules) {
-							m.PolicyRules[m.ActiveRuleIndex].Expression = trimmed
-						} else {
-							m.PolicyRules = append(m.PolicyRules, PolicyRule{
-								ID:          fmt.Sprintf("POL-CUSTOM-%03d", len(m.PolicyRules)+1),
-								Name:        "Custom Policy Rule",
-								Description: "User-defined DSL verification condition",
-								TargetKind:  m.ActiveKind,
-								Expression:  trimmed,
-								Severity:    "warning",
-							})
-						}
-						m.RefreshPolicyStudioDryRun()
-						m.SetStatus("Applied DSL condition to policy rule", 3*time.Second)
-					}
-					m.DSLEditMode = false
-					m.DSLSuggestions = nil
-					return false
-				case 9: // Tab: insert suggestion
-					if len(m.DSLSuggestions) > 0 {
-						if m.DSLSuggestionIndex >= len(m.DSLSuggestions) {
-							m.DSLSuggestionIndex = 0
-						}
-						token := m.DSLSuggestions[m.DSLSuggestionIndex].Token
-						parts := strings.Fields(m.DSLInputBuffer)
-						if len(parts) > 0 && !strings.HasSuffix(m.DSLInputBuffer, " ") {
-							parts[len(parts)-1] = token
-							m.DSLInputBuffer = strings.Join(parts, " ") + " "
-						} else {
-							m.DSLInputBuffer = strings.TrimSpace(m.DSLInputBuffer+" "+token) + " "
-						}
-						m.DSLSuggestions = SuggestDSLTokens(m.ActiveKind, m.DSLInputBuffer)
-						m.DSLSuggestionIndex = 0
-					}
-					return false
-				case 127, 8: // Backspace
-					if len(m.DSLInputBuffer) > 0 {
-						m.DSLInputBuffer = m.DSLInputBuffer[:len(m.DSLInputBuffer)-1]
-						m.DSLSuggestions = SuggestDSLTokens(m.ActiveKind, m.DSLInputBuffer)
-						m.DSLSuggestionIndex = 0
-					}
-					return false
-				default:
-					if key[0] >= 32 && key[0] <= 126 {
-						m.DSLInputBuffer += string(key[0])
-						m.DSLSuggestions = SuggestDSLTokens(m.ActiveKind, m.DSLInputBuffer)
-						m.DSLSuggestionIndex = 0
-						return false
-					}
-				}
-			} else if len(key) >= 3 && key[0] == 27 && key[1] == '[' {
-				switch key[2] {
-				case 'A': // Up suggestion
-					if len(m.DSLSuggestions) > 0 {
-						if m.DSLSuggestionIndex > 0 {
-							m.DSLSuggestionIndex--
-						} else {
-							m.DSLSuggestionIndex = len(m.DSLSuggestions) - 1
-						}
-					}
-					return false
-				case 'B': // Down suggestion
-					if len(m.DSLSuggestions) > 0 {
-						if m.DSLSuggestionIndex < len(m.DSLSuggestions)-1 {
-							m.DSLSuggestionIndex++
-						} else {
-							m.DSLSuggestionIndex = 0
-						}
-					}
-					return false
-				}
-			}
-			if key[0] == 3 {
-				return true
-			}
-			return false
-		}
-
-		// Navigation Mode within Policy Studio
-		if len(key) == 1 {
-			switch key[0] {
-			case 27, 'q', 'Q':
-				m.PolicyStudioOpen = false
-				m.SetStatus("Closed Policy Studio", 2*time.Second)
-				return false
-			case 'j':
-				if m.ActiveRuleIndex < len(m.PolicyRules)-1 {
-					m.ActiveRuleIndex++
-				}
-				return false
-			case 'k':
-				if m.ActiveRuleIndex > 0 {
-					m.ActiveRuleIndex--
-				}
-				return false
-			case 'c', 'C':
-				m.DSLEditMode = true
-				if m.ActiveRuleIndex < len(m.PolicyRules) {
-					m.DSLInputBuffer = m.PolicyRules[m.ActiveRuleIndex].Expression
-				} else {
-					m.DSLInputBuffer = ""
-				}
-				m.DSLSuggestions = SuggestDSLTokens(m.ActiveKind, m.DSLInputBuffer)
-				m.DSLSuggestionIndex = 0
-				m.SetStatus("DSL Edit Mode: type condition, [Tab] autocomplete, [Enter] apply", 3*time.Second)
-				return false
-			case 't', 'T':
-				m.RefreshPolicyStudioDryRun()
-				m.SetStatus(fmt.Sprintf("Re-evaluated %d policy rules against objects", len(m.PolicyRules)), 3*time.Second)
-				return false
-			}
-		} else if len(key) >= 3 && key[0] == 27 && key[1] == '[' {
-			switch key[2] {
-			case 'A': // Up
-				if m.ActiveRuleIndex > 0 {
-					m.ActiveRuleIndex--
-				}
-				return false
-			case 'B': // Down
-				if m.ActiveRuleIndex < len(m.PolicyRules)-1 {
-					m.ActiveRuleIndex++
-				}
-				return false
-			}
-		}
-		if key[0] == 3 {
-			return true
-		}
-		return false
+		return m.handlePolicyStudioInput(key)
 	}
-
-	// 3. Detail Modal Dismissal
 	if m.DetailModalOpen {
-		if len(key) == 1 {
-			switch key[0] {
-			case 27, 'q', 'Q':
-				m.DetailModalOpen = false
-				return false
-			case 'a', 'A':
-				m.ActionPaletteOpen = true
-				m.ActionIndex = 0
-				return false
-			case 't', 'T':
-				m.executeStatusTransition()
-				return false
-			case 'e', 'E':
-				m.executeEditObject()
-				return false
-			case 'p', 'P':
-				m.DetailModalOpen = false
-				m.PolicyStudioOpen = true
-				m.PolicyRules = DefaultPolicyRulesForKind(m.ActiveKind)
-				m.ActiveRuleIndex = 0
-				m.DSLEditMode = false
-				m.DSLInputBuffer = ""
-				m.DSLSuggestions = nil
-				m.RefreshPolicyStudioDryRun()
-				return false
-			}
-		}
-		if len(key) >= 3 && key[0] == 27 && key[1] == '[' {
-			m.DetailModalOpen = false
-			return false
-		}
-		if key[0] == 3 { // Ctrl+C
-			return true
-		}
-		return false
+		return m.handleDetailModalInput(key)
 	}
-
-	// 4. Exit commands
 	if key[0] == 'q' || key[0] == 'Q' || key[0] == 3 || (len(key) == 1 && key[0] == 27) {
 		return true
 	}
-
-	// 5. Single-byte keys
 	if len(key) == 1 {
-		switch key[0] {
-		case 9: // Tab: next kind
-			m.CycleKind(true)
-		case 13, 10: // Enter: open drill-down modal
-			if len(m.VisibleProjections) > 0 {
-				m.DetailModalOpen = true
-			}
-		case 'a', 'A': // Open role-gated Action Palette
-			if len(m.VisibleProjections) > 0 {
-				m.ActionPaletteOpen = true
-				m.ActionIndex = 0
-			}
-		case 'c', 'C': // Direct claim toggle
-			if len(m.VisibleProjections) > 0 {
-				m.executeClaimToggle()
-			}
-		case 't', 'T': // Direct status transition
-			if len(m.VisibleProjections) > 0 {
-				m.executeStatusTransition()
-			}
-		case 'e', 'E': // Direct edit
-			if len(m.VisibleProjections) > 0 {
-				m.executeEditObject()
-			}
-		case 'd', 'D': // Direct delete prompt via Action Palette
-			if len(m.VisibleProjections) > 0 {
-				m.ActionPaletteOpen = true
-				m.ActionIndex = 4 // Index of Delete Object
-			}
-		case '/': // Open search
-			m.IsSearching = true
-			m.SearchBuffer = m.SearchQuery
-		case 'f', 'F': // Cycle filter pill
-			m.CycleFilter()
-		case 's', 'S': // Cycle sort key
-			m.CycleSort()
-		case 'p', 'P': // Toggle Policy Studio
-			m.PolicyStudioOpen = !m.PolicyStudioOpen
-			if m.PolicyStudioOpen {
-				m.DetailModalOpen = false
-				m.ActionPaletteOpen = false
-				m.PolicyRules = DefaultPolicyRulesForKind(m.ActiveKind)
-				m.ActiveRuleIndex = 0
-				m.DSLEditMode = false
-				m.DSLInputBuffer = ""
-				m.DSLSuggestions = nil
-				m.RefreshPolicyStudioDryRun()
-				m.SetStatus(fmt.Sprintf("Opened Policy Studio for %s", m.ActiveKind), 3*time.Second)
-			} else {
-				m.DSLEditMode = false
-				m.SetStatus("Closed Policy Studio", 2*time.Second)
-			}
-		case 'z', 'Z', '?': // Cycle editor profile: newb -> pro -> jedi
-			m.CycleEditorProfile()
-		case 'r', 'R': // Force refresh
-			m.RefreshObjects()
-			m.SetStatus("Refreshed object list", 2*time.Second)
-		case 'g': // Little gee: jump to top (or toggle to bottom if already at top: g->G)
-			if len(m.VisibleProjections) > 0 {
-				if m.SelectedIndex == 0 && len(m.VisibleProjections) > 1 {
-					m.SelectedIndex = len(m.VisibleProjections) - 1
-				} else {
-					m.SelectedIndex = 0
-				}
-			}
-		case 'G': // Big gee: jump to bottom (or toggle to top if already at bottom: G->g)
-			if len(m.VisibleProjections) > 0 {
-				if m.SelectedIndex == len(m.VisibleProjections)-1 && len(m.VisibleProjections) > 1 {
-					m.SelectedIndex = 0
-				} else {
-					m.SelectedIndex = len(m.VisibleProjections) - 1
-				}
-			}
-		case 'n': // Next item / match
-			if len(m.VisibleProjections) > 0 {
-				m.SelectedIndex = (m.SelectedIndex + 1) % len(m.VisibleProjections)
-			}
-		case 'N': // Previous item / match
-			if len(m.VisibleProjections) > 0 {
-				m.SelectedIndex = (m.SelectedIndex - 1 + len(m.VisibleProjections)) % len(m.VisibleProjections)
-			}
-		case 'j', 'J': // Cursor down
-			if m.SelectedIndex < len(m.VisibleProjections)-1 {
-				m.SelectedIndex++
-			}
-		case 'k', 'K': // Cursor up
-			if m.SelectedIndex > 0 {
-				m.SelectedIndex--
-			}
-		}
+		m.handleMainSingleByteInput(key[0])
 		return false
 	}
-
-	// 5. ANSI multi-byte escape sequences
 	if len(key) >= 3 && key[0] == 27 && key[1] == '[' {
-		switch key[2] {
-		case 'H': // Home
-			m.SelectedIndex = 0
-		case 'F': // End
-			if len(m.VisibleProjections) > 0 {
-				m.SelectedIndex = len(m.VisibleProjections) - 1
-			}
-		case 'A': // Arrow Up
-			if m.SelectedIndex > 0 {
-				m.SelectedIndex--
-			}
-		case 'B': // Arrow Down
-			if m.SelectedIndex < len(m.VisibleProjections)-1 {
-				m.SelectedIndex++
-			}
-		case '5': // Page Up
-			m.SelectedIndex -= 10
-			if m.SelectedIndex < 0 {
-				m.SelectedIndex = 0
-			}
-		case '6': // Page Down
-			m.SelectedIndex += 10
-			if m.SelectedIndex >= len(m.VisibleProjections) {
-				m.SelectedIndex = len(m.VisibleProjections) - 1
-			}
-			if m.SelectedIndex < 0 {
-				m.SelectedIndex = 0
-			}
-		case 'Z': // Shift+Tab: previous kind
-			m.CycleKind(false)
-		}
+		m.handleMainEscapeSequence(key[2])
 	}
-
 	return false
 }
 
+func (m *InspectTUIModel) handleSearchInput(key []byte) bool {
+	if len(key) != 1 {
+		return false
+	}
+	switch key[0] {
+	case 13, 10: // Enter: confirm search
+		m.SearchQuery = m.SearchBuffer
+		m.IsSearching = false
+		m.RefreshObjects()
+	case 27: // Esc: cancel search
+		m.IsSearching = false
+		m.SearchBuffer = ""
+	case 127, 8: // Backspace: delete character
+		if len(m.SearchBuffer) > 0 {
+			m.SearchBuffer = m.SearchBuffer[:len(m.SearchBuffer)-1]
+			m.SearchQuery = m.SearchBuffer
+			m.RefreshObjects()
+		}
+	default:
+		if key[0] >= 32 && key[0] <= 126 {
+			m.SearchBuffer += string(key[0])
+			m.SearchQuery = m.SearchBuffer
+			m.RefreshObjects()
+		}
+	}
+	return false
+}
+
+func (m *InspectTUIModel) handleActionPaletteInput(key []byte) bool {
+	if len(key) == 1 {
+		switch key[0] {
+		case 27, 'q', 'Q': // Esc / q closes action palette
+			m.ActionPaletteOpen = false
+			return false
+		case 'j': // Next action
+			items := m.prepareActionItems()
+			if m.ActionIndex < len(items)-1 {
+				m.ActionIndex++
+			}
+			return false
+		case 'k': // Prev action
+			if m.ActionIndex > 0 {
+				m.ActionIndex--
+			}
+			return false
+		case 13, 10: // Enter: execute selected action
+			m.executeCurrentAction()
+			return false
+		case 'c', 'C': // Direct hotkey Claim/Unclaim
+			m.executeClaimToggle()
+			return false
+		case 't', 'T': // Direct hotkey Transition Status
+			m.executeStatusTransition()
+			return false
+		case 'e', 'E': // Direct hotkey Edit in $EDITOR
+			m.executeEditObject()
+			return false
+		case 'p', 'P': // Direct hotkey Policy Studio
+			m.ActionPaletteOpen = false
+			m.PolicyStudioOpen = true
+			return false
+		case 'd', 'D': // Direct hotkey Delete
+			m.executeDeleteObject()
+			return false
+		}
+	} else if len(key) >= 3 && key[0] == 27 && key[1] == '[' {
+		switch key[2] {
+		case 'A': // Up
+			if m.ActionIndex > 0 {
+				m.ActionIndex--
+			}
+			return false
+		case 'B': // Down
+			items := m.prepareActionItems()
+			if m.ActionIndex < len(items)-1 {
+				m.ActionIndex++
+			}
+			return false
+		}
+	}
+	return key[0] == 3 // Ctrl+C
+}
+
+func (m *InspectTUIModel) openPolicyStudioModal(closePalette bool) {
+	m.DetailModalOpen = false
+	if closePalette {
+		m.ActionPaletteOpen = false
+	}
+	m.PolicyStudioOpen = true
+	m.PolicyRules = DefaultPolicyRulesForKind(m.ActiveKind)
+	m.ActiveRuleIndex = 0
+	m.DSLEditMode = false
+	m.DSLInputBuffer = ""
+	m.DSLSuggestions = nil
+	m.RefreshPolicyStudioDryRun()
+}
+
+func (m *InspectTUIModel) handlePolicyStudioInput(key []byte) bool {
+	if m.DSLEditMode {
+		return m.handleDSLEditInput(key)
+	}
+	if len(key) == 1 {
+		switch key[0] {
+		case 27, 'q', 'Q':
+			m.PolicyStudioOpen = false
+			m.SetStatus("Closed Policy Studio", 2*time.Second)
+			return false
+		case 'j':
+			if m.ActiveRuleIndex < len(m.PolicyRules)-1 {
+				m.ActiveRuleIndex++
+			}
+			return false
+		case 'k':
+			if m.ActiveRuleIndex > 0 {
+				m.ActiveRuleIndex--
+			}
+			return false
+		case 'c', 'C':
+			m.DSLEditMode = true
+			if m.ActiveRuleIndex < len(m.PolicyRules) {
+				m.DSLInputBuffer = m.PolicyRules[m.ActiveRuleIndex].Expression
+			} else {
+				m.DSLInputBuffer = ""
+			}
+			m.DSLSuggestions = SuggestDSLTokens(m.ActiveKind, m.DSLInputBuffer)
+			m.DSLSuggestionIndex = 0
+			m.SetStatus("DSL Edit Mode: type condition, [Tab] autocomplete, [Enter] apply", 3*time.Second)
+			return false
+		case 't', 'T':
+			m.RefreshPolicyStudioDryRun()
+			m.SetStatus(fmt.Sprintf("Re-evaluated %d policy rules against objects", len(m.PolicyRules)), 3*time.Second)
+			return false
+		}
+	} else if len(key) >= 3 && key[0] == 27 && key[1] == '[' {
+		switch key[2] {
+		case 'A': // Up
+			if m.ActiveRuleIndex > 0 {
+				m.ActiveRuleIndex--
+			}
+			return false
+		case 'B': // Down
+			if m.ActiveRuleIndex < len(m.PolicyRules)-1 {
+				m.ActiveRuleIndex++
+			}
+			return false
+		}
+	}
+	return key[0] == 3
+}
+
+func (m *InspectTUIModel) handleDSLEditInput(key []byte) bool {
+	if len(key) == 1 {
+		switch key[0] {
+		case 27: // Esc: cancel edit mode
+			m.DSLEditMode = false
+			m.DSLSuggestions = nil
+			m.SetStatus("Exited DSL edit mode", 2*time.Second)
+			return false
+		case 13, 10: // Enter: commit condition
+			m.commitDSLEditBuffer()
+			return false
+		case 9: // Tab: insert suggestion
+			m.applyDSLSuggestion()
+			return false
+		case 127, 8: // Backspace
+			if len(m.DSLInputBuffer) > 0 {
+				m.DSLInputBuffer = m.DSLInputBuffer[:len(m.DSLInputBuffer)-1]
+				m.DSLSuggestions = SuggestDSLTokens(m.ActiveKind, m.DSLInputBuffer)
+				m.DSLSuggestionIndex = 0
+			}
+			return false
+		default:
+			if key[0] >= 32 && key[0] <= 126 {
+				m.DSLInputBuffer += string(key[0])
+				m.DSLSuggestions = SuggestDSLTokens(m.ActiveKind, m.DSLInputBuffer)
+				m.DSLSuggestionIndex = 0
+				return false
+			}
+		}
+	} else if len(key) >= 3 && key[0] == 27 && key[1] == '[' {
+		m.moveDSLSuggestionCursor(key[2])
+		return false
+	}
+	return key[0] == 3
+}
+
+func (m *InspectTUIModel) commitDSLEditBuffer() {
+	trimmed := strings.TrimSpace(m.DSLInputBuffer)
+	if trimmed != "" {
+		if m.ActiveRuleIndex < len(m.PolicyRules) {
+			m.PolicyRules[m.ActiveRuleIndex].Expression = trimmed
+		} else {
+			m.PolicyRules = append(m.PolicyRules, PolicyRule{
+				ID:          fmt.Sprintf("POL-CUSTOM-%03d", len(m.PolicyRules)+1),
+				Name:        "Custom Policy Rule",
+				Description: "User-defined DSL verification condition",
+				TargetKind:  m.ActiveKind,
+				Expression:  trimmed,
+				Severity:    "warning",
+			})
+		}
+		m.RefreshPolicyStudioDryRun()
+		m.SetStatus("Applied DSL condition to policy rule", 3*time.Second)
+	}
+	m.DSLEditMode = false
+	m.DSLSuggestions = nil
+}
+
+func (m *InspectTUIModel) applyDSLSuggestion() {
+	if len(m.DSLSuggestions) == 0 {
+		return
+	}
+	if m.DSLSuggestionIndex >= len(m.DSLSuggestions) {
+		m.DSLSuggestionIndex = 0
+	}
+	token := m.DSLSuggestions[m.DSLSuggestionIndex].Token
+	parts := strings.Fields(m.DSLInputBuffer)
+	if len(parts) > 0 && !strings.HasSuffix(m.DSLInputBuffer, " ") {
+		parts[len(parts)-1] = token
+		m.DSLInputBuffer = strings.Join(parts, " ") + " "
+	} else {
+		m.DSLInputBuffer = strings.TrimSpace(m.DSLInputBuffer+" "+token) + " "
+	}
+	m.DSLSuggestions = SuggestDSLTokens(m.ActiveKind, m.DSLInputBuffer)
+	m.DSLSuggestionIndex = 0
+}
+
+func (m *InspectTUIModel) moveDSLSuggestionCursor(dir byte) {
+	if len(m.DSLSuggestions) == 0 {
+		return
+	}
+	switch dir {
+	case 'A': // Up suggestion
+		if m.DSLSuggestionIndex > 0 {
+			m.DSLSuggestionIndex--
+		} else {
+			m.DSLSuggestionIndex = len(m.DSLSuggestions) - 1
+		}
+	case 'B': // Down suggestion
+		if m.DSLSuggestionIndex < len(m.DSLSuggestions)-1 {
+			m.DSLSuggestionIndex++
+		} else {
+			m.DSLSuggestionIndex = 0
+		}
+	}
+}
+
+func (m *InspectTUIModel) handleDetailModalInput(key []byte) bool {
+	if len(key) == 1 {
+		switch key[0] {
+		case 27, 'q', 'Q':
+			m.DetailModalOpen = false
+			return false
+		case 'a', 'A':
+			m.ActionPaletteOpen = true
+			m.ActionIndex = 0
+			return false
+		case 't', 'T':
+			m.executeStatusTransition()
+			return false
+		case 'e', 'E':
+			m.executeEditObject()
+			return false
+		case 'p', 'P':
+			m.openPolicyStudioModal(false)
+			return false
+		}
+	}
+	if len(key) >= 3 && key[0] == 27 && key[1] == '[' {
+		m.DetailModalOpen = false
+		return false
+	}
+	return key[0] == 3 // Ctrl+C
+}
+
+func (m *InspectTUIModel) handleMainSingleByteInput(ch byte) {
+	switch ch {
+	case 9: // Tab: next kind
+		m.CycleKind(true)
+	case 13, 10: // Enter: open drill-down modal
+		if len(m.VisibleProjections) > 0 {
+			m.DetailModalOpen = true
+		}
+	case 'a', 'A': // Open role-gated Action Palette
+		if len(m.VisibleProjections) > 0 {
+			m.ActionPaletteOpen = true
+			m.ActionIndex = 0
+		}
+	case 'c', 'C': // Direct claim toggle
+		if len(m.VisibleProjections) > 0 {
+			m.executeClaimToggle()
+		}
+	case 't', 'T': // Direct status transition
+		if len(m.VisibleProjections) > 0 {
+			m.executeStatusTransition()
+		}
+	case 'e', 'E': // Direct edit
+		if len(m.VisibleProjections) > 0 {
+			m.executeEditObject()
+		}
+	case 'd', 'D': // Direct delete prompt via Action Palette
+		if len(m.VisibleProjections) > 0 {
+			m.ActionPaletteOpen = true
+			m.ActionIndex = 4 // Index of Delete Object
+		}
+	case '/': // Open search
+		m.IsSearching = true
+		m.SearchBuffer = m.SearchQuery
+	case 'f', 'F': // Cycle filter pill
+		m.CycleFilter()
+	case 's', 'S': // Cycle sort key
+		m.CycleSort()
+	case 'p', 'P': // Toggle Policy Studio
+		if !m.PolicyStudioOpen {
+			m.openPolicyStudioModal(true)
+			m.SetStatus(fmt.Sprintf("Opened Policy Studio for %s", m.ActiveKind), 3*time.Second)
+		} else {
+			m.PolicyStudioOpen = false
+			m.DSLEditMode = false
+			m.SetStatus("Closed Policy Studio", 2*time.Second)
+		}
+	case 'z', 'Z', '?': // Cycle editor profile: newb -> pro -> jedi
+		m.CycleEditorProfile()
+	case 'r', 'R': // Force refresh
+		m.RefreshObjects()
+		m.SetStatus("Refreshed object list", 2*time.Second)
+	case 'g', 'G', 'n', 'N', 'j', 'J', 'k', 'K':
+		m.handleMainNavigationKey(ch)
+	}
+}
+
+func (m *InspectTUIModel) handleMainNavigationKey(ch byte) {
+	switch ch {
+	case 'g': // Little gee: jump to top (or toggle to bottom if already at top: g->G)
+		if len(m.VisibleProjections) > 0 {
+			if m.SelectedIndex == 0 && len(m.VisibleProjections) > 1 {
+				m.SelectedIndex = len(m.VisibleProjections) - 1
+			} else {
+				m.SelectedIndex = 0
+			}
+		}
+	case 'G': // Big gee: jump to bottom (or toggle to top if already at bottom: G->g)
+		if len(m.VisibleProjections) > 0 {
+			if m.SelectedIndex == len(m.VisibleProjections)-1 && len(m.VisibleProjections) > 1 {
+				m.SelectedIndex = 0
+			} else {
+				m.SelectedIndex = len(m.VisibleProjections) - 1
+			}
+		}
+	case 'n': // Next item / match
+		if len(m.VisibleProjections) > 0 {
+			m.SelectedIndex = (m.SelectedIndex + 1) % len(m.VisibleProjections)
+		}
+	case 'N': // Previous item / match
+		if len(m.VisibleProjections) > 0 {
+			m.SelectedIndex = (m.SelectedIndex - 1 + len(m.VisibleProjections)) % len(m.VisibleProjections)
+		}
+	case 'j', 'J': // Cursor down
+		if m.SelectedIndex < len(m.VisibleProjections)-1 {
+			m.SelectedIndex++
+		}
+	case 'k', 'K': // Cursor up
+		if m.SelectedIndex > 0 {
+			m.SelectedIndex--
+		}
+	}
+}
+
+func (m *InspectTUIModel) handleMainEscapeSequence(code byte) {
+	switch code {
+	case 'H': // Home
+		m.SelectedIndex = 0
+	case 'F': // End
+		if len(m.VisibleProjections) > 0 {
+			m.SelectedIndex = len(m.VisibleProjections) - 1
+		}
+	case 'A': // Arrow Up
+		if m.SelectedIndex > 0 {
+			m.SelectedIndex--
+		}
+	case 'B': // Arrow Down
+		if m.SelectedIndex < len(m.VisibleProjections)-1 {
+			m.SelectedIndex++
+		}
+	case '5': // Page Up
+		m.SelectedIndex -= 10
+		if m.SelectedIndex < 0 {
+			m.SelectedIndex = 0
+		}
+	case '6': // Page Down
+		m.SelectedIndex += 10
+		if m.SelectedIndex >= len(m.VisibleProjections) {
+			m.SelectedIndex = len(m.VisibleProjections) - 1
+		}
+		if m.SelectedIndex < 0 {
+			m.SelectedIndex = 0
+		}
+	case 'Z': // Shift+Tab: previous kind
+		m.CycleKind(false)
+	}
+}
+
 // RunInspectTUI launches the full-screen interactive Object Inspector TUI session.
-func RunInspectTUI(cmd *cobra.Command, initialKind string, fields, filters []string, sortBy string, sortAsc bool, sp storage.ObjectStorageProvider, ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *storage.StorageContext) error {
+func RunInspectTUI(cmd *cobra.Command, initialKind string, fields, filters []string, sortBy string, sortAsc bool, sp storage.ObjectStorageProvider, ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *wave2StorageContext) error {
 	reconnect := cli.DisconnectTimeoutMonitor(func() {
 		cli.TouchMeaningfulActivity()
 	})
@@ -1165,7 +1179,7 @@ func RunInspectTUI(cmd *cobra.Command, initialKind string, fields, filters []str
 		curW, curH, sErr := term.GetSize(stdoutFd)
 		if sErr == nil && (curW != m.Width || curH != m.Height) {
 			m.Width, m.Height = curW, curH
-			_, _ = os.Stdout.WriteString(ansiClearScreen)
+			wave2WriteString(os.Stdout, ansiClearScreen)
 		}
 		writeInspectScreen(m.Render())
 	}
