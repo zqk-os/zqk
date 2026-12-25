@@ -20,13 +20,16 @@ func NewDefaultRouter(logger logging.Logger) *Router {
 // This is a separate function to avoid import cycles
 // Callers should import adapters and call this with adapter instances
 func RegisterDefaultAdapters(router *Router, httpAdapter, commandAdapter, eventAdapter ProtocolAdapter) {
-	if httpAdapter != nil {
-		_ = router.RegisterAdapter(httpAdapter) //nolint:errcheck // Initialization - duplicate registration would be a programming error
-	}
-	if commandAdapter != nil {
-		_ = router.RegisterAdapter(commandAdapter) //nolint:errcheck // Initialization - duplicate registration would be a programming error
-	}
-	if eventAdapter != nil {
-		_ = router.RegisterAdapter(eventAdapter) //nolint:errcheck // Initialization - duplicate registration would be a programming error
+	registerAdaptersBestEffort(router, httpAdapter, commandAdapter, eventAdapter)
+}
+
+func registerAdaptersBestEffort(router *Router, list ...ProtocolAdapter) {
+	for _, adapter := range list {
+		if adapter == nil {
+			continue
+		}
+		if err := router.RegisterAdapter(adapter); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	}
 }

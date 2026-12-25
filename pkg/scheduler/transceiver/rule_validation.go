@@ -66,112 +66,123 @@ func ValidateRoutingRule(rule RoutingRule, router *Router) []ValidationError {
 
 // validateAction validates an action configuration
 func validateAction(action types.Action, router *Router, index int) []ValidationError {
-	var errors []ValidationError
 	prefix := fmt.Sprintf("actions[%d]", index)
-
-	// Validate protocol
-	if action.Protocol == emptyValue {
-		errors = append(errors, ValidationError{
-			Field:   prefix + ".protocol",
-			Message: "protocol is required",
-		})
-	} else if router != nil {
-		// Check if adapter exists
-		var exists bool
-		_ = concurrency.RunInRLockWithLogger(
-			&router.adaptersMu,
-			LockNameRouterValidateAdapter,
-			logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				_, exists = router.adapters[action.Protocol]
-				return nil
-			},
-		)
-		if !exists {
-			errors = append(errors, ValidationError{
-				Field:   prefix + ".protocol",
-				Message: fmt.Sprintf("protocol adapter '%s' not registered", action.Protocol),
-			})
-		}
-	}
-
-	// Validate endpoint/target based on protocol
-	switch action.Protocol {
-	case "webhook":
-		if action.Endpoint == emptyValue {
-			errors = append(errors, ValidationError{
-				Field:   prefix + ".endpoint",
-				Message: "endpoint URL is required for webhook protocol",
-			})
-		} else if !isValidURL(action.Endpoint) {
-			errors = append(errors, ValidationError{
-				Field:   prefix + ".endpoint",
-				Message: fmt.Sprintf("invalid URL format: %s", action.Endpoint),
-			})
-		}
-	case "command":
-		if action.Endpoint == emptyValue {
-			errors = append(errors, ValidationError{
-				Field:   prefix + ".endpoint",
-				Message: "command name is required for command protocol",
-			})
-		}
-	case "event":
-		if action.Endpoint == emptyValue {
-			errors = append(errors, ValidationError{
-				Field:   prefix + ".endpoint",
-				Message: "event name is required for event protocol",
-			})
-		}
-	}
-
-	// Validate retry configuration
+	var errs []ValidationError
+	errs = append(errs, validateActionProtocol(action, router, prefix)...)
+	errs = append(errs, validateActionEndpoint(action, prefix)...)
 	if action.Retry != nil {
-		if action.Retry.MaxAttempts < 0 {
-			errors = append(errors, ValidationError{
-				Field:   prefix + ".retry.max_attempts",
-				Message: "max_attempts must be >= 0",
-			})
-		}
-		validBackoffTypes := []string{"exponential", "linear", "fixed"}
-		if action.Retry.Backoff != emptyValue {
-			valid := false
-			for _, bt := range validBackoffTypes {
-				if action.Retry.Backoff == bt {
-					valid = true
-					break
-				}
-			}
-			if !valid {
-				errors = append(errors, ValidationError{
-					Field:   prefix + ".retry.backoff",
-					Message: fmt.Sprintf("backoff must be one of: %s", strings.Join(validBackoffTypes, ", ")),
-				})
-			}
-		}
-		if action.Retry.InitialDelay < 0 {
-			errors = append(errors, ValidationError{
-				Field:   prefix + ".retry.initial_delay",
-				Message: "initial_delay must be >= 0",
-			})
-		}
-		if action.Retry.MaxDelay < 0 {
-			errors = append(errors, ValidationError{
-				Field:   prefix + ".retry.max_delay",
-				Message: "max_delay must be >= 0",
-			})
-		}
+		errs = append(errs, validateActionRetry(action.Retry, prefix)...)
 	}
-
-	// Validate timeout
 	if action.Timeout < 0 {
-		errors = append(errors, ValidationError{
+		errs = append(errs, ValidationError{
 			Field:   prefix + ".timeout",
 			Message: "timeout must be >= 0",
 		})
 	}
+	return errs
+}
 
-	return errors
+func validateActionProtocol(action types.Action, router *Router, prefix string) []ValidationError {
+	if action.Protocol == emptyValue {
+		return []ValidationError{{
+			Field:   prefix + ".protocol",
+			Message: "protocol is required",
+		}}
+	}
+	if router == nil {
+		return nil
+	}
+	var exists bool
+	if err := concurrency.RunInRLockWithLogger(
+		&router.adaptersMu,
+		LockNameRouterValidateAdapter,
+		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			_, exists = router.adapters[action.Protocol]
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	if !exists {
+		return []ValidationError{{
+			Field:   prefix + ".protocol",
+			Message: fmt.Sprintf("protocol adapter '%s' not registered", action.Protocol),
+		}}
+	}
+	return nil
+}
+
+func validateActionEndpoint(action types.Action, prefix string) []ValidationError {
+	switch action.Protocol {
+	case "webhook":
+		if action.Endpoint == emptyValue {
+			return []ValidationError{{
+				Field:   prefix + ".endpoint",
+				Message: "endpoint URL is required for webhook protocol",
+			}}
+		}
+		if !isValidURL(action.Endpoint) {
+			return []ValidationError{{
+				Field:   prefix + ".endpoint",
+				Message: fmt.Sprintf("invalid URL format: %s", action.Endpoint),
+			}}
+		}
+	case "command":
+		if action.Endpoint == emptyValue {
+			return []ValidationError{{
+				Field:   prefix + ".endpoint",
+				Message: "command name is required for command protocol",
+			}}
+		}
+	case "event":
+		if action.Endpoint == emptyValue {
+			return []ValidationError{{
+				Field:   prefix + ".endpoint",
+				Message: "event name is required for event protocol",
+			}}
+		}
+	}
+	return nil
+}
+
+func validateActionRetry(retry *types.RetryConfig, prefix string) []ValidationError {
+	var errs []ValidationError
+	if retry.MaxAttempts < 0 {
+		errs = append(errs, ValidationError{
+			Field:   prefix + ".retry.max_attempts",
+			Message: "max_attempts must be >= 0",
+		})
+	}
+	validBackoffTypes := []string{"exponential", "linear", "fixed"}
+	if retry.Backoff != emptyValue && !isValidBackoffType(retry.Backoff, validBackoffTypes) {
+		errs = append(errs, ValidationError{
+			Field:   prefix + ".retry.backoff",
+			Message: fmt.Sprintf("backoff must be one of: %s", strings.Join(validBackoffTypes, ", ")),
+		})
+	}
+	if retry.InitialDelay < 0 {
+		errs = append(errs, ValidationError{
+			Field:   prefix + ".retry.initial_delay",
+			Message: "initial_delay must be >= 0",
+		})
+	}
+	if retry.MaxDelay < 0 {
+		errs = append(errs, ValidationError{
+			Field:   prefix + ".retry.max_delay",
+			Message: "max_delay must be >= 0",
+		})
+	}
+	return errs
+}
+
+func isValidBackoffType(backoff string, validTypes []string) bool {
+	for _, bt := range validTypes {
+		if backoff == bt {
+			return true
+		}
+	}
+	return false
 }
 
 // validateMatcher validates a message matcher configuration

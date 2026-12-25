@@ -58,7 +58,7 @@ func NewMessageVerification(logger logging.Logger, timeout time.Duration) *Messa
 
 // RegisterMessage registers a message for verification
 func (mv *MessageVerification) RegisterMessage(messageID, eventType string, expectedURLs []string) {
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&mv.mu,
 		LockNameMessageVerificationRegister,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -78,13 +78,15 @@ func (mv *MessageVerification) RegisterMessage(messageID, eventType string, expe
 				Log()
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // VerifyDelivery verifies that a message was delivered to an endpoint
 // This is called by adapters after successful delivery
 func (mv *MessageVerification) VerifyDelivery(messageID, url string, success bool, err error) {
-	_ = concurrency.RunInLockWithLogger(
+	if lockErr := concurrency.RunInLockWithLogger(
 		&mv.mu,
 		LockNameMessageVerificationVerify,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -139,14 +141,16 @@ func (mv *MessageVerification) VerifyDelivery(messageID, url string, success boo
 			}
 			return nil
 		},
-	)
+	); lockErr != nil {
+		logging.LogSwallowedError(lockErr)
+	}
 }
 
 // GetVerificationResult returns the verification result for a message
 func (mv *MessageVerification) GetVerificationResult(messageID string) (*VerificationResult, bool) {
 	var result *VerificationResult
 	var exists bool
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&mv.mu,
 		LockNameMessageVerificationGetResult,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -154,13 +158,15 @@ func (mv *MessageVerification) GetVerificationResult(messageID string) (*Verific
 			result, exists = mv.verifications[messageID]
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return result, exists
 }
 
 // CleanupExpired removes expired verification requests
 func (mv *MessageVerification) CleanupExpired() {
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&mv.mu,
 		LockNameMessageVerificationCleanup,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -188,7 +194,9 @@ func (mv *MessageVerification) CleanupExpired() {
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // StartCleanup starts a background goroutine to cleanup expired verifications

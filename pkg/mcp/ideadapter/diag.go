@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqktime"
@@ -46,5 +47,7 @@ func diagf(format string, args ...any) {
 	}
 	defer f.Close()
 	line := fmt.Sprintf("[%s] %s\n", zqktime.NowLayoutUTC(zqktime.LayoutDateTimeMillis), fmt.Sprintf(format, args...))
-	_, _ = f.WriteString(line)
+	if _, err := f.WriteString(line); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }

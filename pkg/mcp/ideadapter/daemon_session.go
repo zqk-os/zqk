@@ -146,7 +146,7 @@ func (s *daemonSession) reconnectLocked() error {
 	s.mu.Lock()
 	if err := s.lifeCtx.Err(); err != nil {
 		s.mu.Unlock()
-		_ = conn.Close()
+		closeNetConnQuietly(conn)
 		return err
 	}
 	s.conn = conn
@@ -184,7 +184,7 @@ func (s *daemonSession) closeConnIf(target net.Conn) {
 	s.mu.Lock()
 	if target != nil && s.conn != target {
 		s.mu.Unlock()
-		_ = target.Close()
+		closeNetConnQuietly(target)
 		return
 	}
 	s.closing.Store(true)
@@ -196,12 +196,18 @@ func (s *daemonSession) closeConnIf(target net.Conn) {
 	s.resetSessionFlags(false)
 	s.mu.Unlock()
 	if conn != nil {
-		_ = conn.Close()
+		closeNetConnQuietly(conn)
 	}
 	if had {
 		diagf("daemon session closed (failPending)")
 	}
 	s.failPending()
+}
+
+func closeNetConnQuietly(conn net.Conn) {
+	if err := conn.Close(); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func (s *daemonSession) failPending() {
@@ -245,7 +251,9 @@ func (s *daemonSession) initialize(ctx context.Context) error {
 	if resp.Error != nil {
 		return errfmt.Errorf("daemon initialize error: %s", resp.Error.Message)
 	}
-	_ = s.notify(ctx, methodInitializedNotification, map[string]any{})
+	if err := s.notify(ctx, methodInitializedNotification, map[string]any{}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	s.initialized.Store(true)
 	return nil
 }
@@ -476,7 +484,9 @@ func (s *daemonSession) HeartbeatLoop(ctx context.Context) {
 		case <-ticker.C:
 			s.heartbeatTicks.Add(1)
 			if !s.alive.Load() {
-				_ = s.EnsureConnected(nilContext)
+				if err := s.EnsureConnected(nilContext); err != nil {
+					logging.LogSwallowedError(err)
+				}
 				continue
 			}
 			if s.pendingCount() > 0 {
