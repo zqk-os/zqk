@@ -216,7 +216,11 @@ func (mp *MetricPipeline) DiscoverMetricFields(ontology string) ([]MetricField, 
 
 	// Check object-level traits
 	objectTraits := spec.ResolvedTraits
-	expandedTraits, _ := mp.getTraitRegistry().ExpandTraits(objectTraits) //nolint:errcheck // Use original traits if expansion fails
+	expandedTraits, err := mp.getTraitRegistry().ExpandTraits(objectTraits)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		expandedTraits = objectTraits
+	}
 	hasMetricEnabled := false
 	for _, trait := range expandedTraits {
 		if trait == "base_metric_enabled_group" {
@@ -235,7 +239,11 @@ func (mp *MetricPipeline) DiscoverMetricFields(ontology string) ([]MetricField, 
 
 			// Get field traits
 			fieldTraits := objects.ExtractFieldTraits(fieldMap)
-			expandedFieldTraits, _ := mp.getTraitRegistry().ExpandTraits(fieldTraits) //nolint:errcheck // Use original traits if expansion fails
+			expandedFieldTraits, err := mp.getTraitRegistry().ExpandTraits(fieldTraits)
+			if err != nil {
+				logging.LogSwallowedError(err)
+				expandedFieldTraits = fieldTraits
+			}
 
 			// Check if field has metric traits
 			metricType := mp.detectMetricType(expandedFieldTraits)

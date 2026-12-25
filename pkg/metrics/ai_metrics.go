@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage" // Storage provider interface for metrics calculation
+	"github.com/zqk-os/zqk/pkg/when"
 )
 
 const (
@@ -132,9 +133,10 @@ func CalculateProjectMetrics(
 	// Auto-detect commit data availability if not explicitly requested
 	shouldIncludeCommitData := includeCommitData
 	if !includeCommitData {
-		// Check if commit data is available
-		//nolint:errcheck // Error indicates commit data unavailable, default to false
-		hasCommitData, _ := hasCommitDataAvailable(ctx, storageProvider, secCtx)
+		hasCommitData, commitAvailErr := hasCommitDataAvailable(ctx, storageProvider, secCtx)
+		if commitAvailErr != nil {
+			logging.LogSwallowedError(commitAvailErr)
+		}
 		shouldIncludeCommitData = hasCommitData
 	}
 
@@ -178,7 +180,7 @@ func hasCommitDataAvailable(ctx context.Context, storageProvider storage.ObjectS
 		Limit: 1, // Just check if any exist
 	}
 
-	result, err := storageProvider.List(ctx, secCtx, pkgctx.NewStorageContext(), filter)
+	result, err := storageProvider.List(ctx, secCtx, pkgctx.GetStorageContext(), filter)
 	if err != nil {
 		return false, err
 	}
@@ -204,7 +206,7 @@ func calculateBasePCS(ctx context.Context, storageProvider storage.ObjectStorage
 		},
 	}
 
-	result, err := storageProvider.List(ctx, secCtx, pkgctx.NewStorageContext(), filter)
+	result, err := storageProvider.List(ctx, secCtx, pkgctx.GetStorageContext(), filter)
 	if err != nil {
 		return 0, err
 	}
@@ -237,8 +239,6 @@ func calculateBasePCS(ctx context.Context, storageProvider storage.ObjectStorage
 }
 
 // calculateBaseEDD calculates the base Effort Distribution Discrepancy without commit data
-//
-//nolint:unparam // Always returns 0 - function is a placeholder for future implementation
 func calculateBaseEDD(ctx context.Context, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, _ string) (float64, error) {
 	// Base EDD calculation based on estimated vs actual effort
 	// This is a simplified version - can be enhanced with actual effort tracking
@@ -249,7 +249,7 @@ func calculateBaseEDD(ctx context.Context, storageProvider storage.ObjectStorage
 		},
 	}
 
-	result, err := storageProvider.List(ctx, secCtx, pkgctx.NewStorageContext(), filter)
+	result, err := storageProvider.List(ctx, secCtx, pkgctx.GetStorageContext(), filter)
 	if err != nil {
 		return 0, err
 	}
@@ -266,8 +266,12 @@ func calculateBaseEDD(ctx context.Context, storageProvider storage.ObjectStorage
 // ComputeEffortVariance calculates the percentage variance between estimated and actual effort for a single object.
 func ComputeEffortVariance(estimated, actual string) float64 {
 	var est, act float64
-	_, _ = fmt.Sscanf(estimated, "%f", &est)
-	_, _ = fmt.Sscanf(actual, "%f", &act)
+	if _, err := fmt.Sscanf(estimated, "%f", &est); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	if _, err := fmt.Sscanf(actual, "%f", &act); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	if est == 0 {
 		return 0.0
 	}
@@ -292,7 +296,7 @@ func calculateBaseDB(ctx context.Context, storageProvider storage.ObjectStorageP
 		},
 	}
 
-	result, err := storageProvider.List(ctx, secCtx, pkgctx.NewStorageContext(), filter)
+	result, err := storageProvider.List(ctx, secCtx, pkgctx.GetStorageContext(), filter)
 	if err != nil {
 		return db, err
 	}
@@ -332,12 +336,11 @@ func calculateCommitMetrics(ctx context.Context, storageProvider storage.ObjectS
 		Authors: []string{},
 	}
 
-	// Get all code_reference objects (these contain commit data)
 	filter := storage.ListFilter{
 		Kind: objects.KindCodeReference,
 	}
 
-	result, err := storageProvider.List(ctx, secCtx, pkgctx.NewStorageContext(), filter)
+	result, err := storageProvider.List(ctx, secCtx, pkgctx.GetStorageContext(), filter)
 	if err != nil {
 		return nil, err
 	}
@@ -350,142 +353,134 @@ func calculateCommitMetrics(ctx context.Context, storageProvider storage.ObjectS
 	authorSet := make(map[string]bool)
 
 	for _, obj := range result.Objects {
-		commitHash, _ := obj[objects.FieldKeyCommitHash].(string)
-		if commitHash == emptyValue {
-			continue
-		}
-
-		// Count unique commits
-		if !commitHashes[commitHash] {
-			commitHashes[commitHash] = true
-			metrics.TotalCommits++
-
-			// Check if commit is within last 30 days
-			commitDateStr, _ := obj[objects.FieldKeyCommitDate].(string)
-			if commitDateStr != emptyValue {
-				commitDate, err := time.Parse(time.RFC3339, commitDateStr)
-				if err == nil {
-					if commitDate.After(thirtyDaysAgo) {
-						metrics.CommitsLast30Days++
-					}
-					if commitDate.After(sevenDaysAgo) {
-						metrics.CommitsLast7Days++
-					}
-				}
-			}
-
-			// Track authors
-			author, _ := obj[objects.FieldKeyAuthor].(string)
-			if author != emptyValue && !authorSet[author] {
-				authorSet[author] = true
-				metrics.Authors = append(metrics.Authors, author)
-			}
-		}
-
-		// Aggregate lines changed (count for all code references, not just unique commits)
-		// Handle both float64 and int types
-		switch v := obj[objects.FieldKeyLinesAdded].(type) {
-		case float64:
-			metrics.LinesChanged += int(v)
-		case int:
-			metrics.LinesChanged += v
-		case int64:
-			metrics.LinesChanged += int(v)
-		}
-		switch v := obj[objects.FieldKeyLinesRemoved].(type) {
-		case float64:
-			metrics.LinesChanged += int(v)
-		case int:
-			metrics.LinesChanged += v
-		case int64:
-			metrics.LinesChanged += int(v)
-		}
-		// Count files changed (each code reference is a file change)
-		metrics.FilesChanged++
+		accumulateCommitReference(metrics, obj, commitHashes, authorSet, thirtyDaysAgo, sevenDaysAgo)
 	}
 
-	// Calculate commit frequency
 	if metrics.CommitsLast30Days > 0 {
 		metrics.CommitFrequency = float64(metrics.CommitsLast30Days) / 30.0
 		metrics.AvgCommitsPerDay = metrics.CommitFrequency
 	}
 
-	// Determine commit pattern (simplified - would need historical data for accuracy)
-	if metrics.CommitsLast7Days > metrics.CommitsLast30Days/4 {
-		metrics.CommitPattern = "increasing"
-	} else if metrics.CommitsLast7Days < metrics.CommitsLast30Days/6 {
-		metrics.CommitPattern = "decreasing"
-	} else {
-		metrics.CommitPattern = "stable"
-	}
-
-	// Calculate commit-to-work-item ratio
-	workItemFilter := storage.ListFilter{
-		Kind: objects.KindBacklogItem,
-	}
-	workItemResult, err := storageProvider.List(ctx, secCtx, pkgctx.NewStorageContext(), workItemFilter)
-	if err == nil && len(workItemResult.Objects) > 0 {
-		metrics.WorkItemRatio = float64(metrics.TotalCommits) / float64(len(workItemResult.Objects))
-	}
+	metrics.CommitPattern = determineCommitPattern(metrics.CommitsLast7Days, metrics.CommitsLast30Days)
+	metrics.WorkItemRatio = computeWorkItemRatio(ctx, storageProvider, secCtx, metrics.TotalCommits)
 
 	return metrics, nil
 }
 
-// enhancePCSWithCommits enhances PCS with commit frequency and patterns
-func enhancePCSWithCommits(basePCS float64, commitMetrics *CommitMetrics) float64 {
-	// Start with base PCS
-	enhancedPCS := basePCS
+func accumulateCommitReference(
+	metrics *CommitMetrics,
+	obj map[string]any,
+	commitHashes, authorSet map[string]bool,
+	thirtyDaysAgo, sevenDaysAgo time.Time,
+) {
+	commitHash := objects.GetString(obj, objects.FieldKeyCommitHash)
+	if commitHash == emptyValue {
+		return
+	}
 
-	// Adjust based on commit frequency (more commits = higher confidence, up to a point)
-	// Optimal range: 0.5-2 commits per day
-	if commitMetrics.CommitFrequency > 0 {
-		if commitMetrics.CommitFrequency >= freqHealthyMin && commitMetrics.CommitFrequency <= freqHealthyMax {
-			// Healthy commit frequency: +5 points
-			enhancedPCS += pcsBoostHealthy
-		} else if commitMetrics.CommitFrequency < freqLow {
-			// Very low commit frequency: -10 points
-			enhancedPCS -= pcsDropLowFreq
-		} else if commitMetrics.CommitFrequency > freqHigh {
-			// Very high commit frequency (might indicate churn): -5 points
-			enhancedPCS -= pcsDropHighFreq
+	if !commitHashes[commitHash] {
+		commitHashes[commitHash] = true
+		metrics.TotalCommits++
+
+		if commitDateStr := objects.GetString(obj, objects.FieldKeyCommitDate); commitDateStr != emptyValue {
+			if commitDate, err := time.Parse(time.RFC3339, commitDateStr); err == nil {
+				if commitDate.After(thirtyDaysAgo) {
+					metrics.CommitsLast30Days++
+				}
+				if commitDate.After(sevenDaysAgo) {
+					metrics.CommitsLast7Days++
+				}
+			}
+		}
+
+		if author := objects.GetString(obj, objects.FieldKeyAuthor); author != emptyValue && !authorSet[author] {
+			authorSet[author] = true
+			metrics.Authors = append(metrics.Authors, author)
 		}
 	}
 
-	// Adjust based on commit pattern
+	metrics.LinesChanged += extractIntValue(obj[objects.FieldKeyLinesAdded]) + extractIntValue(obj[objects.FieldKeyLinesRemoved])
+	metrics.FilesChanged++
+}
+
+func extractIntValue(raw any) int {
+	switch v := raw.(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	case int64:
+		return int(v)
+	default:
+		return 0
+	}
+}
+
+func determineCommitPattern(commitsLast7Days, commitsLast30Days int) string {
+	return when.Result[string]().
+		When(func() bool { return commitsLast7Days > commitsLast30Days/4 }).
+		Then(func() string { return "increasing" }).
+		OrElseWhen(func() bool { return commitsLast7Days < commitsLast30Days/6 }).
+		Then(func() string { return "decreasing" }).
+		OrElse(func() string { return "stable" }).
+		Run()
+}
+
+func computeWorkItemRatio(ctx context.Context, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, totalCommits int) float64 {
+	workItemFilter := storage.ListFilter{
+		Kind: objects.KindBacklogItem,
+	}
+	workItemResult, err := storageProvider.List(ctx, secCtx, pkgctx.GetStorageContext(), workItemFilter)
+	if err == nil && len(workItemResult.Objects) > 0 {
+		return float64(totalCommits) / float64(len(workItemResult.Objects))
+	}
+	return 0
+}
+
+// enhancePCSWithCommits enhances PCS with commit frequency and patterns
+func enhancePCSWithCommits(basePCS float64, commitMetrics *CommitMetrics) float64 {
+	enhancedPCS := basePCS
+
+	// Optimal range: 0.5-2 commits per day
+	if commitMetrics.CommitFrequency > 0 {
+		freq := commitMetrics.CommitFrequency
+		enhancedPCS += when.Result[float64]().
+			When(func() bool { return freq >= freqHealthyMin && freq <= freqHealthyMax }).
+			Then(func() float64 { return pcsBoostHealthy }).
+			OrElseWhen(func() bool { return freq < freqLow }).
+			Then(func() float64 { return -pcsDropLowFreq }).
+			OrElseWhen(func() bool { return freq > freqHigh }).
+			Then(func() float64 { return -pcsDropHighFreq }).
+			Run()
+	}
+
 	switch commitMetrics.CommitPattern {
 	case "increasing":
-		// Increasing commits: +3 points (positive momentum)
 		enhancedPCS += pcsBoostIncreasing
 	case "decreasing":
-		// Decreasing commits: -5 points (losing momentum)
 		enhancedPCS -= pcsDropDecreasing
 	case "irregular":
-		// Irregular pattern: -3 points (unpredictable)
 		enhancedPCS -= pcsDropIrregular
 	}
 
-	// Clamp to 0-100 range
 	return math.Min(scoreMax, math.Max(scoreMin, enhancedPCS))
 }
 
 // enhanceEDDWithCommits enhances EDD with commit-to-work-item ratios
 func enhanceEDDWithCommits(baseEDD float64, commitMetrics *CommitMetrics) float64 {
-	// Start with base EDD
 	enhancedEDD := baseEDD
 
-	// Adjust based on commit-to-work-item ratio
 	// Optimal ratio: 2-5 commits per work item
 	if commitMetrics.WorkItemRatio > 0 {
-		if commitMetrics.WorkItemRatio < ratioLow {
-			// Low ratio: work items may be under-scoped or not being worked on
-			enhancedEDD += eddAdjustUnderestimated // Indicates underestimation
-		} else if commitMetrics.WorkItemRatio > ratioHigh {
-			// Very high ratio: work items may be over-scoped
-			enhancedEDD -= eddAdjustOverestimated // Indicates overestimation
-		} else if commitMetrics.WorkItemRatio >= ratioHealthyMin && commitMetrics.WorkItemRatio <= ratioHealthyMax {
-			// Healthy ratio: slight positive adjustment
-			enhancedEDD -= eddAdjustHealthy
-		}
+		ratio := commitMetrics.WorkItemRatio
+		enhancedEDD += when.Result[float64]().
+			When(func() bool { return ratio < ratioLow }).
+			Then(func() float64 { return eddAdjustUnderestimated }).
+			OrElseWhen(func() bool { return ratio > ratioHigh }).
+			Then(func() float64 { return -eddAdjustOverestimated }).
+			OrElseWhen(func() bool { return ratio >= ratioHealthyMin && ratio <= ratioHealthyMax }).
+			Then(func() float64 { return -eddAdjustHealthy }).
+			Run()
 	}
 
 	return enhancedEDD
@@ -560,120 +555,114 @@ func detectCommitBasedDependencies(
 	secCtx *pkgctx.SecurityContext,
 	commitMetrics *CommitMetrics,
 ) ([]DependencyItem, []BlockerItem) {
-	var dependencies []DependencyItem
-	var blockers []BlockerItem
-
-	// Get all code_reference objects
 	filter := storage.ListFilter{
 		Kind: objects.KindCodeReference,
 	}
 
-	result, err := storageProvider.List(ctx, secCtx, pkgctx.NewStorageContext(), filter)
+	result, err := storageProvider.List(ctx, secCtx, pkgctx.GetStorageContext(), filter)
 	if err != nil || len(result.Objects) == 0 {
-		return dependencies, blockers
+		return nil, nil
 	}
 
-	// Analyze file co-changes: files that are frequently changed together
-	// indicate potential code dependencies
-	fileCommitMap := make(map[string][]string) // file -> list of commit hashes
-	commitFileMap := make(map[string][]string) // commit -> list of files
+	fileCommitMap, commitFileMap := buildCommitFileMaps(result.Objects)
+	dependencies := detectCoChangeDependencies(commitFileMap, commitMetrics.TotalCommits)
+	blockers := detectStaleFileBlockers(result.Objects, fileCommitMap)
 
-	for _, obj := range result.Objects {
-		filePath, _ := obj[objects.FieldKeyFilePath].(string)
-		commitHash, _ := obj[objects.FieldKeyCommitHash].(string)
+	return dependencies, blockers
+}
+
+func buildCommitFileMaps(objs []map[string]any) (map[string][]string, map[string][]string) {
+	fileCommitMap := make(map[string][]string)
+	commitFileMap := make(map[string][]string)
+
+	for _, obj := range objs {
+		filePath := objects.GetString(obj, objects.FieldKeyFilePath)
+		commitHash := objects.GetString(obj, objects.FieldKeyCommitHash)
 
 		if filePath != emptyValue && commitHash != emptyValue {
 			fileCommitMap[filePath] = append(fileCommitMap[filePath], commitHash)
 			commitFileMap[commitHash] = append(commitFileMap[commitHash], filePath)
 		}
 	}
+	return fileCommitMap, commitFileMap
+}
 
-	// Detect files that are frequently changed together (co-change analysis)
-	// If two files appear in the same commits frequently, they may be dependent
-	filePairs := make(map[string]int) // "file1|file2" -> co-occurrence count
+func detectCoChangeDependencies(commitFileMap map[string][]string, totalCommits int) []DependencyItem {
+	filePairs := make(map[string]int)
 	for _, files := range commitFileMap {
-		// For each commit, track pairs of files changed together
 		for i := 0; i < len(files); i++ {
 			for j := i + 1; j < len(files); j++ {
-				// Create canonical pair key (alphabetically sorted)
-				pair1 := fmt.Sprintf("%s|%s", files[i], files[j])
-				pair2 := fmt.Sprintf("%s|%s", files[j], files[i])
 				if files[i] < files[j] {
-					filePairs[pair1]++
+					filePairs[fmt.Sprintf("%s|%s", files[i], files[j])]++
 				} else {
-					filePairs[pair2]++
+					filePairs[fmt.Sprintf("%s|%s", files[j], files[i])]++
 				}
 			}
 		}
 	}
 
-	// Identify strong co-change relationships (potential dependencies)
-	// Threshold: files changed together in at least 3 commits
 	coChangeThreshold := 3
-	if commitMetrics.TotalCommits < 10 {
-		coChangeThreshold = 2 // Lower threshold for smaller projects
+	if totalCommits < 10 {
+		coChangeThreshold = 2
 	}
 
+	var dependencies []DependencyItem
 	for pair, count := range filePairs {
-		if count >= coChangeThreshold {
-			parts := splitPair(pair)
-			if len(parts) == 2 {
-				dependencies = append(dependencies, DependencyItem{
-					ID:          fmt.Sprintf("code-dep-cochange-%d", len(dependencies)+1),
-					Type:        "code",
-					Description: fmt.Sprintf("Files %s and %s are frequently changed together (%d commits), indicating potential code dependency.", parts[0], parts[1], count),
-					Severity:    "medium",
-				})
-			}
+		if count < coChangeThreshold {
+			continue
+		}
+		parts := splitPair(pair)
+		if len(parts) == 2 {
+			dependencies = append(dependencies, DependencyItem{
+				ID:          fmt.Sprintf("code-dep-cochange-%d", len(dependencies)+1),
+				Type:        "code",
+				Description: fmt.Sprintf("Files %s and %s are frequently changed together (%d commits), indicating potential code dependency.", parts[0], parts[1], count),
+				Severity:    "medium",
+			})
 		}
 	}
+	return dependencies
+}
 
-	// Detect potential blockers: files with many commits but no recent activity
-	// might indicate blocked work
-	now := time.Now()
-	thirtyDaysAgo := now.AddDate(0, 0, -30)
+func detectStaleFileBlockers(objs []map[string]any, fileCommitMap map[string][]string) []BlockerItem {
+	thirtyDaysAgo := time.Now().AddDate(0, 0, -30)
+	var blockers []BlockerItem
 
 	for filePath, commits := range fileCommitMap {
-		uniqueCommits := make(map[string]bool)
+		uniqueCommits := make(map[string]bool, len(commits))
 		for _, commit := range commits {
 			uniqueCommits[commit] = true
 		}
-
-		// Check if file has many commits but no recent activity
-		if len(uniqueCommits) >= 5 {
-			// Check for recent commits in code references
-			hasRecentCommit := false
-			for _, obj := range result.Objects {
-				objFile, _ := obj[objects.FieldKeyFilePath].(string)
-				objCommit, _ := obj[objects.FieldKeyCommitHash].(string)
-				if objFile == filePath {
-					// Check if this commit is recent
-					commitDateStr, _ := obj[objects.FieldKeyCommitDate].(string)
-					if commitDateStr != emptyValue {
-						commitDate, err := time.Parse(time.RFC3339, commitDateStr)
-						if err == nil && commitDate.After(thirtyDaysAgo) {
-							// Check if this commit hash is in our list
-							if uniqueCommits[objCommit] {
-								hasRecentCommit = true
-								break
-							}
-						}
-					}
-				}
-			}
-
-			if !hasRecentCommit {
-				blockers = append(blockers, BlockerItem{
-					ID:          fmt.Sprintf("code-blocker-stale-%d", len(blockers)+1),
-					Type:        "code",
-					Description: fmt.Sprintf("File %s has %d commits but no recent activity (last 30 days), may indicate blocked work.", filePath, len(uniqueCommits)),
-					Severity:    "low",
-				})
-			}
+		if len(uniqueCommits) < 5 {
+			continue
+		}
+		if !fileHasRecentCommit(objs, filePath, uniqueCommits, thirtyDaysAgo) {
+			blockers = append(blockers, BlockerItem{
+				ID:          fmt.Sprintf("code-blocker-stale-%d", len(blockers)+1),
+				Type:        "code",
+				Description: fmt.Sprintf("File %s has %d commits but no recent activity (last 30 days), may indicate blocked work.", filePath, len(uniqueCommits)),
+				Severity:    "low",
+			})
 		}
 	}
+	return blockers
+}
 
-	return dependencies, blockers
+func fileHasRecentCommit(objs []map[string]any, filePath string, uniqueCommits map[string]bool, since time.Time) bool {
+	for _, obj := range objs {
+		if objects.GetString(obj, objects.FieldKeyFilePath) != filePath {
+			continue
+		}
+		commitDateStr := objects.GetString(obj, objects.FieldKeyCommitDate)
+		if commitDateStr == emptyValue {
+			continue
+		}
+		commitDate, err := time.Parse(time.RFC3339, commitDateStr)
+		if err == nil && commitDate.After(since) && uniqueCommits[objects.GetString(obj, objects.FieldKeyCommitHash)] {
+			return true
+		}
+	}
+	return false
 }
 
 // splitPair splits a "file1|file2" pair string into two file paths

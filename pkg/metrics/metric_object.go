@@ -126,7 +126,7 @@ func CreateBaseMetricObject(
 // QueryAggregationObjects queries storage for objects matching the aggregation config filter.
 func QueryAggregationObjects(ctx context.Context, st storage.ObjectStorageProvider, config *AggregationConfig) ([]map[string]any, error) {
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	filter := storage.ListFilter{
 		Kind:    config.ObjectKind,
