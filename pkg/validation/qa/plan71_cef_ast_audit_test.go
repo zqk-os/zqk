@@ -58,12 +58,3 @@ func TestAuditPlan71CEFTargets_NegativeBoundary(t *testing.T) {
 		t.Fatalf("expected ASTAuditor to flag synthetic unmanaged goroutine, got violations=%v", violations)
 	}
 }
-
-func isBlockingASTSeverity(severity string) bool {
-	switch severity {
-	case "error", "high", "medium":
-		return true
-	default:
-		return false
-	}
-}

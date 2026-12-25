@@ -59,4 +59,24 @@ func TestRunMain_QAASTSuite(t *testing.T) {
 		assert.Equal(t, 2, code)
 		assert.Contains(t, stderr.String(), "qa_ast audit missing.go")
 	})
+
+	t.Run("recursive_directory_pattern_audits_nested_and_fails_closed_when_missing", func(t *testing.T) {
+		tempDir := t.TempDir()
+		nestedPath := filepath.Join(tempDir, "subpkg", "nested", "bad.go")
+		require.NoError(t, fileutil.MkdirAll(filepath.Dir(nestedPath), fileutil.StandardDirPerm))
+		badSrc := "package nested\n\nfunc spawn() {\n\tgo func() {}()\n}\n"
+		require.NoError(t, fileutil.WriteFile(nestedPath, []byte(badSrc), fileutil.StandardFilePerm))
+
+		var stdout, stderr bytes.Buffer
+		code := runMain([]string{"--root", tempDir, "--suite", "qa_ast", "./subpkg/..."}, &stdout, &stderr)
+		assert.Equal(t, 1, code)
+		assert.Contains(t, stdout.String(), "subpkg/nested/bad.go:4:")
+		assert.Contains(t, stdout.String(), "qa_ast/concurrency_violation")
+
+		stdout.Reset()
+		stderr.Reset()
+		missingCode := runMain([]string{"--root", tempDir, "--suite", "qa_ast", "./missing_dir/..."}, &stdout, &stderr)
+		assert.Equal(t, 2, missingCode)
+		assert.Contains(t, stderr.String(), "qa_ast target ./missing_dir/...")
+	})
 }

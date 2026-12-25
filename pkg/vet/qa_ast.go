@@ -2,45 +2,53 @@ package vet
 
 import (
 	"fmt"
+	"io/fs"
 	"path/filepath"
+	"sort"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation/qa"
 )
 
-const suiteQAAST = "qa_ast"
+const (
+	suiteQAAST           = "qa_ast"
+	qaASTGoSuffix        = ".go"
+	qaASTRecursiveToken  = "..."
+	qaASTRecursiveSuffix = "/..."
+	qaASTDotRecursive    = "./..."
+)
 
-// CheckQAAST runs qa.ASTAuditor against explicit Go source files and maps
-// truth-sentinel blocking severities ("high", "medium", "error") into vet
-// error findings while ignoring low-severity advisories.
+type qaASTTarget struct {
+	absPath     string
+	displayPath string
+}
+
+// CheckQAAST runs qa.ASTAuditor against explicit Go source files, existing
+// directories, and recursive /... package patterns, mapping truth-sentinel
+// blocking severities ("high", "medium", "error") into vet error findings
+// while ignoring low-severity advisories.
 //
 // When files is empty, CheckQAAST returns no findings so opt-in shift-left
-// runs remain scoped to explicit target files. Non-.go paths are skipped.
-// Unreadable or unparseable Go targets fail closed by returning an error.
+// runs remain scoped to explicit targets. Non-.go regular files and missing
+// non-.go paths without /... are skipped. Missing/unreadable/unparseable .go
+// files and missing or non-directory /... base directories fail closed.
 func CheckQAAST(projectRoot string, files []string) ([]Finding, error) {
 	if len(files) == 0 {
 		return nil, nil
 	}
 
+	targets, err := expandQAASTTargets(projectRoot, files)
+	if err != nil {
+		return nil, err
+	}
+
 	auditor := qa.NewASTAuditor()
-	seen := make(map[string]struct{}, len(files))
 	var findings []Finding
-
-	for _, raw := range files {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" || !strings.HasSuffix(trimmed, ".go") {
-			continue
-		}
-
-		absPath, displayPath := resolveQAASTTarget(projectRoot, trimmed)
-		if _, dup := seen[absPath]; dup {
-			continue
-		}
-		seen[absPath] = struct{}{}
-
-		violations, err := auditor.AuditFile(absPath)
-		if err != nil {
-			return nil, fmt.Errorf("qa_ast audit %s: %w", displayPath, err)
+	for _, target := range targets {
+		violations, auditErr := auditor.AuditFile(target.absPath)
+		if auditErr != nil {
+			return nil, fmt.Errorf("qa_ast audit %s: %w", target.displayPath, auditErr)
 		}
 
 		for _, v := range violations {
@@ -50,7 +58,7 @@ func CheckQAAST(projectRoot string, files []string) ([]Finding, error) {
 			findings = append(findings, Finding{
 				CheckID:  qaASTCheckID(v.Type),
 				Suite:    suiteQAAST,
-				File:     displayPath,
+				File:     target.displayPath,
 				Line:     v.Pos.Line,
 				Message:  v.Message,
 				Severity: SeverityError,
@@ -59,6 +67,113 @@ func CheckQAAST(projectRoot string, files []string) ([]Finding, error) {
 	}
 
 	return findings, nil
+}
+
+func expandQAASTTargets(projectRoot string, files []string) ([]qaASTTarget, error) {
+	seen := make(map[string]struct{}, len(files))
+	targets := make([]qaASTTarget, 0, len(files))
+	appendUnique := func(candidate qaASTTarget) {
+		if _, dup := seen[candidate.absPath]; dup {
+			return
+		}
+		seen[candidate.absPath] = struct{}{}
+		targets = append(targets, candidate)
+	}
+
+	for _, raw := range files {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		expanded, err := expandSingleQAASTTarget(projectRoot, trimmed)
+		if err != nil {
+			return nil, err
+		}
+		for _, candidate := range expanded {
+			appendUnique(candidate)
+		}
+	}
+	return targets, nil
+}
+
+func expandSingleQAASTTarget(projectRoot, trimmed string) ([]qaASTTarget, error) {
+	if baseDir, isRecursive := parseQAASTRecursiveTarget(trimmed); isRecursive {
+		absDir, displayDir := resolveQAASTTarget(projectRoot, baseDir)
+		info, err := fileutil.Stat(absDir)
+		if err != nil {
+			return nil, fmt.Errorf("qa_ast target %s: %w", trimmed, err)
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("qa_ast target %s: %s is not a directory", trimmed, displayDir)
+		}
+		return walkQAASTGoFiles(projectRoot, absDir)
+	}
+
+	if strings.HasSuffix(trimmed, qaASTGoSuffix) {
+		absPath, displayPath := resolveQAASTTarget(projectRoot, trimmed)
+		return []qaASTTarget{{absPath: absPath, displayPath: displayPath}}, nil
+	}
+
+	absPath, _ := resolveQAASTTarget(projectRoot, trimmed)
+	info, err := fileutil.Stat(absPath)
+	if err == nil && info.IsDir() {
+		return walkQAASTGoFiles(projectRoot, absPath)
+	}
+	return nil, nil
+}
+
+func parseQAASTRecursiveTarget(raw string) (string, bool) {
+	slashed := filepath.ToSlash(raw)
+	switch {
+	case slashed == qaASTRecursiveToken || slashed == qaASTDotRecursive:
+		return ".", true
+	case strings.HasSuffix(slashed, qaASTRecursiveSuffix):
+		base := strings.TrimSuffix(slashed, qaASTRecursiveSuffix)
+		if base == "" {
+			return "/", true
+		}
+		return base, true
+	default:
+		return "", false
+	}
+}
+
+func walkQAASTGoFiles(projectRoot, absDir string) ([]qaASTTarget, error) {
+	var found []qaASTTarget
+	err := filepath.WalkDir(absDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			if path != absDir && isSkippedQAASTDir(d.Name()) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), qaASTGoSuffix) {
+			return nil
+		}
+		absPath, displayPath := resolveQAASTTarget(projectRoot, path)
+		found = append(found, qaASTTarget{absPath: absPath, displayPath: displayPath})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(found, func(i, j int) bool {
+		if found[i].displayPath != found[j].displayPath {
+			return found[i].displayPath < found[j].displayPath
+		}
+		return found[i].absPath < found[j].absPath
+	})
+	return found, nil
+}
+
+func isSkippedQAASTDir(name string) bool {
+	if name == "vendor" || name == "testdata" || name == ".git" {
+		return true
+	}
+	return name != "." && name != ".." && strings.HasPrefix(name, ".")
 }
 
 func isBlockingQAASTSeverity(severity string) bool {
