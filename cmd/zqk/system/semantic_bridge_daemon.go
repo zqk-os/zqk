@@ -43,7 +43,9 @@ func runSemanticBridgeDaemon(cmd *cobra.Command, args []string) error {
 	}
 
 	indexDir := filepath.Join(projectRoot, paths.ProjectDataDir, ConstSemanticIndexDirName)
-	_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf(ConstSemanticBridgeStartupMsg, indexDir)))
+	if err := cli.WriteOutput(cmd, []byte(fmt.Sprintf(ConstSemanticBridgeStartupMsg, indexDir))); err != nil {
+		return err
+	}
 
 	ctx := cmd.Context()
 

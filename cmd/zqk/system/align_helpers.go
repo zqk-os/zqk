@@ -137,7 +137,7 @@ func OutputAlignTable(cmd *cobra.Command, result map[string]any, gapsOnly bool, 
 	if goalID != "" {
 		fmt.Fprintf(&buf, "  Goal filter:           %s\n", goalID)
 	}
-	if vf, ok := result["vision_filter"].(string); ok && vf != "" {
+	if vf := objects.GetString(result, "vision_filter"); vf != "" {
 		fmt.Fprintf(&buf, "  Vision filter:         %s\n", vf)
 	}
 	buf.WriteString("\n")

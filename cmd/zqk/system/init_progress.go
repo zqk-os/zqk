@@ -171,15 +171,17 @@ func (p *initProgress) SummaryWithIssues(projectRoot string, configFailures []st
 		fmt.Fprintf(p.out, "  • Launch Visual Web Studio:  $ %s ui -w  (http://127.0.0.1:8080)\n", brand.ExecutableName())
 		fmt.Fprintf(p.out, "  • Execute Autonomously:       $ %s do\n", brand.ExecutableName())
 
-		docsIndexPath := filepath.Join(projectRoot, "docs", "INDEX.md")
-		gettingStartedPath := filepath.Join(projectRoot, "ZQK_GETTING_STARTED.md")
-		if _, err := fileutil.Stat(docsIndexPath); err == nil {
-			fmt.Fprintln(p.out, "  • Docs & Architecture:       docs/INDEX.md")
-		} else if _, err := fileutil.Stat(gettingStartedPath); err == nil {
-			fmt.Fprintln(p.out, "  • Getting Started Guide:     ZQK_GETTING_STARTED.md")
-		} else {
-			fmt.Fprintln(p.out, "  • Online Documentation:      https://docs.zqk.dev")
-		}
+		fmt.Fprintln(p.out, resolveInitDocsLine(projectRoot))
 		fmt.Fprintln(p.out, "────────────────────────────────────────────────────────────────────────────────")
 	})
+}
+
+func resolveInitDocsLine(projectRoot string) string {
+	if _, err := fileutil.Stat(filepath.Join(projectRoot, "docs", "INDEX.md")); err == nil {
+		return "  • Docs & Architecture:       docs/INDEX.md"
+	}
+	if _, err := fileutil.Stat(filepath.Join(projectRoot, "ZQK_GETTING_STARTED.md")); err == nil {
+		return "  • Getting Started Guide:     ZQK_GETTING_STARTED.md"
+	}
+	return "  • Online Documentation:      https://docs.zqk.dev"
 }

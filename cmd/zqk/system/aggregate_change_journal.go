@@ -48,12 +48,14 @@ func runAggregateChangeJournal(cmd *cobra.Command, args []string) error {
 	return RunAggregateChangeJournalViaPipeline(cmd, args)
 }
 
+type changeJournalStorageCtx = pkgctx.StorageContext
+
 // executeAggregateChangeJournalCore executes the change-journal aggregation core (storage writes).
 func executeAggregateChangeJournalCore(
 	service *storage.ChangeJournalAggregationService,
 	ctx stdcontext.Context,
 	secCtx *pkgctx.SecurityContext,
-	storageCtx *pkgctx.StorageContext,
+	storageCtx *changeJournalStorageCtx,
 	windowStart, windowEnd time.Time,
 ) (*storage.ChangeJournalAggregationResult, error) {
 	return service.AggregateChangeJournalEntries(ctx, secCtx, storageCtx, windowStart, windowEnd)

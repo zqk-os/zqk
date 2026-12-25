@@ -154,7 +154,7 @@ func systemCheckIsFullKernelScan(cmd *cobra.Command) bool {
 	if cmd == nil {
 		return false
 	}
-	if idsFile, _ := cmd.Flags().GetString("ids-from-file"); strings.TrimSpace(idsFile) != "" {
+	if idsFile := wave10OptionalFlagString(cmd, "ids-from-file"); strings.TrimSpace(idsFile) != "" {
 		return false
 	}
 	args := cmd.Flags().Args()

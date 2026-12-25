@@ -105,97 +105,99 @@ func handleFallbackTimeout(vpc *ValidationProgressContext) (bool, error) {
 	cachedEnqueuedCount := countCachedObjects(vpc, allStates, progressReceivedCopy)
 
 	progressReceivedCount, currentCompleted, currentFailed := vpc.snapshotProgressCounts()
-
 	allObjectsAccountedFor := (progressReceivedCount + cachedEnqueuedCount) >= len(vpc.EnqueuedObjectIDs)
-
-	// Calculate how many objects are still unaccounted for
 	missingCount := len(vpc.EnqueuedObjectIDs) - (progressReceivedCount + cachedEnqueuedCount)
 	accountedPercent := float64(progressReceivedCount+cachedEnqueuedCount) / float64(len(vpc.EnqueuedObjectIDs)) * 100
-
 	timeout := calculateFallbackTimeout(vpc, cachedEnqueuedCount)
 
-	// CRITICAL: Only use fallback timeout if most objects are accounted for (>95%)
-	// If queue is empty but most objects aren't validated yet, validation workers are still processing
-	// Don't declare completion prematurely - wait for workers to finish
-	if emptyDuration > timeout && (currentCompleted+currentFailed) > 0 {
-		// If less than 95% of objects are accounted for, don't proceed with completion
-		// This prevents premature completion when queue is empty but validation is still in progress
-		if accountedPercent < 95.0 {
-			// Check if workers are making progress - if no progress for extended period, they may be stuck
-			// Use validator's internal completed count as a proxy for actual work being done
-			// If validator reports many completed but we haven't received progress, workers may be stuck
-			validatorCompleted := currentCompleted + currentFailed
-			progressGap := validatorCompleted - progressReceivedCount
-
-			// If validator reports significantly more completed than progress received, workers may be stuck
-			// But allow some gap for dropped progress updates (up to 10% of total)
-			maxAllowedGap := len(vpc.EnqueuedObjectIDs) / 10
-			if progressGap > maxAllowedGap && emptyDuration > 30*time.Second {
-				logging.Fluent(vpc.Logger).Warn("Queue empty but workers appear stuck - large gap between validator completed and progress received").
-					ValidatorCompleted(validatorCompleted).
-					ProgressReceived(progressReceivedCount).
-					ProgressGap(progressGap).
-					MaxAllowedGap(maxAllowedGap).
-					EmptyDuration(emptyDuration.String()).
-					AccountedPercent(fmt.Sprintf("%.1f%%", accountedPercent)).
-					Log()
-				// Still don't complete - wait for actual validation to finish or timeout
-			} else {
-				logging.Fluent(vpc.Logger).Debug("Queue empty but most objects not yet validated - waiting for workers").
-					ProgressReceived(progressReceivedCount).
-					CachedCount(cachedEnqueuedCount).
-					ValidatorCompleted(validatorCompleted).
-					TotalEnqueued(len(vpc.EnqueuedObjectIDs)).
-					MissingCount(missingCount).
-					AccountedPercent(fmt.Sprintf("%.1f%%", accountedPercent)).
-					EmptyDuration(emptyDuration.String()).
-					Log()
-			}
-			return false, nil
-		}
-		// Wait for validation goroutines to complete before declaring completion
-		validationTimeout := 5 * time.Second
-		if !vpc.Validator.WaitForValidationCompletion(validationTimeout) {
-			logging.Fluent(vpc.Logger).Debug("Validation goroutines still running after timeout in fallback, proceeding anyway").Log()
-		}
-		if !allObjectsAccountedFor {
-			logging.Fluent(vpc.Logger).Warn("Queue empty for extended period but object count mismatch - proceeding with completion anyway (prevents hang)").
-				EmptyDuration(emptyDuration.String()).
-				ProgressReceived(progressReceivedCount).
-				CachedCount(cachedEnqueuedCount).
-				TotalEnqueued(len(vpc.EnqueuedObjectIDs)).
-				ExpectedTotal(progressReceivedCount + cachedEnqueuedCount).
-				Completed(currentCompleted).
-				FailedOps(currentFailed).
-				Log()
-		} else {
-			logging.Fluent(vpc.Logger).Warn("Queue empty for extended period with all objects accounted for, stopping validator (fallback timeout)").
-				EmptyDuration(emptyDuration.String()).
-				Completed(currentCompleted).
-				FailedOps(currentFailed).
-				TotalTasks(vpc.TotalTasks).
-				Log()
-		}
-
-		if err := vpc.Validator.Stop(); err != nil {
-			logging.Fluent(vpc.Logger).Warn("Failed to stop validator on fallback timeout").WithError(err).Log()
-		}
-
-		drainTimer := time.NewTimer(2 * time.Second)
-		select {
-		case <-vpc.DrainDone:
-			drainTimer.Stop()
-		case <-drainTimer.C:
-		}
-
-		completedCopy := vpc.copyCompletedObjectIDs()
-		failedCopy := vpc.copyFailedObjectIDs()
-		results := collectResultsForFallbackTimeout(vpc, completedCopy, failedCopy)
-		results = filterResultsByTierIfNeeded(vpc.Cmd, results)
-		return true, outputResults(vpc.Cmd, vpc.Ctx, results, nil, nil, nil)
+	if emptyDuration <= timeout || (currentCompleted+currentFailed) <= 0 {
+		return false, nil
 	}
 
-	return false, nil
+	if accountedPercent < 95.0 {
+		logUnaccountedFallbackProgress(vpc, progressReceivedCount, cachedEnqueuedCount, currentCompleted, currentFailed, missingCount, accountedPercent, emptyDuration)
+		return false, nil
+	}
+
+	return true, finalizeFallbackTimeoutCompletion(vpc, allObjectsAccountedFor, emptyDuration, progressReceivedCount, cachedEnqueuedCount, currentCompleted, currentFailed)
+}
+
+func logUnaccountedFallbackProgress(
+	vpc *ValidationProgressContext,
+	progressReceivedCount, cachedEnqueuedCount, currentCompleted, currentFailed, missingCount int,
+	accountedPercent float64,
+	emptyDuration time.Duration,
+) {
+	validatorCompleted := currentCompleted + currentFailed
+	progressGap := validatorCompleted - progressReceivedCount
+	maxAllowedGap := len(vpc.EnqueuedObjectIDs) / 10
+	if progressGap > maxAllowedGap && emptyDuration > 30*time.Second {
+		logging.Fluent(vpc.Logger).Warn("Queue empty but workers appear stuck - large gap between validator completed and progress received").
+			ValidatorCompleted(validatorCompleted).
+			ProgressReceived(progressReceivedCount).
+			ProgressGap(progressGap).
+			MaxAllowedGap(maxAllowedGap).
+			EmptyDuration(emptyDuration.String()).
+			AccountedPercent(fmt.Sprintf("%.1f%%", accountedPercent)).
+			Log()
+		return
+	}
+	logging.Fluent(vpc.Logger).Debug("Queue empty but most objects not yet validated - waiting for workers").
+		ProgressReceived(progressReceivedCount).
+		CachedCount(cachedEnqueuedCount).
+		ValidatorCompleted(validatorCompleted).
+		TotalEnqueued(len(vpc.EnqueuedObjectIDs)).
+		MissingCount(missingCount).
+		AccountedPercent(fmt.Sprintf("%.1f%%", accountedPercent)).
+		EmptyDuration(emptyDuration.String()).
+		Log()
+}
+
+func finalizeFallbackTimeoutCompletion(
+	vpc *ValidationProgressContext,
+	allObjectsAccountedFor bool,
+	emptyDuration time.Duration,
+	progressReceivedCount, cachedEnqueuedCount, currentCompleted, currentFailed int,
+) error {
+	validationTimeout := 5 * time.Second
+	if !vpc.Validator.WaitForValidationCompletion(validationTimeout) {
+		logging.Fluent(vpc.Logger).Debug("Validation goroutines still running after timeout in fallback, proceeding anyway").Log()
+	}
+	if !allObjectsAccountedFor {
+		logging.Fluent(vpc.Logger).Warn("Queue empty for extended period but object count mismatch - proceeding with completion anyway (prevents hang)").
+			EmptyDuration(emptyDuration.String()).
+			ProgressReceived(progressReceivedCount).
+			CachedCount(cachedEnqueuedCount).
+			TotalEnqueued(len(vpc.EnqueuedObjectIDs)).
+			ExpectedTotal(progressReceivedCount + cachedEnqueuedCount).
+			Completed(currentCompleted).
+			FailedOps(currentFailed).
+			Log()
+	} else {
+		logging.Fluent(vpc.Logger).Warn("Queue empty for extended period with all objects accounted for, stopping validator (fallback timeout)").
+			EmptyDuration(emptyDuration.String()).
+			Completed(currentCompleted).
+			FailedOps(currentFailed).
+			TotalTasks(vpc.TotalTasks).
+			Log()
+	}
+
+	if err := vpc.Validator.Stop(); err != nil {
+		logging.Fluent(vpc.Logger).Warn("Failed to stop validator on fallback timeout").WithError(err).Log()
+	}
+
+	drainTimer := time.NewTimer(2 * time.Second)
+	select {
+	case <-vpc.DrainDone:
+		drainTimer.Stop()
+	case <-drainTimer.C:
+	}
+
+	completedCopy := vpc.copyCompletedObjectIDs()
+	failedCopy := vpc.copyFailedObjectIDs()
+	results := collectResultsForFallbackTimeout(vpc, completedCopy, failedCopy)
+	results = filterResultsByTierIfNeeded(vpc.Cmd, results)
+	return outputResults(vpc.Cmd, vpc.Ctx, results, nil, nil, nil)
 }
 
 // calculateFallbackTimeout calculates fallback timeout based on cached count

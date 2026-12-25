@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -33,7 +34,10 @@ func ScheduleDeadlineWakeSignal(ctx context.Context, projectRoot string, kind, i
 
 	schedulerRoot := paths.ResolvePathFromCacheOrConstant(projectRoot, "scheduler", filepath.Join(paths.ProjectDataDir, paths.SchedulerDir))
 	hourglassDir := filepath.Join(schedulerRoot, "hourglass")
-	_ = fileutil.MkdirAll(hourglassDir, paths.DirPerm755)
+	if err := fileutil.MkdirAll(hourglassDir, paths.DirPerm755); err != nil {
+		logging.LogSwallowedError(err)
+		return
+	}
 
 	filePath := filepath.Join(hourglassDir, id+".json")
 
@@ -46,6 +50,8 @@ func ScheduleDeadlineWakeSignal(ctx context.Context, projectRoot string, kind, i
 
 	data, err := json.Marshal(info)
 	if err == nil {
-		_ = fileutil.WriteFile(filePath, data, paths.FilePerm644)
+		if writeErr := fileutil.WriteFile(filePath, data, paths.FilePerm644); writeErr != nil {
+			logging.LogSwallowedError(writeErr)
+		}
 	}
 }

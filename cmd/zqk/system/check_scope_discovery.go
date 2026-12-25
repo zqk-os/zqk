@@ -111,7 +111,7 @@ func discoverSupplementalSystemCheckObjects(ctx context.Context, checkCtx *Async
 		targetSet[id] = true
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := wave10StorageContext()
 	var files []scannedFile
 	seen := make(map[string]bool)
 	for _, kind := range kinds {

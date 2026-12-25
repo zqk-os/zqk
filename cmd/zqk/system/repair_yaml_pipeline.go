@@ -140,180 +140,190 @@ func RunRepairYAMLViaPipeline(
 	pl := pipeline.NewBuilder(pipelineKindRepairYAML, stageLogger).
 		WithProfile(string(pkgctx.ProfileSystem)).
 		WithMetricsConfig(&pipeline.MetricsConfig{Sink: noopMetricsSink{}, Strategy: pipeline.NoopBucketing{}}).
-		AddStage("INGEST", func(pctx *pipeline.Context, in any) (any, error) {
-			p, ok := nildecode.DecodeNonNilPayload[*repairYAMLPipelinePayload](in)
-			if !ok {
-				return nil, errfmt.Errorf("INGEST expected *repairYAMLPayload, got %T", in)
-			}
-
-			filePath := p.inputFilePath
-			if filePath == emptyValue && p.objectIDArg != emptyValue {
-				found, err := findObjectFileByID(p.projectRoot, p.objectIDArg)
-				if err != nil {
-					return nil, errfmt.Errorf("failed to find file for ID %s: %w", p.objectIDArg, err)
-				}
-				if found == emptyValue {
-					return nil, errfmt.Errorf("file not found for object ID: %s", p.objectIDArg)
-				}
-				filePath = found
-			}
-			if filePath == emptyValue {
-				return nil, errfmt.Errorf("must specify either --file or --id")
-			}
-
-			if !filepath.IsAbs(filePath) {
-				filePath = filepath.Join(p.projectRoot, filePath)
-			}
-			if _, err := fileutil.Stat(filePath); fileutil.IsNotExist(err) {
-				return nil, errfmt.Errorf("file not found: %s", filePath)
-			}
-
-			p.resolvedFilePath = filePath
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			pctx.Outcome[repairYamlOutcomeKeyResolvedFile] = filePath
-			pctx.Outcome[repairYamlOutcomeKeyIngestDone] = true
-			return p, nil
-		}).
-		AddStage("NORMALIZE", func(pctx *pipeline.Context, in any) (any, error) {
-			p, ok := nildecode.DecodeNonNilPayload[*repairYAMLPipelinePayload](in)
-			if !ok {
-				return nil, errfmt.Errorf("NORMALIZE expected *repairYAMLPayload, got %T", in)
-			}
-
-			data, err := fileutil.ReadFile(p.resolvedFilePath)
-			if err != nil {
-				return nil, errfmt.Newf("failed to read file").Wrap(err)
-			}
-
-			// Quick check: if YAML parses normally, no repair needed.
-			var testParse map[string]any
-			parseErr := yaml.Unmarshal(data, &testParse)
-			if parseErr == nil {
-				p.yamlValid = true
-				p.shouldRepair = false
-				if p.eventLogger != nil {
-					logging.FluentEvent(p.eventLogger).Info("File appears to be valid YAML, no repair needed").
-						File(p.resolvedFilePath).
-						Log()
-				}
-				return p, nil
-			}
-
-			if p.eventLogger != nil {
-				logging.FluentEvent(p.eventLogger).Info("File has YAML parsing errors, attempting repair").
-					File(p.resolvedFilePath).
-					WithError(parseErr).
-					Log()
-			}
-
-			p.shouldRepair = true
-			p.yamlValid = false
-			p.instance = nil
-			pctx.Outcome[repairYamlOutcomeKeyYAMLValid] = false
-			pctx.Outcome[repairYamlOutcomeKeyNormalizeDone] = true
-			return p, nil
-		}).
-		AddStage("DECIDE", func(pctx *pipeline.Context, in any) (any, error) {
-			p, ok := nildecode.DecodeNonNilPayload[*repairYAMLPipelinePayload](in)
-			if !ok {
-				return nil, errfmt.Errorf("DECIDE expected *repairYAMLPayload, got %T", in)
-			}
-
-			if !p.shouldRepair {
-				pctx.Outcome[repairYamlOutcomeKeyDecideDone] = true
-				return p, nil
-			}
-
-			if p.dryRun {
-				if p.eventLogger != nil {
-					logging.FluentEvent(p.eventLogger).Info("DRY RUN: Would repair file").
-						File(p.resolvedFilePath).
-						Log()
-				}
-				p.shouldRepair = false
-				pctx.Outcome[repairYamlOutcomeKeyDryRun] = true
-				pctx.Outcome[repairYamlOutcomeKeyDecideDone] = true
-				return p, nil
-			}
-
-			// Extract fields from corrupted YAML.
-			instance, extractedKind, err := extractFieldsFromCorruptedYAML(p.resolvedFilePath)
-			if err != nil {
-				return nil, errfmt.Newf("failed to extract fields").Wrap(err)
-			}
-			p.instance = instance
-			p.extractedKind = extractedKind
-
-			repairKind := strings.TrimSpace(p.kindArg)
-			if repairKind == emptyValue {
-				repairKind = extractedKind
-			}
-			if repairKind == emptyValue {
-				return nil, errfmt.Errorf("could not determine object kind (use --kind to specify)")
-			}
-			p.repairKind = repairKind
-
-			schemaVersion := objects.DefaultSchemaVersion
-			if sv, ok := instance[objects.FieldKeySchemaVersion].(string); ok && sv != emptyValue {
-				schemaVersion = sv
-			}
-			p.schemaVersion = schemaVersion
-
-			objectID, ok := instance[objects.FieldKeyID].(string)
-			if !ok || objectID == emptyValue {
-				return nil, errfmt.Errorf("instance must have an 'id' field")
-			}
-			p.objectID = objectID
-
-			pctx.Outcome[repairYamlOutcomeKeyDecideDone] = true
-			pctx.Outcome[repairYamlOutcomeKeyObjectID] = objectID
-			pctx.Outcome[repairYamlOutcomeKeyRepairKind] = repairKind
-			return p, nil
-		}).
-		AddStage("COMMIT", func(pctx *pipeline.Context, in any) (any, error) {
-			p, ok := nildecode.DecodeNonNilPayload[*repairYAMLPipelinePayload](in)
-			if !ok {
-				return nil, errfmt.Errorf("COMMIT expected *repairYAMLPayload, got %T", in)
-			}
-			if !p.shouldRepair {
-				pctx.Outcome[repairYamlOutcomeKeyCommitSkipped] = true
-				return p, nil
-			}
-
-			if p.eventLogger == nil {
-				return nil, errfmt.Errorf("repair-yaml: eventLogger required for commit logging")
-			}
-
-			start := time.Now()
-			err := executeRepairYAMLCorrectionCore(
-				p.projectRoot,
-				p.objectID,
-				p.instance,
-				p.repairKind,
-				p.schemaVersion,
-				p.eventLogger,
-			)
-			pctx.Outcome[repairYamlOutcomeKeyCommitDurationMs] = time.Since(start).Milliseconds()
-
-			if err != nil {
-				return nil, err
-			}
-			p.verifyReadBack = true
-			pctx.Outcome[repairYamlOutcomeKeyCommitDone] = true
-			return p, nil
-		}).
-		AddStage("FINALIZE", func(pctx *pipeline.Context, in any) (any, error) {
-			p, ok := nildecode.DecodeNonNilPayload[*repairYAMLPipelinePayload](in)
-			if !ok {
-				return nil, errfmt.Errorf("FINALIZE expected *repairYAMLPayload, got %T", in)
-			}
-			pctx.Outcome[repairYamlOutcomeKeyFinalizeDone] = true
-			return p, nil
-		}).
+		AddStage("INGEST", repairYAMLStageIngest).
+		AddStage("NORMALIZE", repairYAMLStageNormalize).
+		AddStage("DECIDE", repairYAMLStageDecide).
+		AddStage("COMMIT", repairYAMLStageCommit).
+		AddStage("FINALIZE", repairYAMLStageFinalize).
 		Build()
 
 	_, err := pl.RunWithContext(baseCtx, payload)
 	return err
+}
+
+func repairYAMLStageIngest(pctx *pipeline.Context, in any) (any, error) {
+	p, ok := nildecode.DecodeNonNilPayload[*repairYAMLPipelinePayload](in)
+	if !ok {
+		return nil, errfmt.Errorf("INGEST expected *repairYAMLPayload, got %T", in)
+	}
+
+	filePath := p.inputFilePath
+	if filePath == emptyValue && p.objectIDArg != emptyValue {
+		found, err := findObjectFileByID(p.projectRoot, p.objectIDArg)
+		if err != nil {
+			return nil, errfmt.Errorf("failed to find file for ID %s: %w", p.objectIDArg, err)
+		}
+		if found == emptyValue {
+			return nil, errfmt.Errorf("file not found for object ID: %s", p.objectIDArg)
+		}
+		filePath = found
+	}
+	if filePath == emptyValue {
+		return nil, errfmt.Errorf("must specify either --file or --id")
+	}
+
+	if !filepath.IsAbs(filePath) {
+		filePath = filepath.Join(p.projectRoot, filePath)
+	}
+	if _, err := fileutil.Stat(filePath); fileutil.IsNotExist(err) {
+		return nil, errfmt.Errorf("file not found: %s", filePath)
+	}
+
+	p.resolvedFilePath = filePath
+	if pctx.Outcome == nil {
+		pctx.Outcome = make(map[string]any)
+	}
+	pctx.Outcome[repairYamlOutcomeKeyResolvedFile] = filePath
+	pctx.Outcome[repairYamlOutcomeKeyIngestDone] = true
+	return p, nil
+}
+
+func repairYAMLStageNormalize(pctx *pipeline.Context, in any) (any, error) {
+	p, ok := nildecode.DecodeNonNilPayload[*repairYAMLPipelinePayload](in)
+	if !ok {
+		return nil, errfmt.Errorf("NORMALIZE expected *repairYAMLPayload, got %T", in)
+	}
+
+	data, err := fileutil.ReadFile(p.resolvedFilePath)
+	if err != nil {
+		return nil, errfmt.Newf("failed to read file").Wrap(err)
+	}
+
+	// Quick check: if YAML parses normally, no repair needed.
+	var testParse map[string]any
+	parseErr := yaml.Unmarshal(data, &testParse)
+	if parseErr == nil {
+		p.yamlValid = true
+		p.shouldRepair = false
+		if p.eventLogger != nil {
+			logging.FluentEvent(p.eventLogger).Info("File appears to be valid YAML, no repair needed").
+				File(p.resolvedFilePath).
+				Log()
+		}
+		return p, nil
+	}
+
+	if p.eventLogger != nil {
+		logging.FluentEvent(p.eventLogger).Info("File has YAML parsing errors, attempting repair").
+			File(p.resolvedFilePath).
+			WithError(parseErr).
+			Log()
+	}
+
+	p.shouldRepair = true
+	p.yamlValid = false
+	p.instance = nil
+	pctx.Outcome[repairYamlOutcomeKeyYAMLValid] = false
+	pctx.Outcome[repairYamlOutcomeKeyNormalizeDone] = true
+	return p, nil
+}
+
+func repairYAMLStageDecide(pctx *pipeline.Context, in any) (any, error) {
+	p, ok := nildecode.DecodeNonNilPayload[*repairYAMLPipelinePayload](in)
+	if !ok {
+		return nil, errfmt.Errorf("DECIDE expected *repairYAMLPayload, got %T", in)
+	}
+
+	if !p.shouldRepair {
+		pctx.Outcome[repairYamlOutcomeKeyDecideDone] = true
+		return p, nil
+	}
+
+	if p.dryRun {
+		if p.eventLogger != nil {
+			logging.FluentEvent(p.eventLogger).Info("DRY RUN: Would repair file").
+				File(p.resolvedFilePath).
+				Log()
+		}
+		p.shouldRepair = false
+		pctx.Outcome[repairYamlOutcomeKeyDryRun] = true
+		pctx.Outcome[repairYamlOutcomeKeyDecideDone] = true
+		return p, nil
+	}
+
+	// Extract fields from corrupted YAML.
+	instance, extractedKind, err := extractFieldsFromCorruptedYAML(p.resolvedFilePath)
+	if err != nil {
+		return nil, errfmt.Newf("failed to extract fields").Wrap(err)
+	}
+	p.instance = instance
+	p.extractedKind = extractedKind
+
+	repairKind := strings.TrimSpace(p.kindArg)
+	if repairKind == emptyValue {
+		repairKind = extractedKind
+	}
+	if repairKind == emptyValue {
+		return nil, errfmt.Errorf("could not determine object kind (use --kind to specify)")
+	}
+	p.repairKind = repairKind
+
+	schemaVersion := objects.DefaultSchemaVersion
+	if sv := objects.GetString(instance, objects.FieldKeySchemaVersion); sv != emptyValue {
+		schemaVersion = sv
+	}
+	p.schemaVersion = schemaVersion
+
+	objectID, ok := instance[objects.FieldKeyID].(string)
+	if !ok || objectID == emptyValue {
+		return nil, errfmt.Errorf("instance must have an 'id' field")
+	}
+	p.objectID = objectID
+
+	pctx.Outcome[repairYamlOutcomeKeyDecideDone] = true
+	pctx.Outcome[repairYamlOutcomeKeyObjectID] = objectID
+	pctx.Outcome[repairYamlOutcomeKeyRepairKind] = repairKind
+	return p, nil
+}
+
+func repairYAMLStageCommit(pctx *pipeline.Context, in any) (any, error) {
+	p, ok := nildecode.DecodeNonNilPayload[*repairYAMLPipelinePayload](in)
+	if !ok {
+		return nil, errfmt.Errorf("COMMIT expected *repairYAMLPayload, got %T", in)
+	}
+	if !p.shouldRepair {
+		pctx.Outcome[repairYamlOutcomeKeyCommitSkipped] = true
+		return p, nil
+	}
+
+	if p.eventLogger == nil {
+		return nil, errfmt.Errorf("repair-yaml: eventLogger required for commit logging")
+	}
+
+	start := time.Now()
+	err := executeRepairYAMLCorrectionCore(
+		p.projectRoot,
+		p.objectID,
+		p.instance,
+		p.repairKind,
+		p.schemaVersion,
+		p.eventLogger,
+	)
+	pctx.Outcome[repairYamlOutcomeKeyCommitDurationMs] = time.Since(start).Milliseconds()
+
+	if err != nil {
+		return nil, err
+	}
+	p.verifyReadBack = true
+	pctx.Outcome[repairYamlOutcomeKeyCommitDone] = true
+	return p, nil
+}
+
+func repairYAMLStageFinalize(pctx *pipeline.Context, in any) (any, error) {
+	p, ok := nildecode.DecodeNonNilPayload[*repairYAMLPipelinePayload](in)
+	if !ok {
+		return nil, errfmt.Errorf("FINALIZE expected *repairYAMLPayload, got %T", in)
+	}
+	pctx.Outcome[repairYamlOutcomeKeyFinalizeDone] = true
+	return p, nil
 }

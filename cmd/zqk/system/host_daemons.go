@@ -54,7 +54,9 @@ func defaultHostDaemons(projectRoot string, logger logging.Logger) []hostDaemonU
 			ID: hostDaemonIDScheduler,
 			Start: func(root string) error {
 				if _, err := hostservice.ResolveEntry(root); err != nil {
-					_, _ = schedulerServiceOutput(exe, "install", root)
+					if _, installErr := schedulerServiceOutput(exe, "install", root); installErr != nil {
+						logging.LogSwallowedError(installErr)
+					}
 				}
 				_, err := schedulerServiceOutput(exe, "start", root)
 				return err

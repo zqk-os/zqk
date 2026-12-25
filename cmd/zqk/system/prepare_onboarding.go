@@ -51,7 +51,7 @@ func runPrepareOnboarding(cmd *cobra.Command, _ []string) error {
 		Message:              "Onboarding roadmap seed job ensured. Start the scheduler to create the curriculum (priority plan, workstream, backlog items).",
 	}
 
-	withMaintenance, _ := cmd.Flags().GetBool("with-maintenance")
+	withMaintenance := wave10OptionalFlagBool(cmd, "with-maintenance")
 	if withMaintenance {
 		maintenanceResult, err := EnsureRetentionJobsInProject(projectRoot, logger, nil)
 		if err != nil {

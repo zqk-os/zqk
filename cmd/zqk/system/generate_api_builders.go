@@ -61,92 +61,8 @@ func NewGenerateAPIBuildersCmd() *cobra.Command {
 		Use: "generate-api-builders",
 	}
 	cli.RequireSession(cmd, false) // no storage/session; codegen only
-	cli.BindAsyncProgress(cmd, func(cmd *cobra.Command, args []string) error {
-		ctx := cli.GetContext(cmd)
-		profile := systemProfileHuman
-		if ctx != nil && ctx.Profile != emptyValue {
-			profile = ctx.Profile
-		}
-
-		loggingCtx := pkgctx.NewLoggingContext(pkgctx.LoggingProfile(profile))
-		if cli.IsVerbose(cmd) {
-			loggingCtx = loggingCtx.WithSuppressDebugToStdout(false)
-		}
-		logger := logging.GetLoggerFromLoggingContext(cmd.Context(), loggingCtx)
-
-		// Default api_specs directory — see doc comment on NewGenerateAPIBuildersCmd.
-		if api_specsDir == emptyValue {
-			api_specsDir = paths.ProcessInternalAPISpecsDir
-		}
-
-		// Default output directory
-		if outputDir == emptyValue {
-			outputDir = "pkg/specbuilder/api_builders"
-		}
-
-		// Ensure output directory exists
-		if err := fileutil.MkdirAll(outputDir, paths.DirPerm755); err != nil {
-			return errfmt.Newf("failed to create output directory").Wrap(err)
-		}
-
-		// Find all *_api.yaml files
-		entries, err := fileutil.ReadDir(api_specsDir)
-		if err != nil {
-			if fileutil.IsNotExist(err) {
-				logging.Fluent(logger).Info("api_specs directory does not exist, skipping api builder generation").Log()
-				return nil
-			}
-			return errfmt.Newf("failed to read api_specs directory").Wrap(err)
-		}
-
-		logging.Fluent(logger).Info("Starting api_spec builder generation").Log()
-		var generated, skipped, errors int
-
-		for _, entry := range entries {
-			if entry.IsDir() {
-				continue
-			}
-
-			// Skip macOS AppleDouble/resource-fork files (._*)
-			if appledouble.SkipNameInReadDir(entry.Name()) {
-				continue
-			}
-
-			// Only process *_api.yaml files
-			if !strings.HasSuffix(entry.Name(), "_api.yaml") && !strings.HasSuffix(entry.Name(), "_api_spec.yml") {
-				continue
-			}
-
-			api_specPath := filepath.Join(api_specsDir, entry.Name())
-
-			// Check if output file already exists (unless overwrite is set)
-			baseName := strings.TrimSuffix(entry.Name(), ".yaml")
-			baseName = strings.TrimSuffix(baseName, ".yml")
-			// Output file is now in sibling directory: ../bldr_api_v1/{file_name}_builder.go
-			parentDir := filepath.Dir(outputDir)
-			outputFile := filepath.Join(parentDir, "bldr_api_v1", fmt.Sprintf("%s_builder.go", baseName))
-
-			if !overwrite {
-				if _, err := fileutil.Stat(outputFile); err == nil {
-					logging.Fluent(logger).Debug(fmt.Sprintf("Skipping %s (builder already exists, use --overwrite to replace)", entry.Name())).Log()
-					skipped++
-					continue
-				}
-			}
-
-			// Generate builder
-			if err := api_builders.GenerateBuilderFromYAML(api_specPath, outputDir); err != nil {
-				logging.Fluent(logger).Error(fmt.Sprintf("Failed to generate builder for %s", entry.Name()), err).Log()
-				errors++
-				continue
-			}
-
-			logging.Fluent(logger).Debug(fmt.Sprintf("Generated builder for %s", entry.Name())).Log()
-			generated++
-		}
-
-		// Summary (done)
-		return zqkdev.LogSummaryAndCheckErrors(logger, generated, skipped, errors)
+	cli.BindAsyncProgress(cmd, func(cmd *cobra.Command, _ []string) error {
+		return runGenerateAPIBuilders(cmd, api_specsDir, outputDir, overwrite)
 	})
 
 	// Apply help builder to command
@@ -154,4 +70,73 @@ func NewGenerateAPIBuildersCmd() *cobra.Command {
 
 	zqkdev.AddBuilderFlags(cmd, &api_specsDir, "api-specs-dir", paths.ProcessInternalAPISpecsDir, "Directory containing *_api.yaml files", &outputDir, "pkg/specbuilder/api_builders", &overwrite)
 	return cmd
+}
+
+func runGenerateAPIBuilders(cmd *cobra.Command, apiSpecsDir, outputDir string, overwrite bool) error {
+	ctx := cli.GetContext(cmd)
+	profile := systemProfileHuman
+	if ctx != nil && ctx.Profile != emptyValue {
+		profile = ctx.Profile
+	}
+
+	loggingCtx := pkgctx.NewLoggingContext(pkgctx.LoggingProfile(profile))
+	if cli.IsVerbose(cmd) {
+		loggingCtx = loggingCtx.WithSuppressDebugToStdout(false)
+	}
+	logger := logging.GetLoggerFromLoggingContext(cmd.Context(), loggingCtx)
+
+	if apiSpecsDir == emptyValue {
+		apiSpecsDir = paths.ProcessInternalAPISpecsDir
+	}
+	if outputDir == emptyValue {
+		outputDir = "pkg/specbuilder/api_builders"
+	}
+
+	if err := fileutil.MkdirAll(outputDir, paths.DirPerm755); err != nil {
+		return errfmt.Newf("failed to create output directory").Wrap(err)
+	}
+
+	entries, err := fileutil.ReadDir(apiSpecsDir)
+	if err != nil {
+		if fileutil.IsNotExist(err) {
+			logging.Fluent(logger).Info("api_specs directory does not exist, skipping api builder generation").Log()
+			return nil
+		}
+		return errfmt.Newf("failed to read api_specs directory").Wrap(err)
+	}
+
+	logging.Fluent(logger).Info("Starting api_spec builder generation").Log()
+	var generated, skipped, errors int
+
+	for _, entry := range entries {
+		if entry.IsDir() || appledouble.SkipNameInReadDir(entry.Name()) {
+			continue
+		}
+		if !strings.HasSuffix(entry.Name(), "_api.yaml") && !strings.HasSuffix(entry.Name(), "_api_spec.yml") {
+			continue
+		}
+
+		apiSpecPath := filepath.Join(apiSpecsDir, entry.Name())
+		baseName := strings.TrimSuffix(strings.TrimSuffix(entry.Name(), ".yaml"), ".yml")
+		outputFile := filepath.Join(filepath.Dir(outputDir), "bldr_api_v1", fmt.Sprintf("%s_builder.go", baseName))
+
+		if !overwrite {
+			if _, statErr := fileutil.Stat(outputFile); statErr == nil {
+				logging.Fluent(logger).Debug(fmt.Sprintf("Skipping %s (builder already exists, use --overwrite to replace)", entry.Name())).Log()
+				skipped++
+				continue
+			}
+		}
+
+		if genErr := api_builders.GenerateBuilderFromYAML(apiSpecPath, outputDir); genErr != nil {
+			logging.Fluent(logger).Error(fmt.Sprintf("Failed to generate builder for %s", entry.Name()), genErr).Log()
+			errors++
+			continue
+		}
+
+		logging.Fluent(logger).Debug(fmt.Sprintf("Generated builder for %s", entry.Name())).Log()
+		generated++
+	}
+
+	return zqkdev.LogSummaryAndCheckErrors(logger, generated, skipped, errors)
 }

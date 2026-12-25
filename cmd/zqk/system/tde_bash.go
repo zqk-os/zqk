@@ -62,8 +62,7 @@ func NewSubmitTDEBashCmd() *cobra.Command {
 			}
 
 			outMsg := fmt.Sprintf("Successfully staged bash command to Autonomy Inbox.\nEnvelope ID: %s\n", env.ID)
-			_ = cli.WriteOutput(cmd, []byte(outMsg))
-			return nil
+			return cli.WriteOutput(cmd, []byte(outMsg))
 		},
 	})
 

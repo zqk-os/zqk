@@ -111,9 +111,9 @@ func setFeatureFlag(cmd *cobra.Command, flags *featureflags.FeatureFlags, name s
 	}
 
 	// Get current value for audit (fast - in-memory)
-	currentFlag, _ := flags.GetFlag(name)
+	currentFlag, found := flags.GetFlag(name)
 	previousValue := false
-	if currentFlag != nil {
+	if found && currentFlag != nil {
 		previousValue = currentFlag.Enabled
 	}
 

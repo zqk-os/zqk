@@ -7,6 +7,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/coordination"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
@@ -100,7 +101,9 @@ func emitAutoFixEventViaCoordinator(
 	// Emit via coordinator (async, non-blocking)
 	goroutinelabels.NewGoroutine("auto_fix_event_emit", fmt.Sprintf("emitting auto-fix event for %s", objectID)).
 		StartSimple(func() {
-			_ = coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Async, best-effort
+			if err := coordinator.Emit(ctx, eventCtx); err != nil {
+				logging.LogSwallowedError(err)
+			}
 		})
 }
 

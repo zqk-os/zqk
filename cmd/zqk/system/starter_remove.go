@@ -145,7 +145,7 @@ func discoverStarterDependentUnlinks(
 	starterSet map[string]struct{},
 ) ([]starterUnlinkMutation, error) {
 	kinds := collectProjectObjectKinds(projectRoot)
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := wave10StorageContext()
 
 	seenObjects := make(map[string]struct{})
 	var unlinks []starterUnlinkMutation

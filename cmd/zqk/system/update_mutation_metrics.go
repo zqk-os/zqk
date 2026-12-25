@@ -35,7 +35,7 @@ func NewUpdateMutationMetricsCmd() *cobra.Command {
 
 func runUpdateMutationMetrics(cmd *cobra.Command, _ []string) error {
 	snapshot := storage.GetUpdateMutationClassSnapshot()
-	reset, _ := cmd.Flags().GetBool("reset") //nolint:errcheck // flag registered on command; false default is safe
+	reset := wave10OptionalFlagBool(cmd, "reset")
 
 	switch cli.GetFormat(cmd) {
 	case cli.FormatJSON, cli.FormatJSONL, cli.FormatYAML:

@@ -39,7 +39,9 @@ func NewSignCmd() *cobra.Command {
 	helpBuilder.ApplyToCommand(cmd)
 
 	cmd.Flags().StringVarP(&signature, "signature", "s", "", "Cryptographic signature or approval token (required)")
-	_ = cmd.MarkFlagRequired("signature")
+	if err := cmd.MarkFlagRequired("signature"); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	return cmd
 }
@@ -113,6 +115,5 @@ func runSign(cmd *cobra.Command, eventID, signature string) error {
 		return errfmt.Newf("failed to create APPROVED edge in graph").Wrap(err)
 	}
 
-	_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Successfully signed event %s. The blocked operation may now proceed.\n", eventID)))
-	return nil
+	return cli.WriteOutput(cmd, []byte(fmt.Sprintf("Successfully signed event %s. The blocked operation may now proceed.\n", eventID)))
 }

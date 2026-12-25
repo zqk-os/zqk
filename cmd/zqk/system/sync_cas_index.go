@@ -119,7 +119,7 @@ func runSyncCASIndex(cmd *cobra.Command, projectRoot, absPath string, dryRun boo
 		cas = c
 	}
 	if cas == nil {
-		cas = storage.NewContentAddressableStorage(kindDir, kind)
+		cas = wave10OpenStorageCAS(kindDir, kind)
 	}
 	if err := cas.GetIndex().SetMapping(objectID, contentHash); err != nil {
 		return cli.Guard(cmd).Err(err).Wrapf("set CAS index mapping: %w").Return()

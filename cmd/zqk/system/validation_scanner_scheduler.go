@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/validation"
 )
@@ -33,7 +34,11 @@ func (validationScannerForScheduler) EnqueueAll(ctx context.Context, projectRoot
 	if err := validator.Start(); err != nil {
 		return 0, nil
 	}
-	defer func() { _ = validator.Stop() }()
+	defer func() {
+		if stopErr := validator.Stop(); stopErr != nil {
+			logging.LogSwallowedError(stopErr)
+		}
+	}()
 
 	enqueued := 0
 	for _, kind := range cache.GetKinds() {

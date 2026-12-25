@@ -90,7 +90,9 @@ func updateHashInRegistryWithInstance(stdCtx stdcontext.Context, ctx *cli.Contex
 	// This is a safety check to ensure we're not processing the wrong file
 	if obj.ID != emptyValue {
 		// Try to parse the file to verify it contains the expected object ID
-		if fileID, _ := objects.ExtractIDAndKindFromYAMLPrefix(content); fileID != "" && fileID != obj.ID {
+		fileID, fileKind := objects.ExtractIDAndKindFromYAMLPrefix(content)
+		_ = fileKind
+		if fileID != "" && fileID != obj.ID {
 			logging.Fluent(logger).Error("File content ID mismatch", errfmt.Errorf("expected object ID %s, but file contains %s", obj.ID, fileID)).
 				String("object_id", obj.ID).
 				String("file_id", fileID).

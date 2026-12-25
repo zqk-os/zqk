@@ -217,7 +217,7 @@ func filterCandidatesViaCASIndexes(ctx context.Context, processDir string, entri
 			continue
 		}
 		kindDir := filepath.Join(processDir, name)
-		cas := storage.NewContentAddressableStorage(kindDir, kind)
+		cas := wave10OpenStorageCAS(kindDir, kind)
 		if cas == nil || cas.GetIndex() == nil || len(cas.GetIndex().Mappings) == 0 {
 			continue
 		}

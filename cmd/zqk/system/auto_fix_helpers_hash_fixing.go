@@ -21,13 +21,11 @@ func fixImmutableObjectHash(fixCtx *AutoFixContext, fixKind string, originalHash
 	isBucketedForFix := fileDir != kindDir
 
 	if storageProvider == nil {
-		var err error
-		var storageFactory *storage.StorageFactory
-		storageFactory, err = storage.NewStorageFactory(pkgctx.NewSystemContext(), projectRoot)
+		sp, err := createSystemStorageProvider(pkgctx.NewSystemContext(), projectRoot)
 		if err != nil {
 			return false, ""
 		}
-		storageProvider = storageFactory.GetStorage()
+		storageProvider = sp
 	}
 	if storageProvider == nil {
 		return false, ""

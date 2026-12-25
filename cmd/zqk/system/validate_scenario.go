@@ -43,7 +43,9 @@ func NewValidateScenarioCmd() *cobra.Command {
 	helpBuilder.ApplyToCommand(cmd)
 
 	cmd.Flags().StringVar(&file, "file", "", "Path to the scenario YAML file")
-	_ = cmd.MarkFlagRequired("file")
+	if err := cmd.MarkFlagRequired("file"); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	cli.AddCommonFlags(cmd)
 
 	return cmd
@@ -93,7 +95,9 @@ func runValidateScenario(cmd *cobra.Command, filePath string) error {
 		}
 	}
 
-	_ = cli.WriteOutput(cmd, []byte(outBuilder.String()))
+	if err := cli.WriteOutput(cmd, []byte(outBuilder.String())); err != nil {
+		return err
+	}
 
 	if !result.Success {
 		return errfmt.Errorf("scenario %s failed", scen.Name)
