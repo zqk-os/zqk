@@ -289,17 +289,36 @@ func resolveShortTestSocketPath(t *testing.T, name string) string {
 func TestPeerCred_FailClosedErrorBoundaries(t *testing.T) {
 	t.Parallel()
 
-	// Unconnected Unix datagram socket fails peer credential lookup fail-closed.
+	// Non-Unix net.Conn fails peer credential extraction fail-closed.
+	_, err := peerUIDFromConn(newFaultSocketConn(""))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "requires *net.UnixConn")
+
+	// Uninitialized *net.UnixConn fails SyscallConn acquisition fail-closed.
+	_, err = peerUIDFromConn(&net.UnixConn{})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "acquire raw unix socket conn")
+
+	// Unconnected Unix datagram socket is rejected fail-closed by DefaultPeerUIDVerifier on both
+	// Darwin (LOCAL_PEERCRED getsockopt error) and Linux (SO_PEERCRED returns invalid sentinel uid != os.Getuid()).
 	sockPath := resolveShortTestSocketPath(t, "dgram.sock")
 	dgram, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: sockPath, Net: "unixgram"})
 	require.NoError(t, err)
-	_, err = peerUIDFromConn(dgram)
-	assert.Error(t, err)
+	t.Cleanup(func() {
+		if closeErr := dgram.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			t.Logf("cleanup dgram close: %v", closeErr)
+		}
+	})
+	peerErr := DefaultPeerUIDVerifier(dgram)
+	require.Error(t, peerErr)
+	var pie *PeerIdentityError
+	require.ErrorAs(t, peerErr, &pie)
 
-	// Closed *net.UnixConn fails raw control or SyscallConn fail-closed.
+	// Closed *net.UnixConn fails rawConn.Control fail-closed on both Linux and Darwin.
 	require.NoError(t, dgram.Close())
 	_, err = peerUIDFromConn(dgram)
-	assert.Error(t, err)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "control raw unix socket conn")
 }
 
 func TestSocketServer_StartCloseAndHandlerErrorBoundaries(t *testing.T) {
