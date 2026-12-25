@@ -40,6 +40,192 @@ func runTestFailuresConvergence(cliCtx *cli.Context, cmd *cobra.Command) error {
 	return runTestFailuresConvergenceWithArgs(cliCtx, cmd, nil)
 }
 
+type convergenceMeasureFlags struct {
+	limit           int
+	sessionID       string
+	currentPhase    string
+	flowVariant     string
+	persistSession  bool
+	skipSessionCtx  bool
+	stampTombstone  bool
+	finalizeDebrief bool
+	debriefNotes    string
+	format          string
+	skipRollupGates bool
+	pasteIDE        bool
+	copyClip        bool
+	attentionMode   string
+}
+
+func parseConvergenceMeasureFlags(cmd *cobra.Command, args []string) (*convergenceMeasureFlags, error) {
+	var f optionalFlagReader
+	limit := f.Int(cmd, "limit")
+	sessionID := f.String(cmd, "session-id")
+	currentPhase := f.String(cmd, "current-phase")
+	flowVariant := f.String(cmd, "flow-variant")
+	persistSession := f.Bool(cmd, "persist-session")
+	skipSessionCtx := f.Bool(cmd, "skip-session-context")
+	stampTombstone := f.Bool(cmd, "stamp-tombstone")
+	finalizeDebrief := f.Bool(cmd, "finalize-debrief")
+	debriefNotesFlag := f.String(cmd, "debrief-notes")
+	debriefNotesFile := f.String(cmd, "debrief-notes-file")
+	skipRollupGates := f.Bool(cmd, "skip-rollup-gates")
+	pasteIDE := f.Bool(cmd, "paste-ide")
+	copyClip := f.Bool(cmd, "copy")
+	attentionModeRaw := f.String(cmd, "attention-mode")
+	if err := f.Err(); err != nil {
+		return nil, err
+	}
+
+	if limit <= 0 {
+		limit = 500
+	}
+	if strings.TrimSpace(sessionID) == emptyValue && len(args) > 0 && strings.TrimSpace(args[0]) != emptyValue {
+		sessionID = strings.TrimSpace(args[0])
+	}
+	if strings.TrimSpace(sessionID) == emptyValue && subcommandUseWord(cmd) == "promotion-readiness" {
+		if envID := strings.TrimSpace(os.Getenv("CONVERGENCE_SESSION_ID")); envID != emptyValue {
+			sessionID = envID
+		}
+	}
+	if persistSession && skipSessionCtx {
+		return nil, errfmt.Errorf("--persist-session requires reading the convergence_session object; omit --skip-session-context")
+	}
+
+	debriefNotes, err := resolveDebriefNotesFromFlags(debriefNotesFlag, debriefNotesFile)
+	if err != nil {
+		return nil, err
+	}
+	if debriefNotes != emptyValue && strings.TrimSpace(sessionID) == emptyValue {
+		return nil, errfmt.Errorf("--debrief-notes / --debrief-notes-file require --session-id")
+	}
+	if persistSession && strings.TrimSpace(sessionID) == emptyValue {
+		return nil, errfmt.Errorf("--persist-session requires --session-id")
+	}
+
+	// Use GetFormat(cmd) so --format on this command (or chain) wins; cliCtx.Format alone can stay "table".
+	format := strings.ToLower(string(cli.GetFormat(cmd)))
+	if format == emptyValue {
+		format = schedulerFormatTable
+	}
+
+	var attentionMode string
+	// Short-circuit before health.jsonl I/O when agent-prompt flags contradict (same rules as pipeline INGEST).
+	if format == schedulerFormatAgentPrompt {
+		if err := agentPromptValidateIngestConstraints(&agentPromptPipelineInput{
+			sessionID: sessionID, skipSessionCtx: skipSessionCtx,
+			pasteIDE: pasteIDE, copyClip: copyClip,
+		}); err != nil {
+			return nil, err
+		}
+		var aerr error
+		attentionMode, aerr = normalizeAgentPromptAttentionMode(attentionModeRaw)
+		if aerr != nil {
+			return nil, aerr
+		}
+	}
+
+	return &convergenceMeasureFlags{
+		limit:           limit,
+		sessionID:       sessionID,
+		currentPhase:    currentPhase,
+		flowVariant:     flowVariant,
+		persistSession:  persistSession,
+		skipSessionCtx:  skipSessionCtx,
+		stampTombstone:  stampTombstone,
+		finalizeDebrief: finalizeDebrief,
+		debriefNotes:    debriefNotes,
+		format:          format,
+		skipRollupGates: skipRollupGates,
+		pasteIDE:        pasteIDE,
+		copyClip:        copyClip,
+		attentionMode:   attentionMode,
+	}, nil
+}
+
+func renderTestFailuresConvergenceTable(
+	cmd *cobra.Command,
+	snap *schedpkg.TestBundleConvergenceSnapshot,
+	rollupCore map[string]any,
+	persistOut *persistSessionOutcome,
+	opts *convergenceMeasureFlags,
+	effCurrentPhase, effFlowVariant string,
+	sessionRoutingMeta, beforeStateSnapshot, sessionPredictions, sessionThresholds map[string]any,
+) error {
+	var b strings.Builder
+	b.WriteString("Test-bundle convergence measure (from health.jsonl)\n\n")
+	fmt.Fprintf(&b, "Lines in window: %d\n", snap.LinesInWindow)
+	fmt.Fprintf(&b, "Health watermark: %s\n", snap.HealthWatermarkRFC3339)
+	fmt.Fprintf(&b, "Delta assessment: %s\n", snap.DeltaAssessment)
+	if snap.PrimaryMeasurementOutcome != emptyValue {
+		fmt.Fprintf(&b, "Primary measurement outcome: %s (%s)\n", snap.PrimaryMeasurementOutcome, snap.PrimaryMeasurementOutcomeDetail)
+		if snap.MeasurementOutcomeSchemaVersion != emptyValue {
+			fmt.Fprintf(&b, "measurement_outcome_schema_version: %s\n", snap.MeasurementOutcomeSchemaVersion)
+		}
+	}
+	fmt.Fprintf(&b, "Had failure in window: %v\n", snap.HadFailureInWindow)
+	fmt.Fprintf(&b, "Failing fingerprints (latest): %d\n", len(snap.FailingFingerprintsNow))
+	for _, fp := range snap.FailingFingerprintsNow {
+		fmt.Fprintf(&b, "  - %s\n", fp)
+	}
+	if snap.Heartbeat != nil {
+		fmt.Fprintf(&b, "Heartbeat age: %.0fs (stale=%v after %.0fs)\n",
+			snap.Heartbeat.MeasurementAgeSeconds, snap.Heartbeat.Stale, snap.Heartbeat.StaleAfterSeconds)
+	}
+	fmt.Fprintf(&b, "Trigger queue pending: %d\n", snap.TriggerQueuePending)
+	fmt.Fprintf(&b, "Ready for session completion (bundle-health gates only): %v\n", snap.ReadyForSessionCompletion)
+	b.WriteString("(Does not evaluate desired_end_state, vetting matrix, or repo script gates — see agent-prompt Scope section or CONVERGENCE_PREDICATES_AND_GATES.md.)\n")
+	if len(snap.SessionCompletionBlockedReasons) > 0 {
+		b.WriteString("Session completion blocked:\n")
+		for _, r := range snap.SessionCompletionBlockedReasons {
+			fmt.Fprintf(&b, "  - %s\n", r)
+		}
+	}
+	if snap.SessionCompletionNote != emptyValue {
+		fmt.Fprintf(&b, "Note: %s\n", snap.SessionCompletionNote)
+	}
+	fmt.Fprintf(&b, "\nNext action: %s\n", snap.NextActionHint)
+	b.WriteString("\n---\nrollup_status_core (pkg/convergerollup)\n")
+	if rs, ok := rollupCore["rollup_status"].(string); ok {
+		fmt.Fprintf(&b, "rollup_status: %s\n", rs)
+	}
+	if rfp, ok := rollupCore["ready_for_parent_completion"].(bool); ok {
+		fmt.Fprintf(&b, "ready_for_parent_completion: %v\n", rfp)
+	}
+	if fk, ok := rollupCore["field_key_literals_gate"].(map[string]any); ok {
+		fmt.Fprintf(&b, "field_key_literals_gate: exit_code=%v script=%v\n", fk["exit_code"], fk["script"])
+	}
+	if ze, ok := rollupCore["zqk_env_literals_gate"].(map[string]any); ok {
+		fmt.Fprintf(&b, "zqk_env_literals_gate: exit_code=%v script=%v\n", ze["exit_code"], ze["script"])
+	}
+	if skip, ok := rollupCore["rollup_gates_skipped"].(bool); ok && skip {
+		b.WriteString("rollup_gates_skipped: true\n")
+	}
+	if note := objects.GetString(rollupCore, "evaluation_note"); note != emptyValue {
+		fmt.Fprintf(&b, "evaluation_note: %s\n", note)
+	}
+	if persistOut != nil && persistOut.Requested {
+		switch {
+		case persistOut.Applied:
+			b.WriteString("\n--persist-session: applied object_update_body to the CVS via storage.\n")
+		case persistOut.AuditAppended:
+			b.WriteString("\n--persist-session: no new health watermark — appended activity_log audit only (snapshot fields unchanged).\n")
+		case persistOut.SkippedNoNewWatermark:
+			b.WriteString("\n--persist-session: skipped (no new health watermark vs CVS last_measurement_at).\n")
+		}
+	}
+	if opts.sessionID != emptyValue {
+		b.WriteString("\n---\n")
+		fmt.Fprintf(&b, "%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("Session %s — paste into zqk object update (see suggested_convergence_session_fields with --format json --session-id):\n", opts.sessionID)))
+		summary, err := summarizeSuggestedSessionFields(snap, effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, opts.stampTombstone, sessionPredictions, opts.finalizeDebrief, opts.debriefNotes, sessionThresholds)
+		if err != nil {
+			return errfmt.Newf("suggested fields").Wrap(err)
+		}
+		b.WriteString(summary)
+	}
+	return cli.WriteOutput(cmd, []byte(b.String()))
+}
+
 func runTestFailuresConvergenceWithArgs(cliCtx *cli.Context, cmd *cobra.Command, args []string) error {
 	// Single ResolveProjectRoot(".") per invocation; all downstream I/O uses this value (health.jsonl,
 	// rollup JSONL, agent_prompt_runs.jsonl, agent-prompt pipeline). Do not use cliCtx.ProjectRoot —
@@ -49,105 +235,42 @@ func runTestFailuresConvergenceWithArgs(cliCtx *cli.Context, cmd *cobra.Command,
 		return errfmt.Errorf("project root not found")
 	}
 
-	limit, _ := cmd.Flags().GetInt("limit")
-	if limit <= 0 {
-		limit = 500
-	}
-
-	sessionID, _ := cmd.Flags().GetString("session-id") //nolint:errcheck // optional flag
-	if strings.TrimSpace(sessionID) == emptyValue && len(args) > 0 && strings.TrimSpace(args[0]) != emptyValue {
-		sessionID = strings.TrimSpace(args[0])
-	}
-	if strings.TrimSpace(sessionID) == emptyValue && subcommandUseWord(cmd) == "promotion-readiness" {
-		if envID := strings.TrimSpace(os.Getenv("CONVERGENCE_SESSION_ID")); envID != emptyValue {
-			sessionID = envID
-		}
-	}
-	currentPhase, _ := cmd.Flags().GetString("current-phase")
-	flowVariant, _ := cmd.Flags().GetString("flow-variant")
-	persistSession, _ := cmd.Flags().GetBool("persist-session") //nolint:errcheck // optional
-	skipSessionCtx, _ := cmd.Flags().GetBool("skip-session-context")
-	if persistSession && skipSessionCtx {
-		return errfmt.Errorf("--persist-session requires reading the convergence_session object; omit --skip-session-context")
-	}
-	stampTombstone, _ := cmd.Flags().GetBool("stamp-tombstone")
-	finalizeDebrief, _ := cmd.Flags().GetBool("finalize-debrief")
-	debriefNotesFlag, _ := cmd.Flags().GetString("debrief-notes")
-	debriefNotesFile, _ := cmd.Flags().GetString("debrief-notes-file")
-	debriefNotes, err := resolveDebriefNotesFromFlags(debriefNotesFlag, debriefNotesFile)
+	opts, err := parseConvergenceMeasureFlags(cmd, args)
 	if err != nil {
 		return err
 	}
-	if debriefNotes != emptyValue && strings.TrimSpace(sessionID) == emptyValue {
-		return errfmt.Errorf("--debrief-notes / --debrief-notes-file require --session-id")
-	}
 
-	if persistSession && strings.TrimSpace(sessionID) == emptyValue {
-		return errfmt.Errorf("--persist-session requires --session-id")
-	}
-
-	// Use GetFormat(cmd) so --format on this command (or chain) wins; cliCtx.Format alone can stay "table".
-	format := strings.ToLower(string(cli.GetFormat(cmd)))
-	if format == emptyValue {
-		format = schedulerFormatTable
-	}
-	skipRollupGates, _ := cmd.Flags().GetBool("skip-rollup-gates") //nolint:errcheck // optional
-	pasteIDE, _ := cmd.Flags().GetBool("paste-ide")
-	copyClip, _ := cmd.Flags().GetBool("copy")
-	attentionModeRaw, _ := cmd.Flags().GetString("attention-mode")
-
-	var attentionMode string
-	// Short-circuit before health.jsonl I/O when agent-prompt flags contradict (same rules as pipeline INGEST).
-	if format == schedulerFormatAgentPrompt {
-		if err := agentPromptValidateIngestConstraints(&agentPromptPipelineInput{
-			sessionID: sessionID, skipSessionCtx: skipSessionCtx,
-			pasteIDE: pasteIDE, copyClip: copyClip,
-		}); err != nil {
-			return err
-		}
-		var aerr error
-		attentionMode, aerr = normalizeAgentPromptAttentionMode(attentionModeRaw)
-		if aerr != nil {
-			return aerr
-		}
-	}
-
-	var effCurrentPhase, effFlowVariant string
-	var sessionRoutingMeta map[string]any
-	var beforeStateSnapshot map[string]any
-	var sessionPredictions map[string]any
-	var sessionThresholds map[string]any
-	if strings.TrimSpace(sessionID) != emptyValue {
+	effCurrentPhase, effFlowVariant := opts.currentPhase, opts.flowVariant
+	var sessionRoutingMeta, beforeStateSnapshot, sessionPredictions, sessionThresholds map[string]any
+	if strings.TrimSpace(opts.sessionID) != emptyValue {
 		var rerr error
-		effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, sessionPredictions, sessionThresholds, rerr = resolveConvergenceRoutingForCLI(cmd, sessionID, currentPhase, flowVariant, skipSessionCtx)
+		effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, sessionPredictions, sessionThresholds, rerr = resolveConvergenceRoutingForCLI(cmd, opts.sessionID, opts.currentPhase, opts.flowVariant, opts.skipSessionCtx)
 		if rerr != nil {
 			return rerr
 		}
-		if !skipSessionCtx && sessionRoutingMeta != nil {
+		if !opts.skipSessionCtx && sessionRoutingMeta != nil {
 			if readOK, ok := sessionRoutingMeta["read_ok"].(bool); ok && !readOK {
 				if readErrStr, _ := sessionRoutingMeta["read_error"].(string); readErrStr != emptyValue {
-					return errfmt.Errorf("convergence session %q not found: %s", sessionID, readErrStr)
+					return errfmt.Errorf("convergence session %q not found: %s", opts.sessionID, readErrStr)
 				}
-				return errfmt.Errorf("convergence session %q not found", sessionID)
+				return errfmt.Errorf("convergence session %q not found", opts.sessionID)
 			}
 		}
 		surfaceID := schedpkg.EvaluationSurfaceIDFromRoutingMeta(sessionRoutingMeta)
 		if surfaceID == schedpkg.EvaluationSurfaceCEFDiamondScorecard {
 			// Pluggable surface: do not read health.jsonl or twin SCH-cvs ticks.
-			return runCEFDiamondConvergenceMeasure(cliCtx, cmd, projectRoot, sessionID, persistSession, effCurrentPhase, effFlowVariant, sessionRoutingMeta, sessionThresholds)
+			return runCEFDiamondConvergenceMeasure(cliCtx, cmd, projectRoot, opts.sessionID, opts.persistSession, effCurrentPhase, effFlowVariant, sessionRoutingMeta, sessionThresholds)
 		}
-	} else {
-		effCurrentPhase, effFlowVariant = currentPhase, flowVariant
 	}
 
 	var lines []map[string]any
-	if format == schedulerFormatAgentPrompt {
-		lines, err = readTestBundleHealthTailForAgentPrompt(projectRoot, limit)
+	if opts.format == schedulerFormatAgentPrompt {
+		lines, err = readTestBundleHealthTailForAgentPrompt(projectRoot, opts.limit)
 		if err != nil {
 			return errfmt.Newf("read health log").Wrap(err)
 		}
 	} else {
-		lines, err = readTestBundleHealthTailForCLI(cmd, projectRoot, limit)
+		lines, err = readTestBundleHealthTailForCLI(cmd, projectRoot, opts.limit)
 		if err != nil {
 			if errors.Is(err, errTestBundleHealthFileHandled) {
 				return nil
@@ -159,125 +282,48 @@ func runTestFailuresConvergenceWithArgs(cliCtx *cli.Context, cmd *cobra.Command,
 	snap := schedpkg.BuildTestBundleConvergenceSnapshot(projectRoot, lines)
 
 	var persistOut *persistSessionOutcome
-	if persistSession && strings.TrimSpace(sessionID) != emptyValue {
+	if opts.persistSession && strings.TrimSpace(opts.sessionID) != emptyValue {
 		var perr error
-		persistOut, perr = runConvergenceSessionPersist(cliCtx, cmd, sessionID, snap, effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, stampTombstone, sessionPredictions, finalizeDebrief, debriefNotes, sessionThresholds)
+		persistOut, perr = runConvergenceSessionPersist(cliCtx, cmd, opts.sessionID, snap, effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, opts.stampTombstone, sessionPredictions, opts.finalizeDebrief, opts.debriefNotes, sessionThresholds)
 		if perr != nil {
 			return perr
 		}
 	}
 
-	if format == schedulerFormatAgentPrompt {
-		rollupCore, rerr := buildRollupStatusCore(cmd, projectRoot, skipSessionCtx, sessionID, snap, skipRollupGates)
-		if rerr != nil {
-			return rerr
-		}
-		schedpkg.AppendRollupStatusCoreEvent(projectRoot, sessionID, rollupCore)
-		md, footer, err := runConvergenceAgentPromptPipeline(cmd, projectRoot, snap, sessionID, effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, stampTombstone, sessionPredictions, finalizeDebrief, debriefNotes, skipSessionCtx, pasteIDE, copyClip, attentionMode, persistOut, sessionThresholds, rollupCore)
+	rollupCore, rerr := buildRollupStatusCore(cmd, projectRoot, opts.skipSessionCtx, opts.sessionID, snap, opts.skipRollupGates)
+	if rerr != nil {
+		return rerr
+	}
+	schedpkg.AppendRollupStatusCoreEvent(projectRoot, opts.sessionID, rollupCore)
+
+	if opts.format == schedulerFormatAgentPrompt {
+		md, footer, err := runConvergenceAgentPromptPipeline(cmd, projectRoot, snap, opts.sessionID, effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, opts.stampTombstone, sessionPredictions, opts.finalizeDebrief, opts.debriefNotes, opts.skipSessionCtx, opts.pasteIDE, opts.copyClip, opts.attentionMode, persistOut, sessionThresholds, rollupCore)
 		if err != nil {
 			return err
 		}
 		deliverMode := agentPromptDeliverNone
-		if pasteIDE {
+		if opts.pasteIDE {
 			deliverMode = agentPromptDeliverPasteIDE
-		} else if copyClip {
+		} else if opts.copyClip {
 			deliverMode = agentPromptDeliverClipboard
 		}
 		httpURL := effectiveAgentPromptHTTPDeliveryURL(cmd)
-		return deliverAgentPromptMarkdownOutput(cmd, projectRoot, md, footer, sessionID, deliverMode, attentionMode, httpURL)
+		return deliverAgentPromptMarkdownOutput(cmd, projectRoot, md, footer, opts.sessionID, deliverMode, opts.attentionMode, httpURL)
 	}
-	rollupCore, rerr := buildRollupStatusCore(cmd, projectRoot, skipSessionCtx, sessionID, snap, skipRollupGates)
-	if rerr != nil {
-		return rerr
-	}
-	schedpkg.AppendRollupStatusCoreEvent(projectRoot, sessionID, rollupCore)
 
-	switch format {
-	case schedulerFormatJSON:
-		m, err := buildConvergenceOutputMap(snap, sessionID, effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, stampTombstone, sessionPredictions, finalizeDebrief, debriefNotes, sessionThresholds, persistOut, rollupCore)
+	switch opts.format {
+	case schedulerFormatJSON, schedulerFormatYAML:
+		m, err := buildConvergenceOutputMap(snap, opts.sessionID, effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, opts.stampTombstone, sessionPredictions, opts.finalizeDebrief, opts.debriefNotes, sessionThresholds, persistOut, rollupCore)
 		if err != nil {
 			return errfmt.Newf("build convergence output").Wrap(err)
 		}
-		return cli.FormatOutputAs(cmd, cli.FormatJSON, m)
-	case schedulerFormatYAML:
-		m, err := buildConvergenceOutputMap(snap, sessionID, effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, stampTombstone, sessionPredictions, finalizeDebrief, debriefNotes, sessionThresholds, persistOut, rollupCore)
-		if err != nil {
-			return errfmt.Newf("build convergence output").Wrap(err)
+		outFmt := cli.FormatJSON
+		if opts.format == schedulerFormatYAML {
+			outFmt = cli.FormatYAML
 		}
-		return cli.FormatOutputAs(cmd, cli.FormatYAML, m)
+		return cli.FormatOutputAs(cmd, outFmt, m)
 	default:
-		var b strings.Builder
-		b.WriteString("Test-bundle convergence measure (from health.jsonl)\n\n")
-		fmt.Fprintf(&b, "Lines in window: %d\n", snap.LinesInWindow)
-		fmt.Fprintf(&b, "Health watermark: %s\n", snap.HealthWatermarkRFC3339)
-		fmt.Fprintf(&b, "Delta assessment: %s\n", snap.DeltaAssessment)
-		if snap.PrimaryMeasurementOutcome != emptyValue {
-			fmt.Fprintf(&b, "Primary measurement outcome: %s (%s)\n", snap.PrimaryMeasurementOutcome, snap.PrimaryMeasurementOutcomeDetail)
-			if snap.MeasurementOutcomeSchemaVersion != emptyValue {
-				fmt.Fprintf(&b, "measurement_outcome_schema_version: %s\n", snap.MeasurementOutcomeSchemaVersion)
-			}
-		}
-		fmt.Fprintf(&b, "Had failure in window: %v\n", snap.HadFailureInWindow)
-		fmt.Fprintf(&b, "Failing fingerprints (latest): %d\n", len(snap.FailingFingerprintsNow))
-		for _, fp := range snap.FailingFingerprintsNow {
-			fmt.Fprintf(&b, "  - %s\n", fp)
-		}
-		if snap.Heartbeat != nil {
-			fmt.Fprintf(&b, "Heartbeat age: %.0fs (stale=%v after %.0fs)\n",
-				snap.Heartbeat.MeasurementAgeSeconds, snap.Heartbeat.Stale, snap.Heartbeat.StaleAfterSeconds)
-		}
-		fmt.Fprintf(&b, "Trigger queue pending: %d\n", snap.TriggerQueuePending)
-		fmt.Fprintf(&b, "Ready for session completion (bundle-health gates only): %v\n", snap.ReadyForSessionCompletion)
-		b.WriteString("(Does not evaluate desired_end_state, vetting matrix, or repo script gates — see agent-prompt Scope section or CONVERGENCE_PREDICATES_AND_GATES.md.)\n")
-		if len(snap.SessionCompletionBlockedReasons) > 0 {
-			b.WriteString("Session completion blocked:\n")
-			for _, r := range snap.SessionCompletionBlockedReasons {
-				fmt.Fprintf(&b, "  - %s\n", r)
-			}
-		}
-		if snap.SessionCompletionNote != emptyValue {
-			fmt.Fprintf(&b, "Note: %s\n", snap.SessionCompletionNote)
-		}
-		fmt.Fprintf(&b, "\nNext action: %s\n", snap.NextActionHint)
-		b.WriteString("\n---\nrollup_status_core (pkg/convergerollup)\n")
-		if rs, ok := rollupCore["rollup_status"].(string); ok {
-			fmt.Fprintf(&b, "rollup_status: %s\n", rs)
-		}
-		if rfp, ok := rollupCore["ready_for_parent_completion"].(bool); ok {
-			fmt.Fprintf(&b, "ready_for_parent_completion: %v\n", rfp)
-		}
-		if fk, ok := rollupCore["field_key_literals_gate"].(map[string]any); ok {
-			fmt.Fprintf(&b, "field_key_literals_gate: exit_code=%v script=%v\n", fk["exit_code"], fk["script"])
-		}
-		if ze, ok := rollupCore["zqk_env_literals_gate"].(map[string]any); ok {
-			fmt.Fprintf(&b, "zqk_env_literals_gate: exit_code=%v script=%v\n", ze["exit_code"], ze["script"])
-		}
-		if skip, ok := rollupCore["rollup_gates_skipped"].(bool); ok && skip {
-			b.WriteString("rollup_gates_skipped: true\n")
-		}
-		if note, ok := rollupCore["evaluation_note"].(string); ok && note != emptyValue {
-			fmt.Fprintf(&b, "evaluation_note: %s\n", note)
-		}
-		if persistOut != nil && persistOut.Requested {
-			switch {
-			case persistOut.Applied:
-				b.WriteString("\n--persist-session: applied object_update_body to the CVS via storage.\n")
-			case persistOut.AuditAppended:
-				b.WriteString("\n--persist-session: no new health watermark — appended activity_log audit only (snapshot fields unchanged).\n")
-			case persistOut.SkippedNoNewWatermark:
-				b.WriteString("\n--persist-session: skipped (no new health watermark vs CVS last_measurement_at).\n")
-			}
-		}
-		if sessionID != emptyValue {
-			b.WriteString("\n---\n")
-			fmt.Fprintf(&b, "%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("Session %s — paste into zqk object update (see suggested_convergence_session_fields with --format json --session-id):\n", sessionID)))
-			summary, err := summarizeSuggestedSessionFields(snap, effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, stampTombstone, sessionPredictions, finalizeDebrief, debriefNotes, sessionThresholds)
-			if err != nil {
-				return errfmt.Newf("suggested fields").Wrap(err)
-			}
-			b.WriteString(summary)
-		}
-		return cli.WriteOutput(cmd, []byte(b.String()))
+		return renderTestFailuresConvergenceTable(cmd, snap, rollupCore, persistOut, opts, effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, sessionPredictions, sessionThresholds)
 	}
 }
 
@@ -417,7 +463,7 @@ func summarizeSuggestedSessionFields(snap *schedpkg.TestBundleConvergenceSnapsho
 	fmt.Fprintf(&b, "delta_assessment=%v\n", sug[objects.FieldKeyDeltaAssessment])
 	fmt.Fprintf(&b, "last_measurement_at=%v\n", sug[objects.FieldKeyLastMeasurementAt])
 	fmt.Fprintf(&b, "next_action (first line): %s\n", firstLine(sug[objects.FieldKeyNextAction]))
-	if cp, ok := sug[objects.FieldKeyCurrentPhase].(string); ok && cp != emptyValue {
+	if cp := objects.GetString(sug, objects.FieldKeyCurrentPhase); cp != emptyValue {
 		fmt.Fprintf(&b, "current_phase (suggested): %s\n", cp)
 	}
 	if td, ok := sug["tombstone_disparity"].(map[string]any); ok {

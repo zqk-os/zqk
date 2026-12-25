@@ -15,6 +15,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
@@ -157,65 +158,64 @@ func runSubmit(cmd *cobra.Command, args []string) error {
 	}
 }
 
-func submitJob(cliCtx *cli.Context, cmd *cobra.Command, args []string) error {
-	ctx := pkgctx.NewSystemContext()
+type submitJobOptions struct {
+	command            string
+	commandArgs        []string
+	timeout            int
+	workdir            string
+	envVars            map[string]string
+	retryCount         int
+	retryDelay         int
+	title              string
+	description        string
+	callbackCompletion string
+	callbackFailure    string
+	jobID              string
+	executionMode      string
+}
 
-	projectRoot, err := cli.ResolveCommandProjectRoot(cmd)
-	if err != nil {
-		return err
-	}
-
-	storageProvider, err := cli.NewStorageProviderFromFactory(ctx, projectRoot)
-	if err != nil {
-		return err
-	}
-
-	secCtx := pkgctx.NewSystemSecurityContext()
-
-	// Parse command and arguments
+func parseSubmitJobOptions(cmd *cobra.Command, args []string, now time.Time) (*submitJobOptions, error) {
 	if len(args) == 0 {
-		return errfmt.Errorf("requires at least 1 command argument")
+		return nil, errfmt.Errorf("requires at least 1 command argument")
 	}
 	command := args[0]
 	commandArgs := args[1:]
 
-	// Parse flags
-	timeout, _ := cmd.Flags().GetInt("max-runtime")
+	var f optionalFlagReader
+	timeout := f.Int(cmd, "max-runtime")
+	workdir := f.String(cmd, "workdir")
+	retryCount := f.Int(cmd, "retry")
+	retryDelay := f.Int(cmd, "retry-delay")
+	title := f.String(cmd, "title")
+	description := f.String(cmd, "description")
+	callbackCompletion := f.String(cmd, "callback-completion")
+	callbackFailure := f.String(cmd, "callback-failure")
+	jobID := f.String(cmd, "id")
+	executionMode := f.String(cmd, "execution-mode")
+	if err := f.Err(); err != nil {
+		return nil, err
+	}
+
 	if timeout == 0 {
 		timeout = 3600 // Default 1 hour timeout
 	}
-	workdir, _ := cmd.Flags().GetString("workdir")
 	envSlice := submitEnvFlagValues(cmd)
-	retryCount, _ := cmd.Flags().GetInt("retry")
-	retryDelay, _ := cmd.Flags().GetInt("retry-delay")
-	title, _ := cmd.Flags().GetString("title")
-	description, _ := cmd.Flags().GetString("description")
-	callbackCompletion, _ := cmd.Flags().GetString("callback-completion")
-	callbackFailure, _ := cmd.Flags().GetString("callback-failure")
-
-	// Parse environment variables
-	envVars := make(map[string]string)
+	envVars := make(map[string]string, len(envSlice))
 	for _, envStr := range envSlice {
 		parts := strings.SplitN(envStr, "=", 2)
 		if len(parts) != 2 {
-			return errfmt.Errorf("invalid environment variable format: %s (expected KEY=VALUE)", envStr)
+			return nil, errfmt.Errorf("invalid environment variable format: %s (expected KEY=VALUE)", envStr)
 		}
 		envVars[parts[0]] = parts[1]
 	}
 
-	// Use nanosecond resolution so concurrent CLI processes cannot overwrite a
-	// submission merely because they started within the same wall-clock second.
-	now := time.Now().UTC()
-	jobID, _ := cmd.Flags().GetString("id")
 	if jobID == emptyValue {
 		jobID = newSubmitJobID(now)
 	}
-	executionMode, _ := cmd.Flags().GetString("execution-mode")
 	if executionMode == emptyValue {
 		executionMode = submitExecutionModeOneTime
 	}
 
-	// Generate title and description if not provided
 	if title == emptyValue {
 		title = fmt.Sprintf("Background job: %s", command)
 		if len(commandArgs) > 0 {
@@ -237,9 +237,26 @@ func submitJob(cliCtx *cli.Context, cmd *cobra.Command, args []string) error {
 		description = fmt.Sprintf("Background job submitted via CLI: %s", cmdLine)
 	}
 
-	// Build job data
+	return &submitJobOptions{
+		command:            command,
+		commandArgs:        commandArgs,
+		timeout:            timeout,
+		workdir:            workdir,
+		envVars:            envVars,
+		retryCount:         retryCount,
+		retryDelay:         retryDelay,
+		title:              title,
+		description:        description,
+		callbackCompletion: callbackCompletion,
+		callbackFailure:    callbackFailure,
+		jobID:              jobID,
+		executionMode:      executionMode,
+	}, nil
+}
+
+func buildSubmitJobData(opts *submitJobOptions, now time.Time) map[string]any {
 	jobData := map[string]any{
-		objects.FieldKeyID:                jobID,
+		objects.FieldKeyID:                opts.jobID,
 		objects.FieldKeyKind:              schedulerKindJob,
 		objects.FieldKeySchemaVersion:     objects.DefaultSchemaVersion,
 		objects.FieldKeyStatus:            submitStatusActive,
@@ -247,15 +264,15 @@ func submitJob(cliCtx *cli.Context, cmd *cobra.Command, args []string) error {
 		objects.FieldKeyTriggerType:       schedulerTriggerImmediate,
 		objects.FieldKeyCategory:          schedulerpkg.CategoryManual,
 		objects.FieldKeyPriority:          schedulerpkg.JobPriorityHigh,
-		objects.FieldKeyExecutionMode:     executionMode,
-		objects.FieldKeyMaxRuntimeSeconds: timeout,
+		objects.FieldKeyExecutionMode:     opts.executionMode,
+		objects.FieldKeyMaxRuntimeSeconds: opts.timeout,
 		objects.FieldKeyEnabled:           true,
-		objects.FieldKeyTitle:             title,
-		objects.FieldKeyDescription:       description,
-		objects.FieldKeyCommand:           command,
-		objects.FieldKeyCommandArgs:       commandArgs,
-		objects.FieldKeyRetryCount:        retryCount,
-		objects.FieldKeyRetryDelaySeconds: retryDelay,
+		objects.FieldKeyTitle:             opts.title,
+		objects.FieldKeyDescription:       opts.description,
+		objects.FieldKeyCommand:           opts.command,
+		objects.FieldKeyCommandArgs:       opts.commandArgs,
+		objects.FieldKeyRetryCount:        opts.retryCount,
+		objects.FieldKeyRetryDelaySeconds: opts.retryDelay,
 		objects.FieldKeyCreatedAt:         now.Format(time.RFC3339),
 		objects.FieldKeyCreatedBy:         submitSystemAccountID,
 		objects.FieldKeyUpdatedAt:         now.Format(time.RFC3339),
@@ -263,103 +280,99 @@ func submitJob(cliCtx *cli.Context, cmd *cobra.Command, args []string) error {
 		objects.FieldKeyOriginProject:     submitOriginProject,
 		objects.FieldKeyOriginSystem:      submitOriginSystem,
 	}
-
-	if workdir != emptyValue {
-		jobData[objects.FieldKeyWorkingDirectory] = workdir
+	if opts.workdir != emptyValue {
+		jobData[objects.FieldKeyWorkingDirectory] = opts.workdir
 	}
-	if len(envVars) > 0 {
-		jobData[objects.FieldKeyEnvironmentVariables] = envVars
+	if len(opts.envVars) > 0 {
+		jobData[objects.FieldKeyEnvironmentVariables] = opts.envVars
 	}
-	if callbackCompletion != emptyValue {
-		jobData[objects.FieldKeyCallbackOnCompletion] = callbackCompletion
+	if opts.callbackCompletion != emptyValue {
+		jobData[objects.FieldKeyCallbackOnCompletion] = opts.callbackCompletion
 	}
-	if callbackFailure != emptyValue {
-		jobData[objects.FieldKeyCallbackOnError] = callbackFailure
+	if opts.callbackFailure != emptyValue {
+		jobData[objects.FieldKeyCallbackOnError] = opts.callbackFailure
 	}
+	return jobData
+}
 
-	// Check if a job with this ID already exists (for one_time jobs, reuse existing)
-	// This prevents creating duplicate objects - instead update the existing job
-	existingJobs, listErr := storageProvider.List(ctx, secCtx, pkgctx.NewStorageContext(), storage.ListFilter{
-		Kind:    schedulerKindJob,
-		Filters: map[string]any{objects.FieldKeyID: jobID},
-		Limit:   1,
-	})
-
-	var existingJob map[string]any
-	if listErr == nil && len(existingJobs.Objects) > 0 {
-		existingJob = existingJobs.Objects[0]
-		executionMode, _ := existingJob[objects.FieldKeyExecutionMode].(string)
-
-		// For one_time jobs, update the existing job instead of creating a new one
-		if executionMode == submitExecutionModeOneTime {
-			// Update the existing job: reset enabled, revive archived→active, update timestamps/command
-			updates := map[string]any{
-				objects.FieldKeyEnabled:  true,
-				objects.FieldKeyStatus:   submitStatusActive,
-				objects.FieldKeyPriority: schedulerpkg.JobPriorityHigh,
-			}
-
-			// Update command/args if provided (allows re-running with different commands)
-			if command != emptyValue {
-				updates[objects.FieldKeyCommand] = command
-			}
-			if len(commandArgs) > 0 {
-				updates[objects.FieldKeyCommandArgs] = commandArgs
-			}
-			if title != emptyValue {
-				updates[objects.FieldKeyTitle] = title
-			}
-			if description != emptyValue {
-				updates[objects.FieldKeyDescription] = description
-			}
-			if timeout > 0 {
-				updates[objects.FieldKeyMaxRuntimeSeconds] = timeout
-			}
-			if workdir != emptyValue {
-				updates[objects.FieldKeyWorkingDirectory] = workdir
-			}
-			if len(envVars) > 0 {
-				updates[objects.FieldKeyEnvironmentVariables] = envVars
-			}
-			if callbackCompletion != emptyValue {
-				updates[objects.FieldKeyCallbackOnCompletion] = callbackCompletion
-			}
-			if callbackFailure != emptyValue {
-				updates[objects.FieldKeyCallbackOnError] = callbackFailure
-			}
-
-			// Use the id field value as the object ID for Update()
-			// For CAS objects, storage.Update() will handle the ID->hash mapping internally
-			if err := storageProvider.Update(ctx, secCtx, jobID, updates); err != nil {
-				return errfmt.Newf("failed to update existing scheduler job").Wrap(err)
-			}
-			flushSubmittedSchedulerJob(storageProvider, projectRoot)
-
-			out := clipkg.NewParagraphBuilder().
-				AddLinef("Reusing existing job: %s (updated for new run)", jobID).
-				AddLineWithIndentf(2, "Command: %s", command).
-				AddIf(len(commandArgs) > 0, " "+strings.Join(commandArgs, " "))
-			out.AddLine("").AddLineWithIndentf(2, "Timeout: %d seconds", timeout).
-				BlankLine().
-				AddLinef(paths.RewriteCanonicalCLIInvocations("View status: zqk scheduler activity --job-id %s"), jobID).
-				AddLinef(paths.RewriteCanonicalCLIInvocations("View history: zqk scheduler history --job-id %s"), jobID)
-			if err := cli.WriteOutput(cmd, []byte(out.Build())); err != nil {
-				return err
-			}
-
-			// Trigger the job
-			triggerQueue := schedulerpkg.NewJobTriggerQueue(projectRoot)
-			if err := triggerQueue.EnqueueTriggerRequestWithOrigin(jobID, schedulerpkg.TriggerOriginCLISubmit); err != nil {
-				return errfmt.Newf("failed to enqueue trigger request").Wrap(err)
-			}
-
-			return nil
-		}
-		// For reusable jobs, if one exists with same ID, that's an error (should be unique)
-		return errfmt.Errorf("scheduler job with ID %s already exists (execution_mode: %s). Use a different ID or update the existing job", jobID, executionMode)
+func reuseExistingOneTimeJob(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	storageProvider storage.ObjectStorageProvider,
+	cmd *cobra.Command,
+	projectRoot string,
+	opts *submitJobOptions,
+) error {
+	// Update the existing job: reset enabled, revive archived→active, update timestamps/command
+	updates := map[string]any{
+		objects.FieldKeyEnabled:  true,
+		objects.FieldKeyStatus:   submitStatusActive,
+		objects.FieldKeyPriority: schedulerpkg.JobPriorityHigh,
+	}
+	if opts.command != emptyValue {
+		updates[objects.FieldKeyCommand] = opts.command
+	}
+	if len(opts.commandArgs) > 0 {
+		updates[objects.FieldKeyCommandArgs] = opts.commandArgs
+	}
+	if opts.title != emptyValue {
+		updates[objects.FieldKeyTitle] = opts.title
+	}
+	if opts.description != emptyValue {
+		updates[objects.FieldKeyDescription] = opts.description
+	}
+	if opts.timeout > 0 {
+		updates[objects.FieldKeyMaxRuntimeSeconds] = opts.timeout
+	}
+	if opts.workdir != emptyValue {
+		updates[objects.FieldKeyWorkingDirectory] = opts.workdir
+	}
+	if len(opts.envVars) > 0 {
+		updates[objects.FieldKeyEnvironmentVariables] = opts.envVars
+	}
+	if opts.callbackCompletion != emptyValue {
+		updates[objects.FieldKeyCallbackOnCompletion] = opts.callbackCompletion
+	}
+	if opts.callbackFailure != emptyValue {
+		updates[objects.FieldKeyCallbackOnError] = opts.callbackFailure
 	}
 
-	// No existing job found - create new one
+	// Use the id field value as the object ID for Update()
+	// For CAS objects, storage.Update() will handle the ID->hash mapping internally
+	if err := storageProvider.Update(ctx, secCtx, opts.jobID, updates); err != nil {
+		return errfmt.Newf("failed to update existing scheduler job").Wrap(err)
+	}
+	flushSubmittedSchedulerJob(storageProvider, projectRoot)
+
+	out := clipkg.NewParagraphBuilder().
+		AddLinef("Reusing existing job: %s (updated for new run)", opts.jobID).
+		AddLineWithIndentf(2, "Command: %s", opts.command).
+		AddIf(len(opts.commandArgs) > 0, " "+strings.Join(opts.commandArgs, " "))
+	out.AddLine("").AddLineWithIndentf(2, "Timeout: %d seconds", opts.timeout).
+		BlankLine().
+		AddLinef(paths.RewriteCanonicalCLIInvocations("View status: zqk scheduler activity --job-id %s"), opts.jobID).
+		AddLinef(paths.RewriteCanonicalCLIInvocations("View history: zqk scheduler history --job-id %s"), opts.jobID)
+	if err := cli.WriteOutput(cmd, []byte(out.Build())); err != nil {
+		return err
+	}
+
+	triggerQueue := schedulerpkg.NewJobTriggerQueue(projectRoot)
+	if err := triggerQueue.EnqueueTriggerRequestWithOrigin(opts.jobID, schedulerpkg.TriggerOriginCLISubmit); err != nil {
+		return errfmt.Newf("failed to enqueue trigger request").Wrap(err)
+	}
+	return nil
+}
+
+func createAndTriggerNewSubmitJob(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	storageProvider storage.ObjectStorageProvider,
+	cmd *cobra.Command,
+	projectRoot string,
+	opts *submitJobOptions,
+	jobData map[string]any,
+) error {
+	jobID := opts.jobID
 	// Create the job (retry once if ID collision occurs)
 	var createErr error
 	for attempt := 0; attempt < 2; attempt++ {
@@ -371,11 +384,9 @@ func submitJob(cliCtx *cli.Context, cmd *cobra.Command, args []string) error {
 		if createErr == nil {
 			break
 		}
-		// If object exists, retry with new ID
 		if errors.Is(createErr, storage.ErrObjectExists) || strings.Contains(createErr.Error(), "already exists") {
 			continue
 		}
-		// Other error, return it
 		return errfmt.Newf("failed to create scheduler job").Wrap(createErr)
 	}
 	if createErr != nil {
@@ -393,20 +404,62 @@ func submitJob(cliCtx *cli.Context, cmd *cobra.Command, args []string) error {
 	// Output job ID (POL-CODE-007 / MCP: cli.WriteOutput for test capture)
 	out := clipkg.NewParagraphBuilder().
 		AddLinef("Job submitted: %s", jobID).
-		AddLineWithIndentf(2, "Command: %s", command).
-		AddIf(len(commandArgs) > 0, " "+strings.Join(commandArgs, " ")).
-		AddLine("").AddLineWithIndentf(2, "Timeout: %d seconds", timeout)
-	if workdir != emptyValue {
-		out.AddLineWithIndentf(2, "Working directory: %s", workdir)
+		AddLineWithIndentf(2, "Command: %s", opts.command).
+		AddIf(len(opts.commandArgs) > 0, " "+strings.Join(opts.commandArgs, " ")).
+		AddLine("").AddLineWithIndentf(2, "Timeout: %d seconds", opts.timeout)
+	if opts.workdir != emptyValue {
+		out.AddLineWithIndentf(2, "Working directory: %s", opts.workdir)
 	}
-	if retryCount > 0 {
-		out.AddLineWithIndentf(2, "Retries: %d (delay: %d seconds)", retryCount, retryDelay)
+	if opts.retryCount > 0 {
+		out.AddLineWithIndentf(2, "Retries: %d (delay: %d seconds)", opts.retryCount, opts.retryDelay)
 	}
 	out.BlankLine().
 		AddLinef(paths.RewriteCanonicalCLIInvocations("View status: zqk scheduler activity --job-id %s"), jobID).
 		AddLinef(paths.RewriteCanonicalCLIInvocations("View history: zqk scheduler history --job-id %s"), jobID)
 
 	return cli.WriteOutput(cmd, []byte(out.Build()))
+}
+
+func submitJob(cliCtx *cli.Context, cmd *cobra.Command, args []string) error {
+	ctx := pkgctx.NewSystemContext()
+
+	projectRoot, err := cli.ResolveCommandProjectRoot(cmd)
+	if err != nil {
+		return err
+	}
+
+	storageProvider, err := storage.GetGlobalStorageProviderCache().GetOrCreate(ctx, projectRoot)
+	if err != nil {
+		return err
+	}
+
+	secCtx := pkgctx.NewSystemSecurityContext()
+	// Use nanosecond resolution so concurrent CLI processes cannot overwrite a
+	// submission merely because they started within the same wall-clock second.
+	now := time.Now().UTC()
+	opts, err := parseSubmitJobOptions(cmd, args, now)
+	if err != nil {
+		return err
+	}
+	jobData := buildSubmitJobData(opts, now)
+
+	// Check if a job with this ID already exists (for one_time jobs, reuse existing)
+	// This prevents creating duplicate objects - instead update the existing job
+	existingJobs, listErr := storageProvider.List(ctx, secCtx, pkgctx.GetStorageContext(), storage.ListFilter{
+		Kind:    schedulerKindJob,
+		Filters: map[string]any{objects.FieldKeyID: opts.jobID},
+		Limit:   1,
+	})
+	if listErr == nil && len(existingJobs.Objects) > 0 {
+		existingJob := existingJobs.Objects[0]
+		existingMode, _ := existingJob[objects.FieldKeyExecutionMode].(string)
+		if existingMode == submitExecutionModeOneTime {
+			return reuseExistingOneTimeJob(ctx, secCtx, storageProvider, cmd, projectRoot, opts)
+		}
+		return errfmt.Errorf("scheduler job with ID %s already exists (execution_mode: %s). Use a different ID or update the existing job", opts.jobID, existingMode)
+	}
+
+	return createAndTriggerNewSubmitJob(ctx, secCtx, storageProvider, cmd, projectRoot, opts, jobData)
 }
 
 func newSubmitJobID(now time.Time) string {
@@ -416,16 +469,25 @@ func newSubmitJobID(now time.Time) string {
 func flushSubmittedSchedulerJob(provider storage.ObjectStorageProvider, projectRoot string) {
 	flushCtx, cancel := storage.DurabilityFlushContext()
 	defer cancel()
-	_ = storage.EnsureCLIObjectMutationVisibleForProvider(flushCtx, provider, projectRoot, []string{schedulerKindJob})
+	if err := storage.EnsureCLIObjectMutationVisibleForProvider(flushCtx, provider, projectRoot, []string{schedulerKindJob}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // submitEnvFlagValues reads --env from the live command flag type.
 // Generated CLI builders register StringArray; some unit tests still register
 // StringSlice. Prefer GetStringArray, then fall back so both paths work.
 func submitEnvFlagValues(cmd *cobra.Command) []string {
+	if cmd == nil || cmd.Flags().Lookup("env") == nil {
+		return nil
+	}
 	if values, err := cmd.Flags().GetStringArray("env"); err == nil {
 		return values
 	}
-	values, _ := cmd.Flags().GetStringSlice("env")
+	values, err := cmd.Flags().GetStringSlice("env")
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil
+	}
 	return values
 }

@@ -53,14 +53,31 @@ func startCopyGoroutine(wg *sync.WaitGroup, name, purpose string, dst io.Writer,
 	if bud != nil {
 		builder = builder.WithBudget(bud)
 	}
-	builder.StartSimple(func() { _, _ = io.Copy(dst, src) })
+	builder.StartSimple(func() {
+		if _, err := io.Copy(dst, src); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	})
+}
+
+func closeStdioBestEffort(closers ...io.Closer) {
+	for _, c := range closers {
+		if c == nil {
+			continue
+		}
+		if err := c.Close(); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
 }
 
 func setupCombinedDaemonStdio(daemonLogDir string, factory *logging.RollingWriterFactory, policy logging.RollingPolicy) DaemonStdioRedirectResult {
 	// Events-only file for router (diagnostics.jsonl)
 	daemonLogPath := filepath.Join(daemonLogDir, "diagnostics.jsonl")
 	legacyDaemonLogPath := filepath.Join(daemonLogDir, "scheduler-events.json")
-	_ = fileutil.Rename(legacyDaemonLogPath, daemonLogPath)
+	if renameErr := fileutil.Rename(legacyDaemonLogPath, daemonLogPath); renameErr != nil && !fileutil.IsNotExist(renameErr) {
+		logging.LogSwallowedError(renameErr)
+	}
 	daemonLog, errLog := factory.CreateWriter(daemonLogPath, policy)
 	if errLog != nil {
 		return DaemonStdioRedirectResult{}
@@ -69,24 +86,29 @@ func setupCombinedDaemonStdio(daemonLogDir string, factory *logging.RollingWrite
 	daemonStdioPath := filepath.Join(daemonLogDir, "daemon.stdio")
 	daemonStdio, errStdio := factory.CreateWriter(daemonStdioPath, policy)
 	if errStdio != nil {
-		_ = daemonLog.Close()
+		closeStdioBestEffort(daemonLog)
 		return DaemonStdioRedirectResult{}
 	}
 
-	stdoutR, stdoutW, _ := os.Pipe()
-	stderrR, stderrW, _ := os.Pipe()
+	stdoutR, stdoutW, errStdoutPipe := os.Pipe()
+	if errStdoutPipe != nil {
+		logging.LogSwallowedError(errStdoutPipe)
+		closeStdioBestEffort(daemonStdio, daemonLog)
+		return DaemonStdioRedirectResult{}
+	}
+	stderrR, stderrW, errStderrPipe := os.Pipe()
+	if errStderrPipe != nil {
+		logging.LogSwallowedError(errStderrPipe)
+		closeStdioBestEffort(stdoutR, stdoutW, daemonStdio, daemonLog)
+		return DaemonStdioRedirectResult{}
+	}
 
 	// CRITICAL: Use syscall.Dup2 to override OS supervisor redirections (e.g., launchd StandardOutPath/StandardErrorPath).
 	// This ensures file descriptors 1 and 2 point to our pipes so we write to daemon.stdio and diagnostics.jsonl.
 	// The daemon does not create or use daemon.log; if that file exists (e.g. from an old plist), it may be empty—use daemon.stdio in plist instead.
 	// Note: syscall.Dup2 is only available on Unix systems (macOS, Linux); scheduler is not expected to run on Windows
 	closeAndAbort := func() DaemonStdioRedirectResult {
-		_ = stdoutR.Close()
-		_ = stdoutW.Close()
-		_ = stderrR.Close()
-		_ = stderrW.Close()
-		_ = daemonStdio.Close()
-		_ = daemonLog.Close()
+		closeStdioBestEffort(stdoutR, stdoutW, stderrR, stderrW, daemonStdio, daemonLog)
 		return DaemonStdioRedirectResult{}
 	}
 	if runtime.GOOS != "windows" && !testing.Testing() {
@@ -106,8 +128,7 @@ func setupCombinedDaemonStdio(daemonLogDir string, factory *logging.RollingWrite
 	startCopyGoroutine(&copyWg, "scheduler_daemon_stderr_copy", "copying stderr to daemon.stdio", daemonStdio, stderrR)
 
 	cleanup := func() {
-		_ = stdoutW.Close()
-		_ = stderrW.Close()
+		closeStdioBestEffort(stdoutW, stderrW)
 		// Bounded wait so shutdown completes even if copy goroutines are stuck (e.g. blocked on disk I/O).
 		done := make(chan struct{})
 		goroutinelabels.NewGoroutine("scheduler_daemon", "cleanup stdio copy goroutines").
@@ -123,8 +144,7 @@ func setupCombinedDaemonStdio(daemonLogDir string, factory *logging.RollingWrite
 		case <-cleanupTimer.C:
 			// Timeout: proceed so process can exit; copy goroutines may still be running
 		}
-		_ = daemonStdio.Close()
-		_ = daemonLog.Close()
+		closeStdioBestEffort(daemonStdio, daemonLog)
 	}
 
 	return DaemonStdioRedirectResult{Cleanup: cleanup, CoordinatorWriter: daemonLog}

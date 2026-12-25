@@ -50,17 +50,18 @@ func showSchedulerStatus(cmd *cobra.Command) error {
 			statusData[schedulerFieldProjectRoot] = status.ProjectRoot
 		}
 
-		if !status.Running {
+		switch {
+		case !status.Running:
 			statusData[objects.FieldKeyStatus] = schedulerStatusNotRunning
 			if status.ProjectRoot != emptyValue {
 				if lastExit, exitErr := schedulerpkg.ReadLastExitDiagnostic(status.ProjectRoot); exitErr == nil && lastExit != nil {
 					statusData[schedulerFieldLastExit] = lastExit
 				}
 			}
-		} else if status.InProcess {
+		case status.InProcess:
 			statusData[objects.FieldKeyStatus] = schedulerStatusRunning
 			statusData[schedulerFieldInProcess] = true
-		} else {
+		default:
 			statusData[objects.FieldKeyStatus] = schedulerStatusRunning
 			statusData[schedulerFieldInProcess] = false
 			statusData[schedulerFieldPID] = status.ProcessID
@@ -93,7 +94,7 @@ func outputSchedulerStatusTable(cmd *cobra.Command, statusData map[string]any) e
 
 	if !running {
 		buf.WriteString("Scheduler daemon: Not running\n")
-		if proot, ok := statusData[schedulerFieldProjectRoot].(string); ok && proot != emptyValue {
+		if proot := objects.GetString(statusData, schedulerFieldProjectRoot); proot != emptyValue {
 			fmt.Fprintf(&buf, "  Checked: %s (run from project dir or set %s)\n", paths.SchedulerPIDFilePath(proot), zqkenv.ProjectRoot().Name())
 		} else {
 			fmt.Fprintf(&buf, "  No project root (run from project directory or set %s)\n", zqkenv.ProjectRoot().Name())
@@ -107,11 +108,14 @@ func outputSchedulerStatusTable(cmd *cobra.Command, statusData map[string]any) e
 		}
 	} else {
 		buf.WriteString("Scheduler daemon: Running")
-		if inProcess, ok := statusData[schedulerFieldInProcess].(bool); ok && inProcess {
+		inProcess, inProcOK := statusData[schedulerFieldInProcess].(bool)
+		pid, pidOK := statusData[schedulerFieldPID].(int)
+		switch {
+		case inProcOK && inProcess:
 			buf.WriteString(" (in this process)\n")
-		} else if pid, ok := statusData[schedulerFieldPID].(int); ok {
+		case pidOK:
 			fmt.Fprintf(&buf, " (PID: %d)\n", pid)
-		} else {
+		default:
 			buf.WriteString("\n")
 		}
 	}
@@ -245,11 +249,22 @@ func upgradeToWebSocket(w http.ResponseWriter, r *http.Request) (net.Conn, error
 	h.Write([]byte(secWebSocketKey + rfc6455WebSocketGuid))
 	accept := base64.StdEncoding.EncodeToString(h.Sum(nil))
 
-	_, _ = bufrw.WriteString("HTTP/1.1 101 Switching Protocols\r\n")
-	_, _ = bufrw.WriteString("Upgrade: websocket\r\n")
-	_, _ = bufrw.WriteString("Connection: Upgrade\r\n")
-	_, _ = bufrw.WriteString("Sec-WebSocket-Accept: " + accept + "\r\n\r\n")
-	_ = bufrw.Flush()
+	handshake := "HTTP/1.1 101 Switching Protocols\r\n" +
+		"Upgrade: websocket\r\n" +
+		"Connection: Upgrade\r\n" +
+		"Sec-WebSocket-Accept: " + accept + "\r\n\r\n"
+	if _, writeErr := bufrw.WriteString(handshake); writeErr != nil {
+		if closeErr := conn.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+		return nil, writeErr
+	}
+	if flushErr := bufrw.Flush(); flushErr != nil {
+		if closeErr := conn.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+		return nil, flushErr
+	}
 
 	return conn, nil
 }
@@ -260,11 +275,12 @@ func writeWebSocketTextFrame(conn net.Conn, payload []byte) error {
 
 	header = append(header, wsOpcodeText)
 
-	if length <= wsLenThresholdSmall {
+	switch {
+	case length <= wsLenThresholdSmall:
 		header = append(header, byte(length))
-	} else if length <= wsMaxUint16 {
+	case length <= wsMaxUint16:
 		header = append(header, wsLenThresholdMedium, byte(length>>8), byte(length)) //nolint:gosec // G115: length is bounded by wsMaxUint16 (65535) for 16-bit frame header
-	} else {
+	default:
 		header = append(header, wsLenMarkerLarge)
 		for i := 7; i >= 0; i-- {
 			header = append(header, byte(length>>(i*8))) //nolint:gosec // G115: intentional big-endian byte extraction for 64-bit WebSocket frame length
