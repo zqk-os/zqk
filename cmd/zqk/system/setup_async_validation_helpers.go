@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/config"
 
 	"github.com/spf13/cobra"
+	"github.com/zqk-os/zqk/pkg/cli/flagutil"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -153,101 +154,13 @@ func (n *coordinatorCacheProgressNotifier) NotifyCacheProgress(status string, me
 // When storageForWarm is non-nil and cache was loaded, warms that storage from cache.
 func buildObjectIDCacheIfNeeded(cmd *cobra.Command, ctx *cli.Context, projectRoot string, checkRefs, fastMode bool, operationID string, storageForWarm storage.ObjectStorageProvider, cancelCtx context.Context) *ObjectIDCache {
 	objectIDCache := GetGlobalObjectIDCache()
-	forceRebuild := false
-	if cmd != nil {
-		forceRebuild, _ = cmd.Flags().GetBool("refresh-cache") //nolint:errcheck // optional Cobra flag; false default is safe
-	}
+	forceRebuild := flagutil.Bool(cmd, "refresh-cache")
 
 	// Blocking path: user requested --refresh-cache; build synchronously.
 	// Must run even with --fast / when ref checks are off: refresh is an explicit disk-cache rebuild
 	// (e.g. after CAS rotation); skipping it made --refresh-cache --fast a silent no-op.
 	if forceRebuild {
-		loadCtx := pkgctx.NewSystemContext()
-		if cancelCtx != nil {
-			loadCtx = cancelCtx
-		} else if cmd != nil && cmd.Context() != nil {
-			loadCtx = cmd.Context()
-		}
-		var notifier ObjectIDCacheProgressNotifier
-		if operationID != emptyValue {
-			notifier = &coordinatorCacheProgressNotifier{ctx: loadCtx, operationID: operationID}
-		}
-		if err := EnsureObjectIDCacheReady(loadCtx, projectRoot, forceRebuild, notifier, storageForWarm); err != nil {
-			logger := getLoggerForSystemCheck(cmd, ctx.Profile)
-			logging.Fluent(logger).Warn("Failed to build object ID cache").WithError(err).Log()
-			// Continue anyway - validation will use file system lookup as fallback
-		} else {
-			logger := getLoggerForSystemCheck(cmd, ctx.Profile)
-
-			// Verify cache is loaded and ready. Run with bounded wait so we never hang here
-			// (RLock acquisition has no timeout; if another goroutine held Lock we could block forever).
-			// Per GOROUTINE_ARCHITECTURE_POLICY: use goroutinelabels.NewGoroutine and select-with-timeout.
-			var cacheSize int
-			var cacheIsNil bool
-			type verifyResult struct {
-				size  int
-				isNil bool
-			}
-			verifyCh := make(chan verifyResult, 1)
-			verifyBud := goroutinelabels.DefaultBudget()
-			verifyBuilder := goroutinelabels.NewGoroutine(LockNameObjectIDCacheVerifyReady, "verifying object ID cache after warm").
-				WithPanicHandler(func(r any) {
-					logging.Fluent(logger).Warn("Cache verification panic (continuing)").PanicSummary(fmt.Sprint(r)).Log()
-					verifyCh <- verifyResult{size: 0, isNil: false}
-				})
-			if verifyBud != nil {
-				verifyBuilder = verifyBuilder.WithBudget(verifyBud)
-			}
-			verifyBuilder.StartSimple(func() {
-				size, isNil := objectIDCache.SnapshotStats()
-				verifyCh <- verifyResult{size: size, isNil: isNil}
-			})
-			verifyTimer := time.NewTimer(5 * time.Second)
-			select {
-			case res := <-verifyCh:
-				verifyTimer.Stop()
-				cacheSize, cacheIsNil = res.size, res.isNil
-			case <-verifyTimer.C:
-				logging.Fluent(logger).Warn("Object ID cache verification timed out (5s) - continuing; cache may be in use elsewhere").Log()
-				cacheIsNil = false
-				cacheSize = 0
-			}
-
-			if cacheIsNil {
-				logging.Fluent(logger).Warn("Object ID cache map is nil after build - cache may not be properly initialized").Log()
-			} else if cacheSize == 0 {
-				logging.Fluent(logger).Warn("Object ID cache is empty after build - this may cause reference validation issues").Log()
-			} else {
-				logging.Fluent(logger).Debug("Object ID cache ready for validation").Entries(cacheSize).Log()
-				// Diagnostic tracking only when explicitly enabled (avoids O(n) loop on every check)
-				if config.MaintenanceCacheDiagnosticObjects().OrDefault("") != emptyValue {
-					objectIDs := objectIDCache.CollectIDs()
-					registry := GetGlobalCacheItemStrategyRegistry()
-					for _, objectID := range objectIDs {
-						registry.HandleCacheLoad(objectID, cacheSize, logger)
-					}
-				}
-			}
-
-			// Emit cache availability event via coordinator to ensure cache is tracked
-			stdctx := pkgctx.NewSystemContext()
-			storageFactory, err := storage.NewStorageFactory(stdctx, projectRoot)
-			if err == nil && storageFactory != nil {
-				storageProvider := storageFactory.GetStorage()
-				if storageProvider != nil {
-					emitCacheAvailabilityEventViaCoordinator(
-						stdctx,
-						projectRoot,
-						storageProvider,
-						cacheSize > 0, // Available if cache has entries
-						cacheSize,
-						"async_validation_start",
-						ctx.Profile,
-					)
-				}
-			}
-		}
-
+		rebuildObjectIDCacheSync(cmd, ctx, projectRoot, operationID, storageForWarm, cancelCtx, objectIDCache)
 		return objectIDCache
 	}
 
@@ -258,14 +171,9 @@ func buildObjectIDCacheIfNeeded(cmd *cobra.Command, ctx *cli.Context, projectRoo
 	// Non-blocking path: use cache if already on disk; otherwise trigger background build and proceed.
 	if TryLoadObjectIDCacheOnly(projectRoot) {
 		if storageForWarm != nil {
-			loadCtx := pkgctx.NewSystemContext()
-			if cancelCtx != nil {
-				loadCtx = cancelCtx
-			} else if cmd != nil && cmd.Context() != nil {
-				loadCtx = cmd.Context()
-			}
+			loadCtx := resolveObjectIDCacheLoadCtx(cmd, cancelCtx)
 			// Surface warm progress on the same channel as "Loading object ID cache..."
-			// (previously notifier was unset here → silent multi-second stall).
+			// (previously notifier was unset here -> silent multi-second stall).
 			if operationID != emptyValue {
 				objectIDCache.SetProgressNotifier(&coordinatorCacheProgressNotifier{ctx: loadCtx, operationID: operationID})
 				defer objectIDCache.SetProgressNotifier(nil)
@@ -277,6 +185,111 @@ func buildObjectIDCacheIfNeeded(cmd *cobra.Command, ctx *cli.Context, projectRoo
 	}
 	TriggerBackgroundObjectIDCacheBuild(projectRoot)
 	return objectIDCache // May be empty; validation is best-effort until background build completes
+}
+
+func resolveObjectIDCacheLoadCtx(cmd *cobra.Command, cancelCtx context.Context) context.Context {
+	if cancelCtx != nil {
+		return cancelCtx
+	}
+	if cmd != nil && cmd.Context() != nil {
+		return cmd.Context()
+	}
+	return pkgctx.NewSystemContext()
+}
+
+func rebuildObjectIDCacheSync(
+	cmd *cobra.Command,
+	ctx *cli.Context,
+	projectRoot, operationID string,
+	storageForWarm storage.ObjectStorageProvider,
+	cancelCtx context.Context,
+	objectIDCache *ObjectIDCache,
+) {
+	loadCtx := resolveObjectIDCacheLoadCtx(cmd, cancelCtx)
+	var notifier ObjectIDCacheProgressNotifier
+	if operationID != emptyValue {
+		notifier = &coordinatorCacheProgressNotifier{ctx: loadCtx, operationID: operationID}
+	}
+	logger := getLoggerForSystemCheck(cmd, ctx.Profile)
+	if err := EnsureObjectIDCacheReady(loadCtx, projectRoot, true, notifier, storageForWarm); err != nil {
+		logging.Fluent(logger).Warn("Failed to build object ID cache").WithError(err).Log()
+		// Continue anyway - validation will use file system lookup as fallback
+		return
+	}
+
+	cacheSize, cacheIsNil := verifyObjectIDCacheReadyWithTimeout(logger, objectIDCache)
+	logVerifiedObjectIDCacheState(logger, objectIDCache, cacheSize, cacheIsNil)
+	emitRefreshedCacheAvailability(projectRoot, cacheSize, ctx.Profile)
+}
+
+func verifyObjectIDCacheReadyWithTimeout(logger logging.Logger, objectIDCache *ObjectIDCache) (int, bool) {
+	type verifyResult struct {
+		size  int
+		isNil bool
+	}
+	verifyCh := make(chan verifyResult, 1)
+	verifyBud := goroutinelabels.DefaultBudget()
+	verifyBuilder := goroutinelabels.NewGoroutine(LockNameObjectIDCacheVerifyReady, "verifying object ID cache after warm").
+		WithPanicHandler(func(r any) {
+			logging.Fluent(logger).Warn("Cache verification panic (continuing)").PanicSummary(fmt.Sprint(r)).Log()
+			verifyCh <- verifyResult{size: 0, isNil: false}
+		})
+	if verifyBud != nil {
+		verifyBuilder = verifyBuilder.WithBudget(verifyBud)
+	}
+	verifyBuilder.StartSimple(func() {
+		size, isNil := objectIDCache.SnapshotStats()
+		verifyCh <- verifyResult{size: size, isNil: isNil}
+	})
+	verifyTimer := time.NewTimer(5 * time.Second)
+	select {
+	case res := <-verifyCh:
+		verifyTimer.Stop()
+		return res.size, res.isNil
+	case <-verifyTimer.C:
+		logging.Fluent(logger).Warn("Object ID cache verification timed out (5s) - continuing; cache may be in use elsewhere").Log()
+		return 0, false
+	}
+}
+
+func logVerifiedObjectIDCacheState(logger logging.Logger, objectIDCache *ObjectIDCache, cacheSize int, cacheIsNil bool) {
+	switch {
+	case cacheIsNil:
+		logging.Fluent(logger).Warn("Object ID cache map is nil after build - cache may not be properly initialized").Log()
+	case cacheSize == 0:
+		logging.Fluent(logger).Warn("Object ID cache is empty after build - this may cause reference validation issues").Log()
+	default:
+		logging.Fluent(logger).Debug("Object ID cache ready for validation").Entries(cacheSize).Log()
+		// Diagnostic tracking only when explicitly enabled (avoids O(n) loop on every check)
+		if config.MaintenanceCacheDiagnosticObjects().OrDefault("") != emptyValue {
+			objectIDs := objectIDCache.CollectIDs()
+			registry := GetGlobalCacheItemStrategyRegistry()
+			for _, objectID := range objectIDs {
+				registry.HandleCacheLoad(objectID, cacheSize, logger)
+			}
+		}
+	}
+}
+
+func emitRefreshedCacheAvailability(projectRoot string, cacheSize int, profile string) {
+	stdctx := pkgctx.NewSystemContext()
+	storageFactory, err := wave8StorageFactoryProvider(stdctx, projectRoot)
+	if err != nil || storageFactory == nil {
+		return
+	}
+	storageProvider := storageFactory.GetStorage()
+	if storageProvider == nil {
+		return
+	}
+	emitCacheAvailabilityEventViaCoordinator(
+		stdctx,
+		projectRoot,
+		storageProvider,
+		cacheSize > 0, // Available if cache has entries
+		cacheSize,
+		"async_validation_start",
+		profile,
+	)
 }
 
 // getHashRegistryForValidation gets the hash registry for validation.
@@ -428,8 +441,8 @@ func createAsyncValidationFunc(asyncCtx *AsyncValidationContext) validation.Vali
 	// CRITICAL: Verify cache is ready at function creation time
 	// This ensures the cache reference is valid and populated before async workers start
 	if asyncCtx.ObjectIDCache != nil {
-		cacheSize, _ := asyncCtx.ObjectIDCache.SnapshotStats()
-		if cacheSize == 0 {
+		cacheSize, cacheIsNil := asyncCtx.ObjectIDCache.SnapshotStats()
+		if cacheIsNil || cacheSize == 0 {
 			logger := getLoggerForSystemCheck(asyncCtx.Cmd, asyncCtx.Ctx.Profile)
 			logging.Fluent(logger).Warn("Object ID cache not ready when creating async validation function - reference validation may fail").
 				Int("cache_size", cacheSize).

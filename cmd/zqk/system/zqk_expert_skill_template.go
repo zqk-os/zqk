@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/skill"
+	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -152,69 +153,101 @@ func syncZQKExpertSkillFile(projectRoot string, dryRun bool, res *SyncBuiltinSki
 	return nil
 }
 
-func syncSeededAgentSkills(projectRoot string, dryRun bool, res *SyncBuiltinSkillsResult) error {
+func loadSeededAgentSkillTemplatesBestEffort(projectRoot string) []map[string]any {
 	templates, err := loadEmbeddedFirstYAMLTemplates(projectRoot, defaultSkillsRelDir, func(root string) ([]map[string]any, error) {
 		return loadYAMLTemplates(root, defaultSkillsRelDir, embeddedDefaultAgentSkillTemplates)
 	})
-	if err != nil || len(templates) == 0 {
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil
+	}
+	return templates
+}
+
+func openSeededSkillStorageBestEffort(ctx context.Context, projectRoot string) (storage.ObjectStorageProvider, *pkgctx.SecurityContext) {
+	sp, secCtx, serr := initSeedingStorage(ctx, projectRoot, "sync seeded agent skills")
+	if serr != nil {
+		logging.LogSwallowedError(serr)
+		return nil, nil
+	}
+	return sp, secCtx
+}
+
+func syncSeededAgentSkills(projectRoot string, dryRun bool, res *SyncBuiltinSkillsResult) error {
+	templates := loadSeededAgentSkillTemplatesBestEffort(projectRoot)
+	if len(templates) == 0 {
 		return nil
 	}
 
 	// 1. Refresh unmodified seeded agent_skill objects in CAS storage if initialized.
-	if hasInitializedProcessDir(projectRoot) {
-		if abs, absErr := filepath.Abs(projectRoot); absErr == nil {
-			projectRoot = abs
-		}
-		ctx := pkgctx.NewSystemContext()
-		sp, secCtx, serr := initSeedingStorage(ctx, projectRoot, "sync seeded agent skills")
-		if serr == nil {
-			defer shutdownSeedingStorage(sp, !dryRun)
-			for _, tmpl := range templates {
-				id := strings.TrimSpace(objects.GetString(tmpl, objects.FieldKeyID))
-				if id == emptyValue {
-					continue
-				}
-				existing, rerr := sp.Read(ctx, secCtx, id)
-				if rerr != nil || existing == nil {
-					continue
-				}
-				updatedBy := strings.TrimSpace(objects.GetString(existing, objects.FieldKeyUpdatedBy))
-				if updatedBy != emptyValue && updatedBy != pkgctx.SystemAccountID {
-					continue
-				}
-				wantInstr := paths.RewriteCanonicalCLIInvocations(strings.TrimSpace(objects.GetString(tmpl, objects.FieldKeyInstructions)))
-				gotInstr := strings.TrimSpace(objects.GetString(existing, objects.FieldKeyInstructions))
-				wantSummary := paths.RewriteCanonicalCLIInvocations(strings.TrimSpace(objects.GetString(tmpl, objects.FieldKeyInstructionsSummary)))
-				gotSummary := strings.TrimSpace(objects.GetString(existing, objects.FieldKeyInstructionsSummary))
-				if wantInstr == gotInstr && wantSummary == gotSummary {
-					continue
-				}
-				if dryRun {
-					res.Outdated = append(res.Outdated, id)
-					continue
-				}
-				patch := map[string]any{
-					objects.FieldKeyInstructions:        wantInstr,
-					objects.FieldKeyInstructionsSummary: wantSummary,
-				}
-				if title := strings.TrimSpace(objects.GetString(tmpl, objects.FieldKeyTitle)); title != emptyValue {
-					patch[objects.FieldKeyTitle] = title
-				}
-				if sv := strings.TrimSpace(objects.GetString(tmpl, objects.FieldKeySchemaVersion)); sv != emptyValue {
-					patch[objects.FieldKeySchemaVersion] = sv
-				}
-				updateCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-				uerr := sp.Update(updateCtx, secCtx, id, patch)
-				cancel()
-				if uerr != nil {
-					return uerr
-				}
-				res.Updated = append(res.Updated, id)
-			}
-		}
+	if err := syncSeededAgentSkillObjects(projectRoot, templates, dryRun, res); err != nil {
+		return err
 	}
 
 	// 2. Refresh unmodified exported .zqk/skills/<slug>/SKILL.md files for seeded skills.
+	return syncSeededAgentSkillExports(projectRoot, templates, dryRun, res)
+}
+
+func syncSeededAgentSkillObjects(projectRoot string, templates []map[string]any, dryRun bool, res *SyncBuiltinSkillsResult) error {
+	if !hasInitializedProcessDir(projectRoot) {
+		return nil
+	}
+	if abs, absErr := filepath.Abs(projectRoot); absErr == nil {
+		projectRoot = abs
+	}
+	ctx := pkgctx.NewSystemContext()
+	sp, secCtx := openSeededSkillStorageBestEffort(ctx, projectRoot)
+	if sp == nil {
+		return nil
+	}
+	defer shutdownSeedingStorage(sp, !dryRun)
+
+	for _, tmpl := range templates {
+		id := strings.TrimSpace(objects.GetString(tmpl, objects.FieldKeyID))
+		if id == emptyValue {
+			continue
+		}
+		existing, rerr := sp.Read(ctx, secCtx, id)
+		if rerr != nil || existing == nil {
+			continue
+		}
+		updatedBy := strings.TrimSpace(objects.GetString(existing, objects.FieldKeyUpdatedBy))
+		if updatedBy != emptyValue && updatedBy != pkgctx.SystemAccountID {
+			continue
+		}
+		wantInstr := paths.RewriteCanonicalCLIInvocations(strings.TrimSpace(objects.GetString(tmpl, objects.FieldKeyInstructions)))
+		gotInstr := strings.TrimSpace(objects.GetString(existing, objects.FieldKeyInstructions))
+		wantSummary := paths.RewriteCanonicalCLIInvocations(strings.TrimSpace(objects.GetString(tmpl, objects.FieldKeyInstructionsSummary)))
+		gotSummary := strings.TrimSpace(objects.GetString(existing, objects.FieldKeyInstructionsSummary))
+		if wantInstr == gotInstr && wantSummary == gotSummary {
+			continue
+		}
+		if dryRun {
+			res.Outdated = append(res.Outdated, id)
+			continue
+		}
+		patch := map[string]any{
+			objects.FieldKeyInstructions:        wantInstr,
+			objects.FieldKeyInstructionsSummary: wantSummary,
+		}
+		if title := strings.TrimSpace(objects.GetString(tmpl, objects.FieldKeyTitle)); title != emptyValue {
+			patch[objects.FieldKeyTitle] = title
+		}
+		if sv := strings.TrimSpace(objects.GetString(tmpl, objects.FieldKeySchemaVersion)); sv != emptyValue {
+			patch[objects.FieldKeySchemaVersion] = sv
+		}
+		updateCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		uerr := sp.Update(updateCtx, secCtx, id, patch)
+		cancel()
+		if uerr != nil {
+			return uerr
+		}
+		res.Updated = append(res.Updated, id)
+	}
+	return nil
+}
+
+func syncSeededAgentSkillExports(projectRoot string, templates []map[string]any, dryRun bool, res *SyncBuiltinSkillsResult) error {
 	skillsBase := filepath.Join(projectRoot, paths.ProjectDataDir, paths.SkillsSubdir)
 	if !fileutil.Exists(skillsBase) {
 		return nil
@@ -245,10 +278,10 @@ func syncSeededAgentSkills(projectRoot string, dryRun bool, res *SyncBuiltinSkil
 		}
 		existing := string(existingBytes)
 		rendered := agentonboard.RenderKernelSkillMarkdown(targetSlug, tmpl)
-		existingBody, _ := skill.ExtractBody(existing)
-		renderedBody, _ := skill.ExtractBody(rendered)
+		existingBody, existingOK := skill.ExtractBody(existing)
+		renderedBody, renderedOK := skill.ExtractBody(rendered)
 
-		if skill.ComputeBodyHash(existingBody) == skill.ComputeBodyHash(renderedBody) && skill.VerifySeal(existing).Valid {
+		if existingOK && renderedOK && skill.ComputeBodyHash(existingBody) == skill.ComputeBodyHash(renderedBody) && skill.VerifySeal(existing).Valid {
 			res.UpToDate = append(res.UpToDate, targetSlug)
 			continue
 		}
@@ -332,8 +365,8 @@ func EnsureDefaultSkillsFiles(projectRoot string, logger logging.Logger) error {
 		relTarget := filepath.Join("..", "..", paths.ProjectDataDir, paths.SkillsSubdir, "zqk-expert")
 		if err := fileutil.Symlink(relTarget, agentSkillLink); err != nil {
 			agentExpertDir := filepath.Join(agentSkillsDir, "zqk-expert")
-			_ = fileutil.EnsureDir(agentExpertDir)
-			_ = fileutil.WriteFile(filepath.Join(agentExpertDir, "SKILL.md"), []byte(ZQKExpertSkillContent), paths.FilePerm644)
+			logging.LogSwallowedError(fileutil.EnsureDir(agentExpertDir))
+			logging.LogSwallowedError(fileutil.WriteFile(filepath.Join(agentExpertDir, "SKILL.md"), []byte(ZQKExpertSkillContent), paths.FilePerm644))
 		}
 	}
 

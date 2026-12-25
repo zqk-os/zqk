@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cli/flagutil"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -75,12 +76,9 @@ func parseTimeWindow(cmd *cobra.Command) (start, end time.Time, err error) {
 }
 
 func parseTimeWindowWithNow(cmd *cobra.Command, nowUTC time.Time) (start, end time.Time, err error) {
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	startStr, _ := cmd.Flags().GetString("start")
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	endStr, _ := cmd.Flags().GetString("end")
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	windowStr, _ := cmd.Flags().GetString("window")
+	startStr := flagutil.String(cmd, "start")
+	endStr := flagutil.String(cmd, "end")
+	windowStr := flagutil.String(cmd, "window")
 	if windowStr == emptyValue {
 		windowStr = "24h" // Default
 	}
@@ -156,7 +154,7 @@ func getStorageProvider(cmd *cobra.Command, projectRoot string) (storage.ObjectS
 		ctx = cmd.Context()
 	}
 
-	factory, err := storage.NewStorageFactory(ctx, projectRoot)
+	factory, err := wave8StorageFactoryProvider(ctx, projectRoot)
 	if err != nil {
 		return nil, errfmt.Newf("failed to initialize storage factory").Wrap(err)
 	}

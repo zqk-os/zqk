@@ -120,9 +120,9 @@ func (c *HashRegistryCacheType) withLockHelper(isWrite bool, lockName string, fn
 	ctx, cancel := stdcontext.WithTimeout(pkgctx.NewSystemContext(), 5*time.Second)
 	defer cancel()
 	if isWrite {
-		_ = concurrency.WithLockTimeout(&c.mu, ctx, nil, logger, lockName, fn)
+		logging.LogSwallowedError(concurrency.WithLockTimeout(&c.mu, ctx, nil, logger, lockName, fn))
 	} else {
-		_ = concurrency.WithRLockTimeout(&c.mu, ctx, nil, logger, lockName, fn)
+		logging.LogSwallowedError(concurrency.WithRLockTimeout(&c.mu, ctx, nil, logger, lockName, fn))
 	}
 }
 
@@ -166,8 +166,7 @@ func (c *HashRegistryCacheType) Delete(kind string) {
 func (c *HashRegistryCacheType) Reload(kind string) {
 	if reg, ok := c.Get(kind); ok && reg != nil {
 		// Reload the registry from disk to get latest hashes (NO LOCK HELD)
-		//nolint:errcheck // Best-effort operation
-		_ = reg.Load() // Ignore errors - best effort
+		logging.LogSwallowedError(reg.Load())
 	}
 }
 
@@ -188,8 +187,7 @@ func (c *HashRegistryCacheType) ReloadAll() {
 
 	// Reload all registries (NO LOCK HELD during file I/O)
 	for _, reg := range registries {
-		//nolint:errcheck // Best-effort operation
-		_ = reg.Load() // Ignore errors - best effort
+		logging.LogSwallowedError(reg.Load())
 	}
 }
 

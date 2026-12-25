@@ -19,6 +19,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage"
 )
 
 // CheckCompletionSubscriber subscribes to system_check completion events
@@ -81,217 +82,157 @@ func (s *TerminalProgressSubscriber) HandleEvent(event *coordination.Operational
 
 	switch event.Type {
 	case "operation.progress", "operation.unknown", "operation.start":
-		if !s.active.Load() {
-			return nil
-		}
-		phaseAny := event.Metadata[objects.FieldKeyPhase]
-		phase, hasPhase := phaseAny.(string)
-
-		// Phase "start": system check starting (emitted by follower before background run)
-		if hasPhase && phase == eventStatusStart {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			if !s.active.Load() {
-				return nil
-			}
-			if !s.hasShownStart {
-				s.hasShownStart = true
-				fmt.Fprintf(s.cmd.ErrOrStderr(), "System check starting...\n")
-			}
-			return nil
-		}
-
-		// Teardown / finalization phase
-		if hasPhase && (phase == "teardown" || phase == "finalizing" || phase == "shutdown") {
-			msgAny := event.Metadata["message"]
-			msg := "Finalizing caches and storage queues..."
-			if m, ok := msgAny.(string); ok && m != emptyValue {
-				msg = m
-			}
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			if !s.active.Load() {
-				return nil
-			}
-			fmt.Fprintf(s.cmd.ErrOrStderr(), "%s\n", msg)
-			return nil
-		}
-
-		// Phase "cache": object ID cache progress (loading/ready/error/timeout) via coordinator
-		if hasPhase && phase == targetKindCache {
-			msgAny := event.Metadata["message"]
-			if msg, ok := msgAny.(string); ok && msg != emptyValue {
-				s.mu.Lock()
-				defer s.mu.Unlock()
-				if !s.active.Load() {
-					return nil
-				}
-				fmt.Fprintf(s.cmd.ErrOrStderr(), "%s\n", msg)
-			}
-			return nil
-		}
-
-		// Discovery phase
-		if hasPhase && phase == "discovery" {
-			// Discovery start/progress: render discovery-specific message
-			filesFoundAny := event.Metadata["files_found"]
-			elapsedAny := event.Metadata["elapsed_seconds"]
-			kindAny := event.Metadata[objects.FieldKeyKind]
-			kindsCountAny := event.Metadata["kinds_count"]
-
-			filesFound := 0
-			if f, ok := filesFoundAny.(int); ok {
-				filesFound = f
-			}
-			elapsed := ""
-			if e, ok := elapsedAny.(float64); ok {
-				elapsed = fmt.Sprintf("%.0fs", e)
-			}
-
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			if !s.active.Load() {
-				return nil
-			}
-
-			// For discovery start (no files_found yet), show kind count
-			if filesFound == 0 && event.Type == "operation.start" {
-				kindsCount := 0
-				if kc, ok := kindsCountAny.(int); ok {
-					kindsCount = kc
-				}
-				msg := fmt.Sprintf("Starting discovery across %d kinds...", kindsCount)
-				if targetKind, ok := event.Metadata[objects.FieldKeyTargetKind].(string); ok && targetKind != emptyValue {
-					msg = fmt.Sprintf("Starting discovery for kind: %s...", targetKind)
-				}
-				fmt.Fprintf(s.cmd.ErrOrStderr(), "%s\n", msg)
-				return nil
-			}
-
-			// Discovery progress: show files found
-			// Skip displaying progress if count is unknown (negative value)
-			if filesFound < 0 {
-				return nil
-			}
-			kindStr := ""
-			if kindAny != nil {
-				if k, ok := kindAny.(string); ok && k != emptyValue {
-					kindStr = k
-				}
-			}
-
-			// Always show progress if we have elapsed time (heartbeat indicator)
-			// If no elapsed time, still show if we have files found (count available)
-			if elapsed == emptyValue && filesFound == 0 {
-				// No elapsed time and no files - skip this update (wait for next tick)
-				return nil
-			}
-
-			// Build message with count if available, otherwise just show elapsed time as heartbeat
-			var msg string
-			if filesFound > 0 {
-				// We have a count - show it with elapsed time if available
-				if kindStr != emptyValue {
-					msg = fmt.Sprintf("Discovering %s objects... %d found", kindStr, filesFound)
-				} else {
-					msg = fmt.Sprintf("Discovering objects... %d found", filesFound)
-				}
-				if elapsed != emptyValue {
-					msg += fmt.Sprintf(" (%s)", elapsed)
-				}
-			} else if elapsed != emptyValue {
-				// No files counted yet, but show heartbeat with elapsed time
-				// This provides continuous feedback that discovery is in progress
-				if kindStr != emptyValue {
-					msg = fmt.Sprintf("Discovering %s objects... (%s)", kindStr, elapsed)
-				} else {
-					msg = fmt.Sprintf("Discovering objects... (%s)", elapsed)
-				}
-			} else {
-				// Fallback: show generic message if no elapsed time or count
-				// This shouldn't happen, but provides safety net
-				if kindStr != emptyValue {
-					msg = fmt.Sprintf("Discovering %s objects...", kindStr)
-				} else {
-					msg = "Discovering objects..."
-				}
-			}
-
-			// Only print if message changed or enough time has passed (avoid spam)
-			shouldPrint := false
-			if msg != s.lastDiscoveryMsg {
-				shouldPrint = true
-				s.lastDiscoveryMsg = msg
-			} else if time.Since(s.lastDiscoveryTime) >= 1*time.Second {
-				// Print heartbeat every 1 second even if count hasn't changed
-				shouldPrint = true
-			}
-
-			if shouldPrint {
-				s.lastDiscoveryTime = time.Now()
-				fmt.Fprintf(s.cmd.ErrOrStderr(), "%s\n", msg)
-			}
-			return nil
-		}
-
-		// Aggregation phase: post-validation aggregation and CAS membrane check
-		if hasPhase && (phase == "aggregation" || phase == "post_validation") {
-			msgAny := event.Metadata["message"]
-			msg := "Aggregating validation layers and checking CAS membrane..."
-			if m, ok := msgAny.(string); ok && m != emptyValue {
-				msg = m
-			}
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			if !s.active.Load() {
-				return nil
-			}
-			fmt.Fprintf(s.cmd.ErrOrStderr(), "%s\n", msg)
-			return nil
-		}
-
-		// Validation progress: extract progress metrics from metadata.
-		progressAny := event.Metadata["progress"]
-		totalAny := event.Metadata["total_tasks"]
-		if totalAny == nil {
-			totalAny = event.Metadata["total"]
-		}
-		queueAny := event.Metadata["queue_size"]
-
-		progress, okP := progressAny.(int)
-		total, okT := totalAny.(int)
-		if !okP || !okT || total <= 0 {
-			return nil
-		}
-
-		queueSize := 0
-		if q, ok := queueAny.(int); ok {
-			queueSize = q
-		}
-
-		pct := calculateProgressPercent(progress, total)
-
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if !s.active.Load() {
-			return nil
-		}
-
-		// Avoid spamming if percentage hasn't moved much.
-		if pct-s.lastPct < 1.0 && pct < 100.0 {
-			return nil
-		}
-		s.lastPct = pct
-
-		// Render a simple progress line to stderr.
-		fmt.Fprintf(s.cmd.ErrOrStderr(), "System check progress: %.1f%% (%d/%d, queue: %d)\n", pct, progress, total, queueSize)
-
+		s.handleProgressEvent(event)
 	case "operation.complete", "operation.error":
 		// Mark inactive under mutex so we synchronize with any in-flight stderr writer.
 		s.Stop()
 	}
 
 	return nil
+}
+
+func (s *TerminalProgressSubscriber) handleProgressEvent(event *coordination.OperationalEvent) {
+	if !s.active.Load() {
+		return
+	}
+	phase := objects.GetString(event.Metadata, objects.FieldKeyPhase)
+	switch phase {
+	case eventStatusStart:
+		s.handleStartPhase()
+	case "teardown", "finalizing", "shutdown":
+		s.handleMessagePhase(event, "Finalizing caches and storage queues...")
+	case targetKindCache:
+		s.handleMessagePhase(event, "")
+	case "discovery":
+		s.handleDiscoveryPhase(event)
+	case "aggregation", "post_validation":
+		s.handleMessagePhase(event, "Aggregating validation layers and checking CAS membrane...")
+	default:
+		s.handleValidationProgressEvent(event)
+	}
+}
+
+func (s *TerminalProgressSubscriber) withActiveLock(fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.active.Load() {
+		return
+	}
+	fn()
+}
+
+func (s *TerminalProgressSubscriber) handleStartPhase() {
+	s.withActiveLock(func() {
+		if s.hasShownStart {
+			return
+		}
+		s.hasShownStart = true
+		fmt.Fprintf(s.cmd.ErrOrStderr(), "System check starting...\n")
+	})
+}
+
+func (s *TerminalProgressSubscriber) handleMessagePhase(event *coordination.OperationalEvent, fallbackMsg string) {
+	msg := objects.GetString(event.Metadata, "message")
+	if msg == emptyValue {
+		msg = fallbackMsg
+	}
+	if msg == emptyValue {
+		return
+	}
+	s.withActiveLock(func() {
+		fmt.Fprintf(s.cmd.ErrOrStderr(), "%s\n", msg)
+	})
+}
+
+func (s *TerminalProgressSubscriber) handleDiscoveryPhase(event *coordination.OperationalEvent) {
+	filesFound, _ := event.Metadata["files_found"].(int)
+	elapsed := ""
+	if e, ok := event.Metadata["elapsed_seconds"].(float64); ok {
+		elapsed = fmt.Sprintf("%.0fs", e)
+	}
+
+	s.withActiveLock(func() {
+		// For discovery start (no files_found yet), show kind count
+		if filesFound == 0 && event.Type == "operation.start" {
+			kindsCount, _ := event.Metadata["kinds_count"].(int)
+			msg := fmt.Sprintf("Starting discovery across %d kinds...", kindsCount)
+			if targetKind := objects.GetString(event.Metadata, objects.FieldKeyTargetKind); targetKind != emptyValue {
+				msg = fmt.Sprintf("Starting discovery for kind: %s...", targetKind)
+			}
+			fmt.Fprintf(s.cmd.ErrOrStderr(), "%s\n", msg)
+			return
+		}
+
+		// Skip displaying progress if count is unknown (negative value) or neither elapsed nor files found.
+		if filesFound < 0 || (elapsed == emptyValue && filesFound == 0) {
+			return
+		}
+
+		kindStr := objects.GetString(event.Metadata, objects.FieldKeyKind)
+		msg := formatDiscoveryProgressMessage(kindStr, filesFound, elapsed)
+
+		// Only print if message changed or enough time has passed (avoid spam)
+		shouldPrint := false
+		if msg != s.lastDiscoveryMsg {
+			shouldPrint = true
+			s.lastDiscoveryMsg = msg
+		} else if time.Since(s.lastDiscoveryTime) >= 1*time.Second {
+			// Print heartbeat every 1 second even if count hasn't changed
+			shouldPrint = true
+		}
+
+		if shouldPrint {
+			s.lastDiscoveryTime = time.Now()
+			fmt.Fprintf(s.cmd.ErrOrStderr(), "%s\n", msg)
+		}
+	})
+}
+
+func formatDiscoveryProgressMessage(kindStr string, filesFound int, elapsed string) string {
+	prefix := "Discovering objects..."
+	if kindStr != emptyValue {
+		prefix = fmt.Sprintf("Discovering %s objects...", kindStr)
+	}
+	switch {
+	case filesFound > 0:
+		msg := fmt.Sprintf("%s %d found", prefix, filesFound)
+		if elapsed != emptyValue {
+			msg += fmt.Sprintf(" (%s)", elapsed)
+		}
+		return msg
+	case elapsed != emptyValue:
+		return fmt.Sprintf("%s (%s)", prefix, elapsed)
+	default:
+		return prefix
+	}
+}
+
+func (s *TerminalProgressSubscriber) handleValidationProgressEvent(event *coordination.OperationalEvent) {
+	progressAny := event.Metadata["progress"]
+	totalAny := event.Metadata["total_tasks"]
+	if totalAny == nil {
+		totalAny = event.Metadata["total"]
+	}
+
+	progress, okP := progressAny.(int)
+	total, okT := totalAny.(int)
+	if !okP || !okT || total <= 0 {
+		return
+	}
+
+	queueSize, _ := event.Metadata["queue_size"].(int)
+	pct := calculateProgressPercent(progress, total)
+
+	s.withActiveLock(func() {
+		// Avoid spamming if percentage hasn't moved much.
+		if pct-s.lastPct < 1.0 && pct < 100.0 {
+			return
+		}
+		s.lastPct = pct
+
+		// Render a simple progress line to stderr.
+		fmt.Fprintf(s.cmd.ErrOrStderr(), "System check progress: %.1f%% (%d/%d, queue: %d)\n", pct, progress, total, queueSize)
+	})
 }
 
 // Stop marks the subscriber inactive and waits for any in-flight stderr write to finish.
@@ -401,14 +342,8 @@ func (s *syncStderrWriter) Write(p []byte) (int, error) {
 // runCheckAsyncWithFollow runs check in background and follows/wait for completion
 func runCheckAsyncWithFollow(cmd *cobra.Command, args []string, timeout time.Duration) error {
 	cli.TouchMeaningfulActivity() // idle watchdog: check follow started (avoids cancel during storage/coordinator setup when parent is not zqk)
-	if cmd != nil {
-		if origErr := cmd.ErrOrStderr(); origErr != nil {
-			if _, ok := origErr.(*syncStderrWriter); !ok {
-				cmd.SetErr(&syncStderrWriter{w: origErr})
-			}
-		}
-		fmt.Fprintf(cmd.ErrOrStderr(), "System check starting...\n")
-	}
+	prepareFollowStderr(cmd)
+
 	setup, err := prepareAsyncCheckCoordination(cmd, resolveSystemCliContextWithFallback)
 	if err != nil {
 		return err
@@ -424,18 +359,14 @@ func runCheckAsyncWithFollow(cmd *cobra.Command, args []string, timeout time.Dur
 	// Subscribe to coordinator events BEFORE starting background work to avoid missing early events
 	coordinator := coordination.GetCoordinator()
 	var progressSubscriber *TerminalProgressSubscriber
-	var progressSubscriberID string
 	if coordinator != nil {
-		// Completion subscriber (defensive / redundant with checkDone channel).
 		completionSubscriber := NewCheckCompletionSubscriber(operationID)
 		completionID := coordinator.Subscribe(completionSubscriber)
 		defer coordinator.Unsubscribe(completionID)
 
-		// Terminal progress subscriber for real-time UX when waiting for completion (default).
-		// Subscribe BEFORE emitting start event to ensure we catch discovery start.
 		progressSubscriber = NewTerminalProgressSubscriber(operationID, cmd)
 		progressSubscriber.hasShownStart = true
-		progressSubscriberID = coordinator.Subscribe(progressSubscriber)
+		progressSubscriberID := coordinator.Subscribe(progressSubscriber)
 		defer func() {
 			progressSubscriber.Stop()
 			coordinator.Unsubscribe(progressSubscriberID)
@@ -458,22 +389,40 @@ func runCheckAsyncWithFollow(cmd *cobra.Command, args []string, timeout time.Dur
 		})
 	}
 
-	// Interrupt-aware context: cancelled on SIGINT so the check can exit gracefully (defers run, e.g. CPU profile flush).
-	// Uses standard pattern: signal.NotifyContext bridges OS signal to context cancellation (see docs/architecture/SIGNAL_AND_CONTEXT.md).
-	parent := pkgctx.NewSystemContext()
-	if cmd != nil && cmd.Context() != nil {
-		parent = cmd.Context()
-	}
-	runCtx, stopSignal := signal.NotifyContext(parent, os.Interrupt)
+	runCtx, stopSignal := signal.NotifyContext(getCommandSystemContext(cmd), os.Interrupt)
 	defer stopSignal()
 
-	// Start check in background goroutine. We must always send to checkDone exactly once so the
-	// follower never blocks until the 30m timeout when the check panics or defers block.
-	// Do NOT use goroutine budget for this goroutine: if budget is exhausted, StartWithContext
-	// would return without starting it and checkDone would never be sent, causing a permanent hang.
 	cli.TouchMeaningfulActivity() // idle watchdog: about to start check goroutine (after storage/coordinator setup)
+	checkDone := startBackgroundSystemCheck(runCtx, cmd, ctx, args, operationID, projectRoot, storageProvider, profile)
+
+	return waitForFollowCheckCompletion(cmd, args, timeout, runCtx, checkDone, progressSubscriber)
+}
+
+func prepareFollowStderr(cmd *cobra.Command) {
+	if cmd == nil {
+		return
+	}
+	if origErr := cmd.ErrOrStderr(); origErr != nil {
+		if _, ok := origErr.(*syncStderrWriter); !ok {
+			cmd.SetErr(&syncStderrWriter{w: origErr})
+		}
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "System check starting...\n")
+}
+
+func startBackgroundSystemCheck(
+	runCtx context.Context,
+	cmd *cobra.Command,
+	ctx *cli.Context,
+	args []string,
+	operationID, projectRoot string,
+	storageProvider storage.ObjectStorageProvider,
+	profile string,
+) <-chan error {
 	var checkErr error
 	checkDone := make(chan error, 1)
+	// Do NOT use goroutine budget for this goroutine: if budget is exhausted, StartWithContext
+	// would return without starting it and checkDone would never be sent, causing a permanent hang.
 	followerBuilder := goroutinelabels.NewGoroutine("system_check_background", fmt.Sprintf("running system check %s in background", operationID))
 	followerBuilder.StartWithContext(runCtx, func(bgCtx context.Context) error {
 		// Single exit path: defer sends to checkDone so panic or normal return both signal completion.
@@ -490,8 +439,17 @@ func runCheckAsyncWithFollow(cmd *cobra.Command, args []string, timeout time.Dur
 
 		return checkErr
 	})
+	return checkDone
+}
 
-	// Wait for check completion, timeout, or interrupt (runCtx cancelled on SIGINT)
+func waitForFollowCheckCompletion(
+	cmd *cobra.Command,
+	args []string,
+	timeout time.Duration,
+	runCtx context.Context,
+	checkDone <-chan error,
+	progressSubscriber *TerminalProgressSubscriber,
+) error {
 	execTimer := time.NewTimer(timeout)
 	defer execTimer.Stop()
 	select {

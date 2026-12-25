@@ -7,6 +7,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/coordination"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -23,10 +24,12 @@ func emitStorageEventAsync(ctx context.Context, projectRoot string, storageProvi
 	if storageProvider == nil {
 		return
 	}
-	coordinator := coordination.NewStorageCoordinator(projectRoot, storageProvider)
+	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
+		AuditRouter: coordination.StorageAuditRouterForProject(projectRoot, storageProvider),
+	})
 	goroutinelabels.NewGoroutine(taskName, taskDesc).
 		StartSimple(func() {
-			_ = coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Async, best-effort
+			logging.LogSwallowedError(coordinator.Emit(ctx, eventCtx))
 		})
 }
 
@@ -40,9 +43,9 @@ func emitOperationalSyncGlobal(ctx context.Context, operationID, status string, 
 		WithContext(ctx).
 		WithChannels(false, false, false, true)
 	if syncCoordinator, ok := globalCoordinator.(*coordination.Coordinator); ok {
-		_ = syncCoordinator.EmitOperationalSync(ctx, opEventCtx) //nolint:errcheck // Best-effort, synchronous
+		logging.LogSwallowedError(syncCoordinator.EmitOperationalSync(ctx, opEventCtx))
 	} else {
-		_ = globalCoordinator.Emit(ctx, opEventCtx) //nolint:errcheck // Best-effort
+		logging.LogSwallowedError(globalCoordinator.Emit(ctx, opEventCtx))
 	}
 }
 
