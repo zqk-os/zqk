@@ -243,17 +243,25 @@ func (m *DefaultSchedulerMetricsCollector) SetTSDBProvider(tsdb any) {
 	m.tsdb = tsdb
 }
 
+// recordMetric emits a metric via the observability recorder if enabled, logging any recording error.
+func (m *DefaultSchedulerMetricsCollector) recordMetric(operation string, build func() observability.Builder) {
+	recorder := m.getSchedulerMetricsRecorder()
+	if recorder == nil || !recorder.IsEnabled() {
+		return
+	}
+	if err := recorder.Record(operation, build()); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 // RecordJobLoaded records a job being loaded
 func (m *DefaultSchedulerMetricsCollector) RecordJobLoaded(jobID, jobType, triggerType string) {
 	if m.configDisabled() {
 		return
 	}
-	// Record using new builder-pattern API
-	recorder := m.getSchedulerMetricsRecorder()
-	if recorder != nil && recorder.IsEnabled() {
-		builder := buildJobLoadedMetric(jobID, jobType, triggerType)
-		_ = recorder.Record("scheduler_job_loaded", builder)
-	}
+	m.recordMetric("scheduler_job_loaded", func() observability.Builder {
+		return buildJobLoadedMetric(jobID, jobType, triggerType)
+	})
 
 	atomic.AddInt64(&m.jobs.loaded, 1)
 }
@@ -263,12 +271,9 @@ func (m *DefaultSchedulerMetricsCollector) RecordJobScheduled(jobID, jobType, tr
 	if m.configDisabled() {
 		return
 	}
-	// Record using new builder-pattern API
-	recorder := m.getSchedulerMetricsRecorder()
-	if recorder != nil && recorder.IsEnabled() {
-		builder := buildJobScheduledMetric(jobID, jobType, triggerType)
-		_ = recorder.Record("scheduler_job_scheduled", builder)
-	}
+	m.recordMetric("scheduler_job_scheduled", func() observability.Builder {
+		return buildJobScheduledMetric(jobID, jobType, triggerType)
+	})
 
 	atomic.AddInt64(&m.jobs.scheduled, 1)
 }
@@ -278,12 +283,9 @@ func (m *DefaultSchedulerMetricsCollector) RecordJobExecutionStarted(jobID, jobT
 	if m.configDisabled() {
 		return
 	}
-	// Record using new builder-pattern API
-	recorder := m.getSchedulerMetricsRecorder()
-	if recorder != nil && recorder.IsEnabled() {
-		builder := buildJobExecutionStartedMetric(jobID, jobType)
-		_ = recorder.Record("scheduler_job_execution_started", builder)
-	}
+	m.recordMetric("scheduler_job_execution_started", func() observability.Builder {
+		return buildJobExecutionStartedMetric(jobID, jobType)
+	})
 
 	atomic.AddInt64(&m.jobs.executed, 1)
 	m.appendRecentJobID(&m.recentStarted, jobID)
@@ -294,16 +296,13 @@ func (m *DefaultSchedulerMetricsCollector) RecordJobExecutionCompleted(jobID, jo
 	if m.configDisabled() {
 		return
 	}
-	// Record using new builder-pattern API
-	recorder := m.getSchedulerMetricsRecorder()
-	if recorder != nil && recorder.IsEnabled() {
+	m.recordMetric("scheduler_job_execution_completed", func() observability.Builder {
 		var err error
 		if !success {
 			err = errfmt.Errorf("job execution failed")
 		}
-		builder := buildJobExecutionMetric("execution_completed", jobID, jobType, duration, err)
-		_ = recorder.Record("scheduler_job_execution_completed", builder)
-	}
+		return buildJobExecutionMetric("execution_completed", jobID, jobType, duration, err)
+	})
 
 	m.mu.RLock()
 	tsdb := m.tsdb
@@ -330,12 +329,14 @@ func (m *DefaultSchedulerMetricsCollector) RecordJobExecutionCompleted(jobID, jo
 			}
 			// Write asynchronously or inline? The interface is context-aware.
 			// Since we're in metrics collection, we use a background context.
-			_ = provider.WritePoint(pkgctx.NewSystemContext(), pt)
+			if err := provider.WritePoint(pkgctx.NewSystemContext(), pt); err != nil {
+				logging.LogSwallowedError(err)
+			}
 		}
 	}
 
 	// Update internal state for GetMetrics() snapshots
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&m.mu, LockNameSchedulerMetricsRecordExecution, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			m.timing.totalExecutionTime += duration
@@ -349,7 +350,9 @@ func (m *DefaultSchedulerMetricsCollector) RecordJobExecutionCompleted(jobID, jo
 			m.appendRecentJobIDUnlocked(&m.recentCompleted, jobID)
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	when.When(func() bool { return success }).Then(func() {
 		atomic.AddInt64(&m.jobs.succeeded, 1)
@@ -363,12 +366,9 @@ func (m *DefaultSchedulerMetricsCollector) RecordJobExecutionFailed(jobID, jobTy
 	if m.configDisabled() {
 		return
 	}
-	// Record using new builder-pattern API
-	recorder := m.getSchedulerMetricsRecorder()
-	if recorder != nil && recorder.IsEnabled() {
-		builder := buildJobExecutionMetric("execution_failed", jobID, jobType, duration, err)
-		_ = recorder.Record("scheduler_job_execution_failed", builder)
-	}
+	m.recordMetric("scheduler_job_execution_failed", func() observability.Builder {
+		return buildJobExecutionMetric("execution_failed", jobID, jobType, duration, err)
+	})
 
 	// Also record as completed (failed) for internal state tracking
 	m.RecordJobExecutionCompleted(jobID, jobType, duration, false)
@@ -379,12 +379,9 @@ func (m *DefaultSchedulerMetricsCollector) RecordHandlerCreated(jobType string) 
 	if m.configDisabled() {
 		return
 	}
-	// Record using new builder-pattern API
-	recorder := m.getSchedulerMetricsRecorder()
-	if recorder != nil && recorder.IsEnabled() {
-		builder := buildHandlerCreatedMetric(jobType)
-		_ = recorder.Record("scheduler_handler_created", builder)
-	}
+	m.recordMetric("scheduler_handler_created", func() observability.Builder {
+		return buildHandlerCreatedMetric(jobType)
+	})
 
 	atomic.AddInt64(&m.handlers.created, 1)
 }
@@ -394,12 +391,9 @@ func (m *DefaultSchedulerMetricsCollector) RecordHandlerCreationFailed(jobType s
 	if m.configDisabled() {
 		return
 	}
-	// Record using new builder-pattern API
-	recorder := m.getSchedulerMetricsRecorder()
-	if recorder != nil && recorder.IsEnabled() {
-		builder := buildHandlerCreationFailedMetric(jobType, err)
-		_ = recorder.Record("scheduler_handler_creation_failed", builder)
-	}
+	m.recordMetric("scheduler_handler_creation_failed", func() observability.Builder {
+		return buildHandlerCreationFailedMetric(jobType, err)
+	})
 
 	atomic.AddInt64(&m.handlers.creationErrors, 1)
 }
@@ -409,12 +403,9 @@ func (m *DefaultSchedulerMetricsCollector) RecordTriggerValidation(jobID, trigge
 	if m.configDisabled() {
 		return
 	}
-	// Record using new builder-pattern API
-	recorder := m.getSchedulerMetricsRecorder()
-	if recorder != nil && recorder.IsEnabled() {
-		builder := buildTriggerValidationMetric(jobID, triggerType, valid, reason)
-		_ = recorder.Record("scheduler_trigger_validation", builder)
-	}
+	m.recordMetric("scheduler_trigger_validation", func() observability.Builder {
+		return buildTriggerValidationMetric(jobID, triggerType, valid, reason)
+	})
 
 	atomic.AddInt64(&m.trigger.validations, 1)
 	if !valid {
@@ -427,12 +418,9 @@ func (m *DefaultSchedulerMetricsCollector) RecordScheduleAttempt(jobID, triggerT
 	if m.configDisabled() {
 		return
 	}
-	// Record using new builder-pattern API
-	recorder := m.getSchedulerMetricsRecorder()
-	if recorder != nil && recorder.IsEnabled() {
-		builder := buildScheduleAttemptMetric(jobID, triggerType, success)
-		_ = recorder.Record("scheduler_schedule_attempt", builder)
-	}
+	m.recordMetric("scheduler_schedule_attempt", func() observability.Builder {
+		return buildScheduleAttemptMetric(jobID, triggerType, success)
+	})
 
 	atomic.AddInt64(&m.schedule.attempts, 1)
 	when.When(func() bool { return success }).Then(func() {
@@ -447,12 +435,9 @@ func (m *DefaultSchedulerMetricsCollector) RecordScheduleError(jobID, triggerTyp
 	if m.configDisabled() {
 		return
 	}
-	// Record using new builder-pattern API
-	recorder := m.getSchedulerMetricsRecorder()
-	if recorder != nil && recorder.IsEnabled() {
-		builder := buildScheduleErrorMetric(jobID, triggerType, err)
-		_ = recorder.Record("scheduler_schedule_error", builder)
-	}
+	m.recordMetric("scheduler_schedule_error", func() observability.Builder {
+		return buildScheduleErrorMetric(jobID, triggerType, err)
+	})
 
 	atomic.AddInt64(&m.schedule.errors, 1)
 }
@@ -462,12 +447,9 @@ func (m *DefaultSchedulerMetricsCollector) RecordConflictCheck(jobID string, all
 	if m.configDisabled() {
 		return
 	}
-	// Record using new builder-pattern API
-	recorder := m.getSchedulerMetricsRecorder()
-	if recorder != nil && recorder.IsEnabled() {
-		builder := buildConflictCheckMetric(jobID, allowed)
-		_ = recorder.Record("scheduler_conflict_check", builder)
-	}
+	m.recordMetric("scheduler_conflict_check", func() observability.Builder {
+		return buildConflictCheckMetric(jobID, allowed)
+	})
 
 	atomic.AddInt64(&m.conflict.checks, 1)
 	if !allowed {
@@ -477,13 +459,15 @@ func (m *DefaultSchedulerMetricsCollector) RecordConflictCheck(jobID string, all
 
 // appendRecentJobID appends jobID to slice (newest first), trims to maxRecentJobIDs. Holds mu.
 func (m *DefaultSchedulerMetricsCollector) appendRecentJobID(slice *[]string, jobID string) {
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&m.mu, LockNameSchedulerMetricsAppendRecent, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			m.appendRecentJobIDUnlocked(slice, jobID)
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // appendRecentJobIDUnlocked appends jobID to slice (newest first), trims to maxRecentJobIDs. Caller must hold m.mu.
@@ -500,12 +484,9 @@ func (m *DefaultSchedulerMetricsCollector) RecordConflictDetected(jobID, jobType
 		return
 	}
 	m.appendRecentJobID(&m.recentConflict, jobID)
-	// Record using new builder-pattern API
-	recorder := m.getSchedulerMetricsRecorder()
-	if recorder != nil && recorder.IsEnabled() {
-		builder := buildConflictDetectedMetric(jobID, jobType)
-		_ = recorder.Record("scheduler_conflict_detected", builder)
-	}
+	m.recordMetric("scheduler_conflict_detected", func() observability.Builder {
+		return buildConflictDetectedMetric(jobID, jobType)
+	})
 
 	atomic.AddInt64(&m.conflict.detected, 1)
 }
@@ -515,12 +496,9 @@ func (m *DefaultSchedulerMetricsCollector) RecordSchedulerStart(duration time.Du
 	if m.configDisabled() {
 		return
 	}
-	// Record using new builder-pattern API
-	recorder := m.getSchedulerMetricsRecorder()
-	if recorder != nil && recorder.IsEnabled() {
-		builder := buildSchedulerLifecycleMetric("start", duration)
-		_ = recorder.Record("scheduler_start", builder)
-	}
+	m.recordMetric("scheduler_start", func() observability.Builder {
+		return buildSchedulerLifecycleMetric("start", duration)
+	})
 
 	atomic.AddInt64(&m.lifecycle.schedulerStarts, 1)
 }
@@ -530,12 +508,9 @@ func (m *DefaultSchedulerMetricsCollector) RecordSchedulerStop(duration time.Dur
 	if m.configDisabled() {
 		return
 	}
-	// Record using new builder-pattern API
-	recorder := m.getSchedulerMetricsRecorder()
-	if recorder != nil && recorder.IsEnabled() {
-		builder := buildSchedulerLifecycleMetric("stop", duration)
-		_ = recorder.Record("scheduler_stop", builder)
-	}
+	m.recordMetric("scheduler_stop", func() observability.Builder {
+		return buildSchedulerLifecycleMetric("stop", duration)
+	})
 
 	atomic.AddInt64(&m.lifecycle.schedulerStops, 1)
 }
@@ -545,12 +520,9 @@ func (m *DefaultSchedulerMetricsCollector) RecordJobLoadError(err error) {
 	if m.configDisabled() {
 		return
 	}
-	// Record using new builder-pattern API
-	recorder := m.getSchedulerMetricsRecorder()
-	if recorder != nil && recorder.IsEnabled() {
-		builder := buildJobLoadErrorMetric(err)
-		_ = recorder.Record("scheduler_job_load_error", builder)
-	}
+	m.recordMetric("scheduler_job_load_error", func() observability.Builder {
+		return buildJobLoadErrorMetric(err)
+	})
 
 	atomic.AddInt64(&m.lifecycle.jobLoadErrors, 1)
 }
@@ -569,10 +541,9 @@ func (m *DefaultSchedulerMetricsCollector) RecordTriggerQueueDequeued(count int)
 	if m.configDisabled() || count <= 0 {
 		return
 	}
-	recorder := m.getSchedulerMetricsRecorder()
-	if recorder != nil && recorder.IsEnabled() {
-		_ = recorder.Record("scheduler_trigger_queue_dequeued", buildTriggerQueueDequeuedMetric(count))
-	}
+	m.recordMetric("scheduler_trigger_queue_dequeued", func() observability.Builder {
+		return buildTriggerQueueDequeuedMetric(count)
+	})
 	atomic.AddInt64(&m.triggerQueue.dequeued, int64(count))
 }
 
@@ -581,14 +552,13 @@ func (m *DefaultSchedulerMetricsCollector) RecordTriggerQueueTriggerFailed(jobID
 	if m.configDisabled() {
 		return
 	}
-	recorder := m.getSchedulerMetricsRecorder()
-	if recorder != nil && recorder.IsEnabled() {
+	m.recordMetric("scheduler_trigger_queue_trigger_failed", func() observability.Builder {
 		errStr := ""
 		if err != nil {
 			errStr = err.Error()
 		}
-		_ = recorder.Record("scheduler_trigger_queue_trigger_failed", buildTriggerQueueTriggerFailedMetric(jobID, errStr))
-	}
+		return buildTriggerQueueTriggerFailedMetric(jobID, errStr)
+	})
 	atomic.AddInt64(&m.triggerQueue.triggerFailed, 1)
 }
 
@@ -597,10 +567,9 @@ func (m *DefaultSchedulerMetricsCollector) RecordTriggerQueueReloadRetry(jobID s
 	if m.configDisabled() {
 		return
 	}
-	recorder := m.getSchedulerMetricsRecorder()
-	if recorder != nil && recorder.IsEnabled() {
-		_ = recorder.Record("scheduler_trigger_queue_reload_retry", buildTriggerQueueReloadRetryMetric(jobID))
-	}
+	m.recordMetric("scheduler_trigger_queue_reload_retry", func() observability.Builder {
+		return buildTriggerQueueReloadRetryMetric(jobID)
+	})
 	atomic.AddInt64(&m.triggerQueue.reloadRetries, 1)
 }
 
@@ -609,10 +578,9 @@ func (m *DefaultSchedulerMetricsCollector) RecordTriggerQueueReloadFailed(jobID 
 	if m.configDisabled() {
 		return
 	}
-	recorder := m.getSchedulerMetricsRecorder()
-	if recorder != nil && recorder.IsEnabled() {
-		_ = recorder.Record("scheduler_trigger_queue_reload_failed", buildTriggerQueueReloadFailedMetric(jobID, err))
-	}
+	m.recordMetric("scheduler_trigger_queue_reload_failed", func() observability.Builder {
+		return buildTriggerQueueReloadFailedMetric(jobID, err)
+	})
 	atomic.AddInt64(&m.triggerQueue.reloadFailed, 1)
 }
 
@@ -622,10 +590,9 @@ func (m *DefaultSchedulerMetricsCollector) RecordDispatchPressureDropped(source,
 	if m.configDisabled() {
 		return
 	}
-	recorder := m.getSchedulerMetricsRecorder()
-	if recorder != nil && recorder.IsEnabled() {
-		_ = recorder.Record("scheduler_dispatch_pressure_dropped", buildDispatchPressureDroppedMetric(source, reason))
-	}
+	m.recordMetric("scheduler_dispatch_pressure_dropped", func() observability.Builder {
+		return buildDispatchPressureDroppedMetric(source, reason)
+	})
 	atomic.AddInt64(&m.dispatchPressure.total, 1)
 	switch source {
 	case "cron":
@@ -644,7 +611,7 @@ func (m *DefaultSchedulerMetricsCollector) RecordDispatchPressureDropped(source,
 // GetMetrics returns a snapshot of current metrics
 func (m *DefaultSchedulerMetricsCollector) GetMetrics() SchedulerMetricsSnapshot {
 	var snapshot SchedulerMetricsSnapshot
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&m.mu, LockNameSchedulerMetricsGet, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			var avgExecutionTime time.Duration
@@ -712,7 +679,9 @@ func (m *DefaultSchedulerMetricsCollector) GetMetrics() SchedulerMetricsSnapshot
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return snapshot
 }
 

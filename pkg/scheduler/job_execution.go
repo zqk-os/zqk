@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
@@ -61,12 +62,162 @@ const (
 	jobCallbackEventError                   = "error"
 )
 
+type transactionalCommitter interface {
+	Commit(ctx context.Context) error
+	Rollback(ctx context.Context) error
+}
+
+var newTransactionalWrapper = storagepkg.NewTransactionalStorageWrapper
+
+func runInSchedulerLock(mu sync.Locker, lockName string, fn func() error) {
+	if err := concurrency.RunInLockWithLogger(
+		mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), fn,
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func runInSchedulerRLock(mu *sync.RWMutex, lockName string, fn func() error) {
+	if err := concurrency.RunInRLockWithLogger(
+		mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), fn,
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func (s *Scheduler) getLiveJob(jobID string) *ScheduledJob {
+	var live *ScheduledJob
+	runInSchedulerRLock(&s.jobsMu, LockNameSchedulerJobInCache, func() error {
+		live = s.jobs[jobID]
+		return nil
+	})
+	return live
+}
+
+func isRecoverableJobError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	errStr := err.Error()
+	return strings.Contains(errStr, "hash mismatch") ||
+		strings.Contains(errStr, "failed to read hash file") ||
+		strings.Contains(errStr, "object already exists") ||
+		strings.Contains(errStr, "will retry")
+}
+
+func commitOrRollbackJobTx(
+	execCtx context.Context,
+	job *ScheduledJob,
+	txWrapper transactionalCommitter,
+	execErr error,
+	logger logging.Logger,
+) error {
+	if txWrapper == nil {
+		return execErr
+	}
+	if execErr == nil {
+		if commitErr := txWrapper.Commit(execCtx); commitErr != nil {
+			SchedulerJobExecutionLog(logger).Error(LogEventSchedulerJobExecFailedToCommitTransaction, commitErr).
+				JobID(job.ID).
+				Log()
+			return errfmt.Newf("transaction commit failed").Wrap(commitErr)
+		}
+		return nil
+	}
+	if rollbackErr := txWrapper.Rollback(execCtx); rollbackErr != nil {
+		SchedulerJobExecutionLog(logger).Warn(LogEventSchedulerJobExecFailedToRollbackTransaction).
+			JobID(job.ID).
+			WithError(rollbackErr).
+			Log()
+	}
+	return execErr
+}
+
+func executeHandlerOnceWithRecovery(
+	execCtx context.Context,
+	job *ScheduledJob,
+	execHandler JobHandler,
+	txWrapper transactionalCommitter,
+	logger logging.Logger,
+) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			stack := debug.Stack()
+			SchedulerJobExecutionLog(logger).Error(LogEventSchedulerJobExecPanicked,
+				errfmt.Errorf("panic: %v", r)).
+				JobID(job.ID).
+				SchedulerJobType(job.JobType).
+				JobCategory(job.Category).
+				String("stack", string(stack)).
+				Log()
+			err = errfmt.Errorf("panic in job execution: %v", r)
+		}
+	}()
+
+	execErr := commitOrRollbackJobTx(execCtx, job, txWrapper, execHandler.Execute(execCtx, job), logger)
+	if execErr != nil && isRecoverableJobError(execErr) {
+		logging.NewEvent(LogEventSchedulerJobExecRecoverableRetry).
+			JobID(job.ID).
+			JobType(job.JobType).
+			Error(logger, execErr)
+	}
+	return execErr
+}
+
+func normalizeJobTimeoutOrCancelError(
+	execCtx context.Context,
+	job *ScheduledJob,
+	executionStart time.Time,
+	err error,
+	logger logging.Logger,
+) error {
+	if err == nil {
+		return nil
+	}
+	if execCtx.Err() == context.DeadlineExceeded {
+		duration := time.Since(executionStart)
+		timeoutFields := []logging.Field{
+			logging.JobIDField(job.ID),
+			logging.String("job_type", job.JobType),
+			logging.String("category", job.Category),
+			logging.Int("max_runtime_seconds", job.MaxRuntimeSeconds),
+			logging.String("execution_duration", duration.String()),
+			logging.String("execution_duration_seconds", fmt.Sprintf("%.2f", duration.Seconds())),
+			logging.String("timeout_scope", "execution_only_excludes_trigger_queue_and_package_slot_wait"),
+		}
+		if job.JobType == jobTypeRunWrapper {
+			cmdStr := job.Command
+			if len(job.CommandArgs) > 0 {
+				cmdStr = fmt.Sprintf("%s %s", cmdStr, strings.Join(job.CommandArgs, " "))
+			}
+			timeoutFields = append(timeoutFields,
+				logging.CommandField(cmdStr),
+				logging.String("working_directory", job.WorkingDirectory),
+				logging.String("diagnostic_note", "max_runtime_seconds is enforced from when execution starts (after queue/package wait). If tests need longer, raise max_runtime_seconds or reduce bundle parallelism."),
+			)
+		}
+		SchedulerJobExecutionLog(logger).Error(LogEventSchedulerJobExecTimedOutRunning,
+			errfmt.Errorf("ran %s; limit is %ds from execution start (not while queued)", duration.Truncate(time.Millisecond), job.MaxRuntimeSeconds)).
+			WithFields(timeoutFields...).
+			Log()
+		return errfmt.Errorf("job exceeded max_runtime_seconds (%d) after %s of execution (timer starts when the job runs, not while queued)",
+			job.MaxRuntimeSeconds, duration.Truncate(time.Millisecond))
+	}
+	if execCtx.Err() == context.Canceled {
+		return execCtx.Err()
+	}
+	return err
+}
+
 func (s *Scheduler) runSchedulerJobHandlerWithRetry(
 	ctx context.Context,
 	execCtx context.Context,
 	job *ScheduledJob,
 	execHandler JobHandler,
-	txWrapper *storagepkg.TransactionalStorageWrapper,
+	txWrapper transactionalCommitter,
 	executionStart time.Time,
 ) error {
 	type retryState struct {
@@ -77,6 +228,12 @@ func (s *Scheduler) runSchedulerJobHandlerWithRetry(
 	if logger == nil {
 		logger = logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	}
+	retryConfig := &storagepkg.RetryConfig{
+		MaxAttempts:   3,
+		InitialDelay:  1 * time.Second,
+		MaxDelay:      4 * time.Second,
+		BackoffFactor: 2.0,
+	}
 
 	pl := pipeline.NewBuilder(pipelineKindRunSchedulerJobHandlerWithRetry, logger).
 		WithMetricsConfig(pipeline.DefaultMetricsConfig(logger)).
@@ -86,73 +243,9 @@ func (s *Scheduler) runSchedulerJobHandlerWithRetry(
 			if !ok {
 				in = &retryState{}
 			}
-
-			retryConfig := &storagepkg.RetryConfig{
-				MaxAttempts:   3,
-				InitialDelay:  1 * time.Second,
-				MaxDelay:      4 * time.Second,
-				BackoffFactor: 2.0,
-			}
-			isRecoverableError := func(err error) bool {
-				if err == nil {
-					return false
-				}
-				if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-					return false
-				}
-				errStr := err.Error()
-				return strings.Contains(errStr, "hash mismatch") ||
-					strings.Contains(errStr, "failed to read hash file") ||
-					strings.Contains(errStr, "object already exists") ||
-					strings.Contains(errStr, "will retry")
-			}
-
-			in.err = storagepkg.ExecuteSimpleRetry(ctx, retryConfig, func() (err error) {
-				defer func() {
-					if r := recover(); r != nil {
-						stack := debug.Stack()
-						SchedulerJobExecutionLog(logger).Error(LogEventSchedulerJobExecPanicked,
-							errfmt.Errorf("panic: %v", r)).
-							JobID(job.ID).
-							SchedulerJobType(job.JobType).
-							JobCategory(job.Category).
-							String("stack", string(stack)).
-							Log()
-						err = errfmt.Errorf("panic in job execution: %v", r)
-					}
-				}()
-
-				execErr := execHandler.Execute(execCtx, job)
-
-				if txWrapper != nil {
-					if execErr == nil {
-						if commitErr := txWrapper.Commit(execCtx); commitErr != nil {
-							SchedulerJobExecutionLog(logger).Error(LogEventSchedulerJobExecFailedToCommitTransaction,
-								commitErr).
-								JobID(job.ID).
-								Log()
-							return errfmt.Newf("transaction commit failed").Wrap(commitErr)
-						}
-					} else {
-						if rollbackErr := txWrapper.Rollback(execCtx); rollbackErr != nil {
-							SchedulerJobExecutionLog(logger).Warn(LogEventSchedulerJobExecFailedToRollbackTransaction).
-								JobID(job.ID).
-								WithError(rollbackErr).
-								Log()
-						}
-					}
-				}
-
-				if execErr != nil && isRecoverableError(execErr) {
-					logging.NewEvent(LogEventSchedulerJobExecRecoverableRetry).
-						JobID(job.ID).
-						JobType(job.JobType).
-						Error(logger, execErr)
-				}
-
-				return execErr
-			}, isRecoverableError)
-
+			in.err = storagepkg.ExecuteSimpleRetry(ctx, retryConfig, func() error {
+				return executeHandlerOnceWithRecovery(execCtx, job, execHandler, txWrapper, logger)
+			}, isRecoverableJobError)
 			return in, nil
 		}).
 		AddStage(StageNormalizeTimeoutCancel, func(pctx *pipeline.Context, payload any) (any, error) {
@@ -160,41 +253,7 @@ func (s *Scheduler) runSchedulerJobHandlerWithRetry(
 			if !ok {
 				return &retryState{}, nil
 			}
-
-			err := in.err
-			if err != nil && execCtx.Err() == context.DeadlineExceeded {
-				duration := time.Since(executionStart)
-				timeoutFields := []logging.Field{
-					logging.JobIDField(job.ID),
-					logging.String("job_type", job.JobType),
-					logging.String("category", job.Category),
-					logging.Int("max_runtime_seconds", job.MaxRuntimeSeconds),
-					logging.String("execution_duration", duration.String()),
-					logging.String("execution_duration_seconds", fmt.Sprintf("%.2f", duration.Seconds())),
-					logging.String("timeout_scope", "execution_only_excludes_trigger_queue_and_package_slot_wait"),
-				}
-				if job.JobType == jobTypeRunWrapper {
-					cmdStr := job.Command
-					if len(job.CommandArgs) > 0 {
-						cmdStr = fmt.Sprintf("%s %s", cmdStr, strings.Join(job.CommandArgs, " "))
-					}
-					timeoutFields = append(timeoutFields,
-						logging.CommandField(cmdStr),
-						logging.String("working_directory", job.WorkingDirectory),
-						logging.String("diagnostic_note", "max_runtime_seconds is enforced from when execution starts (after queue/package wait). If tests need longer, raise max_runtime_seconds or reduce bundle parallelism."),
-					)
-				}
-				SchedulerJobExecutionLog(logger).Error(LogEventSchedulerJobExecTimedOutRunning,
-					errfmt.Errorf("ran %s; limit is %ds from execution start (not while queued)", duration.Truncate(time.Millisecond), job.MaxRuntimeSeconds)).
-					WithFields(timeoutFields...).
-					Log()
-				err = errfmt.Errorf("job exceeded max_runtime_seconds (%d) after %s of execution (timer starts when the job runs, not while queued)",
-					job.MaxRuntimeSeconds, duration.Truncate(time.Millisecond))
-			} else if err != nil && execCtx.Err() == context.Canceled {
-				err = execCtx.Err()
-			}
-
-			in.err = err
+			in.err = normalizeJobTimeoutOrCancelError(execCtx, job, executionStart, in.err, logger)
 			return in, nil
 		}).
 		AddStage(pipeline.StageFinalize, func(pctx *pipeline.Context, payload any) (any, error) {
@@ -202,8 +261,7 @@ func (s *Scheduler) runSchedulerJobHandlerWithRetry(
 		}).
 		Build()
 
-	st := &retryState{}
-	out, runErr := pl.Run(&pipeline.Context{Ctx: ctx, Outcome: make(map[string]any)}, st)
+	out, runErr := pl.Run(&pipeline.Context{Ctx: ctx, Outcome: make(map[string]any)}, &retryState{})
 	if runErr != nil {
 		return runErr
 	}
@@ -212,6 +270,99 @@ func (s *Scheduler) runSchedulerJobHandlerWithRetry(
 		return nil
 	}
 	return ds.err
+}
+
+func (s *Scheduler) completePostHandlerExecutionState(job *ScheduledJob, err error, executionID string) {
+	if executionID == emptyValue || s.stateRegistry == nil {
+		return
+	}
+	completionState := jobExecStateFailed
+	completionEventType := jobExecEventFailed
+	if err == nil || strings.Contains(err.Error(), TestBundleSuccessWithFailuresPrefix) {
+		completionState = jobExecStateCompleted
+		completionEventType = jobExecEventCompleted
+	}
+
+	if errStatus := s.stateRegistry.CompleteExecution(job.ID, executionID, completionState); errStatus != nil {
+		SchedulerJobExecutionLog(s.logger).Warn("Failed to complete job execution in state registry").WithError(errStatus).Log()
+	}
+	if s.coordinationChannel == nil {
+		return
+	}
+	metadata := map[string]any{}
+	if completionEventType == jobExecEventFailed {
+		metadata["error"] = err.Error()
+	}
+	if errPub := s.coordinationChannel.PublishEvent(Event{
+		Type:           completionEventType,
+		Timestamp:      time.Now().UTC(),
+		JobID:          job.ID,
+		ExecutionID:    executionID,
+		ProcessID:      os.Getpid(),
+		PolicyDecision: completionState,
+		Metadata:       metadata,
+	}); errPub != nil {
+		SchedulerJobExecutionLog(s.logger).Warn("Failed to publish job completion event").WithError(errPub).Log()
+	}
+}
+
+func (s *Scheduler) disableOneTimeJobAfterRun(ctx context.Context, job *ScheduledJob, err error) {
+	if job.ExecutionMode != jobExecutionModeOneTime || IsTestBundleJob(job.ID) {
+		return
+	}
+	if err == nil {
+		SchedulerJobExecutionLog(s.logger).Info(LogEventSchedulerJobExecDisablingOneTimeAfterSuccess).
+			JobID(job.ID).
+			Log()
+	} else {
+		SchedulerJobExecutionLog(s.logger).Info(LogEventSchedulerJobExecDisablingOneTimeAfterFailure).
+			JobID(job.ID).
+			WithError(err).
+			Log()
+	}
+	job.Enabled = false
+	job.Status = StatusDisabled
+	s.disableJobInStorage(ctx, job)
+}
+
+func (s *Scheduler) clearPostRunExecutionState(job *ScheduledJob) {
+	var completedCtx context.Context
+	if clearErr := concurrency.RunInLockWithLogger(
+		&job.RunningMu, LockNameSchedulerJobClearContext, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			completedCtx = job.executionCtx
+			job.executionCtx = nil
+			job.executionCancel = nil
+			job.Running = false
+			return nil
+		},
+	); clearErr != nil {
+		SchedulerJobExecutionLog(s.logger).Warn("Failed to clear job execution context under lock").WithError(clearErr).Log()
+	}
+
+	// If ReloadJobs replaced s.jobs[job.ID] with a new *ScheduledJob while this run was in flight,
+	// ReloadJobs copied Running=true + executionCtx onto the new struct. Clear it on the live struct in s.jobs
+	// (never a cloneSnapshot) so the replaced job never stays stuck with Running=true after completion.
+	live := s.getLiveJob(job.ID)
+	if live == nil || live == job {
+		return
+	}
+	runInSchedulerLock(&live.RunningMu, LockNameSchedulerJobClearContext, func() error {
+		if live.executionCtx == completedCtx || live.executionCtx == nil {
+			live.executionCtx = nil
+			live.executionCancel = nil
+			live.Running = false
+		}
+		if job.LastRunAt != nil && (live.LastRunAt == nil || job.LastRunAt.After(*live.LastRunAt)) {
+			t := *job.LastRunAt
+			live.LastRunAt = &t
+		}
+		if job.NextRunAt != nil && (live.NextRunAt == nil || job.NextRunAt.After(*live.NextRunAt)) {
+			t := *job.NextRunAt
+			live.NextRunAt = &t
+		}
+		return nil
+	})
 }
 
 // executeJobAfterHandlerReturns records metrics, clears running state, emits coordination and audit follow-up, and persists the job.
@@ -237,44 +388,7 @@ func (s *Scheduler) executeJobAfterHandlerReturns(
 	}
 
 	s.emitClusterStatusAfterJob(job, err)
-
-	if executionID != emptyValue && s.stateRegistry != nil {
-		completionState := jobExecStateFailed
-		completionEventType := jobExecEventFailed
-		resultStr := jobExecStateFailed
-
-		if err == nil {
-			completionState = jobExecStateCompleted
-			completionEventType = jobExecEventCompleted
-			resultStr = jobExecStateCompleted
-		} else if strings.Contains(err.Error(), TestBundleSuccessWithFailuresPrefix) {
-			completionState = jobExecStateCompleted
-			completionEventType = jobExecEventCompleted
-			resultStr = jobExecStateCompleted
-		}
-
-		if errStatus := s.stateRegistry.CompleteExecution(job.ID, executionID, resultStr); errStatus != nil {
-			SchedulerJobExecutionLog(s.logger).Warn("Failed to complete job execution in state registry").WithError(errStatus).Log()
-		}
-		if s.coordinationChannel != nil {
-			metadata := map[string]any{}
-			if completionEventType == jobExecEventFailed {
-				metadata["error"] = err.Error()
-			}
-
-			if errPub := s.coordinationChannel.PublishEvent(Event{
-				Type:           completionEventType,
-				Timestamp:      time.Now().UTC(),
-				JobID:          job.ID,
-				ExecutionID:    executionID,
-				ProcessID:      os.Getpid(),
-				PolicyDecision: completionState,
-				Metadata:       metadata,
-			}); errPub != nil {
-				SchedulerJobExecutionLog(s.logger).Warn("Failed to publish job completion event").WithError(errPub).Log()
-			}
-		}
-	}
+	s.completePostHandlerExecutionState(job, err, executionID)
 
 	invokeConfiguredCallback := shouldInvokeConfiguredJobCallback(ctx, job)
 	when.When(func() bool {
@@ -290,79 +404,14 @@ func (s *Scheduler) executeJobAfterHandlerReturns(
 	// SCH-run-* test bundles are one_time + immediate but must stay enabled so zqk test run re-triggers and
 	// `zqk scheduler trigger SCH-run-*` can re-run regression bundles; disabling after each green run
 	// left jobs stuck disabled with no health.jsonl updates on subsequent triggers.
-	if job.ExecutionMode == jobExecutionModeOneTime && !IsTestBundleJob(job.ID) {
-		if err == nil {
-			SchedulerJobExecutionLog(s.logger).Info(LogEventSchedulerJobExecDisablingOneTimeAfterSuccess).
-				JobID(job.ID).
-				Log()
-		} else {
-			SchedulerJobExecutionLog(s.logger).Info(LogEventSchedulerJobExecDisablingOneTimeAfterFailure).
-				JobID(job.ID).
-				WithError(err).
-				Log()
-		}
-		job.Enabled = false
-		job.Status = StatusDisabled
-		s.disableJobInStorage(ctx, job)
-	}
-
+	s.disableOneTimeJobAfterRun(ctx, job, err)
 	s.updateJobInStorage(ctx, job)
-
 	s.handleJobExecutionOutcome(ctx, job, err, duration, opCallback, operationID)
 	s.TouchActivity()
 
 	// Close and flush buffered job log writer before unregistering running state
 	CloseJobLogWriter(s.getProjectRoot(), job.ID)
-
-	// Final step: clear execution context and Running flag under lock so observers (e.g. waitForJobFinalized)
-	// only observe Running == false after all storage, audit, event, and log writes are finalized.
-	var completedCtx context.Context
-	if err := concurrency.RunInLockWithLogger(
-		&job.RunningMu, LockNameSchedulerJobClearContext, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			completedCtx = job.executionCtx
-			job.executionCtx = nil
-			job.executionCancel = nil
-			job.Running = false
-			return nil
-		},
-	); err != nil {
-		SchedulerJobExecutionLog(s.logger).Warn("Failed to clear job execution context under lock").WithError(err).Log()
-	}
-
-	// If ReloadJobs replaced s.jobs[job.ID] with a new *ScheduledJob while this run was in flight,
-	// ReloadJobs copied Running=true + executionCtx onto the new struct. Clear it on the live struct in s.jobs
-	// (never a cloneSnapshot) so the replaced job never stays stuck with Running=true after completion.
-	var live *ScheduledJob
-	_ = concurrency.RunInRLockWithLogger(
-		&s.jobsMu, LockNameSchedulerJobInCache, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			live = s.jobs[job.ID]
-			return nil
-		},
-	)
-	if live != nil && live != job {
-		_ = concurrency.RunInLockWithLogger(
-			&live.RunningMu, LockNameSchedulerJobClearContext, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				if live.executionCtx == completedCtx || live.executionCtx == nil {
-					live.executionCtx = nil
-					live.executionCancel = nil
-					live.Running = false
-				}
-				if job.LastRunAt != nil && (live.LastRunAt == nil || job.LastRunAt.After(*live.LastRunAt)) {
-					t := *job.LastRunAt
-					live.LastRunAt = &t
-				}
-				if job.NextRunAt != nil && (live.NextRunAt == nil || job.NextRunAt.After(*live.NextRunAt)) {
-					t := *job.NextRunAt
-					live.NextRunAt = &t
-				}
-				return nil
-			},
-		)
-	}
-
+	s.clearPostRunExecutionState(job)
 	unregisterCallback()
 }
 
@@ -371,67 +420,47 @@ func shouldInvokeConfiguredJobCallback(ctx context.Context, job *ScheduledJob) b
 		(job != nil && job.ExecutionMode == jobExecutionModeOneTime)
 }
 
-// executeJob executes a scheduled job with conflict management and timeout
 // mirrorRunningStateToLiveJob copies execution state from a snapshot onto the
 // job currently stored in s.jobs, so cancellation and drain logic see it.
 func (s *Scheduler) mirrorRunningStateToLiveJob(job *ScheduledJob, running bool, execCtx context.Context, cancel context.CancelFunc) {
 	if s == nil || job == nil {
 		return
 	}
-	var live *ScheduledJob
-	_ = concurrency.RunInRLockWithLogger(
-		&s.jobsMu, LockNameSchedulerJobInCache, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			live = s.jobs[job.ID]
-			return nil
-		},
-	)
+	live := s.getLiveJob(job.ID)
 	if live == nil || live == job {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&live.RunningMu, LockNameSchedulerJobMarkRunning, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			live.Running = running
-			if execCtx != nil {
-				live.executionCtx = execCtx
-				live.executionCancel = cancel
-			}
-			return nil
-		},
-	)
+	runInSchedulerLock(&live.RunningMu, LockNameSchedulerJobMarkRunning, func() error {
+		live.Running = running
+		if execCtx != nil {
+			live.executionCtx = execCtx
+			live.executionCancel = cancel
+		}
+		return nil
+	})
 }
 
-func (s *Scheduler) executeJob(ctx context.Context, job *ScheduledJob, handler JobHandler) {
-	// Flush and close buffered job log writer when this run ends (no-op if none was created).
-	defer CloseJobLogWriter(s.getProjectRoot(), job.ID)
-
-	// Re-read job from storage to get current enabled status
-	// This ensures that disabling a job takes effect immediately without requiring restart
+func (s *Scheduler) prepareJobForExecution(ctx context.Context, job *ScheduledJob) bool {
 	rawJob, err := s.storage.Read(ctx, s.secCtx, job.ID)
 	if err != nil {
 		SchedulerJobExecutionLog(s.logger).Warn(LogEventSchedulerJobExecFailedRereadJobUsingCached).
 			WithFields(jobLogFieldsByIDAndErr(job.ID, err)...).
 			Log()
-		// Fall back to cached value if read fails
 		if !job.Enabled {
 			s.clearImmediateDispatchPending(job.ID)
-			return
+			return false
 		}
 	} else {
-		// Check current enabled status from storage
 		if enabled, ok := rawJob[objects.FieldKeyEnabled].(bool); ok && !enabled {
 			s.clearImmediateDispatchPending(job.ID)
 			SchedulerJobExecutionLog(s.logger).Debug(LogEventSchedulerJobExecSkippingDisabledInStorage).
 				JobID(job.ID).
 				Log()
-			return
+			return false
 		}
-		// Update in-memory job with current enabled status
 		if enabled, ok := rawJob[objects.FieldKeyEnabled].(bool); ok {
 			job.Enabled = enabled
 		}
-		// Keep environment_variables in sync with storage (e.g. CONVERGENCE_SESSION_ID on test-bundle jobs).
 		if s.jobLoader != nil {
 			s.jobLoader.RefreshEnvironmentVariablesFromRaw(job, rawJob)
 		}
@@ -439,24 +468,19 @@ func (s *Scheduler) executeJob(ctx context.Context, job *ScheduledJob, handler J
 
 	if s.admissionAlreadyFailed(job.ID) {
 		s.clearImmediateDispatchPending(job.ID)
-		return
+		return false
 	}
 
-	// Dispatch context (TriggerJob / pool wait) is bounded by getSchedulerDispatchResourceWaitMax(); if the
-	// job sat in the pool behind many pkg/storage runs, the context can expire before we acquire the package
-	// slot or start the handler. Record + re-enqueue so the loss is visible and retried.
-	if err := ctx.Err(); err != nil && errors.Is(err, context.DeadlineExceeded) {
-		s.recordDispatchAttemptDropped("execute_job", jobExecReasonDispatchDeadline, job, err)
+	if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(ctxErr, context.DeadlineExceeded) {
+		s.recordDispatchAttemptDropped("execute_job", jobExecReasonDispatchDeadline, job, ctxErr)
 		logging.NewEvent(LogEventSchedulerJobExecDispatchContextExpiredBeforeStart).
 			JobID(job.ID).
 			JobType(job.JobType).
-			Warn(s.logger.WithFields(logging.Error(err)))
+			Warn(s.logger.WithFields(logging.Error(ctxErr)))
 		s.reenqueueTriggerAfterDispatchDrop(job, jobExecReasonDispatchDeadline)
-		return
+		return false
 	}
 
-	// One-time jobs can be re-run until disabled or deleted
-	// Log if this is a re-execution for visibility
 	if job.ExecutionMode == jobExecutionModeOneTime && job.LastRunAt != nil {
 		SchedulerJobExecutionLog(s.logger).Info(LogEventSchedulerJobExecReExecutingOneTime).
 			JobID(job.ID).
@@ -465,283 +489,184 @@ func (s *Scheduler) executeJob(ctx context.Context, job *ScheduledJob, handler J
 			String("note", "One-time jobs can be re-run until disabled or deleted").
 			Log()
 	}
+	return true
+}
 
-	// Coordination kernel pre-flight (CRIT-9040):
-	// - Publish "requested"
-	// - Evaluate policy (currently: skip if already in_progress/deferred)
-	if s.coordinationChannel != nil && s.policyEngine != nil && s.stateRegistry != nil {
+func (s *Scheduler) evaluateJobCoordinationPolicy(job *ScheduledJob) bool {
+	if s.coordinationChannel == nil || s.policyEngine == nil || s.stateRegistry == nil {
+		return true
+	}
+	if errPub := s.coordinationChannel.PublishEvent(Event{
+		Type:           jobExecEventRequested,
+		Timestamp:      time.Now().UTC(),
+		JobID:          job.ID,
+		ProcessID:      os.Getpid(),
+		PolicyDecision: jobExecPolicyEvaluate,
+		Metadata: map[string]any{
+			objects.FieldKeyJobType:     job.JobType,
+			objects.FieldKeyTriggerType: job.TriggerType,
+			objects.FieldKeyCategory:    job.Category,
+		},
+	}); errPub != nil {
+		SchedulerJobExecutionLog(s.logger).Warn("Failed to publish job requested event").WithError(errPub).Log()
+	}
+
+	decision, derr := s.policyEngine.Evaluate(job.ID, job)
+	if derr != nil {
+		SchedulerJobExecutionLog(s.logger).Warn(LogEventSchedulerJobExecCoordinationPolicyEvalFailed).
+			WithError(derr).
+			Log()
+		return true
+	}
+	if decision == nil {
+		return true
+	}
+	switch decision.Action {
+	case decisionSkip:
+		SchedulerJobExecutionLog(s.logger).Warn("Job execution skipped by policy engine").
+			JobID(job.ID).
+			SchedulerJobType(job.JobType).
+			String("reason", decision.Reason).
+			Log()
 		if errPub := s.coordinationChannel.PublishEvent(Event{
-			Type:           jobExecEventRequested,
+			Type:           jobExecEventSkipped,
 			Timestamp:      time.Now().UTC(),
 			JobID:          job.ID,
 			ProcessID:      os.Getpid(),
-			PolicyDecision: jobExecPolicyEvaluate,
-			Metadata: map[string]any{
-				objects.FieldKeyJobType:     job.JobType,
-				objects.FieldKeyTriggerType: job.TriggerType,
-				objects.FieldKeyCategory:    job.Category,
-			},
+			PolicyDecision: decision.Action,
+			Metadata:       map[string]any{objects.FieldKeyReason: decision.Reason},
 		}); errPub != nil {
-			SchedulerJobExecutionLog(s.logger).Warn("Failed to publish job requested event").WithError(errPub).Log()
+			SchedulerJobExecutionLog(s.logger).Warn("Failed to publish job skip event").WithError(errPub).Log()
 		}
+		return false
+	case decisionDefer, decisionScheduledDefer:
+		if errDefer := s.stateRegistry.DeferExecution(job.ID, decision.Reason, decision.DeferUntil); errDefer != nil {
+			SchedulerJobExecutionLog(s.logger).Warn("Failed to defer job execution in state registry").WithError(errDefer).Log()
+		}
+		return false
+	}
+	return true
+}
 
-		decision, derr := s.policyEngine.Evaluate(job.ID, job)
-		if derr != nil {
-			SchedulerJobExecutionLog(s.logger).Warn(LogEventSchedulerJobExecCoordinationPolicyEvalFailed).
-				WithError(derr).
-				Log()
-		} else if decision != nil {
-			switch decision.Action {
-			case decisionSkip:
-				SchedulerJobExecutionLog(s.logger).Warn("Job execution skipped by policy engine").
+func (s *Scheduler) recordJobLockFailure(ctx context.Context, job *ScheduledJob, lockErr error, firstEvent, repeatEvent string, warnOnFirst bool) {
+	count, shouldLog, shouldDisable := s.recordLockFailure(job.ID)
+	if shouldLog {
+		if count == 1 {
+			if warnOnFirst {
+				SchedulerJobExecutionLog(s.logger).Warn(firstEvent).
 					JobID(job.ID).
 					SchedulerJobType(job.JobType).
-					String("reason", decision.Reason).
+					JobCategory(job.Category).
+					WithError(lockErr).
 					Log()
-				if errPub := s.coordinationChannel.PublishEvent(Event{
-					Type:           jobExecEventSkipped,
-					Timestamp:      time.Now().UTC(),
-					JobID:          job.ID,
-					ProcessID:      os.Getpid(),
-					PolicyDecision: decision.Action,
-					Metadata:       map[string]any{objects.FieldKeyReason: decision.Reason},
-				}); errPub != nil {
-					SchedulerJobExecutionLog(s.logger).Warn("Failed to publish job skip event").WithError(errPub).Log()
-				}
-				return
-			case decisionDefer, decisionScheduledDefer:
-				// Phase-1 PolicyEngine doesn't currently emit defer decisions,
-				// but keep the control flow for forwards compatibility.
-				var deferUntil *time.Time
-				if decision.DeferUntil != nil {
-					deferUntil = decision.DeferUntil
-				}
-				if errDefer := s.stateRegistry.DeferExecution(job.ID, decision.Reason, deferUntil); errDefer != nil {
-					SchedulerJobExecutionLog(s.logger).Warn("Failed to defer job execution in state registry").WithError(errDefer).Log()
-				}
-				return
+			} else {
+				SchedulerJobExecutionLog(s.logger).Error(firstEvent, lockErr).
+					JobID(job.ID).
+					SchedulerJobType(job.JobType).
+					JobCategory(job.Category).
+					Log()
 			}
+		} else {
+			SchedulerJobExecutionLog(s.logger).Warn(repeatEvent).
+				JobID(job.ID).
+				SchedulerJobType(job.JobType).
+				Int("failure_count", count).
+				Log()
 		}
 	}
+	if shouldDisable {
+		s.disableJobInStorage(ctx, job)
+	}
+}
 
-	// Check for conflicts and reserve the job atomically.
-	canRun := s.conflictMgr.TryRegisterRunning(job)
-	if canRun {
-		defer s.conflictMgr.UnregisterRunning(job)
-	}
-	if s.metrics != nil {
-		s.metrics.RecordConflictCheck(job.ID, canRun)
-	}
-	if !canRun {
-		if s.metrics != nil {
-			s.metrics.RecordConflictDetected(job.ID, job.JobType)
-		}
-		// Non-concurrent run_wrappers (e.g. maintenance scripts) serialize globally; re-enqueue
-		// non-timer triggers on conflict drop. Timer jobs are NOT re-enqueued because their next
-		// periodic cron tick will trigger them without creating trigger-queue churn.
-		s.recordDispatchAttemptDropped("execute_job", jobExecReasonConflict, job)
-		if job.TriggerType != TriggerTypeTimer {
-			s.reenqueueTriggerAfterDispatchDrop(job, jobExecReasonConflict)
-		}
-		SchedulerJobExecutionLog(s.logger).Debug(LogEventSchedulerJobExecSkippingConflict).
-			JobID(job.ID).
-			SchedulerJobType(job.JobType).
-			JobCategory(job.Category).
-			Log()
-		return
-	}
-
-	// Skip jobs that have repeatedly failed to create/acquire lock (stops log spam and process flow).
+func (s *Scheduler) acquireDistributedJobLock(ctx context.Context, job *ScheduledJob) (JobLockInterface, bool) {
 	if s.shouldSkipJobDueToLockFailures(job.ID) {
 		SchedulerJobExecutionLog(s.logger).Debug(LogEventSchedulerJobExecSkippingRepeatedLockFailures).
 			JobID(job.ID).
 			SchedulerJobType(job.JobType).
 			Log()
-		return
+		return nil, false
 	}
 
-	// Acquire distributed lock to prevent duplicate execution across processes
 	jobLock, lockErr := NewJobLock(job.ID, s.projectRoot)
 	if lockErr != nil {
-		count, shouldLog, shouldDisable := s.recordLockFailure(job.ID)
-		if shouldLog {
-			if count == 1 {
-				SchedulerJobExecutionLog(s.logger).Error(LogEventSchedulerJobExecFailedCreateJobLock,
-					lockErr).
-					JobID(job.ID).
-					SchedulerJobType(job.JobType).
-					JobCategory(job.Category).
-					Log()
-			} else {
-				SchedulerJobExecutionLog(s.logger).Warn(LogEventSchedulerJobExecRepeatedLockCreateFailures).
-					JobID(job.ID).
-					SchedulerJobType(job.JobType).
-					Int("failure_count", count).
-					Log()
-			}
-		}
-		if shouldDisable {
-			s.disableJobInStorage(ctx, job)
-		}
-		return
+		s.recordJobLockFailure(ctx, job, lockErr, LogEventSchedulerJobExecFailedCreateJobLock, LogEventSchedulerJobExecRepeatedLockCreateFailures, false)
+		return nil, false
 	}
-	defer func() {
-		if closeErr := jobLock.Close(); closeErr != nil {
-			SchedulerJobExecutionLog(s.logger).Warn(LogEventSchedulerJobExecFailedCloseJobLock).
-				JobID(job.ID).
-				WithError(closeErr).
-				Log()
-		}
-	}()
 
-	// Try to acquire lock (non-blocking first attempt)
 	acquired, lockErr := jobLock.TryAcquire()
 	if lockErr != nil {
-		count, shouldLog, shouldDisable := s.recordLockFailure(job.ID)
-		if shouldLog {
-			if count == 1 {
-				SchedulerJobExecutionLog(s.logger).Error(LogEventSchedulerJobExecFailedTryAcquireJobLock,
-					lockErr).
-					JobID(job.ID).
-					SchedulerJobType(job.JobType).
-					JobCategory(job.Category).
-					Log()
-			} else {
-				SchedulerJobExecutionLog(s.logger).Warn(LogEventSchedulerJobExecRepeatedLockAcquireFailures).
-					JobID(job.ID).
-					SchedulerJobType(job.JobType).
-					Int("failure_count", count).
-					Log()
-			}
-		}
-		if shouldDisable {
-			s.disableJobInStorage(ctx, job)
-		}
-		return
+		s.closeJobLockBestEffort(jobLock, job.ID)
+		s.recordJobLockFailure(ctx, job, lockErr, LogEventSchedulerJobExecFailedTryAcquireJobLock, LogEventSchedulerJobExecRepeatedLockAcquireFailures, false)
+		return nil, false
 	}
 
-	// If not acquired, try with timeout
 	if !acquired {
 		SchedulerJobExecutionLog(s.logger).Debug(LogEventSchedulerJobExecJobLockHeldWaiting).
 			JobID(job.ID).
 			Log()
-		acquireErr := jobLock.Acquire()
-		if acquireErr != nil {
-			count, shouldLog, shouldDisable := s.recordLockFailure(job.ID)
-			if shouldLog {
-				if count == 1 {
-					SchedulerJobExecutionLog(s.logger).Warn(LogEventSchedulerJobExecFailedAcquireLockTimeout).
-						JobID(job.ID).
-						SchedulerJobType(job.JobType).
-						JobCategory(job.Category).
-						WithError(acquireErr).
-						Log()
-				} else {
-					SchedulerJobExecutionLog(s.logger).Warn(LogEventSchedulerJobExecRepeatedLockAcquireTimeoutFailures).
-						JobID(job.ID).
-						SchedulerJobType(job.JobType).
-						Int("failure_count", count).
-						Log()
-				}
-			}
-			if shouldDisable {
-				s.disableJobInStorage(ctx, job)
-			}
-			return
+		if acquireErr := jobLock.Acquire(); acquireErr != nil {
+			s.closeJobLockBestEffort(jobLock, job.ID)
+			s.recordJobLockFailure(ctx, job, acquireErr, LogEventSchedulerJobExecFailedAcquireLockTimeout, LogEventSchedulerJobExecRepeatedLockAcquireTimeoutFailures, true)
+			return nil, false
 		}
 	}
-	// Lock acquired successfully; clear any prior failure count so re-enabled jobs can run again
 	s.clearLockFailureCount(job.ID)
+	return jobLock, true
+}
 
-	// Limit concurrent run_wrapper jobs per package path (e.g. at most 1 pkg/storage at a time)
-	// to avoid timeouts and contention when many test jobs are submitted at once.
-	if job.JobType == jobTypeRunWrapper && s.packageConcurrencyLimiter != nil {
-		packagePath := circuitbreaker.ExtractPackagePathFromRunWrapperCommand(job.Command, job.CommandArgs)
-		if s.packageConcurrencyLimiter.ShouldLimit(packagePath) {
-			if err := s.packageConcurrencyLimiter.Acquire(ctx, packagePath); err != nil {
-				s.recordDispatchAttemptDropped("execute_job", jobExecReasonPackageConcurrencyLimit, job, err)
-				SchedulerJobExecutionLog(s.logger).Warn(LogEventSchedulerJobExecFailedAcquirePackageConcurrencySlot).
-					JobID(job.ID).
-					String("package_path", packagePath).
-					WithError(err).
-					Log()
-				s.reenqueueTriggerAfterDispatchDrop(job, jobExecReasonPackageConcurrencyLimit)
-				return
-			}
-			defer s.packageConcurrencyLimiter.Release(packagePath)
-		}
+func (s *Scheduler) closeJobLockBestEffort(jobLock JobLockInterface, jobID string) {
+	if jobLock == nil {
+		return
+	}
+	if closeErr := jobLock.Close(); closeErr != nil {
+		SchedulerJobExecutionLog(s.logger).Warn(LogEventSchedulerJobExecFailedCloseJobLock).
+			JobID(jobID).
+			WithError(closeErr).
+			Log()
+	}
+}
 
-		// Then a slot from the global test budget, so total concurrency is bounded by the host and
-		// not by how many distinct packages happen to be in flight.
-		//
-		// Ordered after the per-package slot deliberately. Acquiring the global slot first would let
-		// several jobs queued on one hot package sit on global slots while other packages starve;
-		// this way a job waiting for the global budget holds only its own package's slot, which was
-		// already limited to one.
-		if err := s.acquireGlobalTestJobSlot(ctx); err != nil {
-			s.recordDispatchAttemptDropped("execute_job", jobExecReasonGlobalTestConcurrencyLimit, job, err)
-			SchedulerJobExecutionLog(s.logger).Warn("scheduler: failed to acquire global test concurrency slot").
+func (s *Scheduler) acquireJobConcurrencySlots(ctx context.Context, job *ScheduledJob) (func(), bool) {
+	if job.JobType != jobTypeRunWrapper || s.packageConcurrencyLimiter == nil {
+		return func() {}, true
+	}
+	packagePath := circuitbreaker.ExtractPackagePathFromRunWrapperCommand(job.Command, job.CommandArgs)
+	acquiredPkg := false
+	if s.packageConcurrencyLimiter.ShouldLimit(packagePath) {
+		if err := s.packageConcurrencyLimiter.Acquire(ctx, packagePath); err != nil {
+			s.recordDispatchAttemptDropped("execute_job", jobExecReasonPackageConcurrencyLimit, job, err)
+			SchedulerJobExecutionLog(s.logger).Warn(LogEventSchedulerJobExecFailedAcquirePackageConcurrencySlot).
 				JobID(job.ID).
+				String("package_path", packagePath).
 				WithError(err).
 				Log()
-			s.reenqueueTriggerAfterDispatchDrop(job, jobExecReasonGlobalTestConcurrencyLimit)
-			return
+			s.reenqueueTriggerAfterDispatchDrop(job, jobExecReasonPackageConcurrencyLimit)
+			return nil, false
 		}
-		defer s.releaseGlobalTestJobSlot()
+		acquiredPkg = true
 	}
-
-	// Lock and concurrency slots acquired successfully; clear any dispatch drop retries
-	s.clearDispatchDropRetryCount(job.ID)
-
-	// Mark as running
-	if err := concurrency.RunInLockWithLogger(
-		&job.RunningMu, LockNameSchedulerJobMarkRunning, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			job.Running = true
-			return nil
-		},
-	); err != nil {
-		SchedulerJobExecutionLog(s.logger).Warn("Failed to mark job as running under lock").WithError(err).Log()
+	if err := s.acquireGlobalTestJobSlot(ctx); err != nil {
+		if acquiredPkg {
+			s.packageConcurrencyLimiter.Release(packagePath)
+		}
+		s.recordDispatchAttemptDropped("execute_job", jobExecReasonGlobalTestConcurrencyLimit, job, err)
+		SchedulerJobExecutionLog(s.logger).Warn("scheduler: failed to acquire global test concurrency slot").
+			JobID(job.ID).
+			WithError(err).
+			Log()
+		s.reenqueueTriggerAfterDispatchDrop(job, jobExecReasonGlobalTestConcurrencyLimit)
+		return nil, false
 	}
-	s.mirrorRunningStateToLiveJob(job, true, nil, nil)
+	return func() {
+		s.releaseGlobalTestJobSlot()
+		if acquiredPkg {
+			s.packageConcurrencyLimiter.Release(packagePath)
+		}
+	}, true
+}
 
-	// Register with conflict manager
-	s.conflictMgr.RegisterRunning(job)
-	// Use callback (not defer) for predictable execution order
-	unregisterCallback := func() {
-		s.conflictMgr.UnregisterRunning(job)
-	}
-
-	// Execution clock starts here (after trigger-queue wait, conflicts, job lock, and package slot).
-	// max_runtime_seconds applies only to this phase, not time spent queued for a worker or package limiter.
-	executionStart := time.Now()
-
-	// Use WithoutCancel(ctx) so the dispatch context's long queue/ceiling safety deadline does not
-	// cap execution; only max_runtime_seconds applies while the handler runs.
-	var execCtx context.Context
-	var cancel context.CancelFunc
-	if job.MaxRuntimeSeconds > 0 {
-		execCtx, cancel = context.WithTimeout(
-			context.WithoutCancel(ctx),
-			time.Duration(job.MaxRuntimeSeconds)*time.Second,
-		)
-	} else {
-		execCtx, cancel = context.WithCancel(context.WithoutCancel(ctx))
-	}
-	defer cancel()
-
-	// Store execution context for potential cancellation
-	_ = concurrency.RunInLockWithLogger(
-		&job.RunningMu, LockNameSchedulerJobStoreContext, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			job.executionCtx = execCtx
-			job.executionCancel = cancel
-			return nil
-		},
-	)
-	s.mirrorRunningStateToLiveJob(job, true, execCtx, cancel)
-
-	// Coordination kernel (CRIT-9040): register execution with lease + publish "started".
+func (s *Scheduler) registerJobExecutionStart(job *ScheduledJob, executionStart time.Time) string {
 	var executionID string
 	if s.stateRegistry != nil {
 		executionID = fmt.Sprintf("exec-%d-%d", executionStart.Unix(), os.Getpid())
@@ -753,7 +678,7 @@ func (s *Scheduler) executeJob(ctx context.Context, job *ScheduledJob, handler J
 		}
 	}
 	if executionID != emptyValue && s.coordinationChannel != nil {
-		_ = s.coordinationChannel.PublishEvent(Event{
+		if err := s.coordinationChannel.PublishEvent(Event{
 			Type:           "job_execution_started",
 			Timestamp:      time.Now().UTC(),
 			JobID:          job.ID,
@@ -764,50 +689,39 @@ func (s *Scheduler) executeJob(ctx context.Context, job *ScheduledJob, handler J
 				objects.FieldKeyJobType:  job.JobType,
 				objects.FieldKeyCategory: job.Category,
 			},
-		})
-	}
-
-	// Pool workers (goroutinelabels) recover panics without re-panicking, so a panic in the
-	// handler would otherwise skip CompleteExecution and leave job_execution in_progress on disk,
-	// causing timer jobs (e.g. SCH-cache-prewarm cache_prewarm) to be skipped forever.
-	var operationID string
-	var opCallback concurrency.OperationCallback
-
-	defer func() {
-		if r := recover(); r != nil {
-			panicErr := errfmt.Errorf("panic in executeJob: %v", r)
-			if executionID != emptyValue && s.stateRegistry != nil {
-				_ = s.stateRegistry.CompleteExecution(job.ID, executionID, "failed")
-				if s.coordinationChannel != nil {
-					_ = s.coordinationChannel.PublishEvent(Event{
-						Type:           "job_execution_failed",
-						Timestamp:      time.Now().UTC(),
-						JobID:          job.ID,
-						ExecutionID:    executionID,
-						ProcessID:      os.Getpid(),
-						PolicyDecision: "failed",
-						Metadata:       map[string]any{"error": panicErr.Error()},
-					})
-				}
-			}
-			s.executeJobAfterHandlerReturns(ctx, job, panicErr, executionStart, executionID, opCallback, operationID, unregisterCallback)
+		}); err != nil {
+			logging.LogSwallowedError(err)
 		}
-	}()
-
-	if s.metrics != nil {
-		s.metrics.RecordJobExecutionStarted(job.ID, job.JobType)
 	}
+	return executionID
+}
 
-	// Update last run time
-	now := time.Now()
-	job.LastRunAt = &now
-	s.clearImmediateDispatchPending(job.ID)
+func (s *Scheduler) failExecutionInCoordination(jobID, executionID, errMsg string) {
+	if executionID == emptyValue || s.stateRegistry == nil {
+		return
+	}
+	if err := s.stateRegistry.CompleteExecution(jobID, executionID, jobExecStateFailed); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	if s.coordinationChannel == nil {
+		return
+	}
+	if err := s.coordinationChannel.PublishEvent(Event{
+		Type:           jobExecEventFailed,
+		Timestamp:      time.Now().UTC(),
+		JobID:          jobID,
+		ExecutionID:    executionID,
+		ProcessID:      os.Getpid(),
+		PolicyDecision: jobExecStateFailed,
+		Metadata:       map[string]any{"error": errMsg},
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
 
-	// Create high-level operation callback for this job execution
-	// This provides a canonical lifecycle view on top of the more granular
-	// coordinator events already emitted via createJobAuditEvent
-	operationID = fmt.Sprintf("scheduler_job_%s_%d", job.ID, executionStart.UnixNano())
-
+func (s *Scheduler) initJobOperationCallback(ctx context.Context, job *ScheduledJob, executionStart time.Time) (concurrency.OperationCallback, string) {
+	operationID := fmt.Sprintf("scheduler_job_%s_%d", job.ID, executionStart.UnixNano())
+	var opCallback concurrency.OperationCallback
 	if ctxOp := ctx.Value(operationCallbackContextKey{}); ctxOp != nil {
 		if cb, ok := ctxOp.(concurrency.OperationCallback); ok {
 			opCallback = cb
@@ -827,7 +741,6 @@ func (s *Scheduler) executeJob(ctx context.Context, job *ScheduledJob, handler J
 			opCallback = &concurrency.NoOpOperationCallback{}
 		}).Run()
 	}).Run()
-	// Emit start event with job metadata (noop-safe)
 	opCallback.OnStart(operationID, map[string]any{
 		"operation_type": "scheduler_job_execution",
 		KeyJobID:         job.ID,
@@ -835,33 +748,137 @@ func (s *Scheduler) executeJob(ctx context.Context, job *ScheduledJob, handler J
 		KeyCategory:      job.Category,
 		KeyJobTitle:      job.Title,
 	})
+	return opCallback, operationID
+}
 
-	// Create audit event for job start (BLI-TDE-AUDIT-FAILCLOSED-001: fail-closed if audit persist fails)
+func (s *Scheduler) startTransactionalHandlerIfNeeded(execCtx context.Context, job *ScheduledJob, handler JobHandler) (JobHandler, transactionalCommitter) {
+	if !job.Transactional {
+		return handler, nil
+	}
+	SchedulerJobExecutionLog(s.logger).Debug(LogEventSchedulerJobExecTransactionalMode).
+		WithFields(jobLogFields(job)...).
+		Log()
+	wrapper, txErr := newTransactionalWrapper(execCtx, s.storage)
+	if txErr != nil {
+		SchedulerJobExecutionLog(s.logger).Warn(LogEventSchedulerJobExecFailedCreateTransactionalWrapper).
+			JobID(job.ID).
+			WithError(txErr).
+			Log()
+		return handler, nil
+	}
+	return s.createHandlerWithStorage(job, wrapper), wrapper
+}
+
+func executionContextWithTimeout(ctx context.Context, job *ScheduledJob) (context.Context, context.CancelFunc) {
+	if job.MaxRuntimeSeconds > 0 {
+		return context.WithTimeout(
+			context.WithoutCancel(ctx),
+			time.Duration(job.MaxRuntimeSeconds)*time.Second,
+		)
+	}
+	return context.WithCancel(context.WithoutCancel(ctx))
+}
+
+func (s *Scheduler) handleConflictRejected(job *ScheduledJob) {
+	if s.metrics != nil {
+		s.metrics.RecordConflictDetected(job.ID, job.JobType)
+	}
+	s.recordDispatchAttemptDropped("execute_job", jobExecReasonConflict, job)
+	if job.TriggerType != TriggerTypeTimer {
+		s.reenqueueTriggerAfterDispatchDrop(job, jobExecReasonConflict)
+	}
+	SchedulerJobExecutionLog(s.logger).Debug(LogEventSchedulerJobExecSkippingConflict).
+		JobID(job.ID).
+		SchedulerJobType(job.JobType).
+		JobCategory(job.Category).
+		Log()
+}
+
+// executeJob executes a scheduled job with conflict management and timeout.
+func (s *Scheduler) executeJob(ctx context.Context, job *ScheduledJob, handler JobHandler) {
+	defer CloseJobLogWriter(s.getProjectRoot(), job.ID)
+
+	if !s.prepareJobForExecution(ctx, job) || !s.evaluateJobCoordinationPolicy(job) {
+		return
+	}
+
+	canRun := s.conflictMgr.TryRegisterRunning(job)
+	if canRun {
+		defer s.conflictMgr.UnregisterRunning(job)
+	}
+	if s.metrics != nil {
+		s.metrics.RecordConflictCheck(job.ID, canRun)
+	}
+	if !canRun {
+		s.handleConflictRejected(job)
+		return
+	}
+
+	jobLock, ok := s.acquireDistributedJobLock(ctx, job)
+	if !ok {
+		return
+	}
+	defer s.closeJobLockBestEffort(jobLock, job.ID)
+
+	releaseSlots, ok := s.acquireJobConcurrencySlots(ctx, job)
+	if !ok {
+		return
+	}
+	defer releaseSlots()
+	s.clearDispatchDropRetryCount(job.ID)
+
+	if err := concurrency.RunInLockWithLogger(
+		&job.RunningMu, LockNameSchedulerJobMarkRunning, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			job.Running = true
+			return nil
+		},
+	); err != nil {
+		SchedulerJobExecutionLog(s.logger).Warn("Failed to mark job as running under lock").WithError(err).Log()
+	}
+	s.mirrorRunningStateToLiveJob(job, true, nil, nil)
+
+	s.conflictMgr.RegisterRunning(job)
+	unregisterCallback := func() { s.conflictMgr.UnregisterRunning(job) }
+
+	executionStart := time.Now()
+	execCtx, cancel := executionContextWithTimeout(ctx, job)
+	defer cancel()
+
+	runInSchedulerLock(&job.RunningMu, LockNameSchedulerJobStoreContext, func() error {
+		job.executionCtx = execCtx
+		job.executionCancel = cancel
+		return nil
+	})
+	s.mirrorRunningStateToLiveJob(job, true, execCtx, cancel)
+
+	executionID := s.registerJobExecutionStart(job, executionStart)
+	var operationID string
+	var opCallback concurrency.OperationCallback
+	defer func() {
+		if r := recover(); r != nil {
+			panicErr := errfmt.Errorf("panic in executeJob: %v", r)
+			s.failExecutionInCoordination(job.ID, executionID, panicErr.Error())
+			s.executeJobAfterHandlerReturns(ctx, job, panicErr, executionStart, executionID, opCallback, operationID, unregisterCallback)
+		}
+	}()
+
+	if s.metrics != nil {
+		s.metrics.RecordJobExecutionStarted(job.ID, job.JobType)
+	}
+	now := time.Now()
+	job.LastRunAt = &now
+	s.clearImmediateDispatchPending(job.ID)
+
+	opCallback, operationID = s.initJobOperationCallback(ctx, job, executionStart)
 	if err := s.createJobAuditEvent(ctx, auditEventSchedulerStarted, job.ID, job.JobType, job.Category, true, 0, nil); err != nil {
 		auditErr := fmt.Errorf("fail-closed: job start audit persist failed: %w", err)
-		if executionID != emptyValue && s.stateRegistry != nil {
-			_ = s.stateRegistry.CompleteExecution(job.ID, executionID, "failed")
-			if s.coordinationChannel != nil {
-				_ = s.coordinationChannel.PublishEvent(Event{
-					Type:           "job_execution_failed",
-					Timestamp:      time.Now().UTC(),
-					JobID:          job.ID,
-					ExecutionID:    executionID,
-					ProcessID:      os.Getpid(),
-					PolicyDecision: "failed",
-					Metadata:       map[string]any{"error": auditErr.Error()},
-				})
-			}
-		}
+		s.failExecutionInCoordination(job.ID, executionID, auditErr.Error())
 		s.executeJobAfterHandlerReturns(ctx, job, auditErr, executionStart, executionID, opCallback, operationID, unregisterCallback)
 		return
 	}
 
-	// Append category index entry so maintenance/testing/etc. jobs are easy to locate by category.
 	appendCategoryLogEntry(s.getProjectRoot(), job, "started", 0, nil)
-
-	// Write per-job events for non-run_wrapper jobs (run_wrapper writes its own detailed events to the same path)
-	// Location: JobEventsFilePath (per-job dir, churn-runs/, or test-bundles per job_log_paths.go).
 	if job.JobType != jobTypeRunWrapper {
 		writeJobLogEntry(s.getProjectRoot(), job.ID, map[string]any{
 			KeyTimestamp: zqktime.FormatRFC3339UTC(executionStart),
@@ -871,119 +888,88 @@ func (s *Scheduler) executeJob(ctx context.Context, job *ScheduledJob, handler J
 		})
 	}
 
-	// If transactional mode is enabled, wrap storage operations in a transaction
-	var txWrapper *storagepkg.TransactionalStorageWrapper
-	var transactionalHandler JobHandler
-	if job.Transactional {
-		SchedulerJobExecutionLog(s.logger).Debug(LogEventSchedulerJobExecTransactionalMode).
-			WithFields(jobLogFields(job)...).
-			Log()
-
-		// Create transaction-aware storage wrapper
-		wrapper, txErr := storagepkg.NewTransactionalStorageWrapper(execCtx, s.storage)
-		when.When(func() bool { return txErr != nil }).Then(func() {
-			SchedulerJobExecutionLog(s.logger).Warn(LogEventSchedulerJobExecFailedCreateTransactionalWrapper).
-				JobID(job.ID).
-				WithError(txErr).
-				Log()
-		}).OrElse(func() {
-			txWrapper = wrapper
-			transactionalHandler = s.createHandlerWithStorage(job, wrapper)
-		}).Run()
-	}
-
-	// Use transactional handler if available, otherwise use original handler
-	execHandler := handler
-	if transactionalHandler != nil {
-		execHandler = transactionalHandler
-	}
-
-	// CRITICAL: Execute job with retry logic for 99.999% reliability (see runSchedulerJobHandlerWithRetry).
-	err = s.runSchedulerJobHandlerWithRetry(ctx, execCtx, job, execHandler, txWrapper, executionStart)
-
+	execHandler, txWrapper := s.startTransactionalHandlerIfNeeded(execCtx, job, handler)
+	err := s.runSchedulerJobHandlerWithRetry(ctx, execCtx, job, execHandler, txWrapper, executionStart)
 	s.executeJobAfterHandlerReturns(ctx, job, err, executionStart, executionID, opCallback, operationID, unregisterCallback)
 }
 
-// handleJobExecutionOutcome logs result, writes job log, emits audit/op callbacks, reports issues, and sends notifications.
-// When the job ran successfully but had internal issues (e.g. test bundle ran but some tests failed), we do not create
-// error-level entries: we log a warning, append to .zqk/scheduler/issues.json (maintenance), and emit completed so logs stay clean.
-func (s *Scheduler) handleJobExecutionOutcome(ctx context.Context, job *ScheduledJob, err error, duration time.Duration, opCallback concurrency.OperationCallback, operationID string) {
-	if err != nil {
-		// Job ran successfully (e.g. test bundle executed) but had internal issues (e.g. test failures). Treat as success for
-		// logging/audit so we don't create error entries; log warning and append to issues.json for maintenance.
-		if strings.Contains(err.Error(), TestBundleSuccessWithFailuresPrefix) {
-			fields := append(jobLogFieldsWithCategoryAndDuration(job, duration), logging.String(KeyError, err.Error()))
-			SchedulerJobExecutionLog(s.logger).Warn(LogEventSchedulerJobExecCompletedWithInternalIssues).
-				WithFields(fields...).
-				Log()
-			if opCallback != nil {
-				opCallback.OnComplete(operationID, map[string]any{
-					KeyJobID:   job.ID,
-					KeyJobType: job.JobType,
-					KeySuccess: true,
-					KeyError:   err.Error(),
-				}, duration)
-			}
-			if auditErr := s.createJobAuditEvent(ctx, auditEventSchedulerCompleted, job.ID, job.JobType, job.Category, true, duration, nil); auditErr != nil {
-				SchedulerJobExecutionLog(s.logger).Error("fail-closed: job completed audit persist failed", auditErr).
-					WithFields(jobLogFieldsWithCategoryAndDuration(job, duration)...).
-					Log()
-			}
-			ReportIssue(s.getProjectRoot(), job.ID, job.JobType, err.Error())
-			return
-		}
-
-		eventType := jobExecStateFailed
-		if strings.Contains(err.Error(), "timed out") {
-			eventType = jobExecEventTypeTimeout
-		}
-		if job.JobType != jobTypeRunWrapper {
-			writeJobLogEntry(s.getProjectRoot(), job.ID, map[string]any{
-				KeyTimestamp: zqktime.NowRFC3339UTC(),
-				KeyJobID:     job.ID,
-				KeyJobType:   job.JobType,
-				KeyEventType: eventType,
-				KeyDuration:  duration.String(),
-				KeyError:     err.Error(),
-			})
-		}
-		// Category index: failed/timeout entries for quick scanning by category.
-		appendCategoryLogEntry(s.getProjectRoot(), job, eventType, duration, err)
-		logger := s.logger
-		if logger == nil {
-			logger = logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-		}
-		SchedulerJobExecutionLog(logger).Error(LogEventSchedulerJobExecFailed,
-			err).
-			WithFields(jobLogFieldsWithCategoryAndDuration(job, duration)...).
-			Log()
-		if opCallback != nil {
-			opCallback.OnError(operationID, err)
-		}
-		if auditErr := s.createJobAuditEvent(ctx, auditEventSchedulerFailed, job.ID, job.JobType, job.Category, false, duration, err); auditErr != nil {
-			SchedulerJobExecutionLog(logger).Error("fail-closed: job failed audit persist failed", auditErr).
-				WithFields(jobLogFieldsWithCategoryAndDuration(job, duration)...).
-				Log()
-		}
-		ReportIssue(s.getProjectRoot(), job.ID, job.JobType, err.Error())
-		if job.JobType != jobTypeRunWrapper && s.notificationContext != nil {
-			notif := CreateJobNotification(
-				job.ID,
-				job.JobType,
-				job.Category,
-				"failed",
-				PriorityHigh,
-				duration,
-				err,
-				map[string]any{
-					KeyJobTitle:       job.Title,
-					KeyJobDescription: job.Description,
-				},
-			)
-			s.notificationContext.Notify(notif)
-		}
+func (s *Scheduler) notifyJobOutcome(job *ScheduledJob, status string, priority NotificationPriority, duration time.Duration, err error) {
+	if job.JobType == jobTypeRunWrapper || s.notificationContext == nil {
 		return
 	}
+	notif := CreateJobNotification(
+		job.ID,
+		job.JobType,
+		job.Category,
+		status,
+		priority,
+		duration,
+		err,
+		map[string]any{
+			KeyJobTitle:       job.Title,
+			KeyJobDescription: job.Description,
+		},
+	)
+	s.notificationContext.Notify(notif)
+}
+
+func (s *Scheduler) handleJobExecutionInternalIssues(ctx context.Context, job *ScheduledJob, err error, duration time.Duration, opCallback concurrency.OperationCallback, operationID string) {
+	fields := append(jobLogFieldsWithCategoryAndDuration(job, duration), logging.String(KeyError, err.Error()))
+	SchedulerJobExecutionLog(s.logger).Warn(LogEventSchedulerJobExecCompletedWithInternalIssues).
+		WithFields(fields...).
+		Log()
+	if opCallback != nil {
+		opCallback.OnComplete(operationID, map[string]any{
+			KeyJobID:   job.ID,
+			KeyJobType: job.JobType,
+			KeySuccess: true,
+			KeyError:   err.Error(),
+		}, duration)
+	}
+	if auditErr := s.createJobAuditEvent(ctx, auditEventSchedulerCompleted, job.ID, job.JobType, job.Category, true, duration, nil); auditErr != nil {
+		SchedulerJobExecutionLog(s.logger).Error("fail-closed: job completed audit persist failed", auditErr).
+			WithFields(jobLogFieldsWithCategoryAndDuration(job, duration)...).
+			Log()
+	}
+	ReportIssue(s.getProjectRoot(), job.ID, job.JobType, err.Error())
+}
+
+func (s *Scheduler) handleJobExecutionFailure(ctx context.Context, job *ScheduledJob, err error, duration time.Duration, opCallback concurrency.OperationCallback, operationID string) {
+	eventType := jobExecStateFailed
+	if strings.Contains(err.Error(), "timed out") {
+		eventType = jobExecEventTypeTimeout
+	}
+	if job.JobType != jobTypeRunWrapper {
+		writeJobLogEntry(s.getProjectRoot(), job.ID, map[string]any{
+			KeyTimestamp: zqktime.NowRFC3339UTC(),
+			KeyJobID:     job.ID,
+			KeyJobType:   job.JobType,
+			KeyEventType: eventType,
+			KeyDuration:  duration.String(),
+			KeyError:     err.Error(),
+		})
+	}
+	appendCategoryLogEntry(s.getProjectRoot(), job, eventType, duration, err)
+	logger := s.logger
+	if logger == nil {
+		logger = logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	}
+	SchedulerJobExecutionLog(logger).Error(LogEventSchedulerJobExecFailed, err).
+		WithFields(jobLogFieldsWithCategoryAndDuration(job, duration)...).
+		Log()
+	if opCallback != nil {
+		opCallback.OnError(operationID, err)
+	}
+	if auditErr := s.createJobAuditEvent(ctx, auditEventSchedulerFailed, job.ID, job.JobType, job.Category, false, duration, err); auditErr != nil {
+		SchedulerJobExecutionLog(logger).Error("fail-closed: job failed audit persist failed", auditErr).
+			WithFields(jobLogFieldsWithCategoryAndDuration(job, duration)...).
+			Log()
+	}
+	ReportIssue(s.getProjectRoot(), job.ID, job.JobType, err.Error())
+	s.notifyJobOutcome(job, "failed", PriorityHigh, duration, err)
+}
+
+func (s *Scheduler) handleJobExecutionSuccess(ctx context.Context, job *ScheduledJob, duration time.Duration, opCallback concurrency.OperationCallback, operationID string) {
 	if job.JobType != jobTypeRunWrapper {
 		writeJobLogEntry(s.getProjectRoot(), job.ID, map[string]any{
 			KeyTimestamp: zqktime.NowRFC3339UTC(),
@@ -993,7 +979,6 @@ func (s *Scheduler) handleJobExecutionOutcome(ctx context.Context, job *Schedule
 			KeyDuration:  duration.String(),
 		})
 	}
-	// Category index: completed entry so frequency and outcome per category are visible.
 	appendCategoryLogEntry(s.getProjectRoot(), job, "completed", duration, nil)
 	SchedulerJobExecutionLog(s.logger).Info(LogEventSchedulerJobExecCompleted).
 		WithFields(jobLogFieldsWithCategoryAndDuration(job, duration)...).
@@ -1010,66 +995,60 @@ func (s *Scheduler) handleJobExecutionOutcome(ctx context.Context, job *Schedule
 			WithFields(jobLogFieldsWithCategoryAndDuration(job, duration)...).
 			Log()
 	}
-	if job.JobType != jobTypeRunWrapper && s.notificationContext != nil {
-		notif := CreateJobNotification(
-			job.ID,
-			job.JobType,
-			job.Category,
-			"completed",
-			PriorityMedium,
-			duration,
-			nil,
-			map[string]any{
-				KeyJobTitle:       job.Title,
-				KeyJobDescription: job.Description,
-			},
-		)
-		s.notificationContext.Notify(notif)
+	s.notifyJobOutcome(job, "completed", PriorityMedium, duration, nil)
+}
+
+// handleJobExecutionOutcome logs result, writes job log, emits audit/op callbacks, reports issues, and sends notifications.
+// When the job ran successfully but had internal issues (e.g. test bundle ran but some tests failed), we do not create
+// error-level entries: we log a warning, append to .zqk/scheduler/issues.json (maintenance), and emit completed so logs stay clean.
+func (s *Scheduler) handleJobExecutionOutcome(ctx context.Context, job *ScheduledJob, err error, duration time.Duration, opCallback concurrency.OperationCallback, operationID string) {
+	if err == nil {
+		s.handleJobExecutionSuccess(ctx, job, duration, opCallback, operationID)
+		return
+	}
+	if strings.Contains(err.Error(), TestBundleSuccessWithFailuresPrefix) {
+		s.handleJobExecutionInternalIssues(ctx, job, err, duration, opCallback, operationID)
+		return
+	}
+	s.handleJobExecutionFailure(ctx, job, err, duration, opCallback, operationID)
+}
+
+func (s *Scheduler) flushSchedulerJobListingIndexBestEffort() {
+	if err := caspkg.GetListingIndexWriteQueueForProjectRoot(s.getProjectRoot()).FlushKind(objects.KindSchedulerJob, 2*time.Second); err != nil {
+		logging.LogSwallowedError(err)
 	}
 }
 
-// updateJobInStorage updates the job's last_run_at and next_run_at in storage,
-// and guarantees enabled timer jobs retain a valid armed cron entry after execution.
-func (s *Scheduler) updateJobInStorage(ctx context.Context, job *ScheduledJob) {
-	liveJob := job
-	_ = concurrency.RunInRLockWithLogger(
-		&s.jobsMu, LockNameSchedulerJobInCache, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if cur, ok := s.jobs[job.ID]; ok && cur != nil {
-				liveJob = cur
-			}
-			return nil
-		},
-	)
-
-	// Ensure an enabled timer job still has a valid armed cron entry after finishing a run
-	// (e.g. if ReloadJobs or AdmitJobFromStorage left it without a live cron entry).
+func (s *Scheduler) ensureTimerJobArmedAndResolveLive(job *ScheduledJob) *ScheduledJob {
+	liveJob := s.getLiveJob(job.ID)
+	if liveJob == nil {
+		liveJob = job
+	}
 	pauseBlocks := s.onlyManualJobs && !s.isJobsPausedScheduleExempt(liveJob.ID)
 	if liveJob.Enabled && liveJob.TriggerType == TriggerTypeTimer && liveJob.ScheduleExpr != emptyValue && !pauseBlocks && s.cron != nil {
 		if liveJob.CronEntryID == 0 || !s.cron.Entry(liveJob.CronEntryID).Valid() {
-			_ = concurrency.RunInLockWithLogger(
-				&s.jobsMu, LockNameSchedulerLoadAndScheduleJobs, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					target := liveJob
-					if cur, ok := s.jobs[job.ID]; ok && cur != nil {
-						target = cur
+			runInSchedulerLock(&s.jobsMu, LockNameSchedulerLoadAndScheduleJobs, func() error {
+				target := liveJob
+				if cur, ok := s.jobs[job.ID]; ok && cur != nil {
+					target = cur
+				}
+				if s.handlerFactory != nil && target.Enabled && target.TriggerType == TriggerTypeTimer && target.ScheduleExpr != emptyValue &&
+					(target.CronEntryID == 0 || !s.cron.Entry(target.CronEntryID).Valid()) {
+					if err := s.scheduleTimerJob(target); err == nil {
+						liveJob = target
 					}
-					if s.handlerFactory != nil && target.Enabled && target.TriggerType == TriggerTypeTimer && target.ScheduleExpr != emptyValue &&
-						(target.CronEntryID == 0 || !s.cron.Entry(target.CronEntryID).Valid()) {
-						if err := s.scheduleTimerJob(target); err == nil {
-							liveJob = target
-						}
-					}
-					return nil
-				},
-			)
+				}
+				return nil
+			})
 		}
 	}
 	if liveJob != job && liveJob.CronEntryID != 0 {
 		job.CronEntryID = liveJob.CronEntryID
 	}
+	return liveJob
+}
 
-	// Get the job entry from cron to calculate next run (prefer liveJob's CronEntryID if reloaded mid-run).
+func (s *Scheduler) syncNextRunTimestamp(job, liveJob *ScheduledJob) {
 	var nextRun time.Time
 	if s.cron != nil {
 		if entry := s.cron.Entry(liveJob.CronEntryID); entry.Valid() {
@@ -1083,22 +1062,25 @@ func (s *Scheduler) updateJobInStorage(ctx context.Context, job *ScheduledJob) {
 			nextRun = schedule.Next(time.Now())
 		}
 	}
-	if !nextRun.IsZero() {
-		job.NextRunAt = &nextRun
-		if liveJob != job {
-			_ = concurrency.RunInLockWithLogger(
-				&liveJob.RunningMu, LockNameSchedulerJobClearContext, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					t := nextRun
-					liveJob.NextRunAt = &t
-					return nil
-				},
-			)
-		}
+	if nextRun.IsZero() {
+		return
 	}
+	job.NextRunAt = &nextRun
+	if liveJob != job {
+		runInSchedulerLock(&liveJob.RunningMu, LockNameSchedulerJobClearContext, func() error {
+			t := nextRun
+			liveJob.NextRunAt = &t
+			return nil
+		})
+	}
+}
 
-	// Update the scheduler_job object
-	// Format timestamps as UTC with Z suffix (YYYY-MM-DDTHH:MM:SSZ) to match validation pattern
+// updateJobInStorage updates the job's last_run_at and next_run_at in storage,
+// and guarantees enabled timer jobs retain a valid armed cron entry after execution.
+func (s *Scheduler) updateJobInStorage(ctx context.Context, job *ScheduledJob) {
+	liveJob := s.ensureTimerJobArmedAndResolveLive(job)
+	s.syncNextRunTimestamp(job, liveJob)
+
 	updateData := map[string]any{}
 	if job.LastRunAt != nil {
 		updateData[objects.FieldKeyLastRunAt] = zqktime.FormatRFC3339UTCPtr(job.LastRunAt)
@@ -1113,8 +1095,6 @@ func (s *Scheduler) updateJobInStorage(ctx context.Context, job *ScheduledJob) {
 		}
 	}
 
-	// Actually update the job object in storage
-	// Use system security context since this is an internal scheduler operation
 	lastRunAtStr := ""
 	if job.LastRunAt != nil {
 		lastRunAtStr = zqktime.FormatRFC3339UTCPtr(job.LastRunAt)
@@ -1135,7 +1115,7 @@ func (s *Scheduler) updateJobInStorage(ctx context.Context, job *ScheduledJob) {
 			String("last_run_at", lastRunAtStr).
 			String("enabled", fmt.Sprintf("%v", job.Enabled)).
 			Log()
-		_ = caspkg.GetListingIndexWriteQueueForProjectRoot(s.getProjectRoot()).FlushKind(objects.KindSchedulerJob, 2*time.Second) //nolint:errcheck // best-effort
+		s.flushSchedulerJobListingIndexBestEffort()
 	}).Run()
 }
 
@@ -1154,16 +1134,13 @@ func (s *Scheduler) disableJobInStorage(ctx context.Context, job *ScheduledJob) 
 	}
 	job.Enabled = false
 	job.Status = StatusDisabled
-	_ = concurrency.RunInLockWithLogger(
-		&s.jobsMu, "scheduler.disable_job", logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if j, exists := s.jobs[job.ID]; exists && j != nil {
-				j.Enabled = false
-				j.Status = StatusDisabled
-			}
-			return nil
-		},
-	)
+	runInSchedulerLock(&s.jobsMu, "scheduler.disable_job", func() error {
+		if j, exists := s.jobs[job.ID]; exists && j != nil {
+			j.Enabled = false
+			j.Status = StatusDisabled
+		}
+		return nil
+	})
 
 	// No permission check needed - this is an internal operation by the scheduler
 	// Update the scheduler_job object to disable it
@@ -1189,7 +1166,7 @@ func (s *Scheduler) disableJobInStorage(ctx context.Context, job *ScheduledJob) 
 			JobID(job.ID).
 			String("execution_mode", job.ExecutionMode).
 			Log()
-		_ = caspkg.GetListingIndexWriteQueueForProjectRoot(s.getProjectRoot()).FlushKind(objects.KindSchedulerJob, 2*time.Second) //nolint:errcheck // best-effort
+		s.flushSchedulerJobListingIndexBestEffort()
 	}).Run()
 }
 
@@ -1248,13 +1225,17 @@ func writeJobLogEntry(projectRoot, jobID string, entry map[string]any) {
 	if !useDirectWrite {
 		w, err := GetOrCreateJobLogWriter(projectRoot, jobID)
 		if err == nil && w != nil {
-			_ = w.WriteLine(data)
+			if writeErr := w.WriteLine(data); writeErr != nil {
+				logging.LogSwallowedError(writeErr)
+			}
 			return
 		}
 	}
 	// Fallback / maintenance: direct write so each line is visible on disk
 	eventsFilePath := JobEventsFilePath(projectRoot, jobID)
-	_ = fileutil.AppendJSONLine(eventsFilePath, entry)
+	if appendErr := fileutil.AppendJSONLine(eventsFilePath, entry); appendErr != nil {
+		logging.LogSwallowedError(appendErr)
+	}
 	maxLines := config.GetMaxJobLogLines(projectRoot)
 
 	trimJobLogFileIfNeeded(eventsFilePath, maxLines)
@@ -1283,13 +1264,17 @@ func trimJobLogFileIfNeeded(logFilePath string, maxLines int) {
 			lines = append(lines, line)
 		}
 	}
-	_ = f.Close()
+	if closeErr := f.Close(); closeErr != nil {
+		logging.LogSwallowedError(closeErr)
+	}
 	if sc.Err() != nil || len(lines) <= maxLines {
 		return
 	}
 	keep := lines[len(lines)-maxLines:]
 	content := strings.Join(keep, "\n") + "\n"
-	_ = fileutil.WriteSecureFile(logFilePath, []byte(content))
+	if writeErr := fileutil.WriteSecureFile(logFilePath, []byte(content)); writeErr != nil {
+		logging.LogSwallowedError(writeErr)
+	}
 }
 
 // dispatchContextForScheduledJob returns the context stored on triggeredJobWork for pool dispatch.
