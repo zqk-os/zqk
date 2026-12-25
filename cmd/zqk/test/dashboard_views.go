@@ -19,7 +19,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
-	"github.com/zqk-os/zqk/pkg/storage"
 )
 
 // isExemptTestCaseStatus reports whether a test_case status is legitimately exempt
@@ -151,11 +150,10 @@ func (s *DashboardState) isOrphanedTestCaseLocked(tcID string) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	factory, err := storage.NewStorageFactory(ctx, s.projectRoot)
-	if err != nil || factory == nil {
+	sp := resolveDashboardStorage(ctx, s.projectRoot)
+	if sp == nil {
 		return false
 	}
-	sp := factory.GetStorage()
 	secCtx := pkgctx.NewSystemSecurityContext()
 	obj, err := sp.Read(ctx, secCtx, tcID)
 	return err != nil || obj == nil
@@ -503,10 +501,10 @@ func buildLineageNode(readObj func(id string) map[string]any, id, kind string) *
 	obj := readObj(id)
 	node := &LineageNode{ID: id, Kind: kind, Status: objects.ObjectStatusNonexistent}
 	if obj != nil {
-		if st, ok := obj[objects.FieldKeyStatus].(string); ok && st != "" {
+		if st := objects.GetString(obj, objects.FieldKeyStatus); st != "" {
 			node.Status = st
 		}
-		if title, ok := obj[objects.FieldKeyTitle].(string); ok {
+		if title := objects.GetString(obj, objects.FieldKeyTitle); title != "" {
 			node.Title = title
 		}
 	}
@@ -540,7 +538,7 @@ func findRootLineageCandidate(readObj func(id string) map[string]any, reqRefs, b
 		if bliObj == nil {
 			continue
 		}
-		if planRef, ok := bliObj[objects.FieldKeyPriorityPlanRef].(string); ok && planRef != "" {
+		if planRef := objects.GetString(bliObj, objects.FieldKeyPriorityPlanRef); planRef != "" {
 			return planRef, objects.KindPriorityPlan
 		}
 		for _, gID := range lifecycle.StringRefsFromAny(bliObj[objects.FieldKeyGoalRefs]) {

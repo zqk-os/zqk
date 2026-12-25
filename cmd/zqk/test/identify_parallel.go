@@ -25,6 +25,7 @@ func runIdentifyParallel(cmd *cobra.Command, args []string, proc *cli.Processor)
 	searchPath := flags.String(cmd, "path")
 	safeOnly := flags.Bool(cmd, "safe-only")
 	unsafeOnly := flags.Bool(cmd, "unsafe-only")
+	format := flags.String(cmd, "format")
 	if err := flags.Err(); err != nil {
 		return errfmt.Newf("identify-parallel").Wrap(err)
 	}
@@ -49,7 +50,6 @@ func runIdentifyParallel(cmd *cobra.Command, args []string, proc *cli.Processor)
 		filtered = append(filtered, r)
 	}
 
-	format, _ := cmd.Flags().GetString("format")
 	if format == "json" || format == "yaml" {
 		return cli.FormatOutput(cmd, filtered)
 	}
