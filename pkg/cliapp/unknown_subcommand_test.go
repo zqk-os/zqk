@@ -28,7 +28,19 @@ func buildTestCommandTree() *cobra.Command {
 		Hidden: true,
 		RunE:   func(_ *cobra.Command, _ []string) error { return nil },
 	}
-	sys.AddCommand(check, stateCommit, hiddenRepair)
+	sysValidate := &cobra.Command{
+		Use:  "validate [object-id]",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(_ *cobra.Command, _ []string) error { return nil },
+	}
+	sys.AddCommand(check, stateCommit, hiddenRepair, sysValidate)
+
+	topValidate := &cobra.Command{Use: "validate"}
+	validateAgent := &cobra.Command{
+		Use:  "agent",
+		RunE: func(_ *cobra.Command, _ []string) error { return nil },
+	}
+	topValidate.AddCommand(validateAgent)
 
 	doCmd := &cobra.Command{
 		Use:  "do",
@@ -40,7 +52,7 @@ func buildTestCommandTree() *cobra.Command {
 	}
 	doCmd.AddCommand(doSub)
 
-	root.AddCommand(sys, doCmd)
+	root.AddCommand(sys, topValidate, doCmd)
 	return root
 }
 
@@ -97,6 +109,31 @@ func TestValidateUnknownSubcommand_RejectsUnknownUnderGroup(t *testing.T) {
 			args:        []string{"no-such-root-cmd", "--help"},
 			wantContain: []string{`unknown command "no-such-root-cmd" for "zqk"`},
 		},
+		{
+			name:        "runnable system validate with unknown subcommand and --help",
+			args:        []string{"system", "validate", "no-such-thing", "--help"},
+			wantContain: []string{`unknown command "no-such-thing" for "zqk system validate"`},
+		},
+		{
+			name:        "runnable system validate with unknown subcommand and -h",
+			args:        []string{"system", "validate", "no-such-thing", "-h"},
+			wantContain: []string{`unknown command "no-such-thing" for "zqk system validate"`},
+		},
+		{
+			name:        "runnable system validate via help command",
+			args:        []string{"help", "system", "validate", "no-such-thing"},
+			wantContain: []string{`unknown command "no-such-thing" for "zqk system validate"`},
+		},
+		{
+			name:        "system validate agent --help suggests top-level zqk validate agent",
+			args:        []string{"system", "validate", "agent", "--help"},
+			wantContain: []string{`unknown command "agent" for "zqk system validate"`, "Did you mean this?", "zqk validate agent"},
+		},
+		{
+			name:        "runnable command with positional token and --help",
+			args:        []string{"do", "BLI-123", "--help"},
+			wantContain: []string{`unknown command "BLI-123" for "zqk do"`},
+		},
 	}
 
 	for _, tc := range cases {
@@ -132,7 +169,15 @@ func TestValidateUnknownSubcommand_AllowsValidInvocations(t *testing.T) {
 		{"system", "check"},
 		{"system", "check", "--help"},
 		{"system", "repair-cas", "--help"},
-		{"do", "BLI-123", "--help"},
+		{"system", "validate", "--help"},
+		{"system", "validate", "-h"},
+		{"system", "validate", "BLI-123"},
+		{"system", "validate", "--", "--help"},
+		{"help", "system", "validate"},
+		{"validate", "agent", "--help"},
+		{"do", "--help"},
+		{"do", "BLI-123"},
+		{"do", "status", "--help"},
 		{"__complete", "system", "no-such"},
 	}
 

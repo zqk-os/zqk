@@ -22,6 +22,20 @@ var communityBootstrapDenylist = []string{
 	"orchestrate_batch",
 	"tpm_orchestration",
 	"/agent/orchestrate",
+	"cli_specs/healthchk",
+	"cli_specs/utility",
+	"cli_specs/system/validate/",
+	"cli_specs/mcp/svc/",
+	"cli_specs/daemon/service_cleanup_legacy",
+	"cli_specs/daemon/service_install",
+	"cli_specs/daemon/service_status",
+	"cli_specs/daemon/service_uninstall",
+	"cli_specs/graph/join_command",
+	"cli_specs/new/object_spec_kind",
+	"cli_specs/new/root_command",
+	"cli_specs/root/version_command",
+	"cli_specs/vendor/cursor/cursor_command",
+	"cli_specs/vendor/vendor_command",
 }
 
 func shouldExcludeCommunityCommandSpec(archivePath string) bool {
