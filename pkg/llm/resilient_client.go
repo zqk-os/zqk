@@ -70,7 +70,7 @@ type ResilientClient struct {
 	provider          string
 	model             string
 	endpoint          string
-	telemetryMgr      *telemetry.Manager
+	telemetryMgr      MetricRecorder
 	maxRetries        int
 	retryDelay        time.Duration
 	maxRetryDelay     time.Duration
@@ -179,10 +179,18 @@ func (r *ResilientClient) WithMetadata(provider, model, timeoutSource string) *R
 	return r
 }
 
+// MetricRecorder records telemetry metrics for resilient LLM calls.
+type MetricRecorder interface {
+	RecordMetric(ctx context.Context, name string, value float64, tags map[string]string)
+}
+
 // WithTelemetryManager overrides the telemetry manager used for latency and timeout metrics.
-func (r *ResilientClient) WithTelemetryManager(mgr *telemetry.Manager) *ResilientClient {
+func (r *ResilientClient) WithTelemetryManager(mgr MetricRecorder) *ResilientClient {
 	if r == nil {
 		return nil
+	}
+	if tm, ok := mgr.(*telemetry.Manager); ok && tm == nil {
+		mgr = nil
 	}
 	r.telemetryMgr = mgr
 	return r
@@ -243,7 +251,7 @@ func (r *ResilientClient) acquireSlot(ctx context.Context) (func(), error) {
 	}
 }
 
-func (r *ResilientClient) metricsManager() *telemetry.Manager {
+func (r *ResilientClient) metricsManager() MetricRecorder {
 	if r.telemetryMgr != nil {
 		return r.telemetryMgr
 	}
@@ -495,6 +503,153 @@ func (r *ResilientClient) wrapFailClosedError(err error, cb *CircuitBreaker) err
 	return fmt.Errorf("provider %q failed (circuit_breaker=%s): %w", provider, breakerState, err)
 }
 
+type attemptOutcome[T any] struct {
+	res          T
+	err          error
+	shouldReturn bool
+	shouldBreak  bool
+	hitDeadline  bool
+	nonRetryable bool
+}
+
+func runResilientAttempt[T any](
+	ctx, callCtx context.Context,
+	r *ResilientClient,
+	operation string,
+	cb *CircuitBreaker,
+	action func(context.Context) (T, error),
+) attemptOutcome[T] {
+	var out attemptOutcome[T]
+	release, slotErr := r.acquireSlot(callCtx)
+	if slotErr != nil {
+		out.err = slotErr
+		if isDeadlineOrTimeoutError(ctx, callCtx, slotErr) {
+			out.hitDeadline = true
+			out.err = r.wrapDeadlineError(ctx, callCtx, slotErr)
+		}
+		out.shouldBreak = true
+		return out
+	}
+
+	tCtx, cancel := r.withTimeout(callCtx)
+	start := time.Now()
+	res, err := action(tCtx)
+	elapsed := time.Since(start)
+	attemptErr := tCtx.Err()
+	cancel()
+	release()
+
+	out.res = res
+	out.err = err
+	if err == nil {
+		if cb != nil {
+			cb.RecordSuccess()
+		}
+		r.recordAttemptMetrics(callCtx, operation, elapsed, metricOutcomeSuccess)
+		out.shouldReturn = true
+		return out
+	}
+
+	out.nonRetryable = isNonRetryableLLMError(err)
+	if isDeadlineOrTimeoutError(ctx, tCtx, err) || errors.Is(attemptErr, context.DeadlineExceeded) {
+		out.hitDeadline = true
+		if cb != nil {
+			cb.RecordFailure()
+		}
+		r.recordAttemptMetrics(callCtx, operation, elapsed, metricOutcomeTimeout)
+		out.err = r.wrapDeadlineError(ctx, tCtx, err)
+		if ctx.Err() != nil || !r.hasRealFallback() {
+			out.shouldReturn = true
+		}
+		return out
+	}
+
+	r.recordAttemptMetrics(callCtx, operation, elapsed, metricOutcomeError)
+	if ctx.Err() != nil {
+		if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
+			out.err = cause
+		} else {
+			out.err = ctx.Err()
+		}
+		out.shouldReturn = true
+		return out
+	}
+	if !out.nonRetryable && cb != nil {
+		cb.RecordFailure()
+	}
+	return out
+}
+
+func waitForRetryBackoff(ctx, callCtx context.Context, r *ResilientClient, attempt int, lastErr error) (hitDeadline, shouldReturn, shouldBreak bool, err error) {
+	delay := r.computeBackoff(attempt, lastErr)
+	if deadline, ok := callCtx.Deadline(); ok {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return true, false, true, r.wrapDeadlineError(ctx, callCtx, context.DeadlineExceeded)
+		}
+		if delay > remaining {
+			delay = remaining
+		}
+	}
+	retryTimer := time.NewTimer(delay)
+	select {
+	case <-callCtx.Done():
+		if !retryTimer.Stop() {
+			select {
+			case <-retryTimer.C:
+			default:
+			}
+		}
+		if isDeadlineOrTimeoutError(ctx, callCtx, callCtx.Err()) {
+			return false, true, false, r.wrapDeadlineError(ctx, callCtx, callCtx.Err())
+		}
+		if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
+			return false, true, false, cause
+		}
+		return false, true, false, callCtx.Err()
+	case <-retryTimer.C:
+		return false, false, false, lastErr
+	}
+}
+
+func executeFallbackChain[T any](
+	callCtx context.Context,
+	r *ResilientClient,
+	circuitBlocked bool,
+	primaryErr error,
+	fallbackExec func(context.Context, Client) (T, error),
+) (T, bool, error) {
+	var zero T
+	chain := r.fallbackChain()
+	if primaryErr == nil || fallbackExec == nil || len(chain) == 0 || isNonRetryableLLMError(primaryErr) {
+		return zero, false, primaryErr
+	}
+	logger := logging.NewEventLogger(pkgctx.NewSystemContext())
+	var lastFallbackErr error
+	for idx, fb := range chain {
+		kind := "fallback"
+		if _, isMock := fb.(StaticMockClient); isMock {
+			kind = "static_mock"
+		} else if idx == 0 && r.secondary != nil {
+			kind = "secondary"
+		}
+		logging.FluentEvent(logger).Error("Primary LLM client failed, trying fallback", primaryErr).
+			String("fallback", kind).
+			Int("fallback_index", idx).
+			Bool("circuit_blocked", circuitBlocked).
+			Log()
+		fbRes, fbErr := fallbackExec(callCtx, fb)
+		if fbErr == nil {
+			return fbRes, true, nil
+		}
+		lastFallbackErr = fbErr
+	}
+	if lastFallbackErr != nil {
+		return zero, false, fmt.Errorf("all LLM providers failed (primary=%v; last_fallback=%w)", primaryErr, lastFallbackErr)
+	}
+	return zero, false, primaryErr
+}
+
 func executeWithRetry[T any](
 	ctx context.Context,
 	r *ResilientClient,
@@ -531,126 +686,40 @@ func executeWithRetry[T any](
 			}
 		}
 
-		release, slotErr := r.acquireSlot(callCtx)
-		if slotErr != nil {
-			err = slotErr
-			if isDeadlineOrTimeoutError(ctx, callCtx, slotErr) {
-				hitDeadline = true
-				err = r.wrapDeadlineError(ctx, callCtx, slotErr)
-			}
-			break
-		}
-
-		tCtx, cancel := r.withTimeout(callCtx)
-		start := time.Now()
-		res, err = action(tCtx)
-		elapsed := time.Since(start)
-		attemptErr := tCtx.Err()
-		cancel()
-		release()
-
-		if err == nil {
-			if cb != nil {
-				cb.RecordSuccess()
-			}
-			r.recordAttemptMetrics(callCtx, operation, elapsed, metricOutcomeSuccess)
-			return res, nil
-		}
-
-		nonRetryable := isNonRetryableLLMError(err)
-		if isDeadlineOrTimeoutError(ctx, tCtx, err) || errors.Is(attemptErr, context.DeadlineExceeded) {
+		outcome := runResilientAttempt(ctx, callCtx, r, operation, cb, action)
+		res = outcome.res
+		err = outcome.err
+		if outcome.hitDeadline {
 			hitDeadline = true
-			if cb != nil {
-				cb.RecordFailure()
-			}
-			r.recordAttemptMetrics(callCtx, operation, elapsed, metricOutcomeTimeout)
-			err = r.wrapDeadlineError(ctx, tCtx, err)
-			if ctx.Err() != nil {
-				return res, err
-			}
-			if !r.hasRealFallback() {
-				return res, err
-			}
-		} else {
-			r.recordAttemptMetrics(callCtx, operation, elapsed, metricOutcomeError)
-			if ctx.Err() != nil {
-				if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
-					return res, cause
-				}
-				return res, ctx.Err()
-			}
-			if !nonRetryable && cb != nil {
-				cb.RecordFailure()
-			}
 		}
-
-		if nonRetryable {
+		if outcome.shouldReturn {
+			return res, err
+		}
+		if outcome.shouldBreak || outcome.nonRetryable {
 			break
 		}
 
 		if i < retries-1 {
-			delay := r.computeBackoff(i, err)
-			if deadline, ok := callCtx.Deadline(); ok {
-				remaining := time.Until(deadline)
-				if remaining <= 0 {
-					hitDeadline = true
-					err = r.wrapDeadlineError(ctx, callCtx, context.DeadlineExceeded)
-					break
-				}
-				if delay > remaining {
-					delay = remaining
-				}
+			waitDeadline, waitReturn, waitBreak, waitErr := waitForRetryBackoff(ctx, callCtx, r, i, err)
+			err = waitErr
+			if waitDeadline {
+				hitDeadline = true
 			}
-			retryTimer := time.NewTimer(delay)
-			select {
-			case <-callCtx.Done():
-				if !retryTimer.Stop() {
-					select {
-					case <-retryTimer.C:
-					default:
-					}
-				}
-				if isDeadlineOrTimeoutError(ctx, callCtx, callCtx.Err()) {
-					return res, r.wrapDeadlineError(ctx, callCtx, callCtx.Err())
-				}
-				if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
-					return res, cause
-				}
-				return res, callCtx.Err()
-			case <-retryTimer.C:
+			if waitReturn {
+				return res, err
+			}
+			if waitBreak {
+				break
 			}
 		}
 	}
 
-	chain := r.fallbackChain()
-	canFallback := err != nil && fallbackExec != nil && len(chain) > 0 && !isNonRetryableLLMError(err)
-	if hitDeadline && !r.hasRealFallback() {
-		canFallback = false
-	}
-	if canFallback {
-		logger := logging.NewEventLogger(pkgctx.NewSystemContext())
-		var lastFallbackErr error
-		for idx, fb := range chain {
-			kind := "fallback"
-			if _, isMock := fb.(StaticMockClient); isMock {
-				kind = "static_mock"
-			} else if idx == 0 && r.secondary != nil {
-				kind = "secondary"
-			}
-			logging.FluentEvent(logger).Error("Primary LLM client failed, trying fallback", err).
-				String("fallback", kind).
-				Int("fallback_index", idx).
-				Bool("circuit_blocked", circuitBlocked).
-				Log()
-			fbRes, fbErr := fallbackExec(callCtx, fb)
-			if fbErr == nil {
-				return fbRes, nil
-			}
-			lastFallbackErr = fbErr
+	if !hitDeadline || r.hasRealFallback() {
+		fbRes, ok, fbErr := executeFallbackChain(callCtx, r, circuitBlocked, err, fallbackExec)
+		if ok {
+			return fbRes, nil
 		}
-		if lastFallbackErr != nil {
-			err = fmt.Errorf("all LLM providers failed (primary=%v; last_fallback=%w)", err, lastFallbackErr)
-		}
+		err = fbErr
 	}
 
 	return res, r.wrapFailClosedError(err, cb)

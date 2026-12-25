@@ -32,7 +32,11 @@ func PrepareGraphConnectionForTest(t *testing.T) provider.ConnectionPool {
 		}
 		t.Fatalf("failed to setup test services: %v", err)
 	}
-	t.Cleanup(func() { _ = services.Cleanup() })
+	t.Cleanup(func() {
+		if cleanupErr := services.Cleanup(); cleanupErr != nil {
+			t.Logf("testservices cleanup failed: %v", cleanupErr)
+		}
+	})
 
 	config := memgraph.MemGraphConfig{
 		Host:     "localhost",

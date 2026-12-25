@@ -49,7 +49,18 @@ func (p OpenWeightProviderPreset) ToEndpointProfile() EndpointProfile {
 // OpenWeightPresets returns the canonical list of shipped provider presets
 // covering local air-gapped servers, hosted open-weight endpoints, and first-party APIs.
 func OpenWeightPresets() []OpenWeightProviderPreset {
-	openAICaps := []Capability{CapabilityText, CapabilityTools, CapabilityEmbeddings, CapabilityStreaming, CapabilityAsync}
+	var presets []OpenWeightProviderPreset
+	presets = append(presets, localAndFirstPartyPresets()...)
+	presets = append(presets, hostedOpenWeightPresets()...)
+	return presets
+}
+
+func standardOpenAICapabilities() []Capability {
+	return []Capability{CapabilityText, CapabilityTools, CapabilityEmbeddings, CapabilityStreaming, CapabilityAsync}
+}
+
+func localAndFirstPartyPresets() []OpenWeightProviderPreset {
+	openAICaps := standardOpenAICapabilities()
 	anthropicCaps := []Capability{CapabilityText, CapabilityTools, CapabilityStreaming, CapabilityAsync}
 	geminiCaps := []Capability{CapabilityText, CapabilityTools, CapabilityEmbeddings, CapabilityAsync, CapabilityVision}
 
@@ -97,6 +108,13 @@ func OpenWeightPresets() []OpenWeightProviderPreset {
 			LocalAirGapped:   false,
 			Capabilities:     geminiCaps,
 		},
+	}
+}
+
+func hostedOpenWeightPresets() []OpenWeightProviderPreset {
+	openAICaps := standardOpenAICapabilities()
+
+	return []OpenWeightProviderPreset{
 		{
 			EngineType:       EngineTogether,
 			DisplayName:      "Together AI",

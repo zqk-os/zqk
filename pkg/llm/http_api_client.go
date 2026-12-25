@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/specbuilder"
 )
 
@@ -83,9 +85,29 @@ func newLLMAPIClient(name, baseURL string, timeout time.Duration) specbuilder.AP
 		WithResiliency(true).
 		Build()
 	if err != nil || apiClient == nil {
-		apiClient, _ = specbuilder.NewBuilder().WithSpec(spec).Build()
+		fallbackClient, fallbackErr := specbuilder.NewBuilder().WithSpec(spec).Build()
+		if fallbackErr != nil {
+			logging.LogSwallowedError(fallbackErr)
+			return nil
+		}
+		return fallbackClient
 	}
 	return apiClient
+}
+
+func readBoundedHTTPErrorBody(body io.Reader) string {
+	if body == nil {
+		return ""
+	}
+	const maxErrorResponseBytes = 1 << 20 // 1 MiB
+	respBody, err := io.ReadAll(io.LimitReader(body, maxErrorResponseBytes))
+	if err != nil {
+		logging.LogSwallowedError(err)
+		if len(respBody) == 0 {
+			return ""
+		}
+	}
+	return string(respBody)
 }
 
 func createJSONPostRequest(ctx context.Context, url string, payload any) (*http.Request, error) {

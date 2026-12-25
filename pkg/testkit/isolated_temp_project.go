@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -124,16 +125,20 @@ func runIsolatedTempProjectPipeline(tb testing.TB, root string, opts *IsolatedTe
 	tb.Cleanup(func() {
 		objects.DrainPrewarmForTesting()
 		for i := 0; i < 25; i++ {
-			_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+			if walkErr := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 				if err == nil {
 					perm := os.FileMode(0600)
 					if info != nil && info.IsDir() {
 						perm = 0700
 					}
-					_ = fileutil.Chmod(path, perm) //nolint:gosec // #nosec G302 - test teardown permission reset before removal
+					if chmodErr := fileutil.Chmod(path, perm); chmodErr != nil && !os.IsNotExist(chmodErr) {
+						logging.LogSwallowedError(chmodErr)
+					}
 				}
 				return nil
-			})
+			}); walkErr != nil && !os.IsNotExist(walkErr) {
+				logging.LogSwallowedError(walkErr)
+			}
 			if err := fileutil.RemoveAll(root); err == nil {
 				return
 			}
@@ -176,9 +181,9 @@ func runIsolatedTempProjectPipeline(tb testing.TB, root string, opts *IsolatedTe
 	var fs *storage.FileObjectStorage
 	var err error
 	if opts.UsePlainFileObjectStorage {
-		fs, err = storage.NewFileObjectStorage(root)
+		fs, err = storage.GetFileObjectStorage(root)
 	} else {
-		fs, err = storage.NewFileObjectStorageForTest(root)
+		fs, err = storage.GetFileObjectStorageForTest(root)
 	}
 	if err != nil {
 		tb.Fatalf("testkit: isolated temp project file storage: %v", err)

@@ -10,6 +10,7 @@ import (
 	"sort"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -48,10 +49,14 @@ func SignTestCaseCompletion(ctx context.Context, testCaseID string, artifacts []
 
 		h := sha256.New()
 		if _, err := io.Copy(h, f); err != nil {
-			_ = f.Close()
+			if closeErr := f.Close(); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
 			return fmt.Errorf("failed to hash artifact %s: %w", artifact, err)
 		}
-		_ = f.Close()
+		if closeErr := f.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
 
 		fileHash := hex.EncodeToString(h.Sum(nil))
 
@@ -63,16 +68,11 @@ func SignTestCaseCompletion(ctx context.Context, testCaseID string, artifacts []
 
 	finalHash := hex.EncodeToString(hasher.Sum(nil))
 
-	// Update the test_case object
-	storeFactory, err := storage.NewStorageFactory(ctx, projectRoot)
+	// Update the test_case object via the shared storage provider cache
+	store, err := storage.GetGlobalStorageProviderCache().GetOrCreate(ctx, projectRoot)
 	if err != nil {
-		return fmt.Errorf("failed to create storage factory: %w", err)
+		return fmt.Errorf("failed to resolve storage provider: %w", err)
 	}
-	defer func() {
-		_ = storeFactory.Shutdown(ctx)
-	}()
-
-	store := storeFactory.GetStorageForKind("test_case")
 	secCtx := pkgctx.NewSystemSecurityContext()
 
 	updates := map[string]any{

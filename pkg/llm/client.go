@@ -80,17 +80,22 @@ type Config struct {
 	SecondaryChatModel string
 }
 
-// IsExplicitlyConfigured reports whether an LLM provider, base URL, chat model, or API key
-// has been explicitly configured via project config, security context, or environment variables.
-// Background automation (e.g. chat-responder) should check this before falling back to
-// auto-detected or default clients (#2715).
-func IsExplicitlyConfigured(ctx context.Context) bool {
+func resolveConfiguredLLMProvider(ctx context.Context) (*zqkctx.SecurityContext, string) {
 	secCtx := zqkctx.GetSecurityContext(ctx)
 	provider := firstNonEmpty(
 		config.LLMProvider().OrDefault(""),
 		zqkenv.Get("LLM_PROVIDER").OrDefault(""),
 		zqkenv.LLMProvider().Get(),
 	)
+	return secCtx, provider
+}
+
+// IsExplicitlyConfigured reports whether an LLM provider, base URL, chat model, or API key
+// has been explicitly configured via project config, security context, or environment variables.
+// Background automation (e.g. chat-responder) should check this before falling back to
+// auto-detected or default clients (#2715).
+func IsExplicitlyConfigured(ctx context.Context) bool {
+	secCtx, provider := resolveConfiguredLLMProvider(ctx)
 	if provider != "" {
 		return true
 	}
@@ -121,13 +126,7 @@ func IsExplicitlyConfigured(ctx context.Context) bool {
 // DefaultConfig creates a config from generic environment variables, then
 // registered vendor adapters fill any remaining blanks.
 func DefaultConfig(ctx context.Context) *Config {
-	secCtx := zqkctx.GetSecurityContext(ctx)
-
-	provider := firstNonEmpty(
-		config.LLMProvider().OrDefault(""),
-		zqkenv.Get("LLM_PROVIDER").OrDefault(""),
-		zqkenv.LLMProvider().Get(),
-	)
+	secCtx, provider := resolveConfiguredLLMProvider(ctx)
 	baseURL := ""
 	if secCtx != nil {
 		baseURL = secCtx.GetLLMBaseURL(provider)

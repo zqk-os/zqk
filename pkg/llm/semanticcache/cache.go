@@ -64,7 +64,7 @@ func (c *SemanticCache) GenerateIntent(ctx context.Context, code string) (string
 		result, err := c.storage.Query(ctx, nil, nil, query)
 		if err == nil && result != nil && len(result.Objects) > 0 {
 			// Cache hit!
-			if intent, ok := result.Objects[0][objects.FieldKeyIntent].(string); ok && intent != "" {
+			if intent := objects.GetString(result.Objects[0], objects.FieldKeyIntent); intent != "" {
 				return intent, nil
 			}
 		}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -39,7 +40,7 @@ var (
 // RecordTestTiming records the duration of a test execution
 // This enables timeout estimation for scheduler jobs running tests
 func RecordTestTiming(t *testing.T, duration time.Duration) {
-	_ = concurrency.RunInLock(&timingMutex, func() error {
+	if err := concurrency.RunInLock(&timingMutex, func() error {
 		testKey := fmt.Sprintf("%s/%s", t.Name(), getPackageName())
 
 		timing, exists := testTimings[testKey]
@@ -82,13 +83,15 @@ func RecordTestTiming(t *testing.T, duration time.Duration) {
 		t.Logf("Test timing: duration=%v, avg=%v, min=%v, max=%v, runs=%d, expected_timeout=%v",
 			duration, timing.AverageDuration, timing.MinDuration, timing.MaxDuration, timing.RunCount, expectedTimeout)
 		return nil
-	})
+	}); err != nil {
+		t.Logf("testkit: RecordTestTiming lock error: %v", err)
+	}
 }
 
 // GetExpectedTimeout returns the recommended timeout for a test based on historical data
 func GetExpectedTimeout(testName, packageName string) time.Duration {
 	var timeout time.Duration
-	_ = concurrency.RunInLock(&timingMutex, func() error {
+	if err := concurrency.RunInLock(&timingMutex, func() error {
 		testKey := fmt.Sprintf("%s/%s", testName, packageName)
 		timing, exists := testTimings[testKey]
 		if !exists {
@@ -107,7 +110,9 @@ func GetExpectedTimeout(testName, packageName string) time.Duration {
 			timeout = 1 * time.Hour
 		}
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return timeout
 }
 
@@ -136,7 +141,9 @@ func saveTimings() {
 		return
 	}
 
-	_ = fileutil.WriteSecureFile(TimingJSONRelativePath, data) //nolint:errcheck // Timing data write errors are non-critical
+	if err := fileutil.WriteSecureFile(TimingJSONRelativePath, data); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func loadTimings() {

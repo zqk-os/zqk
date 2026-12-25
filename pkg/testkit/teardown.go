@@ -25,8 +25,8 @@ func RunStandardTeardown(opts TeardownOptions) error {
 }
 
 // TempProjectTeardown forwards to [storage.TempProjectTeardown].
-func TempProjectTeardown(projectRoot string, fileStorage *storage.FileObjectStorage) TeardownOptions {
-	return storage.TempProjectTeardown(projectRoot, fileStorage)
+func TempProjectTeardown(projectRoot string, fileStorage storage.ObjectStorageProvider) TeardownOptions {
+	return storage.TempProjectTeardown(projectRoot, storage.UnwrapToFileObjectStorage(fileStorage))
 }
 
 // AppendStandardStorageTeardownStages forwards to [storage.AppendProjectTestTeardownStages].
