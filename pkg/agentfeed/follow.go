@@ -12,6 +12,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -265,7 +266,10 @@ func parseFollowLine(
 	if shouldSkipFollowEventType(et, typeSet, f.IncludeAcks) {
 		return TailEvent{}, false
 	}
-	te, ok, _ := projectMatchedTailEvent(ev, et, f.AgentID, f.ToAgentID, cutoff, enforceCutoff)
+	te, ok, untimed := projectMatchedTailEvent(ev, et, f.AgentID, f.ToAgentID, cutoff, enforceCutoff)
+	if untimed {
+		return TailEvent{}, false
+	}
 	return te, ok
 }
 
@@ -294,9 +298,18 @@ func (fl *feedLineFollower) resetReadState() {
 	fl.discarding = false
 }
 
+func closeFeedFileWithLog(f *fileutil.File) {
+	if f == nil {
+		return
+	}
+	if err := f.Close(); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 func (fl *feedLineFollower) close() {
 	if fl.file != nil {
-		_ = fl.file.Close()
+		closeFeedFileWithLog(fl.file)
 		fl.file = nil
 	}
 	fl.fileInfo = nil
@@ -313,11 +326,11 @@ func (fl *feedLineFollower) seekToCurrentEOF() error {
 	}
 	st, err := f.Stat()
 	if err != nil {
-		_ = f.Close()
+		closeFeedFileWithLog(f)
 		return errfmt.Newf("stat open agent feed %s", fl.path).Wrap(err)
 	}
 	if _, err := f.Seek(st.Size(), io.SeekStart); err != nil {
-		_ = f.Close()
+		closeFeedFileWithLog(f)
 		return errfmt.Newf("seek agent feed %s", fl.path).Wrap(err)
 	}
 	fl.file = f
@@ -353,7 +366,7 @@ func (fl *feedLineFollower) ensureOpen() (bool, error) {
 	}
 	st, err := f.Stat()
 	if err != nil {
-		_ = f.Close()
+		closeFeedFileWithLog(f)
 		return false, errfmt.Newf("stat open agent feed %s", fl.path).Wrap(err)
 	}
 	fl.file = f
@@ -466,7 +479,9 @@ func (w *feedDirWatcher) refreshWatch() {
 		return
 	}
 	if w.watchedDir != "" {
-		_ = w.watcher.Remove(w.watchedDir)
+		if err := w.watcher.Remove(w.watchedDir); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	}
 	w.watchedDir = best
 }
@@ -478,7 +493,9 @@ func (w *feedDirWatcher) disableErrors()                { w.errCh = nil }
 
 func (w *feedDirWatcher) close() {
 	if w.watcher != nil {
-		_ = w.watcher.Close()
+		if err := w.watcher.Close(); err != nil {
+			logging.LogSwallowedError(err)
+		}
 		w.watcher = nil
 		w.evCh = nil
 		w.errCh = nil

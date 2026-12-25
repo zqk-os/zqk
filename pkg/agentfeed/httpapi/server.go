@@ -245,7 +245,9 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = s.server.Shutdown(shutdownCtx)
+		if shutErr := s.server.Shutdown(shutdownCtx); shutErr != nil {
+			logging.LogSwallowedError(shutErr)
+		}
 		err := <-errCh
 		if err == http.ErrServerClosed {
 			return nil
@@ -476,51 +478,54 @@ func validateAgentPair(w http.ResponseWriter, agentID, toAgentID string) bool {
 	return true
 }
 
-func (s *Server) handleSteer(w http.ResponseWriter, r *http.Request) {
+func decodePostJSONWithAgentPair(w http.ResponseWriter, r *http.Request, dst any, rawAgentID, rawToAgentID *string) bool {
 	if r.Method != http.MethodPost {
 		writeErr(w, http.StatusMethodNotAllowed, "POST required")
-		return
+		return false
 	}
-	var req steerRequest
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(r, dst); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
-		return
+		return false
 	}
-	if !validateAgentPair(w, req.AgentID, req.ToAgentID) {
+	return validateAgentPair(w, *rawAgentID, *rawToAgentID)
+}
+
+func normalizeAgentAndMessage(w http.ResponseWriter, rawAgentID, rawToAgentID, rawMessage string) (agentID, toAgentID, msg string, ok bool) {
+	msg = strings.TrimSpace(rawMessage)
+	if msg == "" {
+		writeErr(w, http.StatusBadRequest, "message is required")
+		return "", "", "", false
+	}
+	agentID = strings.TrimSpace(rawAgentID)
+	if agentID == "" {
+		agentID = defaultAgentID
+	}
+	return agentID, strings.TrimSpace(rawToAgentID), msg, true
+}
+
+func (s *Server) handleSteer(w http.ResponseWriter, r *http.Request) {
+	var req steerRequest
+	if !decodePostJSONWithAgentPair(w, r, &req, &req.AgentID, &req.ToAgentID) {
 		return
 	}
 	if err := validateSafeField("feed_id", req.FeedID); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	req.Message = strings.TrimSpace(req.Message)
-	if req.Message == "" {
-		writeErr(w, http.StatusBadRequest, "message is required")
+	agentID, toAgentID, msg, ok := normalizeAgentAndMessage(w, req.AgentID, req.ToAgentID, req.Message)
+	if !ok {
 		return
 	}
-	toAgentID := strings.TrimSpace(req.ToAgentID)
 	// POL-AGENT-ORCH-HOURGLASS-001: directed without await_peer_ack is forbidden.
 	if err := agentfeed.EnforceDirectedHourglass(toAgentID, req.AwaitPeerAck); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	agentID := strings.TrimSpace(req.AgentID)
-	if agentID == "" {
-		agentID = defaultAgentID
-	}
 	if err := agentfeed.ValidateExpectedFeedID(s.cfg.ProjectRoot, req.FeedID); err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
-	res, err := agentfeed.AppendEvent(agentfeed.AppendEventInput{
-		ProjectRoot: s.cfg.ProjectRoot,
-		Message:     req.Message,
-		AgentID:     agentID,
-		ToAgentID:   strings.TrimSpace(req.ToAgentID),
-		Sender:      agentfeed.FeedSenderHTTPAPI,
-		EventType:   agentfeed.FeedEventTypeMeshStatus,
-		SelfACK:     !req.NoAck,
-	})
+	res, out, err := s.appendMeshStatusWithResponse(msg, agentID, toAgentID, !req.NoAck)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -528,15 +533,6 @@ func (s *Server) handleSteer(w http.ResponseWriter, r *http.Request) {
 	if want := strings.TrimSpace(req.FeedID); want != "" && res.FeedID != "" && want != res.FeedID {
 		writeErr(w, http.StatusConflict, "lite feed_id does not match feed_id")
 		return
-	}
-	out := map[string]any{
-		objects.FieldKeyStatus:       objects.ObjectStatusSuccess,
-		agentfeed.JSONFieldEventID:   res.EventID,
-		agentfeed.JSONFieldFeedID:    res.FeedID,
-		agentfeed.JSONFieldEventPath: res.EventPath,
-		objects.FieldKeyDeliveryMode: res.DeliveryMode,
-		agentfeed.JSONFieldAgentID:   agentID,
-		agentfeed.JSONFieldSender:    agentfeed.FeedSenderHTTPAPI,
 	}
 	if req.AwaitPeerAck {
 		aw, aerr := agentfeed.RegisterPeerAckAwait(s.cfg.ProjectRoot, agentfeed.PeerAckAwaitInput{
@@ -554,7 +550,7 @@ func (s *Server) handleSteer(w http.ResponseWriter, r *http.Request) {
 		out[agentfeed.JSONFieldAwaitPeerAck] = true
 	}
 	// HTTP steer must match CLI: WakePeer + MCP ActionRequired evidence.
-	s.attachPeerWake(r.Context(), out, req.Message, agentID, toAgentID, res)
+	s.attachPeerWake(r.Context(), out, msg, agentID, toAgentID, res)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -599,7 +595,10 @@ func (s *Server) handleAck(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	completed, _ := agentfeed.CompletePeerAckAwaits(s.cfg.ProjectRoot, inReplyTo, agentID)
+	completed, compErr := agentfeed.CompletePeerAckAwaits(s.cfg.ProjectRoot, inReplyTo, agentID)
+	if compErr != nil {
+		logging.LogSwallowedError(compErr)
+	}
 	out := map[string]any{
 		objects.FieldKeyStatus:       objects.ObjectStatusSuccess,
 		agentfeed.JSONFieldEventID:   res.EventID,
@@ -678,41 +677,18 @@ type wakeRequest struct {
 	Message   string `json:"message"`
 }
 
-func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeErr(w, http.StatusMethodNotAllowed, "POST required")
-		return
-	}
-	var req wakeRequest
-	if err := decodeJSON(r, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if !validateAgentPair(w, req.AgentID, req.ToAgentID) {
-		return
-	}
-	msg := strings.TrimSpace(req.Message)
-	if msg == "" {
-		writeErr(w, http.StatusBadRequest, "message is required")
-		return
-	}
-	agentID := strings.TrimSpace(req.AgentID)
-	if agentID == "" {
-		agentID = defaultAgentID
-	}
-	toAgentID := strings.TrimSpace(req.ToAgentID)
+func (s *Server) appendMeshStatusWithResponse(message, agentID, toAgentID string, selfACK bool) (agentfeed.AppendEventResult, map[string]any, error) {
 	res, err := agentfeed.AppendEvent(agentfeed.AppendEventInput{
 		ProjectRoot: s.cfg.ProjectRoot,
-		Message:     msg,
+		Message:     message,
 		AgentID:     agentID,
 		ToAgentID:   toAgentID,
 		Sender:      agentfeed.FeedSenderHTTPAPI,
 		EventType:   agentfeed.FeedEventTypeMeshStatus,
-		SelfACK:     true,
+		SelfACK:     selfACK,
 	})
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
+		return agentfeed.AppendEventResult{}, nil, err
 	}
 	out := map[string]any{
 		objects.FieldKeyStatus:       objects.ObjectStatusSuccess,
@@ -722,6 +698,23 @@ func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
 		objects.FieldKeyDeliveryMode: res.DeliveryMode,
 		agentfeed.JSONFieldAgentID:   agentID,
 		agentfeed.JSONFieldSender:    agentfeed.FeedSenderHTTPAPI,
+	}
+	return res, out, nil
+}
+
+func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
+	var req wakeRequest
+	if !decodePostJSONWithAgentPair(w, r, &req, &req.AgentID, &req.ToAgentID) {
+		return
+	}
+	agentID, toAgentID, msg, ok := normalizeAgentAndMessage(w, req.AgentID, req.ToAgentID, req.Message)
+	if !ok {
+		return
+	}
+	res, out, err := s.appendMeshStatusWithResponse(msg, agentID, toAgentID, true)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	// Name said "wake" but previously only appended — must invoke membrane.
 	s.attachPeerWake(r.Context(), out, msg, agentID, toAgentID, res)
@@ -757,8 +750,7 @@ func (s *Server) attachPeerWake(ctx context.Context, out map[string]any, message
 		out["peer_wake_transport"] = wake.Transport
 	}
 	if unrepaired, reason, detail := agentfeed.IsUnrepairedWake(wake); unrepaired {
-		_ = agentfeed.AlertUnrepairedWake(res.EventID, detail, reason)
-		out["peer_wake_unrepaired"] = string(reason)
+		out["peer_wake_unrepaired"] = agentfeed.AlertUnrepairedWake(res.EventID, detail, reason)
 	}
 }
 
@@ -776,7 +768,9 @@ func decodeJSON(r *http.Request, dst any) error {
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func writeErr(w http.ResponseWriter, code int, msg string) {

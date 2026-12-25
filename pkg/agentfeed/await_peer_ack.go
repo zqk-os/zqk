@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	filelock "github.com/zqk-os/zqk/pkg/storage/file"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -70,7 +71,11 @@ func acquirePeerAckAwaitFileLock(projectRoot string) (func(), error) {
 	if err != nil {
 		return nil, errfmt.Errorf("lock peer_ack awaits: %w", err)
 	}
-	return func() { _ = handle.Release() }, nil
+	return func() {
+		if relErr := handle.Release(); relErr != nil {
+			logging.LogSwallowedError(relErr)
+		}
+	}, nil
 }
 
 func loadLockedPeerAckAwaitFile(projectRoot string) (peerAckAwaitFile, func(), error) {
@@ -440,7 +445,7 @@ func defaultPeerAckAwaitFire(a PeerAckAwait) error {
 		DeliveryMode: "notify",
 	})
 	if res.Skipped == "wake_script_missing" {
-		_, _ = AppendEvent(AppendEventInput{
+		if _, appendErr := AppendEvent(AppendEventInput{
 			ProjectRoot:      root,
 			Message:          msg,
 			AgentID:          "peer-ack-callback",
@@ -448,7 +453,9 @@ func defaultPeerAckAwaitFire(a PeerAckAwait) error {
 			EventType:        FeedEventTypeMeshStatus,
 			SelfACK:          false,
 			SkipEnabledCheck: true,
-		})
+		}); appendErr != nil {
+			logging.LogSwallowedError(appendErr)
+		}
 		return nil
 	}
 	if res.Error != "" {

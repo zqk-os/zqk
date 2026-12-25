@@ -53,50 +53,20 @@ const (
 	HintAwaitPeerAckKeepWorking = "await_peer_ack_keep" + "_working"
 )
 
-// LoadCorrespondence builds inbox/outbox for a seat from the agent chat channel JSONL.
-func LoadCorrespondence(projectRoot string, seat Seat, limit int) (CorrespondenceSnapshot, error) {
-	out := CorrespondenceSnapshot{
-		PersonaID:             strings.TrimSpace(seat.PersonaRef),
-		AgentID:               strings.TrimSpace(seat.AgentID),
-		InboxUnacked:          nil,
-		OutboxAwaitingPeerAck: nil,
+func resolveCorrespondenceRoot(projectRoot string) (string, error) {
+	if !paths.IsAgentWorktreePath(projectRoot) {
+		return projectRoot, nil
 	}
-	if out.AgentID == "" {
-		out.SkipReason = "agent_id_required"
-		return out, nil
+	if seated := paths.LoadBrandSettingsProjectRoot(projectRoot); seated != "" && !paths.IsAgentWorktreePath(seated) {
+		return seated, nil
 	}
-	if limit <= 0 {
-		limit = 20
-	}
+	return "", errfmt.Errorf("refusing to load correspondence from unbonded agent worktree: %s", projectRoot)
+}
 
-	if paths.IsAgentWorktreePath(projectRoot) {
-		if seated := paths.LoadBrandSettingsProjectRoot(projectRoot); seated != "" && !paths.IsAgentWorktreePath(seated) {
-			projectRoot = seated
-		} else {
-			return out, errfmt.Errorf("refusing to load correspondence from unbonded agent worktree: %s", projectRoot)
-		}
-	}
-
-	cfg, err := datacell.ReadAgentChatChannelConfig(projectRoot)
-	if err != nil {
-		return out, errfmt.Errorf("read agent chat channel config: %w", err)
-	}
-	path := datacell.EffectiveAgentChatChannelEventsJSONLPath(projectRoot, cfg)
-	events, err := readJSONLEvents(path)
-	if err != nil {
-		if fileutil.IsNotExist(err) {
-			if awaits, aerr := ListOpenPeerAckAwaits(projectRoot, out.AgentID); aerr == nil {
-				out.RegisteredCallbacks = awaits
-			}
-			out.NextActionHint = HintContinue
-			return out, nil
-		}
-		return out, err
-	}
-
-	peerAcked := map[string]struct{}{}   // parent event_id → valid peer_ack for that parent
-	deliveryOK := map[string]struct{}{}  // parent event_id → has delivery_receipt
-	myPeerAcked := map[string]struct{}{} // parent → this seat peer_acked
+func indexCorrespondenceAcks(events []map[string]any, seat Seat) (peerAcked, deliveryOK, myPeerAcked map[string]struct{}) {
+	peerAcked = map[string]struct{}{}   // parent event_id → valid peer_ack for that parent
+	deliveryOK = map[string]struct{}{}  // parent event_id → has delivery_receipt
+	myPeerAcked = map[string]struct{}{} // parent → this seat peer_acked
 	byID := map[string]map[string]any{}
 	for _, ev := range events {
 		if eid := objects.StringField(ev, JSONFieldEventID); eid != "" {
@@ -131,8 +101,15 @@ func LoadCorrespondence(projectRoot string, seat Seat, limit int) (Correspondenc
 			deliveryOK[ir] = struct{}{}
 		}
 	}
+	return peerAcked, deliveryOK, myPeerAcked
+}
 
-	var inbox, outbox []CorrespondenceItem
+func partitionCorrespondenceItems(
+	projectRoot string,
+	seat Seat,
+	events []map[string]any,
+	peerAcked, deliveryOK, myPeerAcked map[string]struct{},
+) (inbox, outbox []CorrespondenceItem) {
 	for _, ev := range events {
 		et := eventTypeOf(ev)
 		if et == FeedEventTypeKernelAck || et == FeedEventTypePeerAck || et == FeedEventTypeDeliveryReceipt {
@@ -164,17 +141,11 @@ func LoadCorrespondence(projectRoot string, seat Seat, limit int) (Correspondenc
 			DeliveryReceiptOnly: hasDel,
 		}
 
-		mine := seatMatchesAgent(seat, from)
-		if mine {
+		if seatMatchesAgent(seat, from) {
 			// Only directed collaboration events await peer_ack. Broadcast
 			// mesh_status (no to_agent_id) must not fill outbox or agents hit
 			// standby_forbidden after every emit-status and idle out of the loop.
-			if !hasPeer && expectsPeerAck(ev, et, to) {
-				// Expired/cancelled hourglass awaits must not keep outbox hot
-				// after ExpirePeerAckAwaits (CSRF-blocked peers, dead seats).
-				if PeerAckAwaitRelievesOutbox(projectRoot, eid) {
-					continue
-				}
+			if !hasPeer && expectsPeerAck(ev, et, to) && !PeerAckAwaitRelievesOutbox(projectRoot, eid) {
 				outbox = append(outbox, item)
 			}
 			continue
@@ -188,11 +159,7 @@ func LoadCorrespondence(projectRoot string, seat Seat, limit int) (Correspondenc
 		// Untargeted wake without ATTN is job/telemetry noise (e.g. legacy
 		// scheduler-callback feed wake). addressedToSeat would otherwise treat
 		// "no ATTN" as broadcast to every seat and flood inbox_unacked.
-		// Same fire-and-forget posture as undirected mesh_status.
-		if isUntargetedNonAttnWake(et, to, msg) {
-			continue
-		}
-		if !addressedToSeat(seat, ev, msg) {
+		if isUntargetedNonAttnWake(et, to, msg) || !addressedToSeat(seat, ev, msg) {
 			continue
 		}
 		if _, ok := myPeerAcked[eid]; ok {
@@ -203,6 +170,50 @@ func LoadCorrespondence(projectRoot string, seat Seat, limit int) (Correspondenc
 		}
 		inbox = append(inbox, item)
 	}
+	return inbox, outbox
+}
+
+// LoadCorrespondence builds inbox/outbox for a seat from the agent chat channel JSONL.
+func LoadCorrespondence(projectRoot string, seat Seat, limit int) (CorrespondenceSnapshot, error) {
+	out := CorrespondenceSnapshot{
+		PersonaID:             strings.TrimSpace(seat.PersonaRef),
+		AgentID:               strings.TrimSpace(seat.AgentID),
+		InboxUnacked:          nil,
+		OutboxAwaitingPeerAck: nil,
+	}
+	if out.AgentID == "" {
+		out.SkipReason = "agent_id_required"
+		return out, nil
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+
+	resolvedRoot, err := resolveCorrespondenceRoot(projectRoot)
+	if err != nil {
+		return out, err
+	}
+	projectRoot = resolvedRoot
+
+	cfg, err := datacell.ReadAgentChatChannelConfig(projectRoot)
+	if err != nil {
+		return out, errfmt.Errorf("read agent chat channel config: %w", err)
+	}
+	path := datacell.EffectiveAgentChatChannelEventsJSONLPath(projectRoot, cfg)
+	events, err := readJSONLEvents(path)
+	if err != nil {
+		if fileutil.IsNotExist(err) {
+			if awaits, aerr := ListOpenPeerAckAwaits(projectRoot, out.AgentID); aerr == nil {
+				out.RegisteredCallbacks = awaits
+			}
+			out.NextActionHint = HintContinue
+			return out, nil
+		}
+		return out, err
+	}
+
+	peerAcked, deliveryOK, myPeerAcked := indexCorrespondenceAcks(events, seat)
+	inbox, outbox := partitionCorrespondenceItems(projectRoot, seat, events, peerAcked, deliveryOK, myPeerAcked)
 
 	// Keep most recent (file is append-only; reverse then cap).
 	inbox = lastN(inbox, limit)

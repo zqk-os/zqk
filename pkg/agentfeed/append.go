@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentclaim"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	filelock "github.com/zqk-os/zqk/pkg/storage/file"
@@ -142,8 +143,123 @@ type AppendEventResult struct {
 // NewEventID returns a stable feed event id (AFE-<nano>-<hex>).
 func NewEventID() string {
 	var b [4]byte
-	_, _ = rand.Read(b[:])
+	if _, err := rand.Read(b[:]); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return fmt.Sprintf("AFE-%d-%s", time.Now().UTC().UnixNano(), hex.EncodeToString(b[:]))
+}
+
+func resolveAppendRoot(projectRoot string) (string, error) {
+	root := strings.TrimSpace(projectRoot)
+	if root == "" {
+		cwd, err := fileutil.Getwd()
+		if err != nil {
+			return "", errfmt.Errorf("failed to get working directory: %w", err)
+		}
+		root = cwd
+	}
+	if paths.IsAgentWorktreePath(root) {
+		if seated := paths.LoadBrandSettingsProjectRoot(root); seated != "" && !paths.IsAgentWorktreePath(seated) {
+			return seated, nil
+		}
+		return "", errfmt.Errorf("refusing to append event to unbonded agent worktree: %s", root)
+	}
+	return root, nil
+}
+
+func buildAppendEvent(
+	in AppendEventInput,
+	cfg datacell.AgentChatChannelConfig,
+	msg, agentID, sender, eventID string,
+	timestamp time.Time,
+) map[string]any {
+	event := map[string]any{
+		JSONFieldTimestamp:        timestamp.Format(time.RFC3339),
+		JSONFieldSender:           sender,
+		JSONFieldAgentID:          agentID,
+		objects.FieldKeySessionID: in.SessionID,
+		JSONFieldMessage:          msg,
+		JSONFieldEventID:          eventID,
+	}
+	optionalFields := []struct {
+		key string
+		val string
+	}{
+		{objects.FieldKeyPersonaRef, in.PersonaRef},
+		{objects.FieldKeyRole, in.Role},
+		{objects.FieldKeyEventType, in.EventType},
+		{JSONFieldToAgentID, in.ToAgentID},
+		{JSONFieldInReplyTo, in.InReplyTo},
+		{objects.FieldKeyContractSchemaVersion, cfg.ContractSchemaVersion},
+		{JSONFieldFeedID, cfg.FeedID},
+		{JSONFieldFeedThreadID, in.FeedThreadID},
+	}
+	for _, field := range optionalFields {
+		if trimmed := strings.TrimSpace(field.val); trimmed != "" {
+			event[field.key] = trimmed
+		}
+	}
+	if in.NonInterrupting {
+		event[JSONFieldNonInterrupting] = true
+	}
+	if in.InFlightRePrime {
+		event[JSONFieldInFlightRePrime] = true
+	}
+	if len(in.Metadata) > 0 {
+		metaCopy := make(map[string]any, len(in.Metadata))
+		for k, v := range in.Metadata {
+			metaCopy[k] = v
+		}
+		event[JSONFieldMetadata] = metaCopy
+	}
+	return event
+}
+
+func writeAppendEventAndACK(
+	eventPath string,
+	in AppendEventInput,
+	event map[string]any,
+	msg, eventID string,
+	timestamp time.Time,
+) (map[string]any, error) {
+	f, err := fileutil.OpenAppend(eventPath)
+	if err != nil {
+		return nil, errfmt.Errorf("failed to open chat events file: %w", err)
+	}
+	defer f.Close()
+
+	b, err := json.Marshal(event)
+	if err != nil {
+		return nil, errfmt.Errorf("failed to marshal event: %w", err)
+	}
+	payload := append(b, '\n')
+
+	var ack map[string]any
+	if in.SelfACK {
+		ackMsg := strings.TrimSpace(in.ACKMessage)
+		if ackMsg == "" {
+			ackMsg = "ZQK_KERNEL_ACK — message received by kernel. Processing: " + msg
+		}
+		ack = map[string]any{
+			JSONFieldTimestamp:        timestamp.Add(time.Millisecond).Format(time.RFC3339Nano),
+			JSONFieldSender:           FeedSenderChatResponder,
+			JSONFieldAgentID:          FeedKernelAgentID,
+			objects.FieldKeySessionID: in.SessionID,
+			JSONFieldMessage:          ackMsg,
+			JSONFieldEventID:          NewEventID(),
+			JSONFieldInReplyTo:        eventID,
+			objects.FieldKeyEventType: FeedEventTypeKernelAck,
+		}
+		ab, err := json.Marshal(ack)
+		if err != nil {
+			return nil, errfmt.Errorf("failed to marshal ack: %w", err)
+		}
+		payload = append(payload, append(ab, '\n')...)
+	}
+	if _, err := f.Write(payload); err != nil {
+		return nil, errfmt.Errorf("failed to write event: %w", err)
+	}
+	return ack, nil
 }
 
 // AppendEvent appends one JSONL event (and optional kernel_ack) to the agent chat channel.
@@ -153,21 +269,9 @@ func AppendEvent(in AppendEventInput) (AppendEventResult, error) {
 	if msg == "" {
 		return AppendEventResult{}, errfmt.Errorf("missing required parameter: message")
 	}
-	root := strings.TrimSpace(in.ProjectRoot)
-	if root == "" {
-		cwd, err := fileutil.Getwd()
-		if err != nil {
-			return AppendEventResult{}, errfmt.Errorf("failed to get working directory: %w", err)
-		}
-		root = cwd
-	}
-
-	if paths.IsAgentWorktreePath(root) {
-		if seated := paths.LoadBrandSettingsProjectRoot(root); seated != "" && !paths.IsAgentWorktreePath(seated) {
-			root = seated
-		} else {
-			return AppendEventResult{}, errfmt.Errorf("refusing to append event to unbonded agent worktree: %s", root)
-		}
+	root, err := resolveAppendRoot(in.ProjectRoot)
+	if err != nil {
+		return AppendEventResult{}, err
 	}
 
 	cfg, err := datacell.ReadAgentChatChannelConfig(root)
@@ -199,100 +303,20 @@ func AppendEvent(in AppendEventInput) (AppendEventResult, error) {
 	if sender == "" {
 		sender = FeedSenderIDEChat
 	}
-
 	eventID := strings.TrimSpace(in.EventID)
 	if eventID == "" {
 		eventID = NewEventID()
 	}
 
 	timestamp := time.Now().UTC()
-	event := map[string]any{
-		JSONFieldTimestamp:        timestamp.Format(time.RFC3339),
-		JSONFieldSender:           sender,
-		JSONFieldAgentID:          agentID,
-		objects.FieldKeySessionID: in.SessionID,
-		JSONFieldMessage:          msg,
-		JSONFieldEventID:          eventID,
-	}
-	if pref := strings.TrimSpace(in.PersonaRef); pref != "" {
-		event[objects.FieldKeyPersonaRef] = pref
-	}
-	if role := strings.TrimSpace(in.Role); role != "" {
-		event[objects.FieldKeyRole] = role
-	}
-	if et := strings.TrimSpace(in.EventType); et != "" {
-		event[objects.FieldKeyEventType] = et
-	}
-	if to := strings.TrimSpace(in.ToAgentID); to != "" {
-		event[JSONFieldToAgentID] = to
-	}
-	if ir := strings.TrimSpace(in.InReplyTo); ir != "" {
-		event[JSONFieldInReplyTo] = ir
-	}
-	if csv := strings.TrimSpace(cfg.ContractSchemaVersion); csv != "" {
-		event[objects.FieldKeyContractSchemaVersion] = csv
-	}
-	if fid := strings.TrimSpace(cfg.FeedID); fid != "" {
-		event[JSONFieldFeedID] = fid
-	}
-	if in.NonInterrupting {
-		event[JSONFieldNonInterrupting] = true
-	}
-	if in.InFlightRePrime {
-		event[JSONFieldInFlightRePrime] = true
-	}
-	if ft := strings.TrimSpace(in.FeedThreadID); ft != "" {
-		event[JSONFieldFeedThreadID] = ft
-	}
-	if len(in.Metadata) > 0 {
-		metaCopy := make(map[string]any, len(in.Metadata))
-		for k, v := range in.Metadata {
-			metaCopy[k] = v
-		}
-		event[JSONFieldMetadata] = metaCopy
-	}
-
-	f, err := fileutil.OpenAppend(eventPath)
+	event := buildAppendEvent(in, cfg, msg, agentID, sender, eventID, timestamp)
+	ack, err := writeAppendEventAndACK(eventPath, in, event, msg, eventID, timestamp)
 	if err != nil {
-		return AppendEventResult{}, errfmt.Errorf("failed to open chat events file: %w", err)
-	}
-	defer f.Close()
-
-	b, err := json.Marshal(event)
-	if err != nil {
-		return AppendEventResult{}, errfmt.Errorf("failed to marshal event: %w", err)
-	}
-	payload := append(b, '\n')
-
-	var ack map[string]any
-	if in.SelfACK {
-		ackMsg := strings.TrimSpace(in.ACKMessage)
-		if ackMsg == "" {
-			ackMsg = "ZQK_KERNEL_ACK — message received by kernel. Processing: " + msg
-		}
-		ackID := NewEventID()
-		ack = map[string]any{
-			JSONFieldTimestamp:        timestamp.Add(time.Millisecond).Format(time.RFC3339Nano),
-			JSONFieldSender:           FeedSenderChatResponder,
-			JSONFieldAgentID:          FeedKernelAgentID,
-			objects.FieldKeySessionID: in.SessionID,
-			JSONFieldMessage:          ackMsg,
-			JSONFieldEventID:          ackID,
-			JSONFieldInReplyTo:        eventID,
-			objects.FieldKeyEventType: FeedEventTypeKernelAck,
-		}
-		ab, err := json.Marshal(ack)
-		if err != nil {
-			return AppendEventResult{}, errfmt.Errorf("failed to marshal ack: %w", err)
-		}
-		payload = append(payload, append(ab, '\n')...)
-	}
-	if _, err := f.Write(payload); err != nil {
-		return AppendEventResult{}, errfmt.Errorf("failed to write event: %w", err)
+		return AppendEventResult{}, err
 	}
 
 	if in.EventEmitter != nil {
-		_ = in.EventEmitter.Emit(map[string]any{
+		in.EventEmitter.Emit(map[string]any{
 			objects.FieldKeyType:     "action.required",
 			JSONFieldTimestamp:       timestamp.Format(time.RFC3339),
 			JSONFieldMessage:         fmt.Sprintf("Feed event from %s: %s", agentID, msg),
@@ -305,7 +329,9 @@ func AppendEvent(in AppendEventInput) (AppendEventResult, error) {
 	// Seat progress stamp: renew CAP seat hourglass when armed (absent = no-op).
 	// Kernel/ack authors must not renew a human seat's window.
 	if agentID != "" && agentID != "unknown" && agentID != FeedKernelAgentID && sender != FeedSenderChatResponder {
-		_ = agentclaim.RenewSeatHeartbeat(root, agentID)
+		if hbErr := agentclaim.RenewSeatHeartbeat(root, agentID); hbErr != nil {
+			logging.LogSwallowedError(hbErr)
+		}
 	}
 
 	return AppendEventResult{
@@ -347,13 +373,26 @@ func AppendPeerAckWithSession(projectRoot, agentID, personaRef, sessionID, inRep
 	if lockErr != nil {
 		return AppendEventResult{}, errfmt.Errorf("lock peer_ack append: %w", lockErr)
 	}
-	defer func() { _ = handle.Release() }()
+	defer func() {
+		if relErr := handle.Release(); relErr != nil {
+			logging.LogSwallowedError(relErr)
+		}
+	}()
 	// Idempotency (#1965): repeated peer_ack by the same seat for the same parent
 	// returns the existing event_id without appending duplicate rows.
-	if existingID, exists, _ := HasExistingPeerAck(projectRoot, agentID, inReplyTo); exists {
-		cfg, _ := datacell.ReadAgentChatChannelConfig(projectRoot)
+	existingID, exists, existErr := HasExistingPeerAck(projectRoot, agentID, inReplyTo)
+	if existErr != nil {
+		logging.LogSwallowedError(existErr)
+	}
+	if exists {
+		cfg, cfgErr := datacell.ReadAgentChatChannelConfig(projectRoot)
+		if cfgErr != nil {
+			logging.LogSwallowedError(cfgErr)
+		}
 		eventPath := datacell.EffectiveAgentChatChannelEventsJSONLPath(projectRoot, cfg)
-		_, _ = CompletePeerAckAwaits(projectRoot, inReplyTo, agentID)
+		if _, compErr := CompletePeerAckAwaits(projectRoot, inReplyTo, agentID); compErr != nil {
+			logging.LogSwallowedError(compErr)
+		}
 		return AppendEventResult{
 			EventPath:    eventPath,
 			Enabled:      cfg.Enabled,

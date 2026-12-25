@@ -19,6 +19,7 @@ import (
 	"unicode"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
@@ -113,7 +114,9 @@ func ConstantTimeEqualMAC(expected, provided []byte) bool {
 
 func computeHMAC(hashFn func() hash.Hash, secret, payload []byte) []byte {
 	mac := hmac.New(hashFn, secret)
-	_, _ = mac.Write(payload)
+	if _, err := mac.Write(payload); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return mac.Sum(nil)
 }
 

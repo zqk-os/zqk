@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 const (
@@ -408,9 +409,15 @@ func NewActionParserRegistry() *ActionParserRegistry {
 // the built-in Slack, Teams, and Discord interactive action parsers.
 func DefaultActionParserRegistry() *ActionParserRegistry {
 	reg := NewActionParserRegistry()
-	_ = reg.Register(ChannelSlack, NewSlackActionParser())
-	_ = reg.Register(ChannelTeams, NewTeamsActionParser())
-	_ = reg.Register(ChannelDiscord, NewDiscordActionParser())
+	for channel, parser := range map[Channel]ActionParser{
+		ChannelSlack:   NewSlackActionParser(),
+		ChannelTeams:   NewTeamsActionParser(),
+		ChannelDiscord: NewDiscordActionParser(),
+	} {
+		if err := reg.Register(channel, parser); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
 	return reg
 }
 
