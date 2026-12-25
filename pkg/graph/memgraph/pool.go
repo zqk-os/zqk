@@ -18,6 +18,8 @@ type MemGraphConnectionPool struct {
 	maxSize     int
 	mu          sync.RWMutex
 	stats       poolStats
+	closed      bool
+	closeOnce   sync.Once
 }
 
 // poolStats tracks pool statistics
@@ -113,14 +115,22 @@ func (p *MemGraphConnectionPool) discardConnection(mgConn *memgraphConnection) {
 func (p *MemGraphConnectionPool) GetConnection(ctx context.Context) (provider.GraphConnection, error) {
 	// Try to get from channel (non-blocking)
 	select {
-	case conn := <-p.connections:
+	case conn, ok := <-p.connections:
+		if !ok {
+			return nil, errfmt.Errorf("connection pool is closed")
+		}
 		p.markAcquired(LockNameMemgraphPoolGetFromPool)
 		return conn, nil
 	default:
 		var currentActive int
+		var isClosed bool
 		p.runInRLock(LockNameMemgraphPoolCheckActive, func() {
 			currentActive = p.stats.active
+			isClosed = p.closed
 		})
+		if isClosed {
+			return nil, errfmt.Errorf("connection pool is closed")
+		}
 
 		if currentActive < p.maxSize {
 			conn, err := newConnection(&p.config)
@@ -138,7 +148,10 @@ func (p *MemGraphConnectionPool) GetConnection(ctx context.Context) (provider.Gr
 		})
 
 		select {
-		case conn := <-p.connections:
+		case conn, ok := <-p.connections:
+			if !ok {
+				return nil, errfmt.Errorf("connection pool is closed")
+			}
 			p.markAcquired(LockNameMemgraphPoolGetFromWait)
 			return conn, nil
 		case <-ctx.Done():
@@ -169,6 +182,13 @@ func (p *MemGraphConnectionPool) ReturnConnection(conn provider.GraphConnection)
 	// cannot observe the connection before idle is incremented.
 	returned := false
 	p.runInLock(LockNameMemgraphPoolReturnUpdate, func() {
+		if p.closed {
+			p.stats.active--
+			if p.stats.active < 0 {
+				p.stats.active = 0
+			}
+			return
+		}
 		select {
 		case p.connections <- mgConn:
 			returned = true
@@ -231,37 +251,30 @@ func (p *MemGraphConnectionPool) Stats() provider.PoolStats {
 	}
 }
 
-// Close closes the pool and all connections
+// Close closes the pool and all connections idempotently.
 func (p *MemGraphConnectionPool) Close() error {
-	// TODO: Implement pool closure
-	// 1. Rollback all open transactions
-	// 2. Close all connections
-	// 3. Close the channel (safely - check if already closed)
+	p.closeOnce.Do(func() {
+		p.runInLock(LockNameMemgraphPoolReturnUpdate, func() {
+			p.closed = true
+		})
 
-	// Close all connections in the pool first
-	// Drain the channel
-	for {
-		select {
-		case conn := <-p.connections:
-			if err := conn.CloseInternal(); err != nil {
-				// Log error but continue closing others
-				logging.LogSwallowedError(err)
+		for {
+			select {
+			case conn, ok := <-p.connections:
+				if !ok {
+					return
+				}
+				if conn != nil {
+					if err := conn.CloseInternal(); err != nil {
+						logging.LogSwallowedError(err)
+					}
+				}
+			default:
+				close(p.connections)
+				return
 			}
-		default:
-			// Channel empty, proceed to close
-			goto closeChannel
 		}
-	}
-
-closeChannel:
-	// Close the channel (will panic if already closed, but that's expected)
-	// In production, use sync.Once or check channel state
-	select {
-	case <-p.connections:
-		// Channel already closed or empty
-	default:
-		close(p.connections)
-	}
+	})
 
 	return nil
 }

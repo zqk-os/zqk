@@ -84,7 +84,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [evolutionpack](./evolutionpack/) | `github.com/zqk-os/zqk/pkg/evolutionpack` | 1+1 | 1 | - | ❌ - | Model evolution pack managing version upgrade chains and deprecation schedules. |
 | [execwrap](./execwrap/) | `github.com/zqk-os/zqk/pkg/execwrap` | 5+3 | 3 | - | ❌ - | Context-aware, safe execution wrappers around operating system commands. |
 | [featureflags](./featureflags/) | `github.com/zqk-os/zqk/pkg/featureflags` | 2+6 | 6 | - | ❌ - | Dynamic runtime feature toggles and progressive rollout switches. |
-| [federation](./federation/) | `github.com/zqk-os/zqk/pkg/federation` | 5+4 | 4 | meshbroker | ❌ - | Cross-kernel mesh federation, remote project peering, and distributed sync. |
+| [federation](./federation/) | `github.com/zqk-os/zqk/pkg/federation` | 5+5 | 5 | meshbroker | ❌ - | Cross-kernel mesh federation, remote project peering, and distributed sync. |
 | [filter](./filter/) | `github.com/zqk-os/zqk/pkg/filter` | 2+4 | 4 | - | ❌ - | Lexical filter expressions, object predicate evaluation, and search query compilation. |
 | [fitness](./fitness/) | `github.com/zqk-os/zqk/pkg/fitness` | 4+3 | 3 | - | ❌ - | Architecture fitness functions and automated compliance scoring. |
 | [functional](./functional/) | `github.com/zqk-os/zqk/pkg/functional` | 3+3 | 3 | - | ✅ [README](./functional/README.md) | A fluent, functional-style Go API for monadic error handling, safe map operations, and telemetry-integrated execution with auto... |
