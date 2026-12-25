@@ -61,9 +61,10 @@ type ClientMetricsStore struct {
 	mu                    sync.RWMutex                      // Protects metrics and buffer
 
 	// Save queue for batching saves
-	saveQueue   chan struct{}   // Signals that a save is needed
-	saveWorker  sync.Once       // Ensures save worker is started only once
-	shutdownCtx context.Context // Shutdown context from ProcessGroupManager
+	saveQueue            chan struct{}          // Signals that a save is needed
+	saveWorker           sync.Once              // Ensures save worker is started only once
+	saveWorkerUnregister atomic.Pointer[func()] // Unregister/cancel callback from ProcessGroupManager
+	shutdownCtx          context.Context        // Shutdown context from ProcessGroupManager
 }
 
 // GetClientMetricsStats returns lifetime counters for events recorded and sequences created.
@@ -124,38 +125,44 @@ func (s *ClientMetricsStore) StartSaveWorker(pgm *ProcessGroupManager) {
 	s.saveWorker.Do(func() {
 		// Spawn save worker via ProcessGroupManager
 		// Mark as CRITICAL so it completes saves during shutdown
-		_, _ = pgm.SpawnGoroutine(
+		_, unregister := pgm.SpawnGoroutine(
 			"metrics-save-worker",
 			"Metrics Save Worker",
 			"Batches and saves client metrics periodically",
 			true, // CRITICAL - must complete saves during shutdown
 			s.runSaveWorker,
 		)
+		s.saveWorkerUnregister.Store(&unregister)
 	})
+}
+
+func (s *ClientMetricsStore) resetMetrics(lockName string) error {
+	return concurrency.RunInLockWithLogger(
+		&s.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			s.metrics = make(map[string]*ClientSequenceMetrics)
+			return nil
+		},
+	)
 }
 
 // Load loads metrics from file
 func (s *ClientMetricsStore) Load() error {
 	var filePath string
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&s.mu, LockNameClientMetricsLoadPath, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			filePath = s.filePath
 			return nil
 		},
-	)
+	); err != nil {
+		return err
+	}
 
 	// Check if file exists (I/O outside lock)
 	if _, err := fileutil.Stat(filePath); err != nil {
 		if fileutil.IsNotExist(err) {
-			_ = concurrency.RunInLockWithLogger(
-				&s.mu, LockNameClientMetricsLoadInit, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					s.metrics = make(map[string]*ClientSequenceMetrics)
-					return nil
-				},
-			)
-			return nil
+			return s.resetMetrics(LockNameClientMetricsLoadInit)
 		}
 		return err
 	}
@@ -163,27 +170,13 @@ func (s *ClientMetricsStore) Load() error {
 	data, err := fileutil.ReadFile(filePath)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
-			_ = concurrency.RunInLockWithLogger(
-				&s.mu, LockNameClientMetricsLoadInit2, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					s.metrics = make(map[string]*ClientSequenceMetrics)
-					return nil
-				},
-			)
-			return nil
+			return s.resetMetrics(LockNameClientMetricsLoadInit2)
 		}
 		return err
 	}
 
 	if len(data) == 0 {
-		_ = concurrency.RunInLockWithLogger(
-			&s.mu, LockNameClientMetricsLoadInit3, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				s.metrics = make(map[string]*ClientSequenceMetrics)
-				return nil
-			},
-		)
-		return nil
+		return s.resetMetrics(LockNameClientMetricsLoadInit3)
 	}
 
 	var fileData struct {
@@ -191,18 +184,14 @@ func (s *ClientMetricsStore) Load() error {
 	}
 
 	if err := json.Unmarshal(data, &fileData); err != nil {
-		_ = concurrency.RunInLockWithLogger(
-			&s.mu, LockNameClientMetricsLoadInit4, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				s.metrics = make(map[string]*ClientSequenceMetrics)
-				return nil
-			},
-		)
+		if resetErr := s.resetMetrics(LockNameClientMetricsLoadInit4); resetErr != nil {
+			logging.LogSwallowedError(resetErr)
+		}
 		return fmt.Errorf("failed to unmarshal client metrics: %w", err)
 	}
 
 	// Update metrics (re-acquire lock)
-	_ = concurrency.RunInLockWithLogger(
+	return concurrency.RunInLockWithLogger(
 		&s.mu, LockNameClientMetricsLoadUpdate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			s.metrics = fileData.Metrics
@@ -212,8 +201,6 @@ func (s *ClientMetricsStore) Load() error {
 			return nil
 		},
 	)
-
-	return nil
 }
 
 // Save queues a save operation (non-blocking)
@@ -232,13 +219,15 @@ func (s *ClientMetricsStore) Save() error {
 // saveNow performs the actual save operation (called by save worker)
 func (s *ClientMetricsStore) saveNow() error {
 	var metricsCopy map[string]*ClientSequenceMetrics
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&s.mu, LockNameClientMetricsSaveCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			metricsCopy = cloneClientSequenceMetricsMap(s.metrics)
 			return nil
 		},
-	)
+	); err != nil {
+		return err
+	}
 
 	return s.saveMetrics(metricsCopy)
 }
@@ -255,11 +244,9 @@ func (s *ClientMetricsStore) runSaveWorker(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			// Shutdown requested - perform final save (CRITICAL)
-			if pendingSave {
-				_ = s.saveNow() //nolint:errcheck // Best effort on shutdown
+			if err := s.saveNow(); err != nil {
+				logging.LogSwallowedError(err)
 			}
-			// Also perform final save even if no pending save (ensure data is persisted)
-			_ = s.saveNow() //nolint:errcheck // Best effort on shutdown
 			return
 
 		case <-s.saveQueue:
@@ -269,7 +256,9 @@ func (s *ClientMetricsStore) runSaveWorker(ctx context.Context) {
 		case <-ticker.C:
 			// Periodic save - perform if pending
 			if pendingSave {
-				_ = s.saveNow() //nolint:errcheck // Metrics save errors are non-critical
+				if err := s.saveNow(); err != nil {
+					logging.LogSwallowedError(err)
+				}
 				pendingSave = false
 			}
 		}
@@ -279,6 +268,9 @@ func (s *ClientMetricsStore) runSaveWorker(ctx context.Context) {
 // Close performs a final save (called during shutdown)
 // The save worker will be stopped by ProcessGroupManager, but we ensure final save here
 func (s *ClientMetricsStore) Close() error {
+	if unreg := s.saveWorkerUnregister.Swap(nil); unreg != nil && *unreg != nil {
+		(*unreg)()
+	}
 	// Perform final save
 	return s.saveNow()
 }
@@ -528,15 +520,15 @@ func (s *ClientMetricsStore) detectAnomalies(metrics *ClientSequenceMetrics, eve
 func (s *ClientMetricsStore) GetSequenceMetrics(sequenceID string) (*ClientSequenceMetrics, error) {
 	var metrics *ClientSequenceMetrics
 	var exists bool
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&s.mu, LockNameClientMetricsGetSequence, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
-			var ok bool
-			metrics, ok = s.metrics[sequenceID]
-			exists = ok
+			metrics, exists = s.metrics[sequenceID]
 			return nil
 		},
-	)
+	); err != nil {
+		return nil, err
+	}
 
 	if !exists {
 		return nil, errfmt.Errorf("sequence not found: %s", sequenceID)
@@ -548,13 +540,15 @@ func (s *ClientMetricsStore) GetSequenceMetrics(sequenceID string) (*ClientSeque
 // GetAllMetrics returns all sequence metrics
 func (s *ClientMetricsStore) GetAllMetrics() (map[string]*ClientSequenceMetrics, error) {
 	var metricsCopy map[string]*ClientSequenceMetrics
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&s.mu, LockNameClientMetricsGetAll, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			metricsCopy = cloneClientSequenceMetricsMap(s.metrics)
 			return nil
 		},
-	)
+	); err != nil {
+		return nil, err
+	}
 
 	return metricsCopy, nil
 }
@@ -562,7 +556,7 @@ func (s *ClientMetricsStore) GetAllMetrics() (map[string]*ClientSequenceMetrics,
 // GetMetricsByClientID returns all sequences for a specific client
 func (s *ClientMetricsStore) GetMetricsByClientID(clientID string) ([]*ClientSequenceMetrics, error) {
 	var result []*ClientSequenceMetrics
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&s.mu, LockNameClientMetricsGetByClient, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			for _, metrics := range s.metrics {
@@ -573,27 +567,23 @@ func (s *ClientMetricsStore) GetMetricsByClientID(clientID string) ([]*ClientSeq
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		return nil, err
+	}
 
 	return result, nil
 }
 
-// CompressMetrics compresses old metrics by archiving sequences older than the retention period
-// Old sequences are moved to monthly archive files, keeping the main file small and fast
-func (s *ClientMetricsStore) CompressMetrics(retentionPeriod time.Duration) error {
-	// Copy-out: Identify sequences to archive (under lock)
+func (s *ClientMetricsStore) collectSequencesToArchive(retentionPeriod time.Duration) (map[string]*ClientSequenceMetrics, error) {
 	var sequencesToArchive map[string]*ClientSequenceMetrics
 	err := concurrency.RunInLockWithLogger(
 		&s.mu, LockNameClientMetricsCompressCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			if len(s.metrics) == 0 {
-				return nil // Nothing to compress
+				return nil
 			}
-
 			cutoffTime := time.Now().Add(-retentionPeriod)
 			sequencesToArchive = make(map[string]*ClientSequenceMetrics)
-
-			// Identify sequences to archive (older than retention period)
 			for sequenceID, metrics := range s.metrics {
 				if metrics.LastEvent.Before(cutoffTime) {
 					sequencesToArchive[sequenceID] = cloneClientSequenceMetrics(metrics)
@@ -602,80 +592,66 @@ func (s *ClientMetricsStore) CompressMetrics(retentionPeriod time.Duration) erro
 			return nil
 		},
 	)
-	if err != nil {
-		return err
-	}
+	return sequencesToArchive, err
+}
 
-	if len(sequencesToArchive) == 0 {
-		return nil // Nothing to archive
-	}
-
-	// Process: Group sequences by month and perform I/O (outside lock)
+func groupSequencesByMonth(sequences map[string]*ClientSequenceMetrics) map[string]map[string]*ClientSequenceMetrics {
 	archivesByMonth := make(map[string]map[string]*ClientSequenceMetrics)
-	for sequenceID, metrics := range sequencesToArchive {
+	for sequenceID, metrics := range sequences {
 		month := metrics.FirstEvent.Format("2006-01")
 		if archivesByMonth[month] == nil {
 			archivesByMonth[month] = make(map[string]*ClientSequenceMetrics)
 		}
 		archivesByMonth[month][sequenceID] = metrics
 	}
+	return archivesByMonth
+}
 
-	// Archive each month's sequences (I/O outside lock)
-	archiveDir := filepath.Join(filepath.Dir(s.filePath), "archived")
-	if err := fileutil.EnsureDir(archiveDir); err != nil {
-		return errfmt.Newf("failed to create archive directory").Wrap(err)
-	}
+func archiveMonthlySequences(archiveDir, month string, sequences map[string]*ClientSequenceMetrics) error {
+	archivePath := filepath.Join(archiveDir, fmt.Sprintf("client-metrics-%s.json", month))
 
-	for month, sequences := range archivesByMonth {
-		archivePath := filepath.Join(archiveDir, fmt.Sprintf("client-metrics-%s.json", month))
-
-		// Load existing archive if it exists
-		existingArchive := make(map[string]*ClientSequenceMetrics)
-		if data, err := fileutil.ReadFile(archivePath); err == nil {
-			var fileData struct {
-				Metrics map[string]*ClientSequenceMetrics `json:"metrics"`
-			}
-			if err := json.Unmarshal(data, &fileData); err == nil {
-				existingArchive = fileData.Metrics
-			}
-		}
-
-		// Merge new sequences into archive
-		for sequenceID, metrics := range sequences {
-			existingArchive[sequenceID] = metrics
-		}
-
-		// Save archive
-		fileData := struct {
+	existingArchive := make(map[string]*ClientSequenceMetrics)
+	if data, err := fileutil.ReadFile(archivePath); err == nil {
+		var fileData struct {
 			Metrics map[string]*ClientSequenceMetrics `json:"metrics"`
-		}{
-			Metrics: existingArchive,
 		}
-
-		data, err := json.MarshalIndent(fileData, "", "  ")
-		if err != nil {
-			return errfmt.Newf("failed to marshal archive").Wrap(err)
+		if err := json.Unmarshal(data, &fileData); err == nil && fileData.Metrics != nil {
+			existingArchive = fileData.Metrics
 		}
-
-		// Write to temp file first, then rename (atomic write)
-		tmpPath := archivePath + ".tmp"
-		if err := fileutil.WriteSecureFile(tmpPath, data); err != nil {
-			return errfmt.Newf("failed to write archive file").Wrap(err)
-		}
-
-		if err := fileutil.Rename(tmpPath, archivePath); err != nil {
-			return errfmt.Newf("failed to rename archive file").Wrap(err)
-		}
-
 	}
 
-	// Copy-in: Remove archived sequences from main metrics (under lock)
-	sequenceIDsToRemove := make([]string, 0, len(sequencesToArchive))
-	for sequenceID := range sequencesToArchive {
+	for sequenceID, metrics := range sequences {
+		existingArchive[sequenceID] = metrics
+	}
+
+	fileData := struct {
+		Metrics map[string]*ClientSequenceMetrics `json:"metrics"`
+	}{
+		Metrics: existingArchive,
+	}
+
+	data, err := json.MarshalIndent(fileData, "", "  ")
+	if err != nil {
+		return errfmt.Newf("failed to marshal archive").Wrap(err)
+	}
+
+	tmpPath := archivePath + ".tmp"
+	if err := fileutil.WriteSecureFile(tmpPath, data); err != nil {
+		return errfmt.Newf("failed to write archive file").Wrap(err)
+	}
+	if err := fileutil.Rename(tmpPath, archivePath); err != nil {
+		return errfmt.Newf("failed to rename archive file").Wrap(err)
+	}
+	return nil
+}
+
+func (s *ClientMetricsStore) removeArchivedSequences(sequences map[string]*ClientSequenceMetrics) error {
+	sequenceIDsToRemove := make([]string, 0, len(sequences))
+	for sequenceID := range sequences {
 		sequenceIDsToRemove = append(sequenceIDsToRemove, sequenceID)
 	}
 
-	err = concurrency.RunInLockWithLogger(
+	return concurrency.RunInLockWithLogger(
 		&s.mu, LockNameClientMetricsCompressRemove, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			for _, sequenceID := range sequenceIDsToRemove {
@@ -684,12 +660,36 @@ func (s *ClientMetricsStore) CompressMetrics(retentionPeriod time.Duration) erro
 			return nil
 		},
 	)
+}
+
+// CompressMetrics compresses old metrics by archiving sequences older than the retention period
+// Old sequences are moved to monthly archive files, keeping the main file small and fast
+func (s *ClientMetricsStore) CompressMetrics(retentionPeriod time.Duration) error {
+	sequencesToArchive, err := s.collectSequencesToArchive(retentionPeriod)
 	if err != nil {
 		return err
 	}
+	if len(sequencesToArchive) == 0 {
+		return nil
+	}
 
-	// Save the updated main metrics file (without archived sequences)
-	return s.saveMetrics(s.metrics)
+	archivesByMonth := groupSequencesByMonth(sequencesToArchive)
+	archiveDir := filepath.Join(filepath.Dir(s.filePath), "archived")
+	if err := fileutil.EnsureDir(archiveDir); err != nil {
+		return errfmt.Newf("failed to create archive directory").Wrap(err)
+	}
+
+	for month, sequences := range archivesByMonth {
+		if err := archiveMonthlySequences(archiveDir, month, sequences); err != nil {
+			return err
+		}
+	}
+
+	if err := s.removeArchivedSequences(sequencesToArchive); err != nil {
+		return err
+	}
+
+	return s.saveNow()
 }
 
 // StartPeriodicCompression starts a background goroutine that periodically compresses metrics.
