@@ -58,27 +58,28 @@ func formatCompactTruncationFooter(result *SearchResult) string {
 	totalFiles := result.TotalFiles
 	reason := strings.TrimSpace(result.TruncateReason)
 
-	var summary string
-	if totalMatches > shown {
-		if totalFiles > 0 {
-			summary = fmt.Sprintf("showing %d of %d matches in %d of %d files", shown, totalMatches, shownFiles, totalFiles)
-		} else {
-			summary = fmt.Sprintf("showing %d of %d matches", shown, totalMatches)
-		}
-	} else {
-		if totalFiles > 0 && totalFiles > shownFiles {
-			summary = fmt.Sprintf("showing %d matches in %d of %d files", shown, shownFiles, totalFiles)
-		} else if totalFiles > 0 {
-			summary = fmt.Sprintf("showing %d matches in %d files", shown, totalFiles)
-		} else {
-			summary = fmt.Sprintf("showing %d matches", shown)
-		}
-	}
+	summary := formatTruncationSummary(shown, totalMatches, shownFiles, totalFiles)
 
 	if reason != "" {
 		return fmt.Sprintf("# ... truncated (%s; %s)\n", summary, reason)
 	}
 	return fmt.Sprintf("# ... truncated (%s)\n", summary)
+}
+
+func formatTruncationSummary(shown, totalMatches, shownFiles, totalFiles int) string {
+	if totalMatches > shown {
+		if totalFiles > 0 {
+			return fmt.Sprintf("showing %d of %d matches in %d of %d files", shown, totalMatches, shownFiles, totalFiles)
+		}
+		return fmt.Sprintf("showing %d of %d matches", shown, totalMatches)
+	}
+	if totalFiles > 0 && totalFiles > shownFiles {
+		return fmt.Sprintf("showing %d matches in %d of %d files", shown, shownFiles, totalFiles)
+	}
+	if totalFiles > 0 {
+		return fmt.Sprintf("showing %d matches in %d files", shown, totalFiles)
+	}
+	return fmt.Sprintf("showing %d matches", shown)
 }
 
 func countUniqueMatchFiles(matches []Match) int {
@@ -99,45 +100,55 @@ func formatCompactMatch(b *strings.Builder, m Match) {
 		b.WriteByte('\n')
 	}
 
-	if m.RefRole != "" {
-		if m.RefRole == RefRoleDefinition {
-			kindPart := m.SymbolKind
-			if kindPart == "" {
-				kindPart = "symbol"
-			}
-			if m.Receiver != "" {
-				fmt.Fprintf(b, "  %d:[definition %s] (%s) %s: %s\n",
-					m.Line, kindPart, m.Receiver, m.SymbolName, strings.TrimSpace(m.LineContent))
-			} else {
-				fmt.Fprintf(b, "  %d:[definition %s] %s: %s\n",
-					m.Line, kindPart, m.SymbolName, strings.TrimSpace(m.LineContent))
-			}
-		} else {
-			if m.EnclosingSymbol != "" {
-				fmt.Fprintf(b, "  %d:[reference] (in %s) %s\n",
-					m.Line, m.EnclosingSymbol, strings.TrimSpace(m.LineContent))
-			} else {
-				fmt.Fprintf(b, "  %d:[reference] %s\n",
-					m.Line, strings.TrimSpace(m.LineContent))
-			}
-		}
-	} else if m.SymbolKind != "" {
-		if m.Receiver != "" {
-			fmt.Fprintf(b, "  %d:[%s] (%s) %s: %s\n",
-				m.Line, m.SymbolKind, m.Receiver, m.SymbolName, strings.TrimSpace(m.LineContent))
-		} else {
-			fmt.Fprintf(b, "  %d:[%s] %s: %s\n",
-				m.Line, m.SymbolKind, m.SymbolName, strings.TrimSpace(m.LineContent))
-		}
-	} else {
-		fmt.Fprintf(b, "  %d:%s\n", m.Line, m.LineContent)
-	}
+	formatCompactMatchBody(b, m)
 
 	for _, after := range m.ContextAfter {
 		b.WriteString("  + ")
 		b.WriteString(after)
 		b.WriteByte('\n')
 	}
+}
+
+func formatCompactMatchBody(b *strings.Builder, m Match) {
+	if m.RefRole != "" {
+		formatCompactRefLine(b, m)
+		return
+	}
+	if m.SymbolKind != "" {
+		if m.Receiver != "" {
+			fmt.Fprintf(b, "  %d:[%s] (%s) %s: %s\n",
+				m.Line, m.SymbolKind, m.Receiver, m.SymbolName, strings.TrimSpace(m.LineContent))
+			return
+		}
+		fmt.Fprintf(b, "  %d:[%s] %s: %s\n",
+			m.Line, m.SymbolKind, m.SymbolName, strings.TrimSpace(m.LineContent))
+		return
+	}
+	fmt.Fprintf(b, "  %d:%s\n", m.Line, m.LineContent)
+}
+
+func formatCompactRefLine(b *strings.Builder, m Match) {
+	if m.RefRole == RefRoleDefinition {
+		kindPart := m.SymbolKind
+		if kindPart == "" {
+			kindPart = "symbol"
+		}
+		if m.Receiver != "" {
+			fmt.Fprintf(b, "  %d:[definition %s] (%s) %s: %s\n",
+				m.Line, kindPart, m.Receiver, m.SymbolName, strings.TrimSpace(m.LineContent))
+			return
+		}
+		fmt.Fprintf(b, "  %d:[definition %s] %s: %s\n",
+			m.Line, kindPart, m.SymbolName, strings.TrimSpace(m.LineContent))
+		return
+	}
+	if m.EnclosingSymbol != "" {
+		fmt.Fprintf(b, "  %d:[reference] (in %s) %s\n",
+			m.Line, m.EnclosingSymbol, strings.TrimSpace(m.LineContent))
+		return
+	}
+	fmt.Fprintf(b, "  %d:[reference] %s\n",
+		m.Line, strings.TrimSpace(m.LineContent))
 }
 
 // FormatFilesWithMatches renders unique matching file paths, one per line.

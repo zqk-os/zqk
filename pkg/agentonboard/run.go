@@ -96,6 +96,39 @@ func Run(opts Options) (*Result, error) {
 		Stages: map[string]StageResult{},
 	}
 
+	detected, edge := runDetectAndAuthStages(root, opts, res)
+	if opts.DetectOnly {
+		return applyDetectOnlyStages(res), nil
+	}
+
+	runSpecsAndBuiltinsSync(root, opts, res)
+
+	seatingCreated, seatOK := runSeatingStage(root, opts, res)
+	if !seatOK {
+		return res, nil
+	}
+
+	primed, skipped, packPaths, primeOK := runPrimeWorkspaceStage(root, opts, res, detected)
+	if !primeOK {
+		return res, nil
+	}
+
+	if !runKernelSyncAndSmokeStages(root, opts, res, detected, edge, seatingCreated, primed, skipped, packPaths) {
+		return res, nil
+	}
+
+	if opts.Logger != nil {
+		logging.Fluent(opts.Logger).Info("agent-onboard finished").
+			String("status", res.Status).
+			String("vector", res.Vector).
+			Log()
+	}
+
+	res.NextSteps = nextSteps(res)
+	return res, nil
+}
+
+func runDetectAndAuthStages(root string, opts Options, res *Result) ([]DetectedVendor, []EdgeSignal) {
 	detected := DetectVendors(root)
 	edge := CollectEdgeSignals(root)
 	res.EdgeSignals = edge
@@ -130,21 +163,24 @@ func Run(opts Options) (*Result, error) {
 		}
 	}
 	res.Stages[StageAuth] = StageResult{Status: authStatus, Detail: authDetail}
+	return detected, edge
+}
 
-	if opts.DetectOnly {
-		res.Status = ResultSuccess
-		res.Stages[StageSeat] = StageResult{Status: StageSkipped}
-		res.Stages[StagePrimeWorkspace] = StageResult{Status: StageSkipped}
-		res.Stages[StagePrimeKernel] = StageResult{Status: StageSkipped}
-		res.Stages[StageSmoke] = StageResult{Status: StageSkipped}
-		res.NextSteps = []string{
-			"Re-run without --detect-only to seat, prime workspace directives, and write sync report",
-			"docs/onboarding/COMMUNITY_FIRST_RUN.md",
-			"docs/onboarding/EDGE_HEADLESS_FIRST_RUN.md",
-		}
-		return res, nil
+func applyDetectOnlyStages(res *Result) *Result {
+	res.Status = ResultSuccess
+	res.Stages[StageSeat] = StageResult{Status: StageSkipped}
+	res.Stages[StagePrimeWorkspace] = StageResult{Status: StageSkipped}
+	res.Stages[StagePrimeKernel] = StageResult{Status: StageSkipped}
+	res.Stages[StageSmoke] = StageResult{Status: StageSkipped}
+	res.NextSteps = []string{
+		"Re-run without --detect-only to seat, prime workspace directives, and write sync report",
+		"docs/onboarding/COMMUNITY_FIRST_RUN.md",
+		"docs/onboarding/EDGE_HEADLESS_FIRST_RUN.md",
 	}
+	return res
+}
 
+func runSpecsAndBuiltinsSync(root string, opts Options, res *Result) {
 	// Automatically refresh stale project-local built-in specs from the embedded
 	// bootstrap archive when .zqk/specs or .zqk/process exists (upgraded projects, e.g. #1431, #1486).
 	specsDir := filepath.Join(root, paths.ProcessInternalDir)
@@ -181,201 +217,250 @@ func Run(opts Options) (*Result, error) {
 			res.BuiltinsSync = builtinsRes
 		}
 	}
+}
 
-	seatingCreated := 0
+func runSeatingStage(root string, opts Options, res *Result) (int, bool) {
 	if opts.SkipSeat {
 		res.Stages[StageSeat] = StageResult{Status: StageSkipped}
-	} else if opts.Seat == nil {
+		return 0, true
+	}
+	if opts.Seat == nil {
 		res.Stages[StageSeat] = StageResult{
 			Status: StageFailed,
 			Error:  "seating function not configured",
 		}
 		res.Status = ResultBlocked
 		res.NextSteps = []string{"Internal error: seat func missing; report to maintainers"}
-		return res, nil
-	} else if opts.DryRun {
+		return 0, false
+	}
+	if opts.DryRun {
 		res.Stages[StageSeat] = StageResult{
 			Status: StageOK,
 			Detail: map[string]any{"dry_run": true, objects.FieldKeyNote: "would seed default seating if missing"},
 		}
-	} else {
-		created, err := opts.Seat(root, opts.Logger)
-		if err != nil {
-			res.Stages[StageSeat] = StageResult{Status: StageFailed, Error: err.Error()}
-			res.Status = ResultBlocked
-			exe := brand.ExecutableName()
-			res.NextSteps = []string{
-				"Fix seating errors, then re-run: " + exe + " system agent-onboard --apply",
-				"Or repair: " + exe + " system seed-default-agent-seating",
-			}
-			logging.LogSwallowedError(err)
-			return res, nil
-		}
-		seatingCreated = created
-		res.Stages[StageSeat] = StageResult{
-			Status: StageOK,
-			Detail: map[string]any{"created": created},
-		}
+		return 0, true
 	}
+	created, err := opts.Seat(root, opts.Logger)
+	if err != nil {
+		res.Stages[StageSeat] = StageResult{Status: StageFailed, Error: err.Error()}
+		res.Status = ResultBlocked
+		exe := brand.ExecutableName()
+		res.NextSteps = []string{
+			"Fix seating errors, then re-run: " + exe + " system agent-onboard --apply",
+			"Or repair: " + exe + " system seed-default-agent-seating",
+		}
+		logging.LogSwallowedError(err)
+		return 0, false
+	}
+	res.Stages[StageSeat] = StageResult{
+		Status: StageOK,
+		Detail: map[string]any{"created": created},
+	}
+	return created, true
+}
 
-	var primed, skipped, packPaths []string
+func selectVendorsForOnboard(opts Options, detected []DetectedVendor, vector string) []Vendor {
+	if len(opts.VendorFilter) > 0 {
+		// Explicit --vendors selection primes the requested known vendors even if
+		// their workspace markers do not exist yet (#1306).
+		return ensureAgentsMD(FilterVendors(KnownVendors(), opts.VendorFilter))
+	}
+	vendors := ensureAgentsMD(VendorsToPrime(detected, opts.AllVendors))
+	if (opts.Headless || vector == "B") && !opts.AllVendors {
+		return headlessVendorsOnly(vendors)
+	}
+	return vendors
+}
+
+func runPrimeWorkspaceStage(root string, opts Options, res *Result, detected []DetectedVendor) ([]string, []string, []string, bool) {
 	if opts.SkipPrime {
 		res.Stages[StagePrimeWorkspace] = StageResult{Status: StageSkipped}
-	} else {
-		var vendors []Vendor
-		if len(opts.VendorFilter) > 0 {
-			// Explicit --vendors selection primes the requested known vendors even if
-			// their workspace markers do not exist yet (#1306).
-			vendors = ensureAgentsMD(FilterVendors(KnownVendors(), opts.VendorFilter))
-		} else {
-			vendors = ensureAgentsMD(VendorsToPrime(detected, opts.AllVendors))
-			if (opts.Headless || res.Vector == "B") && !opts.AllVendors {
-				vendors = headlessVendorsOnly(vendors)
-			}
-		}
-		wr, err := WriteVendorConfigs(root, vendors, opts.DryRun, opts.Force)
-		if err != nil {
-			stageErr := err.Error()
-			if len(wr.Failed) > 0 {
-				stageErr = strings.Join(wr.Failed, "; ")
-			}
-			res.Stages[StagePrimeWorkspace] = StageResult{
-				Status: StageFailed,
-				Error:  stageErr,
-				Detail: map[string]any{"write_failures": wr.Failed},
-			}
-			res.Status = ResultBlocked
-			res.NextSteps = []string{hostIntegrationRecoveryStep(stageErr)}
-			return res, nil
-		}
-		primed, skipped = wr.Written, wr.Skipped
-		overwritten := append([]string(nil), wr.Overwritten...)
-		backups := append([]string(nil), wr.Backups...)
-		if len(wr.Warnings) > 0 {
-			res.Warnings = append(res.Warnings, wr.Warnings...)
-		}
-		packPaths, err = WriteVendorPacks(root, vendors, opts.DryRun, opts.Force)
-		if err != nil {
-			res.Stages[StagePrimeWorkspace] = StageResult{Status: StageFailed, Error: err.Error()}
-			res.Status = ResultBlocked
-			res.NextSteps = []string{"Fix .zqk/agent_packs write errors, then re-run agent-onboard"}
-			logging.LogSwallowedError(err)
-			return res, nil
-		}
-		res.PackPaths = packPaths
-
-		matRes, matErr := MaterializeKernelSkills(context.Background(), MaterializeSkillsOptions{
-			ProjectRoot: root,
-			DryRun:      opts.DryRun,
-			Force:       opts.Force,
-		})
-		if matErr != nil {
-			res.Stages[StagePrimeWorkspace] = StageResult{Status: StageFailed, Error: matErr.Error()}
-			res.Status = ResultBlocked
-			res.NextSteps = []string{"Fix .zqk/skills materialization errors, then re-run agent-onboard"}
-			logging.LogSwallowedError(matErr)
-			return res, nil
-		}
-
-		skillDetected := detected
-		if len(opts.VendorFilter) > 0 {
-			for _, v := range vendors {
-				if !hasVendor(skillDetected, v.ID) {
-					skillDetected = append(skillDetected, DetectedVendor{ID: v.ID, DisplayName: v.DisplayName})
-				}
-			}
-		}
-		skillRes, err := SyncSkills(root, skillDetected, opts.AllVendors, opts.Headless && len(opts.VendorFilter) == 0, opts.DryRun, opts.Force)
-		if err != nil {
-			res.Stages[StagePrimeWorkspace] = StageResult{Status: StageFailed, Error: err.Error()}
-			res.Status = ResultBlocked
-			res.NextSteps = []string{"Fix skill sync errors, then re-run agent-onboard"}
-			logging.LogSwallowedError(err)
-			return res, nil
-		}
-		if matRes != nil {
-			skillRes.Materialized = matRes.Written
-		}
-		res.SkillsSync = skillRes
-
-		var agentsExported []string
-		if hasVendorID(vendors, VendorClaudeCode) {
-			agentRes, exportErr := ExportHostAgents(context.Background(), ExportAgentsOptions{
-				ProjectRoot: root,
-				Vendor:      VendorClaudeCode,
-				DryRun:      opts.DryRun,
-				Force:       opts.Force,
-			})
-			if exportErr != nil {
-				stageErr := exportErr.Error()
-				var writeFailures []string
-				if agentRes != nil && len(agentRes.Failed) > 0 {
-					writeFailures = agentRes.Failed
-					stageErr = strings.Join(agentRes.Failed, "; ")
-				}
-				res.Stages[StagePrimeWorkspace] = StageResult{
-					Status: StageFailed,
-					Error:  stageErr,
-					Detail: map[string]any{"write_failures": writeFailures},
-				}
-				res.Status = ResultBlocked
-				res.NextSteps = []string{hostIntegrationRecoveryStep(stageErr)}
-				return res, nil
-			}
-			if agentRes != nil {
-				agentsExported = agentRes.Written
-				primed = append(primed, agentRes.Written...)
-				overwritten = append(overwritten, agentRes.Overwritten...)
-				backups = append(backups, agentRes.Backups...)
-				skipped = append(skipped, agentRes.Skipped...)
-				if len(agentRes.Warnings) > 0 {
-					res.Warnings = append(res.Warnings, agentRes.Warnings...)
-				}
-			}
-		}
-		res.AgentsExported = agentsExported
-
-		var fileActions []map[string]string
-		for _, f := range primed {
-			action := "synced"
-			if opts.DryRun {
-				if fileutil.Exists(filepath.Join(root, f)) {
-					action = "would_overwrite"
-				} else {
-					action = "would_create"
-				}
-			}
-			fileActions = append(fileActions, map[string]string{"path": f, "action": action})
-		}
-		for _, f := range skipped {
-			fileActions = append(fileActions, map[string]string{"path": f, "action": "unchanged"})
-		}
-
-		primeDetail := map[string]any{
-			"files":                 primed,
-			"file_actions":          fileActions,
-			"overwritten":           overwritten,
-			"backups":               backups,
-			objects.FieldKeySkipped: skipped,
-			"pack_paths":            packPaths,
-			"skills_materialized":   skillRes.Materialized,
-			"skills_linked":         skillRes.Linked,
-			"skills_pruned":         skillRes.Pruned,
-			"skills_skipped":        skillRes.Skipped,
-			"agents_exported":       agentsExported,
-			"dry_run":               opts.DryRun,
-			"force":                 opts.Force,
-			"vendors":               vendorIDs(vendors),
-		}
-		if len(res.Warnings) > 0 {
-			primeDetail["warnings"] = res.Warnings
-		}
-		res.Stages[StagePrimeWorkspace] = StageResult{
-			Status: StageOK,
-			Detail: primeDetail,
-		}
+		return nil, nil, nil, true
 	}
 
+	vendors := selectVendorsForOnboard(opts, detected, res.Vector)
+	wr, err := WriteVendorConfigs(root, vendors, opts.DryRun, opts.Force)
+	if err != nil {
+		stageErr := err.Error()
+		if len(wr.Failed) > 0 {
+			stageErr = strings.Join(wr.Failed, "; ")
+		}
+		res.Stages[StagePrimeWorkspace] = StageResult{
+			Status: StageFailed,
+			Error:  stageErr,
+			Detail: map[string]any{"write_failures": wr.Failed},
+		}
+		res.Status = ResultBlocked
+		res.NextSteps = []string{hostIntegrationRecoveryStep(stageErr)}
+		return nil, nil, nil, false
+	}
+
+	primed, skipped := wr.Written, wr.Skipped
+	overwritten := append([]string(nil), wr.Overwritten...)
+	backups := append([]string(nil), wr.Backups...)
+	if len(wr.Warnings) > 0 {
+		res.Warnings = append(res.Warnings, wr.Warnings...)
+	}
+
+	packPaths, err := WriteVendorPacks(root, vendors, opts.DryRun, opts.Force)
+	if err != nil {
+		res.Stages[StagePrimeWorkspace] = StageResult{Status: StageFailed, Error: err.Error()}
+		res.Status = ResultBlocked
+		res.NextSteps = []string{"Fix .zqk/agent_packs write errors, then re-run agent-onboard"}
+		logging.LogSwallowedError(err)
+		return nil, nil, nil, false
+	}
+	res.PackPaths = packPaths
+
+	skillRes, skillsOK := syncWorkspaceSkillsForOnboard(root, opts, res, detected, vendors)
+	if !skillsOK {
+		return nil, nil, nil, false
+	}
+
+	var agentsExported []string
+	if hasVendorID(vendors, VendorClaudeCode) {
+		agentRes, exportOK := exportClaudeAgentsForOnboard(root, opts, res)
+		if !exportOK {
+			return nil, nil, nil, false
+		}
+		if agentRes != nil {
+			agentsExported = agentRes.Written
+			primed = append(primed, agentRes.Written...)
+			overwritten = append(overwritten, agentRes.Overwritten...)
+			backups = append(backups, agentRes.Backups...)
+			skipped = append(skipped, agentRes.Skipped...)
+			if len(agentRes.Warnings) > 0 {
+				res.Warnings = append(res.Warnings, agentRes.Warnings...)
+			}
+		}
+	}
+	res.AgentsExported = agentsExported
+
+	res.Stages[StagePrimeWorkspace] = StageResult{
+		Status: StageOK,
+		Detail: buildPrimeStageDetail(root, opts, vendors, primed, skipped, overwritten, backups, packPaths, skillRes, agentsExported, res.Warnings),
+	}
+	return primed, skipped, packPaths, true
+}
+
+func syncWorkspaceSkillsForOnboard(root string, opts Options, res *Result, detected []DetectedVendor, vendors []Vendor) (*SkillSyncResult, bool) {
+	matRes, matErr := MaterializeKernelSkills(context.Background(), MaterializeSkillsOptions{
+		ProjectRoot: root,
+		DryRun:      opts.DryRun,
+		Force:       opts.Force,
+	})
+	if matErr != nil {
+		res.Stages[StagePrimeWorkspace] = StageResult{Status: StageFailed, Error: matErr.Error()}
+		res.Status = ResultBlocked
+		res.NextSteps = []string{"Fix .zqk/skills materialization errors, then re-run agent-onboard"}
+		logging.LogSwallowedError(matErr)
+		return nil, false
+	}
+
+	skillDetected := detected
+	if len(opts.VendorFilter) > 0 {
+		for _, v := range vendors {
+			if !hasVendor(skillDetected, v.ID) {
+				skillDetected = append(skillDetected, DetectedVendor{ID: v.ID, DisplayName: v.DisplayName})
+			}
+		}
+	}
+	skillRes, err := SyncSkills(root, skillDetected, opts.AllVendors, opts.Headless && len(opts.VendorFilter) == 0, opts.DryRun, opts.Force)
+	if err != nil {
+		res.Stages[StagePrimeWorkspace] = StageResult{Status: StageFailed, Error: err.Error()}
+		res.Status = ResultBlocked
+		res.NextSteps = []string{"Fix skill sync errors, then re-run agent-onboard"}
+		logging.LogSwallowedError(err)
+		return nil, false
+	}
+	if matRes != nil {
+		skillRes.Materialized = matRes.Written
+	}
+	res.SkillsSync = skillRes
+	return skillRes, true
+}
+
+func exportClaudeAgentsForOnboard(root string, opts Options, res *Result) (*ExportAgentsResult, bool) {
+	agentRes, exportErr := ExportHostAgents(context.Background(), ExportAgentsOptions{
+		ProjectRoot: root,
+		Vendor:      VendorClaudeCode,
+		DryRun:      opts.DryRun,
+		Force:       opts.Force,
+	})
+	if exportErr == nil {
+		return agentRes, true
+	}
+	stageErr := exportErr.Error()
+	var writeFailures []string
+	if agentRes != nil && len(agentRes.Failed) > 0 {
+		writeFailures = agentRes.Failed
+		stageErr = strings.Join(agentRes.Failed, "; ")
+	}
+	res.Stages[StagePrimeWorkspace] = StageResult{
+		Status: StageFailed,
+		Error:  stageErr,
+		Detail: map[string]any{"write_failures": writeFailures},
+	}
+	res.Status = ResultBlocked
+	res.NextSteps = []string{hostIntegrationRecoveryStep(stageErr)}
+	return nil, false
+}
+
+func buildPrimeStageDetail(
+	root string,
+	opts Options,
+	vendors []Vendor,
+	primed, skipped, overwritten, backups, packPaths []string,
+	skillRes *SkillSyncResult,
+	agentsExported, warnings []string,
+) map[string]any {
+	var fileActions []map[string]string
+	for _, f := range primed {
+		action := "synced"
+		if opts.DryRun {
+			if fileutil.Exists(filepath.Join(root, f)) {
+				action = "would_overwrite"
+			} else {
+				action = "would_create"
+			}
+		}
+		fileActions = append(fileActions, map[string]string{"path": f, "action": action})
+	}
+	for _, f := range skipped {
+		fileActions = append(fileActions, map[string]string{"path": f, "action": "unchanged"})
+	}
+
+	primeDetail := map[string]any{
+		"files":                 primed,
+		"file_actions":          fileActions,
+		"overwritten":           overwritten,
+		"backups":               backups,
+		objects.FieldKeySkipped: skipped,
+		"pack_paths":            packPaths,
+		"skills_materialized":   skillRes.Materialized,
+		"skills_linked":         skillRes.Linked,
+		"skills_pruned":         skillRes.Pruned,
+		"skills_skipped":        skillRes.Skipped,
+		"agents_exported":       agentsExported,
+		"dry_run":               opts.DryRun,
+		"force":                 opts.Force,
+		"vendors":               vendorIDs(vendors),
+	}
+	if len(warnings) > 0 {
+		primeDetail["warnings"] = warnings
+	}
+	return primeDetail
+}
+
+func runKernelSyncAndSmokeStages(
+	root string,
+	opts Options,
+	res *Result,
+	detected []DetectedVendor,
+	edge []EdgeSignal,
+	seatingCreated int,
+	primed, skipped, packPaths []string,
+) bool {
 	smokeOK, smokeDetail := smoke(root, opts.DryRun, opts.SkipPrime, primed, skipped)
 	fp := WorkspaceFingerprint(root, res.Vector, detected)
 	var skillsLinked, skillsPruned []string
@@ -407,7 +492,7 @@ func Run(opts Options) (*Result, error) {
 		res.Status = ResultBlocked
 		res.NextSteps = []string{"Fix .zqk/agent-runtime write permissions, then re-run"}
 		logging.LogSwallowedError(err)
-		return res, nil
+		return false
 	}
 	res.SyncReport = rel
 	res.Stages[StagePrimeKernel] = StageResult{
@@ -422,16 +507,7 @@ func Run(opts Options) (*Result, error) {
 		res.Stages[StageSmoke] = StageResult{Status: StageFailed, Detail: smokeDetail}
 		res.Status = ResultFailed
 	}
-
-	if opts.Logger != nil {
-		logging.Fluent(opts.Logger).Info("agent-onboard finished").
-			String("status", res.Status).
-			String("vector", res.Vector).
-			Log()
-	}
-
-	res.NextSteps = nextSteps(res)
-	return res, nil
+	return true
 }
 
 func ensureAgentsMD(vendors []Vendor) []Vendor {

@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/bootstrap"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/safepath"
@@ -114,7 +115,11 @@ func scanExistingKernelSkillDirs(kernelSkillsDir string) existingSkillDirIndex {
 			continue
 		}
 		raw := string(rawBytes)
-		body, _ := skill.ExtractBody(raw)
+		body, hasFrontmatter := skill.ExtractBody(raw)
+		if !hasFrontmatter {
+			// Without YAML frontmatter, ExtractBody returns raw content as the fallback body.
+			body = raw
+		}
 		bodyHash := skill.ComputeBodyHash(body)
 		trimBodyHash := ""
 		if trimmed := strings.TrimSpace(body); trimmed != "" {
@@ -184,68 +189,95 @@ func MaterializeKernelSkills(ctx context.Context, opts MaterializeSkillsOptions)
 	res := &MaterializeSkillsResult{}
 	activeSlugs := make(map[string]bool, len(skills))
 	for _, item := range skills {
-		targetSlug := item.slug
-		relSlash := filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.SkillsSubdir, targetSlug, skillFilename))
-		absPath := filepath.Join(opts.ProjectRoot, filepath.FromSlash(relSlash))
-
-		skillID := strings.TrimSpace(objects.GetString(item.obj, objects.FieldKeyID))
-		renderedBody := renderKernelSkillBody(targetSlug, item.obj)
-		adopted := false
-		if !pathExists(absPath) {
-			if existingSlug, ok := existingIdx.matchExistingSlug(skillID, renderedBody); ok {
-				targetSlug = existingSlug
-				relSlash = filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.SkillsSubdir, targetSlug, skillFilename))
-				absPath = filepath.Join(opts.ProjectRoot, filepath.FromSlash(relSlash))
-				adopted = true
-			}
+		targetSlug, err := materializeSingleKernelSkill(opts, existingIdx, item, res)
+		if err != nil {
+			return res, err
 		}
 		activeSlugs[targetSlug] = true
-
-		if pathExists(absPath) && !opts.Force {
-			shouldRefreshAdopted := false
-			if adopted {
-				if info, ok := existingIdx.bySlug[targetSlug]; ok {
-					renderedTrimHash := skill.ComputeBodyHash(strings.TrimSpace(renderedBody))
-					bodyMatches := info.bodyHash == skill.ComputeBodyHash(renderedBody) ||
-						(info.trimBodyHash != "" && info.trimBodyHash == renderedTrimHash)
-					if bodyMatches && !skill.VerifySeal(info.rawContent).Valid {
-						shouldRefreshAdopted = true
-					}
-				}
-			}
-			if !shouldRefreshAdopted {
-				res.Skipped = append(res.Skipped, relSlash)
-				continue
-			}
-		}
-
-		companions, compErr := objects.ExtractCompanionFiles(item.obj)
-		if compErr != nil {
-			return res, errfmt.Newf("invalid companion_files for %s", targetSlug).Wrap(compErr)
-		}
-
-		if opts.DryRun {
-			res.Written = append(res.Written, relSlash)
-			continue
-		}
-
-		content, renderErr := renderKernelSkillMarkdownWithCompanions(targetSlug, item.obj, companions)
-		if renderErr != nil {
-			return res, errfmt.Newf("render skill pack %s", targetSlug).Wrap(renderErr)
-		}
-		skillDirAbs := filepath.Dir(absPath)
-		if err := fileutil.EnsureDir(skillDirAbs); err != nil {
-			return res, errfmt.Newf("ensure skill dir for %s", targetSlug).Wrap(err)
-		}
-		if err := fileutil.WriteSecureFile(absPath, []byte(content)); err != nil {
-			return res, errfmt.Newf("write skill file %s", relSlash).Wrap(err)
-		}
-		if err := materializeSkillCompanionFiles(skillDirAbs, companions); err != nil {
-			return res, errfmt.Newf("materialize companion files for %s", targetSlug).Wrap(err)
-		}
-		res.Written = append(res.Written, relSlash)
 	}
 
+	if err := pruneInactiveKernelSkills(opts, existingIdx, activeSlugs, res); err != nil {
+		return res, err
+	}
+
+	return res, nil
+}
+
+func materializeSingleKernelSkill(
+	opts MaterializeSkillsOptions,
+	existingIdx existingSkillDirIndex,
+	item namedKernelSkill,
+	res *MaterializeSkillsResult,
+) (string, error) {
+	targetSlug := item.slug
+	relSlash := filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.SkillsSubdir, targetSlug, skillFilename))
+	absPath := filepath.Join(opts.ProjectRoot, filepath.FromSlash(relSlash))
+
+	skillID := strings.TrimSpace(objects.GetString(item.obj, objects.FieldKeyID))
+	renderedBody := renderKernelSkillBody(targetSlug, item.obj)
+	adopted := false
+	if !pathExists(absPath) {
+		if existingSlug, ok := existingIdx.matchExistingSlug(skillID, renderedBody); ok {
+			targetSlug = existingSlug
+			relSlash = filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.SkillsSubdir, targetSlug, skillFilename))
+			absPath = filepath.Join(opts.ProjectRoot, filepath.FromSlash(relSlash))
+			adopted = true
+		}
+	}
+
+	if pathExists(absPath) && !opts.Force && !shouldRefreshAdoptedKernelSkill(existingIdx, targetSlug, renderedBody, adopted) {
+		res.Skipped = append(res.Skipped, relSlash)
+		return targetSlug, nil
+	}
+
+	companions, compErr := objects.ExtractCompanionFiles(item.obj)
+	if compErr != nil {
+		return targetSlug, errfmt.Newf("invalid companion_files for %s", targetSlug).Wrap(compErr)
+	}
+
+	if opts.DryRun {
+		res.Written = append(res.Written, relSlash)
+		return targetSlug, nil
+	}
+
+	content, renderErr := renderKernelSkillMarkdownWithCompanions(targetSlug, item.obj, companions)
+	if renderErr != nil {
+		return targetSlug, errfmt.Newf("render skill pack %s", targetSlug).Wrap(renderErr)
+	}
+	skillDirAbs := filepath.Dir(absPath)
+	if err := fileutil.EnsureDir(skillDirAbs); err != nil {
+		return targetSlug, errfmt.Newf("ensure skill dir for %s", targetSlug).Wrap(err)
+	}
+	if err := fileutil.WriteSecureFile(absPath, []byte(content)); err != nil {
+		return targetSlug, errfmt.Newf("write skill file %s", relSlash).Wrap(err)
+	}
+	if err := materializeSkillCompanionFiles(skillDirAbs, companions); err != nil {
+		return targetSlug, errfmt.Newf("materialize companion files for %s", targetSlug).Wrap(err)
+	}
+	res.Written = append(res.Written, relSlash)
+	return targetSlug, nil
+}
+
+func shouldRefreshAdoptedKernelSkill(existingIdx existingSkillDirIndex, targetSlug, renderedBody string, adopted bool) bool {
+	if !adopted {
+		return false
+	}
+	info, ok := existingIdx.bySlug[targetSlug]
+	if !ok {
+		return false
+	}
+	renderedTrimHash := skill.ComputeBodyHash(strings.TrimSpace(renderedBody))
+	bodyMatches := info.bodyHash == skill.ComputeBodyHash(renderedBody) ||
+		(info.trimBodyHash != "" && info.trimBodyHash == renderedTrimHash)
+	return bodyMatches && !skill.VerifySeal(info.rawContent).Valid
+}
+
+func pruneInactiveKernelSkills(
+	opts MaterializeSkillsOptions,
+	existingIdx existingSkillDirIndex,
+	activeSlugs map[string]bool,
+	res *MaterializeSkillsResult,
+) error {
 	// Prune previously materialized kernel skill packs whose kernel_source is no longer active (#2721).
 	// Hand-authored packs (no kernel_source) are never removed; hand-edited kernel packs (broken seal)
 	// are left alone and reported as warnings unless Force is set.
@@ -270,17 +302,17 @@ func MaterializeKernelSkills(ctx context.Context, opts MaterializeSkillsOptions)
 			continue
 		}
 		res.Pruned = append(res.Pruned, relDirSlash)
-		if !opts.DryRun {
-			if err := paths.MustNotDestroyProjectRoot(opts.ProjectRoot, dirAbs); err != nil {
-				return res, err
-			}
-			if err := fileutil.RemoveAll(dirAbs); err != nil {
-				return res, errfmt.Newf("prune inactive skill dir %s", relDirSlash).Wrap(err)
-			}
+		if opts.DryRun {
+			continue
+		}
+		if err := paths.MustNotDestroyProjectRoot(opts.ProjectRoot, dirAbs); err != nil {
+			return err
+		}
+		if err := fileutil.RemoveAll(dirAbs); err != nil {
+			return errfmt.Newf("prune inactive skill dir %s", relDirSlash).Wrap(err)
 		}
 	}
-
-	return res, nil
+	return nil
 }
 
 func resolveKernelSkillMeta(slug string, skillObj map[string]any) (string, string) {
@@ -321,7 +353,12 @@ func RenderKernelSkillMarkdown(slug string, skillObj map[string]any) string {
 	}
 	rendered, renderErr := renderKernelSkillMarkdownWithCompanions(slug, skillObj, companions)
 	if renderErr != nil {
-		rendered, _ = renderKernelSkillMarkdownWithCompanions(slug, skillObj, nil)
+		logging.LogSwallowedError(renderErr)
+		var fallbackErr error
+		rendered, fallbackErr = renderKernelSkillMarkdownWithCompanions(slug, skillObj, nil)
+		if fallbackErr != nil {
+			logging.LogSwallowedError(fallbackErr)
+		}
 	}
 	return rendered
 }
@@ -591,39 +628,11 @@ func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headl
 		return res, nil
 	}
 
-	// 1. Enumerate valid kernel skill packs
-	entries, err := fileutil.ReadDir(kernelSkillsDir)
+	validSkills, sealFailures, err := collectValidKernelSkills(kernelSkillsDir, res)
 	if err != nil {
-		return nil, errfmt.Newf("read kernel skills dir %s", kernelSkillsDir).Wrap(err)
+		return nil, err
 	}
 
-	validSkills := make(map[string]bool)
-	var sealFailures []string
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		if strings.HasPrefix(name, ".") {
-			continue
-		}
-		skillDir := filepath.Join(kernelSkillsDir, name)
-		skillMD := filepath.Join(skillDir, "SKILL.md")
-		if !pathExists(skillMD) {
-			continue
-		}
-		verifyRes := skill.VerifySkillDir(skillDir)
-		if !verifyRes.Valid {
-			res.Rejected = append(res.Rejected, name)
-			sealFailures = append(sealFailures, fmt.Sprintf("%s (%s)", name, verifyRes.Error))
-			continue
-		}
-		validSkills[name] = true
-	}
-	sort.Strings(res.Rejected)
-	sort.Strings(sealFailures)
-
-	// 2. Identify destination directories
 	dests := DefaultSkillDestinations(projectRoot, detected, allVendors, headless)
 	res.Dests = dests
 	if len(dests) == 0 {
@@ -638,114 +647,11 @@ func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headl
 
 	for _, destRel := range dests {
 		destAbs := filepath.Join(projectRoot, filepath.FromSlash(destRel))
-
-		// Step A: Prune orphaned kernel skill symlinks (or unmanaged snowflakes if force is set)
-		if pathExists(destAbs) {
-			destEntries, err := fileutil.ReadDir(destAbs)
-			if err == nil {
-				for _, de := range destEntries {
-					name := de.Name()
-					if strings.HasPrefix(name, ".") {
-						continue
-					}
-					if !validSkills[name] {
-						entryPath := filepath.Join(destAbs, name)
-						fi, lerr := fileutil.Lstat(entryPath)
-						if lerr != nil {
-							continue
-						}
-						isSymlink := fi.Mode()&fileutil.ModeSymlink != 0
-						if !isSymlink && !force {
-							// Safeguard: Never delete user-created directories or files without --force
-							continue
-						}
-						if isSymlink && !force {
-							// Only prune symlinks that actually point to .zqk/skills (orphaned projections)
-							target, rerr := fileutil.Readlink(entryPath)
-							if rerr != nil || !strings.Contains(filepath.ToSlash(target), paths.SkillsSubdir) {
-								continue
-							}
-						}
-
-						rel := filepath.ToSlash(filepath.Join(destRel, name))
-						res.Pruned = append(res.Pruned, rel)
-						if !dryRun {
-							if err := paths.MustNotDestroyProjectRoot(projectRoot, entryPath); err != nil {
-								return nil, err
-							}
-							if !isSymlink {
-								// Preserve user-authored skill directory under .zqk/backups/agent-onboard/ before removing (#2806).
-								backupAbs := filepath.Join(projectRoot, paths.ProjectDataDir, "backups", "agent-onboard", filepath.FromSlash(rel))
-								if mkErr := fileutil.EnsureDir(filepath.Dir(backupAbs)); mkErr == nil {
-									_ = fileutil.RemoveAll(backupAbs)
-									if mvErr := fileutil.Rename(entryPath, backupAbs); mvErr == nil {
-										continue
-									}
-								}
-							}
-							_ = fileutil.RemoveAll(entryPath)
-						}
-					}
-				}
-			}
+		if err := pruneOrphanedSkillLinks(projectRoot, destRel, destAbs, validSkills, dryRun, force, res); err != nil {
+			return nil, err
 		}
-
-		// Step B: Project valid kernel skills
-		if len(sortedSkills) == 0 {
-			continue
-		}
-
-		if !dryRun {
-			if err := fileutil.EnsureDir(destAbs); err != nil {
-				return nil, errfmt.Newf("ensure dest dir %s", destRel).Wrap(err)
-			}
-		}
-
-		for _, skillName := range sortedSkills {
-			rel := filepath.ToSlash(filepath.Join(destRel, skillName))
-			targetRel, relErr := filepath.Rel(destAbs, filepath.Join(kernelSkillsDir, skillName))
-			if relErr != nil {
-				targetRel = "../../" + filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.SkillsSubdir, skillName))
-			} else {
-				targetRel = filepath.ToSlash(targetRel)
-			}
-			linkAbs := filepath.Join(destAbs, skillName)
-
-			// Check existing link/file state
-			fi, lerr := fileutil.Lstat(linkAbs)
-			if lerr == nil {
-				if fi.Mode()&fileutil.ModeSymlink != 0 {
-					curTarget, err := fileutil.Readlink(linkAbs)
-					if err == nil && filepath.Clean(curTarget) == filepath.Clean(targetRel) {
-						res.Skipped = append(res.Skipped, rel)
-						continue
-					}
-				} else if !force {
-					// Non-symlink existing file/directory collides with kernel skill!
-					// Refuse to clobber user content unless force is set.
-					return nil, errfmt.Errorf("cannot project skill %s: destination %s is an existing non-symlink file or directory (use --force to overwrite)", skillName, rel)
-				}
-				// Broken link or wrong target or force overwrite: update to symlink
-				res.Linked = append(res.Linked, rel)
-				if !dryRun {
-					if err := paths.MustNotDestroyProjectRoot(projectRoot, linkAbs); err != nil {
-						return nil, err
-					}
-					_ = fileutil.RemoveAll(linkAbs)
-					if err := fileutil.Symlink(targetRel, linkAbs); err != nil {
-						return nil, errfmt.Newf("create skill symlink %s", rel).Wrap(err)
-					}
-				}
-				continue
-			}
-
-			// New link
-			res.Linked = append(res.Linked, rel)
-			if !dryRun {
-				if err := fileutil.Symlink(targetRel, linkAbs); err != nil {
-					return nil, errfmt.Newf("create skill symlink %s", rel).Wrap(err)
-				}
-			}
+		if err := projectKernelSkillLinks(projectRoot, kernelSkillsDir, destRel, destAbs, sortedSkills, dryRun, force, res); err != nil {
+			return nil, err
 		}
 	}
 
@@ -755,4 +661,170 @@ func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headl
 	}
 
 	return res, nil
+}
+
+func collectValidKernelSkills(kernelSkillsDir string, res *SkillSyncResult) (map[string]bool, []string, error) {
+	entries, err := fileutil.ReadDir(kernelSkillsDir)
+	if err != nil {
+		return nil, nil, errfmt.Newf("read kernel skills dir %s", kernelSkillsDir).Wrap(err)
+	}
+
+	validSkills := make(map[string]bool)
+	var sealFailures []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		skillDir := filepath.Join(kernelSkillsDir, name)
+		skillMD := filepath.Join(skillDir, skillFilename)
+		if !pathExists(skillMD) {
+			continue
+		}
+		verifyRes := skill.VerifySkillDir(skillDir)
+		if !verifyRes.Valid {
+			res.Rejected = append(res.Rejected, name)
+			sealFailures = append(sealFailures, fmt.Sprintf("%s (%s)", name, verifyRes.Error))
+			continue
+		}
+		validSkills[name] = true
+	}
+	sort.Strings(res.Rejected)
+	sort.Strings(sealFailures)
+	return validSkills, sealFailures, nil
+}
+
+func pruneOrphanedSkillLinks(
+	projectRoot, destRel, destAbs string,
+	validSkills map[string]bool,
+	dryRun, force bool,
+	res *SkillSyncResult,
+) error {
+	if !pathExists(destAbs) {
+		return nil
+	}
+	destEntries, readErr := fileutil.ReadDir(destAbs)
+	if readErr != nil {
+		logging.LogSwallowedError(readErr)
+		return nil
+	}
+	for _, de := range destEntries {
+		name := de.Name()
+		if strings.HasPrefix(name, ".") || validSkills[name] {
+			continue
+		}
+		entryPath := filepath.Join(destAbs, name)
+		fi, lerr := fileutil.Lstat(entryPath)
+		if lerr != nil {
+			continue
+		}
+		isSymlink := fi.Mode()&fileutil.ModeSymlink != 0
+		if !isSymlink && !force {
+			// Safeguard: Never delete user-created directories or files without --force
+			continue
+		}
+		if isSymlink && !force {
+			// Only prune symlinks that actually point to .zqk/skills (orphaned projections)
+			target, rerr := fileutil.Readlink(entryPath)
+			if rerr != nil || !strings.Contains(filepath.ToSlash(target), paths.SkillsSubdir) {
+				continue
+			}
+		}
+
+		rel := filepath.ToSlash(filepath.Join(destRel, name))
+		res.Pruned = append(res.Pruned, rel)
+		if dryRun {
+			continue
+		}
+		if err := paths.MustNotDestroyProjectRoot(projectRoot, entryPath); err != nil {
+			return err
+		}
+		if !isSymlink && backupOrphanedSkillEntry(projectRoot, rel, entryPath) {
+			continue
+		}
+		if rmErr := fileutil.RemoveAll(entryPath); rmErr != nil {
+			logging.LogSwallowedError(rmErr)
+		}
+	}
+	return nil
+}
+
+func backupOrphanedSkillEntry(projectRoot, rel, entryPath string) bool {
+	// Preserve user-authored skill directory under .zqk/backups/agent-onboard/ before removing (#2806).
+	backupAbs := filepath.Join(projectRoot, paths.ProjectDataDir, "backups", "agent-onboard", filepath.FromSlash(rel))
+	if mkErr := fileutil.EnsureDir(filepath.Dir(backupAbs)); mkErr != nil {
+		return false
+	}
+	if rmErr := fileutil.RemoveAll(backupAbs); rmErr != nil {
+		logging.LogSwallowedError(rmErr)
+	}
+	return fileutil.Rename(entryPath, backupAbs) == nil
+}
+
+func projectKernelSkillLinks(
+	projectRoot, kernelSkillsDir, destRel, destAbs string,
+	sortedSkills []string,
+	dryRun, force bool,
+	res *SkillSyncResult,
+) error {
+	if len(sortedSkills) == 0 {
+		return nil
+	}
+	if !dryRun {
+		if err := fileutil.EnsureDir(destAbs); err != nil {
+			return errfmt.Newf("ensure dest dir %s", destRel).Wrap(err)
+		}
+	}
+
+	for _, skillName := range sortedSkills {
+		rel := filepath.ToSlash(filepath.Join(destRel, skillName))
+		targetRel, relErr := filepath.Rel(destAbs, filepath.Join(kernelSkillsDir, skillName))
+		if relErr != nil {
+			targetRel = "../../" + filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.SkillsSubdir, skillName))
+		} else {
+			targetRel = filepath.ToSlash(targetRel)
+		}
+		linkAbs := filepath.Join(destAbs, skillName)
+
+		fi, lerr := fileutil.Lstat(linkAbs)
+		if lerr == nil {
+			if fi.Mode()&fileutil.ModeSymlink != 0 {
+				curTarget, err := fileutil.Readlink(linkAbs)
+				if err == nil && filepath.Clean(curTarget) == filepath.Clean(targetRel) {
+					res.Skipped = append(res.Skipped, rel)
+					continue
+				}
+			} else if !force {
+				// Non-symlink existing file/directory collides with kernel skill!
+				// Refuse to clobber user content unless force is set.
+				return errfmt.Errorf("cannot project skill %s: destination %s is an existing non-symlink file or directory (use --force to overwrite)", skillName, rel)
+			}
+			// Broken link or wrong target or force overwrite: update to symlink
+			res.Linked = append(res.Linked, rel)
+			if !dryRun {
+				if err := paths.MustNotDestroyProjectRoot(projectRoot, linkAbs); err != nil {
+					return err
+				}
+				if rmErr := fileutil.RemoveAll(linkAbs); rmErr != nil {
+					logging.LogSwallowedError(rmErr)
+				}
+				if err := fileutil.Symlink(targetRel, linkAbs); err != nil {
+					return errfmt.Newf("create skill symlink %s", rel).Wrap(err)
+				}
+			}
+			continue
+		}
+
+		// New link
+		res.Linked = append(res.Linked, rel)
+		if !dryRun {
+			if err := fileutil.Symlink(targetRel, linkAbs); err != nil {
+				return errfmt.Newf("create skill symlink %s", rel).Wrap(err)
+			}
+		}
+	}
+	return nil
 }

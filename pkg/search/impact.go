@@ -72,23 +72,37 @@ func (e *Engine) FindImpact(opts ImpactOptions) (*ImpactResult, error) {
 		return nil, fmt.Errorf("symbol name required for impact analysis")
 	}
 
-	maxDepth := opts.MaxDepth
-	if maxDepth <= 0 {
-		maxDepth = defaultImpactMaxDepth
-	} else if maxDepth > maxImpactMaxDepth {
-		maxDepth = maxImpactMaxDepth
-	}
-
-	maxNodes := opts.MaxNodes
-	if maxNodes <= 0 {
-		maxNodes = defaultImpactMaxNodes
-	}
-
+	maxDepth, maxNodes := normalizeImpactBounds(opts.MaxDepth, opts.MaxNodes)
 	fileExts, err := extensionsForImpactLang(opts.Lang)
 	if err != nil {
 		return nil, err
 	}
 
+	nodes, truncated, err := e.expandImpactCallerGraph(opts.Paths, fileExts, rootSym, maxDepth, maxNodes)
+	if err != nil {
+		return nil, err
+	}
+	return summarizeImpactResult(rootSym, maxDepth, nodes, truncated), nil
+}
+
+func normalizeImpactBounds(maxDepth, maxNodes int) (int, int) {
+	if maxDepth <= 0 {
+		maxDepth = defaultImpactMaxDepth
+	} else if maxDepth > maxImpactMaxDepth {
+		maxDepth = maxImpactMaxDepth
+	}
+	if maxNodes <= 0 {
+		maxNodes = defaultImpactMaxNodes
+	}
+	return maxDepth, maxNodes
+}
+
+func (e *Engine) expandImpactCallerGraph(
+	paths []string,
+	fileExts []string,
+	rootSym string,
+	maxDepth, maxNodes int,
+) ([]ImpactNode, bool, error) {
 	rootQuery := extractImpactQuerySymbol(rootSym, "")
 	visited := map[string]bool{
 		normalizeImpactSymbol(rootSym): true,
@@ -96,7 +110,6 @@ func (e *Engine) FindImpact(opts ImpactOptions) (*ImpactResult, error) {
 	queried := map[string]bool{
 		normalizeImpactSymbol(rootQuery): true,
 	}
-
 	queue := []impactQueueItem{
 		{
 			displaySymbol: rootSym,
@@ -124,9 +137,9 @@ func (e *Engine) FindImpact(opts ImpactOptions) (*ImpactResult, error) {
 			queried[normCurrQuery] = true
 		}
 
-		callers, err := e.findCallersForImpact(opts.Paths, fileExts, curr.querySymbol)
+		callers, err := e.findCallersForImpact(paths, fileExts, curr.querySymbol)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 
 		nextDepth := curr.depth + 1
@@ -170,6 +183,10 @@ func (e *Engine) FindImpact(opts ImpactOptions) (*ImpactResult, error) {
 		}
 	}
 
+	return nodes, truncated, nil
+}
+
+func summarizeImpactResult(rootSym string, maxDepth int, nodes []ImpactNode, truncated bool) *ImpactResult {
 	sortImpactNodes(nodes)
 
 	affectedFiles := make([]string, 0)
@@ -199,7 +216,7 @@ func (e *Engine) FindImpact(opts ImpactOptions) (*ImpactResult, error) {
 		DirectCount:     directCount,
 		TransitiveCount: transitiveCount,
 		Truncated:       truncated,
-	}, nil
+	}
 }
 
 func (e *Engine) findCallersForImpact(paths []string, fileExts []string, symbol string) ([]CallerMatch, error) {

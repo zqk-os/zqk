@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -35,7 +36,9 @@ const (
 
 func hashFileContent(data []byte) uint64 {
 	h := fnv.New64a()
-	_, _ = h.Write(data)
+	if _, err := h.Write(data); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return h.Sum64()
 }
 
@@ -130,27 +133,46 @@ type indexedTarget struct {
 	data  []byte // optional pre-read content (e.g. from racy-mtime verification)
 }
 
+type trigramFileResult struct {
+	docID       int32
+	contentHash uint64
+	tgs         map[uint32]struct{}
+}
+
 func indexTargetsIntoPostings(targets []indexedTarget, fileMeta []IndexedFileMeta, postings map[uint32][]int32) {
 	if len(targets) == 0 {
 		return
 	}
 
-	type fileTrigrams struct {
-		docID       int32
-		contentHash uint64
-		tgs         map[uint32]struct{}
-	}
-
-	results := make(chan fileTrigrams, trigramResultsBufSize)
+	results := make(chan trigramFileResult, trigramResultsBufSize)
 	stopCh := make(chan struct{})
-	var wg sync.WaitGroup
-
-	numWorkers := trigramWorkerCount
-	if len(targets) < numWorkers {
-		numWorkers = len(targets)
-	}
 	targetChan := make(chan indexedTarget, trigramFileChanBufSize)
 
+	waitDone := startTrigramIndexWorkers(len(targets), targetChan, results, stopCh)
+	feedTrigramIndexTargets(targets, targetChan, waitDone, stopCh)
+
+	for ft := range results {
+		if int(ft.docID) >= 0 && int(ft.docID) < len(fileMeta) {
+			fileMeta[ft.docID].ContentHash = ft.contentHash
+		}
+		for tg := range ft.tgs {
+			postings[tg] = append(postings[tg], ft.docID)
+		}
+	}
+}
+
+func startTrigramIndexWorkers(
+	targetCount int,
+	targetChan <-chan indexedTarget,
+	results chan<- trigramFileResult,
+	stopCh <-chan struct{},
+) <-chan struct{} {
+	numWorkers := trigramWorkerCount
+	if targetCount < numWorkers {
+		numWorkers = targetCount
+	}
+
+	var wg sync.WaitGroup
 	for w := 0; w < numWorkers; w++ {
 		wg.Add(1)
 		goroutinelabels.NewGoroutine("search.trigram_worker", "extract trigrams from candidate files").
@@ -162,19 +184,9 @@ func indexTargetsIntoPostings(targets []indexedTarget, fileMeta []IndexedFileMet
 						return
 					default:
 					}
-					data := target.data
-					if data == nil {
-						var err error
-						data, err = fileutil.ReadFile(target.path)
-						if err != nil {
-							continue
-						}
-					}
-					contentHash := hashFileContent(data)
-					ft := fileTrigrams{docID: target.docID, contentHash: contentHash}
-					if !IsBinary(data) {
-						// Always index in case-insensitive lowercase form for universal lookup
-						ft.tgs = ExtractTrigrams(data, true)
+					ft, ok := buildTrigramFileResult(target)
+					if !ok {
+						continue
 					}
 					select {
 					case results <- ft:
@@ -192,7 +204,35 @@ func indexTargetsIntoPostings(targets []indexedTarget, fileMeta []IndexedFileMet
 			close(waitDone)
 			close(results)
 		})
+	return waitDone
+}
 
+func buildTrigramFileResult(target indexedTarget) (trigramFileResult, bool) {
+	data := target.data
+	if data == nil {
+		var err error
+		data, err = fileutil.ReadFile(target.path)
+		if err != nil {
+			return trigramFileResult{}, false
+		}
+	}
+	ft := trigramFileResult{
+		docID:       target.docID,
+		contentHash: hashFileContent(data),
+	}
+	if !IsBinary(data) {
+		// Always index in case-insensitive lowercase form for universal lookup
+		ft.tgs = ExtractTrigrams(data, true)
+	}
+	return ft, true
+}
+
+func feedTrigramIndexTargets(
+	targets []indexedTarget,
+	targetChan chan<- indexedTarget,
+	waitDone <-chan struct{},
+	stopCh chan<- struct{},
+) {
 	goroutinelabels.NewGoroutine("search.trigram_feed", "feed files to trigram workers").
 		StartSimple(func() {
 			timer := time.NewTimer(trigramBuildWaitTimeout)
@@ -224,15 +264,6 @@ func indexTargetsIntoPostings(targets []indexedTarget, fileMeta []IndexedFileMet
 				signalStop()
 			}
 		})
-
-	for ft := range results {
-		if int(ft.docID) >= 0 && int(ft.docID) < len(fileMeta) {
-			fileMeta[ft.docID].ContentHash = ft.contentHash
-		}
-		for tg := range ft.tgs {
-			postings[tg] = append(postings[tg], ft.docID)
-		}
-	}
 }
 
 // BuildIndex builds a trigram index over a collection of file paths.
