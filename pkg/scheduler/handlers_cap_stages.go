@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/pipeline"
 	"github.com/zqk-os/zqk/pkg/tpm"
+	"github.com/zqk-os/zqk/pkg/when"
 	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
 )
 
@@ -70,22 +71,23 @@ func (h *CapOrchestratorHandler) executeReviewStage(ctx context.Context, exe str
 	// fail the CAP job every 15m (desktop notification spam). TRACK: / MMORCH CAP ops.
 	secCtx := pkgctx.GetSecurityContext(ctx)
 	testsPassed, hardTestErrs, softTestErrs := h.verifyCriticalPackagesHealth(ctx, secCtx)
-	if len(hardTestErrs) > 0 {
+	when.When(func() bool { return len(hardTestErrs) > 0 }).Then(func() {
 		h.logger.Error("cap_review_tests_failed", fmt.Errorf("background test bundle failures detected"),
 			logging.String("failing_notes", strings.Join(hardTestErrs, "; ")))
 		errs = append(errs, hardTestErrs...)
-	} else if len(softTestErrs) > 0 {
+	}).OrElseWhen(func() bool { return len(softTestErrs) > 0 }).Then(func() {
 		h.logger.Warn("cap_review_tests_coverage_gap",
 			logging.String("notes", strings.Join(softTestErrs, "; ")))
-	} else if testsPassed {
+	}).OrElseWhen(func() bool { return testsPassed }).Then(func() {
 		h.logger.Info("cap_review_tests_passed")
-	}
+	}).Run()
 	reviewErrs := append([]string{}, errs...)
 	reviewErrs = append(reviewErrs, softTestErrs...)
 
 	// Write review results to state file for metrics stage / gate freshness checks.
 	now := time.Now().UTC()
-	pending, cvsID, _ := h.readPendingAndResolveBoundCVS(ctx)
+	pending, cvsID, cvsSource := h.readPendingAndResolveBoundCVS(ctx)
+	_ = cvsSource
 	reviewResult := map[string]any{
 		"timestamp":          now.Format(time.RFC3339),
 		"system_check":       systemCheckOK,
@@ -117,96 +119,56 @@ func (h *CapOrchestratorHandler) executeReviewStage(ctx context.Context, exe str
 	return nil
 }
 
-// executeMetricsStage collects system health metrics and writes a convergence snapshot.
-func (h *CapOrchestratorHandler) executeMetricsStage(ctx context.Context, exe string) error {
-	h.logger.Info("cap_stage_metrics_started")
-
-	// 1. Get object counts
-	countCmd := execwrap.CommandContext(ctx, exe, "object", "count", "--format", "json")
-	countCmd = h.prepareCmd(countCmd)
-	countOut, countErr := countCmd.CombinedOutput()
-	if countErr != nil {
-		h.logger.Error("cap_metrics_count_failed", countErr)
+// runMetricsCLIOut executes a metrics-gathering zqk CLI command and returns its combined output.
+func (h *CapOrchestratorHandler) runMetricsCLIOut(ctx context.Context, exe, errEvent string, args ...string) []byte {
+	cmd := execwrap.CommandContext(ctx, exe, args...)
+	cmd = h.prepareCmd(cmd)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		if errEvent != "" {
+			h.logger.Error(errEvent, err)
+		} else {
+			logging.LogSwallowedError(err)
+		}
 	}
+	return out
+}
 
-	// 2. Get whats-next payload (which includes measure_compressed, kernel_ambience, correspondence, etc.)
-	whatsNextCmd := execwrap.CommandContext(ctx, exe, "workflow", "whats-next", "--format", "json", "--agent-id", "cap-orchestrator")
-	whatsNextCmd = h.prepareCmd(whatsNextCmd)
-	whatsNextOut, whatsNextErr := whatsNextCmd.CombinedOutput()
-	if whatsNextErr != nil {
-		h.logger.Error("cap_metrics_whatsnext_failed", whatsNextErr)
-	}
-
-	// 3. Get system metrics summary
-	metricsSumCmd := execwrap.CommandContext(ctx, exe, "system", "metrics", "--summary", "--format", "json")
-	metricsSumCmd = h.prepareCmd(metricsSumCmd)
-	metricsSumOut, metricsSumErr := metricsSumCmd.CombinedOutput()
-	if metricsSumErr != nil {
-		h.logger.Error("cap_metrics_system_metrics_summary_failed", metricsSumErr)
-	}
-
-	// 4. Get metric outliers
-	failuresCmd := execwrap.CommandContext(ctx, exe, "system", "metrics", "--filter", "failures", "--format", "json")
-	failuresCmd = h.prepareCmd(failuresCmd)
-	failuresOut, _ := failuresCmd.CombinedOutput()
-
-	slowCmd := execwrap.CommandContext(ctx, exe, "system", "metrics", "--filter", "slow", "--format", "json")
-	slowCmd = h.prepareCmd(slowCmd)
-	slowOut, _ := slowCmd.CombinedOutput()
-
-	timeoutsCmd := execwrap.CommandContext(ctx, exe, "system", "metrics", "--filter", "timeouts", "--format", "json")
-	timeoutsCmd = h.prepareCmd(timeoutsCmd)
-	timeoutsOut, _ := timeoutsCmd.CombinedOutput()
-
-	// 5. Get scheduler health and base metrics
-	baseMetricsCmd := execwrap.CommandContext(ctx, exe, "object", "list", "base_metric", "--format", "json")
-	baseMetricsCmd = h.prepareCmd(baseMetricsCmd)
-	baseMetricsOut, baseMetricsErr := baseMetricsCmd.CombinedOutput()
-	if baseMetricsErr != nil {
-		h.logger.Error("cap_metrics_base_metric_failed", baseMetricsErr)
-	}
-
-	commandMetricsCmd := execwrap.CommandContext(ctx, exe, "object", "list", "command_metric", "--format", "json")
-	commandMetricsCmd = h.prepareCmd(commandMetricsCmd)
-	commandMetricsOut, commandMetricsErr := commandMetricsCmd.CombinedOutput()
-	if commandMetricsErr != nil {
-		h.logger.Error("cap_metrics_command_metric_failed", commandMetricsErr)
-	}
-
-	schedHealthCmd := execwrap.CommandContext(ctx, exe, "object", "list", "scheduler_health_metric", "--format", "json")
-	schedHealthCmd = h.prepareCmd(schedHealthCmd)
-	schedHealthOut, _ := schedHealthCmd.CombinedOutput()
-
-	// 4b. Get agent_idle_digest
-	idleCmd := execwrap.CommandContext(ctx, exe, "agent", "scoreboard")
-	idleCmd = h.prepareCmd(idleCmd)
-	idleOut, idleErr := idleCmd.CombinedOutput()
-	if idleErr != nil {
-		h.logger.Error("cap_metrics_idle_scoreboard_failed", idleErr)
-	}
-
-	// 5. Read last review result
-	reviewResult, _ := h.readStateFile(capReviewResultFile)
-
-	// 6. Write metrics snapshot
-	pending, cvsID, _ := h.readPendingAndResolveBoundCVS(ctx)
-	var alignPointer any
+func extractMetricsSummaryPointers(whatsNextOut, metricsSumOut []byte) (alignPointer, nextAdminAction any) {
 	var wnObj map[string]any
 	if err := json.Unmarshal(whatsNextOut, &wnObj); err == nil {
 		if pp, ok := wnObj["priority_plan"]; ok {
 			alignPointer = pp
 		}
 	}
-
-	var nextAdminAction any
 	var sumObj map[string]any
 	if err := json.Unmarshal(metricsSumOut, &sumObj); err == nil {
 		if suggestions, ok := sumObj["improvement_suggestions"].([]any); ok && len(suggestions) > 0 {
 			nextAdminAction = suggestions[0]
 		}
 	}
+	return alignPointer, nextAdminAction
+}
 
-	metrics := map[string]any{
+func (h *CapOrchestratorHandler) buildCAPMetricsSnapshot(ctx context.Context, exe string) map[string]any {
+	countOut := h.runMetricsCLIOut(ctx, exe, "cap_metrics_count_failed", "object", "count", "--format", "json")
+	whatsNextOut := h.runMetricsCLIOut(ctx, exe, "cap_metrics_whatsnext_failed", "workflow", "whats-next", "--format", "json", "--agent-id", "cap-orchestrator")
+	metricsSumOut := h.runMetricsCLIOut(ctx, exe, "cap_metrics_system_metrics_summary_failed", "system", "metrics", "--summary", "--format", "json")
+	failuresOut := h.runMetricsCLIOut(ctx, exe, "", "system", "metrics", "--filter", "failures", "--format", "json")
+	slowOut := h.runMetricsCLIOut(ctx, exe, "", "system", "metrics", "--filter", "slow", "--format", "json")
+	timeoutsOut := h.runMetricsCLIOut(ctx, exe, "", "system", "metrics", "--filter", "timeouts", "--format", "json")
+	baseMetricsOut := h.runMetricsCLIOut(ctx, exe, "cap_metrics_base_metric_failed", "object", "list", "base_metric", "--format", "json")
+	commandMetricsOut := h.runMetricsCLIOut(ctx, exe, "cap_metrics_command_metric_failed", "object", "list", "command_metric", "--format", "json")
+	schedHealthOut := h.runMetricsCLIOut(ctx, exe, "", "object", "list", "scheduler_health_metric", "--format", "json")
+	idleOut := h.runMetricsCLIOut(ctx, exe, "cap_metrics_idle_scoreboard_failed", "agent", "scoreboard")
+
+	reviewResult, reviewErr := h.readStateFile(capReviewResultFile)
+	logging.LogSwallowedError(reviewErr)
+	pending, cvsID, cvsSource := h.readPendingAndResolveBoundCVS(ctx)
+	_ = cvsSource
+	alignPointer, nextAdminAction := extractMetricsSummaryPointers(whatsNextOut, metricsSumOut)
+
+	return map[string]any{
 		"timestamp":                 time.Now().UTC().Format(time.RFC3339),
 		"review":                    reviewResult,
 		"cvs_id":                    cvsID,
@@ -225,8 +187,13 @@ func (h *CapOrchestratorHandler) executeMetricsStage(ctx context.Context, exe st
 		"align_pointer":             alignPointer,
 		objects.FieldKeySource:      "cap_orchestrator.executeMetricsStage",
 	}
+}
 
-	// Write to both state (for self-improvement) and reports (for history)
+// executeMetricsStage collects system health metrics and writes a convergence snapshot.
+func (h *CapOrchestratorHandler) executeMetricsStage(ctx context.Context, exe string) error {
+	h.logger.Info("cap_stage_metrics_started")
+
+	metrics := h.buildCAPMetricsSnapshot(ctx, exe)
 	h.writeStateFile("cap_metrics_latest.json", metrics)
 
 	reportID := fmt.Sprintf("cap-metrics-%s", time.Now().UTC().Format("20060102-150405"))
@@ -240,7 +207,7 @@ func (h *CapOrchestratorHandler) executeMetricsStage(ctx context.Context, exe st
 		h.logger.Error("cap_metrics_report_write_failed", logging.SanitizeLogError(err))
 	}
 
-	// 5. Stamp agent_feed digest to TPM seat
+	// Stamp agent_feed digest to TPM seat
 	if metricsBytes, err := json.Marshal(metrics); err == nil {
 		tpmSeat := agentfeed.CoordinatorSeatID(h.projectRoot)
 		if tpmSeat == "" && len(agentfeed.DefaultPeerSeatIDs) > 0 {
@@ -267,44 +234,63 @@ func (h *CapOrchestratorHandler) executeMetricsStage(ctx context.Context, exe st
 	return nil
 }
 
-// executeSelfImprovementStage executes the improvement-report command to analyze system
-// health holistically (across nodes) and generate prioritized work items.
-func (h *CapOrchestratorHandler) executeSelfImprovementStage(ctx context.Context, exe string) error {
-	h.logger.Info("cap_stage_self_improvement_started")
-
+func (h *CapOrchestratorHandler) collectSelfImprovementIssues(ctx context.Context, exe string) []string {
 	var issues []string
-
-	// 1. Execute system improvement-report
 	reportCmd := execwrap.CommandContext(ctx, exe, "system", "improvement-report", "--format", "json")
 	reportCmd = h.prepareCmd(reportCmd)
 	reportOut, reportErr := reportCmd.CombinedOutput()
 	if reportErr != nil {
 		h.logger.Error("cap_self_improvement_report_failed", reportErr, logging.OutputField(string(reportOut)))
-		issues = append(issues, fmt.Sprintf("Failed to generate improvement report: %v", reportErr))
-	} else {
-		// 2. Parse the report output
-		var result struct {
-			WorkItems []struct {
-				Priority string `json:"priority"`
-				Title    string `json:"title"`
-				Category string `json:"category"`
-			} `json:"work_items"`
-		}
-		if err := json.Unmarshal(reportOut, &result); err != nil {
-			h.logger.Error("cap_self_improvement_report_parse_failed", err)
-			issues = append(issues, fmt.Sprintf("Failed to parse improvement report JSON: %v", err))
-		} else {
-			for _, w := range result.WorkItems {
-				issues = append(issues, fmt.Sprintf("[%s] %s (%s)", w.Priority, w.Title, w.Category))
-			}
-		}
+		return append(issues, fmt.Sprintf("Failed to generate improvement report: %v", reportErr))
 	}
+	var result struct {
+		WorkItems []struct {
+			Priority string `json:"priority"`
+			Title    string `json:"title"`
+			Category string `json:"category"`
+		} `json:"work_items"`
+	}
+	if err := json.Unmarshal(reportOut, &result); err != nil {
+		h.logger.Error("cap_self_improvement_report_parse_failed", err)
+		return append(issues, fmt.Sprintf("Failed to parse improvement report JSON: %v", err))
+	}
+	for _, w := range result.WorkItems {
+		issues = append(issues, fmt.Sprintf("[%s] %s (%s)", w.Priority, w.Title, w.Category))
+	}
+	return issues
+}
 
-	// 3. Check for stuck state — are these the same issues repeating?
+func (h *CapOrchestratorHandler) escalateStuckSelfImprovement(tracker capFailureTracker, issues []string) error {
+	notice := EscalationNotice{
+		Title:    "CAP Loop Stuck — Needs Intervention",
+		Severity: EscalationSeverityCritical,
+		Issues:   issues,
+		Context: map[string]any{
+			"consecutive_failures": tracker.ConsecutiveFailures,
+			"last_stage":           tracker.LastStage,
+		},
+		SuggestedActions: []string{
+			paths.CLIUsage("scheduler", "status"),
+			"cat .zqk/state/cap_review_result.json",
+			"go test ./pkg/scheduler/...",
+		},
+	}
+	if escalateErr := h.escalation.Evaluate(context.Background(), tracker.ConsecutiveFailures, notice); escalateErr != nil { // Background: request-or-shutdown derived
+		h.logger.Error("cap_self_improvement_escalation_failed", escalateErr)
+	}
+	return errfmt.Errorf("CAP loop stuck after %d consecutive failures, escalated via provider chain",
+		tracker.ConsecutiveFailures)
+}
+
+// executeSelfImprovementStage executes the improvement-report command to analyze system
+// health holistically (across nodes) and generate prioritized work items.
+func (h *CapOrchestratorHandler) executeSelfImprovementStage(ctx context.Context, exe string) error {
+	h.logger.Info("cap_stage_self_improvement_started")
+
+	issues := h.collectSelfImprovementIssues(ctx, exe)
 	tracker := h.readFailureTracker()
 	stuckIssues := tracker.ConsecutiveFailures >= capAgentEscalationThreshold
 
-	// 4. Log findings
 	if len(issues) == 0 {
 		h.logger.Info("cap_self_improvement_clean", logging.StatusField("no issues found"))
 		return nil
@@ -314,7 +300,6 @@ func (h *CapOrchestratorHandler) executeSelfImprovementStage(ctx context.Context
 		logging.CountField(len(issues)),
 		logging.Bool("stuck", stuckIssues))
 
-	// 5. Create a self-improvement report state update
 	report := map[string]any{
 		"timestamp":            time.Now().UTC().Format(time.RFC3339),
 		objects.FieldKeyStatus: objects.ObjectStatusIssuesFound,
@@ -324,30 +309,10 @@ func (h *CapOrchestratorHandler) executeSelfImprovementStage(ctx context.Context
 	}
 	h.writeStateFile("cap_self_improvement_result.json", report)
 
-	// 6. If stuck, escalate via the provider chain
 	if stuckIssues {
-		notice := EscalationNotice{
-			Title:    "CAP Loop Stuck — Needs Intervention",
-			Severity: EscalationSeverityCritical,
-			Issues:   issues,
-			Context: map[string]any{
-				"consecutive_failures": tracker.ConsecutiveFailures,
-				"last_stage":           tracker.LastStage,
-			},
-			SuggestedActions: []string{
-				paths.CLIUsage("scheduler", "status"),
-				"cat .zqk/state/cap_review_result.json",
-				"go test ./pkg/scheduler/...",
-			},
-		}
-		if escalateErr := h.escalation.Evaluate(context.Background(), tracker.ConsecutiveFailures, notice); escalateErr != nil { // Background: request-or-shutdown derived
-			h.logger.Error("cap_self_improvement_escalation_failed", escalateErr)
-		}
-		return errfmt.Errorf("CAP loop stuck after %d consecutive failures, escalated via provider chain",
-			tracker.ConsecutiveFailures)
+		return h.escalateStuckSelfImprovement(tracker, issues)
 	}
 
-	// 7. Not stuck yet — try to self-heal by dispatching improvement agent
 	issuesSummary := strings.Join(issues, "\n- ")
 	ambientCtx := fmt.Sprintf("SELF-IMPROVEMENT: The following issues were detected by the CAP review/metrics stages and need resolution:\n- %s", issuesSummary)
 

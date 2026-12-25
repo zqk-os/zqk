@@ -95,6 +95,127 @@ func (h *AggregationMetricsCleanupHandler) Execute(ctx context.Context, job *Sch
 	return RunAggregationMetricsCleanupViaPipeline(ctx, h, job)
 }
 
+type metricsCleanupSpec struct {
+	kind             string
+	log              func(logging.Logger) *SchedulerLogRoot
+	includeKindField bool
+	deleteErrFmt     string
+	deleteErrWrap    bool
+}
+
+func collectMetricIDs(objs []map[string]any) []string {
+	metricIDs := make([]string, 0, len(objs))
+	for _, obj := range objs {
+		if id := objects.GetString(obj, objects.FieldKeyID); id != emptyValue {
+			metricIDs = append(metricIDs, id)
+		}
+	}
+	return metricIDs
+}
+
+func bulkDeleteOldMetrics(
+	ctx context.Context,
+	storage storagepkg.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	metricIDs []string,
+) (int, int, error) {
+	if fileStorage, ok := storage.(*storagepkg.FileObjectStorage); ok {
+		res, err := fileStorage.BulkDeleteOptimized(ctx, secCtx, metricIDs, false, 20)
+		if err != nil {
+			return 0, 0, err
+		}
+		return res.SuccessCount, res.FailureCount, nil
+	}
+	res, err := storage.BulkDelete(ctx, secCtx, metricIDs, false)
+	if err != nil {
+		return 0, 0, err
+	}
+	return res.SuccessCount, res.FailureCount, nil
+}
+
+func runMetricsCleanupShared(
+	ctx context.Context,
+	storage storagepkg.ObjectStorageProvider,
+	logger logging.Logger,
+	secCtx *pkgctx.SecurityContext,
+	job *ScheduledJob,
+	cutoffTime time.Time,
+	spec metricsCleanupSpec,
+	queryFailedEvent, noFoundEvent, foundEvent, deleteFailedEvent, cleanedEvent, someFailedEvent string,
+) error {
+	storageCtx := pkgctx.GetStorageContext()
+	filter := storagepkg.ListFilter{
+		Kind: spec.kind,
+		Filters: map[string]any{
+			objects.FieldKeyCreatedAt: map[string]any{
+				aggFilterOpLessThan: cutoffTime.Format(time.RFC3339),
+			},
+		},
+		SortBy:  objects.FieldKeyCreatedAt,
+		SortAsc: true,
+		Limit:   0,
+	}
+
+	result, err := storage.List(ctx, secCtx, storageCtx, filter)
+	if err != nil {
+		entry := spec.log(logger).Error(queryFailedEvent, err).JobID(job.ID)
+		if spec.includeKindField {
+			entry = entry.MetricKind(spec.kind)
+		}
+		entry.Log()
+		if spec.deleteErrWrap {
+			return errfmt.Newf("failed to query old aggregation metrics").Wrap(err)
+		}
+		return errfmt.Newf("failed to query old metrics").Wrap(err)
+	}
+	if result == nil || len(result.Objects) == 0 {
+		entry := spec.log(logger).Info(noFoundEvent).JobID(job.ID)
+		if spec.includeKindField {
+			entry = entry.MetricKind(spec.kind)
+		}
+		entry.String(aggLogKeyCutoff, cutoffTime.Format(time.RFC3339)).Log()
+		return nil
+	}
+
+	metricIDs := collectMetricIDs(result.Objects)
+	foundEntry := spec.log(logger).Info(foundEvent).JobID(job.ID)
+	if spec.includeKindField {
+		foundEntry = foundEntry.MetricKind(spec.kind)
+	}
+	foundEntry.MetricsFound(len(metricIDs)).Log()
+
+	successCount, failureCount, delErr := bulkDeleteOldMetrics(ctx, storage, secCtx, metricIDs)
+	if delErr != nil {
+		entry := spec.log(logger).Error(deleteFailedEvent, delErr).JobID(job.ID)
+		if spec.includeKindField {
+			entry = entry.MetricKind(spec.kind)
+		}
+		entry.MetricsFound(len(metricIDs)).Log()
+		if spec.deleteErrWrap {
+			return errfmt.Newf("failed to delete old aggregation metrics").Wrap(delErr)
+		}
+		return errfmt.Errorf(spec.deleteErrFmt, delErr)
+	}
+
+	cleanedEntry := spec.log(logger).Info(cleanedEvent).JobID(job.ID)
+	if spec.includeKindField {
+		cleanedEntry = cleanedEntry.MetricKind(spec.kind)
+	}
+	cleanedEntry.MetricsFound(len(metricIDs)).
+		DeletedCount(successCount).
+		FailedCount(failureCount).
+		Log()
+
+	if failureCount > 0 {
+		warnEntry := spec.log(logger).Warn(someFailedEvent).JobID(job.ID)
+		if spec.includeKindField {
+			warnEntry = warnEntry.MetricKind(spec.kind)
+		}
+		warnEntry.FailedCount(failureCount).Log()
+	}
+	return nil
+}
+
 // executeAggregationMetricsCleanupCore runs the cleanup logic. Called from RunAggregationMetricsCleanupViaPipeline NORMALIZE stage.
 func (h *AggregationMetricsCleanupHandler) executeAggregationMetricsCleanupCore(ctx context.Context, job *ScheduledJob) error {
 	AggregationMetricsCleanupLog(h.logger).Info(LogEventAggregationMetricsCleanupStarted).
@@ -102,7 +223,6 @@ func (h *AggregationMetricsCleanupHandler) executeAggregationMetricsCleanupCore(
 		Log()
 
 	retentionDays := retentionDaysFromJobEnv(job.EnvironmentVariables, DefaultAggregationMetricsCleanupRetentionDays)
-
 	if retentionDays <= 0 {
 		AggregationMetricsCleanupLog(h.logger).Info(LogEventAggregationMetricsCleanupRetentionSkipNonPositive).
 			JobID(job.ID).
@@ -111,109 +231,26 @@ func (h *AggregationMetricsCleanupHandler) executeAggregationMetricsCleanupCore(
 	}
 
 	cutoffTime := time.Now().UTC().Add(-time.Duration(retentionDays) * 24 * time.Hour)
-
 	AggregationMetricsCleanupLog(h.logger).Info(LogEventAggregationMetricsCleanupCleaningOldMetrics).
 		String(aggLogKeyCutoff, cutoffTime.Format(time.RFC3339)).
 		Int(aggFieldRetentionDays, retentionDays).
 		Log()
 
-	// Get contexts
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
-
-	// Query for old aggregation metrics
-	filter := storagepkg.ListFilter{
-		Kind: objects.KindAuditAggregationMetric,
-		Filters: map[string]any{
-			objects.FieldKeyCreatedAt: map[string]any{
-				aggFilterOpLessThan: cutoffTime.Format(time.RFC3339), // Older than cutoff
-			},
-		},
-		SortBy:  objects.FieldKeyCreatedAt,
-		SortAsc: true,
-		Limit:   0, // No limit - get all old metrics
+	spec := metricsCleanupSpec{
+		kind:          objects.KindAuditAggregationMetric,
+		log:           AggregationMetricsCleanupLog,
+		deleteErrWrap: true,
 	}
-
-	result, err := h.storage.List(ctx, secCtx, storageCtx, filter)
-	if err != nil {
-		AggregationMetricsCleanupLog(h.logger).Error(LogEventAggregationMetricsCleanupQueryOldMetricsFailed, err).
-			JobID(job.ID).
-			Log()
-		return errfmt.Newf("failed to query old aggregation metrics").Wrap(err)
-	}
-	if result == nil || result.Objects == nil || len(result.Objects) == 0 {
-		AggregationMetricsCleanupLog(h.logger).Info(LogEventAggregationMetricsCleanupNoOldMetricsFound).
-			JobID(job.ID).
-			String(aggLogKeyCutoff, cutoffTime.Format(time.RFC3339)).
-			Log()
-		return nil
-	}
-
-	// Collect metric IDs
-	metricIDs := make([]string, 0, len(result.Objects))
-	for _, obj := range result.Objects {
-		if id, ok := obj[objects.FieldKeyID].(string); ok && id != emptyValue {
-			metricIDs = append(metricIDs, id)
-		}
-	}
-
-	AggregationMetricsCleanupLog(h.logger).Info(LogEventAggregationMetricsCleanupFoundOldMetrics).
-		JobID(job.ID).
-		MetricsFound(len(metricIDs)).
-		Log()
-
-	// Delete old metrics using bulk delete
-	// Use optimized bulk delete if available (FileObjectStorage)
-	if fileStorage, ok := h.storage.(*storagepkg.FileObjectStorage); ok {
-		deleteResult, err := fileStorage.BulkDeleteOptimized(ctx, secCtx, metricIDs, false, 20)
-		if err != nil {
-			AggregationMetricsCleanupLog(h.logger).Error(LogEventAggregationMetricsCleanupDeleteOldMetricsFailed, err).
-				JobID(job.ID).
-				MetricsFound(len(metricIDs)).
-				Log()
-			return errfmt.Newf("failed to delete old aggregation metrics").Wrap(err)
-		}
-
-		AggregationMetricsCleanupLog(h.logger).Info(LogEventAggregationMetricsCleanupCleanedUpOldMetrics).
-			JobID(job.ID).
-			MetricsFound(len(metricIDs)).
-			DeletedCount(deleteResult.SuccessCount).
-			FailedCount(deleteResult.FailureCount).
-			Log()
-
-		if deleteResult.FailureCount > 0 {
-			AggregationMetricsCleanupLog(h.logger).Warn(LogEventAggregationMetricsCleanupSomeMetricsDeleteFailed).
-				JobID(job.ID).
-				FailedCount(deleteResult.FailureCount).
-				Log()
-		}
-	} else {
-		// Fallback to standard BulkDelete
-		deleteResult, err := h.storage.BulkDelete(ctx, secCtx, metricIDs, false)
-		if err != nil {
-			AggregationMetricsCleanupLog(h.logger).Error(LogEventAggregationMetricsCleanupDeleteOldMetricsFailed, err).
-				JobID(job.ID).
-				MetricsFound(len(metricIDs)).
-				Log()
-			return errfmt.Newf("failed to delete old aggregation metrics").Wrap(err)
-		}
-
-		AggregationMetricsCleanupLog(h.logger).Info(LogEventAggregationMetricsCleanupCleanedUpOldMetrics).
-			JobID(job.ID).
-			MetricsFound(len(metricIDs)).
-			DeletedCount(deleteResult.SuccessCount).
-			FailedCount(deleteResult.FailureCount).
-			Log()
-
-		if deleteResult.FailureCount > 0 {
-			AggregationMetricsCleanupLog(h.logger).Warn(LogEventAggregationMetricsCleanupSomeMetricsDeleteFailed).
-				JobID(job.ID).
-				FailedCount(deleteResult.FailureCount).
-				Log()
-		}
-	}
-
-	return nil
+	return runMetricsCleanupShared(
+		ctx, h.storage, h.logger, secCtx, job, cutoffTime, spec,
+		LogEventAggregationMetricsCleanupQueryOldMetricsFailed,
+		LogEventAggregationMetricsCleanupNoOldMetricsFound,
+		LogEventAggregationMetricsCleanupFoundOldMetrics,
+		LogEventAggregationMetricsCleanupDeleteOldMetricsFailed,
+		LogEventAggregationMetricsCleanupCleanedUpOldMetrics,
+		LogEventAggregationMetricsCleanupSomeMetricsDeleteFailed,
+	)
 }
 
 // GenericMetricsCleanupHandler cleans up old metric objects of any kind
@@ -238,14 +275,12 @@ func (h *GenericMetricsCleanupHandler) Execute(ctx context.Context, job *Schedul
 
 // executeGenericMetricsCleanupCore runs the cleanup logic. Called from RunGenericMetricsCleanupViaPipeline NORMALIZE stage.
 func (h *GenericMetricsCleanupHandler) executeGenericMetricsCleanupCore(ctx context.Context, job *ScheduledJob) error {
-	// Get metric kind from job environment variables (required)
 	metricKind := ""
 	if job.EnvironmentVariables != nil {
 		if kind, ok := job.EnvironmentVariables[EnvKeyMetricKind]; ok && kind != emptyValue {
 			metricKind = kind
 		}
 	}
-
 	if metricKind == emptyValue {
 		err := errfmt.Errorf("%s environment variable is required for generic metrics cleanup", EnvKeyMetricKind)
 		GenericMetricsCleanupLog(h.logger).Error(LogEventGenericMetricsCleanupMetricKindEnvNotSet, err).
@@ -260,7 +295,6 @@ func (h *GenericMetricsCleanupHandler) executeGenericMetricsCleanupCore(ctx cont
 		Log()
 
 	retentionDays := retentionDaysFromJobEnv(job.EnvironmentVariables, DefaultGenericMetricsCleanupRetentionDays)
-
 	if retentionDays <= 0 {
 		GenericMetricsCleanupLog(h.logger).Info(LogEventGenericMetricsCleanupRetentionSkipNonPositive).
 			JobID(job.ID).
@@ -269,34 +303,22 @@ func (h *GenericMetricsCleanupHandler) executeGenericMetricsCleanupCore(ctx cont
 		return nil
 	}
 
-	// Get contexts
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
-
-	// CRITICAL: Check object count before cleanup to enforce 3k limit
-	// If over limit, use aggressive cleanup (reduce retention by 50%)
-	metricFilter := storagepkg.ListFilter{
-		Kind: metricKind,
-	}
-	metricCount, countErr := h.storage.Count(ctx, secCtx, metricFilter)
+	metricCount, countErr := h.storage.Count(ctx, secCtx, storagepkg.ListFilter{Kind: metricKind})
 	if countErr == nil && metricCount >= MaxAggregationObjectCountPerKind {
-		// Object count at or above limit - trigger aggressive cleanup
 		GenericMetricsCleanupLog(h.logger).Warn(LogEventGenericMetricsCleanupObjectCountLimitAggressive).
 			JobID(job.ID).
 			MetricKind(metricKind).
 			Int(aggLogKeyCurrentCount, metricCount).
 			Int(aggLogKeyLimit, MaxAggregationObjectCountPerKind).
 			Log()
-
-		// Reduce retention duration to 50% to free up space faster
 		retentionDays /= 2
 		if retentionDays < 1 {
-			retentionDays = 1 // Minimum 1 day retention
+			retentionDays = 1
 		}
 	}
 
 	cutoffTime := time.Now().UTC().Add(-time.Duration(retentionDays) * 24 * time.Hour)
-
 	GenericMetricsCleanupLog(h.logger).Info(LogEventGenericMetricsCleanupCleaningOldMetrics).
 		JobID(job.ID).
 		MetricKind(metricKind).
@@ -304,108 +326,21 @@ func (h *GenericMetricsCleanupHandler) executeGenericMetricsCleanupCore(ctx cont
 		Int(aggFieldRetentionDays, retentionDays).
 		Log()
 
-	// Query for old metrics
-	filter := storagepkg.ListFilter{
-		Kind: metricKind,
-		Filters: map[string]any{
-			objects.FieldKeyCreatedAt: map[string]any{
-				aggFilterOpLessThan: cutoffTime.Format(time.RFC3339), // Older than cutoff
-			},
-		},
-		SortBy:  objects.FieldKeyCreatedAt,
-		SortAsc: true,
-		Limit:   0, // No limit - get all old metrics
+	spec := metricsCleanupSpec{
+		kind:             metricKind,
+		log:              GenericMetricsCleanupLog,
+		includeKindField: true,
+		deleteErrFmt:     aggErrFailedDeleteOldMetricsFmt,
 	}
-
-	result, err := h.storage.List(ctx, secCtx, storageCtx, filter)
-	if err != nil {
-		GenericMetricsCleanupLog(h.logger).Error(LogEventGenericMetricsCleanupQueryOldMetricsFailed, err).
-			JobID(job.ID).
-			MetricKind(metricKind).
-			Log()
-		return errfmt.Newf("failed to query old metrics").Wrap(err)
-	}
-	if result == nil || result.Objects == nil || len(result.Objects) == 0 {
-		GenericMetricsCleanupLog(h.logger).Info(LogEventGenericMetricsCleanupNoOldMetricsFound).
-			JobID(job.ID).
-			MetricKind(metricKind).
-			String(aggLogKeyCutoff, cutoffTime.Format(time.RFC3339)).
-			Log()
-		return nil
-	}
-
-	// Collect metric IDs
-	metricIDs := make([]string, 0, len(result.Objects))
-	for _, obj := range result.Objects {
-		if id, ok := obj[objects.FieldKeyID].(string); ok && id != emptyValue {
-			metricIDs = append(metricIDs, id)
-		}
-	}
-
-	GenericMetricsCleanupLog(h.logger).Info(LogEventGenericMetricsCleanupFoundOldMetrics).
-		JobID(job.ID).
-		MetricKind(metricKind).
-		MetricsFound(len(metricIDs)).
-		Log()
-
-	// Delete old metrics using bulk delete
-	// Use optimized bulk delete if available (FileObjectStorage)
-	if fileStorage, ok := h.storage.(*storagepkg.FileObjectStorage); ok {
-		deleteResult, err := fileStorage.BulkDeleteOptimized(ctx, secCtx, metricIDs, false, 20)
-		if err != nil {
-			GenericMetricsCleanupLog(h.logger).Error(LogEventGenericMetricsCleanupDeleteOldMetricsFailed, err).
-				JobID(job.ID).
-				MetricKind(metricKind).
-				MetricsFound(len(metricIDs)).
-				Log()
-			return errfmt.Errorf(aggErrFailedDeleteOldMetricsFmt, err)
-		}
-
-		GenericMetricsCleanupLog(h.logger).Info(LogEventGenericMetricsCleanupCleanedUpOldMetrics).
-			JobID(job.ID).
-			MetricKind(metricKind).
-			MetricsFound(len(metricIDs)).
-			DeletedCount(deleteResult.SuccessCount).
-			FailedCount(deleteResult.FailureCount).
-			Log()
-
-		if deleteResult.FailureCount > 0 {
-			GenericMetricsCleanupLog(h.logger).Warn(LogEventGenericMetricsCleanupSomeMetricsDeleteFailed).
-				JobID(job.ID).
-				MetricKind(metricKind).
-				FailedCount(deleteResult.FailureCount).
-				Log()
-		}
-	} else {
-		// Fallback to standard BulkDelete
-		deleteResult, err := h.storage.BulkDelete(ctx, secCtx, metricIDs, false)
-		if err != nil {
-			GenericMetricsCleanupLog(h.logger).Error(LogEventGenericMetricsCleanupDeleteOldMetricsFailed, err).
-				JobID(job.ID).
-				MetricKind(metricKind).
-				MetricsFound(len(metricIDs)).
-				Log()
-			return errfmt.Errorf(aggErrFailedDeleteOldMetricsFmt, err)
-		}
-
-		GenericMetricsCleanupLog(h.logger).Info(LogEventGenericMetricsCleanupCleanedUpOldMetrics).
-			JobID(job.ID).
-			MetricKind(metricKind).
-			MetricsFound(len(metricIDs)).
-			DeletedCount(deleteResult.SuccessCount).
-			FailedCount(deleteResult.FailureCount).
-			Log()
-
-		if deleteResult.FailureCount > 0 {
-			GenericMetricsCleanupLog(h.logger).Warn(LogEventGenericMetricsCleanupSomeMetricsDeleteFailed).
-				JobID(job.ID).
-				MetricKind(metricKind).
-				FailedCount(deleteResult.FailureCount).
-				Log()
-		}
-	}
-
-	return nil
+	return runMetricsCleanupShared(
+		ctx, h.storage, h.logger, secCtx, job, cutoffTime, spec,
+		LogEventGenericMetricsCleanupQueryOldMetricsFailed,
+		LogEventGenericMetricsCleanupNoOldMetricsFound,
+		LogEventGenericMetricsCleanupFoundOldMetrics,
+		LogEventGenericMetricsCleanupDeleteOldMetricsFailed,
+		LogEventGenericMetricsCleanupCleanedUpOldMetrics,
+		LogEventGenericMetricsCleanupSomeMetricsDeleteFailed,
+	)
 }
 
 // preExecutionHealthCheck performs health checks before aggregation job execution
@@ -415,7 +350,7 @@ func (h *GenericMetricsCleanupHandler) executeGenericMetricsCleanupCore(ctx cont
 // - CAS inconsistencies
 func preExecutionHealthCheck(ctx context.Context, storage storagepkg.ObjectStorageProvider, logger logging.Logger, job *ScheduledJob, metricKind string) error {
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	// Check for existing metrics with potential issues
 	// Limit to recent metrics (last 24 hours) to avoid performance impact
@@ -453,8 +388,8 @@ func preExecutionHealthCheck(ctx context.Context, storage storagepkg.ObjectStora
 	issuesFound := 0
 	for i := 0; i < sampleSize; i++ {
 		obj := result.Objects[i]
-		id, ok := obj[objects.FieldKeyID].(string)
-		if !ok || id == emptyValue {
+		id := objects.GetString(obj, objects.FieldKeyID)
+		if id == emptyValue {
 			continue
 		}
 

@@ -41,7 +41,7 @@ func (s *Scheduler) maybeReconcileSchedulerJobCASIndexBeforeReload(ctx context.C
 	}
 	now := time.Now()
 	shouldRun := false
-	_ = concurrency.RunInLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
 		&s.schedulerJobCASReconcileMu,
 		LockNameSchedulerCASReconcileThrottle,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -53,7 +53,7 @@ func (s *Scheduler) maybeReconcileSchedulerJobCASIndexBeforeReload(ctx context.C
 			shouldRun = true
 			return nil
 		},
-	)
+	))
 	if !shouldRun {
 		return
 	}
@@ -64,7 +64,7 @@ func (s *Scheduler) maybeReconcileSchedulerJobCASIndexBeforeReload(ctx context.C
 			Log()
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
 		&s.schedulerJobCASReconcileMu,
 		LockNameSchedulerCASReconcileThrottle,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -72,7 +72,7 @@ func (s *Scheduler) maybeReconcileSchedulerJobCASIndexBeforeReload(ctx context.C
 			s.lastSchedulerJobCASReconcileAt = time.Now()
 			return nil
 		},
-	)
+	))
 }
 
 // schedulerJobsTreeFingerprint returns a lightweight stat-only fingerprint (entry count and max mtime)
@@ -215,8 +215,27 @@ func (s *Scheduler) applySchedulerConfigWatchTick(ctx context.Context) configWat
 	}
 	s.scanAdmissionTimeouts(ctx)
 	// Drain INV started-without-complete audits so activity/history stop showing silent forever-started work.
-	_ = s.DrainStuckStartedJobs(ctx, DefaultStuckJobDrainAfter)
+	drained := s.DrainStuckStartedJobs(ctx, DefaultStuckJobDrainAfter)
+	_ = drained
 	return result
+}
+
+func (s *Scheduler) openSchedulerConfigWatcher(dir string) (*fsnotify.Watcher, <-chan fsnotify.Event, <-chan error) {
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		SchedulerLifecycleLog(s.logger).Warn(LogEventSchedulerLifecycleConfigWatchFsnotifyFailed).
+			WithError(err).
+			Log()
+		return nil, nil, nil
+	}
+	if addErr := watcher.Add(dir); addErr != nil {
+		SchedulerLifecycleLog(s.logger).Warn(LogEventSchedulerLifecycleConfigWatchFsnotifyFailed).
+			WithError(addErr).
+			Log()
+		logging.LogSwallowedError(watcher.Close())
+		return nil, nil, nil
+	}
+	return watcher, watcher.Events, watcher.Errors
 }
 
 // watchSchedulerConfig watches the scheduler config directory with fsnotify. CREATE/WRITE/RENAME
@@ -234,23 +253,11 @@ func (s *Scheduler) watchSchedulerConfig(ctx context.Context) {
 			Log()
 	}
 
-	var events <-chan fsnotify.Event
-	var errs <-chan error
-	watcher, err := fsnotify.NewWatcher()
-	if err != nil {
-		SchedulerLifecycleLog(s.logger).Warn(LogEventSchedulerLifecycleConfigWatchFsnotifyFailed).
-			WithError(err).
-			Log()
-	} else if addErr := watcher.Add(dir); addErr != nil {
-		SchedulerLifecycleLog(s.logger).Warn(LogEventSchedulerLifecycleConfigWatchFsnotifyFailed).
-			WithError(addErr).
-			Log()
-		_ = watcher.Close()
-		watcher = nil
-	} else {
-		defer watcher.Close()
-		events = watcher.Events
-		errs = watcher.Errors
+	watcher, events, errs := s.openSchedulerConfigWatcher(dir)
+	if watcher != nil {
+		defer func() {
+			logging.LogSwallowedError(watcher.Close())
+		}()
 	}
 
 	signalConfigWatchReady(s)
@@ -302,13 +309,13 @@ func (s *Scheduler) keepAliveHeartbeat(ctx context.Context) {
 	defer ticker.Stop()
 
 	// Write initial keep-alive
-	_ = writeKeepAlive(s.projectRoot) //nolint:errcheck // Keep-alive write errors are non-critical
+	logging.LogSwallowedError(writeKeepAlive(s.projectRoot))
 
 	for {
 		select {
 		case <-ctx.Done():
 			// Remove keep-alive file on shutdown
-			_ = removeKeepAlive(s.projectRoot) //nolint:errcheck // Cleanup errors are non-critical
+			logging.LogSwallowedError(removeKeepAlive(s.projectRoot))
 			return
 		case <-ticker.C:
 			if s.IsRunning() {

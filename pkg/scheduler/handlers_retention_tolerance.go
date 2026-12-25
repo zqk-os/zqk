@@ -21,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/nildecode"
 	"github.com/zqk-os/zqk/pkg/objects"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/when"
 )
 
 // Default batch size and max batches when not set via job env (BATCH_SIZE, MAX_BATCHES).
@@ -168,9 +169,195 @@ func (h *RetentionToleranceHandler) emitProgress(msg string) {
 	}
 }
 
+// asStorageContext unwraps a ChainableContext into *pkgctx.StorageContext when present.
+func asStorageContext(sc pkgctx.ChainableContext) *pkgctx.StorageContext {
+	if s, ok := sc.(*pkgctx.StorageContext); ok {
+		return s
+	}
+	return nil
+}
+
 // Execute runs retention tolerance via the pipeline (INGEST → NORMALIZE → FINALIZE).
 func (h *RetentionToleranceHandler) Execute(ctx context.Context, job *ScheduledJob) error {
 	return RunRetentionToleranceViaPipeline(ctx, h, job)
+}
+
+func (h *RetentionToleranceHandler) loadEffectiveRetentionTolerances(
+	ctx context.Context,
+	jobID string,
+	kindFilter map[string]bool,
+) (map[string]config.ParsedKindTolerance, []string, error) {
+	h.emitProgress("Loading retention tolerance config...")
+	loader := config.NewRetentionToleranceLoader(h.projectRoot)
+	cfg, err := loader.Load()
+	if err != nil {
+		RetentionToleranceLog(h.logger).Error(LogEventRetentionToleranceConfigLoadFailed, err).
+			JobID(jobID).
+			String("config_path", loader.GetConfigPath()).
+			Log()
+		return nil, nil, errfmt.Newf("load retention tolerance config").Wrap(err)
+	}
+
+	h.emitProgress("Merging config with bucketing strategies...")
+	effective := h.mergeStrategyTolerance(ctx, cfg, jobID)
+	if len(effective) == 0 {
+		h.emitProgress("No kinds configured for retention tolerance, skipping.")
+		RetentionToleranceLog(h.logger).Info(LogEventRetentionToleranceNoKindsConfiguredSkip).
+			JobID(jobID).
+			Log()
+		return nil, nil, nil
+	}
+
+	if kindFilter != nil {
+		filtered := make(map[string]config.ParsedKindTolerance)
+		for kind, tol := range effective {
+			if kindFilter[kind] {
+				filtered[kind] = tol
+			}
+		}
+		effective = filtered
+		if len(effective) == 0 {
+			RetentionToleranceLog(h.logger).Info(LogEventRetentionToleranceNoKindsAfterFilterSkip).
+				JobID(jobID).
+				Log()
+			return nil, nil, nil
+		}
+	}
+
+	var kindsWithWork []string
+	for kind, tol := range effective {
+		if tol.ArchiveEnabled || tol.CleanupEnabled || tol.MaxCount > 0 {
+			kindsWithWork = append(kindsWithWork, kind)
+		}
+	}
+	sort.Slice(kindsWithWork, func(i, j int) bool {
+		pi, pj := retentionKindPriority(kindsWithWork[i]), retentionKindPriority(kindsWithWork[j])
+		if pi != pj {
+			return pi < pj
+		}
+		return kindsWithWork[i] < kindsWithWork[j]
+	})
+	return effective, kindsWithWork, nil
+}
+
+func (h *RetentionToleranceHandler) processKindRetention(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	storageCtx pkgctx.ChainableContext,
+	jobID, kind string,
+	tol config.ParsedKindTolerance,
+	batchSize, maxBatches, bulkDeleteWorkers int,
+) (kindArchived, kindDeleted int, err error) {
+	if tol.ArchiveEnabled {
+		if skipArchiveForOldestIDsPath(kind, tol.ProtectStatuses) {
+			h.emitProgress(fmt.Sprintf("Skipping archive for %s (empty protect_statuses → OldestIDs cleanup/enforce)", kind))
+			RetentionToleranceLog(h.logger).Info(LogEventRetentionToleranceSkippedArchiveOldestIDsPath).
+				JobID(jobID).
+				Kind(kind).
+				Log()
+		} else {
+			archiveCutoff := time.Now().UTC().Add(-tol.ArchiveAfter)
+			archived := h.archiveOldObjects(ctx, secCtx, storageCtx, jobID, kind, archiveCutoff, batchSize, maxBatches)
+			kindArchived = archived
+			if archived > 0 {
+				RetentionToleranceLog(h.logger).Info(LogEventRetentionToleranceArchivedByTolerance).
+					JobID(jobID).
+					Kind(kind).
+					Int("count", archived).
+					Log()
+			}
+		}
+	}
+
+	if tol.CleanupEnabled {
+		cleanupCutoff := time.Now().UTC().Add(-tol.CleanupAfter)
+		deleted := h.cleanupOldObjects(ctx, secCtx, asStorageContext(storageCtx), jobID, kind, cleanupCutoff, tol.ProtectStatuses, batchSize, maxBatches, bulkDeleteWorkers)
+		kindDeleted += deleted
+		if deleted > 0 {
+			RetentionToleranceLog(h.logger).Info(LogEventRetentionToleranceCleanedUpByTolerance).
+				JobID(jobID).
+				Kind(kind).
+				Int("count", deleted).
+				Log()
+		}
+	}
+
+	if tol.MaxCount > 0 {
+		deleted, overfillErr := h.enforceMaxCount(ctx, secCtx, storageCtx, jobID, kind, tol.MaxCount, tol.ProtectStatuses, batchSize, maxBatches, bulkDeleteWorkers)
+		if overfillErr != nil {
+			return kindArchived, kindDeleted, overfillErr
+		}
+		kindDeleted += deleted
+		if deleted > 0 {
+			RetentionToleranceLog(h.logger).Info(LogEventRetentionToleranceKindEnforcedMaxCountDeleted).
+				JobID(jobID).
+				Kind(kind).
+				Deleted(deleted).
+				MaxCount(tol.MaxCount).
+				Log()
+		}
+	}
+
+	if h.projectRoot != emptyValue {
+		if flushErr := caspkg.GetListingIndexWriteQueueForProjectRoot(h.projectRoot).FlushKind(kind, 5*time.Second); flushErr != nil {
+			RetentionToleranceLog(h.logger).Warn(LogEventRetentionToleranceCASIndexFlushNonFatal).
+				WithFields(append(jobLogFieldsByIDAndErr(jobID, flushErr), logging.String("kind", kind))...).
+				Log()
+		}
+	}
+
+	if kindArchived > 0 || kindDeleted > 0 {
+		WriteJobProgress(h.projectRoot, jobID, map[string]any{
+			objects.FieldKeyEventType: "progress",
+			KeyJobID:                  jobID,
+			objects.FieldKeyJobType:   JobTypeRetentionTolerance,
+			objects.FieldKeyKind:      kind,
+			ProgressKeyArchived:       kindArchived,
+			ProgressKeyDeleted:        kindDeleted,
+		})
+	}
+	return kindArchived, kindDeleted, nil
+}
+
+func (h *RetentionToleranceHandler) emitRetentionInfluxSummary(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	kindsWithWork []string,
+	kindDeletedMap, kindArchivedMap map[string]int,
+) {
+	h.emitProgress("\n--- Retention Influx vs Cleanup Summary (Last 24h) ---")
+	yesterday := time.Now().UTC().Add(-24 * time.Hour).Format(time.RFC3339)
+	for _, kind := range kindsWithWork {
+		deleted := kindDeletedMap[kind]
+		archived := kindArchivedMap[kind]
+		createdCount, countErr := h.storage.Count(ctx, secCtx, storagepkg.ListFilter{
+			Kind: kind,
+			Filters: map[string]any{
+				objects.FieldKeyCreatedAt: map[string]any{
+					"$gte": yesterday,
+				},
+			},
+		})
+		logging.LogSwallowedError(countErr)
+		netInflux := createdCount - deleted
+		trend := when.Result[string]().
+			When(func() bool { return netInflux > 0 }).
+			Then(func() string {
+				return fmt.Sprintf("📈 LOSING GROUND (influx > cleanup): +%d net objects in system", netInflux)
+			}).
+			OrElseWhen(func() bool { return netInflux < 0 }).
+			Then(func() string {
+				return fmt.Sprintf("📉 GAINING GROUND (cleanup > influx): %d net objects in system", netInflux)
+			}).
+			OrElse(func() string {
+				return "⚖️ STABLE (influx matches cleanup exactly)"
+			}).
+			Run()
+		summaryMsg := fmt.Sprintf(" - %s: Created=%d, Deleted=%d, Archived=%d | Trend: %s", kind, createdCount, deleted, archived, trend)
+		h.emitProgress(summaryMsg)
+		RetentionToleranceLog(h.logger).Info(summaryMsg).Log()
+	}
+	h.emitProgress("------------------------------------------------------\n")
 }
 
 // executeRetentionToleranceCore runs the retention logic. Called from RunRetentionToleranceViaPipeline NORMALIZE stage. Caller must set storagepkg.WithCLIOperation on ctx.
@@ -185,63 +372,14 @@ func (h *RetentionToleranceHandler) executeRetentionToleranceCore(ctx context.Co
 	bulkDeleteWorkers := getBulkDeleteWorkers(job)
 	kindFilter := getKindFilter(job)
 
-	h.emitProgress("Loading retention tolerance config...")
-	loader := config.NewRetentionToleranceLoader(h.projectRoot)
-	cfg, err := loader.Load()
-	if err != nil {
-		RetentionToleranceLog(h.logger).Error(LogEventRetentionToleranceConfigLoadFailed, err).
-			JobID(job.ID).
-			String("config_path", loader.GetConfigPath()).
-			Log()
-		return errfmt.Newf("load retention tolerance config").Wrap(err)
-	}
-
-	// Merge strategy-level retention_tolerance from bucketing_strategy objects (strategy overrides YAML for applies_to kinds).
-	h.emitProgress("Merging config with bucketing strategies...")
-	effective := h.mergeStrategyTolerance(ctx, cfg, job.ID)
-	if len(effective) == 0 {
-		h.emitProgress("No kinds configured for retention tolerance, skipping.")
-		RetentionToleranceLog(h.logger).Info(LogEventRetentionToleranceNoKindsConfiguredSkip).
-			JobID(job.ID).
-			Log()
-		return nil
-	}
-
-	// Apply kind filter if specified
-	if kindFilter != nil {
-		filtered := make(map[string]config.ParsedKindTolerance)
-		for kind, tol := range effective {
-			if kindFilter[kind] {
-				filtered[kind] = tol
-			}
-		}
-		effective = filtered
-		if len(effective) == 0 {
-			RetentionToleranceLog(h.logger).Info(LogEventRetentionToleranceNoKindsAfterFilterSkip).
-				JobID(job.ID).
-				Log()
-			return nil
-		}
+	effective, kindsWithWork, err := h.loadEffectiveRetentionTolerances(ctx, job.ID, kindFilter)
+	if err != nil || len(effective) == 0 {
+		return err
 	}
 
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
-	// Build ordered list of kinds that have work so progress "N/total" is accurate.
-	// Process high-volume kinds first (audit_event, mcp_session, *_metric) so timeout still clears the worst backlog.
-	var kindsWithWork []string
-	for kind, tol := range effective {
-		if tol.ArchiveEnabled || tol.CleanupEnabled || tol.MaxCount > 0 {
-			kindsWithWork = append(kindsWithWork, kind)
-		}
-	}
-	sort.Slice(kindsWithWork, func(i, j int) bool {
-		pi, pj := retentionKindPriority(kindsWithWork[i]), retentionKindPriority(kindsWithWork[j])
-		if pi != pj {
-			return pi < pj
-		}
-		return kindsWithWork[i] < kindsWithWork[j]
-	})
 	var totalArchived, totalDeleted int
 	var casEntityStewardshipWork bool
 	kindArchivedMap := make(map[string]int)
@@ -259,125 +397,23 @@ func (h *RetentionToleranceHandler) executeRetentionToleranceCore(ctx context.Co
 		tol := effective[kind]
 		h.emitProgress(fmt.Sprintf("Processing kind %d/%d: %s...", i+1, len(kindsWithWork), kind))
 
-		var kindArchived, kindDeleted int
-
-		// 1) Archive: objects older than archive_after -> status = archived.
-		// High-volume kinds with empty protect_statuses use OldestIDs cleanup/enforce; BulkUpdate
-		// archive of thousands contends with audit aggregation WAL (stuck SCH-retention-* jobs).
-		// TRACK: follow-up in kernel backlog
-		if tol.ArchiveEnabled {
-			if skipArchiveForOldestIDsPath(kind, tol.ProtectStatuses) {
-				h.emitProgress(fmt.Sprintf("Skipping archive for %s (empty protect_statuses → OldestIDs cleanup/enforce)", kind))
-				RetentionToleranceLog(h.logger).Info(LogEventRetentionToleranceSkippedArchiveOldestIDsPath).
-					JobID(job.ID).
-					Kind(kind).
-					Log()
-			} else {
-				archiveCutoff := time.Now().UTC().Add(-tol.ArchiveAfter)
-				archived := h.archiveOldObjects(ctx, secCtx, storageCtx, job.ID, kind, archiveCutoff, batchSize, maxBatches)
-				kindArchived = archived
-				totalArchived += archived
-				if archived > 0 {
-					RetentionToleranceLog(h.logger).Info(LogEventRetentionToleranceArchivedByTolerance).
-						JobID(job.ID).
-						Kind(kind).
-						Int("count", archived).
-						Log()
-				}
-			}
+		kindArchived, kindDeleted, procErr := h.processKindRetention(ctx, secCtx, storageCtx, job.ID, kind, tol, batchSize, maxBatches, bulkDeleteWorkers)
+		if procErr != nil {
+			return procErr
 		}
-
-		// 2) Cleanup by age: objects older than cleanup_after and not in protect_statuses -> delete
-		if tol.CleanupEnabled {
-			cleanupCutoff := time.Now().UTC().Add(-tol.CleanupAfter)
-			deleted := h.cleanupOldObjects(ctx, secCtx, storageCtx, job.ID, kind, cleanupCutoff, tol.ProtectStatuses, batchSize, maxBatches, bulkDeleteWorkers)
-			kindDeleted += deleted
-			totalDeleted += deleted
-			if deleted > 0 {
-				RetentionToleranceLog(h.logger).Info(LogEventRetentionToleranceCleanedUpByTolerance).
-					JobID(job.ID).
-					Kind(kind).
-					Int("count", deleted).
-					Log()
-			}
-		}
-
-		// 3) Enforce max_count: delete oldest (not in protect_statuses) until at or under max_count; if cannot reduce, return blocking error
-		if tol.MaxCount > 0 {
-			deleted, overfillErr := h.enforceMaxCount(ctx, secCtx, storageCtx, job.ID, kind, tol.MaxCount, tol.ProtectStatuses, batchSize, maxBatches, bulkDeleteWorkers)
-			if overfillErr != nil {
-				return overfillErr
-			}
-			kindDeleted += deleted
-			totalDeleted += deleted
-			if deleted > 0 {
-				RetentionToleranceLog(h.logger).Info(LogEventRetentionToleranceKindEnforcedMaxCountDeleted).
-					JobID(job.ID).
-					Kind(kind).
-					Deleted(deleted).
-					MaxCount(tol.MaxCount).
-					Log()
-			}
-		}
-
+		totalArchived += kindArchived
+		totalDeleted += kindDeleted
 		kindArchivedMap[kind] = kindArchived
 		kindDeletedMap[kind] = kindDeleted
-
-		// Flush CAS index for this kind so deletes/updates are persisted; next run or CLI sees correct counts.
-		if h.projectRoot != emptyValue {
-			if flushErr := caspkg.GetListingIndexWriteQueueForProjectRoot(h.projectRoot).FlushKind(kind, 5*time.Second); flushErr != nil {
-				RetentionToleranceLog(h.logger).Warn(LogEventRetentionToleranceCASIndexFlushNonFatal).
-					WithFields(append(jobLogFieldsByIDAndErr(job.ID, flushErr), logging.String("kind", kind))...).
-					Log()
-			}
-		}
-
-		// Record progress after each kind so on timeout we know exactly what was deleted (no guessing).
-		if kindArchived > 0 || kindDeleted > 0 {
-			if !storagepkg.StreamStorageEnabledForKind(kind) {
-				casEntityStewardshipWork = true
-			}
-			WriteJobProgress(h.projectRoot, job.ID, map[string]any{
-				objects.FieldKeyEventType: "progress",
-				KeyJobID:                  job.ID,
-				objects.FieldKeyJobType:   JobTypeRetentionTolerance,
-				objects.FieldKeyKind:      kind,
-				ProgressKeyArchived:       kindArchived,
-				ProgressKeyDeleted:        kindDeleted,
-			})
+		if (kindArchived > 0 || kindDeleted > 0) && !storagepkg.StreamStorageEnabledForKind(kind) {
+			casEntityStewardshipWork = true
 		}
 
 		// Explicitly run GC between kinds to prevent memory accumulation in catch-all daily sweeps.
 		runtime.GC()
 	}
 
-	h.emitProgress("\n--- Retention Influx vs Cleanup Summary (Last 24h) ---")
-	yesterday := time.Now().UTC().Add(-24 * time.Hour).Format(time.RFC3339)
-	for _, kind := range kindsWithWork {
-		deleted := kindDeletedMap[kind]
-		archived := kindArchivedMap[kind]
-		createdCount, _ := h.storage.Count(ctx, secCtx, storagepkg.ListFilter{
-			Kind: kind,
-			Filters: map[string]any{
-				objects.FieldKeyCreatedAt: map[string]any{
-					"$gte": yesterday,
-				},
-			},
-		})
-		netInflux := createdCount - deleted
-		var trend string
-		if netInflux > 0 {
-			trend = fmt.Sprintf("📈 LOSING GROUND (influx > cleanup): +%d net objects in system", netInflux)
-		} else if netInflux < 0 {
-			trend = fmt.Sprintf("📉 GAINING GROUND (cleanup > influx): %d net objects in system", netInflux)
-		} else {
-			trend = "⚖️ STABLE (influx matches cleanup exactly)"
-		}
-		summaryMsg := fmt.Sprintf(" - %s: Created=%d, Deleted=%d, Archived=%d | Trend: %s", kind, createdCount, deleted, archived, trend)
-		h.emitProgress(summaryMsg)
-		RetentionToleranceLog(h.logger).Info(summaryMsg).Log()
-	}
-	h.emitProgress("------------------------------------------------------\n")
+	h.emitRetentionInfluxSummary(ctx, secCtx, kindsWithWork, kindDeletedMap, kindArchivedMap)
 
 	h.emitProgress("Retention tolerance completed.")
 	WriteJobOutcome(h.projectRoot, job.ID, JobTypeRetentionTolerance, map[string]any{
@@ -404,29 +440,17 @@ func (h *RetentionToleranceHandler) executeRetentionToleranceCore(ctx context.Co
 	return nil
 }
 
-// mergeStrategyTolerance builds kind -> ParsedKindTolerance from YAML and then overrides with bucketing_strategy.retention_tolerance for applies_to kinds.
-func (h *RetentionToleranceHandler) mergeStrategyTolerance(ctx context.Context, cfg *config.RetentionToleranceConfig, jobID string) map[string]config.ParsedKindTolerance {
-	effective := make(map[string]config.ParsedKindTolerance)
-	for _, kind := range cfg.EnabledKinds() {
-		tol, err := cfg.GetToleranceForKind(kind)
-		if err != nil {
-			RetentionToleranceLog(h.logger).Warn(LogEventRetentionToleranceSkipKindConfigError).
-				WithFields(append(jobLogFieldsByIDAndErr(jobID, err), logging.String("kind", kind))...).
-				Log()
-			continue
-		}
-		effective[kind] = tol
-	}
-
-	if h.storage == nil {
-		return effective
-	}
-	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+func (h *RetentionToleranceHandler) applyBucketingStrategyTolerances(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	effective map[string]config.ParsedKindTolerance,
+	jobID string,
+) {
+	storageCtx := pkgctx.GetStorageContext()
 	filter := storagepkg.ListFilter{Kind: objects.KindBucketingStrategy}
 	result, err := h.storage.List(ctx, secCtx, storageCtx, filter)
 	if err != nil || len(result.Objects) == 0 {
-		return effective
+		return
 	}
 	for _, obj := range result.Objects {
 		enabled, _ := obj[objects.FieldKeyEnabled].(bool)
@@ -454,65 +478,80 @@ func (h *RetentionToleranceHandler) mergeStrategyTolerance(ctx context.Context, 
 			if kind == emptyValue {
 				continue
 			}
-			tol, err := config.ParseToleranceFromMap(rt, kind)
-			if err != nil {
+			tol, parseErr := config.ParseToleranceFromMap(rt, kind)
+			if parseErr != nil {
 				RetentionToleranceLog(h.logger).Warn(LogEventRetentionToleranceSkipStrategyForKind).
-					WithFields(append(jobLogFieldsByIDAndErr(jobID, err), logging.String("kind", kind))...).
+					WithFields(append(jobLogFieldsByIDAndErr(jobID, parseErr), logging.String("kind", kind))...).
 					Log()
 				continue
 			}
 			effective[kind] = tol
 		}
 	}
+}
 
-	// Dynamic unconfigured kind discovery (safe defaults protection)
+func (h *RetentionToleranceHandler) loadConfiguredTolerances(cfg *config.RetentionToleranceConfig, jobID string) map[string]config.ParsedKindTolerance {
+	effective := make(map[string]config.ParsedKindTolerance)
+	for _, kind := range cfg.EnabledKinds() {
+		tol, err := cfg.GetToleranceForKind(kind)
+		if err != nil {
+			RetentionToleranceLog(h.logger).Warn(LogEventRetentionToleranceSkipKindConfigError).
+				WithFields(append(jobLogFieldsByIDAndErr(jobID, err), logging.String("kind", kind))...).
+				Log()
+			continue
+		}
+		effective[kind] = tol
+	}
+	return effective
+}
+
+func (h *RetentionToleranceHandler) applyDefaultToleranceForKind(
+	cfg *config.RetentionToleranceConfig,
+	effective map[string]config.ParsedKindTolerance,
+	kind string,
+	count int,
+) {
+	tol, cfgErr := cfg.GetToleranceForKind(kind)
+	if cfgErr != nil {
+		return
+	}
+	effective[kind] = tol
+	msg := fmt.Sprintf("⚠️ Safe default retention tolerance automatically applied to unconfigured kind %q (%d objects found). Configure this kind explicitly in retention_tolerance.yaml to override.", kind, count)
+	h.emitProgress(msg)
+	RetentionToleranceLog(h.logger).Warn(msg).Log()
+}
+
+// mergeStrategyTolerance builds kind -> ParsedKindTolerance from YAML, overrides with bucketing_strategy.retention_tolerance for applies_to kinds,
+// and auto-enrolls non-catalog, non-kernel-critical unconfigured kinds that have existing objects.
+func (h *RetentionToleranceHandler) mergeStrategyTolerance(ctx context.Context, cfg *config.RetentionToleranceConfig, jobID string) map[string]config.ParsedKindTolerance {
+	effective := h.loadConfiguredTolerances(cfg, jobID)
+	if h.storage == nil {
+		return effective
+	}
+	secCtx := pkgctx.NewSystemSecurityContext()
+	h.applyBucketingStrategyTolerances(ctx, secCtx, effective, jobID)
+
 	mapper := objects.GetGlobalKindMapper()
-	if mapper != nil {
-		allKinds := mapper.GetAllKinds()
-		for _, kind := range allKinds {
-			if _, ok := effective[kind]; ok {
-				continue
-			}
-			if isCatalogKind(kind) {
-				continue
-			}
-			// Never auto-enroll a kernel-critical kind. kernel_critical means "must not be silently
-			// hard-deleted", which is exactly what enrollment here causes: the safe defaults treat
-			// `archived` as collectable (it is deliberately absent from DefaultProtectStatuses), and
-			// cleanup deletes through BulkDeleteOptimized -> cas.BatchDelete, which does no dependent
-			// check. The kernel_critical guard that would have refused this is bypassed because
-			// retention runs as the system account.
-			//
-			// This is not hypothetical: it destroyed 270 archived objects in one window — 253 criteria
-			// plus convergence_sessions, priority_plans, a mission, a strategic_plan, technical_debts,
-			// tests and backlog items — and left GhostRefs behind, which the next system check
-			// reported as referenced-but-missing criteria. Every one of those kinds is
-			// kernel_critical and none was listed in isCatalogKind, so discovery enrolled them all.
-			//
-			// Resolved from the spec plane rather than by extending isCatalogKind, because that list
-			// is hand-maintained and its omissions are precisely the damage: a kind is protected only
-			// if someone remembered to type it. Kinds retention genuinely exists to trim
-			// (audit_event, change_journal_entry, scheduler_job, agent_task) are not kernel_critical
-			// and are unaffected.
-			if objects.IsKernelCriticalKind(kind) {
-				RetentionToleranceLog(h.logger).Debug("retention: skipping kernel-critical kind for auto-enrollment").
-					WithFields(logging.String("kind", kind)).
-					Log()
-				continue
-			}
-			count, err := h.storage.Count(ctx, secCtx, storagepkg.ListFilter{Kind: kind})
-			if err == nil && count > 0 {
-				tol, err := cfg.GetToleranceForKind(kind)
-				if err == nil {
-					effective[kind] = tol
-					msg := fmt.Sprintf("⚠️ Safe default retention tolerance automatically applied to unconfigured kind %q (%d objects found). Configure this kind explicitly in retention_tolerance.yaml to override.", kind, count)
-					h.emitProgress(msg)
-					RetentionToleranceLog(h.logger).Warn(msg).Log()
-				}
-			}
+	if mapper == nil {
+		return effective
+	}
+	for _, kind := range mapper.GetAllKinds() {
+		if _, ok := effective[kind]; ok || isCatalogKind(kind) {
+			continue
+		}
+		// Never auto-enroll a kernel-critical kind: archived is not in DefaultProtectStatuses,
+		// so auto-enrollment would make archived process-history objects collectable.
+		if objects.IsKernelCriticalKind(kind) {
+			RetentionToleranceLog(h.logger).Debug("retention: skipping kernel-critical kind for auto-enrollment").
+				WithFields(logging.String("kind", kind)).
+				Log()
+			continue
+		}
+		count, err := h.storage.Count(ctx, secCtx, storagepkg.ListFilter{Kind: kind})
+		if err == nil && count > 0 {
+			h.applyDefaultToleranceForKind(cfg, effective, kind, count)
 		}
 	}
-
 	return effective
 }
 
@@ -538,6 +577,121 @@ func isCatalogKind(kind string) bool {
 	}
 }
 
+func (h *RetentionToleranceHandler) lookupOldestCASIDsForArchive(kind string, batchSize, maxBatches int) []string {
+	fileStorage, ok := h.storage.(*storagepkg.FileObjectStorage)
+	if !ok {
+		return nil
+	}
+	cas, casErr := fileStorage.GetContentAddressableStorage(kind)
+	if casErr != nil || cas == nil {
+		return nil
+	}
+	idx := cas.GetIndex()
+	if idx == nil {
+		return nil
+	}
+	limit := batchSize * maxBatches
+	if maxBatches == retentionToleranceUnlimitedMaxBatches {
+		limit = 100000
+	} else {
+		limit *= 2
+	}
+	return idx.OldestIDs(limit)
+}
+
+func (h *RetentionToleranceHandler) listAndArchiveBatch(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	storageCtx pkgctx.ChainableContext,
+	jobID, kind, archiveStatus string,
+	filters map[string]any,
+	batchSize int,
+) (int, int, bool) {
+	result, err := h.storage.List(ctx, secCtx, asStorageContext(storageCtx), storagepkg.ListFilter{
+		Kind:    kind,
+		Filters: filters,
+		Limit:   batchSize,
+	})
+	if err != nil || len(result.Objects) == 0 {
+		return 0, 0, false
+	}
+	return h.archiveListedObjects(ctx, secCtx, jobID, kind, archiveStatus, result.Objects), len(result.Objects), true
+}
+
+func (h *RetentionToleranceHandler) archiveObjectsByIDChunks(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	storageCtx pkgctx.ChainableContext,
+	jobID, kind, cutoffStr, archiveStatus string,
+	allIDs []string,
+	batchSize, maxBatches int,
+) int {
+	totalArchived := 0
+	interrupt := concurrency.NewInterruptChecker(concurrency.DefaultInterruptCheckFrequency)
+	for i := 0; i < len(allIDs); i += batchSize {
+		if err := interrupt.Check(ctx); err != nil {
+			break
+		}
+		if maxBatches != retentionToleranceUnlimitedMaxBatches && (i/batchSize) >= maxBatches {
+			break
+		}
+		end := i + batchSize
+		if end > len(allIDs) {
+			end = len(allIDs)
+		}
+		h.emitProgress(fmt.Sprintf("Archive %s: batch %d/%d (using ID pagination)...", kind, (i/batchSize)+1, (len(allIDs)+batchSize-1)/batchSize))
+		chunkFilters := map[string]any{
+			objects.FieldKeyID:        map[string]any{"$in": allIDs[i:end]},
+			objects.FieldKeyCreatedAt: map[string]any{"$lt": cutoffStr},
+			objects.FieldKeyStatus:    map[string]any{"$ne": archiveStatus},
+		}
+		if kind == objects.KindPriorityPlan {
+			chunkFilters[objects.FieldKeyStatus] = objects.ObjectStatusComplete
+		}
+		archived, _, ok := h.listAndArchiveBatch(ctx, secCtx, storageCtx, jobID, kind, archiveStatus, chunkFilters, batchSize)
+		if ok {
+			totalArchived += archived
+		}
+	}
+	return totalArchived
+}
+
+func (h *RetentionToleranceHandler) archiveObjectsByPagedList(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	storageCtx pkgctx.ChainableContext,
+	jobID, kind, archiveStatus string,
+	filters map[string]any,
+	batchSize, maxBatches int,
+) int {
+	totalArchived := 0
+	interrupt := concurrency.NewInterruptChecker(concurrency.DefaultInterruptCheckFrequency)
+	for batch := 0; batch < maxBatches; batch++ {
+		if err := interrupt.Check(ctx); err != nil {
+			break
+		}
+		if maxBatches == retentionToleranceUnlimitedMaxBatches {
+			h.emitProgress(fmt.Sprintf("Archive %s: batch %d (unlimited cap)...", kind, batch+1))
+		} else {
+			h.emitProgress(fmt.Sprintf("Archive %s: batch %d/%d...", kind, batch+1, maxBatches))
+		}
+		n, listed, ok := h.listAndArchiveBatch(ctx, secCtx, storageCtx, jobID, kind, archiveStatus, filters, batchSize)
+		if !ok || n == 0 {
+			break
+		}
+		totalArchived += n
+		if h.projectRoot != emptyValue {
+			if queue := caspkg.GetListingIndexWriteQueueForProjectRoot(h.projectRoot); queue != nil {
+				logging.LogSwallowedError(queue.FlushKind(kind, 5*time.Second))
+			}
+		}
+		if n < listed {
+			break
+		}
+	}
+	return totalArchived
+}
+
 // archiveOldObjects lists objects of kind with created_at < cutoff and status != archiveStatus,
 // then bulk-updates to the kind's lifecycle archive status. Skips kinds with no archive:true
 // status (must not invent literal "archived" — that churned questions into Layer-1 error).
@@ -545,7 +699,7 @@ func isCatalogKind(kind string) bool {
 func (h *RetentionToleranceHandler) archiveOldObjects(
 	ctx context.Context,
 	secCtx *pkgctx.SecurityContext,
-	storageCtx *pkgctx.StorageContext,
+	storageCtx pkgctx.ChainableContext,
 	jobID, kind string,
 	cutoff time.Time,
 	batchSize, maxBatches int,
@@ -573,106 +727,10 @@ func (h *RetentionToleranceHandler) archiveOldObjects(
 		filters[objects.FieldKeyStatus] = objects.ObjectStatusComplete
 	}
 
-	var allIDs []string
-	if fileStorage, ok := h.storage.(*storagepkg.FileObjectStorage); ok {
-		if cas, casErr := fileStorage.GetContentAddressableStorage(kind); casErr == nil && cas != nil {
-			if idx := cas.GetIndex(); idx != nil {
-				limit := batchSize * maxBatches
-				if maxBatches == retentionToleranceUnlimitedMaxBatches {
-					limit = 100000
-				} else {
-					limit *= 2
-				}
-				allIDs = idx.OldestIDs(limit)
-			}
-		}
+	if allIDs := h.lookupOldestCASIDsForArchive(kind, batchSize, maxBatches); len(allIDs) > 0 {
+		return h.archiveObjectsByIDChunks(ctx, secCtx, storageCtx, jobID, kind, cutoffStr, archiveStatus, allIDs, batchSize, maxBatches)
 	}
-
-	var totalArchived int
-	interrupt := concurrency.NewInterruptChecker(concurrency.DefaultInterruptCheckFrequency)
-
-	if len(allIDs) > 0 {
-		for i := 0; i < len(allIDs); i += batchSize {
-			if err := interrupt.Check(ctx); err != nil {
-				break
-			}
-			if maxBatches != retentionToleranceUnlimitedMaxBatches && (i/batchSize) >= maxBatches {
-				break
-			}
-
-			end := i + batchSize
-			if end > len(allIDs) {
-				end = len(allIDs)
-			}
-			chunk := allIDs[i:end]
-
-			h.emitProgress(fmt.Sprintf("Archive %s: batch %d/%d (using ID pagination)...", kind, (i/batchSize)+1, (len(allIDs)+batchSize-1)/batchSize))
-
-			chunkFilters := map[string]any{
-				objects.FieldKeyID:        map[string]any{"$in": chunk},
-				objects.FieldKeyCreatedAt: map[string]any{"$lt": cutoffStr},
-				objects.FieldKeyStatus:    map[string]any{"$ne": archiveStatus},
-			}
-			if kind == objects.KindPriorityPlan {
-				chunkFilters[objects.FieldKeyStatus] = objects.ObjectStatusComplete
-			}
-
-			filter := storagepkg.ListFilter{
-				Kind:    kind,
-				Filters: chunkFilters,
-				Limit:   batchSize,
-			}
-			result, err := h.storage.List(ctx, secCtx, storageCtx, filter)
-			if err != nil || len(result.Objects) == 0 {
-				// If no objects matched in this chunk (e.g. all newer than cutoff), we continue.
-				// Since we iterate oldest to newest, if none match, we could theoretically break early,
-				// but to be safe against unordered created_at strings, we just continue.
-				continue
-			}
-
-			archived := h.archiveListedObjects(ctx, secCtx, jobID, kind, archiveStatus, result.Objects)
-			totalArchived += archived
-		}
-		return totalArchived
-	}
-
-	for batch := 0; batch < maxBatches; batch++ {
-		if err := interrupt.Check(ctx); err != nil {
-			break
-		}
-		if maxBatches == retentionToleranceUnlimitedMaxBatches {
-			h.emitProgress(fmt.Sprintf("Archive %s: batch %d (unlimited cap)...", kind, batch+1))
-		} else {
-			h.emitProgress(fmt.Sprintf("Archive %s: batch %d/%d...", kind, batch+1, maxBatches))
-		}
-
-		filter := storagepkg.ListFilter{
-			Kind:    kind,
-			Filters: filters,
-			Limit:   batchSize,
-		}
-		result, err := h.storage.List(ctx, secCtx, storageCtx, filter)
-		if err != nil || len(result.Objects) == 0 {
-			break
-		}
-
-		n := h.archiveListedObjects(ctx, secCtx, jobID, kind, archiveStatus, result.Objects)
-		if n == 0 {
-			break
-		}
-		totalArchived += n
-
-		if h.projectRoot != emptyValue {
-			if queue := caspkg.GetListingIndexWriteQueueForProjectRoot(h.projectRoot); queue != nil {
-				_ = queue.FlushKind(kind, 5*time.Second)
-			}
-		}
-
-		if n < len(result.Objects) {
-			break
-		}
-	}
-	return totalArchived
+	return h.archiveObjectsByPagedList(ctx, secCtx, storageCtx, jobID, kind, archiveStatus, filters, batchSize, maxBatches)
 }
 
 // archiveListedObjects archives a List page: complete priority_plans via promote

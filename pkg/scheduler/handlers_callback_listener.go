@@ -337,11 +337,28 @@ func (h *CallbackListenerHandler) handleCallback(w http.ResponseWriter, r *http.
 	h.updateActivity(payload)
 }
 
-// handleJobComplete handles job completion callbacks
-func (h *CallbackListenerHandler) handleJobComplete(w http.ResponseWriter, _ *http.Request, payload map[string]any, job *ScheduledJob) {
+// validateCallbackJobIDOrBadRequest extracts and validates payload["job_id"], writing 400 Bad Request on failure.
+func validateCallbackJobIDOrBadRequest(w http.ResponseWriter, payload map[string]any) (string, bool) {
 	jobID, err := validateCallbackJobID(payload["job_id"])
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return "", false
+	}
+	return jobID, true
+}
+
+// writeCallbackJSON writes a 200 OK JSON response and logs any encoding error.
+func writeCallbackJSON(w http.ResponseWriter, body map[string]any) {
+	w.WriteHeader(http.StatusOK)
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+// handleJobComplete handles job completion callbacks
+func (h *CallbackListenerHandler) handleJobComplete(w http.ResponseWriter, _ *http.Request, payload map[string]any, job *ScheduledJob) {
+	jobID, ok := validateCallbackJobIDOrBadRequest(w, payload)
+	if !ok {
 		return
 	}
 
@@ -373,9 +390,7 @@ func (h *CallbackListenerHandler) handleJobComplete(w http.ResponseWriter, _ *ht
 
 	// Could trigger lifecycle transitions, update job status, etc.
 	// For now, just acknowledge
-	w.WriteHeader(http.StatusOK)
-	//nolint:errcheck // HTTP response encoding errors are non-critical
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeCallbackJSON(w, map[string]any{
 		objects.FieldKeyStatus: "acknowledged",
 		"job_id":               jobID,
 		"message":              "Job completion callback received",
@@ -384,9 +399,8 @@ func (h *CallbackListenerHandler) handleJobComplete(w http.ResponseWriter, _ *ht
 
 // handleJobError handles job error callbacks
 func (h *CallbackListenerHandler) handleJobError(w http.ResponseWriter, _ *http.Request, payload map[string]any, job *ScheduledJob) {
-	jobID, idErr := validateCallbackJobID(payload["job_id"])
-	if idErr != nil {
-		http.Error(w, idErr.Error(), http.StatusBadRequest)
+	jobID, ok := validateCallbackJobIDOrBadRequest(w, payload)
+	if !ok {
 		return
 	}
 
@@ -397,7 +411,7 @@ func (h *CallbackListenerHandler) handleJobError(w http.ResponseWriter, _ *http.
 
 	// Extract error and metadata from payload
 	var err error
-	if errStr, ok := payload["error"].(string); ok && errStr != emptyValue {
+	if errStr := objects.GetString(payload, "error"); errStr != emptyValue {
 		err = errfmt.Errorf("%s", sanitizeCallbackErrorText(errStr)) // Use constant format string
 	}
 	jobType := sanitizeCallbackScalar(payload[objects.FieldKeyJobType])
@@ -417,9 +431,7 @@ func (h *CallbackListenerHandler) handleJobError(w http.ResponseWriter, _ *http.
 	h.notificationContext.Notify(notif)
 
 	// Could trigger error handling workflows, notifications, etc.
-	w.WriteHeader(http.StatusOK)
-	//nolint:errcheck // HTTP response encoding errors are non-critical
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeCallbackJSON(w, map[string]any{
 		objects.FieldKeyStatus: "acknowledged",
 		"job_id":               jobID,
 		"message":              "Job error callback received",
@@ -428,12 +440,11 @@ func (h *CallbackListenerHandler) handleJobError(w http.ResponseWriter, _ *http.
 
 // handleJobStatus handles incremental status updates
 func (h *CallbackListenerHandler) handleJobStatus(w http.ResponseWriter, _ *http.Request, payload map[string]any, job *ScheduledJob) {
-	jobID, err := validateCallbackJobID(payload["job_id"])
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	jobID, ok := validateCallbackJobIDOrBadRequest(w, payload)
+	if !ok {
 		return
 	}
-	status, _ := payload[objects.FieldKeyStatus].(string)
+	status := objects.GetString(payload, objects.FieldKeyStatus)
 
 	CallbackListenerLog(h.logger).Debug(LogEventCallbackListenerJobStatusReceived).
 		String("listener_job_id", job.ID).
@@ -454,9 +465,7 @@ func (h *CallbackListenerHandler) handleJobStatus(w http.ResponseWriter, _ *http
 		}
 	}
 
-	w.WriteHeader(http.StatusOK)
-	//nolint:errcheck // HTTP response encoding errors are non-critical
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeCallbackJSON(w, map[string]any{
 		objects.FieldKeyStatus: "acknowledged",
 		"job_id":               jobID,
 		"message":              "Status update received",
@@ -465,9 +474,8 @@ func (h *CallbackListenerHandler) handleJobStatus(w http.ResponseWriter, _ *http
 
 // handleTriggerJob handles job trigger requests
 func (h *CallbackListenerHandler) handleTriggerJob(w http.ResponseWriter, r *http.Request, payload map[string]any, job *ScheduledJob) {
-	jobID, err := validateCallbackJobID(payload["job_id"])
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	jobID, ok := validateCallbackJobIDOrBadRequest(w, payload)
+	if !ok {
 		return
 	}
 
@@ -489,9 +497,7 @@ func (h *CallbackListenerHandler) handleTriggerJob(w http.ResponseWriter, r *htt
 	// Mark activity
 	h.updateActivity(payload)
 
-	w.WriteHeader(http.StatusOK)
-	//nolint:errcheck // HTTP response encoding errors are non-critical
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeCallbackJSON(w, map[string]any{
 		objects.FieldKeyStatus: "triggered",
 		"job_id":               jobID,
 		"message":              "Job triggered successfully",
@@ -593,9 +599,7 @@ func (h *CallbackListenerHandler) handleEmitEvent(w http.ResponseWriter, r *http
 			Log()
 	}
 
-	w.WriteHeader(http.StatusOK)
-	//nolint:errcheck // HTTP response encoding errors are non-critical
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeCallbackJSON(w, map[string]any{
 		objects.FieldKeyStatus:    "emitted",
 		objects.FieldKeyEventType: eventType,
 		"message":                 "Event emitted successfully",
@@ -626,9 +630,7 @@ func (h *CallbackListenerHandler) handleHealthCheck(w http.ResponseWriter, _ *ht
 	}
 
 	w.Header().Set(httpheaders.ContentType, "application/json")
-	w.WriteHeader(http.StatusOK)
-	//nolint:errcheck // HTTP response encoding errors are non-critical
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeCallbackJSON(w, map[string]any{
 		objects.FieldKeyStatus:       "healthy",
 		"active_jobs":                activeCount,
 		objects.FieldKeyLastActivity: lastActivity.Format(time.RFC3339),
