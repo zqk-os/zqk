@@ -1,4 +1,6 @@
-Generated spec for semantic-bridge-daemon
+Runs a foreground daemon that listens to the lifecycle WAL and indexes
+
+kernel objects into MemGraph with LLM embeddings under .zqk/semantic_index.
 
 Usage:
   zqk system semantic-bridge-daemon [flags]

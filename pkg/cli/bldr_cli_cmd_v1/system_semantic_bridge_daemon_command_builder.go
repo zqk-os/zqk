@@ -10,9 +10,10 @@ import (
 // NewSystemSemanticBridgeDaemonCommandBuilder creates a new system_semantic_bridge_daemon command
 func NewSystemSemanticBridgeDaemonCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("semantic-bridge-daemon")
-	builder.WithShort("Generated spec for semantic-bridge-daemon")
-	help := clipkg.DynamicHelpBuilder("Generated spec for semantic-bridge-daemon")
-	help.WithDescriptionLines("Generated spec for semantic-bridge-daemon")
+	builder.WithShort("Run the Semantic Bridge Daemon to index kernel objects into MemGraph")
+	help := clipkg.DynamicHelpBuilder("Run the Semantic Bridge Daemon to index kernel objects into MemGraph")
+	help.WithDescriptionLines("Runs a foreground daemon that listens to the lifecycle WAL and indexes")
+	help.WithDescriptionLines("kernel objects into MemGraph with LLM embeddings under .zqk/semantic_index.")
 	builder.WithHelpBuilder(help)
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()

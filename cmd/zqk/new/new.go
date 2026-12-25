@@ -309,6 +309,7 @@ func finalizeMintedObject(cmd *cobra.Command, projectRoot, kind, id string, objD
 		}
 	}
 	emitJITGuidanceTip(cmd, kind)
+	emitFirstPromotionReadinessHint(cmd, kind, id, objData, wantCAS)
 	return handleMintPromote(cmd, projectRoot, id, kind)
 }
 
