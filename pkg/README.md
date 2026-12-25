@@ -19,7 +19,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [adapters](./adapters/) | `github.com/zqk-os/zqk/pkg/adapters` | 4+2 | 2 | antigravity, cursor, +9 more | ❌ - | The vendor-neutral factory for host/IDE message delivery. Kernel code depends on [MessageDelivery] and [Resolve] only. Concrete... |
 | [agent](./agent/) | `github.com/zqk-os/zqk/pkg/agent` | 1+3 | 3 | - | ❌ - | Cryptographic utilities, key management, and security identity primitives for agents. |
 | [agentclaim](./agentclaim/) | `github.com/zqk-os/zqk/pkg/agentclaim` | 7+12 | 12 | - | ❌ - | Agent work claiming, cadence check-ins, lease acquisition, and write gating. |
-| [agentdelivery](./agentdelivery/) | `github.com/zqk-os/zqk/pkg/agentdelivery` | 9+7 | 7 | adapter | ❌ - | Host-neutral delivery of messages, steers, and task notifications to agent environments. |
+| [agentdelivery](./agentdelivery/) | `github.com/zqk-os/zqk/pkg/agentdelivery` | 9+8 | 8 | adapter | ❌ - | Host-neutral delivery of messages, steers, and task notifications to agent environments. |
 | [agentfeed](./agentfeed/) | `github.com/zqk-os/zqk/pkg/agentfeed` | 24+30 | 30 | bridge, httpapi | ❌ - | Bidirectional agent message feed, event streaming, human-in-the-loop correspondence, and HTTP API. |
 | [agentidle](./agentidle/) | `github.com/zqk-os/zqk/pkg/agentidle` | 2+6 | 6 | - | ❌ - | Agent idle state detection, persistence, sleep management, and reactive wakeup triggers. |
 | [agentonboard](./agentonboard/) | `github.com/zqk-os/zqk/pkg/agentonboard` | 10+24 | 24 | - | ❌ - | Workspace-to-kernel synchronization and agent seating for first-contact initialization. |
@@ -38,7 +38,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [bootstrap](./bootstrap/) | `github.com/zqk-os/zqk/pkg/bootstrap` | 6+12 | 12 | - | ✅ [README](./bootstrap/README.md) | Embedded bootstrap archive for zqk system init. |
 | [brand](./brand/) | `github.com/zqk-os/zqk/pkg/brand` | 2+6 | 6 | substitution | ❌ - | Product branding, executable names, channel flags, and environment variable namespace configuration. |
 | [bridge](./bridge/) | `github.com/zqk-os/zqk/pkg/bridge` | 3+5 | 5 | engine, impl | ❌ - | Bidirectional communication bridge connecting IDEs and external tools with the kernel. |
-| [broker](./broker/) | `github.com/zqk-os/zqk/pkg/broker` | 11+5 | 5 | approval, container | ❌ - | Broker component and domain abstractions for ZQK Core. |
+| [broker](./broker/) | `github.com/zqk-os/zqk/pkg/broker` | 11+6 | 6 | approval, container | ❌ - | Broker component and domain abstractions for ZQK Core. |
 | [bufferpool](./bufferpool/) | `github.com/zqk-os/zqk/pkg/bufferpool` | 1+3 | 3 | - | ❌ - | Reusable memory buffer pools for high-throughput zero-allocation I/O operations. |
 | [bundle](./bundle/) | `github.com/zqk-os/zqk/pkg/bundle` | 3+5 | 5 | - | ❌ - | Bundle component and domain abstractions for ZQK Core. |
 | [cef](./cef/) | `github.com/zqk-os/zqk/pkg/cef` | 4+7 | 7 | - | ❌ - | Critical Evidence Framework (CEF) evaluation, evidence lift tracking, and proof aggregation. |
