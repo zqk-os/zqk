@@ -50,6 +50,12 @@ func TestNextProgressLifecycleStatus(t *testing.T) {
 			current: ObjectStatusActive,
 			want:    ObjectStatusApproved,
 		},
+		{
+			name:    "release in_progress advances to work_done terminal released",
+			kind:    KindRelease,
+			current: ObjectStatusInProgress,
+			want:    "released",
+		},
 	}
 
 	for _, tt := range tests {

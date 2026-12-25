@@ -218,7 +218,7 @@ func computeDryRunProbeOrder(target *loadedLifecycleTarget, currentStatus, toSta
 			if isNonProgressLifecycleProbeCandidate(swp.value, lifecycleStatusByValue(target.lifecycle, swp.value)) && !archiveHop {
 				continue
 			}
-			if swp.percent <= currentPercent && !isSuccessLifecycleTerminal(swp.value) && !archiveHop {
+			if swp.percent <= currentPercent && !isSuccessLifecycleTerminalStatus(swp.value, lifecycleStatusByValue(target.lifecycle, swp.value)) && !archiveHop {
 				continue
 			}
 			probeOrder = append(probeOrder, swp.value)
@@ -376,7 +376,7 @@ func evaluateDryRunCandidate(
 }
 
 func buildNoTransitionFixHints(target *loadedLifecycleTarget, currentStatus string) []string {
-	if isSuccessLifecycleTerminal(currentStatus) {
+	if isSuccessLifecycleTerminalStatus(currentStatus, lifecycleStatusByValue(target.lifecycle, currentStatus)) {
 		neighbors := promoteTransitionTargets(target.lifecycle, currentStatus)
 		if _, hasArchive := neighbors[objects.ObjectStatusArchived]; hasArchive {
 			return []string{paths.RewriteCanonicalCLIInvocations(
