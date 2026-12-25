@@ -121,7 +121,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [librarypack](./librarypack/) | `github.com/zqk-os/zqk/pkg/librarypack` | 1+1 | 1 | - | ❌ - | Reusable component library pack registering shared traits and behaviors. |
 | [license](./license/) | `github.com/zqk-os/zqk/pkg/license` | 1+3 | 3 | - | ❌ - | Open-source license compliance, copyright header verification, and SPDX tracking. |
 | [lifecycle](./lifecycle/) | `github.com/zqk-os/zqk/pkg/lifecycle` | 16+34 | 34 | - | ❌ - | Kernel object lifecycle state machine, phase transitions, and validation rules. |
-| [liveness](./liveness/) | `github.com/zqk-os/zqk/pkg/liveness` | 3+4 | 4 | - | ❌ - | Liveness component and domain abstractions for ZQK Core. |
+| [liveness](./liveness/) | `github.com/zqk-os/zqk/pkg/liveness` | 3+5 | 5 | - | ❌ - | Liveness component and domain abstractions for ZQK Core. |
 | [llm](./llm/) | `github.com/zqk-os/zqk/pkg/llm` | 23+27 | 27 | semanticcache | ❌ - | LLM client abstractions, prompt completion handlers, and model provider routing. |
 | [loader](./loader/) | `github.com/zqk-os/zqk/pkg/loader` | 3+4 | 4 | - | ✅ [README](./loader/README.md) | Abstract **component loader** pattern: shared state as atomics, callback on state change, configurable timeouts (default config... |
 | [localci](./localci/) | `github.com/zqk-os/zqk/pkg/localci` | 4+4 | 4 | - | ❌ - | Local CI runner simulation, fast-fail checks, and pre-push verification. |
@@ -144,7 +144,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [objectrecord](./objectrecord/) | `github.com/zqk-os/zqk/pkg/objectrecord` | 1+2 | 2 | - | ❌ - | Objectrecord component and domain abstractions for ZQK Core. |
 | [objects](./objects/) | `github.com/zqk-os/zqk/pkg/objects` | 89+117 | 117 | koi | ❌ - | Kernel object graph repository, schema registration, and persistence adapters. |
 | [observability](./observability/) | `github.com/zqk-os/zqk/pkg/observability` | 2+4 | 4 | - | ❌ - | Telemetry, distributed tracing spans, and operational visibility. |
-| [observer](./observer/) | `github.com/zqk-os/zqk/pkg/observer` | 13+14 | 14 | - | ❌ - | Event observation, AST entity extraction, and state tracking across system components. |
+| [observer](./observer/) | `github.com/zqk-os/zqk/pkg/observer` | 13+15 | 15 | - | ❌ - | Event observation, AST entity extraction, and state tracking across system components. |
 | [ontology](./ontology/) | `github.com/zqk-os/zqk/pkg/ontology` | 5+5 | 5 | - | ❌ - | Ontological relationship validation, semantic modeling, and hierarchy graphs. |
 | [opencore](./opencore/) | `github.com/zqk-os/zqk/pkg/opencore` | 2+4 | 4 | - | ❌ - | Open core boundary enforcement, feature segregation, and open-source distribution. |
 | [operational](./operational/) | `github.com/zqk-os/zqk/pkg/operational` | 6+6 | 6 | - | ❌ - | Operational congruence reporting: disk vs index vs internal counts, disparity detection, and hooks for metrics and alerts. |
@@ -239,7 +239,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [tracing](./tracing/) | `github.com/zqk-os/zqk/pkg/tracing` | 1+2 | 2 | - | ❌ - | OpenTelemetry and distributed trace context propagation. |
 | [translation](./translation/) | `github.com/zqk-os/zqk/pkg/translation` | 10+6 | 6 | - | ✅ [README](./translation/README.md) | Translates imported ontology/schema formats (RDF/OWL, JSON Schema, etc.) into zqk-domain structures for traceability and downst... |
 | [transport](./transport/) | `github.com/zqk-os/zqk/pkg/transport` | 3+6 | 6 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
-| [traversal](./traversal/) | `github.com/zqk-os/zqk/pkg/traversal` | 16+46 | 46 | - | ❌ - | Knowledge graph traversal algorithms, depth-bounded search, and cycle detection. |
+| [traversal](./traversal/) | `github.com/zqk-os/zqk/pkg/traversal` | 16+47 | 47 | - | ❌ - | Knowledge graph traversal algorithms, depth-bounded search, and cycle detection. |
 | [tray](./tray/) | `github.com/zqk-os/zqk/pkg/tray` | 3+5 | 5 | - | ❌ - | Loads named shortcuts ("Tray") that expand to zqk argv lists. Default entries are embedded; merge with .zqk/tray.yaml (see Load... |
 | [tui](./tui/) | `github.com/zqk-os/zqk/pkg/tui` | 11+7 | 7 | tds | ❌ - | Tui component and domain abstractions for ZQK Core. |
 | [utils](./utils/) | `github.com/zqk-os/zqk/pkg/utils` | 0+0 | 0 | chunking, fileutil, +3 more | ❌ - | Generic cross-cutting utility functions and data structures. |
