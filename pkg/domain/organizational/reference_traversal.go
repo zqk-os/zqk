@@ -98,9 +98,9 @@ func findObjectsReferencingOrgObjects(
 	orgIDSet := make(map[string]bool)
 	for _, id := range orgObjectIDs {
 		orgIDSet[id] = true
-		// Also match namespace IDs (e.g., "domain:organizational:division:DIV-001")
-		if nsID := extractNamespaceID(id); nsID != emptyRefValue && nsID != id {
-			orgIDSet[nsID] = true
+		// Also match the short ID extracted from namespace IDs (e.g., "domain:organizational:division:DIV-001" -> "DIV-001")
+		if shortID := extractIDFromNamespace(extractNamespaceID(id)); shortID != emptyRefValue && shortID != id {
+			orgIDSet[shortID] = true
 		}
 	}
 
@@ -182,8 +182,5 @@ func referencesAnyOrgObject(obj map[string]any, orgIDSet map[string]bool, refere
 func extractIDFromNamespace(namespace string) string {
 	// Handle format like "domain:organizational:division:DIV-001" -> "DIV-001"
 	parts := strings.Split(namespace, ":")
-	if len(parts) > 0 {
-		return parts[len(parts)-1]
-	}
-	return namespace
+	return parts[len(parts)-1]
 }
