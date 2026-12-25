@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -50,7 +51,9 @@ func (s *ShardedFileLockStrategy) ShardForKey(key string) int {
 		return 0
 	}
 	h := fnv.New32a()
-	_, _ = h.Write([]byte(key))
+	if _, err := h.Write([]byte(key)); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	hashVal := h.Sum32()
 	sc := uint32(s.shardCount & 0x7FFFFFFF)
 	if sc == 0 {
@@ -112,7 +115,7 @@ func WithShardedFileLock(strategy *ShardedFileLockStrategy, key string, timeout 
 		return err
 	}
 	defer func() {
-		_ = handle.Release()
+		logging.LogSwallowedError(handle.Release())
 	}()
 
 	return fn()

@@ -4,11 +4,10 @@ import (
 	"strings"
 	"time"
 
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
-func EffectiveListLimit(filter *ListFilter, _ *pkgctx.StorageContext) int {
+func EffectiveListLimit(filter *ListFilter, _ *StorageContext) int {
 	if filter == nil {
 		return 0
 	}

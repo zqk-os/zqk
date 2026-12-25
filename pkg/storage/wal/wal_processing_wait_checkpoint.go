@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -57,7 +58,7 @@ func WaitForWALProcessingCheckpoint(projectRoot string, timeout time.Duration, s
 				}
 			}
 		}
-		_ = walFile.Close()
+		logging.LogSwallowedError(walFile.Close())
 		if appliedStart >= maxSeq {
 			return nil
 		}

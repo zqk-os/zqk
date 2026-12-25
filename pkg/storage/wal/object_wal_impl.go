@@ -511,9 +511,11 @@ func ReplayWAL(projectRoot string, appliedSeq int64, fn func(rec *WALRecord) err
 }
 
 func rememberWALReplayIdle(path string, stamp stampmemo.Stamp, appliedSeq int64, hitLimit bool) {
-	_, _ = objectWALReplayMemo.Load(path, stamp, func() (walReplayIdle, error) {
+	if _, err := objectWALReplayMemo.Load(path, stamp, func() (walReplayIdle, error) {
 		return walReplayIdle{appliedSeq: appliedSeq, hitLimit: hitLimit}, nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // ReplayWALChunk replays up to limit records (seq > appliedSeq) from the WAL, calling fn for each.
@@ -556,10 +558,7 @@ func ReplayWALChunk(projectRoot string, appliedSeq int64, limit int, fn func(rec
 
 		records, err := parseWALLine(lineBytes)
 		if err != nil {
-			quarantineDir := filepath.Join(filepath.Dir(path), "quarantine")
-			_ = fileutil.EnsureDir(quarantineDir)
-			quarantineFile := filepath.Join(quarantineDir, fmt.Sprintf("corrupt_wal_replay_%d.log", time.Now().UnixNano()))
-			_ = fileutil.WriteFile(quarantineFile, append(append([]byte(nil), lineBytes...), '\n'), paths.FilePerm644)
+			quarantineFile := quarantineCorruptWALLines(path, "corrupt_wal_replay", [][]byte{lineBytes})
 			StorageLog(logger).Warn(LogEventStorageObjectWALReplaySkipLineWarn).
 				String("line", sc.Text()).
 				String("quarantine_file", quarantineFile).
@@ -604,6 +603,106 @@ func GetWALPath(projectRoot string) string {
 	return filepath.Join(projectRoot, paths.ProjectDataDir, paths.WalDir, objectWALFileName)
 }
 
+type compactWALScanResult struct {
+	unappliedRecords []WALRecord
+	corruptLines     [][]byte
+	totalLines       int64
+	totalRecords     int64
+	keptCount        int64
+	minSeq           int64
+	maxSeq           int64
+}
+
+func quarantineCorruptWALLines(walPath, prefix string, lines [][]byte) string {
+	quarantineDir := filepath.Join(filepath.Dir(walPath), "quarantine")
+	logging.LogSwallowedError(fileutil.EnsureDir(quarantineDir))
+	quarantineFile := filepath.Join(quarantineDir, fmt.Sprintf("%s_%d.log", prefix, time.Now().UnixNano()))
+	var qBuf bytes.Buffer
+	for _, cl := range lines {
+		qBuf.Write(cl)
+		qBuf.WriteByte('\n')
+	}
+	logging.LogSwallowedError(fileutil.WriteFile(quarantineFile, qBuf.Bytes(), paths.FilePerm644))
+	return quarantineFile
+}
+
+func scanWALForCompaction(walFile *fileutil.File, appliedSeq int64, logger logging.Logger) (compactWALScanResult, error) {
+	var res compactWALScanResult
+	scanner := bufio.NewScanner(walFile)
+	buf := make([]byte, 0, DefaultWALScanBufferSize)
+	scanner.Buffer(buf, maxWALLineSize)
+
+	for scanner.Scan() {
+		res.totalLines++
+		lineBytes := scanner.Bytes()
+		records, err := parseWALLine(lineBytes)
+		if err != nil {
+			res.corruptLines = append(res.corruptLines, append([]byte(nil), lineBytes...))
+			StorageLog(logger).Warn(LogEventStorageObjectWALCompactionSkipLineWarn).
+				Int("line_number", int(res.totalLines)).
+				WithError(err).
+				Log()
+			continue
+		}
+		for _, rec := range records {
+			res.totalRecords++
+			if rec.Seq > res.maxSeq {
+				res.maxSeq = rec.Seq
+			}
+			if res.minSeq == 0 || rec.Seq < res.minSeq {
+				res.minSeq = rec.Seq
+			}
+			if rec.Seq > appliedSeq {
+				res.unappliedRecords = append(res.unappliedRecords, *rec)
+				res.keptCount++
+			}
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return res, errfmt.Newf(ConstStreamFailedToReadWalFile).Wrap(err)
+	}
+	return res, nil
+}
+
+func writeCompactedWALTempFile(tempPath string, records []WALRecord) error {
+	tempFile, err := fileutil.OpenFile(tempPath, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_TRUNC, paths.FilePerm600)
+	if err != nil {
+		return errfmt.Newf(ConstStreamFailedToCreateTempWalFile).Wrap(err)
+	}
+	cleanupOnErr := func(wrapMsg string, cause error) error {
+		logging.LogSwallowedError(tempFile.Close())
+		logging.LogSwallowedError(fileutil.RemoveFile(tempPath))
+		return errfmt.Newf(wrapMsg).Wrap(cause)
+	}
+
+	writer := bufio.NewWriter(tempFile)
+	for _, rec := range records {
+		line, err := marshalCompactRecord(&rec)
+		if err != nil {
+			return cleanupOnErr(ConstStreamFailedToMarshalWalRecord, err)
+		}
+		if _, err := writer.Write(line); err != nil {
+			return cleanupOnErr(ConstStreamFailedToWriteWalRecord, err)
+		}
+		if err := writer.WriteByte('\n'); err != nil {
+			return cleanupOnErr(ConstStreamFailedToWriteWalNewline, err)
+		}
+	}
+
+	if err := writer.Flush(); err != nil {
+		return cleanupOnErr(ConstStreamFailedToFlushWalFile, err)
+	}
+	if err := tempFile.Sync(); err != nil {
+		return cleanupOnErr(ConstStreamFailedToSyncWalFile, err)
+	}
+	if err := tempFile.Close(); err != nil {
+		logging.LogSwallowedError(fileutil.RemoveFile(tempPath))
+		return errfmt.Newf(ConstStreamFailedToCloseTempWalFile).Wrap(err)
+	}
+	return nil
+}
+
 // CompactWAL removes applied entries from the WAL file, keeping only unapplied entries.
 // This reduces WAL file size by removing entries that have already been processed.
 // Callers that hold a live ObjectWAL write FD MUST Close (or use TryCompactWAL) before
@@ -616,7 +715,6 @@ func CompactWAL(projectRoot string) error {
 		return err
 	}
 
-	// Read checkpoint to determine which entries to keep
 	appliedSeq, err := ReadAppliedSeq(projectRoot)
 	if err != nil {
 		return errfmt.Newf(ConstStreamFailedToReadCheckpoint).Wrap(err)
@@ -630,141 +728,56 @@ func CompactWAL(projectRoot string) error {
 		}
 		return errfmt.Newf(ConstStreamFailedToOpenWalFile).Wrap(err)
 	}
-	defer walFile.Close()
+	defer func() { logging.LogSwallowedError(walFile.Close()) }()
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-
-	// Read all records and filter to unapplied ones
-	var unappliedRecords []WALRecord
-	var corruptLines [][]byte
-	scanner := bufio.NewScanner(walFile)
-	buf := make([]byte, 0, DefaultWALScanBufferSize)
-	scanner.Buffer(buf, maxWALLineSize)
-	var totalLines, totalRecords, keptCount int64
-	var minSeq, maxSeq int64
-
-	for scanner.Scan() {
-		totalLines++
-		lineBytes := scanner.Bytes()
-		records, err := parseWALLine(lineBytes)
-		if err != nil {
-			corruptLines = append(corruptLines, append([]byte(nil), lineBytes...))
-			StorageLog(logger).Warn(LogEventStorageObjectWALCompactionSkipLineWarn).
-				Int("line_number", int(totalLines)).
-				WithError(err).
-				Log()
-			continue
-		}
-		for _, rec := range records {
-			totalRecords++
-			if rec.Seq > maxSeq {
-				maxSeq = rec.Seq
-			}
-			if minSeq == 0 || rec.Seq < minSeq {
-				minSeq = rec.Seq
-			}
-			if rec.Seq > appliedSeq {
-				unappliedRecords = append(unappliedRecords, *rec)
-				keptCount++
-			}
-		}
+	scanRes, err := scanWALForCompaction(walFile, appliedSeq, logger)
+	if err != nil {
+		return err
 	}
 
-	if err := scanner.Err(); err != nil {
-		return errfmt.Newf(ConstStreamFailedToReadWalFile).Wrap(err)
-	}
-
-	if appliedSeq == 0 && totalRecords > 0 {
+	if appliedSeq == 0 && scanRes.totalRecords > 0 {
 		StorageLog(logger).Warn(LogEventStorageObjectWALCompactionAppliedSeqZeroWarn).
-			Int("total_records", int(totalRecords)).
-			Int("wal_lines", int(totalLines)).
+			Int("total_records", int(scanRes.totalRecords)).
+			Int("wal_lines", int(scanRes.totalLines)).
 			Log()
 	}
 
 	// If all entries are unapplied, no compaction needed (keep only when line count matches record count and all kept)
-	if keptCount == totalRecords && totalRecords > 0 {
+	if scanRes.keptCount == scanRes.totalRecords && scanRes.totalRecords > 0 {
 		StorageLog(logger).Info(LogEventStorageObjectWALCompactionNoRemovableInfo).
-			Int("total_records", int(totalRecords)).
+			Int("total_records", int(scanRes.totalRecords)).
 			Int("applied_seq", int(appliedSeq)).
-			Int("min_seq", int(minSeq)).
-			Int("max_seq", int(maxSeq)).
+			Int("min_seq", int(scanRes.minSeq)).
+			Int("max_seq", int(scanRes.maxSeq)).
 			String("hint", ConstStreamToReduceWalSizeRunTheSchedulerSoTheWriteBehind).
 			Log()
 		return nil
 	}
 
-	// Write compacted WAL to temporary file first (atomic operation)
 	tempPath := walPath + ".tmp"
-	tempFile, err := fileutil.OpenFile(tempPath, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_TRUNC, paths.FilePerm600)
-	if err != nil {
-		return errfmt.Newf(ConstStreamFailedToCreateTempWalFile).Wrap(err)
-	}
-	defer tempFile.Close()
-
-	writer := bufio.NewWriter(tempFile)
-	for _, rec := range unappliedRecords {
-		line, err := marshalCompactRecord(&rec)
-		if err != nil {
-			logging.LogSwallowedError(tempFile.Close())
-			logging.LogSwallowedError(fileutil.RemoveFile(tempPath))
-			return errfmt.Newf(ConstStreamFailedToMarshalWalRecord).Wrap(err)
-		}
-		if _, err := writer.Write(line); err != nil {
-			logging.LogSwallowedError(tempFile.Close())
-			logging.LogSwallowedError(fileutil.RemoveFile(tempPath))
-			return errfmt.Newf(ConstStreamFailedToWriteWalRecord).Wrap(err)
-		}
-		if err := writer.WriteByte('\n'); err != nil {
-			logging.LogSwallowedError(tempFile.Close())
-			logging.LogSwallowedError(fileutil.RemoveFile(tempPath))
-			return errfmt.Newf(ConstStreamFailedToWriteWalNewline).Wrap(err)
-		}
+	if err := writeCompactedWALTempFile(tempPath, scanRes.unappliedRecords); err != nil {
+		return err
 	}
 
-	if err := writer.Flush(); err != nil {
-		logging.LogSwallowedError(tempFile.Close())
-		logging.LogSwallowedError(fileutil.RemoveFile(tempPath))
-		return errfmt.Newf(ConstStreamFailedToFlushWalFile).Wrap(err)
-	}
-
-	if err := tempFile.Sync(); err != nil {
-		logging.LogSwallowedError(tempFile.Close())
-		logging.LogSwallowedError(fileutil.RemoveFile(tempPath))
-		return errfmt.Newf(ConstStreamFailedToSyncWalFile).Wrap(err)
-	}
-
-	if err := tempFile.Close(); err != nil {
-		logging.LogSwallowedError(fileutil.RemoveFile(tempPath))
-		return errfmt.Newf(ConstStreamFailedToCloseTempWalFile).Wrap(err)
-	}
-
-	// Atomically replace old WAL with compacted version
 	if err := fileutil.Rename(tempPath, walPath); err != nil {
 		logging.LogSwallowedError(fileutil.RemoveFile(tempPath))
 		return errfmt.Newf(ConstStreamFailedToReplaceWalFile).Wrap(err)
 	}
-	_ = fileutil.SyncDir(filepath.Dir(walPath))
+	logging.LogSwallowedError(fileutil.SyncDir(filepath.Dir(walPath)))
 
-	if len(corruptLines) > 0 {
-		quarantineDir := filepath.Join(filepath.Dir(walPath), "quarantine")
-		_ = fileutil.EnsureDir(quarantineDir)
-		quarantineFile := filepath.Join(quarantineDir, fmt.Sprintf("corrupt_wal_%d.log", time.Now().UnixNano()))
-		var qBuf bytes.Buffer
-		for _, cl := range corruptLines {
-			qBuf.Write(cl)
-			qBuf.WriteByte('\n')
-		}
-		_ = fileutil.WriteFile(quarantineFile, qBuf.Bytes(), paths.FilePerm644)
+	if len(scanRes.corruptLines) > 0 {
+		quarantineFile := quarantineCorruptWALLines(walPath, "corrupt_wal", scanRes.corruptLines)
 		StorageLog(logger).Warn("Quarantined corrupted WAL records during compaction").
-			Int("corrupted_records", len(corruptLines)).
+			Int("corrupted_records", len(scanRes.corruptLines)).
 			String("quarantine_file", quarantineFile).
 			Log()
 	}
 
 	StorageLog(logger).Info(LogEventStorageObjectWALCompactionCompletedInfo).
-		Int("total_records", int(totalRecords)).
-		Int(ConstStreamRemovedEntries, int(totalRecords-keptCount)).
-		Int("kept_entries", int(keptCount)).
+		Int("total_records", int(scanRes.totalRecords)).
+		Int(ConstStreamRemovedEntries, int(scanRes.totalRecords-scanRes.keptCount)).
+		Int("kept_entries", int(scanRes.keptCount)).
 		Int("applied_seq", int(appliedSeq)).
 		Log()
 
@@ -778,7 +791,7 @@ func ReadLastSeqFromTail(projectRoot string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer func() { _ = f.Close() }()
+	defer func() { logging.LogSwallowedError(f.Close()) }()
 
 	st, err := f.Stat()
 	if err != nil || st.Size() == 0 {

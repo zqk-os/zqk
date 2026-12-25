@@ -1,8 +1,13 @@
 package crud
 
 import (
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
+
+// StorageContext aliases pkgctx.StorageContext so crud functions accept storage context
+// settings without tight cross-package concrete pointer coupling.
+type StorageContext = pkgctx.StorageContext
 
 // ListFilter defines filtering, sorting, pagination, and grouping options
 // Filters can be specified as:
