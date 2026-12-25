@@ -80,7 +80,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [errfmt](./errfmt/) | `github.com/zqk-os/zqk/pkg/errfmt` | 1+5 | 5 | - | ❌ - | Structured error formatting, actionable error reporting, and troubleshooting suggestions. |
 | [eval](./eval/) | `github.com/zqk-os/zqk/pkg/eval` | 22+23 | 23 | - | ❌ - | Eval component and domain abstractions for ZQK Core. |
 | [events](./events/) | `github.com/zqk-os/zqk/pkg/events` | 2+6 | 6 | - | ❌ - | Event bus, overlay event streams, and asynchronous event pub/sub routing. |
-| [evolution](./evolution/) | `github.com/zqk-os/zqk/pkg/evolution` | 5+7 | 7 | - | ❌ - | Schema migration, data model version evolution, and compatibility adapters. |
+| [evolution](./evolution/) | `github.com/zqk-os/zqk/pkg/evolution` | 5+8 | 8 | - | ❌ - | Schema migration, data model version evolution, and compatibility adapters. |
 | [evolutionpack](./evolutionpack/) | `github.com/zqk-os/zqk/pkg/evolutionpack` | 1+1 | 1 | - | ❌ - | Model evolution pack managing version upgrade chains and deprecation schedules. |
 | [execwrap](./execwrap/) | `github.com/zqk-os/zqk/pkg/execwrap` | 5+3 | 3 | - | ❌ - | Context-aware, safe execution wrappers around operating system commands. |
 | [featureflags](./featureflags/) | `github.com/zqk-os/zqk/pkg/featureflags` | 2+6 | 6 | - | ❌ - | Dynamic runtime feature toggles and progressive rollout switches. |
@@ -93,7 +93,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [git](./git/) | `github.com/zqk-os/zqk/pkg/git` | 7+13 | 13 | - | ❌ - | Git operations wrapper, branch inspection, worktree management, and status reporting. |
 | [gitconstants](./gitconstants/) | `github.com/zqk-os/zqk/pkg/gitconstants` | 1+1 | 1 | - | ❌ - | Centralized Git command, subcommand, flag, and option constant definitions. |
 | [gitevidence](./gitevidence/) | `github.com/zqk-os/zqk/pkg/gitevidence` | 1+5 | 5 | - | ❌ - | Git commit evidence verification, trunk tip freshness, and branch validation gates. |
-| [gitplumbing](./gitplumbing/) | `github.com/zqk-os/zqk/pkg/gitplumbing` | 2+3 | 3 | - | ❌ - | Gitplumbing component and domain abstractions for ZQK Core. |
+| [gitplumbing](./gitplumbing/) | `github.com/zqk-os/zqk/pkg/gitplumbing` | 2+4 | 4 | - | ❌ - | Gitplumbing component and domain abstractions for ZQK Core. |
 | [goroutinelabels](./goroutinelabels/) | `github.com/zqk-os/zqk/pkg/goroutinelabels` | 5+6 | 6 | - | ✅ [README](./goroutinelabels/README.md) | The GoroutineBuilder provides a fluent API for creating goroutines with consistent patterns and best practices. It ensures all... |
 | [gotestparse](./gotestparse/) | `github.com/zqk-os/zqk/pkg/gotestparse` | 1+5 | 5 | - | ❌ - | Streaming parser and event normalizer for go test terminal output and JSON test events. |
 | [graph](./graph/) | `github.com/zqk-os/zqk/pkg/graph` | 4+6 | 6 | databook, memgraph, +4 more | ✅ [README](./graph/README.md) | This package implements the pluggable graph backend interface for the zqk knowledge kernel. |
