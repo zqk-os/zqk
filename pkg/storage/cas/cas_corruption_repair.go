@@ -11,7 +11,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
-	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -60,34 +59,14 @@ func RepairCASHFilenameMismatch(
 		Fixed:       false,
 	}
 
-	if projectRoot == "" {
-		return res, errfmt.Errorf("project root is required")
-	}
-	if kind == "" {
-		return res, errfmt.Errorf("kind is required")
-	}
-	if objectID == "" {
-		return res, errfmt.Errorf("object id is required")
-	}
-	if corruptFilePath == "" {
-		return res, errfmt.Errorf("corrupt file path is required")
+	if err := validateRepairMismatchInputs(projectRoot, kind, objectID, corruptFilePath); err != nil {
+		return res, err
 	}
 
-	data, err := fileutil.ReadFile(corruptFilePath)
+	data, contentHash, oldNameHash, ext, err := readCorruptCASFileAndHash(corruptFilePath, res)
 	if err != nil {
-		return res, errfmt.Newf("failed to read file").Wrap(err)
+		return res, err
 	}
-
-	contentHash := calculateSHA256Hash(data)
-	res.ContentHash = contentHash
-
-	base := filepath.Base(corruptFilePath)
-	ext := strings.ToLower(filepath.Ext(base))
-	if ext != ".yaml" && ext != ".yml" {
-		return res, errfmt.Errorf("expected .yaml or .yml file, got %q", base)
-	}
-	oldNameHash := strings.TrimSuffix(base, ext)
-	res.OldFilenameHash = oldNameHash
 
 	// If the file is already correctly addressed (content hash == filename stem), there is nothing to repair.
 	// Without this guard, write+rename would "quarantine" the only copy when newFilePath equals corruptFilePath
@@ -103,22 +82,9 @@ func RepairCASHFilenameMismatch(
 	newFilePath := filepath.Join(filepath.Dir(corruptFilePath), contentHash+ext)
 	res.NewFilePath = newFilePath
 
-	quarantineDir := options.QuarantineDir
-	if quarantineDir == "" {
-		quarantineDir = filepath.Join(projectRoot, paths.ProjectDataDir, paths.SystemHealthDir, paths.QuarantineDir)
-	}
-	if !isSafeCASPathSegment(kind) {
-		return res, errfmt.Errorf("invalid kind %q: path traversal not allowed", kind)
-	}
-	if !isSafeCASPathSegment(objectID) {
-		return res, errfmt.Errorf("invalid object id %q: path traversal not allowed", objectID)
-	}
-	cleanQuarantineDir := filepath.Clean(quarantineDir)
-	kindQuarantine := filepath.Join(cleanQuarantineDir, kind)
-	quarantinePath := filepath.Join(kindQuarantine, fmt.Sprintf("%s-%s%s", objectID, oldNameHash, ext))
-	relQuarantine, relErr := filepath.Rel(cleanQuarantineDir, quarantinePath)
-	if relErr != nil || relQuarantine == ".." || strings.HasPrefix(relQuarantine, ".."+string(fileutil.PathSeparator)) {
-		return res, errfmt.Errorf("quarantine path %q escapes quarantine directory", quarantinePath)
+	kindQuarantine, quarantinePath, err := resolveCorruptionQuarantinePath(projectRoot, kind, objectID, oldNameHash, ext, options)
+	if err != nil {
+		return res, err
 	}
 	res.QuarantinedTo = quarantinePath
 
@@ -128,40 +94,11 @@ func RepairCASHFilenameMismatch(
 		return res, nil
 	}
 
-	// Determine kind directory for index file.
-	dirName := objects.GetDirectoryFromKind(kind)
-	if dirName == "" {
-		return res, errfmt.Errorf("unknown kind: %s", kind)
-	}
-	kindDir := datacell.CellCASPrimaryDir(projectRoot, dirName)
-	cas := filecas.NewContentAddressableStorage(kindDir, kind)
-
-	// Create the correctly-addressed file (safe create; does not overwrite).
-	if err := cas.WriteFileWithSync(newFilePath, data); err != nil {
-		return res, errfmt.Newf("failed to write repaired CAS file").Wrap(err)
+	if err := applyCASMismatchRepair(projectRoot, kind, objectID, corruptFilePath, newFilePath, kindQuarantine, quarantinePath, data, contentHash, options); err != nil {
+		return res, err
 	}
 
-	// Update index synchronously so other processes resolve the object to the correct file.
-	if err := cas.GetIndex().SetMapping(objectID, contentHash); err != nil {
-		return res, errfmt.Newf("failed to update CAS index mapping").Wrap(err)
-	}
-
-	// Quarantine the corrupt original.
-	if err := fileutil.MkdirAll(kindQuarantine, paths.DirPerm755); err != nil {
-		return res, errfmt.Newf("failed to create quarantine directory").Wrap(err)
-	}
-
-	if err := fileutil.Rename(corruptFilePath, quarantinePath); err != nil {
-		// If rename fails (e.g., cross-device), fall back to atomic copy+remove.
-		if writeErr := fileutil.WriteFileAtomic(quarantinePath, data, paths.FilePerm600); writeErr != nil {
-			return res, errfmt.Errorf("failed to quarantine corrupt file: rename failed: %v, copy failed: %w", err, writeErr)
-		}
-		if removeErr := fileutil.Remove(corruptFilePath); removeErr != nil && options.Logger != nil {
-			options.Logger.Error("failed to remove corrupt file", removeErr)
-		}
-	}
 	res.QuarantinedTo = quarantinePath
-
 	res.Fixed = true
 	res.Message = "repaired CAS filename/content hash mismatch"
 	if options.Logger != nil {
@@ -169,6 +106,105 @@ func RepairCASHFilenameMismatch(
 	}
 
 	return res, nil
+}
+
+func validateRepairMismatchInputs(projectRoot, kind, objectID, corruptFilePath string) error {
+	switch {
+	case projectRoot == "":
+		return errfmt.Errorf("project root is required")
+	case kind == "":
+		return errfmt.Errorf("kind is required")
+	case objectID == "":
+		return errfmt.Errorf("object id is required")
+	case corruptFilePath == "":
+		return errfmt.Errorf("corrupt file path is required")
+	default:
+		return nil
+	}
+}
+
+func readCorruptCASFileAndHash(corruptFilePath string, res *CASCorruptionRepairResult) (data []byte, contentHash, oldNameHash, ext string, err error) {
+	data, err = fileutil.ReadFile(corruptFilePath)
+	if err != nil {
+		return nil, "", "", "", errfmt.Newf("failed to read file").Wrap(err)
+	}
+
+	contentHash = calculateSHA256Hash(data)
+	res.ContentHash = contentHash
+
+	base := filepath.Base(corruptFilePath)
+	ext = strings.ToLower(filepath.Ext(base))
+	if ext != ".yaml" && ext != ".yml" {
+		return nil, "", "", "", errfmt.Errorf("expected .yaml or .yml file, got %q", base)
+	}
+	oldNameHash = strings.TrimSuffix(base, ext)
+	res.OldFilenameHash = oldNameHash
+	return data, contentHash, oldNameHash, ext, nil
+}
+
+func resolveCorruptionQuarantinePath(
+	projectRoot, kind, objectID, oldNameHash, ext string,
+	options *CASCorruptionRepairOptions,
+) (kindQuarantine, quarantinePath string, err error) {
+	quarantineDir := options.QuarantineDir
+	if quarantineDir == "" {
+		quarantineDir = filepath.Join(projectRoot, paths.ProjectDataDir, paths.SystemHealthDir, paths.QuarantineDir)
+	}
+	if !isSafeCASPathSegment(kind) {
+		return "", "", errfmt.Errorf("invalid kind %q: path traversal not allowed", kind)
+	}
+	if !isSafeCASPathSegment(objectID) {
+		return "", "", errfmt.Errorf("invalid object id %q: path traversal not allowed", objectID)
+	}
+	cleanQuarantineDir := filepath.Clean(quarantineDir)
+	kindQuarantine = filepath.Join(cleanQuarantineDir, kind)
+	quarantinePath = filepath.Join(kindQuarantine, fmt.Sprintf("%s-%s%s", objectID, oldNameHash, ext))
+	relQuarantine, relErr := filepath.Rel(cleanQuarantineDir, quarantinePath)
+	if relErr != nil || relQuarantine == ".." || strings.HasPrefix(relQuarantine, ".."+string(fileutil.PathSeparator)) {
+		return "", "", errfmt.Errorf("quarantine path %q escapes quarantine directory", quarantinePath)
+	}
+	return kindQuarantine, quarantinePath, nil
+}
+
+func applyCASMismatchRepair(
+	projectRoot, kind, objectID, corruptFilePath, newFilePath, kindQuarantine, quarantinePath string,
+	data []byte,
+	contentHash string,
+	options *CASCorruptionRepairOptions,
+) error {
+	// Determine kind directory for index file.
+	dirName := objects.GetDirectoryFromKind(kind)
+	if dirName == "" {
+		return errfmt.Errorf("unknown kind: %s", kind)
+	}
+	kindDir := datacell.CellCASPrimaryDir(projectRoot, dirName)
+	cas := openCASStore(kindDir, kind)
+
+	// Create the correctly-addressed file (safe create; does not overwrite).
+	if err := cas.WriteFileWithSync(newFilePath, data); err != nil {
+		return errfmt.Newf("failed to write repaired CAS file").Wrap(err)
+	}
+
+	// Update index synchronously so other processes resolve the object to the correct file.
+	if err := cas.GetIndex().SetMapping(objectID, contentHash); err != nil {
+		return errfmt.Newf("failed to update CAS index mapping").Wrap(err)
+	}
+
+	// Quarantine the corrupt original.
+	if err := fileutil.MkdirAll(kindQuarantine, paths.DirPerm755); err != nil {
+		return errfmt.Newf("failed to create quarantine directory").Wrap(err)
+	}
+
+	if err := fileutil.Rename(corruptFilePath, quarantinePath); err != nil {
+		// If rename fails (e.g., cross-device), fall back to atomic copy+remove.
+		if writeErr := fileutil.WriteFileAtomic(quarantinePath, data, paths.FilePerm600); writeErr != nil {
+			return errfmt.Errorf("failed to quarantine corrupt file: rename failed: %v, copy failed: %w", err, writeErr)
+		}
+		if removeErr := fileutil.Remove(corruptFilePath); removeErr != nil && options.Logger != nil {
+			options.Logger.Error("failed to remove corrupt file", removeErr)
+		}
+	}
+	return nil
 }
 
 type CASCorruptionRepairItem struct {

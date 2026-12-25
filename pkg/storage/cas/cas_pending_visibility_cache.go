@@ -77,19 +77,21 @@ func GetCASPendingVisibilityCache(projectRoot string) *CASPendingVisibilityCache
 }
 
 func (c *CASPendingVisibilityCache) reloadFromDiskAndLookup(objectID string) (PendingVisibilityEntry, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.loadFromDiskLocked()
 	if objectID == "" {
 		return PendingVisibilityEntry{}, false
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.loadFromDiskLocked()
 	entry, found := c.inMemory[objectID]
 	return entry, found
 }
 
 // loadFromDisk loads the pending visibility file from disk into inMemory.
 func (c *CASPendingVisibilityCache) loadFromDisk() {
-	_, _ = c.reloadFromDiskAndLookup("")
+	c.mu.Lock()
+	c.loadFromDiskLocked()
+	c.mu.Unlock()
 }
 
 func (c *CASPendingVisibilityCache) loadFromDiskLocked() {
@@ -158,7 +160,9 @@ func (c *CASPendingVisibilityCache) withPendingFileLock(fn func() error) error {
 		return errfmt.Newf("cas pending visibility file lock").Wrap(err)
 	}
 	defer func() {
-		_ = handle.Release()
+		if releaseErr := handle.Release(); releaseErr != nil {
+			logging.LogSwallowedError(releaseErr)
+		}
 	}()
 	return fn()
 }
@@ -223,7 +227,9 @@ func (c *CASPendingVisibilityCache) DumpPendingToDurableIndexes(getCAS func(kind
 			continue
 		}
 		cas.SetIndexMappingInMemory(e.ObjectID, e.Hash, args...)
-		_ = c.EvictPending(e.ObjectID) //nolint:errcheck // best-effort eviction after durable SetMapping
+		if evictErr := c.EvictPending(e.ObjectID); evictErr != nil {
+			logging.LogSwallowedError(evictErr)
+		}
 	}
 	return firstErr
 }
@@ -310,7 +316,9 @@ func ConfirmPendingAfterDurableMapping(indexPath, objectID, hash string) {
 	if pendingCache == nil {
 		return
 	}
-	_ = pendingCache.EvictPendingIfHash(objectID, hash) //nolint:errcheck // best-effort; durable index is source of truth
+	if evictErr := pendingCache.EvictPendingIfHash(objectID, hash); evictErr != nil {
+		logging.LogSwallowedError(evictErr)
+	}
 }
 
 // RestorePendingAfterFailedMutation repairs the pending layer when Create/Update
@@ -321,10 +329,14 @@ func RestorePendingAfterFailedMutation(projectRoot, objectID, kind, oldHash, old
 		return
 	}
 	if oldHash != "" {
-		_ = pendingCache.PublishPending(objectID, kind, oldHash, oldBucketKey) //nolint:errcheck // best-effort rollback
+		if pubErr := pendingCache.PublishPending(objectID, kind, oldHash, oldBucketKey); pubErr != nil {
+			logging.LogSwallowedError(pubErr)
+		}
 		return
 	}
-	_ = pendingCache.EvictPending(objectID) //nolint:errcheck // best-effort
+	if evictErr := pendingCache.EvictPending(objectID); evictErr != nil {
+		logging.LogSwallowedError(evictErr)
+	}
 }
 
 // saveToDiskLocked writes the current inMemory map to disk using atomic temp file replace.
@@ -349,9 +361,19 @@ func (c *CASPendingVisibilityCache) saveToDiskLocked() error {
 		return err
 	}
 	tmpName := tmpFile.Name()
+	closed := false
+	renamed := false
 	defer func() {
-		_ = tmpFile.Close()
-		_ = fileutil.Remove(tmpName)
+		if !closed {
+			if closeErr := tmpFile.Close(); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
+		}
+		if !renamed {
+			if rmErr := fileutil.Remove(tmpName); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+				logging.LogSwallowedError(rmErr)
+			}
+		}
 	}()
 
 	if err := fileutil.Chmod(tmpName, paths.FilePerm644); err != nil && !fileutil.IsNotExist(err) {
@@ -363,6 +385,11 @@ func (c *CASPendingVisibilityCache) saveToDiskLocked() error {
 	if err := tmpFile.Close(); err != nil {
 		return err
 	}
+	closed = true
 
-	return fileutil.Rename(tmpName, c.filePath)
+	if err := fileutil.Rename(tmpName, c.filePath); err != nil {
+		return err
+	}
+	renamed = true
+	return nil
 }

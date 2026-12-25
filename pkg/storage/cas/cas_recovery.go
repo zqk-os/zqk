@@ -80,6 +80,34 @@ func resolveKindDir(projectRoot, kind string) (string, error) {
 	return filepath.Join(datacell.ProcessPrimaryDir(projectRoot), dirName), nil
 }
 
+// CASRecoveryStore defines the storage operations needed for CAS blob recovery.
+type CASRecoveryStore interface {
+	GetHashForID(objectID string) (string, error)
+	WriteFileWithSync(filePath string, data []byte) error
+	GetIndex() *filecas.IDIndex
+}
+
+func isNilCASRecoveryStore(store CASRecoveryStore) bool {
+	if store == nil {
+		return true
+	}
+	if raw, ok := store.(*filecas.ContentAddressableStorage); ok {
+		return raw == nil
+	}
+	return false
+}
+
+func normalizeCASRecoveryOptions(options *CASRecoveryOptions) *CASRecoveryOptions {
+	if options != nil {
+		return options
+	}
+	return &CASRecoveryOptions{
+		RemoveFromIndexIfMissing: true,
+		RecreateFromIDBased:      true,
+		Logger:                   nil,
+	}
+}
+
 // RecoverCASObject attempts to recover a CAS object that has index entry but missing file
 // Returns recovery result indicating what action was taken.
 // sharedCAS is optional (INDEX_FIRST_LOW_CPU_SCAN_DESIGN): when non-nil, reuse it to avoid repeated index load.
@@ -89,15 +117,9 @@ func RecoverCASObject(
 	objectID string,
 	kind string,
 	options *CASRecoveryOptions,
-	sharedCAS *filecas.ContentAddressableStorage,
+	sharedCAS CASRecoveryStore,
 ) (*CASRecoveryResult, error) {
-	if options == nil {
-		options = &CASRecoveryOptions{
-			RemoveFromIndexIfMissing: true,
-			RecreateFromIDBased:      true,
-			Logger:                   nil, // No logger by default
-		}
-	}
+	options = normalizeCASRecoveryOptions(options)
 
 	result := &CASRecoveryResult{
 		ObjectID: objectID,
@@ -111,11 +133,9 @@ func RecoverCASObject(
 		result.Error = err
 		return result, result.Error
 	}
-	var cas *filecas.ContentAddressableStorage
-	if sharedCAS != nil {
-		cas = sharedCAS
-	} else {
-		cas = filecas.NewContentAddressableStorage(kindDir, kind)
+	cas := sharedCAS
+	if isNilCASRecoveryStore(cas) {
+		cas = openCASStore(kindDir, kind)
 	}
 
 	// Check if object exists in index
@@ -142,99 +162,20 @@ func RecoverCASObject(
 
 	// File doesn't exist - try to recover
 	if options.RecreateFromIDBased {
-		// Try to read from ID-based file (fail closed on traversal stems)
 		idBasedFile, pathErr := safeJoinCASYAMLFile(kindDir, objectID)
 		if pathErr != nil {
 			result.Error = pathErr
 			return result, result.Error
 		}
-		if data, err := fileutil.ReadFile(idBasedFile); err == nil {
-			// ID-based file exists - recreate in CAS
-			var obj map[string]any
-			if err := yaml.Unmarshal(data, &obj); err != nil {
-				result.Error = errfmt.Newf(ConstStreamFailedToParseIdBasedFile).Wrap(err)
-				return result, result.Error
-			}
-
-			// Calculate hash from content
-			normalizedData, err := yaml.Marshal(obj)
-			if err != nil {
-				result.Error = errfmt.Newf(ConstStreamFailedToMarshalObject).Wrap(err)
-				return result, result.Error
-			}
-
-			calculatedHash := calculateSHA256Hash(normalizedData)
-
-			// If hash matches, file was just in wrong location - move it
-			if calculatedHash == hash {
-				// Hash matches - file should exist but doesn't
-				// This shouldn't happen, but try to write it
-				if err := cas.WriteFileWithSync(hashFile, normalizedData); err != nil {
-					result.Error = errfmt.Newf(ConstStreamFailedToRecreateFile).Wrap(err)
-					return result, result.Error
-				}
-
-				result.Action = "recreated"
-				result.Success = true
-				result.Message = fmt.Sprintf(ConstStreamRecreatedFileFromIdBasedSourceHashStr, hash)
-				if options.Logger != nil {
-					options.Logger.Info("cas_recovered")
-				}
-				return result, nil
-			}
-
-			// Hash doesn't match - content changed.
-			// Persist the new content file BEFORE updating the index so a write
-			// failure never leaves the index pointing at a missing hash file.
-			newHashFile, pathErr := safeJoinCASYAMLFile(kindDir, calculatedHash)
-			if pathErr != nil {
-				result.Error = pathErr
-				return result, result.Error
-			}
-			if err := cas.WriteFileWithSync(newHashFile, normalizedData); err != nil {
-				result.Error = errfmt.Newf(ConstStreamFailedToWriteNewFile).Wrap(err)
-				return result, result.Error
-			}
-
-			if options.EnqueueIndexUpdate != nil {
-				if err := options.EnqueueIndexUpdate(kind, objectID, calculatedHash, cas); err != nil {
-					result.Error = errfmt.Newf(ConstStreamFailedToUpdateIndex).Wrap(err)
-					return result, result.Error
-				}
-			}
-
-			result.Action = "recreated"
-			result.Success = true
-			result.Message = fmt.Sprintf(ConstStreamRecreatedFileWithUpdatedHashOldStrNewStr, hash, calculatedHash)
-			if options.Logger != nil {
-				options.Logger.Info("cas_recovered")
-			}
-			return result, nil
+		if data, readErr := fileutil.ReadFile(idBasedFile); readErr == nil {
+			return result, recreateCASObjectFromIDBasedData(kindDir, objectID, kind, hash, hashFile, data, cas, options, result)
 		}
 	}
 
 	// Can't recover - remove from index if configured
 	if options.RemoveFromIndexIfMissing {
-		index := cas.GetIndex()
-		if index != nil {
-			if err := index.RemoveMapping(objectID); err != nil {
-				result.Error = errfmt.Newf(ConstStreamFailedToRemoveFromIndex).Wrap(err)
-				return result, result.Error
-			}
-
-			// Save the index after removal
-			if err := index.Save(); err != nil {
-				result.Error = errfmt.Newf(ConstStreamFailedToSaveIndexAfterRemoval).Wrap(err)
-				return result, result.Error
-			}
-
-			result.Action = ConstStreamRemovedFromIndex
-			result.Success = true
-			result.Message = fmt.Sprintf(ConstStreamRemovedFromIndexFileMissingHashStr, hash)
-			if options.Logger != nil {
-				options.Logger.Info("cas_recovered")
-			}
-			return result, nil
+		if removed, remErr := removeMissingCASObjectFromIndex(objectID, hash, cas, options, result); removed || remErr != nil {
+			return result, remErr
 		}
 	}
 
@@ -242,6 +183,97 @@ func RecoverCASObject(
 	result.Error = errfmt.Errorf(ConstStreamFileMissingAndRecoveryNotPossibleHashStr, hash)
 	result.Message = ConstStreamFileMissingRecoveryNotPossible
 	return result, result.Error
+}
+
+func recreateCASObjectFromIDBasedData(
+	kindDir, objectID, kind, hash, hashFile string,
+	data []byte,
+	cas CASRecoveryStore,
+	options *CASRecoveryOptions,
+	result *CASRecoveryResult,
+) error {
+	var obj map[string]any
+	if err := yaml.Unmarshal(data, &obj); err != nil {
+		result.Error = errfmt.Newf(ConstStreamFailedToParseIdBasedFile).Wrap(err)
+		return result.Error
+	}
+
+	normalizedData, err := yaml.Marshal(obj)
+	if err != nil {
+		result.Error = errfmt.Newf(ConstStreamFailedToMarshalObject).Wrap(err)
+		return result.Error
+	}
+
+	calculatedHash := calculateSHA256Hash(normalizedData)
+	if calculatedHash == hash {
+		if err := cas.WriteFileWithSync(hashFile, normalizedData); err != nil {
+			result.Error = errfmt.Newf(ConstStreamFailedToRecreateFile).Wrap(err)
+			return result.Error
+		}
+		result.Action = "recreated"
+		result.Success = true
+		result.Message = fmt.Sprintf(ConstStreamRecreatedFileFromIdBasedSourceHashStr, hash)
+		if options.Logger != nil {
+			options.Logger.Info("cas_recovered")
+		}
+		return nil
+	}
+
+	// Persist the new content file BEFORE updating the index so a write
+	// failure never leaves the index pointing at a missing hash file.
+	newHashFile, pathErr := safeJoinCASYAMLFile(kindDir, calculatedHash)
+	if pathErr != nil {
+		result.Error = pathErr
+		return result.Error
+	}
+	if err := cas.WriteFileWithSync(newHashFile, normalizedData); err != nil {
+		result.Error = errfmt.Newf(ConstStreamFailedToWriteNewFile).Wrap(err)
+		return result.Error
+	}
+
+	if options.EnqueueIndexUpdate != nil {
+		rawCAS, _ := cas.(*filecas.ContentAddressableStorage)
+		if err := options.EnqueueIndexUpdate(kind, objectID, calculatedHash, rawCAS); err != nil {
+			result.Error = errfmt.Newf(ConstStreamFailedToUpdateIndex).Wrap(err)
+			return result.Error
+		}
+	}
+
+	result.Action = "recreated"
+	result.Success = true
+	result.Message = fmt.Sprintf(ConstStreamRecreatedFileWithUpdatedHashOldStrNewStr, hash, calculatedHash)
+	if options.Logger != nil {
+		options.Logger.Info("cas_recovered")
+	}
+	return nil
+}
+
+func removeMissingCASObjectFromIndex(
+	objectID, hash string,
+	cas CASRecoveryStore,
+	options *CASRecoveryOptions,
+	result *CASRecoveryResult,
+) (bool, error) {
+	index := cas.GetIndex()
+	if index == nil {
+		return false, nil
+	}
+	if err := index.RemoveMapping(objectID); err != nil {
+		result.Error = errfmt.Newf(ConstStreamFailedToRemoveFromIndex).Wrap(err)
+		return true, result.Error
+	}
+	if err := index.Save(); err != nil {
+		result.Error = errfmt.Newf(ConstStreamFailedToSaveIndexAfterRemoval).Wrap(err)
+		return true, result.Error
+	}
+
+	result.Action = ConstStreamRemovedFromIndex
+	result.Success = true
+	result.Message = fmt.Sprintf(ConstStreamRemovedFromIndexFileMissingHashStr, hash)
+	if options.Logger != nil {
+		options.Logger.Info("cas_recovered")
+	}
+	return true, nil
 }
 
 // RecoverCASKind recovers all objects of a kind that have index entries but missing files.
@@ -275,7 +307,7 @@ func RecoverCASKind(
 		}
 	}
 	if allMappings == nil || err != nil {
-		cas = filecas.NewContentAddressableStorage(kindDir, kind)
+		cas = openCASStore(kindDir, kind)
 		allMappings, err = cas.GetAllMappings()
 	}
 	if err != nil {
@@ -325,7 +357,7 @@ func ValidateCASIndex(projectRoot string, kind string) ([]*CASRecoveryResult, er
 	if err != nil {
 		return nil, err
 	}
-	cas := filecas.NewContentAddressableStorage(kindDir, kind)
+	cas := openCASStore(kindDir, kind)
 
 	// Get all mappings from index
 	allMappings, err := cas.GetAllMappings()

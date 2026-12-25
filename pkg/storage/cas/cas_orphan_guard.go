@@ -186,7 +186,11 @@ func (g *CASOrphanGuard) CheckPackageIntegrity() ([]CASOrphanGuardResult, error)
 			return err
 		}
 		// Skip _internal config/schema files.
-		rel, _ := filepath.Rel(processDir, path)
+		rel, relErr := filepath.Rel(processDir, path)
+		if relErr != nil {
+			logging.LogSwallowedError(relErr)
+			return nil
+		}
 		if strings.HasPrefix(rel, "_internal") {
 			return nil
 		}

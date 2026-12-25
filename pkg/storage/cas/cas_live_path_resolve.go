@@ -3,7 +3,6 @@ package cas
 import (
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/objects"
-	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -31,7 +30,7 @@ func ResolveLiveCASFilePathFromKindDir(kindDir, kind, objectID string) (string, 
 	if kindDir == "" || kind == "" || objectID == "" {
 		return "", false
 	}
-	cas := filecas.NewContentAddressableStorage(kindDir, kind)
+	cas := openCASStore(kindDir, kind)
 	if cas == nil || cas.GetIndex() == nil {
 		return "", false
 	}

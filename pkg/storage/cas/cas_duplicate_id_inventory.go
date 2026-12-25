@@ -9,9 +9,9 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
-	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	"github.com/zqk-os/zqk/pkg/storage/systemcheck"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -163,17 +163,21 @@ func QuarantineCASDuplicateLosers(ctx context.Context, kind, kindDir, quarantine
 			keepBase := filepath.Base(keep)
 			keepHash := strings.TrimSuffix(keepBase, filepath.Ext(keepBase))
 			if len(keepHash) == 64 {
-				cas := filecas.NewContentAddressableStorage(kindDir, kind)
+				cas := openCASStore(kindDir, kind)
 				if idx := cas.GetIndex(); idx != nil {
 					relDir, relErr := filepath.Rel(kindDir, filepath.Dir(keep))
 					var bucketKey string
 					if relErr == nil && relDir != "." && relDir != "" {
 						bucketKey = relDir
 					}
+					var setErr error
 					if bucketKey != "" {
-						_ = idx.SetMapping(dup.ObjectID, keepHash, bucketKey)
+						setErr = idx.SetMapping(dup.ObjectID, keepHash, bucketKey)
 					} else {
-						_ = idx.SetMapping(dup.ObjectID, keepHash)
+						setErr = idx.SetMapping(dup.ObjectID, keepHash)
+					}
+					if setErr != nil {
+						logging.LogSwallowedError(setErr)
 					}
 				}
 			}
