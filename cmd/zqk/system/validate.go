@@ -74,15 +74,16 @@ func runValidate(cmd *cobra.Command, args []string, all bool, kind string, fix, 
 		return err
 	}
 
-	factory, err := storage.NewStorageFactory(cmd.Context(), projectRoot)
+	storageProvider, err := createSystemStorageProvider(cmd.Context(), projectRoot)
 	if err != nil {
 		logErr := errfmt.Newf("failed to initialize storage factory").Wrap(err)
 		logging.Fluent(logger).Error("Storage initialization failed", logErr).Log()
 		return logErr
 	}
-	storageProvider := factory.GetStorage()
 	if storageProvider != nil {
-		defer func() { _ = storageProvider.Shutdown(context.Background()) }() // Background: request-or-shutdown derived
+		defer func() {
+			logging.LogSwallowedError(storageProvider.Shutdown(context.Background())) // Background: request-or-shutdown derived
+		}()
 	}
 
 	format := cli.GetFormat(cmd)
@@ -149,10 +150,10 @@ func validateObject(cmd *cobra.Command, storageProvider storage.ObjectStoragePro
 	if obj == nil {
 		return false, errfmt.Errorf("object %s not found", objectID)
 	}
-	if id, ok := obj[objects.FieldKeyID].(string); !ok || id == emptyValue {
+	if id := objects.GetString(obj, objects.FieldKeyID); id == emptyValue {
 		return false, errfmt.Errorf("object %s missing required field: id", objectID)
 	}
-	if objKind, ok := obj[objects.FieldKeyKind].(string); !ok || objKind == emptyValue {
+	if objKind := objects.GetString(obj, objects.FieldKeyKind); objKind == emptyValue {
 		return false, errfmt.Errorf("object %s missing required field: kind", objectID)
 	}
 
@@ -172,7 +173,7 @@ func validateKind(cmd *cobra.Command, storageProvider storage.ObjectStorageProvi
 	}
 
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	result, listErr := storageProvider.List(cmd.Context(), secCtx, storageCtx, storage.ListFilter{
 		Kind: kind,
 	})
@@ -193,7 +194,7 @@ func validateKind(cmd *cobra.Command, storageProvider storage.ObjectStorageProvi
 			}
 			continue
 		}
-		if objKind, ok := obj[objects.FieldKeyKind].(string); !ok || objKind != kind {
+		if objKind := objects.GetString(obj, objects.FieldKeyKind); objKind != kind {
 			invalidCount++
 			if !quiet {
 				cmd.PrintErrf("  ⚠️  %s: kind mismatch (expected %s, got %s)\n", objID, kind, objKind)

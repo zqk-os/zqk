@@ -202,7 +202,7 @@ func runSync(cmd *cobra.Command, pull, push, verify, stage, commit, autoCommit b
 // findCurrentPriorityPlan finds the current priority plan (reuses logic from pplan.go)
 func findCurrentPriorityPlan(cmdCtx context.Context, storageProvider storage.ObjectStorageProvider) (map[string]any, error) {
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	logger := logging.GetLoggerFromContext(cmdCtx)
 
 	// First, try to find in_progress plan
@@ -338,8 +338,7 @@ func gitStage(cmd *cobra.Command, projectRoot string, logger *logging.EventLogge
 			unstaged := strings.TrimSpace(string(output))
 			if unstaged != emptyValue {
 				logging.FluentEvent(logger).Info(cli.DryRunWould("stage the following changes:")).Log()
-				//nolint:errcheck // Output errors are non-critical
-				_ = cli.WriteOutput(cmd, []byte(unstaged+"\n"))
+				logging.LogSwallowedError(cli.WriteOutput(cmd, []byte(unstaged+"\n")))
 			} else {
 				logging.FluentEvent(logger).Info(cli.DryRunMessage("No changes to stage")).Log()
 			}
@@ -387,8 +386,7 @@ func gitCommit(cmd *cobra.Command, projectRoot, message string, logger *logging.
 			diff := strings.TrimSpace(string(output))
 			if diff != emptyValue {
 				logging.FluentEvent(logger).Info(cli.DryRunWould("commit the following changes:")).Log()
-				//nolint:errcheck // Output errors are non-critical
-				_ = cli.WriteOutput(cmd, []byte(diff+"\n"))
+				logging.LogSwallowedError(cli.WriteOutput(cmd, []byte(diff+"\n")))
 			}
 		}
 		logging.FluentEvent(logger).Info(cli.DryRunWould("commit with message:")).
@@ -459,8 +457,7 @@ func gitPush(cmd *cobra.Command, projectRoot string, verify bool, logger *loggin
 			commits := strings.TrimSpace(string(logOutput))
 			if commits != emptyValue {
 				logging.FluentEvent(logger).Info(cli.DryRunWould("push the following commits:")).Log()
-				//nolint:errcheck // Output errors are non-critical
-				_ = cli.WriteOutput(cmd, []byte(commits+"\n"))
+				logging.LogSwallowedError(cli.WriteOutput(cmd, []byte(commits+"\n")))
 			} else {
 				logging.FluentEvent(logger).Info(cli.DryRunMessage("No commits to push")).Log()
 			}
@@ -606,7 +603,9 @@ func parseTableOutput(output string, logger *logging.EventLogger) error {
 
 	tier1Count := 0
 	if len(matches) > 1 {
-		_, _ = fmt.Sscanf(matches[1], "%d", &tier1Count)
+		if _, scanErr := fmt.Sscanf(matches[1], "%d", &tier1Count); scanErr != nil {
+			logging.LogSwallowedError(scanErr)
+		}
 	}
 
 	if tier1Count > 0 {
@@ -735,7 +734,7 @@ func generatePRDetails(storageProvider storage.ObjectStorageProvider, cmdCtx con
 
 func listBacklogItemsForPlan(ctx context.Context, sp storage.ObjectStorageProvider, planID string) ([]map[string]any, error) {
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	filter := storage.ListFilter{
 		Kind:    objects.KindBacklogItem,
 		Filters: map[string]any{objects.FieldKeyPriorityPlanRef: planID},

@@ -23,18 +23,20 @@ func NewSpecOriginationCmd() *cobra.Command {
 
 func runSpecOriginationAsync(cmd *cobra.Command, _ []string) error {
 	ctx, logger := resolveCommandLogger(cmd, systemProfileHuman)
-	_ = ctx
 
-	ontology, _ := cmd.Flags().GetString("ontology")
+	var flags clipkg.FlagBag
+	ontology := flags.String(cmd, "ontology")
+	dryRun := flags.Bool(cmd, "dry-run")
+	skipMaterializeIndex := flags.Bool(cmd, "skip-materialize-spec-index")
+	materializeFieldKeys := flags.Bool(cmd, "materialize-field-keys")
+	skipFinalizeValidation := flags.Bool(cmd, "skip-finalize-validation")
+	applyTrigger := flags.Bool(cmd, "apply-trigger")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 	if ontology == emptyValue {
 		return errfmt.Errorf("--ontology is required")
 	}
-
-	dryRun, _ := cmd.Flags().GetBool("dry-run")
-	skipMaterializeIndex, _ := cmd.Flags().GetBool("skip-materialize-spec-index")
-	materializeFieldKeys, _ := cmd.Flags().GetBool("materialize-field-keys")
-	skipFinalizeValidation, _ := cmd.Flags().GetBool("skip-finalize-validation")
-	applyTrigger, _ := cmd.Flags().GetBool("apply-trigger")
 
 	projectRoot := ""
 	if ctx != nil {

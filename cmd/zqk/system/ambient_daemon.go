@@ -15,6 +15,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -38,7 +39,7 @@ func runAmbientDaemon(cmd *cobra.Command, args []string) error {
 	}
 	ambientFile := filepath.Join(configDir, "ambient_context.json")
 
-	_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Starting Ambient Context Daemon...\nWriting context to %s\nPress Ctrl+C to stop.\n", ambientFile)))
+	logging.LogSwallowedError(cli.WriteOutput(cmd, []byte(fmt.Sprintf("Starting Ambient Context Daemon...\nWriting context to %s\nPress Ctrl+C to stop.\n", ambientFile))))
 
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
@@ -63,13 +64,19 @@ func harvestAmbientContext(ctx context.Context, projectRoot, ambientFile string)
 	// 1. Get current git branch
 	branchCmd := execwrap.CommandContext(ctx, "git", "branch", "--show-current")
 	branchCmd.Dir = projectRoot
-	branchOut, _ := branchCmd.Output()
+	branchOut, branchErr := branchCmd.Output()
+	if branchErr != nil {
+		logging.LogSwallowedError(branchErr)
+	}
 	branch := strings.TrimSpace(string(branchOut))
 
 	// 2. Get uncommitted and recently modified files
 	statusCmd := execwrap.CommandContext(ctx, "git", "status", "--short")
 	statusCmd.Dir = projectRoot
-	statusOut, _ := statusCmd.Output()
+	statusOut, statusErr := statusCmd.Output()
+	if statusErr != nil {
+		logging.LogSwallowedError(statusErr)
+	}
 	modifiedFiles := strings.Split(strings.TrimSpace(string(statusOut)), "\n")
 	if len(modifiedFiles) == 1 && modifiedFiles[0] == "" {
 		modifiedFiles = []string{}
@@ -78,7 +85,10 @@ func harvestAmbientContext(ctx context.Context, projectRoot, ambientFile string)
 	// 3. Get recent commits
 	logCmd := execwrap.CommandContext(ctx, "git", "log", "-n", "3", "--oneline")
 	logCmd.Dir = projectRoot
-	logOut, _ := logCmd.Output()
+	logOut, logErr := logCmd.Output()
+	if logErr != nil {
+		logging.LogSwallowedError(logErr)
+	}
 	recentCommits := strings.Split(strings.TrimSpace(string(logOut)), "\n")
 	if len(recentCommits) == 1 && recentCommits[0] == "" {
 		recentCommits = []string{}
@@ -101,5 +111,5 @@ func harvestAmbientContext(ctx context.Context, projectRoot, ambientFile string)
 	if err := fileutil.WriteSecureFile(tempFile, data); err != nil {
 		return
 	}
-	_ = fileutil.Rename(tempFile, ambientFile)
+	logging.LogSwallowedError(fileutil.Rename(tempFile, ambientFile))
 }
