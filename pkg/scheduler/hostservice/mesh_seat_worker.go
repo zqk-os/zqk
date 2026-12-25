@@ -192,9 +192,25 @@ func readLaunchAgentPlists() ([]launchAgentPlist, error) {
 }
 
 func removeLaunchAgentPlist(plistPath string) {
-	_ = launchctlCmd("bootout", "gui/"+uid(), plistPath)
-	_ = launchctlCmd("unload", "-w", plistPath)
-	_ = fileutil.Remove(plistPath)
+	runLaunchctlBestEffort("bootout", "gui/"+uid(), plistPath)
+	runLaunchctlBestEffort("unload", "-w", plistPath)
+	removeFileBestEffort(plistPath)
+}
+
+func classifyMeshSeatWorkerZombie(parsed MeshSeatWorkerLabelParts, absRoot string) string {
+	if parsed.Legacy {
+		return "legacy_unscoped_seat_worker"
+	}
+	if absRoot == "" {
+		return "missing_working_directory"
+	}
+	if err := RefuseMeshSeatWorkerRoot(absRoot); err != nil {
+		return "ephemeral_or_invalid_root"
+	}
+	if st, err := fileutil.Stat(absRoot); err != nil || !st.IsDir() {
+		return "abs_root_missing"
+	}
+	return ""
 }
 
 // GCMeshSeatWorkerZombies removes legacy unscoped seat-worker units and root-scoped
@@ -213,16 +229,7 @@ func GCMeshSeatWorkerZombies() ([]MeshSeatWorkerGCResult, error) {
 			continue
 		}
 		absRoot := PlistWorkingDirectory(plist.path)
-		reason := ""
-		if parsed.Legacy {
-			reason = "legacy_unscoped_seat_worker"
-		} else if absRoot == "" {
-			reason = "missing_working_directory"
-		} else if err := RefuseMeshSeatWorkerRoot(absRoot); err != nil {
-			reason = "ephemeral_or_invalid_root"
-		} else if st, serr := fileutil.Stat(absRoot); serr != nil || !st.IsDir() {
-			reason = "abs_root_missing"
-		}
+		reason := classifyMeshSeatWorkerZombie(parsed, absRoot)
 		if reason == "" {
 			continue
 		}
