@@ -71,16 +71,21 @@ func calculateReportMetrics(cmd *cobra.Command, metricLabel string) (*metrics.Pr
 		}
 	}
 
-	storageFactory, err := storage.NewStorageFactory(cmd.Context(), projectRoot)
+	storageProvider, err := storage.GetGlobalStorageProviderCache().GetOrCreate(cmd.Context(), projectRoot)
 	if err != nil {
 		return nil, errfmt.Newf("failed to initialize storage").Wrap(err)
 	}
-	storageProvider := storageFactory.GetStorage()
 
 	secCtx := pkgctx.NewSystemSecurityContext()
 
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	includeCommitData, _ := cmd.Flags().GetBool("include-commit-data")
+	includeCommitData := false
+	if cmd.Flags().Lookup("include-commit-data") != nil {
+		var flags clipkg.FlagBag
+		includeCommitData = flags.Bool(cmd, "include-commit-data")
+		if err := flags.Err(); err != nil {
+			return nil, err
+		}
+	}
 
 	projectMetrics, err := metrics.CalculateProjectMetrics(
 		pkgctx.NewSystemContext(),
