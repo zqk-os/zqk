@@ -50,8 +50,8 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [clihooks](./clihooks/) | `github.com/zqk-os/zqk/pkg/clihooks` | 2+3 | 3 | - | ❌ - | CLI execution hooks, pre/post-command intercepts, and telemetry emission. |
 | [closureevidence](./closureevidence/) | `github.com/zqk-os/zqk/pkg/closureevidence` | 1+3 | 3 | - | ❌ - | Evidence collection and cryptographic verification for backlog item closure. |
 | [community](./community/) | `github.com/zqk-os/zqk/pkg/community` | 4+58 | 58 | - | ❌ - | Open-source community distribution, telemetry anonymization, docs portal, and packaging. |
-| [concurrency](./concurrency/) | `github.com/zqk-os/zqk/pkg/concurrency` | 13+13 | 13 | - | ✅ [README](./concurrency/README.md) | This package provides standardized concurrency primitives and patterns to ensure consistent, safe, and observable concurrent op... |
-| [config](./config/) | `github.com/zqk-os/zqk/pkg/config` | 12+15 | 15 | - | ❌ - | Kernel configuration loading, YAML parsing, environment overrides, and schema validation. |
+| [concurrency](./concurrency/) | `github.com/zqk-os/zqk/pkg/concurrency` | 13+14 | 14 | - | ✅ [README](./concurrency/README.md) | This package provides standardized concurrency primitives and patterns to ensure consistent, safe, and observable concurrent op... |
+| [config](./config/) | `github.com/zqk-os/zqk/pkg/config` | 12+16 | 16 | - | ❌ - | Kernel configuration loading, YAML parsing, environment overrides, and schema validation. |
 | [configsync](./configsync/) | `github.com/zqk-os/zqk/pkg/configsync` | 10+2 | 2 | - | ❌ - | Configsync component and domain abstractions for ZQK Core. |
 | [consensus](./consensus/) | `github.com/zqk-os/zqk/pkg/consensus` | 6+6 | 6 | - | ❌ - | Consensus component and domain abstractions for ZQK Core. |
 | [context](./context/) | `github.com/zqk-os/zqk/pkg/context` | 16+13 | 13 | - | ❌ - | Context management, security principal propagation, and request-scoped state. |
@@ -157,7 +157,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [packagereadme](./packagereadme/) | `github.com/zqk-os/zqk/pkg/packagereadme` | 2+2 | 2 | - | ❌ - | Generates and verifies pkg/README.md and internal/README.md package catalog indexes so documentation cannot drift from the live... |
 | [packaging](./packaging/) | `github.com/zqk-os/zqk/pkg/packaging` | 1+3 | 3 | - | ❌ - | Software packaging, artifact creation, and distribution archive assembly. |
 | [packrecord](./packrecord/) | `github.com/zqk-os/zqk/pkg/packrecord` | 1+6 | 6 | - | ❌ - | Verifies an uploaded spec pack and records its specs so those kinds load as typed objects. Spec-only packs need no rebuild. |
-| [paths](./paths/) | `github.com/zqk-os/zqk/pkg/paths` | 22+34 | 34 | - | ❌ - | Canonical project directory paths, file location resolvers, and path safety. |
+| [paths](./paths/) | `github.com/zqk-os/zqk/pkg/paths` | 22+35 | 35 | - | ❌ - | Canonical project directory paths, file location resolvers, and path safety. |
 | [pipeline](./pipeline/) | `github.com/zqk-os/zqk/pkg/pipeline` | 24+24 | 24 | plugins | ✅ [README](./pipeline/README.md) | This package provides a robust builder and runtime for the standardized data pipeline lifecycle, enabling structured, multi-sta... |
 | [pipelinepack](./pipelinepack/) | `github.com/zqk-os/zqk/pkg/pipelinepack` | 1+1 | 1 | - | ❌ - | Pipeline and task workflow step pack. |
 | [pm](./pm/) | `github.com/zqk-os/zqk/pkg/pm` | 2+5 | 5 | - | ❌ - | Program and project management models, milestones, and deliverables. |
