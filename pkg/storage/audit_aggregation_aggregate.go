@@ -21,7 +21,7 @@ import (
 func (s *AuditAggregationService) AggregateAuditEvents(
 	ctx context.Context,
 	secCtx *pkgctx.SecurityContext,
-	storageCtx *pkgctx.StorageContext,
+	storageCtx *StorageContext,
 	windowStart, windowEnd time.Time,
 ) (*AuditAggregationResult, error) {
 	s.aggregationsTotal.Add(1)
@@ -30,85 +30,22 @@ func (s *AuditAggregationService) AggregateAuditEvents(
 		eventIDs             []string
 		err                  error
 		result               *AuditAggregationResult
-		metricID             string
-		updatedCount         int
 	}
 
-	// Ensure kind mapper is initialized so it knows where to store metrics.
-	// This is critical for file backend to know the metrics directory.
-	// (Stage Ingest keeps this setup criteria-scoped for pipeline observability.)
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-
 	st := &aggregateAuditEventsPipelineState{}
 	pl := pipeline.NewBuilder(pipelineKindAuditAggregationAggregateAuditEvents, logger).
 		WithMetricsConfig(pipeline.DefaultMetricsConfig(logger)).
 		WithProfile(string(pkgctx.ProfileSystem)).
 		AddStage(pipeline.StageIngest, func(pctx *pipeline.Context, payload any) (any, error) {
-			kindMapper := objects.GetGlobalKindMapper()
-			if err := kindMapper.Initialize(); err != nil {
-				st.err = errfmt.Newf(ErrMsgInitKindMapper).Wrap(err)
-				return st, nil
-			}
-
-			// Ensure audit_event CAS index is populated before first batch so the first List() returns results.
-			if fileStorage, ok := s.storage.(*FileObjectStorage); ok {
-				if fileStorage.usesContentAddressableStorage(MetricKindAuditEvent) {
-					if cas, err := fileStorage.getContentAddressableStorage(MetricKindAuditEvent); err == nil && cas != nil {
-						ids, errList := cas.ListIDs()
-						if errList != nil {
-							StorageLog(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Warn(LogMsgAuditAggregation).WithError(errList).Log()
-						}
-						if audit.IndexEmpty(ids) {
-							if errEnsure := fileStorage.EnsureCASIndexPopulatedFromScan(ctx, MetricKindAuditEvent); errEnsure != nil {
-								StorageLog(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Warn(LogMsgCasIndexPopulated).WithError(errEnsure).Log()
-							}
-						}
-					}
-				}
-			}
-
-			// Use batch processor for high-volume scenarios
-			batchProcessor := NewBatchProcessor(s.batchSize)
-
-			// Build query function for audit events in time window.
-			queryFilters := audit.WindowStatusFilters(windowStart, windowEnd)
-
-			queryBuilder := NewBatchQueryBuilder(s.storage, secCtx, storageCtx, MetricKindAuditEvent).
-				WithFilters(queryFilters).
-				WithSort(objects.FieldKeyCreatedAt, true)
-			queryFunc := queryBuilder.BuildQueryFunc(ctx)
-
-			// Process function: aggregate a batch of events
-			processFunc := func(batch []map[string]any) (any, []string, error) {
-				metric, eventIDs, err := s.aggregateEvents(ctx, secCtx, batch, windowStart, windowEnd)
-				if err != nil {
-					return nil, nil, err
-				}
-				return metric, eventIDs, nil
-			}
-
-			// Merge function: merge aggregation metrics
-			mergeFunc := func(firstResult, secondResult any) (any, error) {
-				merged, ok := audit.MergeAnyMetrics(PrefixAudit, SeparatorRange, firstResult, secondResult)
-				if !ok {
-					return nil, errfmt.Errorf(ErrMsgInvalidMetricMerge)
-				}
-				return merged, nil
-			}
-
-			// Process in batches
-			aggregationMetricAny, eventIDs, err := batchProcessor.ProcessInBatches(ctx, queryFunc, processFunc, mergeFunc)
+			metricAny, eventIDs, emptyRes, err := s.aggregateAuditEventsIngest(ctx, secCtx, storageCtx, windowStart, windowEnd)
 			if err != nil {
-				st.err = errfmt.Newf(ErrMsgProcessEventsBatch).Wrap(err)
-				return st, nil
+				st.err = err
+			} else {
+				st.aggregationMetricAny = metricAny
+				st.eventIDs = eventIDs
+				st.result = emptyRes
 			}
-			st.aggregationMetricAny = aggregationMetricAny
-			st.eventIDs = eventIDs
-
-			if aggregationMetricAny == nil {
-				st.result = audit.EmptyAggregationResult()
-			}
-
 			return st, nil
 		}).
 		AddStage(pipeline.StageCommit, func(pctx *pipeline.Context, payload any) (any, error) {
@@ -116,79 +53,12 @@ func (s *AuditAggregationService) AggregateAuditEvents(
 				logging.LogSwallowedError(stateErr)
 				return st, nil
 			}
-
-			aggregationMetric, ok := audit.AsMetricMap(st.aggregationMetricAny)
-			if !ok {
-				st.err = errfmt.Errorf(ErrMsgInvalidAggMetric)
-				return st, nil
-			}
-
-			// Ensure ID validator has loaded patterns (including audit_aggregation_metric).
-			// Get project root from storage (most reliable since storage was initialized with explicit project root).
-			var projectRoot string
-			if fileStorage, ok := s.storage.(*FileObjectStorage); ok {
-				projectRoot = fileStorage.GetProjectRoot()
-			}
-
-			// Initialize ID validator with project root from storage so validation uses the same context.
-			var idValidator *validation.IDValidator
-			when.When(func() bool { return projectRoot != emptyValue }).Then(func() {
-				specsDir := filepath.Join(projectRoot, paths.ProcessInternalObjectSpecsDir)
-				_, err := fileutil.Stat(specsDir)
-				when.When(func() bool { return err == nil }).Then(func() {
-					idValidator = validation.NewIDValidator(specsDir)
-				}).OrElse(func() {
-					idValidator = validation.NewIDValidator(emptyValue)
-				}).Run()
-			}).OrElse(func() {
-				idValidator = validation.GetIDValidator()
-			}).Run()
-
-			// Force reload to ensure new specs are picked up.
-			if err := idValidator.ReloadPatterns(); err != nil {
-				st.err = errfmt.Newf(ErrMsgLoadIDPatterns).Wrap(err)
-				return st, nil
-			}
-
-			// Verify the pattern was loaded for audit_aggregation_metric.
-			prefixes := idValidator.GetValidPrefixes(MetricKindAuditAggregation)
-			if len(prefixes) == 0 {
-				st.err = errfmt.Errorf(ErrMsgIDPatternNotFound)
-				return st, nil
-			}
-
-			if ctx != nil {
-				if ctxErr := ctx.Err(); ctxErr != nil {
-					st.err = ctxErr
-					logging.LogSwallowedError(ctxErr)
-					return st, nil
-				}
-			}
-
-			metricID, err := s.createAggregationMetric(ctx, secCtx, aggregationMetric)
+			res, err := s.commitAuditAggregation(ctx, secCtx, windowStart, windowEnd, st.aggregationMetricAny, st.eventIDs)
 			if err != nil {
-				st.err = errfmt.Newf(ErrMsgCreateAggMetric).Wrap(err)
-				return st, nil
+				st.err = err
+			} else {
+				st.result = res
 			}
-			st.metricID = metricID
-
-			if ctx != nil {
-				if ctxErr := ctx.Err(); ctxErr != nil {
-					st.err = ctxErr
-					logging.LogSwallowedError(ctxErr)
-					return st, nil
-				}
-			}
-
-			updatedCount, err := s.markEventsAsAggregated(ctx, secCtx, st.eventIDs)
-			if err != nil {
-				// Log error but don't fail - metric was created successfully.
-				// Could implement retry logic here.
-				logging.LogSwallowedError(err)
-			}
-			st.updatedCount = updatedCount
-
-			st.result = audit.CompletedAggregationResult(st.metricID, st.eventIDs, st.updatedCount, windowStart, windowEnd)
 			return st, nil
 		}).
 		AddStage(pipeline.StageFinalize, func(pctx *pipeline.Context, payload any) (any, error) {
@@ -205,6 +75,141 @@ func (s *AuditAggregationService) AggregateAuditEvents(
 	}
 	s.eventsAggregatedTotal.Add(int64(st.result.EventCount))
 	return st.result, st.err
+}
+
+func (s *AuditAggregationService) ensureAuditEventCASIndexPopulated(ctx context.Context) {
+	fileStorage, ok := s.storage.(*FileObjectStorage)
+	if !ok || !fileStorage.usesContentAddressableStorage(MetricKindAuditEvent) {
+		return
+	}
+	cas, err := fileStorage.getContentAddressableStorage(MetricKindAuditEvent)
+	if err != nil || cas == nil {
+		return
+	}
+	ids, errList := cas.ListIDs()
+	if errList != nil {
+		StorageLog(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Warn(LogMsgAuditAggregation).WithError(errList).Log()
+	}
+	if audit.IndexEmpty(ids) {
+		if errEnsure := fileStorage.EnsureCASIndexPopulatedFromScan(ctx, MetricKindAuditEvent); errEnsure != nil {
+			StorageLog(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Warn(LogMsgCasIndexPopulated).WithError(errEnsure).Log()
+		}
+	}
+}
+
+func (s *AuditAggregationService) aggregateAuditEventsIngest(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	storageCtx *StorageContext,
+	windowStart, windowEnd time.Time,
+) (any, []string, *AuditAggregationResult, error) {
+	kindMapper := objects.GetGlobalKindMapper()
+	if err := kindMapper.Initialize(); err != nil {
+		return nil, nil, nil, errfmt.Newf(ErrMsgInitKindMapper).Wrap(err)
+	}
+
+	// Ensure audit_event CAS index is populated before first batch so the first List() returns results.
+	s.ensureAuditEventCASIndexPopulated(ctx)
+
+	batchProcessor := NewBatchProcessor(s.batchSize)
+	queryFilters := audit.WindowStatusFilters(windowStart, windowEnd)
+	queryBuilder := NewBatchQueryBuilder(s.storage, secCtx, storageCtx, MetricKindAuditEvent).
+		WithFilters(queryFilters).
+		WithSort(objects.FieldKeyCreatedAt, true)
+	queryFunc := queryBuilder.BuildQueryFunc(ctx)
+
+	processFunc := func(batch []map[string]any) (any, []string, error) {
+		metric, eventIDs, err := s.aggregateEvents(ctx, secCtx, batch, windowStart, windowEnd)
+		if err != nil {
+			return nil, nil, err
+		}
+		return metric, eventIDs, nil
+	}
+
+	mergeFunc := func(firstResult, secondResult any) (any, error) {
+		merged, ok := audit.MergeAnyMetrics(PrefixAudit, SeparatorRange, firstResult, secondResult)
+		if !ok {
+			return nil, errfmt.Errorf(ErrMsgInvalidMetricMerge)
+		}
+		return merged, nil
+	}
+
+	aggregationMetricAny, eventIDs, err := batchProcessor.ProcessInBatches(ctx, queryFunc, processFunc, mergeFunc)
+	if err != nil {
+		return nil, nil, nil, errfmt.Newf(ErrMsgProcessEventsBatch).Wrap(err)
+	}
+	if aggregationMetricAny == nil {
+		return nil, eventIDs, audit.EmptyAggregationResult(), nil
+	}
+	return aggregationMetricAny, eventIDs, nil, nil
+}
+
+func (s *AuditAggregationService) resolveAuditAggregationIDValidator() (*validation.IDValidator, error) {
+	var projectRoot string
+	if fileStorage, ok := s.storage.(*FileObjectStorage); ok {
+		projectRoot = fileStorage.GetProjectRoot()
+	}
+
+	var idValidator *validation.IDValidator
+	when.When(func() bool { return projectRoot != emptyValue }).Then(func() {
+		specsDir := filepath.Join(projectRoot, paths.ProcessInternalObjectSpecsDir)
+		_, err := fileutil.Stat(specsDir)
+		when.When(func() bool { return err == nil }).Then(func() {
+			idValidator = validation.NewIDValidator(specsDir)
+		}).OrElse(func() {
+			idValidator = validation.NewIDValidator(emptyValue)
+		}).Run()
+	}).OrElse(func() {
+		idValidator = validation.GetIDValidator()
+	}).Run()
+
+	if err := idValidator.ReloadPatterns(); err != nil {
+		return nil, errfmt.Newf(ErrMsgLoadIDPatterns).Wrap(err)
+	}
+	if len(idValidator.GetValidPrefixes(MetricKindAuditAggregation)) == 0 {
+		return nil, errfmt.Errorf(ErrMsgIDPatternNotFound)
+	}
+	return idValidator, nil
+}
+
+func (s *AuditAggregationService) commitAuditAggregation(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	windowStart, windowEnd time.Time,
+	aggMetricAny any,
+	eventIDs []string,
+) (*AuditAggregationResult, error) {
+	aggregationMetric, ok := audit.AsMetricMap(aggMetricAny)
+	if !ok {
+		return nil, errfmt.Errorf(ErrMsgInvalidAggMetric)
+	}
+	if _, err := s.resolveAuditAggregationIDValidator(); err != nil {
+		return nil, err
+	}
+	if ctx != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			logging.LogSwallowedError(ctxErr)
+			return nil, ctxErr
+		}
+	}
+
+	metricID, err := s.createAggregationMetric(ctx, secCtx, aggregationMetric)
+	if err != nil {
+		return nil, errfmt.Newf(ErrMsgCreateAggMetric).Wrap(err)
+	}
+	if ctx != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			logging.LogSwallowedError(ctxErr)
+			return nil, ctxErr
+		}
+	}
+
+	updatedCount, err := s.markEventsAsAggregated(ctx, secCtx, eventIDs)
+	if err != nil {
+		// Log error but don't fail - metric was created successfully.
+		logging.LogSwallowedError(err)
+	}
+	return audit.CompletedAggregationResult(metricID, eventIDs, updatedCount, windowStart, windowEnd), nil
 }
 
 // queryAuditEventsInWindow queries audit events within a time window

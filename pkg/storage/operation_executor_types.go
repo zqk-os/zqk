@@ -42,19 +42,19 @@ var (
 // SetOperationExecutorEventCallback sets the global callback for emitting events via coordinator
 // This should be called during system initialization to wire up coordinator integration
 func SetOperationExecutorEventCallback(callback OperationExecutorEventCallback) {
-	_ = concurrency.RunInLockOrLog(&globalOperationExecutorCallbackMu, locknames.LockNameOperationExecutorSetCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(&globalOperationExecutorCallbackMu, locknames.LockNameOperationExecutorSetCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		globalOperationExecutorEventCallback = callback
 		return nil
-	})
+	}))
 }
 
 // getOperationExecutorEventCallback returns the global event callback (if set)
 func getOperationExecutorEventCallback() OperationExecutorEventCallback {
 	var callback OperationExecutorEventCallback
-	_ = concurrency.RunInRLockOrLog(&globalOperationExecutorCallbackMu, locknames.LockNameOperationExecutorGetCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInRLockOrLog(&globalOperationExecutorCallbackMu, locknames.LockNameOperationExecutorGetCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		callback = globalOperationExecutorEventCallback
 		return nil
-	})
+	}))
 	return callback
 }
 

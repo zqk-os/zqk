@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -101,12 +102,16 @@ func StartIPCServer(socketPath string, daemon *PrivilegedWriterDaemon) (net.List
 		return nil, fmt.Errorf("failed to create socket directory %s: %w", filepath.Dir(socketPath), err)
 	}
 
-	_ = fileutil.Remove(socketPath)
+	if err := fileutil.Remove(socketPath); err != nil && !fileutil.IsNotExist(err) {
+		logging.LogSwallowedError(err)
+	}
 	listener, err := net.Listen("unix", socketPath)
 	if err != nil {
 		return nil, paths.WrapUnixSocketBindError(socketPath, err)
 	}
-	_ = fileutil.Chmod(socketPath, paths.FilePerm600)
+	if err := fileutil.Chmod(socketPath, paths.FilePerm600); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	goroutinelabels.NewGoroutine("storage.ipc_server_accept", "accepting IPC server connections").StartSimple(func() {
 		server.Accept(listener)

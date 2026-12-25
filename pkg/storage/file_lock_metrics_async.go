@@ -178,22 +178,22 @@ func (c *FileLockMetricsAsyncCollector) Stop() {
 
 // Enable enables async collection
 func (c *FileLockMetricsAsyncCollector) Enable() {
-	_ = concurrency.RunInLockOrLog(
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(
 		&c.mu, locknames.LockNameFileLockMetricsAsyncCollectorEnable, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			c.enabled.Store(true)
 			return nil
 		},
-	)
+	))
 }
 
 // Disable disables async collection (drops batches)
 func (c *FileLockMetricsAsyncCollector) Disable() {
-	_ = concurrency.RunInLockOrLog(
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(
 		&c.mu, locknames.LockNameFileLockMetricsAsyncCollectorDisable, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			c.enabled.Store(false)
 			return nil
 		},
-	)
+	))
 }

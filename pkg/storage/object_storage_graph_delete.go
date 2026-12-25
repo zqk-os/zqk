@@ -92,20 +92,7 @@ func (g *GraphObjectStorage) deleteImpl(ctx context.Context, secCtx *pkgctx.Secu
 
 	// Create audit event BEFORE deletion (so we have the object data)
 	// Best effort - don't fail deletion if audit event creation fails
-	// For graph storage, try to get project root from context
-	projectRoot := ""
-	if projectRootVal := ctx.Value("project_root"); projectRootVal != nil {
-		if pr, ok := projectRootVal.(string); ok {
-			projectRoot = pr
-		}
-	}
-	var _err_83570882 = createDeleteAuditEvent(ctx, projectRoot, id, kind, "", cascade, secCtx, dependents, nil)
-	if _err_83570882 !=
-
-		// Delete node from graph
-		nil {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, _err_83570882).Log()
-	}
+	emitGraphDeleteAuditEvent(ctx, secCtx, id, kind, cascade, dependents)
 
 	label := toLabel(kind)
 	err = g.conn.DeleteNode(ctx, id, []string{label, "Entity"})
@@ -187,23 +174,16 @@ func (g *GraphObjectStorage) cascadeDelete(ctx context.Context, secCtx *pkgctx.S
 		}
 	}
 
-	// Create audit event for the main object being deleted (cascade)
-	projectRoot := ""
-	if projectRootVal := ctx.Value("project_root"); projectRootVal != nil {
-		if pr, ok := projectRootVal.(string); ok {
-			projectRoot = pr
+	var directDeps []string
+	if len(toDeleteIDs) > 1 {
+		var depErr error
+		directDeps, depErr = g.findDependents(ctx, startID, startKind)
+		if depErr != nil {
+			logging.LogSwallowedError(depErr)
 		}
 	}
 
-	var directDeps []string
-	if len(toDeleteIDs) > 1 {
-		directDeps, _ = g.findDependents(ctx, startID, startKind)
-	}
-
-	var _err_83574564 = createDeleteAuditEvent(ctx, projectRoot, startID, startKind, "", true, secCtx, directDeps, nil)
-	if _err_83574564 != nil {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, _err_83574564).Log()
-	}
+	emitGraphDeleteAuditEvent(ctx, secCtx, startID, startKind, true, directDeps)
 
 	if len(toDeleteIDs) > 0 {
 		deleteQuery := provider.Query{
@@ -228,6 +208,18 @@ func (g *GraphObjectStorage) cascadeDelete(ctx context.Context, secCtx *pkgctx.S
 	}
 
 	return nil
+}
+
+func emitGraphDeleteAuditEvent(ctx context.Context, secCtx *pkgctx.SecurityContext, id, kind string, cascade bool, dependents []string) {
+	projectRoot := ""
+	if projectRootVal := ctx.Value("project_root"); projectRootVal != nil {
+		if pr, ok := projectRootVal.(string); ok {
+			projectRoot = pr
+		}
+	}
+	if err := createDeleteAuditEvent(ctx, projectRoot, id, kind, "", cascade, secCtx, dependents, nil); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
+	}
 }
 
 func isGraphRetryable(err error) bool {

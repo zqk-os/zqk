@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -80,11 +81,21 @@ func SweepObjectDraftPlane(projectRoot string, opts ObjectDraftPlaneSweepOptions
 		if err := fileutil.Remove(item.Path); err != nil && !fileutil.IsNotExist(err) {
 			return out, errfmt.Newf("object draft plane sweep: delete %s", m.ID).Wrap(err)
 		}
-		_ = fileutil.Remove(filepath.Dir(item.Path))
-		_ = fileutil.Remove(filepath.Dir(filepath.Dir(item.Path)))
+		wave5PruneEmptyDir(filepath.Dir(item.Path))
+		wave5PruneEmptyDir(filepath.Dir(filepath.Dir(item.Path)))
 		item.Action = "deleted"
 		out.Deleted++
 		out.Items = append(out.Items, item)
 	}
 	return out, nil
+}
+
+func wave5PruneEmptyDir(dir string) {
+	entries, err := fileutil.ReadDir(dir)
+	if err != nil || len(entries) > 0 {
+		return
+	}
+	if rmErr := fileutil.Remove(dir); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+		logging.LogSwallowedError(rmErr)
+	}
 }

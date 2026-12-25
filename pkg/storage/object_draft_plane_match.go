@@ -12,7 +12,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/process"
-	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -163,9 +162,14 @@ func readDraftPlaneMeta(projectRoot, kind, id string) (status string, mtime time
 	return status, mtime, nil
 }
 
+type wave5CASLookup interface {
+	GetHashForID(id string) (string, error)
+	GetFilePathForID(id string) (string, error)
+}
+
 // openCASForDraftKind opens the CAS index for kind once so batch draft-plane checks
 // avoid re-reading and unmarshaling .kind.index from disk per draft object.
-func openCASForDraftKind(projectRoot, kind string) *filecas.ContentAddressableStorage {
+func openCASForDraftKind(projectRoot, kind string) wave5CASLookup {
 	if projectRoot == emptyValue || kind == emptyValue {
 		return nil
 	}
@@ -180,10 +184,10 @@ func openCASForDraftKind(projectRoot, kind string) *filecas.ContentAddressableSt
 	if rel := paths.GetPathAlias(projectRoot, dirName); rel != emptyValue {
 		kindDir = filepath.Join(projectRoot, rel)
 	}
-	return filecas.NewContentAddressableStorage(kindDir, kind)
+	return wave5ProvideCAS(kindDir, kind)
 }
 
-func casStoreHasLiveObject(cas *filecas.ContentAddressableStorage, id string) bool {
+func casStoreHasLiveObject(cas wave5CASLookup, id string) bool {
 	if cas == nil || id == emptyValue {
 		return false
 	}

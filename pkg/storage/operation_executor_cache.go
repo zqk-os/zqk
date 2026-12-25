@@ -59,7 +59,7 @@ func NewCacheManager(ctx context.Context, storage ObjectStorageProvider) *CacheM
 // GetConsistencyStatus returns the current cache consistency status
 func (cm *CacheManager) GetConsistencyStatus() *ConsistencyStatus {
 	var status *ConsistencyStatus
-	_ = concurrency.RunInRLockOrLog(&cm.mu, locknames.LockNameCacheManagerGetConsistency, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInRLockOrLog(&cm.mu, locknames.LockNameCacheManagerGetConsistency, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		status = &ConsistencyStatus{
 			IsConsistent:         true,
 			PendingCount:         len(cm.pendingInvalidations),
@@ -77,7 +77,7 @@ func (cm *CacheManager) GetConsistencyStatus() *ConsistencyStatus {
 			}
 		}
 		return nil
-	})
+	}))
 	return status
 }
 
@@ -93,10 +93,10 @@ func (cm *CacheManager) InvalidateAsync(ctx context.Context, objectIDs []string,
 		StartedAt: time.Now(),
 	}
 
-	_ = concurrency.RunInLockOrLog(&cm.mu, locknames.LockNameCacheManagerInvalidateAsync, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(&cm.mu, locknames.LockNameCacheManagerInvalidateAsync, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		cm.pendingInvalidations[invID] = inv
 		return nil
-	})
+	}))
 	cm.invalidationsTriggeredTotal.Add(1)
 
 	// Execute invalidation in background goroutine
@@ -151,7 +151,7 @@ func (cm *CacheManager) executeInvalidation(ctx context.Context, inv *PendingInv
 
 // cleanupOldInvalidations removes old completed invalidations
 func (cm *CacheManager) cleanupOldInvalidations() {
-	_ = concurrency.RunInLockOrLog(&cm.mu, locknames.LockNameCacheManagerCleanupOldInvalidations, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(&cm.mu, locknames.LockNameCacheManagerCleanupOldInvalidations, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		if len(cm.pendingInvalidations) <= 100 {
 			return nil
 		}
@@ -162,7 +162,7 @@ func (cm *CacheManager) cleanupOldInvalidations() {
 			}
 		}
 		return nil
-	})
+	}))
 }
 
 // isRetryableErrorEnhanced checks if an error is retryable (includes version conflicts)

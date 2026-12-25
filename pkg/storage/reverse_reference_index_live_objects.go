@@ -46,7 +46,7 @@ func scanYAMLObjectIDs(dir string, live map[string]struct{}) {
 		if readErr == nil {
 			var obj map[string]any
 			if yaml.Unmarshal(data, &obj) == nil {
-				if fileID, ok := obj[objects.FieldKeyID].(string); ok && fileID != emptyValue {
+				if fileID := objects.GetString(obj, objects.FieldKeyID); fileID != emptyValue {
 					id = fileID
 				}
 			}
@@ -92,7 +92,7 @@ func collectJSONObjectIDs(data []byte, live map[string]struct{}) {
 		if json.Unmarshal(raw, &obj) != nil {
 			return
 		}
-		if id, ok := obj[objects.FieldKeyID].(string); ok && id != emptyValue {
+		if id := objects.GetString(obj, objects.FieldKeyID); id != emptyValue {
 			live[id] = struct{}{}
 		}
 	}

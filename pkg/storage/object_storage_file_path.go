@@ -10,13 +10,13 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func (f *FileObjectStorage) getObjectFilePath(id, kind string) (string, error) {
-	// Stream-backed: prefer stream_current overlay (runtime delta), else stream registry
 	if StreamStorageEnabledForKind(kind) {
 		if overlay := GetStreamBackedObjectFilePath(f.projectRoot, kind, id); overlay != emptyValue {
 			return overlay, nil
@@ -46,60 +46,15 @@ func (f *FileObjectStorage) getObjectFilePath(id, kind string) (string, error) {
 		return "", errfmt.Errorf(ConstStreamUnknownObjectKindStr, kind)
 	}
 
-	// Check if this kind uses content-addressable storage
-	// Resolve via CAS index first. Do NOT full-scan the kind dir on every index miss —
-	// that is O(files) and hang-prone (see core-backlog). Bulk
-	// repair paths use discoverCASFilePathsByScanning once for many IDs.
 	if f.usesContentAddressableStorage(kind) {
-		var cas *filecas.ContentAddressableStorage
-		if c, err := f.getContentAddressableStorage(kind); err == nil {
-			cas = c
-			if hashPath, err := cas.GetFilePathForID(id); err == nil {
-				return hashPath, nil
-			}
-		}
-
-		config := GetStorageConfig()
-		accountDir := objects.GetDirectoryFromKind(objects.KindAccount)
-		var legacyFilename string
-		when.When(func() bool {
-			return accountDir == "accounts" && objects.GetDirectoryFromKind(kind) == accountDir && strings.HasPrefix(id, "account:")
-		}).Then(func() {
-			username := strings.TrimPrefix(id, "account:")
-			legacyFilename = fmt.Sprintf("account-%s%s", username, config.YAMLExtension)
-		}).OrElse(func() {
-			legacyFilename = fmt.Sprintf("%s%s", id, config.YAMLExtension)
-		}).Run()
-		legacyPath := filepath.Join(kindDir, legacyFilename)
-		if _, statErr := fileutil.Stat(legacyPath); statErr == nil {
-			return legacyPath, nil
-		}
-
-		// Cold/broken CAS only: one discovery scan to rehydrate a missing index entry.
-		// When CAS is available, index miss ⇒ draft-plane heal, else not found (fail fast).
-		if cas == nil {
-			discoveredPath, _, scanErr := filecas.DiscoverCASFilePathByScanning(id, kindDir)
-			if scanErr == nil {
-				return discoveredPath, nil
-			}
-			if f.objectDraftPlaneExists(kind, id) {
-				return f.objectDraftPlanePath(kind, id), nil
-			}
-			return "", errfmt.Errorf(ConstStreamObjectStrKindStrNotFoundValErr, id, kind, scanErr, ErrObjectNotFound)
-		}
-		if f.objectDraftPlaneExists(kind, id) {
-			draftPath := f.objectDraftPlanePath(kind, id)
-			_ = coupleObjectIDCacheLivePath(id, kind, draftPath)
-			return draftPath, nil
-		}
-		return "", errfmt.Errorf(ConstStreamObjectStrKindStrNotFoundValErr, id, kind, "cas index miss", ErrObjectNotFound)
+		return f.getCASObjectFilePath(id, kind, kindDir)
 	}
 
-	// Legacy fallback: only reached when usesContentAddressableStorage(kind) is false.
-	// All kinds are CAS in practice; this path exists only for migration/backward compatibility.
-	// For accounts, use account-{username}.yaml; for others, use {id}.yaml.
+	return f.getLegacyObjectFilePath(id, kind, kindDir)
+}
+
+func formatLegacyObjectFilename(id, kind string) string {
 	config := GetStorageConfig()
-	// Check if this is an account kind by checking if directory is "accounts"
 	accountDir := objects.GetDirectoryFromKind(objects.KindAccount)
 	var filename string
 	when.When(func() bool {
@@ -110,77 +65,99 @@ func (f *FileObjectStorage) getObjectFilePath(id, kind string) (string, error) {
 	}).OrElse(func() {
 		filename = fmt.Sprintf("%s%s", id, config.YAMLExtension)
 	}).Run()
+	return filename
+}
 
-	// Check if this kind uses bucketed storage (e.g., audit_event in audit/YYYY-MM/)
-	if f.usesBucketedStorage(kind, kindDir) {
-		// For bucketed storage, optimize by checking most likely months first
-		// Strategy: Check current month, last month, and a few recent months
-		// This avoids expensive full directory scans for the common case
-		now := time.Now()
-		monthsToCheck := []string{
-			now.Format("2006-01"),                   // Current month (most likely)
-			now.AddDate(0, -1, 0).Format("2006-01"), // Last month
-			now.AddDate(0, -2, 0).Format("2006-01"), // 2 months ago
+func (f *FileObjectStorage) getCASObjectFilePath(id, kind, kindDir string) (string, error) {
+	var cas *filecas.ContentAddressableStorage
+	if c, err := f.getContentAddressableStorage(kind); err == nil {
+		cas = c
+		if hashPath, err := cas.GetFilePathForID(id); err == nil {
+			return hashPath, nil
 		}
-
-		// Fast path: Try likely months first (just stat, no directory listing)
-		// This is O(1) per file and very fast
-		for _, month := range monthsToCheck {
-			dateDir := filepath.Join(kindDir, month)
-			filePath := filepath.Join(dateDir, filename)
-			if _, err := fileutil.Stat(filePath); err == nil {
-				return filePath, nil
-			}
-		}
-
-		// Slow path: If not found in likely months, we need to search
-		// Cache bucket subdir names per kindDir so multiple getObjectFilePath calls don't each ReadDir
-		var bucketNames []string
-		if val, ok := f.bucketListCache.Load(kindDir); ok {
-			bucketNames = val.([]string)
-		} else {
-			entries, readErr := fileutil.ReadDir(kindDir)
-			if readErr != nil {
-				if !fileutil.IsNotExist(readErr) {
-					return "", errfmt.Newf(ConstStreamFailedToReadDirectory).Wrap(readErr)
-				}
-				bucketNames = []string{} // kindDir missing; don't cache, fall through
-			} else {
-				for _, entry := range entries {
-					if entry.IsDir() {
-						bucketNames = append(bucketNames, entry.Name())
-					}
-				}
-				f.bucketListCache.Store(kindDir, bucketNames)
-			}
-		}
-
-		// Build set of already-checked months for efficiency
-		checkedSet := make(map[string]bool)
-		for _, m := range monthsToCheck {
-			checkedSet[m] = true
-		}
-
-		// Search through remaining subdirectories
-		// Only do this if fast path failed (should be rare)
-		// Search ALL subdirectories - works with any bucket strategy (not just date-based)
-		for _, bucketName := range bucketNames {
-			// Skip already-checked directories (from fast path)
-			if checkedSet[bucketName] {
-				continue
-			}
-			// Check all subdirectories (not just date patterns) - supports any bucket strategy
-			bucketDir := filepath.Join(kindDir, bucketName)
-			filePath := filepath.Join(bucketDir, filename)
-			if _, err := fileutil.Stat(filePath); err == nil {
-				return filePath, nil
-			}
-		}
-		// If not found in any date directory, return the path without date (for backward compatibility)
-		// This will cause a "not found" error, which is correct behavior
 	}
 
+	legacyPath := filepath.Join(kindDir, formatLegacyObjectFilename(id, kind))
+	if _, statErr := fileutil.Stat(legacyPath); statErr == nil {
+		return legacyPath, nil
+	}
+
+	if cas == nil {
+		discoveredPath, _, scanErr := filecas.DiscoverCASFilePathByScanning(id, kindDir)
+		if scanErr == nil {
+			return discoveredPath, nil
+		}
+		if f.objectDraftPlaneExists(kind, id) {
+			return f.objectDraftPlanePath(kind, id), nil
+		}
+		return "", errfmt.Errorf(ConstStreamObjectStrKindStrNotFoundValErr, id, kind, scanErr, ErrObjectNotFound)
+	}
+	if f.objectDraftPlaneExists(kind, id) {
+		draftPath := f.objectDraftPlanePath(kind, id)
+		logging.LogSwallowedError(coupleObjectIDCacheLivePath(id, kind, draftPath))
+		return draftPath, nil
+	}
+	return "", errfmt.Errorf(ConstStreamObjectStrKindStrNotFoundValErr, id, kind, "cas index miss", ErrObjectNotFound)
+}
+
+func (f *FileObjectStorage) getLegacyObjectFilePath(id, kind, kindDir string) (string, error) {
+	filename := formatLegacyObjectFilename(id, kind)
+	if !f.usesBucketedStorage(kind, kindDir) {
+		return filepath.Join(kindDir, filename), nil
+	}
+
+	now := time.Now()
+	monthsToCheck := []string{
+		now.Format("2006-01"),
+		now.AddDate(0, -1, 0).Format("2006-01"),
+		now.AddDate(0, -2, 0).Format("2006-01"),
+	}
+	for _, month := range monthsToCheck {
+		filePath := filepath.Join(kindDir, month, filename)
+		if _, err := fileutil.Stat(filePath); err == nil {
+			return filePath, nil
+		}
+	}
+
+	bucketNames, err := f.loadBucketDirNames(kindDir)
+	if err != nil {
+		return "", err
+	}
+	checkedSet := make(map[string]bool, len(monthsToCheck))
+	for _, m := range monthsToCheck {
+		checkedSet[m] = true
+	}
+	for _, bucketName := range bucketNames {
+		if checkedSet[bucketName] {
+			continue
+		}
+		filePath := filepath.Join(kindDir, bucketName, filename)
+		if _, err := fileutil.Stat(filePath); err == nil {
+			return filePath, nil
+		}
+	}
 	return filepath.Join(kindDir, filename), nil
+}
+
+func (f *FileObjectStorage) loadBucketDirNames(kindDir string) ([]string, error) {
+	if val, ok := f.bucketListCache.Load(kindDir); ok {
+		return val.([]string), nil
+	}
+	entries, readErr := fileutil.ReadDir(kindDir)
+	if readErr != nil {
+		if !fileutil.IsNotExist(readErr) {
+			return nil, errfmt.Newf(ConstStreamFailedToReadDirectory).Wrap(readErr)
+		}
+		return []string{}, nil
+	}
+	var bucketNames []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			bucketNames = append(bucketNames, entry.Name())
+		}
+	}
+	f.bucketListCache.Store(kindDir, bucketNames)
+	return bucketNames, nil
 }
 
 // ============================================================================

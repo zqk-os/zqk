@@ -148,10 +148,10 @@ func NewAuditEventBufferWithConfig(projectRoot string, secCtx *pkgctx.SecurityCo
 		})
 
 	// Register with global tracker for test teardown
-	_ = concurrency.RunInLock(&globalAuditBufferTrackerMu, func() error {
+	logging.LogSwallowedError(concurrency.RunInLock(&globalAuditBufferTrackerMu, func() error {
 		globalAuditBufferTracker = append(globalAuditBufferTracker, buffer)
 		return nil
-	})
+	}))
 
 	return buffer
 }
@@ -160,13 +160,13 @@ func NewAuditEventBufferWithConfig(projectRoot string, secCtx *pkgctx.SecurityCo
 // Called by project_test_teardown.go to prevent goroutine leaks.
 func ShutdownAllAuditBuffersForTesting() {
 	var bufs []*AuditEventBuffer
-	_ = concurrency.RunInLock(&globalAuditBufferTrackerMu, func() error {
+	logging.LogSwallowedError(concurrency.RunInLock(&globalAuditBufferTrackerMu, func() error {
 		bufs = globalAuditBufferTracker
 		globalAuditBufferTracker = nil
 		return nil
-	})
+	}))
 	for _, b := range bufs {
-		_ = b.Shutdown()
+		logging.LogSwallowedError(b.Shutdown())
 	}
 }
 

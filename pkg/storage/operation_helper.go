@@ -310,7 +310,7 @@ func ListWithConfig(
 	storage ObjectStorageProvider,
 	config *OperationConfig,
 	secCtx *pkgctx.SecurityContext,
-	storageCtx *pkgctx.StorageContext,
+	storageCtx *StorageContext,
 	filter ListFilter,
 ) (*QueryResult, error) {
 	return ExecuteWithConfig(config, func(ctx context.Context) (*QueryResult, error) {
@@ -327,7 +327,7 @@ func ListWithConfig(
 func List(
 	storage ObjectStorageProvider,
 	secCtx *pkgctx.SecurityContext,
-	storageCtx *pkgctx.StorageContext,
+	storageCtx *StorageContext,
 	filter ListFilter,
 ) (*QueryResult, error) {
 	return ListWithConfig(storage, DefaultOperationConfig(), secCtx, storageCtx, filter)

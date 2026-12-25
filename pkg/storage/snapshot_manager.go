@@ -70,7 +70,7 @@ func NewSnapshotManager(proxyStorage *ProxyStorage, queue *SnapshotOperationQueu
 func (sm *SnapshotManager) BeginSnapshot() (time.Time, error) {
 	var timestamp time.Time
 	var err error
-	_ = concurrency.RunInLockOrLog(
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(
 		&sm.mu, locknames.LockNameSnapshotManagerBegin, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			if sm.active {
@@ -92,7 +92,7 @@ func (sm *SnapshotManager) BeginSnapshot() (time.Time, error) {
 			timestamp = sm.snapshotTimestamp
 			return nil
 		},
-	)
+	))
 	return timestamp, err
 }
 
@@ -317,25 +317,25 @@ func (sm *SnapshotManager) EndSnapshot(ctx context.Context) error {
 // IsActive returns whether a snapshot is currently active
 func (sm *SnapshotManager) IsActive() bool {
 	var active bool
-	_ = concurrency.RunInLockOrLog(
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(
 		&sm.mu, locknames.LockNameSnapshotManagerIsActive, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			active = sm.active
 			return nil
 		},
-	)
+	))
 	return active
 }
 
 // GetSnapshotTimestamp returns the current snapshot timestamp
 func (sm *SnapshotManager) GetSnapshotTimestamp() time.Time {
 	var timestamp time.Time
-	_ = concurrency.RunInLockOrLog(
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(
 		&sm.mu, locknames.LockNameSnapshotManagerGetTimestamp, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			timestamp = sm.snapshotTimestamp
 			return nil
 		},
-	)
+	))
 	return timestamp
 }

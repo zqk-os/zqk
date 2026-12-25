@@ -70,35 +70,15 @@ func NewStorageFactory(ctx context.Context, projectRoot string) (*StorageFactory
 	socketAlive := false
 	if _, statErr := fileutil.Stat(sockPath); statErr == nil {
 		if conn, err := net.Dial("unix", sockPath); err == nil { //nolint:gosec // G704: connection targets a local Unix domain socket
-			_ = conn.Close()
+			logging.LogSwallowedError(conn.Close())
 			socketAlive = true
 		}
 	}
 	graphEnabled := (defaultGraphConnectionProvider != nil && defaultGraphConnectionProvider.IsEnabled()) || useMockGraph || socketAlive
 
-	var primary ObjectStorageProvider
-	if graphEnabled && isHybridLegacy {
-		graphStorage := NewLazyGraphStorage(defaultGraphConnectionProvider, projectRoot, useMockGraph)
-		fileStorage, err := GetFileObjectStorage(projectRoot, &FileObjectStorageOptions{InitContext: ctx})
-		if err != nil {
-			return nil, errfmt.Newf(ConstMiscFailedToCreateFileStorage).Wrap(err)
-		}
-		// Transitional hybrid dual-write (graph primary, file secondary); opt-in only.
-		primary = NewHybridObjectStorage(graphStorage, fileStorage)
-	} else if modeEnv == "file+projection" {
-		// Opt-in only — graph availability alone must not enable projection.
-		fileStorage, err := GetFileObjectStorage(projectRoot, &FileObjectStorageOptions{InitContext: ctx})
-		if err != nil {
-			return nil, errfmt.Newf(ConstMiscFailedToCreateFileStorage).Wrap(err)
-		}
-		graphStorage := NewLazyGraphStorage(defaultGraphConnectionProvider, projectRoot, useMockGraph)
-		primary = NewFileFirstProjectionStorage(fileStorage, graphStorage)
-	} else {
-		fileStorage, err := GetFileObjectStorage(projectRoot, &FileObjectStorageOptions{InitContext: ctx})
-		if err != nil {
-			return nil, errfmt.Newf(ConstMiscFailedToCreateFileStorage).Wrap(err)
-		}
-		primary = fileStorage
+	primary, err := resolvePrimaryStorage(ctx, projectRoot, modeEnv, isHybridLegacy, useMockGraph, graphEnabled)
+	if err != nil {
+		return nil, err
 	}
 
 	factory.defaultStorage = primary
@@ -320,4 +300,23 @@ func UnwrapToFileFirstProjection(p ObjectStorageProvider) *FileFirstProjectionSt
 		}
 	}
 	return nil
+}
+
+func resolvePrimaryStorage(ctx context.Context, projectRoot, modeEnv string, isHybridLegacy, useMockGraph, graphEnabled bool) (ObjectStorageProvider, error) {
+	fileStorage, err := GetFileObjectStorage(projectRoot, &FileObjectStorageOptions{InitContext: ctx})
+	if err != nil {
+		return nil, errfmt.Newf(ConstMiscFailedToCreateFileStorage).Wrap(err)
+	}
+	switch {
+	case graphEnabled && isHybridLegacy:
+		graphStorage := NewLazyGraphStorage(defaultGraphConnectionProvider, projectRoot, useMockGraph)
+		// Transitional hybrid dual-write (graph primary, file secondary); opt-in only.
+		return NewHybridObjectStorage(graphStorage, fileStorage), nil
+	case modeEnv == "file+projection":
+		// Opt-in only — graph availability alone must not enable projection.
+		graphStorage := NewLazyGraphStorage(defaultGraphConnectionProvider, projectRoot, useMockGraph)
+		return NewFileFirstProjectionStorage(fileStorage, graphStorage), nil
+	default:
+		return fileStorage, nil
+	}
 }

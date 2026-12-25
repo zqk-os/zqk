@@ -68,7 +68,7 @@ func NewUnifiedMetricsCollector(config UnifiedMetricsCollectorConfig) *UnifiedMe
 	}
 
 	// Initialize individual collectors
-	collector.casCollector = caspkg.NewObjectStorageMetricsCollector(config.Storage)
+	collector.casCollector = caspkg.NewCASMetricsCollector(config.Storage)
 	collector.fileLockCollector = NewFileLockMetricsCollector(config.Storage)
 	// Use NewAuditMetricsCollector to ensure storage is set (global one may not have storage)
 	collector.auditCollector = NewAuditMetricsCollector(config.Storage)
@@ -260,11 +260,11 @@ func (c *UnifiedMetricsCollector) emitMetricCollectedEvent(
 // Stop stops all async collectors
 func (c *UnifiedMetricsCollector) Stop() {
 	var casAsync, fileLockAsync *AsyncMetricsCollector
-	_ = concurrency.RunInLockOrLog(&c.mu, locknames.LockNameUnifiedMetricsStopCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(&c.mu, locknames.LockNameUnifiedMetricsStopCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		casAsync = c.casAsyncCollector
 		fileLockAsync = c.fileLockAsyncCollector
 		return nil
-	})
+	}))
 
 	// Stop collectors outside lock
 	if casAsync != nil {
