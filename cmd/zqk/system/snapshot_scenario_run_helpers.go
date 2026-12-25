@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -37,43 +38,78 @@ type SnapshotScenarioFlags struct {
 	IncludeRefs      bool
 }
 
+var (
+	snapshotStorageFactoryProvider = storage.NewStorageFactory
+	snapshotProxyStorageProvider   = storage.NewProxyStorage
+	snapshotManagerProvider        = storage.NewSnapshotManager
+)
+
+func writeSnapshotOut(out io.Writer, format string, args ...any) {
+	if out == nil {
+		return
+	}
+	if _, err := fmt.Fprintf(out, format, args...); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func readSnapshotStringFlag(f *clipkg.FlagBag, cmd *cobra.Command, name string) string {
+	if cmd.Flags().Lookup(name) == nil {
+		return emptyValue
+	}
+	return f.String(cmd, name)
+}
+
+func readSnapshotStringSliceFlag(f *clipkg.FlagBag, cmd *cobra.Command, name string) []string {
+	if cmd.Flags().Lookup(name) == nil {
+		return nil
+	}
+	return f.StringSlice(cmd, name)
+}
+
+func readSnapshotBoolFlag(f *clipkg.FlagBag, cmd *cobra.Command, name string) bool {
+	if cmd.Flags().Lookup(name) == nil {
+		return false
+	}
+	return f.Bool(cmd, name)
+}
+
+func readSnapshotStringToStringFlag(f *clipkg.FlagBag, cmd *cobra.Command, name string) map[string]string {
+	if cmd.Flags().Lookup(name) == nil {
+		return nil
+	}
+	return f.StringToString(cmd, name)
+}
+
 // parseSnapshotScenarioFlags parses flags from command
 func parseSnapshotScenarioFlags(cmd *cobra.Command) *SnapshotScenarioFlags {
-	target, _ := cmd.Flags().GetString("target")
-	objectIDs, _ := cmd.Flags().GetStringSlice("object-ids")
-	kinds, _ := cmd.Flags().GetStringSlice("kinds")
-	changePolicy, _ := cmd.Flags().GetString("change-policy")
-	adaptors, _ := cmd.Flags().GetStringSlice("adaptors")
-	queryPreset, _ := cmd.Flags().GetString("query-preset")
-	compress, _ := cmd.Flags().GetBool("compress")
-	compressedOutput, _ := cmd.Flags().GetString("compressed-output")
-	dryRun, _ := cmd.Flags().GetBool("dry-run")
-	verbose, _ := cmd.Flags().GetBool("verbose")
-	idPrefix, _ := cmd.Flags().GetString("id-prefix")
-	namespace, _ := cmd.Flags().GetString(objects.KindNamespace)
-	fieldOverrides, _ := cmd.Flags().GetStringToString("field-override")
-	excludePII, _ := cmd.Flags().GetBool("exclude-pii")
-	preserveState, _ := cmd.Flags().GetBool("preserve-state")
-	includeRefs, _ := cmd.Flags().GetBool("include-refs")
-
-	return &SnapshotScenarioFlags{
-		Target:           target,
-		ObjectIDs:        objectIDs,
-		Kinds:            kinds,
-		ChangePolicy:     changePolicy,
-		Adaptors:         adaptors,
-		QueryPreset:      queryPreset,
-		Compress:         compress,
-		CompressedOutput: compressedOutput,
-		DryRun:           dryRun,
-		Verbose:          verbose,
-		IDPrefix:         idPrefix,
-		Namespace:        namespace,
-		FieldOverrides:   fieldOverrides,
-		ExcludePII:       excludePII,
-		PreserveState:    preserveState,
-		IncludeRefs:      includeRefs,
+	if cmd == nil {
+		return &SnapshotScenarioFlags{}
 	}
+
+	var f clipkg.FlagBag
+	flags := &SnapshotScenarioFlags{
+		Target:           readSnapshotStringFlag(&f, cmd, "target"),
+		ObjectIDs:        readSnapshotStringSliceFlag(&f, cmd, "object-ids"),
+		Kinds:            readSnapshotStringSliceFlag(&f, cmd, "kinds"),
+		ChangePolicy:     readSnapshotStringFlag(&f, cmd, "change-policy"),
+		Adaptors:         readSnapshotStringSliceFlag(&f, cmd, "adaptors"),
+		QueryPreset:      readSnapshotStringFlag(&f, cmd, "query-preset"),
+		Compress:         readSnapshotBoolFlag(&f, cmd, "compress"),
+		CompressedOutput: readSnapshotStringFlag(&f, cmd, "compressed-output"),
+		DryRun:           readSnapshotBoolFlag(&f, cmd, "dry-run"),
+		Verbose:          readSnapshotBoolFlag(&f, cmd, "verbose"),
+		IDPrefix:         readSnapshotStringFlag(&f, cmd, "id-prefix"),
+		Namespace:        readSnapshotStringFlag(&f, cmd, objects.KindNamespace),
+		FieldOverrides:   readSnapshotStringToStringFlag(&f, cmd, "field-override"),
+		ExcludePII:       readSnapshotBoolFlag(&f, cmd, "exclude-pii"),
+		PreserveState:    readSnapshotBoolFlag(&f, cmd, "preserve-state"),
+		IncludeRefs:      readSnapshotBoolFlag(&f, cmd, "include-refs"),
+	}
+	if err := f.Err(); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	return flags
 }
 
 // getProjectRootForSnapshot gets project root for snapshot command
@@ -110,34 +146,34 @@ func resolveTargetDirectory(target string) string {
 
 // outputSnapshotConfiguration outputs snapshot configuration to the command stream.
 func outputSnapshotConfiguration(flags *SnapshotScenarioFlags, out io.Writer) {
-	_, _ = fmt.Fprintf(out, "Snapshot Configuration:\n")
-	_, _ = fmt.Fprintf(out, "  Target: %s\n", flags.Target)
-	_, _ = fmt.Fprintf(out, "  Object IDs: %v\n", flags.ObjectIDs)
-	_, _ = fmt.Fprintf(out, "  Kinds: %v\n", flags.Kinds)
-	_, _ = fmt.Fprintf(out, "  Change Policy: %s\n", flags.ChangePolicy)
-	_, _ = fmt.Fprintf(out, "  Adaptors: %v\n", flags.Adaptors)
-	_, _ = fmt.Fprintf(out, "  Dry Run: %v\n", flags.DryRun)
+	writeSnapshotOut(out, "Snapshot Configuration:\n")
+	writeSnapshotOut(out, "  Target: %s\n", flags.Target)
+	writeSnapshotOut(out, "  Object IDs: %v\n", flags.ObjectIDs)
+	writeSnapshotOut(out, "  Kinds: %v\n", flags.Kinds)
+	writeSnapshotOut(out, "  Change Policy: %s\n", flags.ChangePolicy)
+	writeSnapshotOut(out, "  Adaptors: %v\n", flags.Adaptors)
+	writeSnapshotOut(out, "  Dry Run: %v\n", flags.DryRun)
 }
 
 // handleDryRun handles dry run mode; output goes to the command stream.
 func handleDryRun(flags *SnapshotScenarioFlags, out io.Writer) {
-	_, _ = fmt.Fprintf(out, "\nDry run: Would capture snapshot:\n")
-	_, _ = fmt.Fprintf(out, "  - Target: %s\n", flags.Target)
+	writeSnapshotOut(out, "\nDry run: Would capture snapshot:\n")
+	writeSnapshotOut(out, "  - Target: %s\n", flags.Target)
 	if len(flags.ObjectIDs) > 0 {
-		_, _ = fmt.Fprintf(out, "  - Objects: %d specified\n", len(flags.ObjectIDs))
+		writeSnapshotOut(out, "  - Objects: %d specified\n", len(flags.ObjectIDs))
 	}
 	if len(flags.Kinds) > 0 {
-		_, _ = fmt.Fprintf(out, "  - Kinds: %v\n", flags.Kinds)
+		writeSnapshotOut(out, "  - Kinds: %v\n", flags.Kinds)
 	}
-	_, _ = fmt.Fprintf(out, "  - Change Policy: %s\n", flags.ChangePolicy)
+	writeSnapshotOut(out, "  - Change Policy: %s\n", flags.ChangePolicy)
 	if len(flags.Adaptors) > 0 {
-		_, _ = fmt.Fprintf(out, "  - Adaptors: %v\n", flags.Adaptors)
+		writeSnapshotOut(out, "  - Adaptors: %v\n", flags.Adaptors)
 	}
 }
 
 // setupSnapshotStorage sets up storage for snapshot
 func setupSnapshotStorage(ctx context.Context, projectRoot string) (storage.ObjectStorageProvider, *storage.SnapshotManager, error) {
-	storageFactory, err := storage.NewStorageFactory(ctx, projectRoot)
+	storageFactory, err := snapshotStorageFactoryProvider(ctx, projectRoot)
 	if err != nil {
 		return nil, nil, errfmt.Newf("failed to create storage factory").Wrap(err)
 	}
@@ -146,8 +182,8 @@ func setupSnapshotStorage(ctx context.Context, projectRoot string) (storage.Obje
 
 	// Create proxy/queue for snapshot
 	queue := storage.NewSnapshotOperationQueue(10000)
-	proxyStorage := storage.NewProxyStorage(underlyingStorage, queue)
-	snapshotManager := storage.NewSnapshotManager(proxyStorage, queue, underlyingStorage, projectRoot)
+	proxyStorage := snapshotProxyStorageProvider(underlyingStorage, queue)
+	snapshotManager := snapshotManagerProvider(proxyStorage, queue, underlyingStorage, projectRoot)
 
 	return underlyingStorage, snapshotManager, nil
 }
@@ -158,10 +194,10 @@ func outputMetadataDetails(metadata *storage.SnapshotMetadata, verbose bool, out
 		return
 	}
 
-	_, _ = fmt.Fprintf(out, "Captured metadata for %d objects\n", len(metadata.ObjectIDs))
-	_, _ = fmt.Fprintf(out, "  - Hashes: %d\n", len(metadata.Hashes))
-	_, _ = fmt.Fprintf(out, "  - Modification times: %d\n", len(metadata.ModificationTimes))
-	_, _ = fmt.Fprintf(out, "\nObjects captured:\n")
+	writeSnapshotOut(out, "Captured metadata for %d objects\n", len(metadata.ObjectIDs))
+	writeSnapshotOut(out, "  - Hashes: %d\n", len(metadata.Hashes))
+	writeSnapshotOut(out, "  - Modification times: %d\n", len(metadata.ModificationTimes))
+	writeSnapshotOut(out, "\nObjects captured:\n")
 
 	for i, objectID := range metadata.ObjectIDs {
 		hash := metadata.Hashes[objectID]
@@ -182,27 +218,25 @@ func outputMetadataDetails(metadata *storage.SnapshotMetadata, verbose bool, out
 			mtimeStr = mtime.Format("2006-01-02T15:04:05Z")
 		}
 
-		_, _ = fmt.Fprintf(out, "  %d. %s\n", i+1, objectID)
+		writeSnapshotOut(out, "  %d. %s\n", i+1, objectID)
 		if hashPreview != emptyValue {
-			sourceLabel := ""
+			sourceLabel := " (calculated)"
 			if hashSource == "registry" {
 				sourceLabel = " (from registry)"
-			} else {
-				sourceLabel = " (calculated)"
 			}
-			_, _ = fmt.Fprintf(out, "     Hash: %s%s\n", hashPreview, sourceLabel)
+			writeSnapshotOut(out, "     Hash: %s%s\n", hashPreview, sourceLabel)
 		}
 		if mtimeStr != emptyValue {
-			_, _ = fmt.Fprintf(out, "     Modified: %s\n", mtimeStr)
+			writeSnapshotOut(out, "     Modified: %s\n", mtimeStr)
 		}
 	}
 
 	// Summary
 	registryCount, calculatedCount := metadata.CountHashSources()
 	if registryCount > 0 || calculatedCount > 0 {
-		_, _ = fmt.Fprintf(out, "\nHash sources:\n")
-		_, _ = fmt.Fprintf(out, "  - From registry: %d\n", registryCount)
-		_, _ = fmt.Fprintf(out, "  - Calculated: %d\n", calculatedCount)
+		writeSnapshotOut(out, "\nHash sources:\n")
+		writeSnapshotOut(out, "  - From registry: %d\n", registryCount)
+		writeSnapshotOut(out, "  - Calculated: %d\n", calculatedCount)
 	}
 }
 
@@ -231,7 +265,7 @@ func applyAdaptorsToObjects(ctx context.Context, extractedObjects []map[string]a
 	}
 
 	if verbose {
-		_, _ = fmt.Fprintf(out, "Applying adaptors: %v\n", adaptors)
+		writeSnapshotOut(out, "Applying adaptors: %v\n", adaptors)
 	}
 
 	// Create adaptor chain
@@ -254,9 +288,9 @@ func applyAdaptorsToObjects(ctx context.Context, extractedObjects []map[string]a
 	}
 
 	if verbose {
-		_, _ = fmt.Fprintf(out, "Applied adaptors to %d objects\n", len(extractedObjects))
+		writeSnapshotOut(out, "Applied adaptors to %d objects\n", len(extractedObjects))
 		if len(adaptorConfig.IDMapping) > 0 {
-			_, _ = fmt.Fprintf(out, "ID mappings: %d\n", len(adaptorConfig.IDMapping))
+			writeSnapshotOut(out, "ID mappings: %d\n", len(adaptorConfig.IDMapping))
 		}
 	}
 
@@ -270,7 +304,7 @@ func createCompressedSnapshot(extractedObjects []map[string]any, snapshotTimesta
 	}
 
 	if flags.Verbose {
-		_, _ = fmt.Fprintf(out, "Creating compressed snapshot...\n")
+		writeSnapshotOut(out, "Creating compressed snapshot...\n")
 	}
 
 	// Determine output path
@@ -298,13 +332,15 @@ func createCompressedSnapshot(extractedObjects []map[string]any, snapshotTimesta
 				originalSize += int64(len(data))
 			}
 		}
-		compressedData, _ := yaml.Marshal(cs) //nolint:errcheck // Marshal error is non-critical for size calculation
-		compressedSize := int64(len(compressedData))
-		ratio := float64(compressedSize) / float64(originalSize) * 100
-		if originalSize > 0 {
-			_, _ = fmt.Fprintf(out, "Compression: %d bytes -> %d bytes (%.1f%%)\n", originalSize, compressedSize, ratio)
+		compressedData, marshalErr := yaml.Marshal(cs)
+		if marshalErr != nil {
+			logging.LogSwallowedError(marshalErr)
+		} else if originalSize > 0 {
+			compressedSize := int64(len(compressedData))
+			ratio := float64(compressedSize) / float64(originalSize) * 100
+			writeSnapshotOut(out, "Compression: %d bytes -> %d bytes (%.1f%%)\n", originalSize, compressedSize, ratio)
 		}
-		_, _ = fmt.Fprintf(out, "Compressed snapshot saved to: %s\n", compressedOutput)
+		writeSnapshotOut(out, "Compressed snapshot saved to: %s\n", compressedOutput)
 	}
 
 	return compressedOutput, nil
@@ -312,12 +348,12 @@ func createCompressedSnapshot(extractedObjects []map[string]any, snapshotTimesta
 
 // outputSnapshotSuccess outputs success message to the command stream.
 func outputSnapshotSuccess(scenarioObj map[string]any, target string, extractedObjects []map[string]any, snapshotTimestamp time.Time, compressedSnapshotPath string, out io.Writer) {
-	_, _ = fmt.Fprintf(out, "\n✅ Snapshot captured successfully!\n")
-	_, _ = fmt.Fprintf(out, "  Scenario ID: %s\n", scenarioObj[objects.FieldKeyID])
-	_, _ = fmt.Fprintf(out, "  Target: %s\n", target)
-	_, _ = fmt.Fprintf(out, "  Objects: %d\n", len(extractedObjects))
-	_, _ = fmt.Fprintf(out, "  Timestamp: %s\n", snapshotTimestamp.Format(time.RFC3339Nano))
+	writeSnapshotOut(out, "\n✅ Snapshot captured successfully!\n")
+	writeSnapshotOut(out, "  Scenario ID: %s\n", scenarioObj[objects.FieldKeyID])
+	writeSnapshotOut(out, "  Target: %s\n", target)
+	writeSnapshotOut(out, "  Objects: %d\n", len(extractedObjects))
+	writeSnapshotOut(out, "  Timestamp: %s\n", snapshotTimestamp.Format(time.RFC3339Nano))
 	if compressedSnapshotPath != emptyValue {
-		_, _ = fmt.Fprintf(out, "  Compressed: %s\n", compressedSnapshotPath)
+		writeSnapshotOut(out, "  Compressed: %s\n", compressedSnapshotPath)
 	}
 }
