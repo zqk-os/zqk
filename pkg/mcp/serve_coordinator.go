@@ -261,8 +261,8 @@ func (sc *ServeCoordinator) handleReadError(readErr error, serverCtx context.Con
 
 	// Check for EOF (client disconnect)
 	if errors.Is(readErr, io.EOF) {
-		_ = sc.handleClientDisconnect(writer) //nolint:errcheck // Best effort - cleanup on error
-		return io.EOF                         // Return EOF to signal continue in ServeLoop
+		logging.LogSwallowedError(sc.handleClientDisconnect(writer))
+		return io.EOF // Return EOF to signal continue in ServeLoop
 	}
 
 	// TCP/proxy clients often drop with reset/broken-pipe rather than clean EOF.
@@ -271,7 +271,7 @@ func (sc *ServeCoordinator) handleReadError(readErr error, serverCtx context.Con
 	// resets global init state (handleClientDisconnect). Fine for single IDE proxy; multi-conn needs isolation.
 	if isBrokenPipeError(readErr) {
 		sc.server.traceLogf("[MCP_INFO] Client transport closed (%v) — ending connection only", readErr)
-		_ = sc.handleClientDisconnect(writer) //nolint:errcheck // Best effort - cleanup on error
+		logging.LogSwallowedError(sc.handleClientDisconnect(writer))
 		return io.EOF
 	}
 
@@ -315,7 +315,7 @@ func (sc *ServeCoordinator) endConnectionOnly(reason string, writer *bufio.Write
 	MarkSessionDisconnected(sc.server)
 	sc.server.releaseConnectionWriter(writer)
 	if writer != nil {
-		_ = writer.Flush()
+		logging.LogSwallowedError(writer.Flush())
 	}
 	return true
 }
@@ -372,6 +372,34 @@ func (sc *ServeCoordinator) finalizeShutdown(reason string, writer *bufio.Writer
 	return nil
 }
 
+func (sc *ServeCoordinator) notifyIdleTimeoutShutdown() {
+	logging.LogSwallowedError(sc.server.SendMessageToClient(
+		"Server shutting down due to idle timeout. Re-initialization will be required on next request.",
+		"server_shutdown",
+		"low",
+	))
+}
+
+func runInLockLogged(mu sync.Locker, op string, fn func()) {
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
+		mu, op, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	))
+}
+
+func runInRLockLogged(mu *sync.RWMutex, op string, fn func()) {
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(
+		mu, op, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	))
+}
+
 // handleIdleTimeout handles idle timeout during read
 func (sc *ServeCoordinator) handleIdleTimeout(serverCtx context.Context, writer *bufio.Writer, trace bool, traceWriter io.Writer, contextStr string) error {
 	sc.timeoutShutdownsTotal.Add(1)
@@ -385,27 +413,23 @@ func (sc *ServeCoordinator) handleIdleTimeout(serverCtx context.Context, writer 
 
 	// Send notification to client
 	if writer != nil {
-		_ = sc.server.SendMessageToClient( //nolint:errcheck // best-effort shutdown notification during idle timeout teardown
-			"Server shutting down due to idle timeout. Re-initialization will be required on next request.",
-			"server_shutdown",
-			"low",
-		)
+		sc.notifyIdleTimeoutShutdown()
 	}
 
-	_ = sc.server.SendLogInfo("MCP server graceful shutdown: idle timeout during read", //nolint:errcheck // best-effort diagnostic log emission during graceful shutdown
+	logging.LogSwallowedError(sc.server.SendLogInfo("MCP server graceful shutdown: idle timeout during read",
 		map[string]any{
 			objects.FieldKeyReason: ctxErrStr,
 			"idle_timeout":         timeoutDuration,
 			"project_root":         sc.server.GetProjectRoot(),
-		})
+		}))
 
 	if trace {
-		_ = sc.server.SendLogDebug("Graceful shutdown: context cancelled during read", //nolint:errcheck // best-effort diagnostic log emission during graceful shutdown
+		logging.LogSwallowedError(sc.server.SendLogDebug("Graceful shutdown: context cancelled during read",
 			map[string]any{
 				objects.FieldKeyReason: ctxErrStr,
 				"idle_timeout":         timeoutDuration,
 				logMapKeyComponent:     "mcp_server",
-			})
+			}))
 	}
 
 	return sc.finalizeShutdown(reason, writer)
@@ -458,25 +482,21 @@ func (sc *ServeCoordinator) handleContextError(readErr error, writer *bufio.Writ
 
 	// Send notification to client
 	if writer != nil {
-		_ = sc.server.SendMessageToClient( //nolint:errcheck // best-effort shutdown notification during idle timeout teardown
-			"Server shutting down due to idle timeout. Re-initialization will be required on next request.",
-			"server_shutdown",
-			"low",
-		)
+		sc.notifyIdleTimeoutShutdown()
 	}
 
-	_ = sc.server.SendLogInfo("MCP server graceful shutdown: idle timeout (context error)", //nolint:errcheck // best-effort diagnostic log emission during graceful shutdown
+	logging.LogSwallowedError(sc.server.SendLogInfo("MCP server graceful shutdown: idle timeout (context error)",
 		map[string]any{
 			"error":        readErr.Error(),
 			"project_root": sc.server.GetProjectRoot(),
-		})
+		}))
 
 	if trace {
-		_ = sc.server.SendLogDebug("Graceful shutdown: context error during read", //nolint:errcheck // best-effort diagnostic log emission during graceful shutdown
+		logging.LogSwallowedError(sc.server.SendLogDebug("Graceful shutdown: context error during read",
 			map[string]any{
 				"error":            readErr.Error(),
 				logMapKeyComponent: "mcp_server",
-			})
+			}))
 	}
 
 	shutdownReason := fmt.Sprintf("idle timeout (context error, configured: %s): %s", timeoutDuration, readErr.Error())
@@ -506,30 +526,26 @@ func (sc *ServeCoordinator) handleTimeout(serverCtx context.Context, writer *buf
 		return err
 	}
 
-	_ = sc.server.SendLogInfo("MCP server graceful shutdown: idle timeout", //nolint:errcheck // best-effort diagnostic log emission during graceful shutdown
+	logging.LogSwallowedError(sc.server.SendLogInfo("MCP server graceful shutdown: idle timeout",
 		map[string]any{
 			objects.FieldKeyReason: ctxErrStr,
 			"idle_timeout":         timeoutDuration,
 			"project_root":         sc.server.GetProjectRoot(),
 			"trace":                "timeout_expired_in_serve_loop",
 			"loop_iteration":       sc.loopIterationsTotal.Load(),
-		})
+		}))
 
 	if sc.server.canSendNotifications() {
-		_ = sc.server.SendMessageToClient( //nolint:errcheck // best-effort shutdown notification during idle timeout teardown
-			"Server shutting down due to idle timeout. Re-initialization will be required on next request.",
-			"server_shutdown",
-			"low",
-		)
+		sc.notifyIdleTimeoutShutdown()
 	}
 
 	if trace {
-		_ = sc.server.SendLogDebug("Graceful shutdown: context cancelled", //nolint:errcheck // best-effort diagnostic log emission during graceful shutdown
+		logging.LogSwallowedError(sc.server.SendLogDebug("Graceful shutdown: context cancelled",
 			map[string]any{
 				objects.FieldKeyReason: ctxErrStr,
 				"idle_timeout":         timeoutDuration,
 				logMapKeyComponent:     "mcp_server",
-			})
+			}))
 	}
 
 	return sc.finalizeShutdown(reason, writer)
@@ -571,57 +587,41 @@ func (sc *ServeCoordinator) resetServerState() {
 
 	// Clear client ID
 	var oldClientID string
-	_ = concurrency.RunInLockWithLogger(
-		&sc.server.clientIDMu, LockNameMcpServeCoordinatorClearClientId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			oldClientID = sc.server.clientID
-			sc.server.clientID = emptyValue
-			return nil
-		},
-	)
+	runInLockLogged(&sc.server.clientIDMu, LockNameMcpServeCoordinatorClearClientId, func() {
+		oldClientID = sc.server.clientID
+		sc.server.clientID = emptyValue
+	})
 	sc.server.traceLogf("[MCP_DEBUG] Cleared client ID (was: %s)", oldClientID)
 
 	// Clear sequence ID
-	_ = concurrency.RunInLockWithLogger(
-		&sc.server.sequenceIDMu, LockNameMcpServeCoordinatorClearSequenceId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			sc.server.currentSequenceID = emptyValue
-			return nil
-		},
-	)
+	runInLockLogged(&sc.server.sequenceIDMu, LockNameMcpServeCoordinatorClearSequenceId, func() {
+		sc.server.currentSequenceID = emptyValue
+	})
 
 	// Clear current session ID (disconnect callback may still be running; clear so next connection gets fresh session)
 	sc.server.ClearCurrentSessionID()
 
 	// Close client-specific trace file
-	_ = concurrency.RunInLockWithLogger(
-		&sc.server.traceCloserMu, LockNameMcpServeCoordinatorCloseTraceFile, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if sc.server.traceCloser != nil {
-				_ = sc.server.traceCloser.Close() //nolint:errcheck // best-effort trace file close during server shutdown
-				sc.server.traceCloser = nil
-			}
-			return nil
-		},
-	)
+	runInLockLogged(&sc.server.traceCloserMu, LockNameMcpServeCoordinatorCloseTraceFile, func() {
+		if sc.server.traceCloser != nil {
+			logging.LogSwallowedError(sc.server.traceCloser.Close())
+			sc.server.traceCloser = nil
+		}
+	})
 
 	// Reset trace writer
 	sc.resetTraceWriter()
 
 	// Clear tools and prompts
 	var oldToolCount int
-	_ = concurrency.RunInLockWithLogger(
-		&sc.server.toolsMu, LockNameMcpServeCoordinatorClearTools, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			oldToolCount = len(sc.server.tools)
-			sc.server.tools = make(map[string]Tool)
-			sc.server.prompts = make(map[string]Prompt)
-			// Clear caches atomically
-			sc.server.toolsCache.Store([]Tool{})
-			sc.server.promptsCache.Store([]Prompt{})
-			return nil
-		},
-	)
+	runInLockLogged(&sc.server.toolsMu, LockNameMcpServeCoordinatorClearTools, func() {
+		oldToolCount = len(sc.server.tools)
+		sc.server.tools = make(map[string]Tool)
+		sc.server.prompts = make(map[string]Prompt)
+		// Clear caches atomically
+		sc.server.toolsCache.Store([]Tool{})
+		sc.server.promptsCache.Store([]Prompt{})
+	})
 	sc.server.traceLogf("[MCP_DEBUG] Cleared tools and prompts (was %d tools)", oldToolCount)
 
 	// Re-register built-in tools (need to check if secCtx is available)
@@ -636,38 +636,26 @@ func (sc *ServeCoordinator) resetServerState() {
 	RegisterMetricsTools(sc.server)
 	RegisterOnboardingPrompts(sc.server)
 	var newToolCount int
-	_ = concurrency.RunInRLockWithLogger(
-		&sc.server.toolsMu, LockNameMcpServeCoordinatorCountTools, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			newToolCount = len(sc.server.tools)
-			return nil
-		},
-	)
+	runInRLockLogged(&sc.server.toolsMu, LockNameMcpServeCoordinatorCountTools, func() {
+		newToolCount = len(sc.server.tools)
+	})
 	sc.server.traceLogf("[MCP_DEBUG] Re-registered built-in tools (%d tools ready for next client)", newToolCount)
 }
 
 // resetTraceWriter resets trace writer to default (thread-safe)
 func (sc *ServeCoordinator) resetTraceWriter() {
-	_ = concurrency.RunInLockWithLogger(
-		&sc.server.traceWriterMu, LockNameMcpServeCoordinatorResetTraceWriter, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			config := sc.server.config
-			if sc.lifecycle.IsTraceEnabled() {
-				defaultTraceWriter, defaultTraceCloser := openTraceWriter(config, sc.server.GetProjectRoot())
-				sc.server.traceWriter = defaultTraceWriter
-				if defaultTraceCloser != nil {
-					_ = concurrency.RunInLockWithLogger(
-						&sc.server.traceCloserMu, LockNameMcpServeCoordinatorSetTraceCloser, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-						func() error {
-							sc.server.traceCloser = defaultTraceCloser
-							return nil
-						},
-					)
-				}
-			} else {
-				sc.server.traceWriter = os.Stderr
+	runInLockLogged(&sc.server.traceWriterMu, LockNameMcpServeCoordinatorResetTraceWriter, func() {
+		config := sc.server.config
+		if sc.lifecycle.IsTraceEnabled() {
+			defaultTraceWriter, defaultTraceCloser := openTraceWriter(config, sc.server.GetProjectRoot())
+			sc.server.traceWriter = defaultTraceWriter
+			if defaultTraceCloser != nil {
+				runInLockLogged(&sc.server.traceCloserMu, LockNameMcpServeCoordinatorSetTraceCloser, func() {
+					sc.server.traceCloser = defaultTraceCloser
+				})
 			}
-			return nil
-		},
-	)
+		} else {
+			sc.server.traceWriter = os.Stderr
+		}
+	})
 }
