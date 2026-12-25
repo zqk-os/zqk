@@ -110,10 +110,7 @@ func newVerifyCmd() *cobra.Command {
 		pubKeyRef := flags.String(cmd, "pub-key-ref")
 		protectedPathsRef := flags.String(cmd, "protected-paths-ref")
 		writePreCommit := flags.Bool(cmd, "write-precommit")
-		if err := flags.Err(); err != nil {
-			return err
-		}
-		jsonOut, projectRoot, err := cli.JSONOutputAndProjectRoot(cmd, resolveProjectRoot)
+		jsonOut, projectRoot, err := cli.JSONOutputAndProjectRootAfterFlags(cmd, flags.Err(), resolveProjectRoot)
 		if err != nil {
 			return err
 		}

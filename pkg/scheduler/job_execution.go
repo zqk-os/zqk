@@ -320,8 +320,6 @@ func (s *Scheduler) disableOneTimeJobAfterRun(ctx context.Context, job *Schedule
 			WithError(err).
 			Log()
 	}
-	job.Enabled = false
-	job.Status = StatusDisabled
 	s.disableJobInStorage(ctx, job)
 }
 

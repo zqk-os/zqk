@@ -33,7 +33,7 @@ func NewStatusCmd() *cobra.Command {
 		Use: "status",
 	})
 	cli.BindAsyncProgress(statusCmd, func(cmd *cobra.Command, args []string) error {
-		verbose := wave10OptionalFlagBool(cmd, "verbose")
+		verbose := cli.OptionalBoolFlag(cmd, "verbose")
 		return runStatus(cmd, verbose)
 	})
 

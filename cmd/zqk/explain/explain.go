@@ -32,14 +32,6 @@ func getStringFlag(cmd *cobra.Command, name string) string {
 	return val
 }
 
-func getBoolFlag(cmd *cobra.Command, name string) bool {
-	val, err := cmd.Flags().GetBool(name)
-	if err != nil {
-		return false
-	}
-	return val
-}
-
 func validateExplainFormat(formatFlag string) (string, error) {
 	formatNorm := strings.ToLower(strings.TrimSpace(formatFlag))
 	switch formatNorm {
@@ -239,7 +231,7 @@ func runExplain(cmd *cobra.Command, args []string) error {
 		ctx := proc.OperationContext()
 		secCtx := proc.SecurityContext()
 
-		syncFlag := getBoolFlag(cmd, "sync")
+		syncFlag := cli.OptionalBoolFlag(cmd, "sync")
 		schemeFlag := strings.TrimSpace(getStringFlag(cmd, "scheme"))
 		schemeChanged := cmd.Flags().Changed("scheme")
 		explicitCustomScheme := schemeChanged && schemeFlag != "" && schemeFlag != acronyms.KernelAcronymsSchemeID

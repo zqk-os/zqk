@@ -12,6 +12,7 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/events"
 	"github.com/zqk-os/zqk/pkg/paths"
 	steerpkg "github.com/zqk-os/zqk/pkg/steer"
@@ -62,14 +63,6 @@ func getRegistry(projectRoot string) *vectorpkg.Registry {
 	return reg
 }
 
-func getBoolFlag(cmd *cobra.Command, name string) bool {
-	val, err := cmd.Flags().GetBool(name)
-	if err != nil {
-		return false
-	}
-	return val
-}
-
 func getStringFlag(cmd *cobra.Command, name string) string {
 	val, err := cmd.Flags().GetString(name)
 	if err != nil {
@@ -113,7 +106,7 @@ func writeVectorStructured(cmd *cobra.Command, format string, payload any) (bool
 }
 
 func runVectorList(cmd *cobra.Command, args []string) error {
-	prioritized := getBoolFlag(cmd, "prioritized")
+	prioritized := cli.OptionalBoolFlag(cmd, "prioritized")
 	format := getStringFlag(cmd, "format")
 	if err := validateVectorFormat(format, "list"); err != nil {
 		return err
@@ -179,7 +172,7 @@ func evaluateTargetVectors(
 }
 
 func runVectorEvaluate(cmd *cobra.Command, args []string) error {
-	all := getBoolFlag(cmd, "all")
+	all := cli.OptionalBoolFlag(cmd, "all")
 	format := getStringFlag(cmd, "format")
 	if err := validateVectorFormat(format, "evaluate"); err != nil {
 		return err

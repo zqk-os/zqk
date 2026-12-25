@@ -33,8 +33,8 @@ func runRecover(cmd *cobra.Command, args []string) error {
 
 		ctx := proc.OperationContext()
 		secCtx := proc.SecurityContext()
-		staleFlag := readRecoverBoolFlag(cmd, "stale")
-		allFlag := readRecoverBoolFlag(cmd, "all")
+		staleFlag := cli.OptionalBoolFlag(cmd, "stale")
+		allFlag := cli.OptionalBoolFlag(cmd, "all")
 
 		planID, err := resolveRecoverPlanID(ctx, proc, args, allFlag)
 		if err != nil {
@@ -72,17 +72,6 @@ func runRecover(cmd *cobra.Command, args []string) error {
 
 		return nil
 	})(cmd, args)
-}
-
-func readRecoverBoolFlag(cmd *cobra.Command, name string) bool {
-	if cmd == nil {
-		return false
-	}
-	val, err := cmd.Flags().GetBool(name)
-	if err != nil {
-		return false
-	}
-	return val
 }
 
 func writeRecoverOutput(cmd *cobra.Command, proc *cli.Processor, msg string) {

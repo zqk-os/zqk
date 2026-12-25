@@ -45,9 +45,18 @@ func ProcessorWithProjectRoot(cmd *cobra.Command, fallback func(*cobra.Command) 
 
 // JSONOutputAndProjectRoot reads the json flag and resolves the command project root.
 func JSONOutputAndProjectRoot(cmd *cobra.Command, resolve func(*cobra.Command) (string, error)) (bool, string, error) {
-	jsonOut := optionalBoolFlag(cmd, "json")
+	jsonOut := OptionalBoolFlag(cmd, "json")
 	projectRoot, err := resolve(cmd)
 	return jsonOut, projectRoot, err
+}
+
+// JSONOutputAndProjectRootAfterFlags validates a prior flag-read error before reading
+// the json flag and resolving the command project root.
+func JSONOutputAndProjectRootAfterFlags(cmd *cobra.Command, flagErr error, resolve func(*cobra.Command) (string, error)) (bool, string, error) {
+	if flagErr != nil {
+		return false, sharedCommandEmptyValue, flagErr
+	}
+	return JSONOutputAndProjectRoot(cmd, resolve)
 }
 
 // ParseExpiresInDuration parses a positive --expires-in duration.
@@ -65,19 +74,34 @@ func ParseExpiresInDuration(expiresInStr string) (time.Duration, error) {
 
 // AttestationSelectionFlags reads the staged, range, and attestation flags.
 func AttestationSelectionFlags(cmd *cobra.Command) (staged bool, commitRange, attestID string) {
-	staged = optionalBoolFlag(cmd, "staged")
+	staged = OptionalBoolFlag(cmd, "staged")
 	commitRange = optionalStringFlag(cmd, "range")
 	attestID = optionalStringFlag(cmd, "attestation")
 	return staged, commitRange, attestID
 }
 
-func optionalBoolFlag(cmd *cobra.Command, name string) bool {
+// OptionalBoolFlag reads a boolean flag, returning false when cmd is nil,
+// the flag is undefined, or reading the flag fails.
+func OptionalBoolFlag(cmd *cobra.Command, name string) bool {
+	if cmd == nil || cmd.Flags().Lookup(name) == nil {
+		return false
+	}
 	val, err := cmd.Flags().GetBool(name)
 	if err != nil {
 		logging.LogSwallowedError(err)
 		return false
 	}
 	return val
+}
+
+// RequireContextAndLogger returns the command CLI context and its profile logger,
+// or an error when the command context has not been initialized.
+func RequireContextAndLogger(cmd *cobra.Command) (*Context, logging.Logger, error) {
+	ctx := GetContext(cmd)
+	if ctx == nil {
+		return nil, nil, errfmt.Errorf("failed to get context")
+	}
+	return ctx, logging.GetLoggerFromProfile(ctx.Profile), nil
 }
 
 func optionalStringFlag(cmd *cobra.Command, name string) string {

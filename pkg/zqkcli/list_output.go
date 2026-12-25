@@ -54,15 +54,6 @@ func writeBestEffortListOutput(cmd *cobra.Command, data []byte) {
 	}
 }
 
-func appendNonEmptyObjectIDs(ids []string, objs []map[string]any) []string {
-	for _, obj := range objs {
-		if id := objects.GetString(obj, objects.FieldKeyID); id != emptyValue {
-			ids = append(ids, id)
-		}
-	}
-	return ids
-}
-
 func outputAllInternalTable(cmd *cobra.Command, allResults []map[string]any, kindCounts map[string]int, kindTruncated map[string]bool, builtInOnly, internalOnly, allObjects bool) {
 	filterDesc := internalListFilterDescription(builtInOnly, internalOnly, allObjects)
 
@@ -137,10 +128,10 @@ func outputListIDsOnly(cmd *cobra.Command, result *storage.QueryResult, format c
 
 	if len(result.Groups) > 0 {
 		for _, groupObjs := range result.Groups {
-			ids = appendNonEmptyObjectIDs(ids, groupObjs)
+			ids = objects.AppendNonEmptyObjectIDs(ids, groupObjs)
 		}
 	} else {
-		ids = appendNonEmptyObjectIDs(ids, result.Objects)
+		ids = objects.AppendNonEmptyObjectIDs(ids, result.Objects)
 	}
 
 	sort.Strings(ids)

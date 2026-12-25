@@ -36,7 +36,7 @@ func runMaterializeAgentChatChannel(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return err
 		}
-		dryRun := wave10OptionalFlagBool(cmd, "dry-run")
+		dryRun := cli.OptionalBoolFlag(cmd, "dry-run")
 
 		ctx := proc.OperationContext()
 		obj, readErr := proc.Storage().Read(ctx, proc.SecurityContext(), feedID)

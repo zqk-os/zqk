@@ -11,7 +11,6 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
-	"github.com/zqk-os/zqk/pkg/gotestparse"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	schedpkg "github.com/zqk-os/zqk/pkg/scheduler"
@@ -104,18 +103,7 @@ func collectSchedulerExecutionLogFailures(schedulerLogsDir string, cfg *testFail
 		if objects.GetString(entry, objects.FieldKeyEventType) != schedulerStateFailed {
 			return
 		}
-		if !strings.Contains(objects.GetString(entry, objects.FieldKeyCommand), "go test") {
-			return
-		}
-		stderr := objects.GetString(entry, "stderr")
-		if stderr == emptyValue {
-			return
-		}
-		summary, err := gotestparse.ParseGoTestOutput(stderr)
-		if err != nil || summary.FailedCount <= 0 {
-			return
-		}
-		for _, test := range summary.FailedTestList {
+		for _, test := range parseGoTestFailuresFromExecLogEntry(entry) {
 			pkg := test.PackagePath
 			if cfg.PackageFilter != emptyValue && !strings.Contains(pkg, cfg.PackageFilter) {
 				continue

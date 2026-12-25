@@ -7,8 +7,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/paths"
 
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -23,6 +25,35 @@ func EvaluateCommandSchedulerState(cmd *cobra.Command, resolveRoot func(string) 
 		allowDegraded = v
 	}
 	return root, running, allowDegraded
+}
+
+// SchedulerGuardConfig configures EnforceSchedulerGuard for a command group.
+type SchedulerGuardConfig struct {
+	ResolveRoot   func(string) string
+	CheckRunning  func(string) bool
+	EvaluateGuard func(running, allowDegraded bool) (block bool, warn bool)
+	BlockedMsg    string
+	OnWarn        func(cmd *cobra.Command)
+}
+
+// EnforceSchedulerGuard evaluates scheduler availability for cmd and enforces
+// blocking (with optional interactive auto-restart) or degraded-mode warnings.
+func EnforceSchedulerGuard(cmd *cobra.Command, cfg SchedulerGuardConfig) error {
+	projectRoot, running, allowDegraded := EvaluateCommandSchedulerState(cmd, cfg.ResolveRoot, cfg.CheckRunning)
+	block, warn := cfg.EvaluateGuard(running, allowDegraded)
+	if block {
+		if Confirm("Scheduler daemon is down. Attempt auto-restart? [y/N]") {
+			if err := AutoRestartDaemon(projectRoot); err != nil {
+				return errfmt.Errorf("failed to auto-restart daemon: %v", err)
+			}
+			return nil
+		}
+		return errfmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations(cfg.BlockedMsg))
+	}
+	if warn && cfg.OnWarn != nil {
+		cfg.OnWarn(cmd)
+	}
+	return nil
 }
 
 // Confirm prompts the user for a yes/no confirmation.

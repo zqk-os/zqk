@@ -61,17 +61,9 @@ func readStringFlagOrDefault(cmd *cobra.Command, name string) string {
 	return val
 }
 
-func readBoolFlagOrDefault(cmd *cobra.Command, name string) bool {
-	val, err := cmd.Flags().GetBool(name)
-	if err != nil {
-		return false
-	}
-	return val
-}
-
 func readRefAddOptions(cmd *cobra.Command) refAddOptions {
-	override := readBoolFlagOrDefault(cmd, "override")
-	if readBoolFlagOrDefault(cmd, "force") {
+	override := cli.OptionalBoolFlag(cmd, "override")
+	if cli.OptionalBoolFlag(cmd, "force") {
 		override = true
 	}
 	return refAddOptions{
@@ -83,10 +75,10 @@ func readRefAddOptions(cmd *cobra.Command) refAddOptions {
 
 func readRefRemoveOptions(cmd *cobra.Command) refRemoveOptions {
 	return refRemoveOptions{
-		allFlag:       readBoolFlagOrDefault(cmd, "all"),
+		allFlag:       cli.OptionalBoolFlag(cmd, "all"),
 		kindFlag:      readStringFlagOrDefault(cmd, "kind"),
 		explicitField: readStringFlagOrDefault(cmd, "field"),
-		parkFlag:      readBoolFlagOrDefault(cmd, "park"),
+		parkFlag:      cli.OptionalBoolFlag(cmd, "park"),
 	}
 }
 

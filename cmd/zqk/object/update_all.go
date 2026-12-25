@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"strings"
-	"time"
 
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
@@ -196,17 +195,15 @@ func applySingleUpdateAllMutation(
 func flushUpdateAllVisibility(cmd *cobra.Command, proc *cli.Processor, kind string, useBulkInvalidation bool) {
 	// Write-behind: update --all performs many Updates; flush once after a non-dry run so the next
 	// zqk process sees CAS (same contract as object update, bulk create, bulk update, bulk delete).
-	flushCtx, cancelFlush := storage.DurabilityFlushContext()
-	defer cancelFlush()
-	t0 := time.Now()
-	if err := storage.EnsureCLIObjectMutationVisibleForProvider(flushCtx, proc.Storage(), proc.ProjectRoot(), []string{kind}); err != nil {
+	duration, err := executeDurabilityFlush(proc, []string{kind})
+	if err != nil {
 		logging.FluentEvent(proc.Logger()).Warn("Persist flush after object update --all timed out, but objects are updated").
 			WithError(err).
 			Kind(kind).
 			Log()
 		fmt.Fprintln(cmd.ErrOrStderr(), color.YellowString("Warning: Update all completed, but index refresh is delayed."))
 	}
-	logSlowCLIObjectMutationFlush(proc.Logger(), "update_all", "(bulk)", []string{kind}, time.Since(t0), 0)
+	logSlowCLIObjectMutationFlush(proc.Logger(), "update_all", "(bulk)", []string{kind}, duration, 0)
 	if useBulkInvalidation {
 		performBulkCacheInvalidation(kind, proc)
 	}

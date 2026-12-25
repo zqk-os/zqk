@@ -44,15 +44,10 @@ func (sb *ScenarioBuilder) resolveInitialLifecycleStatus(obj map[string]any, kin
 		return "proposed"
 	}
 
-	if lifecycle == nil || len(lifecycle.Statuses) == 0 {
-		return "proposed"
+	if status := lifecycle.InitialStatus(); status != emptyValue {
+		return status
 	}
-	for _, status := range lifecycle.Statuses {
-		if status.Origin {
-			return status.Value
-		}
-	}
-	return lifecycle.Statuses[0].Value
+	return "proposed"
 }
 
 func (sb *ScenarioBuilder) tryBuildInstance(obj map[string]any, kind, schemaVersion, id, statusValue string) (map[string]any, bool) {

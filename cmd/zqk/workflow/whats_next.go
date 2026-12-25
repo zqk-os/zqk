@@ -688,26 +688,8 @@ func resolvePriorityPlanForWhatsNext(ctx context.Context, sp workflowStorage, ex
 }
 
 func lookupExplicitWhatsNextPlan(ctx context.Context, sp workflowStorage, secCtx *pkgctx.SecurityContext, explicit string, personaIDs []string) (string, *whatsNextPriorityPlan, bool) {
-	if obj, err := sp.Read(ctx, secCtx, explicit); err == nil && obj != nil && hasPersonaMatch(obj, personaIDs) {
+	if obj, ok := whatsnext.FindExplicitPlanObject(ctx, sp, secCtx, explicit, personaIDs); ok {
 		pID, pSumm := summarizePriorityPlan(obj)
-		return pID, pSumm, true
-	}
-	storageCtx := pkgctx.GetStorageContext()
-	fields := []string{objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyActiveOrder, objects.FieldKeyPersonaRefs}
-	res, lerr := sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
-		ById(objects.KindPriorityPlan, explicit).
-		Limit(1).
-		IncludeFields(fields...).
-		Build())
-	if lerr != nil || len(res.Objects) == 0 {
-		res, lerr = sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
-			ById(objects.KindStrategicPlan, explicit).
-			Limit(1).
-			IncludeFields(fields...).
-			Build())
-	}
-	if lerr == nil && len(res.Objects) > 0 && hasPersonaMatch(res.Objects[0], personaIDs) {
-		pID, pSumm := summarizePriorityPlan(res.Objects[0])
 		return pID, pSumm, true
 	}
 	return "", nil, false

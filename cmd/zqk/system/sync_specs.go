@@ -33,7 +33,7 @@ func runSyncSpecs(cmd *cobra.Command, _ []string) error {
 		return errfmt.Errorf("project root not found")
 	}
 
-	dryRun := wave10OptionalFlagBool(cmd, syncSpecsFlagDryRun)
+	dryRun := cli.OptionalBoolFlag(cmd, syncSpecsFlagDryRun)
 	res, err := bootstrap.SyncBuiltinSpecs(projectRoot, bootstrap.SyncSpecsOptions{
 		DryRun: dryRun,
 	})

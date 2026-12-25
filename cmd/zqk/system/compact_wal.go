@@ -23,7 +23,7 @@ func runCompactWAL(cmd *cobra.Command, args []string) error {
 			return errfmt.Errorf("project root not found")
 		}
 
-		force := wave10OptionalFlagBool(cmd, "force")
+		force := cli.OptionalBoolFlag(cmd, "force")
 		if !force {
 			running, pid, runErr := schedulerpkg.IsSchedulerRunning(projectRoot)
 			if runErr == nil && running {

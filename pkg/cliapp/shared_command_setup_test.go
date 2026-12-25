@@ -111,6 +111,24 @@ func TestJSONOutputAndProjectRoot(t *testing.T) {
 	require.ErrorIs(t, err, wantErr)
 	assert.True(t, jsonOut)
 	assert.Empty(t, root)
+
+	flagErr := errors.New("bad flag")
+	resolved := false
+	jsonOut, root, err = JSONOutputAndProjectRootAfterFlags(cmd, flagErr, func(*cobra.Command) (string, error) {
+		resolved = true
+		return "/proj", nil
+	})
+	require.ErrorIs(t, err, flagErr)
+	assert.False(t, jsonOut)
+	assert.Empty(t, root)
+	assert.False(t, resolved)
+
+	jsonOut, root, err = JSONOutputAndProjectRootAfterFlags(cmd, nil, func(*cobra.Command) (string, error) {
+		return "/proj", nil
+	})
+	require.NoError(t, err)
+	assert.True(t, jsonOut)
+	assert.Equal(t, "/proj", root)
 }
 
 func TestParseAndWithExpiresInDuration(t *testing.T) {
@@ -247,4 +265,39 @@ func TestCheckedFlags_AndSkillSealVersionAndIssuer(t *testing.T) {
 	noIssuerCmd.Flags().String("version", "1.0.0", "")
 	_, _, err = SkillSealVersionAndIssuer(noIssuerCmd)
 	require.Error(t, err)
+}
+
+func TestOptionalBoolFlag_AllPaths(t *testing.T) {
+	t.Parallel()
+
+	assert.False(t, OptionalBoolFlag(nil, "verbose"))
+
+	cmd := &cobra.Command{Use: "opt-bool"}
+	assert.False(t, OptionalBoolFlag(cmd, "missing"))
+
+	cmd.Flags().String("mode", "fast", "")
+	assert.False(t, OptionalBoolFlag(cmd, "mode"))
+
+	cmd.Flags().Bool("verbose", false, "")
+	assert.False(t, OptionalBoolFlag(cmd, "verbose"))
+
+	require.NoError(t, cmd.Flags().Set("verbose", "true"))
+	assert.True(t, OptionalBoolFlag(cmd, "verbose"))
+}
+
+func TestRequireContextAndLogger(t *testing.T) {
+	cmdMissing := &cobra.Command{Use: "missing-ctx"}
+	SetContext(cmdMissing, nil)
+	ctx, logger, err := RequireContextAndLogger(cmdMissing)
+	require.Error(t, err)
+	assert.Nil(t, ctx)
+	assert.Nil(t, logger)
+	assert.Contains(t, err.Error(), "failed to get context")
+
+	cmdPresent := &cobra.Command{Use: "present-ctx"}
+	SetContext(cmdPresent, ContextForProjectRoot("/tmp/proj"))
+	ctx, logger, err = RequireContextAndLogger(cmdPresent)
+	require.NoError(t, err)
+	require.NotNil(t, ctx)
+	require.NotNil(t, logger)
 }

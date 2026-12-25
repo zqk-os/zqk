@@ -208,12 +208,7 @@ func inferReferenceKind(fieldName string) string {
 
 // getStatusFromLifecycle extracts status value from lifecycle
 func getStatusFromLifecycle(lifecycle *objects.Lifecycle) string {
-	for _, status := range lifecycle.Statuses {
-		if status.Origin {
-			return status.Value
-		}
-	}
-	return lifecycle.Statuses[0].Value
+	return lifecycle.InitialStatus()
 }
 
 // getEnumValue extracts enum value from validation constraints

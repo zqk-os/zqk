@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cliapp"
-	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
 )
@@ -50,18 +49,12 @@ func runObjectSchedulerGuard(cmd *cobra.Command, args []string) error {
 	if req == schedulerRequirementNone {
 		return nil
 	}
-	projectRoot, running, allowDegraded := cli.EvaluateCommandSchedulerState(cmd, resolveProjectRootForSchedulerGuard, schedulerRunningChecker)
-	block, warn := evaluateSchedulerGuard(req, running, allowDegraded)
-	_ = warn
-	if block {
-		if cli.Confirm("Scheduler daemon is down. Attempt auto-restart? [y/N]") {
-			if err := cli.AutoRestartDaemon(projectRoot); err != nil {
-				return errfmt.Errorf("failed to auto-restart daemon: %v", err)
-			}
-			// Allow the command to proceed after restart
-			return nil
-		}
-		return errfmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("scheduler daemon is not running; object command %q requires scheduler-backed maintenance/caches. Start it with 'zqk scheduler start' or re-run with --allow-degraded", cmd.Name())))
-	}
-	return nil
+	return cli.EnforceSchedulerGuard(cmd, cli.SchedulerGuardConfig{
+		ResolveRoot:  resolveProjectRootForSchedulerGuard,
+		CheckRunning: schedulerRunningChecker,
+		EvaluateGuard: func(running, allowDegraded bool) (bool, bool) {
+			return evaluateSchedulerGuard(req, running, allowDegraded)
+		},
+		BlockedMsg: paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("scheduler daemon is not running; object command %q requires scheduler-backed maintenance/caches. Start it with 'zqk scheduler start' or re-run with --allow-degraded", cmd.Name())),
+	})
 }
