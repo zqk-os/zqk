@@ -36,6 +36,7 @@ const (
 	lockMinTimeout                   = 10 * time.Millisecond
 	lockMaxTimeoutDefault            = 30 * time.Second
 	callbackQueueLockTimeout         = 10 * time.Second
+	reverseReferenceIndexLockTimeout = 2 * time.Second
 	lockMaxTimeoutSpecBase           = 60 * time.Second
 	lockMaxTimeoutSpecHighContention = 90 * time.Second
 	lockMaxTimeoutSpecExtreme        = 120 * time.Second
@@ -115,8 +116,21 @@ var lockOperationOverheads = map[string]time.Duration{
 	"callback_queue_start_processing":   callbackQueueLockTimeout,
 	"callback_queue_recreate_stopch":    callbackQueueLockTimeout,
 	"callback_processor_process_direct": 2 * time.Second,
-	"concurrent_test":                   500 * time.Millisecond,
-	lockOperationDefault:                lockOverhead50ms,
+	// ReverseReferenceIndex preserves sub-millisecond off-lock merges (Plan 150),
+	// but 2-vCPU CI -race scheduling delays and GC pauses exceed the 61ms default.
+	"reverse_reference_index_add_reference":       reverseReferenceIndexLockTimeout,
+	"reverse_reference_index_clear":               reverseReferenceIndexLockTimeout,
+	"reverse_reference_index_get_dependents":      reverseReferenceIndexLockTimeout,
+	"reverse_reference_index_get_referenced_ids":  reverseReferenceIndexLockTimeout,
+	"reverse_reference_index_load":                reverseReferenceIndexLockTimeout,
+	"reverse_reference_index_referenced_id_count": reverseReferenceIndexLockTimeout,
+	"reverse_reference_index_remove_object":       reverseReferenceIndexLockTimeout,
+	"reverse_reference_index_remove_reference":    reverseReferenceIndexLockTimeout,
+	"reverse_reference_index_save_get_count":      reverseReferenceIndexLockTimeout,
+	"reverse_reference_index_save_prepare":        reverseReferenceIndexLockTimeout,
+	"reverse_reference_index_update_references":   reverseReferenceIndexLockTimeout,
+	"concurrent_test":                             500 * time.Millisecond,
+	lockOperationDefault:                          lockOverhead50ms,
 }
 
 func scaleTimeoutByContention(timeout time.Duration, contentionRate float64) time.Duration {
