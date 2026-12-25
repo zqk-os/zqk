@@ -160,7 +160,7 @@ func acquireLockWithStrategy(strategy FileLockStrategy, lockPath string, timeout
 	}
 
 	if err := fileLock.LockWithTimeout(timeout); err != nil {
-		_ = fileLock.Close()
+		logging.LogSwallowedError(fileLock.Close())
 		metrics := GetFileLockStrategyMetrics()
 		if strings.Contains(err.Error(), "timeout") {
 			metrics.RecordTimeout(strategy.Name(), resourceType)

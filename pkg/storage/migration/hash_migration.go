@@ -50,44 +50,19 @@ type MigrationResult struct {
 	OldHashFiles   []string // List of old .hash files that were migrated
 }
 
-// Migrate migrates all individual .hash files to hash index files
-// Returns a MigrationResult with statistics about the migration
-func (hm *HashMigration) Migrate(dryRun bool) (*MigrationResult, error) {
-	result := &MigrationResult{
-		KindsProcessed: []string{},
-		HashesMigrated: 0,
-		HashesSkipped:  0,
-		Errors:         []error{},
-		OldHashFiles:   []string{},
-	}
-
+func (hm *HashMigration) collectPendingHashes(hashFiles []string, result *MigrationResult) (map[string]map[string]string, map[string][]string) {
 	// Map to track hashes and source .hash files by kind so we never delete files
 	// for a kind whose registry.Load() or registry.Save() failed.
 	hashesByKind := make(map[string]map[string]string) // kind -> filename -> hash
 	oldHashFilesByKind := make(map[string][]string)
 
-	// Scan for all .hash files
-	hashFiles, err := hm.findHashFiles()
-	if err != nil {
-		return nil, errfmt.Newf(storage.ConstMiscFailedToFindHashFiles).Wrap(err)
-	}
-
-	if hm.verbose && hm.logger != nil {
-		storage.StorageLog(hm.logger.Logger()).Info(storage.LogEventStorageHashMigrationFoundFilesInfo).
-			Int("count", len(hashFiles)).
-			Log()
-	}
-
-	// Process each hash file
 	for _, hashFile := range hashFiles {
-		// Determine object kind from directory
 		kind, filename, err := hm.parseHashFile(hashFile)
 		if err != nil {
 			result.Errors = append(result.Errors, errfmt.Errorf(storage.ConstMiscFailedToParseSW, hashFile, err))
 			continue
 		}
 
-		// Read hash value from .hash file
 		hash, err := fileutil.ReadFile(hashFile)
 		if err != nil {
 			result.Errors = append(result.Errors, errfmt.Errorf(storage.ConstMiscFailedToReadSW, hashFile, err))
@@ -100,18 +75,15 @@ func (hm *HashMigration) Migrate(dryRun bool) (*MigrationResult, error) {
 			continue
 		}
 
-		// Initialize kind map if needed
 		if hashesByKind[kind] == nil {
 			hashesByKind[kind] = make(map[string]string)
 		}
 
-		// Check if hash already exists in index (if it does, skip)
 		kindDir := hm.getKindDirectory(kind)
 		registry := storage.NewHashRegistry(pkgctx.NewSystemContext(), kind, kindDir)
 		if err := registry.Load(); err == nil {
 			if existingHash := registry.GetHash(filename); existingHash != "" {
 				if existingHash == hashStr {
-					// Hash already exists in index, skip
 					result.HashesSkipped++
 					if hm.verbose && hm.logger != nil {
 						storage.StorageLog(hm.logger.Logger()).Debug(storage.LogEventStorageHashMigrationSkippingIndexedDebug).
@@ -120,18 +92,19 @@ func (hm *HashMigration) Migrate(dryRun bool) (*MigrationResult, error) {
 					}
 					continue
 				}
-				// Hash mismatch - this is a conflict
 				result.Errors = append(result.Errors, errfmt.Errorf(storage.ConstMiscHashMismatchForSIndexHasSHashFileHasS, filename, existingHash, hashStr))
 				continue
 			}
 		}
 
-		// Add to migration map
 		hashesByKind[kind][filename] = hashStr
 		oldHashFilesByKind[kind] = append(oldHashFilesByKind[kind], hashFile)
 	}
 
-	// Write hash indexes for each kind in deterministic sorted order
+	return hashesByKind, oldHashFilesByKind
+}
+
+func (hm *HashMigration) writeKindHashRegistries(hashesByKind map[string]map[string]string, oldHashFilesByKind map[string][]string, dryRun bool, result *MigrationResult) {
 	kinds := make([]string, 0, len(hashesByKind))
 	for kind := range hashesByKind {
 		kinds = append(kinds, kind)
@@ -146,19 +119,15 @@ func (hm *HashMigration) Migrate(dryRun bool) (*MigrationResult, error) {
 
 		kindDir := hm.getKindDirectory(kind)
 		registry := storage.NewHashRegistry(pkgctx.NewSystemContext(), kind, kindDir)
-
-		// Load existing registry (if any)
 		if err := registry.Load(); err != nil && !fileutil.IsNotExist(err) {
 			result.Errors = append(result.Errors, errfmt.Errorf(storage.ConstMiscFailedToLoadExistingRegistryForSW, kind, err))
 			continue
 		}
 
-		// Add migrated hashes
 		for filename, hash := range hashes {
 			registry.SetHash(filename, hash)
 		}
 
-		// Save registry
 		if !dryRun {
 			if err := registry.Save(); err != nil {
 				result.Errors = append(result.Errors, errfmt.Errorf(storage.ConstMiscFailedToSaveRegistryForSW, kind, err))
@@ -183,18 +152,47 @@ func (hm *HashMigration) Migrate(dryRun bool) (*MigrationResult, error) {
 		result.OldHashFiles = append(result.OldHashFiles, oldHashFilesByKind[kind]...)
 		result.KindsProcessed = append(result.KindsProcessed, kind)
 	}
+}
 
-	// Remove old .hash files if not dry run (only for kinds whose registry saved cleanly)
-	if !dryRun && len(result.OldHashFiles) > 0 {
-		for _, oldHashFile := range result.OldHashFiles {
-			if err := fileutil.Remove(oldHashFile); err != nil {
-				result.Errors = append(result.Errors, errfmt.Errorf(storage.ConstMiscFailedToRemoveSW, oldHashFile, err))
-			} else if hm.verbose && hm.logger != nil {
-				storage.StorageLog(hm.logger.Logger()).Info(storage.LogEventStorageHashMigrationRemovedOldFileInfo).
-					String("file", oldHashFile).
-					Log()
-			}
+func (hm *HashMigration) cleanupOldHashFiles(oldHashFiles []string, result *MigrationResult) {
+	for _, oldHashFile := range oldHashFiles {
+		if err := fileutil.Remove(oldHashFile); err != nil {
+			result.Errors = append(result.Errors, errfmt.Errorf(storage.ConstMiscFailedToRemoveSW, oldHashFile, err))
+		} else if hm.verbose && hm.logger != nil {
+			storage.StorageLog(hm.logger.Logger()).Info(storage.LogEventStorageHashMigrationRemovedOldFileInfo).
+				String("file", oldHashFile).
+				Log()
 		}
+	}
+}
+
+// Migrate migrates all individual .hash files to hash index files
+// Returns a MigrationResult with statistics about the migration
+func (hm *HashMigration) Migrate(dryRun bool) (*MigrationResult, error) {
+	result := &MigrationResult{
+		KindsProcessed: []string{},
+		HashesMigrated: 0,
+		HashesSkipped:  0,
+		Errors:         []error{},
+		OldHashFiles:   []string{},
+	}
+
+	hashFiles, err := hm.findHashFiles()
+	if err != nil {
+		return nil, errfmt.Newf(storage.ConstMiscFailedToFindHashFiles).Wrap(err)
+	}
+
+	if hm.verbose && hm.logger != nil {
+		storage.StorageLog(hm.logger.Logger()).Info(storage.LogEventStorageHashMigrationFoundFilesInfo).
+			Int("count", len(hashFiles)).
+			Log()
+	}
+
+	hashesByKind, oldHashFilesByKind := hm.collectPendingHashes(hashFiles, result)
+	hm.writeKindHashRegistries(hashesByKind, oldHashFilesByKind, dryRun, result)
+
+	if !dryRun && len(result.OldHashFiles) > 0 {
+		hm.cleanupOldHashFiles(result.OldHashFiles, result)
 	}
 
 	return result, nil

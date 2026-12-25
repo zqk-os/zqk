@@ -85,14 +85,14 @@ func (m *FileLockStrategyMetrics) RecordAcquisition(strategyName, resourceType s
 		return
 	}
 	m.strategyEventsTotal.Add(1)
-	_ = concurrency.RunInLockOrLog(&m.mu, locknames.LockNameFileLockStrategyMetricsRecordAcquisition, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(&m.mu, locknames.LockNameFileLockStrategyMetricsRecordAcquisition, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		m.StrategyAcquisitions[strategyName]++
 		if _, ok := m.ResourceTypeCounts[resourceType]; !ok {
 			m.resourceTypesTrackedTotal.Add(1)
 		}
 		m.ResourceTypeCounts[resourceType]++
 		return nil
-	})
+	}))
 
 	m.TotalLockDuration.Add(int64(lockDuration))
 
@@ -125,11 +125,11 @@ func (m *FileLockStrategyMetrics) RecordFailure(strategyName, resourceType strin
 	if !metricsrecording.Enabled() {
 		return
 	}
-	_ = concurrency.RunInLockOrLog(&m.mu, locknames.LockNameFileLockStrategyRecordFailure, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(&m.mu, locknames.LockNameFileLockStrategyRecordFailure, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		m.StrategyFailures[strategyName]++
 		m.ResourceContention[resourceType]++
 		return nil
-	})
+	}))
 }
 
 // RecordTimeout records a timeout failure
@@ -137,11 +137,11 @@ func (m *FileLockStrategyMetrics) RecordTimeout(strategyName, resourceType strin
 	if !metricsrecording.Enabled() {
 		return
 	}
-	_ = concurrency.RunInLockOrLog(&m.mu, locknames.LockNameFileLockStrategyMetricsRecordTimeout, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(&m.mu, locknames.LockNameFileLockStrategyMetricsRecordTimeout, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		m.StrategyTimeouts[strategyName]++
 		m.ResourceContention[resourceType]++
 		return nil
-	})
+	}))
 }
 
 // RecordStaleCleanup records a stale lock cleanup operation
@@ -163,7 +163,7 @@ func (m *FileLockStrategyMetrics) GetSnapshot() FileLockStrategyMetricsSnapshot 
 		ResourceContention:   make(map[string]int64),
 	}
 
-	_ = concurrency.RunInRLockOrLog(&m.mu, locknames.LockNameFileLockStrategyMetricsGetSnapshot, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInRLockOrLog(&m.mu, locknames.LockNameFileLockStrategyMetricsGetSnapshot, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		for k, v := range m.StrategyAcquisitions {
 			snapshot.StrategyAcquisitions[k] = v
 		}
@@ -180,7 +180,7 @@ func (m *FileLockStrategyMetrics) GetSnapshot() FileLockStrategyMetricsSnapshot 
 			snapshot.ResourceContention[k] = v
 		}
 		return nil
-	})
+	}))
 
 	// Load atomic values outside lock (they're already thread-safe)
 	snapshot.SystemObjectLocks = m.SystemObjectLocks.Load()

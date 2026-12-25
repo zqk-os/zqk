@@ -14,7 +14,7 @@ import (
 // Aggregate performs aggregations on objects matching the filter
 //
 //nolint:gocritic // Interface requires value semantics for ListFilter
-func AggregateObjects(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter, aggregations []Aggregation, listFn func(context.Context, *pkgctx.SecurityContext, *pkgctx.StorageContext, ListFilter) (*QueryResult, error), permFn func(*pkgctx.SecurityContext, string, string) error) (*AggregateResult, error) {
+func AggregateObjects(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, filter ListFilter, aggregations []Aggregation, listFn func(context.Context, *pkgctx.SecurityContext, *StorageContext, ListFilter) (*QueryResult, error), permFn func(*pkgctx.SecurityContext, string, string) error) (*AggregateResult, error) {
 	// Check permission
 	if err := permFn(secCtx, "read", filter.Kind); err != nil {
 		return nil, err

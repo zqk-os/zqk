@@ -38,10 +38,22 @@ func NewCASMigrationUtility(f StorageFacade) *CASMigrationUtility {
 	return &CASMigrationUtility{facade: f}
 }
 
-type DSIAMigrationUtility struct{ facade StorageFacade }
+// DSIAObjectStore abstracts DSIA create/update operations for migration.
+type DSIAObjectStore interface {
+	Create(ctx context.Context, secCtx *pkgctx.SecurityContext, obj map[string]any) error
+	Update(ctx context.Context, secCtx *pkgctx.SecurityContext, id string, updates map[string]any) error
+}
+
+type DSIAMigrationUtility struct {
+	facade       StorageFacade
+	dsiaProvider func(baseDir string) DSIAObjectStore
+}
 
 func NewDSIAMigrationUtility(f StorageFacade) *DSIAMigrationUtility {
-	return &DSIAMigrationUtility{facade: f}
+	return &DSIAMigrationUtility{
+		facade:       f,
+		dsiaProvider: defaultDSIAStoreProvider,
+	}
 }
 
 type migrationResultMaps struct {
