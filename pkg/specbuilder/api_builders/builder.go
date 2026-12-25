@@ -171,7 +171,7 @@ func (b *DefaultBuilder) Build(ctx context.Context) (*http.Response, error) {
 		RecordAPIMetrics(duration, false)
 		const maxAPIErrorBodyBytes = 64 * 1024
 		bodyBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, maxAPIErrorBodyBytes))
-		_ = resp.Body.Close()
+		logging.LogSwallowedError(resp.Body.Close())
 		if readErr == nil {
 			resp.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 		}

@@ -30,6 +30,11 @@ func NewTdeEnvelopeBuilder() *TdeEnvelopeBuilder {
 }
 
 func (b *TdeEnvelopeBuilder) addTdeEnvelopeFields() {
+	b.addTdeEnvelopeFieldsPart1()
+	b.addTdeEnvelopeFieldsPart2()
+}
+
+func (b *TdeEnvelopeBuilder) addTdeEnvelopeFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("agent_id", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("submitting agent").
@@ -93,6 +98,9 @@ func (b *TdeEnvelopeBuilder) addTdeEnvelopeFields() {
 		WithPermissions("r-x").
 		WithSemanticType("list").
 		WithProfileCode("TDE-003"))
+}
+
+func (b *TdeEnvelopeBuilder) addTdeEnvelopeFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("payload", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("submitting agent").

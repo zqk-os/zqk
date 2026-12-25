@@ -21,9 +21,10 @@ import (
 )
 
 const (
-	emptyValue            = ""
-	defaultVersion        = CurrentBuilderVersion
-	defaultVersionPackage = CurrentBuilderPackage
+	emptyValue                 = ""
+	defaultVersion             = CurrentBuilderVersion
+	defaultVersionPackage      = CurrentBuilderPackage
+	maxGeneratedFieldFuncLines = 75
 )
 
 // specChecklistTagLifecycle is the YAML checklist map key (spelled "lifecycle"), not the ontology kind.
@@ -41,7 +42,7 @@ func GenerateBuilderFromYAML(yamlPath, outputDir string, version string, constan
 	// When constantsFactory is provided (e.g. from generate-builders), it already has a local SpecLoader;
 	// do not touch the global loader to avoid init contention and possible hang (GENERATE_BUILDERS_SAMPLE_ANALYSIS.md).
 	if constantsFactory == nil {
-		_ = objects.GetGlobalSpecLoader()
+		objects.GetGlobalSpecLoader()
 	}
 
 	// Read YAML file
@@ -50,43 +51,7 @@ func GenerateBuilderFromYAML(yamlPath, outputDir string, version string, constan
 		return errfmt.Newf("failed to read YAML file").Wrap(err)
 	}
 
-	// Validate against JSON schema if $schema is present (optional validation).
-	// Skip when ZQK_SKIP_SPEC_SCHEMA_VALIDATION=1 to avoid deep recursion/hang in generate-builders (GENERATE_BUILDERS_SAMPLE_ANALYSIS.md).
-	var tempSpec map[string]any
-	if !config.ValidationSkipSpecSchemaValidation().OrDefault(false) && (yaml.Unmarshal(data, &tempSpec) == nil) {
-		if schemaRef, ok := tempSpec["$schema"].(string); ok && schemaRef != emptyValue {
-			// Try to find schemas directory relative to project root
-			schemasDir := filepath.Join(paths.CLICommandSpecsDir, "schemas")
-			// Try to resolve from yamlPath
-			dir := filepath.Dir(yamlPath)
-			for i := 0; i < 10; i++ { // Limit depth
-				testPath := filepath.Join(dir, "..", "..", "..", paths.ProjectDataDir, "cli", "specs", "schemas")
-				if abs, err := filepath.Abs(testPath); err == nil {
-					if _, err := fileutil.Stat(abs); err == nil {
-						schemasDir = abs
-						break
-					}
-				}
-				parent := filepath.Dir(dir)
-				if parent == dir {
-					break
-				}
-				dir = parent
-			}
-			validator := yamlspec.NewSchemaValidator(schemasDir)
-			if err := validator.ValidateYAML(yamlPath, schemaRef); err != nil {
-				// Log warning but don't fail (schema validation is optional for now)
-				logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-				logging.Fluent(logger).Warn("Schema validation failed for spec builder").
-					String("yaml_path", yamlPath).
-					String("schema_ref", schemaRef).
-					WithError(err).
-					Log()
-				// Uncomment to make schema validation strict:
-				// return errfmt.Newf("schema validation failed").Wrap(err)
-			}
-		}
-	}
+	validateSpecSchemaOptional(yamlPath, data)
 
 	// Parse YAML into Spec
 	// NOTE: yaml.Unmarshal only parses fields explicitly in the YAML file
@@ -95,108 +60,118 @@ func GenerateBuilderFromYAML(yamlPath, outputDir string, version string, constan
 	if err := yaml.Unmarshal(data, &spec); err != nil {
 		return errfmt.Newf("failed to parse YAML").Wrap(err)
 	}
-
-	// Normalize "null" extends to empty string (YAML "null" is a valid value but we treat it as no parent)
 	if spec.Extends == "null" {
 		spec.Extends = ""
 	}
 
-	// Determine ontology (use filename as fallback if ontology field is empty)
+	ontology, builderVersion, versionPackage := resolveBuilderTarget(yamlPath, &spec, version)
+	versionDir := filepath.Join(filepath.Dir(outputDir), versionPackage)
+	if err := fileutil.MkdirAll(versionDir, paths.DirPerm755); err != nil {
+		return errfmt.Newf("failed to create version directory").Wrap(err)
+	}
+
+	code, err := generateBuilderCode(&spec, ontology, builderVersion, versionPackage)
+	if err != nil {
+		return errfmt.Newf("failed to generate code").Wrap(err)
+	}
+
+	outputFile := filepath.Join(versionDir, fmt.Sprintf("%s_builder.go", ontology))
+	if err := writeFormattedGoIfChanged(outputFile, code); err != nil {
+		return errfmt.Newf("failed to write output file").Wrap(err)
+	}
+
+	return writeGeneratedSpecConstants(&spec, ontology, versionDir, versionPackage, constantsFactory)
+}
+
+func validateSpecSchemaOptional(yamlPath string, data []byte) {
+	if config.ValidationSkipSpecSchemaValidation().OrDefault(false) {
+		return
+	}
+	var tempSpec map[string]any
+	if yaml.Unmarshal(data, &tempSpec) != nil {
+		return
+	}
+	schemaRef := objects.GetString(tempSpec, "$schema")
+	if schemaRef == emptyValue {
+		return
+	}
+	schemasDir := resolveSpecSchemasDir(yamlPath)
+	validator := yamlspec.NewSchemaValidator(schemasDir)
+	if err := validator.ValidateYAML(yamlPath, schemaRef); err != nil {
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		logging.Fluent(logger).Warn("Schema validation failed for spec builder").
+			String("yaml_path", yamlPath).
+			String("schema_ref", schemaRef).
+			WithError(err).
+			Log()
+	}
+}
+
+func resolveSpecSchemasDir(yamlPath string) string {
+	schemasDir := filepath.Join(paths.CLICommandSpecsDir, "schemas")
+	dir := filepath.Dir(yamlPath)
+	for i := 0; i < 10; i++ {
+		testPath := filepath.Join(dir, "..", "..", "..", paths.ProjectDataDir, "cli", "specs", "schemas")
+		if abs, err := filepath.Abs(testPath); err == nil {
+			if _, err := fileutil.Stat(abs); err == nil {
+				return abs
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return schemasDir
+}
+
+func resolveBuilderTarget(yamlPath string, spec *objects.Spec, version string) (ontology, builderVersion, versionPackage string) {
 	baseName := filepath.Base(yamlPath)
-	ontology := strings.TrimSuffix(baseName, ".yaml")
-	ontology = strings.TrimSuffix(ontology, ".yml")
+	ontology = strings.TrimSuffix(strings.TrimSuffix(baseName, ".yaml"), ".yml")
 	if spec.Ontology != emptyValue {
 		ontology = spec.Ontology
 	}
 
-	// Determine version and package name
-	builderVersion := version
+	builderVersion = version
 	if builderVersion == emptyValue {
-		// Use schema_version from spec file, or default
 		if spec.SchemaVersion != emptyValue {
 			builderVersion = ParseInstanceVersion(spec.SchemaVersion)
 		} else {
 			builderVersion = defaultVersion
 		}
 	}
+	versionPackage = versionToPackageName(builderVersion)
+	return ontology, builderVersion, versionPackage
+}
 
-	// Determine package name from version (e.g., v1_0_0 -> bldr_v1)
-	versionPackage := versionToPackageName(builderVersion)
-
-	// Generate to sibling directory: pkg/specbuilder/bldr_v1 (same level as builders)
-	// outputDir is typically pkg/specbuilder/builders, so go up one level then into bldr_v1
-	parentDir := filepath.Dir(outputDir)
-	versionDir := filepath.Join(parentDir, versionPackage)
-	if err := fileutil.MkdirAll(versionDir, paths.DirPerm755); err != nil {
-		return errfmt.Newf("failed to create version directory").Wrap(err)
-	}
-
-	// Generate builder code (use determined ontology and version)
-	code, err := generateBuilderCode(&spec, ontology, builderVersion, versionPackage)
-	if err != nil {
-		return errfmt.Newf("failed to generate code").Wrap(err)
-	}
-
-	// Format Go code
+func writeFormattedGoIfChanged(outputFile, code string) error {
 	formatted, err := format.Source([]byte(code))
 	if err != nil {
-		// If formatting fails, use unformatted code (better than failing completely)
 		formatted = []byte(code)
 	}
-
-	// Output file: {ontology}_builder.go (version in directory/package name, not filename)
-	outputFile := filepath.Join(versionDir, fmt.Sprintf("%s_builder.go", ontology))
-
-	// Only overwrite builder file when content actually changes
-	if existing, err := fileutil.ReadFile(outputFile); err == nil {
-		if !bytes.Equal(existing, formatted) {
-			if err := fileutil.WriteFile(outputFile, formatted, paths.FilePerm644); err != nil {
-				return errfmt.Newf("failed to write output file").Wrap(err)
-			}
-		}
-	} else if err := fileutil.WriteFile(outputFile, formatted, paths.FilePerm644); err != nil {
-		return errfmt.Newf("failed to write output file").Wrap(err)
+	if existing, err := fileutil.ReadFile(outputFile); err == nil && bytes.Equal(existing, formatted) {
+		return nil
 	}
+	return fileutil.WriteFile(outputFile, formatted, paths.FilePerm644)
+}
 
-	// Generate constants file with field names using ConstantsFactory
+func writeGeneratedSpecConstants(spec *objects.Spec, ontology, versionDir, versionPackage string, constantsFactory *ConstantsFactory) error {
 	if constantsFactory == nil {
 		constantsFactory = NewConstantsFactory(versionPackage)
 	}
-	constants, err := constantsFactory.CreateConstants(&spec, ontology)
+	constants, err := constantsFactory.CreateConstants(spec, ontology)
 	if err != nil {
 		return errfmt.Newf("failed to generate constants").Wrap(err)
 	}
-
-	// Get Go code from constants
 	specConstants, ok := constants.(*SpecConstants)
 	if !ok {
 		return errfmt.Errorf("unexpected constants type: %T", constants)
 	}
-	constantsCode := specConstants.ToGoCode()
-
-	// Only write constants file if it has content (non-empty const blocks)
-	// Empty files (with only comments) are still written for documentation purposes
 	constantsFile := filepath.Join(versionDir, fmt.Sprintf("%s_constants.go", ontology))
-
-	// Format constants code
-	constantsFormatted, err := format.Source([]byte(constantsCode))
-	if err != nil {
-		// If formatting fails, use unformatted code
-		constantsFormatted = []byte(constantsCode)
-	}
-
-	// Only overwrite constants file when content actually changes
-	if existing, err := fileutil.ReadFile(constantsFile); err == nil {
-		if bytes.Equal(existing, constantsFormatted) {
-			return nil
-		}
-	}
-
-	// Output constants file: {ontology}_constants.go
-	if err := fileutil.WriteFile(constantsFile, constantsFormatted, paths.FilePerm644); err != nil {
+	if err := writeFormattedGoIfChanged(constantsFile, specConstants.ToGoCode()); err != nil {
 		return errfmt.Newf("failed to write constants file").Wrap(err)
 	}
-
 	return nil
 }
 
@@ -209,136 +184,167 @@ func GenerateBuilderFromYAML(yamlPath, outputDir string, version string, constan
 func generateBuilderCode(spec *objects.Spec, ontology, version, packageName string) (string, error) {
 	var buf strings.Builder
 
-	// Generate type name (e.g., "AccountBuilder" from "account" - version not in name)
 	typeName := toCamelCase(ontology) + "Builder"
 	constructorName := "New" + typeName
 
-	// Package name (e.g., "package bldr_v1")
-	buf.WriteString("// Code generated by zqk-admin system generate-builders. DO NOT EDIT.\n\n")
-	fmt.Fprintf(&buf, "package %s\n\n", packageName)
+	writeSpecBuilderHeaderAndType(&buf, typeName, ontology, version, packageName)
+	writeSpecBuilderConstructor(&buf, spec, typeName, constructorName, ontology, version)
+	if len(spec.Fields) > 0 {
+		writeSpecBuilderFieldMethods(&buf, spec.Fields, typeName, ontology)
+	}
+	writeSpecBuilderMethodsAndInit(&buf, typeName, constructorName, ontology, version)
 
-	// Import parent builders package
+	return buf.String(), nil
+}
+
+func writeSpecBuilderHeaderAndType(buf *strings.Builder, typeName, ontology, version, packageName string) {
+	buf.WriteString("// Code generated by zqk-admin system generate-builders. DO NOT EDIT.\n\n")
+	fmt.Fprintf(buf, "package %s\n\n", packageName)
+
 	buf.WriteString("import (\n")
 	buf.WriteString("\t\"github.com/zqk-os/zqk/pkg/objects\"\n")
 	buf.WriteString("\t\"github.com/zqk-os/zqk/pkg/specbuilder/builders\"\n")
 	buf.WriteString(")\n\n")
 
-	// Type definition
-	fmt.Fprintf(&buf, "// %s builds the %s spec at version %s\n", typeName, ontology, version)
-	fmt.Fprintf(&buf, "// File: %s/%s_builder.go - version is encoded in package/directory name\n", packageName, ontology)
-	fmt.Fprintf(&buf, "type %s struct {\n", typeName)
+	fmt.Fprintf(buf, "// %s builds the %s spec at version %s\n", typeName, ontology, version)
+	fmt.Fprintf(buf, "// File: %s/%s_builder.go - version is encoded in package/directory name\n", packageName, ontology)
+	fmt.Fprintf(buf, "type %s struct {\n", typeName)
 	buf.WriteString("\t*builders.BaseSpecBuilder\n")
 	buf.WriteString("}\n\n")
+}
 
-	// Constructor
-	fmt.Fprintf(&buf, "// %s creates a new builder for %s spec version %s\n", constructorName, ontology, version)
-	fmt.Fprintf(&buf, "func %s() *%s {\n", constructorName, typeName)
-	fmt.Fprintf(&buf, "\tbuilder := &%s{\n", typeName)
-	fmt.Fprintf(&buf, "\t\tBaseSpecBuilder: builders.NewBaseSpecBuilder(%q, %q),\n", ontology, version)
+func writeSpecBuilderConstructor(buf *strings.Builder, spec *objects.Spec, typeName, constructorName, ontology, version string) {
+	fmt.Fprintf(buf, "// %s creates a new builder for %s spec version %s\n", constructorName, ontology, version)
+	fmt.Fprintf(buf, "func %s() *%s {\n", constructorName, typeName)
+	fmt.Fprintf(buf, "\tbuilder := &%s{\n", typeName)
+	fmt.Fprintf(buf, "\t\tBaseSpecBuilder: builders.NewBaseSpecBuilder(%q, %q),\n", ontology, version)
 	buf.WriteString("\t}\n\n")
 
-	// Configure spec
 	buf.WriteString("\t// Configure the spec\n")
 	buf.WriteString("\tbuilder.")
 
-	// Set extends
 	if spec.Extends != emptyValue && spec.Extends != "null" {
-		fmt.Fprintf(&buf, "\n\t\tSetExtends(%q).", spec.Extends)
+		fmt.Fprintf(buf, "\n\t\tSetExtends(%q).", spec.Extends)
 	} else {
 		buf.WriteString("\n\t\tSetExtends(\"null\").")
 	}
 
-	// Set description (escape newlines)
 	description := strings.ReplaceAll(spec.Description, "\n", "\\n")
 	description = strings.ReplaceAll(description, "\"", "\\\"")
 	if description != emptyValue {
-		fmt.Fprintf(&buf, "\n\t\tSetDescription(%q).", description)
+		fmt.Fprintf(buf, "\n\t\tSetDescription(%q).", description)
 	}
 
-	// Set visibility
 	if spec.Visibility != emptyValue {
-		fmt.Fprintf(&buf, "\n\t\tSetVisibility(%q).", spec.Visibility)
+		fmt.Fprintf(buf, "\n\t\tSetVisibility(%q).", spec.Visibility)
 	} else {
 		buf.WriteString("\n\t\tSetVisibility(\"internal\").")
 	}
 
-	// Set schema version
-	if spec.SchemaVersion != emptyValue {
-		// Use constant if schema version matches default, otherwise use quoted value
-		if spec.SchemaVersion == objects.DefaultSchemaVersion {
-			buf.WriteString("\n\t\tSetSchemaVersion(objects.DefaultSchemaVersion)")
-		} else {
-			fmt.Fprintf(&buf, "\n\t\tSetSchemaVersion(%q)", spec.SchemaVersion)
-		}
+	if spec.SchemaVersion != emptyValue && spec.SchemaVersion != objects.DefaultSchemaVersion {
+		fmt.Fprintf(buf, "\n\t\tSetSchemaVersion(%q)", spec.SchemaVersion)
 	} else {
 		buf.WriteString("\n\t\tSetSchemaVersion(objects.DefaultSchemaVersion)")
 	}
 
-	// Add traits (chain from SetSchemaVersion)
-	if len(spec.Traits) > 0 {
-		for _, trait := range spec.Traits {
-			fmt.Fprintf(&buf, ".\n\t\tAddTrait(%q)", trait)
-		}
+	for _, trait := range spec.Traits {
+		fmt.Fprintf(buf, ".\n\t\tAddTrait(%q)", trait)
 	}
-
 	buf.WriteString("\n\n")
 
-	// Add fields
 	if len(spec.Fields) > 0 {
 		buf.WriteString("\t// Add fields\n")
-		fmt.Fprintf(&buf, "\tbuilder.add%sFields()\n\n", toCamelCase(ontology))
-		buf.WriteString("\treturn builder\n")
-		buf.WriteString("}\n\n")
+		fmt.Fprintf(buf, "\tbuilder.add%sFields()\n\n", toCamelCase(ontology))
+	}
+	buf.WriteString("\treturn builder\n")
+	buf.WriteString("}\n\n")
+}
 
-		// Generate field adder method
-		methodName := fmt.Sprintf("add%sFields", toCamelCase(ontology))
-		fmt.Fprintf(&buf, "// %s adds the %s fields\n", methodName, ontology)
-		fmt.Fprintf(&buf, "func (b *%s) %s() {\n", typeName, methodName)
+func writeSpecBuilderFieldMethods(buf *strings.Builder, fields map[string]any, typeName, ontology string) {
+	methodName := fmt.Sprintf("add%sFields", toCamelCase(ontology))
+	fieldNames := make([]string, 0, len(fields))
+	for name := range fields {
+		fieldNames = append(fieldNames, name)
+	}
+	sort.Strings(fieldNames)
 
-		// Sort field names for deterministic output
-		fieldNames := make([]string, 0, len(spec.Fields))
-		for name := range spec.Fields {
-			fieldNames = append(fieldNames, name)
-		}
-		sort.Strings(fieldNames)
-
-		// Add each field using FieldBuilder pattern
-		for _, fieldName := range fieldNames {
-			fieldDef := spec.Fields[fieldName]
-			fieldCode := generateFieldBuilderCode(fieldName, fieldDef)
-			buf.WriteString(fieldCode)
-			buf.WriteString("\n")
-		}
-
-		buf.WriteString("}\n\n")
-	} else {
-		buf.WriteString("\treturn builder\n")
-		buf.WriteString("}\n\n")
+	fieldBlocks := make([]string, 0, len(fieldNames))
+	totalLines := 0
+	for _, fieldName := range fieldNames {
+		block := generateFieldBuilderCode(fieldName, fields[fieldName])
+		fieldBlocks = append(fieldBlocks, block)
+		totalLines += strings.Count(block, "\n") + 1
 	}
 
-	// Build method
+	if totalLines <= maxGeneratedFieldFuncLines {
+		fmt.Fprintf(buf, "// %s adds the %s fields\n", methodName, ontology)
+		fmt.Fprintf(buf, "func (b *%s) %s() {\n", typeName, methodName)
+		for _, block := range fieldBlocks {
+			buf.WriteString(block)
+			buf.WriteString("\n")
+		}
+		buf.WriteString("}\n\n")
+		return
+	}
+
+	chunks := chunkCodeBlocks(fieldBlocks, maxGeneratedFieldFuncLines)
+	fmt.Fprintf(buf, "// %s adds the %s fields\n", methodName, ontology)
+	fmt.Fprintf(buf, "func (b *%s) %s() {\n", typeName, methodName)
+	for i := range chunks {
+		fmt.Fprintf(buf, "\tb.%sPart%d()\n", methodName, i+1)
+	}
+	buf.WriteString("}\n\n")
+
+	for i, chunk := range chunks {
+		partName := fmt.Sprintf("%sPart%d", methodName, i+1)
+		fmt.Fprintf(buf, "func (b *%s) %s() {\n", typeName, partName)
+		for _, block := range chunk {
+			buf.WriteString(block)
+			buf.WriteString("\n")
+		}
+		buf.WriteString("}\n\n")
+	}
+}
+
+func chunkCodeBlocks(blocks []string, maxLines int) [][]string {
+	var chunks [][]string
+	var current []string
+	currentLines := 0
+	for _, block := range blocks {
+		lines := strings.Count(block, "\n") + 1
+		if len(current) > 0 && currentLines+lines > maxLines {
+			chunks = append(chunks, current)
+			current = nil
+			currentLines = 0
+		}
+		current = append(current, block)
+		currentLines += lines
+	}
+	if len(current) > 0 {
+		chunks = append(chunks, current)
+	}
+	return chunks
+}
+
+func writeSpecBuilderMethodsAndInit(buf *strings.Builder, typeName, constructorName, ontology, version string) {
 	buf.WriteString("// Build builds the spec (inherited from BaseSpecBuilder)\n")
-	fmt.Fprintf(&buf, "func (b *%s) Build() *objects.Spec {\n", typeName)
+	fmt.Fprintf(buf, "func (b *%s) Build() *objects.Spec {\n", typeName)
 	buf.WriteString("\treturn b.BaseSpecBuilder.Build()\n")
 	buf.WriteString("}\n\n")
 
-	// GetVersion and GetOntology methods (required by SpecBuilder interface)
 	buf.WriteString("// GetVersion returns the version this builder generates\n")
-	fmt.Fprintf(&buf, "func (b *%s) GetVersion() string {\n", typeName)
-	fmt.Fprintf(&buf, "\treturn %q\n", version)
+	fmt.Fprintf(buf, "func (b *%s) GetVersion() string {\n", typeName)
+	fmt.Fprintf(buf, "\treturn %q\n", version)
 	buf.WriteString("}\n\n")
 
 	buf.WriteString("// GetOntology returns the ontology/name of the spec this builder generates\n")
-	fmt.Fprintf(&buf, "func (b *%s) GetOntology() string {\n", typeName)
-	fmt.Fprintf(&buf, "\treturn %q\n", ontology)
+	fmt.Fprintf(buf, "func (b *%s) GetOntology() string {\n", typeName)
+	fmt.Fprintf(buf, "\treturn %q\n", ontology)
 	buf.WriteString("}\n\n")
 
-	// Auto-register this builder
 	buf.WriteString("func init() {\n")
-	fmt.Fprintf(&buf, "\tbuilders.RegisterBuilder(%s())\n", constructorName)
+	fmt.Fprintf(buf, "\tbuilders.RegisterBuilder(%s())\n", constructorName)
 	buf.WriteString("}\n")
-
-	return buf.String(), nil
 }
 
 // generateFieldBuilderCode generates code using FieldBuilder pattern
@@ -409,17 +415,17 @@ func generateFieldBuilderCode(fieldName string, fieldDef any) string {
 	}
 
 	// Extract permissions
-	if permissions, ok := fieldMap["permissions"].(string); ok && permissions != emptyValue {
+	if permissions := objects.GetString(fieldMap, "permissions"); permissions != emptyValue {
 		fmt.Fprintf(&buf, ".\n\t\tWithPermissions(%q)", permissions)
 	}
 
 	// Extract semantic_type
-	if semanticType, ok := fieldMap["semantic_type"].(string); ok && semanticType != emptyValue {
+	if semanticType := objects.GetString(fieldMap, "semantic_type"); semanticType != emptyValue {
 		fmt.Fprintf(&buf, ".\n\t\tWithSemanticType(%q)", semanticType)
 	}
 
 	// Extract field_profile_code
-	if profileCode, ok := fieldMap["field_profile_code"].(string); ok && profileCode != emptyValue {
+	if profileCode := objects.GetString(fieldMap, "field_profile_code"); profileCode != emptyValue {
 		fmt.Fprintf(&buf, ".\n\t\tWithProfileCode(%q)", profileCode)
 	}
 

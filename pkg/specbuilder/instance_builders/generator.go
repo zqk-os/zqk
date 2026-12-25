@@ -36,7 +36,7 @@ func (ig *InstanceGenerator) GenerateInstance(kind, id, schemaVersion string) er
 	}
 
 	// Ensure ID matches
-	if instanceID, ok := instance[objects.FieldKeyID].(string); ok && instanceID != id {
+	if instanceID := objects.GetString(instance, objects.FieldKeyID); instanceID != "" && instanceID != id {
 		return errfmt.Errorf("instance ID mismatch: expected %s, got %s", id, instanceID)
 	}
 

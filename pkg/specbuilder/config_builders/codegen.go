@@ -27,6 +27,7 @@ const codegenSourcePath = "pkg/specbuilder/config_builders/codegen.go"
 const (
 	defaultDirectoryPerm fileutil.FileMode = paths.DirPerm755
 	defaultFilePerm      fileutil.FileMode = paths.FilePerm600
+	maxInlineConfigLines                   = 75
 )
 
 // defaultConfigYAMLVersion is the top-level "version" string in internal config YAML for v1 builders.
@@ -151,12 +152,19 @@ func generateBuilderCode(config map[string]any, fileName, version, packageName, 
 
 	// Set config
 	buf.WriteString("\t// Configure the config\n")
-	buf.WriteString("\tbuilder.\n\t\tSetConfig(")
-	buf.WriteString(formattedConfig)
-	buf.WriteString(")\n\n")
-
-	buf.WriteString("\treturn builder\n")
-	buf.WriteString("}\n\n")
+	if strings.Count(formattedConfig, "\n")+1 > maxInlineConfigLines {
+		dataVarName := toLowerCamelCase(fileName) + "Data"
+		fmt.Fprintf(&buf, "\tbuilder.SetConfig(%s)\n\n", dataVarName)
+		buf.WriteString("\treturn builder\n")
+		buf.WriteString("}\n\n")
+		fmt.Fprintf(&buf, "var %s = %s\n\n", dataVarName, formatValue(config, 0, packageName, fileName))
+	} else {
+		buf.WriteString("\tbuilder.\n\t\tSetConfig(")
+		buf.WriteString(formattedConfig)
+		buf.WriteString(")\n\n")
+		buf.WriteString("\treturn builder\n")
+		buf.WriteString("}\n\n")
+	}
 
 	// Init function for registration
 	buf.WriteString("func init() {\n")
@@ -239,7 +247,7 @@ func formatValue(val any, indentLevel int, packageName, fileName string) string 
 				fmt.Fprintf(&buf, "%q: ", k)
 			}
 			if packageName == defaultVersionPackage && k == "version" {
-				if s, ok := v[k].(string); ok && s == defaultConfigYAMLVersion {
+				if objects.GetString(v, k) == defaultConfigYAMLVersion {
 					buf.WriteString("ConfigYAMLVersionV1")
 				} else {
 					buf.WriteString(formatValue(v[k], indentLevel+1, packageName, fileName))
@@ -267,4 +275,12 @@ func toCamelCase(s string) string {
 		}
 	}
 	return result.String()
+}
+
+func toLowerCamelCase(s string) string {
+	camel := toCamelCase(s)
+	if camel == "" {
+		return ""
+	}
+	return strings.ToLower(camel[0:1]) + camel[1:]
 }

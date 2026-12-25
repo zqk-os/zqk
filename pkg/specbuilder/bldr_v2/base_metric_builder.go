@@ -41,6 +41,16 @@ func NewBaseMetricBuilder() *BaseMetricBuilder {
 
 // addBaseMetricFields adds the base_metric fields
 func (b *BaseMetricBuilder) addBaseMetricFields() {
+	b.addBaseMetricFieldsPart1()
+	b.addBaseMetricFieldsPart2()
+	b.addBaseMetricFieldsPart3()
+	b.addBaseMetricFieldsPart4()
+	b.addBaseMetricFieldsPart5()
+	b.addBaseMetricFieldsPart6()
+	b.addBaseMetricFieldsPart7()
+}
+
+func (b *BaseMetricBuilder) addBaseMetricFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("batch_size", "integer").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation (metrics sampler)").
@@ -108,6 +118,9 @@ func (b *BaseMetricBuilder) addBaseMetricFields() {
 		WithTraits("readable", "writable").
 		WithPermissions("rwx").
 		WithSemanticType("expression"))
+}
+
+func (b *BaseMetricBuilder) addBaseMetricFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("field_name", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation (metrics pipeline)").
@@ -166,6 +179,9 @@ func (b *BaseMetricBuilder) addBaseMetricFields() {
 		WithPermissions("r-x").
 		WithSemanticType("timestamp").
 		WithProfileCode("BMT-002"))
+}
+
+func (b *BaseMetricBuilder) addBaseMetricFieldsPart3() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("last_seen", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation (metrics store)").
@@ -232,6 +248,9 @@ func (b *BaseMetricBuilder) addBaseMetricFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("BMT-001"))
+}
+
+func (b *BaseMetricBuilder) addBaseMetricFieldsPart4() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("metric_type_specific", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation (metrics pipeline)").
@@ -290,6 +309,9 @@ func (b *BaseMetricBuilder) addBaseMetricFields() {
 		WithPermissions("r-x").
 		WithSemanticType("measurement").
 		WithProfileCode("BMT-010"))
+}
+
+func (b *BaseMetricBuilder) addBaseMetricFieldsPart5() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("object_kind", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation (metrics pipeline)").
@@ -348,6 +370,9 @@ func (b *BaseMetricBuilder) addBaseMetricFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("BMT-013"))
+}
+
+func (b *BaseMetricBuilder) addBaseMetricFieldsPart6() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("source", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation (metric collector)").
@@ -407,6 +432,9 @@ func (b *BaseMetricBuilder) addBaseMetricFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("BMT-006"))
+}
+
+func (b *BaseMetricBuilder) addBaseMetricFieldsPart7() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("window_end", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation (metrics pipeline)").

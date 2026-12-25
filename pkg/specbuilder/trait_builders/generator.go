@@ -1,8 +1,6 @@
 package trait_builders
 
 import (
-	"context"
-
 	"golang.org/x/sync/errgroup"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -76,7 +74,7 @@ func (tg *TraitGenerator) GenerateAllTraits() error {
 
 	names := tg.registry.GetAllNames()
 
-	g, _ := errgroup.WithContext(context.Background())
+	var g errgroup.Group
 	g.SetLimit(8)
 
 	for _, name := range names {

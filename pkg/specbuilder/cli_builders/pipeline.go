@@ -75,42 +75,39 @@ func BaseRunner(ctx context.Context, execCtx *Execution) error {
 	return execCtx.Err
 }
 
+func wrapValidatedStep(next RunnerFunc, run func(context.Context, *Execution, RunnerFunc) error) RunnerFunc {
+	return func(ctx context.Context, execCtx *Execution) error {
+		if execCtx == nil {
+			return fmt.Errorf("execution context is nil")
+		}
+		if next == nil {
+			return fmt.Errorf("next runner is nil")
+		}
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		return run(ctx, execCtx, next)
+	}
+}
+
 // ContextEnforcer applies the configured timeout from the CLISpec.
 func ContextEnforcer() Interceptor {
 	return func(next RunnerFunc) RunnerFunc {
-		return func(ctx context.Context, execCtx *Execution) error {
-			if execCtx == nil {
-				return fmt.Errorf("execution context is nil")
-			}
-			if next == nil {
-				return fmt.Errorf("next runner is nil")
-			}
-			if ctx == nil {
-				ctx = context.Background()
-			}
+		return wrapValidatedStep(next, func(ctx context.Context, execCtx *Execution, next RunnerFunc) error {
 			if execCtx.Spec.Timeout > 0 {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(ctx, execCtx.Spec.Timeout)
 				defer cancel()
 			}
 			return next(ctx, execCtx)
-		}
+		})
 	}
 }
 
 // TelemetryInterceptor emits FluentEvents for CLI execution start, success, and failure.
 func TelemetryInterceptor() Interceptor {
 	return func(next RunnerFunc) RunnerFunc {
-		return func(ctx context.Context, execCtx *Execution) error {
-			if execCtx == nil {
-				return fmt.Errorf("execution context is nil")
-			}
-			if next == nil {
-				return fmt.Errorf("next runner is nil")
-			}
-			if ctx == nil {
-				ctx = context.Background()
-			}
+		return wrapValidatedStep(next, func(ctx context.Context, execCtx *Execution, next RunnerFunc) error {
 			logger := logging.GetLoggerFromContext(ctx)
 			start := time.Now()
 
@@ -147,7 +144,7 @@ func TelemetryInterceptor() Interceptor {
 			}
 
 			return err
-		}
+		})
 	}
 }
 

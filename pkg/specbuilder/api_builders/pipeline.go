@@ -84,7 +84,7 @@ func ResiliencyInterceptor(spec APISpec) Interceptor {
 				if err != nil {
 					return nil, fmt.Errorf("failed to read request body for resiliency: %w", err)
 				}
-				_ = req.Body.Close()
+				logging.LogSwallowedError(req.Body.Close())
 				if int64(len(bodyBytes)) > maxRetryRequestBodyBytes {
 					return nil, fmt.Errorf("request body exceeds maximum retry buffer size of %d bytes", maxRetryRequestBodyBytes)
 				}
@@ -107,7 +107,7 @@ func ResiliencyInterceptor(spec APISpec) Interceptor {
 
 				if i < maxRetries-1 {
 					if resp != nil && resp.Body != nil {
-						_ = resp.Body.Close()
+						logging.LogSwallowedError(resp.Body.Close())
 					}
 					backoff := time.Duration(1<<i) * 100 * time.Millisecond
 					retryTimer := time.NewTimer(backoff)
