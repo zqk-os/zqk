@@ -27,34 +27,33 @@ func (tuiQAPort) LoadQADashboard(ctx context.Context, projectRoot string, sp sto
 		}
 	}
 	if !loaded || err != nil || len(dState.TestCases) == 0 || hasBrokenData {
-		if sp == nil && projectRoot != "" {
-			if factory, fErr := storage.NewStorageFactory(ctx, projectRoot); fErr == nil {
-				sp = factory.GetStorage()
-			}
-		}
-		if sp != nil {
-			_ = dState.ScanFromStorage(ctx, sp)
-			if len(dState.TestCases) > 0 {
-				_ = dState.SaveToLiteFile(projectRoot)
-			}
-		}
+		scanAndPersistQADashboard(ctx, dState, projectRoot, sp)
 	}
 	return toTUIQAPayload(dState.BuildPayload()), nil
 }
 
 func (tuiQAPort) RescanQADashboard(ctx context.Context, projectRoot string, sp storage.ObjectStorageProvider) (*tui.QADashboardPayload, error) {
-	if sp == nil && projectRoot != "" {
-		if factory, fErr := storage.NewStorageFactory(ctx, projectRoot); fErr == nil {
-			sp = factory.GetStorage()
-		}
-	}
 	dState := NewDashboardStateWithProjectRoot(projectRoot)
-	if sp != nil {
-		if err := dState.ScanFromStorage(ctx, sp); err == nil && len(dState.TestCases) > 0 {
-			_ = dState.SaveToLiteFile(projectRoot)
+	scanAndPersistQADashboard(ctx, dState, projectRoot, sp)
+	return toTUIQAPayload(dState.BuildPayload()), nil
+}
+
+func scanAndPersistQADashboard(ctx context.Context, dState *DashboardState, projectRoot string, sp storage.ObjectStorageProvider) {
+	if sp == nil {
+		sp = resolveDashboardStorage(ctx, projectRoot)
+	}
+	if sp == nil {
+		return
+	}
+	if err := dState.ScanFromStorage(ctx, sp); err != nil {
+		logDashboardBestEffort("scan QA dashboard from storage", err)
+		return
+	}
+	if len(dState.TestCases) > 0 {
+		if err := dState.SaveToLiteFile(projectRoot); err != nil {
+			logDashboardBestEffort("save QA dashboard lite file", err)
 		}
 	}
-	return toTUIQAPayload(dState.BuildPayload()), nil
 }
 
 func toTUIQAPayload(src *DashboardLitePayload) *tui.QADashboardPayload {

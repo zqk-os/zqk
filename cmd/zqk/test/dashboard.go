@@ -16,17 +16,75 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/accumulator"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	bldr "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+// defaultDashboardStorageFactoryProvider injects storage factory construction for test dashboard adapters.
+var defaultDashboardStorageFactoryProvider = storage.NewStorageFactory
+
+func resolveDashboardStorage(ctx context.Context, projectRoot string) storage.ObjectStorageProvider {
+	if projectRoot == "" {
+		return nil
+	}
+	factory, err := defaultDashboardStorageFactoryProvider(ctx, projectRoot)
+	if err != nil || factory == nil {
+		logDashboardBestEffort("initialize dashboard storage factory", err)
+		return nil
+	}
+	return factory.GetStorage()
+}
+
+func logDashboardBestEffort(op string, err error) {
+	if err == nil {
+		return
+	}
+	logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+		Debug(op).
+		WithError(err).
+		Log()
+}
+
+func makeStorageReader(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *storage.SecurityContext) func(string) map[string]any {
+	return func(id string) map[string]any {
+		if id == "" {
+			return nil
+		}
+		obj, err := sp.Read(ctx, secCtx, id)
+		if err != nil {
+			return nil
+		}
+		return obj
+	}
+}
+
+func makeCachedStorageReader(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *storage.SecurityContext) func(string) map[string]any {
+	objCache := make(map[string]map[string]any)
+	return func(id string) map[string]any {
+		if id == "" {
+			return nil
+		}
+		if cached, ok := objCache[id]; ok {
+			return cached
+		}
+		obj, err := sp.Read(ctx, secCtx, id)
+		if err != nil || obj == nil {
+			return nil
+		}
+		objCache[id] = obj
+		return obj
+	}
+}
 
 // LineageNode represents a node in the upward/downward traceability chain.
 type LineageNode struct {
@@ -127,7 +185,9 @@ func NewDashboardStateWithProjectRoot(projectRoot string) *DashboardState {
 	state.projectRoot = projectRoot
 	state.EnsureEngine(projectRoot)
 	if projectRoot != "" {
-		_, _ = state.LoadFromLiteFile(projectRoot)
+		if _, err := state.LoadFromLiteFile(projectRoot); err != nil {
+			logDashboardBestEffort("load initial dashboard lite file", err)
+		}
 	}
 	return state
 }
@@ -146,10 +206,15 @@ func (s *DashboardState) StartBackgroundWALSubscriber(ctx context.Context, updat
 		empty := len(s.TestCases) == 0
 		s.mu.RUnlock()
 		if empty {
-			loaded, _ := s.LoadFromLiteFile(projectRoot)
+			loaded, loadErr := s.LoadFromLiteFile(projectRoot)
+			if loadErr != nil {
+				logDashboardBestEffort("load dashboard lite file before WAL subscribe", loadErr)
+			}
 			if !loaded {
-				if factory, err := storage.NewStorageFactory(ctx, projectRoot); err == nil && factory != nil {
-					_ = s.ScanFromStorage(ctx, factory.GetStorage())
+				if sp := resolveDashboardStorage(ctx, projectRoot); sp != nil {
+					if scanErr := s.ScanFromStorage(ctx, sp); scanErr != nil {
+						logDashboardBestEffort("scan dashboard from storage before WAL subscribe", scanErr)
+					}
 				}
 			}
 		}
@@ -209,7 +274,12 @@ func (s *DashboardState) EnsureEngine(projectRoot string) *accumulator.Engine[*D
 			StoragePath:        LiteFilePath(projectRoot),
 			StalenessTolerance: 2 * time.Minute,
 		}
-		s.engine, _ = accumulator.NewEngine[*DashboardLitePayload](spec, s)
+		eng, err := accumulator.NewEngine[*DashboardLitePayload](spec, s)
+		if err != nil {
+			logDashboardBestEffort("initialize dashboard accumulator engine", err)
+		} else {
+			s.engine = eng
+		}
 	}
 	return s.engine
 }
@@ -267,14 +337,7 @@ func (s *DashboardState) getOrInitStorageLocked(ctx context.Context) storage.Obj
 	if s.storage != nil {
 		return s.storage
 	}
-	if s.projectRoot == "" {
-		return nil
-	}
-	factory, err := storage.NewStorageFactory(ctx, s.projectRoot)
-	if err != nil || factory == nil {
-		return nil
-	}
-	s.storage = factory.GetStorage()
+	s.storage = resolveDashboardStorage(ctx, s.projectRoot)
 	return s.storage
 }
 
@@ -453,6 +516,18 @@ func isLiteProjectionStale(projectRoot string, materializedAt time.Time) bool {
 	return false
 }
 
+type dashboardOptions struct {
+	watchInterval time.Duration
+	showAll       bool
+	statusFilter  string
+	tcFilter      string
+	viewMode      string
+	refresh       bool
+	checkDoD      bool
+	forceColor    bool
+	usePager      bool
+}
+
 // NewDashboardCmd creates the `zqk test dashboard` command.
 func NewDashboardCmd() *cobra.Command {
 	cmd := bldr.NewTestDashboardCommandBuilder()
@@ -472,147 +547,175 @@ func NewDashboardCmd() *cobra.Command {
 		cmd.Flags().BoolP("pager", "p", false, "Pipe output through a pager ($PAGER or less -R) with full color support")
 	}
 
-	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-			watchStr, _ := cmd.Flags().GetString("watch")
-			showAll, _ := cmd.Flags().GetBool("all")
-			statusFilter, _ := cmd.Flags().GetString("status")
-			tcFilter, _ := cmd.Flags().GetString("test-case")
-			viewMode, _ := cmd.Flags().GetString("view")
-			refresh, _ := cmd.Flags().GetBool("refresh")
-			checkDoD, _ := cmd.Flags().GetBool("check-dod")
-			forceColor, _ := cmd.Flags().GetBool("color")
-			usePager, _ := cmd.Flags().GetBool("pager")
+	cmd.RunE = cli.WithProcessor(runDashboardCmd)
+	return cmd
+}
 
-			if forceColor || usePager || ((os.Getenv("CLICOLOR_FORCE") == "1" || os.Getenv("FORCE_COLOR") == "1") && os.Getenv("NO_COLOR") == "") {
-				color.NoColor = false
-			}
+func parseDashboardOptions(cmd *cobra.Command) (dashboardOptions, error) {
+	var flags clipkg.FlagBag
+	watchStr := flags.String(cmd, "watch")
+	opts := dashboardOptions{
+		showAll:      flags.Bool(cmd, "all"),
+		statusFilter: flags.String(cmd, "status"),
+		tcFilter:     flags.String(cmd, "test-case"),
+		viewMode:     flags.String(cmd, "view"),
+		refresh:      flags.Bool(cmd, "refresh"),
+		checkDoD:     flags.Bool(cmd, "check-dod"),
+		forceColor:   flags.Bool(cmd, "color"),
+		usePager:     flags.Bool(cmd, "pager"),
+	}
+	if err := flags.Err(); err != nil {
+		return dashboardOptions{}, err
+	}
+	if opts.showAll {
+		opts.viewMode = "all"
+	}
+	if opts.viewMode == "" {
+		opts.viewMode = "active"
+	}
+	if watchStr != "0" && watchStr != "" {
+		interval, err := time.ParseDuration(watchStr)
+		if err != nil {
+			interval = 2 * time.Second
+		}
+		opts.watchInterval = interval
+	}
+	return opts, nil
+}
 
-			if showAll {
-				viewMode = "all"
-			}
-			if viewMode == "" {
-				viewMode = "active"
-			}
-
-			var watchInterval time.Duration
-			if watchStr != "0" && watchStr != "" {
-				var err error
-				watchInterval, err = time.ParseDuration(watchStr)
-				if err != nil {
-					watchInterval = 2 * time.Second
-				}
-			}
-
-			ctx := concurrency.ContextOrBackground(cmd.Context())
-
-			state := NewDashboardState()
-			projectRoot := proc.ProjectRoot()
-
-			// Fast-path: load materialized lite-file unless refresh, check-dod, or specific filters requested
-			useLite := !refresh && !checkDoD && !showAll && statusFilter == "" && tcFilter == ""
-			loaded := false
-			if useLite {
-				eng := state.EnsureEngine(projectRoot)
-				env, err := eng.GetOrRecoverPayload(ctx, proc.Storage())
-				if err == nil && env != nil && env.Payload != nil {
-					// In ephemeral CLI execution (non-watch), if the projection is stale, recovering,
-					// empty, or older than recent test_case/criteria/WAL storage writes, fall back
-					// to synchronous storage load so newly created originated test_cases are never omitted.
-					if watchInterval <= 0 && (env.Stale || env.Recovering || len(env.Payload.TestCases) == 0 || isLiteProjectionStale(projectRoot, env.MaterializedAt)) {
-						loaded = false
-					} else {
-						state.mu.Lock()
-						state.applyPayloadLocked(env.Payload)
-						state.LastUpdated = env.MaterializedAt
-						state.mu.Unlock()
-						loaded = true
-					}
-				}
-			}
-
-			if !loaded {
-				// Full scan from storage
-				if err := state.LoadFromStorage(ctx, proc, showAll, statusFilter, tcFilter); err != nil {
-					return err
-				}
-				// Materialize lite-file for instant subsequent loads
-				if !showAll && statusFilter == "" && tcFilter == "" {
-					_ = state.SaveToLiteFile(projectRoot)
-				}
-			}
-
-			// Validate Definition of Done if requested
-			if checkDoD {
-				return state.ValidateTPMDefinitionOfDone(cmd.OutOrStdout(), cmd.ErrOrStderr())
-			}
-
-			if format := cli.GetFormat(cmd); format == cli.FormatJSON || format == cli.FormatYAML || format == cli.FormatJSONL || format == cli.FormatJSONRPC {
-				return state.renderStructured(cmd, viewMode)
-			}
-
-			// Render once
-			if watchInterval <= 0 {
-				if usePager {
-					return runWithPager(ctx, func(w ioWriter) error {
-						return state.Render(w, false, viewMode)
-					})
-				}
-				return state.Render(cmd.OutOrStdout(), false, viewMode)
-			}
-
-			// Watch mode: setup WAL subscription and refresh loop
-			updateCh := make(chan struct{}, 10)
-			subCtx, cancelSub := context.WithCancel(ctx)
-			defer cancelSub()
-
-			// Listen for SIGINT / SIGTERM for clean shutdown
-			sigCh := make(chan os.Signal, 1)
-			signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-			defer signal.Stop(sigCh)
-
-			// Start background WAL subscriber
-			goroutinelabels.NewGoroutine("test-dashboard-wal-subscriber", "subscribing to criteria satisfied events").
-				StartSimple(func() {
-					state.SubscribeWAL(subCtx, projectRoot, updateCh)
-				})
-
-			// Initial screen clear
-			_, _ = fmt.Fprint(cmd.OutOrStdout(), "\033[2J")
-
-			ticker := time.NewTicker(watchInterval)
-			defer ticker.Stop()
-
-			// Render initial frame
-			_, _ = fmt.Fprint(cmd.OutOrStdout(), "\033[H")
-			_ = state.Render(cmd.OutOrStdout(), true, viewMode)
-			_, _ = fmt.Fprint(cmd.OutOrStdout(), "\033[J")
-
-			for {
-				select {
-				case <-sigCh:
-					return nil
-				case <-ctx.Done():
-					return nil
-				case <-updateCh:
-					// Re-render immediately on event
-					_, _ = fmt.Fprint(cmd.OutOrStdout(), "\033[H")
-					_ = state.Render(cmd.OutOrStdout(), true, viewMode)
-					_, _ = fmt.Fprint(cmd.OutOrStdout(), "\033[J")
-					_ = state.SaveToLiteFile(projectRoot)
-				case <-ticker.C:
-					// Periodic refresh (also catches any un-indexed storage changes)
-					_ = state.LoadFromStorage(ctx, proc, showAll, statusFilter, tcFilter)
-					_, _ = fmt.Fprint(cmd.OutOrStdout(), "\033[H")
-					_ = state.Render(cmd.OutOrStdout(), true, viewMode)
-					_, _ = fmt.Fprint(cmd.OutOrStdout(), "\033[J")
-					_ = state.SaveToLiteFile(projectRoot)
-				}
-			}
-		})(cmd, args)
+func runDashboardCmd(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
+	opts, err := parseDashboardOptions(cmd)
+	if err != nil {
+		return err
 	}
 
-	return cmd
+	if opts.forceColor || opts.usePager || ((os.Getenv("CLICOLOR_FORCE") == "1" || os.Getenv("FORCE_COLOR") == "1") && os.Getenv("NO_COLOR") == "") {
+		color.NoColor = false
+	}
+
+	ctx := concurrency.ContextOrBackground(cmd.Context())
+	state := NewDashboardState()
+	if err := loadDashboardForCommand(ctx, state, proc, opts); err != nil {
+		return err
+	}
+
+	if opts.checkDoD {
+		return state.ValidateTPMDefinitionOfDone(cmd.OutOrStdout(), cmd.ErrOrStderr())
+	}
+
+	if format := cli.GetFormat(cmd); format == cli.FormatJSON || format == cli.FormatYAML || format == cli.FormatJSONL || format == cli.FormatJSONRPC {
+		return state.renderStructured(cmd, opts.viewMode)
+	}
+
+	if opts.watchInterval <= 0 {
+		if opts.usePager {
+			return runWithPager(ctx, func(w ioWriter) error {
+				return state.Render(w, false, opts.viewMode)
+			})
+		}
+		return state.Render(cmd.OutOrStdout(), false, opts.viewMode)
+	}
+
+	return runDashboardWatchMode(ctx, cmd, proc, state, opts)
+}
+
+func loadDashboardForCommand(ctx context.Context, state *DashboardState, proc *cli.Processor, opts dashboardOptions) error {
+	projectRoot := proc.ProjectRoot()
+
+	// Fast-path: load materialized lite-file unless refresh, check-dod, or specific filters requested
+	useLite := !opts.refresh && !opts.checkDoD && !opts.showAll && opts.statusFilter == "" && opts.tcFilter == ""
+	loaded := false
+	if useLite {
+		eng := state.EnsureEngine(projectRoot)
+		env, err := eng.GetOrRecoverPayload(ctx, proc.Storage())
+		if err == nil && env != nil && env.Payload != nil {
+			// In ephemeral CLI execution (non-watch), if the projection is stale, recovering,
+			// empty, or older than recent test_case/criteria/WAL storage writes, fall back
+			// to synchronous storage load so newly created originated test_cases are never omitted.
+			if opts.watchInterval <= 0 && (env.Stale || env.Recovering || len(env.Payload.TestCases) == 0 || isLiteProjectionStale(projectRoot, env.MaterializedAt)) {
+				loaded = false
+			} else {
+				state.mu.Lock()
+				state.applyPayloadLocked(env.Payload)
+				state.LastUpdated = env.MaterializedAt
+				state.mu.Unlock()
+				loaded = true
+			}
+		}
+	}
+
+	if !loaded {
+		if err := state.LoadFromStorage(ctx, proc, opts.showAll, opts.statusFilter, opts.tcFilter); err != nil {
+			return err
+		}
+		if !opts.showAll && opts.statusFilter == "" && opts.tcFilter == "" {
+			if err := state.SaveToLiteFile(projectRoot); err != nil {
+				logDashboardBestEffort("materialize dashboard lite file", err)
+			}
+		}
+	}
+	return nil
+}
+
+func writeWatchANSI(out ioWriter, seq string) {
+	if _, err := fmt.Fprint(out, seq); err != nil {
+		logDashboardBestEffort("write watch terminal control sequence", err)
+	}
+}
+
+func renderDashboardWatchFrame(out ioWriter, state *DashboardState, viewMode string) {
+	writeWatchANSI(out, "\033[H")
+	if err := state.Render(out, true, viewMode); err != nil {
+		logDashboardBestEffort("render dashboard watch frame", err)
+	}
+	writeWatchANSI(out, "\033[J")
+}
+
+func runDashboardWatchMode(ctx context.Context, cmd *cobra.Command, proc *cli.Processor, state *DashboardState, opts dashboardOptions) error {
+	projectRoot := proc.ProjectRoot()
+	out := cmd.OutOrStdout()
+
+	updateCh := make(chan struct{}, 10)
+	subCtx, cancelSub := context.WithCancel(ctx)
+	defer cancelSub()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+
+	goroutinelabels.NewGoroutine("test-dashboard-wal-subscriber", "subscribing to criteria satisfied events").
+		StartSimple(func() {
+			state.SubscribeWAL(subCtx, projectRoot, updateCh)
+		})
+
+	writeWatchANSI(out, "\033[2J")
+
+	ticker := time.NewTicker(opts.watchInterval)
+	defer ticker.Stop()
+
+	renderDashboardWatchFrame(out, state, opts.viewMode)
+
+	for {
+		select {
+		case <-sigCh:
+			return nil
+		case <-ctx.Done():
+			return nil
+		case <-updateCh:
+			renderDashboardWatchFrame(out, state, opts.viewMode)
+			if err := state.SaveToLiteFile(projectRoot); err != nil {
+				logDashboardBestEffort("save dashboard lite file on WAL event", err)
+			}
+		case <-ticker.C:
+			if err := state.LoadFromStorage(ctx, proc, opts.showAll, opts.statusFilter, opts.tcFilter); err != nil {
+				logDashboardBestEffort("reload dashboard during watch tick", err)
+			}
+			renderDashboardWatchFrame(out, state, opts.viewMode)
+			if err := state.SaveToLiteFile(projectRoot); err != nil {
+				logDashboardBestEffort("save dashboard lite file on watch tick", err)
+			}
+		}
+	}
 }
 
 // LoadFromStorage reads test cases, criteria, and their full lineage from the Knowledge Kernel.
@@ -641,33 +744,50 @@ func (s *DashboardState) scanFromStorageLocked(
 	if secCtx == nil {
 		secCtx = pkgctx.NewSystemSecurityContext()
 	}
-	// In-memory cache for fast lineage resolution across the scan
-	objCache := make(map[string]map[string]any)
-	readWithCache := func(id string) map[string]any {
-		if id == "" {
-			return nil
-		}
-		if cached, ok := objCache[id]; ok {
-			return cached
-		}
-		obj, err := sp.Read(ctx, secCtx, id)
-		if err != nil || obj == nil {
-			return nil
-		}
-		objCache[id] = obj
-		return obj
+	readWithCache := makeCachedStorageReader(ctx, sp, secCtx)
+
+	orderedIDs, err := s.scanTestCasesLocked(ctx, sp, secCtx, readWithCache, showAll, statusFilter, tcFilter)
+	if err != nil {
+		return err
 	}
 
+	s.scanUnboundCriteriaLocked(ctx, sp, secCtx, readWithCache, showAll)
+	s.sortTestCaseOrderLocked(orderedIDs)
+	s.TestCaseOrder = orderedIDs
+
+	if projectRoot == "" {
+		projectRoot = s.projectRoot
+	}
+	if projectRoot != "" {
+		s.seedRecentEventsFromWAL(projectRoot)
+	}
+	s.LastUpdated = time.Now()
+	return nil
+}
+
+func buildTestCaseListFilter(showAll bool, statusFilter, tcFilter string) map[string]any {
 	tcFilterMap := make(map[string]any)
 	if tcFilter != "" {
 		tcFilterMap[objects.FieldKeyID] = tcFilter
 	}
-	if statusFilter != "" {
+	switch {
+	case statusFilter != "":
 		tcFilterMap[objects.FieldKeyStatus] = statusFilter
-	} else if !showAll {
+	case !showAll:
 		tcFilterMap[objects.FieldKeyStatus] = map[string]any{"$ne": objects.ObjectStatusArchived}
 	}
+	return tcFilterMap
+}
 
+func (s *DashboardState) scanTestCasesLocked(
+	ctx context.Context,
+	sp storage.ObjectStorageProvider,
+	secCtx *storage.SecurityContext,
+	readWithCache func(string) map[string]any,
+	showAll bool,
+	statusFilter string,
+	tcFilter string,
+) ([]string, error) {
 	tcFields := []string{
 		objects.FieldKeyID, objects.FieldKeyStatus, objects.FieldKeyTitle,
 		objects.FieldKeyDescription,
@@ -679,27 +799,21 @@ func (s *DashboardState) scanFromStorageLocked(
 
 	listRes, err := sp.List(ctx, secCtx, nil, storage.ListFilter{
 		Kind:    objects.KindTestCase,
-		Filters: tcFilterMap,
+		Filters: buildTestCaseListFilter(showAll, statusFilter, tcFilter),
 		Fields:  tcFields,
 	})
 	if err != nil {
-		return fmt.Errorf("failed to list test cases: %w", err)
+		return nil, fmt.Errorf("failed to list test cases: %w", err)
 	}
 
-	// Filter and sort test cases
 	s.TestCases = make(map[string]*TestCaseModel)
 	s.CriteriaIndex = make(map[string][]*TestCaseModel)
 	s.UnboundTestCriteria = make([]*UnboundCriterionModel, 0)
 	var orderedIDs []string
 
 	for _, tcObj := range listRes.Objects {
-		id, _ := tcObj[objects.FieldKeyID].(string)
-		status, _ := tcObj[objects.FieldKeyStatus].(string)
-		title, _ := tcObj[objects.FieldKeyTitle].(string)
-		description, _ := tcObj[objects.FieldKeyDescription].(string)
-		pathOrID, _ := tcObj[objects.FieldKeyPathOrID].(string)
-		scope, _ := tcObj["scope"].(string)
-		category, _ := tcObj["category"].(string)
+		id := objects.GetString(tcObj, objects.FieldKeyID)
+		status := objects.GetString(tcObj, objects.FieldKeyStatus)
 
 		if tcFilter != "" && !strings.EqualFold(id, tcFilter) {
 			continue
@@ -711,72 +825,93 @@ func (s *DashboardState) scanFromStorageLocked(
 			continue
 		}
 
-		critRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyCriteriaRefs])
-		reqRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyRequirementRefs])
-		bliRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyBacklogItemRefs])
-		goalRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyGoalRefs])
-
-		// Full lineage resolution up to root object
-		lineage := resolveLineageChain(readWithCache, reqRefs, bliRefs, goalRefs)
-
-		criteriaList := make([]*CriterionState, 0, len(critRefs))
-		completedCount := 0
-
-		for _, crID := range critRefs {
-			cState := &CriterionState{
-				ID:     crID,
-				Status: objects.ObjectStatusOriginated,
-			}
-			if crObj := readWithCache(crID); crObj != nil {
-				if st, ok := crObj[objects.FieldKeyStatus].(string); ok && st != "" {
-					cState.Status = st
-				}
-				if desc, ok := crObj[objects.FieldKeyDescription].(string); ok {
-					cState.Description = desc
-				}
-			}
-			if isCriterionComplete(cState.Status) {
-				completedCount++
-			}
-			criteriaList = append(criteriaList, cState)
-		}
-
-		remOpen := len(criteriaList) - completedCount
-		if remOpen < 0 {
-			remOpen = 0
-		}
-		if len(criteriaList) == 0 {
-			if remVal, ok := tcObj[objects.FieldKeyRemainingOpenCount].(int); ok && remVal >= 0 {
-				remOpen = remVal
-			}
-		}
-
-		model := &TestCaseModel{
-			ID:                 id,
-			Title:              title,
-			Status:             status,
-			Description:        description,
-			PathOrID:           pathOrID,
-			Scope:              scope,
-			Category:           category,
-			Lineage:            lineage,
-			RequirementRefs:    reqRefs,
-			BacklogItemRefs:    bliRefs,
-			GoalRefs:           goalRefs,
-			Criteria:           criteriaList,
-			RemainingOpenCount: remOpen,
-			TotalCriteria:      len(criteriaList),
-			CompletedCriteria:  completedCount,
-		}
-
+		model := buildTestCaseModel(id, tcObj, readWithCache, "", true)
 		s.TestCases[id] = model
 		orderedIDs = append(orderedIDs, id)
-
-		for _, cr := range criteriaList {
+		for _, cr := range model.Criteria {
 			s.CriteriaIndex[cr.ID] = append(s.CriteriaIndex[cr.ID], model)
 		}
 	}
 
+	return orderedIDs, nil
+}
+
+func buildTestCaseModel(
+	tcID string,
+	tcObj map[string]any,
+	readWithCache func(string) map[string]any,
+	defaultStatus string,
+	fallbackRemainingOpen bool,
+) *TestCaseModel {
+	status := objects.GetString(tcObj, objects.FieldKeyStatus)
+	if status == "" && defaultStatus != "" {
+		status = defaultStatus
+	}
+
+	critRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyCriteriaRefs])
+	reqRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyRequirementRefs])
+	bliRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyBacklogItemRefs])
+	goalRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyGoalRefs])
+
+	lineage := resolveLineageChain(readWithCache, reqRefs, bliRefs, goalRefs)
+
+	criteriaList := make([]*CriterionState, 0, len(critRefs))
+	completedCount := 0
+	for _, crID := range critRefs {
+		cState := &CriterionState{
+			ID:     crID,
+			Status: objects.ObjectStatusOriginated,
+		}
+		if crObj := readWithCache(crID); crObj != nil {
+			if st := objects.GetString(crObj, objects.FieldKeyStatus); st != "" {
+				cState.Status = st
+			}
+			if desc := objects.GetString(crObj, objects.FieldKeyDescription); desc != "" {
+				cState.Description = desc
+			}
+		}
+		if isCriterionComplete(cState.Status) {
+			completedCount++
+		}
+		criteriaList = append(criteriaList, cState)
+	}
+
+	remOpen := len(criteriaList) - completedCount
+	if remOpen < 0 {
+		remOpen = 0
+	}
+	if fallbackRemainingOpen && len(criteriaList) == 0 {
+		if remVal, ok := tcObj[objects.FieldKeyRemainingOpenCount].(int); ok && remVal >= 0 {
+			remOpen = remVal
+		}
+	}
+
+	return &TestCaseModel{
+		ID:                 tcID,
+		Title:              objects.GetString(tcObj, objects.FieldKeyTitle),
+		Status:             status,
+		Description:        objects.GetString(tcObj, objects.FieldKeyDescription),
+		PathOrID:           objects.GetString(tcObj, objects.FieldKeyPathOrID),
+		Scope:              objects.GetString(tcObj, "scope"),
+		Category:           objects.GetString(tcObj, "category"),
+		Lineage:            lineage,
+		RequirementRefs:    reqRefs,
+		BacklogItemRefs:    bliRefs,
+		GoalRefs:           goalRefs,
+		Criteria:           criteriaList,
+		RemainingOpenCount: remOpen,
+		TotalCriteria:      len(criteriaList),
+		CompletedCriteria:  completedCount,
+	}
+}
+
+func (s *DashboardState) scanUnboundCriteriaLocked(
+	ctx context.Context,
+	sp storage.ObjectStorageProvider,
+	secCtx *storage.SecurityContext,
+	readWithCache func(string) map[string]any,
+	showAll bool,
+) {
 	critFilterMap := make(map[string]any)
 	if !showAll {
 		critFilterMap[objects.FieldKeyStatus] = map[string]any{"$ne": objects.ObjectStatusArchived}
@@ -791,71 +926,68 @@ func (s *DashboardState) scanFromStorageLocked(
 		Filters: critFilterMap,
 		Fields:  critFields,
 	})
-	if err == nil {
-		for _, crObj := range critListRes.Objects {
-			crID, _ := crObj[objects.FieldKeyID].(string)
-			if len(s.CriteriaIndex[crID]) > 0 {
-				continue
-			}
-			cat, _ := crObj["category"].(string)
-			vMethod, _ := crObj["validation_method"].(string)
-			status, _ := crObj[objects.FieldKeyStatus].(string)
-			title, _ := crObj[objects.FieldKeyTitle].(string)
-
-			if !strings.EqualFold(cat, "test") && !strings.EqualFold(vMethod, "automated_test") {
-				continue
-			}
-			if !showAll && isExemptTestCaseStatus(status) {
-				continue
-			}
-
-			cGoalRefs := lifecycle.StringRefsFromAny(crObj[objects.FieldKeyGoalRefs])
-			cLineage := resolveLineageChain(readWithCache, nil, nil, cGoalRefs)
-
-			s.UnboundTestCriteria = append(s.UnboundTestCriteria, &UnboundCriterionModel{
-				ID:               crID,
-				Title:            title,
-				Status:           status,
-				Category:         cat,
-				ValidationMethod: vMethod,
-				Lineage:          cLineage,
-			})
-		}
+	if err != nil {
+		logDashboardBestEffort("list unbound test criteria", err)
+		return
 	}
 
+	for _, crObj := range critListRes.Objects {
+		crID := objects.GetString(crObj, objects.FieldKeyID)
+		if len(s.CriteriaIndex[crID]) > 0 {
+			continue
+		}
+		cat := objects.GetString(crObj, "category")
+		vMethod := objects.GetString(crObj, "validation_method")
+		status := objects.GetString(crObj, objects.FieldKeyStatus)
+		title := objects.GetString(crObj, objects.FieldKeyTitle)
+
+		if !strings.EqualFold(cat, "test") && !strings.EqualFold(vMethod, "automated_test") {
+			continue
+		}
+		if !showAll && isExemptTestCaseStatus(status) {
+			continue
+		}
+
+		cGoalRefs := lifecycle.StringRefsFromAny(crObj[objects.FieldKeyGoalRefs])
+		cLineage := resolveLineageChain(readWithCache, nil, nil, cGoalRefs)
+
+		s.UnboundTestCriteria = append(s.UnboundTestCriteria, &UnboundCriterionModel{
+			ID:               crID,
+			Title:            title,
+			Status:           status,
+			Category:         cat,
+			ValidationMethod: vMethod,
+			Lineage:          cLineage,
+		})
+	}
+}
+
+func testCaseStatusPriority(st string) int {
+	switch st {
+	case objects.ObjectStatusActive:
+		return 1
+	case "metrics_captured", "draft", "originated":
+		return 2
+	case objects.ObjectStatusComplete:
+		return 3
+	case objects.ObjectStatusArchived:
+		return 4
+	default:
+		return 5
+	}
+}
+
+func (s *DashboardState) sortTestCaseOrderLocked(orderedIDs []string) {
 	sort.Slice(orderedIDs, func(i, j int) bool {
 		tcA := s.TestCases[orderedIDs[i]]
 		tcB := s.TestCases[orderedIDs[j]]
-		// Priority: active first, then originated, then complete, then archived
-		prio := func(st string) int {
-			switch st {
-			case objects.ObjectStatusActive:
-				return 1
-			case "metrics_captured", "draft", "originated":
-				return 2
-			case objects.ObjectStatusComplete:
-				return 3
-			case objects.ObjectStatusArchived:
-				return 4
-			default:
-				return 5
-			}
-		}
-		if prio(tcA.Status) != prio(tcB.Status) {
-			return prio(tcA.Status) < prio(tcB.Status)
+		prioA := testCaseStatusPriority(tcA.Status)
+		prioB := testCaseStatusPriority(tcB.Status)
+		if prioA != prioB {
+			return prioA < prioB
 		}
 		return tcA.ID < tcB.ID
 	})
-
-	s.TestCaseOrder = orderedIDs
-	if projectRoot == "" {
-		projectRoot = s.projectRoot
-	}
-	if projectRoot != "" {
-		s.seedRecentEventsFromWAL(projectRoot)
-	}
-	s.LastUpdated = time.Now()
-	return nil
 }
 
 func (s *DashboardState) seedRecentEventsFromWAL(projectRoot string) {
@@ -863,7 +995,7 @@ func (s *DashboardState) seedRecentEventsFromWAL(projectRoot string) {
 	if err != nil {
 		return
 	}
-	_ = wal.ReplayFrom(0, func(ev *lifecycle.LifecycleEvent) error {
+	if replayErr := wal.ReplayFrom(0, func(ev *lifecycle.LifecycleEvent) error {
 		if ev == nil {
 			return nil
 		}
@@ -872,7 +1004,9 @@ func (s *DashboardState) seedRecentEventsFromWAL(projectRoot string) {
 			s.handleLifecycleEventLocked(ev)
 		}
 		return nil
-	})
+	}); replayErr != nil {
+		logDashboardBestEffort("replay lifecycle WAL for dashboard", replayErr)
+	}
 }
 
 // SubscribeWAL monitors the lifecycle WAL for criteria satisfaction and status transitions via accumulator Engine.
@@ -1109,74 +1243,7 @@ func (s *DashboardState) hydrateTestCaseFromStorageLocked(tcID string) *TestCase
 	if err != nil || tcObj == nil {
 		return nil
 	}
-
-	title, _ := tcObj[objects.FieldKeyTitle].(string)
-	description, _ := tcObj[objects.FieldKeyDescription].(string)
-	status, _ := tcObj[objects.FieldKeyStatus].(string)
-	if status == "" {
-		status = objects.ObjectStatusActive
-	}
-	pathOrID, _ := tcObj[objects.FieldKeyPathOrID].(string)
-	scope, _ := tcObj["scope"].(string)
-	category, _ := tcObj["category"].(string)
-
-	critRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyCriteriaRefs])
-	reqRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyRequirementRefs])
-	bliRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyBacklogItemRefs])
-	goalRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyGoalRefs])
-
-	readWithCache := func(id string) map[string]any {
-		if id == "" {
-			return nil
-		}
-		obj, _ := sp.Read(ctx, secCtx, id)
-		return obj
-	}
-	lineage := resolveLineageChain(readWithCache, reqRefs, bliRefs, goalRefs)
-
-	criteriaList := make([]*CriterionState, 0, len(critRefs))
-	completedCount := 0
-	for _, crID := range critRefs {
-		cState := &CriterionState{
-			ID:     crID,
-			Status: objects.ObjectStatusOriginated,
-		}
-		if crObj := readWithCache(crID); crObj != nil {
-			if st, ok := crObj[objects.FieldKeyStatus].(string); ok && st != "" {
-				cState.Status = st
-			}
-			if desc, ok := crObj[objects.FieldKeyDescription].(string); ok {
-				cState.Description = desc
-			}
-		}
-		if isCriterionComplete(cState.Status) {
-			completedCount++
-		}
-		criteriaList = append(criteriaList, cState)
-	}
-
-	remOpen := len(criteriaList) - completedCount
-	if remOpen < 0 {
-		remOpen = 0
-	}
-
-	return &TestCaseModel{
-		ID:                 tcID,
-		Title:              title,
-		Status:             status,
-		Description:        description,
-		PathOrID:           pathOrID,
-		Scope:              scope,
-		Category:           category,
-		Lineage:            lineage,
-		RequirementRefs:    reqRefs,
-		BacklogItemRefs:    bliRefs,
-		GoalRefs:           goalRefs,
-		Criteria:           criteriaList,
-		RemainingOpenCount: remOpen,
-		TotalCriteria:      len(criteriaList),
-		CompletedCriteria:  completedCount,
-	}
+	return buildTestCaseModel(tcID, tcObj, makeStorageReader(ctx, sp, secCtx), objects.ObjectStatusActive, false)
 }
 
 func (s *DashboardState) enrichTestCaseFromStorageLocked(tc *TestCaseModel) {
@@ -1241,14 +1308,7 @@ func (s *DashboardState) refreshLineageLocked(tc *TestCaseModel) {
 		return
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	readWithCache := func(id string) map[string]any {
-		if id == "" {
-			return nil
-		}
-		obj, _ := sp.Read(ctx, secCtx, id)
-		return obj
-	}
-	tc.Lineage = resolveLineageChain(readWithCache, tc.RequirementRefs, tc.BacklogItemRefs, tc.GoalRefs)
+	tc.Lineage = resolveLineageChain(makeStorageReader(ctx, sp, secCtx), tc.RequirementRefs, tc.BacklogItemRefs, tc.GoalRefs)
 }
 
 func (s *DashboardState) appendRecentEvent(ev LifecycleEventSummary) {
