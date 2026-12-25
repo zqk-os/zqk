@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/coordination"
 	"github.com/zqk-os/zqk/pkg/diagnostics"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 const emptyValue = ""
@@ -120,6 +121,32 @@ func progressHeartbeatLabel(operationType string) string {
 // no-op heartbeats (old_status == new_status) when stage and message have not changed.
 const steadyStateHeartbeatInterval = 5 * time.Minute
 
+func formatProgressHeartbeatMsg(baseLabel, stage, message string) string {
+	switch {
+	case stage != emptyValue && message != emptyValue:
+		return fmt.Sprintf("%s — %s: %s", baseLabel, stage, message)
+	case message != emptyValue:
+		return fmt.Sprintf("%s — %s", baseLabel, message)
+	case stage != emptyValue:
+		return fmt.Sprintf("%s — %s", baseLabel, stage)
+	default:
+		return baseLabel
+	}
+}
+
+func drainProgressHelper(helper *coordination.ProgressHelper) {
+	if err := helper.Drain(5 * time.Second); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func finishProgressCompletion(ctx context.Context, helper *coordination.ProgressHelper, duration time.Duration, msg string) {
+	if err := helper.EmitCompletion(ctx, duration, msg, nil); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	drainProgressHelper(helper)
+}
+
 // runProgressHeartbeat emits a status message when stage/message changes or at a bounded steady-state cadence.
 // Stops when ctx is cancelled (e.g. when runE returns) or after progressHeartbeatMaxDuration so daemon
 // processes (e.g. scheduler start --foreground) do not flood the event log indefinitely.
@@ -145,16 +172,7 @@ func runProgressHeartbeat(
 				return
 			}
 			stage, message := state.get()
-			msg := baseLabel
-			if stage != emptyValue || message != emptyValue {
-				if stage != emptyValue && message != emptyValue {
-					msg = fmt.Sprintf("%s — %s: %s", baseLabel, stage, message)
-				} else if message != emptyValue {
-					msg = fmt.Sprintf("%s — %s", baseLabel, message)
-				} else {
-					msg = fmt.Sprintf("%s — %s", baseLabel, stage)
-				}
-			}
+			msg := formatProgressHeartbeatMsg(baseLabel, stage, message)
 			now := time.Now()
 			if msg == lastMsg && !lastEmit.IsZero() && now.Sub(lastEmit) < steadyStateHeartbeatInterval {
 				continue
@@ -162,7 +180,9 @@ func runProgressHeartbeat(
 			lastMsg = msg
 			lastEmit = now
 			// No-op liveness heartbeat: emit at debug level so human info logs stay signal-rich.
-			_ = helper.EmitStatusChange(ctx, progressStatusInProgress, progressStatusInProgress, msg, map[string]any{"level": "debug"})
+			if err := helper.EmitStatusChange(ctx, progressStatusInProgress, progressStatusInProgress, msg, map[string]any{"level": "debug"}); err != nil {
+				logging.LogSwallowedError(err)
+			}
 		}
 	}
 }
@@ -211,7 +231,9 @@ func RunWithAsyncProgress(
 				tracker.Update(stage)
 			}
 		}
-		_ = helper.EmitStatusChange(ctx, progressStatusStarted, stage, message, nil)
+		if err := helper.EmitStatusChange(ctx, progressStatusStarted, stage, message, nil); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	}
 	cmd.SetContext(pkgctx.WithValidationProgress(ctx, progressFn))
 
@@ -236,18 +258,18 @@ func RunWithAsyncProgress(
 		}
 		var exitCoder interface{ ExitCode() int }
 		if errors.As(err, &exitCoder) && exitCoder.ExitCode() == 3 {
-			_ = helper.EmitCompletion(ctx, duration, "Complete with warnings", nil)
-			_ = helper.Drain(5 * time.Second)
+			finishProgressCompletion(ctx, helper, duration, "Complete with warnings")
 			return err
 		}
-		_ = helper.EmitError(ctx, err, "Operation failed", nil)
-		_ = helper.Drain(5 * time.Second)
+		if emitErr := helper.EmitError(ctx, err, "Operation failed", nil); emitErr != nil {
+			logging.LogSwallowedError(emitErr)
+		}
+		drainProgressHelper(helper)
 		return err
 	}
 	if tracker != nil {
 		tracker.Complete(fmt.Sprintf("%s completed", operationType))
 	}
-	_ = helper.EmitCompletion(ctx, duration, "Complete", nil)
-	_ = helper.Drain(5 * time.Second)
+	finishProgressCompletion(ctx, helper, duration, "Complete")
 	return nil
 }

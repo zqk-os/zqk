@@ -11,6 +11,18 @@ import (
 // sharedProfileLoader resolves CLI profiles during context merge (Derive, chain adapters) where no ContextManager is available.
 var sharedProfileLoader = NewProfileLoader("")
 
+func copyPositiveStorageLimits(target, source *Context) {
+	if source.StorageMaxPageSize > 0 {
+		target.StorageMaxPageSize = source.StorageMaxPageSize
+	}
+	if source.StorageDefaultPageSize > 0 {
+		target.StorageDefaultPageSize = source.StorageDefaultPageSize
+	}
+	if source.StorageMaxGroupSize > 0 {
+		target.StorageMaxGroupSize = source.StorageMaxGroupSize
+	}
+}
+
 func copyProfileFieldsFromContext(target, source *Context) {
 	if target == nil || source == nil {
 		return
@@ -20,16 +32,8 @@ func copyProfileFieldsFromContext(target, source *Context) {
 	}
 	target.Verbose = source.Verbose
 	target.Quiet = source.Quiet
-	if source.StorageMaxPageSize > 0 {
-		target.StorageMaxPageSize = source.StorageMaxPageSize
-	}
-	if source.StorageDefaultPageSize > 0 {
-		target.StorageDefaultPageSize = source.StorageDefaultPageSize
-	}
+	copyPositiveStorageLimits(target, source)
 	target.StorageEnableGrouping = source.StorageEnableGrouping
-	if source.StorageMaxGroupSize > 0 {
-		target.StorageMaxGroupSize = source.StorageMaxGroupSize
-	}
 }
 
 func mergeProfileIntoTarget(target, source *Context) {
@@ -300,17 +304,9 @@ func (cp *ContextProcessor) mergeContext(target, source *Context) {
 	}
 
 	// Merge storage context parameters (override if set and > 0 for ints, true for bools)
-	if source.StorageMaxPageSize > 0 {
-		target.StorageMaxPageSize = source.StorageMaxPageSize
-	}
-	if source.StorageDefaultPageSize > 0 {
-		target.StorageDefaultPageSize = source.StorageDefaultPageSize
-	}
+	copyPositiveStorageLimits(target, source)
 	if source.StorageEnableGrouping {
 		target.StorageEnableGrouping = true
-	}
-	if source.StorageMaxGroupSize > 0 {
-		target.StorageMaxGroupSize = source.StorageMaxGroupSize
 	}
 
 	// Merge cache freshness policy (override if set)

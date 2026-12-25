@@ -57,37 +57,55 @@ const (
 	jsonRPCFieldResult  = "result"
 )
 
+func withFormatLock(mu *sync.RWMutex, write bool, lockName string, fn func() error) {
+	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	lockLogger := logging.NewLockLoggerAdapter(logger)
+	var err error
+	if write {
+		err = concurrency.WithLockTimeout(mu, pkgctx.NewSystemContext(), nil, lockLogger, lockName, fn)
+	} else {
+		err = concurrency.WithRLockTimeout(mu, pkgctx.NewSystemContext(), nil, lockLogger, lockName, fn)
+	}
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func writeFormattedStream(h FormatHandler, data any, writer io.Writer, appendNewline bool) error {
+	formatted, err := h.Format(data)
+	if err != nil {
+		return err
+	}
+	if appendNewline {
+		formatted = append(formatted, '\n')
+	}
+	_, err = writer.Write(formatted)
+	return err
+}
+
+func flushBestEffort(writer io.Writer) {
+	if flusher, ok := writer.(interface{ Flush() error }); ok {
+		if err := flusher.Flush(); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
+}
+
 // RegisterFormatHandler registers a format handler
 func RegisterFormatHandler(format OutputFormat, handler FormatHandler) {
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithLockTimeout(
-		&globalRegistry.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameFormatHandlerRegister,
-		func() error {
-			globalRegistry.handlers[format] = handler
-			return nil
-		},
-	)
+	withFormatLock(&globalRegistry.mu, true, LockNameFormatHandlerRegister, func() error {
+		globalRegistry.handlers[format] = handler
+		return nil
+	})
 }
 
 // GetFormatHandler returns the handler for a format
 func GetFormatHandler(format OutputFormat) FormatHandler {
 	var handler FormatHandler
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithRLockTimeout(
-		&globalRegistry.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameFormatHandlerGet,
-		func() error {
-			handler = globalRegistry.handlers[format]
-			return nil
-		},
-	)
+	withFormatLock(&globalRegistry.mu, false, LockNameFormatHandlerGet, func() error {
+		handler = globalRegistry.handlers[format]
+		return nil
+	})
 	return handler
 }
 
@@ -155,124 +173,113 @@ func (h *TableFormatHandler) Format(data any) ([]byte, error) {
 	// Unify generic table formatting: if it is a slice of maps or a map containing "objects",
 	// format it as a table to prevent layout drift (BLI-303).
 	unwrapped := unwrapData(data)
-
-	var objectList []map[string]any
-	if m, ok := unwrapped.(map[string]any); ok {
-		if objs, ok := m["objects"]; ok {
-			if slice, ok := objs.([]map[string]any); ok {
-				objectList = slice
-			} else if anySlice, ok := objs.([]any); ok {
-				allMaps := true
-				temp := make([]map[string]any, 0, len(anySlice))
-				for _, item := range anySlice {
-					if itemMap, ok := item.(map[string]any); ok {
-						temp = append(temp, itemMap)
-					} else {
-						allMaps = false
-						break
-					}
-				}
-				if allMaps {
-					objectList = temp
-				}
-			}
-		}
-	} else if slice, ok := unwrapped.([]map[string]any); ok {
-		objectList = slice
-	} else if anySlice, ok := unwrapped.([]any); ok {
-		allMaps := true
-		temp := make([]map[string]any, 0, len(anySlice))
-		for _, item := range anySlice {
-			if itemMap, ok := item.(map[string]any); ok {
-				temp = append(temp, itemMap)
-			} else {
-				allMaps = false
-				break
-			}
-		}
-		if allMaps {
-			objectList = temp
-		}
-	}
-
-	if len(objectList) > 0 {
-		hasField := func(field string) bool {
-			for _, obj := range objectList {
-				if _, ok := obj[field]; ok {
-					return true
-				}
-			}
-			return false
-		}
-
-		var columnFields []string
-		var columnHeaders []string
-		var columnWidths []int
-
-		if hasField("id") {
-			columnFields = append(columnFields, "id")
-			columnHeaders = append(columnHeaders, "ID")
-			columnWidths = append(columnWidths, 15)
-		}
-
-		if hasField("title") {
-			columnFields = append(columnFields, "title")
-			columnHeaders = append(columnHeaders, "TITLE")
-			columnWidths = append(columnWidths, 50)
-		} else if hasField("name") {
-			columnFields = append(columnFields, "name")
-			columnHeaders = append(columnHeaders, "NAME")
-			columnWidths = append(columnWidths, 50)
-		}
-
-		if hasField("status") {
-			columnFields = append(columnFields, "status")
-			columnHeaders = append(columnHeaders, "STATUS")
-			columnWidths = append(columnWidths, 15)
-		}
-
-		if hasField("kind") {
-			columnFields = append(columnFields, "kind")
-			columnHeaders = append(columnHeaders, "KIND")
-			columnWidths = append(columnWidths, 15)
-		}
-
-		// Fallback to first 3 keys of the first object if no standard columns found
-		if len(columnFields) == 0 && len(objectList[0]) > 0 {
-			count := 0
-			for k := range objectList[0] {
-				columnFields = append(columnFields, k)
-				columnHeaders = append(columnHeaders, strings.ToUpper(k))
-				columnWidths = append(columnWidths, 20)
-				count++
-				if count >= 3 {
-					break
-				}
-			}
-		}
-
-		if len(columnFields) > 0 {
-			var rows [][]string
-			for _, obj := range objectList {
-				row := make([]string, len(columnFields))
-				for i, f := range columnFields {
-					val := obj[f]
-					if val == nil {
-						row[i] = ""
-					} else {
-						row[i] = clipkg.TruncateString(strings.ReplaceAll(fmt.Sprintf("%v", val), "\n", " "), columnWidths[i])
-					}
-				}
-				rows = append(rows, row)
-			}
-
-			tableStr := clipkg.RenderTable(columnHeaders, columnWidths, rows)
-			return []byte(tableStr + "\n"), nil
-		}
+	objectList := extractTableObjectList(unwrapped)
+	if rendered, ok := renderTableObjects(objectList); ok {
+		return rendered, nil
 	}
 
 	// For now, use YAML as table representation (human-readable structured format)
-	return yamlMarshal(unwrapData(data))
+	return yamlMarshal(unwrapped)
+}
+
+func coerceAnySliceToMaps(items []any) []map[string]any {
+	temp := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		itemMap, ok := item.(map[string]any)
+		if !ok {
+			return nil
+		}
+		temp = append(temp, itemMap)
+	}
+	return temp
+}
+
+func extractTableObjectList(unwrapped any) []map[string]any {
+	switch v := unwrapped.(type) {
+	case map[string]any:
+		objs, ok := v["objects"]
+		if !ok {
+			return nil
+		}
+		return extractTableObjectList(objs)
+	case []map[string]any:
+		return v
+	case []any:
+		return coerceAnySliceToMaps(v)
+	default:
+		return nil
+	}
+}
+
+func resolveTableColumns(objectList []map[string]any) ([]string, []string, []int) {
+	hasField := func(field string) bool {
+		for _, obj := range objectList {
+			if _, ok := obj[field]; ok {
+				return true
+			}
+		}
+		return false
+	}
+
+	var fields, headers []string
+	var widths []int
+	addCol := func(field, header string, width int) {
+		fields = append(fields, field)
+		headers = append(headers, header)
+		widths = append(widths, width)
+	}
+
+	if hasField("id") {
+		addCol("id", "ID", 15)
+	}
+	if hasField("title") {
+		addCol("title", "TITLE", 50)
+	} else if hasField("name") {
+		addCol("name", "NAME", 50)
+	}
+	if hasField("status") {
+		addCol("status", "STATUS", 15)
+	}
+	if hasField("kind") {
+		addCol("kind", "KIND", 15)
+	}
+
+	if len(fields) == 0 && len(objectList[0]) > 0 {
+		for k := range objectList[0] {
+			addCol(k, strings.ToUpper(k), 20)
+			if len(fields) >= 3 {
+				break
+			}
+		}
+	}
+	return fields, headers, widths
+}
+
+func renderTableObjects(objectList []map[string]any) ([]byte, bool) {
+	if len(objectList) == 0 {
+		return nil, false
+	}
+	columnFields, columnHeaders, columnWidths := resolveTableColumns(objectList)
+	if len(columnFields) == 0 {
+		return nil, false
+	}
+
+	rows := make([][]string, 0, len(objectList))
+	for _, obj := range objectList {
+		row := make([]string, len(columnFields))
+		for i, f := range columnFields {
+			val := obj[f]
+			if val == nil {
+				row[i] = ""
+			} else {
+				row[i] = clipkg.TruncateString(strings.ReplaceAll(fmt.Sprintf("%v", val), "\n", " "), columnWidths[i])
+			}
+		}
+		rows = append(rows, row)
+	}
+
+	tableStr := clipkg.RenderTable(columnHeaders, columnWidths, rows)
+	return []byte(tableStr + "\n"), true
 }
 
 func (h *TableFormatHandler) IsStreaming() bool {
@@ -280,13 +287,7 @@ func (h *TableFormatHandler) IsStreaming() bool {
 }
 
 func (h *TableFormatHandler) Stream(ctx context.Context, data any, writer io.Writer) error {
-	// Table format doesn't stream
-	formatted, err := h.Format(data)
-	if err != nil {
-		return err
-	}
-	_, err = writer.Write(formatted)
-	return err
+	return writeFormattedStream(h, data, writer, false)
 }
 
 func (h *TableFormatHandler) Validate(data any) error {
@@ -305,14 +306,7 @@ func (h *JSONFormatHandler) IsStreaming() bool {
 }
 
 func (h *JSONFormatHandler) Stream(ctx context.Context, data any, writer io.Writer) error {
-	// JSON format doesn't stream (single response)
-	formatted, err := h.Format(data)
-	if err != nil {
-		return err
-	}
-	formatted = append(formatted, '\n')
-	_, err = writer.Write(formatted)
-	return err
+	return writeFormattedStream(h, data, writer, true)
 }
 
 func (h *JSONFormatHandler) Validate(data any) error {
@@ -368,9 +362,7 @@ func (h *JSONLFormatHandler) Stream(ctx context.Context, data any, writer io.Wri
 				return err
 			}
 			// Flush after each encode if writer supports it (for file output)
-			if flusher, ok := writer.(interface{ Flush() error }); ok {
-				_ = flusher.Flush() // Best effort - don't fail on flush errors
-			}
+			flushBestEffort(writer)
 		}
 		return nil
 	default:
@@ -380,9 +372,7 @@ func (h *JSONLFormatHandler) Stream(ctx context.Context, data any, writer io.Wri
 			return err
 		}
 		// Flush after encode if writer supports it (for file output)
-		if flusher, ok := writer.(interface{ Flush() error }); ok {
-			_ = flusher.Flush() // Best effort - don't fail on flush errors
-		}
+		flushBestEffort(writer)
 		return nil
 	}
 }
@@ -415,13 +405,7 @@ func (h *YAMLFormatHandler) IsStreaming() bool {
 }
 
 func (h *YAMLFormatHandler) Stream(ctx context.Context, data any, writer io.Writer) error {
-	// YAML format doesn't stream (single response)
-	formatted, err := h.Format(data)
-	if err != nil {
-		return err
-	}
-	_, err = writer.Write(formatted)
-	return err
+	return writeFormattedStream(h, data, writer, false)
 }
 
 func (h *YAMLFormatHandler) Validate(data any) error {
@@ -444,12 +428,7 @@ func (h *CSVFormatHandler) IsStreaming() bool {
 }
 
 func (h *CSVFormatHandler) Stream(ctx context.Context, data any, writer io.Writer) error {
-	formatted, err := h.Format(data)
-	if err != nil {
-		return err
-	}
-	_, err = writer.Write(formatted)
-	return err
+	return writeFormattedStream(h, data, writer, false)
 }
 
 func (h *CSVFormatHandler) Validate(data any) error {
@@ -517,13 +496,7 @@ func (h *JSONRPCFormatHandler) StreamWithEvents(
 ) error {
 	// This will be implemented when we have access to MCP event emitter
 	// For now, format as single JSON-RPC response
-	formatted, err := h.Format(data)
-	if err != nil {
-		return err
-	}
-	formatted = append(formatted, '\n')
-	_, err = writer.Write(formatted)
-	return err
+	return writeFormattedStream(h, data, writer, true)
 }
 
 func (h *JSONRPCFormatHandler) Validate(data any) error {
@@ -568,18 +541,10 @@ func (h *FormatHandlerWithPermissions) IsStreaming() bool {
 
 func (h *FormatHandlerWithPermissions) Stream(ctx context.Context, data any, writer io.Writer) error {
 	var checker PermissionChecker
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithRLockTimeout(
-		&h.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameFormatHandlerPermissionsStream,
-		func() error {
-			checker = h.permissionChecker
-			return nil
-		},
-	)
+	withFormatLock(&h.mu, false, LockNameFormatHandlerPermissionsStream, func() error {
+		checker = h.permissionChecker
+		return nil
+	})
 
 	// Check format permission before streaming (short-circuit unauthorized access)
 	if checker != nil {
@@ -654,18 +619,10 @@ func (h *FormatHandlerWithPermissions) Validate(data any) error {
 
 // SetPermissionChecker updates the permission checker (thread-safe)
 func (h *FormatHandlerWithPermissions) SetPermissionChecker(checker PermissionChecker) {
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithLockTimeout(
-		&h.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameFormatHandlerPermissionsSet,
-		func() error {
-			h.permissionChecker = checker
-			return nil
-		},
-	)
+	withFormatLock(&h.mu, true, LockNameFormatHandlerPermissionsSet, func() error {
+		h.permissionChecker = checker
+		return nil
+	})
 }
 
 // yamlMarshal is implemented in yaml_marshal.go.
@@ -695,12 +652,7 @@ func (h *RawFormatHandler) Format(data any) ([]byte, error) {
 
 func (h *RawFormatHandler) IsStreaming() bool { return false }
 func (h *RawFormatHandler) Stream(ctx context.Context, data any, writer io.Writer) error {
-	b, err := h.Format(data)
-	if err != nil {
-		return err
-	}
-	_, err = writer.Write(b)
-	return err
+	return writeFormattedStream(h, data, writer, false)
 }
 func (h *RawFormatHandler) Validate(data any) error { return nil }
 
@@ -714,12 +666,7 @@ func (h *MarkdownFormatHandler) Format(data any) ([]byte, error) {
 
 func (h *MarkdownFormatHandler) IsStreaming() bool { return false }
 func (h *MarkdownFormatHandler) Stream(ctx context.Context, data any, writer io.Writer) error {
-	b, err := h.Format(data)
-	if err != nil {
-		return err
-	}
-	_, err = writer.Write(b)
-	return err
+	return writeFormattedStream(h, data, writer, false)
 }
 func (h *MarkdownFormatHandler) Validate(data any) error { return nil }
 
@@ -733,12 +680,7 @@ func (h *HTMLFormatHandler) Format(data any) ([]byte, error) {
 
 func (h *HTMLFormatHandler) IsStreaming() bool { return false }
 func (h *HTMLFormatHandler) Stream(ctx context.Context, data any, writer io.Writer) error {
-	b, err := h.Format(data)
-	if err != nil {
-		return err
-	}
-	_, err = writer.Write(b)
-	return err
+	return writeFormattedStream(h, data, writer, false)
 }
 func (h *HTMLFormatHandler) Validate(data any) error { return nil }
 
@@ -926,17 +868,8 @@ func renderMarkdownToHTML(md string) string {
 		}
 
 		// Headings
-		if strings.HasPrefix(line, "# ") {
-			out = append(out, fmt.Sprintf("<h1>%s</h1>", formatInlineProse(line[2:])))
-			continue
-		} else if strings.HasPrefix(line, "## ") {
-			out = append(out, fmt.Sprintf("<h2>%s</h2>", formatInlineProse(line[3:])))
-			continue
-		} else if strings.HasPrefix(line, "### ") {
-			out = append(out, fmt.Sprintf("<h3>%s</h3>", formatInlineProse(line[4:])))
-			continue
-		} else if strings.HasPrefix(line, "#### ") {
-			out = append(out, fmt.Sprintf("<h4>%s</h4>", formatInlineProse(line[5:])))
+		if heading, ok := renderMarkdownHeading(line); ok {
+			out = append(out, heading)
 			continue
 		}
 
@@ -960,6 +893,26 @@ func renderMarkdownToHTML(md string) string {
 	}
 
 	return strings.Join(out, "\n") + "\n"
+}
+
+var markdownHeadings = []struct {
+	prefix string
+	tag    string
+}{
+	{"# ", "h1"},
+	{"## ", "h2"},
+	{"### ", "h3"},
+	{"#### ", "h4"},
+}
+
+func renderMarkdownHeading(line string) (string, bool) {
+	for _, h := range markdownHeadings {
+		if strings.HasPrefix(line, h.prefix) {
+			content := formatInlineProse(line[len(h.prefix):])
+			return fmt.Sprintf("<%s>%s</%s>", h.tag, content, h.tag), true
+		}
+	}
+	return "", false
 }
 
 func formatInlineProse(s string) string {

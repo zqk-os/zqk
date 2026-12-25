@@ -39,22 +39,42 @@ func NewMCPPermissionCheckerAdapter(
 	}
 }
 
-// CheckPermission checks if the security context has permission for the operation
-// Returns (allowed, reason) - reason is empty if allowed
-func (a *MCPPermissionCheckerAdapter) CheckPermission(ctx context.Context, operation, resource string) (allowed bool, reason string) {
-	var secCtx *pkgctx.SecurityContext
+func (a *MCPPermissionCheckerAdapter) withRLock(ctx context.Context, lockName string, fn func() error) {
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithRLockTimeout(
+	if err := concurrency.WithRLockTimeout(
 		&a.mu,
 		ctx,
 		nil,
 		logging.NewLockLoggerAdapter(logger),
-		LockNameMcpPermissionCheckerCheckPermission,
-		func() error {
-			secCtx = a.secCtx
-			return nil
-		},
-	)
+		lockName,
+		fn,
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func (a *MCPPermissionCheckerAdapter) withLock(ctx context.Context, lockName string, fn func() error) {
+	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	if err := concurrency.WithLockTimeout(
+		&a.mu,
+		ctx,
+		nil,
+		logging.NewLockLoggerAdapter(logger),
+		lockName,
+		fn,
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+// CheckPermission checks if the security context has permission for the operation
+// Returns (allowed, reason) - reason is empty if allowed
+func (a *MCPPermissionCheckerAdapter) CheckPermission(ctx context.Context, operation, resource string) (allowed bool, reason string) {
+	var secCtx *pkgctx.SecurityContext
+	a.withRLock(ctx, LockNameMcpPermissionCheckerCheckPermission, func() error {
+		secCtx = a.secCtx
+		return nil
+	})
 
 	if secCtx == nil {
 		return false, "no security context"
@@ -116,18 +136,10 @@ func (a *MCPPermissionCheckerAdapter) checkBaseAccess(secCtx *pkgctx.SecurityCon
 // Some formats (like json-rpc streaming) may require special permissions
 func (a *MCPPermissionCheckerAdapter) CheckFormatPermission(ctx context.Context, format OutputFormat) (bool, string) {
 	var secCtx *pkgctx.SecurityContext
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithRLockTimeout(
-		&a.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameMcpPermissionCheckerCheckFormat,
-		func() error {
-			secCtx = a.secCtx
-			return nil
-		},
-	)
+	a.withRLock(pkgctx.NewSystemContext(), LockNameMcpPermissionCheckerCheckFormat, func() error {
+		secCtx = a.secCtx
+		return nil
+	})
 
 	if allowed, reason, handled := a.checkBaseAccess(secCtx); handled {
 		return allowed, reason
@@ -168,19 +180,11 @@ func (a *MCPPermissionCheckerAdapter) CheckFormatPermission(ctx context.Context,
 func (a *MCPPermissionCheckerAdapter) CheckDataAccess(ctx context.Context, data any) (bool, string) {
 	var secCtx *pkgctx.SecurityContext
 	var specAccessControl any
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithRLockTimeout(
-		&a.mu,
-		ctx,
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameMcpPermissionCheckerCheckDataAccess,
-		func() error {
-			secCtx = a.secCtx
-			specAccessControl = a.specAccessControlInterface
-			return nil
-		},
-	)
+	a.withRLock(ctx, LockNameMcpPermissionCheckerCheckDataAccess, func() error {
+		secCtx = a.secCtx
+		specAccessControl = a.specAccessControlInterface
+		return nil
+	})
 
 	if allowed, reason, handled := a.checkBaseAccess(secCtx); handled {
 		return allowed, reason
@@ -280,34 +284,18 @@ func (a *MCPPermissionCheckerAdapter) checkObjectAccess(
 
 // SetSecurityContext updates the security context (thread-safe)
 func (a *MCPPermissionCheckerAdapter) SetSecurityContext(secCtx *pkgctx.SecurityContext) {
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithLockTimeout(
-		&a.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameMcpPermissionCheckerSetSecCtx,
-		func() error {
-			a.secCtx = secCtx
-			return nil
-		},
-	)
+	a.withLock(pkgctx.NewSystemContext(), LockNameMcpPermissionCheckerSetSecCtx, func() error {
+		a.secCtx = secCtx
+		return nil
+	})
 }
 
 // GetSecurityContext returns the current security context (thread-safe)
 func (a *MCPPermissionCheckerAdapter) GetSecurityContext() *pkgctx.SecurityContext {
 	var secCtx *pkgctx.SecurityContext
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithRLockTimeout(
-		&a.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameMcpPermissionCheckerGetSecCtx,
-		func() error {
-			secCtx = a.secCtx
-			return nil
-		},
-	)
+	a.withRLock(pkgctx.NewSystemContext(), LockNameMcpPermissionCheckerGetSecCtx, func() error {
+		secCtx = a.secCtx
+		return nil
+	})
 	return secCtx
 }

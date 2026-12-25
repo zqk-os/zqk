@@ -116,7 +116,10 @@ func CreateVersionedCommand(
 
 	// Create handler that routes to appropriate version
 	b.WithRunE(func(cmd *cobra.Command, args []string) error {
-		selectedVersion, _ := cmd.Flags().GetString(versionFlagName)
+		selectedVersion, flagErr := cmd.Flags().GetString(versionFlagName)
+		if flagErr != nil {
+			logging.LogSwallowedError(flagErr)
+		}
 		if selectedVersion == "" {
 			selectedVersion = defaultVersion
 		}
