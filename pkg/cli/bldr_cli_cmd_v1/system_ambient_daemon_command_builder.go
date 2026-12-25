@@ -10,9 +10,10 @@ import (
 // NewSystemAmbientDaemonCommandBuilder creates a new system_ambient_daemon command
 func NewSystemAmbientDaemonCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("ambient-daemon")
-	builder.WithShort("Generated spec for ambient-daemon")
-	help := clipkg.DynamicHelpBuilder("Generated spec for ambient-daemon")
-	help.WithDescriptionLines("Generated spec for ambient-daemon")
+	builder.WithShort("Run the Ambient Context Daemon to harvest git workspace state")
+	help := clipkg.DynamicHelpBuilder("Run the Ambient Context Daemon to harvest git workspace state")
+	help.WithDescriptionLines("Runs a foreground daemon that periodically captures active git branch,")
+	help.WithDescriptionLines("modified files, and recent commits to .zqk/agent/ambient_context.json.")
 	builder.WithHelpBuilder(help)
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()

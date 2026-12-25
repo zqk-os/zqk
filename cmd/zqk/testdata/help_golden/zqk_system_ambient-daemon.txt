@@ -1,4 +1,6 @@
-Generated spec for ambient-daemon
+Runs a foreground daemon that periodically captures active git branch,
+
+modified files, and recent commits to .zqk/agent/ambient_context.json.
 
 Usage:
   zqk system ambient-daemon [flags]
