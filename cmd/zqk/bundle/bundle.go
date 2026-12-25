@@ -28,8 +28,8 @@ func NewBundleCmd() *cobra.Command {
 }
 
 func resolveRoot(cmd *cobra.Command) string {
-	root, _ := cliapp.ResolveCommandProjectRoot(cmd)
-	if root == "" {
+	root, err := cliapp.ResolveCommandProjectRoot(cmd)
+	if err != nil || root == "" {
 		root = cliapp.ResolveProjectRoot(".")
 	}
 	if root == "" {
@@ -38,15 +38,25 @@ func resolveRoot(cmd *cobra.Command) string {
 	return root
 }
 
-func openBundleContext(cmd *cobra.Command) (*bundle.Registry, string) {
-	format, _ := cmd.Flags().GetString("format")
-	return bundle.NewRegistry(resolveRoot(cmd)), format
+func openBundleContext(cmd *cobra.Command) (*bundle.Registry, string, error) {
+	format := ""
+	if cmd.Flags().Lookup("format") != nil {
+		var err error
+		format, err = cmd.Flags().GetString("format")
+		if err != nil {
+			return nil, "", err
+		}
+	}
+	return bundle.NewRegistry(resolveRoot(cmd)), format, nil
 }
 
 func newListCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewBundleListCommandBuilder(), &cobra.Command{
 		RunE: func(cmd *cobra.Command, args []string) error {
-			reg, format := openBundleContext(cmd)
+			reg, format, err := openBundleContext(cmd)
+			if err != nil {
+				return err
+			}
 			bundles, err := reg.ListInstalled()
 			if err != nil {
 				return err
@@ -75,7 +85,9 @@ func newListCmd() *cobra.Command {
 				for _, b := range bundles {
 					fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", b.Name, b.Language, b.Version, b.Description)
 				}
-				_ = w.Flush()
+				if err := w.Flush(); err != nil {
+					return err
+				}
 			}
 			return nil
 		},
@@ -86,7 +98,10 @@ func newListCmd() *cobra.Command {
 func newInfoCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewBundleInfoCommandBuilder(), &cobra.Command{
 		RunE: func(cmd *cobra.Command, args []string) error {
-			reg, format := openBundleContext(cmd)
+			reg, format, err := openBundleContext(cmd)
+			if err != nil {
+				return err
+			}
 			b, err := reg.Get(args[0])
 			if err != nil {
 				return err
@@ -115,7 +130,10 @@ func newInfoCmd() *cobra.Command {
 func newInstallCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewBundleAddCommandBuilder(), &cobra.Command{
 		RunE: func(cmd *cobra.Command, args []string) error {
-			file, _ := cmd.Flags().GetString("file")
+			file, err := cmd.Flags().GetString("file")
+			if err != nil {
+				return err
+			}
 			if file == "" {
 				return fmt.Errorf("--file flag is required")
 			}

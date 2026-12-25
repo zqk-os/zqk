@@ -91,8 +91,9 @@ func runShim(rawArgs []string, getenv func(string) string, out io.Writer, errOut
 	}
 	if val == "1" {
 		if ok, _ := hasBreakGlassOverride(getenv); ok {
-			_, _ = io.WriteString(errOut, "cli_exec_start\n")
-			_, _ = io.WriteString(errOut, "cli_exec_success\n")
+			if _, writeErr := io.WriteString(errOut, "cli_exec_start\ncli_exec_success\n"); writeErr != nil {
+				logging.LogSwallowedError(writeErr)
+			}
 		}
 	}
 	spec := cli_builders.CLISpec{
@@ -112,7 +113,9 @@ func runShim(rawArgs []string, getenv func(string) string, out io.Writer, errOut
 
 	output, err := builder.Execute(ctx)
 	if len(output) > 0 {
-		_, _ = out.Write(output)
+		if _, writeErr := out.Write(output); writeErr != nil {
+			logging.LogSwallowedError(writeErr)
+		}
 	}
 	if err != nil {
 		logger.Error("command execution failed", err)

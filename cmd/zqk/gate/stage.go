@@ -100,9 +100,7 @@ func NewStageCmd() *cobra.Command {
 	cmd.Flags().String("created-by", "", "Optional creator identity")
 	cmd.Flags().Bool("json", false, "Output result in JSON format")
 
-	_ = cmd.MarkFlagRequired("type")
-	_ = cmd.MarkFlagRequired("target")
-	_ = cmd.MarkFlagRequired("payload")
+	markRequiredFlags(cmd, "type", "target", "payload")
 
 	return cmd
 }

@@ -9,6 +9,7 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/sessionpaging"
 )
@@ -20,6 +21,14 @@ func NewContextCmd() *cobra.Command {
 	cmd.AddCommand(newSnapshotCmd())
 	cmd.AddCommand(newRecallCmd())
 	return cmd
+}
+
+func markRequiredFlags(cmd *cobra.Command, names ...string) {
+	for _, name := range names {
+		if err := cmd.MarkFlagRequired(name); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
 }
 
 func newSnapshotCmd() *cobra.Command {
@@ -35,8 +44,7 @@ func newSnapshotCmd() *cobra.Command {
 			return runSnapshot(cmd, sessionID, pageID, note)
 		},
 	})
-	_ = cmd.MarkFlagRequired("session-id")
-	_ = cmd.MarkFlagRequired("page-id")
+	markRequiredFlags(cmd, "session-id", "page-id")
 	return cmd
 }
 
@@ -52,8 +60,7 @@ func newRecallCmd() *cobra.Command {
 			return runRecall(cmd, sessionID, episodeID)
 		},
 	})
-	_ = cmd.MarkFlagRequired("session-id")
-	_ = cmd.MarkFlagRequired("episode-id")
+	markRequiredFlags(cmd, "session-id", "episode-id")
 	return cmd
 }
 
@@ -120,7 +127,9 @@ func runRecall(cmd *cobra.Command, sessionID, episodeID string) error {
 		return err
 	}
 	if len(payload) == 0 || payload[len(payload)-1] != '\n' {
-		_, _ = io.WriteString(w, "\n")
+		if _, err := io.WriteString(w, "\n"); err != nil {
+			return err
+		}
 	}
 	return nil
 }

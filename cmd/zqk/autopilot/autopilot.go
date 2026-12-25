@@ -215,7 +215,9 @@ func ExecuteAutopilot(ctx context.Context, sec *pkgctx.SecurityContext, store st
 		return err
 	}
 	if w, ok := out.(io.Writer); ok && w != nil {
-		_, _ = io.WriteString(w, formatAutopilotSummaryText(summary))
+		if _, writeErr := io.WriteString(w, formatAutopilotSummaryText(summary)); writeErr != nil {
+			return writeErr
+		}
 	}
 	return nil
 }

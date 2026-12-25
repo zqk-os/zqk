@@ -8,6 +8,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"gopkg.in/yaml.v3"
@@ -110,6 +111,14 @@ func printGateJSON(cmd *cobra.Command, v any) error {
 	}
 	cmd.Println(string(out))
 	return nil
+}
+
+func markRequiredFlags(cmd *cobra.Command, names ...string) {
+	for _, name := range names {
+		if err := cmd.MarkFlagRequired(name); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
 }
 
 func printGateYAML(cmd *cobra.Command, v any) error {

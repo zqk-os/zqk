@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
@@ -63,6 +64,21 @@ type PlanBranchResult struct {
 	Commands     []string `json:"commands" yaml:"commands"`
 }
 
+func readPlanBaseAndDryRun(cmd *cobra.Command, flags *clipkg.FlagBag) (string, bool) {
+	return flags.String(cmd, "base"), flags.Bool(cmd, "dry-run")
+}
+
+func resolvePlanRepoDir() (string, error) {
+	if repoDir := paths.ResolveProjectRoot("."); repoDir != "" {
+		return repoDir, nil
+	}
+	cwd, err := fileutil.Getwd()
+	if err != nil {
+		return "", errfmt.Newf("resolve working directory").Wrap(err)
+	}
+	return cwd, nil
+}
+
 // NewBranchCmd creates the `zqk plan branch <PRI-ID>` subcommand.
 func NewBranchCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewPlanBranchCommandBuilder()
@@ -70,19 +86,18 @@ func NewBranchCmd() *cobra.Command {
 		if len(args) == 0 {
 			return errfmt.Errorf("plan ID argument is required")
 		}
-		baseRef, _ := cmd.Flags().GetString("base")
-		dryRun, _ := cmd.Flags().GetBool("dry-run")
-		noFetch, _ := cmd.Flags().GetBool("no-fetch")
-		checkout, _ := cmd.Flags().GetBool("checkout")
-		worktreePath, _ := cmd.Flags().GetString("worktree")
-		force, _ := cmd.Flags().GetBool("force")
-		repoDir := paths.ResolveProjectRoot(".")
-		if repoDir == "" {
-			cwd, err := fileutil.Getwd()
-			if err != nil {
-				return errfmt.Newf("resolve working directory").Wrap(err)
-			}
-			repoDir = cwd
+		var flags clipkg.FlagBag
+		baseRef, dryRun := readPlanBaseAndDryRun(cmd, &flags)
+		noFetch := flags.Bool(cmd, "no-fetch")
+		checkout := flags.Bool(cmd, "checkout")
+		worktreePath := flags.String(cmd, "worktree")
+		force := flags.Bool(cmd, "force")
+		if err := flags.Err(); err != nil {
+			return err
+		}
+		repoDir, err := resolvePlanRepoDir()
+		if err != nil {
+			return err
 		}
 		res, err := ProvisionPlanBranch(cmd.Context(), PlanBranchOptions{
 			PlanID:       args[0],

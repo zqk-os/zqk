@@ -95,6 +95,14 @@ func runLevelUp(cmd *cobra.Command, args []string) error {
 		return runLevelUpWithScenarioSet(cmd, skillID, instructions, scenarioSetPath)
 	}
 
+	cfg, err := resolveLevelUpLLMConfig(cmd, ctx, skillID)
+	if err != nil {
+		return err
+	}
+	return executeLevelUpLLM(cmd, ctx, st, secCtx, cfg, skillID, instructions)
+}
+
+func resolveLevelUpLLMConfig(cmd *cobra.Command, ctx context.Context, skillID string) (*llm.Config, error) {
 	cfg := llm.DefaultConfig(ctx)
 	if flag := cmd.Flags().Lookup("timeout"); flag != nil && flag.Changed {
 		if flagTimeout, parseErr := cmd.Flags().GetDuration("timeout"); parseErr == nil && flagTimeout > 0 {
@@ -104,14 +112,24 @@ func runLevelUp(cmd *cobra.Command, args []string) error {
 	if !isLLMProviderConfigured(cfg) {
 		starterTypes := strings.Join(eval.ListStarterRubricTypes(), ", ")
 		exampleCmd := paths.CLIInvocation(fmt.Sprintf("ops level-up %s --scenario-set ./eval-scenarios", skillID))
-		return fmt.Errorf(
+		return nil, fmt.Errorf(
 			"no LLM provider configured for ops level-up; configure LLM_PROVIDER, LLM_BASE_URL, LLM_CHAT_MODEL (and LLM_API_KEY for remote providers) or llm settings in config/zqk.yaml.\n"+
 				"Alternatively, run rubric-based skill evaluation offline with --scenario-set <dir/file> (starter rubrics available: %s).\n"+
 				"Example: %s",
 			starterTypes, exampleCmd,
 		)
 	}
+	return cfg, nil
+}
 
+func executeLevelUpLLM(
+	cmd *cobra.Command,
+	ctx context.Context,
+	st storage.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	cfg *llm.Config,
+	skillID, instructions string,
+) error {
 	displayProvider := strings.TrimSpace(cfg.Provider)
 	if displayProvider == "" {
 		displayProvider = "openai-compatible"

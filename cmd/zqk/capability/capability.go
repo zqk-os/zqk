@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	hivecap "github.com/zqk-os/zqk/pkg/hive/capability"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
 
@@ -41,12 +42,14 @@ func NewCapabilityCmd() *cobra.Command {
 
 func demoRegistry() hivecap.Registry {
 	reg := hivecap.NewRegistry()
-	_ = reg.Register(hivecap.StaticCapability{
-		CapName: "demo:safe", CapDescription: "Allowed stranger demo action", Allow: true,
-	})
-	_ = reg.Register(hivecap.StaticCapability{
-		CapName: "demo:forbidden", CapDescription: "Forbidden stranger demo action", Allow: false,
-	})
+	for _, capDef := range []hivecap.StaticCapability{
+		{CapName: "demo:safe", CapDescription: "Allowed stranger demo action", Allow: true},
+		{CapName: "demo:forbidden", CapDescription: "Forbidden stranger demo action", Allow: false},
+	} {
+		if err := reg.Register(capDef); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
 	return reg
 }
 
@@ -68,7 +71,9 @@ func newAuthorizeCmd() *cobra.Command {
 	helpBuilder.ApplyToCommand(cmd)
 	cmd.Flags().String("name", "", "Capability name to authorize (for example demo:safe)")
 	cmd.Flags().String("agent-id", "", "Optional agent id recorded in the evaluation context")
-	_ = cmd.MarkFlagRequired("name")
+	if err := cmd.MarkFlagRequired("name"); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return cmd
 }
 

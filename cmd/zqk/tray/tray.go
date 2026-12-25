@@ -220,9 +220,9 @@ func runRun(cmd *cobra.Command, args []string) error {
 	if isPriv {
 		// Reject privileged arguments smuggled or escalated through appended runtime arguments.
 		if len(args) > 1 {
-			entryPriv, _ := traypkg.IsPrivilegedArgv(e.Argv)
+			entryPriv, entryToken := traypkg.IsPrivilegedArgv(e.Argv)
 			isAppendedPriv, appToken := traypkg.IsPrivilegedArgv(args[1:])
-			if !entryPriv && (!isAppendedPriv || token != appToken) {
+			if !entryPriv && entryToken == "" && (!isAppendedPriv || token != appToken) {
 				return errfmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("access denied: appended arguments escalate tray entry %q into a privileged command (%s)", e.Name, token)))
 			}
 			if isAppendedPriv {
@@ -292,40 +292,79 @@ func runSign(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	userPath := datacell.TrayYAMLPath(projectRoot)
+	userCfg, targetEntry, err := loadTrayEntryForSigning(userPath, args[0])
+	if err != nil {
+		return err
+	}
+
+	keyPath, err := resolveTraySignKeyPath(cmd, projectRoot)
+	if err != nil {
+		return err
+	}
+	signer, err := qa.NewAuditorSigner(keyPath)
+	if err != nil {
+		return errfmt.Errorf("load auditor signer: %w", err)
+	}
+	if err := ensureTrayAuditorPublicKeys(projectRoot, keyPath, signer); err != nil {
+		return err
+	}
+
+	accountID := qa.AuditorAccountID
+	if secCtx := pkgctx.GetSecurityContext(cmd.Context()); secCtx != nil && secCtx.AccountID != "" {
+		accountID = secCtx.AccountID
+	}
+	if err := traypkg.SignEntry(targetEntry, signer.PrivateKey(), accountID); err != nil {
+		return errfmt.Errorf("sign tray entry %q: %w", strings.TrimSpace(args[0]), err)
+	}
+	if err := writeSignedTrayManifest(userPath, userCfg); err != nil {
+		return err
+	}
+
+	return cli.FormatOutput(cmd, map[string]any{
+		"status":    "signed",
+		"name":      targetEntry.Name,
+		"signed_by": targetEntry.SignedBy,
+		"signature": targetEntry.Signature,
+		"key_path":  keyPath,
+	})
+}
+
+func loadTrayEntryForSigning(userPath, rawName string) (*traypkg.Config, *traypkg.Entry, error) {
 	data, err := fileutil.ReadFile(userPath)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
-			return errfmt.Errorf("user tray manifest %s does not exist", userPath)
+			return nil, nil, errfmt.Errorf("user tray manifest %s does not exist", userPath)
 		}
-		return errfmt.Errorf("read %s: %w", userPath, err)
+		return nil, nil, errfmt.Errorf("read %s: %w", userPath, err)
 	}
-
 	var userCfg traypkg.Config
 	if err := yaml.Unmarshal(data, &userCfg); err != nil {
-		return errfmt.Newf("parse %s", userPath).Wrap(err)
+		return nil, nil, errfmt.Newf("parse %s", userPath).Wrap(err)
 	}
-
-	name := strings.TrimSpace(args[0])
-	var targetEntry *traypkg.Entry
+	name := strings.TrimSpace(rawName)
 	for i := range userCfg.Entries {
 		if userCfg.Entries[i].Name == name {
-			targetEntry = &userCfg.Entries[i]
-			break
+			return &userCfg, &userCfg.Entries[i], nil
 		}
 	}
-	if targetEntry == nil {
-		return errfmt.Errorf("tray entry %q not found in %s", name, userPath)
-	}
+	return nil, nil, errfmt.Errorf("tray entry %q not found in %s", name, userPath)
+}
 
-	keyPath, _ := cmd.Flags().GetString("key")
-	keyPath = strings.TrimSpace(keyPath)
-	if keyPath == "" {
-		var err error
-		keyPath, err = cmd.Flags().GetString("key-path")
+func resolveTraySignKeyPath(cmd *cobra.Command, projectRoot string) (string, error) {
+	var keyPath string
+	if cmd.Flags().Lookup("key") != nil {
+		val, err := cmd.Flags().GetString("key")
 		if err != nil {
-			return err
+			return "", err
 		}
-		keyPath = strings.TrimSpace(keyPath)
+		keyPath = strings.TrimSpace(val)
+	}
+	if keyPath == "" {
+		val, err := cmd.Flags().GetString("key-path")
+		if err != nil {
+			return "", err
+		}
+		keyPath = strings.TrimSpace(val)
 	}
 	if keyPath == "" {
 		keyPath = strings.TrimSpace(zqkenv.TraySigningKey().Get())
@@ -336,16 +375,15 @@ func runSign(cmd *cobra.Command, args []string) error {
 		}
 	}
 	if keyPath == "" {
-		keyPath = qa.ResolveAuditorPrivKeyPath(projectRoot)
-	} else if !filepath.IsAbs(keyPath) {
-		keyPath = filepath.Join(projectRoot, keyPath)
+		return qa.ResolveAuditorPrivKeyPath(projectRoot), nil
 	}
-
-	signer, err := qa.NewAuditorSigner(keyPath)
-	if err != nil {
-		return errfmt.Errorf("load auditor signer: %w", err)
+	if !filepath.IsAbs(keyPath) {
+		return filepath.Join(projectRoot, keyPath), nil
 	}
+	return keyPath, nil
+}
 
+func ensureTrayAuditorPublicKeys(projectRoot, keyPath string, signer *qa.AuditorSigner) error {
 	// Persist matching public key file alongside private key if not already present.
 	pubPath := strings.TrimSuffix(keyPath, ".priv") + ".pub"
 	if !fileutil.Exists(pubPath) {
@@ -358,36 +396,25 @@ func runSign(cmd *cobra.Command, args []string) error {
 	projectPubPath := filepath.Join(projectRoot, paths.ProjectDataDir, "keystore", "auditor.pub")
 	if filepath.Clean(pubPath) != filepath.Clean(projectPubPath) && !fileutil.Exists(projectPubPath) {
 		if mkErr := fileutil.MkdirAll(filepath.Dir(projectPubPath), paths.DirPerm755); mkErr == nil {
-			_ = fileutil.WriteFile(projectPubPath, []byte(signer.PublicKey()+"\n"), paths.FilePerm644)
+			if writeErr := fileutil.WriteFile(projectPubPath, []byte(signer.PublicKey()+"\n"), paths.FilePerm644); writeErr != nil {
+				logging.LogSwallowedError(writeErr)
+			}
 		}
 	}
+	return nil
+}
 
-	accountID := qa.AuditorAccountID
-	if secCtx := pkgctx.GetSecurityContext(cmd.Context()); secCtx != nil && secCtx.AccountID != "" {
-		accountID = secCtx.AccountID
-	}
-
-	if err := traypkg.SignEntry(targetEntry, signer.PrivateKey(), accountID); err != nil {
-		return errfmt.Errorf("sign tray entry %q: %w", name, err)
-	}
-
+func writeSignedTrayManifest(userPath string, userCfg *traypkg.Config) error {
 	var buf bytes.Buffer
 	encoder := yaml.NewEncoder(&buf)
 	encoder.SetIndent(2)
-	if encodeErr := encoder.Encode(&userCfg); encodeErr != nil {
+	if encodeErr := encoder.Encode(userCfg); encodeErr != nil {
 		return errfmt.Errorf("encode %s: %w", userPath, encodeErr)
 	}
 	if err := fileutil.WriteFile(userPath, buf.Bytes(), paths.FilePerm644); err != nil {
 		return errfmt.Errorf("write %s: %w", userPath, err)
 	}
-
-	return cli.FormatOutput(cmd, map[string]any{
-		"status":    "signed",
-		"name":      targetEntry.Name,
-		"signed_by": targetEntry.SignedBy,
-		"signature": targetEntry.Signature,
-		"key_path":  keyPath,
-	})
+	return nil
 }
 
 // resolveAuditorPublicKey resolves the auditor public key for signature verification without

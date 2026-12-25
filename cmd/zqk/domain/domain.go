@@ -16,7 +16,7 @@ func listDomainRegistries(proc *cli.Processor, limit int) (*storage.QueryResult,
 	if store == nil {
 		return nil, errfmt.Errorf("storage provider unavailable")
 	}
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	return store.List(ctx, secCtx, storageCtx, storage.ListFilter{
 		Kind:  objects.KindDomainRegistry,

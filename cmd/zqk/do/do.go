@@ -9,6 +9,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -51,16 +52,7 @@ func parseDoOptions(cmd *cobra.Command, args []string, accountID string) (clipkg
 	if len(args) > 0 {
 		targetID = strings.TrimSpace(args[0])
 	}
-	who := strings.TrimSpace(claimant)
-	if who == "" {
-		if v := strings.TrimSpace(zqkenv.AgentID().Get()); v != "" {
-			who = v
-		} else if accountID != "" {
-			who = accountID
-		} else {
-			who = "agent:auto-exec"
-		}
-	}
+	who := resolveDoClaimant(claimant, accountID)
 
 	return clipkg.AutoExecOptions{
 		TargetID:   targetID,
@@ -69,6 +61,19 @@ func parseDoOptions(cmd *cobra.Command, args []string, accountID string) (clipkg
 		DryRun:     dryRun,
 		RunVerify:  runVerify,
 	}, nil
+}
+
+func resolveDoClaimant(claimant, accountID string) string {
+	if who := strings.TrimSpace(claimant); who != "" {
+		return who
+	}
+	if v := strings.TrimSpace(zqkenv.AgentID().Get()); v != "" {
+		return v
+	}
+	if accountID != "" {
+		return accountID
+	}
+	return "agent:auto-exec"
 }
 
 func runDo(cmd *cobra.Command, args []string, proc *cli.Processor) error {
@@ -86,7 +91,9 @@ func runDo(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 	pipeline := clipkg.NewAutoExecPipeline(proc.Storage())
 	res, err := pipeline.Execute(proc.OperationContext(), sec, opts)
 	if err != nil {
-		_ = cli.FormatOutput(cmd, res)
+		if fmtErr := cli.FormatOutput(cmd, res); fmtErr != nil {
+			logging.LogSwallowedError(fmtErr)
+		}
 		return err
 	}
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -40,11 +41,12 @@ func NewImportCmd() *cobra.Command {
 
 func runOntologyImport(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		filePath, _ := cmd.Flags().GetString("file")
-		formatFlag, _ := cmd.Flags().GetString("input-format")
-
-		var err error
-		_ = err
+		var flags clipkg.FlagBag
+		filePath := flags.String(cmd, "file")
+		formatFlag := flags.String(cmd, "input-format")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 
 		if filePath == emptyValue {
 			return errfmt.Errorf("--file is required")
@@ -64,7 +66,7 @@ func runOntologyImport(cmd *cobra.Command, args []string) error {
 
 		// Create import_tracking record
 		ctx, secCtx, store := proc.StorageTuple()
-		storageCtx := pkgctx.NewStorageContext()
+		storageCtx := proc.ResolvedStorageContext()
 		var nextID string
 		listResult, err := store.List(ctx, secCtx, storageCtx, storage.ListFilter{Kind: objects.KindImportTracking, Limit: 1000})
 		if err != nil {
@@ -99,7 +101,9 @@ func runOntologyImport(cmd *cobra.Command, args []string) error {
 		} else if importResult != nil {
 			translationLine = fmt.Sprintf("Translation: %d objects\n", len(importResult.TranslatedObjects))
 			if nextID != emptyValue {
-				_ = store.Update(ctx, secCtx, nextID, map[string]any{objects.FieldKeyStatus: objects.ObjectStatusTranslated})
+				if updateErr := store.Update(ctx, secCtx, nextID, map[string]any{objects.FieldKeyStatus: objects.ObjectStatusTranslated}); updateErr != nil {
+					logging.LogSwallowedError(updateErr)
+				}
 			}
 			// Persist translated objects via storage (no direct YAML edits).
 			if len(importResult.TranslatedObjects) > 0 {
@@ -132,7 +136,12 @@ var (
 // persistTranslatedObjects creates translated objects via storage; assigns next ID for placeholders (e.g. DOMAIN-REG-000).
 // Returns the number of objects successfully persisted.
 func persistTranslatedObjects(ctx context.Context, secCtx *pkgctx.SecurityContext, store storage.ObjectStorageProvider, translated []translation.TranslatedObject, proc *cli.Processor) int {
-	storageCtx := pkgctx.NewStorageContext()
+	var storageCtx *pkgctx.StorageContext
+	if proc != nil {
+		storageCtx = proc.ResolvedStorageContext()
+	} else {
+		storageCtx = pkgctx.GetStorageContext()
+	}
 	persisted := 0
 	for _, tobj := range translated {
 		data := tobj.Data

@@ -26,8 +26,7 @@ func NewMeshCmd() *cobra.Command {
 }
 
 func resolveLocalKernelID(projectRoot string) (string, error) {
-	idManager := federation.NewIdentityManager(projectRoot)
-	return idManager.GetKernelID()
+	return federation.ResolveKernelID(projectRoot)
 }
 
 // meshKindSpecInstalled reports whether a spec YAML for kind exists under <projectRoot>/.zqk/specs.
@@ -39,7 +38,7 @@ func meshKindSpecInstalled(projectRoot, kind string) bool {
 	targetYAML := kind + ".yaml"
 	targetYML := kind + ".yml"
 	found := false
-	_ = filepath.WalkDir(specsRoot, func(path string, d fs.DirEntry, err error) error {
+	if walkErr := filepath.WalkDir(specsRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			logging.LogSwallowedError(err)
 			return nil
@@ -50,6 +49,8 @@ func meshKindSpecInstalled(projectRoot, kind string) bool {
 			return fs.SkipAll
 		}
 		return nil
-	})
+	}); walkErr != nil {
+		logging.LogSwallowedError(walkErr)
+	}
 	return found
 }

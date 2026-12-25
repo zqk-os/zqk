@@ -45,13 +45,23 @@ func NewSpecCmd() *cobra.Command {
 	return specCmd
 }
 
+func readBoolFlagIfPresent(cmd *cobra.Command, name string) (bool, error) {
+	if cmd == nil || cmd.Flags().Lookup(name) == nil {
+		return false, nil
+	}
+	return cmd.Flags().GetBool(name)
+}
+
 func resolveSpecAndFields(cmd *cobra.Command, proc *cli.Processor, arg string) (string, *objects.Spec, map[string]any, error) {
 	kind := strings.TrimSpace(arg)
 	kind = strings.TrimPrefix(kind, "SPEC-")
 	kind = strings.ToLower(kind)
 
 	specLoader := objects.NewSpecLoader(proc.ProjectRoot())
-	raw, _ := cmd.Flags().GetBool("raw")
+	raw, err := readBoolFlagIfPresent(cmd, "raw")
+	if err != nil {
+		return "", nil, nil, err
+	}
 
 	spec, err := specLoader.LoadSpec(kind)
 	if err != nil {
