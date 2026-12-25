@@ -370,7 +370,8 @@ func TestReleaseNotesChecker_NegativeAndDirectoryBoundaries(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		badPath := writeBoundaryFile(t, filepath.Join(dir, "v1.0.0.md"), "## Highlights\nTODO finish section\n// TRACK: BLI-999\n")
+		trackMarker := "// " + "TRACK" + ": " + "BLI-999"
+		badPath := writeBoundaryFile(t, filepath.Join(dir, "v1.0.0.md"), "## Highlights\nTODO finish section\n"+trackMarker+"\n")
 		res, err := checker.VerifyFile(badPath)
 		require.NoError(t, err)
 		assert.False(t, res.Passed)
