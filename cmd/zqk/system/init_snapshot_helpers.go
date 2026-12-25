@@ -102,7 +102,9 @@ func findOriginalProjectRoot(snapshotPath string, logger logging.Logger) (string
 func unsetTestRoot() func() {
 	originalTestRoot := zqkenv.TestRoot().Get()
 	if originalTestRoot != emptyValue {
-		_ = zqkenv.TestRoot().Unset()
+		if err := zqkenv.TestRoot().Unset(); err != nil {
+			logging.LogSwallowedError(err)
+		}
 		return func() {
 			zqkenv.OSEnvSetter(zqkenv.TestRoot().Name(), originalTestRoot)
 		}
@@ -169,11 +171,11 @@ func ensureObjectFields(obj map[string]any, objID, objKind string) {
 // initOriginalProjectStorage initializes context, storage, and security context for original project access
 func initOriginalProjectStorage(projectRoot string) (stdcontext.Context, storage.ObjectStorageProvider, *pkgctx.SecurityContext, error) {
 	ctx := pkgctx.NewSystemContext()
-	originalFactory, err := storage.NewStorageFactory(ctx, projectRoot)
+	sp, err := createSystemStorageProvider(ctx, projectRoot)
 	if err != nil {
 		return nil, nil, nil, errfmt.Newf("failed to create storage factory for original project").Wrap(err)
 	}
-	return ctx, originalFactory.GetStorage(), pkgctx.NewSystemSecurityContext(), nil
+	return ctx, sp, pkgctx.NewSystemSecurityContext(), nil
 }
 
 // convertCompressedSnapshotToObjects converts compressed snapshot check results to objects

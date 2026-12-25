@@ -36,7 +36,7 @@ func runMaterializeAgentChatChannel(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return err
 		}
-		dryRun, _ := cmd.Flags().GetBool("dry-run")
+		dryRun := wave10OptionalFlagBool(cmd, "dry-run")
 
 		ctx := proc.OperationContext()
 		obj, readErr := proc.Storage().Read(ctx, proc.SecurityContext(), feedID)
@@ -66,8 +66,10 @@ func runMaterializeAgentChatChannel(cmd *cobra.Command, _ []string) error {
 
 		logger := logging.GetLoggerFromProfile(proc.Context().Profile)
 		detail := "agent_chat_channel feed_id=" + cfg.FeedID
-		_ = datacell.EnqueueStewardMaintenance(ctx, root, datacell.ProfileLightFile,
-			datacell.MaintenanceOp{Name: datacell.MaintenanceOpRefreshSummary, Detail: detail}, logger)
+		if enqErr := datacell.EnqueueStewardMaintenance(ctx, root, datacell.ProfileLightFile,
+			datacell.MaintenanceOp{Name: datacell.MaintenanceOpRefreshSummary, Detail: detail}, logger); enqErr != nil {
+			logging.LogSwallowedError(enqErr)
+		}
 
 		outPath := datacell.RuntimeOrganismMembraneReadPaths(root).AgentChatChannelConfigPath()
 		logging.Fluent(logger).Info("materialized agent chat channel lite file").

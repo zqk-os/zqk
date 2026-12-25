@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/healthcheck"
 	_ "github.com/zqk-os/zqk/pkg/healthcheck/monitors" // register object_volume and stream_volume
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scheduler"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -186,7 +187,9 @@ func loadVolumeRatesForHealthData(ctx context.Context, projectRoot string) *Volu
 		ctx = context.Background() // Background: request-or-shutdown derived
 	}
 	if reg, ok := healthcheck.DefaultRegistry.(*healthcheck.DefaultRegistryImpl); ok {
-		_ = reg.BindProjectRoot(projectRoot)
+		if bindErr := reg.BindProjectRoot(projectRoot); bindErr != nil {
+			logging.LogSwallowedError(bindErr)
+		}
 	}
 	out := &VolumeRatesData{}
 	if res, err := healthcheck.DefaultRegistry.Run(ctx, projectRoot, healthMonitorIDObjectVolume); err == nil && res != nil && res.Status != healthMonitorStatusSkip {

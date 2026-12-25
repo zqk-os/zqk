@@ -42,7 +42,9 @@ func emitDataCellsStageMetrics(projectRoot string, specLoad, buildOutput, stream
 			Log()
 
 		if metricsrecording.Enabled() && projectRoot != "" {
-			_ = appendDataCellsStagesJSONL(projectRoot, specLoad, buildOutput, streamSummaryRead, kindFilter)
+			if err := appendDataCellsStagesJSONL(projectRoot, specLoad, buildOutput, streamSummaryRead, kindFilter); err != nil {
+				logging.LogSwallowedError(err)
+			}
 		}
 	})
 }

@@ -72,7 +72,13 @@ func NewCheckCmd() *cobra.Command {
 
 	// Add common flags
 	cli.AddCommonFlags(cmd)
+	registerCheckCommandFlags(cmd)
 
+	cli.BindAsyncProgress(cmd, runCheck)
+	return cmd
+}
+
+func registerCheckCommandFlags(cmd *cobra.Command) {
 	// Add check-specific flags
 	cmd.Flags().Bool("auto-fix", false, "Automatically fix recoverable issues (missing hashes and hash mismatches)")
 	cmd.Flags().Bool("auto-remedy", false, "Automatically diagnose and safely apply precondition and hygiene fixes (stale locks, orphaned tmp files, unseeded essentials)")
@@ -112,9 +118,6 @@ func NewCheckCmd() *cobra.Command {
 	if f := cmd.Flags().Lookup("notify"); f != nil {
 		f.NoOptDefVal = systemcheckwake.PrimarySentinel
 	}
-
-	cli.BindAsyncProgress(cmd, runCheck)
-	return cmd
 }
 
 // runCheck is implemented in check_impl.go

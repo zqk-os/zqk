@@ -137,11 +137,11 @@ func inspectGitStatusForPaths(projectRoot string, filePaths []string) map[string
 	return cleanupsvc.InspectGitStatusForPaths(projectRoot, filePaths)
 }
 
-func selectKeeperCASPath(candidatePaths []string, objectID string, cas *storage.ContentAddressableStorage, projectRoot string) string {
+func selectKeeperCASPath(candidatePaths []string, objectID string, cas cleanupsvc.CASIndexProvider, projectRoot string) string {
 	return cleanupsvc.SelectKeeperCASPath(candidatePaths, objectID, cas, projectRoot)
 }
 
-func reconcileCASIndexMapping(cas *storage.ContentAddressableStorage, kind, objectID, keepFilePath string) error {
+func reconcileCASIndexMapping(cas cleanupsvc.CASIndexProvider, kind, objectID, keepFilePath string) error {
 	return cleanupsvc.ReconcileCASIndexMapping(cas, kind, objectID, keepFilePath)
 }
 

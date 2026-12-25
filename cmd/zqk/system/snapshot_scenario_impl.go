@@ -219,7 +219,8 @@ func applyFieldHandlers(
 		}
 
 		// Process field based on spec
-		processedValue, shouldInclude, _ := processField(key, value, spec, logger)
+		processedValue, shouldInclude, fieldModified := processField(key, value, spec, logger)
+		_ = fieldModified
 		if shouldInclude && processedValue != nil {
 			processedObj[key] = processedValue
 		}

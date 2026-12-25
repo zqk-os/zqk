@@ -297,42 +297,47 @@ func (sw *SpecWriter) GetFieldChanges(oldSpec, newSpec *objects.Spec) ([]objects
 	for fieldName := range allFields {
 		oldField, oldExists := oldSpec.Fields[fieldName]
 		newField, newExists := newSpec.Fields[fieldName]
-
-		if !oldExists && newExists {
-			// Field created
-			changes = append(changes, objects.FieldChange{
-				FieldName:  fieldName,
-				ChangeType: objects.FieldChangeCreated,
-				NewValue:   newField,
-			})
-		} else if oldExists && !newExists {
-			// Field deleted
-			oldFieldMap, _ := oldField.(map[string]any)
-			versionInfo := objects.GetFieldVersionInfo(oldFieldMap)
-			changes = append(changes, objects.FieldChange{
-				FieldName:  fieldName,
-				ChangeType: objects.FieldChangeDeleted,
-				OldValue:   oldField,
-				ReplacedBy: versionInfo.ReplacedBy,
-			})
-		} else if oldExists && newExists {
-			// Field modified
-			oldFieldMap, _ := oldField.(map[string]any)
-			newFieldMap, _ := newField.(map[string]any)
-			breakingChange, reasons := objects.DetectBreakingChange(oldFieldMap, newFieldMap)
-			change := objects.FieldChange{
-				FieldName:      fieldName,
-				ChangeType:     objects.FieldChangeModified,
-				OldValue:       oldField,
-				NewValue:       newField,
-				BreakingChange: breakingChange,
-			}
-			if breakingChange {
-				change.MigrationNotes = fmt.Sprintf("Breaking changes: %v", reasons)
-			}
+		if change, ok := buildSpecFieldChange(fieldName, oldField, oldExists, newField, newExists); ok {
 			changes = append(changes, change)
 		}
 	}
 
 	return changes, nil
+}
+
+func buildSpecFieldChange(fieldName string, oldField any, oldExists bool, newField any, newExists bool) (objects.FieldChange, bool) {
+	switch {
+	case !oldExists && newExists:
+		return objects.FieldChange{
+			FieldName:  fieldName,
+			ChangeType: objects.FieldChangeCreated,
+			NewValue:   newField,
+		}, true
+	case oldExists && !newExists:
+		oldFieldMap, _ := oldField.(map[string]any)
+		versionInfo := objects.GetFieldVersionInfo(oldFieldMap)
+		return objects.FieldChange{
+			FieldName:  fieldName,
+			ChangeType: objects.FieldChangeDeleted,
+			OldValue:   oldField,
+			ReplacedBy: versionInfo.ReplacedBy,
+		}, true
+	case oldExists && newExists:
+		oldFieldMap, _ := oldField.(map[string]any)
+		newFieldMap, _ := newField.(map[string]any)
+		breakingChange, reasons := objects.DetectBreakingChange(oldFieldMap, newFieldMap)
+		change := objects.FieldChange{
+			FieldName:      fieldName,
+			ChangeType:     objects.FieldChangeModified,
+			OldValue:       oldField,
+			NewValue:       newField,
+			BreakingChange: breakingChange,
+		}
+		if breakingChange {
+			change.MigrationNotes = fmt.Sprintf("Breaking changes: %v", reasons)
+		}
+		return change, true
+	default:
+		return objects.FieldChange{}, false
+	}
 }

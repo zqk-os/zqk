@@ -12,7 +12,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
-	"github.com/zqk-os/zqk/pkg/service"
 )
 
 func NewStartCmd() *cobra.Command {
@@ -22,14 +21,17 @@ func NewStartCmd() *cobra.Command {
 			logging.FluentEvent(logger).Info("Initiating system daemon start...").Log()
 
 			// Pluggable host service manager check
-			hostMgr := service.NewManager()
+			hostMgr := wave10ResolveServiceManager()
 			if hostMgr != nil && hostMgr.Adapter() != nil {
 				logging.FluentEvent(logger).Info("Host service adapter resolved").
 					String("adapter", hostMgr.Adapter().Name()).
 					Log()
 			}
 
-			exe, _ := os.Executable()
+			exe, exeErr := os.Executable()
+			if exeErr != nil {
+				logging.LogSwallowedError(exeErr)
+			}
 			if exe == "" {
 				exe = "zqk"
 			}

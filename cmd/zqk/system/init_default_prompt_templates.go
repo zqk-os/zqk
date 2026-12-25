@@ -25,7 +25,9 @@ func SeedDefaultPromptTemplatesPack(projectRoot string, logger logging.Logger) (
 	if storage.GetCacheOperationHandler() == nil {
 		storage.SetCacheOperationHandler(func(cacheCtx *pkgctx.CacheContext) error {
 			if cacheCtx.Operation == pkgctx.CacheOperationUpdate || cacheCtx.Operation == pkgctx.CacheOperationInvalidateAndUpdate {
-				_ = UpdateObjectIDCache(cacheCtx.NewID, cacheCtx.Kind, cacheCtx.FilePath)
+				if err := UpdateObjectIDCache(cacheCtx.NewID, cacheCtx.Kind, cacheCtx.FilePath); err != nil {
+					logging.LogSwallowedError(err)
+				}
 			}
 			return nil
 		})

@@ -73,11 +73,13 @@ func updateHashRegistryForModifiedFiles(cache *objectidcache.ObjectIDCache, proj
 	pool.Start(poolCtx)
 	for _, w := range work {
 		kind, filePaths := w.kind, w.filePaths
-		_ = pool.Submit(poolCtx, func(stdcontext.Context) error {
+		if submitErr := pool.Submit(poolCtx, func(stdcontext.Context) error {
 			n := updateHashRegistryForKind(updateCtx, kind, filePaths)
 			results <- n
 			return nil
-		})
+		}); submitErr != nil {
+			logging.LogSwallowedError(submitErr)
+		}
 	}
 	pool.Stop()
 

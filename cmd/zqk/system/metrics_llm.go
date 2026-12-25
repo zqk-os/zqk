@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/telemetry/llmtranscript"
 )
@@ -120,7 +121,9 @@ func writeRankingTable(buf *strings.Builder, rankings []llmtranscript.ModelMetri
 			m.TokensPerSuccess,
 		)
 	}
-	_ = w.Flush()
+	if err := w.Flush(); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func writeModelPatternsAndTips(buf *strings.Builder, rankings []llmtranscript.ModelMetrics) {

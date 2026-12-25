@@ -123,7 +123,7 @@ func runGitAnalyze(cmd *cobra.Command, args []string) error {
 
 func runGitQuery(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		commitSHA, _ := cmd.Flags().GetString("commit")
+		commitSHA := wave10OptionalFlagString(cmd, "commit")
 		if commitSHA != "" {
 			return runGitQueryCommit(cmd, proc, commitSHA)
 		}

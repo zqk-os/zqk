@@ -39,13 +39,21 @@ func runInterruptInbox(cmd *cobra.Command, _ []string) error {
 
 	// For JSON formatting or non-interactive environments
 	if cli.GetFormat(cmd) != "" && cli.GetFormat(cmd) != cli.FormatTable {
-		var list []tde.Envelope
-		for _, e := range activeEnvelopes {
-			list = append(list, e)
-		}
-		return cli.FormatOutput(cmd, list)
+		return cli.FormatOutput(cmd, collectEnvelopeSlice(activeEnvelopes))
 	}
 
+	return runInterruptInboxInteractiveLoop(cmd, projectRoot, activeEnvelopes)
+}
+
+func collectEnvelopeSlice(activeEnvelopes map[string]tde.Envelope) []tde.Envelope {
+	list := make([]tde.Envelope, 0, len(activeEnvelopes))
+	for _, e := range activeEnvelopes {
+		list = append(list, e)
+	}
+	return list
+}
+
+func runInterruptInboxInteractiveLoop(cmd *cobra.Command, projectRoot string, activeEnvelopes map[string]tde.Envelope) error {
 	out := cmd.OutOrStdout()
 	fmt.Fprintf(out, "Universal Interrupt Inbox\n")
 	fmt.Fprintf(out, "=========================\n\n")
@@ -58,10 +66,7 @@ func runInterruptInbox(cmd *cobra.Command, _ []string) error {
 			return cmd.Context().Err()
 		}
 
-		var list []tde.Envelope
-		for _, e := range activeEnvelopes {
-			list = append(list, e)
-		}
+		list := collectEnvelopeSlice(activeEnvelopes)
 		sort.Slice(list, func(i, j int) bool {
 			return list[i].ExecuteAt.Before(list[j].ExecuteAt)
 		})
@@ -99,14 +104,7 @@ func runInterruptInbox(cmd *cobra.Command, _ []string) error {
 		}
 
 		selected := list[choice-1]
-
-		var pendingDeps []string
-		for _, dep := range selected.DependsOn {
-			if _, exists := activeEnvelopes[dep]; exists {
-				pendingDeps = append(pendingDeps, dep)
-			}
-		}
-		if len(pendingDeps) > 0 {
+		if pendingDeps := findPendingEnvelopeDeps(selected, activeEnvelopes); len(pendingDeps) > 0 {
 			fmt.Fprintf(out, "Cannot review envelope yet. Pending dependencies: %v\n\n", pendingDeps)
 			continue
 		}
@@ -119,12 +117,21 @@ func runInterruptInbox(cmd *cobra.Command, _ []string) error {
 			fmt.Fprintf(out, "Error reviewing envelope: %v\n\n", err)
 		}
 
-		// Reload after action
 		activeEnvelopes, err = tde.LoadActive(projectRoot)
 		if err != nil {
 			return err
 		}
 	}
+}
+
+func findPendingEnvelopeDeps(selected tde.Envelope, activeEnvelopes map[string]tde.Envelope) []string {
+	var pendingDeps []string
+	for _, dep := range selected.DependsOn {
+		if _, exists := activeEnvelopes[dep]; exists {
+			pendingDeps = append(pendingDeps, dep)
+		}
+	}
+	return pendingDeps
 }
 
 func reviewEnvelope(projectRoot string, reader *bufio.Reader, out io.Writer, env tde.Envelope) error {

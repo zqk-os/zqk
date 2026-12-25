@@ -135,7 +135,7 @@ func runFileLockMetricsFlush(cmd *cobra.Command, args []string) error {
 	}
 
 	// Get window flag
-	windowStr, _ := cmd.Flags().GetString("window") //nolint:errcheck // Flag parsing errors are non-critical
+	windowStr := wave10OptionalFlagString(cmd, "window")
 	var windowDuration time.Duration
 	if windowStr != emptyValue {
 		var err error
@@ -150,11 +150,10 @@ func runFileLockMetricsFlush(cmd *cobra.Command, args []string) error {
 
 	// Create storage provider
 	systemCtx := pkgctx.NewSystemContext()
-	storageFactory, err := storagepkg.NewStorageFactory(systemCtx, projectRoot)
+	storageProvider, err := createSystemStorageProvider(systemCtx, projectRoot)
 	if err != nil {
-		return errfmt.Newf("failed to create storage factory").Wrap(err)
+		return err
 	}
-	storageProvider := storageFactory.GetStorage()
 
 	// Create collector
 	collector := storagepkg.NewFileLockMetricsCollector(storageProvider)

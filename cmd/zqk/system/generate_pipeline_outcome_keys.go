@@ -35,8 +35,8 @@ func runGeneratePipelineOutcomeKeys(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	registryPath, _ := cmd.Flags().GetString("registry")
-	output, _ := cmd.Flags().GetString("output")
+	registryPath := wave10OptionalFlagString(cmd, "registry")
+	output := wave10OptionalFlagString(cmd, "output")
 
 	if registryPath == emptyValue {
 		if projectRoot != emptyValue {

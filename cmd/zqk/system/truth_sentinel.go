@@ -85,7 +85,9 @@ func runTruthSentinel(cmd *cobra.Command, args []string) error {
 			return cli.WriteOutput(cmd, []byte(report+fmt.Sprintf(truthSentinelOnceDoneFmt, len(ids))))
 		}
 
-		_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf(truthSentinelStatusMsgFmt, projectRoot)))
+		if err := cli.WriteOutput(cmd, []byte(fmt.Sprintf(truthSentinelStatusMsgFmt, projectRoot))); err != nil {
+			return err
+		}
 
 		return svc.Run(proc.OperationContext())
 	})(cmd, args)

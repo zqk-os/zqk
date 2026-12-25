@@ -30,7 +30,9 @@ func runFSWatcherDaemon(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("project root not found")
 	}
 
-	_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Starting FSWatcher Daemon...\nMonitoring: %s\nPress Ctrl+C to stop.\n", projectRoot)))
+	if err := cli.WriteOutput(cmd, []byte(fmt.Sprintf("Starting FSWatcher Daemon...\nMonitoring: %s\nPress Ctrl+C to stop.\n", projectRoot))); err != nil {
+		return err
+	}
 
 	return ambient.RunWatcherDaemon(cmd.Context(), projectRoot, nil)
 }

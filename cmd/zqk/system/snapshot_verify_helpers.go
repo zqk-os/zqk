@@ -26,9 +26,9 @@ func setupStorageForVerification(cmd *cobra.Command) (storage.ObjectStorageProvi
 	}
 
 	ctx := pkgctx.NewSystemContext()
-	storageFactory, err := storage.NewStorageFactory(ctx, projectRoot)
+	sp, err := createSystemStorageProvider(ctx, projectRoot)
 	if err != nil {
-		return nil, nil, errfmt.Newf("failed to create storage factory").Wrap(err)
+		return nil, nil, err
 	}
-	return storageFactory.GetStorage(), ctx, nil
+	return sp, ctx, nil
 }

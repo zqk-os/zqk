@@ -115,7 +115,9 @@ func EnqueueValidationForObject(projectRoot, objectID, kind, filePath string) {
 	}
 	pr, id, k, fp := projectRoot, objectID, kind, filePath
 	err := incrementalValidationPool().SubmitNonBlocking(context.Background(), func(context.Context) error {
-		_ = RunEnqueueValidationForObjectViaPipeline(pr, id, k, fp)
+		if runErr := RunEnqueueValidationForObjectViaPipeline(pr, id, k, fp); runErr != nil {
+			logging.LogSwallowedError(runErr)
+		}
 		return nil
 	})
 	if err != nil {
@@ -207,5 +209,7 @@ func emitIncrementalValidationComplete(projectRoot, objectID string) {
 		WithEventData(eventData).
 		WithChannels(false, false, false, true)
 	// Coordinator.buildEmitPipeline runs operational delivery sync when subscribers exist.
-	_ = ec.Emit(context.Background(), eventCtx) //nolint:errcheck // Best-effort // Background: request-or-shutdown derived
+	if err := ec.Emit(context.Background(), eventCtx); err != nil { // Background: request-or-shutdown derived
+		logging.LogSwallowedError(err)
+	}
 }

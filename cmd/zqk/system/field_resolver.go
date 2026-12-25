@@ -84,7 +84,7 @@ func (fr *FieldResolver) resolveReference(
 
 	// Query storage provider
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := wave10StorageContext()
 	result, err := fr.storageProvider.List(ctx, secCtx, storageCtx, filter)
 	if err != nil {
 		return nil, errfmt.Newf("failed to query %s objects", targetKind).Wrap(err)

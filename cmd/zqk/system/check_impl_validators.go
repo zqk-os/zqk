@@ -47,53 +47,85 @@ func checkInstanceValidation(ctx *cli.Context, stdCtx stdcontext.Context, obj *p
 // When storageProvider is non-nil (e.g. async check path), it is reused to avoid creating a new
 // StorageFactory and FileObjectStorage per object, which was causing extreme memory use (e.g. 17GB+).
 func checkInstanceValidationWithValidatorAndData(ctx *cli.Context, stdCtx stdcontext.Context, obj *parser.ParsedObject, kind string, validator validation.Validator, objMap map[string]any, storageProvider storage.ObjectStorageProvider) []Issue {
-	var issues []Issue
-
-	// DEBUG: Log validator input for POL-DEBUG-001
 	isDebugObject := obj.ID == "POL-DEBUG-001"
 	logger := logging.GetLoggerFromProfile(ctx.Profile)
 	if isDebugObject {
-		logging.Fluent(logger).Info("=== POL-DEBUG-001 DEBUG: VALIDATOR INPUT ===").
-			Int("objMap_len", len(objMap)).
-			Kind(kind).
-			Log()
-		if len(objMap) > 0 {
-			bodyVal, bodyExists := objMap[objects.FieldKeyBody]
-			categoryVal, categoryExists := objMap[objects.FieldKeyCategory]
-			policyTypeVal, policyTypeExists := objMap[objects.FieldKeyPolicyType]
-			logging.Fluent(logger).Info("Validator input objMap state").
-				String("body_exists", fmt.Sprintf("%v", bodyExists)).
-				String("body_type", fmt.Sprintf("%T", bodyVal)).
-				String("category_exists", fmt.Sprintf("%v", categoryExists)).
-				String("category_value", fmt.Sprintf("%v", categoryVal)).
-				String("policy_type_exists", fmt.Sprintf("%v", policyTypeExists)).
-				String("policy_type_value", fmt.Sprintf("%v", policyTypeVal)).
-				Log()
-		}
+		logDebugValidatorInput(logger, kind, objMap)
 	}
 
-	// Get current state from object (if available)
-	currentState := ""
-	if status, ok := objMap[objects.FieldKeyStatus].(string); ok {
-		currentState = status
-	}
+	currentState, _ := objMap[objects.FieldKeyStatus].(string)
 
-	// Resolve storageProvider early for lookup
-	projectRoot := ctx.ProjectRoot
-	projectRoot = ProjectRootOrResolve(projectRoot)
+	projectRoot := ProjectRootOrResolve(ctx.ProjectRoot)
 	storage.BindReverseReferenceIndexProjectRoot(projectRoot)
 	if storageProvider == nil {
 		storageProvider = getStorageProviderForCache(projectRoot)
 	}
 
-	// Prepare validation options
+	validateCtx, options := buildInstanceValidationOptions(stdCtx, projectRoot, currentState, storageProvider)
+	result, err := validator.Validate(validateCtx, objMap, kind, options)
+	if isDebugObject {
+		logDebugValidatorResult(logger, result, err)
+	}
+	if err != nil {
+		return []Issue{{
+			Tier:     2,
+			Category: "instance_validation",
+			Message:  fmt.Sprintf("Instance validation error: %v", err),
+		}}
+	}
+
+	validationIssues := convertValidationResultsToIssues(result, err, obj.ID, kind, objMap, projectRoot, storageProvider)
+	validationIssues = append(validationIssues, checkPostValidationInvariants(obj, kind, currentState, objMap, options)...)
+	return validationIssues
+}
+
+func logDebugValidatorInput(logger logging.Logger, kind string, objMap map[string]any) {
+	logging.Fluent(logger).Info("=== POL-DEBUG-001 DEBUG: VALIDATOR INPUT ===").
+		Int("objMap_len", len(objMap)).
+		Kind(kind).
+		Log()
+	if len(objMap) == 0 {
+		return
+	}
+	bodyVal, bodyExists := objMap[objects.FieldKeyBody]
+	categoryVal, categoryExists := objMap[objects.FieldKeyCategory]
+	policyTypeVal, policyTypeExists := objMap[objects.FieldKeyPolicyType]
+	logging.Fluent(logger).Info("Validator input objMap state").
+		String("body_exists", fmt.Sprintf("%v", bodyExists)).
+		String("body_type", fmt.Sprintf("%T", bodyVal)).
+		String("category_exists", fmt.Sprintf("%v", categoryExists)).
+		String("category_value", fmt.Sprintf("%v", categoryVal)).
+		String("policy_type_exists", fmt.Sprintf("%v", policyTypeExists)).
+		String("policy_type_value", fmt.Sprintf("%v", policyTypeVal)).
+		Log()
+}
+
+func logDebugValidatorResult(logger logging.Logger, result *validation.ValidationResult, err error) {
+	if err != nil {
+		logging.Fluent(logger).Warn("Validator returned error").WithError(err).Log()
+		return
+	}
+	logging.Fluent(logger).Info("=== POL-DEBUG-001 DEBUG: VALIDATOR RESULT ===").
+		Int("errors_count", len(result.Errors)).
+		Int("warnings_count", len(result.Warnings)).
+		Log()
+	for i, validationError := range result.Errors {
+		logging.Fluent(logger).Info("Validation error").
+			Int("index", i).
+			String("field", validationError.Field).
+			String("message", validationError.Message).
+			String("validation_rule", validationError.Rule).
+			Log()
+	}
+}
+
+func buildInstanceValidationOptions(stdCtx stdcontext.Context, projectRoot, currentState string, storageProvider storage.ObjectStorageProvider) (stdcontext.Context, *validation.ValidationOptions) {
 	options := validation.DefaultValidationOptions()
 	options.CurrentState = currentState
 	lookupProvider := storageProvider
 	if hybrid, ok := storageProvider.(*storage.HybridObjectStorage); ok {
 		lookupProvider = hybrid.GetPrimary()
 	}
-	// Use provided context or background if not set (needed before DependentsLookup closure).
 	validateCtx := stdCtx
 	if validateCtx == nil {
 		validateCtx = pkgctx.NewSystemContext()
@@ -126,48 +158,17 @@ func checkInstanceValidationWithValidatorAndData(ctx *cli.Context, stdCtx stdcon
 		}
 		return storage.CasBackedObjectID(projectRoot, k, id)
 	}
+	return validateCtx, options
+}
 
-	// Validate instance using cached validator
-	result, err := validator.Validate(validateCtx, objMap, kind, options)
-
-	if isDebugObject {
-		if err != nil {
-			logging.Fluent(logger).Warn("Validator returned error").
-				WithError(err).
-				Log()
-		} else {
-			logging.Fluent(logger).Info("=== POL-DEBUG-001 DEBUG: VALIDATOR RESULT ===").
-				Int("errors_count", len(result.Errors)).
-				Int("warnings_count", len(result.Warnings)).
-				Log()
-			for i, validationError := range result.Errors {
-				logging.Fluent(logger).Info("Validation error").
-					Int("index", i).
-					String("field", validationError.Field).
-					String("message", validationError.Message).
-					String("validation_rule", validationError.Rule).
-					Log()
-			}
-		}
-	}
-	if err != nil {
-		// Validation error (e.g., spec not found) - add as warning
-		issues = append(issues, Issue{
-			Tier:     2,
-			Category: "instance_validation",
-			Message:  fmt.Sprintf("Instance validation error: %v", err),
-		})
-		return issues
-	}
-
-	// Convert validation errors to issues using shared function.
-	validationIssues := convertValidationResultsToIssues(result, err, obj.ID, kind, objMap, projectRoot, storageProvider)
+func checkPostValidationInvariants(obj *parser.ParsedObject, kind, currentState string, objMap map[string]any, options *validation.ValidationOptions) []Issue {
+	var issues []Issue
 
 	// Invariant: field 'title' must not contain raw YAML markup prefix (e.g. "id:" or "kind:")
 	if title, ok := objMap[objects.FieldKeyTitle].(string); ok {
 		trimmedTitle := strings.TrimSpace(title)
 		if strings.HasPrefix(trimmedTitle, "id:") || strings.HasPrefix(trimmedTitle, "kind:") {
-			validationIssues = append(validationIssues, Issue{
+			issues = append(issues, Issue{
 				Tier:        1,
 				Category:    "instance_validation",
 				Message:     fmt.Sprintf("Title contains raw YAML markup prefix: %q", trimmedTitle),
@@ -176,151 +177,157 @@ func checkInstanceValidationWithValidatorAndData(ctx *cli.Context, stdCtx stdcon
 		}
 	}
 
-	// Invariant: priority plans in_progress where all child BLIs are terminal (complete/archived)
-	if kind == objects.KindPriorityPlan && currentState == objects.ObjectStatusInProgress {
-		deps := options.DependentsLookup(obj.ID)
-		hasBLIs := false
-		hasOpenBLIs := false
-		totalBLIs := 0
-		for _, depID := range deps {
-			depObj, readErr := options.ObjectLookup(depID)
-			if readErr != nil || depObj == nil {
-				continue
-			}
-			depKind, _ := depObj[objects.FieldKeyKind].(string)
-			if depKind != objects.KindBacklogItem && !strings.HasPrefix(depID, "BLI-") {
-				continue
-			}
-			hasBLIs = true
-			totalBLIs++
-			depStatus, _ := depObj[objects.FieldKeyStatus].(string)
-			if depStatus != objects.ObjectStatusComplete && depStatus != objects.ObjectStatusArchived {
-				hasOpenBLIs = true
-				break
+	if issue := checkPriorityPlanAllBLIsTerminal(obj.ID, kind, currentState, options); issue != nil {
+		issues = append(issues, *issue)
+	}
+	if issue := checkCriteriaTestCaseBinding(obj.ID, kind, currentState, objMap, options); issue != nil {
+		issues = append(issues, *issue)
+	}
+	issues = append(issues, checkRequirementInvariants(obj.ID, kind, currentState, objMap, options)...)
+	return issues
+}
+
+func checkPriorityPlanAllBLIsTerminal(objID, kind, currentState string, options *validation.ValidationOptions) *Issue {
+	if kind != objects.KindPriorityPlan || currentState != objects.ObjectStatusInProgress {
+		return nil
+	}
+	hasBLIs := false
+	hasOpenBLIs := false
+	totalBLIs := 0
+	for _, depID := range options.DependentsLookup(objID) {
+		depObj, readErr := options.ObjectLookup(depID)
+		if readErr != nil || depObj == nil {
+			continue
+		}
+		depKind, _ := depObj[objects.FieldKeyKind].(string)
+		if depKind != objects.KindBacklogItem && !strings.HasPrefix(depID, "BLI-") {
+			continue
+		}
+		hasBLIs = true
+		totalBLIs++
+		depStatus, _ := depObj[objects.FieldKeyStatus].(string)
+		if depStatus != objects.ObjectStatusComplete && depStatus != objects.ObjectStatusArchived {
+			hasOpenBLIs = true
+			break
+		}
+	}
+	if !hasBLIs || hasOpenBLIs {
+		return nil
+	}
+	return &Issue{
+		Tier:        1,
+		Category:    "lifecycle",
+		Message:     fmt.Sprintf("Priority plan %s is in_progress but all linked backlog items are terminal (%d complete/archived); plan should be transitioned to complete", objID, totalBLIs),
+		AutoFixable: false,
+		FixCommand:  paths.CLIUsage("object", "promote", objID),
+	}
+}
+
+func checkCriteriaTestCaseBinding(objID, kind, currentState string, objMap map[string]any, options *validation.ValidationOptions) *Issue {
+	if kind != objects.KindCriteria ||
+		currentState == objects.ObjectStatusArchived ||
+		currentState == "rejected" ||
+		currentState == objects.ObjectStatusOriginated {
+		return nil
+	}
+	category, _ := objMap[objects.FieldKeyCategory].(string)
+	vMethod, _ := objMap["validation_method"].(string)
+	if !strings.EqualFold(category, "test") && !strings.EqualFold(vMethod, "automated_test") {
+		return nil
+	}
+	for _, depID := range options.DependentsLookup(objID) {
+		if strings.HasPrefix(depID, "TST-") {
+			return nil
+		}
+		if depObj, readErr := options.ObjectLookup(depID); readErr == nil && depObj != nil {
+			if depKind, _ := depObj[objects.FieldKeyKind].(string); depKind == objects.KindTestCase {
+				return nil
 			}
 		}
-		if hasBLIs && !hasOpenBLIs {
-			validationIssues = append(validationIssues, Issue{
+	}
+	return &Issue{
+		Tier:        1,
+		Category:    "traceability",
+		Message:     fmt.Sprintf("Test criterion %s has category=%q / validation_method=%q but is not bound to any test_case object", objID, category, vMethod),
+		AutoFixable: false,
+	}
+}
+
+func checkRequirementInvariants(objID, kind, currentState string, objMap map[string]any, options *validation.ValidationOptions) []Issue {
+	if kind != objects.KindRequirement {
+		return nil
+	}
+	var issues []Issue
+	critRefs := lifecycle.StringRefsFromAny(objMap[objects.FieldKeyCriteriaRefs])
+
+	if (currentState == objects.ObjectStatusActive || currentState == "proposed") && len(critRefs) > 0 {
+		if allRequirementCriteriaAndTestsDone(objID, critRefs, options) {
+			issues = append(issues, Issue{
 				Tier:        1,
 				Category:    "lifecycle",
-				Message:     fmt.Sprintf("Priority plan %s is in_progress but all linked backlog items are terminal (%d complete/archived); plan should be transitioned to complete", obj.ID, totalBLIs),
+				Message:     fmt.Sprintf("Requirement %s is %s but all criteria and linked test cases are complete; requirement must be transitioned to complete", objID, currentState),
 				AutoFixable: false,
-				FixCommand:  paths.CLIUsage("object", "promote", obj.ID),
+				FixCommand:  paths.CLIUsage("object", "promote", objID),
 			})
 		}
 	}
 
-	// Invariant: shovel-ready+ test criteria must be bound to at least one test case.
-	// Originated CRITs stay unbound until originated→awaiting_verification (lifecycle
-	// precondition: active test_case_ref). Do not Tier-1 block coverage-minted originated
-	// criteria that have not entered the TDD matrix yet.
-	if kind == objects.KindCriteria &&
-		currentState != objects.ObjectStatusArchived &&
-		currentState != "rejected" &&
-		currentState != objects.ObjectStatusOriginated {
-		category, _ := objMap[objects.FieldKeyCategory].(string)
-		vMethod, _ := objMap["validation_method"].(string)
-		if strings.EqualFold(category, "test") || strings.EqualFold(vMethod, "automated_test") {
-			deps := options.DependentsLookup(obj.ID)
-			hasTestCase := false
-			for _, depID := range deps {
-				if strings.HasPrefix(depID, "TST-") {
-					hasTestCase = true
-					break
-				}
-				if depObj, readErr := options.ObjectLookup(depID); readErr == nil && depObj != nil {
-					if depKind, _ := depObj[objects.FieldKeyKind].(string); depKind == objects.KindTestCase {
-						hasTestCase = true
-						break
-					}
-				}
-			}
-			if !hasTestCase {
-				validationIssues = append(validationIssues, Issue{
-					Tier:        1,
-					Category:    "traceability",
-					Message:     fmt.Sprintf("Test criterion %s has category=%q / validation_method=%q but is not bound to any test_case object", obj.ID, category, vMethod),
-					AutoFixable: false,
-				})
-			}
-		}
-	}
-
-	// Invariant: requirements in active/proposed status where all criteria and test cases are complete
-	if kind == objects.KindRequirement && (currentState == objects.ObjectStatusActive || currentState == "proposed") {
-		critRefs := lifecycle.StringRefsFromAny(objMap[objects.FieldKeyCriteriaRefs])
-		if len(critRefs) > 0 {
-			allCriteriaMet := true
-			checker := objects.GetGlobalStatusChecker()
-			for _, cid := range critRefs {
-				cObj, cErr := options.ObjectLookup(cid)
-				if cErr != nil || cObj == nil {
-					allCriteriaMet = false
-					break
-				}
-				cStatus, _ := cObj[objects.FieldKeyStatus].(string)
-				if !checker.IsSatisfied(objects.KindCriteria, cStatus) {
-					allCriteriaMet = false
-					break
-				}
-			}
-			if allCriteriaMet {
-				deps := options.DependentsLookup(obj.ID)
-				allTestsComplete := true
-				for _, depID := range deps {
-					if strings.HasPrefix(depID, "TST-") {
-						tObj, tErr := options.ObjectLookup(depID)
-						if tErr == nil && tObj != nil {
-							tStatus, _ := tObj[objects.FieldKeyStatus].(string)
-							if tStatus != objects.ObjectStatusComplete && tStatus != objects.ObjectStatusArchived {
-								allTestsComplete = false
-								break
-							}
-						}
-					}
-				}
-				if allTestsComplete {
-					validationIssues = append(validationIssues, Issue{
-						Tier:        1,
-						Category:    "lifecycle",
-						Message:     fmt.Sprintf("Requirement %s is %s but all criteria and linked test cases are complete; requirement must be transitioned to complete", obj.ID, currentState),
-						AutoFixable: false,
-						FixCommand:  paths.CLIUsage("object", "promote", obj.ID),
-					})
-				}
-			}
-		}
-	}
-
-	// Invariant / Policy POL-DOC-001: Active requirements must include documentation criteria and doc_entry references
-	if kind == objects.KindRequirement && currentState != objects.ObjectStatusComplete && currentState != objects.ObjectStatusArchived && currentState != "rejected" {
-		critRefs := lifecycle.StringRefsFromAny(objMap[objects.FieldKeyCriteriaRefs])
-		hasDocCriteria := false
-		for _, cid := range critRefs {
-			cObj, cErr := options.ObjectLookup(cid)
-			if cErr == nil && cObj != nil {
-				cat, _ := cObj[objects.FieldKeyCategory].(string)
-				cTitle, _ := cObj[objects.FieldKeyTitle].(string)
-				cDesc, _ := cObj[objects.FieldKeyDescription].(string)
-				combined := strings.ToLower(cat + " " + cTitle + " " + cDesc)
-				if strings.Contains(combined, "doc_entry") || strings.Contains(combined, "documentation") || strings.Contains(combined, "knowledge base") {
-					hasDocCriteria = true
-					break
-				}
-			}
-		}
-		if len(critRefs) > 0 && !hasDocCriteria {
-			validationIssues = append(validationIssues, Issue{
+	if currentState != objects.ObjectStatusComplete && currentState != objects.ObjectStatusArchived && currentState != "rejected" && len(critRefs) > 0 {
+		if !requirementHasDocumentationCriteria(critRefs, options) {
+			issues = append(issues, Issue{
 				Tier:        2,
 				Category:    "policy_compliance",
-				Message:     fmt.Sprintf("Requirement %s does not have a criterion mandating documentation and doc_entry ref (POL-DOC-001)", obj.ID),
+				Message:     fmt.Sprintf("Requirement %s does not have a criterion mandating documentation and doc_entry ref (POL-DOC-001)", objID),
 				AutoFixable: false,
-				FixCommand:  paths.CLIUsage("workflow", "gen-trace-pipeline", obj.ID),
+				FixCommand:  paths.CLIUsage("workflow", "gen-trace-pipeline", objID),
 			})
 		}
 	}
+	return issues
+}
 
-	return validationIssues
+func allRequirementCriteriaAndTestsDone(objID string, critRefs []string, options *validation.ValidationOptions) bool {
+	checker := objects.GetGlobalStatusChecker()
+	for _, cid := range critRefs {
+		cObj, cErr := options.ObjectLookup(cid)
+		if cErr != nil || cObj == nil {
+			return false
+		}
+		cStatus, _ := cObj[objects.FieldKeyStatus].(string)
+		if !checker.IsSatisfied(objects.KindCriteria, cStatus) {
+			return false
+		}
+	}
+	for _, depID := range options.DependentsLookup(objID) {
+		if !strings.HasPrefix(depID, "TST-") {
+			continue
+		}
+		tObj, tErr := options.ObjectLookup(depID)
+		if tErr == nil && tObj != nil {
+			tStatus, _ := tObj[objects.FieldKeyStatus].(string)
+			if tStatus != objects.ObjectStatusComplete && tStatus != objects.ObjectStatusArchived {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func requirementHasDocumentationCriteria(critRefs []string, options *validation.ValidationOptions) bool {
+	for _, cid := range critRefs {
+		cObj, cErr := options.ObjectLookup(cid)
+		if cErr != nil || cObj == nil {
+			continue
+		}
+		cat, _ := cObj[objects.FieldKeyCategory].(string)
+		cTitle, _ := cObj[objects.FieldKeyTitle].(string)
+		cDesc, _ := cObj[objects.FieldKeyDescription].(string)
+		combined := strings.ToLower(cat + " " + cTitle + " " + cDesc)
+		if strings.Contains(combined, "doc_entry") || strings.Contains(combined, "documentation") || strings.Contains(combined, "knowledge base") {
+			return true
+		}
+	}
+	return false
 }
 func checkPolicy(obj *parser.ParsedObject, kind string) []Issue {
 	var issues []Issue

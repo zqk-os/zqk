@@ -76,15 +76,13 @@ func runSnapshotExpand(cmd *cobra.Command, args []string) error {
 
 	var storageProvider storage.ObjectStorageProvider
 	if projectRoot != emptyValue {
-		if factory, ferr := storage.NewStorageFactory(ctx, projectRoot); ferr == nil && factory != nil {
-			if sp := factory.GetStorage(); sp != nil {
-				defer func() {
-					if serr := sp.Shutdown(context.Background()); serr != nil { // Background: request-or-shutdown derived
-						logging.LogSwallowedError(serr)
-					}
-				}()
-				storageProvider = sp
-			}
+		if sp, ferr := createSystemStorageProvider(ctx, projectRoot); ferr == nil && sp != nil {
+			defer func() {
+				if serr := sp.Shutdown(context.Background()); serr != nil { // Background: request-or-shutdown derived
+					logging.LogSwallowedError(serr)
+				}
+			}()
+			storageProvider = sp
 		}
 	}
 

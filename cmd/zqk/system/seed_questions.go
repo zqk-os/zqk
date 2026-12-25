@@ -175,7 +175,7 @@ func outputSeedQuestionsTable(cmd *cobra.Command, result map[string]any) error {
 	var buf strings.Builder
 	questions, _ := result[objects.FieldKeyQuestions].([]map[string]any)
 	count, _ := result["count"].(int)
-	if msg, ok := result["message"].(string); ok && msg != emptyValue {
+	if msg := objects.GetString(result, "message"); msg != emptyValue {
 		buf.WriteString(msg + "\n\n")
 	}
 	buf.WriteString("Essential seed questions\n")

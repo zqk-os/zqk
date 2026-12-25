@@ -47,7 +47,9 @@ func runEmergencyManager(cmd *cobra.Command, args []string) error {
 		// Attempt Recovery: stop forcefully if hung, then start
 		stopCmd := execwrap.CommandContext(ctx, "bin/zqk", "scheduler", "stop", "--wait")
 		stopCmd.Dir = projectRoot
-		_ = stopCmd.Run()
+		if stopErr := stopCmd.Run(); stopErr != nil {
+			logging.LogSwallowedError(stopErr)
+		}
 
 		startCmd := execwrap.CommandContext(ctx, "bin/zqk", "scheduler", "start")
 		startCmd.Dir = projectRoot
@@ -61,6 +63,5 @@ func runEmergencyManager(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	_ = cli.WriteOutput(cmd, []byte("Emergency Manager: All critical systems are operational.\n"))
-	return nil
+	return cli.WriteOutput(cmd, []byte("Emergency Manager: All critical systems are operational.\n"))
 }

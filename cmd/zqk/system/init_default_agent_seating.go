@@ -40,7 +40,9 @@ func SeedDefaultAgentSeatingPack(projectRoot string, logger logging.Logger) (cre
 	if storage.GetCacheOperationHandler() == nil {
 		storage.SetCacheOperationHandler(func(cacheCtx *pkgctx.CacheContext) error {
 			if cacheCtx.Operation == pkgctx.CacheOperationUpdate || cacheCtx.Operation == pkgctx.CacheOperationInvalidateAndUpdate {
-				_ = UpdateObjectIDCache(cacheCtx.NewID, cacheCtx.Kind, cacheCtx.FilePath)
+				if err := UpdateObjectIDCache(cacheCtx.NewID, cacheCtx.Kind, cacheCtx.FilePath); err != nil {
+					logging.LogSwallowedError(err)
+				}
 			}
 			return nil
 		})
@@ -309,7 +311,7 @@ func SeedKernelFromAnswerFile(projectRoot, answerFilePath string, logger logging
 		if kind == emptyValue || id == emptyValue {
 			continue
 		}
-		if existing, _ := sp.Read(ctx, secCtx, id); existing != nil {
+		if existing, readErr := sp.Read(ctx, secCtx, id); readErr == nil && existing != nil {
 			continue
 		}
 		// Create at lifecycle origin. The answer file's status is often a kind-blind

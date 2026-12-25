@@ -807,13 +807,9 @@ func applyInitSeedArchive(
 // openInitStorage is the single storage-provider seam for init flows (dashboard
 // warm-up, snapshot restore, seed import), so they share one construction path.
 func openInitStorage(ctx context.Context, projectRoot string) (storage.ObjectStorageProvider, error) {
-	factory, err := storage.NewStorageFactory(ctx, projectRoot)
+	provider, err := createSystemStorageProvider(ctx, projectRoot)
 	if err != nil {
-		return nil, errfmt.Newf("failed to create storage factory").Wrap(err)
-	}
-	provider := factory.GetStorage()
-	if provider == nil {
-		return nil, errfmt.Errorf("storage factory returned no provider for %s", projectRoot)
+		return nil, err
 	}
 	return provider, nil
 }

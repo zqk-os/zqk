@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 	cliinternal "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
 
@@ -82,13 +83,17 @@ Examples:
 
 func runSchedulerStopBestEffort(projectRoot string) error {
 	c := execCmd(projectRoot, "./zqk", "scheduler", "stop")
-	_ = c.Run()
+	if err := c.Run(); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return nil
 }
 
 func runSchedulerStartBestEffort(projectRoot string) error {
 	c := execCmd(projectRoot, "./zqk", "scheduler", "start")
-	_ = c.Run()
+	if err := c.Run(); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return nil
 }
 

@@ -77,6 +77,88 @@ func parseFixCommand(cmdStr string) (*FixCommand, error) {
 	}, nil
 }
 
+func resolveFixPlaceholderValue(
+	fixCtx *AutoFixContext,
+	fixCmd *FixCommand,
+	rawCommand string,
+	storageProvider storage.ObjectStorageProvider,
+	specLoader *objects.SpecLoader,
+) (string, string, bool) {
+	if when.IsEmpty(fixCmd.Placeholder) {
+		logging.Fluent(fixCtx.Logger).Debug("Fix command has no placeholder - cannot resolve").
+			String("object_id", fixCtx.Obj.ID).
+			String("command", rawCommand).
+			Log()
+		return "", "Fix command has no placeholder", false
+	}
+
+	queryHint := extractQueryHintFromPlaceholder(fixCmd.Placeholder)
+	if when.IsEmpty(queryHint) {
+		logging.Fluent(fixCtx.Logger).Debug("No query hint in placeholder").
+			String("object_id", fixCtx.Obj.ID).
+			String("placeholder", fixCmd.Placeholder).
+			Log()
+		return "", "No query hint in placeholder", false
+	}
+
+	resolver := NewFieldResolver(fixCtx.Ctx.ProjectRoot, specLoader, storageProvider)
+	candidates, resolveErr := resolver.ResolveFieldFromSpec(pkgctx.NewSystemContext(), fixCtx.Kind, fixCmd.Field, parseQueryHintToMap(queryHint))
+	if resolveErr != nil {
+		logging.Fluent(fixCtx.Logger).Debug("Failed to resolve placeholder").
+			String("object_id", fixCtx.Obj.ID).
+			String("field", fixCmd.Field).
+			WithError(resolveErr).
+			Log()
+		return "", fmt.Sprintf("Failed to resolve placeholder: %v", resolveErr), false
+	}
+	if len(candidates) == 0 {
+		logging.Fluent(fixCtx.Logger).Debug("No candidates found for placeholder resolution").
+			String("object_id", fixCtx.Obj.ID).
+			String("field", fixCmd.Field).
+			String("query_hint", queryHint).
+			Log()
+		return "", fmt.Sprintf("No candidates found for placeholder resolution (query_hint: %s)", queryHint), false
+	}
+	if fixCmd.Operator == "+=" {
+		return strings.Join(candidates, ","), "", true
+	}
+	return candidates[0], "", true
+}
+
+func applyFixCommandFieldUpdate(updatedObj map[string]any, fixCmd *FixCommand, resolvedValue string) {
+	if fixCmd.Operator != "+=" {
+		updatedObj[fixCmd.Field] = resolvedValue
+		return
+	}
+
+	var currentList []any
+	if existing, ok := updatedObj[fixCmd.Field]; ok {
+		if list, ok := existing.([]any); ok {
+			currentList = list
+		} else if list, ok := existing.([]string); ok {
+			currentList = make([]any, len(list))
+			for i, v := range list {
+				currentList[i] = v
+			}
+		}
+	}
+
+	newList := make([]any, len(currentList))
+	copy(newList, currentList)
+
+	if strings.Contains(resolvedValue, ",") {
+		for v := range strings.SplitSeq(resolvedValue, ",") {
+			trimmed := strings.TrimSpace(v)
+			if !when.IsEmpty(trimmed) {
+				newList = append(newList, trimmed)
+			}
+		}
+	} else if !when.IsEmpty(resolvedValue) {
+		newList = append(newList, resolvedValue)
+	}
+	updatedObj[fixCmd.Field] = newList
+}
+
 // executeFixCommand synchronously executes a fix command by resolving placeholders and updating the object
 func executeFixCommand(
 	ctx *cli.Context,
@@ -85,7 +167,6 @@ func executeFixCommand(
 	storageProvider storage.ObjectStorageProvider,
 	specLoader *objects.SpecLoader,
 ) (bool, string) {
-	// Parse the fix command
 	fixCmd, parseErr := parseFixCommand(issue.FixCommand)
 	if parseErr != nil {
 		logging.Fluent(fixCtx.Logger).Debug("Failed to parse fix command").
@@ -96,63 +177,11 @@ func executeFixCommand(
 		return false, fmt.Sprintf("Failed to parse fix command: %v", parseErr)
 	}
 
-	// Create field resolver
-	resolver := NewFieldResolver(fixCtx.Ctx.ProjectRoot, specLoader, storageProvider)
-
-	// Resolve placeholder if present
-	var resolvedValue string
-	if !when.IsEmpty(fixCmd.Placeholder) {
-		// Extract query hint from placeholder
-		queryHint := extractQueryHintFromPlaceholder(fixCmd.Placeholder)
-		if when.IsEmpty(queryHint) {
-			logging.Fluent(fixCtx.Logger).Debug("No query hint in placeholder").
-				String("object_id", fixCtx.Obj.ID).
-				String("placeholder", fixCmd.Placeholder).
-				Log()
-			return false, "No query hint in placeholder"
-		}
-
-		queryHints := parseQueryHintToMap(queryHint)
-
-		// Resolve using field resolver
-		stdctx := pkgctx.NewSystemContext()
-		candidates, resolveErr := resolver.ResolveFieldFromSpec(stdctx, fixCtx.Kind, fixCmd.Field, queryHints)
-		if resolveErr != nil {
-			logging.Fluent(fixCtx.Logger).Debug("Failed to resolve placeholder").
-				String("object_id", fixCtx.Obj.ID).
-				String("field", fixCmd.Field).
-				WithError(resolveErr).
-				Log()
-			return false, fmt.Sprintf("Failed to resolve placeholder: %v", resolveErr)
-		}
-
-		// Use first candidate if available (or all if list operator)
-		if len(candidates) > 0 {
-			if fixCmd.Operator == "+=" {
-				// List append: use all candidates (comma-separated for now, will be split later)
-				resolvedValue = strings.Join(candidates, ",")
-			} else {
-				// Single value: use first candidate
-				resolvedValue = candidates[0]
-			}
-		} else {
-			logging.Fluent(fixCtx.Logger).Debug("No candidates found for placeholder resolution").
-				String("object_id", fixCtx.Obj.ID).
-				String("field", fixCmd.Field).
-				String("query_hint", queryHint).
-				Log()
-			return false, fmt.Sprintf("No candidates found for placeholder resolution (query_hint: %s)", queryHint)
-		}
-	} else {
-		// No placeholder - command should have explicit value (unlikely for our use case)
-		logging.Fluent(fixCtx.Logger).Debug("Fix command has no placeholder - cannot resolve").
-			String("object_id", fixCtx.Obj.ID).
-			String("command", issue.FixCommand).
-			Log()
-		return false, "Fix command has no placeholder"
+	resolvedValue, failMsg, ok := resolveFixPlaceholderValue(fixCtx, fixCmd, issue.FixCommand, storageProvider, specLoader)
+	if !ok {
+		return false, failMsg
 	}
 
-	// Read current object
 	stdctx := pkgctx.NewSystemContext()
 	secCtx := pkgctx.NewSystemSecurityContext()
 	currentObj, readErr := storageProvider.Read(stdctx, secCtx, fixCmd.ObjectID)
@@ -164,52 +193,11 @@ func executeFixCommand(
 		return false, fmt.Sprintf("Failed to read object: %v", readErr)
 	}
 
-	// Apply fix to object
 	updatedObj := make(map[string]any, len(currentObj))
 	maps.Copy(updatedObj, currentObj)
+	applyFixCommandFieldUpdate(updatedObj, fixCmd, resolvedValue)
 
-	// Apply field update based on operator
-	if fixCmd.Operator == "+=" {
-		// List append
-		var currentList []any
-		if existing, ok := updatedObj[fixCmd.Field]; ok {
-			if list, ok := existing.([]any); ok {
-				currentList = list
-			} else if list, ok := existing.([]string); ok {
-				// Convert []string to []any
-				currentList = make([]any, len(list))
-				for i, v := range list {
-					currentList[i] = v
-				}
-			}
-		}
-
-		newList := make([]any, len(currentList))
-		copy(newList, currentList)
-
-		// Add resolved value(s)
-		if strings.Contains(resolvedValue, ",") {
-			// Multiple values
-			for v := range strings.SplitSeq(resolvedValue, ",") {
-				trimmed := strings.TrimSpace(v)
-				if !when.IsEmpty(trimmed) {
-					newList = append(newList, trimmed)
-				}
-			}
-		} else {
-			if !when.IsEmpty(resolvedValue) {
-				newList = append(newList, resolvedValue)
-			}
-		}
-		updatedObj[fixCmd.Field] = newList
-	} else {
-		// Single value assignment
-		updatedObj[fixCmd.Field] = resolvedValue
-	}
-
-	// Update object via storage provider
-	updateErr := storageProvider.Update(stdctx, secCtx, fixCmd.ObjectID, updatedObj)
-	if updateErr != nil {
+	if updateErr := storageProvider.Update(stdctx, secCtx, fixCmd.ObjectID, updatedObj); updateErr != nil {
 		logging.Fluent(fixCtx.Logger).Debug("Failed to update object with fix").
 			String("object_id", fixCmd.ObjectID).
 			String("field", fixCmd.Field).
