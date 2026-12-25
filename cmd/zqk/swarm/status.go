@@ -151,13 +151,13 @@ func countByStatus(ctx context.Context, sp storage.ObjectStorageProvider, sec *p
 	if sp == nil {
 		return nil, 0, errfmt.Errorf("storage provider is nil")
 	}
-	res, err := sp.List(ctx, sec, pkgctx.NewStorageContext(), storage.ListFilter{
+	res, err := sp.List(ctx, sec, pkgctx.GetStorageContext(), storage.ListFilter{
 		Kind:    kind,
 		GroupBy: objects.FieldKeyStatus,
 		Limit:   0,
 	})
 	if err != nil {
-		res, err = sp.List(ctx, sec, pkgctx.NewStorageContext(), storage.ListFilter{Kind: kind, Limit: 0})
+		res, err = sp.List(ctx, sec, pkgctx.GetStorageContext(), storage.ListFilter{Kind: kind, Limit: 0})
 		if err != nil {
 			return nil, 0, err
 		}
@@ -207,7 +207,7 @@ func summarizePersonaSkillBound(ctx context.Context, sp storage.ObjectStoragePro
 		out["error"] = "storage_nil"
 		return out
 	}
-	res, err := sp.List(ctx, sec, pkgctx.NewStorageContext(), storage.ListFilter{Kind: objects.KindPersona, Limit: 0})
+	res, err := sp.List(ctx, sec, pkgctx.GetStorageContext(), storage.ListFilter{Kind: objects.KindPersona, Limit: 0})
 	if err != nil || res == nil {
 		out["error"] = "list_failed"
 		return out

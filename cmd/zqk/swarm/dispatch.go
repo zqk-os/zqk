@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	pkgci "github.com/zqk-os/zqk/pkg/ci"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -20,10 +21,14 @@ func NewDispatchCmd() *cobra.Command {
 
 func runDispatch(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
-	tokenBudget, _ := cmd.Flags().GetInt("token-budget")
-	maxParallel, _ := cmd.Flags().GetInt("max-parallel")
-	entrypoint, _ := cmd.Flags().GetString("entrypoint")
-	dryRun, _ := cmd.Flags().GetBool("dry-run")
+	var flags clipkg.FlagBag
+	tokenBudget := flags.Int(cmd, "token-budget")
+	maxParallel := flags.Int(cmd, "max-parallel")
+	entrypoint := flags.String(cmd, "entrypoint")
+	dryRun := flags.Bool(cmd, "dry-run")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 
 	studioRoot := paths.ResolveProjectRoot(".")
 	if studioRoot == "" {

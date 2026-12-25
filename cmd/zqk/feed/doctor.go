@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/agentfeed"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -31,16 +32,14 @@ func runFeedDoctor(cmd *cobra.Command, _ []string) error {
 		if _, err := requireAuthenticatedFeedProcessor(proc); err != nil {
 			return err
 		}
-		refresh, err := cmd.Flags().GetBool("refresh-seats")
-		if err != nil {
+		var flags clipkg.FlagBag
+		refresh := flags.Bool(cmd, "refresh-seats")
+		dryRun := flags.Bool(cmd, "dry-run")
+		pruneStale := flags.Bool(cmd, "prune-stale-awaits")
+		autoExpire := flags.Bool(cmd, "auto-expire")
+		if err := flags.Err(); err != nil {
 			return err
 		}
-		dryRun, err := cmd.Flags().GetBool("dry-run")
-		if err != nil {
-			return err
-		}
-		pruneStale, _ := cmd.Flags().GetBool("prune-stale-awaits")
-		autoExpire, _ := cmd.Flags().GetBool("auto-expire")
 		prune := pruneStale || autoExpire
 
 		var staleThreshold time.Duration

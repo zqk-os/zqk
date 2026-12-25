@@ -51,8 +51,12 @@ func resolveSwarmExecEnv(proc *cli.Processor) swarmExecEnv {
 
 func runSpawn(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
-		teamConfigID, _ := cmd.Flags().GetString("team-config")
-		planID, _ := cmd.Flags().GetString("plan")
+		var flags clipkg.FlagBag
+		teamConfigID := flags.String(cmd, "team-config")
+		planID := flags.String(cmd, "plan")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 
 		if strings.TrimSpace(teamConfigID) == "" {
 			return errfmt.Errorf("flag --team-config is required (e.g. %s swarm spawn --team-config TCFG-001)", paths.CLIName())

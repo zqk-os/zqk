@@ -47,18 +47,67 @@ func NewAgentSwarmInitCmd() *cobra.Command {
 	return cmd
 }
 
+type swarmInitFlags struct {
+	pipelineID string
+	workflowID string
+	fromStage  string
+	planID     string
+	agentID    string
+	personaRef string
+	dryRun     bool
+	allowChat  bool
+}
+
+func parseSwarmInitFlags(cmd *cobra.Command) (swarmInitFlags, error) {
+	var flags clipkg.FlagBag
+	parsed := swarmInitFlags{
+		pipelineID: strings.TrimSpace(flags.String(cmd, "pipeline")),
+		workflowID: strings.TrimSpace(flags.String(cmd, "workflow")),
+		fromStage:  strings.TrimSpace(flags.String(cmd, "from-stage")),
+		planID:     strings.TrimSpace(flags.String(cmd, "plan-id")),
+		agentID:    strings.TrimSpace(flags.String(cmd, "agent-id")),
+		personaRef: strings.TrimSpace(flags.String(cmd, "persona-ref")),
+		dryRun:     flags.Bool(cmd, "dry-run"),
+		allowChat:  flags.Bool(cmd, "allow-chat"),
+	}
+	if err := flags.Err(); err != nil {
+		return parsed, err
+	}
+	return parsed, nil
+}
+
+func emitSwarmInitCompletionStatus(root string, f swarmInitFlags, art swarminit.Artifact, logger logging.Logger) {
+	if f.dryRun || strings.TrimSpace(art.RunID) == "" {
+		return
+	}
+	from := f.agentID
+	if from == "" {
+		from = agentfeed.CoordinatorSeatID(root)
+	}
+	if from == "" || f.personaRef == "" {
+		return
+	}
+	summary := "swarm-init " + art.RunID + " pipeline=" + art.PipelineID + " ok=" + strconv.FormatBool(art.OK)
+	if _, err := agentfeed.AppendEvent(agentfeed.AppendEventInput{
+		ProjectRoot: root,
+		Message:     summary,
+		AgentID:     from,
+		PersonaRef:  f.personaRef,
+		Sender:      agentfeed.FeedSenderMeshStatus,
+		EventType:   agentfeed.FeedEventTypeMeshStatus,
+		SelfACK:     true,
+	}); err != nil {
+		logging.Fluent(logger).Warn("swarm-init emit-status failed").
+			WithError(err).
+			String("run_id", art.RunID).
+			Log()
+	}
+}
+
 func runSwarmInit(cmd *cobra.Command, _ []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
-		var flags clipkg.FlagBag
-		pipelineID := flags.String(cmd, "pipeline")
-		workflowID := flags.String(cmd, "workflow")
-		fromStage := flags.String(cmd, "from-stage")
-		planID := flags.String(cmd, "plan-id")
-		agentID := flags.String(cmd, "agent-id")
-		personaRef := flags.String(cmd, "persona-ref")
-		dryRun := flags.Bool(cmd, "dry-run")
-		allowChat := flags.Bool(cmd, "allow-chat")
-		if err := flags.Err(); err != nil {
+		f, err := parseSwarmInitFlags(cmd)
+		if err != nil {
 			return err
 		}
 		root := proc.ProjectRoot()
@@ -80,16 +129,16 @@ func runSwarmInit(cmd *cobra.Command, _ []string) error {
 
 		env := &swarminit.Env{
 			ProjectRoot:        root,
-			DryRun:             dryRun,
-			AllowChat:          allowChat,
-			FromStage:          strings.TrimSpace(fromStage),
-			PlanID:             strings.TrimSpace(planID),
-			CoordinatorAgentID: strings.TrimSpace(agentID),
-			CoordinatorPersona: strings.TrimSpace(personaRef),
+			DryRun:             f.dryRun,
+			AllowChat:          f.allowChat,
+			FromStage:          f.fromStage,
+			PlanID:             f.planID,
+			CoordinatorAgentID: f.agentID,
+			CoordinatorPersona: f.personaRef,
 			GetObject: func(ctx context.Context, id string) (map[string]any, error) {
 				return sp.Read(ctx, sec, id)
 			},
-			Steer:              swarmInitSteer(root, strings.TrimSpace(agentID), strings.TrimSpace(personaRef), logger),
+			Steer:              swarmInitSteer(root, f.agentID, f.personaRef, logger),
 			ProbeConversation:  swarmInitConversationProbe(),
 			InstallSeatWorkers: swarmInitInstallWorkers(root),
 			EnsureMCP:          swarmInitEnsureMCP(root),
@@ -103,8 +152,8 @@ func runSwarmInit(cmd *cobra.Command, _ []string) error {
 		runCtx, runCancel := context.WithTimeout(context.WithoutCancel(proc.OperationContext()), swarmInitRunDetachTimeout)
 		defer runCancel()
 		art, runErr := swarminit.Run(runCtx, swarminit.Options{
-			PipelineID: strings.TrimSpace(pipelineID),
-			WorkflowID: strings.TrimSpace(workflowID),
+			PipelineID: f.pipelineID,
+			WorkflowID: f.workflowID,
 			Env:        env,
 		})
 		payload := swarminit.Payload(art)
@@ -120,30 +169,7 @@ func runSwarmInit(cmd *cobra.Command, _ []string) error {
 			Int("stages", len(art.Stages)).
 			Log()
 
-		if !dryRun && strings.TrimSpace(art.RunID) != "" {
-			from := strings.TrimSpace(agentID)
-			if from == "" {
-				from = agentfeed.CoordinatorSeatID(root)
-			}
-			persona := strings.TrimSpace(personaRef)
-			if from != "" && persona != "" {
-				summary := "swarm-init " + art.RunID + " pipeline=" + art.PipelineID + " ok=" + strconv.FormatBool(art.OK)
-				if _, err := agentfeed.AppendEvent(agentfeed.AppendEventInput{
-					ProjectRoot: root,
-					Message:     summary,
-					AgentID:     from,
-					PersonaRef:  persona,
-					Sender:      agentfeed.FeedSenderMeshStatus,
-					EventType:   agentfeed.FeedEventTypeMeshStatus,
-					SelfACK:     true,
-				}); err != nil {
-					logging.Fluent(logger).Warn("swarm-init emit-status failed").
-						WithError(err).
-						String("run_id", art.RunID).
-						Log()
-				}
-			}
-		}
+		emitSwarmInitCompletionStatus(root, f, art, logger)
 
 		if ferr := cli.FormatOutput(cmd, payload); ferr != nil {
 			return ferr

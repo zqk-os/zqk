@@ -172,7 +172,13 @@ func dispatchPeerWake(
 	noWake bool,
 	opName string,
 ) (*agentfeed.PeerWakeResult, int) {
-	wakePtr, mcpSubscribers, _ := dispatchPeerWakeWithTarget(ctx, logger, root, message, res, agentID, toAgentID, noWake, opName, feedMCPClientTarget{})
+	wakePtr, mcpSubscribers, err := dispatchPeerWakeWithTarget(ctx, logger, root, message, res, agentID, toAgentID, noWake, opName, feedMCPClientTarget{})
+	if err != nil {
+		logging.Fluent(logger).Warn("feed "+opName+" peer wake dispatch failed").
+			WithError(err).
+			String("event_id", res.EventID).
+			Log()
+	}
 	return wakePtr, mcpSubscribers
 }
 
@@ -281,10 +287,11 @@ func dispatchPeerWakeWithTarget(
 		})
 		wakePtr = &wake
 		if unrepaired, reason, detail := agentfeed.IsUnrepairedWake(wake); unrepaired {
-			_ = agentfeed.AlertUnrepairedWake(res.EventID, detail, reason)
+			alertMsg := agentfeed.AlertUnrepairedWake(res.EventID, detail, reason)
 			logging.Fluent(logger).Warn("feed "+opName+" peer wake unrepaired (event still appended; human alerted)").
 				String("reason", string(reason)).
 				String("detail", detail).
+				String("alert", alertMsg).
 				String("transport", wake.Transport).
 				Path(wake.Script).
 				Log()

@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	pkgswarm "github.com/zqk-os/zqk/pkg/swarm"
 )
@@ -25,8 +26,12 @@ func NewHeartbeatCmd() *cobra.Command {
 
 func runHeartbeat(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
-		cadence, _ := cmd.Flags().GetDuration("cadence")
-		once, _ := cmd.Flags().GetBool("once")
+		var flags clipkg.FlagBag
+		cadence := flags.Duration(cmd, "cadence")
+		once := flags.Bool(cmd, "once")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 		ctx := proc.OperationContext()
 		sec := proc.ResolvedSecurityContext()
 		if sec == nil {
@@ -49,7 +54,9 @@ func runHeartbeat(cmd *cobra.Command, args []string) error {
 		out := cmd.OutOrStdout()
 		onPulse := func(report *pkgswarm.HeartbeatReport) {
 			if cli.GetFormat(cmd) == cli.FormatJSON || cli.GetFormat(cmd) == cli.FormatYAML {
-				_ = cli.FormatOutput(cmd, report)
+				if err := cli.FormatOutput(cmd, report); err != nil {
+					logging.FluentEvent(proc.Logger()).Warn("swarm heartbeat: format output failed").WithError(err).Log()
+				}
 				return
 			}
 			fmt.Fprintf(out, "💓 [SWARM HEARTBEAT] Cadence Pulse completed at %s (interval: %s)\n",

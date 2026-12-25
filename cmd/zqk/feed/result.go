@@ -22,7 +22,7 @@ func feedResult(cmd *cobra.Command, res agentfeed.AppendEventResult, wake *agent
 	if verbose {
 		out[agentfeed.JSONFieldEventPath] = res.EventPath
 		if res.Event != nil {
-			if msg, ok := res.Event[agentfeed.JSONFieldMessage].(string); ok && strings.TrimSpace(msg) != "" {
+			if msg := objects.GetString(res.Event, agentfeed.JSONFieldMessage); strings.TrimSpace(msg) != "" {
 				out[agentfeed.JSONFieldMessage] = truncateRunes(msg, 120)
 			}
 		}

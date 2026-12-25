@@ -10,8 +10,48 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/coordination"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
+
+func buildLintBypassAuditOptions(projectRoot, gitUser, gitEmail, commitMessage string, stagedFiles []string) *storage.AuditEventOptions {
+	actor := gitUser
+	if actor == emptyValue {
+		actor = "unknown"
+	}
+	if gitEmail != emptyValue {
+		actor = fmt.Sprintf("%s <%s>", actor, gitEmail)
+	}
+
+	operation := "Lint checks bypassed with --no-verify flag"
+	if commitMessage != emptyValue {
+		// Truncate commit message safely along UTF-8 rune boundaries
+		msgPreview := truncateUTF8(commitMessage, 100)
+		if utf8.RuneCountInString(commitMessage) > 100 {
+			msgPreview += "..."
+		}
+		operation = fmt.Sprintf("Lint checks bypassed: %s", msgPreview)
+	}
+
+	metadata := map[string]any{
+		automationAuditKeySource:      automationSourceGitHook,
+		automationAuditKeyProjectRoot: projectRoot,
+		"git_user":                    gitUser,
+		"git_email":                   gitEmail,
+		"commit_message":              commitMessage,
+		"staged_files":                stagedFiles,
+		"file_count":                  len(stagedFiles),
+	}
+
+	return &storage.AuditEventOptions{
+		EventType:  automationAuditCodeQualityBypass,
+		Operation:  operation,
+		TargetKind: automationTargetKindLint,
+		Severity:   automationSeverityMedium, // Medium severity - code quality concern
+		Metadata:   metadata,
+		CreatedBy:  actor, // Git user info as actor
+	}
+}
 
 // emitLintBypassAuditEventViaCoordinator emits lint bypass audit events via the coordination system
 // This replaces direct CreateLintBypassAuditEvent calls
@@ -31,46 +71,7 @@ func emitLintBypassAuditEventViaCoordinator(
 		ctx = context.Background()
 	}
 
-	// Use git user info as actor
-	actor := gitUser
-	if actor == emptyValue {
-		actor = "unknown"
-	}
-	if gitEmail != emptyValue {
-		actor = fmt.Sprintf("%s <%s>", actor, gitEmail)
-	}
-
-	// Build operation description
-	operation := "Lint checks bypassed with --no-verify flag"
-	if commitMessage != emptyValue {
-		// Truncate commit message safely along UTF-8 rune boundaries
-		msgPreview := truncateUTF8(commitMessage, 100)
-		if utf8.RuneCountInString(commitMessage) > 100 {
-			msgPreview += "..."
-		}
-		operation = fmt.Sprintf("Lint checks bypassed: %s", msgPreview)
-	}
-
-	// Build metadata
-	metadata := map[string]any{
-		automationAuditKeySource:      automationSourceGitHook,
-		automationAuditKeyProjectRoot: projectRoot,
-		"git_user":                    gitUser,
-		"git_email":                   gitEmail,
-		"commit_message":              commitMessage,
-		"staged_files":                stagedFiles,
-		"file_count":                  len(stagedFiles),
-	}
-
-	// Build audit event options
-	options := &storage.AuditEventOptions{
-		EventType:  automationAuditCodeQualityBypass,
-		Operation:  operation,
-		TargetKind: automationTargetKindLint,
-		Severity:   automationSeverityMedium, // Medium severity - code quality concern
-		Metadata:   metadata,
-		CreatedBy:  actor, // Git user info as actor
-	}
+	options := buildLintBypassAuditOptions(projectRoot, gitUser, gitEmail, commitMessage, stagedFiles)
 
 	ctx, coordinator, auditMetadata := cli.InitAuditCoordination(ctx, projectRoot, storageProvider, profile, options.Metadata)
 	if coordinator == nil {
@@ -114,7 +115,10 @@ func emitLintBypassAuditEventViaCoordinator(
 	goroutinelabels.NewGoroutine("lint_bypass_event_emitter", "emitting lint bypass event").
 		StartSimple(func() {
 			defer lintBypassEmitWg.Done()
-			_ = coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Async, best-effort
+			if err := coordinator.Emit(ctx, eventCtx); err != nil {
+				logger := logging.GetLoggerFromProfile(profile)
+				logging.Fluent(logger).Debug("failed to emit lint bypass audit event").WithError(err).Log()
+			}
 		})
 }
 

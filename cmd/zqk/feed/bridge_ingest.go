@@ -94,10 +94,11 @@ func runFeedBridgeIngest(cmd *cobra.Command, args []string) error {
 			})
 			wakePtr = &wake
 			if unrepaired, reason, detail := agentfeed.IsUnrepairedWake(wake); unrepaired {
-				_ = agentfeed.AlertUnrepairedWake(res.EventID, detail, reason)
+				alertMsg := agentfeed.AlertUnrepairedWake(res.EventID, detail, reason)
 				logging.Fluent(logger).Warn("feed bridge-ingest peer wake unrepaired (event still appended; human alerted)").
 					String("reason", string(reason)).
 					String("detail", detail).
+					String("alert", alertMsg).
 					Path(wake.Script).
 					Log()
 			}
