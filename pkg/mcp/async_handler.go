@@ -9,11 +9,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
-	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -133,7 +131,7 @@ func (a *AsyncHandler) Handle(ctx context.Context, method string, params json.Ra
 				partialTimer.Stop()
 				if res.result != nil {
 					if m, ok := res.result.(map[string]any); ok {
-						if s, ok := m["stderr"].(string); ok && s != emptyValue {
+						if s := objects.GetString(m, "stderr"); s != emptyValue {
 							timeoutData["stderr"] = s
 							timeoutData["hint"] = "CLI subprocess stderr (look for [MCP_INIT_TRACE] to see where init hung)"
 						}
@@ -197,29 +195,21 @@ func (ot *OperationTracker) StartOperation(id, method string, baseCtx context.Co
 	}
 	ctx, cancel := context.WithCancel(baseCtx)
 
-	_ = concurrency.RunInLockWithLogger(
-		&ot.mu, LockNameOperationTrackerStart, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			ot.operations[id] = &TrackedOperation{
-				ID:        id,
-				Method:    method,
-				StartTime: time.Now(),
-				Context:   ctx,
-				Cancel:    cancel,
-			}
-			return nil
-		},
-	)
+	withWave4SystemLock(&ot.mu, LockNameOperationTrackerStart, func() {
+		ot.operations[id] = &TrackedOperation{
+			ID:        id,
+			Method:    method,
+			StartTime: time.Now(),
+			Context:   ctx,
+			Cancel:    cancel,
+		}
+	})
 
 	return ctx, func() {
 		cancel()
-		_ = concurrency.RunInLockWithLogger(
-			&ot.mu, LockNameOperationTrackerCleanup, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				delete(ot.operations, id)
-				return nil
-			},
-		)
+		withWave4SystemLock(&ot.mu, LockNameOperationTrackerCleanup, func() {
+			delete(ot.operations, id)
+		})
 	}
 }
 
@@ -227,15 +217,9 @@ func (ot *OperationTracker) StartOperation(id, method string, baseCtx context.Co
 func (ot *OperationTracker) CancelOperation(id string) bool {
 	var op *TrackedOperation
 	var exists bool
-	_ = concurrency.RunInRLockWithLogger(
-		&ot.mu, LockNameOperationTrackerCancelCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var ok bool
-			op, ok = ot.operations[id]
-			exists = ok
-			return nil
-		},
-	)
+	withWave4SystemRLock(&ot.mu, LockNameOperationTrackerCancelCheck, func() {
+		op, exists = ot.operations[id]
+	})
 
 	if !exists {
 		return false
@@ -243,13 +227,9 @@ func (ot *OperationTracker) CancelOperation(id string) bool {
 
 	op.Cancel()
 
-	_ = concurrency.RunInLockWithLogger(
-		&ot.mu, LockNameOperationTrackerCancelRemove, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			delete(ot.operations, id)
-			return nil
-		},
-	)
+	withWave4SystemLock(&ot.mu, LockNameOperationTrackerCancelRemove, func() {
+		delete(ot.operations, id)
+	})
 
 	return true
 }
@@ -257,16 +237,12 @@ func (ot *OperationTracker) CancelOperation(id string) bool {
 // GetOperations returns all active operations
 func (ot *OperationTracker) GetOperations() []TrackedOperation {
 	var operations map[string]*TrackedOperation
-	_ = concurrency.RunInRLockWithLogger(
-		&ot.mu, LockNameOperationTrackerGetOperations, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			operations = make(map[string]*TrackedOperation)
-			for k, v := range ot.operations {
-				operations[k] = v
-			}
-			return nil
-		},
-	)
+	withWave4SystemRLock(&ot.mu, LockNameOperationTrackerGetOperations, func() {
+		operations = make(map[string]*TrackedOperation)
+		for k, v := range ot.operations {
+			operations[k] = v
+		}
+	})
 
 	return mapValuesDeref(operations)
 }
@@ -274,12 +250,8 @@ func (ot *OperationTracker) GetOperations() []TrackedOperation {
 // GetOperationCount returns the number of active operations
 func (ot *OperationTracker) GetOperationCount() int {
 	var count int
-	_ = concurrency.RunInRLockWithLogger(
-		&ot.mu, LockNameOperationTrackerGetCount, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			count = len(ot.operations)
-			return nil
-		},
-	)
+	withWave4SystemRLock(&ot.mu, LockNameOperationTrackerGetCount, func() {
+		count = len(ot.operations)
+	})
 	return count
 }

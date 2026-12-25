@@ -2,11 +2,36 @@ package mcp
 
 import (
 	"bufio"
+	"sync"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 )
+
+func withWave4SystemLock(mu sync.Locker, operation string, fn func()) {
+	if err := concurrency.RunInLockWithLogger(
+		mu, operation, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func withWave4SystemRLock(mu *sync.RWMutex, operation string, fn func()) {
+	if err := concurrency.RunInRLockWithLogger(
+		mu, operation, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
 
 // withClientsReadLock safely acquires clientsMu.RLock() with shutdown checks using TryRLock
 // This prevents deadlocks by ensuring we never block on clientsMu during shutdown
@@ -122,7 +147,9 @@ func (s *Server) stopConnectionWriter(writer *bufio.Writer) {
 		q.Stop()
 		return
 	}
-	_ = writer.Flush()
+	if err := writer.Flush(); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // forgetWriterSubscription drops a subscription ID from writer tracking after
@@ -131,25 +158,21 @@ func (s *Server) forgetWriterSubscription(subscriptionID string) {
 	if s == nil || subscriptionID == "" {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&s.writerSubscriptionsMu, LockNameMcpServerTrackWriterSubscription, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			for w, ids := range s.writerSubscriptions {
-				out := ids[:0]
-				for _, id := range ids {
-					if id != subscriptionID {
-						out = append(out, id)
-					}
-				}
-				if len(out) == 0 {
-					delete(s.writerSubscriptions, w)
-				} else {
-					s.writerSubscriptions[w] = out
+	withWave4SystemLock(&s.writerSubscriptionsMu, LockNameMcpServerTrackWriterSubscription, func() {
+		for w, ids := range s.writerSubscriptions {
+			out := ids[:0]
+			for _, id := range ids {
+				if id != subscriptionID {
+					out = append(out, id)
 				}
 			}
-			return nil
-		},
-	)
+			if len(out) == 0 {
+				delete(s.writerSubscriptions, w)
+			} else {
+				s.writerSubscriptions[w] = out
+			}
+		}
+	})
 }
 
 // trackWriterSubscription records an events/subscribe ID against the connection Writer
@@ -161,13 +184,9 @@ func (s *Server) trackWriterSubscription(writer *bufio.Writer, subscriptionID st
 	if s.writerSubscriptions == nil {
 		s.writerSubscriptions = make(map[*bufio.Writer][]string)
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&s.writerSubscriptionsMu, LockNameMcpServerTrackWriterSubscription, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			s.writerSubscriptions[writer] = append(s.writerSubscriptions[writer], subscriptionID)
-			return nil
-		},
-	)
+	withWave4SystemLock(&s.writerSubscriptionsMu, LockNameMcpServerTrackWriterSubscription, func() {
+		s.writerSubscriptions[writer] = append(s.writerSubscriptions[writer], subscriptionID)
+	})
 }
 
 // unsubscribeWriterSubscriptions removes EventEmitter subscribers for a dropped connection.
@@ -176,14 +195,10 @@ func (s *Server) unsubscribeWriterSubscriptions(writer *bufio.Writer) {
 		return
 	}
 	var ids []string
-	_ = concurrency.RunInLockWithLogger(
-		&s.writerSubscriptionsMu, LockNameMcpServerUnsubscribeWriterSubscriptions, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			ids = append([]string(nil), s.writerSubscriptions[writer]...)
-			delete(s.writerSubscriptions, writer)
-			return nil
-		},
-	)
+	withWave4SystemLock(&s.writerSubscriptionsMu, LockNameMcpServerUnsubscribeWriterSubscriptions, func() {
+		ids = append([]string(nil), s.writerSubscriptions[writer]...)
+		delete(s.writerSubscriptions, writer)
+	})
 	if s.eventEmitter == nil {
 		return
 	}
@@ -212,32 +227,24 @@ func (s *Server) releaseConnectionWriter(writer *bufio.Writer) {
 	}
 	s.writerQueuesMu.Unlock()
 
-	_ = concurrency.RunInLockWithLogger(
-		&s.clientsMu, LockNameMcpServerReleaseConnectionWriter, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			for _, client := range s.clients {
-				if client == nil || client.Writer != writer {
-					continue
-				}
-				client.Writer = nil
-				if client.Queue != nil {
-					client.Queue.MarkInactive()
-					client.Queue.UpdateWriter(nil, client.Format)
-				}
+	withWave4SystemLock(&s.clientsMu, LockNameMcpServerReleaseConnectionWriter, func() {
+		for _, client := range s.clients {
+			if client == nil || client.Writer != writer {
+				continue
 			}
-			return nil
-		},
-	)
-	_ = concurrency.RunInLockWithLogger(
-		&s.transportMu, LockNameMcpMessageProcessorUpdateTransport, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if s.transportWriter == writer {
-				s.transportWriter = nil
-				s.transportFormat = nil
+			client.Writer = nil
+			if client.Queue != nil {
+				client.Queue.MarkInactive()
+				client.Queue.UpdateWriter(nil, client.Format)
 			}
-			return nil
-		},
-	)
+		}
+	})
+	withWave4SystemLock(&s.transportMu, LockNameMcpMessageProcessorUpdateTransport, func() {
+		if s.transportWriter == writer {
+			s.transportWriter = nil
+			s.transportFormat = nil
+		}
+	})
 }
 
 // findClientQueue safely finds a client message queue with proper shutdown handling

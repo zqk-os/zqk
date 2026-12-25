@@ -5,9 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // ShutdownHook represents a function that should be called during shutdown
@@ -50,13 +48,9 @@ func NewShutdownHookManager() *ShutdownHookManager {
 // Each hook receives a context that is cancelled when shutdown is ordered
 func (m *ShutdownHookManager) RegisterHook(hook ShutdownHook) {
 	m.hooksRegisteredTotal.Add(1)
-	_ = concurrency.RunInLockWithLogger(
-		&m.mu, LockNameShutdownHooksRegister, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			m.hooks = append(m.hooks, hook)
-			return nil
-		},
-	)
+	withWave4SystemLock(&m.mu, LockNameShutdownHooksRegister, func() {
+		m.hooks = append(m.hooks, hook)
+	})
 }
 
 // OrderShutdown signals that shutdown has been ordered
@@ -65,21 +59,17 @@ func (m *ShutdownHookManager) RegisterHook(hook ShutdownHook) {
 func (m *ShutdownHookManager) OrderShutdown() context.Context {
 	var shutdownCtx context.Context
 	var cancel context.CancelFunc
-	_ = concurrency.RunInLockWithLogger(
-		&m.mu, LockNameShutdownHookOrder, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if m.shutdownOrdered {
-				// Already ordered, return existing context
-				shutdownCtx = m.shutdownCtx
-				return nil
-			}
-
-			m.shutdownOrdered = true
-			cancel = m.shutdownCancel
+	withWave4SystemLock(&m.mu, LockNameShutdownHookOrder, func() {
+		if m.shutdownOrdered {
+			// Already ordered, return existing context
 			shutdownCtx = m.shutdownCtx
-			return nil
-		},
-	)
+			return
+		}
+
+		m.shutdownOrdered = true
+		cancel = m.shutdownCancel
+		shutdownCtx = m.shutdownCtx
+	})
 
 	// Cancel context outside lock (to notify all hooks)
 	if cancel != nil {
@@ -93,15 +83,11 @@ func (m *ShutdownHookManager) OrderShutdown() context.Context {
 func (m *ShutdownHookManager) NotifyHooks() []error {
 	var hooks []ShutdownHook
 	var ctx context.Context
-	_ = concurrency.RunInLockWithLogger(
-		&m.mu, LockNameShutdownHooksNotify, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			hooks = make([]ShutdownHook, len(m.hooks))
-			copy(hooks, m.hooks)
-			ctx = m.shutdownCtx
-			return nil
-		},
-	)
+	withWave4SystemLock(&m.mu, LockNameShutdownHooksNotify, func() {
+		hooks = make([]ShutdownHook, len(m.hooks))
+		copy(hooks, m.hooks)
+		ctx = m.shutdownCtx
+	})
 
 	// Call all hooks - they should check the context and exit if cancelled
 	errors := make([]error, 0, len(hooks))
@@ -119,25 +105,17 @@ func (m *ShutdownHookManager) NotifyHooks() []error {
 // This can be used by components to check if shutdown has been ordered
 func (m *ShutdownHookManager) GetShutdownContext() context.Context {
 	var shutdownCtx context.Context
-	_ = concurrency.RunInLockWithLogger(
-		&m.mu, LockNameShutdownHookGetContext, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			shutdownCtx = m.shutdownCtx
-			return nil
-		},
-	)
+	withWave4SystemLock(&m.mu, LockNameShutdownHookGetContext, func() {
+		shutdownCtx = m.shutdownCtx
+	})
 	return shutdownCtx
 }
 
 // IsShutdownOrdered checks if shutdown has been ordered
 func (m *ShutdownHookManager) IsShutdownOrdered() bool {
 	var ordered bool
-	_ = concurrency.RunInLockWithLogger(
-		&m.mu, LockNameShutdownHookIsOrdered, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			ordered = m.shutdownOrdered
-			return nil
-		},
-	)
+	withWave4SystemLock(&m.mu, LockNameShutdownHookIsOrdered, func() {
+		ordered = m.shutdownOrdered
+	})
 	return ordered
 }

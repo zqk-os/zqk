@@ -9,24 +9,18 @@ import (
 	"sync"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 	"github.com/zqk-os/zqk/pkg/zqktime"
-
-	"github.com/zqk-os/zqk/pkg/concurrency"
-	"github.com/zqk-os/zqk/pkg/logging"
-	"github.com/zqk-os/zqk/pkg/paths"
 )
 
 func (s *Server) getTraceWriter() io.Writer {
 	var writer io.Writer
-	_ = concurrency.RunInRLockWithLogger(
-		&s.traceWriterMu, LockNameMcpServerGetTraceWriter, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			writer = s.traceWriter
-			return nil
-		},
-	)
+	withWave4SystemRLock(&s.traceWriterMu, LockNameMcpServerGetTraceWriter, func() {
+		writer = s.traceWriter
+	})
 	return writer
 }
 
@@ -38,7 +32,9 @@ func writeTraceMessage(writer io.Writer, message string) {
 	}
 	timestamp := zqktime.NowLayoutUTC(zqktime.LayoutDateTimeMillis)
 	formatted := fmt.Sprintf("[%s] %s\n", timestamp, message)
-	_, _ = writer.Write([]byte(formatted))
+	if _, err := writer.Write([]byte(formatted)); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func (s *Server) traceLogf(format string, args ...any) {
@@ -228,7 +224,9 @@ func openTraceWriter(config *ServerConfig, projectRoot string) (io.Writer, io.Cl
 	}
 	// Verify the file was actually created and is writable
 	if stat, statErr := f.Stat(); statErr != nil {
-		_ = f.Close()
+		if closeErr := f.Close(); closeErr != nil {
+			logTraceError("Failed to close trace file after stat error", closeErr, "trace_file", path)
+		}
 		logTraceError("Trace file stat failed after opening", statErr, "trace_file", path)
 		logger := getSystemLogger()
 		logging.Fluent(logger).Error("Trace file stat failed after opening", statErr).
@@ -322,35 +320,25 @@ func (s *Server) switchToClientSpecificTrace(clientIDWithRole string) {
 	projectRoot := s.GetProjectRoot()
 
 	// Close existing client-specific trace file if any
-	_ = concurrency.RunInLockWithLogger(
-		&s.traceCloserMu, LockNameMcpServerCloseTraceFile, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if s.traceCloser != nil {
-				_ = s.traceCloser.Close() // Ignore errors on close
-				s.traceCloser = nil
+	withWave4SystemLock(&s.traceCloserMu, LockNameMcpServerCloseTraceFile, func() {
+		if s.traceCloser != nil {
+			if closeErr := s.traceCloser.Close(); closeErr != nil {
+				logTraceError("Failed to close previous trace file", closeErr)
 			}
-			return nil
-		},
-	)
+			s.traceCloser = nil
+		}
+	})
 
 	// Open new client-specific trace file
 	clientTraceWriter, clientTraceCloser := s.openClientSpecificTraceWriter(clientIDWithRole, config, projectRoot)
 
 	// Update trace writer atomically
-	_ = concurrency.RunInLockWithLogger(
-		&s.traceWriterMu, LockNameMcpServerUpdateTraceWriter, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			s.traceWriter = clientTraceWriter
-			return nil
-		},
-	)
+	withWave4SystemLock(&s.traceWriterMu, LockNameMcpServerUpdateTraceWriter, func() {
+		s.traceWriter = clientTraceWriter
+	})
 
 	// Store closer for cleanup
-	_ = concurrency.RunInLockWithLogger(
-		&s.traceCloserMu, LockNameMcpServerStoreTraceCloser, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			s.traceCloser = clientTraceCloser
-			return nil
-		},
-	)
+	withWave4SystemLock(&s.traceCloserMu, LockNameMcpServerStoreTraceCloser, func() {
+		s.traceCloser = clientTraceCloser
+	})
 }
