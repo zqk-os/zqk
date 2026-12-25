@@ -21,10 +21,14 @@ func writeReleaseStateFile(t *testing.T, path, jobID, executionID, state string)
 	}
 }
 
+func newReleaseTestRegistry(t *testing.T) (*JobStateRegistry, string) {
+	t.Helper()
+	reg := NewJobStateRegistry(t.TempDir()).(*JobStateRegistry)
+	return reg, reg.StateDirForTest()
+}
+
 func TestReleaseCoverageExtraMigrateLegacyJobState(t *testing.T) {
-	root := t.TempDir()
-	reg := NewJobStateRegistry(root).(*JobStateRegistry)
-	stateDir := reg.StateDirForTest()
+	reg, stateDir := newReleaseTestRegistry(t)
 
 	moved, err := reg.MigrateLegacyFlatStateFilesBestEffort()
 	if err != nil || moved != 0 {
@@ -80,9 +84,7 @@ func TestReleaseCoverageExtraMigrateLegacyJobState(t *testing.T) {
 }
 
 func TestReleaseCoverageExtraMigrateUnbucketedJobStateDirs(t *testing.T) {
-	root := t.TempDir()
-	reg := NewJobStateRegistry(root).(*JobStateRegistry)
-	stateDir := reg.StateDirForTest()
+	reg, stateDir := newReleaseTestRegistry(t)
 
 	writeReleaseStateFile(t, filepath.Join(stateDir, "SCH-legacy", "exec-a.yaml"), "SCH-legacy", "exec-a", "completed")
 	writeReleaseStateFile(t, filepath.Join(stateDir, "SCH-merge", "exec-new.yaml"), "SCH-merge", "exec-new", "failed")
@@ -143,9 +145,8 @@ func TestReleaseCoverageExtraMigrateUnbucketedJobStateDirs(t *testing.T) {
 }
 
 func TestReleaseCoverageExtraNotificationDisplayFormatting(t *testing.T) {
-	previous := stdoutIsTerminal
-	stdoutIsTerminal = true
-	t.Cleanup(func() { stdoutIsTerminal = previous })
+	previous := stdoutIsTerminal.Swap(true)
+	t.Cleanup(func() { stdoutIsTerminal.Store(previous) })
 
 	display := NewNotificationDisplay(nil).(*NotificationDisplay)
 	cases := []JobNotification{
@@ -165,6 +166,6 @@ func TestReleaseCoverageExtraNotificationDisplayFormatting(t *testing.T) {
 		t.Fatal("unknown priority should use the lowest level")
 	}
 
-	stdoutIsTerminal = false
+	stdoutIsTerminal.Store(false)
 	display.DisplayTerminalNotification(&cases[0])
 }
