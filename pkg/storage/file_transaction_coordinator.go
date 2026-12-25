@@ -58,13 +58,9 @@ func (c *FileTransactionCoordinator) AcquireLocks(ctx context.Context, filePaths
 	for _, filePath := range sortedPaths {
 		// Check if already locked (quick check with lock)
 		var alreadyLocked bool
-		_ = concurrency.RunInLockOrLog(
-			&c.mu, locknames.LockNameFileTransactionCheckLock, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				_, alreadyLocked = c.transactionLocks[filePath]
-				return nil
-			},
-		)
+		runStorageLock(&c.mu, locknames.LockNameFileTransactionCheckLock, func() {
+			_, alreadyLocked = c.transactionLocks[filePath]
+		})
 		if alreadyLocked {
 			continue
 		}
@@ -76,28 +72,20 @@ func (c *FileTransactionCoordinator) AcquireLocks(ctx context.Context, filePaths
 		handle, err := c.lockStrategy.AcquireLock(lockPath, timeout)
 		if err != nil {
 			// Release all acquired locks on failure under coordinator lock (BLI-CEF-CON-001)
-			_ = concurrency.RunInLockOrLog(
-				&c.mu, locknames.LockNameFileTransactionReleaseLocks, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					c.releaseLocks(acquiredLocks)
-					return nil
-				},
-			)
+			runStorageLock(&c.mu, locknames.LockNameFileTransactionReleaseLocks, func() {
+				c.releaseLocks(acquiredLocks)
+			})
 			return errfmt.Errorf(ConstMiscFailedToAcquireLockForSW, filePath, err)
 		}
 
 		// Store lock handle (re-acquire coordinator lock)
-		_ = concurrency.RunInLockOrLog(
-			&c.mu, locknames.LockNameFileTransactionStoreLock, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				c.transactionLocks[filePath] = &transactionLock{
-					handle:     handle,
-					filePath:   filePath,
-					acquiredAt: time.Now(),
-				}
-				return nil
-			},
-		)
+		runStorageLock(&c.mu, locknames.LockNameFileTransactionStoreLock, func() {
+			c.transactionLocks[filePath] = &transactionLock{
+				handle:     handle,
+				filePath:   filePath,
+				acquiredAt: time.Now(),
+			}
+		})
 		acquiredLocks = append(acquiredLocks, filePath)
 	}
 
@@ -107,13 +95,9 @@ func (c *FileTransactionCoordinator) AcquireLocks(ctx context.Context, filePaths
 // ReleaseLocks releases all locks held by the transaction
 func (c *FileTransactionCoordinator) ReleaseLocks(ctx context.Context) error {
 	var err error
-	_ = concurrency.RunInLockOrLog(
-		&c.mu, locknames.LockNameFileTransactionReleaseLocks, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			err = c.releaseAllLocks()
-			return nil
-		},
-	)
+	runStorageLock(&c.mu, locknames.LockNameFileTransactionReleaseLocks, func() {
+		err = c.releaseAllLocks()
+	})
 	return err
 }
 
@@ -138,10 +122,8 @@ func (c *FileTransactionCoordinator) releaseAllLocks() error {
 func (c *FileTransactionCoordinator) releaseLocks(filePaths []string) {
 	for _, filePath := range filePaths {
 		if txnLock, exists := c.transactionLocks[filePath]; exists {
-			var _err_82728409 = txnLock.handle.Release()
-			if //nolint:errcheck // Best effort cleanup
-			_err_82728409 != nil {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, _err_82728409).Log()
+			if err := txnLock.handle.Release(); err != nil {
+				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
 			}
 			delete(c.transactionLocks, filePath)
 		}
@@ -151,30 +133,22 @@ func (c *FileTransactionCoordinator) releaseLocks(filePaths []string) {
 // IsLocked returns whether a file is currently locked by this transaction
 func (c *FileTransactionCoordinator) IsLocked(filePath string) bool {
 	var isLocked bool
-	_ = concurrency.RunInLockOrLog(
-		&c.mu, locknames.LockNameFileTransactionIsLocked, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			txnLock, exists := c.transactionLocks[filePath]
-			isLocked = exists && txnLock.handle.IsLocked()
-			return nil
-		},
-	)
+	runStorageLock(&c.mu, locknames.LockNameFileTransactionIsLocked, func() {
+		txnLock, exists := c.transactionLocks[filePath]
+		isLocked = exists && txnLock.handle.IsLocked()
+	})
 	return isLocked
 }
 
 // GetLockedFiles returns all files currently locked by this transaction
 func (c *FileTransactionCoordinator) GetLockedFiles() []string {
 	var files []string
-	_ = concurrency.RunInLockOrLog(
-		&c.mu, locknames.LockNameFileTransactionGetLockedFiles, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			files = make([]string, 0, len(c.transactionLocks))
-			for filePath := range c.transactionLocks {
-				files = append(files, filePath)
-			}
-			return nil
-		},
-	)
+	runStorageLock(&c.mu, locknames.LockNameFileTransactionGetLockedFiles, func() {
+		files = make([]string, 0, len(c.transactionLocks))
+		for filePath := range c.transactionLocks {
+			files = append(files, filePath)
+		}
+	})
 	return files
 }
 
@@ -226,57 +200,47 @@ func (a *FileSystemAdapter) BeginTransaction(ctx context.Context) *Transaction {
 
 // AddFile adds a file to the transaction's lock set
 func (tx *Transaction) AddFile(filePath string) {
-	_ = concurrency.RunInLockOrLog(
-		&tx.mu, locknames.LockNameTransactionAddFile, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			// Check if already added
-			for _, existing := range tx.filePaths {
-				if existing == filePath {
-					return nil
-				}
+	runStorageLock(&tx.mu, locknames.LockNameTransactionAddFile, func() {
+		for _, existing := range tx.filePaths {
+			if existing == filePath {
+				return
 			}
-			tx.filePaths = append(tx.filePaths, filePath)
-			return nil
-		},
-	)
+		}
+		tx.filePaths = append(tx.filePaths, filePath)
+	})
 }
 
 // Create adds a create operation to the transaction
 func (tx *Transaction) Create(ctx context.Context, secCtx *pkgctx.SecurityContext, obj map[string]any) error {
 	var err error
-	_ = concurrency.RunInLockOrLog(
-		&tx.mu, locknames.LockNameTransactionCreate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if tx.committed || tx.rolledBack {
-				err = errfmt.Errorf(ConstMiscTransactionAlreadyCommittedOrRolledBack)
-				return err
-			}
+	runStorageLock(&tx.mu, locknames.LockNameTransactionCreate, func() {
+		if tx.committed || tx.rolledBack {
+			err = errfmt.Errorf(ConstMiscTransactionAlreadyCommittedOrRolledBack)
+			return
+		}
 
-			kind, _ := obj[objects.FieldKeyKind].(string)
-			id, _ := obj[objects.FieldKeyID].(string)
-			if kind == emptyValue || id == emptyValue {
-				err = errfmt.Errorf(ConstMiscObjectMustHaveKindAndId)
-				return err
-			}
+		kind, _ := obj[objects.FieldKeyKind].(string)
+		id, _ := obj[objects.FieldKeyID].(string)
+		if kind == emptyValue || id == emptyValue {
+			err = errfmt.Errorf(ConstMiscObjectMustHaveKindAndId)
+			return
+		}
 
-			// Determine file path for this object
-			filePath, pathErr := tx.adapter.getObjectFilePathForTransaction(kind, id)
-			if pathErr != nil {
-				err = errfmt.Newf(ConstMiscFailedToDetermineFilePath).Wrap(pathErr)
-				return err
-			}
-			// AddFile will acquire its own lock
-			tx.filePaths = append(tx.filePaths, filePath)
+		// Determine file path for this object
+		filePath, pathErr := tx.adapter.getObjectFilePathForTransaction(kind, id)
+		if pathErr != nil {
+			err = errfmt.Newf(ConstMiscFailedToDetermineFilePath).Wrap(pathErr)
+			return
+		}
+		tx.filePaths = append(tx.filePaths, filePath)
 
-			tx.operations = append(tx.operations, transactionOp{
-				opType: OpCreate,
-				id:     id,
-				kind:   kind,
-				obj:    obj,
-			})
-			return nil
-		},
-	)
+		tx.operations = append(tx.operations, transactionOp{
+			opType: OpCreate,
+			id:     id,
+			kind:   kind,
+			obj:    obj,
+		})
+	})
 	return err
 }
 
@@ -341,16 +305,11 @@ func (tx *Transaction) Delete(ctx context.Context, secCtx *pkgctx.SecurityContex
 
 func (tx *Transaction) checkActive(lockName string) error {
 	var err error
-	_ = concurrency.RunInLockOrLog(
-		&tx.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if tx.committed || tx.rolledBack {
-				err = errfmt.Errorf(ConstMiscTransactionAlreadyCommittedOrRolledBack)
-				return err
-			}
-			return nil
-		},
-	)
+	runStorageLock(&tx.mu, lockName, func() {
+		if tx.committed || tx.rolledBack {
+			err = errfmt.Errorf(ConstMiscTransactionAlreadyCommittedOrRolledBack)
+		}
+	})
 	return err
 }
 
