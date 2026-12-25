@@ -310,31 +310,13 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		return e.executeUnwind(ast), nil
 	}
 
-	e.lastExpandSet = false
-	e.lastExpandInput = 0
-	e.lastExpandOutput = 0
-	e.lastExpandElapsedMs = 0
-	e.lastSortSet = false
-	e.lastSortOutput = 0
-	e.lastSortElapsedMs = 0
-	e.lastLimitSet = false
-	e.lastLimitOutput = 0
-	e.lastLimitElapsedMs = 0
-	e.lastDistinctSet = false
-	e.lastDistinctOutput = 0
-	e.lastDistinctElapsedMs = 0
-	e.lastSeedElapsedMs = 0
-	e.lastSeedElapsedSet = false
+	e.resetExecutionMetrics()
 
 	allBindings, err := e.solvePathPatterns(ctx, ast.Patterns)
 	if err != nil {
 		return nil, err
 	}
 
-	e.lastFilterSet = false
-	e.lastFilterInput = 0
-	e.lastFilterOutput = 0
-	e.lastFilterElapsedMs = 0
 	optionalBindings, err := e.applyOptionalPatterns(ctx, allBindings, ast.OptionalPatterns)
 	if err != nil {
 		return nil, err
@@ -351,14 +333,45 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		e.lastFilterSet = true
 	}
 
-	e.lastProjectSet = false
-	e.lastProjectOutput = 0
-	e.lastProjectElapsedMs = 0
 	projectStart := time.Now()
 	headers := buildHeaders(ast.Returns)
 	outputRows := e.projectRows(filteredBindings, ast.Returns, headers, ast.With)
 	projectedRows := len(outputRows)
+	sliced := e.applyPostProjectionStages(ast, headers, outputRows, projectedRows, projectStart)
 
+	return &QueryResult{
+		Headers: headers,
+		Rows:    sliced,
+		Total:   len(outputRows),
+	}, nil
+}
+
+func (e *QueryExecutor) resetExecutionMetrics() {
+	e.lastExpandSet = false
+	e.lastExpandInput = 0
+	e.lastExpandOutput = 0
+	e.lastExpandElapsedMs = 0
+	e.lastSortSet = false
+	e.lastSortOutput = 0
+	e.lastSortElapsedMs = 0
+	e.lastLimitSet = false
+	e.lastLimitOutput = 0
+	e.lastLimitElapsedMs = 0
+	e.lastDistinctSet = false
+	e.lastDistinctOutput = 0
+	e.lastDistinctElapsedMs = 0
+	e.lastSeedElapsedMs = 0
+	e.lastSeedElapsedSet = false
+	e.lastFilterSet = false
+	e.lastFilterInput = 0
+	e.lastFilterOutput = 0
+	e.lastFilterElapsedMs = 0
+	e.lastProjectSet = false
+	e.lastProjectOutput = 0
+	e.lastProjectElapsedMs = 0
+}
+
+func (e *QueryExecutor) applyPostProjectionStages(ast *QueryAST, headers []string, outputRows []map[string]any, projectedRows int, projectStart time.Time) []map[string]any {
 	if len(ast.Returns) > 0 && ast.Returns[0].Distinct {
 		distinctStart := time.Now()
 		outputRows = deduplicateRows(outputRows, headers)
@@ -400,12 +413,7 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		e.lastProjectElapsedMs = elapsed
 		e.lastProjectSet = true
 	}
-
-	return &QueryResult{
-		Headers: headers,
-		Rows:    sliced,
-		Total:   len(outputRows),
-	}, nil
+	return sliced
 }
 
 func (e *QueryExecutor) executeUnwind(ast *QueryAST) *QueryResult {
@@ -1161,16 +1169,20 @@ func (e *QueryExecutor) projectAggregates(bindings []map[string]string, returns 
 			}
 			row[hdr] = collected
 		default:
-			if ret.IsLiteral {
-				row[hdr] = ret.Literal
-			} else if len(bindings) > 0 {
-				row[hdr] = e.resolveProjectionValue(bindings[0], ret)
-			} else {
-				row[hdr] = nil
-			}
+			row[hdr] = e.resolveDefaultAggregateValue(bindings, ret)
 		}
 	}
 	return []map[string]any{row}
+}
+
+func (e *QueryExecutor) resolveDefaultAggregateValue(bindings []map[string]string, ret ProjectionItem) any {
+	if ret.IsLiteral {
+		return ret.Literal
+	}
+	if len(bindings) > 0 {
+		return e.resolveProjectionValue(bindings[0], ret)
+	}
+	return nil
 }
 
 func deduplicateRows(rows []map[string]any, headers []string) []map[string]any {

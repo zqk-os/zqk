@@ -133,7 +133,11 @@ func ReadPersistedCurrentRoot(workspaceRoot string) string {
 	} else {
 		resolved = filepath.Clean(filepath.Join(workspaceRoot, content))
 	}
-	workspaceAbs, _ := filepath.Abs(workspaceRoot)
+	workspaceAbs, err := filepath.Abs(workspaceRoot)
+	if err != nil {
+		fileutil.ObserveSwallowedError(err)
+		return ""
+	}
 	resolvedAbs, err := filepath.Abs(resolved)
 	if err != nil {
 		return ""

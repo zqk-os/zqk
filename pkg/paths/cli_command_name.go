@@ -112,8 +112,15 @@ func stripCLIPrefix(line string) string {
 	return line
 }
 
+func firstSpaceToken(s string) string {
+	if i := strings.IndexByte(s, ' '); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
 func looksLikeProductSubcommand(line string) bool {
-	verb, _, _ := strings.Cut(strings.TrimSpace(line), " ")
+	verb := firstSpaceToken(strings.TrimSpace(line))
 	_, ok := productCLIVerbs[verb]
 	return ok
 }
@@ -136,7 +143,7 @@ func rewriteCLIToken(s, from, to string) string {
 		}
 		b.WriteString(rest[:i])
 		after := rest[i+len(needle):]
-		verb, _, _ := strings.Cut(after, " ")
+		verb := firstSpaceToken(after)
 		if _, ok := productCLIVerbs[verb]; ok {
 			b.WriteString(to)
 			b.WriteByte(' ')

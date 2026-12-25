@@ -31,16 +31,22 @@ type queryStorageState struct {
 	Kinds  map[string]string
 }
 
+func writeFingerprintf(h hash.Hash, format string, args ...any) {
+	if _, err := fmt.Fprintf(h, format, args...); err != nil {
+		fileutil.ObserveSwallowedError(err)
+	}
+}
+
 func (s queryStorageState) combined() string {
 	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "global:%s\n", s.Global)
+	writeFingerprintf(h, "global:%s\n", s.Global)
 	keys := make([]string, 0, len(s.Kinds))
 	for kind := range s.Kinds {
 		keys = append(keys, kind)
 	}
 	sort.Strings(keys)
 	for _, kind := range keys {
-		_, _ = fmt.Fprintf(h, "%s:%s\n", kind, s.Kinds[kind])
+		writeFingerprintf(h, "%s:%s\n", kind, s.Kinds[kind])
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -140,7 +146,7 @@ func queryStorageFingerprint(projectRoot string, kinds []string) (queryStorageSt
 		return state, walErr
 	}
 	walSum := sha256.Sum256(walData)
-	_, _ = fmt.Fprintf(writer(queryIndexGlobalFingerprintKey), "wal:%s\n", hex.EncodeToString(walSum[:]))
+	writeFingerprintf(writer(queryIndexGlobalFingerprintKey), "wal:%s\n", hex.EncodeToString(walSum[:]))
 	visibilityPath := filepath.Join(projectRoot, paths.ProjectDataDir, "cas_pending_visibility.json")
 	if err := fingerprintAssigned(writer, dirs, projectRoot, visibilityPath, queryIndexGlobalFingerprintKey, false, false); err != nil {
 		return state, err
@@ -202,7 +208,7 @@ func fingerprintAssigned(writer func(string) hash.Hash, dirs kindDirectoryIndex,
 	info, err := fileutil.Lstat(path)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
-			_, _ = fmt.Fprintf(writer(kind), "missing:%s\n", path)
+			writeFingerprintf(writer(kind), "missing:%s\n", path)
 			return nil
 		}
 		return err
@@ -212,14 +218,14 @@ func fingerprintAssigned(writer func(string) hash.Hash, dirs kindDirectoryIndex,
 		rel = path
 	}
 	if !info.IsDir() {
-		_, _ = fmt.Fprintf(writer(kind), "file:%s|%d|%d\n", rel, info.Size(), info.ModTime().UnixNano())
+		writeFingerprintf(writer(kind), "file:%s|%d|%d\n", rel, info.Size(), info.ModTime().UnixNano())
 		return nil
 	}
 	entries, err := fileutil.ReadDir(path)
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(writer(kind), "dir:%s\n", rel)
+	writeFingerprintf(writer(kind), "dir:%s\n", rel)
 	names := make([]string, 0, len(entries))
 	byName := make(map[string]fileutil.DirEntry, len(entries))
 	for _, entry := range entries {
@@ -229,25 +235,31 @@ func fingerprintAssigned(writer func(string) hash.Hash, dirs kindDirectoryIndex,
 	sort.Strings(names)
 	for _, name := range names {
 		child := filepath.Join(path, name)
-		childKind := kind
-		childAssign := false
-		if assignChildren {
-			if assigned := dirs.kindForName(name); assigned != "" {
-				childKind = assigned
-			} else if top && byName[name].IsDir() && name == "process" {
-				childAssign = true
-			} else if byName[name].IsDir() {
-				// A directory that belongs to a kind outside the requested set is
-				// tracked under its own name, so its changes do not invalidate
-				// indexes that do not contain that kind.
-				childKind = queryIndexDirectoryFingerprintPrefix + name
-			}
-		}
+		childKind, childAssign := classifyChildFingerprint(dirs, name, byName[name].IsDir(), assignChildren, top, kind)
 		if err := fingerprintAssigned(writer, dirs, projectRoot, child, childKind, childAssign, false); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func classifyChildFingerprint(dirs kindDirectoryIndex, name string, isDir, assignChildren, top bool, parentKind string) (string, bool) {
+	if !assignChildren {
+		return parentKind, false
+	}
+	if assigned := dirs.kindForName(name); assigned != "" {
+		return assigned, false
+	}
+	if top && isDir && name == "process" {
+		return parentKind, true
+	}
+	if isDir {
+		// A directory that belongs to a kind outside the requested set is
+		// tracked under its own name, so its changes do not invalidate
+		// indexes that do not contain that kind.
+		return queryIndexDirectoryFingerprintPrefix + name, false
+	}
+	return parentKind, false
 }
 
 // QueryStorageFingerprint summarizes the metadata of the files that hold kernel

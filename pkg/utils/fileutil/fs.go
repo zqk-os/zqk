@@ -97,18 +97,47 @@ func WriteFile(name string, data []byte, perm FileMode) error {
 	return err
 }
 
-func Mkdir(path string, perm FileMode) error {
+func runGuardedMutationOp(path string, op IOOp, fn func(string) error) error {
 	if path == "" {
-		return os.Mkdir("", perm)
+		return fn("")
 	}
-	path = filepath.Clean(path)
-	if err := validateAndGuardMutation(path); err != nil {
+	clean := filepath.Clean(path)
+	if err := validateAndGuardMutation(clean); err != nil {
 		return err
 	}
 	t0 := nowIfMetricsEnabled()
-	err := os.Mkdir(path, perm)
-	recordIOOp(OpMkdir, path, 0, t0, err)
+	err := fn(clean)
+	recordIOOp(op, clean, 0, t0, err)
 	return err
+}
+
+func runSafeReadOp[T any](path string, op IOOp, fn func(string) (T, error), byteCount func(T) int64) (T, error) {
+	if path == "" {
+		return fn("")
+	}
+	clean := filepath.Clean(path)
+	if err := ValidateSafePath(clean); err != nil {
+		var zero T
+		return zero, err
+	}
+	t0 := nowIfMetricsEnabled()
+	res, err := fn(clean)
+	var n int64
+	if err == nil && byteCount != nil {
+		n = byteCount(res)
+	}
+	recordIOOp(op, clean, n, t0, err)
+	return res, err
+}
+
+func readValidatedOSFile(path string) ([]byte, error) {
+	return os.ReadFile(path) //nolint:gosec // G304: path validated by ValidateSafePath in runSafeReadOp
+}
+
+func Mkdir(path string, perm FileMode) error {
+	return runGuardedMutationOp(path, OpMkdir, func(p string) error {
+		return os.Mkdir(p, perm)
+	})
 }
 
 func MkdirAll(path string, perm FileMode) error {
@@ -259,31 +288,11 @@ func OpenFile(name string, flag int, perm FileMode) (*File, error) {
 }
 
 func Remove(path string) error {
-	if path == "" {
-		return os.Remove("")
-	}
-	path = filepath.Clean(path)
-	if err := validateAndGuardMutation(path); err != nil {
-		return err
-	}
-	t0 := nowIfMetricsEnabled()
-	err := os.Remove(path)
-	recordIOOp(OpRemove, path, 0, t0, err)
-	return err
+	return runGuardedMutationOp(path, OpRemove, os.Remove)
 }
 
 func RemoveAll(path string) error {
-	if path == "" {
-		return os.RemoveAll("")
-	}
-	path = filepath.Clean(path)
-	if err := validateAndGuardMutation(path); err != nil {
-		return err
-	}
-	t0 := nowIfMetricsEnabled()
-	err := os.RemoveAll(path)
-	recordIOOp(OpRemove, path, 0, t0, err)
-	return err
+	return runGuardedMutationOp(path, OpRemove, os.RemoveAll)
 }
 
 func RemoveFileIfExists(path string) error {
@@ -313,31 +322,11 @@ func Rename(oldPath, newPath string) error {
 }
 
 func Lstat(path string) (FileInfo, error) {
-	if path == "" {
-		return os.Lstat("")
-	}
-	path = filepath.Clean(path)
-	if err := ValidateSafePath(path); err != nil {
-		return nil, err
-	}
-	t0 := nowIfMetricsEnabled()
-	fi, err := os.Lstat(path)
-	recordIOOp(OpStat, path, 0, t0, err)
-	return fi, err
+	return runSafeReadOp(path, OpStat, os.Lstat, nil)
 }
 
 func Stat(path string) (FileInfo, error) {
-	if path == "" {
-		return os.Stat("")
-	}
-	path = filepath.Clean(path)
-	if err := ValidateSafePath(path); err != nil {
-		return nil, err
-	}
-	t0 := nowIfMetricsEnabled()
-	fi, err := os.Stat(path)
-	recordIOOp(OpStat, path, 0, t0, err)
-	return fi, err
+	return runSafeReadOp(path, OpStat, os.Stat, nil)
 }
 
 // SameFile reports whether fi1 and fi2 describe the same file.
@@ -362,35 +351,13 @@ func SameInode(path string, f *File) bool {
 }
 
 func ReadFile(path string) ([]byte, error) {
-	if path == "" {
-		return os.ReadFile("")
-	}
-	path = filepath.Clean(path)
-	if err := ValidateSafePath(path); err != nil {
-		return nil, err
-	}
-	t0 := nowIfMetricsEnabled()
-	data, err := os.ReadFile(path) //nolint:gosec // G304: path validated by ValidateSafePath immediately above
-	var n int64
-	if err == nil {
-		n = int64(len(data))
-	}
-	recordIOOp(OpRead, path, n, t0, err)
-	return data, err
+	return runSafeReadOp(path, OpRead, readValidatedOSFile, func(data []byte) int64 {
+		return int64(len(data))
+	})
 }
 
 func ReadDir(path string) ([]DirEntry, error) {
-	if path == "" {
-		return os.ReadDir("")
-	}
-	path = filepath.Clean(path)
-	if err := ValidateSafePath(path); err != nil {
-		return nil, err
-	}
-	t0 := nowIfMetricsEnabled()
-	entries, err := os.ReadDir(path)
-	recordIOOp(OpReadDir, path, 0, t0, err)
-	return entries, err
+	return runSafeReadOp(path, OpReadDir, os.ReadDir, nil)
 }
 
 func UserHomeDir() (string, error) {

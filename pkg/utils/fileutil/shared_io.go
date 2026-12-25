@@ -68,7 +68,7 @@ func WithOpenedFile[T any](path string, fn func(f *File) (T, error)) (T, error) 
 		var zero T
 		return zero, err
 	}
-	defer func() { _ = f.Close() }()
+	defer closeQuietly(f)
 	return fn(f)
 }
 

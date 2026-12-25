@@ -33,7 +33,7 @@ func IndexYAMLNames(dir string) map[string]string {
 	if dir == "" {
 		return idx
 	}
-	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	if err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d == nil || d.IsDir() {
 			observeSwallowedError(err)
 			return nil
@@ -49,7 +49,9 @@ func IndexYAMLNames(dir string) map[string]string {
 		idx[name] = path
 		idx[stem] = path
 		return nil
-	})
+	}); err != nil {
+		observeSwallowedError(err)
+	}
 	return idx
 }
 

@@ -311,7 +311,9 @@ func savePersistedQueryIndex(path string, req PersistedQueryIndexRequest, scope 
 	if err := fileutil.EnsureDir(filepath.Dir(path)); err != nil {
 		return
 	}
-	_ = fileutil.WriteFileAtomic(path, buf.Bytes(), 0o600)
+	if err := fileutil.WriteFileAtomic(path, buf.Bytes(), 0o600); err != nil {
+		fileutil.ObserveSwallowedError(err)
+	}
 }
 
 func readPersistedQueryIndex(path, projectRoot, scope string, allKinds []string) (persistedQueryIndexFile, bool) {
