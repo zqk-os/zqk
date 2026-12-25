@@ -152,6 +152,11 @@ func applyInlineProfileEntry(
 		return err
 	}
 
+	samplerProfile.ResolvedSpec = make(map[string]any, len(samplerProfile.Spec))
+	for k, v := range samplerProfile.Spec {
+		samplerProfile.ResolvedSpec[k] = v
+	}
+
 	if samplerProfile.Extends != emptyValue {
 		parentProfile, err := profileLoader.LoadProfile(samplerProfile.Extends)
 		if err != nil {
@@ -162,8 +167,6 @@ func applyInlineProfileEntry(
 				samplerProfile.ResolvedSpec[k] = v
 			}
 		}
-	} else {
-		samplerProfile.ResolvedSpec = samplerProfile.Spec
 	}
 
 	if err := applySamplerProfile(registry, &samplerProfile, configFile, defaultFlushInterval); err != nil {
