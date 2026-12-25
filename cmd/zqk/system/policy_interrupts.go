@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	"github.com/zqk-os/zqk/pkg/cli/flagutil"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -116,9 +117,9 @@ func runPolicyInterruptsAck(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	ackAll, _ := cmd.Flags().GetBool("all")
-	prefix, _ := cmd.Flags().GetString("prefix")
-	dedupeKey, _ := cmd.Flags().GetString("dedupe-key")
+	ackAll := flagutil.Bool(cmd, "all")
+	prefix := flagutil.String(cmd, "prefix")
+	dedupeKey := flagutil.String(cmd, "dedupe-key")
 	if ackAll && dedupeKey != emptyValue {
 		return errfmt.Errorf("--all and --dedupe-key are mutually exclusive")
 	}
@@ -128,8 +129,8 @@ func runPolicyInterruptsAck(cmd *cobra.Command, _ []string) error {
 	if prefix != emptyValue && !ackAll {
 		return errfmt.Errorf("--prefix requires --all")
 	}
-	reason, _ := cmd.Flags().GetString("reason")
-	steeringAction, _ := cmd.Flags().GetString("steering-action")
+	reason := flagutil.String(cmd, "reason")
+	steeringAction := flagutil.String(cmd, "steering-action")
 
 	actorID := zqkenv.AccountID().Get()
 	if actorID == emptyValue {
@@ -229,15 +230,15 @@ func NewPolicyInterruptsEmitCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		dk, _ := cmd.Flags().GetString("dedupe-key")
+		dk := flagutil.String(cmd, "dedupe-key")
 		if dk == emptyValue {
 			return errfmt.Errorf("--dedupe-key is required")
 		}
-		msg, _ := cmd.Flags().GetString("message")
-		polID, _ := cmd.Flags().GetString("policy-id")
-		ackReq, _ := cmd.Flags().GetBool("ack-required")
-		sevRaw, _ := cmd.Flags().GetString("severity")
-		ttl, _ := cmd.Flags().GetDuration("ttl")
+		msg := flagutil.String(cmd, "message")
+		polID := flagutil.String(cmd, "policy-id")
+		ackReq := flagutil.Bool(cmd, "ack-required")
+		sevRaw := flagutil.String(cmd, "severity")
+		ttl := flagutil.Duration(cmd, "ttl")
 		var exp string
 		if ttl > 0 {
 			exp = time.Now().UTC().Add(ttl).Format(time.RFC3339)

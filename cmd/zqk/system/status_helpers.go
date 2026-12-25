@@ -104,7 +104,7 @@ func getCurrentPriorityPlan(cmd *cobra.Command, projectRoot string) map[string]a
 			defer cleanup()
 
 			secCtx := pkgctx.NewSystemSecurityContext()
-			storageCtx := pkgctx.NewStorageContext()
+			storageCtx := pkgctx.GetStorageContext()
 			plans, err := storageProvider.List(cmd.Context(), secCtx, storageCtx, storage.DefaultQueryFactory.
 				IdTitleStatusActive(objects.KindPriorityPlan).
 				Sort("active_order", true).
@@ -256,6 +256,25 @@ func getSystemHealthData(projectRoot string) map[string]any {
 		return healthData
 	}
 	// Parse JSON output to extract health summary (from a PARTIAL --fast check).
+	if parseSystemCheckHealthOutput(output, healthData, projectRoot) {
+		return healthData
+	}
+
+	if err != nil {
+		// If command failed and no JSON could be parsed, return error status
+		healthData[objects.FieldKeyStatus] = "error"
+		healthData["error"] = err.Error()
+		healthData["check_failed"] = true
+		return healthData
+	}
+
+	// If parsing failed, return unknown status
+	healthData[objects.FieldKeyStatus] = "unknown"
+	healthData["parse_failed"] = true
+	return healthData
+}
+
+func parseSystemCheckHealthOutput(output []byte, healthData map[string]any, projectRoot string) bool {
 	var checkResult struct {
 		PartialCheck bool `json:"partial_check"`
 		Summary      struct {
@@ -268,52 +287,42 @@ func getSystemHealthData(projectRoot string) map[string]any {
 		} `json:"summary"`
 	}
 
-	parsedJSON := false
 	outputStr := string(output)
 	jsonStart := strings.Index(outputStr, "{")
-	if jsonStart >= 0 {
-		jsonEnd := strings.LastIndex(outputStr, "}")
-		if jsonEnd > jsonStart {
-			jsonData := outputStr[jsonStart : jsonEnd+1]
-			if err := json.Unmarshal([]byte(jsonData), &checkResult); err == nil {
-				healthStatus := "partial_ok"
-				if checkResult.Summary.BlockingIssues > 0 {
-					healthStatus = "critical"
-				} else if checkResult.Summary.Warnings > 0 {
-					healthStatus = "warning"
-				}
-
-				healthData[objects.FieldKeyStatus] = healthStatus
-				healthData["partial_check"] = true
-				healthData["health_note"] = checkFastPartialVerdict
-				healthData["blocking_issues"] = checkResult.Summary.BlockingIssues
-				healthData["warnings"] = checkResult.Summary.Warnings
-				healthData["public_blocking"] = checkResult.Summary.PublicBlocking
-				healthData["internal_blocking"] = checkResult.Summary.InternalBlocking
-				healthData["total_objects"] = checkResult.Summary.TotalObjects
-				healthData["objects_with_issues"] = checkResult.Summary.ObjectsWithIssues
-				if vis, msg, action := GetRetentionDriftReminder(stdctx.Background(), projectRoot); vis {
-					healthData["retention_drift"] = true
-					healthData["retention_drift_message"] = msg
-					healthData["retention_drift_action"] = action
-				}
-				return healthData
-			}
-		}
+	if jsonStart < 0 {
+		return false
+	}
+	jsonEnd := strings.LastIndex(outputStr, "}")
+	if jsonEnd <= jsonStart {
+		return false
+	}
+	jsonData := outputStr[jsonStart : jsonEnd+1]
+	if err := json.Unmarshal([]byte(jsonData), &checkResult); err != nil {
+		return false
 	}
 
-	if err != nil && !parsedJSON {
-		// If command failed and no JSON could be parsed, return error status
-		healthData[objects.FieldKeyStatus] = "error"
-		healthData["error"] = err.Error()
-		healthData["check_failed"] = true
-		return healthData
+	healthStatus := "partial_ok"
+	if checkResult.Summary.BlockingIssues > 0 {
+		healthStatus = "critical"
+	} else if checkResult.Summary.Warnings > 0 {
+		healthStatus = "warning"
 	}
 
-	// If parsing failed, return unknown status
-	healthData[objects.FieldKeyStatus] = "unknown"
-	healthData["parse_failed"] = true
-	return healthData
+	healthData[objects.FieldKeyStatus] = healthStatus
+	healthData["partial_check"] = true
+	healthData["health_note"] = checkFastPartialVerdict
+	healthData["blocking_issues"] = checkResult.Summary.BlockingIssues
+	healthData["warnings"] = checkResult.Summary.Warnings
+	healthData["public_blocking"] = checkResult.Summary.PublicBlocking
+	healthData["internal_blocking"] = checkResult.Summary.InternalBlocking
+	healthData["total_objects"] = checkResult.Summary.TotalObjects
+	healthData["objects_with_issues"] = checkResult.Summary.ObjectsWithIssues
+	if vis, msg, action := GetRetentionDriftReminder(stdctx.Background(), projectRoot); vis {
+		healthData["retention_drift"] = true
+		healthData["retention_drift_message"] = msg
+		healthData["retention_drift_action"] = action
+	}
+	return true
 }
 
 // getRecentActivity gets recent activity for verbose mode
@@ -463,17 +472,14 @@ func buildStorageInfo(cmd *cobra.Command, ctx *cli.Context) map[string]any {
 	if resolveErr != nil {
 		processDir = datacell.ProcessPrimaryDir(projectRoot)
 	}
-	factory, err := storage.NewStorageFactory(stdctx.Background(), projectRoot)
+	storageProvider, cleanup, err := openStorageProvider(stdctx.Background(), projectRoot)
 	if err != nil {
 		return map[string]any{
 			"backend":  "file-based",
 			"data_dir": processDir,
 		}
 	}
-	storageProvider := factory.GetStorage()
-	if storageProvider != nil {
-		defer func() { _ = storageProvider.Shutdown(stdctx.Background()) }()
-	}
+	defer cleanup()
 
 	storageInfo := map[string]any{
 		"backend":       "file-based",
@@ -523,52 +529,54 @@ func formatStatusTableStatus(statusData map[string]any) string {
 		return ""
 	}
 	if status == projectStatusIncomplete {
-		if m, ok := statusData["message"].(string); ok && m != "" {
+		if m := objects.GetString(statusData, "message"); m != "" {
 			return fmt.Sprintf("Status: ⚠️  %s\n", m)
 		}
 		return fmt.Sprintf("Status: ⚠️  Incomplete (%s directory not found)\n", paths.ProcessDir)
 	}
 
-	var statusMsg string
+	statusMsg := "✅ Initialized"
 	if health, ok := statusData["system_health"].(map[string]any); ok {
-		healthStatus, _ := health[objects.FieldKeyStatus].(string)
-		schedRunning := true
-		if sched, ok := health["scheduler"].(map[string]any); ok {
-			if r, ok := sched["running"].(bool); ok {
-				schedRunning = r
-			}
-		}
-
-		if healthStatus == "critical" || healthStatus == "error" {
-			errMsg := "blocking issues detected"
-			if b, ok := health["blocking_issues"].(int); ok && b > 0 {
-				errMsg = fmt.Sprintf("%d blocking issue(s) detected", b)
-			} else if e, ok := health["error"].(string); ok && e != "" {
-				errMsg = e
-			}
-			statusMsg = fmt.Sprintf("❌ Degraded / Critical (%s)", errMsg)
-		} else if healthStatus == "degraded" {
-			statusMsg = "⚠️  Degraded (health check timed out)"
-		} else if !schedRunning {
-			statusMsg = "⚠️  Initialized (Scheduler daemon stopped)"
-		} else if healthStatus == "warning" {
-			wCount := 0
-			if w, ok := health["warnings"].(int); ok {
-				wCount = w
-			}
-			if wCount > 0 {
-				statusMsg = fmt.Sprintf("⚠️  Initialized (%d warnings)", wCount)
-			} else {
-				statusMsg = "⚠️  Initialized (warnings detected)"
-			}
-		} else {
-			statusMsg = "✅ Initialized (Healthy)"
-		}
-	} else {
-		statusMsg = "✅ Initialized"
+		statusMsg = formatHealthStatusMessage(health)
 	}
 
 	return fmt.Sprintf("Status: %s\n", statusMsg)
+}
+
+func formatHealthStatusMessage(health map[string]any) string {
+	healthStatus := objects.GetString(health, objects.FieldKeyStatus)
+	schedRunning := true
+	if sched, ok := health["scheduler"].(map[string]any); ok {
+		if r, ok := sched["running"].(bool); ok {
+			schedRunning = r
+		}
+	}
+
+	switch {
+	case healthStatus == "critical" || healthStatus == "error":
+		return fmt.Sprintf("❌ Degraded / Critical (%s)", formatHealthCriticalReason(health))
+	case healthStatus == "degraded":
+		return "⚠️  Degraded (health check timed out)"
+	case !schedRunning:
+		return "⚠️  Initialized (Scheduler daemon stopped)"
+	case healthStatus == "warning":
+		if w, ok := health["warnings"].(int); ok && w > 0 {
+			return fmt.Sprintf("⚠️  Initialized (%d warnings)", w)
+		}
+		return "⚠️  Initialized (warnings detected)"
+	default:
+		return "✅ Initialized (Healthy)"
+	}
+}
+
+func formatHealthCriticalReason(health map[string]any) string {
+	if b, ok := health["blocking_issues"].(int); ok && b > 0 {
+		return fmt.Sprintf("%d blocking issue(s) detected", b)
+	}
+	if e := objects.GetString(health, "error"); e != "" {
+		return e
+	}
+	return "blocking issues detected"
 }
 
 // formatStatusTableHealth formats system health information for table output
@@ -588,7 +596,7 @@ func formatStatusTableHealth(statusData map[string]any) string {
 			fmt.Fprintf(&buf, "  Scheduler: %s\n", schedStatus)
 		}
 	}
-	if hs, ok := health[objects.FieldKeyStatus].(string); ok && hs != "" {
+	if hs := objects.GetString(health, objects.FieldKeyStatus); hs != "" {
 		fmt.Fprintf(&buf, "  Health Status: %s\n", hs)
 	}
 	if b, ok := health["blocking_issues"].(int); ok && b > 0 {
@@ -597,7 +605,7 @@ func formatStatusTableHealth(statusData map[string]any) string {
 	if w, ok := health["warnings"].(int); ok && w > 0 {
 		fmt.Fprintf(&buf, "  Warnings: %d\n", w)
 	}
-	if errStr, ok := health["error"].(string); ok && errStr != "" {
+	if errStr := objects.GetString(health, "error"); errStr != "" {
 		fmt.Fprintf(&buf, "  Error: %s\n", errStr)
 	}
 	return buf.String()
@@ -629,7 +637,7 @@ func formatStatusTableCapReview(statusData map[string]any) string {
 	}
 	var buf strings.Builder
 	buf.WriteString("\nCAP Review Gate Status:\n")
-	if ts, ok := capReview["timestamp"].(string); ok && ts != "" {
+	if ts := objects.GetString(capReview, "timestamp"); ts != "" {
 		fmt.Fprintf(&buf, "  Timestamp: %s\n", ts)
 	}
 	if b, ok := capReview["system_check"].(bool); ok {
@@ -638,7 +646,7 @@ func formatStatusTableCapReview(statusData map[string]any) string {
 	if b, ok := capReview["system_check_effective"].(bool); ok {
 		fmt.Fprintf(&buf, "  System Check (effective): %v\n", b)
 	}
-	if fres, ok := capReview["freshness"].(string); ok && fres != "" {
+	if fres := objects.GetString(capReview, "freshness"); fres != "" {
 		fmt.Fprintf(&buf, "  Freshness: %s\n", fres)
 	}
 	if stale, ok := capReview["stale"].(bool); ok && stale {
