@@ -139,12 +139,17 @@ func registerSystemMaintenanceCommands(systemCmd *cobra.Command) {
 }
 
 func registerSystemSpecializedCommands(systemCmd *cobra.Command) {
+	sysInitCmd := NewInitCmd()
+	clipkg.MarkDeclaredAlias(sysInitCmd, "init")
+	sysAgentOnboardCmd := NewAgentOnboardCmd()
+	clipkg.MarkDeclaredAlias(sysAgentOnboardCmd, "onboard")
+
 	systemCmd.AddCommand(
-		NewInitCmd(),
+		sysInitCmd,
 		NewStarterRemoveCmd(),
 		NewStartHereCmd(),
 		NewQuickstartCmd(),
-		NewAgentOnboardCmd(),
+		sysAgentOnboardCmd,
 		NewOnboardRepoCmd(),
 		NewSyncPackageReadmeIndexCmd(),
 		NewTestDriveCmd(),

@@ -156,9 +156,13 @@ func registerCommandGroups(includeAdmin bool) {
 func registerCoreEverydayCommands() {
 	objCmd := object.NewObjectCmd()
 	object.RegisterDynamicKindCommands(objCmd)
-	objCmd.AddCommand(mutatecmd.NewMutateCmd())
+	objMutateCmd := mutatecmd.NewMutateCmd()
+	clipkg.MarkDeclaredAlias(objMutateCmd, "mutate")
+	objCmd.AddCommand(objMutateCmd)
 	objCmd.AddCommand(rollbackcmd.NewRollbackCmd())
-	objCmd.AddCommand(newcmd.NewNewCmd())
+	objNewCmd := newcmd.NewNewCmd()
+	clipkg.MarkDeclaredAlias(objNewCmd, "new")
+	objCmd.AddCommand(objNewCmd)
 	registerRootCmd(objCmd, "everyday")
 
 	registerRootCmd(do.NewDoCmd(), "everyday")
@@ -189,7 +193,7 @@ func registerCoreEverydayCommands() {
 }
 
 func registerWorkflowEverydayCommands() {
-	registerAliasedRootCmd(newcmd.NewNewCmd(), "object new", "everyday")
+	registerRootCmd(newcmd.NewNewCmd(), "everyday")
 	registerRootCmd(gatecmd.NewGateCmd(), "everyday")
 	registerRootCmd(grantcmd.NewGrantCmd(), "everyday")
 	registerRootCmd(brokercmd.NewBrokerCmd(), "everyday")
@@ -218,9 +222,9 @@ func registerGettingStartedCommands() {
 	onboardCmdInst.Use = "onboard"
 	onboardCmdInst.Aliases = []string{"agent-onboard"}
 	onboardCmdInst.Short = "Interactive and headless multi-host onboarding wizard for Cursor, Claude Code, Cline, and Windsurf"
-	registerAliasedRootCmd(onboardCmdInst, "system agent-onboard", "getting_started")
+	registerRootCmd(onboardCmdInst, "getting_started")
 
-	registerAliasedRootCmd(system.NewInitCmd(), "system init", "getting_started")
+	registerRootCmd(system.NewInitCmd(), "getting_started")
 	registerAliasedRootCmd(swarm.NewTopLevelRunCmd(), "swarm run", "getting_started")
 	registerRootCmd(prime.NewPrimeCmd(), "getting_started")
 	registerRootCmd(demo.NewDemoCmd(), "getting_started")
@@ -266,7 +270,7 @@ func registerAdvancedCoreCommands(adminCmds *adminBinaryCommands) {
 	adminCmds.observer = registerRootCmd(observer.NewObserverCmd(), "advanced")
 	registerAliasedRootCmd(rollbackcmd.NewRollbackCmd(), "object rollback", "advanced")
 	adminCmds.semantic = registerRootCmd(semantic.NewSemanticCmd(), "advanced")
-	adminCmds.spec = registerAliasedRootCmd(spec.NewSpecCmd(), "object spec", "advanced")
+	adminCmds.spec = registerRootCmd(spec.NewSpecCmd(), "advanced")
 	adminCmds.organizational = registerRootCmd(organizational.NewOrganizationalCmd(), "advanced")
 	adminCmds.domain = registerRootCmd(domain.NewDomainCmd(), "advanced")
 	adminCmds.ontology = registerRootCmd(ontology.NewOntologyCmd(), "advanced")
