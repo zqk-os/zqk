@@ -22,7 +22,6 @@ Usage:
   zqk system [command]
 
 Available Commands:
-  agent-onboard                  Detect agent hosts, seed seating, and sync workspace↔kernel directives
   align                          Validate strategic alignment (goal-work alignment)
   check                          Check object health: registration, lifecycle, and policy compliance
   check-policy                   Check repository policy compliance
@@ -31,7 +30,6 @@ Available Commands:
   git                            Git commit analysis and integration with work items
   health-digest                  Emit an executive workspace health summary of alignment, search ROI compliance, and LLM spend
   improvement-report             Generate system improvement report with comparative analysis and prioritized work items
-  init                           Initialize a new ZQK project
   metrics                        View command execution metrics and statistics
   self-test                      Run a bounded fast offline post-install self-test of workspace, search, skills, and MCP
   snapshot-expand                Expand a compressed snapshot file

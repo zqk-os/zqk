@@ -70,6 +70,11 @@ Examples:
 	// Elevated access mode for built-in and internal kinds. Not visibility:internal filter.
 	objectCmd.PersistentFlags().Bool(FlagElevatedInternal, false, "Elevated access mode for built-in and internal kinds (requires Enterprise license or zqk-admin)")
 
+	registerObjectSubcommands(objectCmd)
+	return objectCmd
+}
+
+func registerObjectSubcommands(objectCmd *cobra.Command) {
 	add := func(cmd *cobra.Command, group string) {
 		cmd.GroupID = group
 		objectCmd.AddCommand(cmd)
@@ -118,7 +123,7 @@ Examples:
 	add(NewSPlanCmd(), objectHelpGroupShortcuts)
 	add(NewWstransCmd(), objectHelpGroupShortcuts)
 	add(NewEvomanCmd(), objectHelpGroupShortcuts)
-	add(spec.NewSpecCmd(), objectHelpGroupShortcuts)
-
-	return objectCmd
+	objSpecCmd := spec.NewSpecCmd()
+	clipkg.MarkDeclaredAlias(objSpecCmd, "spec")
+	add(objSpecCmd, objectHelpGroupShortcuts)
 }

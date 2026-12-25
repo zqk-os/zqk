@@ -7,8 +7,9 @@ import "github.com/spf13/cobra"
 // Wave 3). All other subcommands registered on `system` remain fully
 // callable and spec-compliant, with Hidden set to true so the default
 // help surface stays concise and scannable.
+// Note: "init" and "agent-onboard" are hidden declared aliases of canonical
+// top-level "init" and "onboard" (GH-3380) and are intentionally excluded.
 var everydayVisibleSystemSubcommands = map[string]struct{}{
-	"agent-onboard":      {},
 	"align":              {},
 	"check":              {},
 	"check-policy":       {},
@@ -18,7 +19,6 @@ var everydayVisibleSystemSubcommands = map[string]struct{}{
 	"git":                {},
 	"health-digest":      {},
 	"improvement-report": {},
-	"init":               {},
 	"metrics":            {},
 	"repair":             {},
 	"self-test":          {},
