@@ -58,10 +58,18 @@ func VerifyStamp(stamp string, publicKey ed25519.PublicKey) (jwt.MapClaims, erro
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidStamp, err)
 	}
-	if claims, ok := token.Claims.(jwt.MapClaims); ok && token.Valid {
-		return claims, nil
+	return verifiedMapClaims(token)
+}
+
+func verifiedMapClaims(token *jwt.Token) (jwt.MapClaims, error) {
+	if token == nil || !token.Valid {
+		return nil, ErrInvalidStamp
 	}
-	return nil, ErrInvalidStamp
+	claims, ok := token.Claims.(jwt.MapClaims)
+	if !ok {
+		return nil, ErrInvalidStamp
+	}
+	return claims, nil
 }
 
 // GetAuthorizedPublicKey returns the authorized public key for verifying stamps.
