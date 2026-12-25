@@ -181,7 +181,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [reports](./reports/) | `github.com/zqk-os/zqk/pkg/reports` | 5+4 | 4 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [reqharness](./reqharness/) | `github.com/zqk-os/zqk/pkg/reqharness` | 1+3 | 3 | - | ❌ - | The test-requirements verification harness. It closes the loop between a requirement (kernel object shape: id, claim, test_crit... |
 | [resourcehygiene](./resourcehygiene/) | `github.com/zqk-os/zqk/pkg/resourcehygiene` | 10+15 | 15 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
-| [rollback](./rollback/) | `github.com/zqk-os/zqk/pkg/rollback` | 7+7 | 7 | - | ❌ - | Lock operation names for RunInLockWithLogger / RunInRLockWithLogger. CONSTANTS_AND_DRY_INVENTORY_PLAN Phase A. |
+| [rollback](./rollback/) | `github.com/zqk-os/zqk/pkg/rollback` | 7+8 | 8 | - | ❌ - | Lock operation names for RunInLockWithLogger / RunInRLockWithLogger. CONSTANTS_AND_DRY_INVENTORY_PLAN Phase A. |
 | [rollup](./rollup/) | `github.com/zqk-os/zqk/pkg/rollup` | 3+4 | 4 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [router](./router/) | `github.com/zqk-os/zqk/pkg/router` | 11+12 | 12 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [runtime](./runtime/) | `github.com/zqk-os/zqk/pkg/runtime` | 3+6 | 6 | - | ❌ - | Runtime environment detection, OS capabilities, and hardware specs. |
@@ -226,8 +226,8 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [tdval](./tdval/) | `github.com/zqk-os/zqk/pkg/tdval` | 1+3 | 3 | - | ❌ - | Test-driven validation engines, acceptance criteria gates, and verification suites. |
 | [telemetry](./telemetry/) | `github.com/zqk-os/zqk/pkg/telemetry` | 10+13 | 13 | llmtranscript | ✅ [README](./telemetry/README.md) | This package provides telemetry tracking, diagnostics hooks, and daemon synchronization capabilities to monitor Knowledge Kerne... |
 | [teleology](./teleology/) | `github.com/zqk-os/zqk/pkg/teleology` | 2+4 | 4 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
-| [testdiscovery](./testdiscovery/) | `github.com/zqk-os/zqk/pkg/testdiscovery` | 13+16 | 16 | - | ❌ - | Automated discovery of unit, integration, and criteria-linked test targets across Go, Python, and TypeScript. |
-| [testdrive](./testdrive/) | `github.com/zqk-os/zqk/pkg/testdrive` | 3+2 | 2 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
+| [testdiscovery](./testdiscovery/) | `github.com/zqk-os/zqk/pkg/testdiscovery` | 13+17 | 17 | - | ❌ - | Automated discovery of unit, integration, and criteria-linked test targets across Go, Python, and TypeScript. |
+| [testdrive](./testdrive/) | `github.com/zqk-os/zqk/pkg/testdrive` | 3+3 | 3 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [testenvroot](./testenvroot/) | `github.com/zqk-os/zqk/pkg/testenvroot` | 4+8 | 8 | - | ❌ - | A minimal test project layout (.zqk/process + test-settings) without importing pkg/testing (import-cycle hygiene for packages l... |
 | [testing](./testing/) | `github.com/zqk-os/zqk/pkg/testing` | 11+5 | 5 | - | ✅ [README](./testing/README.md) | This package provides test configuration support to isolate test data from actual project data. |
 | [testkit](./testkit/) | `github.com/zqk-os/zqk/pkg/testkit` | 19+25 | 25 | dummy_policy, managedcmd | ❌ - | Reusable test helpers intended for extraction into a shared Go testing library later. It composes storage/CAS/audit teardown us... |
