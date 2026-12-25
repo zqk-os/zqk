@@ -433,13 +433,7 @@ func isGitRepository(dir string) bool {
 func runGitStatus(dir string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitStatusTimeout)
 	defer cancel()
-	cmd := execwrap.CommandContext(ctx, "git", "status", "--porcelain", "--untracked-files=no")
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	if err != nil {
-		return "", err
-	}
-	return string(out), nil
+	return execwrap.OutputInDirContext(ctx, dir, "git", "status", "--porcelain", "--untracked-files=no")
 }
 
 // hasTrackedFileModifications checks if any tracked files (not untracked '??') were modified.

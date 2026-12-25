@@ -18,7 +18,8 @@ func NewMatrixValidateCmd() *cobra.Command {
 	return c
 }
 
-func runMatrixValidate(cmd *cobra.Command, _ []string) error {
+// RunMatrixValidate resolves target flags and validates the matrix registry.
+func RunMatrixValidate(cmd *cobra.Command, warnEmpty bool, failMsg string) error {
 	projectRoot, err := resolveProjectRoot(cmd)
 	if err != nil {
 		return err
@@ -33,7 +34,7 @@ func runMatrixValidate(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	if len(res.Entries) == 0 {
+	if warnEmpty && len(res.Entries) == 0 {
 		cmd.PrintErrf("Warning: %v\n", quality.ErrNoMatricesConfigured)
 		return cli.FormatOutput(cmd, res)
 	}
@@ -41,7 +42,11 @@ func runMatrixValidate(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if !res.AllOK() {
-		return errfmt.Errorf("one or more matrices failed validation")
+		return errfmt.Errorf("%s", failMsg)
 	}
 	return nil
+}
+
+func runMatrixValidate(cmd *cobra.Command, _ []string) error {
+	return RunMatrixValidate(cmd, true, "one or more matrices failed validation")
 }

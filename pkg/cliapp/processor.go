@@ -869,6 +869,20 @@ func (p *Processor) StorageTuple() (stdcontext.Context, *pkgctx.SecurityContext,
 	return p.OperationContext(), p.SecurityContext(), p.Storage()
 }
 
+// StorageServices initializes a Processor from cmd and returns its storage execution tuple,
+// failing closed when no storage provider is available.
+func StorageServices(cmd *cobra.Command) (*Processor, stdcontext.Context, *pkgctx.SecurityContext, storage.ObjectStorageProvider, error) {
+	proc, err := NewProcessor(cmd)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	ctx, secCtx, sp := proc.StorageTuple()
+	if sp == nil {
+		return nil, nil, nil, nil, errfmt.Errorf("storage provider unavailable")
+	}
+	return proc, ctx, secCtx, sp, nil
+}
+
 // WithProcessor wraps a cobra RunE function to automatically initialize and inject a Processor.
 func WithProcessor(handler func(cmd *cobra.Command, args []string, proc *Processor) error) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, args []string) error {

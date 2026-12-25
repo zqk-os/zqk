@@ -71,9 +71,7 @@ func TestCallbackWaiterLifecycle(t *testing.T) {
 			ticker := time.NewTicker(time.Millisecond)
 			defer ticker.Stop()
 			for {
-				cw.mu.Lock()
-				waiting := len(cw.waiters) > 0
-				cw.mu.Unlock()
+				waiting := cw.HasWaiters()
 				if waiting {
 					break
 				}

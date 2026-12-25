@@ -10,12 +10,12 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storagetesting"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/specbuilder/builders"
-	"github.com/zqk-os/zqk/pkg/storagetesting"
 	"github.com/zqk-os/zqk/pkg/testenvroot"
 )
 
@@ -64,28 +64,12 @@ func setupTestRootLikeSetupTestEnvironmentWithSpecsOrSkip(t *testing.T, tmpDir s
 
 // waitForCondition polls until cond returns true or ctx is done (same contract as pkg/testing.WaitForCondition).
 func waitForCondition(ctx context.Context, cond func() bool, pollInterval time.Duration) bool {
-	if cond() {
-		return true
-	}
-	ticker := time.NewTicker(pollInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return false
-		case <-ticker.C:
-			if cond() {
-				return true
-			}
-		}
-	}
+	return storagetesting.WaitForCondition(ctx, cond, pollInterval)
 }
 
 // waitForConditionWithTimeout polls until cond returns true or timeout elapses (same contract as pkg/testing.WaitForConditionWithTimeout).
 func waitForConditionWithTimeout(ctx context.Context, cond func() bool, timeout, interval time.Duration) bool {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	return waitForCondition(ctx, cond, interval)
+	return storagetesting.WaitForConditionWithTimeout(ctx, cond, timeout, interval)
 }
 
 // setupTestingFactoryCompleteTestEnvironment mirrors pkg/testing.SetupCompleteTestEnvironment(t, nil, NewTestingFactory()).

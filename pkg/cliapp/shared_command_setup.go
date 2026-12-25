@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -154,4 +155,25 @@ func WithExpiresInDuration(expiresInStr string, fn func(expiresIn time.Duration)
 		return err
 	}
 	return fn(expiresIn)
+}
+
+// BuildWorkflowCheckCommand constructs a workflow adherence check command with standard
+// help metadata, zero-arg validation, storage requirement, and async progress binding.
+func BuildWorkflowCheckCommand(use string, runE func(*cobra.Command, []string) error) *cobra.Command {
+	builder := clipkg.NewCommandBuilder(use)
+	builder.WithShort("Validates adherence to the prescriptive workflow")
+	help := clipkg.DynamicHelpBuilder("Validates adherence to the prescriptive workflow")
+	help.WithDescriptionLines("Validates branch naming, active item in current plan, git state, and branch base.")
+	builder.WithHelpBuilder(help)
+	builder.WithArgs(cobra.ExactArgs(0))
+	builder.WithCommonFlagsExcluding(AddCommonFlagsExcluding, []string{"format", "output", "verbose", "quiet", "timeout", "columns"})
+
+	return BindAsyncStorageCommand(builder.Build(), runE)
+}
+
+// BindAsyncStorageCommand binds async progress tracking and marks storage required on cmd.
+func BindAsyncStorageCommand(cmd *cobra.Command, runE func(*cobra.Command, []string) error) *cobra.Command {
+	BindAsyncProgress(cmd, runE)
+	RequireStorage(cmd, true)
+	return cmd
 }

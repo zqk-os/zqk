@@ -23,6 +23,22 @@ func Command(name string, arg ...string) *exec.Cmd {
 	return cmd
 }
 
+// OutputInDirContext executes name with args inside dir under ctx and returns stdout as a string.
+func OutputInDirContext(ctx context.Context, dir, name string, args ...string) (string, error) {
+	cmd := CommandContext(ctx, name, args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
+}
+
+// OutputInDir executes name with args inside dir and returns stdout as a string.
+func OutputInDir(dir, name string, args ...string) (string, error) {
+	return OutputInDirContext(context.Background(), dir, name, args...)
+}
+
 // CommandContextWithGroup creates an *exec.Cmd configured in an isolated process group.
 // When ctx cancels or times out, cmd.Cancel is triggered to terminate the entire process group.
 func CommandContextWithGroup(ctx context.Context, name string, arg ...string) *exec.Cmd {

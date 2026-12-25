@@ -154,28 +154,15 @@ func (c *PathsConfig) findPathInRelativePaths(pathKey, path string) string {
 
 // findPathByWalkingUp walks up directory tree looking for markers and path
 func (c *PathsConfig) findPathByWalkingUp(pathKey, path string) string {
-	wd, err := fileutil.Getwd()
-	if err != nil {
-		return ""
-	}
-
-	dir := wd
-	for {
+	return fileutil.WalkUpFromCwd(func(dir string) (string, bool) {
 		if c.hasMarker(dir) {
 			fullPath := filepath.Join(dir, path)
 			if c.isValidPath(fullPath, pathKey) {
-				return fullPath
+				return fullPath, true
 			}
 		}
-
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
-	}
-
-	return ""
+		return "", false
+	})
 }
 
 // hasMarker checks if a directory has any of the configured markers

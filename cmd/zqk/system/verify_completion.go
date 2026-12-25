@@ -2,12 +2,7 @@ package system
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"io"
-	"path/filepath"
-	"sort"
 
 	"github.com/spf13/cobra"
 
@@ -17,10 +12,10 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/kernel/verification"
 	"github.com/zqk-os/zqk/pkg/objects"
-	"github.com/zqk-os/zqk/pkg/storage"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
-	"github.com/zqk-os/zqk/pkg/zqkenv"
+	pkgverify "github.com/zqk-os/zqk/pkg/verification"
 )
+
+var computeTestCaseHash = pkgverify.ComputeTestCaseHash
 
 // NewVerifyCompletionCmd creates a new verify-completion command
 func NewVerifyCompletionCmd() *cobra.Command {
@@ -52,197 +47,23 @@ func NewVerifyCompletionCmd() *cobra.Command {
 }
 
 func runVerifyCompletion(cmd *cobra.Command, objectID string) error {
-	proc, err := cli.NewProcessor(cmd)
+	proc, ctx, secCtx, store, err := cli.StorageServices(cmd)
 	if err != nil {
 		return err
 	}
 
-	ctx := proc.OperationContext()
-	secCtx := proc.SecurityContext()
-	store := proc.Storage()
-
-	// 1. Load the object
-	obj, err := store.Read(ctx, secCtx, objectID)
-	if err != nil {
-		if err == storage.ErrObjectNotFound {
-			return errfmt.Errorf("object %s not found", objectID)
-		}
-		return errfmt.Newf("failed to read object").Wrap(err)
-	}
-
-	kind, _ := obj[objects.FieldKeyKind].(string)
-	switch kind {
-	case "test_case":
-		return verifyTestCase(cmd, proc, obj, objectID)
-	case "backlog_item":
-		return verifyBacklogItem(cmd, proc, obj, objectID)
-	}
-
-	return errfmt.Errorf("verification not supported for kind %s", kind)
-}
-
-func resolveVerifyProjectRoot() (string, error) {
-	projectRoot := zqkenv.ProjectRoot().Get()
-	if projectRoot == "" {
-		projectRoot = zqkenv.TestRoot().Get()
-	}
-	if projectRoot == "" {
-		return "", errfmt.Errorf("project root not set")
-	}
-	return projectRoot, nil
-}
-
-func extractVerifiedArtifactRefs(obj map[string]any) []string {
-	artifactsRaw, ok := obj[objects.FieldKeyVerifiedArtifactRefs].([]any)
-	if !ok || len(artifactsRaw) == 0 {
-		return nil
-	}
-	artifacts := make([]string, 0, len(artifactsRaw))
-	for _, a := range artifactsRaw {
-		if str, ok := a.(string); ok {
-			artifacts = append(artifacts, str)
-		}
-	}
-	return artifacts
-}
-
-func verifyTestCase(cmd *cobra.Command, proc *cli.Processor, obj map[string]any, objectID string) error {
-	projectRoot, err := resolveVerifyProjectRoot()
+	report, err := pkgverify.VerifyObjectCompletion(ctx, secCtx, store, objectID)
 	if err != nil {
 		return err
 	}
 
-	expectedHash, _ := obj[objects.FieldKeyVerificationHash].(string)
-	if expectedHash == "" {
-		return errfmt.Errorf("test_case %s has no verification_hash", objectID)
-	}
-
-	artifacts := extractVerifiedArtifactRefs(obj)
-	if len(artifacts) == 0 {
-		return errfmt.Errorf("test_case %s has no verified_artifact_refs", objectID)
-	}
-
-	// Compute hash
-	actualHash, err := computeTestCaseHash(projectRoot, artifacts)
-	if err != nil {
-		return err
-	}
-
-	if actualHash != expectedHash {
-		return errfmt.Errorf("verification failed for test_case %s: expected hash %s, actual hash %s", objectID, expectedHash, actualHash)
-	}
-
-	useOrganizer := wave6ReadFlag(cmd.Flags().GetBool, "organizer")
-	if useOrganizer {
-		if err := verifyTestCaseWithOrganizer(cmd, proc, obj, objectID); err != nil {
+	if report.Kind == objects.KindTestCase && wave6ReadFlag(cmd.Flags().GetBool, "organizer") {
+		if err := verifyTestCaseWithOrganizer(cmd, proc, report.Object, objectID); err != nil {
 			return err
 		}
 	}
 
-	return cli.WriteOutput(cmd, []byte(fmt.Sprintf("Successfully verified test_case %s.\n", objectID)))
-}
-
-func hashArtifactFile(projectRoot, artifact string) (string, error) {
-	path := artifact
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(projectRoot, path)
-	}
-
-	f, err := fileutil.Open(path)
-	if err != nil {
-		return "", errfmt.Newf("failed to open artifact %s", artifact).Wrap(err)
-	}
-
-	h := sha256.New()
-	_, copyErr := io.Copy(h, f)
-	closeErr := f.Close()
-	if copyErr != nil {
-		return "", errfmt.Newf("failed to hash artifact %s", artifact).Wrap(copyErr)
-	}
-	if closeErr != nil {
-		return "", errfmt.Newf("failed to close artifact %s", artifact).Wrap(closeErr)
-	}
-
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-func computeTestCaseHash(projectRoot string, artifacts []string) (string, error) {
-	sortedArtifacts := make([]string, len(artifacts))
-	copy(sortedArtifacts, artifacts)
-	sort.Strings(sortedArtifacts)
-
-	hasher := sha256.New()
-	for _, artifact := range sortedArtifacts {
-		fileHash, err := hashArtifactFile(projectRoot, artifact)
-		if err != nil {
-			return "", err
-		}
-		hasher.Write([]byte(artifact + ":" + fileHash + "\n"))
-	}
-
-	return hex.EncodeToString(hasher.Sum(nil)), nil
-}
-
-func verifyBacklogItem(cmd *cobra.Command, proc *cli.Processor, obj map[string]any, objectID string) error {
-	expectedHash, _ := obj[objects.FieldKeyVerificationHash].(string)
-	if expectedHash == "" {
-		return errfmt.Errorf("backlog_item %s has no verification_hash", objectID)
-	}
-
-	// List test cases referencing this BLI
-	filter := storage.ListFilter{
-		Kind: "test_case",
-		Filters: map[string]any{
-			objects.FieldKeyBacklogItemRefs: map[string]any{string(storage.OpHas): objectID},
-		},
-	}
-
-	res, err := proc.Storage().List(proc.OperationContext(), proc.SecurityContext(), nil, filter)
-	if err != nil {
-		return errfmt.Newf("failed to list test cases").Wrap(err)
-	}
-
-	if len(res.Objects) == 0 {
-		return errfmt.Errorf("backlog_item %s has no test cases", objectID)
-	}
-
-	projectRoot, err := resolveVerifyProjectRoot()
-	if err != nil {
-		return err
-	}
-
-	// Compute hashes of all test cases
-	tcHashes := make(map[string]string)
-	var tcIDs []string
-	for _, tc := range res.Objects {
-		tcID, _ := tc[objects.FieldKeyID].(string)
-		tcIDs = append(tcIDs, tcID)
-
-		artifacts := extractVerifiedArtifactRefs(tc)
-		if len(artifacts) == 0 {
-			continue
-		}
-
-		tcHash, err := computeTestCaseHash(projectRoot, artifacts)
-		if err != nil {
-			return errfmt.Newf("failed to compute hash for test_case %s", tcID).Wrap(err)
-		}
-		tcHashes[tcID] = tcHash
-	}
-
-	sort.Strings(tcIDs)
-	bliHasher := sha256.New()
-	for _, tcID := range tcIDs {
-		bliHasher.Write([]byte(tcID + ":" + tcHashes[tcID] + "\n"))
-	}
-
-	actualHash := hex.EncodeToString(bliHasher.Sum(nil))
-
-	if actualHash != expectedHash {
-		return errfmt.Errorf("verification failed for backlog_item %s: expected hash %s, actual hash %s", objectID, expectedHash, actualHash)
-	}
-
-	return cli.WriteOutput(cmd, []byte(fmt.Sprintf("Successfully verified backlog_item %s.\n", objectID)))
+	return cli.WriteOutput(cmd, []byte(fmt.Sprintf("Successfully verified %s %s.\n", report.Kind, report.ObjectID)))
 }
 
 // ExecuteVerificationTopology executes the supplied execution organizer via verification.Engine,

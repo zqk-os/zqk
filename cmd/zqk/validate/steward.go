@@ -31,15 +31,9 @@ func NewStewardCmd() *cobra.Command {
 }
 
 func runStewardLoop(cmd *cobra.Command) error {
-	proc, err := cli.NewProcessor(cmd)
+	_, ctx, secCtx, sp, err := cli.StorageServices(cmd)
 	if err != nil {
 		return err
-	}
-	ctx := proc.OperationContext()
-	secCtx := proc.SecurityContext()
-	sp := proc.Storage()
-	if sp == nil {
-		return fmt.Errorf("storage provider unavailable")
 	}
 	eventLog := logging.NewEventLogger(pkgctx.NewSystemContext())
 	log := logging.FluentEvent(eventLog)
