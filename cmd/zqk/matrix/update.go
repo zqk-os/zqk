@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -13,16 +14,20 @@ import (
 )
 
 func runMatrixUpdate(cmd *cobra.Command, _ []string) error {
-	filePath, _ := cmd.Flags().GetString("file-path")
-	bundleLabel, _ := cmd.Flags().GetString("bundle-label")
-	filterPairs, _ := cmd.Flags().GetStringArray("filter")
-	limit, _ := cmd.Flags().GetInt("limit")
-	setPairs, _ := cmd.Flags().GetStringArray("set")
-	dryRun, _ := cmd.Flags().GetBool("dry-run")
-	backup, _ := cmd.Flags().GetBool("backup")
-	backupTo, _ := cmd.Flags().GetString("backup-to")
-	appendCvs, _ := cmd.Flags().GetBool("append-cvs-activity")
-	cvsIDsFlag, _ := cmd.Flags().GetStringArray("cvs-id")
+	var flags clipkg.FlagBag
+	filePath := flags.String(cmd, "file-path")
+	bundleLabel := flags.String(cmd, "bundle-label")
+	filterPairs := flags.StringArray(cmd, "filter")
+	limit := flags.Int(cmd, "limit")
+	setPairs := flags.StringArray(cmd, "set")
+	dryRun := flags.Bool(cmd, "dry-run")
+	backup := flags.Bool(cmd, "backup")
+	backupTo := flags.String(cmd, "backup-to")
+	appendCvs := flags.Bool(cmd, "append-cvs-activity")
+	cvsIDsFlag := flags.StringArray(cmd, "cvs-id")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 	writeOpts := &quality.MatrixWriteOpts{Backup: backup, BackupPath: strings.TrimSpace(backupTo)}
 
 	if len(cvsIDsFlag) > 0 && !appendCvs {

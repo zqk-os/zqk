@@ -404,6 +404,32 @@ func collectStreamFiles(projectRoot string, streamKinds []string) []streamFileRe
 	return allFiles
 }
 
+func metadataStringFallback(val string, metadata map[string]any, key string) string {
+	if val != "" || metadata == nil {
+		return val
+	}
+	if v, ok := metadata[key].(string); ok {
+		return v
+	}
+	return ""
+}
+
+func metadataRolesFallback(roles []string, metadata map[string]any) []string {
+	if len(roles) > 0 || metadata == nil {
+		return roles
+	}
+	rawRoles, ok := metadata["roles"].([]any)
+	if !ok {
+		return roles
+	}
+	for _, r := range rawRoles {
+		if rs, ok := r.(string); ok && rs != "" {
+			roles = append(roles, rs)
+		}
+	}
+	return roles
+}
+
 func parseStreamMutationRecord(raw rawStreamRecord, streamKind string) JournalMutation {
 	cType := raw.ChangeType
 	if cType == "" {
@@ -419,10 +445,9 @@ func parseStreamMutationRecord(raw rawStreamRecord, streamKind string) JournalMu
 
 	ref := raw.ObjectRef
 	if ref == "" {
-		switch {
-		case raw.Kind != "":
+		if raw.Kind != "" {
 			ref = raw.Kind + ":" + raw.ID
-		default:
+		} else {
 			ref = raw.ID
 		}
 	}
@@ -450,54 +475,9 @@ func parseStreamMutationRecord(raw rawStreamRecord, streamKind string) JournalMu
 		signer = creator
 	}
 
-	accountID := raw.AccountID
-	if accountID == "" && raw.Metadata != nil {
-		if v, ok := raw.Metadata["account_id"].(string); ok {
-			accountID = v
-		}
-	}
+	accountID := metadataStringFallback(raw.AccountID, raw.Metadata, "account_id")
 	if accountID == "" {
 		accountID = creator
-	}
-	roles := raw.Roles
-	if len(roles) == 0 && raw.Metadata != nil {
-		if rawRoles, ok := raw.Metadata["roles"].([]any); ok {
-			for _, r := range rawRoles {
-				if rs, ok := r.(string); ok && rs != "" {
-					roles = append(roles, rs)
-				}
-			}
-		}
-	}
-	personaID := raw.PersonaID
-	if personaID == "" && raw.Metadata != nil {
-		if v, ok := raw.Metadata["persona_id"].(string); ok {
-			personaID = v
-		}
-	}
-	agentID := raw.AgentID
-	if agentID == "" && raw.Metadata != nil {
-		if v, ok := raw.Metadata["agent_id"].(string); ok {
-			agentID = v
-		}
-	}
-	sessionID := raw.SessionID
-	if sessionID == "" && raw.Metadata != nil {
-		if v, ok := raw.Metadata["session_id"].(string); ok {
-			sessionID = v
-		}
-	}
-	hostSessionID := raw.HostSessionID
-	if hostSessionID == "" && raw.Metadata != nil {
-		if v, ok := raw.Metadata["host_session_id"].(string); ok {
-			hostSessionID = v
-		}
-	}
-	parentSessionID := raw.ParentSessionID
-	if parentSessionID == "" && raw.Metadata != nil {
-		if v, ok := raw.Metadata["parent_session_id"].(string); ok {
-			parentSessionID = v
-		}
 	}
 
 	return JournalMutation{
@@ -510,12 +490,12 @@ func parseStreamMutationRecord(raw rawStreamRecord, streamKind string) JournalMu
 		StreamKind:      streamKind,
 		Actor:           raw.Actor,
 		AccountID:       accountID,
-		Roles:           roles,
-		PersonaID:       personaID,
-		AgentID:         agentID,
-		SessionID:       sessionID,
-		HostSessionID:   hostSessionID,
-		ParentSessionID: parentSessionID,
+		Roles:           metadataRolesFallback(raw.Roles, raw.Metadata),
+		PersonaID:       metadataStringFallback(raw.PersonaID, raw.Metadata, "persona_id"),
+		AgentID:         metadataStringFallback(raw.AgentID, raw.Metadata, "agent_id"),
+		SessionID:       metadataStringFallback(raw.SessionID, raw.Metadata, "session_id"),
+		HostSessionID:   metadataStringFallback(raw.HostSessionID, raw.Metadata, "host_session_id"),
+		ParentSessionID: metadataStringFallback(raw.ParentSessionID, raw.Metadata, "parent_session_id"),
 		OldPersonaID:    raw.OldPersonaID,
 		NewPersonaID:    raw.NewPersonaID,
 		Operation:       raw.Operation,

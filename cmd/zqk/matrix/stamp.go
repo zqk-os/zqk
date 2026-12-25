@@ -2,11 +2,11 @@ package matrix
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/verification/matrix"
 )
@@ -33,7 +33,9 @@ match the provided or computed evidence hash, preventing manual tampering or sta
 	cmd.Flags().String("evaluator", "PER-HARDCODING-ERADICATION-CZAR", "Evaluator identity or persona ID")
 	cmd.Flags().String("agent", "PER-HARDCODING-ERADICATION-CZAR", "Evaluating agent or persona identifier (alias for --evaluator)")
 	cmd.Flags().String("feedback", "", "Evaluation notes or rationale")
-	_ = cmd.MarkFlagRequired("file")
+	if err := cmd.MarkFlagRequired("file"); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	return cmd
 }
@@ -44,28 +46,26 @@ func runMatrixStamp(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	f := cmd.Flags()
-	targetFile, _ := f.GetString("file")
-	targetFile = strings.TrimSpace(targetFile)
+	var flags clipkg.FlagBag
+	targetFile, dimStr := readMatrixTargetAndDimension(&flags, cmd)
+	checkID := flags.StringTrimmed(cmd, "check")
+	statusStr := flags.StringTrimmed(cmd, "status")
+	expectedHash := flags.String(cmd, "hash")
+	scoreVal := flags.Int(cmd, "score")
+	evaluator := flags.String(cmd, "evaluator")
+	if cmd.Flags().Changed("agent") && !cmd.Flags().Changed("evaluator") {
+		evaluator = flags.String(cmd, "agent")
+	}
+	feedback := flags.String(cmd, "feedback")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 	if targetFile == "" {
 		return errfmt.Errorf("--file must not be empty")
 	}
-	dimStr, _ := f.GetString("dimension")
-	dimStr = strings.TrimSpace(dimStr)
-	checkID, _ := f.GetString("check")
-	checkID = strings.TrimSpace(checkID)
-	statusStr, _ := f.GetString("status")
-	statusStr = strings.TrimSpace(statusStr)
-	expectedHash, _ := f.GetString("hash")
-	scoreVal, _ := f.GetInt("score")
 	if scoreVal < 0 || scoreVal > 5 {
 		return errfmt.Errorf("--score must be between 0 and 5, got %d", scoreVal)
 	}
-	evaluator, _ := f.GetString("evaluator")
-	if f.Changed("agent") && !f.Changed("evaluator") {
-		evaluator, _ = f.GetString("agent")
-	}
-	feedback, _ := f.GetString("feedback")
 
 	if dimStr == "" && checkID == "" {
 		return errfmt.Errorf("either --dimension or --check must be specified")
