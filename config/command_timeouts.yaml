@@ -376,4 +376,12 @@ rules:
     timeout: 10m
     idle_shutdown_duration: 10m
 
+  # Feed HTTP API server (feed serve): long-lived HTTP server; runs until stopped by default
+  # and honors explicit --timeout past the 2m non-zqk parent childMaxTimeout cap.
+  - pattern: "feed serve"
+    timeout: 4h
+    idle_shutdown_duration: 4h
+    child_max_timeout_exempt: true
+    child_max_timeout_exempt_if_explicit: true
+
 

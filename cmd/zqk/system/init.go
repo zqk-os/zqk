@@ -436,6 +436,7 @@ storage:
 logging:
   profile: human
   level: info
+  error_log_output: combined
 
 cache:
   enabled: true

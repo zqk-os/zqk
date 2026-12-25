@@ -15,6 +15,13 @@ func NewSystemEvolveCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("Executes automated schema updates, dialect migrations, and architectural")
 	help.WithDescriptionLines("ontology evolution cycles.")
 	builder.WithHelpBuilder(help)
+	builder.AddIntFlag("max-complexity", "", 15, "Cyclomatic complexity threshold for AST candidates")
+	builder.AddIntFlag("limit", "", 3, "Maximum number of evolution candidates to process")
+	builder.AddBoolFlag("dry-run", "", false, "Preview evolution candidates without dispatching agents")
+	builder.AddBoolFlag("systems-only", "", false, "Scan only system and ontology drift candidates")
+	builder.AddBoolFlag("brand-only", "", false, "Scan only legacy branding drift candidates")
+	builder.AddBoolFlag("autonomous", "", false, "Trigger autonomous skill recombination after healing cycle")
+	builder.AddStringFlag("output-path", "", "", "Custom directory for evolution handoff prompts")
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
 	return cmd
