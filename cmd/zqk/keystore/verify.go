@@ -321,7 +321,7 @@ func loadEd25519PublicKeyFile(pubPath string) (ed25519.PublicKey, error) {
 }
 
 func parseEd25519PublicKeyBytes(data []byte, source string) (ed25519.PublicKey, error) {
-	if block, _ := pem.Decode(data); block != nil {
+	if block, rest := pem.Decode(data); block != nil && len(rest) < len(data) {
 		parsed, err := x509.ParsePKIXPublicKey(block.Bytes)
 		if err != nil {
 			return nil, errfmt.Newf("parse PKIX ed25519 public key %s", source).Wrap(err)

@@ -9,6 +9,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/coordination"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -102,6 +103,8 @@ func emitCommandExecutionEventViaCoordinator(
 		goroutinelabels.NewGoroutine("create_command_audit_emitter", "emitting create command audit event").
 			StartSimple(work)
 	}, func() {
-		_ = coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Async, best-effort
+		if err := coordinator.Emit(ctx, eventCtx); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	})
 }

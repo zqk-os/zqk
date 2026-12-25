@@ -59,7 +59,10 @@ type brandConfigBootstrapYAML struct {
 	NamespacePrefix string `yaml:"namespace_prefix,omitempty"`
 }
 
-var appBootstrapOnce sync.Once
+var (
+	appBootstrapOnce                      sync.Once
+	bootstrapStorageSynonymLoaderProvider = storage.NewStorageSynonymLoader
+)
 
 // EnsureAppBootstrapped initializes CLI branding, version metadata, root help,
 // persistent flags, format handlers, spec loader, storage callbacks, and
@@ -355,7 +358,7 @@ func handleStorageCreated(provider storage.ObjectStorageProvider) {
 	}
 	resolver := objects.GetGlobalSynonymResolver()
 	if resolver != nil {
-		resolver.SetSynonymLoader(storage.NewStorageSynonymLoader(provider))
+		resolver.SetSynonymLoader(bootstrapStorageSynonymLoaderProvider(provider))
 		if err := resolver.Initialize(); err != nil {
 			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
 				Debug("synonym resolver warmup skipped").
@@ -421,7 +424,7 @@ func handleChangeNotification(ctx context.Context, operation, kind, id string, o
 	AddValidationTrigger(projectRoot, kind, id, operation)
 
 	// Dynamic Callback / Wake Signal for Deadlines
-	if deadlineStr, ok := objectData[objects.FieldKeyDeadline].(string); ok && deadlineStr != EmptyValue && operation != storage.OpDelete {
+	if deadlineStr := objects.GetString(objectData, objects.FieldKeyDeadline); deadlineStr != EmptyValue && operation != storage.OpDelete {
 		goroutinelabels.NewGoroutine("schedule_deadline_wake_signal", "schedule deadline wake signal dynamically via hourglass").
 			StartSimple(func() {
 				system.ScheduleDeadlineWakeSignal(context.Background(), projectRoot, kind, id, deadlineStr) // Background: async event wake signal outlives request // Background: request-or-shutdown derived
@@ -497,7 +500,7 @@ func propagateLifecycleCompletionEvents(ctx context.Context, projectRoot, kind, 
 		if toState == objects.ObjectStatusActive {
 			if planID, _ := objectData[objects.FieldKeyID].(string); planID != EmptyValue {
 				if p, ok := cli.GetObjectStorageForProjectRoot(projectRoot); ok && p != nil {
-					_ = lifecycle.MaybeExecutionLockPlan(ctx, logging.NewEventLogger(ctx), p, projectRoot, planID) //nolint:errcheck // best-effort execution lock
+					lifecycle.MaybeExecutionLockPlan(ctx, logging.NewEventLogger(ctx), p, projectRoot, planID)
 				}
 			}
 		}
@@ -540,23 +543,31 @@ func scheduleTerminalWorktreeCleanup(ctx context.Context, projectRoot, kind, toS
 	goroutinelabels.NewGoroutine("immediate_worktree_cleanup", "clean up worktree and branch for completed/terminal item").
 		StartSimple(func() {
 			svc := maintenance.NewGitMaintenanceService(projectRoot)
-			_ = svc.CleanupWorktreeAndBranchForID(ctx, id) //nolint:errcheck // best-effort async worktree cleanup
+			if cleanupErr := svc.CleanupWorktreeAndBranchForID(ctx, id); cleanupErr != nil {
+				logging.LogSwallowedError(cleanupErr)
+			}
 		})
 }
 
 func dispatchSchedulerLifecycleTrigger(ctx context.Context, projectRoot, kind, fromState, toState string, objectData map[string]any) {
 	if sched := schedulerpkg.GetGlobalScheduler(); sched != nil {
-		_ = sched.TriggerJobByLifecycle(ctx, kind, fromState, toState, objectData) //nolint:errcheck // best-effort
+		if trigErr := sched.TriggerJobByLifecycle(ctx, kind, fromState, toState, objectData); trigErr != nil {
+			logging.LogSwallowedError(trigErr)
+		}
 		return
 	}
 	if q := schedulerpkg.NewJobTriggerQueue(projectRoot); q != nil {
-		_ = q.EnqueueLifecycleTrigger(kind, fromState, toState, objectData) //nolint:errcheck // best-effort offline queue
+		if enqueueErr := q.EnqueueLifecycleTrigger(kind, fromState, toState, objectData); enqueueErr != nil {
+			logging.LogSwallowedError(enqueueErr)
+		}
 	}
 }
 
 func handleCurrentRootSet(workspaceRoot, newProjectRoot, previousProjectRoot string) {
 	// Intentional hop: stamp feed + state so CAP/mutate can see the switch (node sovereignty).
-	_ = nodesovereignty.RecordHop(previousProjectRoot, newProjectRoot, "zqk_use", "cli") //nolint:errcheck // best-effort sovereignty stamp
+	if hopErr := nodesovereignty.RecordHop(previousProjectRoot, newProjectRoot, "zqk_use", "cli"); hopErr != nil {
+		logging.LogSwallowedError(hopErr)
+	}
 	coord := coordination.GetCoordinator()
 	if coord == nil {
 		return
@@ -577,6 +588,8 @@ func handleCurrentRootSet(workspaceRoot, newProjectRoot, previousProjectRoot str
 		})
 	goroutinelabels.NewGoroutine("project_root_changed_emit", "emitting project_root_changed to coordinator").
 		StartSimple(func() {
-			_ = coord.Emit(pkgctx.NewSystemContext(), eventCtx) //nolint:errcheck // best-effort
+			if emitErr := coord.Emit(pkgctx.NewSystemContext(), eventCtx); emitErr != nil {
+				logging.LogSwallowedError(emitErr)
+			}
 		})
 }

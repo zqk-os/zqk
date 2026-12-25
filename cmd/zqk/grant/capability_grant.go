@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -77,15 +78,19 @@ type parsedCapabilityGrantInput struct {
 }
 
 func parseCapabilityGrantFlags(cmd *cobra.Command, allowEnvDefaultAccount bool) (*parsedCapabilityGrantInput, error) {
-	capability, _ := cmd.Flags().GetString("capability")
-	account, _ := cmd.Flags().GetString("account")
-	role, _ := cmd.Flags().GetString("role")
-	persona, _ := cmd.Flags().GetString("persona")
-	lifetimeStr, _ := cmd.Flags().GetString("lifetime")
-	expiresInStr, _ := cmd.Flags().GetString("expires-in")
-	constraintSlice, _ := cmd.Flags().GetStringSlice("constraint")
-	reason, _ := cmd.Flags().GetString("reason")
-	jsonOut, _ := cmd.Flags().GetBool("json")
+	var flags clipkg.FlagBag
+	capability := flags.String(cmd, "capability")
+	account := flags.String(cmd, "account")
+	role := flags.String(cmd, "role")
+	persona := flags.String(cmd, "persona")
+	lifetimeStr := flags.String(cmd, "lifetime")
+	expiresInStr := flags.String(cmd, "expires-in")
+	constraintSlice := flags.StringSlice(cmd, "constraint")
+	reason := flags.String(cmd, "reason")
+	jsonOut := flags.Bool(cmd, "json")
+	if err := flags.Err(); err != nil {
+		return nil, err
+	}
 
 	capability = strings.TrimSpace(capability)
 	if capability == emptyValue || strings.ContainsAny(capability, " \t\r\n") {
@@ -218,7 +223,10 @@ func newApproveCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		keyPath, _ := cmd.Flags().GetString("key")
+		keyPath, err := cmd.Flags().GetString("key")
+		if err != nil {
+			return err
+		}
 
 		projectRoot, err := resolveProjectRoot(cmd)
 		if err != nil {

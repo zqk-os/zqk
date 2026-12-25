@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
 )
 
@@ -123,11 +124,15 @@ func flushValidationBatch(projectRoot string) {
 	eventData := map[string]any{validationEventKeyItems: eventItems}
 	ctx := context.Background() // Background: request-or-shutdown derived
 	if validationTriggerFunc != nil {
-		_ = validationTriggerFunc(ctx, schedulerpkg.ObjectValidationEventType, validationEventKindBatch, eventData)
+		if err := validationTriggerFunc(ctx, schedulerpkg.ObjectValidationEventType, validationEventKindBatch, eventData); err != nil {
+			logging.LogSwallowedError(err)
+		}
 		return
 	}
 	sched := schedulerpkg.GetGlobalScheduler()
 	if sched != nil {
-		_ = sched.TriggerJobByEvent(ctx, schedulerpkg.ObjectValidationEventType, validationEventKindBatch, eventData)
+		if err := sched.TriggerJobByEvent(ctx, schedulerpkg.ObjectValidationEventType, validationEventKindBatch, eventData); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	}
 }

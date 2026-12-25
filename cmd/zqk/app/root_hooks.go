@@ -27,12 +27,16 @@ func rootPersistentPostRunE(cmd *cobra.Command, args []string) error {
 	// Stop CPU profiling and close file if we started it
 	if cpuProfileFile != nil {
 		pprof.StopCPUProfile()
-		_ = cpuProfileFile.Close()
+		if closeErr := cpuProfileFile.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
 		cpuProfileFile = nil
 	}
 	// Write goroutine profile if requested
 	if goroutineProfilePath != "" {
-		_ = writeGoroutineProfile(goroutineProfilePath)
+		if profErr := writeGoroutineProfile(goroutineProfilePath); profErr != nil {
+			logging.LogSwallowedError(profErr)
+		}
 		goroutineProfilePath = ""
 	}
 	// Skip tracking for help/version commands
@@ -249,7 +253,15 @@ func checkSchedulerDaemonStatus(projectRoot string, cmd *cobra.Command, _ *cli.C
 	}).Run()
 
 	if !isRunning && isMutatingCommand(cmd) {
-		ignore, _ := cmd.Flags().GetBool("allow-degraded")
+		ignore := false
+		if cmd.Flags().Lookup("allow-degraded") != nil {
+			flagVal, flagErr := cmd.Flags().GetBool("allow-degraded")
+			if flagErr != nil {
+				logging.LogSwallowedError(flagErr)
+			} else {
+				ignore = flagVal
+			}
+		}
 
 		if !ignore {
 			// POL-CODE-007: user-facing output via logger
@@ -286,6 +298,7 @@ func createCommandAuditEvent(cmd *cobra.Command, projectRoot string, metric *cli
 	operation := buildOperationDescription(metric)
 	severity := determineSeverity(metric)
 	metadata := buildAuditMetadata(projectRoot, metric)
-	//nolint:errcheck // Audit events are fire-and-forget
-	_ = validateAndWriteAuditEvent(cmd, projectRoot, operation, severity, metadata, metric, profile)
+	if err := validateAndWriteAuditEvent(cmd, projectRoot, operation, severity, metadata, metric, profile); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
