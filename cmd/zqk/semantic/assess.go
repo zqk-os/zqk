@@ -1,7 +1,6 @@
 package semantic
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -65,29 +64,29 @@ func outputAssessment(cmd *cobra.Command, assessment *semantic.MaturityAssessmen
 
 // outputTable outputs assessment in human-readable form via WriteOutput.
 func outputTable(cmd *cobra.Command, assessment *semantic.MaturityAssessment) error {
-	var out strings.Builder
-	_, _ = fmt.Fprintln(&out, "Semantic Maturity Assessment")
-	_, _ = fmt.Fprintln(&out, "============================")
-	_, _ = fmt.Fprintf(&out, "Level: %d (%s)\n\n", assessment.Level, assessment.LevelName)
+	var out textBuffer
+	out.println("Semantic Maturity Assessment")
+	out.println("============================")
+	out.printf("Level: %d (%s)\n\n", assessment.Level, assessment.LevelName)
 
-	_, _ = fmt.Fprintln(&out, "Indicators:")
+	out.println("Indicators:")
 	for _, indicator := range assessment.Indicators {
 		status := "❌ Not found"
 		if indicator.Found {
 			status = "✅ Found"
 		}
-		_, _ = fmt.Fprintf(&out, "  - %s: %s\n", indicator.Type, status)
+		out.printf("  - %s: %s\n", indicator.Type, status)
 		if len(indicator.Examples) > 0 {
-			_, _ = fmt.Fprintf(&out, "    Examples: %s\n", strings.Join(indicator.Examples, ", "))
+			out.printf("    Examples: %s\n", strings.Join(indicator.Examples, ", "))
 		}
-		_, _ = fmt.Fprintf(&out, "    Sophistication: %s\n", indicator.Sophistication)
+		out.printf("    Sophistication: %s\n", indicator.Sophistication)
 	}
 
-	_, _ = fmt.Fprintln(&out, "\nRecommendations:")
+	out.println("\nRecommendations:")
 	for i, rec := range assessment.Recommendations {
-		_, _ = fmt.Fprintf(&out, "  %d. %s\n", i+1, rec.Recommendation)
-		_, _ = fmt.Fprintf(&out, "     Priority: %s | Effort: %s | Benefit: %s\n", rec.Priority, rec.Effort, rec.Benefit)
+		out.printf("  %d. %s\n", i+1, rec.Recommendation)
+		out.printf("     Priority: %s | Effort: %s | Benefit: %s\n", rec.Priority, rec.Effort, rec.Benefit)
 	}
 
-	return cli.WriteOutput(cmd, []byte(out.String()))
+	return out.writeTo(cmd)
 }

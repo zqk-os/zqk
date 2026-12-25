@@ -74,9 +74,9 @@ func loadIDLookupIndex(ctx context.Context, proc *clipkg.Processor, lookup trave
 
 func allQueryIndexKinds() []string {
 	registry := objects.GetGlobalFieldRegistry()
-	_ = registry.LoadFields()
+	loadErr := registry.LoadFields()
 	kinds, err := registry.GetAllKinds()
-	if err != nil || len(kinds) == 0 {
+	if (loadErr != nil && len(kinds) == 0) || err != nil || len(kinds) == 0 {
 		return append([]string(nil), defaultQueryKinds...)
 	}
 	return kinds

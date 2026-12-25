@@ -83,13 +83,28 @@ func runVerifyCompletion(cmd *cobra.Command, objectID string) error {
 	return errfmt.Errorf("verification not supported for kind %s", kind)
 }
 
-func verifyTestCase(cmd *cobra.Command, proc *cli.Processor, obj map[string]any, objectID string) error {
+func resolveCompletionProjectRoot() (string, error) {
 	projectRoot := zqkenv.ProjectRoot().Get()
 	if projectRoot == "" {
 		projectRoot = zqkenv.TestRoot().Get()
 	}
 	if projectRoot == "" {
-		return errfmt.Errorf("project root not set")
+		return "", errfmt.Errorf("project root not set")
+	}
+	return projectRoot, nil
+}
+
+func finalizeCompletionVerification(cmd *cobra.Command, kind, objectID, expectedHash, actualHash string) error {
+	if subtle.ConstantTimeCompare([]byte(actualHash), []byte(expectedHash)) != 1 {
+		return errfmt.Errorf("verification failed for %s %s: expected hash %s, actual hash %s", kind, objectID, expectedHash, actualHash)
+	}
+	return cli.WriteOutput(cmd, []byte(fmt.Sprintf("Successfully verified %s %s.\n", kind, objectID)))
+}
+
+func verifyTestCase(cmd *cobra.Command, proc *cli.Processor, obj map[string]any, objectID string) error {
+	projectRoot, err := resolveCompletionProjectRoot()
+	if err != nil {
+		return err
 	}
 
 	expectedHash, _ := obj[objects.FieldKeyVerificationHash].(string)
@@ -108,12 +123,7 @@ func verifyTestCase(cmd *cobra.Command, proc *cli.Processor, obj map[string]any,
 		return err
 	}
 
-	if subtle.ConstantTimeCompare([]byte(actualHash), []byte(expectedHash)) != 1 {
-		return errfmt.Errorf("verification failed for test_case %s: expected hash %s, actual hash %s", objectID, expectedHash, actualHash)
-	}
-
-	_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Successfully verified test_case %s.\n", objectID)))
-	return nil
+	return finalizeCompletionVerification(cmd, "test_case", objectID, expectedHash, actualHash)
 }
 
 func extractArtifactRefs(raw any) []string {
@@ -170,23 +180,32 @@ func computeTestCaseHash(projectRoot string, artifacts []string) (string, error)
 			return "", errfmt.Newf("artifact %s escapes project root", artifact).Wrap(joinErr)
 		}
 
-		f, err := fileutil.Open(path)
+		fileHash, err := hashArtifactFile(path, artifact)
 		if err != nil {
-			return "", errfmt.Newf("failed to open artifact %s", artifact).Wrap(err)
+			return "", err
 		}
-
-		h := sha256.New()
-		if _, err := io.Copy(h, f); err != nil {
-			_ = f.Close()
-			return "", errfmt.Newf("failed to hash artifact %s", artifact).Wrap(err)
-		}
-		_ = f.Close()
-
-		fileHash := hex.EncodeToString(h.Sum(nil))
 		hasher.Write([]byte(artifact + ":" + fileHash + "\n"))
 	}
 
 	return hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
+func hashArtifactFile(path, artifact string) (string, error) {
+	f, err := fileutil.Open(path)
+	if err != nil {
+		return "", errfmt.Newf("failed to open artifact %s", artifact).Wrap(err)
+	}
+
+	h := sha256.New()
+	_, copyErr := io.Copy(h, f)
+	closeErr := f.Close()
+	if copyErr != nil {
+		return "", errfmt.Newf("failed to hash artifact %s", artifact).Wrap(copyErr)
+	}
+	if closeErr != nil {
+		return "", errfmt.Newf("failed to close artifact %s", artifact).Wrap(closeErr)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func verifyBacklogItem(cmd *cobra.Command, proc *cli.Processor, obj map[string]any, objectID string) error {
@@ -212,12 +231,9 @@ func verifyBacklogItem(cmd *cobra.Command, proc *cli.Processor, obj map[string]a
 		return errfmt.Errorf("backlog_item %s has no test cases", objectID)
 	}
 
-	projectRoot := zqkenv.ProjectRoot().Get()
-	if projectRoot == "" {
-		projectRoot = zqkenv.TestRoot().Get()
-	}
-	if projectRoot == "" {
-		return errfmt.Errorf("project root not set")
+	projectRoot, err := resolveCompletionProjectRoot()
+	if err != nil {
+		return err
 	}
 
 	// Compute hashes of all test cases
@@ -246,11 +262,5 @@ func verifyBacklogItem(cmd *cobra.Command, proc *cli.Processor, obj map[string]a
 	}
 
 	actualHash := hex.EncodeToString(bliHasher.Sum(nil))
-
-	if subtle.ConstantTimeCompare([]byte(actualHash), []byte(expectedHash)) != 1 {
-		return errfmt.Errorf("verification failed for backlog_item %s: expected hash %s, actual hash %s", objectID, expectedHash, actualHash)
-	}
-
-	_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Successfully verified backlog_item %s.\n", objectID)))
-	return nil
+	return finalizeCompletionVerification(cmd, "backlog_item", objectID, expectedHash, actualHash)
 }

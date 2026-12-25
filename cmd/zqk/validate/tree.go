@@ -192,12 +192,7 @@ func assembleTree(planID string, planObj map[string]any, entities *treeEntities)
 	criteriaByParent := mapCriteriaToParents(planBacklogs, entities.reqs, critMap)
 
 	// Construct tree starting from Priority Plan
-	rootNode := &TreeNode{
-		ID:     planID,
-		Type:   objects.KindPriorityPlan,
-		Title:  objects.GetString(planObj, objects.FieldKeyTitle),
-		Status: objects.GetString(planObj, objects.FieldKeyStatus),
-	}
+	rootNode := newTreeNode(planID, objects.KindPriorityPlan, planObj)
 
 	// 1. Add Goals to the tree (sorted deterministically by goal ID)
 	goalIDs := make([]string, 0, len(planGoalsSet))
@@ -210,72 +205,59 @@ func assembleTree(planID string, planObj map[string]any, entities *treeEntities)
 		if !exists {
 			continue
 		}
-		goalNode := &TreeNode{
-			ID:     goalID,
-			Type:   objects.KindGoal,
-			Title:  objects.GetString(goalObj, objects.FieldKeyTitle),
-			Status: objects.GetString(goalObj, objects.FieldKeyStatus),
-		}
-
-		// Add Requirements for Goal
-		for _, reqObj := range reqsByGoal[goalID] {
-			reqID := objects.GetString(reqObj, objects.FieldKeyID)
-			reqNode := &TreeNode{
-				ID:     reqID,
-				Type:   objects.KindRequirement,
-				Title:  objects.GetString(reqObj, objects.FieldKeyTitle),
-				Status: objects.GetString(reqObj, objects.FieldKeyStatus),
-			}
-
-			// Add Backlog Items for Requirement
-			for _, bliObj := range backlogsByReq[reqID] {
-				bliID := objects.GetString(bliObj, objects.FieldKeyID)
-				bliNode := &TreeNode{
-					ID:     bliID,
-					Type:   objects.KindBacklogItem,
-					Title:  objects.GetString(bliObj, objects.FieldKeyTitle),
-					Status: objects.GetString(bliObj, objects.FieldKeyStatus),
-				}
-				bliNode.Children = buildCriteriaNodes(criteriaByParent[bliID])
-				reqNode.Children = append(reqNode.Children, bliNode)
-			}
-
-			// Add Criteria directly linked to Requirement
-			reqNode.Children = append(reqNode.Children, buildCriteriaNodes(criteriaByParent[reqID])...)
-
-			goalNode.Children = append(goalNode.Children, reqNode)
-		}
-
-		// Add Backlog Items directly linked to Goal
-		for _, bliObj := range backlogsByGoal[goalID] {
-			bliID := objects.GetString(bliObj, objects.FieldKeyID)
-			bliNode := &TreeNode{
-				ID:     bliID,
-				Type:   objects.KindBacklogItem,
-				Title:  objects.GetString(bliObj, objects.FieldKeyTitle),
-				Status: objects.GetString(bliObj, objects.FieldKeyStatus),
-			}
-			bliNode.Children = buildCriteriaNodes(criteriaByParent[bliID])
-			goalNode.Children = append(goalNode.Children, bliNode)
-		}
-
+		goalNode := buildGoalTreeNode(goalID, goalObj, reqsByGoal[goalID], backlogsByReq, backlogsByGoal[goalID], criteriaByParent)
 		rootNode.Children = append(rootNode.Children, goalNode)
 	}
 
 	// 2. Add Orphan Backlog Items directly under root
 	for _, bliObj := range orphanBacklogs {
-		bliID := objects.GetString(bliObj, objects.FieldKeyID)
-		bliNode := &TreeNode{
-			ID:     bliID,
-			Type:   objects.KindBacklogItem,
-			Title:  objects.GetString(bliObj, objects.FieldKeyTitle),
-			Status: objects.GetString(bliObj, objects.FieldKeyStatus),
-		}
-		bliNode.Children = buildCriteriaNodes(criteriaByParent[bliID])
-		rootNode.Children = append(rootNode.Children, bliNode)
+		rootNode.Children = append(rootNode.Children, buildBacklogTreeNode(bliObj, criteriaByParent))
 	}
 
 	return rootNode
+}
+
+func newTreeNode(id, kind string, obj map[string]any) *TreeNode {
+	return &TreeNode{
+		ID:     id,
+		Type:   kind,
+		Title:  objects.GetString(obj, objects.FieldKeyTitle),
+		Status: objects.GetString(obj, objects.FieldKeyStatus),
+	}
+}
+
+func buildBacklogTreeNode(bliObj map[string]any, criteriaByParent map[string][]map[string]any) *TreeNode {
+	bliID := objects.GetString(bliObj, objects.FieldKeyID)
+	bliNode := newTreeNode(bliID, objects.KindBacklogItem, bliObj)
+	bliNode.Children = buildCriteriaNodes(criteriaByParent[bliID])
+	return bliNode
+}
+
+func buildGoalTreeNode(
+	goalID string,
+	goalObj map[string]any,
+	reqs []map[string]any,
+	backlogsByReq map[string][]map[string]any,
+	directBacklogs []map[string]any,
+	criteriaByParent map[string][]map[string]any,
+) *TreeNode {
+	goalNode := newTreeNode(goalID, objects.KindGoal, goalObj)
+
+	for _, reqObj := range reqs {
+		reqID := objects.GetString(reqObj, objects.FieldKeyID)
+		reqNode := newTreeNode(reqID, objects.KindRequirement, reqObj)
+		for _, bliObj := range backlogsByReq[reqID] {
+			reqNode.Children = append(reqNode.Children, buildBacklogTreeNode(bliObj, criteriaByParent))
+		}
+		reqNode.Children = append(reqNode.Children, buildCriteriaNodes(criteriaByParent[reqID])...)
+		goalNode.Children = append(goalNode.Children, reqNode)
+	}
+
+	for _, bliObj := range directBacklogs {
+		goalNode.Children = append(goalNode.Children, buildBacklogTreeNode(bliObj, criteriaByParent))
+	}
+
+	return goalNode
 }
 
 func resolvePriorityPlan(ctx context.Context, sp workflowStorage, explicit string) (string, error) {

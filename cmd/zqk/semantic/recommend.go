@@ -1,9 +1,6 @@
 package semantic
 
 import (
-	"fmt"
-	"strings"
-
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
@@ -56,22 +53,22 @@ func outputRecommendations(cmd *cobra.Command, assessment *semantic.MaturityAsse
 		// Full assessment shape so callers can inspect indicators if needed.
 		return cli.FormatOutput(cmd, assessment)
 	default:
-		var out strings.Builder
-		_, _ = fmt.Fprintln(&out, "Semantic Maturity Recommendations")
-		_, _ = fmt.Fprintln(&out, "==================================")
-		_, _ = fmt.Fprintf(&out, "Level: %d (%s)\n\n", assessment.Level, assessment.LevelName)
+		var out textBuffer
+		out.println("Semantic Maturity Recommendations")
+		out.println("==================================")
+		out.printf("Level: %d (%s)\n\n", assessment.Level, assessment.LevelName)
 
 		if len(assessment.Recommendations) == 0 {
-			_, _ = fmt.Fprintln(&out, "No specific recommendations were generated for this repository.")
-			return cli.WriteOutput(cmd, []byte(out.String()))
+			out.println("No specific recommendations were generated for this repository.")
+			return out.writeTo(cmd)
 		}
 
-		_, _ = fmt.Fprintln(&out, "Next recommended actions:")
+		out.println("Next recommended actions:")
 		for i, rec := range assessment.Recommendations {
-			_, _ = fmt.Fprintf(&out, "  %d. %s\n", i+1, rec.Recommendation)
-			_, _ = fmt.Fprintf(&out, "     Priority: %s | Effort: %s | Benefit: %s\n", rec.Priority, rec.Effort, rec.Benefit)
+			out.printf("  %d. %s\n", i+1, rec.Recommendation)
+			out.printf("     Priority: %s | Effort: %s | Benefit: %s\n", rec.Priority, rec.Effort, rec.Benefit)
 		}
 
-		return cli.WriteOutput(cmd, []byte(out.String()))
+		return out.writeTo(cmd)
 	}
 }
