@@ -357,14 +357,14 @@ func (c *AsyncMetricsCollector) processAsyncBatch(batch *asyncMetricsBatch) {
 func (c *AsyncMetricsCollector) Stop() {
 	// Use sync.Once to ensure we only stop and wait once (prevents WaitGroup reuse)
 	c.stopOnce.Do(func() {
-		_ = concurrency.RunInLockOrLog(&c.mu, locknames.LockNameAsyncMetricsCollectorStop, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		logging.LogSwallowedError(concurrency.RunInLockOrLog(&c.mu, locknames.LockNameAsyncMetricsCollectorStop, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 			if !c.stopped {
 				c.stopped = true
 				c.enabled = false
 				close(c.stopChan)
 			}
 			return nil
-		})
+		}))
 
 		// Wait for worker to finish (only called once due to stopOnce)
 		c.wg.Wait()
@@ -373,16 +373,16 @@ func (c *AsyncMetricsCollector) Stop() {
 
 // Enable enables async collection
 func (c *AsyncMetricsCollector) Enable() {
-	_ = concurrency.RunInLockOrLog(&c.mu, locknames.LockNameAsyncMetricsCollectorEnable, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(&c.mu, locknames.LockNameAsyncMetricsCollectorEnable, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		c.enabled = true
 		return nil
-	})
+	}))
 }
 
 // Disable disables async collection (drops batches)
 func (c *AsyncMetricsCollector) Disable() {
-	_ = concurrency.RunInLockOrLog(&c.mu, locknames.LockNameAsyncMetricsCollectorDisable, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(&c.mu, locknames.LockNameAsyncMetricsCollectorDisable, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		c.enabled = false
 		return nil
-	})
+	}))
 }

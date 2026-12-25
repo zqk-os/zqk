@@ -13,7 +13,7 @@ import (
 func (s *ChangeJournalAggregationService) QueryOldAggregatedEntries(
 	ctx context.Context,
 	secCtx *pkgctx.SecurityContext,
-	storageCtx *pkgctx.StorageContext,
+	storageCtx *StorageContext,
 	cutoffTime time.Time,
 ) ([]string, error) {
 	filter := ListFilter{
@@ -45,7 +45,7 @@ func (s *ChangeJournalAggregationService) QueryOldAggregatedEntries(
 func (s *ChangeJournalAggregationService) QueryOldEntriesByAge(
 	ctx context.Context,
 	secCtx *pkgctx.SecurityContext,
-	storageCtx *pkgctx.StorageContext,
+	storageCtx *StorageContext,
 	cutoffTime time.Time,
 	limit int,
 ) ([]string, error) {

@@ -88,79 +88,73 @@ func (f *FileObjectStorage) applyDeleteFromBuffer(ctx context.Context, id, kind 
 	ctx = withSkipWriteBehind(ctx)
 
 	if f.objectDraftPlaneExists(kind, id) {
-		draftPath := f.objectDraftPlanePath(kind, id)
-		if err := createDeleteAuditEvent(ctx, f.projectRoot, id, kind, draftPath, false, secCtx, nil, f); err != nil && !IsExpectedMissingErr(err) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-		}
-		if err := f.deleteObjectDraftPlane(kind, id); err != nil {
-			return err
-		}
-		if f.usesContentAddressableStorage(kind) && !StreamStorageEnabledForKind(kind) {
-			if cas, casErr := f.getContentAddressableStorage(kind); casErr == nil && cas != nil {
-				_ = cas.Delete(id)
-			}
-		}
-		updateReverseReferenceIndexOnDeleteForProject(f.projectRoot, id)
-		executeChangeNotification(ctx, OpDelete, kind, id, nil)
-		return nil
+		return f.applyDraftDeleteFromBuffer(ctx, id, kind, secCtx)
 	}
-
 	if !f.usesContentAddressableStorage(kind) {
-		// Non-CAS: resolve path and delete file, then hash registry and audit
-		filePath, err := f.getObjectFilePath(id, kind)
-		if err != nil {
-			return err
-		}
-		//nolint:errcheck // Best effort
-		if err := createDeleteAuditEvent(ctx, f.projectRoot, id, kind, filePath, false, secCtx, nil, f); err != nil && !IsExpectedMissingErr(err) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-		}
-		if _, _, ok := StreamPathAndOffset(filePath); ok {
-			f.removeStreamLocation(id, kind)
-			if err := AddStreamDeletedID(f.projectRoot, kind, id); err != nil && !IsExpectedMissingErr(err) {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-			}
-			updateHighVolumeEventCacheOnDelete(id)
-			updateReverseReferenceIndexOnDeleteForProject(f.projectRoot, id)
-			executeChangeNotification(ctx, OpDelete, kind, id, nil)
-			return nil
-		}
-		if err := fileutil.Remove(filePath); err != nil && !fileutil.IsNotExist(err) {
-			return errfmt.Newf(ErrMsgDeleteFile).Wrap(err)
-		}
-		hashRegistry := f.newHashRegistry(ctx, kind, filepath.Dir(filePath))
-		if err := hashRegistry.Load(); err == nil {
-			hashRegistry.DeleteHash(filepath.Base(filePath))
-			if err := f.saveHashRegistry(hashRegistry); err != nil && !IsExpectedMissingErr(err) {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-
-					// Update reverse reference index (best effort)
-					Error(ErrMsgSwallowedError, err).Log()
-			}
-		}
-
-		updateReverseReferenceIndexOnDeleteForProject(f.projectRoot, id)
-		executeChangeNotification(ctx, OpDelete, kind, id, nil)
-		return nil
+		return f.applyNonCASDeleteFromBuffer(ctx, id, kind, secCtx)
 	}
-	// Stream-backed: soft delete only (no CAS entry)
 	if f.getStreamLocation(id, kind) != emptyValue {
-		f.removeStreamLocation(id, kind)
-		if err := AddStreamDeletedID(f.projectRoot, kind, id); err != nil && !IsExpectedMissingErr(err) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-		}
-		updateHighVolumeEventCacheOnDelete(id)
-		updateReverseReferenceIndexOnDeleteForProject(f.projectRoot, id)
-		executeChangeNotification(ctx, OpDelete, kind, id, nil)
+		f.applyStreamDeleteFromBuffer(ctx, id, kind)
 		return nil
 	}
+	return f.applyCASDeleteFromBuffer(ctx, id, kind, secCtx)
+}
+
+func (f *FileObjectStorage) applyDraftDeleteFromBuffer(ctx context.Context, id, kind string, secCtx *pkgctx.SecurityContext) error {
+	draftPath := f.objectDraftPlanePath(kind, id)
+	if err := createDeleteAuditEvent(ctx, f.projectRoot, id, kind, draftPath, false, secCtx, nil, f); err != nil && !IsExpectedMissingErr(err) {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
+	}
+	if err := f.deleteObjectDraftPlane(kind, id); err != nil {
+		return err
+	}
+	if f.usesContentAddressableStorage(kind) && !StreamStorageEnabledForKind(kind) {
+		if cas, casErr := f.getContentAddressableStorage(kind); casErr == nil && cas != nil {
+			if delErr := cas.Delete(id); delErr != nil && !IsExpectedMissingErr(delErr) {
+				logging.LogSwallowedError(delErr)
+			}
+		}
+	}
+	return f.finalizeBufferDelete(ctx, id, kind)
+}
+
+func (f *FileObjectStorage) applyNonCASDeleteFromBuffer(ctx context.Context, id, kind string, secCtx *pkgctx.SecurityContext) error {
+	filePath, err := f.getObjectFilePath(id, kind)
+	if err != nil {
+		return err
+	}
+	if err := createDeleteAuditEvent(ctx, f.projectRoot, id, kind, filePath, false, secCtx, nil, f); err != nil && !IsExpectedMissingErr(err) {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
+	}
+	if _, _, ok := StreamPathAndOffset(filePath); ok {
+		f.applyStreamDeleteFromBuffer(ctx, id, kind)
+		return nil
+	}
+	if err := fileutil.Remove(filePath); err != nil && !fileutil.IsNotExist(err) {
+		return errfmt.Newf(ErrMsgDeleteFile).Wrap(err)
+	}
+	hashRegistry := f.newHashRegistry(ctx, kind, filepath.Dir(filePath))
+	if err := hashRegistry.Load(); err == nil {
+		hashRegistry.DeleteHash(filepath.Base(filePath))
+		if err := f.saveHashRegistry(hashRegistry); err != nil && !IsExpectedMissingErr(err) {
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
+		}
+	}
+	return f.finalizeBufferDelete(ctx, id, kind)
+}
+
+func (f *FileObjectStorage) applyStreamDeleteFromBuffer(ctx context.Context, id, kind string) {
+	f.markStreamObjectDeleted(id, kind)
+	executeChangeNotification(ctx, OpDelete, kind, id, nil)
+}
+
+func (f *FileObjectStorage) applyCASDeleteFromBuffer(ctx context.Context, id, kind string, secCtx *pkgctx.SecurityContext) error {
 	cas, err := f.getContentAddressableStorage(kind)
 	if err != nil {
 		return errfmt.Newf(ErrMsgGetCAS).Wrap(err)
 	}
 
-	// Get file path BEFORE deletion so we have it for telemetry
-	filePath, err := f.getObjectFilePath(id, kind) // Best effort
+	filePath, err := f.getObjectFilePath(id, kind)
 	if err != nil && !IsExpectedMissingErr(err) {
 		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
 	}
@@ -168,7 +162,6 @@ func (f *FileObjectStorage) applyDeleteFromBuffer(ctx context.Context, id, kind 
 	if err := f.deleteCASThroughMembrane(ctx, id, kind, func() error {
 		return cas.Delete(id)
 	}); err != nil {
-		// Idempotent delete: missing ID (daemon or local) is success so write-behind does not spam.
 		if strings.Contains(err.Error(), "not found") {
 			updateReverseReferenceIndexOnDeleteForProject(f.projectRoot, id)
 			return nil
@@ -179,8 +172,6 @@ func (f *FileObjectStorage) applyDeleteFromBuffer(ctx context.Context, id, kind 
 	if kindDir == "" {
 		return errfmt.Errorf(ConstStreamUnknownObjectKindStr, kind)
 	}
-	// Mirror synchronous Delete: CAS Update can leave extra hash blobs; if any remain,
-	// getObjectFilePath's scan will re-index the object and "undelete" it from the CLI's perspective.
 	removeOrphanCASFilesForObjectID(id, kindDir)
 	if err := RemoveRuntimeDeltaCurrentState(f.projectRoot, kind, id); err != nil && !IsExpectedMissingErr(err) {
 		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
@@ -196,12 +187,13 @@ func (f *FileObjectStorage) applyDeleteFromBuffer(ctx context.Context, id, kind 
 	}
 
 	if err := createDeleteAuditEvent(ctx, f.projectRoot, id, kind, filePath, false, secCtx, nil, f); err != nil && !IsExpectedMissingErr(err) {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.
-
-			// Update reverse reference index (best effort)
-			ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
 	}
 
+	return f.finalizeBufferDelete(ctx, id, kind)
+}
+
+func (f *FileObjectStorage) finalizeBufferDelete(ctx context.Context, id, kind string) error {
 	updateReverseReferenceIndexOnDeleteForProject(f.projectRoot, id)
 	executeChangeNotification(ctx, OpDelete, kind, id, nil)
 	return nil

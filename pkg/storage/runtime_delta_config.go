@@ -54,7 +54,7 @@ func RuntimeDeltaEnabledKindsList(projectRoot string) []string {
 
 func loadRuntimeDeltaKindsConfig(projectRoot string) map[string]bool {
 	cands := processInternalYAMLConfigCandidates(projectRoot, runtimeDeltaKindsConfigFile)
-	cfg, _ := runtimeDeltaKindSets.Load(projectRoot, stampmemo.OfAll(cands...), func() (map[string]bool, error) {
+	cfg, err := runtimeDeltaKindSets.Load(projectRoot, stampmemo.OfAll(cands...), func() (map[string]bool, error) {
 		path := stampmemo.FirstExisting(cands)
 		if path == emptyValue {
 			return map[string]bool{}, nil
@@ -77,6 +77,10 @@ func loadRuntimeDeltaKindsConfig(projectRoot string) map[string]bool {
 		}
 		return out, nil
 	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return map[string]bool{}
+	}
 	if cfg == nil {
 		return map[string]bool{}
 	}
@@ -111,7 +115,7 @@ func updateIsRuntimeDeltaOnly(projectRoot, kind string, updates map[string]any) 
 
 func loadRuntimeDeltaFieldsConfig(projectRoot string) map[string][]string {
 	cands := processInternalYAMLConfigCandidates(projectRoot, runtimeDeltaFieldsConfigFile)
-	cfg, _ := runtimeDeltaFieldSets.Load(projectRoot, stampmemo.OfAll(cands...), func() (map[string][]string, error) {
+	cfg, err := runtimeDeltaFieldSets.Load(projectRoot, stampmemo.OfAll(cands...), func() (map[string][]string, error) {
 		path := stampmemo.FirstExisting(cands)
 		if path == emptyValue {
 			return map[string][]string{}, nil
@@ -131,6 +135,10 @@ func loadRuntimeDeltaFieldsConfig(projectRoot string) map[string][]string {
 		}
 		return parsed, nil
 	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return map[string][]string{}
+	}
 	if cfg == nil {
 		return map[string][]string{}
 	}

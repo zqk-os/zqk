@@ -53,13 +53,13 @@ func (tx *Transaction) Commit(ctx context.Context, secCtx *pkgctx.SecurityContex
 	// Ensure locks are released on error
 	defer func() {
 		var committed bool
-		_ = concurrency.RunInLockOrLog(
+		logging.LogSwallowedError(concurrency.RunInLockOrLog(
 			&tx.mu, locknames.LockNameTransactionCommitDeferCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 			func() error {
 				committed = tx.committed
 				return nil
 			},
-		)
+		))
 		if !committed {
 			var _err_82737205 = tx.adapter.coordinator.ReleaseLocks(ctx)
 			if _err_82737205 != nil {
@@ -112,13 +112,13 @@ func (tx *Transaction) Commit(ctx context.Context, secCtx *pkgctx.SecurityContex
 	}
 
 	// Mark as committed (re-acquire transaction lock)
-	_ = concurrency.RunInLockOrLog(
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(
 		&tx.mu, locknames.LockNameTransactionCommitMark, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			tx.committed = true
 			return nil
 		},
-	)
+	))
 	return nil
 }
 

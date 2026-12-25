@@ -26,7 +26,7 @@ func ExpandIDRanges(idRanges []string) []string {
 func (s *AuditAggregationService) QueryOldAggregatedEvents(
 	ctx context.Context,
 	secCtx *pkgctx.SecurityContext,
-	storageCtx *pkgctx.StorageContext,
+	storageCtx *StorageContext,
 	cutoffTime time.Time,
 ) ([]string, error) {
 	objs, err := s.query().List(ctx, secCtx, storageCtx, audit.EventsOldestFirst(
@@ -47,7 +47,7 @@ func (s *AuditAggregationService) QueryOldAggregatedEvents(
 func (s *AuditAggregationService) QueryOldAuditEventsByAge(
 	ctx context.Context,
 	secCtx *pkgctx.SecurityContext,
-	storageCtx *pkgctx.StorageContext,
+	storageCtx *StorageContext,
 	cutoffTime time.Time,
 	limit int,
 ) ([]string, error) {
@@ -121,7 +121,7 @@ func (s *AuditAggregationService) QueryOldAuditEventsByAge(
 func (s *AuditAggregationService) filterOutArchivedEvents(
 	ctx context.Context,
 	secCtx *pkgctx.SecurityContext,
-	storageCtx *pkgctx.StorageContext,
+	storageCtx *StorageContext,
 	eventIDs []string,
 ) []string {
 	if len(eventIDs) == 0 {

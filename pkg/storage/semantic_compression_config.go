@@ -7,6 +7,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
@@ -54,9 +55,13 @@ func yamlDirStamp(dir string) stampmemo.Stamp {
 // GetCompressionPolicy returns the compression policy for a specific kind in a project.
 func GetCompressionPolicy(projectRoot, kind string) *CompressionPolicy {
 	dir := filepath.Join(projectRoot, paths.ProcessDir, ConstMiscCompressionPolicy)
-	policies, _ := compressionPoliciesByRoot.Load(projectRoot, yamlDirStamp(dir), func() (map[string]*CompressionPolicy, error) {
+	policies, err := compressionPoliciesByRoot.Load(projectRoot, yamlDirStamp(dir), func() (map[string]*CompressionPolicy, error) {
 		return readCompressionPolicies(dir), nil
 	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return GetDefaultCompressionPolicyForKind(kind)
+	}
 	if p := policies[kind]; p != nil {
 		return p
 	}
@@ -88,9 +93,13 @@ func GetDefaultCompressionPolicyForKind(kind string) *CompressionPolicy {
 // GetFieldRegistry returns the field registry for a project, providing string to byte ID mappings.
 func GetFieldRegistry(projectRoot string) *FieldRegistry {
 	dir := filepath.Join(projectRoot, paths.ProcessDir, ConstMiscFieldRegistry)
-	reg, _ := fieldRegistriesByRoot.Load(projectRoot, yamlDirStamp(dir), func() (*FieldRegistry, error) {
+	reg, err := fieldRegistriesByRoot.Load(projectRoot, yamlDirStamp(dir), func() (*FieldRegistry, error) {
 		return readFieldRegistry(dir), nil
 	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return &FieldRegistry{fieldMap: make(map[string]byte)}
+	}
 	if reg == nil {
 		return &FieldRegistry{fieldMap: make(map[string]byte)}
 	}

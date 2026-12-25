@@ -34,7 +34,7 @@ func getFallbackChangeJournalGenerator(ctx context.Context, projectRoot, journal
 
 	logger := logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem))
 
-	_ = concurrency.RunInRLockOrLog(
+	logging.LogSwallowedError(concurrency.RunInRLockOrLog(
 		&fallbackJournalGeneratorsMu,
 		"fallback_journal_generator_get",
 		logger,
@@ -42,13 +42,13 @@ func getFallbackChangeJournalGenerator(ctx context.Context, projectRoot, journal
 			g, exists = fallbackJournalGenerators[journalDir]
 			return nil
 		},
-	)
+	))
 	if exists {
 		fallbackGeneratorsReusedTotal.Add(1)
 		return g
 	}
 
-	_ = concurrency.RunInLockOrLog(
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(
 		&fallbackJournalGeneratorsMu,
 		"fallback_journal_generator_create",
 		logger,
@@ -58,7 +58,13 @@ func getFallbackChangeJournalGenerator(ctx context.Context, projectRoot, journal
 				fallbackGeneratorsReusedTotal.Add(1)
 				return nil
 			}
-			g = idgen.GetBatchIDGenerator(ctx, journalDir, objects.KindChangeJournalEntry, "CHA", 3, 1)
+			genCtx := ctx
+			if genCtx == nil {
+				genCtx = pkgctx.NewSystemContext()
+			}
+			gen, dedicated := idgen.GetGlobalGeneratorPool().GetOrCreateGeneratorWithCAS(genCtx, journalDir, objects.KindChangeJournalEntry, "CHA", 3, 1, nil)
+			_ = dedicated
+			g = gen
 
 			// Enforce Cross-Process File Locking (Pattern 6) by using the state directory for the sequence file.
 			// This completely eliminates the CAS DDOS collisions during concurrent test execution.
@@ -71,6 +77,6 @@ func getFallbackChangeJournalGenerator(ctx context.Context, projectRoot, journal
 			fallbackGeneratorsCreatedTotal.Add(1)
 			return nil
 		},
-	)
+	))
 	return g
 }

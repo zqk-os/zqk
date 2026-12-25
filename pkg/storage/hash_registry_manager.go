@@ -42,10 +42,10 @@ func GetGlobalHashRegistryManager() *HashRegistryManager {
 
 // RegisterRegistry registers a hash registry instance
 func (m *HashRegistryManager) RegisterRegistry(kind string, registry *HashRegistry) {
-	_ = concurrency.RunInLockOrLog(&m.mu, locknames.LockNameHashRegistryManagerRegister, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(&m.mu, locknames.LockNameHashRegistryManagerRegister, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		m.registries[kind] = registry
 		return nil
-	})
+	}))
 
 	// If shutdown is already initiated, cancel this registry's context immediately
 	// This ensures that HashRegistry instances created after shutdown is initiated
@@ -67,13 +67,13 @@ func (m *HashRegistryManager) RegisterRegistry(kind string, registry *HashRegist
 
 func (m *HashRegistryManager) GetAllRegistries() []*HashRegistry {
 	var registries []*HashRegistry
-	_ = concurrency.RunInRLockOrLog(&m.mu, locknames.LockNameHashRegistryManagerGetAll, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	logging.LogSwallowedError(concurrency.RunInRLockOrLog(&m.mu, locknames.LockNameHashRegistryManagerGetAll, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		registries = make([]*HashRegistry, 0, len(m.registries))
 		for _, registry := range m.registries {
 			registries = append(registries, registry)
 		}
 		return nil
-	})
+	}))
 	return registries
 }
 
