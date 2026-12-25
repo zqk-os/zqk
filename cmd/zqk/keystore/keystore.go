@@ -4,7 +4,16 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
+
+func markRequiredFlags(cmd *cobra.Command, names ...string) {
+	for _, name := range names {
+		if err := cmd.MarkFlagRequired(name); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
+}
 
 // NewKeystoreCmd creates a new keystore command group
 func NewKeystoreCmd() *cobra.Command {

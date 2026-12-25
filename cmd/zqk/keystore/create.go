@@ -51,21 +51,20 @@ func NewCreateCmd() *cobra.Command {
 	createCmd.Flags().String("expires-at", "", "Expiration date (ISO-8601 format, e.g., 2024-12-31T23:59:59Z)")
 
 	// Mark required flags
-	_ = createCmd.MarkFlagRequired("credential") //nolint:errcheck // Flag validation errors are handled by cobra
-	_ = createCmd.MarkFlagRequired("title")      //nolint:errcheck // Flag validation errors are handled by cobra
+	markRequiredFlags(createCmd, "credential", "title")
 
 	return createCmd
 }
 
 func runCreate(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		var err error
-		_ = err
-
 		proc.Logger().LogDebug("Creating keystore entry")
 
 		// Parse flags
-		flags := parseCreateFlags(cmd)
+		flags, err := parseCreateFlags(cmd)
+		if err != nil {
+			return err
+		}
 
 		// Validate key type
 		if err := validateKeyType(flags.KeyType); err != nil {

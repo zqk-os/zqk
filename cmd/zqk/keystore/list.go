@@ -54,30 +54,31 @@ func NewListCmd() *cobra.Command {
 
 func runList(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		var err error
-		_ = err
-
 		proc.Logger().LogDebug("Listing keystore entries")
 
 		// Get security context (for access control)
 		secCtx := proc.SecurityContext()
 		storageCtx := proc.StorageContext()
 
+		// Parse list flags
+		var bag clipkg.FlagBag
+		filterFlags := bag.StringArray(cmd, "filter")
+		sortBy := bag.String(cmd, "sort-by")
+		sortAsc := bag.Bool(cmd, "sort-asc")
+		offset := bag.Int(cmd, "offset")
+		limit := bag.Int(cmd, "limit")
+		if err := bag.Err(); err != nil {
+			return err
+		}
+
 		// Build filters
 		filters := make(map[string]any)
-		filterFlags, _ := cmd.Flags().GetStringArray("filter") //nolint:errcheck // Flag getters don't fail in cobra
 		for _, filterStr := range filterFlags {
 			parts := strings.SplitN(filterStr, "=", 2)
 			if len(parts) == 2 {
 				filters[parts[0]] = parts[1]
 			}
 		}
-
-		// Get sort options
-		sortBy, _ := cmd.Flags().GetString("sort-by") //nolint:errcheck // Flag getters don't fail in cobra
-		sortAsc, _ := cmd.Flags().GetBool("sort-asc") //nolint:errcheck // Flag getters don't fail in cobra
-		offset, _ := cmd.Flags().GetInt("offset")     //nolint:errcheck // Flag getters don't fail in cobra
-		limit, _ := cmd.Flags().GetInt("limit")       //nolint:errcheck // Flag getters don't fail in cobra
 
 		// Build list filter
 		listFilter := storage.ListFilter{

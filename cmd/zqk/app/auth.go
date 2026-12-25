@@ -119,9 +119,20 @@ func runLogin(cmd *cobra.Command, _ []string) error {
 		home, err := fileutil.UserHomeDir()
 		if err == nil {
 			credDir := filepath.Join(home, paths.ProjectDataDir)
-			_ = fileutil.MkdirAll(credDir, paths.DirPerm700)
-			credPath := filepath.Join(credDir, paths.CredentialsFile)
-			_ = authcred.WriteSignedCredential(credPath, "", sessionID, 0)
+			if mkdirErr := fileutil.MkdirAll(credDir, paths.DirPerm700); mkdirErr != nil {
+				logging.Fluent(logger).Debug("Could not create home credentials directory").
+					String("path", credDir).
+					WithError(mkdirErr).
+					Log()
+			} else {
+				credPath := filepath.Join(credDir, paths.CredentialsFile)
+				if writeErr := authcred.WriteSignedCredential(credPath, "", sessionID, 0); writeErr != nil {
+					logging.Fluent(logger).Debug("Could not persist home credentials envelope").
+						String("path", credPath).
+						WithError(writeErr).
+						Log()
+				}
+			}
 		}
 
 		// Upgrade an existing unsigned/invalid project-local credentials file (e.g. pre-v0.11.12 bare
@@ -329,7 +340,14 @@ func runAuthWhoami(cmd *cobra.Command, _ []string) error {
 	// Do not silently fall back to ACC-SYSTEM when a seat key resolves but the
 	// account is not yet RBAC-ready (missing persona_ref from agent-onboard).
 	secCtx := resolveWhoamiSecurityContext(projectRoot, ctx)
-	sp, _ := cli.GetObjectStorageForCommand(cmd, projectRoot)
+	sp, spErr := cli.GetObjectStorageForCommand(cmd, projectRoot)
+	if spErr != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Debug("whoami storage lookup unavailable").
+			WithError(spErr).
+			Log()
+		sp = nil
+	}
 	sessionID := GetZqkSessionIDFromContext(ctx)
 	if sessionID == EmptyValue {
 		sessionID = GetCurrentSessionID(projectRoot)

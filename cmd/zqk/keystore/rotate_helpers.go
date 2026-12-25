@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/authcred"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -21,16 +22,15 @@ type RotateFlags struct {
 
 // parseRotateFlags parses all rotate command flags
 func parseRotateFlags(cmd *cobra.Command) (*RotateFlags, error) {
-	flags := &RotateFlags{}
-
-	newKey, _ := cmd.Flags().GetString("new-credential") //nolint:errcheck // Flag getters don't fail in cobra
-	flags.NewKeyData = newKey
-
-	revoke, _ := cmd.Flags().GetBool("revoke") //nolint:errcheck // Flag getters don't fail in cobra
-	flags.Revoke = revoke
-
-	revokeOld, _ := cmd.Flags().GetBool("revoke-old") //nolint:errcheck // Flag getters don't fail in cobra
-	flags.RevokeOld = revokeOld
+	var bag clipkg.FlagBag
+	flags := &RotateFlags{
+		NewKeyData: bag.String(cmd, "new-credential"),
+		Revoke:     bag.Bool(cmd, "revoke"),
+		RevokeOld:  bag.Bool(cmd, "revoke-old"),
+	}
+	if err := bag.Err(); err != nil {
+		return nil, err
+	}
 
 	// Validate flags
 	if flags.NewKeyData == emptyValue && !flags.Revoke && !flags.RevokeOld {
