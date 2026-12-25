@@ -130,7 +130,7 @@ type BatchQueryBuilder struct {
 func NewBatchQueryBuilder(
 	storage ObjectStorageProvider,
 	secCtx *pkgctx.SecurityContext,
-	storageCtx *pkgctx.StorageContext,
+	storageCtx *StorageContext,
 	kind string,
 ) *BatchQueryBuilder {
 	return &BatchQueryBuilder{

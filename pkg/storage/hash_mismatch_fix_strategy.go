@@ -2,16 +2,17 @@ package storage
 
 import (
 	"github.com/zqk-os/zqk/pkg/datacell"
-	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	"github.com/zqk-os/zqk/pkg/when"
 
 	"context"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage/filecas"
 )
 
 // HashMismatchFixStrategy defines how hash mismatches should be resolved
@@ -69,7 +70,7 @@ func (s *RemoveStaleIndexStrategy) FixHashMismatch(ctx context.Context, objectID
 
 	// Get CAS instance to access the index
 	kindDir := datacell.CellCASPrimaryDir(projectRoot, dirName)
-	cas := filecas.NewContentAddressableStorage(kindDir, kind)
+	cas := openWave6CASStore(kindDir, kind)
 
 	// Get the index
 	index := cas.GetIndex()
@@ -301,4 +302,29 @@ func inferKindFromObjectID(objectID string) string {
 	// Fallback: try to get kind from directory mapping
 	// This is more robust but requires scanning
 	return ""
+}
+
+// Wave6CASStoreProvider constructs a content-addressable storage instance for a kind directory and kind.
+type Wave6CASStoreProvider func(kindDir, kind string, writeQueue ...filecas.IndexWriteQueue) *filecas.ContentAddressableStorage
+
+var (
+	defaultWave6CASStoreProvider Wave6CASStoreProvider = filecas.NewContentAddressableStorage
+	wave6CASStoreProviderPtr     atomic.Pointer[Wave6CASStoreProvider]
+)
+
+// SetWave6CASStoreProvider overrides the package-level CAS store provider (intended for DI wiring and tests).
+// Passing nil restores the default provider.
+func SetWave6CASStoreProvider(provider Wave6CASStoreProvider) {
+	if provider == nil {
+		wave6CASStoreProviderPtr.Store(nil)
+		return
+	}
+	wave6CASStoreProviderPtr.Store(&provider)
+}
+
+func openWave6CASStore(kindDir, kind string, writeQueue ...filecas.IndexWriteQueue) *filecas.ContentAddressableStorage {
+	if p := wave6CASStoreProviderPtr.Load(); p != nil && *p != nil {
+		return (*p)(kindDir, kind, writeQueue...)
+	}
+	return defaultWave6CASStoreProvider(kindDir, kind, writeQueue...)
 }

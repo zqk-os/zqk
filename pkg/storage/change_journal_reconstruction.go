@@ -138,9 +138,6 @@ func ReconstructStateAtTimestampWithCount(
 	// All entries are after snapshot timestamp (due to filter)
 	for _, entry := range entries {
 		entryTime := parseTimestamp(entry[objects.FieldKeyCreatedAt])
-
-		// All entries should be after snapshot timestamp (due to filter)
-		// But defensive check
 		if !entryTime.After(snapshotTimestamp) {
 			StorageLog(logger).Debug(LogEventStorageChangeJournalReconstructSkipBeforeSnapshotDebug).
 				ObjectID(objectID).
@@ -150,70 +147,11 @@ func ReconstructStateAtTimestampWithCount(
 		}
 
 		reversedCount++
-
-		// Get change type
-		changeType, _ := entry[objects.FieldKeyChangeType].(string)
-
-		// Apply reverse change based on change type
-		switch changeType {
-		case OpUpdate:
-			// For updates, restore previous_state
-			if previousState, ok := entry[objects.FieldKeyPreviousState].(map[string]any); ok {
-				reconstructed = previousState
-				StorageLog(logger).Debug(LogEventStorageChangeJournalReconstructReverseUpdateDebug).
-					ObjectID(objectID).
-					String("entry_time", entryTime.Format(time.RFC3339)).
-					Log()
-			} else {
-				StorageLog(logger).Warn(LogEventStorageChangeJournalReconstructMissingPrevStateUpdateWarn).
-					ObjectID(objectID).
-					String("entry_id", getString(entry, "id")).
-					Log()
-			}
-
-		case OpDelete:
-			// For deletes, restore previous_state (object existed before deletion)
-			if previousState, ok := entry[objects.FieldKeyPreviousState].(map[string]any); ok {
-				reconstructed = previousState
-				StorageLog(logger).Debug(LogEventStorageChangeJournalReconstructReverseDeleteDebug).
-					ObjectID(objectID).
-					String("entry_time", entryTime.Format(time.RFC3339)).
-					Log()
-			} else {
-				StorageLog(logger).Warn(LogEventStorageChangeJournalReconstructMissingPrevStateDeleteWarn).
-					ObjectID(objectID).
-					String("entry_id", getString(entry, "id")).
-					Log()
-			}
-
-		case OpCreate:
-			// If object was created after snapshot timestamp, it didn't exist at snapshot
-			// This is an error condition - we can't reconstruct state for an object that didn't exist
-			StorageLog(logger).Warn(LogEventStorageChangeJournalReconstructObjectCreatedAfterSnapshot).
-				ObjectID(objectID).
-				String("entry_time", entryTime.Format(time.RFC3339)).
-				String(ConstAuditSnapshotTimestamp, snapshotTimestamp.Format(time.RFC3339)).
-				Log()
-			return nil, reversedCount, errfmt.Errorf(ConstAuditObjectWasCreatedAfterSnapshotTimestampCannotReconstructState,
-				objectID, snapshotTimestamp.Format(time.RFC3339))
-
-		case "import":
-			// Imports are similar to creates - object was imported
-			StorageLog(logger).Debug(LogEventStorageChangeJournalReconstructImportEntryDebug).
-				ObjectID(objectID).
-				String("entry_time", entryTime.Format(time.RFC3339)).
-				Log()
-
-		default:
-			StorageLog(logger).Warn(LogEventStorageChangeJournalReconstructUnknownChangeTypeWarn).
-				ObjectID(objectID).
-				String("change_type", changeType).
-				String("entry_id", getString(entry, "id")).
-				Log()
+		nextState, err := applyReverseChangeJournalEntry(entry, reconstructed, objectID, snapshotTimestamp, entryTime, logger)
+		if err != nil {
+			return nil, reversedCount, err
 		}
-
-		// Continue processing all entries (they're all after snapshot timestamp)
-		// We need to reverse all changes that happened after snapshot
+		reconstructed = nextState
 	}
 
 	StorageLog(logger).Info(LogEventStorageChangeJournalReconstructStateAtTimestampInfo).
@@ -223,6 +161,69 @@ func ReconstructStateAtTimestampWithCount(
 		Log()
 
 	return reconstructed, reversedCount, nil
+}
+
+func applyReverseChangeJournalEntry(
+	entry map[string]any,
+	reconstructed map[string]any,
+	objectID string,
+	snapshotTimestamp time.Time,
+	entryTime time.Time,
+	logger logging.Logger,
+) (map[string]any, error) {
+	changeType, _ := entry[objects.FieldKeyChangeType].(string)
+	switch changeType {
+	case OpUpdate:
+		return restorePreviousStateFromEntry(entry, reconstructed, objectID, entryTime, logger,
+			LogEventStorageChangeJournalReconstructReverseUpdateDebug,
+			LogEventStorageChangeJournalReconstructMissingPrevStateUpdateWarn), nil
+	case OpDelete:
+		return restorePreviousStateFromEntry(entry, reconstructed, objectID, entryTime, logger,
+			LogEventStorageChangeJournalReconstructReverseDeleteDebug,
+			LogEventStorageChangeJournalReconstructMissingPrevStateDeleteWarn), nil
+	case OpCreate:
+		StorageLog(logger).Warn(LogEventStorageChangeJournalReconstructObjectCreatedAfterSnapshot).
+			ObjectID(objectID).
+			String("entry_time", entryTime.Format(time.RFC3339)).
+			String(ConstAuditSnapshotTimestamp, snapshotTimestamp.Format(time.RFC3339)).
+			Log()
+		return nil, errfmt.Errorf(ConstAuditObjectWasCreatedAfterSnapshotTimestampCannotReconstructState,
+			objectID, snapshotTimestamp.Format(time.RFC3339))
+	case "import":
+		StorageLog(logger).Debug(LogEventStorageChangeJournalReconstructImportEntryDebug).
+			ObjectID(objectID).
+			String("entry_time", entryTime.Format(time.RFC3339)).
+			Log()
+	default:
+		StorageLog(logger).Warn(LogEventStorageChangeJournalReconstructUnknownChangeTypeWarn).
+			ObjectID(objectID).
+			String("change_type", changeType).
+			String("entry_id", getString(entry, "id")).
+			Log()
+	}
+	return reconstructed, nil
+}
+
+func restorePreviousStateFromEntry(
+	entry map[string]any,
+	reconstructed map[string]any,
+	objectID string,
+	entryTime time.Time,
+	logger logging.Logger,
+	debugEvent, warnEvent string,
+) map[string]any {
+	if previousState, ok := entry[objects.FieldKeyPreviousState].(map[string]any); ok {
+		StorageLog(logger).Debug(debugEvent).
+			ObjectID(objectID).
+			String("entry_time", entryTime.Format(time.RFC3339)).
+			Log()
+		return previousState
+	}
+	StorageLog(logger).Warn(warnEvent).
+		ObjectID(objectID).
+		String("entry_id", getString(entry, "id")).
+		Log()
+	return reconstructed
 }
 
 // deepCopyObject creates a deep copy of an object map

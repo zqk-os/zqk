@@ -14,9 +14,7 @@ import (
 )
 
 // Search performs full-text search across objects (graph backend)
-//
-//nolint:gocritic // Interface requires value semantics for SearchQuery
-func (g *GraphObjectStorage) Search(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, query SearchQuery) (*SearchResult, error) {
+func (g *GraphObjectStorage) Search(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, query SearchQuery) (*SearchResult, error) {
 	ctx, cancel := pkgctx.EnforceTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if err := ctx.Err(); err != nil {

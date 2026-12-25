@@ -124,7 +124,8 @@ func objectDateTimeStampZ(raw string) string {
 
 func applyCompleteActualEffort(obj map[string]any) bool {
 	if actualEffortIsSet(obj) {
-		clamped, _, _ := validation.ClampActualEffortToWallClock(obj)
+		clamped, previous, next := validation.ClampActualEffortToWallClock(obj)
+		_, _ = previous, next
 		return clamped
 	}
 	if span, ok := validation.WallClockActualEffortString(obj); ok {

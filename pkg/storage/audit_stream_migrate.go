@@ -130,7 +130,9 @@ func rewriteStreamRegistryPaths(registryPath string, pathMap map[string]string) 
 	}
 	renamed := false
 	defer func() {
-		_ = tmp.Close()
+		if closeErr := tmp.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
 		if !renamed {
 			if rErr := fileutil.Remove(tmpPath); rErr != nil && !fileutil.IsNotExist(rErr) {
 				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstAuditFailedToRemoveTempRegistryFileBackslashn, tmpPath, rErr), nil).Log()

@@ -27,7 +27,7 @@ func ExportObjects(
 	ctx context.Context,
 	provider ObjectStorageProvider,
 	secCtx *pkgctx.SecurityContext,
-	storageCtx *pkgctx.StorageContext,
+	storageCtx *StorageContext,
 	filter ListFilter,
 	format ExportFormat,
 ) ([]byte, error) {

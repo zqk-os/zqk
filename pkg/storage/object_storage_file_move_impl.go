@@ -20,13 +20,9 @@ func (f *FileObjectStorage) Move(ctx context.Context, secCtx *pkgctx.SecurityCon
 	if err != nil {
 		return err
 	}
-
-	// Check for blocking issues before write operations
 	if err := f.checkForBlockingIssuesBeforeWrite(ctx, "move", oldKind, id); err != nil {
 		return err
 	}
-
-	// Check permissions (requires write permission for both old and new kinds)
 	if err := f.checkPermission(secCtx, "write", oldKind); err != nil {
 		return errfmt.Errorf(ConstStreamPermissionDeniedForSourceKindStrErr, oldKind, err)
 	}
@@ -34,114 +30,106 @@ func (f *FileObjectStorage) Move(ctx context.Context, secCtx *pkgctx.SecurityCon
 		return errfmt.Errorf(ConstStreamPermissionDeniedForTargetKindStrErr, newKind, err)
 	}
 
-	// Get old file path
 	oldFilePath, err := f.getObjectFilePath(id, oldKind)
 	if err != nil {
 		return err
 	}
 
-	// Get new file path
 	config := GetStorageConfig()
 	newDirPath := datacell.CellCASPrimaryDir(f.projectRoot, newDir)
 	if err := fileutil.MkdirAll(newDirPath, config.DefaultDirPerm); err != nil {
 		return errfmt.Newf(ConstStreamFailedToCreateTargetDirectory).Wrap(err)
 	}
-
 	newFilePath := filepath.Join(newDirPath, filepath.Base(oldFilePath))
-
-	// Check if target file already exists
 	if _, err := fileutil.Stat(newFilePath); err == nil {
 		return errfmt.Errorf(ConstStreamTargetFileAlreadyExistsStr, newFilePath)
 	}
 
-	// Read old file content for hash calculation
 	fileData, err := fileutil.ReadFile(oldFilePath)
 	if err != nil {
 		return errfmt.Newf(ConstStreamFailedToReadSourceFile).Wrap(err)
 	}
+	if err := f.verifyMoveSourceIntegrity(ctx, oldKind, id, oldFilePath, fileData); err != nil {
+		return err
+	}
 
-	// Verify source file integrity when kind uses CAS index (same guarantee as Read)
+	existing[objects.FieldKeyKind] = newKind
+	f.ensureObjectMetadata(ctx, existing, secCtx, false)
+	status := f.reconcileMovedObjectStatus(ctx, existing, id, oldKind, newKind)
+	if err := f.validateObject(ctx, existing, newKind, status); err != nil {
+		return errfmt.Newf(ConstStreamValidationFailedForNewKind).Wrap(err)
+	}
+
+	if err := f.writeObjectFile(ctx, newFilePath, existing); err != nil {
+		return errfmt.Newf(ConstStreamFailedToWriteObjectToNewLocation).Wrap(err)
+	}
+	if err := f.persistMovedObjectHash(ctx, id, newKind, newDirPath, newFilePath, fileData); err != nil {
+		return err
+	}
+
+	f.finalizeMovedObjectArtifacts(ctx, secCtx, id, oldKind, newKind, oldFilePath, newFilePath, updateReferences)
+	return nil
+}
+
+func (f *FileObjectStorage) verifyMoveSourceIntegrity(ctx context.Context, oldKind, id, oldFilePath string, fileData []byte) error {
 	if f.usesContentAddressableStorage(oldKind) {
 		cas, err := f.getContentAddressableStorage(oldKind)
 		if err == nil {
-			expectedHash, hashErr := cas.GetHashForID(id)
-			if hashErr == nil {
+			if expectedHash, hashErr := cas.GetHashForID(id); hashErr == nil {
 				if err := VerifyContentHash(fileData, expectedHash); err != nil {
 					return errfmt.Newf(ConstStreamSourceFileIntegrityCheckFailed).Wrap(err)
 				}
 			}
 		}
-	} else if isHashBasedFilename(filepath.Base(oldFilePath)) {
-		// Hash-named file in a non-CAS-index kind dir (e.g. discovered file): verify content matches filename
+		return nil
+	}
+	if isHashBasedFilename(filepath.Base(oldFilePath)) {
 		if err := f.VerifyOrReconcileCASHash(ctx, oldKind, id, oldFilePath, fileData); err != nil {
 			return errfmt.Newf(ConstStreamSourceFileIntegrityCheckFailed).Wrap(err)
 		}
 	}
-	// Plain ID-based files (no CAS index, no 64-char hash filename): already validated by Read at start of Move
+	return nil
+}
 
-	// Update object kind (preserve all other fields including history)
-	existing[objects.FieldKeyKind] = newKind
-	// Update updated_at and updated_by (move is an update operation)
-	f.ensureObjectMetadata(ctx, existing, secCtx, false)
-
-	// Validate object with new kind
+func (f *FileObjectStorage) reconcileMovedObjectStatus(ctx context.Context, existing map[string]any, id, oldKind, newKind string) string {
 	status, _ := existing[objects.FieldKeyStatus].(string)
-
-	// If status is invalid for new kind, try to find a valid default status
-	// This allows moving objects between kinds with different lifecycle states
-	if status != emptyValue {
-		// Try validating with current status first
-		if err := f.validateObject(ctx, existing, newKind, status); err != nil {
-			// Status is invalid for new kind - try to get a default status
-			lifecycleLoader := objects.NewLifecycleLoader("")
-			lifecycle, err := lifecycleLoader.LoadLifecycle(newKind)
-			if err == nil && lifecycle != nil && len(lifecycle.Statuses) > 0 {
-				// Try to find an initial status first
-				var defaultStatus string
-				for _, s := range lifecycle.Statuses {
-					if s.Origin {
-						defaultStatus = s.Value
-						break
-					}
-				}
-				// If no initial status, use the first one
-				if defaultStatus == emptyValue {
-					defaultStatus = lifecycle.Statuses[0].Value
-				}
-				oldStatus := status
-				existing[objects.FieldKeyStatus] = defaultStatus
-				status = defaultStatus
-				// Log the status change
-				logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-				StorageLog(logger).Info(LogEventStorageObjectMoveStatusLifecycleInfo).
-					ObjectID(id).
-					String("old_kind", oldKind).
-					String("new_kind", newKind).
-					String("old_status", oldStatus).
-					String("new_status", defaultStatus).
-					Log()
-			} else {
-				// No lifecycle found or no statuses - clear status
-				delete(existing, objects.FieldKeyStatus)
-				status = ""
-			}
+	if status == emptyValue {
+		return status
+	}
+	if err := f.validateObject(ctx, existing, newKind, status); err == nil {
+		return status
+	}
+	lifecycleLoader := objects.NewLifecycleLoader("")
+	lifecycle, err := lifecycleLoader.LoadLifecycle(newKind)
+	if err != nil || lifecycle == nil || len(lifecycle.Statuses) == 0 {
+		delete(existing, objects.FieldKeyStatus)
+		return ""
+	}
+	var defaultStatus string
+	for _, s := range lifecycle.Statuses {
+		if s.Origin {
+			defaultStatus = s.Value
+			break
 		}
 	}
-
-	// Final validation
-	if err := f.validateObject(ctx, existing, newKind, status); err != nil {
-		return errfmt.Newf(ConstStreamValidationFailedForNewKind).Wrap(err)
+	if defaultStatus == emptyValue {
+		defaultStatus = lifecycle.Statuses[0].Value
 	}
+	existing[objects.FieldKeyStatus] = defaultStatus
+	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	StorageLog(logger).Info(LogEventStorageObjectMoveStatusLifecycleInfo).
+		ObjectID(id).
+		String("old_kind", oldKind).
+		String("new_kind", newKind).
+		String("old_status", status).
+		String("new_status", defaultStatus).
+		Log()
+	return defaultStatus
+}
 
-	// Write to new location
-	if err := f.writeObjectFile(ctx, newFilePath, existing); err != nil {
-		return errfmt.Newf(ConstStreamFailedToWriteObjectToNewLocation).Wrap(err)
-	}
-
-	// Update hash registry for new file
+func (f *FileObjectStorage) persistMovedObjectHash(ctx context.Context, id, newKind, newDirPath, newFilePath string, fileData []byte) error {
 	newHashRegistry := f.newHashRegistry(ctx, newKind, newDirPath)
 	if err := newHashRegistry.Load(); err != nil {
-		// Log warning but continue
 		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 		StorageLog(logger).Warn(LogEventStorageObjectMoveHashRegistryLoadFailed).WithError(err).Log()
 	}
@@ -152,10 +140,16 @@ func (f *FileObjectStorage) Move(ctx context.Context, secCtx *pkgctx.SecurityCon
 		logging.LogSwallowedError(fileutil.Remove(newFilePath))
 		return errfmt.Errorf(ConstStreamFailedToPersistHashRegistryForNewLocationErrMove, err)
 	}
+	return nil
+}
 
-	// Remove old file
+func (f *FileObjectStorage) finalizeMovedObjectArtifacts(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	id, oldKind, newKind, oldFilePath, newFilePath string,
+	updateReferences bool,
+) {
 	if err := fileutil.Remove(oldFilePath); err != nil {
-		// Log warning but don't fail - file might already be moved
 		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 		StorageLog(logger).Warn(LogEventStorageObjectMoveRemoveOldFileFailed).
 			String("old_path", oldFilePath).
@@ -163,7 +157,6 @@ func (f *FileObjectStorage) Move(ctx context.Context, secCtx *pkgctx.SecurityCon
 			Log()
 	}
 
-	// Update hash registry for old file (remove old hash)
 	oldHashRegistry := f.newHashRegistry(ctx, oldKind, filepath.Dir(oldFilePath))
 	if err := oldHashRegistry.Load(); err == nil {
 		oldHashRegistry.DeleteHash(filepath.Base(oldFilePath))
@@ -172,13 +165,11 @@ func (f *FileObjectStorage) Move(ctx context.Context, secCtx *pkgctx.SecurityCon
 
 	if updateReferences {
 		if err := f.updateReferencesForMovedObject(ctx, secCtx, id, oldKind, newKind); err != nil {
-			// Log warning but don't fail move - references can be updated later
 			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 			StorageLog(logger).Warn(LogEventStorageObjectMoveUpdateRefsFailed).WithError(err).Log()
 		}
 	}
 
-	// Execute cache operation (update cache for moved object)
 	if err := executeCacheOperation(ctx, newFilePath); err != nil {
 		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 		StorageLog(logger).Warn(LogEventStorageObjectMoveCacheFailed).
@@ -189,33 +180,17 @@ func (f *FileObjectStorage) Move(ctx context.Context, secCtx *pkgctx.SecurityCon
 			Log()
 	}
 
-	// Invalidate list cache for both old and new kinds (move affects both)
-	// executeCacheOperation already invalidates newKind, but we need to invalidate oldKind too
 	if oldKind != newKind {
 		f.InvalidateCachesForKind(oldKind)
 	}
-
-	// Record state change
 	RecordObjectStateChange(ctx, "move", id)
 
-	// Create change journal entry for the move
-	previousStateForJournal := map[string]any{
-		objects.FieldKeyKind: oldKind,
-	}
-	updatesForJournal := map[string]any{
-		objects.FieldKeyKind: newKind,
-	}
-	var err_swallow_32 = createChangeJournalEntry(ctx, f.projectRoot, id, newKind, newFilePath, "move", previousStateForJournal, updatesForJournal, secCtx, f)
-	if err_swallow_32 !=
-
-		// Create audit event for move
-		//nolint:errcheck // Intentional error ignored
-		nil {
-		logging.LogSwallowedError(err_swallow_32)
+	previousStateForJournal := map[string]any{objects.FieldKeyKind: oldKind}
+	updatesForJournal := map[string]any{objects.FieldKeyKind: newKind}
+	if journalErr := createChangeJournalEntry(ctx, f.projectRoot, id, newKind, newFilePath, "move", previousStateForJournal, updatesForJournal, secCtx, f); journalErr != nil {
+		logging.LogSwallowedError(journalErr)
 	}
 	logging.LogSwallowedError(createMoveAuditEvent(ctx, f.projectRoot, id, oldKind, newKind, oldFilePath, newFilePath, secCtx, f))
-
-	return nil
 }
 
 func (f *FileObjectStorage) updateReferencesForMovedObject(ctx context.Context, secCtx *pkgctx.SecurityContext, objectID string, oldKind, newKind string) error {

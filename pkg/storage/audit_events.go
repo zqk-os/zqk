@@ -33,44 +33,7 @@ func WriteSystemObjectAndRegisterHash(filePath string, data []byte, kind, kindDi
 
 	// If fileStorage is provided and this kind uses CAS, route through CAS
 	if fileStorage != nil && fileStorage.usesContentAddressableStorage(kind) {
-		cas, err := fileStorage.getContentAddressableStorage(kind)
-		if err != nil {
-			// CAS is required for kinds that use it - do not fall back to direct write
-			// This ensures consistency (e.g., audit events must always use CAS)
-			return errfmt.Errorf(ErrMsgNoCAS, kind, err)
-		}
-
-		// Extract bucket directory from filePath if it's different from kindDir
-		// This supports bucketed storage (e.g., audit/2026-01/)
-		var bucketDir string
-		if filePath != emptyValue {
-			fileDir := filepath.Dir(filePath)
-			// If fileDir is different from kindDir, it's in a bucket
-			if fileDir != kindDir && strings.HasPrefix(fileDir, kindDir) {
-				bucketDir = fileDir
-			}
-		}
-
-		// Use CAS for creation, passing bucket directory if applicable
-		if bucketDir != emptyValue {
-			if err := cas.Create(objectID, data, bucketDir); err != nil {
-				return errfmt.Newf(ErrMsgCreateCAS).Wrap(err)
-			}
-		} else {
-			if err := cas.Create(objectID, data); err != nil {
-				return errfmt.Newf(ErrMsgCreateCAS).Wrap(err)
-			}
-		}
-		// Update reverse reference index (best effort - system objects may reference other objects)
-		var obj map[string]any
-		if err := yaml.Unmarshal(data, &obj); err == nil {
-			projectRoot := emptyValue
-			if fileStorage != nil {
-				projectRoot = fileStorage.projectRoot
-			}
-			updateReverseReferenceIndexOnCreateForProject(projectRoot, objectID, obj)
-		}
-		return nil
+		return writeSystemObjectViaCAS(filePath, data, kind, kindDir, objectID, fileStorage)
 	}
 
 	// Fall back to direct file write (for non-CAS kinds or if CAS unavailable)
@@ -123,17 +86,46 @@ func WriteSystemObjectAndRegisterHash(filePath string, data []byte, kind, kindDi
 		return errfmt.Newf(ErrMsgUpdateHashReg).Wrap(err)
 	}
 
-	// Update reverse reference index (best effort - system objects may reference other objects)
-	var obj map[string]any
-	if err := yaml.Unmarshal(data, &obj); err == nil {
-		projectRoot := emptyValue
-		if fileStorage != nil {
-			projectRoot = fileStorage.projectRoot
-		}
-		updateReverseReferenceIndexOnCreateForProject(projectRoot, objectID, obj)
+	updateReverseReferenceIndexFromSystemYAML(fileStorage, objectID, data)
+	return nil
+}
+
+func writeSystemObjectViaCAS(filePath string, data []byte, kind, kindDir, objectID string, fileStorage *FileObjectStorage) error {
+	cas, err := fileStorage.getContentAddressableStorage(kind)
+	if err != nil {
+		return errfmt.Errorf(ErrMsgNoCAS, kind, err)
 	}
 
+	var bucketDir string
+	if filePath != emptyValue {
+		fileDir := filepath.Dir(filePath)
+		if fileDir != kindDir && strings.HasPrefix(fileDir, kindDir) {
+			bucketDir = fileDir
+		}
+	}
+
+	if bucketDir != emptyValue {
+		if err := cas.Create(objectID, data, bucketDir); err != nil {
+			return errfmt.Newf(ErrMsgCreateCAS).Wrap(err)
+		}
+	} else if err := cas.Create(objectID, data); err != nil {
+		return errfmt.Newf(ErrMsgCreateCAS).Wrap(err)
+	}
+
+	updateReverseReferenceIndexFromSystemYAML(fileStorage, objectID, data)
 	return nil
+}
+
+func updateReverseReferenceIndexFromSystemYAML(fileStorage *FileObjectStorage, objectID string, data []byte) {
+	var obj map[string]any
+	if err := yaml.Unmarshal(data, &obj); err != nil {
+		return
+	}
+	projectRoot := emptyValue
+	if fileStorage != nil {
+		projectRoot = fileStorage.projectRoot
+	}
+	updateReverseReferenceIndexOnCreateForProject(projectRoot, objectID, obj)
 }
 
 // saveHashRegistryWithRetryForSystemObject saves the hash registry with retry logic for system-created objects

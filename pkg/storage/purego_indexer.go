@@ -590,7 +590,8 @@ func parseIndexedNodeFromMap(id, kind string, obj map[string]any) *IndexedNode {
 		}
 
 		// Detect references: fields ending in _ref or _refs
-		if strings.HasSuffix(k, "_refs") {
+		switch {
+		case strings.HasSuffix(k, "_refs"):
 			if list, ok := v.([]any); ok {
 				for _, item := range list {
 					if refStr, ok := item.(string); ok && refStr != "" {
@@ -600,11 +601,11 @@ func parseIndexedNodeFromMap(id, kind string, obj map[string]any) *IndexedNode {
 			} else if list, ok := v.([]string); ok {
 				node.References[k] = append(node.References[k], list...)
 			}
-		} else if strings.HasSuffix(k, "_ref") {
+		case strings.HasSuffix(k, "_ref"):
 			if refStr, ok := v.(string); ok && refStr != "" {
 				node.References[k] = append(node.References[k], refStr)
 			}
-		} else {
+		default:
 			node.Attributes[k] = v
 		}
 	}

@@ -81,7 +81,10 @@ func (bcr *BucketingConfigRegistry) Load() error {
 }
 
 func (bcr *BucketingConfigRegistry) kindConfigs() map[string]*BucketingConfig {
-	cfg, _ := bucketingConfigs.Load(bcr.configPath, stampmemo.Of(bcr.configPath), bcr.readConfigs)
+	cfg, loadErr := bucketingConfigs.Load(bcr.configPath, stampmemo.Of(bcr.configPath), bcr.readConfigs)
+	if loadErr != nil {
+		logging.LogSwallowedError(loadErr)
+	}
 	if cfg == nil {
 		return map[string]*BucketingConfig{}
 	}

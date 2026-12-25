@@ -69,7 +69,9 @@ func (p *EmbeddedTSDBProvider) Initialize(ctx context.Context) error {
 
 		// Close any previously open log file on re-initialization to prevent FD leaks.
 		if p.logFile != nil {
-			_ = p.logFile.Close()
+			if closeErr := p.logFile.Close(); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
 			p.logFile = nil
 		}
 

@@ -94,7 +94,8 @@ func (b *BatchingObjectStorage) Create(ctx context.Context, secCtx *pkgctx.Secur
 	}
 	b.createQueue = append(b.createQueue, op)
 
-	if len(b.createQueue) >= b.batchSize {
+	switch {
+	case len(b.createQueue) >= b.batchSize:
 		if b.createTimer != nil {
 			b.createTimer.Stop()
 			b.createTimer = nil
@@ -105,7 +106,7 @@ func (b *BatchingObjectStorage) Create(ctx context.Context, secCtx *pkgctx.Secur
 
 		goroutinelabels.NewGoroutine("batching_storage_flush", "flush create batch").
 			StartSimple(func() { b.flushCreates(queue) })
-	} else if len(b.createQueue) == 1 {
+	case len(b.createQueue) == 1:
 		b.createTimer = time.AfterFunc(b.flushInterval, func() {
 			b.mu.Lock()
 			if len(b.createQueue) == 0 {
@@ -120,7 +121,7 @@ func (b *BatchingObjectStorage) Create(ctx context.Context, secCtx *pkgctx.Secur
 			b.flushCreates(queue)
 		})
 		b.mu.Unlock()
-	} else {
+	default:
 		b.mu.Unlock()
 	}
 

@@ -21,6 +21,7 @@ import (
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/config"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 
 	"gopkg.in/yaml.v3"
@@ -114,10 +115,13 @@ func loadHighVolumeKindMapsFrom(configPath string) (stream map[string]bool, all 
 }
 
 func loadMemoizedHighVolumeKindMapsReadOnly(path string) hvKindMaps {
-	cached, _ := hvKindMemo.Load(path, stampmemo.Of(path), func() (hvKindMaps, error) {
+	cached, loadErr := hvKindMemo.Load(path, stampmemo.Of(path), func() (hvKindMaps, error) {
 		stream, all := loadHighVolumeKindMapsFrom(path)
 		return hvKindMaps{stream: stream, all: all}, nil
 	})
+	if loadErr != nil {
+		logging.LogSwallowedError(loadErr)
+	}
 	return cached
 }
 

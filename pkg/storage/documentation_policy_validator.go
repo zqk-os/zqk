@@ -54,23 +54,8 @@ func ValidateDocumentationPolicy(projectRoot string) ([]DocumentationPolicyViola
 
 	// Walk through all markdown files
 	err := walkMarkdownFiles(projectRoot, exclusions, func(path, relPath string) error {
-		// Check if file is in allowed location
-		inAllowedLocation := false
-		for _, prefix := range allowedPrefixes {
-			if strings.HasPrefix(path, prefix) {
-				inAllowedLocation = true
-				break
-			}
-		}
-
-		// Check if file is in code directory
-		inCodeDir := false
-		for _, codeDir := range codeDirs {
-			if strings.HasPrefix(path, codeDir) {
-				inCodeDir = true
-				break
-			}
-		}
+		inAllowedLocation := hasAnyPathPrefix(path, allowedPrefixes)
+		inCodeDir := hasAnyPathPrefix(path, codeDirs)
 
 		// Rule 1: Documentation must be in docs/ tree (except code READMEs)
 		if !inAllowedLocation && !inCodeDir {
@@ -293,16 +278,7 @@ func FindUnregisteredDocumentation(projectRoot string, existingDocEntries map[st
 	}
 
 	err := walkMarkdownFiles(projectRoot, exclusions, func(path, relPath string) error {
-		// Check if in allowed location
-		inAllowedLocation := false
-		for _, prefix := range allowedPrefixes {
-			if strings.HasPrefix(path, prefix) {
-				inAllowedLocation = true
-				break
-			}
-		}
-
-		if !inAllowedLocation {
+		if !hasAnyPathPrefix(path, allowedPrefixes) {
 			return nil
 		}
 
@@ -315,6 +291,15 @@ func FindUnregisteredDocumentation(projectRoot string, existingDocEntries map[st
 	})
 
 	return unregistered, err
+}
+
+func hasAnyPathPrefix(path string, prefixes []string) bool {
+	for _, prefix := range prefixes {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // walkMarkdownFiles walks projectRoot skipping ignored directories and AppleDouble files,

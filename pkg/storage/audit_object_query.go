@@ -14,7 +14,7 @@ type auditStore struct {
 	p ObjectStorageProvider
 }
 
-func (a auditStore) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, q audit.ListQuery) ([]map[string]any, error) {
+func (a auditStore) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, q audit.ListQuery) ([]map[string]any, error) {
 	result, err := a.p.List(ctx, secCtx, storageCtx, ListFilter{
 		Kind:    q.Kind,
 		Filters: q.Filters,

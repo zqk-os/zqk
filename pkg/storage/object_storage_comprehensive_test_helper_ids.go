@@ -16,113 +16,88 @@ import (
 )
 
 func createTestObjectsForKind(t *testing.T, storage *FileObjectStorage, ctx context.Context, secCtx *pkgctx.SecurityContext, kind string, kindFields *objects.KindFields) []map[string]any {
-	// Create a few test objects with varied field values
 	testObjects := []map[string]any{}
-
-	// Get initial status for this kind
 	initialStatus := getInitialStatusForKind(kind)
 
-	// Create 5 test objects with different values to test various scenarios
 	for i := 0; i < 5; i++ {
-		obj := make(map[string]any)
-		obj[objects.FieldKeyKind] = kind
-		obj[objects.FieldKeyID] = generateComprehensiveTestID(kind, i+1)
-		obj[objects.FieldKeyTitle] = fmt.Sprintf(ConstStreamFixtureStrInt, kind, i+1)
-		obj[objects.FieldKeySchemaVersion] = objects.DefaultSchemaVersion
-
-		// Set status with valid values for this kind
-		if hasField(kindFields, "status") {
-			statuses := getValidStatusesForKind(kind)
-			if len(statuses) > 0 {
-				// Use valid status from the list, cycling through them
-				obj[objects.FieldKeyStatus] = statuses[i%len(statuses)]
-			} else {
-				// Fallback to initial status if no valid statuses found
-				obj[objects.FieldKeyStatus] = initialStatus
-			}
-			// Override status for specific kinds that have strict enum requirements
-			switch kind {
-			case objects.KindAuditEvent:
-				// audit_event only allows: pending, completed, failed, reverted
-				validAuditStatuses := []string{objects.ObjectStatusPending, objects.ObjectStatusCompleted, objects.ObjectStatusFailed, "reverted"}
-				obj[objects.FieldKeyStatus] = validAuditStatuses[i%len(validAuditStatuses)]
-			case objects.KindBacklogItem:
-				// backlog_item only allows: exploring, validated, planned, in_progress, complete, archived, rejected
-				validBacklogStatuses := []string{compTestStatusExploring, objects.ObjectStatusValidated, objects.ObjectStatusPlanned, objects.ObjectStatusInProgress, testStatusComplete, objects.ObjectStatusArchived, testStatusRejected}
-				obj[objects.FieldKeyStatus] = validBacklogStatuses[i%len(validBacklogStatuses)]
-			}
+		obj := map[string]any{
+			objects.FieldKeyKind:          kind,
+			objects.FieldKeyID:            generateComprehensiveTestID(kind, i+1),
+			objects.FieldKeyTitle:         fmt.Sprintf(ConstStreamFixtureStrInt, kind, i+1),
+			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 		}
 
-		// Set priority if field exists
+		if hasField(kindFields, "status") {
+			assignComprehensiveTestStatus(obj, kind, initialStatus, i)
+		}
 		if hasField(kindFields, "priority") {
 			priorities := []string{testFieldLow, "medium", "high", "critical", testFieldLow}
 			obj[objects.FieldKeyPriority] = priorities[i%len(priorities)]
 		}
-
-		// Set category if field exists
 		if hasField(kindFields, "category") {
-			// Use valid enum values based on kind
-			switch kind {
-			case objects.KindCriteria:
-				// criteria category enum: functional, non-functional, acceptance, test, performance, security, compliance
-				validCategories := []string{"functional", ConstStreamNonFunctional, "acceptance", "test", testCategoryPerf, "security", "compliance"}
-				obj[objects.FieldKeyCategory] = validCategories[i%len(validCategories)]
-			case objects.KindWorkstream:
-				// workstream category enum: application, system, feature, component, ops, tooling
-				validCategories := []string{testDomainApplication, testDomainSystem, testDomainFeature, workstreamCategoryComponent, testDomainOps, testDomainTooling}
-				obj[objects.FieldKeyCategory] = validCategories[i%len(validCategories)]
-			default:
-				// For other kinds, use generic categories
-				categories := []string{testCategoryA, testCategoryB, "CategoryC", testCategoryA, testCategoryB}
-				obj[objects.FieldKeyCategory] = categories[i%len(categories)]
-			}
+			assignComprehensiveTestCategory(obj, kind, i)
 		}
 
-		// Set priority_plan_ref if field exists (for grouping tests)
-		// Note: We skip this for now since it requires referenced objects to exist
-		// TODO: Create referenced objects first or make this optional
-		// if hasField(kindFields, "priority_plan_ref") {
-		// 	planRefs := []string{"PRIO-001", "PRIO-002", "PRIO-001", "PRIO-003", "PRIO-002"}
-		// 	obj["priority_plan_ref"] = planRefs[i%len(planRefs)]
-		// }
-
-		// Set kind-specific required fields
 		setKindSpecificFields(obj, kind, i)
-
-		// Create referenced objects if needed (e.g., account for workstream)
 		if kind == objects.KindWorkstream {
-			// Create referenced account if it doesn't exist
-			accountID := "ACC-001"
-			accountObj := map[string]any{
-				objects.FieldKeyID:            accountID,
-				objects.FieldKeyKind:          objects.KindAccount,
-				objects.FieldKeyTitle:         ConstStreamTestAccountForWorkstream,
-				objects.FieldKeyUsername:      "testuser",
-				objects.FieldKeyStatus:        compTestStatusActive,
-				objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-			}
-			// Try to create account (ignore if already exists)
-			_, err := storage.Read(ctx, secCtx, accountID)
-			if err != nil {
-				// Account doesn't exist, create it
-				if createErr := storage.Create(ctx, secCtx, accountObj); createErr != nil {
-					if !errors.Is(createErr, ErrObjectExists) {
-						t.Logf(ConstStreamWarningCouldNotCreateReferencedAccountStrVal, accountID, createErr)
-					}
-				}
-			}
+			ensureComprehensiveTestWorkstreamAccount(t, storage, ctx, secCtx)
 		}
 
-		// Create object
 		if err := storage.Create(ctx, secCtx, obj); err != nil {
 			t.Logf(ConstStreamFailedToCreateTestObjectStrForKindStrValSkipping, obj[objects.FieldKeyID], kind, err)
 			continue
 		}
-
 		testObjects = append(testObjects, obj)
 	}
-
 	return testObjects
+}
+
+func assignComprehensiveTestStatus(obj map[string]any, kind, initialStatus string, index int) {
+	statuses := getValidStatusesForKind(kind)
+	if len(statuses) > 0 {
+		obj[objects.FieldKeyStatus] = statuses[index%len(statuses)]
+	} else {
+		obj[objects.FieldKeyStatus] = initialStatus
+	}
+	switch kind {
+	case objects.KindAuditEvent:
+		validAuditStatuses := []string{objects.ObjectStatusPending, objects.ObjectStatusCompleted, objects.ObjectStatusFailed, "reverted"}
+		obj[objects.FieldKeyStatus] = validAuditStatuses[index%len(validAuditStatuses)]
+	case objects.KindBacklogItem:
+		validBacklogStatuses := []string{compTestStatusExploring, objects.ObjectStatusValidated, objects.ObjectStatusPlanned, objects.ObjectStatusInProgress, testStatusComplete, objects.ObjectStatusArchived, testStatusRejected}
+		obj[objects.FieldKeyStatus] = validBacklogStatuses[index%len(validBacklogStatuses)]
+	}
+}
+
+func assignComprehensiveTestCategory(obj map[string]any, kind string, index int) {
+	switch kind {
+	case objects.KindCriteria:
+		validCategories := []string{"functional", ConstStreamNonFunctional, "acceptance", "test", testCategoryPerf, "security", "compliance"}
+		obj[objects.FieldKeyCategory] = validCategories[index%len(validCategories)]
+	case objects.KindWorkstream:
+		validCategories := []string{testDomainApplication, testDomainSystem, testDomainFeature, workstreamCategoryComponent, testDomainOps, testDomainTooling}
+		obj[objects.FieldKeyCategory] = validCategories[index%len(validCategories)]
+	default:
+		categories := []string{testCategoryA, testCategoryB, "CategoryC", testCategoryA, testCategoryB}
+		obj[objects.FieldKeyCategory] = categories[index%len(categories)]
+	}
+}
+
+func ensureComprehensiveTestWorkstreamAccount(t *testing.T, storage *FileObjectStorage, ctx context.Context, secCtx *pkgctx.SecurityContext) {
+	accountID := "ACC-001"
+	accountObj := map[string]any{
+		objects.FieldKeyID:            accountID,
+		objects.FieldKeyKind:          objects.KindAccount,
+		objects.FieldKeyTitle:         ConstStreamTestAccountForWorkstream,
+		objects.FieldKeyUsername:      "testuser",
+		objects.FieldKeyStatus:        compTestStatusActive,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}
+	if _, err := storage.Read(ctx, secCtx, accountID); err != nil {
+		if createErr := storage.Create(ctx, secCtx, accountObj); createErr != nil && !errors.Is(createErr, ErrObjectExists) {
+			t.Logf(ConstStreamWarningCouldNotCreateReferencedAccountStrVal, accountID, createErr)
+		}
+	}
 }
 
 func generateComprehensiveTestID(kind string, index int) string {

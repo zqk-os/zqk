@@ -350,7 +350,9 @@ func (f *FileObjectStorage) shutdownInternal(ctx context.Context) error {
 		}
 		// Persist any index updates still sitting in the listing-index write queue.
 		if q := caspkg.GetListingIndexWriteQueueForProjectRoot(f.projectRoot); q != nil {
-			_ = q.FlushAll(15 * time.Second) //nolint:errcheck // best-effort before drain
+			if flushErr := q.FlushAll(15 * time.Second); flushErr != nil {
+				logging.LogSwallowedError(flushErr)
+			}
 		}
 	}
 

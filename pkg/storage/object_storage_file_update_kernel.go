@@ -5,6 +5,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/kernelcas"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -14,7 +15,9 @@ func (f *FileObjectStorage) updateViaKernelIfNeeded(ctx context.Context, secCtx 
 	if !kernelcas.IsCommit(ctx) {
 		kind := ""
 		if f.idValidator != nil {
-			_ = f.idValidator.LoadPatterns()
+			if loadErr := f.idValidator.LoadPatterns(); loadErr != nil {
+				logging.LogSwallowedError(loadErr)
+			}
 			kind = f.idValidator.InferKindFromID(id)
 		}
 		intent := kernelcas.IntentUpdateFields

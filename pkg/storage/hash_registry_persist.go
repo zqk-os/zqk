@@ -90,12 +90,8 @@ func (hr *HashRegistry) SaveAsync() {
 			return
 		}
 	}
-	var dataCopy map[string]string
-	if err := concurrency.RunInRLockWithLogger(&hr.mu, locknames.LockNameHashRegistrySaveAsyncCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		dataCopy = make(map[string]string, len(hr.hashes))
-		maps.Copy(dataCopy, hr.hashes)
-		return nil
-	}); err != nil {
+	dataCopy, err := hr.copyHashesUnderRLock(locknames.LockNameHashRegistrySaveAsyncCopy)
+	if err != nil {
 		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgLockFailedGen, err).Log()
 	}
 
@@ -245,12 +241,7 @@ func (hr *HashRegistry) prepareSaveRequest() (*saveRequest, error) {
 		return nil, errfmt.Errorf(DescHashRegCtxCancelNoSave)
 	}
 
-	var dataCopy map[string]string
-	err := concurrency.RunInRLockWithLogger(&hr.mu, locknames.LockNameHashRegistrySaveCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		dataCopy = make(map[string]string, len(hr.hashes))
-		maps.Copy(dataCopy, hr.hashes)
-		return nil
-	})
+	dataCopy, err := hr.copyHashesUnderRLock(locknames.LockNameHashRegistrySaveCopy)
 	if err != nil {
 		return nil, errfmt.Newf(DescCopyingHashRegData).Wrap(err)
 	}
@@ -259,4 +250,14 @@ func (hr *HashRegistry) prepareSaveRequest() (*saveRequest, error) {
 		data: dataCopy,
 		done: make(chan error, 1),
 	}, nil
+}
+
+func (hr *HashRegistry) copyHashesUnderRLock(lockName string) (map[string]string, error) {
+	var dataCopy map[string]string
+	err := concurrency.RunInRLockWithLogger(&hr.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		dataCopy = make(map[string]string, len(hr.hashes))
+		maps.Copy(dataCopy, hr.hashes)
+		return nil
+	})
+	return dataCopy, err
 }

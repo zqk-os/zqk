@@ -8,7 +8,7 @@ import (
 )
 
 // Search performs a text search across objects
-func (f *FileObjectStorage) Search(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, query SearchQuery) (*SearchResult, error) {
+func (f *FileObjectStorage) Search(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, query SearchQuery) (*SearchResult, error) {
 	return crud.SearchObjects(
 		ctx,
 		secCtx,

@@ -163,7 +163,9 @@ func (f *FileObjectStorage) resolveBulkOrphansOrRefuse(
 			}
 		}
 		if f.projectRoot != emptyValue {
-			_ = caspkg.FlushAllListingIndexesForProjectRootWithTimeout(f.projectRoot, IndexFlushAfterCreateTimeout)
+			if flushErr := caspkg.FlushAllListingIndexesForProjectRootWithTimeout(f.projectRoot, IndexFlushAfterCreateTimeout); flushErr != nil {
+				logging.LogSwallowedError(flushErr)
+			}
 		}
 		remaining := make(map[string][]string, len(blocking))
 		for id := range blocking {
