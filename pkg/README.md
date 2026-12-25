@@ -35,7 +35,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [audit](./audit/) | `github.com/zqk-os/zqk/pkg/audit` | 2+5 | 5 | - | ❌ - | High-volume audit log streaming, event persistence, and validation policies. |
 | [authcred](./authcred/) | `github.com/zqk-os/zqk/pkg/authcred` | 20+25 | 25 | - | ❌ - | Secure credential storage, token management, and authentication provider integration. |
 | [batchaf](./batchaf/) | `github.com/zqk-os/zqk/pkg/batchaf` | 2+4 | 4 | - | ❌ - | Batch aggregation and resolution for orphaned requirements, goals, and backlog items. |
-| [bootstrap](./bootstrap/) | `github.com/zqk-os/zqk/pkg/bootstrap` | 6+11 | 11 | - | ✅ [README](./bootstrap/README.md) | Embedded bootstrap archive for zqk system init. |
+| [bootstrap](./bootstrap/) | `github.com/zqk-os/zqk/pkg/bootstrap` | 6+12 | 12 | - | ✅ [README](./bootstrap/README.md) | Embedded bootstrap archive for zqk system init. |
 | [brand](./brand/) | `github.com/zqk-os/zqk/pkg/brand` | 2+6 | 6 | substitution | ❌ - | Product branding, executable names, channel flags, and environment variable namespace configuration. |
 | [bridge](./bridge/) | `github.com/zqk-os/zqk/pkg/bridge` | 3+5 | 5 | engine, impl | ❌ - | Bidirectional communication bridge connecting IDEs and external tools with the kernel. |
 | [broker](./broker/) | `github.com/zqk-os/zqk/pkg/broker` | 11+5 | 5 | approval, container | ❌ - | Broker component and domain abstractions for ZQK Core. |
