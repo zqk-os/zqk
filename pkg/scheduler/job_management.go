@@ -44,34 +44,24 @@ func (s *Scheduler) LoadAndScheduleJobs(ctx context.Context, reload bool) error 
 	return s.loadAndScheduleJobs(ctx, reload)
 }
 
-func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error {
-	s.logger.Info("loadAndScheduleJobs: starting", logging.Bool("reload", reload))
-	if err := s.checkPermission("read:scheduler_job"); err != nil {
-		s.logger.Error("loadAndScheduleJobs: permission denied", err)
-		return errfmt.Newf("permission denied to load jobs").Wrap(err)
-	}
-	s.logger.Info("loadAndScheduleJobs: permissions ok")
-	// scheduler_job uses CAS on disk; List merges the CAS index with legacy ID-named files. When the index is
-	// non-empty but stale (e.g. ensure-retention-jobs just wrote new YAMLs, or index/disk disparity), List may
-	// only queue a background refresh — first LoadJobs can miss SCH-* rows. Reconcile synchronously on initial
-	// load (same as trigger-queue path). Graph backends no-op here. See CAS_LIST_GET_CONSISTENCY.md.
+type loadAndScheduleJobsPayload struct {
+	rawJobs  []map[string]any
+	hydrated []hydratedJob
+	reload   bool
+}
+
+func (s *Scheduler) prepareLoadAndScheduleJobs(ctx context.Context, reload bool) {
 	if !reload && s.storage != nil {
 		s.logger.Info("loadAndScheduleJobs: reconciling CAS index")
-		_ = s.ReconcileSchedulerJobCASIndex(ctx)
+		logging.LogSwallowedError(s.ReconcileSchedulerJobCASIndex(ctx))
 	}
-	// Build path alias cache before LoadJobs so stream resolution works.
 	if !reload && s.projectRoot != emptyValue {
 		s.logger.Info("loadAndScheduleJobs: building path alias cache")
 		storagepkg.BuildPathAliasCacheForProject(s.projectRoot)
 	}
-	// Required maintenance jobs (SCH-maintenance-wal, SCH-cache-prewarm, SCH-val, etc.) are ensured once at daemon start
-	// via zqk system ensure-retention-jobs (config-driven from scheduler_maintenance_config.yaml).
 	if s.onlyManualJobs && !reload {
 		SchedulerJobManagementLog(s.logger).Info(LogEventSchedulerJobMgmtJobsPausedOnlyManual).Log()
 	}
-	// On reload, invalidate list cache and stream registry cache so we see jobs created by other processes
-	// (e.g. CLI ensure-retention-jobs, or SCH-AUTOFIX-* from system check --auto-fix-scheduler).
-	// Without this, the daemon would keep serving a stale list and never run newly created jobs.
 	if reload {
 		s.logger.Info("loadAndScheduleJobs: invalidating caches")
 		storagepkg.InvalidateListCacheForKind(objects.KindSchedulerJob)
@@ -79,23 +69,224 @@ func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error 
 			storagepkg.InvalidateStreamRegistryCacheForKind(s.projectRoot, objects.KindSchedulerJob)
 		}
 	}
-	if !reload {
-		if crashRecovered := s.reconcileCrashRecoveredRunningJobs(ctx); len(crashRecovered) > 0 {
-			for jobID, lease := range crashRecovered {
-				startedAt := time.Now().UTC()
-				if parsed, parseErr := time.Parse(time.RFC3339, lease.StartedAt); parseErr == nil {
-					startedAt = parsed
-				}
-				if s.storage != nil && lease.ExecutionMode == ExecutionModeOneTime {
-					s.disableJobInStorage(ctx, &ScheduledJob{
-						ID:            jobID,
-						ExecutionMode: lease.ExecutionMode,
-						LastRunAt:     &startedAt,
-					})
-				}
+	if reload {
+		return
+	}
+	crashRecovered := s.reconcileCrashRecoveredRunningJobs(ctx)
+	for jobID, lease := range crashRecovered {
+		startedAt := time.Now().UTC()
+		if parsed, parseErr := time.Parse(time.RFC3339, lease.StartedAt); parseErr == nil {
+			startedAt = parsed
+		}
+		if s.storage != nil && lease.ExecutionMode == ExecutionModeOneTime {
+			s.disableJobInStorage(ctx, &ScheduledJob{
+				ID:            jobID,
+				ExecutionMode: lease.ExecutionMode,
+				LastRunAt:     &startedAt,
+			})
+		}
+	}
+}
+
+func (s *Scheduler) scheduleJobEntry(
+	result map[string]any,
+	h hydratedJob,
+	reload bool,
+	priorJobs map[string]*ScheduledJob,
+	deferredImmediate *[]triggeredJobWork,
+) {
+	job, scheduleErr := s.tryScheduleJob(result, h, reload, deferredImmediate)
+	if scheduleErr != nil {
+		SchedulerJobManagementLog(s.logger).Warn(LogEventSchedulerJobMgmtFailedToScheduleJob).
+			WithFields(jobLogFieldsWithErr(job, scheduleErr)...).
+			Log()
+		return
+	}
+	if job == nil {
+		return
+	}
+	if reload && priorJobs != nil {
+		if existing, ok := priorJobs[job.ID]; ok && existing != nil {
+			if snap := existing.SnapshotRunningState(); snap.Running {
+				job.Running = true
+				job.executionCtx = snap.Ctx
+				job.executionCancel = snap.Cancel
+			}
+			if existing.LastRunAt != nil && job.LastRunAt == nil {
+				job.LastRunAt = existing.LastRunAt
 			}
 		}
 	}
+	s.jobs[job.ID] = job
+	SchedulerJobManagementLog(s.logger).Info(LogEventSchedulerJobMgmtScheduledJob).
+		WithFields(jobLogFieldsWithSchedule(job)...).
+		Log()
+}
+
+func (s *Scheduler) submitImmediateJobsChunked(
+	ctx context.Context,
+	in *loadAndScheduleJobsPayload,
+	priorJobs map[string]*ScheduledJob,
+	immIndices []int,
+	batchSize int,
+	pauseBetween time.Duration,
+	lockLog concurrency.LockLogger,
+) error {
+	if s.logger != nil {
+		SchedulerJobManagementLog(s.logger).Info(LogEventSchedulerJobMgmtImmediateLoadChunking).
+			Int("batch_size", batchSize).
+			String("batch_pause", pauseBetween.String()).
+			Int("immediate_jobs", len(immIndices)).
+			Log()
+	}
+	chunkNum := 0
+	for start := 0; start < len(immIndices); start += batchSize {
+		end := start + batchSize
+		if end > len(immIndices) {
+			end = len(immIndices)
+		}
+		chunk := immIndices[start:end]
+		var deferred []triggeredJobWork
+		logging.LogSwallowedError(concurrency.RunInLockWithLogger(
+			&s.jobsMu,
+			LockNameSchedulerLoadAndScheduleJobs,
+			lockLog,
+			func() error {
+				for _, idx := range chunk {
+					s.scheduleJobEntry(in.rawJobs[idx], in.hydrated[idx], in.reload, priorJobs, &deferred)
+				}
+				return nil
+			},
+		))
+		s.flushDeferredImmediateSubmits(deferred)
+		if s.TestHookAfterImmediateLoadChunk != nil {
+			s.TestHookAfterImmediateLoadChunk(chunkNum)
+		}
+		chunkNum++
+		if end < len(immIndices) && pauseBetween > 0 {
+			pauseTimer := time.NewTimer(pauseBetween)
+			select {
+			case <-ctx.Done():
+				if !pauseTimer.Stop() {
+					select {
+					case <-pauseTimer.C:
+					default:
+					}
+				}
+				return ctx.Err()
+			case <-pauseTimer.C:
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Scheduler) commitLoadedJobs(ctx context.Context, in *loadAndScheduleJobsPayload) error {
+	s.syncPackageConcurrencyLimits(in.rawJobs)
+	lockLog := logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem))
+	var priorJobs map[string]*ScheduledJob
+	var missingPriorTimers []*ScheduledJob
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
+		&s.jobsMu,
+		LockNameSchedulerLoadAndScheduleJobs,
+		lockLog,
+		func() error {
+			priorJobs = s.unscheduleAllJobs()
+			for i, result := range in.rawJobs {
+				h := in.hydrated[i]
+				if h.job != nil && h.job.TriggerType == TriggerTypeImmediate {
+					continue
+				}
+				s.scheduleJobEntry(result, h, in.reload, priorJobs, nil)
+			}
+			if in.reload && priorJobs != nil {
+				for id, prev := range priorJobs {
+					if prev == nil || !prev.Enabled || prev.TriggerType != TriggerTypeTimer || prev.ScheduleExpr == emptyValue {
+						continue
+					}
+					if _, exists := s.jobs[id]; !exists {
+						missingPriorTimers = append(missingPriorTimers, prev)
+					}
+				}
+			}
+			return nil
+		},
+	))
+	if in.reload && len(missingPriorTimers) > 0 {
+		s.preserveMissingTimerJobsOnReload(ctx, missingPriorTimers)
+	}
+	if s.TestHookLoadSchedulingPhase != nil {
+		s.TestHookLoadSchedulingPhase("after_timers_before_cron_and_bootstrap")
+	}
+	s.startCronOnce()
+	if !in.reload {
+		s.bootstrapCriticalTimerJobsOnDaemonStart(ctx)
+	}
+	if s.TestHookLoadSchedulingPhase != nil {
+		s.TestHookLoadSchedulingPhase("after_bootstrap_before_immediate")
+	}
+
+	var immIndices []int
+	for i, h := range in.hydrated {
+		if h.job != nil && h.job.TriggerType == TriggerTypeImmediate {
+			immIndices = append(immIndices, i)
+		}
+	}
+	batchSize := getSchedulerImmediateLoadBatchSize()
+	pauseBetween := getSchedulerImmediateLoadBatchPause()
+	if batchSize <= 0 || len(immIndices) == 0 {
+		var deferred []triggeredJobWork
+		logging.LogSwallowedError(concurrency.RunInLockWithLogger(
+			&s.jobsMu,
+			LockNameSchedulerLoadAndScheduleJobs,
+			lockLog,
+			func() error {
+				for _, idx := range immIndices {
+					s.scheduleJobEntry(in.rawJobs[idx], in.hydrated[idx], in.reload, priorJobs, &deferred)
+				}
+				return nil
+			},
+		))
+		s.flushDeferredImmediateSubmits(deferred)
+		return nil
+	}
+	return s.submitImmediateJobsChunked(ctx, in, priorJobs, immIndices, batchSize, pauseBetween, lockLog)
+}
+
+func (s *Scheduler) logInitialLoadSummary(logger logging.Logger, rawCount int) {
+	var schedN int
+	var has101, has007, hasEvag bool
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
+		&s.jobsMu,
+		LockNameSchedulerLoadAndScheduleJobs,
+		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			schedN = len(s.jobs)
+			_, has007 = s.jobs[DefaultCachePrewarmJobID]
+			_, hasEvag = s.jobs[SchedulerEventsAggregationJobID]
+			return nil
+		},
+	))
+	if logger != nil {
+		SchedulerJobManagementLog(logger).Info(LogEventSchedulerJobMgmtInitialLoadSummary).
+			Int("scheduled_jobs", schedN).
+			Int("objects_from_storage", rawCount).
+			Bool("scheduled_SCH_101", has101).
+			Bool("scheduled_SCH_007", has007).
+			Bool("scheduled_SCH_evag", hasEvag).
+			Log()
+	}
+}
+
+func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error {
+	s.logger.Info("loadAndScheduleJobs: starting", logging.Bool("reload", reload))
+	if err := s.checkPermission("read:scheduler_job"); err != nil {
+		s.logger.Error("loadAndScheduleJobs: permission denied", err)
+		return errfmt.Newf("permission denied to load jobs").Wrap(err)
+	}
+	s.logger.Info("loadAndScheduleJobs: permissions ok")
+	s.prepareLoadAndScheduleJobs(ctx, reload)
+
 	s.logger.Info("loadAndScheduleJobs: loading jobs from storage")
 	rawJobs, err := s.jobLoader.LoadJobs(ctx)
 	if err != nil {
@@ -103,16 +294,9 @@ func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error 
 		return err
 	}
 	s.logger.Info("loadAndScheduleJobs: loaded jobs", logging.CountField(len(rawJobs)))
-	// Sort by priority (critical first) so immediate/triggered jobs are submitted in that order and run first.
 	sort.Slice(rawJobs, func(i, j int) bool {
 		return PriorityRank(rawJobPriority(rawJobs[i])) > PriorityRank(rawJobPriority(rawJobs[j]))
 	})
-
-	type loadAndScheduleJobsPayload struct {
-		rawJobs  []map[string]any
-		hydrated []hydratedJob
-		reload   bool
-	}
 
 	logger := s.logger
 	if logger == nil {
@@ -135,188 +319,8 @@ func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error 
 			if !ok {
 				return nil, errfmt.Errorf("COMMIT expected loadAndScheduleJobsPayload, got %T", payload)
 			}
-			s.syncPackageConcurrencyLimits(in.rawJobs)
-			lockLog := logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem))
-			// Schedule timer and non-immediate jobs first, then start cron + bootstrap cache_prewarm / SCH-maintenance-wal,
-			// then submit immediate jobs. Otherwise scheduleImmediateJob can block on a full triggered pool queue
-			// for hundreds of bundle jobs before startup bootstrap runs (multi-minute daemon "hang").
-			var priorJobs map[string]*ScheduledJob
-			// deferredImmediate collects triggered-pool submits prepared under jobsMu so
-			// pool.Submit runs after Unlock (F-CONC-010: avoids jobsMu vs triggeredPool deadlock).
-			schedulePass := func(immediateOnly bool, deferredImmediate *[]triggeredJobWork) error {
-				for i, result := range in.rawJobs {
-					h := in.hydrated[i]
-					isImm := h.job != nil && h.job.TriggerType == TriggerTypeImmediate
-					if immediateOnly {
-						if !isImm {
-							continue
-						}
-					} else {
-						if isImm {
-							continue
-						}
-					}
-					job, scheduleErr := s.tryScheduleJob(result, h, in.reload, deferredImmediate)
-					if scheduleErr != nil {
-						SchedulerJobManagementLog(s.logger).Warn(LogEventSchedulerJobMgmtFailedToScheduleJob).
-							WithFields(jobLogFieldsWithErr(job, scheduleErr)...).
-							Log()
-						continue
-					}
-					if job == nil {
-						continue
-					}
-					if in.reload && priorJobs != nil {
-						if existing, ok := priorJobs[job.ID]; ok && existing != nil {
-							if snap := existing.SnapshotRunningState(); snap.Running {
-								job.Running = true
-								job.executionCtx = snap.Ctx
-								job.executionCancel = snap.Cancel
-							}
-							if existing.LastRunAt != nil && job.LastRunAt == nil {
-								job.LastRunAt = existing.LastRunAt
-							}
-						}
-					}
-					s.jobs[job.ID] = job
-					SchedulerJobManagementLog(s.logger).Info(LogEventSchedulerJobMgmtScheduledJob).
-						WithFields(jobLogFieldsWithSchedule(job)...).
-						Log()
-				}
-				return nil
-			}
-			// Pass 1: timers, manual, workflow, event, lifecycle, jobs_paused register-only, etc.
-			var missingPriorTimers []*ScheduledJob
-			_ = concurrency.RunInLockWithLogger(
-				&s.jobsMu,
-				LockNameSchedulerLoadAndScheduleJobs,
-				lockLog,
-				func() error {
-					priorJobs = s.unscheduleAllJobs()
-					if err := schedulePass(false, nil); err != nil {
-						return err
-					}
-					if in.reload && priorJobs != nil {
-						for id, prev := range priorJobs {
-							if prev == nil || !prev.Enabled || prev.TriggerType != TriggerTypeTimer || prev.ScheduleExpr == emptyValue {
-								continue
-							}
-							if _, exists := s.jobs[id]; !exists {
-								missingPriorTimers = append(missingPriorTimers, prev)
-							}
-						}
-					}
-					return nil
-				},
-			)
-			if in.reload && len(missingPriorTimers) > 0 {
-				s.preserveMissingTimerJobsOnReload(pctx.Ctx, missingPriorTimers)
-			}
-			if s.TestHookLoadSchedulingPhase != nil {
-				s.TestHookLoadSchedulingPhase("after_timers_before_cron_and_bootstrap")
-			}
-			s.startCronOnce()
-			if !in.reload {
-				s.bootstrapCriticalTimerJobsOnDaemonStart(pctx.Ctx)
-			}
-			if s.TestHookLoadSchedulingPhase != nil {
-				s.TestHookLoadSchedulingPhase("after_bootstrap_before_immediate")
-			}
-			// Pass 2: register immediate jobs under jobsMu, then Submit outside the lock
-			// (F-CONC-010: pool.Submit must not run while holding jobsMu).
-			batchSize := getSchedulerImmediateLoadBatchSize()
-			pauseBetween := getSchedulerImmediateLoadBatchPause()
-			var immIndices []int
-			for i, h := range in.hydrated {
-				if h.job != nil && h.job.TriggerType == TriggerTypeImmediate {
-					immIndices = append(immIndices, i)
-				}
-			}
-			if batchSize <= 0 || len(immIndices) == 0 {
-				var deferred []triggeredJobWork
-				_ = concurrency.RunInLockWithLogger(
-					&s.jobsMu,
-					LockNameSchedulerLoadAndScheduleJobs,
-					lockLog,
-					func() error {
-						return schedulePass(true, &deferred)
-					},
-				)
-				s.flushDeferredImmediateSubmits(deferred)
-			} else {
-				if s.logger != nil {
-					SchedulerJobManagementLog(s.logger).Info(LogEventSchedulerJobMgmtImmediateLoadChunking).
-						Int("batch_size", batchSize).
-						String("batch_pause", pauseBetween.String()).
-						Int("immediate_jobs", len(immIndices)).
-						Log()
-				}
-				chunkNum := 0
-				for start := 0; start < len(immIndices); start += batchSize {
-					end := start + batchSize
-					if end > len(immIndices) {
-						end = len(immIndices)
-					}
-					chunk := immIndices[start:end]
-					var deferred []triggeredJobWork
-					_ = concurrency.RunInLockWithLogger(
-						&s.jobsMu,
-						LockNameSchedulerLoadAndScheduleJobs,
-						lockLog,
-						func() error {
-							for _, idx := range chunk {
-								result := in.rawJobs[idx]
-								h := in.hydrated[idx]
-								job, scheduleErr := s.tryScheduleJob(result, h, in.reload, &deferred)
-								if scheduleErr != nil {
-									SchedulerJobManagementLog(s.logger).Warn(LogEventSchedulerJobMgmtFailedToScheduleJob).
-										WithFields(jobLogFieldsWithErr(job, scheduleErr)...).
-										Log()
-									continue
-								}
-								if job == nil {
-									continue
-								}
-								if in.reload && priorJobs != nil {
-									if existing, ok := priorJobs[job.ID]; ok && existing != nil {
-										if snap := existing.SnapshotRunningState(); snap.Running {
-											job.Running = true
-											job.executionCtx = snap.Ctx
-											job.executionCancel = snap.Cancel
-										}
-										if existing.LastRunAt != nil && job.LastRunAt == nil {
-											job.LastRunAt = existing.LastRunAt
-										}
-									}
-								}
-								s.jobs[job.ID] = job
-								SchedulerJobManagementLog(s.logger).Info(LogEventSchedulerJobMgmtScheduledJob).
-									WithFields(jobLogFieldsWithSchedule(job)...).
-									Log()
-							}
-							return nil
-						},
-					)
-					s.flushDeferredImmediateSubmits(deferred)
-					if s.TestHookAfterImmediateLoadChunk != nil {
-						s.TestHookAfterImmediateLoadChunk(chunkNum)
-					}
-					chunkNum++
-					if end < len(immIndices) && pauseBetween > 0 {
-						pauseTimer := time.NewTimer(pauseBetween)
-						select {
-						case <-pctx.Ctx.Done():
-							if !pauseTimer.Stop() {
-								select {
-								case <-pauseTimer.C:
-								default:
-								}
-							}
-							return nil, pctx.Ctx.Err()
-						case <-pauseTimer.C:
-						}
-					}
-				}
+			if commitErr := s.commitLoadedJobs(pctx.Ctx, in); commitErr != nil {
+				return nil, commitErr
 			}
 			return in, nil
 		}).
@@ -333,28 +337,7 @@ func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error 
 		return runErr
 	}
 	if !reload {
-		var schedN int
-		var has101, has007, hasEvag bool
-		_ = concurrency.RunInLockWithLogger(
-			&s.jobsMu,
-			LockNameSchedulerLoadAndScheduleJobs,
-			logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				schedN = len(s.jobs)
-				_, has007 = s.jobs[DefaultCachePrewarmJobID]
-				_, hasEvag = s.jobs[SchedulerEventsAggregationJobID]
-				return nil
-			},
-		)
-		if logger != nil {
-			SchedulerJobManagementLog(logger).Info(LogEventSchedulerJobMgmtInitialLoadSummary).
-				Int("scheduled_jobs", schedN).
-				Int("objects_from_storage", len(rawJobs)).
-				Bool("scheduled_SCH_101", has101).
-				Bool("scheduled_SCH_007", has007).
-				Bool("scheduled_SCH_evag", hasEvag).
-				Log()
-		}
+		s.logInitialLoadSummary(logger, len(rawJobs))
 	}
 	return nil
 }
@@ -613,33 +596,7 @@ func (s *Scheduler) tryScheduleJob(result map[string]any, h hydratedJob, reload 
 				return s.scheduleImmediateJobDeferred(j, deferredImmediate)
 			}
 			if job.ExecutionMode == ExecutionModeOneTime {
-				if IsTestBundleJob(job.ID) || job.Category == CategoryTesting {
-					// Test bundles must always stay register-only until explicitly triggered
-					// (e.g. by zqk test run or `zqk scheduler trigger`). Submitting them on boot
-					// or reload floods the worker pool with hundreds of test bundles.
-					scheduleErr = s.registerTriggeredJob(job)
-				} else if reload {
-					// Callback-bearing CLI one-shots that never entered the pool must still start.
-					if oneTimeImmediateShouldStartOnReload(job, s.isImmediateDispatchPending(job.ID)) {
-						scheduleErr = scheduleImmediate(job)
-						if scheduleErr != nil {
-							SchedulerJobManagementLog(s.logger).Warn(LogEventSchedulerJobMgmtFailedToScheduleJob).
-								WithFields(jobLogFieldsWithErr(job, scheduleErr)...).
-								Log()
-							// Keep the job in s.jobs so trigger-queue TriggerJob can retry instead of
-							// not_in_cache_after_retries.
-							scheduleErr = s.registerTriggeredJob(job)
-						}
-					} else {
-						scheduleErr = s.registerTriggeredJob(job)
-					}
-				} else {
-					if job.LastRunAt != nil {
-						scheduleErr = s.registerTriggeredJob(job)
-					} else {
-						scheduleErr = scheduleImmediate(job)
-					}
-				}
+				scheduleErr = s.scheduleOneTimeImmediateJob(job, reload, scheduleImmediate)
 			} else {
 				scheduleErr = scheduleImmediate(job)
 			}
@@ -663,6 +620,29 @@ func (s *Scheduler) tryScheduleJob(result map[string]any, h hydratedJob, reload 
 		return job, scheduleErr
 	}
 	return job, nil
+}
+
+func (s *Scheduler) scheduleOneTimeImmediateJob(job *ScheduledJob, reload bool, scheduleImmediate func(*ScheduledJob) error) error {
+	if IsTestBundleJob(job.ID) || job.Category == CategoryTesting {
+		// Test bundles must always stay register-only until explicitly triggered.
+		return s.registerTriggeredJob(job)
+	}
+	if !reload {
+		if job.LastRunAt != nil {
+			return s.registerTriggeredJob(job)
+		}
+		return scheduleImmediate(job)
+	}
+	if !oneTimeImmediateShouldStartOnReload(job, s.isImmediateDispatchPending(job.ID)) {
+		return s.registerTriggeredJob(job)
+	}
+	if err := scheduleImmediate(job); err != nil {
+		SchedulerJobManagementLog(s.logger).Warn(LogEventSchedulerJobMgmtFailedToScheduleJob).
+			WithFields(jobLogFieldsWithErr(job, err)...).
+			Log()
+		return s.registerTriggeredJob(job)
+	}
+	return nil
 }
 
 // normalizeCronScheduleExpr converts a 5-field cron expression into the 6-field
@@ -738,7 +718,7 @@ func (s *Scheduler) preserveMissingTimerJobsOnReload(ctx context.Context, missin
 		if prev.LastRunAt != nil && (live.LastRunAt == nil || prev.LastRunAt.After(*live.LastRunAt)) {
 			live.LastRunAt = prev.LastRunAt
 		}
-		_ = concurrency.RunInLockWithLogger(
+		logging.LogSwallowedError(concurrency.RunInLockWithLogger(
 			&s.jobsMu,
 			LockNameSchedulerLoadAndScheduleJobs,
 			lockLog,
@@ -765,7 +745,7 @@ func (s *Scheduler) preserveMissingTimerJobsOnReload(ctx context.Context, missin
 					Log()
 				return nil
 			},
-		)
+		))
 	}
 }
 

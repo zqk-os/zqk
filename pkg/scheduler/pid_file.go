@@ -115,7 +115,7 @@ func writePIDFile(projectRoot string) error {
 		return errfmt.Newf("failed to write PID file").Wrap(err)
 	}
 	if err := fileutil.Rename(tmpFile, pidFilePath); err != nil {
-		_ = fileutil.Remove(tmpFile)
+		logging.LogSwallowedError(fileutil.Remove(tmpFile))
 		return errfmt.Newf("failed to update PID file").Wrap(err)
 	}
 
@@ -413,9 +413,9 @@ func IsSchedulerRunning(projectRoot string) (isRunning bool, pid int, err error)
 			return true, pid, nil
 		}
 		// Process is dead or PID was reused by an unrelated process - clean up stale PID/keep-alive files.
-		_ = removePIDFile(projectRoot) //nolint:errcheck // Cleanup errors are non-critical
+		logging.LogSwallowedError(removePIDFile(projectRoot))
 		if projectRoot != emptyValue {
-			_ = RemoveKeepAlive(projectRoot) //nolint:errcheck // Cleanup errors are non-critical
+			logging.LogSwallowedError(RemoveKeepAlive(projectRoot))
 		}
 		return false, 0, nil
 	}
@@ -462,13 +462,13 @@ func WaitForSchedulerDaemonExit(projectRoot string, pid int, maxWait time.Durati
 	pollInterval := 200 * time.Millisecond
 	for time.Now().Before(deadline) {
 		if !IsDaemonProcessAlive(pid) {
-			_ = removePIDFile(projectRoot) //nolint:errcheck // best-effort stale PID file cleanup after daemon exit
+			logging.LogSwallowedError(removePIDFile(projectRoot))
 			return nil
 		}
 		time.Sleep(pollInterval)
 	}
 	if !IsDaemonProcessAlive(pid) {
-		_ = removePIDFile(projectRoot) //nolint:errcheck // best-effort stale PID file cleanup after wait deadline
+		logging.LogSwallowedError(removePIDFile(projectRoot))
 		return nil
 	}
 	return errfmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("scheduler daemon (PID %d) still running after %v wait; PID file kept — run zqk scheduler stop --force, or stop --wait --max-wait <longer>", pid, maxWait)))
@@ -518,7 +518,7 @@ func signalSchedulerByPIDWithReason(projectRoot string, sig syscall.Signal, reas
 		}
 	}
 	if !lockHeldByPID && !isTrackedSchedulerPIDFunc(pid) {
-		_ = removePIDFile(projectRoot) //nolint:errcheck // best-effort removal of stale non-scheduler PID file
+		logging.LogSwallowedError(removePIDFile(projectRoot))
 		return 0, fmt.Errorf("%w: pid %d is not a scheduler daemon", ErrSchedulerDown, pid)
 	}
 	proc, err := os.FindProcess(pid)
@@ -546,9 +546,9 @@ func ForceKillSchedulerByPID(projectRoot string) error {
 		return err
 	}
 	// Best effort cleanup so status/start don't keep seeing stale PID.
-	_ = removePIDFile(projectRoot)   //nolint:errcheck // best-effort PID file cleanup after stop signal
-	_ = RemoveKeepAlive(projectRoot) //nolint:errcheck // best-effort keepalive file cleanup after stop signal
-	_ = pid                          // logged by signalSchedulerByPIDWithReason
+	logging.LogSwallowedError(removePIDFile(projectRoot))
+	logging.LogSwallowedError(RemoveKeepAlive(projectRoot))
+	_ = pid // logged by signalSchedulerByPIDWithReason
 	return nil
 }
 
@@ -575,7 +575,7 @@ func writeKeepAlive(projectRoot string) error {
 		return errfmt.Newf("failed to write keep-alive file").Wrap(err)
 	}
 	if err := fileutil.Rename(tmpFile, keepAlivePath); err != nil {
-		_ = fileutil.Remove(tmpFile)
+		logging.LogSwallowedError(fileutil.Remove(tmpFile))
 		return errfmt.Newf("failed to update keep-alive file").Wrap(err)
 	}
 
@@ -633,7 +633,7 @@ func IsSchedulerAlive(projectRoot string) (bool, time.Time, error) {
 	}
 	if !running {
 		// Clean up stale keep-alive file if it exists
-		_ = removeKeepAlive(projectRoot) //nolint:errcheck // Cleanup errors are non-critical
+		logging.LogSwallowedError(removeKeepAlive(projectRoot))
 		return false, time.Time{}, nil
 	}
 
