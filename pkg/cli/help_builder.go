@@ -149,14 +149,7 @@ func (b *HelpBuilder) WithIncludeCommonFlags(include bool) *HelpBuilder {
 
 // ExcludeFlag excludes a flag from auto-discovery documentation
 func (b *HelpBuilder) ExcludeFlag(flagName string) *HelpBuilder {
-	if b == nil {
-		return nil
-	}
-	if b.excludeFlags == nil {
-		b.excludeFlags = make(map[string]bool)
-	}
-	b.excludeFlags[flagName] = true
-	return b
+	return b.ExcludeFlags(flagName)
 }
 
 // ExcludeFlags excludes multiple flags from auto-discovery documentation
@@ -224,77 +217,70 @@ func (b *HelpBuilder) BuildForCommand(cmd *cobra.Command) string {
 	width := b.getTerminalWidth()
 	var parts []string
 
-	// Add description (wrapped to terminal width)
 	if b.description != emptyValue {
 		wrappedDesc := b.wrapText(b.description, width, "")
-		parts = append(parts, wrappedDesc)
-		parts = append(parts, "") // Blank line
+		parts = append(parts, wrappedDesc, "")
 	}
 
-	// Auto-discover subcommands if enabled
 	if b.autoDiscoverSubcommands && cmd != nil {
-		subcommands := b.discoverSubcommands(cmd)
-		if len(subcommands) > 0 {
-			parts = append(parts, "Available Subcommands:")
-			for _, subcmd := range subcommands {
-				// Format subcommand line with wrapping for long descriptions
-				subcmdPrefix := fmt.Sprintf("  %-15s", subcmd.Use)
-				if subcmd.Short != emptyValue {
-					// Calculate available width for description (account for prefix + spacing)
-					descIndent := strings.Repeat(" ", len(subcmdPrefix)+2)
-					descWidth := width - len(descIndent)
-					if descWidth < 20 {
-						descWidth = 20
-					}
-
-					// Wrap the short description
-					wrappedShort := b.wrapText(subcmd.Short, descWidth+len(descIndent), descIndent)
-					lines := make([]string, 0)
-					for line := range strings.SplitSeq(wrappedShort, "\n") {
-						lines = append(lines, line)
-					}
-
-					// First line includes the subcommand name
-					if len(lines) > 0 {
-						parts = append(parts, subcmdPrefix+"  "+strings.TrimPrefix(lines[0], descIndent))
-						// Subsequent lines are already properly indented
-						for i := 1; i < len(lines); i++ {
-							parts = append(parts, lines[i])
-						}
-					}
-				} else {
-					parts = append(parts, subcmdPrefix)
-				}
-			}
-			parts = append(parts, "") // Blank line
-		}
+		parts = b.appendSubcommandsHelp(parts, cmd, width)
 	}
 
-	// Auto-discover flags if enabled
 	if b.autoDiscoverFlags && cmd != nil {
-		flagDocs := b.discoverFlags(cmd)
-		if flagDocs != emptyValue {
-			parts = append(parts, flagDocs)
-			parts = append(parts, "") // Blank line
+		if flagDocs := b.discoverFlags(cmd); flagDocs != emptyValue {
+			parts = append(parts, flagDocs, "")
 		}
 	}
 
-	// Add examples section if any examples exist
-	examplesHeaderEmitted := false
+	parts = b.appendExamplesHelp(parts)
 
-	// Generate spec-driven examples if enabled
+	for _, section := range b.sections {
+		parts = append(parts, fmt.Sprintf("%s:", section.Title))
+		parts = append(parts, b.wrapText(section.Content, width, "  "), "")
+	}
+
+	return strings.TrimRight(strings.Join(parts, "\n"), "\n")
+}
+
+func (b *HelpBuilder) appendSubcommandsHelp(parts []string, cmd *cobra.Command, width int) []string {
+	subcommands := b.discoverSubcommands(cmd)
+	if len(subcommands) == 0 {
+		return parts
+	}
+	parts = append(parts, "Available Subcommands:")
+	for _, subcmd := range subcommands {
+		subcmdPrefix := fmt.Sprintf("  %-15s", subcmd.Use)
+		if subcmd.Short == emptyValue {
+			parts = append(parts, subcmdPrefix)
+			continue
+		}
+		descIndent := strings.Repeat(" ", len(subcmdPrefix)+2)
+		descWidth := width - len(descIndent)
+		if descWidth < 20 {
+			descWidth = 20
+		}
+		wrappedShort := b.wrapText(subcmd.Short, descWidth+len(descIndent), descIndent)
+		var lines []string
+		for line := range strings.SplitSeq(wrappedShort, "\n") {
+			lines = append(lines, line)
+		}
+		if len(lines) > 0 {
+			parts = append(parts, subcmdPrefix+"  "+strings.TrimPrefix(lines[0], descIndent))
+			parts = append(parts, lines[1:]...)
+		}
+	}
+	return append(parts, "")
+}
+
+func (b *HelpBuilder) appendExamplesHelp(parts []string) []string {
+	examplesHeaderEmitted := false
 	if b.enableSpecExamples && b.specExampleKind != emptyValue {
-		specExamples := b.generateSpecExamples()
-		if len(specExamples) > 0 {
-			if !examplesHeaderEmitted {
-				parts = append(parts, "Examples:")
-				examplesHeaderEmitted = true
-			}
+		if specExamples := b.generateSpecExamples(); len(specExamples) > 0 {
+			parts = append(parts, "Examples:")
+			examplesHeaderEmitted = true
 			parts = append(parts, specExamples...)
 		}
 	}
-
-	// Add manual examples
 	if len(b.examples) > 0 {
 		if !examplesHeaderEmitted {
 			parts = append(parts, "Examples:")
@@ -304,29 +290,14 @@ func (b *HelpBuilder) BuildForCommand(cmd *cobra.Command) string {
 			if comment := exampleCommentLine(ex.Comment); comment != emptyValue {
 				parts = append(parts, fmt.Sprintf("  %s", comment))
 			}
-			// Replace placeholder with actual command name
 			command := strings.ReplaceAll(ex.Command, "%s", paths.CLICommandName)
 			parts = append(parts, fmt.Sprintf("  %s", command))
 		}
 	}
-
 	if examplesHeaderEmitted {
-		parts = append(parts, "") // Blank line after examples
+		parts = append(parts, "")
 	}
-
-	// Add additional sections (wrapped to terminal width)
-	for _, section := range b.sections {
-		parts = append(parts, fmt.Sprintf("%s:", section.Title))
-		wrappedContent := b.wrapText(section.Content, width, "  ")
-		parts = append(parts, wrappedContent)
-		parts = append(parts, "") // Blank line after section
-	}
-
-	// Join all parts
-	result := strings.Join(parts, "\n")
-	// Remove trailing newlines
-	result = strings.TrimRight(result, "\n")
-	return result
+	return parts
 }
 
 // discoverSubcommands discovers and returns visible subcommands
@@ -508,12 +479,11 @@ func (b *HelpBuilder) getTerminalWidth() int {
 
 	// Try to detect terminal width
 	width := defaultTerminalWidth // Default fallback
-	if w, _, err := term.GetSize(fileutil.TermFdInt(os.Stdout)); err == nil && w > 0 {
-		width = w
-	} else if w, _, err := term.GetSize(fileutil.TermFdInt(os.Stderr)); err == nil && w > 0 {
-		width = w
-	} else if w, _, err := term.GetSize(0); err == nil && w > 0 {
-		width = w
+	for _, fd := range []int{fileutil.TermFdInt(os.Stdout), fileutil.TermFdInt(os.Stderr), 0} {
+		if w, _, err := term.GetSize(fd); err == nil && w > 0 {
+			width = w
+			break
+		}
 	}
 
 	// Ensure minimum width

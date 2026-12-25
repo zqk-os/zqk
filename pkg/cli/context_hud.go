@@ -37,14 +37,13 @@ func EmitContextHUD(ctx context.Context, secCtx *pkgctx.SecurityContext, obj map
 
 	hud := color.New(color.FgHiYellow, color.Bold).Sprintf("[Mesh Context: %s] %s is %s object %s...", namespaceID, actor, action, targetID)
 
+	writer := io.Writer(os.Stderr)
 	if ctx != nil {
-		writer := logging.GetCommandOutputWriter(ctx)
-		if writer != nil {
-			_, _ = io.WriteString(writer, hud+"\n")
-			return
+		if ctxWriter := logging.GetCommandOutputWriter(ctx); ctxWriter != nil {
+			writer = ctxWriter
 		}
 	}
-
-	// Fallback if no context/logger provided
-	_, _ = os.Stderr.WriteString(hud + "\n")
+	if _, err := io.WriteString(writer, hud+"\n"); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }

@@ -428,13 +428,15 @@ func writeListOutput(w io.Writer, format string, items []map[string]any, groups 
 	}
 }
 
-func writeListJSON(w io.Writer, items []map[string]any, groups map[string][]map[string]any, grouped bool) error {
-	var payload any
+func buildListPayload(items []map[string]any, groups map[string][]map[string]any, grouped bool) any {
 	if grouped && groups != nil {
-		payload = map[string]any{listPayloadKeyGroups: groups}
-	} else {
-		payload = map[string]any{listPayloadKeyItems: items, listPayloadKeyCount: len(items)}
+		return map[string]any{listPayloadKeyGroups: groups}
 	}
+	return map[string]any{listPayloadKeyItems: items, listPayloadKeyCount: len(items)}
+}
+
+func writeListJSON(w io.Writer, items []map[string]any, groups map[string][]map[string]any, grouped bool) error {
+	payload := buildListPayload(items, groups, grouped)
 	data, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return err
@@ -445,12 +447,7 @@ func writeListJSON(w io.Writer, items []map[string]any, groups map[string][]map[
 }
 
 func writeListYAML(w io.Writer, items []map[string]any, groups map[string][]map[string]any, grouped bool) error {
-	var payload any
-	if grouped && groups != nil {
-		payload = map[string]any{listPayloadKeyGroups: groups}
-	} else {
-		payload = map[string]any{listPayloadKeyItems: items, listPayloadKeyCount: len(items)}
-	}
+	payload := buildListPayload(items, groups, grouped)
 	enc := yaml.NewEncoder(w)
 	enc.SetIndent(2)
 	return enc.Encode(payload)

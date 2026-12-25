@@ -13,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	yamlspec "github.com/zqk-os/zqk/pkg/specbuilder/yaml"
@@ -48,16 +49,18 @@ func GenerateCommandBuilderFromYAML(yamlPath, outputDir string) error {
 		return errfmt.Newf("failed to parse YAML").Wrap(err)
 	}
 
-	if schemaRef, ok := tempSpec["$schema"].(string); ok && schemaRef != emptyValue {
+	if schemaRef := objects.GetString(tempSpec, "$schema"); schemaRef != emptyValue {
 		validator := yamlspec.NewSchemaValidator(filepath.Join(paths.CLICommandSpecsDir, "schemas"))
-		_ = validator.ValidateYAML(yamlPath, schemaRef)
+		if valErr := validator.ValidateYAML(yamlPath, schemaRef); valErr != nil {
+			logging.LogSwallowedError(valErr)
+		}
 	}
 
 	_, isCRUD := tempSpec["operation_type"]
 
 	commandName := ResolveCommandBuilderName(tempSpec, yamlPath)
-	if override, ok := tempSpec["builder_name"].(string); ok && strings.TrimSpace(override) != "" {
-		commandName = strings.ReplaceAll(strings.TrimSpace(override), "-", "_")
+	if override := strings.TrimSpace(objects.GetString(tempSpec, "builder_name")); override != "" {
+		commandName = strings.ReplaceAll(override, "-", "_")
 	}
 	if commandName == "" {
 		return errfmt.Errorf("refusing to generate command builder with empty or numeric-CAS name from %s (use DNA under %s with name/use, or a non-numeric CSPEC id)", yamlPath, paths.CLICommandSpecsDir)
@@ -122,6 +125,82 @@ func initCommandBuilderBuf(buf *strings.Builder, name, commandName, packageName 
 	return resolveCommandUseName(name, commandName)
 }
 
+func writeBuilderHelpCode(buf *strings.Builder, short, description string, help *HelpSpec) {
+	if help == nil && description == "" {
+		return
+	}
+	effectiveShort := short
+	if help != nil && help.Short != "" {
+		effectiveShort = help.Short
+	}
+	fmt.Fprintf(buf, "\thelp := clipkg.DynamicHelpBuilder(%q)\n", effectiveShort)
+
+	if help != nil && len(help.Description) > 0 {
+		for _, l := range help.Description {
+			fmt.Fprintf(buf, "\thelp.WithDescriptionLines(%q)\n", l)
+		}
+	} else if description != "" {
+		lines := strings.Split(strings.TrimSpace(description), "\n")
+		for _, l := range lines {
+			fmt.Fprintf(buf, "\thelp.WithDescriptionLines(%q)\n", l)
+		}
+	}
+
+	if help != nil && len(help.Examples) > 0 {
+		for _, ex := range help.Examples {
+			fmt.Fprintf(buf, "\thelp.AddExample(%q, %q)\n", ex.Comment, ex.Command)
+		}
+	}
+
+	if help != nil && len(help.ExcludeFlags) > 0 {
+		for _, f := range help.ExcludeFlags {
+			fmt.Fprintf(buf, "\thelp.ExcludeFlag(%q)\n", f)
+		}
+	}
+
+	fmt.Fprintf(buf, "\tbuilder.WithHelpBuilder(help)\n")
+}
+
+func writeBuilderCommonFlagsCode(buf *strings.Builder, commonFlags bool, excludeFlags []string) {
+	if !commonFlags {
+		fmt.Fprintf(buf, "\tbuilder.WithCommonFlags(false, nil)\n")
+		return
+	}
+	if len(excludeFlags) == 0 {
+		fmt.Fprintf(buf, "\tbuilder.WithCommonFlagsDefault(cli.AddCommonFlags)\n")
+		return
+	}
+	fmt.Fprintf(buf, "\tbuilder.WithCommonFlagsExcluding(cli.AddCommonFlagsExcluding, []string{")
+	for i, f := range excludeFlags {
+		if i > 0 {
+			fmt.Fprintf(buf, ", ")
+		}
+		fmt.Fprintf(buf, "%q", f)
+	}
+	fmt.Fprintf(buf, "})\n")
+}
+
+func writeCommandPostBuildCode(buf *strings.Builder, spec *CommandSpec, int64Flags []FlagSpec) {
+	for _, f := range int64Flags {
+		fmt.Fprintf(buf, "\tcmd.Flags().Int64(%q, %d, %q)\n", f.Name, int64Default(f.Default), f.Description)
+	}
+	if spec.Hidden {
+		buf.WriteString("\tcmd.Hidden = true\n")
+	}
+	if spec.BuilderRunE != "" && isGoIdentifier(spec.BuilderRunE) {
+		fmt.Fprintf(buf, "\tcmd.RunE = %s\n", spec.BuilderRunE)
+	}
+	if spec.RequiresStorage != nil {
+		fmt.Fprintf(buf, "\tcli.RequireStorage(cmd, %t)\n", *spec.RequiresStorage)
+	}
+	if spec.RequiresSession != nil {
+		fmt.Fprintf(buf, "\tcli.RequireSession(cmd, %t)\n", *spec.RequiresSession)
+	}
+	if spec.RequiresSchedulerCheck != nil {
+		fmt.Fprintf(buf, "\tcli.RequireSchedulerCheck(cmd, %t)\n", *spec.RequiresSchedulerCheck)
+	}
+}
+
 func generateCommandBuilderCode(spec *CommandSpec, commandName, packageName string) string {
 	var buf strings.Builder
 	useName := initCommandBuilderBuf(&buf, spec.Name, commandName, packageName, spec.CommonFlags, spec.RequiresStorage, spec.RequiresSession, spec.RequiresSchedulerCheck)
@@ -130,7 +209,6 @@ func generateCommandBuilderCode(spec *CommandSpec, commandName, packageName stri
 	if spec.Short != "" {
 		fmt.Fprintf(&buf, "\tbuilder.WithShort(%q)\n", spec.Short)
 	}
-
 	if len(spec.Aliases) > 0 {
 		aliasArgs := make([]string, len(spec.Aliases))
 		for i, a := range spec.Aliases {
@@ -143,39 +221,7 @@ func generateCommandBuilderCode(spec *CommandSpec, commandName, packageName stri
 	if spec.Help != nil && len(spec.Help.ExcludeFlags) > 0 {
 		excludeFlags = spec.Help.ExcludeFlags
 	}
-
-	if spec.Help != nil || spec.Description != "" {
-		short := spec.Short
-		if spec.Help != nil && spec.Help.Short != "" {
-			short = spec.Help.Short
-		}
-		fmt.Fprintf(&buf, "\thelp := clipkg.DynamicHelpBuilder(%q)\n", short)
-
-		if spec.Help != nil && len(spec.Help.Description) > 0 {
-			for _, l := range spec.Help.Description {
-				fmt.Fprintf(&buf, "\thelp.WithDescriptionLines(%q)\n", l)
-			}
-		} else if spec.Description != "" {
-			lines := strings.Split(strings.TrimSpace(spec.Description), "\n")
-			for _, l := range lines {
-				fmt.Fprintf(&buf, "\thelp.WithDescriptionLines(%q)\n", l)
-			}
-		}
-
-		if spec.Help != nil && len(spec.Help.Examples) > 0 {
-			for _, ex := range spec.Help.Examples {
-				fmt.Fprintf(&buf, "\thelp.AddExample(%q, %q)\n", ex.Comment, ex.Command)
-			}
-		}
-
-		if len(excludeFlags) > 0 {
-			for _, f := range excludeFlags {
-				fmt.Fprintf(&buf, "\thelp.ExcludeFlag(%q)\n", f)
-			}
-		}
-
-		fmt.Fprintf(&buf, "\tbuilder.WithHelpBuilder(help)\n")
-	}
+	writeBuilderHelpCode(&buf, spec.Short, spec.Description, spec.Help)
 
 	if spec.Args != nil {
 		fmt.Fprintf(&buf, "\tbuilder.WithArgs(%s)\n", generateArgsCode(spec.Args))
@@ -193,55 +239,51 @@ func generateCommandBuilderCode(spec *CommandSpec, commandName, packageName stri
 		fmt.Fprintf(&buf, "\tbuilder.%s\n", generateFlagCode(f))
 	}
 
-	if spec.CommonFlags {
-		if len(excludeFlags) > 0 {
-			fmt.Fprintf(&buf, "\tbuilder.WithCommonFlagsExcluding(cli.AddCommonFlagsExcluding, []string{")
-			for i, f := range excludeFlags {
-				if i > 0 {
-					fmt.Fprintf(&buf, ", ")
-				}
-				fmt.Fprintf(&buf, "%q", f)
-			}
-			fmt.Fprintf(&buf, "})\n")
-		} else {
-			fmt.Fprintf(&buf, "\tbuilder.WithCommonFlagsDefault(cli.AddCommonFlags)\n")
-		}
-	} else {
-		fmt.Fprintf(&buf, "\tbuilder.WithCommonFlags(false, nil)\n")
-	}
-
+	writeBuilderCommonFlagsCode(&buf, spec.CommonFlags, excludeFlags)
 	if spec.QueryFlags {
 		fmt.Fprintf(&buf, "\tbuilder.WithQueryFlags()\n")
 	}
 
 	fmt.Fprintf(&buf, "\tcmd := builder.Build()\n")
-
-	for _, f := range int64Flags {
-		fmt.Fprintf(&buf, "\tcmd.Flags().Int64(%q, %d, %q)\n", f.Name, int64Default(f.Default), f.Description)
-	}
-	if spec.Hidden {
-		buf.WriteString("\tcmd.Hidden = true\n")
-	}
-	if spec.BuilderRunE != "" && isGoIdentifier(spec.BuilderRunE) {
-		fmt.Fprintf(&buf, "\tcmd.RunE = %s\n", spec.BuilderRunE)
-	}
-
-	if spec.RequiresStorage != nil {
-		fmt.Fprintf(&buf, "\tcli.RequireStorage(cmd, %t)\n", *spec.RequiresStorage)
-	}
-	if spec.RequiresSession != nil {
-		fmt.Fprintf(&buf, "\tcli.RequireSession(cmd, %t)\n", *spec.RequiresSession)
-	}
-	if spec.RequiresSchedulerCheck != nil {
-		fmt.Fprintf(&buf, "\tcli.RequireSchedulerCheck(cmd, %t)\n", *spec.RequiresSchedulerCheck)
-	}
+	writeCommandPostBuildCode(&buf, spec, int64Flags)
 
 	// Subcommands are intentionally NOT added here to avoid duplication
 	// when logic is added in Go implementation files. Subcommands should
 	// be added manually in the parent command's New...Cmd function.
-
 	fmt.Fprintf(&buf, "\treturn cmd\n}\n")
 	return buf.String()
+}
+
+func buildCRUDGeneratedFlagSet(spec *CRUDCommandSpec) map[string]bool {
+	generatedFlags := make(map[string]bool)
+	if spec.DataInput {
+		generatedFlags["file"] = true
+		generatedFlags["data"] = true
+	}
+	if spec.UpdateFlags {
+		generatedFlags["file"] = true
+		generatedFlags["data"] = true
+		generatedFlags[objects.FieldKeyField] = true
+		generatedFlags["auto-status"] = true
+	}
+	if spec.QueryFlags {
+		for _, flagName := range []string{
+			"filter", "sort-by", "sort-asc", "group-by", "group-limit",
+			"limit", "offset", "count", "ids-only",
+		} {
+			generatedFlags[flagName] = true
+		}
+	}
+	if spec.DryRun {
+		generatedFlags["dry-run"] = true
+	}
+	if spec.Cascade {
+		generatedFlags["cascade"] = true
+	}
+	if spec.UnlinkReferences {
+		generatedFlags["unlink-references"] = true
+	}
+	return generatedFlags
 }
 
 func generateCRUDCommandBuilderCode(spec *CRUDCommandSpec, commandName, packageName string) string {
@@ -255,60 +297,23 @@ func generateCRUDCommandBuilderCode(spec *CRUDCommandSpec, commandName, packageN
 	if spec.UpdateFlags {
 		fmt.Fprintf(&buf, "\tbuilder.WithUpdateFlags()\n")
 	}
-
 	if spec.QueryFlags {
 		fmt.Fprintf(&buf, "\tbuilder.WithQueryFlags()\n")
 	}
-
 	if spec.DryRun {
 		fmt.Fprintf(&buf, "\tbuilder.WithDryRunFlag()\n")
 	}
-
 	if spec.Cascade {
 		fmt.Fprintf(&buf, "\tbuilder.WithCascadeFlag()\n")
 	}
-
 	if spec.UnlinkReferences {
 		fmt.Fprintf(&buf, "\tbuilder.WithUnlinkReferencesFlag()\n")
 	}
-
 	if spec.CommonFlags {
 		fmt.Fprintf(&buf, "\tbuilder.WithCommonFlagsDefault(cli.AddCommonFlags)\n")
 	}
 
-	// Generate custom flags, skipping those that clash with built-in flags
-	generatedFlags := make(map[string]bool)
-	if spec.DataInput {
-		generatedFlags["file"] = true
-		generatedFlags["data"] = true
-	}
-	if spec.UpdateFlags {
-		generatedFlags["file"] = true
-		generatedFlags["data"] = true
-		generatedFlags[objects.FieldKeyField] = true
-		generatedFlags["auto-status"] = true
-	}
-	if spec.QueryFlags {
-		generatedFlags["filter"] = true
-		generatedFlags["sort-by"] = true
-		generatedFlags["sort-asc"] = true
-		generatedFlags["group-by"] = true
-		generatedFlags["group-limit"] = true
-		generatedFlags["limit"] = true
-		generatedFlags["offset"] = true
-		generatedFlags["count"] = true
-		generatedFlags["ids-only"] = true
-	}
-	if spec.DryRun {
-		generatedFlags["dry-run"] = true
-	}
-	if spec.Cascade {
-		generatedFlags["cascade"] = true
-	}
-	if spec.UnlinkReferences {
-		generatedFlags["unlink-references"] = true
-	}
-
+	generatedFlags := buildCRUDGeneratedFlagSet(spec)
 	for _, f := range spec.Flags {
 		if !generatedFlags[f.Name] {
 			fmt.Fprintf(&buf, "\tbuilder.%s\n", generateFlagCode(f))
@@ -318,43 +323,7 @@ func generateCRUDCommandBuilderCode(spec *CRUDCommandSpec, commandName, packageN
 	if spec.Short != "" {
 		fmt.Fprintf(&buf, "\tbuilder.WithShort(%q)\n", spec.Short)
 	}
-
-	if spec.Help != nil || spec.Description != "" {
-		short := spec.Short
-		if spec.Help != nil && spec.Help.Short != "" {
-			short = spec.Help.Short
-		}
-		fmt.Fprintf(&buf, "\thelp := clipkg.DynamicHelpBuilder(%q)\n", short)
-
-		if spec.Help != nil && len(spec.Help.Description) > 0 {
-			for _, l := range spec.Help.Description {
-				fmt.Fprintf(&buf, "\thelp.WithDescriptionLines(%q)\n", l)
-			}
-		} else if spec.Description != "" {
-			lines := strings.Split(strings.TrimSpace(spec.Description), "\n")
-			for _, l := range lines {
-				fmt.Fprintf(&buf, "\thelp.WithDescriptionLines(%q)\n", l)
-			}
-		}
-
-		if spec.Help != nil && len(spec.Help.Examples) > 0 {
-			for _, ex := range spec.Help.Examples {
-				fmt.Fprintf(&buf, "\thelp.AddExample(%q, %q)\n", ex.Comment, ex.Command)
-			}
-		}
-
-		var excludeFlags []string
-		if spec.Help != nil && len(spec.Help.ExcludeFlags) > 0 {
-			excludeFlags = spec.Help.ExcludeFlags
-		}
-		if len(excludeFlags) > 0 {
-			for _, f := range excludeFlags {
-				fmt.Fprintf(&buf, "\thelp.ExcludeFlag(%q)\n", f)
-			}
-		}
-
-		fmt.Fprintf(&buf, "\tbuilder.WithHelpBuilder(help)\n")
-	}
+	writeBuilderHelpCode(&buf, spec.Short, spec.Description, spec.Help)
 
 	fmt.Fprintf(&buf, "\treturn builder.Build()\n}\n")
 	return buf.String()

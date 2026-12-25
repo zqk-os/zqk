@@ -33,13 +33,9 @@ func (h *TimeoutHook) SetEnabled(enabled bool) {
 	if h == nil {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&h.mu, LockNameTimeoutHookSetEnabled, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			h.enabled = enabled
-			return nil
-		},
-	)
+	runInSystemLock(&h.mu, LockNameTimeoutHookSetEnabled, func() {
+		h.enabled = enabled
+	})
 }
 
 // SetMaxTimeout sets the maximum timeout for commands
@@ -47,13 +43,9 @@ func (h *TimeoutHook) SetMaxTimeout(timeout time.Duration) {
 	if h == nil || timeout < 0 {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&h.mu, LockNameTimeoutHookSetMaxTimeout, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			h.maxTimeout = timeout
-			return nil
-		},
-	)
+	runInSystemLock(&h.mu, LockNameTimeoutHookSetMaxTimeout, func() {
+		h.maxTimeout = timeout
+	})
 }
 
 // SetCommandTimeout sets a specific timeout for a command (e.g., "mcp serve" -> 5m)
@@ -62,16 +54,12 @@ func (h *TimeoutHook) SetCommandTimeout(command string, timeout time.Duration) {
 	if h == nil || timeout < 0 {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&h.mu, LockNameTimeoutHookSetCommandTimeout, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if h.commandTimeouts == nil {
-				h.commandTimeouts = make(map[string]time.Duration)
-			}
-			h.commandTimeouts[command] = timeout
-			return nil
-		},
-	)
+	runInSystemLock(&h.mu, LockNameTimeoutHookSetCommandTimeout, func() {
+		if h.commandTimeouts == nil {
+			h.commandTimeouts = make(map[string]time.Duration)
+		}
+		h.commandTimeouts[command] = timeout
+	})
 }
 
 // SetMetricsStore sets the metrics store
@@ -79,13 +67,9 @@ func (h *TimeoutHook) SetMetricsStore(store MetricsStore) {
 	if h == nil {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&h.mu, LockNameTimeoutHookSetMetricsStore, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			h.metricsStore = store
-			return nil
-		},
-	)
+	runInSystemLock(&h.mu, LockNameTimeoutHookSetMetricsStore, func() {
+		h.metricsStore = store
+	})
 }
 
 // getMetricsStore returns the configured metrics store safely under read lock.

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"gopkg.in/yaml.v3"
 )
@@ -133,7 +134,9 @@ func FormatKindFieldsSegregatedYAML(kindFields *objects.KindFields) ([]byte, err
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(data); err != nil {
-		_ = enc.Close()
+		if closeErr := enc.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
 		return nil, err
 	}
 	if err := enc.Close(); err != nil {

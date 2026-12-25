@@ -130,12 +130,7 @@ func (b *FlagBag) StringArray(cmd *cobra.Command, name string) []string {
 
 // StringSlice reads a stringSlice or stringArray flag.
 func (b *FlagBag) StringSlice(cmd *cobra.Command, name string) []string {
-	if !b.ready(cmd) {
-		return nil
-	}
-	v, err := GetStringList(cmd, name)
-	b.fail(name, err)
-	return v
+	return b.StringArray(cmd, name)
 }
 
 // StringSliceTrimmed reads a stringSlice flag, trims each entry, and drops empties.

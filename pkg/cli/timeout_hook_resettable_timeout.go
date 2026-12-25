@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -26,26 +25,18 @@ var (
 
 // setTimeoutResetFunc sets the timeout reset function (thread-safe)
 func setTimeoutResetFunc(fn func()) {
-	_ = concurrency.RunInLockWithLogger(
-		&timeoutResetFuncMu, LockNameTimeoutHookSetResetFunc, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			timeoutResetFunc = fn
-			return nil
-		},
-	)
+	runInSystemLock(&timeoutResetFuncMu, LockNameTimeoutHookSetResetFunc, func() {
+		timeoutResetFunc = fn
+	})
 }
 
 // ResetTimeout resets the timeout for the current server command (if any)
 // This should be called whenever the server receives client activity
 func ResetTimeout() {
 	var resetFunc func()
-	_ = concurrency.RunInLockWithLogger(
-		&timeoutResetFuncMu, LockNameTimeoutHookGetResetFunc, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			resetFunc = timeoutResetFunc
-			return nil
-		},
-	)
+	runInSystemLock(&timeoutResetFuncMu, LockNameTimeoutHookGetResetFunc, func() {
+		resetFunc = timeoutResetFunc
+	})
 	if resetFunc != nil {
 		resetFunc()
 	}
@@ -53,25 +44,17 @@ func ResetTimeout() {
 
 // setServerContext stores the server context (for graceful shutdown on timeout)
 func setServerContext(ctx context.Context) {
-	_ = concurrency.RunInLockWithLogger(
-		&timeoutResetFuncMu, LockNameTimeoutHookSetServerContext, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			serverContext = ctx
-			return nil
-		},
-	)
+	runInSystemLock(&timeoutResetFuncMu, LockNameTimeoutHookSetServerContext, func() {
+		serverContext = ctx
+	})
 }
 
 // GetServerContext returns the current server context (for checking cancellation)
 func GetServerContext() context.Context {
 	var ctx context.Context
-	_ = concurrency.RunInLockWithLogger(
-		&timeoutResetFuncMu, LockNameTimeoutHookGetServerContext, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			ctx = serverContext
-			return nil
-		},
-	)
+	runInSystemLock(&timeoutResetFuncMu, LockNameTimeoutHookGetServerContext, func() {
+		ctx = serverContext
+	})
 	return ctx
 }
 
