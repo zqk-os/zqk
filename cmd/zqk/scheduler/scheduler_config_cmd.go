@@ -34,8 +34,12 @@ func runConfig(cmd *cobra.Command, args []string) error {
 		return errfmt.Newf("failed to load scheduler config").Wrap(err)
 	}
 
-	jobsPausedSet, _ := cmd.Flags().GetBool("jobs-paused")
-	noJobsPausedSet, _ := cmd.Flags().GetBool("no-jobs-paused")
+	var flags optionalFlagBag
+	jobsPausedSet := flags.Bool(cmd, "jobs-paused")
+	noJobsPausedSet := flags.Bool(cmd, "no-jobs-paused")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 	if jobsPausedSet && noJobsPausedSet {
 		return errfmt.Errorf("cannot set both --jobs-paused and --no-jobs-paused")
 	}
@@ -46,22 +50,19 @@ func runConfig(cmd *cobra.Command, args []string) error {
 	}
 	logger := logging.GetLoggerFromProfile(profile)
 
-	if jobsPausedSet {
-		config.JobsPaused = true
+	if jobsPausedSet || noJobsPausedSet {
+		config.JobsPaused = jobsPausedSet
 		if err := saveSchedulerConfig(projectRoot, config); err != nil {
 			return errfmt.Newf("failed to save scheduler config").Wrap(err)
 		}
-		_ = schedulerpkg.WriteReloadConfigRequest(projectRoot) // notify daemon so it picks up within seconds
-		schedulerpkg.SLog(logger).Info("Set jobs_paused=true; running daemon will pick up within a few seconds (no restart required)").
-			String("config_path", filepath.Join(projectRoot, paths.ProjectDataDir, paths.SchedulerDir, paths.SchedulerConfigFile)).
-			Log()
-	} else if noJobsPausedSet {
-		config.JobsPaused = false
-		if err := saveSchedulerConfig(projectRoot, config); err != nil {
-			return errfmt.Newf("failed to save scheduler config").Wrap(err)
+		if reloadErr := schedulerpkg.WriteReloadConfigRequest(projectRoot); reloadErr != nil {
+			logging.LogSwallowedError(reloadErr)
 		}
-		_ = schedulerpkg.WriteReloadConfigRequest(projectRoot) // notify daemon so it reschedules within seconds
-		schedulerpkg.SLog(logger).Info("Set jobs_paused=false; running daemon will reschedule timer/immediate jobs within a few seconds (no restart required)").
+		logMsg := "Set jobs_paused=false; running daemon will reschedule timer/immediate jobs within a few seconds (no restart required)"
+		if jobsPausedSet {
+			logMsg = "Set jobs_paused=true; running daemon will pick up within a few seconds (no restart required)"
+		}
+		schedulerpkg.SLog(logger).Info(logMsg).
 			String("config_path", filepath.Join(projectRoot, paths.ProjectDataDir, paths.SchedulerDir, paths.SchedulerConfigFile)).
 			Log()
 	}

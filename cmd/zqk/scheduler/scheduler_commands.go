@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/zqk-os/zqk/pkg/cliapp"
-
 	"github.com/spf13/cobra"
 	bldr_cli_cmd_v1 "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	_ "github.com/zqk-os/zqk/pkg/mcp"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
@@ -157,17 +157,25 @@ func runRestart(cmd *cobra.Command, args []string) error {
 	// 1. If host service is registered, use host service restart
 	if entry, err := hostservice.ResolveEntry(projectRoot); err == nil && entry.UnitLabel != "" {
 		adapter := hostservice.NewAdapter()
-		_ = adapter.Stop(entry)
+		if stopErr := adapter.Stop(entry); stopErr != nil {
+			logging.LogSwallowedError(stopErr)
+		}
 		if err := adapter.Start(entry); err != nil {
 			return errfmt.Newf("failed to restart scheduler host service").Wrap(err)
 		}
-		_, _ = hostservice.SetEntryDesiredState(entry.RootID, hostservice.DesiredStateEnabled)
+		if _, stateErr := hostservice.SetEntryDesiredState(entry.RootID, hostservice.DesiredStateEnabled); stateErr != nil {
+			logging.LogSwallowedError(stateErr)
+		}
 		return cli.WriteOutput(cmd, []byte(fmt.Sprintf("Restarted scheduler host service: %s\n", entry.UnitLabel)))
 	}
 
 	// 2. Otherwise stop standalone daemon, then start
 	if err := stopScheduler(ctx, cmd); err != nil {
-		force, _ := cmd.Flags().GetBool("force")
+		var flags optionalFlagBag
+		force := flags.Bool(cmd, "force")
+		if flagErr := flags.Err(); flagErr != nil {
+			return flagErr
+		}
 		if !force {
 			return err
 		}

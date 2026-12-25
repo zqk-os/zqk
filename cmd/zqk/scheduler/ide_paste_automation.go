@@ -334,24 +334,19 @@ func humanShortIDEPasteTokens(tokens []string) string {
 			optCount++
 		}
 	}
-	out := strings.Join(parts, ", ")
-	if optCount == 2 {
-		if out != "" {
-			out += ", "
-		}
-		out += "⌥⌘E×2"
-	} else if optCount == 1 {
-		if out != "" {
-			out += ", "
-		}
-		out += "⌥⌘E"
-	} else if optCount > 2 {
-		if out != "" {
-			out += ", "
-		}
-		out += fmt.Sprintf("⌥⌘E×%d", optCount)
+	var optLabel string
+	switch {
+	case optCount == 1:
+		optLabel = "⌥⌘E"
+	case optCount == 2:
+		optLabel = "⌥⌘E×2"
+	case optCount > 2:
+		optLabel = fmt.Sprintf("⌥⌘E×%d", optCount)
 	}
-	return out
+	if optLabel != "" {
+		parts = append(parts, optLabel)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // validateBuiltIDEPasteScript checks the generated AppleScript matches the requested token keystrokes.

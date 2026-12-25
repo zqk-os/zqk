@@ -8,6 +8,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
 )
@@ -35,7 +36,11 @@ func runIssuesBundleHealth(cliCtx *cli.Context, cmd *cobra.Command) error {
 			return errfmt.Errorf("project root not found")
 		}
 	}
-	limit, _ := cmd.Flags().GetInt("health-limit")
+	var flags optionalFlagBag
+	limit := flags.Int(cmd, "health-limit")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 	rep, err := schedulerpkg.CompareIssuesToBundleHealth(projectRoot, limit)
 	if err != nil {
 		return err
@@ -49,7 +54,10 @@ func runIssuesBundleHealth(cliCtx *cli.Context, cmd *cobra.Command) error {
 			rep.HealthLinesScanned, rep.HealthMaxLines)
 	}
 
-	payload, _ := schedulerpkg.ReadIssues(projectRoot)
+	payload, err := schedulerpkg.ReadIssues(projectRoot)
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
 	if payload == nil || len(payload.Issues) == 0 {
 		b.WriteString("issues.json: no open issues (or file ok/empty). Nothing to compare.\n")
 		return cli.WriteOutput(cmd, []byte(b.String()))

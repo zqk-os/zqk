@@ -132,15 +132,15 @@ func startSchedulerInBackground(ctx *cli.Context, cmd *cobra.Command) error {
 	// Child must run in foreground (the actual daemon); otherwise it would default to background and fork again.
 	args := detachedDaemonStartArgs(daemonExe)
 
-	minimal, errMinimal := cmd.Flags().GetBool("minimal")
-	if errMinimal != nil {
-		return errfmt.Newf("failed to parse 'minimal' flag").Wrap(errMinimal)
+	var flags optionalFlagBag
+	minimal := flags.Bool(cmd, "minimal")
+	testID := flags.String(cmd, "test-id")
+	if err := flags.Err(); err != nil {
+		return err
 	}
 	if minimal {
 		args = append(args, "--minimal")
 	}
-
-	testID, _ := cmd.Flags().GetString("test-id")
 	if testID != "" {
 		args = append(args, "--test-id="+testID)
 	}
@@ -171,6 +171,12 @@ func startSchedulerInBackground(ctx *cli.Context, cmd *cobra.Command) error {
 		return cmdCtx.Err()
 	case <-bootTimer.C:
 	}
+
+	reportBackgroundDaemonStartResult(cmd, projectRoot, daemonExe)
+	return nil
+}
+
+func reportBackgroundDaemonStartResult(cmd *cobra.Command, projectRoot, daemonExe string) {
 	running, pid, errRunningCheck := schedulerpkg.IsSchedulerRunning(projectRoot)
 	if errRunningCheck != nil {
 		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
@@ -204,7 +210,7 @@ func startSchedulerInBackground(ctx *cli.Context, cmd *cobra.Command) error {
 				schedulerpkg.SLog(logger).Debug("Failed to write scheduler status output").WithError(err).Log()
 			}
 		}, 2*time.Second)
-		return nil
+		return
 	}
 
 	// Process not running or crashed - check daemon log for errors (max wait to avoid blocking)
@@ -219,7 +225,6 @@ func startSchedulerInBackground(ctx *cli.Context, cmd *cobra.Command) error {
 			schedulerpkg.SLog(logger).Debug("Failed to write scheduler exit warning").WithError(err).Log()
 		}
 	}, 2*time.Second)
-	return nil
 }
 
 // StartSchedulerDaemonForRoot starts the scheduler daemon for the given project root in a detached child process.
@@ -297,7 +302,9 @@ func configureSchedulerDaemonExec(execCmd *exec.Cmd, projectRoot, contextLabel s
 	execCmd.Stdin = devNull
 	closeDup, err := attachSchedulerDaemonStdioToDevNull(execCmd, projectRoot)
 	if err != nil {
-		_ = devNull.Close() //nolint:errcheck // best-effort cleanup on error path
+		if closeErr := devNull.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
 		return nil, err
 	}
 	cleanup := func() {
