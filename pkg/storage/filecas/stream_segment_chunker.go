@@ -13,6 +13,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -119,7 +120,7 @@ func NewStreamSegmentCASMembrane(kindDir string) *StreamSegmentCASMembrane {
 		chunker:     NewStreamSegmentChunker(DefaultStreamSegmentChunkSize),
 		mappings:    make(map[string]*StreamSegmentMapping),
 	}
-	_ = m.loadMappings()
+	logging.LogSwallowedError(m.loadMappings())
 	return m
 }
 
@@ -354,7 +355,7 @@ func compressPayload(data []byte) ([]byte, error) {
 	var buf bytes.Buffer
 	w := zlib.NewWriter(&buf)
 	if _, err := w.Write(data); err != nil {
-		_ = w.Close()
+		logging.LogSwallowedError(w.Close())
 		return nil, err
 	}
 	if err := w.Close(); err != nil {
