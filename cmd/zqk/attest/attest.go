@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/authcred"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -60,9 +61,13 @@ func resolveIdentity(cmd *cobra.Command, projectRoot string) guard.IdentityRecor
 func newRecordCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewAttestRecordCommandBuilder()
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
-		files, _ := cmd.Flags().GetStringSlice("files")
-		reason, _ := cmd.Flags().GetString("reason")
-		jsonOut, _ := cmd.Flags().GetBool("json")
+		var flags clipkg.FlagBag
+		files := flags.StringSlice(cmd, "files")
+		reason := flags.String(cmd, "reason")
+		jsonOut := flags.Bool(cmd, "json")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 
 		proc, projectRoot, err := cli.ProcessorWithProjectRoot(cmd, resolveProjectRoot)
 		if err != nil {
@@ -100,10 +105,14 @@ func newVerifyCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewAttestVerifyCommandBuilder()
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		staged, commitRange, attestID := cli.AttestationSelectionFlags(cmd)
-		overridePath, _ := cmd.Flags().GetString("override")
-		pubKeyRef, _ := cmd.Flags().GetString("pub-key-ref")
-		protectedPathsRef, _ := cmd.Flags().GetString("protected-paths-ref")
-		writePreCommit, _ := cmd.Flags().GetBool("write-precommit")
+		var flags clipkg.FlagBag
+		overridePath := flags.String(cmd, "override")
+		pubKeyRef := flags.String(cmd, "pub-key-ref")
+		protectedPathsRef := flags.String(cmd, "protected-paths-ref")
+		writePreCommit := flags.Bool(cmd, "write-precommit")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 		jsonOut, projectRoot, err := cli.JSONOutputAndProjectRoot(cmd, resolveProjectRoot)
 		if err != nil {
 			return err
@@ -119,7 +128,9 @@ func newVerifyCmd() *cobra.Command {
 			WritePreCommit:    writePreCommit,
 		})
 		if jsonOut && res != nil {
-			_ = printJSON(cmd, res)
+			if err := printJSON(cmd, res); err != nil && verifyErr == nil {
+				return err
+			}
 			return verifyErr
 		}
 		if res != nil {
@@ -147,9 +158,13 @@ func newDisparityCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewAttestDisparityCommandBuilder()
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		staged, commitRange, attestID := cli.AttestationSelectionFlags(cmd)
-		reason, _ := cmd.Flags().GetString("reason")
-		expiresInStr, _ := cmd.Flags().GetString("expires-in")
-		jsonOut, _ := cmd.Flags().GetBool("json")
+		var flags clipkg.FlagBag
+		reason := flags.String(cmd, "reason")
+		expiresInStr := flags.String(cmd, "expires-in")
+		jsonOut := flags.Bool(cmd, "json")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 
 		return cli.WithExpiresInDuration(expiresInStr, func(expiresIn time.Duration) error {
 			projectRoot, err := resolveProjectRoot(cmd)

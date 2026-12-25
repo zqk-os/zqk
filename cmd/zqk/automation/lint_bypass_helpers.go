@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/spf13/cobra"
-	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -101,16 +100,10 @@ func validateLintBypassAuditFlags(flags *LintBypassAuditFlags) error {
 
 // createLintBypassAuditEvent creates the audit event via coordinator
 func createLintBypassAuditEvent(ctx context.Context, projectRoot string, flags *LintBypassAuditFlags) error {
-	// Get storage provider for coordinator
-	storageFactory, err := storage.NewStorageFactory(ctx, projectRoot)
+	// Get storage provider for coordinator via DI provider
+	storageProvider, err := automationStorageProvider(ctx, projectRoot)
 	if err != nil {
-		// Best effort - fall back to direct call if storage factory fails
-		return storage.CreateLintBypassAuditEvent(projectRoot, flags.GitUser, flags.GitEmail, flags.CommitMessage, flags.Files)
-	}
-
-	storageProvider := storageFactory.GetStorage()
-	if storageProvider == nil {
-		// Best effort - fall back to direct call if storage provider is nil
+		// Best effort - fall back to direct call if storage provider creation fails
 		return storage.CreateLintBypassAuditEvent(projectRoot, flags.GitUser, flags.GitEmail, flags.CommitMessage, flags.Files)
 	}
 
@@ -131,11 +124,5 @@ func createLintBypassAuditEvent(ctx context.Context, projectRoot string, flags *
 
 // outputAuditSuccess outputs success message
 func outputAuditSuccess(cmd *cobra.Command, projectRoot string) {
-	if cli.IsQuiet(cmd) {
-		return
-	}
-
-	msg := "Created lint bypass audit event\n"
-	//nolint:errcheck // Output errors are non-critical
-	_ = cli.WriteOutput(cmd, []byte(msg))
+	writeNonQuietOutput(cmd, "Created lint bypass audit event\n")
 }

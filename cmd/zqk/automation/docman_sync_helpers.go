@@ -10,7 +10,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/docman"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
-	"github.com/zqk-os/zqk/pkg/storage"
 )
 
 // DocmanSyncFlags contains parsed docman-sync command flags
@@ -71,6 +70,16 @@ func getCommandContext(cmd *cobra.Command) context.Context {
 	return cmdCtx
 }
 
+func writeNonQuietOutput(cmd *cobra.Command, msg string) {
+	if cli.IsQuiet(cmd) {
+		return
+	}
+	if err := cli.WriteOutput(cmd, []byte(msg)); err != nil {
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		logging.Fluent(logger).Debug("failed to write automation command output").WithError(err).Log()
+	}
+}
+
 // checkGitAwareSync checks if git-aware sync should proceed
 func checkGitAwareSync(cmd *cobra.Command, projectRoot string, gitAware bool, logger logging.Logger) bool {
 	if !gitAware {
@@ -89,25 +98,24 @@ func checkGitAwareSync(cmd *cobra.Command, projectRoot string, gitAware bool, lo
 
 	if !hasMarkdown {
 		// No markdown files staged, exit silently (success)
-		if !cli.IsQuiet(cmd) {
-			msg := "No markdown files staged, skipping docman-sync\n"
-			//nolint:errcheck // Output errors are non-critical
-			_ = cli.WriteOutput(cmd, []byte(msg))
-		}
+		writeNonQuietOutput(cmd, "No markdown files staged, skipping docman-sync\n")
 		return false
 	}
 
 	return true
 }
 
+// automationStorageProvider resolves an ObjectStorageProvider for automation
+// commands via the cliapp factory DI provider (overridable in tests).
+var automationStorageProvider = cli.NewStorageProviderFromFactory
+
 // initializeDocmanRegistry initializes the docman registry
 func initializeDocmanRegistry(projectRoot string) (*docman.Registry, error) {
-	// Initialize storage provider via StorageFactory for unified storage routing
-	factory, err := storage.NewStorageFactory(context.Background(), projectRoot) // Background: request-or-shutdown derived
+	// Initialize storage provider via DI provider for unified storage routing
+	storageProvider, err := automationStorageProvider(context.Background(), projectRoot) // Background: request-or-shutdown derived
 	if err != nil {
 		return nil, errfmt.Newf("failed to initialize storage factory").Wrap(err)
 	}
-	storageProvider := factory.GetStorageForKind("doc_entry")
 
 	// Create registry
 	registry := docman.NewRegistry(storageProvider, projectRoot)
@@ -127,11 +135,7 @@ func updateExistingDocEntries(cmd *cobra.Command, registry *docman.Registry, cmd
 		return false, errfmt.Newf("failed to update existing entries").Wrap(err)
 	}
 
-	if !cli.IsQuiet(cmd) {
-		msg := fmt.Sprintf("Updated %d doc_entry objects with missing reference fields\n", updated)
-		//nolint:errcheck // Output errors are non-critical
-		_ = cli.WriteOutput(cmd, []byte(msg))
-	}
+	writeNonQuietOutput(cmd, fmt.Sprintf("Updated %d doc_entry objects with missing reference fields\n", updated))
 
 	// If only updating, return here (unless check-only or dry-run)
 	if !dryRun && !checkOnly {
@@ -159,35 +163,22 @@ func registerDocumentation(registry *docman.Registry, cmdCtx context.Context, pr
 // handleCheckOnlyMode handles check-only mode
 func handleCheckOnlyMode(cmd *cobra.Command, created int) error {
 	if created > 0 {
-		if !cli.IsQuiet(cmd) {
-			msg := fmt.Sprintf("Documentation registration needed: %d files need registration\n", created)
-			//nolint:errcheck // Output errors are non-critical
-			_ = cli.WriteOutput(cmd, []byte(msg))
-		}
+		writeNonQuietOutput(cmd, fmt.Sprintf("Documentation registration needed: %d files need registration\n", created))
 		return errfmt.Errorf("documentation registration needed: %d files need registration", created)
 	}
 
-	if !cli.IsQuiet(cmd) {
-		msg := "All documentation is registered\n"
-		//nolint:errcheck // Output errors are non-critical
-		_ = cli.WriteOutput(cmd, []byte(msg))
-	}
+	writeNonQuietOutput(cmd, "All documentation is registered\n")
 
 	return nil
 }
 
 // outputRegistrationResults outputs the registration results
 func outputRegistrationResults(cmd *cobra.Command, created, skipped int, dryRun bool) {
-	if cli.IsQuiet(cmd) {
-		return
-	}
-
 	var msg string
 	if dryRun {
 		msg = fmt.Sprintf("Would create %d doc_entry objects\nWould skip %d files (already registered)\n", created, skipped)
 	} else {
 		msg = fmt.Sprintf("Created %d doc_entry objects\nSkipped %d files (already registered)\n", created, skipped)
 	}
-	//nolint:errcheck // Output errors are non-critical
-	_ = cli.WriteOutput(cmd, []byte(msg))
+	writeNonQuietOutput(cmd, msg)
 }
