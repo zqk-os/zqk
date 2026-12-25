@@ -83,7 +83,7 @@ func (s *StorageInbox) ListPending() []TDEEnvelope {
 		return nil
 	}
 	ctx := context.Background()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	filter := storage.ListFilter{
 		Kind: "tde_envelope",

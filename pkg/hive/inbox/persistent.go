@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
-
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -69,13 +69,17 @@ func NewPersistentInbox(stateDir string) (*PersistentInbox, error) {
 		if len(line) > 0 {
 			var ev TDEEvent
 			if err := json.Unmarshal(line, &ev); err == nil {
+				var replayErr error
 				switch ev.Op {
 				case OpSubmit:
-					_ = inner.Submit(ev.Envelope)
+					replayErr = inner.Submit(ev.Envelope)
 				case OpApprove:
-					_ = inner.Approve(ev.EnvelopeID)
+					replayErr = inner.Approve(ev.EnvelopeID)
 				case OpReject:
-					_ = inner.Reject(ev.EnvelopeID, ev.Reason)
+					replayErr = inner.Reject(ev.EnvelopeID, ev.Reason)
+				}
+				if replayErr != nil {
+					logging.LogSwallowedError(replayErr)
 				}
 			}
 		}
@@ -83,7 +87,9 @@ func NewPersistentInbox(stateDir string) (*PersistentInbox, error) {
 			if readErr == io.EOF {
 				break
 			}
-			_ = file.Close()
+			if closeErr := file.Close(); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
 			return nil, fmt.Errorf("failed to replay inbox log: %w", readErr)
 		}
 	}
@@ -109,7 +115,9 @@ func (p *PersistentInbox) writeEventLocked(ev TDEEvent) error {
 	_, err = p.logFile.Write(data)
 	if err == nil {
 		// Sync to disk to ensure durability across reboots
-		_ = p.logFile.Sync()
+		if syncErr := p.logFile.Sync(); syncErr != nil {
+			logging.LogSwallowedError(syncErr)
+		}
 	}
 	return err
 }
