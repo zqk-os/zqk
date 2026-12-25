@@ -516,6 +516,20 @@ func (idx *IDIndex) RefreshIfChanged() bool {
 	if idx == nil || idx.FilePath == emptyValue {
 		return false
 	}
+	// While a ref-counted bulk seeding/restore guard is active, this process is
+	// actively populating idx.Mappings in memory ahead of asynchronous queue flushes.
+	// Reloading an older disk snapshot mid-batch would discard unflushed in-memory
+	// mappings and trigger unnecessary directory scans.
+	if GetSkipIndexUpdateWait() {
+		var alreadyLoaded bool
+		logging.LogSwallowedError(concurrency.RunInRLockWithLogger(&idx.Mu, locknames.LockNameListingIndexListIds, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+			alreadyLoaded = idx.hasLoadedDisk || len(idx.Mappings) > 0
+			return nil
+		}))
+		if alreadyLoaded {
+			return false
+		}
+	}
 	info, statErr := fileutil.Stat(idx.FilePath)
 	if fileutil.IsNotExist(statErr) {
 		info = nil

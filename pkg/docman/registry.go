@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -13,14 +14,16 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/process"
 	"github.com/zqk-os/zqk/pkg/storage"
+	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
 )
 
 const (
-	emptyValue            = ""
-	markdownFileExtension = ".md"
-	pathListSeparator     = ","
+	emptyValue              = ""
+	markdownFileExtension   = ".md"
+	pathListSeparator       = ","
+	docmanIndexFlushTimeout = 30 * time.Second
 )
 
 // Registry manages doc_entry object creation and registration
@@ -409,8 +412,21 @@ func RegisterShippedDocs(ctx context.Context, projectRoot string, logger logging
 	storageProvider := factory.GetStorageForKind(objects.KindDocEntry)
 	registry := NewRegistry(storageProvider, projectRoot)
 
+	releaseSkipWait := storage.AcquireSkipIndexUpdateWait()
+	defer releaseSkipWait()
+
 	profile := string(pkgctx.ProfileHuman)
-	reg, skip, err := registry.RegisterSubtrees(ctx, profile, ShippedInitDocSubtrees, false)
+	bulkCtx := storage.WithDeferAuditEvents(storage.WithBulkCreateDeferFlushAll(ctx))
+	reg, skip, err := registry.RegisterSubtrees(bulkCtx, profile, ShippedInitDocSubtrees, false)
+	if reg > 0 {
+		if flushErr := caspkg.GetListingIndexWriteQueueForProjectRoot(projectRoot).FlushKindContext(ctx, objects.KindDocEntry, docmanIndexFlushTimeout); flushErr != nil {
+			return reg, skip, errfmt.Errorf("failed to flush doc_entry listing index after shipped documentation registration: %w", flushErr)
+		}
+		if pendingErr := storage.FlushObjectIDCachePending(projectRoot); pendingErr != nil {
+			logging.LogSwallowedError(pendingErr)
+		}
+		storage.FlushPendingAuditEvents(ctx, projectRoot, storageProvider, pkgctx.NewSystemSecurityContext())
+	}
 	if err != nil {
 		return reg, skip, errfmt.Errorf("failed to register shipped documentation: %w", err)
 	}

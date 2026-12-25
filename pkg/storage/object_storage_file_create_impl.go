@@ -131,7 +131,7 @@ func (f *FileObjectStorage) validateAndMarshalCreateObject(
 	id, kind, filePath string,
 	stepStart time.Time,
 ) (*preparedObjectCreate, error) {
-	if err := f.checkObjectExists(id, kind, filePath); err != nil {
+	if err := f.checkObjectExists(ctx, id, kind, filePath); err != nil {
 		f.logCreatePersistenceStep(ctx, secCtx, PersistenceStepCheckExists, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(stepStart), err)
 		return nil, err
 	}

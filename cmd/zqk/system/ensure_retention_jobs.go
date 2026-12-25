@@ -21,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	schedcore "github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/storage"
+	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -166,6 +167,9 @@ func ensureRetentionJobsCore(projectRoot string, logger logging.Logger, listCont
 	}
 	ids, existingByID, idList := indexExistingSchedulerJobs(jobList)
 
+	releaseSkipWait := storage.AcquireSkipIndexUpdateWait()
+	defer releaseSkipWait()
+
 	result := EnsureRetentionJobsResult{}
 	for _, entry := range cfg.RequiredJobs {
 		if entry.ID == emptyValue || entry.JobType == emptyValue || entry.TemplateFile == emptyValue {
@@ -177,6 +181,15 @@ func ensureRetentionJobsCore(projectRoot string, logger logging.Logger, listCont
 			continue
 		}
 		reconcileExistingRequiredJob(logger, provider, secCtx, entry.ID, entry.JobType, templatePath, entry.TemplateFile, existingByID[entry.ID], &result)
+	}
+	if len(result.CreatedJobIDs) > 0 {
+		if flushErr := caspkg.GetListingIndexWriteQueueForProjectRoot(projectRoot).FlushKindContext(listContext, objects.KindSchedulerJob, ensureJobsListTimeout); flushErr != nil {
+			return nil, errfmt.Newf("flush scheduler_job listing index after ensure-retention-jobs").Wrap(flushErr)
+		}
+		if pendingErr := storage.FlushObjectIDCachePending(projectRoot); pendingErr != nil {
+			logging.LogSwallowedError(pendingErr)
+		}
+		storage.FlushPendingAuditEvents(listContext, projectRoot, provider, secCtx)
 	}
 
 	result.AlreadySatisfied = len(result.CreatedJobIDs) == 0 &&
@@ -377,8 +390,9 @@ func ensureJobFromTemplateInProcess(logger logging.Logger, provider storage.Obje
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), ensureJobsCreateTimeout) // Background: request-or-shutdown derived
 	defer cancel()
-	// Sync create so jobs persist to stream registry immediately (avoid write-behind; list/daemon see them).
-	ctx = storage.WithSyncCreateForSchedulerJob(ctx)
+	// Sync create so jobs persist to stream registry immediately (avoid write-behind; list/daemon see them),
+	// while deferring per-job CAS index flushes and audit writes until the end of ensureRetentionJobsCore.
+	ctx = storage.WithDeferAuditEvents(storage.WithBulkCreateDeferFlushAll(storage.WithSyncCreateForSchedulerJob(ctx)))
 	if err = provider.Create(ctx, secCtx, obj); err != nil {
 		if (strings.Contains(err.Error(), "already exists") || strings.Contains(err.Error(), "AlreadyExists")) && defaultID != emptyValue {
 			if updateJobTypeInProcess(logger, provider, secCtx, defaultID, jobType) {

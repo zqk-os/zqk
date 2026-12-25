@@ -10,6 +10,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -36,6 +37,7 @@ type objectIDCachePendingJournal struct {
 	mu         sync.Mutex
 	entries    map[string]ObjectIDCachePendingEntry
 	gen        uint64
+	dirty      bool
 	loadErr    error
 	persistErr error
 }
@@ -137,6 +139,18 @@ func (j *objectIDCachePendingJournal) persistLocked(projectRoot string) error {
 	return nil
 }
 
+func (j *objectIDCachePendingJournal) persistOrDeferLocked(projectRoot string) bool {
+	if filecas.GetSkipIndexUpdateWait() {
+		j.dirty = true
+		return false
+	}
+	if err := j.persistLocked(projectRoot); err != nil {
+		return false
+	}
+	j.dirty = false
+	return true
+}
+
 // NoteObjectIDCachePending records that object-id-cache must be trued for id.
 // Draft-plane paths are refused (CAS-only). No-op when projectRoot/id empty.
 func NoteObjectIDCachePending(projectRoot, op, id, kind, filePath, reason string) {
@@ -167,7 +181,7 @@ func NoteObjectIDCachePending(projectRoot, op, id, kind, filePath, reason string
 		NotedAt:  time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	pendingN := len(j.entries)
-	if err := j.persistLocked(projectRoot); err != nil {
+	if !j.persistOrDeferLocked(projectRoot) {
 		return
 	}
 	// Burst pending ⇒ next system check must refresh object-id-cache and
@@ -176,6 +190,33 @@ func NoteObjectIDCachePending(projectRoot, op, id, kind, filePath, reason string
 	if pendingN >= SignificantCacheChangePendingThreshold {
 		NoteSignificantCacheChangeDetail(projectRoot, SignificantChangeReasonPendingBurst, pendingN, 0)
 	}
+}
+
+// FlushObjectIDCachePending persists any deferred pending journal entries for projectRoot
+// accumulated during ref-counted bulk seeding/restore and records the burst marker once.
+func FlushObjectIDCachePending(projectRoot string) error {
+	if projectRoot == emptyValue {
+		return nil
+	}
+	pendingJournalsMu.Lock()
+	j := pendingJournals[projectRoot]
+	pendingJournalsMu.Unlock()
+	if j == nil {
+		return nil
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if !j.dirty {
+		return nil
+	}
+	if err := j.persistLocked(projectRoot); err != nil {
+		return err
+	}
+	j.dirty = false
+	if pendingN := len(j.entries); pendingN >= SignificantCacheChangePendingThreshold {
+		NoteSignificantCacheChangeDetail(projectRoot, SignificantChangeReasonPendingBurst, pendingN, 0)
+	}
+	return nil
 }
 
 // IsObjectIDCachePending reports whether id has an outstanding cache true-up.
@@ -229,9 +270,7 @@ func ClearObjectIDCachePending(projectRoot, id string) {
 		return
 	}
 	delete(j.entries, id)
-	if err := j.persistLocked(projectRoot); err != nil {
-		return
-	}
+	j.persistOrDeferLocked(projectRoot)
 }
 
 // ObjectIDCachePendingLastIOError returns the last load or persist I/O error for this root.

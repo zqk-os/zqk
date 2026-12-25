@@ -30,7 +30,8 @@ var (
 	casReadDirPoolOnce sync.Once
 	casReadDirPool     *goroutinelabels.Pool
 
-	skipIndexUpdateWait atomic.Bool
+	skipIndexUpdateWait     atomic.Bool
+	skipIndexUpdateWaitRefs atomic.Int32
 
 	// casIndexUpdateWaitTimeout limits how long Create/Update wait for the index write queue.
 	// Prevents scheduler_job (and other CAS) updates from hanging when the queue is congested (e.g. daemon + CLI).
@@ -44,8 +45,27 @@ func SetSkipIndexUpdateWait(val bool) {
 	skipIndexUpdateWait.Store(val)
 }
 
+// AcquireSkipIndexUpdateWait acquires a ref-counted guard that skips per-object CAS index update
+// waits during bulk seeding/restore phases. The returned release function is idempotent and MUST
+// be deferred by the caller; callers MUST flush listing indexes before verification or shutdown.
+func AcquireSkipIndexUpdateWait() func() {
+	skipIndexUpdateWaitRefs.Add(1)
+	var released atomic.Bool
+	return func() {
+		if released.CompareAndSwap(false, true) {
+			skipIndexUpdateWaitRefs.Add(-1)
+		}
+	}
+}
+
 func GetSkipIndexUpdateWait() bool {
-	return skipIndexUpdateWait.Load()
+	return skipIndexUpdateWait.Load() || skipIndexUpdateWaitRefs.Load() > 0
+}
+
+// IsBulkSeedingSkipWaitActive reports whether at least one ref-counted AcquireSkipIndexUpdateWait
+// bulk seeding/restore guard is currently held (distinct from raw SetSkipIndexUpdateWait test hooks).
+func IsBulkSeedingSkipWaitActive() bool {
+	return skipIndexUpdateWaitRefs.Load() > 0
 }
 
 // getCASReadDirPool returns the process-wide bounded pool for CAS bucket-search ReadDir.
@@ -124,8 +144,13 @@ func (cas *ContentAddressableStorage) createLocked(objectID string, data []byte,
 	// Persistence is handled asynchronously by the write queue (or synchronously if queueing fails).
 	cas.SetIndexMappingInMemory(objectID, hash, bucketKey)
 
-	if err := cas.publishPendingWithSyncFallback(objectID, hash, bucketKey); err != nil {
-		return err
+	// During ref-counted bulk seeding/restore (IsBulkSeedingSkipWaitActive), callers flush durable
+	// listing indexes before verification/returning, so per-object cross-process pending file
+	// lock+rewrite churn is bypassed while in-memory visibility remains immediate.
+	if !IsBulkSeedingSkipWaitActive() {
+		if err := cas.publishPendingWithSyncFallback(objectID, hash, bucketKey); err != nil {
+			return err
+		}
 	}
 
 	// Optional created_at for high-volume kinds (enables OldestIDs from index without cache build)
@@ -140,6 +165,16 @@ func (cas *ContentAddressableStorage) createLocked(objectID string, data []byte,
 
 	if err := cas.EnsureCASIndexMatchesContentHash(objectID, data, bucketKey); err != nil {
 		return err
+	}
+
+	if IsBulkSeedingSkipWaitActive() {
+		if _, statErr := fileutil.Stat(hashFile); statErr != nil {
+			return errfmt.Newf(ConstMiscFailedToCommitLiveIdentity).Wrap(statErr)
+		}
+		if err := cas.invokeCASPostSync(objectID, hash, hashFile); err != nil {
+			return errfmt.Newf(ConstMiscFailedToCommitLiveIdentity).Wrap(err)
+		}
+		return nil
 	}
 
 	return cas.commitLiveIdentity(objectID, hash, hashFile)

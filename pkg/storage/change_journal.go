@@ -192,41 +192,48 @@ func createChangeJournalEntry(parentCtx context.Context, projectRoot, id, kind, 
 		return nil // Don't track changes to audit events or the change journal itself
 	}
 
-	// Build object reference (format: "kind:id")
+	options := buildChangeJournalEntryOptions(id, kind, changeType, previousState, updates, secCtx)
+
+	// When bulk seeding defers audit events on a stream-backed change journal, batch the
+	// change journal writes instead of spawning N concurrent goroutines contending on APFS.
+	if IsDeferAuditEvents(parentCtx) && StreamStorageEnabledForKind(objects.KindChangeJournalEntry) {
+		enqueuePendingChangeJournalItem(pendingChangeJournalItem{
+			ProjectRoot: projectRoot,
+			SecCtx:      secCtx,
+			FileStorage: fileStorage,
+			Options:     options,
+		})
+		return nil
+	}
+
+	dispatchAsyncChangeJournalEntry(parentCtx, projectRoot, secCtx, fileStorage, options)
+	return nil
+}
+
+func buildChangeJournalEntryOptions(id, kind, changeType string, previousState, updates map[string]any, secCtx *pkgctx.SecurityContext) *ChangeJournalEntryOptions {
 	objectRef := fmt.Sprintf("%s:%s", kind, id)
-
-	// Build diff summary
-	diffSummary := buildDiffSummary(updates, previousState)
-
-	// Flatten updates to dotted paths for analysis and future compaction (e.g. dictionary compression)
-	changedPaths := flattenUpdatePaths(updates)
-
-	// Build title from change type and object reference
-	title := fmt.Sprintf("%s: %s", titleCaseWords(changeType), objectRef)
-
-	// Build options for change journal entry creation
 	options := &ChangeJournalEntryOptions{
 		ChangeType:    changeType,
 		ObjectRef:     objectRef,
-		DiffSummary:   diffSummary,
-		ChangedPaths:  changedPaths,
-		Title:         title,
-		PreviousState: nil, // Set below if needed
+		DiffSummary:   buildDiffSummary(updates, previousState),
+		ChangedPaths:  flattenUpdatePaths(updates),
+		Title:         fmt.Sprintf("%s: %s", titleCaseWords(changeType), objectRef),
+		PreviousState: nil,
 		CreatedBy:     secCtx.AccountID,
 	}
 
 	// Include previous state for rollback capability (only for updates and deletes)
-	if changeType == OpUpdate || changeType == OpDelete {
-		if previousState != nil {
-			// Create a copy to avoid modifying the original
-			previousStateCopy := make(map[string]any)
-			for k, v := range previousState {
-				previousStateCopy[k] = v
-			}
-			options.PreviousState = previousStateCopy
+	if (changeType == OpUpdate || changeType == OpDelete) && previousState != nil {
+		previousStateCopy := make(map[string]any, len(previousState))
+		for k, v := range previousState {
+			previousStateCopy[k] = v
 		}
+		options.PreviousState = previousStateCopy
 	}
+	return options
+}
 
+func dispatchAsyncChangeJournalEntry(parentCtx context.Context, projectRoot string, secCtx *pkgctx.SecurityContext, fileStorage *FileObjectStorage, options *ChangeJournalEntryOptions) {
 	tracker := getChangeJournalTracker(projectRoot)
 	tracker.begin()
 
@@ -241,9 +248,7 @@ func createChangeJournalEntry(parentCtx context.Context, projectRoot, id, kind, 
 	bgCtx := context.WithoutCancel(baseCtx)
 	goroutinelabels.NewGoroutine("storage-change-journal", "async createChangeJournalEntry").
 		StartSimple(func() {
-			defer func() {
-				tracker.done()
-			}()
+			defer tracker.done()
 			ctx, cancel := context.WithTimeout(bgCtx, 10*time.Second)
 			defer cancel()
 			var storageProvider ObjectStorageProvider
@@ -266,8 +271,93 @@ func createChangeJournalEntry(parentCtx context.Context, projectRoot, id, kind, 
 				StorageLog(logger).Warn(ConstMiscCreatechangejournalentrywithbuilderFaile).WithError(err).Log()
 			}
 		})
+}
 
-	return nil
+type pendingChangeJournalItem struct {
+	ProjectRoot string
+	SecCtx      *pkgctx.SecurityContext
+	FileStorage *FileObjectStorage
+	Options     *ChangeJournalEntryOptions
+}
+
+var (
+	pendingChangeJournalMu   sync.Mutex
+	pendingChangeJournalList []pendingChangeJournalItem
+)
+
+func enqueuePendingChangeJournalItem(item pendingChangeJournalItem) {
+	if item.Options == nil || item.ProjectRoot == emptyValue {
+		return
+	}
+	pendingChangeJournalMu.Lock()
+	pendingChangeJournalList = append(pendingChangeJournalList, item)
+	pendingChangeJournalMu.Unlock()
+}
+
+// FlushPendingChangeJournalEntries drains deferred change journal items for projectRoot and
+// writes them in a single batched stream append.
+func FlushPendingChangeJournalEntries(ctx context.Context, projectRoot string, storageProvider ObjectStorageProvider, secCtx *pkgctx.SecurityContext) {
+	if projectRoot == emptyValue {
+		return
+	}
+	pendingChangeJournalMu.Lock()
+	var batch []pendingChangeJournalItem
+	var rest []pendingChangeJournalItem
+	for _, item := range pendingChangeJournalList {
+		if item.ProjectRoot == projectRoot {
+			batch = append(batch, item)
+		} else {
+			rest = append(rest, item)
+		}
+	}
+	pendingChangeJournalList = rest
+	pendingChangeJournalMu.Unlock()
+
+	if len(batch) == 0 {
+		return
+	}
+	if ctx == nil {
+		ctx = pkgctx.NewSystemContext()
+	}
+	fos := UnwrapToFileObjectStorage(storageProvider)
+	if fos == nil && batch[0].FileStorage != nil {
+		fos = batch[0].FileStorage
+	}
+	if fos == nil {
+		return
+	}
+
+	now := time.Now().UTC()
+	idCache := getChangeJournalIDCache(ctx, projectRoot)
+	instances := make([]map[string]any, 0, len(batch))
+	for i := range batch {
+		item := &batch[i]
+		itemSec := item.SecCtx
+		if itemSec == nil {
+			itemSec = secCtx
+		}
+		journalID, err := idCache.nextID(ctx)
+		if err != nil {
+			changeJournalEntriesFailedTotal.Add(1)
+			logging.LogSwallowedError(err)
+			continue
+		}
+		inst, ok := buildChangeJournalInstance(ctx, itemSec, journalID, now, item.Options)
+		if !ok {
+			continue
+		}
+		instances = append(instances, inst)
+	}
+	if len(instances) == 0 {
+		return
+	}
+	if err := fos.writeStreamBatchDirect(objects.KindChangeJournalEntry, instances); err != nil {
+		changeJournalEntriesFailedTotal.Add(int64(len(instances)))
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		StorageLog(logger).Warn(LogEventStorageChangeJournalHelperCreateFailedWarn).WithError(err).Log()
+		return
+	}
+	changeJournalEntriesCreatedTotal.Add(int64(len(instances)))
 }
 
 // flattenUpdatePaths returns dotted paths for every updated key (including nested).

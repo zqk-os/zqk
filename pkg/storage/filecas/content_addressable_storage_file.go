@@ -104,9 +104,14 @@ func (cas *ContentAddressableStorage) WriteFileWithSync(filePath string, data []
 		return errfmt.Newf(ConstMiscFailedToCreateTempFile).Wrap(err)
 	}
 	tmpName := tmp.Name()
+	tmpClosed := false
 	defer func() {
-		logging.LogSwallowedError(tmp.Close())
-		logging.LogSwallowedError(fileutil.RemoveFile(tmpName))
+		if !tmpClosed {
+			logging.LogSwallowedError(tmp.Close())
+		}
+		if rmErr := fileutil.RemoveFile(tmpName); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+			logging.LogSwallowedError(rmErr)
+		}
 	}()
 
 	if err := fileutil.Chmod(tmpName, paths.FilePerm644); err != nil && !fileutil.IsNotExist(err) {
@@ -124,6 +129,7 @@ func (cas *ContentAddressableStorage) WriteFileWithSync(filePath string, data []
 	if err := tmp.Close(); err != nil {
 		return errfmt.Newf(ConstMiscFailedToCloseTempFile).Wrap(err)
 	}
+	tmpClosed = true
 
 	// Atomically publish without overwriting: hardlink temp -> final.
 	// This avoids clobbering an existing file created concurrently by another process.
@@ -235,46 +241,55 @@ func (cas *ContentAddressableStorage) scanForObjectID(targetID string) (string, 
 
 	var foundHash string
 	var foundBucket string
+	knownHashes := cas.index.KnownHashesSet()
 
-	scanDir := func(dir, bucketKey string) {
+	scanDir := func(dir, bucketKey string) []string {
 		entries, err := fileutil.ReadDir(dir)
 		if err != nil {
-			return
+			return nil
 		}
+		var subdirs []string
 		for _, e := range entries {
 			if e.IsDir() {
+				if bucketKey == emptyValue {
+					subdirs = append(subdirs, e.Name())
+				}
 				continue
 			}
 			name := e.Name()
 			if !CasHashFilenameRe.MatchString(name) {
 				continue
 			}
+			hash := strings.TrimSuffix(name, filepath.Ext(name))
+			if knownHashes != nil {
+				if _, alreadyIndexed := knownHashes[hash]; alreadyIndexed {
+					continue
+				}
+			}
 			path := filepath.Join(dir, name)
 			id := CasHashFilePeekObjectID(path)
 			if id == emptyValue {
 				continue
 			}
-			hash := strings.TrimSuffix(name, filepath.Ext(name))
 			// Always populate every peeked file into the in-memory index so disk reads are never wasted
 			cas.SetIndexMappingInMemory(id, hash, bucketKey)
+			if knownHashes != nil {
+				knownHashes[hash] = struct{}{}
+			}
 			if id == targetID && foundHash == emptyValue {
 				foundHash = hash
 				foundBucket = bucketKey
 			}
 		}
+		return subdirs
 	}
 
-	scanDir(cas.kindDir, "")
+	subdirs := scanDir(cas.kindDir, "")
 	if foundHash == emptyValue {
-		entries, err := fileutil.ReadDir(cas.kindDir)
-		if err == nil {
-			for _, e := range entries {
-				if e.IsDir() {
-					scanDir(filepath.Join(cas.kindDir, e.Name()), e.Name())
-					if foundHash != emptyValue {
-						break
-					}
-				}
+		for _, sub := range subdirs {
+			scanDir(filepath.Join(cas.kindDir, sub), sub)
+			if foundHash != emptyValue {
+				break
 			}
 		}
 	}

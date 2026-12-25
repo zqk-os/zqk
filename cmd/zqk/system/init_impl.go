@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -23,13 +24,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
+	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
 	"github.com/zqk-os/zqk/pkg/storage"
+	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	"github.com/zqk-os/zqk/pkg/storage/migration"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
-	"github.com/zqk-os/zqk/pkg/vds"
 )
 
 // InitMode represents the type of initialization
@@ -48,6 +50,7 @@ const (
 	initLogFieldNote                        = "note"
 	initLogFieldKind                        = "kind"
 	initLogFieldPath                        = "path"
+	initBulkIndexFlushTimeout               = 30 * time.Second
 )
 
 func resolveInitProjectRootAndName(projectName string) (string, string, error) {
@@ -228,6 +231,56 @@ func executeGreenfieldInitFlow(
 	return nil
 }
 
+func seedInitDefaultPacks(ctx context.Context, projectRoot string, logger logging.Logger) (bool, error) {
+	sp, secCtx, err := initSeedingStorage(ctx, projectRoot, "init default packs")
+	if err != nil {
+		logging.Fluent(logger).Warn("Failed to initialize storage for default packs").WithError(err).Log()
+		return false, nil
+	}
+	defer shutdownSeedingStorage(sp, true)
+
+	totalCreated := 0
+	if n, pErr := seedDefaultPolicyPackWithStorage(ctx, projectRoot, sp, secCtx, logger); pErr != nil {
+		logging.Fluent(logger).Warn("Failed to seed default policy pack").
+			WithError(pErr).
+			String(initLogFieldNote, "Run again after fixing storage, or create policies manually from scripts/default_policies").
+			Log()
+	} else {
+		totalCreated += n
+	}
+
+	seatingSeeded := false
+	if n, sErr := seedDefaultAgentSeatingPackWithStorage(ctx, projectRoot, sp, secCtx, logger); sErr != nil {
+		logging.Fluent(logger).Warn("Failed to seed default agent seating pack").
+			WithError(sErr).
+			String(initLogFieldNote, "Run again after fixing storage, or create personas/skills from scripts/default_personas and scripts/default_agent_skills").
+			Log()
+	} else {
+		seatingSeeded = true
+		totalCreated += n
+	}
+
+	if n, tErr := seedDefaultPromptTemplatesPackWithStorage(ctx, projectRoot, sp, secCtx, logger); tErr != nil {
+		logging.Fluent(logger).Warn("Failed to seed default prompt templates pack").
+			WithError(tErr).
+			String(initLogFieldNote, "Run again after fixing storage, or create prompt templates from scripts/default_prompt_templates").
+			Log()
+	} else {
+		totalCreated += n
+	}
+
+	if totalCreated > 0 {
+		if flushErr := caspkg.FlushAllListingIndexesForProjectRootWithTimeout(projectRoot, initBulkIndexFlushTimeout); flushErr != nil {
+			return seatingSeeded, errfmt.Newf("flush listing indexes after seeding default packs").Wrap(flushErr)
+		}
+		if pendingErr := storage.FlushObjectIDCachePending(projectRoot); pendingErr != nil {
+			logging.LogSwallowedError(pendingErr)
+		}
+		storage.FlushPendingAuditEvents(ctx, projectRoot, sp, secCtx)
+	}
+	return seatingSeeded, nil
+}
+
 func runPostInitSeedingAndDiscovery(
 	cmdCtx context.Context,
 	projectRoot, answerFilePath, resolvedSeedPath string,
@@ -236,7 +289,7 @@ func runPostInitSeedingAndDiscovery(
 	logger logging.Logger,
 	out io.Writer,
 	progress *initProgress,
-) error {
+) (bool, error) {
 	progress.Step(4, 7, "Installing default policy packs and agent seating...")
 	if err := clicontext.EnsureTestRootBrandSettingsFiles(projectRoot); err != nil {
 		logging.Fluent(logger).Warn("Failed to write test-root config (config/zqk-test.yaml); scheduler may fail until it exists").
@@ -244,31 +297,9 @@ func runPostInitSeedingAndDiscovery(
 			Log()
 	}
 
-	// Seed default VDS profile pack (spine, customization, and starter chunks) if missing
-	if _, err := vds.EnsureDefaultProfilePack(projectRoot); err != nil {
-		logging.Fluent(logger).Warn("Failed to seed default VDS profile pack").WithError(err).Log()
-	}
-
-	// Seed curated default policy pack
-	if _, err := SeedDefaultPolicyPack(projectRoot, logger); err != nil {
-		logging.Fluent(logger).Warn("Failed to seed default policy pack").
-			WithError(err).
-			String(initLogFieldNote, "Run again after fixing storage, or create policies manually from scripts/default_policies").
-			Log()
-	}
-	// Community default personas + feed skill so emit-status --persona-ref works out of the gate.
-	if _, err := SeedDefaultAgentSeatingPack(projectRoot, logger); err != nil {
-		logging.Fluent(logger).Warn("Failed to seed default agent seating pack").
-			WithError(err).
-			String(initLogFieldNote, "Run again after fixing storage, or create personas/skills from scripts/default_personas and scripts/default_agent_skills").
-			Log()
-	}
-	// Community default CAP stage prompt templates (PROMPT-CAP-STAGE-*).
-	if _, err := SeedDefaultPromptTemplatesPack(projectRoot, logger); err != nil {
-		logging.Fluent(logger).Warn("Failed to seed default prompt templates pack").
-			WithError(err).
-			String(initLogFieldNote, "Run again after fixing storage, or create prompt templates from scripts/default_prompt_templates").
-			Log()
+	seatingSeeded, err := seedInitDefaultPacks(cmdCtx, projectRoot, logger)
+	if err != nil {
+		return seatingSeeded, err
 	}
 
 	// Seed kernel declarative answer file if provided (--answer-file)
@@ -285,7 +316,7 @@ func runPostInitSeedingAndDiscovery(
 	if resolvedSeedPath != emptyValue {
 		seedPlan, seedErr := applyInitSeedArchive(cmdCtx, projectRoot, resolvedSeedPath, parsedSeedPolicy, logger, out)
 		if seedErr != nil {
-			return errfmt.Newf("failed to apply seed archive %s", resolvedSeedPath).Wrap(seedErr)
+			return seatingSeeded, errfmt.Newf("failed to apply seed archive %s", resolvedSeedPath).Wrap(seedErr)
 		}
 		if seedPlan != nil && len(seedPlan.MissingRefs) > 0 {
 			fmt.Fprintf(out, "⚠️  Seed archive has %d unresolved reference(s): %s (run '%s' for details)\n",
@@ -296,11 +327,11 @@ func runPostInitSeedingAndDiscovery(
 	// After init, run discovery wizard if requested
 	if discover {
 		if legacy {
-			return runLegacyDiscoverWizard(projectRoot, logger)
+			return seatingSeeded, runLegacyDiscoverWizard(projectRoot, logger)
 		}
-		return runInteractiveWizard(projectRoot, logger)
+		return seatingSeeded, runInteractiveWizard(projectRoot, logger)
 	}
-	return nil
+	return seatingSeeded, nil
 }
 
 func ensurePostInitSchedulerJobs(projectRoot string, withMaintenanceJobs, withOnboardingRoadmap bool, logger logging.Logger) error {
@@ -364,7 +395,7 @@ func runPostInitGutCheck(cmd *cobra.Command, projectRoot string, logger logging.
 func runPostInitIntegrations(
 	cmd *cobra.Command,
 	projectRoot string,
-	withMaintenanceJobs, withOnboardingRoadmap bool,
+	withMaintenanceJobs, withOnboardingRoadmap, seatingSeeded bool,
 	logger logging.Logger,
 	progress *initProgress,
 ) ([]string, error) {
@@ -383,12 +414,20 @@ func runPostInitIntegrations(
 	if err := ensurePostInitSchedulerJobs(projectRoot, withMaintenanceJobs, withOnboardingRoadmap, logger); err != nil {
 		return nil, err
 	}
+	if flushErr := caspkg.FlushAllListingIndexesForProjectRootWithTimeout(projectRoot, initBulkIndexFlushTimeout); flushErr != nil {
+		return nil, errfmt.Newf("flush listing indexes after post-init scheduler seeding").Wrap(flushErr)
+	}
+	if pendingErr := storage.FlushObjectIDCachePending(projectRoot); pendingErr != nil {
+		logging.LogSwallowedError(pendingErr)
+	}
 
-	// Automatically run agent onboarding to detect editor/agent environment, prime directives, and sync workspace
+	// Automatically run agent onboarding to detect editor/agent environment, prime directives, and sync workspace.
+	// Skip re-running SeedDefaultAgentSeatingPack when step 4 already seeded it cleanly.
 	onboardRes, onboardErr := agentonboard.Run(agentonboard.Options{
 		ProjectRoot: projectRoot,
 		Logger:      logger,
 		Seat:        SeedDefaultAgentSeatingPack,
+		SkipSeat:    seatingSeeded,
 		SessionOK:   true,
 	})
 	configFailures = append(configFailures, collectAgentOnboardFailures(onboardRes, onboardErr, logger)...)
@@ -452,17 +491,34 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 	defer progress.Done()
 	progress.Header(projectName, mode)
 
+	metricsrecording.EnterHotPathNoPersist()
+	defer metricsrecording.LeaveHotPathNoPersist()
+
+	releaseSkipWait := storage.AcquireSkipIndexUpdateWait()
+	defer releaseSkipWait()
+
 	if err := executeInitByMode(mode, projectRoot, projectName, template, snapshotPath, importOntology, force, merge, wipe, discover, simple, advanced, noStarter, logger, progress); err != nil {
 		return err
 	}
-
-	if err := runPostInitSeedingAndDiscovery(cmdCtx, projectRoot, answerFilePath, resolvedSeedPath, parsedSeedPolicy, discover, legacy, logger, out, progress); err != nil {
-		return err
+	if flushErr := caspkg.FlushAllListingIndexesForProjectRootWithTimeout(projectRoot, initBulkIndexFlushTimeout); flushErr != nil {
+		return errfmt.Newf("flush listing indexes after init bootstrap").Wrap(flushErr)
 	}
 
-	configFailures, err := runPostInitIntegrations(cmd, projectRoot, withMaintenanceJobs, withOnboardingRoadmap, logger, progress)
+	seatingSeeded, err := runPostInitSeedingAndDiscovery(cmdCtx, projectRoot, answerFilePath, resolvedSeedPath, parsedSeedPolicy, discover, legacy, logger, out, progress)
 	if err != nil {
 		return err
+	}
+	if flushErr := caspkg.FlushAllListingIndexesForProjectRootWithTimeout(projectRoot, initBulkIndexFlushTimeout); flushErr != nil {
+		return errfmt.Newf("flush listing indexes after post-init seeding").Wrap(flushErr)
+	}
+
+	configFailures, err := runPostInitIntegrations(cmd, projectRoot, withMaintenanceJobs, withOnboardingRoadmap, seatingSeeded, logger, progress)
+	if err != nil {
+		return err
+	}
+	FlushPendingObjectIDCachePersist()
+	if pendingErr := storage.FlushObjectIDCachePending(projectRoot); pendingErr != nil {
+		logging.LogSwallowedError(pendingErr)
 	}
 
 	progress.Done()
@@ -530,18 +586,20 @@ func runGreenfieldInit(projectRoot, projectName, template string, force, noStart
 		return errfmt.Errorf("failed to create %s directory: %w", paths.ProcessDir, err)
 	}
 
+	// Create project YAML SSOT at config/zqk.yaml early (matching legacy init) so config.Get()
+	// resolves directly against projectRoot during bootstrap spec/doc seeding without upward scans.
+	if err := writeProjectConfigFiles(projectDataDir, projectName, template, force); err != nil {
+		return errfmt.Errorf(initErrCreateConfigFileFmt, err)
+	}
+
 	progress.Step(2, 7, "Extracting bootstrap specs, lifecycles, and documentation...")
 	if err := extractInitBootstrapDir(projectRoot, force, logger); err != nil {
 		return err
 	}
+	storage.BuildPathAliasCacheForProject(projectRoot)
 
 	if err := seedBundledSpecsAndDocs(projectRoot, noStarter, logger, progress); err != nil {
 		return err
-	}
-
-	// Create project YAML SSOT at config/zqk.yaml
-	if err := writeProjectConfigFiles(projectDataDir, projectName, template, force); err != nil {
-		return errfmt.Errorf(initErrCreateConfigFileFmt, err)
 	}
 
 	// Create MCP config in .zqk/mcp/config.yaml with alias_mode: true
@@ -681,6 +739,7 @@ func runLegacyInit(projectRoot, projectName, template string, force, noStarter b
 			return err
 		}
 	}
+	storage.BuildPathAliasCacheForProject(projectRoot)
 	if err := seedBundledSpecsAndDocs(projectRoot, noStarter, logger, progress); err != nil {
 		return err
 	}

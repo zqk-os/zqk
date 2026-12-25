@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -37,6 +38,31 @@ func SeedDefaultAgentSeatingPack(projectRoot string, logger logging.Logger) (cre
 	if err != nil {
 		return 0, err
 	}
+	releaseSkipWait := storage.AcquireSkipIndexUpdateWait()
+	defer releaseSkipWait()
+
+	created, err = seedDefaultAgentSeatingPackWithStorage(ctx, projectRoot, sp, secCtx, logger)
+	if created > 0 {
+		q := caspkg.GetListingIndexWriteQueueForProjectRoot(projectRoot)
+		if flushErr := q.FlushKindContext(ctx, objects.KindPersona, seedPackIndexFlushLimit); flushErr != nil {
+			return created, errfmt.Newf("flush persona listing index after seating seed").Wrap(flushErr)
+		}
+		if flushErr := q.FlushKindContext(ctx, objects.KindAgentSkill, seedPackIndexFlushLimit); flushErr != nil {
+			return created, errfmt.Newf("flush agent_skill listing index after seating seed").Wrap(flushErr)
+		}
+		storage.FlushPendingAuditEvents(ctx, projectRoot, sp, secCtx)
+	}
+	return created, err
+}
+
+func seedDefaultAgentSeatingPackWithStorage(
+	ctx context.Context,
+	projectRoot string,
+	sp storage.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	logger logging.Logger,
+) (created int, err error) {
+	bulkCtx := pkgctx.WithPromoteOnCreate(storage.WithDeferAuditEvents(storage.WithBulkCreateDeferFlushAll(ctx)))
 	if storage.GetCacheOperationHandler() == nil {
 		storage.SetCacheOperationHandler(func(cacheCtx *pkgctx.CacheContext) error {
 			if cacheCtx.Operation == pkgctx.CacheOperationUpdate || cacheCtx.Operation == pkgctx.CacheOperationInvalidateAndUpdate {
@@ -65,12 +91,12 @@ func SeedDefaultAgentSeatingPack(projectRoot string, logger logging.Logger) (cre
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
-	n, err := seedKindTemplates(ctx, sp, secCtx, personaTmpls, objects.KindPersona, "approved", now, logger)
+	n, err := seedKindTemplates(bulkCtx, sp, secCtx, personaTmpls, objects.KindPersona, "approved", now, logger)
 	if err != nil {
 		return created, err
 	}
 	created += n
-	n, err = seedKindTemplates(ctx, sp, secCtx, skillTmpls, objects.KindAgentSkill, "approved", now, logger)
+	n, err = seedKindTemplates(bulkCtx, sp, secCtx, skillTmpls, objects.KindAgentSkill, "approved", now, logger)
 	if err != nil {
 		return created, err
 	}
@@ -99,6 +125,16 @@ func seedKindTemplates(
 	now string,
 	logger logging.Logger,
 ) (int, error) {
+	var existingIDs map[string]struct{}
+	if qr, lerr := sp.List(ctx, secCtx, pkgctx.GetStorageContext(), storage.ListFilter{Kind: kind}); lerr == nil && qr != nil {
+		existingIDs = make(map[string]struct{}, len(qr.Objects))
+		for _, obj := range qr.Objects {
+			if existingID := objects.GetString(obj, objects.FieldKeyID); existingID != emptyValue {
+				existingIDs[existingID] = struct{}{}
+			}
+		}
+	}
+
 	created := 0
 	for _, tmpl := range templates {
 		obj := map[string]any{}
@@ -114,7 +150,11 @@ func seedKindTemplates(
 			}
 			return created, errfmt.Errorf("default %s template missing id (title=%q)", kind, title)
 		}
-		if existing, rerr := sp.Read(ctx, secCtx, id); rerr == nil && existing != nil {
+		if existingIDs != nil {
+			if _, ok := existingIDs[id]; ok {
+				continue
+			}
+		} else if existing, rerr := sp.Read(ctx, secCtx, id); rerr == nil && existing != nil {
 			continue
 		}
 		if objects.GetString(obj, objects.FieldKeySchemaVersion) == emptyValue {
@@ -143,6 +183,9 @@ func seedKindTemplates(
 			return created, errfmt.Newf("create default %s %s", kind, id).Wrap(cerr)
 		}
 		created++
+		if existingIDs != nil {
+			existingIDs[id] = struct{}{}
+		}
 		if logger != nil {
 			logging.Fluent(logger).Debug("Created default seating object").
 				ObjectID(id).

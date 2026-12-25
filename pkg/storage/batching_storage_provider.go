@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/graph/provider"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage/audit"
+	"github.com/zqk-os/zqk/pkg/storage/crud"
 )
 
 // BatchingObjectStorage is a decorator that batches Create operations to optimize
@@ -71,6 +72,9 @@ func (b *BatchingObjectStorage) shouldBypassBatching(ctx context.Context, _ *pkg
 		return true
 	}
 	if pkgctx.GetPromoteOnCreate(ctx) {
+		return true
+	}
+	if crud.DeferListingIndexFlushForBulkCreate(ctx, "") {
 		return true
 	}
 	// Explicit WithCLIOperation marker only. IsCLIOperation also treats bypass_policy

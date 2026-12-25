@@ -186,3 +186,34 @@ func TestObjectIDCache_BLI_CEF_R16_OIDCACHE_SWALLOW_001(t *testing.T) {
 		t.Fatal("expected non-nil disk I/O error when cache dir is uncreatable")
 	}
 }
+
+func TestObjectIDCachePending_BulkDeferAndFlush(t *testing.T) {
+	root := t.TempDir()
+	ResetObjectIDCachePendingForTest()
+	t.Cleanup(ResetObjectIDCachePendingForTest)
+	ResetSignificantCacheChangeForTest(root)
+	t.Cleanup(func() { ResetSignificantCacheChangeForTest(root) })
+
+	release := AcquireSkipIndexUpdateWait()
+	defer release()
+
+	for i := 0; i < SignificantCacheChangePendingThreshold; i++ {
+		id := "GOAL-bulk-" + string(rune('a'+i))
+		NoteObjectIDCachePending(root, string(ObjectIDCachePendingOpUpdate), id, "goal", filepath.Join(root, paths.ProcessDir, "goals/"+id+".yaml"), "bulk_test")
+	}
+	if !IsObjectIDCachePending(root, "GOAL-bulk-a") {
+		t.Fatal("expected in-memory pending entry during bulk defer")
+	}
+	if _, err := fileutil.Stat(objectIDCachePendingPath(root)); !fileutil.IsNotExist(err) {
+		t.Fatalf("expected pending journal disk write to be deferred while skip-index-wait is active, stat err=%v", err)
+	}
+	if err := FlushObjectIDCachePending(root); err != nil {
+		t.Fatalf("FlushObjectIDCachePending: %v", err)
+	}
+	if _, err := fileutil.Stat(objectIDCachePendingPath(root)); err != nil {
+		t.Fatalf("expected durable pending journal file after flush: %v", err)
+	}
+	if _, ok := PeekSignificantCacheChange(root); !ok {
+		t.Fatal("expected significant cache change burst marker after flush")
+	}
+}

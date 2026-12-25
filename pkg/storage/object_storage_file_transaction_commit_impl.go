@@ -279,7 +279,7 @@ func (f *FileObjectStorage) prepareBatchWALRecords(ctx context.Context, secCtx *
 			if err != nil {
 				return nil, errfmt.Errorf(ConstStreamPreparePathStrErr, op.id, err)
 			}
-			if err := f.checkObjectExists(op.id, op.kind, filePath); err != nil {
+			if err := f.checkObjectExists(ctx, op.id, op.kind, filePath); err != nil {
 				return nil, errfmt.Errorf(ConstStreamCheckExistsStrErr, op.id, err)
 			}
 			if err := f.validateObjectBeforeCreation(ctx, op.obj, op.kind, secCtx); err != nil {
