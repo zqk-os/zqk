@@ -4,12 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/logging"
-	"github.com/zqk-os/zqk/pkg/storage/locknames"
-
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/storage/locknames"
 )
 
 func generateRefillBatch(generator *BatchIDGenerator, needed int) (ids []string, done bool, err error) {
@@ -44,12 +40,8 @@ func (q *IDQueue) refillFromGenerator(generator *BatchIDGenerator, needed int, c
 			return err
 		}
 	}
-	_ = concurrency.RunInLockOrLog(
-		&q.mu, locknames.LockNameIdQueueRefillAppend, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			q.storeRefilledIDsLocked(ids, replace)
-			return nil
-		},
-	)
+	runInLockLogged(&q.mu, locknames.LockNameIdQueueRefillAppend, func() {
+		q.storeRefilledIDsLocked(ids, replace)
+	})
 	return nil
 }
