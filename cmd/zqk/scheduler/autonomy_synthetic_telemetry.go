@@ -4,16 +4,19 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/zqk-os/zqk/pkg/objects"
-
 	"github.com/zqk-os/zqk/pkg/healthcheck"
 	_ "github.com/zqk-os/zqk/pkg/healthcheck/monitors"
+	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objects"
 )
 
 // autonomyTelemetryJSON produces live Autonomy Inbox telemetry.
 // It queries the live healthcheck registry for the autonomy_inbox monitor.
 func autonomyTelemetryJSON(projectRoot string) string {
-	res, _ := healthcheck.DefaultRegistry.Run(context.Background(), projectRoot, "autonomy_inbox") // Background: request-or-shutdown derived
+	res, err := healthcheck.DefaultRegistry.Run(context.Background(), projectRoot, "autonomy_inbox") // Background: request-or-shutdown derived
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
 	if res == nil {
 		res = &healthcheck.Result{
 			Status:  objects.ObjectStatusOk,

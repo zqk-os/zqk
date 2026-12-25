@@ -47,8 +47,12 @@ func runRecordCvsOrchestrateRun(cmd *cobra.Command, _ []string) error {
 		return errfmt.Newf("parse stdin JSON").Wrap(err)
 	}
 
-	jsonlPath, _ := cmd.Flags().GetString("jsonl-path")
-	dryRun, _ := cmd.Flags().GetBool("dry-run")
+	var flags optionalFlagBag
+	jsonlPath := flags.String(cmd, "jsonl-path")
+	dryRun := flags.Bool(cmd, "dry-run")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 
 	if dryRun {
 		if rec.SchemaVersion != schedulerpkg.CVSOrchestrateRunSchemaVersion {

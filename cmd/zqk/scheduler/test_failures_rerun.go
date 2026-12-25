@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -17,51 +18,20 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	schedpkg "github.com/zqk-os/zqk/pkg/scheduler"
+	storagepkg "github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
 func rerunTestFailures(cliCtx *cli.Context, cmd *cobra.Command) error {
-	// First, list failures to get the set of failing tests
-	// Then schedule new test jobs for only those tests
-
 	cfg, err := parseTestFailuresFilterConfig(cliCtx, cmd)
 	if err != nil {
 		return err
 	}
 
-	// Find callback log files and collect failures
-	failuresByPackage := make(map[string][]string)
-
-	callbackLogsDir := filepath.Join(cfg.ProjectRoot, paths.ProjectDataDir, "callbacks")
-	testBundlesEventsPath := filepath.Join(schedpkg.JobLogsTestBundlesDir(cfg.ProjectRoot), "events.jsonl")
-	_, errCallbacks := fileutil.Stat(callbackLogsDir)
-	_, errBundles := fileutil.Stat(testBundlesEventsPath)
-	if errCallbacks != nil && errBundles != nil {
-		return errfmt.Errorf("no callback logs or test-bundle events found. Run some tests first")
-	}
-
-	if errCallbacks == nil {
-		walkErr := walkLogFileLines(callbackLogsDir, cfg.CutoffTime, []string{".log", ".jsonl"}, func(line string) {
-			var entry map[string]any
-			if err := json.Unmarshal([]byte(line), &entry); err != nil {
-				return
-			}
-
-			parseCallbackTestFailures(entry, cfg.PackageFilter, func(pkg, testName string) {
-				failuresByPackage[pkg] = append(failuresByPackage[pkg], testName)
-			})
-		})
-		if walkErr != nil {
-			return errfmt.Newf("failed to scan callback logs").Wrap(walkErr)
-		}
-	}
-
-	var extraTotal int
-	if errBundles == nil {
-		if err := mergeTestBundleEventFailures(cfg.ProjectRoot, cfg.CutoffTime, cfg.PackageFilter, failuresByPackage, &extraTotal); err != nil {
-			return err
-		}
+	failuresByPackage, err := collectRerunFailuresByPackage(cfg)
+	if err != nil {
+		return err
 	}
 
 	if len(failuresByPackage) == 0 {
@@ -72,20 +42,68 @@ func rerunTestFailures(cliCtx *cli.Context, cmd *cobra.Command) error {
 		return nil
 	}
 
-	// Create storage and schedule test jobs
 	ctx := pkgctx.NewSystemContext()
-	storageProvider, err := cli.NewStorageProviderFromFactory(ctx, cfg.ProjectRoot)
+	storageProvider, err := storagepkg.GetGlobalStorageProviderCache().GetOrCreate(ctx, cfg.ProjectRoot)
 	if err != nil {
 		return err
 	}
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	secCtx := pkgctx.NewSystemSecurityContext()
+	jobIDs := scheduleRerunJobs(ctx, storageProvider, secCtx, logger, failuresByPackage)
 
-	// Schedule test jobs for each package with failing tests
+	if len(jobIDs) > 0 && cfg.ProjectRoot != emptyValue {
+		triggerQueue := schedpkg.NewJobTriggerQueue(cfg.ProjectRoot)
+		if enqErr := triggerQueue.EnqueueTriggerRequests(jobIDs, ""); enqErr != nil {
+			schedpkg.SLog(logger).Warn(paths.RewriteCanonicalCLIInvocations("Failed to enqueue trigger requests for rerun jobs; trigger them manually with 'zqk scheduler trigger <job-id>'")).
+				WithError(enqErr).
+				Int("job_count", len(jobIDs)).
+				Log()
+		}
+	}
+
+	return writeRerunSummary(cmd, failuresByPackage, jobIDs)
+}
+
+func collectRerunFailuresByPackage(cfg *testFailuresFilterConfig) (map[string][]string, error) {
+	failuresByPackage := make(map[string][]string)
+
+	callbackLogsDir := filepath.Join(cfg.ProjectRoot, paths.ProjectDataDir, "callbacks")
+	testBundlesEventsPath := filepath.Join(schedpkg.JobLogsTestBundlesDir(cfg.ProjectRoot), "events.jsonl")
+	_, errCallbacks := fileutil.Stat(callbackLogsDir)
+	_, errBundles := fileutil.Stat(testBundlesEventsPath)
+	if errCallbacks != nil && errBundles != nil {
+		return nil, errfmt.Errorf("no callback logs or test-bundle events found. Run some tests first")
+	}
+
+	if errCallbacks == nil {
+		walkErr := walkLogFileLines(callbackLogsDir, cfg.CutoffTime, []string{".log", ".jsonl"}, func(line string) {
+			var entry map[string]any
+			if err := json.Unmarshal([]byte(line), &entry); err != nil {
+				return
+			}
+			parseCallbackTestFailures(entry, cfg.PackageFilter, func(pkg, testName string) {
+				failuresByPackage[pkg] = append(failuresByPackage[pkg], testName)
+			})
+		})
+		if walkErr != nil {
+			return nil, errfmt.Newf("failed to scan callback logs").Wrap(walkErr)
+		}
+	}
+
+	var extraTotal int
+	if errBundles == nil {
+		if err := mergeTestBundleEventFailures(cfg.ProjectRoot, cfg.CutoffTime, cfg.PackageFilter, failuresByPackage, &extraTotal); err != nil {
+			return nil, err
+		}
+	}
+
+	return failuresByPackage, nil
+}
+
+func scheduleRerunJobs(ctx context.Context, storageProvider storagepkg.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, logger logging.Logger, failuresByPackage map[string][]string) []string {
 	jobIDs := []string{}
 	for pkg, testNames := range failuresByPackage {
-		// Remove duplicates
 		uniqueTests := make(map[string]bool)
 		for _, name := range testNames {
 			uniqueTests[name] = true
@@ -96,7 +114,6 @@ func rerunTestFailures(cliCtx *cli.Context, cmd *cobra.Command) error {
 			testList = append(testList, name)
 		}
 
-		// Create test pattern
 		pattern := strings.Join(testList, "|")
 		if len(testList) > 1 {
 			pattern = "^(" + pattern + ")$"
@@ -104,7 +121,6 @@ func rerunTestFailures(cliCtx *cli.Context, cmd *cobra.Command) error {
 			pattern = "^" + pattern + "$"
 		}
 
-		// Generate job ID
 		jobID := fmt.Sprintf(submitJobIDPrefix, time.Now().UnixNano())
 
 		// Test timeout slightly under job max_runtime_seconds so go test exits with timeout message
@@ -112,7 +128,7 @@ func rerunTestFailures(cliCtx *cli.Context, cmd *cobra.Command) error {
 		const rerunJobMaxRuntimeSec = 1800
 		const rerunTestTimeoutSec = rerunJobMaxRuntimeSec - 60
 
-		// Create scheduler job
+		nowRFC3339 := zqktime.NowRFC3339UTC()
 		jobData := map[string]any{
 			objects.FieldKeyID:                jobID,
 			objects.FieldKeyKind:              schedulerKindJob,
@@ -139,9 +155,9 @@ func rerunTestFailures(cliCtx *cli.Context, cmd *cobra.Command) error {
 			},
 			objects.FieldKeyRetryCount:        0,
 			objects.FieldKeyRetryDelaySeconds: 5,
-			objects.FieldKeyCreatedAt:         zqktime.NowRFC3339UTC(),
+			objects.FieldKeyCreatedAt:         nowRFC3339,
 			objects.FieldKeyCreatedBy:         pkgctx.SystemAccountID,
-			objects.FieldKeyUpdatedAt:         zqktime.NowRFC3339UTC(),
+			objects.FieldKeyUpdatedAt:         nowRFC3339,
 			objects.FieldKeyUpdatedBy:         pkgctx.SystemAccountID,
 			objects.FieldKeyOriginProject:     submitOriginProject,
 			objects.FieldKeyOriginSystem:      submitOriginSystem,
@@ -157,35 +173,26 @@ func rerunTestFailures(cliCtx *cli.Context, cmd *cobra.Command) error {
 
 		jobIDs = append(jobIDs, jobID)
 	}
+	return jobIDs
+}
 
-	// Enqueue trigger requests so the daemon actually runs the jobs (same as zqk test run enqueue).
-	if len(jobIDs) > 0 && cfg.ProjectRoot != emptyValue {
-		triggerQueue := schedpkg.NewJobTriggerQueue(cfg.ProjectRoot)
-		if enqErr := triggerQueue.EnqueueTriggerRequests(jobIDs, ""); enqErr != nil {
-			schedpkg.SLog(logger).Warn(paths.RewriteCanonicalCLIInvocations("Failed to enqueue trigger requests for rerun jobs; trigger them manually with 'zqk scheduler trigger <job-id>'")).
-				WithError(enqErr).
-				Int("job_count", len(jobIDs)).
-				Log()
-		}
+func writeRerunSummary(cmd *cobra.Command, failuresByPackage map[string][]string, jobIDs []string) error {
+	if len(jobIDs) == 0 {
+		return nil
 	}
 
 	var outputBuf strings.Builder
-	if len(jobIDs) > 0 {
-		// Collect package names for output
-		pkgList := make([]string, 0, len(failuresByPackage))
-		for pkg := range failuresByPackage {
-			pkgList = append(pkgList, pkg)
-		}
-		sort.Strings(pkgList)
-
-		for i, pkg := range pkgList {
-			if failures, ok := failuresByPackage[pkg]; ok && i < len(jobIDs) {
-				fmt.Fprintf(&outputBuf, "✅ Scheduled re-run for %d test(s) in %s (job: %s)\n", len(failures), pkg, jobIDs[i])
-			}
-		}
-		fmt.Fprintf(&outputBuf, "%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("\n📋 Scheduled %d test job(s). Use 'zqk scheduler activity' to monitor progress.\n", len(jobIDs))))
-		return cli.WriteOutput(cmd, []byte(outputBuf.String()))
+	pkgList := make([]string, 0, len(failuresByPackage))
+	for pkg := range failuresByPackage {
+		pkgList = append(pkgList, pkg)
 	}
+	sort.Strings(pkgList)
 
-	return nil
+	for i, pkg := range pkgList {
+		if failures, ok := failuresByPackage[pkg]; ok && i < len(jobIDs) {
+			fmt.Fprintf(&outputBuf, "✅ Scheduled re-run for %d test(s) in %s (job: %s)\n", len(failures), pkg, jobIDs[i])
+		}
+	}
+	fmt.Fprintf(&outputBuf, "%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("\n📋 Scheduled %d test job(s). Use 'zqk scheduler activity' to monitor progress.\n", len(jobIDs))))
+	return cli.WriteOutput(cmd, []byte(outputBuf.String()))
 }

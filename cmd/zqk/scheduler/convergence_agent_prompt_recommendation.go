@@ -21,16 +21,29 @@ func formatConvergenceDesiredEndStateRecommendation(cvs, sug map[string]any, sna
 	b.WriteString("**Ground rule:** Treat **Desired end state** (session contract above) as the authoritative completion checklist — together with linked **acceptance criteria** when present. ")
 	b.WriteString("This command does **not** parse or verify every bullet in **desired_end_state**; bundle health, rollup, and phase hints below are **supporting** signals only.\n\n")
 
+	curPhase := strings.TrimSpace(convergenceFieldString(cvs, objects.FieldKeyCurrentPhase))
+	pa := phaseRouterStringFromSuggested(sug, "phase_alignment")
+	sugPhase := phaseRouterStringFromSuggested(sug, "suggested_current_phase")
+	appendConvergenceSignals(&b, rollupCore, rfsRequired, snap, curPhase, pa, sugPhase)
+
+	b.WriteString("\n**Recommended focus for the next iteration:**\n")
+	focus := buildConvergenceFocusLines(cvs, snap, rollupCore, rfsRequired, curPhase, pa)
+	for _, line := range focus {
+		fmt.Fprintf(&b, "- %s\n", line)
+	}
+	return b.String()
+}
+
+func appendConvergenceSignals(b *strings.Builder, rollupCore map[string]any, rfsRequired bool, snap *schedpkg.TestBundleConvergenceSnapshot, curPhase, pa, sugPhase string) {
 	b.WriteString("**Signals (this run):**\n")
 	if len(rollupCore) == 0 {
 		b.WriteString(paths.RewriteCanonicalCLIInvocations("- **rollup_status_core:** missing — re-run `zqk scheduler convergence measure` with a current `zqk` binary.\n"))
 	} else {
-		if rs, ok := rollupCore["rollup_status"].(string); ok && strings.TrimSpace(rs) != "" {
-			fmt.Fprintf(&b, "- **rollup_status:** `%s`\n", strings.TrimSpace(rs))
+		if rs := strings.TrimSpace(objects.GetString(rollupCore, "rollup_status")); rs != "" {
+			fmt.Fprintf(b, "- **rollup_status:** `%s`\n", rs)
 		}
-		nBl := rollupBlockerCount(rollupCore)
-		if nBl > 0 {
-			fmt.Fprintf(&b, "- **rollup blockers:** %d\n", nBl)
+		if nBl := rollupBlockerCount(rollupCore); nBl > 0 {
+			fmt.Fprintf(b, "- **rollup blockers:** %d\n", nBl)
 		}
 	}
 	if !rfsRequired {
@@ -39,25 +52,21 @@ func formatConvergenceDesiredEndStateRecommendation(cvs, sug map[string]any, sna
 	if snap == nil {
 		b.WriteString("- **Latest measurement:** *(no snapshot — empty window or unavailable.)*\n")
 	} else {
-		fmt.Fprintf(&b, "- **failing fingerprints (latest):** %d\n", len(snap.FailingFingerprintsNow))
-		fmt.Fprintf(&b, "- **ready_for_session_completion:** %v\n", snap.ReadyForSessionCompletion)
+		fmt.Fprintf(b, "- **failing fingerprints (latest):** %d\n", len(snap.FailingFingerprintsNow))
+		fmt.Fprintf(b, "- **ready_for_session_completion:** %v\n", snap.ReadyForSessionCompletion)
 	}
-	curPhase := strings.TrimSpace(convergenceFieldString(cvs, objects.FieldKeyCurrentPhase))
-	pa := phaseRouterStringFromSuggested(sug, "phase_alignment")
-	sugPhase := phaseRouterStringFromSuggested(sug, "suggested_current_phase")
-	if curPhase != "" || pa != "" || sugPhase != "" {
-		if curPhase != "" {
-			fmt.Fprintf(&b, "- **persisted current_phase:** `%s`\n", curPhase)
-		}
-		if pa != "" {
-			fmt.Fprintf(&b, "- **phase_alignment:** `%s`\n", pa)
-		}
-		if sugPhase != "" {
-			fmt.Fprintf(&b, "- **suggested_current_phase (measurement):** `%s`\n", sugPhase)
-		}
+	if curPhase != "" {
+		fmt.Fprintf(b, "- **persisted current_phase:** `%s`\n", curPhase)
 	}
-	b.WriteString("\n**Recommended focus for the next iteration:**\n")
+	if pa != "" {
+		fmt.Fprintf(b, "- **phase_alignment:** `%s`\n", pa)
+	}
+	if sugPhase != "" {
+		fmt.Fprintf(b, "- **suggested_current_phase (measurement):** `%s`\n", sugPhase)
+	}
+}
 
+func buildConvergenceFocusLines(cvs map[string]any, snap *schedpkg.TestBundleConvergenceSnapshot, rollupCore map[string]any, rfsRequired bool, curPhase, pa string) []string {
 	des := strings.TrimSpace(convergenceFieldString(cvs, objects.FieldKeyDesiredEndState))
 	var focus []string
 	if des == "" {
@@ -66,13 +75,13 @@ func formatConvergenceDesiredEndStateRecommendation(cvs, sug map[string]any, sna
 
 	rs := rollupStatusTrimmed(rollupCore)
 	nBlock := rollupBlockerCount(rollupCore)
-
 	if len(rollupCore) > 0 {
-		if nBlock > 0 {
+		switch {
+		case nBlock > 0:
 			focus = append(focus, "**Gates:** Address **rollup blockers** and **Recommended next (measurement-derived)** above; re-run **convergence measure** until blockers clear.")
-		} else if rs == "blocked" || rs == "partial" {
+		case rs == "blocked" || rs == "partial":
 			focus = append(focus, "**Gates:** `rollup_status` is not `satisfied` — follow the rollup section until measurement-derived gates are green or you document an explicit process exception.")
-		} else if rs == "ready_for_review" {
+		case rs == "ready_for_review":
 			focus = append(focus, "**Gates:** `rollup_status` is `ready_for_review` — finish vetting matrix / child CVS / documented acceptance (per rollup) before treating the session as fully converged.")
 		}
 	}
@@ -106,11 +115,7 @@ func formatConvergenceDesiredEndStateRecommendation(cvs, sug map[string]any, sna
 	rollupOK := len(rollupCore) > 0 && nBlock == 0 && strings.EqualFold(rs, "satisfied")
 	var bundlesOK bool
 	if snap != nil {
-		if rfsRequired {
-			bundlesOK = len(snap.FailingFingerprintsNow) == 0 && snap.ReadyForSessionCompletion
-		} else {
-			bundlesOK = len(snap.FailingFingerprintsNow) == 0
-		}
+		bundlesOK = len(snap.FailingFingerprintsNow) == 0 && (!rfsRequired || snap.ReadyForSessionCompletion)
 	}
 	if snap == nil && len(rollupCore) > 0 && rollupOK && len(focus) == 0 {
 		if rfsRequired {
@@ -125,11 +130,7 @@ func formatConvergenceDesiredEndStateRecommendation(cvs, sug map[string]any, sna
 	if len(focus) == 0 {
 		focus = append(focus, "**Next:** Use **Desired end state** as the checklist; align **`status`** and **`current_phase`** with process rules; use rollup and Latest measurement as supporting evidence.")
 	}
-
-	for _, line := range focus {
-		fmt.Fprintf(&b, "- %s\n", line)
-	}
-	return b.String()
+	return focus
 }
 
 func phaseRouterStringFromSuggested(sug map[string]any, key string) string {

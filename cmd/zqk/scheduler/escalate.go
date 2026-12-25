@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
 )
@@ -37,12 +38,7 @@ func maskWebhookURL(url string) string {
 }
 
 func runEscalate(cmd *cobra.Command, _ []string) error {
-	projectRoot := cli.ResolveProjectRoot(".")
-	if projectRoot == "" {
-		if ctx := cli.GetContext(cmd); ctx != nil && ctx.ProjectRoot != "" {
-			projectRoot = ctx.ProjectRoot
-		}
-	}
+	projectRoot := resolveEscalateProjectRoot(cmd)
 
 	var flags clipkg.FlagBag
 	dryRun := flags.Bool(cmd, "dry-run")
@@ -105,7 +101,20 @@ func runEscalate(cmd *cobra.Command, _ []string) error {
 		return cli.FormatOutput(cmd, report)
 	}
 
-	// Test dispatch mode
+	return executeEscalateTestDispatch(cmd, notice, report, webhookURL, inboxDir, slackOnly, inboxOnly)
+}
+
+func resolveEscalateProjectRoot(cmd *cobra.Command) string {
+	projectRoot := cli.ResolveProjectRoot(".")
+	if projectRoot == "" {
+		if ctx := cli.GetContext(cmd); ctx != nil && ctx.ProjectRoot != "" {
+			return ctx.ProjectRoot
+		}
+	}
+	return projectRoot
+}
+
+func executeEscalateTestDispatch(cmd *cobra.Command, notice schedulerpkg.EscalationNotice, report map[string]any, webhookURL, inboxDir string, slackOnly, inboxOnly bool) error {
 	dispatchedChannels := make(map[string]any)
 	hasError := false
 
@@ -166,7 +175,9 @@ func runEscalate(cmd *cobra.Command, _ []string) error {
 	report["channels"] = dispatchedChannels
 	if hasError {
 		report["pipeline_state"] = "partial_failure"
-		_ = cli.FormatOutput(cmd, report)
+		if fmtErr := cli.FormatOutput(cmd, report); fmtErr != nil {
+			logging.LogSwallowedError(fmtErr)
+		}
 		return errfmt.Errorf("escalation dispatch encountered errors")
 	}
 

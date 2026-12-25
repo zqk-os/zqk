@@ -53,14 +53,17 @@ func initializeActivityContext(ctx *cli.Context, cmd *cobra.Command) (*ActivityC
 		return nil, err
 	}
 
-	limit, _ := cmd.Flags().GetInt("limit")               //nolint:errcheck // flag registered on command; zero-value default is safe
-	jobIDFilter, _ := cmd.Flags().GetString("job-id")     //nolint:errcheck // flag registered on command; zero-value default is safe
-	bypassCache, _ := cmd.Flags().GetBool("bypass-cache") //nolint:errcheck // flag registered on command; zero-value default is safe
-	compact, _ := cmd.Flags().GetBool("compact")          //nolint:errcheck // flag registered on command; zero-value default is safe
-
-	sinceStr, _ := cmd.Flags().GetString("since") //nolint:errcheck // flag registered on command; zero-value default is safe
+	var flags optionalFlagBag
+	limit := flags.Int(cmd, "limit")
+	jobIDFilter := flags.String(cmd, "job-id")
+	bypassCache := flags.Bool(cmd, "bypass-cache")
+	compact := flags.Bool(cmd, "compact")
+	sinceStr := flags.StringTrimmed(cmd, "since")
+	if err := flags.Err(); err != nil {
+		return nil, err
+	}
 	var sincePtr *time.Time
-	if strings.TrimSpace(sinceStr) != emptyValue {
+	if sinceStr != emptyValue {
 		sinceT, err := parseActivitySince(sinceStr, time.Now().UTC())
 		if err != nil {
 			return nil, err
@@ -128,39 +131,46 @@ func loadJobData(actCtx *ActivityContext) error {
 	actCtx.JobResult = jobResult
 
 	// Default: use activity cache (fast). Only query audit events if cache is bypassed
-	// Cache is much faster for large datasets (30k+ events), but audit events may be faster for small datasets
 	if !actCtx.BypassCache {
-		// Load activity cache
-		cache := schedulerpkg.GetGlobalActivityCache()
-		if err := cache.LoadCache(actCtx.ProjectRoot); err != nil {
-			// Cache load failed, use empty result
-			actCtx.AuditResult = &storagepkg.QueryResult{Objects: []map[string]any{}}
-			return nil
-		}
-
-		// Convert cache entries to audit event format for compatibility
-		var cacheEvents []map[string]any
-		if actCtx.JobIDFilter != emptyValue {
-			// Get specific job
-			if entry, exists := cache.GetEntry(actCtx.JobIDFilter); exists {
-				cacheEvents = convertCacheEntryToAuditEvents(actCtx.JobIDFilter, entry)
-			}
-		} else {
-			// Get all entries
-			entries := cache.GetAllEntries()
-			for jobID, entry := range entries {
-				events := convertCacheEntryToAuditEvents(jobID, entry)
-				cacheEvents = append(cacheEvents, events...)
-			}
-		}
-
-		actCtx.AuditResult = &storagepkg.QueryResult{Objects: cacheEvents}
+		loadActivityFromCache(actCtx)
 		return nil
 	}
 
-	// Query audit events
-	// Filter by both target_kind and event_type to ensure we get scheduler job execution events
-	// Event types and target kind are dynamically loaded from specs and cached
+	auditResult, err := loadActivityFromAuditEvents(actCtx, queryTimeout)
+	if err != nil {
+		return err
+	}
+
+	actCtx.AuditResult = &storagepkg.QueryResult{
+		Objects: filterSchedulerJobEvents(actCtx, auditResult),
+		Meta:    auditResult.Meta,
+		Groups:  auditResult.Groups,
+	}
+	return nil
+}
+
+func loadActivityFromCache(actCtx *ActivityContext) {
+	cache := schedulerpkg.GetGlobalActivityCache()
+	if err := cache.LoadCache(actCtx.ProjectRoot); err != nil {
+		actCtx.AuditResult = &storagepkg.QueryResult{Objects: []map[string]any{}}
+		return
+	}
+
+	var cacheEvents []map[string]any
+	if actCtx.JobIDFilter != emptyValue {
+		if entry, exists := cache.GetEntry(actCtx.JobIDFilter); exists {
+			cacheEvents = convertCacheEntryToAuditEvents(actCtx.JobIDFilter, entry)
+		}
+	} else {
+		entries := cache.GetAllEntries()
+		for jobID, entry := range entries {
+			cacheEvents = append(cacheEvents, convertCacheEntryToAuditEvents(jobID, entry)...)
+		}
+	}
+	actCtx.AuditResult = &storagepkg.QueryResult{Objects: cacheEvents}
+}
+
+func loadActivityFromAuditEvents(actCtx *ActivityContext, queryTimeout time.Duration) (*storagepkg.QueryResult, error) {
 	eventTypes, err := getSchedulerJobEventTypes()
 	if err != nil {
 		// Non-fatal - use fallback values for test environments
@@ -170,13 +180,9 @@ func loadJobData(actCtx *ActivityContext) error {
 			schedulerJobFailedEvent,
 		}
 	}
-	targetKind := getSchedulerJobKind()
-
-	// Build filters - only include event_type filter if we have event types
 	filters := map[string]any{
-		getAuditEventTargetKindField(): targetKind,
+		getAuditEventTargetKindField(): getSchedulerJobKind(),
 	}
-	// Only add event_type filter if we have event types (empty $in might not work in all storage backends)
 	if len(eventTypes) > 0 {
 		filters[getAuditEventEventTypeField()] = map[string]any{
 			"$in": eventTypes,
@@ -186,88 +192,61 @@ func loadJobData(actCtx *ActivityContext) error {
 		filters[getAuditEventTargetIDField()] = actCtx.JobIDFilter
 	}
 
-	// Use a reasonable limit (default limit is 20, so 2x = 40, but use max to prevent issues)
 	limit := actCtx.Limit * 2
 	if limit == 0 || limit > 1000 {
 		limit = 1000 // Reduced from 10k to 1k for performance (with 29k events, 10k is too slow)
 	}
 
-	// Add time filter to limit query to recent events (last 7 days)
-	// This dramatically reduces the dataset from 29k+ to recent events only
-	// Use $onOrAfter semantic operator for proper timestamp comparison
 	now := time.Now().UTC()
 	weekAgo := now.Add(-7 * 24 * time.Hour)
-	timeFilter := map[string]any{
+	filters[getAuditEventCreatedAtField()] = map[string]any{
 		"$onOrAfter": weekAgo.Format(time.RFC3339),
 	}
-	filters[getAuditEventCreatedAtField()] = timeFilter
 
-	// Try high-volume event cache first (fast path)
 	useCache, cacheEventIDs := queryCachedEventIDs(actCtx.ProjectRoot, weekAgo, now.Add(24*time.Hour), limit)
+	queryCtx, cancel := context.WithTimeout(pkgctx.NewSystemContext(), queryTimeout)
+	defer cancel()
 
-	var auditResult *storagepkg.QueryResult
 	if useCache {
-		// Read events from cache IDs (faster than full List)
-		queryCtx, cancel := context.WithTimeout(pkgctx.NewSystemContext(), queryTimeout)
-		defer cancel()
-		objects := make([]map[string]any, 0, len(cacheEventIDs))
+		objs := make([]map[string]any, 0, len(cacheEventIDs))
 		for _, id := range cacheEventIDs {
 			if obj, err := actCtx.StorageProvider.Read(queryCtx, actCtx.SecCtx, id); err == nil {
-				objects = append(objects, obj)
+				objs = append(objs, obj)
 			}
 		}
-		auditResult = &storagepkg.QueryResult{Objects: objects}
-	} else {
-		// Fallback to full List query
-		queryCtx, cancel := context.WithTimeout(pkgctx.NewSystemContext(), queryTimeout)
-		defer cancel()
-
-		var err error
-		auditResult, err = actCtx.StorageProvider.List(queryCtx, actCtx.SecCtx, actCtx.StorageCtx, storagepkg.ListFilter{
-			Kind:    schedulerKindAuditEvent,
-			Filters: filters,
-			SortBy:  getAuditEventCreatedAtField(),
-			SortAsc: false, // Most recent first
-			Limit:   limit,
-		})
-		if err != nil {
-			return errfmt.Newf("failed to query audit events").Wrap(err)
-		}
+		return &storagepkg.QueryResult{Objects: objs}, nil
 	}
 
-	// Filter results in code to ensure we only get scheduler job events
-	// This handles cases where $in might not be fully supported or events have different structures
+	auditResult, err := actCtx.StorageProvider.List(queryCtx, actCtx.SecCtx, actCtx.StorageCtx, storagepkg.ListFilter{
+		Kind:    schedulerKindAuditEvent,
+		Filters: filters,
+		SortBy:  getAuditEventCreatedAtField(),
+		SortAsc: false,
+		Limit:   limit,
+	})
+	if err != nil {
+		return nil, errfmt.Newf("failed to query audit events").Wrap(err)
+	}
+	return auditResult, nil
+}
+
+func filterSchedulerJobEvents(actCtx *ActivityContext, auditResult *storagepkg.QueryResult) []map[string]any {
 	filteredEvents := make([]map[string]any, 0, len(auditResult.Objects))
 	schedulerEventTypes := safeSchedulerJobEventTypesMap()
 	schedulerJobKindForFilter := getSchedulerJobKind()
 	for _, event := range auditResult.Objects {
 		fields := ExtractAuditEventFields(event)
-
-		// Verify target_kind matches scheduler job kind
 		if fields.TargetKind != schedulerJobKindForFilter {
 			continue
 		}
-
-		// If we have event types loaded, verify event_type matches
-		// If event types map is empty (test environment), allow all scheduler job events through
 		if len(schedulerEventTypes) > 0 && !schedulerEventTypes[fields.EventType] {
 			continue
 		}
-
-		// Apply job ID filter if specified
 		if actCtx.JobIDFilter == emptyValue || fields.TargetID == actCtx.JobIDFilter {
 			filteredEvents = append(filteredEvents, event)
 		}
 	}
-
-	// Update result with filtered events
-	actCtx.AuditResult = &storagepkg.QueryResult{
-		Objects: filteredEvents,
-		Meta:    auditResult.Meta,
-		Groups:  auditResult.Groups,
-	}
-
-	return nil
+	return filteredEvents
 }
 
 // convertCacheEntryToAuditEvents converts a cache entry to audit event format
@@ -343,99 +322,14 @@ func convertCacheEntryToAuditEvents(jobID string, entry *schedulerpkg.ActivityCa
 // It returns: (limited events for display, stuck jobs, last run time per job for Scheduled Jobs table, full events for missed-trigger detection).
 // Last-run and missed-trigger data are derived from the full event set so they are accurate even when --limit truncates displayed recent activity.
 func buildActivityEvents(actCtx *ActivityContext) ([]jobActivityEvent, []jobActivityEvent, map[string]string, []jobActivityEvent) {
-	var activityEvents []jobActivityEvent
-	startedJobs := make(map[string]jobActivityEvent) // job_id -> started event
-	completedJobs := make(map[string]bool)           // job_id -> has completion
-	lastRuns := make(map[string]string)              // job_id -> RFC3339 last completion time
-
-	// Check if audit result is available
 	if actCtx.AuditResult == nil || len(actCtx.AuditResult.Objects) == 0 {
-		return nil, []jobActivityEvent{}, lastRuns, nil
+		return nil, []jobActivityEvent{}, make(map[string]string), nil
 	}
 
 	schedulerJobKind := getSchedulerJobKind()
-
-	// First pass: identify latest daemon start time
-	var lastDaemonStart time.Time
-	for _, event := range actCtx.AuditResult.Objects {
-		fields := ExtractAuditEventFields(event)
-		if strings.Contains(fields.EventType, "scheduler_start") {
-			if t, ok := parseActivityEventTime(fields.CreatedAt); ok && t.After(lastDaemonStart) {
-				lastDaemonStart = t
-			}
-		}
-	}
-
-	for _, event := range actCtx.AuditResult.Objects {
-		fields := ExtractAuditEventFields(event)
-		if fields.TargetKind != schedulerJobKind {
-			continue
-		}
-
-		if fields.TargetID == emptyValue {
-			continue
-		}
-
-		if actCtx.JobIDFilter != emptyValue && fields.TargetID != actCtx.JobIDFilter {
-			continue
-		}
-
-		if actCtx.Since != nil {
-			if et, ok := parseActivityEventTime(fields.CreatedAt); ok && et.Before(*actCtx.Since) {
-				continue
-			}
-		}
-
-		// Parse duration and error from metadata
-		duration, errorMsg, success := parseEventMetadata(event)
-
-		// Determine outcome and track completion
-		outcome := determineEventOutcome(fields.EventType, fields.TargetID, fields.CreatedAt, startedJobs, completedJobs)
-
-		activityEvents = append(activityEvents, jobActivityEvent{
-			JobID:     fields.TargetID,
-			EventType: fields.EventType,
-			CreatedAt: fields.CreatedAt,
-			Success:   success,
-			Duration:  duration,
-			Error:     errorMsg,
-			Outcome:   outcome,
-		})
-	}
-
-	// Build last-run map from full event set (before limit) so Scheduled Jobs and Missed Triggers show correct times
-	for _, e := range activityEvents {
-		if isSchedulerJobCompletionEventType(e.EventType) {
-			if lastRuns[e.JobID] == emptyValue || e.CreatedAt > lastRuns[e.JobID] {
-				lastRuns[e.JobID] = e.CreatedAt
-			}
-		}
-	}
-
-	// Find jobs that started but didn't complete; attach stuck assessment for table + JSON.
-	now := time.Now().UTC()
-	rec := actCtx.StuckRecentThreshold
-	stale := actCtx.StuckStaleThreshold
-	var stuckJobs []jobActivityEvent
-	for jobID, startedEvent := range startedJobs {
-		if !completedJobs[jobID] {
-			ev := startedEvent
-			if st, ok := parseActivityEventTime(ev.CreatedAt); ok {
-				code, detail := stuckJobAssessmentParts(now.Sub(st), rec, stale)
-
-				// If job started before current daemon run, it's a ghost job
-				if !lastDaemonStart.IsZero() && st.Before(lastDaemonStart) {
-					ev.StuckAssessmentCode = "GHOST"
-					ev.StuckAssessment = "Ghost job from previous daemon run (never completed)"
-					ev.Outcome = "Abandoned"
-				} else {
-					ev.StuckAssessmentCode = code
-					ev.StuckAssessment = detail
-				}
-			}
-			stuckJobs = append(stuckJobs, ev)
-		}
-	}
+	lastDaemonStart := findLatestDaemonStart(actCtx.AuditResult.Objects)
+	activityEvents, startedJobs, completedJobs, lastRuns := collectActivityEventsAndLastRuns(actCtx, schedulerJobKind)
+	stuckJobs := collectStuckJobs(actCtx, startedJobs, completedJobs, lastDaemonStart)
 
 	// Limit only the events used for "Recent Job Activity" display; keep full list for missed-trigger detection
 	fullEvents := activityEvents
@@ -444,6 +338,86 @@ func buildActivityEvents(actCtx *ActivityContext) ([]jobActivityEvent, []jobActi
 	}
 
 	return activityEvents, stuckJobs, lastRuns, fullEvents
+}
+
+func findLatestDaemonStart(objectsList []map[string]any) time.Time {
+	var lastDaemonStart time.Time
+	for _, event := range objectsList {
+		fields := ExtractAuditEventFields(event)
+		if strings.Contains(fields.EventType, "scheduler_start") {
+			if t, ok := parseActivityEventTime(fields.CreatedAt); ok && t.After(lastDaemonStart) {
+				lastDaemonStart = t
+			}
+		}
+	}
+	return lastDaemonStart
+}
+
+func collectActivityEventsAndLastRuns(actCtx *ActivityContext, schedulerJobKind string) ([]jobActivityEvent, map[string]jobActivityEvent, map[string]bool, map[string]string) {
+	var activityEvents []jobActivityEvent
+	startedJobs := make(map[string]jobActivityEvent)
+	completedJobs := make(map[string]bool)
+	lastRuns := make(map[string]string)
+
+	for _, event := range actCtx.AuditResult.Objects {
+		fields := ExtractAuditEventFields(event)
+		if fields.TargetKind != schedulerJobKind || fields.TargetID == emptyValue {
+			continue
+		}
+		if actCtx.JobIDFilter != emptyValue && fields.TargetID != actCtx.JobIDFilter {
+			continue
+		}
+		if actCtx.Since != nil {
+			if et, ok := parseActivityEventTime(fields.CreatedAt); ok && et.Before(*actCtx.Since) {
+				continue
+			}
+		}
+
+		duration, errorMsg, success := parseEventMetadata(event)
+		outcome := determineEventOutcome(fields.EventType, fields.TargetID, fields.CreatedAt, startedJobs, completedJobs)
+		ev := jobActivityEvent{
+			JobID:     fields.TargetID,
+			EventType: fields.EventType,
+			CreatedAt: fields.CreatedAt,
+			Success:   success,
+			Duration:  duration,
+			Error:     errorMsg,
+			Outcome:   outcome,
+		}
+		activityEvents = append(activityEvents, ev)
+		if isSchedulerJobCompletionEventType(ev.EventType) {
+			if lastRuns[ev.JobID] == emptyValue || ev.CreatedAt > lastRuns[ev.JobID] {
+				lastRuns[ev.JobID] = ev.CreatedAt
+			}
+		}
+	}
+	return activityEvents, startedJobs, completedJobs, lastRuns
+}
+
+func collectStuckJobs(actCtx *ActivityContext, startedJobs map[string]jobActivityEvent, completedJobs map[string]bool, lastDaemonStart time.Time) []jobActivityEvent {
+	now := time.Now().UTC()
+	rec := actCtx.StuckRecentThreshold
+	stale := actCtx.StuckStaleThreshold
+	var stuckJobs []jobActivityEvent
+	for jobID, startedEvent := range startedJobs {
+		if completedJobs[jobID] {
+			continue
+		}
+		ev := startedEvent
+		if st, ok := parseActivityEventTime(ev.CreatedAt); ok {
+			code, detail := stuckJobAssessmentParts(now.Sub(st), rec, stale)
+			if !lastDaemonStart.IsZero() && st.Before(lastDaemonStart) {
+				ev.StuckAssessmentCode = "GHOST"
+				ev.StuckAssessment = "Ghost job from previous daemon run (never completed)"
+				ev.Outcome = "Abandoned"
+			} else {
+				ev.StuckAssessmentCode = code
+				ev.StuckAssessment = detail
+			}
+		}
+		stuckJobs = append(stuckJobs, ev)
+	}
+	return stuckJobs
 }
 
 // parseEventMetadata parses duration, error, and success from audit event maps.
@@ -573,25 +547,24 @@ func coerceFloat64(v any) (float64, bool) {
 
 // determineEventOutcome determines the outcome of an event and tracks job state
 func determineEventOutcome(eventType, targetID, createdAt string, startedJobs map[string]jobActivityEvent, completedJobs map[string]bool) string {
-	outcome := eventType
-
-	if isSchedulerJobCompletedEventType(eventType) {
-		outcome = "Success"
+	switch {
+	case isSchedulerJobCompletedEventType(eventType):
 		completedJobs[targetID] = true
-	} else if isSchedulerJobFailedEventType(eventType) {
-		outcome = "Failed"
+		return "Success"
+	case isSchedulerJobFailedEventType(eventType):
 		completedJobs[targetID] = true
-	} else if isSchedulerJobStartedEventType(eventType) {
-		outcome = "Started"
-		// Track started jobs
+		return "Failed"
+	case isSchedulerJobStartedEventType(eventType):
 		startedJobs[targetID] = jobActivityEvent{
 			JobID:     targetID,
 			EventType: eventType,
 			CreatedAt: createdAt,
 			Outcome:   "Started (not completed)",
 		}
+		return "Started"
+	default:
+		return eventType
 	}
-	return outcome
 }
 
 // buildJobScheduleMap builds a map of job schedules

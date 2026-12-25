@@ -2,7 +2,9 @@ package scheduler
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -89,9 +91,11 @@ func NewHealthCheckCmd() *cobra.Command {
 	return healthCheckCmd
 }
 
-func runHealthCheck(cmd *cobra.Command, args []string) error {
+func runHealthCheck(cmd *cobra.Command, _ []string) error {
 	defer func() {
-		_ = logging.CloseGlobalRouter()
+		if closeErr := logging.CloseGlobalRouter(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
 	}()
 
 	projectRoot, err := resolveCommandProjectRoot(cmd)
@@ -103,143 +107,112 @@ func runHealthCheck(cmd *cobra.Command, args []string) error {
 	isAlive, lastKeepAlive, err := scheduler.IsSchedulerAlive(projectRoot)
 	if err != nil {
 		logging.Fluent(logger).Error("Failed to check scheduler status", err).Log()
-		rep := healthCheckReport{
-			Status:   "error",
-			Healthy:  false,
-			ExitCode: 2,
-			Alive:    false,
-			Reason:   "status_check_failed",
-			Message:  fmt.Sprintf("Failed to check scheduler status: %v", err),
-		}
-		if emitErr := emitHealthCheckReport(cmd, rep); emitErr != nil {
-			return emitErr
-		}
-		return &healthCheckExitError{code: 2, msg: rep.Message}
+		return failHealthCheckError(cmd, 2, false, "status_check_failed", fmt.Sprintf("Failed to check scheduler status: %v", err))
 	}
 
-	storageProvider, err := cli.NewStorageProviderFromFactory(pkgctx.NewSystemContext(), projectRoot)
+	storageProvider, err := storagepkg.GetGlobalStorageProviderCache().GetOrCreate(pkgctx.NewSystemContext(), projectRoot)
 	if err != nil {
 		logging.Fluent(logger).Error("Failed to create storage factory", err).Log()
-		rep := healthCheckReport{
-			Status:   "error",
-			Healthy:  false,
-			ExitCode: 2,
-			Alive:    isAlive,
-			Reason:   "storage_init_failed",
-			Message:  fmt.Sprintf("Failed to create storage factory: %v", err),
-		}
-		if emitErr := emitHealthCheckReport(cmd, rep); emitErr != nil {
-			return emitErr
-		}
-		return &healthCheckExitError{code: 2, msg: rep.Message}
+		return failHealthCheckError(cmd, 2, isAlive, "storage_init_failed", fmt.Sprintf("Failed to create storage factory: %v", err))
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	enabledTimerJobs, err := countEnabledTimerJobs(storageProvider, secCtx)
+	if err != nil {
+		logging.Fluent(logger).Error("Failed to query scheduler jobs", err).Log()
+		return failHealthCheckError(cmd, 2, isAlive, "job_query_failed", fmt.Sprintf("Failed to query scheduler jobs: %v", err))
+	}
 
+	hasEnabledTimerJobs := enabledTimerJobs > 0
+	now := time.Now().UTC()
+	lastKeepAliveStr, ageStr, age := formatKeepAliveAge(lastKeepAlive)
+
+	if !isAlive {
+		return handleHealthCheckNotAlive(cmd, logger, projectRoot, storageProvider, secCtx, now, enabledTimerJobs, hasEnabledTimerJobs, lastKeepAlive, lastKeepAliveStr, ageStr)
+	}
+
+	if !lastKeepAlive.IsZero() && age > scheduler.DefaultKeepAliveTimeout {
+		return handleHealthCheckStaleKeepAlive(cmd, logger, projectRoot, storageProvider, secCtx, now, enabledTimerJobs, lastKeepAliveStr, ageStr)
+	}
+
+	return handleHealthCheckHealthy(cmd, logger, projectRoot, enabledTimerJobs, hasEnabledTimerJobs, lastKeepAlive, lastKeepAliveStr, ageStr)
+}
+
+func failHealthCheckError(cmd *cobra.Command, exitCode int, isAlive bool, reason, message string) error {
+	rep := healthCheckReport{
+		Status:   "error",
+		Healthy:  false,
+		ExitCode: exitCode,
+		Alive:    isAlive,
+		Reason:   reason,
+		Message:  message,
+	}
+	if emitErr := emitHealthCheckReport(cmd, rep); emitErr != nil {
+		return emitErr
+	}
+	return &healthCheckExitError{code: exitCode, msg: rep.Message}
+}
+
+func countEnabledTimerJobs(storageProvider storagepkg.ObjectStorageProvider, secCtx *pkgctx.SecurityContext) (int, error) {
+	storageCtx := pkgctx.GetStorageContext()
 	filters := map[string]any{
 		objects.FieldKeyEnabled:            true,
 		objects.FieldKeyTriggerType:        schedulerTriggerTimer,
 		objects.FieldKeyScheduleExpression: map[string]any{"$ne": ""},
 	}
-
 	jobResult, err := storageProvider.List(pkgctx.NewSystemContext(), secCtx, storageCtx, storagepkg.ListFilter{
 		Kind:    schedulerKindJob,
 		Filters: filters,
 	})
 	if err != nil {
-		logging.Fluent(logger).Error("Failed to query scheduler jobs", err).Log()
-		rep := healthCheckReport{
-			Status:   "error",
-			Healthy:  false,
-			ExitCode: 2,
-			Alive:    isAlive,
-			Reason:   "job_query_failed",
-			Message:  fmt.Sprintf("Failed to query scheduler jobs: %v", err),
-		}
-		if emitErr := emitHealthCheckReport(cmd, rep); emitErr != nil {
-			return emitErr
-		}
-		return &healthCheckExitError{code: 2, msg: rep.Message}
+		return 0, err
 	}
+	return len(jobResult.Objects), nil
+}
 
-	enabledTimerJobs := len(jobResult.Objects)
-	hasEnabledTimerJobs := enabledTimerJobs > 0
-	now := time.Now().UTC()
-
-	var lastKeepAliveStr, ageStr string
-	var age time.Duration
+func formatKeepAliveAge(lastKeepAlive time.Time) (lastKeepAliveStr, ageStr string, age time.Duration) {
 	if !lastKeepAlive.IsZero() {
 		age = time.Since(lastKeepAlive)
 		lastKeepAliveStr = lastKeepAlive.Format(time.RFC3339)
 		ageStr = age.Round(time.Second).String()
 	}
+	return lastKeepAliveStr, ageStr, age
+}
 
-	if !isAlive {
-		if hasEnabledTimerJobs {
-			recordExternalHealthMetric(storageProvider, secCtx, now, 1, enabledTimerJobs, 0, 0, 0)
-			msg := "Scheduler daemon is not running but has enabled timer jobs"
-			writeDaemonUnhealthyFile(projectRoot, "daemon_not_running", enabledTimerJobs, msg)
-			logging.Fluent(logger).Error("CRITICAL: Scheduler daemon is not running but has enabled timer jobs", nil).
-				Int("enabled_timer_jobs", enabledTimerJobs).
-				Log()
-			if !lastKeepAlive.IsZero() {
-				logging.Fluent(logger).Warn("Last keep-alive").
-					String("last_keep_alive", lastKeepAliveStr).
-					String("age", ageStr).
-					Log()
-			}
-			logging.Fluent(logger).Info(paths.RewriteCanonicalCLIInvocations("Start the daemon with: zqk scheduler start")).Log()
-			rep := healthCheckReport{
-				Status:             "unhealthy",
-				Healthy:            false,
-				ExitCode:           1,
-				Alive:              false,
-				EnabledTimerJobs:   enabledTimerJobs,
-				LastKeepAlive:      lastKeepAliveStr,
-				Age:                ageStr,
-				Reason:             "daemon_not_running",
-				Message:            msg,
-				RemediationCommand: paths.CLIUsage("scheduler", "start"),
-			}
-			if emitErr := emitHealthCheckReport(cmd, rep); emitErr != nil {
-				return emitErr
-			}
-			return &healthCheckExitError{code: 1, msg: msg}
-		}
-		removeDaemonUnhealthyFile(projectRoot)
-		msg := "Scheduler daemon is not running (no enabled timer jobs)"
-		logging.Fluent(logger).Info("OK: " + msg).Log()
-		rep := healthCheckReport{
-			Status:           "healthy",
-			Healthy:          true,
-			ExitCode:         0,
-			Alive:            false,
-			EnabledTimerJobs: 0,
-			LastKeepAlive:    lastKeepAliveStr,
-			Age:              ageStr,
-			Message:          msg,
-		}
-		return emitHealthCheckReport(cmd, rep)
-	}
-
-	if !lastKeepAlive.IsZero() && age > scheduler.DefaultKeepAliveTimeout {
+func handleHealthCheckNotAlive(
+	cmd *cobra.Command,
+	logger logging.Logger,
+	projectRoot string,
+	storageProvider storagepkg.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	now time.Time,
+	enabledTimerJobs int,
+	hasEnabledTimerJobs bool,
+	lastKeepAlive time.Time,
+	lastKeepAliveStr, ageStr string,
+) error {
+	if hasEnabledTimerJobs {
 		recordExternalHealthMetric(storageProvider, secCtx, now, 1, enabledTimerJobs, 0, 0, 0)
-		msg := "Scheduler keep-alive is stale; daemon may be hung or dead"
-		writeDaemonUnhealthyFile(projectRoot, "keep_alive_stale", enabledTimerJobs, msg)
-		logging.Fluent(logger).Warn("Scheduler keep-alive is stale").
-			String("age", ageStr).
-			String("max", scheduler.DefaultKeepAliveTimeout.String()).
-			String("last_keep_alive", lastKeepAliveStr).
+		msg := "Scheduler daemon is not running but has enabled timer jobs"
+		writeDaemonUnhealthyFile(projectRoot, "daemon_not_running", enabledTimerJobs, msg)
+		logging.Fluent(logger).Error("CRITICAL: Scheduler daemon is not running but has enabled timer jobs", nil).
+			Int("enabled_timer_jobs", enabledTimerJobs).
 			Log()
+		if !lastKeepAlive.IsZero() {
+			logging.Fluent(logger).Warn("Last keep-alive").
+				String("last_keep_alive", lastKeepAliveStr).
+				String("age", ageStr).
+				Log()
+		}
+		logging.Fluent(logger).Info(paths.RewriteCanonicalCLIInvocations("Start the daemon with: zqk scheduler start")).Log()
 		rep := healthCheckReport{
 			Status:             "unhealthy",
 			Healthy:            false,
 			ExitCode:           1,
-			Alive:              true,
+			Alive:              false,
 			EnabledTimerJobs:   enabledTimerJobs,
 			LastKeepAlive:      lastKeepAliveStr,
 			Age:                ageStr,
-			Reason:             "keep_alive_stale",
+			Reason:             "daemon_not_running",
 			Message:            msg,
 			RemediationCommand: paths.CLIUsage("scheduler", "start"),
 		}
@@ -248,7 +221,67 @@ func runHealthCheck(cmd *cobra.Command, args []string) error {
 		}
 		return &healthCheckExitError{code: 1, msg: msg}
 	}
+	removeDaemonUnhealthyFile(projectRoot)
+	msg := "Scheduler daemon is not running (no enabled timer jobs)"
+	logging.Fluent(logger).Info("OK: " + msg).Log()
+	rep := healthCheckReport{
+		Status:           "healthy",
+		Healthy:          true,
+		ExitCode:         0,
+		Alive:            false,
+		EnabledTimerJobs: 0,
+		LastKeepAlive:    lastKeepAliveStr,
+		Age:              ageStr,
+		Message:          msg,
+	}
+	return emitHealthCheckReport(cmd, rep)
+}
 
+func handleHealthCheckStaleKeepAlive(
+	cmd *cobra.Command,
+	logger logging.Logger,
+	projectRoot string,
+	storageProvider storagepkg.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	now time.Time,
+	enabledTimerJobs int,
+	lastKeepAliveStr, ageStr string,
+) error {
+	recordExternalHealthMetric(storageProvider, secCtx, now, 1, enabledTimerJobs, 0, 0, 0)
+	msg := "Scheduler keep-alive is stale; daemon may be hung or dead"
+	writeDaemonUnhealthyFile(projectRoot, "keep_alive_stale", enabledTimerJobs, msg)
+	logging.Fluent(logger).Warn("Scheduler keep-alive is stale").
+		String("age", ageStr).
+		String("max", scheduler.DefaultKeepAliveTimeout.String()).
+		String("last_keep_alive", lastKeepAliveStr).
+		Log()
+	rep := healthCheckReport{
+		Status:             "unhealthy",
+		Healthy:            false,
+		ExitCode:           1,
+		Alive:              true,
+		EnabledTimerJobs:   enabledTimerJobs,
+		LastKeepAlive:      lastKeepAliveStr,
+		Age:                ageStr,
+		Reason:             "keep_alive_stale",
+		Message:            msg,
+		RemediationCommand: paths.CLIUsage("scheduler", "start"),
+	}
+	if emitErr := emitHealthCheckReport(cmd, rep); emitErr != nil {
+		return emitErr
+	}
+	return &healthCheckExitError{code: 1, msg: msg}
+}
+
+func handleHealthCheckHealthy(
+	cmd *cobra.Command,
+	logger logging.Logger,
+	projectRoot string,
+	enabledTimerJobs int,
+	hasEnabledTimerJobs bool,
+	lastKeepAlive time.Time,
+	lastKeepAliveStr, ageStr string,
+) error {
 	removeDaemonUnhealthyFile(projectRoot)
 	msg := "Scheduler daemon is healthy"
 	logging.Fluent(logger).Info("OK: " + msg).Log()
@@ -325,11 +358,15 @@ func writeDaemonUnhealthyFile(projectRoot, reason string, enabledTimerJobs int, 
 	if err != nil {
 		return
 	}
-	_ = fileutil.WriteFile(path, data, paths.FilePerm600)
+	if err := fileutil.WriteFile(path, data, paths.FilePerm600); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func removeDaemonUnhealthyFile(projectRoot string) {
-	_ = fileutil.Remove(daemonUnhealthyPath(projectRoot))
+	if err := fileutil.Remove(daemonUnhealthyPath(projectRoot)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // recordExternalHealthMetric records a scheduler health metric from outside the daemon

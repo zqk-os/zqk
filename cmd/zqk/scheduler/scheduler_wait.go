@@ -30,6 +30,7 @@ const (
 )
 
 var (
+	waitFileObjectStorageProvider = storagepkg.NewFileObjectStorage
 	// ErrWaitTimeout is returned when waiting for job completion exceeds the configured timeout.
 	ErrWaitTimeout = errfmt.Errorf("scheduler wait: timed out waiting for job completion")
 	// ErrJobNotFound is returned when an invalid or empty job ID is provided.
@@ -135,7 +136,7 @@ func verifySchedulerJobExists(ctx context.Context, cmd *cobra.Command, projectRo
 		sp = proc.Storage()
 		secCtx = proc.SecurityContext()
 	} else {
-		store, err := storagepkg.NewFileObjectStorage(projectRoot, &storagepkg.FileObjectStorageOptions{
+		store, err := waitFileObjectStorageProvider(projectRoot, &storagepkg.FileObjectStorageOptions{
 			SkipGlobalWiring: true,
 		})
 		if err != nil {

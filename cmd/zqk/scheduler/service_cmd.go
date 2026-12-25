@@ -164,7 +164,9 @@ func runSchedulerServiceStop(cmd *cobra.Command, _ []string) error {
 
 func runSchedulerServiceRestart(cmd *cobra.Command, _ []string) error {
 	return executeSchedulerServiceTransition(cmd, "restarted", hostservice.DesiredStateEnabled, func(a hostservice.PlatformAdapter, e hostservice.Entry) error {
-		_ = a.Stop(e)
+		if err := a.Stop(e); err != nil {
+			logging.LogSwallowedError(err)
+		}
 		return a.Start(e)
 	})
 }
@@ -180,7 +182,9 @@ func runSchedulerServiceUninstall(cmd *cobra.Command, _ []string) error {
 	if err := hostservice.UninstallRoot(target); err != nil {
 		return err
 	}
-	_ = ambient.StopDaemon(target)
+	if err := ambient.StopDaemon(target); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return cli.WriteOutput(cmd, []byte(fmt.Sprintf("uninstalled %s\n", target)))
 }
 
@@ -241,7 +245,10 @@ func serviceRootOrCwd(root string) string {
 	}
 	resolved := cli.ResolveProjectRoot(root)
 	if resolved == "" {
-		abs, _ := filepath.Abs(root)
+		abs, err := filepath.Abs(root)
+		if err != nil {
+			logging.LogSwallowedError(err)
+		}
 		return abs
 	}
 	abs, err := filepath.Abs(resolved)

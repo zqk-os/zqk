@@ -42,8 +42,12 @@ func resolveOverseerRootAndCoord(cliCtx *cli.Context, cmd *cobra.Command) (strin
 	if projectRoot == emptyValue {
 		return "", "", errfmt.Errorf("project root not found")
 	}
-	coord, _ := cmd.Flags().GetString("coordinator-session-id")
-	return projectRoot, strings.TrimSpace(coord), nil
+	var flags optionalFlagBag
+	coord := flags.StringTrimmed(cmd, "coordinator-session-id")
+	if err := flags.Err(); err != nil {
+		return "", "", err
+	}
+	return projectRoot, coord, nil
 }
 
 func runTestFailuresConvergenceRecordOverseerRun(cliCtx *cli.Context, cmd *cobra.Command, args []string) error {
@@ -147,7 +151,7 @@ func isActiveConvergenceSessionStatus(status string) bool {
 
 func hasCoordinatorRole(obj map[string]any) bool {
 	for _, key := range []string{"role", "session_role", objects.FieldKeyFlowVariant} {
-		if raw, ok := obj[key].(string); ok && strings.EqualFold(strings.TrimSpace(raw), overseerRoleCoordinator) {
+		if strings.EqualFold(strings.TrimSpace(objects.GetString(obj, key)), overseerRoleCoordinator) {
 			return true
 		}
 	}
@@ -188,11 +192,12 @@ func runTestFailuresConvergenceOverseer(cliCtx *cli.Context, cmd *cobra.Command)
 }
 
 func runTestFailuresConvergenceOverseerWithCoord(cmd *cobra.Command, projectRoot, coord string) error {
-	limit, _ := cmd.Flags().GetInt("limit")
-	if limit <= 0 {
-		limit = 500
+	var flags optionalFlagBag
+	limit := flags.IntOrDefault(cmd, "limit", 500)
+	skipRollupGates := flags.Bool(cmd, "skip-rollup-gates")
+	if err := flags.Err(); err != nil {
+		return err
 	}
-	skipRollupGates, _ := cmd.Flags().GetBool("skip-rollup-gates")
 
 	lines, err := readTestBundleHealthTailForCLI(cmd, projectRoot, limit)
 	if err != nil {

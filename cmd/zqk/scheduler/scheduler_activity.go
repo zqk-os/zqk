@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
@@ -187,7 +188,9 @@ func buildSchedulerBusyness(projectRoot string, stuckJobs []jobActivityEvent) Sc
 
 	// Completed/failed totals from activity cache (fast, no audit List)
 	cache := schedulerpkg.GetGlobalActivityCache()
-	_ = cache.LoadCache(projectRoot)
+	if err := cache.LoadCache(projectRoot); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	entries := cache.GetAllEntries()
 	for _, e := range entries {
 		b.CompletedSuccess += e.TotalCompleted
