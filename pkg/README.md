@@ -17,7 +17,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [accumulator](./accumulator/) | `github.com/zqk-os/zqk/pkg/accumulator` | 4+4 | 4 | - | ❌ - | Aggregation and time-windowed rollups for execution metrics, status events, and telemetry. |
 | [acronyms](./acronyms/) | `github.com/zqk-os/zqk/pkg/acronyms` | 1+5 | 5 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [adapters](./adapters/) | `github.com/zqk-os/zqk/pkg/adapters` | 4+2 | 2 | antigravity, cursor, +9 more | ❌ - | The vendor-neutral factory for host/IDE message delivery. Kernel code depends on [MessageDelivery] and [Resolve] only. Concrete... |
-| [agent](./agent/) | `github.com/zqk-os/zqk/pkg/agent` | 1+2 | 2 | - | ❌ - | Cryptographic utilities, key management, and security identity primitives for agents. |
+| [agent](./agent/) | `github.com/zqk-os/zqk/pkg/agent` | 1+3 | 3 | - | ❌ - | Cryptographic utilities, key management, and security identity primitives for agents. |
 | [agentclaim](./agentclaim/) | `github.com/zqk-os/zqk/pkg/agentclaim` | 7+12 | 12 | - | ❌ - | Agent work claiming, cadence check-ins, lease acquisition, and write gating. |
 | [agentdelivery](./agentdelivery/) | `github.com/zqk-os/zqk/pkg/agentdelivery` | 9+7 | 7 | adapter | ❌ - | Host-neutral delivery of messages, steers, and task notifications to agent environments. |
 | [agentfeed](./agentfeed/) | `github.com/zqk-os/zqk/pkg/agentfeed` | 24+29 | 29 | bridge, httpapi | ❌ - | Bidirectional agent message feed, event streaming, human-in-the-loop correspondence, and HTTP API. |
@@ -142,7 +142,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [objectget](./objectget/) | `github.com/zqk-os/zqk/pkg/objectget` | 9+7 | 7 | - | ❌ - | Object retrieval, lazy loading, dereferencing, and relationship expansion. |
 | [objectidcache](./objectidcache/) | `github.com/zqk-os/zqk/pkg/objectidcache` | 11+12 | 12 | - | ❌ - | The ObjectIDCache implementation extracted from cmd/zqk/system. CLI audit, coordinator events, cache-item strategy, and project... |
 | [objectrecord](./objectrecord/) | `github.com/zqk-os/zqk/pkg/objectrecord` | 1+2 | 2 | - | ❌ - | Objectrecord component and domain abstractions for ZQK Core. |
-| [objects](./objects/) | `github.com/zqk-os/zqk/pkg/objects` | 89+116 | 116 | koi | ❌ - | Kernel object graph repository, schema registration, and persistence adapters. |
+| [objects](./objects/) | `github.com/zqk-os/zqk/pkg/objects` | 89+117 | 117 | koi | ❌ - | Kernel object graph repository, schema registration, and persistence adapters. |
 | [observability](./observability/) | `github.com/zqk-os/zqk/pkg/observability` | 2+4 | 4 | - | ❌ - | Telemetry, distributed tracing spans, and operational visibility. |
 | [observer](./observer/) | `github.com/zqk-os/zqk/pkg/observer` | 13+14 | 14 | - | ❌ - | Event observation, AST entity extraction, and state tracking across system components. |
 | [ontology](./ontology/) | `github.com/zqk-os/zqk/pkg/ontology` | 5+5 | 5 | - | ❌ - | Ontological relationship validation, semantic modeling, and hierarchy graphs. |
@@ -218,7 +218,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [swarm](./swarm/) | `github.com/zqk-os/zqk/pkg/swarm` | 24+28 | 28 | metabolism, pack, remote | ❌ - | Multi-agent swarm coordination, task allocation, and consensus protocols. |
 | [swarminit](./swarminit/) | `github.com/zqk-os/zqk/pkg/swarminit` | 6+9 | 9 | - | ❌ - | Runs configurable mesh bring-up recipes stored as kernel pipeline (PIP-*) objects. It is a mesh ops runner, not the kernel CAS... |
 | [system](./system/) | `github.com/zqk-os/zqk/pkg/system` | 6+8 | 8 | - | ❌ - | System-level diagnostics, host environment inspection, and OS capabilities. |
-| [systemcheck](./systemcheck/) | `github.com/zqk-os/zqk/pkg/systemcheck` | 7+7 | 7 | asynccheck, autofix, +4 more | ❌ - | Holds shared types and helpers for zqk system check / validation surfaces that used to live only in cmd/zqk/system (F-ARCH-001)... |
+| [systemcheck](./systemcheck/) | `github.com/zqk-os/zqk/pkg/systemcheck` | 7+8 | 8 | asynccheck, autofix, +4 more | ❌ - | Holds shared types and helpers for zqk system check / validation surfaces that used to live only in cmd/zqk/system (F-ARCH-001)... |
 | [systemcheckwake](./systemcheckwake/) | `github.com/zqk-os/zqk/pkg/systemcheckwake` | 1+4 | 4 | - | ❌ - | Evaluates system-check summaries and optionally wakes a mesh seat. Opt-in only via `zqk system check --notify [agent-id]` — nev... |
 | [systempeel](./systempeel/) | `github.com/zqk-os/zqk/pkg/systempeel` | 1+3 | 3 | - | ❌ - | Layered system abstraction peeling and kernel introspection tools. |
 | [systemservice](./systemservice/) | `github.com/zqk-os/zqk/pkg/systemservice` | 0+0 | 0 | cleanup, doctor, snapshot | ❌ - | Systemservice component and domain abstractions for ZQK Core. |
