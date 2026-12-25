@@ -7,6 +7,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -318,11 +319,18 @@ func applySortDescFlag(cmd *cobra.Command, flags *ListFlags) error {
 	return nil
 }
 
+func maxPageSizeFromContext(storageCtx pkgctx.ChainableContext) int {
+	if sc, ok := storageCtx.(*storage.StorageContext); ok && sc != nil {
+		return sc.MaxPageSize
+	}
+	return 0
+}
+
 // buildListFilter builds a ListFilter from flags and kind using shared utilities.
 // When the user omits --limit (flags.Limit == 0), we force filter.Limit to 0 so storage returns the full list
 // regardless of storage context (MaxPageSize/DefaultPageSize).
-func buildListFilter(kind string, flags *ListFlags, storageCtx *storage.StorageContext) storage.ListFilter {
-	filterData := clipkg.BuildListFilterData(kind, flags, storageCtx.MaxPageSize)
+func buildListFilter(kind string, flags *ListFlags, storageCtx pkgctx.ChainableContext) storage.ListFilter {
+	filterData := clipkg.BuildListFilterData(kind, flags, maxPageSizeFromContext(storageCtx))
 	limit := filterData["limit"].(int)
 	if flags.Limit == 0 {
 		limit = 0
@@ -353,11 +361,11 @@ func listTableFieldOrder(flags *ListFlags) []string {
 
 // calculateEffectiveLimitFromContext calculates effective limit for list commands.
 // When the user omits --limit (flagLimit 0), returns 0 so cacheable lists get the full cached set.
-func calculateEffectiveLimitFromContext(flagLimit int, storageCtx *storage.StorageContext) int {
+func calculateEffectiveLimitFromContext(flagLimit int, storageCtx pkgctx.ChainableContext) int {
 	if flagLimit == 0 {
 		return 0
 	}
-	return clipkg.BuildListFilterData("", &clipkg.QueryFlags{Limit: flagLimit}, storageCtx.MaxPageSize)["limit"].(int)
+	return clipkg.BuildListFilterData("", &clipkg.QueryFlags{Limit: flagLimit}, maxPageSizeFromContext(storageCtx))["limit"].(int)
 }
 
 // outputListResults outputs list results based on format.

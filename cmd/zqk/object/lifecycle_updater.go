@@ -35,7 +35,7 @@ func resolveCachedPriorityPlanStorage(projectRoot string) (storage.ObjectStorage
 	if !ok {
 		return nil, nil, nil, false
 	}
-	return provider, pkgctx.NewSystemSecurityContext(), pkgctx.NewStorageContext(), true
+	return provider, pkgctx.NewSystemSecurityContext(), pkgctx.GetStorageContext(), true
 }
 
 // RunPriorityPlanCompleteUpdater runs asynchronously when a priority plan transitions to complete.
@@ -78,14 +78,11 @@ func RunPriorityPlanCompleteUpdater(ctx context.Context, projectRoot string) {
 		aoJ, _ := toInt(plans[j][objects.FieldKeyActiveOrder])
 		hasI := plans[i][objects.FieldKeyActiveOrder] != nil
 		hasJ := plans[j][objects.FieldKeyActiveOrder] != nil
-		if hasI && hasJ {
-			if aoI != aoJ {
-				return aoI < aoJ
-			}
-		} else if hasI {
-			return true
-		} else if hasJ {
-			return false
+		if hasI != hasJ {
+			return hasI
+		}
+		if hasI && aoI != aoJ {
+			return aoI < aoJ
 		}
 		dateI, _ := plans[i][objects.FieldKeyPlanDate].(string)
 		dateJ, _ := plans[j][objects.FieldKeyPlanDate].(string)
@@ -181,13 +178,17 @@ func RunPriorityPlanActivationUpdater(ctx context.Context, projectRoot string, p
 			}
 		}
 
-		_ = provider.Update(ctx, secCtx, planID, map[string]any{
+		if updateErr := provider.Update(ctx, secCtx, planID, map[string]any{
 			objects.FieldKeyActiveOrder: max + 1,
-		})
+		}); updateErr != nil {
+			logging.LogSwallowedError(updateErr)
+		}
 	} else if toState == "in_progress" || toState == "ready" {
-		_ = provider.Update(ctx, secCtx, planID, map[string]any{
+		if updateErr := provider.Update(ctx, secCtx, planID, map[string]any{
 			objects.FieldKeyActiveOrder: nil,
-		})
+		}); updateErr != nil {
+			logging.LogSwallowedError(updateErr)
+		}
 
 		sort.Slice(plans, func(i, j int) bool {
 			aoI, _ := toInt(plans[i][objects.FieldKeyActiveOrder])
@@ -203,9 +204,11 @@ func RunPriorityPlanActivationUpdater(ctx context.Context, projectRoot string, p
 			}
 			ao, ok := toInt(p[objects.FieldKeyActiveOrder])
 			if !ok || ao != currentOrder {
-				_ = provider.Update(ctx, secCtx, id, map[string]any{
+				if updateErr := provider.Update(ctx, secCtx, id, map[string]any{
 					objects.FieldKeyActiveOrder: currentOrder,
-				})
+				}); updateErr != nil {
+					logging.LogSwallowedError(updateErr)
+				}
 			}
 			currentOrder++
 		}

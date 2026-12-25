@@ -40,42 +40,13 @@ func runBulkDelete(cmd *cobra.Command, args []string) error {
 }
 
 func executeBulkDelete(cmd *cobra.Command, ids []string, proc *cli.Processor) error {
-	var err error
-	_ = err
-
 	delFlags, err := parseDeleteFlags(cmd, "bulk delete refused: pass --unlink-references or --cascade; refusing to leave GhostRefs")
 	if err != nil {
 		return err
 	}
 
 	if delFlags.DryRun {
-		logging.FluentEvent(proc.Logger()).Info("Dry-run mode: showing what would be deleted").
-			Int("count", len(ids)).
-			Log()
-		var buf bytes.Buffer
-		fmt.Fprintf(&buf, "Would delete %d objects:\n", len(ids))
-		for _, id := range ids {
-			obj, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), id)
-			when.When(func() bool { return err == nil }).Then(func() {
-				fmt.Fprintf(&buf, "  - %s", id)
-				if kind, ok := obj[objects.FieldKeyKind].(string); ok {
-					fmt.Fprintf(&buf, " (kind: %s)", kind)
-				}
-				if title, ok := obj[objects.FieldKeyTitle].(string); ok {
-					fmt.Fprintf(&buf, " - %s", title)
-				}
-				buf.WriteString("\n")
-			}).OrElse(func() {
-				fmt.Fprintf(&buf, "  - %s (not found)\n", id)
-			}).Run()
-		}
-		if delFlags.UnlinkRefs {
-			buf.WriteString("  Unlink references from dependents before delete: true\n")
-		}
-		if delFlags.Cascade {
-			buf.WriteString("  Cascade: true (would also delete dependents)\n")
-		}
-		return cli.WriteOutput(cmd, buf.Bytes())
+		return writeBulkDeleteDryRun(cmd, proc, ids, delFlags)
 	}
 
 	cliCtx, reasonErr := prepareDeleteContext(cmd, proc, delFlags.UnlinkRefs, false)
@@ -94,6 +65,40 @@ func executeBulkDelete(cmd *cobra.Command, ids []string, proc *cli.Processor) er
 		return cli.Guard(cmd).Err(err).Wrapf("bulk delete failed: %w").Return()
 	}
 
+	return flushAndProjectBulkDelete(cmd, proc, delFlags, result)
+}
+
+func writeBulkDeleteDryRun(cmd *cobra.Command, proc *cli.Processor, ids []string, delFlags deleteFlags) error {
+	logging.FluentEvent(proc.Logger()).Info("Dry-run mode: showing what would be deleted").
+		Int("count", len(ids)).
+		Log()
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "Would delete %d objects:\n", len(ids))
+	for _, id := range ids {
+		obj, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), id)
+		when.When(func() bool { return err == nil }).Then(func() {
+			fmt.Fprintf(&buf, "  - %s", id)
+			if kind, ok := obj[objects.FieldKeyKind].(string); ok {
+				fmt.Fprintf(&buf, " (kind: %s)", kind)
+			}
+			if title, ok := obj[objects.FieldKeyTitle].(string); ok {
+				fmt.Fprintf(&buf, " - %s", title)
+			}
+			buf.WriteString("\n")
+		}).OrElse(func() {
+			fmt.Fprintf(&buf, "  - %s (not found)\n", id)
+		}).Run()
+	}
+	if delFlags.UnlinkRefs {
+		buf.WriteString("  Unlink references from dependents before delete: true\n")
+	}
+	if delFlags.Cascade {
+		buf.WriteString("  Cascade: true (would also delete dependents)\n")
+	}
+	return cli.WriteOutput(cmd, buf.Bytes())
+}
+
+func flushAndProjectBulkDelete(cmd *cobra.Command, proc *cli.Processor, delFlags deleteFlags, result *storagepkg.BulkResult) error {
 	// Invalidate object ID cache for successfully deleted IDs so object-count-report stays accurate (OBJECT_COUNT_SELF_MAINTENANCE)
 	successIDs := make([]string, 0, len(result.Results))
 	for _, m := range result.Results {
@@ -105,14 +110,11 @@ func executeBulkDelete(cmd *cobra.Command, ids []string, proc *cli.Processor) er
 		objectidcache.BulkInvalidateObjectIDCache(successIDs, proc.ProjectRoot())
 	}
 
-	// Trigger cache freshness check (async, non-blocking)
 	affectedKinds := make(map[string]bool)
 	for _, m := range result.Results {
-		// Kind may be present for create/get; for delete we only have id
 		if kind, ok := m[objects.FieldKeyKind].(string); ok {
 			affectedKinds[kind] = true
 		} else if id, ok := m[objects.FieldKeyID].(string); ok {
-			// Fallback: infer kind from ID so we still flush the correct CAS index/cache
 			if inferred := validation.GetIDValidator().InferKindFromID(id); inferred != "" {
 				affectedKinds[inferred] = true
 			}
@@ -123,12 +125,8 @@ func executeBulkDelete(cmd *cobra.Command, ids []string, proc *cli.Processor) er
 		kindsList = append(kindsList, kind)
 	}
 
-	// Write-behind: BulkDelete returns after WAL+buffer enqueue; flush so the next
-	// zqk process sees the CAS changes immediately.
 	ensureDur := flushDeleteVisibility(cmd, proc, "", delFlags.Cascade, kindsList)
 	t1 := time.Now()
-	// Kind-scoped flush only — FlushAllListingIndexes walks every kind queue and is too
-	// expensive after large leaf litter deletes (scheduler_job).
 	for _, kind := range kindsList {
 		if kind == "" {
 			continue
@@ -145,17 +143,14 @@ func executeBulkDelete(cmd *cobra.Command, ids []string, proc *cli.Processor) er
 
 	proc.TriggerCacheFreshnessCheck("bulk_delete", kindsList)
 
-	var projectFields []string
 	if cmd.Flags().Lookup("fields") != nil {
-		var perr error
-		projectFields, perr = clipkg.FieldsFromCmd(cmd)
+		projectFields, perr := clipkg.FieldsFromCmd(cmd)
 		if perr != nil {
 			return cli.Guard(cmd).Err(perr).Return()
 		}
 		applyHybridProjectionToBulkResult(result, projectFields)
 	}
 
-	// Output results (format respects context precedence: system -> user -> project -> command)
 	outputBulkResult(cmd, result, string(proc.Format()), "delete")
 	return nil
 }

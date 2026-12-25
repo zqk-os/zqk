@@ -3,6 +3,7 @@ package object
 import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // expandObjectIDArgs expands positional args and optional --ids into individual
@@ -14,7 +15,11 @@ func expandObjectIDArgs(cmd *cobra.Command, args []string) []string {
 		return ids
 	}
 	if cmd.Flags().Lookup("ids") != nil && cmd.Flags().Changed("ids") {
-		idsFlag, _ := cmd.Flags().GetString("ids") //nolint:errcheck // optional multi-ID surface
+		idsFlag, err := cmd.Flags().GetString("ids")
+		if err != nil {
+			logging.LogSwallowedError(err)
+			return ids
+		}
 		ids = append(ids, clipkg.ExpandCommaSeparatedIDs(idsFlag)...)
 	}
 	return ids

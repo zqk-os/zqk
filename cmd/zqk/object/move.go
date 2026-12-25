@@ -20,8 +20,9 @@ func NewMoveCmd() *cobra.Command {
 	cli.BindAsyncProgress(cmd, runMove)
 
 	// Mark kind flag as required (not handled by codegen yet)
-	//nolint:errcheck // Flag requirement check - error would be caught at runtime
-	_ = cmd.MarkFlagRequired("kind")
+	if err := cmd.MarkFlagRequired("kind"); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	ensureCmdAnnotations(cmd)
 	cmd.Annotations[AnnotationKindValidate] = KindValidateFlagKind

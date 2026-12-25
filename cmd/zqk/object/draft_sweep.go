@@ -2,6 +2,7 @@ package object
 
 import (
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -22,12 +23,13 @@ func runObjectDraftSweep(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		agentID, err := cmd.Flags().GetString("agent-id")
-		if err != nil {
+		var flagBag clipkg.FlagBag
+		agentID := flagBag.String(cmd, "agent-id")
+		force := flagBag.Bool(cmd, "force")
+		if err := flagBag.Err(); err != nil {
 			return err
 		}
 		_ = agentID // optional audit/seat correlation only — auth is RBAC SecurityContext
-		force, _ := cmd.Flags().GetBool("force")
 		if !flags.dryRun {
 			if authErr := authorizeDraftSweepApply(proc.SecurityContext(), force); authErr != nil {
 				return authErr

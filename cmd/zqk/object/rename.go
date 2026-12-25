@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -24,11 +25,12 @@ func runRename(cmd *cobra.Command, args []string) error {
 		oldID := args[0]
 		newID := args[1]
 
-		var err error
-		_ = err
-
-		updateReferences, _ := cmd.Flags().GetBool("update-references")
-		dryRun, _ := cmd.Flags().GetBool("dry-run")
+		var flags clipkg.FlagBag
+		updateReferences := flags.Bool(cmd, "update-references")
+		dryRun := flags.Bool(cmd, "dry-run")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 
 		logging.FluentEvent(proc.Logger()).Debug("Renaming object").
 			String("old_id", oldID).

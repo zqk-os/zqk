@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -34,8 +35,14 @@ func runRelated(cmd *cobra.Command, args []string) error {
 			depth = 1
 		}
 
-		//nolint:errcheck // Flag get - error indicates flag not set, default used
-		relationshipType, _ := cmd.Flags().GetString("relationship")
+		var relationshipType string
+		if cmd.Flags().Lookup("relationship") != nil {
+			var flagBag clipkg.FlagBag
+			relationshipType = flagBag.String(cmd, "relationship")
+			if err := flagBag.Err(); err != nil {
+				return err
+			}
+		}
 
 		logging.FluentEvent(proc.Logger()).Debug("Finding related objects").
 			ObjectID(id).
