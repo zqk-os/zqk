@@ -56,7 +56,7 @@ func BuildTaskEnvelope(ctx context.Context, sp storage.ObjectStorageProvider, se
 		// 2. Discover active standing policies from the kernel
 		if activeEnf, err := LoadActivePolicies(ctx, sp, secCtx); err == nil && activeEnf != nil {
 			for _, pol := range activeEnf.ActivePolicies {
-				if pid, ok := pol[objects.FieldKeyID].(string); ok && pid != "" {
+				if pid := objects.GetString(pol, objects.FieldKeyID); pid != "" {
 					policyIDs = append(policyIDs, pid)
 				}
 			}

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -39,33 +40,32 @@ func (s *PredictiveTaskSpawner) handleFilesystem(ctx context.Context, event Even
 				pkgName = "main" // fallback
 			}
 			stub := "package " + pkgName + "\n\nimport \"testing\"\n"
-			_ = fileutil.WriteFile(testFile, []byte(stub), paths.FilePerm644)
+			if writeErr := fileutil.WriteFile(testFile, []byte(stub), paths.FilePerm644); writeErr != nil {
+				logging.LogSwallowedError(writeErr)
+			}
 		}
 
 		// Schedule a background code-quality vet
-		_ = s.hub.Publish(ctx, Event{
-			Type: EventTypeSession,
-			Payload: map[string]any{
-				objects.FieldKeySource:      "predictive_spawner",
-				"heuristic_type":            "schedule_vet",
-				objects.FieldKeyTargetID:    target,
-				objects.FieldKeyDescription: "Scheduled background code-quality vet for " + target,
-			},
-			Timestamp: time.Now(),
-		})
+		s.publishPredictiveSessionEvent(ctx, "schedule_vet", target, "Scheduled background code-quality vet for "+target)
 	}
 
 	if source == "fswatcher" && strings.Contains(op, "WRITE") && (strings.Contains(target, "priority_plans/") || strings.Contains(target, "backlog_items/") || strings.Contains(target, "backlog/")) {
-		_ = s.hub.Publish(ctx, Event{
-			Type: EventTypeSession,
-			Payload: map[string]any{
-				objects.FieldKeySource:      "predictive_spawner",
-				"heuristic_type":            "stage_convergence_session",
-				objects.FieldKeyTargetID:    target,
-				objects.FieldKeyDescription: "Autonomously staged preemptive convergence session for " + target,
-			},
-			Timestamp: time.Now(),
-		})
+		s.publishPredictiveSessionEvent(ctx, "stage_convergence_session", target, "Autonomously staged preemptive convergence session for "+target)
 	}
 	return nil
+}
+
+func (s *PredictiveTaskSpawner) publishPredictiveSessionEvent(ctx context.Context, heuristicType, target, description string) {
+	if err := s.hub.Publish(ctx, Event{
+		Type: EventTypeSession,
+		Payload: map[string]any{
+			objects.FieldKeySource:      "predictive_spawner",
+			"heuristic_type":            heuristicType,
+			objects.FieldKeyTargetID:    target,
+			objects.FieldKeyDescription: description,
+		},
+		Timestamp: time.Now(),
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }

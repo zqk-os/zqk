@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/ambience"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -86,7 +87,7 @@ func makeAmbientAuditOpts(eventType, createdAt, targetKind, targetURI string, me
 // MapToSystemObject maps an ambient event payload to a discrete system object kind and target URI.
 func (s *AmbientIngestService) MapToSystemObject(event Event) (string, string) {
 	if payloadMap, ok := event.Payload.(map[string]any); ok {
-		if filePath, ok := payloadMap["file"].(string); ok && filePath != "" {
+		if filePath := objects.GetString(payloadMap, "file"); filePath != "" {
 			kind := mapFileSuffixToKind(filePath)
 			if kind != objects.KindAuditEvent {
 				return kind, filePath
@@ -184,7 +185,9 @@ func (s *AmbientIngestService) IngestAmbientEvent(ctx context.Context, event amb
 
 // BindToMesh binds the service to an EventMesh to automatically ingest events using internal lifecycle context.
 func (s *AmbientIngestService) BindToMesh(mesh ambience.EventMesh) {
-	_ = s.BindToMeshWithContext(context.Background(), mesh)
+	if err := s.BindToMeshWithContext(context.Background(), mesh); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // BindToMeshWithContext binds the service to an EventMesh with an optional parent context.
@@ -239,7 +242,9 @@ func (s *AmbientIngestService) BindToMeshWithContext(parentCtx context.Context, 
 				if !ok {
 					return
 				}
-				_ = s.IngestAmbientEvent(loopCtx, event)
+				if ingestErr := s.IngestAmbientEvent(loopCtx, event); ingestErr != nil {
+					logging.LogSwallowedError(ingestErr)
+				}
 			}
 		}
 	})

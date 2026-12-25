@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/observer"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -128,5 +129,7 @@ func (h *CoachHeuristics) appendTip(tip string) {
 	if len(tips) > 3 {
 		tips = tips[:3]
 	}
-	_ = observer.WriteCachedTips(h.projectRoot, tips)
+	if err := observer.WriteCachedTips(h.projectRoot, tips); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }

@@ -14,6 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/llm"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -75,27 +76,8 @@ func (LocalServerAdapter) PrepareOrServe(ctx context.Context, target string, opt
 		return nil, fmt.Errorf("no compatible local runtime found for checkpoint format %q (requested=%q)", info.Format, opts.Runtime)
 	}
 
-	host := strings.TrimSpace(opts.Host)
-	if host == "" {
-		host = "127.0.0.1"
-	}
-	port := opts.Port
-	if port <= 0 {
-		port = selected.DefaultPort
-	}
-
-	args := overrideHostPortArgs(selected.Name, selected.ServeArgs, host, port)
-	bin := selected.Name
-	if selected.Name == "text-generation-inference" {
-		bin = "text-generation-launcher"
-	}
-	if selected.BinaryPath != "" {
-		bin = selected.BinaryPath
-	}
-
+	host, port, bin, args := resolveLocalServeCommand(selected, opts)
 	baseURL := fmt.Sprintf("http://%s:%d/v1", host, port)
-	modelID := deriveLocalModelID(info)
-
 	res := &LocalServeResult{
 		Target:          target,
 		Format:          info.Format,
@@ -103,7 +85,7 @@ func (LocalServerAdapter) PrepareOrServe(ctx context.Context, target string, opt
 		Installed:       selected.Installed,
 		BinaryPath:      selected.BinaryPath,
 		BaseURL:         baseURL,
-		ModelID:         modelID,
+		ModelID:         deriveLocalModelID(info),
 		Command:         formatCommandLine(append([]string{bin}, args...)),
 		Args:            args,
 		InstallHint:     selected.InstallHint,
@@ -124,56 +106,102 @@ func (LocalServerAdapter) PrepareOrServe(ctx context.Context, target string, opt
 		}
 	}
 
-	if opts.Start && !res.AlreadyRunning {
-		if !selected.Installed {
-			return res, fmt.Errorf("runtime %q is not installed; install it with: %s", selected.Name, selected.InstallHint)
-		}
-		startFn := opts.StartProcessFn
-		if startFn == nil {
-			startFn = startDetachedServerProcess
-		}
-		pid, serr := startFn(bin, args)
-		if serr != nil {
-			return res, fmt.Errorf("failed starting %s server: %w", selected.Name, serr)
-		}
-		res.Started = true
-		res.PID = pid
-
-		coldTimeout := opts.ColdLoadTimeout
-		if coldTimeout <= 0 {
-			coldTimeout = llm.DefaultColdLoadLLMTimeout
-		}
-		models, werr := waitForServerReady(ctx, readinessClient, baseURL, coldTimeout)
-		if werr != nil {
-			return res, fmt.Errorf("started %s (pid=%d) but server did not become ready at %s within %s: %w", selected.Name, pid, baseURL, coldTimeout, werr)
-		}
-		if len(models) > 0 {
-			res.ModelID = models[0]
-		}
+	if err := startLocalRuntimeIfNeeded(ctx, selected, bin, args, opts, readinessClient, res); err != nil {
+		return res, err
 	}
 
-	if opts.Register && (res.AlreadyRunning || res.Started || !opts.Start) {
-		if opts.Registry != nil {
-			_ = opts.Registry.Register(llm.EndpointProfile{
-				EngineType:       llm.EngineHuggingFaceLocal,
-				BaseURL:          res.BaseURL,
-				DefaultModel:     res.ModelID,
-				MaxContextTokens: maxContextOrDefault(info.ContextLength),
-				SupportsTools:    true,
-				IsHealthy:        res.AlreadyRunning || res.Started,
-			})
-		}
-		if strings.TrimSpace(opts.ProjectRoot) != "" {
-			cfgPath, rerr := registerLocalProviderInConfig(opts.ProjectRoot, res.BaseURL, res.ModelID)
-			if rerr != nil {
-				return res, rerr
-			}
-			res.Registered = true
-			res.ConfigPath = cfgPath
-		}
+	if err := registerLocalServerEndpoint(opts, info, res); err != nil {
+		return res, err
 	}
 
 	return res, nil
+}
+
+func resolveLocalServeCommand(selected RuntimeCandidate, opts LocalServeOptions) (host string, port int, bin string, args []string) {
+	host = strings.TrimSpace(opts.Host)
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	port = opts.Port
+	if port <= 0 {
+		port = selected.DefaultPort
+	}
+	args = overrideHostPortArgs(selected.Name, selected.ServeArgs, host, port)
+	bin = selected.Name
+	if selected.Name == "text-generation-inference" {
+		bin = "text-generation-launcher"
+	}
+	if selected.BinaryPath != "" {
+		bin = selected.BinaryPath
+	}
+	return host, port, bin, args
+}
+
+func startLocalRuntimeIfNeeded(
+	ctx context.Context,
+	selected RuntimeCandidate,
+	bin string,
+	args []string,
+	opts LocalServeOptions,
+	readinessClient *http.Client,
+	res *LocalServeResult,
+) error {
+	if !opts.Start || res.AlreadyRunning {
+		return nil
+	}
+	if !selected.Installed {
+		return fmt.Errorf("runtime %q is not installed; install it with: %s", selected.Name, selected.InstallHint)
+	}
+	startFn := opts.StartProcessFn
+	if startFn == nil {
+		startFn = startDetachedServerProcess
+	}
+	pid, serr := startFn(bin, args)
+	if serr != nil {
+		return fmt.Errorf("failed starting %s server: %w", selected.Name, serr)
+	}
+	res.Started = true
+	res.PID = pid
+
+	coldTimeout := opts.ColdLoadTimeout
+	if coldTimeout <= 0 {
+		coldTimeout = llm.DefaultColdLoadLLMTimeout
+	}
+	models, werr := waitForServerReady(ctx, readinessClient, res.BaseURL, coldTimeout)
+	if werr != nil {
+		return fmt.Errorf("started %s (pid=%d) but server did not become ready at %s within %s: %w", selected.Name, pid, res.BaseURL, coldTimeout, werr)
+	}
+	if len(models) > 0 {
+		res.ModelID = models[0]
+	}
+	return nil
+}
+
+func registerLocalServerEndpoint(opts LocalServeOptions, info *CheckpointInfo, res *LocalServeResult) error {
+	if !opts.Register || (!res.AlreadyRunning && !res.Started && opts.Start) {
+		return nil
+	}
+	if opts.Registry != nil {
+		if regErr := opts.Registry.Register(llm.EndpointProfile{
+			EngineType:       llm.EngineHuggingFaceLocal,
+			BaseURL:          res.BaseURL,
+			DefaultModel:     res.ModelID,
+			MaxContextTokens: maxContextOrDefault(info.ContextLength),
+			SupportsTools:    true,
+			IsHealthy:        res.AlreadyRunning || res.Started,
+		}); regErr != nil {
+			logging.LogSwallowedError(regErr)
+		}
+	}
+	if strings.TrimSpace(opts.ProjectRoot) != "" {
+		cfgPath, rerr := registerLocalProviderInConfig(opts.ProjectRoot, res.BaseURL, res.ModelID)
+		if rerr != nil {
+			return rerr
+		}
+		res.Registered = true
+		res.ConfigPath = cfgPath
+	}
+	return nil
 }
 
 func selectRuntimeCandidate(candidates []RuntimeCandidate, requested string) (RuntimeCandidate, bool) {
@@ -240,7 +268,9 @@ func startDetachedServerProcess(binary string, args []string) (int, error) {
 	pid := 0
 	if cmd.Process != nil {
 		pid = cmd.Process.Pid
-		_ = cmd.Process.Release()
+		if relErr := cmd.Process.Release(); relErr != nil {
+			logging.LogSwallowedError(relErr)
+		}
 	}
 	return pid, nil
 }

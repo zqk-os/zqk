@@ -112,7 +112,10 @@ func modulePath(root string) string {
 	if err != nil {
 		return missingModuleLabel
 	}
-	first, _, _ := strings.Cut(string(b), "\n")
+	first := string(b)
+	if idx := strings.IndexByte(first, '\n'); idx >= 0 {
+		first = first[:idx]
+	}
 	first = strings.TrimSpace(first)
 	const prefix = "module "
 	if !strings.HasPrefix(first, prefix) {

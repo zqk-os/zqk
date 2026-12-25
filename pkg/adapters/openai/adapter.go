@@ -56,15 +56,22 @@ func (Adapter) Detect(cfg *llm.Config) bool {
 	return cfg != nil && strings.TrimSpace(cfg.BaseURL) == ""
 }
 
+func firstNonEmptyTrimmed(values ...string) string {
+	for _, v := range values {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
 func (a Adapter) FillDefaults(cfg *llm.Config) {
 	if cfg == nil {
 		return
 	}
 	if cfg.BaseURL == "" {
-		if v := strings.TrimSpace(zqkenv.OpenAIBaseURL().Get()); v != "" {
-			cfg.BaseURL = v
-		} else if v := strings.TrimSpace(os.Getenv("OPENAI_BASE_URL")); v != "" {
-			cfg.BaseURL = v
+		if resolved := firstNonEmptyTrimmed(zqkenv.OpenAIBaseURL().Get(), os.Getenv("OPENAI_BASE_URL")); resolved != "" {
+			cfg.BaseURL = resolved
 		} else {
 			cfg.BaseURL = defaultBaseURL
 		}

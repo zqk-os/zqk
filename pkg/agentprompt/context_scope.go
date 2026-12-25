@@ -181,16 +181,7 @@ func BuildBaseStandardsSection(scope ContextScope, workClass WorkClass, projectR
 
 	fmt.Fprintf(&sb, "## Coding Standards & Architecture Base Layer (scope: %s)\n", resolvedScope)
 	fmt.Fprintf(&sb, "- **Search & Token Discipline:** Prefer `%s` over raw grep/find for structural code search.\n", grepCmd)
-	if isZQK {
-		sb.WriteString("- **Verification Floor:** Run the project's test suite (with `-race` where supported) and `zqk-vet ./...` before claiming completion.\n")
-		sb.WriteString("- **Architecture & Safety:** Keep core packages (`pkg/scheduler/`, `pkg/workflow/`, `pkg/storage/`, `pkg/objects/`, `pkg/community/`) strictly vendor-neutral with thin host adapters; use overflow-safe idioms (zero `alloc_size_overflow` or security antipatterns).\n")
-	} else if isGo {
-		sb.WriteString("- **Verification Floor:** Run the project's Go test suite (`go test -race ./...` where supported) and linter before claiming completion.\n")
-		sb.WriteString("- **Architecture & Safety:** Maintain clean package layering with explicit error checks and race-free bounded concurrency.\n")
-	} else {
-		sb.WriteString("- **Verification Floor:** Run the project's test and lint suite before claiming completion.\n")
-		sb.WriteString("- **Architecture & Safety:** Keep core modules cleanly layered with explicit error handling and safe resource lifecycle management.\n")
-	}
+	appendBaseProjectStandards(&sb, isZQK, isGo)
 	fmt.Fprintf(&sb, "- **CLI-Only CAS:** Never hand-edit `.zqk/process` YAML; mutate kernel objects strictly via `%s`, `%s`, or `%s`.\n", newCmd, updateCmd, promoteCmd)
 
 	if resolvedScope == ContextScopeStandard || resolvedScope == ContextScopeBroad {
@@ -209,6 +200,21 @@ func BuildBaseStandardsSection(scope ContextScope, workClass WorkClass, projectR
 	}
 
 	return paths.RewriteCanonicalCLIInvocations(sb.String())
+}
+
+func appendBaseProjectStandards(sb *strings.Builder, isZQK, isGo bool) {
+	if isZQK {
+		sb.WriteString("- **Verification Floor:** Run the project's test suite (with `-race` where supported) and `zqk-vet ./...` before claiming completion.\n")
+		sb.WriteString("- **Architecture & Safety:** Keep core packages (`pkg/scheduler/`, `pkg/workflow/`, `pkg/storage/`, `pkg/objects/`, `pkg/community/`) strictly vendor-neutral with thin host adapters; use overflow-safe idioms (zero `alloc_size_overflow` or security antipatterns).\n")
+		return
+	}
+	if isGo {
+		sb.WriteString("- **Verification Floor:** Run the project's Go test suite (`go test -race ./...` where supported) and linter before claiming completion.\n")
+		sb.WriteString("- **Architecture & Safety:** Maintain clean package layering with explicit error checks and race-free bounded concurrency.\n")
+		return
+	}
+	sb.WriteString("- **Verification Floor:** Run the project's test and lint suite before claiming completion.\n")
+	sb.WriteString("- **Architecture & Safety:** Keep core modules cleanly layered with explicit error handling and safe resource lifecycle management.\n")
 }
 
 // isZQKGoRepo reports whether projectRoot is a Go repository containing ZQK's own

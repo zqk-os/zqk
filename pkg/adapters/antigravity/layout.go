@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -117,7 +119,10 @@ func ResolveActiveTranscriptForProject(projectRoot string) string {
 
 	if p := zqkenv.AGTranscriptPath().Get(); p != "" {
 		if _, err := fileutil.Stat(p); err == nil {
-			convRoot, _ := ConversationRootFromTranscript(p)
+			convRoot, convErr := ConversationRootFromTranscript(p)
+			if convErr != nil {
+				logging.LogSwallowedError(convErr)
+			}
 			matched, hasWorkspaceMeta := conversationWorkspaceMatch(convRoot, p, canonRoot)
 			if matched || !hasWorkspaceMeta {
 				return p
@@ -210,7 +215,11 @@ func conversationWorkspaceMatch(convRoot, transcriptPath, canonProjectRoot strin
 	if transcriptPath != "" {
 		f, err := fileutil.Open(transcriptPath)
 		if err == nil {
-			defer func() { _ = f.Close() }()
+			defer func() {
+				if closeErr := f.Close(); closeErr != nil {
+					logging.LogSwallowedError(closeErr)
+				}
+			}()
 			scanner := bufio.NewScanner(f)
 			const maxHeaderLines = 64
 			for lineCount := 0; lineCount < maxHeaderLines && scanner.Scan(); lineCount++ {
@@ -236,7 +245,7 @@ func conversationWorkspaceMatch(convRoot, transcriptPath, canonProjectRoot strin
 func extractWorkspacePathsFromMap(obj map[string]any) []string {
 	var out []string
 	for _, key := range workspacePathJSONKeys {
-		if v, ok := obj[key].(string); ok && strings.TrimSpace(v) != "" {
+		if v := objects.GetString(obj, key); strings.TrimSpace(v) != "" {
 			out = append(out, v)
 		}
 	}
